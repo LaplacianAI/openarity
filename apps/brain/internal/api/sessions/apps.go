@@ -260,7 +260,7 @@ func (h *handler) appCall(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !h.ownDashboardConversation(w, r, teamID, session, "act through an app in it") {
+	if _, ok := h.ownDashboardConversation(w, r, teamID, session, "act through an app in it"); !ok {
 		return
 	}
 	run, seq, ok := appRef(w, r)
@@ -309,28 +309,27 @@ func (h *handler) appCall(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// ownDashboardConversation is whether the caller is the person a
-// conversation of theirs on the dashboard is with, and may do there what
-// they ask to; the refusal is written otherwise. Nobody acts in another's,
-// and a channel's conversation is acted in on that channel.
-func (h *handler) ownDashboardConversation(w http.ResponseWriter, r *http.Request, teamID uuid.UUID, session db.Session, what string) bool {
+// ownDashboardConversation is the dashboard channel a conversation is on,
+// and whether the caller is the person it is with and may do there what they
+// ask to; the refusal is written otherwise. Nobody acts in another's, and a
+// channel's conversation is acted in on that channel.
+func (h *handler) ownDashboardConversation(w http.ResponseWriter, r *http.Request, teamID uuid.UUID, session db.Session, what string) (db.Channel, bool) {
 	u := api.Caller(r)
-	ch, err := h.store.DashboardChannel(r.Context(), teamID)
-	if err != nil {
-		api.Fail(w, h.logger, u, "failed to read the dashboard channel", err)
-		return false
+	ch, ok := h.dashboardChannel(w, r, teamID)
+	if !ok {
+		return db.Channel{}, false
 	}
 	if session.ChannelID == nil || *session.ChannelID != ch.ID || session.ProviderRef == nil {
 		http.Error(w, "this conversation is not one on the dashboard; "+what+" where it is held", http.StatusConflict)
-		return false
+		return db.Channel{}, false
 	}
 	if session.ScheduleID != nil || session.WatcherID != nil {
 		http.Error(w, "this conversation is a schedule's: it is where its runs answer, and nobody writes in it", http.StatusConflict)
-		return false
+		return db.Channel{}, false
 	}
 	if session.UserID == nil || *session.UserID != u.ID {
 		http.Error(w, "only the person this conversation is with may "+what, http.StatusForbidden)
-		return false
+		return db.Channel{}, false
 	}
-	return true
+	return ch, true
 }

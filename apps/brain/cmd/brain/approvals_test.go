@@ -11,6 +11,7 @@ import (
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api/approvals"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/storetest"
 )
 
 type noResume struct{ got int }
@@ -129,7 +130,7 @@ func TestAnAnswerDuringABindOfItsPersonWaitsRatherThanDeadlocks(t *testing.T) {
 		})
 		done <- err
 	}()
-	waitBlockedBy(t, w.raw, pid)
+	storetest.WaitBlockedOn(t, w.raw, int(pid), heldLocksWaited)
 
 	if _, err := bind.Exec(ctx, `UPDATE sessions SET user_id = user_id WHERE id = $1`, w.session); err != nil {
 		t.Fatalf("the bind rewriting the conversation: %v", err)

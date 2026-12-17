@@ -32,20 +32,24 @@ WHERE id = sqlc.arg('id') AND team_id = sqlc.arg('team_id')
 -- and that is decided when it starts; letting a later message move it would
 -- let a second approved sender take over somebody else's private thread.
 --
--- Nor is builder: who answers a conversation is decided when it starts.
+-- Nor is builder, nor agent_id: who answers a conversation is decided when it
+-- starts. The agent is taken only from the conversation's own team, so one of
+-- another team's is no agent at all.
 --
 -- A schedule's or a watcher's conversation shares its chat's channel and ref,
 -- so its answers post there, and is never the one a message arrives in: the
 -- predicate leaves them out, as sessions_open_chat_key does.
 -- name: EnsureSession :one
-INSERT INTO sessions (team_id, channel_id, provider_ref, kind, user_id, builder)
+INSERT INTO sessions (team_id, channel_id, provider_ref, kind, user_id, builder, agent_id)
 VALUES (
     sqlc.arg('team_id')::uuid,
     sqlc.arg('channel_id')::uuid,
     sqlc.arg('provider_ref')::text,
     sqlc.arg('kind')::text,
     sqlc.narg('user_id')::uuid,
-    sqlc.arg('builder')::bool
+    sqlc.arg('builder')::bool,
+    (SELECT a.id FROM agents a
+     WHERE a.id = sqlc.narg('agent_id')::uuid AND a.team_id = sqlc.arg('team_id')::uuid)
 )
 ON CONFLICT (channel_id, provider_ref) WHERE status = 'open' AND schedule_id IS NULL AND watcher_id IS NULL
 DO UPDATE SET last_message_at = now()

@@ -33,14 +33,16 @@ func newStreamFixture(t *testing.T, s *Store) streamFixture {
 		t.Fatalf("DashboardChannel: %v", err)
 	}
 	ref := "u:k"
+	// A dashboard conversation is started with its agent.
+	agent := insertAgent(t, s, team.ID, "triage")
 	session, err := s.EnsureSession(t.Context(), db.EnsureSessionParams{
-		TeamID: team.ID, ChannelID: ch.ID, ProviderRef: ref, Kind: "direct",
+		TeamID: team.ID, ChannelID: ch.ID, ProviderRef: ref, Kind: "direct", AgentID: &agent,
 	})
 	if err != nil {
 		t.Fatalf("EnsureSession: %v", err)
 	}
 	return streamFixture{
-		runFixture: runFixture{team: team.ID, session: session.ID, agent: insertAgent(t, s, team.ID, "triage")},
+		runFixture: runFixture{team: team.ID, session: session.ID, agent: agent},
 		channel:    ch.ID,
 	}
 }
@@ -121,7 +123,10 @@ func TestEveryTeamIsMadeWithOneDashboardChannel(t *testing.T) {
 	}
 	// The name rule is for the channels people name: theirs may be called
 	// Dashboard too.
-	if _, err := s.CreateChannel(t.Context(), db.CreateChannelParams{TeamID: team.ID, Provider: "custom", Name: "dashboard"}); err != nil {
+	agent := answeringAgent(t, s, team.ID)
+	if _, err := s.CreateChannel(t.Context(), db.CreateChannelParams{
+		TeamID: team.ID, Provider: "custom", Name: "dashboard", DefaultAgentID: &agent,
+	}); err != nil {
 		t.Fatalf("a channel named dashboard: %v", err)
 	}
 }
@@ -676,7 +681,9 @@ func TestADashboardRunQueuesNoReply(t *testing.T) {
 		t.Fatalf("a dashboard run: replies %v, %v", dash.ReplyToChannel, err)
 	}
 
-	custom, err := s.CreateChannel(t.Context(), db.CreateChannelParams{TeamID: f.team, Provider: "custom", Name: "support"})
+	custom, err := s.CreateChannel(t.Context(), db.CreateChannelParams{
+		TeamID: f.team, Provider: "custom", Name: "support", DefaultAgentID: new(answeringAgent(t, s, f.team)),
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -763,7 +770,9 @@ func TestTheSessionStreamMigrationRollsBackWithDataInIt(t *testing.T) {
 	if _, err := appendEvent(t, s, r.ID, "w1", "started"); err != nil {
 		t.Fatal(err)
 	}
-	custom, err := s.CreateChannel(t.Context(), db.CreateChannelParams{TeamID: f.team, Provider: "custom", Name: "support"})
+	custom, err := s.CreateChannel(t.Context(), db.CreateChannelParams{
+		TeamID: f.team, Provider: "custom", Name: "support", DefaultAgentID: new(answeringAgent(t, s, f.team)),
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -803,9 +812,7 @@ func TestTheSessionStreamMigrationRollsBackWithDataInIt(t *testing.T) {
 		t.Errorf("the dashboard conversation's run survived its channel")
 	}
 
-	if _, err := s.Migrate(t.Context()); err != nil {
-		t.Fatalf("Migrate after Rollback: %v", err)
-	}
+	migrateAgain(t, s)
 	if _, err := s.DashboardChannel(t.Context(), f.team); err != nil {
 		t.Fatalf("the team has no dashboard after the migration again: %v", err)
 	}
@@ -836,9 +843,7 @@ func TestTheReasoningKindRollsBack(t *testing.T) {
 	if _, err := appendEvent(t, s, r.ID, "w1", "reasoning"); err == nil {
 		t.Error("rolled back, a reasoning event is still accepted")
 	}
-	if _, err := s.Migrate(t.Context()); err != nil {
-		t.Fatalf("Migrate after Rollback: %v", err)
-	}
+	migrateAgain(t, s)
 	if _, err := appendEvent(t, s, r.ID, "w1", "reasoning"); err != nil {
 		t.Fatalf("applied again, a reasoning event was refused: %v", err)
 	}
@@ -1030,7 +1035,5 @@ func TestTheSenderNameRollsBack(t *testing.T) {
 	if n := count(t, s, `SELECT count(*) FROM messages WHERE text = 'kept'`); n != 1 {
 		t.Errorf("rolling back lost the message: %d left", n)
 	}
-	if _, err := s.Migrate(t.Context()); err != nil {
-		t.Fatalf("Migrate after Rollback: %v", err)
-	}
+	migrateAgain(t, s)
 }

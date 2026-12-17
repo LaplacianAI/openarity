@@ -84,8 +84,8 @@ CREATE INDEX channels_default_agent_idx ON channels (default_agent_id)
     WHERE default_agent_id IS NOT NULL;
 
 -- The agent a dashboard conversation is with, chosen when it starts and never
--- changed. A deleted agent leaves it NULL, the hub's, rather than refusing
--- the delete for an old conversation: that is the key on the column alone,
+-- changed. A deleted agent leaves it NULL, answered by nobody, rather than
+-- refusing the delete for an old conversation: that is the key on the column alone,
 -- as Postgres 14 cannot null one column of two on delete. The second key
 -- holds it to the conversation's own team, as runs_agent_in_team does a
 -- run's; a NULL agent satisfies it. The nulling key is named first, so its

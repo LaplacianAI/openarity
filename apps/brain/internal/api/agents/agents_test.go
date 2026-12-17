@@ -58,6 +58,9 @@ type fakeStore struct {
 
 	readErr, listErr, serversErr, skillsErr, deleteErr, delegatesErr error
 	createErr, updateErr, clearErr                                   error
+	// holders is what ListAgentHolders names; holdersErr, its failure.
+	holders    []db.ListAgentHoldersRow
+	holdersErr error
 
 	reads, txs int
 	created    []db.CreateAgentParams
@@ -288,6 +291,10 @@ func (s *fakeStore) ListAgentSkills(_ context.Context, id uuid.UUID) ([]uuid.UUI
 	out := slices.Clone(s.skills[id])
 	slices.SortFunc(out, func(a, b uuid.UUID) int { return bytes.Compare(a[:], b[:]) })
 	return out, nil
+}
+
+func (s *fakeStore) ListAgentHolders(context.Context, uuid.UUID) ([]db.ListAgentHoldersRow, error) {
+	return s.holders, s.holdersErr
 }
 
 func (s *fakeStore) DeleteAgent(_ context.Context, id uuid.UUID) error {
@@ -1136,6 +1143,56 @@ func TestDeleteRemovesTheAgent(t *testing.T) {
 	rec := call(t, s, &fakeAuthz{allowed: true}, memberOf(a.TeamID), http.MethodDelete, one(a.TeamID, a.ID), nil)
 	if rec.Code != http.StatusNoContent || rec.Body.Len() != 0 || !slices.Equal(s.deleted, []uuid.UUID{a.ID}) {
 		t.Errorf("%d %q, deleted %v", rec.Code, rec.Body, s.deleted)
+	}
+}
+
+// An agent a bot speaks for, or a channel's default, is not deleted: a 409
+// naming what holds it, each name quoted whole.
+func TestAnAgentABotSpeaksForIsNotDeleted(t *testing.T) {
+	t.Parallel()
+
+	for _, name := range []string{"bots_agent_fkey", "channels_default_agent_fkey"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			a := anAgent(uuid.New(), "triage")
+			s := newFakeStore(a)
+			s.deleteErr = constraint("23503", name)
+			s.holders = []db.ListAgentHoldersRow{{Bot: "ledger", Channel: "support"}, {Channel: `web "hooks", too`}}
+			rec := call(t, s, &fakeAuthz{allowed: true}, memberOf(a.TeamID), http.MethodDelete, one(a.TeamID, a.ID), nil)
+			if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), `bot "ledger" in "support", channel "web \"hooks\", too"`) {
+				t.Errorf("%d %q; want 409 naming what holds it", rec.Code, rec.Body)
+			}
+		})
+	}
+}
+
+// Holders gone between the refusal and the naming leave a 409 that names
+// none, never "speaks for ;".
+func TestAHeldAgentLetGoMeanwhileIsAPlainConflict(t *testing.T) {
+	t.Parallel()
+
+	a := anAgent(uuid.New(), "triage")
+	s := newFakeStore(a)
+	s.deleteErr = constraint("23503", "bots_agent_fkey")
+	rec := call(t, s, &fakeAuthz{allowed: true}, memberOf(a.TeamID), http.MethodDelete, one(a.TeamID, a.ID), nil)
+	if rec.Code != http.StatusConflict || strings.Contains(rec.Body.String(), "speaks for ;") ||
+		!strings.Contains(rec.Body.String(), "try again") {
+		t.Errorf("%d %q; want a 409 asking to try again", rec.Code, rec.Body)
+	}
+}
+
+// Naming what holds the agent failing is a 500, not a 409 that names
+// nothing.
+func TestAHeldAgentWhoseHoldersCannotBeReadIsAFailure(t *testing.T) {
+	t.Parallel()
+
+	a := anAgent(uuid.New(), "triage")
+	s := newFakeStore(a)
+	s.deleteErr = constraint("23503", "bots_agent_fkey")
+	s.holdersErr = errAny
+	rec := call(t, s, &fakeAuthz{allowed: true}, memberOf(a.TeamID), http.MethodDelete, one(a.TeamID, a.ID), nil)
+	if rec.Code != http.StatusInternalServerError {
+		t.Errorf("%d %q; want 500", rec.Code, rec.Body)
 	}
 }
 

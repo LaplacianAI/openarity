@@ -32,6 +32,7 @@ const (
 type Store interface {
 	EnsureWhatsAppAccounts(ctx context.Context) error
 	LeaseWhatsAppAccounts(ctx context.Context, arg db.LeaseWhatsAppAccountsParams) ([]db.LeaseWhatsAppAccountsRow, error)
+	WhatsAppAccountsWithoutBot(ctx context.Context) ([]uuid.UUID, error)
 	ReleaseWhatsAppAccounts(ctx context.Context, holder string) error
 	SetWhatsAppPairing(ctx context.Context, arg db.SetWhatsAppPairingParams) (int64, error)
 	SetWhatsAppLinked(ctx context.Context, arg db.SetWhatsAppLinkedParams) (int64, error)
@@ -46,7 +47,7 @@ type Store interface {
 
 // Receiver is the gateway's: what a webhook's handler hands its messages to.
 type Receiver interface {
-	Receive(ctx context.Context, p gateway.Provider, ch db.Channel, msgs []gateway.Inbound, files gateway.Files) error
+	Receive(ctx context.Context, p gateway.Provider, t gateway.Target, msgs []gateway.Inbound, files gateway.Files) error
 }
 
 // Keeper keeps a message's files under the gateway's checks.
@@ -90,6 +91,11 @@ type Accounts struct {
 	mu      sync.Mutex
 	conns   map[uuid.UUID]*conn
 	orphans map[string]bool
+
+	// botless are the numbers the last lease passed over for having no
+	// bot, so each is logged when it starts being so, not on every renewal,
+	// and again if it is fixed and breaks once more. Only lease touches it.
+	botless map[uuid.UUID]bool
 }
 
 func New(cfg Config) *Accounts {
@@ -103,6 +109,7 @@ func New(cfg Config) *Accounts {
 		jitter:  func() time.Duration { return time.Duration(rand.Int64N(int64(typingJitter))) }, //nolint:gosec // G404: pacing, not a secret
 		conns:   map[uuid.UUID]*conn{},
 		orphans: map[string]bool{},
+		botless: map[uuid.UUID]bool{},
 	}
 }
 
@@ -202,7 +209,27 @@ func (a *Accounts) lease(ctx context.Context) {
 		a.closeAll()
 		return
 	}
+	a.reportBotless(ctx)
 	a.held(ctx, rows)
+}
+
+// reportBotless logs, once each, the numbers the lease passes over because
+// their channel has no bot: a fault, never a number left unconnected with
+// nothing said.
+func (a *Accounts) reportBotless(ctx context.Context) {
+	ids, err := a.store.WhatsAppAccountsWithoutBot(ctx)
+	if err != nil {
+		a.logger.Warn("whatsapp: listing numbers without a bot", "error", err)
+		return
+	}
+	now := make(map[uuid.UUID]bool, len(ids))
+	for _, id := range ids {
+		now[id] = true
+		if !a.botless[id] {
+			a.logger.Error("whatsapp: a number's channel has no bot, so it is not connected", "channel_id", id)
+		}
+	}
+	a.botless = now
 }
 
 func (a *Accounts) held(ctx context.Context, rows []db.LeaseWhatsAppAccountsRow) {
@@ -229,7 +256,7 @@ func (a *Accounts) held(ctx context.Context, rows []db.LeaseWhatsAppAccountsRow)
 		if c == nil {
 			c = a.open(ctx, r)
 		}
-		c.setSettings(settings{notifyStrangers: r.NotifyStrangers, answersIn: r.AnswersIn, triggerWord: r.TriggerWord, sharedWords: r.SharedWords})
+		c.setSettings(settings{notifyStrangers: r.NotifyStrangers, botID: r.BotID, answersIn: r.AnswersIn, triggerWord: r.TriggerWord, agentID: r.AgentID, sharedWords: r.SharedWords})
 		if r.PairSeq > r.PairSeen {
 			c.pair(ctx, r)
 		}
@@ -239,7 +266,7 @@ func (a *Accounts) held(ctx context.Context, rows []db.LeaseWhatsAppAccountsRow)
 // open starts holding a channel, connecting the device it was linked to.
 func (a *Accounts) open(ctx context.Context, r db.LeaseWhatsAppAccountsRow) *conn {
 	c := a.newConn(ctx, db.Channel{ID: r.ChannelID, TeamID: r.TeamID})
-	c.setSettings(settings{notifyStrangers: r.NotifyStrangers, answersIn: r.AnswersIn, triggerWord: r.TriggerWord, sharedWords: r.SharedWords})
+	c.setSettings(settings{notifyStrangers: r.NotifyStrangers, botID: r.BotID, answersIn: r.AnswersIn, triggerWord: r.TriggerWord, agentID: r.AgentID, sharedWords: r.SharedWords})
 	a.mu.Lock()
 	a.conns[r.ChannelID] = c
 	a.mu.Unlock()

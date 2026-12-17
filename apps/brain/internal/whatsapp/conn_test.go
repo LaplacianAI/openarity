@@ -173,9 +173,9 @@ func (f *fixture) logText() string {
 	return f.log.b.String()
 }
 
-// The gateway decides whether a message asks anything from the channel's own
-// settings, so the connection hands them over, and the ones a person changed
-// since, at the next renewal.
+// The gateway decides whether a message asks anything, and which agent
+// answers, from the channel's bot, so the connection hands its settings over,
+// and the ones a person changed since, at the next renewal.
 func TestAMessageCarriesTheChannelsSettingsAsTheyAreNow(t *testing.T) {
 	f := newFixture(t, newDevices(linkedJID))
 	ch := uuid.New()
@@ -187,7 +187,8 @@ func TestAMessageCarriesTheChannelsSettingsAsTheyAreNow(t *testing.T) {
 	cli.emit(incoming("M1", &waE2E.Message{Conversation: proto.String("one")}))
 	eventually(t, "the first message", func() bool { return len(f.receiver.delivered()) == 1 })
 
-	r.NotifyStrangers, r.AnswersIn = false, "groups"
+	agent := uuid.New()
+	r.NotifyStrangers, r.AnswersIn, r.AgentID = false, "groups", &agent
 	f.store.rows = []db.LeaseWhatsAppAccountsRow{r}
 	f.a.lease(t.Context())
 	cli.emit(incoming("M2", &waE2E.Message{Conversation: proto.String("two")}))
@@ -196,11 +197,13 @@ func TestAMessageCarriesTheChannelsSettingsAsTheyAreNow(t *testing.T) {
 	f.receiver.mu.Lock()
 	defer f.receiver.mu.Unlock()
 	first, second := f.receiver.chans[0], f.receiver.chans[1]
-	if first.ID != ch || !first.NotifyStrangers || first.AnswersIn != "everywhere" {
-		t.Errorf("the first message's channel = %+v; want notices on, everywhere", first)
+	if first.Channel.ID != ch || !first.Channel.NotifyStrangers || first.Bot == nil || first.Bot.AnswersIn != "everywhere" ||
+		first.Bot.ID != ch || first.Bot.AgentID != nil {
+		t.Errorf("the first message's target = %+v; want the channel's own bot, the hub's, notices on, everywhere", first)
 	}
-	if second.NotifyStrangers || second.AnswersIn != "groups" {
-		t.Errorf("after the change, the channel = %+v; want notices off, groups", second)
+	if second.Channel.NotifyStrangers || second.Bot == nil || second.Bot.AnswersIn != "groups" ||
+		second.Bot.AgentID == nil || *second.Bot.AgentID != agent {
+		t.Errorf("after the change, the target = %+v; want notices off, groups, the bot's new agent", second)
 	}
 }
 
@@ -255,8 +258,8 @@ func TestTheOwnersCallByTheWordComesWithTheLease(t *testing.T) {
 	if in.ExternalID != "M2" || in.Session.Ref != priya.String() {
 		t.Fatalf("delivered %+v; want only the call, in the chat with Priya", in)
 	}
-	if ch.TriggerWord == nil || *ch.TriggerWord != "@Fduv" {
-		t.Errorf("the channel carried %v; want the word", ch.TriggerWord)
+	if ch.Bot == nil || ch.Bot.TriggerWord == nil || *ch.Bot.TriggerWord != "@Fduv" {
+		t.Errorf("the target carried %+v; want the word on its bot", ch.Bot)
 	}
 }
 

@@ -384,8 +384,61 @@ func downTo(t *testing.T, s *Store, version int64) {
 	if err != nil {
 		t.Fatalf("provider: %v", err)
 	}
+	// Below 20261231093650 every bot speaks for an agent, which
+	// 20261231093300's Down refuses to lose: a test rolling past both takes
+	// the agents away in between, as an operator would.
+	if version < botSettings {
+		if _, err := p.DownTo(t.Context(), max(version, agentsNamed-1)); err != nil {
+			t.Fatalf("down to %d: %v", max(version, agentsNamed-1), err)
+		}
+		if _, err := s.pool.Exec(t.Context(), `
+			DO $$ BEGIN
+				IF to_regclass('bots') IS NOT NULL THEN UPDATE bots SET agent_id = NULL; END IF;
+			END $$`); err != nil {
+			t.Fatalf("taking the bots' agents away: %v", err)
+		}
+	}
 	if _, err := p.DownTo(t.Context(), version); err != nil {
 		t.Fatalf("down to %d: %v", version, err)
+	}
+}
+
+// agentsNamed is 20261231093650_agents_named.sql, which gives every bot and
+// custom channel an agent.
+const agentsNamed = 20261231093650
+
+// sessionsAgentsNamed is 20261231093655_sessions_agents_named.sql, which
+// gives the dashboard conversations theirs.
+const sessionsAgentsNamed = 20261231093655
+
+// migrateAgain migrates up after a rollback: past 20261231093650, every team
+// with channels needs an agent to give them, so it is given one as its hub
+// first, as an operator would choose one.
+func migrateAgain(t *testing.T, s *Store) {
+	t.Helper()
+	p, err := s.provider()
+	if err != nil {
+		t.Fatalf("provider: %v", err)
+	}
+	if _, err := p.UpTo(t.Context(), agentsNamed-1); err != nil {
+		t.Fatalf("up to %d: %v", agentsNamed-1, err)
+	}
+	if _, err := s.pool.Exec(t.Context(), `
+		WITH missing AS (
+			SELECT DISTINCT c.team_id FROM channels c
+			LEFT JOIN team_settings ts ON ts.team_id = c.team_id
+			WHERE ts.hub_agent_id IS NULL
+		), made AS (
+			INSERT INTO agents (team_id, name, model_name, max_tokens, pattern, max_steps)
+			SELECT team_id, 'hub-' || team_id::text, 'test/model', 1024, 'react', 5 FROM missing
+			RETURNING id, team_id
+		)
+		INSERT INTO team_settings (team_id, hub_agent_id) SELECT team_id, id FROM made
+		ON CONFLICT (team_id) DO UPDATE SET hub_agent_id = excluded.hub_agent_id`); err != nil {
+		t.Fatalf("giving each team a hub agent: %v", err)
+	}
+	if _, err := s.Migrate(t.Context()); err != nil {
+		t.Fatalf("migrating again: %v", err)
 	}
 }
 

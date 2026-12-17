@@ -31,7 +31,7 @@ func TestASlackChannelIsConnectedWithTheSecretSlackSignsWith(t *testing.T) {
 
 	api, s, sec := knownSlackBot(), &fakeStore{}, newFakeSecrets()
 	rec := connect(t, api, withSlack(), s, sec,
-		`{"provider":"slack","name":"acme","signing_secret":"`+slackSecret+`","credentials":{"bot_token":"`+slackToken+`"}}`)
+		`{"agent_id":"6f1c2c2e-1111-4a5b-9c3d-0123456789ab","provider":"slack","name":"acme","signing_secret":"`+slackSecret+`","credentials":{"bot_token":"`+slackToken+`"}}`)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("POST = %d, want 201 (%s)", rec.Code, rec.Body)
 	}
@@ -65,7 +65,7 @@ func TestASlackChannelWithoutSlacksSecretCreatesNothing(t *testing.T) {
 
 	api, s, sec := knownSlackBot(), &fakeStore{}, newFakeSecrets()
 	rec := connect(t, api, withSlack(), s, sec,
-		`{"provider":"slack","name":"acme","credentials":{"bot_token":"`+slackToken+`"}}`)
+		`{"agent_id":"6f1c2c2e-1111-4a5b-9c3d-0123456789ab","provider":"slack","name":"acme","credentials":{"bot_token":"`+slackToken+`"}}`)
 	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "signing_secret is required") {
 		t.Errorf("POST = %d %s, want 400 asking for the signing secret", rec.Code, rec.Body)
 	}

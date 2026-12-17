@@ -1067,7 +1067,7 @@ func runOf(r db.ClaimRunRow) db.Run {
 		Transcript: r.Transcript, TranscriptFrom: r.TranscriptFrom,
 		Attempt: r.Attempt, Unattended: r.Unattended, WaitedSeconds: r.WaitedSeconds,
 		WaitingSince: r.WaitingSince, WaitingFor: r.WaitingFor,
-		Background: r.Background, ToldAt: r.ToldAt,
+		Background: r.Background, ToldAt: r.ToldAt, BotID: r.BotID,
 	}
 }
 

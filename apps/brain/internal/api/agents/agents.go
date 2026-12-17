@@ -5,9 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"slices"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -17,6 +19,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/auth"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/harness"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/dbkeys"
 )
 
 const codeUniqueViolation = "23505"
@@ -31,6 +34,7 @@ type Store interface {
 	ListAgentDelegates(ctx context.Context, agentID uuid.UUID) ([]uuid.UUID, error)
 	ListAgentToolNotes(ctx context.Context, agentID uuid.UUID) ([]db.AgentToolNote, error)
 	DeleteAgent(ctx context.Context, id uuid.UUID) error
+	ListAgentHolders(ctx context.Context, agentID uuid.UUID) ([]db.ListAgentHoldersRow, error)
 	InTx(ctx context.Context, fn func(harness.AgentQueries) error) error
 }
 
@@ -207,11 +211,41 @@ func (h *handler) delete(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.store.DeleteAgent(r.Context(), row.ID); err != nil {
+		if dbkeys.IsAgentHeld(err) {
+			h.refuseHeld(w, r, u, row.ID)
+			return
+		}
 		api.Fail(w, h.logger, u, "failed to delete agent", err)
 		return
 	}
 
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// refuseHeld answers a delete refused because bots or channels hold the
+// agent: a 409 naming them, so the person knows what to give another agent
+// first. Ones let go between the refusal and the naming leave it naming
+// none, which a retry settles.
+func (h *handler) refuseHeld(w http.ResponseWriter, r *http.Request, u *auth.User, agent uuid.UUID) {
+	holders, err := h.store.ListAgentHolders(r.Context(), agent)
+	if err != nil {
+		api.Fail(w, h.logger, u, "failed to list what holds an agent", err)
+		return
+	}
+	// Each name is quoted whole, so one holding a quote or a comma still
+	// reads as one.
+	names := make([]string, len(holders))
+	for i, o := range holders {
+		names[i] = fmt.Sprintf("channel %q", o.Channel)
+		if o.Bot != "" {
+			names[i] = fmt.Sprintf("bot %q in %q", o.Bot, o.Channel)
+		}
+	}
+	if len(names) == 0 {
+		http.Error(w, "a bot or a channel held the agent; try again", http.StatusConflict)
+		return
+	}
+	http.Error(w, "the agent is held by "+strings.Join(names, ", ")+"; give them another agent first", http.StatusConflict)
 }
 
 func (h *handler) list(w http.ResponseWriter, r *http.Request) {

@@ -602,8 +602,11 @@ paths:
             or left out for a provider that issues its own (`slack`),
             `reply_url` is refused (see `updateChannel`), a credential the
             provider asks for is missing or one it does not ask for is
-            given, or the provider refused the credentials (Telegram or
-            Slack does not know the bot token).
+            given, the provider refused the credentials (Telegram or
+            Slack does not know the bot token), `agent_id` is missing or
+            not an agent of this team, or `answers_in` or
+            `trigger_word` was sent for a provider without bots (`custom`),
+            which answers everything it is sent.
           content:
             text/plain:
               schema:
@@ -655,11 +658,18 @@ paths:
     patch:
       operationId: updateChannel
       tags: [channels]
-      summary: Change a channel's reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
+      summary: Change a channel's agent, reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
       description: |
-        Requires `channel:write` in this team. Send any of `reply_url`,
-        `notify_strangers`, `reply_mode`, `answers_in` and `trigger_word`;
-        what is not sent is left as it is.
+        Requires `channel:write` in this team. Send any of `agent_id`,
+        `reply_url`, `notify_strangers`, `reply_mode`, `answers_in` and
+        `trigger_word`; what is not sent is left as it is.
+
+        `agent_id` gives the channel another agent of the team to answer it
+        (see `UpdateChannelRequest`): its bot's, or a `custom` channel's
+        default. The next message in any chat on the channel is the new
+        agent's; a run the old agent already has at work finishes as it
+        would. Only a conversation on the dashboard keeps the agent it was
+        started with, and the dashboard channel names none to change.
 
         `trigger_word` sets the word a message must hold to ask the channel
         (see `TriggerWord`), and `""` takes it away. It is refused with 400
@@ -667,7 +677,9 @@ paths:
         is not one word.
 
         `answers_in` is where the channel answers (see `AnswersIn`); a value
-        outside its three is refused with 400.
+        outside its three is refused with 400, and so is any value on a
+        channel whose provider has no bots (`custom`, `dashboard`), which
+        answers everything it is sent.
 
         `reply_mode` is what the conversation is sent while a run works
         (see `Channel`). It is refused with 400 on a channel whose provider
@@ -725,8 +737,11 @@ paths:
             The body is malformed or names nothing to change, the URL is
             refused, the channel's provider sends no replies, it sends no
             notices and `notify_strangers` was sent, it sends no steps and
-            `reply_mode` was sent, or `reply_mode` is neither `final` nor
-            `events`.
+            `reply_mode` was sent, `reply_mode` is neither `final` nor
+            `events`, `answers_in` or `trigger_word` was sent on a channel
+            whose provider has no bots (`custom`, `dashboard`), or `agent_id`
+            is not an agent of this team or was sent for the dashboard
+            channel, which names none.
           content:
             text/plain:
               schema:
@@ -735,7 +750,8 @@ paths:
         "409":
           description: |
             `trigger_word` would leave a shared number with a channel that
-            answers everything, or with two words one message could hold.
+            answers everything, or with two words one message could hold; or
+            another bot in this channel already speaks for `agent_id`.
           content:
             text/plain:
               schema:
@@ -1225,8 +1241,8 @@ paths:
       description: |
         A new conversation with the team, held on the team's dashboard
         channel, and its first message. The conversation is a `direct`
-        session that only the caller writes in; the team's hub answers it,
-        as it answers a message on any channel.
+        session that only the caller writes in, answered by the agent it
+        names in `agent_id`, or by the builder.
 
         `key` is the caller's for this send, and a retry of it is the same
         send: the message is stored once, and a second request with the key
@@ -1238,12 +1254,14 @@ paths:
         file's type is read from its bytes, not its name, and one of a type
         not accepted is refused with `400` naming it. A message of files
         alone needs no text. The session's stream carries each file as a
-        `file` part of the message, and the hub reads them with its tools.
+        `file` part of the message, and the agent that answers reads them
+        with its tools.
 
-        A message the hub cannot answer, because the team has no model set or
-        the caller is not a member granted `run:write` (a super admin outside
-        the team, whom the route lets through), is still stored, and
-        `unanswered` says why. A member without `run:write` is refused with a
+        A message that cannot be answered is still stored, and `unanswered`
+        says why: the caller is not a member granted `run:write` (a super
+        admin outside the team, whom the route lets through), the agent it
+        was started with has been deleted since, or, in a builder
+        conversation, the team has no model set. A member without `run:write` is refused with a
         403.
       requestBody:
         required: true
@@ -1378,11 +1396,12 @@ paths:
         Nobody else writes in it, a moderator who may read it included, and a
         conversation on another channel is written in on that channel.
 
-        With no run working in the conversation, the hub starts on it. With
-        one working, the message is sent to that run, which reads it before
-        its next step: `steered` says so, and `run_id` is that run. Either
-        way the message is pending until a run takes it, which the session's
-        stream reports as `message_consumed`.
+        With no run working in the conversation, the agent it was started with
+        (or the builder) starts on it. With one working, the message is sent
+        to that run, which reads it before its next step: `steered` says so,
+        and `run_id` is that run. Either way the message is pending until a
+        run takes it, which the session's stream reports as
+        `message_consumed`.
 
         `key` makes a retry the same send, and files are sent as
         `multipart/form-data`, both as for `startConversation`.
@@ -2502,7 +2521,9 @@ paths:
       summary: Delete an agent
       description: |
         Requires `agent:write` in this team. Its grants go with it; the
-        servers and skills it was granted are untouched.
+        servers and skills it was granted are untouched. Refused with 409
+        while a bot speaks for it or it is a channel's default agent, naming
+        them: give them another agent first.
       responses:
         "204":
           description: Deleted
@@ -2514,6 +2535,13 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          description: A bot speaks for the agent, or it is a channel's default
+          content:
+            text/plain:
+              schema:
+                type: string
+                examples: ["the agent is held by bot \"ledger\" in \"support\"; give them another agent first"]
 
   /teams/{id}/blueprint:
     parameters:
@@ -6366,6 +6394,13 @@ components:
             The routing key in this channel's hook URL. Not a secret — what
             authenticates a webhook is its signature, never knowledge of the
             URL.
+        agent_id:
+          type: string
+          format: uuid
+          description: |
+            The agent that answers it: its bot's, or a `custom` channel's
+            default. Absent on the dashboard channel, whose conversations are
+            each started with their own.
         team_id:
           type: string
           format: uuid
@@ -6499,11 +6534,19 @@ components:
 
     CreateChannelRequest:
       type: object
-      required: [provider, name]
+      required: [provider, name, agent_id]
       properties:
         provider:
           type: string
           examples: ["custom"]
+        agent_id:
+          type: string
+          format: uuid
+          description: |
+            The agent that answers the channel: its bot's, on a provider with
+            bots, or a `custom` channel's default. Every channel names one;
+            the team's hub answers no channel. One not of this team is
+            refused with 400.
         name:
           type: string
           maxLength: 200
@@ -6575,7 +6618,9 @@ components:
         mentioned, so the direct chats of a number that is also a person's
         own are left alone. `direct`: only direct chats. Outside it a message
         asks nothing: it is stored when its sender is let in, and starts no
-        run, steers none, and queues and tells no stranger.
+        run, steers none, and queues and tells no stranger. A channel whose
+        provider has no bots (`custom`, `dashboard`) is always `everywhere`
+        and takes no other value: sent, it is refused with 400.
 
     PairChannelRequest:
       type: object
@@ -6678,6 +6723,18 @@ components:
             `TriggerWord`); "" takes it away. On a number other channels link
             too, it cannot be taken away, nor be a word one message could hold
             with another channel's on that number: 409, naming that channel.
+        agent_id:
+          type: string
+          format: uuid
+          description: |
+            Another agent of the team to answer the channel: its bot's, or a
+            `custom` channel's default. The dashboard channel names none, as
+            each conversation on it is started with one (400). One not of
+            this team is refused with 400; one another bot of the channel
+            already speaks for, with 409. Leave it out to keep the agent it
+            has: a channel always names one, so there is none to take it
+            away. The brain reads a null as left out, and a body of nothing
+            else (as `{"agent_id": null}`) as no change, a 400.
         notify_strangers:
           type: boolean
           description: Whether the channel tells a sender nobody has let in that they are waiting, and that they are in
@@ -6888,7 +6945,7 @@ components:
           type: boolean
           description: |
             A conversation on the dashboard channel that the team's builder
-            answers, rather than its hub. Fixed when the conversation starts.
+            answers, rather than an agent. Fixed when the conversation starts.
         schedule_id:
           type: string
           format: uuid
@@ -7094,11 +7151,19 @@ components:
         builder:
           type: boolean
           description: |
-            On a new conversation only: the team's builder answers it rather
-            than the hub. It reads the team and proposes blueprints, writes
-            nothing, and runs on the team's model. Who answers a conversation
-            is decided when it starts, so a message in one that sets it is
-            refused with a 400.
+            On a new conversation only: the team's builder answers it. It
+            reads the team and proposes blueprints, writes nothing, and runs
+            on the team's model. Who answers a conversation is decided when
+            it starts, so a message in one that sets it is refused with a
+            400.
+        agent_id:
+          type: string
+          format: uuid
+          description: |
+            On a new conversation only, and required there unless `builder`
+            is set: the agent of the team that answers it. Both, neither, or
+            an agent the team does not have is refused with a 400, and so is
+            a message in a conversation already begun that names one.
 
     SayUpload:
       type: object
@@ -7115,6 +7180,10 @@ components:
         builder:
           type: boolean
           description: As in `SayRequest`, sent as `true` or `false`.
+        agent_id:
+          type: string
+          format: uuid
+          description: As in `SayRequest`.
         files:
           type: array
           maxItems: 8

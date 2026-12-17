@@ -5,7 +5,10 @@
  */
 import { ApiError } from "@/api/client";
 
-/** Said wherever the hub can't run for want of a model: here, and on Team settings. */
+/**
+ * Said on Team settings while the team has no model: its hub, which runs
+ * schedules, watchers and API runs that name no agent, runs on it.
+ */
 export const NO_MODEL = "The hub can't run until a model is set.";
 
 /** The brain's limit on what a run is asked, in bytes of UTF-8. */
@@ -27,6 +30,9 @@ export function askProblem(input: string): string | null {
   return null;
 }
 
+/** The brain's words for an agent the team does not have, or no longer has. */
+export const NOT_TEAMS_AGENT = /not an agent of this team/i;
+
 /** Why asking failed, and whether the remedy is on Team settings. */
 export type AskRefusal = { text: string; settings: boolean };
 
@@ -41,14 +47,24 @@ export class Unanswered extends Error {
   }
 }
 
-/** Why a message the brain stored gets no answer, in the dashboard's words. */
 /** The builder runs on the team's model, and only on it. */
 export const NO_BUILDER_MODEL = "The builder can't run until the team has a model.";
 
+/**
+ * Why a message the brain stored gets no answer, in the dashboard's words.
+ * The reasons are gateway/answer.go's cannotRun: a team with no model stops
+ * only the builder (an agent runs on its own); and a conversation with no
+ * agent that answers it, as one started before an agent was required, or
+ * whose agent was deleted since.
+ */
 export function unansweredRefusal(reason: string): AskRefusal {
-  if (/no model/i.test(reason) && /builder/i.test(reason))
-    return { text: NO_BUILDER_MODEL, settings: true };
-  if (/no model/i.test(reason)) return { text: NO_MODEL, settings: true };
+  if (/no model/i.test(reason)) return { text: NO_BUILDER_MODEL, settings: true };
+  if (/no agent answers/i.test(reason)) {
+    return {
+      text: "No agent answers this conversation. Start a new one and choose who answers it.",
+      settings: false,
+    };
+  }
   if (/may not start runs/i.test(reason)) {
     return { text: "You can't start runs in this team. An admin can grant it.", settings: false };
   }
@@ -58,11 +74,13 @@ export function unansweredRefusal(reason: string): AskRefusal {
 export function askRefusal(err: unknown): AskRefusal {
   if (err instanceof Unanswered) return unansweredRefusal(err.reason);
   if (err instanceof ApiError) {
-    if (err.status === 409) return { text: NO_MODEL, settings: true };
     if (err.status === 403) {
       return { text: "You can't start runs in this team. An admin can grant it.", settings: false };
     }
-    if (err.status === 400 && err.message) {
+    if (err.status === 400 && NOT_TEAMS_AGENT.test(err.message)) {
+      return { text: "That agent is no longer in this team. Choose another.", settings: false };
+    }
+    if ((err.status === 400 || err.status === 409) && err.message) {
       // The brain names the rule in a sentence of its own.
       return { text: `The brain refused it: ${err.message}.`, settings: false };
     }

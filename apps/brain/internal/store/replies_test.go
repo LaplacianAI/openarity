@@ -355,6 +355,11 @@ func TestASocketsRepliesAreClaimedOnlyByItsHolder(t *testing.T) {
 	if _, err := s.pool.Exec(t.Context(), `UPDATE channels SET provider = 'whatsapp' WHERE id = $1`, other.channel.ID); err != nil {
 		t.Fatal(err)
 	}
+	// No bots on these channels made over: their conversations name their
+	// agent, as every channel's does.
+	for _, c := range []conversation{wa, other} {
+		exec(t, s, `UPDATE sessions SET agent_id = $2 WHERE id = $1`, c.session.ID, answeringAgent(t, s, c.team))
+	}
 	webReply := web.answered(t, s, "m-web", "hi")
 	waReply := wa.answered(t, s, "m-wa", "hi")
 	otherReply := other.answered(t, s, "m-other", "hi")

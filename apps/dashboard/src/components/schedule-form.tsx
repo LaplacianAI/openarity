@@ -9,7 +9,7 @@ import { type ReactNode, useId } from "react";
 import { Choice, Segments } from "@/components/choices";
 import { PlacePicker } from "@/components/place-picker";
 import { Field, TextArea } from "@/components/registry-bits";
-import { AgentField, UNITS, WhenField, ZoneField } from "@/components/schedule-fields";
+import { ScheduleAgentField, UNITS, WhenField, ZoneField } from "@/components/schedule-fields";
 import { Input } from "@/components/ui/input";
 import { MAX_OBJECTIVE, type ScheduleDraft, type WatcherDraft } from "@/lib/schedule-draft";
 
@@ -128,7 +128,11 @@ export function ScheduleForm({
         title="Who runs it"
         about="The hub hands work to the agent that fits, or one agent runs it alone."
       >
-        <AgentField teamId={teamId} value={draft.agent} onChange={(agent) => set({ agent })} />
+        <ScheduleAgentField
+          teamId={teamId}
+          value={draft.agent}
+          onChange={(agent) => set({ agent })}
+        />
       </FormSection>
       {editing ? null : (
         <FormSection
@@ -255,7 +259,11 @@ export function WatcherForm({
         title="Who runs it"
         about="The hub hands work to the agent that fits, or one agent runs it alone."
       >
-        <AgentField teamId={teamId} value={draft.agent} onChange={(agent) => set({ agent })} />
+        <ScheduleAgentField
+          teamId={teamId}
+          value={draft.agent}
+          onChange={(agent) => set({ agent })}
+        />
       </FormSection>
       {editing ? null : (
         <FormSection title="Where it answers" about="Fixed once it is made.">

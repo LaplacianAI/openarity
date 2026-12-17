@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
@@ -12,7 +13,8 @@ import (
 
 // A message in a builder conversation starts the builder, on the dashboard
 // channel, with nothing to post its answer to; in any other conversation it
-// starts the hub. Who answers is the session's, read as the run is made.
+// starts the agent the conversation was started with. Who answers is the
+// session's, read as the run is made.
 func TestAMessageStartsTheAgentItsConversationIsWith(t *testing.T) {
 	t.Parallel()
 
@@ -23,10 +25,16 @@ func TestAMessageStartsTheAgentItsConversationIsWith(t *testing.T) {
 		t.Fatalf("DashboardChannel: %v", err)
 	}
 	user := mustUser(t, s)
+	agent := insertAgent(t, s, team.ID, "triage")
 
 	for _, builder := range []bool{true, false} {
+		var with *uuid.UUID
+		if !builder {
+			with = &agent
+		}
 		session, err := s.EnsureSession(t.Context(), db.EnsureSessionParams{
 			TeamID: team.ID, ChannelID: ch.ID, ProviderRef: uuid.NewString(), Kind: "direct", UserID: &user, Builder: builder,
+			AgentID: with,
 		})
 		if err != nil {
 			t.Fatalf("EnsureSession: %v", err)
@@ -49,8 +57,8 @@ func TestAMessageStartsTheAgentItsConversationIsWith(t *testing.T) {
 			t.Errorf("the session is builder %v, want %v", session.Builder, builder)
 		case builder && (!run.Builder || run.Hub || run.AgentName != "builder" || run.AgentID != nil):
 			t.Errorf("a builder conversation started %+v, want the builder", run)
-		case !builder && (run.Builder || !run.Hub):
-			t.Errorf("a hub conversation started builder %v, hub %v; want the hub", run.Builder, run.Hub)
+		case !builder && (run.Builder || run.Hub || run.AgentID == nil || *run.AgentID != agent):
+			t.Errorf("an agent's conversation started builder %v, hub %v, agent %v; want its agent", run.Builder, run.Hub, run.AgentID)
 		case run.ReplyToChannel:
 			t.Error("a dashboard run replies to its channel; its stream is the answer")
 		case run.MessageID == nil || *run.MessageID != msg:
@@ -172,5 +180,87 @@ func TestOldBuilderConversationsMoveOntoTheDashboard(t *testing.T) {
 	}
 	if n := count(t, s, `SELECT count(*) FROM sessions WHERE id = $1 AND channel_id = $2`, builderOnly, dashboard); n != 1 {
 		t.Error("the moved conversation left the dashboard channel on the rollback")
+	}
+}
+
+// A conversation whose agent is deleted since it began is answered by
+// nobody: its agent_id goes null, and a message in it starts no run, rather
+// than another agent's or the hub's. The gateway tells the sender so.
+func TestAConversationWhoseAgentIsDeletedIsAnsweredByNobody(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	team := mustCreate(t, s, "platform "+uuid.NewString()[:8])
+	hub := insertAgent(t, s, team.ID, "hub")
+	setHub(t, s, team.ID, &hub)
+	ch, err := s.DashboardChannel(t.Context(), team.ID)
+	if err != nil {
+		t.Fatalf("DashboardChannel: %v", err)
+	}
+	user := mustUser(t, s)
+	agent := insertAgent(t, s, team.ID, "triage")
+	session, err := s.EnsureSession(t.Context(), db.EnsureSessionParams{
+		TeamID: team.ID, ChannelID: ch.ID, ProviderRef: uuid.NewString(), Kind: "direct", UserID: &user, AgentID: &agent,
+	})
+	if err != nil || session.AgentID == nil || *session.AgentID != agent {
+		t.Fatalf("EnsureSession = %+v, %v; want started with its agent", session, err)
+	}
+
+	// While it is there, a message starts its run: the control for the no
+	// run below.
+	first, err := s.InsertMessage(t.Context(), db.InsertMessageParams{
+		ChannelID: ch.ID, SessionID: session.ID, UserID: user, ExternalID: uuid.NewString(), Text: "triage this",
+	})
+	if err != nil {
+		t.Fatalf("InsertMessage: %v", err)
+	}
+	if run, err := s.CreateChannelRun(t.Context(), db.CreateChannelRunParams{
+		ID: uuid.New(), TeamID: team.ID, SessionID: session.ID, UserID: &user, Input: "triage this", MessageID: &first,
+	}); err != nil || run.AgentID == nil || *run.AgentID != agent {
+		t.Fatalf("CreateChannelRun before the delete = agent %v, %v; want its agent's run", run.AgentID, err)
+	}
+
+	if err := s.DeleteAgent(t.Context(), agent); err != nil {
+		t.Fatalf("DeleteAgent: %v", err)
+	}
+	got, err := s.GetSession(t.Context(), session.ID)
+	if err != nil || got.AgentID != nil {
+		t.Fatalf("the conversation after its agent's delete = agent %v, %v; want none", got.AgentID, err)
+	}
+	msg, err := s.InsertMessage(t.Context(), db.InsertMessageParams{
+		ChannelID: ch.ID, SessionID: session.ID, UserID: user, ExternalID: uuid.NewString(), Text: "still there?",
+	})
+	if err != nil {
+		t.Fatalf("InsertMessage: %v", err)
+	}
+	run, err := s.CreateChannelRun(t.Context(), db.CreateChannelRunParams{
+		ID: uuid.New(), TeamID: team.ID, SessionID: session.ID, UserID: &user, Input: "still there?", MessageID: &msg,
+	})
+	if !errors.Is(err, pgx.ErrNoRows) {
+		t.Errorf("CreateChannelRun = agent %v hub %v builder %v, %v; want no run", run.AgentID, run.Hub, run.Builder, err)
+	}
+}
+
+// TeamHasAgent is true for the team's own agent only: another team's, and
+// an id that is no agent, are false alike.
+func TestTeamHasAgentIsTheTeamsOwnOnly(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	mine, theirs := mustCreate(t, s, "platform "+uuid.NewString()[:8]), mustCreate(t, s, "other "+uuid.NewString()[:8])
+	own, foreign := insertAgent(t, s, mine.ID, "triage"), insertAgent(t, s, theirs.ID, "triage")
+	for _, c := range []struct {
+		name  string
+		agent uuid.UUID
+		want  bool
+	}{
+		{"its own", own, true},
+		{"another team's", foreign, false},
+		{"no agent", uuid.New(), false},
+	} {
+		has, err := s.TeamHasAgent(t.Context(), db.TeamHasAgentParams{ID: c.agent, TeamID: mine.ID})
+		if err != nil || has != c.want {
+			t.Errorf("%s: TeamHasAgent = %v, %v; want %v", c.name, has, err, c.want)
+		}
 	}
 }

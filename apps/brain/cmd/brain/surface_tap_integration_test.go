@@ -27,8 +27,15 @@ type sayReply struct {
 func TestATapTheGatewayRefusesSaysWhyAndStoresNothing(t *testing.T) {
 	b := newBrain(t, newScriptedLLM(t))
 
+	// The conversation is started with the agent that answers it.
+	var agent uuid.UUID
+	if err := b.raw.QueryRow(t.Context(), `
+		INSERT INTO agents (team_id, name, model_name, max_tokens, pattern, max_steps)
+		VALUES ($1, 'helper', 'test/model', 1024, 'react', 5) RETURNING id`, b.team).Scan(&agent); err != nil {
+		t.Fatalf("insert agent: %v", err)
+	}
 	status, raw := b.call(t, http.MethodPost, "/teams/"+b.team.String()+"/sessions",
-		map[string]any{"text": "what needs me?", "key": "start"})
+		map[string]any{"text": "what needs me?", "key": "start", "agent_id": agent})
 	if status != http.StatusCreated {
 		t.Fatalf("start: %d %s", status, raw)
 	}
@@ -37,12 +44,13 @@ func TestATapTheGatewayRefusesSaysWhyAndStoresNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The run working in the conversation shows a choice, as its ui event.
+	// The agent's run working in the conversation shows a choice, as its ui
+	// event.
 	runID := uuid.New()
 	if _, err := b.raw.Exec(t.Context(), `
-		INSERT INTO runs (id, team_id, session_id, root_run_id, agent_name, input, hub, status)
-		VALUES ($1, $2, $3, $1, 'hub', 'what needs me?', true, 'queued')`,
-		runID, b.team, started.SessionID); err != nil {
+		INSERT INTO runs (id, team_id, session_id, root_run_id, agent_id, agent_name, input, hub, status)
+		VALUES ($1, $2, $3, $1, $4, 'helper', 'what needs me?', false, 'queued')`,
+		runID, b.team, started.SessionID, agent); err != nil {
 		t.Fatalf("insert run: %v", err)
 	}
 	s, err := surface.Parse([]byte(pickOne), nil)
@@ -53,7 +61,7 @@ func TestATapTheGatewayRefusesSaysWhyAndStoresNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	payload, err := json.Marshal(map[string]any{"tool_call_id": "call-1", "agent": "hub", "spec": msg})
+	payload, err := json.Marshal(map[string]any{"tool_call_id": "call-1", "agent": "helper", "spec": msg})
 	if err != nil {
 		t.Fatal(err)
 	}

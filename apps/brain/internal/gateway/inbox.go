@@ -41,8 +41,8 @@ type Teams interface {
 type Runs interface {
 	MemberMay(ctx context.Context, arg db.MemberMayParams) (bool, error)
 	ActiveSessionRun(ctx context.Context, sessionID uuid.UUID) (uuid.UUID, error)
+	ActiveAgentRun(ctx context.Context, arg db.ActiveAgentRunParams) (uuid.UUID, error)
 	SteerTree(ctx context.Context, arg db.SteerTreeParams) (string, error)
-	HubCanRun(ctx context.Context, teamID uuid.UUID) (bool, error)
 	CreateChannelRun(ctx context.Context, arg db.CreateChannelRunParams) (db.Run, error)
 	BuilderCanRun(ctx context.Context, teamID uuid.UUID) (bool, error)
 	MarkMessageAsks(ctx context.Context, id uuid.UUID) error
@@ -300,6 +300,7 @@ func deliverOne(ctx context.Context, q Queries, ch Channel, m Delivery, from via
 		Kind:        string(m.Session.Kind),
 		UserID:      participant(m),
 		Builder:     m.Session.Builder,
+		AgentID:     m.Session.Agent,
 	})
 	if err != nil {
 		return Delivered{}, outcome{}, fmt.Errorf("resolve session %q: %w", m.Session.Ref, err)

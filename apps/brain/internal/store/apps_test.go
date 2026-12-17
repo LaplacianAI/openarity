@@ -340,6 +340,11 @@ func TestMCPAppsRollBack(t *testing.T) {
 	}
 	c := newConversation(t, s, "apps-down")
 	r := c.working(t, s, "m-1")
+	// Rolling back below the apps undoes every later migration too, the
+	// bots among them; migrating up again names each channel's agent from
+	// the team's hub agent (20261231093650), which a live team must have.
+	hub := insertAgent(t, s, c.team, "hub")
+	setHub(t, s, c.team, &hub)
 	for i, kind := range []string{"app", "app_called", "text", "reported", "approval_prompted"} {
 		if _, err := s.pool.Exec(t.Context(), `INSERT INTO run_events (run_id, seq, kind, payload) VALUES ($1, $2, $3, '{}')`,
 			r.ID, 900+i, kind); err != nil {

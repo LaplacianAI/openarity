@@ -1,17 +1,17 @@
 /**
  * Asking the team something: one of the four jobs the dashboard is for. The
- * question starts a conversation on the dashboard channel, the team's hub
- * answers it or hands the work on, and the asker lands on the conversation to
- * watch it work and to reply.
+ * question starts a conversation on the dashboard channel with the agent the
+ * asker chose, which answers it or hands the work on, and the asker lands on
+ * the conversation to watch it work and to reply.
  *
  * Offered on Home and in ⌘K, and only to someone who may start runs.
  */
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link } from "@tanstack/react-router";
 import { ArrowRight, TriangleAlert } from "lucide-react";
 import { useId, useState } from "react";
 
-import { type Progress, startConversation } from "@/api";
+import type { Progress } from "@/api";
+import { type Answerer, AnswererField, unchosen, useAnswerer } from "@/components/answerer";
 import {
   AttachButton,
   AttachedList,
@@ -20,45 +20,23 @@ import {
   useAttachments,
   useProgress,
 } from "@/components/attachments";
-import { useSendKeys } from "@/components/send-key";
+import { useSay } from "@/components/composer";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { Textarea } from "@/components/ui/input";
-import { type AskRefusal, askProblem, askRefusal, Unanswered } from "@/lib/ask";
-import { sendContent } from "@/lib/attach";
+import { type AskRefusal, askProblem, askRefusal } from "@/lib/ask";
 import { cn } from "@/lib/utils";
 
 /** What starting a run takes in a team. */
 export const RUN_WRITE = "run:write";
 
 /**
- * Starts a conversation with what was asked, and opens it once the brain has
- * stored it. Every list a new run or session would appear in is read again.
+ * Starts a conversation with what was asked, answered by the agent chosen,
+ * and opens it once the brain has stored it: a new conversation as the
+ * composer starts one (`useSay`).
  */
-export function useAsk(teamId: string, onProgress?: Progress) {
-  const qc = useQueryClient();
-  const navigate = useNavigate();
-  const keys = useSendKeys();
-  return useMutation({
-    mutationFn: async ({ text, files = [] }: { text: string; files?: File[] }) => {
-      const key = keys.keyFor(sendContent(text, files));
-      const said = await startConversation(teamId, { text, key }, files, onProgress);
-      // Stored, and nothing will answer it: say why here rather than open a
-      // conversation that will stay silent. Asked again, it is a new message.
-      if (said.unanswered) {
-        keys.done();
-        throw new Unanswered(said.unanswered);
-      }
-      return said;
-    },
-    onSuccess: (said) => {
-      keys.done();
-      void qc.invalidateQueries({ queryKey: ["runs", teamId] });
-      void qc.invalidateQueries({ queryKey: ["summary", teamId] });
-      void qc.invalidateQueries({ queryKey: ["sessions", teamId] });
-      void navigate({ to: "/ui/sessions/$sessionId", params: { sessionId: said.session_id } });
-    },
-  });
+export function useAsk(teamId: string, answerer: Answerer, onProgress?: Progress) {
+  return useSay(teamId, { kind: "start", answerer }, onProgress);
 }
 
 /** Ctrl+Enter, or ⌘+Enter on a Mac: Enter alone is a new line. */
@@ -94,14 +72,18 @@ export function Refusal({ refusal }: { refusal: AskRefusal }) {
 export function AskTeam({ teamId }: { teamId: string }) {
   const [input, setInput] = useState("");
   const progress = useProgress();
-  const ask = useAsk(teamId, progress.report);
+  const answerer = useAnswerer(teamId);
+  const ask = useAsk(teamId, answerer, progress.report);
   const a = useAttachments({ busy: ask.isPending, changed: () => ask.isError && ask.reset() });
   const id = useId();
 
   const question = input.trim();
   const problem = askProblem(question);
   const sendable =
-    (question !== "" || a.files.length > 0) && problem === null && a.refused.length === 0;
+    (question !== "" || a.files.length > 0) &&
+    problem === null &&
+    a.refused.length === 0 &&
+    answerer.agent !== null;
   const send = () => {
     if (!sendable || ask.isPending) return;
     progress.reset();
@@ -122,7 +104,7 @@ export function AskTeam({ teamId }: { teamId: string }) {
       <Field
         label="Ask the team"
         htmlFor={id}
-        hint="The hub answers, or hands the work to the agent that fits. You'll watch it work in the conversation, and can reply there. Ctrl+Enter or ⌘+Enter sends it."
+        hint="The agent you choose answers, or hands the work to one that fits. You'll watch it work in the conversation, and can reply there. Ctrl+Enter or ⌘+Enter sends it."
         error={problem}
       >
         <Textarea
@@ -151,9 +133,12 @@ export function AskTeam({ teamId }: { teamId: string }) {
             <RefusedFiles a={a} />
           ) : ask.isError ? (
             <Refusal refusal={askRefusal(ask.error)} />
+          ) : unchosen(answerer) ? (
+            <p className="text-muted-foreground">Choose who answers it, then ask.</p>
           ) : null}
         </div>
-        <div className="flex items-center gap-2 self-end sm:self-auto">
+        <div className="flex w-full flex-wrap items-center justify-end gap-2 sm:w-auto sm:flex-nowrap">
+          <AnswererField teamId={teamId} answerer={answerer} className="w-full sm:w-auto" />
           <AttachButton onPick={a.add} disabled={ask.isPending} size="icon-sm" />
           <Button type="submit" size="sm" loading={ask.isPending} disabled={!sendable}>
             Ask

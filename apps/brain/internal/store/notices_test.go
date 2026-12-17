@@ -233,8 +233,9 @@ func TestUpdatingAChannelChangesOnlyWhatWasSent(t *testing.T) {
 	s := queryStore(t)
 	team := mustCreate(t, s, "platform")
 	url := "https://example.com/replies"
+	agent := answeringAgent(t, s, team.ID)
 	ch, err := s.CreateChannel(t.Context(), db.CreateChannelParams{
-		TeamID: team.ID, Provider: "custom", Name: "support", ReplyUrl: &url,
+		TeamID: team.ID, Provider: "custom", Name: "support", ReplyUrl: &url, DefaultAgentID: &agent,
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -29,7 +29,7 @@ func TestACreatedChannelKeepsWhereItsRepliesGo(t *testing.T) {
 	s := &fakeStore{}
 	rec := call(t, s, newFakeSecrets(), &fakeAuthz{allowed: true}, memberOf(teamID, "admin"),
 		http.MethodPost, "/teams/"+teamID.String()+"/channels",
-		`{"provider":"custom","name":"support","reply_url":"  https://support.example.com/replies  "}`)
+		`{"agent_id":"6f1c2c2e-1111-4a5b-9c3d-0123456789ab","provider":"custom","name":"support","reply_url":"  https://support.example.com/replies  "}`)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("POST = %d, want 201 (%s)", rec.Code, rec.Body)
 	}
@@ -48,7 +48,7 @@ func TestAChannelWithNoReplyURLShowsNone(t *testing.T) {
 
 	teamID := uuid.New()
 	rec := call(t, &fakeStore{}, newFakeSecrets(), &fakeAuthz{allowed: true}, memberOf(teamID, "admin"),
-		http.MethodPost, "/teams/"+teamID.String()+"/channels", `{"provider":"custom","name":"support"}`)
+		http.MethodPost, "/teams/"+teamID.String()+"/channels", `{"agent_id":"6f1c2c2e-1111-4a5b-9c3d-0123456789ab","provider":"custom","name":"support"}`)
 	if strings.Contains(rec.Body.String(), `"reply_url"`) {
 		t.Errorf("response %s names a reply_url the channel does not have", rec.Body)
 	}
@@ -79,7 +79,7 @@ func TestARefusedReplyURLCreatesNothing(t *testing.T) {
 
 			teamID := uuid.New()
 			s := &fakeStore{}
-			body, _ := json.Marshal(map[string]string{"provider": "custom", "name": "support", "reply_url": raw})
+			body, _ := json.Marshal(map[string]string{"agent_id": "6f1c2c2e-1111-4a5b-9c3d-0123456789ab", "provider": "custom", "name": "support", "reply_url": raw})
 			rec := call(t, s, newFakeSecrets(), &fakeAuthz{allowed: true}, memberOf(teamID, "admin"),
 				http.MethodPost, "/teams/"+teamID.String()+"/channels", string(body))
 			if rec.Code != http.StatusBadRequest {
@@ -102,7 +102,7 @@ func TestAProviderThatCannotReplyTakesNoReplyURL(t *testing.T) {
 	p := providers{"custom": receiveOnly{custom.New()}}
 	rec := callWith(t, p, "", s, newFakeSecrets(), &fakeAuthz{allowed: true}, memberOf(teamID, "admin"),
 		http.MethodPost, "/teams/"+teamID.String()+"/channels",
-		`{"provider":"custom","name":"support","reply_url":"https://support.example.com/replies"}`)
+		`{"agent_id":"6f1c2c2e-1111-4a5b-9c3d-0123456789ab","provider":"custom","name":"support","reply_url":"https://support.example.com/replies"}`)
 	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "sends no replies") {
 		t.Errorf("POST = %d %q, want 400 naming the provider", rec.Code, rec.Body)
 	}
@@ -215,7 +215,7 @@ func TestAChannelSaysWhetherItsProviderCanReply(t *testing.T) {
 
 			teamID := uuid.New()
 			rec := callWith(t, p, "", &fakeStore{}, newFakeSecrets(), &fakeAuthz{allowed: true}, memberOf(teamID, "admin"),
-				http.MethodPost, "/teams/"+teamID.String()+"/channels", `{"provider":"custom","name":"support"}`)
+				http.MethodPost, "/teams/"+teamID.String()+"/channels", `{"agent_id":"6f1c2c2e-1111-4a5b-9c3d-0123456789ab","provider":"custom","name":"support"}`)
 			var out channel
 			if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
 				t.Fatalf("decode %s: %v", rec.Body, err)

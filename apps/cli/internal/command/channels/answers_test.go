@@ -15,7 +15,7 @@ func TestCreateSendsWhereItAnswersAndNoNotices(t *testing.T) {
 	routes["POST /teams/{id}/channels"] = clitest.Reply{Status: http.StatusCreated, Body: createdWithoutSecret}
 	script := clitest.Routes(t, routes)
 
-	out, err := clitest.Execute(t, commands, "channels", "create", "platform", "mine",
+	out, err := clitest.Execute(t, commands, "channels", "create", "platform", "mine", "--agent", testAgentID,
 		"--provider", "whatsapp", "--answers-in", " groups ", "--no-notify-strangers")
 	if err != nil {
 		t.Fatalf("channels create: %v\n%s", err, out)
@@ -32,7 +32,7 @@ func TestCreateWithoutThemSendsNeither(t *testing.T) {
 	routes["POST /teams/{id}/channels"] = clitest.Reply{Status: http.StatusCreated, Body: createdWithoutSecret}
 	script := clitest.Routes(t, routes)
 
-	if _, err := clitest.Execute(t, commands, "channels", "create", "platform", "bot", "--provider", "whatsapp"); err != nil {
+	if _, err := clitest.Execute(t, commands, "channels", "create", "platform", "bot", "--agent", testAgentID, "--provider", "whatsapp"); err != nil {
 		t.Fatal(err)
 	}
 	if body := postBody(t, script); strings.Contains(body, "answers_in") || strings.Contains(body, "notify_strangers") {
@@ -42,7 +42,7 @@ func TestCreateWithoutThemSendsNeither(t *testing.T) {
 
 func TestAPlaceItCannotAnswerIsRefusedBeforeAnythingIsSent(t *testing.T) {
 	for name, args := range map[string][]string{
-		"create": {"create", "platform", "mine", "--provider", "whatsapp", "--answers-in", "nowhere"},
+		"create": {"create", "platform", "mine", "--agent", testAgentID, "--provider", "whatsapp", "--answers-in", "nowhere"},
 		"update": {"update", "platform", "support", "--answers-in", "Groups"},
 	} {
 		script := clitest.Routes(t, updateRoutes(clitest.Reply{Status: http.StatusOK, Body: updated("")}))

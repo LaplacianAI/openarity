@@ -12,7 +12,11 @@ type channel struct {
 	Provider string    `json:"provider"`
 	Name     string    `json:"name"`
 	HookURL  string    `json:"hook_url,omitempty"`
-	ReplyURL string    `json:"reply_url,omitempty"`
+	// AgentID is the agent that answers it: its bot's, or a custom channel's
+	// default. The dashboard channel has none: each conversation on it is
+	// started with its own.
+	AgentID  *uuid.UUID `json:"agent_id,omitempty"`
+	ReplyURL string     `json:"reply_url,omitempty"`
 	// CanReply is whether the channel's provider sends replies at all, so a
 	// client offers reply_url only where it means something.
 	CanReply bool `json:"can_reply"`
@@ -67,6 +71,9 @@ type createRequest struct {
 	AnswersIn       *string `json:"answers_in,omitempty"`
 	NotifyStrangers *bool   `json:"notify_strangers,omitempty"`
 	TriggerWord     *string `json:"trigger_word,omitempty"`
+	// AgentID is the agent that answers: the channel's bot's, or a custom
+	// channel's default. Required: every channel names one.
+	AgentID *uuid.UUID `json:"agent_id,omitempty"`
 }
 
 // updateRequest changes what it names and nothing else.
@@ -77,6 +84,15 @@ type updateRequest struct {
 	AnswersIn       *string        `json:"answers_in"`
 	// TriggerWord sets the word; "" takes it away.
 	TriggerWord *string `json:"trigger_word"`
+	// AgentID gives the channel another agent to answer it: its bot's, or a
+	// custom channel's default, an agent of the team. Absent or null keeps it.
+	AgentID *uuid.UUID `json:"agent_id"`
+}
+
+// empty is whether the edit sends nothing to change.
+func (r updateRequest) empty() bool {
+	return !r.ReplyURL.Set && r.NotifyStrangers == nil && r.ReplyMode == nil && r.AnswersIn == nil &&
+		r.TriggerWord == nil && r.AgentID == nil
 }
 
 type created struct {

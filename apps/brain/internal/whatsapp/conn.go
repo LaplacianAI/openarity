@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"go.mau.fi/whatsmeow/store"
 	"go.mau.fi/whatsmeow/types"
@@ -70,6 +71,10 @@ type settings struct {
 	notifyStrangers bool
 	answersIn       string
 	triggerWord     *string
+	// botID is the channel's bot, which the device's messages come to, and
+	// agentID the agent it speaks for; nil is the hub.
+	botID   uuid.UUID
+	agentID *uuid.UUID
 	// sharedWords are the other channels' on this number, "" for one with
 	// none; empty when the number is this channel's alone.
 	sharedWords []string
@@ -94,13 +99,18 @@ func (c *conn) setSettings(s settings) {
 	c.settings = s
 }
 
-// current is the channel as the gateway takes a message for it now.
-func (c *conn) current() db.Channel {
+// current is the channel and its bot as the gateway takes a message for
+// them now.
+func (c *conn) current() gateway.Target {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	ch := c.channel
-	ch.NotifyStrangers, ch.AnswersIn, ch.TriggerWord = c.settings.notifyStrangers, c.settings.answersIn, c.settings.triggerWord
-	return ch
+	ch.NotifyStrangers = c.settings.notifyStrangers
+	bot := db.Bot{
+		ID: c.settings.botID, TeamID: ch.TeamID, ChannelID: ch.ID, AgentID: c.settings.agentID,
+		AnswersIn: c.settings.answersIn, TriggerWord: c.settings.triggerWord,
+	}
+	return gateway.Target{Channel: ch, Bot: &bot}
 }
 
 // quoted is a message the device received, kept so an answer can quote it:

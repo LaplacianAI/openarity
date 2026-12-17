@@ -127,7 +127,7 @@ func TestCreateSendsTheReplyURLOnlyWhenGiven(t *testing.T) {
 	script := clitest.Routes(t, routes)
 
 	if out, err := clitest.Execute(t, commands,
-		"channels", "create", "platform", "support", "--provider", "custom", "--reply-url", repliesTo); err != nil {
+		"channels", "create", "platform", "support", "--agent", testAgentID, "--provider", "custom", "--reply-url", repliesTo); err != nil {
 		t.Fatalf("channels create --reply-url: %v\n%s", err, out)
 	}
 	if body := postBody(t, script); !strings.Contains(body, `"reply_url":"`+repliesTo+`"`) {
@@ -232,4 +232,73 @@ func TestUpdateRefusesAModeItDoesNotKnow(t *testing.T) {
 	if len(script.All()) != 0 {
 		t.Errorf("made %d calls before refusing", len(script.All()))
 	}
+}
+
+// --agent gives the channel another agent, sent by id; an empty one sends
+// nothing.
+func TestUpdateGivesTheChannelAnotherAgent(t *testing.T) {
+	script := clitest.Routes(t, updateRoutes(clitest.Reply{Status: http.StatusOK, Body: updated("")}))
+
+	out, err := clitest.Execute(t, commands, "channels", "update", "platform", "support", "--agent", testAgentID)
+	if err != nil {
+		t.Fatalf("channels update --agent: %v\n%s", err, out)
+	}
+	if body := patchBody(t, script); body != `{"agent_id":"`+testAgentID+`"}` {
+		t.Errorf("sent %s, want the agent's id alone", body)
+	}
+	if !strings.Contains(out, "answered by") {
+		t.Errorf("output does not say who answers:\n%s", out)
+	}
+
+	clitest.Routes(t, updateRoutes(clitest.Reply{Status: http.StatusOK, Body: updated("")}))
+	if _, err := clitest.Execute(t, commands, "channels", "update", "platform", "support", "--agent", " "); err == nil ||
+		!strings.Contains(err.Error(), "--agent cannot be empty") {
+		t.Errorf("err = %v, want --agent cannot be empty", err)
+	}
+}
+
+// triageAgents is the team's agents as the brain lists them: one, triage,
+// whose id is testAgentID.
+const triageAgents = `{"items":[{"id":"` + testAgentID + `","team_id":"` + teamID + `","name":"triage",
+  "kind":"custom","model":{"name":"m","max_tokens":1024},"pattern":"react",
+  "created_at":"2026-10-01T00:00:00Z","updated_at":"2026-10-01T00:00:00Z"}]}`
+
+// --agent takes a name as well as an id: create and update look the name up
+// among the team's agents and send its id.
+func TestTheAgentIsNamedByName(t *testing.T) {
+	withAgents := func(routes map[string]clitest.Reply) map[string]clitest.Reply {
+		routes["GET /teams/{id}/agents"] = clitest.Reply{Status: http.StatusOK, Body: triageAgents}
+		return routes
+	}
+
+	t.Run("create", func(t *testing.T) {
+		routes := withAgents(teamRoute())
+		routes["POST /teams/{id}/channels"] = clitest.Reply{Status: http.StatusCreated, Body: createdWithSecret}
+		script := clitest.Routes(t, routes)
+		if out, err := clitest.Execute(t, commands,
+			"channels", "create", "platform", "support", "--agent", "triage", "--provider", "custom"); err != nil {
+			t.Fatalf("channels create --agent triage: %v\n%s", err, out)
+		}
+		if body := postBody(t, script); !strings.Contains(body, `"agent_id":"`+testAgentID+`"`) {
+			t.Errorf("sent %s, want triage's id", body)
+		}
+	})
+
+	t.Run("update", func(t *testing.T) {
+		script := clitest.Routes(t, withAgents(updateRoutes(clitest.Reply{Status: http.StatusOK, Body: updated("")})))
+		if out, err := clitest.Execute(t, commands, "channels", "update", "platform", "support", "--agent", "triage"); err != nil {
+			t.Fatalf("channels update --agent triage: %v\n%s", err, out)
+		}
+		if body := patchBody(t, script); body != `{"agent_id":"`+testAgentID+`"}` {
+			t.Errorf("sent %s, want triage's id alone", body)
+		}
+	})
+
+	t.Run("an unknown name", func(t *testing.T) {
+		clitest.Routes(t, withAgents(updateRoutes(clitest.Reply{Status: http.StatusOK, Body: updated("")})))
+		if _, err := clitest.Execute(t, commands, "channels", "update", "platform", "support", "--agent", "nope"); err == nil ||
+			!strings.Contains(err.Error(), "oa agents list") {
+			t.Errorf("err = %v, want a pointer to oa agents list", err)
+		}
+	})
 }

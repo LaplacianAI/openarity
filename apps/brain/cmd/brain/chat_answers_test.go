@@ -56,12 +56,12 @@ func newChatWorld(t *testing.T, role string) *chatWorld {
 	w := &chatWorld{runWorld: newRunWorld(t), runs: &resumes{}}
 	replies := "https://replies.example/support"
 	ch, err := w.store.CreateChannel(t.Context(), db.CreateChannelParams{
-		TeamID: w.team, Provider: "custom", Name: "support", ReplyUrl: &replies,
+		TeamID: w.team, Provider: "custom", Name: "support", ReplyUrl: &replies, DefaultAgentID: &w.agent,
 	})
 	if err != nil {
 		t.Fatalf("CreateChannel: %v", err)
 	}
-	w.channel = gateway.Channel{ID: ch.ID, TeamID: w.team}
+	w.channel = gateway.Channel{ID: ch.ID, TeamID: w.team, AgentID: &w.agent}
 	w.member(t, w.user, role)
 	if err := w.raw.QueryRow(t.Context(), `
 		INSERT INTO sessions (team_id, channel_id, provider_ref, kind, user_id)
@@ -70,9 +70,11 @@ func newChatWorld(t *testing.T, role string) *chatWorld {
 	}
 	w.run = uuid.New()
 	if _, err := w.raw.Exec(t.Context(), `
-		INSERT INTO runs (id, team_id, session_id, root_run_id, agent_name, input, hub, reply_to_channel, user_id, status, waiting_since)
-		VALUES ($1, $2, $3, $1, 'hub', 'open an issue about the disk', true, true, $4, 'waiting', now())`,
-		w.run, w.team, w.session, w.user); err != nil {
+		INSERT INTO runs (id, team_id, session_id, root_run_id, agent_id, agent_name, input, hub, reply_to_channel,
+		                  user_id, status, waiting_since, transcript)
+		VALUES ($1, $2, $3, $1, $5, 'triage', 'open an issue about the disk', false, true, $4, 'waiting', now(),
+		        agent_transcript($3, $5, false, false))`,
+		w.run, w.team, w.session, w.user, w.agent); err != nil {
 		t.Fatalf("insert run: %v", err)
 	}
 	return w
@@ -842,36 +844,5 @@ func TestAVoteTakenBackOrDeliveredAgainIsNotStored(t *testing.T) {
 	}
 	if n := w.notices(t); len(n) != 1 {
 		t.Errorf("notices %+v, want only the decision's", n)
-	}
-}
-
-// A hub changed while its run works does not start the new hub beside it in a
-// chat: the chat's message steers the run at work, whoever's it is, and
-// nothing new is started.
-func TestAHubChangedMidRunLeavesTheChatWithTheRunAtWork(t *testing.T) {
-	w := newChatWorld(t, "member")
-	key := "session:" + w.session.String() + ":agent:orchestrator"
-	if _, err := w.raw.Exec(t.Context(),
-		`UPDATE runs SET status = 'queued', waiting_since = NULL, transcript = $2 WHERE id = $1`, w.run, key); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := w.raw.Exec(t.Context(), `
-		INSERT INTO team_settings (team_id, hub_agent_id) VALUES ($1, $2)
-		ON CONFLICT (team_id) DO UPDATE SET hub_agent_id = excluded.hub_agent_id`, w.team, w.agent); err != nil {
-		t.Fatal(err)
-	}
-
-	w.say(t, w.user, "m-1", "use the second disk", nil)
-
-	if n := w.count(t, "runs"); n != 1 {
-		t.Errorf("%d runs; want only the one at work", n)
-	}
-	var steers int
-	if err := w.raw.QueryRow(t.Context(),
-		`SELECT count(*) FROM agent_steers WHERE session = $1`, key).Scan(&steers); err != nil {
-		t.Fatal(err)
-	}
-	if steers != 1 {
-		t.Errorf("%d steers on the run's transcript; want the message", steers)
 	}
 }

@@ -5,6 +5,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
 )
 
 // channelBots is 20261231093000_channel_bots.sql, which gives each channel
@@ -201,10 +203,11 @@ func TestABotBelongsToItsTeamAndPicksOneAgent(t *testing.T) {
 		}
 	}
 	for _, c := range []struct{ name, sql, want string }{
-		{"an empty name", `INSERT INTO bots (team_id, channel_id, name) VALUES ($1, $2, '')`, "bots_name_present"},
-		{"an empty bot user", `INSERT INTO bots (team_id, channel_id, name, bot_ref) VALUES ($1, $2, 'bot', '')`, "bots_ref_present"},
+		{"an empty name", `INSERT INTO bots (team_id, channel_id, agent_id, name) VALUES ($1, $2, $3, '')`, "bots_name_present"},
+		{"an empty bot user", `INSERT INTO bots (team_id, channel_id, agent_id, name, bot_ref) VALUES ($1, $2, $3, 'bot', '')`, "bots_ref_present"},
+		{"no agent", `INSERT INTO bots (team_id, channel_id, name) VALUES ($1, $2, 'bot' || $3::text)`, "bots_agent_present"},
 	} {
-		_, err := s.pool.Exec(t.Context(), c.sql, f.team, f.channel)
+		_, err := s.pool.Exec(t.Context(), c.sql, f.team, f.channel, f.agent)
 		if got := constraintName(err); got != c.want {
 			t.Errorf("%s: refused by %q, want %q", c.name, got, c.want)
 		}
@@ -219,7 +222,7 @@ func TestABotBelongsToItsTeamAndPicksOneAgent(t *testing.T) {
 	if got := insertBot(t, s, f.team, f.channel, &f.agent, nil); got != "bots_channel_agent_key" {
 		t.Errorf("a second bot for the agent: refused by %q, want bots_channel_agent_key", got)
 	}
-	if got := insertBot(t, s, f.team, f.channel, nil, ptr("BILL")); got != "bots_channel_word_key" {
+	if got := insertBot(t, s, f.team, f.channel, new(insertAgent(t, s, f.team, "second")), ptr("BILL")); got != "bots_channel_word_key" {
 		t.Errorf("the word again in capitals: refused by %q, want bots_channel_word_key", got)
 	}
 	if n := scalar[int](t, s, `SELECT count(*) FROM bots WHERE channel_id = $1`, f.channel); n != 1 {
@@ -227,29 +230,25 @@ func TestABotBelongsToItsTeamAndPicksOneAgent(t *testing.T) {
 	}
 }
 
-// A channel has one bot for the hub, with a word or without, beside its
-// agents' bots; another channel has a hub's bot of its own.
-func TestAChannelHasOneHubBot(t *testing.T) {
+// A bot always names its agent: none is refused when it is made and when
+// it is changed, and the hub has no bot of its own.
+func TestABotAlwaysNamesItsAgent(t *testing.T) {
 	t.Parallel()
 	s := queryStore(t)
 	f := newBotFixture(t, s)
 
-	if got := insertBot(t, s, f.team, f.channel, nil, ptr("help")); got != "" {
-		t.Fatalf("the hub's bot was refused by %q", got)
-	}
-	for _, word := range []*string{nil, ptr("other")} {
-		if got := insertBot(t, s, f.team, f.channel, nil, word); got != "bots_channel_hub_key" {
-			t.Errorf("a second hub bot (word %q): refused by %q, want bots_channel_hub_key", deref(word), got)
-		}
+	if got := insertBot(t, s, f.team, f.channel, nil, ptr("help")); got != "bots_agent_present" {
+		t.Errorf("a bot with no agent: refused by %q, want bots_agent_present", got)
 	}
 	if got := insertBot(t, s, f.team, f.channel, &f.agent, nil); got != "" {
-		t.Errorf("an agent's bot beside the hub's: refused by %q", got)
+		t.Fatalf("a bot of the agent was refused by %q", got)
 	}
-	if got := insertBot(t, s, f.otherTeam, f.otherChannel, nil, nil); got != "" {
-		t.Errorf("another channel's hub bot: refused by %q", got)
+	_, err := s.pool.Exec(t.Context(), `UPDATE bots SET agent_id = NULL WHERE channel_id = $1`, f.channel)
+	if got := constraintName(err); got != "bots_agent_present" {
+		t.Errorf("taking a bot's agent away: refused by %q, want bots_agent_present", got)
 	}
-	if n := scalar[int](t, s, `SELECT count(*) FROM bots WHERE channel_id IN ($1, $2)`, f.channel, f.otherChannel); n != 3 {
-		t.Errorf("%d bots, want the hub's and the agent's here and the hub's there", n)
+	if n := scalar[int](t, s, `SELECT count(*) FROM pg_indexes WHERE indexname = 'bots_channel_hub_key'`); n != 0 {
+		t.Error("the hub's bot key is still there")
 	}
 }
 
@@ -294,7 +293,8 @@ func TestAChannelsDefaultAgentIsItsTeams(t *testing.T) {
 	t.Parallel()
 	s := queryStore(t)
 	f := newBotFixture(t, s)
-	custom := insertCustomChannel(t, s, f.team, "orders", nil)
+	answering := answeringAgent(t, s, f.team)
+	custom := insertCustomChannel(t, s, f.team, "orders", &answering)
 
 	_, err := s.pool.Exec(t.Context(), `UPDATE channels SET account_ref = '' WHERE id = $1`, f.channel)
 	if got := constraintName(err); got != "channels_account_ref_present" {
@@ -332,6 +332,61 @@ func TestAConversationsAgentIsOfItsOwnTeam(t *testing.T) {
 	if got := scalar[*uuid.UUID](t, s, `SELECT agent_id FROM sessions WHERE id = $1`, session); got != nil {
 		t.Errorf("the conversation still names the deleted agent %s", got)
 	}
+}
+
+// The migrations that made and moved bots give one to exactly the channels
+// whose provider the gateway says has bots (gateway.HasBots): the rule is
+// said in Go and in the migrations' SQL, and this holds them to one list by
+// what they do, for channels made before the bots table and between its two
+// parts alike.
+func TestTheMigrationsGiveBotsWhereTheGatewayLooksForThem(t *testing.T) {
+	s := migrationStore(t)
+	p, err := s.provider()
+	if err != nil {
+		t.Fatalf("provider: %v", err)
+	}
+	providers := []string{"slack", "telegram", "whatsapp", "custom", "dashboard"}
+	made := func(team uuid.UUID) map[uuid.UUID]string {
+		got := map[uuid.UUID]string{}
+		for _, prov := range providers {
+			id := scalar[uuid.UUID](t, s, `SELECT id FROM channels WHERE team_id = $1 AND provider = $2`, team, prov)
+			got[id] = prov
+		}
+		return got
+	}
+	team := func(name string) uuid.UUID {
+		id := scalar[uuid.UUID](t, s, `INSERT INTO teams (name) VALUES ($1) RETURNING id`, name)
+		for _, prov := range providers {
+			exec(t, s, `INSERT INTO channels (team_id, provider, name)
+				SELECT $1, $2::text, $2::text WHERE NOT EXISTS
+				  (SELECT 1 FROM channels WHERE team_id = $1 AND provider = $2::text)`, id, prov)
+		}
+		return id
+	}
+	check := func(when string, channels map[uuid.UUID]string) {
+		t.Helper()
+		for id, prov := range channels {
+			has := scalar[int](t, s, `SELECT count(*) FROM bots WHERE channel_id = $1`, id) == 1
+			if has != gateway.HasBots(prov) {
+				t.Errorf("%s: a %s channel has a bot %v; gateway.HasBots says %v", when, prov, has, gateway.HasBots(prov))
+			}
+		}
+	}
+
+	if _, err := p.UpTo(t.Context(), beforeChannelBots); err != nil {
+		t.Fatalf("UpTo(%d): %v", beforeChannelBots, err)
+	}
+	before := made(team("before"))
+	if _, err := p.UpTo(t.Context(), channelBots); err != nil {
+		t.Fatalf("UpTo(%d): %v", channelBots, err)
+	}
+	check("the backfill", before)
+
+	between := made(team("between"))
+	if _, err := p.UpTo(t.Context(), botSettings); err != nil {
+		t.Fatalf("UpTo(%d): %v", botSettings, err)
+	}
+	check("the second copy", between)
 }
 
 // A team's delete takes its agents with the rows that name them, in one

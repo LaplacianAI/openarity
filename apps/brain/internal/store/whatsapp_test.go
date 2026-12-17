@@ -305,9 +305,7 @@ func TestTheWhatsAppAccountsRollBack(t *testing.T) {
 			t.Errorf("rolled back, %q still finds %d", q, n)
 		}
 	}
-	if _, err := s.Migrate(t.Context()); err != nil {
-		t.Fatalf("Migrate after Rollback: %v", err)
-	}
+	migrateAgain(t, s)
 }
 
 // Asking to pair works before any role has made the row, and each request
@@ -358,7 +356,7 @@ func onNumber(t *testing.T, s *Store, ch db.Channel, phone string, device int, w
 		`UPDATE whatsapp_accounts SET state = 'connected', jid = $2, phone = $3 WHERE channel_id = $1`, ch.ID, jid, phone); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.pool.Exec(t.Context(), `UPDATE channels SET trigger_word = $2 WHERE id = $1`, ch.ID, word); err != nil {
+	if _, err := s.pool.Exec(t.Context(), `UPDATE bots SET trigger_word = $2 WHERE id = $1`, ch.ID, word); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -404,12 +402,12 @@ func TestAWordIsChangedWithItsNumberHeld(t *testing.T) {
 	onNumber(t, s, b, phone, 2, nil)
 
 	refused := errors.New("refused")
-	_, err := s.UpdateChannelOnItsNumber(t.Context(), db.UpdateChannelParams{ID: a.ID, TeamID: a.TeamID, TriggerWord: new("@Dhars")},
+	_, _, err := s.UpdateChannelOnItsNumber(t.Context(), db.UpdateChannelParams{ID: a.ID, TeamID: a.TeamID}, db.UpdateBotParams{TriggerWord: new("@Dhars")},
 		func([]db.ListWhatsAppSharersRow) error { return refused })
 	if !errors.Is(err, refused) {
 		t.Fatalf("err = %v", err)
 	}
-	if n := count(t, s, `SELECT count(*) FROM channels WHERE id = '`+a.ID.String()+`' AND trigger_word IS NOT NULL`); n != 0 {
+	if n := count(t, s, `SELECT count(*) FROM bots WHERE id = '`+a.ID.String()+`' AND trigger_word IS NOT NULL`); n != 0 {
 		t.Error("a refused change was written")
 	}
 
@@ -418,13 +416,13 @@ func TestAWordIsChangedWithItsNumberHeld(t *testing.T) {
 	inside, release := make(chan struct{}), make(chan struct{})
 	var wg sync.WaitGroup
 	wg.Go(func() {
-		_, _ = s.UpdateChannelOnItsNumber(t.Context(), db.UpdateChannelParams{ID: a.ID, TeamID: a.TeamID, TriggerWord: new("@Dhars")},
+		_, _, _ = s.UpdateChannelOnItsNumber(t.Context(), db.UpdateChannelParams{ID: a.ID, TeamID: a.TeamID}, db.UpdateBotParams{TriggerWord: new("@Dhars")},
 			func([]db.ListWhatsAppSharersRow) error { close(inside); <-release; return nil })
 	})
 	<-inside
 	seen := make(chan []db.ListWhatsAppSharersRow, 1)
 	wg.Go(func() {
-		_, _ = s.UpdateChannelOnItsNumber(t.Context(), db.UpdateChannelParams{ID: b.ID, TeamID: b.TeamID, TriggerWord: new("@Fduv")},
+		_, _, _ = s.UpdateChannelOnItsNumber(t.Context(), db.UpdateChannelParams{ID: b.ID, TeamID: b.TeamID}, db.UpdateBotParams{TriggerWord: new("@Fduv")},
 			func(others []db.ListWhatsAppSharersRow) error { seen <- others; return nil })
 	})
 	// b must wait while a holds the number: a check that runs now reads the
@@ -441,5 +439,34 @@ func TestAWordIsChangedWithItsNumberHeld(t *testing.T) {
 	others := <-seen
 	if len(others) != 1 || others[0].TriggerWord == nil || *others[0].TriggerWord != "@Dhars" {
 		t.Errorf("b's check saw %+v; want a's word, committed before it ran", others)
+	}
+}
+
+// A number whose channel has lost its bot is passed over by the lease and
+// listed for the role to report; one with its bot is leased and not listed.
+func TestANumberWithoutABotIsListedNotLeased(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	whole, broken := waChannel(t, s), waChannel(t, s)
+	exec(t, s, `DELETE FROM bots WHERE id = $1`, broken.ID)
+
+	got := leased(t, s, "test/botless", 60, whole.ID, broken.ID)
+	if _, ok := got[whole.ID]; !ok {
+		t.Error("the number with its bot was not leased")
+	}
+	if _, ok := got[broken.ID]; ok {
+		t.Error("the number without a bot was leased")
+	}
+	ids, err := s.WhatsAppAccountsWithoutBot(t.Context())
+	if err != nil {
+		t.Fatalf("WhatsAppAccountsWithoutBot: %v", err)
+	}
+	listed := map[uuid.UUID]bool{}
+	for _, id := range ids {
+		listed[id] = true
+	}
+	if !listed[broken.ID] || listed[whole.ID] {
+		t.Errorf("listed %v; want the number without a bot, not the other", ids)
 	}
 }

@@ -10,22 +10,34 @@ ON CONFLICT (channel_id) DO NOTHING;
 -- A role takes the accounts nobody holds, or whose holder stopped renewing,
 -- and renews its own. Two roles at once each wait on the row's lock, and the
 -- second finds it fresh and held. A deleted team's are not taken: its
--- channels take no messages.
+-- channels take no messages, nor one without its bot, a fault that
+-- WhatsAppAccountsWithoutBot reports.
 -- name: LeaseWhatsAppAccounts :many
 UPDATE whatsapp_accounts a
 SET held_by = sqlc.arg('holder')::text, heartbeat_at = now()
 FROM channels c
 JOIN teams t ON t.id = c.team_id AND t.deleted_at IS NULL
+JOIN bots b ON b.id = c.id
 WHERE a.channel_id = c.id
   AND (a.held_by = sqlc.arg('holder')::text OR a.held_by IS NULL
        OR a.heartbeat_at < now() - make_interval(secs => sqlc.arg('stale_seconds')::float8))
-RETURNING a.channel_id, c.team_id, c.notify_strangers, c.answers_in, c.trigger_word,
+RETURNING a.channel_id, c.team_id, c.notify_strangers, b.id AS bot_id, b.answers_in, b.trigger_word, b.agent_id,
           a.state, a.jid, a.pair_seq, a.pair_seen, a.pair_method, a.pair_phone,
           -- The words of the other channels linked to this number, '' for one
           -- with none: every message reaches each, so the words decide which.
-          ARRAY(SELECT coalesce(oc.trigger_word, '')
-                FROM whatsapp_accounts o JOIN channels oc ON oc.id = o.channel_id
+          ARRAY(SELECT coalesce(ob.trigger_word, '')
+                FROM whatsapp_accounts o JOIN bots ob ON ob.id = o.channel_id
                 WHERE o.phone = a.phone AND o.channel_id <> a.channel_id)::text[] AS shared_words;
+
+-- The live team's numbers the lease passes over because their channel has
+-- no bot: never so but by a fault, which the role logs rather than leave a
+-- number unconnected with nothing said.
+-- name: WhatsAppAccountsWithoutBot :many
+SELECT a.channel_id FROM whatsapp_accounts a
+JOIN channels c ON c.id = a.channel_id
+JOIN teams t ON t.id = c.team_id AND t.deleted_at IS NULL
+WHERE NOT EXISTS (SELECT 1 FROM bots b WHERE b.id = c.id)
+ORDER BY a.channel_id;
 
 -- A role stopping lets its accounts go, so another takes them at once.
 -- name: ReleaseWhatsAppAccounts :exec
@@ -97,10 +109,10 @@ FROM whatsapp_accounts WHERE channel_id = sqlc.arg('channel_id');
 -- The words of the other channels linked to a channel's number, as the lease
 -- reads them, for a channel just linked.
 -- name: WhatsAppSharedWords :many
-SELECT coalesce(oc.trigger_word, '')::text
+SELECT coalesce(ob.trigger_word, '')::text
 FROM whatsapp_accounts a
 JOIN whatsapp_accounts o ON o.phone = a.phone AND o.channel_id <> a.channel_id
-JOIN channels oc ON oc.id = o.channel_id
+JOIN bots ob ON ob.id = o.channel_id
 WHERE a.channel_id = $1;
 
 -- LockWhatsAppNumber holds every account on a channel's number, in one order,
@@ -114,9 +126,10 @@ FOR UPDATE;
 
 -- The other channels linked to a channel's number, and their words.
 -- name: ListWhatsAppSharers :many
-SELECT o.channel_id, oc.team_id, oc.name, oc.trigger_word
+SELECT o.channel_id, oc.team_id, oc.name, ob.trigger_word
 FROM whatsapp_accounts a
 JOIN whatsapp_accounts o ON o.phone = a.phone AND o.channel_id <> a.channel_id
 JOIN channels oc ON oc.id = o.channel_id
+JOIN bots ob ON ob.id = o.channel_id
 WHERE a.channel_id = $1
 ORDER BY oc.name, o.channel_id;

@@ -83,6 +83,10 @@ type sayRequest struct {
 	// Builder starts the conversation as the builder's. Only a start may say
 	// it: who answers a conversation is decided when it begins.
 	Builder bool `json:"builder"`
+	// AgentID starts the conversation as this agent's, an agent of the team.
+	// A start names one or Builder, never both; a message in a conversation
+	// already begun names neither.
+	AgentID *uuid.UUID `json:"agent_id"`
 	// Choice answers a surface a run showed in this conversation by choosing
 	// in it, as a tap on a channel does; the brain words it, so Text is empty.
 	Choice *sayChoice `json:"choice"`

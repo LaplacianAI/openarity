@@ -106,7 +106,7 @@ function Home() {
           ) : (
             <LastFailure teamId={teamId} />
           )}
-          <HubRuns teamId={teamId} />
+          <AskedRuns teamId={teamId} />
         </div>
         <div className="min-w-0 space-y-8">
           <Waiting teamId={teamId} waiting={summary.data?.waiting_senders ?? null} />
@@ -252,19 +252,23 @@ function LastFailure({ teamId }: { teamId: string }) {
   );
 }
 
-/** What the team was last asked, as the hub answered it. */
-function HubRuns({ teamId }: { teamId: string }) {
+/**
+ * What the team was last asked, whichever agent answered it: each
+ * conversation and channel names its own, so the hub's runs alone would miss
+ * nearly all of it. The builder's are its own screen's.
+ */
+function AskedRuns({ teamId }: { teamId: string }) {
   const runs = useQuery({
-    queryKey: ["runs", teamId, "home", "hub"],
-    queryFn: () => listTeamRuns(teamId, null, { hub: true, limit: FEW }),
+    queryKey: ["runs", teamId, "home", "asked"],
+    queryFn: () => listTeamRuns(teamId, null, { builder: false, limit: FEW }),
   });
   return (
     <Block
-      id="hub"
+      id="asked"
       title="Asked of the team"
       more={
         runs.data?.next_cursor ? (
-          <Link to="/ui/runs" search={{ who: "hub" }} className={viewAll}>
+          <Link to="/ui/runs" className={viewAll}>
             View all
             <ArrowRight aria-hidden className="size-3" />
           </Link>
@@ -274,14 +278,14 @@ function HubRuns({ teamId }: { teamId: string }) {
       {runs.isPending ? (
         <Rows />
       ) : runs.isError ? (
-        <ErrorState what="the hub's runs" error={runs.error} onRetry={() => runs.refetch()} />
+        <ErrorState what="the latest runs" error={runs.error} onRetry={() => runs.refetch()} />
       ) : runs.data.items.length === 0 ? (
         <EmptyState
           title="Nobody has asked the team yet"
-          body="A question for the team goes to its hub, which answers or hands the work to the agent that fits. Its runs are listed here."
+          body="A question goes to the agent you choose, which answers or hands the work to one that fits. Its runs are listed here."
         />
       ) : (
-        <RunTable runs={runs.data.items} label="The hub's latest runs" />
+        <RunTable runs={runs.data.items} label="The team's latest runs" />
       )}
     </Block>
   );

@@ -208,7 +208,8 @@ func TestARunsPlaceCountsItsTeamsRunsQueuedOrRunning(t *testing.T) {
 	}
 	// InsertQueuedReply's rule: a custom channel with a reply URL says; one
 	// with none has nowhere to post the line, so no check is queued for it.
-	f.mustExec(t, `UPDATE channels SET provider = 'custom', reply_url = 'https://example.test/hook'
+	f.mustExec(t, `UPDATE channels SET provider = 'custom', reply_url = 'https://example.test/hook',
+			default_agent_id = (SELECT agent_id FROM runs WHERE id = $1)
 		WHERE id = (SELECT channel_id FROM sessions WHERE id = (SELECT session_id FROM runs WHERE id = $1))`, f.run)
 	if p, err := f.store.QueuePlace(t.Context(), f.run); err != nil || !p.Says {
 		t.Errorf("a custom channel with a reply URL: %+v (%v), want it to say", p, err)

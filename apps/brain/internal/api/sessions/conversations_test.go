@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -12,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/auth"
@@ -103,7 +105,7 @@ func TestStartingAConversationDeliversItsFirstMessageToTheDashboard(t *testing.T
 	run := uuid.New()
 	f.inbox.out = gateway.Delivered{Session: uuid.New(), Message: uuid.New(), Run: run}
 
-	rec := f.do(t, http.MethodPost, f.teamSessions(), sayRequest{Text: "why did the deploy fail?", Key: "k1"})
+	rec := f.do(t, http.MethodPost, f.teamSessions(), sayRequest{Text: "why did the deploy fail?", Key: "k1", AgentID: &f.agentID})
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body)
 	}
@@ -140,12 +142,92 @@ func TestASendRetriedWithItsKeyAnswersWhatWasStored(t *testing.T) {
 	f.store.messages = append(f.store.messages, first)
 	f.inbox.out = gateway.Delivered{Session: first.SessionID}
 
-	rec := f.do(t, http.MethodPost, f.teamSessions(), sayRequest{Text: "again", Key: "k1"})
+	rec := f.do(t, http.MethodPost, f.teamSessions(), sayRequest{Text: "again", Key: "k1", AgentID: &f.agentID})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body)
 	}
 	if got := decodeSaid(t, rec); got.MessageID != first.ID || got.SessionID != first.SessionID || got.RunID != nil {
 		t.Fatalf("answered %+v, want the message stored first", got)
+	}
+}
+
+// A retry of a start stored before is that start, even when the agent it
+// named has been deleted since: 200 with what was stored, nothing delivered
+// again, rather than a 400 for an agent the team no longer has.
+func TestAStartRetriedAfterItsAgentIsGoneAnswersWhatWasStored(t *testing.T) {
+	f := newFixture(t)
+	first := db.Message{ID: uuid.New(), ChannelID: f.dashboardID, SessionID: uuid.New(), ExternalID: f.caller.ID.String() + ":k1"}
+	f.store.messages = append(f.store.messages, first)
+	gone := uuid.New()
+
+	rec := f.do(t, http.MethodPost, f.teamSessions(), sayRequest{Text: "again", Key: "k1", AgentID: &gone})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d: %s; want 200, the start stored before", rec.Code, rec.Body)
+	}
+	if got := decodeSaid(t, rec); got.MessageID != first.ID || got.SessionID != first.SessionID {
+		t.Errorf("answered %+v, want the message stored first", got)
+	}
+	if len(f.inbox.got) != 0 {
+		t.Errorf("delivered %d messages, want none", len(f.inbox.got))
+	}
+}
+
+// A retry is only the caller's own, on their own team: the same key sent
+// before by another person, or by them on another team's dashboard, is not
+// theirs to be answered with, and the start begins afresh.
+func TestARetryKeyIsTheCallersOwnOnTheirTeam(t *testing.T) {
+	for name, stored := range map[string]func(*fixture) db.Message{
+		"another person's": func(f *fixture) db.Message {
+			return db.Message{ID: uuid.New(), ChannelID: f.dashboardID, SessionID: uuid.New(), ExternalID: uuid.NewString() + ":k1"}
+		},
+		"on another team": func(f *fixture) db.Message {
+			return db.Message{ID: uuid.New(), ChannelID: uuid.New(), SessionID: uuid.New(), ExternalID: f.caller.ID.String() + ":k1"}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			other := stored(f)
+			f.store.messages = append(f.store.messages, other)
+			f.inbox.out = gateway.Delivered{Session: uuid.New(), Message: uuid.New()}
+
+			rec := f.do(t, http.MethodPost, f.teamSessions(), sayRequest{Text: "hi", Key: "k1", AgentID: &f.agentID})
+			if rec.Code != http.StatusCreated || len(f.inbox.got) != 1 {
+				t.Fatalf("%d %q, delivered %d; want 201 and a fresh start", rec.Code, rec.Body, len(f.inbox.got))
+			}
+			if got := decodeSaid(t, rec); got.MessageID == other.ID || got.SessionID == other.SessionID {
+				t.Errorf("answered %+v, the other start's", got)
+			}
+		})
+	}
+}
+
+// A start whose earlier copy cannot be read is a failure of ours, a 500,
+// rather than a 400 that would tell a retry its agent is gone.
+func TestAStartWhoseRetryCannotBeReadFails(t *testing.T) {
+	f := newFixture(t)
+	f.store.messageErr = errors.New("connection reset")
+	gone := uuid.New()
+
+	rec := f.do(t, http.MethodPost, f.teamSessions(), sayRequest{Text: "again", Key: "k1", AgentID: &gone})
+	if rec.Code != http.StatusInternalServerError || len(f.inbox.got) != 0 {
+		t.Errorf("%d %q, delivered %d; want 500 and nothing delivered", rec.Code, rec.Body, len(f.inbox.got))
+	}
+}
+
+// An agent deleted between the check and the conversation's insert is
+// refused by the conversation's key as the check would refuse it: 400, not
+// a failure of the brain's.
+func TestAnAgentGoneBeforeItsConversationIsMadeIsRefused(t *testing.T) {
+	for _, key := range []string{"sessions_agent_fkey", "sessions_agent_in_team"} {
+		t.Run(key, func(t *testing.T) {
+			f := newFixture(t)
+			f.inbox.err = fmt.Errorf("deliver: %w", &pgconn.PgError{Code: "23503", ConstraintName: key})
+
+			rec := f.do(t, http.MethodPost, f.teamSessions(), sayRequest{Text: "hi", Key: "k", AgentID: &f.agentID})
+			if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), api.NotTeamsAgent) {
+				t.Errorf("%d %q; want 400 saying %q", rec.Code, rec.Body, api.NotTeamsAgent)
+			}
+		})
 	}
 }
 
@@ -357,10 +439,10 @@ func TestSendingIsRefused(t *testing.T) {
 func TestTheLimitIsBytesNotCharacters(t *testing.T) {
 	f := newFixture(t)
 	f.inbox.out = gateway.Delivered{Session: uuid.New(), Message: uuid.New()}
-	if rec := f.do(t, http.MethodPost, f.teamSessions(), sayRequest{Text: strings.Repeat("a", maxSaid), Key: "k"}); rec.Code != http.StatusCreated {
+	if rec := f.do(t, http.MethodPost, f.teamSessions(), sayRequest{Text: strings.Repeat("a", maxSaid), Key: "k", AgentID: &f.agentID}); rec.Code != http.StatusCreated {
 		t.Fatalf("exactly 100 KiB: status %d", rec.Code)
 	}
-	if rec := f.do(t, http.MethodPost, f.teamSessions(), sayRequest{Text: strings.Repeat("é", maxSaid/2+1), Key: "k"}); rec.Code != http.StatusBadRequest {
+	if rec := f.do(t, http.MethodPost, f.teamSessions(), sayRequest{Text: strings.Repeat("é", maxSaid/2+1), Key: "k", AgentID: &f.agentID}); rec.Code != http.StatusBadRequest {
 		t.Fatalf("over 100 KiB in two-byte characters: status %d", rec.Code)
 	}
 }
@@ -381,7 +463,7 @@ func TestADeliveryThatFailsIsAServerError(t *testing.T) {
 			if c.err == nil {
 				f.store.channels = f.store.channels[:1] // the dashboard's is gone
 			}
-			if rec := f.do(t, http.MethodPost, f.teamSessions(), sayRequest{Text: "hi", Key: "k"}); rec.Code != c.status {
+			if rec := f.do(t, http.MethodPost, f.teamSessions(), sayRequest{Text: "hi", Key: "k", AgentID: &f.agentID}); rec.Code != c.status {
 				t.Fatalf("status %d, want %d: %s", rec.Code, c.status, rec.Body)
 			}
 		})
@@ -420,9 +502,9 @@ func TestAConversationStartedWithTheBuilderIsTheBuilders(t *testing.T) {
 		t.Errorf("delivered %+v, want a session the builder answers", m.Session)
 	}
 
-	f.do(t, http.MethodPost, f.teamSessions(), sayRequest{Text: "hello", Key: "k2"})
-	if m := f.inbox.got[1]; m.Session.Builder {
-		t.Errorf("delivered %+v without builder, want the hub's", m.Session)
+	f.do(t, http.MethodPost, f.teamSessions(), sayRequest{Text: "hello", Key: "k2", AgentID: &f.agentID})
+	if m := f.inbox.got[1]; m.Session.Builder || m.Session.Agent == nil || *m.Session.Agent != f.agentID {
+		t.Errorf("delivered %+v, want the agent it was started with", m.Session)
 	}
 }
 
@@ -438,5 +520,45 @@ func TestAMessageCannotMakeAConversationTheBuilders(t *testing.T) {
 	}
 	if len(f.inbox.got) != 0 {
 		t.Errorf("delivered %+v on a refusal", f.inbox.got)
+	}
+}
+
+// A conversation names who answers it when it starts: the builder or an agent
+// of the team, not both, and not one of another team. A message in one
+// already begun names neither. Nothing refused is delivered.
+func TestAConversationStartsNamingWhoAnswersIt(t *testing.T) {
+	other := uuid.New()
+	for _, c := range []struct {
+		name string
+		path func(*fixture) string
+		req  func(*fixture) sayRequest
+		why  string
+	}{
+		{"no one", (*fixture).teamSessions, func(*fixture) sayRequest { return sayRequest{Text: "hi", Key: "k"} }, "agent_id is required"},
+		{"both", (*fixture).teamSessions, func(f *fixture) sayRequest {
+			return sayRequest{Text: "hi", Key: "k", Builder: true, AgentID: &f.agentID}
+		}, "exclusive"},
+		{"an unknown agent", (*fixture).teamSessions, func(*fixture) sayRequest {
+			return sayRequest{Text: "hi", Key: "k", AgentID: &other}
+		}, "not an agent of this team"},
+		{"another team's agent", (*fixture).teamSessions, func(f *fixture) sayRequest {
+			return sayRequest{Text: "hi", Key: "k", AgentID: &f.store.agents[1].ID}
+		}, "not an agent of this team"},
+		{"an agent named in a message", (*fixture).sessionMessages, func(f *fixture) sayRequest {
+			f.dashboardSession()
+			return sayRequest{Text: "now you", Key: "k", AgentID: &f.agentID}
+		}, "when a conversation starts"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFixture(t)
+			req := c.req(f)
+			rec := f.do(t, http.MethodPost, c.path(f), req)
+			if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), c.why) {
+				t.Errorf("%d %q; want 400 saying %q", rec.Code, rec.Body, c.why)
+			}
+			if len(f.inbox.got) != 0 {
+				t.Errorf("delivered %d messages, want none", len(f.inbox.got))
+			}
+		})
 	}
 }

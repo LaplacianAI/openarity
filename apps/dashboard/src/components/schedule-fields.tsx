@@ -6,11 +6,11 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useId, useMemo } from "react";
 
-import { listAgents, previewSchedule } from "@/api";
+import { previewSchedule } from "@/api";
 import { triggerKeys } from "@/api/scheduled";
 import type { ScheduleWhen } from "@/api/types";
+import { AgentPicker } from "@/components/agent-picker";
 import { Choice, Segments } from "@/components/choices";
-import { type Picked, Picker } from "@/components/picker";
 import { Field } from "@/components/registry-bits";
 import { Input } from "@/components/ui/input";
 import {
@@ -245,8 +245,8 @@ export function ZoneField({
   );
 }
 
-/** Who runs it: the hub unless one agent is picked. */
-export function AgentField({
+/** Who runs a schedule: the hub unless one agent is picked. */
+export function ScheduleAgentField({
   teamId,
   value,
   onChange,
@@ -261,20 +261,13 @@ export function AgentField({
       <span id={`${id}-label`} className="text-sm font-medium">
         Agent
       </span>
-      <Picker
+      <AgentPicker
+        teamId={teamId}
+        value={value}
+        onChange={onChange}
+        field={{ id: `${id}-field`, labelId: `${id}-label` }}
+        placeholder="The hub"
         label="Agent"
-        noun="agent"
-        max={1}
-        value={value ? [value] : []}
-        onChange={(next: Picked[]) => onChange(next[0] ?? null)}
-        search={(q) =>
-          listAgents(teamId, null, { q, limit: 20 }).then((p) => ({
-            items: p.items.map((a) => ({ id: a.id, name: a.name })),
-            more: Boolean(p.next_cursor),
-          }))
-        }
-        searchKey={["agents", teamId, "pick"]}
-        field={{ id: `${id}-field`, labelId: `${id}-label`, placeholder: "The hub" }}
       />
       <p className="text-xs text-muted-foreground">
         The hub runs it, and hands work on, unless you pick one agent.{" "}

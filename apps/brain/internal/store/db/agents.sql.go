@@ -726,6 +726,24 @@ func (q *Queries) ListTeamReach(ctx context.Context, arg ListTeamReachParams) (L
 	return i, err
 }
 
+const teamHasAgent = `-- name: TeamHasAgent :one
+SELECT EXISTS (SELECT 1 FROM agents WHERE id = $1 AND team_id = $2)::bool AS has
+`
+
+type TeamHasAgentParams struct {
+	ID     uuid.UUID
+	TeamID uuid.UUID
+}
+
+// Whether the team has this agent: what a channel or a conversation names to
+// answer it must be one of its own team's.
+func (q *Queries) TeamHasAgent(ctx context.Context, arg TeamHasAgentParams) (bool, error) {
+	row := q.db.QueryRow(ctx, teamHasAgent, arg.ID, arg.TeamID)
+	var has bool
+	err := row.Scan(&has)
+	return has, err
+}
+
 const updateAgent = `-- name: UpdateAgent :one
 UPDATE agents SET
     name                = $1,

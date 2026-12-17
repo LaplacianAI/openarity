@@ -4,8 +4,10 @@ title: Channels
 
 A channel is a team's connection to one place messages come from. A message
 that arrives on it is stored in a conversation, and, when it is addressed to
-the team and the sender has been let in, it starts a run of the team's
-[hub](hub.md). The hub's answer is posted back to the channel.
+the team and the sender has been let in, it starts a run of the agent that
+answers it: the agent of the bot it was sent to, or a custom channel's
+default. Every channel names one; the team's [hub](hub.md) answers no
+channel. The agent's answer is posted back to the channel.
 
 Each channel belongs to one team and one provider. There are four:
 [`slack`](#slack), a Slack app; [`telegram`](#telegram), a Telegram bot;
@@ -296,11 +298,13 @@ for the word.
 
 A message from a bot, ours or anyone's, is never answered. A message with no
 text is not answered. Neither is one from a sender whose member may not start
-runs (`run:write`), or when the team has no model set, so its hub cannot run.
+runs (`run:write`).
 These are logged on the brain; nothing is sent to the channel.
 
-An answered message goes to the team's hub, with the sender as the run's
-user. If the conversation already has a run going, the message does not start a
+An answered message goes to the agent that answers it, with the sender as
+the run's user. Changing a channel's agent (`PATCH` with `agent_id`, or
+`oa channels update --agent`) sends the next message in any of its chats to
+the new agent; a run the old one has at work finishes as it would. If the conversation already has a run going, the message does not start a
 second one: it is added to the running run as steering, in the form
 `Display name: text`, and the run reads it between its steps. While a
 delegate is at work, the message goes to that delegate, the deepest one
@@ -344,7 +348,7 @@ run, and what other agents posted, each numbered and with who said it. A
 message is shown up to 2,000 characters. The newest are kept, at most 400
 lines (messages and posts) and about 80,000 bytes in all (20,000 tokens or
 so), and the rest are named for the `history` tool to read. An agent new to
-the conversation, such as a hub the team has just changed to, is caught up the
+the conversation, such as one a channel has just been given, is caught up the
 same way, newest first, from the start.
 
 To go further back, the run reads the conversation with its `history` tool:
@@ -363,14 +367,17 @@ the chat.
 
 Every team has a **Dashboard** channel, made with the team. A conversation
 started on the dashboard is a direct session on it, and what you type there is
-a message, stored and answered as a message on any channel is: the hub answers
-it, and a message sent while a run works is sent to that run. Only the person a
-dashboard conversation is with writes in it. The channel cannot be deleted, and
-it takes no reply URL: its answers are read where they are asked.
+a message, stored and answered as a message on any channel is: the agent it
+was started with answers it (or the builder, in a builder conversation), and a
+message sent while a run works is sent to that run. A conversation names its
+agent when it starts; if that agent is deleted, the conversation is answered
+by nobody and says so. Only the person a dashboard conversation is with
+writes in it. The channel cannot be deleted, and it takes no reply URL: its
+answers are read where they are asked.
 
 ```sh
 curl -X POST "$BRAIN/teams/$TEAM/sessions" -H "Authorization: Bearer $TOKEN" \
-  -d '{"text": "Why did the deploy fail last night?", "key": "k-1"}'
+  -d '{"text": "Why did the deploy fail last night?", "key": "k-1", "agent_id": "'"$AGENT"'"}'
 curl -X POST "$BRAIN/teams/$TEAM/sessions/$SESSION/messages" -H "Authorization: Bearer $TOKEN" \
   -d '{"text": "Check staging too.", "key": "k-2"}'
 ```

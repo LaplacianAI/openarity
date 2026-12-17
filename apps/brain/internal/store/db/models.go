@@ -168,8 +168,6 @@ type Channel struct {
 	ReplyUrl        *string
 	NotifyStrangers bool
 	ReplyMode       string
-	AnswersIn       string
-	TriggerWord     *string
 	AccountRef      *string
 	DefaultAgentID  *uuid.UUID
 }
@@ -708,6 +706,7 @@ type Run struct {
 	WaitingFor        *string
 	Background        bool
 	ToldAt            *time.Time
+	BotID             *uuid.UUID
 }
 
 type RunDigest struct {

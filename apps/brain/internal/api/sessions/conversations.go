@@ -67,9 +67,68 @@ func (h *handler) startConversation(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "a choice answers a surface in a conversation already begun", http.StatusBadRequest)
 		return
 	}
+	ch, ok := h.dashboardChannel(w, r, teamID)
+	if !ok {
+		return
+	}
+	// A retry of a start already stored is that start, answered with what
+	// was stored, even when the agent it named has been deleted since.
+	if h.startedBefore(w, r, ch.ID, req.Key) {
+		return
+	}
+	if !h.answerable(w, r, teamID, req) {
+		return
+	}
 	// Named by the caller and their key, so a retry of the same start finds
 	// the conversation it began rather than beginning another.
-	h.say(w, r, teamID, u.ID.String()+":"+req.Key, req, http.StatusCreated)
+	h.say(w, r, ch, u.ID.String()+":"+req.Key, req, http.StatusCreated)
+}
+
+// dashboardChannel is the team's dashboard channel, which every
+// conversation started or written in here is on.
+func (h *handler) dashboardChannel(w http.ResponseWriter, r *http.Request, teamID uuid.UUID) (db.Channel, bool) {
+	ch, err := h.store.DashboardChannel(r.Context(), teamID)
+	if err != nil {
+		api.Fail(w, h.logger, api.Caller(r), "failed to read the dashboard channel", err)
+		return db.Channel{}, false
+	}
+	return ch, true
+}
+
+// startedBefore is whether the caller's start with this key was stored
+// before, answering it 200 with what was stored when it was; a failure to
+// read is answered as one, so a retry is never refused for a fault of ours.
+func (h *handler) startedBefore(w http.ResponseWriter, r *http.Request, channelID uuid.UUID, key string) bool {
+	u := api.Caller(r)
+	m, err := h.store.GetMessageByExternalID(r.Context(), db.GetMessageByExternalIDParams{
+		ChannelID: channelID, ExternalID: u.ID.String() + ":" + key,
+	})
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return false
+	case err != nil:
+		api.Fail(w, h.logger, u, "failed to read the start sent before", err)
+		return true
+	}
+	api.WriteJSON(w, h.logger, http.StatusOK, said{SessionID: m.SessionID, MessageID: m.ID})
+	return true
+}
+
+// answerable is whether a start names who answers it: the builder, or an
+// agent of the team, never both. Another team's agent, or one deleted, is
+// refused as one the team does not have, so another team's are not told.
+func (h *handler) answerable(w http.ResponseWriter, r *http.Request, teamID uuid.UUID, req sayRequest) bool {
+	switch {
+	case req.Builder && req.AgentID != nil:
+		http.Error(w, "builder and agent_id are exclusive: name one who answers", http.StatusBadRequest)
+		return false
+	case req.Builder:
+		return true
+	case req.AgentID == nil:
+		http.Error(w, "agent_id is required: name the agent that answers this conversation, or set builder", http.StatusBadRequest)
+		return false
+	}
+	return api.RequireTeamAgent(w, r, h.logger, h.store, teamID, *req.AgentID)
 }
 
 // sendMessage is a person writing in a conversation of theirs on the
@@ -84,30 +143,27 @@ func (h *handler) sendMessage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !h.ownDashboardConversation(w, r, teamID, session, "write in it") {
+	ch, ok := h.ownDashboardConversation(w, r, teamID, session, "write in it")
+	if !ok {
 		return
 	}
 	req, ok := h.readSay(w, r, teamID)
 	if !ok {
 		return
 	}
-	if req.Builder {
-		http.Error(w, "builder is chosen when a conversation starts; this one is answered by whom it began with", http.StatusBadRequest)
+	if req.Builder || req.AgentID != nil {
+		http.Error(w, "who answers is chosen when a conversation starts; this one is answered by whom it began with", http.StatusBadRequest)
 		return
 	}
-	h.say(w, r, teamID, *session.ProviderRef, req, http.StatusAccepted)
+	h.say(w, r, ch, *session.ProviderRef, req, http.StatusAccepted)
 }
 
 // say delivers what the caller said to the conversation ref names on the
 // team's dashboard channel, and answers what became of it. A key sent before
 // is the same message again: it is answered with what was stored, 200.
-func (h *handler) say(w http.ResponseWriter, r *http.Request, teamID uuid.UUID, ref string, req sayRequest, created int) {
+func (h *handler) say(w http.ResponseWriter, r *http.Request, ch db.Channel, ref string, req sayRequest, created int) {
 	u := api.Caller(r)
-	ch, err := h.store.DashboardChannel(r.Context(), teamID)
-	if err != nil {
-		api.Fail(w, h.logger, u, "failed to read the dashboard channel", err)
-		return
-	}
+	teamID := ch.TeamID
 	// A key is the caller's: scoped to them, one person's key never collides
 	// with another's message.
 	external := u.ID.String() + ":" + req.Key
@@ -115,7 +171,7 @@ func (h *handler) say(w http.ResponseWriter, r *http.Request, teamID uuid.UUID, 
 		Inbound: gateway.Inbound{
 			ExternalID: external,
 			Author:     gateway.Author{Ref: u.ID.String(), DisplayName: nameOf(u)},
-			Session:    gateway.Session{Ref: ref, Kind: gateway.SessionDirect, Builder: req.Builder},
+			Session:    gateway.Session{Ref: ref, Kind: gateway.SessionDirect, Builder: req.Builder, Agent: req.AgentID},
 			Text:       req.Text,
 			Choice:     choiceOf(req.Choice),
 		},
@@ -130,6 +186,11 @@ func (h *handler) say(w http.ResponseWriter, r *http.Request, teamID uuid.UUID, 
 	// in as is no one now.
 	if errors.Is(err, gateway.ErrSenderGone) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	// The agent deleted, or moved, between the check and the conversation's
+	// insert: refused as one the team does not have, as the check would.
+	if api.AgentKeyRefused(w, err) {
 		return
 	}
 	if err != nil {
@@ -281,6 +342,18 @@ func (h *handler) readUpload(w http.ResponseWriter, r *http.Request, teamID uuid
 				http.Error(w, "builder must be true or false", http.StatusBadRequest)
 				return sayRequest{}, false
 			}
+		case "agent_id":
+			v, err := field(part, 36)
+			if err != nil {
+				uploadFailed(w, err)
+				return sayRequest{}, false
+			}
+			id, err := uuid.Parse(v)
+			if err != nil {
+				http.Error(w, "agent_id must be a UUID", http.StatusBadRequest)
+				return sayRequest{}, false
+			}
+			req.AgentID = &id
 		case "files":
 			if len(req.files) == maxFiles {
 				http.Error(w, fmt.Sprintf("a message may carry at most %d files", maxFiles), http.StatusBadRequest)
@@ -292,7 +365,7 @@ func (h *handler) readUpload(w http.ResponseWriter, r *http.Request, teamID uuid
 			}
 			req.files = append(req.files, stored)
 		default:
-			http.Error(w, fmt.Sprintf("the body has a part named %q; it takes text, key, builder and files", part.FormName()), http.StatusBadRequest)
+			http.Error(w, fmt.Sprintf("the body has a part named %q; it takes text, key, builder, agent_id and files", part.FormName()), http.StatusBadRequest)
 			return sayRequest{}, false
 		}
 	}

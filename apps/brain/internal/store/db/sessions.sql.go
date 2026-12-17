@@ -50,14 +50,16 @@ func (q *Queries) CreateDirectSession(ctx context.Context, arg CreateDirectSessi
 }
 
 const ensureSession = `-- name: EnsureSession :one
-INSERT INTO sessions (team_id, channel_id, provider_ref, kind, user_id, builder)
+INSERT INTO sessions (team_id, channel_id, provider_ref, kind, user_id, builder, agent_id)
 VALUES (
     $1::uuid,
     $2::uuid,
     $3::text,
     $4::text,
     $5::uuid,
-    $6::bool
+    $6::bool,
+    (SELECT a.id FROM agents a
+     WHERE a.id = $7::uuid AND a.team_id = $1::uuid)
 )
 ON CONFLICT (channel_id, provider_ref) WHERE status = 'open' AND schedule_id IS NULL AND watcher_id IS NULL
 DO UPDATE SET last_message_at = now()
@@ -71,6 +73,7 @@ type EnsureSessionParams struct {
 	Kind        string
 	UserID      *uuid.UUID
 	Builder     bool
+	AgentID     *uuid.UUID
 }
 
 // EnsureSession is find-or-create and "somebody spoke" in one statement.
@@ -89,7 +92,9 @@ type EnsureSessionParams struct {
 // and that is decided when it starts; letting a later message move it would
 // let a second approved sender take over somebody else's private thread.
 //
-// Nor is builder: who answers a conversation is decided when it starts.
+// Nor is builder, nor agent_id: who answers a conversation is decided when it
+// starts. The agent is taken only from the conversation's own team, so one of
+// another team's is no agent at all.
 //
 // A schedule's or a watcher's conversation shares its chat's channel and ref,
 // so its answers post there, and is never the one a message arrives in: the
@@ -102,6 +107,7 @@ func (q *Queries) EnsureSession(ctx context.Context, arg EnsureSessionParams) (S
 		arg.Kind,
 		arg.UserID,
 		arg.Builder,
+		arg.AgentID,
 	)
 	var i Session
 	err := row.Scan(

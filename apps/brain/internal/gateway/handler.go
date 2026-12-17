@@ -20,6 +20,7 @@ const maxBody = 1 << 20
 
 type Channels interface {
 	GetChannel(ctx context.Context, id uuid.UUID) (db.Channel, error)
+	GetBot(ctx context.Context, id uuid.UUID) (db.Bot, error)
 }
 
 type Store interface {
@@ -73,10 +74,11 @@ func (h *handler) hook(p Provider, rt Route) http.HandlerFunc {
 			return
 		}
 
-		channel, ok := h.channel(w, r, p)
+		target, ok := h.target(w, r, p)
 		if !ok {
 			return
 		}
+		channel := target.Channel
 
 		creds, ok := h.credentials(w, r, p, channel)
 		if !ok {
@@ -110,7 +112,7 @@ func (h *handler) hook(p Provider, rt Route) http.HandlerFunc {
 		files := func(ctx context.Context, claimed []Attachment) ([]Stored, []string) {
 			return h.ingest.Fetch(ctx, p, req, creds, channel.TeamID, claimed)
 		}
-		err = h.receiver.Receive(r.Context(), p, channel, result.Messages, files)
+		err = h.receiver.Receive(r.Context(), p, target, result.Messages, files)
 		if errors.Is(err, ErrTeamDeleted) {
 			h.logger.Info("gateway: delivery refused, the team is deleted", "channel_id", channel.ID)
 			http.Error(w, "forbidden", http.StatusForbidden)
@@ -173,6 +175,39 @@ func (h *handler) channel(w http.ResponseWriter, r *http.Request, p Provider) (d
 	}
 
 	return channel, true
+}
+
+// target is the channel a hook's path names and, on a channel of a provider
+// with bots, the bot of that id: a hook URL names a bot, whose id is its
+// channel's. A channel with no bots (custom) answers everything it is sent.
+func (h *handler) target(w http.ResponseWriter, r *http.Request, p Provider) (Target, bool) {
+	channel, ok := h.channel(w, r, p)
+	if !ok {
+		return Target{}, false
+	}
+	bot, err := h.store.GetBot(r.Context(), channel.ID)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows) && !HasBots(channel.Provider):
+		return Target{Channel: channel}, true
+	case errors.Is(err, pgx.ErrNoRows):
+		// A provider with bots never has a channel without one: a fault,
+		// never a channel answering everything in the bot's place.
+		h.logger.Error("gateway: a channel has no bot", "channel_id", channel.ID, "provider", channel.Provider)
+		http.Error(w, "try again", http.StatusInternalServerError)
+		return Target{}, false
+	case err != nil:
+		h.logger.Error("gateway: read bot", "channel_id", channel.ID, "error", err)
+		http.Error(w, "try again", http.StatusInternalServerError)
+		return Target{}, false
+	case bot.ChannelID != channel.ID:
+		// The bot with a channel's id is that channel's own; one of another
+		// channel's is a fault, never another channel's settings and agent.
+		h.logger.Error("gateway: a channel's bot is another channel's",
+			"channel_id", channel.ID, "bot_channel_id", bot.ChannelID)
+		http.Error(w, "try again", http.StatusInternalServerError)
+		return Target{}, false
+	}
+	return Target{Channel: channel, Bot: &bot}, true
 }
 
 func (h *handler) credentials(

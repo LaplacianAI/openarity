@@ -111,7 +111,10 @@ func (p *hookProvider) Parse(req WebhookRequest, _ Credentials) (Result, error) 
 
 type fakeStore struct {
 	channel db.Channel
-	getErr  error
+	// bot is the channel's, of its id; nil is a channel with none.
+	bot    *db.Bot
+	botErr error
+	getErr error
 
 	senders   map[string]uuid.UUID
 	findErr   error
@@ -129,6 +132,16 @@ type fakeStore struct {
 	// assert the order the handler did things in.
 	bodyDrained  *bool
 	drainedOnGet bool
+}
+
+func (s *fakeStore) GetBot(_ context.Context, id uuid.UUID) (db.Bot, error) {
+	if s.botErr != nil {
+		return db.Bot{}, s.botErr
+	}
+	if s.bot == nil || s.bot.ID != id {
+		return db.Bot{}, pgx.ErrNoRows
+	}
+	return *s.bot, nil
 }
 
 func (s *fakeStore) GetChannel(_ context.Context, id uuid.UUID) (db.Channel, error) {
@@ -267,6 +280,11 @@ func newHarness(t *testing.T) *harness {
 
 	h.store = &fakeStore{
 		channel: db.Channel{ID: h.channelID, TeamID: h.teamID, Provider: "stub", Name: "support"},
+		// A provider with bots: the channel's own, of its id, answering
+		// everywhere.
+		bot: &db.Bot{
+			ID: h.channelID, TeamID: h.teamID, ChannelID: h.channelID, Name: "support", AnswersIn: "everywhere",
+		},
 		senders: map[string]uuid.UUID{"u-1": h.userID},
 	}
 	h.secrets = &fakeSecrets{values: map[string]string{KeySigning: testSecret}}
@@ -1187,5 +1205,88 @@ func TestANoticeThatCannotBeWrittenStillQueuesTheStranger(t *testing.T) {
 	}
 	if len(h.store.pending) != 1 || len(h.store.kicked) != 0 {
 		t.Errorf("pending %d, kicked %v; want queued and nothing kicked", len(h.store.pending), h.store.kicked)
+	}
+}
+
+// A hook names a bot, whose id is its channel's: what it is sent is
+// delivered with that bot, its agent and where it answers. A channel with no
+// bot (custom) is delivered with none, answering everywhere.
+func TestAHookDeliversWithTheBotOfItsID(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness(t)
+	agent := uuid.New()
+	h.store.bot = &db.Bot{
+		ID: h.channelID, TeamID: h.teamID, ChannelID: h.channelID, AgentID: &agent,
+		Name: "support", AnswersIn: string(AnswersInDirect),
+	}
+	if rec := h.send(t, `{"id":"m-1"}`, true); rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body)
+	}
+	got := h.sink.channel
+	if got.BotID == nil || *got.BotID != h.channelID || got.AgentID == nil || *got.AgentID != agent ||
+		got.AnswersIn != AnswersInDirect {
+		t.Errorf("delivered with bot %v, agent %v, answering %q; want the bot of the hook's id, its agent and its scope",
+			got.BotID, got.AgentID, got.AnswersIn)
+	}
+}
+
+// A custom channel has no bot: what it is sent is delivered with none,
+// answering everywhere. A channel of a provider with bots and no bot row is a
+// fault: a retry, never delivered as if it answered everything.
+func TestOnlyAChannelOfAProviderWithoutBotsHasNone(t *testing.T) {
+	t.Parallel()
+
+	custom := newHarness(t)
+	custom.provider.name = "custom"
+	custom.store.channel.Provider = "custom"
+	custom.store.bot = nil
+	custom.mount(t)
+	if rec := custom.do(t, custom.request(t, http.MethodPost, "/hooks/custom/"+custom.channelID.String(),
+		strings.NewReader(`{"id":"m-1"}`), true)); rec.Code != http.StatusOK {
+		t.Fatalf("custom: status = %d, want 200: %s", rec.Code, rec.Body)
+	}
+	if got := custom.sink.channel; got.BotID != nil || got.AgentID != nil || got.AnswersIn != AnswersEverywhere {
+		t.Errorf("a custom channel was delivered with bot %v, agent %v, answering %q; want none, everywhere",
+			got.BotID, got.AgentID, got.AnswersIn)
+	}
+
+	missing := newHarness(t)
+	missing.store.bot = nil
+	if rec := missing.send(t, `{"id":"m-1"}`, true); rec.Code != http.StatusInternalServerError {
+		t.Fatalf("a bot's provider with no bot row: status = %d, want 500", rec.Code)
+	}
+	if got := missing.sink.delivered(); len(got) != 0 {
+		t.Errorf("delivered %d messages for a channel missing its bot; want none", len(got))
+	}
+}
+
+// A bot that cannot be read is a retry, never a delivery answered by the
+// hub in its place.
+func TestABotThatCannotBeReadIsARetry(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness(t)
+	h.store.botErr = errors.New("connection reset")
+	if rec := h.send(t, `{"id":"m-1"}`, true); rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500: %s", rec.Code, rec.Body)
+	}
+	if got := h.sink.delivered(); len(got) != 0 {
+		t.Errorf("delivered %d messages; want none until the bot is read", len(got))
+	}
+}
+
+// A bot read by a channel's id that names another channel is a fault: a 500,
+// nothing delivered, never another channel's settings and agent.
+func TestABotOfAnotherChannelIsAFault(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness(t)
+	h.store.bot.ChannelID = uuid.New()
+	if rec := h.send(t, `{"id":"m-1"}`, true); rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500: %s", rec.Code, rec.Body)
+	}
+	if got := h.sink.delivered(); len(got) != 0 {
+		t.Errorf("delivered %d messages; want none", len(got))
 	}
 }

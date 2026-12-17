@@ -10,9 +10,18 @@ const real = window.matchMedia;
 let seen: Seen[] = [];
 afterEach(() => {
   window.matchMedia = real;
+  window.localStorage.clear();
 });
 
-function open(actions: string[] = [], started: Reply = { status: 404 }) {
+function open(
+  actions: string[] = [],
+  started: Reply = { status: 404 },
+  hub: { id: string; name: string } | null = { id: "a-2", name: "ops-lead" },
+  agents: { id: string; name: string; description?: string }[] = [
+    { id: "a-1", name: "log-reader", description: "Reads logs" },
+    { id: "a-2", name: "ops-lead" },
+  ],
+) {
   window.matchMedia = ((query: string) => ({
     matches: true,
     media: query,
@@ -22,16 +31,10 @@ function open(actions: string[] = [], started: Reply = { status: 404 }) {
   seen = brain({
     ...team(actions),
     "POST /teams/{id}/sessions": started,
+    "GET /teams/{id}/settings": { body: { hub } },
     "GET /whoami": { body: { subject: "ann" } },
     "GET /teams/{id}/channels": { body: { items: [] } },
-    "GET /teams/{id}/agents": {
-      body: {
-        items: [
-          { id: "a-1", name: "log-reader", description: "Reads logs" },
-          { id: "a-2", name: "ops-lead" },
-        ],
-      },
-    },
+    "GET /teams/{id}/agents": { body: { items: agents } },
     "GET /teams/{id}/skills": { body: { items: [{ name: "incident-postmortem" }] } },
     "GET /teams/{id}/sessions": {
       body: {
@@ -141,7 +144,7 @@ describe("asking the team from the palette", () => {
     const router = open(["run:write"], { status: 201, body: queued });
     const palette = await typed("why did the deploy fail");
 
-    const option = await within(palette).findByRole("option", { name: /Ask the team/ });
+    const option = await within(palette).findByRole("option", { name: /Ask ops-lead/ });
     expect(option).toHaveTextContent("why did the deploy fail");
     expect(option).toHaveAttribute("aria-selected", "true");
     expect(within(palette).queryByText("Nothing by that name.")).toBeNull();
@@ -150,7 +153,44 @@ describe("asking the team from the palette", () => {
     await waitFor(() => expect(router.state.location.pathname).toBe("/ui/sessions/s-9"));
     expect(router.state.location.search).toEqual({});
     expect(text(0)).toBe("why did the deploy fail");
+    // ⌘K asks the team's hub agent when none was chosen on Home.
+    expect(JSON.parse(String(posts()[0]?.body)).agent_id).toBe("a-2");
     expect(screen.queryByRole("dialog", { name: "Go to" })).toBeNull();
+  });
+
+  // With no agent chosen and no hub agent, there is nobody to ask from here:
+  // it says where to choose one, and asks nothing.
+  it("says where to choose who answers when nobody would", async () => {
+    open(["run:write"], { status: 201, body: queued }, null);
+    const palette = await typed("why did the deploy fail");
+    expect(await within(palette).findByText(/choose who answers/i)).toBeInTheDocument();
+    expect(within(palette).queryByRole("option", { name: /^Ask/ })).toBeNull();
+    await userEvent.keyboard("{Control>}{Enter}{/Control}");
+    expect(posts()).toHaveLength(0);
+  });
+
+  // A team with no agent has nobody to ask: it says so, rather than where to choose.
+  it("says a team with no agent has nobody to ask", async () => {
+    open(["run:write"], { status: 201, body: queued }, null, []);
+    const palette = await typed("why did the deploy fail");
+    expect(await within(palette).findByText(/no agent to ask yet/i)).toBeInTheDocument();
+    expect(within(palette).queryByRole("option", { name: /^Ask/ })).toBeNull();
+    await userEvent.keyboard("{Control>}{Enter}{/Control}");
+    expect(posts()).toHaveLength(0);
+  });
+
+  // The choice made last in Ask the team, not the hub agent, is who ⌘K asks.
+  it("asks the agent chosen last on Home", async () => {
+    window.localStorage.setItem(
+      `openarity:answerer:${TEAM}`,
+      JSON.stringify({ id: "a-1", name: "log-reader" }),
+    );
+    open(["run:write"], { status: 201, body: queued });
+    const palette = await typed("why did the export fail");
+    await within(palette).findByRole("option", { name: /Ask log-reader/ });
+    await userEvent.keyboard("{Control>}{Enter}{/Control}");
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    expect(JSON.parse(String(posts()[0]?.body)).agent_id).toBe("a-1");
   });
 
   // Asking comes last, so Enter on a name still goes where it always went.
@@ -158,7 +198,7 @@ describe("asking the team from the palette", () => {
     const router = open(["run:write"], { status: 201, body: queued });
     const palette = await typed("log");
     const options = await within(palette).findAllByRole("option");
-    expect(options.at(-1)).toHaveTextContent("Ask the team");
+    expect(options.at(-1)).toHaveTextContent("Ask ops-lead");
 
     await userEvent.keyboard("{Control>}{Enter}{/Control}");
     await waitFor(() => expect(router.state.location.pathname).toBe("/ui/sessions/s-9"));
@@ -177,7 +217,7 @@ describe("asking the team from the palette", () => {
     open([]);
     const palette = await typed("why did the deploy fail");
     expect(await within(palette).findByText("Nothing by that name.")).toBeInTheDocument();
-    expect(within(palette).queryByRole("option", { name: /Ask the team/ })).toBeNull();
+    expect(within(palette).queryByRole("option", { name: /Ask ops-lead/ })).toBeNull();
   });
 
   it("stays open on a refusal and says why, with the question still typed", async () => {
@@ -186,15 +226,15 @@ describe("asking the team from the palette", () => {
       body: {
         ...queued,
         run_id: undefined,
-        unanswered: "the team has no model set, so its hub cannot run",
+        unanswered: "no agent answers this conversation: start one with an agent",
       },
     });
     const palette = await typed("anyone there");
-    await within(palette).findByRole("option", { name: /Ask the team/ });
+    await within(palette).findByRole("option", { name: /Ask ops-lead/ });
     await userEvent.keyboard("{Enter}");
 
     expect(await within(palette).findByRole("alert")).toHaveTextContent(
-      "The hub can't run until a model is set.",
+      "No agent answers this conversation.",
     );
     expect(within(palette).getByRole("combobox")).toHaveValue("anyone there");
     expect(router.state.location.pathname).toBe("/ui");

@@ -135,8 +135,8 @@ func carryOn(ctx context.Context, q *db.Queries, run db.Run) (uuid.UUID, error) 
 }
 
 // startFollowUp starts the run that answers left, the steers run never read:
-// a channel's run for a channel's conversation, which answers there, and
-// otherwise the same kind of run in the same transcript.
+// a copy of run, the same agent in the same transcript, answering where it
+// answered and through the same bot.
 func startFollowUp(ctx context.Context, q *db.Queries, run db.Run, left []db.TakeLeftoverSteersRow) (uuid.UUID, error) {
 	texts := make([]string, len(left))
 	for i, l := range left {
@@ -144,15 +144,7 @@ func startFollowUp(ctx context.Context, q *db.Queries, run db.Run, left []db.Tak
 	}
 	input := strings.Join(texts, "\n")
 	id := uuid.New()
-	var err error
-	if run.ReplyToChannel {
-		_, err = q.CreateChannelRun(ctx, db.CreateChannelRunParams{
-			ID: id, TeamID: run.TeamID, SessionID: run.SessionID, UserID: run.UserID, Input: input,
-		})
-	} else {
-		_, err = q.CreateFollowUpRun(ctx, db.CreateFollowUpRunParams{ID: id, After: run.ID, Input: input})
-	}
-	if err != nil {
+	if _, err := q.CreateFollowUpRun(ctx, db.CreateFollowUpRunParams{ID: id, After: run.ID, Input: input}); err != nil {
 		return uuid.Nil, fmt.Errorf("start a run for what came after run %s: %w", run.ID, err)
 	}
 	return id, nil
