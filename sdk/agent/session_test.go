@@ -166,10 +166,14 @@ func (f *failingStore) TakeSteers(ctx context.Context, session string) ([]string
 	return f.inner.TakeSteers(ctx, session)
 }
 
+// testSession is the session id sessionOn opens, for a test that reaches
+// into its store.
+const testSession = "s1"
+
 func sessionOn(t *testing.T, store Store) Session {
 	t.Helper()
 
-	session, err := Open("s1", store)
+	session, err := Open(testSession, store)
 	if err != nil {
 		t.Fatalf("Open() = %v", err)
 	}

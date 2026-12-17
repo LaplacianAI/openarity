@@ -268,3 +268,40 @@ func TestNotesGivenAtOnceAreEachSentOnce(t *testing.T) {
 		t.Fatalf("%d notes carried, %d distinct, want %d each once", len(carried), len(seen), n)
 	}
 }
+
+// An empty Run.Note says nothing and is not sent, as an empty note from a
+// store is not; once the run has finished it is refused like any other.
+func TestAnEmptyNoteFromTheCallerIsNotSent(t *testing.T) {
+	// The run reaches its own model only once Start has handed it back.
+	handed := make(chan *Run, 1)
+	inner := &recordingClient{}
+	asked := 0
+	inner.reply = func(Request) Response {
+		if asked++; asked == 1 {
+			if err := (<-handed).Note(""); err != nil {
+				t.Errorf("Note(\"\") = %v; want nil", err)
+			}
+		}
+		return Response{}
+	}
+	runner, err := New(func(Endpoint) (ModelClient, error) { return inner, nil }, &echoPattern{calls: 2})
+	if err != nil {
+		t.Fatalf("New() = %v", err)
+	}
+
+	run := runner.Start(t.Context(), Spec{Pattern: "echo", MaxSteps: 1}, []Message{say(RoleUser, "review it")}, Endpoint{}, nil)
+	handed <- run
+	if _, err := run.Wait(); err != nil {
+		t.Fatalf("Wait() = %v", err)
+	}
+	for i, req := range inner.requests() {
+		for _, m := range req.Messages {
+			if m.Role == RoleUser && text(m) == "" {
+				t.Errorf("request %d carries an empty note", i+1)
+			}
+		}
+	}
+	if err := run.Note(""); !errors.Is(err, ErrRunFinished) {
+		t.Errorf("Note(\"\") after the run = %v; want ErrRunFinished", err)
+	}
+}

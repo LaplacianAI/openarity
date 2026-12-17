@@ -41,6 +41,19 @@ func New(clientFor ClientFactory, patterns ...Pattern) (*Runner, error) {
 	return &Runner{clientFor: clientFor, patterns: byName}, nil
 }
 
+// ErrRunEnded is what Wait returns for a run whose goroutine was ended under
+// it, by runtime.Goexit, before it finished: it neither answered nor
+// panicked. A Run that ended so then refuses steers with ErrRunFinished, as
+// any finished run does.
+var ErrRunEnded = errors.New("the run's goroutine was ended before the run finished")
+
+// Start runs the spec on a goroutine of its own and returns at once; Wait
+// returns what the run came to. A panic in the model client, the pattern or a
+// tool ends the run and not the process: Wait returns a *PanicError, and of
+// the Result only UnappliedSteers, as nothing else of a run cut short is
+// known, and no transcript is saved past what its requests already saved. A
+// run whose goroutine is ended by runtime.Goexit returns ErrRunEnded the same
+// way. Either way the run then takes no steer, note or wrap-up.
 func (r *Runner) Start(ctx context.Context, spec Spec, msgs []Message,
 	endpoint Endpoint, events chan<- Event,
 ) *Run {
@@ -48,9 +61,25 @@ func (r *Runner) Start(ctx context.Context, spec Spec, msgs []Message,
 
 	go func() {
 		defer close(run.done)
+		// A panic in the model client, the pattern or a tool ends this run,
+		// not the process every other run shares; a Goexit ends it too, and
+		// is not read as an answer.
+		completed := false
+		defer func() {
+			p := recover()
+			switch {
+			case p != nil:
+				run.result = Result{UnappliedSteers: run.box.close()}
+				run.err = NewPanicError(p)
+			case !completed:
+				run.result = Result{UnappliedSteers: run.box.close()}
+				run.err = ErrRunEnded
+			}
+		}()
 		result, err := r.run(ctx, spec, msgs, endpoint, events, run.box, run.compact)
 		result.UnappliedSteers = run.box.close()
 		run.result, run.err = result, err
+		completed = true
 	}()
 
 	return run
@@ -73,7 +102,8 @@ func (run *Run) Steer(text string) error { return run.box.add(text) }
 func (run *Run) WrapUp(text string) error { return run.box.wrap(text) }
 
 // Note sends text to the model with its next request, word for word, as the
-// caller's own and not the user's. Unlike WrapUp, every tool still works.
+// caller's own and not the user's; an empty one sends nothing. Unlike WrapUp,
+// every tool still works.
 // No SteerEvent announces it. It stays in the run's messages, as a steer
 // does, so a resumed conversation shows it as history. A finished run
 // returns ErrRunFinished.
@@ -87,6 +117,8 @@ func (run *Run) CompactNow() { run.compact.force.Store(true) }
 // carried on from, and empty when there is none.
 func (run *Run) Summary() string { return run.compact.current().Summary }
 
+// Wait blocks until the run ends and returns what it came to: see Start for a
+// run that panicked or whose goroutine was ended.
 func (run *Run) Wait() (Result, error) {
 	<-run.done
 	return run.result, run.err

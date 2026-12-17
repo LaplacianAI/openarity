@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"runtime/debug"
 	"sync"
 	"time"
 
@@ -29,10 +28,10 @@ import (
 // A context already cancelled makes no call. A cancel that lands as a call
 // starts may still let it start, on the cancelled context.
 //
-// A tool that panics beside others panics here, once the rest of its batch
-// has ended, with the stack it panicked on: the value raised is an error that
-// says both, and unwraps to the tool's own panic when that was an error. Of
-// several, the earliest call's is raised.
+// A tool that panics panics here as an *agent.PanicError, alone or beside
+// others, once the rest of its batch has ended: its Error says what the tool
+// panicked with, its Stack where, and it unwraps to the tool's own panic when
+// that was an error. Of several, the earliest call's is raised.
 func CallTools(ctx context.Context, in agent.Input, calls []agent.ToolCall) ([]agent.Message, error) {
 	return callTools(ctx, in, toolsOf(in.Spec), calls)
 }
@@ -179,9 +178,9 @@ type outcome struct {
 // alone. A larger one starts its calls in call order, CallsAtOnce at most at
 // a time, each once a slot is free; a cancel starts no more, and the calls
 // not started are interrupted. A tool that panics on another goroutine panics
-// here, once the rest have ended; of several, the earliest call's. Whatever
-// ends it, it returns only once every call it started has ended, so no tool
-// runs on past its turn.
+// here, once the rest have ended, as an *agent.PanicError with the tool's own
+// stack; of several, the earliest call's. Whatever ends it, it returns only
+// once every call it started has ended, so no tool runs on past its turn.
 func runBatch(ctx context.Context, in agent.Input, box toolbox, batch []agent.ToolCall) []outcome {
 	out := make([]outcome, len(batch))
 	if ctx.Err() != nil {
@@ -189,12 +188,13 @@ func runBatch(ctx context.Context, in agent.Input, box toolbox, batch []agent.To
 		return out
 	}
 	if len(batch) == 1 {
-		out[0] = answer(ctx, in, box, batch[0], announce(ctx, in, batch[0]))
+		shown := announce(ctx, in, batch[0])
+		out[0] = answerOrRaise(ctx, in, box, batch[0], shown)
 		return out
 	}
 	var (
 		wg     sync.WaitGroup
-		panics = make([]*toolPanic, len(batch))
+		panics = make([]*agent.PanicError, len(batch))
 		slots  = make(chan struct{}, CallsAtOnce)
 	)
 	// An event that cannot be sent panics in announce, here, with calls
@@ -214,7 +214,7 @@ func runBatch(ctx context.Context, in agent.Input, box toolbox, batch []agent.To
 			defer func() { <-slots }()
 			defer func() {
 				if p := recover(); p != nil {
-					panics[i] = &toolPanic{value: p, stack: debug.Stack()}
+					panics[i] = agent.NewPanicError(p)
 				} else if !ended {
 					// The tool's goroutine was ended under it, by
 					// runtime.Goexit: it answered nothing, and says so.
@@ -228,10 +228,21 @@ func runBatch(ctx context.Context, in agent.Input, box toolbox, batch []agent.To
 	wg.Wait()
 	for _, p := range panics {
 		if p != nil {
-			panic(*p)
+			panic(p)
 		}
 	}
 	return out
+}
+
+// answerOrRaise is answer for a call made on the caller's goroutine: a tool
+// that panics panics on as an *agent.PanicError, as one beside others does.
+func answerOrRaise(ctx context.Context, in agent.Input, box toolbox, call, shown agent.ToolCall) outcome {
+	defer func() {
+		if p := recover(); p != nil {
+			panic(agent.NewPanicError(p))
+		}
+	}()
+	return answer(ctx, in, box, call, shown)
 }
 
 // interrupt marks outcomes as calls a cancel kept from starting.
@@ -300,23 +311,6 @@ func stopped(ctx context.Context, in agent.Input, call, shown agent.ToolCall) ou
 	}
 	in.Emit(ctx, agent.ToolResultEvent{ID: call.ID, Name: shown.Name, Output: stoppedWithoutAnswer, Err: stoppedWithoutAnswer})
 	return outcome{out: stoppedWithoutAnswer}
-}
-
-// A toolPanic is a panic in a tool that ran beside others, raised again on
-// the caller's goroutine with the stack it was first raised on.
-type toolPanic struct {
-	value any
-	stack []byte
-}
-
-func (p toolPanic) Error() string {
-	return fmt.Sprintf("%v\n\nin a tool run beside others, on:\n%s", p.value, p.stack)
-}
-
-// Unwrap is the tool's panic, when it panicked with an error.
-func (p toolPanic) Unwrap() error {
-	err, _ := p.value.(error)
-	return err
 }
 
 // invoke makes one call. A tool's failure is text the model reads; a

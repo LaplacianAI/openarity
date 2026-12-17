@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/harness"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/runpanic"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 	"github.com/LaplacianAI/openarity/sdk/agent"
 )
@@ -399,6 +400,12 @@ func (e *Executor) hold(ctx context.Context, row db.Run, l Lineage) error {
 
 	var model string
 	output, summary, runErr := e.run(runCtx, row, l, stop, &model)
+	// A panic ended the run, not the worker. Sealed now, however the run
+	// ends below, a cancel or a stop included: the log is the one place what
+	// it panicked with is kept, and from here it reads as none of the run's
+	// own errors.
+	runErr = runpanic.Seal(ctx, e.logger, "Run panicked", runErr,
+		"run", row.ID, "team", row.TeamID, "agent", row.AgentName, "model", model)
 
 	stopBeat()
 	<-beating
@@ -438,9 +445,10 @@ func (e *Executor) hold(ctx context.Context, row db.Run, l Lineage) error {
 			return e.parkForDelegates(ctx, row, l, output, false)
 		}
 	}
-	if status == "failed" {
-		// The model too: a provider's own words are never kept, so a model
-		// the gateway cannot route reads only as its status.
+	// A panic was logged as it was sealed, with more than this says.
+	if status == "failed" && !errors.Is(runErr, runpanic.ErrPanicked) {
+		// The model is named, as a provider's own words are never kept: a
+		// model the gateway cannot route reads only as its status.
 		said, _ := clip(failure)
 		e.logger.WarnContext(ctx, "Run failed",
 			"run", row.ID, "team", row.TeamID, "agent", row.AgentName, "model", model, "error", said)

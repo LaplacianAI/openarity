@@ -70,6 +70,8 @@ func newRunDeps(cfg *config.Config, logger *slog.Logger, dbStore *store.Store, s
 	}
 	// Each request carries the bytes of the files its transcript names.
 	clients := runtime.Resolving(openaicompat.Factory(), dbStore, attachments)
+	// Whoever runs it seals the error it hands back with runpanic.Seal, and
+	// recovers with runpanic.Recover on any goroutine it starts beside a run.
 	runner, err := agent.New(clients, runtime.Patterns()...)
 	if err != nil {
 		return nil, fmt.Errorf("building the agent runner: %w", err)
@@ -158,6 +160,8 @@ func newRunJob(
 	builder.WithRoomFiles(newRoomFiles(d.rooms, cfg, dbStore, secretStore))
 	// The other way: a file of the conversation, put into the workspace.
 	builder.WithWorkspaceFiles(runtime.WorkspaceFiles{Opener: d.attachments, Logger: logger})
+	// Whoever runs it seals the error it hands back with runpanic.Seal, and
+	// recovers with runpanic.Recover on any goroutine it starts beside a run.
 	streamer, err := agent.New(d.clients, runtime.StreamingPatterns()...)
 	if err != nil {
 		return nil, fmt.Errorf("building the streaming agent runner: %w", err)
