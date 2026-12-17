@@ -253,53 +253,78 @@ export function textOf(content: unknown[]): string {
 }
 
 /**
- * Text from an app as the person is shown it: characters that control, turn
- * the direction of, or hide in text, which could make it read as something it
- * is not, are shown as a mark instead. Line breaks and tabs stay, and so does
- * an emoji's own joiner and variation selector, inside that emoji alone.
+ * Text from an app as the person is shown it: every character that draws
+ * nothing, turns the direction of text, or controls it is shown as a mark,
+ * so nothing reads as what it is not and nothing hidden reaches a model.
+ * Line breaks and tabs stay. Kept as written: a well-formed emoji sequence
+ * (its joiners, selectors, skin tone, a keycap, a subdivision flag), and one
+ * joiner between two letters of a script that is written joined (Arabic,
+ * Persian, the Indic scripts and their kin), where it is part of the word.
  */
 export function shownText(v: string): string {
+  const cs = [...v];
+  const emoji = inEmoji(v, cs.length);
   let out = "";
-  for (const { segment } of graphemes.segment(v)) {
-    const emoji = PICTOGRAPHIC.test(segment);
-    for (const ch of segment) {
-      const c = ch.codePointAt(0) ?? 0;
-      out += unshown(c) && !(emoji && inEmoji(c)) ? "\uFFFD" : ch;
-    }
+  for (let i = 0; i < cs.length; i++) {
+    const ch = cs[i] as string;
+    out += hidden(ch) && !emoji[i] && !joinsLetters(cs, i) ? "\u{FFFD}" : ch;
   }
   return out;
 }
 
-const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-const PICTOGRAPHIC = /\p{Extended_Pictographic}/u;
-
-/** What joins or varies an emoji: the zero width joiner and the text and emoji selectors. */
-function inEmoji(c: number): boolean {
-  return c === 0x200d || c === 0xfe0e || c === 0xfe0f;
-}
+/** Made when first needed: a browser without Intl.Segmenter still loads the page. */
+let graphemes: Intl.Segmenter | null | undefined;
 
 /**
- * C0 and C1 controls but tab and line endings; the bidi marks, embeddings,
- * overrides and isolates; and what draws nothing: zero width spaces and
- * joiners, word joiner and invisible operators, the byte order mark, the soft
- * hyphen, line and paragraph separators, variation selectors, and tags, which
- * can carry words a reader never sees but a model reads.
+ * Which code points are inside a well-formed emoji sequence. Without a
+ * segmenter none are: there is no telling an emoji's own joiners from a
+ * hidden run, so every one is marked.
  */
-function unshown(c: number): boolean {
-  return (
-    (c <= 0x1f && c !== 0x09 && c !== 0x0a && c !== 0x0d) ||
-    (c >= 0x7f && c <= 0x9f) ||
-    c === 0x00ad ||
-    c === 0x061c ||
-    (c >= 0x200b && c <= 0x200f) ||
-    (c >= 0x2028 && c <= 0x202e) ||
-    (c >= 0x2060 && c <= 0x2064) ||
-    (c >= 0x2066 && c <= 0x2069) ||
-    (c >= 0xfe00 && c <= 0xfe0f) ||
-    c === 0xfeff ||
-    (c >= 0xe0000 && c <= 0xe007f) ||
-    (c >= 0xe0100 && c <= 0xe01ef)
-  );
+function inEmoji(v: string, n: number): boolean[] {
+  const kept = new Array<boolean>(n).fill(false);
+  if (graphemes === undefined) {
+    graphemes =
+      typeof Intl.Segmenter === "function"
+        ? new Intl.Segmenter(undefined, { granularity: "grapheme" })
+        : null;
+  }
+  if (graphemes === null || !PICTOGRAPHIC.test(v)) return kept;
+  let at = 0;
+  for (const { segment } of graphemes.segment(v)) {
+    const len = [...segment].length;
+    if (EMOJI.test(segment)) kept.fill(true, at, at + len);
+    at += len;
+  }
+  return kept;
+}
+
+const PICTOGRAPHIC = /\p{Extended_Pictographic}|\p{Regional_Indicator}|\u{20E3}/u;
+
+/**
+ * One whole emoji: a flag of two regional indicators; a keycap; England,
+ * Scotland or Wales; or pictographs, each with its selector and skin tone,
+ * joined by zero width joiners. Anything else around a pictograph is not
+ * the emoji's.
+ */
+const EMOJI =
+  /^(?:\p{Regional_Indicator}{2}|[#*0-9]\u{FE0F}?\u{20E3}|\u{1F3F4}\u{E0067}\u{E0062}(?:\u{E0065}\u{E006E}\u{E0067}|\u{E0073}\u{E0063}\u{E0074}|\u{E0077}\u{E006C}\u{E0073})\u{E007F}|\p{Extended_Pictographic}[\u{FE0E}\u{FE0F}]?\p{Emoji_Modifier}?(?:\u{200D}\p{Extended_Pictographic}\u{FE0F}?\p{Emoji_Modifier}?)*)$/u;
+
+/** What draws nothing or controls text: ignorable, format, control, and the line and paragraph separators. */
+const HIDDEN = /^[\p{Default_Ignorable_Code_Point}\p{Cf}\p{Cc}\p{Zl}\p{Zp}]$/u;
+
+function hidden(ch: string): boolean {
+  return ch !== "\t" && ch !== "\n" && ch !== "\r" && HIDDEN.test(ch);
+}
+
+/** A letter or mark of a script written joined, where a joiner or non-joiner is part of the word. */
+const JOINED =
+  /^(?=[\p{L}\p{M}])[\p{scx=Arabic}\p{scx=Syriac}\p{scx=Nko}\p{scx=Mongolian}\p{scx=Devanagari}\p{scx=Bengali}\p{scx=Gurmukhi}\p{scx=Gujarati}\p{scx=Oriya}\p{scx=Tamil}\p{scx=Telugu}\p{scx=Kannada}\p{scx=Malayalam}\p{scx=Sinhala}\p{scx=Khmer}\p{scx=Myanmar}]$/u;
+
+/** A single zero width joiner or non-joiner between two letters of a script written joined. */
+function joinsLetters(cs: string[], i: number): boolean {
+  const ch = cs[i];
+  if (ch !== "\u{200C}" && ch !== "\u{200D}") return false;
+  return JOINED.test(cs[i - 1] ?? "") && JOINED.test(cs[i + 1] ?? "");
 }
 
 /** An http or https address, as written; anything else is not opened. */

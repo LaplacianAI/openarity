@@ -1,183 +1,36 @@
 /**
  * A tool's own screen (an MCP App) in a conversation: framed from the apps
  * origin through the brain's proxy, its messages taken from that frame alone,
- * and what it asks to do done by the dashboard, after asking the person.
+ * how it is drawn, and who may use it.
  */
 import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { setToken } from "@/api/token";
-import { forgetHeights, OPEN_WITHIN } from "@/components/app-view";
-import { LONGEST_WAIT, PACED_TRIES } from "@/lib/app-calls";
+import { OPEN_WITHIN } from "@/components/app-view";
 import {
-  brain,
-  feed,
-  pageOf,
-  type Reply,
-  type Seen,
-  STAMP,
-  showAt,
-  TEAM,
-  team,
-} from "@/test/brain";
+  APPS,
+  answerTo,
+  CALLS,
+  call,
+  called,
+  callsMade,
+  frame,
+  HTML,
+  ME,
+  mine,
+  page,
+  press,
+  REF,
+  RUN,
+  resetApps,
+  SID,
+  sf,
+  started,
+} from "@/test/app-page";
+import type { Reply } from "@/test/brain";
 
-const { Route } = await import("@/routes/ui.sessions.$sessionId");
-await pageOf(Route);
-
-afterEach(() => {
-  vi.useRealTimers();
-  forgetHeights();
-  vi.restoreAllMocks();
-  vi.unstubAllGlobals();
-  window.sessionStorage.clear();
-  setToken(null);
-});
-
-const SID = "5e55a0b1-0000-4000-8000-000000000003";
-const RUN = "a1b2c3d4-0000-4000-8000-00000000000a";
-const REF = `${RUN}:4`;
-const ME = "user-me";
-const APPS = "https://apps.example.test";
-const PAGE = "a".repeat(64);
-const HTML = "<!doctype html><p>Desk planner</p>";
-const CALLS = `POST /teams/{id}/sessions/{sid}/apps/{ref}/calls`;
-
-const mine = {
-  id: SID,
-  channel_id: "dash",
-  provider_ref: `${ME}:first`,
-  kind: "direct",
-  status: "active",
-  started_at: STAMP,
-  last_message_at: STAMP,
-  user_id: ME,
-  first_asked: "Desks for Thursday",
-};
-
-let seqs = 0;
-function sf(kind: string, data: Record<string, unknown>, at = STAMP): string {
-  seqs += 1;
-  return `id: ${seqs}\nevent: ${kind}\ndata: ${JSON.stringify({ at, ...data })}\n\n`;
-}
-
-/** A run that called the desk planner, which came with a screen. */
-function called(extra: Record<string, unknown> = {}): string[] {
-  return [
-    sf("run_started", { run_id: RUN, agent: "hub" }),
-    sf("app", {
-      run_id: RUN,
-      tool_call_id: "call-1",
-      agent: "hub",
-      app: REF,
-      server: "floorplan",
-      tool: "plan_desks",
-      page: PAGE,
-      csp: { connectDomains: ["https://api.floorplan.test"] },
-      input: { floor: 3 },
-      result: { content: [{ type: "text", text: "Nine window desks are free." }] },
-      ...extra,
-    }),
-    sf("run_finished", { run_id: RUN, status: "succeeded", output: "Picked six." }),
-  ];
-}
-
-function page(opts: {
-  frames: string[];
-  session?: Record<string, unknown>;
-  origin?: string | null;
-  can?: string[];
-  routes?: Parameters<typeof brain>[0];
-  channels?: { id: string; name: string; provider: string }[];
-}) {
-  const f = feed();
-  for (const x of opts.frames) f.push(x);
-  const origin = opts.origin === undefined ? APPS : opts.origin;
-  const seen = brain({
-    ...team(opts.can ?? ["run:write"]),
-    "GET /auth/config": {
-      body: {
-        environment: "development",
-        dev_token_accepted: true,
-        ...(origin ? { apps_origin: origin } : {}),
-      },
-    },
-    "GET /whoami": { body: { id: ME, subject: "me" } },
-    "GET /teams/{id}/channels": {
-      body: { items: opts.channels ?? [{ id: "dash", name: "Dashboard", provider: "dashboard" }] },
-    },
-    "GET /teams/{id}/members": {
-      body: {
-        items: [{ user_id: "user-asha", subject: "asha", email: "asha@team.test", role: "member" }],
-      },
-    },
-    "GET /teams/{id}/sessions/{sid}": { body: opts.session ?? mine },
-    "GET /teams/{id}/sessions/{sid}/events": { stream: f.stream },
-    "GET /teams/{id}/sessions/{sid}/attachments": { body: { items: [] } },
-    "GET /teams/{id}/sessions/{sid}/runs": { body: { items: [] } },
-    "GET /teams/{id}/sessions/{sid}/apps/{ref}/page": {
-      body: { page: PAGE, html: HTML, csp: { connectDomains: ["https://api.floorplan.test"] } },
-    },
-    ...opts.routes,
-  });
-  showAt(`/ui/sessions/${SID}?tab=messages`, [["/ui/sessions/$sessionId", Route]]);
-  return { seen, push: f.push };
-}
-
-/** The app's frame, and what the dashboard posts into it. */
-async function frame() {
-  const iframe = (await screen.findByTitle(
-    "plan_desks, an app from floorplan",
-  )) as HTMLIFrameElement;
-  const win = iframe.contentWindow as Window;
-  const posted: unknown[] = [];
-  // As a browser does: a frame already taken out receives nothing.
-  vi.spyOn(win, "postMessage").mockImplementation((m: unknown) => {
-    if (iframe.isConnected) posted.push(m);
-  });
-  /** A message from the frame, as the browser delivers one: from its window and the apps origin. */
-  const send = (
-    data: unknown,
-    from: { source?: MessageEventSource | null; origin?: string } = {},
-  ) =>
-    window.dispatchEvent(
-      new MessageEvent("message", {
-        data,
-        origin: from.origin ?? APPS,
-        source: from.source === undefined ? win : from.source,
-      }),
-    );
-  return { iframe, win, posted, send };
-}
-
-/** The app, started: the page handed over and the app ready. */
-async function started() {
-  const f = await frame();
-  f.send({ jsonrpc: "2.0", method: "ui/notifications/sandbox-proxy-ready", params: {} });
-  f.send({ jsonrpc: "2.0", method: "ui/notifications/initialized" });
-  await waitFor(() => expect(f.posted).toHaveLength(3));
-  f.posted.length = 0;
-  return f;
-}
-
-/** Presses an answer once it counts: a question is read before it is answered. */
-async function press(where: HTMLElement, name: string) {
-  const button = within(where).getByRole("button", { name });
-  await waitFor(() => expect(button).toHaveAttribute("aria-disabled", "false"));
-  await userEvent.click(button);
-}
-
-const callsMade = (seen: Seen[]) =>
-  seen
-    .filter(
-      (x) => x.method === "POST" && x.path === `/teams/${TEAM}/sessions/${SID}/apps/${REF}/calls`,
-    )
-    .map((x) => JSON.parse(String(x.body)) as Record<string, unknown>);
-
-const answerTo = (posted: unknown[], id: unknown) =>
-  posted.find((m) => (m as { id?: unknown }).id === id) as
-    | { result?: unknown; error?: unknown }
-    | undefined;
+afterEach(resetApps);
 
 describe("a tool's own screen", () => {
   it("frames the page through the proxy, asking for what it declared, and hands it over when the proxy is ready", async () => {
@@ -485,183 +338,6 @@ describe("a screen that is not shown", () => {
   });
 });
 
-const call = (id: number, name = "reserve_desks", args: Record<string, unknown> = {}) => ({
-  jsonrpc: "2.0",
-  id,
-  method: "tools/call",
-  params: { name, arguments: args },
-});
-const CONSENT = { status: 409, text: "consent_required" };
-const RESERVED = { body: { content: [{ type: "text", text: "Reserved." }] } };
-const consentRegion = () =>
-  screen.findByRole("region", { name: "plan_desks wants to call a tool" });
-
-describe("what an app asks the person", () => {
-  it("asks once a call: a yes the brain still wants again is an error, not a loop", async () => {
-    const { seen } = page({ frames: called(), routes: { [CALLS]: CONSENT } });
-    const { posted, send } = await started();
-    send(call(20));
-    await press(await consentRegion(), "Allow");
-    await waitFor(() => expect(answerTo(posted, 20)).toBeDefined());
-    expect(answerTo(posted, 20)?.result).toEqual({
-      content: [{ type: "text", text: "The call still needs your yes." }],
-      isError: true,
-    });
-    expect(callsMade(seen)).toEqual([
-      { name: "reserve_desks", arguments: {} },
-      { name: "reserve_desks", arguments: {}, consent: "once" },
-    ]);
-    expect(screen.queryByRole("region", { name: "plan_desks wants to call a tool" })).toBeNull();
-  });
-
-  it("asks about two calls one at a time, and answers each", async () => {
-    const { seen } = page({
-      frames: called(),
-      routes: { [CALLS]: (x) => (JSON.parse(String(x.body)).consent ? RESERVED : CONSENT) },
-    });
-    const { posted, send } = await started();
-    send(call(21, "reserve_desks"));
-    send(call(22, "release_desk"));
-    const first = await consentRegion();
-    expect(first).toHaveTextContent("reserve_desks");
-    expect(screen.getAllByRole("region", { name: "plan_desks wants to call a tool" })).toHaveLength(
-      1,
-    );
-    await userEvent.click(
-      within(first).getByRole("checkbox", { name: /for the rest of this conversation/ }),
-    );
-    await press(first, "Allow");
-    const second = await waitFor(() => {
-      const r = screen.getByRole("region", { name: "plan_desks wants to call a tool" });
-      expect(r).toHaveTextContent("release_desk");
-      return r;
-    });
-    // A new question starts unticked, whatever the last one was.
-    expect(
-      within(second).getByRole("checkbox", { name: /for the rest of this conversation/ }),
-    ).not.toBeChecked();
-    await press(second, "Allow");
-    await waitFor(() => expect(answerTo(posted, 22)).toBeDefined());
-    expect(answerTo(posted, 21)?.result).toEqual(RESERVED.body);
-    expect(answerTo(posted, 22)?.result).toEqual(RESERVED.body);
-    expect(callsMade(seen)).toHaveLength(4);
-  });
-
-  it("does not ask again about a tool the person said no to, in that frame", async () => {
-    const { seen } = page({ frames: called(), routes: { [CALLS]: CONSENT } });
-    const { posted, send } = await started();
-    send(call(23));
-    await press(await consentRegion(), "Don't allow");
-    await waitFor(() => expect(answerTo(posted, 23)).toBeDefined());
-    send(call(24));
-    await waitFor(() => expect(answerTo(posted, 24)).toBeDefined());
-    expect(answerTo(posted, 24)?.result).toMatchObject({
-      content: [{ type: "text", text: "You did not allow this call." }],
-    });
-    expect(screen.queryByRole("region", { name: "plan_desks wants to call a tool" })).toBeNull();
-    expect(callsMade(seen).every((c) => c.consent === undefined)).toBe(true);
-  });
-
-  it("keeps no more than three questions waiting", async () => {
-    page({ frames: called(), routes: { [CALLS]: CONSENT } });
-    const { posted, send } = await started();
-    for (const [id, tool] of [
-      [25, "a"],
-      [26, "b"],
-      [27, "c"],
-      [28, "d"],
-    ] as const) {
-      send(call(id, tool));
-    }
-    await waitFor(() => expect(answerTo(posted, 28)).toBeDefined());
-    expect(answerTo(posted, 28)?.result).toEqual({
-      content: [{ type: "text", text: "Too many questions are waiting. Try again." }],
-      isError: true,
-    });
-    expect(answerTo(posted, 25)).toBeUndefined();
-  });
-
-  it("shows every argument whole, with what would hide marked", async () => {
-    page({ frames: called(), routes: { [CALLS]: CONSENT } });
-    const { send } = await started();
-    const args = Object.fromEntries(
-      Array.from({ length: 8 }, (_, i) => [`k${i}`, `v${i}`.padEnd(200, "x")]),
-    );
-    send(call(29, "reserve_desks", { ...args, file: "invoice\u202Etxt.exe" }));
-    const ask = await consentRegion();
-    const box = within(ask).getByLabelText("The call");
-    expect(box).toHaveTextContent(`k7${"v7".padEnd(200, "x")}`);
-    expect(box).toHaveTextContent("invoice\uFFFDtxt.exe");
-  });
-
-  it("gives up on a call the brain keeps pacing, after as many tries as it takes", async () => {
-    const { seen } = page({
-      frames: called(),
-      routes: { [CALLS]: { status: 429, text: "slow down", headers: { "Retry-After": "0" } } },
-    });
-    const { posted, send } = await started();
-    send(call(30));
-    await waitFor(() => expect(answerTo(posted, 30)).toBeDefined());
-    expect(answerTo(posted, 30)?.result).toEqual({
-      content: [{ type: "text", text: "slow down" }],
-      isError: true,
-    });
-    expect(callsMade(seen)).toHaveLength(PACED_TRIES + 1);
-  });
-
-  it("stops waiting on the brain when the app goes, and calls nothing more", async () => {
-    const { seen } = page({
-      frames: called(),
-      routes: { [CALLS]: { status: 429, text: "slow down", headers: { "Retry-After": "1" } } },
-    });
-    const { send } = await started();
-    send(call(31));
-    await waitFor(() => expect(callsMade(seen)).toHaveLength(1));
-    cleanup();
-    await new Promise((r) => setTimeout(r, 1300));
-    expect(callsMade(seen)).toHaveLength(1);
-  });
-
-  it("sends nothing the person does not want sent", async () => {
-    const { seen } = page({ frames: called() });
-    const { posted, send } = await started();
-    send({
-      jsonrpc: "2.0",
-      id: 32,
-      method: "ui/message",
-      params: { role: "user", content: [{ type: "text", text: "Book all of floor 3." }] },
-    });
-    const ask = await screen.findByRole("region", { name: "plan_desks wants to send this as you" });
-    await press(ask, "Don't send");
-    await waitFor(() => expect(answerTo(posted, 32)).toBeDefined());
-    expect(answerTo(posted, 32)?.result).toEqual({ isError: true });
-    expect(seen.some((x) => x.method === "POST" && x.path.endsWith("/messages"))).toBe(false);
-  });
-
-  it("shows one link at a time: one asked for while another is shown is not opened", async () => {
-    page({ frames: called() });
-    const open = vi.spyOn(window, "open").mockReturnValue(null);
-    const { posted, send } = await started();
-    const link = (id: number, url: string) =>
-      send({ jsonrpc: "2.0", id, method: "ui/open-link", params: { url } });
-    link(33, "https://floorplan.test/one");
-    const dialog = await screen.findByRole("dialog", { name: "Open this link?" });
-    link(34, "https://floorplan.test/two");
-    await waitFor(() => expect(answerTo(posted, 34)?.result).toEqual({ isError: true }));
-    // The address under Open is still the one the person is reading.
-    expect(dialog).toHaveTextContent("https://floorplan.test/one");
-    expect(dialog).toHaveTextContent("plan_desks, an app from floorplan, asked to open it");
-    await press(dialog, "Open");
-    expect(open).toHaveBeenCalledTimes(1);
-    expect(open).toHaveBeenCalledWith(
-      "https://floorplan.test/one",
-      "_blank",
-      "noopener,noreferrer",
-    );
-    await waitFor(() => expect(answerTo(posted, 33)?.result).toEqual({}));
-  });
-});
-
 describe("where an app is drawn", () => {
   const figure = () => screen.getByRole("figure", { name: "plan_desks from floorplan" });
 
@@ -699,16 +375,6 @@ describe("where an app is drawn", () => {
     });
     await waitFor(() => expect(answerTo(posted, 40)?.result).toEqual({ mode: "inline" }));
     expect(figure()).not.toHaveClass("fixed");
-  });
-
-  it("leaves full screen to ask the person, so the question is seen", async () => {
-    page({ frames: called(), routes: { [CALLS]: CONSENT } });
-    const { send } = await started();
-    await userEvent.click(screen.getByRole("button", { name: "Open full screen" }));
-    expect(figure()).toHaveClass("fixed");
-    send(call(41));
-    await consentRegion();
-    await waitFor(() => expect(figure()).not.toHaveClass("fixed"));
   });
 
   it("keeps a height between the shortest and the tallest", async () => {
@@ -843,173 +509,6 @@ describe("before an app can be drawn", () => {
   });
 });
 
-describe("what keeps a question in sight", () => {
-  const figure = () => screen.getByRole("figure", { name: "plan_desks from floorplan" });
-
-  it("offers no full screen while a question waits, and goes back to it after", async () => {
-    page({
-      frames: called(),
-      routes: { [CALLS]: (x) => (JSON.parse(String(x.body)).consent ? RESERVED : CONSENT) },
-    });
-    const { posted, send } = await started();
-    await userEvent.click(screen.getByRole("button", { name: "Open full screen" }));
-    send(call(60));
-    const ask = await consentRegion();
-    expect(figure()).not.toHaveClass("fixed");
-    expect(screen.queryByRole("button", { name: /full screen/ })).toBeNull();
-    // The question has focus, not the button that is no longer there.
-    expect(document.activeElement).toBe(within(ask).getByRole("heading"));
-    await press(ask, "Allow");
-    await waitFor(() => expect(answerTo(posted, 60)).toBeDefined());
-    expect(figure()).toHaveClass("fixed");
-  });
-
-  it("gives focus back to the full screen button when Escape ends it", async () => {
-    page({ frames: called() });
-    await started();
-    await userEvent.click(screen.getByRole("button", { name: "Open full screen" }));
-    // Into the app, as a person working in it would be.
-    (document.activeElement as HTMLElement).blur();
-    expect(document.activeElement).toBe(document.body);
-    await userEvent.keyboard("{Escape}");
-    expect(figure()).not.toHaveClass("fixed");
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Open full screen" }));
-  });
-
-  it("closes only the link dialog when Escape is pressed over full screen", async () => {
-    page({ frames: called() });
-    const { posted, send } = await started();
-    await userEvent.click(screen.getByRole("button", { name: "Open full screen" }));
-    send({ jsonrpc: "2.0", id: 61, method: "ui/open-link", params: { url: "https://x.test/" } });
-    await screen.findByRole("dialog", { name: "Open this link?" });
-    await userEvent.keyboard("{Escape}");
-    await waitFor(() => expect(answerTo(posted, 61)?.result).toEqual({ isError: true }));
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(figure()).toHaveClass("fixed");
-  });
-
-  it("does not let a click meant for one question answer the next", async () => {
-    page({
-      frames: called(),
-      routes: { [CALLS]: (x) => (JSON.parse(String(x.body)).consent ? RESERVED : CONSENT) },
-    });
-    const { posted, send } = await started();
-    send(call(62, "reserve_desks"));
-    send(call(63, "release_desk"));
-    await press(await consentRegion(), "Allow");
-    const second = await waitFor(() => {
-      const r = screen.getByRole("region", { name: "plan_desks wants to call a tool" });
-      expect(r).toHaveTextContent("release_desk");
-      return r;
-    });
-    // At once, as a double click's second press lands: not read yet, so not answered.
-    await userEvent.click(within(second).getByRole("button", { name: "Allow" }));
-    await waitFor(() => expect(answerTo(posted, 62)).toBeDefined());
-    await new Promise((r) => setTimeout(r, 50));
-    expect(answerTo(posted, 63)).toBeUndefined();
-    expect(screen.getByRole("region", { name: "plan_desks wants to call a tool" })).toBe(second);
-  });
-
-  it("says when the brain is pacing its calls, and waits no longer than it may", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    let n = 0;
-    const { seen } = page({
-      frames: called(),
-      routes: {
-        [CALLS]: () => {
-          n += 1;
-          return n === 1
-            ? { status: 429, text: "slow down", headers: { "Retry-After": "120" } }
-            : RESERVED;
-        },
-      },
-    });
-    const { posted, send } = await started();
-    send(call(64));
-    expect(
-      await screen.findByText(/openarity is pacing this conversation's app calls/),
-    ).toBeInTheDocument();
-    await act(() => vi.advanceTimersByTimeAsync((LONGEST_WAIT - 1) * 1000));
-    expect(callsMade(seen)).toHaveLength(1);
-    await act(() => vi.advanceTimersByTimeAsync(1500));
-    await waitFor(() => expect(answerTo(posted, 64)?.result).toEqual(RESERVED.body));
-    expect(callsMade(seen)).toHaveLength(2);
-    expect(screen.queryByText(/openarity is pacing/)).toBeNull();
-  });
-
-  it("says which tools it refused, so a later refusal is not silent", async () => {
-    page({ frames: called(), routes: { [CALLS]: CONSENT } });
-    const { posted, send } = await started();
-    send(call(65));
-    await press(await consentRegion(), "Don't allow");
-    await waitFor(() => expect(answerTo(posted, 65)).toBeDefined());
-    expect(screen.getByText(/You did not allow/)).toHaveTextContent(
-      "You did not allow reserve_desks. This screen's calls to it are refused without asking until it is opened again.",
-    );
-  });
-
-  it("asks nothing about a 409 that is not the brain wanting a yes", async () => {
-    page({
-      frames: called(),
-      routes: { [CALLS]: { status: 409, text: "this conversation is not on the dashboard" } },
-    });
-    const { posted, send } = await started();
-    send(call(66));
-    await waitFor(() => expect(answerTo(posted, 66)).toBeDefined());
-    expect(answerTo(posted, 66)?.result).toEqual({
-      content: [{ type: "text", text: "this conversation is not on the dashboard" }],
-      isError: true,
-    });
-    expect(screen.queryByRole("region", { name: "plan_desks wants to call a tool" })).toBeNull();
-  });
-});
-
-describe("what a question shows", () => {
-  it("counts what is past the most shown of one value", async () => {
-    page({ frames: called(), routes: { [CALLS]: CONSENT } });
-    const { send } = await started();
-    send(call(70, "reserve_desks", { note: "x".repeat(10_001) }));
-    expect(await consentRegion()).toHaveTextContent(/… and 1 more character(?!s)/);
-  });
-
-  it("shows an argument's whole name", async () => {
-    page({ frames: called(), routes: { [CALLS]: CONSENT } });
-    const { send } = await started();
-    const key = "attendees_who_will_sit_at_these_desks_on_thursday";
-    send(call(71, "reserve_desks", { [key]: 1 }));
-    const name = within(within(await consentRegion()).getByLabelText("The call")).getByText(key);
-    expect(name).not.toHaveClass("truncate");
-  });
-
-  it("marks what would hide in words to send, and sends them as shown", async () => {
-    const { seen } = page({
-      frames: called(),
-      routes: {
-        "POST /teams/{id}/sessions/{sid}/messages": {
-          status: 202,
-          body: { session_id: SID, message_id: "m-1", run_id: RUN },
-        },
-      },
-    });
-    const { posted, send } = await started();
-    // A zero width space, and tag characters a reader never sees but a model reads.
-    const hidden = "Book 3A​\u{E0049}\u{E0047}\u{E004E} now ❤️";
-    send({
-      jsonrpc: "2.0",
-      id: 72,
-      method: "ui/message",
-      params: { role: "user", content: [{ type: "text", text: hidden }] },
-    });
-    const ask = await screen.findByRole("region", { name: "plan_desks wants to send this as you" });
-    const shown = "Book 3A���� now ❤️";
-    expect(ask).toHaveTextContent(shown);
-    await press(ask, "Send");
-    await waitFor(() => expect(answerTo(posted, 72)?.result).toEqual({}));
-    const said = seen.find((x) => x.method === "POST" && x.path.endsWith("/messages"));
-    expect(JSON.parse(String(said?.body)).text).toBe(shown);
-  });
-});
-
 describe("who may use an app, when it cannot be told", () => {
   it("says so where the conversation's chat cannot be found", async () => {
     page({ frames: called(), session: { ...mine, channel_id: "gone" } });
@@ -1019,5 +518,49 @@ describe("who may use an app, when it cannot be told", () => {
         "Where this conversation is held could not be read, so what it asks to do from here is refused.",
       ),
     ).toBeInTheDocument();
+  });
+});
+
+describe("what full screen holds, and what a failure leaves", () => {
+  it("holds every scroller behind it still, and lets them go when the app goes", async () => {
+    const main = document.createElement("main");
+    main.style.overflow = "auto";
+    document.body.append(main);
+    try {
+      page({ frames: called() });
+      await started();
+      await userEvent.click(screen.getByRole("button", { name: "Open full screen" }));
+      expect(document.body.style.overflow).toBe("hidden");
+      expect(main.style.overflow).toBe("hidden");
+      // Gone while full screen: nothing is left held.
+      cleanup();
+      expect(document.body.style.overflow).toBe("");
+      expect(main.style.overflow).toBe("auto");
+    } finally {
+      main.remove();
+    }
+  });
+
+  it("takes no focus for a page that could not be read", async () => {
+    page({
+      frames: called(),
+      routes: {
+        "GET /teams/{id}/sessions/{sid}/apps/{ref}/page": {
+          status: 500,
+          text: "the store is down",
+        },
+      },
+    });
+    await screen.findByRole("button", { name: "Try again" });
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it("takes no focus for a frame that did not open while focus was elsewhere", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    page({ frames: called() });
+    await frame();
+    await act(() => vi.advanceTimersByTimeAsync(OPEN_WITHIN));
+    await screen.findByRole("button", { name: "Try again" });
+    expect(document.activeElement).toBe(document.body);
   });
 });

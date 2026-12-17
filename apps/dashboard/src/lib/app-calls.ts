@@ -10,7 +10,17 @@ import type { CallToolResult } from "@/api/types";
 import { errorResult } from "@/lib/app-bridge";
 
 /** The person's yes to a first call: this call, or the tool's calls for the rest of the conversation. */
-type Consent = "once" | "conversation";
+export type Consent = "once" | "conversation";
+
+/** What asking about a call comes back with: a yes, a no, or too many already waiting. */
+export type CallAnswer = Consent | "no" | "busy";
+
+/**
+ * The most of a call, as JSON, the person is asked about. A call bigger than
+ * this cannot be read in a question, so it is not made: a yes to what was
+ * not seen is no yes.
+ */
+export const MOST_ASKED = 100_000;
 
 /** How many times a call the brain is pacing is tried again, and the longest wait between, in seconds. */
 export const PACED_TRIES = 8;
@@ -43,10 +53,13 @@ export async function callFor(
     signal,
     paced,
   }: {
-    ask: (tool: string, args: Record<string, unknown>) => Promise<Consent | "no" | "busy">;
+    ask: (tool: string, args: Record<string, unknown>) => Promise<CallAnswer>;
     signal: AbortSignal;
-    /** Told when a wait the brain asked for starts and ends. */
-    paced?: (waiting: boolean) => void;
+    /**
+     * Told when a wait the brain asked for starts, with how the person stops
+     * it; what it returns is called when the wait ends.
+     */
+    paced?: (stop: () => void) => () => void;
   },
 ): Promise<CallToolResult> {
   const gone = () => errorResult("The app was closed.");
@@ -76,6 +89,9 @@ export async function callFor(
       if (err.status === 409 && err.message === CONSENT_REQUIRED) {
         // Asked once a call: a yes the brain still wants again is not asked twice.
         if (consent !== undefined) return errorResult("The call still needs your yes.");
+        if ((JSON.stringify(args) ?? "").length > MOST_ASKED) {
+          return errorResult("This call is too large to show you, so it was not made.");
+        }
         const answer = await ask(name, args);
         if (answer === "busy") return errorResult("Too many questions are waiting. Try again.");
         if (answer === "no") return errorResult("You did not allow this call.");
@@ -84,12 +100,19 @@ export async function callFor(
       }
       if (err.status === 429 && tries < PACED_TRIES) {
         tries++;
-        paced?.(true);
+        // Stopped by the person, or with the frame.
+        const wait = new AbortController();
+        const stopWait = () => wait.abort();
+        signal.addEventListener("abort", stopWait);
+        const ended = paced?.(stopWait);
         try {
-          await pause(Math.min(err.retryAfter ?? 1, LONGEST_WAIT), signal);
+          await pause(Math.min(err.retryAfter ?? 1, LONGEST_WAIT), wait.signal);
         } finally {
-          paced?.(false);
+          signal.removeEventListener("abort", stopWait);
+          ended?.();
         }
+        if (signal.aborted) return gone();
+        if (wait.signal.aborted) return errorResult("You stopped waiting for this call.");
         continue;
       }
       return errorResult(err.message);

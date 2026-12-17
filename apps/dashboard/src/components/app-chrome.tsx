@@ -39,6 +39,25 @@ export function pacedText(tool: string): string {
   return `${tool} is waiting: openarity is pacing this conversation's app calls, and tries again by itself.`;
 }
 
+/** Calls the brain is pacing: that they wait, and a way to stop waiting. */
+export function AppPaced({ tool, onStop }: { tool: string; onStop: () => void }) {
+  return (
+    <p
+      role="status"
+      className="m-0 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground"
+    >
+      <span>{pacedText(tool)}</span>
+      <button
+        type="button"
+        className="min-h-6 text-primary underline-offset-2 hover:underline max-sm:min-h-11"
+        onClick={onStop}
+      >
+        Stop waiting
+      </button>
+    </p>
+  );
+}
+
 /** The app's chrome: its name, its server, what it may reach, and full screen. */
 export function AppFigure({
   ref,
@@ -46,9 +65,10 @@ export function AppFigure({
   server,
   domains,
   fullscreen = false,
-  fullscreenButton,
+  fullscreenRef,
   onFullscreen,
   footer,
+  tray,
   children,
 }: {
   ref?: Ref<HTMLElement>;
@@ -56,9 +76,14 @@ export function AppFigure({
   server: string;
   domains: string[];
   fullscreen?: boolean;
-  fullscreenButton?: Ref<HTMLButtonElement>;
+  fullscreenRef?: Ref<HTMLButtonElement>;
   onFullscreen?: () => void;
   footer?: ReactNode;
+  /**
+   * What is drawn under the screen, inside it while full screen covers the
+   * window: a question for the person, and the lines about its calls.
+   */
+  tray?: ReactNode;
   children: ReactNode;
 }) {
   const [about, setAbout] = useState(false);
@@ -96,7 +121,7 @@ export function AppFigure({
           </Button>
           {onFullscreen ? (
             <Button
-              ref={fullscreenButton}
+              ref={fullscreenRef}
               variant="ghost"
               size="icon"
               className="max-sm:size-11"
@@ -139,6 +164,11 @@ export function AppFigure({
       {footer ? (
         <div className="border-t border-rule px-3 py-2 text-xs text-muted-foreground">{footer}</div>
       ) : null}
+      {tray ? (
+        <div className="relative max-h-[50dvh] shrink-0 space-y-2 overflow-y-auto border-t border-rule bg-background p-3">
+          {tray}
+        </div>
+      ) : null}
     </figure>
   );
 }
@@ -176,18 +206,18 @@ export function AppFailed({
   reason,
   words,
   onRetry,
+  takeFocus = false,
 }: {
   reason: string;
   words: string;
   onRetry: () => void;
+  /** Focus was in what failed, and would fall to the page: it comes here instead, where it is. */
+  takeFocus?: boolean;
 }) {
   const retry = useRef<HTMLButtonElement>(null);
-  // Focus held inside a frame that is gone falls to the page: it comes here instead.
   useEffect(() => {
-    if (document.activeElement === document.body || document.activeElement === null) {
-      retry.current?.focus();
-    }
-  }, []);
+    if (takeFocus) retry.current?.focus({ preventScroll: true });
+  }, [takeFocus]);
   return (
     <div
       role="alert"

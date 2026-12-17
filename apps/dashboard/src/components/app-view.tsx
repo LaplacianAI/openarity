@@ -25,15 +25,15 @@ import {
   AppFailed,
   AppFigure,
   AppOpening,
+  AppPaced,
   AppWords,
   AT_HOME_TEXT,
   appOffText,
   IN_WORDS_TEXT,
   NO_APPS_TEXT,
   notOpenedText,
-  pacedText,
 } from "@/components/app-chrome";
-import { AppConsent, AppRefused, AppSay, OpenLink, useQuestions } from "@/components/app-questions";
+import { AppConsent, AppRefused, AppSay, OpenLink } from "@/components/app-questions";
 import {
   APP_DISPLAY_MODES,
   AppHost,
@@ -45,6 +45,7 @@ import {
   wordsOf,
 } from "@/lib/app-bridge";
 import { type Caller, callFor } from "@/lib/app-calls";
+import { type Questions, useQuestions } from "@/lib/app-questions";
 import type { AppCalled, ShownApp } from "@/lib/session-stream";
 
 /** The tallest an app is drawn in the conversation; past it, it scrolls inside. */
@@ -197,8 +198,8 @@ export function AppInWords({ app }: { app: ShownApp }) {
 
 /**
  * The page, loaded: its chrome, how it is drawn, and what it asks the
- * person. The frame itself is a component of its own, one for each try, so
- * its bridge lives exactly as long as it does.
+ * person. The frame itself is a component of its own, one for each try and
+ * each page, so its bridge lives exactly as long as it does.
  */
 function Framed({
   app,
@@ -220,91 +221,68 @@ function Framed({
   words: string;
 }) {
   const figure = useRef<HTMLElement>(null);
-  const fullscreenButton = useRef<HTMLButtonElement>(null);
+  const fullscreenRef = useRef<HTMLButtonElement>(null);
   const [height, setHeight] = useState(() => heights.get(app.page) ?? FIRST_HEIGHT);
   const [mode, setMode] = useState<DisplayMode>("inline");
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<false | { focus: boolean }>(false);
   // Each try is a frame of its own: a new key loads the proxy again.
   const [attempt, setAttempt] = useState(0);
-  // How many of the app's calls are waiting while the brain paces them.
+  // The waits the brain asked for, each with how the person stops it.
+  const waits = useRef(new Set<() => void>());
   const [paced, setPaced] = useState(0);
   const questions = useQuestions();
   const asking = questions.shown;
-  // Full screen gives way to a question for the person and to a frame that
-  // did not open: it would cover either.
-  const full = mode === "fullscreen" && asking === null && !failed;
+  // Full screen ends with a frame that did not open; a question is drawn in it.
+  const full = mode === "fullscreen" && failed === false;
 
   const link = useRef(questions.link);
   link.current = questions.link;
 
   // Full screen ends with Escape, unless Escape is closing the link dialog
-  // over it. The page under it does not scroll. Focus goes back to the button
-  // that opened it; where a question or a failure took the screen, the button
-  // is gone, and they take focus themselves.
+  // over it: heard first, before the dialog has closed. Nothing behind it
+  // scrolls. Focus goes back to the button that opened it.
   useEffect(() => {
     if (!full) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && link.current === null) setMode("inline");
+      if (e.key === "Escape" && !e.defaultPrevented && link.current === null) setMode("inline");
     };
-    document.addEventListener("keydown", onKey);
-    const overflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
+    document.addEventListener("keydown", onKey, { capture: true });
+    const held = [
+      document.body,
+      ...document.querySelectorAll<HTMLElement>("main, [data-scroller]"),
+    ];
+    const before = held.map((el) => el.style.overflow);
+    for (const el of held) el.style.overflow = "hidden";
     return () => {
-      document.removeEventListener("keydown", onKey);
-      document.body.style.overflow = overflow;
-      fullscreenButton.current?.focus();
+      document.removeEventListener("keydown", onKey, { capture: true });
+      held.forEach((el, i) => {
+        el.style.overflow = before[i] ?? "";
+      });
+      fullscreenRef.current?.focus();
     };
   }, [full]);
 
-  return (
-    <div className="space-y-2">
-      <AppFigure
-        ref={figure}
-        name={app.tool}
-        server={app.server}
-        domains={domains}
-        fullscreen={full}
-        fullscreenButton={fullscreenButton}
-        onFullscreen={
-          failed || asking !== null ? undefined : () => setMode(full ? "inline" : "fullscreen")
-        }
-        footer={apps.known && !apps.mine && apps.why !== "" ? apps.why : null}
-      >
-        {failed ? (
-          <AppFailed
-            reason={notOpenedText(app.tool)}
-            words={words}
-            onRetry={() => {
-              setFailed(false);
-              setAttempt((a) => a + 1);
-            }}
-          />
-        ) : (
-          <AppFrame
-            key={attempt}
-            app={app}
-            apps={apps}
-            origin={origin}
-            html={html}
-            csp={csp}
-            mode={full ? "fullscreen" : "inline"}
-            height={height}
-            figure={figure}
-            ask={questions.ask}
-            onFailed={() => {
-              setFailed(true);
-              setMode("inline");
-            }}
-            onHeight={setHeight}
-            onInline={() => setMode("inline")}
-            onPaced={(waiting) => setPaced((n) => n + (waiting ? 1 : -1))}
-          />
-        )}
-      </AppFigure>
+  // A question answered takes its focus with it: back to the app, where the
+  // person was working, rather than to the page.
+  const wasAsking = useRef(asking);
+  useEffect(() => {
+    const was = wasAsking.current;
+    wasAsking.current = asking;
+    if (was === null || asking !== null) return;
+    if (document.activeElement === document.body || document.activeElement === null) {
+      figure.current?.querySelector("iframe")?.focus();
+    }
+  }, [asking]);
+
+  const under = (
+    <>
       {paced > 0 ? (
-        <p role="status" className="m-0 text-xs text-muted-foreground">
-          {pacedText(app.tool)}
-        </p>
+        <AppPaced
+          tool={app.tool}
+          onStop={() => {
+            for (const stop of [...waits.current]) stop();
+          }}
+        />
       ) : null}
       {asking?.kind === "call" ? (
         <AppConsent
@@ -323,8 +301,70 @@ function Framed({
           onAnswer={questions.answer.say}
         />
       ) : null}
-      <AppRefused tools={questions.refused} />
+      <AppRefused tools={questions.refused} onAskAgain={questions.answer.forget} />
       <AppCalls calls={calls} />
+    </>
+  );
+  const anything = paced > 0 || asking !== null || questions.refused.length > 0 || calls.length > 0;
+
+  return (
+    <div className="space-y-2">
+      <AppFigure
+        ref={figure}
+        name={app.tool}
+        server={app.server}
+        domains={domains}
+        fullscreen={full}
+        fullscreenRef={fullscreenRef}
+        onFullscreen={failed ? undefined : () => setMode(full ? "inline" : "fullscreen")}
+        footer={apps.known && !apps.mine && apps.why !== "" ? apps.why : null}
+        tray={full && anything ? under : null}
+      >
+        {failed ? (
+          <AppFailed
+            reason={notOpenedText(app.tool)}
+            words={words}
+            takeFocus={failed.focus}
+            onRetry={() => {
+              setFailed(false);
+              setAttempt((a) => a + 1);
+            }}
+          />
+        ) : (
+          <AppFrame
+            key={`${attempt} ${app.page} ${proxyURL(origin, csp)}`}
+            app={app}
+            apps={apps}
+            origin={origin}
+            html={html}
+            csp={csp}
+            mode={full ? "fullscreen" : "inline"}
+            height={height}
+            figure={figure}
+            questions={questions}
+            on={{
+              failed: () => {
+                // Focus in the frame would fall to the page: Try again takes it.
+                const focus = figure.current?.contains(document.activeElement) ?? false;
+                setFailed({ focus });
+                // Another try opens inline, where the person pressed it.
+                setMode("inline");
+              },
+              height: setHeight,
+              inline: () => setMode("inline"),
+              paced: (stop) => {
+                waits.current.add(stop);
+                setPaced(waits.current.size);
+                return () => {
+                  waits.current.delete(stop);
+                  setPaced(waits.current.size);
+                };
+              },
+            }}
+          />
+        )}
+      </AppFigure>
+      {full ? null : under}
       <OpenLink
         link={questions.link}
         name={app.tool}
@@ -335,7 +375,22 @@ function Framed({
   );
 }
 
-type Ask = ReturnType<typeof useQuestions>["ask"];
+/** What a frame tells the screen around it. */
+type FrameEvents = {
+  failed: () => void;
+  height: (h: number) => void;
+  inline: () => void;
+  paced: (stop: () => void) => () => void;
+};
+
+/** What the bridge reads as it stands now, without being made again. */
+type Now = {
+  app: ShownApp;
+  apps: AppAccess;
+  mode: DisplayMode;
+  questions: Questions;
+  on: FrameEvents;
+};
 
 /**
  * One frame of the app and its bridge, made together and ended together: on
@@ -351,11 +406,8 @@ function AppFrame({
   mode,
   height,
   figure,
-  ask,
-  onFailed,
-  onHeight,
-  onInline,
-  onPaced,
+  questions,
+  on,
 }: {
   app: ShownApp;
   apps: AppAccess;
@@ -365,100 +417,19 @@ function AppFrame({
   mode: DisplayMode;
   height: number;
   figure: RefObject<HTMLElement | null>;
-  ask: Ask;
-  onFailed: () => void;
-  onHeight: (h: number) => void;
-  onInline: () => void;
-  onPaced: (waiting: boolean) => void;
+  questions: Questions;
+  on: FrameEvents;
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
-  const host = useRef<AppHost | null>(null);
   const [opened, setOpened] = useState(false);
-  const sending = useRef(false);
-
-  // What the bridge reads, kept current without making it again.
-  const latest = useRef({ app, apps, mode, ask, onFailed, onHeight, onInline, onPaced });
-  latest.current = { app, apps, mode, ask, onFailed, onHeight, onInline, onPaced };
-
-  // The bridge, made with the frame. A layout effect, so that when the frame
-  // goes its teardown reaches it before React takes it out.
-  useLayoutEffect(() => {
-    const win = frame.current?.contentWindow ?? null;
-    if (win === null) return;
-    const stop = new AbortController();
-    const now = () => latest.current;
-    const may = () => now().apps.known && now().apps.mine;
-    const h = new AppHost(
-      (m) => {
-        // A frame already gone takes nothing.
-        try {
-          win.postMessage(m, origin);
-        } catch {}
-      },
-      {
-        page: () => {
-          setOpened(true);
-          return html;
-        },
-        toolInput: () => now().app.input,
-        toolResult: () => now().app.result,
-        callTool: (name, args) =>
-          callFor(() => callerOf(now()), name, args, {
-            ask: (tool, a) => now().ask.call(tool, a),
-            signal: stop.signal,
-            paced: (waiting) => now().onPaced(waiting),
-          }),
-        message: async (text) => {
-          if (!may() || sending.current) return false;
-          sending.current = true;
-          try {
-            if (!(await now().ask.say(text))) return false;
-            // Asked a while: still theirs, and still here, to send.
-            if (stop.signal.aborted || !may()) return false;
-            // What was shown is what is sent: nothing hidden in it reaches the agent.
-            await now().apps.send(shownText(text));
-            return true;
-          } catch {
-            return false;
-          } finally {
-            sending.current = false;
-          }
-        },
-        openLink: async (url) => {
-          if (!may()) return false;
-          const open = await now().ask.openLink(url);
-          if (open && !stop.signal.aborted) window.open(url, "_blank", "noopener,noreferrer");
-          return open;
-        },
-        resize: (px) => {
-          const next = Math.max(MIN_HEIGHT, Math.min(Math.ceil(px), MAX_HEIGHT));
-          rememberHeight(now().app.page, next);
-          now().onHeight(next);
-        },
-        inline: () => now().onInline(),
-      },
-      hostContext(now().app, now().mode, figure.current),
-    );
-    host.current = h;
-    // The frame's messages, and nobody else's: its window, from the apps origin.
-    const onMessage = (e: MessageEvent) => {
-      if (e.source === null || e.source !== win || e.origin !== origin) return;
-      h.receive(e.data);
-    };
-    window.addEventListener("message", onMessage);
-    return () => {
-      window.removeEventListener("message", onMessage);
-      h.teardown();
-      stop.abort();
-      now().ask.clear();
-      host.current = null;
-    };
-  }, [origin, html, figure]);
+  const latest = useRef<Now>({ app, apps, mode, questions, on });
+  latest.current = { app, apps, mode, questions, on };
+  const host = useAppBridge({ frame, figure, origin, html, latest, onOpened: setOpened });
 
   // A proxy that never says it is ready did not open.
   useEffect(() => {
     if (opened) return;
-    const t = window.setTimeout(() => latest.current.onFailed(), OPEN_WITHIN);
+    const t = window.setTimeout(() => latest.current.on.failed(), OPEN_WITHIN);
     return () => window.clearTimeout(t);
   }, [opened]);
 
@@ -481,7 +452,7 @@ function AppFrame({
       width.disconnect();
       cancelAnimationFrame(frameId);
     };
-  }, [mode, figure]);
+  }, [host, mode, figure]);
 
   const full = mode === "fullscreen";
   return (
@@ -504,6 +475,103 @@ function AppFrame({
       ) : null}
     </div>
   );
+}
+
+/**
+ * The bridge to one frame, made with it and ended with it. A layout effect,
+ * so that when the frame goes its teardown reaches it before React takes it
+ * out. What the app asks for is answered from `latest`, as things stand.
+ */
+function useAppBridge({
+  frame,
+  figure,
+  origin,
+  html,
+  latest,
+  onOpened,
+}: {
+  frame: RefObject<HTMLIFrameElement | null>;
+  figure: RefObject<HTMLElement | null>;
+  origin: string;
+  html: string;
+  latest: RefObject<Now>;
+  onOpened: (opened: boolean) => void;
+}): RefObject<AppHost | null> {
+  const host = useRef<AppHost | null>(null);
+  const sending = useRef(false);
+  useLayoutEffect(() => {
+    const win = frame.current?.contentWindow ?? null;
+    if (win === null) return;
+    const stop = new AbortController();
+    const now = () => latest.current;
+    const may = () => now().apps.known && now().apps.mine;
+    const h = new AppHost(
+      (m) => {
+        // A frame already gone takes nothing.
+        try {
+          win.postMessage(m, origin);
+        } catch {}
+      },
+      {
+        page: () => {
+          onOpened(true);
+          return html;
+        },
+        toolInput: () => now().app.input,
+        toolResult: () => now().app.result,
+        callTool: (name, args) =>
+          callFor(() => callerOf(now()), name, args, {
+            ask: (tool, a) => now().questions.ask.call(tool, a),
+            signal: stop.signal,
+            paced: (stopWait) => now().on.paced(stopWait),
+          }),
+        message: async (text) => {
+          if (!may() || sending.current) return false;
+          sending.current = true;
+          try {
+            if (!(await now().questions.ask.say(text))) return false;
+            // Asked a while: still theirs, and still here, to send.
+            if (stop.signal.aborted || !may()) return false;
+            // What was shown is what is sent: nothing hidden in it reaches the agent.
+            await now().apps.send(shownText(text));
+            return true;
+          } catch {
+            return false;
+          } finally {
+            sending.current = false;
+          }
+        },
+        openLink: async (url) => {
+          if (!may()) return false;
+          const open = await now().questions.ask.openLink(url);
+          if (open && !stop.signal.aborted) window.open(url, "_blank", "noopener,noreferrer");
+          return open;
+        },
+        resize: (px) => {
+          const next = Math.max(MIN_HEIGHT, Math.min(Math.ceil(px), MAX_HEIGHT));
+          rememberHeight(now().app.page, next);
+          now().on.height(next);
+        },
+        inline: () => now().on.inline(),
+      },
+      hostContext(now().app, now().mode, figure.current),
+    );
+    host.current = h;
+    // The frame's messages, and nobody else's: its window, from the apps origin.
+    const onMessage = (e: MessageEvent) => {
+      if (e.source === null || e.source !== win || e.origin !== origin) return;
+      h.receive(e.data);
+    };
+    window.addEventListener("message", onMessage);
+    return () => {
+      window.removeEventListener("message", onMessage);
+      h.teardown();
+      stop.abort();
+      now().questions.clear();
+      host.current = null;
+    };
+  }, [frame, figure, origin, html, latest, onOpened]);
+  return host;
 }
 
 /** Who calls, as the app's calls read it each time. */

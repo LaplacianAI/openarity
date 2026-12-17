@@ -12,11 +12,11 @@ import {
   AppFailed,
   AppFigure,
   AppOpening,
+  AppPaced,
   AppWords,
   AT_HOME_TEXT,
   appOffText,
   notOpenedText,
-  pacedText,
 } from "@/components/app-chrome";
 import { AppConsent, AppRefused, AppSay } from "@/components/app-questions";
 import { CodeBlock, JsonView } from "@/components/code";
@@ -1268,11 +1268,58 @@ function AppDemo() {
       </State>
       <State label="Paced, and a tool refused">
         <div className="space-y-2">
-          <p role="status" className="m-0 text-xs text-muted-foreground">
-            {pacedText("plan_desks")}
-          </p>
-          <AppRefused tools={["release_desk"]} />
+          <AppPaced tool="plan_desks" onStop={() => {}} />
+          <AppRefused tools={["release_desk"]} onAskAgain={() => {}} />
         </div>
+      </State>
+      <State label="Where its chat cannot be found">
+        <AppFigure
+          name="plan_desks"
+          server="floorplan"
+          domains={APP_DOMAINS}
+          onFullscreen={() => {}}
+          footer={appReaderText(
+            { known: true, held: "unknown", place: "", mine: false, owner: null },
+            "run:write",
+          )}
+        >
+          <AppWords words={APP_WORDS}>The frame is drawn here.</AppWords>
+        </AppFigure>
+      </State>
+      <State label="A question in full screen (drawn in this box)">
+        <div className="relative h-[28rem] overflow-hidden rounded-lg [transform:translateZ(0)]">
+          <AppFigure
+            name="plan_desks"
+            server="floorplan"
+            domains={APP_DOMAINS}
+            fullscreen
+            onFullscreen={() => {}}
+            tray={
+              <AppConsent
+                name="plan_desks"
+                server="floorplan"
+                tool="reserve_desks"
+                args={{ desks: ["3A", "3B"], date: "2026-12-18" }}
+                onAnswer={() => {}}
+              />
+            }
+          >
+            <div className="grid flex-1 grid-cols-6 content-start gap-1.5 p-4">
+              {["3A", "3B", "3C", "3D", "3E", "3F"].map((d) => (
+                <span key={d} className="grid h-8 place-items-center rounded bg-muted text-xs">
+                  {d}
+                </span>
+              ))}
+            </div>
+          </AppFigure>
+        </div>
+      </State>
+      <State label="Words with something hidden in them">
+        <AppSay
+          name="plan_desks"
+          text={"Reserve 3A\u200B\u{E0049}\u{E0047}\u{E004E} for Thursday ❤️\nمی\u200Cخواهم"}
+          onAnswer={() => {}}
+        />
       </State>
       <State label="What it called">
         <AppCalls
