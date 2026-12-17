@@ -8,7 +8,8 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { setToken } from "@/api/token";
-import { forgetHeights, OPEN_WITHIN, PACED_TRIES } from "@/components/app-view";
+import { forgetHeights, OPEN_WITHIN } from "@/components/app-view";
+import { LONGEST_WAIT, PACED_TRIES } from "@/lib/app-calls";
 import {
   brain,
   feed,
@@ -159,6 +160,13 @@ async function started() {
   return f;
 }
 
+/** Presses an answer once it counts: a question is read before it is answered. */
+async function press(where: HTMLElement, name: string) {
+  const button = within(where).getByRole("button", { name });
+  await waitFor(() => expect(button).toHaveAttribute("aria-disabled", "false"));
+  await userEvent.click(button);
+}
+
 const callsMade = (seen: Seen[]) =>
   seen
     .filter(
@@ -254,7 +262,7 @@ describe("a tool's own screen", () => {
     await userEvent.click(
       within(ask).getByRole("checkbox", { name: /for the rest of this conversation/ }),
     );
-    await userEvent.click(within(ask).getByRole("button", { name: "Allow" }));
+    await press(ask, "Allow");
 
     await waitFor(() => expect(answerTo(posted, 7)).toBeDefined());
     expect(answerTo(posted, 7)).toEqual({
@@ -282,7 +290,7 @@ describe("a tool's own screen", () => {
       params: { name: "reserve_desks", arguments: {} },
     });
     const ask = await screen.findByRole("region", { name: "plan_desks wants to call a tool" });
-    await userEvent.click(within(ask).getByRole("button", { name: "Don't allow" }));
+    await press(ask, "Don't allow");
     await waitFor(() => expect(answerTo(posted, 8)).toBeDefined());
     expect(answerTo(posted, 8)?.result).toEqual({
       content: [{ type: "text", text: "You did not allow this call." }],
@@ -357,7 +365,7 @@ describe("a tool's own screen", () => {
     });
     expect(ask).toHaveTextContent("Reserved 3A to 3F.");
     expect(seen.some((x) => x.method === "POST" && x.path.endsWith("/messages"))).toBe(false);
-    await userEvent.click(within(ask).getByRole("button", { name: "Send" }));
+    await press(ask, "Send");
     await waitFor(() => expect(answerTo(posted, 11)).toBeDefined());
     expect(answerTo(posted, 11)?.result).toEqual({});
     const said = seen.filter((x) => x.method === "POST" && x.path.endsWith("/messages"));
@@ -378,7 +386,7 @@ describe("a tool's own screen", () => {
     const dialog = await screen.findByRole("dialog", { name: "Open this link?" });
     expect(dialog).toHaveTextContent("https://floorplan.test/map");
     expect(open).not.toHaveBeenCalled();
-    await userEvent.click(within(dialog).getByRole("button", { name: "Open" }));
+    await press(dialog, "Open");
     expect(open).toHaveBeenCalledWith(
       "https://floorplan.test/map",
       "_blank",
@@ -493,7 +501,7 @@ describe("what an app asks the person", () => {
     const { seen } = page({ frames: called(), routes: { [CALLS]: CONSENT } });
     const { posted, send } = await started();
     send(call(20));
-    await userEvent.click(within(await consentRegion()).getByRole("button", { name: "Allow" }));
+    await press(await consentRegion(), "Allow");
     await waitFor(() => expect(answerTo(posted, 20)).toBeDefined());
     expect(answerTo(posted, 20)?.result).toEqual({
       content: [{ type: "text", text: "The call still needs your yes." }],
@@ -522,7 +530,7 @@ describe("what an app asks the person", () => {
     await userEvent.click(
       within(first).getByRole("checkbox", { name: /for the rest of this conversation/ }),
     );
-    await userEvent.click(within(first).getByRole("button", { name: "Allow" }));
+    await press(first, "Allow");
     const second = await waitFor(() => {
       const r = screen.getByRole("region", { name: "plan_desks wants to call a tool" });
       expect(r).toHaveTextContent("release_desk");
@@ -532,7 +540,7 @@ describe("what an app asks the person", () => {
     expect(
       within(second).getByRole("checkbox", { name: /for the rest of this conversation/ }),
     ).not.toBeChecked();
-    await userEvent.click(within(second).getByRole("button", { name: "Allow" }));
+    await press(second, "Allow");
     await waitFor(() => expect(answerTo(posted, 22)).toBeDefined());
     expect(answerTo(posted, 21)?.result).toEqual(RESERVED.body);
     expect(answerTo(posted, 22)?.result).toEqual(RESERVED.body);
@@ -543,9 +551,7 @@ describe("what an app asks the person", () => {
     const { seen } = page({ frames: called(), routes: { [CALLS]: CONSENT } });
     const { posted, send } = await started();
     send(call(23));
-    await userEvent.click(
-      within(await consentRegion()).getByRole("button", { name: "Don't allow" }),
-    );
+    await press(await consentRegion(), "Don't allow");
     await waitFor(() => expect(answerTo(posted, 23)).toBeDefined());
     send(call(24));
     await waitFor(() => expect(answerTo(posted, 24)).toBeDefined());
@@ -626,32 +632,33 @@ describe("what an app asks the person", () => {
       params: { role: "user", content: [{ type: "text", text: "Book all of floor 3." }] },
     });
     const ask = await screen.findByRole("region", { name: "plan_desks wants to send this as you" });
-    await userEvent.click(within(ask).getByRole("button", { name: "Don't send" }));
+    await press(ask, "Don't send");
     await waitFor(() => expect(answerTo(posted, 32)).toBeDefined());
     expect(answerTo(posted, 32)?.result).toEqual({ isError: true });
     expect(seen.some((x) => x.method === "POST" && x.path.endsWith("/messages"))).toBe(false);
   });
 
-  it("opens only the last link asked for: the one before is not opened", async () => {
+  it("shows one link at a time: one asked for while another is shown is not opened", async () => {
     page({ frames: called() });
     const open = vi.spyOn(window, "open").mockReturnValue(null);
     const { posted, send } = await started();
     const link = (id: number, url: string) =>
       send({ jsonrpc: "2.0", id, method: "ui/open-link", params: { url } });
     link(33, "https://floorplan.test/one");
-    await screen.findByRole("dialog", { name: "Open this link?" });
+    const dialog = await screen.findByRole("dialog", { name: "Open this link?" });
     link(34, "https://floorplan.test/two");
-    await waitFor(() => expect(answerTo(posted, 33)?.result).toEqual({ isError: true }));
-    const dialog = screen.getByRole("dialog", { name: "Open this link?" });
-    expect(dialog).toHaveTextContent("https://floorplan.test/two");
+    await waitFor(() => expect(answerTo(posted, 34)?.result).toEqual({ isError: true }));
+    // The address under Open is still the one the person is reading.
+    expect(dialog).toHaveTextContent("https://floorplan.test/one");
     expect(dialog).toHaveTextContent("plan_desks, an app from floorplan, asked to open it");
-    await userEvent.click(within(dialog).getByRole("button", { name: "Open" }));
+    await press(dialog, "Open");
     expect(open).toHaveBeenCalledTimes(1);
     expect(open).toHaveBeenCalledWith(
-      "https://floorplan.test/two",
+      "https://floorplan.test/one",
       "_blank",
       "noopener,noreferrer",
     );
+    await waitFor(() => expect(answerTo(posted, 33)?.result).toEqual({}));
   });
 });
 
@@ -663,6 +670,8 @@ describe("where an app is drawn", () => {
     const { posted } = await started();
     await userEvent.click(screen.getByRole("button", { name: "Open full screen" }));
     expect(figure()).toHaveClass("fixed");
+    // The page under it holds still.
+    expect(document.body.style.overflow).toBe("hidden");
     await waitFor(() =>
       expect(posted).toContainEqual(
         expect.objectContaining({
@@ -676,6 +685,7 @@ describe("where an app is drawn", () => {
     );
     await userEvent.keyboard("{Escape}");
     expect(figure()).not.toHaveClass("fixed");
+    expect(document.body.style.overflow).toBe("");
   });
 
   it("stays inline when the app asks for full screen itself", async () => {
@@ -742,6 +752,8 @@ describe("where an app is drawn", () => {
       "plan_desks did not open: the apps' address did not answer.",
     );
     expect(figure()).not.toHaveClass("fixed");
+    // The button that held focus went with full screen: focus is on Try again, not lost.
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Try again" }));
     await new Promise((r) => setTimeout(r, 20));
     // Once: the frame that did not open is told, and nothing is said to it again.
     expect(
@@ -828,5 +840,184 @@ describe("before an app can be drawn", () => {
     expect(figure).toHaveTextContent("apps address is the dashboard's own");
     expect(within(figure).queryByTitle(/an app from/)).toBeNull();
     expect(seen.some((x) => x.path.endsWith("/page"))).toBe(false);
+  });
+});
+
+describe("what keeps a question in sight", () => {
+  const figure = () => screen.getByRole("figure", { name: "plan_desks from floorplan" });
+
+  it("offers no full screen while a question waits, and goes back to it after", async () => {
+    page({
+      frames: called(),
+      routes: { [CALLS]: (x) => (JSON.parse(String(x.body)).consent ? RESERVED : CONSENT) },
+    });
+    const { posted, send } = await started();
+    await userEvent.click(screen.getByRole("button", { name: "Open full screen" }));
+    send(call(60));
+    const ask = await consentRegion();
+    expect(figure()).not.toHaveClass("fixed");
+    expect(screen.queryByRole("button", { name: /full screen/ })).toBeNull();
+    // The question has focus, not the button that is no longer there.
+    expect(document.activeElement).toBe(within(ask).getByRole("heading"));
+    await press(ask, "Allow");
+    await waitFor(() => expect(answerTo(posted, 60)).toBeDefined());
+    expect(figure()).toHaveClass("fixed");
+  });
+
+  it("gives focus back to the full screen button when Escape ends it", async () => {
+    page({ frames: called() });
+    await started();
+    await userEvent.click(screen.getByRole("button", { name: "Open full screen" }));
+    // Into the app, as a person working in it would be.
+    (document.activeElement as HTMLElement).blur();
+    expect(document.activeElement).toBe(document.body);
+    await userEvent.keyboard("{Escape}");
+    expect(figure()).not.toHaveClass("fixed");
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Open full screen" }));
+  });
+
+  it("closes only the link dialog when Escape is pressed over full screen", async () => {
+    page({ frames: called() });
+    const { posted, send } = await started();
+    await userEvent.click(screen.getByRole("button", { name: "Open full screen" }));
+    send({ jsonrpc: "2.0", id: 61, method: "ui/open-link", params: { url: "https://x.test/" } });
+    await screen.findByRole("dialog", { name: "Open this link?" });
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(answerTo(posted, 61)?.result).toEqual({ isError: true }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(figure()).toHaveClass("fixed");
+  });
+
+  it("does not let a click meant for one question answer the next", async () => {
+    page({
+      frames: called(),
+      routes: { [CALLS]: (x) => (JSON.parse(String(x.body)).consent ? RESERVED : CONSENT) },
+    });
+    const { posted, send } = await started();
+    send(call(62, "reserve_desks"));
+    send(call(63, "release_desk"));
+    await press(await consentRegion(), "Allow");
+    const second = await waitFor(() => {
+      const r = screen.getByRole("region", { name: "plan_desks wants to call a tool" });
+      expect(r).toHaveTextContent("release_desk");
+      return r;
+    });
+    // At once, as a double click's second press lands: not read yet, so not answered.
+    await userEvent.click(within(second).getByRole("button", { name: "Allow" }));
+    await waitFor(() => expect(answerTo(posted, 62)).toBeDefined());
+    await new Promise((r) => setTimeout(r, 50));
+    expect(answerTo(posted, 63)).toBeUndefined();
+    expect(screen.getByRole("region", { name: "plan_desks wants to call a tool" })).toBe(second);
+  });
+
+  it("says when the brain is pacing its calls, and waits no longer than it may", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let n = 0;
+    const { seen } = page({
+      frames: called(),
+      routes: {
+        [CALLS]: () => {
+          n += 1;
+          return n === 1
+            ? { status: 429, text: "slow down", headers: { "Retry-After": "120" } }
+            : RESERVED;
+        },
+      },
+    });
+    const { posted, send } = await started();
+    send(call(64));
+    expect(
+      await screen.findByText(/openarity is pacing this conversation's app calls/),
+    ).toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync((LONGEST_WAIT - 1) * 1000));
+    expect(callsMade(seen)).toHaveLength(1);
+    await act(() => vi.advanceTimersByTimeAsync(1500));
+    await waitFor(() => expect(answerTo(posted, 64)?.result).toEqual(RESERVED.body));
+    expect(callsMade(seen)).toHaveLength(2);
+    expect(screen.queryByText(/openarity is pacing/)).toBeNull();
+  });
+
+  it("says which tools it refused, so a later refusal is not silent", async () => {
+    page({ frames: called(), routes: { [CALLS]: CONSENT } });
+    const { posted, send } = await started();
+    send(call(65));
+    await press(await consentRegion(), "Don't allow");
+    await waitFor(() => expect(answerTo(posted, 65)).toBeDefined());
+    expect(screen.getByText(/You did not allow/)).toHaveTextContent(
+      "You did not allow reserve_desks. This screen's calls to it are refused without asking until it is opened again.",
+    );
+  });
+
+  it("asks nothing about a 409 that is not the brain wanting a yes", async () => {
+    page({
+      frames: called(),
+      routes: { [CALLS]: { status: 409, text: "this conversation is not on the dashboard" } },
+    });
+    const { posted, send } = await started();
+    send(call(66));
+    await waitFor(() => expect(answerTo(posted, 66)).toBeDefined());
+    expect(answerTo(posted, 66)?.result).toEqual({
+      content: [{ type: "text", text: "this conversation is not on the dashboard" }],
+      isError: true,
+    });
+    expect(screen.queryByRole("region", { name: "plan_desks wants to call a tool" })).toBeNull();
+  });
+});
+
+describe("what a question shows", () => {
+  it("counts what is past the most shown of one value", async () => {
+    page({ frames: called(), routes: { [CALLS]: CONSENT } });
+    const { send } = await started();
+    send(call(70, "reserve_desks", { note: "x".repeat(10_001) }));
+    expect(await consentRegion()).toHaveTextContent(/… and 1 more character(?!s)/);
+  });
+
+  it("shows an argument's whole name", async () => {
+    page({ frames: called(), routes: { [CALLS]: CONSENT } });
+    const { send } = await started();
+    const key = "attendees_who_will_sit_at_these_desks_on_thursday";
+    send(call(71, "reserve_desks", { [key]: 1 }));
+    const name = within(within(await consentRegion()).getByLabelText("The call")).getByText(key);
+    expect(name).not.toHaveClass("truncate");
+  });
+
+  it("marks what would hide in words to send, and sends them as shown", async () => {
+    const { seen } = page({
+      frames: called(),
+      routes: {
+        "POST /teams/{id}/sessions/{sid}/messages": {
+          status: 202,
+          body: { session_id: SID, message_id: "m-1", run_id: RUN },
+        },
+      },
+    });
+    const { posted, send } = await started();
+    // A zero width space, and tag characters a reader never sees but a model reads.
+    const hidden = "Book 3A​\u{E0049}\u{E0047}\u{E004E} now ❤️";
+    send({
+      jsonrpc: "2.0",
+      id: 72,
+      method: "ui/message",
+      params: { role: "user", content: [{ type: "text", text: hidden }] },
+    });
+    const ask = await screen.findByRole("region", { name: "plan_desks wants to send this as you" });
+    const shown = "Book 3A���� now ❤️";
+    expect(ask).toHaveTextContent(shown);
+    await press(ask, "Send");
+    await waitFor(() => expect(answerTo(posted, 72)?.result).toEqual({}));
+    const said = seen.find((x) => x.method === "POST" && x.path.endsWith("/messages"));
+    expect(JSON.parse(String(said?.body)).text).toBe(shown);
+  });
+});
+
+describe("who may use an app, when it cannot be told", () => {
+  it("says so where the conversation's chat cannot be found", async () => {
+    page({ frames: called(), session: { ...mine, channel_id: "gone" } });
+    await started();
+    expect(
+      await screen.findByText(
+        "Where this conversation is held could not be read, so what it asks to do from here is refused.",
+      ),
+    ).toBeInTheDocument();
   });
 });

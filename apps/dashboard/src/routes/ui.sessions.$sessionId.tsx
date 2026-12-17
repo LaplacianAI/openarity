@@ -46,7 +46,13 @@ import { fileSize } from "@/lib/format";
 import { useMediaQuery } from "@/lib/media";
 import { atRest, type Conversation as Folded } from "@/lib/session-stream";
 import { sessionName } from "@/lib/sessions";
-import { appReaderText, elsewhereText, type OpenField, openField } from "@/lib/surface";
+import {
+  appReaderText,
+  elsewhereText,
+  type OpenField,
+  openField,
+  type Reader,
+} from "@/lib/surface";
 import { cn } from "@/lib/utils";
 
 type Tab = "messages" | "runs";
@@ -644,14 +650,7 @@ function useSurfaces({
     mine: mine && canWrite,
     where: channel && !onDashboard ? ` in ${placeOf(channel)}` : "",
     elsewhere: elsewhereText(
-      {
-        known,
-        held: heldOf(session, channel, onDashboard),
-        place: channel ? placeOf(channel) : "",
-        mine,
-        ended,
-        owner: session?.user_id ? nameOf(session.user_id) : null,
-      },
+      { ...readerOf({ known, session, channel, onDashboard, mine, nameOf }), ended },
       RUN_WRITE,
     ),
   };
@@ -686,20 +685,36 @@ function useApps({
     sessionId,
     known,
     mine: mine && canWrite,
-    why: appReaderText(
-      {
-        known,
-        held: heldOf(session, channel, onDashboard),
-        place: channel ? placeOf(channel) : "",
-        mine,
-        owner: session?.user_id ? nameOf(session.user_id) : null,
-      },
-      RUN_WRITE,
-    ),
+    why: appReaderText(readerOf({ known, session, channel, onDashboard, mine, nameOf }), RUN_WRITE),
     canTurnOn: permissions.can(TEAM_SETTINGS),
     send: async (text) => {
       await sendSessionMessage(teamId, sessionId, { text, key: crypto.randomUUID() });
     },
+  };
+}
+
+/** Who the reader is to a conversation, for what they read where they cannot act. */
+function readerOf({
+  known,
+  session,
+  channel,
+  onDashboard,
+  mine,
+  nameOf,
+}: {
+  known: boolean;
+  session: Session | null;
+  channel: { provider: string; name: string } | undefined;
+  onDashboard: boolean;
+  mine: boolean;
+  nameOf: (userId: string) => string | null;
+}): Omit<Reader, "ended"> {
+  return {
+    known,
+    held: heldOf(session, channel, onDashboard),
+    place: channel ? placeOf(channel) : "",
+    mine,
+    owner: session?.user_id ? nameOf(session.user_id) : null,
   };
 }
 

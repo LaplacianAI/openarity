@@ -377,6 +377,31 @@ describe("the helpers", () => {
     expect(shownText("Allow\u202Eexe.txt")).toBe("Allow\uFFFDexe.txt");
     expect(shownText("a\u0000b\u200Fc\u2066d")).toBe("a\uFFFDb\uFFFDc\uFFFDd");
     expect(shownText("line one\n\tline two")).toBe("line one\n\tline two");
+    expect(shownText("crlf\r\n")).toBe("crlf\r\n");
+  });
+
+  it("marks what draws nothing, and keeps an emoji whole", () => {
+    const M = "\uFFFD";
+    for (const hidden of [
+      "\u200B",
+      "\u200C",
+      "\u200D",
+      "\u2060",
+      "\u2064",
+      "\uFEFF",
+      "\u00AD",
+      "\u2028",
+      "\u2029",
+      "\uFE0F",
+      "\u{E0041}",
+      "\u{E0100}",
+    ]) {
+      expect(shownText(`a${hidden}b`)).toBe(`a${M}b`);
+    }
+    // Joiners and selectors inside an emoji are the emoji's own.
+    for (const emoji of ["❤️", "👨‍👩‍👧", "🏳️‍🌈", "👍🏽"]) expect(shownText(emoji)).toBe(emoji);
+    // Tags are marked even inside an emoji: they can carry words a model reads.
+    expect(shownText("👍\u{E0068}\u{E0069}")).toBe(`👍${M}${M}`);
   });
 
   it("lists every domain once, as the proxy keeps them", () => {

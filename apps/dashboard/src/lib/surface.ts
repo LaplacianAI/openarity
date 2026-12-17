@@ -370,7 +370,10 @@ export function elsewhereText(r: Reader, permission: string): string {
  * own dashboard conversation.
  */
 export function appReaderText(r: Omit<Reader, "ended">, permission: string): string {
-  if (!r.known || r.held === "unknown") return "";
+  if (!r.known) return "";
+  if (r.held === "unknown") {
+    return "Where this conversation is held could not be read, so what it asks to do from here is refused.";
+  }
   if (r.held === "nowhere") {
     return "This conversation has no chat to act in, so what it asks to do from here is refused.";
   }

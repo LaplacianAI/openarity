@@ -170,7 +170,8 @@ export class AppHost {
         return;
       }
       // A handler that failed: the app hears that it did, and nothing of why,
-      // which is the dashboard's own business.
+      // which is the dashboard's own business; whoever debugs it reads it here.
+      console.warn(`app ${method} failed`, err);
       this.reply(id, errorResult("The dashboard could not do that."));
     }
   }
@@ -252,29 +253,52 @@ export function textOf(content: unknown[]): string {
 }
 
 /**
- * Text from an app as the person is shown it: control and direction
- * characters, which could make it read as something it is not, are shown as
- * a mark instead. Line breaks and tabs stay.
+ * Text from an app as the person is shown it: characters that control, turn
+ * the direction of, or hide in text, which could make it read as something it
+ * is not, are shown as a mark instead. Line breaks and tabs stay, and so does
+ * an emoji's own joiner and variation selector, inside that emoji alone.
  */
 export function shownText(v: string): string {
   let out = "";
-  for (const ch of v) out += unshown(ch.codePointAt(0) ?? 0) ? "\uFFFD" : ch;
+  for (const { segment } of graphemes.segment(v)) {
+    const emoji = PICTOGRAPHIC.test(segment);
+    for (const ch of segment) {
+      const c = ch.codePointAt(0) ?? 0;
+      out += unshown(c) && !(emoji && inEmoji(c)) ? "\uFFFD" : ch;
+    }
+  }
   return out;
 }
 
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+const PICTOGRAPHIC = /\p{Extended_Pictographic}/u;
+
+/** What joins or varies an emoji: the zero width joiner and the text and emoji selectors. */
+function inEmoji(c: number): boolean {
+  return c === 0x200d || c === 0xfe0e || c === 0xfe0f;
+}
+
 /**
- * C0 and C1 controls but tab and line endings, and the bidi marks, embeddings,
- * overrides and isolates.
+ * C0 and C1 controls but tab and line endings; the bidi marks, embeddings,
+ * overrides and isolates; and what draws nothing: zero width spaces and
+ * joiners, word joiner and invisible operators, the byte order mark, the soft
+ * hyphen, line and paragraph separators, variation selectors, and tags, which
+ * can carry words a reader never sees but a model reads.
  */
 function unshown(c: number): boolean {
   return (
     (c <= 0x1f && c !== 0x09 && c !== 0x0a && c !== 0x0d) ||
     (c >= 0x7f && c <= 0x9f) ||
+    c === 0x00ad ||
     c === 0x061c ||
-    c === 0x200e ||
-    c === 0x200f ||
-    (c >= 0x202a && c <= 0x202e) ||
-    (c >= 0x2066 && c <= 0x2069)
+    (c >= 0x200b && c <= 0x200f) ||
+    (c >= 0x2028 && c <= 0x202e) ||
+    (c >= 0x2060 && c <= 0x2064) ||
+    (c >= 0x2066 && c <= 0x2069) ||
+    (c >= 0xfe00 && c <= 0xfe0f) ||
+    c === 0xfeff ||
+    (c >= 0xe0000 && c <= 0xe007f) ||
+    (c >= 0xe0100 && c <= 0xe01ef)
   );
 }
 

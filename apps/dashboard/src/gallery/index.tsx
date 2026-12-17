@@ -7,16 +7,18 @@
 import { type ReactNode, useId, useState } from "react";
 
 import type { Improvement, Run, RunEvent, SessionEnvelope, SessionEvent } from "@/api/types";
-import { AppConsent, AppSay } from "@/components/app-questions";
 import {
   AppCalls,
   AppFailed,
   AppFigure,
   AppOpening,
   AppWords,
+  AT_HOME_TEXT,
   appOffText,
   notOpenedText,
-} from "@/components/app-view";
+  pacedText,
+} from "@/components/app-chrome";
+import { AppConsent, AppRefused, AppSay } from "@/components/app-questions";
 import { CodeBlock, JsonView } from "@/components/code";
 import { Composer } from "@/components/composer";
 import { ConversationView } from "@/components/conversation-view";
@@ -1209,6 +1211,68 @@ function AppDemo() {
           text={"Reserve 3A to 3F for Thursday, and tell the team.\nI'll release 3G."}
           onAnswer={() => {}}
         />
+      </State>
+      <State label="Its person, without run:write">
+        <AppFigure
+          name="plan_desks"
+          server="floorplan"
+          domains={APP_DOMAINS}
+          onFullscreen={() => {}}
+          footer={appReaderText(
+            { known: true, held: "dashboard", place: "", mine: true, owner: null },
+            "run:write",
+          )}
+        >
+          <AppWords words={APP_WORDS}>The frame is drawn here.</AppWords>
+        </AppFigure>
+      </State>
+      <State label="Apps address is the dashboard's own">
+        <AppFigure name="plan_desks" server="floorplan" domains={[]}>
+          <AppWords words={APP_WORDS}>{AT_HOME_TEXT}</AppWords>
+        </AppFigure>
+      </State>
+      <State label="Full screen (drawn in this box)">
+        {/* A transform makes this box hold the figure's fixed position. */}
+        <div className="relative h-64 overflow-hidden rounded-lg [transform:translateZ(0)]">
+          <AppFigure
+            name="plan_desks"
+            server="floorplan"
+            domains={APP_DOMAINS}
+            fullscreen
+            onFullscreen={() => {}}
+          >
+            <div className="grid flex-1 grid-cols-6 content-start gap-1.5 p-4">
+              {["3A", "3B", "3C", "3D", "3E", "3F"].map((d) => (
+                <span key={d} className="grid h-8 place-items-center rounded bg-muted text-xs">
+                  {d}
+                </span>
+              ))}
+            </div>
+          </AppFigure>
+        </div>
+      </State>
+      <State label="A long call, its box scrolling">
+        <AppConsent
+          name="plan_desks"
+          server="floorplan"
+          tool="reserve_desks"
+          args={{
+            desks: ["3A", "3B", "3C", "3D", "3E", "3F", "3G", "3J", "3L"],
+            date: "2026-12-18",
+            attendees_with_a_long_field_name: ["asha@acme.test", "ravi@acme.test"],
+            note: "Window side, near the kitchen.\u202Eexe.txt",
+            recurrence: { every: "week", until: "2027-03-31" },
+          }}
+          onAnswer={() => {}}
+        />
+      </State>
+      <State label="Paced, and a tool refused">
+        <div className="space-y-2">
+          <p role="status" className="m-0 text-xs text-muted-foreground">
+            {pacedText("plan_desks")}
+          </p>
+          <AppRefused tools={["release_desk"]} />
+        </div>
       </State>
       <State label="What it called">
         <AppCalls
