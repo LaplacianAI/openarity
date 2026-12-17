@@ -11,6 +11,7 @@ import {
   MOST_ASKED,
   OPEN_WITHIN_MS,
   PACED_TRIES,
+  READ_FIRST_MS,
   SHOWN_CHARS,
   SHOWN_NAME,
 } from "@/lib/app-limits";
@@ -280,7 +281,24 @@ describe("what keeps a question in sight", () => {
     const { posted, send } = await started();
     send(call(62, "reserve_desks"));
     send(call(63, "release_desk"));
-    await press(await consentRegion(), "Allow");
+    const first = within(await consentRegion()).getByRole("button", { name: "Allow" });
+    await waitFor(() => expect(first).toHaveAttribute("aria-disabled", "false"));
+    // From here the wait before an answer counts is held, so a slow machine
+    // cannot let it run out before the second press lands.
+    const held: (() => void)[] = [];
+    const real = window.setTimeout.bind(window);
+    vi.spyOn(window, "setTimeout").mockImplementation(((
+      fn: () => void,
+      ms?: number,
+      ...rest: unknown[]
+    ) => {
+      if (ms === READ_FIRST_MS) {
+        held.push(fn);
+        return 0;
+      }
+      return real(fn, ms, ...rest);
+    }) as typeof window.setTimeout);
+    await userEvent.click(first);
     const second = await waitFor(() => {
       const r = screen.getByRole("region", { name: "plan_desks wants to call a tool" });
       expect(r).toHaveTextContent("release_desk");
@@ -294,6 +312,13 @@ describe("what keeps a question in sight", () => {
     // Still the same question, still waiting: an answer would have taken it away.
     expect(screen.getByRole("region", { name: "plan_desks wants to call a tool" })).toBe(second);
     expect(answerTo(posted, 63)).toBeUndefined();
+    // Read: now it counts.
+    act(() => {
+      for (const fn of held) fn();
+    });
+    expect(allow).toHaveAttribute("aria-disabled", "false");
+    await userEvent.click(allow);
+    await waitFor(() => expect(answerTo(posted, 63)).toBeDefined());
   });
 
   it("says when the brain is pacing its calls, and waits no longer than it may", async () => {
