@@ -38,10 +38,10 @@ func IsAgentHeld(err error) bool {
 	return ok && k == holder
 }
 
-// IsAgentKey is whether err is a write naming an agent refused by its key:
+// IsAgentRefused is whether err is a write naming an agent refused by its key:
 // an agent deleted since it was checked, or one of another team. An agent's
 // own delete refused by a holder is IsAgentHeld's.
-func IsAgentKey(err error) bool {
+func IsAgentRefused(err error) bool {
 	k, ok := of(err)
 	return ok && (k == holder || k == naming)
 }

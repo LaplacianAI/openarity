@@ -8,8 +8,8 @@ SET LOCAL lock_timeout = '3s';
 -- no agent, and the move stops for it rather than guess one. A deleted team
 -- (restorable, answering nothing) with none chosen is given its oldest
 -- agent, so its restore finds every bot answered; one with no agent at all
--- stops the move too. Dashboard conversations are given theirs in
--- 093655, outside this lock.
+-- stops the move too. Dashboard conversations, but for a schedule's or a
+-- watcher's, are given theirs in 093655, outside this lock.
 LOCK TABLE bots, channels IN SHARE ROW EXCLUSIVE MODE;
 
 -- +goose StatementBegin

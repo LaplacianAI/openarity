@@ -266,33 +266,39 @@ const triageAgents = `{"items":[{"id":"` + testAgentID + `","team_id":"` + teamI
 // --agent takes a name as well as an id: create and update look the name up
 // among the team's agents and send its id.
 func TestTheAgentIsNamedByName(t *testing.T) {
-	routes := teamRoute()
-	routes["GET /teams/{id}/agents"] = clitest.Reply{Status: http.StatusOK, Body: triageAgents}
-	routes["POST /teams/{id}/channels"] = clitest.Reply{Status: http.StatusCreated, Body: createdWithSecret}
-	script := clitest.Routes(t, routes)
-	if out, err := clitest.Execute(t, commands,
-		"channels", "create", "platform", "support", "--agent", "triage", "--provider", "custom"); err != nil {
-		t.Fatalf("channels create --agent triage: %v\n%s", err, out)
-	}
-	if body := postBody(t, script); !strings.Contains(body, `"agent_id":"`+testAgentID+`"`) {
-		t.Errorf("create sent %s, want triage's id", body)
+	withAgents := func(routes map[string]clitest.Reply) map[string]clitest.Reply {
+		routes["GET /teams/{id}/agents"] = clitest.Reply{Status: http.StatusOK, Body: triageAgents}
+		return routes
 	}
 
-	routes = updateRoutes(clitest.Reply{Status: http.StatusOK, Body: updated("")})
-	routes["GET /teams/{id}/agents"] = clitest.Reply{Status: http.StatusOK, Body: triageAgents}
-	script = clitest.Routes(t, routes)
-	if out, err := clitest.Execute(t, commands, "channels", "update", "platform", "support", "--agent", "triage"); err != nil {
-		t.Fatalf("channels update --agent triage: %v\n%s", err, out)
-	}
-	if body := patchBody(t, script); body != `{"agent_id":"`+testAgentID+`"}` {
-		t.Errorf("update sent %s, want triage's id alone", body)
-	}
+	t.Run("create", func(t *testing.T) {
+		routes := withAgents(teamRoute())
+		routes["POST /teams/{id}/channels"] = clitest.Reply{Status: http.StatusCreated, Body: createdWithSecret}
+		script := clitest.Routes(t, routes)
+		if out, err := clitest.Execute(t, commands,
+			"channels", "create", "platform", "support", "--agent", "triage", "--provider", "custom"); err != nil {
+			t.Fatalf("channels create --agent triage: %v\n%s", err, out)
+		}
+		if body := postBody(t, script); !strings.Contains(body, `"agent_id":"`+testAgentID+`"`) {
+			t.Errorf("sent %s, want triage's id", body)
+		}
+	})
 
-	routes = updateRoutes(clitest.Reply{Status: http.StatusOK, Body: updated("")})
-	routes["GET /teams/{id}/agents"] = clitest.Reply{Status: http.StatusOK, Body: triageAgents}
-	clitest.Routes(t, routes)
-	if _, err := clitest.Execute(t, commands, "channels", "update", "platform", "support", "--agent", "nope"); err == nil ||
-		!strings.Contains(err.Error(), "oa agents list") {
-		t.Errorf("an unknown name: err = %v, want a pointer to oa agents list", err)
-	}
+	t.Run("update", func(t *testing.T) {
+		script := clitest.Routes(t, withAgents(updateRoutes(clitest.Reply{Status: http.StatusOK, Body: updated("")})))
+		if out, err := clitest.Execute(t, commands, "channels", "update", "platform", "support", "--agent", "triage"); err != nil {
+			t.Fatalf("channels update --agent triage: %v\n%s", err, out)
+		}
+		if body := patchBody(t, script); body != `{"agent_id":"`+testAgentID+`"}` {
+			t.Errorf("sent %s, want triage's id alone", body)
+		}
+	})
+
+	t.Run("an unknown name", func(t *testing.T) {
+		clitest.Routes(t, withAgents(updateRoutes(clitest.Reply{Status: http.StatusOK, Body: updated("")})))
+		if _, err := clitest.Execute(t, commands, "channels", "update", "platform", "support", "--agent", "nope"); err == nil ||
+			!strings.Contains(err.Error(), "oa agents list") {
+			t.Errorf("err = %v, want a pointer to oa agents list", err)
+		}
+	})
 }

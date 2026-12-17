@@ -9,7 +9,7 @@ import { toast } from "sonner";
 
 import { getAgent, updateChannel } from "@/api";
 import type { ListedChannel } from "@/api/types";
-import { AgentPicker, agentsBlocked, useAgentsKnown } from "@/components/agent-picker";
+import { AgentPicker, agentsBlockedNotice, useAgentsKnown } from "@/components/agent-picker";
 import type { Picked } from "@/components/picker";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -37,7 +37,7 @@ export function ChannelAgentField({
 }) {
   const id = useId();
   const known = useAgentsKnown(teamId);
-  const blocked = agentsBlocked(
+  const blocked = agentsBlockedNotice(
     known,
     "This team has no agent yet, and a channel needs one to answer it.",
   );

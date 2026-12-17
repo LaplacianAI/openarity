@@ -28,7 +28,7 @@ func TestEachKeyAnswersAsItsKind(t *testing.T) {
 		{refused("runs_agent_fkey"), false, false, false},
 		{errors.New("connection reset"), false, false, false},
 	} {
-		if got := [3]bool{IsAgentHeld(c.err), IsAgentKey(c.err), IsChannelAgentTaken(c.err)}; got != [3]bool{c.held, c.key, c.taken} {
+		if got := [3]bool{IsAgentHeld(c.err), IsAgentRefused(c.err), IsChannelAgentTaken(c.err)}; got != [3]bool{c.held, c.key, c.taken} {
 			t.Errorf("%v: held, key, taken = %v; want %v", c.err, got, [3]bool{c.held, c.key, c.taken})
 		}
 	}

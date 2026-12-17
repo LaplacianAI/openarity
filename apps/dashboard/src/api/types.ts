@@ -1076,7 +1076,7 @@ export type TeamSettings = {
   /** A run compacts at a tenth of its budget, held between these two. */
   compaction_tokens_min: number;
   compaction_tokens_max: number;
-  /** The agent every message reaches first; null for the built-in orchestrator. */
+  /** The agent a run that names none goes to; null for the built-in orchestrator. */
   hub: { id: string; name: string } | null;
   updated_at: string | null;
 };

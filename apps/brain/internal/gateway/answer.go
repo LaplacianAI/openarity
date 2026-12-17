@@ -160,7 +160,8 @@ func mayStart(ctx context.Context, q Queries, teamID, userID uuid.UUID) (string,
 // the builder is none of the team's agents), {agent: a}, or {} nobody: a
 // conversation whose agent was deleted since it began (sessions.agent_id is
 // SET NULL), or a dashboard one started before its pick was required on a
-// team with no agent to give it. The sender is told so.
+// team with no agent to give it (a schedule's or a watcher's session is its
+// trigger's, and given none). The sender is told so.
 type answerer struct {
 	builder bool
 	agent   *uuid.UUID

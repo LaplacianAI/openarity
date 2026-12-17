@@ -13,7 +13,7 @@ import { getAgent, getTeamSettings } from "@/api";
 import {
   AgentPicker,
   type AgentsKnown,
-  agentsBlocked,
+  agentsBlockedNotice,
   useAgentsKnown,
 } from "@/components/agent-picker";
 import type { Picked } from "@/components/picker";
@@ -90,7 +90,10 @@ export function AnswererField({
   className?: string;
 }) {
   const id = useId();
-  const blocked = agentsBlocked(answerer.agents, "No agent can answer yet: this team has none.");
+  const blocked = agentsBlockedNotice(
+    answerer.agents,
+    "No agent can answer yet: this team has none.",
+  );
   if (blocked) return <p className={cn("text-xs text-muted-foreground", className)}>{blocked}</p>;
   return (
     <div className={cn("flex min-w-0 items-center gap-2", className)}>

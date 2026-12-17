@@ -187,8 +187,8 @@ before it applies anything. Each team also has a built-in builder: `oa build`
 asks it in plain words, it proposes a blueprint and writes nothing, and
 `oa proposals apply` applies the proposal as you.
 
-A message on a channel starts a hub run, or steers the one already answering
-its conversation, and the answer goes back to the channel: into the chat for
+A message on a channel starts a run of the agent the channel names, or steers
+the one already answering its conversation, and the answer goes back to the channel: into the chat for
 Telegram and Slack, to a signed reply URL for `custom`, a generic webhook.
 
 Not built yet: a Discord adapter; the seam it plugs into is.
