@@ -143,7 +143,8 @@ func (h *handler) sendMessage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !h.ownDashboardConversation(w, r, teamID, session, "write in it") {
+	ch, ok := h.ownDashboardConversation(w, r, teamID, session, "write in it")
+	if !ok {
 		return
 	}
 	req, ok := h.readSay(w, r, teamID)
@@ -152,10 +153,6 @@ func (h *handler) sendMessage(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Builder || req.AgentID != nil {
 		http.Error(w, "who answers is chosen when a conversation starts; this one is answered by whom it began with", http.StatusBadRequest)
-		return
-	}
-	ch, ok := h.dashboardChannel(w, r, teamID)
-	if !ok {
 		return
 	}
 	h.say(w, r, ch, *session.ProviderRef, req, http.StatusAccepted)

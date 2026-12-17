@@ -100,7 +100,7 @@ export function NoAgentLink({ children }: { children: ReactNode }) {
  * none, the line saying so and the way to make one; when they could not be
  * read, the way to ask again; otherwise nothing, and the picker shows.
  */
-export function agentsBlocked(known: AgentsKnown, none: ReactNode): ReactNode {
+export function agentsBlockedNotice(known: AgentsKnown, none: ReactNode): ReactNode {
   if (known.state === "none") return <NoAgentLink>{none}</NoAgentLink>;
   if (known.state === "error") return <AgentsUnread retry={known.retry} />;
   return null;

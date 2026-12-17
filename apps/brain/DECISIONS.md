@@ -868,8 +868,8 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   with none rather than guess: the built-in orchestrator is no agent. A
   deleted team, which a restore brings back whole, with no hub agent is
   given its oldest agent; with no agent at all it stops the move too, until
-  restored and given one. The dashboard conversations are given theirs in
-  `093655`, apart, so the lock `093650` holds on bots and channels is not
+  restored and given one. The dashboard conversations, but for a schedule's
+  or a watcher's, are given theirs in `093655`, apart, so the lock `093650` holds on bots and channels is not
   held while every conversation is read. `POST /channels` requires an agent
   of the team, checked before the provider is asked about the channel's
   credentials; `POST /sessions` requires one, or `builder`, never both; and

@@ -40,7 +40,7 @@ func RequireTeamAgent(w http.ResponseWriter, r *http.Request, logger *slog.Logge
 // or moved since it was checked) as the check would have, 400 with
 // NotTeamsAgent, and says whether it did.
 func AgentKeyRefused(w http.ResponseWriter, err error) bool {
-	if !dbkeys.IsAgentKey(err) {
+	if !dbkeys.IsAgentRefused(err) {
 		return false
 	}
 	http.Error(w, NotTeamsAgent, http.StatusBadRequest)

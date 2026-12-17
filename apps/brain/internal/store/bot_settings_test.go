@@ -357,7 +357,7 @@ func TestAChannelIsGivenAnotherAgentInItsEdit(t *testing.T) {
 	}
 
 	elsewhere := insertAgent(t, s, mustCreate(t, s, "elsewhere-"+uuid.NewString()[:8]).ID, "theirs")
-	if _, _, err := s.UpdateChannelAndBot(t.Context(), db.UpdateChannelParams{ID: ch.ID, TeamID: team}, db.UpdateBotParams{AgentID: &elsewhere}); !dbkeys.IsAgentKey(err) {
+	if _, _, err := s.UpdateChannelAndBot(t.Context(), db.UpdateChannelParams{ID: ch.ID, TeamID: team}, db.UpdateBotParams{AgentID: &elsewhere}); !dbkeys.IsAgentRefused(err) {
 		t.Errorf("another team's agent: %v; want refused by the agent's key", err)
 	}
 }
