@@ -77,14 +77,18 @@ export function isLive(status: string): boolean {
 
 /**
  * A status as its word, in its tone. `pill` puts it in a round outline, for
- * beside a title; inline, it sits in a row or a sentence.
+ * beside a title; inline, it sits in a row or a sentence. `word` says the
+ * status more exactly where it has more to say ("waiting for delegates"); its
+ * look is still the status's.
  */
 export function StatusPill({
   status,
+  word,
   pill = false,
   className,
 }: {
   status: string;
+  word?: string;
   pill?: boolean;
   className?: string;
 }) {
@@ -108,7 +112,18 @@ export function StatusPill({
       ) : (
         <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full bg-current", look.tone)} />
       )}
-      <span>{status}</span>
+      <span title={word ?? status} className="truncate">
+        {word ?? status}
+      </span>
+    </span>
+  );
+}
+
+/** A delegate that works on alone, its parent's call answered at once: said beside its name. */
+export function InBackground({ className }: { className?: string }) {
+  return (
+    <span data-background className={cn("text-xs text-muted-foreground", className)}>
+      in the background
     </span>
   );
 }

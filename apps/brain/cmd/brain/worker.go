@@ -125,6 +125,7 @@ func newJobs(
 	watching := improve.NewWatchJob(improve.NewWatcher(dbStore, logger))
 	scheduling := triggers.NewJob(dbStore, runtime.EnqueueRunWith(dbStore, logger), webfetch.NewClient(hub.Public), logger)
 	retaining := retention.NewJob(logger, retained...)
+	pages := runtime.NewAppPagesJob(dbStore, logger)
 	deps, err := newRunDeps(cfg, logger, dbStore, secretStore)
 	if err != nil {
 		return nil, nil, err
@@ -135,7 +136,7 @@ func newJobs(
 		return nil, nil, err
 	}
 	jobs := append([]worker.Job{sweep, teamPurge, replies}, running...)
-	jobs = append(append(append(jobs, judging, remembering), improving...), watching, scheduling, retaining, templates)
+	jobs = append(append(append(jobs, judging, remembering), improving...), watching, scheduling, retaining, templates, pages)
 	return jobs, func() { closeGraph(); deps.close() }, nil
 }
 

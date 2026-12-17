@@ -10,6 +10,14 @@ import (
 	"github.com/caarlos0/env/v11"
 )
 
+// The names of the two origin settings, without the OPENARITY_ prefix, as
+// their errors name them: ParseOrigin's callers pass them. A struct tag
+// cannot name a constant, so a test pins each to its field's env tag.
+const (
+	PublicURLSetting  = "PUBLIC_URL"
+	AppsOriginSetting = "APPS_ORIGIN"
+)
+
 type Config struct {
 	/* Application Configuration */
 	Environment      Environment `env:"ENVIRONMENT" envDefault:"development"`
@@ -20,6 +28,12 @@ type Config struct {
 	// is sent back after signing in to an MCP server. Empty, and no server
 	// can be signed in to.
 	PublicURL string `env:"PUBLIC_URL" envDefault:""`
+	// AppsOrigin is the origin the dashboard frames MCP Apps' pages from:
+	// a host of its own, which the brain answers with the apps' proxy page
+	// alone. Empty, and apps are drawn nowhere; their tools' words stand in.
+	// Validate rewrites it as a browser names it (ParseOrigin); everything
+	// after Load reads it so.
+	AppsOrigin string `env:"APPS_ORIGIN" envDefault:""`
 
 	/* Logging Configuration */
 	LogLevel slog.Level `env:"LOG_LEVEL" envDefault:"info"`
@@ -115,7 +129,7 @@ const NoMCPRegistry = "none"
 
 func (c *Config) String() string {
 	return fmt.Sprintf(
-		"Config{Environment:%s LogLevel:%s APIBind:%s WebhookBind:%s WebhookPublicURL:%s PublicURL:%s "+
+		"Config{Environment:%s LogLevel:%s APIBind:%s WebhookBind:%s WebhookPublicURL:%s PublicURL:%s AppsOrigin:%s "+
 			"PostgresDSN:%s FalkorDBURL:%s RedisURL:%s "+
 			"SecretsBackend:%s SecretsAddr:%s "+
 			"ObjectsBackend:%s ObjectsPath:%s ObjectsEndpoint:%s ObjectsBucket:%s "+
@@ -127,6 +141,7 @@ func (c *Config) String() string {
 		c.WebhookBind,
 		redactURL(c.WebhookPublicURL),
 		redactURL(c.PublicURL),
+		redactURL(c.AppsOrigin),
 		redactURL(c.PostgresDSN),
 		redactURL(c.FalkorDBURL),
 		redactURL(c.RedisURL),

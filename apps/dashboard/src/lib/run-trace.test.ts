@@ -383,7 +383,7 @@ describe("a delegation", () => {
       e("delegated", { call_id: "d2", agent: "clerk", run_id: CHILD, depth: 1 }),
     ]);
     expect(s.calls[0]?.delegated).toBeUndefined();
-    expect(s.calls[1]?.delegated).toEqual({ agent: "clerk", runId: CHILD });
+    expect(s.calls[1]?.delegated).toEqual({ agent: "clerk", runId: CHILD, background: false });
     expect(s.calls[1]?.result).toBeNull();
     expect(s.other).toEqual([]);
   });
@@ -394,8 +394,22 @@ describe("a delegation", () => {
       e("delegated", { call_id: "d1", agent: "billing", run_id: CHILD, depth: 1 }),
       e("tool_result", { id: "d1", name: "delegate", output: "report" }),
     ]);
-    expect(s.calls[0]?.delegated).toEqual({ agent: "billing", runId: CHILD });
+    expect(s.calls[0]?.delegated).toEqual({ agent: "billing", runId: CHILD, background: false });
     expect(s.calls[0]?.result?.output).toBe("report");
+  });
+
+  it("says when its child works in the background, and only then", () => {
+    for (const [background, want] of [
+      [true, true],
+      [false, false],
+      ["true", false],
+    ] as const) {
+      const s = onlyStep([
+        e("tool_call", { id: "d1", name: "delegate", arguments: "{}" }),
+        e("delegated", { call_id: "d1", agent: "billing", run_id: CHILD, depth: 1, background }),
+      ]);
+      expect(s.calls[0]?.delegated?.background).toBe(want);
+    }
   });
 
   it("is kept as it came when it names no call, or no child", () => {
@@ -863,6 +877,66 @@ describe("a code-mode script's calls", () => {
     expect(s.calls.map((c) => [c.afterApproval ?? false, c.result?.output])).toEqual([
       [false, ""],
       [true, "sent"],
+    ]);
+  });
+});
+
+// A root that hands work to the background reads each report as a note, and
+// a request its delegate puts to the person through it shows on it too.
+describe("work in the background", () => {
+  const CHILD = "5e55a1b2-0000-4000-8000-000000000002";
+  const APPROVAL = "7a1c0e3d-0000-4000-8000-000000000009";
+
+  it("is a report read, a request prompted and a wait for delegates, where each arrived", () => {
+    const t = groupTrace(
+      [
+        e("step", { step: 1 }),
+        e("approval_prompted", {
+          approval_id: APPROVAL,
+          run: CHILD,
+          agent: "billing",
+          tool: "mail__send",
+          code: "K7QM",
+        }),
+        e("waiting", { reason: "delegates", said: "Billing is on it." }),
+        e("reported", { run_id: CHILD, agent: "billing", call_id: "c1" }),
+      ],
+      "r1",
+    );
+    expect(t.items.map((i) => i.type)).toEqual(["step", "prompted", "waiting", "reported"]);
+    expect(t.items[1]).toEqual({
+      type: "prompted",
+      prompt: { runId: CHILD, agent: "billing", tool: "mail__send", code: "K7QM" },
+    });
+    expect(t.items[2]).toEqual({ type: "waiting", reason: "delegates", said: "Billing is on it." });
+    expect(t.items[3]).toEqual({
+      type: "reported",
+      report: { runId: CHILD, agent: "billing" },
+    });
+    expect(stepsOf(t)[0]?.other).toEqual([]);
+  });
+
+  it("types a wait's reason, a reason it does not know read as none", () => {
+    const t = groupTrace([
+      e("waiting", { reason: "approval" }),
+      e("waiting", { reason: "later" }),
+      e("waiting", {}),
+    ]);
+    expect(t.items.map((i) => (i.type === "waiting" ? i.reason : "?"))).toEqual([
+      "approval",
+      null,
+      null,
+    ]);
+  });
+
+  it("keeps what an older event leaves out empty, never undefined", () => {
+    const t = groupTrace([e("reported", {}), e("approval_prompted", { approval_id: APPROVAL })]);
+    expect(t.items).toEqual([
+      { type: "reported", report: { runId: "", agent: "" } },
+      {
+        type: "prompted",
+        prompt: { runId: "", agent: "", tool: "", code: "" },
+      },
     ]);
   });
 });

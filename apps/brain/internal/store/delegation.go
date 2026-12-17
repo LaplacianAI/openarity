@@ -76,8 +76,8 @@ func (s *Store) TakeUntoldReports(ctx context.Context, parent uuid.UUID) ([]db.T
 // UntellReports gives back reports a run took and could not pass on, so its
 // next take reads them again: a report taken is told, and one never read
 // would otherwise be lost.
-func (s *Store) UntellReports(ctx context.Context, ids []uuid.UUID) error {
-	if err := s.Queries.UntellReports(ctx, ids); err != nil {
+func (s *Store) UntellReports(ctx context.Context, parent uuid.UUID, ids []uuid.UUID) error {
+	if err := s.Queries.UntellReports(ctx, db.UntellReportsParams{ParentID: parent, Ids: ids}); err != nil {
 		return fmt.Errorf("give back %d report(s): %w", len(ids), err)
 	}
 	return nil

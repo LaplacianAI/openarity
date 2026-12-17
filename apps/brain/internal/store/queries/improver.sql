@@ -263,6 +263,8 @@ WHERE pass_id = sqlc.arg(pass_id)
 SELECT s.id, s.name, s.bare,
        COALESCE(array_agg(t.name ORDER BY t.name) FILTER (WHERE t.name IS NOT NULL), '{}')::text[] AS tools
 FROM mcp_servers s LEFT JOIN mcp_tools t ON t.mcp_server_id = s.id
+    -- A tool only an app calls is never a run's, so never proposed for one.
+    AND (t.ui_visibility IS NULL OR 'model' = ANY (t.ui_visibility))
 WHERE s.team_id = $1
 GROUP BY s.id, s.name, s.bare
 ORDER BY s.name;

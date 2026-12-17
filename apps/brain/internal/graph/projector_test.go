@@ -20,6 +20,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/discovery"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/storetest"
@@ -1536,6 +1537,56 @@ func TestGoneMeansAbsentOrSomebodyElses(t *testing.T) {
 	} {
 		if got := gone(tc.err, tc.owner, mine); got != tc.want {
 			t.Errorf("%s: gone = %v", name, got)
+		}
+	}
+}
+
+// A tool only an app calls has no node: nothing to find, nor to name in
+// another hit's path. One the model may call again is projected again.
+func TestAToolOnlyAnAppCallsIsNotInTheGraph(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	team := w.team("acme")
+	charts := w.server(team, "charts")
+	upsert := func(visibility []string) {
+		t.Helper()
+		if err := w.store.UpsertMCPTool(t.Context(), db.UpsertMCPToolParams{
+			McpServerID: charts.ID, TeamID: charts.TeamID, Name: "refresh", Description: "Redraw the chart",
+			InputSchema: []byte(`{"type":"object"}`), UiVisibility: visibility,
+		}); err != nil {
+			t.Fatalf("UpsertMCPTool: %v", err)
+		}
+		tools, err := w.store.ListMCPToolsByServer(t.Context(), charts.ID)
+		if err != nil || len(tools) != 1 {
+			t.Fatalf("tools %v, %v", tools, err)
+		}
+		w.names[tools[0].ID] = "refresh"
+		w.drained()
+	}
+
+	for _, visibility := range [][]string{{"app"}, {}} {
+		upsert(visibility)
+		w.wantGraph(team.ID,
+			[]string{"Team:acme", "Toolkit:charts"},
+			[]string{"Team:acme OWNS Toolkit:charts"})
+	}
+	upsert([]string{"model", "app"})
+	w.wantGraph(team.ID,
+		[]string{"Team:acme", "Toolkit:charts", "Tool:refresh"},
+		[]string{"Team:acme OWNS Toolkit:charts", "Toolkit:charts CONTAINS Tool:refresh"})
+	upsert([]string{"app"})
+	w.wantGraph(team.ID,
+		[]string{"Team:acme", "Toolkit:charts"},
+		[]string{"Team:acme OWNS Toolkit:charts"})
+}
+
+// The graph keeps the tools discovery offers a run, and no other.
+func TestTheGraphOffersTheToolsDiscoveryDoes(t *testing.T) {
+	t.Parallel()
+	for _, v := range [][]string{nil, {}, {"model"}, {"app"}, {"model", "app"}, {"app", "model"}} {
+		if got, want := offeredToModel(v), discovery.OfferedToModel(v); got != want {
+			t.Errorf("visibility %#v: the graph says %v, discovery %v", v, got, want)
 		}
 	}
 }

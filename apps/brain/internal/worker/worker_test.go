@@ -267,8 +267,9 @@ func (j *drainingJob) Drain(within time.Duration) bool {
 	return j.stopped
 }
 
-// Every job with work of its own is drained, given the grace, and one that
-// does not stop in time is said by name; a job with none is left alone.
+// Every job with work of its own is drained, given what is left of the one
+// deadline, and one that does not stop in time is said by name; a job with
+// none is left alone.
 func TestEveryDrainerIsDrainedAndASlowOneNamed(t *testing.T) {
 	var logged strings.Builder
 	quick := &drainingJob{fakeJob: fakeJob{name: "quick"}, stopped: true}
@@ -276,12 +277,18 @@ func TestEveryDrainerIsDrainedAndASlowOneNamed(t *testing.T) {
 	plain := &fakeJob{name: "plain"}
 	w := New("", slog.New(slog.NewTextHandler(&logged, nil)), quick, plain, slow)
 
-	w.drain(time.Second)
+	w.drain(time.Now().Add(time.Second))
 
 	for _, j := range []*drainingJob{quick, slow} {
-		if !j.done || j.within != time.Second {
-			t.Errorf("%s drained %v within %v, want drained within 1s", j.name, j.done, j.within)
+		if !j.done || j.within > time.Second || j.within < 500*time.Millisecond {
+			t.Errorf("%s drained %v within %v, want drained within what is left of 1s", j.name, j.done, j.within)
 		}
+	}
+	// A deadline already past gives nothing more, never a grace of its own.
+	late := &drainingJob{fakeJob: fakeJob{name: "late"}, stopped: true}
+	New("", discardLogger(), late).drain(time.Now().Add(-time.Second))
+	if !late.done || late.within != 0 {
+		t.Errorf("past the deadline: drained %v within %v, want within 0", late.done, late.within)
 	}
 	if got := logged.String(); !strings.Contains(got, "job=slow") || strings.Contains(got, "job=quick") {
 		t.Errorf("logged %q, want only the slow job named", got)

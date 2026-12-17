@@ -115,11 +115,14 @@ ORDER BY s.name;
 -- What a run's MCP tools are, as discovery last found them, so a run binds
 -- them without connecting a server it may never call. The allow-list holds
 -- the name the server gave, as ListGrantedToolIDs reads it.
+-- A tool only an app may call (its visibility leaves out 'model') is never
+-- offered to a run, as the MCP Apps extension asks of a host.
 -- name: ListGrantedMCPTools :many
-SELECT t.id, t.mcp_server_id, t.name, t.description, t.input_schema, t.annotations
+SELECT t.id, t.mcp_server_id, t.name, t.description, t.input_schema, t.annotations, t.ui_resource
 FROM agent_mcp_servers g
 JOIN mcp_tools t ON t.mcp_server_id = g.mcp_server_id
 WHERE g.agent_id = $1 AND (g.allow IS NULL OR t.name = ANY (g.allow))
+  AND (t.ui_visibility IS NULL OR 'model' = ANY (t.ui_visibility))
 ORDER BY t.mcp_server_id, t.name;
 
 -- With the body, unlike ListSkillsByTeam: a run hands it to the model when
@@ -148,6 +151,7 @@ SELECT t.id
 FROM agent_mcp_servers g
 JOIN mcp_tools t ON t.mcp_server_id = g.mcp_server_id
 WHERE g.agent_id = $1 AND (g.allow IS NULL OR t.name = ANY (g.allow))
+  AND (t.ui_visibility IS NULL OR 'model' = ANY (t.ui_visibility))
 ORDER BY t.id;
 
 -- The hub's reach: every agent, tool and skill in the team, leaving out the
@@ -158,7 +162,8 @@ SELECT
               WHERE a.team_id = sqlc.arg('team_id')::uuid
                 AND a.id IS DISTINCT FROM sqlc.narg('exclude')::uuid), '{}')::uuid[] AS agent_ids,
     coalesce((SELECT array_agg(t.id ORDER BY t.id) FROM mcp_tools t
-              WHERE t.team_id = sqlc.arg('team_id')::uuid), '{}')::uuid[] AS tool_ids,
+              WHERE t.team_id = sqlc.arg('team_id')::uuid
+                AND (t.ui_visibility IS NULL OR 'model' = ANY (t.ui_visibility))), '{}')::uuid[] AS tool_ids,
     coalesce((SELECT array_agg(k.id ORDER BY k.id) FROM skills k
               WHERE k.team_id = sqlc.arg('team_id')::uuid), '{}')::uuid[] AS skill_ids;
 

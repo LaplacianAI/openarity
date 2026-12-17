@@ -25,12 +25,12 @@ import {
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 
 import { cancelRun, followRunEvents, getRun } from "@/api";
-import type { Run, RunEvent } from "@/api/types";
+import type { Run, RunEvent, RunWaitingFor } from "@/api/types";
 import { CopyId } from "@/components/facts";
 import { Markdown } from "@/components/markdown";
 import { OutcomeLine } from "@/components/run-outcome";
 import { ScriptCard } from "@/components/script-card";
-import { isLive, LiveBadge, StatusPill as RunStatus } from "@/components/status";
+import { InBackground, isLive, LiveBadge, StatusPill as RunStatus } from "@/components/status";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -57,8 +57,11 @@ import {
   type Trace,
   type TraceAsk,
   type TraceDecision,
+  type TracePrompt,
+  type TraceReport,
 } from "@/lib/run-trace";
 import { cn } from "@/lib/utils";
+import { runStatusWord, waitingOn } from "@/lib/waiting";
 
 /* ----------------------------------------------------------------- status */
 
@@ -301,7 +304,11 @@ export function RunView({
           <div className="min-w-0 space-y-1.5">
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="truncate text-lg font-semibold tracking-tight">{run.agent}</h2>
-              <RunStatus status={run.status} pill />
+              <RunStatus
+                status={run.status}
+                word={runStatusWord(run.status, run.waiting_for)}
+                pill
+              />
               {run.hub ? (
                 <span
                   data-hub
@@ -336,7 +343,12 @@ export function RunView({
               </p>
             ) : null}
             {run.parent_run_id ? (
-              <ParentLink teamId={teamId} sessionId={run.session_id} parentId={run.parent_run_id} />
+              <ParentLink
+                teamId={teamId}
+                sessionId={run.session_id}
+                parentId={run.parent_run_id}
+                background={run.background === true}
+              />
             ) : null}
             {run.builder ? (
               <Link
@@ -500,15 +512,20 @@ function Answer({ text, partial = false }: { text: string; partial?: boolean }) 
   );
 }
 
-/** A delegate's run names the run that started it, read for its agent's name. */
+/**
+ * A delegate's run names the run that started it, read for its agent's name,
+ * and says when it was started to work on alone.
+ */
 function ParentLink({
   teamId,
   sessionId,
   parentId,
+  background,
 }: {
   teamId: string;
   sessionId: string;
   parentId: string;
+  background: boolean;
 }) {
   const parent = useQuery({
     queryKey: ["runs", teamId, parentId],
@@ -523,6 +540,7 @@ function ParentLink({
     >
       <ArrowUpLeft aria-hidden className="size-3" />
       delegated by {parent.data?.agent ?? "another run"}
+      {background ? " in the background" : null}
     </Link>
   );
 }
@@ -769,27 +787,11 @@ function TraceView({
               </Note>
             );
           case "waiting":
-            return (
-              <Note key={key} kind="waiting">
-                {item.reason === "sandbox" ? (
-                  <span className="font-medium text-foreground">
-                    Waiting for room in the sandbox
-                  </span>
-                ) : item.reason === "question" ? (
-                  <span className="font-medium text-foreground">
-                    Waiting for the person's answer
-                  </span>
-                ) : (
-                  <>
-                    <span className="font-medium text-foreground">Waiting for a person</span>
-                    {item.reason ? `: ${item.reason}` : null}
-                  </>
-                )}
-                {item.said ? (
-                  <span className="mt-0.5 block whitespace-pre-wrap">{item.said}</span>
-                ) : null}
-              </Note>
-            );
+            return <WaitingNote key={key} reason={item.reason} said={item.said} />;
+          case "reported":
+            return <ReportedNote key={key} report={item.report} sessionId={sessionId} />;
+          case "prompted":
+            return <PromptedNote key={key} prompt={item.prompt} sessionId={sessionId} />;
           case "sent":
             return (
               <Note key={key} kind="file_sent">
@@ -935,6 +937,106 @@ export function skippedWords(what: string): string {
     default:
       return "A step was skipped";
   }
+}
+
+/** A link to another run of the session: "Open billing's run". */
+function RunLink({
+  sessionId,
+  runId,
+  agent,
+  className,
+}: {
+  sessionId: string;
+  runId: string;
+  /** Whose run it is; a delegate the event did not name is "the delegate". */
+  agent: string;
+  className?: string;
+}) {
+  return (
+    <Link
+      to="/ui/sessions/$sessionId"
+      params={{ sessionId }}
+      search={{ tab: "runs", run: runId }}
+      className={cn(
+        "inline-flex w-fit items-center gap-1 rounded text-primary underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring",
+        className,
+      )}
+    >
+      Open {agent || "the delegate"}'s run
+      <ChevronRight aria-hidden className="size-3" />
+    </Link>
+  );
+}
+
+/** A wait a person answers, as the trace words it; any other is "a person". */
+const PERSON_IN_TRACE: Partial<Record<RunWaitingFor, string>> = {
+  question: "the person's answer",
+  approval: "a person's approval",
+};
+
+/** A run stopped until something comes: what for, and what it said about it. */
+function WaitingNote({ reason, said }: { reason: RunWaitingFor | null; said: string }) {
+  const person = (reason && PERSON_IN_TRACE[reason]) ?? "a person";
+  return (
+    <Note kind="waiting">
+      <span className="font-medium text-foreground">Waiting for {waitingOn(reason, person)}</span>
+      {said ? <span className="mt-0.5 block whitespace-pre-wrap">{said}</span> : null}
+    </Note>
+  );
+}
+
+/** A report the run read from a delegate it started in the background. */
+function ReportedNote({ report, sessionId }: { report: TraceReport; sessionId: string }) {
+  return (
+    <Note kind="reported">
+      <span className="font-medium text-foreground">
+        Read {report.agent || "a delegate"}'s report
+      </span>
+      , from its work in the background
+      {report.runId ? (
+        <RunLink
+          sessionId={sessionId}
+          runId={report.runId}
+          agent={report.agent}
+          className="mt-0.5 flex"
+        />
+      ) : null}
+    </Note>
+  );
+}
+
+/**
+ * A request a delegate in the background put to the person through this run.
+ * The delegate waits for the answer; whether this run does is its own note.
+ */
+function PromptedNote({ prompt, sessionId }: { prompt: TracePrompt; sessionId: string }) {
+  return (
+    <Note kind="approval_prompted" warn>
+      <span className="font-medium text-foreground">
+        {prompt.agent || "A delegate"}, in the background, asked a person
+      </span>
+      {prompt.tool ? (
+        <>
+          {" "}
+          before calling <span className="font-mono text-foreground">{prompt.tool}</span>
+        </>
+      ) : null}
+      {prompt.code ? (
+        <>
+          , code <span className="font-mono text-foreground">{prompt.code}</span>
+        </>
+      ) : null}
+      <span className="mt-0.5 block">It waits for the answer.</span>
+      {prompt.runId ? (
+        <RunLink
+          sessionId={sessionId}
+          runId={prompt.runId}
+          agent={prompt.agent}
+          className="mt-0.5 flex"
+        />
+      ) : null}
+    </Note>
+  );
 }
 
 function Note({
@@ -1270,6 +1372,7 @@ function DelegateCard({
             <span data-target className="truncate text-sm font-medium">
               {target || "an agent it did not name"}
             </span>
+            {call.delegated?.background ? <InBackground /> : null}
             {report ? <RunStatus status={report.status} /> : null}
             {call.truncated ? <span className="text-xs text-muted-foreground">(cut)</span> : null}
           </div>
@@ -1279,15 +1382,12 @@ function DelegateCard({
             </p>
           ) : null}
           {call.delegated ? (
-            <Link
-              to="/ui/sessions/$sessionId"
-              params={{ sessionId }}
-              search={{ tab: "runs", run: call.delegated.runId }}
-              className="inline-flex items-center gap-1 rounded text-xs text-primary underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring"
-            >
-              Open {call.delegated.agent || target}'s run
-              <ChevronRight aria-hidden className="size-3" />
-            </Link>
+            <RunLink
+              sessionId={sessionId}
+              runId={call.delegated.runId}
+              agent={call.delegated.agent || target}
+              className="text-xs"
+            />
           ) : null}
         </div>
         <span className="shrink-0 text-xs text-muted-foreground tabular-nums">

@@ -4,9 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 )
+
+// bigResult is a tool result of 8,000 characters, 2,000 estimated tokens.
+func bigResult(int) string { return strings.Repeat("d", 8_000) }
 
 // streamed answers a stream with the scripted answer, its usage on the final
 // event, as a provider that streams does.
@@ -98,7 +102,7 @@ func TestACompactionsAfterIsWhatTheNextRequestReads(t *testing.T) {
 			more := func() []Message {
 				n++
 				id := fmt.Sprintf("more_%d", n)
-				return []Message{called(id, "read_file"), result(id, strings.Repeat("d", 8_000))}
+				return []Message{called(id, "read_file"), result(id, bigResult(0))}
 			}
 			msgs := append([]Message{say(RoleUser, "review the pull request")}, more()...)
 			r.send(t, msgs) // measured: the base, then each step what it added
@@ -124,11 +128,13 @@ func TestACompactionsAfterIsWhatTheNextRequestReads(t *testing.T) {
 func TestTheKeptPartIsKeepTokensAsTheProviderCounts(t *testing.T) {
 	c := newCompactingClient(nil, Compaction{KeepTokens: 1000}, &compactHandle{}, nil, nil)
 	c.meter.samples = []float64{2}
-	msgs := conversation(6, func(int) string { return strings.Repeat("z", 1600) }) // 400 estimated, 800 measured
+	const oneResult = 800 // measured: 400 estimated at a scale of 2
+	msgs := conversation(6, func(int) string { return strings.Repeat("z", 1600) })
 
 	kept := c.meter.scaled(tokensOf(msgs[c.keepFrom(msgs):]))
 
-	if kept < 1000 || kept > 1000+800+100 {
+	// Over KeepTokens by at most the result that crossed it and its call.
+	if kept < 1000 || kept > 1000+oneResult+100 {
 		t.Fatalf("kept %d measured tokens, want just over 1000", kept)
 	}
 }
@@ -138,11 +144,11 @@ func TestTheKeptPartIsKeepTokensAsTheProviderCounts(t *testing.T) {
 func TestACallThatReportsNoInputLeavesTheBase(t *testing.T) {
 	r := rig(Compaction{AfterInputTokens: 20_000, KeepTokens: 1_000})
 	r.model.perToken = 2
-	msgs := conversation(2, func(int) string { return strings.Repeat("d", 8_000) })
+	msgs := conversation(2, bigResult)
 	r.send(t, msgs) // measured
 	base := r.client.meter
 	r.model.silent = 1
-	msgs = append(msgs, conversation(1, func(int) string { return strings.Repeat("d", 8_000) })[1:]...)
+	msgs = append(msgs, conversation(1, bigResult)[1:]...)
 	r.send(t, msgs) // reports nothing
 	if n := len(r.compacted()); n != 0 {
 		t.Fatalf("compacted %d times under the threshold", n)
@@ -152,7 +158,7 @@ func TestACallThatReportsNoInputLeavesTheBase(t *testing.T) {
 			base.base, base.baseLen, got.base, got.baseLen)
 	}
 
-	msgs = append(msgs, conversation(2, func(int) string { return strings.Repeat("d", 8_000) })[1:]...)
+	msgs = append(msgs, conversation(2, bigResult)[1:]...)
 	r.send(t, msgs)
 
 	if n := len(r.compacted()); n != 1 {
@@ -250,24 +256,24 @@ func TestAStreamThatBreaksOffLeavesTheBase(t *testing.T) {
 func TestAStreamPastTheThresholdThatBreaksOffMeasuresNothing(t *testing.T) {
 	r := rig(Compaction{AfterInputTokens: 20_000, KeepTokens: 1_000})
 	r.model.perToken = 2
-	msgs := conversation(1, func(int) string { return strings.Repeat("d", 8_000) })
+	msgs := conversation(1, bigResult)
 	r.send(t, msgs)
 	for range 2 {
-		msgs = append(msgs, conversation(1, func(int) string { return strings.Repeat("d", 8_000) })[1:]...)
+		msgs = append(msgs, conversation(1, bigResult)[1:]...)
 		r.send(t, msgs)
 	}
-	samples := len(r.client.meter.samples)
+	samples := slices.Clone(r.client.meter.samples)
 
 	r.client.inner = brokenOff{r.model}
-	msgs = append(msgs, conversation(4, func(int) string { return strings.Repeat("d", 8_000) })[1:]...)
+	msgs = append(msgs, conversation(4, bigResult)[1:]...)
 	ask(t, r.client, Request{Messages: msgs}, true)
 
 	e := r.compacted()
 	if len(e) != 1 {
 		t.Fatalf("compactions %+v, want one before the stream", e)
 	}
-	if m := r.client.meter; m.baseLen != 0 || m.left != e[0].After || m.leftMeasured || len(m.samples) != samples {
-		t.Errorf("meter %+v, want no base, the wait from %d unmeasured, %d samples", m, e[0].After, samples)
+	if m := r.client.meter; m.baseLen != 0 || m.left != e[0].After || m.leftMeasured || !slices.Equal(m.samples, samples) {
+		t.Errorf("meter %+v, want no base, the wait from %d unmeasured, samples %v", m, e[0].After, samples)
 	}
 }
 
@@ -353,7 +359,7 @@ func TestAFailedSummaryThatClearedNothingKeepsTheBase(t *testing.T) {
 func TestAClearingDropsTheBase(t *testing.T) {
 	r := rig(Compaction{AfterInputTokens: 20_000, KeepTokens: 1_000})
 	r.model.perToken = 2
-	msgs := conversation(4, func(int) string { return strings.Repeat("d", 8_000) })
+	msgs := conversation(4, bigResult)
 	r.send(t, msgs)
 	if r.client.meter.baseLen == 0 {
 		t.Fatal("no base measured")
@@ -389,5 +395,28 @@ func TestASummaryDropsTheBase(t *testing.T) {
 	}
 	if m := r.client.meter; m.baseLen != 0 || m.left != e[0].After {
 		t.Errorf("meter %+v after a summary, want no base and the wait from %d", m, e[0].After)
+	}
+}
+
+// A summary that fails after clearing has changed the view: the base goes,
+// and the wait starts from what the clearing left.
+func TestAFailedSummaryThatClearedDropsTheBase(t *testing.T) {
+	r := rig(Compaction{AfterMessages: 1_000, KeepTokens: 1_000})
+	r.model.perToken = 2
+	r.model.fail = errors.New("the model is down")
+	msgs := conversation(8, bigResult)
+	r.send(t, msgs)
+	if r.client.meter.baseLen == 0 {
+		t.Fatal("no base measured")
+	}
+
+	r.client.compact(t.Context(), Request{Messages: msgs}, "asked")
+
+	e := r.compacted()
+	if len(e) != 1 || e[0].Err == "" || e[0].Cleared == 0 {
+		t.Fatalf("compactions %+v, want one failed summary that cleared", e)
+	}
+	if m := r.client.meter; m.base != 0 || m.baseLen != 0 || m.left != e[0].After || m.leftMeasured {
+		t.Errorf("meter %+v, want no base and the wait from %d", m, e[0].After)
 	}
 }

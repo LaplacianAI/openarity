@@ -27,6 +27,7 @@ type server struct {
 	Registration       *registration      `json:"oauth_registration"`
 	Bare               bool               `json:"bare"`
 	TrustHints         bool               `json:"trust_hints"`
+	Apps               bool               `json:"apps"`
 	DiscoveredAt       *time.Time         `json:"discovered_at"`
 	LastDiscoveryError *string            `json:"last_discovery_error"`
 	LastDiscoveryAt    *time.Time         `json:"last_discovery_at"`
@@ -37,6 +38,11 @@ type server struct {
 // trustRequest is whether to believe a server's own hints about its tools.
 type trustRequest struct {
 	Trust *bool `json:"trust"`
+}
+
+// appsRequest is whether a server's tools may show their own pages.
+type appsRequest struct {
+	Apps *bool `json:"apps"`
 }
 
 type Request struct {

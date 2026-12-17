@@ -111,7 +111,7 @@ var (
 // replay holds as stand-ins.
 type Replayer struct {
 	mcp      MCPClients
-	rules    ReplayRules
+	rules    TeamRules
 	graph    *GraphDeps
 	search   *SearchDeps
 	fetch    *FetchDeps
@@ -142,7 +142,7 @@ func (p *Replayer) WithScheduling(s Scheduling) *Replayer {
 
 // NewReplayer replays with rules telling who each past run acted for and
 // what the team's approvals make of a read.
-func NewReplayer(m MCPClients, rules ReplayRules, g *GraphDeps, search *SearchDeps, fetch *FetchDeps,
+func NewReplayer(m MCPClients, rules TeamRules, g *GraphDeps, search *SearchDeps, fetch *FetchDeps,
 	r *agent.Runner, endpoint agent.Endpoint,
 ) *Replayer {
 	return &Replayer{mcp: m, rules: rules, graph: g, search: search, fetch: fetch, runner: r, endpoint: endpoint, now: time.Now}

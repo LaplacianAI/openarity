@@ -120,6 +120,9 @@ const (
 	All Mode = "all"
 )
 
+// Gated is whether the mode decides calls at all: unset is off.
+func (m Mode) Gated() bool { return m != "" && m != Off }
+
 // A Verdict is what is done about one call.
 type Verdict string
 

@@ -11,7 +11,9 @@
  * Pure, and run again over the whole list on every new event, so a trace read
  * live and the same trace read after the fact group the same way.
  */
-import type { RunEvent } from "@/api/types";
+import type { RunEvent, RunWaitingFor } from "@/api/types";
+import { record } from "@/lib/json";
+import { waitReason } from "@/lib/waiting";
 
 export type Tokens = {
   input: number;
@@ -38,8 +40,11 @@ export type ToolCall = {
   truncated: boolean;
   /** Null until the result arrives. */
   result: ToolResult | null;
-  /** The run a `delegate` call started, from the `delegated` event; absent until it arrives. */
-  delegated?: { agent: string; runId: string };
+  /**
+   * The run a `delegate` call started, from the `delegated` event, and
+   * whether it works in the background; absent until it arrives.
+   */
+  delegated?: { agent: string; runId: string; background: boolean };
   /** The calls a code-mode script made, for a `run_code` call; empty for any other. */
   children: ToolCall[];
   /** The person this call asked before it could be made, and their answer once given. */
@@ -87,12 +92,30 @@ export type TraceItem =
   | { type: "skipped"; what: string; reason: string }
   | { type: "requested"; request: TraceRequest }
   | { type: "decided"; decision: TraceDecision }
-  | { type: "waiting"; reason: string; said: string }
+  /** A reason this dashboard does not know is null, and read as a person's. */
+  | { type: "waiting"; reason: RunWaitingFor | null; said: string }
+  | { type: "reported"; report: TraceReport }
+  | { type: "prompted"; prompt: TracePrompt }
   | { type: "sent"; filename: string; mediaType: string; size: number; caption: string }
   | { type: "told"; text: string }
   | { type: "asked"; text: string }
   | { type: "answered"; status: string }
   | { type: "other"; event: RunEvent };
+
+/** A report this run read from a delegate it started in the background. */
+export type TraceReport = { runId: string; agent: string };
+
+/**
+ * A request a delegate in the background put to the person through this run:
+ * the delegate waits for the answer, this run does not.
+ */
+export type TracePrompt = {
+  /** The delegate's run, which asks. */
+  runId: string;
+  agent: string;
+  tool: string;
+  code: string;
+};
 
 /** The run asking a person before a call: the call is not made. */
 export type TraceRequest = {
@@ -142,12 +165,6 @@ export type Trace = {
 
 function emptyTokens(): Tokens {
   return { input: 0, output: 0, cached: 0, total: 0 };
-}
-
-function record(data: unknown): Record<string, unknown> {
-  return data !== null && typeof data === "object" && !Array.isArray(data)
-    ? (data as Record<string, unknown>)
-    : {};
 }
 
 function text(v: unknown): string {
@@ -309,7 +326,7 @@ export function groupTrace(events: readonly RunEvent[], runId?: string): Trace {
         const call = calls.find((c) => c.id !== null && c.id === text(d.call_id));
         const runId = text(d.run_id);
         if (call && runId) {
-          call.delegated = { agent: text(d.agent), runId };
+          call.delegated = { agent: text(d.agent), runId, background: d.background === true };
         } else if (current) current.other.push(e);
         else trace.items.push({ type: "other", event: e });
         break;
@@ -348,7 +365,24 @@ export function groupTrace(events: readonly RunEvent[], runId?: string): Trace {
         break;
       }
       case "waiting":
-        trace.items.push({ type: "waiting", reason: text(d.reason), said: text(d.said) });
+        trace.items.push({ type: "waiting", reason: waitReason(d.reason), said: text(d.said) });
+        break;
+      case "reported":
+        trace.items.push({
+          type: "reported",
+          report: { runId: text(d.run_id), agent: text(d.agent) },
+        });
+        break;
+      case "approval_prompted":
+        trace.items.push({
+          type: "prompted",
+          prompt: {
+            runId: text(d.run),
+            agent: text(d.agent),
+            tool: text(d.tool),
+            code: text(d.code),
+          },
+        });
         break;
       case "file_sent": {
         const f = record(d.file);
