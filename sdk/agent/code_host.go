@@ -234,10 +234,7 @@ func (h *host) invoke(ctx context.Context, call ToolCall) outcome {
 	case errors.Is(err, ErrSuspended):
 		return outcome{suspended: err}
 	case err != nil:
-		if s := err.Error(); s != "" {
-			return outcome{failure: s}
-		}
-		return outcome{failure: "the tool failed and said nothing about it"}
+		return outcome{failure: FailureText(err)}
 	case len(r.Output) > h.c.limits.Bridge:
 		return outcome{failure: fmt.Sprintf("the result was %d bytes; a script reads %d at most", len(r.Output), h.c.limits.Bridge)}
 	}

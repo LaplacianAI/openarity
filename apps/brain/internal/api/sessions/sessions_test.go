@@ -68,6 +68,63 @@ type fakeStore struct {
 	eventsErr   error
 	eventArgsMu sync.Mutex
 	eventArgs   []db.ListSessionEventsParams
+
+	// apps are the app events by run and seq, each with its session; pages
+	// the kept pages by team and hash, touched those started over, and
+	// servers the MCP servers by id.
+	apps     map[appKey]db.GetAppEventRow
+	pages    map[string]string
+	touched  []db.TouchAppPageParams
+	touchErr error
+	// touchedDone is whether a touch's context had ended when it ran, and
+	// touchWithin how long it was given.
+	touchedDone bool
+	touchWithin time.Duration
+	pageErr     error
+	servers     map[uuid.UUID]db.McpServer
+}
+
+type appKey struct {
+	run     uuid.UUID
+	seq     int32
+	session uuid.UUID
+}
+
+func (f *fakeStore) GetAppEvent(_ context.Context, arg db.GetAppEventParams) (db.GetAppEventRow, error) {
+	row, ok := f.apps[appKey{arg.RunID, arg.Seq, arg.SessionID}]
+	if !ok {
+		return db.GetAppEventRow{}, pgx.ErrNoRows
+	}
+	return row, nil
+}
+
+func (f *fakeStore) GetAppPage(_ context.Context, arg db.GetAppPageParams) (string, error) {
+	if f.pageErr != nil {
+		return "", f.pageErr
+	}
+	html, ok := f.pages[arg.TeamID.String()+":"+arg.Sha256]
+	if !ok {
+		return "", pgx.ErrNoRows
+	}
+	return html, nil
+}
+
+func (f *fakeStore) TouchAppPage(ctx context.Context, arg db.TouchAppPageParams) (bool, error) {
+	f.touched = append(f.touched, arg)
+	f.touchedDone = f.touchedDone || ctx.Err() != nil
+	if deadline, ok := ctx.Deadline(); ok {
+		f.touchWithin = time.Until(deadline)
+	}
+	_, kept := f.pages[arg.TeamID.String()+":"+arg.Sha256]
+	return kept, f.touchErr
+}
+
+func (f *fakeStore) GetMCPServer(_ context.Context, id uuid.UUID) (db.McpServer, error) {
+	s, ok := f.servers[id]
+	if !ok {
+		return db.McpServer{}, pgx.ErrNoRows
+	}
+	return s, nil
 }
 
 // reads is a copy of what ListSessionEvents was asked so far.
@@ -355,6 +412,12 @@ type fixture struct {
 	dashboardID uuid.UUID
 	// log is what the handler logged, for get's requests.
 	log bytes.Buffer
+	// ctx is get's requests' context, when not the test's; headers its
+	// headers.
+	ctx     context.Context
+	headers http.Header
+	// apps makes app calls, for do's requests; nil, and none are served.
+	apps AppCalls
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -426,10 +489,17 @@ func (f *fixture) get(t *testing.T, path string) *httptest.ResponseRecorder {
 	t.Helper()
 
 	mux := http.NewServeMux()
-	New(slog.New(slog.NewTextHandler(&f.log, nil)), f.store, f.authz, f.objects, f.inbox, gateway.NewIngest(f.uploads, f.uploads, nil, discardLogger())).
+	New(slog.New(slog.NewTextHandler(&f.log, nil)), f.store, f.authz, f.objects, f.inbox, gateway.NewIngest(f.uploads, f.uploads, nil, discardLogger()), nil).
 		Register(mux, api.NewGuard(routes(t), f.authz, liveTeams{}, discardLogger()))
 
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
+	ctx := t.Context()
+	if f.ctx != nil {
+		ctx = f.ctx
+	}
+	req := httptest.NewRequestWithContext(ctx, http.MethodGet, path, nil)
+	for k, v := range f.headers {
+		req.Header[k] = v
+	}
 	if f.caller != nil {
 		req = req.WithContext(auth.WithUser(req.Context(), f.caller))
 	}
@@ -453,6 +523,7 @@ func routes(t *testing.T) authz.Routes {
 		"/teams/{id}/sessions/{sessionID}/attachments",
 		"/teams/{id}/sessions/{sessionID}/attachments/{attachmentID}",
 		"/teams/{id}/sessions/{sessionID}/events",
+		"/teams/{id}/sessions/{sessionID}/apps/{ref}/page",
 	} {
 		if err := rs.Add("GET", path, "member", nil); err != nil {
 			t.Fatalf("Add %s: %v", path, err)
@@ -460,7 +531,10 @@ func routes(t *testing.T) authz.Routes {
 	}
 	// As rbac.json maps them: saying something on the dashboard starts runs.
 	write := "run:write"
-	for _, path := range []string{"/teams/{id}/sessions", "/teams/{id}/sessions/{sessionID}/messages"} {
+	for _, path := range []string{
+		"/teams/{id}/sessions", "/teams/{id}/sessions/{sessionID}/messages",
+		"/teams/{id}/sessions/{sessionID}/apps/{ref}/calls",
+	} {
 		if err := rs.Add("POST", path, "team", &write); err != nil {
 			t.Fatalf("Add POST %s: %v", path, err)
 		}
@@ -718,8 +792,8 @@ func TestASessionInAnotherTeamIsNotFound(t *testing.T) {
 	f := newFixture(t)
 	f.store.sessions[0].TeamID = uuid.New()
 
-	if rec := f.get(t, f.sessionMessages()); rec.Code != http.StatusNotFound {
-		t.Errorf("status = %d, want 404", rec.Code)
+	if rec := f.get(t, f.sessionMessages()); rec.Code != http.StatusNotFound || rec.Body.String() != notFoundBody {
+		t.Errorf("status = %d, body %q; want 404, not found", rec.Code, rec.Body)
 	}
 	if len(f.store.listArgs) != 0 {
 		t.Error("the conversation was read anyway")
@@ -1453,3 +1527,6 @@ func TestATriggersOwnConversationNamesIt(t *testing.T) {
 		}
 	}
 }
+
+// notFoundBody is what every 404 of the package says, hidden or missing.
+const notFoundBody = "not found\n"

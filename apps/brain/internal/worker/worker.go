@@ -96,10 +96,12 @@ func (w *Worker) Run(ctx context.Context) error {
 		return fmt.Errorf("start the durable runtime: %w", err)
 	}
 	defer func() {
+		// One grace for both: what the workflows leave of it is the jobs'.
+		deadline := time.Now().Add(shutdownGrace)
 		if err := dbos.Shutdown(d, shutdownGrace); err != nil {
 			w.logger.Warn("The durable runtime did not shut down cleanly", "error", err)
 		}
-		w.drain(shutdownGrace)
+		w.drain(deadline)
 	}()
 
 	schedules, err := w.register(d)
@@ -134,10 +136,11 @@ func (w *Worker) Run(ctx context.Context) error {
 	return nil
 }
 
-// drain stops each job's own work after its workflows (Drainer).
-func (w *Worker) drain(within time.Duration) {
+// drain stops each job's own work after its workflows (Drainer), all by one
+// deadline, so many jobs never add up to many graces.
+func (w *Worker) drain(deadline time.Time) {
 	for _, j := range w.jobs {
-		if d, ok := j.(Drainer); ok && !d.Drain(within) {
+		if d, ok := j.(Drainer); ok && !d.Drain(max(time.Until(deadline), 0)) {
 			w.logger.Warn("A job's work did not stop in time; what it left is carried on elsewhere", "job", j.Name())
 		}
 	}

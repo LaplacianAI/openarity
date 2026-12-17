@@ -114,6 +114,61 @@ describe("the team's runs", () => {
     expect(alone.querySelector("[data-delegates]")).toBeNull();
   });
 
+  describe("a run's wait and where it works", () => {
+    const show = () => {
+      runs({
+        [RUNS]: {
+          body: {
+            items: [
+              run("r1", { status: "waiting", waiting_for: "delegates" }),
+              run("r2", {
+                agent: "billing",
+                hub: false,
+                status: "waiting",
+                waiting_for: "approval",
+                background: false,
+              }),
+              run("r3", {
+                agent: "ledger",
+                hub: false,
+                status: "running",
+                parent_run_id: "r1",
+                depth: 1,
+                background: true,
+              }),
+            ],
+          },
+        },
+      });
+      at("/ui/runs");
+    };
+    const row = (agent: string) =>
+      screen.getByRole("link", { name: agent }).closest("tr") as HTMLElement;
+
+    it("says a run waits for its delegates", async () => {
+      show();
+      await screen.findByRole("link", { name: "orchestrator" });
+      expect(row("orchestrator").querySelector("[data-status]")).toHaveTextContent(
+        "waiting for delegates",
+      );
+    });
+
+    it("says plain waiting for a run a person answers", async () => {
+      show();
+      await screen.findByRole("link", { name: "billing" });
+      expect(row("billing").querySelector("[data-status]")?.textContent).toBe("waiting");
+    });
+
+    it("tags only a run in the background", async () => {
+      show();
+      await screen.findByRole("link", { name: "ledger" });
+      expect(row("ledger").querySelector("[data-background]")).toHaveTextContent(
+        "in the background",
+      );
+      expect(row("billing").querySelector("[data-background]")).toBeNull();
+    });
+  });
+
   it("says how the last day went, from the brain's totals", async () => {
     runs();
     at("/ui/runs");

@@ -18,6 +18,10 @@ import (
 // comes second sees what the first did: a park after the finish sees the
 // report and refuses, and a wake after the park finds the run parked.
 // Written by hand beside the generated code, as two queries in one step.
+//
+// Inside a transaction only: the lock is held until the transaction ends, and
+// on a pool it ends with the lock's own statement, so the race comes back
+// unseen. Store.WakeParked and the callers' InTx give them one.
 
 // ParkForDelegatesLocked parks arg's run to wait for its background
 // delegates, as ParkForDelegates says, with its row locked first. 0 is a run

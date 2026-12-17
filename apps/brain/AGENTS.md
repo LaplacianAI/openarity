@@ -88,13 +88,14 @@ apps/brain/
       <domain>.go      handler, New, the handlers
       schema.go        request and response structs — the wire contract (an agent's request shape is harness.Request)
     runs/              start, read, cancel and follow a run; list a team's runs; events.go is the stream; feedback.go a member's 👍/👎 and a run's judged outcome
-    sessions/          read a conversation; start one and write in it on the dashboard; follow its stream
+    sessions/          read a conversation; start one and write in it on the dashboard; follow its stream; an MCP App's page, and its calls for the conversation's person (apps.go)
     loops/             the loops an agent may choose, which are the runner's
     blueprints/        a team's servers, skills, agents and approval rules (ask or deny, only ever stricter) in one document: export, plan (pure), apply in one tx; the builder's proposals
     teamsettings/      a team's model, web search, self-improvement and compaction
     approvals/         what agents asked a person: list, read, answer (through the runtime's Decide); a team's approval settings and rules
     improvements/      the routes for changes a team's agents propose to their own harness: list, read, approve, reject, revert, and the improver's passes
     teamsummary/       the Home counts: one statement, one snapshot
+    appsproxy/         the apps host (APPS_ORIGIN, a name of its own): the MCP Apps proxy page at /proxy, under the CSP the app's page declared and framed by the dashboard alone; nothing else, the API least of all, is served on it. Every app shares that origin (the spec keeps allow-same-origin), so nothing secret ever lives there, apps are not isolated from one another, and the dashboard treats everything an apps frame sends as the app's, the proxy's sandbox-* notifications included; see the package's trust model
     memories/          what a team's agents remember, by hand: the team's, an agent's and a group conversation's; and each person's own under /me, which nobody else reads
   internal/gateway/    a provider's webhook in, normalised messages out; replies back out; a message to a root parked for its delegates in the background wakes it (Supersede)
     providertest/      the conformance suite every adapter runs
@@ -115,7 +116,7 @@ apps/brain/
   internal/harness/    an agent's harness as stored: its spec and the rules it is held to, its row and grants, a skill's files reserved and written
   internal/proposals/  a change to a harness, or a memory a run asked for: the kinds and their rules, before/after snapshots, create, apply and revert in one transaction (a memory's through internal/memory's rules), the change list
   internal/approval/   the approval policy, pure: a call's class, allow, ask or deny, and the summary a person reads
-  internal/discovery/  asking an MCP server for its tools, and what it may reach
+  internal/discovery/  asking an MCP server for its tools (and each tool's MCP Apps page and visibility), and what it may reach
   internal/mcpregistry/ looking MCP servers up in a registry with the official registry's API
   internal/graph/      FalkorDB as an index over Postgres: agents, tools, skills, and an agent's and the team's memories (a person's and a conversation's are embedded into Postgres, never the graph)
     falkor.go          the client: one graph per team, nodes, edges, indexes
@@ -149,6 +150,9 @@ apps/brain/
     reply.go           reply(text): telling the person something mid-run, a said event and, on a channel, a step; a delegate's too, under its name
     show.go            show(components, dataModel?): a table, chart, list, choice or field shown to the person, a ui event (A2UI 1.0), which the dashboard draws, and, on a channel, a reply carrying its text and the surface a provider may draw; counted with reply
     picture.go         a chart's picture for a chat that shows pictures: drawn, kept as the conversation's file, queued as a file reply marked a picture before the words; best effort
+    apps.go            a tool's own page (MCP Apps), on a server whose apps are on: read after the call (2 MB, 10 s), kept by its SHA-256, an app event with its CSP (64 KiB at most) and as much of its input and result as one stream line holds, NULs written U+FFFD; best effort
+    apppages.go        the daily job deleting pages no app event has named, kept or read, for 30 days
+    appcall.go         an app's call for its conversation's person: the app's own server, a tool offered to pages, the team's approval rules, the person's yes (once, or kept for the conversation), 20 at once then one a second and 4 in progress, checked first, a connection of its own (capped as a run's), the whole call held to its window (5 min 30 s, the API holds its answer that long), an app_called event; answered even when not recorded. Modelled again in api/sessions, which cannot import runtime: cmd/brain/apps.go maps the two, and its test pins what they share
     ask.go             ask(question): a question kept and the run parked until the person's next message answers it, or the team's approval time passes
     aside.go           a side answer: a root busy in a long call answers what its person writes meanwhile, with one short request of its own
     keepfile.go        keep_file(path, server?): a file a tool wrote in the workspace or a command server's room, kept as F2 keeps a returned one

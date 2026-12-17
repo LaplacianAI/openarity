@@ -574,3 +574,33 @@ func discoverCancelled(t *testing.T, ctx context.Context, s *fakeStore, d *fakeD
 	mux.ServeHTTP(rec, req)
 	return rec
 }
+
+// A tool's page and who may call it are stored as discovery read them: a
+// tool with neither has neither, so a run is offered it as before.
+func TestARefreshKeepsEachToolsPageAndVisibility(t *testing.T) {
+	t.Parallel()
+
+	row := aURLServer(uuid.New(), "charts")
+	s := newFakeStore(row)
+	d := &fakeDiscoverer{store: s, tools: []discovery.Tool{
+		{Name: "view", InputSchema: []byte(`{"type":"object"}`), UI: &discovery.ToolUI{ResourceURI: "ui://charts/view"}},
+		{Name: "refresh", InputSchema: []byte(`{"type":"object"}`), UI: &discovery.ToolUI{Visibility: []string{"app"}}},
+		{Name: "plain", InputSchema: []byte(`{"type":"object"}`)},
+	}}
+	if _, err := NewRefresher(discardLogger(), d, s).Refresh(t.Context(), row); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]db.McpTool{}
+	for _, tool := range s.tools[row.ID] {
+		got[tool.Name] = tool
+	}
+	if v := got["view"]; v.UiResource == nil || *v.UiResource != "ui://charts/view" || v.UiVisibility != nil {
+		t.Errorf("view kept %v %v, want its page, seen by both", v.UiResource, v.UiVisibility)
+	}
+	if r := got["refresh"]; r.UiResource != nil || !slices.Equal(r.UiVisibility, []string{"app"}) {
+		t.Errorf("refresh kept %v %v, want no page, an app's alone", r.UiResource, r.UiVisibility)
+	}
+	if p := got["plain"]; p.UiResource != nil || p.UiVisibility != nil {
+		t.Errorf("plain kept %v %v, want neither", p.UiResource, p.UiVisibility)
+	}
+}

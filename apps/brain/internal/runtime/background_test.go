@@ -1,10 +1,12 @@
 package runtime
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"sync"
@@ -12,6 +14,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
@@ -305,6 +308,180 @@ func TestDrainStopsTheBackgroundAndWaitsForIt(t *testing.T) {
 	}
 }
 
+// A drain closes the door before it waits, even while the life it runs
+// delegates on goes on: a delegate asked for after it is refused before
+// anything is written, so none starts mid-wait.
+func TestADrainRefusesDelegatesAskedForAfterIt(t *testing.T) {
+	f := newExecFixture(t, newScripted())
+	life, end := context.WithCancel(context.Background())
+	f.exec.life = life
+	t.Cleanup(end)
+
+	if !(&Job{executor: f.exec}).Drain(time.Second) {
+		t.Fatal("Drain gave up with nothing running")
+	}
+	d := f.delegation(t, "call_1")
+	d.Background = true
+	if _, err := f.delegate(t, t.Context(), d); !errors.Is(err, errStopping) {
+		t.Fatalf("after a drain, err = %v, want the worker stopping", err)
+	}
+	if n := len(f.children(t, f.run)); n != 0 {
+		t.Errorf("%d children, want none", n)
+	}
+}
+
+// A delegate written just as a drain begins is not run here, and its row
+// stays running for the worker that carries its parent on to adopt: the
+// model is told it started and not to ask again, as asking would run it
+// twice.
+func TestADelegateWrittenAsADrainBeginsIsLeftForAnother(t *testing.T) {
+	f := newExecFixture(t, newScripted())
+	life, end := context.WithCancel(context.Background())
+	f.exec.life = life
+	t.Cleanup(end)
+	d := f.delegation(t, "call_1")
+	d.Background = true
+
+	child, l, err := f.exec.startDelegate(t.Context(), d)
+	if err != nil {
+		t.Fatalf("startDelegate: %v", err)
+	}
+	f.exec.closeBackground()
+	err = f.exec.runInBackground(t.Context(), child, l)
+	if !errors.Is(err, errLeftForAnother) || !strings.Contains(err.Error(), "Do not ask for it again") {
+		t.Fatalf("err = %v, want it left for another, told not to ask again", err)
+	}
+	f.exec.WaitBackground()
+	if got := f.runOf(t, child.ID); got.Status != "running" || got.FinishedAt != nil {
+		t.Fatalf("billing is %s, want left running", got.Status)
+	}
+	f.mustExec(t, `UPDATE runs SET heartbeat_at = now() - interval '1 hour' WHERE id = $1`, child.ID)
+	taken, err := f.store.AdoptOrphan(t.Context(), db.AdoptOrphanParams{
+		ID: child.ID, ParentID: f.run, Worker: "next", StaleSeconds: 60,
+	})
+	if err != nil || taken.ID != child.ID {
+		t.Fatalf("AdoptOrphan = %v, %v; want the next worker to take billing up", taken.ID, err)
+	}
+}
+
+// panicsReading panics, once gate is closed, as any transcript but root's is
+// read: a delegate's, on the goroutine it runs in.
+type panicsReading struct {
+	agent.Store
+	root string
+	gate chan struct{}
+	with any
+}
+
+func (s panicsReading) Messages(ctx context.Context, session string) ([]agent.Message, error) {
+	if session != s.root {
+		<-s.gate
+		panic(s.with)
+	}
+	return s.Store.Messages(ctx, session)
+}
+
+// logBook is a log written from more than one goroutine, read once they end.
+type logBook struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *logBook) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *logBook) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// A delegate in the background that panics while it runs is failed, its
+// place freed and its parent woken to read why, even when the worker began
+// to stop meanwhile, as one carried on would only panic again. What it
+// panicked with, and where, is in the log, never on the run. (A panic inside
+// the SDK's own run goroutine, as a model or a tool's, is not caught here.)
+func TestABackgroundDelegateThatPanicsIsFailed(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		with     any
+		stopping bool
+	}{
+		{"a string", "boom: secret-token-123", false},
+		{"an error", errors.New("boom: secret-token-123"), false},
+		{"as the worker stops", "boom: secret-token-123", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := newScripted(callTool("call_1", "delegate", toBackground), answer("Billing is on it.", 10, 5))
+			f := newExecFixture(t, root)
+			f.teamLead(t)
+			f.routed(t, root, newScripted())
+			gate := make(chan struct{})
+			f.exec.sessions = panicsReading{Store: f.exec.sessions, root: transcriptOf(f.row(t)), gate: gate, with: tc.with}
+			var logged logBook
+			f.exec.logger = slog.New(slog.NewJSONHandler(&logged, nil))
+			life, end := context.WithCancel(context.Background())
+			f.exec.life = life
+			t.Cleanup(end)
+
+			f.mustExecute(t)
+			billing := f.onlyChild(t)
+			if tc.stopping {
+				f.exec.closeBackground()
+				end()
+			}
+			close(gate)
+			f.exec.WaitBackground()
+
+			got := f.runOf(t, billing.ID)
+			if got.Status != "failed" || got.FinishedAt == nil || deref(got.Error) != panicked {
+				t.Fatalf("billing is %s with %q, want failed with %q", got.Status, deref(got.Error), panicked)
+			}
+			waitUntil(t, "the root's wake", func() bool { return f.row(t).Status == "queued" })
+			log := logged.String()
+			if !strings.Contains(log, "A delegate in the background panicked") || !strings.Contains(log, "secret-token-123") ||
+				!strings.Contains(log, "panicsReading.Messages") {
+				t.Errorf("the log does not hold the panic and where it was:\n%s", log)
+			}
+		})
+	}
+}
+
+// A drain whose time is up with a delegate still at work says so; once it
+// has ended, none is left.
+func TestADrainWhoseTimeIsUpSaysADelegateIsStillAtWork(t *testing.T) {
+	release := make(chan struct{})
+	root := newScripted(callTool("call_1", "delegate", toBackground), answer("Billing is on it.", 10, 5))
+	child := newScripted(turn{resp: answer("re_118", 2, 2).resp, release: release})
+	f := newExecFixture(t, root)
+	f.teamLead(t)
+	f.routed(t, root, child)
+	f.mustExecute(t)
+
+	if f.exec.waitBackgroundFor(50 * time.Millisecond) {
+		t.Fatal("waitBackgroundFor said none is left with billing still at work")
+	}
+	close(release)
+	f.exec.WaitBackground()
+	if !f.exec.waitBackgroundFor(0) {
+		t.Fatal("waitBackgroundFor(0) said one stalled after billing ended")
+	}
+}
+
+// A drain whose time is up with nothing in the background says none is
+// left, though the goroutine that waits may not have said so yet.
+func TestADrainWithNothingInTheBackgroundIsDoneAtOnce(t *testing.T) {
+	f := newExecFixture(t, newScripted())
+	for range 50 {
+		if !f.exec.waitBackgroundFor(0) {
+			t.Fatal("waitBackgroundFor(0) with nothing in the background said one stalled")
+		}
+	}
+}
+
 // failingReported refuses to record a reported event, as a store that fails
 // mid-take does.
 type failingReported struct{ Store }
@@ -535,6 +712,22 @@ func TestABackgroundDelegatesApprovalWaitsInPlace(t *testing.T) {
 	if n := server.calls.Load(); n != 0 {
 		t.Fatalf("made %d time(s) before anyone answered", n)
 	}
+	// Put to the person through the root, saying who asks, for what, and the
+	// code that answers it.
+	var prompted []approvalPromptedPayload
+	waitUntil(t, "billing's prompt", func() bool {
+		prompted = nil
+		for _, e := range f.events(t) {
+			if e.Kind == "approval_prompted" {
+				prompted = append(prompted, payload[approvalPromptedPayload](t, e))
+			}
+		}
+		return len(prompted) > 0
+	})
+	want := approvalPromptedPayload{ApprovalID: req.ID, Run: billing.ID, Agent: billing.AgentName, Tool: "mail__send", Code: req.Code}
+	if len(prompted) != 1 || prompted[0] != want {
+		t.Fatalf("the root's approval_prompted events %+v, want one %+v", prompted, want)
+	}
 
 	r := &resumes{}
 	if _, err := Decide(t.Context(), f.store, r, Answer{
@@ -758,4 +951,176 @@ func jsonEqual(t *testing.T, a, b json.RawMessage) bool {
 		t.Fatal(err)
 	}
 	return fmt.Sprint(x) == fmt.Sprint(y)
+}
+
+// failingOn refuses to record one delegate's reported event, as a store that
+// fails partway through a take does.
+type failingOn struct {
+	Store
+	child uuid.UUID
+}
+
+func (s failingOn) AppendRunEvent(ctx context.Context, arg db.AppendRunEventParams) (int32, error) {
+	if arg.Kind == "reported" && strings.Contains(string(arg.Payload), s.child.String()) {
+		return 0, errors.New("the disk is full")
+	}
+	return s.Store.AppendRunEvent(ctx, arg)
+}
+
+// Two reports, the second failing to record: both are given back, and taken
+// again each is recorded once, the first keeping the event it had.
+func TestAReportGivenBackIsRecordedOnce(t *testing.T) {
+	f := newExecFixture(t, newScripted())
+	d := f.delegation(t, "call_1")
+	f.mustExec(t, `UPDATE runs SET status = 'running', worker = $2, heartbeat_at = now() WHERE id = $1`, f.run, worker)
+	parent := f.row(t)
+	var kids []db.Run
+	for i, ago := range []string{"2 minutes", "1 minute"} {
+		c, _, _, err := f.store.StartBackgroundChild(t.Context(), db.StartChildRunParams{
+			ID: uuid.New(), ParentID: parent.ID, AgentID: d.Agent.ID, TeamID: parent.TeamID,
+			ParentToolCall: fmt.Sprintf("call_%d#x", i+1), Input: childBrief, Worker: worker, TokenBudget: 1000,
+		}, parent.RootRunID, maxTreeRuns, maxBackground)
+		if err != nil {
+			t.Fatalf("StartBackgroundChild: %v", err)
+		}
+		f.mustExec(t, `UPDATE runs SET status = 'succeeded', finished_at = now() - $2::interval, worker = NULL,
+			output = 'done' WHERE id = $1`, c.ID, ago)
+		kids = append(kids, c)
+	}
+	kept := f.exec.store
+	f.exec.store = failingOn{kept, kids[1].ID}
+
+	if _, err := f.exec.reportNotes(t.Context(), parent, worker); err == nil {
+		t.Fatal("reportNotes failed to record one and said nothing went wrong")
+	}
+	for _, c := range kids {
+		if f.runOf(t, c.ID).ToldAt != nil {
+			t.Fatalf("%s's report is told though none was passed on", c.ID)
+		}
+	}
+
+	f.exec.store = kept
+	if notes, err := f.exec.reportNotes(t.Context(), parent, worker); err != nil || len(notes) != 2 {
+		t.Fatalf("reportNotes again = %d notes, %v; want both", len(notes), err)
+	}
+	for _, c := range kids {
+		n := 0
+		for _, e := range f.events(t) {
+			if e.Kind == "reported" && payload[reportedPayload](t, e).RunID == c.ID {
+				n++
+			}
+		}
+		if n != 1 {
+			t.Errorf("%s has %d reported event(s), want 1", c.ID, n)
+		}
+	}
+}
+
+// A delegate asked for in the background once the worker has begun to stop
+// is refused before anything is written: nothing would run it.
+func TestADelegateAskedForAsTheWorkerStopsIsRefused(t *testing.T) {
+	f := newExecFixture(t, newScripted())
+	life, end := context.WithCancel(context.Background())
+	f.exec.life = life
+	t.Cleanup(end)
+	f.exec.closeBackground()
+	d := f.delegation(t, "call_1")
+	d.Background = true
+
+	if _, err := f.delegate(t, t.Context(), d); !errors.Is(err, errStopping) {
+		t.Fatalf("err = %v, want the worker stopping", err)
+	}
+	if n := len(f.children(t, f.run)); n != 0 {
+		t.Errorf("%d children, want none", n)
+	}
+}
+
+// A grant for the rest of the run, given to a delegate in the background,
+// is its own: its next call of the tool is made without asking, and its root
+// holds no grant from it.
+func TestAGrantForTheRestOfTheRunIsTheBackgroundDelegates(t *testing.T) {
+	root := newScripted(callTool("call_1", "delegate", toBackground), answer("Billing is on it.", 10, 5))
+	child := newScripted(
+		callTool("c1", "mail__send", `{"to":"billing@acme.example"}`),
+		callTool("c2", "mail__send", `{"to":"finance@acme.example"}`),
+		answer("Sent both.", 10, 5),
+	)
+	f, server, sam := treeFixture(t, root)
+	f.routed(t, root, child)
+	f.exec.builder.WithApprovals(f.store)
+
+	f.mustExecute(t)
+	billing := f.onlyChild(t)
+	var req db.Approval
+	waitUntil(t, "billing's request", func() bool {
+		got, err := f.store.ListRunApprovals(t.Context(), billing.ID)
+		if err == nil && len(got) == 1 {
+			req = got[0]
+		}
+		return len(got) == 1
+	})
+	if _, err := Decide(t.Context(), f.store, &resumes{}, Answer{
+		ApprovalID: req.ID, TeamID: f.team, By: sam, Approve: true, Scope: "run", Via: "dashboard", MaySelf: true,
+	}); err != nil {
+		t.Fatalf("Decide: %v", err)
+	}
+	f.exec.WaitBackground()
+
+	if n := server.calls.Load(); n != 2 {
+		t.Errorf("made %d call(s), want both", n)
+	}
+	if got, _ := f.store.ListRunApprovals(t.Context(), billing.ID); len(got) != 1 {
+		t.Errorf("billing asked %d time(s), want once", len(got))
+	}
+	if _, err := f.store.FindRunScopedApproval(t.Context(), db.FindRunScopedApprovalParams{RootRunID: f.run, Tool: "mail__send"}); !errors.Is(err, pgx.ErrNoRows) {
+		t.Errorf("the root holds billing's grant (%v); it would make the call without asking", err)
+	}
+}
+
+// A person writing while a delegate's request waits in place wakes the root
+// and leaves the request: it is the delegate's, which still waits for it.
+func TestAMessageLeavesARequestWaitingInPlace(t *testing.T) {
+	root := newScripted(
+		callTool("call_1", "delegate", toBackground),
+		answer("Billing is on it.", 10, 5),
+		answer("Billing still waits for your approval.", 10, 5),
+	)
+	child := newScripted(callTool("c1", "mail__send", `{"to":"billing@acme.example"}`), answer("Sent.", 10, 5))
+	f, _, sam := treeFixture(t, root)
+	f.routed(t, root, child)
+	f.exec.builder.WithApprovals(f.store)
+
+	f.mustExecute(t)
+	billing := f.onlyChild(t)
+	var req db.Approval
+	waitUntil(t, "billing's request", func() bool {
+		got, err := f.store.ListRunApprovals(t.Context(), billing.ID)
+		if err == nil && len(got) == 1 {
+			req = got[0]
+		}
+		return len(got) == 1
+	})
+
+	var resumed *db.RequeueAnsweredRow
+	if err := f.store.InTx(t.Context(), func(q *db.Queries) error {
+		var err error
+		resumed, err = gateway.Supersede(t.Context(), q, f.run, sam, "dashboard")
+		return err
+	}); err != nil {
+		t.Fatalf("Supersede: %v", err)
+	}
+	if resumed == nil || resumed.ID != f.run {
+		t.Errorf("resumed %+v, want the root", resumed)
+	}
+	if got, err := f.store.GetApproval(t.Context(), db.GetApprovalParams{ID: req.ID, TeamID: f.team}); err != nil || got.Status != "pending" {
+		t.Errorf("billing's request is %s (%v), want still pending", got.Status, err)
+	}
+
+	if _, err := Decide(t.Context(), f.store, &resumes{}, Answer{
+		ApprovalID: req.ID, TeamID: f.team, By: sam, Approve: true, Via: "dashboard", MaySelf: true,
+	}); err != nil {
+		t.Fatalf("Decide: %v", err)
+	}
+	f.exec.WaitBackground()
+	wantStatus(t, f.runOf(t, billing.ID), "succeeded", "")
 }

@@ -29,10 +29,10 @@ type ApprovalStore interface {
 	FindRunScopedApproval(ctx context.Context, arg db.FindRunScopedApprovalParams) (db.Approval, error)
 }
 
-// ReplayRules is what a replay reads of the team's approvals: who the past
-// run acted for, and the rules, so a read a rule would deny or ask about is
-// not made with nobody to ask.
-type ReplayRules interface {
+// TeamRules is what a team's approvals are read from: who a call is made
+// for, and the rules. A run's gate, a replay (so a read a rule would deny or
+// ask about is not made with nobody to ask) and an app's call read them.
+type TeamRules interface {
 	MemberRoles
 	ListApprovalRules(ctx context.Context, teamID uuid.UUID) ([]db.ApprovalRule, error)
 }
@@ -107,24 +107,41 @@ func (b *Builder) policyFor(ctx context.Context, run db.Run, s db.TeamSetting, p
 	mode := approval.Mode(s.ApprovalMode)
 	// A replay asks no person anything: nothing it holds that is not a read
 	// is made.
-	if b.approvals == nil || b.replay || mode == approval.Off || mode == "" {
+	if b.approvals == nil || b.replay || !mode.Gated() {
 		return nil, nil
 	}
-	rows, err := b.approvals.ListApprovalRules(ctx, run.TeamID)
-	if err != nil {
-		return nil, fmt.Errorf("reading the team's approval rules: %w", err)
-	}
-	rules := rulesOf(rows)
-	canSelf, err := canApproveOwn(ctx, b.approvals, run)
+	team, err := readTeamApprovals(ctx, b.approvals, run.TeamID, run.UserID)
 	if err != nil {
 		return nil, err
 	}
 	return &policy{
 		store: b.approvals, note: b.note, run: run, worker: l.Worker,
-		mode: mode, rules: rules, ttl: time.Duration(s.ApprovalTtlMinutes) * time.Minute,
-		actor:   approval.Actor{CanSelf: canSelf, Unattended: run.Unattended},
+		mode: mode, rules: team.rules, ttl: time.Duration(s.ApprovalTtlMinutes) * time.Minute,
+		actor:   approval.Actor{CanSelf: team.canSelf, Unattended: run.Unattended},
 		pattern: pattern, now: time.Now, waits: waits,
 	}, nil
+}
+
+// teamApprovals is what a team's approvals decide a call for a run's person
+// by: the team's rules, and whether that person may approve their own
+// calls. A run's gate and an app's call both read it so.
+type teamApprovals struct {
+	rules   []approval.Rule
+	canSelf bool
+}
+
+// readTeamApprovals is the team's rules, and whether person (nil for
+// nobody) may approve their own calls.
+func readTeamApprovals(ctx context.Context, s TeamRules, team uuid.UUID, person *uuid.UUID) (teamApprovals, error) {
+	rows, err := s.ListApprovalRules(ctx, team)
+	if err != nil {
+		return teamApprovals{}, fmt.Errorf("reading the team's approval rules: %w", err)
+	}
+	canSelf, err := canApproveOwn(ctx, s, team, person)
+	if err != nil {
+		return teamApprovals{}, err
+	}
+	return teamApprovals{rules: rulesOf(rows), canSelf: canSelf}, nil
 }
 
 func rulesOf(rows []db.ApprovalRule) []approval.Rule {
@@ -144,7 +161,7 @@ func (b *Builder) replayRules(ctx context.Context, run db.Run, s db.TeamSetting,
 		return nil, nil
 	}
 	mode := approval.Mode(s.ApprovalMode)
-	if mode == "" || mode == approval.Off {
+	if !mode.Gated() {
 		return func(target) bool { return true }, nil
 	}
 	if b.rules == nil {
@@ -165,11 +182,11 @@ func (b *Built) allows(at target) bool { return b.live == nil || b.live(at) }
 // canApproveOwn is whether the run's person may approve the calls made for
 // them. A run with nobody behind it, or someone no longer in the team, may
 // not.
-func canApproveOwn(ctx context.Context, roles MemberRoles, run db.Run) (bool, error) {
-	if run.UserID == nil || roles == nil {
+func canApproveOwn(ctx context.Context, roles MemberRoles, team uuid.UUID, person *uuid.UUID) (bool, error) {
+	if person == nil || roles == nil {
 		return false, nil
 	}
-	role, err := roles.FindTeamMember(ctx, db.FindTeamMemberParams{TeamID: run.TeamID, UserID: *run.UserID})
+	role, err := roles.FindTeamMember(ctx, db.FindTeamMemberParams{TeamID: team, UserID: *person})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
@@ -181,6 +198,12 @@ func canApproveOwn(ctx context.Context, roles MemberRoles, run db.Run) (bool, er
 		return false, fmt.Errorf("reading what the %s role may do: %w", role, err)
 	}
 	return slices.Contains(actions, "approval:self"), nil
+}
+
+// mcpTarget is a server's tool as a rule names it, <server>__<tool>,
+// whatever name the run calls it by.
+func mcpTarget(s db.McpServer, tool string, annotations []byte) target {
+	return target{name: s.Name + "__" + tool, server: s.Name, class: approval.ClassOf(annotations, s.TrustHints)}
 }
 
 // A target is what a rule names a tool by, and what a request records.
@@ -201,7 +224,7 @@ func (b *Builder) actorFor(ctx context.Context, run db.Run, p *policy) (approval
 	if !b.replay {
 		return p.actorOf(), nil
 	}
-	canSelf, err := canApproveOwn(ctx, b.rules, run)
+	canSelf, err := canApproveOwn(ctx, b.rules, run.TeamID, run.UserID)
 	if err != nil {
 		return approval.Actor{}, err
 	}

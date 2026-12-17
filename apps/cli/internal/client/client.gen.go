@@ -60,6 +60,24 @@ func (e AnswersIn) Valid() bool {
 	}
 }
 
+// Defines values for AppCallRequestConsent.
+const (
+	AppCallRequestConsentConversation AppCallRequestConsent = "conversation"
+	AppCallRequestConsentOnce         AppCallRequestConsent = "once"
+)
+
+// Valid indicates whether the value is a known member of the AppCallRequestConsent enum.
+func (e AppCallRequestConsent) Valid() bool {
+	switch e {
+	case AppCallRequestConsentConversation:
+		return true
+	case AppCallRequestConsentOnce:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ApprovalClass.
 const (
 	ApprovalClassDestructive ApprovalClass = "destructive"
@@ -1350,6 +1368,33 @@ func (e RoomImage) Valid() bool {
 	}
 }
 
+// Defines values for RunWaitingFor.
+const (
+	RunWaitingForApproval    RunWaitingFor = "approval"
+	RunWaitingForDelegates   RunWaitingFor = "delegates"
+	RunWaitingForLessThanNil RunWaitingFor = "<nil>"
+	RunWaitingForQuestion    RunWaitingFor = "question"
+	RunWaitingForSandbox     RunWaitingFor = "sandbox"
+)
+
+// Valid indicates whether the value is a known member of the RunWaitingFor enum.
+func (e RunWaitingFor) Valid() bool {
+	switch e {
+	case RunWaitingForApproval:
+		return true
+	case RunWaitingForDelegates:
+		return true
+	case RunWaitingForLessThanNil:
+		return true
+	case RunWaitingForQuestion:
+		return true
+	case RunWaitingForSandbox:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RunFeedbackValue.
 const (
 	RunFeedbackValueDown RunFeedbackValue = "down"
@@ -2315,6 +2360,36 @@ type AgentSummary struct {
 // and takes no other value: sent, it is refused with 400.
 type AnswersIn string
 
+// AppCallRequest defines model for AppCallRequest.
+type AppCallRequest struct {
+	Arguments *map[string]interface{} `json:"arguments,omitempty" yaml:"arguments,omitempty"`
+
+	// Consent The person's yes, to the dashboard's own question. Absent until
+	// they have said it; never taken from a page's message.
+	Consent *AppCallRequestConsent `json:"consent,omitempty" yaml:"consent,omitempty"`
+
+	// Name The tool, as its server names it.
+	Name string `json:"name" yaml:"name"`
+}
+
+// AppCallRequestConsent The person's yes, to the dashboard's own question. Absent until
+// they have said it; never taken from a page's message.
+type AppCallRequestConsent string
+
+// AppPage defines model for AppPage.
+type AppPage struct {
+	// Csp What the page asked to reach (`_meta.ui.csp`) when its event was
+	// written, as it asked: a request, not a grant. Absent when it
+	// asked for nothing, or for more than 64 KiB.
+	Csp *map[string]interface{} `json:"csp,omitempty" yaml:"csp,omitempty"`
+
+	// HTML The page, `text/html;profile=mcp-app`, 2 MB at most.
+	HTML string `json:"html" yaml:"html"`
+
+	// Page The page's SHA-256, as the app event names it.
+	Page string `json:"page" yaml:"page"`
+}
+
 // Approval One call an agent asked a person about before making it.
 type Approval struct {
 	// Arguments The call's arguments, exactly as they will be made if approved.
@@ -2500,6 +2575,15 @@ type AttachmentPage struct {
 
 // AuthConfig defines model for AuthConfig.
 type AuthConfig struct {
+	// AppsOrigin The origin the dashboard frames MCP Apps' pages from, a host of
+	// its own that serves the apps' proxy page at `/proxy` and nothing
+	// else. Absent when apps are off, and a tool's words stand in for
+	// its page.
+	//
+	//
+	// Examples: https://apps.openarity.example.com
+	AppsOrigin *string `json:"apps_origin,omitempty" yaml:"apps_origin,omitempty"`
+
 	// DevTokenAccepted True only when a development token is configured *and* the
 	// environment is development. The value is never published — a
 	// client sends the one it already holds in its own environment.
@@ -4008,6 +4092,9 @@ type MCPSecretWrite struct {
 
 // MCPServer Exactly one of `url` and `command` is present.
 type MCPServer struct {
+	// Apps Whether the server's tools may show their own pages (MCP Apps) on the dashboard. Off until set with the apps route.
+	Apps *bool `json:"apps,omitempty" yaml:"apps,omitempty"`
+
 	// AuthKind How the server is reached: `static`, with `auth_secret_ref` or no
 	// token at all, or `oauth`, signed in to on the dashboard as the
 	// client named here, or with none named, as one the brain registers.
@@ -4571,6 +4658,11 @@ type Run struct {
 	// Agent The agent's name when the run started, kept if it is later renamed or deleted
 	Agent string `json:"agent" yaml:"agent"`
 
+	// Background Whether the run is a delegate started in the background: its
+	// parent's call answered at once, and the parent reads its report
+	// as a message later rather than waiting for it.
+	Background bool `json:"background" yaml:"background"`
+
 	// Builder Whether the run is the team's builder, which proposes and writes nothing.
 	Builder   bool      `json:"builder" yaml:"builder"`
 	CreatedAt time.Time `json:"created_at" yaml:"created_at"`
@@ -4640,16 +4732,27 @@ type Run struct {
 	StartedAt *time.Time `json:"started_at,omitempty" yaml:"started_at,omitempty"`
 
 	// Status Where a run stands. `queued` and `running` are live; `waiting` is a
-	// run that stopped for a person's answer or for room in the team's
-	// sandbox, holding nothing, and carries on when that comes; the other
-	// three are final.
+	// run that stopped for a person's answer, for room in the team's
+	// sandbox, or for its delegates working in the background, holding
+	// nothing, and carries on when that comes (`waiting_for` says which);
+	// the other three are final.
 	Status RunStatus `json:"status" yaml:"status"`
 
 	// TokenBudget The budget the run started with, its agent's or the deployment's default
 	//
 	// Examples: 2000000
 	TokenBudget int64 `json:"token_budget" yaml:"token_budget"`
+
+	// WaitingFor What a `waiting` run waits for: a person's approval, the person's
+	// answer to a question, room in the sandbox, or its delegates
+	// working in the background. Null for a run that is not waiting.
+	WaitingFor RunWaitingFor `json:"waiting_for" yaml:"waiting_for"`
 }
+
+// RunWaitingFor What a `waiting` run waits for: a person's approval, the person's
+// answer to a question, room in the sandbox, or its delegates
+// working in the background. Null for a run that is not waiting.
+type RunWaitingFor string
 
 // RunCounts Top-level runs created in the last 24 hours, on the brain's clock, by
 // status. A delegate's run is part of its parent's and is not counted.
@@ -4756,9 +4859,10 @@ type RunRequest struct {
 }
 
 // RunStatus Where a run stands. `queued` and `running` are live; `waiting` is a
-// run that stopped for a person's answer or for room in the team's
-// sandbox, holding nothing, and carries on when that comes; the other
-// three are final.
+// run that stopped for a person's answer, for room in the team's
+// sandbox, or for its delegates working in the background, holding
+// nothing, and carries on when that comes (`waiting_for` says which);
+// the other three are final.
 type RunStatus string
 
 // Said defines model for Said.
@@ -6160,6 +6264,9 @@ type WorkspaceSize struct {
 // AgentID defines model for AgentID.
 type AgentID = openapi_types.UUID
 
+// AppRef defines model for AppRef.
+type AppRef = string
+
 // ApprovalID defines model for ApprovalID.
 type ApprovalID = openapi_types.UUID
 
@@ -6380,6 +6487,11 @@ type ListMCPServersParams struct {
 	Q *Query `form:"q,omitempty" json:"q,omitempty" yaml:"q,omitempty"`
 }
 
+// SetMCPServerAppsJSONBody defines parameters for SetMCPServerApps.
+type SetMCPServerAppsJSONBody struct {
+	Apps bool `json:"apps" yaml:"apps"`
+}
+
 // SetMCPServerTrustHintsJSONBody defines parameters for SetMCPServerTrustHints.
 type SetMCPServerTrustHintsJSONBody struct {
 	Trust bool `json:"trust" yaml:"trust"`
@@ -6584,6 +6696,12 @@ type ListSessionsParams struct {
 	RunStatus *[]RunStatus `form:"run_status,omitempty" json:"run_status,omitempty" yaml:"run_status,omitempty"`
 }
 
+// GetSessionAppPageParams defines parameters for GetSessionAppPage.
+type GetSessionAppPageParams struct {
+	// IfNoneMatch The ETag of the page the client has.
+	IfNoneMatch *string `json:"If-None-Match,omitempty" yaml:"If-None-Match,omitempty"`
+}
+
 // ListSessionAttachmentsParams defines parameters for ListSessionAttachments.
 type ListSessionAttachmentsParams struct {
 	// Limit Rows per page. A value above the maximum is clamped rather than
@@ -6741,6 +6859,9 @@ type CreateMCPServerJSONRequestBody = MCPServerRequest
 // UpdateMCPServerJSONRequestBody defines body for UpdateMCPServer for application/json ContentType.
 type UpdateMCPServerJSONRequestBody = MCPServerRequest
 
+// SetMCPServerAppsJSONRequestBody defines body for SetMCPServerApps for application/json ContentType.
+type SetMCPServerAppsJSONRequestBody SetMCPServerAppsJSONBody
+
 // SetMCPServerTrustHintsJSONRequestBody defines body for SetMCPServerTrustHints for application/json ContentType.
 type SetMCPServerTrustHintsJSONRequestBody SetMCPServerTrustHintsJSONBody
 
@@ -6791,6 +6912,9 @@ type StartConversationJSONRequestBody = SayRequest
 
 // StartConversationMultipartRequestBody defines body for StartConversation for multipart/form-data ContentType.
 type StartConversationMultipartRequestBody = SayUpload
+
+// CallSessionAppJSONRequestBody defines body for CallSessionApp for application/json ContentType.
+type CallSessionAppJSONRequestBody = AppCallRequest
 
 // SendSessionMessageJSONRequestBody defines body for SendSessionMessage for application/json ContentType.
 type SendSessionMessageJSONRequestBody = SayRequest
@@ -7971,6 +8095,32 @@ type ClientInterface interface {
 	// Corresponds with PUT /teams/{id}/mcp-servers/{serverID} (the `UpdateMCPServer` operationId).
 	UpdateMCPServer(ctx context.Context, id TeamID, serverID ServerID, body UpdateMCPServerJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// SetMCPServerAppsWithBody Turn a server's apps on or off
+	//
+	// Requires `team:settings` in this team, not `tool:write`: an app's
+	// page is code the server's author wrote, framed beside the dashboard.
+	// Off, as every server starts, no tool's page is read, and an app
+	// already shown refuses its calls. Nothing else about the server
+	// changes, and it is not discovered again.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /teams/{id}/mcp-servers/{serverID}/apps (the `SetMCPServerApps` operationId).
+	SetMCPServerAppsWithBody(ctx context.Context, id TeamID, serverID ServerID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetMCPServerApps Turn a server's apps on or off
+	//
+	// Requires `team:settings` in this team, not `tool:write`: an app's
+	// page is code the server's author wrote, framed beside the dashboard.
+	// Off, as every server starts, no tool's page is read, and an app
+	// already shown refuses its calls. Nothing else about the server
+	// changes, and it is not discovered again.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /teams/{id}/mcp-servers/{serverID}/apps (the `SetMCPServerApps` operationId).
+	SetMCPServerApps(ctx context.Context, id TeamID, serverID ServerID, body SetMCPServerAppsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// DiscoverMCPServer Ask a server which tools it offers, and store them
 	//
 	// Requires `tool:write` in this team. The brain connects to the server's
@@ -8920,6 +9070,113 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /teams/{id}/sessions/{sessionID} (the `GetSession` operationId).
 	GetSession(ctx context.Context, id TeamID, sessionID openapi_types.UUID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CallSessionAppWithBody Call a tool for an app's page
+	//
+	// A call an MCP App's page asks for (`tools/call`), made by the brain
+	// on a connection of its own to the app's server, for the person the
+	// conversation is with. Requires `run:write`, and the caller must be
+	// that person, in a conversation of theirs on the dashboard: anyone
+	// else who reads the conversation sees the app and may not act
+	// through it.
+	//
+	// Only a tool of the app's own server that it offers to pages (its
+	// `_meta.ui.visibility` holds `app`, or says nothing), on a server
+	// whose apps are on. The team's approval rules apply as they would to
+	// a run's call: a tool they deny is refused, and one they want someone
+	// else to approve cannot be called from a page.
+	//
+	// The first call of a tool in the conversation answers 409
+	// `consent_required`: the client asks the person, then calls again
+	// with `consent`. `conversation` keeps the yes for the rest of the
+	// conversation; `once` is this call alone. A tool the team's rules ask
+	// about every time answers 409 until a call carries `consent`, and no
+	// yes is kept.
+	//
+	// The dashboard builds this request, never the page: a page's message
+	// names the tool and its arguments, and `consent` is the answer to the
+	// dashboard's own question, which a page's message never carries.
+	//
+	// A conversation's apps may make 20 calls at once, then one a second,
+	// with 4 in progress at most; past that a call answers 429, before
+	// the app, its server or its tool are read. The pace is kept by each
+	// process serving the API, so with several a conversation may go a
+	// little faster.
+	//
+	// A call's window is 5 minutes 30 seconds: its server started and
+	// reached, then its tool called, all within it. The answer is held
+	// open that long, and a client should not give up on it sooner.
+	//
+	// Every call made is an `app_called` event on the conversation's
+	// stream, and is answered even when it could not be recorded.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /teams/{id}/sessions/{sessionID}/apps/{ref}/calls (the `CallSessionApp` operationId).
+	CallSessionAppWithBody(ctx context.Context, id TeamID, sessionID openapi_types.UUID, ref AppRef, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CallSessionApp Call a tool for an app's page
+	//
+	// A call an MCP App's page asks for (`tools/call`), made by the brain
+	// on a connection of its own to the app's server, for the person the
+	// conversation is with. Requires `run:write`, and the caller must be
+	// that person, in a conversation of theirs on the dashboard: anyone
+	// else who reads the conversation sees the app and may not act
+	// through it.
+	//
+	// Only a tool of the app's own server that it offers to pages (its
+	// `_meta.ui.visibility` holds `app`, or says nothing), on a server
+	// whose apps are on. The team's approval rules apply as they would to
+	// a run's call: a tool they deny is refused, and one they want someone
+	// else to approve cannot be called from a page.
+	//
+	// The first call of a tool in the conversation answers 409
+	// `consent_required`: the client asks the person, then calls again
+	// with `consent`. `conversation` keeps the yes for the rest of the
+	// conversation; `once` is this call alone. A tool the team's rules ask
+	// about every time answers 409 until a call carries `consent`, and no
+	// yes is kept.
+	//
+	// The dashboard builds this request, never the page: a page's message
+	// names the tool and its arguments, and `consent` is the answer to the
+	// dashboard's own question, which a page's message never carries.
+	//
+	// A conversation's apps may make 20 calls at once, then one a second,
+	// with 4 in progress at most; past that a call answers 429, before
+	// the app, its server or its tool are read. The pace is kept by each
+	// process serving the API, so with several a conversation may go a
+	// little faster.
+	//
+	// A call's window is 5 minutes 30 seconds: its server started and
+	// reached, then its tool called, all within it. The answer is held
+	// open that long, and a client should not give up on it sooner.
+	//
+	// Every call made is an `app_called` event on the conversation's
+	// stream, and is answered even when it could not be recorded.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /teams/{id}/sessions/{sessionID}/apps/{ref}/calls (the `CallSessionApp` operationId).
+	CallSessionApp(ctx context.Context, id TeamID, sessionID openapi_types.UUID, ref AppRef, body CallSessionAppJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetSessionAppPage The page an app event names
+	//
+	// An MCP App's page (`io.modelcontextprotocol/ui`), as the run's call
+	// read it from its server, kept by its SHA-256: the same page however
+	// often it is asked for, and after the server's changes. With it, what
+	// the page asked to reach (`_meta.ui.csp`) when its event was written,
+	// a request a client allows only as far as its own rules do.
+	//
+	// Visible where the conversation is, while the server's apps are on:
+	// a server deleted or its apps turned off shows no page. The `ETag` is
+	// the page's hash; a request whose `If-None-Match` names it, weak or
+	// strong, in a list, or `*`, answers 304 while the page is kept. A page
+	// no event has named, kept or read, for about 30 days is deleted: it
+	// answers 404 then, ETag or not, and its app shows the call's words
+	// alone.
+	//
+	// Corresponds with GET /teams/{id}/sessions/{sessionID}/apps/{ref}/page (the `GetSessionAppPage` operationId).
+	GetSessionAppPage(ctx context.Context, id TeamID, sessionID openapi_types.UUID, ref AppRef, params *GetSessionAppPageParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListSessionAttachments List the files in a conversation
 	//
@@ -11277,6 +11534,52 @@ func (c *Client) UpdateMCPServer(ctx context.Context, id TeamID, serverID Server
 	return c.Client.Do(req)
 }
 
+// SetMCPServerAppsWithBody Turn a server's apps on or off
+//
+// Requires `team:settings` in this team, not `tool:write`: an app's
+// page is code the server's author wrote, framed beside the dashboard.
+// Off, as every server starts, no tool's page is read, and an app
+// already shown refuses its calls. Nothing else about the server
+// changes, and it is not discovered again.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /teams/{id}/mcp-servers/{serverID}/apps (the `SetMCPServerApps` operationId).
+func (c *Client) SetMCPServerAppsWithBody(ctx context.Context, id TeamID, serverID ServerID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetMCPServerAppsRequestWithBody(c.Server, id, serverID, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetMCPServerApps Turn a server's apps on or off
+//
+// Requires `team:settings` in this team, not `tool:write`: an app's
+// page is code the server's author wrote, framed beside the dashboard.
+// Off, as every server starts, no tool's page is read, and an app
+// already shown refuses its calls. Nothing else about the server
+// changes, and it is not discovered again.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /teams/{id}/mcp-servers/{serverID}/apps (the `SetMCPServerApps` operationId).
+func (c *Client) SetMCPServerApps(ctx context.Context, id TeamID, serverID ServerID, body SetMCPServerAppsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetMCPServerAppsRequest(c.Server, id, serverID, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // DiscoverMCPServer Ask a server which tools it offers, and store them
 //
 // Requires `tool:write` in this team. The brain connects to the server's
@@ -12908,6 +13211,143 @@ func (c *Client) StartConversation(ctx context.Context, id TeamID, body StartCon
 // Corresponds with GET /teams/{id}/sessions/{sessionID} (the `GetSession` operationId).
 func (c *Client) GetSession(ctx context.Context, id TeamID, sessionID openapi_types.UUID, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetSessionRequest(c.Server, id, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CallSessionAppWithBody Call a tool for an app's page
+//
+// A call an MCP App's page asks for (`tools/call`), made by the brain
+// on a connection of its own to the app's server, for the person the
+// conversation is with. Requires `run:write`, and the caller must be
+// that person, in a conversation of theirs on the dashboard: anyone
+// else who reads the conversation sees the app and may not act
+// through it.
+//
+// Only a tool of the app's own server that it offers to pages (its
+// `_meta.ui.visibility` holds `app`, or says nothing), on a server
+// whose apps are on. The team's approval rules apply as they would to
+// a run's call: a tool they deny is refused, and one they want someone
+// else to approve cannot be called from a page.
+//
+// The first call of a tool in the conversation answers 409
+// `consent_required`: the client asks the person, then calls again
+// with `consent`. `conversation` keeps the yes for the rest of the
+// conversation; `once` is this call alone. A tool the team's rules ask
+// about every time answers 409 until a call carries `consent`, and no
+// yes is kept.
+//
+// The dashboard builds this request, never the page: a page's message
+// names the tool and its arguments, and `consent` is the answer to the
+// dashboard's own question, which a page's message never carries.
+//
+// A conversation's apps may make 20 calls at once, then one a second,
+// with 4 in progress at most; past that a call answers 429, before
+// the app, its server or its tool are read. The pace is kept by each
+// process serving the API, so with several a conversation may go a
+// little faster.
+//
+// A call's window is 5 minutes 30 seconds: its server started and
+// reached, then its tool called, all within it. The answer is held
+// open that long, and a client should not give up on it sooner.
+//
+// Every call made is an `app_called` event on the conversation's
+// stream, and is answered even when it could not be recorded.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /teams/{id}/sessions/{sessionID}/apps/{ref}/calls (the `CallSessionApp` operationId).
+func (c *Client) CallSessionAppWithBody(ctx context.Context, id TeamID, sessionID openapi_types.UUID, ref AppRef, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCallSessionAppRequestWithBody(c.Server, id, sessionID, ref, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CallSessionApp Call a tool for an app's page
+//
+// A call an MCP App's page asks for (`tools/call`), made by the brain
+// on a connection of its own to the app's server, for the person the
+// conversation is with. Requires `run:write`, and the caller must be
+// that person, in a conversation of theirs on the dashboard: anyone
+// else who reads the conversation sees the app and may not act
+// through it.
+//
+// Only a tool of the app's own server that it offers to pages (its
+// `_meta.ui.visibility` holds `app`, or says nothing), on a server
+// whose apps are on. The team's approval rules apply as they would to
+// a run's call: a tool they deny is refused, and one they want someone
+// else to approve cannot be called from a page.
+//
+// The first call of a tool in the conversation answers 409
+// `consent_required`: the client asks the person, then calls again
+// with `consent`. `conversation` keeps the yes for the rest of the
+// conversation; `once` is this call alone. A tool the team's rules ask
+// about every time answers 409 until a call carries `consent`, and no
+// yes is kept.
+//
+// The dashboard builds this request, never the page: a page's message
+// names the tool and its arguments, and `consent` is the answer to the
+// dashboard's own question, which a page's message never carries.
+//
+// A conversation's apps may make 20 calls at once, then one a second,
+// with 4 in progress at most; past that a call answers 429, before
+// the app, its server or its tool are read. The pace is kept by each
+// process serving the API, so with several a conversation may go a
+// little faster.
+//
+// A call's window is 5 minutes 30 seconds: its server started and
+// reached, then its tool called, all within it. The answer is held
+// open that long, and a client should not give up on it sooner.
+//
+// Every call made is an `app_called` event on the conversation's
+// stream, and is answered even when it could not be recorded.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /teams/{id}/sessions/{sessionID}/apps/{ref}/calls (the `CallSessionApp` operationId).
+func (c *Client) CallSessionApp(ctx context.Context, id TeamID, sessionID openapi_types.UUID, ref AppRef, body CallSessionAppJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCallSessionAppRequest(c.Server, id, sessionID, ref, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetSessionAppPage The page an app event names
+//
+// An MCP App's page (`io.modelcontextprotocol/ui`), as the run's call
+// read it from its server, kept by its SHA-256: the same page however
+// often it is asked for, and after the server's changes. With it, what
+// the page asked to reach (`_meta.ui.csp`) when its event was written,
+// a request a client allows only as far as its own rules do.
+//
+// Visible where the conversation is, while the server's apps are on:
+// a server deleted or its apps turned off shows no page. The `ETag` is
+// the page's hash; a request whose `If-None-Match` names it, weak or
+// strong, in a list, or `*`, answers 304 while the page is kept. A page
+// no event has named, kept or read, for about 30 days is deleted: it
+// answers 404 then, ETag or not, and its app shows the call's words
+// alone.
+//
+// Corresponds with GET /teams/{id}/sessions/{sessionID}/apps/{ref}/page (the `GetSessionAppPage` operationId).
+func (c *Client) GetSessionAppPage(ctx context.Context, id TeamID, sessionID openapi_types.UUID, ref AppRef, params *GetSessionAppPageParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetSessionAppPageRequest(c.Server, id, sessionID, ref, params)
 	if err != nil {
 		return nil, err
 	}
@@ -16521,6 +16961,60 @@ func NewUpdateMCPServerRequestWithBody(server string, id TeamID, serverID Server
 	return req, nil
 }
 
+// NewSetMCPServerAppsRequest calls the generic SetMCPServerApps builder with application/json body
+func NewSetMCPServerAppsRequest(server string, id TeamID, serverID ServerID, body SetMCPServerAppsJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSetMCPServerAppsRequestWithBody(server, id, serverID, "application/json", bodyReader)
+}
+
+// NewSetMCPServerAppsRequestWithBody constructs an http.Request for the SetMCPServerApps method, with any body, and a specified content type
+func NewSetMCPServerAppsRequestWithBody(server string, id TeamID, serverID ServerID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "serverID", serverID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/teams/%s/mcp-servers/%s/apps", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewDiscoverMCPServerRequest constructs an http.Request for the DiscoverMCPServer method
 func NewDiscoverMCPServerRequest(server string, id TeamID, serverID ServerID) (*http.Request, error) {
 	var err error
@@ -19389,6 +19883,130 @@ func NewGetSessionRequest(server string, id TeamID, sessionID openapi_types.UUID
 	return req, nil
 }
 
+// NewCallSessionAppRequest calls the generic CallSessionApp builder with application/json body
+func NewCallSessionAppRequest(server string, id TeamID, sessionID openapi_types.UUID, ref AppRef, body CallSessionAppJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCallSessionAppRequestWithBody(server, id, sessionID, ref, "application/json", bodyReader)
+}
+
+// NewCallSessionAppRequestWithBody constructs an http.Request for the CallSessionApp method, with any body, and a specified content type
+func NewCallSessionAppRequestWithBody(server string, id TeamID, sessionID openapi_types.UUID, ref AppRef, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "sessionID", sessionID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam2 string
+
+	pathParam2, err = runtime.StyleParamWithOptions("simple", false, "ref", ref, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/teams/%s/sessions/%s/apps/%s/calls", pathParam0, pathParam1, pathParam2)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewGetSessionAppPageRequest constructs an http.Request for the GetSessionAppPage method
+func NewGetSessionAppPageRequest(server string, id TeamID, sessionID openapi_types.UUID, ref AppRef, params *GetSessionAppPageParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "sessionID", sessionID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam2 string
+
+	pathParam2, err = runtime.StyleParamWithOptions("simple", false, "ref", ref, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/teams/%s/sessions/%s/apps/%s/page", pathParam0, pathParam1, pathParam2)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.IfNoneMatch != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "If-None-Match", *params.IfNoneMatch, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("If-None-Match", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
 // NewListSessionAttachmentsRequest constructs an http.Request for the ListSessionAttachments method
 func NewListSessionAttachmentsRequest(server string, id TeamID, sessionID openapi_types.UUID, params *ListSessionAttachmentsParams) (*http.Request, error) {
 	var err error
@@ -22189,6 +22807,32 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with PUT /teams/{id}/mcp-servers/{serverID} (the `UpdateMCPServer` operationId).
 	UpdateMCPServerWithResponse(ctx context.Context, id TeamID, serverID ServerID, body UpdateMCPServerJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateMCPServerResponse, error)
 
+	// SetMCPServerAppsWithBodyWithResponse Turn a server's apps on or off
+	//
+	// Requires `team:settings` in this team, not `tool:write`: an app's
+	// page is code the server's author wrote, framed beside the dashboard.
+	// Off, as every server starts, no tool's page is read, and an app
+	// already shown refuses its calls. Nothing else about the server
+	// changes, and it is not discovered again.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /teams/{id}/mcp-servers/{serverID}/apps (the `SetMCPServerApps` operationId).
+	SetMCPServerAppsWithBodyWithResponse(ctx context.Context, id TeamID, serverID ServerID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetMCPServerAppsResponse, error)
+
+	// SetMCPServerAppsWithResponse Turn a server's apps on or off
+	//
+	// Requires `team:settings` in this team, not `tool:write`: an app's
+	// page is code the server's author wrote, framed beside the dashboard.
+	// Off, as every server starts, no tool's page is read, and an app
+	// already shown refuses its calls. Nothing else about the server
+	// changes, and it is not discovered again.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /teams/{id}/mcp-servers/{serverID}/apps (the `SetMCPServerApps` operationId).
+	SetMCPServerAppsWithResponse(ctx context.Context, id TeamID, serverID ServerID, body SetMCPServerAppsJSONRequestBody, reqEditors ...RequestEditorFn) (*SetMCPServerAppsResponse, error)
+
 	// DiscoverMCPServerWithResponse Ask a server which tools it offers, and store them
 	//
 	// Requires `tool:write` in this team. The brain connects to the server's
@@ -23212,6 +23856,115 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /teams/{id}/sessions/{sessionID} (the `GetSession` operationId).
 	GetSessionWithResponse(ctx context.Context, id TeamID, sessionID openapi_types.UUID, reqEditors ...RequestEditorFn) (*GetSessionResponse, error)
+
+	// CallSessionAppWithBodyWithResponse Call a tool for an app's page
+	//
+	// A call an MCP App's page asks for (`tools/call`), made by the brain
+	// on a connection of its own to the app's server, for the person the
+	// conversation is with. Requires `run:write`, and the caller must be
+	// that person, in a conversation of theirs on the dashboard: anyone
+	// else who reads the conversation sees the app and may not act
+	// through it.
+	//
+	// Only a tool of the app's own server that it offers to pages (its
+	// `_meta.ui.visibility` holds `app`, or says nothing), on a server
+	// whose apps are on. The team's approval rules apply as they would to
+	// a run's call: a tool they deny is refused, and one they want someone
+	// else to approve cannot be called from a page.
+	//
+	// The first call of a tool in the conversation answers 409
+	// `consent_required`: the client asks the person, then calls again
+	// with `consent`. `conversation` keeps the yes for the rest of the
+	// conversation; `once` is this call alone. A tool the team's rules ask
+	// about every time answers 409 until a call carries `consent`, and no
+	// yes is kept.
+	//
+	// The dashboard builds this request, never the page: a page's message
+	// names the tool and its arguments, and `consent` is the answer to the
+	// dashboard's own question, which a page's message never carries.
+	//
+	// A conversation's apps may make 20 calls at once, then one a second,
+	// with 4 in progress at most; past that a call answers 429, before
+	// the app, its server or its tool are read. The pace is kept by each
+	// process serving the API, so with several a conversation may go a
+	// little faster.
+	//
+	// A call's window is 5 minutes 30 seconds: its server started and
+	// reached, then its tool called, all within it. The answer is held
+	// open that long, and a client should not give up on it sooner.
+	//
+	// Every call made is an `app_called` event on the conversation's
+	// stream, and is answered even when it could not be recorded.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /teams/{id}/sessions/{sessionID}/apps/{ref}/calls (the `CallSessionApp` operationId).
+	CallSessionAppWithBodyWithResponse(ctx context.Context, id TeamID, sessionID openapi_types.UUID, ref AppRef, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CallSessionAppResponse, error)
+
+	// CallSessionAppWithResponse Call a tool for an app's page
+	//
+	// A call an MCP App's page asks for (`tools/call`), made by the brain
+	// on a connection of its own to the app's server, for the person the
+	// conversation is with. Requires `run:write`, and the caller must be
+	// that person, in a conversation of theirs on the dashboard: anyone
+	// else who reads the conversation sees the app and may not act
+	// through it.
+	//
+	// Only a tool of the app's own server that it offers to pages (its
+	// `_meta.ui.visibility` holds `app`, or says nothing), on a server
+	// whose apps are on. The team's approval rules apply as they would to
+	// a run's call: a tool they deny is refused, and one they want someone
+	// else to approve cannot be called from a page.
+	//
+	// The first call of a tool in the conversation answers 409
+	// `consent_required`: the client asks the person, then calls again
+	// with `consent`. `conversation` keeps the yes for the rest of the
+	// conversation; `once` is this call alone. A tool the team's rules ask
+	// about every time answers 409 until a call carries `consent`, and no
+	// yes is kept.
+	//
+	// The dashboard builds this request, never the page: a page's message
+	// names the tool and its arguments, and `consent` is the answer to the
+	// dashboard's own question, which a page's message never carries.
+	//
+	// A conversation's apps may make 20 calls at once, then one a second,
+	// with 4 in progress at most; past that a call answers 429, before
+	// the app, its server or its tool are read. The pace is kept by each
+	// process serving the API, so with several a conversation may go a
+	// little faster.
+	//
+	// A call's window is 5 minutes 30 seconds: its server started and
+	// reached, then its tool called, all within it. The answer is held
+	// open that long, and a client should not give up on it sooner.
+	//
+	// Every call made is an `app_called` event on the conversation's
+	// stream, and is answered even when it could not be recorded.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /teams/{id}/sessions/{sessionID}/apps/{ref}/calls (the `CallSessionApp` operationId).
+	CallSessionAppWithResponse(ctx context.Context, id TeamID, sessionID openapi_types.UUID, ref AppRef, body CallSessionAppJSONRequestBody, reqEditors ...RequestEditorFn) (*CallSessionAppResponse, error)
+
+	// GetSessionAppPageWithResponse The page an app event names
+	//
+	// An MCP App's page (`io.modelcontextprotocol/ui`), as the run's call
+	// read it from its server, kept by its SHA-256: the same page however
+	// often it is asked for, and after the server's changes. With it, what
+	// the page asked to reach (`_meta.ui.csp`) when its event was written,
+	// a request a client allows only as far as its own rules do.
+	//
+	// Visible where the conversation is, while the server's apps are on:
+	// a server deleted or its apps turned off shows no page. The `ETag` is
+	// the page's hash; a request whose `If-None-Match` names it, weak or
+	// strong, in a list, or `*`, answers 304 while the page is kept. A page
+	// no event has named, kept or read, for about 30 days is deleted: it
+	// answers 404 then, ETag or not, and its app shows the call's words
+	// alone.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /teams/{id}/sessions/{sessionID}/apps/{ref}/page (the `GetSessionAppPage` operationId).
+	GetSessionAppPageWithResponse(ctx context.Context, id TeamID, sessionID openapi_types.UUID, ref AppRef, params *GetSessionAppPageParams, reqEditors ...RequestEditorFn) (*GetSessionAppPageResponse, error)
 
 	// ListSessionAttachmentsWithResponse List the files in a conversation
 	//
@@ -26116,6 +26869,54 @@ func (r UpdateMCPServerResponse) ContentType() string {
 	return ""
 }
 
+// SetMCPServerAppsResponse401Headers the declared response headers of an HTTP 401 response for SetMCPServerApps
+type SetMCPServerAppsResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type SetMCPServerAppsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *MCPServer
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *SetMCPServerAppsResponse401Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r SetMCPServerAppsResponse) GetJSON200() *MCPServer {
+	return r.JSON200
+}
+
+// GetBody returns the raw response body bytes
+func (r SetMCPServerAppsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SetMCPServerAppsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SetMCPServerAppsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SetMCPServerAppsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 // DiscoverMCPServerResponse401Headers the declared response headers of an HTTP 401 response for DiscoverMCPServer
 type DiscoverMCPServerResponse401Headers struct {
 	WWWAuthenticate *string
@@ -28611,6 +29412,125 @@ func (r GetSessionResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r GetSessionResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// CallSessionAppResponse401Headers the declared response headers of an HTTP 401 response for CallSessionApp
+type CallSessionAppResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+// CallSessionAppResponse429Headers the declared response headers of an HTTP 429 response for CallSessionApp
+type CallSessionAppResponse429Headers struct {
+	RetryAfter *int
+}
+
+type CallSessionAppResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *map[string]interface{}
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *CallSessionAppResponse401Headers
+	// Headers429 the parsed response headers for an HTTP 429 response
+	Headers429 *CallSessionAppResponse429Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r CallSessionAppResponse) GetJSON200() *map[string]interface{} {
+	return r.JSON200
+}
+
+// GetBody returns the raw response body bytes
+func (r CallSessionAppResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CallSessionAppResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CallSessionAppResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CallSessionAppResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// GetSessionAppPageResponse200Headers the declared response headers of an HTTP 200 response for GetSessionAppPage
+type GetSessionAppPageResponse200Headers struct {
+	CacheControl *string
+	ETag         *string
+}
+
+// GetSessionAppPageResponse304Headers the declared response headers of an HTTP 304 response for GetSessionAppPage
+type GetSessionAppPageResponse304Headers struct {
+	CacheControl *string
+	ETag         *string
+}
+
+// GetSessionAppPageResponse401Headers the declared response headers of an HTTP 401 response for GetSessionAppPage
+type GetSessionAppPageResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type GetSessionAppPageResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *AppPage
+	// Headers200 the parsed response headers for an HTTP 200 response
+	Headers200 *GetSessionAppPageResponse200Headers
+	// Headers304 the parsed response headers for an HTTP 304 response
+	Headers304 *GetSessionAppPageResponse304Headers
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *GetSessionAppPageResponse401Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetSessionAppPageResponse) GetJSON200() *AppPage {
+	return r.JSON200
+}
+
+// GetBody returns the raw response body bytes
+func (r GetSessionAppPageResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetSessionAppPageResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetSessionAppPageResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetSessionAppPageResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -31666,6 +32586,44 @@ func (c *ClientWithResponses) UpdateMCPServerWithResponse(ctx context.Context, i
 	return ParseUpdateMCPServerResponse(rsp)
 }
 
+// SetMCPServerAppsWithBodyWithResponse Turn a server's apps on or off
+//
+// Requires `team:settings` in this team, not `tool:write`: an app's
+// page is code the server's author wrote, framed beside the dashboard.
+// Off, as every server starts, no tool's page is read, and an app
+// already shown refuses its calls. Nothing else about the server
+// changes, and it is not discovered again.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /teams/{id}/mcp-servers/{serverID}/apps (the `SetMCPServerApps` operationId).
+func (c *ClientWithResponses) SetMCPServerAppsWithBodyWithResponse(ctx context.Context, id TeamID, serverID ServerID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetMCPServerAppsResponse, error) {
+	rsp, err := c.SetMCPServerAppsWithBody(ctx, id, serverID, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetMCPServerAppsResponse(rsp)
+}
+
+// SetMCPServerAppsWithResponse Turn a server's apps on or off
+//
+// Requires `team:settings` in this team, not `tool:write`: an app's
+// page is code the server's author wrote, framed beside the dashboard.
+// Off, as every server starts, no tool's page is read, and an app
+// already shown refuses its calls. Nothing else about the server
+// changes, and it is not discovered again.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /teams/{id}/mcp-servers/{serverID}/apps (the `SetMCPServerApps` operationId).
+func (c *ClientWithResponses) SetMCPServerAppsWithResponse(ctx context.Context, id TeamID, serverID ServerID, body SetMCPServerAppsJSONRequestBody, reqEditors ...RequestEditorFn) (*SetMCPServerAppsResponse, error) {
+	rsp, err := c.SetMCPServerApps(ctx, id, serverID, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetMCPServerAppsResponse(rsp)
+}
+
 // DiscoverMCPServerWithResponse Ask a server which tools it offers, and store them
 //
 // Requires `tool:write` in this team. The brain connects to the server's
@@ -33103,6 +34061,133 @@ func (c *ClientWithResponses) GetSessionWithResponse(ctx context.Context, id Tea
 		return nil, err
 	}
 	return ParseGetSessionResponse(rsp)
+}
+
+// CallSessionAppWithBodyWithResponse Call a tool for an app's page
+//
+// A call an MCP App's page asks for (`tools/call`), made by the brain
+// on a connection of its own to the app's server, for the person the
+// conversation is with. Requires `run:write`, and the caller must be
+// that person, in a conversation of theirs on the dashboard: anyone
+// else who reads the conversation sees the app and may not act
+// through it.
+//
+// Only a tool of the app's own server that it offers to pages (its
+// `_meta.ui.visibility` holds `app`, or says nothing), on a server
+// whose apps are on. The team's approval rules apply as they would to
+// a run's call: a tool they deny is refused, and one they want someone
+// else to approve cannot be called from a page.
+//
+// The first call of a tool in the conversation answers 409
+// `consent_required`: the client asks the person, then calls again
+// with `consent`. `conversation` keeps the yes for the rest of the
+// conversation; `once` is this call alone. A tool the team's rules ask
+// about every time answers 409 until a call carries `consent`, and no
+// yes is kept.
+//
+// The dashboard builds this request, never the page: a page's message
+// names the tool and its arguments, and `consent` is the answer to the
+// dashboard's own question, which a page's message never carries.
+//
+// A conversation's apps may make 20 calls at once, then one a second,
+// with 4 in progress at most; past that a call answers 429, before
+// the app, its server or its tool are read. The pace is kept by each
+// process serving the API, so with several a conversation may go a
+// little faster.
+//
+// A call's window is 5 minutes 30 seconds: its server started and
+// reached, then its tool called, all within it. The answer is held
+// open that long, and a client should not give up on it sooner.
+//
+// Every call made is an `app_called` event on the conversation's
+// stream, and is answered even when it could not be recorded.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /teams/{id}/sessions/{sessionID}/apps/{ref}/calls (the `CallSessionApp` operationId).
+func (c *ClientWithResponses) CallSessionAppWithBodyWithResponse(ctx context.Context, id TeamID, sessionID openapi_types.UUID, ref AppRef, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CallSessionAppResponse, error) {
+	rsp, err := c.CallSessionAppWithBody(ctx, id, sessionID, ref, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCallSessionAppResponse(rsp)
+}
+
+// CallSessionAppWithResponse Call a tool for an app's page
+//
+// A call an MCP App's page asks for (`tools/call`), made by the brain
+// on a connection of its own to the app's server, for the person the
+// conversation is with. Requires `run:write`, and the caller must be
+// that person, in a conversation of theirs on the dashboard: anyone
+// else who reads the conversation sees the app and may not act
+// through it.
+//
+// Only a tool of the app's own server that it offers to pages (its
+// `_meta.ui.visibility` holds `app`, or says nothing), on a server
+// whose apps are on. The team's approval rules apply as they would to
+// a run's call: a tool they deny is refused, and one they want someone
+// else to approve cannot be called from a page.
+//
+// The first call of a tool in the conversation answers 409
+// `consent_required`: the client asks the person, then calls again
+// with `consent`. `conversation` keeps the yes for the rest of the
+// conversation; `once` is this call alone. A tool the team's rules ask
+// about every time answers 409 until a call carries `consent`, and no
+// yes is kept.
+//
+// The dashboard builds this request, never the page: a page's message
+// names the tool and its arguments, and `consent` is the answer to the
+// dashboard's own question, which a page's message never carries.
+//
+// A conversation's apps may make 20 calls at once, then one a second,
+// with 4 in progress at most; past that a call answers 429, before
+// the app, its server or its tool are read. The pace is kept by each
+// process serving the API, so with several a conversation may go a
+// little faster.
+//
+// A call's window is 5 minutes 30 seconds: its server started and
+// reached, then its tool called, all within it. The answer is held
+// open that long, and a client should not give up on it sooner.
+//
+// Every call made is an `app_called` event on the conversation's
+// stream, and is answered even when it could not be recorded.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /teams/{id}/sessions/{sessionID}/apps/{ref}/calls (the `CallSessionApp` operationId).
+func (c *ClientWithResponses) CallSessionAppWithResponse(ctx context.Context, id TeamID, sessionID openapi_types.UUID, ref AppRef, body CallSessionAppJSONRequestBody, reqEditors ...RequestEditorFn) (*CallSessionAppResponse, error) {
+	rsp, err := c.CallSessionApp(ctx, id, sessionID, ref, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCallSessionAppResponse(rsp)
+}
+
+// GetSessionAppPageWithResponse The page an app event names
+//
+// An MCP App's page (`io.modelcontextprotocol/ui`), as the run's call
+// read it from its server, kept by its SHA-256: the same page however
+// often it is asked for, and after the server's changes. With it, what
+// the page asked to reach (`_meta.ui.csp`) when its event was written,
+// a request a client allows only as far as its own rules do.
+//
+// Visible where the conversation is, while the server's apps are on:
+// a server deleted or its apps turned off shows no page. The `ETag` is
+// the page's hash; a request whose `If-None-Match` names it, weak or
+// strong, in a list, or `*`, answers 304 while the page is kept. A page
+// no event has named, kept or read, for about 30 days is deleted: it
+// answers 404 then, ETag or not, and its app shows the call's words
+// alone.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /teams/{id}/sessions/{sessionID}/apps/{ref}/page (the `GetSessionAppPage` operationId).
+func (c *ClientWithResponses) GetSessionAppPageWithResponse(ctx context.Context, id TeamID, sessionID openapi_types.UUID, ref AppRef, params *GetSessionAppPageParams, reqEditors ...RequestEditorFn) (*GetSessionAppPageResponse, error) {
+	rsp, err := c.GetSessionAppPage(ctx, id, sessionID, ref, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetSessionAppPageResponse(rsp)
 }
 
 // ListSessionAttachmentsWithResponse List the files in a conversation
@@ -35737,6 +36822,45 @@ func ParseUpdateMCPServerResponse(rsp *http.Response) (*UpdateMCPServerResponse,
 	return response, nil
 }
 
+// ParseSetMCPServerAppsResponse parses an HTTP response from a SetMCPServerAppsWithResponse call
+func ParseSetMCPServerAppsResponse(rsp *http.Response) (*SetMCPServerAppsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SetMCPServerAppsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest MCPServer
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers SetMCPServerAppsResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
 // ParseDiscoverMCPServerResponse parses an HTTP response from a DiscoverMCPServerWithResponse call
 func ParseDiscoverMCPServerResponse(rsp *http.Response) (*DiscoverMCPServerResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -37721,6 +38845,131 @@ func ParseGetSessionResponse(rsp *http.Response) (*GetSessionResponse, error) {
 	switch {
 	case rsp.StatusCode == 401:
 		var headers GetSessionResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseCallSessionAppResponse parses an HTTP response from a CallSessionAppWithResponse call
+func ParseCallSessionAppResponse(rsp *http.Response) (*CallSessionAppResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CallSessionAppResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest map[string]interface{}
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers CallSessionAppResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	case rsp.StatusCode == 429:
+		var headers CallSessionAppResponse429Headers
+		if values := rsp.Header.Values("Retry-After"); len(values) > 0 {
+			var value int
+			if err := runtime.BindStyledParameterWithOptions("simple", "Retry-After", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.RetryAfter = &value
+		}
+		response.Headers429 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseGetSessionAppPageResponse parses an HTTP response from a GetSessionAppPageWithResponse call
+func ParseGetSessionAppPageResponse(rsp *http.Response) (*GetSessionAppPageResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetSessionAppPageResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest AppPage
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case rsp.StatusCode == 304:
+		break // No content-type
+
+	}
+
+	switch {
+	case rsp.StatusCode == 200:
+		var headers GetSessionAppPageResponse200Headers
+		if values := rsp.Header.Values("Cache-Control"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "Cache-Control", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.CacheControl = &value
+		}
+		if values := rsp.Header.Values("ETag"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "ETag", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.ETag = &value
+		}
+		response.Headers200 = &headers
+	case rsp.StatusCode == 304:
+		var headers GetSessionAppPageResponse304Headers
+		if values := rsp.Header.Values("Cache-Control"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "Cache-Control", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.CacheControl = &value
+		}
+		if values := rsp.Header.Values("ETag"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "ETag", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.ETag = &value
+		}
+		response.Headers304 = &headers
+	case rsp.StatusCode == 401:
+		var headers GetSessionAppPageResponse401Headers
 		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
 			var value string
 			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {

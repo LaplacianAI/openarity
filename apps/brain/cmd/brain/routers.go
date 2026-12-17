@@ -13,6 +13,7 @@ import (
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api/agents"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api/approvals"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/api/appsproxy"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api/authconfig"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api/blueprints"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api/channels"
@@ -55,53 +56,59 @@ type channelSecrets struct {
 	secrets.Writer
 }
 
-func newRouters(
-	cfg *config.Config,
-	logger *slog.Logger,
-	dbStore *store.Store,
-	authorizer *authz.Authorizer,
-	secretStore secrets.Store,
-	secretWriter secrets.Writer,
-	registry gateway.Registry,
-	attachments *objects.Encrypted,
-	importer skills.Importer,
-	discoverer mcpservers.Discoverer,
-	graphs teamgraph.Viewer,
-	starter runs.Starter,
-	notices gateway.Kicker,
-	oauth oauthFlows,
-) []server.Router {
-	start, callback := mcpoauth.New(logger, dbStore, oauth, channelSecrets{secretStore, secretWriter},
-		mcpservers.NewRefresher(logger, discoverer, mcpStore{dbStore}), cfg.PublicURL)
+// routerDeps is what the API's routers are built from, by name: a test
+// names the few it needs and leaves the rest nil.
+type routerDeps struct {
+	dbStore      *store.Store
+	authorizer   *authz.Authorizer
+	secretStore  secrets.Store
+	secretWriter secrets.Writer
+	registry     gateway.Registry
+	attachments  *objects.Encrypted
+	importer     skills.Importer
+	discoverer   mcpservers.Discoverer
+	graphs       teamgraph.Viewer
+	starter      runs.Starter
+	notices      gateway.Kicker
+	oauth        oauthFlows
+	reach        runtime.MCPClients
+}
+
+func newRouters(cfg *config.Config, logger *slog.Logger, d routerDeps) ([]server.Router, error) {
+	start, callback := mcpoauth.New(logger, d.dbStore, d.oauth, channelSecrets{d.secretStore, d.secretWriter},
+		mcpservers.NewRefresher(logger, d.discoverer, mcpStore{d.dbStore}), cfg.PublicURL)
 	routers := []server.Router{
 		start,
 		callback,
 		whoami.New(logger),
-		teams.New(logger, teamStore{dbStore}, authorizer, cfg.TeamPurgeAfter),
-		channels.New(logger, dbStore, authorizer, channelSecrets{secretStore, secretWriter}, registry, cfg.WebhookPublicURL,
-			reachable(cfg.MCPPrivateNetworks), replyClient(reachable(cfg.MCPPrivateNetworks)), notices, dbStore),
-		skills.New(logger, skillStore{dbStore}, attachments, importer),
-		mcpservers.New(logger, mcpStore{dbStore}, discoverer, secretWriter, mcpservers.Ending{Secrets: secretStore, Revoker: oauth}),
-		agents.New(logger, agentStore{dbStore}, runtime.Loops()),
-		blueprints.New(logger, blueprintStore{dbStore}, authorizer, attachments,
-			mcpservers.NewRefresher(logger, discoverer, mcpStore{dbStore}), runtime.Loops()),
+		teams.New(logger, teamStore{d.dbStore}, d.authorizer, cfg.TeamPurgeAfter),
+		channels.New(logger, d.dbStore, d.authorizer, channelSecrets{d.secretStore, d.secretWriter}, d.registry, cfg.WebhookPublicURL,
+			reachable(cfg.MCPPrivateNetworks), replyClient(reachable(cfg.MCPPrivateNetworks)), d.notices, d.dbStore),
+		skills.New(logger, skillStore{d.dbStore}, d.attachments, d.importer),
+		mcpservers.New(logger, mcpStore{d.dbStore}, d.discoverer, d.secretWriter, mcpservers.Ending{Secrets: d.secretStore, Revoker: d.oauth}),
+		agents.New(logger, agentStore{d.dbStore}, runtime.Loops()),
+		blueprints.New(logger, blueprintStore{d.dbStore}, d.authorizer, d.attachments,
+			mcpservers.NewRefresher(logger, d.discoverer, mcpStore{d.dbStore}), runtime.Loops()),
 		loops.New(logger, runtime.Loops()),
-		runs.New(logger, runStore{dbStore}, authorizer, starter),
-		approvals.New(logger, dbStore, authorizer, decider{store: dbStore, resumer: starter}),
-		schedules.New(logger, dbStore, authorizer, triggers.NewService(dbStore, starter, logger).WithChats(
+		runs.New(logger, runStore{d.dbStore}, d.authorizer, d.starter),
+		approvals.New(logger, d.dbStore, d.authorizer, decider{store: d.dbStore, resumer: d.starter}),
+		schedules.New(logger, d.dbStore, d.authorizer, triggers.NewService(d.dbStore, d.starter, logger).WithChats(
 			// A schedule's place is looked up on its platform with the
 			// channel's own credentials, through the same reach as replies.
-			gateway.NewChats(secretStore, registry, gateway.HTTPPoster(replyClient(reachable(cfg.MCPPrivateNetworks))))).
-			WithSecrets(channelSecrets{secretStore, secretWriter}), cfg.WebhookPublicURL),
-		improvements.New(logger, dbStore, authorizer, proposals.NewDecider(dbStore, attachments, runtime.Loops())),
-		memories.New(logger, dbStore, authorizer, memory.New(dbStore)),
-		teamgraph.New(logger, graphs),
-		teamsummary.New(logger, dbStore, authorizer),
-		teamsettings.New(logger, dbStore, secretWriter, reachable(cfg.MCPPrivateNetworks), settingsTemplates(cfg, logger, dbStore, secretStore)),
-		users.New(logger, dbStore),
-		sessions.New(logger, dbStore, authorizer, attachments, gateway.NewInbox(inbox{dbStore}, starter, logger),
+			gateway.NewChats(d.secretStore, d.registry, gateway.HTTPPoster(replyClient(reachable(cfg.MCPPrivateNetworks))))).
+			WithSecrets(channelSecrets{d.secretStore, d.secretWriter}), cfg.WebhookPublicURL),
+		improvements.New(logger, d.dbStore, d.authorizer, proposals.NewDecider(d.dbStore, d.attachments, runtime.Loops())),
+		memories.New(logger, d.dbStore, d.authorizer, memory.New(d.dbStore)),
+		teamgraph.New(logger, d.graphs),
+		teamsummary.New(logger, d.dbStore, d.authorizer),
+		teamsettings.New(logger, d.dbStore, d.secretWriter, reachable(cfg.MCPPrivateNetworks), settingsTemplates(cfg, logger, d.dbStore, d.secretStore)),
+		users.New(logger, d.dbStore),
+		sessions.New(logger, d.dbStore, d.authorizer, d.attachments, gateway.NewInbox(inbox{d.dbStore}, d.starter, logger),
 			// The dashboard's files arrive in the request: nothing to download.
-			gateway.NewIngest(attachments, dbStore, nil, logger)),
+			gateway.NewIngest(d.attachments, d.dbStore, nil, logger),
+			// An app's calls are the conversation's person's, made through
+			// the brain on a connection of their own.
+			appCalls{runtime.NewAppCaller(d.dbStore, d.reach, logger)}),
 		authconfig.New(logger, cfg),
 		ui.New(logger),
 	}
@@ -110,7 +117,16 @@ func newRouters(
 		routers = append(routers, docs.New(logger))
 	}
 
-	return routers
+	// The apps host: a name of its own, which the API is never served on.
+	if cfg.AppsOrigin != "" {
+		apps, err := appsproxy.New(cfg.AppsOrigin, cfg.PublicURL)
+		if err != nil {
+			return nil, err
+		}
+		routers = append(routers, apps)
+	}
+
+	return routers, nil
 }
 
 func newWebhookRouters(

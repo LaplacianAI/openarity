@@ -1066,3 +1066,33 @@ func TestBackgroundEventsMigrateAndRollBack(t *testing.T) {
 		t.Fatalf("UpTo(%d) again: %v", validateBackgroundEvents, err)
 	}
 }
+
+// Giving reports back touches only the parent's own background delegates'
+// reports, and only those it was told: another parent's, a delegate not in
+// the background, and a report never taken stay as they are.
+func TestOnlyAParentsOwnToldReportsAreGivenBack(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	root, clerk := parentWithAgent(t, s)
+	other, otherClerk := parentWithAgent(t, s)
+	mine := backgroundChild(t, s, root, clerk, "c1")
+	untaken := backgroundChild(t, s, root, clerk, "c2")
+	theirs := backgroundChild(t, s, other, otherClerk, "c3")
+	for _, c := range []db.Run{mine, untaken, theirs} {
+		finishAs(t, s, c.ID, "succeeded")
+	}
+	exec(t, s, `UPDATE runs SET told_at = now() WHERE id = ANY($1)`, []uuid.UUID{mine.ID, theirs.ID})
+
+	if err := s.UntellReports(t.Context(), root.ID, []uuid.UUID{mine.ID, untaken.ID, theirs.ID}); err != nil {
+		t.Fatalf("UntellReports: %v", err)
+	}
+	for _, c := range []struct {
+		run  db.Run
+		told bool
+	}{{mine, false}, {untaken, false}, {theirs, true}} {
+		if told := scalar[bool](t, s, `SELECT told_at IS NOT NULL FROM runs WHERE id = $1`, c.run.ID); told != c.told {
+			t.Errorf("%s told %v, want %v", c.run.ID, told, c.told)
+		}
+	}
+}

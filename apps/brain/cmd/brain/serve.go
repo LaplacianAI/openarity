@@ -93,7 +93,14 @@ func serve(ctx context.Context, cfg *config.Config, logger *slog.Logger, dbStore
 	notices := gateway.NewNoticeKicker(runQueue)
 	discoverer := newDiscoverer(cfg, secretStore, dbStore)
 	runCommandsInRooms(discoverer, cfg, logger, dbStore, secretStore)
-	routers := newRouters(cfg, logger, dbStore, authorizer, secretStore, secretWriter, registry, attachments, newImporter(cfg), discoverer, graphs, enqueuer, notices, discoverer)
+	routers, err := newRouters(cfg, logger, routerDeps{
+		dbStore: dbStore, authorizer: authorizer, secretStore: secretStore, secretWriter: secretWriter, registry: registry,
+		attachments: attachments, importer: newImporter(cfg), discoverer: discoverer, graphs: graphs, starter: enqueuer,
+		notices: notices, oauth: discoverer, reach: discoverer,
+	})
+	if err != nil {
+		return err
+	}
 	// A provider's files are fetched with the reply client: the same public
 	// addresses only, and no redirect followed somewhere unchecked.
 	downloads := replyClient(reachable(cfg.MCPPrivateNetworks))

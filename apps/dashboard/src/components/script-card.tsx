@@ -26,7 +26,7 @@ const ENDED: Record<CellStatus, string> = {
 export const LOG_FOLD = 40;
 
 /** The call in a script that is waiting on a person, if one is. */
-function waitingOn(call: ToolCall): ToolCall | undefined {
+function askingCall(call: ToolCall): ToolCall | undefined {
   return call.children.find((c) => c.asked && c.asked.decision === null);
 }
 
@@ -48,7 +48,7 @@ export function ScriptCard({
 }) {
   const result = call.result;
   const cell = result && !result.error ? readCell(result.output) : null;
-  const asking = waitingOn(call);
+  const asking = askingCall(call);
   const source = cellSource(call.arguments);
   const status = asking
     ? "waiting"

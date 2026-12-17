@@ -205,9 +205,13 @@ func (t *transcript) event(f frame, p payload) error {
 		t.line(t.paint.warn(t.clip("⚠ wrapping up · " + why)))
 	case "approval_requested":
 		t.approvalRequested(p)
+	case "approval_prompted":
+		t.approvalPrompted(p)
+	case "reported":
+		t.reportRead(p)
 	case "approval_decided":
 		t.approvalDecided(p)
-	case "waiting":
+	case waitingEvent:
 		t.waiting(p)
 	case "file_sent":
 		t.fileSent(p)
@@ -243,14 +247,57 @@ func (t *transcript) approvalRequested(p payload) {
 	if p.Summary != "" {
 		t.line(elbow + t.clipAfter(elbow, cli.Line(p.Summary)))
 	}
+	t.howToAnswer(p)
+	if at, err := time.Parse(time.RFC3339, p.ExpiresAt); err == nil {
+		t.line(t.paint.muted(underElbow + "expires " + at.UTC().Format("2006-01-02 15:04 UTC")))
+	}
+}
+
+// approvalPrompted is a request a delegate working in the background put to
+// the person through this run: who asks, for what, and how to answer it. The
+// delegate waits for the answer; this run does not.
+func (t *transcript) approvalPrompted(p payload) {
+	t.block()
+	t.settle()
+	head := "? " + delegate(p.Agent) + ", in the background, needs approval"
+	if tool := cli.Line(p.Tool); tool != "" {
+		head += " · " + tool
+	}
+	t.line(t.paint.warn(t.clip(head)))
+	t.howToAnswer(p)
+}
+
+// delegate names a delegate in the background by its agent, safe to print;
+// a brain that sent none names it plainly.
+func delegate(agent string) string {
+	if who := cli.Line(agent); who != "" {
+		return who
+	}
+	return "a delegate"
+}
+
+// howToAnswer is how a request is answered: the four characters in a chat,
+// and the command.
+func (t *transcript) howToAnswer(p payload) {
 	if p.Code != "" {
 		t.line(t.paint.muted(t.clip(underElbow + "reply " + cli.Line(p.Code) + " in chat")))
 	}
 	if p.ApprovalID != "" {
 		t.line(t.paint.muted(t.clip(underElbow + "`oa approvals approve " + cli.Line(t.team) + " " + cli.Line(p.ApprovalID) + "`")))
 	}
-	if at, err := time.Parse(time.RFC3339, p.ExpiresAt); err == nil {
-		t.line(t.paint.muted(underElbow + "expires " + at.UTC().Format("2006-01-02 15:04 UTC")))
+}
+
+// reportRead is a delegate's report this run read, the delegate having run in
+// the background: which one, for which call, and where to read its run.
+func (t *transcript) reportRead(p payload) {
+	t.block()
+	line := "read " + delegate(p.Agent) + "'s report"
+	if p.CallID != "" {
+		line += " (call " + cli.Line(p.CallID) + ")"
+	}
+	t.line(t.paint.mark("↩") + " " + t.clipAfter("↩ ", line))
+	if p.RunID != "" {
+		t.line(t.paint.muted(t.clip(underElbow + "`oa runs get " + cli.Line(t.team) + " " + cli.Line(p.RunID) + "`")))
 	}
 }
 
@@ -259,11 +306,7 @@ func (t *transcript) approvalRequested(p payload) {
 // answer is in.
 func (t *transcript) waiting(p payload) {
 	t.block()
-	if p.Reason == "question" {
-		t.line(t.paint.warn("⏸ waiting for the person's answer"))
-	} else {
-		t.line(t.paint.warn("⏸ waiting for a person to answer"))
-	}
+	t.line(t.paint.warn("⏸ waiting " + waitedFor(p.Reason)))
 	for _, l := range answer(t.paint, p.Said) {
 		t.line(strings.TrimRight("  "+l, " "))
 	}
@@ -888,8 +931,9 @@ func sizeOf(n int) string {
 }
 
 // finish prints the answer, when there is one, and how the run ended.
-// unread is what to say when the run could not be read for its answer.
-func (t *transcript) finish(status, failure string, run *client.Run, unread string) error {
+// waited is the reason of the run's last wait, for one that waits. unread is
+// what to say when the run could not be read for its answer.
+func (t *transcript) finish(status, failure, waited string, run *client.Run, unread string) error {
 	t.block()
 
 	switch client.RunStatus(status) {
@@ -922,7 +966,7 @@ func (t *transcript) finish(status, failure string, run *client.Run, unread stri
 	case client.RunStatusQueued, client.RunStatusRunning:
 		t.line(t.paint.warn("? the stream ended with the run still " + status))
 	case client.RunStatusWaiting:
-		t.line(t.paint.warn("⏸ the run is waiting for a person to answer"))
+		t.line(t.paint.warn(t.clip("⏸ the run is waiting " + waitedFor(waited))))
 	default:
 		t.line(t.paint.warn(t.clip("? the run ended as " + cli.Line(status))))
 	}
