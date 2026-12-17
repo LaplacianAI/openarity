@@ -4,12 +4,12 @@
  * in any chat on it goes to that agent.
  */
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { useId, useState } from "react";
+import { type ReactNode, useId, useState } from "react";
 import { toast } from "sonner";
 
 import { getAgent, updateChannel } from "@/api";
 import type { ListedChannel } from "@/api/types";
-import { AgentPicker, AgentsUnread, NoAgentLink, useAgentsKnown } from "@/components/agent-picker";
+import { AgentPicker, agentsBlocked, useAgentsKnown } from "@/components/agent-picker";
 import type { Picked } from "@/components/picker";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -37,35 +37,39 @@ export function ChannelAgentField({
 }) {
   const id = useId();
   const known = useAgentsKnown(teamId);
+  const blocked = agentsBlocked(
+    known,
+    "This team has no agent yet, and a channel needs one to answer it.",
+  );
+  let body: ReactNode;
+  if (blocked) {
+    body = (
+      <p className="rounded-md border border-dashed border-border-strong px-3 py-2 text-sm text-muted-foreground">
+        {blocked}
+      </p>
+    );
+  } else if (known.state === "loading") {
+    body = <Skeleton aria-hidden className="h-9 w-full" />;
+  } else {
+    body = (
+      <>
+        <AgentPicker
+          teamId={teamId}
+          value={value}
+          onChange={onChange}
+          exclude={exclude}
+          field={{ id, labelId: `${id}-label` }}
+        />
+        <p className="text-xs text-muted-foreground">{hint}</p>
+      </>
+    );
+  }
   return (
     <div className="space-y-1.5">
       <span id={`${id}-label`} className="block text-sm font-medium">
         {label}
       </span>
-      {known.state === "loading" ? (
-        <Skeleton aria-hidden className="h-9 w-full" />
-      ) : known.state === "some" ? (
-        <>
-          <AgentPicker
-            teamId={teamId}
-            value={value}
-            onChange={onChange}
-            exclude={exclude}
-            field={{ id, labelId: `${id}-label` }}
-          />
-          <p className="text-xs text-muted-foreground">{hint}</p>
-        </>
-      ) : (
-        <p className="rounded-md border border-dashed border-border-strong px-3 py-2 text-sm text-muted-foreground">
-          {known.state === "none" ? (
-            <NoAgentLink>
-              This team has no agent yet, and a channel needs one to answer it.
-            </NoAgentLink>
-          ) : (
-            <AgentsUnread retry={known.retry} />
-          )}
-        </p>
-      )}
+      {body}
     </div>
   );
 }

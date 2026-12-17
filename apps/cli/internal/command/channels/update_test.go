@@ -256,3 +256,43 @@ func TestUpdateGivesTheChannelAnotherAgent(t *testing.T) {
 		t.Errorf("err = %v, want --agent cannot be empty", err)
 	}
 }
+
+// triageAgents is the team's agents as the brain lists them: one, triage,
+// whose id is testAgentID.
+const triageAgents = `{"items":[{"id":"` + testAgentID + `","team_id":"` + teamID + `","name":"triage",
+  "kind":"custom","model":{"name":"m","max_tokens":1024},"pattern":"react",
+  "created_at":"2026-10-01T00:00:00Z","updated_at":"2026-10-01T00:00:00Z"}]}`
+
+// --agent takes a name as well as an id: create and update look the name up
+// among the team's agents and send its id.
+func TestTheAgentIsNamedByName(t *testing.T) {
+	routes := teamRoute()
+	routes["GET /teams/{id}/agents"] = clitest.Reply{Status: http.StatusOK, Body: triageAgents}
+	routes["POST /teams/{id}/channels"] = clitest.Reply{Status: http.StatusCreated, Body: createdWithSecret}
+	script := clitest.Routes(t, routes)
+	if out, err := clitest.Execute(t, commands,
+		"channels", "create", "platform", "support", "--agent", "triage", "--provider", "custom"); err != nil {
+		t.Fatalf("channels create --agent triage: %v\n%s", err, out)
+	}
+	if body := postBody(t, script); !strings.Contains(body, `"agent_id":"`+testAgentID+`"`) {
+		t.Errorf("create sent %s, want triage's id", body)
+	}
+
+	routes = updateRoutes(clitest.Reply{Status: http.StatusOK, Body: updated("")})
+	routes["GET /teams/{id}/agents"] = clitest.Reply{Status: http.StatusOK, Body: triageAgents}
+	script = clitest.Routes(t, routes)
+	if out, err := clitest.Execute(t, commands, "channels", "update", "platform", "support", "--agent", "triage"); err != nil {
+		t.Fatalf("channels update --agent triage: %v\n%s", err, out)
+	}
+	if body := patchBody(t, script); body != `{"agent_id":"`+testAgentID+`"}` {
+		t.Errorf("update sent %s, want triage's id alone", body)
+	}
+
+	routes = updateRoutes(clitest.Reply{Status: http.StatusOK, Body: updated("")})
+	routes["GET /teams/{id}/agents"] = clitest.Reply{Status: http.StatusOK, Body: triageAgents}
+	clitest.Routes(t, routes)
+	if _, err := clitest.Execute(t, commands, "channels", "update", "platform", "support", "--agent", "nope"); err == nil ||
+		!strings.Contains(err.Error(), "oa agents list") {
+		t.Errorf("an unknown name: err = %v, want a pointer to oa agents list", err)
+	}
+}

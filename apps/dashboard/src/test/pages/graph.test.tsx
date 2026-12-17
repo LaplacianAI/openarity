@@ -591,7 +591,7 @@ it("reads the hub in the list and the panel, and leads to where it is chosen", a
 
   await userEvent.click(within(row).getByRole("button", { name: "orchestrator" }));
   const panel = screen.getByRole("complementary", { name: "Selected node" });
-  expect(panel).toHaveTextContent("The team's hub: every message reaches it first");
+  expect(panel).toHaveTextContent("The team's hub: it answers runs that name no agent");
   expect(
     within(panel).getByRole("link", { name: "Choose the hub in team settings" }),
   ).toHaveAttribute("href", "/ui/settings/general");

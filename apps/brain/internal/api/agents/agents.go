@@ -18,8 +18,8 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/auth"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/harness"
-	"github.com/LaplacianAI/openarity/apps/brain/internal/store"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/keys"
 )
 
 const codeUniqueViolation = "23505"
@@ -211,7 +211,7 @@ func (h *handler) delete(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.store.DeleteAgent(r.Context(), row.ID); err != nil {
-		if store.IsAgentKey(err) {
+		if keys.IsAgentHeld(err) {
 			h.refuseHeld(w, r, u, row.ID)
 			return
 		}

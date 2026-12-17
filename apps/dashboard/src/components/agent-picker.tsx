@@ -13,7 +13,7 @@ import { type Picked, Picker } from "@/components/picker";
 import { PICK_PAGE } from "@/lib/team-settings/catalogue";
 
 /** The team's agents searched by name, a page at a time. */
-export function searchAgents(teamId: string) {
+function searchAgents(teamId: string) {
   return (q: string) =>
     listAgents(teamId, null, { q, limit: PICK_PAGE }).then((page) => ({
       items: page.items.map((a) => ({ id: a.id, name: a.name })),
@@ -90,6 +90,17 @@ export function NoAgentLink({ children }: { children: ReactNode }) {
       </Link>
     </>
   );
+}
+
+/**
+ * What stands in for a picker the team's agents keep from being used: with
+ * none, the line saying so and the way to make one; when they could not be
+ * read, the way to ask again; otherwise nothing, and the picker shows.
+ */
+export function agentsBlocked(known: AgentsKnown, none: ReactNode): ReactNode {
+  if (known.state === "none") return <NoAgentLink>{none}</NoAgentLink>;
+  if (known.state === "error") return <AgentsUnread retry={known.retry} />;
+  return null;
 }
 
 /** The brain could not say what agents the team has, and the way to ask again. */

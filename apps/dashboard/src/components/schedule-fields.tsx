@@ -9,9 +9,8 @@ import { useId, useMemo } from "react";
 import { previewSchedule } from "@/api";
 import { triggerKeys } from "@/api/scheduled";
 import type { ScheduleWhen } from "@/api/types";
-import { searchAgents } from "@/components/agent-picker";
+import { AgentPicker } from "@/components/agent-picker";
 import { Choice, Segments } from "@/components/choices";
-import { type Picked, Picker } from "@/components/picker";
 import { Field } from "@/components/registry-bits";
 import { Input } from "@/components/ui/input";
 import {
@@ -262,15 +261,12 @@ export function ScheduleAgentField({
       <span id={`${id}-label`} className="text-sm font-medium">
         Agent
       </span>
-      <Picker
-        label="Agent"
-        noun="agent"
-        max={1}
-        value={value ? [value] : []}
-        onChange={(next: Picked[]) => onChange(next[0] ?? null)}
-        search={searchAgents(teamId)}
-        searchKey={["agents", teamId, "pick"]}
-        field={{ id: `${id}-field`, labelId: `${id}-label`, placeholder: "The hub" }}
+      <AgentPicker
+        teamId={teamId}
+        value={value}
+        onChange={onChange}
+        field={{ id: `${id}-field`, labelId: `${id}-label` }}
+        placeholder="The hub"
       />
       <p className="text-xs text-muted-foreground">
         The hub runs it, and hands work on, unless you pick one agent.{" "}

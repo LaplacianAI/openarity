@@ -870,10 +870,11 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   with no agent at all it stops the move too, until restored and given
   one. The dashboard conversations are given theirs in `093655`, apart, so
   the lock `093650` holds on bots and channels is not held while every
-  conversation is read. `POST /channels` and `POST /sessions` require an
-  agent of the team, checked before the provider is asked about the
-  channel's credentials, and `PATCH /channels/{id}` gives a channel another
-  (its bot's, or a custom channel's default), so retiring an agent never
+  conversation is read. `POST /channels` requires an agent of the team,
+  checked before the provider is asked about the channel's credentials;
+  `POST /sessions` requires one, or `builder`, never both; and
+  `PATCH /channels/{id}` gives a channel another (its bot's, or a custom
+  channel's default), so retiring an agent never
   means remaking a channel and its hook. Only a dashboard conversation keeps
   the agent it was started with: a chat on a channel follows its bot, so
   after a change its next message is the new agent's, and a run the old

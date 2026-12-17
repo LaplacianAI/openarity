@@ -172,6 +172,19 @@ func TestAStartRetriedAfterItsAgentIsGoneAnswersWhatWasStored(t *testing.T) {
 	}
 }
 
+// A start whose earlier copy cannot be read is a failure of ours, a 500,
+// rather than a 400 that would tell a retry its agent is gone.
+func TestAStartWhoseRetryCannotBeReadFails(t *testing.T) {
+	f := newFixture(t)
+	f.store.messageErr = errors.New("connection reset")
+	gone := uuid.New()
+
+	rec := f.do(t, http.MethodPost, f.teamSessions(), sayRequest{Text: "again", Key: "k1", AgentID: &gone})
+	if rec.Code != http.StatusInternalServerError || len(f.inbox.got) != 0 {
+		t.Errorf("%d %q, delivered %d; want 500 and nothing delivered", rec.Code, rec.Body, len(f.inbox.got))
+	}
+}
+
 // An agent deleted between the check and the conversation's insert is
 // refused by the conversation's key as the check would refuse it: 400, not
 // a failure of the brain's.

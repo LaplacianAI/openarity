@@ -17,7 +17,8 @@ import (
 
 type Store interface {
 	GetChannel(ctx context.Context, id uuid.UUID) (db.Channel, error)
-	TeamHasAgent(ctx context.Context, arg db.TeamHasAgentParams) (bool, error)
+	// TeamHasAgent, for api.RequireTeamAgent.
+	api.TeamAgents
 	GetSession(ctx context.Context, id uuid.UUID) (db.Session, error)
 	GetSessionFirstAsked(ctx context.Context, sessionID uuid.UUID) (string, error)
 	ListSessionsByChannel(ctx context.Context, arg db.ListSessionsByChannelParams) ([]db.ListSessionsByChannelRow, error)

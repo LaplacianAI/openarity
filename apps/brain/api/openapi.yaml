@@ -738,8 +738,10 @@ paths:
             refused, the channel's provider sends no replies, it sends no
             notices and `notify_strangers` was sent, it sends no steps and
             `reply_mode` was sent, `reply_mode` is neither `final` nor
-            `events`, or `answers_in` or `trigger_word` was sent on a channel
-            whose provider has no bots (`custom`, `dashboard`).
+            `events`, `answers_in` or `trigger_word` was sent on a channel
+            whose provider has no bots (`custom`, `dashboard`), or `agent_id`
+            is not an agent of this team or was sent for the dashboard
+            channel, which names none.
           content:
             text/plain:
               schema:
@@ -748,7 +750,8 @@ paths:
         "409":
           description: |
             `trigger_word` would leave a shared number with a channel that
-            answers everything, or with two words one message could hold.
+            answers everything, or with two words one message could hold; or
+            another bot in this channel already speaks for `agent_id`.
           content:
             text/plain:
               schema:
@@ -1394,8 +1397,8 @@ paths:
         conversation on another channel is written in on that channel.
 
         With no run working in the conversation, the agent it was started
-        with (or the builder) starts on it. With one working, the message is sent to that run, which reads it before
-        its next step: `steered` says so, and `run_id` is that run. Either
+        with (or the builder) starts on it. With one working, the message is
+        sent to that run, which reads it before its next step: `steered` says so, and `run_id` is that run. Either
         way the message is pending until a run takes it, which the session's
         stream reports as `message_consumed`.
 

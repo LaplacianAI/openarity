@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/keys"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/storetest"
 )
 
@@ -355,7 +356,7 @@ func TestAChannelIsGivenAnotherAgentInItsEdit(t *testing.T) {
 	}
 
 	elsewhere := insertAgent(t, s, mustCreate(t, s, "elsewhere-"+uuid.NewString()[:8]).ID, "theirs")
-	if _, _, err := s.UpdateChannelAndBot(t.Context(), db.UpdateChannelParams{ID: ch.ID, TeamID: team}, db.UpdateBotParams{AgentID: &elsewhere}); !IsAgentKey(err) {
+	if _, _, err := s.UpdateChannelAndBot(t.Context(), db.UpdateChannelParams{ID: ch.ID, TeamID: team}, db.UpdateBotParams{AgentID: &elsewhere}); !keys.IsAgentKey(err) {
 		t.Errorf("another team's agent: %v; want refused by the agent's key", err)
 	}
 }

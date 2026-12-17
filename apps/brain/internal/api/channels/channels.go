@@ -27,6 +27,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/keys"
 )
 
 const (
@@ -52,7 +53,8 @@ type Store interface {
 	UpdateChannelAndBot(ctx context.Context, ch db.UpdateChannelParams, bot db.UpdateBotParams) (db.Channel, *db.Bot, error)
 	GetChannel(ctx context.Context, id uuid.UUID) (db.Channel, error)
 	GetBot(ctx context.Context, id uuid.UUID) (db.Bot, error)
-	TeamHasAgent(ctx context.Context, arg db.TeamHasAgentParams) (bool, error)
+	// TeamHasAgent, for api.RequireTeamAgent.
+	api.TeamAgents
 	ListChannelsByTeam(ctx context.Context, arg db.ListChannelsByTeamParams) ([]db.ListChannelsByTeamRow, error)
 	DeleteChannel(ctx context.Context, id uuid.UUID) error
 
@@ -208,6 +210,9 @@ func (h *handler) create(w http.ResponseWriter, r *http.Request) {
 		params.NotifyStrangers = pgtype.Bool{Bool: *req.NotifyStrangers, Valid: true}
 	}
 	var botParams *db.CreateBotParams
+	// A provider with bots names its agent on its bot; any other here is
+	// custom, which names it as its default. The dashboard channel is never
+	// made here: it has no adapter, so it was refused as an unknown provider.
 	if gateway.HasBots(req.Provider) {
 		botParams = &db.CreateBotParams{AnswersIn: req.AnswersIn, TriggerWord: trigger, AgentID: req.AgentID}
 	} else {
@@ -222,8 +227,7 @@ func (h *handler) create(w http.ResponseWriter, r *http.Request) {
 		}
 		// The keys hold an agent to the channel's own team, should it go
 		// after it was read.
-		if store.IsAgentKey(err) {
-			http.Error(w, api.NotTeamsAgent, http.StatusBadRequest)
+		if api.AgentKeyRefused(w, err) {
 			return
 		}
 		api.Fail(w, h.logger, u, "failed to create channel", err)
@@ -596,6 +600,7 @@ func (h *handler) update(w http.ResponseWriter, r *http.Request) {
 	// the new agent's; a run the old one has at work finishes as it would.
 	switch {
 	case req.AgentID == nil:
+		// Not sent: the agent stays as it is.
 	case gateway.HasBots(row.Provider):
 		botParams.AgentID = req.AgentID
 	default:
@@ -616,11 +621,10 @@ func (h *handler) update(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, shared.Error(), http.StatusConflict)
 		return
 	}
-	if store.IsAgentKey(err) {
-		http.Error(w, api.NotTeamsAgent, http.StatusBadRequest)
+	if api.AgentKeyRefused(w, err) {
 		return
 	}
-	if store.IsChannelAgentTaken(err) {
+	if keys.IsChannelAgentTaken(err) {
 		http.Error(w, "another bot in this channel already speaks for that agent", http.StatusConflict)
 		return
 	}
