@@ -29,7 +29,7 @@ const (
 	// readConversations is what a group conversation's memory takes, to read
 	// or write: it says what the conversation settled, and only those who may
 	// read every conversation do.
-	readConversations = authz.Action("session:read_all")
+	readConversations = api.ReadEveryConversation
 	maxBody           = 16 << 10
 )
 
@@ -71,12 +71,7 @@ func New(logger *slog.Logger, reads Reads, a api.Authorizer, service *memory.Ser
 }
 
 func (h *handler) can(r *http.Request, u *auth.User, team uuid.UUID, action authz.Action) bool {
-	ok, err := h.authz.Can(r.Context(), u, action, authz.Resource{TeamID: team})
-	if err != nil {
-		h.logger.ErrorContext(r.Context(), "failed to check "+string(action), "error", err, "team_id", team)
-		return false
-	}
-	return ok
+	return api.Can(r, h.logger, h.authz, u, team, action)
 }
 
 // mayRead is whether the caller may read a scope's memories: a group

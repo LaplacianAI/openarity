@@ -20,7 +20,7 @@ import (
 )
 
 const (
-	readEveryConversation = authz.Action("session:read_all")
+	readEveryConversation = api.ReadEveryConversation
 	decideAny             = authz.Action("approval:decide")
 	decideOwn             = authz.Action("approval:self")
 
@@ -367,12 +367,7 @@ func (h *handler) removeRule(w http.ResponseWriter, r *http.Request) {
 // can is whether the caller holds an action in the team now. A check that
 // fails reads as no: a refusal, never a grant.
 func (h *handler) can(r *http.Request, u *auth.User, teamID uuid.UUID, action authz.Action) bool {
-	ok, err := h.authz.Can(r.Context(), u, action, authz.Resource{TeamID: teamID})
-	if err != nil {
-		h.logger.ErrorContext(r.Context(), "failed to check "+string(action), "error", err, "team_id", teamID)
-		return false
-	}
-	return ok
+	return api.Can(r, h.logger, h.authz, u, teamID, action)
 }
 
 func oneOf(s string, set []string) bool {

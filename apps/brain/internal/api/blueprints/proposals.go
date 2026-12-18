@@ -31,7 +31,7 @@ const (
 
 // readEveryConversation is the permission that sees every direct session, as
 // the runs API uses it.
-const readEveryConversation = authz.Action("session:read_all")
+const readEveryConversation = api.ReadEveryConversation
 
 type Proposals interface {
 	CountRunProposals(ctx context.Context, runID uuid.UUID) (int64, error)

@@ -88,12 +88,7 @@ func (h *handler) who(r *http.Request) (triggers.Who, bool) {
 }
 
 func (h *handler) can(r *http.Request, u *auth.User, team uuid.UUID, action authz.Action) bool {
-	ok, err := h.authz.Can(r.Context(), u, action, authz.Resource{TeamID: team})
-	if err != nil {
-		h.logger.ErrorContext(r.Context(), "failed to check "+string(action), "error", err, "team_id", team)
-		return false
-	}
-	return ok
+	return api.Can(r, h.logger, h.authz, u, team, action)
 }
 
 // begin is the caller and the team, or the response already written.

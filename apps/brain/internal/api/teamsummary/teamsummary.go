@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	readEveryConversation = authz.Action("session:read_all")
+	readEveryConversation = api.ReadEveryConversation
 	readTheQueue          = api.ReadChannels
 )
 

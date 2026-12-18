@@ -354,9 +354,9 @@ func TestWhatHoldsAnAgentIsNamed(t *testing.T) {
 }
 
 // CreateChannelRun's pick follows storetest.WhoAnswers, the table the
-// gateway's Go rule that finds the run at work reads too, and the run made here is the one
-// that lookup finds (ActiveAgentRun for the agent the Go rule names,
-// ActiveSessionRun for the builder): the two must not drift.
+// gateway's Go rule reads too, so the two cannot drift. The run made here is
+// the one the gateway then finds at work: ActiveAgentRun for the agent the
+// Go rule names, ActiveSessionRun for the builder.
 func TestWhoAnswersIsTheSameInTheDatabase(t *testing.T) {
 	t.Parallel()
 

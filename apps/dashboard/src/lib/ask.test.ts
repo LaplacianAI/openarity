@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
 import { ApiError } from "@/api/client";
-import { isSend } from "@/components/send-key";
 import {
   ASK_LIMIT_BYTES,
   askProblem,
@@ -52,18 +51,30 @@ describe("isNotTeamsAgent", () => {
   });
 });
 
-describe("isSend", () => {
-  it("sends on Ctrl+Enter and ⌘+Enter, and Enter alone is a new line", () => {
-    const k = (key: string, mod: Partial<{ metaKey: boolean; ctrlKey: boolean }> = {}) => ({
-      key,
-      metaKey: false,
-      ctrlKey: false,
-      ...mod,
+// The brain's own words for why a message went unanswered: the constants in
+// apps/brain/internal/gateway/answer.go (mayNotStart, noAgentAnswers,
+// noBuilderModel), which TestTheUnansweredReasonsKeepTheWordsTheDashboardReads
+// holds to the phrases matched here. Both sides are pinned, so a change on
+// either fails a test.
+describe("unansweredRefusal reads the brain's reasons", () => {
+  it.each([
+    [
+      "the sender's member may not start runs",
+      "You can't start runs in this team. An admin can grant it.",
+    ],
+    [
+      "no agent answers this conversation: start one with an agent",
+      "No agent answers this conversation. Start a new one and choose who answers it.",
+    ],
+  ])("%s", (reason, text) => {
+    expect(unansweredRefusal(reason)).toEqual({ text, settings: false });
+  });
+
+  it("sends the builder's missing model to Team settings", () => {
+    expect(unansweredRefusal("the team has no model set, so its builder cannot run")).toEqual({
+      text: NO_BUILDER_MODEL,
+      settings: true,
     });
-    expect(isSend(k("Enter", { ctrlKey: true }))).toBe(true);
-    expect(isSend(k("Enter", { metaKey: true }))).toBe(true);
-    expect(isSend(k("Enter"))).toBe(false);
-    expect(isSend(k("a", { ctrlKey: true }))).toBe(false);
   });
 });
 

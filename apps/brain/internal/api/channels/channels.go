@@ -23,7 +23,6 @@ import (
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/auth"
-	"github.com/LaplacianAI/openarity/apps/brain/internal/authz"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
@@ -853,7 +852,7 @@ func botless(rows []db.ListChannelsByTeamRow, limit int32) []uuid.UUID {
 // readsEveryConversation is whether the caller counts direct sessions they are
 // not in. A failed check counts less and says so in the log, as the summary does.
 func (h *handler) readsEveryConversation(r *http.Request, u *auth.User, teamID uuid.UUID) bool {
-	return api.Can(r, h.logger, h.authz, u, teamID, authz.Action("session:read_all"))
+	return api.Can(r, h.logger, h.authz, u, teamID, api.ReadEveryConversation)
 }
 
 // listedBot is the bot settings a listed channel was read with, nil for a

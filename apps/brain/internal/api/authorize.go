@@ -34,8 +34,14 @@ func Can(r *http.Request, logger *slog.Logger, a Authorizer, u *auth.User, team 
 	return ok
 }
 
-// ReadChannels is the permission to read a team's channels.
-const ReadChannels = authz.Action("channel:read")
+// The permissions handlers ask of a caller to show them more.
+const (
+	// ReadChannels is reading a team's channels.
+	ReadChannels = authz.Action("channel:read")
+	// ReadEveryConversation is reading every conversation in a team, not
+	// only one's own.
+	ReadEveryConversation = authz.Action("session:read_all")
+)
 
 type TeamState interface {
 	TeamDeleted(ctx context.Context, id uuid.UUID) (bool, error)

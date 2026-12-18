@@ -35,7 +35,7 @@ type Store interface {
 	GetMCPServer(ctx context.Context, id uuid.UUID) (db.McpServer, error)
 }
 
-const readEveryConversation = authz.Action("session:read_all")
+const readEveryConversation = api.ReadEveryConversation
 
 type listed struct {
 	Session            db.Session

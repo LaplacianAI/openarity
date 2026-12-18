@@ -1009,6 +1009,23 @@ describe("editing an agent", () => {
     expect(seen.filter((s) => s.method === "DELETE")).toHaveLength(1);
   });
 
+  // To one who may not read channels the brain counts what holds the agent
+  // and says why it names none: said whole, and the agent stays.
+  it("says how many hold an agent to one who may not read channels", async () => {
+    const counted =
+      "the agent is held by 2 bots or channels you may not read; someone who may read channels can give them another agent first";
+    const { router } = editing(current, {
+      "DELETE /teams/{id}/agents/{agentID}": { status: 409, text: counted },
+    });
+    await opened();
+    await userEvent.click(screen.getByRole("button", { name: "Delete agent" }));
+    const dialog = await screen.findByRole("dialog", { name: "Delete triage?" });
+    await userEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(counted);
+    expect(router.state.location.pathname).toBe("/ui/agents/a1");
+  });
+
   // Without agent:write the agent is read in the same layout, and nothing moves.
   it("shows the agent to a reader without agent:write, with no control that changes it", async () => {
     const { seen } = editing(current, {}, ["skill:write"]);

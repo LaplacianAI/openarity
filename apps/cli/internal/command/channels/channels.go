@@ -382,15 +382,6 @@ func newUpdateCmd(opts *cli.Options) *cobra.Command {
 			if err != nil {
 				return cli.Needs(err, "channel:write")
 			}
-			// Who answers now, by the agent's own name rather than as typed;
-			// its id when the name cannot be read.
-			var answerer string
-			if body.AgentID != nil {
-				answerer = body.AgentID.String()
-				if a, err := cli.Result(api.GetAgentWithResponse(cmd.Context(), team, *body.AgentID)); err == nil {
-					answerer = a.Name
-				}
-			}
 
 			return opts.Out.Print(ch, printer.Options{
 				Table: func(table *printer.Table) {
@@ -418,6 +409,12 @@ func newUpdateCmd(opts *cli.Options) *cobra.Command {
 						what = append(what, opts.Styles.Muted.Render(triggerWords(ch.TriggerWord)))
 					}
 					if body.AgentID != nil {
+						// Who answers now, by the agent's own name, read back
+						// only for this table: its id when that fails.
+						answerer := body.AgentID.String()
+						if a, err := cli.Result(api.GetAgentWithResponse(cmd.Context(), team, *body.AgentID)); err == nil {
+							answerer = a.Name
+						}
 						what = append(what, opts.Styles.Muted.Render("answered by ")+cli.Safe(answerer))
 					}
 					table.Row(opts.Styles.OK.Render("updated"), opts.Styles.Value.Render(ch.Name),

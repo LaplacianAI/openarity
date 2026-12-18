@@ -273,7 +273,7 @@ func (h *handler) approve(w http.ResponseWriter, r *http.Request) {
 	// store asks, in the transaction and only then, whether the caller may
 	// read every conversation in the team.
 	mayReadAll := func(ctx context.Context) (bool, error) {
-		return h.authz.Can(ctx, u, authz.Action("session:read_all"), authz.Resource{TeamID: channel.TeamID})
+		return h.authz.Can(ctx, u, api.ReadEveryConversation, authz.Resource{TeamID: channel.TeamID})
 	}
 
 	// The write names the holder that was checked, so a binding moved since

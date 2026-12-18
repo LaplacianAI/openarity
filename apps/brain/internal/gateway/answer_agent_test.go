@@ -237,12 +237,20 @@ func TestWhoAnswersIsInOrder(t *testing.T) {
 			if c.ConversationsAgent {
 				s.AgentID = &conversation
 			}
-			// The channel's agent: its bot's, or a custom channel's default,
-			// which the gateway reads alike.
-			var ch Channel
-			if c.ChannelsAgent {
-				ch.AgentID = &bots
+			// The channel as the gateway takes a message for it
+			// (Target.Inbox): its bot's agent, or a custom channel's default.
+			target := Target{Channel: db.Channel{ID: uuid.New(), Provider: "slack"}, Bot: &db.Bot{ID: uuid.New()}}
+			if c.Custom {
+				target = Target{Channel: db.Channel{ID: uuid.New(), Provider: "custom"}}
 			}
+			if c.ChannelsAgent {
+				if c.Custom {
+					target.Channel.DefaultAgentID = &bots
+				} else {
+					target.Bot.AgentID = &bots
+				}
+			}
+			ch := target.Inbox()
 			want := map[storetest.Answerer]answerer{
 				storetest.Nobody:             {},
 				storetest.Builder:            {builder: true},
@@ -357,9 +365,9 @@ func TestAMessageWhoseBotIsGoneIsKeptAndToldWhy(t *testing.T) {
 func TestTheUnansweredReasonsKeepTheWordsTheDashboardReads(t *testing.T) {
 	t.Parallel()
 	for reason, phrase := range map[string]string{
-		MayNotStart:    "may not start runs",
-		NoAgentAnswers: "no agent answers",
-		NoBuilderModel: "no model",
+		mayNotStart:    "may not start runs",
+		noAgentAnswers: "no agent answers",
+		noBuilderModel: "no model",
 	} {
 		if !strings.Contains(reason, phrase) {
 			t.Errorf("%q lost %q, which the dashboard matches", reason, phrase)

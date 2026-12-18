@@ -64,8 +64,6 @@ func TestAChannelIsGivenAnotherAgent(t *testing.T) {
 		})
 	}
 
-	// null beside another change is no change of agent: the other is made,
-	// and the agent stays.
 	// An edit that leaves agent_id out keeps the agent, on a custom channel's
 	// default and a bot's alike: only what was sent changes.
 	t.Run("left out", func(t *testing.T) {
@@ -101,6 +99,8 @@ func TestAChannelIsGivenAnotherAgent(t *testing.T) {
 		}
 	})
 
+	// null beside another change is no change of agent: the other is made,
+	// and the agent stays.
 	t.Run("null beside another change", func(t *testing.T) {
 		t.Parallel()
 		was := uuid.New()

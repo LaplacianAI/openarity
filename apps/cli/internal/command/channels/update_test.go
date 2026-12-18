@@ -266,6 +266,35 @@ const triageAgents = `{"items":[{"id":"` + testAgentID + `","team_id":"` + teamI
   "kind":"custom","model":{"name":"m","max_tokens":1024},"pattern":"react",
   "created_at":"2026-10-01T00:00:00Z","updated_at":"2026-10-01T00:00:00Z"}]}`
 
+// The agent's name is read back only for the table: JSON asks nothing more,
+// and a read-back that fails says the agent's id rather than failing.
+func TestUpdateReadsTheAgentBackOnlyForItsTable(t *testing.T) {
+	t.Run("json", func(t *testing.T) {
+		script := clitest.Routes(t, updateRoutes(clitest.Reply{Status: http.StatusOK, Body: updated("")}))
+		if out, err := clitest.Execute(t, commands, "channels", "update", "platform", "support", "--agent", testAgentID, "-o", "json"); err != nil {
+			t.Fatalf("channels update --agent -o json: %v\n%s", err, out)
+		}
+		for _, c := range script.All() {
+			if c.Method == http.MethodGet && strings.Contains(c.Path, "/agents/") {
+				t.Errorf("read the agent back for JSON: %s %s", c.Method, c.Path)
+			}
+		}
+	})
+
+	t.Run("a failed read-back", func(t *testing.T) {
+		routes := updateRoutes(clitest.Reply{Status: http.StatusOK, Body: updated("")})
+		routes["GET /teams/{id}/agents/{agentID}"] = clitest.Reply{Status: http.StatusInternalServerError, Body: "boom"}
+		clitest.Routes(t, routes)
+		out, err := clitest.Execute(t, commands, "channels", "update", "platform", "support", "--agent", testAgentID)
+		if err != nil {
+			t.Fatalf("channels update --agent: %v\n%s", err, out)
+		}
+		if !strings.Contains(out, "answered by "+testAgentID) {
+			t.Errorf("output does not fall back to the agent's id:\n%s", out)
+		}
+	})
+}
+
 // triageAgent is triage as the brain reads it back.
 const triageAgent = `{"id":"` + testAgentID + `","team_id":"` + teamID + `","name":"triage",
   "kind":"custom","model":{"name":"m","max_tokens":1024},"pattern":"react",

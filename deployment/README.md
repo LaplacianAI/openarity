@@ -829,21 +829,27 @@ helm install authentik authentik/authentik -f your-values.yaml
 
 The brain's side is the same three settings as above, in `configmap.yaml`.
 
-## Upgrading across 20261231093300
+## Upgrade notes
 
-Most migrations add before they take away, so a new brain can roll beside an
-old one. This one does not: `20261231093300` drops `channels.answers_in` and
-`channels.trigger_word`, which a brain from before it reads and writes on
-every channel, and `20261231093650` makes every bot and custom channel name
-an agent, which an older brain does not. Stop every process running the old
-image (`brain`, `worker`, and `whatsapp` where it runs), migrate, then start
-the new image. Do not roll it.
+Most releases need nothing beyond deploying the new image: a migration adds
+before it takes away, so a new brain can roll beside an old one. A release
+that cannot is listed here, newest first, with what to do.
 
-Before it, both of these must return no rows. The first lists the teams that
-stop `20261231093650`, each needing an agent for its channels first
-(`team_settings.hub_agent_id` is enough); the second, the teams whose
-dashboard conversations would be left answered by nobody. Run them on the
-schema before the upgrade:
+### Upgrading across 20261231093300
+
+`20261231093300` drops `channels.answers_in` and `channels.trigger_word`,
+which a brain from before it reads and writes on every channel, and
+`20261231093650` makes every bot and custom channel name an agent, which an
+older brain does not. Stop every process running the old image (`brain`,
+`worker`, and `whatsapp` where it runs), migrate, then start the new image.
+Do not roll it.
+
+Before it, on the schema as it is, the first query must return no rows: each
+team it lists stops `20261231093650` until its channels have an agent
+(`team_settings.hub_agent_id` is enough). The second is advisory: each team
+it lists has old dashboard conversations that `20261231093655` leaves with no
+agent, answered by nobody and told so. Give it a hub agent first to keep
+them answered.
 
 ```sql
 SELECT t.id FROM teams t
@@ -865,15 +871,32 @@ scheduling come only from its own settings (`delegation: team`, `web`,
 `browser`, `schedule`). Give it those before the upgrade if its channels
 relied on them.
 
-With compose:
+With compose, have the new image before stopping anything. The services in
+`docker-compose.yml` are built (`build:`, no `image:`), and `run` and `up`
+reuse whatever image is already built, so building first keeps an old brain
+from starting on the new schema and the migration from running the old
+code:
 
 ```sh
-docker compose -f deployment/docker-compose.yml --profile brain --profile whatsapp stop brain worker whatsapp
-docker compose -f deployment/docker-compose.yml --profile brain run --rm migrate
-docker compose -f deployment/docker-compose.yml --profile brain up -d brain worker
+c="docker compose -f deployment/docker-compose.yml --profile brain --profile whatsapp"
+$c build migrate brain worker whatsapp
+$c stop brain worker whatsapp
+$c run --rm migrate
+$c up -d brain worker whatsapp
 ```
 
-Add `--profile whatsapp` and `whatsapp` to the last line where it runs.
+From the published image, add the image file, which pulls every time
+(`BRAIN_TAG` pins a tag):
+
+```sh
+c="docker compose -f deployment/docker-compose.yml -f deployment/docker-compose.image.yml --profile brain --profile whatsapp"
+$c pull migrate brain worker whatsapp
+$c stop brain worker whatsapp
+$c run --rm migrate
+$c up -d brain worker whatsapp
+```
+
+Leave `whatsapp` and `--profile whatsapp` out where it does not run.
 
 On Kubernetes, where the init container migrates as each pod starts:
 
@@ -882,10 +905,11 @@ kubectl scale deploy/brain deploy/brain-worker --replicas=0
 kubectl apply -f deployment/k8s/deployment.yaml -f deployment/k8s/worker.yaml
 ```
 
-`deployment/staging/deploy.sh` migrates and then replaces the brain, the
-worker and the WhatsApp process at once, so the old image is up only while
-the migration runs; a channel's message in those seconds fails, and the
-platforms that retry deliver it again.
+`deployment/staging/deploy.sh` stops nothing first: it migrates, then
+recreates the brain, the worker and the WhatsApp process. The old image keeps
+serving from the migration until the recreate, on the new schema, so a
+channel's message in that window can fail; the platforms that retry deliver
+it again.
 
 Afterwards, every channel of a provider with bots has one:
 

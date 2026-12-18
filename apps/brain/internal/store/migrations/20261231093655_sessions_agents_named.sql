@@ -17,14 +17,14 @@ DECLARE
     -- on from there by the primary key, rather than every batch scanning
     -- sessions from the start.
     batch uuid[];
-    after uuid := '00000000-0000-0000-0000-000000000000';
+    last_id uuid := '00000000-0000-0000-0000-000000000000';
 BEGIN
     LOOP
         SELECT array_agg(id ORDER BY id) INTO batch FROM (
             SELECT y.id FROM sessions y
             JOIN channels yc ON yc.id = y.channel_id AND yc.provider = 'dashboard'
             JOIN team_settings ys ON ys.team_id = y.team_id AND ys.hub_agent_id IS NOT NULL
-            WHERE y.id > after AND y.agent_id IS NULL AND NOT y.builder
+            WHERE y.id > last_id AND y.agent_id IS NULL AND NOT y.builder
               AND y.schedule_id IS NULL AND y.watcher_id IS NULL
             ORDER BY y.id
             LIMIT 5000) q;
@@ -32,7 +32,7 @@ BEGIN
         UPDATE sessions x SET agent_id = s.hub_agent_id
         FROM team_settings s
         WHERE x.id = ANY (batch) AND s.team_id = x.team_id AND x.agent_id IS NULL;
-        after := batch[array_upper(batch, 1)];
+        last_id := batch[array_upper(batch, 1)];
         COMMIT;
     END LOOP;
 END;
