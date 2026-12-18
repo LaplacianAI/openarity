@@ -78,9 +78,9 @@ app answers in one workspace: the one whose channel its Request URL names.
 Events from its installs in other workspaces reach that channel too, signed
 alike, and are dropped there, since each names its own install's bot user.
 To answer in another workspace, make an app for it. In a channel two
-workspaces share (Slack Connect), Slack sends one message once, for one of
-the installs, so it may be dropped even though this workspace's app is in
-the channel too.
+workspaces share (Slack Connect), Slack names one install on each event; when
+it names the other workspace's, the event is dropped here even though this
+workspace's app is in the channel too.
 
 ## Telegram
 

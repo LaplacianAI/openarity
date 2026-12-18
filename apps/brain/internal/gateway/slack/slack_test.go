@@ -301,41 +301,55 @@ func TestAnEventIsReadOnlyForThisChannelsInstall(t *testing.T) {
 	file := `{"type":"message","subtype":"file_share","channel":"D024BE91L","user":"U2147483697","text":"see",` +
 		`"ts":"1763544603.000600","channel_type":"im","files":[{"id":"F0S43PZDF","name":"r.pdf","mimetype":"application/pdf",` +
 		`"size":3,"mode":"hosted","url_private_download":"https://files.slack.com/files-pri/T0OTHER11-F0S43PZDF/download/r.pdf"}]}`
-	for name, c := range map[string]struct {
-		event, auths string
-		read         bool
+	for _, c := range []struct {
+		name, event, auths string
+		read               bool
 	}{
-		"ours":                      {dm, "[" + ours + "]", true},
-		"another install's":         {dm, "[" + theirs + "]", false},
-		"no authorizations":         {dm, "", true},
-		"an empty list":             {dm, "[]", true},
-		"ours, second of two":       {dm, "[" + theirs + "," + ours + "]", true},
-		"none of several ours":      {dm, "[" + theirs + `,{"user_id":"U0THIRD"}]`, false},
-		"a blank user":              {dm, `[{"team_id":"T061EG9R6"}]`, false},
-		"our user, another case":    {dm, `[{"user_id":"u0bot1234"}]`, false},
-		"another's mention of ours": {mentionsUs, "[" + theirs + "]", false},
-		"another's thread reply":    {reply, "[" + theirs + "]", false},
-		"another's file":            {file, "[" + theirs + "]", false},
+		{"ours", dm, "[" + ours + "]", true},
+		{"another install's", dm, "[" + theirs + "]", false},
+		{"no authorizations", dm, "", true},
+		{"null authorizations", dm, "null", true},
+		{"an empty list", dm, "[]", true},
+		{"ours, second of two", dm, "[" + theirs + "," + ours + "]", true},
+		{"none of several is ours", dm, "[" + theirs + `,{"user_id":"U0THIRD"}]`, false},
+		{"only a blank user, ours known", dm, `[{"team_id":"T061EG9R6"}]`, false},
+		{"our user in another case", dm, `[{"user_id":"u0bot1234"}]`, false},
+		{"our mention of ours", mentionsUs, "[" + ours + "]", true},
+		{"another's mention of ours", mentionsUs, "[" + theirs + "]", false},
+		{"our thread reply", reply, "[" + ours + "]", true},
+		{"another's thread reply", reply, "[" + theirs + "]", false},
+		{"our file", file, "[" + ours + "]", true},
+		{"another's file", file, "[" + theirs + "]", false},
 	} {
-		got, err := slack.New().Parse(request(envelopeWith(c.event, c.auths)), creds())
-		if err != nil {
-			t.Errorf("%s: Parse: %v", name, err)
-			continue
-		}
-		if read := len(got.Messages) == 1; read != c.read {
-			t.Errorf("%s: read %v (%+v), want %v", name, read, got, c.read)
-		}
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := slack.New().Parse(request(envelopeWith(c.event, c.auths)), creds())
+			if err != nil {
+				t.Fatalf("Parse: %v", err)
+			}
+			if read := len(got.Messages) == 1; read != c.read {
+				t.Errorf("read %v (%+v), want %v", read, got, c.read)
+			}
+		})
 	}
 
-	// With no bot user known, a blank one is nobody's: dropped.
+	// With no bot user known, a blank one is nobody's: dropped. The only
+	// case the non-blank check decides, since a known bot user is never
+	// blank.
 	noBot := creds()
 	delete(noBot, slack.KeyBotUserID)
 	if got, err := slack.New().Parse(request(envelopeWith(dm, `[{"team_id":"T061EG9R6"}]`)), noBot); err != nil || len(got.Messages) != 0 {
 		t.Errorf("Parse with no bot user and a blank one = %+v, %v; want nothing read", got, err)
 	}
+	// Authorizations that are not a list are not Slack's envelope: refused,
+	// as any body that does not decode is.
+	if _, err := slack.New().Parse(request(envelopeWith(dm, `"x"`)), creds()); err == nil {
+		t.Error("Parse with authorizations that are a string = nil error, want it refused")
+	}
 	// A URL check is answered whoever's install it names.
-	check := `{"type":"url_verification","challenge":"3eZbrw1aBm2rZgRNFdxV2595E9CY3gmdALWMmHkvFXO7tYXAYM8P","authorizations":[` + theirs + `]}`
-	if got, err := slack.New().Parse(request(check), creds()); err != nil || string(got.Ack) == "" {
+	const challenge = "3eZbrw1aBm2rZgRNFdxV2595E9CY3gmdALWMmHkvFXO7tYXAYM8P"
+	check := `{"type":"url_verification","challenge":"` + challenge + `","authorizations":[` + theirs + `]}`
+	if got, err := slack.New().Parse(request(check), creds()); err != nil || string(got.Ack) != challenge {
 		t.Errorf("url_verification = %+v, %v; want the challenge echoed", got, err)
 	}
 }

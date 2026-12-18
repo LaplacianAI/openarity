@@ -166,12 +166,12 @@ type file struct {
 // maxChallenge bounds the challenge echoed back: Slack's are short.
 const maxChallenge = 256
 
-// Parse reads the URL check Slack sends when a Request URL is saved, and new
-// messages; on the interactivity route, a tap on an approval's button and the
-// decline modal's submission. Edits, deletes, joins and our own bot's messages are nothing to
-// do, and so is a message at the top of a channel that does not name the
-// bot: a mention there starts a thread, so no conversation would ever read
-// what was said around it.
+// Parse reads the URL check Slack sends when a Request URL is saved, and
+// new messages; on the interactivity route, a tap on an approval's button
+// and the decline modal's submission. Edits, deletes, joins and our own
+// bot's messages are nothing to do, and so is a message at the top of a
+// channel that does not name the bot: a mention there starts a thread, so
+// no conversation would ever read what was said around it.
 //
 // An event for another workspace's install of the same app is nothing to do
 // here either: it is not this channel's.
