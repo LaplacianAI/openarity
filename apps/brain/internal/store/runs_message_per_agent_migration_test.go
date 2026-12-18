@@ -87,7 +87,8 @@ func TestTheRunsMessageKeyReplacesAnInvalidOne(t *testing.T) {
 }
 
 // Down while a message has started two agents' runs fails, and leaves
-// runs_message_key INVALID and not ready, so runs are written as before;
+// runs_message_key INVALID; with the duplicates there before the build, not
+// ready either, so runs are written as before;
 // once the later run lets go of the message it goes down, replacing it.
 func TestTheRunsMessageKeyGoesDownOnceOneRunPerMessage(t *testing.T) {
 	s := migrationStore(t)

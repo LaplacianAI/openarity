@@ -337,22 +337,22 @@ func TestAMessageFromBeforeAskedItsAnswerer(t *testing.T) {
 		t.Fatal(err)
 	}
 	quiet := f.say(t, s, "asked no one", false)
+	other := insertAgent(t, s, f.team, "auditor")
 	for _, c := range []struct {
 		name    string
 		message uuid.UUID
+		agent   *uuid.UUID
 		builder bool
 		want    bool
 	}{
-		{"asked", asked, false, true},
-		{"taken by a run", taken, false, true},
-		{"asked, of the builder", asked, true, true},
-		{"asked no one", quiet, false, false},
-		{"not there", uuid.New(), false, false},
+		{name: "asked", message: asked, agent: &f.agent, want: true},
+		{name: "taken by a run", message: taken, agent: &f.agent, want: true},
+		{name: "asked, of another agent", message: asked, agent: &other, want: true},
+		{name: "asked, of the builder", message: asked, builder: true, want: true},
+		{name: "asked no one", message: quiet, agent: &f.agent, want: false},
+		{name: "not there", message: uuid.New(), agent: &f.agent, want: false},
 	} {
-		arg := db.MessageAsksAnswererParams{MessageID: c.message, SessionID: f.session, AgentID: &f.agent}
-		if c.builder {
-			arg.AgentID, arg.Builder = nil, true
-		}
+		arg := db.MessageAsksAnswererParams{MessageID: c.message, SessionID: f.session, AgentID: c.agent, Builder: c.builder}
 		got, err := s.MessageAsksAnswerer(t.Context(), arg)
 		if err != nil || got != c.want {
 			t.Errorf("%s: asked = %v, %v; want %v", c.name, got, err, c.want)

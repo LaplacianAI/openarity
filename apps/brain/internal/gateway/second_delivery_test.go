@@ -273,6 +273,7 @@ func TestARepeatNoOneAnswersIsNotClaimed(t *testing.T) {
 
 	store := newInboxStore()
 	a, _ := botsOf(store)
+	delete(store.botAgent, *a.BotID)
 	a.AgentID = nil
 	inbox := inboxFor(store)
 	msg := delivery("m-1", "the invoice")
@@ -308,13 +309,37 @@ func TestARepeatOfAMessageFromBeforeIsARetry(t *testing.T) {
 	if err := inbox.Deliver(t.Context(), a, []Delivery{msg}); err != nil {
 		t.Fatalf("Deliver through a: %v", err)
 	}
+	// a's run is a's agent's: b's has none at work to steer.
+	store.named[store.created[0].ID] = true
 	message := store.ids[a.ID.String()+"/m-1"]
 	delete(store.askedBots, message)
 	store.fromBefore = map[uuid.UUID]bool{message: true}
 	if err := inbox.Deliver(t.Context(), b, []Delivery{msg}); err != nil {
 		t.Fatalf("Deliver through b: %v", err)
 	}
-	if len(store.created) != 1 {
-		t.Errorf("%d runs, want the first delivery's only", len(store.created))
+	if len(store.created) != 1 || len(store.steers) != 0 {
+		t.Errorf("%d runs, %d steers; want the first delivery's run only", len(store.created), len(store.steers))
+	}
+}
+
+// A message with no ask row that is not from before, delivered through a
+// second bot, asks that bot's agent: its own run.
+func TestARepeatOfAMessageAskingNoOneByRowAsksTheSecondBot(t *testing.T) {
+	t.Parallel()
+
+	store := newInboxStore()
+	a, b := botsOf(store)
+	msg := delivery("m-1", "both of you, the invoices")
+	inbox := inboxFor(store)
+	if err := inbox.Deliver(t.Context(), a, []Delivery{msg}); err != nil {
+		t.Fatalf("Deliver through a: %v", err)
+	}
+	store.named[store.created[0].ID] = true
+	delete(store.askedBots, store.ids[a.ID.String()+"/m-1"])
+	if err := inbox.Deliver(t.Context(), b, []Delivery{msg}); err != nil {
+		t.Fatalf("Deliver through b: %v", err)
+	}
+	if len(store.created) != 2 || store.created[1].BotID == nil || *store.created[1].BotID != *b.BotID {
+		t.Errorf("runs %+v; want a second, b's", store.created)
 	}
 }

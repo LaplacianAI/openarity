@@ -190,6 +190,7 @@ SELECT greatest(0,
   - (SELECT count(*) FROM runs root
      JOIN messages m ON m.session_id = root.session_id AND m.received_at >= root.created_at
      WHERE root.id = $1::uuid AND m.id IS DISTINCT FROM root.message_id
+       -- legacy-asks: messages.consumed_by, for a message from before.
        AND (m.consumed_by IN (SELECT r.id FROM runs r WHERE r.root_run_id = root.id)
          OR EXISTS (SELECT 1 FROM message_asks a JOIN runs r ON r.id = a.consumed_by
                     WHERE a.message_id = m.id AND r.root_run_id = root.id)))

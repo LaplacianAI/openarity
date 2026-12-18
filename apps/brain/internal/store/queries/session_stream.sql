@@ -71,6 +71,7 @@ WITH asked AS (
     WHERE r.id = sqlc.arg('run_id')::uuid
     ON CONFLICT (message_id, transcript) DO NOTHING
 )
+    -- legacy-asks: messages.asks, written for the reads that knew only it.
 UPDATE messages SET asks = true WHERE id = sqlc.arg('message_id')::uuid;
 
 -- Whether a message already asks whoever answers it on this delivery (the
@@ -119,6 +120,7 @@ WITH me AS (
 ),
 pending AS (
     SELECT p.id, p.session_seq FROM messages p, me
+    -- legacy-asks: p.asks, which every ask sets too.
     WHERE p.session_id = me.session_id AND p.asks
       AND (sqlc.narg('only')::uuid IS NULL OR p.id = sqlc.narg('only')::uuid)
       AND (sqlc.narg('up_to')::timestamptz IS NULL OR p.received_at <= sqlc.narg('up_to')::timestamptz)
@@ -140,12 +142,13 @@ asked AS (
     WHERE a.message_id = pending.id AND a.transcript = me.reads AND a.consumed_by IS NULL
     RETURNING a.message_id
 ),
+    -- legacy-asks: messages.consumed_by, the first run to take it.
 first AS (
     UPDATE messages m SET consumed_by = coalesce(m.consumed_by, sqlc.arg('run_id')::uuid)
     WHERE m.id IN (SELECT message_id FROM asked)
     RETURNING m.id, m.session_seq
 ),
--- legacy-asks: what pending took by the legacy branch.
+    -- legacy-asks: what pending took by the legacy branch.
 legacy AS (
     UPDATE messages m SET consumed_by = sqlc.arg('run_id')::uuid
     FROM pending

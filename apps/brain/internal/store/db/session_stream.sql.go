@@ -222,6 +222,7 @@ WITH me AS (
 ),
 pending AS (
     SELECT p.id, p.session_seq FROM messages p, me
+    -- legacy-asks: p.asks, which every ask sets too.
     WHERE p.session_id = me.session_id AND p.asks
       AND ($2::uuid IS NULL OR p.id = $2::uuid)
       AND ($3::timestamptz IS NULL OR p.received_at <= $3::timestamptz)
@@ -241,11 +242,13 @@ asked AS (
     WHERE a.message_id = pending.id AND a.transcript = me.reads AND a.consumed_by IS NULL
     RETURNING a.message_id
 ),
+    -- legacy-asks: messages.consumed_by, the first run to take it.
 first AS (
     UPDATE messages m SET consumed_by = coalesce(m.consumed_by, $1::uuid)
     WHERE m.id IN (SELECT message_id FROM asked)
     RETURNING m.id, m.session_seq
 ),
+    -- legacy-asks: what pending took by the legacy branch.
 legacy AS (
     UPDATE messages m SET consumed_by = $1::uuid
     FROM pending
@@ -286,7 +289,6 @@ type ConsumeMessagesParams struct {
 // keeps the first run to take one, for the reads that knew only that.
 // Each taken once: the update reads consumed_by again under the row's lock,
 // so a run of the same transcript that took it meanwhile keeps it.
-// legacy-asks: what pending took by the legacy branch.
 func (q *Queries) ConsumeMessages(ctx context.Context, arg ConsumeMessagesParams) (int64, error) {
 	result, err := q.db.Exec(ctx, consumeMessages,
 		arg.RunID,
@@ -652,6 +654,7 @@ WITH asked AS (
     WHERE r.id = $2::uuid
     ON CONFLICT (message_id, transcript) DO NOTHING
 )
+    -- legacy-asks: messages.asks, written for the reads that knew only it.
 UPDATE messages SET asks = true WHERE id = $1::uuid
 `
 
