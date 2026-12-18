@@ -171,11 +171,12 @@ LAN_IP=$(hostname -I | cut -d' ' -f1)   # Linux
 echo "$LAN_IP"
 ```
 
-Put it in `deployment/.env`. Every published port moves with it, and the
-compose files still default to loopback for anyone who does not set it:
+Put it in `deployment/.env`, as the address `LAN_IP` holds. Every published
+port moves with it, and the compose files still default to loopback for anyone
+who does not set it:
 
 ```sh
-BIND_ADDR=<your LAN address>
+BIND_ADDR=192.168.1.20
 ```
 
 This does expose authentik and Postgres to your network for as long as the
@@ -212,7 +213,7 @@ The UI works, but three fields decide whether login succeeds and two of them
 are easy to miss. Doing it over the API makes them explicit:
 
 ```sh
-TOKEN=$(sed -n 's/^AUTHENTIK_BOOTSTRAP_TOKEN=//p' .env)
+TOKEN=$(sed -n 's/^AUTHENTIK_BOOTSTRAP_TOKEN=//p' .env | tail -1)
 HOST=http://$LAN_IP:9000
 
 # The flows and the signing certificate authentik ships with.
@@ -269,10 +270,12 @@ curl -s "$HOST/application/o/openarity/.well-known/openid-configuration" | jq .i
 ```sh
 # Unquoted heredoc: $LAN_IP has to expand, because compose reads .env
 # literally and would take the variable name as the address.
+CLIENT_ID=$(curl -s -H "Authorization: Bearer $TOKEN" \
+  "$HOST/api/v3/providers/oauth2/?name=openarity" | jq -r '.results[0].client_id')
 cat >> .env <<EOF
 OPENARITY_OIDC_ENABLED=true
 OPENARITY_OIDC_ISSUER=http://$LAN_IP:9000/application/o/openarity/
-OPENARITY_OIDC_AUDIENCE=<the provider's client ID>
+OPENARITY_OIDC_AUDIENCE=$CLIENT_ID
 OPENARITY_SUPER_ADMINS=akadmin
 OPENARITY_DEV_TOKEN=
 EOF
@@ -539,7 +542,7 @@ key, and so does a provider reached directly:
 
 ```sh
 OPENARITY_EMBEDDING_BASE_URL=https://api.openai.com/v1
-OPENARITY_EMBEDDING_API_KEY=<the key>
+OPENARITY_EMBEDDING_API_KEY=sk-your-key
 OPENARITY_EMBEDDING_MODEL=text-embedding-3-small
 OPENARITY_EMBEDDING_DIMENSIONS=1536    # the model's own width; the brain does not ask for a shorter one
 ```
@@ -580,9 +583,11 @@ about a minute and a half of the worker starting, and one a minute after that.
 
 ### Rebuilding
 
+Every team, or one, with `TEAM_ID` set to its id:
+
 ```sh
 docker compose -f docker-compose.yml run --rm --no-deps brain graph rebuild
-docker compose -f docker-compose.yml run --rm --no-deps brain graph rebuild --team <id>
+docker compose -f docker-compose.yml run --rm --no-deps brain graph rebuild --team "$TEAM_ID"
 ```
 
 A rebuild drops a team's graph and builds it again from Postgres, embedding
@@ -604,12 +609,12 @@ Two things the worker's log says, and what they mean:
 
 The hub's `web_search` asks the provider a team chooses in its settings:
 Brave, Tavily or Firecrawl with a key, or a SearXNG of your own with none.
-`make searxng` runs one:
+`make searxng` runs one, here for the team `platform`:
 
 ```sh
 openssl rand -hex 32                      # SEARXNG_SECRET in .env
 make searxng
-oa teams settings set <team> --search searxng --search-url http://searxng:8080
+oa teams settings set platform --search searxng --search-url http://searxng:8080
 ```
 
 The worker refuses to dial a private address unless
@@ -893,8 +898,9 @@ pin `BRAIN_TAG` first, as `deploy.sh` pins a digest: with `latest`, a merge
 between two steps would run the migration and the brain from different
 images. The tag is `sha-` and a full 40-character commit, which the recipe
 below holds as a placeholder: put in the release's commit. Only a commit to
-`main` that touched the brain publishes an image (see [Images](#images)); when
-the release's did not, use the last one before it that did.
+`main` that touched what the image is built from publishes one (see
+[Images](#images)); when the release's did not, use the last one before it
+that did.
 
 ```sh
 export COMPOSE_FILE=deployment/docker-compose.yml:deployment/docker-compose.image.yml
@@ -947,8 +953,9 @@ signs in only over HTTPS, or at 127.0.0.1.
 
 ## Images
 
-Every push to `main` that touches the brain publishes one, built from the
-`Dockerfile` here by
+Every push to `main` that touches what the image is built from (the brain,
+the dashboard, the SDKs, the sandbox and their Dockerfiles: the workflow's
+`paths`) publishes one, built from the `Dockerfile` here by
 [`publish-image.yml`](../.github/workflows/publish-image.yml):
 
 ```text
