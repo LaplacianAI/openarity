@@ -45,32 +45,6 @@ func (byWhom) Stream(context.Context, agent.Request) (agent.Stream, error) {
 	return nil, errors.New("these runs do not stream")
 }
 
-// takesRequest is closed as m takes its nth request. The run's notes, its
-// delegates' reports, are taken just before each request reaches the model,
-// so a delegate held until then finishes after the root has read its notes
-// for that request: its report waits for the end of the turn rather than
-// being read in it.
-func takesRequest(m *scripted, nth int) chan struct{} {
-	done := make(chan struct{})
-	n := 0
-	m.onCall = func() {
-		if n++; n == nth {
-			close(done)
-		}
-	}
-	return done
-}
-
-// heldUntil blocks a delegate's model until ch is closed, for at most 10s.
-func heldUntil(t *testing.T, ch <-chan struct{}) {
-	t.Helper()
-	select {
-	case <-ch:
-	case <-time.After(10 * time.Second):
-		t.Error("the root never asked again")
-	}
-}
-
 // routed has the fixture's root answered by root and its delegates by
 // child, its delegates' approvals read every few milliseconds.
 func (f *execFixture) routed(t *testing.T, root, child *scripted) {
@@ -182,8 +156,7 @@ func TestAReportInBeforeTheTurnEndsQueuesTheRootAtOnce(t *testing.T) {
 		turn{resp: answer("Billing is on it.", 10, 5).resp, release: release},
 		answer("Refunded: re_118.", 10, 5),
 	)
-	// The child answers only once the root's second request has taken its
-	// notes, so its report is in before the turn ends and not read in it.
+	// Held past the notes of the root's second request (see takesRequest).
 	child := newScripted(turn{resp: answer("re_118", 2, 2).resp, release: takesRequest(root, 2)})
 	f := newExecFixture(t, root)
 	f.teamLead(t)
@@ -480,20 +453,12 @@ func TestABackgroundDelegateThatPanicsIsFailed(t *testing.T) {
 }
 
 // A delegate in the background whose model panics is failed the same way:
-// the SDK ends its run, hold seals the panic, and its parent is woken. The
-// child's model is never asked again, so the lock its panic leaves held in
-// scripted is never wanted.
+// the SDK ends its run, hold seals the panic, and its parent is woken.
 func TestABackgroundDelegateWhoseModelPanicsIsFailed(t *testing.T) {
 	root := newScripted(callTool("call_1", "delegate", toBackground), answer("Billing is on it.", 10, 5))
-	child := newScripted()
-	// It panics only once the root's second request has taken its notes, so
-	// the root, not reading the failure in that turn, parks (or is parked and
-	// queued at once) and is woken for it.
-	second := takesRequest(root, 2)
-	child.onCall = func() {
-		heldUntil(t, second)
-		panic("boom: secret-token-123")
-	}
+	// Held past the notes of the root's second request (see takesRequest),
+	// so the root parks (or is parked and queued at once) and is woken.
+	child := newScripted(turn{release: takesRequest(root, 2), panic: "boom: secret-token-123"})
 	f := newExecFixture(t, root)
 	f.teamLead(t)
 	f.routed(t, root, child)
