@@ -300,10 +300,10 @@ describe("what keeps a question in sight", () => {
       held.set(id, fn);
       return id;
     }) as typeof window.setTimeout);
-    const clearSpy = vi.spyOn(window, "clearTimeout").mockImplementation((id?: number) => {
+    const clearSpy = vi.spyOn(window, "clearTimeout").mockImplementation(((id?: number) => {
       if (id !== undefined && held.delete(id)) return;
       realClear(id);
-    });
+    }) as typeof window.clearTimeout);
     await userEvent.click(first);
     const second = await waitFor(() => {
       const r = screen.getByRole("region", { name: "plan_desks wants to call a tool" });
