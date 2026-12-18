@@ -50,6 +50,9 @@ type turn struct {
 	delay time.Duration
 	// release, when set, holds the answer back until it is closed.
 	release chan struct{}
+	// panic, when set, is raised in place of the answer, after release and
+	// with no lock held.
+	panic any
 }
 
 type scripted struct {
@@ -58,7 +61,7 @@ type scripted struct {
 	calls  []agent.Request
 	called chan struct{}
 	// onCall, when set, runs as each request is taken, before it is
-	// answered.
+	// answered. It runs under mu, so it must not block.
 	onCall func()
 }
 
@@ -103,7 +106,30 @@ func (m *scripted) Complete(ctx context.Context, req agent.Request) (agent.Respo
 			return agent.Response{}, ctx.Err()
 		}
 	}
+	if t.panic != nil {
+		panic(t.panic)
+	}
 	return t.resp, t.err
+}
+
+// takesRequest returns a channel closed when m takes its nth request. It
+// sets m.onCall, replacing any set before; onCall runs under m.mu, which
+// guards the count.
+//
+// A run's notes, its background delegates' reports, are taken just before
+// each request reaches the model. A delegate whose turn has release set to
+// this channel finishes after the root has read its notes for that request,
+// so its report waits for the end of the root's turn rather than being read
+// in it.
+func takesRequest(m *scripted, nth int) chan struct{} {
+	done := make(chan struct{})
+	n := 0
+	m.onCall = func() {
+		if n++; n == nth {
+			close(done)
+		}
+	}
+	return done
 }
 
 func (*scripted) Stream(context.Context, agent.Request) (agent.Stream, error) {
