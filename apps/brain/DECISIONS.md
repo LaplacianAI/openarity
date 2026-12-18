@@ -920,6 +920,26 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   not which. The release is deployed with the old brain stopped, migrations
   first (`deployment/README.md`, "Upgrading across 20261231093300"), as
   `093300` drops columns old brains read.
+- **A message asks agents, one row each (`message_asks`), and each agent's
+  run takes only what asks it.** A message is stored once per channel; in a
+  chat several bots share it may ask several agents, and one
+  `messages.consumed_by` cannot say which took it. An ask is keyed by the
+  transcript the asked run's tree keeps (`run_steer_key` of its root), what a
+  run already names, so steers, catch-ups and consumption agree on whose it
+  is. `messages.asks` and `consumed_by` are still written (the first run to
+  take it), so a message from before the table, with no ask row, is taken by
+  any run of its session as before, every read takes either record, and a
+  rollback is a revert of code alone; no backfill. A platform's second
+  delivery of a stored message (Slack sends a thread's event to each app in
+  it) asks its own bot's agent, unless that agent is asked of it already,
+  the message was an answer or a choice, or the channel has no bots: those
+  stay the retries they are, and the repeat's fetched files are tombstoned.
+  A run is one per message per agent (`runs_message_transcript_key`), where
+  it was one per message. On WhatsApp the channel's bots share its one
+  device: a message goes to each bot whose word it holds, else to the one
+  with no word, each as a delivery of its own. Rejected: `consumed_by` as an
+  array (no per-agent pending state, every reader changes anyway) and a
+  message row per bot (a thread would show each message twice).
 - **A bot is an identity with its own credentials.** A channel's first bot
   shares the channel's id; any bot added after has an id of its own, and its
   secrets live at `teams/<team>/channels/<bot id>`. `gateway.SecretPath` is

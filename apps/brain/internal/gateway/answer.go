@@ -81,7 +81,7 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 
 	if root != nil {
 		active := *root
-		if err := q.MarkMessageAsks(ctx, messageID); err != nil {
+		if err := q.MarkMessageAsks(ctx, db.MarkMessageAsksParams{MessageID: messageID, RunID: active}); err != nil {
 			return outcome{}, fmt.Errorf("mark message %s as asking: %w", messageID, err)
 		}
 		if err := SteerTree(ctx, q, active, steer(m)); err != nil {
@@ -112,7 +112,7 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 	case err != nil:
 		return outcome{}, fmt.Errorf("start a run for %q: %w", m.ExternalID, err)
 	}
-	if err := q.MarkMessageAsks(ctx, messageID); err != nil {
+	if err := q.MarkMessageAsks(ctx, db.MarkMessageAsksParams{MessageID: messageID, RunID: id}); err != nil {
 		return outcome{}, fmt.Errorf("mark message %s as asking: %w", messageID, err)
 	}
 	if _, err := q.ConsumeMessages(ctx, db.ConsumeMessagesParams{RunID: id, Only: &messageID}); err != nil {

@@ -117,11 +117,15 @@ type inboxStore struct {
 	// messages, as the store was asked.
 	asked    []uuid.UUID
 	consumed []db.ConsumeMessagesParams
-	created  []db.CreateChannelRunParams
-	mayNot   bool
-	noModel  bool
-	runErr   error
-	inTx     bool
+	// runBot is the bot each run started through; askedBots the bots whose
+	// agents each message asks.
+	runBot    map[uuid.UUID]uuid.UUID
+	askedBots map[uuid.UUID]map[uuid.UUID]bool
+	created   []db.CreateChannelRunParams
+	mayNot    bool
+	noModel   bool
+	runErr    error
+	inTx      bool
 }
 
 func newInboxStore() *inboxStore {
@@ -297,12 +301,42 @@ func (f *inboxStore) CreateChannelRun(_ context.Context, arg db.CreateChannelRun
 	}
 	f.created = append(f.created, arg)
 	f.active[arg.SessionID] = arg.ID
+	if arg.BotID != nil {
+		if f.runBot == nil {
+			f.runBot = map[uuid.UUID]uuid.UUID{}
+		}
+		f.runBot[arg.ID] = *arg.BotID
+	}
 	return db.Run{ID: arg.ID, SessionID: arg.SessionID, MessageID: arg.MessageID, Hub: true, ReplyToChannel: true}, nil
 }
 
-func (f *inboxStore) MarkMessageAsks(_ context.Context, id uuid.UUID) error {
-	f.asked = append(f.asked, id)
+// MarkMessageAsks records the message as asking the agent of the run's
+// bot, as the store keys an ask by the run's transcript.
+func (f *inboxStore) MarkMessageAsks(_ context.Context, arg db.MarkMessageAsksParams) error {
+	f.asked = append(f.asked, arg.MessageID)
+	if bot, ok := f.runBot[arg.RunID]; ok {
+		if f.askedBots == nil {
+			f.askedBots = map[uuid.UUID]map[uuid.UUID]bool{}
+		}
+		if f.askedBots[arg.MessageID] == nil {
+			f.askedBots[arg.MessageID] = map[uuid.UUID]bool{}
+		}
+		f.askedBots[arg.MessageID][bot] = true
+	}
 	return nil
+}
+
+func (f *inboxStore) GetStoredMessage(_ context.Context, arg db.GetStoredMessageParams) (db.GetStoredMessageRow, error) {
+	key := arg.ChannelID.String() + "/" + arg.ExternalID
+	m, ok := f.stored[key]
+	if !ok {
+		return db.GetStoredMessageRow{}, pgx.ErrNoRows
+	}
+	return db.GetStoredMessageRow{ID: f.ids[key], SessionID: m.SessionID, Answer: m.Answer, Chose: m.Choice != nil}, nil
+}
+
+func (f *inboxStore) MessageAsksBotsAgent(_ context.Context, arg db.MessageAsksBotsAgentParams) (bool, error) {
+	return f.askedBots[arg.MessageID][arg.BotID], nil
 }
 
 // MarkMessageAnswer is a typed answer marked: the fake answers no typed

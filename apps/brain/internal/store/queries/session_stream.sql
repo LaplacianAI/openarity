@@ -58,37 +58,88 @@ WHERE r.id = ANY(sqlc.arg('ids')::uuid[])
   AND NOT EXISTS (SELECT 1 FROM run_events e WHERE e.run_id = r.id AND e.kind = 'finished')
 ORDER BY r.depth, r.id;
 
--- A message that asked for an answer: it started a run, or was steered into
--- one. Until a run takes it, it is pending.
+-- A message that asked an agent for an answer: it started a run of that
+-- agent, or was steered into one, run_id. It asks the agent by the
+-- transcript the run's tree keeps (run_steer_key of its root), so only a run
+-- of that agent takes it; asked twice of one agent, it is one ask. Until a
+-- run takes it, it is pending.
 -- name: MarkMessageAsks :exec
-UPDATE messages SET asks = true WHERE id = $1;
+WITH asked AS (
+    INSERT INTO message_asks (message_id, transcript)
+    SELECT sqlc.arg('message_id')::uuid, run_steer_key(root.transcript, root.id)
+    FROM runs r JOIN runs root ON root.id = r.root_run_id
+    WHERE r.id = sqlc.arg('run_id')::uuid
+    ON CONFLICT (message_id, transcript) DO NOTHING
+)
+UPDATE messages SET asks = true WHERE id = sqlc.arg('message_id')::uuid;
+
+-- Whether a message already asks the agent a bot speaks for, in the
+-- transcript that agent keeps in the session: a second delivery of the
+-- message through that bot is then the retry it is.
+-- name: MessageAsksBotsAgent :one
+SELECT EXISTS (
+    SELECT 1 FROM message_asks a
+    WHERE a.message_id = sqlc.arg('message_id')::uuid
+      AND a.transcript = (SELECT agent_transcript(sqlc.arg('session_id')::uuid, b.agent_id, false, false)
+                          FROM bots b WHERE b.id = sqlc.arg('bot_id')::uuid)
+)::bool AS asked;
 
 -- A typed message the brain read as an answer to a request: kept, so a
 -- notice can answer it, and out of the conversation as a tap is.
 -- name: MarkMessageAnswer :exec
 UPDATE messages SET answer = true WHERE id = $1;
 
--- A run taking pending messages of its session, oldest first, and saying so
--- in its events: the one given, the oldest one when first_only, or all of
--- them; with up_to, only those received by then (NULL leaves none out).
--- Taking none writes nothing. It takes any pending message of the session,
--- not only those sent to this run: that is right only while one top-level
--- run works there. Messages arrive only in a channel's conversation, which
--- keeps one (ActiveSessionRun, and POST /runs refusing it with
--- ErrChannelSession), so a conversation where two agents work holds none.
+-- A run taking pending messages of its session that ask its agent, oldest
+-- first, and saying so in its events: the one given, the oldest one when
+-- first_only, or all of them; with up_to, only those received by then (NULL
+-- leaves none out). Taking none writes nothing.
+--
+-- A message asks an agent by the transcript its tree keeps (message_asks):
+-- in a chat several bots share, each agent's run takes only what asks it.
+-- A message from before message_asks, asking with no row there, is taken by
+-- any run of its session, as every message was then. messages.consumed_by
+-- keeps the first run to take one, for the reads that knew only that.
 -- name: ConsumeMessages :execrows
-WITH taken AS (
-    UPDATE messages m SET consumed_by = sqlc.arg('run_id')::uuid
-    WHERE m.id IN (
-        SELECT p.id FROM messages p
-        JOIN runs r ON r.session_id = p.session_id
-        WHERE r.id = sqlc.arg('run_id')::uuid
-          AND p.asks AND p.consumed_by IS NULL
-          AND (sqlc.narg('only')::uuid IS NULL OR p.id = sqlc.narg('only')::uuid)
-          AND (sqlc.narg('up_to')::timestamptz IS NULL OR p.received_at <= sqlc.narg('up_to')::timestamptz)
-        ORDER BY p.session_seq
-        LIMIT CASE WHEN sqlc.arg('first_only')::bool THEN 1 END)
+WITH me AS (
+    SELECT r.session_id, run_steer_key(root.transcript, root.id) AS reads
+    FROM runs r JOIN runs root ON root.id = r.root_run_id
+    WHERE r.id = sqlc.arg('run_id')::uuid
+),
+pending AS (
+    SELECT p.id, p.session_seq FROM messages p, me
+    WHERE p.session_id = me.session_id AND p.asks
+      AND (sqlc.narg('only')::uuid IS NULL OR p.id = sqlc.narg('only')::uuid)
+      AND (sqlc.narg('up_to')::timestamptz IS NULL OR p.received_at <= sqlc.narg('up_to')::timestamptz)
+      AND (EXISTS (SELECT 1 FROM message_asks a
+                   WHERE a.message_id = p.id AND a.transcript = me.reads AND a.consumed_by IS NULL)
+        OR (p.consumed_by IS NULL AND NOT EXISTS (SELECT 1 FROM message_asks a WHERE a.message_id = p.id)))
+    ORDER BY p.session_seq
+    LIMIT CASE WHEN sqlc.arg('first_only')::bool THEN 1 END
+),
+-- Each taken once: the update reads consumed_by again under the row's lock,
+-- so a run of the same transcript that took it meanwhile keeps it.
+asked AS (
+    UPDATE message_asks a SET consumed_by = sqlc.arg('run_id')::uuid
+    FROM pending, me
+    WHERE a.message_id = pending.id AND a.transcript = me.reads AND a.consumed_by IS NULL
+    RETURNING a.message_id
+),
+first AS (
+    UPDATE messages m SET consumed_by = coalesce(m.consumed_by, sqlc.arg('run_id')::uuid)
+    WHERE m.id IN (SELECT message_id FROM asked)
     RETURNING m.id, m.session_seq
+),
+legacy AS (
+    UPDATE messages m SET consumed_by = sqlc.arg('run_id')::uuid
+    FROM pending
+    WHERE m.id = pending.id AND m.consumed_by IS NULL
+      AND NOT EXISTS (SELECT 1 FROM message_asks a WHERE a.message_id = m.id)
+    RETURNING m.id, m.session_seq
+),
+taken AS (
+    SELECT id, session_seq FROM first
+    UNION ALL
+    SELECT id, session_seq FROM legacy
 )
 INSERT INTO run_events (run_id, seq, kind, payload)
 SELECT sqlc.arg('run_id')::uuid,
@@ -278,7 +329,12 @@ WHERE c.session_seq IS NOT NULL
   AND (c.message_id IS NULL OR (
         c.message_id IS DISTINCT FROM me.message_id
         AND (taker.id IS NULL OR taker.status = 'cancelled'
-             OR coalesce(taker.transcript, taker.id::text) <> me.reads)))
+             OR coalesce(taker.transcript, taker.id::text) <> me.reads)
+        -- Nor what another run of this transcript took, in a chat several
+        -- agents share, where the first to take it is another's.
+        AND NOT EXISTS (SELECT 1 FROM message_asks a JOIN runs t ON t.id = a.consumed_by
+                        WHERE a.message_id = c.message_id AND t.status <> 'cancelled'
+                          AND coalesce(t.transcript, t.id::text) = me.reads)))
   AND (c.run_id IS NULL OR coalesce(root.transcript, root.id::text) IS DISTINCT FROM me.reads)
 ORDER BY c.session_seq DESC
 LIMIT sqlc.arg('max_rows');

@@ -78,10 +78,17 @@ WHERE a.channel_id = c.id
        OR a.heartbeat_at < now() - make_interval(secs => $2::float8))
 RETURNING a.channel_id, c.team_id, c.notify_strangers, b.id AS bot_id, b.answers_in, b.trigger_word, b.agent_id,
           a.state, a.jid, a.pair_seq, a.pair_seen, a.pair_method, a.pair_phone,
-          -- The words of the other channels linked to this number, '' for one
-          -- with none: every message reaches each, so the words decide which.
+          -- The channel's other bots on its one device, oldest first: a
+          -- message goes to each whose word it holds, or the wordless one.
+          coalesce((SELECT jsonb_agg(jsonb_build_object('id', ob.id, 'agent_id', ob.agent_id,
+                                                        'answers_in', ob.answers_in, 'trigger_word', ob.trigger_word)
+                                     ORDER BY ob.created_at, ob.id)
+                    FROM bots ob WHERE ob.channel_id = c.id AND ob.id <> c.id), '[]')::jsonb AS other_bots,
+          -- The words of every bot of the other channels linked to this
+          -- number, '' for one with none: every message reaches each, so the
+          -- words decide which.
           ARRAY(SELECT coalesce(ob.trigger_word, '')
-                FROM whatsapp_accounts o JOIN bots ob ON ob.id = o.channel_id
+                FROM whatsapp_accounts o JOIN bots ob ON ob.channel_id = o.channel_id
                 WHERE o.phone = a.phone AND o.channel_id <> a.channel_id)::text[] AS shared_words
 `
 
@@ -104,6 +111,7 @@ type LeaseWhatsAppAccountsRow struct {
 	PairSeen        int64
 	PairMethod      *string
 	PairPhone       *string
+	OtherBots       []byte
 	SharedWords     []string
 }
 
@@ -135,6 +143,7 @@ func (q *Queries) LeaseWhatsAppAccounts(ctx context.Context, arg LeaseWhatsAppAc
 			&i.PairSeen,
 			&i.PairMethod,
 			&i.PairPhone,
+			&i.OtherBots,
 			&i.SharedWords,
 		); err != nil {
 			return nil, err

@@ -375,7 +375,7 @@ func TestACancelledRootDropsItsTreesSteers(t *testing.T) {
 	root := c.working(t, s, "m1")
 	child := delegateOf(t, s, root, "billing")
 	sent := c.says(t, s, "m2", "stop that")
-	if err := s.MarkMessageAsks(t.Context(), sent); err != nil {
+	if err := s.MarkMessageAsks(t.Context(), db.MarkMessageAsksParams{MessageID: sent, RunID: root.ID}); err != nil {
 		t.Fatal(err)
 	}
 	if key := steerTree(t, s, root, "stop that"); key != child.String() {
@@ -411,7 +411,7 @@ func TestAMessageSentAfterTheCancelStartsARunOfItsOwn(t *testing.T) {
 	root := c.working(t, s, "m1")
 	child := delegateOf(t, s, root, "billing")
 	before := c.says(t, s, "m2", "stop that")
-	if err := s.MarkMessageAsks(t.Context(), before); err != nil {
+	if err := s.MarkMessageAsks(t.Context(), db.MarkMessageAsksParams{MessageID: before, RunID: root.ID}); err != nil {
 		t.Fatal(err)
 	}
 	steerTree(t, s, root, "stop that")
@@ -424,7 +424,7 @@ func TestAMessageSentAfterTheCancelStartsARunOfItsOwn(t *testing.T) {
 	backdateMessage(t, s, before, sentBefore)
 	backdateCancel(t, s, root.ID, cancelledAgo)
 	after := c.says(t, s, "m3", "do the summary instead")
-	if err := s.MarkMessageAsks(t.Context(), after); err != nil {
+	if err := s.MarkMessageAsks(t.Context(), db.MarkMessageAsksParams{MessageID: after, RunID: root.ID}); err != nil {
 		t.Fatal(err)
 	}
 	if key := steerTree(t, s, root, "do the summary instead"); key != child.String() {
@@ -627,7 +627,7 @@ func TestARootCancelledAgainLeavesNothingForTheNextRun(t *testing.T) {
 	}
 	backdateCancel(t, s, root.ID, cancelledAgo)
 	sent := c.says(t, s, "m2", "and this")
-	if err := s.MarkMessageAsks(t.Context(), sent); err != nil {
+	if err := s.MarkMessageAsks(t.Context(), db.MarkMessageAsksParams{MessageID: sent, RunID: root.ID}); err != nil {
 		t.Fatal(err)
 	}
 	steerTree(t, s, root, "and this")

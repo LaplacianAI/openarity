@@ -45,7 +45,9 @@ type Runs interface {
 	SteerTree(ctx context.Context, arg db.SteerTreeParams) (string, error)
 	CreateChannelRun(ctx context.Context, arg db.CreateChannelRunParams) (db.Run, error)
 	BuilderCanRun(ctx context.Context, teamID uuid.UUID) (bool, error)
-	MarkMessageAsks(ctx context.Context, id uuid.UUID) error
+	MarkMessageAsks(ctx context.Context, arg db.MarkMessageAsksParams) error
+	GetStoredMessage(ctx context.Context, arg db.GetStoredMessageParams) (db.GetStoredMessageRow, error)
+	MessageAsksBotsAgent(ctx context.Context, arg db.MessageAsksBotsAgentParams) (bool, error)
 	MarkMessageAnswer(ctx context.Context, id uuid.UUID) error
 	ConsumeMessages(ctx context.Context, arg db.ConsumeMessagesParams) (int64, error)
 	Superseding
@@ -360,10 +362,22 @@ func deliverOne(ctx context.Context, q Queries, ch Channel, m Delivery, from via
 		Mentions: mention.Encode(kept(m)),
 		Choice:   choiceRecord(m, p),
 	})
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return d, outcome{}, nil
+	if errors.Is(err, pgx.ErrNoRows) {
+		// Stored already: a retry, or the platform's delivery of the same
+		// message through another bot of the channel, as Slack sends an
+		// event to every app in a thread. The second asks its own agent.
+		if messageID, err = again(ctx, q, ch, session, m); err != nil || messageID == uuid.Nil {
+			return d, outcome{}, err
 		}
+		d.Message = messageID
+		out, err := answer(ctx, q, ch, session, m, t, messageID, from)
+		if err != nil {
+			return Delivered{}, outcome{}, err
+		}
+		d.Run, d.Steered, d.Unanswered = out.run, out.steered, out.unanswered
+		return d, out, nil
+	}
+	if err != nil {
 		return Delivered{}, outcome{}, fmt.Errorf("store message %q: %w", m.ExternalID, err)
 	}
 
@@ -427,4 +441,35 @@ func participant(m Delivery) *uuid.UUID {
 		return nil
 	}
 	return &m.UserID
+}
+
+// again is the stored message a delivery repeats, when the delivery is
+// another bot's and asks what the first did not: its id, else uuid.Nil for a
+// repeat to drop. Only a bot's delivery of a plain message goes on, in the
+// same chat, and only while that bot's agent is not asked of it yet: a
+// retry, an answer or a tap (one bot's own control), and what the agent was
+// already asked, are dropped as before. The repeat's files are already kept
+// on the first; those fetched again are tombstoned, as no row will name them.
+func again(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery) (uuid.UUID, error) {
+	if ch.BotID == nil || m.Answer != nil || m.Choice != nil {
+		return uuid.Nil, nil
+	}
+	stored, err := q.GetStoredMessage(ctx, db.GetStoredMessageParams{ChannelID: ch.ID, ExternalID: m.ExternalID})
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("read the stored message %q: %w", m.ExternalID, err)
+	}
+	if stored.Answer || stored.Chose || stored.SessionID != s.ID {
+		return uuid.Nil, nil
+	}
+	asked, err := q.MessageAsksBotsAgent(ctx, db.MessageAsksBotsAgentParams{MessageID: stored.ID, SessionID: s.ID, BotID: *ch.BotID})
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("whom message %s asks: %w", stored.ID, err)
+	}
+	if asked {
+		return uuid.Nil, nil
+	}
+	if err := tombstone(ctx, q, ch.TeamID, []Delivery{m}); err != nil {
+		return uuid.Nil, err
+	}
+	return stored.ID, nil
 }

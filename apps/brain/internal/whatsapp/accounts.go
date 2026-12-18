@@ -2,6 +2,7 @@ package whatsapp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"math/rand/v2"
@@ -265,7 +266,32 @@ func (a *Accounts) held(ctx context.Context, rows []db.LeaseWhatsAppAccountsRow)
 
 // settingsOf is what a lease says about answering on its channel.
 func settingsOf(r db.LeaseWhatsAppAccountsRow) settings {
-	return settings{notifyStrangers: r.NotifyStrangers, botID: r.BotID, answersIn: r.AnswersIn, triggerWord: r.TriggerWord, agentID: r.AgentID, sharedWords: r.SharedWords}
+	return settings{
+		notifyStrangers: r.NotifyStrangers, botID: r.BotID, answersIn: r.AnswersIn, triggerWord: r.TriggerWord,
+		agentID: r.AgentID, sharedWords: r.SharedWords, others: othersOf(r),
+	}
+}
+
+// othersOf is the channel's other bots, as the lease carries them; none
+// when they cannot be read, which the first bot answers for meanwhile.
+func othersOf(r db.LeaseWhatsAppAccountsRow) []db.Bot {
+	var rows []struct {
+		ID          uuid.UUID  `json:"id"`
+		AgentID     *uuid.UUID `json:"agent_id"`
+		AnswersIn   string     `json:"answers_in"`
+		TriggerWord *string    `json:"trigger_word"`
+	}
+	if len(r.OtherBots) == 0 || json.Unmarshal(r.OtherBots, &rows) != nil {
+		return nil
+	}
+	out := make([]db.Bot, 0, len(rows))
+	for _, b := range rows {
+		out = append(out, db.Bot{
+			ID: b.ID, TeamID: r.TeamID, ChannelID: r.ChannelID, AgentID: b.AgentID,
+			AnswersIn: b.AnswersIn, TriggerWord: b.TriggerWord,
+		})
+	}
+	return out
 }
 
 // open starts holding a channel, connecting the device it was linked to.

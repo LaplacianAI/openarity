@@ -128,7 +128,12 @@ WHERE c.session_seq IS NOT NULL
   AND (c.message_id IS NULL OR (
         c.message_id IS DISTINCT FROM me.message_id
         AND (taker.id IS NULL OR taker.status = 'cancelled'
-             OR coalesce(taker.transcript, taker.id::text) <> me.reads)))
+             OR coalesce(taker.transcript, taker.id::text) <> me.reads)
+        -- Nor what another run of this transcript took, in a chat several
+        -- agents share, where the first to take it is another's.
+        AND NOT EXISTS (SELECT 1 FROM message_asks a JOIN runs t ON t.id = a.consumed_by
+                        WHERE a.message_id = c.message_id AND t.status <> 'cancelled'
+                          AND coalesce(t.transcript, t.id::text) = me.reads)))
   AND (c.run_id IS NULL OR coalesce(root.transcript, root.id::text) IS DISTINCT FROM me.reads)
 ORDER BY c.session_seq DESC
 LIMIT $2
@@ -210,18 +215,44 @@ func (q *Queries) CatchUp(ctx context.Context, arg CatchUpParams) ([]CatchUpRow,
 }
 
 const consumeMessages = `-- name: ConsumeMessages :execrows
-WITH taken AS (
-    UPDATE messages m SET consumed_by = $1::uuid
-    WHERE m.id IN (
-        SELECT p.id FROM messages p
-        JOIN runs r ON r.session_id = p.session_id
-        WHERE r.id = $1::uuid
-          AND p.asks AND p.consumed_by IS NULL
-          AND ($2::uuid IS NULL OR p.id = $2::uuid)
-          AND ($3::timestamptz IS NULL OR p.received_at <= $3::timestamptz)
-        ORDER BY p.session_seq
-        LIMIT CASE WHEN $4::bool THEN 1 END)
+WITH me AS (
+    SELECT r.session_id, run_steer_key(root.transcript, root.id) AS reads
+    FROM runs r JOIN runs root ON root.id = r.root_run_id
+    WHERE r.id = $1::uuid
+),
+pending AS (
+    SELECT p.id, p.session_seq FROM messages p, me
+    WHERE p.session_id = me.session_id AND p.asks
+      AND ($2::uuid IS NULL OR p.id = $2::uuid)
+      AND ($3::timestamptz IS NULL OR p.received_at <= $3::timestamptz)
+      AND (EXISTS (SELECT 1 FROM message_asks a
+                   WHERE a.message_id = p.id AND a.transcript = me.reads AND a.consumed_by IS NULL)
+        OR (p.consumed_by IS NULL AND NOT EXISTS (SELECT 1 FROM message_asks a WHERE a.message_id = p.id)))
+    ORDER BY p.session_seq
+    LIMIT CASE WHEN $4::bool THEN 1 END
+),
+asked AS (
+    UPDATE message_asks a SET consumed_by = $1::uuid
+    FROM pending, me
+    WHERE a.message_id = pending.id AND a.transcript = me.reads AND a.consumed_by IS NULL
+    RETURNING a.message_id
+),
+first AS (
+    UPDATE messages m SET consumed_by = coalesce(m.consumed_by, $1::uuid)
+    WHERE m.id IN (SELECT message_id FROM asked)
     RETURNING m.id, m.session_seq
+),
+legacy AS (
+    UPDATE messages m SET consumed_by = $1::uuid
+    FROM pending
+    WHERE m.id = pending.id AND m.consumed_by IS NULL
+      AND NOT EXISTS (SELECT 1 FROM message_asks a WHERE a.message_id = m.id)
+    RETURNING m.id, m.session_seq
+),
+taken AS (
+    SELECT id, session_seq FROM first
+    UNION ALL
+    SELECT id, session_seq FROM legacy
 )
 INSERT INTO run_events (run_id, seq, kind, payload)
 SELECT $1::uuid,
@@ -239,14 +270,18 @@ type ConsumeMessagesParams struct {
 	FirstOnly bool
 }
 
-// A run taking pending messages of its session, oldest first, and saying so
-// in its events: the one given, the oldest one when first_only, or all of
-// them; with up_to, only those received by then (NULL leaves none out).
-// Taking none writes nothing. It takes any pending message of the session,
-// not only those sent to this run: that is right only while one top-level
-// run works there. Messages arrive only in a channel's conversation, which
-// keeps one (ActiveSessionRun, and POST /runs refusing it with
-// ErrChannelSession), so a conversation where two agents work holds none.
+// A run taking pending messages of its session that ask its agent, oldest
+// first, and saying so in its events: the one given, the oldest one when
+// first_only, or all of them; with up_to, only those received by then (NULL
+// leaves none out). Taking none writes nothing.
+//
+// A message asks an agent by the transcript its tree keeps (message_asks):
+// in a chat several bots share, each agent's run takes only what asks it.
+// A message from before message_asks, asking with no row there, is taken by
+// any run of its session, as every message was then. messages.consumed_by
+// keeps the first run to take one, for the reads that knew only that.
+// Each taken once: the update reads consumed_by again under the row's lock,
+// so a run of the same transcript that took it meanwhile keeps it.
 func (q *Queries) ConsumeMessages(ctx context.Context, arg ConsumeMessagesParams) (int64, error) {
 	result, err := q.db.Exec(ctx, consumeMessages,
 		arg.RunID,
@@ -605,14 +640,54 @@ func (q *Queries) MarkMessageAnswer(ctx context.Context, id uuid.UUID) error {
 }
 
 const markMessageAsks = `-- name: MarkMessageAsks :exec
-UPDATE messages SET asks = true WHERE id = $1
+WITH asked AS (
+    INSERT INTO message_asks (message_id, transcript)
+    SELECT $1::uuid, run_steer_key(root.transcript, root.id)
+    FROM runs r JOIN runs root ON root.id = r.root_run_id
+    WHERE r.id = $2::uuid
+    ON CONFLICT (message_id, transcript) DO NOTHING
+)
+UPDATE messages SET asks = true WHERE id = $1::uuid
 `
 
-// A message that asked for an answer: it started a run, or was steered into
-// one. Until a run takes it, it is pending.
-func (q *Queries) MarkMessageAsks(ctx context.Context, id uuid.UUID) error {
-	_, err := q.db.Exec(ctx, markMessageAsks, id)
+type MarkMessageAsksParams struct {
+	MessageID uuid.UUID
+	RunID     uuid.UUID
+}
+
+// A message that asked an agent for an answer: it started a run of that
+// agent, or was steered into one, run_id. It asks the agent by the
+// transcript the run's tree keeps (run_steer_key of its root), so only a run
+// of that agent takes it; asked twice of one agent, it is one ask. Until a
+// run takes it, it is pending.
+func (q *Queries) MarkMessageAsks(ctx context.Context, arg MarkMessageAsksParams) error {
+	_, err := q.db.Exec(ctx, markMessageAsks, arg.MessageID, arg.RunID)
 	return err
+}
+
+const messageAsksBotsAgent = `-- name: MessageAsksBotsAgent :one
+SELECT EXISTS (
+    SELECT 1 FROM message_asks a
+    WHERE a.message_id = $1::uuid
+      AND a.transcript = (SELECT agent_transcript($2::uuid, b.agent_id, false, false)
+                          FROM bots b WHERE b.id = $3::uuid)
+)::bool AS asked
+`
+
+type MessageAsksBotsAgentParams struct {
+	MessageID uuid.UUID
+	SessionID uuid.UUID
+	BotID     uuid.UUID
+}
+
+// Whether a message already asks the agent a bot speaks for, in the
+// transcript that agent keeps in the session: a second delivery of the
+// message through that bot is then the retry it is.
+func (q *Queries) MessageAsksBotsAgent(ctx context.Context, arg MessageAsksBotsAgentParams) (bool, error) {
+	row := q.db.QueryRow(ctx, messageAsksBotsAgent, arg.MessageID, arg.SessionID, arg.BotID)
+	var asked bool
+	err := row.Scan(&asked)
+	return asked, err
 }
 
 const participants = `-- name: Participants :many
