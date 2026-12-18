@@ -199,7 +199,7 @@ not measurements.
 | Agent editor | one agent | Is this agent set up to do its job? | A grant missing for what the instructions ask for (later) | Save |
 | MCP servers | 1–20 | Which tool servers are connected, and do they work? | A server whose discovery failed, and when | Re-run discovery |
 | Skills | 1–50 | What can agents load, and from where? | A skill no agent is granted | Import a skill |
-| Channels | 1–10 | Where do messages come from, and are they arriving? | A channel silent longer than usual | Open its sessions |
+| Channels | 1–10 | Where do messages come from, and are they arriving? | A channel silent longer than usual | Open a channel; change a bot's agent |
 | Graph | tens to hundreds of nodes | How is the team wired? | Something in the team unreachable from the hub | Search the graph |
 | Team settings | one team | How does this team's built-in hub run? | No model set, so the hub cannot run | Set the model |
 | Improvements | 0–20 waiting | What do the agents want to change about themselves? | How many changes wait, and for how long | Approve or reject a change |

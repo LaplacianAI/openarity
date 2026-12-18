@@ -25,6 +25,7 @@ import { Route as UiAgentsIndexRouteImport } from './routes/ui.agents.index'
 import { Route as UiAgentsAgentIdRouteImport } from './routes/ui.agents.$agentId'
 import { Route as UiAgentsNewRouteImport } from './routes/ui.agents.new'
 import { Route as UiChannelsIndexRouteImport } from './routes/ui.channels.index'
+import { Route as UiChannelsChannelIdRouteImport } from './routes/ui.channels.$channelId'
 import { Route as UiRunsIndexRouteImport } from './routes/ui.runs.index'
 import { Route as UiSchedulesIndexRouteImport } from './routes/ui.schedules.index'
 import { Route as UiSchedulesScheduleIdRouteImport } from './routes/ui.schedules.$scheduleId'
@@ -123,6 +124,11 @@ const UiAgentsNewRoute = UiAgentsNewRouteImport.update({
 const UiChannelsIndexRoute = UiChannelsIndexRouteImport.update({
   id: '/channels/',
   path: '/channels/',
+  getParentRoute: () => UiRoute,
+} as any)
+const UiChannelsChannelIdRoute = UiChannelsChannelIdRouteImport.update({
+  id: '/channels/$channelId',
+  path: '/channels/$channelId',
   getParentRoute: () => UiRoute,
 } as any)
 const UiRunsIndexRoute = UiRunsIndexRouteImport.update({
@@ -237,6 +243,7 @@ export interface FileRoutesByFullPath {
   '/ui/': typeof UiIndexRoute
   '/ui/agents/$agentId': typeof UiAgentsAgentIdRoute
   '/ui/agents/new': typeof UiAgentsNewRoute
+  '/ui/channels/$channelId': typeof UiChannelsChannelIdRoute
   '/ui/schedules/$scheduleId': typeof UiSchedulesScheduleIdRoute
   '/ui/schedules/new': typeof UiSchedulesNewRoute
   '/ui/schedules/news': typeof UiSchedulesNewsRoute
@@ -273,6 +280,7 @@ export interface FileRoutesByTo {
   '/ui': typeof UiIndexRoute
   '/ui/agents/$agentId': typeof UiAgentsAgentIdRoute
   '/ui/agents/new': typeof UiAgentsNewRoute
+  '/ui/channels/$channelId': typeof UiChannelsChannelIdRoute
   '/ui/schedules/$scheduleId': typeof UiSchedulesScheduleIdRoute
   '/ui/schedules/new': typeof UiSchedulesNewRoute
   '/ui/schedules/news': typeof UiSchedulesNewsRoute
@@ -311,6 +319,7 @@ export interface FileRoutesById {
   '/ui/': typeof UiIndexRoute
   '/ui/agents/$agentId': typeof UiAgentsAgentIdRoute
   '/ui/agents/new': typeof UiAgentsNewRoute
+  '/ui/channels/$channelId': typeof UiChannelsChannelIdRoute
   '/ui/schedules/$scheduleId': typeof UiSchedulesScheduleIdRoute
   '/ui/schedules/new': typeof UiSchedulesNewRoute
   '/ui/schedules/news': typeof UiSchedulesNewsRoute
@@ -350,6 +359,7 @@ export interface FileRouteTypes {
     | '/ui/'
     | '/ui/agents/$agentId'
     | '/ui/agents/new'
+    | '/ui/channels/$channelId'
     | '/ui/schedules/$scheduleId'
     | '/ui/schedules/new'
     | '/ui/schedules/news'
@@ -386,6 +396,7 @@ export interface FileRouteTypes {
     | '/ui'
     | '/ui/agents/$agentId'
     | '/ui/agents/new'
+    | '/ui/channels/$channelId'
     | '/ui/schedules/$scheduleId'
     | '/ui/schedules/new'
     | '/ui/schedules/news'
@@ -423,6 +434,7 @@ export interface FileRouteTypes {
     | '/ui/'
     | '/ui/agents/$agentId'
     | '/ui/agents/new'
+    | '/ui/channels/$channelId'
     | '/ui/schedules/$scheduleId'
     | '/ui/schedules/new'
     | '/ui/schedules/news'
@@ -563,6 +575,13 @@ declare module '@tanstack/react-router' {
       path: '/channels'
       fullPath: '/ui/channels/'
       preLoaderRoute: typeof UiChannelsIndexRouteImport
+      parentRoute: typeof UiRoute
+    }
+    '/ui/channels/$channelId': {
+      id: '/ui/channels/$channelId'
+      path: '/channels/$channelId'
+      fullPath: '/ui/channels/$channelId'
+      preLoaderRoute: typeof UiChannelsChannelIdRouteImport
       parentRoute: typeof UiRoute
     }
     '/ui/runs/': {
@@ -714,6 +733,7 @@ interface UiRouteChildren {
   UiIndexRoute: typeof UiIndexRoute
   UiAgentsAgentIdRoute: typeof UiAgentsAgentIdRoute
   UiAgentsNewRoute: typeof UiAgentsNewRoute
+  UiChannelsChannelIdRoute: typeof UiChannelsChannelIdRoute
   UiSchedulesScheduleIdRoute: typeof UiSchedulesScheduleIdRoute
   UiSchedulesNewRoute: typeof UiSchedulesNewRoute
   UiSchedulesNewsRoute: typeof UiSchedulesNewsRoute
@@ -750,6 +770,7 @@ const UiRouteChildren: UiRouteChildren = {
   UiIndexRoute: UiIndexRoute,
   UiAgentsAgentIdRoute: UiAgentsAgentIdRoute,
   UiAgentsNewRoute: UiAgentsNewRoute,
+  UiChannelsChannelIdRoute: UiChannelsChannelIdRoute,
   UiSchedulesScheduleIdRoute: UiSchedulesScheduleIdRoute,
   UiSchedulesNewRoute: UiSchedulesNewRoute,
   UiSchedulesNewsRoute: UiSchedulesNewsRoute,

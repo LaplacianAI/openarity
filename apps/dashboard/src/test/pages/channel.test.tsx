@@ -1,0 +1,613 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { setToken } from "@/api/token";
+import { brain, pageOf, STAMP, showAt, TEAM, team } from "@/test/brain";
+
+const { Route } = await import("@/routes/ui.channels.$channelId");
+const { Route: ListRoute } = await import("@/routes/ui.channels.index");
+await pageOf(Route);
+await pageOf(ListRoute);
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  window.sessionStorage.clear();
+  setToken(null);
+});
+
+const support = {
+  id: "c1",
+  team_id: TEAM,
+  provider: "custom",
+  name: "support",
+  agent_id: "a1",
+  last_message_at: STAMP,
+  sessions_24h: 3,
+  can_reply: false,
+  takes_reply_url: false,
+  bot_count: 0,
+  bot_agents: [],
+};
+const HOOK_URL = "https://hooks.example.com/hooks/custom/c1";
+
+const at = (id: string, tab?: string) =>
+  showAt(`/ui/channels/${id}${tab ? `?tab=${tab}` : ""}`, [
+    ["/ui/channels/$channelId", Route],
+    ["/ui/channels/", ListRoute],
+  ]);
+
+const listed = (...items: object[]) => ({
+  "GET /teams/{id}/channels": { body: { items } },
+});
+
+/** Every route a Slack channel's page reads, with no bots: the tests name their own. */
+const BOTS = { "GET /teams/{id}/channels/{channelID}/bots": { body: { items: [] } } };
+
+function patched(seen: { method: string; body: BodyInit | null | undefined }[]) {
+  const patch = seen.find((s) => s.method === "PATCH");
+  return patch ? JSON.parse(String(patch.body)) : undefined;
+}
+
+describe("a channel's page", () => {
+  it("says its platform, its bots and its last message, with Add a bot for a writer", async () => {
+    const slack = { ...support, provider: "slack", name: "Acme Slack", bot_count: 2 };
+    brain({ ...team(["channel:write", "session:read_all"]), ...listed(slack), ...BOTS });
+    at("c1");
+    expect(await screen.findByRole("heading", { name: "Acme Slack" })).toBeInTheDocument();
+    expect(screen.getByText(/^Slack · 2 bots · last message/)).toBeInTheDocument();
+    expect(screen.getByText("Receiving")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /add a bot/i })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /bots/i })).toHaveAttribute("aria-selected", "true");
+  });
+
+  // The brain counts only the conversations the reader may open: their quiet
+  // is not the channel's, so a reader is told nothing of it.
+  it("says how a channel is doing only to someone who reads every conversation", async () => {
+    const slack = { ...support, provider: "slack", name: "Acme Slack" };
+    brain({ ...team([]), ...listed(slack), ...BOTS });
+    at("c1");
+    await screen.findByRole("heading", { name: "Acme Slack" });
+    expect(screen.queryByText("Receiving")).toBeNull();
+  });
+
+  it("offers no bots, and no Add a bot, on a custom webhook", async () => {
+    brain({ ...team(["channel:write"]), ...listed(support) });
+    at("c1");
+    await screen.findByRole("heading", { name: "support" });
+    expect(screen.queryByRole("tab", { name: /bots/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /add a bot/i })).toBeNull();
+    expect(screen.getByRole("tab", { name: /settings/i })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("keeps the tab in the address, and ignores one it does not have", async () => {
+    brain({ ...team([]), ...listed(support), "GET /teams/{id}/sessions": { body: { items: [] } } });
+    const router = at("c1", "bots");
+    await screen.findByRole("heading", { name: "support" });
+    expect(screen.getByRole("tab", { name: /settings/i })).toHaveAttribute("aria-selected", "true");
+    await userEvent.click(screen.getByRole("tab", { name: /chats/i }));
+    await waitFor(() => expect(router.state.location.search).toEqual({ tab: "chats" }));
+  });
+
+  it("says when the channel is not in the team, and leads back to the list", async () => {
+    brain({ ...team([]), ...listed(support) });
+    at("gone");
+    expect(await screen.findByText("This channel isn't in the team")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "All channels" })).toHaveAttribute(
+      "href",
+      "/ui/channels",
+    );
+  });
+
+  it("finds its channel past the first page of the list", async () => {
+    brain({
+      ...team([]),
+      "GET /teams/{id}/channels": (s) =>
+        s.path.includes("cursor=more")
+          ? { body: { items: [{ ...support, id: "c9", name: "later" }] } }
+          : { body: { items: [support], next_cursor: "more" } },
+    });
+    at("c9");
+    expect(await screen.findByRole("heading", { name: "later" })).toBeInTheDocument();
+  });
+
+  it("shows the brain's error reading the channel, with a way to try again", async () => {
+    brain({
+      ...team([]),
+      "GET /teams/{id}/channels": { status: 500, text: "the database is down" },
+    });
+    at("c1");
+    expect(await screen.findByText(/the database is down/)).toBeInTheDocument();
+  });
+
+  it("says what changing it takes, to a reader", async () => {
+    brain({ ...team([]), ...listed(support) });
+    at("c1");
+    expect(await screen.findByText("channel:write")).toBeInTheDocument();
+  });
+});
+
+describe("settings", () => {
+  it("gives a custom webhook's URL, and its secret only as where it is kept", async () => {
+    brain({ ...team([]), ...listed({ ...support, hook_url: HOOK_URL }) });
+    at("c1");
+    expect(await screen.findByText("Webhook URL")).toBeInTheDocument();
+    expect(screen.getByText(`POST ${HOOK_URL}`)).toBeInTheDocument();
+    expect(screen.getByText(/in the secret store/i)).toBeInTheDocument();
+  });
+
+  it("gives the path when the brain has no public address", async () => {
+    brain({ ...team([]), ...listed(support) });
+    at("c1");
+    expect(await screen.findByText("Webhook path")).toBeInTheDocument();
+    expect(screen.getByText("POST /hooks/custom/c1")).toBeInTheDocument();
+  });
+
+  // A bot's addresses are its own, on its bot; the channel claims none.
+  it("gives no webhook for a channel with bots", async () => {
+    brain({ ...team([]), ...listed({ ...support, provider: "slack" }), ...BOTS });
+    at("c1", "settings");
+    await screen.findByRole("heading", { name: "support" });
+    expect(screen.queryByText(/Webhook (URL|path)/)).toBeNull();
+  });
+
+  // Every team has the dashboard's channel, made with the team: there is
+  // nothing to disconnect, and no webhook reaches it.
+  it("shows the dashboard's channel as built in, with no disconnect and no webhook", async () => {
+    brain({
+      ...team(["channel:write"]),
+      ...listed({ ...support, id: "dash", name: "Dashboard", provider: "dashboard" }),
+    });
+    at("dash");
+    expect(
+      await screen.findByText(
+        "Built in: every team has this channel, so it cannot be disconnected.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /disconnect/i })).toBeNull();
+    expect(screen.queryByText(/Webhook/)).toBeNull();
+  });
+
+  it("offers no disconnect without channel:write, and says what it takes", async () => {
+    brain({ ...team([]), ...listed(support) });
+    at("c1");
+    expect(await screen.findByText(/disconnecting needs channel:write/i)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^disconnect$/i })).toBeNull();
+  });
+
+  it("disconnects once it is confirmed, shows the brain's refusal, then goes back to the list", async () => {
+    let refused = true;
+    const seen = brain({
+      ...team(["channel:write"]),
+      ...listed(support),
+      "DELETE /teams/{id}/channels/{channelID}": () =>
+        refused ? { status: 500, text: "the secret store is sealed" } : { status: 204 },
+    });
+    const router = at("c1");
+
+    await userEvent.click(await screen.findByRole("button", { name: /^disconnect$/i }));
+    expect(seen.some((s) => s.method === "DELETE")).toBe(false);
+    const confirm = await screen.findByRole("dialog", { name: "Disconnect support?" });
+    await userEvent.click(within(confirm).getByRole("button", { name: /^disconnect$/i }));
+    expect(await within(confirm).findByRole("alert")).toHaveTextContent(
+      "the secret store is sealed",
+    );
+
+    refused = false;
+    await userEvent.click(within(confirm).getByRole("button", { name: /^disconnect$/i }));
+    await waitFor(() => expect(router.state.location.pathname).toMatch(/^\/ui\/channels\/?$/));
+    expect(seen.filter((s) => s.method === "DELETE").map((s) => s.path)).toEqual([
+      `/teams/${TEAM}/channels/c1`,
+      `/teams/${TEAM}/channels/c1`,
+    ]);
+  });
+
+  it("says Telegram replies go into the chat, and offers no reply URL even to a writer", async () => {
+    brain({
+      ...team(["channel:write"]),
+      ...listed({ ...support, provider: "telegram", can_reply: true }),
+      ...BOTS,
+    });
+    at("c1", "settings");
+    expect(await screen.findByText(/back into the telegram chat/i)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /where replies go/i })).toBeNull();
+  });
+});
+
+describe("where a custom channel's replies go", () => {
+  const replying = { ...support, can_reply: true, takes_reply_url: true };
+  const URL_ = "https://support.example.com/replies";
+
+  it("says where they go, or that they are not sent", async () => {
+    brain({ ...team([]), ...listed({ ...replying, reply_url: URL_ }) });
+    at("c1");
+    expect(await screen.findByText(URL_)).toBeInTheDocument();
+  });
+
+  it("says a channel with no reply URL sends no replies, and offers no edit to a reader", async () => {
+    brain({ ...team([]), ...listed(replying) });
+    at("c1");
+    expect(
+      await screen.findByText(/not set, so the team's replies are not sent/i),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /where replies go/i })).toBeNull();
+  });
+
+  // A provider that cannot reply has nothing to set.
+  it("is not offered where the provider cannot reply", async () => {
+    brain({ ...team(["channel:write"]), ...listed(support) });
+    at("c1");
+    await screen.findByRole("heading", { name: "support" });
+    expect(screen.queryByText("Replies to")).toBeNull();
+  });
+
+  // The spaces are dropped by the url input itself; as a text input it would
+  // send them, and the brain would refuse the URL.
+  it("saves a reply URL, without the spaces around it, and shows it", async () => {
+    let saved = false;
+    const seen = brain({
+      ...team(["channel:write"]),
+      "GET /teams/{id}/channels": () => ({
+        body: { items: [saved ? { ...replying, reply_url: URL_ } : replying] },
+      }),
+      "PATCH /teams/{id}/channels/{cid}": () => {
+        saved = true;
+        return { body: { ...replying, reply_url: URL_ } };
+      },
+    });
+    at("c1");
+    await userEvent.click(await screen.findByRole("button", { name: "Set where replies go" }));
+    const dialog = await screen.findByRole("dialog", { name: "Replies from support" });
+    await userEvent.type(within(dialog).getByLabelText("Reply URL"), `  ${URL_} `);
+    await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(patched(seen)).toEqual({ reply_url: URL_ }));
+    expect(await screen.findByText(URL_)).toBeInTheDocument();
+  });
+
+  it("stops replies with null", async () => {
+    const seen = brain({
+      ...team(["channel:write"]),
+      ...listed({ ...replying, reply_url: URL_ }),
+      "PATCH /teams/{id}/channels/{cid}": { body: replying },
+    });
+    at("c1");
+    await userEvent.click(await screen.findByRole("button", { name: "Change where replies go" }));
+    const dialog = await screen.findByRole("dialog", { name: "Replies from support" });
+    await userEvent.click(within(dialog).getByRole("button", { name: "Stop replies" }));
+    await waitFor(() => expect(patched(seen)).toEqual({ reply_url: null }));
+  });
+
+  it("shows why the brain refused a URL, and keeps the dialog open", async () => {
+    brain({
+      ...team(["channel:write"]),
+      ...listed(replying),
+      "PATCH /teams/{id}/channels/{cid}": {
+        status: 400,
+        text: "reply_url must not have a query or a fragment",
+      },
+    });
+    at("c1");
+    await userEvent.click(await screen.findByRole("button", { name: "Set where replies go" }));
+    const dialog = await screen.findByRole("dialog", { name: "Replies from support" });
+    await userEvent.type(within(dialog).getByLabelText("Reply URL"), `${URL_}?token=1`);
+    await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("must not have a query");
+  });
+});
+
+describe("telling senders nobody has let in", () => {
+  const bot = { ...support, provider: "telegram", can_notify: true, notify_strangers: true };
+
+  it("says whether they are told, and offers no switch to a reader", async () => {
+    brain({ ...team([]), ...listed(bot), ...BOTS });
+    at("c1", "settings");
+    expect(await screen.findByText(/told once that they are waiting/i)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /stop telling them/i })).toBeNull();
+  });
+
+  it("is not offered where the provider sends no notices", async () => {
+    brain({ ...team(["channel:write"]), ...listed(support) });
+    at("c1");
+    await screen.findByRole("heading", { name: "support" });
+    expect(screen.queryByText("Waiting senders")).toBeNull();
+  });
+
+  // Only the switch is sent: the rest is left as it is.
+  it("switches it off, sending only that, and says so", async () => {
+    let off = false;
+    const seen = brain({
+      ...team(["channel:write"]),
+      "GET /teams/{id}/channels": () => ({
+        body: { items: [off ? { ...bot, notify_strangers: false } : bot] },
+      }),
+      "PATCH /teams/{id}/channels/{cid}": () => {
+        off = true;
+        return { body: { ...bot, notify_strangers: false } };
+      },
+      ...BOTS,
+    });
+    at("c1", "settings");
+    await userEvent.click(await screen.findByRole("button", { name: /stop telling them/i }));
+    expect(await screen.findByText(/not told anything/i)).toBeInTheDocument();
+    expect(patched(seen)).toEqual({ notify_strangers: false });
+  });
+
+  it("shows the brain's refusal", async () => {
+    brain({
+      ...team(["channel:write"]),
+      ...listed(bot),
+      ...BOTS,
+      "PATCH /teams/{id}/channels/{cid}": { status: 400, body: "this provider sends no notices" },
+    });
+    at("c1", "settings");
+    await userEvent.click(await screen.findByRole("button", { name: /stop telling them/i }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/sends no notices/);
+  });
+});
+
+describe("what a conversation is sent while a run works", () => {
+  const bot = { ...support, provider: "telegram", can_show_events: true, reply_mode: "final" };
+
+  it("says the answer goes alone, and switches to each step, sending only that", async () => {
+    let events = false;
+    const seen = brain({
+      ...team(["channel:write"]),
+      "GET /teams/{id}/channels": () => ({
+        body: { items: [events ? { ...bot, reply_mode: "events" } : bot] },
+      }),
+      "PATCH /teams/{id}/channels/{cid}": () => {
+        events = true;
+        return { body: { ...bot, reply_mode: "events" } };
+      },
+      ...BOTS,
+    });
+    at("c1", "settings");
+    expect(await screen.findByText(/nothing until the answer/i)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: /send each step/i }));
+    expect(await screen.findByText(/every message stays in the chat/i)).toBeInTheDocument();
+    expect(patched(seen)).toEqual({ reply_mode: "events" });
+  });
+
+  it("is not offered where the provider sends no steps", async () => {
+    brain({ ...team(["channel:write"]), ...listed(support) });
+    at("c1");
+    await screen.findByRole("heading", { name: "support" });
+    expect(screen.queryByText("While it works")).toBeNull();
+  });
+
+  it("shows the brain's refusal", async () => {
+    brain({
+      ...team(["channel:write"]),
+      ...listed(bot),
+      ...BOTS,
+      "PATCH /teams/{id}/channels/{cid}": { status: 400, body: "this provider sends no steps" },
+    });
+    at("c1", "settings");
+    await userEvent.click(await screen.findByRole("button", { name: /send each step/i }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/sends no steps/);
+  });
+});
+
+describe("a WhatsApp channel's number", () => {
+  const wa = {
+    ...support,
+    id: "w1",
+    name: "whatsapp-support",
+    provider: "whatsapp",
+    can_pair: true,
+  };
+  const QR_TEXT = "2@not-to-be-shown,abc=,def=,1";
+
+  /** A pairing route that answers each GET with the next state, the last repeating. */
+  function states(...ps: object[]) {
+    let n = 0;
+    return () => ({ body: ps[Math.min(n++, ps.length - 1)] });
+  }
+
+  it("draws the QR it was given, never its text, and says when the number is linked", async () => {
+    const seen = brain({
+      ...team(["channel:write"]),
+      ...listed(wa),
+      ...BOTS,
+      "POST /teams/{id}/channels/{channelID}/pairing": {
+        status: 202,
+        body: { state: "pairing", method: "qr", held: true },
+      },
+      "GET /teams/{id}/channels/{channelID}/pairing": states(
+        { state: "unpaired", held: true },
+        { state: "pairing", method: "qr", qr: QR_TEXT, held: true },
+        { state: "connected", phone: "919876543210", held: true },
+      ),
+    });
+    at("w1", "settings");
+    await userEvent.click(await screen.findByRole("button", { name: "Show a QR code" }));
+    const pairs = seen.filter((s) => s.method === "POST" && s.path.endsWith("/pairing"));
+    expect(pairs.map((s) => JSON.parse(String(s.body)))).toEqual([{ method: "qr" }]);
+    expect(await screen.findByRole("img", { name: /QR code to scan/ })).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain(QR_TEXT);
+    expect(await screen.findByText("+919876543210")).toBeInTheDocument();
+  });
+
+  // The QR is what lets a phone link the channel: someone who cannot change
+  // channels is never shown it, and it is never even asked for.
+  it("never reads the pairing for someone without channel:write", async () => {
+    const seen = brain({
+      ...team([]),
+      ...listed(wa),
+      ...BOTS,
+      "GET /teams/{id}/channels/{channelID}/pairing": {
+        body: { state: "pairing", qr: QR_TEXT, held: true },
+      },
+    });
+    at("w1", "settings");
+    expect(
+      await screen.findByText(/linked by pairing a phone, which needs channel:write/i),
+    ).toBeInTheDocument();
+    expect(seen.some((s) => s.path.endsWith("/pairing"))).toBe(false);
+  });
+
+  // A number another team's channel also links answers only once each has a word.
+  it("asks for this channel's word when its number is shared, then sets it", async () => {
+    let answered = false;
+    const seen = brain({
+      ...team(["channel:write"]),
+      ...listed({ ...wa, trigger_word: null }),
+      ...BOTS,
+      "GET /teams/{id}/channels/{channelID}/pairing": () => ({
+        body: {
+          state: "connected",
+          phone: "918939512050",
+          held: true,
+          needs_trigger_word: !answered,
+          shared_with: [
+            {
+              channel_id: "o1",
+              team_id: "other",
+              name: "shrijeeth-personal",
+              trigger_word: "@Fduv",
+              editable: true,
+            },
+          ],
+        },
+      }),
+      "PATCH /teams/{id}/channels/{cid}": () => {
+        answered = true;
+        return { body: { ...wa, trigger_word: "@Dhars" } };
+      },
+    });
+    at("w1", "settings");
+    const form = await screen.findByRole("form", { name: /trigger words for a shared number/i });
+    await userEvent.type(within(form).getByLabelText(/this channel's trigger word/i), "@Dhars");
+    await userEvent.click(within(form).getByRole("button", { name: /start answering/i }));
+    await waitFor(() => expect(patched(seen)).toEqual({ trigger_word: "@Dhars" }));
+  });
+});
+
+describe("a custom channel's agent", () => {
+  const agents = {
+    "GET /teams/{id}/agents": {
+      body: {
+        items: [
+          { id: "a1", name: "triage" },
+          { id: "a2", name: "billing" },
+        ],
+      },
+    },
+    "GET /teams/{id}/agents/{agentID}": { body: { id: "a1", name: "triage" } },
+  };
+
+  it("is shown, and another given in place once confirmed", async () => {
+    const seen = brain({
+      ...team(["channel:write"]),
+      ...agents,
+      ...listed(support),
+      "PATCH /teams/{id}/channels/{channelID}": { body: { ...support, agent_id: "a2" } },
+    });
+    at("c1");
+    expect(await screen.findByText("triage")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Give it another agent" }));
+    await userEvent.click(await screen.findByRole("button", { name: /^another agent/i }));
+    await userEvent.click(await screen.findByRole("option", { name: "billing" }));
+    expect(seen.some((s) => s.method === "PATCH")).toBe(false);
+    await userEvent.click(screen.getByRole("button", { name: "Give it to billing" }));
+    await waitFor(() => expect(patched(seen)).toEqual({ agent_id: "a2" }));
+  });
+
+  it("is only read without channel:write", async () => {
+    brain({ ...team([]), ...agents, ...listed(support) });
+    at("c1");
+    expect(await screen.findByText("triage")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Give it another agent" })).toBeNull();
+  });
+});
+
+describe("chats", () => {
+  it("lists the channel's conversations alone, each opening its own", async () => {
+    const seen = brain({
+      ...team([]),
+      ...listed(support),
+      "GET /teams/{id}/sessions": {
+        body: {
+          items: [
+            {
+              id: "s1",
+              channel_id: "c1",
+              provider_ref: "#finance",
+              kind: "group",
+              status: "open",
+              started_at: STAMP,
+              last_message_at: STAMP,
+              channel_name: "support",
+              participant: null,
+              last_message: "the invoices",
+              latest_run_status: null,
+            },
+          ],
+        },
+      },
+    });
+    at("c1", "chats");
+    expect(await screen.findByRole("link", { name: "#finance" })).toHaveAttribute(
+      "href",
+      "/ui/sessions/s1",
+    );
+    expect(seen.find((s) => s.path.includes("/sessions"))?.path).toContain("channel_id=c1");
+    expect(screen.getByRole("link", { name: "Sessions" })).toHaveAttribute(
+      "href",
+      "/ui/sessions?channel=c1",
+    );
+  });
+
+  it("says when there are none yet", async () => {
+    brain({ ...team([]), ...listed(support), "GET /teams/{id}/sessions": { body: { items: [] } } });
+    at("c1", "chats");
+    expect(await screen.findByText("No chats yet")).toBeInTheDocument();
+  });
+});
+
+describe("people", () => {
+  const people = {
+    "GET /teams/{id}/members": { body: { items: [] } },
+    "GET /teams/{id}/channels/{channelID}/senders/pending": {
+      body: {
+        items: [
+          {
+            sender_ref: "U04QK",
+            sender_name: "Priya R.",
+            seen_count: 4,
+            first_seen: STAMP,
+            last_seen: STAMP,
+          },
+        ],
+      },
+    },
+    "GET /teams/{id}/channels/{channelID}/senders": {
+      body: {
+        items: [
+          {
+            sender_ref: "U01AA",
+            user_id: "u1",
+            created_at: STAMP,
+            name: "Asha Menon",
+            role: "admin",
+          },
+        ],
+      },
+    },
+  };
+
+  it("shows who waits on this channel and who is let in, with Let in for an approver", async () => {
+    brain({ ...team(["channel:read", "sender:approve"]), ...listed(support), ...people });
+    at("c1", "people");
+    expect(await screen.findByText("Priya R.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Let in" })).toHaveAttribute("href", "/ui/approvals");
+    expect(await screen.findByText("Asha Menon")).toBeInTheDocument();
+  });
+
+  it("is not read, and says what it takes, without channel:read", async () => {
+    const seen = brain({ ...team([]), ...listed(support), ...people });
+    at("c1", "people");
+    expect(await screen.findByText(/channel:read/)).toBeInTheDocument();
+    expect(seen.some((s) => s.path.includes("/senders"))).toBe(false);
+  });
+});

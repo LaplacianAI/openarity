@@ -184,13 +184,21 @@ agent's own page are for creating and editing one: its instructions, pattern,
 model, grants and delegation. Saving replaces the whole agent. The page also
 deletes it.
 
-**Skills**, **MCP servers** and **Channels** are tables too, and a row opens a
-sheet. A skill's sheet shows its description, source and files, and which agents
-hold it; adding one uploads a folder or zip, or imports from a repository. A
+**Skills** and **MCP servers** are tables too, and a row opens a sheet. A
+skill's sheet shows its description, source and files, and which agents hold
+it; adding one uploads a folder or zip, or imports from a repository. A
 server's sheet shows its tools, when discovery was last tried and why it failed,
 and has **Discover** to ask it again; its credentials are references into the
-secret store, never the secret. A channel's sheet shows its webhook address and
-**Replies to**, and lets you set where replies go or stop them.
+secret store, never the secret.
+
+**Channels** lists each connected account with the agents its bots speak for,
+who waits to be let in, and when it last carried a message. A row opens the
+channel's own page. **Bots** comes first: each bot, the agent it speaks for
+(changed in place), where it answers and, on WhatsApp, its word; **Add a bot**
+adds one, and a row's menu edits it, gives it a new token or removes it.
+**People** shows who waits on the channel and who is let in, **Chats** its
+conversations, and **Settings** its webhook address, **Replies to**, what
+strangers are told and **Disconnect**.
 
 **Builder** is a conversation with the team's builder: say what agents, MCP
 servers or skills you want, answer what it asks, and apply what it proposes.

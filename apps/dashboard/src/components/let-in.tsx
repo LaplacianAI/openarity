@@ -106,18 +106,22 @@ export function LetIn({
   );
 }
 
-function OnChannel({
+/** Who is let in on one channel, as whom, with the way to change that or stop it. */
+export function OnChannel({
   teamId,
   channel,
   members,
   canRemove,
   canManage,
+  heading = true,
 }: {
   teamId: string;
   channel: ListedChannel;
   members: Member[] | null;
   canRemove: boolean;
   canManage: boolean;
+  /** Whether to head the list with the channel's name: not on the channel's own page. */
+  heading?: boolean;
 }) {
   const [removing, setRemoving] = useState<ApprovedSender | null>(null);
   const [editing, setEditing] = useState<ApprovedSender | null>(null);
@@ -139,8 +143,8 @@ function OnChannel({
 
   return (
     <section aria-labelledby={id} className="space-y-3">
-      <h2 id={id} className="text-base font-medium">
-        {channel.name}
+      <h2 id={id} className={heading ? "text-base font-medium" : "sr-only"}>
+        {heading ? channel.name : `Let in on ${channel.name}`}
       </h2>
       {senders.isPending ? (
         <Skeleton className="h-10 w-full" />

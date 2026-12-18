@@ -1,0 +1,470 @@
+/**
+ * What connecting a channel and its bots sends, and the addresses a platform
+ * is given: pure, so each rule is tested without a page.
+ */
+import type {
+  AddBotRequest,
+  AnswersIn,
+  Bot,
+  CreateChannelRequest,
+  ListedChannel,
+  UpdateBotRequest,
+} from "@/api/types";
+import type { Picked } from "@/components/picker";
+import { chooseTheAgent } from "@/lib/ask";
+
+export const CUSTOM = "custom";
+export const SLACK = "slack";
+export const TELEGRAM = "telegram";
+export const WHATSAPP = "whatsapp";
+/** The dashboard's own channel: made with the team, written to from the dashboard, never deleted. */
+export const DASHBOARD = "dashboard";
+
+/** The platforms a channel can be connected on, each with the name a person knows it by. */
+export const PROVIDERS: [value: string, word: string][] = [
+  ["slack", "Slack"],
+  ["telegram", "Telegram"],
+  ["whatsapp", "WhatsApp"],
+  ["custom", "Custom webhook"],
+];
+
+/** What each platform is, in a line under its name on the connect sheet. */
+export const PROVIDER_HINTS: Record<string, string> = {
+  slack: "A workspace. Each bot is a Slack app in it.",
+  telegram: "Bots from @BotFather, each its own token.",
+  whatsapp: "One number, linked as a device. Its bots are words.",
+  custom: "Your own system posts messages. No bots: one agent answers.",
+};
+
+/** The name a person knows a platform by; the adapter's own name for one this build lacks. */
+export function providerName(provider: string): string {
+  if (provider === DASHBOARD) return "Dashboard";
+  return PROVIDERS.find(([v]) => v === provider)?.[1] ?? provider;
+}
+
+/** Whether a channel on this platform holds bots, each speaking for an agent. */
+export function hasBots(provider: string): boolean {
+  return provider === SLACK || provider === TELEGRAM || provider === WHATSAPP;
+}
+
+/** The providers that can tell a sender nobody has let in that they wait. */
+const NOTIFIES = new Set([SLACK, TELEGRAM, WHATSAPP]);
+
+export function notifies(provider: string): boolean {
+  return NOTIFIES.has(provider);
+}
+
+/** The brain's own limit on a channel's or a bot's name. */
+export const MAX_NAME = 200;
+
+/** The longest trigger word the brain takes, in characters. */
+export const TRIGGER_WORD_MAX = 32;
+export const TRIGGER_WORD_RULE = `A trigger word is one word of at most ${TRIGGER_WORD_MAX} characters, with a letter or digit in it, such as @Fduv.`;
+
+/**
+ * Whether the brain takes w as a trigger word: one word, with no space,
+ * control or invisible formatting character in it (a zero-width space looks
+ * like nothing and can't be typed), and a letter or digit. The brain's
+ * gateway.ValidTriggerWord.
+ */
+export function triggerWordOK(w: string): boolean {
+  return (
+    [...w].length <= TRIGGER_WORD_MAX && !/[\s\p{Cc}\p{Cf}]/u.test(w) && /[\p{L}\p{N}]/u.test(w)
+  );
+}
+
+const WORDY = /[\p{L}\p{N}]/u;
+
+/**
+ * Whether text holds word as a word of its own, whatever its capitals: no
+ * letter or digit just before or after it. "@fduv, what now?" holds "@Fduv";
+ * "@Fduvx" and "mail@Fduv" do not. The brain's gateway.HasWord.
+ */
+export function hasWord(text: string, word: string): boolean {
+  if (word === "") return false;
+  const want = word.toLowerCase();
+  const chars = [...text];
+  const width = [...word].length;
+  for (let k = 0; k + width <= chars.length; k++) {
+    if (
+      chars
+        .slice(k, k + width)
+        .join("")
+        .toLowerCase() !== want
+    )
+      continue;
+    const before = chars[k - 1] ?? "";
+    const after = chars[k + width] ?? "";
+    if (!WORDY.test(before) && !WORDY.test(after)) return true;
+  }
+  return false;
+}
+
+/**
+ * Whether one message could call both words: one holds the other as a word
+ * of its own, as "@Bot" and "@bot" do. "@bill" and "@billing" do not: a letter
+ * follows. The brain's gateway.WordsOverlap.
+ */
+export function wordsOverlap(a: string, b: string): boolean {
+  return a !== "" && b !== "" && (hasWord(a, b) || hasWord(b, a));
+}
+
+/** Another bot on the same WhatsApp number, as the word check needs it. */
+export type WordHolder = { id: string; name: string; trigger_word: string | null };
+
+/**
+ * Why a WhatsApp bot can't have this word on its number, or null when it can:
+ * the rule for a word, then a word another bot's could be called with, then a
+ * second bot with no word, which would answer what the first one does.
+ */
+export function wordProblem(word: string, others: WordHolder[]): string | null {
+  if (word !== "" && !triggerWordOK(word)) return TRIGGER_WORD_RULE;
+  for (const o of others) {
+    const theirs = o.trigger_word ?? "";
+    if (word === "" && theirs === "") {
+      return `${o.name} already answers every message without a word: give this bot one.`;
+    }
+    if (wordsOverlap(word, theirs)) {
+      return `${word} could call ${o.name} too, whose word is ${theirs}: words match whatever their capitals, so pick another.`;
+    }
+  }
+  return null;
+}
+
+export type ChannelDraft = {
+  name: string;
+  provider: string;
+  /** The agent that answers it: every channel names one, and none is chosen for you. */
+  agent: Picked | null;
+  ownSecret: boolean;
+  secret: string;
+  /** Telegram's bot token, from @BotFather, or a Slack app's Bot User OAuth Token. */
+  botToken: string;
+  answersIn: AnswersIn;
+  /** Whether strangers are told they wait, where the provider can tell them. */
+  notify: boolean;
+  /** A WhatsApp number that is the person's own: strangers are never told. */
+  mine: boolean;
+  /** WhatsApp's word that calls the agent, such as @Fduv; empty is none. */
+  triggerWord: string;
+};
+
+export const EMPTY_CHANNEL: ChannelDraft = {
+  name: "",
+  provider: SLACK,
+  agent: null,
+  ownSecret: false,
+  secret: "",
+  botToken: "",
+  answersIn: "everywhere",
+  notify: true,
+  mine: false,
+  triggerWord: "",
+};
+
+/** Why the first step of connecting can't go on yet, or null: a platform and a name. */
+export function channelNameProblem(d: Pick<ChannelDraft, "name" | "provider">): string | null {
+  const name = d.name.trim();
+  if (d.provider.trim() === "") return "Choose the platform.";
+  if (name === "") return "A channel needs a name.";
+  if (name.length > MAX_NAME) return `A name is at most ${MAX_NAME} characters.`;
+  return null;
+}
+
+/**
+ * Where it answers and whether strangers are told, as the request carries
+ * them: only what differs from the brain's defaults, and the notices only
+ * for a provider that sends them.
+ */
+function settingsOf(d: ChannelDraft, provider: string): Partial<CreateChannelRequest> {
+  const out: Partial<CreateChannelRequest> = {};
+  if (d.answersIn !== "everywhere") out.answers_in = d.answersIn;
+  if (NOTIFIES.has(provider) && (d.mine || !d.notify)) out.notify_strangers = false;
+  if (provider === WHATSAPP && d.triggerWord.trim() !== "") out.trigger_word = d.triggerWord.trim();
+  return out;
+}
+
+/**
+ * The request the form sends, or the sentence saying why it cannot. The
+ * secret is sent exactly as typed — trimming a credential changes it — and
+ * left out entirely unless the provider issued one, so the brain generates it.
+ * Telegram's secret is always the brain's to generate, and it needs the bot
+ * token, which has no spaces in it, so the ones pasted around it are dropped.
+ */
+export function channelRequest(d: ChannelDraft): CreateChannelRequest | string {
+  const named = channelNameProblem(d);
+  if (named) return named;
+  const name = d.name.trim();
+  const provider = d.provider.trim();
+  if (!d.agent) return chooseTheAgent("the channel");
+  const settings = { ...settingsOf(d, provider), agent_id: d.agent.id };
+  // A linked number has no webhook to sign; it is paired once the channel is made.
+  if (provider === WHATSAPP) {
+    const word = d.triggerWord.trim();
+    // Without a word, the agent on someone's own number answers every
+    // direct chat and every tag of them, as them.
+    if (d.mine && word === "") return "Pick the word that calls the agent, such as @Fduv.";
+    if (word !== "" && !triggerWordOK(word)) return TRIGGER_WORD_RULE;
+    return { name, provider, ...settings };
+  }
+  if (provider === TELEGRAM) {
+    if (d.botToken.trim() === "") return "Paste the bot token from @BotFather.";
+    return { name, provider, credentials: { bot_token: d.botToken.trim() }, ...settings };
+  }
+  // Slack signs with its own secret, so the brain cannot make one.
+  if (provider === SLACK) {
+    if (d.botToken.trim() === "")
+      return "Paste the bot token from the Slack app's OAuth & Permissions.";
+    if (d.secret.trim() === "")
+      return "Paste the signing secret from the Slack app's Basic Information.";
+    return {
+      name,
+      provider,
+      signing_secret: d.secret,
+      credentials: { bot_token: d.botToken.trim() },
+      ...settings,
+    };
+  }
+  if (!d.ownSecret) return { name, provider, ...settings };
+  if (d.secret.trim() === "")
+    return "Paste the provider's signing secret, or let the brain make one.";
+  return { name, provider, signing_secret: d.secret, ...settings };
+}
+
+/** A bot as the add and edit sheets hold it while it is typed. */
+export type BotDraft = {
+  agent: Picked | null;
+  /** Empty takes the agent's name, on add. */
+  name: string;
+  answersIn: AnswersIn;
+  /** WhatsApp only. */
+  triggerWord: string;
+  /** Slack's or Telegram's bot token; empty on edit keeps the one it has. */
+  botToken: string;
+  /** Slack's signing secret; on edit, only with a new token. */
+  secret: string;
+};
+
+export const EMPTY_BOT: BotDraft = {
+  agent: null,
+  name: "",
+  answersIn: "everywhere",
+  triggerWord: "",
+  botToken: "",
+  secret: "",
+};
+
+/** A bot's own values, as the edit sheet starts from them. */
+export function draftOf(b: Bot): BotDraft {
+  return {
+    agent: { id: b.agent_id, name: b.agent_name },
+    name: b.name,
+    answersIn: b.answers_in,
+    triggerWord: b.trigger_word ?? "",
+    botToken: "",
+    secret: "",
+  };
+}
+
+/** Why the name can't be sent, or null; empty is allowed where the agent's is taken instead. */
+function nameProblem(name: string, required: boolean): string | null {
+  if (required && name === "") return "A bot needs a name.";
+  if (name.length > MAX_NAME) return `A name is at most ${MAX_NAME} characters.`;
+  return null;
+}
+
+/**
+ * The bot an add sends, or the sentence saying why it can't be sent: the
+ * agent first, then what the platform asks for. Credentials go exactly as the
+ * channel's do: a token trimmed, a signing secret as typed. others are the
+ * channel's bots, for a WhatsApp word.
+ */
+export function botRequest(
+  provider: string,
+  d: BotDraft,
+  others: WordHolder[],
+): AddBotRequest | string {
+  if (!d.agent) return "Choose the agent this bot speaks for.";
+  const name = d.name.trim();
+  const named = nameProblem(name, false);
+  if (named) return named;
+  const out: AddBotRequest = { agent_id: d.agent.id };
+  if (name !== "") out.name = name;
+  if (d.answersIn !== "everywhere") out.answers_in = d.answersIn;
+  if (provider === WHATSAPP) {
+    const word = d.triggerWord.trim();
+    const problem = wordProblem(word, others);
+    if (problem) return problem;
+    if (word !== "") out.trigger_word = word;
+    return out;
+  }
+  if (provider === TELEGRAM) {
+    if (d.botToken.trim() === "") return "Paste the bot token from @BotFather.";
+    return { ...out, credentials: { bot_token: d.botToken.trim() } };
+  }
+  if (provider === SLACK) {
+    if (d.botToken.trim() === "")
+      return "Paste the bot token from the Slack app's OAuth & Permissions.";
+    if (d.secret.trim() === "")
+      return "Paste the signing secret from the Slack app's Basic Information.";
+    return { ...out, credentials: { bot_token: d.botToken.trim() }, signing_secret: d.secret };
+  }
+  return `A ${provider} channel has no bots.`;
+}
+
+/**
+ * What an edit sends: only what differs from the bot as it is, or the
+ * sentence saying why nothing can be sent. A new signing secret goes only with
+ * a new token, as the brain keeps the two together.
+ */
+export function botChanges(
+  provider: string,
+  bot: Bot,
+  d: BotDraft,
+  others: WordHolder[],
+): UpdateBotRequest | string {
+  const out: UpdateBotRequest = {};
+  const name = d.name.trim();
+  const named = nameProblem(name, true);
+  if (named) return named;
+  if (name !== bot.name) out.name = name;
+  if (d.agent && d.agent.id !== bot.agent_id) out.agent_id = d.agent.id;
+  if (d.answersIn !== bot.answers_in) out.answers_in = d.answersIn;
+  if (provider === WHATSAPP) {
+    const word = d.triggerWord.trim();
+    if (word !== (bot.trigger_word ?? "")) {
+      const problem = wordProblem(word, others);
+      if (problem) return problem;
+      out.trigger_word = word;
+    }
+  }
+  const token = d.botToken.trim();
+  if (token === "" && d.secret.trim() !== "")
+    return "A new signing secret goes with a new bot token: paste the token too.";
+  if (token !== "") {
+    out.credentials = { bot_token: token };
+    if (provider === SLACK && d.secret.trim() !== "") out.signing_secret = d.secret;
+  }
+  if (Object.keys(out).length === 0) return "Nothing has changed.";
+  return out;
+}
+
+/**
+ * Where a Slack bot's buttons answer: beside its events, on the same hook.
+ * Keep in step with slack.InteractivitySuffix in the brain.
+ */
+export const INTERACTIVITY = "/interactivity";
+
+/**
+ * Slack's own page for making an app from a manifest, filled in: a bot that
+ * reads the messages it is sent and the channels it is in, answers, and
+ * reads the files people share, with Interactivity on for the buttons under
+ * an approval. It may also message a person directly and list the channels,
+ * for a schedule that answers its maker or posts in a channel. Slack will not
+ * take events without a Request URL, and the real ones exist only once the
+ * bot does, so the manifest holds placeholders the person replaces as the
+ * last step.
+ */
+export const SLACK_PLACEHOLDER_URL = "https://example.com/replace-with-the-openarity-request-url";
+
+export function slackManifestURL(appName: string): string {
+  const name = appName.trim().slice(0, 35) || "Openarity";
+  const manifest = {
+    display_information: {
+      name,
+      description: "The team's agents, answering in Slack.",
+    },
+    features: {
+      app_home: {
+        home_tab_enabled: false,
+        messages_tab_enabled: true,
+        messages_tab_read_only_enabled: false,
+      },
+      bot_user: { display_name: name, always_online: true },
+    },
+    oauth_config: {
+      scopes: {
+        bot: [
+          "channels:history",
+          "groups:history",
+          "im:history",
+          "mpim:history",
+          "chat:write",
+          "files:read",
+          "files:write",
+          "im:write",
+          "channels:read",
+          "groups:read",
+        ],
+      },
+    },
+    settings: {
+      event_subscriptions: {
+        request_url: SLACK_PLACEHOLDER_URL,
+        bot_events: ["message.channels", "message.groups", "message.im", "message.mpim"],
+      },
+      interactivity: {
+        is_enabled: true,
+        request_url: `${SLACK_PLACEHOLDER_URL}${INTERACTIVITY}`,
+      },
+      org_deploy_enabled: false,
+      socket_mode_enabled: false,
+      token_rotation_enabled: false,
+    },
+  };
+  return `https://api.slack.com/apps?new_app=1&manifest_json=${encodeURIComponent(JSON.stringify(manifest))}`;
+}
+
+/** Where the provider sends this channel's or bot's webhooks, on the brain's webhook listener. */
+export function hookPath(c: { provider: string; id: string }): string {
+  return `/hooks/${c.provider}/${c.id}`;
+}
+
+/**
+ * The address to give the provider: the brain's own full URL when it knows
+ * its public address, else the path alone. Never a URL built here from the
+ * page's origin: the dashboard and the webhook listener are different hosts.
+ */
+export function hookAddress(c: { provider: string; id: string; hook_url?: string }): string {
+  return c.hook_url ?? hookPath(c);
+}
+
+/**
+ * The step Telegram leaves to the person: pointing the bot here. The bot
+ * token is a placeholder; this page never has it after the form, and a
+ * secret it can't show again is a placeholder too.
+ */
+export function setWebhookCommand(c: {
+  provider: string;
+  id: string;
+  hook_url?: string;
+  signing_secret?: string;
+}): string {
+  return [
+    "curl https://api.telegram.org/bot<bot token>/setWebhook \\",
+    `  -d url=${hookAddress(c)} \\`,
+    `  -d secret_token=${c.signing_secret ?? "<its signing secret>"} \\`,
+    `  -d 'allowed_updates=["message"]'`,
+  ].join("\n");
+}
+
+/**
+ * Used before, and silent for the last day. A channel never used is not
+ * quiet: nothing has been sent to it yet.
+ */
+export function isQuiet(c: ListedChannel): boolean {
+  return c.last_message_at !== null && c.sessions_24h === 0;
+}
+
+/** How a channel is doing, from what it has carried: an icon and a word, never colour alone. */
+export type ChannelState = "receiving" | "quiet" | "unused";
+
+export function channelState(c: ListedChannel): ChannelState {
+  if (c.last_message_at === null) return "unused";
+  return isQuiet(c) ? "quiet" : "receiving";
+}
+
+/** The other bots of a channel, for a word check: all of them but the one being edited. */
+export function othersThan(bots: Bot[], id?: string): WordHolder[] {
+  return bots.filter((b) => b.id !== id);
+}

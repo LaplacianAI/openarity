@@ -49,16 +49,19 @@ export function AgentPicker({
   onChange,
   field,
   exclude,
+  unavailable,
   placeholder = "Choose an agent",
   label = "Agents",
 }: {
   teamId: string;
   value: Picked | null;
   onChange: (p: Picked | null) => void;
-  /** The field's id, and the id of what labels it. */
-  field: { id: string; labelId: string };
+  /** The field's id, the id of what labels it, and whether it is quiet in a table row. */
+  field: { id: string; labelId: string; quiet?: boolean };
   /** Agents not offered, such as the one already chosen. */
   exclude?: string[];
+  /** Agents listed but not choosable, each with why. */
+  unavailable?: Record<string, string>;
   placeholder?: string;
   /** The search's own name, read out with its list. */
   label?: string;
@@ -73,6 +76,7 @@ export function AgentPicker({
       search={searchAgents(teamId)}
       searchKey={["agents", teamId]}
       exclude={exclude}
+      unavailable={unavailable}
       field={{ ...field, placeholder }}
     />
   );

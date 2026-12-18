@@ -9,6 +9,8 @@
 import { ApiError, pageQuery, request } from "./client";
 import { readFrames } from "./sse";
 import type {
+  AddBotRequest,
+  AddedBot,
   Agent,
   AgentRequest,
   AppCallRequest,
@@ -26,6 +28,7 @@ import type {
   BlueprintChange,
   BlueprintDiscovered,
   BlueprintPlan,
+  Bot,
   BuiltinSkillList,
   CallToolResult,
   Channel,
@@ -84,6 +87,7 @@ import type {
   TeamSettingsRequest,
   TeamSummary,
   ToolApproval,
+  UpdateBotRequest,
   UpdateChannelRequest,
   UpdateScheduleRequest,
   UpdateWatcherRequest,
@@ -210,6 +214,44 @@ export function getChannelPairing(teamId: string, channelId: string): Promise<Ch
 
 export function deleteChannel(teamId: string, channelId: string): Promise<void> {
   return request<void>(`/teams/${teamId}/channels/${channelId}`, { method: "DELETE" });
+}
+
+/* ------------------------------------------------------------------- bots */
+
+export function listBots(
+  teamId: string,
+  channelId: string,
+  cursor?: string | null,
+): Promise<Page<Bot>> {
+  return request<Page<Bot>>(`/teams/${teamId}/channels/${channelId}/bots${pageQuery(cursor)}`);
+}
+
+/** Adds a bot; a generated signing secret is in this answer and nowhere after. */
+export function addBot(teamId: string, channelId: string, bot: AddBotRequest): Promise<AddedBot> {
+  return request<AddedBot>(`/teams/${teamId}/channels/${channelId}/bots`, {
+    method: "POST",
+    body: bot,
+  });
+}
+
+/** Changes what is sent; new credentials are checked with the platform first. */
+export function updateBot(
+  teamId: string,
+  channelId: string,
+  botId: string,
+  body: UpdateBotRequest,
+): Promise<AddedBot> {
+  return request<AddedBot>(`/teams/${teamId}/channels/${channelId}/bots/${botId}`, {
+    method: "PATCH",
+    body,
+  });
+}
+
+/** Removes a bot; the channel's first is refused (409) and goes only with the channel. */
+export function removeBot(teamId: string, channelId: string, botId: string): Promise<void> {
+  return request<void>(`/teams/${teamId}/channels/${channelId}/bots/${botId}`, {
+    method: "DELETE",
+  });
 }
 
 /* ---------------------------------------------------------------- senders */

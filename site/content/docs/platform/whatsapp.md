@@ -76,14 +76,15 @@ replica is enough; two are safe, since each channel is leased to exactly one of
 them. The Kubernetes manifests do not run it yet.
 
 Without the role, a WhatsApp channel can be created but never connects. The
-channel's sheet on the dashboard says so: "This deployment runs no WhatsApp
+channel's **Settings** on the dashboard say so: "This deployment runs no WhatsApp
 role, so nothing pairs and nothing is sent."
 
 ## Connecting a channel
 
-On the dashboard, choose **Connect channel**, then **WhatsApp (linked device)**,
-and say whose number it is. A WhatsApp channel asks for no token or secret:
-nothing is posted to a webhook.
+On the dashboard, choose **Connect a channel**, then **WhatsApp**, name it, and
+choose the agent its first bot speaks for and whose number it is. A WhatsApp
+channel asks for no token or secret: nothing is posted to a webhook. The sheet
+then offers to link the number.
 
 ```sh
 oa channels create platform support --provider whatsapp --agent triage
@@ -100,23 +101,24 @@ oa channels create platform mine --provider whatsapp --agent triage \
 
 A channel is linked once, from the phone that has the number.
 
-- **By QR code.** On the channel's sheet choose **Show a QR code**, then on the
-  phone open WhatsApp, **Settings**, **Linked devices**, **Link a device**, and
-  scan it. The code changes about every 20 seconds; the sheet keeps up.
+- **By QR code.** In the channel's **Settings** choose **Show a QR code**, then
+  on the phone open WhatsApp, **Settings**, **Linked devices**, **Link a
+  device**, and scan it. The code changes about every 20 seconds; the page
+  keeps up.
 - **By a pairing code**, when the phone cannot scan the screen. Choose **Use a
   pairing code**, type the number with its country code, and enter the code
-  the sheet shows under **Link with phone number instead** on the phone.
+  the page shows under **Link with phone number instead** on the phone.
 
 From a terminal, `oa channels pair <team> <channel>` draws the QR code (add
 `--invert` on a light terminal), or with `--code --phone <number>` shows a
 pairing code, and waits until the phone has linked.
 
-Once linked, the sheet shows the number. It stays linked: a deploy or a restart
+Once linked, the page shows the number. It stays linked: a deploy or a restart
 reconnects it without asking again. **Link another number** logs the old one
 out first.
 
 The phone keeps control. Removing the device under **Linked devices** on the
-phone unlinks the channel at once, and its sheet says to pair it again.
+phone unlinks the channel at once, and its page says to pair it again.
 
 ### What it keeps from before
 
@@ -166,7 +168,8 @@ In both cases you are a sender like anyone else: the first time, you are queued
 in **Approvals**, and you let yourself in once. The agent's own answers, which
 WhatsApp shows as yours too, are never taken as questions.
 
-Set or change the word on the channel's sheet (**Trigger word**), or:
+Set or change a bot's word from its row's **Edit**, on the channel's **Bots**
+tab (**Trigger word**), or:
 
 ```sh
 oa channels update platform mine --trigger-word @Fduv
@@ -229,7 +232,7 @@ WhatsApp's own: `**bold**` becomes `*bold*`, headings become bold lines, a
 table becomes one line a row, and code stays in backticks. An answer quotes the message it answers, when the
 connection still remembers it.
 
-**While it works**, on the channel's sheet, can send each step as its own
+**While it works**, in the channel's **Settings**, can send each step as its own
 message. On WhatsApp that is several typed-out messages for one question, and
 it is the busiest pattern a number can show. Keep it on the answer alone.
 
