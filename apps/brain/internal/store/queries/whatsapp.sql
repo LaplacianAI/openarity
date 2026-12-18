@@ -113,13 +113,13 @@ SELECT state, phone, pair_method, pair_qr, pair_code, pair_error, updated_at,
        coalesce(heartbeat_at > now() - make_interval(secs => sqlc.arg('stale_seconds')::float8), false)::bool AS held
 FROM whatsapp_accounts WHERE channel_id = sqlc.arg('channel_id');
 
--- The words of the other channels linked to a channel's number, as the lease
--- reads them, for a channel just linked.
+-- The words of every bot of the other channels linked to a channel's
+-- number, as the lease reads them, for a channel just linked.
 -- name: WhatsAppSharedWords :many
 SELECT coalesce(ob.trigger_word, '')::text
 FROM whatsapp_accounts a
 JOIN whatsapp_accounts o ON o.phone = a.phone AND o.channel_id <> a.channel_id
-JOIN bots ob ON ob.id = o.channel_id
+JOIN bots ob ON ob.channel_id = o.channel_id
 WHERE a.channel_id = $1;
 
 -- LockWhatsAppNumber holds every account on a channel's number, in one order,
@@ -131,12 +131,14 @@ WHERE phone = (SELECT phone FROM whatsapp_accounts w WHERE w.channel_id = $1)
 ORDER BY channel_id
 FOR UPDATE;
 
--- The other channels linked to a channel's number, and their words.
+-- The other channels linked to a channel's number, one row for each of
+-- their bots, with its word: every message reaches each, so every word
+-- counts.
 -- name: ListWhatsAppSharers :many
 SELECT o.channel_id, oc.team_id, oc.name, ob.trigger_word
 FROM whatsapp_accounts a
 JOIN whatsapp_accounts o ON o.phone = a.phone AND o.channel_id <> a.channel_id
 JOIN channels oc ON oc.id = o.channel_id
-JOIN bots ob ON ob.id = o.channel_id
+JOIN bots ob ON ob.channel_id = o.channel_id
 WHERE a.channel_id = $1
-ORDER BY oc.name, o.channel_id;
+ORDER BY oc.name, o.channel_id, ob.created_at, ob.id;

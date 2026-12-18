@@ -2097,6 +2097,33 @@ func (e ListWatchersParamsStatus) Valid() bool {
 	}
 }
 
+// AddBotRequest defines model for AddBotRequest.
+type AddBotRequest struct {
+	AgentID openapi_types.UUID `json:"agent_id" yaml:"agent_id"`
+
+	// AnswersIn Where the channel answers. `everywhere`, the default: direct chats,
+	// and groups where it is mentioned. `groups`: only groups where it is
+	// mentioned, so the direct chats of a number that is also a person's
+	// own are left alone. `direct`: only direct chats. Outside it a message
+	// asks nothing: it is stored when its sender is let in, and starts no
+	// run, steers none, and queues and tells no stranger. A channel whose
+	// provider has no bots (`custom`, `dashboard`) is always `everywhere`
+	// and takes no other value: sent, it is refused with 400.
+	AnswersIn *AnswersIn `json:"answers_in,omitempty" yaml:"answers_in,omitempty"`
+
+	// Credentials The keys the platform asks a person for, such as `bot_token`; never shown back
+	Credentials *map[string]string `json:"credentials,omitempty" yaml:"credentials,omitempty"`
+
+	// Name Left out, the agent's name
+	Name *string `json:"name,omitempty" yaml:"name,omitempty"`
+
+	// SigningSecret The platform's own signing secret (`slack`); left out elsewhere, one is generated
+	SigningSecret *string `json:"signing_secret,omitempty" yaml:"signing_secret,omitempty"`
+
+	// TriggerWord The word a message must hold to ask it (`whatsapp`)
+	TriggerWord *string `json:"trigger_word,omitempty" yaml:"trigger_word,omitempty"`
+}
+
 // AddMemberRequest Exactly one of `user_id` and `subject`. Neither is a 400, and so is
 // both — guessing which the caller meant is how somebody ends up in a
 // team they were never named for.
@@ -2147,6 +2174,53 @@ type AddMemoryRequest struct {
 
 // AddMemoryRequestScope defines model for AddMemoryRequest.Scope.
 type AddMemoryRequestScope string
+
+// AddedBot defines model for AddedBot.
+type AddedBot struct {
+	// AgentID The agent it speaks for, one of the team's
+	AgentID   openapi_types.UUID `json:"agent_id" yaml:"agent_id"`
+	AgentName string             `json:"agent_name" yaml:"agent_name"`
+
+	// AnswersIn Where the channel answers. `everywhere`, the default: direct chats,
+	// and groups where it is mentioned. `groups`: only groups where it is
+	// mentioned, so the direct chats of a number that is also a person's
+	// own are left alone. `direct`: only direct chats. Outside it a message
+	// asks nothing: it is stored when its sender is let in, and starts no
+	// run, steers none, and queues and tells no stranger. A channel whose
+	// provider has no bots (`custom`, `dashboard`) is always `everywhere`
+	// and takes no other value: sent, it is refused with 400.
+	AnswersIn AnswersIn `json:"answers_in" yaml:"answers_in"`
+
+	// BotRef Its own user on the platform (a Slack user id, a Telegram
+	// username), to find its mentions and drop its echoes; null until
+	// known.
+	BotRef    string             `json:"bot_ref" yaml:"bot_ref"`
+	ChannelID openapi_types.UUID `json:"channel_id" yaml:"channel_id"`
+
+	// Connected Whether the brain pointed the platform at the bot itself, as for `telegram`
+	Connected bool      `json:"connected" yaml:"connected"`
+	CreatedAt time.Time `json:"created_at" yaml:"created_at"`
+
+	// First Whether it is the channel's first bot, which has the channel's id and goes only with it
+	First bool `json:"first" yaml:"first"`
+
+	// HookURL Where the platform posts to it; absent with no public webhook address
+	HookURL *string            `json:"hook_url,omitempty" yaml:"hook_url,omitempty"`
+	ID      openapi_types.UUID `json:"id" yaml:"id"`
+	Name    string             `json:"name" yaml:"name"`
+
+	// SigningSecret Present only when the server generated it, and only in this response
+	//
+	// Examples: oawh_EXAMPLE-NOT-A-REAL-SECRET
+	SigningSecret *string            `json:"signing_secret,omitempty" yaml:"signing_secret,omitempty"`
+	TeamID        openapi_types.UUID `json:"team_id" yaml:"team_id"`
+
+	// TriggerWord The word a message must hold to ask it (`whatsapp`); null is none
+	TriggerWord string `json:"trigger_word" yaml:"trigger_word"`
+
+	// Warnings What to know about how the platform's account is set up; absent when nothing
+	Warnings *[]string `json:"warnings,omitempty" yaml:"warnings,omitempty"`
+}
 
 // Agent defines model for Agent.
 type Agent struct {
@@ -2798,6 +2872,50 @@ type BlueprintSkillFile struct {
 
 	// Path Examples: SKILL.md
 	Path string `json:"path" yaml:"path"`
+}
+
+// Bot defines model for Bot.
+type Bot struct {
+	// AgentID The agent it speaks for, one of the team's
+	AgentID   openapi_types.UUID `json:"agent_id" yaml:"agent_id"`
+	AgentName string             `json:"agent_name" yaml:"agent_name"`
+
+	// AnswersIn Where the channel answers. `everywhere`, the default: direct chats,
+	// and groups where it is mentioned. `groups`: only groups where it is
+	// mentioned, so the direct chats of a number that is also a person's
+	// own are left alone. `direct`: only direct chats. Outside it a message
+	// asks nothing: it is stored when its sender is let in, and starts no
+	// run, steers none, and queues and tells no stranger. A channel whose
+	// provider has no bots (`custom`, `dashboard`) is always `everywhere`
+	// and takes no other value: sent, it is refused with 400.
+	AnswersIn AnswersIn `json:"answers_in" yaml:"answers_in"`
+
+	// BotRef Its own user on the platform (a Slack user id, a Telegram
+	// username), to find its mentions and drop its echoes; null until
+	// known.
+	BotRef    string             `json:"bot_ref" yaml:"bot_ref"`
+	ChannelID openapi_types.UUID `json:"channel_id" yaml:"channel_id"`
+	CreatedAt time.Time          `json:"created_at" yaml:"created_at"`
+
+	// First Whether it is the channel's first bot, which has the channel's id and goes only with it
+	First bool `json:"first" yaml:"first"`
+
+	// HookURL Where the platform posts to it; absent with no public webhook address
+	HookURL *string            `json:"hook_url,omitempty" yaml:"hook_url,omitempty"`
+	ID      openapi_types.UUID `json:"id" yaml:"id"`
+	Name    string             `json:"name" yaml:"name"`
+	TeamID  openapi_types.UUID `json:"team_id" yaml:"team_id"`
+
+	// TriggerWord The word a message must hold to ask it (`whatsapp`); null is none
+	TriggerWord string `json:"trigger_word" yaml:"trigger_word"`
+}
+
+// BotPage defines model for BotPage.
+type BotPage struct {
+	Items []Bot `json:"items" yaml:"items"`
+
+	// NextCursor Absent on the last page
+	NextCursor *string `json:"next_cursor,omitempty" yaml:"next_cursor,omitempty"`
 }
 
 // BrowserProvider `none` gives runs no browser. `browserless`, `steel` and `lightpanda`
@@ -3933,6 +4051,12 @@ type ListedChannel struct {
 	// provider has no bots (`custom`, `dashboard`) is always `everywhere`
 	// and takes no other value: sent, it is refused with 400.
 	AnswersIn AnswersIn `json:"answers_in" yaml:"answers_in"`
+
+	// BotAgents The agents of its first three bots, oldest first
+	BotAgents []string `json:"bot_agents" yaml:"bot_agents"`
+
+	// BotCount How many bots it has; 0 for `custom` and `dashboard`
+	BotCount int64 `json:"bot_count" yaml:"bot_count"`
 
 	// CanNotify Whether this channel's provider tells a sender nobody has let in
 	// that they are waiting, and later that they are in. `telegram`
@@ -5994,6 +6118,31 @@ type ToolNote struct {
 // Examples: @Fduv
 type TriggerWord = string
 
+// UpdateBotRequest defines model for UpdateBotRequest.
+type UpdateBotRequest struct {
+	AgentID *openapi_types.UUID `json:"agent_id,omitempty" yaml:"agent_id,omitempty"`
+
+	// AnswersIn Where the channel answers. `everywhere`, the default: direct chats,
+	// and groups where it is mentioned. `groups`: only groups where it is
+	// mentioned, so the direct chats of a number that is also a person's
+	// own are left alone. `direct`: only direct chats. Outside it a message
+	// asks nothing: it is stored when its sender is let in, and starts no
+	// run, steers none, and queues and tells no stranger. A channel whose
+	// provider has no bots (`custom`, `dashboard`) is always `everywhere`
+	// and takes no other value: sent, it is refused with 400.
+	AnswersIn *AnswersIn `json:"answers_in,omitempty" yaml:"answers_in,omitempty"`
+
+	// Credentials New credentials, checked with the platform; they replace the old
+	Credentials *map[string]string `json:"credentials,omitempty" yaml:"credentials,omitempty"`
+	Name        *string            `json:"name,omitempty" yaml:"name,omitempty"`
+
+	// SigningSecret A new signing secret, sent with new credentials
+	SigningSecret *string `json:"signing_secret,omitempty" yaml:"signing_secret,omitempty"`
+
+	// TriggerWord The word; `""` takes it away
+	TriggerWord *string `json:"trigger_word,omitempty" yaml:"trigger_word,omitempty"`
+}
+
 // UpdateChannelRequest defines model for UpdateChannelRequest.
 type UpdateChannelRequest struct {
 	// AgentID Another agent of the team to answer the channel: its bot's, or a
@@ -6376,6 +6525,18 @@ type ExportBlueprintParams struct {
 
 // ListChannelsParams defines parameters for ListChannels.
 type ListChannelsParams struct {
+	// Limit Rows per page. A value above the maximum is clamped rather than
+	// refused; zero, a negative and anything unparseable are 400.
+	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty" yaml:"limit,omitempty"`
+
+	// Cursor An opaque position, taken verbatim from the `next_cursor` of the
+	// previous page. It is not constructible by a client, and one that has
+	// been altered is a 400 rather than a silent restart.
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty" yaml:"cursor,omitempty"`
+}
+
+// ListBotsParams defines parameters for ListBots.
+type ListBotsParams struct {
 	// Limit Rows per page. A value above the maximum is clamped rather than
 	// refused; zero, a negative and anything unparseable are 400.
 	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty" yaml:"limit,omitempty"`
@@ -6843,6 +7004,12 @@ type CreateChannelJSONRequestBody = CreateChannelRequest
 
 // UpdateChannelJSONRequestBody defines body for UpdateChannel for application/json ContentType.
 type UpdateChannelJSONRequestBody = UpdateChannelRequest
+
+// AddBotJSONRequestBody defines body for AddBot for application/json ContentType.
+type AddBotJSONRequestBody = AddBotRequest
+
+// UpdateBotJSONRequestBody defines body for UpdateBot for application/json ContentType.
+type UpdateBotJSONRequestBody = UpdateBotRequest
 
 // PairChannelJSONRequestBody defines body for PairChannel for application/json ContentType.
 type PairChannelJSONRequestBody = PairChannelRequest
@@ -7465,9 +7632,10 @@ type ClientInterface interface {
 	// conversations, runs, schedules or watchers): then they are kept,
 	// out of the team, with what the team remembers about them forgotten.
 	//
-	// A `telegram` channel's bot is told to stop posting (deleteWebhook)
-	// first. That is best effort: Telegram refusing or out of reach never
-	// keeps the channel.
+	// Each of a `telegram` channel's bots is told to stop posting
+	// (deleteWebhook) once the channel is gone, with its token read
+	// before. That is best effort: Telegram refusing or out of reach never
+	// keeps the channel, and a delete that fails tells Telegram nothing.
 	//
 	// A channel belonging to another team answers 404, not 403: the caller
 	// was authorised for the team they named, not for a channel they only
@@ -7610,6 +7778,119 @@ type ClientInterface interface {
 	//
 	// Corresponds with PATCH /teams/{id}/channels/{channelID} (the `UpdateChannel` operationId).
 	UpdateChannel(ctx context.Context, id TeamID, channelID openapi_types.UUID, body UpdateChannelJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListBots List a channel's bots
+	//
+	// A read, so belonging to the team is enough, as listing its channels
+	// is. Oldest first: the channel's first bot, the one with the
+	// channel's own id (`first`), leads.
+	//
+	// Corresponds with GET /teams/{id}/channels/{channelID}/bots (the `ListBots` operationId).
+	ListBots(ctx context.Context, id TeamID, channelID openapi_types.UUID, params *ListBotsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// AddBotWithBody Add a bot to a channel
+	//
+	// Requires `channel:write` in this team. A bot is one identity on the
+	// platform (a Slack app, a Telegram bot, a WhatsApp trigger word) that
+	// speaks for one agent of the team, with an id, a hook URL and a
+	// secret path of its own.
+	//
+	// Everything that needs no network is checked first; then the platform
+	// is asked about the credentials (Slack `auth.test`, Telegram `getMe`),
+	// and only then is anything written. A Slack token must be in the
+	// channel's workspace: a channel with none yet takes the first bot's.
+	// A `telegram` bot is pointed at its hook (setWebhook) when the brain
+	// has a public https address; a `slack` bot's Request URL is pasted by
+	// the person.
+	//
+	// On `whatsapp` the bots share the channel's one linked device and are
+	// told apart by their words: at most one answers without a word, and
+	// no two words may be ones a single message could hold.
+	//
+	// The signing secret is handled as on `createChannel`: supplied where
+	// the platform issues it (`slack`), else generated and shown in this
+	// response only.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /teams/{id}/channels/{channelID}/bots (the `AddBot` operationId).
+	AddBotWithBody(ctx context.Context, id TeamID, channelID openapi_types.UUID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// AddBot Add a bot to a channel
+	//
+	// Requires `channel:write` in this team. A bot is one identity on the
+	// platform (a Slack app, a Telegram bot, a WhatsApp trigger word) that
+	// speaks for one agent of the team, with an id, a hook URL and a
+	// secret path of its own.
+	//
+	// Everything that needs no network is checked first; then the platform
+	// is asked about the credentials (Slack `auth.test`, Telegram `getMe`),
+	// and only then is anything written. A Slack token must be in the
+	// channel's workspace: a channel with none yet takes the first bot's.
+	// A `telegram` bot is pointed at its hook (setWebhook) when the brain
+	// has a public https address; a `slack` bot's Request URL is pasted by
+	// the person.
+	//
+	// On `whatsapp` the bots share the channel's one linked device and are
+	// told apart by their words: at most one answers without a word, and
+	// no two words may be ones a single message could hold.
+	//
+	// The signing secret is handled as on `createChannel`: supplied where
+	// the platform issues it (`slack`), else generated and shown in this
+	// response only.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /teams/{id}/channels/{channelID}/bots (the `AddBot` operationId).
+	AddBot(ctx context.Context, id TeamID, channelID openapi_types.UUID, body AddBotJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RemoveBot Remove a bot from its channel
+	//
+	// Requires `channel:write` in this team. The bot and its secret are
+	// deleted, then a `telegram` bot is told to stop posting (best effort,
+	// with the token read before the delete).
+	// The channel's first bot, which has the channel's id, goes only with
+	// the channel: change its agent instead.
+	//
+	// Corresponds with DELETE /teams/{id}/channels/{channelID}/bots/{botID} (the `RemoveBot` operationId).
+	RemoveBot(ctx context.Context, id TeamID, channelID openapi_types.UUID, botID openapi_types.UUID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetBot One of a channel's bots
+	//
+	// Corresponds with GET /teams/{id}/channels/{channelID}/bots/{botID} (the `GetBot` operationId).
+	GetBot(ctx context.Context, id TeamID, channelID openapi_types.UUID, botID openapi_types.UUID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateBotWithBody Change a bot's agent, name, where it answers, its word or its credentials
+	//
+	// Requires `channel:write` in this team. What is not sent is left as it
+	// is. New `credentials` are checked with the platform as a new bot's
+	// are, must be in the channel's workspace, and replace the old in one
+	// write; the signing secret stays unless a new `signing_secret` is
+	// sent with them. A `telegram` bot is pointed again with its new token;
+	// a token for another Telegram bot lets the old one go first, as soon
+	// as the change is in. The next message is the new agent's; a run the old one has at work
+	// finishes as it would.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PATCH /teams/{id}/channels/{channelID}/bots/{botID} (the `UpdateBot` operationId).
+	UpdateBotWithBody(ctx context.Context, id TeamID, channelID openapi_types.UUID, botID openapi_types.UUID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateBot Change a bot's agent, name, where it answers, its word or its credentials
+	//
+	// Requires `channel:write` in this team. What is not sent is left as it
+	// is. New `credentials` are checked with the platform as a new bot's
+	// are, must be in the channel's workspace, and replace the old in one
+	// write; the signing secret stays unless a new `signing_secret` is
+	// sent with them. A `telegram` bot is pointed again with its new token;
+	// a token for another Telegram bot lets the old one go first, as soon
+	// as the change is in. The next message is the new agent's; a run the old one has at work
+	// finishes as it would.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PATCH /teams/{id}/channels/{channelID}/bots/{botID} (the `UpdateBot` operationId).
+	UpdateBot(ctx context.Context, id TeamID, channelID openapi_types.UUID, botID openapi_types.UUID, body UpdateBotJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetChannelPairing What linking the channel's number shows
 	//
@@ -8531,8 +8812,10 @@ type ClientInterface interface {
 	// Restoring a team that is not deleted answers 200 and changes nothing.
 	//
 	// A deleted team's name is free for a new team at once, so the restore
-	// is refused for as long as a live team holds it. A purged team is
-	// gone and answers 404.
+	// is refused for as long as a live team holds it. So are its bots'
+	// platform users: a Telegram bot or Slack app connected in another
+	// team meanwhile refuses the restore until it is removed there. A
+	// purged team is gone and answers 404.
 	//
 	// Corresponds with POST /teams/{id}/restore (the `RestoreTeam` operationId).
 	RestoreTeam(ctx context.Context, id TeamID, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -10627,9 +10910,10 @@ func (c *Client) CreateChannel(ctx context.Context, id TeamID, body CreateChanne
 // conversations, runs, schedules or watchers): then they are kept,
 // out of the team, with what the team remembers about them forgotten.
 //
-// A `telegram` channel's bot is told to stop posting (deleteWebhook)
-// first. That is best effort: Telegram refusing or out of reach never
-// keeps the channel.
+// Each of a `telegram` channel's bots is told to stop posting
+// (deleteWebhook) once the channel is gone, with its token read
+// before. That is best effort: Telegram refusing or out of reach never
+// keeps the channel, and a delete that fails tells Telegram nothing.
 //
 // A channel belonging to another team answers 404, not 403: the caller
 // was authorised for the team they named, not for a channel they only
@@ -10793,6 +11077,189 @@ func (c *Client) UpdateChannelWithBody(ctx context.Context, id TeamID, channelID
 // Corresponds with PATCH /teams/{id}/channels/{channelID} (the `UpdateChannel` operationId).
 func (c *Client) UpdateChannel(ctx context.Context, id TeamID, channelID openapi_types.UUID, body UpdateChannelJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewUpdateChannelRequest(c.Server, id, channelID, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListBots List a channel's bots
+//
+// A read, so belonging to the team is enough, as listing its channels
+// is. Oldest first: the channel's first bot, the one with the
+// channel's own id (`first`), leads.
+//
+// Corresponds with GET /teams/{id}/channels/{channelID}/bots (the `ListBots` operationId).
+func (c *Client) ListBots(ctx context.Context, id TeamID, channelID openapi_types.UUID, params *ListBotsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListBotsRequest(c.Server, id, channelID, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// AddBotWithBody Add a bot to a channel
+//
+// Requires `channel:write` in this team. A bot is one identity on the
+// platform (a Slack app, a Telegram bot, a WhatsApp trigger word) that
+// speaks for one agent of the team, with an id, a hook URL and a
+// secret path of its own.
+//
+// Everything that needs no network is checked first; then the platform
+// is asked about the credentials (Slack `auth.test`, Telegram `getMe`),
+// and only then is anything written. A Slack token must be in the
+// channel's workspace: a channel with none yet takes the first bot's.
+// A `telegram` bot is pointed at its hook (setWebhook) when the brain
+// has a public https address; a `slack` bot's Request URL is pasted by
+// the person.
+//
+// On `whatsapp` the bots share the channel's one linked device and are
+// told apart by their words: at most one answers without a word, and
+// no two words may be ones a single message could hold.
+//
+// The signing secret is handled as on `createChannel`: supplied where
+// the platform issues it (`slack`), else generated and shown in this
+// response only.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /teams/{id}/channels/{channelID}/bots (the `AddBot` operationId).
+func (c *Client) AddBotWithBody(ctx context.Context, id TeamID, channelID openapi_types.UUID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewAddBotRequestWithBody(c.Server, id, channelID, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// AddBot Add a bot to a channel
+//
+// Requires `channel:write` in this team. A bot is one identity on the
+// platform (a Slack app, a Telegram bot, a WhatsApp trigger word) that
+// speaks for one agent of the team, with an id, a hook URL and a
+// secret path of its own.
+//
+// Everything that needs no network is checked first; then the platform
+// is asked about the credentials (Slack `auth.test`, Telegram `getMe`),
+// and only then is anything written. A Slack token must be in the
+// channel's workspace: a channel with none yet takes the first bot's.
+// A `telegram` bot is pointed at its hook (setWebhook) when the brain
+// has a public https address; a `slack` bot's Request URL is pasted by
+// the person.
+//
+// On `whatsapp` the bots share the channel's one linked device and are
+// told apart by their words: at most one answers without a word, and
+// no two words may be ones a single message could hold.
+//
+// The signing secret is handled as on `createChannel`: supplied where
+// the platform issues it (`slack`), else generated and shown in this
+// response only.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /teams/{id}/channels/{channelID}/bots (the `AddBot` operationId).
+func (c *Client) AddBot(ctx context.Context, id TeamID, channelID openapi_types.UUID, body AddBotJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewAddBotRequest(c.Server, id, channelID, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RemoveBot Remove a bot from its channel
+//
+// Requires `channel:write` in this team. The bot and its secret are
+// deleted, then a `telegram` bot is told to stop posting (best effort,
+// with the token read before the delete).
+// The channel's first bot, which has the channel's id, goes only with
+// the channel: change its agent instead.
+//
+// Corresponds with DELETE /teams/{id}/channels/{channelID}/bots/{botID} (the `RemoveBot` operationId).
+func (c *Client) RemoveBot(ctx context.Context, id TeamID, channelID openapi_types.UUID, botID openapi_types.UUID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRemoveBotRequest(c.Server, id, channelID, botID)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetBot One of a channel's bots
+//
+// Corresponds with GET /teams/{id}/channels/{channelID}/bots/{botID} (the `GetBot` operationId).
+func (c *Client) GetBot(ctx context.Context, id TeamID, channelID openapi_types.UUID, botID openapi_types.UUID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetBotRequest(c.Server, id, channelID, botID)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateBotWithBody Change a bot's agent, name, where it answers, its word or its credentials
+//
+// Requires `channel:write` in this team. What is not sent is left as it
+// is. New `credentials` are checked with the platform as a new bot's
+// are, must be in the channel's workspace, and replace the old in one
+// write; the signing secret stays unless a new `signing_secret` is
+// sent with them. A `telegram` bot is pointed again with its new token;
+// a token for another Telegram bot lets the old one go first, as soon
+// as the change is in. The next message is the new agent's; a run the old one has at work
+// finishes as it would.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PATCH /teams/{id}/channels/{channelID}/bots/{botID} (the `UpdateBot` operationId).
+func (c *Client) UpdateBotWithBody(ctx context.Context, id TeamID, channelID openapi_types.UUID, botID openapi_types.UUID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateBotRequestWithBody(c.Server, id, channelID, botID, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateBot Change a bot's agent, name, where it answers, its word or its credentials
+//
+// Requires `channel:write` in this team. What is not sent is left as it
+// is. New `credentials` are checked with the platform as a new bot's
+// are, must be in the channel's workspace, and replace the old in one
+// write; the signing secret stays unless a new `signing_secret` is
+// sent with them. A `telegram` bot is pointed again with its new token;
+// a token for another Telegram bot lets the old one go first, as soon
+// as the change is in. The next message is the new agent's; a run the old one has at work
+// finishes as it would.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PATCH /teams/{id}/channels/{channelID}/bots/{botID} (the `UpdateBot` operationId).
+func (c *Client) UpdateBot(ctx context.Context, id TeamID, channelID openapi_types.UUID, botID openapi_types.UUID, body UpdateBotJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateBotRequest(c.Server, id, channelID, botID, body)
 	if err != nil {
 		return nil, err
 	}
@@ -12343,8 +12810,10 @@ func (c *Client) ApplyProposal(ctx context.Context, id TeamID, proposalID openap
 // Restoring a team that is not deleted answers 200 and changes nothing.
 //
 // A deleted team's name is free for a new team at once, so the restore
-// is refused for as long as a live team holds it. A purged team is
-// gone and answers 404.
+// is refused for as long as a live team holds it. So are its bots'
+// platform users: a Telegram bot or Slack app connected in another
+// team meanwhile refuses the restore until it is removed there. A
+// purged team is gone and answers 404.
 //
 // Corresponds with POST /teams/{id}/restore (the `RestoreTeam` operationId).
 func (c *Client) RestoreTeam(ctx context.Context, id TeamID, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -15764,6 +16233,297 @@ func NewUpdateChannelRequestWithBody(server string, id TeamID, channelID openapi
 	}
 
 	operationPath := fmt.Sprintf("/teams/%s/channels/%s", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPatch, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewListBotsRequest constructs an http.Request for the ListBots method
+func NewListBotsRequest(server string, id TeamID, channelID openapi_types.UUID, params *ListBotsParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "channelID", channelID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/teams/%s/channels/%s/bots", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Limit != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "limit", *params.Limit, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: "int32"}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Cursor != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "cursor", *params.Cursor, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewAddBotRequest calls the generic AddBot builder with application/json body
+func NewAddBotRequest(server string, id TeamID, channelID openapi_types.UUID, body AddBotJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewAddBotRequestWithBody(server, id, channelID, "application/json", bodyReader)
+}
+
+// NewAddBotRequestWithBody constructs an http.Request for the AddBot method, with any body, and a specified content type
+func NewAddBotRequestWithBody(server string, id TeamID, channelID openapi_types.UUID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "channelID", channelID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/teams/%s/channels/%s/bots", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewRemoveBotRequest constructs an http.Request for the RemoveBot method
+func NewRemoveBotRequest(server string, id TeamID, channelID openapi_types.UUID, botID openapi_types.UUID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "channelID", channelID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam2 string
+
+	pathParam2, err = runtime.StyleParamWithOptions("simple", false, "botID", botID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/teams/%s/channels/%s/bots/%s", pathParam0, pathParam1, pathParam2)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGetBotRequest constructs an http.Request for the GetBot method
+func NewGetBotRequest(server string, id TeamID, channelID openapi_types.UUID, botID openapi_types.UUID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "channelID", channelID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam2 string
+
+	pathParam2, err = runtime.StyleParamWithOptions("simple", false, "botID", botID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/teams/%s/channels/%s/bots/%s", pathParam0, pathParam1, pathParam2)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewUpdateBotRequest calls the generic UpdateBot builder with application/json body
+func NewUpdateBotRequest(server string, id TeamID, channelID openapi_types.UUID, botID openapi_types.UUID, body UpdateBotJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewUpdateBotRequestWithBody(server, id, channelID, botID, "application/json", bodyReader)
+}
+
+// NewUpdateBotRequestWithBody constructs an http.Request for the UpdateBot method, with any body, and a specified content type
+func NewUpdateBotRequestWithBody(server string, id TeamID, channelID openapi_types.UUID, botID openapi_types.UUID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "channelID", channelID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam2 string
+
+	pathParam2, err = runtime.StyleParamWithOptions("simple", false, "botID", botID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/teams/%s/channels/%s/bots/%s", pathParam0, pathParam1, pathParam2)
 	if operationPath[0] == '/' {
 		operationPath = "." + operationPath
 	}
@@ -22173,9 +22933,10 @@ type ClientWithResponsesInterface interface {
 	// conversations, runs, schedules or watchers): then they are kept,
 	// out of the team, with what the team remembers about them forgotten.
 	//
-	// A `telegram` channel's bot is told to stop posting (deleteWebhook)
-	// first. That is best effort: Telegram refusing or out of reach never
-	// keeps the channel.
+	// Each of a `telegram` channel's bots is told to stop posting
+	// (deleteWebhook) once the channel is gone, with its token read
+	// before. That is best effort: Telegram refusing or out of reach never
+	// keeps the channel, and a delete that fails tells Telegram nothing.
 	//
 	// A channel belonging to another team answers 404, not 403: the caller
 	// was authorised for the team they named, not for a channel they only
@@ -22320,6 +23081,125 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with PATCH /teams/{id}/channels/{channelID} (the `UpdateChannel` operationId).
 	UpdateChannelWithResponse(ctx context.Context, id TeamID, channelID openapi_types.UUID, body UpdateChannelJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateChannelResponse, error)
+
+	// ListBotsWithResponse List a channel's bots
+	//
+	// A read, so belonging to the team is enough, as listing its channels
+	// is. Oldest first: the channel's first bot, the one with the
+	// channel's own id (`first`), leads.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /teams/{id}/channels/{channelID}/bots (the `ListBots` operationId).
+	ListBotsWithResponse(ctx context.Context, id TeamID, channelID openapi_types.UUID, params *ListBotsParams, reqEditors ...RequestEditorFn) (*ListBotsResponse, error)
+
+	// AddBotWithBodyWithResponse Add a bot to a channel
+	//
+	// Requires `channel:write` in this team. A bot is one identity on the
+	// platform (a Slack app, a Telegram bot, a WhatsApp trigger word) that
+	// speaks for one agent of the team, with an id, a hook URL and a
+	// secret path of its own.
+	//
+	// Everything that needs no network is checked first; then the platform
+	// is asked about the credentials (Slack `auth.test`, Telegram `getMe`),
+	// and only then is anything written. A Slack token must be in the
+	// channel's workspace: a channel with none yet takes the first bot's.
+	// A `telegram` bot is pointed at its hook (setWebhook) when the brain
+	// has a public https address; a `slack` bot's Request URL is pasted by
+	// the person.
+	//
+	// On `whatsapp` the bots share the channel's one linked device and are
+	// told apart by their words: at most one answers without a word, and
+	// no two words may be ones a single message could hold.
+	//
+	// The signing secret is handled as on `createChannel`: supplied where
+	// the platform issues it (`slack`), else generated and shown in this
+	// response only.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /teams/{id}/channels/{channelID}/bots (the `AddBot` operationId).
+	AddBotWithBodyWithResponse(ctx context.Context, id TeamID, channelID openapi_types.UUID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AddBotResponse, error)
+
+	// AddBotWithResponse Add a bot to a channel
+	//
+	// Requires `channel:write` in this team. A bot is one identity on the
+	// platform (a Slack app, a Telegram bot, a WhatsApp trigger word) that
+	// speaks for one agent of the team, with an id, a hook URL and a
+	// secret path of its own.
+	//
+	// Everything that needs no network is checked first; then the platform
+	// is asked about the credentials (Slack `auth.test`, Telegram `getMe`),
+	// and only then is anything written. A Slack token must be in the
+	// channel's workspace: a channel with none yet takes the first bot's.
+	// A `telegram` bot is pointed at its hook (setWebhook) when the brain
+	// has a public https address; a `slack` bot's Request URL is pasted by
+	// the person.
+	//
+	// On `whatsapp` the bots share the channel's one linked device and are
+	// told apart by their words: at most one answers without a word, and
+	// no two words may be ones a single message could hold.
+	//
+	// The signing secret is handled as on `createChannel`: supplied where
+	// the platform issues it (`slack`), else generated and shown in this
+	// response only.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /teams/{id}/channels/{channelID}/bots (the `AddBot` operationId).
+	AddBotWithResponse(ctx context.Context, id TeamID, channelID openapi_types.UUID, body AddBotJSONRequestBody, reqEditors ...RequestEditorFn) (*AddBotResponse, error)
+
+	// RemoveBotWithResponse Remove a bot from its channel
+	//
+	// Requires `channel:write` in this team. The bot and its secret are
+	// deleted, then a `telegram` bot is told to stop posting (best effort,
+	// with the token read before the delete).
+	// The channel's first bot, which has the channel's id, goes only with
+	// the channel: change its agent instead.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /teams/{id}/channels/{channelID}/bots/{botID} (the `RemoveBot` operationId).
+	RemoveBotWithResponse(ctx context.Context, id TeamID, channelID openapi_types.UUID, botID openapi_types.UUID, reqEditors ...RequestEditorFn) (*RemoveBotResponse, error)
+
+	// GetBotWithResponse One of a channel's bots
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /teams/{id}/channels/{channelID}/bots/{botID} (the `GetBot` operationId).
+	GetBotWithResponse(ctx context.Context, id TeamID, channelID openapi_types.UUID, botID openapi_types.UUID, reqEditors ...RequestEditorFn) (*GetBotResponse, error)
+
+	// UpdateBotWithBodyWithResponse Change a bot's agent, name, where it answers, its word or its credentials
+	//
+	// Requires `channel:write` in this team. What is not sent is left as it
+	// is. New `credentials` are checked with the platform as a new bot's
+	// are, must be in the channel's workspace, and replace the old in one
+	// write; the signing secret stays unless a new `signing_secret` is
+	// sent with them. A `telegram` bot is pointed again with its new token;
+	// a token for another Telegram bot lets the old one go first, as soon
+	// as the change is in. The next message is the new agent's; a run the old one has at work
+	// finishes as it would.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PATCH /teams/{id}/channels/{channelID}/bots/{botID} (the `UpdateBot` operationId).
+	UpdateBotWithBodyWithResponse(ctx context.Context, id TeamID, channelID openapi_types.UUID, botID openapi_types.UUID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateBotResponse, error)
+
+	// UpdateBotWithResponse Change a bot's agent, name, where it answers, its word or its credentials
+	//
+	// Requires `channel:write` in this team. What is not sent is left as it
+	// is. New `credentials` are checked with the platform as a new bot's
+	// are, must be in the channel's workspace, and replace the old in one
+	// write; the signing secret stays unless a new `signing_secret` is
+	// sent with them. A `telegram` bot is pointed again with its new token;
+	// a token for another Telegram bot lets the old one go first, as soon
+	// as the change is in. The next message is the new agent's; a run the old one has at work
+	// finishes as it would.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PATCH /teams/{id}/channels/{channelID}/bots/{botID} (the `UpdateBot` operationId).
+	UpdateBotWithResponse(ctx context.Context, id TeamID, channelID openapi_types.UUID, botID openapi_types.UUID, body UpdateBotJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateBotResponse, error)
 
 	// GetChannelPairingWithResponse What linking the channel's number shows
 	//
@@ -23305,8 +24185,10 @@ type ClientWithResponsesInterface interface {
 	// Restoring a team that is not deleted answers 200 and changes nothing.
 	//
 	// A deleted team's name is free for a new team at once, so the restore
-	// is refused for as long as a live team holds it. A purged team is
-	// gone and answers 404.
+	// is refused for as long as a live team holds it. So are its bots'
+	// platform users: a Telegram bot or Slack app connected in another
+	// team meanwhile refuses the restore until it is removed there. A
+	// purged team is gone and answers 404.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -25973,6 +26855,239 @@ func (r UpdateChannelResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r UpdateChannelResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// ListBotsResponse401Headers the declared response headers of an HTTP 401 response for ListBots
+type ListBotsResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type ListBotsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *BotPage
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *ListBotsResponse401Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListBotsResponse) GetJSON200() *BotPage {
+	return r.JSON200
+}
+
+// GetBody returns the raw response body bytes
+func (r ListBotsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListBotsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListBotsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListBotsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// AddBotResponse401Headers the declared response headers of an HTTP 401 response for AddBot
+type AddBotResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type AddBotResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *AddedBot
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *AddBotResponse401Headers
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r AddBotResponse) GetJSON201() *AddedBot {
+	return r.JSON201
+}
+
+// GetBody returns the raw response body bytes
+func (r AddBotResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r AddBotResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r AddBotResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r AddBotResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// RemoveBotResponse401Headers the declared response headers of an HTTP 401 response for RemoveBot
+type RemoveBotResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type RemoveBotResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *RemoveBotResponse401Headers
+}
+
+// GetBody returns the raw response body bytes
+func (r RemoveBotResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r RemoveBotResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RemoveBotResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RemoveBotResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// GetBotResponse401Headers the declared response headers of an HTTP 401 response for GetBot
+type GetBotResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type GetBotResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Bot
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *GetBotResponse401Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetBotResponse) GetJSON200() *Bot {
+	return r.JSON200
+}
+
+// GetBody returns the raw response body bytes
+func (r GetBotResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetBotResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetBotResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetBotResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// UpdateBotResponse401Headers the declared response headers of an HTTP 401 response for UpdateBot
+type UpdateBotResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type UpdateBotResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *AddedBot
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *UpdateBotResponse401Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r UpdateBotResponse) GetJSON200() *AddedBot {
+	return r.JSON200
+}
+
+// GetBody returns the raw response body bytes
+func (r UpdateBotResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r UpdateBotResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r UpdateBotResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r UpdateBotResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -31791,9 +32906,10 @@ func (c *ClientWithResponses) CreateChannelWithResponse(ctx context.Context, id 
 // conversations, runs, schedules or watchers): then they are kept,
 // out of the team, with what the team remembers about them forgotten.
 //
-// A `telegram` channel's bot is told to stop posting (deleteWebhook)
-// first. That is best effort: Telegram refusing or out of reach never
-// keeps the channel.
+// Each of a `telegram` channel's bots is told to stop posting
+// (deleteWebhook) once the channel is gone, with its token read
+// before. That is best effort: Telegram refusing or out of reach never
+// keeps the channel, and a delete that fails tells Telegram nothing.
 //
 // A channel belonging to another team answers 404, not 403: the caller
 // was authorised for the team they named, not for a channel they only
@@ -31955,6 +33071,167 @@ func (c *ClientWithResponses) UpdateChannelWithResponse(ctx context.Context, id 
 		return nil, err
 	}
 	return ParseUpdateChannelResponse(rsp)
+}
+
+// ListBotsWithResponse List a channel's bots
+//
+// A read, so belonging to the team is enough, as listing its channels
+// is. Oldest first: the channel's first bot, the one with the
+// channel's own id (`first`), leads.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /teams/{id}/channels/{channelID}/bots (the `ListBots` operationId).
+func (c *ClientWithResponses) ListBotsWithResponse(ctx context.Context, id TeamID, channelID openapi_types.UUID, params *ListBotsParams, reqEditors ...RequestEditorFn) (*ListBotsResponse, error) {
+	rsp, err := c.ListBots(ctx, id, channelID, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListBotsResponse(rsp)
+}
+
+// AddBotWithBodyWithResponse Add a bot to a channel
+//
+// Requires `channel:write` in this team. A bot is one identity on the
+// platform (a Slack app, a Telegram bot, a WhatsApp trigger word) that
+// speaks for one agent of the team, with an id, a hook URL and a
+// secret path of its own.
+//
+// Everything that needs no network is checked first; then the platform
+// is asked about the credentials (Slack `auth.test`, Telegram `getMe`),
+// and only then is anything written. A Slack token must be in the
+// channel's workspace: a channel with none yet takes the first bot's.
+// A `telegram` bot is pointed at its hook (setWebhook) when the brain
+// has a public https address; a `slack` bot's Request URL is pasted by
+// the person.
+//
+// On `whatsapp` the bots share the channel's one linked device and are
+// told apart by their words: at most one answers without a word, and
+// no two words may be ones a single message could hold.
+//
+// The signing secret is handled as on `createChannel`: supplied where
+// the platform issues it (`slack`), else generated and shown in this
+// response only.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /teams/{id}/channels/{channelID}/bots (the `AddBot` operationId).
+func (c *ClientWithResponses) AddBotWithBodyWithResponse(ctx context.Context, id TeamID, channelID openapi_types.UUID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AddBotResponse, error) {
+	rsp, err := c.AddBotWithBody(ctx, id, channelID, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseAddBotResponse(rsp)
+}
+
+// AddBotWithResponse Add a bot to a channel
+//
+// Requires `channel:write` in this team. A bot is one identity on the
+// platform (a Slack app, a Telegram bot, a WhatsApp trigger word) that
+// speaks for one agent of the team, with an id, a hook URL and a
+// secret path of its own.
+//
+// Everything that needs no network is checked first; then the platform
+// is asked about the credentials (Slack `auth.test`, Telegram `getMe`),
+// and only then is anything written. A Slack token must be in the
+// channel's workspace: a channel with none yet takes the first bot's.
+// A `telegram` bot is pointed at its hook (setWebhook) when the brain
+// has a public https address; a `slack` bot's Request URL is pasted by
+// the person.
+//
+// On `whatsapp` the bots share the channel's one linked device and are
+// told apart by their words: at most one answers without a word, and
+// no two words may be ones a single message could hold.
+//
+// The signing secret is handled as on `createChannel`: supplied where
+// the platform issues it (`slack`), else generated and shown in this
+// response only.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /teams/{id}/channels/{channelID}/bots (the `AddBot` operationId).
+func (c *ClientWithResponses) AddBotWithResponse(ctx context.Context, id TeamID, channelID openapi_types.UUID, body AddBotJSONRequestBody, reqEditors ...RequestEditorFn) (*AddBotResponse, error) {
+	rsp, err := c.AddBot(ctx, id, channelID, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseAddBotResponse(rsp)
+}
+
+// RemoveBotWithResponse Remove a bot from its channel
+//
+// Requires `channel:write` in this team. The bot and its secret are
+// deleted, then a `telegram` bot is told to stop posting (best effort,
+// with the token read before the delete).
+// The channel's first bot, which has the channel's id, goes only with
+// the channel: change its agent instead.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /teams/{id}/channels/{channelID}/bots/{botID} (the `RemoveBot` operationId).
+func (c *ClientWithResponses) RemoveBotWithResponse(ctx context.Context, id TeamID, channelID openapi_types.UUID, botID openapi_types.UUID, reqEditors ...RequestEditorFn) (*RemoveBotResponse, error) {
+	rsp, err := c.RemoveBot(ctx, id, channelID, botID, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRemoveBotResponse(rsp)
+}
+
+// GetBotWithResponse One of a channel's bots
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /teams/{id}/channels/{channelID}/bots/{botID} (the `GetBot` operationId).
+func (c *ClientWithResponses) GetBotWithResponse(ctx context.Context, id TeamID, channelID openapi_types.UUID, botID openapi_types.UUID, reqEditors ...RequestEditorFn) (*GetBotResponse, error) {
+	rsp, err := c.GetBot(ctx, id, channelID, botID, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetBotResponse(rsp)
+}
+
+// UpdateBotWithBodyWithResponse Change a bot's agent, name, where it answers, its word or its credentials
+//
+// Requires `channel:write` in this team. What is not sent is left as it
+// is. New `credentials` are checked with the platform as a new bot's
+// are, must be in the channel's workspace, and replace the old in one
+// write; the signing secret stays unless a new `signing_secret` is
+// sent with them. A `telegram` bot is pointed again with its new token;
+// a token for another Telegram bot lets the old one go first, as soon
+// as the change is in. The next message is the new agent's; a run the old one has at work
+// finishes as it would.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PATCH /teams/{id}/channels/{channelID}/bots/{botID} (the `UpdateBot` operationId).
+func (c *ClientWithResponses) UpdateBotWithBodyWithResponse(ctx context.Context, id TeamID, channelID openapi_types.UUID, botID openapi_types.UUID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateBotResponse, error) {
+	rsp, err := c.UpdateBotWithBody(ctx, id, channelID, botID, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateBotResponse(rsp)
+}
+
+// UpdateBotWithResponse Change a bot's agent, name, where it answers, its word or its credentials
+//
+// Requires `channel:write` in this team. What is not sent is left as it
+// is. New `credentials` are checked with the platform as a new bot's
+// are, must be in the channel's workspace, and replace the old in one
+// write; the signing secret stays unless a new `signing_secret` is
+// sent with them. A `telegram` bot is pointed again with its new token;
+// a token for another Telegram bot lets the old one go first, as soon
+// as the change is in. The next message is the new agent's; a run the old one has at work
+// finishes as it would.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PATCH /teams/{id}/channels/{channelID}/bots/{botID} (the `UpdateBot` operationId).
+func (c *ClientWithResponses) UpdateBotWithResponse(ctx context.Context, id TeamID, channelID openapi_types.UUID, botID openapi_types.UUID, body UpdateBotJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateBotResponse, error) {
+	rsp, err := c.UpdateBot(ctx, id, channelID, botID, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateBotResponse(rsp)
 }
 
 // GetChannelPairingWithResponse What linking the channel's number shows
@@ -33313,8 +34590,10 @@ func (c *ClientWithResponses) ApplyProposalWithResponse(ctx context.Context, id 
 // Restoring a team that is not deleted answers 200 and changes nothing.
 //
 // A deleted team's name is free for a new team at once, so the restore
-// is refused for as long as a live team holds it. A purged team is
-// gone and answers 404.
+// is refused for as long as a live team holds it. So are its bots'
+// platform users: a Telegram bot or Slack app connected in another
+// team meanwhile refuses the restore until it is removed there. A
+// purged team is gone and answers 404.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -36124,6 +37403,191 @@ func ParseUpdateChannelResponse(rsp *http.Response) (*UpdateChannelResponse, err
 	switch {
 	case rsp.StatusCode == 401:
 		var headers UpdateChannelResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseListBotsResponse parses an HTTP response from a ListBotsWithResponse call
+func ParseListBotsResponse(rsp *http.Response) (*ListBotsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListBotsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest BotPage
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers ListBotsResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseAddBotResponse parses an HTTP response from a AddBotWithResponse call
+func ParseAddBotResponse(rsp *http.Response) (*AddBotResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &AddBotResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest AddedBot
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers AddBotResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseRemoveBotResponse parses an HTTP response from a RemoveBotWithResponse call
+func ParseRemoveBotResponse(rsp *http.Response) (*RemoveBotResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RemoveBotResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers RemoveBotResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseGetBotResponse parses an HTTP response from a GetBotWithResponse call
+func ParseGetBotResponse(rsp *http.Response) (*GetBotResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetBotResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Bot
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers GetBotResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseUpdateBotResponse parses an HTTP response from a UpdateBotWithResponse call
+func ParseUpdateBotResponse(rsp *http.Response) (*UpdateBotResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &UpdateBotResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest AddedBot
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers UpdateBotResponse401Headers
 		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
 			var value string
 			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {

@@ -18,6 +18,7 @@ import (
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/auth"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
@@ -293,6 +294,9 @@ func (h *handler) failRestore(w http.ResponseWriter, u *auth.User, err error) {
 	switch {
 	case errors.As(err, &pgErr) && pgErr.Code == codeUniqueViolation:
 		http.Error(w, "a team with that name already exists", http.StatusConflict)
+	case errors.Is(err, store.ErrBotTaken):
+		http.Error(w, "a bot of this team is connected in another team now: a bot has one webhook, so "+
+			"remove it there first", http.StatusConflict)
 	case errors.Is(err, pgx.ErrNoRows):
 		http.Error(w, "not found", http.StatusNotFound)
 	default:

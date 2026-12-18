@@ -98,10 +98,26 @@ type Setup interface {
 	Complete(status int, body []byte) (Credentials, []string, error)
 }
 
+// Identity is who a bot's credentials say it is: its own user on the
+// platform, to find its mentions and drop its echoes, and the account it is
+// in, a Slack workspace, which a channel holds one of. Either is empty where
+// the platform has none.
+type Identity struct {
+	Bot     string
+	Account string
+}
+
+// Identifier is a Setup that can say who a bot is from what Complete
+// returned, before only the provider's own Keys are kept.
+type Identifier interface {
+	Identity(completed Credentials) Identity
+}
+
 // Connector is a provider that can be told where to post: Telegram's
-// setWebhook. The channels API points it at a channel when the channel is
-// created and lets it go when the channel is deleted, so a person never runs
-// the step by hand. Pure like Reply: it builds the requests and reads the
+// setWebhook. The channels API points it at a bot when the bot is added (a
+// channel's first bot when the channel is connected) or given a new token,
+// and lets it go when the bot or its channel is deleted, so a person never
+// runs the step by hand. Pure like Reply: it builds the requests and reads the
 // answers; the brain sends them.
 type Connector interface {
 	ConnectRequest(hookURL string, creds Credentials) (OutboundRequest, error)

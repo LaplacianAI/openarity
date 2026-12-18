@@ -64,7 +64,9 @@ oa teams restore platform
 A name given to `restore` is looked up among deleted teams only, so a live
 team that has taken the name since is never the one restored. Restoring then
 fails with `a team with that name already exists` for as long as that team
-keeps the name. Two deleted teams with the same name are reported with their ids;
+keeps the name. It fails too while a Telegram bot or Slack app of the team
+was connected in another team after the delete: a bot has one webhook, so
+remove it there first. Two deleted teams with the same name are reported with their ids;
 pass the id of the one you mean.
 
 A restored team's graph is the one it had when it was deleted. If every

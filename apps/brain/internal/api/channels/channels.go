@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -24,6 +25,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/auth"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/secrets"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/dbkeys"
@@ -56,6 +58,7 @@ type Store interface {
 	api.TeamAgents
 	ListChannelsByTeam(ctx context.Context, arg db.ListChannelsByTeamParams) ([]db.ListChannelsByTeamRow, error)
 	DeleteChannel(ctx context.Context, id uuid.UUID) error
+	BotStore
 
 	ListPendingSenders(ctx context.Context, arg db.ListPendingSendersParams) ([]db.PendingSender, error)
 	ListTeamPendingSenders(ctx context.Context, arg db.ListTeamPendingSendersParams) ([]db.ListTeamPendingSendersRow, error)
@@ -108,17 +111,30 @@ type handler struct {
 	setup   *http.Client
 	kick    Kicker
 	pairing PairingStore
+	// secretTimeout bounds a bot's secret read and write with its channel
+	// held (defaultSecretTimeout).
+	secretTimeout time.Duration
 }
 
 func New(
 	logger *slog.Logger, s Store, a api.Authorizer, sec Secrets, p Providers, hookBase string,
 	allow func(netip.Addr) bool, setup *http.Client, kick Kicker, pairing PairingStore,
 ) *api.Router {
-	h := &handler{
+	return newHandler(logger, s, a, sec, p, hookBase, allow, setup, kick, pairing).routes()
+}
+
+func newHandler(
+	logger *slog.Logger, s Store, a api.Authorizer, sec Secrets, p Providers, hookBase string,
+	allow func(netip.Addr) bool, setup *http.Client, kick Kicker, pairing PairingStore,
+) *handler {
+	return &handler{
 		logger: logger, store: s, authz: a, secrets: sec, providers: p,
 		hookBase: strings.TrimSuffix(hookBase, "/"), allow: allow, setup: setup, kick: kick, pairing: pairing,
+		secretTimeout: defaultSecretTimeout,
 	}
+}
 
+func (h *handler) routes() *api.Router {
 	r := api.NewRouter("/teams")
 	r.Get("/{id}/channels", h.list)
 	r.Post("/{id}/channels", h.create)
@@ -131,6 +147,7 @@ func New(
 	r.Get(senders+"/pending", h.listPending)
 	r.Get(senders, h.listSenders)
 	r.Get("/{id}/senders/pending", h.listTeamPending)
+	h.routeBots(r)
 	r.Post(senders, h.approve)
 	r.Delete(senders, h.removeSender)
 
@@ -156,22 +173,25 @@ func (h *handler) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Slack signs with the secret its app settings show, so one the brain
-	// made would refuse every delivery.
-	if req.SigningSecret == nil && h.providers.IssuesSigningSecret(req.Provider) {
-		http.Error(w, "signing_secret is required for a "+req.Provider+" channel: paste the one the "+
-			req.Provider+" app's settings show", http.StatusBadRequest)
+	if !h.signingSecretSent(w, req.Provider, req.SigningSecret, "channel") {
 		return
 	}
-	secret, generated, ok := h.signingSecret(w, req)
+	secret, ok := h.signingSecret(w, req.SigningSecret)
 	if !ok {
 		return
 	}
-	creds, warnings, ok := h.credentials(w, r, req)
+	got, ok := h.credentials(w, r, req.Provider, req.Credentials)
 	if !ok {
 		return
 	}
-	creds[gateway.KeySigning] = secret
+	creds := got.creds
+	creds[gateway.KeySigning] = secret.value
+	if got.who.Account != "" {
+		rows.channel.AccountRef = &got.who.Account
+	}
+	if rows.bot != nil && got.who.Bot != "" {
+		rows.bot.BotRef = &got.who.Bot
+	}
 
 	row, bot, err := h.store.CreateChannelWithBot(r.Context(), rows.channel, rows.bot)
 	if err != nil {
@@ -184,7 +204,9 @@ func (h *handler) create(w http.ResponseWriter, r *http.Request) {
 	if err := h.secrets.PutAll(r.Context(),
 		gateway.ChannelSecretPath(teamID, row.ID), creds); err != nil {
 
-		if err := h.store.DeleteChannel(r.Context(), row.ID); err != nil {
+		ctx, cancel := detached(r.Context())
+		defer cancel()
+		if err := h.store.DeleteChannel(ctx, row.ID); err != nil {
 			h.logger.Error("channel row left behind with no secret",
 				"channel_id", row.ID, "error", err)
 		}
@@ -194,11 +216,12 @@ func (h *handler) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	out := created{channel: h.view(row, bot), Warnings: warnings}
-	if generated {
-		out.SigningSecret = secret
+	out := created{channel: h.view(row, bot), Warnings: got.warnings}
+	if secret.generated {
+		out.SigningSecret = secret.value
 	}
-	out.Connected, ok = h.connect(w, r, row, out.HookURL, creds)
+	out.Connected, ok = h.connect(w, r, botTarget{row.Provider, row.TeamID, row.ID}, out.HookURL, creds,
+		func(ctx context.Context) { h.undo(ctx, row) })
 	if !ok {
 		return
 	}
@@ -269,6 +292,10 @@ func (h *handler) createFailed(w http.ResponseWriter, u *auth.User, err error) {
 		http.Error(w, "a channel with that name already exists", http.StatusConflict)
 		return
 	}
+	if errors.Is(err, store.ErrBotTaken) {
+		http.Error(w, botTakenMessage, http.StatusConflict)
+		return
+	}
 	// The keys hold an agent to the channel's own team, should it go after
 	// it was read.
 	if api.AgentKeyRefused(w, err) {
@@ -277,43 +304,71 @@ func (h *handler) createFailed(w http.ResponseWriter, u *auth.User, err error) {
 	api.Fail(w, h.logger, u, "failed to create channel", err)
 }
 
-// connect points the provider at a new channel, for a provider that can be
-// told where to post. A channel the provider was not pointed at is one nothing
-// ever reaches, so a refusal takes the channel away again rather than leaving
-// it to look connected. With no public https address there is nothing to point
-// at: the channel stays, and the person is shown the step instead.
+// botTarget is one bot on its platform: where its credentials are kept
+// (team and id) and whom to ask.
+type botTarget struct {
+	provider string
+	team, id uuid.UUID
+}
+
+// connect points the platform at a bot just made or given new credentials,
+// for a platform that can be told where to post. A bot the platform was not
+// pointed at is one nothing ever reaches, so a refusal calls undo, when
+// given, to take back what was made, rather than leaving it to look
+// connected. With no public https address there is nothing to point at:
+// the bot stays, and the person is shown the step instead.
 func (h *handler) connect(
-	w http.ResponseWriter, r *http.Request, row db.Channel, hookURL string, creds map[string]string,
+	w http.ResponseWriter, r *http.Request, t botTarget, hookURL string, creds map[string]string,
+	undo func(context.Context),
 ) (connected, ok bool) {
-	c, can := h.providers.Connector(row.Provider)
+	c, can := h.providers.Connector(t.provider)
 	if !can {
 		return false, true
 	}
-	// An address the provider cannot post to, none at all included, is the
+	// An address the platform cannot post to, none at all included, is the
 	// adapter's to refuse: Telegram posts only to https.
 	out, err := c.ConnectRequest(hookURL, creds)
 	if err != nil {
-		h.logger.InfoContext(r.Context(), "the provider is left for the person to point at the channel",
-			"channel_id", row.ID, "provider", row.Provider, "reason", err)
+		h.logger.InfoContext(r.Context(), "the platform is left for the person to point at the bot",
+			"bot_id", t.id, "provider", t.provider, "reason", err)
 		return false, true
 	}
-
-	status, body, err := h.ask(r.Context(), out)
+	refused := func(why string) {
+		if undo == nil {
+			http.Error(w, why+"; the bot keeps its new credentials, so send them again to retry", http.StatusBadGateway)
+			return
+		}
+		ctx, cancel := detached(r.Context())
+		defer cancel()
+		undo(ctx)
+		http.Error(w, why+", so nothing was made; try again", http.StatusBadGateway)
+	}
+	// Asked whether or not the caller still waits: a bot whose old user was
+	// let go, or whose row is kept, is pointed here all the same.
+	ctx, cancel := detached(r.Context())
+	defer cancel()
+	status, body, err := h.ask(ctx, out)
 	if err != nil {
-		h.undo(r.Context(), row)
-		h.logger.WarnContext(r.Context(), "could not reach a provider to connect a channel",
-			"channel_id", row.ID, "provider", row.Provider, "error", err)
-		http.Error(w, "could not reach "+row.Provider+" to point it at the channel, so the channel was not created; try again",
-			http.StatusBadGateway)
+		h.logger.WarnContext(r.Context(), "could not reach a platform to point it at a bot",
+			"bot_id", t.id, "provider", t.provider, "error", err)
+		refused("could not reach " + t.provider + " to point it here")
 		return false, false
 	}
 	if err := c.Answered(status, body); err != nil {
-		h.undo(r.Context(), row)
-		http.Error(w, row.Provider+" would not post to the channel, so it was not created: "+err.Error(),
-			http.StatusBadGateway)
+		refused(t.provider + " would not post here: " + err.Error())
 		return false, false
 	}
 	return true, true
+}
+
+// undoTimeout bounds taking back what a refused request made, which runs
+// whether or not its caller is still waiting.
+const undoTimeout = 10 * time.Second
+
+// detached is a context for cleaning up after ctx's request: its values, not
+// its cancellation, which a caller hanging up would otherwise pass on.
+func detached(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), undoTimeout)
 }
 
 // undo removes a channel that was created and could not be connected: its row
@@ -327,27 +382,53 @@ func (h *handler) undo(ctx context.Context, row db.Channel) {
 	}
 }
 
-// disconnect tells the provider to stop posting to a channel that is going.
-// It is best effort: the person asked for the channel to go, and a provider
-// still posting is refused at the webhook as an unknown channel.
-func (h *handler) disconnect(ctx context.Context, row db.Channel) {
-	c, can := h.providers.Connector(row.Provider)
-	p, known := h.providers.Get(row.Provider)
-	if !can || !known {
-		return
+// readSecret reads a bot's secret, every key its platform's adapter keeps,
+// the signing secret among them.
+func (h *handler) readSecret(ctx context.Context, t botTarget) (gateway.Credentials, error) {
+	p, known := h.providers.Get(t.provider)
+	if !known {
+		return nil, fmt.Errorf("no provider %q", t.provider)
 	}
-	// The channel's own bot's hook. A bot added with an id of its own is
-	// deleted with the channel, its secret purged, and its hook refused.
-	path := gateway.ChannelSecretPath(row.TeamID, row.ID)
+	path := gateway.BotSecretPath(t.team, t.id)
 	creds := gateway.Credentials{}
 	for _, k := range p.Keys() {
 		v, err := h.secrets.Get(ctx, path, k)
-		if err != nil {
-			h.logger.WarnContext(ctx, "could not read a channel's credentials to disconnect it",
-				"channel_id", row.ID, "key", k, "error", err)
-			return
+		switch {
+		case errors.Is(err, secrets.ErrNotFound):
+			// Absent, as reconnecting reads it: a key a bot was connected
+			// without is not one to put back or disconnect with.
+			continue
+		case err != nil:
+			return nil, fmt.Errorf("read %s of bot %s: %w", k, t.id, err)
 		}
 		creds[k] = v
+	}
+	return creds, nil
+}
+
+// botCreds reads a bot's credentials for telling the platform to stop
+// posting to it. false when there is no platform to tell or they cannot be
+// read (logged).
+func (h *handler) botCreds(ctx context.Context, t botTarget) (gateway.Credentials, bool) {
+	if _, can := h.providers.Connector(t.provider); !can {
+		return nil, false
+	}
+	creds, err := h.readSecret(ctx, t)
+	if err != nil {
+		h.logger.WarnContext(ctx, "could not read a bot's credentials to disconnect it", "bot_id", t.id, "error", err)
+		return nil, false
+	}
+	return creds, true
+}
+
+// disconnectWith tells the platform to stop posting to the bot these
+// credentials are. It is best effort: the person asked for the bot to go,
+// and a platform still posting is refused at the webhook as an unknown bot.
+// Callers pass a detached context, so a caller hanging up still tells it.
+func (h *handler) disconnectWith(ctx context.Context, t botTarget, creds gateway.Credentials) {
+	c, can := h.providers.Connector(t.provider)
+	if !can {
+		return
 	}
 	out, err := c.DisconnectRequest(creds)
 	if err == nil {
@@ -358,27 +439,48 @@ func (h *handler) disconnect(ctx context.Context, row db.Channel) {
 		}
 	}
 	if err != nil {
-		h.logger.WarnContext(ctx, "could not disconnect a channel from its provider",
-			"channel_id", row.ID, "provider", row.Provider, "error", err)
+		h.logger.WarnContext(ctx, "could not disconnect a bot from its platform",
+			"bot_id", t.id, "provider", t.provider, "error", err)
 	}
 }
 
-func (h *handler) signingSecret(w http.ResponseWriter, req createRequest) (string, bool, bool) {
-	if req.SigningSecret == nil {
+// signingSecretSent refuses, for a platform that issues its own signing
+// secret (Slack), a request that sends none: one the brain made would refuse
+// every delivery. what is what is being connected, a channel or a bot.
+func (h *handler) signingSecretSent(w http.ResponseWriter, provider string, given *string, what string) bool {
+	if given != nil || !h.providers.IssuesSigningSecret(provider) {
+		return true
+	}
+	http.Error(w, "signing_secret is required for a "+provider+" "+what+": paste the one the "+
+		provider+" app's settings show", http.StatusBadRequest)
+	return false
+}
+
+// signing is a signing secret, and whether the brain generated it, so it is
+// shown once.
+type signing struct {
+	value     string
+	generated bool
+}
+
+// signingSecret is the signing secret sent, else one generated. A refusal is
+// written to w.
+func (h *handler) signingSecret(w http.ResponseWriter, given *string) (signing, bool) {
+	if given == nil {
 		secret, err := newSecret()
 		if err != nil {
 			h.logger.Error("failed to generate a signing secret", "error", err)
 			http.Error(w, "internal server error", http.StatusInternalServerError)
-			return "", false, false
+			return signing{}, false
 		}
-		return secret, true, true
+		return signing{value: secret, generated: true}, true
 	}
-	supplied := strings.TrimSpace(*req.SigningSecret)
+	supplied := strings.TrimSpace(*given)
 	if supplied == "" {
 		http.Error(w, "signing_secret must not be empty; omit it to have one generated", http.StatusBadRequest)
-		return "", false, false
+		return signing{}, false
 	}
-	return supplied, false, true
+	return signing{value: supplied}, true
 }
 
 // credentials is what a channel is connected with besides its signing secret:
@@ -386,29 +488,29 @@ func (h *handler) signingSecret(w http.ResponseWriter, req createRequest) (strin
 // API, Telegram's bot from getMe. A provider that asks for nothing takes
 // nothing, so a key it would never read is not stored.
 func (h *handler) credentials(
-	w http.ResponseWriter, r *http.Request, req createRequest,
-) (map[string]string, []string, bool) {
-	s, asks := h.providers.Setup(req.Provider)
+	w http.ResponseWriter, r *http.Request, provider string, given map[string]string,
+) (checked, bool) {
+	s, asks := h.providers.Setup(provider)
 	if !asks {
-		if len(req.Credentials) > 0 {
-			http.Error(w, "the "+req.Provider+" provider takes no credentials", http.StatusBadRequest)
-			return nil, nil, false
+		if len(given) > 0 {
+			http.Error(w, "the "+provider+" provider takes no credentials", http.StatusBadRequest)
+			return checked{}, false
 		}
-		return map[string]string{}, nil, true
+		return checked{creds: map[string]string{}}, true
 	}
 
 	supplied := gateway.Credentials{}
-	for k := range req.Credentials {
+	for k := range given {
 		if !slices.Contains(s.Supplied(), k) {
-			http.Error(w, "credentials."+k+" is not something a "+req.Provider+" channel takes", http.StatusBadRequest)
-			return nil, nil, false
+			http.Error(w, "credentials."+k+" is not something a "+provider+" bot takes", http.StatusBadRequest)
+			return checked{}, false
 		}
 	}
 	for _, k := range s.Supplied() {
-		v := strings.TrimSpace(req.Credentials[k])
+		v := strings.TrimSpace(given[k])
 		if v == "" {
-			http.Error(w, "credentials."+k+" is required for a "+req.Provider+" channel", http.StatusBadRequest)
-			return nil, nil, false
+			http.Error(w, "credentials."+k+" is required for a "+provider+" bot", http.StatusBadRequest)
+			return checked{}, false
 		}
 		supplied[k] = v
 	}
@@ -416,24 +518,28 @@ func (h *handler) credentials(
 	out, err := s.SetupRequest(supplied)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
-		return nil, nil, false
+		return checked{}, false
 	}
 	status, body, err := h.ask(r.Context(), out)
 	if err != nil {
-		h.logger.WarnContext(r.Context(), "could not reach a provider to set up a channel",
-			"provider", req.Provider, "error", err)
-		http.Error(w, "could not reach "+req.Provider+" to check the credentials; try again", http.StatusBadGateway)
-		return nil, nil, false
+		h.logger.WarnContext(r.Context(), "could not reach a provider to check a bot's credentials",
+			"provider", provider, "error", err)
+		http.Error(w, "could not reach "+provider+" to check the credentials; try again", http.StatusBadGateway)
+		return checked{}, false
 	}
 	completed, warnings, err := s.Complete(status, body)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
-		return nil, nil, false
+		return checked{}, false
+	}
+	var who gateway.Identity
+	if id, ok := s.(gateway.Identifier); ok {
+		who = id.Identity(completed)
 	}
 
 	// Only keys the provider declares, and never the signing secret: what a
-	// provider's answer says cannot widen what the channel holds.
-	p, _ := h.providers.Get(req.Provider)
+	// provider's answer says cannot widen what the bot holds.
+	p, _ := h.providers.Get(provider)
 	creds := map[string]string{}
 	for k, v := range completed {
 		if k != gateway.KeySigning && slices.Contains(p.Keys(), k) {
@@ -441,18 +547,32 @@ func (h *handler) credentials(
 		}
 	}
 	maps.Copy(creds, supplied)
-	return creds, warnings, true
+	return checked{creds: creds, warnings: warnings, who: who}, true
+}
+
+// checked is credentials a platform accepted: what to keep, what the person
+// should know about the account, and who the bot is.
+type checked struct {
+	creds    map[string]string
+	warnings []string
+	who      gateway.Identity
 }
 
 // ask sends a provider's setup request. The URL can hold a credential, as a
 // bot token does, so an error never quotes it.
 func (h *handler) ask(ctx context.Context, out gateway.OutboundRequest) (int, []byte, error) {
+	return askPlatform(ctx, h.setup, out)
+}
+
+// askPlatform sends a request a platform's adapter built, with client, and
+// reads at most setupReadLimit of the answer.
+func askPlatform(ctx context.Context, client *http.Client, out gateway.OutboundRequest) (int, []byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, out.URL, bytes.NewReader(out.Body))
 	if err != nil {
 		return 0, nil, errors.New("the provider's setup request is malformed")
 	}
 	req.Header = out.Header.Clone()
-	resp, err := h.setup.Do(req) //nolint:gosec // G704: the client's dialer refuses what the team may not reach
+	resp, err := client.Do(req) //nolint:gosec // G704: the client's dialer refuses what the team may not reach
 	if err != nil {
 		var ue *url.Error
 		if errors.As(err, &ue) {
@@ -568,7 +688,8 @@ func (h *handler) update(w http.ResponseWriter, r *http.Request) {
 	if word := edit.bot.TriggerWord; word != nil {
 		// A word on a number other channels link must stay one each, so the
 		// change is checked with the number held.
-		updated, bot, err = h.pairing.UpdateChannelOnItsNumber(r.Context(), edit.channel, edit.bot, sharedWordCheck(*word))
+		updated, bot, err = h.pairing.UpdateChannelOnItsNumber(r.Context(), edit.channel, edit.bot,
+			h.wordCheck(row.Provider, word, false))
 	} else {
 		updated, bot, err = h.store.UpdateChannelAndBot(r.Context(), edit.channel, edit.bot)
 	}
@@ -729,11 +850,14 @@ func (h *handler) delete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.disconnect(r.Context(), row)
+	// Read before the delete, told after it: a delete that fails leaves
+	// every bot connected.
+	gone := h.botsLeaving(r.Context(), row)
 	if err := h.store.DeleteChannel(r.Context(), channelID); err != nil {
 		api.Fail(w, h.logger, u, "failed to delete channel", err)
 		return
 	}
+	h.disconnectAll(r.Context(), gone)
 
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -831,6 +955,7 @@ func (h *handler) view(row db.Channel, bot *db.Bot) channel {
 func (h *handler) viewListed(row db.ListChannelsByTeamRow) listedChannel {
 	return listedChannel{
 		channel: h.view(row.Channel, listedBot(row)), LastMessageAt: row.LastMessageAt, Sessions24h: row.Sessions24h,
+		BotCount: row.BotCount, BotAgents: nonNil(row.BotAgents),
 	}
 }
 
@@ -865,4 +990,12 @@ func listedBot(row db.ListChannelsByTeamRow) *db.Bot {
 		ID: *row.BotID, ChannelID: row.Channel.ID, TeamID: row.Channel.TeamID, AgentID: row.BotAgentID,
 		AnswersIn: *row.BotAnswersIn, TriggerWord: row.BotTriggerWord,
 	}
+}
+
+// nonNil is list, or an empty one: a JSON array, never null.
+func nonNil(list []string) []string {
+	if list == nil {
+		return []string{}
+	}
+	return list
 }

@@ -968,6 +968,56 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   Rejected: `consumed_by` as an array (no per-agent pending state, every
   reader changes anyway) and a message row per bot (a thread would show
   each message twice).
+- **Bots are added, changed and removed under their channel
+  (`/channels/{id}/bots`), and a bot's account is its channel's.** A Slack
+  app's workspace comes from `auth.test` (`gateway.Identifier`); a channel
+  with none takes its first bot's, and a bot in another is refused (422)
+  rather than moving the channel, since a channel is one account. The rule is
+  checked in the store with the channel held, so two bots added at once
+  cannot leave a channel in two workspaces. On WhatsApp every bot shares the
+  channel's one device: at most one answers without a word, and no two words
+  overlap (`gateway.WordsOverlap`), checked with the number and the channel
+  held, number first, as a word change on a shared number takes them. A bot
+  keeps its own user (`bots.bot_ref`), read when it is added or its token
+  changes, and once at start for bots connected before
+  (`channels.Identify`); a bot found in another workspace than its channel
+  at start is logged and left for a person, never moved. New credentials
+  are checked with the platform first and replace the old in one write,
+  keeping the signing secret unless one is sent with them. The channel's
+  list says how many bots it has and the agents of its first three, so a row
+  needs no second request. A bot's platform user is one bot in the whole
+  brain (`store.ErrBotTaken`, under an advisory lock on the platform and
+  user, in every writer: connecting a channel, adding or changing a bot,
+  naming one at start): a Telegram bot or a Slack app has one webhook, so a
+  second connection, in any team, would take it from the first. A bot's
+  credentials are written before its row commits (`BotGuard.After`, bounded
+  by five seconds), so a secret store that refuses leaves the row as it
+  was; a platform that will not post to a new bot takes the bot away again,
+  and one given a new token keeps it and says so. A commit that fails after
+  the write leaves an added bot's secret at a path no row names, and a
+  changed bot's old secret is put back. The channel is held `FOR NO KEY
+  UPDATE` meanwhile: against another bot change and the channel's delete,
+  never against a delivery's `FOR KEY SHARE`, so a slow secret store does
+  not hold up the channel's messages. A token for another bot lets the old
+  one go as soon as the change commits, before the new is pointed here, so
+  a retry after a failed setWebhook never leaves the old posting. A deleted
+  team's bots hold no user (its webhooks are refused), and its restore is
+  refused (409) while another team's bot was connected as one of them
+  meanwhile, so two live bots never share a webhook. A change reads the
+  secret it keeps the signing secret from, and puts back, with the channel
+  held, so a concurrent change's is never overwritten; a change whose
+  commit fails puts the old back, holding the channel again, only while
+  the secret is still the one it wrote (a commit whose reply was lost is
+  undone too, leaving the new credentials to be sent again). A bot whose
+  old or new platform user is not known (a token `getMe` or `auth.test`
+  named no user for, or a bot from before `bot_ref`) lets no old user go:
+  there is none known to tell. The rule is a lock
+  and a read, not a unique index: the platform is the channel's, not the
+  bot's, so no one table holds both. A Slack bot whose workspace `auth.test`
+  does not name is refused. Rejected: a bot's account checked in the API alone (two
+  requests at once could each see none); a bot unique per team (another
+  team's connection of the same token would still take its webhook); and a
+  revert after a failed secret write (a revert cannot put back a NULL).
 - **A bot is an identity with its own credentials.** A channel's first bot
   shares the channel's id; any bot added after has an id of its own, and its
   secrets live at `teams/<team>/channels/<bot id>`. `gateway.SecretPath` is
@@ -995,20 +1045,20 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
     bot's credentials (`gateway.ChannelSecretPath`): listing a channel's
     chats and answering in one (`gateway.Chats`), and the disconnect when a
     channel is deleted. A bot of its own id goes with its channel, its secret
-    purged and its hook refused as unknown; its platform's webhook is not
-    unregistered, so the platform's posts to it are refused (403) until it
-    gives up. Per-bot chats and unregistering every bot come with the API
-    that adds bots (part C).
+    purged and its hook refused as unknown; deleting a channel reads each
+    of its bots' credentials, deletes it, then tells the platform to stop
+    posting to each (best effort), so a delete that fails lets none go. Chats
+    per bot are still the channel's own bot's.
   - A channel's own bot deleted while the channel lives is a fault no API
-    makes (part C refuses it: a channel goes whole): its hook is a 500 that
-    says so, every time, while what is queued still goes out through the
-    channel's path, which is that bot's. Inbound fails closed, outbound
-    drains.
-  - `CreateBot` takes its id from the caller, which today is only
-    `CreateChannelWithBot`, giving the channel's id to its first bot. The API
-    that adds bots (part C) lets the database choose a later bot's id: an id
+    makes (`DELETE …/bots/{id}` refuses it with 409: a channel goes whole):
+    its hook is a 500 that says so, every time, while what is queued still
+    goes out through the channel's path, which is that bot's. Inbound fails
+    closed, outbound drains.
+  - `CreateBot` takes its id from the caller, which is only
+    `CreateChannelWithBot`, giving the channel's id to its first bot. A bot
+    added later (`CreateAddedBot`) is given its id by the database: an id
     equal to another channel's would share that channel's hook and secret
-    path.
+    path, so no caller ever names one.
   Rejected: one secret per channel holding every bot's keys, which a store
   that keeps a path as one secret could not update for one bot without
   rewriting the others.

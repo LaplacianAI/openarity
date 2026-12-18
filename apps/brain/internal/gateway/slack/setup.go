@@ -44,6 +44,7 @@ func (provider) Complete(status int, body []byte) (gateway.Credentials, []string
 		Error  string `json:"error"`
 		UserID string `json:"user_id"`
 		BotID  string `json:"bot_id"`
+		TeamID string `json:"team_id"`
 	}
 	if err := json.Unmarshal(body, &me); err != nil {
 		return nil, nil, errors.New("the answer Slack gave about the bot could not be read")
@@ -55,8 +56,17 @@ func (provider) Complete(status int, body []byte) (gateway.Credentials, []string
 		return nil, nil, fmt.Errorf("slack refused the bot token: %s", clip(me.Error))
 	case me.BotID == "" || !userPattern.MatchString(me.UserID):
 		return nil, nil, errors.New("the token belongs to an account that is not a bot")
+	case !teamPattern.MatchString(me.TeamID):
+		// The workspace is the channel's account: a bot whose workspace is
+		// not known could be in any, so it is refused, never let through.
+		return nil, nil, errors.New("slack did not say which workspace the bot is in")
 	}
-	return gateway.Credentials{KeyBotUserID: me.UserID}, nil, nil
+	return gateway.Credentials{KeyBotUserID: me.UserID, KeyTeamID: me.TeamID}, nil, nil
+}
+
+// Identity is the bot's own user and its workspace.
+func (provider) Identity(completed gateway.Credentials) gateway.Identity {
+	return gateway.Identity{Bot: completed.Get(KeyBotUserID), Account: completed.Get(KeyTeamID)}
 }
 
 // fileHost is where Slack serves a file a bot may download.

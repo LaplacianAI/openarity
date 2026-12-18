@@ -436,6 +436,34 @@
       "permission": "channel:write"
     },
     {
+      "method": "GET",
+      "path": "/teams/{id}/channels/{channelID}/bots",
+      "scope": "member"
+    },
+    {
+      "method": "POST",
+      "path": "/teams/{id}/channels/{channelID}/bots",
+      "scope": "team",
+      "permission": "channel:write"
+    },
+    {
+      "method": "GET",
+      "path": "/teams/{id}/channels/{channelID}/bots/{botID}",
+      "scope": "member"
+    },
+    {
+      "method": "PATCH",
+      "path": "/teams/{id}/channels/{channelID}/bots/{botID}",
+      "scope": "team",
+      "permission": "channel:write"
+    },
+    {
+      "method": "DELETE",
+      "path": "/teams/{id}/channels/{channelID}/bots/{botID}",
+      "scope": "team",
+      "permission": "channel:write"
+    },
+    {
       "method": "POST",
       "path": "/teams/{id}/channels/{channelID}/pairing",
       "scope": "team",

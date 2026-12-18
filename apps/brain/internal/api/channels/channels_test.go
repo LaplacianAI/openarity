@@ -25,6 +25,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway/custom"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/secrets"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
@@ -51,6 +52,30 @@ type fakeStore struct {
 	created     []db.CreateChannelParams
 	createdBots []*db.CreateBotParams
 	deleted     []uuid.UUID
+	// added and removed are the bots added and removed through the API.
+	added   []db.CreateAddedBotParams
+	removed []uuid.UUID
+	// botErr is what the store says to a bot added or changed, as its own
+	// tests decide; botSharers the other channels\' bots on its number.
+	botErr     error
+	botSharers []db.ListWhatsAppSharersRow
+	// commitErr fails a bot's add or change after its After ran;
+	// onCommitFail runs just before, as another change would commit then.
+	commitErr    error
+	onCommitFail func()
+	// holds is how many times a channel was held for an undo.
+	holds int
+	// onHold runs as a bot's add or change holds its channel: another
+	// change, or a caller hanging up, then.
+	onHold func()
+	// onDelete runs as a channel or a bot is deleted: a caller hanging up
+	// then.
+	onDelete func()
+	// deleteCtx is, for each delete, its context's error as it began: nil
+	// unless the caller had hung up.
+	deleteCtx []error
+	// botAccounts is the account each bot added or changed was given.
+	botAccounts []string
 	listArgs    []db.ListChannelsByTeamParams
 	updates     []db.UpdateChannelParams
 
@@ -211,6 +236,14 @@ func (f *fakeStore) ListChannelsByTeam(_ context.Context, arg db.ListChannelsByT
 		if at, ok := f.lastUsed[c.ID]; ok {
 			row.LastMessageAt = &at
 		}
+		// As the query: how many bots, and the first three's agents (here,
+		// their names).
+		for _, b := range f.botsOf(c.ID) {
+			row.BotCount++
+			if len(row.BotAgents) < 3 {
+				row.BotAgents = append(row.BotAgents, b.Name)
+			}
+		}
 		out = append(out, row)
 	}
 	if n := int(arg.PageSize); n < len(out) {
@@ -219,7 +252,8 @@ func (f *fakeStore) ListChannelsByTeam(_ context.Context, arg db.ListChannelsByT
 	return out, nil
 }
 
-func (f *fakeStore) DeleteChannel(_ context.Context, id uuid.UUID) error {
+func (f *fakeStore) DeleteChannel(ctx context.Context, id uuid.UUID) error {
+	f.deleting(ctx)
 	f.deleted = append(f.deleted, id)
 	if f.deleteErr != nil {
 		return f.deleteErr
@@ -244,6 +278,11 @@ type fakeSecrets struct {
 	putErr  error
 	getErr  error
 	delErr  error
+	// onPut runs as a write is made: a caller hanging up then.
+	onPut func()
+	// hang makes a write wait until its context ends: a store that never
+	// answers.
+	hang bool
 }
 
 func newFakeSecrets() *fakeSecrets {
@@ -273,8 +312,15 @@ func (f *fakeSecrets) Get(_ context.Context, path, key string) (string, error) {
 }
 
 // PutAll replaces the path, as the real stores do.
-func (f *fakeSecrets) PutAll(_ context.Context, path string, values map[string]string) error {
+func (f *fakeSecrets) PutAll(ctx context.Context, path string, values map[string]string) error {
 	f.writes++
+	if f.onPut != nil {
+		f.onPut()
+	}
+	if f.hang {
+		<-ctx.Done()
+		return ctx.Err()
+	}
 	if f.putErr != nil {
 		return f.putErr
 	}
@@ -343,6 +389,12 @@ func channelRoutes(t *testing.T) authz.Routes {
 	add("DELETE", "/teams/{id}/channels/{channelID}", "team", &write)
 	add("POST", "/teams/{id}/channels/{channelID}/pairing", "team", &write)
 	add("GET", "/teams/{id}/channels/{channelID}/pairing", "team", &write)
+	bots := "/teams/{id}/channels/{channelID}/bots"
+	add("GET", bots, "member", nil)
+	add("POST", bots, "team", &write)
+	add("GET", bots+"/{botID}", "member", nil)
+	add("PATCH", bots+"/{botID}", "team", &write)
+	add("DELETE", bots+"/{botID}", "team", &write)
 
 	read, approve := "channel:read", "sender:approve"
 	senders := "/teams/{id}/channels/{channelID}/senders"
@@ -1065,10 +1117,12 @@ func (noPairing) ListWhatsAppSharers(context.Context, uuid.UUID) ([]db.ListWhats
 }
 
 func (n noPairing) UpdateChannelOnItsNumber(ctx context.Context, arg db.UpdateChannelParams,
-	bot db.UpdateBotParams, check func([]db.ListWhatsAppSharersRow) error,
+	bot db.UpdateBotParams, check store.WordCheck,
 ) (db.Channel, *db.Bot, error) {
-	if err := check(nil); err != nil {
-		return db.Channel{}, nil, err
+	if check != nil {
+		if err := check(nil, nil); err != nil {
+			return db.Channel{}, nil, err
+		}
 	}
 	return n.store.UpdateChannelAndBot(ctx, arg, bot)
 }

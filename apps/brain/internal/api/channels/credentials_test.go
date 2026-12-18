@@ -60,6 +60,10 @@ func (f *telegramAPI) client() *http.Client {
 		if r.Body != nil {
 			body, _ = io.ReadAll(r.Body)
 		}
+		// As a real transport does: a caller gone asks nothing.
+		if err := r.Context().Err(); err != nil {
+			return nil, err
+		}
 		f.mu.Lock()
 		f.asked = append(f.asked, r)
 		f.bodies = append(f.bodies, string(body))
@@ -389,7 +393,7 @@ func storedBot(sec *fakeSecrets, ch db.Channel) {
 }
 
 // Deleting a Telegram channel tells Telegram to stop posting, with the
-// channel's own token, before the row goes.
+// channel's own token, read before the row goes and sent after.
 func TestDeletingATelegramChannelLetsTheBotGo(t *testing.T) {
 	t.Parallel()
 

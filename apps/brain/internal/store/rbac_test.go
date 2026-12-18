@@ -536,6 +536,14 @@ func TestTheRouteMappingIsWhatWeIntend(t *testing.T) {
 		"PATCH /teams/{id}/channels/{channelID}":  "team channel:write",
 		"DELETE /teams/{id}/channels/{channelID}": "team channel:write",
 
+		// A channel's bots are listed as its channels are; adding, changing
+		// and removing one is connecting part of a channel.
+		"GET /teams/{id}/channels/{channelID}/bots":            "member",
+		"POST /teams/{id}/channels/{channelID}/bots":           "team channel:write",
+		"GET /teams/{id}/channels/{channelID}/bots/{botID}":    "member",
+		"PATCH /teams/{id}/channels/{channelID}/bots/{botID}":  "team channel:write",
+		"DELETE /teams/{id}/channels/{channelID}/bots/{botID}": "team channel:write",
+
 		// Pairing links a phone to the channel, and the QR or code it shows is
 		// what lets a phone link: whoever reads it can make the bot their own
 		// number. So reading it is channel:write too, not channel:read.

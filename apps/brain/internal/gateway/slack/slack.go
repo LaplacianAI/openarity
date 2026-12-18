@@ -26,6 +26,9 @@ const (
 	// needs it to tell a message to our bot, and our bot's own messages,
 	// from everyone else's.
 	KeyBotUserID = "bot_user_id"
+	// KeyTeamID is the workspace auth.test names. It is not one of Keys: it
+	// says which account a bot is in and is never stored as a secret.
+	KeyTeamID = "team_id"
 
 	SignatureHeader = "X-Slack-Signature"
 	TimestampHeader = "X-Slack-Request-Timestamp"
@@ -43,6 +46,9 @@ var (
 	// userPattern is a Slack user id, which is all a notice puts in a
 	// mention: anything else in one could be a broadcast.
 	userPattern = regexp.MustCompile(`^[UW][A-Z0-9]{2,}$`)
+	// teamPattern is a workspace id, as auth.test names it: T for a
+	// workspace, E for an Enterprise Grid org.
+	teamPattern = regexp.MustCompile(`^[TE][A-Z0-9]{2,30}$`)
 	mentioned   = regexp.MustCompile(`<@([UW][A-Z0-9]+)(?:\|[^>]*)?>`)
 )
 

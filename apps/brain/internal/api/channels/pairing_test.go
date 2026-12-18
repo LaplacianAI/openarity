@@ -15,6 +15,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/authz"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway/custom"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway/whatsapp"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
@@ -35,12 +36,22 @@ func (p *pairStore) ListWhatsAppSharers(context.Context, uuid.UUID) ([]db.ListWh
 	return p.sharers, nil
 }
 
+// UpdateChannelOnItsNumber runs check on the channel's other bots and the
+// sharers a test set, as the store does with the number held.
 func (p *pairStore) UpdateChannelOnItsNumber(ctx context.Context, arg db.UpdateChannelParams,
-	bot db.UpdateBotParams, check func([]db.ListWhatsAppSharersRow) error,
+	bot db.UpdateBotParams, check store.WordCheck,
 ) (db.Channel, *db.Bot, error) {
 	p.held++
-	if err := check(p.sharers); err != nil {
-		return db.Channel{}, nil, err
+	if check != nil {
+		var siblings []db.Bot
+		for _, b := range p.botsOf(arg.ID) {
+			if b.ID != arg.ID {
+				siblings = append(siblings, *b)
+			}
+		}
+		if err := check(siblings, p.sharers); err != nil {
+			return db.Channel{}, nil, err
+		}
 	}
 	return p.UpdateChannelAndBot(ctx, arg, bot)
 }

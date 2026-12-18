@@ -186,9 +186,9 @@ SELECT o.channel_id, oc.team_id, oc.name, ob.trigger_word
 FROM whatsapp_accounts a
 JOIN whatsapp_accounts o ON o.phone = a.phone AND o.channel_id <> a.channel_id
 JOIN channels oc ON oc.id = o.channel_id
-JOIN bots ob ON ob.id = o.channel_id
+JOIN bots ob ON ob.channel_id = o.channel_id
 WHERE a.channel_id = $1
-ORDER BY oc.name, o.channel_id
+ORDER BY oc.name, o.channel_id, ob.created_at, ob.id
 `
 
 type ListWhatsAppSharersRow struct {
@@ -198,7 +198,9 @@ type ListWhatsAppSharersRow struct {
 	TriggerWord *string
 }
 
-// The other channels linked to a channel's number, and their words.
+// The other channels linked to a channel's number, one row for each of
+// their bots, with its word: every message reaches each, so every word
+// counts.
 func (q *Queries) ListWhatsAppSharers(ctx context.Context, channelID uuid.UUID) ([]ListWhatsAppSharersRow, error) {
 	rows, err := q.db.Query(ctx, listWhatsAppSharers, channelID)
 	if err != nil {
@@ -457,12 +459,12 @@ const whatsAppSharedWords = `-- name: WhatsAppSharedWords :many
 SELECT coalesce(ob.trigger_word, '')::text
 FROM whatsapp_accounts a
 JOIN whatsapp_accounts o ON o.phone = a.phone AND o.channel_id <> a.channel_id
-JOIN bots ob ON ob.id = o.channel_id
+JOIN bots ob ON ob.channel_id = o.channel_id
 WHERE a.channel_id = $1
 `
 
-// The words of the other channels linked to a channel's number, as the lease
-// reads them, for a channel just linked.
+// The words of every bot of the other channels linked to a channel's
+// number, as the lease reads them, for a channel just linked.
 func (q *Queries) WhatsAppSharedWords(ctx context.Context, channelID uuid.UUID) ([]string, error) {
 	rows, err := q.db.Query(ctx, whatsAppSharedWords, channelID)
 	if err != nil {

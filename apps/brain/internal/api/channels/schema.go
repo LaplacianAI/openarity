@@ -55,6 +55,10 @@ type listedChannel struct {
 	channel
 	LastMessageAt *time.Time `json:"last_message_at"`
 	Sessions24h   int64      `json:"sessions_24h"`
+	// BotCount is how many bots it has; BotAgents the agents of its first
+	// three, oldest first.
+	BotCount  int64    `json:"bot_count"`
+	BotAgents []string `json:"bot_agents"`
 }
 
 type createRequest struct {
