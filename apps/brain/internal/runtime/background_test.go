@@ -156,7 +156,8 @@ func TestAReportInBeforeTheTurnEndsQueuesTheRootAtOnce(t *testing.T) {
 		turn{resp: answer("Billing is on it.", 10, 5).resp, release: release},
 		answer("Refunded: re_118.", 10, 5),
 	)
-	child := newScripted(answer("re_118", 2, 2))
+	// Held past the notes of the root's second request (see takesRequest).
+	child := newScripted(turn{resp: answer("re_118", 2, 2).resp, release: takesRequest(root, 2)})
 	f := newExecFixture(t, root)
 	f.teamLead(t)
 	f.routed(t, root, child)
@@ -452,13 +453,12 @@ func TestABackgroundDelegateThatPanicsIsFailed(t *testing.T) {
 }
 
 // A delegate in the background whose model panics is failed the same way:
-// the SDK ends its run, hold seals the panic, and its parent is woken. The
-// child's model is never asked again, so the lock its panic leaves held in
-// scripted is never wanted.
+// the SDK ends its run, hold seals the panic, and its parent is woken.
 func TestABackgroundDelegateWhoseModelPanicsIsFailed(t *testing.T) {
 	root := newScripted(callTool("call_1", "delegate", toBackground), answer("Billing is on it.", 10, 5))
-	child := newScripted()
-	child.onCall = func() { panic("boom: secret-token-123") }
+	// Held past the notes of the root's second request (see takesRequest),
+	// so the root parks (or is parked and queued at once) and is woken.
+	child := newScripted(turn{release: takesRequest(root, 2), panic: "boom: secret-token-123"})
 	f := newExecFixture(t, root)
 	f.teamLead(t)
 	f.routed(t, root, child)
