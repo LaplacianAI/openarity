@@ -19,6 +19,12 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, coalesce(sqlc.narg('mentions')::jsonb, '
 ON CONFLICT (channel_id, external_id) DO NOTHING
 RETURNING id;
 
+-- A message already stored under this id on the channel: a platform's
+-- second delivery of it, through another bot, or a retry.
+-- name: GetStoredMessage :one
+SELECT id, session_id, answer, (choice IS NOT NULL)::bool AS chose FROM messages
+WHERE channel_id = sqlc.arg('channel_id') AND external_id = sqlc.arg('external_id');
+
 -- The message a surface's choice became in a conversation, if a tap has
 -- answered it: what was chosen, as the conversation reads it.
 -- name: GetSurfaceChoice :one

@@ -57,7 +57,9 @@ func (f streamFixture) say(t *testing.T, s *Store, text string, asks bool) uuid.
 		t.Fatalf("InsertMessage: %v", err)
 	}
 	if asks {
-		if err := s.MarkMessageAsks(t.Context(), id); err != nil {
+		// Asked of no run: a message as it was asked before message_asks,
+		// which any run of its session takes.
+		if err := s.MarkMessageAsks(t.Context(), db.MarkMessageAsksParams{MessageID: id}); err != nil {
 			t.Fatalf("MarkMessageAsks: %v", err)
 		}
 	}

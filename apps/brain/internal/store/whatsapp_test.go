@@ -1,6 +1,7 @@
 package store
 
 import (
+	"encoding/json"
 	"errors"
 	"sync"
 	"testing"
@@ -468,5 +469,30 @@ func TestANumberWithoutABotIsListedNotLeased(t *testing.T) {
 	}
 	if !listed[broken.ID] || listed[whole.ID] {
 		t.Errorf("listed %v; want the number without a bot, not the other", ids)
+	}
+}
+
+// The lease carries the channel's other bots, oldest first, without its
+// first.
+func TestTheLeaseCarriesTheOtherBots(t *testing.T) {
+	t.Parallel()
+	s := queryStore(t)
+	ch := waChannel(t, s)
+	agents := []uuid.UUID{insertAgent(t, s, ch.TeamID, "a1"), insertAgent(t, s, ch.TeamID, "a2")}
+	for i, a := range agents {
+		exec(t, s, `INSERT INTO bots (team_id, channel_id, agent_id, name, trigger_word, created_at)
+			VALUES ($1, $2, $3, $4, $5, now() + make_interval(secs => $6))`,
+			ch.TeamID, ch.ID, a, "bot"+string(rune('0'+i)), "@w"+string(rune('0'+i)), i)
+	}
+	row := leased(t, s, "role-other-bots", 60, ch.ID)[ch.ID]
+	var others []struct {
+		AgentID     uuid.UUID `json:"agent_id"`
+		TriggerWord string    `json:"trigger_word"`
+	}
+	if err := json.Unmarshal(row.OtherBots, &others); err != nil {
+		t.Fatal(err)
+	}
+	if len(others) != 2 || others[0].AgentID != agents[0] || others[1].TriggerWord != "@w1" {
+		t.Errorf("other bots = %+v, want the two, oldest first", others)
 	}
 }

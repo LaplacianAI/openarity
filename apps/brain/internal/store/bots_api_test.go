@@ -1,6 +1,7 @@
 package store
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"testing"
@@ -293,5 +294,36 @@ func TestTheWordsOnANumberAreEveryBots(t *testing.T) {
 	}
 	if len(siblings) != 1 || siblings[0].Name != "ops" {
 		t.Errorf("the channel's word was checked against %+v, want its other bot", siblings)
+	}
+}
+
+// A bot added to a WhatsApp channel through the bots API is one the linked
+// device calls: the lease hands it to the connection with its agent and
+// word, beside the first bot.
+func TestABotAddedToAWhatsAppChannelIsLeased(t *testing.T) {
+	t.Parallel()
+	s := queryStore(t)
+	f := newBotFixture(t, s)
+	ch := connected(t, s, f.team, "whatsapp", "support line", f.agent)
+	if err := s.EnsureWhatsAppAccounts(t.Context()); err != nil {
+		t.Fatalf("EnsureWhatsAppAccounts: %v", err)
+	}
+	word := "@billing"
+	arg := botArg(ch, insertAgent(t, s, f.team, "billing"), "billing")
+	arg.TriggerWord = &word
+	added, err := s.AddBot(t.Context(), arg, BotGuard{})
+	if err != nil {
+		t.Fatalf("AddBot: %v", err)
+	}
+	row := leased(t, s, "role-added-bot", 60, ch.ID)[ch.ID]
+	var others []struct {
+		AgentID     uuid.UUID `json:"agent_id"`
+		TriggerWord string    `json:"trigger_word"`
+	}
+	if err := json.Unmarshal(row.OtherBots, &others); err != nil {
+		t.Fatal(err)
+	}
+	if len(others) != 1 || others[0].AgentID != *added.AgentID || others[0].TriggerWord != word {
+		t.Errorf("other bots = %+v, want the added bot with its agent and word", others)
 	}
 }

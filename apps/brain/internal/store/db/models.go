@@ -533,6 +533,13 @@ type Message struct {
 	Choice   []byte
 }
 
+type MessageAsk struct {
+	MessageID  uuid.UUID
+	Transcript string
+	ConsumedBy *uuid.UUID
+	CreatedAt  time.Time
+}
+
 type Notice struct {
 	ID            int64
 	TeamID        uuid.UUID
