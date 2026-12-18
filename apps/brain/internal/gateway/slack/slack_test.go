@@ -49,7 +49,8 @@ func request(body string) gateway.WebhookRequest { return signed(body, receivedA
 // envelope wraps an event as the Events API delivers it.
 func envelope(event string) string {
 	return `{"token":"Jhj5dZrVaK7ZwHHjRyZWjbDl","team_id":"T061EG9R6","api_app_id":"A0PNCHHK2",` +
-		`"event":` + event + `,"type":"event_callback","event_id":"Ev0PV52K21","event_time":1763544600}`
+		`"event":` + event + `,"type":"event_callback","event_id":"Ev0PV52K21","event_time":1763544600,` +
+		`"authorizations":[{"team_id":"T061EG9R6","user_id":"` + botID + `","is_bot":true}]}`
 }
 
 // A direct message to the bot.
@@ -163,7 +164,7 @@ func TestAMessageIsNamedByItsChannelAndTS(t *testing.T) {
 	}
 }
 
-// A mention of our bot is ours; another is somebody else's.
+// A mention of our bot is theirs; another is somebody else's.
 func TestAMentionIsOursOnlyWhenItNamesOurBot(t *testing.T) {
 	in := one(t, envelope(`{"type":"message","channel":"C2147483705","user":"U2147483697",`+
 		`"text":"<@U0BOT1234|openarity> and <@U0OTHER99> look","ts":"1763544601.000300","channel_type":"channel"}`))
@@ -267,5 +268,27 @@ func TestTheSignatureCoversTheTimestamp(t *testing.T) {
 	req.Header.Set(slack.TimestampHeader, strconv.FormatInt(receivedAt.Unix()+1, 10))
 	if err := slack.New().Verify(req, creds()); err == nil {
 		t.Error("a timestamp the signature does not cover was taken")
+	}
+}
+
+// One Slack app installed in two workspaces has one Request URL and one
+// signing secret, so the other workspace's events reach this hook signed.
+// Its authorization names that install's bot user: the event is not this
+// channel's, and nothing is read from it. One naming no install is taken.
+func TestAnEventForAnotherInstallOfTheAppIsNotThisChannels(t *testing.T) {
+	t.Parallel()
+
+	theirs := strings.Replace(direct, `"authorizations":[{"team_id":"T061EG9R6","user_id":"`+botID+`"`, `"authorizations":[{"team_id":"T0OTHER11","user_id":"U0THEIRBOT"`, 1)
+	if theirs == direct {
+		t.Fatal("the fixture names no authorization to replace")
+	}
+	got, err := slack.New().Parse(request(theirs), creds())
+	if err != nil || len(got.Messages) != 0 {
+		t.Errorf("Parse = %+v, %v; want nothing read", got, err)
+	}
+
+	none := strings.Replace(direct, `,"authorizations":[{"team_id":"T061EG9R6","user_id":"`+botID+`","is_bot":true}]`, "", 1)
+	if got, err := slack.New().Parse(request(none), creds()); err != nil || len(got.Messages) != 1 {
+		t.Errorf("Parse with no authorization = %+v, %v; want the message", got, err)
 	}
 }

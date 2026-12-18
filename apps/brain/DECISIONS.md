@@ -156,6 +156,21 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   them. An edit keeps the pause between messages to a chat and the
   number's caps, since a linked number editing faster than a person looks
   like a bot, but shows nobody typing, since nothing new appears.
+- **A Slack event is a channel's only when its authorization names the
+  channel's bot user.** One app has one Request URL and one signing secret
+  for every workspace that installs it, so another workspace's events
+  arrive at the hook its Request URL names and pass the signature check;
+  read there, they would land in that channel's team. `slack.Parse` drops an
+  `event_callback` whose `authorizations` name another bot user. One that
+  names none is read, as before Slack sent them. Slack names one install,
+  so in a channel shared between two workspaces that both installed the
+  app, an event named for the other install is dropped: one app answers in
+  one workspace, which the docs say. Taps on the interactivity route carry
+  no authorization; one from another workspace finds no request to answer
+  (`matchTap` reads the requests waiting in that chat's conversation here,
+  and none are). Rejected: checking
+  the top-level `team_id`, since a channel's workspace is not kept with the
+  credentials its adapter reads.
 - **A settled message is redrawn from what was stored, never from what Slack
   hands back.** Slack's markdown block runs single line breaks together, and
   Slack hands a tapped message's markdown back with every line break turned
