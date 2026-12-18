@@ -43,11 +43,14 @@ function renewOnce(): Promise<boolean> {
 /** Thrown for any non-2xx answer, carrying the status so callers can branch. */
 export class ApiError extends Error {
   readonly status: number;
+  /** Seconds to wait, as a 429's or 503's `Retry-After` says; null when it says nothing. */
+  readonly retryAfter: number | null;
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, retryAfter: number | null = null) {
     super(message);
     this.name = "ApiError";
     this.status = status;
+    this.retryAfter = retryAfter;
   }
 
   /** The one status with a specific remedy: the token is missing or stale. */
@@ -139,7 +142,7 @@ async function send<T>(path: string, options: RequestOptions): Promise<T> {
   }
 
   if (!res.ok) {
-    throw new ApiError(res.status, await describe(res));
+    throw new ApiError(res.status, await describe(res), retryAfterOf(res.headers));
   }
 
   if (options.blob) return (await res.blob()) as T;
@@ -154,6 +157,13 @@ async function send<T>(path: string, options: RequestOptions): Promise<T> {
   }
 
   return (await res.json()) as T;
+}
+
+/** A `Retry-After` in seconds; its HTTP-date form, which the brain never sends, reads as nothing. */
+function retryAfterOf(headers: Headers): number | null {
+  const v = headers.get("Retry-After");
+  if (v === null || !/^\d+$/.test(v.trim())) return null;
+  return Number(v.trim());
 }
 
 /**

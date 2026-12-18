@@ -13,12 +13,13 @@ import {
   listMCPTools,
   putMCPSecret,
   replaceMCPServer,
+  setServerApps,
   setServerTrustHints,
   startMCPServerOAuth,
 } from "@/api";
 import { ApiError, nextCursorOf } from "@/api/client";
 import { TEAM_SETTINGS, usePermissions } from "@/api/permissions";
-import { useCurrentTeam } from "@/api/session";
+import { useAuthConfig, useCurrentTeam } from "@/api/session";
 import { useTeamSummary } from "@/api/summary";
 import type { MCPServer, MCPServerRequest } from "@/api/types";
 import { Time } from "@/components/facts";
@@ -206,10 +207,12 @@ function Servers() {
     enabled: Boolean(teamId),
   });
 
-  const changed = () => {
-    void qc.invalidateQueries({ queryKey: ["servers", teamId] });
-    void qc.invalidateQueries({ queryKey: ["summary", teamId] });
-  };
+  // Resolves once both are fetched again, for a switch that holds its value till then.
+  const changed = () =>
+    Promise.all([
+      qc.invalidateQueries({ queryKey: ["servers", teamId] }),
+      qc.invalidateQueries({ queryKey: ["summary", teamId] }),
+    ]);
   const rows = servers.data?.pages.flatMap((p) => p.items) ?? [];
   const failing = summary.data?.servers_failing ?? 0;
   const open = rows.find((s) => s.id === shown) ?? null;
@@ -347,7 +350,7 @@ function Servers() {
 }
 
 /** Asks the server for its tools now, and says what came back. */
-function useDiscover(teamId: string, server: MCPServer, onChanged: () => void) {
+function useDiscover(teamId: string, server: MCPServer, onChanged: () => unknown) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: () => discoverMCPServer(teamId, server.id),
@@ -464,7 +467,7 @@ function ServerSheet({
   onClose: () => void;
   onEdit: (s: MCPServer) => void;
   onNeedsClient: (s: MCPServer) => void;
-  onChanged: () => void;
+  onChanged: () => unknown;
 }) {
   return (
     <Sheet open={server !== null} onOpenChange={(o) => (o ? null : onClose())}>
@@ -503,7 +506,7 @@ function ServerDetail({
   onEdit: () => void;
   onNeedsClient: (s: MCPServer) => void;
   onDeleted: () => void;
-  onChanged: () => void;
+  onChanged: () => unknown;
 }) {
   const discover = useDiscover(teamId, server, onChanged);
   const tools = useQuery({
@@ -622,6 +625,8 @@ function ServerDetail({
 
       <TrustHints teamId={teamId} server={server} onChanged={onChanged} />
 
+      <ServerApps teamId={teamId} server={server} onChanged={onChanged} />
+
       {canWrite ? (
         <div className="mt-auto flex flex-wrap items-center gap-2 border-t border-rule pt-4">
           {/* A server that signs in has nothing to say until it is connected:
@@ -657,33 +662,113 @@ function TrustHints({
 }: {
   teamId: string;
   server: MCPServer;
-  onChanged: () => void;
+  onChanged: () => unknown;
+}) {
+  return (
+    <TeamSettingToggle
+      teamId={teamId}
+      id="server-trust"
+      title="Approvals"
+      label="Trust this server's tool hints"
+      description="A server marks some of its tools read-only. Trusting that lets those tools past approvals on its word alone, so turn it on only for a server you run or have reviewed."
+      current={server.trust_hints ?? false}
+      set={(on) => setServerTrustHints(teamId, server.id, on)}
+      onChanged={onChanged}
+    />
+  );
+}
+
+/**
+ * Whether the server's tools may show their own screens (MCP Apps) in a
+ * conversation. A screen is code the server's author wrote, drawn beside the
+ * dashboard, so this is a team setting too.
+ */
+function ServerApps({
+  teamId,
+  server,
+  onChanged,
+}: {
+  teamId: string;
+  server: MCPServer;
+  onChanged: () => unknown;
+}) {
+  const config = useAuthConfig();
+  return (
+    <TeamSettingToggle
+      teamId={teamId}
+      id="server-apps"
+      title="Apps"
+      label="Show its tools' own screens"
+      description="Some tools come with a screen of their own, made by the server's author. On, a conversation shows it, kept apart from the dashboard, and it may call this server's tools for the conversation's person, who is asked first. Off, the tool's words stand in."
+      current={server.apps ?? false}
+      set={(on) => setServerApps(teamId, server.id, on)}
+      onChanged={onChanged}
+      note={(on) =>
+        on && config.isSuccess && !config.data.apps_origin
+          ? "This openarity has no address to show apps from yet, so the tools' words stand in until one is set."
+          : null
+      }
+    />
+  );
+}
+
+/**
+ * A server's setting that is the team's to change: a switch that shows what
+ * was asked while it is saved, then what the server says, and the permission
+ * it takes for someone who lacks it.
+ */
+function TeamSettingToggle({
+  teamId,
+  id,
+  title,
+  label,
+  description,
+  current,
+  set,
+  onChanged,
+  note,
+}: {
+  teamId: string;
+  id: string;
+  title: string;
+  label: string;
+  description: string;
+  /** What the server says now. */
+  current: boolean;
+  set: (on: boolean) => Promise<unknown>;
+  /** Fetches the server again; the switch keeps what was asked until it has. */
+  onChanged: () => unknown;
+  /** A line under it for someone who may change it, given its value. */
+  note?: (on: boolean) => string | null;
 }) {
   const perms = usePermissions(teamId);
   const may = perms.can(TEAM_SETTINGS);
-  const trust = useMutation({
-    mutationFn: (on: boolean) => setServerTrustHints(teamId, server.id, on),
+  const change = useMutation({
+    mutationFn: set,
     onSuccess: () => onChanged(),
     onError: (err: Error) => toast.error(err.message),
   });
-  const on = trust.data?.trust_hints ?? server.trust_hints ?? false;
+  const on = change.isPending ? change.variables : current;
+  const said = note?.(on) ?? null;
   return (
-    <section aria-labelledby="server-trust" className="space-y-2">
-      <h3 id="server-trust" className="text-sm font-medium">
-        Approvals
+    <section aria-labelledby={id} className="space-y-2">
+      <h3 id={id} className="text-sm font-medium">
+        {title}
       </h3>
       <SwitchField
-        label="Trust this server's tool hints"
-        description="A server marks some of its tools read-only. Trusting that lets those tools past approvals on its word alone, so turn it on only for a server you run or have reviewed."
+        label={label}
+        description={description}
         checked={on}
-        disabled={!may || perms.isPending || trust.isPending}
-        onCheckedChange={(v) => trust.mutate(v)}
+        disabled={!may || perms.isPending || change.isPending}
+        onCheckedChange={(v) => change.mutate(v)}
       />
       {!may && !perms.isPending ? (
         <p className="text-xs text-muted-foreground">
           Changing it needs <span className="font-mono text-foreground">{TEAM_SETTINGS}</span> in
           the team.
         </p>
+      ) : said !== null ? (
+        <p className="text-xs text-muted-foreground">{said}</p>
       ) : null}
     </section>
   );

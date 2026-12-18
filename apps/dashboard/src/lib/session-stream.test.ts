@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { SessionEnvelope, SessionEvent } from "@/api/types";
 
 import {
+  appsIn,
   atRest,
   type Conversation,
   compareTimes,
@@ -785,5 +786,79 @@ describe("compareTimes", () => {
     );
     expect(compareTimes("2026-12-13T10:00:05.1234Z", "2026-12-13T10:00:05.12340Z")).toBe(0);
     expect(compareTimes("2026-12-13T10:00:05Z", "2026-12-13T10:00:05.000Z")).toBe(0);
+  });
+});
+
+describe("fold: apps", () => {
+  const app = (run: string, seq: number, agent = "hub"): SessionEvent => ({
+    kind: "app",
+    data: {
+      at,
+      run_id: run,
+      tool_call_id: `call-${seq}`,
+      agent,
+      app: `${run}:${seq}`,
+      server: "floorplan",
+      tool: "plan_desks",
+      page: "a".repeat(64),
+      csp: { connectDomains: ["https://api.floorplan.test"] },
+      input: { floor: 3 },
+      result: { content: [{ type: "text", text: "Nine desks are free." }] },
+    },
+  });
+  const appCalled = (ref: string, status: "done" | "failed", run?: string): SessionEvent => ({
+    kind: "app_called",
+    data: {
+      at,
+      ...(run ? { run_id: run } : {}),
+      app: ref,
+      tool: "reserve_desks",
+      by: "u1",
+      status,
+    },
+  });
+
+  it("keeps each app a run called once, a frame seen again included", () => {
+    const envs = frames(started("r1"), app("r1", 3), app("r1", 4));
+    const c = all([...envs, ...envs.slice(1).map((e) => ({ ...e, seq: e.seq + 100 }))]);
+    expect(c.runs.r1?.apps.map((a) => a.ref)).toEqual(["r1:3", "r1:4"]);
+    expect(c.runs.r1?.apps[0]).toMatchObject({
+      server: "floorplan",
+      tool: "plan_desks",
+      input: { floor: 3 },
+      csp: { connectDomains: ["https://api.floorplan.test"] },
+    });
+  });
+
+  it("shows a delegate's app through the run it works for", () => {
+    const c = all(frames(started("r1"), started("r2", "planner", "r1"), app("r2", 5, "planner")));
+    expect(appsIn(c, c.runs.r1 as RunTurn).map((a) => [a.ref, a.agent])).toEqual([
+      ["r2:5", "planner"],
+    ]);
+  });
+
+  it("keeps what an app called by the app, after its run has ended and with no run at all", () => {
+    const c = all(
+      frames(
+        started("r1"),
+        app("r1", 3),
+        finished("r1", "done"),
+        appCalled("r1:3", "done", "r1"),
+        appCalled("r1:3", "failed"),
+      ),
+    );
+    expect(c.appCalls["r1:3"]?.map((x) => x.status)).toEqual(["done", "failed"]);
+    // Followed again after a drop: the frames already seen change nothing.
+    const again = all(
+      frames(appCalled("r1:3", "done")).map((e) => ({ ...e, seq: 1 })),
+      c,
+    );
+    expect(again.appCalls["r1:3"]).toHaveLength(2);
+  });
+
+  it("keeps a call that comes before its app, and the app after it", () => {
+    const c = all(frames(started("r1"), appCalled("r1:3", "done", "r1"), app("r1", 3)));
+    expect(c.appCalls["r1:3"]?.map((x) => x.status)).toEqual(["done"]);
+    expect(c.runs.r1?.apps.map((a) => a.ref)).toEqual(["r1:3"]);
   });
 });
