@@ -85,6 +85,9 @@ func TestAChangeChangesOnlyWhatIsSent(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("PATCH = %d %s", rec.Code, rec.Body)
 	}
+	if !strings.Contains(rec.Body.String(), `"provider":"telegram"`) {
+		t.Errorf("PATCH %s, want the bot's provider its channel's", rec.Body)
+	}
 	got := *s.bots[mine.ID]
 	if got.Name != "ledger" || got.AnswersIn != "direct" || *got.AgentID != *before.AgentID ||
 		got.TriggerWord != before.TriggerWord || deref(got.BotRef) != "OldBot" {

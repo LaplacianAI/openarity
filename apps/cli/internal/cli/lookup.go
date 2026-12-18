@@ -265,11 +265,13 @@ func ResolveAgent(
 }
 
 // ResolveBot is one of a channel's bots, by name or id. Two bots of one
-// channel may share a name, so a name both have asks for the id instead.
+// channel may share a name, so a name both have asks for the id instead. A
+// name matches exactly, case and all; anything that parses as an id is
+// taken as one.
 func ResolveBot(
 	ctx context.Context, api *client.ClientWithResponses, team, channel uuid.UUID, ref, hint string,
 ) (uuid.UUID, error) {
-	return onlyNamed(ctx, ref, "bot", hint, "in that channel",
+	return onlyNamed(ctx, ref, "bot", hint, "in that channel (a name matches exactly, case and all)",
 		func(ctx context.Context, limit int32, cursor *string) ([]client.Bot, *string, error) {
 			page, err := Result(api.ListBotsWithResponse(ctx, team, channel,
 				&client.ListBotsParams{Limit: &limit, Cursor: cursor}))

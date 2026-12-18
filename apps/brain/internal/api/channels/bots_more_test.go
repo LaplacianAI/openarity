@@ -304,6 +304,9 @@ func TestABotsListPagesAndShowsNoSecret(t *testing.T) {
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"next_cursor"`) || strings.Contains(rec.Body.String(), botToken) {
 		t.Errorf("GET ?limit=1 = %d %s, want a page with a cursor and no token", rec.Code, rec.Body)
 	}
+	if !strings.Contains(rec.Body.String(), `"provider":"telegram"`) {
+		t.Errorf("GET %s, want each bot's provider its channel's", rec.Body)
+	}
 	if rec := botCall(t, knownBot(), s, sec, admin(ch), http.MethodGet, botsPath(ch)+"?cursor=nope", ""); rec.Code != http.StatusBadRequest {
 		t.Errorf("GET with a bad cursor = %d, want 400", rec.Code)
 	}

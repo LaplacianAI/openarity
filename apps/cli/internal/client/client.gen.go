@@ -2209,7 +2209,11 @@ type AddedBot struct {
 	ID      openapi_types.UUID `json:"id" yaml:"id"`
 	Name    string             `json:"name" yaml:"name"`
 
-	// Provider Its channel's provider, the platform it is a bot on
+	// Provider Its channel's provider, the platform it is a bot on: `slack`,
+	// `telegram` or `whatsapp`. A plain string, as a channel's is.
+	//
+	//
+	// Examples: slack
 	Provider string `json:"provider" yaml:"provider"`
 
 	// SigningSecret Present only when the server generated it, and only in this response
@@ -2908,7 +2912,11 @@ type Bot struct {
 	ID      openapi_types.UUID `json:"id" yaml:"id"`
 	Name    string             `json:"name" yaml:"name"`
 
-	// Provider Its channel's provider, the platform it is a bot on
+	// Provider Its channel's provider, the platform it is a bot on: `slack`,
+	// `telegram` or `whatsapp`. A plain string, as a channel's is.
+	//
+	//
+	// Examples: slack
 	Provider string             `json:"provider" yaml:"provider"`
 	TeamID   openapi_types.UUID `json:"team_id" yaml:"team_id"`
 

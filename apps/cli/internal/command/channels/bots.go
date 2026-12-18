@@ -2,7 +2,6 @@ package channels
 
 import (
 	"fmt"
-	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
@@ -55,14 +54,96 @@ func botsOf(cmd *cobra.Command, opts *cli.Options, args []string) (*client.Clien
 // listCommand is `oa channels bots list` for the team and channel as they
 // were typed, quoted where a shell needs it.
 func listCommand(args []string) string {
-	return "oa channels bots list " + shellWord(args[0]) + " " + shellWord(args[1])
+	return "oa channels bots list " + cli.ShellWord(args[0]) + " " + cli.ShellWord(args[1])
 }
 
-func shellWord(s string) string {
-	if s == "" || strings.ContainsAny(s, " \t\n'\"\\$`") {
-		return strconv.Quote(s)
+// botFlags are what add and update say of a bot besides its credentials.
+type botFlags struct {
+	agent, name, answersIn, triggerWord string
+	adding                              bool
+}
+
+func (f *botFlags) flags(cmd *cobra.Command, adding bool) {
+	f.adding = adding
+	if adding {
+		cmd.Flags().StringVar(&f.agent, "agent", "", "the agent the bot speaks for, by name or id (required)")
+		cmd.Flags().StringVar(&f.name, "name", "", "the bot's name; the agent's when left out")
+		cmd.Flags().StringVar(&f.triggerWord, "trigger-word", "", "the word a message must hold to ask it, such as @bill (WhatsApp)")
+	} else {
+		cmd.Flags().StringVar(&f.agent, "agent", "", "another agent for the bot to speak for, by name or id")
+		cmd.Flags().StringVar(&f.name, "name", "", "the bot's new name")
+		cmd.Flags().StringVar(&f.triggerWord, "trigger-word", "",
+			`the word a message must hold to ask it; "" takes it away (WhatsApp)`)
 	}
-	return s
+	cmd.Flags().StringVar(&f.answersIn, "answers-in", "", "where it answers: everywhere, groups or direct")
+}
+
+// botFields are the fields the flags set, nil for each left out; agent is
+// the reference given, empty when none was.
+type botFields struct {
+	agent     string
+	name      *string
+	answersIn *client.AnswersIn
+	word      *string
+}
+
+func (f *botFlags) read(cmd *cobra.Command) (botFields, error) {
+	var b botFields
+	b.agent = strings.TrimSpace(f.agent)
+	switch {
+	case b.agent != "":
+	case f.adding:
+		return b, fmt.Errorf("--agent is required — every bot speaks for an agent (see oa agents list)")
+	case cmd.Flags().Changed("agent"):
+		return b, fmt.Errorf("--agent cannot be empty — name the agent the bot speaks for (see oa agents list)")
+	}
+	if cmd.Flags().Changed("name") {
+		n := strings.TrimSpace(f.name)
+		if n == "" {
+			if f.adding {
+				return b, fmt.Errorf("--name cannot be empty — leave it out to name the bot after its agent")
+			}
+			return b, fmt.Errorf("--name cannot be empty — leave it out to keep the bot's name")
+		}
+		b.name = &n
+	}
+	if cmd.Flags().Changed("answers-in") {
+		where, err := answersInFlag(f.answersIn)
+		if err != nil {
+			return b, err
+		}
+		b.answersIn = &where
+	}
+	if cmd.Flags().Changed("trigger-word") {
+		w := strings.TrimSpace(f.triggerWord)
+		b.word = &w
+	}
+	return b, nil
+}
+
+// providerAndID is a bot's provider and id, the provider left out when a
+// brain from before bots said none.
+func providerAndID(b client.AddedBot) string {
+	if b.Provider == "" {
+		return b.ID.String()
+	}
+	return cli.Safe(b.Provider) + " " + b.ID.String()
+}
+
+// botConnection is what the brain says of a bot's account.
+func botConnection(b *client.AddedBot) connection {
+	return connection{
+		provider: b.Provider, whose: "this bot's", connected: b.Connected,
+		hookURL: b.HookURL, secret: b.SigningSecret, warnings: b.Warnings,
+	}
+}
+
+// secretRow is a signing secret the brain generated, in the output itself:
+// a table sent to a file must still hold it.
+func secretRow(opts *cli.Options, table *printer.Table, b *client.AddedBot) {
+	if b.SigningSecret != nil {
+		table.Row(opts.Styles.OK.Render("secret"), opts.Styles.Value.Render(*b.SigningSecret), "")
+	}
 }
 
 // botAnswers is where a bot answers, with its word when it has one.
@@ -118,7 +199,7 @@ func newBotsListCmd(opts *cli.Options) *cobra.Command {
 }
 
 func newBotsAddCmd(opts *cli.Options) *cobra.Command {
-	var agent, name, answersIn, triggerWord string
+	var fields botFlags
 	var secrets credentialFlags
 
 	cmd := &cobra.Command{
@@ -147,29 +228,11 @@ func newBotsAddCmd(opts *cli.Options) *cobra.Command {
 			"or direct.",
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if strings.TrimSpace(agent) == "" {
-				return fmt.Errorf("--agent is required — every bot speaks for an agent (see oa agents list)")
+			f, err := fields.read(cmd)
+			if err != nil {
+				return err
 			}
-			var body client.AddBotJSONRequestBody
-			if cmd.Flags().Changed("name") {
-				n := strings.TrimSpace(name)
-				if n == "" {
-					return fmt.Errorf("--name cannot be empty — leave it out to name the bot after its agent")
-				}
-				body.Name = &n
-			}
-			if cmd.Flags().Changed("answers-in") {
-				where, err := answersInFlag(answersIn)
-				if err != nil {
-					return err
-				}
-				body.AnswersIn = &where
-			}
-			if cmd.Flags().Changed("trigger-word") {
-				w := strings.TrimSpace(triggerWord)
-				body.TriggerWord = &w
-			}
-			var err error
+			body := client.AddBotJSONRequestBody{Name: f.name, AnswersIn: f.answersIn, TriggerWord: f.word}
 			if body.Credentials, body.SigningSecret, err = secrets.read(cmd); err != nil {
 				return err
 			}
@@ -178,7 +241,7 @@ func newBotsAddCmd(opts *cli.Options) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if body.AgentID, err = cli.ResolveAgent(cmd.Context(), api, team, strings.TrimSpace(agent)); err != nil {
+			if body.AgentID, err = cli.ResolveAgent(cmd.Context(), api, team, f.agent); err != nil {
 				return err
 			}
 
@@ -186,62 +249,31 @@ func newBotsAddCmd(opts *cli.Options) *cobra.Command {
 			if err != nil {
 				return cli.Needs(err, "channel:write")
 			}
-
-			// Notes to stderr, so `-o json > bot.json` stays a document; the
-			// secret is in the output, so a table sent to a file keeps it.
-			if b.SigningSecret != nil {
-				opts.Out.Note(opts.Styles.Muted.Render("the signing secret is shown once and cannot be read back"))
-			}
-			connectNotes(opts, b)
+			botConnection(b).notes(opts)
 
 			return opts.Out.Print(b, printer.Options{
 				Table: func(table *printer.Table) {
 					row := []string{
 						opts.Styles.OK.Render("added"), opts.Styles.Value.Render(cli.Safe(b.Name)),
-						opts.Styles.Muted.Render(cli.Safe(b.Provider) + " " + b.ID.String()),
+						opts.Styles.Muted.Render(providerAndID(*b)),
 					}
 					if b.TriggerWord != "" {
 						row = append(row, opts.Styles.Muted.Render("word ")+cli.Safe(b.TriggerWord))
 					}
 					table.Row(row...)
-					if b.SigningSecret != nil {
-						table.Row(opts.Styles.OK.Render("secret"), opts.Styles.Value.Render(*b.SigningSecret), "")
-					}
+					secretRow(opts, table, b)
 				},
 			})
 		},
 	}
 
-	cmd.Flags().StringVar(&agent, "agent", "", "the agent the bot speaks for, by name or id (required)")
-	cmd.Flags().StringVar(&name, "name", "", "the bot's name; the agent's when left out")
-	cmd.Flags().StringVar(&answersIn, "answers-in", "", "where it answers: everywhere, groups or direct")
-	cmd.Flags().StringVar(&triggerWord, "trigger-word", "", "the word a message must hold to ask it, such as @bill (WhatsApp)")
-	secrets.flags(cmd)
+	fields.flags(cmd, true)
+	secrets.botFlags(cmd)
 	return cmd
 }
 
-// connectNotes says what the person still has to do for a bot just added or
-// given new credentials, and what the brain says of its account.
-func connectNotes(opts *cli.Options, b *client.AddedBot) {
-	switch {
-	case b.Connected:
-		opts.Out.Note(cli.Safe(b.Provider) + " now sends this bot's messages to the brain.")
-	case b.Provider == "telegram" && b.HookURL != nil && b.SigningSecret != nil:
-		// The brain had no public https address to point the bot at.
-		opts.Out.Note(telegramHint(*b.HookURL, *b.SigningSecret))
-	case b.Provider == "slack" && b.HookURL != nil:
-		// Slack has no API to set it: the person pastes it.
-		opts.Out.Note(slackHint(*b.HookURL))
-	}
-	if b.Warnings != nil {
-		for _, w := range *b.Warnings {
-			opts.Out.Note(opts.Styles.Warn.Render("warning") + " " + cli.Line(w))
-		}
-	}
-}
-
 func newBotsUpdateCmd(opts *cli.Options) *cobra.Command {
-	var agent, name, answersIn, triggerWord string
+	var fields botFlags
 	var secrets credentialFlags
 
 	cmd := &cobra.Command{
@@ -254,42 +286,19 @@ func newBotsUpdateCmd(opts *cli.Options) *cobra.Command {
 			"would. --trigger-word \"\" takes the word away (WhatsApp).\n\n" +
 			"A new token, with --credential-stdin, is checked with the platform as\n" +
 			"a new bot's is and replaces the old; the signing secret stays unless\n" +
-			"one comes with it (--secret-file or --secret-stdin). A token for\n" +
+			"one comes with it, from --secret-file. A token for\n" +
 			"another Telegram bot lets the old bot go.",
 		Args: cobra.ExactArgs(3),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			var body client.UpdateBotJSONRequestBody
-			changed := false
-			if cmd.Flags().Changed("name") {
-				n := strings.TrimSpace(name)
-				if n == "" {
-					return fmt.Errorf("--name cannot be empty")
-				}
-				body.Name, changed = &n, true
+			f, err := fields.read(cmd)
+			if err != nil {
+				return err
 			}
-			if cmd.Flags().Changed("answers-in") {
-				where, err := answersInFlag(answersIn)
-				if err != nil {
-					return err
-				}
-				body.AnswersIn, changed = &where, true
-			}
-			if cmd.Flags().Changed("trigger-word") {
-				w := strings.TrimSpace(triggerWord)
-				body.TriggerWord, changed = &w, true
-			}
-			setAgent := cmd.Flags().Changed("agent")
-			if setAgent && strings.TrimSpace(agent) == "" {
-				return fmt.Errorf("--agent cannot be empty — name the agent the bot speaks for (see oa agents list)")
-			}
-			var err error
+			body := client.UpdateBotJSONRequestBody{Name: f.name, AnswersIn: f.answersIn, TriggerWord: f.word}
 			if body.Credentials, body.SigningSecret, err = secrets.read(cmd); err != nil {
 				return err
 			}
-			if body.SigningSecret != nil && body.Credentials == nil {
-				return fmt.Errorf("a new signing secret goes with new credentials — add --credential-stdin")
-			}
-			if !changed && !setAgent && body.Credentials == nil {
+			if f.agent == "" && body == (client.UpdateBotJSONRequestBody{}) {
 				return fmt.Errorf("pass --agent, --name, --answers-in, --trigger-word or --credential-stdin")
 			}
 
@@ -301,8 +310,8 @@ func newBotsUpdateCmd(opts *cli.Options) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if setAgent {
-				id, err := cli.ResolveAgent(cmd.Context(), api, team, strings.TrimSpace(agent))
+			if f.agent != "" {
+				id, err := cli.ResolveAgent(cmd.Context(), api, team, f.agent)
 				if err != nil {
 					return err
 				}
@@ -313,15 +322,18 @@ func newBotsUpdateCmd(opts *cli.Options) *cobra.Command {
 			if err != nil {
 				return cli.Needs(err, "channel:write")
 			}
-			if body.Credentials != nil {
-				connectNotes(opts, b)
+			if body.Credentials != nil || b.SigningSecret != nil {
+				botConnection(b).notes(opts)
 			}
 
 			return opts.Out.Print(b, printer.Options{
 				Table: func(table *printer.Table) {
 					var what []string
+					if body.Name != nil {
+						what = append(what, "renamed")
+					}
 					if body.AgentID != nil {
-						what = append(what, cli.Safe(b.AgentName))
+						what = append(what, "agent "+cli.Safe(b.AgentName))
 					}
 					if body.AnswersIn != nil {
 						what = append(what, string(b.AnswersIn))
@@ -338,16 +350,14 @@ func newBotsUpdateCmd(opts *cli.Options) *cobra.Command {
 					}
 					table.Row(opts.Styles.OK.Render("updated"), opts.Styles.Value.Render(cli.Safe(b.Name)),
 						strings.Join(what, " · "), opts.Styles.Muted.Render(b.ID.String()))
+					secretRow(opts, table, b)
 				},
 			})
 		},
 	}
 
-	cmd.Flags().StringVar(&agent, "agent", "", "another agent for the bot to speak for, by name or id")
-	cmd.Flags().StringVar(&name, "name", "", "the bot's new name")
-	cmd.Flags().StringVar(&answersIn, "answers-in", "", "where it answers: everywhere, groups or direct")
-	cmd.Flags().StringVar(&triggerWord, "trigger-word", "", `the word a message must hold to ask it; "" takes it away (WhatsApp)`)
-	secrets.flags(cmd)
+	fields.flags(cmd, false)
+	secrets.botFlags(cmd)
 	return cmd
 }
 
@@ -373,14 +383,24 @@ func newBotsRemoveCmd(opts *cli.Options) *cobra.Command {
 			if err := cli.NoContent(api.RemoveBotWithResponse(cmd.Context(), team, channel, bot)); err != nil {
 				return cli.Needs(err, "channel:write")
 			}
-			return opts.Out.Print(
-				client.Bot{ID: bot, ChannelID: channel, TeamID: team, Name: args[2]},
-				printer.Options{
-					Table: func(table *printer.Table) {
-						table.Row(opts.Styles.OK.Render("removed"), opts.Styles.Value.Render(cli.Safe(args[2])),
-							opts.Styles.Muted.Render(bot.String()))
-					},
-				})
+			// What went is only what was named: the brain says no more of it.
+			gone := removedBot{ID: bot, ChannelID: channel, TeamID: team}
+			return opts.Out.Print(gone, printer.Options{
+				Table: func(table *printer.Table) {
+					row := []string{opts.Styles.OK.Render("removed")}
+					if ref := strings.TrimSpace(args[2]); ref != bot.String() {
+						row = append(row, opts.Styles.Value.Render(cli.Safe(ref)))
+					}
+					table.Row(append(row, opts.Styles.Muted.Render(bot.String()))...)
+				},
+			})
 		},
 	}
+}
+
+// removedBot is the bot remove took away, by its ids.
+type removedBot struct {
+	ID        uuid.UUID `json:"id" yaml:"id"`
+	ChannelID uuid.UUID `json:"channel_id" yaml:"channel_id"`
+	TeamID    uuid.UUID `json:"team_id" yaml:"team_id"`
 }

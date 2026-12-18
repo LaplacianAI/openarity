@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/LaplacianAI/openarity/apps/cli/internal/client"
 	"github.com/LaplacianAI/openarity/apps/cli/internal/clitest"
 )
 
@@ -35,8 +36,8 @@ func bot(id, name, agent, where, word string, first bool) string {
 		`"trigger_word":` + w + `,"bot_ref":null,"first":` + f + `,"created_at":"2026-12-19T09:00:00Z"}`
 }
 
-// twoBots is a channel's last page of bots; morePages the same with more to
-// come.
+// bothBots are a channel's first bot and one added after it; twoBots is a
+// last page of them, morePages one with more to come.
 var (
 	bothBots = bot(firstBotID, "triage", "triage", "everywhere", "", true) + `,` +
 		bot(botID, "billing", "billing", "groups", "@bill", false)
@@ -82,8 +83,38 @@ func TestBotsListOffersTheNextPageAsTyped(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list: %v\n%s", err, out)
 	}
-	if want := `oa channels bots list platform "Acme Slack" --cursor eyJjIjoiYm90cyJ9`; !strings.Contains(out, want) {
+	if want := `oa channels bots list platform 'Acme Slack' --cursor eyJjIjoiYm90cyJ9`; !strings.Contains(out, want) {
 		t.Errorf("output %q, want %q", out, want)
+	}
+}
+
+// A name the brain gives back is pasted into a shell, so whatever it holds
+// stays one word: nothing in it runs.
+func TestBotsListQuotesAHostileNameWhole(t *testing.T) {
+	routes := botRoutes()
+	routes["GET /teams/{id}/channels"] = clitest.Reply{Status: http.StatusOK, Body: strings.Replace(acmeChannels,
+		`"name":"Acme Slack"`, `"name":"Acme; rm -rf ~ $(id) 'x'"`, 1)}
+	routes["GET /teams/{id}/channels/{channelID}/bots"] = clitest.Reply{Status: http.StatusOK, Body: morePages}
+	clitest.Routes(t, routes)
+
+	out, err := clitest.Execute(t, commands, "channels", "bots", "list", "platform", "Acme; rm -rf ~ $(id) 'x'")
+	if err != nil {
+		t.Fatalf("list: %v\n%s", err, out)
+	}
+	if want := `oa channels bots list platform 'Acme; rm -rf ~ $(id) '\''x'\''' --cursor`; !strings.Contains(out, want) {
+		t.Errorf("output %q, want %q", out, want)
+	}
+}
+
+// A channel with no bots says so, and is no failure.
+func TestBotsListOfNoBotsSaysSo(t *testing.T) {
+	routes := botRoutes()
+	routes["GET /teams/{id}/channels/{channelID}/bots"] = clitest.Reply{Status: http.StatusOK, Body: `{"items":[]}`}
+	clitest.Routes(t, routes)
+
+	out, err := clitest.Execute(t, commands, "channels", "bots", "list", "platform", "Acme Slack")
+	if err != nil || !strings.Contains(out, "no bots") {
+		t.Errorf("list = %v\n%s, want no bots", err, out)
 	}
 }
 
@@ -213,17 +244,110 @@ func TestBotsAddNeedsAnAgent(t *testing.T) {
 	}
 }
 
-// There is one stdin: a bot's token and its secret cannot both come from it.
-func TestBotsAddRefusesTwoThingsOnStdin(t *testing.T) {
+// A bot's secret comes only with its credentials, which take the one
+// stdin: --secret-stdin is no bot's flag, and a secret file alone is
+// refused before anything is read or sent.
+func TestBotsASecretComesOnlyWithItsCredentials(t *testing.T) {
+	script := clitest.Routes(t, botAddRoutes(http.StatusCreated, addedSlack))
+	secret := filepath.Join(t.TempDir(), "s")
+	if err := os.WriteFile(secret, []byte("s"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"add", "--credential-stdin", "bot_token", "--secret-stdin"}, "unknown flag: --secret-stdin"},
+		{[]string{"add", "--secret-file", secret}, "add --credential-stdin"},
+		{[]string{"update", "billing", "--secret-file", secret}, "add --credential-stdin"},
+		{[]string{"update", "billing", "--name", "x", "--secret-file", secret}, "add --credential-stdin"},
+		{[]string{"add", "--credential-stdin", "bot_token", "--secret-file", ""}, "--secret-file needs the path"},
+	} {
+		args := append([]string{"channels", "bots", c.args[0], "platform", "Acme Slack"}, c.args[1:]...)
+		if c.args[0] == "add" {
+			args = append(args, "--agent", testAgentID)
+		}
+		_, err := clitest.ExecuteWithStdin(t, commands, "x\n", args...)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%v = %v, want %q", c.args, err, c.want)
+		}
+	}
+	if n := len(script.All()); n != 0 {
+		t.Errorf("%d requests sent", n)
+	}
+}
+
+// A name or a place that cannot be is refused before anything is sent.
+func TestBotsAddRefusesABlankNameOrAnUnknownPlace(t *testing.T) {
 	script := clitest.Routes(t, botAddRoutes(http.StatusCreated, addedSlack))
 
-	_, err := clitest.ExecuteWithStdin(t, commands, "x\n", "channels", "bots", "add", "platform", "Acme Slack",
-		"--agent", testAgentID, "--credential-stdin", "bot_token", "--secret-stdin")
-	if err == nil || !strings.Contains(err.Error(), "--secret-stdin") {
-		t.Fatalf("add = %v, want both stdin flags refused", err)
+	for _, flags := range [][]string{{"--name", "  "}, {"--answers-in", "somewhere"}} {
+		args := append([]string{"channels", "bots", "add", "platform", "Acme Slack", "--agent", testAgentID}, flags...)
+		if _, err := clitest.Execute(t, commands, args...); err == nil {
+			t.Errorf("%v was accepted", flags)
+		}
 	}
-	if n := script.Calls(http.MethodPost, botsPath); n != 0 {
-		t.Errorf("%d bots posted", n)
+	if n := len(script.All()); n != 0 {
+		t.Errorf("%d requests sent", n)
+	}
+}
+
+// An agent by name is the id sent.
+func TestBotsAddTakesTheAgentByName(t *testing.T) {
+	routes := botAddRoutes(http.StatusCreated, addedSlack)
+	routes["GET /teams/{id}/agents"] = clitest.Reply{Status: http.StatusOK, Body: triageAgents}
+	script := clitest.Routes(t, routes)
+
+	if out, err := clitest.Execute(t, commands, "channels", "bots", "add", "platform", "Acme Slack", "--agent", "triage"); err != nil {
+		t.Fatalf("add: %v\n%s", err, out)
+	}
+	if body := postBody(t, script); body != `{"agent_id":"`+testAgentID+`"}` {
+		t.Errorf("body %s, want the agent's id alone", body)
+	}
+}
+
+// In json the added bot is the document whole, its generated secret, hook
+// URL and the brain's warnings fields of it, and no note in it.
+func TestBotsAddAsJSONIsTheBotWithItsSecret(t *testing.T) {
+	clitest.Routes(t, botAddRoutes(http.StatusCreated, addedTelegram))
+
+	out, err := clitest.ExecuteWithStdin(t, commands, botToken, "channels", "bots", "add", "platform", "Acme Slack",
+		"--agent", testAgentID, "--credential-stdin", "bot_token", "-o", "json")
+	if err != nil {
+		t.Fatalf("add: %v\n%s", err, out)
+	}
+	var b struct {
+		SigningSecret string   `json:"signing_secret"`
+		HookURL       string   `json:"hook_url"`
+		Warnings      []string `json:"warnings"`
+	}
+	if err := json.Unmarshal([]byte(out), &b); err != nil || b.SigningSecret != "oawh_SHOWN-ONCE" || b.HookURL == "" ||
+		len(b.Warnings) != 1 {
+		t.Errorf("json %s: %v", out, err)
+	}
+}
+
+// A brain from before bots said their provider leaves it out: no hint is
+// guessed at, and nothing is printed with a hole where it was.
+func TestBotsAddFromABrainThatNamesNoProvider(t *testing.T) {
+	added := strings.Replace(addedTelegram, `"provider":"telegram",`, "", 1)
+	clitest.Routes(t, botAddRoutes(http.StatusCreated, added))
+
+	out, err := clitest.ExecuteWithStdin(t, commands, botToken, "channels", "bots", "add", "platform", "Acme Slack",
+		"--agent", testAgentID, "--credential-stdin", "bot_token")
+	if err != nil {
+		t.Fatalf("add: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "the platform now sends this bot's messages") || strings.Contains(out, "Point the bot") {
+		t.Errorf("output %q", out)
+	}
+	var b client.AddedBot
+	if err := json.Unmarshal([]byte(added), &b); err != nil {
+		t.Fatal(err)
+	}
+	if got := providerAndID(b); got != botID {
+		t.Errorf("the added row's provider and id = %q, want the id alone", got)
 	}
 }
 
@@ -275,6 +399,47 @@ func TestBotsUpdateSendsOnlyWhatChanged(t *testing.T) {
 	}
 	if !strings.Contains(out, "updated") || !strings.Contains(out, "direct") {
 		t.Errorf("output %q", out)
+	}
+}
+
+// Another agent by name is its id; an empty word takes the word away.
+func TestBotsUpdateTakesAnAgentByNameAndAWordAway(t *testing.T) {
+	routes := botUpdateRoutes(addedSlack)
+	routes["GET /teams/{id}/agents"] = clitest.Reply{Status: http.StatusOK, Body: triageAgents}
+	script := clitest.Routes(t, routes)
+
+	out, err := clitest.Execute(t, commands, "channels", "bots", "update", "platform", "Acme Slack", "billing",
+		"--agent", "triage", "--trigger-word", "")
+	if err != nil {
+		t.Fatalf("update: %v\n%s", err, out)
+	}
+	var patched string
+	for _, e := range script.All() {
+		if e.Method == http.MethodPatch {
+			patched = e.Body
+		}
+	}
+	if patched != `{"agent_id":"`+testAgentID+`","trigger_word":""}` {
+		t.Errorf("body %s", patched)
+	}
+	if !strings.Contains(out, "agent billing") || !strings.Contains(out, "no word") {
+		t.Errorf("output %q, want the agent and the word gone", out)
+	}
+}
+
+// A rename alone says so; a signing secret the brain sends back with any
+// change is shown, said to be shown once.
+func TestBotsUpdateARenameSaysSo(t *testing.T) {
+	clitest.Routes(t, botUpdateRoutes(addedTelegram))
+
+	out, err := clitest.Execute(t, commands, "channels", "bots", "update", "platform", "Acme Slack", "billing", "--name", "billing")
+	if err != nil {
+		t.Fatalf("update: %v\n%s", err, out)
+	}
+	for _, want := range []string{"renamed", "shown once", "oawh_SHOWN-ONCE"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output %q, want %q", out, want)
+		}
 	}
 }
 
@@ -344,6 +509,75 @@ func TestBotsRemoveByIDReadsNoList(t *testing.T) {
 	}
 	if n := script.Calls(http.MethodDelete, botsPath+"/"+botID); n != 2 {
 		t.Errorf("%d deletes of billing, want 2", n)
+	}
+}
+
+// In json a removed bot is its ids, nothing made up; by id, the table
+// shows the id once.
+func TestBotsRemoveAsJSONIsTheBotsIDs(t *testing.T) {
+	routes := botRoutes()
+	routes["DELETE /teams/{id}/channels/{channelID}/bots/{botID}"] = clitest.Reply{Status: http.StatusNoContent}
+	clitest.Routes(t, routes)
+
+	out, err := clitest.Execute(t, commands, "channels", "bots", "remove", "platform", "Acme Slack", "billing", "-o", "json")
+	if err != nil {
+		t.Fatalf("remove: %v\n%s", err, out)
+	}
+	var got map[string]any
+	if err := json.Unmarshal([]byte(out), &got); err != nil || len(got) != 3 || got["id"] != botID ||
+		got["channel_id"] != slackChan || got["team_id"] != teamID {
+		t.Errorf("json %s: %v", out, err)
+	}
+
+	out, err = clitest.Execute(t, commands, "channels", "bots", "remove", "platform", "Acme Slack", botID)
+	if err != nil || strings.Count(out, botID) != 1 {
+		t.Errorf("remove by id = %v\n%s, want the id once", err, out)
+	}
+}
+
+// Update and remove refused for want of channel:write say so; a bot not
+// there is the brain's 404; a miss and a name two bots share are said
+// before anything is changed.
+func TestBotsUpdateAndRemoveRefusals(t *testing.T) {
+	twins := `{"items":[` + bot(firstBotID, "billing", "a", "everywhere", "", true) + `,` +
+		bot(botID, "billing", "b", "everywhere", "", false) + `]}`
+	for _, c := range []struct {
+		name   string
+		status int
+		list   string
+		args   []string
+		want   string
+	}{
+		{"update 403", http.StatusForbidden, twoBots, []string{"update", "billing", "--name", "x"}, "channel:write"},
+		{"remove 403", http.StatusForbidden, twoBots, []string{"remove", "billing"}, "channel:write"},
+		{"remove 404", http.StatusNotFound, twoBots, []string{"remove", botID}, "not found"},
+		{"update miss", http.StatusOK, twoBots, []string{"update", "nobody", "--name", "x"}, `no bot named "nobody"`},
+		{"remove twins", http.StatusNoContent, twins, []string{"rm", "billing"}, "pass the id"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			routes := botRoutes()
+			routes["GET /teams/{id}/channels/{channelID}/bots"] = clitest.Reply{Status: http.StatusOK, Body: c.list}
+			body := "not found"
+			if c.status == http.StatusForbidden {
+				body = "forbidden"
+			}
+			routes["PATCH /teams/{id}/channels/{channelID}/bots/{botID}"] = clitest.Reply{Status: c.status, Body: body}
+			routes["DELETE /teams/{id}/channels/{channelID}/bots/{botID}"] = clitest.Reply{Status: c.status, Body: body}
+			script := clitest.Routes(t, routes)
+
+			args := append([]string{"channels", "bots", c.args[0], "platform", "Acme Slack"}, c.args[1:]...)
+			_, err := clitest.Execute(t, commands, args...)
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("%v = %v, want %q", c.args, err, c.want)
+			}
+			if c.status == http.StatusOK || c.status == http.StatusNoContent {
+				for _, e := range script.All() {
+					if e.Method != http.MethodGet {
+						t.Errorf("%s %s sent", e.Method, e.Path)
+					}
+				}
+			}
+		})
 	}
 }
 

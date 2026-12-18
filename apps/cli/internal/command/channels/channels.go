@@ -191,31 +191,10 @@ func newCreateCmd(opts *cli.Options) *cobra.Command {
 				return err
 			}
 
-			// The note goes to stderr, so `-o json > channel.json` stays a
-			// document. The secret itself is part of the output, because a
-			// table redirected to a file must still contain it.
-			if ch.SigningSecret != nil {
-				opts.Out.Note(opts.Styles.Muted.Render(
-					"the signing secret is shown once and cannot be read back"))
-			}
-
-			switch {
-			case ch.Connected:
-				opts.Out.Note(cli.Safe(ch.Provider) + " now sends this channel's messages to the brain.")
-			case ch.Provider == "telegram" && ch.HookURL != nil && ch.SigningSecret != nil:
-				// The brain had no public https address to point the bot at.
-				opts.Out.Note(telegramHint(*ch.HookURL, *ch.SigningSecret))
-			case ch.Provider == "slack" && ch.HookURL != nil:
-				// Slack has no API to set it: the person pastes it.
-				opts.Out.Note(slackHint(*ch.HookURL))
-			}
-			// The brain's sentence about how the provider's account is set up,
-			// such as a Telegram bot whose privacy mode hides group messages.
-			if ch.Warnings != nil {
-				for _, w := range *ch.Warnings {
-					opts.Out.Note(opts.Styles.Warn.Render("warning") + " " + cli.Line(w))
-				}
-			}
+			connection{
+				provider: ch.Provider, whose: "this channel's", connected: ch.Connected,
+				hookURL: ch.HookURL, secret: ch.SigningSecret, warnings: ch.Warnings,
+			}.notes(opts)
 
 			return opts.Out.Print(ch, printer.Options{
 				Table: func(table *printer.Table) {
@@ -444,7 +423,7 @@ func replyModeWords(mode string) string {
 // telegramHint is the one step Telegram leaves to the person: pointing the bot
 // at the channel. The token stays a placeholder; this process never echoes it.
 func telegramHint(hookURL, secret string) string {
-	return "Point the bot at this channel, replacing <bot token>:\n\n" +
+	return "Point the bot at the brain, replacing <bot token>:\n\n" +
 		"  curl https://api.telegram.org/bot<bot token>/setWebhook \\\n" +
 		"    -d url=" + hookURL + " \\\n" +
 		"    -d secret_token=" + secret + " \\\n" +
@@ -459,32 +438,96 @@ func slackHint(hookURL string) string {
 		"Slack checks it straight away and shows Verified. Then Save Changes."
 }
 
+// connection is what the brain says of an account it has just been given:
+// a channel created, a bot added, or a bot's new token.
+type connection struct {
+	provider  string
+	whose     string // "this channel's" or "this bot's"
+	connected bool
+	hookURL   *string
+	secret    *string
+	warnings  *[]string
+}
+
+// notes says what the person still has to do, and what the brain says of
+// the account. A note prints in a table only, on stdout before it: in json
+// or yaml it is dropped and the document stays one, the hook URL, the
+// secret and the warnings being fields of it.
+func (c connection) notes(opts *cli.Options) {
+	if c.secret != nil {
+		opts.Out.Note(opts.Styles.Muted.Render("the signing secret is shown once and cannot be read back"))
+	}
+	switch {
+	case c.connected:
+		platform := cli.Safe(c.provider)
+		if platform == "" {
+			platform = "the platform" // a brain from before bots said which
+		}
+		opts.Out.Note(platform + " now sends " + c.whose + " messages to the brain.")
+	case c.provider == "telegram" && c.hookURL != nil && c.secret != nil:
+		// The brain had no public https address to point the bot at.
+		opts.Out.Note(telegramHint(*c.hookURL, *c.secret))
+	case c.provider == "slack" && c.hookURL != nil:
+		// Slack has no API to set it: the person pastes it.
+		opts.Out.Note(slackHint(*c.hookURL))
+	}
+	// The brain's sentence about how the provider's account is set up, such
+	// as a Telegram bot whose privacy mode hides group messages.
+	if c.warnings != nil {
+		for _, w := range *c.warnings {
+			opts.Out.Note(opts.Styles.Warn.Render("warning") + " " + cli.Line(w))
+		}
+	}
+}
+
 // credentialFlags are how a channel's or a bot's credential and signing
 // secret come in: from stdin or a file, never as an argument, which every
 // process can read through ps and which lands in shell history.
 type credentialFlags struct {
 	credentialStdin, secretFile string
 	secretStdin                 bool
+	// forBot is a bot's: its secret comes only with its credentials, which
+	// take stdin, so it has no --secret-stdin.
+	forBot bool
 }
 
+// flags are a channel's: a custom channel's secret may come alone.
 func (f *credentialFlags) flags(cmd *cobra.Command) {
 	cmd.Flags().BoolVar(&f.secretStdin, "secret-stdin", false,
 		"read the provider's own signing secret from stdin instead of generating one")
 	cmd.Flags().StringVar(&f.secretFile, "secret-file", "",
 		"read the provider's own signing secret from this file, for a provider that also needs --credential-stdin")
+	f.credentialFlag(cmd)
+}
+
+// botFlags are a bot's.
+func (f *credentialFlags) botFlags(cmd *cobra.Command) {
+	f.forBot = true
+	cmd.Flags().StringVar(&f.secretFile, "secret-file", "",
+		"read the Slack app's signing secret from this file, with --credential-stdin; a Telegram bot's is generated")
+	f.credentialFlag(cmd)
+}
+
+func (f *credentialFlags) credentialFlag(cmd *cobra.Command) {
 	cmd.Flags().StringVar(&f.credentialStdin, "credential-stdin", "",
 		"read the value of the named credential, such as bot_token, from stdin")
 }
 
 // read is the credential and the signing secret the flags name, nil for
-// each not asked for. There is one stdin, so only one flag may read it.
+// each not asked for. There is one stdin, so only one flag may read it; a
+// refusal comes before anything is read.
 func (f *credentialFlags) read(cmd *cobra.Command) (*map[string]string, *string, error) {
 	fromStdin := cmd.Flags().Changed("credential-stdin")
-	if f.secretStdin && fromStdin {
+	fromFile := cmd.Flags().Changed("secret-file")
+	switch {
+	case f.secretStdin && fromStdin:
 		return nil, nil, fmt.Errorf("--secret-stdin and --credential-stdin both read stdin — pass only one")
-	}
-	if f.secretStdin && f.secretFile != "" {
+	case f.secretStdin && fromFile:
 		return nil, nil, fmt.Errorf("--secret-stdin and --secret-file both give the signing secret — pass only one")
+	case fromFile && strings.TrimSpace(f.secretFile) == "":
+		return nil, nil, fmt.Errorf("--secret-file needs the path of the file that holds the signing secret")
+	case f.forBot && fromFile && !fromStdin:
+		return nil, nil, fmt.Errorf("a bot's signing secret goes with its credentials — add --credential-stdin, such as bot_token")
 	}
 	var creds *map[string]string
 	if fromStdin {
@@ -503,7 +546,7 @@ func (f *credentialFlags) read(cmd *cobra.Command) (*map[string]string, *string,
 	switch {
 	case f.secretStdin:
 		secret, err = readSecret(cmd.InOrStdin())
-	case f.secretFile != "":
+	case fromFile:
 		secret, err = readSecretFile(f.secretFile)
 	default:
 		return creds, nil, nil

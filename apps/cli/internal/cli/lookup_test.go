@@ -267,3 +267,67 @@ func TestTheTriggerResolversLookWhereTheyAreAsked(t *testing.T) {
 		})
 	}
 }
+
+// A bot is looked for in its own channel, across pages: found on the
+// second, asked for by id when two pages each hold one of its name, and
+// given up on, by name, when the pages never end.
+func TestResolveBotLooksAcrossItsChannelsPages(t *testing.T) {
+	t.Parallel()
+
+	team, channel, want := uuid.New(), uuid.New(), uuid.New()
+	bot := func(name string, id uuid.UUID) string {
+		return `{"id":"` + id.String() + `","channel_id":"` + channel.String() + `","team_id":"` + team.String() +
+			`","provider":"slack","name":"` + name + `","agent_id":null,"agent_name":"","answers_in":"everywhere",` +
+			`"trigger_word":null,"bot_ref":null,"first":false,"created_at":"2026-12-19T09:00:00Z"}`
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /teams/{id}/channels/{channel}/bots", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.PathValue("id") != team.String() || r.PathValue("channel") != channel.String() {
+			http.Error(w, "wrong channel", http.StatusBadRequest)
+			return
+		}
+		switch r.URL.Query().Get("cursor") {
+		case "":
+			_, _ = w.Write([]byte(`{"items":[` + bot("first", uuid.New()) + `,` + bot("twin", uuid.New()) + `],"next_cursor":"p2"}`))
+		case "p2":
+			_, _ = w.Write([]byte(`{"items":[` + bot("wanted", want) + `,` + bot("twin", uuid.New()) + `]}`))
+		default:
+			http.Error(w, "no such page", http.StatusBadRequest)
+		}
+	})
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	api, err := NewClient(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got, err := ResolveBot(t.Context(), api, team, channel, "wanted", "hint"); err != nil || got != want {
+		t.Errorf("wanted = %v, %v; want %v from the second page", got, err, want)
+	}
+	if _, err := ResolveBot(t.Context(), api, team, channel, "twin", "hint"); err == nil ||
+		!strings.Contains(err.Error(), "2 bots are named") {
+		t.Errorf("a name on two pages said: %v", err)
+	}
+	if _, err := ResolveBot(t.Context(), api, team, channel, "Wanted", "hint"); err == nil ||
+		!strings.Contains(err.Error(), "matches exactly") {
+		t.Errorf("a name in another case said: %v", err)
+	}
+
+	endless := http.NewServeMux()
+	endless.HandleFunc("GET /teams/{id}/channels/{channel}/bots", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"items":[],"next_cursor":"again"}`))
+	})
+	forever := httptest.NewServer(endless)
+	t.Cleanup(forever.Close)
+	api, err = NewClient(forever.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ResolveBot(t.Context(), api, team, channel, "wanted", "hint"); err == nil ||
+		!strings.Contains(err.Error(), "pass its id") {
+		t.Errorf("endless pages said: %v", err)
+	}
+}

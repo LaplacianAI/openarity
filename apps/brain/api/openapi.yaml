@@ -7088,8 +7088,10 @@ components:
           format: uuid
         provider:
           type: string
-          description: Its channel's provider, the platform it is a bot on
-          example: slack
+          description: |
+            Its channel's provider, the platform it is a bot on: `slack`,
+            `telegram` or `whatsapp`. A plain string, as a channel's is.
+          examples: ["slack"]
         name:
           type: string
           maxLength: 200
