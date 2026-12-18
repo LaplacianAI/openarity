@@ -13,7 +13,6 @@ import {
 import { RUN_WRITE, usePermissions } from "@/api/permissions";
 import { useCurrentTeam } from "@/api/session";
 import type { Run, SessionEventFile } from "@/api/types";
-
 import { Composer } from "@/components/composer";
 import { type SentFiles, SentFilesView } from "@/components/conversation-view";
 import { saveDownload } from "@/components/file-chip";

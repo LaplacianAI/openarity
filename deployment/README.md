@@ -847,9 +847,9 @@ Do not roll it.
 Before it, on the schema as it is, the first query must return no rows: each
 team it lists stops `20261231093650` until its channels have an agent
 (`team_settings.hub_agent_id` is enough). The second is advisory: each team
-it lists has old dashboard conversations that `20261231093655` leaves with no
-agent, answered by nobody and told so. Give it a hub agent first to keep
-them answered.
+it lists may have old dashboard conversations that `20261231093655` leaves
+with no agent, answered by nobody and told so. Give it a hub agent first to
+keep them answered.
 
 ```sql
 SELECT t.id FROM teams t
@@ -878,31 +878,38 @@ from starting on the new schema and the migration from running the old
 code:
 
 ```sh
-c="docker compose -f deployment/docker-compose.yml --profile brain --profile whatsapp"
-$c build migrate brain worker whatsapp
-$c stop brain worker whatsapp
-$c run --rm migrate
-$c up -d brain worker whatsapp
+export COMPOSE_FILE=deployment/docker-compose.yml COMPOSE_PROFILES=brain,whatsapp
+docker compose build migrate brain worker whatsapp
+docker compose stop brain worker whatsapp
+docker compose run --rm migrate
+docker compose up -d brain worker whatsapp
 ```
 
-From the published image, add the image file, which pulls every time
-(`BRAIN_TAG` pins a tag):
+From the published image, add the image file. It pulls on every step, so
+pin `BRAIN_TAG` to the release's tag first, as `deploy.sh` pins a digest:
+with `latest`, a merge between two steps would run the migration and the
+brain from different images.
 
 ```sh
-c="docker compose -f deployment/docker-compose.yml -f deployment/docker-compose.image.yml --profile brain --profile whatsapp"
-$c pull migrate brain worker whatsapp
-$c stop brain worker whatsapp
-$c run --rm migrate
-$c up -d brain worker whatsapp
+export COMPOSE_FILE=deployment/docker-compose.yml:deployment/docker-compose.image.yml
+export COMPOSE_PROFILES=brain,whatsapp BRAIN_TAG=<the release's tag>
+docker compose pull migrate brain worker whatsapp
+docker compose stop brain worker whatsapp
+docker compose run --rm migrate
+docker compose up -d brain worker whatsapp
 ```
 
-Leave `whatsapp` and `--profile whatsapp` out where it does not run.
+Leave `whatsapp` out, of the services and of `COMPOSE_PROFILES`, where it
+does not run.
 
-On Kubernetes, where the init container migrates as each pod starts:
+On Kubernetes, the brain's init container migrates as each pod starts; the
+worker has none, so it starts once the brain is up:
 
 ```sh
 kubectl scale deploy/brain deploy/brain-worker --replicas=0
-kubectl apply -f deployment/k8s/deployment.yaml -f deployment/k8s/worker.yaml
+kubectl apply -f deployment/k8s/deployment.yaml
+kubectl rollout status deploy/brain
+kubectl apply -f deployment/k8s/worker.yaml
 ```
 
 `deployment/staging/deploy.sh` stops nothing first: it migrates, then
