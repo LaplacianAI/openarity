@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"log/slog"
+	"net/http"
 	"strings"
 	"testing"
 
@@ -19,15 +20,20 @@ type identifyStore struct {
 	rows     []db.ListBotsToIdentifyRow
 	refs     map[uuid.UUID]string
 	accounts map[uuid.UUID]string
+	taken    map[string]bool
 }
 
 func (s *identifyStore) ListBotsToIdentify(context.Context, []string) ([]db.ListBotsToIdentifyRow, error) {
 	return s.rows, nil
 }
 
-func (s *identifyStore) SetBotRef(_ context.Context, arg db.SetBotRefParams) error {
-	s.refs[arg.ID] = arg.BotRef
-	return nil
+// NameBot keeps the user unless taken marks it another bot's already.
+func (s *identifyStore) NameBot(_ context.Context, id uuid.UUID, _, ref string) (bool, error) {
+	if s.taken[ref] {
+		return false, nil
+	}
+	s.refs[id] = ref
+	return true, nil
 }
 
 func (s *identifyStore) SetChannelAccount(_ context.Context, arg db.SetChannelAccountParams) error {
@@ -75,5 +81,40 @@ func TestATelegramBotIsNamedByItsUsername(t *testing.T) {
 		knownBot().client())
 	if err != nil || n != 1 || s.refs[row.ID] != "OpenarityBot" || len(s.accounts) != 0 {
 		t.Errorf("Identify = %d, %v; refs %v accounts %v", n, err, s.refs, s.accounts)
+	}
+}
+
+// A bot is left unnamed, and counted as such, when its credentials cannot be
+// read, its platform does not answer, or another bot on the platform is its
+// user already.
+func TestABotThatCannotBeNamedIsLeftAsItIs(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		secrets bool
+		tg      *telegramAPI
+		taken   bool
+	}{
+		"no credentials":   {false, knownBot(), false},
+		"a platform error": {true, &telegramAPI{status: http.StatusBadGateway, body: "busy"}, false},
+		"taken":            {true, knownBot(), true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			row := db.ListBotsToIdentifyRow{ID: uuid.New(), ChannelID: uuid.New(), TeamID: uuid.New(), Provider: "telegram"}
+			s := &identifyStore{
+				rows: []db.ListBotsToIdentifyRow{row}, refs: map[uuid.UUID]string{},
+				accounts: map[uuid.UUID]string{}, taken: map[string]bool{"OpenarityBot": c.taken},
+			}
+			sec := newFakeSecrets()
+			if c.secrets {
+				sec.put[gateway.BotSecretPath(row.TeamID, row.ID)] = map[string]string{telegram.KeyBotToken: botToken}
+			}
+			n, err := Identify(t.Context(), discardLogger(), s, sec, providers{"telegram": telegram.New()}, []string{"telegram"},
+				c.tg.client())
+			if err != nil || n != 0 || len(s.refs) != 0 {
+				t.Errorf("Identify = %d, %v, refs %v; want none named", n, err, s.refs)
+			}
+		})
 	}
 }

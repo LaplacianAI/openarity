@@ -2,6 +2,7 @@ package store
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/google/uuid"
@@ -22,8 +23,8 @@ func connected(t *testing.T, s *Store, team uuid.UUID, provider, name string, ag
 	return ch
 }
 
-func botArg(ch db.Channel, agent uuid.UUID, name string) db.CreateOwnBotParams {
-	return db.CreateOwnBotParams{TeamID: ch.TeamID, ChannelID: ch.ID, AgentID: &agent, Name: name}
+func botArg(ch db.Channel, agent uuid.UUID, name string) db.CreateAddedBotParams {
+	return db.CreateAddedBotParams{TeamID: ch.TeamID, ChannelID: ch.ID, AgentID: &agent, Name: name}
 }
 
 // A channel with no account takes the first one a bot is in, and refuses a
@@ -34,13 +35,13 @@ func TestABotTakesItsChannelsAccountOrIsRefused(t *testing.T) {
 	f := newBotFixture(t, s)
 	ch := connected(t, s, f.team, "slack", "acme slack", f.agent)
 
-	if _, err := s.AddBot(t.Context(), botArg(ch, insertAgent(t, s, f.team, "billing"), "billing"), "T0ACME", nil); err != nil {
+	if _, err := s.AddBot(t.Context(), botArg(ch, insertAgent(t, s, f.team, "billing"), "billing"), "T0ACME", nil, nil); err != nil {
 		t.Fatalf("AddBot: %v", err)
 	}
 	if got := scalar[*string](t, s, `SELECT account_ref FROM channels WHERE id = $1`, ch.ID); deref(got) != "T0ACME" {
 		t.Fatalf("the channel's account = %q, want the bot's", deref(got))
 	}
-	_, err := s.AddBot(t.Context(), botArg(ch, insertAgent(t, s, f.team, "ops"), "ops"), "T0OTHER", nil)
+	_, err := s.AddBot(t.Context(), botArg(ch, insertAgent(t, s, f.team, "ops"), "ops"), "T0OTHER", nil, nil)
 	var other *OtherAccountError
 	if !errors.As(err, &other) || other.Channel != "T0ACME" || other.Bot != "T0OTHER" {
 		t.Fatalf("AddBot in another workspace = %v, want OtherAccountError", err)
@@ -64,7 +65,7 @@ func TestTheWordCheckSeesTheOtherBots(t *testing.T) {
 		func(siblings []db.Bot, sharers []db.ListWhatsAppSharersRow) error {
 			seen = siblings
 			return refused
-		})
+		}, nil)
 	if !errors.Is(err, refused) {
 		t.Fatalf("AddBot = %v, want the check's refusal", err)
 	}
@@ -82,9 +83,9 @@ func TestAChannelWithNoBotsIsRefusedOne(t *testing.T) {
 	s := queryStore(t)
 	f := newBotFixture(t, s)
 	custom := insertCustomChannel(t, s, f.team, "orders", &f.agent)
-	_, err := s.AddBot(t.Context(), db.CreateOwnBotParams{TeamID: f.team, ChannelID: custom, AgentID: &f.agent, Name: "x"}, "", nil)
-	if !errors.Is(err, ErrNoBots) {
-		t.Errorf("AddBot on a custom channel = %v, want ErrNoBots", err)
+	_, err := s.AddBot(t.Context(), db.CreateAddedBotParams{TeamID: f.team, ChannelID: custom, AgentID: &f.agent, Name: "x"}, "", nil, nil)
+	if !errors.Is(err, ErrProviderHasNoBots) {
+		t.Errorf("AddBot on a custom channel = %v, want ErrProviderHasNoBots", err)
 	}
 }
 
@@ -98,11 +99,11 @@ func TestABotIsChangedOnlyThroughItsChannel(t *testing.T) {
 	other := connected(t, s, f.team, "telegram", "sales tg", insertAgent(t, s, f.team, "sales"))
 
 	name := "renamed"
-	if _, err := s.ChangeBot(t.Context(), other.ID, db.UpdateBotParams{ID: ch.ID, TeamID: f.team, Name: &name}, "", nil); !errors.Is(err, pgx.ErrNoRows) {
+	if _, err := s.ChangeBot(t.Context(), other.ID, db.UpdateBotParams{ID: ch.ID, TeamID: f.team, Name: &name}, "", nil, nil); !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatalf("ChangeBot through another channel = %v, want ErrNoRows", err)
 	}
 	ref := "SupportBot"
-	got, err := s.ChangeBot(t.Context(), ch.ID, db.UpdateBotParams{ID: ch.ID, TeamID: f.team, Name: &name, BotRef: &ref}, "", nil)
+	got, err := s.ChangeBot(t.Context(), ch.ID, db.UpdateBotParams{ID: ch.ID, TeamID: f.team, Name: &name, BotRef: &ref}, "", nil, nil)
 	if err != nil || got.Name != name || deref(got.BotRef) != ref {
 		t.Fatalf("ChangeBot = %+v, %v; want the new name and user", got, err)
 	}
@@ -115,17 +116,17 @@ func TestOnlyABotOfItsOwnIsDeleted(t *testing.T) {
 	s := queryStore(t)
 	f := newBotFixture(t, s)
 	ch := connected(t, s, f.team, "telegram", "support tg", f.agent)
-	own, err := s.AddBot(t.Context(), botArg(ch, insertAgent(t, s, f.team, "billing"), "billing"), "", nil)
+	own, err := s.AddBot(t.Context(), botArg(ch, insertAgent(t, s, f.team, "billing"), "billing"), "", nil, nil)
 	if err != nil {
 		t.Fatalf("AddBot: %v", err)
 	}
-	if n, err := s.DeleteOwnBot(t.Context(), db.DeleteOwnBotParams{ID: ch.ID, ChannelID: ch.ID, TeamID: f.team}); err != nil || n != 0 {
+	if n, err := s.DeleteAddedBot(t.Context(), db.DeleteAddedBotParams{ID: ch.ID, ChannelID: ch.ID, TeamID: f.team}); err != nil || n != 0 {
 		t.Errorf("deleting the first bot = %d, %v; want nothing deleted", n, err)
 	}
-	if n, err := s.DeleteOwnBot(t.Context(), db.DeleteOwnBotParams{ID: own.ID, ChannelID: ch.ID, TeamID: f.otherTeam}); err != nil || n != 0 {
+	if n, err := s.DeleteAddedBot(t.Context(), db.DeleteAddedBotParams{ID: own.ID, ChannelID: ch.ID, TeamID: f.otherTeam}); err != nil || n != 0 {
 		t.Errorf("deleting through another team = %d, %v; want nothing deleted", n, err)
 	}
-	if n, err := s.DeleteOwnBot(t.Context(), db.DeleteOwnBotParams{ID: own.ID, ChannelID: ch.ID, TeamID: f.team}); err != nil || n != 1 {
+	if n, err := s.DeleteAddedBot(t.Context(), db.DeleteAddedBotParams{ID: own.ID, ChannelID: ch.ID, TeamID: f.team}); err != nil || n != 1 {
 		t.Errorf("deleting a bot of its own = %d, %v; want it deleted", n, err)
 	}
 }
@@ -138,7 +139,7 @@ func TestAChannelsBotsAreListedAndCounted(t *testing.T) {
 	f := newBotFixture(t, s)
 	ch := connected(t, s, f.team, "telegram", "support tg", f.agent)
 	for _, n := range []string{"billing", "ops", "sales"} {
-		if _, err := s.AddBot(t.Context(), botArg(ch, insertAgent(t, s, f.team, n), n), "", nil); err != nil {
+		if _, err := s.AddBot(t.Context(), botArg(ch, insertAgent(t, s, f.team, n), n), "", nil, nil); err != nil {
 			t.Fatalf("AddBot %s: %v", n, err)
 		}
 	}
@@ -160,4 +161,136 @@ func TestAChannelsBotsAreListedAndCounted(t *testing.T) {
 		return
 	}
 	t.Fatal("the channel is not listed")
+}
+
+// A bot's platform user is one bot, in whichever team: a second bot that is
+// the same user on the platform is refused, however it is made; the same
+// user on another platform is another bot.
+func TestABotUserIsOneBotOnItsPlatform(t *testing.T) {
+	t.Parallel()
+	s := queryStore(t)
+	f := newBotFixture(t, s)
+	ref := "SupportBot"
+	first := connected(t, s, f.team, "telegram", "support tg", f.agent)
+	if _, err := s.ChangeBot(t.Context(), first.ID, db.UpdateBotParams{ID: first.ID, TeamID: f.team, BotRef: &ref}, "", nil, nil); err != nil {
+		t.Fatalf("naming the first bot: %v", err)
+	}
+
+	other := connected(t, s, f.otherTeam, "telegram", "legal tg", f.outside)
+	arg := botArg(other, insertAgent(t, s, f.otherTeam, "clerk"), "clerk")
+	arg.BotRef = &ref
+	if _, err := s.AddBot(t.Context(), arg, "", nil, nil); !errors.Is(err, ErrBotTaken) {
+		t.Errorf("adding the same user in another team = %v, want ErrBotTaken", err)
+	}
+	_, _, err := s.CreateChannelWithBot(t.Context(), db.CreateChannelParams{TeamID: f.otherTeam, Provider: "telegram", Name: "legal tg 2"},
+		&db.CreateBotParams{AgentID: &f.outside, BotRef: &ref})
+	if !errors.Is(err, ErrBotTaken) {
+		t.Errorf("connecting a channel with the same user = %v, want ErrBotTaken", err)
+	}
+	if _, err := s.ChangeBot(t.Context(), other.ID, db.UpdateBotParams{ID: other.ID, TeamID: f.otherTeam, BotRef: &ref}, "", nil, nil); !errors.Is(err, ErrBotTaken) {
+		t.Errorf("changing a bot to a taken user = %v, want ErrBotTaken", err)
+	}
+	if kept, err := s.NameBot(t.Context(), other.ID, "telegram", ref); err != nil || kept {
+		t.Errorf("NameBot with a taken user = %v, %v; want not kept", kept, err)
+	}
+
+	slackCh := connected(t, s, f.otherTeam, "slack", "legal slack", insertAgent(t, s, f.otherTeam, "paralegal"))
+	if kept, err := s.NameBot(t.Context(), slackCh.ID, "slack", ref); err != nil || !kept {
+		t.Errorf("the same name on another platform = %v, %v; want kept", kept, err)
+	}
+}
+
+// What runs before a bot's commit failing (its secret not kept) leaves no
+// bot, and no change to one.
+func TestABotWhoseSecretIsNotKeptIsNotSaved(t *testing.T) {
+	t.Parallel()
+	s := queryStore(t)
+	f := newBotFixture(t, s)
+	ch := connected(t, s, f.team, "telegram", "support tg", f.agent)
+	sealed := errors.New("sealed")
+	fail := func(db.Bot) error { return sealed }
+
+	if _, err := s.AddBot(t.Context(), botArg(ch, insertAgent(t, s, f.team, "billing"), "billing"), "", nil, fail); !errors.Is(err, sealed) {
+		t.Fatalf("AddBot = %v, want the after's error", err)
+	}
+	if n := scalar[int](t, s, `SELECT count(*) FROM bots WHERE channel_id = $1`, ch.ID); n != 1 {
+		t.Errorf("%d bots, want the first alone", n)
+	}
+	name := "renamed"
+	if _, err := s.ChangeBot(t.Context(), ch.ID, db.UpdateBotParams{ID: ch.ID, TeamID: f.team, Name: &name}, "", nil, fail); !errors.Is(err, sealed) {
+		t.Fatalf("ChangeBot = %v, want the after's error", err)
+	}
+	if got := scalar[string](t, s, `SELECT name FROM bots WHERE id = $1`, ch.ID); got != ch.Name {
+		t.Errorf("the bot is named %q, want it unchanged", got)
+	}
+}
+
+// Two bots for one agent added at once: one is added, the other refused.
+func TestTwoBotsForOneAgentAtOnceAddOne(t *testing.T) {
+	t.Parallel()
+	s := queryStore(t)
+	f := newBotFixture(t, s)
+	ch := connected(t, s, f.team, "telegram", "support tg", f.agent)
+	agent := insertAgent(t, s, f.team, "billing")
+	errs := make(chan error, 2)
+	for i := range 2 {
+		go func() {
+			_, err := s.AddBot(t.Context(), botArg(ch, agent, fmt.Sprintf("billing %d", i)), "", nil, nil)
+			errs <- err
+		}()
+	}
+	var added, refused int
+	for range 2 {
+		if err := <-errs; err == nil {
+			added++
+		} else {
+			refused++
+		}
+	}
+	if added != 1 || refused != 1 {
+		t.Errorf("%d added, %d refused; want one each", added, refused)
+	}
+}
+
+// The words a new or changed bot's must keep clear of are every bot's of
+// the other channels on its number, not only their first bots'; and the
+// channel's own word, changed through UpdateChannelOnItsNumber, is checked
+// against its other bots.
+func TestTheWordsOnANumberAreEveryBots(t *testing.T) {
+	t.Parallel()
+	s := queryStore(t)
+	f := newBotFixture(t, s)
+	mine := connected(t, s, f.team, "whatsapp", "support line", f.agent)
+	theirs := connected(t, s, f.otherTeam, "whatsapp", "legal line", f.outside)
+	if err := s.EnsureWhatsAppAccounts(t.Context()); err != nil {
+		t.Fatalf("EnsureWhatsAppAccounts: %v", err)
+	}
+	phone := "9193" + uuid.NewString()[:8]
+	onNumber(t, s, mine, phone, 1, new("@mine"))
+	onNumber(t, s, theirs, phone, 2, new("@theirs"))
+	word := "@bill"
+	extra := botArg(theirs, insertAgent(t, s, f.otherTeam, "clerk"), "clerk")
+	extra.TriggerWord = &word
+	if _, err := s.AddBot(t.Context(), extra, "", nil, nil); err != nil {
+		t.Fatalf("AddBot: %v", err)
+	}
+
+	var seen []db.ListWhatsAppSharersRow
+	look := func(_ []db.Bot, sharers []db.ListWhatsAppSharersRow) error { seen = sharers; return nil }
+	if _, err := s.AddBot(t.Context(), botArg(mine, insertAgent(t, s, f.team, "ops"), "ops"), "", look, nil); err != nil {
+		t.Fatalf("AddBot: %v", err)
+	}
+	if len(seen) != 2 || deref(seen[1].TriggerWord) != "@bill" {
+		t.Errorf("sharers = %+v, want both of the other channel's bots", seen)
+	}
+
+	var siblings []db.Bot
+	sib := func(b []db.Bot, _ []db.ListWhatsAppSharersRow) error { siblings = b; return nil }
+	if _, _, err := s.UpdateChannelOnItsNumber(t.Context(), db.UpdateChannelParams{ID: mine.ID, TeamID: f.team},
+		db.UpdateBotParams{TriggerWord: &word}, sib); err != nil {
+		t.Fatalf("UpdateChannelOnItsNumber: %v", err)
+	}
+	if len(siblings) != 1 || siblings[0].Name != "ops" {
+		t.Errorf("the channel's word was checked against %+v, want its other bot", siblings)
+	}
 }

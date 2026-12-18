@@ -25,6 +25,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway/custom"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/secrets"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
@@ -52,10 +53,16 @@ type fakeStore struct {
 	createdBots []*db.CreateBotParams
 	deleted     []uuid.UUID
 	// added and removed are the bots added and removed through the API.
-	added    []db.CreateOwnBotParams
-	removed  []uuid.UUID
-	listArgs []db.ListChannelsByTeamParams
-	updates  []db.UpdateChannelParams
+	added   []db.CreateAddedBotParams
+	removed []uuid.UUID
+	// botErr is what the store says to a bot added or changed, as its own
+	// tests decide; botSharers the other channels\' bots on its number.
+	botErr     error
+	botSharers []db.ListWhatsAppSharersRow
+	// botAccounts is the account each bot added or changed was given.
+	botAccounts []string
+	listArgs    []db.ListChannelsByTeamParams
+	updates     []db.UpdateChannelParams
 
 	senders senderState
 
@@ -1074,10 +1081,12 @@ func (noPairing) ListWhatsAppSharers(context.Context, uuid.UUID) ([]db.ListWhats
 }
 
 func (n noPairing) UpdateChannelOnItsNumber(ctx context.Context, arg db.UpdateChannelParams,
-	bot db.UpdateBotParams, check func([]db.ListWhatsAppSharersRow) error,
+	bot db.UpdateBotParams, check store.WordCheck,
 ) (db.Channel, *db.Bot, error) {
-	if err := check(nil); err != nil {
-		return db.Channel{}, nil, err
+	if check != nil {
+		if err := check(nil, nil); err != nil {
+			return db.Channel{}, nil, err
+		}
 	}
 	return n.store.UpdateChannelAndBot(ctx, arg, bot)
 }

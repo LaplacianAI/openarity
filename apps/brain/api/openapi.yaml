@@ -899,7 +899,8 @@ paths:
           description: |
             Another bot in this channel already speaks for the agent, or is
             called by the word, or the word cannot stand beside the others on
-            the device (see above).
+            the device (see above); or the token is a bot connected already,
+            in any channel of any team: a bot has one webhook.
           content:
             text/plain:
               schema:
@@ -921,7 +922,7 @@ paths:
               schema:
                 type: string
         "503":
-          description: The secret store is unreachable, so the bot was not added.
+          description: The secret store is unreachable, so the bot was not added; nothing of it is left.
           content:
             text/plain:
               schema:
@@ -1011,13 +1012,16 @@ paths:
               schema:
                 type: string
         "502":
-          description: The platform could not be reached to check the new token or to be pointed again.
+          description: |
+            The platform could not be reached to check the new token (the bot
+            is unchanged), or to be pointed at it once it was kept (the bot
+            keeps its new credentials: send them again to retry).
           content:
             text/plain:
               schema:
                 type: string
         "503":
-          description: The secret store is unreachable; the bot keeps its old credentials.
+          description: The secret store is unreachable; the bot is unchanged.
           content:
             text/plain:
               schema:

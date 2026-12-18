@@ -14,6 +14,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/authz"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
@@ -31,10 +32,11 @@ type PairingStore interface {
 	RequestWhatsAppPairing(ctx context.Context, arg db.RequestWhatsAppPairingParams) error
 	GetWhatsAppAccount(ctx context.Context, arg db.GetWhatsAppAccountParams) (db.GetWhatsAppAccountRow, error)
 	ListWhatsAppSharers(ctx context.Context, channelID uuid.UUID) ([]db.ListWhatsAppSharersRow, error)
-	// UpdateChannelOnItsNumber changes a channel's word with every account
-	// on its number held, check deciding on the others' words first.
+	// UpdateChannelOnItsNumber changes a channel's word, its first bot's,
+	// with every account on its number and the channel held, check deciding
+	// on the words of its other bots and of the number's other channels.
 	UpdateChannelOnItsNumber(ctx context.Context, arg db.UpdateChannelParams, bot db.UpdateBotParams,
-		check func(others []db.ListWhatsAppSharersRow) error) (db.Channel, *db.Bot, error)
+		check store.WordCheck) (db.Channel, *db.Bot, error)
 }
 
 // pair asks for the channel's number to be linked, by QR or by a code for a

@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/google/uuid"
+
 	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
@@ -14,7 +16,9 @@ import (
 // IdentifyStore is what Identify reads and writes.
 type IdentifyStore interface {
 	ListBotsToIdentify(ctx context.Context, providers []string) ([]db.ListBotsToIdentifyRow, error)
-	SetBotRef(ctx context.Context, arg db.SetBotRefParams) error
+	// NameBot keeps a bot's own user unless another bot on its platform is
+	// that user already: whether it was kept.
+	NameBot(ctx context.Context, id uuid.UUID, provider, ref string) (bool, error)
 	SetChannelAccount(ctx context.Context, arg db.SetChannelAccountParams) error
 }
 
@@ -42,21 +46,23 @@ func Identify(
 	if err != nil {
 		return 0, fmt.Errorf("listing the bots to name: %w", err)
 	}
-	h := &handler{logger: logger, setup: setup}
 	named := 0
 	for _, row := range rows {
 		if err := ctx.Err(); err != nil {
 			return named, err
 		}
-		if identifyOne(ctx, h, s, sec, p, row) {
+		if identifyOne(ctx, logger, setup, s, sec, p, row) {
 			named++
 		}
 	}
 	return named, nil
 }
 
-func identifyOne(ctx context.Context, h *handler, s IdentifyStore, sec Secrets, p Providers, row db.ListBotsToIdentifyRow) bool {
-	log := h.logger.With("channel_id", row.ChannelID, "bot_id", row.ID, "provider", row.Provider)
+func identifyOne(
+	ctx context.Context, logger *slog.Logger, setup *http.Client, s IdentifyStore, sec Secrets, p Providers,
+	row db.ListBotsToIdentifyRow,
+) bool {
+	log := logger.With("channel_id", row.ChannelID, "bot_id", row.ID, "provider", row.Provider)
 	st, _ := p.Setup(row.Provider)
 	id, _ := st.(gateway.Identifier)
 	path := gateway.BotSecretPath(row.TeamID, row.ID)
@@ -74,7 +80,7 @@ func identifyOne(ctx context.Context, h *handler, s IdentifyStore, sec Secrets, 
 		log.WarnContext(ctx, "bot not named", "error", err)
 		return false
 	}
-	status, body, err := h.ask(ctx, out)
+	status, body, err := askPlatform(ctx, setup, out)
 	var completed gateway.Credentials
 	if err == nil {
 		completed, _, err = st.Complete(status, body)
@@ -84,6 +90,8 @@ func identifyOne(ctx context.Context, h *handler, s IdentifyStore, sec Secrets, 
 		return false
 	}
 	who := id.Identity(completed)
+	// The account rule holdForBot (store) keeps for a bot added now, kept
+	// here for one connected before: never moved, only logged.
 	if who.Account != "" {
 		switch {
 		case row.AccountRef == nil:
@@ -98,8 +106,16 @@ func identifyOne(ctx context.Context, h *handler, s IdentifyStore, sec Secrets, 
 	if who.Bot == "" {
 		return false
 	}
-	if err := s.SetBotRef(ctx, db.SetBotRefParams{ID: row.ID, BotRef: who.Bot}); err != nil && !errors.Is(err, context.Canceled) {
-		log.WarnContext(ctx, "the bot's own user was not kept", "error", err)
+	kept, err := s.NameBot(ctx, row.ID, row.Provider, who.Bot)
+	switch {
+	case err != nil:
+		if !errors.Is(err, context.Canceled) {
+			log.WarnContext(ctx, "the bot's own user was not kept", "error", err)
+		}
+		return false
+	case !kept:
+		log.WarnContext(ctx, "another bot is this bot's platform user already; left for a person to remove one",
+			"bot_ref", who.Bot)
 		return false
 	}
 	return true

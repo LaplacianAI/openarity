@@ -403,7 +403,7 @@ func TestAWordIsChangedWithItsNumberHeld(t *testing.T) {
 
 	refused := errors.New("refused")
 	_, _, err := s.UpdateChannelOnItsNumber(t.Context(), db.UpdateChannelParams{ID: a.ID, TeamID: a.TeamID}, db.UpdateBotParams{TriggerWord: new("@Dhars")},
-		func([]db.ListWhatsAppSharersRow) error { return refused })
+		func([]db.Bot, []db.ListWhatsAppSharersRow) error { return refused })
 	if !errors.Is(err, refused) {
 		t.Fatalf("err = %v", err)
 	}
@@ -417,13 +417,13 @@ func TestAWordIsChangedWithItsNumberHeld(t *testing.T) {
 	var wg sync.WaitGroup
 	wg.Go(func() {
 		_, _, _ = s.UpdateChannelOnItsNumber(t.Context(), db.UpdateChannelParams{ID: a.ID, TeamID: a.TeamID}, db.UpdateBotParams{TriggerWord: new("@Dhars")},
-			func([]db.ListWhatsAppSharersRow) error { close(inside); <-release; return nil })
+			func([]db.Bot, []db.ListWhatsAppSharersRow) error { close(inside); <-release; return nil })
 	})
 	<-inside
 	seen := make(chan []db.ListWhatsAppSharersRow, 1)
 	wg.Go(func() {
 		_, _, _ = s.UpdateChannelOnItsNumber(t.Context(), db.UpdateChannelParams{ID: b.ID, TeamID: b.TeamID}, db.UpdateBotParams{TriggerWord: new("@Fduv")},
-			func(others []db.ListWhatsAppSharersRow) error { seen <- others; return nil })
+			func(_ []db.Bot, others []db.ListWhatsAppSharersRow) error { seen <- others; return nil })
 	})
 	// b must wait while a holds the number: a check that runs now reads the
 	// words as they were before a's change.

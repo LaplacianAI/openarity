@@ -58,13 +58,17 @@ func TestAuthTestGivesTheBotsUserAndWorkspace(t *testing.T) {
 	}
 }
 
-// A workspace id auth.test gives that is not one is left out, so a channel
-// is never given an account from it.
-func TestAWorkspaceThatIsNotOneIsLeftOut(t *testing.T) {
-	got, _, err := setup(t).Complete(http.StatusOK,
-		[]byte(`{"ok":true,"team_id":"<x>","user_id":"U0BOT1234","bot_id":"B0BOT"}`))
-	if err != nil || got[slack.KeyTeamID] != "" {
-		t.Errorf("credentials %v, %v", got, err)
+// A bot whose workspace auth.test does not name, or names as something that
+// is not one, is refused: it could be in any workspace, and the channel's
+// account is what a bot is checked against.
+func TestABotWithNoKnownWorkspaceIsRefused(t *testing.T) {
+	for _, body := range []string{
+		`{"ok":true,"team_id":"<x>","user_id":"U0BOT1234","bot_id":"B0BOT"}`,
+		`{"ok":true,"user_id":"U0BOT1234","bot_id":"B0BOT"}`,
+	} {
+		if got, _, err := setup(t).Complete(http.StatusOK, []byte(body)); err == nil {
+			t.Errorf("%s: credentials %v, want a refusal", body, got)
+		}
 	}
 }
 

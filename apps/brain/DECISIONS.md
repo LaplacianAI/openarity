@@ -937,10 +937,19 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   are checked with the platform first and replace the old in one write,
   keeping the signing secret unless one is sent with them. The channel's
   list says how many bots it has and the agents of its first three, so a row
-  needs no second request. Rejected: a bot's account checked in the API
-  alone (two requests at once could each see none), and refusing a bot
-  whose workspace the brain cannot read (a platform's answer without one
-  leaves the channel's account as it was).
+  needs no second request. A bot's platform user is one bot in the whole
+  brain (`store.ErrBotTaken`, under an advisory lock on the platform and
+  user, in every writer: connecting a channel, adding or changing a bot,
+  naming one at start): a Telegram bot or a Slack app has one webhook, so a
+  second connection, in any team, would take it from the first. A bot's
+  credentials are written before its row commits (`after`), so a secret
+  store that refuses leaves the row as it was; a platform that will not
+  post to a new bot takes the bot away again, and one given a new token
+  keeps it and says so. A Slack bot whose workspace `auth.test` does not
+  name is refused. Rejected: a bot's account checked in the API alone (two
+  requests at once could each see none); a bot unique per team (another
+  team's connection of the same token would still take its webhook); and a
+  revert after a failed secret write (a revert cannot put back a NULL).
 - **A bot is an identity with its own credentials.** A channel's first bot
   shares the channel's id; any bot added after has an id of its own, and its
   secrets live at `teams/<team>/channels/<bot id>`. `gateway.SecretPath` is
@@ -972,15 +981,15 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
     platform to stop posting to each of its bots first (best effort). Chats
     per bot are still the channel's own bot's.
   - A channel's own bot deleted while the channel lives is a fault no API
-    makes (`DELETE …/bots/{id}` refuses it with 409: a channel goes whole): its hook is a 500 that
-    says so, every time, while what is queued still goes out through the
-    channel's path, which is that bot's. Inbound fails closed, outbound
-    drains.
-  - `CreateBot` takes its id from the caller, which today is only
-    `CreateChannelWithBot`, giving the channel's id to its first bot. The API
-    that adds bots (part C) lets the database choose a later bot's id: an id
+    makes (`DELETE …/bots/{id}` refuses it with 409: a channel goes whole):
+    its hook is a 500 that says so, every time, while what is queued still
+    goes out through the channel's path, which is that bot's. Inbound fails
+    closed, outbound drains.
+  - `CreateBot` takes its id from the caller, which is only
+    `CreateChannelWithBot`, giving the channel's id to its first bot. A bot
+    added later (`CreateAddedBot`) is given its id by the database: an id
     equal to another channel's would share that channel's hook and secret
-    path.
+    path, so no caller ever names one.
   Rejected: one secret per channel holding every bot's keys, which a store
   that keeps a path as one secret could not update for one bot without
   rewriting the others.

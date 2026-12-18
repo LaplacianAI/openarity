@@ -12,7 +12,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/auth"
@@ -60,9 +59,11 @@ func (f *fakeStore) botsOf(channel uuid.UUID) []*db.Bot {
 	return out
 }
 
-// hold is the store's checks for a bot added or changed, as the real one
-// makes them with the channel held.
-func (f *fakeStore) hold(channel, team, except uuid.UUID, account string, check store.WordCheck) (*db.Channel, error) {
+// hold is what the store does for a bot added or changed with the channel
+// held, as far as the API needs it: the error a test set (f.botErr, which
+// the store's own tests decide), else the word check run on the channel's
+// other bots and the sharers a test set, else nothing.
+func (f *fakeStore) hold(channel, team, except uuid.UUID, check store.WordCheck) error {
 	var ch *db.Channel
 	for i := range f.channels {
 		if f.channels[i].ID == channel && f.channels[i].TeamID == team {
@@ -71,42 +72,36 @@ func (f *fakeStore) hold(channel, team, except uuid.UUID, account string, check 
 	}
 	switch {
 	case ch == nil:
-		return nil, pgx.ErrNoRows
-	case !db.HasBots(ch.Provider):
-		return nil, store.ErrNoBots
-	case account != "" && ch.AccountRef != nil && *ch.AccountRef != account:
-		return nil, &store.OtherAccountError{Channel: *ch.AccountRef, Bot: account}
+		return pgx.ErrNoRows
+	case f.botErr != nil:
+		return f.botErr
+	case check == nil:
+		return nil
 	}
-	if check != nil {
-		var siblings []db.Bot
-		for _, b := range f.botsOf(channel) {
-			if b.ID != except {
-				siblings = append(siblings, *b)
-			}
-		}
-		if err := check(siblings, nil); err != nil {
-			return nil, err
+	var siblings []db.Bot
+	for _, b := range f.botsOf(channel) {
+		if b.ID != except {
+			siblings = append(siblings, *b)
 		}
 	}
-	return ch, nil
+	return check(siblings, f.botSharers)
 }
 
-func taken(key string) error {
-	return &pgconn.PgError{Code: "23505", ConstraintName: key}
-}
-
-func (f *fakeStore) AddBot(_ context.Context, arg db.CreateOwnBotParams, account string, check store.WordCheck) (db.Bot, error) {
-	ch, err := f.hold(arg.ChannelID, arg.TeamID, uuid.Nil, account, check)
-	if err != nil {
-		return db.Bot{}, err
-	}
+func (f *fakeStore) AgentHasBotHere(_ context.Context, arg db.AgentHasBotHereParams) (bool, error) {
 	for _, b := range f.botsOf(arg.ChannelID) {
-		if b.AgentID != nil && *b.AgentID == *arg.AgentID {
-			return db.Bot{}, taken("bots_channel_agent_key")
+		if b.AgentID != nil && *b.AgentID == arg.AgentID {
+			return true, nil
 		}
 	}
-	if account != "" && ch.AccountRef == nil {
-		ch.AccountRef = &account
+	return false, nil
+}
+
+func (f *fakeStore) AddBot(
+	_ context.Context, arg db.CreateAddedBotParams, account string, check store.WordCheck, after func(db.Bot) error,
+) (db.Bot, error) {
+	f.botAccounts = append(f.botAccounts, account)
+	if err := f.hold(arg.ChannelID, arg.TeamID, uuid.Nil, check); err != nil {
+		return db.Bot{}, err
 	}
 	b := &db.Bot{
 		ID: uuid.New(), TeamID: arg.TeamID, ChannelID: arg.ChannelID, AgentID: arg.AgentID, Name: arg.Name,
@@ -118,21 +113,28 @@ func (f *fakeStore) AddBot(_ context.Context, arg db.CreateOwnBotParams, account
 	if arg.TriggerWord != nil && *arg.TriggerWord != "" {
 		b.TriggerWord = arg.TriggerWord
 	}
+	if after != nil {
+		if err := after(*b); err != nil {
+			return db.Bot{}, err
+		}
+	}
 	f.keep(b)
 	f.added = append(f.added, arg)
 	return *b, nil
 }
 
 func (f *fakeStore) ChangeBot(
-	_ context.Context, channel uuid.UUID, arg db.UpdateBotParams, account string, check store.WordCheck,
+	_ context.Context, channel uuid.UUID, arg db.UpdateBotParams, account string, check store.WordCheck, after func(db.Bot) error,
 ) (db.Bot, error) {
-	if _, err := f.hold(channel, arg.TeamID, arg.ID, account, check); err != nil {
+	f.botAccounts = append(f.botAccounts, account)
+	if err := f.hold(channel, arg.TeamID, arg.ID, check); err != nil {
 		return db.Bot{}, err
 	}
-	b, ok := f.bots[arg.ID]
-	if !ok || b.ChannelID != channel {
+	cur, ok := f.bots[arg.ID]
+	if !ok || cur.ChannelID != channel {
 		return db.Bot{}, pgx.ErrNoRows
 	}
+	b := *cur
 	if arg.AgentID != nil {
 		b.AgentID = arg.AgentID
 	}
@@ -151,7 +153,13 @@ func (f *fakeStore) ChangeBot(
 			b.TriggerWord = nil
 		}
 	}
-	return *b, nil
+	if after != nil {
+		if err := after(b); err != nil {
+			return db.Bot{}, err
+		}
+	}
+	*cur = b
+	return b, nil
 }
 
 func (f *fakeStore) ListChannelBots(_ context.Context, arg db.ListChannelBotsParams) ([]db.ListChannelBotsRow, error) {
@@ -173,7 +181,10 @@ func (f *fakeStore) GetChannelBot(_ context.Context, arg db.GetChannelBotParams)
 	return db.GetChannelBotRow{Bot: *b, AgentName: "agent"}, nil
 }
 
-func (f *fakeStore) DeleteOwnBot(_ context.Context, arg db.DeleteOwnBotParams) (int64, error) {
+func (f *fakeStore) DeleteAddedBot(_ context.Context, arg db.DeleteAddedBotParams) (int64, error) {
+	if f.deleteErr != nil {
+		return 0, f.deleteErr
+	}
 	b, ok := f.bots[arg.ID]
 	if !ok || b.ID == b.ChannelID || b.ChannelID != arg.ChannelID || b.TeamID != arg.TeamID {
 		return 0, nil
@@ -274,27 +285,32 @@ func TestASecondTelegramBotHasItsOwnHookAndSecret(t *testing.T) {
 	}
 }
 
-// A Slack token from another workspace than the channel's is refused before
-// anything is written: no bot, no secret.
+// A Slack token's workspace goes to the store, which holds the channel's
+// account; the store refusing it (another workspace) is a 422 naming both,
+// and nothing is written: no row, no secret.
 func TestASlackTokenForAnotherWorkspaceAddsNothing(t *testing.T) {
 	t.Parallel()
 
 	ch := channelOf("slack")
-	ch.AccountRef = new("T0OTHER99")
-	sl, s, sec := knownSlackBot(), &fakeStore{channels: []db.Channel{ch}}, newFakeSecrets()
-	rec := botCall(t, sl, s, sec, admin(ch), http.MethodPost, botsPath(ch),
+	s, sec := &fakeStore{channels: []db.Channel{ch}}, newFakeSecrets()
+	s.botErr = &store.OtherAccountError{Channel: "T0OTHER99", Bot: "T061EG9R6"}
+	rec := botCall(t, knownSlackBot(), s, sec, admin(ch), http.MethodPost, botsPath(ch),
 		`{"agent_id":"`+uuid.NewString()+`","signing_secret":"s3cret","credentials":{"bot_token":"xoxb-1-2-abc"}}`)
-	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "T061EG9R6") {
-		t.Fatalf("POST = %d %s, want 422 naming the token's workspace", rec.Code, rec.Body)
+	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "T061EG9R6") ||
+		!strings.Contains(rec.Body.String(), "T0OTHER99") {
+		t.Fatalf("POST = %d %s, want 422 naming both workspaces", rec.Code, rec.Body)
 	}
 	if len(s.added) != 0 || sec.writes != 0 {
 		t.Errorf("%d bots added, %d secret writes: want none", len(s.added), sec.writes)
 	}
+	if !slices.Equal(s.botAccounts, []string{"T061EG9R6"}) {
+		t.Errorf("the store was given accounts %q, want the token's workspace", s.botAccounts)
+	}
 }
 
-// A Slack bot in the channel's workspace is added, its workspace taken by a
-// channel that had none, and nothing points Slack at it: the person pastes
-// its Request URL.
+// A Slack bot is added with the workspace auth.test named, for the store to
+// hold against its channel's, and nothing points Slack at it: the person
+// pastes its Request URL.
 func TestASlackBotInTheChannelsWorkspaceIsAdded(t *testing.T) {
 	t.Parallel()
 
@@ -309,8 +325,8 @@ func TestASlackBotInTheChannelsWorkspaceIsAdded(t *testing.T) {
 	if got.Name != "Billing" || got.Connected || got.SigningSecret != "" || *got.BotRef != "U0BOT1234" {
 		t.Errorf("bot = %+v, want Billing, not connected, the secret never shown, its user", got)
 	}
-	if acct := s.channels[0].AccountRef; acct == nil || *acct != "T061EG9R6" {
-		t.Errorf("the channel's account = %v, want the workspace auth.test named", acct)
+	if !slices.Equal(s.botAccounts, []string{"T061EG9R6"}) {
+		t.Errorf("the store was given accounts %q, want the workspace auth.test named", s.botAccounts)
 	}
 	if stored := sec.put[gateway.BotSecretPath(ch.TeamID, got.ID)]; stored[slack.KeyTeamID] != "" {
 		t.Errorf("stored %v: the workspace is not a secret", stored)

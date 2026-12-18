@@ -13,6 +13,93 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const agentHasBotHere = `-- name: AgentHasBotHere :one
+SELECT EXISTS (
+    SELECT 1 FROM bots WHERE channel_id = $1::uuid AND agent_id = $2::uuid
+)::bool AS has
+`
+
+type AgentHasBotHereParams struct {
+	ChannelID uuid.UUID
+	AgentID   uuid.UUID
+}
+
+// Whether the agent has a bot in the channel already.
+func (q *Queries) AgentHasBotHere(ctx context.Context, arg AgentHasBotHereParams) (bool, error) {
+	row := q.db.QueryRow(ctx, agentHasBotHere, arg.ChannelID, arg.AgentID)
+	var has bool
+	err := row.Scan(&has)
+	return has, err
+}
+
+const botRefTaken = `-- name: BotRefTaken :one
+SELECT EXISTS (
+    SELECT 1 FROM bots b JOIN channels c ON c.id = b.channel_id
+    WHERE c.provider = $1::text AND b.bot_ref = $2::text
+      AND b.id <> $3::uuid
+)::bool AS taken
+`
+
+type BotRefTakenParams struct {
+	Provider string
+	BotRef   string
+	Except   uuid.UUID
+}
+
+// Whether another bot on the platform is this user already.
+func (q *Queries) BotRefTaken(ctx context.Context, arg BotRefTakenParams) (bool, error) {
+	row := q.db.QueryRow(ctx, botRefTaken, arg.Provider, arg.BotRef, arg.Except)
+	var taken bool
+	err := row.Scan(&taken)
+	return taken, err
+}
+
+const createAddedBot = `-- name: CreateAddedBot :one
+INSERT INTO bots (team_id, channel_id, agent_id, name, bot_ref, answers_in, trigger_word)
+VALUES ($1, $2, $3, $4,
+        $5, COALESCE($6::text, 'everywhere'),
+        NULLIF($7::text, ''))
+RETURNING id, team_id, channel_id, agent_id, name, bot_ref, answers_in, trigger_word, created_at, updated_at
+`
+
+type CreateAddedBotParams struct {
+	TeamID      uuid.UUID
+	ChannelID   uuid.UUID
+	AgentID     *uuid.UUID
+	Name        string
+	BotRef      *string
+	AnswersIn   *string
+	TriggerWord *string
+}
+
+// A bot added to a channel, with an id of its own: its hook URL and secret
+// path carry that id.
+func (q *Queries) CreateAddedBot(ctx context.Context, arg CreateAddedBotParams) (Bot, error) {
+	row := q.db.QueryRow(ctx, createAddedBot,
+		arg.TeamID,
+		arg.ChannelID,
+		arg.AgentID,
+		arg.Name,
+		arg.BotRef,
+		arg.AnswersIn,
+		arg.TriggerWord,
+	)
+	var i Bot
+	err := row.Scan(
+		&i.ID,
+		&i.TeamID,
+		&i.ChannelID,
+		&i.AgentID,
+		&i.Name,
+		&i.BotRef,
+		&i.AnswersIn,
+		&i.TriggerWord,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const createBot = `-- name: CreateBot :one
 INSERT INTO bots (id, team_id, channel_id, agent_id, name, bot_ref, answers_in, trigger_word)
 VALUES ($1, $2, $3, $4, $5,
@@ -107,50 +194,25 @@ func (q *Queries) CreateChannel(ctx context.Context, arg CreateChannelParams) (C
 	return i, err
 }
 
-const createOwnBot = `-- name: CreateOwnBot :one
-INSERT INTO bots (team_id, channel_id, agent_id, name, bot_ref, answers_in, trigger_word)
-VALUES ($1, $2, $3, $4,
-        $5, COALESCE($6::text, 'everywhere'),
-        NULLIF($7::text, ''))
-RETURNING id, team_id, channel_id, agent_id, name, bot_ref, answers_in, trigger_word, created_at, updated_at
+const deleteAddedBot = `-- name: DeleteAddedBot :execrows
+DELETE FROM bots
+WHERE id = $1 AND channel_id = $2 AND team_id = $3
+  AND id <> channel_id
 `
 
-type CreateOwnBotParams struct {
-	TeamID      uuid.UUID
-	ChannelID   uuid.UUID
-	AgentID     *uuid.UUID
-	Name        string
-	BotRef      *string
-	AnswersIn   *string
-	TriggerWord *string
+type DeleteAddedBotParams struct {
+	ID        uuid.UUID
+	ChannelID uuid.UUID
+	TeamID    uuid.UUID
 }
 
-// A bot added to a channel, with an id of its own: its hook URL and secret
-// path carry that id.
-func (q *Queries) CreateOwnBot(ctx context.Context, arg CreateOwnBotParams) (Bot, error) {
-	row := q.db.QueryRow(ctx, createOwnBot,
-		arg.TeamID,
-		arg.ChannelID,
-		arg.AgentID,
-		arg.Name,
-		arg.BotRef,
-		arg.AnswersIn,
-		arg.TriggerWord,
-	)
-	var i Bot
-	err := row.Scan(
-		&i.ID,
-		&i.TeamID,
-		&i.ChannelID,
-		&i.AgentID,
-		&i.Name,
-		&i.BotRef,
-		&i.AnswersIn,
-		&i.TriggerWord,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-	)
-	return i, err
+// A bot removed; never the channel's first, which carries its id.
+func (q *Queries) DeleteAddedBot(ctx context.Context, arg DeleteAddedBotParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteAddedBot, arg.ID, arg.ChannelID, arg.TeamID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const deleteChannel = `-- name: DeleteChannel :exec
@@ -160,27 +222,6 @@ DELETE FROM channels WHERE id = $1
 func (q *Queries) DeleteChannel(ctx context.Context, id uuid.UUID) error {
 	_, err := q.db.Exec(ctx, deleteChannel, id)
 	return err
-}
-
-const deleteOwnBot = `-- name: DeleteOwnBot :execrows
-DELETE FROM bots
-WHERE id = $1 AND channel_id = $2 AND team_id = $3
-  AND id <> channel_id
-`
-
-type DeleteOwnBotParams struct {
-	ID        uuid.UUID
-	ChannelID uuid.UUID
-	TeamID    uuid.UUID
-}
-
-// A bot removed; never the channel's first, which carries its id.
-func (q *Queries) DeleteOwnBot(ctx context.Context, arg DeleteOwnBotParams) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteOwnBot, arg.ID, arg.ChannelID, arg.TeamID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
 }
 
 const getBot = `-- name: GetBot :one
@@ -662,6 +703,23 @@ func (q *Queries) ListSiblingBots(ctx context.Context, arg ListSiblingBotsParams
 	return items, nil
 }
 
+const lockBotRef = `-- name: LockBotRef :exec
+SELECT pg_advisory_xact_lock(hashtextextended('bot_ref:' || $1::text || ':' || $2::text, 0))
+`
+
+type LockBotRefParams struct {
+	Provider string
+	BotRef   string
+}
+
+// Held for the rest of the transaction by whoever writes a bot's own user,
+// so two writers of one user on one platform take turns: a Telegram bot or
+// a Slack app has one webhook, so it is one bot, in whichever team.
+func (q *Queries) LockBotRef(ctx context.Context, arg LockBotRefParams) error {
+	_, err := q.db.Exec(ctx, lockBotRef, arg.Provider, arg.BotRef)
+	return err
+}
+
 const lockChannel = `-- name: LockChannel :exec
 SELECT id FROM channels WHERE id = $1 FOR UPDATE
 `
@@ -673,8 +731,12 @@ func (q *Queries) LockChannel(ctx context.Context, id uuid.UUID) error {
 	return err
 }
 
-const setBotRef = `-- name: SetBotRef :exec
-UPDATE bots SET bot_ref = $1::text WHERE id = $2 AND bot_ref IS NULL
+const setBotRef = `-- name: SetBotRef :execrows
+UPDATE bots b SET bot_ref = $1::text
+WHERE b.id = $2 AND b.bot_ref IS NULL
+  AND NOT EXISTS (SELECT 1 FROM bots o JOIN channels oc ON oc.id = o.channel_id
+                  WHERE o.bot_ref = $1::text AND o.id <> b.id
+                    AND oc.provider = (SELECT c.provider FROM channels c WHERE c.id = b.channel_id))
 `
 
 type SetBotRefParams struct {
@@ -682,9 +744,14 @@ type SetBotRefParams struct {
 	ID     uuid.UUID
 }
 
-func (q *Queries) SetBotRef(ctx context.Context, arg SetBotRefParams) error {
-	_, err := q.db.Exec(ctx, setBotRef, arg.BotRef, arg.ID)
-	return err
+// A bot's own user, kept when no other bot on its platform is that user
+// already: 0 rows when it is (or the bot has one). Under LockBotRef.
+func (q *Queries) SetBotRef(ctx context.Context, arg SetBotRefParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setBotRef, arg.BotRef, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const setChannelAccount = `-- name: SetChannelAccount :exec

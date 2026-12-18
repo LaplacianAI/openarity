@@ -56,12 +56,12 @@ func (provider) Complete(status int, body []byte) (gateway.Credentials, []string
 		return nil, nil, fmt.Errorf("slack refused the bot token: %s", clip(me.Error))
 	case me.BotID == "" || !userPattern.MatchString(me.UserID):
 		return nil, nil, errors.New("the token belongs to an account that is not a bot")
+	case !teamPattern.MatchString(me.TeamID):
+		// The workspace is the channel's account: a bot whose workspace is
+		// not known could be in any, so it is refused, never let through.
+		return nil, nil, errors.New("slack did not say which workspace the bot is in")
 	}
-	completed := gateway.Credentials{KeyBotUserID: me.UserID}
-	if teamPattern.MatchString(me.TeamID) {
-		completed[KeyTeamID] = me.TeamID
-	}
-	return completed, nil, nil
+	return gateway.Credentials{KeyBotUserID: me.UserID, KeyTeamID: me.TeamID}, nil, nil
 }
 
 // Identity is the bot's own user and its workspace.

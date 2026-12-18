@@ -114,9 +114,10 @@ type Identifier interface {
 }
 
 // Connector is a provider that can be told where to post: Telegram's
-// setWebhook. The channels API points it at a channel when the channel is
-// created and lets it go when the channel is deleted, so a person never runs
-// the step by hand. Pure like Reply: it builds the requests and reads the
+// setWebhook. The channels API points it at a bot when the bot is added (a
+// channel's first bot when the channel is connected) or given a new token,
+// and lets it go when the bot or its channel is deleted, so a person never
+// runs the step by hand. Pure like Reply: it builds the requests and reads the
 // answers; the brain sends them.
 type Connector interface {
 	ConnectRequest(hookURL string, creds Credentials) (OutboundRequest, error)

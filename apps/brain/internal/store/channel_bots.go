@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -26,6 +27,9 @@ func (s *Store) CreateChannelWithBot(
 		}
 		arg := *bot
 		arg.ID, arg.TeamID, arg.ChannelID, arg.Name = out.ID, out.TeamID, out.ID, out.Name
+		if err := botRefFree(ctx, q, out.Provider, arg.BotRef, uuid.Nil); err != nil {
+			return err
+		}
 		b, err := q.CreateBot(ctx, arg)
 		if err != nil {
 			return err
@@ -82,10 +86,15 @@ func updateChannelAndBot(
 	return out, &b, nil
 }
 
-// ErrNoBots is a bot asked of a channel whose provider has none: custom and
-// the dashboard, which are answered by the agent a message names or a
-// conversation was started with.
-var ErrNoBots = errors.New("the channel's provider has no bots")
+// ErrProviderHasNoBots is a bot asked of a channel whose provider has none:
+// custom and the dashboard, which are answered by the agent a message names
+// or a conversation was started with.
+var ErrProviderHasNoBots = errors.New("the channel's provider has no bots")
+
+// ErrBotTaken is a bot whose own user another bot on its platform is
+// already: a Telegram bot or a Slack app has one webhook, so connecting it
+// twice would take it from the first.
+var ErrBotTaken = errors.New("that bot is connected already")
 
 // OtherAccountError is a bot whose credentials are for another account than
 // its channel's: a Slack app installed in another workspace.
@@ -98,7 +107,7 @@ func (e *OtherAccountError) Error() string {
 }
 
 // WordCheck decides whether a bot's word may stand beside the words of the
-// channel's other bots and of the other channels linked to its number. It
+// channel's other bots and of the other channels' bots on its number. It
 // runs with both held, so no change slips in between.
 type WordCheck func(siblings []db.Bot, sharers []db.ListWhatsAppSharersRow) error
 
@@ -106,83 +115,156 @@ type WordCheck func(siblings []db.Bot, sharers []db.ListWhatsAppSharersRow) erro
 // account its credentials are in ("" where the platform has none): the
 // channel takes it if it has none yet and refuses another
 // (*OtherAccountError). check, when given, decides on its word with the
-// number and the channel held.
-func (s *Store) AddBot(ctx context.Context, arg db.CreateOwnBotParams, account string, check WordCheck) (db.Bot, error) {
+// number and the channel held; its own user must be no other bot's on the
+// platform (ErrBotTaken). after runs before the transaction commits, so a
+// failure there (writing its secret) adds nothing.
+func (s *Store) AddBot(
+	ctx context.Context, arg db.CreateAddedBotParams, account string, check WordCheck, after func(db.Bot) error,
+) (db.Bot, error) {
 	var out db.Bot
 	err := s.InTx(ctx, func(q *db.Queries) error {
-		if err := holdForBot(ctx, q, arg.ChannelID, arg.TeamID, uuid.Nil, account, check); err != nil {
+		ch, err := holdForBot(ctx, q, arg.ChannelID, arg.TeamID, uuid.Nil, account, check)
+		if err != nil {
 			return err
 		}
-		var err error
-		out, err = q.CreateOwnBot(ctx, arg)
-		return err
+		if err := botRefFree(ctx, q, ch.Provider, arg.BotRef, uuid.Nil); err != nil {
+			return err
+		}
+		if out, err = q.CreateAddedBot(ctx, arg); err != nil {
+			return fmt.Errorf("add a bot to channel %s: %w", ch.ID, err)
+		}
+		return runAfter(after, out)
 	})
 	return out, err
 }
 
 // ChangeBot changes a bot of a channel, as AddBot adds one: account is the
 // account of new credentials ("" for none sent), check decides on a new
-// word. A bot of another channel or team is pgx.ErrNoRows.
+// word, and after runs before the change commits. A bot of another channel
+// or team is pgx.ErrNoRows.
 func (s *Store) ChangeBot(
 	ctx context.Context, channel uuid.UUID, arg db.UpdateBotParams, account string, check WordCheck,
+	after func(db.Bot) error,
 ) (db.Bot, error) {
 	var out db.Bot
 	err := s.InTx(ctx, func(q *db.Queries) error {
-		if err := holdForBot(ctx, q, channel, arg.TeamID, arg.ID, account, check); err != nil {
+		ch, err := holdForBot(ctx, q, channel, arg.TeamID, arg.ID, account, check)
+		if err != nil {
 			return err
 		}
 		if _, err := q.GetChannelBot(ctx, db.GetChannelBotParams{ID: arg.ID, ChannelID: channel, TeamID: arg.TeamID}); err != nil {
 			return err
 		}
-		var err error
-		out, err = q.UpdateBot(ctx, arg)
-		return err
+		if err := botRefFree(ctx, q, ch.Provider, arg.BotRef, arg.ID); err != nil {
+			return err
+		}
+		if out, err = q.UpdateBot(ctx, arg); err != nil {
+			return fmt.Errorf("change bot %s: %w", arg.ID, err)
+		}
+		return runAfter(after, out)
 	})
 	return out, err
 }
 
+func runAfter(after func(db.Bot) error, b db.Bot) error {
+	if after == nil {
+		return nil
+	}
+	return after(b)
+}
+
+// botRefFree holds a bot's own user on its platform for the rest of the
+// transaction, and refuses it (ErrBotTaken) when a bot other than except is
+// that user already. Nil is no user, known later.
+func botRefFree(ctx context.Context, q *db.Queries, provider string, ref *string, except uuid.UUID) error {
+	if ref == nil {
+		return nil
+	}
+	if err := q.LockBotRef(ctx, db.LockBotRefParams{Provider: provider, BotRef: *ref}); err != nil {
+		return fmt.Errorf("hold bot user %s: %w", *ref, err)
+	}
+	taken, err := q.BotRefTaken(ctx, db.BotRefTakenParams{Provider: provider, BotRef: *ref, Except: except})
+	if err != nil {
+		return fmt.Errorf("is bot user %s taken: %w", *ref, err)
+	}
+	if taken {
+		return ErrBotTaken
+	}
+	return nil
+}
+
 // holdForBot takes, in the order a word change on a shared number takes
 // them, the channel's number and then the channel, and checks what a bot
-// added or changed (except, uuid.Nil for a new one) must agree with.
+// added or changed (except, uuid.Nil for a new one) must agree with: the
+// channel's account (the rule identify.go keeps too, for bots connected
+// before), and with check its words. It is the channel.
 func holdForBot(
 	ctx context.Context, q *db.Queries, channel, team, except uuid.UUID, account string, check WordCheck,
-) error {
-	if err := q.LockWhatsAppNumber(ctx, channel); err != nil {
-		return err
-	}
-	if err := q.LockChannel(ctx, channel); err != nil {
-		return err
-	}
-	ch, err := q.GetChannel(ctx, channel)
+) (db.Channel, error) {
+	ch, err := holdNumberAndChannel(ctx, q, channel)
 	if err != nil {
-		return err
+		return ch, err
 	}
 	if ch.TeamID != team {
-		return pgx.ErrNoRows
+		return ch, pgx.ErrNoRows
 	}
 	if !db.HasBots(ch.Provider) {
-		return ErrNoBots
+		return ch, ErrProviderHasNoBots
 	}
 	if account != "" {
 		switch {
 		case ch.AccountRef == nil:
 			if err := q.SetChannelAccount(ctx, db.SetChannelAccountParams{ID: ch.ID, AccountRef: account}); err != nil {
-				return err
+				return ch, fmt.Errorf("give channel %s its account: %w", ch.ID, err)
 			}
 		case *ch.AccountRef != account:
-			return &OtherAccountError{Channel: *ch.AccountRef, Bot: account}
+			return ch, &OtherAccountError{Channel: *ch.AccountRef, Bot: account}
 		}
 	}
+	return ch, checkWords(ctx, q, ch.ID, except, check)
+}
+
+// holdNumberAndChannel takes the channel's number, then the channel, and
+// reads it.
+func holdNumberAndChannel(ctx context.Context, q *db.Queries, channel uuid.UUID) (db.Channel, error) {
+	if err := q.LockWhatsAppNumber(ctx, channel); err != nil {
+		return db.Channel{}, fmt.Errorf("hold the number of channel %s: %w", channel, err)
+	}
+	if err := q.LockChannel(ctx, channel); err != nil {
+		return db.Channel{}, fmt.Errorf("hold channel %s: %w", channel, err)
+	}
+	return q.GetChannel(ctx, channel)
+}
+
+// checkWords runs check, when given, on the words of the channel's other
+// bots (all but except) and of the other channels' bots on its number.
+func checkWords(ctx context.Context, q *db.Queries, channel, except uuid.UUID, check WordCheck) error {
 	if check == nil {
 		return nil
 	}
-	siblings, err := q.ListSiblingBots(ctx, db.ListSiblingBotsParams{ChannelID: ch.ID, Except: except})
+	siblings, err := q.ListSiblingBots(ctx, db.ListSiblingBotsParams{ChannelID: channel, Except: except})
 	if err != nil {
-		return err
+		return fmt.Errorf("the other bots of channel %s: %w", channel, err)
 	}
-	sharers, err := q.ListWhatsAppSharers(ctx, ch.ID)
+	sharers, err := q.ListWhatsAppSharers(ctx, channel)
 	if err != nil {
-		return err
+		return fmt.Errorf("the channels sharing channel %s's number: %w", channel, err)
 	}
 	return check(siblings, sharers)
+}
+
+// NameBot keeps a bot's own user, read from its platform, unless another
+// bot on the platform is that user already, or it has one: whether it was
+// kept.
+func (s *Store) NameBot(ctx context.Context, id uuid.UUID, provider, ref string) (bool, error) {
+	kept := false
+	err := s.InTx(ctx, func(q *db.Queries) error {
+		if err := q.LockBotRef(ctx, db.LockBotRefParams{Provider: provider, BotRef: ref}); err != nil {
+			return fmt.Errorf("hold bot user %s: %w", ref, err)
+		}
+		n, err := q.SetBotRef(ctx, db.SetBotRefParams{ID: id, BotRef: ref})
+		kept = n == 1
+		return err
+	})
+	return kept, err
 }

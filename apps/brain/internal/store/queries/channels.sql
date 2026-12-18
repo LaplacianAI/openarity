@@ -143,7 +143,7 @@ ORDER BY channel, bot;
 
 -- A bot added to a channel, with an id of its own: its hook URL and secret
 -- path carry that id.
--- name: CreateOwnBot :one
+-- name: CreateAddedBot :one
 INSERT INTO bots (team_id, channel_id, agent_id, name, bot_ref, answers_in, trigger_word)
 VALUES (sqlc.arg('team_id'), sqlc.arg('channel_id'), sqlc.arg('agent_id'), sqlc.arg('name'),
         sqlc.narg('bot_ref'), COALESCE(sqlc.narg('answers_in')::text, 'everywhere'),
@@ -176,7 +176,7 @@ WHERE channel_id = sqlc.arg('channel_id') AND id <> sqlc.arg('except')::uuid
 ORDER BY created_at, id;
 
 -- A bot removed; never the channel's first, which carries its id.
--- name: DeleteOwnBot :execrows
+-- name: DeleteAddedBot :execrows
 DELETE FROM bots
 WHERE id = sqlc.arg('id') AND channel_id = sqlc.arg('channel_id') AND team_id = sqlc.arg('team_id')
   AND id <> channel_id;
@@ -199,5 +199,31 @@ JOIN teams t ON t.id = c.team_id AND t.deleted_at IS NULL
 WHERE c.provider = ANY(sqlc.arg('providers')::text[]) AND b.bot_ref IS NULL
 ORDER BY b.created_at, b.id;
 
--- name: SetBotRef :exec
-UPDATE bots SET bot_ref = sqlc.arg('bot_ref')::text WHERE id = sqlc.arg('id') AND bot_ref IS NULL;
+-- A bot's own user, kept when no other bot on its platform is that user
+-- already: 0 rows when it is (or the bot has one). Under LockBotRef.
+-- name: SetBotRef :execrows
+UPDATE bots b SET bot_ref = sqlc.arg('bot_ref')::text
+WHERE b.id = sqlc.arg('id') AND b.bot_ref IS NULL
+  AND NOT EXISTS (SELECT 1 FROM bots o JOIN channels oc ON oc.id = o.channel_id
+                  WHERE o.bot_ref = sqlc.arg('bot_ref')::text AND o.id <> b.id
+                    AND oc.provider = (SELECT c.provider FROM channels c WHERE c.id = b.channel_id));
+
+-- Held for the rest of the transaction by whoever writes a bot's own user,
+-- so two writers of one user on one platform take turns: a Telegram bot or
+-- a Slack app has one webhook, so it is one bot, in whichever team.
+-- name: LockBotRef :exec
+SELECT pg_advisory_xact_lock(hashtextextended('bot_ref:' || sqlc.arg('provider')::text || ':' || sqlc.arg('bot_ref')::text, 0));
+
+-- Whether another bot on the platform is this user already.
+-- name: BotRefTaken :one
+SELECT EXISTS (
+    SELECT 1 FROM bots b JOIN channels c ON c.id = b.channel_id
+    WHERE c.provider = sqlc.arg('provider')::text AND b.bot_ref = sqlc.arg('bot_ref')::text
+      AND b.id <> sqlc.arg('except')::uuid
+)::bool AS taken;
+
+-- Whether the agent has a bot in the channel already.
+-- name: AgentHasBotHere :one
+SELECT EXISTS (
+    SELECT 1 FROM bots WHERE channel_id = sqlc.arg('channel_id')::uuid AND agent_id = sqlc.arg('agent_id')::uuid
+)::bool AS has;
