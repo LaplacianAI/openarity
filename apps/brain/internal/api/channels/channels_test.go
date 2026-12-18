@@ -51,8 +51,11 @@ type fakeStore struct {
 	created     []db.CreateChannelParams
 	createdBots []*db.CreateBotParams
 	deleted     []uuid.UUID
-	listArgs    []db.ListChannelsByTeamParams
-	updates     []db.UpdateChannelParams
+	// added and removed are the bots added and removed through the API.
+	added    []db.CreateOwnBotParams
+	removed  []uuid.UUID
+	listArgs []db.ListChannelsByTeamParams
+	updates  []db.UpdateChannelParams
 
 	senders senderState
 
@@ -343,6 +346,12 @@ func channelRoutes(t *testing.T) authz.Routes {
 	add("DELETE", "/teams/{id}/channels/{channelID}", "team", &write)
 	add("POST", "/teams/{id}/channels/{channelID}/pairing", "team", &write)
 	add("GET", "/teams/{id}/channels/{channelID}/pairing", "team", &write)
+	bots := "/teams/{id}/channels/{channelID}/bots"
+	add("GET", bots, "member", nil)
+	add("POST", bots, "team", &write)
+	add("GET", bots+"/{botID}", "member", nil)
+	add("PATCH", bots+"/{botID}", "team", &write)
+	add("DELETE", bots+"/{botID}", "team", &write)
 
 	read, approve := "channel:read", "sender:approve"
 	senders := "/teams/{id}/channels/{channelID}/senders"

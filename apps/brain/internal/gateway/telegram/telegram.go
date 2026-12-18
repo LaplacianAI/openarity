@@ -547,6 +547,11 @@ func (provider) Complete(status int, body []byte) (gateway.Credentials, []string
 	}, warnings, nil
 }
 
+// Identity is the bot's username; a Telegram bot is in no account.
+func (provider) Identity(completed gateway.Credentials) gateway.Identity {
+	return gateway.Identity{Bot: completed.Get(KeyBotUsername)}
+}
+
 // fileBase is where a bot downloads a file getFile located.
 const fileBase = "https://api.telegram.org/file/bot"
 

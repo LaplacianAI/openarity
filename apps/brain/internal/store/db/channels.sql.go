@@ -14,10 +14,11 @@ import (
 )
 
 const createBot = `-- name: CreateBot :one
-INSERT INTO bots (id, team_id, channel_id, agent_id, name, answers_in, trigger_word)
+INSERT INTO bots (id, team_id, channel_id, agent_id, name, bot_ref, answers_in, trigger_word)
 VALUES ($1, $2, $3, $4, $5,
-        COALESCE($6::text, 'everywhere'),
-        NULLIF($7::text, ''))
+        $6,
+        COALESCE($7::text, 'everywhere'),
+        NULLIF($8::text, ''))
 RETURNING id, team_id, channel_id, agent_id, name, bot_ref, answers_in, trigger_word, created_at, updated_at
 `
 
@@ -27,6 +28,7 @@ type CreateBotParams struct {
 	ChannelID   uuid.UUID
 	AgentID     *uuid.UUID
 	Name        string
+	BotRef      *string
 	AnswersIn   *string
 	TriggerWord *string
 }
@@ -40,6 +42,7 @@ func (q *Queries) CreateBot(ctx context.Context, arg CreateBotParams) (Bot, erro
 		arg.ChannelID,
 		arg.AgentID,
 		arg.Name,
+		arg.BotRef,
 		arg.AnswersIn,
 		arg.TriggerWord,
 	)
@@ -60,9 +63,10 @@ func (q *Queries) CreateBot(ctx context.Context, arg CreateBotParams) (Bot, erro
 }
 
 const createChannel = `-- name: CreateChannel :one
-INSERT INTO channels (team_id, provider, name, reply_url, notify_strangers, default_agent_id)
+INSERT INTO channels (team_id, provider, name, reply_url, notify_strangers, default_agent_id, account_ref)
 VALUES ($1, $2, $3, $4,
-        COALESCE($5::bool, true), $6)
+        COALESCE($5::bool, true), $6,
+        $7)
 RETURNING id, team_id, provider, name, created_at, updated_at, reply_url, notify_strangers, reply_mode, account_ref, default_agent_id
 `
 
@@ -73,6 +77,7 @@ type CreateChannelParams struct {
 	ReplyUrl        *string
 	NotifyStrangers pgtype.Bool
 	DefaultAgentID  *uuid.UUID
+	AccountRef      *string
 }
 
 func (q *Queries) CreateChannel(ctx context.Context, arg CreateChannelParams) (Channel, error) {
@@ -83,6 +88,7 @@ func (q *Queries) CreateChannel(ctx context.Context, arg CreateChannelParams) (C
 		arg.ReplyUrl,
 		arg.NotifyStrangers,
 		arg.DefaultAgentID,
+		arg.AccountRef,
 	)
 	var i Channel
 	err := row.Scan(
@@ -101,6 +107,52 @@ func (q *Queries) CreateChannel(ctx context.Context, arg CreateChannelParams) (C
 	return i, err
 }
 
+const createOwnBot = `-- name: CreateOwnBot :one
+INSERT INTO bots (team_id, channel_id, agent_id, name, bot_ref, answers_in, trigger_word)
+VALUES ($1, $2, $3, $4,
+        $5, COALESCE($6::text, 'everywhere'),
+        NULLIF($7::text, ''))
+RETURNING id, team_id, channel_id, agent_id, name, bot_ref, answers_in, trigger_word, created_at, updated_at
+`
+
+type CreateOwnBotParams struct {
+	TeamID      uuid.UUID
+	ChannelID   uuid.UUID
+	AgentID     *uuid.UUID
+	Name        string
+	BotRef      *string
+	AnswersIn   *string
+	TriggerWord *string
+}
+
+// A bot added to a channel, with an id of its own: its hook URL and secret
+// path carry that id.
+func (q *Queries) CreateOwnBot(ctx context.Context, arg CreateOwnBotParams) (Bot, error) {
+	row := q.db.QueryRow(ctx, createOwnBot,
+		arg.TeamID,
+		arg.ChannelID,
+		arg.AgentID,
+		arg.Name,
+		arg.BotRef,
+		arg.AnswersIn,
+		arg.TriggerWord,
+	)
+	var i Bot
+	err := row.Scan(
+		&i.ID,
+		&i.TeamID,
+		&i.ChannelID,
+		&i.AgentID,
+		&i.Name,
+		&i.BotRef,
+		&i.AnswersIn,
+		&i.TriggerWord,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const deleteChannel = `-- name: DeleteChannel :exec
 DELETE FROM channels WHERE id = $1
 `
@@ -108,6 +160,27 @@ DELETE FROM channels WHERE id = $1
 func (q *Queries) DeleteChannel(ctx context.Context, id uuid.UUID) error {
 	_, err := q.db.Exec(ctx, deleteChannel, id)
 	return err
+}
+
+const deleteOwnBot = `-- name: DeleteOwnBot :execrows
+DELETE FROM bots
+WHERE id = $1 AND channel_id = $2 AND team_id = $3
+  AND id <> channel_id
+`
+
+type DeleteOwnBotParams struct {
+	ID        uuid.UUID
+	ChannelID uuid.UUID
+	TeamID    uuid.UUID
+}
+
+// A bot removed; never the channel's first, which carries its id.
+func (q *Queries) DeleteOwnBot(ctx context.Context, arg DeleteOwnBotParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteOwnBot, arg.ID, arg.ChannelID, arg.TeamID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const getBot = `-- name: GetBot :one
@@ -160,6 +233,43 @@ func (q *Queries) GetChannel(ctx context.Context, id uuid.UUID) (Channel, error)
 	return i, err
 }
 
+const getChannelBot = `-- name: GetChannelBot :one
+SELECT b.id, b.team_id, b.channel_id, b.agent_id, b.name, b.bot_ref, b.answers_in, b.trigger_word, b.created_at, b.updated_at, a.name AS agent_name
+FROM bots b
+JOIN agents a ON a.id = b.agent_id
+WHERE b.id = $1 AND b.channel_id = $2 AND b.team_id = $3
+`
+
+type GetChannelBotParams struct {
+	ID        uuid.UUID
+	ChannelID uuid.UUID
+	TeamID    uuid.UUID
+}
+
+type GetChannelBotRow struct {
+	Bot       Bot
+	AgentName string
+}
+
+func (q *Queries) GetChannelBot(ctx context.Context, arg GetChannelBotParams) (GetChannelBotRow, error) {
+	row := q.db.QueryRow(ctx, getChannelBot, arg.ID, arg.ChannelID, arg.TeamID)
+	var i GetChannelBotRow
+	err := row.Scan(
+		&i.Bot.ID,
+		&i.Bot.TeamID,
+		&i.Bot.ChannelID,
+		&i.Bot.AgentID,
+		&i.Bot.Name,
+		&i.Bot.BotRef,
+		&i.Bot.AnswersIn,
+		&i.Bot.TriggerWord,
+		&i.Bot.CreatedAt,
+		&i.Bot.UpdatedAt,
+		&i.AgentName,
+	)
+	return i, err
+}
+
 const listAgentHolders = `-- name: ListAgentHolders :many
 SELECT b.name::text AS bot, c.name::text AS channel FROM bots b JOIN channels c ON c.id = b.channel_id
 WHERE b.agent_id = $1::uuid
@@ -185,6 +295,141 @@ func (q *Queries) ListAgentHolders(ctx context.Context, agentID uuid.UUID) ([]Li
 	for rows.Next() {
 		var i ListAgentHoldersRow
 		if err := rows.Scan(&i.Bot, &i.Channel); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listBotsToIdentify = `-- name: ListBotsToIdentify :many
+SELECT b.id, b.channel_id, b.team_id, c.provider, c.account_ref FROM bots b
+JOIN channels c ON c.id = b.channel_id
+JOIN teams t ON t.id = c.team_id AND t.deleted_at IS NULL
+WHERE c.provider = ANY($1::text[]) AND b.bot_ref IS NULL
+ORDER BY b.created_at, b.id
+`
+
+type ListBotsToIdentifyRow struct {
+	ID         uuid.UUID
+	ChannelID  uuid.UUID
+	TeamID     uuid.UUID
+	Provider   string
+	AccountRef *string
+}
+
+// Bots on a channel of these providers in a team not deleted whose own
+// user is not known yet, for asking once at start.
+func (q *Queries) ListBotsToIdentify(ctx context.Context, providers []string) ([]ListBotsToIdentifyRow, error) {
+	rows, err := q.db.Query(ctx, listBotsToIdentify, providers)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListBotsToIdentifyRow
+	for rows.Next() {
+		var i ListBotsToIdentifyRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ChannelID,
+			&i.TeamID,
+			&i.Provider,
+			&i.AccountRef,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listChannelBotIDs = `-- name: ListChannelBotIDs :many
+SELECT id FROM bots WHERE channel_id = $1 ORDER BY created_at, id
+`
+
+// The ids of a channel's bots, for letting each go when the channel does.
+func (q *Queries) ListChannelBotIDs(ctx context.Context, channelID uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listChannelBotIDs, channelID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listChannelBots = `-- name: ListChannelBots :many
+SELECT b.id, b.team_id, b.channel_id, b.agent_id, b.name, b.bot_ref, b.answers_in, b.trigger_word, b.created_at, b.updated_at, a.name AS agent_name
+FROM bots b
+JOIN agents a ON a.id = b.agent_id
+WHERE b.channel_id = $1 AND b.team_id = $2
+  AND (NOT $3::bool
+   OR (b.created_at, b.id) > ($4::timestamptz, $5::uuid))
+ORDER BY b.created_at, b.id
+LIMIT $6
+`
+
+type ListChannelBotsParams struct {
+	ChannelID      uuid.UUID
+	TeamID         uuid.UUID
+	UseCursor      bool
+	AfterCreatedAt time.Time
+	AfterID        uuid.UUID
+	PageSize       int32
+}
+
+type ListChannelBotsRow struct {
+	Bot       Bot
+	AgentName string
+}
+
+// A channel's bots, oldest first (its first bot, the one with its id, is
+// the oldest), each with its agent's name.
+func (q *Queries) ListChannelBots(ctx context.Context, arg ListChannelBotsParams) ([]ListChannelBotsRow, error) {
+	rows, err := q.db.Query(ctx, listChannelBots,
+		arg.ChannelID,
+		arg.TeamID,
+		arg.UseCursor,
+		arg.AfterCreatedAt,
+		arg.AfterID,
+		arg.PageSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListChannelBotsRow
+	for rows.Next() {
+		var i ListChannelBotsRow
+		if err := rows.Scan(
+			&i.Bot.ID,
+			&i.Bot.TeamID,
+			&i.Bot.ChannelID,
+			&i.Bot.AgentID,
+			&i.Bot.Name,
+			&i.Bot.BotRef,
+			&i.Bot.AnswersIn,
+			&i.Bot.TriggerWord,
+			&i.Bot.CreatedAt,
+			&i.Bot.UpdatedAt,
+			&i.AgentName,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -227,6 +472,10 @@ func (q *Queries) ListChannelUsersOf(ctx context.Context, channelID uuid.UUID) (
 const listChannelsByTeam = `-- name: ListChannelsByTeam :many
 SELECT c.id, c.team_id, c.provider, c.name, c.created_at, c.updated_at, c.reply_url, c.notify_strangers, c.reply_mode, c.account_ref, c.default_agent_id,
     b.id AS bot_id, b.agent_id AS bot_agent_id, b.answers_in AS bot_answers_in, b.trigger_word AS bot_trigger_word,
+    (SELECT count(*) FROM bots cb WHERE cb.channel_id = c.id) AS bot_count,
+    -- The agents of its first three bots, oldest first, for a list row.
+    ARRAY(SELECT a.name FROM bots cb JOIN agents a ON a.id = cb.agent_id
+          WHERE cb.channel_id = c.id ORDER BY cb.created_at, cb.id LIMIT 3)::text[] AS bot_agents,
     latest.last_message_at,
     (SELECT count(*) FROM sessions s
      WHERE s.channel_id = c.id
@@ -268,6 +517,8 @@ type ListChannelsByTeamRow struct {
 	BotAgentID     *uuid.UUID
 	BotAnswersIn   *string
 	BotTriggerWord *string
+	BotCount       int64
+	BotAgents      []string
 	LastMessageAt  *time.Time
 	Sessions24h    int64
 }
@@ -310,6 +561,8 @@ func (q *Queries) ListChannelsByTeam(ctx context.Context, arg ListChannelsByTeam
 			&i.BotAgentID,
 			&i.BotAnswersIn,
 			&i.BotTriggerWord,
+			&i.BotCount,
+			&i.BotAgents,
 			&i.LastMessageAt,
 			&i.Sessions24h,
 		); err != nil {
@@ -365,6 +618,50 @@ func (q *Queries) ListLiveBotsOf(ctx context.Context, providers []string) ([]Lis
 	return items, nil
 }
 
+const listSiblingBots = `-- name: ListSiblingBots :many
+SELECT id, team_id, channel_id, agent_id, name, bot_ref, answers_in, trigger_word, created_at, updated_at FROM bots
+WHERE channel_id = $1 AND id <> $2::uuid
+ORDER BY created_at, id
+`
+
+type ListSiblingBotsParams struct {
+	ChannelID uuid.UUID
+	Except    uuid.UUID
+}
+
+// Every other bot of a channel, whose words a new or changed word must
+// stay clear of.
+func (q *Queries) ListSiblingBots(ctx context.Context, arg ListSiblingBotsParams) ([]Bot, error) {
+	rows, err := q.db.Query(ctx, listSiblingBots, arg.ChannelID, arg.Except)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Bot
+	for rows.Next() {
+		var i Bot
+		if err := rows.Scan(
+			&i.ID,
+			&i.TeamID,
+			&i.ChannelID,
+			&i.AgentID,
+			&i.Name,
+			&i.BotRef,
+			&i.AnswersIn,
+			&i.TriggerWord,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockChannel = `-- name: LockChannel :exec
 SELECT id FROM channels WHERE id = $1 FOR UPDATE
 `
@@ -373,6 +670,36 @@ SELECT id FROM channels WHERE id = $1 FOR UPDATE
 // between reading its users and its delete: a bind shares it first.
 func (q *Queries) LockChannel(ctx context.Context, id uuid.UUID) error {
 	_, err := q.db.Exec(ctx, lockChannel, id)
+	return err
+}
+
+const setBotRef = `-- name: SetBotRef :exec
+UPDATE bots SET bot_ref = $1::text WHERE id = $2 AND bot_ref IS NULL
+`
+
+type SetBotRefParams struct {
+	BotRef string
+	ID     uuid.UUID
+}
+
+func (q *Queries) SetBotRef(ctx context.Context, arg SetBotRefParams) error {
+	_, err := q.db.Exec(ctx, setBotRef, arg.BotRef, arg.ID)
+	return err
+}
+
+const setChannelAccount = `-- name: SetChannelAccount :exec
+UPDATE channels SET account_ref = $1::text, updated_at = now()
+WHERE id = $2 AND account_ref IS NULL
+`
+
+type SetChannelAccountParams struct {
+	AccountRef string
+	ID         uuid.UUID
+}
+
+// The account a channel is in, set by the first bot that names one.
+func (q *Queries) SetChannelAccount(ctx context.Context, arg SetChannelAccountParams) error {
+	_, err := q.db.Exec(ctx, setChannelAccount, arg.AccountRef, arg.ID)
 	return err
 }
 
@@ -394,17 +721,21 @@ UPDATE bots b
 SET answers_in = n.answers_in,
     trigger_word = n.trigger_word,
     agent_id = n.agent_id,
+    name = n.name,
+    bot_ref = n.bot_ref,
     -- Moved only by a change: a PATCH that sends what is there changes
     -- nothing.
-    updated_at = CASE WHEN (n.answers_in, n.trigger_word, n.agent_id)
-                           IS DISTINCT FROM (b.answers_in, b.trigger_word, b.agent_id)
+    updated_at = CASE WHEN (n.answers_in, n.trigger_word, n.agent_id, n.name, n.bot_ref)
+                           IS DISTINCT FROM (b.answers_in, b.trigger_word, b.agent_id, b.name, b.bot_ref)
                       THEN now() ELSE b.updated_at END
 FROM (SELECT o.id,
              COALESCE($1::text, o.answers_in) AS answers_in,
              COALESCE($2::uuid, o.agent_id) AS agent_id,
-             CASE WHEN $3::text IS NULL THEN o.trigger_word
-                  ELSE NULLIF($3::text, '') END AS trigger_word
-      FROM bots o WHERE o.id = $4 AND o.team_id = $5
+             COALESCE($3::text, o.name) AS name,
+             COALESCE($4::text, o.bot_ref) AS bot_ref,
+             CASE WHEN $5::text IS NULL THEN o.trigger_word
+                  ELSE NULLIF($5::text, '') END AS trigger_word
+      FROM bots o WHERE o.id = $6 AND o.team_id = $7
       -- Locked as it is read: a PATCH waiting on another reads what that one
       -- wrote, so a field it leaves alone is not put back as it was.
       FOR UPDATE) n
@@ -415,6 +746,8 @@ RETURNING b.id, b.team_id, b.channel_id, b.agent_id, b.name, b.bot_ref, b.answer
 type UpdateBotParams struct {
 	AnswersIn   *string
 	AgentID     *uuid.UUID
+	Name        *string
+	BotRef      *string
 	TriggerWord *string
 	ID          uuid.UUID
 	TeamID      uuid.UUID
@@ -426,6 +759,8 @@ func (q *Queries) UpdateBot(ctx context.Context, arg UpdateBotParams) (Bot, erro
 	row := q.db.QueryRow(ctx, updateBot,
 		arg.AnswersIn,
 		arg.AgentID,
+		arg.Name,
+		arg.BotRef,
 		arg.TriggerWord,
 		arg.ID,
 		arg.TeamID,

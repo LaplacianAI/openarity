@@ -49,6 +49,11 @@ and response field this table leaves out.
 | POST   | `/teams/{id}/channels`                                        | Connect a channel                                  |
 | PATCH  | `/teams/{id}/channels/{channelID}`                            | Change a channel's agent, where it replies and how |
 | DELETE | `/teams/{id}/channels/{channelID}`                            | Disconnect a channel                               |
+| GET    | `/teams/{id}/channels/{channelID}/bots`                       | List a channel's bots                              |
+| POST   | `/teams/{id}/channels/{channelID}/bots`                       | Add a bot to a channel                             |
+| GET    | `/teams/{id}/channels/{channelID}/bots/{botID}`               | One of a channel's bots                            |
+| PATCH  | `/teams/{id}/channels/{channelID}/bots/{botID}`               | Change a bot's agent, name, words or credentials   |
+| DELETE | `/teams/{id}/channels/{channelID}/bots/{botID}`               | Remove a bot                                       |
 | GET    | `/teams/{id}/senders/pending`                                 | List senders waiting on any of the team's channels |
 | GET    | `/teams/{id}/channels/{channelID}/senders/pending`            | List senders waiting to be approved                |
 | GET    | `/teams/{id}/channels/{channelID}/senders`                    | List approved senders                              |

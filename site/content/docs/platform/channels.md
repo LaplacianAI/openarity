@@ -32,6 +32,34 @@ is optional; see [Replies](#replies).
 
 The dashboard does the same under **Channels → Connect channel**.
 
+## A channel's bots
+
+A channel is the account (a Slack workspace, a WhatsApp number); a bot is
+one identity in it that speaks for one agent: a Slack app, a Telegram bot,
+a WhatsApp trigger word. Connecting a channel makes its first bot, which has
+the channel's own id. More are added through the API, each with an id, a
+hook URL and a secret of its own:
+
+```sh
+curl -X POST "$BRAIN/teams/$TEAM/channels/$CHANNEL/bots" \
+  -H "Authorization: Bearer $TOKEN" \
+  -d '{"agent_id": "…", "credentials": {"bot_token": "…"}}'
+```
+
+Needs `channel:write`. The platform is asked about the token before anything
+is kept. A Slack app must be installed in the channel's workspace: the
+channel takes the workspace of its first bot, and a token from another is
+refused with 422 (connect it as a channel of its own). On WhatsApp the bots
+share the channel's one linked device and are told apart by their words: at
+most one answers without a word, and no two words may be ones a single
+message could hold. One bot per agent per channel. A bot's agent, name,
+words and credentials change with `PATCH …/bots/{botID}`; new credentials
+are checked as a new bot's are and replace the old. `DELETE` removes a bot,
+telling Telegram to stop posting to it first; the first bot goes only with
+the channel. Deleting a channel lets every one of its bots go. Custom and
+dashboard channels have no bots: the agent comes with each message, or is
+picked when a conversation starts.
+
 ## Slack
 
 Create a Slack app, give its bot the scopes it needs to read and post in the

@@ -117,6 +117,15 @@ func serve(ctx context.Context, cfg *config.Config, logger *slog.Logger, dbStore
 		case err == nil:
 			logger.Info("channels pointed again", "count", n)
 		}
+		// Each bot connected before the brain kept who it is is asked once.
+		n, err = channels.Identify(ctx, logger, dbStore, channelSecrets{secretStore, secretWriter}, registry,
+			registry.Names(), downloads)
+		switch {
+		case err != nil && ctx.Err() == nil:
+			logger.Warn("bots not named", "error", err)
+		case err == nil && n > 0:
+			logger.Info("bots named", "count", n)
+		}
 	}()
 
 	guard, err := newGuard(ctx, logger, dbStore, authorizer)

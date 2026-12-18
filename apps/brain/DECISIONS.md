@@ -920,6 +920,27 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   not which. The release is deployed with the old brain stopped, migrations
   first (`deployment/README.md`, "Upgrading across 20261231093300"), as
   `093300` drops columns old brains read.
+- **Bots are added, changed and removed under their channel
+  (`/channels/{id}/bots`), and a bot's account is its channel's.** A Slack
+  app's workspace comes from `auth.test` (`gateway.Identifier`); a channel
+  with none takes its first bot's, and a bot in another is refused (422)
+  rather than moving the channel, since a channel is one account. The rule is
+  checked in the store with the channel held, so two bots added at once
+  cannot leave a channel in two workspaces. On WhatsApp every bot shares the
+  channel's one device: at most one answers without a word, and no two words
+  overlap (`gateway.WordsOverlap`), checked with the number and the channel
+  held, number first, as a word change on a shared number takes them. A bot
+  keeps its own user (`bots.bot_ref`), read when it is added or its token
+  changes, and once at start for bots connected before
+  (`channels.Identify`); a bot found in another workspace than its channel
+  at start is logged and left for a person, never moved. New credentials
+  are checked with the platform first and replace the old in one write,
+  keeping the signing secret unless one is sent with them. The channel's
+  list says how many bots it has and the agents of its first three, so a row
+  needs no second request. Rejected: a bot's account checked in the API
+  alone (two requests at once could each see none), and refusing a bot
+  whose workspace the brain cannot read (a platform's answer without one
+  leaves the channel's account as it was).
 - **A bot is an identity with its own credentials.** A channel's first bot
   shares the channel's id; any bot added after has an id of its own, and its
   secrets live at `teams/<team>/channels/<bot id>`. `gateway.SecretPath` is
@@ -947,12 +968,11 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
     bot's credentials (`gateway.ChannelSecretPath`): listing a channel's
     chats and answering in one (`gateway.Chats`), and the disconnect when a
     channel is deleted. A bot of its own id goes with its channel, its secret
-    purged and its hook refused as unknown; its platform's webhook is not
-    unregistered, so the platform's posts to it are refused (403) until it
-    gives up. Per-bot chats and unregistering every bot come with the API
-    that adds bots (part C).
+    purged and its hook refused as unknown; deleting a channel tells the
+    platform to stop posting to each of its bots first (best effort). Chats
+    per bot are still the channel's own bot's.
   - A channel's own bot deleted while the channel lives is a fault no API
-    makes (part C refuses it: a channel goes whole): its hook is a 500 that
+    makes (`DELETE …/bots/{id}` refuses it with 409: a channel goes whole): its hook is a 500 that
     says so, every time, while what is queued still goes out through the
     channel's path, which is that bot's. Inbound fails closed, outbound
     drains.

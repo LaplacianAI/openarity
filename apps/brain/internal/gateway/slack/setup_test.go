@@ -2,6 +2,7 @@ package slack_test
 
 import (
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -35,14 +36,35 @@ func TestOnlyABotTokenIsAskedAbout(t *testing.T) {
 	}
 }
 
-func TestAuthTestGivesTheBotsUserID(t *testing.T) {
-	got, warnings, err := setup(t).Complete(http.StatusOK,
+func TestAuthTestGivesTheBotsUserAndWorkspace(t *testing.T) {
+	s := setup(t)
+	got, warnings, err := s.Complete(http.StatusOK,
 		[]byte(`{"ok":true,"url":"https://acme.slack.com/","team":"Acme","user":"openarity","team_id":"T061EG9R6","user_id":"U0BOT1234","bot_id":"B0BOT"}`))
 	if err != nil || len(warnings) != 0 {
 		t.Fatalf("Complete: %v %v", err, warnings)
 	}
-	if got[slack.KeyBotUserID] != "U0BOT1234" || len(got) != 1 {
+	if got[slack.KeyBotUserID] != "U0BOT1234" || got[slack.KeyTeamID] != "T061EG9R6" || len(got) != 2 {
 		t.Errorf("credentials %v", got)
+	}
+	id, ok := s.(gateway.Identifier)
+	if !ok {
+		t.Fatal("Slack's setup cannot say who a bot is")
+	}
+	if who := id.Identity(got); who != (gateway.Identity{Bot: "U0BOT1234", Account: "T061EG9R6"}) {
+		t.Errorf("identity %+v", who)
+	}
+	if slices.Contains(slack.New().Keys(), slack.KeyTeamID) {
+		t.Error("the workspace is one of the keys kept as a secret")
+	}
+}
+
+// A workspace id auth.test gives that is not one is left out, so a channel
+// is never given an account from it.
+func TestAWorkspaceThatIsNotOneIsLeftOut(t *testing.T) {
+	got, _, err := setup(t).Complete(http.StatusOK,
+		[]byte(`{"ok":true,"team_id":"<x>","user_id":"U0BOT1234","bot_id":"B0BOT"}`))
+	if err != nil || got[slack.KeyTeamID] != "" {
+		t.Errorf("credentials %v, %v", got, err)
 	}
 }
 

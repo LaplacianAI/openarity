@@ -777,9 +777,9 @@ paths:
         conversations, runs, schedules or watchers): then they are kept,
         out of the team, with what the team remembers about them forgotten.
 
-        A `telegram` channel's bot is told to stop posting (deleteWebhook)
-        first. That is best effort: Telegram refusing or out of reach never
-        keeps the channel.
+        Each of a `telegram` channel's bots is told to stop posting
+        (deleteWebhook) first. That is best effort: Telegram refusing or out
+        of reach never keeps the channel.
 
         A channel belonging to another team answers 404, not 403: the caller
         was authorised for the team they named, not for a channel they only
@@ -796,6 +796,259 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+
+  /teams/{id}/channels/{channelID}/bots:
+    parameters:
+      - $ref: "#/components/parameters/TeamID"
+      - name: channelID
+        in: path
+        required: true
+        description: The channel
+        schema:
+          type: string
+          format: uuid
+    get:
+      operationId: listBots
+      tags: [channels]
+      summary: List a channel's bots
+      description: |
+        A read, so belonging to the team is enough, as listing its channels
+        is. Oldest first: the channel's first bot, the one with the
+        channel's own id (`first`), leads.
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: A page of bots
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BotPage"
+        "400":
+          description: |
+            The cursor is malformed, or the channel's provider has no bots
+            (`custom`, `dashboard`): the agent comes with each message, or is
+            picked when a conversation starts.
+          content:
+            text/plain:
+              schema:
+                type: string
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    post:
+      operationId: addBot
+      tags: [channels]
+      summary: Add a bot to a channel
+      description: |
+        Requires `channel:write` in this team. A bot is one identity on the
+        platform (a Slack app, a Telegram bot, a WhatsApp trigger word) that
+        speaks for one agent of the team, with an id, a hook URL and a
+        secret path of its own.
+
+        Everything that needs no network is checked first; then the platform
+        is asked about the credentials (Slack `auth.test`, Telegram `getMe`),
+        and only then is anything written. A Slack token must be in the
+        channel's workspace: a channel with none yet takes the first bot's.
+        A `telegram` bot is pointed at its hook (setWebhook) when the brain
+        has a public https address; a `slack` bot's Request URL is pasted by
+        the person.
+
+        On `whatsapp` the bots share the channel's one linked device and are
+        told apart by their words: at most one answers without a word, and
+        no two words may be ones a single message could hold.
+
+        The signing secret is handled as on `createChannel`: supplied where
+        the platform issues it (`slack`), else generated and shown in this
+        response only.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AddBotRequest"
+      responses:
+        "201":
+          description: Added
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AddedBot"
+        "400":
+          description: |
+            The body is malformed; `agent_id` is missing or not an agent of
+            this team; the name is empty or over 200 characters; the
+            channel's provider has no bots; `answers_in` or `trigger_word` is
+            refused as on `updateChannel`; `signing_secret` is blank or left
+            out for `slack`; a credential is missing or not one the platform
+            takes; or the platform refused the token.
+          content:
+            text/plain:
+              schema:
+                type: string
+                examples: ["agent_id is required: every bot speaks for an agent"]
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: |
+            Another bot in this channel already speaks for the agent, or is
+            called by the word, or the word cannot stand beside the others on
+            the device (see above).
+          content:
+            text/plain:
+              schema:
+                type: string
+                examples: ["another bot in this channel already speaks for that agent"]
+        "422":
+          description: The token is for another Slack workspace than the channel's.
+          content:
+            text/plain:
+              schema:
+                type: string
+                examples: ["the token is for another workspace (T0456), not this channel's (T0123): connect it as its own channel"]
+        "502":
+          description: |
+            The platform could not be reached to check the credentials or to
+            be pointed at the bot, or would not post to it. Nothing was made.
+          content:
+            text/plain:
+              schema:
+                type: string
+        "503":
+          description: The secret store is unreachable, so the bot was not added.
+          content:
+            text/plain:
+              schema:
+                type: string
+
+  /teams/{id}/channels/{channelID}/bots/{botID}:
+    parameters:
+      - $ref: "#/components/parameters/TeamID"
+      - name: channelID
+        in: path
+        required: true
+        description: The channel
+        schema:
+          type: string
+          format: uuid
+      - name: botID
+        in: path
+        required: true
+        description: The bot, one of this channel's
+        schema:
+          type: string
+          format: uuid
+    get:
+      operationId: getBot
+      tags: [channels]
+      summary: One of a channel's bots
+      responses:
+        "200":
+          description: The bot
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Bot"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    patch:
+      operationId: updateBot
+      tags: [channels]
+      summary: Change a bot's agent, name, where it answers, its word or its credentials
+      description: |
+        Requires `channel:write` in this team. What is not sent is left as it
+        is. New `credentials` are checked with the platform as a new bot's
+        are, must be in the channel's workspace, and replace the old in one
+        write; the signing secret stays unless a new `signing_secret` is
+        sent with them. A `telegram` bot is pointed again with its new token.
+        The next message is the new agent's; a run the old one has at work
+        finishes as it would.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateBotRequest"
+      responses:
+        "200":
+          description: Changed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AddedBot"
+        "400":
+          description: The body is malformed or names nothing to change, or a value is refused as on `addBot`.
+          content:
+            text/plain:
+              schema:
+                type: string
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: As on `addBot`.
+          content:
+            text/plain:
+              schema:
+                type: string
+        "422":
+          description: The new token is for another Slack workspace than the channel's.
+          content:
+            text/plain:
+              schema:
+                type: string
+        "502":
+          description: The platform could not be reached to check the new token or to be pointed again.
+          content:
+            text/plain:
+              schema:
+                type: string
+        "503":
+          description: The secret store is unreachable; the bot keeps its old credentials.
+          content:
+            text/plain:
+              schema:
+                type: string
+    delete:
+      operationId: removeBot
+      tags: [channels]
+      summary: Remove a bot from its channel
+      description: |
+        Requires `channel:write` in this team. A `telegram` bot is told to
+        stop posting first (best effort), and its secret is deleted with it.
+        The channel's first bot, which has the channel's id, goes only with
+        the channel: change its agent instead.
+      responses:
+        "204":
+          description: Removed
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The bot is the channel's first.
+          content:
+            text/plain:
+              schema:
+                type: string
+                examples: ["triage is the channel's first bot and carries its hook URL: change its agent instead, or delete the channel"]
 
   /teams/{id}/channels/{channelID}/pairing:
     parameters:
@@ -6761,8 +7014,17 @@ components:
       allOf:
         - $ref: "#/components/schemas/Channel"
         - type: object
-          required: [last_message_at, sessions_24h]
+          required: [last_message_at, sessions_24h, bot_count, bot_agents]
           properties:
+            bot_count:
+              type: integer
+              format: int64
+              description: How many bots it has; 0 for `custom` and `dashboard`
+            bot_agents:
+              type: array
+              items:
+                type: string
+              description: The agents of its first three bots, oldest first
             last_message_at:
               type: string
               format: date-time
@@ -6781,6 +7043,131 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ListedChannel"
+        next_cursor:
+          type: string
+          description: Absent on the last page
+
+    Bot:
+      type: object
+      required: [id, channel_id, team_id, name, agent_id, agent_name, answers_in, trigger_word, bot_ref, first, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        channel_id:
+          type: string
+          format: uuid
+        team_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          maxLength: 200
+        agent_id:
+          type: string
+          format: uuid
+          description: The agent it speaks for, one of the team's
+        agent_name:
+          type: string
+        answers_in:
+          $ref: "#/components/schemas/AnswersIn"
+        trigger_word:
+          type: string
+          nullable: true
+          description: The word a message must hold to ask it (`whatsapp`); null is none
+        bot_ref:
+          type: string
+          nullable: true
+          description: |
+            Its own user on the platform (a Slack user id, a Telegram
+            username), to find its mentions and drop its echoes; null until
+            known.
+        hook_url:
+          type: string
+          format: uri
+          description: Where the platform posts to it; absent with no public webhook address
+        first:
+          type: boolean
+          description: Whether it is the channel's first bot, which has the channel's id and goes only with it
+        created_at:
+          type: string
+          format: date-time
+
+    AddedBot:
+      allOf:
+        - $ref: "#/components/schemas/Bot"
+        - type: object
+          required: [connected]
+          properties:
+            connected:
+              type: boolean
+              description: Whether the brain pointed the platform at the bot itself, as for `telegram`
+            warnings:
+              type: array
+              items:
+                type: string
+              description: What to know about how the platform's account is set up; absent when nothing
+            signing_secret:
+              type: string
+              description: Present only when the server generated it, and only in this response
+              examples: ["oawh_EXAMPLE-NOT-A-REAL-SECRET"]
+
+    AddBotRequest:
+      type: object
+      required: [agent_id]
+      properties:
+        agent_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          maxLength: 200
+          description: Left out, the agent's name
+        answers_in:
+          $ref: "#/components/schemas/AnswersIn"
+        trigger_word:
+          type: string
+          description: The word a message must hold to ask it (`whatsapp`)
+        credentials:
+          type: object
+          additionalProperties:
+            type: string
+          description: The keys the platform asks a person for, such as `bot_token`; never shown back
+        signing_secret:
+          type: string
+          description: The platform's own signing secret (`slack`); left out elsewhere, one is generated
+
+    UpdateBotRequest:
+      type: object
+      properties:
+        agent_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          maxLength: 200
+        answers_in:
+          $ref: "#/components/schemas/AnswersIn"
+        trigger_word:
+          type: string
+          description: The word; `""` takes it away
+        credentials:
+          type: object
+          additionalProperties:
+            type: string
+          description: New credentials, checked with the platform; they replace the old
+        signing_secret:
+          type: string
+          description: A new signing secret, sent with new credentials
+
+    BotPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Bot"
         next_cursor:
           type: string
           description: Absent on the last page

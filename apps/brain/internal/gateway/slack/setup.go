@@ -44,6 +44,7 @@ func (provider) Complete(status int, body []byte) (gateway.Credentials, []string
 		Error  string `json:"error"`
 		UserID string `json:"user_id"`
 		BotID  string `json:"bot_id"`
+		TeamID string `json:"team_id"`
 	}
 	if err := json.Unmarshal(body, &me); err != nil {
 		return nil, nil, errors.New("the answer Slack gave about the bot could not be read")
@@ -56,7 +57,16 @@ func (provider) Complete(status int, body []byte) (gateway.Credentials, []string
 	case me.BotID == "" || !userPattern.MatchString(me.UserID):
 		return nil, nil, errors.New("the token belongs to an account that is not a bot")
 	}
-	return gateway.Credentials{KeyBotUserID: me.UserID}, nil, nil
+	completed := gateway.Credentials{KeyBotUserID: me.UserID}
+	if teamPattern.MatchString(me.TeamID) {
+		completed[KeyTeamID] = me.TeamID
+	}
+	return completed, nil, nil
+}
+
+// Identity is the bot's own user and its workspace.
+func (provider) Identity(completed gateway.Credentials) gateway.Identity {
+	return gateway.Identity{Bot: completed.Get(KeyBotUserID), Account: completed.Get(KeyTeamID)}
 }
 
 // fileHost is where Slack serves a file a bot may download.
