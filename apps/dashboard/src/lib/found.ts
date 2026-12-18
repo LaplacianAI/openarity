@@ -1,9 +1,13 @@
 import { useMemo } from "react";
 
+/** The mark's animation: `@keyframes call-found` in styles.css, held to it by found.test.ts. */
+export const FOUND_ANIMATION = "call-found";
+
 /**
  * What a link pointed at, found: scrolled into view and marked for a moment
- * so the eye finds it. One taller than half the view is scrolled to its head,
- * so its top is what is seen; a shorter one to the middle. The mark goes when
+ * so the eye finds it. A call (a line) goes to the middle; a screen, which
+ * grows after it is found, goes to its head (`block: "start"`, under the
+ * phone's header by its `scroll-mt`), so its top is what is seen. The mark goes when
  * its own animation ends (not one of what it holds, nor another of its own),
  * so a view drawn again later does not flash it a second time. With `focus`,
  * the keyboard and a screen reader start there too, unless focus is already
@@ -11,13 +15,13 @@ import { useMemo } from "react";
  */
 export function markFound(
   el: HTMLElement,
-  { smooth = false, focus = false }: { smooth?: boolean; focus?: boolean } = {},
+  {
+    smooth = false,
+    focus = false,
+    block = "center",
+  }: { smooth?: boolean; focus?: boolean; block?: "center" | "start" } = {},
 ) {
-  const tall = el.getBoundingClientRect().height > window.innerHeight / 2;
-  el.scrollIntoView({
-    block: tall ? "start" : "center",
-    behavior: smooth ? "smooth" : "instant",
-  });
+  el.scrollIntoView({ block, behavior: smooth ? "smooth" : "instant" });
   const at = document.activeElement;
   if (focus && (at === null || at === document.body)) {
     if (!el.hasAttribute("tabindex")) el.tabIndex = -1;
@@ -31,9 +35,6 @@ export function markFound(
   };
   el.addEventListener("animationend", done);
 }
-
-/** The mark's animation: `@keyframes call-found` in styles.css, held to it by found.test.ts. */
-export const FOUND_ANIMATION = "call-found";
 
 /**
  * The screen a link names, to be found once in the page's life: `held` is
@@ -65,7 +66,7 @@ export function useFoundApp(
         if (!el || held.ref === ref) return;
         held.ref = ref;
         onFound();
-        markFound(el, { focus: true });
+        markFound(el, { focus: true, block: "start" });
       },
     };
   }, [ref, held, onFound]);

@@ -36,53 +36,51 @@ describe("markFound", () => {
     expect(el).toHaveAttribute("data-found");
     ended(el, FOUND_ANIMATION);
     expect(el).not.toHaveAttribute("data-found");
-    el.remove();
   });
 
-  it("takes focus only when asked, without scrolling again", () => {
-    const el = document.createElement("li");
-    document.body.append(el);
-    markFound(el);
-    expect(document.activeElement).not.toBe(el);
-    markFound(el, { focus: true });
-    expect(document.activeElement).toBe(el);
-    expect(el.tabIndex).toBe(-1);
-    el.remove();
-  });
-
-  it("leaves focus where the reader or the page put it", () => {
-    const field = document.createElement("textarea");
-    const el = document.createElement("li");
-    document.body.append(field, el);
-    field.focus();
-    markFound(el, { focus: true });
-    expect(document.activeElement).toBe(field);
-    expect(el).toHaveAttribute("data-found");
-  });
-
-  it("focuses without a second scroll", () => {
+  it("takes focus only when asked, without a second scroll", () => {
     const el = document.createElement("li");
     document.body.append(el);
     const focus = vi.spyOn(el, "focus");
+    markFound(el);
+    expect(focus).not.toHaveBeenCalled();
     markFound(el, { focus: true });
+    expect(document.activeElement).toBe(el);
+    expect(el.tabIndex).toBe(-1);
     expect(focus).toHaveBeenCalledWith({ preventScroll: true });
   });
 
-  it("brings a tall screen's head into view, and a short one to the middle", () => {
+  it("takes focus from nobody: what the reader or the page focused keeps it", () => {
+    const field = document.createElement("textarea");
+    const button = document.createElement("button");
+    const el = document.createElement("li");
+    document.body.append(field, button, el);
+    for (const at of [field, button]) {
+      at.focus();
+      markFound(el, { focus: true });
+      expect(document.activeElement).toBe(at);
+      expect(el).toHaveAttribute("data-found");
+    }
+    // Nothing focused, the page itself has it: the found one takes it.
+    button.blur();
+    expect(document.activeElement).toBe(document.body);
+    markFound(el, { focus: true });
+    expect(document.activeElement).toBe(el);
+  });
+
+  it("brings a line to the middle, and what asks for it to its head", () => {
     const el = document.createElement("li");
     document.body.append(el);
     const scroll = vi.spyOn(el, "scrollIntoView");
     markFound(el);
     expect(scroll).toHaveBeenLastCalledWith(expect.objectContaining({ block: "center" }));
-    vi.spyOn(el, "getBoundingClientRect").mockReturnValue({
-      height: window.innerHeight,
-    } as DOMRect);
-    markFound(el);
+    markFound(el, { block: "start" });
     expect(scroll).toHaveBeenLastCalledWith(expect.objectContaining({ block: "start" }));
   });
 
   it("names the animation styles.css runs, so the mark can clear", () => {
-    const css = readFileSync(join(process.cwd(), "src/styles.css"), "utf8");
+    // Beside this file, so it reads the same from any working directory.
+    const css = readFileSync(join(__dirname, "../styles.css"), "utf8");
     expect(css).toContain(`@keyframes ${FOUND_ANIMATION} {`);
     expect(css).toMatch(new RegExp(`\\[data-found\\] \\{\\s*animation: ${FOUND_ANIMATION} `));
   });
@@ -102,8 +100,12 @@ describe("useFoundApp", () => {
       initialProps: { ref: "a" as string | undefined },
     });
     const a = item();
+    const scroll = vi.spyOn(a, "scrollIntoView");
     result.current?.attach(a);
     expect(a).toHaveAttribute("data-found");
+    // A screen grows once found, so its head is what is brought into view.
+    expect(scroll).toHaveBeenCalledWith(expect.objectContaining({ block: "start" }));
+    expect(document.activeElement).toBe(a);
     expect(onFound).toHaveBeenCalledTimes(1);
     // Drawn again (a tab or the layout changed): not found again.
     const again = item();

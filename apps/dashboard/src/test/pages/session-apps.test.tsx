@@ -724,6 +724,30 @@ describe("a link to a screen from a chat", () => {
       expect(await screen.findByRole("alert")).toHaveTextContent(/this team/);
       expect(screen.queryByText("Not in your teams")).toBeNull();
     });
+
+    it("opens the team on Try again once it can be read", async () => {
+      let reads = 0;
+      const scrolled = scrolls();
+      page({
+        frames: called(),
+        routes: {
+          ...firstPage,
+          "GET /teams/{id}": () => {
+            reads++;
+            return reads === 1
+              ? { status: 500, text: "the database is down" }
+              : { body: { id: OTHER, name: "facilities" } };
+          },
+        },
+        query: link(OTHER),
+      });
+      const alert = await screen.findByRole("alert");
+      await userEvent.click(within(alert).getByRole("button", { name: "Try again" }));
+      await screen.findByTitle("plan_desks, an app from floorplan");
+      await waitFor(() => expect(shownApp()).toHaveAttribute("data-found"));
+      expect(scrolled).toEqual([shownApp()]);
+      expect(window.sessionStorage.getItem("openarity.team")).toBe(OTHER);
+    });
   });
 
   it("jumps to the screen it names, once, marks it, and says where it is", async () => {
@@ -736,7 +760,7 @@ describe("a link to a screen from a chat", () => {
     expect(shownApp()).toHaveFocus();
     expect(shownApp()).toHaveAccessibleName("Screen from plan_desks");
     // No ring round the whole screen: the mark and aria-current say where it is.
-    expect(shownApp()).toHaveClass("outline-none");
+    expect(shownApp()).toHaveClass("outline-hidden", "scroll-mt-14");
     // The conversation goes on: the reader is not taken back to the screen.
     push(sf("message", { id: "m9", user_id: ME, parts: [{ type: "text", text: "Thanks" }] }));
     await screen.findByText("Thanks");

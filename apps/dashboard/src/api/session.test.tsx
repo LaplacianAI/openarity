@@ -4,7 +4,7 @@
  * read on its own.
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, renderHook, waitFor } from "@testing-library/react";
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -27,6 +27,8 @@ function current() {
 }
 
 afterEach(() => {
+  // Unmounted first: clearing the kept team tells a mounted hook, outside act.
+  cleanup();
   window.sessionStorage.clear();
   setToken(null);
   vi.unstubAllGlobals();

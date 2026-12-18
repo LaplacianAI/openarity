@@ -420,12 +420,20 @@ function RunTurnView({
                 data-app-ref={e.app.ref}
                 // Where the link pointed, for anyone not seeing the mark. It
                 // takes focus, so it is named (not read whole) and draws no
-                // ring round the whole screen: the mark shows where it is.
+                // ring round the whole screen: the mark shows where it is
+                // (outline-hidden: forced colours still draw one). Scrolled to
+                // its head, it stays clear of the phone's 48px header.
                 aria-current={found?.ref === e.app.ref ? "location" : undefined}
                 aria-label={
-                  found?.ref === e.app.ref ? `Screen from ${shownName(e.app.tool)}` : undefined
+                  found?.ref === e.app.ref
+                    ? `Screen from ${shownName(e.app.tool) || "a tool"}`
+                    : undefined
                 }
-                className={found?.ref === e.app.ref ? "outline-none" : undefined}
+                className={
+                  found?.ref === e.app.ref
+                    ? "scroll-mt-14 outline-hidden md:scroll-mt-4"
+                    : undefined
+                }
               >
                 {e.app.agent !== run.agent ? (
                   <span className="mb-0.5 block text-xs text-muted-foreground">{e.app.agent}</span>
