@@ -113,7 +113,7 @@ export function listTeams(cursor?: string | null): Promise<Page<Team>> {
 }
 
 export function getTeam(teamId: string): Promise<Team> {
-  return request<Team>(`/teams/${teamId}`);
+  return request<Team>(`/teams/${encodeURIComponent(teamId)}`);
 }
 
 export function createTeam(name: string): Promise<Team> {

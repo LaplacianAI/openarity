@@ -29,7 +29,7 @@ import {
   sf,
   started,
 } from "@/test/app-page";
-import type { Reply } from "@/test/brain";
+import { type Reply, type Seen, STAMP, TEAM } from "@/test/brain";
 
 beforeAll(loadSessionPage);
 afterEach(resetApps);
@@ -564,5 +564,328 @@ describe("what full screen holds, and what a failure leaves", () => {
     await act(() => vi.advanceTimersByTimeAsync(OPEN_WITHIN_MS));
     await screen.findByRole("button", { name: "Try again" });
     expect(document.activeElement).toBe(document.body);
+  });
+});
+
+describe("a link to a screen from a chat", () => {
+  const OTHER = "7a2c9f5e-0000-4000-8000-0000000000aa";
+  const teams = (items: { id: string; name: string }[], next?: string) => ({
+    "GET /teams": { body: { items, ...(next ? { next_cursor: next } : {}) } },
+  });
+  const twoTeams = teams([
+    { id: TEAM, name: "platform" },
+    { id: OTHER, name: "facilities" },
+  ]);
+  /** Every read the page made for a team: its conversation, members, channels, anything. */
+  const readsOf = (seen: Seen[], team: string) =>
+    seen.filter((x) => x.path.startsWith(`/teams/${team}/`));
+  const link = (team?: string) => `${team ? `team=${team}&` : ""}app=${encodeURIComponent(REF)}`;
+  const scrolls = () => {
+    const scrolled: Element[] = [];
+    vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) {
+      scrolled.push(this);
+    });
+    return scrolled;
+  };
+  const shownApp = () => document.querySelector(`[data-app-ref="${REF}"]`);
+  const failedRun = {
+    id: RUN,
+    session_id: SID,
+    agent: "hub",
+    status: "failed",
+    input: "Desks for Thursday",
+    output: null,
+    error: "the model timed out",
+    input_tokens: 1,
+    output_tokens: 1,
+    created_at: STAMP,
+    started_at: STAMP,
+    finished_at: STAMP,
+    parent_run_id: null,
+    depth: 0,
+    hub: true,
+    builder: false,
+    delegates: [],
+    reply: null,
+  };
+
+  it("opens the team it names, and only then reads anything", async () => {
+    const { seen, router } = page({ frames: called(), routes: twoTeams, query: link(OTHER) });
+    await screen.findByTitle("plan_desks, an app from floorplan");
+    expect(readsOf(seen, OTHER).length).toBeGreaterThan(0);
+    // Nothing at all was asked of the team that was open.
+    expect(readsOf(seen, TEAM)).toEqual([]);
+    expect(window.sessionStorage.getItem("openarity.team")).toBe(OTHER);
+    // Chosen, the address lets go of it: picking another team later is not undone.
+    await waitFor(() => expect(router.state.location.search).not.toHaveProperty("team"));
+    expect(router.state.location.search).toMatchObject({ app: REF });
+  });
+
+  it("takes a team's id written in capitals as that team", async () => {
+    const { seen } = page({ frames: called(), routes: twoTeams, query: link(OTHER.toUpperCase()) });
+    await screen.findByTitle("plan_desks, an app from floorplan");
+    expect(readsOf(seen, TEAM)).toEqual([]);
+    expect(window.sessionStorage.getItem("openarity.team")).toBe(OTHER);
+  });
+
+  it("chooses nothing for a link to the team already open, and lets go of it", async () => {
+    const { router } = page({ frames: called(), routes: twoTeams, query: link(TEAM) });
+    await screen.findByTitle("plan_desks, an app from floorplan");
+    await waitFor(() => expect(router.state.location.search).not.toHaveProperty("team"));
+    expect(window.sessionStorage.getItem("openarity.team")).toBeNull();
+  });
+
+  it("says the conversation is in a team the reader is not in, reads nothing, and offers a way out", async () => {
+    const { seen } = page({ frames: called(), query: link(OTHER) });
+    expect(await screen.findByText("Not in your teams")).toBeInTheDocument();
+    expect(screen.getByText(/a team you are not in/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Your sessions" })).toHaveAttribute(
+      "href",
+      "/ui/sessions",
+    );
+    expect(readsOf(seen, TEAM)).toEqual([]);
+    expect(window.sessionStorage.getItem("openarity.team")).toBeNull();
+  });
+
+  it("says so too for a reader in no team", async () => {
+    page({ frames: called(), routes: teams([]), query: link(OTHER) });
+    expect(await screen.findByText("Not in your teams")).toBeInTheDocument();
+  });
+
+  it("says the teams could not be read, with Try again, rather than that there are none", async () => {
+    const { seen } = page({
+      frames: called(),
+      routes: { "GET /teams": { status: 500, text: "the database is down" } },
+      query: link(OTHER),
+    });
+    expect(await screen.findByRole("alert")).toHaveTextContent(/your teams/);
+    expect(screen.queryByText("No team")).toBeNull();
+    expect(screen.queryByText("Not in your teams")).toBeNull();
+    expect(seen.filter((x) => x.path.includes("/sessions"))).toEqual([]);
+  });
+
+  it("holds the page while the teams are read, rather than say there are none", async () => {
+    let answer: (r: Reply) => void = () => {};
+    page({
+      frames: called(),
+      routes: { "GET /teams": () => new Promise<Reply>((r) => (answer = r)) },
+      query: link(OTHER),
+    });
+    expect(await screen.findByRole("status", { name: "Opening its team" })).toBeInTheDocument();
+    expect(screen.queryByText("No team")).toBeNull();
+    answer(twoTeams["GET /teams"]);
+    await screen.findByTitle("plan_desks, an app from floorplan");
+  });
+
+  describe("for a super admin, whose teams come a page at a time", () => {
+    const firstPage = teams([{ id: TEAM, name: "platform" }], "next");
+
+    it("opens a team past the first page, read on its own", async () => {
+      const { seen } = page({
+        frames: called(),
+        routes: { ...firstPage, "GET /teams/{id}": { body: { id: OTHER, name: "facilities" } } },
+        query: link(OTHER),
+      });
+      await screen.findByTitle("plan_desks, an app from floorplan");
+      expect(seen.some((x) => x.path === `/teams/${OTHER}`)).toBe(true);
+      expect(readsOf(seen, TEAM)).toEqual([]);
+      expect(window.sessionStorage.getItem("openarity.team")).toBe(OTHER);
+    });
+
+    it("does not open a deleted team", async () => {
+      page({
+        frames: called(),
+        routes: {
+          ...firstPage,
+          "GET /teams/{id}": {
+            body: { id: OTHER, name: "facilities", deleted_at: STAMP, purge_at: STAMP },
+          },
+        },
+        query: link(OTHER),
+      });
+      expect(await screen.findByText("Not in your teams")).toBeInTheDocument();
+      expect(window.sessionStorage.getItem("openarity.team")).toBeNull();
+    });
+
+    it("says not theirs on a 404, and could not read on a 500", async () => {
+      page({
+        frames: called(),
+        routes: { ...firstPage, "GET /teams/{id}": { status: 404, text: "no such team" } },
+        query: link(OTHER),
+      });
+      expect(await screen.findByText("Not in your teams")).toBeInTheDocument();
+      cleanup();
+      resetApps();
+      page({
+        frames: called(),
+        routes: { ...firstPage, "GET /teams/{id}": { status: 500, text: "the database is down" } },
+        query: link(OTHER),
+      });
+      expect(await screen.findByRole("alert")).toHaveTextContent(/this team/);
+      expect(screen.queryByText("Not in your teams")).toBeNull();
+    });
+
+    it("opens the team on Try again once it can be read", async () => {
+      let reads = 0;
+      const scrolled = scrolls();
+      page({
+        frames: called(),
+        routes: {
+          ...firstPage,
+          "GET /teams/{id}": () => {
+            reads++;
+            return reads === 1
+              ? { status: 500, text: "the database is down" }
+              : { body: { id: OTHER, name: "facilities" } };
+          },
+        },
+        query: link(OTHER),
+      });
+      const alert = await screen.findByRole("alert");
+      await userEvent.click(within(alert).getByRole("button", { name: "Try again" }));
+      await screen.findByTitle("plan_desks, an app from floorplan");
+      await waitFor(() => expect(shownApp()).toHaveAttribute("data-found"));
+      expect(scrolled).toEqual([shownApp()]);
+      expect(window.sessionStorage.getItem("openarity.team")).toBe(OTHER);
+    });
+  });
+
+  it("jumps to the screen it names, once, marks it, and says where it is", async () => {
+    const scrolled = scrolls();
+    const { push } = page({ frames: called(), query: link() });
+    await screen.findByTitle("plan_desks, an app from floorplan");
+    await waitFor(() => expect(shownApp()).toHaveAttribute("data-found"));
+    expect(shownApp()).toHaveAttribute("aria-current", "location");
+    // Focus starts there, on a short name rather than the whole screen.
+    expect(shownApp()).toHaveFocus();
+    expect(shownApp()).toHaveAccessibleName("Screen from plan_desks");
+    // No ring round the whole screen: the mark and aria-current say where it is.
+    expect(shownApp()).toHaveClass("outline-hidden", "scroll-mt-14");
+    // The conversation goes on: the reader is not taken back to the screen.
+    push(sf("message", { id: "m9", user_id: ME, parts: [{ type: "text", text: "Thanks" }] }));
+    await screen.findByText("Thanks");
+    expect(scrolled).toEqual([shownApp()]);
+  });
+
+  it("jumps once in the page's life, though the conversation is drawn again", async () => {
+    const scrolled = scrolls();
+    page({ frames: called(), query: link() });
+    await screen.findByTitle("plan_desks, an app from floorplan");
+    await waitFor(() => expect(scrolled).toHaveLength(1));
+    // To the runs and back: the conversation is drawn anew.
+    await userEvent.click(screen.getByRole("tab", { name: /Runs/ }));
+    await userEvent.click(screen.getByRole("tab", { name: "Conversation" }));
+    await screen.findByTitle("plan_desks, an app from floorplan");
+    expect(scrolled).toHaveLength(1);
+  });
+
+  it("does nothing for a screen the conversation does not hold", async () => {
+    const scrolled = scrolls();
+    page({ frames: called(), query: "app=nope" });
+    await screen.findByTitle("plan_desks, an app from floorplan");
+    expect(scrolled).toEqual([]);
+    expect(shownApp()).not.toHaveAttribute("data-found");
+    expect(shownApp()).not.toHaveAttribute("aria-current");
+  });
+
+  it("opens on the conversation, not the runs, when it names a screen", async () => {
+    // A failed latest run would open on the runs: a link to a screen wins.
+    page({
+      frames: called(),
+      query: link(),
+      routes: { "GET /teams/{id}/sessions/{sid}/runs": { body: { items: [failedRun] } } },
+    });
+    await waitFor(() => expect(screen.getByRole("tab", { name: /Runs/ })).toHaveTextContent("1"));
+    expect(screen.getByRole("tab", { name: "Conversation" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+  });
+
+  it("leaves a tab the address names as it is", async () => {
+    const scrolled = scrolls();
+    page({ frames: called(), query: `tab=runs&${link()}` });
+    expect(await screen.findByRole("tab", { name: /Runs/ })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(scrolled).toEqual([]);
+  });
+
+  it("puts nothing that is not a team's id into a path, nor keeps it", async () => {
+    const { seen } = page({
+      frames: called(),
+      routes: teams([{ id: TEAM, name: "platform" }], "next"),
+      query: link("../whoami"),
+    });
+    expect(await screen.findByText("Not in your teams")).toBeInTheDocument();
+    expect(seen.filter((x) => x.path.startsWith("/teams/") || x.path === "/whoami")).toEqual([]);
+    expect(window.sessionStorage.getItem("openarity.team")).toBeNull();
+  });
+
+  it("opens a team past the first page only if the brain answers for that very team", async () => {
+    page({
+      frames: called(),
+      routes: {
+        ...teams([{ id: TEAM, name: "platform" }], "next"),
+        "GET /teams/{id}": { body: { id: TEAM, name: "platform" } },
+      },
+      query: link(OTHER),
+    });
+    expect(await screen.findByText("Not in your teams")).toBeInTheDocument();
+    expect(window.sessionStorage.getItem("openarity.team")).toBeNull();
+  });
+
+  it("chooses the linked team again for a link followed again, after another team was picked", async () => {
+    const { router } = page({ frames: called(), routes: twoTeams, query: link(OTHER) });
+    await screen.findByTitle("plan_desks, an app from floorplan");
+    await waitFor(() => expect(router.state.location.search).not.toHaveProperty("team"));
+    // The reader goes back to their first team, then follows the same link.
+    // (As the switcher would: the team kept in the tab; the page reads it as it draws.)
+    window.sessionStorage.setItem("openarity.team", TEAM);
+    await act(() =>
+      router.navigate({
+        to: "/ui/sessions/$sessionId",
+        params: { sessionId: SID },
+        search: { team: OTHER, app: REF },
+      } as never),
+    );
+    await waitFor(() => expect(window.sessionStorage.getItem("openarity.team")).toBe(OTHER));
+    await waitFor(() => expect(router.state.location.search).not.toHaveProperty("team"));
+  });
+
+  it("reads the teams again on Try again, and opens the team then", async () => {
+    let n = 0;
+    page({
+      frames: called(),
+      routes: {
+        "GET /teams": () => {
+          n += 1;
+          return n === 1 ? { status: 500, text: "the database is down" } : twoTeams["GET /teams"];
+        },
+      },
+      query: link(OTHER),
+    });
+    const failed = await screen.findByRole("alert");
+    await userEvent.click(within(failed).getByRole("button", { name: /try again/i }));
+    await screen.findByTitle("plan_desks, an app from floorplan");
+    expect(window.sessionStorage.getItem("openarity.team")).toBe(OTHER);
+  });
+
+  it("stops following the conversation's end once the screen is found, and says when more arrives", async () => {
+    const { push } = page({ frames: called(), query: link() });
+    await screen.findByTitle("plan_desks, an app from floorplan");
+    await waitFor(() => expect(shownApp()).toHaveAttribute("data-found"));
+    // Focus starts where the link pointed.
+    expect(document.activeElement).toBe(shownApp());
+    push(sf("message", { id: "m8", user_id: ME, parts: [{ type: "text", text: "And Friday?" }] }));
+    await screen.findByText("And Friday?");
+    expect(await screen.findByRole("button", { name: /New activity/ })).toBeInTheDocument();
+  });
+
+  it("takes an empty team or screen as none", async () => {
+    const { seen } = page({ frames: called(), query: "team=&app=" });
+    await screen.findByTitle("plan_desks, an app from floorplan");
+    expect(readsOf(seen, TEAM).length).toBeGreaterThan(0);
   });
 });

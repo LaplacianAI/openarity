@@ -10,7 +10,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState, useSyncExternalStore } from "react";
 
 import { onSessionExpired } from "./client";
-import { fetchAuthConfig, fetchWhoami, listTeams } from "./index";
+import { fetchAuthConfig, fetchWhoami, getTeam, listTeams } from "./index";
 import { refreshSession } from "./oidc";
 import { getSession, getToken, setSession, subscribeToken } from "./token";
 
@@ -119,12 +119,41 @@ export function forgetTeam() {
 }
 
 /**
+ * A team's id as the brain writes it. A link's `?team=`, and what is kept in
+ * the tab, are the reader's to type: only this shape is put in a path.
+ */
+const TEAM_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+export function isTeamId(v: string): boolean {
+  return TEAM_ID.test(v);
+}
+
+/**
+ * One team read by its id, for a team the first page of the list does not
+ * hold: a super admin's list comes a page at a time. Open only when the brain
+ * answers for that very team and it is not deleted (only a super admin is
+ * shown a deleted one).
+ */
+export function useTeamOutsideList(teamId: string | null, wanted: boolean) {
+  const token = useToken();
+  const probe = useQuery({
+    queryKey: ["teams", "one", teamId],
+    queryFn: () => getTeam(teamId as string),
+    enabled: Boolean(token) && teamId !== null && isTeamId(teamId) && wanted,
+    retry: false,
+  });
+  const open = probe.data !== undefined && probe.data.id === teamId && !probe.data.deleted_at;
+  return { probe, open };
+}
+
+/**
  * The team every other call is scoped to.
  *
  * Defaults to the first the brain returns rather than making the operator
  * choose before anything can be shown — most installs have exactly one, and
  * being asked to pick from a list of one is a worse first screen than a list
- * of senders.
+ * of senders. A team chosen past the list's first page (a super admin's) is
+ * read on its own; until it is, there is no team rather than the wrong one.
  */
 export function useCurrentTeam() {
   const token = useToken();
@@ -137,9 +166,27 @@ export function useCurrentTeam() {
   const chosen = useSyncExternalStore(subscribeTeam, readChosen);
 
   const items = teams.data?.items ?? [];
-  const known = chosen && items.some((t) => t.id === chosen) ? chosen : (items[0]?.id ?? null);
+  const more = Boolean(teams.data?.next_cursor);
+  const listed = chosen !== null && items.some((t) => t.id === chosen);
+  const outside = useTeamOutsideList(chosen, !listed && more);
+  // The chosen team once it is known to be the reader's; none while it is
+  // read on its own; else the first.
+  const known =
+    listed || outside.open ? chosen : outside.probe.isLoading ? null : (items[0]?.id ?? null);
 
-  return { teamId: known, teams: items, isPending: teams.isPending, choose: chooseTeam };
+  return {
+    teamId: known,
+    teams: items,
+    /** The list has more than its first page: a team not in it may still be the reader's. */
+    more,
+    // isLoading, not isPending: a probe that is not wanted is pending for ever.
+    isPending: teams.isPending || outside.probe.isLoading,
+    // Failed with nothing to show: a failed refetch keeps the list it had.
+    isError: teams.isError && teams.data === undefined,
+    error: teams.error,
+    retry: () => void teams.refetch(),
+    choose: chooseTeam,
+  };
 }
 
 /** One string field of /whoami's answer, if it carries it. */

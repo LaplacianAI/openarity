@@ -1,4 +1,4 @@
-import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 /** How close to the end of what scrolls still counts as reading the end. */
 const AT_END_PX = 96;
@@ -82,11 +82,17 @@ export function useFollowEnd(
     if (atEnd.current) toEnd(scrollerOf(ref.current));
     else setBehind(true);
   }, [contentKey]);
+  // The same function each render: a view that hands it on is not drawn again for it.
+  const leave = useCallback(() => {
+    atEnd.current = false;
+  }, []);
   return {
     behind,
     jump: () => {
       toEnd(scrollerOf(ref.current));
       setBehind(false);
     },
+    /** The reader was taken elsewhere (a link's target): what arrives next does not pull them to the end. */
+    leave,
   };
 }

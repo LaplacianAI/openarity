@@ -85,6 +85,8 @@ export function page(opts: {
   can?: string[];
   routes?: Parameters<typeof brain>[0];
   channels?: { id: string; name: string; provider: string }[];
+  /** Where the page is opened, past the session's own address: a link's query string. */
+  query?: string;
 }) {
   const f = feed();
   for (const x of opts.frames) f.push(x);
@@ -117,8 +119,10 @@ export function page(opts: {
     ...opts.routes,
   });
   if (Route === undefined) throw new Error("loadSessionPage first, in beforeAll");
-  showAt(`/ui/sessions/${SID}?tab=messages`, [["/ui/sessions/$sessionId", Route]]);
-  return { seen, push: f.push };
+  const router = showAt(`/ui/sessions/${SID}?${opts.query ?? "tab=messages"}`, [
+    ["/ui/sessions/$sessionId", Route],
+  ]);
+  return { seen, push: f.push, router };
 }
 
 /** The app's frame, and what the dashboard posts into it. */

@@ -11,6 +11,7 @@ import {
   MOST_ASKED,
   OPEN_WITHIN_MS,
   PACED_TRIES,
+  READ_FIRST_MS,
   SHOWN_CHARS,
   SHOWN_NAME,
 } from "@/lib/app-limits";
@@ -280,12 +281,39 @@ describe("what keeps a question in sight", () => {
     const { posted, send } = await started();
     send(call(62, "reserve_desks"));
     send(call(63, "release_desk"));
-    await press(await consentRegion(), "Allow");
+    const first = within(await consentRegion()).getByRole("button", { name: "Allow" });
+    await waitFor(() => expect(first).toHaveAttribute("aria-disabled", "false"));
+    // The second question's wait before an answer counts is held until the
+    // test lets it go, so a slow machine cannot let it run out unseen. Only
+    // that one wait: the hold ends once the second question has started it.
+    // If the test fails first, resetApps (after each) restores both spies.
+    // Held waits get ids far past any jsdom hands out, so the two never meet.
+    const held = new Map<number, () => void>();
+    let nextId = 1_000_000;
+    const realSet = window.setTimeout.bind(window);
+    const realClear = window.clearTimeout.bind(window);
+    const setSpy = vi.spyOn(window, "setTimeout").mockImplementation(((
+      fn: () => void,
+      ms?: number,
+      ...rest: unknown[]
+    ) => {
+      if (ms !== READ_FIRST_MS) return realSet(fn, ms, ...rest);
+      const id = nextId++;
+      held.set(id, fn);
+      return id;
+    }) as typeof window.setTimeout);
+    const clearSpy = vi.spyOn(window, "clearTimeout").mockImplementation(((id?: number) => {
+      if (id !== undefined && held.delete(id)) return;
+      realClear(id);
+    }) as typeof window.clearTimeout);
+    await userEvent.click(first);
     const second = await waitFor(() => {
       const r = screen.getByRole("region", { name: "plan_desks wants to call a tool" });
       expect(r).toHaveTextContent("release_desk");
+      expect(held.size).toBe(1);
       return r;
     });
+    setSpy.mockRestore();
     // At once, as a double click's second press lands: not read yet, so not answered.
     const allow = within(second).getByRole("button", { name: "Allow" });
     expect(allow).toHaveAttribute("aria-disabled", "true");
@@ -294,6 +322,14 @@ describe("what keeps a question in sight", () => {
     // Still the same question, still waiting: an answer would have taken it away.
     expect(screen.getByRole("region", { name: "plan_desks wants to call a tool" })).toBe(second);
     expect(answerTo(posted, 63)).toBeUndefined();
+    // Read: now it counts. A wait already cleared (its question gone) is not run.
+    act(() => {
+      for (const fn of held.values()) fn();
+    });
+    clearSpy.mockRestore();
+    expect(allow).toHaveAttribute("aria-disabled", "false");
+    await userEvent.click(allow);
+    await waitFor(() => expect(answerTo(posted, 63)).toBeDefined());
   });
 
   it("says when the brain is pacing its calls, and waits no longer than it may", async () => {

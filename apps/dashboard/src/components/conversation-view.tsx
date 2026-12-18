@@ -33,6 +33,7 @@ import { fromStream } from "@/lib/approvals";
 import { isPicture, playable } from "@/lib/attach";
 import { replyLine } from "@/lib/conversation";
 import { absoluteTime, duration } from "@/lib/format";
+import type { FoundApp } from "@/lib/found";
 import { explainRunError } from "@/lib/run-error";
 import {
   appsIn,
@@ -53,6 +54,7 @@ import {
   toldIn,
   worked,
 } from "@/lib/session-stream";
+import { shownName } from "@/lib/shown-text";
 import { parseSurface, writtenSince } from "@/lib/surface";
 import type { AppAccess } from "@/lib/use-app-bridge";
 import { cn } from "@/lib/utils";
@@ -100,6 +102,7 @@ export function ConversationView({
   afterRun,
   surfaces,
   apps,
+  found,
 }: {
   /** The team, for answering the requests its runs make; without it they are shown, not answered. */
   teamId?: string;
@@ -119,6 +122,8 @@ export function ConversationView({
   surfaces?: Surfaces;
   /** How tools' own screens are shown and used here; without it, a tool's words stand in. */
   apps?: AppAccess;
+  /** A tool's screen to scroll to once it is drawn: a chat's link names one. */
+  found?: FoundApp | undefined;
 }) {
   const now = useClock(Object.values(c.runs).some((r) => r.status === "running"));
   // Who reads a message waiting now: one answer for every waiting message,
@@ -150,6 +155,7 @@ export function ConversationView({
             after={afterRun?.(e.id)}
             surfaces={surfaces}
             apps={apps}
+            found={found}
           />
         ),
       )}
@@ -328,6 +334,7 @@ function RunTurnView({
   after,
   surfaces,
   apps,
+  found,
 }: {
   run: RunTurn;
   teamId: string | undefined;
@@ -340,6 +347,7 @@ function RunTurnView({
   after?: ReactNode;
   surfaces?: Surfaces;
   apps?: AppAccess;
+  found?: FoundApp | undefined;
 }) {
   const running = run.status === "running";
   const w = worked(c, run, now);
@@ -405,7 +413,28 @@ function RunTurnView({
                 <Markdown>{e.told.text}</Markdown>
               </li>
             ) : e.kind === "app" ? (
-              <li key={e.app.ref} data-shown-app>
+              <li
+                key={e.app.ref}
+                ref={found?.ref === e.app.ref ? found.attach : undefined}
+                data-shown-app
+                data-app-ref={e.app.ref}
+                // Where the link pointed, for anyone not seeing the mark. It
+                // takes focus, so it is named (not read whole) and draws no
+                // ring round the whole screen: the mark shows where it is
+                // (outline-hidden: forced colours still draw one). Scrolled to
+                // its head, it stays clear of the phone's 48px header.
+                aria-current={found?.ref === e.app.ref ? "location" : undefined}
+                aria-label={
+                  found?.ref === e.app.ref
+                    ? `Screen from ${shownName(e.app.tool) || "a tool"}`
+                    : undefined
+                }
+                className={
+                  found?.ref === e.app.ref
+                    ? "scroll-mt-14 outline-hidden md:scroll-mt-4"
+                    : undefined
+                }
+              >
                 {e.app.agent !== run.agent ? (
                   <span className="mb-0.5 block text-xs text-muted-foreground">{e.app.agent}</span>
                 ) : null}
