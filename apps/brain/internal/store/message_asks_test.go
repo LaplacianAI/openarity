@@ -322,3 +322,35 @@ func TestWhetherAMessageAsksTheBuilder(t *testing.T) {
 		}
 	}
 }
+
+// A message from before message_asks asked its answerer when it asked
+// anyone then (asks, or a run took it): a channel had one bot, so a retry of
+// it after the deploy is the retry it is. One that asked no one, asks no one.
+func TestAMessageFromBeforeAskedItsAnswerer(t *testing.T) {
+	t.Parallel()
+	s := queryStore(t)
+	f := newStreamFixture(t, s)
+	a := createRun(t, s, f.runFixture)
+	asked := f.say(t, s, "asked then", true)
+	taken := f.say(t, s, "taken then", false)
+	if _, err := s.pool.Exec(t.Context(), `UPDATE messages SET consumed_by = $1 WHERE id = $2`, a.ID, taken); err != nil {
+		t.Fatal(err)
+	}
+	quiet := f.say(t, s, "asked no one", false)
+	for _, c := range []struct {
+		name    string
+		message uuid.UUID
+		want    bool
+	}{
+		{"asked", asked, true},
+		{"taken by a run", taken, true},
+		{"asked no one", quiet, false},
+	} {
+		got, err := s.MessageAsksAnswerer(t.Context(), db.MessageAsksAnswererParams{
+			MessageID: c.message, SessionID: f.session, AgentID: &f.agent,
+		})
+		if err != nil || got != c.want {
+			t.Errorf("%s: asked = %v, %v; want %v", c.name, got, err, c.want)
+		}
+	}
+}

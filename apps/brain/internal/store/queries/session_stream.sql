@@ -76,14 +76,22 @@ UPDATE messages SET asks = true WHERE id = sqlc.arg('message_id')::uuid;
 -- Whether a message already asks whoever answers it on this delivery (the
 -- builder, else the agent: the gateway's answererOf), in the transcript that
 -- answerer keeps in the session: a second delivery of the message is then
--- the retry it is.
+-- the retry it is. A message from before message_asks that asked anyone
+-- (asks, or a run took it) and has no row there asked its answerer: a
+-- channel had one bot then, so whoever answers it now is who it asked.
 -- name: MessageAsksAnswerer :one
-SELECT EXISTS (
-    SELECT 1 FROM message_asks a
-    WHERE a.message_id = sqlc.arg('message_id')::uuid
-      AND a.transcript = agent_transcript(sqlc.arg('session_id')::uuid, sqlc.narg('agent_id')::uuid,
-                                          false, sqlc.arg('builder')::bool)
-)::bool AS asked;
+SELECT (
+    EXISTS (
+        SELECT 1 FROM message_asks a
+        WHERE a.message_id = m.id
+          AND a.transcript = agent_transcript(sqlc.arg('session_id')::uuid, sqlc.narg('agent_id')::uuid,
+                                              false, sqlc.arg('builder')::bool)
+    )
+    OR ((m.asks OR m.consumed_by IS NOT NULL)
+        AND NOT EXISTS (SELECT 1 FROM message_asks a WHERE a.message_id = m.id))
+)::bool AS asked
+FROM messages m
+WHERE m.id = sqlc.arg('message_id')::uuid;
 
 -- A typed message the brain read as an answer to a request: kept, so a
 -- notice can answer it, and out of the conversation as a tap is.

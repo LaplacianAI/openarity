@@ -303,8 +303,10 @@ func (c *conn) handle(ctx context.Context, evt any) {
 		var mentions []gateway.Mention
 		named := false
 		for _, target := range targets {
-			// Mapped per bot: what the owner's own message may hold, and a
-			// shared number's, depends on the bot's word.
+			// Mapped per bot: whether the owner's own message, and a shared
+			// number's, is kept depends on the bot's word. The word decides
+			// only that, never what the message holds, so the mentions named
+			// once, for the first bot kept, are every bot's.
 			in, ok := gwa.Map(e, c.self(), deref(target.Bot.TriggerWord), false, shared)
 			if !ok {
 				continue

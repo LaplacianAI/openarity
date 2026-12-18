@@ -362,26 +362,19 @@ func deliverOne(ctx context.Context, q Queries, ch Channel, m Delivery, from via
 		Mentions: mention.Encode(kept(m)),
 		Choice:   choiceRecord(m, p),
 	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return deliverRepeat(ctx, q, ch, session, m, t, from, d)
-	}
-	if err != nil {
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		// Stored already: a repeat, answered only when claimRepeat says so,
+		// as the stored message. Its files were kept on the first delivery.
+		var ok bool
+		if messageID, ok, err = claimRepeat(ctx, chat{q: q, ch: ch, s: session, m: m}); err != nil || !ok {
+			return d, outcome{}, err
+		}
+	case err != nil:
 		return Delivered{}, outcome{}, fmt.Errorf("store message %q: %w", m.ExternalID, err)
-	}
-
-	for _, f := range m.Files {
-		if _, err := q.CreateAttachment(ctx, db.CreateAttachmentParams{
-			MessageID:  &messageID,
-			SessionID:  session.ID,
-			ObjectKey:  f.ObjectKey,
-			TeamID:     ch.TeamID,
-			KeyVersion: 1,
-			MediaType:  f.MediaType,
-			SizeBytes:  f.SizeBytes,
-			Filename:   f.Filename,
-		}); err != nil {
-			return Delivered{}, outcome{}, fmt.Errorf("store attachment %q of %q: %w",
-				f.ObjectKey, m.ExternalID, err)
+	default:
+		if err := keepFiles(ctx, q, ch.TeamID, session.ID, m, messageID); err != nil {
+			return Delivered{}, outcome{}, err
 		}
 	}
 
@@ -415,6 +408,26 @@ func deliverOne(ctx context.Context, q Queries, ch Channel, m Delivery, from via
 	return d, out, nil
 }
 
+// keepFiles stores the files of a message the delivery stored.
+func keepFiles(ctx context.Context, q Queries, teamID, sessionID uuid.UUID, m Delivery, messageID uuid.UUID) error {
+	for _, f := range m.Files {
+		if _, err := q.CreateAttachment(ctx, db.CreateAttachmentParams{
+			MessageID:  &messageID,
+			SessionID:  sessionID,
+			ObjectKey:  f.ObjectKey,
+			TeamID:     teamID,
+			KeyVersion: 1,
+			MediaType:  f.MediaType,
+			SizeBytes:  f.SizeBytes,
+			Filename:   f.Filename,
+		}); err != nil {
+			return fmt.Errorf("store attachment %q of %q: %w",
+				f.ObjectKey, m.ExternalID, err)
+		}
+	}
+	return nil
+}
+
 // choiceRecord is messages.choice for the first tap on a surface, which the
 // one-per-surface index keeps first; nil for any other message.
 func choiceRecord(m Delivery, p picked) []byte {
@@ -431,29 +444,8 @@ func participant(m Delivery) *uuid.UUID {
 	return &m.UserID
 }
 
-// deliverRepeat is a delivery of a message stored already: a retry, or the
-// platform's delivery of the same message through another bot of the
-// channel, as Slack sends an event to every app in a thread. One that asks
-// whoever answers it here, and was not asked of them yet, is answered as the
-// first was; any other is dropped as the retry it is.
-func deliverRepeat(
-	ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery, t tap, from via, d Delivered,
-) (Delivered, outcome, error) {
-	messageID, ok, err := repeatOf(ctx, q, ch, s, m)
-	if err != nil || !ok {
-		return d, outcome{}, err
-	}
-	d.Message = messageID
-	out, err := answer(ctx, q, ch, s, m, t, messageID, from)
-	if err != nil {
-		return Delivered{}, outcome{}, err
-	}
-	d.Run, d.Steered, d.Unanswered = out.run, out.steered, out.unanswered
-	return d, out, nil
-}
-
-// repeatOf is the stored message a delivery repeats, and whether to answer
-// it: only a bot's delivery of a plain message, in the same chat, while
+// claimRepeat is the stored message a delivery repeats, and whether to
+// answer it: only a bot's delivery of a plain message, in the same chat, while
 // whoever answers it here (answererOf: the builder, the conversation's
 // agent, else the bot's) is not asked of it yet. A retry, an answer or a
 // tap (one bot's own control), a message no one here answers, and what its
@@ -462,7 +454,8 @@ func deliverRepeat(
 // again as the first was, asking no one again. To be answered, its files,
 // kept already on the first, are fetched again for nothing: those are
 // tombstoned, as no row will name them.
-func repeatOf(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery) (uuid.UUID, bool, error) {
+func claimRepeat(ctx context.Context, c chat) (uuid.UUID, bool, error) {
+	q, ch, s, m := c.q, c.ch, c.s, c.m
 	a := answererOf(ch, s)
 	if ch.BotID == nil || m.Answer != nil || m.Choice != nil || a.nobody() {
 		return uuid.Nil, false, nil

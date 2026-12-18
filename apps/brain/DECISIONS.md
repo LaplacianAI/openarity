@@ -956,8 +956,10 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   - Rolled back, the code reads `consumed_by` alone: a message two agents'
     runs took is the first's, and an ask still pending for a second agent
     is lost. `20261231094100`'s Down fails while a message has started two
-    agents' runs; its comment says how to clear the later runs'
-    `message_id` and go down again.
+    agents' runs, leaving an INVALID `runs_message_key` that is never
+    checked (the build stops before marking it ready); its comment says how
+    to clear the later runs' `message_id` and go down again, which drops
+    that index first.
   Rejected: `consumed_by` as an array (no per-agent pending state, every
   reader changes anyway) and a message row per bot (a thread would show
   each message twice).

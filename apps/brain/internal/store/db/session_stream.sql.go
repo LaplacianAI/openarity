@@ -669,31 +669,39 @@ func (q *Queries) MarkMessageAsks(ctx context.Context, arg MarkMessageAsksParams
 }
 
 const messageAsksAnswerer = `-- name: MessageAsksAnswerer :one
-SELECT EXISTS (
-    SELECT 1 FROM message_asks a
-    WHERE a.message_id = $1::uuid
-      AND a.transcript = agent_transcript($2::uuid, $3::uuid,
-                                          false, $4::bool)
+SELECT (
+    EXISTS (
+        SELECT 1 FROM message_asks a
+        WHERE a.message_id = m.id
+          AND a.transcript = agent_transcript($1::uuid, $2::uuid,
+                                              false, $3::bool)
+    )
+    OR ((m.asks OR m.consumed_by IS NOT NULL)
+        AND NOT EXISTS (SELECT 1 FROM message_asks a WHERE a.message_id = m.id))
 )::bool AS asked
+FROM messages m
+WHERE m.id = $4::uuid
 `
 
 type MessageAsksAnswererParams struct {
-	MessageID uuid.UUID
 	SessionID uuid.UUID
 	AgentID   *uuid.UUID
 	Builder   bool
+	MessageID uuid.UUID
 }
 
 // Whether a message already asks whoever answers it on this delivery (the
 // builder, else the agent: the gateway's answererOf), in the transcript that
 // answerer keeps in the session: a second delivery of the message is then
-// the retry it is.
+// the retry it is. A message from before message_asks that asked anyone
+// (asks, or a run took it) and has no row there asked its answerer: a
+// channel had one bot then, so whoever answers it now is who it asked.
 func (q *Queries) MessageAsksAnswerer(ctx context.Context, arg MessageAsksAnswererParams) (bool, error) {
 	row := q.db.QueryRow(ctx, messageAsksAnswerer,
-		arg.MessageID,
 		arg.SessionID,
 		arg.AgentID,
 		arg.Builder,
+		arg.MessageID,
 	)
 	var asked bool
 	err := row.Scan(&asked)

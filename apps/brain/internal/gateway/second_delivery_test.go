@@ -43,6 +43,9 @@ func TestASecondBotsDeliveryAsksItsOwnAgent(t *testing.T) {
 	if len(store.stored) != 1 || len(store.created) != 2 {
 		t.Fatalf("%d messages, %d runs; want the message once and a run for each bot", len(store.stored), len(store.created))
 	}
+	if len(store.steers) != 0 {
+		t.Errorf("a's run at work was steered %d times; b's delivery is b's agent's", len(store.steers))
+	}
 	second := store.created[1]
 	message := store.ids[a.ID.String()+"/m-1"]
 	if second.BotID == nil || *second.BotID != *b.BotID || second.MessageID == nil || *second.MessageID != message {
@@ -213,6 +216,47 @@ func TestARetryOfAMessageThatAskedNoOneAsksNoOne(t *testing.T) {
 	inbox := inboxFor(store)
 	for range 2 {
 		if err := inbox.Deliver(t.Context(), a, []Delivery{msg}); err != nil {
+			t.Fatalf("Deliver: %v", err)
+		}
+	}
+	if len(store.stored) != 1 || len(store.created) != 0 || len(store.asked) != 0 {
+		t.Errorf("%d messages, %d runs, %d asks; want one message asking no one", len(store.stored), len(store.created), len(store.asked))
+	}
+}
+
+// A sender who may not start runs is gated on a repeat through a second bot
+// as on the first delivery: the message is kept once, and no agent is asked.
+func TestARepeatIsGatedAsTheFirstDeliveryWas(t *testing.T) {
+	t.Parallel()
+
+	store := newInboxStore()
+	store.mayNot = true
+	a, b := botsOf(store)
+	msg := delivery("m-1", "both of you, the invoices")
+	inbox := inboxFor(store)
+	for _, ch := range []Channel{a, b} {
+		if err := inbox.Deliver(t.Context(), ch, []Delivery{msg}); err != nil {
+			t.Fatalf("Deliver: %v", err)
+		}
+	}
+	if len(store.stored) != 1 || len(store.created) != 0 || len(store.asked) != 0 {
+		t.Errorf("%d messages, %d runs, %d asks; want one message asking no one", len(store.stored), len(store.created), len(store.asked))
+	}
+}
+
+// A bot named by its word in a group, where it answers only direct chats,
+// keeps the message asking no one, however often it is delivered.
+func TestABotNamedWhereItDoesNotAnswerAsksNoOne(t *testing.T) {
+	t.Parallel()
+
+	store := newInboxStore()
+	_, b := botsOf(store)
+	b.AnswersIn, b.TriggerWord = AnswersInDirect, "@ledger"
+	msg := delivery("m-1", "@ledger the totals?")
+	msg.Session = Session{Ref: "g-1", Kind: SessionGroup}
+	inbox := inboxFor(store)
+	for range 2 {
+		if err := inbox.Deliver(t.Context(), b, []Delivery{msg}); err != nil {
 			t.Fatalf("Deliver: %v", err)
 		}
 	}
