@@ -23,6 +23,37 @@ func (q *Queries) CountMessagesBySession(ctx context.Context, sessionID uuid.UUI
 	return count, err
 }
 
+const getStoredMessage = `-- name: GetStoredMessage :one
+SELECT id, session_id, answer, (choice IS NOT NULL)::bool AS chose FROM messages
+WHERE channel_id = $1 AND external_id = $2
+`
+
+type GetStoredMessageParams struct {
+	ChannelID  uuid.UUID
+	ExternalID string
+}
+
+type GetStoredMessageRow struct {
+	ID        uuid.UUID
+	SessionID uuid.UUID
+	Answer    bool
+	Chose     bool
+}
+
+// A message already stored under this id on the channel: a platform's
+// second delivery of it, through another bot, or a retry.
+func (q *Queries) GetStoredMessage(ctx context.Context, arg GetStoredMessageParams) (GetStoredMessageRow, error) {
+	row := q.db.QueryRow(ctx, getStoredMessage, arg.ChannelID, arg.ExternalID)
+	var i GetStoredMessageRow
+	err := row.Scan(
+		&i.ID,
+		&i.SessionID,
+		&i.Answer,
+		&i.Chose,
+	)
+	return i, err
+}
+
 const getSurfaceChoice = `-- name: GetSurfaceChoice :one
 SELECT text FROM messages
 WHERE session_id = $1::uuid AND choice IS NOT NULL

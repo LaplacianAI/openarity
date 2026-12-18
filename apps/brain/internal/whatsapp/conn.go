@@ -78,11 +78,17 @@ type settings struct {
 	// sharedWords are the other channels' on this number, "" for one with
 	// none; empty when the number is this channel's alone.
 	sharedWords []string
+	// others are the channel's other bots on this device, each called by
+	// its own word, or one by none.
+	others []db.Bot
 }
 
 // words is the trigger word messages are mapped with, whether the number is
 // shared, and whether this channel answers at all: on a shared number it
-// waits until every channel has a word of its own.
+// waits until every channel has a word of its own. It is the first bot's:
+// a poll vote and the history kept at linking go through the first bot
+// (c.current()), so on a shared number whose first bot cannot answer they
+// are dropped, which keeps nothing another channel should.
 func (c *conn) words() (trigger string, shared, answers bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -104,13 +110,86 @@ func (c *conn) setSettings(s settings) {
 func (c *conn) current() gateway.Target {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	ch := c.channel
-	ch.NotifyStrangers = c.settings.notifyStrangers
-	bot := db.Bot{
-		ID: c.settings.botID, TeamID: ch.TeamID, ChannelID: ch.ID, AgentID: c.settings.agentID,
+	return c.targetLocked(c.firstLocked())
+}
+
+// firstLocked is the channel's first bot, the one with its id. The caller
+// holds c.mu.
+func (c *conn) firstLocked() db.Bot {
+	return db.Bot{
+		ID: c.settings.botID, TeamID: c.channel.TeamID, ChannelID: c.channel.ID, AgentID: c.settings.agentID,
 		AnswersIn: c.settings.answersIn, TriggerWord: c.settings.triggerWord,
 	}
+}
+
+// targetLocked is where a message through bot goes. The caller holds c.mu.
+func (c *conn) targetLocked(bot db.Bot) gateway.Target {
+	ch := c.channel
+	ch.NotifyStrangers = c.settings.notifyStrangers
 	return gateway.Target{Channel: ch, Bot: &bot}
+}
+
+// addressed is the target of each bot of the channel a message's words call,
+// with whether the number is shared: the first alone when it is the
+// channel's only bot, as before. A message that calls no bot, on a number
+// the channel has alone, still goes to the first bot, so it is stored as
+// what was said in the chat, asking no one, as it always was; on a shared
+// number it is another channel's to keep.
+func (c *conn) addressed(text string) ([]gateway.Target, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	shared := len(c.settings.sharedWords) > 0
+	bots := append([]db.Bot{c.firstLocked()}, c.settings.others...)
+	picked := pick(bots, text)
+	if len(picked) == 0 && !shared {
+		picked = bots[:1]
+	}
+	var out []gateway.Target
+	for _, b := range picked {
+		if shared && !gateway.SharedAnswers(deref(b.TriggerWord), c.settings.sharedWords) {
+			continue
+		}
+		out = append(out, c.targetLocked(b))
+	}
+	return out, shared
+}
+
+// pick is the bots a message's words call: each whose word it holds, else
+// the first with no word (the bots API allows one). One bot is picked as it
+// always was. Where each answers (answers_in) is the gateway's to decide, on
+// the message it is given: a bot named by its word that does not answer in
+// this chat stores the message asking no one, and the wordless bot is not
+// asked in its place, as the message named another.
+func pick(bots []db.Bot, text string) []db.Bot {
+	if len(bots) == 1 {
+		return bots
+	}
+	var holding []db.Bot
+	var wordless *db.Bot
+	for i, b := range bots {
+		switch w := deref(b.TriggerWord); {
+		case w == "":
+			if wordless == nil {
+				wordless = &bots[i]
+			}
+		case gateway.HasWord(text, w):
+			holding = append(holding, b)
+		}
+	}
+	switch {
+	case len(holding) > 0:
+		return holding
+	case wordless != nil:
+		return []db.Bot{*wordless}
+	}
+	return nil
+}
+
+func deref(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }
 
 // quoted is a message the device received, kept so an answer can quote it:
@@ -217,19 +296,30 @@ func (c *conn) handle(ctx context.Context, evt any) {
 		if e.Info.IsFromMe && c.sentHere(e.Info.ID) {
 			return
 		}
-		trigger, shared, answers := c.words()
-		if !answers {
-			return
+		// Each bot the message's words call gets it, the device's one
+		// message stored once by the gateway; a repeat through another
+		// bot asks that bot's agent.
+		targets, shared := c.addressed(gwa.Words(e))
+		var mentions []gateway.Mention
+		named := false
+		for _, target := range targets {
+			// Mapped per bot: whether the owner's own message, and a shared
+			// number's, is kept depends on the bot's word. The word decides
+			// only that, never what the message holds, so the mentions named
+			// once, for the first bot kept, are every bot's.
+			in, ok := gwa.Map(e, c.self(), deref(target.Bot.TriggerWord), false, shared)
+			if !ok {
+				continue
+			}
+			if !named {
+				mentions, named = nameMentions(ctx, c.directory(), in.Mentions, log), true
+				c.remember(e)
+			}
+			in.Mentions = mentions
+			c.receive(ctx, target, []gateway.Inbound{in}, func(ctx context.Context, _ gateway.Attachment) ([]byte, error) {
+				return c.client().DownloadAny(ctx, e.Message)
+			})
 		}
-		in, ok := gwa.Map(e, c.self(), trigger, false, shared)
-		if !ok {
-			return
-		}
-		in.Mentions = nameMentions(ctx, c.directory(), in.Mentions, log)
-		c.remember(e)
-		c.receive(ctx, []gateway.Inbound{in}, func(ctx context.Context, _ gateway.Attachment) ([]byte, error) {
-			return c.client().DownloadAny(ctx, e.Message)
-		})
 	case *events.HistorySync:
 		c.history(ctx, e)
 	case *events.PairSuccess:
@@ -289,7 +379,7 @@ func (c *conn) vote(ctx context.Context, e *events.Message) {
 		log.Info("whatsapp: a poll vote chose nothing, or is not kept; dropped")
 		return
 	}
-	c.receive(ctx, []gateway.Inbound{in}, func(context.Context, gateway.Attachment) ([]byte, error) {
+	c.receive(ctx, c.current(), []gateway.Inbound{in}, func(context.Context, gateway.Attachment) ([]byte, error) {
 		return nil, errVoteFiles
 	})
 }
@@ -387,13 +477,16 @@ func quoteText(e *events.Message) (string, bool) {
 
 // receive offers messages to the gateway, a few times when it fails: the
 // gateway's writes are idempotent, and WhatsApp will not send them again.
-func (c *conn) receive(ctx context.Context, msgs []gateway.Inbound, get func(context.Context, gateway.Attachment) ([]byte, error)) {
+func (c *conn) receive(
+	ctx context.Context, target gateway.Target, msgs []gateway.Inbound,
+	get func(context.Context, gateway.Attachment) ([]byte, error),
+) {
 	files := func(ctx context.Context, claimed []gateway.Attachment) ([]gateway.Stored, []string) {
 		return c.a.ingest.Keep(ctx, gwa.Name, get, filePerFile, fileTotal, c.channel.TeamID, claimed)
 	}
 	var err error
 	for try := range receiveTries {
-		err = c.a.receiver.Receive(ctx, c.a.provider, c.current(), msgs, files)
+		err = c.a.receiver.Receive(ctx, c.a.provider, target, msgs, files)
 		if err == nil || errors.Is(err, gateway.ErrTeamDeleted) || ctx.Err() != nil {
 			break
 		}
@@ -440,7 +533,7 @@ func (c *conn) history(ctx context.Context, e *events.HistorySync) {
 			}
 		}
 		if len(msgs) > 0 {
-			c.receive(ctx, msgs, func(context.Context, gateway.Attachment) ([]byte, error) {
+			c.receive(ctx, c.current(), msgs, func(context.Context, gateway.Attachment) ([]byte, error) {
 				return nil, errHistoryFiles
 			})
 		}
