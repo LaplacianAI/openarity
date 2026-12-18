@@ -1,16 +1,25 @@
+import { useMemo } from "react";
+
 /**
- * What a link pointed at, found: scrolled into the middle of the view and
- * marked for a moment so the eye finds it. The mark goes when its own
- * animation ends (not one of what it holds, nor another of its own), so a
- * view drawn again later does not flash it a second time. With `focus`, the
- * keyboard and a screen reader start there too.
+ * What a link pointed at, found: scrolled into view and marked for a moment
+ * so the eye finds it. One taller than half the view is scrolled to its head,
+ * so its top is what is seen; a shorter one to the middle. The mark goes when
+ * its own animation ends (not one of what it holds, nor another of its own),
+ * so a view drawn again later does not flash it a second time. With `focus`,
+ * the keyboard and a screen reader start there too, unless focus is already
+ * somewhere: a reader typing, or a field the page focused, keeps it.
  */
 export function markFound(
   el: HTMLElement,
   { smooth = false, focus = false }: { smooth?: boolean; focus?: boolean } = {},
 ) {
-  el.scrollIntoView({ block: "center", behavior: smooth ? "smooth" : "instant" });
-  if (focus) {
+  const tall = el.getBoundingClientRect().height > window.innerHeight / 2;
+  el.scrollIntoView({
+    block: tall ? "start" : "center",
+    behavior: smooth ? "smooth" : "instant",
+  });
+  const at = document.activeElement;
+  if (focus && (at === null || at === document.body)) {
     if (!el.hasAttribute("tabindex")) el.tabIndex = -1;
     el.focus({ preventScroll: true });
   }
@@ -23,5 +32,41 @@ export function markFound(
   el.addEventListener("animationend", done);
 }
 
-/** The mark's animation, in styles.css. */
+/** The mark's animation: `@keyframes call-found` in styles.css, held to it by found.test.ts. */
 export const FOUND_ANIMATION = "call-found";
+
+/**
+ * The screen a link names, to be found once in the page's life: `held` is
+ * kept by the page, which outlives the view (drawn again when the tab or the
+ * layout changes), so a view drawn again does not scroll or flash again.
+ * `attach` is the ref its item takes; made once per screen by `useFoundApp`.
+ */
+export type FoundApp = {
+  ref: string;
+  attach: (el: HTMLElement | null) => void;
+};
+
+/**
+ * The screen a link names, as the conversation's items take it: found once
+ * for `held`, then the conversation stops following its end (`onFound`), so
+ * what arrives later leaves the reader there. Focus goes to it too, so the
+ * keyboard and a screen reader start where the link pointed.
+ */
+export function useFoundApp(
+  ref: string | undefined,
+  held: { ref: string | null } | undefined,
+  onFound: () => void,
+): FoundApp | undefined {
+  return useMemo(() => {
+    if (!ref || !held) return undefined;
+    return {
+      ref,
+      attach: (el: HTMLElement | null) => {
+        if (!el || held.ref === ref) return;
+        held.ref = ref;
+        onFound();
+        markFound(el, { focus: true });
+      },
+    };
+  }, [ref, held, onFound]);
+}

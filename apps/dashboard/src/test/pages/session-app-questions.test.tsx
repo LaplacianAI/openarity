@@ -286,6 +286,8 @@ describe("what keeps a question in sight", () => {
     // The second question's wait before an answer counts is held until the
     // test lets it go, so a slow machine cannot let it run out unseen. Only
     // that one wait: the hold ends once the second question has started it.
+    // If the test fails first, resetApps (after each) restores both spies.
+    // Held waits get ids far past any jsdom hands out, so the two never meet.
     const held = new Map<number, () => void>();
     let nextId = 1_000_000;
     const realSet = window.setTimeout.bind(window);

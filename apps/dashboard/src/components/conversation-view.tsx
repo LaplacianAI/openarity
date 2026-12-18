@@ -18,7 +18,7 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { type ReactNode, useEffect, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 
 import type { Run, SessionEventFile } from "@/api/types";
 import { AppInWords, AppView } from "@/components/app-view";
@@ -33,7 +33,7 @@ import { fromStream } from "@/lib/approvals";
 import { isPicture, playable } from "@/lib/attach";
 import { replyLine } from "@/lib/conversation";
 import { absoluteTime, duration } from "@/lib/format";
-import { markFound } from "@/lib/found";
+import type { FoundApp } from "@/lib/found";
 import { explainRunError } from "@/lib/run-error";
 import {
   appsIn,
@@ -54,6 +54,7 @@ import {
   toldIn,
   worked,
 } from "@/lib/session-stream";
+import { shownName } from "@/lib/shown-text";
 import { parseSurface, writtenSince } from "@/lib/surface";
 import type { AppAccess } from "@/lib/use-app-bridge";
 import { cn } from "@/lib/utils";
@@ -417,8 +418,14 @@ function RunTurnView({
                 ref={found?.ref === e.app.ref ? found.attach : undefined}
                 data-shown-app
                 data-app-ref={e.app.ref}
-                // Where the link pointed, for anyone not seeing the mark.
+                // Where the link pointed, for anyone not seeing the mark. It
+                // takes focus, so it is named (not read whole) and draws no
+                // ring round the whole screen: the mark shows where it is.
                 aria-current={found?.ref === e.app.ref ? "location" : undefined}
+                aria-label={
+                  found?.ref === e.app.ref ? `Screen from ${shownName(e.app.tool)}` : undefined
+                }
+                className={found?.ref === e.app.ref ? "outline-none" : undefined}
               >
                 {e.app.agent !== run.agent ? (
                   <span className="mb-0.5 block text-xs text-muted-foreground">{e.app.agent}</span>
@@ -911,40 +918,4 @@ function questionState(status: Question["status"]): string {
 function readsWhen(run: RunTurn): string {
   if (run.status !== "waiting") return "when its current step ends";
   return wokenByMessage(run.waiting?.reason) ? "now" : "when it resumes";
-}
-
-/**
- * The screen a link names, to be found once in the page's life: `held` is
- * kept by the page, which outlives this view (drawn again when the tab or the
- * layout changes), so a view drawn again does not scroll or flash again.
- * `attach` is the ref its item takes; made once by `useFoundApp`.
- */
-export type FoundApp = {
-  ref: string;
-  attach: (el: HTMLElement | null) => void;
-};
-
-/**
- * The screen a link names, as the conversation's items take it: found once
- * for `held`, then the conversation stops following its end (`onFound`), so
- * what arrives later leaves the reader there. Focus goes to it too, so the
- * keyboard and a screen reader start where the link pointed.
- */
-export function useFoundApp(
-  ref: string | undefined,
-  held: { ref: string | null } | undefined,
-  onFound: () => void,
-): FoundApp | undefined {
-  return useMemo(() => {
-    if (!ref || !held) return undefined;
-    return {
-      ref,
-      attach: (el: HTMLElement | null) => {
-        if (!el || held.ref === ref) return;
-        held.ref = ref;
-        onFound();
-        markFound(el, { focus: true });
-      },
-    };
-  }, [ref, held, onFound]);
 }

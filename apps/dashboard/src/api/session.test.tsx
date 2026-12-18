@@ -4,7 +4,7 @@
  * read on its own.
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -23,7 +23,7 @@ function current() {
   const wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
-  return renderHook(() => useCurrentTeam(), { wrapper });
+  return { client, ...renderHook(() => useCurrentTeam(), { wrapper }) };
 }
 
 afterEach(() => {
@@ -62,11 +62,43 @@ describe("useCurrentTeam", () => {
     await waitFor(() => expect(result.current.teamId).toBe(OTHER));
   });
 
-  it("does not open a deleted team, or an answer for another, and falls back to the first", async () => {
+  it("does not open an answer for another team, and falls back to the first", async () => {
     window.sessionStorage.setItem("openarity.team", OTHER);
     brain({ ...firstPage, "GET /teams/{id}": { body: { id: TEAM, name: "platform" } } });
     const { result } = current();
     await waitFor(() => expect(result.current.teamId).toBe(TEAM));
+  });
+
+  it("does not open a deleted team, and falls back to the first", async () => {
+    window.sessionStorage.setItem("openarity.team", OTHER);
+    brain({
+      ...firstPage,
+      "GET /teams/{id}": {
+        body: { id: OTHER, name: "facilities", deleted_at: "2026-12-01T00:00:00Z" },
+      },
+    });
+    const { result } = current();
+    await waitFor(() => expect(result.current.teamId).toBe(TEAM));
+  });
+
+  it("keeps the teams it read when reading them again fails", async () => {
+    let reads = 0;
+    brain({
+      "GET /teams": () => {
+        reads++;
+        return reads === 1
+          ? { body: { items: [{ id: TEAM, name: "platform" }] } }
+          : { status: 500, body: { error: "down" } };
+      },
+    });
+    const { result, client, rerender } = current();
+    await waitFor(() => expect(result.current.teamId).toBe(TEAM));
+    await act(() => client.refetchQueries({ queryKey: ["teams"] }));
+    await waitFor(() => expect(client.getQueryState(["teams"])?.status).toBe("error"));
+    rerender();
+    expect(reads).toBe(2);
+    expect(result.current.isError).toBe(false);
+    expect(result.current.teamId).toBe(TEAM);
   });
 
   it("reads nothing for a kept team that is not an id", async () => {

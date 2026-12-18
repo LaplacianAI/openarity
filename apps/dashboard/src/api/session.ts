@@ -169,13 +169,10 @@ export function useCurrentTeam() {
   const more = Boolean(teams.data?.next_cursor);
   const listed = chosen !== null && items.some((t) => t.id === chosen);
   const outside = useTeamOutsideList(chosen, !listed && more);
-  const known = listed
-    ? chosen
-    : outside.open
-      ? chosen
-      : outside.probe.isLoading
-        ? null
-        : (items[0]?.id ?? null);
+  // The chosen team once it is known to be the reader's; none while it is
+  // read on its own; else the first.
+  const known =
+    listed || outside.open ? chosen : outside.probe.isLoading ? null : (items[0]?.id ?? null);
 
   return {
     teamId: known,

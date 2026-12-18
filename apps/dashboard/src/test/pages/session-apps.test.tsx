@@ -732,6 +732,11 @@ describe("a link to a screen from a chat", () => {
     await screen.findByTitle("plan_desks, an app from floorplan");
     await waitFor(() => expect(shownApp()).toHaveAttribute("data-found"));
     expect(shownApp()).toHaveAttribute("aria-current", "location");
+    // Focus starts there, on a short name rather than the whole screen.
+    expect(shownApp()).toHaveFocus();
+    expect(shownApp()).toHaveAccessibleName("Screen from plan_desks");
+    // No ring round the whole screen: the mark and aria-current say where it is.
+    expect(shownApp()).toHaveClass("outline-none");
     // The conversation goes on: the reader is not taken back to the screen.
     push(sf("message", { id: "m9", user_id: ME, parts: [{ type: "text", text: "Thanks" }] }));
     await screen.findByText("Thanks");
