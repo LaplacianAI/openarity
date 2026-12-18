@@ -115,6 +115,15 @@ person who tapped may answer that request, as when they reply in words; anyone
 else is told so, privately, and nothing changes. Once the request is decided its
 message is edited to the outcome, so an old prompt cannot be tapped again.
 
+A Slack app has one Request URL, however many workspaces install it, so one
+app answers in one workspace: the one whose channel its Request URL names.
+Events from its installs in other workspaces reach that channel too, signed
+alike, and are dropped there, since each names its own install's bot user.
+To answer in another workspace, make an app for it. In a channel two
+workspaces share (Slack Connect), Slack names one install on each event; when
+it names the other workspace's, the event is dropped here even though this
+workspace's app is in the channel too.
+
 ## Telegram
 
 Make a bot with [@BotFather](https://t.me/BotFather) (`/newbot`) and copy the

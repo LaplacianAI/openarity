@@ -108,6 +108,34 @@ type envelope struct {
 	Type      string `json:"type"`
 	Challenge string `json:"challenge"`
 	Event     *event `json:"event"`
+	// Authorizations are the installations of the app the event is
+	// delivered for, each by its bot user. Slack lists one, though the
+	// event may be visible to more.
+	Authorizations []authorization `json:"authorizations"`
+}
+
+type authorization struct {
+	UserID string `json:"user_id"`
+}
+
+// forBot is whether an event is for this channel's bot. One Slack app has
+// one Request URL and one signing secret however many workspaces install
+// it, so an event of another workspace's install reaches this hook signed
+// as well as its own: its authorization names that install's bot user.
+//
+// An event that names no install is read: nothing says it is another's,
+// and the signature still covers the body, so leaving the list out forges
+// nothing. A blank bot user matches nothing, known or not.
+func (e envelope) forBot(bot string) bool {
+	if len(e.Authorizations) == 0 {
+		return true
+	}
+	for _, a := range e.Authorizations {
+		if bot != "" && a.UserID == bot {
+			return true
+		}
+	}
+	return false
 }
 
 type event struct {
@@ -144,12 +172,15 @@ type file struct {
 // maxChallenge bounds the challenge echoed back: Slack's are short.
 const maxChallenge = 256
 
-// Parse reads the URL check Slack sends when a Request URL is saved, and new
-// messages; on the interactivity route, a tap on an approval's button and the
-// decline modal's submission. Edits, deletes, joins and our own bot's messages are nothing to
-// do, and so is a message at the top of a channel that does not name the
-// bot: a mention there starts a thread, so no conversation would ever read
-// what was said around it.
+// Parse reads the URL check Slack sends when a Request URL is saved, and
+// new messages; on the interactivity route, a tap on an approval's button
+// and the decline modal's submission. Edits, deletes, joins and our own
+// bot's messages are nothing to do, and so is a message at the top of a
+// channel that does not name the bot: a mention there starts a thread, so
+// no conversation would ever read what was said around it.
+//
+// An event for another workspace's install of the same app is nothing to do
+// here either: it is not this channel's.
 func (provider) Parse(req gateway.WebhookRequest, creds gateway.Credentials) (gateway.Result, error) {
 	if req.Suffix == InteractivitySuffix {
 		return parseInteraction(req)
@@ -178,7 +209,7 @@ func (provider) Parse(req gateway.WebhookRequest, creds gateway.Credentials) (ga
 		return gateway.Result{}, nil
 	}
 	bot := creds.Get(KeyBotUserID)
-	if e.User == bot {
+	if e.User == bot || !env.forBot(bot) {
 		return gateway.Result{}, nil
 	}
 
