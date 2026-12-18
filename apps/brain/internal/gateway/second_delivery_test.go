@@ -7,12 +7,13 @@ import (
 )
 
 // botsOf is one channel seen through two of its bots, each speaking for an
-// agent of its own.
-func botsOf() (a, b Channel) {
+// agent of its own, as the store knows them.
+func botsOf(store *inboxStore) (a, b Channel) {
 	ch, team := uuid.New(), uuid.New()
 	botA, botB := uuid.New(), uuid.New()
 	a = Channel{ID: ch, TeamID: team, BotID: &botA, AgentID: anAgent()}
 	b = Channel{ID: ch, TeamID: team, BotID: &botB, AgentID: anAgent()}
+	store.botAgent = map[uuid.UUID]uuid.UUID{botA: *a.AgentID, botB: *b.AgentID}
 	return a, b
 }
 
@@ -24,7 +25,7 @@ func TestASecondBotsDeliveryAsksItsOwnAgent(t *testing.T) {
 	t.Parallel()
 
 	store := newInboxStore()
-	a, b := botsOf()
+	a, b := botsOf(store)
 	msg := delivery("m-1", "both of you, the invoices")
 	inbox := inboxFor(store)
 	if err := inbox.Deliver(t.Context(), a, []Delivery{msg}); err != nil {
@@ -68,7 +69,7 @@ func TestARepeatOfAnAnswerIsDropped(t *testing.T) {
 	t.Parallel()
 
 	store := newInboxStore()
-	a, b := botsOf()
+	a, b := botsOf(store)
 	msg := delivery("m-1", "yes 7K2F")
 	inbox := inboxFor(store)
 	if err := inbox.Deliver(t.Context(), a, []Delivery{msg}); err != nil {
@@ -94,7 +95,7 @@ func TestARepeatsFilesAreTombstoned(t *testing.T) {
 	t.Parallel()
 
 	store := newInboxStore()
-	a, b := botsOf()
+	a, b := botsOf(store)
 	inbox := inboxFor(store)
 	first := delivery("m-1", "the invoice")
 	first.Files = []Stored{{ObjectKey: "k-first", MediaType: "application/pdf", SizeBytes: 3, Filename: "inv.pdf"}}
@@ -141,5 +142,81 @@ func TestARepeatOnAChannelWithNoBotsIsARetry(t *testing.T) {
 	}
 	if len(store.created) != 1 {
 		t.Errorf("%d runs, want 1", len(store.created))
+	}
+}
+
+// Whoever answers a repeat decides whether it was asked already: in a
+// conversation started with an agent, that agent answers through either
+// bot, so a repeat through the other bot is the retry it is.
+func TestARepeatInAConversationOfOneAgentIsARetry(t *testing.T) {
+	t.Parallel()
+
+	store := newInboxStore()
+	a, b := botsOf(store)
+	msg := delivery("m-1", "the invoices")
+	msg.Session.Agent = a.AgentID
+	inbox := inboxFor(store)
+	if err := inbox.Deliver(t.Context(), a, []Delivery{msg}); err != nil {
+		t.Fatalf("Deliver: %v", err)
+	}
+	store.named[store.created[0].ID] = true
+	asked := len(store.asked)
+	if err := inbox.Deliver(t.Context(), b, []Delivery{msg}); err != nil {
+		t.Fatalf("Deliver through b: %v", err)
+	}
+	if len(store.created) != 1 || len(store.asked) != asked {
+		t.Errorf("%d runs, %d new asks; want the conversation's agent asked once", len(store.created), len(store.asked)-asked)
+	}
+}
+
+// A repeat that no one here would answer (a bot with no agent), or that
+// comes from another chat, is dropped.
+func TestARepeatNoOneAnswersOrFromAnotherChatIsDropped(t *testing.T) {
+	t.Parallel()
+
+	for name, change := range map[string]func(b *Channel, m *Delivery){
+		"no agent":     func(b *Channel, _ *Delivery) { b.AgentID = nil },
+		"another chat": func(_ *Channel, m *Delivery) { m.Session.Ref = "c-2" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			store := newInboxStore()
+			a, b := botsOf(store)
+			msg := delivery("m-1", "hello")
+			inbox := inboxFor(store)
+			if err := inbox.Deliver(t.Context(), a, []Delivery{msg}); err != nil {
+				t.Fatalf("Deliver: %v", err)
+			}
+			store.named[store.created[0].ID] = true
+			again := msg
+			change(&b, &again)
+			asked := len(store.asked)
+			if err := inbox.Deliver(t.Context(), b, []Delivery{again}); err != nil {
+				t.Fatalf("Deliver through b: %v", err)
+			}
+			if len(store.created) != 1 || len(store.asked) != asked {
+				t.Errorf("%d runs, %d new asks; want the repeat dropped", len(store.created), len(store.asked)-asked)
+			}
+		})
+	}
+}
+
+// A retry of a message that asked no one (in a group, naming no bot) is
+// decided again as the first was, and asks no one again.
+func TestARetryOfAMessageThatAskedNoOneAsksNoOne(t *testing.T) {
+	t.Parallel()
+
+	store := newInboxStore()
+	a, _ := botsOf(store)
+	msg := delivery("m-1", "morning all")
+	msg.Session = Session{Ref: "g-1", Kind: SessionGroup}
+	inbox := inboxFor(store)
+	for range 2 {
+		if err := inbox.Deliver(t.Context(), a, []Delivery{msg}); err != nil {
+			t.Fatalf("Deliver: %v", err)
+		}
+	}
+	if len(store.stored) != 1 || len(store.created) != 0 || len(store.asked) != 0 {
+		t.Errorf("%d messages, %d runs, %d asks; want one message asking no one", len(store.stored), len(store.created), len(store.asked))
 	}
 }

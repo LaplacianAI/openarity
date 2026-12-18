@@ -23,6 +23,15 @@ func (s Self) is(j types.JID) bool {
 		(!s.LID.IsEmpty() && j.User == s.LID.User && j.Server == s.LID.Server)
 }
 
+// Words is what a message says, as Map reads it: its text or caption.
+func Words(m *events.Message) string {
+	if m == nil || m.Message == nil {
+		return ""
+	}
+	text, _ := body(m.Message)
+	return text
+}
+
 // Map turns a message the linked device received into an Inbound, or false
 // for one that is not kept:
 //
@@ -48,15 +57,6 @@ func (s Self) is(j types.JID) bool {
 // other channels link too: every message reaches each of them, so the word
 // is what everyone's message must hold, not only the owner's, or each
 // channel would answer each stranger.
-// Words is what a message says, as Map reads it: its text or caption.
-func Words(m *events.Message) string {
-	if m == nil || m.Message == nil {
-		return ""
-	}
-	text, _ := body(m.Message)
-	return text
-}
-
 func Map(m *events.Message, self Self, trigger string, historical, shared bool) (gateway.Inbound, bool) {
 	if m == nil || m.Message == nil || m.IsEdit {
 		return gateway.Inbound{}, false

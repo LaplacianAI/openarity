@@ -928,18 +928,39 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   run already names, so steers, catch-ups and consumption agree on whose it
   is. `messages.asks` and `consumed_by` are still written (the first run to
   take it), so a message from before the table, with no ask row, is taken by
-  any run of its session as before, every read takes either record, and a
-  rollback is a revert of code alone; no backfill. A platform's second
-  delivery of a stored message (Slack sends a thread's event to each app in
-  it) asks its own bot's agent, unless that agent is asked of it already,
-  the message was an answer or a choice, or the channel has no bots: those
-  stay the retries they are, and the repeat's fetched files are tombstoned.
-  A run is one per message per agent (`runs_message_transcript_key`), where
-  it was one per message. On WhatsApp the channel's bots share its one
-  device: a message goes to each bot whose word it holds, else to the one
-  with no word, each as a delivery of its own. Rejected: `consumed_by` as an
-  array (no per-agent pending state, every reader changes anyway) and a
-  message row per bot (a thread would show each message twice).
+  any run of its session as before, every read takes either record, and no
+  backfill is needed. They go, with the legacy branch of
+  `ConsumeMessages`, once nothing pending at the deploy is left.
+  - A platform's second delivery of a stored message (Slack sends a
+    thread's event to each app in it) is answered as the first was when it
+    asks whoever answers it here (`answererOf`: the builder, the
+    conversation's agent, else the bot's) and that answerer is not asked of
+    it yet. A tap or an answer, a message from another chat, a bot with no
+    agent, a channel with no bots, and what was asked already, stay the
+    retries they are; the repeat's fetched files are tombstoned. A retry
+    whose first delivery asked no one (it addressed no one, or could not
+    run) is decided again as the first was, and asks no one again: there is
+    no row to say it came before.
+  - A run is one per message per agent (`runs_message_transcript_key`),
+    where it was one per message.
+  - On WhatsApp the channel's bots share its one device: a message goes to
+    each bot whose word it holds, else to the first with no word, each as a
+    delivery of its own; one that calls no bot goes to the first bot, to be
+    stored asking no one, as it was with one bot. A bot named by its word
+    that does not answer in that chat stores it asking no one; the wordless
+    bot is not asked in its place.
+  - A message pending at the deploy that later gains an ask row (a
+    delivery of it again through a bot) leaves the legacy branch, and only
+    the agent of that row takes it. With one bot per channel until the bots
+    API, that agent is the one it already asked.
+  - Rolled back, the code reads `consumed_by` alone: a message two agents'
+    runs took is the first's, and an ask still pending for a second agent
+    is lost. `20261231094100`'s Down fails while a message has started two
+    agents' runs; its comment says how to clear the later runs'
+    `message_id` and go down again.
+  Rejected: `consumed_by` as an array (no per-agent pending state, every
+  reader changes anyway) and a message row per bot (a thread would show
+  each message twice).
 - **A bot is an identity with its own credentials.** A channel's first bot
   shares the channel's id; any bot added after has an id of its own, and its
   secrets live at `teams/<team>/channels/<bot id>`. `gateway.SecretPath` is

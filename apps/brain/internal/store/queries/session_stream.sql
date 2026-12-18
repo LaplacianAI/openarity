@@ -73,15 +73,16 @@ WITH asked AS (
 )
 UPDATE messages SET asks = true WHERE id = sqlc.arg('message_id')::uuid;
 
--- Whether a message already asks the agent a bot speaks for, in the
--- transcript that agent keeps in the session: a second delivery of the
--- message through that bot is then the retry it is.
--- name: MessageAsksBotsAgent :one
+-- Whether a message already asks whoever answers it on this delivery (the
+-- builder, else the agent: the gateway's answererOf), in the transcript that
+-- answerer keeps in the session: a second delivery of the message is then
+-- the retry it is.
+-- name: MessageAsksAnswerer :one
 SELECT EXISTS (
     SELECT 1 FROM message_asks a
     WHERE a.message_id = sqlc.arg('message_id')::uuid
-      AND a.transcript = (SELECT agent_transcript(sqlc.arg('session_id')::uuid, b.agent_id, false, false)
-                          FROM bots b WHERE b.id = sqlc.arg('bot_id')::uuid)
+      AND a.transcript = agent_transcript(sqlc.arg('session_id')::uuid, sqlc.narg('agent_id')::uuid,
+                                          false, sqlc.arg('builder')::bool)
 )::bool AS asked;
 
 -- A typed message the brain read as an answer to a request: kept, so a
@@ -112,6 +113,9 @@ pending AS (
       AND (sqlc.narg('up_to')::timestamptz IS NULL OR p.received_at <= sqlc.narg('up_to')::timestamptz)
       AND (EXISTS (SELECT 1 FROM message_asks a
                    WHERE a.message_id = p.id AND a.transcript = me.reads AND a.consumed_by IS NULL)
+        -- From before message_asks: asking, untaken, and asking no one by
+        -- row. Goes once every message pending at the deploy that added the
+        -- table has been taken, with messages.asks and consumed_by.
         OR (p.consumed_by IS NULL AND NOT EXISTS (SELECT 1 FROM message_asks a WHERE a.message_id = p.id)))
     ORDER BY p.session_seq
     LIMIT CASE WHEN sqlc.arg('first_only')::bool THEN 1 END

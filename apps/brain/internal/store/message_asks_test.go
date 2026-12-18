@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -187,5 +188,137 @@ func TestAMessageReadSecondGivesTheTreeASay(t *testing.T) {
 	n, err := s.CountSaidInTree(t.Context(), b.ID)
 	if err != nil || n != 1 {
 		t.Errorf("CountSaidInTree = %d, %v; want 2 said less the 1 read", n, err)
+	}
+}
+
+// first_only takes the oldest message that asks the run's agent, and up_to
+// leaves out what came after it, among messages that ask by row.
+func TestFirstOnlyAndUpToReadTheAgentsOwnAsks(t *testing.T) {
+	t.Parallel()
+	s := queryStore(t)
+	f := newStreamFixture(t, s)
+	a := createRun(t, s, f.runFixture)
+	var ms []uuid.UUID
+	for _, text := range []string{"one", "two", "three"} {
+		m := f.say(t, s, text, false)
+		askOf(t, s, m, a.ID)
+		ms = append(ms, m)
+	}
+	cut := scalar[time.Time](t, s, `SELECT received_at FROM messages WHERE id = $1`, ms[1])
+	exec(t, s, `UPDATE messages SET received_at = $2::timestamptz + interval '1 minute' WHERE id = $1`, ms[2], cut)
+	if n, err := s.ConsumeMessages(t.Context(), db.ConsumeMessagesParams{RunID: a.ID, FirstOnly: true}); err != nil || n != 1 {
+		t.Fatalf("first_only took %d, %v", n, err)
+	}
+	if by := readerOf(t, s, ms[0]); by == nil || *by != a.ID {
+		t.Errorf("first_only took another than the oldest")
+	}
+	if _, err := s.ConsumeMessages(t.Context(), db.ConsumeMessagesParams{RunID: a.ID, UpTo: &cut}); err != nil {
+		t.Fatal(err)
+	}
+	if by := readerOf(t, s, ms[1]); by == nil || *by != a.ID {
+		t.Errorf("up_to left out a message received by then")
+	}
+	if by := readerOf(t, s, ms[2]); by != nil {
+		t.Errorf("up_to took a message received after it")
+	}
+}
+
+// A run deleted puts what it took back as pending, by its ask, for the
+// agent's next run.
+func TestARunDeletedLeavesItsAskPending(t *testing.T) {
+	t.Parallel()
+	s := queryStore(t)
+	f := newStreamFixture(t, s)
+	a := createRun(t, s, f.runFixture)
+	m := f.say(t, s, "status?", false)
+	askOf(t, s, m, a.ID)
+	consume(t, s, a.ID, &m)
+	exec(t, s, `DELETE FROM runs WHERE id = $1`, a.ID)
+	if n := scalar[int](t, s, `SELECT count(*) FROM message_asks WHERE message_id = $1 AND consumed_by IS NULL`, m); n != 1 {
+		t.Errorf("%d pending asks after the run went, want 1", n)
+	}
+}
+
+// Whether a message asks whoever answers here: the agent it was asked of, in
+// this conversation; not another agent, nor the builder.
+func TestWhetherAMessageAsksItsAnswerer(t *testing.T) {
+	t.Parallel()
+	s := queryStore(t)
+	f := newStreamFixture(t, s)
+	a := createRun(t, s, f.runFixture)
+	m := f.say(t, s, "status?", false)
+	askOf(t, s, m, a.ID)
+	other := insertAgent(t, s, f.team, "auditor")
+	for _, c := range []struct {
+		name    string
+		agent   *uuid.UUID
+		builder bool
+		want    bool
+	}{
+		{"its agent", &f.agent, false, true},
+		{"another agent", &other, false, false},
+		{"the builder", nil, true, false},
+	} {
+		got, err := s.MessageAsksAnswerer(t.Context(), db.MessageAsksAnswererParams{
+			MessageID: m, SessionID: f.session, AgentID: c.agent, Builder: c.builder,
+		})
+		if err != nil || got != c.want {
+			t.Errorf("%s: asked = %v, %v; want %v", c.name, got, err, c.want)
+		}
+	}
+}
+
+// Two runs of one tree taking at once take each ask once.
+func TestTwoRunsOfOneTreeTakeAnAskOnce(t *testing.T) {
+	t.Parallel()
+	s := queryStore(t)
+	c := newConversation(t, s, "tree-takes")
+	root := c.working(t, s, "m1")
+	child := delegateOf(t, s, root, "billing")
+	m := c.says(t, s, "m2", "status?")
+	askOf(t, s, m, root.ID)
+	took := make(chan int64, 2)
+	for _, run := range []uuid.UUID{root.ID, child} {
+		go func() {
+			n, err := s.ConsumeMessages(t.Context(), db.ConsumeMessagesParams{RunID: run, Only: &m})
+			if err != nil {
+				t.Error(err)
+			}
+			took <- n
+		}()
+	}
+	if total := <-took + <-took; total != 1 {
+		t.Errorf("taken %d times, want once", total)
+	}
+}
+
+// In a builder's conversation the builder is who a message asks: asked of
+// it, the message asks the builder, not the conversation's agent.
+func TestWhetherAMessageAsksTheBuilder(t *testing.T) {
+	t.Parallel()
+	s := queryStore(t)
+	f := newStreamFixture(t, s)
+	exec(t, s, `UPDATE sessions SET builder = true WHERE id = $1`, f.session)
+	m := f.say(t, s, "build me a page", false)
+	b := channelRunFor(t, s, f, m)
+	if !b.Builder {
+		t.Fatalf("run = %+v, want the builder's", b)
+	}
+	askOf(t, s, m, b.ID)
+	for _, c := range []struct {
+		name    string
+		agent   *uuid.UUID
+		builder bool
+		want    bool
+	}{
+		{"the builder", nil, true, true},
+		{"the conversation's agent", &f.agent, false, false},
+	} {
+		got, err := s.MessageAsksAnswerer(t.Context(), db.MessageAsksAnswererParams{
+			MessageID: m, SessionID: f.session, AgentID: c.agent, Builder: c.builder,
+		})
+		if err != nil || got != c.want {
+			t.Errorf("%s: asked = %v, %v; want %v", c.name, got, err, c.want)
+		}
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"math/rand/v2"
 	"sync"
@@ -257,7 +258,7 @@ func (a *Accounts) held(ctx context.Context, rows []db.LeaseWhatsAppAccountsRow)
 		if c == nil {
 			c = a.open(ctx, r)
 		}
-		c.setSettings(settingsOf(r))
+		c.setSettings(settingsOf(a.logger, r))
 		if r.PairSeq > r.PairSeen {
 			c.pair(ctx, r)
 		}
@@ -265,24 +266,33 @@ func (a *Accounts) held(ctx context.Context, rows []db.LeaseWhatsAppAccountsRow)
 }
 
 // settingsOf is what a lease says about answering on its channel.
-func settingsOf(r db.LeaseWhatsAppAccountsRow) settings {
+func settingsOf(logger *slog.Logger, r db.LeaseWhatsAppAccountsRow) settings {
+	others, err := othersOf(r)
+	if err != nil {
+		// The first bot answers for the channel meanwhile; the next lease
+		// reads them again.
+		logger.Error("whatsapp: the channel's other bots could not be read; only its first answers",
+			"channel_id", r.ChannelID, "error", err)
+	}
 	return settings{
 		notifyStrangers: r.NotifyStrangers, botID: r.BotID, answersIn: r.AnswersIn, triggerWord: r.TriggerWord,
-		agentID: r.AgentID, sharedWords: r.SharedWords, others: othersOf(r),
+		agentID: r.AgentID, sharedWords: r.SharedWords, others: others,
 	}
 }
 
-// othersOf is the channel's other bots, as the lease carries them; none
-// when they cannot be read, which the first bot answers for meanwhile.
-func othersOf(r db.LeaseWhatsAppAccountsRow) []db.Bot {
+// othersOf is the channel's other bots, as the lease carries them.
+func othersOf(r db.LeaseWhatsAppAccountsRow) ([]db.Bot, error) {
 	var rows []struct {
 		ID          uuid.UUID  `json:"id"`
 		AgentID     *uuid.UUID `json:"agent_id"`
 		AnswersIn   string     `json:"answers_in"`
 		TriggerWord *string    `json:"trigger_word"`
 	}
-	if len(r.OtherBots) == 0 || json.Unmarshal(r.OtherBots, &rows) != nil {
-		return nil
+	if len(r.OtherBots) == 0 {
+		return nil, nil
+	}
+	if err := json.Unmarshal(r.OtherBots, &rows); err != nil {
+		return nil, fmt.Errorf("the lease's other bots: %w", err)
 	}
 	out := make([]db.Bot, 0, len(rows))
 	for _, b := range rows {
@@ -291,12 +301,12 @@ func othersOf(r db.LeaseWhatsAppAccountsRow) []db.Bot {
 			AnswersIn: b.AnswersIn, TriggerWord: b.TriggerWord,
 		})
 	}
-	return out
+	return out, nil
 }
 
 // open starts holding a channel, connecting the device it was linked to.
 func (a *Accounts) open(ctx context.Context, r db.LeaseWhatsAppAccountsRow) *conn {
-	c := a.newConn(ctx, db.Channel{ID: r.ChannelID, TeamID: r.TeamID}, settingsOf(r))
+	c := a.newConn(ctx, db.Channel{ID: r.ChannelID, TeamID: r.TeamID}, settingsOf(a.logger, r))
 	a.mu.Lock()
 	a.conns[r.ChannelID] = c
 	a.mu.Unlock()

@@ -227,6 +227,9 @@ pending AS (
       AND ($3::timestamptz IS NULL OR p.received_at <= $3::timestamptz)
       AND (EXISTS (SELECT 1 FROM message_asks a
                    WHERE a.message_id = p.id AND a.transcript = me.reads AND a.consumed_by IS NULL)
+        -- From before message_asks: asking, untaken, and asking no one by
+        -- row. Goes once every message pending at the deploy that added the
+        -- table has been taken, with messages.asks and consumed_by.
         OR (p.consumed_by IS NULL AND NOT EXISTS (SELECT 1 FROM message_asks a WHERE a.message_id = p.id)))
     ORDER BY p.session_seq
     LIMIT CASE WHEN $4::bool THEN 1 END
@@ -665,26 +668,33 @@ func (q *Queries) MarkMessageAsks(ctx context.Context, arg MarkMessageAsksParams
 	return err
 }
 
-const messageAsksBotsAgent = `-- name: MessageAsksBotsAgent :one
+const messageAsksAnswerer = `-- name: MessageAsksAnswerer :one
 SELECT EXISTS (
     SELECT 1 FROM message_asks a
     WHERE a.message_id = $1::uuid
-      AND a.transcript = (SELECT agent_transcript($2::uuid, b.agent_id, false, false)
-                          FROM bots b WHERE b.id = $3::uuid)
+      AND a.transcript = agent_transcript($2::uuid, $3::uuid,
+                                          false, $4::bool)
 )::bool AS asked
 `
 
-type MessageAsksBotsAgentParams struct {
+type MessageAsksAnswererParams struct {
 	MessageID uuid.UUID
 	SessionID uuid.UUID
-	BotID     uuid.UUID
+	AgentID   *uuid.UUID
+	Builder   bool
 }
 
-// Whether a message already asks the agent a bot speaks for, in the
-// transcript that agent keeps in the session: a second delivery of the
-// message through that bot is then the retry it is.
-func (q *Queries) MessageAsksBotsAgent(ctx context.Context, arg MessageAsksBotsAgentParams) (bool, error) {
-	row := q.db.QueryRow(ctx, messageAsksBotsAgent, arg.MessageID, arg.SessionID, arg.BotID)
+// Whether a message already asks whoever answers it on this delivery (the
+// builder, else the agent: the gateway's answererOf), in the transcript that
+// answerer keeps in the session: a second delivery of the message is then
+// the retry it is.
+func (q *Queries) MessageAsksAnswerer(ctx context.Context, arg MessageAsksAnswererParams) (bool, error) {
+	row := q.db.QueryRow(ctx, messageAsksAnswerer,
+		arg.MessageID,
+		arg.SessionID,
+		arg.AgentID,
+		arg.Builder,
+	)
 	var asked bool
 	err := row.Scan(&asked)
 	return asked, err

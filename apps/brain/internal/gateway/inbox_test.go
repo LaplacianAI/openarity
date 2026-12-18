@@ -121,11 +121,13 @@ type inboxStore struct {
 	// agents each message asks.
 	runBot    map[uuid.UUID]uuid.UUID
 	askedBots map[uuid.UUID]map[uuid.UUID]bool
-	created   []db.CreateChannelRunParams
-	mayNot    bool
-	noModel   bool
-	runErr    error
-	inTx      bool
+	// botAgent is the agent each bot speaks for, as a test set it.
+	botAgent map[uuid.UUID]uuid.UUID
+	created  []db.CreateChannelRunParams
+	mayNot   bool
+	noModel  bool
+	runErr   error
+	inTx     bool
 }
 
 func newInboxStore() *inboxStore {
@@ -335,8 +337,18 @@ func (f *inboxStore) GetStoredMessage(_ context.Context, arg db.GetStoredMessage
 	return db.GetStoredMessageRow{ID: f.ids[key], SessionID: m.SessionID, Answer: m.Answer, Chose: m.Choice != nil}, nil
 }
 
-func (f *inboxStore) MessageAsksBotsAgent(_ context.Context, arg db.MessageAsksBotsAgentParams) (bool, error) {
-	return f.askedBots[arg.MessageID][arg.BotID], nil
+// MessageAsksAnswerer is whether the message asks the agent the delivery's
+// answerer is, as MarkMessageAsks recorded it by the run's bot's agent.
+func (f *inboxStore) MessageAsksAnswerer(_ context.Context, arg db.MessageAsksAnswererParams) (bool, error) {
+	if arg.AgentID == nil {
+		return false, nil
+	}
+	for bot := range f.askedBots[arg.MessageID] {
+		if f.botAgent[bot] == *arg.AgentID {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // MarkMessageAnswer is a typed answer marked: the fake answers no typed
