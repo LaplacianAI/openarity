@@ -23,13 +23,11 @@ type BotStore interface {
 	GetAgent(ctx context.Context, id uuid.UUID) (db.Agent, error)
 	AgentHasBotHere(ctx context.Context, arg db.AgentHasBotHereParams) (bool, error)
 	// AddBot adds a bot with an id of its own; ChangeBot changes one. Both
-	// check the account its credentials are in against the channel's, a
-	// word with check, and that no other bot on the platform is its user,
-	// with the channel and its number held; after runs before they commit.
-	AddBot(ctx context.Context, arg db.CreateAddedBotParams, account string, check store.WordCheck,
-		after func(db.Bot) error) (db.Bot, error)
-	ChangeBot(ctx context.Context, channel uuid.UUID, arg db.UpdateBotParams, account string, check store.WordCheck,
-		after func(db.Bot) error) (db.Bot, error)
+	// hold the channel and its number, check what the guard says (the
+	// account, the word) and that no other bot on the platform is its user,
+	// and run the guard's After before they commit.
+	AddBot(ctx context.Context, arg db.CreateAddedBotParams, g store.BotGuard) (db.Bot, error)
+	ChangeBot(ctx context.Context, channel uuid.UUID, arg db.UpdateBotParams, g store.BotGuard) (db.Bot, error)
 	ListChannelBots(ctx context.Context, arg db.ListChannelBotsParams) ([]db.ListChannelBotsRow, error)
 	GetChannelBot(ctx context.Context, arg db.GetChannelBotParams) (db.GetChannelBotRow, error)
 	DeleteAddedBot(ctx context.Context, arg db.DeleteAddedBotParams) (int64, error)
@@ -111,11 +109,11 @@ type botFields struct {
 	word      *string
 }
 
-// botFields checks what a bot request names, all but its credentials, for a
+// checkBotFields checks what a bot request names, all but its credentials, for a
 // channel: the agent is the team's, the name fits, and where it answers and
 // its word are ones the platform takes. Nothing here asks the platform. A
 // refusal is written to w.
-func (h *handler) botFields(w http.ResponseWriter, r *http.Request, ch db.Channel, req botRequest) (botFields, bool) {
+func (h *handler) checkBotFields(w http.ResponseWriter, r *http.Request, ch db.Channel, req botRequest) (botFields, bool) {
 	var f botFields
 	if req.AgentID != nil {
 		a, ok := h.agentOf(w, r, ch.TeamID, *req.AgentID)
@@ -207,11 +205,18 @@ type secretStoreError struct{ err error }
 func (e *secretStoreError) Error() string { return "the secret store: " + e.err.Error() }
 func (e *secretStoreError) Unwrap() error { return e.err }
 
+// secretWriteTimeout bounds a bot's secret write, which runs with its
+// channel and number held: a slow secret store holds up other changes of
+// the channel for no longer than this, never its messages.
+const secretWriteTimeout = 5 * time.Second
+
 // keepSecret writes a bot's credentials in one write, before its row
 // commits: a store that keeps a path as one secret would keep only the last
 // of several writes, and a failure leaves the row as it was.
 func (h *handler) keepSecret(ctx context.Context, team uuid.UUID, creds map[string]string) func(db.Bot) error {
 	return func(b db.Bot) error {
+		ctx, cancel := context.WithTimeout(ctx, secretWriteTimeout)
+		defer cancel()
 		if err := h.secrets.PutAll(ctx, gateway.BotSecretPath(team, b.ID), creds); err != nil {
 			return &secretStoreError{err: err}
 		}
@@ -238,7 +243,7 @@ func (h *handler) addBot(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "agent_id is required: every bot speaks for an agent", http.StatusBadRequest)
 		return
 	}
-	f, ok := h.botFields(w, r, ch, req)
+	f, ok := h.checkBotFields(w, r, ch, req)
 	if !ok || !h.agentFree(w, r, ch, f.agent.ID) || !h.signingSecretSent(w, ch.Provider, req.SigningSecret, "bot") {
 		return
 	}
@@ -246,7 +251,7 @@ func (h *handler) addBot(w http.ResponseWriter, r *http.Request) {
 	if f.name != nil {
 		name = *f.name
 	}
-	secret, generated, ok := h.signingSecret(w, req.SigningSecret)
+	secret, ok := h.signingSecret(w, req.SigningSecret)
 	if !ok {
 		return
 	}
@@ -254,7 +259,7 @@ func (h *handler) addBot(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	got.creds[gateway.KeySigning] = secret
+	got.creds[gateway.KeySigning] = secret.value
 
 	arg := db.CreateAddedBotParams{
 		TeamID: ch.TeamID, ChannelID: ch.ID, AgentID: &f.agent.ID, Name: name, AnswersIn: f.answersIn, TriggerWord: f.word,
@@ -262,8 +267,10 @@ func (h *handler) addBot(w http.ResponseWriter, r *http.Request) {
 	if got.who.Bot != "" {
 		arg.BotRef = &got.who.Bot
 	}
-	made, err := h.store.AddBot(r.Context(), arg, got.who.Account, h.wordCheck(ch.Provider, f.word, true),
-		h.keepSecret(r.Context(), ch.TeamID, got.creds))
+	made, err := h.store.AddBot(r.Context(), arg, store.BotGuard{
+		Account: got.who.Account, Check: h.wordCheck(ch.Provider, f.word, true),
+		After: h.keepSecret(r.Context(), ch.TeamID, got.creds),
+	})
 	if err != nil {
 		h.botFailed(w, u, err, "the bot was not added")
 		return
@@ -271,12 +278,12 @@ func (h *handler) addBot(w http.ResponseWriter, r *http.Request) {
 
 	t := botTarget{ch.Provider, ch.TeamID, made.ID}
 	out := addedBot{botView: h.viewBot(ch, made, f.agent.Name), Warnings: got.warnings}
-	if generated {
-		out.SigningSecret = secret
+	if secret.generated {
+		out.SigningSecret = secret.value
 	}
 	// The bots tombstone queues its secret path for the purge.
 	undo := func(ctx context.Context) {
-		if _, err := h.store.DeleteAddedBot(ctx, db.DeleteAddedBotParams{ID: made.ID, ChannelID: ch.ID, TeamID: ch.TeamID}); err != nil {
+		if _, err := h.dropBot(ctx, ch, made.ID); err != nil {
 			h.logger.ErrorContext(ctx, "a bot that could not be connected was left behind", "bot_id", made.ID, "error", err)
 		}
 	}
@@ -289,8 +296,9 @@ func (h *handler) addBot(w http.ResponseWriter, r *http.Request) {
 // changeBot changes what it is sent and nothing else. New credentials are
 // checked with the platform as a new bot's are, must be in the channel's
 // account, and are written, keeping the signing secret unless a new one is
-// sent, before the row's change commits; a bot given another platform user
-// lets the old one go.
+// sent, before the row's change commits. A bot given another platform user
+// lets the old one go once the change is in, then the platform is pointed
+// at the new.
 func (h *handler) changeBot(w http.ResponseWriter, r *http.Request) {
 	u := api.Caller(r)
 	ch, cur, ok := h.botInChannel(w, r)
@@ -306,7 +314,7 @@ func (h *handler) changeBot(w http.ResponseWriter, r *http.Request) {
 			http.StatusBadRequest)
 		return
 	}
-	f, ok := h.botFields(w, r, ch, req)
+	f, ok := h.checkBotFields(w, r, ch, req)
 	if !ok {
 		return
 	}
@@ -322,67 +330,103 @@ func (h *handler) changeBot(w http.ResponseWriter, r *http.Request) {
 	}
 
 	t := botTarget{ch.Provider, ch.TeamID, cur.Bot.ID}
-	var got checked
-	var after func(db.Bot) error
-	var old gateway.Credentials
+	g := store.BotGuard{Check: h.wordCheck(ch.Provider, f.word, false)}
+	var c *credentialChange
 	if req.Credentials != nil || req.SigningSecret != nil {
-		if got, ok = h.newCredentials(w, r, t, req); !ok {
+		if c, ok = h.credentialChange(w, r, t, req); !ok {
 			return
 		}
-		if got.who.Bot != "" {
-			arg.BotRef = &got.who.Bot
-			// Another platform user: the old one is let go once the new is
-			// pointed here, so it stops posting to this hook.
-			if cur.Bot.BotRef != nil && *cur.Bot.BotRef != got.who.Bot {
-				old, _ = h.botCreds(r.Context(), t)
-			}
+		g.Account, g.After = c.got.who.Account, c.write(h, r.Context(), ch.TeamID)
+		if c.got.who.Bot != "" {
+			arg.BotRef = &c.got.who.Bot
 		}
-		after = h.keepSecret(r.Context(), ch.TeamID, got.creds)
 	}
-	changed, err := h.store.ChangeBot(r.Context(), ch.ID, arg, got.who.Account, h.wordCheck(ch.Provider, f.word, false), after)
+	changed, err := h.store.ChangeBot(r.Context(), ch.ID, arg, g)
 	if err != nil {
+		if c != nil && c.written {
+			h.putBack(r.Context(), t, c.prev)
+		}
 		h.botFailed(w, u, err, "the bot is unchanged")
 		return
 	}
-	out := addedBot{botView: h.viewBot(ch, changed, agentName), Warnings: got.warnings}
-	if got.creds != nil {
-		if out.Connected, ok = h.connect(w, r, t, out.HookURL, got.creds, nil); !ok {
-			return
+	out := addedBot{botView: h.viewBot(ch, changed, agentName)}
+	if c != nil {
+		out.Warnings = c.got.warnings
+		// Another platform user: the old one is let go now, so it stops
+		// posting to this hook whether or not the new one is pointed here.
+		if cur.Bot.BotRef != nil && c.got.who.Bot != "" && *cur.Bot.BotRef != c.got.who.Bot {
+			ctx, cancel := detached(r.Context())
+			h.disconnectWith(ctx, t, c.prev)
+			cancel()
 		}
-		if old != nil {
-			h.disconnectWith(r.Context(), t, old)
+		if out.Connected, ok = h.connect(w, r, t, out.HookURL, c.got.creds, nil); !ok {
+			return
 		}
 	}
 	api.WriteJSON(w, h.logger, http.StatusOK, out)
 }
 
-// newCredentials is a bot's credentials after a change: what was sent,
-// checked with the platform, and the signing secret it has unless a new one
-// was sent with them.
-func (h *handler) newCredentials(w http.ResponseWriter, r *http.Request, t botTarget, req botRequest) (checked, bool) {
+// credentialChange is new credentials for a bot: checked with the platform,
+// with the signing secret it keeps unless a new one was sent; the secret it
+// had, all of it, to put back should the change not commit and to let its
+// old platform user go; and whether the new was written.
+type credentialChange struct {
+	got     checked
+	prev    gateway.Credentials
+	written bool
+}
+
+// credentialChange reads a bot's secret and checks what was sent to replace
+// it. The secret is read first: without it the change could not be put
+// back, so none is made.
+func (h *handler) credentialChange(w http.ResponseWriter, r *http.Request, t botTarget, req botRequest) (*credentialChange, bool) {
 	if req.Credentials == nil {
 		http.Error(w, "send credentials with a new signing_secret: the two are kept together", http.StatusBadRequest)
-		return checked{}, false
+		return nil, false
+	}
+	prev, err := h.readSecret(r.Context(), t)
+	if err != nil {
+		api.Fail(w, h.logger, api.Caller(r), "failed to read the bot's secret", err)
+		return nil, false
 	}
 	got, ok := h.credentials(w, r, t.provider, req.Credentials)
 	if !ok {
-		return checked{}, false
+		return nil, false
 	}
+	got.creds[gateway.KeySigning] = prev[gateway.KeySigning]
 	if req.SigningSecret != nil {
-		secret, _, ok := h.signingSecret(w, req.SigningSecret)
+		secret, ok := h.signingSecret(w, req.SigningSecret)
 		if !ok {
-			return checked{}, false
+			return nil, false
 		}
-		got.creds[gateway.KeySigning] = secret
-		return got, true
+		got.creds[gateway.KeySigning] = secret.value
 	}
-	old, err := h.secrets.Get(r.Context(), gateway.BotSecretPath(t.team, t.id), gateway.KeySigning)
-	if err != nil {
-		api.Fail(w, h.logger, api.Caller(r), "failed to read the bot's signing secret", err)
-		return checked{}, false
+	return &credentialChange{got: got, prev: prev}, true
+}
+
+// write is the secret write that commits with the bot's change, noting it
+// was tried: a write that failed part way is put back too.
+func (c *credentialChange) write(h *handler, ctx context.Context, team uuid.UUID) func(db.Bot) error {
+	keep := h.keepSecret(ctx, team, c.got.creds)
+	return func(b db.Bot) error {
+		c.written = true
+		return keep(b)
 	}
-	got.creds[gateway.KeySigning] = old
-	return got, true
+}
+
+// putBack writes a bot's old secret again, after its change wrote the new
+// one and then did not commit. Logged when it cannot.
+func (h *handler) putBack(ctx context.Context, t botTarget, prev gateway.Credentials) {
+	ctx, cancel := detached(ctx)
+	defer cancel()
+	if err := h.secrets.PutAll(ctx, gateway.BotSecretPath(t.team, t.id), prev); err != nil {
+		h.logger.ErrorContext(ctx, "a bot whose change did not commit keeps its new secret", "bot_id", t.id, "error", err)
+	}
+}
+
+// dropBot deletes a bot added after the channel's first: the number deleted.
+func (h *handler) dropBot(ctx context.Context, ch db.Channel, id uuid.UUID) (int64, error) {
+	return h.store.DeleteAddedBot(ctx, db.DeleteAddedBotParams{ID: id, ChannelID: ch.ID, TeamID: ch.TeamID})
 }
 
 // removeBot removes a bot, then tells its platform to stop posting to it,
@@ -401,7 +445,7 @@ func (h *handler) removeBot(w http.ResponseWriter, r *http.Request) {
 	}
 	t := botTarget{ch.Provider, ch.TeamID, cur.Bot.ID}
 	creds, held := h.botCreds(r.Context(), t)
-	n, err := h.store.DeleteAddedBot(r.Context(), db.DeleteAddedBotParams{ID: cur.Bot.ID, ChannelID: ch.ID, TeamID: ch.TeamID})
+	n, err := h.dropBot(r.Context(), ch, cur.Bot.ID)
 	switch {
 	case err != nil:
 		api.Fail(w, h.logger, api.Caller(r), "failed to remove the bot", err)
@@ -411,24 +455,52 @@ func (h *handler) removeBot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if held {
-		h.disconnectWith(r.Context(), t, creds)
+		ctx, cancel := detached(r.Context())
+		defer cancel()
+		h.disconnectWith(ctx, t, creds)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// disconnectAll tells the platform to stop posting to each of a channel's
-// bots, before the channel and its bots go.
-func (h *handler) disconnectAll(ctx context.Context, ch db.Channel) {
+// leaving is a bot about to go, with the credentials to tell its platform.
+type leaving struct {
+	t     botTarget
+	creds gateway.Credentials
+}
+
+// botsLeaving reads, before a channel goes, the credentials of each of its
+// bots its platform can be told to stop posting to. Best effort: a bot
+// added between this and the delete is not told, nor one whose credentials
+// cannot be read (logged); its platform's posts are refused at the webhook.
+func (h *handler) botsLeaving(ctx context.Context, ch db.Channel) []leaving {
 	if _, can := h.providers.Connector(ch.Provider); !can {
-		return
+		return nil
 	}
 	ids, err := h.store.ListChannelBotIDs(ctx, ch.ID)
 	if err != nil {
 		h.logger.WarnContext(ctx, "could not list a channel's bots to disconnect them", "channel_id", ch.ID, "error", err)
+		return nil
+	}
+	var out []leaving
+	for _, id := range ids {
+		t := botTarget{ch.Provider, ch.TeamID, id}
+		if creds, ok := h.botCreds(ctx, t); ok {
+			out = append(out, leaving{t, creds})
+		}
+	}
+	return out
+}
+
+// disconnectAll tells each platform to stop posting to bots gone, within
+// one bound for them all, whether or not the caller still waits.
+func (h *handler) disconnectAll(ctx context.Context, gone []leaving) {
+	if len(gone) == 0 {
 		return
 	}
-	for _, id := range ids {
-		h.disconnect(ctx, botTarget{ch.Provider, ch.TeamID, id})
+	ctx, cancel := detached(ctx)
+	defer cancel()
+	for _, b := range gone {
+		h.disconnectWith(ctx, b.t, b.creds)
 	}
 }
 

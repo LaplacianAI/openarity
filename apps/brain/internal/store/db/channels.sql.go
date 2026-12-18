@@ -35,6 +35,7 @@ func (q *Queries) AgentHasBotHere(ctx context.Context, arg AgentHasBotHereParams
 const botRefTaken = `-- name: BotRefTaken :one
 SELECT EXISTS (
     SELECT 1 FROM bots b JOIN channels c ON c.id = b.channel_id
+    JOIN teams t ON t.id = c.team_id AND t.deleted_at IS NULL
     WHERE c.provider = $1::text AND b.bot_ref = $2::text
       AND b.id <> $3::uuid
 )::bool AS taken
@@ -46,7 +47,9 @@ type BotRefTakenParams struct {
 	Except   uuid.UUID
 }
 
-// Whether another bot on the platform is this user already.
+// Whether another bot on the platform is this user already. A deleted
+// team's bots are not: its webhooks are refused, and its channels wait only
+// for the purge.
 func (q *Queries) BotRefTaken(ctx context.Context, arg BotRefTakenParams) (bool, error) {
 	row := q.db.QueryRow(ctx, botRefTaken, arg.Provider, arg.BotRef, arg.Except)
 	var taken bool
@@ -731,10 +734,26 @@ func (q *Queries) LockChannel(ctx context.Context, id uuid.UUID) error {
 	return err
 }
 
+const lockChannelForBots = `-- name: LockChannelForBots :exec
+SELECT id FROM channels WHERE id = $1 FOR NO KEY UPDATE
+`
+
+// ShareChannel is the first lock a sender's bind takes, the channel's, and
+// its team, whose lock the bind takes next (the order in store/members.go).
+// LockChannelForBots holds a channel while one of its bots is added or
+// changed: against another such change and the channel's delete, but not
+// against a delivery's or a bind's FOR KEY SHARE (ShareChannel), so a slow
+// secret store never holds up the channel's messages.
+func (q *Queries) LockChannelForBots(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, lockChannelForBots, id)
+	return err
+}
+
 const setBotRef = `-- name: SetBotRef :execrows
 UPDATE bots b SET bot_ref = $1::text
 WHERE b.id = $2 AND b.bot_ref IS NULL
   AND NOT EXISTS (SELECT 1 FROM bots o JOIN channels oc ON oc.id = o.channel_id
+                  JOIN teams ot ON ot.id = oc.team_id AND ot.deleted_at IS NULL
                   WHERE o.bot_ref = $1::text AND o.id <> b.id
                     AND oc.provider = (SELECT c.provider FROM channels c WHERE c.id = b.channel_id))
 `
@@ -744,8 +763,9 @@ type SetBotRefParams struct {
 	ID     uuid.UUID
 }
 
-// A bot's own user, kept when no other bot on its platform is that user
-// already: 0 rows when it is (or the bot has one). Under LockBotRef.
+// A bot's own user, kept when no other bot on its platform, in a team not
+// deleted, is that user already: 0 rows when it is (or the bot has one).
+// Under LockBotRef.
 func (q *Queries) SetBotRef(ctx context.Context, arg SetBotRefParams) (int64, error) {
 	result, err := q.db.Exec(ctx, setBotRef, arg.BotRef, arg.ID)
 	if err != nil {
@@ -774,8 +794,6 @@ const shareChannel = `-- name: ShareChannel :one
 SELECT team_id FROM channels WHERE id = $1 FOR KEY SHARE
 `
 
-// ShareChannel is the first lock a sender's bind takes, the channel's, and
-// its team, whose lock the bind takes next (the order in store/members.go).
 func (q *Queries) ShareChannel(ctx context.Context, id uuid.UUID) (uuid.UUID, error) {
 	row := q.db.QueryRow(ctx, shareChannel, id)
 	var team_id uuid.UUID

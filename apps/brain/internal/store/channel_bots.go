@@ -22,8 +22,11 @@ func (s *Store) CreateChannelWithBot(
 	var made *db.Bot
 	err := s.InTx(ctx, func(q *db.Queries) error {
 		var err error
-		if out, err = q.CreateChannel(ctx, ch); err != nil || bot == nil {
-			return err
+		if out, err = q.CreateChannel(ctx, ch); err != nil {
+			return fmt.Errorf("create the channel: %w", err)
+		}
+		if bot == nil {
+			return nil
 		}
 		arg := *bot
 		arg.ID, arg.TeamID, arg.ChannelID, arg.Name = out.ID, out.TeamID, out.ID, out.Name
@@ -32,7 +35,7 @@ func (s *Store) CreateChannelWithBot(
 		}
 		b, err := q.CreateBot(ctx, arg)
 		if err != nil {
-			return err
+			return fmt.Errorf("create the channel's bot: %w", err)
 		}
 		made = &b
 		return nil
@@ -81,7 +84,7 @@ func updateChannelAndBot(
 	case errors.Is(err, pgx.ErrNoRows):
 		return out, nil, nil
 	case err != nil:
-		return out, nil, err
+		return out, nil, fmt.Errorf("the bot of channel %s: %w", out.ID, err)
 	}
 	return out, &b, nil
 }
@@ -111,19 +114,29 @@ func (e *OtherAccountError) Error() string {
 // runs with both held, so no change slips in between.
 type WordCheck func(siblings []db.Bot, sharers []db.ListWhatsAppSharersRow) error
 
-// AddBot adds a bot to a channel, with an id of its own. account is the
-// account its credentials are in ("" where the platform has none): the
-// channel takes it if it has none yet and refuses another
-// (*OtherAccountError). check, when given, decides on its word with the
-// number and the channel held; its own user must be no other bot's on the
-// platform (ErrBotTaken). after runs before the transaction commits, so a
-// failure there (writing its secret) adds nothing.
-func (s *Store) AddBot(
-	ctx context.Context, arg db.CreateAddedBotParams, account string, check WordCheck, after func(db.Bot) error,
-) (db.Bot, error) {
+// BotGuard is what a bot added or changed must pass, with its channel and
+// number held, and what runs before it commits.
+type BotGuard struct {
+	// Account is the account its credentials are in ("" where the platform
+	// has none, or none were sent): the channel takes it if it has none yet
+	// and refuses another (*OtherAccountError).
+	Account string
+	// Check, when given, decides on its word.
+	Check WordCheck
+	// After, when given, runs before the transaction commits, so a failure
+	// there (writing its secret) changes nothing. Should the commit itself
+	// fail after it, what After did stays: an added bot's secret is at a
+	// path no row names, and a changed bot's new secret is beside its old
+	// row until the change is sent again. The handler puts back the old.
+	After func(db.Bot) error
+}
+
+// AddBot adds a bot to a channel, with an id of its own, as g allows; its
+// own user must be no other bot's on the platform (ErrBotTaken).
+func (s *Store) AddBot(ctx context.Context, arg db.CreateAddedBotParams, g BotGuard) (db.Bot, error) {
 	var out db.Bot
 	err := s.InTx(ctx, func(q *db.Queries) error {
-		ch, err := holdForBot(ctx, q, arg.ChannelID, arg.TeamID, uuid.Nil, account, check)
+		ch, err := holdForBot(ctx, q, arg.ChannelID, arg.TeamID, uuid.Nil, g)
 		if err != nil {
 			return err
 		}
@@ -133,27 +146,22 @@ func (s *Store) AddBot(
 		if out, err = q.CreateAddedBot(ctx, arg); err != nil {
 			return fmt.Errorf("add a bot to channel %s: %w", ch.ID, err)
 		}
-		return runAfter(after, out)
+		return runAfter(g.After, out)
 	})
 	return out, err
 }
 
-// ChangeBot changes a bot of a channel, as AddBot adds one: account is the
-// account of new credentials ("" for none sent), check decides on a new
-// word, and after runs before the change commits. A bot of another channel
-// or team is pgx.ErrNoRows.
-func (s *Store) ChangeBot(
-	ctx context.Context, channel uuid.UUID, arg db.UpdateBotParams, account string, check WordCheck,
-	after func(db.Bot) error,
-) (db.Bot, error) {
+// ChangeBot changes a bot of a channel as g allows, as AddBot adds one. A
+// bot of another channel or team is pgx.ErrNoRows.
+func (s *Store) ChangeBot(ctx context.Context, channel uuid.UUID, arg db.UpdateBotParams, g BotGuard) (db.Bot, error) {
 	var out db.Bot
 	err := s.InTx(ctx, func(q *db.Queries) error {
-		ch, err := holdForBot(ctx, q, channel, arg.TeamID, arg.ID, account, check)
+		ch, err := holdForBot(ctx, q, channel, arg.TeamID, arg.ID, g)
 		if err != nil {
 			return err
 		}
 		if _, err := q.GetChannelBot(ctx, db.GetChannelBotParams{ID: arg.ID, ChannelID: channel, TeamID: arg.TeamID}); err != nil {
-			return err
+			return fmt.Errorf("bot %s of channel %s: %w", arg.ID, channel, err)
 		}
 		if err := botRefFree(ctx, q, ch.Provider, arg.BotRef, arg.ID); err != nil {
 			return err
@@ -161,7 +169,7 @@ func (s *Store) ChangeBot(
 		if out, err = q.UpdateBot(ctx, arg); err != nil {
 			return fmt.Errorf("change bot %s: %w", arg.ID, err)
 		}
-		return runAfter(after, out)
+		return runAfter(g.After, out)
 	})
 	return out, err
 }
@@ -197,10 +205,9 @@ func botRefFree(ctx context.Context, q *db.Queries, provider string, ref *string
 // them, the channel's number and then the channel, and checks what a bot
 // added or changed (except, uuid.Nil for a new one) must agree with: the
 // channel's account (the rule identify.go keeps too, for bots connected
-// before), and with check its words. It is the channel.
-func holdForBot(
-	ctx context.Context, q *db.Queries, channel, team, except uuid.UUID, account string, check WordCheck,
-) (db.Channel, error) {
+// before), and with g's check its words. It returns the channel it holds.
+func holdForBot(ctx context.Context, q *db.Queries, channel, team, except uuid.UUID, g BotGuard) (db.Channel, error) {
+	account := g.Account
 	ch, err := holdNumberAndChannel(ctx, q, channel)
 	if err != nil {
 		return ch, err
@@ -221,19 +228,24 @@ func holdForBot(
 			return ch, &OtherAccountError{Channel: *ch.AccountRef, Bot: account}
 		}
 	}
-	return ch, checkWords(ctx, q, ch.ID, except, check)
+	return ch, checkWords(ctx, q, ch.ID, except, g.Check)
 }
 
 // holdNumberAndChannel takes the channel's number, then the channel, and
-// reads it.
+// reads it. The channel is held against other changes and its delete, never
+// against its deliveries (LockChannelForBots).
 func holdNumberAndChannel(ctx context.Context, q *db.Queries, channel uuid.UUID) (db.Channel, error) {
 	if err := q.LockWhatsAppNumber(ctx, channel); err != nil {
 		return db.Channel{}, fmt.Errorf("hold the number of channel %s: %w", channel, err)
 	}
-	if err := q.LockChannel(ctx, channel); err != nil {
+	if err := q.LockChannelForBots(ctx, channel); err != nil {
 		return db.Channel{}, fmt.Errorf("hold channel %s: %w", channel, err)
 	}
-	return q.GetChannel(ctx, channel)
+	ch, err := q.GetChannel(ctx, channel)
+	if err != nil {
+		return ch, fmt.Errorf("channel %s: %w", channel, err)
+	}
+	return ch, nil
 }
 
 // checkWords runs check, when given, on the words of the channel's other
@@ -263,8 +275,11 @@ func (s *Store) NameBot(ctx context.Context, id uuid.UUID, provider, ref string)
 			return fmt.Errorf("hold bot user %s: %w", ref, err)
 		}
 		n, err := q.SetBotRef(ctx, db.SetBotRefParams{ID: id, BotRef: ref})
+		if err != nil {
+			return fmt.Errorf("keep bot %s's user: %w", id, err)
+		}
 		kept = n == 1
-		return err
+		return nil
 	})
 	return kept, err
 }

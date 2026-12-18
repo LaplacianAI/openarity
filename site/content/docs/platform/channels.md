@@ -53,15 +53,19 @@ one, shown once. A Slack app must be installed in the channel's workspace:
 the channel takes the workspace of its first bot, and a token from another
 is refused with 422 (connect it as a channel of its own). A bot is one
 connection in the whole brain: the same Telegram bot or Slack app connected
-again, in any channel of any team, is refused with 409, since it has one
-webhook. On WhatsApp the bots
+again, in any channel of any team not deleted, is refused with 409, since it
+has one webhook. On WhatsApp the bots
 share the channel's one linked device and are told apart by their words: at
 most one answers without a word, and no two words may be ones a single
 message could hold. One bot per agent per channel. A bot's agent, name,
 words and credentials change with `PATCH …/bots/{botID}`; new credentials
-are checked as a new bot's are and replace the old. `DELETE` removes a bot,
-telling Telegram to stop posting to it first; the first bot goes only with
-the channel. Deleting a channel lets every one of its bots go. Custom and
+are checked as a new bot's are and replace the old. A token for another
+Telegram bot lets the old one go as soon as the change is in; should Telegram
+then refuse to post to the new one (502), the bot keeps its new credentials
+and nothing posts to it until they are sent again, which retries. `DELETE`
+removes a bot, then tells Telegram to stop posting to it; the first bot goes
+only with the channel. Deleting a channel lets every one of its bots go once
+it is gone. Custom and
 dashboard channels have no bots: the agent comes with each message, or is
 picked when a conversation starts. The channels list says how many bots each
 channel has (`bot_count`) and the agents of its first three (`bot_agents`).

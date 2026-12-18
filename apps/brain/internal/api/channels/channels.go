@@ -162,7 +162,7 @@ func (h *handler) create(w http.ResponseWriter, r *http.Request) {
 	if !h.signingSecretSent(w, req.Provider, req.SigningSecret, "channel") {
 		return
 	}
-	secret, generated, ok := h.signingSecret(w, req.SigningSecret)
+	secret, ok := h.signingSecret(w, req.SigningSecret)
 	if !ok {
 		return
 	}
@@ -171,7 +171,7 @@ func (h *handler) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	creds := got.creds
-	creds[gateway.KeySigning] = secret
+	creds[gateway.KeySigning] = secret.value
 	if got.who.Account != "" {
 		rows.channel.AccountRef = &got.who.Account
 	}
@@ -190,7 +190,9 @@ func (h *handler) create(w http.ResponseWriter, r *http.Request) {
 	if err := h.secrets.PutAll(r.Context(),
 		gateway.ChannelSecretPath(teamID, row.ID), creds); err != nil {
 
-		if err := h.store.DeleteChannel(r.Context(), row.ID); err != nil {
+		ctx, cancel := detached(r.Context())
+		defer cancel()
+		if err := h.store.DeleteChannel(ctx, row.ID); err != nil {
 			h.logger.Error("channel row left behind with no secret",
 				"channel_id", row.ID, "error", err)
 		}
@@ -201,8 +203,8 @@ func (h *handler) create(w http.ResponseWriter, r *http.Request) {
 	}
 
 	out := created{channel: h.view(row, bot), Warnings: got.warnings}
-	if generated {
-		out.SigningSecret = secret
+	if secret.generated {
+		out.SigningSecret = secret.value
 	}
 	out.Connected, ok = h.connect(w, r, botTarget{row.Provider, row.TeamID, row.ID}, out.HookURL, creds,
 		func(ctx context.Context) { h.undo(ctx, row) })
@@ -362,39 +364,44 @@ func (h *handler) undo(ctx context.Context, row db.Channel) {
 	}
 }
 
-// botCreds reads a bot's credentials, as its platform's adapter keeps them,
-// for telling the platform to stop posting to it. false when there is no
-// platform to tell or they cannot be read (logged).
-func (h *handler) botCreds(ctx context.Context, t botTarget) (gateway.Credentials, bool) {
-	_, can := h.providers.Connector(t.provider)
+// readSecret reads a bot's secret, every key its platform's adapter keeps,
+// the signing secret among them.
+func (h *handler) readSecret(ctx context.Context, t botTarget) (gateway.Credentials, error) {
 	p, known := h.providers.Get(t.provider)
-	if !can || !known {
-		return nil, false
+	if !known {
+		return nil, fmt.Errorf("no provider %q", t.provider)
 	}
 	path := gateway.BotSecretPath(t.team, t.id)
 	creds := gateway.Credentials{}
 	for _, k := range p.Keys() {
 		v, err := h.secrets.Get(ctx, path, k)
 		if err != nil {
-			h.logger.WarnContext(ctx, "could not read a bot's credentials to disconnect it",
-				"bot_id", t.id, "key", k, "error", err)
-			return nil, false
+			return nil, fmt.Errorf("read %s of bot %s: %w", k, t.id, err)
 		}
 		creds[k] = v
 	}
-	return creds, true
+	return creds, nil
 }
 
-// disconnect tells the platform to stop posting to a bot that is going.
-func (h *handler) disconnect(ctx context.Context, t botTarget) {
-	if creds, ok := h.botCreds(ctx, t); ok {
-		h.disconnectWith(ctx, t, creds)
+// botCreds reads a bot's credentials for telling the platform to stop
+// posting to it. false when there is no platform to tell or they cannot be
+// read (logged).
+func (h *handler) botCreds(ctx context.Context, t botTarget) (gateway.Credentials, bool) {
+	if _, can := h.providers.Connector(t.provider); !can {
+		return nil, false
 	}
+	creds, err := h.readSecret(ctx, t)
+	if err != nil {
+		h.logger.WarnContext(ctx, "could not read a bot's credentials to disconnect it", "bot_id", t.id, "error", err)
+		return nil, false
+	}
+	return creds, true
 }
 
 // disconnectWith tells the platform to stop posting to the bot these
 // credentials are. It is best effort: the person asked for the bot to go,
 // and a platform still posting is refused at the webhook as an unknown bot.
+// Callers pass a detached context, so a caller hanging up still tells it.
 func (h *handler) disconnectWith(ctx context.Context, t botTarget, creds gateway.Credentials) {
 	c, can := h.providers.Connector(t.provider)
 	if !can {
@@ -426,22 +433,31 @@ func (h *handler) signingSecretSent(w http.ResponseWriter, provider string, give
 	return false
 }
 
-func (h *handler) signingSecret(w http.ResponseWriter, given *string) (string, bool, bool) {
+// signing is a signing secret, and whether the brain generated it, so it is
+// shown once.
+type signing struct {
+	value     string
+	generated bool
+}
+
+// signingSecret is the signing secret sent, else one generated. A refusal is
+// written to w.
+func (h *handler) signingSecret(w http.ResponseWriter, given *string) (signing, bool) {
 	if given == nil {
 		secret, err := newSecret()
 		if err != nil {
 			h.logger.Error("failed to generate a signing secret", "error", err)
 			http.Error(w, "internal server error", http.StatusInternalServerError)
-			return "", false, false
+			return signing{}, false
 		}
-		return secret, true, true
+		return signing{value: secret, generated: true}, true
 	}
 	supplied := strings.TrimSpace(*given)
 	if supplied == "" {
 		http.Error(w, "signing_secret must not be empty; omit it to have one generated", http.StatusBadRequest)
-		return "", false, false
+		return signing{}, false
 	}
-	return supplied, false, true
+	return signing{value: supplied}, true
 }
 
 // credentials is what a channel is connected with besides its signing secret:
@@ -811,11 +827,14 @@ func (h *handler) delete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.disconnectAll(r.Context(), row)
+	// Read before the delete, told after it: a delete that fails leaves
+	// every bot connected.
+	gone := h.botsLeaving(r.Context(), row)
 	if err := h.store.DeleteChannel(r.Context(), channelID); err != nil {
 		api.Fail(w, h.logger, u, "failed to delete channel", err)
 		return
 	}
+	h.disconnectAll(r.Context(), gone)
 
 	w.WriteHeader(http.StatusNoContent)
 }

@@ -7845,8 +7845,9 @@ type ClientInterface interface {
 
 	// RemoveBot Remove a bot from its channel
 	//
-	// Requires `channel:write` in this team. A `telegram` bot is told to
-	// stop posting first (best effort), and its secret is deleted with it.
+	// Requires `channel:write` in this team. The bot and its secret are
+	// deleted, then a `telegram` bot is told to stop posting (best effort,
+	// with the token read before the delete).
 	// The channel's first bot, which has the channel's id, goes only with
 	// the channel: change its agent instead.
 	//
@@ -7864,8 +7865,9 @@ type ClientInterface interface {
 	// is. New `credentials` are checked with the platform as a new bot's
 	// are, must be in the channel's workspace, and replace the old in one
 	// write; the signing secret stays unless a new `signing_secret` is
-	// sent with them. A `telegram` bot is pointed again with its new token.
-	// The next message is the new agent's; a run the old one has at work
+	// sent with them. A `telegram` bot is pointed again with its new token;
+	// a token for another Telegram bot lets the old one go first, as soon
+	// as the change is in. The next message is the new agent's; a run the old one has at work
 	// finishes as it would.
 	//
 	// Takes any type of body and a specified content type.
@@ -7879,8 +7881,9 @@ type ClientInterface interface {
 	// is. New `credentials` are checked with the platform as a new bot's
 	// are, must be in the channel's workspace, and replace the old in one
 	// write; the signing secret stays unless a new `signing_secret` is
-	// sent with them. A `telegram` bot is pointed again with its new token.
-	// The next message is the new agent's; a run the old one has at work
+	// sent with them. A `telegram` bot is pointed again with its new token;
+	// a token for another Telegram bot lets the old one go first, as soon
+	// as the change is in. The next message is the new agent's; a run the old one has at work
 	// finishes as it would.
 	//
 	// Takes a body of the `application/json` content type.
@@ -11177,8 +11180,9 @@ func (c *Client) AddBot(ctx context.Context, id TeamID, channelID openapi_types.
 
 // RemoveBot Remove a bot from its channel
 //
-// Requires `channel:write` in this team. A `telegram` bot is told to
-// stop posting first (best effort), and its secret is deleted with it.
+// Requires `channel:write` in this team. The bot and its secret are
+// deleted, then a `telegram` bot is told to stop posting (best effort,
+// with the token read before the delete).
 // The channel's first bot, which has the channel's id, goes only with
 // the channel: change its agent instead.
 //
@@ -11216,8 +11220,9 @@ func (c *Client) GetBot(ctx context.Context, id TeamID, channelID openapi_types.
 // is. New `credentials` are checked with the platform as a new bot's
 // are, must be in the channel's workspace, and replace the old in one
 // write; the signing secret stays unless a new `signing_secret` is
-// sent with them. A `telegram` bot is pointed again with its new token.
-// The next message is the new agent's; a run the old one has at work
+// sent with them. A `telegram` bot is pointed again with its new token;
+// a token for another Telegram bot lets the old one go first, as soon
+// as the change is in. The next message is the new agent's; a run the old one has at work
 // finishes as it would.
 //
 // Takes any type of body and a specified content type.
@@ -11241,8 +11246,9 @@ func (c *Client) UpdateBotWithBody(ctx context.Context, id TeamID, channelID ope
 // is. New `credentials` are checked with the platform as a new bot's
 // are, must be in the channel's workspace, and replace the old in one
 // write; the signing secret stays unless a new `signing_secret` is
-// sent with them. A `telegram` bot is pointed again with its new token.
-// The next message is the new agent's; a run the old one has at work
+// sent with them. A `telegram` bot is pointed again with its new token;
+// a token for another Telegram bot lets the old one go first, as soon
+// as the change is in. The next message is the new agent's; a run the old one has at work
 // finishes as it would.
 //
 // Takes a body of the `application/json` content type.
@@ -23138,8 +23144,9 @@ type ClientWithResponsesInterface interface {
 
 	// RemoveBotWithResponse Remove a bot from its channel
 	//
-	// Requires `channel:write` in this team. A `telegram` bot is told to
-	// stop posting first (best effort), and its secret is deleted with it.
+	// Requires `channel:write` in this team. The bot and its secret are
+	// deleted, then a `telegram` bot is told to stop posting (best effort,
+	// with the token read before the delete).
 	// The channel's first bot, which has the channel's id, goes only with
 	// the channel: change its agent instead.
 	//
@@ -23161,8 +23168,9 @@ type ClientWithResponsesInterface interface {
 	// is. New `credentials` are checked with the platform as a new bot's
 	// are, must be in the channel's workspace, and replace the old in one
 	// write; the signing secret stays unless a new `signing_secret` is
-	// sent with them. A `telegram` bot is pointed again with its new token.
-	// The next message is the new agent's; a run the old one has at work
+	// sent with them. A `telegram` bot is pointed again with its new token;
+	// a token for another Telegram bot lets the old one go first, as soon
+	// as the change is in. The next message is the new agent's; a run the old one has at work
 	// finishes as it would.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
@@ -23176,8 +23184,9 @@ type ClientWithResponsesInterface interface {
 	// is. New `credentials` are checked with the platform as a new bot's
 	// are, must be in the channel's workspace, and replace the old in one
 	// write; the signing secret stays unless a new `signing_secret` is
-	// sent with them. A `telegram` bot is pointed again with its new token.
-	// The next message is the new agent's; a run the old one has at work
+	// sent with them. A `telegram` bot is pointed again with its new token;
+	// a token for another Telegram bot lets the old one go first, as soon
+	// as the change is in. The next message is the new agent's; a run the old one has at work
 	// finishes as it would.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
@@ -33141,8 +33150,9 @@ func (c *ClientWithResponses) AddBotWithResponse(ctx context.Context, id TeamID,
 
 // RemoveBotWithResponse Remove a bot from its channel
 //
-// Requires `channel:write` in this team. A `telegram` bot is told to
-// stop posting first (best effort), and its secret is deleted with it.
+// Requires `channel:write` in this team. The bot and its secret are
+// deleted, then a `telegram` bot is told to stop posting (best effort,
+// with the token read before the delete).
 // The channel's first bot, which has the channel's id, goes only with
 // the channel: change its agent instead.
 //
@@ -33176,8 +33186,9 @@ func (c *ClientWithResponses) GetBotWithResponse(ctx context.Context, id TeamID,
 // is. New `credentials` are checked with the platform as a new bot's
 // are, must be in the channel's workspace, and replace the old in one
 // write; the signing secret stays unless a new `signing_secret` is
-// sent with them. A `telegram` bot is pointed again with its new token.
-// The next message is the new agent's; a run the old one has at work
+// sent with them. A `telegram` bot is pointed again with its new token;
+// a token for another Telegram bot lets the old one go first, as soon
+// as the change is in. The next message is the new agent's; a run the old one has at work
 // finishes as it would.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
@@ -33197,8 +33208,9 @@ func (c *ClientWithResponses) UpdateBotWithBodyWithResponse(ctx context.Context,
 // is. New `credentials` are checked with the platform as a new bot's
 // are, must be in the channel's workspace, and replace the old in one
 // write; the signing secret stays unless a new `signing_secret` is
-// sent with them. A `telegram` bot is pointed again with its new token.
-// The next message is the new agent's; a run the old one has at work
+// sent with them. A `telegram` bot is pointed again with its new token;
+// a token for another Telegram bot lets the old one go first, as soon
+// as the change is in. The next message is the new agent's; a run the old one has at work
 // finishes as it would.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).

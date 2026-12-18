@@ -29,7 +29,10 @@ type MayGrant func(ctx context.Context, role string) (bool, error)
 //   - a bind, an unbind (BindSender, UnbindSender): the channel and its team
 //     shared (shareChannel), the users locked in id order (lockUsers), then
 //     the binding and the rows carried;
-//   - a channel's delete (DeleteChannel): the channel, then its users;
+//   - a channel's delete (DeleteChannel): its WhatsApp number's accounts,
+//     which the delete cascades to, then the channel, then its users, as a
+//     bot's add or change takes the number then the channel
+//     (store.holdNumberAndChannel), so neither waits on the other in turn;
 //   - a member's removal (RemoveMember): a channel user, then their
 //     membership, memory requests, memories and senders, then the user when
 //     nothing names them. Those rows go in that order, not the list's, which
@@ -181,10 +184,14 @@ func (s *Store) UnbindSender(ctx context.Context, arg db.RemoveSenderParams) (bo
 
 // DeleteChannel deletes a channel, and its senders with it, then settles
 // each channel user it leaves speaking as nobody as a removed sender's is.
-// The channel is locked first, so no sender is bound to it between reading
-// its users and its delete: a bind shares the channel before anything else.
+// Its number and then the channel are locked first (the order above), so
+// no sender is bound to it between reading its users and its delete: a bind
+// shares the channel before anything else.
 func (s *Store) DeleteChannel(ctx context.Context, id uuid.UUID) error {
 	return s.InTx(ctx, func(q *db.Queries) error {
+		if err := q.LockWhatsAppNumber(ctx, id); err != nil {
+			return fmt.Errorf("locking the channel's number: %w", err)
+		}
 		if err := q.LockChannel(ctx, id); err != nil {
 			return fmt.Errorf("locking the channel: %w", err)
 		}

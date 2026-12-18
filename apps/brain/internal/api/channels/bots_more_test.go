@@ -181,7 +181,7 @@ func TestARefusedChangeChangesNothing(t *testing.T) {
 			s.keep(mine)
 			s.bot(ch.ID).AgentID = &taken
 			path := gateway.BotSecretPath(ch.TeamID, mine.ID)
-			sec.put[path] = map[string]string{gateway.KeySigning: "oawh_keep", telegram.KeyBotToken: "old"}
+			sec.put[path] = telegramSecret("old")
 			sec.putErr = c.putErr
 			before := *mine
 			rec := botCall(t, knownBot(), s, sec, admin(ch), http.MethodPatch, botPath(ch, mine.ID), c.body)
@@ -213,8 +213,10 @@ func TestAnEmptyWordTakesItAway(t *testing.T) {
 	}
 }
 
-// A token for another Telegram bot lets the old bot go once the new one is
-// pointed here; the same bot's new token does not.
+// A token for another Telegram bot lets the old bot go as soon as the change
+// is in, before the new one is pointed here, so a retry after a failed
+// setWebhook never leaves the old posting; the same bot's new token does
+// not.
 func TestAnotherBotsTokenLetsTheOldOneGo(t *testing.T) {
 	t.Parallel()
 
@@ -222,7 +224,7 @@ func TestAnotherBotsTokenLetsTheOldOneGo(t *testing.T) {
 		ref  string
 		want []string
 	}{
-		"another bot":  {"OldBot", []string{"getMe", "setWebhook", "deleteWebhook"}},
+		"another bot":  {"OldBot", []string{"getMe", "deleteWebhook", "setWebhook"}},
 		"the same bot": {"OpenarityBot", []string{"getMe", "setWebhook"}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -248,8 +250,8 @@ func TestAnotherBotsTokenLetsTheOldOneGo(t *testing.T) {
 			if strings.Join(got, ",") != strings.Join(c.want, ",") {
 				t.Fatalf("asked Telegram %v, want %v", got, c.want)
 			}
-			if len(got) == 3 && !strings.Contains(tg.asked[2].URL.Path, "AAold_token") {
-				t.Errorf("deleteWebhook went out with %s, want the old token", tg.asked[2].URL.Path)
+			if len(got) == 3 && !strings.Contains(tg.asked[1].URL.Path, "AAold_token") {
+				t.Errorf("deleteWebhook went out with %s, want the old token", tg.asked[1].URL.Path)
 			}
 		})
 	}

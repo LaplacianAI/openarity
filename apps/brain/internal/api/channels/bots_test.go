@@ -87,6 +87,17 @@ func (f *fakeStore) hold(channel, team, except uuid.UUID, check store.WordCheck)
 	return check(siblings, f.botSharers)
 }
 
+// commit runs the guard's After, then fails as f.commitErr says: a commit
+// that fails after After did its work.
+func (f *fakeStore) commit(g store.BotGuard, b db.Bot) error {
+	if g.After != nil {
+		if err := g.After(b); err != nil {
+			return err
+		}
+	}
+	return f.commitErr
+}
+
 func (f *fakeStore) AgentHasBotHere(_ context.Context, arg db.AgentHasBotHereParams) (bool, error) {
 	for _, b := range f.botsOf(arg.ChannelID) {
 		if b.AgentID != nil && *b.AgentID == arg.AgentID {
@@ -96,11 +107,9 @@ func (f *fakeStore) AgentHasBotHere(_ context.Context, arg db.AgentHasBotHerePar
 	return false, nil
 }
 
-func (f *fakeStore) AddBot(
-	_ context.Context, arg db.CreateAddedBotParams, account string, check store.WordCheck, after func(db.Bot) error,
-) (db.Bot, error) {
-	f.botAccounts = append(f.botAccounts, account)
-	if err := f.hold(arg.ChannelID, arg.TeamID, uuid.Nil, check); err != nil {
+func (f *fakeStore) AddBot(_ context.Context, arg db.CreateAddedBotParams, g store.BotGuard) (db.Bot, error) {
+	f.botAccounts = append(f.botAccounts, g.Account)
+	if err := f.hold(arg.ChannelID, arg.TeamID, uuid.Nil, g.Check); err != nil {
 		return db.Bot{}, err
 	}
 	b := &db.Bot{
@@ -113,21 +122,17 @@ func (f *fakeStore) AddBot(
 	if arg.TriggerWord != nil && *arg.TriggerWord != "" {
 		b.TriggerWord = arg.TriggerWord
 	}
-	if after != nil {
-		if err := after(*b); err != nil {
-			return db.Bot{}, err
-		}
+	if err := f.commit(g, *b); err != nil {
+		return db.Bot{}, err
 	}
 	f.keep(b)
 	f.added = append(f.added, arg)
 	return *b, nil
 }
 
-func (f *fakeStore) ChangeBot(
-	_ context.Context, channel uuid.UUID, arg db.UpdateBotParams, account string, check store.WordCheck, after func(db.Bot) error,
-) (db.Bot, error) {
-	f.botAccounts = append(f.botAccounts, account)
-	if err := f.hold(channel, arg.TeamID, arg.ID, check); err != nil {
+func (f *fakeStore) ChangeBot(_ context.Context, channel uuid.UUID, arg db.UpdateBotParams, g store.BotGuard) (db.Bot, error) {
+	f.botAccounts = append(f.botAccounts, g.Account)
+	if err := f.hold(channel, arg.TeamID, arg.ID, g.Check); err != nil {
 		return db.Bot{}, err
 	}
 	cur, ok := f.bots[arg.ID]
@@ -153,10 +158,8 @@ func (f *fakeStore) ChangeBot(
 			b.TriggerWord = nil
 		}
 	}
-	if after != nil {
-		if err := after(b); err != nil {
-			return db.Bot{}, err
-		}
+	if err := f.commit(g, b); err != nil {
+		return db.Bot{}, err
 	}
 	*cur = b
 	return b, nil
@@ -181,7 +184,16 @@ func (f *fakeStore) GetChannelBot(_ context.Context, arg db.GetChannelBotParams)
 	return db.GetChannelBotRow{Bot: *b, AgentName: "agent"}, nil
 }
 
-func (f *fakeStore) DeleteAddedBot(_ context.Context, arg db.DeleteAddedBotParams) (int64, error) {
+// deleting notes a delete's context, then runs onDelete.
+func (f *fakeStore) deleting(ctx context.Context) {
+	f.deleteCtx = append(f.deleteCtx, ctx.Err())
+	if f.onDelete != nil {
+		f.onDelete()
+	}
+}
+
+func (f *fakeStore) DeleteAddedBot(ctx context.Context, arg db.DeleteAddedBotParams) (int64, error) {
+	f.deleting(ctx)
 	if f.deleteErr != nil {
 		return 0, f.deleteErr
 	}
@@ -218,12 +230,24 @@ func botCall(
 	t *testing.T, platform *telegramAPI, s *fakeStore, sec *fakeSecrets, u *auth.User, method, path, body string,
 ) *httptest.ResponseRecorder {
 	t.Helper()
+	return botCallIn(t.Context(), t, platform, s, sec, u, method, path, body)
+}
+
+// botCallIn is botCall with the request's context, which a test cancels to
+// hang up part way.
+func botCallIn(
+	ctx context.Context, t *testing.T, platform *telegramAPI, s *fakeStore, sec *fakeSecrets, u *auth.User,
+	method, path, body string,
+) *httptest.ResponseRecorder {
+	t.Helper()
 	mux := http.NewServeMux()
 	a := &fakeAuthz{allowed: true}
 	New(discardLogger(), s, a, sec, allPlatforms(), "https://hooks.example.com", publicOnly, platform.client(), s, pairingOf(s)).
 		Register(mux, api.NewGuard(channelRoutes(t), a, liveTeams{}, discardLogger()))
-	req := httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(body))
-	req = req.WithContext(auth.WithUser(req.Context(), u))
+	req := httptest.NewRequestWithContext(ctx, method, path, strings.NewReader(body))
+	if u != nil {
+		req = req.WithContext(auth.WithUser(req.Context(), u))
+	}
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, req)
 	return rec
@@ -444,7 +468,7 @@ func TestNewCredentialsReplaceTheOldOnlyOnceChecked(t *testing.T) {
 	ch := channelOf("telegram")
 	s, sec := &fakeStore{channels: []db.Channel{ch}}, newFakeSecrets()
 	path := gateway.BotSecretPath(ch.TeamID, ch.ID)
-	sec.put[path] = map[string]string{gateway.KeySigning: "oawh_keep", telegram.KeyBotToken: "old-token"}
+	sec.put[path] = telegramSecret("old-token")
 	body := `{"credentials":{"bot_token":"` + botToken + `"}}`
 
 	refused := &telegramAPI{status: http.StatusUnauthorized, body: `{"ok":false}`}
@@ -562,5 +586,14 @@ func TestConnectingAChannelKeepsWhoItsFirstBotIs(t *testing.T) {
 	}
 	if b := s.createdBots[0]; b == nil || b.BotRef == nil || *b.BotRef != "U0BOT1234" {
 		t.Errorf("first bot made as %+v, want its own user", b)
+	}
+}
+
+// telegramSecret is a Telegram bot's secret as connecting it keeps it: every
+// key, completed from getMe, with token.
+func telegramSecret(token string) map[string]string {
+	return map[string]string{
+		gateway.KeySigning: "oawh_keep", telegram.KeyBotToken: token,
+		telegram.KeyBotID: "7000000001", telegram.KeyBotUsername: "old_bot",
 	}
 }
