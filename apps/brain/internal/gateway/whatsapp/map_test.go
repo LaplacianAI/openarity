@@ -375,3 +375,29 @@ func TestAMentionKeepsTheTokenTheTextNamesItBy(t *testing.T) {
 		t.Errorf("mentions = %+v; want %+v", in.Mentions, want)
 	}
 }
+
+// A bot's word decides only whether Map keeps a message, never what it
+// holds: a message two bots' words call is the same for each, mentions and
+// all, so the connection names its mentions once for every bot.
+func TestTheWordDecidesOnlyWhetherAMessageIsKept(t *testing.T) {
+	m := inGroup(&waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{
+		Text:        proto.String("@ledger @tickets and @ravi, the totals"),
+		ContextInfo: &waE2E.ContextInfo{MentionedJID: []string{"919555@s.whatsapp.net"}},
+	}})
+	for _, shared := range []bool{false, true} {
+		a, okA := Map(m, us, "@ledger", false, shared)
+		b, okB := Map(m, us, "@tickets", false, shared)
+		if !okA || !okB {
+			t.Fatalf("shared=%v: kept %v, %v; want both", shared, okA, okB)
+		}
+		if a.Text != b.Text {
+			t.Errorf("shared=%v: texts %q and %q; want one for both words", shared, a.Text, b.Text)
+		}
+		if !slices.Equal(a.Mentions, b.Mentions) || len(a.Mentions) != 1 {
+			t.Errorf("shared=%v: mentions %+v and %+v; want ravi alone, for both words", shared, a.Mentions, b.Mentions)
+		}
+	}
+	if _, ok := Map(m, us, "@stock", false, true); ok {
+		t.Error("a shared number kept a message its word does not call")
+	}
+}

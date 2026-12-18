@@ -45,7 +45,9 @@ type Runs interface {
 	SteerTree(ctx context.Context, arg db.SteerTreeParams) (string, error)
 	CreateChannelRun(ctx context.Context, arg db.CreateChannelRunParams) (db.Run, error)
 	BuilderCanRun(ctx context.Context, teamID uuid.UUID) (bool, error)
-	MarkMessageAsks(ctx context.Context, id uuid.UUID) error
+	MarkMessageAsks(ctx context.Context, arg db.MarkMessageAsksParams) error
+	GetStoredMessage(ctx context.Context, arg db.GetStoredMessageParams) (db.GetStoredMessageRow, error)
+	MessageAsksAnswerer(ctx context.Context, arg db.MessageAsksAnswererParams) (bool, error)
 	MarkMessageAnswer(ctx context.Context, id uuid.UUID) error
 	ConsumeMessages(ctx context.Context, arg db.ConsumeMessagesParams) (int64, error)
 	Superseding
@@ -360,31 +362,25 @@ func deliverOne(ctx context.Context, q Queries, ch Channel, m Delivery, from via
 		Mentions: mention.Encode(kept(m)),
 		Choice:   choiceRecord(m, p),
 	})
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return d, outcome{}, nil
+	c := chat{q: q, ch: ch, s: session, m: m}
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		// Stored already: a repeat, answered only when claimRepeat says so,
+		// as the stored message. Its files were kept on the first delivery.
+		var ok bool
+		if messageID, ok, err = claimRepeat(ctx, c); err != nil || !ok {
+			return d, outcome{}, err
 		}
+	case err != nil:
 		return Delivered{}, outcome{}, fmt.Errorf("store message %q: %w", m.ExternalID, err)
-	}
-
-	for _, f := range m.Files {
-		if _, err := q.CreateAttachment(ctx, db.CreateAttachmentParams{
-			MessageID:  &messageID,
-			SessionID:  session.ID,
-			ObjectKey:  f.ObjectKey,
-			TeamID:     ch.TeamID,
-			KeyVersion: 1,
-			MediaType:  f.MediaType,
-			SizeBytes:  f.SizeBytes,
-			Filename:   f.Filename,
-		}); err != nil {
-			return Delivered{}, outcome{}, fmt.Errorf("store attachment %q of %q: %w",
-				f.ObjectKey, m.ExternalID, err)
+	default:
+		if err := keepFiles(ctx, q, ch.TeamID, session.ID, m, messageID); err != nil {
+			return Delivered{}, outcome{}, err
 		}
 	}
 
 	d.Message = messageID
-	c := chat{q: q, ch: ch, s: session, m: m, message: messageID}
+	c.message = messageID
 	if p.taken != "" {
 		// The dashboard's tap is told by what it answers and by the stream,
 		// which shows the surface settled; nothing is posted there.
@@ -413,6 +409,26 @@ func deliverOne(ctx context.Context, q Queries, ch Channel, m Delivery, from via
 	return d, out, nil
 }
 
+// keepFiles stores the files of a message the delivery stored.
+func keepFiles(ctx context.Context, q Queries, teamID, sessionID uuid.UUID, m Delivery, messageID uuid.UUID) error {
+	for _, f := range m.Files {
+		if _, err := q.CreateAttachment(ctx, db.CreateAttachmentParams{
+			MessageID:  &messageID,
+			SessionID:  sessionID,
+			ObjectKey:  f.ObjectKey,
+			TeamID:     teamID,
+			KeyVersion: 1,
+			MediaType:  f.MediaType,
+			SizeBytes:  f.SizeBytes,
+			Filename:   f.Filename,
+		}); err != nil {
+			return fmt.Errorf("store attachment %q of %q: %w",
+				f.ObjectKey, m.ExternalID, err)
+		}
+	}
+	return nil
+}
+
 // choiceRecord is messages.choice for the first tap on a surface, which the
 // one-per-surface index keeps first; nil for any other message.
 func choiceRecord(m Delivery, p picked) []byte {
@@ -427,4 +443,43 @@ func participant(m Delivery) *uuid.UUID {
 		return nil
 	}
 	return &m.UserID
+}
+
+// claimRepeat is the stored message a delivery repeats, and whether to
+// answer it; claiming one tombstones the files fetched again with it, kept
+// already on the first delivery, as no row will name them. It claims only a
+// bot's delivery of a plain message, in the same chat, while whoever
+// answers it here (answererOf: the builder, the conversation's agent, else
+// the bot's) is not asked of it yet. A retry, an answer or a tap (one bot's
+// own control), a message no one here answers, and what its answerer was
+// asked already, are false, and their files are left to the hold that
+// reserved them. A retry whose first delivery asked no one (it addressed no
+// one, or could not run) goes on, and is decided again as the first was,
+// asking no one again.
+func claimRepeat(ctx context.Context, c chat) (uuid.UUID, bool, error) {
+	q, ch, s, m := c.q, c.ch, c.s, c.m
+	a := answererOf(ch, s)
+	if ch.BotID == nil || m.Answer != nil || m.Choice != nil || a.nobody() {
+		return uuid.Nil, false, nil
+	}
+	stored, err := q.GetStoredMessage(ctx, db.GetStoredMessageParams{ChannelID: ch.ID, ExternalID: m.ExternalID})
+	if err != nil {
+		return uuid.Nil, false, fmt.Errorf("read the stored message %q: %w", m.ExternalID, err)
+	}
+	if stored.Answer || stored.Chose || stored.SessionID != s.ID {
+		return uuid.Nil, false, nil
+	}
+	asked, err := q.MessageAsksAnswerer(ctx, db.MessageAsksAnswererParams{
+		MessageID: stored.ID, SessionID: s.ID, AgentID: a.agent, Builder: a.builder,
+	})
+	if err != nil {
+		return uuid.Nil, false, fmt.Errorf("whom message %s asks: %w", stored.ID, err)
+	}
+	if asked {
+		return uuid.Nil, false, nil
+	}
+	if err := tombstone(ctx, q, ch.TeamID, []Delivery{m}); err != nil {
+		return uuid.Nil, false, err
+	}
+	return stored.ID, true, nil
 }

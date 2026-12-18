@@ -142,7 +142,7 @@ func TestACancelledRunKeepsNoAnswer(t *testing.T) {
 	c := newConversation(t, s, "cancelled-answer")
 	root := c.working(t, s, "m1")
 	sent := c.says(t, s, "m2", "stop that")
-	if err := s.MarkMessageAsks(t.Context(), sent); err != nil {
+	if err := s.MarkMessageAsks(t.Context(), db.MarkMessageAsksParams{MessageID: sent, RunID: root.ID}); err != nil {
 		t.Fatal(err)
 	}
 	steerTree(t, s, root, "stop that")
@@ -176,7 +176,7 @@ func TestACancelledRunThatCarriesOnKeepsNoAnswer(t *testing.T) {
 	}
 	backdateCancel(t, s, root.ID, cancelledAgo)
 	after := c.says(t, s, "m2", "do the summary instead")
-	if err := s.MarkMessageAsks(t.Context(), after); err != nil {
+	if err := s.MarkMessageAsks(t.Context(), db.MarkMessageAsksParams{MessageID: after, RunID: root.ID}); err != nil {
 		t.Fatal(err)
 	}
 	key := steerTree(t, s, root, "do the summary instead")
