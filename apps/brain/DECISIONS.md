@@ -1005,7 +1005,13 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   refused (409) while another team's bot was connected as one of them
   meanwhile, so two live bots never share a webhook. A change reads the
   secret it keeps the signing secret from, and puts back, with the channel
-  held, so a concurrent change's is never overwritten. The rule is a lock
+  held, so a concurrent change's is never overwritten; a change whose
+  commit fails puts the old back, holding the channel again, only while
+  the secret is still the one it wrote (a commit whose reply was lost is
+  undone too, leaving the new credentials to be sent again). A bot whose
+  old or new platform user is not known (a token `getMe` or `auth.test`
+  named no user for, or a bot from before `bot_ref`) lets no old user go:
+  there is none known to tell. The rule is a lock
   and a read, not a unique index: the platform is the channel's, not the
   bot's, so no one table holds both. A Slack bot whose workspace `auth.test`
   does not name is refused. Rejected: a bot's account checked in the API alone (two

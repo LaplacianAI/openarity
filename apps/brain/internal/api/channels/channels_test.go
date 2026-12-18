@@ -59,8 +59,12 @@ type fakeStore struct {
 	// tests decide; botSharers the other channels\' bots on its number.
 	botErr     error
 	botSharers []db.ListWhatsAppSharersRow
-	// commitErr fails a bot's add or change after its After ran.
-	commitErr error
+	// commitErr fails a bot's add or change after its After ran;
+	// onCommitFail runs just before, as another change would commit then.
+	commitErr    error
+	onCommitFail func()
+	// holds is how many times a channel was held for an undo.
+	holds int
 	// onHold runs as a bot's add or change holds its channel: another
 	// change, or a caller hanging up, then.
 	onHold func()

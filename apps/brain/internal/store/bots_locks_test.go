@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
@@ -67,8 +68,37 @@ func TestABotChangeDoesNotHoldUpItsChannelsMessages(t *testing.T) {
 	if shared != nil {
 		t.Errorf("a delivery's share waited on a bot's change: %v", shared)
 	}
-	if deleting == nil {
-		t.Error("a channel's delete went ahead of a bot's change")
+	if !lockTimedOut(deleting) {
+		t.Errorf("a channel's delete beside a bot's change = %v, want it to wait (55P03)", deleting)
+	}
+}
+
+// lockTimedOut is whether err is a lock not taken within lock_timeout.
+func lockTimedOut(err error) bool {
+	var pg *pgconn.PgError
+	return errors.As(err, &pg) && pg.Code == "55P03"
+}
+
+// HoldChannelForBots holds the channel as a bot's change does: another
+// change waits for it, a delivery does not.
+func TestHoldingAChannelForBotsHoldsItAsAChangeDoes(t *testing.T) {
+	t.Parallel()
+	s := queryStore(t)
+	f := newBotFixture(t, s)
+	ch := connected(t, s, f.team, "telegram", "support tg", f.agent)
+	var change, shared error
+	err := s.HoldChannelForBots(t.Context(), ch.ID, func(context.Context) error {
+		_, other, _ := heldTx(t, s)
+		change = other.LockChannelForBots(t.Context(), ch.ID)
+		_, delivery, _ := heldTx(t, s)
+		_, shared = delivery.ShareChannel(t.Context(), ch.ID)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("HoldChannelForBots: %v", err)
+	}
+	if !lockTimedOut(change) || shared != nil {
+		t.Errorf("another change = %v, a delivery = %v; want the change to wait and the delivery not", change, shared)
 	}
 }
 

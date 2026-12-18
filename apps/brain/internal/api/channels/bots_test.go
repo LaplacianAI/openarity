@@ -91,14 +91,23 @@ func (f *fakeStore) hold(channel, team, except uuid.UUID, check store.WordCheck)
 }
 
 // commit runs the guard's After, then fails as f.commitErr says: a commit
-// that fails after After did its work.
+// that fails after After did its work, onCommitFail running first.
 func (f *fakeStore) commit(g store.BotGuard, b db.Bot) error {
 	if g.After != nil {
 		if err := g.After(b); err != nil {
 			return err
 		}
 	}
+	if f.commitErr != nil && f.onCommitFail != nil {
+		f.onCommitFail()
+	}
 	return f.commitErr
+}
+
+// HoldChannelForBots runs fn: the fake holds nothing, and counts the holds.
+func (f *fakeStore) HoldChannelForBots(ctx context.Context, _ uuid.UUID, fn func(context.Context) error) error {
+	f.holds++
+	return fn(ctx)
 }
 
 func (f *fakeStore) AgentHasBotHere(_ context.Context, arg db.AgentHasBotHereParams) (bool, error) {

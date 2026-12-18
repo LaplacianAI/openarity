@@ -720,8 +720,8 @@ type ListTeamBotRefsRow struct {
 }
 
 // The bots of a team that are a platform user, by platform and user, in
-// the order their locks are taken (LockBotRef), so two callers never wait
-// on each other in turn.
+// the order RestoreTeam takes their locks (LockBotRef), so two restores
+// never wait on each other in turn; every other holder takes one user's.
 func (q *Queries) ListTeamBotRefs(ctx context.Context, teamID uuid.UUID) ([]ListTeamBotRefsRow, error) {
 	rows, err := q.db.Query(ctx, listTeamBotRefs, teamID)
 	if err != nil {

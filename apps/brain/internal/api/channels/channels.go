@@ -112,7 +112,7 @@ type handler struct {
 	kick    Kicker
 	pairing PairingStore
 	// secretTimeout bounds a bot's secret read and write with its channel
-	// held (secretWriteTimeout).
+	// held (defaultSecretTimeout).
 	secretTimeout time.Duration
 }
 
@@ -130,7 +130,7 @@ func newHandler(
 	return &handler{
 		logger: logger, store: s, authz: a, secrets: sec, providers: p,
 		hookBase: strings.TrimSuffix(hookBase, "/"), allow: allow, setup: setup, kick: kick, pairing: pairing,
-		secretTimeout: secretWriteTimeout,
+		secretTimeout: defaultSecretTimeout,
 	}
 }
 

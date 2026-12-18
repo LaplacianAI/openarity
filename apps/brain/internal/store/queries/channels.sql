@@ -235,8 +235,8 @@ SELECT EXISTS (
 )::bool AS taken;
 
 -- The bots of a team that are a platform user, by platform and user, in
--- the order their locks are taken (LockBotRef), so two callers never wait
--- on each other in turn.
+-- the order RestoreTeam takes their locks (LockBotRef), so two restores
+-- never wait on each other in turn; every other holder takes one user's.
 -- name: ListTeamBotRefs :many
 SELECT b.id, c.provider, b.bot_ref::text AS bot_ref FROM bots b
 JOIN channels c ON c.id = b.channel_id

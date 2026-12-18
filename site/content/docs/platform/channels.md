@@ -57,7 +57,11 @@ again, in any channel of any team not deleted, is refused with 409, since it
 has one webhook. On WhatsApp the bots
 share the channel's one linked device and are told apart by their words: at
 most one answers without a word, and no two words may be ones a single
-message could hold. One bot per agent per channel. A bot's agent, name,
+message could hold. A message goes to every bot whose word it holds; one
+that holds none goes to the bot without a word, if there is one (on a number
+other channels share, only a bot with its own word is called). A bot added
+is called within 15 seconds, once the device next takes up the channel. One
+bot per agent per channel. A bot's agent, name,
 words and credentials change with `PATCH …/bots/{botID}`; new credentials
 are checked as a new bot's are and replace the old. A token for another
 Telegram bot lets the old one go as soon as the change is in; should Telegram

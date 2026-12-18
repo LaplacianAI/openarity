@@ -21,6 +21,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/auth"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/authz"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
@@ -2250,6 +2251,26 @@ func TestRestoreWhenANewTeamHasTheNameIsAConflict(t *testing.T) {
 	}
 	if got := errorBody(rec); got != "a team with that name already exists" {
 		t.Errorf("body = %q, want %q", got, "a team with that name already exists")
+	}
+	if s.teams[0].DeletedAt == nil {
+		t.Error("the team was restored anyway")
+	}
+}
+
+// A team one of whose bots another team connected while it was deleted is
+// not restored: the two would share one webhook. It stays deleted.
+func TestRestoreWhenABotIsConnectedElsewhereIsAConflict(t *testing.T) {
+	t.Parallel()
+
+	id := uuid.New()
+	s := &fakeStore{teams: []db.Team{deletedTeam(id, "platform")}, restoreErr: fmt.Errorf("restore: %w", store.ErrBotTaken)}
+	rec := call(t, s, &fakeAuthz{super: true}, outsider(), http.MethodPost, "/teams/"+id.String()+"/restore", "")
+
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("status = %d, want 409: %s", rec.Code, rec.Body)
+	}
+	if got := errorBody(rec); !strings.HasPrefix(got, "a bot of this team is connected in another team now") {
+		t.Errorf("body = %q, want it to say a bot is connected elsewhere", got)
 	}
 	if s.teams[0].DeletedAt == nil {
 		t.Error("the team was restored anyway")

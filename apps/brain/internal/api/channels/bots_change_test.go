@@ -229,7 +229,7 @@ func TestAHangUpWhileAChannelsSecretFailsTakesItAway(t *testing.T) {
 }
 
 // A secret store that never answers holds a bot's add, and its channel, for
-// no longer than the handler's secretTimeout (secretWriteTimeout, here
+// no longer than the handler's secretTimeout (defaultSecretTimeout, here
 // shortened): then it is the store unavailable, and nothing is added.
 func TestASecretStoreThatHangsAddsNoBotInTime(t *testing.T) {
 	t.Parallel()
@@ -349,5 +349,43 @@ func TestAnAddThatDoesNotCommitDeletesItsSecret(t *testing.T) {
 	}
 	if _, ok := sec.put[sec.deleted[0]]; len(sec.deleted) == 1 && !ok {
 		t.Errorf("deleted %s, which was never written", sec.deleted[0])
+	}
+}
+
+// A change whose commit fails puts the old secret back only while the
+// secret is still the one it wrote: a second change that read it and
+// committed meanwhile keeps its own.
+func TestAnUndoneChangeLeavesASecondChangesSecret(t *testing.T) {
+	t.Parallel()
+
+	ch, s, sec, mine := addedTelegramBot("old")
+	path := gateway.BotSecretPath(ch.TeamID, mine.ID)
+	second := telegramSecret("7000000002:AAsecond_token")
+	s.commitErr = errors.New("connection reset")
+	s.onCommitFail = func() { sec.put[path] = second }
+	rec := botCall(t, knownBot(), s, sec, admin(ch), http.MethodPatch, botPath(ch, mine.ID), `{"credentials":{"bot_token":"`+botToken+`"}}`)
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("PATCH = %d %s, want 500", rec.Code, rec.Body)
+	}
+	if got := sec.put[path][telegram.KeyBotToken]; got != "7000000002:AAsecond_token" || s.holds != 1 {
+		t.Errorf("token %q after %d holds; want the second change's, checked with the channel held", got, s.holds)
+	}
+}
+
+// An old secret that held no key is deleted on an undo, not written back
+// empty.
+func TestAnUndoneChangeOfAnEmptySecretDeletesIt(t *testing.T) {
+	t.Parallel()
+
+	ch, s, sec, mine := addedTelegramBot("old")
+	path := gateway.BotSecretPath(ch.TeamID, mine.ID)
+	sec.put[path] = map[string]string{}
+	s.commitErr = errors.New("connection reset")
+	body := `{"credentials":{"bot_token":"` + botToken + `"},"signing_secret":"oawh_new"}`
+	if rec := botCall(t, knownBot(), s, sec, admin(ch), http.MethodPatch, botPath(ch, mine.ID), body); rec.Code != http.StatusInternalServerError {
+		t.Fatalf("PATCH = %d %s, want 500", rec.Code, rec.Body)
+	}
+	if !slices.Contains(sec.deleted, path) || sec.writes != 1 {
+		t.Errorf("deleted %v after %d writes; want the path deleted, nothing written back", sec.deleted, sec.writes)
 	}
 }

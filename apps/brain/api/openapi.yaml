@@ -353,7 +353,9 @@ paths:
             text/plain:
               schema:
                 type: string
-                examples: ["a team with that name already exists"]
+                examples:
+                  - "a team with that name already exists"
+                  - "a bot of this team is connected in another team now: a bot has one webhook, so remove it there first"
 
   /teams/{id}/permissions:
     parameters:
@@ -992,7 +994,12 @@ paths:
               schema:
                 $ref: "#/components/schemas/AddedBot"
         "400":
-          description: The body is malformed or names nothing to change, or a value is refused as on `addBot`.
+          description: |
+            The body is malformed or names nothing to change; a value is
+            refused as on `addBot`; `signing_secret` is sent without
+            `credentials` (the two are kept together); or new credentials
+            are sent without a `signing_secret` for a bot whose kept secret
+            has none.
           content:
             text/plain:
               schema:

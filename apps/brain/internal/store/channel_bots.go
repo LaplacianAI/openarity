@@ -285,7 +285,12 @@ func (s *Store) NameBot(ctx context.Context, id uuid.UUID, provider, ref string)
 // RestoreTeam undeletes a team, refused (ErrBotTaken) while any of its bots
 // is a platform user another team's bot was connected as meanwhile: a
 // deleted team's bots hold no user, and two live ones would share one
-// webhook. Each user is held as connecting one holds it, in one order.
+// webhook. Each user is held as connecting one holds it, in one order. It
+// stands in for db.Queries' RestoreTeam, which it runs once they are held.
+//
+// The users are read before they are held. One given to a deleted team's
+// bot in between cannot be: a deleted team's webhooks are refused, so none
+// of its bots is named.
 func (s *Store) RestoreTeam(ctx context.Context, id uuid.UUID) (db.Team, error) {
 	var out db.Team
 	err := s.InTx(ctx, func(q *db.Queries) error {
@@ -304,4 +309,16 @@ func (s *Store) RestoreTeam(ctx context.Context, id uuid.UUID) (db.Team, error) 
 		return nil
 	})
 	return out, err
+}
+
+// HoldChannelForBots runs fn in a transaction holding the channel as a
+// bot's add or change does (LockChannelForBots): no other bot change of it
+// is between fn's reads and its writes.
+func (s *Store) HoldChannelForBots(ctx context.Context, channel uuid.UUID, fn func(context.Context) error) error {
+	return s.InTx(ctx, func(q *db.Queries) error {
+		if err := q.LockChannelForBots(ctx, channel); err != nil {
+			return fmt.Errorf("hold channel %s: %w", channel, err)
+		}
+		return fn(ctx)
+	})
 }

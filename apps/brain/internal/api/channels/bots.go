@@ -32,6 +32,9 @@ type BotStore interface {
 	GetChannelBot(ctx context.Context, arg db.GetChannelBotParams) (db.GetChannelBotRow, error)
 	DeleteAddedBot(ctx context.Context, arg db.DeleteAddedBotParams) (int64, error)
 	ListChannelBotIDs(ctx context.Context, channelID uuid.UUID) ([]uuid.UUID, error)
+	// HoldChannelForBots runs fn with the channel held as a bot's change
+	// holds it, against every other.
+	HoldChannelForBots(ctx context.Context, channel uuid.UUID, fn func(context.Context) error) error
 }
 
 const (
@@ -198,86 +201,6 @@ func (h *handler) getBot(w http.ResponseWriter, r *http.Request) {
 	api.WriteJSON(w, h.logger, http.StatusOK, h.viewBot(ch, cur.Bot, cur.AgentName))
 }
 
-// secretStoreError is the secret store refusing a bot's credentials, which
-// undoes the bot's change in the database.
-type secretStoreError struct{ err error }
-
-func (e *secretStoreError) Error() string { return "the secret store: " + e.err.Error() }
-func (e *secretStoreError) Unwrap() error { return e.err }
-
-// secretWriteTimeout bounds a bot's secret read and write, which run with
-// its channel and number held: a slow secret store holds up other changes
-// of the channel for no longer than this, never its messages.
-const secretWriteTimeout = 5 * time.Second
-
-// errNoSigningSecret is a bot whose kept secret has no signing secret, sent
-// new credentials without one.
-var errNoSigningSecret = errors.New("the bot has no signing secret")
-
-// secretWrite is a bot's secret written before its row commits, in one
-// write (a store that keeps a path as one secret would keep only the last
-// of several): with the channel held, within h.secretTimeout. For a change,
-// prev is read first, under the same hold, so what is kept and what is put
-// back are never another change's. tried is whether the write was made, so
-// a commit that fails after it is undone.
-type secretWrite struct {
-	creds  map[string]string
-	change bool
-	// signing is whether creds carry their signing secret; a change sent
-	// none keeps prev's.
-	signing bool
-	prev    gateway.Credentials
-	tried   bool
-}
-
-// keep is the guard's After for w.
-func (h *handler) keep(ctx context.Context, t botTarget, w *secretWrite) func(db.Bot) error {
-	return func(b db.Bot) error {
-		ctx, cancel := context.WithTimeout(ctx, h.secretTimeout)
-		defer cancel()
-		path := gateway.BotSecretPath(t.team, b.ID)
-		if w.change {
-			prev, err := h.readSecret(ctx, botTarget{t.provider, t.team, b.ID})
-			if err != nil {
-				return &secretStoreError{err: err}
-			}
-			w.prev = prev
-			if !w.signing {
-				if prev[gateway.KeySigning] == "" {
-					return errNoSigningSecret
-				}
-				w.creds[gateway.KeySigning] = prev[gateway.KeySigning]
-			}
-		}
-		w.tried = true
-		if err := h.secrets.PutAll(ctx, path, w.creds); err != nil {
-			return &secretStoreError{err: err}
-		}
-		return nil
-	}
-}
-
-// undoWrite takes back a secret written for a bot whose row did not commit:
-// a change's old secret is put back, an added bot's is deleted. Logged when
-// it cannot be.
-func (h *handler) undoWrite(ctx context.Context, t botTarget, w *secretWrite) {
-	if !w.tried {
-		return
-	}
-	ctx, cancel := detached(ctx)
-	defer cancel()
-	path := gateway.BotSecretPath(t.team, t.id)
-	var err error
-	if w.change {
-		err = h.secrets.PutAll(ctx, path, w.prev)
-	} else {
-		err = h.secrets.Delete(ctx, path)
-	}
-	if err != nil {
-		h.logger.ErrorContext(ctx, "a bot's secret is left as its uncommitted write made it", "bot_id", t.id, "error", err)
-	}
-}
-
 // addBot adds a bot to a channel, with an id, a hook URL and a secret path
 // of its own. Everything that needs no network is checked first, then the
 // platform is asked about the credentials, then the row is written with its
@@ -321,17 +244,12 @@ func (h *handler) addBot(w http.ResponseWriter, r *http.Request) {
 	if got.who.Bot != "" {
 		arg.BotRef = &got.who.Bot
 	}
-	// The bot's id is the database's, known in After: what a failed commit
-	// leaves is undone by it.
-	write := &secretWrite{creds: got.creds, signing: true}
-	var written uuid.UUID
-	keep := h.keep(r.Context(), botTarget{ch.Provider, ch.TeamID, uuid.Nil}, write)
+	write := &secretWrite{provider: ch.Provider, team: ch.TeamID, channel: ch.ID, creds: got.creds, signing: true}
 	made, err := h.store.AddBot(r.Context(), arg, store.BotGuard{
-		Account: got.who.Account, Check: h.wordCheck(ch.Provider, f.word, true),
-		After: func(b db.Bot) error { written = b.ID; return keep(b) },
+		Account: got.who.Account, Check: h.wordCheck(ch.Provider, f.word, true), After: h.keepSecret(r.Context(), write),
 	})
 	if err != nil {
-		h.undoWrite(r.Context(), botTarget{ch.Provider, ch.TeamID, written}, write)
+		h.undoWrite(r.Context(), write)
 		h.botFailed(w, u, err, "the bot was not added")
 		return
 	}
@@ -389,10 +307,10 @@ func (h *handler) changeBot(w http.ResponseWriter, r *http.Request) {
 	var got checked
 	var write *secretWrite
 	if req.Credentials != nil || req.SigningSecret != nil {
-		if got, write, ok = h.newCredentials(w, r, t, req); !ok {
+		if got, write, ok = h.newCredentials(w, r, t, ch.ID, req); !ok {
 			return
 		}
-		g.Account, g.After = got.who.Account, h.keep(r.Context(), t, write)
+		g.Account, g.After = got.who.Account, h.keepSecret(r.Context(), write)
 		if got.who.Bot != "" {
 			arg.BotRef = &got.who.Bot
 		}
@@ -400,7 +318,7 @@ func (h *handler) changeBot(w http.ResponseWriter, r *http.Request) {
 	changed, err := h.store.ChangeBot(r.Context(), ch.ID, arg, g)
 	if err != nil {
 		if write != nil {
-			h.undoWrite(r.Context(), t, write)
+			h.undoWrite(r.Context(), write)
 		}
 		if errors.Is(err, errNoSigningSecret) {
 			http.Error(w, "the bot's kept secret has no signing secret: send signing_secret with the credentials",
@@ -446,7 +364,9 @@ func (h *handler) letOldGo(ctx context.Context, t botTarget, old *string, now st
 // platform, as a new bot's are, and is the write that keeps them: with a
 // new signing secret when one was sent, else the bot's own, read with the
 // channel held.
-func (h *handler) newCredentials(w http.ResponseWriter, r *http.Request, t botTarget, req botRequest) (checked, *secretWrite, bool) {
+func (h *handler) newCredentials(
+	w http.ResponseWriter, r *http.Request, t botTarget, channel uuid.UUID, req botRequest,
+) (checked, *secretWrite, bool) {
 	if req.Credentials == nil {
 		http.Error(w, "send credentials with a new signing_secret: the two are kept together", http.StatusBadRequest)
 		return checked{}, nil, false
@@ -455,7 +375,7 @@ func (h *handler) newCredentials(w http.ResponseWriter, r *http.Request, t botTa
 	if !ok {
 		return checked{}, nil, false
 	}
-	write := &secretWrite{creds: got.creds, change: true}
+	write := &secretWrite{provider: t.provider, team: t.team, channel: channel, id: t.id, creds: got.creds, change: true}
 	if req.SigningSecret != nil {
 		secret, ok := h.signingSecret(w, req.SigningSecret)
 		if !ok {
