@@ -340,15 +340,20 @@ func TestAMessageFromBeforeAskedItsAnswerer(t *testing.T) {
 	for _, c := range []struct {
 		name    string
 		message uuid.UUID
+		builder bool
 		want    bool
 	}{
-		{"asked", asked, true},
-		{"taken by a run", taken, true},
-		{"asked no one", quiet, false},
+		{"asked", asked, false, true},
+		{"taken by a run", taken, false, true},
+		{"asked, of the builder", asked, true, true},
+		{"asked no one", quiet, false, false},
+		{"not there", uuid.New(), false, false},
 	} {
-		got, err := s.MessageAsksAnswerer(t.Context(), db.MessageAsksAnswererParams{
-			MessageID: c.message, SessionID: f.session, AgentID: &f.agent,
-		})
+		arg := db.MessageAsksAnswererParams{MessageID: c.message, SessionID: f.session, AgentID: &f.agent}
+		if c.builder {
+			arg.AgentID, arg.Builder = nil, true
+		}
+		got, err := s.MessageAsksAnswerer(t.Context(), arg)
 		if err != nil || got != c.want {
 			t.Errorf("%s: asked = %v, %v; want %v", c.name, got, err, c.want)
 		}

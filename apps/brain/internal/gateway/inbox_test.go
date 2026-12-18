@@ -121,6 +121,9 @@ type inboxStore struct {
 	// agents each message asks.
 	runBot    map[uuid.UUID]uuid.UUID
 	askedBots map[uuid.UUID]map[uuid.UUID]bool
+	// fromBefore are the messages asked before message_asks: no ask rows,
+	// asking whoever answers them, as the query's legacy-asks branch says.
+	fromBefore map[uuid.UUID]bool
 	// botAgent is the agent each bot speaks for, as a test set it.
 	botAgent map[uuid.UUID]uuid.UUID
 	created  []db.CreateChannelRunParams
@@ -340,6 +343,9 @@ func (f *inboxStore) GetStoredMessage(_ context.Context, arg db.GetStoredMessage
 // MessageAsksAnswerer is whether the message asks the agent the delivery's
 // answerer is, as MarkMessageAsks recorded it by the run's bot's agent.
 func (f *inboxStore) MessageAsksAnswerer(_ context.Context, arg db.MessageAsksAnswererParams) (bool, error) {
+	if f.fromBefore[arg.MessageID] && len(f.askedBots[arg.MessageID]) == 0 {
+		return true, nil
+	}
 	if arg.AgentID == nil {
 		return false, nil
 	}

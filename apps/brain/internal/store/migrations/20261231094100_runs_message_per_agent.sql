@@ -13,10 +13,12 @@
 --
 -- Down puts back one run per message, and fails while any message has
 -- started two agents' runs. It fails building runs_message_key, which it
--- leaves behind INVALID and not ready: never used and never checked on a
--- write (a build that finds duplicates stops before it marks the index
--- ready), so runs go on as before. Running Down again drops it first. Find
--- the messages with
+-- leaves behind INVALID. In the usual case it is not ready either, never
+-- used and never checked on a write (a build that finds duplicates already
+-- there stops before it marks the index ready), so runs go on as before; a
+-- duplicate written while the index is built can fail it later, ready, and
+-- a second agent's run for one message is then refused until Down runs
+-- again, which drops it first. Find the messages with
 --   SELECT message_id, array_agg(id ORDER BY created_at) FROM runs
 --   WHERE message_id IS NOT NULL GROUP BY message_id HAVING count(*) > 1;
 -- and, once each is finished, clear the later runs' message_id

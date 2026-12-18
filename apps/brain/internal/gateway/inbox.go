@@ -362,12 +362,13 @@ func deliverOne(ctx context.Context, q Queries, ch Channel, m Delivery, from via
 		Mentions: mention.Encode(kept(m)),
 		Choice:   choiceRecord(m, p),
 	})
+	c := chat{q: q, ch: ch, s: session, m: m}
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		// Stored already: a repeat, answered only when claimRepeat says so,
 		// as the stored message. Its files were kept on the first delivery.
 		var ok bool
-		if messageID, ok, err = claimRepeat(ctx, chat{q: q, ch: ch, s: session, m: m}); err != nil || !ok {
+		if messageID, ok, err = claimRepeat(ctx, c); err != nil || !ok {
 			return d, outcome{}, err
 		}
 	case err != nil:
@@ -379,7 +380,7 @@ func deliverOne(ctx context.Context, q Queries, ch Channel, m Delivery, from via
 	}
 
 	d.Message = messageID
-	c := chat{q: q, ch: ch, s: session, m: m, message: messageID}
+	c.message = messageID
 	if p.taken != "" {
 		// The dashboard's tap is told by what it answers and by the stream,
 		// which shows the surface settled; nothing is posted there.
@@ -445,15 +446,16 @@ func participant(m Delivery) *uuid.UUID {
 }
 
 // claimRepeat is the stored message a delivery repeats, and whether to
-// answer it: only a bot's delivery of a plain message, in the same chat, while
-// whoever answers it here (answererOf: the builder, the conversation's
-// agent, else the bot's) is not asked of it yet. A retry, an answer or a
-// tap (one bot's own control), a message no one here answers, and what its
-// answerer was asked already, are false. A retry whose first delivery asked
-// no one (it addressed no one, or could not run) goes on, and is decided
-// again as the first was, asking no one again. To be answered, its files,
-// kept already on the first, are fetched again for nothing: those are
-// tombstoned, as no row will name them.
+// answer it; claiming one tombstones the files fetched again with it, kept
+// already on the first delivery, as no row will name them. It claims only a
+// bot's delivery of a plain message, in the same chat, while whoever
+// answers it here (answererOf: the builder, the conversation's agent, else
+// the bot's) is not asked of it yet. A retry, an answer or a tap (one bot's
+// own control), a message no one here answers, and what its answerer was
+// asked already, are false, and their files are left to the hold that
+// reserved them. A retry whose first delivery asked no one (it addressed no
+// one, or could not run) goes on, and is decided again as the first was,
+// asking no one again.
 func claimRepeat(ctx context.Context, c chat) (uuid.UUID, bool, error) {
 	q, ch, s, m := c.q, c.ch, c.s, c.m
 	a := answererOf(ch, s)

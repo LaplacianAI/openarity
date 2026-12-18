@@ -929,8 +929,9 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   is. `messages.asks` and `consumed_by` are still written (the first run to
   take it), so a message from before the table, with no ask row, is taken by
   any run of its session as before, every read takes either record, and no
-  backfill is needed. They go, with the legacy branch of
-  `ConsumeMessages`, once nothing pending at the deploy is left.
+  backfill is needed. They go, with every branch marked `legacy-asks` in
+  the queries (`ConsumeMessages`, `MessageAsksAnswerer`), once nothing
+  pending at the deploy is left.
   - A platform's second delivery of a stored message (Slack sends a
     thread's event to each app in it) is answered as the first was when it
     asks whoever answers it here (`answererOf`: the builder, the
@@ -956,8 +957,9 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   - Rolled back, the code reads `consumed_by` alone: a message two agents'
     runs took is the first's, and an ask still pending for a second agent
     is lost. `20261231094100`'s Down fails while a message has started two
-    agents' runs, leaving an INVALID `runs_message_key` that is never
-    checked (the build stops before marking it ready); its comment says how
+    agents' runs, leaving an INVALID `runs_message_key`, in the usual case
+    never checked (the build stops before marking it ready; a duplicate
+    written during the build can leave it ready, refusing such runs); its comment says how
     to clear the later runs' `message_id` and go down again, which drops
     that index first.
   Rejected: `consumed_by` as an array (no per-agent pending state, every

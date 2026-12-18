@@ -390,8 +390,11 @@ func TestTheWordDecidesOnlyWhetherAMessageIsKept(t *testing.T) {
 		if !okA || !okB {
 			t.Fatalf("shared=%v: kept %v, %v; want both", shared, okA, okB)
 		}
-		if a.Text != b.Text || !slices.Equal(a.Mentions, b.Mentions) || len(a.Mentions) != 1 {
-			t.Errorf("shared=%v: %+v and %+v differ; want one message for both words", shared, a, b)
+		if a.Text != b.Text {
+			t.Errorf("shared=%v: texts %q and %q; want one for both words", shared, a.Text, b.Text)
+		}
+		if !slices.Equal(a.Mentions, b.Mentions) || len(a.Mentions) != 1 {
+			t.Errorf("shared=%v: mentions %+v and %+v; want ravi alone, for both words", shared, a.Mentions, b.Mentions)
 		}
 	}
 	if _, ok := Map(m, us, "@stock", false, true); ok {

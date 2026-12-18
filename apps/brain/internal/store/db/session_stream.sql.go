@@ -227,9 +227,10 @@ pending AS (
       AND ($3::timestamptz IS NULL OR p.received_at <= $3::timestamptz)
       AND (EXISTS (SELECT 1 FROM message_asks a
                    WHERE a.message_id = p.id AND a.transcript = me.reads AND a.consumed_by IS NULL)
-        -- From before message_asks: asking, untaken, and asking no one by
-        -- row. Goes once every message pending at the deploy that added the
-        -- table has been taken, with messages.asks and consumed_by.
+        -- legacy-asks: from before message_asks, asking, untaken, and
+        -- asking no one by row. Goes once every message pending at the
+        -- deploy that added the table has been taken, with messages.asks
+        -- and consumed_by, and with every other legacy-asks branch.
         OR (p.consumed_by IS NULL AND NOT EXISTS (SELECT 1 FROM message_asks a WHERE a.message_id = p.id)))
     ORDER BY p.session_seq
     LIMIT CASE WHEN $4::bool THEN 1 END
@@ -285,6 +286,7 @@ type ConsumeMessagesParams struct {
 // keeps the first run to take one, for the reads that knew only that.
 // Each taken once: the update reads consumed_by again under the row's lock,
 // so a run of the same transcript that took it meanwhile keeps it.
+// legacy-asks: what pending took by the legacy branch.
 func (q *Queries) ConsumeMessages(ctx context.Context, arg ConsumeMessagesParams) (int64, error) {
 	result, err := q.db.Exec(ctx, consumeMessages,
 		arg.RunID,
@@ -672,22 +674,24 @@ const messageAsksAnswerer = `-- name: MessageAsksAnswerer :one
 SELECT (
     EXISTS (
         SELECT 1 FROM message_asks a
-        WHERE a.message_id = m.id
-          AND a.transcript = agent_transcript($1::uuid, $2::uuid,
-                                              false, $3::bool)
+        WHERE a.message_id = $1::uuid
+          AND a.transcript = agent_transcript($2::uuid, $3::uuid,
+                                              false, $4::bool)
     )
-    OR ((m.asks OR m.consumed_by IS NOT NULL)
-        AND NOT EXISTS (SELECT 1 FROM message_asks a WHERE a.message_id = m.id))
+    -- legacy-asks: from before message_asks (DECISIONS, message_asks).
+    OR EXISTS (
+        SELECT 1 FROM messages m
+        WHERE m.id = $1::uuid AND (m.asks OR m.consumed_by IS NOT NULL)
+          AND NOT EXISTS (SELECT 1 FROM message_asks a WHERE a.message_id = m.id)
+    )
 )::bool AS asked
-FROM messages m
-WHERE m.id = $4::uuid
 `
 
 type MessageAsksAnswererParams struct {
+	MessageID uuid.UUID
 	SessionID uuid.UUID
 	AgentID   *uuid.UUID
 	Builder   bool
-	MessageID uuid.UUID
 }
 
 // Whether a message already asks whoever answers it on this delivery (the
@@ -695,13 +699,14 @@ type MessageAsksAnswererParams struct {
 // answerer keeps in the session: a second delivery of the message is then
 // the retry it is. A message from before message_asks that asked anyone
 // (asks, or a run took it) and has no row there asked its answerer: a
-// channel had one bot then, so whoever answers it now is who it asked.
+// channel had one bot then, so whoever answers it now is who it asked. One
+// row always, false for a message not there.
 func (q *Queries) MessageAsksAnswerer(ctx context.Context, arg MessageAsksAnswererParams) (bool, error) {
 	row := q.db.QueryRow(ctx, messageAsksAnswerer,
+		arg.MessageID,
 		arg.SessionID,
 		arg.AgentID,
 		arg.Builder,
-		arg.MessageID,
 	)
 	var asked bool
 	err := row.Scan(&asked)

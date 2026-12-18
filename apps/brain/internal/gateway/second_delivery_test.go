@@ -264,3 +264,57 @@ func TestABotNamedWhereItDoesNotAnswerAsksNoOne(t *testing.T) {
 		t.Errorf("%d messages, %d runs, %d asks; want one message asking no one", len(store.stored), len(store.created), len(store.asked))
 	}
 }
+
+// A repeat in a conversation no one answers is not claimed: nothing is
+// asked of the store, and its files are left to the hold that reserved
+// them rather than tombstoned for an answer that will not come.
+func TestARepeatNoOneAnswersIsNotClaimed(t *testing.T) {
+	t.Parallel()
+
+	store := newInboxStore()
+	a, _ := botsOf(store)
+	a.AgentID = nil
+	inbox := inboxFor(store)
+	msg := delivery("m-1", "the invoice")
+	if err := inbox.Deliver(t.Context(), a, []Delivery{msg}); err != nil {
+		t.Fatalf("Deliver: %v", err)
+	}
+	again := msg
+	again.Files = []Stored{{ObjectKey: "k-again", MediaType: "application/pdf", SizeBytes: 3, Filename: "inv.pdf"}}
+	if err := inbox.Deliver(t.Context(), a, []Delivery{again}); err != nil {
+		t.Fatalf("Deliver again: %v", err)
+	}
+	for _, r := range store.reserved {
+		for _, k := range r.ObjectKeys {
+			if k == "k-again" && r.HoldSeconds == 0 {
+				t.Errorf("the repeat's file was tombstoned: %+v", r)
+			}
+		}
+	}
+	if len(store.created) != 0 {
+		t.Errorf("%d runs, want none", len(store.created))
+	}
+}
+
+// A message from before message_asks that a run took, delivered again
+// through a second bot after the deploy, is the retry it is: no second run.
+func TestARepeatOfAMessageFromBeforeIsARetry(t *testing.T) {
+	t.Parallel()
+
+	store := newInboxStore()
+	a, b := botsOf(store)
+	msg := delivery("m-1", "both of you, the invoices")
+	inbox := inboxFor(store)
+	if err := inbox.Deliver(t.Context(), a, []Delivery{msg}); err != nil {
+		t.Fatalf("Deliver through a: %v", err)
+	}
+	message := store.ids[a.ID.String()+"/m-1"]
+	delete(store.askedBots, message)
+	store.fromBefore = map[uuid.UUID]bool{message: true}
+	if err := inbox.Deliver(t.Context(), b, []Delivery{msg}); err != nil {
+		t.Fatalf("Deliver through b: %v", err)
+	}
+	if len(store.created) != 1 {
+		t.Errorf("%d runs, want the first delivery's only", len(store.created))
+	}
+}

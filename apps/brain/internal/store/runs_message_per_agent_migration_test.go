@@ -1,9 +1,11 @@
 package store
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 const (
@@ -77,8 +79,10 @@ func TestTheRunsMessageKeyReplacesAnInvalidOne(t *testing.T) {
 	exec(t, s, `UPDATE runs SET message_id = $1 WHERE id IN ($2, $3)`, message, first, second)
 	settle(t, s, first)
 	again := rawRun(t, s, f, "t-1")
-	if _, err := s.pool.Exec(t.Context(), `UPDATE runs SET message_id = $1 WHERE id = $2`, message, again); err == nil {
-		t.Error("a second run of one agent for one message was taken")
+	_, err = s.pool.Exec(t.Context(), `UPDATE runs SET message_id = $1 WHERE id = $2`, message, again)
+	var pg *pgconn.PgError
+	if !errors.As(err, &pg) || pg.Code != "23505" || pg.ConstraintName != "runs_message_transcript_key" {
+		t.Errorf("a second run of one agent for one message = %v, want refused by runs_message_transcript_key", err)
 	}
 }
 

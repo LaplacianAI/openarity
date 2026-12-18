@@ -78,20 +78,23 @@ UPDATE messages SET asks = true WHERE id = sqlc.arg('message_id')::uuid;
 -- answerer keeps in the session: a second delivery of the message is then
 -- the retry it is. A message from before message_asks that asked anyone
 -- (asks, or a run took it) and has no row there asked its answerer: a
--- channel had one bot then, so whoever answers it now is who it asked.
+-- channel had one bot then, so whoever answers it now is who it asked. One
+-- row always, false for a message not there.
 -- name: MessageAsksAnswerer :one
 SELECT (
     EXISTS (
         SELECT 1 FROM message_asks a
-        WHERE a.message_id = m.id
+        WHERE a.message_id = sqlc.arg('message_id')::uuid
           AND a.transcript = agent_transcript(sqlc.arg('session_id')::uuid, sqlc.narg('agent_id')::uuid,
                                               false, sqlc.arg('builder')::bool)
     )
-    OR ((m.asks OR m.consumed_by IS NOT NULL)
-        AND NOT EXISTS (SELECT 1 FROM message_asks a WHERE a.message_id = m.id))
-)::bool AS asked
-FROM messages m
-WHERE m.id = sqlc.arg('message_id')::uuid;
+    -- legacy-asks: from before message_asks (DECISIONS, message_asks).
+    OR EXISTS (
+        SELECT 1 FROM messages m
+        WHERE m.id = sqlc.arg('message_id')::uuid AND (m.asks OR m.consumed_by IS NOT NULL)
+          AND NOT EXISTS (SELECT 1 FROM message_asks a WHERE a.message_id = m.id)
+    )
+)::bool AS asked;
 
 -- A typed message the brain read as an answer to a request: kept, so a
 -- notice can answer it, and out of the conversation as a tap is.
@@ -121,9 +124,10 @@ pending AS (
       AND (sqlc.narg('up_to')::timestamptz IS NULL OR p.received_at <= sqlc.narg('up_to')::timestamptz)
       AND (EXISTS (SELECT 1 FROM message_asks a
                    WHERE a.message_id = p.id AND a.transcript = me.reads AND a.consumed_by IS NULL)
-        -- From before message_asks: asking, untaken, and asking no one by
-        -- row. Goes once every message pending at the deploy that added the
-        -- table has been taken, with messages.asks and consumed_by.
+        -- legacy-asks: from before message_asks, asking, untaken, and
+        -- asking no one by row. Goes once every message pending at the
+        -- deploy that added the table has been taken, with messages.asks
+        -- and consumed_by, and with every other legacy-asks branch.
         OR (p.consumed_by IS NULL AND NOT EXISTS (SELECT 1 FROM message_asks a WHERE a.message_id = p.id)))
     ORDER BY p.session_seq
     LIMIT CASE WHEN sqlc.arg('first_only')::bool THEN 1 END
@@ -141,6 +145,7 @@ first AS (
     WHERE m.id IN (SELECT message_id FROM asked)
     RETURNING m.id, m.session_seq
 ),
+-- legacy-asks: what pending took by the legacy branch.
 legacy AS (
     UPDATE messages m SET consumed_by = sqlc.arg('run_id')::uuid
     FROM pending
