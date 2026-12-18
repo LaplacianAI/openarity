@@ -212,7 +212,7 @@ The UI works, but three fields decide whether login succeeds and two of them
 are easy to miss. Doing it over the API makes them explicit:
 
 ```sh
-TOKEN=<AUTHENTIK_BOOTSTRAP_TOKEN>
+TOKEN=$(sed -n 's/^AUTHENTIK_BOOTSTRAP_TOKEN=//p' .env)
 HOST=http://$LAN_IP:9000
 
 # The flows and the signing certificate authentik ships with.
@@ -235,9 +235,11 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/
     "redirect_uris": [{"matching_mode": "strict", "url": "http://localhost:8080/callback"}]
   }'
 
+# The application, for the pk the provider call printed.
+PROVIDER=0
 curl -s -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   "$HOST/api/v3/core/applications/" \
-  -d '{"name": "Openarity", "slug": "openarity", "provider": <provider pk>}'
+  -d '{"name": "Openarity", "slug": "openarity", "provider": '"$PROVIDER"'}'
 ```
 
 The three that matter:
@@ -887,13 +889,16 @@ docker compose up -d brain worker whatsapp
 ```
 
 From the published image, add the image file. It pulls on every step, so
-pin `BRAIN_TAG` to the release's tag first, as `deploy.sh` pins a digest:
-with `latest`, a merge between two steps would run the migration and the
-brain from different images.
+pin `BRAIN_TAG` first, as `deploy.sh` pins a digest: with `latest`, a merge
+between two steps would run the migration and the brain from different
+images. The tag is `sha-` and a full 40-character commit, which the recipe
+below holds as a placeholder: put in the release's commit. Only a commit to
+`main` that touched the brain publishes an image (see [Images](#images)); when
+the release's did not, use the last one before it that did.
 
 ```sh
 export COMPOSE_FILE=deployment/docker-compose.yml:deployment/docker-compose.image.yml
-export COMPOSE_PROFILES=brain,whatsapp BRAIN_TAG=sha-0123456789abcdef0123456789abcdef01234567  # the release's commit
+export COMPOSE_PROFILES=brain,whatsapp BRAIN_TAG=sha-0123456789abcdef0123456789abcdef01234567
 docker compose pull migrate brain worker whatsapp
 docker compose stop brain worker whatsapp
 docker compose run --rm migrate
