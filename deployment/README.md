@@ -871,7 +871,8 @@ scheduling come only from its own settings (`delegation: team`, `web`,
 `browser`, `schedule`). Give it those before the upgrade if its channels
 relied on them.
 
-With compose, have the new image before stopping anything. The services in
+With compose, from the repository's root, have the new image before
+stopping anything. The services in
 `docker-compose.yml` are built (`build:`, no `image:`), and `run` and `up`
 reuse whatever image is already built, so building first keeps an old brain
 from starting on the new schema and the migration from running the old
@@ -892,7 +893,7 @@ brain from different images.
 
 ```sh
 export COMPOSE_FILE=deployment/docker-compose.yml:deployment/docker-compose.image.yml
-export COMPOSE_PROFILES=brain,whatsapp BRAIN_TAG=<the release's tag>
+export COMPOSE_PROFILES=brain,whatsapp BRAIN_TAG=sha-0123456789abcdef0123456789abcdef01234567  # the release's commit
 docker compose pull migrate brain worker whatsapp
 docker compose stop brain worker whatsapp
 docker compose run --rm migrate

@@ -6,10 +6,8 @@
  * day should never make anyone wait for it. The team's lists are read only
  * while it is open, and the first page of each is enough to find by name.
  */
-
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-
 import {
   BookOpen,
   Bot,
@@ -20,6 +18,7 @@ import {
 } from "lucide-react";
 import { Dialog as DialogPrimitive } from "radix-ui";
 import { type ComponentType, useEffect, useId, useMemo, useState } from "react";
+
 import { listAgents, listSessions, listSkills } from "@/api";
 import { RUN_WRITE, usePermissions } from "@/api/permissions";
 import { type Answerer, useAnswerer } from "@/components/answerer";
