@@ -61,6 +61,9 @@ type fakeStore struct {
 	botSharers []db.ListWhatsAppSharersRow
 	// commitErr fails a bot's add or change after its After ran.
 	commitErr error
+	// onHold runs as a bot's add or change holds its channel: another
+	// change, or a caller hanging up, then.
+	onHold func()
 	// onDelete runs as a channel or a bot is deleted: a caller hanging up
 	// then.
 	onDelete func()

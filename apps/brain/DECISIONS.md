@@ -953,7 +953,11 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   not hold up the channel's messages. A token for another bot lets the old
   one go as soon as the change commits, before the new is pointed here, so
   a retry after a failed setWebhook never leaves the old posting. A deleted
-  team's bots hold no user (its webhooks are refused). The rule is a lock
+  team's bots hold no user (its webhooks are refused), and its restore is
+  refused (409) while another team's bot was connected as one of them
+  meanwhile, so two live bots never share a webhook. A change reads the
+  secret it keeps the signing secret from, and puts back, with the channel
+  held, so a concurrent change's is never overwritten. The rule is a lock
   and a read, not a unique index: the platform is the channel's, not the
   bot's, so no one table holds both. A Slack bot whose workspace `auth.test`
   does not name is refused. Rejected: a bot's account checked in the API alone (two

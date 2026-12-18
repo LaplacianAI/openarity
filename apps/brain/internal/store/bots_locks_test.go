@@ -1,15 +1,36 @@
 package store
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
+
+// heldTx is a transaction held for the test, with lock_timeout short, and
+// its backend's pid.
+func heldTx(t *testing.T, s *Store) (pgx.Tx, *db.Queries, int) {
+	t.Helper()
+	tx, err := s.pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = tx.Rollback(context.WithoutCancel(t.Context())) })
+	if _, err := tx.Exec(t.Context(), `SET LOCAL lock_timeout = '300ms'`); err != nil {
+		t.Fatal(err)
+	}
+	var pid int
+	if err := tx.QueryRow(t.Context(), `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	return tx, db.New(tx), pid
+}
 
 // A bot's change holds its channel against another change and its delete,
 // but never against a delivery's or a bind's share of it: a slow After
@@ -23,25 +44,22 @@ func TestABotChangeDoesNotHoldUpItsChannelsMessages(t *testing.T) {
 	done := make(chan error, 1)
 	name := "triage"
 	go func() {
-		_, err := s.ChangeBot(t.Context(), ch.ID, db.UpdateBotParams{ID: ch.ID, TeamID: f.team, Name: &name}, BotGuard{
+		_, err := s.ChangeBot(context.WithoutCancel(t.Context()), ch.ID, db.UpdateBotParams{ID: ch.ID, TeamID: f.team, Name: &name}, BotGuard{
 			After: func(db.Bot) error { close(in); <-release; return nil },
 		})
 		done <- err
 	}()
-	<-in
-	tries := func(lock string) error {
-		tx, err := s.pool.Begin(t.Context())
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = tx.Rollback(t.Context()) }()
-		if _, err := tx.Exec(t.Context(), `SET LOCAL lock_timeout = '300ms'`); err != nil {
-			t.Fatal(err)
-		}
-		_, err = tx.Exec(t.Context(), `SELECT id FROM channels WHERE id = $1 `+lock, ch.ID)
-		return err
+	select {
+	case <-in:
+	case err := <-done:
+		t.Fatalf("ChangeBot ended before its After: %v", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("ChangeBot never reached its After")
 	}
-	shared, deleting := tries("FOR KEY SHARE"), tries("FOR UPDATE")
+	_, delivery, _ := heldTx(t, s)
+	_, shared := delivery.ShareChannel(t.Context(), ch.ID)
+	_, deletion, _ := heldTx(t, s)
+	deleting := deletion.LockChannel(t.Context(), ch.ID)
 	close(release)
 	if err := <-done; err != nil {
 		t.Fatalf("ChangeBot: %v", err)
@@ -55,7 +73,8 @@ func TestABotChangeDoesNotHoldUpItsChannelsMessages(t *testing.T) {
 }
 
 // A deleted team's bot holds no platform user: its webhooks are refused,
-// so the bot may be connected again elsewhere before the purge.
+// so the bot may be connected again in another team before the purge. A
+// live team's still does.
 func TestADeletedTeamsBotHoldsNoUser(t *testing.T) {
 	t.Parallel()
 	s := queryStore(t)
@@ -65,19 +84,86 @@ func TestADeletedTeamsBotHoldsNoUser(t *testing.T) {
 	if _, err := s.ChangeBot(t.Context(), gone.ID, db.UpdateBotParams{ID: gone.ID, TeamID: f.team, BotRef: &ref}, BotGuard{}); err != nil {
 		t.Fatalf("naming the bot: %v", err)
 	}
-	exec(t, s, `UPDATE teams SET deleted_at = now() WHERE id = $1`, f.team)
-
 	other := connected(t, s, f.otherTeam, "telegram", "legal tg", f.outside)
+	if kept, err := s.NameBot(t.Context(), other.ID, "telegram", ref); err != nil || kept {
+		t.Fatalf("NameBot while its team is live = %v, %v; want not kept", kept, err)
+	}
+
+	exec(t, s, `UPDATE teams SET deleted_at = now() WHERE id = $1`, f.team)
 	if kept, err := s.NameBot(t.Context(), other.ID, "telegram", ref); err != nil || !kept {
 		t.Errorf("NameBot with a deleted team's user = %v, %v; want kept", kept, err)
 	}
-	if _, err := s.ChangeBot(t.Context(), other.ID, db.UpdateBotParams{ID: other.ID, TeamID: f.otherTeam, BotRef: &ref}, BotGuard{}); err != nil {
-		t.Errorf("ChangeBot to a deleted team's user = %v, want it taken", err)
+	arg := botArg(other, insertAgent(t, s, f.otherTeam, "clerk"), "clerk")
+	arg.BotRef = &ref
+	if _, err := s.AddBot(t.Context(), arg, BotGuard{}); !errors.Is(err, ErrBotTaken) {
+		t.Errorf("a second bot of the same user, the first live = %v, want ErrBotTaken", err)
 	}
 }
 
-// A channel's delete and a change of its bot on a linked number take the
-// number then the channel, both: neither waits on the other in turn.
+// A team whose bot's user another team connected while it was deleted is
+// not restored: two live bots would share one webhook. Once that bot goes,
+// it is.
+func TestATeamWhoseBotIsConnectedElsewhereIsNotRestored(t *testing.T) {
+	t.Parallel()
+	s := queryStore(t)
+	f := newBotFixture(t, s)
+	ref := "SupportBot"
+	gone := connected(t, s, f.team, "telegram", "support tg", f.agent)
+	if _, err := s.ChangeBot(t.Context(), gone.ID, db.UpdateBotParams{ID: gone.ID, TeamID: f.team, BotRef: &ref}, BotGuard{}); err != nil {
+		t.Fatalf("naming the bot: %v", err)
+	}
+	exec(t, s, `UPDATE teams SET deleted_at = now() WHERE id = $1`, f.team)
+	other := connected(t, s, f.otherTeam, "telegram", "legal tg", f.outside)
+	if kept, err := s.NameBot(t.Context(), other.ID, "telegram", ref); err != nil || !kept {
+		t.Fatalf("NameBot = %v, %v", kept, err)
+	}
+
+	if _, err := s.RestoreTeam(t.Context(), f.team); !errors.Is(err, ErrBotTaken) {
+		t.Fatalf("RestoreTeam = %v, want ErrBotTaken", err)
+	}
+	if deleted := scalar[bool](t, s, `SELECT deleted_at IS NOT NULL FROM teams WHERE id = $1`, f.team); !deleted {
+		t.Fatal("a refused restore restored the team")
+	}
+	if err := s.DeleteChannel(t.Context(), other.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RestoreTeam(t.Context(), f.team); err != nil {
+		t.Errorf("RestoreTeam once the other bot went = %v", err)
+	}
+}
+
+// A channel's delete takes its number before the channel, as a bot's change
+// does: held on the number, the delete holds nothing of the channel, so the
+// change it waits behind can take the channel and finish.
+func TestAChannelsDeleteTakesItsNumberFirst(t *testing.T) {
+	s := queryStore(t)
+	f := newBotFixture(t, s)
+	ch := connected(t, s, f.team, "whatsapp", "line", f.agent)
+	if err := s.EnsureWhatsAppAccounts(t.Context()); err != nil {
+		t.Fatalf("EnsureWhatsAppAccounts: %v", err)
+	}
+	onNumber(t, s, ch, "9194"+uuid.NewString()[:8], 1, nil)
+
+	tx, change, pid := heldTx(t, s)
+	if err := change.LockWhatsAppNumber(t.Context(), ch.ID); err != nil {
+		t.Fatal(err)
+	}
+	deleted := make(chan error, 1)
+	go func() { deleted <- s.DeleteChannel(context.WithoutCancel(t.Context()), ch.ID) }()
+	waitBlockedOn(t, s, pid, "the delete waiting on the number")
+	if err := change.LockChannelForBots(t.Context(), ch.ID); err != nil {
+		t.Errorf("the change could not take the channel the delete waits behind: %v", err)
+	}
+	if err := tx.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-deleted; err != nil {
+		t.Errorf("DeleteChannel: %v", err)
+	}
+}
+
+// Run together, a channel's delete and a change of its bot on a linked
+// number never deadlock.
 func TestDeletingAChannelAndChangingItsBotDoNotDeadlock(t *testing.T) {
 	s := queryStore(t)
 	f := newBotFixture(t, s)

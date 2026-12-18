@@ -7633,8 +7633,9 @@ type ClientInterface interface {
 	// out of the team, with what the team remembers about them forgotten.
 	//
 	// Each of a `telegram` channel's bots is told to stop posting
-	// (deleteWebhook) first. That is best effort: Telegram refusing or out
-	// of reach never keeps the channel.
+	// (deleteWebhook) once the channel is gone, with its token read
+	// before. That is best effort: Telegram refusing or out of reach never
+	// keeps the channel, and a delete that fails tells Telegram nothing.
 	//
 	// A channel belonging to another team answers 404, not 403: the caller
 	// was authorised for the team they named, not for a channel they only
@@ -8811,8 +8812,10 @@ type ClientInterface interface {
 	// Restoring a team that is not deleted answers 200 and changes nothing.
 	//
 	// A deleted team's name is free for a new team at once, so the restore
-	// is refused for as long as a live team holds it. A purged team is
-	// gone and answers 404.
+	// is refused for as long as a live team holds it. So are its bots'
+	// platform users: a Telegram bot or Slack app connected in another
+	// team meanwhile refuses the restore until it is removed there. A
+	// purged team is gone and answers 404.
 	//
 	// Corresponds with POST /teams/{id}/restore (the `RestoreTeam` operationId).
 	RestoreTeam(ctx context.Context, id TeamID, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -10908,8 +10911,9 @@ func (c *Client) CreateChannel(ctx context.Context, id TeamID, body CreateChanne
 // out of the team, with what the team remembers about them forgotten.
 //
 // Each of a `telegram` channel's bots is told to stop posting
-// (deleteWebhook) first. That is best effort: Telegram refusing or out
-// of reach never keeps the channel.
+// (deleteWebhook) once the channel is gone, with its token read
+// before. That is best effort: Telegram refusing or out of reach never
+// keeps the channel, and a delete that fails tells Telegram nothing.
 //
 // A channel belonging to another team answers 404, not 403: the caller
 // was authorised for the team they named, not for a channel they only
@@ -12806,8 +12810,10 @@ func (c *Client) ApplyProposal(ctx context.Context, id TeamID, proposalID openap
 // Restoring a team that is not deleted answers 200 and changes nothing.
 //
 // A deleted team's name is free for a new team at once, so the restore
-// is refused for as long as a live team holds it. A purged team is
-// gone and answers 404.
+// is refused for as long as a live team holds it. So are its bots'
+// platform users: a Telegram bot or Slack app connected in another
+// team meanwhile refuses the restore until it is removed there. A
+// purged team is gone and answers 404.
 //
 // Corresponds with POST /teams/{id}/restore (the `RestoreTeam` operationId).
 func (c *Client) RestoreTeam(ctx context.Context, id TeamID, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -22928,8 +22934,9 @@ type ClientWithResponsesInterface interface {
 	// out of the team, with what the team remembers about them forgotten.
 	//
 	// Each of a `telegram` channel's bots is told to stop posting
-	// (deleteWebhook) first. That is best effort: Telegram refusing or out
-	// of reach never keeps the channel.
+	// (deleteWebhook) once the channel is gone, with its token read
+	// before. That is best effort: Telegram refusing or out of reach never
+	// keeps the channel, and a delete that fails tells Telegram nothing.
 	//
 	// A channel belonging to another team answers 404, not 403: the caller
 	// was authorised for the team they named, not for a channel they only
@@ -24178,8 +24185,10 @@ type ClientWithResponsesInterface interface {
 	// Restoring a team that is not deleted answers 200 and changes nothing.
 	//
 	// A deleted team's name is free for a new team at once, so the restore
-	// is refused for as long as a live team holds it. A purged team is
-	// gone and answers 404.
+	// is refused for as long as a live team holds it. So are its bots'
+	// platform users: a Telegram bot or Slack app connected in another
+	// team meanwhile refuses the restore until it is removed there. A
+	// purged team is gone and answers 404.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -32898,8 +32907,9 @@ func (c *ClientWithResponses) CreateChannelWithResponse(ctx context.Context, id 
 // out of the team, with what the team remembers about them forgotten.
 //
 // Each of a `telegram` channel's bots is told to stop posting
-// (deleteWebhook) first. That is best effort: Telegram refusing or out
-// of reach never keeps the channel.
+// (deleteWebhook) once the channel is gone, with its token read
+// before. That is best effort: Telegram refusing or out of reach never
+// keeps the channel, and a delete that fails tells Telegram nothing.
 //
 // A channel belonging to another team answers 404, not 403: the caller
 // was authorised for the team they named, not for a channel they only
@@ -34580,8 +34590,10 @@ func (c *ClientWithResponses) ApplyProposalWithResponse(ctx context.Context, id 
 // Restoring a team that is not deleted answers 200 and changes nothing.
 //
 // A deleted team's name is free for a new team at once, so the restore
-// is refused for as long as a live team holds it. A purged team is
-// gone and answers 404.
+// is refused for as long as a live team holds it. So are its bots'
+// platform users: a Telegram bot or Slack app connected in another
+// team meanwhile refuses the restore until it is removed there. A
+// purged team is gone and answers 404.
 //
 // Returns a wrapper object for the known response body format(s).
 //

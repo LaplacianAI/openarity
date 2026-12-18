@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -160,8 +161,8 @@ func TestAChannelsListSaysItsBots(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil || len(page.Items) != 1 {
 		t.Fatalf("decode %s: %v", rec.Body, err)
 	}
-	if got := page.Items[0]; got.BotCount != 4 || len(got.BotAgents) != 3 {
-		t.Errorf("bot_count %d, bot_agents %v; want 4 and the first three", got.BotCount, got.BotAgents)
+	if got := page.Items[0]; got.BotCount != 4 || !slices.Equal(got.BotAgents, []string{"triage", "billing", "ops"}) {
+		t.Errorf("bot_count %d, bot_agents %v; want 4 and the first three, oldest first", got.BotCount, got.BotAgents)
 	}
 }
 
@@ -228,20 +229,125 @@ func TestAHangUpWhileAChannelsSecretFailsTakesItAway(t *testing.T) {
 }
 
 // A secret store that never answers holds a bot's add, and its channel, for
-// no longer than secretWriteTimeout: then it is the store unavailable, and
-// nothing is added.
+// no longer than the handler's secretTimeout (secretWriteTimeout, here
+// shortened): then it is the store unavailable, and nothing is added.
 func TestASecretStoreThatHangsAddsNoBotInTime(t *testing.T) {
 	t.Parallel()
 
 	ch := channelOf("telegram")
 	s, sec := &fakeStore{channels: []db.Channel{ch}}, newFakeSecrets()
 	sec.hang = true
+	const wait = 50 * time.Millisecond
 	started := time.Now()
-	rec := botCall(t, knownBot(), s, sec, admin(ch), http.MethodPost, botsPath(ch), tgBody(*anAgent(), ""))
-	if took := time.Since(started); rec.Code != http.StatusServiceUnavailable || took > secretWriteTimeout+2*time.Second {
-		t.Errorf("POST = %d %s after %s; want 503 within %s", rec.Code, rec.Body, took, secretWriteTimeout)
+	rec := botCallTimed(t, wait, knownBot(), s, sec, admin(ch), http.MethodPost, botsPath(ch), tgBody(*anAgent(), ""))
+	if took := time.Since(started); rec.Code != http.StatusServiceUnavailable || took > 2*time.Second {
+		t.Errorf("POST = %d %s after %s; want 503 once %s is up", rec.Code, rec.Body, took, wait)
 	}
 	if len(s.added) != 0 {
 		t.Errorf("added %v, want nothing", s.added)
+	}
+}
+
+// The secret a change keeps the signing secret from, and puts back, is the
+// one read with the channel held: another change that commits a new signing
+// secret first is kept, not overwritten with what was read before it.
+func TestAChangeReadsTheSecretItKeepsWithTheChannelHeld(t *testing.T) {
+	t.Parallel()
+
+	ch, s, sec, mine := addedTelegramBot("old")
+	path := gateway.BotSecretPath(ch.TeamID, mine.ID)
+	rotated := telegramSecret("old")
+	rotated[gateway.KeySigning] = "oawh_rotated"
+	s.onHold = func() { sec.put[path] = rotated }
+	tg := knownBot()
+	tg.methods = map[string]answer{
+		"deleteWebhook": {status: http.StatusOK, body: `{"ok":true,"result":true}`},
+		"setWebhook":    {status: http.StatusOK, body: `{"ok":true,"result":true}`},
+	}
+	body := `{"credentials":{"bot_token":"` + botToken + `"}}`
+	if rec := botCall(t, tg, s, sec, admin(ch), http.MethodPatch, botPath(ch, mine.ID), body); rec.Code != http.StatusOK {
+		t.Fatalf("PATCH = %d %s", rec.Code, rec.Body)
+	}
+	if got := sec.put[path][gateway.KeySigning]; got != "oawh_rotated" {
+		t.Errorf("signing secret %q, want the one kept when the channel was held", got)
+	}
+
+	ch, s, sec, mine = addedTelegramBot("old")
+	path = gateway.BotSecretPath(ch.TeamID, mine.ID)
+	s.onHold = func() { sec.put[path] = rotated }
+	s.commitErr = errors.New("connection reset")
+	if rec := botCall(t, knownBot(), s, sec, admin(ch), http.MethodPatch, botPath(ch, mine.ID), body); rec.Code != http.StatusInternalServerError {
+		t.Fatalf("PATCH = %d %s, want 500", rec.Code, rec.Body)
+	}
+	if got := sec.put[path][gateway.KeySigning]; got != "oawh_rotated" {
+		t.Errorf("put back signing secret %q, want the one read with the channel held", got)
+	}
+}
+
+// A secret missing a key the platform keeps reads as absent: new
+// credentials still replace it. One with no signing secret, sent none, asks
+// for one rather than keeping an empty one.
+func TestASecretMissingAKeyIsChangedAllTheSame(t *testing.T) {
+	t.Parallel()
+
+	ch, s, sec, mine := addedTelegramBot("old")
+	path := gateway.BotSecretPath(ch.TeamID, mine.ID)
+	delete(sec.put[path], telegram.KeyBotUsername)
+	tg := knownBot()
+	tg.methods = map[string]answer{
+		"deleteWebhook": {status: http.StatusOK, body: `{"ok":true,"result":true}`},
+		"setWebhook":    {status: http.StatusOK, body: `{"ok":true,"result":true}`},
+	}
+	body := `{"credentials":{"bot_token":"` + botToken + `"}}`
+	if rec := botCall(t, tg, s, sec, admin(ch), http.MethodPatch, botPath(ch, mine.ID), body); rec.Code != http.StatusOK {
+		t.Fatalf("PATCH with a key missing = %d %s, want 200", rec.Code, rec.Body)
+	}
+
+	ch, s, sec, mine = addedTelegramBot("old")
+	path = gateway.BotSecretPath(ch.TeamID, mine.ID)
+	delete(sec.put[path], gateway.KeySigning)
+	before := *mine
+	rec := botCall(t, knownBot(), s, sec, admin(ch), http.MethodPatch, botPath(ch, mine.ID), body)
+	if rec.Code != http.StatusBadRequest || *s.bots[mine.ID] != before || sec.put[path][telegram.KeyBotToken] != "old" {
+		t.Errorf("PATCH with no signing secret kept = %d %s, token %q; want 400 and nothing changed",
+			rec.Code, rec.Body, sec.put[path][telegram.KeyBotToken])
+	}
+}
+
+// A caller who hangs up while a change is saved still has the platform
+// told: the old bot let go and the new pointed here.
+func TestAHangUpDuringAChangeStillPointsThePlatformHere(t *testing.T) {
+	t.Parallel()
+
+	ch, s, sec, mine := addedTelegramBot("7000000001:AAold_token")
+	ctx, cancel := context.WithCancel(t.Context())
+	s.onHold = cancel
+	tg := knownBot()
+	tg.methods = map[string]answer{
+		"deleteWebhook": {status: http.StatusOK, body: `{"ok":true,"result":true}`},
+		"setWebhook":    {status: http.StatusOK, body: `{"ok":true,"result":true}`},
+	}
+	botCallIn(ctx, t, tg, s, sec, admin(ch), http.MethodPatch, botPath(ch, mine.ID), `{"credentials":{"bot_token":"`+botToken+`"}}`)
+	if m := tg.methodsAsked(); !slices.Equal(m, []string{"getMe", "deleteWebhook", "setWebhook"}) {
+		t.Errorf("after a hang-up, asked Telegram %v; want the old let go and the new pointed here", m)
+	}
+}
+
+// An add whose commit fails after its secret was written deletes that
+// secret: no path is left that no row names.
+func TestAnAddThatDoesNotCommitDeletesItsSecret(t *testing.T) {
+	t.Parallel()
+
+	ch := channelOf("telegram")
+	s, sec := &fakeStore{channels: []db.Channel{ch}, commitErr: errors.New("connection reset")}, newFakeSecrets()
+	rec := botCall(t, knownBot(), s, sec, admin(ch), http.MethodPost, botsPath(ch), tgBody(*anAgent(), ""))
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("POST = %d %s, want 500", rec.Code, rec.Body)
+	}
+	if sec.writes != 1 || len(sec.deleted) != 1 || !strings.HasPrefix(sec.deleted[0], strings.TrimSuffix(gateway.BotSecretPath(ch.TeamID, uuid.Nil), uuid.Nil.String())) {
+		t.Errorf("%d writes, deleted %v; want the one written deleted", sec.writes, sec.deleted)
+	}
+	if _, ok := sec.put[sec.deleted[0]]; len(sec.deleted) == 1 && !ok {
+		t.Errorf("deleted %s, which was never written", sec.deleted[0])
 	}
 }

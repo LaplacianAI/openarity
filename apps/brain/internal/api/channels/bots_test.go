@@ -64,6 +64,9 @@ func (f *fakeStore) botsOf(channel uuid.UUID) []*db.Bot {
 // the store's own tests decide), else the word check run on the channel's
 // other bots and the sharers a test set, else nothing.
 func (f *fakeStore) hold(channel, team, except uuid.UUID, check store.WordCheck) error {
+	if f.onHold != nil {
+		f.onHold()
+	}
 	var ch *db.Channel
 	for i := range f.channels {
 		if f.channels[i].ID == channel && f.channels[i].TeamID == team {
@@ -233,6 +236,15 @@ func botCall(
 	return botCallIn(t.Context(), t, platform, s, sec, u, method, path, body)
 }
 
+// botCallTimed is botCall with the secret store given only wait.
+func botCallTimed(
+	t *testing.T, wait time.Duration, platform *telegramAPI, s *fakeStore, sec *fakeSecrets, u *auth.User,
+	method, path, body string,
+) *httptest.ResponseRecorder {
+	t.Helper()
+	return serveBots(t.Context(), t, func(h *handler) { h.secretTimeout = wait }, platform, s, sec, u, method, path, body)
+}
+
 // botCallIn is botCall with the request's context, which a test cancels to
 // hang up part way.
 func botCallIn(
@@ -240,10 +252,22 @@ func botCallIn(
 	method, path, body string,
 ) *httptest.ResponseRecorder {
 	t.Helper()
+	return serveBots(ctx, t, nil, platform, s, sec, u, method, path, body)
+}
+
+// serveBots serves one request, the handler set as set says when given.
+func serveBots(
+	ctx context.Context, t *testing.T, set func(*handler), platform *telegramAPI, s *fakeStore, sec *fakeSecrets,
+	u *auth.User, method, path, body string,
+) *httptest.ResponseRecorder {
+	t.Helper()
 	mux := http.NewServeMux()
 	a := &fakeAuthz{allowed: true}
-	New(discardLogger(), s, a, sec, allPlatforms(), "https://hooks.example.com", publicOnly, platform.client(), s, pairingOf(s)).
-		Register(mux, api.NewGuard(channelRoutes(t), a, liveTeams{}, discardLogger()))
+	h := newHandler(discardLogger(), s, a, sec, allPlatforms(), "https://hooks.example.com", publicOnly, platform.client(), s, pairingOf(s))
+	if set != nil {
+		set(h)
+	}
+	h.routes().Register(mux, api.NewGuard(channelRoutes(t), a, liveTeams{}, discardLogger()))
 	req := httptest.NewRequestWithContext(ctx, method, path, strings.NewReader(body))
 	if u != nil {
 		req = req.WithContext(auth.WithUser(req.Context(), u))
@@ -497,15 +521,34 @@ func TestNewCredentialsReplaceTheOldOnlyOnceChecked(t *testing.T) {
 func TestABotOfAnotherChannelIsNotFound(t *testing.T) {
 	t.Parallel()
 
-	ch, other := channelOf("telegram"), channelOf("telegram")
+	ch, other, theirs := channelOf("telegram"), channelOf("telegram"), channelOf("telegram")
 	other.TeamID = ch.TeamID
-	s := &fakeStore{channels: []db.Channel{ch, other}}
+	s := &fakeStore{channels: []db.Channel{ch, other, theirs}}
 	s.bot(other.ID)
+	s.bot(theirs.ID)
 	for _, m := range []string{http.MethodGet, http.MethodPatch, http.MethodDelete} {
 		rec := botCall(t, knownBot(), s, newFakeSecrets(), admin(ch), m, botPath(ch, other.ID), `{"name":"x"}`)
 		if rec.Code != http.StatusNotFound {
 			t.Errorf("%s another channel's bot = %d %s, want 404", m, rec.Code, rec.Body)
 		}
+	}
+	// Another team's channel, named under this team.
+	inMine := channelPath(ch.TeamID, theirs.ID) + "/bots"
+	one := inMine + "/" + theirs.ID.String()
+	for _, c := range []struct{ method, path string }{
+		{http.MethodGet, inMine},
+		{http.MethodPost, inMine},
+		{http.MethodGet, one},
+		{http.MethodPatch, one},
+		{http.MethodDelete, one},
+	} {
+		rec := botCall(t, knownBot(), s, newFakeSecrets(), admin(ch), c.method, c.path, tgBody(uuid.New(), ""))
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("%s %s of another team's channel = %d %s, want 404", c.method, c.path, rec.Code, rec.Body)
+		}
+	}
+	if len(s.added) != 0 || len(s.removed) != 0 || s.bots[theirs.ID].Name != theirs.Name {
+		t.Errorf("added %v, removed %v, their bot %+v: want nothing changed", s.added, s.removed, *s.bots[theirs.ID])
 	}
 }
 

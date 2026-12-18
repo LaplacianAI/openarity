@@ -124,6 +124,9 @@ func TestABotConnectedElsewhereIsAConflict(t *testing.T) {
 	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "connected already") {
 		t.Errorf("POST = %d %s, want 409", rec.Code, rec.Body)
 	}
+	if len(s.added) != 0 || len(s.botsOf(ch.ID)) != 1 {
+		t.Errorf("added %v, %d bots; want nothing added", s.added, len(s.botsOf(ch.ID)))
+	}
 }
 
 // On a number other channels share, a word must be a bot's own: none at
@@ -272,6 +275,9 @@ func TestRemovingABotThatIsNotThereOrIsSlacks(t *testing.T) {
 	rec := botCall(t, tg, s, newFakeSecrets(), admin(ch), http.MethodDelete, botPath(ch, ch.ID), "")
 	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "change its agent instead") {
 		t.Errorf("DELETE the first bot = %d %s, want 409 saying what to do", rec.Code, rec.Body)
+	}
+	if s.bots[ch.ID] == nil || len(s.removed) != 0 || len(tg.methodsAsked()) != 0 {
+		t.Errorf("first bot %v, removed %v, asked %v; want it kept and Telegram untold", s.bots[ch.ID], s.removed, tg.methodsAsked())
 	}
 
 	sl := channelOf("slack")

@@ -706,6 +706,42 @@ func (q *Queries) ListSiblingBots(ctx context.Context, arg ListSiblingBotsParams
 	return items, nil
 }
 
+const listTeamBotRefs = `-- name: ListTeamBotRefs :many
+SELECT b.id, c.provider, b.bot_ref::text AS bot_ref FROM bots b
+JOIN channels c ON c.id = b.channel_id
+WHERE b.team_id = $1 AND b.bot_ref IS NOT NULL
+ORDER BY c.provider, b.bot_ref
+`
+
+type ListTeamBotRefsRow struct {
+	ID       uuid.UUID
+	Provider string
+	BotRef   string
+}
+
+// The bots of a team that are a platform user, by platform and user, in
+// the order their locks are taken (LockBotRef), so two callers never wait
+// on each other in turn.
+func (q *Queries) ListTeamBotRefs(ctx context.Context, teamID uuid.UUID) ([]ListTeamBotRefsRow, error) {
+	rows, err := q.db.Query(ctx, listTeamBotRefs, teamID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListTeamBotRefsRow
+	for rows.Next() {
+		var i ListTeamBotRefsRow
+		if err := rows.Scan(&i.ID, &i.Provider, &i.BotRef); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockBotRef = `-- name: LockBotRef :exec
 SELECT pg_advisory_xact_lock(hashtextextended('bot_ref:' || $1::text || ':' || $2::text, 0))
 `
@@ -738,8 +774,6 @@ const lockChannelForBots = `-- name: LockChannelForBots :exec
 SELECT id FROM channels WHERE id = $1 FOR NO KEY UPDATE
 `
 
-// ShareChannel is the first lock a sender's bind takes, the channel's, and
-// its team, whose lock the bind takes next (the order in store/members.go).
 // LockChannelForBots holds a channel while one of its bots is added or
 // changed: against another such change and the channel's delete, but not
 // against a delivery's or a bind's FOR KEY SHARE (ShareChannel), so a slow
@@ -794,6 +828,8 @@ const shareChannel = `-- name: ShareChannel :one
 SELECT team_id FROM channels WHERE id = $1 FOR KEY SHARE
 `
 
+// ShareChannel is the first lock a sender's bind takes, the channel's, and
+// its team, whose lock the bind takes next (the order in store/members.go).
 func (q *Queries) ShareChannel(ctx context.Context, id uuid.UUID) (uuid.UUID, error) {
 	row := q.db.QueryRow(ctx, shareChannel, id)
 	var team_id uuid.UUID

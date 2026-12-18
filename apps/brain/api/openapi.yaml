@@ -328,8 +328,10 @@ paths:
         Restoring a team that is not deleted answers 200 and changes nothing.
 
         A deleted team's name is free for a new team at once, so the restore
-        is refused for as long as a live team holds it. A purged team is
-        gone and answers 404.
+        is refused for as long as a live team holds it. So are its bots'
+        platform users: a Telegram bot or Slack app connected in another
+        team meanwhile refuses the restore until it is removed there. A
+        purged team is gone and answers 404.
       responses:
         "200":
           description: The team, live again
@@ -346,7 +348,7 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
-          description: A live team now has this team's name
+          description: A live team now has this team's name, or one of its bots is connected in another team
           content:
             text/plain:
               schema:
@@ -778,8 +780,9 @@ paths:
         out of the team, with what the team remembers about them forgotten.
 
         Each of a `telegram` channel's bots is told to stop posting
-        (deleteWebhook) first. That is best effort: Telegram refusing or out
-        of reach never keeps the channel.
+        (deleteWebhook) once the channel is gone, with its token read
+        before. That is best effort: Telegram refusing or out of reach never
+        keeps the channel, and a delete that fails tells Telegram nothing.
 
         A channel belonging to another team answers 404, not 403: the caller
         was authorised for the team they named, not for a channel they only
@@ -1019,6 +1022,14 @@ paths:
             keeps its new credentials, and an old Telegram bot it replaced is
             already let go, so nothing posts to it until they are sent again,
             which retries.
+          content:
+            text/plain:
+              schema:
+                type: string
+        "500":
+          description: |
+            The change could not be saved; new credentials already written
+            are put back as they were, so the bot is unchanged.
           content:
             text/plain:
               schema:

@@ -25,6 +25,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/auth"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/secrets"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/dbkeys"
@@ -110,17 +111,30 @@ type handler struct {
 	setup   *http.Client
 	kick    Kicker
 	pairing PairingStore
+	// secretTimeout bounds a bot's secret read and write with its channel
+	// held (secretWriteTimeout).
+	secretTimeout time.Duration
 }
 
 func New(
 	logger *slog.Logger, s Store, a api.Authorizer, sec Secrets, p Providers, hookBase string,
 	allow func(netip.Addr) bool, setup *http.Client, kick Kicker, pairing PairingStore,
 ) *api.Router {
-	h := &handler{
+	return newHandler(logger, s, a, sec, p, hookBase, allow, setup, kick, pairing).routes()
+}
+
+func newHandler(
+	logger *slog.Logger, s Store, a api.Authorizer, sec Secrets, p Providers, hookBase string,
+	allow func(netip.Addr) bool, setup *http.Client, kick Kicker, pairing PairingStore,
+) *handler {
+	return &handler{
 		logger: logger, store: s, authz: a, secrets: sec, providers: p,
 		hookBase: strings.TrimSuffix(hookBase, "/"), allow: allow, setup: setup, kick: kick, pairing: pairing,
+		secretTimeout: secretWriteTimeout,
 	}
+}
 
+func (h *handler) routes() *api.Router {
 	r := api.NewRouter("/teams")
 	r.Get("/{id}/channels", h.list)
 	r.Post("/{id}/channels", h.create)
@@ -329,7 +343,11 @@ func (h *handler) connect(
 		undo(ctx)
 		http.Error(w, why+", so nothing was made; try again", http.StatusBadGateway)
 	}
-	status, body, err := h.ask(r.Context(), out)
+	// Asked whether or not the caller still waits: a bot whose old user was
+	// let go, or whose row is kept, is pointed here all the same.
+	ctx, cancel := detached(r.Context())
+	defer cancel()
+	status, body, err := h.ask(ctx, out)
 	if err != nil {
 		h.logger.WarnContext(r.Context(), "could not reach a platform to point it at a bot",
 			"bot_id", t.id, "provider", t.provider, "error", err)
@@ -375,7 +393,12 @@ func (h *handler) readSecret(ctx context.Context, t botTarget) (gateway.Credenti
 	creds := gateway.Credentials{}
 	for _, k := range p.Keys() {
 		v, err := h.secrets.Get(ctx, path, k)
-		if err != nil {
+		switch {
+		case errors.Is(err, secrets.ErrNotFound):
+			// Absent, as reconnecting reads it: a key a bot was connected
+			// without is not one to put back or disconnect with.
+			continue
+		case err != nil:
 			return nil, fmt.Errorf("read %s of bot %s: %w", k, t.id, err)
 		}
 		creds[k] = v

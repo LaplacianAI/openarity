@@ -125,9 +125,8 @@ type BotGuard struct {
 	Check WordCheck
 	// After, when given, runs before the transaction commits, so a failure
 	// there (writing its secret) changes nothing. Should the commit itself
-	// fail after it, what After did stays: an added bot's secret is at a
-	// path no row names, and a changed bot's new secret is beside its old
-	// row until the change is sent again. The handler puts back the old.
+	// fail after it, what After did is the caller's to undo: the handler
+	// deletes an added bot's secret and puts a changed bot's old one back.
 	After func(db.Bot) error
 }
 
@@ -207,7 +206,6 @@ func botRefFree(ctx context.Context, q *db.Queries, provider string, ref *string
 // channel's account (the rule identify.go keeps too, for bots connected
 // before), and with g's check its words. It returns the channel it holds.
 func holdForBot(ctx context.Context, q *db.Queries, channel, team, except uuid.UUID, g BotGuard) (db.Channel, error) {
-	account := g.Account
 	ch, err := holdNumberAndChannel(ctx, q, channel)
 	if err != nil {
 		return ch, err
@@ -218,14 +216,14 @@ func holdForBot(ctx context.Context, q *db.Queries, channel, team, except uuid.U
 	if !db.HasBots(ch.Provider) {
 		return ch, ErrProviderHasNoBots
 	}
-	if account != "" {
+	if g.Account != "" {
 		switch {
 		case ch.AccountRef == nil:
-			if err := q.SetChannelAccount(ctx, db.SetChannelAccountParams{ID: ch.ID, AccountRef: account}); err != nil {
+			if err := q.SetChannelAccount(ctx, db.SetChannelAccountParams{ID: ch.ID, AccountRef: g.Account}); err != nil {
 				return ch, fmt.Errorf("give channel %s its account: %w", ch.ID, err)
 			}
-		case *ch.AccountRef != account:
-			return ch, &OtherAccountError{Channel: *ch.AccountRef, Bot: account}
+		case *ch.AccountRef != g.Account:
+			return ch, &OtherAccountError{Channel: *ch.AccountRef, Bot: g.Account}
 		}
 	}
 	return ch, checkWords(ctx, q, ch.ID, except, g.Check)
@@ -282,4 +280,28 @@ func (s *Store) NameBot(ctx context.Context, id uuid.UUID, provider, ref string)
 		return nil
 	})
 	return kept, err
+}
+
+// RestoreTeam undeletes a team, refused (ErrBotTaken) while any of its bots
+// is a platform user another team's bot was connected as meanwhile: a
+// deleted team's bots hold no user, and two live ones would share one
+// webhook. Each user is held as connecting one holds it, in one order.
+func (s *Store) RestoreTeam(ctx context.Context, id uuid.UUID) (db.Team, error) {
+	var out db.Team
+	err := s.InTx(ctx, func(q *db.Queries) error {
+		refs, err := q.ListTeamBotRefs(ctx, id)
+		if err != nil {
+			return fmt.Errorf("the bots of team %s: %w", id, err)
+		}
+		for _, r := range refs {
+			if err := botRefFree(ctx, q, r.Provider, &r.BotRef, r.ID); err != nil {
+				return err
+			}
+		}
+		if out, err = q.RestoreTeam(ctx, id); err != nil {
+			return fmt.Errorf("restore team %s: %w", id, err)
+		}
+		return nil
+	})
+	return out, err
 }
