@@ -264,6 +264,26 @@ func ResolveAgent(
 		func(a client.ListedAgent) uuid.UUID { return a.ID })
 }
 
+// ResolveBot is one of a channel's bots, by name or id. Two bots of one
+// channel may share a name, so a name both have asks for the id instead. A
+// name matches exactly, case and all; anything that parses as an id is
+// taken as one.
+func ResolveBot(
+	ctx context.Context, api *client.ClientWithResponses, team, channel uuid.UUID, ref, hint string,
+) (uuid.UUID, error) {
+	return onlyNamed(ctx, ref, "bot", hint, "in that channel (a name matches exactly, case and all)",
+		func(ctx context.Context, limit int32, cursor *string) ([]client.Bot, *string, error) {
+			page, err := Result(api.ListBotsWithResponse(ctx, team, channel,
+				&client.ListBotsParams{Limit: &limit, Cursor: cursor}))
+			if err != nil {
+				return nil, nil, err
+			}
+			return page.Items, page.NextCursor, nil
+		},
+		func(b client.Bot) string { return b.Name },
+		func(b client.Bot) uuid.UUID { return b.ID })
+}
+
 func ResolveMCPServer(
 	ctx context.Context, api *client.ClientWithResponses, team uuid.UUID, ref string,
 ) (uuid.UUID, error) {

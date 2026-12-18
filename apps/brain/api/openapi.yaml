@@ -7075,7 +7075,7 @@ components:
 
     Bot:
       type: object
-      required: [id, channel_id, team_id, name, agent_id, agent_name, answers_in, trigger_word, bot_ref, first, created_at]
+      required: [id, channel_id, team_id, provider, name, agent_id, agent_name, answers_in, trigger_word, bot_ref, first, created_at]
       properties:
         id:
           type: string
@@ -7086,6 +7086,12 @@ components:
         team_id:
           type: string
           format: uuid
+        provider:
+          type: string
+          description: |
+            Its channel's provider, the platform it is a bot on: `slack`,
+            `telegram` or `whatsapp`. A plain string, as a channel's is.
+          examples: ["slack"]
         name:
           type: string
           maxLength: 200

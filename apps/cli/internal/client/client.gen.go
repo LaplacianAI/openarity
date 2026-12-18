@@ -2209,6 +2209,13 @@ type AddedBot struct {
 	ID      openapi_types.UUID `json:"id" yaml:"id"`
 	Name    string             `json:"name" yaml:"name"`
 
+	// Provider Its channel's provider, the platform it is a bot on: `slack`,
+	// `telegram` or `whatsapp`. A plain string, as a channel's is.
+	//
+	//
+	// Examples: slack
+	Provider string `json:"provider" yaml:"provider"`
+
 	// SigningSecret Present only when the server generated it, and only in this response
 	//
 	// Examples: oawh_EXAMPLE-NOT-A-REAL-SECRET
@@ -2904,7 +2911,14 @@ type Bot struct {
 	HookURL *string            `json:"hook_url,omitempty" yaml:"hook_url,omitempty"`
 	ID      openapi_types.UUID `json:"id" yaml:"id"`
 	Name    string             `json:"name" yaml:"name"`
-	TeamID  openapi_types.UUID `json:"team_id" yaml:"team_id"`
+
+	// Provider Its channel's provider, the platform it is a bot on: `slack`,
+	// `telegram` or `whatsapp`. A plain string, as a channel's is.
+	//
+	//
+	// Examples: slack
+	Provider string             `json:"provider" yaml:"provider"`
+	TeamID   openapi_types.UUID `json:"team_id" yaml:"team_id"`
 
 	// TriggerWord The word a message must hold to ask it (`whatsapp`); null is none
 	TriggerWord string `json:"trigger_word" yaml:"trigger_word"`

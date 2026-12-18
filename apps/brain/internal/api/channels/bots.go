@@ -531,7 +531,7 @@ func (h *handler) botFailed(w http.ResponseWriter, u *auth.User, err error, unch
 // viewBot is a bot as the API shows it.
 func (h *handler) viewBot(ch db.Channel, b db.Bot, agentName string) botView {
 	out := botView{
-		ID: b.ID, ChannelID: b.ChannelID, TeamID: b.TeamID, Name: b.Name, AgentName: agentName,
+		ID: b.ID, ChannelID: b.ChannelID, TeamID: b.TeamID, Provider: ch.Provider, Name: b.Name, AgentName: agentName,
 		AnswersIn: b.AnswersIn, TriggerWord: b.TriggerWord, BotRef: b.BotRef, First: b.ID == ch.ID,
 		CreatedAt: b.CreatedAt,
 	}
@@ -553,6 +553,8 @@ type botView struct {
 	ID        uuid.UUID `json:"id"`
 	ChannelID uuid.UUID `json:"channel_id"`
 	TeamID    uuid.UUID `json:"team_id"`
+	// Provider is its channel's: the platform it is a bot on.
+	Provider  string    `json:"provider"`
 	Name      string    `json:"name"`
 	AgentID   uuid.UUID `json:"agent_id"`
 	AgentName string    `json:"agent_name"`

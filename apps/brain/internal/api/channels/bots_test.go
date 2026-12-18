@@ -324,6 +324,9 @@ func TestASecondTelegramBotHasItsOwnHookAndSecret(t *testing.T) {
 	if got.BotRef == nil || *got.BotRef != "OpenarityBot" {
 		t.Errorf("bot_ref = %v, want the username getMe gave", got.BotRef)
 	}
+	if got.Provider != "telegram" {
+		t.Errorf("provider = %q, want its channel's", got.Provider)
+	}
 	if want := "https://hooks.example.com/hooks/telegram/" + got.ID.String(); got.HookURL != want {
 		t.Errorf("hook URL = %q, want %q", got.HookURL, want)
 	}
