@@ -11,11 +11,15 @@ hand it the work.
 oa runs start platform 'Reconcile payment REF-9 against our open invoices.'
 ```
 
-A message that arrives on a [channel](channels.md) goes to the hub too. From a
-sender who has been let in, a direct message always starts a run, and a message
-in a group only when it mentions the bot. If the conversation already has a run
-going, the message steers that run rather than starting another. The answer is
-posted back to the channel.
+The hub answers no [channel](channels.md): a message on a channel goes to the
+agent that channel names (its bot's agent, or a custom channel's default), and
+a dashboard conversation to the agent it was started with. To have the hub's
+agent answer a channel, name that agent for it. It then answers as itself,
+not as the hub: it has `delegate` to the whole team, `plan`, the web and
+browser tools and scheduling only if its own settings give them (`delegation:
+team`, `web`, `browser`, `schedule`). A team whose hub agent answered its
+channels before channels named their agents should give that agent what it
+needs there.
 
 ## The built-in orchestrator
 

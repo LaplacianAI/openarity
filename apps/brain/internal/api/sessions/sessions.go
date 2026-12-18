@@ -11,12 +11,13 @@ import (
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/auth"
-	"github.com/LaplacianAI/openarity/apps/brain/internal/authz"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
 type Store interface {
 	GetChannel(ctx context.Context, id uuid.UUID) (db.Channel, error)
+	// TeamHasAgent, for api.RequireTeamAgent.
+	api.TeamAgents
 	GetSession(ctx context.Context, id uuid.UUID) (db.Session, error)
 	GetSessionFirstAsked(ctx context.Context, sessionID uuid.UUID) (string, error)
 	ListSessionsByChannel(ctx context.Context, arg db.ListSessionsByChannelParams) ([]db.ListSessionsByChannelRow, error)
@@ -32,8 +33,6 @@ type Store interface {
 	TouchAppPage(ctx context.Context, arg db.TouchAppPageParams) (bool, error)
 	GetMCPServer(ctx context.Context, id uuid.UUID) (db.McpServer, error)
 }
-
-const readEveryConversation = authz.Action("session:read_all")
 
 type listed struct {
 	Session            db.Session
@@ -416,13 +415,7 @@ func (h *handler) visible(w http.ResponseWriter, r *http.Request, teamID uuid.UU
 }
 
 func (h *handler) moderates(r *http.Request, u *auth.User, teamID uuid.UUID) bool {
-	ok, err := h.authz.Can(r.Context(), u, readEveryConversation, authz.Resource{TeamID: teamID})
-	if err != nil {
-		h.logger.ErrorContext(r.Context(), "failed to check "+string(readEveryConversation),
-			"error", err, "team_id", teamID)
-		return false
-	}
-	return ok
+	return api.Can(r, h.logger, h.authz, u, teamID, api.ReadEveryConversation)
 }
 
 // notFound is the package's 404: the same words whatever was not found, as

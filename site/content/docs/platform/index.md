@@ -39,9 +39,10 @@ a message on a channel.
   shows you the plan first. See [Blueprints](blueprints.md).
 - **Channels**: a Telegram bot, a [WhatsApp](whatsapp.md) number linked as a
   device, or a `custom` signed webhook, brings messages in. Senders are let in
-  by an admin or approver; a message to the team starts a hub run or steers the
-  one going, and the answer goes back into the Telegram or WhatsApp chat, or is
-  posted to a custom channel's reply URL, signed. See [Channels](channels.md).
+  by an admin or approver; a message to the team starts a run of the agent the
+  channel names or steers the one going, and the answer goes back into the
+  Telegram or WhatsApp chat, or is posted to a custom channel's reply URL,
+  signed. See [Channels](channels.md).
 - **Schedules and watchers**: an agent run at a time, every so often or on a
   cron rule, or when a page, a feed or a webhook says something changed,
   answering in its own conversation, a chat, a channel or its maker's direct

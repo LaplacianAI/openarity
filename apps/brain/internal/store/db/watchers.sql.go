@@ -389,7 +389,7 @@ func (q *Queries) ForgetTargetValidators(ctx context.Context, id uuid.UUID) erro
 }
 
 const getTriggerSessionOfWatcher = `-- name: GetTriggerSessionOfWatcher :one
-SELECT id, team_id, channel_id, provider_ref, kind, status, started_at, last_message_at, user_id, event_seq, builder, schedule_id, watcher_id FROM sessions WHERE watcher_id = $1
+SELECT id, team_id, channel_id, provider_ref, kind, status, started_at, last_message_at, user_id, event_seq, builder, schedule_id, watcher_id, agent_id FROM sessions WHERE watcher_id = $1
 `
 
 func (q *Queries) GetTriggerSessionOfWatcher(ctx context.Context, watcherID *uuid.UUID) (Session, error) {
@@ -409,6 +409,7 @@ func (q *Queries) GetTriggerSessionOfWatcher(ctx context.Context, watcherID *uui
 		&i.Builder,
 		&i.ScheduleID,
 		&i.WatcherID,
+		&i.AgentID,
 	)
 	return i, err
 }

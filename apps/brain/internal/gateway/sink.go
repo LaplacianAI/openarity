@@ -17,6 +17,12 @@ type Channel struct {
 	// TriggerWord is the word a message must hold to ask the channel; empty
 	// is none.
 	TriggerWord string
+	// BotID is the bot the messages were sent to; nil on a channel with no
+	// bots.
+	BotID *uuid.UUID
+	// AgentID is the agent that bot speaks for, which answers what asks it;
+	// nil is the team's hub.
+	AgentID *uuid.UUID
 }
 
 // Answering is what decides whether a message asks a channel: where it

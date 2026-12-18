@@ -145,6 +145,19 @@ type Attachment struct {
 	CallID     *string
 }
 
+type Bot struct {
+	ID          uuid.UUID
+	TeamID      uuid.UUID
+	ChannelID   uuid.UUID
+	AgentID     *uuid.UUID
+	Name        string
+	BotRef      *string
+	AnswersIn   string
+	TriggerWord *string
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+}
+
 type Channel struct {
 	ID              uuid.UUID
 	TeamID          uuid.UUID
@@ -155,8 +168,8 @@ type Channel struct {
 	ReplyUrl        *string
 	NotifyStrangers bool
 	ReplyMode       string
-	AnswersIn       string
-	TriggerWord     *string
+	AccountRef      *string
+	DefaultAgentID  *uuid.UUID
 }
 
 type ChannelSender struct {
@@ -536,6 +549,7 @@ type Notice struct {
 	NextAttemptAt time.Time
 	CreatedAt     time.Time
 	SentAt        *time.Time
+	BotID         *uuid.UUID
 }
 
 type PendingSender struct {
@@ -549,6 +563,7 @@ type PendingSender struct {
 	NoticeSessionRef  *string
 	NoticeSessionKind *string
 	NoticeMessageRef  *string
+	NoticeBotID       *uuid.UUID
 }
 
 type Permission struct {
@@ -693,6 +708,7 @@ type Run struct {
 	WaitingFor        *string
 	Background        bool
 	ToldAt            *time.Time
+	BotID             *uuid.UUID
 }
 
 type RunDigest struct {
@@ -824,6 +840,7 @@ type Session struct {
 	Builder       bool
 	ScheduleID    *uuid.UUID
 	WatcherID     *uuid.UUID
+	AgentID       *uuid.UUID
 }
 
 type Skill struct {

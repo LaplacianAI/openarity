@@ -12,9 +12,20 @@ import (
 func mustCreateChannel(t *testing.T, s *Store, teamID uuid.UUID, provider, name string) db.Channel {
 	t.Helper()
 
-	ch, err := s.CreateChannel(t.Context(), db.CreateChannelParams{
-		TeamID: teamID, Provider: provider, Name: name,
-	})
+	// Every channel names the agent that answers it, as the API requires:
+	// every provider but custom and the dashboard gets a bot speaking for
+	// it, and a custom channel takes it as its default.
+	agent := answeringAgent(t, s, teamID)
+	params := db.CreateChannelParams{TeamID: teamID, Provider: provider, Name: name}
+	var bot *db.CreateBotParams
+	switch provider {
+	case "custom":
+		params.DefaultAgentID = &agent
+	case "dashboard":
+	default:
+		bot = &db.CreateBotParams{AgentID: &agent}
+	}
+	ch, _, err := s.CreateChannelWithBot(t.Context(), params, bot)
 	if err != nil {
 		t.Fatalf("CreateChannel(%s, %q, %q): %v", teamID, provider, name, err)
 	}
@@ -73,7 +84,7 @@ func TestAChannelCannotBelongToATeamThatDoesNotExist(t *testing.T) {
 	s := queryStore(t)
 
 	_, err := s.CreateChannel(t.Context(), db.CreateChannelParams{
-		TeamID: uuid.New(), Provider: "custom", Name: "support",
+		TeamID: uuid.New(), Provider: "slack", Name: "support",
 	})
 	wantPGCode(t, err, foreignKeyViolation, "a channel in a team that does not exist")
 }
@@ -387,4 +398,22 @@ func TestAListedChannelCountsOnlyWhatTheCallerMayOpen(t *testing.T) {
 func dropDashboard(t *testing.T, s *Store, teamID uuid.UUID) {
 	t.Helper()
 	exec(t, s, "DELETE FROM channels WHERE team_id = '"+teamID.String()+"' AND provider = 'dashboard'")
+}
+
+// answeringAgent is the team's agent that a test's channels name when the
+// test names none: one per team, made the first time it is asked for.
+func answeringAgent(t *testing.T, s *Store, teamID uuid.UUID) uuid.UUID {
+	t.Helper()
+	var id uuid.UUID
+	if err := s.pool.QueryRow(t.Context(), `
+		INSERT INTO agents (team_id, name, model_name, max_tokens, pattern, max_steps)
+		VALUES ($1, 'answerer', 'test/model', 1024, 'react', 5)
+		ON CONFLICT DO NOTHING RETURNING id`, teamID).Scan(&id); err == nil {
+		return id
+	}
+	if err := s.pool.QueryRow(t.Context(),
+		`SELECT id FROM agents WHERE team_id = $1 AND name = 'answerer'`, teamID).Scan(&id); err != nil {
+		t.Fatalf("the team's answering agent: %v", err)
+	}
+	return id
 }

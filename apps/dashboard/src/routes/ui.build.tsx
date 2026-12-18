@@ -10,10 +10,9 @@ import {
   listSessionRuns,
   listTeamRuns,
 } from "@/api";
-import { usePermissions } from "@/api/permissions";
+import { RUN_WRITE, usePermissions } from "@/api/permissions";
 import { useCurrentTeam } from "@/api/session";
 import type { Run, SessionEventFile } from "@/api/types";
-import { RUN_WRITE } from "@/components/ask-team";
 import { Composer } from "@/components/composer";
 import { type SentFiles, SentFilesView } from "@/components/conversation-view";
 import { saveDownload } from "@/components/file-chip";

@@ -13,7 +13,7 @@ func TestCreateSendsTheTriggerWordTrimmed(t *testing.T) {
 	routes["POST /teams/{id}/channels"] = clitest.Reply{Status: http.StatusCreated, Body: createdWithoutSecret}
 	script := clitest.Routes(t, routes)
 
-	out, err := clitest.Execute(t, commands, "channels", "create", "platform", "mine",
+	out, err := clitest.Execute(t, commands, "channels", "create", "platform", "mine", "--agent", testAgentID,
 		"--provider", "whatsapp", "--trigger-word", " @Fduv ")
 	if err != nil {
 		t.Fatalf("channels create: %v\n%s", err, out)
@@ -28,7 +28,7 @@ func TestCreateWithoutAWordSendsNone(t *testing.T) {
 	routes["POST /teams/{id}/channels"] = clitest.Reply{Status: http.StatusCreated, Body: createdWithoutSecret}
 	script := clitest.Routes(t, routes)
 
-	if _, err := clitest.Execute(t, commands, "channels", "create", "platform", "bot", "--provider", "whatsapp"); err != nil {
+	if _, err := clitest.Execute(t, commands, "channels", "create", "platform", "bot", "--agent", testAgentID, "--provider", "whatsapp"); err != nil {
 		t.Fatal(err)
 	}
 	if body := postBody(t, script); strings.Contains(body, "trigger_word") {

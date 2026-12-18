@@ -10,6 +10,7 @@ import (
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/storetest"
 )
 
 // A bind moving a sender holds their user, then rewrites the rows that name
@@ -20,11 +21,11 @@ import (
 func TestADeliveryDuringABindOfItsSenderWaitsRatherThanDeadlocks(t *testing.T) {
 	w := newRunWorld(t)
 	ctx := t.Context()
-	ch, err := w.store.CreateChannel(ctx, db.CreateChannelParams{TeamID: w.team, Provider: "custom", Name: "inbox"})
+	ch, err := w.store.CreateChannel(ctx, db.CreateChannelParams{TeamID: w.team, Provider: "custom", Name: "inbox", DefaultAgentID: &w.agent})
 	if err != nil {
 		t.Fatalf("CreateChannel: %v", err)
 	}
-	gch := gateway.Channel{ID: ch.ID, TeamID: w.team}
+	gch := gateway.Channel{ID: ch.ID, TeamID: w.team, AgentID: &w.agent}
 	in := gateway.NewInbox(inbox{w.store.Store}, nil, discardLogger())
 	say := func(id string) []gateway.Delivery {
 		return []gateway.Delivery{{UserID: w.user, Inbound: gateway.Inbound{
@@ -61,7 +62,7 @@ func TestADeliveryDuringABindOfItsSenderWaitsRatherThanDeadlocks(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() { done <- in.Deliver(ctx, gch, say("m-2")) }()
-	waitBlockedBy(t, w.raw, pid)
+	storetest.WaitBlockedOn(t, w.raw, int(pid), heldLocksWaited)
 
 	// Then the conversation, as CarryUser rewrites it.
 	if _, err := bind.Exec(ctx, `UPDATE sessions SET user_id = $1 WHERE id = $2`, w.user, session); err != nil {
@@ -80,20 +81,6 @@ func TestADeliveryDuringABindOfItsSenderWaitsRatherThanDeadlocks(t *testing.T) {
 	}
 }
 
-// waitBlockedBy waits until a backend waits on a lock pid holds. raw is a
-// connection outside pid's transaction: pg_stat_activity is read once per
-// transaction.
-func waitBlockedBy(t *testing.T, raw *pgx.Conn, pid int32) {
-	t.Helper()
-	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
-		var n int
-		if err := raw.QueryRow(t.Context(),
-			`SELECT count(*) FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))`, pid).Scan(&n); err != nil {
-			t.Fatalf("read who waits: %v", err)
-		}
-		if n > 0 {
-			return
-		}
-	}
-	t.Fatal("nothing waited on the held locks")
-}
+// heldLocksWaited is what a test waits for once it holds a lock: another
+// backend blocked on it.
+const heldLocksWaited = "something waiting on the held locks"

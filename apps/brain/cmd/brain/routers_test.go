@@ -295,7 +295,7 @@ func TestARunInADeletedTeamIsRefusedAndWritesNothing(t *testing.T) {
 func TestADeliveryToADeletedTeamLeavesClaimableTombstones(t *testing.T) {
 	w := newRunWorld(t)
 	ch, err := w.store.CreateChannel(t.Context(), db.CreateChannelParams{
-		TeamID: w.team, Provider: "custom", Name: "inbox",
+		TeamID: w.team, Provider: "custom", Name: "inbox", DefaultAgentID: &w.agent,
 	})
 	if err != nil {
 		t.Fatalf("CreateChannel: %v", err)
@@ -318,7 +318,7 @@ func TestADeliveryToADeletedTeamLeavesClaimableTombstones(t *testing.T) {
 	}
 
 	err = gateway.NewInbox(inbox{w.store.Store}, nil, discardLogger()).Deliver(t.Context(),
-		gateway.Channel{ID: ch.ID, TeamID: w.team}, []gateway.Delivery{d})
+		gateway.Channel{ID: ch.ID, TeamID: w.team, AgentID: &w.agent}, []gateway.Delivery{d})
 	if !errors.Is(err, gateway.ErrTeamDeleted) {
 		t.Fatalf("Deliver = %v, want gateway.ErrTeamDeleted", err)
 	}
@@ -511,7 +511,7 @@ func TestSteeringARunThatWaitsOnYouQueuesItAgain(t *testing.T) {
 // chat's messages as steers and answer them where the chat never sees.
 func TestARunCannotStartInAChannelsSession(t *testing.T) {
 	w := newRunWorld(t)
-	ch, err := w.store.CreateChannel(t.Context(), db.CreateChannelParams{TeamID: w.team, Provider: "custom", Name: "support"})
+	ch, err := w.store.CreateChannel(t.Context(), db.CreateChannelParams{TeamID: w.team, Provider: "custom", Name: "support", DefaultAgentID: &w.agent})
 	if err != nil {
 		t.Fatalf("CreateChannel: %v", err)
 	}

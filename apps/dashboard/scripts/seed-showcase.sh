@@ -532,13 +532,13 @@ step "connecting channels"
 CH1_SECRET="$(openssl rand -hex 32)"
 CH2_SECRET="$(openssl rand -hex 32)"
 if [ "$DRY_RUN" -eq 1 ]; then
-	printf '    + printf %%s <secret> | oa channels create %q %q --provider custom --secret-stdin -o json\n' "$TEAM" "$CH1_NAME" >&2
-	printf '    + printf %%s <secret> | oa channels create %q %q --provider custom --secret-stdin -o json\n' "$TEAM" "$CH2_NAME" >&2
+	printf '    + printf %%s <secret> | oa channels create %q %q --provider custom --agent ops-lead --secret-stdin -o json\n' "$TEAM" "$CH1_NAME" >&2
+	printf '    + printf %%s <secret> | oa channels create %q %q --provider custom --agent ops-lead --secret-stdin -o json\n' "$TEAM" "$CH2_NAME" >&2
 else
 	CH1_ID="$(printf '%s' "$CH1_SECRET" |
-		oa channels create "$TEAM" "$CH1_NAME" --provider custom --secret-stdin -o json | jq -r .id)"
+		oa channels create "$TEAM" "$CH1_NAME" --provider custom --agent ops-lead --secret-stdin -o json | jq -r .id)"
 	CH2_ID="$(printf '%s' "$CH2_SECRET" |
-		oa channels create "$TEAM" "$CH2_NAME" --provider custom --secret-stdin -o json | jq -r .id)"
+		oa channels create "$TEAM" "$CH2_NAME" --provider custom --agent ops-lead --secret-stdin -o json | jq -r .id)"
 fi
 info "$CH1_NAME: $CH1_ID"
 info "$CH2_NAME: $CH2_ID"

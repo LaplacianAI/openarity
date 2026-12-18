@@ -741,6 +741,12 @@ func (w *world) chatRun(t *testing.T, session, message uuid.UUID) uuid.UUID {
 	// working at a time, and a message to a working one steers it instead.
 	w.exec(t, `UPDATE runs SET status = 'succeeded', finished_at = now()
 		WHERE session_id = $1 AND parent_run_id IS NULL AND status IN ('queued', 'running', 'waiting')`, session)
+	// Every conversation names the agent that answers it.
+	w.exec(t, `INSERT INTO agents (team_id, name, model_name, max_tokens, pattern, max_steps)
+		SELECT $1, 'chat', 'test/model', 1024, 'react', 5
+		WHERE NOT EXISTS (SELECT 1 FROM agents WHERE team_id = $1 AND name = 'chat')`, w.team)
+	w.exec(t, `UPDATE sessions SET agent_id = (SELECT id FROM agents WHERE team_id = $1 AND name = 'chat')
+		WHERE id = $2 AND agent_id IS NULL`, w.team, session)
 	run, err := w.store.CreateChannelRun(t.Context(), db.CreateChannelRunParams{
 		ID: uuid.New(), TeamID: w.team, SessionID: session, UserID: &w.maker, Input: "x", MessageID: &message,
 	})

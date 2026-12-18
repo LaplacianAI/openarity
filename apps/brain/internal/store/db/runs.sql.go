@@ -35,12 +35,13 @@ type ActiveAgentRunParams struct {
 
 // The top-level run one agent has working in this conversation: each agent
 // keeps a transcript of its own here (agent_transcript), and a transcript has
-// one writer. agent_id names the agent; with none it is the hub of team_id,
-// read as CreateHubRun reads it: the team's chosen agent, or else the
-// built-in orchestrator. The two read it in separate statements, so a hub
-// changed between them can send the insert to a transcript whose run is
-// working, which runs_one_writer refuses. Read it under the session's lock,
-// as ActiveSessionRun is. No run, no row.
+// one writer. agent_id names the agent, as a channel's message always does.
+// With none it is the hub of team_id, for an API run (POST /runs) that asks
+// the hub: read as CreateHubRun reads it, the team's chosen agent or else
+// the built-in orchestrator, in a separate statement, so a hub changed
+// between them can send the insert to a transcript whose run is working,
+// which runs_one_writer refuses. Read it under the session's lock, as
+// ActiveSessionRun is. No run, no row.
 func (q *Queries) ActiveAgentRun(ctx context.Context, arg ActiveAgentRunParams) (uuid.UUID, error) {
 	row := q.db.QueryRow(ctx, activeAgentRun, arg.SessionID, arg.AgentID, arg.TeamID)
 	var id uuid.UUID
@@ -56,9 +57,10 @@ LIMIT 1
 `
 
 // The top-level run working in this conversation now, of any kind and any
-// agent's. The paths that start runs for a channel's or a trigger's
-// conversation ask this, not ActiveAgentRun, so those conversations have one
-// working at a time; POST /runs asks per agent. Read it while holding the
+// agent's. A trigger's conversation and a builder's ask this, not
+// ActiveAgentRun, so they have one working at a time; a channel's message
+// and POST /runs ask per agent, so two agents work in one conversation at
+// once. Read it while holding the
 // session's lock (EnsureSession or LockSession): every path that makes a
 // top-level run terminal takes that lock first, so what this returns cannot
 // finish, and no follow-up can appear, before the caller commits. A trigger's
@@ -134,7 +136,7 @@ UPDATE runs SET
     waiting_since  = NULL,
     waiting_for    = NULL
 WHERE id = $2::uuid AND status = 'waiting' AND parent_run_id IS NOT NULL
-RETURNING id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for, background, told_at
+RETURNING id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for, background, told_at, bot_id
 `
 
 type AdoptChildParams struct {
@@ -185,6 +187,7 @@ func (q *Queries) AdoptChild(ctx context.Context, arg AdoptChildParams) (Run, er
 		&i.WaitingFor,
 		&i.Background,
 		&i.ToldAt,
+		&i.BotID,
 	)
 	return i, err
 }
@@ -193,7 +196,7 @@ const adoptOrphan = `-- name: AdoptOrphan :one
 UPDATE runs SET worker = $1::text, heartbeat_at = now()
 WHERE id = $2::uuid AND status = 'running' AND parent_run_id = $3::uuid
   AND heartbeat_at < now() - make_interval(secs => $4::float8)
-RETURNING id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for, background, told_at
+RETURNING id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for, background, told_at, bot_id
 `
 
 type AdoptOrphanParams struct {
@@ -252,6 +255,7 @@ func (q *Queries) AdoptOrphan(ctx context.Context, arg AdoptOrphanParams) (Run, 
 		&i.WaitingFor,
 		&i.Background,
 		&i.ToldAt,
+		&i.BotID,
 	)
 	return i, err
 }
@@ -309,10 +313,8 @@ SELECT EXISTS (
 )::bool AS can_run
 `
 
-// Whether the team's hub can run: a hub agent that still exists, or a model
-// for the built-in orchestrator. The same rule the runtime fails a run on, so
-// a channel never starts a run that is bound to fail with ErrNoModel.
-// The builder runs on the team's model, and only on it.
+// Whether the builder can run: it runs on the team's model, and only on it,
+// so a channel never starts a run that is bound to fail with ErrNoModel.
 func (q *Queries) BuilderCanRun(ctx context.Context, teamID uuid.UUID) (bool, error) {
 	row := q.db.QueryRow(ctx, builderCanRun, teamID)
 	var can_run bool
@@ -328,7 +330,7 @@ UPDATE runs SET
     started_at   = coalesce(started_at, now())
 WHERE id = $2
   AND (status = 'queued' OR (status = 'running' AND worker = $1::text))
-RETURNING id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for, background, told_at,
+RETURNING id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for, background, told_at, bot_id,
     extract(epoch FROM started_at
         + make_interval(secs => $3::float8 + waited_seconds) - now())::float8
         AS remaining_seconds
@@ -378,6 +380,7 @@ type ClaimRunRow struct {
 	WaitingFor        *string
 	Background        bool
 	ToldAt            *time.Time
+	BotID             *uuid.UUID
 	RemainingSeconds  float64
 }
 
@@ -425,34 +428,50 @@ func (q *Queries) ClaimRun(ctx context.Context, arg ClaimRunParams) (ClaimRunRow
 		&i.WaitingFor,
 		&i.Background,
 		&i.ToldAt,
+		&i.BotID,
 		&i.RemainingSeconds,
 	)
 	return i, err
 }
 
 const createChannelRun = `-- name: CreateChannelRun :one
+WITH pick AS (
+    SELECT t.id AS team_id, ss.builder, ch.provider, b.id AS bot_id,
+           -- The agent that answers: the conversation's, else its bot's, else
+           -- a custom channel's default. Every channel names one; the hub
+           -- answers none (20261231093650).
+           coalesce(ss.agent_id, b.agent_id,
+                    CASE WHEN ch.provider = 'custom' THEN ch.default_agent_id END) AS named
+    FROM teams t
+    JOIN sessions ss ON ss.id = $2::uuid
+    JOIN channels ch ON ch.id = ss.channel_id
+    LEFT JOIN bots b ON b.id = $6::uuid AND b.channel_id = ch.id
+    WHERE t.id = $7::uuid
+      -- A bot named is one of this conversation's channel, or there is no run.
+      AND ($6::uuid IS NULL OR b.id IS NOT NULL)
+      AND ($5::uuid IS NULL OR EXISTS (
+            SELECT 1 FROM messages m
+            WHERE m.id = $5::uuid AND m.session_id = $2::uuid))
+)
 INSERT INTO runs (id, team_id, session_id, root_run_id, agent_id, agent_name, user_id, input,
-                  token_budget, hub, builder, message_id, reply_to_channel, transcript)
-SELECT $1::uuid, t.id, $2::uuid, $1::uuid,
-       CASE WHEN ss.builder THEN NULL ELSE a.id END,
-       CASE WHEN ss.builder THEN 'builder' ELSE coalesce(a.name, 'orchestrator') END,
+                  token_budget, hub, builder, message_id, reply_to_channel, transcript, bot_id)
+SELECT $1::uuid, p.team_id, $2::uuid, $1::uuid,
+       CASE WHEN p.builder THEN NULL ELSE a.id END,
+       CASE WHEN p.builder THEN 'builder' ELSE a.name END,
        $3::uuid, $4::text,
-       CASE WHEN ss.builder THEN NULL ELSE a.token_budget END,
-       NOT ss.builder, ss.builder, $5::uuid,
+       CASE WHEN p.builder THEN NULL ELSE a.token_budget END,
+       -- Never the hub's: the hub answers no channel (20261231093650).
+       false, p.builder,
+       $5::uuid,
        -- The dashboard's answer is its stream: there is nothing to post it to.
-       ch.provider <> 'dashboard',
+       p.provider <> 'dashboard',
        agent_transcript($2::uuid,
-                        CASE WHEN ss.builder THEN NULL ELSE a.id END, NOT ss.builder, ss.builder)
-FROM teams t
-JOIN sessions ss ON ss.id = $2::uuid
-JOIN channels ch ON ch.id = ss.channel_id
-LEFT JOIN team_settings s ON s.team_id = t.id
-LEFT JOIN agents a ON a.id = s.hub_agent_id AND a.team_id = t.id
-WHERE t.id = $6::uuid
-  AND ($5::uuid IS NULL OR EXISTS (
-        SELECT 1 FROM messages m
-        WHERE m.id = $5::uuid AND m.session_id = $2::uuid))
-RETURNING id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for, background, told_at
+                        CASE WHEN p.builder THEN NULL ELSE a.id END, false, p.builder),
+       p.bot_id
+FROM pick p
+LEFT JOIN agents a ON a.id = p.named AND a.team_id = p.team_id
+WHERE p.builder OR a.id IS NOT NULL
+RETURNING id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for, background, told_at, bot_id
 `
 
 type CreateChannelRunParams struct {
@@ -461,17 +480,27 @@ type CreateChannelRunParams struct {
 	UserID    *uuid.UUID
 	Input     string
 	MessageID *uuid.UUID
+	BotID     *uuid.UUID
 	TeamID    uuid.UUID
 }
 
-// A message starts the run that answers its conversation: the builder's in a
-// builder conversation, the hub's in any other. The message has to
+// A message starts the run that answers its conversation. The message has to
 // be in the run's session: a message from another conversation inserts nothing
 // and the caller gets pgx.ErrNoRows. A run started for steers that arrived too
 // late for the run they were meant for has no message, and passes null.
-// runs_one_writer never refuses it: a message's run starts only when
-// ActiveSessionRun, asked under the session's lock, finds none working, and a
-// follow-up is made in the transaction that finishes the run before it.
+// runs_one_writer never refuses it: a message's run starts only when the
+// answerer's run at work (ActiveAgentRun, or ActiveSessionRun for the
+// builder), asked under the session's lock, is none, and a follow-up is made
+// in the transaction that finishes the run before it.
+//
+// Who answers, in this order: the builder, in a builder conversation; the
+// agent the conversation was started with; the agent of the bot the message
+// came in on (bot_id, a bot of this conversation's channel, or no run at
+// all); a custom channel's default agent. With none, no run: the hub answers
+// no channel. The gateway's answerer reads the same order to find that
+// agent's run at work.
+// No agent named (a dashboard conversation started before its pick was
+// required, whose team had no hub agent to give it): no run.
 func (q *Queries) CreateChannelRun(ctx context.Context, arg CreateChannelRunParams) (Run, error) {
 	row := q.db.QueryRow(ctx, createChannelRun,
 		arg.ID,
@@ -479,6 +508,7 @@ func (q *Queries) CreateChannelRun(ctx context.Context, arg CreateChannelRunPara
 		arg.UserID,
 		arg.Input,
 		arg.MessageID,
+		arg.BotID,
 		arg.TeamID,
 	)
 	var i Run
@@ -520,18 +550,20 @@ func (q *Queries) CreateChannelRun(ctx context.Context, arg CreateChannelRunPara
 		&i.WaitingFor,
 		&i.Background,
 		&i.ToldAt,
+		&i.BotID,
 	)
 	return i, err
 }
 
 const createFollowUpRun = `-- name: CreateFollowUpRun :one
 INSERT INTO runs (id, team_id, session_id, root_run_id, agent_id, agent_name, user_id, input,
-                  token_budget, hub, builder, transcript)
+                  token_budget, hub, builder, transcript, reply_to_channel, bot_id)
 SELECT $1::uuid, p.team_id, p.session_id, $1::uuid, p.agent_id, p.agent_name,
-       p.user_id, $2::text, p.token_budget, p.hub, p.builder, p.transcript
+       p.user_id, $2::text, p.token_budget, p.hub, p.builder, p.transcript,
+       p.reply_to_channel, p.bot_id
 FROM runs p
 WHERE p.id = $3::uuid
-RETURNING id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for, background, told_at
+RETURNING id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for, background, told_at, bot_id
 `
 
 type CreateFollowUpRunParams struct {
@@ -540,11 +572,13 @@ type CreateFollowUpRunParams struct {
 	After uuid.UUID
 }
 
-// A run started for steers that arrived too late for a run that was not a
-// channel's: the same kind of run, the same agent and budget, in the same
-// transcript. A channel's has CreateChannelRun, which also answers. It is
-// made as the run before it finishes, in that transaction, so the transcript
-// has no other working run for runs_one_writer to refuse it over.
+// A run started for steers that arrived too late for the run before it: the
+// same kind of run, the same agent and budget, in the same transcript,
+// answering where it answered and through the same bot. Copied, not chosen
+// again, so the steers sent to one agent are that agent's even if its bot
+// was given to another since. It is made as the run before it finishes, in
+// that transaction, so the transcript has no other working run for
+// runs_one_writer to refuse it over.
 func (q *Queries) CreateFollowUpRun(ctx context.Context, arg CreateFollowUpRunParams) (Run, error) {
 	row := q.db.QueryRow(ctx, createFollowUpRun, arg.ID, arg.Input, arg.After)
 	var i Run
@@ -586,6 +620,7 @@ func (q *Queries) CreateFollowUpRun(ctx context.Context, arg CreateFollowUpRunPa
 		&i.WaitingFor,
 		&i.Background,
 		&i.ToldAt,
+		&i.BotID,
 	)
 	return i, err
 }
@@ -599,7 +634,7 @@ FROM teams t
 LEFT JOIN team_settings s ON s.team_id = t.id
 LEFT JOIN agents a ON a.id = s.hub_agent_id AND a.team_id = t.id
 WHERE t.id = $5::uuid
-RETURNING id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for, background, told_at
+RETURNING id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for, background, told_at, bot_id
 `
 
 type CreateHubRunParams struct {
@@ -660,6 +695,7 @@ func (q *Queries) CreateHubRun(ctx context.Context, arg CreateHubRunParams) (Run
 		&i.WaitingFor,
 		&i.Background,
 		&i.ToldAt,
+		&i.BotID,
 	)
 	return i, err
 }
@@ -671,7 +707,7 @@ SELECT $1::uuid, a.team_id, $2::uuid, $1::uuid,
        agent_transcript($2::uuid, a.id, false, false)
 FROM agents a
 WHERE a.id = $5 AND a.team_id = $6
-RETURNING id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for, background, told_at
+RETURNING id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for, background, told_at, bot_id
 `
 
 type CreateRunParams struct {
@@ -733,6 +769,7 @@ func (q *Queries) CreateRun(ctx context.Context, arg CreateRunParams) (Run, erro
 		&i.WaitingFor,
 		&i.Background,
 		&i.ToldAt,
+		&i.BotID,
 	)
 	return i, err
 }
@@ -791,7 +828,7 @@ func (q *Queries) FinishRun(ctx context.Context, arg FinishRunParams) (int64, er
 }
 
 const getRun = `-- name: GetRun :one
-SELECT id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for, background, told_at FROM runs WHERE id = $1
+SELECT id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for, background, told_at, bot_id FROM runs WHERE id = $1
 `
 
 func (q *Queries) GetRun(ctx context.Context, id uuid.UUID) (Run, error) {
@@ -835,12 +872,13 @@ func (q *Queries) GetRun(ctx context.Context, id uuid.UUID) (Run, error) {
 		&i.WaitingFor,
 		&i.Background,
 		&i.ToldAt,
+		&i.BotID,
 	)
 	return i, err
 }
 
 const getRunVisible = `-- name: GetRunVisible :one
-SELECT id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for, background, told_at FROM runs r
+SELECT id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for, background, told_at, bot_id FROM runs r
 WHERE r.id = $1 AND r.team_id = $2
   AND EXISTS (
     SELECT 1 FROM sessions s
@@ -904,6 +942,7 @@ func (q *Queries) GetRunVisible(ctx context.Context, arg GetRunVisibleParams) (R
 		&i.WaitingFor,
 		&i.Background,
 		&i.ToldAt,
+		&i.BotID,
 	)
 	return i, err
 }
@@ -981,21 +1020,6 @@ func (q *Queries) HeartbeatRun(ctx context.Context, arg HeartbeatRunParams) (*ti
 	return cancel_requested_at, err
 }
 
-const hubCanRun = `-- name: HubCanRun :one
-SELECT EXISTS (
-    SELECT 1 FROM team_settings s
-    LEFT JOIN agents a ON a.id = s.hub_agent_id AND a.team_id = s.team_id
-    WHERE s.team_id = $1 AND (a.id IS NOT NULL OR s.model_name IS NOT NULL)
-)::bool AS can_run
-`
-
-func (q *Queries) HubCanRun(ctx context.Context, teamID uuid.UUID) (bool, error) {
-	row := q.db.QueryRow(ctx, hubCanRun, teamID)
-	var can_run bool
-	err := row.Scan(&can_run)
-	return can_run, err
-}
-
 const idleSessionOf = `-- name: IdleSessionOf :one
 SELECT r.session_id::uuid AS session_id, r.team_id FROM runs r
 WHERE r.id = $1
@@ -1021,7 +1045,7 @@ func (q *Queries) IdleSessionOf(ctx context.Context, id uuid.UUID) (IdleSessionO
 }
 
 const listOrphanedChildren = `-- name: ListOrphanedChildren :many
-SELECT id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for, background, told_at FROM runs
+SELECT id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for, background, told_at, bot_id FROM runs
 WHERE parent_run_id = $1::uuid AND status = 'running'
   AND heartbeat_at < now() - make_interval(secs => $2::float8)
 ORDER BY created_at, id
@@ -1082,6 +1106,7 @@ func (q *Queries) ListOrphanedChildren(ctx context.Context, arg ListOrphanedChil
 			&i.WaitingFor,
 			&i.Background,
 			&i.ToldAt,
+			&i.BotID,
 		); err != nil {
 			return nil, err
 		}
@@ -1179,7 +1204,7 @@ func (q *Queries) ListRunDelegates(ctx context.Context, runIds []uuid.UUID) ([]L
 }
 
 const listRunsBySession = `-- name: ListRunsBySession :many
-SELECT id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for, background, told_at FROM runs
+SELECT id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for, background, told_at, bot_id FROM runs
 WHERE session_id = $1
   AND id = root_run_id
   AND (NOT $2::bool
@@ -1250,6 +1275,7 @@ func (q *Queries) ListRunsBySession(ctx context.Context, arg ListRunsBySessionPa
 			&i.WaitingFor,
 			&i.Background,
 			&i.ToldAt,
+			&i.BotID,
 		); err != nil {
 			return nil, err
 		}
@@ -1262,7 +1288,7 @@ func (q *Queries) ListRunsBySession(ctx context.Context, arg ListRunsBySessionPa
 }
 
 const listRunsByTeam = `-- name: ListRunsByTeam :many
-SELECT id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for, background, told_at FROM runs r
+SELECT id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for, background, told_at, bot_id FROM runs r
 WHERE r.team_id = $1
   AND r.id = r.root_run_id
   AND EXISTS (
@@ -1363,6 +1389,7 @@ func (q *Queries) ListRunsByTeam(ctx context.Context, arg ListRunsByTeamParams) 
 			&i.WaitingFor,
 			&i.Background,
 			&i.ToldAt,
+			&i.BotID,
 		); err != nil {
 			return nil, err
 		}
@@ -1408,7 +1435,7 @@ func (q *Queries) ListUnstartedRuns(ctx context.Context, olderThanSeconds float6
 }
 
 const listWaitingChildren = `-- name: ListWaitingChildren :many
-SELECT id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for, background, told_at FROM runs
+SELECT id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for, background, told_at, bot_id FROM runs
 WHERE parent_run_id = $1::uuid AND status = 'waiting'
 ORDER BY created_at, id
 `
@@ -1463,6 +1490,7 @@ func (q *Queries) ListWaitingChildren(ctx context.Context, parentID uuid.UUID) (
 			&i.WaitingFor,
 			&i.Background,
 			&i.ToldAt,
+			&i.BotID,
 		); err != nil {
 			return nil, err
 		}
@@ -1707,7 +1735,7 @@ UPDATE runs SET
     status      = CASE WHEN status IN ('queued', 'waiting') THEN 'cancelled' ELSE status END,
     finished_at = CASE WHEN status IN ('queued', 'waiting') THEN now() ELSE finished_at END
 WHERE runs.id = $1::uuid AND runs.status IN ('queued', 'running', 'waiting')
-RETURNING id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for, background, told_at, (SELECT coalesce(array_agg(ended.id), '{}') FROM ended)::uuid[] AS ended_children
+RETURNING id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for, background, told_at, bot_id, (SELECT coalesce(array_agg(ended.id), '{}') FROM ended)::uuid[] AS ended_children
 `
 
 type RequestRunCancelRow struct {
@@ -1748,6 +1776,7 @@ type RequestRunCancelRow struct {
 	WaitingFor        *string
 	Background        bool
 	ToldAt            *time.Time
+	BotID             *uuid.UUID
 	EndedChildren     []uuid.UUID
 }
 
@@ -1799,6 +1828,7 @@ func (q *Queries) RequestRunCancel(ctx context.Context, id uuid.UUID) (RequestRu
 		&i.WaitingFor,
 		&i.Background,
 		&i.ToldAt,
+		&i.BotID,
 		&i.EndedChildren,
 	)
 	return i, err
@@ -1931,7 +1961,7 @@ SELECT $1::uuid, p.team_id, p.session_id, p.id, p.root_run_id,
 FROM runs p
 JOIN agents a ON a.id = $7::uuid AND a.team_id = p.team_id
 WHERE p.id = $8::uuid AND p.team_id = $9::uuid
-RETURNING id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for, background, told_at
+RETURNING id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for, background, told_at, bot_id
 `
 
 type StartChildRunParams struct {
@@ -2002,6 +2032,7 @@ func (q *Queries) StartChildRun(ctx context.Context, arg StartChildRunParams) (R
 		&i.WaitingFor,
 		&i.Background,
 		&i.ToldAt,
+		&i.BotID,
 	)
 	return i, err
 }
@@ -2039,9 +2070,9 @@ type SteerTreeParams struct {
 // holds (ActiveSessionRun, ActiveAgentRun): the query checks neither its team
 // nor that it is a root, and given another run it steers below that run.
 // The dashboard names the run a waiting message is left for by this same
-// walk (readerOf, session-stream.ts), from the root a chat message is left
-// for (ActiveSessionRun); POST /runs passes its agent's (ActiveAgentRun),
-// which the dashboard does not tell apart. Keep the two in step. A
+// walk (readerOf, session-stream.ts), from the newest working root; a chat
+// message is left for its agent's (ActiveAgentRun), which is that root in a
+// dashboard conversation, as one agent answers it. Keep the two in step. A
 // background delegate is never steered: the walk stops at its parent, which
 // reads the message now, as its own delegate reads only its brief.
 func (q *Queries) SteerTree(ctx context.Context, arg SteerTreeParams) (string, error) {

@@ -22,6 +22,27 @@ type Authorizer interface {
 	CanInAnyTeam(ctx context.Context, u *auth.User, action authz.Action) (bool, error)
 }
 
+// Can is whether u may do action in team, for a handler that shows more to
+// those who may rather than refusing the rest. A failed check is a no,
+// logged.
+func Can(r *http.Request, logger *slog.Logger, a Authorizer, u *auth.User, team uuid.UUID, action authz.Action) bool {
+	ok, err := a.Can(r.Context(), u, action, authz.Resource{TeamID: team})
+	if err != nil {
+		logger.ErrorContext(r.Context(), "failed to check "+string(action), "error", err, "team_id", team)
+		return false
+	}
+	return ok
+}
+
+// The permissions handlers ask of a caller to show them more.
+const (
+	// ReadChannels is reading a team's channels.
+	ReadChannels = authz.Action("channel:read")
+	// ReadEveryConversation is reading every conversation in a team, not
+	// only one's own.
+	ReadEveryConversation = authz.Action("session:read_all")
+)
+
 type TeamState interface {
 	TeamDeleted(ctx context.Context, id uuid.UUID) (bool, error)
 }

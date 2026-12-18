@@ -187,8 +187,8 @@ before it applies anything. Each team also has a built-in builder: `oa build`
 asks it in plain words, it proposes a blueprint and writes nothing, and
 `oa proposals apply` applies the proposal as you.
 
-A message on a channel starts a hub run, or steers the one already answering
-its conversation, and the answer goes back to the channel: into the chat for
+A message on a channel starts a run of the agent the channel names, or steers
+the one already answering its conversation, and the answer goes back to the channel: into the chat for
 Telegram and Slack, to a signed reply URL for `custom`, a generic webhook.
 
 Not built yet: a Discord adapter; the seam it plugs into is.
@@ -447,12 +447,13 @@ somebody needs `membership:write` in that team and nothing more. `oa users list`
 is for the other question — who is there at all — and needs `user:read` in some
 team.
 
-A channel is a team's connection to one platform. Creating one generates a
-signing secret and prints it once — it is written to the secret store and no
-endpoint can read it back:
+A channel is a team's connection to one platform, and names the agent that
+answers it (`--agent`, by name or id; `oa channels update --agent` gives it
+another). Creating one generates a signing secret and prints it once — it is
+written to the secret store and no endpoint can read it back:
 
 ```sh
-oa channels create platform support --provider custom
+oa channels create platform support --provider custom --agent triage
 oa channels list platform
 oa channels delete platform support
 ```
@@ -469,7 +470,7 @@ land in shell history.
 
 ```sh
 printf %s "$APP_SECRET" |
-    oa channels create platform hooks --provider custom --secret-stdin
+    oa channels create platform hooks --provider custom --agent triage --secret-stdin
 ```
 
 A channel's provider is `custom`, `slack` or `telegram`. A Telegram channel takes the
@@ -479,7 +480,8 @@ token is a credential, so it arrives on stdin and never as a flag:
 
 ```sh
 printf %s "$BOT_TOKEN" |
-    oa channels create platform bot --provider telegram --credential-stdin bot_token
+    oa channels create platform bot --provider telegram --agent triage \
+        --credential-stdin bot_token
 ```
 
 The brain then points the bot at the channel itself (Telegram's `setWebhook`)
@@ -504,7 +506,7 @@ once. From the CLI, the token comes on stdin and the signing secret from a file:
 
 ```sh
 printf %s "$SLACK_BOT_TOKEN" |
-    oa channels create platform acme --provider slack --credential-stdin bot_token \
+    oa channels create platform acme --provider slack --agent triage --credential-stdin bot_token \
         --secret-file <(printf %s "$SLACK_SIGNING_SECRET")
 ```
 

@@ -59,9 +59,9 @@ func isUniqueViolation(err error) bool {
 	return errors.As(err, &pg) && pg.Code == "23505"
 }
 
-// A run started for a message is the team's hub, answering this conversation,
-// for this message.
-func TestAMessageStartsAHubRunThatAnswersItsConversation(t *testing.T) {
+// A run started for a message is its channel's agent's (a custom channel's
+// default), never the hub's, answering this conversation, for this message.
+func TestAMessageStartsItsChannelsAgentsRunThatAnswersItsConversation(t *testing.T) {
 	t.Parallel()
 
 	s := queryStore(t)
@@ -72,9 +72,10 @@ func TestAMessageStartsAHubRunThatAnswersItsConversation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateChannelRun: %v", err)
 	}
-	if !r.Hub || !r.ReplyToChannel || r.MessageID == nil || *r.MessageID != m ||
-		r.RootRunID != r.ID || r.Status != "queued" || r.UserID == nil || *r.UserID != c.user {
-		t.Errorf("run = %+v, want a queued hub root that replies, for message %s by %s", r, m, c.user)
+	if r.Hub || !r.ReplyToChannel || r.MessageID == nil || *r.MessageID != m ||
+		r.RootRunID != r.ID || r.Status != "queued" || r.UserID == nil || *r.UserID != c.user ||
+		r.AgentID == nil || *r.AgentID != answeringAgent(t, s, c.team) {
+		t.Errorf("run = %+v, want a queued root of the channel's agent that replies, for message %s by %s", r, m, c.user)
 	}
 }
 
@@ -303,55 +304,6 @@ func TestAChannelWithNowhereToReplyIsWrittenNoReply(t *testing.T) {
 	endChannelRun(t, s, r.ID, "succeeded", "Reviewed.", "")
 	if got := repliesTo(t, s, r.ID); len(got) != 0 {
 		t.Errorf("replies = %+v, want none", got)
-	}
-}
-
-// The hub can run when the team chose a hub agent that still exists, or set a
-// model for the built-in orchestrator. The same rule the runtime fails on.
-func TestTheHubCanRunWithAModelOrAHubAgent(t *testing.T) {
-	t.Parallel()
-
-	s := queryStore(t)
-	can := func(team uuid.UUID) bool {
-		t.Helper()
-		ok, err := s.HubCanRun(t.Context(), team)
-		if err != nil {
-			t.Fatalf("HubCanRun: %v", err)
-		}
-		return ok
-	}
-
-	bare := mustCreate(t, s, "bare")
-	if can(bare.ID) {
-		t.Error("a team with no settings can run its hub")
-	}
-
-	noModel := mustCreate(t, s, "no-model")
-	mustUpsertSettings(t, s, settings(noModel.ID))
-	if can(noModel.ID) {
-		t.Error("a team with settings but no model and no hub agent can run its hub")
-	}
-
-	modelled := mustCreate(t, s, "modelled")
-	p := settings(modelled.ID)
-	model, tokens := "gpt-x", int32(1024)
-	p.ModelName, p.ModelMaxTokens = &model, &tokens
-	mustUpsertSettings(t, s, p)
-	if !can(modelled.ID) {
-		t.Error("a team with a model cannot run its hub")
-	}
-
-	chosen := mustCreate(t, s, "chosen")
-	agent := insertAgent(t, s, chosen.ID, "lead")
-	setHub(t, s, chosen.ID, &agent)
-	if !can(chosen.ID) {
-		t.Error("a team with a hub agent cannot run its hub")
-	}
-	if _, err := s.pool.Exec(t.Context(), `DELETE FROM agents WHERE id = $1`, agent); err != nil {
-		t.Fatalf("deleting the hub agent: %v", err)
-	}
-	if can(chosen.ID) {
-		t.Error("a team whose hub agent was deleted, with no model, can run its hub")
 	}
 }
 
@@ -798,9 +750,9 @@ func TestSteersLeftOverStartOneRunToAnswerThem(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetRun(%s): %v", followUp, err)
 	}
-	if !next.ReplyToChannel || !next.Hub || next.Status != "queued" || next.SessionID != c.session.ID ||
+	if !next.ReplyToChannel || next.Hub || next.Status != "queued" || next.SessionID != c.session.ID ||
 		next.Input != "Asha: one more thing\nAsha: and another" || next.MessageID != nil {
-		t.Errorf("follow-up = %+v, want a queued hub run replying in the same session, with both messages", next)
+		t.Errorf("follow-up = %+v, want a queued run of the same agent replying in the same session, with both messages", next)
 	}
 	if left, _ := s.TakeLeftoverSteers(t.Context(), r.ID); len(left) != 0 {
 		t.Errorf("leftovers still there: %q", left)

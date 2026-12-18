@@ -376,8 +376,8 @@ export function listTeamRuns(
 }
 
 /**
- * Starts a conversation on the dashboard: the hub answers what was typed, or
- * the builder when `say.builder` is set.
+ * Starts a conversation on the dashboard, answered by the agent `say.agent_id`
+ * names, or by the builder when `say.builder` is set.
  */
 export function startConversation(
   teamId: string,
@@ -467,6 +467,7 @@ function sayBody(
   form.append("text", say.text);
   form.append("key", say.key);
   if (say.builder) form.append("builder", "true");
+  if (say.agent_id) form.append("agent_id", say.agent_id);
   for (const f of files) form.append("files", f, f.name);
   return onProgress ? { upload: form, onProgress } : { upload: form };
 }

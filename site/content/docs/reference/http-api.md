@@ -47,7 +47,7 @@ and response field this table leaves out.
 | DELETE | `/teams/{id}/members/{userID}`                                | Remove a member                                    |
 | GET    | `/teams/{id}/channels`                                        | List a team's channels                             |
 | POST   | `/teams/{id}/channels`                                        | Connect a channel                                  |
-| PATCH  | `/teams/{id}/channels/{channelID}`                            | Set where a channel's replies go, or stop them     |
+| PATCH  | `/teams/{id}/channels/{channelID}`                            | Change a channel's agent, where it replies and how |
 | DELETE | `/teams/{id}/channels/{channelID}`                            | Disconnect a channel                               |
 | GET    | `/teams/{id}/senders/pending`                                 | List senders waiting on any of the team's channels |
 | GET    | `/teams/{id}/channels/{channelID}/senders/pending`            | List senders waiting to be approved                |
@@ -56,8 +56,10 @@ and response field this table leaves out.
 | DELETE | `/teams/{id}/channels/{channelID}/senders`                    | Remove a sender, or dismiss a pending one          |
 | GET    | `/teams/{id}/channels/{channelID}/sessions`                   | List a channel's conversations                     |
 | GET    | `/teams/{id}/sessions`                                        | List every conversation in a team                  |
+| POST   | `/teams/{id}/sessions`                                        | Start a conversation on the dashboard, with an agent |
 | GET    | `/teams/{id}/sessions/{sessionID}`                            | Read a conversation's details                      |
 | GET    | `/teams/{id}/sessions/{sessionID}/messages`                   | Read a conversation                                |
+| POST   | `/teams/{id}/sessions/{sessionID}/messages`                   | Write in a conversation on the dashboard           |
 | GET    | `/teams/{id}/sessions/{sessionID}/runs`                       | List the runs in a conversation                    |
 | GET    | `/teams/{id}/sessions/{sessionID}/attachments`                | List the files in a conversation                   |
 | GET    | `/teams/{id}/sessions/{sessionID}/attachments/{attachmentID}` | Download a file                                    |
@@ -99,6 +101,12 @@ and response field this table leaves out.
 | GET    | `/teams/{id}/summary`                                         | The team at a glance: counts for its home          |
 | GET    | `/teams/{id}/graph`                                           | The team's graph                                   |
 | GET    | `/users`                                                      | Find a user                                        |
+
+Every channel, and every conversation, names the agent that answers it. A
+channel is connected with `agent_id`; a dashboard conversation is started
+with `agent_id`, or with `builder: true` for the team's builder, and keeps
+that agent. Neither falls back to the team's hub, which answers only
+schedules, watchers and `POST /teams/{id}/runs` naming no agent.
 
 ## Two things that surprise people
 

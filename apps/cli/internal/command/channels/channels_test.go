@@ -204,7 +204,7 @@ func TestCreateSendsNoSecretWhenNoneIsPiped(t *testing.T) {
 	script := clitest.Routes(t, routes)
 
 	out, err := clitest.Execute(t, commands,
-		"channels", "create", "platform", "support", "--provider", "custom")
+		"channels", "create", "platform", "support", "--agent", testAgentID, "--provider", "custom")
 	if err != nil {
 		t.Fatalf("channels create: %v\n%s", err, out)
 	}
@@ -213,7 +213,8 @@ func TestCreateSendsNoSecretWhenNoneIsPiped(t *testing.T) {
 	if strings.Contains(body, "signing_secret") {
 		t.Errorf("a signing_secret was sent when none was given: %s", body)
 	}
-	if !strings.Contains(body, `"provider":"custom"`) || !strings.Contains(body, `"name":"support"`) {
+	if !strings.Contains(body, `"provider":"custom"`) || !strings.Contains(body, `"name":"support"`) ||
+		!strings.Contains(body, `"agent_id":"`+testAgentID+`"`) {
 		t.Errorf("body = %s", body)
 	}
 }
@@ -227,7 +228,7 @@ func TestCreatePrintsAGeneratedSecret(t *testing.T) {
 	clitest.Routes(t, routes)
 
 	out, err := clitest.Execute(t, commands,
-		"channels", "create", "platform", "support", "--provider", "custom")
+		"channels", "create", "platform", "support", "--agent", testAgentID, "--provider", "custom")
 	if err != nil {
 		t.Fatalf("channels create: %v\n%s", err, out)
 	}
@@ -247,7 +248,7 @@ func TestCreateSaysNothingAboutASecretItDidNotReceive(t *testing.T) {
 	clitest.Routes(t, routes)
 
 	out, err := clitest.Execute(t, commands,
-		"channels", "create", "platform", "support", "--provider", "custom")
+		"channels", "create", "platform", "support", "--agent", testAgentID, "--provider", "custom")
 	if err != nil {
 		t.Fatalf("channels create: %v\n%s", err, out)
 	}
@@ -263,7 +264,7 @@ func TestCreateSendsWhatWasPipedIn(t *testing.T) {
 	script := clitest.Routes(t, routes)
 
 	out, err := clitest.ExecuteWithStdin(t, commands, "theirs-not-ours\n",
-		"channels", "create", "platform", "slack", "--provider", "custom", "--secret-stdin")
+		"channels", "create", "platform", "slack", "--agent", testAgentID, "--provider", "custom", "--secret-stdin")
 	if err != nil {
 		t.Fatalf("channels create --secret-stdin: %v\n%s", err, out)
 	}
@@ -279,7 +280,7 @@ func TestCreateRefusesAnEmptyPipe(t *testing.T) {
 	script := clitest.Routes(t, routes)
 
 	_, err := clitest.ExecuteWithStdin(t, commands, "",
-		"channels", "create", "platform", "support", "--provider", "custom", "--secret-stdin")
+		"channels", "create", "platform", "support", "--agent", testAgentID, "--provider", "custom", "--secret-stdin")
 	if err == nil {
 		t.Fatal("an empty pipe was accepted, so the channel would verify nothing")
 	}
@@ -373,4 +374,19 @@ func findCommand(t *testing.T, name string) *cobra.Command {
 	}
 	t.Fatalf("channels has no %q subcommand", name)
 	return nil
+}
+
+// testAgentID is the agent the tests' channels name: an id, which oa sends
+// as it is, with no lookup.
+const testAgentID = "6f1c2c2e-1111-4a5b-9c3d-0123456789ab"
+
+// A channel is created only naming the agent that answers it: none is
+// refused before anything is sent.
+func TestCreateNeedsAnAgent(t *testing.T) {
+	clitest.Routes(t, teamRoute())
+
+	_, err := clitest.Execute(t, commands, "channels", "create", "platform", "support", "--provider", "custom")
+	if err == nil || !strings.Contains(err.Error(), "--agent is required") {
+		t.Fatalf("err = %v, want --agent required", err)
+	}
 }

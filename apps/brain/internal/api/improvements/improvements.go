@@ -26,7 +26,7 @@ const (
 	agentWrite     = authz.Action("agent:write")
 	skillWrite     = authz.Action("skill:write")
 	memoryWrite    = authz.Action(memory.WriteAction)
-	readEveryConvo = authz.Action("session:read_all")
+	readEveryConvo = api.ReadEveryConversation
 )
 
 var statuses = []string{"waiting", "applied", "rejected", "reverted", "withdrawn", flagged}
@@ -648,10 +648,5 @@ func (h *handler) names(ctx context.Context, teamID uuid.UUID, agentIDs, skillID
 // can is whether the caller holds an action in the team now. A check that
 // fails reads as no.
 func (h *handler) can(r *http.Request, u *auth.User, teamID uuid.UUID, action authz.Action) bool {
-	ok, err := h.authz.Can(r.Context(), u, action, authz.Resource{TeamID: teamID})
-	if err != nil {
-		h.logger.ErrorContext(r.Context(), "failed to check "+string(action), "error", err, "team_id", teamID)
-		return false
-	}
-	return ok
+	return api.Can(r, h.logger, h.authz, u, teamID, action)
 }

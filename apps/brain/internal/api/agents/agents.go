@@ -5,9 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"slices"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -17,6 +19,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/auth"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/harness"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/dbkeys"
 )
 
 const codeUniqueViolation = "23505"
@@ -31,6 +34,7 @@ type Store interface {
 	ListAgentDelegates(ctx context.Context, agentID uuid.UUID) ([]uuid.UUID, error)
 	ListAgentToolNotes(ctx context.Context, agentID uuid.UUID) ([]db.AgentToolNote, error)
 	DeleteAgent(ctx context.Context, id uuid.UUID) error
+	ListAgentHolders(ctx context.Context, agentID uuid.UUID) ([]db.ListAgentHoldersRow, error)
 	InTx(ctx context.Context, fn func(harness.AgentQueries) error) error
 }
 
@@ -38,6 +42,7 @@ type handler struct {
 	logger *slog.Logger
 	store  Store
 	loops  []string
+	authz  api.Authorizer
 }
 
 type grants struct {
@@ -47,8 +52,8 @@ type grants struct {
 	notes     []harness.ToolNote
 }
 
-func New(logger *slog.Logger, s Store, loops []string) *api.Router {
-	h := &handler{logger: logger, store: s, loops: loops}
+func New(logger *slog.Logger, s Store, loops []string, a api.Authorizer) *api.Router {
+	h := &handler{logger: logger, store: s, loops: loops, authz: a}
 
 	r := api.NewRouter("/teams")
 	r.Get("/{id}/agents", h.list)
@@ -207,11 +212,48 @@ func (h *handler) delete(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.store.DeleteAgent(r.Context(), row.ID); err != nil {
+		if dbkeys.IsAgentHeld(err) {
+			h.refuseHeld(w, r, u, teamID, row.ID)
+			return
+		}
 		api.Fail(w, h.logger, u, "failed to delete agent", err)
 		return
 	}
 
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// refuseHeld answers a delete refused because bots or channels hold the
+// agent: a 409 naming them, so the person knows what to give another agent
+// first, or, to a caller who may not read channels, saying how many. Ones
+// let go between the refusal and the naming leave it naming none, which a
+// retry settles.
+func (h *handler) refuseHeld(w http.ResponseWriter, r *http.Request, u *auth.User, teamID, agent uuid.UUID) {
+	holders, err := h.store.ListAgentHolders(r.Context(), agent)
+	if err != nil {
+		api.Fail(w, h.logger, u, "failed to list what holds an agent", err)
+		return
+	}
+	if len(holders) == 0 {
+		http.Error(w, "a bot or a channel held the agent; try again", http.StatusConflict)
+		return
+	}
+	// A caller who may delete an agent but not read channels is told how
+	// many hold it, not which.
+	if !api.Can(r, h.logger, h.authz, u, teamID, api.ReadChannels) {
+		http.Error(w, fmt.Sprintf("the agent is held by %d bots or channels you may not read; someone who may read channels can give them another agent first", len(holders)), http.StatusConflict)
+		return
+	}
+	// Each name is quoted whole, so one holding a quote or a comma still
+	// reads as one.
+	names := make([]string, len(holders))
+	for i, o := range holders {
+		names[i] = fmt.Sprintf("channel %q", o.Channel)
+		if o.Bot != "" {
+			names[i] = fmt.Sprintf("bot %q in %q", o.Bot, o.Channel)
+		}
+	}
+	http.Error(w, "the agent is held by "+strings.Join(names, ", ")+"; give them another agent first", http.StatusConflict)
 }
 
 func (h *handler) list(w http.ResponseWriter, r *http.Request) {

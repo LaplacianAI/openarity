@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/secrets"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
@@ -86,11 +87,68 @@ func CleanName(raw string) string {
 	return cleaned
 }
 
-// AnsweringOf is what a stored channel says about which messages ask it.
-func AnsweringOf(ch db.Channel) Answering {
-	a := Answering{Where: AnswersIn(ch.AnswersIn)}
-	if ch.TriggerWord != nil {
-		a.Trigger = *ch.TriggerWord
+// BotSecretPath is where a bot's credentials are kept: at its own id, a bot
+// being one identity with credentials of its own. The one place the rule is
+// written; the two below say which bot.
+func BotSecretPath(team, bot uuid.UUID) string {
+	return secrets.Path(team, secrets.KindChannel, bot)
+}
+
+// ChannelSecretPath is where the credentials of what acts for a channel as a
+// whole are kept: its own bot's, which has the channel's id, on a provider
+// with bots, and the channel's own secrets on one without (custom).
+func ChannelSecretPath(team, channel uuid.UUID) string {
+	return BotSecretPath(team, channel)
+}
+
+// SecretPath is where the credentials a message on channel comes in or goes
+// out with are kept: its bot's, else, for no bot, the channel's.
+func SecretPath(team, channel uuid.UUID, bot *uuid.UUID) string {
+	if bot != nil {
+		return BotSecretPath(team, *bot)
+	}
+	return ChannelSecretPath(team, channel)
+}
+
+// Target is where messages came in: their channel, and the bot they were
+// sent to, nil on a channel with no bots (custom, the dashboard).
+type Target struct {
+	Channel db.Channel
+	Bot     *db.Bot
+}
+
+// BotID is the id of the bot the hook named; nil on a channel with no bots.
+func (t Target) BotID() *uuid.UUID {
+	if t.Bot == nil {
+		return nil
+	}
+	id := t.Bot.ID
+	return &id
+}
+
+// Inbox is the target as the inbox answers it: the channel, where and by
+// which word its bot answers, and the agent that answers, its bot's or, for
+// a channel with no bots (custom), its default agent.
+func (t Target) Inbox() Channel {
+	a := AnsweringOf(t.Bot)
+	c := Channel{ID: t.Channel.ID, TeamID: t.Channel.TeamID, AnswersIn: a.Where, TriggerWord: a.Trigger}
+	if t.Bot == nil {
+		c.AgentID = t.Channel.DefaultAgentID
+		return c
+	}
+	c.BotID, c.AgentID = t.BotID(), t.Bot.AgentID
+	return c
+}
+
+// AnsweringOf is what a bot says about which messages ask it. A channel
+// with no bot answers everything it is sent.
+func AnsweringOf(b *db.Bot) Answering {
+	if b == nil {
+		return Answering{Where: AnswersEverywhere}
+	}
+	a := Answering{Where: AnswersIn(b.AnswersIn)}
+	if b.TriggerWord != nil {
+		a.Trigger = *b.TriggerWord
 	}
 	return a
 }
@@ -99,11 +157,13 @@ func AnsweringOf(ch db.Channel) Answering {
 // are waiting, the first time in this wait that they ask the bot. It is
 // called after ResolveSender queued them: a sender dropped at the cap has no
 // pending row, and so no notice. Reports the notice written, if one was.
-func TellWaiting(ctx context.Context, s Senders, ch db.Channel, in Inbound) (int64, bool, error) {
-	if !ch.NotifyStrangers || !addressed(AnsweringOf(ch), in.Session.Kind, in) {
+func TellWaiting(ctx context.Context, s Senders, t Target, in Inbound) (int64, bool, error) {
+	ch := t.Channel
+	if !ch.NotifyStrangers || !addressed(AnsweringOf(t.Bot), in.Session.Kind, in) {
 		return 0, false, nil
 	}
 	id, err := s.NoteWaitingSender(ctx, db.NoteWaitingSenderParams{
+		BotID:       t.BotID(),
 		TeamID:      ch.TeamID,
 		ChannelID:   ch.ID,
 		SenderRef:   in.Author.Ref,

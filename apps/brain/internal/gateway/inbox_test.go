@@ -57,6 +57,14 @@ type inboxStore struct {
 	// shown is each surface a run showed, by "<run>:<seq>/<session>";
 	// notices, each notice queued.
 	shown map[string]db.GetShownReplyRow
+
+	// agentActive is the run at work for an agent in a conversation, beside
+	// the conversation's own in active; agentAsked, each lookup.
+	agentActive map[agentRun]uuid.UUID
+	agentAsked  []db.ActiveAgentRunParams
+	// named are runs in active of another agent than the one asked for,
+	// which ActiveAgentRun passes over.
+	named map[uuid.UUID]bool
 	// events are the surfaces runs showed by their ui event alone, as a
 	// conversation read on its stream has them: ref/session to spec.
 	events  map[string][]byte
@@ -99,8 +107,8 @@ type inboxStore struct {
 
 	// Runs, as answering a message sees them. active is the channel run
 	// answering each session; steers are what was added to a run; created is
-	// every run started. mayNot and noModel make the sender or the team unable
-	// to start one; runErr fails starting it.
+	// every run started. mayNot makes the sender unable to start one, and
+	// noModel the team's builder; runErr fails starting it.
 	active map[uuid.UUID]uuid.UUID
 	// working is the run of each root's tree at work, when not the root.
 	working map[uuid.UUID]uuid.UUID
@@ -112,9 +120,6 @@ type inboxStore struct {
 	created  []db.CreateChannelRunParams
 	mayNot   bool
 	noModel  bool
-	// hubAgent is a team with an agent chosen as its hub and no model: the
-	// hub can run, the builder cannot.
-	hubAgent bool
 	runErr   error
 	inTx     bool
 }
@@ -122,6 +127,7 @@ type inboxStore struct {
 func newInboxStore() *inboxStore {
 	return &inboxStore{
 		stored:   map[string]db.InsertMessageParams{},
+		named:    map[uuid.UUID]bool{},
 		ids:      map[string]uuid.UUID{},
 		sessions: map[string]db.Session{},
 		active:   map[uuid.UUID]uuid.UUID{},
@@ -168,6 +174,27 @@ func (f *inboxStore) ActiveSessionRun(_ context.Context, sessionID uuid.UUID) (u
 	return uuid.Nil, pgx.ErrNoRows
 }
 
+// agentRun is a conversation and an agent in it; uuid.Nil is the hub.
+type agentRun struct{ session, agent uuid.UUID }
+
+// ActiveAgentRun is the run at work for one agent: one set in agentActive,
+// else the conversation's in active unless named marks it another agent's.
+// Each lookup is kept in agentAsked.
+func (f *inboxStore) ActiveAgentRun(_ context.Context, arg db.ActiveAgentRunParams) (uuid.UUID, error) {
+	f.agentAsked = append(f.agentAsked, arg)
+	agent := uuid.Nil
+	if arg.AgentID != nil {
+		agent = *arg.AgentID
+	}
+	if id, ok := f.agentActive[agentRun{arg.SessionID, agent}]; ok {
+		return id, nil
+	}
+	if id, ok := f.active[arg.SessionID]; ok && !f.named[id] {
+		return id, nil
+	}
+	return uuid.Nil, pgx.ErrNoRows
+}
+
 // SteerTree steers the run of the root's tree at work, as the query does:
 // the one in working, else the root.
 func (f *inboxStore) SteerTree(_ context.Context, arg db.SteerTreeParams) (string, error) {
@@ -207,7 +234,8 @@ func (f *inboxStore) AppendDecidedEvents(_ context.Context, ids []uuid.UUID) err
 
 func (f *inboxStore) PendingSessionQuestion(_ context.Context, arg db.PendingSessionQuestionParams) (db.Question, error) {
 	f.sessionAsked = append(f.sessionAsked, arg)
-	if f.sessionQuestion == nil {
+	// As the query: only a question of the root it is asked about.
+	if f.sessionQuestion == nil || f.sessionQuestion.RootRunID != arg.RootRunID {
 		return db.Question{}, pgx.ErrNoRows
 	}
 	return *f.sessionQuestion, nil
@@ -257,10 +285,6 @@ func (f *inboxStore) RequeueAnswered(context.Context, uuid.UUID) (db.RequeueAnsw
 // store tests cover the wake (TestAMessageWakesARunParkedForItsDelegates).
 func (f *inboxStore) WakeParked(context.Context, uuid.UUID) (db.WakeForReportRow, bool, error) {
 	return db.WakeForReportRow{}, false, nil
-}
-
-func (f *inboxStore) HubCanRun(context.Context, uuid.UUID) (bool, error) {
-	return !f.noModel || f.hubAgent, nil
 }
 
 func (f *inboxStore) BuilderCanRun(context.Context, uuid.UUID) (bool, error) {
@@ -368,6 +392,7 @@ func (f *inboxStore) EnsureSession(_ context.Context, arg db.EnsureSessionParams
 	session := db.Session{
 		ID: uuid.New(), TeamID: arg.TeamID, ChannelID: &arg.ChannelID,
 		ProviderRef: &arg.ProviderRef, Kind: arg.Kind, Status: "open", Builder: arg.Builder,
+		AgentID: arg.AgentID,
 	}
 	f.sessions[key] = session
 	return session, nil
@@ -447,7 +472,7 @@ func TestDeliverWritesTheMessage(t *testing.T) {
 	t.Parallel()
 
 	store := newInboxStore()
-	ch := Channel{ID: uuid.New(), TeamID: uuid.New()}
+	ch := Channel{ID: uuid.New(), TeamID: uuid.New(), AgentID: anAgent()}
 	msg := delivery("m-1", "what's our deploy status?")
 
 	if err := inboxFor(store).Deliver(t.Context(), ch, []Delivery{msg}); err != nil {
@@ -493,7 +518,7 @@ func TestADeliveryHoldsItsUserBeforeItsSession(t *testing.T) {
 
 	for _, via := range []string{"channel", "dashboard"} {
 		store := newInboxStore()
-		ch := Channel{ID: uuid.New(), TeamID: uuid.New()}
+		ch := Channel{ID: uuid.New(), TeamID: uuid.New(), AgentID: anAgent()}
 		var err error
 		if via == "channel" {
 			err = inboxFor(store).Deliver(t.Context(), ch, []Delivery{delivery("m-1", "hi")})
@@ -516,7 +541,7 @@ func TestADeliveryWhoseUserWentWritesNothing(t *testing.T) {
 
 	store := newInboxStore()
 	store.userGone = true
-	ch := Channel{ID: uuid.New(), TeamID: uuid.New()}
+	ch := Channel{ID: uuid.New(), TeamID: uuid.New(), AgentID: anAgent()}
 
 	err := inboxFor(store).Deliver(t.Context(), ch, []Delivery{delivery("m-1", "hi")})
 	if !errors.Is(err, ErrSenderGone) {
@@ -537,7 +562,7 @@ func TestDeliveringTheSameMessageTwiceLeavesOneRow(t *testing.T) {
 	t.Parallel()
 
 	store := newInboxStore()
-	ch := Channel{ID: uuid.New(), TeamID: uuid.New()}
+	ch := Channel{ID: uuid.New(), TeamID: uuid.New(), AgentID: anAgent()}
 	msg := delivery("m-1", "hi")
 
 	for range 2 {
@@ -558,7 +583,7 @@ func TestAReplayIsNotAnError(t *testing.T) {
 	t.Parallel()
 
 	store := newInboxStore()
-	ch := Channel{ID: uuid.New(), TeamID: uuid.New()}
+	ch := Channel{ID: uuid.New(), TeamID: uuid.New(), AgentID: anAgent()}
 	msg := delivery("m-1", "hi")
 
 	inbox := inboxFor(store)
@@ -582,7 +607,7 @@ func TestTheSameExternalIDInTwoChannelsIsTwoRows(t *testing.T) {
 	inbox := inboxFor(store)
 	for _, channelID := range []uuid.UUID{first, second} {
 		if err := inbox.Deliver(t.Context(),
-			Channel{ID: channelID, TeamID: uuid.New()}, []Delivery{msg}); err != nil {
+			Channel{ID: channelID, TeamID: uuid.New(), AgentID: anAgent()}, []Delivery{msg}); err != nil {
 			t.Fatalf("Deliver: %v", err)
 		}
 	}
@@ -596,7 +621,7 @@ func TestDeliverWritesEveryMessageInABatch(t *testing.T) {
 	t.Parallel()
 
 	store := newInboxStore()
-	ch := Channel{ID: uuid.New(), TeamID: uuid.New()}
+	ch := Channel{ID: uuid.New(), TeamID: uuid.New(), AgentID: anAgent()}
 
 	msgs := []Delivery{delivery("m-1", "first"), delivery("m-2", "second"), delivery("m-3", "third")}
 	if err := inboxFor(store).Deliver(t.Context(), ch, msgs); err != nil {
@@ -615,7 +640,7 @@ func TestDeliveringNothingIsNotAnError(t *testing.T) {
 
 	store := newInboxStore()
 
-	if err := inboxFor(store).Deliver(t.Context(), Channel{ID: uuid.New(), TeamID: uuid.New()}, nil); err != nil {
+	if err := inboxFor(store).Deliver(t.Context(), Channel{ID: uuid.New(), TeamID: uuid.New(), AgentID: anAgent()}, nil); err != nil {
 		t.Errorf("Deliver with no messages: %v", err)
 	}
 	if len(store.calls) != 0 {
@@ -632,7 +657,7 @@ func TestAMessageWithNoTimestampStoresNull(t *testing.T) {
 	msg := delivery("m-1", "hi")
 	msg.SentAt = time.Time{}
 
-	if err := inboxFor(store).Deliver(t.Context(), Channel{ID: uuid.New(), TeamID: uuid.New()}, []Delivery{msg}); err != nil {
+	if err := inboxFor(store).Deliver(t.Context(), Channel{ID: uuid.New(), TeamID: uuid.New(), AgentID: anAgent()}, []Delivery{msg}); err != nil {
 		t.Fatalf("Deliver: %v", err)
 	}
 	if store.calls[0].SentAt != nil {
@@ -648,7 +673,7 @@ func TestAMessageWithATimestampKeepsIt(t *testing.T) {
 	msg := delivery("m-1", "hi")
 	msg.SentAt = want
 
-	if err := inboxFor(store).Deliver(t.Context(), Channel{ID: uuid.New(), TeamID: uuid.New()}, []Delivery{msg}); err != nil {
+	if err := inboxFor(store).Deliver(t.Context(), Channel{ID: uuid.New(), TeamID: uuid.New(), AgentID: anAgent()}, []Delivery{msg}); err != nil {
 		t.Fatalf("Deliver: %v", err)
 	}
 	if store.calls[0].SentAt == nil {
@@ -670,7 +695,7 @@ func TestEachMessageKeepsItsOwnTimestamp(t *testing.T) {
 	second := delivery("m-2", "second")
 	second.SentAt = time.Unix(2000, 0).UTC()
 
-	if err := inboxFor(store).Deliver(t.Context(), Channel{ID: uuid.New(), TeamID: uuid.New()}, []Delivery{first, second}); err != nil {
+	if err := inboxFor(store).Deliver(t.Context(), Channel{ID: uuid.New(), TeamID: uuid.New(), AgentID: anAgent()}, []Delivery{first, second}); err != nil {
 		t.Fatalf("Deliver: %v", err)
 	}
 
@@ -690,7 +715,7 @@ func TestAFailedWriteIsReported(t *testing.T) {
 	store := newInboxStore()
 	store.err = errors.New("connection reset")
 
-	err := inboxFor(store).Deliver(t.Context(), Channel{ID: uuid.New(), TeamID: uuid.New()}, []Delivery{delivery("m-1", "hi")})
+	err := inboxFor(store).Deliver(t.Context(), Channel{ID: uuid.New(), TeamID: uuid.New(), AgentID: anAgent()}, []Delivery{delivery("m-1", "hi")})
 	if err == nil {
 		t.Fatal("a failed write was swallowed")
 	}
@@ -718,7 +743,7 @@ func TestTwoMessagesInOneConversationShareASession(t *testing.T) {
 	t.Parallel()
 
 	store := newInboxStore()
-	ch := Channel{ID: uuid.New(), TeamID: uuid.New()}
+	ch := Channel{ID: uuid.New(), TeamID: uuid.New(), AgentID: anAgent()}
 
 	first, second := delivery("m-1", "hi"), delivery("m-2", "still here")
 	if err := inboxFor(store).Deliver(t.Context(), ch, []Delivery{first, second}); err != nil {
@@ -739,7 +764,7 @@ func TestTwoConversationsInOneChannelAreTwoSessions(t *testing.T) {
 	t.Parallel()
 
 	store := newInboxStore()
-	ch := Channel{ID: uuid.New(), TeamID: uuid.New()}
+	ch := Channel{ID: uuid.New(), TeamID: uuid.New(), AgentID: anAgent()}
 
 	first := delivery("m-1", "about the deploy")
 	second := delivery("m-2", "unrelated")
@@ -772,7 +797,7 @@ func TestTheSessionCarriesItsKind(t *testing.T) {
 			msg.Session.Kind = kind
 
 			if err := inboxFor(store).Deliver(t.Context(),
-				Channel{ID: uuid.New(), TeamID: uuid.New()}, []Delivery{msg}); err != nil {
+				Channel{ID: uuid.New(), TeamID: uuid.New(), AgentID: anAgent()}, []Delivery{msg}); err != nil {
 				t.Fatalf("Deliver: %v", err)
 			}
 
@@ -790,7 +815,7 @@ func TestTheSessionBelongsToTheChannelsTeam(t *testing.T) {
 	t.Parallel()
 
 	store := newInboxStore()
-	ch := Channel{ID: uuid.New(), TeamID: uuid.New()}
+	ch := Channel{ID: uuid.New(), TeamID: uuid.New(), AgentID: anAgent()}
 
 	if err := inboxFor(store).Deliver(t.Context(), ch, []Delivery{delivery("m-1", "hi")}); err != nil {
 		t.Fatalf("Deliver: %v", err)
@@ -814,7 +839,7 @@ func TestAFailedSessionStopsTheMessage(t *testing.T) {
 	store.sessionErr = errors.New("connection reset")
 
 	err := inboxFor(store).Deliver(t.Context(),
-		Channel{ID: uuid.New(), TeamID: uuid.New()}, []Delivery{delivery("m-1", "hi")})
+		Channel{ID: uuid.New(), TeamID: uuid.New(), AgentID: anAgent()}, []Delivery{delivery("m-1", "hi")})
 	if err == nil {
 		t.Fatal("a failed session was swallowed")
 	}
@@ -842,7 +867,7 @@ func TestADirectSessionRecordsItsParticipant(t *testing.T) {
 		UserID: uuid.New(),
 	}
 
-	if err := inbox.Deliver(t.Context(), Channel{ID: uuid.New(), TeamID: uuid.New()}, []Delivery{msg}); err != nil {
+	if err := inbox.Deliver(t.Context(), Channel{ID: uuid.New(), TeamID: uuid.New(), AgentID: anAgent()}, []Delivery{msg}); err != nil {
 		t.Fatalf("Deliver: %v", err)
 	}
 	if len(store.sessionCalls) != 1 {
@@ -877,7 +902,7 @@ func TestAGroupSessionRecordsNoParticipant(t *testing.T) {
 				UserID: uuid.New(),
 			}
 
-			if err := inbox.Deliver(t.Context(), Channel{ID: uuid.New(), TeamID: uuid.New()}, []Delivery{msg}); err != nil {
+			if err := inbox.Deliver(t.Context(), Channel{ID: uuid.New(), TeamID: uuid.New(), AgentID: anAgent()}, []Delivery{msg}); err != nil {
 				t.Fatalf("Deliver: %v", err)
 			}
 			if got := store.sessionCalls[0].UserID; got != nil {
@@ -900,7 +925,7 @@ func TestAnAttachmentIsWrittenAgainstItsMessageAndSession(t *testing.T) {
 	t.Parallel()
 
 	f := newInboxStore()
-	ch := Channel{ID: uuid.New(), TeamID: uuid.New()}
+	ch := Channel{ID: uuid.New(), TeamID: uuid.New(), AgentID: anAgent()}
 
 	d := delivery("m-1", "here is the label")
 	d.Files = []Stored{stored("teams/x/objects/one", "label.png")}
@@ -946,7 +971,7 @@ func TestAReplayWritesNoAttachments(t *testing.T) {
 	t.Parallel()
 
 	f := newInboxStore()
-	ch := Channel{ID: uuid.New(), TeamID: uuid.New()}
+	ch := Channel{ID: uuid.New(), TeamID: uuid.New(), AgentID: anAgent()}
 
 	d := delivery("m-1", "here is the label")
 	d.Files = []Stored{stored("teams/x/objects/one", "label.png")}
@@ -978,7 +1003,7 @@ func TestAMessageWithNoFilesWritesNoAttachments(t *testing.T) {
 	t.Parallel()
 
 	f := newInboxStore()
-	ch := Channel{ID: uuid.New(), TeamID: uuid.New()}
+	ch := Channel{ID: uuid.New(), TeamID: uuid.New(), AgentID: anAgent()}
 
 	if err := inboxFor(f).Deliver(t.Context(), ch,
 		[]Delivery{delivery("m-1", "just words")}); err != nil {
@@ -993,7 +1018,7 @@ func TestEveryFileOnAMessageBecomesARow(t *testing.T) {
 	t.Parallel()
 
 	f := newInboxStore()
-	ch := Channel{ID: uuid.New(), TeamID: uuid.New()}
+	ch := Channel{ID: uuid.New(), TeamID: uuid.New(), AgentID: anAgent()}
 
 	d := delivery("m-1", "three files")
 	d.Files = []Stored{
@@ -1023,7 +1048,7 @@ func TestAFailedAttachmentWriteIsReported(t *testing.T) {
 
 	f := newInboxStore()
 	f.attachmentErr = errors.New("constraint violated")
-	ch := Channel{ID: uuid.New(), TeamID: uuid.New()}
+	ch := Channel{ID: uuid.New(), TeamID: uuid.New(), AgentID: anAgent()}
 
 	d := delivery("m-1", "here is the label")
 	d.Files = []Stored{stored("teams/x/objects/one", "label.png")}
@@ -1049,7 +1074,7 @@ func TestARetryAfterAFailedAttachmentStillStoresIt(t *testing.T) {
 	t.Parallel()
 
 	f := newInboxStore()
-	ch := Channel{ID: uuid.New(), TeamID: uuid.New()}
+	ch := Channel{ID: uuid.New(), TeamID: uuid.New(), AgentID: anAgent()}
 
 	d := delivery("m-1", "here is the label")
 	d.Files = []Stored{stored("teams/x/objects/one", "label.png")}
@@ -1108,7 +1133,7 @@ func TestADeliveryToADeletedTeamTombstonesItsFiles(t *testing.T) {
 
 	f := newInboxStore()
 	f.deleted = true
-	ch := Channel{ID: uuid.New(), TeamID: uuid.New()}
+	ch := Channel{ID: uuid.New(), TeamID: uuid.New(), AgentID: anAgent()}
 
 	err := inboxFor(f).Deliver(t.Context(), ch, []Delivery{
 		withFiles(delivery("m-1", "one"), "k1", "k2"),
@@ -1140,7 +1165,7 @@ func TestATeamDeletedMidBatchKeepsWhatLanded(t *testing.T) {
 
 	f := newInboxStore()
 	f.liveFor = 1
-	ch := Channel{ID: uuid.New(), TeamID: uuid.New()}
+	ch := Channel{ID: uuid.New(), TeamID: uuid.New(), AgentID: anAgent()}
 
 	err := inboxFor(f).Deliver(t.Context(), ch, []Delivery{
 		withFiles(delivery("m-1", "one"), "k1"),
@@ -1165,7 +1190,7 @@ func TestEveryMessageLocksItsTeamFirst(t *testing.T) {
 	t.Parallel()
 
 	f := newInboxStore()
-	ch := Channel{ID: uuid.New(), TeamID: uuid.New()}
+	ch := Channel{ID: uuid.New(), TeamID: uuid.New(), AgentID: anAgent()}
 
 	if err := inboxFor(f).Deliver(t.Context(), ch, []Delivery{
 		delivery("m-1", "one"), delivery("m-2", "two"),
@@ -1187,7 +1212,7 @@ func TestAFailedTeamLockIsReported(t *testing.T) {
 
 	f := newInboxStore()
 	f.lockErr = errors.New("connection reset")
-	ch := Channel{ID: uuid.New(), TeamID: uuid.New()}
+	ch := Channel{ID: uuid.New(), TeamID: uuid.New(), AgentID: anAgent()}
 
 	err := inboxFor(f).Deliver(t.Context(), ch, []Delivery{withFiles(delivery("m-1", "one"), "k1")})
 
@@ -1244,4 +1269,11 @@ func (f *inboxStore) ListApprovalsByIDs(_ context.Context, arg db.ListApprovalsB
 func (f *inboxStore) InsertNotice(_ context.Context, arg db.InsertNoticeParams) (int64, error) {
 	f.notices = append(f.notices, arg)
 	return 1, nil
+}
+
+// anAgent is an agent for a test channel to name: every channel names the
+// agent that answers it.
+func anAgent() *uuid.UUID {
+	id := uuid.New()
+	return &id
 }

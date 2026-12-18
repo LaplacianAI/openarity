@@ -15,9 +15,12 @@ import type {
   ListedChannel,
   ReplyMode,
 } from "@/api/types";
+import { useAgentsKnown } from "@/components/agent-picker";
 import { AnswersInChoice, answersInWords } from "@/components/answers-in";
+import { AnsweredBy, ChannelAgentField } from "@/components/channel-agent";
 import { CopyId, KeyValue, KeyValues, Time } from "@/components/facts";
 import { LinkNumber } from "@/components/link-number";
+import type { Picked } from "@/components/picker";
 import { Field, ReadOnlyNote } from "@/components/registry-bits";
 import { ErrorState } from "@/components/states";
 import { Button } from "@/components/ui/button";
@@ -56,6 +59,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { EmptyState, LoadMore, Mono, PageHeader } from "@/components/ui-bits";
+import { chooseTheAgent } from "@/lib/ask";
 import { count } from "@/lib/runs";
 
 export const Route = createFileRoute("/ui/channels/")({
@@ -288,6 +292,18 @@ function ChannelDetail({
           {channel.last_message_at ? <Time iso={channel.last_message_at} /> : "Never"}
         </KeyValue>
         <KeyValue label="Last 24 hours">{count(channel.sessions_24h, "session")}</KeyValue>
+        {builtIn ? (
+          <KeyValue label="Answered by">The agent each conversation was started with.</KeyValue>
+        ) : (
+          <KeyValue label="Answered by">
+            <AnsweredBy
+              teamId={teamId}
+              channel={channel}
+              canWrite={canWrite}
+              onChanged={onChanged}
+            />
+          </KeyValue>
+        )}
         {builtIn ? (
           <KeyValue label="Messages">
             Typed here, on the dashboard: asking the team starts a conversation on this channel, and
@@ -825,6 +841,8 @@ function DeleteChannel({
 export type ChannelDraft = {
   name: string;
   provider: string;
+  /** The agent that answers it: every channel names one, and none is chosen for you. */
+  agent: Picked | null;
   ownSecret: boolean;
   secret: string;
   /** Telegram's bot token, from @BotFather, or a Slack app's Bot User OAuth Token. */
@@ -841,6 +859,7 @@ export type ChannelDraft = {
 const EMPTY: ChannelDraft = {
   name: "",
   provider: "custom",
+  agent: null,
   ownSecret: false,
   secret: "",
   botToken: "",
@@ -876,7 +895,8 @@ export function channelRequest(d: ChannelDraft): CreateChannelRequest | string {
   if (name === "") return "A channel needs a name.";
   if (name.length > MAX_NAME) return `A name is at most ${MAX_NAME} characters.`;
   if (provider === "") return "A channel needs a provider: the adapter that reads its webhooks.";
-  const settings = settingsOf(d, provider);
+  if (!d.agent) return chooseTheAgent("the channel");
+  const settings = { ...settingsOf(d, provider), agent_id: d.agent.id };
   // A linked number has no webhook to sign; it is paired once the channel is made.
   if (provider === WHATSAPP) {
     const word = d.triggerWord.trim();
@@ -1022,6 +1042,9 @@ function ConnectSheet({
   const [draft, setDraft] = useState<ChannelDraft>(EMPTY);
   const [problem, setProblem] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  // Connect waits until the team's agents are known: with none, nothing
+  // could answer a channel made now, and the form says so.
+  const agents = useAgentsKnown(teamId);
   const set = (patch: Partial<ChannelDraft>) => setDraft((d) => ({ ...d, ...patch }));
 
   // Closing forgets everything typed, the secret included, rather than
@@ -1107,6 +1130,12 @@ function ConnectSheet({
               </SelectContent>
             </Select>
           </Field>
+          <ChannelAgentField
+            teamId={teamId}
+            value={draft.agent}
+            onChange={(agent) => set({ agent })}
+            hint="It answers every message the channel lets through. You can give the channel another agent later."
+          />
           {draft.provider === SLACK ? (
             <SlackSetup draft={draft} set={set} />
           ) : draft.provider === TELEGRAM ? (
@@ -1236,7 +1265,7 @@ function ConnectSheet({
             <Button type="button" variant="ghost" onClick={close}>
               Cancel
             </Button>
-            <Button type="submit" loading={pending}>
+            <Button type="submit" loading={pending} disabled={agents.state !== "some"}>
               Connect
             </Button>
           </SheetFooter>

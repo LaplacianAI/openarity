@@ -2157,3 +2157,66 @@ func TestWhereTheFirstPartLandedIsKept(t *testing.T) {
 		t.Errorf("the second part kept %v and Posted was asked %d times; want nothing and once", p, asked)
 	}
 }
+
+// A reply goes out with the secret of the bot the claim chose (its run's,
+// else the channel's own: ClaimDueReplies picks, store tests pin which), and
+// with the channel's own on a channel with no bot.
+func TestAReplyGoesOutAsItsBot(t *testing.T) {
+	t.Parallel()
+
+	bot := uuid.New()
+	for _, c := range []struct {
+		name string
+		bot  *uuid.UUID
+		want func(db.ClaimDueRepliesRow) uuid.UUID
+	}{
+		{"the bot chosen", &bot, func(db.ClaimDueRepliesRow) uuid.UUID { return bot }},
+		{"a channel with no bot", nil, func(r db.ClaimDueRepliesRow) uuid.UUID { return r.ChannelID }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			s := newSending(t)
+			rcv := newReceiver(t, http.StatusAccepted)
+			row := due(rcv.URL+"/replies", 1)
+			row.BotID = c.bot
+			s.store.due = []db.ClaimDueRepliesRow{row}
+			if n, err := s.sender.Drain(t.Context()); err != nil || n != 1 {
+				t.Fatalf("Drain = %d, %v; want 1 sent", n, err)
+			}
+			if want := secrets.Path(row.TeamID, secrets.KindChannel, c.want(row)); len(s.secrets.paths) != 1 || s.secrets.paths[0] != want {
+				t.Errorf("read secrets at %v, want %s", s.secrets.paths, want)
+			}
+		})
+	}
+}
+
+// A notice goes out as the bot the claim chose (the one its sender wrote
+// to, else the channel's own), and as the channel on a channel with no bot.
+func TestANoticeGoesOutAsTheBotItsSenderWroteTo(t *testing.T) {
+	t.Parallel()
+
+	bot := uuid.New()
+	for _, c := range []struct {
+		name string
+		bot  *uuid.UUID
+		want func(db.ClaimDueNoticesRow) uuid.UUID
+	}{
+		{"the bot chosen", &bot, func(db.ClaimDueNoticesRow) uuid.UUID { return bot }},
+		{"a channel with no bot", nil, func(r db.ClaimDueNoticesRow) uuid.UUID { return r.ChannelID }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			rcv := newReceiver(t, http.StatusOK)
+			s := newSending(t, &noticer{url: rcv.URL})
+			row := waitingNotice(1)
+			row.BotID = c.bot
+			s.store.notices = []db.ClaimDueNoticesRow{row}
+			if n, err := s.sender.Drain(t.Context()); err != nil || n != 1 {
+				t.Fatalf("Drain = %d, %v, want 1", n, err)
+			}
+			if want := secrets.Path(row.TeamID, secrets.KindChannel, c.want(row)); len(s.secrets.paths) != 1 || s.secrets.paths[0] != want {
+				t.Errorf("read secrets at %v, want %s", s.secrets.paths, want)
+			}
+		})
+	}
+}

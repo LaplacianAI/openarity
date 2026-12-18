@@ -232,6 +232,16 @@ describe("making a schedule", () => {
     });
   }
 
+  // The schedule's one agent is searched as "agent", not the plural every
+  // other picker of agents reads as.
+  it("names its agent search for one agent, the hub until one is picked", async () => {
+    maker({ "GET /teams/{id}/agents": { body: { items: [] } } });
+    at("/ui/schedules/new");
+    await userEvent.click(await screen.findByRole("button", { name: /^Agent The hub$/ }));
+    expect(await screen.findByRole("combobox", { name: "Search agent" })).toBeInTheDocument();
+    expect(screen.getByRole("listbox", { name: "Agent" })).toBeInTheDocument();
+  });
+
   it("shows the next times as the rule is read, in the team's zone", async () => {
     const seen = maker();
     at("/ui/schedules/new");

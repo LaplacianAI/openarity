@@ -29,6 +29,9 @@ export type Permissions = {
   superAdmin: boolean;
 };
 
+/** What starting a run takes in a team. */
+export const RUN_WRITE = "run:write";
+
 export function usePermissions(teamId: string | null): Permissions {
   const query = useQuery({
     queryKey: ["permissions", teamId],

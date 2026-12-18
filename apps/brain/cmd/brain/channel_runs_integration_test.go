@@ -72,7 +72,7 @@ func (b *brain) waitForReplies(t *testing.T, n int, within time.Duration) {
 }
 
 // The whole of it, through the binary as it ships: a signed message on a
-// channel starts the team's hub, the worker runs it against the model, and the
+// channel starts the agent that answers it, the worker runs it against the model, and the
 // answer is in the outbox for the conversation. The same message delivered
 // again starts nothing; the next message is answered knowing what was said.
 func TestAChannelMessageIsAnsweredInItsConversation(t *testing.T) {
@@ -88,16 +88,17 @@ func TestAChannelMessageIsAnsweredInItsConversation(t *testing.T) {
 		`UPDATE team_members SET role = 'admin' WHERE team_id = $1 AND user_id = $2`, b.team, dev); err != nil {
 		t.Fatalf("making the development user an admin: %v", err)
 	}
-	if _, err := b.raw.Exec(t.Context(), `
-		INSERT INTO team_settings (team_id, model_name, model_max_tokens) VALUES ($1, 'test/model', 1024)`,
-		b.team); err != nil {
-		t.Fatalf("giving the hub a model: %v", err)
+	var agent uuid.UUID
+	if err := b.raw.QueryRow(t.Context(), `
+		INSERT INTO agents (team_id, name, model_name, max_tokens, pattern, max_steps)
+		VALUES ($1, 'support', 'test/model', 1024, 'react', 5) RETURNING id`, b.team).Scan(&agent); err != nil {
+		t.Fatalf("the agent that answers the channel: %v", err)
 	}
 
 	// A custom channel answers only at a reply URL of its own; this one is
 	// never reached, as the test reads the outbox, not what was sent.
 	status, raw := b.call(t, http.MethodPost, "/teams/"+b.team.String()+"/channels",
-		map[string]string{"provider": "custom", "name": "support", "reply_url": "https://replies.example/support"})
+		map[string]string{"agent_id": agent.String(), "provider": "custom", "name": "support", "reply_url": "https://replies.example/support"})
 	if status != http.StatusCreated {
 		t.Fatalf("POST channels: %d %s", status, raw)
 	}
@@ -213,14 +214,15 @@ func TestAnAnswerIsPostedBackToTheChannel(t *testing.T) {
 		`UPDATE team_members SET role = 'admin' WHERE team_id = $1 AND user_id = $2`, b.team, dev); err != nil {
 		t.Fatalf("making the development user an admin: %v", err)
 	}
-	if _, err := b.raw.Exec(t.Context(), `
-		INSERT INTO team_settings (team_id, model_name, model_max_tokens) VALUES ($1, 'test/model', 1024)`,
-		b.team); err != nil {
-		t.Fatalf("giving the hub a model: %v", err)
+	var agent uuid.UUID
+	if err := b.raw.QueryRow(t.Context(), `
+		INSERT INTO agents (team_id, name, model_name, max_tokens, pattern, max_steps)
+		VALUES ($1, 'support', 'test/model', 1024, 'react', 5) RETURNING id`, b.team).Scan(&agent); err != nil {
+		t.Fatalf("the agent that answers the channel: %v", err)
 	}
 
 	status, raw := b.call(t, http.MethodPost, "/teams/"+b.team.String()+"/channels",
-		map[string]string{"provider": "custom", "name": "support", "reply_url": rcv.URL + "/replies"})
+		map[string]string{"agent_id": agent.String(), "provider": "custom", "name": "support", "reply_url": rcv.URL + "/replies"})
 	if status != http.StatusCreated {
 		t.Fatalf("POST channels: %d %s", status, raw)
 	}

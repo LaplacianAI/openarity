@@ -786,6 +786,184 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   stream are numbered by `brain backfill session-seq`, down to 0, in time
   order, a session at a time under its lock: rerunnable, and safe to stop.
 
+- **A channel is an account; it holds bots.** A channel is one connected
+  account on a platform (a Slack workspace, a WhatsApp number, a custom
+  webhook, the dashboard), and a bot is one identity in it that speaks for one
+  agent (a Slack app, a Telegram token, a WhatsApp trigger word). Custom and
+  dashboard channels have no bots: the caller names the agent, or a person
+  picks it. `channels` stayed the account rather than being renamed to
+  `bots`, because every table that points at it (sessions, messages, senders,
+  the WhatsApp device, replies, notices) already meant the account: no
+  foreign key moves and no row is deleted, so the secret tombstone never
+  fires. Rejected: renaming the table and re-pointing every key (a
+  validation pass over the largest tables, and a delete of custom and
+  dashboard bot rows that the tombstone would have turned into purged
+  secrets); merging channels on one workspace in SQL, which cannot know the
+  workspace and cannot choose between two people bound to one sender (a
+  person combines them instead).
+  - Every channel but custom and dashboard got one bot, a hub's, with the
+    channel's own id, so a hook URL and a secret path, which carry that id,
+    name the bot as well, and the channel's tombstone covers the bot's
+    secret. `bots.id = channels.id` holds by construction for a channel's
+    first bot only; a bot added after has an id of its own (`093700`), and
+    `bots` has a tombstone of its own for its secret. Which providers have
+    bots is a list of the two that do not (`db.HasBots`), so a provider
+    added later has bots unless it is added to that list.
+  - `bots.agent_id`: required (`bots_agent_present`, since `093650`); one
+    bot per agent in a channel. It was NULL for the hub at first, with a key
+    for one hub's bot per channel, which went when every channel came to
+    name its agent. A check rather than NOT NULL keeps the generated type,
+    and every reader, as it was. Deleting an agent a bot speaks for is
+    refused (NO ACTION); the API turns that refusal into a 409 naming the
+    bots (`ListAgentHolders`).
+  - `channels.default_agent_id`: the agent of a custom channel when the
+    message names none, required for custom
+    (`channels_custom_agent_present`); refused on delete, as a bot's.
+  - `channels.account_ref`: the platform's own id of the account (a Slack
+    workspace, a WhatsApp phone), learnt once connected; two channels of a
+    team with the same one are offered to combine.
+  - `sessions.agent_id`: the agent a dashboard conversation was started with,
+    never changed; `POST /sessions` requires it, or `builder`, never both,
+    and only an agent of the team. Deleting the agent nulls it
+    (an old conversation is then answered by nobody, and says so) rather
+    than refusing the delete; a second key holds it to the conversation's
+    own team, as `runs_agent_in_team` does a run's.
+  - The release lands in two parts. The first adds and fills `bots` and the
+    columns, read by nothing, so `answers_in` and `trigger_word` live in both
+    tables for as long as it alone is deployed, and the channel's copy is the
+    one written. The second moves every reader to `bots`, copies again (an
+    insert for channels made since, an update for settings changed since),
+    and drops the two columns from `channels`. The first part's Down is
+    lossless only before the second part has run.
+- **A message is its bot's agent's to answer.** A hook's path names a bot,
+  whose id is its channel's; the gateway reads the bot with the channel
+  (`gateway.Target`) and answers by the bot's settings, `answers_in` and its
+  trigger word, read from `bots` alone once `channels` dropped them. Who
+  answers is, in this order, the builder in a builder conversation, the
+  agent the conversation was started with, the agent of the bot the message
+  came in on, a custom channel's default agent: the gateway computes it
+  (`answererOf`, `Target.Inbox`) to find that agent's run at work
+  (`ActiveAgentRun`, so two agents work in one conversation at once, and a
+  message never steers another agent's run).
+  `CreateChannelRun` reads who answers from the database, taking the bot by
+  id and only a bot of the conversation's own channel, so a bot id from
+  elsewhere names no agent. A question a run asked is answered only by a
+  message for that run's agent (`PendingSessionQuestion` takes the root at
+  work the message is for). A custom or dashboard channel has no bot and
+  answers everything it is sent, as all of them did. A bot that cannot be
+  read is a retry, never a message answered by another in its place.
+  A bot deleted after the hook read it starts no run, and the message is
+  unanswered rather than retried.
+  Rejected: passing the agent id from Go into `CreateChannelRun`, which would
+  trust the caller with the team; reading the bot by the channel's id in SQL,
+  which stops being one bot once a channel holds several.
+- **Every channel names its agent; the hub answers none** (`093650`,
+  2026-12-17). A bot speaks for one agent, a custom channel has a default
+  agent, and a dashboard conversation is started with one;
+  `CreateChannelRun` has no hub branch, and a conversation that names nobody
+  (a dashboard one from before its pick was required, on a team with no
+  agent to give it) is unanswered and told why. The migration gives every
+  agentless bot, custom channel and dashboard conversation its team's chosen
+  hub agent, the agent that answered it until then, and stops for a team
+  with none rather than guess: the built-in orchestrator is no agent. It
+  stops naming every such team at once, so one deploy shows them all. The
+  agent then answers as itself, not as the hub: `delegate` to the whole
+  team, `plan`, the web, the browser and scheduling come only from its own
+  settings, so a team whose hub agent answered its channels gives it what
+  it needs there first (`deployment/README.md`, "Upgrading across
+  20261231093300"). A deleted team, which a restore brings back whole, with
+  no hub agent is given its oldest agent; with no agent at all it stops the
+  move too, until restored and given one. The dashboard conversations, but
+  for a schedule's or a watcher's, are given theirs in `093655`, apart, so
+  the lock `093650` holds on bots and channels is not held while every
+  conversation is read. `POST /channels` requires an agent
+  of the team, checked before the provider is asked about the channel's
+  credentials; `POST /sessions` requires one, or `builder`, never both; and
+  `PATCH /channels/{id}` gives a channel another (its bot's, or a custom
+  channel's default), so retiring an agent never means remaking a channel
+  and its hook. Only a dashboard conversation keeps the agent it was started
+  with: a chat on a channel follows its bot, so after a change its next
+  message is the new agent's, and a run the old agent has at work finishes
+  as it would, beside it rather than steered. Pinning each chat's agent at
+  the change was rejected: a channel's agent is the channel's, and a chat
+  begun before would answer as the old one for as long as it lasted. A
+  conversation whose agent was deleted is answered by nobody and says so; a
+  retry of its start is still the start stored. The hub stays where nothing
+  names an agent outside channels (schedules, watchers, API runs). Rejected:
+  keeping NULL as "the team's hub", which left two meanings of who answers
+  and a run lookup of its own for the hub; defaulting a new conversation to
+  the hub agent, for the same reason.
+- **A run keeps its bot.** A run records the bot it answers through
+  (`runs.bot_id`, nulled when the bot goes, held to the run's team). A run
+  started for what arrived as one finished is a copy of it
+  (`CreateFollowUpRun`): the same agent, transcript and bot, even if the
+  bot was given to another agent since, so steers sent to one agent stay
+  that agent's. A run whose named agent was deleted since (a conversation's
+  agent, which a delete nulls) copies a NULL agent and is no hub's: the
+  runtime fails it as an agent deleted before the run started, rather than
+  the hub answering in its place. A bot named for a run that is not of the
+  conversation's channel starts no run, rather than one quietly the hub's.
+  A channel of a provider with bots and no bot row is a fault, never a
+  channel that answers everything: a hook to it is a 403, as for an unknown
+  id (checked before any signature, so a 500 would tell a caller which ids
+  exist), an edit of it a 500 that changes nothing; `answers_in` on a custom
+  channel is a 400, and the move refuses one set before it. The move locks
+  `channels` while it copies and drops, and a brain still on the old code
+  fails on channels from then until it is replaced: the release is deployed
+  as one step, migrations first, not rolled beside old brains.
+- **Deleting an agent a bot or a channel's default names is refused** by
+  the database (`bots_agent_fkey`, `channels_default_agent_fkey`), and the
+  API answers it with a 409 naming them, as `bot "<bot>" in "<channel>"` or
+  `channel "<channel>"`, each name quoted in Go (`%q`) so one holding a
+  quote reads whole; one gone between the refusal and the naming leaves a
+  409 that names none; a caller who may not read channels is told how many,
+  not which. The release is deployed with the old brain stopped, migrations
+  first (`deployment/README.md`, "Upgrading across 20261231093300"), as
+  `093300` drops columns old brains read.
+- **A bot is an identity with its own credentials.** A channel's first bot
+  shares the channel's id; any bot added after has an id of its own, and its
+  secrets live at `teams/<team>/channels/<bot id>`. `gateway.SecretPath` is
+  the one place that rule is written: the bot's id, else the channel's, which
+  is its own bot's path on a provider with bots and the channel's own
+  secrets on one without (custom). A hook's path names a bot, looked up
+  first; a channel with no bot (custom) is looked up by its own id.
+  - What is said in a chat comes from the bot spoken to. A reply goes out as
+    its run's bot, a notice as the bot its sender wrote to (`notices.bot_id`;
+    a waiting sender's is kept in `pending_senders.notice_bot_id`, so the
+    "you're in" goes out as the same bot as the "you're waiting"). The claim
+    chooses, in SQL: that bot while it is one of the message's own channel,
+    else the channel's own bot. A bot named of another channel, which
+    `NoteWaitingSender` already refuses to store (it stores NULL), is never
+    sent with: no message goes out with another channel's credentials.
+  - A bot deleted before its reply or notice went nulls the row's bot, and
+    the channel's own bot sends it: the answer still reaches the chat, from
+    the account's first bot, rather than being dropped as unsendable.
+  - Telegram's start-up `setWebhook` points each bot at its own hook.
+  - A bot's delete queues its secret path for the purge, as a channel's does
+    (`bots_tombstone_deleted_secrets`). The channel's own bot shares the
+    channel's path: its delete queues it only when the channel is going too,
+    never while the channel lives on and reads it.
+  - What acts for the channel rather than for one bot uses the channel's own
+    bot's credentials (`gateway.ChannelSecretPath`): listing a channel's
+    chats and answering in one (`gateway.Chats`), and the disconnect when a
+    channel is deleted. A bot of its own id goes with its channel, its secret
+    purged and its hook refused as unknown; its platform's webhook is not
+    unregistered, so the platform's posts to it are refused (403) until it
+    gives up. Per-bot chats and unregistering every bot come with the API
+    that adds bots (part C).
+  - A channel's own bot deleted while the channel lives is a fault no API
+    makes (part C refuses it: a channel goes whole): its hook is a 500 that
+    says so, every time, while what is queued still goes out through the
+    channel's path, which is that bot's. Inbound fails closed, outbound
+    drains.
+  - `CreateBot` takes its id from the caller, which today is only
+    `CreateChannelWithBot`, giving the channel's id to its first bot. The API
+    that adds bots (part C) lets the database choose a later bot's id: an id
+    equal to another channel's would share that channel's hook and secret
+    path.
+  Rejected: one secret per channel holding every bot's keys, which a store
+  that keeps a path as one secret could not update for one bot without
+  rewriting the others.
 - **The dashboard is a channel.** Every team has one dashboard channel, made
   with the team and never deleted, and what a person types there is a message
   on it, delivered through the same inbox as a webhook's (`Inbox.DeliverOne`,

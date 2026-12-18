@@ -2355,7 +2355,9 @@ type AgentSummary struct {
 // mentioned, so the direct chats of a number that is also a person's
 // own are left alone. `direct`: only direct chats. Outside it a message
 // asks nothing: it is stored when its sender is let in, and starts no
-// run, steers none, and queues and tells no stranger.
+// run, steers none, and queues and tells no stranger. A channel whose
+// provider has no bots (`custom`, `dashboard`) is always `everywhere`
+// and takes no other value: sent, it is refused with 400.
 type AnswersIn string
 
 // AppCallRequest defines model for AppCallRequest.
@@ -2886,12 +2888,19 @@ type BuiltinSkillList struct {
 
 // Channel defines model for Channel.
 type Channel struct {
+	// AgentID The agent that answers it: its bot's, or a `custom` channel's
+	// default. Absent on the dashboard channel, whose conversations are
+	// each started with their own.
+	AgentID *openapi_types.UUID `json:"agent_id,omitempty" yaml:"agent_id,omitempty"`
+
 	// AnswersIn Where the channel answers. `everywhere`, the default: direct chats,
 	// and groups where it is mentioned. `groups`: only groups where it is
 	// mentioned, so the direct chats of a number that is also a person's
 	// own are left alone. `direct`: only direct chats. Outside it a message
 	// asks nothing: it is stored when its sender is let in, and starts no
-	// run, steers none, and queues and tells no stranger.
+	// run, steers none, and queues and tells no stranger. A channel whose
+	// provider has no bots (`custom`, `dashboard`) is always `everywhere`
+	// and takes no other value: sent, it is refused with 400.
 	AnswersIn AnswersIn `json:"answers_in" yaml:"answers_in"`
 
 	// CanNotify Whether this channel's provider tells a sender nobody has let in
@@ -3089,12 +3098,20 @@ type ChannelSharer struct {
 
 // CreateChannelRequest defines model for CreateChannelRequest.
 type CreateChannelRequest struct {
+	// AgentID The agent that answers the channel: its bot's, on a provider with
+	// bots, or a `custom` channel's default. Every channel names one;
+	// the team's hub answers no channel. One not of this team is
+	// refused with 400.
+	AgentID openapi_types.UUID `json:"agent_id" yaml:"agent_id"`
+
 	// AnswersIn Where the channel answers. `everywhere`, the default: direct chats,
 	// and groups where it is mentioned. `groups`: only groups where it is
 	// mentioned, so the direct chats of a number that is also a person's
 	// own are left alone. `direct`: only direct chats. Outside it a message
 	// asks nothing: it is stored when its sender is let in, and starts no
-	// run, steers none, and queues and tells no stranger.
+	// run, steers none, and queues and tells no stranger. A channel whose
+	// provider has no bots (`custom`, `dashboard`) is always `everywhere`
+	// and takes no other value: sent, it is refused with 400.
 	AnswersIn *AnswersIn `json:"answers_in,omitempty" yaml:"answers_in,omitempty"`
 
 	// Credentials What the provider asks a person for, and nothing else: for
@@ -3215,12 +3232,19 @@ type CreateWatcherRequestSource string
 
 // CreatedChannel defines model for CreatedChannel.
 type CreatedChannel struct {
+	// AgentID The agent that answers it: its bot's, or a `custom` channel's
+	// default. Absent on the dashboard channel, whose conversations are
+	// each started with their own.
+	AgentID *openapi_types.UUID `json:"agent_id,omitempty" yaml:"agent_id,omitempty"`
+
 	// AnswersIn Where the channel answers. `everywhere`, the default: direct chats,
 	// and groups where it is mentioned. `groups`: only groups where it is
 	// mentioned, so the direct chats of a number that is also a person's
 	// own are left alone. `direct`: only direct chats. Outside it a message
 	// asks nothing: it is stored when its sender is let in, and starts no
-	// run, steers none, and queues and tells no stranger.
+	// run, steers none, and queues and tells no stranger. A channel whose
+	// provider has no bots (`custom`, `dashboard`) is always `everywhere`
+	// and takes no other value: sent, it is refused with 400.
 	AnswersIn AnswersIn `json:"answers_in" yaml:"answers_in"`
 
 	// CanNotify Whether this channel's provider tells a sender nobody has let in
@@ -3895,12 +3919,19 @@ type ListedAgent struct {
 // count only the sessions the caller may open: their own direct
 // sessions, and everyone's with `session:read_all`.
 type ListedChannel struct {
+	// AgentID The agent that answers it: its bot's, or a `custom` channel's
+	// default. Absent on the dashboard channel, whose conversations are
+	// each started with their own.
+	AgentID *openapi_types.UUID `json:"agent_id,omitempty" yaml:"agent_id,omitempty"`
+
 	// AnswersIn Where the channel answers. `everywhere`, the default: direct chats,
 	// and groups where it is mentioned. `groups`: only groups where it is
 	// mentioned, so the direct chats of a number that is also a person's
 	// own are left alone. `direct`: only direct chats. Outside it a message
 	// asks nothing: it is stored when its sender is let in, and starts no
-	// run, steers none, and queues and tells no stranger.
+	// run, steers none, and queues and tells no stranger. A channel whose
+	// provider has no bots (`custom`, `dashboard`) is always `everywhere`
+	// and takes no other value: sent, it is refused with 400.
 	AnswersIn AnswersIn `json:"answers_in" yaml:"answers_in"`
 
 	// CanNotify Whether this channel's provider tells a sender nobody has let in
@@ -4998,11 +5029,17 @@ type SandboxTemplateBuildStatus string
 // SayRequest Text, or a `choice` alone; one with neither, or with text beside a
 // choice, is refused with a 400.
 type SayRequest struct {
-	// Builder On a new conversation only: the team's builder answers it rather
-	// than the hub. It reads the team and proposes blueprints, writes
-	// nothing, and runs on the team's model. Who answers a conversation
-	// is decided when it starts, so a message in one that sets it is
-	// refused with a 400.
+	// AgentID On a new conversation only, and required there unless `builder`
+	// is set: the agent of the team that answers it. Both, neither, or
+	// an agent the team does not have is refused with a 400, and so is
+	// a message in a conversation already begun that names one.
+	AgentID *openapi_types.UUID `json:"agent_id,omitempty" yaml:"agent_id,omitempty"`
+
+	// Builder On a new conversation only: the team's builder answers it. It
+	// reads the team and proposes blueprints, writes nothing, and runs
+	// on the team's model. Who answers a conversation is decided when
+	// it starts, so a message in one that sets it is refused with a
+	// 400.
 	Builder *bool `json:"builder,omitempty" yaml:"builder,omitempty"`
 
 	// Choice A tap on a surface a run showed in this conversation, as a tap on
@@ -5027,6 +5064,9 @@ type SayRequest struct {
 
 // SayUpload defines model for SayUpload.
 type SayUpload struct {
+	// AgentID As in `SayRequest`.
+	AgentID *openapi_types.UUID `json:"agent_id,omitempty" yaml:"agent_id,omitempty"`
+
 	// Builder As in `SayRequest`, sent as `true` or `false`.
 	Builder *bool `json:"builder,omitempty" yaml:"builder,omitempty"`
 
@@ -5365,7 +5405,7 @@ type SearchSettingsRequest struct {
 // Session defines model for Session.
 type Session struct {
 	// Builder A conversation on the dashboard channel that the team's builder
-	// answers, rather than its hub. Fixed when the conversation starts.
+	// answers, rather than an agent. Fixed when the conversation starts.
 	Builder bool `json:"builder" yaml:"builder"`
 
 	// ChannelID The channel it arrived on, absent when it did not arrive on one —
@@ -5956,12 +5996,24 @@ type TriggerWord = string
 
 // UpdateChannelRequest defines model for UpdateChannelRequest.
 type UpdateChannelRequest struct {
+	// AgentID Another agent of the team to answer the channel: its bot's, or a
+	// `custom` channel's default. The dashboard channel names none, as
+	// each conversation on it is started with one (400). One not of
+	// this team is refused with 400; one another bot of the channel
+	// already speaks for, with 409. Leave it out to keep the agent it
+	// has: a channel always names one, so there is none to take it
+	// away. The brain reads a null as left out, and a body of nothing
+	// else (as `{"agent_id": null}`) as no change, a 400.
+	AgentID *openapi_types.UUID `json:"agent_id,omitempty" yaml:"agent_id,omitempty"`
+
 	// AnswersIn Where the channel answers. `everywhere`, the default: direct chats,
 	// and groups where it is mentioned. `groups`: only groups where it is
 	// mentioned, so the direct chats of a number that is also a person's
 	// own are left alone. `direct`: only direct chats. Outside it a message
 	// asks nothing: it is stored when its sender is let in, and starts no
-	// run, steers none, and queues and tells no stranger.
+	// run, steers none, and queues and tells no stranger. A channel whose
+	// provider has no bots (`custom`, `dashboard`) is always `everywhere`
+	// and takes no other value: sent, it is refused with 400.
 	AnswersIn *AnswersIn `json:"answers_in,omitempty" yaml:"answers_in,omitempty"`
 
 	// NotifyStrangers Whether the channel tells a sender nobody has let in that they are waiting, and that they are in
@@ -7110,7 +7162,10 @@ type ClientInterface interface {
 	// DeleteAgent Delete an agent
 	//
 	// Requires `agent:write` in this team. Its grants go with it; the
-	// servers and skills it was granted are untouched.
+	// servers and skills it was granted are untouched. Refused with 409
+	// while a bot speaks for it or it is a channel's default agent, naming
+	// them to a caller with `channel:read` and counting them to one
+	// without: give them another agent first.
 	//
 	// Corresponds with DELETE /teams/{id}/agents/{agentID} (the `DeleteAgent` operationId).
 	DeleteAgent(ctx context.Context, id TeamID, agentID AgentID, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -7422,11 +7477,18 @@ type ClientInterface interface {
 	// Corresponds with DELETE /teams/{id}/channels/{channelID} (the `DeleteChannel` operationId).
 	DeleteChannel(ctx context.Context, id TeamID, channelID openapi_types.UUID, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// UpdateChannelWithBody Change a channel's reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
+	// UpdateChannelWithBody Change a channel's agent, reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
 	//
-	// Requires `channel:write` in this team. Send any of `reply_url`,
-	// `notify_strangers`, `reply_mode`, `answers_in` and `trigger_word`;
-	// what is not sent is left as it is.
+	// Requires `channel:write` in this team. Send any of `agent_id`,
+	// `reply_url`, `notify_strangers`, `reply_mode`, `answers_in` and
+	// `trigger_word`; what is not sent is left as it is.
+	//
+	// `agent_id` gives the channel another agent of the team to answer it
+	// (see `UpdateChannelRequest`): its bot's, or a `custom` channel's
+	// default. The next message in any chat on the channel is the new
+	// agent's; a run the old agent already has at work finishes as it
+	// would. Only a conversation on the dashboard keeps the agent it was
+	// started with, and the dashboard channel names none to change.
 	//
 	// `trigger_word` sets the word a message must hold to ask the channel
 	// (see `TriggerWord`), and `""` takes it away. It is refused with 400
@@ -7434,7 +7496,9 @@ type ClientInterface interface {
 	// is not one word.
 	//
 	// `answers_in` is where the channel answers (see `AnswersIn`); a value
-	// outside its three is refused with 400.
+	// outside its three is refused with 400, and so is any value on a
+	// channel whose provider has no bots (`custom`, `dashboard`), which
+	// answers everything it is sent.
 	//
 	// `reply_mode` is what the conversation is sent while a run works
 	// (see `Channel`). It is refused with 400 on a channel whose provider
@@ -7480,11 +7544,18 @@ type ClientInterface interface {
 	// Corresponds with PATCH /teams/{id}/channels/{channelID} (the `UpdateChannel` operationId).
 	UpdateChannelWithBody(ctx context.Context, id TeamID, channelID openapi_types.UUID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// UpdateChannel Change a channel's reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
+	// UpdateChannel Change a channel's agent, reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
 	//
-	// Requires `channel:write` in this team. Send any of `reply_url`,
-	// `notify_strangers`, `reply_mode`, `answers_in` and `trigger_word`;
-	// what is not sent is left as it is.
+	// Requires `channel:write` in this team. Send any of `agent_id`,
+	// `reply_url`, `notify_strangers`, `reply_mode`, `answers_in` and
+	// `trigger_word`; what is not sent is left as it is.
+	//
+	// `agent_id` gives the channel another agent of the team to answer it
+	// (see `UpdateChannelRequest`): its bot's, or a `custom` channel's
+	// default. The next message in any chat on the channel is the new
+	// agent's; a run the old agent already has at work finishes as it
+	// would. Only a conversation on the dashboard keeps the agent it was
+	// started with, and the dashboard channel names none to change.
 	//
 	// `trigger_word` sets the word a message must hold to ask the channel
 	// (see `TriggerWord`), and `""` takes it away. It is refused with 400
@@ -7492,7 +7563,9 @@ type ClientInterface interface {
 	// is not one word.
 	//
 	// `answers_in` is where the channel answers (see `AnswersIn`); a value
-	// outside its three is refused with 400.
+	// outside its three is refused with 400, and so is any value on a
+	// channel whose provider has no bots (`custom`, `dashboard`), which
+	// answers everything it is sent.
 	//
 	// `reply_mode` is what the conversation is sent while a run works
 	// (see `Channel`). It is refused with 400 on a channel whose provider
@@ -8942,8 +9015,8 @@ type ClientInterface interface {
 	//
 	// A new conversation with the team, held on the team's dashboard
 	// channel, and its first message. The conversation is a `direct`
-	// session that only the caller writes in; the team's hub answers it,
-	// as it answers a message on any channel.
+	// session that only the caller writes in, answered by the agent it
+	// names in `agent_id`, or by the builder.
 	//
 	// `key` is the caller's for this send, and a retry of it is the same
 	// send: the message is stored once, and a second request with the key
@@ -8955,12 +9028,14 @@ type ClientInterface interface {
 	// file's type is read from its bytes, not its name, and one of a type
 	// not accepted is refused with `400` naming it. A message of files
 	// alone needs no text. The session's stream carries each file as a
-	// `file` part of the message, and the hub reads them with its tools.
+	// `file` part of the message, and the agent that answers reads them
+	// with its tools.
 	//
-	// A message the hub cannot answer, because the team has no model set or
-	// the caller is not a member granted `run:write` (a super admin outside
-	// the team, whom the route lets through), is still stored, and
-	// `unanswered` says why. A member without `run:write` is refused with a
+	// A message that cannot be answered is still stored, and `unanswered`
+	// says why: the caller is not a member granted `run:write` (a super
+	// admin outside the team, whom the route lets through), the agent it
+	// was started with has been deleted since, or, in a builder
+	// conversation, the team has no model set. A member without `run:write` is refused with a
 	// 403.
 	//
 	// Takes any type of body and a specified content type.
@@ -8972,8 +9047,8 @@ type ClientInterface interface {
 	//
 	// A new conversation with the team, held on the team's dashboard
 	// channel, and its first message. The conversation is a `direct`
-	// session that only the caller writes in; the team's hub answers it,
-	// as it answers a message on any channel.
+	// session that only the caller writes in, answered by the agent it
+	// names in `agent_id`, or by the builder.
 	//
 	// `key` is the caller's for this send, and a retry of it is the same
 	// send: the message is stored once, and a second request with the key
@@ -8985,12 +9060,14 @@ type ClientInterface interface {
 	// file's type is read from its bytes, not its name, and one of a type
 	// not accepted is refused with `400` naming it. A message of files
 	// alone needs no text. The session's stream carries each file as a
-	// `file` part of the message, and the hub reads them with its tools.
+	// `file` part of the message, and the agent that answers reads them
+	// with its tools.
 	//
-	// A message the hub cannot answer, because the team has no model set or
-	// the caller is not a member granted `run:write` (a super admin outside
-	// the team, whom the route lets through), is still stored, and
-	// `unanswered` says why. A member without `run:write` is refused with a
+	// A message that cannot be answered is still stored, and `unanswered`
+	// says why: the caller is not a member granted `run:write` (a super
+	// admin outside the team, whom the route lets through), the agent it
+	// was started with has been deleted since, or, in a builder
+	// conversation, the team has no model set. A member without `run:write` is refused with a
 	// 403.
 	//
 	// Takes a body of the `application/json` content type.
@@ -9249,11 +9326,12 @@ type ClientInterface interface {
 	// Nobody else writes in it, a moderator who may read it included, and a
 	// conversation on another channel is written in on that channel.
 	//
-	// With no run working in the conversation, the hub starts on it. With
-	// one working, the message is sent to that run, which reads it before
-	// its next step: `steered` says so, and `run_id` is that run. Either
-	// way the message is pending until a run takes it, which the session's
-	// stream reports as `message_consumed`.
+	// With no run working in the conversation, the agent it was started with
+	// (or the builder) starts on it. With one working, the message is sent
+	// to that run, which reads it before its next step: `steered` says so,
+	// and `run_id` is that run. Either way the message is pending until a
+	// run takes it, which the session's stream reports as
+	// `message_consumed`.
 	//
 	// `key` makes a retry the same send, and files are sent as
 	// `multipart/form-data`, both as for `startConversation`.
@@ -9280,11 +9358,12 @@ type ClientInterface interface {
 	// Nobody else writes in it, a moderator who may read it included, and a
 	// conversation on another channel is written in on that channel.
 	//
-	// With no run working in the conversation, the hub starts on it. With
-	// one working, the message is sent to that run, which reads it before
-	// its next step: `steered` says so, and `run_id` is that run. Either
-	// way the message is pending until a run takes it, which the session's
-	// stream reports as `message_consumed`.
+	// With no run working in the conversation, the agent it was started with
+	// (or the builder) starts on it. With one working, the message is sent
+	// to that run, which reads it before its next step: `steered` says so,
+	// and `run_id` is that run. Either way the message is pending until a
+	// run takes it, which the session's stream reports as
+	// `message_consumed`.
 	//
 	// `key` makes a retry the same send, and files are sent as
 	// `multipart/form-data`, both as for `startConversation`.
@@ -10015,7 +10094,10 @@ func (c *Client) CreateAgent(ctx context.Context, id TeamID, body CreateAgentJSO
 // DeleteAgent Delete an agent
 //
 // Requires `agent:write` in this team. Its grants go with it; the
-// servers and skills it was granted are untouched.
+// servers and skills it was granted are untouched. Refused with 409
+// while a bot speaks for it or it is a channel's default agent, naming
+// them to a caller with `channel:read` and counting them to one
+// without: give them another agent first.
 //
 // Corresponds with DELETE /teams/{id}/agents/{agentID} (the `DeleteAgent` operationId).
 func (c *Client) DeleteAgent(ctx context.Context, id TeamID, agentID AgentID, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -10567,11 +10649,18 @@ func (c *Client) DeleteChannel(ctx context.Context, id TeamID, channelID openapi
 	return c.Client.Do(req)
 }
 
-// UpdateChannelWithBody Change a channel's reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
+// UpdateChannelWithBody Change a channel's agent, reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
 //
-// Requires `channel:write` in this team. Send any of `reply_url`,
-// `notify_strangers`, `reply_mode`, `answers_in` and `trigger_word`;
-// what is not sent is left as it is.
+// Requires `channel:write` in this team. Send any of `agent_id`,
+// `reply_url`, `notify_strangers`, `reply_mode`, `answers_in` and
+// `trigger_word`; what is not sent is left as it is.
+//
+// `agent_id` gives the channel another agent of the team to answer it
+// (see `UpdateChannelRequest`): its bot's, or a `custom` channel's
+// default. The next message in any chat on the channel is the new
+// agent's; a run the old agent already has at work finishes as it
+// would. Only a conversation on the dashboard keeps the agent it was
+// started with, and the dashboard channel names none to change.
 //
 // `trigger_word` sets the word a message must hold to ask the channel
 // (see `TriggerWord`), and `""` takes it away. It is refused with 400
@@ -10579,7 +10668,9 @@ func (c *Client) DeleteChannel(ctx context.Context, id TeamID, channelID openapi
 // is not one word.
 //
 // `answers_in` is where the channel answers (see `AnswersIn`); a value
-// outside its three is refused with 400.
+// outside its three is refused with 400, and so is any value on a
+// channel whose provider has no bots (`custom`, `dashboard`), which
+// answers everything it is sent.
 //
 // `reply_mode` is what the conversation is sent while a run works
 // (see `Channel`). It is refused with 400 on a channel whose provider
@@ -10635,11 +10726,18 @@ func (c *Client) UpdateChannelWithBody(ctx context.Context, id TeamID, channelID
 	return c.Client.Do(req)
 }
 
-// UpdateChannel Change a channel's reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
+// UpdateChannel Change a channel's agent, reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
 //
-// Requires `channel:write` in this team. Send any of `reply_url`,
-// `notify_strangers`, `reply_mode`, `answers_in` and `trigger_word`;
-// what is not sent is left as it is.
+// Requires `channel:write` in this team. Send any of `agent_id`,
+// `reply_url`, `notify_strangers`, `reply_mode`, `answers_in` and
+// `trigger_word`; what is not sent is left as it is.
+//
+// `agent_id` gives the channel another agent of the team to answer it
+// (see `UpdateChannelRequest`): its bot's, or a `custom` channel's
+// default. The next message in any chat on the channel is the new
+// agent's; a run the old agent already has at work finishes as it
+// would. Only a conversation on the dashboard keeps the agent it was
+// started with, and the dashboard channel names none to change.
 //
 // `trigger_word` sets the word a message must hold to ask the channel
 // (see `TriggerWord`), and `""` takes it away. It is refused with 400
@@ -10647,7 +10745,9 @@ func (c *Client) UpdateChannelWithBody(ctx context.Context, id TeamID, channelID
 // is not one word.
 //
 // `answers_in` is where the channel answers (see `AnswersIn`); a value
-// outside its three is refused with 400.
+// outside its three is refused with 400, and so is any value on a
+// channel whose provider has no bots (`custom`, `dashboard`), which
+// answers everything it is sent.
 //
 // `reply_mode` is what the conversation is sent while a run works
 // (see `Channel`). It is refused with 400 on a channel whose provider
@@ -13048,8 +13148,8 @@ func (c *Client) ListSessions(ctx context.Context, id TeamID, params *ListSessio
 //
 // A new conversation with the team, held on the team's dashboard
 // channel, and its first message. The conversation is a `direct`
-// session that only the caller writes in; the team's hub answers it,
-// as it answers a message on any channel.
+// session that only the caller writes in, answered by the agent it
+// names in `agent_id`, or by the builder.
 //
 // `key` is the caller's for this send, and a retry of it is the same
 // send: the message is stored once, and a second request with the key
@@ -13061,12 +13161,14 @@ func (c *Client) ListSessions(ctx context.Context, id TeamID, params *ListSessio
 // file's type is read from its bytes, not its name, and one of a type
 // not accepted is refused with `400` naming it. A message of files
 // alone needs no text. The session's stream carries each file as a
-// `file` part of the message, and the hub reads them with its tools.
+// `file` part of the message, and the agent that answers reads them
+// with its tools.
 //
-// A message the hub cannot answer, because the team has no model set or
-// the caller is not a member granted `run:write` (a super admin outside
-// the team, whom the route lets through), is still stored, and
-// `unanswered` says why. A member without `run:write` is refused with a
+// A message that cannot be answered is still stored, and `unanswered`
+// says why: the caller is not a member granted `run:write` (a super
+// admin outside the team, whom the route lets through), the agent it
+// was started with has been deleted since, or, in a builder
+// conversation, the team has no model set. A member without `run:write` is refused with a
 // 403.
 //
 // Takes any type of body and a specified content type.
@@ -13088,8 +13190,8 @@ func (c *Client) StartConversationWithBody(ctx context.Context, id TeamID, conte
 //
 // A new conversation with the team, held on the team's dashboard
 // channel, and its first message. The conversation is a `direct`
-// session that only the caller writes in; the team's hub answers it,
-// as it answers a message on any channel.
+// session that only the caller writes in, answered by the agent it
+// names in `agent_id`, or by the builder.
 //
 // `key` is the caller's for this send, and a retry of it is the same
 // send: the message is stored once, and a second request with the key
@@ -13101,12 +13203,14 @@ func (c *Client) StartConversationWithBody(ctx context.Context, id TeamID, conte
 // file's type is read from its bytes, not its name, and one of a type
 // not accepted is refused with `400` naming it. A message of files
 // alone needs no text. The session's stream carries each file as a
-// `file` part of the message, and the hub reads them with its tools.
+// `file` part of the message, and the agent that answers reads them
+// with its tools.
 //
-// A message the hub cannot answer, because the team has no model set or
-// the caller is not a member granted `run:write` (a super admin outside
-// the team, whom the route lets through), is still stored, and
-// `unanswered` says why. A member without `run:write` is refused with a
+// A message that cannot be answered is still stored, and `unanswered`
+// says why: the caller is not a member granted `run:write` (a super
+// admin outside the team, whom the route lets through), the agent it
+// was started with has been deleted since, or, in a builder
+// conversation, the team has no model set. A member without `run:write` is refused with a
 // 403.
 //
 // Takes a body of the `application/json` content type.
@@ -13465,11 +13569,12 @@ func (c *Client) ListSessionMessages(ctx context.Context, id TeamID, sessionID o
 // Nobody else writes in it, a moderator who may read it included, and a
 // conversation on another channel is written in on that channel.
 //
-// With no run working in the conversation, the hub starts on it. With
-// one working, the message is sent to that run, which reads it before
-// its next step: `steered` says so, and `run_id` is that run. Either
-// way the message is pending until a run takes it, which the session's
-// stream reports as `message_consumed`.
+// With no run working in the conversation, the agent it was started with
+// (or the builder) starts on it. With one working, the message is sent
+// to that run, which reads it before its next step: `steered` says so,
+// and `run_id` is that run. Either way the message is pending until a
+// run takes it, which the session's stream reports as
+// `message_consumed`.
 //
 // `key` makes a retry the same send, and files are sent as
 // `multipart/form-data`, both as for `startConversation`.
@@ -13506,11 +13611,12 @@ func (c *Client) SendSessionMessageWithBody(ctx context.Context, id TeamID, sess
 // Nobody else writes in it, a moderator who may read it included, and a
 // conversation on another channel is written in on that channel.
 //
-// With no run working in the conversation, the hub starts on it. With
-// one working, the message is sent to that run, which reads it before
-// its next step: `steered` says so, and `run_id` is that run. Either
-// way the message is pending until a run takes it, which the session's
-// stream reports as `message_consumed`.
+// With no run working in the conversation, the agent it was started with
+// (or the builder) starts on it. With one working, the message is sent
+// to that run, which reads it before its next step: `steered` says so,
+// and `run_id` is that run. Either way the message is pending until a
+// run takes it, which the session's stream reports as
+// `message_consumed`.
 //
 // `key` makes a retry the same send, and files are sent as
 // `multipart/form-data`, both as for `startConversation`.
@@ -21746,7 +21852,10 @@ type ClientWithResponsesInterface interface {
 	// DeleteAgentWithResponse Delete an agent
 	//
 	// Requires `agent:write` in this team. Its grants go with it; the
-	// servers and skills it was granted are untouched.
+	// servers and skills it was granted are untouched. Refused with 409
+	// while a bot speaks for it or it is a channel's default agent, naming
+	// them to a caller with `channel:read` and counting them to one
+	// without: give them another agent first.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -22078,11 +22187,18 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with DELETE /teams/{id}/channels/{channelID} (the `DeleteChannel` operationId).
 	DeleteChannelWithResponse(ctx context.Context, id TeamID, channelID openapi_types.UUID, reqEditors ...RequestEditorFn) (*DeleteChannelResponse, error)
 
-	// UpdateChannelWithBodyWithResponse Change a channel's reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
+	// UpdateChannelWithBodyWithResponse Change a channel's agent, reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
 	//
-	// Requires `channel:write` in this team. Send any of `reply_url`,
-	// `notify_strangers`, `reply_mode`, `answers_in` and `trigger_word`;
-	// what is not sent is left as it is.
+	// Requires `channel:write` in this team. Send any of `agent_id`,
+	// `reply_url`, `notify_strangers`, `reply_mode`, `answers_in` and
+	// `trigger_word`; what is not sent is left as it is.
+	//
+	// `agent_id` gives the channel another agent of the team to answer it
+	// (see `UpdateChannelRequest`): its bot's, or a `custom` channel's
+	// default. The next message in any chat on the channel is the new
+	// agent's; a run the old agent already has at work finishes as it
+	// would. Only a conversation on the dashboard keeps the agent it was
+	// started with, and the dashboard channel names none to change.
 	//
 	// `trigger_word` sets the word a message must hold to ask the channel
 	// (see `TriggerWord`), and `""` takes it away. It is refused with 400
@@ -22090,7 +22206,9 @@ type ClientWithResponsesInterface interface {
 	// is not one word.
 	//
 	// `answers_in` is where the channel answers (see `AnswersIn`); a value
-	// outside its three is refused with 400.
+	// outside its three is refused with 400, and so is any value on a
+	// channel whose provider has no bots (`custom`, `dashboard`), which
+	// answers everything it is sent.
 	//
 	// `reply_mode` is what the conversation is sent while a run works
 	// (see `Channel`). It is refused with 400 on a channel whose provider
@@ -22136,11 +22254,18 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with PATCH /teams/{id}/channels/{channelID} (the `UpdateChannel` operationId).
 	UpdateChannelWithBodyWithResponse(ctx context.Context, id TeamID, channelID openapi_types.UUID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateChannelResponse, error)
 
-	// UpdateChannelWithResponse Change a channel's reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
+	// UpdateChannelWithResponse Change a channel's agent, reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
 	//
-	// Requires `channel:write` in this team. Send any of `reply_url`,
-	// `notify_strangers`, `reply_mode`, `answers_in` and `trigger_word`;
-	// what is not sent is left as it is.
+	// Requires `channel:write` in this team. Send any of `agent_id`,
+	// `reply_url`, `notify_strangers`, `reply_mode`, `answers_in` and
+	// `trigger_word`; what is not sent is left as it is.
+	//
+	// `agent_id` gives the channel another agent of the team to answer it
+	// (see `UpdateChannelRequest`): its bot's, or a `custom` channel's
+	// default. The next message in any chat on the channel is the new
+	// agent's; a run the old agent already has at work finishes as it
+	// would. Only a conversation on the dashboard keeps the agent it was
+	// started with, and the dashboard channel names none to change.
 	//
 	// `trigger_word` sets the word a message must hold to ask the channel
 	// (see `TriggerWord`), and `""` takes it away. It is refused with 400
@@ -22148,7 +22273,9 @@ type ClientWithResponsesInterface interface {
 	// is not one word.
 	//
 	// `answers_in` is where the channel answers (see `AnswersIn`); a value
-	// outside its three is refused with 400.
+	// outside its three is refused with 400, and so is any value on a
+	// channel whose provider has no bots (`custom`, `dashboard`), which
+	// answers everything it is sent.
 	//
 	// `reply_mode` is what the conversation is sent while a run works
 	// (see `Channel`). It is refused with 400 on a channel whose provider
@@ -23698,8 +23825,8 @@ type ClientWithResponsesInterface interface {
 	//
 	// A new conversation with the team, held on the team's dashboard
 	// channel, and its first message. The conversation is a `direct`
-	// session that only the caller writes in; the team's hub answers it,
-	// as it answers a message on any channel.
+	// session that only the caller writes in, answered by the agent it
+	// names in `agent_id`, or by the builder.
 	//
 	// `key` is the caller's for this send, and a retry of it is the same
 	// send: the message is stored once, and a second request with the key
@@ -23711,12 +23838,14 @@ type ClientWithResponsesInterface interface {
 	// file's type is read from its bytes, not its name, and one of a type
 	// not accepted is refused with `400` naming it. A message of files
 	// alone needs no text. The session's stream carries each file as a
-	// `file` part of the message, and the hub reads them with its tools.
+	// `file` part of the message, and the agent that answers reads them
+	// with its tools.
 	//
-	// A message the hub cannot answer, because the team has no model set or
-	// the caller is not a member granted `run:write` (a super admin outside
-	// the team, whom the route lets through), is still stored, and
-	// `unanswered` says why. A member without `run:write` is refused with a
+	// A message that cannot be answered is still stored, and `unanswered`
+	// says why: the caller is not a member granted `run:write` (a super
+	// admin outside the team, whom the route lets through), the agent it
+	// was started with has been deleted since, or, in a builder
+	// conversation, the team has no model set. A member without `run:write` is refused with a
 	// 403.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
@@ -23728,8 +23857,8 @@ type ClientWithResponsesInterface interface {
 	//
 	// A new conversation with the team, held on the team's dashboard
 	// channel, and its first message. The conversation is a `direct`
-	// session that only the caller writes in; the team's hub answers it,
-	// as it answers a message on any channel.
+	// session that only the caller writes in, answered by the agent it
+	// names in `agent_id`, or by the builder.
 	//
 	// `key` is the caller's for this send, and a retry of it is the same
 	// send: the message is stored once, and a second request with the key
@@ -23741,12 +23870,14 @@ type ClientWithResponsesInterface interface {
 	// file's type is read from its bytes, not its name, and one of a type
 	// not accepted is refused with `400` naming it. A message of files
 	// alone needs no text. The session's stream carries each file as a
-	// `file` part of the message, and the hub reads them with its tools.
+	// `file` part of the message, and the agent that answers reads them
+	// with its tools.
 	//
-	// A message the hub cannot answer, because the team has no model set or
-	// the caller is not a member granted `run:write` (a super admin outside
-	// the team, whom the route lets through), is still stored, and
-	// `unanswered` says why. A member without `run:write` is refused with a
+	// A message that cannot be answered is still stored, and `unanswered`
+	// says why: the caller is not a member granted `run:write` (a super
+	// admin outside the team, whom the route lets through), the agent it
+	// was started with has been deleted since, or, in a builder
+	// conversation, the team has no model set. A member without `run:write` is refused with a
 	// 403.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
@@ -24019,11 +24150,12 @@ type ClientWithResponsesInterface interface {
 	// Nobody else writes in it, a moderator who may read it included, and a
 	// conversation on another channel is written in on that channel.
 	//
-	// With no run working in the conversation, the hub starts on it. With
-	// one working, the message is sent to that run, which reads it before
-	// its next step: `steered` says so, and `run_id` is that run. Either
-	// way the message is pending until a run takes it, which the session's
-	// stream reports as `message_consumed`.
+	// With no run working in the conversation, the agent it was started with
+	// (or the builder) starts on it. With one working, the message is sent
+	// to that run, which reads it before its next step: `steered` says so,
+	// and `run_id` is that run. Either way the message is pending until a
+	// run takes it, which the session's stream reports as
+	// `message_consumed`.
 	//
 	// `key` makes a retry the same send, and files are sent as
 	// `multipart/form-data`, both as for `startConversation`.
@@ -24050,11 +24182,12 @@ type ClientWithResponsesInterface interface {
 	// Nobody else writes in it, a moderator who may read it included, and a
 	// conversation on another channel is written in on that channel.
 	//
-	// With no run working in the conversation, the hub starts on it. With
-	// one working, the message is sent to that run, which reads it before
-	// its next step: `steered` says so, and `run_id` is that run. Either
-	// way the message is pending until a run takes it, which the session's
-	// stream reports as `message_consumed`.
+	// With no run working in the conversation, the agent it was started with
+	// (or the builder) starts on it. With one working, the message is sent
+	// to that run, which reads it before its next step: `steered` says so,
+	// and `run_id` is that run. Either way the message is pending until a
+	// run takes it, which the session's stream reports as
+	// `message_consumed`.
 	//
 	// `key` makes a retry the same send, and files are sent as
 	// `multipart/form-data`, both as for `startConversation`.
@@ -31199,7 +31332,10 @@ func (c *ClientWithResponses) CreateAgentWithResponse(ctx context.Context, id Te
 // DeleteAgentWithResponse Delete an agent
 //
 // Requires `agent:write` in this team. Its grants go with it; the
-// servers and skills it was granted are untouched.
+// servers and skills it was granted are untouched. Refused with 409
+// while a bot speaks for it or it is a channel's default agent, naming
+// them to a caller with `channel:read` and counting them to one
+// without: give them another agent first.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -31675,11 +31811,18 @@ func (c *ClientWithResponses) DeleteChannelWithResponse(ctx context.Context, id 
 	return ParseDeleteChannelResponse(rsp)
 }
 
-// UpdateChannelWithBodyWithResponse Change a channel's reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
+// UpdateChannelWithBodyWithResponse Change a channel's agent, reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
 //
-// Requires `channel:write` in this team. Send any of `reply_url`,
-// `notify_strangers`, `reply_mode`, `answers_in` and `trigger_word`;
-// what is not sent is left as it is.
+// Requires `channel:write` in this team. Send any of `agent_id`,
+// `reply_url`, `notify_strangers`, `reply_mode`, `answers_in` and
+// `trigger_word`; what is not sent is left as it is.
+//
+// `agent_id` gives the channel another agent of the team to answer it
+// (see `UpdateChannelRequest`): its bot's, or a `custom` channel's
+// default. The next message in any chat on the channel is the new
+// agent's; a run the old agent already has at work finishes as it
+// would. Only a conversation on the dashboard keeps the agent it was
+// started with, and the dashboard channel names none to change.
 //
 // `trigger_word` sets the word a message must hold to ask the channel
 // (see `TriggerWord`), and `""` takes it away. It is refused with 400
@@ -31687,7 +31830,9 @@ func (c *ClientWithResponses) DeleteChannelWithResponse(ctx context.Context, id 
 // is not one word.
 //
 // `answers_in` is where the channel answers (see `AnswersIn`); a value
-// outside its three is refused with 400.
+// outside its three is refused with 400, and so is any value on a
+// channel whose provider has no bots (`custom`, `dashboard`), which
+// answers everything it is sent.
 //
 // `reply_mode` is what the conversation is sent while a run works
 // (see `Channel`). It is refused with 400 on a channel whose provider
@@ -31739,11 +31884,18 @@ func (c *ClientWithResponses) UpdateChannelWithBodyWithResponse(ctx context.Cont
 	return ParseUpdateChannelResponse(rsp)
 }
 
-// UpdateChannelWithResponse Change a channel's reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
+// UpdateChannelWithResponse Change a channel's agent, reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
 //
-// Requires `channel:write` in this team. Send any of `reply_url`,
-// `notify_strangers`, `reply_mode`, `answers_in` and `trigger_word`;
-// what is not sent is left as it is.
+// Requires `channel:write` in this team. Send any of `agent_id`,
+// `reply_url`, `notify_strangers`, `reply_mode`, `answers_in` and
+// `trigger_word`; what is not sent is left as it is.
+//
+// `agent_id` gives the channel another agent of the team to answer it
+// (see `UpdateChannelRequest`): its bot's, or a `custom` channel's
+// default. The next message in any chat on the channel is the new
+// agent's; a run the old agent already has at work finishes as it
+// would. Only a conversation on the dashboard keeps the agent it was
+// started with, and the dashboard channel names none to change.
 //
 // `trigger_word` sets the word a message must hold to ask the channel
 // (see `TriggerWord`), and `""` takes it away. It is refused with 400
@@ -31751,7 +31903,9 @@ func (c *ClientWithResponses) UpdateChannelWithBodyWithResponse(ctx context.Cont
 // is not one word.
 //
 // `answers_in` is where the channel answers (see `AnswersIn`); a value
-// outside its three is refused with 400.
+// outside its three is refused with 400, and so is any value on a
+// channel whose provider has no bots (`custom`, `dashboard`), which
+// answers everything it is sent.
 //
 // `reply_mode` is what the conversation is sent while a run works
 // (see `Channel`). It is refused with 400 on a channel whose provider
@@ -33872,8 +34026,8 @@ func (c *ClientWithResponses) ListSessionsWithResponse(ctx context.Context, id T
 //
 // A new conversation with the team, held on the team's dashboard
 // channel, and its first message. The conversation is a `direct`
-// session that only the caller writes in; the team's hub answers it,
-// as it answers a message on any channel.
+// session that only the caller writes in, answered by the agent it
+// names in `agent_id`, or by the builder.
 //
 // `key` is the caller's for this send, and a retry of it is the same
 // send: the message is stored once, and a second request with the key
@@ -33885,12 +34039,14 @@ func (c *ClientWithResponses) ListSessionsWithResponse(ctx context.Context, id T
 // file's type is read from its bytes, not its name, and one of a type
 // not accepted is refused with `400` naming it. A message of files
 // alone needs no text. The session's stream carries each file as a
-// `file` part of the message, and the hub reads them with its tools.
+// `file` part of the message, and the agent that answers reads them
+// with its tools.
 //
-// A message the hub cannot answer, because the team has no model set or
-// the caller is not a member granted `run:write` (a super admin outside
-// the team, whom the route lets through), is still stored, and
-// `unanswered` says why. A member without `run:write` is refused with a
+// A message that cannot be answered is still stored, and `unanswered`
+// says why: the caller is not a member granted `run:write` (a super
+// admin outside the team, whom the route lets through), the agent it
+// was started with has been deleted since, or, in a builder
+// conversation, the team has no model set. A member without `run:write` is refused with a
 // 403.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
@@ -33908,8 +34064,8 @@ func (c *ClientWithResponses) StartConversationWithBodyWithResponse(ctx context.
 //
 // A new conversation with the team, held on the team's dashboard
 // channel, and its first message. The conversation is a `direct`
-// session that only the caller writes in; the team's hub answers it,
-// as it answers a message on any channel.
+// session that only the caller writes in, answered by the agent it
+// names in `agent_id`, or by the builder.
 //
 // `key` is the caller's for this send, and a retry of it is the same
 // send: the message is stored once, and a second request with the key
@@ -33921,12 +34077,14 @@ func (c *ClientWithResponses) StartConversationWithBodyWithResponse(ctx context.
 // file's type is read from its bytes, not its name, and one of a type
 // not accepted is refused with `400` naming it. A message of files
 // alone needs no text. The session's stream carries each file as a
-// `file` part of the message, and the hub reads them with its tools.
+// `file` part of the message, and the agent that answers reads them
+// with its tools.
 //
-// A message the hub cannot answer, because the team has no model set or
-// the caller is not a member granted `run:write` (a super admin outside
-// the team, whom the route lets through), is still stored, and
-// `unanswered` says why. A member without `run:write` is refused with a
+// A message that cannot be answered is still stored, and `unanswered`
+// says why: the caller is not a member granted `run:write` (a super
+// admin outside the team, whom the route lets through), the agent it
+// was started with has been deleted since, or, in a builder
+// conversation, the team has no model set. A member without `run:write` is refused with a
 // 403.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
@@ -34259,11 +34417,12 @@ func (c *ClientWithResponses) ListSessionMessagesWithResponse(ctx context.Contex
 // Nobody else writes in it, a moderator who may read it included, and a
 // conversation on another channel is written in on that channel.
 //
-// With no run working in the conversation, the hub starts on it. With
-// one working, the message is sent to that run, which reads it before
-// its next step: `steered` says so, and `run_id` is that run. Either
-// way the message is pending until a run takes it, which the session's
-// stream reports as `message_consumed`.
+// With no run working in the conversation, the agent it was started with
+// (or the builder) starts on it. With one working, the message is sent
+// to that run, which reads it before its next step: `steered` says so,
+// and `run_id` is that run. Either way the message is pending until a
+// run takes it, which the session's stream reports as
+// `message_consumed`.
 //
 // `key` makes a retry the same send, and files are sent as
 // `multipart/form-data`, both as for `startConversation`.
@@ -34296,11 +34455,12 @@ func (c *ClientWithResponses) SendSessionMessageWithBodyWithResponse(ctx context
 // Nobody else writes in it, a moderator who may read it included, and a
 // conversation on another channel is written in on that channel.
 //
-// With no run working in the conversation, the hub starts on it. With
-// one working, the message is sent to that run, which reads it before
-// its next step: `steered` says so, and `run_id` is that run. Either
-// way the message is pending until a run takes it, which the session's
-// stream reports as `message_consumed`.
+// With no run working in the conversation, the agent it was started with
+// (or the builder) starts on it. With one working, the message is sent
+// to that run, which reads it before its next step: `steered` says so,
+// and `run_id` is that run. Either way the message is pending until a
+// run takes it, which the session's stream reports as
+// `message_consumed`.
 //
 // `key` makes a retry the same send, and files are sent as
 // `multipart/form-data`, both as for `startConversation`.

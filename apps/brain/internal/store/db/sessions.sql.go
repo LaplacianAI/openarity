@@ -15,7 +15,7 @@ import (
 const createDirectSession = `-- name: CreateDirectSession :one
 INSERT INTO sessions (team_id, kind, user_id)
 VALUES ($1, 'direct', $2::uuid)
-RETURNING id, team_id, channel_id, provider_ref, kind, status, started_at, last_message_at, user_id, event_seq, builder, schedule_id, watcher_id
+RETURNING id, team_id, channel_id, provider_ref, kind, status, started_at, last_message_at, user_id, event_seq, builder, schedule_id, watcher_id, agent_id
 `
 
 type CreateDirectSessionParams struct {
@@ -44,23 +44,26 @@ func (q *Queries) CreateDirectSession(ctx context.Context, arg CreateDirectSessi
 		&i.Builder,
 		&i.ScheduleID,
 		&i.WatcherID,
+		&i.AgentID,
 	)
 	return i, err
 }
 
 const ensureSession = `-- name: EnsureSession :one
-INSERT INTO sessions (team_id, channel_id, provider_ref, kind, user_id, builder)
+INSERT INTO sessions (team_id, channel_id, provider_ref, kind, user_id, builder, agent_id)
 VALUES (
     $1::uuid,
     $2::uuid,
     $3::text,
     $4::text,
     $5::uuid,
-    $6::bool
+    $6::bool,
+    (SELECT a.id FROM agents a
+     WHERE a.id = $7::uuid AND a.team_id = $1::uuid)
 )
 ON CONFLICT (channel_id, provider_ref) WHERE status = 'open' AND schedule_id IS NULL AND watcher_id IS NULL
 DO UPDATE SET last_message_at = now()
-RETURNING id, team_id, channel_id, provider_ref, kind, status, started_at, last_message_at, user_id, event_seq, builder, schedule_id, watcher_id
+RETURNING id, team_id, channel_id, provider_ref, kind, status, started_at, last_message_at, user_id, event_seq, builder, schedule_id, watcher_id, agent_id
 `
 
 type EnsureSessionParams struct {
@@ -70,6 +73,7 @@ type EnsureSessionParams struct {
 	Kind        string
 	UserID      *uuid.UUID
 	Builder     bool
+	AgentID     *uuid.UUID
 }
 
 // EnsureSession is find-or-create and "somebody spoke" in one statement.
@@ -88,7 +92,9 @@ type EnsureSessionParams struct {
 // and that is decided when it starts; letting a later message move it would
 // let a second approved sender take over somebody else's private thread.
 //
-// Nor is builder: who answers a conversation is decided when it starts.
+// Nor is builder, nor agent_id: who answers a conversation is decided when it
+// starts. The agent is taken only from the conversation's own team, so one of
+// another team's is no agent at all.
 //
 // A schedule's or a watcher's conversation shares its chat's channel and ref,
 // so its answers post there, and is never the one a message arrives in: the
@@ -101,6 +107,7 @@ func (q *Queries) EnsureSession(ctx context.Context, arg EnsureSessionParams) (S
 		arg.Kind,
 		arg.UserID,
 		arg.Builder,
+		arg.AgentID,
 	)
 	var i Session
 	err := row.Scan(
@@ -117,12 +124,13 @@ func (q *Queries) EnsureSession(ctx context.Context, arg EnsureSessionParams) (S
 		&i.Builder,
 		&i.ScheduleID,
 		&i.WatcherID,
+		&i.AgentID,
 	)
 	return i, err
 }
 
 const getSession = `-- name: GetSession :one
-SELECT id, team_id, channel_id, provider_ref, kind, status, started_at, last_message_at, user_id, event_seq, builder, schedule_id, watcher_id FROM sessions WHERE id = $1
+SELECT id, team_id, channel_id, provider_ref, kind, status, started_at, last_message_at, user_id, event_seq, builder, schedule_id, watcher_id, agent_id FROM sessions WHERE id = $1
 `
 
 func (q *Queries) GetSession(ctx context.Context, id uuid.UUID) (Session, error) {
@@ -142,6 +150,7 @@ func (q *Queries) GetSession(ctx context.Context, id uuid.UUID) (Session, error)
 		&i.Builder,
 		&i.ScheduleID,
 		&i.WatcherID,
+		&i.AgentID,
 	)
 	return i, err
 }
@@ -165,7 +174,7 @@ func (q *Queries) GetSessionFirstAsked(ctx context.Context, sessionID uuid.UUID)
 }
 
 const getSessionVisible = `-- name: GetSessionVisible :one
-SELECT id, team_id, channel_id, provider_ref, kind, status, started_at, last_message_at, user_id, event_seq, builder, schedule_id, watcher_id FROM sessions
+SELECT id, team_id, channel_id, provider_ref, kind, status, started_at, last_message_at, user_id, event_seq, builder, schedule_id, watcher_id, agent_id FROM sessions
 WHERE id = $1 AND team_id = $2
   AND (kind <> 'direct'
    OR $3::bool
@@ -204,12 +213,13 @@ func (q *Queries) GetSessionVisible(ctx context.Context, arg GetSessionVisiblePa
 		&i.Builder,
 		&i.ScheduleID,
 		&i.WatcherID,
+		&i.AgentID,
 	)
 	return i, err
 }
 
 const listSessionsByChannel = `-- name: ListSessionsByChannel :many
-SELECT s.id, s.team_id, s.channel_id, s.provider_ref, s.kind, s.status, s.started_at, s.last_message_at, s.user_id, s.event_seq, s.builder, s.schedule_id, s.watcher_id,
+SELECT s.id, s.team_id, s.channel_id, s.provider_ref, s.kind, s.status, s.started_at, s.last_message_at, s.user_id, s.event_seq, s.builder, s.schedule_id, s.watcher_id, s.agent_id,
        c.name     AS channel_name,
        pu.email   AS participant_email,
        pu.subject AS participant_subject,
@@ -319,6 +329,7 @@ func (q *Queries) ListSessionsByChannel(ctx context.Context, arg ListSessionsByC
 			&i.Session.Builder,
 			&i.Session.ScheduleID,
 			&i.Session.WatcherID,
+			&i.Session.AgentID,
 			&i.ChannelName,
 			&i.ParticipantEmail,
 			&i.ParticipantSubject,
@@ -340,7 +351,7 @@ func (q *Queries) ListSessionsByChannel(ctx context.Context, arg ListSessionsByC
 }
 
 const listSessionsByTeam = `-- name: ListSessionsByTeam :many
-SELECT s.id, s.team_id, s.channel_id, s.provider_ref, s.kind, s.status, s.started_at, s.last_message_at, s.user_id, s.event_seq, s.builder, s.schedule_id, s.watcher_id,
+SELECT s.id, s.team_id, s.channel_id, s.provider_ref, s.kind, s.status, s.started_at, s.last_message_at, s.user_id, s.event_seq, s.builder, s.schedule_id, s.watcher_id, s.agent_id,
        c.name     AS channel_name,
        pu.email   AS participant_email,
        pu.subject AS participant_subject,
@@ -460,6 +471,7 @@ func (q *Queries) ListSessionsByTeam(ctx context.Context, arg ListSessionsByTeam
 			&i.Session.Builder,
 			&i.Session.ScheduleID,
 			&i.Session.WatcherID,
+			&i.Session.AgentID,
 			&i.ChannelName,
 			&i.ParticipantEmail,
 			&i.ParticipantSubject,

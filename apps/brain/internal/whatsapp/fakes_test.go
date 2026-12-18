@@ -303,6 +303,7 @@ func (d *fakeDevices) DeleteDevice(_ context.Context, dev *store.Device) error {
 type fakeStore struct {
 	mu       sync.Mutex
 	rows     []db.LeaseWhatsAppAccountsRow
+	botless  []uuid.UUID
 	leaseErr error
 	pairing  []db.SetWhatsAppPairingParams
 	linked   []db.SetWhatsAppLinkedParams
@@ -323,6 +324,12 @@ func (s *fakeStore) LeaseWhatsAppAccounts(context.Context, db.LeaseWhatsAppAccou
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return append([]db.LeaseWhatsAppAccountsRow(nil), s.rows...), s.leaseErr
+}
+
+func (s *fakeStore) WhatsAppAccountsWithoutBot(context.Context) ([]uuid.UUID, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]uuid.UUID(nil), s.botless...), nil
 }
 
 func (s *fakeStore) ReleaseWhatsAppAccounts(_ context.Context, holder string) error {
@@ -414,14 +421,14 @@ func (s *fakeStore) snapshot() fakeStore {
 // fakeReceiver keeps what it was handed, and answers errs in turn.
 type fakeReceiver struct {
 	mu    sync.Mutex
-	chans []db.Channel
+	chans []gateway.Target
 	got   [][]gateway.Inbound
 	files [][]gateway.Stored
 	errs  []error
 	calls int
 }
 
-func (r *fakeReceiver) Receive(ctx context.Context, _ gateway.Provider, ch db.Channel, msgs []gateway.Inbound, files gateway.Files) error {
+func (r *fakeReceiver) Receive(ctx context.Context, _ gateway.Provider, ch gateway.Target, msgs []gateway.Inbound, files gateway.Files) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.calls++
@@ -563,7 +570,7 @@ func (l *lockedBuffer) Write(p []byte) (int, error) {
 }
 
 func row(channel uuid.UUID, jid *types.JID) db.LeaseWhatsAppAccountsRow {
-	r := db.LeaseWhatsAppAccountsRow{ChannelID: channel, TeamID: uuid.New(), State: "unpaired"}
+	r := db.LeaseWhatsAppAccountsRow{ChannelID: channel, BotID: channel, TeamID: uuid.New(), State: "unpaired"}
 	if jid != nil {
 		// An account names its device by its own address: the number, and
 		// which of the number's devices it is.

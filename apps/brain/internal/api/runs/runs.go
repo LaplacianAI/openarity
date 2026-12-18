@@ -14,14 +14,13 @@ import (
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/auth"
-	"github.com/LaplacianAI/openarity/apps/brain/internal/authz"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/harness"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
 const (
 	maxInputBytes         = 100 << 10
-	readEveryConversation = authz.Action("session:read_all")
+	readEveryConversation = api.ReadEveryConversation
 )
 
 // ErrTeamDeleted is StartRun refusing a team deleted since the request was
@@ -445,13 +444,7 @@ func (h *handler) visible(w http.ResponseWriter, r *http.Request) (db.Run, db.Ge
 }
 
 func (h *handler) moderates(r *http.Request, u *auth.User, teamID uuid.UUID) bool {
-	ok, err := h.authz.Can(r.Context(), u, readEveryConversation, authz.Resource{TeamID: teamID})
-	if err != nil {
-		h.logger.ErrorContext(r.Context(), "failed to check "+string(readEveryConversation),
-			"error", err, "team_id", teamID)
-		return false
-	}
-	return ok
+	return api.Can(r, h.logger, h.authz, u, teamID, readEveryConversation)
 }
 
 func view(r db.Run, delegates []string, rp *reply) run {

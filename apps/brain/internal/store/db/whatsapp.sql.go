@@ -72,15 +72,16 @@ UPDATE whatsapp_accounts a
 SET held_by = $1::text, heartbeat_at = now()
 FROM channels c
 JOIN teams t ON t.id = c.team_id AND t.deleted_at IS NULL
+JOIN bots b ON b.id = c.id
 WHERE a.channel_id = c.id
   AND (a.held_by = $1::text OR a.held_by IS NULL
        OR a.heartbeat_at < now() - make_interval(secs => $2::float8))
-RETURNING a.channel_id, c.team_id, c.notify_strangers, c.answers_in, c.trigger_word,
+RETURNING a.channel_id, c.team_id, c.notify_strangers, b.id AS bot_id, b.answers_in, b.trigger_word, b.agent_id,
           a.state, a.jid, a.pair_seq, a.pair_seen, a.pair_method, a.pair_phone,
           -- The words of the other channels linked to this number, '' for one
           -- with none: every message reaches each, so the words decide which.
-          ARRAY(SELECT coalesce(oc.trigger_word, '')
-                FROM whatsapp_accounts o JOIN channels oc ON oc.id = o.channel_id
+          ARRAY(SELECT coalesce(ob.trigger_word, '')
+                FROM whatsapp_accounts o JOIN bots ob ON ob.id = o.channel_id
                 WHERE o.phone = a.phone AND o.channel_id <> a.channel_id)::text[] AS shared_words
 `
 
@@ -93,8 +94,10 @@ type LeaseWhatsAppAccountsRow struct {
 	ChannelID       uuid.UUID
 	TeamID          uuid.UUID
 	NotifyStrangers bool
+	BotID           uuid.UUID
 	AnswersIn       string
 	TriggerWord     *string
+	AgentID         *uuid.UUID
 	State           string
 	Jid             *string
 	PairSeq         int64
@@ -107,7 +110,8 @@ type LeaseWhatsAppAccountsRow struct {
 // A role takes the accounts nobody holds, or whose holder stopped renewing,
 // and renews its own. Two roles at once each wait on the row's lock, and the
 // second finds it fresh and held. A deleted team's are not taken: its
-// channels take no messages.
+// channels take no messages, nor one without its bot, a fault that
+// WhatsAppAccountsWithoutBot reports.
 func (q *Queries) LeaseWhatsAppAccounts(ctx context.Context, arg LeaseWhatsAppAccountsParams) ([]LeaseWhatsAppAccountsRow, error) {
 	rows, err := q.db.Query(ctx, leaseWhatsAppAccounts, arg.Holder, arg.StaleSeconds)
 	if err != nil {
@@ -121,8 +125,10 @@ func (q *Queries) LeaseWhatsAppAccounts(ctx context.Context, arg LeaseWhatsAppAc
 			&i.ChannelID,
 			&i.TeamID,
 			&i.NotifyStrangers,
+			&i.BotID,
 			&i.AnswersIn,
 			&i.TriggerWord,
+			&i.AgentID,
 			&i.State,
 			&i.Jid,
 			&i.PairSeq,
@@ -167,10 +173,11 @@ func (q *Queries) ListWhatsAppJIDs(ctx context.Context) ([]string, error) {
 }
 
 const listWhatsAppSharers = `-- name: ListWhatsAppSharers :many
-SELECT o.channel_id, oc.team_id, oc.name, oc.trigger_word
+SELECT o.channel_id, oc.team_id, oc.name, ob.trigger_word
 FROM whatsapp_accounts a
 JOIN whatsapp_accounts o ON o.phone = a.phone AND o.channel_id <> a.channel_id
 JOIN channels oc ON oc.id = o.channel_id
+JOIN bots ob ON ob.id = o.channel_id
 WHERE a.channel_id = $1
 ORDER BY oc.name, o.channel_id
 `
@@ -373,6 +380,37 @@ func (q *Queries) SetWhatsAppUnpaired(ctx context.Context, arg SetWhatsAppUnpair
 	return result.RowsAffected(), nil
 }
 
+const whatsAppAccountsWithoutBot = `-- name: WhatsAppAccountsWithoutBot :many
+SELECT a.channel_id FROM whatsapp_accounts a
+JOIN channels c ON c.id = a.channel_id
+JOIN teams t ON t.id = c.team_id AND t.deleted_at IS NULL
+WHERE NOT EXISTS (SELECT 1 FROM bots b WHERE b.id = c.id)
+ORDER BY a.channel_id
+`
+
+// The live team's numbers the lease passes over because their channel has
+// no bot: never so but by a fault, which the role logs rather than leave a
+// number unconnected with nothing said.
+func (q *Queries) WhatsAppAccountsWithoutBot(ctx context.Context) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, whatsAppAccountsWithoutBot)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var channel_id uuid.UUID
+		if err := rows.Scan(&channel_id); err != nil {
+			return nil, err
+		}
+		items = append(items, channel_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const whatsAppPartSent = `-- name: WhatsAppPartSent :one
 SELECT message_id FROM whatsapp_sent WHERE channel_id = $1 AND part_id = $2
 `
@@ -407,10 +445,10 @@ func (q *Queries) WhatsAppPollPart(ctx context.Context, arg WhatsAppPollPartPara
 }
 
 const whatsAppSharedWords = `-- name: WhatsAppSharedWords :many
-SELECT coalesce(oc.trigger_word, '')::text
+SELECT coalesce(ob.trigger_word, '')::text
 FROM whatsapp_accounts a
 JOIN whatsapp_accounts o ON o.phone = a.phone AND o.channel_id <> a.channel_id
-JOIN channels oc ON oc.id = o.channel_id
+JOIN bots ob ON ob.id = o.channel_id
 WHERE a.channel_id = $1
 `
 

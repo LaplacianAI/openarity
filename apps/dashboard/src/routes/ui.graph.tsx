@@ -755,7 +755,7 @@ function Selection({
       )}
       {node.hub ? (
         <p className="font-medium text-primary">
-          The team's hub: every message reaches it first, and it can hand work to any agent.
+          The team's hub: it answers runs that name no agent, and it can hand work to any agent.
         </p>
       ) : null}
       <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">

@@ -21,7 +21,7 @@ import {
 } from "@/api";
 import { ApiError, nextCursorOf } from "@/api/client";
 import { type LinkedTeam, useLinkedTeam } from "@/api/linked-team";
-import { TEAM_SETTINGS, usePermissions } from "@/api/permissions";
+import { RUN_WRITE, TEAM_SETTINGS, usePermissions } from "@/api/permissions";
 import { useAuthConfig, useMe } from "@/api/session";
 import type { Attachment, Page, Run, Session } from "@/api/types";
 import { useChoose } from "@/components/choose";
@@ -822,8 +822,6 @@ function placeOf(channel: { provider: string; name: string }): string {
 }
 
 /* ------------------------------------------------------------------- runs */
-
-const RUN_WRITE = "run:write";
 
 // Owned by the page rather than the tab, so the tab can show the count.
 type RunsQuery = UseInfiniteQueryResult<InfiniteData<Page<Run>, unknown>, Error>;

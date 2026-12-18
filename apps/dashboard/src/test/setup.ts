@@ -3,10 +3,16 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, configure } from "@testing-library/react";
 import { afterEach } from "vitest";
 
+import { forgetKeptAnswerers } from "@/lib/answerer";
+
 // React Testing Library does not unmount between tests on its own, so a
 // component left mounted keeps its timers, its listeners and its fetch in
 // flight — which surfaces later as a different test failing for no reason.
 afterEach(cleanup);
+
+// The answerer chosen last is read from localStorage once and kept; a test
+// that clears localStorage starts the next from nothing kept.
+afterEach(forgetKeptAnswerers);
 
 // A page test waits for a split chunk, a few fake responses and a render.
 // A second is plenty on a quiet machine and not on a loaded CI runner or

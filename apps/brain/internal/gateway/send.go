@@ -19,7 +19,6 @@ import (
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/approval"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/objects"
-	"github.com/LaplacianAI/openarity/apps/brain/internal/secrets"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/surface"
 )
@@ -261,7 +260,10 @@ type outgoing struct {
 	partsSent int32
 	teamID    uuid.UUID
 	channelID uuid.UUID
-	provider  string
+	// botID is the bot it goes out as, whose secrets it is sent with; nil is
+	// a channel with no bot (custom), whose secrets are its own.
+	botID    *uuid.UUID
+	provider string
 	// load reads what the requests carry beyond the row, a file reply's
 	// file, before they are built: an error is retried unless it wraps
 	// ErrUnsendable. Nil for everything else.
@@ -330,7 +332,7 @@ func (s *Sender) reply(row db.ClaimDueRepliesRow) outgoing {
 	}
 	o := outgoing{
 		what: "reply", id: row.ID, attempts: row.Attempts, tries: tries, partsSent: row.PartsSent,
-		teamID: row.TeamID, channelID: row.ChannelID, provider: row.Provider,
+		teamID: row.TeamID, channelID: row.ChannelID, botID: row.BotID, provider: row.Provider,
 		load: s.fileOf(row),
 		build: func(creds Credentials, file *OutFile) ([]OutboundRequest, error) {
 			rp, ok := s.reg.Replier(row.Provider)
@@ -577,7 +579,7 @@ func (s *Sender) notice(row db.ClaimDueNoticesRow) outgoing {
 	at := db.NoticeSentParams{ID: row.ID, Attempts: row.Attempts}
 	return outgoing{
 		what: "notice", id: row.ID, attempts: row.Attempts, tries: replyAttempts,
-		teamID: row.TeamID, channelID: row.ChannelID, provider: row.Provider,
+		teamID: row.TeamID, channelID: row.ChannelID, botID: row.BotID, provider: row.Provider,
 		build: func(creds Credentials, _ *OutFile) ([]OutboundRequest, error) {
 			n, ok := s.reg.Notifier(row.Provider)
 			if !ok {
@@ -803,7 +805,7 @@ func (s *Sender) upload(ctx context.Context, o outgoing, creds Credentials, file
 }
 
 func (s *Sender) credentials(ctx context.Context, o outgoing, keys []string) (Credentials, error) {
-	path := secrets.Path(o.teamID, secrets.KindChannel, o.channelID)
+	path := SecretPath(o.teamID, o.channelID, o.botID)
 	creds := make(Credentials, len(keys))
 	for _, key := range keys {
 		v, err := s.secrets.Get(ctx, path, key)

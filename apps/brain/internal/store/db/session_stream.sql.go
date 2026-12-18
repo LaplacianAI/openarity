@@ -261,7 +261,7 @@ func (q *Queries) ConsumeMessages(ctx context.Context, arg ConsumeMessagesParams
 }
 
 const dashboardChannel = `-- name: DashboardChannel :one
-SELECT id, team_id, provider, name, created_at, updated_at, reply_url, notify_strangers, reply_mode, answers_in, trigger_word FROM channels WHERE team_id = $1 AND provider = 'dashboard'
+SELECT id, team_id, provider, name, created_at, updated_at, reply_url, notify_strangers, reply_mode, account_ref, default_agent_id FROM channels WHERE team_id = $1 AND provider = 'dashboard'
 `
 
 // The team's dashboard channel, which every team has one of.
@@ -278,8 +278,8 @@ func (q *Queries) DashboardChannel(ctx context.Context, teamID uuid.UUID) (Chann
 		&i.ReplyUrl,
 		&i.NotifyStrangers,
 		&i.ReplyMode,
-		&i.AnswersIn,
-		&i.TriggerWord,
+		&i.AccountRef,
+		&i.DefaultAgentID,
 	)
 	return i, err
 }

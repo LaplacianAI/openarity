@@ -1,13 +1,14 @@
 import { describe, expect, it } from "vitest";
 
 import { ApiError } from "@/api/client";
-
 import {
   ASK_LIMIT_BYTES,
   askProblem,
   askRefusal,
   choiceRefusal,
-  NO_MODEL,
+  chooseTheAgent,
+  isNotTeamsAgent,
+  NO_BUILDER_MODEL,
   Unanswered,
   unansweredRefusal,
 } from "./ask";
@@ -29,15 +30,67 @@ describe("askProblem", () => {
   });
 });
 
-describe("askRefusal", () => {
-  it("sends a team with no model to its settings, in the dashboard's words", () => {
-    const r = askRefusal(
-      new ApiError(
-        409,
-        "the team has no model set, so its orchestrator cannot run; set one in the team's settings",
-      ),
+// The brain's words for an agent of another team, or one deleted since
+// (api.NotTeamsAgent). Only its 400 is that refusal: the same words in
+// another status, or in an error that is not the brain's, are not.
+describe("isNotTeamsAgent", () => {
+  it("is the brain's 400 for an agent the team does not have", () => {
+    expect(isNotTeamsAgent(new ApiError(400, "agent_id is not an agent of this team"))).toBe(true);
+  });
+
+  it("is no other status, and no error but the brain's", () => {
+    expect(isNotTeamsAgent(new ApiError(409, "agent_id is not an agent of this team"))).toBe(false);
+    expect(isNotTeamsAgent(new Error("agent_id is not an agent of this team"))).toBe(false);
+    expect(isNotTeamsAgent(new ApiError(400, "input must be at most 100 KiB"))).toBe(false);
+  });
+
+  it("is what askRefusal says a deleted agent with", () => {
+    expect(askRefusal(new ApiError(400, "agent_id is not an agent of this team")).text).toBe(
+      "That agent is no longer in this team. Choose another.",
     );
-    expect(r).toEqual({ text: NO_MODEL, settings: true });
+  });
+});
+
+// The brain's own words for why a message went unanswered: the constants in
+// apps/brain/internal/gateway/answer.go (mayNotStart, noAgentAnswers,
+// noBuilderModel), which TestTheUnansweredReasonsKeepTheWordsTheDashboardReads
+// holds to the phrases matched here. Both sides are pinned, so a change on
+// either fails a test.
+describe("unansweredRefusal reads the brain's reasons", () => {
+  it.each([
+    [
+      "the sender's member may not start runs",
+      "You can't start runs in this team. An admin can grant it.",
+    ],
+    [
+      "no agent answers this conversation: start one with an agent",
+      "No agent answers this conversation. Start a new one and choose who answers it.",
+    ],
+  ])("%s", (reason, text) => {
+    expect(unansweredRefusal(reason)).toEqual({ text, settings: false });
+  });
+
+  it("sends the builder's missing model to Team settings", () => {
+    expect(unansweredRefusal("the team has no model set, so its builder cannot run")).toEqual({
+      text: NO_BUILDER_MODEL,
+      settings: true,
+    });
+  });
+});
+
+describe("chooseTheAgent", () => {
+  it("says the one sentence for what is started and what is connected", () => {
+    expect(chooseTheAgent("it")).toBe("Choose the agent that answers it.");
+    expect(chooseTheAgent("the channel")).toBe("Choose the agent that answers the channel.");
+  });
+});
+
+describe("askRefusal", () => {
+  // A 409 on asking is a rule of the brain's, said in its words.
+  it("passes on the rule a 409 names", () => {
+    expect(askRefusal(new ApiError(409, "this conversation is a schedule's")).text).toBe(
+      "The brain refused it: this conversation is a schedule's.",
+    );
   });
 
   it("says a refusal of the permission without naming it", () => {
@@ -71,9 +124,16 @@ describe("unansweredRefusal", () => {
   // The brain stored the message and started no run; each of its reasons is
   // said in the dashboard's words, and only a missing model points at settings.
   it("says each reason the brain gives in the dashboard's words", () => {
-    expect(unansweredRefusal("the team has no model set, so its hub cannot run")).toEqual({
-      text: NO_MODEL,
+    // gateway/answer.go: only the builder runs on the team's model.
+    expect(unansweredRefusal("the team has no model set, so its builder cannot run")).toEqual({
+      text: NO_BUILDER_MODEL,
       settings: true,
+    });
+    expect(
+      unansweredRefusal("no agent answers this conversation: start one with an agent"),
+    ).toEqual({
+      text: "No agent answers this conversation. Start a new one and choose who answers it.",
+      settings: false,
     });
     expect(unansweredRefusal("the sender's member may not start runs")).toEqual({
       text: "You can't start runs in this team. An admin can grant it.",
@@ -86,8 +146,10 @@ describe("unansweredRefusal", () => {
   });
 
   it("is what asking says when the brain stored the question and started nothing", () => {
-    expect(askRefusal(new Unanswered("the team has no model set, so its hub cannot run"))).toEqual({
-      text: NO_MODEL,
+    expect(
+      askRefusal(new Unanswered("the team has no model set, so its builder cannot run")),
+    ).toEqual({
+      text: NO_BUILDER_MODEL,
       settings: true,
     });
   });
@@ -113,8 +175,8 @@ describe("a refused choice", () => {
   });
 
   it("says why no run answers, for any other reason", () => {
-    expect(choiceRefusal({ reason: "the team has no model set, so its hub cannot run" })).toBe(
-      `Your choice was not sent. ${NO_MODEL}`,
+    expect(choiceRefusal({ reason: "the team has no model set, so its builder cannot run" })).toBe(
+      `Your choice was not sent. ${NO_BUILDER_MODEL}`,
     );
   });
 

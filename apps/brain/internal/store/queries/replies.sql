@@ -61,13 +61,28 @@ WITH claimed AS (
         FOR UPDATE SKIP LOCKED)
     RETURNING r.*
 )
+-- A reply goes out as its run's bot when that is still a bot of the reply's
+-- own channel, else as the channel's own, the bot with the channel's id: a
+-- run whose bot was deleted is answered by the channel's own, never by
+-- another channel's credentials. NULL is a channel with no bot (custom),
+-- whose secrets are its own.
 SELECT c.id, c.run_id, c.team_id, c.channel_id, c.kind, c.text, c.attempts, c.parts_sent, c.event_seq, c.detail,
        ch.provider, ch.reply_url,
        s.provider_ref AS session_ref, s.kind AS session_kind,
-       m.external_id AS in_reply_to
+       m.external_id AS in_reply_to,
+       sb.id AS bot_id
 FROM claimed c
 JOIN channels ch ON ch.id = c.channel_id
 JOIN sessions s ON s.id = c.session_id
+JOIN runs r ON r.id = c.run_id
+LEFT JOIN bots sb ON sb.id = (
+    -- Of this channel's bots, the one named, else the channel's own: the
+    -- order puts false (not the channel's own) first. The same pick as
+    -- ClaimDueNotices's.
+    SELECT b.id FROM bots b
+    WHERE b.channel_id = c.channel_id AND (b.id = r.bot_id OR b.id = c.channel_id)
+    ORDER BY b.id = c.channel_id
+    LIMIT 1)
 LEFT JOIN messages m ON m.id = c.in_reply_to
 ORDER BY c.id;
 
@@ -141,12 +156,14 @@ WHERE r.id = sqlc.arg('run_id')::uuid
 ON CONFLICT (run_id, event_seq) WHERE event_seq IS NOT NULL DO NOTHING;
 
 -- name: RunTriggerWord :one
--- The word a run's channel is called by: empty when it has none, or when the
--- run has no channel, so a run is never failed for asking.
+-- The word a run's bot is called by: empty when it has none, or when the
+-- run's channel has no bot, so a run is never failed for asking. The run's
+-- own bot, which may have an id of its own; a run from before runs named
+-- their bot reads its channel's first, which shares the channel's id.
 SELECT COALESCE((
-    SELECT ch.trigger_word FROM runs r
+    SELECT b.trigger_word FROM runs r
     JOIN sessions s ON s.id = r.session_id
-    JOIN channels ch ON ch.id = s.channel_id
+    JOIN bots b ON b.id = coalesce(r.bot_id, s.channel_id)
     WHERE r.id = sqlc.arg('run_id')::uuid), '')::text;
 
 -- A run that waits for a person asks them in its conversation: what the

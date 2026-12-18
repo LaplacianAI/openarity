@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { BlueprintPlan, Proposal, Run, RunEvent } from "@/api/types";
-import { NO_BUILDER_MODEL, NO_MODEL, unansweredRefusal } from "@/lib/ask";
+import { NO_BUILDER_MODEL, unansweredRefusal } from "@/lib/ask";
 import {
   conversationsOf,
   FILES_ALONE,
@@ -78,13 +78,11 @@ describe("a conversation's turns", () => {
 });
 
 describe("a message no run answers", () => {
-  it("names the builder's model when the builder can't run, and the hub's otherwise", () => {
+  // Only the builder runs on the team's model (gateway/answer.go cannotRun):
+  // no channel or dashboard conversation is the hub's.
+  it("names the builder's model when the builder can't run", () => {
     expect(unansweredRefusal("the team has no model set, so its builder cannot run")).toEqual({
       text: NO_BUILDER_MODEL,
-      settings: true,
-    });
-    expect(unansweredRefusal("the team has no model set, so its hub cannot run")).toEqual({
-      text: NO_MODEL,
       settings: true,
     });
   });

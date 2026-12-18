@@ -4,8 +4,6 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-
-	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
 // A channel that answers only in groups leaves direct chats alone: stored,
@@ -73,8 +71,7 @@ func TestAStrangerOutsideWhereItAnswersIsNeitherQueuedNorTold(t *testing.T) {
 		if len(s.recorded) != 0 {
 			t.Errorf("%s: the stranger was queued", name)
 		}
-		ch := db.Channel{ID: uuid.New(), TeamID: uuid.New(), NotifyStrangers: true, AnswersIn: string(tc.where)}
-		if _, told, err := TellWaiting(t.Context(), s, ch, tc.in); err != nil || told {
+		if _, told, err := TellWaiting(t.Context(), s, botTarget(tc.where, nil), tc.in); err != nil || told {
 			t.Errorf("%s: TellWaiting = %v, %v; want nothing told", name, told, err)
 		}
 	}
@@ -165,17 +162,17 @@ func TestATriggerWordIsWhatAsksTheChannel(t *testing.T) {
 	}
 }
 
-// The word reaches the rule from the stored channel, so a stranger without
-// it is not queued, and one with it is.
+// The word reaches the rule from the stored bot, so a stranger without it
+// is not queued, and one with it is.
 func TestAStrangerIsQueuedOnlyWhenTheyUseTheWord(t *testing.T) {
 	t.Parallel()
 
-	ch := db.Channel{ID: uuid.New(), AnswersIn: "everywhere", TriggerWord: new("@Fduv")}
+	tg := botTarget(AnswersEverywhere, new("@Fduv"))
 	s := newFakeSenders()
 	for _, text := range []string{"hello?", "@Fduv hello?"} {
 		in := message("u-new", "Asha")
 		in.Text = text
-		if _, _, err := ResolveSender(t.Context(), s, ch.ID, AnsweringOf(ch), in); err != nil {
+		if _, _, err := ResolveSender(t.Context(), s, tg.Channel.ID, AnsweringOf(tg.Bot), in); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -184,10 +181,30 @@ func TestAStrangerIsQueuedOnlyWhenTheyUseTheWord(t *testing.T) {
 	}
 	in := message("u-new", "Asha")
 	in.Text = "hello?"
-	if _, told, err := TellWaiting(t.Context(), s, db.Channel{
-		ID: ch.ID, TeamID: uuid.New(), NotifyStrangers: true,
-		AnswersIn: "everywhere", TriggerWord: ch.TriggerWord,
-	}, in); err != nil || told {
+	if _, told, err := TellWaiting(t.Context(), s, tg, in); err != nil || told {
 		t.Errorf("TellWaiting = %v, %v; a stranger without the word is told nothing", told, err)
+	}
+}
+
+// A waiting notice names the bot the stranger wrote to, so it goes out as
+// that bot; a channel with no bot names none.
+func TestAWaitingNoticeNamesTheBotWrittenTo(t *testing.T) {
+	t.Parallel()
+
+	tg := botTarget(AnswersEverywhere, nil)
+	s := newFakeSenders()
+	in := message("u-new", "Asha")
+	if _, told, err := TellWaiting(t.Context(), s, tg, in); err != nil || !told {
+		t.Fatalf("TellWaiting = %v, %v; want told", told, err)
+	}
+	if got := s.noted[0].BotID; got == nil || *got != tg.Bot.ID {
+		t.Errorf("the notice names bot %v; want the one written to, %s", got, tg.Bot.ID)
+	}
+	tg.Bot = nil
+	if _, _, err := TellWaiting(t.Context(), s, tg, message("u-other", "Ravi")); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.noted[len(s.noted)-1].BotID; got != nil {
+		t.Errorf("a channel with no bot: the notice names bot %v; want none", got)
 	}
 }

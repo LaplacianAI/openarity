@@ -117,7 +117,7 @@ func TestATelegramChannelIsConnectedWithItsBotsIdentity(t *testing.T) {
 
 	tg, s, sec := knownBot(), &fakeStore{}, newFakeSecrets()
 	rec := connect(t, tg, both(), s, sec,
-		`{"provider":"telegram","name":"ops","credentials":{"bot_token":" `+botToken+` "}}`)
+		`{"agent_id":"6f1c2c2e-1111-4a5b-9c3d-0123456789ab","provider":"telegram","name":"ops","credentials":{"bot_token":" `+botToken+` "}}`)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("POST = %d, want 201 (%s)", rec.Code, rec.Body)
 	}
@@ -170,7 +170,7 @@ func TestATokenTelegramDoesNotKnowCreatesNothing(t *testing.T) {
 
 	tg := &telegramAPI{status: http.StatusUnauthorized, body: `{"ok":false,"error_code":401,"description":"Unauthorized"}`}
 	s, sec := &fakeStore{}, newFakeSecrets()
-	rec := connect(t, tg, both(), s, sec, `{"provider":"telegram","name":"ops","credentials":{"bot_token":"`+botToken+`"}}`)
+	rec := connect(t, tg, both(), s, sec, `{"agent_id":"6f1c2c2e-1111-4a5b-9c3d-0123456789ab","provider":"telegram","name":"ops","credentials":{"bot_token":"`+botToken+`"}}`)
 	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "not one Telegram knows") {
 		t.Errorf("POST = %d %s, want 400 saying the token is unknown", rec.Code, rec.Body)
 	}
@@ -188,7 +188,7 @@ func TestTelegramOutOfReachIsABadGatewayThatNamesNoToken(t *testing.T) {
 	s, sec := &fakeStore{}, newFakeSecrets()
 	var log bytes.Buffer
 	rec := connectLogging(t, slog.New(slog.NewTextHandler(&log, nil)), tg, both(), s, sec,
-		`{"provider":"telegram","name":"ops","credentials":{"bot_token":"`+botToken+`"}}`)
+		`{"agent_id":"6f1c2c2e-1111-4a5b-9c3d-0123456789ab","provider":"telegram","name":"ops","credentials":{"bot_token":"`+botToken+`"}}`)
 	// The client wraps a failure with the URL, and the URL holds the token.
 	if strings.Contains(log.String(), botToken) || !strings.Contains(log.String(), "connection reset") {
 		t.Errorf("the log %q quotes the token, or not the failure", log.String())
@@ -210,12 +210,12 @@ func TestAChannelTakesExactlyTheCredentialsItsProviderAsksFor(t *testing.T) {
 	t.Parallel()
 
 	cases := map[string]struct{ body, says string }{
-		"no token":          {`{"provider":"telegram","name":"ops"}`, "credentials.bot_token is required"},
-		"a blank token":     {`{"provider":"telegram","name":"ops","credentials":{"bot_token":"  "}}`, "credentials.bot_token is required"},
-		"a key not asked":   {`{"provider":"telegram","name":"ops","credentials":{"bot_token":"` + botToken + `","bot_username":"me"}}`, "credentials.bot_username is not something"},
-		"custom with some":  {`{"provider":"custom","name":"ops","credentials":{"bot_token":"x"}}`, "takes no credentials"},
-		"not a token shape": {`{"provider":"telegram","name":"ops","credentials":{"bot_token":"x/../y"}}`, "not a Telegram bot token"},
-		"a reply URL":       {`{"provider":"telegram","name":"ops","reply_url":"https://x.example.com","credentials":{"bot_token":"` + botToken + `"}}`, "takes no reply_url"},
+		"no token":          {`{"agent_id":"6f1c2c2e-1111-4a5b-9c3d-0123456789ab","provider":"telegram","name":"ops"}`, "credentials.bot_token is required"},
+		"a blank token":     {`{"agent_id":"6f1c2c2e-1111-4a5b-9c3d-0123456789ab","provider":"telegram","name":"ops","credentials":{"bot_token":"  "}}`, "credentials.bot_token is required"},
+		"a key not asked":   {`{"agent_id":"6f1c2c2e-1111-4a5b-9c3d-0123456789ab","provider":"telegram","name":"ops","credentials":{"bot_token":"` + botToken + `","bot_username":"me"}}`, "credentials.bot_username is not something"},
+		"custom with some":  {`{"agent_id":"6f1c2c2e-1111-4a5b-9c3d-0123456789ab","provider":"custom","name":"ops","credentials":{"bot_token":"x"}}`, "takes no credentials"},
+		"not a token shape": {`{"agent_id":"6f1c2c2e-1111-4a5b-9c3d-0123456789ab","provider":"telegram","name":"ops","credentials":{"bot_token":"x/../y"}}`, "not a Telegram bot token"},
+		"a reply URL":       {`{"agent_id":"6f1c2c2e-1111-4a5b-9c3d-0123456789ab","provider":"telegram","name":"ops","reply_url":"https://x.example.com","credentials":{"bot_token":"` + botToken + `"}}`, "takes no reply_url"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -253,7 +253,7 @@ func TestAProvidersAnswerCannotWidenWhatAChannelHolds(t *testing.T) {
 
 	tg, s, sec := &telegramAPI{status: http.StatusOK}, &fakeStore{}, newFakeSecrets()
 	rec := connect(t, tg, providers{"greedy": greedy{custom.New()}}, s, sec,
-		`{"provider":"greedy","name":"g","credentials":{"token":"mine"}}`)
+		`{"agent_id":"6f1c2c2e-1111-4a5b-9c3d-0123456789ab","provider":"greedy","name":"g","credentials":{"token":"mine"}}`)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("POST = %d %s", rec.Code, rec.Body)
 	}
@@ -299,7 +299,7 @@ func tgChannel(teamID uuid.UUID) db.Channel {
 func TestACustomChannelTakesAReplyURL(t *testing.T) {
 	t.Parallel()
 
-	rec := connect(t, &telegramAPI{}, both(), &fakeStore{}, newFakeSecrets(), `{"provider":"custom","name":"support"}`)
+	rec := connect(t, &telegramAPI{}, both(), &fakeStore{}, newFakeSecrets(), `{"agent_id":"6f1c2c2e-1111-4a5b-9c3d-0123456789ab","provider":"custom","name":"support"}`)
 	if got := decodeCreated(t, rec); rec.Code != http.StatusCreated || !got.TakesReplyURL {
 		t.Errorf("POST = %d, takes_reply_url = %v; want 201 and true", rec.Code, got.TakesReplyURL)
 	}
@@ -320,7 +320,7 @@ func TestABotTelegramWillNotPointAtTheChannelLeavesNoChannel(t *testing.T) {
 			tg := knownBot()
 			tg.methods = map[string]answer{"setWebhook": a}
 			s, sec := &fakeStore{}, newFakeSecrets()
-			rec := connect(t, tg, both(), s, sec, `{"provider":"telegram","name":"ops","credentials":{"bot_token":"`+botToken+`"}}`)
+			rec := connect(t, tg, both(), s, sec, `{"agent_id":"6f1c2c2e-1111-4a5b-9c3d-0123456789ab","provider":"telegram","name":"ops","credentials":{"bot_token":"`+botToken+`"}}`)
 			if rec.Code != http.StatusBadGateway || strings.Contains(rec.Body.String(), botToken) {
 				t.Fatalf("POST = %d %q, want 502 naming no token", rec.Code, rec.Body)
 			}
@@ -353,7 +353,7 @@ func TestWithNoPublicAddressTheBotIsLeftForThePersonToPoint(t *testing.T) {
 			New(discardLogger(), s, a, sec, both(), hookBase, publicOnly, tg.client(), s, pairingOf(s)).
 				Register(mux, api.NewGuard(channelRoutes(t), a, liveTeams{}, discardLogger()))
 			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/teams/"+teamID.String()+"/channels",
-				strings.NewReader(`{"provider":"telegram","name":"ops","credentials":{"bot_token":"`+botToken+`"}}`))
+				strings.NewReader(`{"agent_id":"6f1c2c2e-1111-4a5b-9c3d-0123456789ab","provider":"telegram","name":"ops","credentials":{"bot_token":"`+botToken+`"}}`))
 			req = req.WithContext(auth.WithUser(req.Context(), memberOf(teamID, "admin")))
 			rec := httptest.NewRecorder()
 			mux.ServeHTTP(rec, req)
@@ -457,7 +457,7 @@ func TestAConnectedBotsPrivacyModeIsSaid(t *testing.T) {
 			t.Parallel()
 			s := &fakeStore{}
 			rec := connect(t, tc.tg, both(), s, newFakeSecrets(),
-				`{"provider":"telegram","name":"ops","credentials":{"bot_token":"`+botToken+`"}}`)
+				`{"agent_id":"6f1c2c2e-1111-4a5b-9c3d-0123456789ab","provider":"telegram","name":"ops","credentials":{"bot_token":"`+botToken+`"}}`)
 			if rec.Code != http.StatusCreated || len(s.created) != 1 {
 				t.Fatalf("POST = %d (%s), want the channel made either way", rec.Code, rec.Body)
 			}

@@ -60,6 +60,8 @@ export type Channel = {
   team_id: string;
   provider: string;
   name: string;
+  /** The agent that answers it: its bot's, or a custom channel's default. Absent on the dashboard channel. */
+  agent_id?: string;
   hook_url?: string;
   /** Where the team's replies are posted; absent when none is set. */
   reply_url?: string;
@@ -159,6 +161,8 @@ export type UpdateChannelRequest = {
   answers_in?: AnswersIn;
   /** The word a message must hold to ask it; `""` takes it away. */
   trigger_word?: string;
+  /** Another agent of the team to answer it: its bot's, or a custom channel's default. */
+  agent_id?: string;
 };
 
 /**
@@ -168,6 +172,8 @@ export type UpdateChannelRequest = {
 export type CreateChannelRequest = {
   provider: string;
   name: string;
+  /** The agent that answers it: its bot's, or a custom channel's default. Every channel names one. */
+  agent_id: string;
   signing_secret?: string;
   reply_url?: string;
   /** What the provider asks a person for: Telegram needs `bot_token`. */
@@ -256,7 +262,7 @@ export type MemberChange = { role?: string; name?: string };
 export type Session = {
   id: string;
   channel_id: string | null;
-  /** A dashboard conversation the team's builder answers, rather than its hub. */
+  /** A dashboard conversation the team's builder answers, rather than an agent of the team. */
   builder?: boolean;
   /** The schedule whose own conversation this is; absent on any other. */
   schedule_id?: string;
@@ -357,7 +363,7 @@ export type Run = {
    * brain from before the field sends none.
    */
   waiting_for?: RunWaitingFor | null;
-  /** Started for the team rather than for an agent: its agent is the team's hub. */
+  /** An API run (POST /runs) that named no agent: its agent is the team's hub. No conversation on a channel is the hub's. */
   hub: boolean;
   /** The team's builder, which proposes blueprints and writes nothing. Optional: older brains send none. */
   builder?: boolean;
@@ -426,8 +432,10 @@ export type SayText = {
   text: string;
   /** The same for a retry of the same send, so it is one message. */
   key: string;
-  /** On a new conversation only: the team's builder answers it, not the hub. */
+  /** On a new conversation only: the team's builder answers it. */
   builder?: boolean;
+  /** On a new conversation only, and required there unless `builder`: the agent that answers it. */
+  agent_id?: string;
 };
 
 /**
@@ -1131,7 +1139,7 @@ export type TeamSettings = {
   /** A run compacts at a tenth of its budget, held between these two. */
   compaction_tokens_min: number;
   compaction_tokens_max: number;
-  /** The agent every message reaches first; null for the built-in orchestrator. */
+  /** The agent a run that names none goes to; null for the built-in orchestrator. */
   hub: { id: string; name: string } | null;
   updated_at: string | null;
 };

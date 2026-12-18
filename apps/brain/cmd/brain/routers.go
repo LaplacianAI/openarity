@@ -86,7 +86,7 @@ func newRouters(cfg *config.Config, logger *slog.Logger, d routerDeps) ([]server
 			reachable(cfg.MCPPrivateNetworks), replyClient(reachable(cfg.MCPPrivateNetworks)), d.notices, d.dbStore),
 		skills.New(logger, skillStore{d.dbStore}, d.attachments, d.importer),
 		mcpservers.New(logger, mcpStore{d.dbStore}, d.discoverer, d.secretWriter, mcpservers.Ending{Secrets: d.secretStore, Revoker: d.oauth}),
-		agents.New(logger, agentStore{d.dbStore}, runtime.Loops()),
+		agents.New(logger, agentStore{d.dbStore}, runtime.Loops(), d.authorizer),
 		blueprints.New(logger, blueprintStore{d.dbStore}, d.authorizer, d.attachments,
 			mcpservers.NewRefresher(logger, d.discoverer, mcpStore{d.dbStore}), runtime.Loops()),
 		loops.New(logger, runtime.Loops()),

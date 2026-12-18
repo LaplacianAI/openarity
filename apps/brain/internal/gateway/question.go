@@ -21,27 +21,55 @@ type Questions interface {
 	RequeueAnswered(ctx context.Context, id uuid.UUID) (db.RequeueAnsweredRow, error)
 }
 
+// pendingQuestion is the question m answers: its agent's root's, when that
+// agent has a run at work (root), else, in a person's own chat, one their
+// schedules or watchers ask there. false is none.
+func pendingQuestion(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery, root *uuid.UUID) (db.Question, bool, error) {
+	if root != nil {
+		asked, ok, err := foundQuestion(q.PendingSessionQuestion(ctx, db.PendingSessionQuestionParams{
+			SessionID: s.ID, UserID: m.UserID, RootRunID: *root,
+		}))
+		if ok || err != nil {
+			return asked, ok, err
+		}
+	}
+	if s.ScheduleID != nil || s.WatcherID != nil || s.ProviderRef == nil {
+		return db.Question{}, false, nil
+	}
+	return foundQuestion(q.PendingAutomationQuestion(ctx, db.PendingAutomationQuestionParams{
+		ChannelID: ch.ID, ProviderRef: *s.ProviderRef, UserID: m.UserID,
+	}))
+}
+
+// foundQuestion is a question lookup as found or not: pgx.ErrNoRows is none.
+func foundQuestion(asked db.Question, err error) (db.Question, bool, error) {
+	switch {
+	case err == nil:
+		return asked, true, nil
+	case errors.Is(err, pgx.ErrNoRows):
+		return db.Question{}, false, nil
+	}
+	return db.Question{}, false, err
+}
+
 // answerQuestion is a message that answers what a run asked its person: the
 // oldest question still waiting in this conversation for its sender, as a
 // run asks the person it runs for and nobody else in a group answers it, or, in a person's own
 // chat with none, the oldest their schedules or watchers ask there, whose
-// runs are in conversations of their own. The message is the answer, not a
+// runs are in conversations of their own. A conversation's question is only
+// the one root's that works for the agent the message is for; root is nil
+// when that agent has none at work. The message is the answer, not a
 // steer and not a run's input, and gives up nothing else the tree waits for.
 // It is left unmarked, neither asking nor a tap's answer, so it stays in the
 // conversation as what they wrote, and no run takes it. false is no question
 // it answers.
-func answerQuestion(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery, messageID uuid.UUID) (outcome, bool, error) {
-	asked, err := q.PendingSessionQuestion(ctx, db.PendingSessionQuestionParams{SessionID: s.ID, UserID: m.UserID})
-	if errors.Is(err, pgx.ErrNoRows) && s.ScheduleID == nil && s.WatcherID == nil && s.ProviderRef != nil {
-		asked, err = q.PendingAutomationQuestion(ctx, db.PendingAutomationQuestionParams{
-			ChannelID: ch.ID, ProviderRef: *s.ProviderRef, UserID: m.UserID,
-		})
-	}
-	switch {
-	case errors.Is(err, pgx.ErrNoRows):
-		return outcome{}, false, nil
-	case err != nil:
+func answerQuestion(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery, messageID uuid.UUID, root *uuid.UUID) (outcome, bool, error) {
+	asked, found, err := pendingQuestion(ctx, q, ch, s, m, root)
+	if err != nil {
 		return outcome{}, false, fmt.Errorf("questions waiting for %s: %w", m.UserID, err)
+	}
+	if !found {
+		return outcome{}, false, nil
 	}
 
 	// Under the root's session, as every writer of a run takes it: the

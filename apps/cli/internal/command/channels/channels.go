@@ -88,7 +88,7 @@ func newListCmd(opts *cli.Options) *cobra.Command {
 func newCreateCmd(opts *cli.Options) *cobra.Command {
 	var provider, replyURL, answersIn, triggerWord string
 	var secretStdin, noNotify bool
-	var credentialStdin, secretFile string
+	var credentialStdin, secretFile, agent string
 
 	cmd := &cobra.Command{
 		Use:   "create <team> <name>",
@@ -101,21 +101,24 @@ func newCreateCmd(opts *cli.Options) *cobra.Command {
 			"When the provider issues its own, such as Meta's App Secret, pass\n" +
 			"--secret-stdin and pipe it in:\n\n" +
 			"    printf %s \"$APP_SECRET\" | oa channels create platform hooks \\\n" +
-			"        --provider custom --secret-stdin\n\n" +
+			"        --provider custom --agent triage --secret-stdin\n\n" +
 			"A provider that needs a credential of its own, such as Telegram's bot\n" +
 			"token, takes it with --credential-stdin NAME, which reads that one\n" +
 			"value from stdin:\n\n" +
 			"    printf %s \"$BOT_TOKEN\" | oa channels create platform bot \\\n" +
-			"        --provider telegram --credential-stdin bot_token\n\n" +
+			"        --provider telegram --agent triage --credential-stdin bot_token\n\n" +
 			"It cannot be combined with --secret-stdin: there is one stdin. A\n" +
 			"provider that needs both, as Slack does, takes the signing secret\n" +
 			"from a file with --secret-file instead:\n\n" +
 			"    printf %s \"$SLACK_BOT_TOKEN\" | oa channels create platform acme \\\n" +
-			"        --provider slack --credential-stdin bot_token \\\n" +
+			"        --provider slack --agent triage --credential-stdin bot_token \\\n" +
 			"        --secret-file <(printf %s \"$SLACK_SIGNING_SECRET\")\n\n" +
 			"There is deliberately no --secret flag. Arguments are readable by\n" +
 			"every process on the machine through ps, and they land in shell\n" +
 			"history.\n\n" +
+			"--agent, required, is the agent that answers the channel, by name or\n" +
+			"id: its bot's, or a custom channel's default. Every channel names one;\n" +
+			"the team's hub answers no channel.\n\n" +
 			"--answers-in says where the channel answers: everywhere (the default:\n" +
 			"direct chats, and groups where it is mentioned), groups, or direct.\n\n" +
 			"--trigger-word, WhatsApp only, is the word a message must hold to ask\n" +
@@ -123,7 +126,7 @@ func newCreateCmd(opts *cli.Options) *cobra.Command {
 			"mention of the number no longer does. On your own number you call it\n" +
 			"from any chat by typing the word. For a WhatsApp number that is also\n" +
 			"your own:\n\n" +
-			"    oa channels create platform mine --provider whatsapp \\\n" +
+			"    oa channels create platform mine --provider whatsapp --agent triage \\\n" +
 			"        --trigger-word @Fduv --no-notify-strangers\n\n" +
 			"answers only a message holding the word, and tells nobody waiting\n" +
 			"anything.",
@@ -135,6 +138,9 @@ func newCreateCmd(opts *cli.Options) *cobra.Command {
 			}
 			if strings.TrimSpace(provider) == "" {
 				return fmt.Errorf("--provider cannot be empty — it says which adapter parses this channel")
+			}
+			if strings.TrimSpace(agent) == "" {
+				return fmt.Errorf("--agent is required — every channel names the agent that answers it (see oa agents list)")
 			}
 
 			body := client.CreateChannelJSONRequestBody{
@@ -202,6 +208,9 @@ func newCreateCmd(opts *cli.Options) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if body.AgentID, err = cli.ResolveAgent(cmd.Context(), api, team, strings.TrimSpace(agent)); err != nil {
+				return err
+			}
 
 			ch, err := cli.Created(api.CreateChannelWithResponse(cmd.Context(), team, body))
 			if err != nil {
@@ -258,6 +267,7 @@ func newCreateCmd(opts *cli.Options) *cobra.Command {
 		"read the value of the named credential, such as bot_token, from stdin")
 	cmd.Flags().StringVar(&answersIn, "answers-in", "", "where it answers: everywhere, groups or direct")
 	cmd.Flags().StringVar(&triggerWord, "trigger-word", "", "the word a message must hold to ask it, such as @Fduv (WhatsApp)")
+	cmd.Flags().StringVar(&agent, "agent", "", "the agent that answers the channel, by name or id (required)")
 	cmd.Flags().BoolVar(&noNotify, "no-notify-strangers", false, "tell a sender nobody has let in nothing")
 	cmd.Flags().StringVar(&replyURL, "reply-url", "",
 		"where the team's replies to this channel's conversations are posted")
@@ -267,7 +277,7 @@ func newCreateCmd(opts *cli.Options) *cobra.Command {
 }
 
 func newUpdateCmd(opts *cli.Options) *cobra.Command {
-	var replyURL, replyMode, answersIn, triggerWord string
+	var replyURL, replyMode, answersIn, triggerWord, agent string
 	var noReplyURL, notify, noNotify bool
 
 	cmd := &cobra.Command{
@@ -291,7 +301,10 @@ func newUpdateCmd(opts *cli.Options) *cobra.Command {
 			"where it is mentioned), groups, or direct. Outside it a message asks\n" +
 			"nothing: no answer, and no stranger queued or told.\n\n" +
 			"--trigger-word, WhatsApp only, sets the word a message must hold to ask\n" +
-			"it, such as @Fduv; --trigger-word \"\" takes it away.",
+			"it, such as @Fduv; --trigger-word \"\" takes it away.\n\n" +
+			"--agent gives the channel another agent to answer it, by name or id:\n" +
+			"its bot's, or a custom channel's default. Not the dashboard channel,\n" +
+			"where each conversation is started with its own.",
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			setURL := cmd.Flags().Changed("reply-url")
@@ -304,8 +317,12 @@ func newUpdateCmd(opts *cli.Options) *cobra.Command {
 			setMode := cmd.Flags().Changed("reply-mode")
 			setWhere := cmd.Flags().Changed("answers-in")
 			setWord := cmd.Flags().Changed("trigger-word")
-			if !setURL && !noReplyURL && !notify && !noNotify && !setMode && !setWhere && !setWord {
-				return fmt.Errorf("pass --reply-url, --no-reply-url, --notify-strangers, --no-notify-strangers, --reply-mode, --answers-in or --trigger-word")
+			setAgent := cmd.Flags().Changed("agent")
+			if setAgent && strings.TrimSpace(agent) == "" {
+				return fmt.Errorf("--agent cannot be empty — name the agent that answers the channel (see oa agents list)")
+			}
+			if !setURL && !noReplyURL && !notify && !noNotify && !setMode && !setWhere && !setWord && !setAgent {
+				return fmt.Errorf("pass --reply-url, --no-reply-url, --notify-strangers, --no-notify-strangers, --reply-mode, --answers-in, --trigger-word or --agent")
 			}
 			mode := client.UpdateChannelRequestReplyMode(replyMode)
 			if setMode && !mode.Valid() {
@@ -353,6 +370,13 @@ func newUpdateCmd(opts *cli.Options) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if setAgent {
+				id, err := cli.ResolveAgent(cmd.Context(), api, team, strings.TrimSpace(agent))
+				if err != nil {
+					return err
+				}
+				body.AgentID = &id
+			}
 
 			ch, err := cli.Result(api.UpdateChannelWithResponse(cmd.Context(), team, channel, body))
 			if err != nil {
@@ -384,6 +408,15 @@ func newUpdateCmd(opts *cli.Options) *cobra.Command {
 					if body.TriggerWord != nil {
 						what = append(what, opts.Styles.Muted.Render(triggerWords(ch.TriggerWord)))
 					}
+					if body.AgentID != nil {
+						// Who answers now, by the agent's own name, read back
+						// only for this table: its id when that fails.
+						answerer := body.AgentID.String()
+						if a, err := cli.Result(api.GetAgentWithResponse(cmd.Context(), team, *body.AgentID)); err == nil {
+							answerer = a.Name
+						}
+						what = append(what, opts.Styles.Muted.Render("answered by ")+cli.Safe(answerer))
+					}
 					table.Row(opts.Styles.OK.Render("updated"), opts.Styles.Value.Render(ch.Name),
 						strings.Join(what, opts.Styles.Muted.Render("; ")))
 				},
@@ -398,6 +431,7 @@ func newUpdateCmd(opts *cli.Options) *cobra.Command {
 	cmd.Flags().StringVar(&answersIn, "answers-in", "", "where it answers: everywhere, groups or direct")
 	cmd.Flags().StringVar(&triggerWord, "trigger-word", "", `the word a message must hold to ask it, such as @Fduv; "" takes it away (WhatsApp)`)
 	cmd.Flags().StringVar(&replyMode, "reply-mode", "", "final: the answer alone; events: each step, then the answer")
+	cmd.Flags().StringVar(&agent, "agent", "", "another agent to answer the channel, by name or id")
 	return cmd
 }
 

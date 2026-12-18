@@ -16,7 +16,6 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api/mcpservers"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/auth"
-	"github.com/LaplacianAI/openarity/apps/brain/internal/authz"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
@@ -28,10 +27,6 @@ const (
 	// text the model wrote, so a megabyte is far more than one needs.
 	maxProposalBytes = 1 << 20
 )
-
-// readEveryConversation is the permission that sees every direct session, as
-// the runs API uses it.
-const readEveryConversation = authz.Action("session:read_all")
 
 type Proposals interface {
 	CountRunProposals(ctx context.Context, runID uuid.UUID) (int64, error)
@@ -448,10 +443,5 @@ func (h *handler) blueprintOf(w http.ResponseWriter, r *http.Request, row db.Pro
 }
 
 func (h *handler) moderates(r *http.Request, teamID uuid.UUID) bool {
-	ok, err := h.authz.Can(r.Context(), api.Caller(r), readEveryConversation, authz.Resource{TeamID: teamID})
-	if err != nil {
-		h.logger.ErrorContext(r.Context(), "failed to check "+string(readEveryConversation), "error", err, "team_id", teamID)
-		return false
-	}
-	return ok
+	return api.Can(r, h.logger, h.authz, api.Caller(r), teamID, api.ReadEveryConversation)
 }

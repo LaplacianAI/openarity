@@ -26,9 +26,12 @@ func TestAReceivedMessageIsTakenByItsChannelsScope(t *testing.T) {
 	s, sink := newFakeSenders(), &fakeSink{}
 	r := NewReceiver(slog.New(slog.NewTextHandler(io.Discard, nil)), s, reg, sink, nil)
 	p, _ := reg.Get("chat")
-	ch := db.Channel{ID: uuid.New(), TeamID: uuid.New(), AnswersIn: string(AnswersInGroups), TriggerWord: new("@Fduv")}
+	agent := uuid.New()
+	tg := botTarget(AnswersInGroups, new("@Fduv"))
+	tg.Bot.AgentID = &agent
+	ch := tg.Channel
 
-	if err := r.Receive(t.Context(), p, ch, []Inbound{message("u-new", "Asha")}, noFiles); err != nil {
+	if err := r.Receive(t.Context(), p, tg, []Inbound{message("u-new", "Asha")}, noFiles); err != nil {
 		t.Fatalf("Receive: %v", err)
 	}
 	if len(s.recorded) != 0 {
@@ -36,11 +39,41 @@ func TestAReceivedMessageIsTakenByItsChannelsScope(t *testing.T) {
 	}
 
 	s.link(ch.ID, "u-1", uuid.New())
-	if err := r.Receive(t.Context(), p, ch, []Inbound{message("u-1", "Asha")}, noFiles); err != nil {
+	if err := r.Receive(t.Context(), p, tg, []Inbound{message("u-1", "Asha")}, noFiles); err != nil {
 		t.Fatalf("Receive: %v", err)
 	}
 	if sink.channel.AnswersIn != AnswersInGroups || sink.channel.TriggerWord != "@Fduv" || sink.channel.ID != ch.ID {
-		t.Errorf("the inbox was handed %+v; want the channel with its scope and its word", sink.channel)
+		t.Errorf("the inbox was handed %+v; want the channel with its bot's scope and word", sink.channel)
+	}
+	if sink.channel.BotID == nil || *sink.channel.BotID != tg.Bot.ID ||
+		sink.channel.AgentID == nil || *sink.channel.AgentID != agent {
+		t.Errorf("the inbox was handed bot %v and agent %v; want the bot it was sent to and its agent",
+			sink.channel.BotID, sink.channel.AgentID)
+	}
+}
+
+// A channel with no bots, a custom one, is answered by the agent it names:
+// the inbox is handed that agent and no bot.
+func TestABotlessChannelIsAnsweredByItsDefaultAgent(t *testing.T) {
+	t.Parallel()
+
+	reg, err := NewRegistry(stubProvider{name: "chat"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, sink := newFakeSenders(), &fakeSink{}
+	r := NewReceiver(slog.New(slog.NewTextHandler(io.Discard, nil)), s, reg, sink, nil)
+	p, _ := reg.Get("chat")
+	agent := uuid.New()
+	tg := Target{Channel: db.Channel{ID: uuid.New(), TeamID: uuid.New(), Provider: "chat", DefaultAgentID: &agent}}
+	s.link(tg.Channel.ID, "u-1", uuid.New())
+
+	if err := r.Receive(t.Context(), p, tg, []Inbound{message("u-1", "Asha")}, noFiles); err != nil {
+		t.Fatalf("Receive: %v", err)
+	}
+	if sink.channel.BotID != nil || sink.channel.AgentID == nil || *sink.channel.AgentID != agent {
+		t.Errorf("the inbox was handed bot %v and agent %v; want no bot and the channel's agent %s",
+			sink.channel.BotID, sink.channel.AgentID, agent)
 	}
 }
 
@@ -56,14 +89,15 @@ func TestADeliveryWhoseSenderMovedIsResolvedAgainOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	p, _ := reg.Get("chat")
-	ch := db.Channel{ID: uuid.New(), TeamID: uuid.New(), AnswersIn: string(AnswersInDirect)}
+	tg := botTarget(AnswersInDirect, nil)
+	ch := tg.Channel
 	fetches := 0
 	files := func(context.Context, []Attachment) ([]Stored, []string) { fetches++; return nil, nil }
 
 	s, sink := newFakeSenders(), &fakeSink{first: ErrSenderGone}
 	s.link(ch.ID, "u-1", uuid.New())
 	r := NewReceiver(slog.New(slog.NewTextHandler(io.Discard, nil)), s, reg, sink, nil)
-	if err := r.Receive(t.Context(), p, ch, []Inbound{message("u-1", "Asha")}, files); err != nil {
+	if err := r.Receive(t.Context(), p, tg, []Inbound{message("u-1", "Asha")}, files); err != nil {
 		t.Fatalf("Receive: %v", err)
 	}
 	if len(sink.batches) != 2 || fetches != 1 {
@@ -72,7 +106,16 @@ func TestADeliveryWhoseSenderMovedIsResolvedAgainOnce(t *testing.T) {
 
 	sink = &fakeSink{err: ErrSenderGone}
 	r = NewReceiver(slog.New(slog.NewTextHandler(io.Discard, nil)), s, reg, sink, nil)
-	if err := r.Receive(t.Context(), p, ch, []Inbound{message("u-1", "Asha")}, files); !errors.Is(err, ErrSenderGone) || len(sink.batches) != 2 {
+	if err := r.Receive(t.Context(), p, tg, []Inbound{message("u-1", "Asha")}, files); !errors.Is(err, ErrSenderGone) || len(sink.batches) != 2 {
 		t.Errorf("moved twice: %v after %d tries; want ErrSenderGone after two", err, len(sink.batches))
 	}
+}
+
+// botTarget is a channel and its bot, of the channel's id, answering where
+// and called by word.
+func botTarget(where AnswersIn, word *string) Target {
+	ch := db.Channel{ID: uuid.New(), TeamID: uuid.New(), Provider: "chat", NotifyStrangers: true}
+	return Target{Channel: ch, Bot: &db.Bot{
+		ID: ch.ID, TeamID: ch.TeamID, ChannelID: ch.ID, AnswersIn: string(where), TriggerWord: word,
+	}}
 }

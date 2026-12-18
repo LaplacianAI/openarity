@@ -171,11 +171,12 @@ LAN_IP=$(hostname -I | cut -d' ' -f1)   # Linux
 echo "$LAN_IP"
 ```
 
-Put it in `deployment/.env`. Every published port moves with it, and the
-compose files still default to loopback for anyone who does not set it:
+Put it in `deployment/.env`, as the address `LAN_IP` holds. Every published
+port moves with it, and the compose files still default to loopback for anyone
+who does not set it:
 
 ```sh
-BIND_ADDR=<your LAN address>
+BIND_ADDR=192.168.1.20
 ```
 
 This does expose authentik and Postgres to your network for as long as the
@@ -212,7 +213,7 @@ The UI works, but three fields decide whether login succeeds and two of them
 are easy to miss. Doing it over the API makes them explicit:
 
 ```sh
-TOKEN=<AUTHENTIK_BOOTSTRAP_TOKEN>
+TOKEN=$(sed -n 's/^AUTHENTIK_BOOTSTRAP_TOKEN=//p' .env | tail -1)
 HOST=http://$LAN_IP:9000
 
 # The flows and the signing certificate authentik ships with.
@@ -235,9 +236,11 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/
     "redirect_uris": [{"matching_mode": "strict", "url": "http://localhost:8080/callback"}]
   }'
 
+# The application, for the pk the provider call printed.
+PROVIDER=0
 curl -s -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   "$HOST/api/v3/core/applications/" \
-  -d '{"name": "Openarity", "slug": "openarity", "provider": <provider pk>}'
+  -d '{"name": "Openarity", "slug": "openarity", "provider": '"$PROVIDER"'}'
 ```
 
 The three that matter:
@@ -267,10 +270,12 @@ curl -s "$HOST/application/o/openarity/.well-known/openid-configuration" | jq .i
 ```sh
 # Unquoted heredoc: $LAN_IP has to expand, because compose reads .env
 # literally and would take the variable name as the address.
+CLIENT_ID=$(curl -s -H "Authorization: Bearer $TOKEN" \
+  "$HOST/api/v3/providers/oauth2/?name=openarity" | jq -r '.results[0].client_id')
 cat >> .env <<EOF
 OPENARITY_OIDC_ENABLED=true
 OPENARITY_OIDC_ISSUER=http://$LAN_IP:9000/application/o/openarity/
-OPENARITY_OIDC_AUDIENCE=<the provider's client ID>
+OPENARITY_OIDC_AUDIENCE=$CLIENT_ID
 OPENARITY_SUPER_ADMINS=akadmin
 OPENARITY_DEV_TOKEN=
 EOF
@@ -537,7 +542,7 @@ key, and so does a provider reached directly:
 
 ```sh
 OPENARITY_EMBEDDING_BASE_URL=https://api.openai.com/v1
-OPENARITY_EMBEDDING_API_KEY=<the key>
+OPENARITY_EMBEDDING_API_KEY=sk-your-key
 OPENARITY_EMBEDDING_MODEL=text-embedding-3-small
 OPENARITY_EMBEDDING_DIMENSIONS=1536    # the model's own width; the brain does not ask for a shorter one
 ```
@@ -578,9 +583,11 @@ about a minute and a half of the worker starting, and one a minute after that.
 
 ### Rebuilding
 
+Every team, or one, with `TEAM_ID` set to its id:
+
 ```sh
 docker compose -f docker-compose.yml run --rm --no-deps brain graph rebuild
-docker compose -f docker-compose.yml run --rm --no-deps brain graph rebuild --team <id>
+docker compose -f docker-compose.yml run --rm --no-deps brain graph rebuild --team "$TEAM_ID"
 ```
 
 A rebuild drops a team's graph and builds it again from Postgres, embedding
@@ -602,12 +609,12 @@ Two things the worker's log says, and what they mean:
 
 The hub's `web_search` asks the provider a team chooses in its settings:
 Brave, Tavily or Firecrawl with a key, or a SearXNG of your own with none.
-`make searxng` runs one:
+`make searxng` runs one, here for the team `platform`:
 
 ```sh
 openssl rand -hex 32                      # SEARXNG_SECRET in .env
 make searxng
-oa teams settings set <team> --search searxng --search-url http://searxng:8080
+oa teams settings set platform --search searxng --search-url http://searxng:8080
 ```
 
 The worker refuses to dial a private address unless
@@ -829,6 +836,108 @@ helm install authentik authentik/authentik -f your-values.yaml
 
 The brain's side is the same three settings as above, in `configmap.yaml`.
 
+## Upgrade notes
+
+Most releases need nothing beyond deploying the new image: a migration adds
+before it takes away, so a new brain can roll beside an old one. A release
+that cannot is listed here, newest first, with what to do.
+
+### Upgrading across 20261231093300
+
+`20261231093300` drops `channels.answers_in` and `channels.trigger_word`,
+which a brain from before it reads and writes on every channel, and
+`20261231093650` makes every bot and custom channel name an agent, which an
+older brain does not. Stop every process running the old image (`brain`,
+`worker`, and `whatsapp` where it runs), migrate, then start the new image.
+Do not roll it.
+
+Before it, on the schema as it is, the first query must return no rows: each
+team it lists stops `20261231093650` until its channels have an agent
+(`team_settings.hub_agent_id` is enough). The second is advisory: each team
+it lists may have old dashboard conversations that `20261231093655` leaves
+with no agent, answered by nobody and told so. Give it a hub agent first to
+keep them answered.
+
+```sql
+SELECT t.id FROM teams t
+LEFT JOIN team_settings s ON s.team_id = t.id
+WHERE s.hub_agent_id IS NULL
+  AND (t.deleted_at IS NULL OR NOT EXISTS (SELECT 1 FROM agents a WHERE a.team_id = t.id))
+  AND EXISTS (SELECT 1 FROM channels c WHERE c.team_id = t.id AND c.provider <> 'dashboard');
+
+SELECT DISTINCT x.team_id FROM sessions x
+JOIN channels c ON c.id = x.channel_id AND c.provider = 'dashboard'
+LEFT JOIN team_settings s ON s.team_id = x.team_id
+WHERE s.hub_agent_id IS NULL AND NOT x.builder
+  AND x.schedule_id IS NULL AND x.watcher_id IS NULL;
+```
+
+From then on a team's hub agent answers its channels as itself, not as the
+hub: `delegate` to the whole team, `plan`, the web and browser tools and
+scheduling come only from its own settings (`delegation: team`, `web`,
+`browser`, `schedule`). Give it those before the upgrade if its channels
+relied on them.
+
+With compose, from the repository's root, have the new image before
+stopping anything. The services in
+`docker-compose.yml` are built (`build:`, no `image:`), and `run` and `up`
+reuse whatever image is already built, so building first keeps an old brain
+from starting on the new schema and the migration from running the old
+code:
+
+```sh
+export COMPOSE_FILE=deployment/docker-compose.yml COMPOSE_PROFILES=brain,whatsapp
+docker compose build migrate brain worker whatsapp
+docker compose stop brain worker whatsapp
+docker compose run --rm migrate
+docker compose up -d brain worker whatsapp
+```
+
+From the published image, add the image file. It pulls on every step, so
+pin `BRAIN_TAG` first, as `deploy.sh` pins a digest: with `latest`, a merge
+between two steps would run the migration and the brain from different
+images. The tag is `sha-` and a full 40-character commit, which the recipe
+below holds as a placeholder: put in the release's commit. Only a commit to
+`main` that touched what the image is built from publishes one (see
+[Images](#images)); when the release's did not, use the last one before it
+that did.
+
+```sh
+export COMPOSE_FILE=deployment/docker-compose.yml:deployment/docker-compose.image.yml
+export COMPOSE_PROFILES=brain,whatsapp BRAIN_TAG=sha-0123456789abcdef0123456789abcdef01234567
+docker compose pull migrate brain worker whatsapp
+docker compose stop brain worker whatsapp
+docker compose run --rm migrate
+docker compose up -d brain worker whatsapp
+```
+
+Leave `whatsapp` out, of the services and of `COMPOSE_PROFILES`, where it
+does not run.
+
+On Kubernetes, the brain's init container migrates as each pod starts; the
+worker has none, so it starts once the brain is up:
+
+```sh
+kubectl scale deploy/brain deploy/brain-worker --replicas=0
+kubectl apply -f deployment/k8s/deployment.yaml
+kubectl rollout status deploy/brain
+kubectl apply -f deployment/k8s/worker.yaml
+```
+
+`deployment/staging/deploy.sh` stops nothing first: it migrates, then
+recreates the brain, the worker and the WhatsApp process. The old image keeps
+serving from the migration until the recreate, on the new schema, so a
+channel's message in that window can fail; the platforms that retry deliver
+it again.
+
+Afterwards, every channel of a provider with bots has one:
+
+```sql
+SELECT c.id, c.provider FROM channels c
+WHERE c.provider NOT IN ('custom', 'dashboard')
+  AND NOT EXISTS (SELECT 1 FROM bots b WHERE b.channel_id = c.id);
+```
+
 ## What is not here yet
 
 A HorizontalPodAutoscaler, a PodDisruptionBudget, a NetworkPolicy, and an
@@ -844,8 +953,9 @@ signs in only over HTTPS, or at 127.0.0.1.
 
 ## Images
 
-Every push to `main` that touches the brain publishes one, built from the
-`Dockerfile` here by
+Every push to `main` that touches what the image is built from (the brain,
+the dashboard, the SDKs, the sandbox and their Dockerfiles: the workflow's
+`paths`) publishes one, built from the `Dockerfile` here by
 [`publish-image.yml`](../.github/workflows/publish-image.yml):
 
 ```text

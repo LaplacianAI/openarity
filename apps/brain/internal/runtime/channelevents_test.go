@@ -179,6 +179,16 @@ func channelRun(t *testing.T, mode string) (*store.Store, db.Run) {
 		team.ID, mode).Scan(&channelID); err != nil {
 		t.Fatalf("insert channel: %v", err)
 	}
+	// A Telegram channel has its bot, of the channel's id, speaking for an
+	// agent: every bot names one.
+	if _, err := raw.Exec(t.Context(), `
+		WITH a AS (
+			INSERT INTO agents (team_id, name, model_name, max_tokens, pattern, max_steps)
+			VALUES ($2, 'answerer-' || $1::uuid::text, 'test/model', 1024, 'react', 5) RETURNING id)
+		INSERT INTO bots (id, team_id, channel_id, name, agent_id) SELECT $1::uuid, $2, $1::uuid, 'bot', a.id FROM a`,
+		channelID, team.ID); err != nil {
+		t.Fatalf("insert bot: %v", err)
+	}
 	if err := raw.QueryRow(t.Context(), `
 		INSERT INTO sessions (team_id, channel_id, provider_ref, kind) VALUES ($1, $2, '42', 'direct') RETURNING id`,
 		team.ID, channelID).Scan(&sessionID); err != nil {

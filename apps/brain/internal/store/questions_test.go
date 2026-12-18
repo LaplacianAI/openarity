@@ -128,7 +128,7 @@ func TestWhichQuestionAMessageAnswers(t *testing.T) {
 	older := ask(t, s, root.ID, "c1", "First?")
 	ask(t, s, root.ID, "c2", "Second?")
 	pending := func(user uuid.UUID) (db.Question, error) {
-		return s.PendingSessionQuestion(t.Context(), db.PendingSessionQuestionParams{SessionID: c.session.ID, UserID: user})
+		return s.PendingSessionQuestion(t.Context(), db.PendingSessionQuestionParams{SessionID: c.session.ID, UserID: user, RootRunID: root.ID})
 	}
 	if got, err := pending(c.user); err != nil || got.ID != older.ID {
 		t.Errorf("PendingSessionQuestion = %v, %v; want the oldest", got.ID, err)
@@ -137,6 +137,13 @@ func TestWhichQuestionAMessageAnswers(t *testing.T) {
 	// message in the same conversation answers nothing.
 	if _, err := pending(insertUser(t, s, testIssuer, "ask-which-member")); !errors.Is(err, pgx.ErrNoRows) {
 		t.Errorf("another member answers the run's question: %v", err)
+	}
+	// Nor is it a message for another agent's run in the conversation: the
+	// root named is the one at work for the agent the message is for.
+	if _, err := s.PendingSessionQuestion(t.Context(), db.PendingSessionQuestionParams{
+		SessionID: c.session.ID, UserID: c.user, RootRunID: uuid.New(),
+	}); !errors.Is(err, pgx.ErrNoRows) {
+		t.Errorf("a message for another agent's run answers this run's question: %v", err)
 	}
 	exec(t, s, `UPDATE questions SET expires_at = now() - interval '1 second' WHERE id = '`+older.ID.String()+`'`)
 	if got, _ := pending(c.user); got.ID == older.ID {
