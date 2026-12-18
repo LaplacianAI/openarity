@@ -20,12 +20,13 @@ import {
   sendSessionMessage,
 } from "@/api";
 import { ApiError, nextCursorOf } from "@/api/client";
+import { type LinkedTeam, useLinkedTeam } from "@/api/linked-team";
 import { TEAM_SETTINGS, usePermissions } from "@/api/permissions";
-import { type LinkedTeam, useAuthConfig, useLinkedTeam, useMe } from "@/api/session";
+import { useAuthConfig, useMe } from "@/api/session";
 import type { Attachment, Page, Run, Session } from "@/api/types";
 import { useChoose } from "@/components/choose";
 import { Composer } from "@/components/composer";
-import { ConversationView, type Surfaces } from "@/components/conversation-view";
+import { ConversationView, type Surfaces, useFoundApp } from "@/components/conversation-view";
 import { Time } from "@/components/facts";
 import { saveDownload } from "@/components/file-chip";
 import { isLive, RunDetail } from "@/components/run-detail";
@@ -349,7 +350,7 @@ function teamGate(linked: LinkedTeam): ReactNode | null {
       return (
         <EmptyState
           title="Not in your teams"
-          body="This conversation is in a team you are not in. Someone in that team can add you."
+          body="This conversation is in a team you are not in, or one that no longer exists. If it is a team you should be in, someone in it can add you."
           action={
             <Button asChild variant="outline">
               <Link to="/ui/sessions">Your sessions</Link>
@@ -456,6 +457,7 @@ function Conversation({
   // up, or the window on a phone.
   const tablet = useMediaQuery("(min-width: 48rem)");
   const follow = useFollowEnd(body, c, pane ? "pane" : tablet ? "sheet" : "window");
+  const found = useFoundApp(focusApp, appFound, follow.leave);
   const feedbackOn = useCanGiveFeedback(teamId);
   const writing = (
     <Writing
@@ -500,11 +502,7 @@ function Conversation({
               people={{ nameOf, me }}
               surfaces={surfaces}
               apps={apps}
-              found={
-                focusApp && appFound
-                  ? { ref: focusApp, held: appFound, onFound: follow.leave }
-                  : undefined
-              }
+              found={found}
               afterRun={(id) =>
                 // A delegate's run is not the answer; only the run a person's message got is rated.
                 feedbackOn && c.runs[id]?.parent === null && c.runs[id]?.status === "succeeded" ? (

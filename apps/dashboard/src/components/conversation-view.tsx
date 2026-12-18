@@ -18,7 +18,7 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 
 import type { Run, SessionEventFile } from "@/api/types";
 import { AppInWords, AppView } from "@/components/app-view";
@@ -414,7 +414,7 @@ function RunTurnView({
             ) : e.kind === "app" ? (
               <li
                 key={e.app.ref}
-                ref={foundRef(found, e.app.ref)}
+                ref={found?.ref === e.app.ref ? found.attach : undefined}
                 data-shown-app
                 data-app-ref={e.app.ref}
                 // Where the link pointed, for anyone not seeing the mark.
@@ -917,21 +917,34 @@ function readsWhen(run: RunTurn): string {
  * The screen a link names, to be found once in the page's life: `held` is
  * kept by the page, which outlives this view (drawn again when the tab or the
  * layout changes), so a view drawn again does not scroll or flash again.
+ * `attach` is the ref its item takes; made once by `useFoundApp`.
  */
 export type FoundApp = {
   ref: string;
-  held: { ref: string | null };
-  /** It was found: the conversation stops following its end, so what arrives later leaves the reader there. */
-  onFound?: () => void;
+  attach: (el: HTMLElement | null) => void;
 };
 
-/** A ref for the screen's place in the conversation: found as it is drawn, not searched for. */
-function foundRef(found: FoundApp | undefined, ref: string) {
-  if (!found || found.ref !== ref) return undefined;
-  return (el: HTMLElement | null) => {
-    if (!el || found.held.ref === found.ref) return;
-    found.held.ref = found.ref;
-    found.onFound?.();
-    markFound(el);
-  };
+/**
+ * The screen a link names, as the conversation's items take it: found once
+ * for `held`, then the conversation stops following its end (`onFound`), so
+ * what arrives later leaves the reader there. Focus goes to it too, so the
+ * keyboard and a screen reader start where the link pointed.
+ */
+export function useFoundApp(
+  ref: string | undefined,
+  held: { ref: string | null } | undefined,
+  onFound: () => void,
+): FoundApp | undefined {
+  return useMemo(() => {
+    if (!ref || !held) return undefined;
+    return {
+      ref,
+      attach: (el: HTMLElement | null) => {
+        if (!el || held.ref === ref) return;
+        held.ref = ref;
+        onFound();
+        markFound(el, { focus: true });
+      },
+    };
+  }, [ref, held, onFound]);
 }
