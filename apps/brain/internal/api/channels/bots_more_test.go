@@ -298,7 +298,8 @@ func TestABotsListPagesAndShowsNoSecret(t *testing.T) {
 
 	ch := channelOf("telegram")
 	s, sec := &fakeStore{channels: []db.Channel{ch}}, newFakeSecrets()
-	s.keep(&db.Bot{ID: uuid.New(), TeamID: ch.TeamID, ChannelID: ch.ID, Name: "billing", CreatedAt: time.Now()})
+	billing := uuid.New()
+	s.keep(&db.Bot{ID: billing, TeamID: ch.TeamID, ChannelID: ch.ID, Name: "billing", CreatedAt: time.Now()})
 	sec.put[gateway.BotSecretPath(ch.TeamID, ch.ID)] = map[string]string{telegram.KeyBotToken: botToken}
 	rec := botCall(t, knownBot(), s, sec, admin(ch), http.MethodGet, botsPath(ch)+"?limit=1", "")
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"next_cursor"`) || strings.Contains(rec.Body.String(), botToken) {
@@ -306,6 +307,10 @@ func TestABotsListPagesAndShowsNoSecret(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), `"provider":"telegram"`) {
 		t.Errorf("GET %s, want each bot's provider its channel's", rec.Body)
+	}
+	if rec := botCall(t, knownBot(), s, sec, admin(ch), http.MethodGet, botPath(ch, billing), ""); rec.Code != http.StatusOK ||
+		!strings.Contains(rec.Body.String(), `"provider":"telegram"`) {
+		t.Errorf("GET one bot = %d %s, want its provider its channel's", rec.Code, rec.Body)
 	}
 	if rec := botCall(t, knownBot(), s, sec, admin(ch), http.MethodGet, botsPath(ch)+"?cursor=nope", ""); rec.Code != http.StatusBadRequest {
 		t.Errorf("GET with a bad cursor = %d, want 400", rec.Code)

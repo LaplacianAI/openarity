@@ -192,7 +192,7 @@ func newCreateCmd(opts *cli.Options) *cobra.Command {
 			}
 
 			connection{
-				provider: ch.Provider, whose: "this channel's", connected: ch.Connected,
+				provider: ch.Provider, connected: ch.Connected,
 				hookURL: ch.HookURL, secret: ch.SigningSecret, warnings: ch.Warnings,
 			}.notes(opts)
 
@@ -423,7 +423,7 @@ func replyModeWords(mode string) string {
 // telegramHint is the one step Telegram leaves to the person: pointing the bot
 // at the channel. The token stays a placeholder; this process never echoes it.
 func telegramHint(hookURL, secret string) string {
-	return "Point the bot at the brain, replacing <bot token>:\n\n" +
+	return "Point the bot at the brain, replacing what is in <>:\n\n" +
 		"  curl https://api.telegram.org/bot<bot token>/setWebhook \\\n" +
 		"    -d url=" + hookURL + " \\\n" +
 		"    -d secret_token=" + secret + " \\\n" +
@@ -442,7 +442,7 @@ func slackHint(hookURL string) string {
 // a channel created, a bot added, or a bot's new token.
 type connection struct {
 	provider  string
-	whose     string // "this channel's" or "this bot's"
+	bot       bool // a bot's account, else a channel's
 	connected bool
 	hookURL   *string
 	secret    *string
@@ -463,10 +463,18 @@ func (c connection) notes(opts *cli.Options) {
 		if platform == "" {
 			platform = "the platform" // a brain from before bots said which
 		}
-		opts.Out.Note(platform + " now sends " + c.whose + " messages to the brain.")
+		whose := "this channel's"
+		if c.bot {
+			whose = "this bot's"
+		}
+		opts.Out.Note(platform + " now sends " + whose + " messages to the brain.")
 	case c.provider == "telegram" && c.hookURL != nil && c.secret != nil:
 		// The brain had no public https address to point the bot at.
 		opts.Out.Note(telegramHint(*c.hookURL, *c.secret))
+	case c.provider == "telegram" && c.hookURL != nil:
+		// A new token for a bot that keeps its secret, which cannot be read
+		// back: the one shown when the bot was added.
+		opts.Out.Note(telegramHint(*c.hookURL, "<its signing secret>"))
 	case c.provider == "slack" && c.hookURL != nil:
 		// Slack has no API to set it: the person pastes it.
 		opts.Out.Note(slackHint(*c.hookURL))
@@ -486,29 +494,23 @@ func (c connection) notes(opts *cli.Options) {
 type credentialFlags struct {
 	credentialStdin, secretFile string
 	secretStdin                 bool
-	// forBot is a bot's: its secret comes only with its credentials, which
-	// take stdin, so it has no --secret-stdin.
+	// forBot, set where the flags are declared, is a bot's: its secret
+	// comes only with its credentials, which take stdin, so it has no
+	// --secret-stdin. A channel's secret may come alone, as a custom
+	// channel's does.
 	forBot bool
 }
 
-// flags are a channel's: a custom channel's secret may come alone.
 func (f *credentialFlags) flags(cmd *cobra.Command) {
-	cmd.Flags().BoolVar(&f.secretStdin, "secret-stdin", false,
-		"read the provider's own signing secret from stdin instead of generating one")
-	cmd.Flags().StringVar(&f.secretFile, "secret-file", "",
-		"read the provider's own signing secret from this file, for a provider that also needs --credential-stdin")
-	f.credentialFlag(cmd)
-}
-
-// botFlags are a bot's.
-func (f *credentialFlags) botFlags(cmd *cobra.Command) {
-	f.forBot = true
-	cmd.Flags().StringVar(&f.secretFile, "secret-file", "",
-		"read the Slack app's signing secret from this file, with --credential-stdin; a Telegram bot's is generated")
-	f.credentialFlag(cmd)
-}
-
-func (f *credentialFlags) credentialFlag(cmd *cobra.Command) {
+	if f.forBot {
+		cmd.Flags().StringVar(&f.secretFile, "secret-file", "",
+			"read the Slack app's signing secret from this file, with --credential-stdin; a Telegram bot's is generated")
+	} else {
+		cmd.Flags().BoolVar(&f.secretStdin, "secret-stdin", false,
+			"read the provider's own signing secret from stdin instead of generating one")
+		cmd.Flags().StringVar(&f.secretFile, "secret-file", "",
+			"read the provider's own signing secret from this file, for a provider that also needs --credential-stdin")
+	}
 	cmd.Flags().StringVar(&f.credentialStdin, "credential-stdin", "",
 		"read the value of the named credential, such as bot_token, from stdin")
 }

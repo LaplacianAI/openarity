@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -22,27 +23,36 @@ const (
 // A channel whose name needs quoting in a shell.
 const acmeChannels = `{"items":[{"id":"` + slackChan + `","team_id":"` + teamID + `","provider":"slack","name":"Acme Slack"}]}`
 
-func bot(id, name, agent, where, word string, first bool) string {
+// listed is a bot as the brain lists it: a Slack bot of slackChan,
+// answering everywhere with no word unless told otherwise.
+type listed struct {
+	id, name, agent, where, word string
+	first                        bool
+}
+
+func (b listed) json() string {
+	if b.where == "" {
+		b.where = "everywhere"
+	}
 	w := "null"
-	if word != "" {
-		w = `"` + word + `"`
+	if b.word != "" {
+		w = `"` + b.word + `"`
 	}
-	f := "false"
-	if first {
-		f = "true"
-	}
-	return `{"id":"` + id + `","channel_id":"` + slackChan + `","team_id":"` + teamID + `","provider":"slack",` +
-		`"name":"` + name + `","agent_id":"` + testAgentID + `","agent_name":"` + agent + `","answers_in":"` + where + `",` +
-		`"trigger_word":` + w + `,"bot_ref":null,"first":` + f + `,"created_at":"2026-12-19T09:00:00Z"}`
+	return `{"id":"` + b.id + `","channel_id":"` + slackChan + `","team_id":"` + teamID + `","provider":"slack",` +
+		`"name":"` + b.name + `","agent_id":"` + testAgentID + `","agent_name":"` + b.agent + `","answers_in":"` + b.where + `",` +
+		`"trigger_word":` + w + `,"bot_ref":null,"first":` + strconv.FormatBool(b.first) + `,"created_at":"2026-12-19T09:00:00Z"}`
 }
 
 // bothBots are a channel's first bot and one added after it; twoBots is a
 // last page of them, morePages one with more to come.
 var (
-	bothBots = bot(firstBotID, "triage", "triage", "everywhere", "", true) + `,` +
-		bot(botID, "billing", "billing", "groups", "@bill", false)
+	bothBots = listed{id: firstBotID, name: "triage", agent: "triage", first: true}.json() + `,` +
+		listed{id: botID, name: "billing", agent: "billing", where: "groups", word: "@bill"}.json()
 	twoBots   = `{"items":[` + bothBots + `]}`
 	morePages = `{"items":[` + bothBots + `],"next_cursor":"eyJjIjoiYm90cyJ9"}`
+	// twinBots are two bots of one name.
+	twinBots = listed{id: firstBotID, name: "billing", agent: "a", first: true}.json() + `,` +
+		listed{id: botID, name: "billing", agent: "b"}.json()
 )
 
 // botRoutes is the team, the channel by its name, and its bots.
@@ -263,6 +273,7 @@ func TestBotsASecretComesOnlyWithItsCredentials(t *testing.T) {
 		{[]string{"update", "billing", "--secret-file", secret}, "add --credential-stdin"},
 		{[]string{"update", "billing", "--name", "x", "--secret-file", secret}, "add --credential-stdin"},
 		{[]string{"add", "--credential-stdin", "bot_token", "--secret-file", ""}, "--secret-file needs the path"},
+		{[]string{"update", "billing", "--agent", " "}, "--agent cannot be empty"},
 	} {
 		args := append([]string{"channels", "bots", c.args[0], "platform", "Acme Slack"}, c.args[1:]...)
 		if c.args[0] == "add" {
@@ -427,6 +438,28 @@ func TestBotsUpdateTakesAnAgentByNameAndAWordAway(t *testing.T) {
 	}
 }
 
+// A Telegram bot given a new token that the brain could not point here is
+// told how, its secret the one it keeps: shown when it was added, never again.
+func TestBotsUpdateATelegramTokenNotPointedSaysHow(t *testing.T) {
+	updated := strings.Replace(strings.Replace(addedTelegram, `"connected":true`, `"connected":false`, 1),
+		`"signing_secret":"oawh_SHOWN-ONCE",`, "", 1)
+	clitest.Routes(t, botUpdateRoutes(updated))
+
+	out, err := clitest.ExecuteWithStdin(t, commands, botToken, "channels", "bots", "update", "platform", "Acme Slack", botID,
+		"--credential-stdin", "bot_token")
+	if err != nil {
+		t.Fatalf("update: %v\n%s", err, out)
+	}
+	for _, want := range []string{"setWebhook", "url=https://hooks.example.com/hooks/telegram/" + botID, "<its signing secret>"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output %q, want %q", out, want)
+		}
+	}
+	if strings.Contains(out, "shown once") {
+		t.Errorf("output %q says a secret is shown", out)
+	}
+}
+
 // A rename alone says so; a signing secret the brain sends back with any
 // change is shown, said to be shown once.
 func TestBotsUpdateARenameSaysSo(t *testing.T) {
@@ -476,7 +509,7 @@ func TestBotsUpdateNeedsSomethingAndASecretWithItsToken(t *testing.T) {
 func TestBotsANameTwoBotsShareAsksForTheID(t *testing.T) {
 	routes := botUpdateRoutes(addedSlack)
 	routes["GET /teams/{id}/channels/{channelID}/bots"] = clitest.Reply{Status: http.StatusOK, Body: `{"items":[` +
-		bot(firstBotID, "billing", "a", "everywhere", "", true) + `,` + bot(botID, "billing", "b", "everywhere", "", false) + `]}`}
+		twinBots + `]}`}
 	script := clitest.Routes(t, routes)
 
 	_, err := clitest.Execute(t, commands, "channels", "bots", "update", "platform", "Acme Slack", "billing", "--name", "x")
@@ -539,8 +572,7 @@ func TestBotsRemoveAsJSONIsTheBotsIDs(t *testing.T) {
 // there is the brain's 404; a miss and a name two bots share are said
 // before anything is changed.
 func TestBotsUpdateAndRemoveRefusals(t *testing.T) {
-	twins := `{"items":[` + bot(firstBotID, "billing", "a", "everywhere", "", true) + `,` +
-		bot(botID, "billing", "b", "everywhere", "", false) + `]}`
+	twins := `{"items":[` + twinBots + `]}`
 	for _, c := range []struct {
 		name   string
 		status int
@@ -594,5 +626,24 @@ func TestBotsRemovingTheFirstIsTheBrainsRefusal(t *testing.T) {
 	_, err := clitest.Execute(t, commands, "channels", "bots", "remove", "platform", "Acme Slack", "triage")
 	if err == nil || !strings.Contains(err.Error(), "change its agent instead") {
 		t.Errorf("remove = %v, want the brain's sentence", err)
+	}
+}
+
+// Add's flags are a new bot's, update's a change's: the agent required on
+// one, the word taken away on the other, and no --secret-stdin on either.
+func TestBotsAddAndUpdateSayTheirOwnFlags(t *testing.T) {
+	for _, c := range []struct {
+		cmd, want, not string
+	}{
+		{"add", "by name or id (required)", "takes it away"},
+		{"update", `"" takes it away`, "(required)"},
+	} {
+		out, err := clitest.Execute(t, commands, "channels", "bots", c.cmd, "--help")
+		if err != nil {
+			t.Fatalf("%s --help: %v", c.cmd, err)
+		}
+		if !strings.Contains(out, c.want) || strings.Contains(out, c.not) || strings.Contains(out, "--secret-stdin ") {
+			t.Errorf("%s --help:\n%s\nwant %q, not %q", c.cmd, out, c.want, c.not)
+		}
 	}
 }

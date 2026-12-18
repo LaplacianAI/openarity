@@ -57,15 +57,15 @@ func listCommand(args []string) string {
 	return "oa channels bots list " + cli.ShellWord(args[0]) + " " + cli.ShellWord(args[1])
 }
 
-// botFlags are what add and update say of a bot besides its credentials.
+// botFlags are what add and update say of a bot besides its credentials;
+// adding is set where they are declared.
 type botFlags struct {
 	agent, name, answersIn, triggerWord string
 	adding                              bool
 }
 
-func (f *botFlags) flags(cmd *cobra.Command, adding bool) {
-	f.adding = adding
-	if adding {
+func (f *botFlags) flags(cmd *cobra.Command) {
+	if f.adding {
 		cmd.Flags().StringVar(&f.agent, "agent", "", "the agent the bot speaks for, by name or id (required)")
 		cmd.Flags().StringVar(&f.name, "name", "", "the bot's name; the agent's when left out")
 		cmd.Flags().StringVar(&f.triggerWord, "trigger-word", "", "the word a message must hold to ask it, such as @bill (WhatsApp)")
@@ -133,7 +133,7 @@ func providerAndID(b client.AddedBot) string {
 // botConnection is what the brain says of a bot's account.
 func botConnection(b *client.AddedBot) connection {
 	return connection{
-		provider: b.Provider, whose: "this bot's", connected: b.Connected,
+		provider: b.Provider, bot: true, connected: b.Connected,
 		hookURL: b.HookURL, secret: b.SigningSecret, warnings: b.Warnings,
 	}
 }
@@ -199,8 +199,8 @@ func newBotsListCmd(opts *cli.Options) *cobra.Command {
 }
 
 func newBotsAddCmd(opts *cli.Options) *cobra.Command {
-	var fields botFlags
-	var secrets credentialFlags
+	fields := botFlags{adding: true}
+	secrets := credentialFlags{forBot: true}
 
 	cmd := &cobra.Command{
 		Use:   "add <team> <channel>",
@@ -267,14 +267,14 @@ func newBotsAddCmd(opts *cli.Options) *cobra.Command {
 		},
 	}
 
-	fields.flags(cmd, true)
-	secrets.botFlags(cmd)
+	fields.flags(cmd)
+	secrets.flags(cmd)
 	return cmd
 }
 
 func newBotsUpdateCmd(opts *cli.Options) *cobra.Command {
 	var fields botFlags
-	var secrets credentialFlags
+	secrets := credentialFlags{forBot: true}
 
 	cmd := &cobra.Command{
 		Use:   "update <team> <channel> <bot>",
@@ -294,12 +294,13 @@ func newBotsUpdateCmd(opts *cli.Options) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if f.agent == "" && f.name == nil && f.answersIn == nil && f.word == nil &&
+				!cmd.Flags().Changed("credential-stdin") && !cmd.Flags().Changed("secret-file") {
+				return fmt.Errorf("pass --agent, --name, --answers-in, --trigger-word or --credential-stdin")
+			}
 			body := client.UpdateBotJSONRequestBody{Name: f.name, AnswersIn: f.answersIn, TriggerWord: f.word}
 			if body.Credentials, body.SigningSecret, err = secrets.read(cmd); err != nil {
 				return err
-			}
-			if f.agent == "" && body == (client.UpdateBotJSONRequestBody{}) {
-				return fmt.Errorf("pass --agent, --name, --answers-in, --trigger-word or --credential-stdin")
 			}
 
 			api, team, channel, err := botsOf(cmd, opts, args)
@@ -322,6 +323,8 @@ func newBotsUpdateCmd(opts *cli.Options) *cobra.Command {
 			if err != nil {
 				return cli.Needs(err, "channel:write")
 			}
+			// A change that leaves the account alone has nothing to say of it;
+			// one the brain sent a secret back for has, whatever was changed.
 			if body.Credentials != nil || b.SigningSecret != nil {
 				botConnection(b).notes(opts)
 			}
@@ -356,8 +359,8 @@ func newBotsUpdateCmd(opts *cli.Options) *cobra.Command {
 		},
 	}
 
-	fields.flags(cmd, false)
-	secrets.botFlags(cmd)
+	fields.flags(cmd)
+	secrets.flags(cmd)
 	return cmd
 }
 
