@@ -46,11 +46,22 @@ func signed(body string, ts time.Time) gateway.WebhookRequest {
 
 func request(body string) gateway.WebhookRequest { return signed(body, receivedAt) }
 
-// envelope wraps an event as the Events API delivers it.
-func envelope(event string) string {
-	return `{"token":"Jhj5dZrVaK7ZwHHjRyZWjbDl","team_id":"T061EG9R6","api_app_id":"A0PNCHHK2",` +
-		`"event":` + event + `,"type":"event_callback","event_id":"Ev0PV52K21","event_time":1763544600,` +
-		`"authorizations":[{"team_id":"T061EG9R6","user_id":"` + botID + `","is_bot":true}]}`
+// ours is the authorization of this channel's install of the app.
+const ours = `{"team_id":"T061EG9R6","user_id":"` + botID + `","is_bot":true}`
+
+// envelope wraps an event as the Events API delivers it, for this
+// channel's install.
+func envelope(event string) string { return envelopeWith(event, "["+ours+"]") }
+
+// envelopeWith wraps an event with the authorizations given, a JSON array;
+// "" leaves the key out.
+func envelopeWith(event, auths string) string {
+	out := `{"token":"Jhj5dZrVaK7ZwHHjRyZWjbDl","team_id":"T061EG9R6","api_app_id":"A0PNCHHK2",` +
+		`"event":` + event + `,"type":"event_callback","event_id":"Ev0PV52K21","event_time":1763544600`
+	if auths != "" {
+		out += `,"authorizations":` + auths
+	}
+	return out + "}"
 }
 
 // A direct message to the bot.
@@ -164,7 +175,7 @@ func TestAMessageIsNamedByItsChannelAndTS(t *testing.T) {
 	}
 }
 
-// A mention of our bot is theirs; another is somebody else's.
+// A mention of our bot is ours; another is somebody else's.
 func TestAMentionIsOursOnlyWhenItNamesOurBot(t *testing.T) {
 	in := one(t, envelope(`{"type":"message","channel":"C2147483705","user":"U2147483697",`+
 		`"text":"<@U0BOT1234|openarity> and <@U0OTHER99> look","ts":"1763544601.000300","channel_type":"channel"}`))
@@ -273,22 +284,58 @@ func TestTheSignatureCoversTheTimestamp(t *testing.T) {
 
 // One Slack app installed in two workspaces has one Request URL and one
 // signing secret, so the other workspace's events reach this hook signed.
-// Its authorization names that install's bot user: the event is not this
-// channel's, and nothing is read from it. One naming no install is taken.
-func TestAnEventForAnotherInstallOfTheAppIsNotThisChannels(t *testing.T) {
+// Each names the install it is for by its bot user: one for another
+// install is not this channel's, and nothing is read from it. One naming
+// none is read: nothing says it is another install's, and the signature
+// still covers the body.
+func TestAnEventIsReadOnlyForThisChannelsInstall(t *testing.T) {
 	t.Parallel()
 
-	theirs := strings.Replace(direct, `"authorizations":[{"team_id":"T061EG9R6","user_id":"`+botID+`"`, `"authorizations":[{"team_id":"T0OTHER11","user_id":"U0THEIRBOT"`, 1)
-	if theirs == direct {
-		t.Fatal("the fixture names no authorization to replace")
-	}
-	got, err := slack.New().Parse(request(theirs), creds())
-	if err != nil || len(got.Messages) != 0 {
-		t.Errorf("Parse = %+v, %v; want nothing read", got, err)
+	const theirs = `{"team_id":"T0OTHER11","user_id":"U0THEIRBOT","is_bot":true}`
+	dm := `{"type":"message","channel":"D024BE91L","user":"U2147483697","text":"hello",` +
+		`"ts":"1763544600.000200","channel_type":"im"}`
+	mentionsUs := `{"type":"message","channel":"C2147483705","user":"U2147483697",` +
+		`"text":"<@U0BOT1234> look","ts":"1763544601.000300","channel_type":"channel"}`
+	reply := `{"type":"message","channel":"C2147483705","user":"U2147483697","text":"and this",` +
+		`"ts":"1763544700.000400","thread_ts":"1763544601.000300","channel_type":"channel"}`
+	file := `{"type":"message","subtype":"file_share","channel":"D024BE91L","user":"U2147483697","text":"see",` +
+		`"ts":"1763544603.000600","channel_type":"im","files":[{"id":"F0S43PZDF","name":"r.pdf","mimetype":"application/pdf",` +
+		`"size":3,"mode":"hosted","url_private_download":"https://files.slack.com/files-pri/T0OTHER11-F0S43PZDF/download/r.pdf"}]}`
+	for name, c := range map[string]struct {
+		event, auths string
+		read         bool
+	}{
+		"ours":                      {dm, "[" + ours + "]", true},
+		"another install's":         {dm, "[" + theirs + "]", false},
+		"no authorizations":         {dm, "", true},
+		"an empty list":             {dm, "[]", true},
+		"ours, second of two":       {dm, "[" + theirs + "," + ours + "]", true},
+		"none of several ours":      {dm, "[" + theirs + `,{"user_id":"U0THIRD"}]`, false},
+		"a blank user":              {dm, `[{"team_id":"T061EG9R6"}]`, false},
+		"our user, another case":    {dm, `[{"user_id":"u0bot1234"}]`, false},
+		"another's mention of ours": {mentionsUs, "[" + theirs + "]", false},
+		"another's thread reply":    {reply, "[" + theirs + "]", false},
+		"another's file":            {file, "[" + theirs + "]", false},
+	} {
+		got, err := slack.New().Parse(request(envelopeWith(c.event, c.auths)), creds())
+		if err != nil {
+			t.Errorf("%s: Parse: %v", name, err)
+			continue
+		}
+		if read := len(got.Messages) == 1; read != c.read {
+			t.Errorf("%s: read %v (%+v), want %v", name, read, got, c.read)
+		}
 	}
 
-	none := strings.Replace(direct, `,"authorizations":[{"team_id":"T061EG9R6","user_id":"`+botID+`","is_bot":true}]`, "", 1)
-	if got, err := slack.New().Parse(request(none), creds()); err != nil || len(got.Messages) != 1 {
-		t.Errorf("Parse with no authorization = %+v, %v; want the message", got, err)
+	// With no bot user known, a blank one is nobody's: dropped.
+	noBot := creds()
+	delete(noBot, slack.KeyBotUserID)
+	if got, err := slack.New().Parse(request(envelopeWith(dm, `[{"team_id":"T061EG9R6"}]`)), noBot); err != nil || len(got.Messages) != 0 {
+		t.Errorf("Parse with no bot user and a blank one = %+v, %v; want nothing read", got, err)
+	}
+	// A URL check is answered whoever's install it names.
+	check := `{"type":"url_verification","challenge":"3eZbrw1aBm2rZgRNFdxV2595E9CY3gmdALWMmHkvFXO7tYXAYM8P","authorizations":[` + theirs + `]}`
+	if got, err := slack.New().Parse(request(check), creds()); err != nil || string(got.Ack) == "" {
+		t.Errorf("url_verification = %+v, %v; want the challenge echoed", got, err)
 	}
 }

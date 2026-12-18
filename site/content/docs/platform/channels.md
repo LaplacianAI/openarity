@@ -64,12 +64,6 @@ the dashboard):
 | **Event Subscriptions → Request URL** | `<webhook URL>` (`/hooks/slack/<channel id>`) |
 | **Interactivity & Shortcuts → Interactivity → Request URL** | `<webhook URL>/interactivity` (`/hooks/slack/<channel id>/interactivity`) |
 
-A Slack app has one Request URL, however many workspaces install it, so one
-app answers in one workspace: the one whose channel its Request URL names.
-Events from its installs in other workspaces reach that channel too, signed
-alike, and are dropped there, since each names its own install's bot user.
-To answer in another workspace, make an app for it.
-
 Turn **Interactivity** on and paste the second address. Without it the app
 still works, but an approval's buttons do nothing: Slack has nowhere to send a
 tap. A run that needs its person's approval in a Slack thread then shows
@@ -78,6 +72,15 @@ tap. A run that needs its person's approval in a Slack thread then shows
 person who tapped may answer that request, as when they reply in words; anyone
 else is told so, privately, and nothing changes. Once the request is decided its
 message is edited to the outcome, so an old prompt cannot be tapped again.
+
+A Slack app has one Request URL, however many workspaces install it, so one
+app answers in one workspace: the one whose channel its Request URL names.
+Events from its installs in other workspaces reach that channel too, signed
+alike, and are dropped there, since each names its own install's bot user.
+To answer in another workspace, make an app for it. In a channel two
+workspaces share (Slack Connect), Slack sends one message once, for one of
+the installs, so it may be dropped even though this workspace's app is in
+the channel too.
 
 ## Telegram
 

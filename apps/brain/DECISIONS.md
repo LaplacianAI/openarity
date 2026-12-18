@@ -160,17 +160,29 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   channel's bot user.** One app has one Request URL and one signing secret
   for every workspace that installs it, so another workspace's events
   arrive at the hook its Request URL names and pass the signature check;
-  read there, they would land in that channel's team. `slack.Parse` drops an
-  `event_callback` whose `authorizations` name another bot user. One that
-  names none is read, as before Slack sent them. Slack names one install,
-  so in a channel shared between two workspaces that both installed the
-  app, an event named for the other install is dropped: one app answers in
-  one workspace, which the docs say. Taps on the interactivity route carry
-  no authorization; one from another workspace finds no request to answer
-  (`matchTap` reads the requests waiting in that chat's conversation here,
-  and none are). Rejected: checking
-  the top-level `team_id`, since a channel's workspace is not kept with the
-  credentials its adapter reads.
+  read there, they would land in that channel's team. `slack.Parse` drops
+  an `event_callback` whose `authorizations` name another bot user, or a
+  blank one.
+  - An event that names no install is read. Nothing says it is another
+    install's, and the signature covers the body, so leaving the list out
+    forges nothing.
+  - Slack lists one install, so in a channel two workspaces that both
+    installed the app share (Slack Connect), an event named for the other
+    install is dropped: one app answers in one workspace, as the docs say.
+  - The drop is silent: `Parse` has no logger, and a dropped event is
+    nothing to do, as an edit is. A channel whose kept `bot_user_id` went
+    stale would hear nothing; `auth.test` gives it again when the token is
+    sent again.
+  - Taps on the interactivity route carry no authorization. One from
+    another workspace answers nothing (`matchTap` finds no request waiting
+    in its chat here), but resolving the chat first may make a
+    conversation row for it.
+  - Not checked against a recorded payload: an Enterprise Grid org-wide
+    install, whose `authorizations[].user_id` is taken to be the bot user
+    `auth.test` names, as for a workspace install.
+  - Rejected for now: matching the top-level `team_id`. `auth.test` gives
+    the workspace at connect, but it is not kept with the credentials the
+    adapter reads; keeping it would let taps be checked too, a follow-up.
 - **A settled message is redrawn from what was stored, never from what Slack
   hands back.** Slack's markdown block runs single line breaks together, and
   Slack hands a tapped message's markdown back with every line break turned
