@@ -7,7 +7,7 @@ import {
 } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { ArrowDown, ChevronRight, Loader2, Paperclip } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import {
   downloadAttachment,
@@ -21,7 +21,7 @@ import {
 } from "@/api";
 import { ApiError, nextCursorOf } from "@/api/client";
 import { TEAM_SETTINGS, usePermissions } from "@/api/permissions";
-import { useAuthConfig, useCurrentTeam, useMe } from "@/api/session";
+import { type LinkedTeam, useAuthConfig, useLinkedTeam, useMe } from "@/api/session";
 import type { Attachment, Page, Run, Session } from "@/api/types";
 import { useChoose } from "@/components/choose";
 import { Composer } from "@/components/composer";
@@ -79,7 +79,7 @@ type SessionSearch = {
 };
 
 /** A non-empty string from the query string, or nothing. */
-function word(v: unknown): string | undefined {
+function nonEmpty(v: unknown): string | undefined {
   return typeof v === "string" && v !== "" ? v : undefined;
 }
 
@@ -89,9 +89,10 @@ function sessionSearch(search: Record<string, unknown>): SessionSearch {
     tab: tab === "messages" || tab === "runs" ? tab : undefined,
     run:
       (typeof run === "string" && run !== "") || typeof run === "number" ? String(run) : undefined,
-    call: word(call),
-    team: word(team),
-    app: word(app),
+    call: nonEmpty(call),
+    // A team's id is a UUID, written lower case by the brain: a link in capitals is the same team.
+    team: nonEmpty(team)?.toLowerCase(),
+    app: nonEmpty(app),
   };
 }
 
@@ -130,28 +131,24 @@ function SessionPage() {
   const { sessionId } = Route.useParams();
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
-  const current = useCurrentTeam();
-  const asked = search.team;
-  const askedKnown = asked !== undefined && current.teams.some((t) => t.id === asked);
-  // A link names a team the reader is not in: say so, rather than look in
-  // the team they have open, where the conversation is not.
-  const elsewhere = asked !== undefined && !current.isPending && !current.failed && !askedKnown;
-  // Until the team the link names is the one open, nothing is read for another.
-  const teamId = asked === undefined || asked === current.teamId ? current.teamId : null;
-  const { choose } = current;
-  useEffect(() => {
-    if (asked === undefined || !askedKnown) return;
-    if (asked !== current.teamId) {
-      choose(asked);
-      return;
-    }
-    // Chosen: the address drops it, so choosing another team later is not undone.
-    navigate({ search: (prev) => ({ ...prev, team: undefined }), replace: true });
-  }, [asked, askedKnown, current.teamId, choose, navigate]);
+  const linked = useLinkedTeam(search.team, () =>
+    // Chosen: the address lets go of it, so choosing another team later is not undone.
+    navigate({ search: (prev) => ({ ...prev, team: undefined }), replace: true }),
+  );
+  // Until the team a link names is the one open, nothing is read for another.
+  const teamId = linked.status === "open" ? linked.teamId : null;
   const session = useSession(teamId, sessionId);
   // Kept by the page, not the conversation, which is drawn again when the
   // layout or the tab changes: a field takes focus once, however often.
   const fieldsSeen = useRef(new Set<string>());
+  // The screen a link named, once found: kept here, as the conversation is
+  // drawn again when the tab or the layout changes. Another conversation
+  // finds its own.
+  const appFound = useRef<{ session: string; ref: string | null }>({
+    session: sessionId,
+    ref: null,
+  });
+  if (appFound.current.session !== sessionId) appFound.current = { session: sessionId, ref: null };
 
   const runs = useInfiniteQuery({
     queryKey: ["sessions", teamId, sessionId, "runs"],
@@ -176,9 +173,7 @@ function SessionPage() {
   // opens on it; a tab the reader chose always wins.
   const latest = runs.data?.pages[0]?.items[0];
   const needsLook = latest?.status === "failed" || latest?.status === "running";
-  // A link to a screen opens where the screen is drawn.
-  const tab: Tab =
-    search.tab ?? (search.app ? "messages" : search.run || needsLook ? "runs" : "messages");
+  const tab: Tab = search.tab ?? defaultTab({ run: search.run, app: search.app, needsLook });
   const s = session.data ?? null;
   const title = s ? sessionName(s) : sessionId;
   const loadedRuns = runs.data?.pages.reduce((n, p) => n + p.items.length, 0) ?? 0;
@@ -254,79 +249,117 @@ function SessionPage() {
         {s && teamId ? <TriggerStrip teamId={teamId} session={s} /> : null}
       </header>
 
-      {elsewhere ? (
-        <EmptyState
-          title="Not in your teams"
-          body="This conversation is in a team you are not in. Someone in that team can add you."
-        />
-      ) : !teamId && asked !== undefined && !current.failed ? (
+      {teamGate(linked) ??
+        (!teamId ? (
+          <EmptyState title="No team" body="Join or create a team to see its sessions." />
+        ) : sideBySide ? (
+          <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-8">
+            <section aria-labelledby="conversation" className="flex min-h-0 flex-col gap-3">
+              <h2 id="conversation" className="text-base font-medium">
+                Conversation
+              </h2>
+              <Conversation
+                teamId={teamId}
+                sessionId={sessionId}
+                session={s}
+                runs={runs}
+                fieldsSeen={fieldsSeen.current}
+                focusApp={search.app}
+                appFound={appFound.current}
+                pane
+              />
+            </section>
+            <section aria-labelledby="runs" className="flex min-h-0 flex-col gap-3">
+              <h2 id="runs" className="flex items-center gap-2 text-base font-medium">
+                Runs
+                {runs.isSuccess ? (
+                  <span className="text-sm font-normal text-muted-foreground tabular-nums">
+                    {loadedRuns}
+                  </span>
+                ) : null}
+              </h2>
+              {runsPanel}
+            </section>
+          </div>
+        ) : (
+          <Tabs
+            value={tab}
+            onValueChange={(v) =>
+              navigate({ search: (prev) => ({ ...prev, tab: v as Tab }), replace: true })
+            }
+            className="gap-4"
+          >
+            <TabsList>
+              <TabsTrigger value="messages">Conversation</TabsTrigger>
+              <TabsTrigger value="runs">
+                Runs
+                {runs.isSuccess ? (
+                  <span className="rounded-full bg-card px-1.5 text-xs font-medium tabular-nums text-muted-foreground">
+                    {loadedRuns}
+                  </span>
+                ) : null}
+              </TabsTrigger>
+            </TabsList>
+            <TabsContent value="messages">
+              <Conversation
+                teamId={teamId}
+                sessionId={sessionId}
+                session={s}
+                runs={runs}
+                fieldsSeen={fieldsSeen.current}
+                focusApp={search.app}
+                appFound={appFound.current}
+              />
+            </TabsContent>
+            <TabsContent value="runs">{runsPanel}</TabsContent>
+          </Tabs>
+        ))}
+    </div>
+  );
+}
+
+/** Which tab a page opens on when the address names none. */
+function defaultTab({
+  run,
+  app,
+  needsLook,
+}: {
+  run: string | undefined;
+  app: string | undefined;
+  needsLook: boolean;
+}): Tab {
+  // A link to a screen opens where the screen is drawn; a run, or one that
+  // failed or works now, on the runs.
+  if (app) return "messages";
+  return run || needsLook ? "runs" : "messages";
+}
+
+/** What stands in for the conversation while a link's team is opened, or when it cannot be. */
+function teamGate(linked: LinkedTeam): ReactNode | null {
+  switch (linked.status) {
+    case "open":
+      return null;
+    case "opening":
+      return (
         <div className="space-y-3" role="status" aria-label="Opening its team">
           <Skeleton className="h-14 w-full" />
         </div>
-      ) : !teamId ? (
-        <EmptyState title="No team" body="Join or create a team to see its sessions." />
-      ) : sideBySide ? (
-        <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-8">
-          <section aria-labelledby="conversation" className="flex min-h-0 flex-col gap-3">
-            <h2 id="conversation" className="text-base font-medium">
-              Conversation
-            </h2>
-            <Conversation
-              teamId={teamId}
-              sessionId={sessionId}
-              session={s}
-              runs={runs}
-              fieldsSeen={fieldsSeen.current}
-              focusApp={search.app}
-              pane
-            />
-          </section>
-          <section aria-labelledby="runs" className="flex min-h-0 flex-col gap-3">
-            <h2 id="runs" className="flex items-center gap-2 text-base font-medium">
-              Runs
-              {runs.isSuccess ? (
-                <span className="text-sm font-normal text-muted-foreground tabular-nums">
-                  {loadedRuns}
-                </span>
-              ) : null}
-            </h2>
-            {runsPanel}
-          </section>
-        </div>
-      ) : (
-        <Tabs
-          value={tab}
-          onValueChange={(v) =>
-            navigate({ search: (prev) => ({ ...prev, tab: v as Tab }), replace: true })
+      );
+    case "elsewhere":
+      return (
+        <EmptyState
+          title="Not in your teams"
+          body="This conversation is in a team you are not in. Someone in that team can add you."
+          action={
+            <Button asChild variant="outline">
+              <Link to="/ui/sessions">Your sessions</Link>
+            </Button>
           }
-          className="gap-4"
-        >
-          <TabsList>
-            <TabsTrigger value="messages">Conversation</TabsTrigger>
-            <TabsTrigger value="runs">
-              Runs
-              {runs.isSuccess ? (
-                <span className="rounded-full bg-card px-1.5 text-xs font-medium tabular-nums text-muted-foreground">
-                  {loadedRuns}
-                </span>
-              ) : null}
-            </TabsTrigger>
-          </TabsList>
-          <TabsContent value="messages">
-            <Conversation
-              teamId={teamId}
-              sessionId={sessionId}
-              session={s}
-              runs={runs}
-              fieldsSeen={fieldsSeen.current}
-              focusApp={search.app}
-            />
-          </TabsContent>
-          <TabsContent value="runs">{runsPanel}</TabsContent>
-        </Tabs>
-      )}
-    </div>
-  );
+        />
+      );
+    case "failed":
+      return <ErrorState what={linked.what} error={linked.error} onRetry={linked.retry} />;
+  }
 }
 
 /* --------------------------------------------------------------- messages */
@@ -347,6 +380,7 @@ function Conversation({
   runs,
   fieldsSeen,
   focusApp,
+  appFound,
   pane = false,
 }: {
   teamId: string;
@@ -357,6 +391,8 @@ function Conversation({
   fieldsSeen: Set<string>;
   /** A tool's screen to scroll to once it is drawn, by its ref. */
   focusApp?: string | undefined;
+  /** Which screen this page has found already, kept by the page. */
+  appFound?: { ref: string | null };
   /** A pane of its own, which scrolls by itself with the composer under it. */
   pane?: boolean;
 }) {
@@ -464,7 +500,11 @@ function Conversation({
               people={{ nameOf, me }}
               surfaces={surfaces}
               apps={apps}
-              focusApp={focusApp}
+              found={
+                focusApp && appFound
+                  ? { ref: focusApp, held: appFound, onFound: follow.leave }
+                  : undefined
+              }
               afterRun={(id) =>
                 // A delegate's run is not the answer; only the run a person's message got is rated.
                 feedbackOn && c.runs[id]?.parent === null && c.runs[id]?.status === "succeeded" ? (

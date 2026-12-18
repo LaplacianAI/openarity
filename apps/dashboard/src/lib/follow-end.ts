@@ -88,5 +88,9 @@ export function useFollowEnd(
       toEnd(scrollerOf(ref.current));
       setBehind(false);
     },
+    /** The reader was taken elsewhere (a link's target): what arrives next does not pull them to the end. */
+    leave: () => {
+      atEnd.current = false;
+    },
   };
 }

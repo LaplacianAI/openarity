@@ -36,6 +36,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { budgetOf, shortTokens } from "@/lib/budget";
 import { duration, fileSize, plural } from "@/lib/format";
+import { markFound } from "@/lib/found";
 import { explainRunError } from "@/lib/run-error";
 import {
   argumentPairs,
@@ -204,8 +205,7 @@ function useFoundCall(callId: string | undefined, trace: Trace) {
     if (!el) return;
     found.current = callId;
     const still = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
-    el.scrollIntoView({ block: "center", behavior: still ? "auto" : "smooth" });
-    el.setAttribute("data-found", "");
+    markFound(el, { smooth: !still });
   }, [callId, trace]);
 }
 

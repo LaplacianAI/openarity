@@ -7,10 +7,10 @@
  * also the cheapest way to find out whether the token still works.
  */
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
-import { onSessionExpired } from "./client";
-import { fetchAuthConfig, fetchWhoami, listTeams } from "./index";
+import { ApiError, onSessionExpired } from "./client";
+import { fetchAuthConfig, fetchWhoami, getTeam, listTeams } from "./index";
 import { refreshSession } from "./oidc";
 import { getSession, getToken, setSession, subscribeToken } from "./token";
 
@@ -119,12 +119,30 @@ export function forgetTeam() {
 }
 
 /**
+ * One team read by its id, for a team the first page of the list does not
+ * hold: a super admin's list comes a page at a time. A deleted team, which
+ * only a super admin is shown, is not one to open.
+ */
+function useTeamOutsideList(teamId: string | null, wanted: boolean) {
+  const token = useToken();
+  const probe = useQuery({
+    queryKey: ["teams", "one", teamId],
+    queryFn: () => getTeam(teamId as string),
+    enabled: Boolean(token) && teamId !== null && wanted,
+    retry: false,
+  });
+  const open = probe.data !== undefined && !probe.data.deleted_at;
+  return { probe, open };
+}
+
+/**
  * The team every other call is scoped to.
  *
  * Defaults to the first the brain returns rather than making the operator
  * choose before anything can be shown — most installs have exactly one, and
  * being asked to pick from a list of one is a worse first screen than a list
- * of senders.
+ * of senders. A team chosen past the list's first page (a super admin's) is
+ * read on its own; until it is, there is no team rather than the wrong one.
  */
 export function useCurrentTeam() {
   const token = useToken();
@@ -137,15 +155,93 @@ export function useCurrentTeam() {
   const chosen = useSyncExternalStore(subscribeTeam, readChosen);
 
   const items = teams.data?.items ?? [];
-  const known = chosen && items.some((t) => t.id === chosen) ? chosen : (items[0]?.id ?? null);
+  const more = Boolean(teams.data?.next_cursor);
+  const listed = chosen !== null && items.some((t) => t.id === chosen);
+  const outside = useTeamOutsideList(chosen, !listed && more);
+  const known = listed
+    ? chosen
+    : outside.open
+      ? chosen
+      : outside.probe.isLoading
+        ? null
+        : (items[0]?.id ?? null);
 
   return {
     teamId: known,
     teams: items,
-    isPending: teams.isPending,
-    failed: teams.isError,
+    /** The list has more than its first page: a team not in it may still be the reader's. */
+    more,
+    // isLoading, not isPending: a probe that is not wanted is pending for ever.
+    isPending: teams.isPending || outside.probe.isLoading,
+    isError: teams.isError,
+    error: teams.error,
+    retry: () => void teams.refetch(),
     choose: chooseTeam,
   };
+}
+
+/** Where a link that names a team stands: opened, still opening, not the reader's, or not known. */
+export type LinkedTeam =
+  | { status: "open"; teamId: string | null }
+  | { status: "opening" }
+  | { status: "elsewhere" }
+  | { status: "failed"; what: string; error: unknown; retry: () => void };
+
+/**
+ * The team a link names (`?team=`), chosen once it is known to be the
+ * reader's, and nothing read for any other team before; the team already
+ * open when the link names none. `onChosen` is told once it is the one open,
+ * so the link can let go of it.
+ */
+export function useLinkedTeam(asked: string | undefined, onChosen: () => void): LinkedTeam {
+  const current = useCurrentTeam();
+  const listed = asked !== undefined && current.teams.some((t) => t.id === asked);
+  const outside = useTeamOutsideList(
+    asked ?? null,
+    asked !== undefined && !listed && current.more && !current.isPending,
+  );
+  const theirs = listed || outside.open;
+  const { choose, teamId } = current;
+  const chosenFor = useRef<string | null>(null);
+  const told = useRef(onChosen);
+  told.current = onChosen;
+  useEffect(() => {
+    if (asked === undefined || !theirs) return;
+    if (asked === teamId) {
+      told.current();
+      return;
+    }
+    // Once for each team a link names: another team chosen meanwhile is not undone.
+    if (chosenFor.current === asked) return;
+    chosenFor.current = asked;
+    choose(asked);
+  }, [asked, theirs, teamId, choose]);
+
+  if (current.isError && (asked !== undefined || current.teamId === null)) {
+    return { status: "failed", what: "your teams", error: current.error, retry: current.retry };
+  }
+  if (asked === undefined) {
+    return current.isPending ? { status: "opening" } : { status: "open", teamId: current.teamId };
+  }
+  if (theirs) {
+    // Chosen once already, and another team picked since: that choice stands.
+    return asked === teamId || chosenFor.current === asked
+      ? { status: "open", teamId }
+      : { status: "opening" };
+  }
+  if (current.isPending) return { status: "opening" };
+  if (!current.more) return { status: "elsewhere" };
+  if (outside.probe.isLoading) return { status: "opening" };
+  const e = outside.probe.error;
+  if (e !== null && !(e instanceof ApiError && (e.status === 403 || e.status === 404))) {
+    return {
+      status: "failed",
+      what: "this team",
+      error: e,
+      retry: () => void outside.probe.refetch(),
+    };
+  }
+  return { status: "elsewhere" };
 }
 
 /** One string field of /whoami's answer, if it carries it. */

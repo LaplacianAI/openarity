@@ -18,7 +18,7 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 
 import type { Run, SessionEventFile } from "@/api/types";
 import { AppInWords, AppView } from "@/components/app-view";
@@ -33,6 +33,7 @@ import { fromStream } from "@/lib/approvals";
 import { isPicture, playable } from "@/lib/attach";
 import { replyLine } from "@/lib/conversation";
 import { absoluteTime, duration } from "@/lib/format";
+import { markFound } from "@/lib/found";
 import { explainRunError } from "@/lib/run-error";
 import {
   appsIn,
@@ -100,7 +101,7 @@ export function ConversationView({
   afterRun,
   surfaces,
   apps,
-  focusApp,
+  found,
 }: {
   /** The team, for answering the requests its runs make; without it they are shown, not answered. */
   teamId?: string;
@@ -120,10 +121,9 @@ export function ConversationView({
   surfaces?: Surfaces;
   /** How tools' own screens are shown and used here; without it, a tool's words stand in. */
   apps?: AppAccess;
-  /** A tool's screen to scroll to once it is drawn, by its ref: a chat's link names one. */
-  focusApp?: string | undefined;
+  /** A tool's screen to scroll to once it is drawn: a chat's link names one. */
+  found?: FoundApp | undefined;
 }) {
-  useFoundApp(focusApp, c);
   const now = useClock(Object.values(c.runs).some((r) => r.status === "running"));
   // Who reads a message waiting now: one answer for every waiting message,
   // worked out only when one waits.
@@ -154,6 +154,7 @@ export function ConversationView({
             after={afterRun?.(e.id)}
             surfaces={surfaces}
             apps={apps}
+            found={found}
           />
         ),
       )}
@@ -332,6 +333,7 @@ function RunTurnView({
   after,
   surfaces,
   apps,
+  found,
 }: {
   run: RunTurn;
   teamId: string | undefined;
@@ -344,6 +346,7 @@ function RunTurnView({
   after?: ReactNode;
   surfaces?: Surfaces;
   apps?: AppAccess;
+  found?: FoundApp | undefined;
 }) {
   const running = run.status === "running";
   const w = worked(c, run, now);
@@ -409,7 +412,14 @@ function RunTurnView({
                 <Markdown>{e.told.text}</Markdown>
               </li>
             ) : e.kind === "app" ? (
-              <li key={e.app.ref} data-shown-app data-app-ref={e.app.ref}>
+              <li
+                key={e.app.ref}
+                ref={foundRef(found, e.app.ref)}
+                data-shown-app
+                data-app-ref={e.app.ref}
+                // Where the link pointed, for anyone not seeing the mark.
+                aria-current={found?.ref === e.app.ref ? "location" : undefined}
+              >
                 {e.app.agent !== run.agent ? (
                   <span className="mb-0.5 block text-xs text-muted-foreground">{e.app.agent}</span>
                 ) : null}
@@ -904,23 +914,24 @@ function readsWhen(run: RunTurn): string {
 }
 
 /**
- * Scrolls to the screen a link named, once, when it is first drawn, and
- * marks it so the eye finds it. Scrolled up from the end, the conversation
- * stops following its end, so what arrives later leaves the reader there.
+ * The screen a link names, to be found once in the page's life: `held` is
+ * kept by the page, which outlives this view (drawn again when the tab or the
+ * layout changes), so a view drawn again does not scroll or flash again.
  */
-function useFoundApp(ref: string | undefined, c: Conversation) {
-  const found = useRef<string | null>(null);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: run again as the conversation grows, until the screen is in it
-  useEffect(() => {
-    if (!ref || found.current === ref) return;
-    const el = Array.from(document.querySelectorAll<HTMLElement>("[data-app-ref]")).find(
-      (e) => e.dataset.appRef === ref,
-    );
-    if (!el) return;
-    found.current = ref;
-    // At once, not smoothly: a smooth scroll's first steps stay near the end,
-    // where the conversation following its end would pull it back down.
-    el.scrollIntoView?.({ block: "center" });
-    el.setAttribute("data-found", "");
-  }, [ref, c]);
+export type FoundApp = {
+  ref: string;
+  held: { ref: string | null };
+  /** It was found: the conversation stops following its end, so what arrives later leaves the reader there. */
+  onFound?: () => void;
+};
+
+/** A ref for the screen's place in the conversation: found as it is drawn, not searched for. */
+function foundRef(found: FoundApp | undefined, ref: string) {
+  if (!found || found.ref !== ref) return undefined;
+  return (el: HTMLElement | null) => {
+    if (!el || found.held.ref === found.ref) return;
+    found.held.ref = found.ref;
+    found.onFound?.();
+    markFound(el);
+  };
 }
