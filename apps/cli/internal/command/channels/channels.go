@@ -34,6 +34,7 @@ func New(opts *cli.Options) *cobra.Command {
 		newDeleteCmd(opts),
 		newPairCmd(opts),
 		newSendersCmd(opts),
+		newBotsCmd(opts),
 	)
 	return cmd
 }
@@ -87,8 +88,9 @@ func newListCmd(opts *cli.Options) *cobra.Command {
 
 func newCreateCmd(opts *cli.Options) *cobra.Command {
 	var provider, replyURL, answersIn, triggerWord string
-	var secretStdin, noNotify bool
-	var credentialStdin, secretFile, agent string
+	var noNotify bool
+	var agent string
+	var secrets credentialFlags
 
 	cmd := &cobra.Command{
 		Use:   "create <team> <name>",
@@ -166,37 +168,9 @@ func newCreateCmd(opts *cli.Options) *cobra.Command {
 				off := false
 				body.NotifyStrangers = &off
 			}
-			if secretStdin && cmd.Flags().Changed("credential-stdin") {
-				return fmt.Errorf("--secret-stdin and --credential-stdin both read stdin — pass only one")
-			}
-			if cmd.Flags().Changed("credential-stdin") {
-				credName := strings.TrimSpace(credentialStdin)
-				if credName == "" {
-					return fmt.Errorf("--credential-stdin needs the credential's name, for example bot_token")
-				}
-				value, err := readStdin(cmd.InOrStdin(), "the "+credName+" credential",
-					"pipe it in, or drop --credential-stdin")
-				if err != nil {
-					return err
-				}
-				body.Credentials = &map[string]string{credName: value}
-			}
-			if secretStdin && secretFile != "" {
-				return fmt.Errorf("--secret-stdin and --secret-file both give the signing secret — pass only one")
-			}
-			if secretStdin {
-				secret, err := readSecret(cmd.InOrStdin())
-				if err != nil {
-					return err
-				}
-				body.SigningSecret = &secret
-			}
-			if secretFile != "" {
-				secret, err := readSecretFile(secretFile)
-				if err != nil {
-					return err
-				}
-				body.SigningSecret = &secret
+			var err error
+			if body.Credentials, body.SigningSecret, err = secrets.read(cmd); err != nil {
+				return err
 			}
 
 			api, err := opts.API(cmd.Context())
@@ -259,12 +233,7 @@ func newCreateCmd(opts *cli.Options) *cobra.Command {
 
 	cmd.Flags().StringVar(&provider, "provider", "",
 		"which adapter parses this channel's webhooks, for example custom")
-	cmd.Flags().BoolVar(&secretStdin, "secret-stdin", false,
-		"read the provider's own signing secret from stdin instead of generating one")
-	cmd.Flags().StringVar(&secretFile, "secret-file", "",
-		"read the provider's own signing secret from this file, for a provider that also needs --credential-stdin")
-	cmd.Flags().StringVar(&credentialStdin, "credential-stdin", "",
-		"read the value of the named credential, such as bot_token, from stdin")
+	secrets.flags(cmd)
 	cmd.Flags().StringVar(&answersIn, "answers-in", "", "where it answers: everywhere, groups or direct")
 	cmd.Flags().StringVar(&triggerWord, "trigger-word", "", "the word a message must hold to ask it, such as @Fduv (WhatsApp)")
 	cmd.Flags().StringVar(&agent, "agent", "", "the agent that answers the channel, by name or id (required)")
@@ -488,6 +457,61 @@ func slackHint(hookURL string) string {
 	return "One step left in Slack: in the app's Event Subscriptions, turn events on and\n" +
 		"set the Request URL to\n\n  " + hookURL + "\n\n" +
 		"Slack checks it straight away and shows Verified. Then Save Changes."
+}
+
+// credentialFlags are how a channel's or a bot's credential and signing
+// secret come in: from stdin or a file, never as an argument, which every
+// process can read through ps and which lands in shell history.
+type credentialFlags struct {
+	credentialStdin, secretFile string
+	secretStdin                 bool
+}
+
+func (f *credentialFlags) flags(cmd *cobra.Command) {
+	cmd.Flags().BoolVar(&f.secretStdin, "secret-stdin", false,
+		"read the provider's own signing secret from stdin instead of generating one")
+	cmd.Flags().StringVar(&f.secretFile, "secret-file", "",
+		"read the provider's own signing secret from this file, for a provider that also needs --credential-stdin")
+	cmd.Flags().StringVar(&f.credentialStdin, "credential-stdin", "",
+		"read the value of the named credential, such as bot_token, from stdin")
+}
+
+// read is the credential and the signing secret the flags name, nil for
+// each not asked for. There is one stdin, so only one flag may read it.
+func (f *credentialFlags) read(cmd *cobra.Command) (*map[string]string, *string, error) {
+	fromStdin := cmd.Flags().Changed("credential-stdin")
+	if f.secretStdin && fromStdin {
+		return nil, nil, fmt.Errorf("--secret-stdin and --credential-stdin both read stdin — pass only one")
+	}
+	if f.secretStdin && f.secretFile != "" {
+		return nil, nil, fmt.Errorf("--secret-stdin and --secret-file both give the signing secret — pass only one")
+	}
+	var creds *map[string]string
+	if fromStdin {
+		name := strings.TrimSpace(f.credentialStdin)
+		if name == "" {
+			return nil, nil, fmt.Errorf("--credential-stdin needs the credential's name, for example bot_token")
+		}
+		value, err := readStdin(cmd.InOrStdin(), "the "+name+" credential", "pipe it in, or drop --credential-stdin")
+		if err != nil {
+			return nil, nil, err
+		}
+		creds = &map[string]string{name: value}
+	}
+	var secret string
+	var err error
+	switch {
+	case f.secretStdin:
+		secret, err = readSecret(cmd.InOrStdin())
+	case f.secretFile != "":
+		secret, err = readSecretFile(f.secretFile)
+	default:
+		return creds, nil, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	return creds, &secret, nil
 }
 
 func readSecret(in io.Reader) (string, error) {

@@ -37,14 +37,18 @@ The dashboard does the same under **Channels → Connect channel**.
 A channel is the account (a Slack workspace, a WhatsApp number); a bot is
 one identity in it that speaks for one agent: a Slack app, a Telegram bot,
 a WhatsApp trigger word. Connecting a channel makes its first bot, which has
-the channel's own id. More are added through the API, each with an id, a
-hook URL and a secret of its own:
+the channel's own id. More are added with `oa channels bots add`, each with
+an id, a hook URL and a secret of its own:
 
 ```sh
-curl -X POST "$BRAIN/teams/$TEAM/channels/$CHANNEL/bots" \
-  -H "Authorization: Bearer $TOKEN" \
-  -d '{"agent_id": "…", "credentials": {"bot_token": "…"}}'
+printf %s "$BOT_TOKEN" | oa channels bots add platform support \
+  --agent billing --credential-stdin bot_token
 ```
+
+`oa channels bots list` shows a channel's bots, `update` changes one, and
+`remove` takes one away; each names the bot by its name or id. Through the
+API, the same is `POST /teams/{id}/channels/{channelID}/bots` and its
+neighbours.
 
 Needs `channel:write`. The platform is asked about the token before anything
 is kept. A Slack bot takes the app's own signing secret, as connecting a

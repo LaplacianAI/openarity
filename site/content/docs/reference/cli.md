@@ -48,6 +48,10 @@ it finds the shared token already in your shell. Anywhere else, `oa login`.
 | `oa channels create <team> <name>` | Connect a channel: `--provider` and `--agent`, the agent that answers it, and optionally `--reply-url`, `--secret-stdin`, or `--credential-stdin NAME` for a provider's credential such as Telegram's `bot_token` |
 | `oa channels update <team> <channel>` | Set where a channel's replies go (`--reply-url`), stop them (`--no-reply-url`), switch the notices to waiting senders (`--notify-strangers`, `--no-notify-strangers`), send each step of a run before its answer (`--reply-mode events`, `--reply-mode final`), or give it another agent to answer it (`--agent`) |
 | `oa channels delete <team> <channel>` | Disconnect a channel                              |
+| `oa channels bots list <team> <channel>` | List a channel's bots: each one's agent, where it answers, its word, and which is the first |
+| `oa channels bots add <team> <channel>` | Add a bot: `--agent`, and optionally `--name`, `--answers-in`, `--trigger-word` (WhatsApp), `--credential-stdin NAME` with `--secret-file` or `--secret-stdin` |
+| `oa channels bots update <team> <channel> <bot>` | Change a bot's `--agent`, `--name`, `--answers-in`, `--trigger-word`, or its token (`--credential-stdin NAME`) |
+| `oa channels bots remove <team> <channel> <bot>` | Remove a bot; the channel's first goes only with the channel |
 | `oa channels senders pending <team> <channel>` | List senders waiting to be approved      |
 | `oa channels senders list <team> <channel>` | List approved senders                       |
 | `oa channels senders approve <team> <channel> <sender-ref> <user>` | Let a sender speak as a user |
