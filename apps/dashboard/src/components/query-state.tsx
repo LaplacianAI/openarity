@@ -1,8 +1,10 @@
 /**
  * A read not yet in hand: a skeleton while it loads, the error and a retry
- * once it fails. A screen returns this until its query succeeds:
+ * once it fails. A screen returns this until it has data, never on whether
+ * the last read succeeded: a refetch that fails keeps the data read before,
+ * and a screen that went away on it would take an open sheet with it.
  *
- *   if (!bots.isSuccess) return <Unsettled query={bots} what="the bots" loading="Loading bots" />;
+ *   if (bots.data === undefined) return <Unsettled query={bots} what="the bots" loading="Loading bots" />;
  */
 import { ErrorState } from "@/components/states";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -28,11 +30,11 @@ export function Unsettled({
   /** How many skeleton rows stand in for it. */
   rows?: number;
 }) {
-  if (query.isError && query.error) {
+  if (query.isError) {
     return (
       <ErrorState
         what={what}
-        error={query.error}
+        error={query.error ?? new Error("The read failed, and the brain gave no reason.")}
         onRetry={() => query.refetch()}
         retrying={query.isRefetching}
       />

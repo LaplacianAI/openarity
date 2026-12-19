@@ -19,7 +19,7 @@ export function ChatsTab({ teamId, channel }: { teamId: string; channel: ListedC
     initialPageParam: null as string | null,
     getNextPageParam: nextCursorOf,
   });
-  if (!chats.isSuccess) {
+  if (chats.data === undefined) {
     return (
       <Unsettled query={chats} what={`the chats of ${channel.name}`} loading="Loading chats" />
     );

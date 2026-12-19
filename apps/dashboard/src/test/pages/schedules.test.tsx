@@ -8,6 +8,7 @@ import { setToken } from "@/api/token";
 import type { Schedule, ScheduleSettings } from "@/api/types";
 import { TriggerStrip } from "@/components/trigger-strip";
 import { brain, ME, pageOf, type Seen, STAMP, showAt, signedIn, TEAM } from "@/test/brain";
+import { stubScroll } from "@/test/helpers";
 
 const toasts = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 vi.mock("sonner", () => ({ toast: toasts, Toaster: () => null }));
@@ -319,10 +320,7 @@ describe("making a schedule", () => {
   });
 
   it("lists where it may answer, with why a place cannot be picked", async () => {
-    Element.prototype.scrollIntoView = vi.fn();
-    onTestFinished(() => {
-      delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
-    });
+    stubScroll();
     const seen = maker({
       "GET /teams/{id}/schedule-targets": {
         body: {

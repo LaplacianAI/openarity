@@ -42,7 +42,7 @@ function WaitingQueue({
     getNextPageParam: nextCursorOf,
   });
   const id = `waiting-${channel.id}`;
-  if (!queue.isSuccess) {
+  if (queue.data === undefined) {
     return (
       <Unsettled
         query={queue}

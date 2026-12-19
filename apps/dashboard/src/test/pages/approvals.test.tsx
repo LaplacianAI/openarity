@@ -1,9 +1,10 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 
 import { setToken } from "@/api/token";
 import { brain, pageOf, showAt, TEAM, team } from "@/test/brain";
+import { stubScroll } from "@/test/helpers";
 
 const { Route } = await import("@/routes/ui.approvals");
 await pageOf(Route);
@@ -65,14 +66,6 @@ const queue = {
     },
   },
 };
-
-/** A Radix select scrolls its highlighted option into view, which jsdom lacks. */
-function stubScroll() {
-  Element.prototype.scrollIntoView = vi.fn();
-  onTestFinished(() => {
-    delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
-  });
-}
 
 function rowOf(name: string): HTMLElement {
   return screen.getByText(name).closest("tr") as HTMLElement;

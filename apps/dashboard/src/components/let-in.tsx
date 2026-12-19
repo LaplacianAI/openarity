@@ -13,8 +13,8 @@ import {
 import { nextCursorOf } from "@/api/client";
 import type { ApprovedSender, ListedChannel, Member } from "@/api/types";
 import { Time } from "@/components/facts";
+import { Unsettled } from "@/components/query-state";
 import { Field } from "@/components/registry-bits";
-import { ErrorState } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -32,7 +32,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Skeleton } from "@/components/ui/skeleton";
 import {
   Table,
   TableBody,
@@ -70,16 +69,9 @@ export function LetIn({
     queryFn: () => listChannels(teamId),
   });
 
-  if (channels.isPending) {
-    return <Skeleton className="h-12 w-full" />;
-  }
-  if (channels.isError) {
+  if (channels.data === undefined) {
     return (
-      <ErrorState
-        what="the team's channels"
-        error={channels.error}
-        onRetry={() => channels.refetch()}
-      />
+      <Unsettled query={channels} what="the team's channels" loading="Loading channels" rows={1} />
     );
   }
   if (channels.data.items.length === 0) {
@@ -146,13 +138,12 @@ export function OnChannel({
       <h2 id={id} className={heading ? "text-base font-medium" : "sr-only"}>
         {heading ? channel.name : `Let in on ${channel.name}`}
       </h2>
-      {senders.isPending ? (
-        <Skeleton className="h-10 w-full" />
-      ) : senders.isError ? (
-        <ErrorState
+      {senders.data === undefined ? (
+        <Unsettled
+          query={senders}
           what={`who is let in on ${channel.name}`}
-          error={senders.error}
-          onRetry={() => senders.refetch()}
+          loading={`Loading who is let in on ${channel.name}`}
+          rows={1}
         />
       ) : rows.length === 0 ? (
         <p className="text-sm text-muted-foreground">No one has been let in on this channel.</p>

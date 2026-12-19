@@ -12,6 +12,7 @@ import {
   replaceRequest,
 } from "@/lib/agent-draft";
 import { brain, pageOf, type Seen, STAMP, showAt, TEAM, team } from "@/test/brain";
+import { sent } from "@/test/helpers";
 
 const { Route: ListRoute } = await import("@/routes/ui.agents.index");
 const { Route: NewRoute } = await import("@/routes/ui.agents.new");
@@ -133,11 +134,6 @@ function chips(label: string): string[] {
   return within(list)
     .getAllByRole("listitem")
     .map((li) => li.querySelector("span")?.textContent ?? "");
-}
-
-function sent(seen: Seen[], method: string) {
-  const s = seen.find((x) => x.method === method);
-  return JSON.parse(String(s?.body));
 }
 
 /* --------------------------------------------------------------- the draft */
@@ -423,7 +419,9 @@ describe("defining an agent", () => {
   async function define(seen: Seen[]) {
     await userEvent.click(screen.getByRole("button", { name: "Define agent" }));
     await waitFor(() => expect(seen.some((s) => s.method === "POST")).toBe(true));
-    return sent(seen, "POST");
+    const body = sent(seen, "POST");
+    if (!body) throw new Error("nothing was sent with POST");
+    return body;
   }
 
   it("suggests the team's model and the models its agents use, and lets another be typed", async () => {
@@ -788,7 +786,9 @@ describe("editing an agent", () => {
   async function save(seen: Seen[]) {
     await userEvent.click(screen.getByRole("button", { name: /^save$/i }));
     await waitFor(() => expect(seen.some((s) => s.method === "PUT")).toBe(true));
-    return sent(seen, "PUT");
+    const body = sent(seen, "PUT");
+    if (!body) throw new Error("nothing was sent with PUT");
+    return body;
   }
 
   /** A change of description, so there is something to save. */

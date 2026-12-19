@@ -1,12 +1,14 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { QueryClient } from "@tanstack/react-query";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { MAX_PAGES } from "@/api/channels";
 import { setToken } from "@/api/token";
 import { brain, feed, pageOf, STAMP, showAt, TEAM, team } from "@/test/brain";
-import { sent } from "@/test/helpers";
+import { axeProblems, sent } from "@/test/helpers";
 
-const { Route } = await import("@/routes/ui.channels.$channelId");
+const { Route, tabsOf } = await import("@/routes/ui.channels.$channelId");
 const { Route: ListRoute } = await import("@/routes/ui.channels.index");
 const { Route: SessionRoute } = await import("@/routes/ui.sessions.$sessionId");
 await pageOf(Route);
@@ -688,5 +690,279 @@ describe("a channel's page and a conversation's, in one session", () => {
     expect(await screen.findByRole("textbox", { name: "Reply" })).toBeInTheDocument();
     router.history.back();
     expect(await screen.findByRole("heading", { name: "Dashboard" })).toBeInTheDocument();
+  });
+});
+
+describe("a channel's tabs", () => {
+  it("are bots first where there are bots, else settings first; the dashboard's has no People", () => {
+    for (const p of ["slack", "telegram", "whatsapp"]) {
+      expect(tabsOf(p)).toEqual(["bots", "people", "chats", "settings"]);
+    }
+    expect(tabsOf("custom")).toEqual(["settings", "chats", "people"]);
+    expect(tabsOf("dashboard")).toEqual(["settings", "chats"]);
+  });
+
+  it("show no count on Bots when the brain did not count them", async () => {
+    const { bot_count: _n, ...uncounted } = { ...support, provider: "slack", name: "Acme Slack" };
+    brain({ ...team([]), ...listed(uncounted), ...BOTS });
+    at("c1");
+    expect(await screen.findByRole("tab", { name: "Bots" })).toBeInTheDocument();
+  });
+});
+
+describe("while a channel's page is read", () => {
+  const hangs = () => new Promise<never>(() => {});
+
+  it("says so for the channel, then for each tab, by name", async () => {
+    brain({ ...team([]), "GET /teams/{id}/channels": hangs });
+    at("c1");
+    expect(await screen.findByRole("status", { name: "Loading the channel" })).toBeInTheDocument();
+  });
+
+  it.each([
+    ["chats", "GET /teams/{id}/sessions", "Loading chats"],
+    [
+      "people",
+      "GET /teams/{id}/channels/{channelID}/senders/pending",
+      "Loading who waits on support",
+    ],
+    ["people", "GET /teams/{id}/channels/{channelID}/senders", "Loading who is let in on support"],
+  ])("says so on %s while %s is read", async (tab, route, name) => {
+    brain({
+      ...team(["channel:read"]),
+      ...listed(support),
+      "GET /teams/{id}/members": { body: { items: [] } },
+      "GET /teams/{id}/sessions": { body: { items: [] } },
+      "GET /teams/{id}/channels/{channelID}/senders/pending": { body: { items: [] } },
+      "GET /teams/{id}/channels/{channelID}/senders": { body: { items: [] } },
+      [route]: hangs,
+    });
+    at("c1", tab);
+    expect(await screen.findByRole("status", { name })).toBeInTheDocument();
+  });
+
+  it("says when its channel is past the pages it reads", async () => {
+    let n = 0;
+    brain({
+      ...team([]),
+      "GET /teams/{id}/channels": () => {
+        n++;
+        return { body: { items: [{ ...support, id: `c${n}` }], next_cursor: `x${n}` } };
+      },
+    });
+    at("far");
+    expect(await screen.findByText(/more channels than this page reads/)).toBeInTheDocument();
+    expect(n).toBe(MAX_PAGES);
+  });
+});
+
+describe("people, a page at a time", () => {
+  const waiter = (n: number) => ({
+    sender_ref: `U${n}`,
+    sender_name: `Waiter ${n}`,
+    seen_count: 1,
+    first_seen: STAMP,
+    last_seen: STAMP,
+  });
+
+  it("reads the next page of who waits when asked, after the first", async () => {
+    brain({
+      ...team(["channel:read"]),
+      ...listed(support),
+      "GET /teams/{id}/members": { body: { items: [] } },
+      "GET /teams/{id}/channels/{channelID}/senders/pending": (s) =>
+        s.path.includes("cursor=p2")
+          ? { body: { items: [waiter(2)] } }
+          : { body: { items: [waiter(1)], next_cursor: "p2" } },
+      "GET /teams/{id}/channels/{channelID}/senders": { body: { items: [] } },
+    });
+    at("c1", "people");
+    expect(await screen.findByText("Waiter 1")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: /Waiting · 1\+/ })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Load more" }));
+    expect(await screen.findByText("Waiter 2")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Waiting · 2" })).toBeInTheDocument();
+  });
+
+  // Each list is read on its own: one failing says so in its place, and
+  // trying again reads that one alone.
+  it("says one list failed, and reads it alone again", async () => {
+    let failing = true;
+    const seen = brain({
+      ...team(["channel:read"]),
+      ...listed(support),
+      "GET /teams/{id}/members": { body: { items: [] } },
+      "GET /teams/{id}/channels/{channelID}/senders/pending": () =>
+        failing ? { status: 500, text: "the queue is down" } : { body: { items: [waiter(1)] } },
+      "GET /teams/{id}/channels/{channelID}/senders": {
+        body: {
+          items: [{ sender_ref: "U01AA", user_id: "u1", created_at: STAMP, name: "Asha Menon" }],
+        },
+      },
+    });
+    at("c1", "people");
+    expect(await screen.findByText(/the queue is down/)).toBeInTheDocument();
+    expect(await screen.findByText("Asha Menon")).toBeInTheDocument();
+    const lets = () => seen.filter((s) => /\/senders(\?|$)/.test(s.path)).length;
+    const before = lets();
+
+    failing = false;
+    await userEvent.click(screen.getByRole("button", { name: /try again/i }));
+    expect(await screen.findByText("Waiter 1")).toBeInTheDocument();
+    expect(lets()).toBe(before);
+  });
+});
+
+describe("a channel just disconnected", () => {
+  // Leaving first, then dropping it from the list at once: it is never said
+  // to be missing, and the list never offers it while it is read again.
+  it("is never said to be missing, nor listed while the list is read again", async () => {
+    let reads = 0;
+    brain({
+      ...team(["channel:write"]),
+      "GET /teams/{id}/channels": () =>
+        ++reads === 1 ? { body: { items: [support] } } : new Promise<never>(() => {}),
+      "DELETE /teams/{id}/channels/{channelID}": { status: 204 },
+    });
+    const router = at("c1");
+    const missing: string[] = [];
+    const watch = new MutationObserver(() => {
+      if (document.body.textContent?.includes("This channel isn't in the team")) missing.push("!");
+    });
+    watch.observe(document.body, { childList: true, subtree: true, characterData: true });
+
+    await userEvent.click(await screen.findByRole("button", { name: /^disconnect$/i }));
+    const confirm = await screen.findByRole("dialog", { name: "Disconnect support?" });
+    await userEvent.click(within(confirm).getByRole("button", { name: /^disconnect$/i }));
+    await waitFor(() => expect(router.state.location.pathname).toMatch(/^\/ui\/channels\/?$/));
+    await waitFor(() => expect(reads).toBeGreaterThan(1));
+    expect(await screen.findByText("No channels yet")).toBeInTheDocument();
+    watch.disconnect();
+    expect(missing).toEqual([]);
+  });
+});
+
+describe("a conversation's page, then its channel's", () => {
+  const ME = "user-me";
+  const dash = { ...support, id: "dash", provider: "dashboard", name: "Dashboard" };
+  const chat = {
+    id: "s9",
+    channel_id: "dash",
+    provider_ref: `${ME}:first`,
+    kind: "direct",
+    status: "active",
+    started_at: STAMP,
+    last_message_at: STAMP,
+    user_id: ME,
+    first_asked: "Chairs for the new floor",
+    channel_name: "Dashboard",
+    participant: null,
+    last_message: "Chairs for the new floor",
+    latest_run_status: null,
+  };
+
+  it("finds the channel the conversation read first", async () => {
+    brain({
+      ...team(["run:write", "session:read_all"]),
+      ...listed(dash),
+      "GET /whoami": { body: { id: ME, subject: "me" } },
+      "GET /teams/{id}/members": { body: { items: [] } },
+      "GET /teams/{id}/sessions": { body: { items: [chat] } },
+      "GET /teams/{id}/sessions/{sid}": { body: chat },
+      "GET /teams/{id}/sessions/{sid}/events": { stream: feed().stream },
+      "GET /teams/{id}/sessions/{sid}/attachments": { body: { items: [] } },
+      "GET /teams/{id}/sessions/{sid}/runs": { body: { items: [] } },
+    });
+    const router = showAt("/ui/sessions/s9", [
+      ["/ui/channels/$channelId", Route],
+      ["/ui/sessions/$sessionId", SessionRoute],
+    ]);
+    expect(await screen.findByRole("textbox", { name: "Reply" })).toBeInTheDocument();
+    await router.navigate({ to: "/ui/channels/$channelId", params: { channelId: "dash" } });
+    expect(await screen.findByRole("heading", { name: "Dashboard" })).toBeInTheDocument();
+  });
+});
+
+describe("a channel's page, to a screen reader", () => {
+  it.each(["bots", "people", "chats", "settings"])(
+    "has nothing axe finds wrong on %s",
+    async (tab) => {
+      const slack = { ...support, provider: "slack", name: "Acme Slack", bot_count: 1 };
+      brain({
+        ...team(["channel:write", "channel:read", "sender:approve", "session:read_all"]),
+        ...listed(slack),
+        ...BOTS,
+        "GET /teams/{id}/agents": { body: { items: [] } },
+        "GET /teams/{id}/members": { body: { items: [] } },
+        "GET /teams/{id}/sessions": { body: { items: [] } },
+        "GET /teams/{id}/channels/{channelID}/senders/pending": { body: { items: [] } },
+        "GET /teams/{id}/channels/{channelID}/senders": { body: { items: [] } },
+      });
+      at("c1", tab);
+      await screen.findByRole("heading", { name: "Acme Slack" });
+      await waitFor(() => expect(screen.queryByRole("status", { name: /^Loading/ })).toBeNull());
+      expect(await axeProblems()).toEqual([]);
+    },
+  );
+});
+
+describe("a channel's page, read again", () => {
+  // Every read after the first fails: what was read stays, never an error in
+  // its place, as a sheet or a dialog open on it would go with it.
+  it.each([
+    ["chats", "GET /teams/{id}/sessions", "Chairs for the new floor"],
+    ["people", "GET /teams/{id}/channels/{channelID}/senders/pending", "Priya R."],
+    ["people", "GET /teams/{id}/channels/{channelID}/senders", "Asha Menon"],
+  ])("keeps %s when %s fails", async (tab, _route, shown) => {
+    const once = (body: object) => {
+      let reads = 0;
+      return () => (++reads === 1 ? { body } : { status: 500, text: "the database went away" });
+    };
+    const chat = {
+      id: "s9",
+      channel_id: "c1",
+      provider_ref: "U9",
+      kind: "direct",
+      status: "active",
+      started_at: STAMP,
+      last_message_at: STAMP,
+      user_id: null,
+      first_asked: "Chairs for the new floor",
+      channel_name: "support",
+      participant: null,
+      last_message: "Chairs for the new floor",
+      latest_run_status: null,
+    };
+    const routes = {
+      "GET /teams/{id}/channels": once({ items: [support] }),
+      "GET /teams/{id}/members": { body: { items: [] } },
+      "GET /teams/{id}/sessions": once({ items: [chat] }),
+      "GET /teams/{id}/channels/{channelID}/senders/pending": once({
+        items: [
+          {
+            sender_ref: "U04QK",
+            sender_name: "Priya R.",
+            seen_count: 4,
+            first_seen: STAMP,
+            last_seen: STAMP,
+          },
+        ],
+      }),
+      "GET /teams/{id}/channels/{channelID}/senders": once({
+        items: [{ sender_ref: "U01AA", user_id: "u1", created_at: STAMP, name: "Asha Menon" }],
+      }),
+    };
+    brain({ ...team(["channel:read", "session:read_all"]), ...routes });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    showAt(`/ui/channels/c1?tab=${tab}`, [["/ui/channels/$channelId", Route]], false, client);
+    expect(await screen.findByText(shown)).toBeInTheDocument();
+
+    await act(() => client.refetchQueries());
+    await waitFor(() =>
+      expect(client.getQueryState(["channels", TEAM, "every"])?.status).toBe("error"),
+    );
+    expect(screen.getByText(shown)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "support" })).toBeInTheDocument();
+    expect(screen.queryByText(/the database went away/)).toBeNull();
   });
 });

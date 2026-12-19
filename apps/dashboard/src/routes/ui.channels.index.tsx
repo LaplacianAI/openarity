@@ -1,10 +1,9 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { Clock, Plus } from "lucide-react";
 import { useState } from "react";
 
-import { listTeamPendingSenders } from "@/api";
-import { useTeamChannels } from "@/api/channels";
+import { useTeamChannels, useWaitingByChannel } from "@/api/channels";
 import { usePermissions } from "@/api/permissions";
 import { useCurrentTeam } from "@/api/session";
 import type { ListedChannel } from "@/api/types";
@@ -41,24 +40,6 @@ export const Route = createFileRoute("/ui/channels/")({
 
 const WRITE = "channel:write";
 const READ_ALL = "session:read_all";
-
-/**
- * How many of the team's waiting senders wait on each channel, from the
- * first page of the team's one queue; more says the queue went past it, so
- * a count is a floor.
- */
-function useWaitingByChannel(teamId: string | null, canRead: boolean) {
-  return useQuery({
-    queryKey: ["team-pending", teamId, "by-channel"],
-    queryFn: async () => {
-      const page = await listTeamPendingSenders(teamId as string, null, 100);
-      const by = new Map<string, number>();
-      for (const p of page.items) by.set(p.channel_id, (by.get(p.channel_id) ?? 0) + 1);
-      return { by, more: Boolean(page.next_cursor) };
-    },
-    enabled: Boolean(teamId) && canRead,
-  });
-}
 
 function Channels() {
   const qc = useQueryClient();
@@ -105,7 +86,7 @@ function Channels() {
 
       {!teamId ? (
         <EmptyState title="No team" body="Join or create a team to see its channels." />
-      ) : !channels.isSuccess ? (
+      ) : channels.data === undefined ? (
         <Unsettled query={channels} what="the channels" loading="Loading channels" />
       ) : all.length === 0 ? (
         <EmptyState
@@ -178,7 +159,7 @@ function Channels() {
                       <WaitingCount
                         n={waiting.data?.by.get(c.id)}
                         more={waiting.data?.more ?? false}
-                        known={waiting.isSuccess}
+                        known={waiting.data !== undefined}
                         channel={c}
                       />
                     </TableCell>
@@ -253,7 +234,15 @@ function BotAgents({ channel }: { channel: ListedChannel }) {
     return <span className="text-xs text-muted-foreground">Picked in each conversation</span>;
   if (channel.provider === CUSTOM)
     return <span className="text-xs text-muted-foreground">One agent answers; no bots</span>;
-  const agents = channel.bot_agents ?? [];
+  // A brain from before bots were counted sends neither: nothing is said rather than "No bots".
+  if (channel.bot_agents === undefined) {
+    return channel.bot_count === undefined ? (
+      <span className="text-muted-foreground">—</span>
+    ) : (
+      <span className="text-xs">{count(channel.bot_count, "bot")}</span>
+    );
+  }
+  const agents = channel.bot_agents;
   const more = (channel.bot_count ?? agents.length) - agents.length;
   if (agents.length === 0) return <span className="text-xs text-muted-foreground">No bots</span>;
   return (
@@ -264,7 +253,9 @@ function BotAgents({ channel }: { channel: ListedChannel }) {
           // biome-ignore lint/suspicious/noArrayIndexKey: names are not unique, and the order is fixed
           key={i}
           title={a}
-          className="max-w-[14ch] truncate rounded-full bg-card px-2 py-0.5 text-xs"
+          // On a phone the row is stacked and wide enough to show the whole
+          // name, as a title is never seen without a pointer.
+          className="max-w-full truncate rounded-full bg-card px-2 py-0.5 text-xs sm:max-w-[14ch]"
         >
           {a}
         </span>

@@ -2,38 +2,60 @@
  * What the connect and bot sheets share: a draft typed in the sheet, the
  * sentence saying why it can't be sent, the brain's answer once it is, and a
  * close that asks once before it loses something that can't be had again.
- * Typed credentials live only in this state, never in the query cache.
+ * Typed credentials live only in this state, never in the query cache, and
+ * go when the sheet closes.
  */
 import { useState } from "react";
 
 /** What a sheet's close loses, in the sentence it asks with. */
-export const SECRET_GOES =
+const SECRET_GOES =
   "The signing secret can't be shown again once this closes. Close again if it is stored.";
-export const TYPED_GOES =
+const TYPED_GOES =
   "What you typed, the token too, is forgotten once this closes. Close again to drop it.";
 
 /** How a sheet is being closed: dismissed (Escape, outside), Cancel, or the result's own button. */
 export type Closing = "dismiss" | "cancel" | "done";
 
-export function useCredentialSheet<D extends object, M>(empty: D) {
-  const [draft, setDraft] = useState<D>(empty);
+export function useCredentialSheet<D extends object, M>({
+  open,
+  start,
+  typed,
+  secret,
+}: {
+  /** Whether the sheet is open: each time it opens, it starts again from start(). */
+  open: boolean;
+  /** The draft it opens on. */
+  start: () => D;
+  /** Whether the draft holds a credential, which a dismissal would lose. */
+  typed: (draft: D) => boolean;
+  /** Whether the answer shows a secret that can't be shown again. */
+  secret: (made: M) => boolean;
+}) {
+  const [draft, setDraft] = useState<D>(start);
   const [problem, setProblem] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [made, setMade] = useState<M | null>(null);
   const [warning, setWarning] = useState<string | null>(null);
 
-  const set = (patch: Partial<D>) => {
-    setDraft((d) => ({ ...d, ...patch }));
-    setProblem(null);
-    setWarning(null);
-  };
-
-  /** Starts over from a draft: on open, and once closed. */
-  const reset = (to: D = empty) => {
+  const reset = (to: D) => {
     setDraft(to);
     setProblem(null);
     setPending(false);
     setMade(null);
+    setWarning(null);
+  };
+
+  // Each open starts afresh from what it opens on: the sheet stays mounted
+  // between opens, and the bot it edits may be another one.
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) reset(start());
+  }
+
+  const set = (patch: Partial<D>) => {
+    setDraft((d) => ({ ...d, ...patch }));
+    setProblem(null);
     setWarning(null);
   };
 
@@ -51,23 +73,31 @@ export function useCredentialSheet<D extends object, M>(empty: D) {
     }
   };
 
+  /** Shows the brain's answer, forgetting what was typed: it is sent. */
+  const show = (answer: M) => {
+    reset(start());
+    setMade(answer);
+  };
+
   /**
-   * Whether the sheet may close now. A secret shown once asks first however
-   * it closes, but for its own "I have stored it"; typed credentials ask
-   * first only when the sheet is dismissed, as Cancel already means it.
+   * Forgets the draft and the answer when nothing is lost by it, and says
+   * whether it did, so the sheet may close. A secret shown once asks first
+   * however it closes, but for its own "I have stored it"; typed credentials
+   * ask first only when the sheet is dismissed, as Cancel already means it.
    * Asked once: closing again goes.
    */
-  const mayClose = (how: Closing, loses: { secret: boolean; typed: boolean }): boolean => {
+  const leave = (how: Closing): boolean => {
     const why =
-      loses.secret && how !== "done"
+      made !== null && secret(made) && how !== "done"
         ? SECRET_GOES
-        : loses.typed && how === "dismiss"
+        : made === null && typed(draft) && how === "dismiss"
           ? TYPED_GOES
           : null;
     if (why && warning === null) {
       setWarning(why);
       return false;
     }
+    reset(start());
     return true;
   };
 
@@ -75,13 +105,13 @@ export function useCredentialSheet<D extends object, M>(empty: D) {
     draft,
     set,
     problem,
-    setProblem,
+    /** Says why the draft can't be sent. */
+    refuse: setProblem,
     pending,
     made,
-    setMade,
+    show,
     warning,
-    reset,
     send,
-    mayClose,
+    leave,
   };
 }

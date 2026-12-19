@@ -16,7 +16,7 @@ import { useId, useState } from "react";
 import { toast } from "sonner";
 
 import { removeBot, updateBot } from "@/api";
-import { type Every, useBots } from "@/api/channels";
+import { botsKey, type Every, useBots } from "@/api/channels";
 import type { Bot, ListedChannel } from "@/api/types";
 import { AgentPicker } from "@/components/agent-picker";
 import { answersInWords } from "@/components/answers-in";
@@ -49,7 +49,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { SLACK, TELEGRAM, WHATSAPP } from "@/lib/channels";
+import { hasTokens, hasWords, SLACK, TELEGRAM, WHATSAPP } from "@/lib/channels";
 
 /** What goes with a removed bot, in its platform's terms. */
 function goes(provider: string, name: string): string {
@@ -75,26 +75,25 @@ function RemoveBot({
   onOpenChange: (o: boolean) => void;
 }) {
   const qc = useQueryClient();
+  // However it closes, a refusal said in it goes, so it opens again clean.
+  const close = () => {
+    onOpenChange(false);
+    remove.reset();
+  };
   const remove = useMutation({
     mutationFn: () => removeBot(teamId, bot.channel_id, bot.id),
     onSuccess: () => {
-      onOpenChange(false);
+      close();
       toast.success(`Removed ${bot.name}`);
     },
     // Refused or not, the list is read again: a bot already gone leaves it.
     onSettled: () => {
-      void qc.invalidateQueries({ queryKey: ["bots", teamId, bot.channel_id] });
+      void qc.invalidateQueries({ queryKey: botsKey(teamId, bot.channel_id) });
       void qc.invalidateQueries({ queryKey: ["channels", teamId] });
     },
   });
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(o) => {
-        onOpenChange(o);
-        if (!o) remove.reset();
-      }}
-    >
+    <Dialog open={open} onOpenChange={(o) => (o ? onOpenChange(true) : close())}>
       <DialogContent className="sm:max-w-md" role="alertdialog">
         <DialogHeader>
           <DialogTitle>Remove {bot.name}?</DialogTitle>
@@ -109,7 +108,7 @@ function RemoveBot({
           </p>
         ) : null}
         <DialogFooter>
-          <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+          <Button type="button" variant="outline" onClick={close}>
             Keep it
           </Button>
           <Button
@@ -154,10 +153,10 @@ function AgentCell({
       // The row shows its new agent at once, not the old one until the list
       // is read again; only the bot's own fields go in the cache, never a secret.
       const { connected: _c, warnings: _w, signing_secret: _s, ...row } = b;
-      qc.setQueryData<Every<Bot>>(["bots", teamId, bot.channel_id], (old) =>
+      qc.setQueryData<Every<Bot>>(botsKey(teamId, bot.channel_id), (old) =>
         old ? { ...old, items: old.items.map((x) => (x.id === row.id ? row : x)) } : old,
       );
-      void qc.invalidateQueries({ queryKey: ["bots", teamId, bot.channel_id] });
+      void qc.invalidateQueries({ queryKey: botsKey(teamId, bot.channel_id) });
       void qc.invalidateQueries({ queryKey: ["channels", teamId] });
     },
     onError: (err: Error, to) =>
@@ -209,7 +208,7 @@ function BotMenu({
   onEdit: (bot: Bot, token: boolean) => void;
   onRemove: (bot: Bot) => void;
 }) {
-  const tokens = bot.provider === SLACK || bot.provider === TELEGRAM;
+  const tokens = hasTokens(bot.provider);
   const whyId = useId();
   return (
     <DropdownMenu>
@@ -338,11 +337,13 @@ export function BotsTab({
   onEdit: (bot: Bot | null, token: boolean) => void;
 }) {
   const bots = useBots(teamId, channel.id);
-  const [removing, setRemoving] = useState<Bot | null>(null);
+  // Kept once the dialog closes, so it slides shut still naming its bot.
+  const [removing, setRemoving] = useState<{ bot: Bot; open: boolean } | null>(null);
   const [refused, setRefused] = useState<Record<string, string | null>>({});
-  const words = channel.provider === WHATSAPP;
+  const words = hasWords(channel.provider);
 
-  if (!bots.isSuccess) {
+  // Only a read never had: a failed refetch keeps the bots it read.
+  if (bots.data === undefined) {
     return <Unsettled query={bots} what={`the bots of ${channel.name}`} loading="Loading bots" />;
   }
   const { items: all, more } = bots.data;
@@ -389,7 +390,7 @@ export function BotsTab({
               refused={refused[b.id] ?? null}
               onRefused={(w) => setRefused((r) => ({ ...r, [b.id]: w }))}
               onEdit={onEdit}
-              onRemove={setRemoving}
+              onRemove={(bot) => setRemoving({ bot, open: true })}
             />
           ))}
         </TableBody>
@@ -401,10 +402,11 @@ export function BotsTab({
       ) : null}
       {removing ? (
         <RemoveBot
+          key={removing.bot.id}
           teamId={teamId}
-          bot={removing}
-          open={removing !== null}
-          onOpenChange={(o) => (o ? null : setRemoving(null))}
+          bot={removing.bot}
+          open={removing.open}
+          onOpenChange={(open) => setRemoving((r) => (r ? { ...r, open } : r))}
         />
       ) : null}
     </>

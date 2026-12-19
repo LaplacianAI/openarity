@@ -1,10 +1,12 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { QueryClient } from "@tanstack/react-query";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { MAX_PAGES } from "@/api/channels";
 import { setToken } from "@/api/token";
 import { brain, pageOf, STAMP, showAt, TEAM, team } from "@/test/brain";
-import { sent, stubScroll } from "@/test/helpers";
+import { axeProblems, sent, stubScroll } from "@/test/helpers";
 
 const { Route } = await import("@/routes/ui.channels.index");
 const { Route: ChannelRoute } = await import("@/routes/ui.channels.$channelId");
@@ -717,7 +719,97 @@ describe("the list, at its edges", () => {
     });
     at();
     expect(await screen.findByRole("note")).toHaveTextContent(
-      "Showing the first 20 channels: the team has more than this page reads.",
+      `Showing the first ${MAX_PAGES} channels: the team has more than this page reads.`,
     );
+    expect(n).toBe(MAX_PAGES);
+  });
+
+  // A brain from before bots were counted sends neither field: its list
+  // says nothing of them rather than "No bots".
+  it("says nothing of bots a brain did not count, and their number when only that came", async () => {
+    const { bot_count: _n, bot_agents: _a, ...uncounted } = acme;
+    const { bot_agents: _b, ...counted } = { ...acme, id: "s2", name: "Counted" };
+    brain({
+      ...team(["channel:read"]),
+      ...listed(uncounted, counted),
+      "GET /teams/{id}/senders/pending": { body: { items: [] } },
+    });
+    at();
+    await screen.findByText("Acme Slack");
+    await within(rowOf("Acme Slack")).findByText("0");
+    expect(within(rowOf("Acme Slack")).queryByText("No bots")).toBeNull();
+    expect(within(rowOf("Acme Slack")).getByText("—")).toBeInTheDocument();
+    expect(within(rowOf("Counted")).getByText("4 bots")).toBeInTheDocument();
+  });
+
+  it("keys two chips of one name apart, with no warning", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const both = { ...acme, bot_count: 2, bot_agents: ["Twin", "Twin"] };
+    brain({ ...team([]), ...listed(both) });
+    at();
+    await screen.findByText("Acme Slack");
+    expect(within(rowOf("Acme Slack")).getAllByText("Twin")).toHaveLength(2);
+    expect(errors.mock.calls.flat().join(" ")).not.toMatch(/same key/i);
+    errors.mockRestore();
+  });
+
+  it("has nothing axe finds wrong, chips and all", async () => {
+    brain({ ...team(["channel:write", "session:read_all"]), ...listed(acme, support) });
+    at();
+    await screen.findByText("Acme Slack");
+    expect(await axeProblems()).toEqual([]);
+  });
+});
+
+describe("a channel just connected", () => {
+  // Dismissed, the sheet leaves the person on the list, the new channel in
+  // it; only its own button opens the channel.
+  it("stays on the list when its result is dismissed, and opens the channel from Done", async () => {
+    const telegram = { ...support, id: "t1", provider: "telegram", name: "Support TG" };
+    const seen = brain({
+      ...team(["channel:write"]),
+      ...AGENTS,
+      "GET /teams/{id}/channels": () => ({
+        body: { items: sent(seen, "POST") ? [telegram] : [] },
+      }),
+      "POST /teams/{id}/channels": { status: 201, body: { ...telegram, connected: true } },
+    });
+    const router = at();
+    const open = async () => {
+      await connect(/telegram/i, "Support TG");
+      await pickAgent();
+      await userEvent.type(screen.getByLabelText(/^bot token$/i), "1:TEST");
+      await userEvent.click(screen.getByRole("button", { name: /^connect$/i }));
+      await screen.findByRole("button", { name: "Done" });
+    };
+
+    await open();
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(router.state.location.pathname).toMatch(/^\/ui\/channels\/?$/);
+
+    await open();
+    await userEvent.click(screen.getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/ui/channels/t1"));
+  });
+});
+
+describe("the list, read again", () => {
+  it("keeps its rows when a later read fails", async () => {
+    let reads = 0;
+    brain({
+      ...team([]),
+      "GET /teams/{id}/channels": () =>
+        ++reads === 1
+          ? { body: { items: [acme, support] } }
+          : { status: 500, text: "the database went away" },
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    showAt("/ui/channels/", [["/ui/channels/", Route]], false, client);
+    expect(await screen.findByText("Acme Slack")).toBeInTheDocument();
+    await act(() => client.refetchQueries());
+    await waitFor(() => expect(reads).toBe(2));
+    expect(screen.getByText("Acme Slack")).toBeInTheDocument();
+    expect(screen.queryByText(/the database went away/)).toBeNull();
   });
 });

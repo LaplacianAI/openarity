@@ -18,6 +18,7 @@ import {
   resultTitle,
   SecretField,
   SlackAppSteps,
+  secretToStore,
 } from "@/components/channels/setup";
 import { LinkNumber } from "@/components/link-number";
 import { Field } from "@/components/registry-bits";
@@ -39,8 +40,8 @@ import {
   channelNameProblem,
   channelRequest,
   EMPTY_CHANNEL,
+  hasBots,
   MAX_NAME_BYTES,
-  notifies,
   PROVIDER_INFO,
   providerName,
   SLACK,
@@ -70,7 +71,12 @@ export function ConnectSheet({
   onCreated: () => void;
   onOpenChannel: (id: string) => void;
 }) {
-  const sheet = useCredentialSheet<ChannelDraft, CreatedChannel>(EMPTY_CHANNEL);
+  const sheet = useCredentialSheet<ChannelDraft, CreatedChannel>({
+    open,
+    start: () => EMPTY_CHANNEL,
+    typed: (d) => d.botToken !== "" || d.secret !== "",
+    secret: secretToStore,
+  });
   const { draft, set, made } = sheet;
   const [step, setStep] = useState<1 | 2>(1);
   // Connect waits until the team's agents are known: with none, nothing
@@ -78,29 +84,26 @@ export function ConnectSheet({
   const agents = useAgentsKnown(teamId);
 
   // Closing forgets everything typed, the secret included; what can't be
-  // had again asks first.
+  // had again asks first. Only the result's own button opens the channel
+  // made: dismissed, the sheet leaves the person on the list, the channel in it.
   const close = (how: Closing) => {
-    const typed = draft.botToken !== "" || draft.secret !== "";
-    const shown = Boolean(made?.signing_secret && !made.connected);
-    if (!sheet.mayClose(how, { secret: shown, typed: !made && typed })) return;
     const id = made?.id;
-    sheet.reset();
+    if (!sheet.leave(how)) return;
     setStep(1);
-    if (id) onOpenChannel(id);
+    if (id && how === "done") onOpenChannel(id);
     else onClose();
   };
 
   const submit = async () => {
     const body = channelRequest(draft);
     if (typeof body === "string") {
-      sheet.setProblem(body);
+      sheet.refuse(body);
       return;
     }
     const created = await sheet.send(() => createChannel(teamId, body));
     if (!created) return;
-    sheet.reset();
     onCreated();
-    sheet.setMade(created);
+    sheet.show(created);
   };
 
   const p = draft.provider;
@@ -132,7 +135,7 @@ export function ConnectSheet({
               <Button type="button" onClick={() => close("done")}>
                 {made.can_pair
                   ? "Open the channel"
-                  : made.signing_secret && !made.connected
+                  : secretToStore(made)
                     ? "I have stored it"
                     : "Done"}
               </Button>
@@ -145,7 +148,7 @@ export function ConnectSheet({
               e.preventDefault();
               if (step === 1) {
                 const named = channelNameProblem(draft);
-                if (named) sheet.setProblem(named);
+                if (named) sheet.refuse(named);
                 else setStep(2);
                 return;
               }
@@ -367,7 +370,7 @@ function SecondStep({
           onChange={(answersIn) => set({ answersIn })}
         />
       )}
-      {notifies(p) && !draft.mine ? (
+      {hasBots(p) && !draft.mine ? (
         <SwitchField
           label="Tell someone not yet let in that they are waiting"
           checked={draft.notify}

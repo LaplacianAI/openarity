@@ -222,6 +222,15 @@ export function SlackLastStep({ made }: { made: Made }) {
 }
 
 /** The title a result is shown under: what was done, or the step it leaves. */
+/**
+ * Whether the answer shows a signing secret the person must store now: one
+ * the brain made, for a platform it could not point at itself. Once it
+ * points the platform, nothing is left to do with it.
+ */
+export function secretToStore(made: Made): boolean {
+  return Boolean(made.signing_secret) && !made.connected;
+}
+
 export function resultTitle(made: Made, done: "connected" | "added" | "changed"): string {
   if (!made.connected && made.provider === SLACK && done !== "changed")
     return "One step left in Slack";

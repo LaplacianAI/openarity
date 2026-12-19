@@ -16,59 +16,112 @@ import { chooseTheAgent } from "@/lib/ask";
 /** A channel's platform, as the brain names its adapter. */
 export type Provider = "slack" | "telegram" | "whatsapp" | "custom" | "dashboard";
 
-export const CUSTOM: Provider = "custom";
-export const SLACK: Provider = "slack";
-export const TELEGRAM: Provider = "telegram";
-export const WHATSAPP: Provider = "whatsapp";
+export const CUSTOM = "custom" satisfies Provider;
+export const SLACK = "slack" satisfies Provider;
+export const TELEGRAM = "telegram" satisfies Provider;
+export const WHATSAPP = "whatsapp" satisfies Provider;
 /** The dashboard's own channel: made with the team, written to from the dashboard, never deleted. */
-export const DASHBOARD: Provider = "dashboard";
+export const DASHBOARD = "dashboard" satisfies Provider;
+
+/** What a platform's bot is checked with: its token, each said as what is missing. */
+type Credentials = {
+  /** Said when the token is missing. */
+  token: string;
+  /**
+   * Said when the signing secret is missing, for a platform that signs with
+   * its own (Slack's), so the brain cannot make one; null where the brain does.
+   */
+  secret: string | null;
+};
 
 /**
  * What each platform is, in one place: the name a person knows it by, the
- * line under it on the connect sheet, and whether its channel holds bots.
- * The platforms with bots are the ones that can tell a sender nobody has let
- * in that they wait, so one flag says both. The dashboard is not connected:
+ * line under it on the connect sheet, whether its channel holds bots, what a
+ * bot is checked with, and whether its bots are words on one account. The
+ * platforms with bots are the ones that can tell a sender nobody has let in
+ * that they wait, so one flag says both. The dashboard is not connected:
  * every team has it.
  */
-export const PROVIDER_INFO: Record<Provider, { name: string; hint: string; bots: boolean }> = {
-  slack: { name: "Slack", hint: "A workspace. Each bot is a Slack app in it.", bots: true },
-  telegram: { name: "Telegram", hint: "Bots from @BotFather, each its own token.", bots: true },
+export const PROVIDER_INFO: Record<
+  Provider,
+  { name: string; hint: string; bots: boolean; credentials: Credentials | null; words: boolean }
+> = {
+  slack: {
+    name: "Slack",
+    hint: "A workspace. Each bot is a Slack app in it.",
+    bots: true,
+    credentials: {
+      token: "Paste the bot token from the Slack app's OAuth & Permissions.",
+      secret: "Paste the signing secret from the Slack app's Basic Information.",
+    },
+    words: false,
+  },
+  telegram: {
+    name: "Telegram",
+    hint: "Bots from @BotFather, each its own token.",
+    bots: true,
+    credentials: { token: "Paste the bot token from @BotFather.", secret: null },
+    words: false,
+  },
   whatsapp: {
     name: "WhatsApp",
     hint: "One number, linked as a device. Its bots are words.",
     bots: true,
+    credentials: null,
+    words: true,
   },
   custom: {
     name: "Custom webhook",
     hint: "Your own system posts messages. No bots: one agent answers.",
     bots: false,
+    credentials: null,
+    words: false,
   },
-  dashboard: { name: "Dashboard", hint: "Every team has it.", bots: false },
+  dashboard: {
+    name: "Dashboard",
+    hint: "Every team has it.",
+    bots: false,
+    credentials: null,
+    words: false,
+  },
 };
 
 /** The platforms a channel can be connected on, in the order the sheet offers them. */
-export const CONNECTABLE: Provider[] = ["slack", "telegram", "whatsapp", "custom"];
+export const CONNECTABLE = [
+  SLACK,
+  TELEGRAM,
+  WHATSAPP,
+  CUSTOM,
+] as const satisfies readonly Provider[];
 
 /** The platforms the list may be filtered to. */
-export const PLATFORMS: Provider[] = [...CONNECTABLE, "dashboard"];
+export const PLATFORMS = [...CONNECTABLE, DASHBOARD] as const satisfies readonly Provider[];
 
-function known(provider: string): provider is Provider {
-  return Object.hasOwn(PROVIDER_INFO, provider);
+function info(provider: string) {
+  return Object.hasOwn(PROVIDER_INFO, provider) ? PROVIDER_INFO[provider as Provider] : null;
 }
 
 /** The name a person knows a platform by; the adapter's own name for one this build lacks. */
 export function providerName(provider: string): string {
-  return known(provider) ? PROVIDER_INFO[provider].name : provider;
+  return info(provider)?.name ?? provider;
 }
 
-/** Whether a channel on this platform holds bots, each speaking for an agent. */
+/**
+ * Whether a channel on this platform holds bots, each speaking for an agent;
+ * the same platforms can tell a sender nobody has let in that they wait.
+ */
 export function hasBots(provider: string): boolean {
-  return known(provider) && PROVIDER_INFO[provider].bots;
+  return info(provider)?.bots ?? false;
 }
 
-/** Whether the platform can tell a sender nobody has let in that they wait: those with bots. */
-export function notifies(provider: string): boolean {
-  return hasBots(provider);
+/** Whether this platform's bots have a token of their own, which may be replaced. */
+export function hasTokens(provider: string): boolean {
+  return Boolean(info(provider)?.credentials);
+}
+
+/** Whether this platform's bots share one account and are told apart by a word. */
+export function hasWords(provider: string): boolean {
+  return info(provider)?.words ?? false;
 }
 
 /** The brain's own limit on a channel's or a bot's name, in bytes of UTF-8. */
@@ -202,36 +255,30 @@ export function channelNameProblem(d: Pick<ChannelDraft, "name" | "provider">): 
 function settingsOf(d: ChannelDraft, provider: string): Partial<CreateChannelRequest> {
   const out: Partial<CreateChannelRequest> = {};
   if (d.answersIn !== "everywhere") out.answers_in = d.answersIn;
-  if (notifies(provider) && (d.mine || !d.notify)) out.notify_strangers = false;
-  if (provider === WHATSAPP && d.triggerWord.trim() !== "") out.trigger_word = d.triggerWord.trim();
+  if (hasBots(provider) && (d.mine || !d.notify)) out.notify_strangers = false;
+  if (hasWords(provider) && d.triggerWord.trim() !== "") out.trigger_word = d.triggerWord.trim();
   return out;
 }
 
 /**
  * What a Slack or Telegram account is checked with, as a request carries it,
  * or the sentence saying what is missing. The token is trimmed, as a token
- * has no spaces in it; Slack's signing secret goes exactly as typed, as
- * trimming a credential changes it. Telegram's secret is always the brain's
- * to generate. null for a platform that asks for neither.
+ * has no spaces in it; a signing secret goes exactly as typed, as trimming a
+ * credential changes it. Where the platform signs with no secret of its own,
+ * the brain generates one. null for a platform that asks for neither.
  */
 export function credentialsOf(
   provider: string,
   token: string,
   secret: string,
 ): { credentials: Record<string, string>; signing_secret?: string } | string | null {
+  const asks = info(provider)?.credentials;
+  if (!asks) return null;
   const t = token.trim();
-  if (provider === TELEGRAM) {
-    if (t === "") return "Paste the bot token from @BotFather.";
-    return { credentials: { bot_token: t } };
-  }
-  // Slack signs with its own secret, so the brain cannot make one.
-  if (provider === SLACK) {
-    if (t === "") return "Paste the bot token from the Slack app's OAuth & Permissions.";
-    if (secret.trim() === "")
-      return "Paste the signing secret from the Slack app's Basic Information.";
-    return { credentials: { bot_token: t }, signing_secret: secret };
-  }
-  return null;
+  if (t === "") return asks.token;
+  if (asks.secret === null) return { credentials: { bot_token: t } };
+  if (secret.trim() === "") return asks.secret;
+  return { credentials: { bot_token: t }, signing_secret: secret };
 }
 
 /**
@@ -249,7 +296,7 @@ export function channelRequest(d: ChannelDraft): CreateChannelRequest | string {
   if (!d.agent) return chooseTheAgent("the channel");
   const settings = { ...settingsOf(d, provider), agent_id: d.agent.id };
   // A linked number has no webhook to sign; it is paired once the channel is made.
-  if (provider === WHATSAPP) {
+  if (hasWords(provider)) {
     const word = d.triggerWord.trim();
     // Without a word, the agent on someone's own number answers every
     // direct chat and every tag of them, as them.
@@ -326,7 +373,7 @@ export function botRequest(
   const out: AddBotRequest = { agent_id: d.agent.id };
   if (name !== "") out.name = name;
   if (d.answersIn !== "everywhere") out.answers_in = d.answersIn;
-  if (provider === WHATSAPP) {
+  if (hasWords(provider)) {
     const word = d.triggerWord.trim();
     const problem = wordProblem(word, others);
     if (problem) return problem;
@@ -357,7 +404,7 @@ export function botChanges(
   if (name !== bot.name) out.name = name;
   if (d.agent && d.agent.id !== bot.agent_id) out.agent_id = d.agent.id;
   if (d.answersIn !== bot.answers_in) out.answers_in = d.answersIn;
-  if (provider === WHATSAPP) {
+  if (hasWords(provider)) {
     const word = d.triggerWord.trim();
     if (word !== (bot.trigger_word ?? "")) {
       const problem = wordProblem(word, others);
@@ -370,7 +417,8 @@ export function botChanges(
     return "A new signing secret goes with a new bot token: paste the token too.";
   if (token !== "") {
     out.credentials = { bot_token: token };
-    if (provider === SLACK && d.secret.trim() !== "") out.signing_secret = d.secret;
+    if (info(provider)?.credentials?.secret && d.secret.trim() !== "")
+      out.signing_secret = d.secret;
   }
   if (Object.keys(out).length === 0) return "Nothing has changed.";
   return out;

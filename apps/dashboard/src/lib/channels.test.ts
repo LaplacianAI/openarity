@@ -8,9 +8,12 @@ import {
   channelNameProblem,
   channelRequest,
   channelState,
+  credentialsOf,
   EMPTY_BOT,
   hasBots,
+  hasTokens,
   hasWord,
+  hasWords,
   hookAddress,
   hookPath,
   isQuiet,
@@ -453,6 +456,30 @@ describe("how a channel is doing", () => {
     expect(hasBots("dashboard")).toBe(false);
     expect(hasBots("discord")).toBe(false);
     expect(hasBots("constructor")).toBe(false);
+  });
+
+  it("gives tokens to Slack's and Telegram's bots alone, and words to WhatsApp's", () => {
+    expect(PLATFORMS.filter(hasTokens)).toEqual(["slack", "telegram"]);
+    expect(PLATFORMS.filter(hasWords)).toEqual(["whatsapp"]);
+    for (const unknown of ["discord", "constructor", "toString"]) {
+      expect(hasTokens(unknown)).toBe(false);
+      expect(hasWords(unknown)).toBe(false);
+      expect(credentialsOf(unknown, "t", "s")).toBeNull();
+      expect(providerName(unknown)).toBe(unknown);
+    }
+  });
+
+  it("asks each platform for what its bots are checked with, a token trimmed, a secret as typed", () => {
+    expect(credentialsOf("telegram", "  ", "")).toBe("Paste the bot token from @BotFather.");
+    expect(credentialsOf("telegram", " 1:T ", PASTED)).toEqual({
+      credentials: { bot_token: "1:T" },
+    });
+    expect(credentialsOf("slack", "xoxb", " ")).toMatch(/signing secret/);
+    expect(credentialsOf("slack", " xoxb ", PASTED)).toEqual({
+      credentials: { bot_token: "xoxb" },
+      signing_secret: PASTED,
+    });
+    expect(credentialsOf("whatsapp", "t", "s")).toBeNull();
   });
 
   it("counts a name's length in bytes, as the brain does", () => {

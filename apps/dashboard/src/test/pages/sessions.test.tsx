@@ -15,6 +15,7 @@ import {
   TEAM,
   team,
 } from "@/test/brain";
+import { stubScroll } from "@/test/helpers";
 
 const { Route: ListRoute, sessionsFinding } = await import("@/routes/ui.sessions.index");
 const { Route: PageRoute } = await import("@/routes/ui.sessions.$sessionId");
@@ -291,14 +292,6 @@ describe("the sessions list", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("the store is down");
   });
 });
-
-/** A Radix select scrolls its highlighted option into view, which jsdom lacks. */
-function stubScroll() {
-  Element.prototype.scrollIntoView = vi.fn();
-  onTestFinished(() => {
-    delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
-  });
-}
 
 /* --------------------------------------------------------------- the page */
 

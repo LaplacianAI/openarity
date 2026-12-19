@@ -1,9 +1,10 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { setToken } from "@/api/token";
 import { brain, pageOf, type Seen, show, TEAM, team } from "@/test/brain";
+import { stubScroll } from "@/test/helpers";
 
 const { Route, adminFinding, noAdmin, onlyAdmin } = await import("@/routes/ui.teams.index");
 const Teams = await pageOf(Route);
@@ -28,15 +29,6 @@ const people = {
     },
   },
 };
-
-// A Radix select opens from the keyboard in jsdom, which has no pointer
-// capture, and scrolls its highlighted option into view, which jsdom lacks.
-function stubScroll() {
-  Element.prototype.scrollIntoView = vi.fn();
-  onTestFinished(() => {
-    delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
-  });
-}
 
 async function choose(combobox: string, option: string) {
   screen.getByRole("combobox", { name: combobox }).focus();

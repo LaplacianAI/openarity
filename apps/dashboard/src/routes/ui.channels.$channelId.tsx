@@ -3,7 +3,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { Plus } from "lucide-react";
 import { useState } from "react";
 
-import { useBots, useTeamChannels } from "@/api/channels";
+import { type Every, teamChannelsKey, useTeamChannels } from "@/api/channels";
 import { usePermissions } from "@/api/permissions";
 import { useCurrentTeam } from "@/api/session";
 import type { Bot, ListedChannel } from "@/api/types";
@@ -59,8 +59,12 @@ const TAB_WORDS: Record<Tab, string> = {
   settings: "Settings",
 };
 
-/** The sheet open on the page: adding a bot (bot null), or one bot's edit, maybe on its token. */
-type Editing = { bot: Bot | null; token: boolean };
+/**
+ * The sheet on the page: adding a bot (bot null), or one bot's edit, maybe on
+ * its token. Kept once it closes, so the sheet still shows its bot as it
+ * slides shut.
+ */
+type Editing = { bot: Bot | null; token: boolean; open: boolean };
 
 function ChannelPage() {
   const { channelId } = Route.useParams();
@@ -80,7 +84,8 @@ function ChannelPage() {
   if (!teamId) {
     return <EmptyState title="No team" body="Join or create a team to see its channels." />;
   }
-  if (!channels.isSuccess) {
+  // Only a read never had: a failed refetch keeps what was read, and an open sheet with it.
+  if (channels.data === undefined) {
     return <Unsettled query={channels} what="the channel" loading="Loading the channel" rows={3} />;
   }
   if (!channel) {
@@ -105,7 +110,7 @@ function ChannelPage() {
   const tabs = tabsOf(channel.provider);
   const tab = search.tab && tabs.includes(search.tab) ? search.tab : tabs[0];
   const bots = hasBots(channel.provider);
-  const open = (bot: Bot | null, token: boolean) => setEditing({ bot, token });
+  const open = (bot: Bot | null, token: boolean) => setEditing({ bot, token, open: true });
 
   return (
     <div className="space-y-5">
@@ -158,9 +163,12 @@ function ChannelPage() {
             <TabsTrigger key={t} value={t}>
               {TAB_WORDS[t]}
               {t === "bots" && channel.bot_count !== undefined ? (
-                <span className="text-xs font-normal text-muted-foreground tabular-nums">
-                  {channel.bot_count}
-                </span>
+                <>
+                  {/* A space, so the tab is read "Bots 2", not "Bots2". */}{" "}
+                  <span className="text-xs font-normal text-muted-foreground tabular-nums">
+                    {channel.bot_count}
+                  </span>
+                </>
               ) : null}
             </TabsTrigger>
           ))}
@@ -194,48 +202,31 @@ function ChannelPage() {
             canWrite={canWrite}
             onChanged={changed}
             onDeleted={() => {
-              // Away first: a list read again before leaving would say it isn't in the team.
-              void navigate({ to: "/ui/channels" }).then(changed);
+              // Away first: a list without it, before leaving, would say it
+              // isn't in the team. Then the list drops it at once, so it can't
+              // be opened again before it is read again.
+              void navigate({ to: "/ui/channels" }).then(() => {
+                qc.setQueryData<Every<ListedChannel>>(teamChannelsKey(teamId), (old) =>
+                  old ? { ...old, items: old.items.filter((c) => c.id !== channel.id) } : old,
+                );
+                changed();
+              });
             }}
           />
         </TabsContent>
       </Tabs>
 
       {bots && canWrite ? (
-        <EditSheet
+        <BotSheet
           teamId={teamId}
           channel={channel}
-          editing={editing}
-          onClose={() => setEditing(null)}
+          bot={editing?.bot ?? null}
+          tokenFirst={editing?.token ?? false}
+          open={editing?.open ?? false}
+          onClose={() => setEditing((e) => (e ? { ...e, open: false } : e))}
         />
       ) : null}
     </div>
-  );
-}
-
-/** The bot sheet, with the channel's bots for its word and agent checks. */
-function EditSheet({
-  teamId,
-  channel,
-  editing,
-  onClose,
-}: {
-  teamId: string;
-  channel: ListedChannel;
-  editing: Editing | null;
-  onClose: () => void;
-}) {
-  const bots = useBots(teamId, channel.id);
-  return (
-    <BotSheet
-      teamId={teamId}
-      channel={channel}
-      bots={bots.data?.items}
-      bot={editing?.bot ?? null}
-      tokenFirst={editing?.token ?? false}
-      open={editing !== null}
-      onClose={onClose}
-    />
   );
 }
 

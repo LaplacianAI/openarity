@@ -192,21 +192,23 @@ and has **Discover** to ask it again; its credentials are references into the
 secret store, never the secret.
 
 **Channels** lists each connected account with the agents its bots speak for,
-who waits to be let in, and when it last carried a message. A chip per platform
-filters the list, and the filter is in the address (`/ui/channels?platform=slack`),
-so a filtered list can be linked. A row opens the channel's own page. **Bots**
+who waits to be let in, and when it last carried a message. Once the team has
+channels on more than one platform, a chip per platform filters the list, and
+the filter is in the address (`/ui/channels?platform=slack`), so a filtered list
+can be linked; a link with a filter shows the chips to clear it. A row opens the channel's own page. **Bots**
 comes first: each bot, the agent it speaks for (changed in place), where it
 answers and, on WhatsApp, its word; **Add a bot** adds one, and a row's menu
 edits it, gives it a new token or removes it. **People** shows who waits on the
 channel and who is let in, **Chats** its conversations, and **Settings** its
 webhook address, **Replies to**, what strangers are told and **Disconnect**. The
 tab is in the address too (`?tab=people`). A custom webhook has no bots, so its
-page opens on **Settings**, which holds the agent that answers it; the
-dashboard's own channel has no **People**, as everyone who writes there signed
-in.
+page opens on **Settings**, which holds the agent that answers it, then
+**Chats** and **People**; the dashboard's own channel has only **Settings** and
+**Chats**, as everyone who writes there signed in.
 
-What the list and the page show depends on what you may do. Who waits needs
-`channel:read`; without it the count is a dash. Whether a channel is receiving
+What the list and the page show depends on what you may do. Who waits, and
+**People**, need `channel:read`; without it the count is a dash. **Let in** on
+**People** needs `sender:approve`. Whether a channel is receiving
 or quiet, and **Never** or *no messages yet*, need `session:read_all`, as the
 brain counts only the conversations you may open. Adding, changing and removing
 bots, and every change under **Settings**, need `channel:write`.

@@ -1,10 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 
-import { listBots, listChannels } from "@/api";
+import { listBots, listChannels, listTeamPendingSenders } from "@/api";
 import type { Bot, ListedChannel, Page } from "@/api/types";
 
 /** The most pages read for one whole list: far past any team's channels or a channel's bots. */
-const MAX_PAGES = 20;
+export const MAX_PAGES = 20;
 
 /** A whole list, and whether pages were left unread past the limit. */
 export type Every<T> = { items: T[]; more: boolean };
@@ -22,6 +22,16 @@ async function readEvery<T>(page: (cursor: string | null) => Promise<Page<T>>): 
   return { items, more: true };
 }
 
+/** Where every channel of a team is kept; under ["channels", teamId], which a change invalidates. */
+export function teamChannelsKey(teamId: string | null) {
+  return ["channels", teamId, "every"] as const;
+}
+
+/** Where every bot of a channel is kept. */
+export function botsKey(teamId: string, channelId: string) {
+  return ["bots", teamId, channelId] as const;
+}
+
 /**
  * Every channel of the team. The brain lists channels but has no read of
  * one, so a page about one channel reads the team's list, which a team keeps
@@ -30,7 +40,7 @@ async function readEvery<T>(page: (cursor: string | null) => Promise<Page<T>>): 
  */
 export function useTeamChannels(teamId: string | null, enabled = true) {
   return useQuery({
-    queryKey: ["channels", teamId, "every"],
+    queryKey: teamChannelsKey(teamId),
     queryFn: () => readEvery<ListedChannel>((c) => listChannels(teamId as string, c)),
     enabled: Boolean(teamId) && enabled,
   });
@@ -39,7 +49,28 @@ export function useTeamChannels(teamId: string | null, enabled = true) {
 /** Every bot of a channel: one to a few dozen, all shown. */
 export function useBots(teamId: string, channelId: string) {
   return useQuery({
-    queryKey: ["bots", teamId, channelId],
+    queryKey: botsKey(teamId, channelId),
     queryFn: () => readEvery<Bot>((c) => listBots(teamId, channelId, c)),
+  });
+}
+
+/** How much of the team's one queue of waiting senders a list reads to count them. */
+const WAITING_READ = 100;
+
+/**
+ * How many of the team's waiting senders wait on each channel, from the
+ * first page of the team's one queue; more says the queue went past it, so
+ * a count is a floor.
+ */
+export function useWaitingByChannel(teamId: string | null, enabled: boolean) {
+  return useQuery({
+    queryKey: ["team-pending", teamId, "by-channel"],
+    queryFn: async () => {
+      const page = await listTeamPendingSenders(teamId as string, null, WAITING_READ);
+      const by = new Map<string, number>();
+      for (const p of page.items) by.set(p.channel_id, (by.get(p.channel_id) ?? 0) + 1);
+      return { by, more: Boolean(page.next_cursor) };
+    },
+    enabled: Boolean(teamId) && enabled,
   });
 }

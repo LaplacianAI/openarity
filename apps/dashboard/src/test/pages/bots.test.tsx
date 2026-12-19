@@ -2,9 +2,10 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { MAX_PAGES } from "@/api/channels";
 import { setToken } from "@/api/token";
 import { brain, pageOf, STAMP, showAt, TEAM, team } from "@/test/brain";
-import { sent, stubScroll } from "@/test/helpers";
+import { axeProblems, sent, stubScroll } from "@/test/helpers";
 
 const { Route } = await import("@/routes/ui.channels.$channelId");
 await pageOf(Route);
@@ -478,9 +479,9 @@ describe("a channel with no bots", () => {
     });
     at();
     expect(await screen.findByRole("note")).toHaveTextContent(
-      "Showing the first 20 bots: the channel has more than this page reads.",
+      `Showing the first ${MAX_PAGES} bots: the channel has more than this page reads.`,
     );
-    expect(n).toBe(20);
+    expect(n).toBe(MAX_PAGES);
   });
 });
 
@@ -609,5 +610,164 @@ describe("the bot sheet", () => {
     await userEvent.click(await screen.findByRole("menuitem", { name: /^edit$/i }));
     const second = await screen.findByRole("dialog", { name: "Edit Scout" });
     expect(within(second).getByLabelText(/^bot name$/i)).toHaveValue("Scout");
+  });
+});
+
+describe("a channel's bots, to a reader", () => {
+  it("offers nothing to add or change, and says what it takes", async () => {
+    brain({ ...team([]), ...routes(slack, [scout, ledger]) });
+    at();
+    await screen.findByRole("table", { name: "Bots of Acme Slack" });
+    expect(screen.queryByRole("button", { name: /add a bot/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /'s actions$/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /speaks for/i })).toBeNull();
+    // The agent is shown as text: the bot's name, then the agent it speaks for.
+    expect(within(rowOf("Ledger")).getAllByText("Ledger")).toHaveLength(2);
+    expect(screen.getByText("channel:write")).toBeInTheDocument();
+  });
+});
+
+describe("while the bots are read", () => {
+  it("says so, by name, in place of the list", async () => {
+    brain({
+      ...team([]),
+      ...routes(slack, []),
+      "GET /teams/{id}/channels/{channelID}/bots": () => new Promise(() => {}),
+    });
+    at();
+    expect(await screen.findByRole("status", { name: "Loading bots" })).toBeInTheDocument();
+  });
+
+  it("names the tab with its count apart", async () => {
+    brain({ ...team([]), ...routes(slack, [scout, ledger]) });
+    at();
+    expect(await screen.findByRole("tab", { name: "Bots 2" })).toBeInTheDocument();
+  });
+});
+
+describe("a read again that fails", () => {
+  // The list and the channel are read again once a bot is added. If that
+  // read fails, what was read stays, and the sheet with its secret with it.
+  it("keeps the page, and an open sheet with the secret it shows once", async () => {
+    stubScroll();
+    const tg = { ...slack, provider: "telegram", name: "Support TG" };
+    const first = bot("s1", "Scout", "a1", { provider: "telegram", first: true });
+    let botReads = 0;
+    let channelReads = 0;
+    brain({
+      ...team(["channel:write"]),
+      ...AGENTS,
+      "GET /teams/{id}/channels": () =>
+        ++channelReads === 1
+          ? { body: { items: [tg] } }
+          : { status: 500, text: "the database went away" },
+      "GET /teams/{id}/channels/{channelID}/bots": () =>
+        ++botReads === 1
+          ? { body: { items: [first] } }
+          : { status: 500, text: "the database went away" },
+      "POST /teams/{id}/channels/{channelID}/bots": {
+        status: 201,
+        body: {
+          ...bot("b3", "Billing", "a3", { provider: "telegram" }),
+          connected: false,
+          signing_secret: "oawh_ONCE",
+        },
+      },
+    });
+    at();
+    await userEvent.click(await screen.findByRole("button", { name: /add a bot/i }));
+    const sheet = await screen.findByRole("dialog", { name: "Add a bot to Support TG" });
+    await userEvent.click(within(sheet).getByRole("button", { name: /speaks for/i }));
+    await userEvent.click(await screen.findByRole("option", { name: /Billing/ }));
+    await userEvent.type(within(sheet).getByLabelText(/^bot token$/i), "1:TEST");
+    await userEvent.click(within(sheet).getByRole("button", { name: "Check and add" }));
+
+    const result = await screen.findByRole("dialog", { name: "One step left in Telegram" });
+    await waitFor(() => expect(botReads).toBe(2));
+    await waitFor(() => expect(channelReads).toBe(2));
+    expect(result).toBeInTheDocument();
+    expect(result.textContent).toContain("secret_token=oawh_ONCE");
+    // Behind the open sheet, the page is still there.
+    expect(screen.getByRole("heading", { name: "Support TG", hidden: true })).toBeInTheDocument();
+    expect(screen.queryByText(/the database went away/)).toBeNull();
+  });
+});
+
+describe("the bot sheet, when the bots can't be read", () => {
+  it("says why nothing can be saved, and reads them again when asked", async () => {
+    stubScroll();
+    let reads = 0;
+    brain({
+      ...team(["channel:write"]),
+      ...routes(slack, []),
+      "GET /teams/{id}/channels/{channelID}/bots": () =>
+        ++reads === 1
+          ? { status: 500, text: "the brain is down" }
+          : { body: { items: [scout, ledger] } },
+    });
+    at();
+    await userEvent.click(await screen.findByRole("button", { name: /add a bot/i }));
+    const sheet = await screen.findByRole("dialog", { name: "Add a bot to Acme Slack" });
+    const why = await within(sheet).findByRole("alert");
+    expect(why).toHaveTextContent(
+      "Couldn't load the bots of Acme Slack, so nothing can be checked or saved yet.",
+    );
+    expect(why).toHaveTextContent("the brain is down");
+    expect(within(sheet).getByRole("button", { name: "Check and add" })).toBeDisabled();
+
+    await userEvent.click(within(why).getByRole("button", { name: /try again/i }));
+    await waitFor(() =>
+      expect(within(sheet).getByRole("button", { name: "Check and add" })).toBeEnabled(),
+    );
+    expect(within(sheet).queryByRole("alert")).toBeNull();
+  });
+});
+
+describe("the remove dialog", () => {
+  it("opens again clean after a refusal it was closed on", async () => {
+    brain({
+      ...team(["channel:write"]),
+      ...routes(slack, [scout, ledger]),
+      "DELETE /teams/{id}/channels/{channelID}/bots/{botID}": {
+        status: 502,
+        text: "Slack could not be reached",
+      },
+    });
+    at();
+    await screen.findByRole("table", { name: "Bots of Acme Slack" });
+    const remove = async () => {
+      await userEvent.click(screen.getByRole("button", { name: "Ledger's actions" }));
+      await userEvent.click(await screen.findByRole("menuitem", { name: /remove/i }));
+      return screen.findByRole("alertdialog", { name: "Remove Ledger?" });
+    };
+    const dialog = await remove();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Remove Ledger" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("could not be reached");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Keep it" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+
+    const again = await remove();
+    expect(within(again).queryByRole("alert")).toBeNull();
+  });
+});
+
+describe("the bots, to a screen reader", () => {
+  it("has nothing axe finds wrong: the list, the sheet, and the remove dialog", async () => {
+    stubScroll();
+    brain({ ...team(["channel:write"]), ...routes(slack, [scout, ledger]) });
+    at();
+    await screen.findByRole("table", { name: "Bots of Acme Slack" });
+    expect(await axeProblems()).toEqual([]);
+
+    await userEvent.click(screen.getByRole("button", { name: /add a bot/i }));
+    await screen.findByRole("dialog", { name: "Add a bot to Acme Slack" });
+    expect(await axeProblems()).toEqual([]);
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    await userEvent.click(screen.getByRole("button", { name: "Ledger's actions" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: /remove/i }));
+    await screen.findByRole("alertdialog", { name: "Remove Ledger?" });
+    expect(await axeProblems()).toEqual([]);
   });
 });
