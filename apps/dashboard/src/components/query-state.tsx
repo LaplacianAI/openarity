@@ -28,6 +28,10 @@ export type Read = {
   error: Error | null;
   isFetching: boolean;
   isRefetching: boolean;
+  /** Whether a read is out: "paused" when it waits to be back online. */
+  fetchStatus: "fetching" | "paused" | "idle";
+  /** When this read last failed; 0 when it never has. Another key's read starts at 0. */
+  errorUpdatedAt: number;
   /** Reads again; whether that failed too. */
   refetch: () => Promise<{ isError: boolean }>;
 };
@@ -46,17 +50,22 @@ function isPaged(read: Read): read is PagedRead {
  * A read's failure, held while it is tried again. A read with nothing in
  * hand that is read again is "pending" afresh, its error gone, until that
  * read ends; the failure, and the retry the person pressed, stay shown
- * meanwhile rather than giving way to a skeleton and back. Null while well.
+ * meanwhile rather than giving way to a skeleton and back. A retry waiting
+ * to be back online is still out, so the failure stays then too. Held only
+ * for the read that failed: another key's read (a team or channel switched
+ * to) never failed, and shows as its own. Null while well.
  */
 function useFailure(query: Read): { error: Error | null; busy: boolean } | null {
-  const [held, setHeld] = useState<{ error: Error | null } | null>(null);
-  if (query.isError && (held === null || held.error !== query.error)) {
-    setHeld({ error: query.error });
-  } else if (!query.isError && !query.isFetching && held !== null) {
+  const [held, setHeld] = useState<{ error: Error | null; at: number } | null>(null);
+  const out = query.fetchStatus !== "idle";
+  const same = held !== null && held.at === query.errorUpdatedAt;
+  if (query.isError && (!same || held.error !== query.error)) {
+    setHeld({ error: query.error, at: query.errorUpdatedAt });
+  } else if (!query.isError && held !== null && (!out || !same)) {
     setHeld(null);
   }
-  if (query.isError) return { error: query.error, busy: query.isRefetching };
-  if (held !== null && query.isFetching) return { error: held.error, busy: true };
+  if (query.isError) return { error: query.error, busy: out };
+  if (same && out) return { error: held.error, busy: true };
   return null;
 }
 

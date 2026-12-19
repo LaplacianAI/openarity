@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
+import { onlineManager, QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { type ReactNode, useState } from "react";
@@ -12,6 +12,8 @@ const read = (patch: Partial<Parameters<typeof Unsettled>[0]["query"]>) => ({
   error: null,
   isFetching: false,
   isRefetching: false,
+  fetchStatus: "idle" as const,
+  errorUpdatedAt: 0,
   refetch: vi.fn(),
   ...patch,
 });
@@ -428,5 +430,66 @@ describe("a retry, with a real read", () => {
     await act(async () => release());
     await waitFor(() => expect(again).toBeEnabled());
     expect(again).toHaveFocus();
+  });
+
+  // Offline, a retry waits to be back online rather than running: it is
+  // still out, so the failure and its busy button stay, with focus.
+  it("keeps the failure and its button while a retry waits to be back online", async () => {
+    let first = true;
+    const answer = () => {
+      if (first) {
+        first = false;
+        return Promise.reject(new ApiError(500, "down"));
+      }
+      return Promise.resolve({ items: [1] });
+    };
+    render(client(<Bots answer={answer} />));
+    const again = await screen.findByRole("button", { name: /try again/i });
+    onlineManager.setOnline(false);
+    onTestFinished(() => onlineManager.setOnline(true));
+    await userEvent.click(again);
+    await act(async () => {});
+    expect(screen.getByRole("button", { name: /try again/i })).toBe(again);
+    expect(again).toBeDisabled();
+    expect(again).toHaveFocus();
+    expect(screen.queryByRole("status", { name: "Loading bots" })).toBeNull();
+    // Back online, the retry runs, and focus lands on what it read.
+    await act(async () => onlineManager.setOnline(true));
+    await waitFor(() => expect(screen.getByRole("region", { name: "Bots" })).toHaveFocus());
+    expect(screen.getByText("rows")).toBeInTheDocument();
+  });
+
+  // A failure belongs to its read: another key's read (a team switched to)
+  // is loading, not the old failure "trying again".
+  it("shows another key's read as its own, not the old failure", async () => {
+    function Keyed({ id }: { id: string }) {
+      const q = useQuery({
+        queryKey: ["bots", id],
+        queryFn: () =>
+          id === "a"
+            ? Promise.reject(new ApiError(500, "a is down"))
+            : new Promise<{ items: number[] }>(() => {}),
+      });
+      return (
+        <Settled query={q} what="the bots" loading="Loading bots">
+          {() => <p>rows</p>}
+        </Settled>
+      );
+    }
+    const c = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { rerender } = render(
+      <QueryClientProvider client={c}>
+        <Keyed id="a" />
+      </QueryClientProvider>,
+    );
+    await screen.findByText(/a is down/);
+    rerender(
+      <QueryClientProvider client={c}>
+        <Keyed id="b" />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByRole("status", { name: "Loading bots" })).toBeInTheDocument();
+    expect(screen.queryByText(/a is down/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /try again/i })).toBeNull();
   });
 });
