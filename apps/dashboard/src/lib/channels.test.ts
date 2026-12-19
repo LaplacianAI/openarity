@@ -4,14 +4,18 @@ import type { Bot, ListedChannel } from "@/api/types";
 import {
   botChanges,
   botRequest,
+  CONNECTABLE,
+  channelNameProblem,
   channelRequest,
   channelState,
   EMPTY_BOT,
+  hasBots,
   hasWord,
   hookAddress,
   hookPath,
   isQuiet,
-  PROVIDERS,
+  MAX_NAME_BYTES,
+  PLATFORMS,
   providerName,
   SLACK_PLACEHOLDER_URL,
   setWebhookCommand,
@@ -183,7 +187,8 @@ describe("connecting a channel", () => {
   });
 
   it("names the platforms by the names people know them by", () => {
-    expect(PROVIDERS.map(([v]) => v)).toEqual(["slack", "telegram", "whatsapp", "custom"]);
+    expect(CONNECTABLE).toEqual(["slack", "telegram", "whatsapp", "custom"]);
+    expect(PLATFORMS).toEqual([...CONNECTABLE, "dashboard"]);
     expect(providerName("whatsapp")).toBe("WhatsApp");
     expect(providerName("dashboard")).toBe("Dashboard");
     expect(providerName("discord")).toBe("discord");
@@ -440,5 +445,30 @@ describe("how a channel is doing", () => {
   ] as const)("%o is quiet: %s, and %s", (patch, quiet, state) => {
     expect(isQuiet({ ...support, ...patch })).toBe(quiet);
     expect(channelState({ ...support, ...patch })).toBe(state);
+  });
+
+  it("holds bots only on the platforms that have them, and none on one it does not know", () => {
+    expect(["slack", "telegram", "whatsapp"].every(hasBots)).toBe(true);
+    expect(hasBots("custom")).toBe(false);
+    expect(hasBots("dashboard")).toBe(false);
+    expect(hasBots("discord")).toBe(false);
+    expect(hasBots("constructor")).toBe(false);
+  });
+
+  it("counts a name's length in bytes, as the brain does", () => {
+    const ascii = "a".repeat(MAX_NAME_BYTES);
+    expect(channelNameProblem({ name: ascii, provider: "slack" })).toBeNull();
+    expect(channelNameProblem({ name: `${ascii}a`, provider: "slack" })).toMatch(/at most/);
+    // 67 three-byte characters are 201 bytes: under 200 characters, over the brain's limit.
+    const wide = "界".repeat(67);
+    expect([...wide].length).toBeLessThan(MAX_NAME_BYTES);
+    expect(channelNameProblem({ name: wide, provider: "slack" })).toMatch(/at most/);
+    expect(
+      botRequest(
+        "telegram",
+        { ...EMPTY_BOT, agent: { id: "a1", name: "Ledger" }, name: wide, botToken: "t" },
+        [],
+      ),
+    ).toMatch(/at most/);
   });
 });

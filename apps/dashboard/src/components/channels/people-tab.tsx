@@ -12,9 +12,9 @@ import { nextCursorOf } from "@/api/client";
 import type { ListedChannel } from "@/api/types";
 import { Time } from "@/components/facts";
 import { OnChannel } from "@/components/let-in";
-import { ErrorState, ForbiddenState } from "@/components/states";
+import { Unsettled } from "@/components/query-state";
+import { ForbiddenState } from "@/components/states";
 import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
 import {
   Table,
   TableBody,
@@ -26,7 +26,7 @@ import {
 import { LoadMore, Mono } from "@/components/ui-bits";
 
 /** Who wrote on this channel and waits, oldest first; letting them in is on Sender approvals. */
-function Waiting({
+function WaitingQueue({
   teamId,
   channel,
   canApprove,
@@ -42,13 +42,13 @@ function Waiting({
     getNextPageParam: nextCursorOf,
   });
   const id = `waiting-${channel.id}`;
-  if (queue.isPending) return <Skeleton className="h-10 w-full" />;
-  if (queue.isError) {
+  if (!queue.isSuccess) {
     return (
-      <ErrorState
+      <Unsettled
+        query={queue}
         what={`who waits on ${channel.name}`}
-        error={queue.error}
-        onRetry={() => queue.refetch()}
+        loading={`Loading who waits on ${channel.name}`}
+        rows={1}
       />
     );
   }
@@ -140,7 +140,7 @@ export function PeopleTab({
   }
   return (
     <div className="space-y-8">
-      <Waiting teamId={teamId} channel={channel} canApprove={canApprove} />
+      <WaitingQueue teamId={teamId} channel={channel} canApprove={canApprove} />
       <div className="space-y-3">
         <h2 className="text-base font-medium">Let in</h2>
         <OnChannel

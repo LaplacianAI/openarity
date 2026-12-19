@@ -11,7 +11,14 @@ import { addBot, updateBot } from "@/api";
 import type { AddBotRequest, AddedBot, Bot, ListedChannel } from "@/api/types";
 import { AnswersInChoice } from "@/components/answers-in";
 import { ChannelAgentField } from "@/components/channel-agent";
-import { MadeResult, resultTitle, SecretField, SlackAppSteps } from "@/components/channels/setup";
+import { type Closing, useCredentialSheet } from "@/components/channels/credential-sheet";
+import {
+  CloseWarning,
+  MadeResult,
+  resultTitle,
+  SecretField,
+  SlackAppSteps,
+} from "@/components/channels/setup";
 import { CopyId } from "@/components/facts";
 import { Field } from "@/components/registry-bits";
 import { Button } from "@/components/ui/button";
@@ -30,8 +37,9 @@ import {
   botRequest,
   draftOf,
   EMPTY_BOT,
+  hookAddress,
   INTERACTIVITY,
-  MAX_NAME,
+  MAX_NAME_BYTES,
   othersThan,
   providerName,
   SLACK,
@@ -62,7 +70,8 @@ function BotFields({
   set,
   bots,
   bot,
-  tokenFirst,
+  tokenOpen,
+  setTokenOpen,
 }: {
   teamId: string;
   provider: string;
@@ -70,9 +79,9 @@ function BotFields({
   set: (patch: Partial<BotDraft>) => void;
   bots: Bot[];
   bot: Bot | null;
-  tokenFirst: boolean;
+  tokenOpen: boolean;
+  setTokenOpen: (open: boolean) => void;
 }) {
-  const [tokenOpen, setTokenOpen] = useState(tokenFirst);
   const word = draft.triggerWord.trim();
   const wordIssue =
     provider === WHATSAPP && (bot === null || word !== (bot.trigger_word ?? ""))
@@ -107,7 +116,7 @@ function BotFields({
         <Input
           id="bot-name"
           value={draft.name}
-          maxLength={MAX_NAME}
+          maxLength={MAX_NAME_BYTES}
           placeholder={draft.agent?.name ?? ""}
           onChange={(e) => set({ name: e.target.value })}
         />
@@ -148,15 +157,17 @@ function BotFields({
           onChange={(botToken) => set({ botToken })}
         />
       ) : null}
-      {bot && provider === SLACK && bot.hook_url ? (
+      {bot && provider === SLACK ? (
         <div className="space-y-1.5">
           <p className="text-sm font-medium">Its addresses in Slack</p>
           <p className="text-xs text-muted-foreground">
-            Event Subscriptions' Request URL, then Interactivity's, as its Slack app has them.
+            {bot.hook_url
+              ? "Event Subscriptions' Request URL, then Interactivity's, as its Slack app has them."
+              : "This brain has no public address: these are the paths on its webhook listener, for events and then Interactivity."}
           </p>
-          <CopyId value={bot.hook_url} label="Request URL" wrap />
+          <CopyId value={hookAddress(bot)} label="Request URL" wrap />
           <CopyId
-            value={`${bot.hook_url}${INTERACTIVITY}`}
+            value={`${hookAddress(bot)}${INTERACTIVITY}`}
             label="Interactivity Request URL"
             wrap
           />
@@ -206,13 +217,13 @@ function BotFields({
 }
 
 /**
- * What the sheet shows once the brain has answered, or null when nothing is
- * left to do or read and it closes. A Slack bot just added still needs its
- * Request URL pasted; a Telegram bot the brain could not point needs the
- * command; the brain's warnings are always read. A bot the brain pointed has
- * nothing to do with its signing secret, so it is not shown.
+ * The result the sheet shows once the brain has answered, or null when
+ * nothing is left to do or read and it closes. A Slack bot just added still
+ * needs its Request URL pasted; a Telegram bot the brain could not point
+ * needs the command; the brain's warnings are always read. A bot the brain
+ * pointed has nothing to do with its signing secret, so it is not shown.
  */
-export function shownAfter(
+export function resultToShow(
   answer: AddedBot,
   adding: boolean,
   newCredentials: boolean,
@@ -224,10 +235,10 @@ export function shownAfter(
 }
 
 /**
- * The sheet that adds a bot to a channel (bot null) or changes one. Typed
- * credentials live only in this sheet's state and are forgotten when it
- * closes; the request is a plain call, not a mutation, so the query cache
- * never holds them. A secret shown once asks before the sheet closes on it.
+ * The sheet that adds a bot to a channel (bot null) or changes one. It
+ * starts afresh each time it opens, from the bot it opened on, and keeps that
+ * bot while it slides shut. Until the channel's bots are read, nothing is
+ * sent: the agent and word checks need them.
  */
 export function BotSheet({
   teamId,
@@ -240,7 +251,8 @@ export function BotSheet({
 }: {
   teamId: string;
   channel: ListedChannel;
-  bots: Bot[];
+  /** The channel's bots; undefined until they are read. */
+  bots: Bot[] | undefined;
   bot: Bot | null;
   /** Opens an edit on replacing the bot's token. */
   tokenFirst?: boolean;
@@ -248,86 +260,74 @@ export function BotSheet({
   onClose: () => void;
 }) {
   const qc = useQueryClient();
-  const [draft, setDraft] = useState<BotDraft>(bot ? draftOf(bot) : EMPTY_BOT);
-  const [problem, setProblem] = useState<string | null>(null);
-  const [pending, setPending] = useState(false);
-  const [made, setMade] = useState<AddedBot | null>(null);
-  const [warned, setWarned] = useState(false);
-  const set = (patch: Partial<BotDraft>) => {
-    setDraft((d) => ({ ...d, ...patch }));
-    setProblem(null);
-  };
-  const provider = channel.provider;
-
-  // stored: the person said the secret is kept, so nothing is asked.
-  const close = (stored = false) => {
-    if (!stored && made?.signing_secret && !warned) {
-      setWarned(true);
-      return;
+  const sheet = useCredentialSheet<BotDraft, AddedBot>(bot ? draftOf(bot) : EMPTY_BOT);
+  const { draft, made } = sheet;
+  const [subject, setSubject] = useState(bot);
+  const [tokenOpen, setTokenOpen] = useState(tokenFirst);
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) {
+      setSubject(bot);
+      setTokenOpen(tokenFirst);
+      sheet.reset(bot ? draftOf(bot) : EMPTY_BOT);
     }
-    setDraft(EMPTY_BOT);
-    setProblem(null);
-    setMade(null);
-    setWarned(false);
+  }
+  const provider = channel.provider;
+  const known = bots ?? [];
+
+  const close = (how: Closing) => {
+    const typed = draft.botToken !== "" || draft.secret !== "";
+    if (!sheet.mayClose(how, { secret: Boolean(made?.signing_secret), typed: !made && typed }))
+      return;
+    sheet.reset();
     onClose();
   };
 
-  const changed = () => {
-    void qc.invalidateQueries({ queryKey: ["bots", teamId, channel.id] });
-    void qc.invalidateQueries({ queryKey: ["channels", teamId] });
-  };
-
   const submit = async () => {
-    const others = othersThan(bots, bot?.id);
-    const body = bot
-      ? botChanges(provider, bot, draft, others)
+    if (!bots) return;
+    const others = othersThan(bots, subject?.id);
+    const body = subject
+      ? botChanges(provider, subject, draft, others)
       : botRequest(provider, draft, others);
     if (typeof body === "string") {
-      setProblem(body);
+      sheet.setProblem(body);
       return;
     }
-    setPending(true);
-    setProblem(null);
-    try {
-      const answer =
-        bot === null
-          ? await addBot(teamId, channel.id, body as AddBotRequest)
-          : await updateBot(teamId, channel.id, bot.id, body);
-      setDraft(EMPTY_BOT);
-      changed();
-      const shown = shownAfter(answer, bot === null, body.credentials !== undefined);
-      if (shown) {
-        setMade(shown);
-        return;
-      }
-      toast.success(bot ? `${answer.name} is changed` : `${answer.name} is added`);
-      onClose();
-    } catch (err) {
-      setProblem(err instanceof Error ? err.message : String(err));
-    } finally {
-      setPending(false);
+    const answer = await sheet.send(() =>
+      subject === null
+        ? addBot(teamId, channel.id, body as AddBotRequest)
+        : updateBot(teamId, channel.id, subject.id, body),
+    );
+    if (!answer) return;
+    void qc.invalidateQueries({ queryKey: ["bots", teamId, channel.id] });
+    void qc.invalidateQueries({ queryKey: ["channels", teamId] });
+    const shown = resultToShow(answer, subject === null, body.credentials !== undefined);
+    if (shown) {
+      sheet.reset();
+      sheet.setMade(shown);
+      return;
     }
+    toast.success(subject ? `${answer.name} is changed` : `${answer.name} is added`);
+    sheet.reset();
+    onClose();
   };
 
   const where = `${providerName(provider)} · ${channel.name}`;
+  const warning = <CloseWarning text={sheet.warning} />;
   return (
-    <Sheet open={open} onOpenChange={(o) => (o ? null : close())}>
+    <Sheet open={open} onOpenChange={(o) => (o ? null : close("dismiss"))}>
       <SheetContent>
         {made ? (
           <>
             <SheetHeader>
-              <SheetTitle>{resultTitle(made, bot ? "changed" : "added")}</SheetTitle>
+              <SheetTitle>{resultTitle(made, subject ? "changed" : "added")}</SheetTitle>
               <SheetDescription>{where}</SheetDescription>
             </SheetHeader>
             <MadeResult made={made} kind="bot" />
-            {warned ? (
-              <p role="alert" className="text-sm">
-                The signing secret can't be shown again once this closes. Close again if it is
-                stored.
-              </p>
-            ) : null}
+            {warning}
             <SheetFooter>
-              <Button type="button" onClick={() => close(true)}>
+              <Button type="button" onClick={() => close("done")}>
                 {made.signing_secret ? "I have stored it" : "Done"}
               </Button>
             </SheetFooter>
@@ -341,29 +341,33 @@ export function BotSheet({
             }}
           >
             <SheetHeader>
-              <SheetTitle>{bot ? `Edit ${bot.name}` : `Add a bot to ${channel.name}`}</SheetTitle>
+              <SheetTitle>
+                {subject ? `Edit ${subject.name}` : `Add a bot to ${channel.name}`}
+              </SheetTitle>
               <SheetDescription>{where}</SheetDescription>
             </SheetHeader>
             <BotFields
               teamId={teamId}
               provider={provider}
               draft={draft}
-              set={set}
-              bots={bots}
-              bot={bot}
-              tokenFirst={tokenFirst}
+              set={sheet.set}
+              bots={known}
+              bot={subject}
+              tokenOpen={tokenOpen}
+              setTokenOpen={setTokenOpen}
             />
-            {problem ? (
+            {sheet.problem ? (
               <p role="alert" className="text-sm text-destructive">
-                {problem}
+                {sheet.problem}
               </p>
             ) : null}
+            {warning}
             <SheetFooter>
-              <Button type="button" variant="ghost" onClick={() => close()}>
+              <Button type="button" variant="ghost" onClick={() => close("cancel")}>
                 Cancel
               </Button>
-              <Button type="submit" loading={pending}>
-                {bot ? "Save" : provider === WHATSAPP ? "Add" : "Check and add"}
+              <Button type="submit" loading={sheet.pending} disabled={!bots}>
+                {subject ? "Save" : provider === WHATSAPP ? "Add" : "Check and add"}
               </Button>
             </SheetFooter>
           </form>

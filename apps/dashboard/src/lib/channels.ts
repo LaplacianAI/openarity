@@ -13,49 +13,72 @@ import type {
 import type { Picked } from "@/components/picker";
 import { chooseTheAgent } from "@/lib/ask";
 
-export const CUSTOM = "custom";
-export const SLACK = "slack";
-export const TELEGRAM = "telegram";
-export const WHATSAPP = "whatsapp";
+/** A channel's platform, as the brain names its adapter. */
+export type Provider = "slack" | "telegram" | "whatsapp" | "custom" | "dashboard";
+
+export const CUSTOM: Provider = "custom";
+export const SLACK: Provider = "slack";
+export const TELEGRAM: Provider = "telegram";
+export const WHATSAPP: Provider = "whatsapp";
 /** The dashboard's own channel: made with the team, written to from the dashboard, never deleted. */
-export const DASHBOARD = "dashboard";
+export const DASHBOARD: Provider = "dashboard";
 
-/** The platforms a channel can be connected on, each with the name a person knows it by. */
-export const PROVIDERS: [value: string, word: string][] = [
-  ["slack", "Slack"],
-  ["telegram", "Telegram"],
-  ["whatsapp", "WhatsApp"],
-  ["custom", "Custom webhook"],
-];
-
-/** What each platform is, in a line under its name on the connect sheet. */
-export const PROVIDER_HINTS: Record<string, string> = {
-  slack: "A workspace. Each bot is a Slack app in it.",
-  telegram: "Bots from @BotFather, each its own token.",
-  whatsapp: "One number, linked as a device. Its bots are words.",
-  custom: "Your own system posts messages. No bots: one agent answers.",
+/**
+ * What each platform is, in one place: the name a person knows it by, the
+ * line under it on the connect sheet, and whether its channel holds bots.
+ * The platforms with bots are the ones that can tell a sender nobody has let
+ * in that they wait, so one flag says both. The dashboard is not connected:
+ * every team has it.
+ */
+export const PROVIDER_INFO: Record<Provider, { name: string; hint: string; bots: boolean }> = {
+  slack: { name: "Slack", hint: "A workspace. Each bot is a Slack app in it.", bots: true },
+  telegram: { name: "Telegram", hint: "Bots from @BotFather, each its own token.", bots: true },
+  whatsapp: {
+    name: "WhatsApp",
+    hint: "One number, linked as a device. Its bots are words.",
+    bots: true,
+  },
+  custom: {
+    name: "Custom webhook",
+    hint: "Your own system posts messages. No bots: one agent answers.",
+    bots: false,
+  },
+  dashboard: { name: "Dashboard", hint: "Every team has it.", bots: false },
 };
+
+/** The platforms a channel can be connected on, in the order the sheet offers them. */
+export const CONNECTABLE: Provider[] = ["slack", "telegram", "whatsapp", "custom"];
+
+/** The platforms the list may be filtered to. */
+export const PLATFORMS: Provider[] = [...CONNECTABLE, "dashboard"];
+
+function known(provider: string): provider is Provider {
+  return Object.hasOwn(PROVIDER_INFO, provider);
+}
 
 /** The name a person knows a platform by; the adapter's own name for one this build lacks. */
 export function providerName(provider: string): string {
-  if (provider === DASHBOARD) return "Dashboard";
-  return PROVIDERS.find(([v]) => v === provider)?.[1] ?? provider;
+  return known(provider) ? PROVIDER_INFO[provider].name : provider;
 }
 
 /** Whether a channel on this platform holds bots, each speaking for an agent. */
 export function hasBots(provider: string): boolean {
-  return provider === SLACK || provider === TELEGRAM || provider === WHATSAPP;
+  return known(provider) && PROVIDER_INFO[provider].bots;
 }
 
-/** The providers that can tell a sender nobody has let in that they wait. */
-const NOTIFIES = new Set([SLACK, TELEGRAM, WHATSAPP]);
-
+/** Whether the platform can tell a sender nobody has let in that they wait: those with bots. */
 export function notifies(provider: string): boolean {
-  return NOTIFIES.has(provider);
+  return hasBots(provider);
 }
 
-/** The brain's own limit on a channel's or a bot's name. */
-export const MAX_NAME = 200;
+/** The brain's own limit on a channel's or a bot's name, in bytes of UTF-8. */
+export const MAX_NAME_BYTES = 200;
+const NAME_RULE = `A name is at most ${MAX_NAME_BYTES} characters, fewer where they are not plain letters.`;
+
+/** Whether a trimmed name is longer than the brain takes: it counts bytes, not characters. */
+function tooLong(name: string): boolean {
+  return new TextEncoder().encode(name).length > MAX_NAME_BYTES;
+}
 
 /** The longest trigger word the brain takes, in characters. */
 export const TRIGGER_WORD_MAX = 32;
@@ -167,7 +190,7 @@ export function channelNameProblem(d: Pick<ChannelDraft, "name" | "provider">): 
   const name = d.name.trim();
   if (d.provider.trim() === "") return "Choose the platform.";
   if (name === "") return "A channel needs a name.";
-  if (name.length > MAX_NAME) return `A name is at most ${MAX_NAME} characters.`;
+  if (tooLong(name)) return NAME_RULE;
   return null;
 }
 
@@ -179,9 +202,36 @@ export function channelNameProblem(d: Pick<ChannelDraft, "name" | "provider">): 
 function settingsOf(d: ChannelDraft, provider: string): Partial<CreateChannelRequest> {
   const out: Partial<CreateChannelRequest> = {};
   if (d.answersIn !== "everywhere") out.answers_in = d.answersIn;
-  if (NOTIFIES.has(provider) && (d.mine || !d.notify)) out.notify_strangers = false;
+  if (notifies(provider) && (d.mine || !d.notify)) out.notify_strangers = false;
   if (provider === WHATSAPP && d.triggerWord.trim() !== "") out.trigger_word = d.triggerWord.trim();
   return out;
+}
+
+/**
+ * What a Slack or Telegram account is checked with, as a request carries it,
+ * or the sentence saying what is missing. The token is trimmed, as a token
+ * has no spaces in it; Slack's signing secret goes exactly as typed, as
+ * trimming a credential changes it. Telegram's secret is always the brain's
+ * to generate. null for a platform that asks for neither.
+ */
+export function credentialsOf(
+  provider: string,
+  token: string,
+  secret: string,
+): { credentials: Record<string, string>; signing_secret?: string } | string | null {
+  const t = token.trim();
+  if (provider === TELEGRAM) {
+    if (t === "") return "Paste the bot token from @BotFather.";
+    return { credentials: { bot_token: t } };
+  }
+  // Slack signs with its own secret, so the brain cannot make one.
+  if (provider === SLACK) {
+    if (t === "") return "Paste the bot token from the Slack app's OAuth & Permissions.";
+    if (secret.trim() === "")
+      return "Paste the signing secret from the Slack app's Basic Information.";
+    return { credentials: { bot_token: t }, signing_secret: secret };
+  }
+  return null;
 }
 
 /**
@@ -207,24 +257,9 @@ export function channelRequest(d: ChannelDraft): CreateChannelRequest | string {
     if (word !== "" && !triggerWordOK(word)) return TRIGGER_WORD_RULE;
     return { name, provider, ...settings };
   }
-  if (provider === TELEGRAM) {
-    if (d.botToken.trim() === "") return "Paste the bot token from @BotFather.";
-    return { name, provider, credentials: { bot_token: d.botToken.trim() }, ...settings };
-  }
-  // Slack signs with its own secret, so the brain cannot make one.
-  if (provider === SLACK) {
-    if (d.botToken.trim() === "")
-      return "Paste the bot token from the Slack app's OAuth & Permissions.";
-    if (d.secret.trim() === "")
-      return "Paste the signing secret from the Slack app's Basic Information.";
-    return {
-      name,
-      provider,
-      signing_secret: d.secret,
-      credentials: { bot_token: d.botToken.trim() },
-      ...settings,
-    };
-  }
+  const creds = credentialsOf(provider, d.botToken, d.secret);
+  if (typeof creds === "string") return creds;
+  if (creds) return { name, provider, ...creds, ...settings };
   if (!d.ownSecret) return { name, provider, ...settings };
   if (d.secret.trim() === "")
     return "Paste the provider's signing secret, or let the brain make one.";
@@ -269,7 +304,7 @@ export function draftOf(b: Bot): BotDraft {
 /** Why the name can't be sent, or null; empty is allowed where the agent's is taken instead. */
 function nameProblem(name: string, required: boolean): string | null {
   if (required && name === "") return "A bot needs a name.";
-  if (name.length > MAX_NAME) return `A name is at most ${MAX_NAME} characters.`;
+  if (tooLong(name)) return NAME_RULE;
   return null;
 }
 
@@ -298,18 +333,10 @@ export function botRequest(
     if (word !== "") out.trigger_word = word;
     return out;
   }
-  if (provider === TELEGRAM) {
-    if (d.botToken.trim() === "") return "Paste the bot token from @BotFather.";
-    return { ...out, credentials: { bot_token: d.botToken.trim() } };
-  }
-  if (provider === SLACK) {
-    if (d.botToken.trim() === "")
-      return "Paste the bot token from the Slack app's OAuth & Permissions.";
-    if (d.secret.trim() === "")
-      return "Paste the signing secret from the Slack app's Basic Information.";
-    return { ...out, credentials: { bot_token: d.botToken.trim() }, signing_secret: d.secret };
-  }
-  return `A ${provider} channel has no bots.`;
+  const creds = credentialsOf(provider, d.botToken, d.secret);
+  if (typeof creds === "string") return creds;
+  if (creds) return { ...out, ...creds };
+  return `A ${providerName(provider)} channel has no bots.`;
 }
 
 /**

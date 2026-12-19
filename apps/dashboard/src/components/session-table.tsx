@@ -18,27 +18,32 @@ import {
 } from "@/components/ui/table";
 import { sessionName } from "@/lib/sessions";
 
+/** The columns after a conversation's name, in the order they are shown. */
+export const SESSION_COLUMNS = ["channel", "with", "last", "run", "active"] as const;
+export type SessionColumn = (typeof SESSION_COLUMNS)[number];
+
 export function SessionTable({
   sessions,
   label = "Sessions in this team",
-  channel = true,
+  columns = SESSION_COLUMNS,
 }: {
   sessions: ListedSession[];
   label?: string;
-  /** Whether to show each one's channel: not on a page that is one channel's. */
-  channel?: boolean;
+  /** The columns shown beside each name: a page that is one channel's leaves out the channel. */
+  columns?: readonly SessionColumn[];
 }) {
   const navigate = useNavigate();
+  const has = (c: SessionColumn) => columns.includes(c);
   return (
     <Table stack="md" aria-label={label}>
       <TableHeader>
         <tr>
           <TableHead>Session</TableHead>
-          {channel ? <TableHead>Channel</TableHead> : null}
-          <TableHead>With</TableHead>
-          <TableHead>Last message</TableHead>
-          <TableHead>Latest run</TableHead>
-          <TableHead>Last active</TableHead>
+          {has("channel") ? <TableHead>Channel</TableHead> : null}
+          {has("with") ? <TableHead>With</TableHead> : null}
+          {has("last") ? <TableHead>Last message</TableHead> : null}
+          {has("run") ? <TableHead>Latest run</TableHead> : null}
+          {has("active") ? <TableHead>Last active</TableHead> : null}
         </tr>
       </TableHeader>
       <TableBody>
@@ -68,35 +73,45 @@ export function SessionTable({
             </TableCell>
             {/* Bounded on the span: a cell's own max-width is not honoured in an
                 auto-layout table. */}
-            {channel ? (
+            {has("channel") ? (
               <TableCell label="Channel" className="text-muted-foreground">
                 <span className="block max-w-[16ch] truncate stacked:max-w-none">
                   {s.channel_name ?? "None"}
                 </span>
               </TableCell>
             ) : null}
-            <TableCell label="With">
-              <span className="block max-w-[16ch] truncate stacked:max-w-none">
-                {s.participant ?? "—"}
-              </span>
-            </TableCell>
-            <TableCell
-              label="Last message"
-              className="text-muted-foreground sm:w-2/5 sm:max-w-0 stacked:w-auto stacked:max-w-none"
-            >
-              {/* A stranger's words: text, cut to a line. */}
-              <span className="block min-w-0 truncate">{s.last_message ?? "Nothing said yet"}</span>
-            </TableCell>
-            <TableCell label="Latest run" className="whitespace-nowrap">
-              {s.latest_run_status ? (
-                <StatusPill status={s.latest_run_status} />
-              ) : (
-                <span className="text-xs text-muted-foreground">No run</span>
-              )}
-            </TableCell>
-            <TableCell label="Last active" className="whitespace-nowrap text-muted-foreground">
-              <Time iso={s.last_message_at} />
-            </TableCell>
+            {has("with") ? (
+              <TableCell label="With">
+                <span className="block max-w-[16ch] truncate stacked:max-w-none">
+                  {s.participant ?? "—"}
+                </span>
+              </TableCell>
+            ) : null}
+            {has("last") ? (
+              <TableCell
+                label="Last message"
+                className="text-muted-foreground sm:w-2/5 sm:max-w-0 stacked:w-auto stacked:max-w-none"
+              >
+                {/* A stranger's words: text, cut to a line. */}
+                <span className="block min-w-0 truncate">
+                  {s.last_message ?? "Nothing said yet"}
+                </span>
+              </TableCell>
+            ) : null}
+            {has("run") ? (
+              <TableCell label="Latest run" className="whitespace-nowrap">
+                {s.latest_run_status ? (
+                  <StatusPill status={s.latest_run_status} />
+                ) : (
+                  <span className="text-xs text-muted-foreground">No run</span>
+                )}
+              </TableCell>
+            ) : null}
+            {has("active") ? (
+              <TableCell label="Last active" className="whitespace-nowrap text-muted-foreground">
+                <Time iso={s.last_message_at} />
+              </TableCell>
+            ) : null}
           </TableRow>
         ))}
       </TableBody>

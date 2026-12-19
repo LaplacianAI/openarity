@@ -6,6 +6,8 @@
 import { CircleCheck, ExternalLink, TriangleAlert } from "lucide-react";
 import type { ReactNode } from "react";
 
+import type { AddedBot, CreatedChannel } from "@/api/types";
+
 import { CopyId } from "@/components/facts";
 import { Field } from "@/components/registry-bits";
 import { SecretLine } from "@/components/secret-reveal";
@@ -155,16 +157,8 @@ export function SetupWarnings({ warnings }: { warnings?: string[] }) {
   );
 }
 
-/** Where something made posts to: a channel's own hook, or a bot's. */
-export type Made = {
-  id: string;
-  provider: string;
-  name: string;
-  hook_url?: string;
-  signing_secret?: string;
-  connected?: boolean;
-  warnings?: string[];
-};
+/** What the brain answers a connect or a bot's add or change with: where it posts, and what is left. */
+export type Made = CreatedChannel | AddedBot;
 
 /** One of a Slack bot's addresses to paste; none where the brain has no public one. */
 function SlackAddress({
@@ -304,5 +298,16 @@ export function MadeResult({ made, kind }: { made: Made; kind: "channel" | "bot"
         </div>
       ) : null}
     </div>
+  );
+}
+
+/** What closing the sheet now would lose, said once before it does. */
+export function CloseWarning({ text }: { text: string | null }) {
+  if (!text) return null;
+  return (
+    <p role="alert" className="flex gap-2 rounded-md bg-warning/8 px-3 py-2 text-sm">
+      <TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0 text-warning" />
+      <span>{text}</span>
+    </p>
   );
 }

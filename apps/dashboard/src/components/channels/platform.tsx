@@ -12,7 +12,14 @@ import {
 } from "lucide-react";
 
 import type { ListedChannel } from "@/api/types";
-import { channelState, DASHBOARD, SLACK, TELEGRAM, WHATSAPP } from "@/lib/channels";
+import {
+  type ChannelState,
+  channelState,
+  DASHBOARD,
+  SLACK,
+  TELEGRAM,
+  WHATSAPP,
+} from "@/lib/channels";
 import { cn } from "@/lib/utils";
 
 const ICONS: Record<string, LucideIcon> = {
@@ -38,6 +45,13 @@ export function PlatformIcon({ provider, className }: { provider: string; classN
   );
 }
 
+/** Each state's icon, word and status colour. */
+const STATES: Record<ChannelState, { icon: LucideIcon; word: string; tone: string }> = {
+  receiving: { icon: CircleCheck, word: "Receiving", tone: "text-succeeded" },
+  quiet: { icon: Clock, word: "Quiet for a day", tone: "text-waiting" },
+  unused: { icon: CircleDashed, word: "No messages yet", tone: "text-muted-foreground" },
+};
+
 /**
  * Receiving, quiet or not used yet, worked out from the last message: an
  * icon and a word in the status colour, never colour alone. The brain counts
@@ -53,27 +67,11 @@ export function ChannelStateWord({
   readsAll: boolean;
 }) {
   if (!readsAll) return null;
-  const state = channelState(channel);
-  if (state === "receiving") {
-    return (
-      <span className="inline-flex items-center gap-1.5 text-xs whitespace-nowrap text-succeeded">
-        <CircleCheck aria-hidden className="size-3.5" />
-        Receiving
-      </span>
-    );
-  }
-  if (state === "quiet") {
-    return (
-      <span className="inline-flex items-center gap-1.5 text-xs whitespace-nowrap text-waiting">
-        <Clock aria-hidden className="size-3.5" />
-        Quiet for a day
-      </span>
-    );
-  }
+  const { icon: Icon, word, tone } = STATES[channelState(channel)];
   return (
-    <span className="inline-flex items-center gap-1.5 text-xs whitespace-nowrap text-muted-foreground">
-      <CircleDashed aria-hidden className="size-3.5" />
-      No messages yet
+    <span className={cn("inline-flex items-center gap-1.5 text-xs whitespace-nowrap", tone)}>
+      <Icon aria-hidden className="size-3.5" />
+      {word}
     </span>
   );
 }

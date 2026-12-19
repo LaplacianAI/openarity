@@ -14,11 +14,11 @@ import {
   getRun,
   getSession,
   listAttachments,
-  listChannels,
   listMembers,
   listSessionRuns,
   sendSessionMessage,
 } from "@/api";
+import { useTeamChannels } from "@/api/channels";
 import { ApiError, nextCursorOf } from "@/api/client";
 import { type LinkedTeam, useLinkedTeam } from "@/api/linked-team";
 import { RUN_WRITE, TEAM_SETTINGS, usePermissions } from "@/api/permissions";
@@ -680,11 +680,7 @@ function isAtWork(status: string | undefined): boolean {
  */
 function useAccess(teamId: string, session: Session | null, me: string | null) {
   const permissions = usePermissions(teamId);
-  const channels = useQuery({
-    queryKey: ["channels", teamId, "all"],
-    queryFn: () => listChannels(teamId),
-    enabled: Boolean(session?.channel_id),
-  });
+  const channels = useTeamChannels(teamId, Boolean(session?.channel_id));
   const channel = channels.data?.items.find((ch) => ch.id === session?.channel_id);
   const onDashboard = channel?.provider === DASHBOARD;
   return {

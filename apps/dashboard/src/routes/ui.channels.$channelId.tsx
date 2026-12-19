@@ -3,24 +3,23 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { Plus } from "lucide-react";
 import { useState } from "react";
 
-import { useTeamChannels } from "@/api/channels";
+import { useBots, useTeamChannels } from "@/api/channels";
 import { usePermissions } from "@/api/permissions";
 import { useCurrentTeam } from "@/api/session";
 import type { Bot, ListedChannel } from "@/api/types";
 import { BotSheet } from "@/components/channels/bot-sheet";
-import { BotsTab, useBots } from "@/components/channels/bots-tab";
+import { BotsTab } from "@/components/channels/bots-tab";
 import { ChatsTab } from "@/components/channels/chats-tab";
 import { PeopleTab } from "@/components/channels/people-tab";
 import { ChannelStateWord, PlatformIcon } from "@/components/channels/platform";
 import { SettingsTab } from "@/components/channels/settings-tab";
 import { Time } from "@/components/facts";
+import { Unsettled } from "@/components/query-state";
 import { ReadOnlyNote } from "@/components/registry-bits";
-import { ErrorState } from "@/components/states";
 import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { EmptyState } from "@/components/ui-bits";
-import { hasBots, providerName } from "@/lib/channels";
+import { DASHBOARD, hasBots, providerName } from "@/lib/channels";
 import { count } from "@/lib/runs";
 
 const TABS = ["bots", "people", "chats", "settings"] as const;
@@ -41,11 +40,16 @@ export const Route = createFileRoute("/ui/channels/$channelId")({
 
 const WRITE = "channel:write";
 
-/** The tabs a channel has, in order: bots first where it has them. */
-function tabsOf(provider: string): Tab[] {
-  return hasBots(provider)
-    ? ["bots", "people", "chats", "settings"]
-    : ["settings", "chats", "people"];
+/**
+ * The tabs a channel has, in order: bots first where it has them. A channel
+ * without bots opens on its settings, which hold what answers it. The
+ * dashboard's has no People: who writes there is a member who signed in,
+ * never a sender someone lets in.
+ */
+export function tabsOf(provider: string): Tab[] {
+  if (hasBots(provider)) return ["bots", "people", "chats", "settings"];
+  if (provider === DASHBOARD) return ["settings", "chats"];
+  return ["settings", "chats", "people"];
 }
 
 const TAB_WORDS: Record<Tab, string> = {
@@ -55,8 +59,8 @@ const TAB_WORDS: Record<Tab, string> = {
   settings: "Settings",
 };
 
-/** The sheet open on the page: adding a bot, or one bot's edit; n remounts it fresh each time. */
-type Editing = { bot: Bot | null; token: boolean; n: number };
+/** The sheet open on the page: adding a bot (bot null), or one bot's edit, maybe on its token. */
+type Editing = { bot: Bot | null; token: boolean };
 
 function ChannelPage() {
   const { channelId } = Route.useParams();
@@ -68,32 +72,16 @@ function ChannelPage() {
   const qc = useQueryClient();
   const channels = useTeamChannels(teamId);
   const [editing, setEditing] = useState<Editing | null>(null);
-  const [opens, setOpens] = useState(0);
+  const readsAll = perms.can("session:read_all");
 
-  const channel = channels.data?.find((c) => c.id === channelId) ?? null;
+  const channel = channels.data?.items.find((c) => c.id === channelId) ?? null;
   const changed = () => void qc.invalidateQueries({ queryKey: ["channels", teamId] });
 
   if (!teamId) {
     return <EmptyState title="No team" body="Join or create a team to see its channels." />;
   }
-  if (channels.isPending) {
-    return (
-      <div className="space-y-3" role="status" aria-label="Loading the channel">
-        <Skeleton className="h-8 w-64" />
-        <Skeleton className="h-10 w-full" />
-        <Skeleton className="h-10 w-full" />
-      </div>
-    );
-  }
-  if (channels.isError) {
-    return (
-      <ErrorState
-        what="the channel"
-        error={channels.error}
-        onRetry={() => channels.refetch()}
-        retrying={channels.isRefetching}
-      />
-    );
+  if (!channels.isSuccess) {
+    return <Unsettled query={channels} what="the channel" loading="Loading the channel" rows={3} />;
   }
   if (!channel) {
     return (
@@ -101,7 +89,11 @@ function ChannelPage() {
         <Crumb name="Not found" />
         <EmptyState
           title="This channel isn't in the team"
-          body="It was disconnected, or the link is to another team's channel."
+          body={
+            channels.data.more
+              ? "The team has more channels than this page reads, and it isn't among the ones read. Find it in the list."
+              : "It was disconnected, or the link is to another team's channel."
+          }
         />
         <Button asChild variant="outline">
           <Link to="/ui/channels">All channels</Link>
@@ -113,10 +105,7 @@ function ChannelPage() {
   const tabs = tabsOf(channel.provider);
   const tab = search.tab && tabs.includes(search.tab) ? search.tab : tabs[0];
   const bots = hasBots(channel.provider);
-  const open = (bot: Bot | null, token: boolean) => {
-    setOpens((n) => n + 1);
-    setEditing({ bot, token, n: opens + 1 });
-  };
+  const open = (bot: Bot | null, token: boolean) => setEditing({ bot, token });
 
   return (
     <div className="space-y-5">
@@ -124,8 +113,13 @@ function ChannelPage() {
         <Crumb name={channel.name} />
         <div className="flex flex-wrap items-center gap-3">
           <PlatformIcon provider={channel.provider} />
-          <h1 className="min-w-0 truncate text-xl font-semibold tracking-tight">{channel.name}</h1>
-          <ChannelStateWord channel={channel} readsAll={perms.can("session:read_all")} />
+          <h1
+            title={channel.name}
+            className="min-w-0 truncate text-xl font-semibold tracking-tight"
+          >
+            {channel.name}
+          </h1>
+          <ChannelStateWord channel={channel} readsAll={readsAll} />
           <span className="flex-1" />
           {bots && canWrite ? (
             <Button size="sm" onClick={() => open(null, false)}>
@@ -136,14 +130,15 @@ function ChannelPage() {
         </div>
         <p className="text-xs text-muted-foreground">
           {providerName(channel.provider)}
-          {bots ? ` · ${count(channel.bot_count ?? 0, "bot")}` : ""} ·{" "}
+          {bots && channel.bot_count !== undefined ? ` · ${count(channel.bot_count, "bot")}` : ""}
           {channel.last_message_at ? (
             <>
-              last message <Time iso={channel.last_message_at} />
+              {" "}
+              · last message <Time iso={channel.last_message_at} />
             </>
-          ) : (
-            "no messages yet"
-          )}
+          ) : readsAll ? (
+            " · no messages yet"
+          ) : null}
         </p>
       </header>
 
@@ -199,8 +194,8 @@ function ChannelPage() {
             canWrite={canWrite}
             onChanged={changed}
             onDeleted={() => {
-              changed();
-              void navigate({ to: "/ui/channels" });
+              // Away first: a list read again before leaving would say it isn't in the team.
+              void navigate({ to: "/ui/channels" }).then(changed);
             }}
           />
         </TabsContent>
@@ -231,18 +226,13 @@ function EditSheet({
   onClose: () => void;
 }) {
   const bots = useBots(teamId, channel.id);
-  // Kept while it closes, so the sheet slides out with what it showed.
-  const [last, setLast] = useState<Editing | null>(editing);
-  if (editing && editing !== last) setLast(editing);
-  const shown = editing ?? last;
   return (
     <BotSheet
-      key={shown?.n ?? 0}
       teamId={teamId}
       channel={channel}
-      bots={bots.data ?? []}
-      bot={shown?.bot ?? null}
-      tokenFirst={shown?.token ?? false}
+      bots={bots.data?.items}
+      bot={editing?.bot ?? null}
+      tokenFirst={editing?.token ?? false}
       open={editing !== null}
       onClose={onClose}
     />

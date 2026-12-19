@@ -5,10 +5,12 @@ import { Link } from "@tanstack/react-router";
 import { listSessions } from "@/api";
 import { nextCursorOf } from "@/api/client";
 import type { ListedChannel } from "@/api/types";
-import { SessionTable } from "@/components/session-table";
-import { ErrorState } from "@/components/states";
-import { Skeleton } from "@/components/ui/skeleton";
+import { Unsettled } from "@/components/query-state";
+import { SESSION_COLUMNS, SessionTable } from "@/components/session-table";
 import { EmptyState, LoadMore } from "@/components/ui-bits";
+
+/** A channel's own chats need no channel column. */
+const ON_A_CHANNEL = SESSION_COLUMNS.filter((c) => c !== "channel");
 
 export function ChatsTab({ teamId, channel }: { teamId: string; channel: ListedChannel }) {
   const chats = useInfiniteQuery({
@@ -17,22 +19,9 @@ export function ChatsTab({ teamId, channel }: { teamId: string; channel: ListedC
     initialPageParam: null as string | null,
     getNextPageParam: nextCursorOf,
   });
-  if (chats.isPending) {
+  if (!chats.isSuccess) {
     return (
-      <div className="space-y-1" role="status" aria-label="Loading chats">
-        <Skeleton className="h-10 w-full" />
-        <Skeleton className="h-10 w-full" />
-      </div>
-    );
-  }
-  if (chats.isError) {
-    return (
-      <ErrorState
-        what={`the chats of ${channel.name}`}
-        error={chats.error}
-        onRetry={() => chats.refetch()}
-        retrying={chats.isRefetching}
-      />
+      <Unsettled query={chats} what={`the chats of ${channel.name}`} loading="Loading chats" />
     );
   }
   const rows = chats.data.pages.flatMap((p) => p.items);
@@ -46,7 +35,7 @@ export function ChatsTab({ teamId, channel }: { teamId: string; channel: ListedC
   }
   return (
     <div className="space-y-3">
-      <SessionTable sessions={rows} label={`Chats on ${channel.name}`} channel={false} />
+      <SessionTable sessions={rows} label={`Chats on ${channel.name}`} columns={ON_A_CHANNEL} />
       <LoadMore
         hasMore={Boolean(chats.hasNextPage)}
         loading={chats.isFetchingNextPage}

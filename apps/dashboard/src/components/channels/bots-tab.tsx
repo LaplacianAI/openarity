@@ -2,19 +2,29 @@
  * A channel's bots: who each speaks for, where it answers and its word,
  * with the agent changed in place and the rest from each row's menu.
  */
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CircleX, KeyRound, LoaderCircle, MoreHorizontal, Pencil, Trash2 } from "lucide-react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+  CircleX,
+  KeyRound,
+  LoaderCircle,
+  MoreHorizontal,
+  Pencil,
+  Plus,
+  Trash2,
+} from "lucide-react";
 import { useId, useState } from "react";
 import { toast } from "sonner";
 
-import { listBots, removeBot, updateBot } from "@/api";
+import { removeBot, updateBot } from "@/api";
+import { type Every, useBots } from "@/api/channels";
 import type { Bot, ListedChannel } from "@/api/types";
 import { AgentPicker } from "@/components/agent-picker";
 import { answersInWords } from "@/components/answers-in";
 import { takenAgents } from "@/components/channels/bot-sheet";
 import { Time } from "@/components/facts";
 import type { Picked } from "@/components/picker";
-import { ErrorState } from "@/components/states";
+import { Unsettled } from "@/components/query-state";
+import { EmptyState } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -31,7 +41,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Skeleton } from "@/components/ui/skeleton";
 import {
   Table,
   TableBody,
@@ -41,27 +50,6 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { SLACK, TELEGRAM, WHATSAPP } from "@/lib/channels";
-
-/** The most pages of bots read for one channel: far past any channel's bots. */
-const MAX_PAGES = 20;
-
-/** Every bot of a channel, read page by page: one to a few dozen, all shown. */
-export function useBots(teamId: string, channelId: string) {
-  return useQuery({
-    queryKey: ["bots", teamId, channelId],
-    queryFn: async () => {
-      const all: Bot[] = [];
-      let cursor: string | null = null;
-      for (let i = 0; i < MAX_PAGES; i++) {
-        const page = await listBots(teamId, channelId, cursor);
-        all.push(...page.items);
-        if (!page.next_cursor) break;
-        cursor = page.next_cursor;
-      }
-      return all;
-    },
-  });
-}
 
 /** What goes with a removed bot, in its platform's terms. */
 function goes(provider: string, name: string): string {
@@ -92,6 +80,9 @@ function RemoveBot({
     onSuccess: () => {
       onOpenChange(false);
       toast.success(`Removed ${bot.name}`);
+    },
+    // Refused or not, the list is read again: a bot already gone leaves it.
+    onSettled: () => {
       void qc.invalidateQueries({ queryKey: ["bots", teamId, bot.channel_id] });
       void qc.invalidateQueries({ queryKey: ["channels", teamId] });
     },
@@ -160,6 +151,12 @@ function AgentCell({
     onMutate: () => onRefused(null),
     onSuccess: (b) => {
       toast.success(`${b.name} speaks for ${b.agent_name} now`);
+      // The row shows its new agent at once, not the old one until the list
+      // is read again; only the bot's own fields go in the cache, never a secret.
+      const { connected: _c, warnings: _w, signing_secret: _s, ...row } = b;
+      qc.setQueryData<Every<Bot>>(["bots", teamId, bot.channel_id], (old) =>
+        old ? { ...old, items: old.items.map((x) => (x.id === row.id ? row : x)) } : old,
+      );
       void qc.invalidateQueries({ queryKey: ["bots", teamId, bot.channel_id] });
       void qc.invalidateQueries({ queryKey: ["channels", teamId] });
     },
@@ -213,6 +210,7 @@ function BotMenu({
   onRemove: (bot: Bot) => void;
 }) {
   const tokens = bot.provider === SLACK || bot.provider === TELEGRAM;
+  const whyId = useId();
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -232,18 +230,98 @@ function BotMenu({
           </DropdownMenuItem>
         ) : null}
         <DropdownMenuSeparator />
-        <DropdownMenuItem variant="destructive" disabled={bot.first} onSelect={() => onRemove(bot)}>
+        <DropdownMenuItem
+          variant="destructive"
+          disabled={bot.first}
+          aria-describedby={bot.first ? whyId : undefined}
+          onSelect={() => onRemove(bot)}
+        >
           <Trash2 aria-hidden />
           Remove
         </DropdownMenuItem>
         {bot.first ? (
-          <p className="px-2 pb-2 pl-8 text-xs text-muted-foreground">
+          <p id={whyId} className="px-2 pb-2 pl-8 text-xs text-muted-foreground">
             The first bot carries the channel's hook URL and goes only with the channel. Give it
             another agent instead, or disconnect the channel.
           </p>
         ) : null}
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+}
+
+/** One bot's row, and under it why its agent could not be changed, when it could not. */
+function BotRow({
+  teamId,
+  bot,
+  bots,
+  words,
+  canWrite,
+  refused,
+  onRefused,
+  onEdit,
+  onRemove,
+}: {
+  teamId: string;
+  bot: Bot;
+  bots: Bot[];
+  words: boolean;
+  canWrite: boolean;
+  refused: string | null;
+  onRefused: (why: string | null) => void;
+  onEdit: (bot: Bot, token: boolean) => void;
+  onRemove: (bot: Bot) => void;
+}) {
+  return (
+    <>
+      <TableRow>
+        <TableCell>
+          <span className="font-medium">{bot.name}</span>
+          {bot.first ? (
+            <span className="ml-2 rounded-full px-2 py-0.5 text-xs text-muted-foreground shadow-[inset_0_0_0_1px_var(--color-rule)]">
+              first
+            </span>
+          ) : null}
+        </TableCell>
+        <TableCell label="Speaks for">
+          <AgentCell
+            teamId={teamId}
+            bot={bot}
+            bots={bots}
+            canWrite={canWrite}
+            onRefused={onRefused}
+          />
+        </TableCell>
+        <TableCell label="Answers in">{answersInWords(bot.answers_in)}</TableCell>
+        {words ? (
+          <TableCell label="Word">
+            {bot.trigger_word ? (
+              <span className="rounded px-1.5 py-0.5 font-mono text-xs shadow-[inset_0_0_0_1px_var(--color-rule)]">
+                {bot.trigger_word}
+              </span>
+            ) : (
+              <span className="text-muted-foreground">None: every other message</span>
+            )}
+          </TableCell>
+        ) : null}
+        <TableCell label="Added" className="whitespace-nowrap text-muted-foreground">
+          <Time iso={bot.created_at} />
+        </TableCell>
+        <TableCell className="text-right stacked:justify-end">
+          {canWrite ? <BotMenu bot={bot} onEdit={onEdit} onRemove={onRemove} /> : null}
+        </TableCell>
+      </TableRow>
+      {refused ? (
+        <tr>
+          <td colSpan={words ? 6 : 5} className="px-3 pb-3">
+            <p role="alert" className="flex gap-2 rounded-md bg-failed/6 px-3 py-2 text-sm">
+              <CircleX aria-hidden className="mt-0.5 size-4 shrink-0 text-failed" />
+              {refused}
+            </p>
+          </td>
+        </tr>
+      ) : null}
+    </>
   );
 }
 
@@ -256,33 +334,34 @@ export function BotsTab({
   teamId: string;
   channel: ListedChannel;
   canWrite: boolean;
-  /** Opens the sheet on a bot; token opens it on replacing the bot's token. */
-  onEdit: (bot: Bot, token: boolean) => void;
+  /** Opens the sheet on a bot (null adds one); token opens it on replacing the bot's token. */
+  onEdit: (bot: Bot | null, token: boolean) => void;
 }) {
   const bots = useBots(teamId, channel.id);
   const [removing, setRemoving] = useState<Bot | null>(null);
   const [refused, setRefused] = useState<Record<string, string | null>>({});
   const words = channel.provider === WHATSAPP;
 
-  if (bots.isPending) {
-    return (
-      <div className="space-y-1" role="status" aria-label="Loading bots">
-        <Skeleton className="h-10 w-full" />
-        <Skeleton className="h-10 w-full" />
-      </div>
-    );
+  if (!bots.isSuccess) {
+    return <Unsettled query={bots} what={`the bots of ${channel.name}`} loading="Loading bots" />;
   }
-  if (bots.isError) {
+  const { items: all, more } = bots.data;
+  if (all.length === 0) {
     return (
-      <ErrorState
-        what={`the bots of ${channel.name}`}
-        error={bots.error}
-        onRetry={() => bots.refetch()}
-        retrying={bots.isRefetching}
+      <EmptyState
+        title="No bots yet"
+        body={`Nothing in ${channel.name} answers until a bot speaks for an agent.`}
+        action={
+          canWrite ? (
+            <Button size="sm" onClick={() => onEdit(null, false)}>
+              <Plus aria-hidden />
+              Add a bot
+            </Button>
+          ) : undefined
+        }
       />
     );
   }
-  const all = bots.data;
   return (
     <>
       <Table aria-label={`Bots of ${channel.name}`}>
@@ -299,62 +378,27 @@ export function BotsTab({
           </tr>
         </TableHeader>
         <TableBody>
-          {all.flatMap((b) => {
-            const why = refused[b.id];
-            const row = (
-              <TableRow key={b.id}>
-                <TableCell>
-                  <span className="font-medium">{b.name}</span>
-                  {b.first ? (
-                    <span className="ml-2 rounded-full px-2 py-0.5 text-xs text-muted-foreground shadow-[inset_0_0_0_1px_var(--color-rule)]">
-                      first
-                    </span>
-                  ) : null}
-                </TableCell>
-                <TableCell label="Speaks for">
-                  <AgentCell
-                    teamId={teamId}
-                    bot={b}
-                    bots={all}
-                    canWrite={canWrite}
-                    onRefused={(w) => setRefused((r) => ({ ...r, [b.id]: w }))}
-                  />
-                </TableCell>
-                <TableCell label="Answers in">{answersInWords(b.answers_in)}</TableCell>
-                {words ? (
-                  <TableCell label="Word">
-                    {b.trigger_word ? (
-                      <span className="rounded px-1.5 py-0.5 font-mono text-xs shadow-[inset_0_0_0_1px_var(--color-rule)]">
-                        {b.trigger_word}
-                      </span>
-                    ) : (
-                      <span className="text-muted-foreground">None: every other message</span>
-                    )}
-                  </TableCell>
-                ) : null}
-                <TableCell label="Added" className="whitespace-nowrap text-muted-foreground">
-                  <Time iso={b.created_at} />
-                </TableCell>
-                <TableCell className="text-right stacked:justify-end">
-                  {canWrite ? <BotMenu bot={b} onEdit={onEdit} onRemove={setRemoving} /> : null}
-                </TableCell>
-              </TableRow>
-            );
-            if (!why) return [row];
-            return [
-              row,
-              <tr key={`${b.id}-refused`}>
-                <td colSpan={words ? 6 : 5} className="px-3 pb-3">
-                  <p role="alert" className="flex gap-2 rounded-md bg-failed/6 px-3 py-2 text-sm">
-                    <CircleX aria-hidden className="mt-0.5 size-4 shrink-0 text-failed" />
-                    {why}
-                  </p>
-                </td>
-              </tr>,
-            ];
-          })}
+          {all.map((b) => (
+            <BotRow
+              key={b.id}
+              teamId={teamId}
+              bot={b}
+              bots={all}
+              words={words}
+              canWrite={canWrite}
+              refused={refused[b.id] ?? null}
+              onRefused={(w) => setRefused((r) => ({ ...r, [b.id]: w }))}
+              onEdit={onEdit}
+              onRemove={setRemoving}
+            />
+          ))}
         </TableBody>
       </Table>
+      {more ? (
+        <p role="note" className="text-xs text-muted-foreground">
+          Showing the first {all.length} bots: the channel has more than this page reads.
+        </p>
+      ) : null}
       {removing ? (
         <RemoveBot
           teamId={teamId}

@@ -3,12 +3,15 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { setToken } from "@/api/token";
-import { brain, pageOf, STAMP, showAt, TEAM, team } from "@/test/brain";
+import { brain, feed, pageOf, STAMP, showAt, TEAM, team } from "@/test/brain";
+import { sent } from "@/test/helpers";
 
 const { Route } = await import("@/routes/ui.channels.$channelId");
 const { Route: ListRoute } = await import("@/routes/ui.channels.index");
+const { Route: SessionRoute } = await import("@/routes/ui.sessions.$sessionId");
 await pageOf(Route);
 await pageOf(ListRoute);
+await pageOf(SessionRoute);
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -44,11 +47,6 @@ const listed = (...items: object[]) => ({
 /** Every route a Slack channel's page reads, with no bots: the tests name their own. */
 const BOTS = { "GET /teams/{id}/channels/{channelID}/bots": { body: { items: [] } } };
 
-function patched(seen: { method: string; body: BodyInit | null | undefined }[]) {
-  const patch = seen.find((s) => s.method === "PATCH");
-  return patch ? JSON.parse(String(patch.body)) : undefined;
-}
-
 describe("a channel's page", () => {
   it("says its platform, its bots and its last message, with Add a bot for a writer", async () => {
     const slack = { ...support, provider: "slack", name: "Acme Slack", bot_count: 2 };
@@ -69,6 +67,41 @@ describe("a channel's page", () => {
     at("c1");
     await screen.findByRole("heading", { name: "Acme Slack" });
     expect(screen.queryByText("Receiving")).toBeNull();
+  });
+
+  it("says nothing of messages it may not count, nor bots the brain did not count", async () => {
+    const slack = { ...support, provider: "slack", name: "Acme Slack", last_message_at: null };
+    const { bot_count: _n, ...uncounted } = slack;
+    brain({ ...team([]), ...listed(uncounted), ...BOTS });
+    at("c1");
+    await screen.findByRole("heading", { name: "Acme Slack" });
+    expect(screen.getByText(/^Slack$/)).toBeInTheDocument();
+    expect(screen.queryByText(/no messages yet/i)).toBeNull();
+    expect(screen.queryByText(/0 bots/)).toBeNull();
+  });
+
+  it("says a channel has had no messages to someone who reads every conversation", async () => {
+    const slack = { ...support, provider: "slack", name: "Acme Slack", last_message_at: null };
+    brain({ ...team(["session:read_all"]), ...listed(slack), ...BOTS });
+    at("c1");
+    await screen.findByRole("heading", { name: "Acme Slack" });
+    expect(screen.getByText(/· no messages yet/)).toBeInTheDocument();
+  });
+
+  it("gives the dashboard's channel no People: who writes there signed in", async () => {
+    const dash = { ...support, provider: "dashboard", name: "Dashboard" };
+    brain({ ...team([]), ...listed(dash) });
+    at("c1", "people");
+    await screen.findByRole("heading", { name: "Dashboard" });
+    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Settings", "Chats"]);
+    expect(screen.getByRole("tab", { name: "Settings" })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("titles a long name, which it cuts to a line", async () => {
+    const name = "A channel whose name is far longer than the header has room for";
+    brain({ ...team([]), ...listed({ ...support, name }) });
+    at("c1");
+    expect(await screen.findByRole("heading", { name })).toHaveAttribute("title", name);
   });
 
   it("offers no bots, and no Add a bot, on a custom webhook", async () => {
@@ -260,7 +293,7 @@ describe("where a custom channel's replies go", () => {
     const dialog = await screen.findByRole("dialog", { name: "Replies from support" });
     await userEvent.type(within(dialog).getByLabelText("Reply URL"), `  ${URL_} `);
     await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(patched(seen)).toEqual({ reply_url: URL_ }));
+    await waitFor(() => expect(sent(seen, "PATCH")).toEqual({ reply_url: URL_ }));
     expect(await screen.findByText(URL_)).toBeInTheDocument();
   });
 
@@ -274,7 +307,7 @@ describe("where a custom channel's replies go", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Change where replies go" }));
     const dialog = await screen.findByRole("dialog", { name: "Replies from support" });
     await userEvent.click(within(dialog).getByRole("button", { name: "Stop replies" }));
-    await waitFor(() => expect(patched(seen)).toEqual({ reply_url: null }));
+    await waitFor(() => expect(sent(seen, "PATCH")).toEqual({ reply_url: null }));
   });
 
   it("shows why the brain refused a URL, and keeps the dialog open", async () => {
@@ -329,7 +362,7 @@ describe("telling senders nobody has let in", () => {
     at("c1", "settings");
     await userEvent.click(await screen.findByRole("button", { name: /stop telling them/i }));
     expect(await screen.findByText(/not told anything/i)).toBeInTheDocument();
-    expect(patched(seen)).toEqual({ notify_strangers: false });
+    expect(sent(seen, "PATCH")).toEqual({ notify_strangers: false });
   });
 
   it("shows the brain's refusal", async () => {
@@ -365,7 +398,7 @@ describe("what a conversation is sent while a run works", () => {
     expect(await screen.findByText(/nothing until the answer/i)).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: /send each step/i }));
     expect(await screen.findByText(/every message stays in the chat/i)).toBeInTheDocument();
-    expect(patched(seen)).toEqual({ reply_mode: "events" });
+    expect(sent(seen, "PATCH")).toEqual({ reply_mode: "events" });
   });
 
   it("is not offered where the provider sends no steps", async () => {
@@ -479,7 +512,7 @@ describe("a WhatsApp channel's number", () => {
     const form = await screen.findByRole("form", { name: /trigger words for a shared number/i });
     await userEvent.type(within(form).getByLabelText(/this channel's trigger word/i), "@Dhars");
     await userEvent.click(within(form).getByRole("button", { name: /start answering/i }));
-    await waitFor(() => expect(patched(seen)).toEqual({ trigger_word: "@Dhars" }));
+    await waitFor(() => expect(sent(seen, "PATCH")).toEqual({ trigger_word: "@Dhars" }));
   });
 });
 
@@ -510,7 +543,7 @@ describe("a custom channel's agent", () => {
     await userEvent.click(await screen.findByRole("option", { name: "billing" }));
     expect(seen.some((s) => s.method === "PATCH")).toBe(false);
     await userEvent.click(screen.getByRole("button", { name: "Give it to billing" }));
-    await waitFor(() => expect(patched(seen)).toEqual({ agent_id: "a2" }));
+    await waitFor(() => expect(sent(seen, "PATCH")).toEqual({ agent_id: "a2" }));
   });
 
   it("is only read without channel:write", async () => {
@@ -609,5 +642,51 @@ describe("people", () => {
     at("c1", "people");
     expect(await screen.findByText(/channel:read/)).toBeInTheDocument();
     expect(seen.some((s) => s.path.includes("/senders"))).toBe(false);
+  });
+});
+
+describe("a channel's page and a conversation's, in one session", () => {
+  const ME = "user-me";
+  const dash = { ...support, id: "dash", provider: "dashboard", name: "Dashboard" };
+  const chat = {
+    id: "s9",
+    channel_id: "dash",
+    provider_ref: `${ME}:first`,
+    kind: "direct",
+    status: "active",
+    started_at: STAMP,
+    last_message_at: STAMP,
+    user_id: ME,
+    first_asked: "Chairs for the new floor",
+    channel_name: "Dashboard",
+    participant: null,
+    last_message: "Chairs for the new floor",
+    latest_run_status: null,
+  };
+
+  // Both read the team's channels under one key: each must find the shape it
+  // expects, whichever page read them first.
+  it("share the team's channels, from the channel to the conversation and back", async () => {
+    brain({
+      ...team(["run:write", "session:read_all"]),
+      ...listed(dash),
+      "GET /whoami": { body: { id: ME, subject: "me" } },
+      "GET /teams/{id}/members": { body: { items: [] } },
+      "GET /teams/{id}/sessions": { body: { items: [chat] } },
+      "GET /teams/{id}/sessions/{sid}": { body: chat },
+      "GET /teams/{id}/sessions/{sid}/events": { stream: feed().stream },
+      "GET /teams/{id}/sessions/{sid}/attachments": { body: { items: [] } },
+      "GET /teams/{id}/sessions/{sid}/runs": { body: { items: [] } },
+    });
+    const router = showAt("/ui/channels/dash?tab=chats", [
+      ["/ui/channels/$channelId", Route],
+      ["/ui/sessions/$sessionId", SessionRoute],
+    ]);
+    await screen.findByRole("heading", { name: "Dashboard" });
+    await userEvent.click(await screen.findByRole("link", { name: `${ME}:first` }));
+    // The conversation knows it is the reader's own on the dashboard, so it may be answered.
+    expect(await screen.findByRole("textbox", { name: "Reply" })).toBeInTheDocument();
+    router.history.back();
+    expect(await screen.findByRole("heading", { name: "Dashboard" })).toBeInTheDocument();
   });
 });

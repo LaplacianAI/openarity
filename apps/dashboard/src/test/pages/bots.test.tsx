@@ -1,9 +1,10 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { setToken } from "@/api/token";
 import { brain, pageOf, STAMP, showAt, TEAM, team } from "@/test/brain";
+import { sent, stubScroll } from "@/test/helpers";
 
 const { Route } = await import("@/routes/ui.channels.$channelId");
 await pageOf(Route);
@@ -67,23 +68,10 @@ const routes = (channel: object, bots: object[]) => ({
   ...AGENTS,
 });
 
-/** The pickers scroll their active option into view, which jsdom lacks. */
-function stubScroll() {
-  Element.prototype.scrollIntoView = vi.fn();
-  onTestFinished(() => {
-    delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
-  });
-}
-
 function rowOf(name: string): HTMLElement {
   const table = screen.getByRole("table", { name: /^bots of/i });
   const cell = within(table).getByText(name, { selector: "span.font-medium" });
   return cell.closest("tr") as HTMLElement;
-}
-
-function sent(seen: { method: string; body: BodyInit | null | undefined }[], method: string) {
-  const s = seen.find((x) => x.method === method);
-  return s ? JSON.parse(String(s.body)) : undefined;
 }
 
 describe("a channel's bots", () => {
@@ -453,5 +441,173 @@ describe("editing a bot", () => {
     expect(sent(seen, "PATCH")).toEqual({ credentials: { bot_token: "2:NEW" } });
     expect(result.textContent).toContain("secret_token=<its signing secret>");
     expect(result.textContent).not.toContain("2:NEW");
+  });
+});
+
+describe("a channel with no bots", () => {
+  const empty = { ...slack, bot_count: 0, bot_agents: [] };
+
+  it("says nothing answers yet, and offers Add a bot to a writer", async () => {
+    stubScroll();
+    brain({ ...team(["channel:write"]), ...routes(empty, []) });
+    at();
+    expect(await screen.findByText("No bots yet")).toBeInTheDocument();
+    expect(screen.queryByRole("table", { name: /^bots of/i })).toBeNull();
+    const adds = screen.getAllByRole("button", { name: /add a bot/i });
+    expect(adds).toHaveLength(2);
+    await userEvent.click(adds[1] as HTMLElement);
+    expect(await screen.findByRole("dialog", { name: "Add a bot to Acme Slack" })).toBeVisible();
+  });
+
+  it("offers a reader nothing to add", async () => {
+    brain({ ...team([]), ...routes(empty, []) });
+    at();
+    expect(await screen.findByText("No bots yet")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /add a bot/i })).toBeNull();
+  });
+
+  it("says when the list is longer than the page reads", async () => {
+    let n = 0;
+    brain({
+      ...team([]),
+      ...routes(slack, []),
+      "GET /teams/{id}/channels/{channelID}/bots": () => {
+        n++;
+        return { body: { items: [bot(`b${n}`, `Bot ${n}`, `a${n}`)], next_cursor: `c${n}` } };
+      },
+    });
+    at();
+    expect(await screen.findByRole("note")).toHaveTextContent(
+      "Showing the first 20 bots: the channel has more than this page reads.",
+    );
+    expect(n).toBe(20);
+  });
+});
+
+describe("a bot's agent, once changed", () => {
+  it("shows the new agent at once, while the list is read again, and saves once", async () => {
+    stubScroll();
+    let reads = 0;
+    const seen = brain({
+      ...team(["channel:write"]),
+      ...routes(slack, [scout, ledger]),
+      // Read again after the save, the list never answers: what the row shows is the save's.
+      "GET /teams/{id}/channels/{channelID}/bots": () => {
+        reads++;
+        return reads === 1 ? { body: { items: [scout, ledger] } } : new Promise(() => {});
+      },
+      "PATCH /teams/{id}/channels/{channelID}/bots/{botID}": {
+        body: { ...ledger, agent_id: "a3", agent_name: "Billing", connected: true },
+      },
+    });
+    at();
+    await screen.findByRole("table", { name: "Bots of Acme Slack" });
+    await userEvent.click(within(rowOf("Ledger")).getByRole("button", { name: /speaks for/i }));
+    await userEvent.click(await screen.findByRole("option", { name: /Billing/ }));
+    await waitFor(() => expect(reads).toBe(2));
+    expect(within(rowOf("Ledger")).getByRole("button", { name: /speaks for/i })).toHaveTextContent(
+      "Billing",
+    );
+    expect(seen.filter((s) => s.method === "PATCH")).toHaveLength(1);
+  });
+});
+
+describe("removing a bot already gone", () => {
+  it("shows the brain's answer and reads the list again", async () => {
+    let reads = 0;
+    brain({
+      ...team(["channel:write"]),
+      ...routes(slack, [scout, ledger]),
+      "GET /teams/{id}/channels/{channelID}/bots": () => {
+        reads++;
+        return { body: { items: reads === 1 ? [scout, ledger] : [scout] } };
+      },
+      "DELETE /teams/{id}/channels/{channelID}/bots/{botID}": { status: 404, text: "no such bot" },
+    });
+    at();
+    await screen.findByRole("table", { name: "Bots of Acme Slack" });
+    await userEvent.click(screen.getByRole("button", { name: "Ledger's actions" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: /remove/i }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Remove Ledger?" });
+    await userEvent.click(within(dialog).getByRole("button", { name: "Remove Ledger" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("no such bot");
+    await waitFor(() => expect(reads).toBe(2));
+  });
+
+  it("ties the first bot's turned-off Remove to why", async () => {
+    brain({ ...team(["channel:write"]), ...routes(slack, [scout, ledger]) });
+    at();
+    await screen.findByRole("table", { name: "Bots of Acme Slack" });
+    await userEvent.click(screen.getByRole("button", { name: "Scout's actions" }));
+    expect(await screen.findByRole("menuitem", { name: /remove/i })).toHaveAccessibleDescription(
+      /goes only with the channel/,
+    );
+  });
+});
+
+describe("the bot sheet", () => {
+  it("asks once before a dismissal drops a typed token, then forgets it", async () => {
+    stubScroll();
+    const tg = { ...slack, provider: "telegram", name: "Support TG" };
+    brain({
+      ...team(["channel:write"]),
+      ...routes(tg, [bot("s1", "Scout", "a1", { provider: "telegram", first: true })]),
+    });
+    at();
+    await userEvent.click(await screen.findByRole("button", { name: /add a bot/i }));
+    const sheet = await screen.findByRole("dialog", { name: "Add a bot to Support TG" });
+    await userEvent.type(within(sheet).getByLabelText(/^bot token$/i), "1:HALF");
+    await userEvent.keyboard("{Escape}");
+    expect(await within(sheet).findByRole("alert")).toHaveTextContent(/forgotten once this closes/);
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    await userEvent.click(screen.getByRole("button", { name: /add a bot/i }));
+    const again = await screen.findByRole("dialog", { name: "Add a bot to Support TG" });
+    expect(within(again).getByLabelText(/^bot token$/i)).toHaveValue("");
+  });
+
+  it("gives a Slack bot's paths when the brain has no public address", async () => {
+    brain({ ...team(["channel:write"]), ...routes(slack, [scout, ledger]) });
+    at();
+    await screen.findByRole("table", { name: "Bots of Acme Slack" });
+    await userEvent.click(screen.getByRole("button", { name: "Ledger's actions" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: /^edit$/i }));
+    const sheet = await screen.findByRole("dialog", { name: "Edit Ledger" });
+    expect(within(sheet).getByText(/no public address/i)).toBeInTheDocument();
+    expect(sheet).toHaveTextContent("/hooks/slack/b2");
+    expect(sheet).toHaveTextContent("/hooks/slack/b2/interactivity");
+  });
+
+  it("sends nothing until the channel's bots are read: its checks need them", async () => {
+    stubScroll();
+    const seen = brain({
+      ...team(["channel:write"]),
+      ...routes(slack, []),
+      "GET /teams/{id}/channels/{channelID}/bots": () => new Promise(() => {}),
+    });
+    at();
+    await userEvent.click(await screen.findByRole("button", { name: /add a bot/i }));
+    const sheet = await screen.findByRole("dialog", { name: "Add a bot to Acme Slack" });
+    expect(within(sheet).getByRole("button", { name: "Check and add" })).toBeDisabled();
+    expect(seen.some((s) => s.method === "POST")).toBe(false);
+  });
+
+  it("starts afresh on each bot it opens on", async () => {
+    stubScroll();
+    brain({ ...team(["channel:write"]), ...routes(slack, [scout, ledger]) });
+    at();
+    await screen.findByRole("table", { name: "Bots of Acme Slack" });
+    await userEvent.click(screen.getByRole("button", { name: "Ledger's actions" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: /^edit$/i }));
+    const first = await screen.findByRole("dialog", { name: "Edit Ledger" });
+    await userEvent.type(within(first).getByLabelText(/^bot name$/i), "x");
+    await userEvent.click(within(first).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    await userEvent.click(screen.getByRole("button", { name: "Scout's actions" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: /^edit$/i }));
+    const second = await screen.findByRole("dialog", { name: "Edit Scout" });
+    expect(within(second).getByLabelText(/^bot name$/i)).toHaveValue("Scout");
   });
 });

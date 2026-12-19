@@ -1,9 +1,10 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { setToken } from "@/api/token";
 import { brain, pageOf, STAMP, showAt, TEAM, team } from "@/test/brain";
+import { sent, stubScroll } from "@/test/helpers";
 
 const { Route } = await import("@/routes/ui.channels.index");
 const { Route: ChannelRoute } = await import("@/routes/ui.channels.$channelId");
@@ -61,14 +62,6 @@ function rowOf(name: string): HTMLElement {
   return screen.getByRole("link", { name }).closest("tr") as HTMLElement;
 }
 
-/** The radios and pickers scroll their active option into view, which jsdom lacks. */
-function stubScroll() {
-  Element.prototype.scrollIntoView = vi.fn();
-  onTestFinished(() => {
-    delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
-  });
-}
-
 /** Opens Connect, picks the platform and the name, and goes to the second step. */
 async function connect(platform: RegExp, name: string) {
   stubScroll();
@@ -84,11 +77,6 @@ async function pickAgent() {
     await screen.findByRole("button", { name: /^(answered by|first bot speaks for)/i }),
   );
   await userEvent.click(await screen.findByRole("option", { name: "triage" }));
-}
-
-function posted(seen: { method: string; body: BodyInit | null | undefined }[]) {
-  const post = seen.find((s) => s.method === "POST");
-  return post ? JSON.parse(String(post.body)) : undefined;
 }
 
 describe("the list", () => {
@@ -269,7 +257,7 @@ describe("connecting a channel", () => {
       ...team(["channel:write"]),
       ...AGENTS,
       "GET /teams/{id}/channels": () => ({
-        body: { items: posted(seen) ? [support] : [] },
+        body: { items: sent(seen, "POST") ? [support] : [] },
       }),
       "POST /teams/{id}/channels": { status: 201, body: { ...support, signing_secret: GENERATED } },
     });
@@ -281,7 +269,7 @@ describe("connecting a channel", () => {
 
     expect(await screen.findByText(GENERATED)).toBeInTheDocument();
     expect(screen.getByText("POST /hooks/custom/c1")).toBeInTheDocument();
-    expect(posted(seen)).toEqual({ name: "support", provider: "custom", agent_id: "a1" });
+    expect(sent(seen, "POST")).toEqual({ name: "support", provider: "custom", agent_id: "a1" });
 
     // Escape closes nothing the first time: the secret would be gone.
     await userEvent.keyboard("{Escape}");
@@ -311,7 +299,7 @@ describe("connecting a channel", () => {
     await userEvent.click(screen.getByRole("button", { name: /^connect$/i }));
 
     expect(await screen.findByText(/in the secret store/i)).toBeInTheDocument();
-    expect(posted(seen)).toEqual({
+    expect(sent(seen, "POST")).toEqual({
       name: "support",
       provider: "custom",
       agent_id: "a1",
@@ -335,12 +323,16 @@ describe("connecting a channel", () => {
     expect(screen.getByRole("button", { name: /^connect$/i })).toBeInTheDocument();
   });
 
-  it("forgets a typed secret when the form is cancelled", async () => {
+  it("asks once before a dismissal drops a typed secret, then forgets it", async () => {
     brain({ ...team(["channel:write"]), ...AGENTS, ...listed() });
     at();
     await connect(/custom webhook/i, "support");
     await userEvent.click(screen.getByLabelText(/gave me a signing secret/i));
     await userEvent.type(screen.getByLabelText(/^signing secret$/i), "half typed");
+    await userEvent.keyboard("{Escape}");
+    // The first Escape asks and keeps what was typed.
+    expect(await screen.findByRole("alert")).toHaveTextContent(/forgotten once this closes/i);
+    expect(screen.getByLabelText(/^signing secret$/i)).toHaveValue("half typed");
     await userEvent.keyboard("{Escape}");
 
     await userEvent.click(await screen.findByRole("button", { name: /connect a channel/i }));
@@ -350,6 +342,16 @@ describe("connecting a channel", () => {
     await userEvent.click(screen.getByRole("button", { name: /^next$/i }));
     expect(screen.queryByLabelText(/^signing secret$/i)).toBeNull();
     expect(screen.getByLabelText(/gave me a signing secret/i)).not.toBeChecked();
+  });
+
+  it("closes on Cancel without asking, as Cancel already means it", async () => {
+    brain({ ...team(["channel:write"]), ...AGENTS, ...listed() });
+    at();
+    await connect(/telegram/i, "support");
+    await userEvent.type(screen.getByLabelText(/^bot token$/i), "123:abc");
+    await userEvent.click(screen.getByRole("button", { name: /^back$/i }));
+    await userEvent.click(screen.getByRole("button", { name: /^cancel$/i }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
   it("hands over the full URL when the brain knows its public address", async () => {
@@ -446,7 +448,7 @@ describe("connecting slack", () => {
     await filled();
 
     const sheet = await screen.findByRole("dialog", { name: /one step left in slack/i });
-    expect(posted(seen)).toEqual({
+    expect(sent(seen, "POST")).toEqual({
       name: "Acme Slack",
       provider: "slack",
       agent_id: "a1",
@@ -532,7 +534,7 @@ describe("connecting telegram", () => {
     at();
     await filled();
     const sheet = await screen.findByRole("dialog", { name: /one step left in telegram/i });
-    expect(posted(seen)).toEqual({
+    expect(sent(seen, "POST")).toEqual({
       name: "bot",
       provider: "telegram",
       agent_id: "a1",
@@ -596,7 +598,7 @@ describe("connecting a WhatsApp number", () => {
     const seen = brain({
       ...team(["channel:write"]),
       ...AGENTS,
-      "GET /teams/{id}/channels": () => ({ body: { items: posted(seen) ? [wa] : [] } }),
+      "GET /teams/{id}/channels": () => ({ body: { items: sent(seen, "POST") ? [wa] : [] } }),
       "POST /teams/{id}/channels": { status: 201, body: wa },
       "GET /teams/{id}/channels/{channelID}/pairing": { body: { state: "unpaired", held: true } },
     });
@@ -607,7 +609,7 @@ describe("connecting a WhatsApp number", () => {
     await userEvent.click(screen.getByRole("button", { name: /^connect$/i }));
 
     const sheet = await screen.findByRole("dialog", { name: "Link numbers" });
-    expect(posted(seen)).toEqual({
+    expect(sent(seen, "POST")).toEqual({
       name: "numbers",
       provider: "whatsapp",
       agent_id: "a1",
@@ -618,5 +620,104 @@ describe("connecting a WhatsApp number", () => {
     ).toBeInTheDocument();
     await userEvent.click(within(sheet).getByRole("button", { name: "Open the channel" }));
     await waitFor(() => expect(router.state.location.pathname).toBe("/ui/channels/w1"));
+  });
+});
+
+describe("the list, at its edges", () => {
+  const waiter = (n: number) => ({
+    sender_ref: `U${n}`,
+    sender_name: `p${n}`,
+    seen_count: 1,
+    first_seen: STAMP,
+    last_seen: STAMP,
+    channel_id: "s1",
+    channel_name: "Acme Slack",
+    channel_provider: "slack",
+  });
+
+  it("says a count past the queue's first page is at least that", async () => {
+    brain({
+      ...team(["channel:read"]),
+      ...listed(acme, support),
+      "GET /teams/{id}/senders/pending": {
+        body: { items: [waiter(1), waiter(2)], next_cursor: "more" },
+      },
+    });
+    at();
+    await screen.findByText("Acme Slack");
+    const link = await within(rowOf("Acme Slack")).findByRole("link", {
+      name: "At least 2 people waiting on Acme Slack",
+    });
+    expect(link).toHaveTextContent("2+");
+    expect(within(rowOf("support")).getByText("0+")).toBeInTheDocument();
+  });
+
+  it("says Never only to someone whose count is every conversation", async () => {
+    const unused = { ...support, last_message_at: null };
+    brain({ ...team([]), ...listed(unused) });
+    at();
+    await screen.findByText("support");
+    expect(screen.queryByText("Never")).toBeNull();
+  });
+
+  it("says Never to someone who reads every conversation", async () => {
+    const unused = { ...support, last_message_at: null };
+    brain({ ...team(["session:read_all"]), ...listed(unused) });
+    at();
+    await screen.findByText("support");
+    expect(within(rowOf("support")).getByText("Never")).toBeInTheDocument();
+  });
+
+  it("titles each agent's chip, whose name it may cut, and keeps two of one name", async () => {
+    const twins = { ...acme, bot_count: 2, bot_agents: ["A rather long agent name", "Twin"] };
+    const both = { ...twins, bot_agents: ["Twin", "Twin"] };
+    brain({ ...team([]), ...listed(twins, { ...both, id: "s2", name: "Other" }) });
+    at();
+    const row = rowOf(await screen.findByText("Acme Slack").then((e) => e.textContent ?? ""));
+    expect(within(row).getByText("A rather long agent name")).toHaveAttribute(
+      "title",
+      "A rather long agent name",
+    );
+    expect(within(rowOf("Other")).getAllByText("Twin")).toHaveLength(2);
+  });
+
+  it("offers a way back from a platform the team has no channel on", async () => {
+    brain({ ...team([]), ...listed(acme) });
+    const router = at("/ui/channels/?platform=telegram");
+    expect(await screen.findByText("No Telegram channels")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Show all channels" }));
+    expect(await screen.findByText("Acme Slack")).toBeInTheDocument();
+    expect(router.state.location.search).toEqual({});
+  });
+
+  it("keeps the chips while the address filters to the team's one platform", async () => {
+    brain({ ...team([]), ...listed(acme) });
+    at("/ui/channels/?platform=slack");
+    expect(await screen.findByRole("button", { name: "All 1" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Slack 1" })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("shows no chips for one platform and no filter", async () => {
+    brain({ ...team([]), ...listed(acme) });
+    at();
+    await screen.findByText("Acme Slack");
+    expect(screen.queryByRole("button", { name: "All 1" })).toBeNull();
+  });
+
+  it("says when the team has more channels than it reads", async () => {
+    let n = 0;
+    brain({
+      ...team([]),
+      "GET /teams/{id}/channels": () => {
+        n++;
+        return {
+          body: { items: [{ ...support, id: `c${n}`, name: `ch${n}` }], next_cursor: `x${n}` },
+        };
+      },
+    });
+    at();
+    expect(await screen.findByRole("note")).toHaveTextContent(
+      "Showing the first 20 channels: the team has more than this page reads.",
+    );
   });
 });
