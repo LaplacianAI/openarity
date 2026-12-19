@@ -4,6 +4,7 @@ import { useId, useState } from "react";
 import { toast } from "sonner";
 
 import { approveSender, listTeamPendingSenders } from "@/api";
+import { peopleKey } from "@/api/channels";
 import { nextCursorOf } from "@/api/client";
 import { useTeamMembers } from "@/api/members";
 import { usePermissions } from "@/api/permissions";
@@ -96,7 +97,7 @@ function Approvals() {
       void qc.invalidateQueries({ queryKey: ["pending", teamId] });
       void qc.invalidateQueries({ queryKey: ["summary", teamId] });
       // Someone let in is one of the team's people now, or has an account more.
-      void qc.invalidateQueries({ queryKey: ["people", teamId] });
+      void qc.invalidateQueries({ queryKey: peopleKey(teamId) });
       toast.success("Sender let in");
     },
     onError: (err: Error) => toast.error(err.message),

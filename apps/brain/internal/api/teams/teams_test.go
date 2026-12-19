@@ -460,7 +460,7 @@ func TestCreateRejectsABadName(t *testing.T) {
 		"empty":       `{"name":""}`,
 		"only spaces": `{"name":"   "}`,
 		"only a tab":  `{"name":"\t"}`,
-		"too long":    `{"name":"` + strings.Repeat("a", maxNameBytes+1) + `"}`,
+		"too long":    `{"name":"` + strings.Repeat("a", api.MaxNameChars+1) + `"}`,
 		"wrong type":  `{"name":42}`,
 		"unknown key": `{"name":"a","owner":"b"}`,
 		"malformed":   `{"name":`,
@@ -500,7 +500,7 @@ func TestCreateTrimsTheName(t *testing.T) {
 func TestCreateAcceptsANameAtTheLimit(t *testing.T) {
 	t.Parallel()
 
-	name := strings.Repeat("a", maxNameBytes)
+	name := strings.Repeat("a", api.MaxNameChars)
 	s := &fakeStore{}
 	rec := call(t, s, &fakeAuthz{super: true}, outsider(), http.MethodPost, "/teams", `{"name":"`+name+`"}`)
 

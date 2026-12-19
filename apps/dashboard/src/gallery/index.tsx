@@ -19,6 +19,7 @@ import {
   notOpenedText,
 } from "@/components/app-chrome";
 import { AppConsent, AppRefused, AppSay, OpenLink } from "@/components/app-questions";
+import { ChannelChip } from "@/components/channels/channel-chip";
 import { ChannelStateWord, PlatformIcon } from "@/components/channels/platform";
 import { CodeBlock, JsonView } from "@/components/code";
 import { Composer } from "@/components/composer";
@@ -68,7 +69,6 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Avatar, EmptyState, LoadMore, Mono, PageHeader, StatusDot } from "@/components/ui-bits";
-import { ChannelChip } from "@/components/waiting-queue";
 import { empty, fold } from "@/lib/session-stream";
 import { appReaderText, parseSurface } from "@/lib/surface";
 import { useTheme } from "@/lib/theme";

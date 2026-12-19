@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/dbkeys"
@@ -35,7 +36,7 @@ func newPeopleFixture(t *testing.T, s *Store) peopleFixture {
 	f.theirs = mustCreateChannel(t, s, f.other.ID, "slack", "Their Slack")
 
 	f.priya = insertUser(t, s, "https://auth.example.com/", "priya-"+uuid.NewString()[:8])
-	if _, err := s.pool.Exec(t.Context(), `UPDATE users SET name = 'Priya' WHERE id = $1`, f.priya); err != nil {
+	if _, err := s.pool.Exec(t.Context(), `UPDATE users SET name = 'Priya', email = 'priya@acme.test' WHERE id = $1`, f.priya); err != nil {
 		t.Fatalf("name Priya: %v", err)
 	}
 	f.nameless = insertUser(t, s, "https://auth.example.com/", "zed-"+uuid.NewString()[:8])
@@ -178,11 +179,13 @@ func TestPeopleFilters(t *testing.T) {
 		{"on Slack", db.ListTeamPeopleParams{ChannelID: &f.slack.ID}, []uuid.UUID{f.priya}},
 		{"on WhatsApp", db.ListTeamPeopleParams{ChannelID: &f.whatsapp.ID}, []uuid.UUID{f.priya, f.ravi}},
 		{"on another team's channel", db.ListTeamPeopleParams{ChannelID: &f.theirs.ID}, nil},
-		{"let in by a channel", db.ListTeamPeopleParams{UseKind: true, ChannelUsers: true}, []uuid.UUID{f.ravi}},
-		{"signing in", db.ListTeamPeopleParams{UseKind: true}, []uuid.UUID{f.priya, f.nameless}},
+		{"let in by a channel", db.ListTeamPeopleParams{ChannelUsers: pgtype.Bool{Bool: true, Valid: true}}, []uuid.UUID{f.ravi}},
+		{"signing in", db.ListTeamPeopleParams{ChannelUsers: pgtype.Bool{Valid: true}}, []uuid.UUID{f.priya, f.nameless}},
 		{"a name, in another case", db.ListTeamPeopleParams{Q: "PRI"}, []uuid.UUID{f.priya}},
 		{"an email", db.ListTeamPeopleParams{Q: "zed@"}, []uuid.UUID{f.nameless}},
 		{"a wildcard is a character", db.ListTeamPeopleParams{Q: "%"}, nil},
+		{"never across the name and the email", db.ListTeamPeopleParams{Q: "priya priya@"}, nil},
+		{"two filters at once", db.ListTeamPeopleParams{ChannelID: &f.whatsapp.ID, ChannelUsers: pgtype.Bool{Valid: true}}, []uuid.UUID{f.priya}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			c.arg.TeamID = f.team.ID
@@ -222,6 +225,65 @@ func TestPeoplePageOnByTheCursor(t *testing.T) {
 	priyas := seen[:2]
 	if !slices.Contains(priyas, twin) || !slices.Contains(priyas, f.priya) {
 		t.Errorf("the two Priyas are not first: %v", seen)
+	}
+}
+
+// Narrowed to a channel, when each last spoke is when they last spoke there,
+// as a channel's own list of senders says it: Priya spoke on Slack only.
+func TestPeopleOnAChannelLastSpokeThere(t *testing.T) {
+	t.Parallel()
+	s := queryStore(t)
+	f := newPeopleFixture(t, s)
+
+	on := func(ch db.Channel) *time.Time {
+		t.Helper()
+		rows := people(t, s, db.ListTeamPeopleParams{TeamID: f.team.ID, ChannelID: &ch.ID})
+		if len(rows) == 0 || rows[0].ID != f.priya {
+			t.Fatalf("on %s: people %v, want Priya first", ch.Name, personIDs(rows))
+		}
+		return rows[0].LastSpokeAt
+	}
+	if got := on(f.slack); got == nil || !got.Equal(f.priyaSpoke) {
+		t.Errorf("on Slack Priya last spoke %v, want %v", got, f.priyaSpoke)
+	}
+	if got := on(f.whatsapp); got != nil {
+		t.Errorf("on WhatsApp Priya last spoke %v, want null: she never spoke there", got)
+	}
+}
+
+// The name shown is the name, else the email, and that is what the list is
+// ordered by: an empty email is no email, and the sign-in subject is never
+// shown, nor carried in the cursor.
+func TestPeopleAreKnownByTheirNameElseTheirEmail(t *testing.T) {
+	t.Parallel()
+	s := queryStore(t)
+	team := mustCreate(t, s, "people-shown-"+uuid.NewString()[:8])
+	subject := "subject-" + uuid.NewString()[:8]
+	blank := insertUser(t, s, "https://auth.example.com/", subject)
+	if _, err := s.pool.Exec(t.Context(), `UPDATE users SET email = '' WHERE id = $1`, blank); err != nil {
+		t.Fatalf("blank the email: %v", err)
+	}
+	amy := insertUser(t, s, "https://auth.example.com/", "amy-"+uuid.NewString()[:8])
+	if _, err := s.pool.Exec(t.Context(), `UPDATE users SET email = 'Amy@acme.test' WHERE id = $1`, amy); err != nil {
+		t.Fatalf("email Amy: %v", err)
+	}
+	bob := insertUser(t, s, "https://auth.example.com/", "bob-"+uuid.NewString()[:8])
+	if _, err := s.pool.Exec(t.Context(), `UPDATE users SET name = 'Bob', email = 'aaa@acme.test' WHERE id = $1`, bob); err != nil {
+		t.Fatalf("name Bob: %v", err)
+	}
+	for _, u := range []uuid.UUID{blank, amy, bob} {
+		addMember(t, s, team.ID, u, "member")
+	}
+
+	rows := people(t, s, db.ListTeamPeopleParams{TeamID: team.ID})
+	if got, want := personIDs(rows), []uuid.UUID{blank, amy, bob}; !slices.Equal(got, want) {
+		t.Fatalf("people %v, want the one with nothing to show, Amy by her email, then Bob by his name", got)
+	}
+	if rows[0].Name != "" || rows[0].SortName != "" {
+		t.Errorf("the one with no name and an empty email shows %q, sorts as %q; want both empty, never %q", rows[0].Name, rows[0].SortName, subject)
+	}
+	if rows[1].Name != "Amy@acme.test" || rows[1].SortName != "amy@acme.test" {
+		t.Errorf("Amy shows %q, sorts as %q; want her email, lower case to sort", rows[1].Name, rows[1].SortName)
 	}
 }
 
@@ -270,7 +332,7 @@ func TestAChannelsSendersSayWhenTheyLastSpokeThere(t *testing.T) {
 	}
 }
 
-// Last spoke is read down messages_user_received_idx, not by reading every
+// Last spoke is read down messages_user_spoke_idx, not by reading every
 // message of the team; the planner is told to prefer any index so a small
 // table is not simply read through.
 func TestLastSpokeIsReadDownTheIndex(t *testing.T) {
@@ -282,7 +344,7 @@ func TestLastSpokeIsReadDownTheIndex(t *testing.T) {
 		SELECT m.id FROM messages m JOIN channels c ON c.id = m.channel_id
 		WHERE m.user_id = $1 AND c.team_id = $2 AND NOT m.answer
 		ORDER BY m.received_at DESC, m.id DESC LIMIT 1`, f.priya, f.team.ID)
-	if !strings.Contains(plan, "messages_user_received_idx") {
+	if !strings.Contains(plan, "messages_user_spoke_idx") {
 		t.Errorf("the plan does not use the index:\n%s", plan)
 	}
 }

@@ -314,7 +314,7 @@ export type ApprovedSender = {
   /** Whether the sender has a user of their own, let in as someone new. */
   channel_user?: boolean;
   /** When the user last said something on this channel; null when they have not. */
-  last_spoke_at?: string | null;
+  last_spoke_at: string | null;
 };
 
 /** GET /teams/{id}/people: who a person is on one of the team's channels. */
@@ -337,8 +337,11 @@ export type Person = {
   /** Whether a channel let them in, rather than their own sign-in. */
   channel_user: boolean;
   accounts: PersonAccount[];
-  /** When they last said something on one of the team's channels; null when they have not. */
-  last_spoke_at?: string | null;
+  /**
+   * When they last said something on one of the team's channels, or on the
+   * channel the list is narrowed to; null when they have not.
+   */
+  last_spoke_at: string | null;
 };
 
 /** How someone came into the team: their own sign-in, or let in from a channel. */

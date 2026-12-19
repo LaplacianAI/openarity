@@ -16,6 +16,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/auth"
@@ -70,7 +71,7 @@ func (f *fakeStore) ListTeamPeople(_ context.Context, arg db.ListTeamPeopleParam
 			after = strings.Compare(r.ID.String(), arg.AfterID.String())
 		}
 		return (arg.UseCursor && after <= 0) ||
-			(arg.UseKind && r.ChannelUser != arg.ChannelUsers) ||
+			(arg.ChannelUsers.Valid && r.ChannelUser != arg.ChannelUsers.Bool) ||
 			!strings.Contains(r.SortName, strings.ToLower(arg.Q))
 	})
 	if int(arg.PageSize) < len(rows) {
@@ -169,9 +170,9 @@ func newFixture() fixture {
 	}
 	f.store = &fakeStore{
 		people: []db.ListTeamPeopleRow{
-			{ID: f.zed, Email: ptr("zed@example.com"), Role: "member", SortName: "zed@example.com"},
-			{ID: f.priya, Name: ptr("Priya"), Email: ptr("priya@example.com"), Role: "admin", SortName: "priya", LastSpokeAt: &f.spoke},
-			{ID: f.ravi, Name: ptr("Ravi"), Role: "guest", ChannelUser: true, SortName: "ravi"},
+			{ID: f.zed, Name: "zed@example.com", Email: ptr("zed@example.com"), Role: "member", SortName: "zed@example.com"},
+			{ID: f.priya, Name: "Priya", Email: ptr("priya@example.com"), Role: "admin", SortName: "priya", LastSpokeAt: &f.spoke},
+			{ID: f.ravi, Name: "Ravi", Email: ptr(""), Role: "guest", ChannelUser: true, SortName: "ravi"},
 		},
 		accounts: []db.ListPeopleAccountsRow{
 			{UserID: f.priya, ChannelID: f.slack, ChannelName: "Acme Slack", Provider: "slack", SenderRef: "U0PRIYA"},
@@ -240,11 +241,11 @@ func TestPeopleFiltersReachTheStore(t *testing.T) {
 
 	decode(t, get(t, f.store, f.team, "q=+pri+&kind=signin&channel="+f.slack.String()))
 	arg := f.store.asked[0]
-	if arg.Q != "pri" || !arg.UseKind || arg.ChannelUsers || arg.ChannelID == nil || *arg.ChannelID != f.slack || arg.TeamID != f.team {
+	if arg.Q != "pri" || arg.ChannelUsers != (pgtype.Bool{Bool: false, Valid: true}) || arg.ChannelID == nil || *arg.ChannelID != f.slack || arg.TeamID != f.team {
 		t.Errorf("asked %+v, want q pri, sign-ins, on Slack, in the team", arg)
 	}
 	decode(t, get(t, f.store, f.team, "kind=channel"))
-	if arg := f.store.asked[1]; !arg.UseKind || !arg.ChannelUsers || arg.ChannelID != nil {
+	if arg := f.store.asked[1]; arg.ChannelUsers != (pgtype.Bool{Bool: true, Valid: true}) || arg.ChannelID != nil {
 		t.Errorf("asked %+v, want those let in by a channel, on any channel", arg)
 	}
 }

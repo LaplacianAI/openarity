@@ -27,6 +27,14 @@ export function teamChannelsKey(teamId: string | null) {
   return ["channels", teamId, "every"] as const;
 }
 
+/**
+ * Where a team's people are kept, every filter of the list under it: a change
+ * to who is in the team, or to their accounts, invalidates this.
+ */
+export function peopleKey(teamId: string | null) {
+  return ["people", teamId] as const;
+}
+
 /** Where every bot of a channel is kept. */
 export function botsKey(teamId: string, channelId: string) {
   return ["bots", teamId, channelId] as const;

@@ -679,7 +679,7 @@ describe("people", () => {
         .getAllByRole("time")
         .map((t) => t.getAttribute("datetime")),
     ).toEqual([STAMP, STAMP]);
-    expect(within(rahul).getByText("Never here")).toBeInTheDocument();
+    expect(within(rahul).getByText("Never spoke")).toBeInTheDocument();
   });
 
   it("is not read, and says what it takes, without channel:read", async () => {
@@ -1572,6 +1572,36 @@ describe("renaming a channel", () => {
     expect(save).toBeDisabled();
     await userEvent.type(within(dialog).getByLabelText("Name"), "{Enter}");
     expect(seen.some((s) => s.method === "PATCH")).toBe(false);
+  });
+
+  it("holds the dialog while the rename is on its way, and sends it once", async () => {
+    let answer: (r: { body: object }) => void = () => {};
+    const seen = brain({
+      ...team(["channel:write"]),
+      ...listed(bot),
+      "PATCH /teams/{id}/channels/{cid}": () =>
+        new Promise((r) => {
+          answer = r;
+        }),
+      ...BOTS,
+    });
+    at("c1", "settings");
+    await userEvent.click(await screen.findByRole("button", { name: "Rename" }));
+    const dialog = await screen.findByRole("dialog");
+    const box = within(dialog).getByLabelText("Name");
+    await userEvent.clear(box);
+    await userEvent.type(box, "Orders bot{Enter}");
+    await waitFor(() => expect(seen.filter((s) => s.method === "PATCH")).toHaveLength(1));
+
+    // Escape, Cancel and a second Enter all leave it as it is.
+    await userEvent.type(box, "{Enter}");
+    await userEvent.keyboard("{Escape}");
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeDisabled();
+    expect(seen.filter((s) => s.method === "PATCH")).toHaveLength(1);
+
+    answer({ body: { ...bot, name: "Orders bot" } });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
   it("offers no Rename to a reader, nor on the dashboard's channel", async () => {

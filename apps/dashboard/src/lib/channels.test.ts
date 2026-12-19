@@ -6,6 +6,7 @@ import {
   botRequest,
   CONNECTABLE,
   channelNameProblem,
+  channelNameRule,
   channelRequest,
   channelState,
   credentialsOf,
@@ -17,7 +18,7 @@ import {
   hookAddress,
   hookPath,
   isQuiet,
-  MAX_NAME_BYTES,
+  MAX_NAME_CHARS,
   PLATFORMS,
   providerName,
   SLACK_PLACEHOLDER_URL,
@@ -491,20 +492,25 @@ describe("how a channel is doing", () => {
     expect(credentialsOf("whatsapp", "t", "s")).toBeNull();
   });
 
-  it("counts a name's length in bytes, as the brain does", () => {
-    const ascii = "a".repeat(MAX_NAME_BYTES);
+  it("counts a name's length in characters and refuses control characters, as the brain does", () => {
+    const ascii = "a".repeat(MAX_NAME_CHARS);
     expect(channelNameProblem({ name: ascii, provider: "slack" })).toBeNull();
     expect(channelNameProblem({ name: `${ascii}a`, provider: "slack" })).toMatch(/at most/);
-    // 67 three-byte characters are 201 bytes: under 200 characters, over the brain's limit.
-    const wide = "界".repeat(67);
-    expect([...wide].length).toBeLessThan(MAX_NAME_BYTES);
-    expect(channelNameProblem({ name: wide, provider: "slack" })).toMatch(/at most/);
+    // 200 three-byte characters are 600 bytes, and still a name.
+    expect(channelNameProblem({ name: "界".repeat(MAX_NAME_CHARS), provider: "slack" })).toBeNull();
+    // An emoji is two UTF-16 units but one character to the brain.
+    expect(channelNameProblem({ name: "🙂".repeat(MAX_NAME_CHARS), provider: "slack" })).toBeNull();
+    expect(
+      channelNameProblem({ name: "🙂".repeat(MAX_NAME_CHARS + 1), provider: "slack" }),
+    ).toMatch(/at most/);
+    expect(channelNameRule("Acme\nSlack")).toMatch(/control/);
+    expect(channelNameRule("Acme\u0000Slack")).toMatch(/control/);
     expect(
       botRequest(
         "telegram",
-        { ...EMPTY_BOT, agent: { id: "a1", name: "Ledger" }, name: wide, botToken: "t" },
+        { ...EMPTY_BOT, agent: { id: "a1", name: "Ledger" }, name: "a\tb", botToken: "t" },
         [],
       ),
-    ).toMatch(/at most/);
+    ).toMatch(/control/);
   });
 });

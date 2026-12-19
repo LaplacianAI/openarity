@@ -9,8 +9,8 @@ import { Clock } from "lucide-react";
 
 import { listPendingSenders, listTeamPendingSenders } from "@/api";
 import { nextCursorOf } from "@/api/client";
-import type { ListedChannel, Page, PendingSender, TeamPendingSender } from "@/api/types";
-import { PlatformMark } from "@/components/channels/platform";
+import type { ListedChannel, Page, TeamPendingSender } from "@/api/types";
+import { ChannelChip } from "@/components/channels/channel-chip";
 import { Time } from "@/components/facts";
 import { Settled } from "@/components/query-state";
 import { Button } from "@/components/ui/button";
@@ -23,9 +23,6 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { LoadMore, Mono } from "@/components/ui-bits";
-
-type Waiting = PendingSender &
-  Partial<Pick<TeamPendingSender, "channel_id" | "channel_name" | "channel_provider">>;
 
 /**
  * The queue of one channel when channel is given, else the team's: the same
@@ -42,9 +39,19 @@ export function WaitingQueue({
 }) {
   const queue = useInfiniteQuery({
     queryKey: ["pending", teamId, channel ? channel.id : "team"],
-    queryFn: ({ pageParam }): Promise<Page<Waiting>> =>
+    // One channel's queue is read as the team's is, each row saying where it
+    // wrote, so the rows below have one shape whichever was asked.
+    queryFn: ({ pageParam }): Promise<Page<TeamPendingSender>> =>
       channel
-        ? listPendingSenders(teamId, channel.id, pageParam)
+        ? listPendingSenders(teamId, channel.id, pageParam).then((page) => ({
+            ...page,
+            items: page.items.map((p) => ({
+              ...p,
+              channel_id: channel.id,
+              channel_name: channel.name,
+              channel_provider: channel.provider,
+            })),
+          }))
         : listTeamPendingSenders(teamId, pageParam),
     initialPageParam: null as string | null,
     getNextPageParam: nextCursorOf,
@@ -87,7 +94,7 @@ export function WaitingQueue({
                 </TableHeader>
                 <TableBody>
                   {all.map((p) => (
-                    <TableRow key={`${p.channel_id ?? ""}:${p.sender_ref}`}>
+                    <TableRow key={`${p.channel_id}:${p.sender_ref}`}>
                       <TableCell>
                         {/* A name a stranger chose: text, as it came. */}
                         <span className="block font-medium">
@@ -98,9 +105,9 @@ export function WaitingQueue({
                       {channel ? null : (
                         <TableCell label="On">
                           <ChannelChip
-                            id={p.channel_id ?? ""}
-                            name={p.channel_name ?? ""}
-                            provider={p.channel_provider ?? ""}
+                            id={p.channel_id}
+                            name={p.channel_name}
+                            provider={p.channel_provider}
                           />
                         </TableCell>
                       )}
@@ -135,27 +142,5 @@ export function WaitingQueue({
         }}
       </Settled>
     </section>
-  );
-}
-
-/** A channel by its platform's mark and name, linked to its page. */
-export function ChannelChip({
-  id,
-  name,
-  provider,
-}: {
-  id: string;
-  name: string;
-  provider: string;
-}) {
-  return (
-    <Link
-      to="/ui/channels/$channelId"
-      params={{ channelId: id }}
-      className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-border-strong px-2 py-0.5 text-xs transition-colors duration-150 hover:bg-foreground/6 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
-    >
-      <PlatformMark provider={provider} className="text-muted-foreground" />
-      <span className="truncate">{name}</span>
-    </Link>
   );
 }

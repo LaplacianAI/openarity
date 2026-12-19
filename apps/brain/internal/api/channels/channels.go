@@ -32,7 +32,6 @@ import (
 )
 
 const (
-	maxNameBytes        = 200
 	codeUniqueViolation = "23505"
 
 	secretBytes  = 32
@@ -41,11 +40,8 @@ const (
 	setupReadLimit = 64 << 10
 )
 
-// What a name is refused with, on connecting a channel and on renaming one.
-const (
-	nameRule         = "name must be between 1 and 200 characters"
-	channelNameTaken = "a channel with that name already exists"
-)
+// What a taken name is refused with, on connecting a channel and on renaming one.
+const channelNameTaken = "a channel with that name already exists"
 
 // dashboardProvider is the channel every team has for the conversations people
 // hold on the dashboard. No adapter serves it: nothing posts to it from outside.
@@ -245,9 +241,9 @@ type newChannel struct {
 // credentials, and is the rows it makes: the channel, and for a provider
 // with bots, its first bot. A refusal is written to w, and is nil.
 func (h *handler) createRows(w http.ResponseWriter, r *http.Request, teamID uuid.UUID, req createRequest) *newChannel {
-	name, ok := api.Name(req.Name, maxNameBytes)
+	name, ok := api.Name(req.Name)
 	if !ok {
-		http.Error(w, nameRule, http.StatusBadRequest)
+		http.Error(w, api.NameRule, http.StatusBadRequest)
 		return nil
 	}
 	if _, known := h.providers.Get(req.Provider); !known {
@@ -821,9 +817,9 @@ func (h *handler) renameOK(w http.ResponseWriter, row db.Channel, given *string)
 		http.Error(w, "the dashboard channel keeps its name", http.StatusBadRequest)
 		return nil, false
 	}
-	name, ok := api.Name(*given, maxNameBytes)
+	name, ok := api.Name(*given)
 	if !ok {
-		http.Error(w, nameRule, http.StatusBadRequest)
+		http.Error(w, api.NameRule, http.StatusBadRequest)
 		return nil, false
 	}
 	return &name, true

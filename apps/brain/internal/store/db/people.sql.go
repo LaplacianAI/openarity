@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const listPeopleAccounts = `-- name: ListPeopleAccounts :many
@@ -63,38 +64,50 @@ func (q *Queries) ListPeopleAccounts(ctx context.Context, arg ListPeopleAccounts
 }
 
 const listTeamPeople = `-- name: ListTeamPeople :many
-SELECT u.id, u.name, u.email, tm.role,
-       (u.issuer = 'openarity:channel')::bool AS channel_user,
-       lower(COALESCE(u.name, u.email, u.subject))::text AS sort_name,
+WITH page AS (
+    SELECT p.id, p.shown_name, p.email, p.role, p.channel_user, p.sort_name
+    FROM (
+        SELECT u.id, u.email, tm.role,
+               COALESCE(u.name, NULLIF(u.email, ''), '') AS shown_name,
+               lower(COALESCE(u.name, NULLIF(u.email, ''), '')) AS sort_name,
+               (u.issuer = 'openarity:channel') AS channel_user,
+               lower(COALESCE(u.name, '')) AS lower_name,
+               lower(COALESCE(u.email, '')) AS lower_email
+        FROM team_members tm
+        JOIN users u ON u.id = tm.user_id
+        WHERE tm.team_id = $1
+    ) p
+    WHERE (strpos(p.lower_name, lower($3::text)) > 0
+           OR strpos(p.lower_email, lower($3::text)) > 0)
+      AND ($4::bool IS NULL OR p.channel_user = $4::bool)
+      AND ($2::uuid IS NULL OR EXISTS (
+           SELECT 1 FROM channel_senders cs
+           JOIN channels c ON c.id = cs.channel_id AND c.team_id = $1
+           WHERE cs.user_id = p.id AND cs.channel_id = $2::uuid))
+      AND (NOT $5::bool
+           OR (p.sort_name, p.id) > ($6::text, $7::uuid))
+    ORDER BY p.sort_name, p.id
+    LIMIT $8
+)
+SELECT page.id, page.shown_name::text AS name, page.email, page.role,
+       page.channel_user::bool AS channel_user, page.sort_name::text AS sort_name,
        last.received_at AS last_spoke_at
-FROM team_members tm
-JOIN users u ON u.id = tm.user_id
+FROM page
 LEFT JOIN messages last ON last.id = (
     SELECT m.id FROM messages m
     JOIN channels c ON c.id = m.channel_id
-    WHERE m.user_id = u.id AND c.team_id = tm.team_id AND NOT m.answer
+    WHERE m.user_id = page.id AND NOT m.answer AND c.team_id = $1
+      AND ($2::uuid IS NULL OR m.channel_id = $2::uuid)
     ORDER BY m.received_at DESC, m.id DESC
     LIMIT 1)
-WHERE tm.team_id = $1
-  AND strpos(lower(COALESCE(u.name, '') || ' ' || COALESCE(u.email, '')), lower($2::text)) > 0
-  AND (NOT $3::bool OR (u.issuer = 'openarity:channel') = $4::bool)
-  AND ($5::uuid IS NULL OR EXISTS (
-       SELECT 1 FROM channel_senders cs
-       JOIN channels c ON c.id = cs.channel_id AND c.team_id = tm.team_id
-       WHERE cs.user_id = u.id AND cs.channel_id = $5::uuid))
-  AND (NOT $6::bool
-       OR (lower(COALESCE(u.name, u.email, u.subject)), u.id)
-          > ($7::text, $8::uuid))
-ORDER BY lower(COALESCE(u.name, u.email, u.subject)), u.id
-LIMIT $9
+ORDER BY page.sort_name, page.id
 `
 
 type ListTeamPeopleParams struct {
 	TeamID       uuid.UUID
-	Q            string
-	UseKind      bool
-	ChannelUsers bool
 	ChannelID    *uuid.UUID
+	Q            string
+	ChannelUsers pgtype.Bool
 	UseCursor    bool
 	AfterName    string
 	AfterID      uuid.UUID
@@ -103,7 +116,7 @@ type ListTeamPeopleParams struct {
 
 type ListTeamPeopleRow struct {
 	ID          uuid.UUID
-	Name        *string
+	Name        string
 	Email       *string
 	Role        string
 	ChannelUser bool
@@ -113,22 +126,28 @@ type ListTeamPeopleRow struct {
 
 // ListTeamPeople is a team's people: its members, each with their role,
 // whether a channel let them in (channel_user) rather than their own sign-in,
-// and when they last said something on one of the team's channels. An answer
-// (a tap, a vote) is no saying. Ordered by the name shown, then id, which the
-// cursor carries both of: names repeat.
+// and when they last said something on one of the team's channels, or on
+// channel_id's alone when the list is narrowed to it. An answer (a tap, a
+// vote) is no saying. Ordered by the name shown (the name, else the email;
+// never the sign-in subject),
+// then id, which the cursor carries both of: names repeat.
 //
 // channel_id keeps those with an account on that channel, which must be the
 // team's: another team's keeps nobody. q matches the name or the email
-// anywhere in it, in any case.
-// Their newest message, found down messages_user_received_idx: the first of
-// theirs on one of this team's channels.
+// anywhere in either, in any case. channel_users, when given, keeps only the
+// people a channel let in (true) or only those who sign in (false).
+//
+// The page is cut first and only its rows look up when they last spoke, so a
+// page costs one sort of the team's members and at most page_size lookups.
+// Their newest message, found down messages_user_spoke_idx, which holds only
+// messages that are no answer: the first of theirs on the channel, or on one
+// of the team's.
 func (q *Queries) ListTeamPeople(ctx context.Context, arg ListTeamPeopleParams) ([]ListTeamPeopleRow, error) {
 	rows, err := q.db.Query(ctx, listTeamPeople,
 		arg.TeamID,
-		arg.Q,
-		arg.UseKind,
-		arg.ChannelUsers,
 		arg.ChannelID,
+		arg.Q,
+		arg.ChannelUsers,
 		arg.UseCursor,
 		arg.AfterName,
 		arg.AfterID,

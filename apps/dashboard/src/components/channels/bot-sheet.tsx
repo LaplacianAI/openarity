@@ -44,7 +44,6 @@ import {
   hasWords,
   hookAddress,
   INTERACTIVITY,
-  MAX_NAME_BYTES,
   othersThan,
   providerName,
   SLACK,
@@ -119,7 +118,6 @@ function BotFields({
         <Input
           id="bot-name"
           value={draft.name}
-          maxLength={MAX_NAME_BYTES}
           placeholder={draft.agent?.name ?? ""}
           onChange={(e) => set({ name: e.target.value })}
         />

@@ -126,9 +126,9 @@ func (h *handler) checkBotFields(w http.ResponseWriter, r *http.Request, ch db.C
 		f.agent = &a
 	}
 	if req.Name != nil {
-		name, ok := api.Name(*req.Name, maxNameBytes)
+		name, ok := api.Name(*req.Name)
 		if !ok {
-			http.Error(w, "name must be between 1 and 200 characters", http.StatusBadRequest)
+			http.Error(w, api.NameRule, http.StatusBadRequest)
 			return f, false
 		}
 		f.name = &name

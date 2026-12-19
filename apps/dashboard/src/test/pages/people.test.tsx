@@ -6,7 +6,7 @@ import { setToken } from "@/api/token";
 import { brain, choose, pageOf, type Seen, STAMP, showAt, TEAM, team } from "@/test/brain";
 import { axeProblems } from "@/test/helpers";
 
-const { Route, peopleSearch } = await import("@/routes/ui.people");
+const { Route } = await import("@/routes/ui.people");
 await pageOf(Route);
 
 afterEach(() => {
@@ -107,12 +107,16 @@ describe("the People page", () => {
     expect(within(p).getByText("Priya")).toBeInTheDocument();
     expect(within(p).getByText("priya@acme.example")).toBeInTheDocument();
     expect(within(p).getByText("admin")).toBeInTheDocument();
-    expect(within(p).getByText("Acme Slack")).toBeInTheDocument();
+    // Each account opens the channel it is on.
+    expect(within(p).getByRole("link", { name: /Acme Slack/ })).toHaveAttribute(
+      "href",
+      `/ui/channels/${C1}`,
+    );
     expect(within(p).getByText("919800000001")).toBeInTheDocument();
     expect(within(p).getByRole("time")).toHaveAttribute("datetime", STAMP);
 
     expect(within(r).getByText("Let in from a channel")).toBeInTheDocument();
-    expect(within(r).getByText("Never on a channel")).toBeInTheDocument();
+    expect(within(r).getByText("Never spoke")).toBeInTheDocument();
     // Known by email alone: the email is the name, not said twice.
     expect(within(d).getAllByText("dana@acme.example")).toHaveLength(1);
     expect(within(d).getByText("Dashboard only")).toBeInTheDocument();
@@ -231,27 +235,54 @@ describe("the People page", () => {
     expect(asked(seen).at(-1)?.get("cursor")).toBe("n2");
   });
 
+  it("says why the people could not be read, and reads them again on request", async () => {
+    let fail = true;
+    brain({
+      ...team(["channel:read"]),
+      ...routes(),
+      "GET /teams/{id}/people": () =>
+        fail ? { status: 500, text: "the store is down" } : { body: { items: [priya] } },
+    });
+    at();
+    const why = (await screen.findByText(/Couldn't load the team's people/)).closest(
+      "[role=status]",
+    ) as HTMLElement;
+    expect(why).toHaveTextContent("the store is down");
+    fail = false;
+    await userEvent.click(within(why).getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("table", { name: "The team's people" })).toBeInTheDocument();
+  });
+
+  it("follows the address back, the box with it", async () => {
+    brain({ ...team(["channel:read"]), ...routes() });
+    const router = at("?q=ravi");
+    await screen.findByRole("table", { name: "The team's people" });
+    await router.navigate({ to: "/ui/people", search: { q: "pri" } });
+    await waitFor(() =>
+      expect(screen.getByRole("searchbox", { name: /search people/i })).toHaveValue("pri"),
+    );
+    router.history.back();
+    await waitFor(() =>
+      expect(screen.getByRole("searchbox", { name: /search people/i })).toHaveValue("ravi"),
+    );
+  });
+
+  it("keeps a pasted search within what the brain takes, never cutting a character", async () => {
+    brain({ ...team(["channel:read"]), ...routes() });
+    at();
+    await screen.findByRole("table", { name: "The team's people" });
+    const box = screen.getByRole("searchbox", { name: /search people/i });
+    box.focus();
+    // 67 three-byte characters are 201 bytes: the brain takes 200, so 66 stay.
+    await userEvent.paste("界".repeat(67));
+    expect(box).toHaveValue("界".repeat(66));
+  });
+
   it("has nothing axe finds wrong", async () => {
     brain({ ...team(["channel:read", "sender:approve"]), ...routes() });
     at();
     await screen.findByRole("table", { name: "The team's people" });
     await screen.findByRole("table", { name: "Waiting on the team's channels" });
     expect(await axeProblems()).toEqual([]);
-  });
-});
-
-describe("the People page's address", () => {
-  it("keeps the filters it knows and drops the rest", () => {
-    const id = "3f9a41c2-7e58-4b0d-9a11-8d2c0e5b71c1";
-    expect(peopleSearch({ q: "pri", kind: "signin", channel: id })).toEqual({
-      q: "pri",
-      kind: "signin",
-      channel: id,
-    });
-    expect(peopleSearch({ q: "  ", kind: "guest", channel: "c1" })).toEqual({
-      q: undefined,
-      kind: undefined,
-      channel: undefined,
-    });
   });
 });

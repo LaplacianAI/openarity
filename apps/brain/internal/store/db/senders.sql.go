@@ -354,7 +354,8 @@ type ListChannelSendersRow struct {
 // sender's user, that user's role in the channel's team (null once they have
 // left it), whether they are a channel user of their own, and when the user
 // last said something on this channel (an answer, a tap or a vote, is no
-// saying), found down messages_user_received_idx.
+// saying), found down messages_user_spoke_idx: the user's newest messages first,
+// read until one is on this channel.
 func (q *Queries) ListChannelSenders(ctx context.Context, arg ListChannelSendersParams) ([]ListChannelSendersRow, error) {
 	rows, err := q.db.Query(ctx, listChannelSenders,
 		arg.ChannelID,

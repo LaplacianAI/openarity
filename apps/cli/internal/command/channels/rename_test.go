@@ -50,3 +50,18 @@ func TestARenameToATakenNameSaysSo(t *testing.T) {
 		t.Errorf("err = %v, want the brain's refusal", err)
 	}
 }
+
+// --name with another change sends both in one request.
+func TestUpdateRenamesAlongsideAnotherChange(t *testing.T) {
+	renamed := `{"id": "` + channelID + `", "team_id": "` + teamID + `", "provider": "custom", "name": "Orders hook", "reply_mode": "events"}`
+	script := clitest.Routes(t, updateRoutes(clitest.Reply{Status: http.StatusOK, Body: renamed}))
+
+	out, err := clitest.Execute(t, commands, "channels", "update", "platform", "support", "--name", "Orders hook", "--reply-mode", "events")
+	if err != nil {
+		t.Fatalf("channels update --name --reply-mode: %v\n%s", err, out)
+	}
+	body := patchBody(t, script)
+	if !strings.Contains(body, `"name":"Orders hook"`) || !strings.Contains(body, `"reply_mode":"events"`) {
+		t.Errorf("sent %s, want the name and the reply mode together", body)
+	}
+}

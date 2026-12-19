@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/api"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
@@ -50,12 +51,26 @@ func TestAChannelIsRenamed(t *testing.T) {
 		}
 	})
 
+	t.Run("200 characters of any width", func(t *testing.T) {
+		t.Parallel()
+		s, ch := slack()
+		name := strings.Repeat("名", api.MaxNameChars)
+		code, got := patch(s, ch, `{"name":"`+name+`"}`)
+		if code != http.StatusOK || len(s.updates) != 1 || *s.updates[0].Name != name {
+			t.Fatalf("PATCH = %d %s, want 200 naming %d characters", code, got, api.MaxNameChars)
+		}
+	})
+
 	for name, c := range map[string]struct {
 		provider, body, want string
 	}{
-		"empty":           {"telegram", `{"name":"   "}`, "name must be between 1 and 200 characters"},
-		"too long":        {"telegram", `{"name":"` + strings.Repeat("a", 201) + `"}`, "name must be between 1 and 200 characters"},
-		"the dashboard's": {"dashboard", `{"name":"Web"}`, "the dashboard channel keeps its name"},
+		"empty":            {"telegram", `{"name":"   "}`, api.NameRule},
+		"too long":         {"telegram", `{"name":"` + strings.Repeat("a", 201) + `"}`, api.NameRule},
+		"201 characters":   {"telegram", `{"name":"` + strings.Repeat("名", 201) + `"}`, api.NameRule},
+		"a NUL":            {"telegram", `{"name":"Acme\u0000Slack"}`, api.NameRule},
+		"a newline":        {"telegram", `{"name":"Acme\nSlack"}`, api.NameRule},
+		"the dashboard's":  {"dashboard", `{"name":"Web"}`, "the dashboard channel keeps its name"},
+		"with other parts": {"dashboard", `{"name":"Web","reply_mode":"thread"}`, "the dashboard channel keeps its name"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

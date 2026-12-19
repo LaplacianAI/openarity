@@ -4,22 +4,20 @@
  */
 import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
-import { Search } from "lucide-react";
-import { useEffect, useEffectEvent, useState } from "react";
 
 import { listPeople } from "@/api";
-import { useTeamChannels } from "@/api/channels";
+import { peopleKey, useTeamChannels } from "@/api/channels";
 import { nextCursorOf } from "@/api/client";
 import { usePermissions } from "@/api/permissions";
 import { useCurrentTeam } from "@/api/session";
 import type { PeopleFilter, Person, PersonKind } from "@/api/types";
-import { PlatformMark } from "@/components/channels/platform";
+import { ChannelChip } from "@/components/channels/channel-chip";
+import { DebouncedSearch } from "@/components/debounced-search";
 import { Time } from "@/components/facts";
 import { FilterChip } from "@/components/filter-chip";
 import { Settled } from "@/components/query-state";
 import { ForbiddenState } from "@/components/states";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import {
   Select,
   SelectContent,
@@ -38,25 +36,9 @@ import {
 import { EmptyState, LoadMore, Mono, PageHeader } from "@/components/ui-bits";
 import { WaitingQueue } from "@/components/waiting-queue";
 import { DASHBOARD } from "@/lib/channels";
+import { NEVER_SPOKE, type PeopleSearch, peopleSearch } from "@/lib/people";
 import { count } from "@/lib/runs";
-
-/** The filters in the address, so a filtered list can be linked to and comes back on reload. */
-export type PeopleSearch = {
-  q?: string | undefined;
-  kind?: PersonKind | undefined;
-  channel?: string | undefined;
-};
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-/** What the address holds, read as filters: anything else is no filter. */
-export function peopleSearch(search: Record<string, unknown>): PeopleSearch {
-  const q = typeof search.q === "string" && search.q.trim() !== "" ? search.q : undefined;
-  const kind = search.kind === "signin" || search.kind === "channel" ? search.kind : undefined;
-  const channel =
-    typeof search.channel === "string" && UUID.test(search.channel) ? search.channel : undefined;
-  return { q, kind, channel };
-}
+import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/ui/people")({
   validateSearch: peopleSearch,
@@ -66,9 +48,6 @@ export const Route = createFileRoute("/ui/people")({
 // Accounts are phone numbers and platform ids: read as a channel's senders are.
 const READ = "channel:read";
 const APPROVE = "sender:approve";
-
-/** How long typing rests before the search is asked of the brain. */
-const TYPING_REST_MS = 250;
 
 /** "Any channel" in the channel filter; a channel's id is never this. */
 const ANY = "any";
@@ -112,7 +91,7 @@ function Everyone({
 }) {
   const filter: PeopleFilter = { q: search.q, kind: search.kind, channel: search.channel };
   const people = useInfiniteQuery({
-    queryKey: ["people", teamId, filter],
+    queryKey: [...peopleKey(teamId), filter],
     queryFn: ({ pageParam }) => listPeople(teamId, filter, pageParam),
     initialPageParam: null as string | null,
     getNextPageParam: nextCursorOf,
@@ -148,7 +127,14 @@ function Everyone({
             );
           }
           return (
-            <div aria-busy={people.isPlaceholderData || undefined}>
+            // Rows of the last filter stay, dimmed, until the new one's arrive.
+            <div
+              aria-busy={people.isPlaceholderData || undefined}
+              className={cn(
+                "transition-opacity duration-150",
+                people.isPlaceholderData && "opacity-60",
+              )}
+            >
               <Table stack="md" aria-label="The team's people">
                 <TableHeader>
                   <tr>
@@ -183,13 +169,7 @@ function PersonRow({ person: p }: { person: Person }) {
     <TableRow>
       <TableCell className="md:max-w-0 md:w-1/4 stacked:w-auto stacked:max-w-none">
         <span className="block truncate font-medium">{p.name || "No name"}</span>
-        <span className="block truncate text-xs text-muted-foreground">
-          {p.email && p.email !== p.name
-            ? p.email
-            : p.channel_user
-              ? "Let in from a channel"
-              : null}
-        </span>
+        <span className="block truncate text-xs text-muted-foreground">{underName(p)}</span>
       </TableCell>
       <TableCell label="Role" className="whitespace-nowrap">
         {p.role}
@@ -200,23 +180,27 @@ function PersonRow({ person: p }: { person: Person }) {
         ) : (
           <ul className="flex flex-wrap gap-1.5">
             {p.accounts.map((a) => (
-              <li
-                key={`${a.channel_id}:${a.sender_ref}`}
-                className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-border-strong px-2 py-0.5 text-xs"
-              >
-                <PlatformMark provider={a.provider} className="text-muted-foreground" />
-                <span className="truncate">{a.channel_name}</span>
-                <Mono className="truncate">{a.sender_ref}</Mono>
+              <li key={`${a.channel_id}:${a.sender_ref}`} className="max-w-full">
+                <ChannelChip id={a.channel_id} name={a.channel_name} provider={a.provider}>
+                  <Mono className="truncate">{a.sender_ref}</Mono>
+                </ChannelChip>
               </li>
             ))}
           </ul>
         )}
       </TableCell>
       <TableCell label="Last spoke" className="whitespace-nowrap text-muted-foreground">
-        {p.last_spoke_at ? <Time iso={p.last_spoke_at} /> : "Never on a channel"}
+        {p.last_spoke_at ? <Time iso={p.last_spoke_at} /> : NEVER_SPOKE}
       </TableCell>
     </TableRow>
   );
+}
+
+/** The line under a person's name: their email when it is not the name shown, else how they came in. */
+function underName(p: Person): string | null {
+  if (p.email && p.email !== p.name) return p.email;
+  if (p.channel_user) return "Let in from a channel";
+  return null;
 }
 
 /** Search by name or email, how someone came in, and a channel they have an account on. */
@@ -229,28 +213,6 @@ function Filters({
   search: PeopleSearch;
   onSearch: (next: PeopleSearch) => void;
 }) {
-  // What is typed stays here and reaches the address once typing rests: the
-  // brain is asked once a word, not once a letter.
-  const [typed, setTyped] = useState(search.q ?? "");
-  const [synced, setSynced] = useState(search.q ?? "");
-  if ((search.q ?? "") !== synced) {
-    // The address changed from outside (back, Show everyone): the box follows it.
-    setSynced(search.q ?? "");
-    setTyped(search.q ?? "");
-  }
-  // The other filters as they are when the rest ends, not when it began.
-  const commit = useEffectEvent((q: string) => {
-    setSynced(q);
-    onSearch({ ...search, q: q || undefined });
-  });
-  const current = search.q ?? "";
-  useEffect(() => {
-    const q = typed.trim();
-    if (q === current) return;
-    const rest = setTimeout(() => commit(q), TYPING_REST_MS);
-    return () => clearTimeout(rest);
-  }, [typed, current]);
-
   const channels = useTeamChannels(teamId);
   // The dashboard's channel has no accounts: whoever writes there signs in.
   const withAccounts = (channels.data?.items ?? []).filter((c) => c.provider !== DASHBOARD);
@@ -262,21 +224,12 @@ function Filters({
 
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <div className="relative w-full sm:w-72">
-        <Search
-          aria-hidden
-          className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
-        />
-        <Input
-          type="search"
-          aria-label="Search people by name or email"
-          placeholder="Search by name or email"
-          className="pl-8"
-          value={typed}
-          maxLength={200}
-          onChange={(e) => setTyped(e.target.value)}
-        />
-      </div>
+      <DebouncedSearch
+        value={search.q ?? ""}
+        onCommit={(q) => onSearch({ ...search, q: q || undefined })}
+        label="Search people by name or email"
+        placeholder="Search by name or email"
+      />
       <fieldset className="flex flex-wrap gap-2">
         <legend className="sr-only">How they came in</legend>
         {kinds.map((k) => (

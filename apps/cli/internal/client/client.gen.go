@@ -2132,7 +2132,7 @@ type AddBotRequest struct {
 	// Credentials The keys the platform asks a person for, such as `bot_token`; never shown back
 	Credentials *map[string]string `json:"credentials,omitempty" yaml:"credentials,omitempty"`
 
-	// Name Left out, the agent's name
+	// Name Left out, the agent's name. 200 characters at most (not bytes), with no control characters; trimmed
 	Name *string `json:"name,omitempty" yaml:"name,omitempty"`
 
 	// SigningSecret The platform's own signing secret (`slack`); left out elsewhere, one is generated
@@ -3279,7 +3279,9 @@ type CreateChannelRequest struct {
 	// Examples: {"bot_token":"\u003ctoken from @BotFather\u003e"}
 	Credentials *map[string]string `json:"credentials,omitempty" yaml:"credentials,omitempty"`
 
-	// Name Examples: support-tickets
+	// Name 200 characters at most (not bytes), with no control characters; trimmed
+	//
+	// Examples: support-tickets
 	Name string `json:"name" yaml:"name"`
 
 	// NotifyStrangers Whether the channel tells a sender nobody has let in that they
@@ -3347,7 +3349,8 @@ type CreateScheduleRequest struct {
 // CreateTeamRequest defines model for CreateTeamRequest.
 type CreateTeamRequest struct {
 	// Name Trimmed before it is stored, and unique across teams. A name of
-	// only whitespace is a 400.
+	// only whitespace, of more than 200 characters (not bytes), or with
+	// a control character is a 400.
 	Name string `json:"name" yaml:"name"`
 }
 
@@ -4722,7 +4725,7 @@ type Person struct {
 	// Email Null for one who has none, as people a channel let in mostly are
 	Email *string `json:"email,omitempty" yaml:"email,omitempty"`
 
-	// LastSpokeAt When they last said something on one of the team's channels; null when they have not. A tap or a vote is no saying
+	// LastSpokeAt When they last said something on one of the team's channels, or on the `channel` asked about; null when they have not. A tap or a vote is no saying
 	LastSpokeAt *time.Time `json:"last_spoke_at,omitempty" yaml:"last_spoke_at,omitempty"`
 
 	// Name The name they go by, else their email; empty when they have neither
@@ -6209,7 +6212,9 @@ type UpdateBotRequest struct {
 
 	// Credentials New credentials, checked with the platform; they replace the old
 	Credentials *map[string]string `json:"credentials,omitempty" yaml:"credentials,omitempty"`
-	Name        *string            `json:"name,omitempty" yaml:"name,omitempty"`
+
+	// Name 200 characters at most (not bytes), with no control characters; trimmed
+	Name *string `json:"name,omitempty" yaml:"name,omitempty"`
 
 	// SigningSecret A new signing secret, sent with new credentials
 	SigningSecret *string `json:"signing_secret,omitempty" yaml:"signing_secret,omitempty"`
@@ -6240,7 +6245,7 @@ type UpdateChannelRequest struct {
 	// and takes no other value: sent, it is refused with 400.
 	AnswersIn *AnswersIn `json:"answers_in,omitempty" yaml:"answers_in,omitempty"`
 
-	// Name A new name for the channel, unique in the team in any case; trimmed
+	// Name A new name for the channel, unique in the team in any case. 200 characters at most (not bytes), with no control characters; trimmed
 	Name *string `json:"name,omitempty" yaml:"name,omitempty"`
 
 	// NotifyStrangers Whether the channel tells a sender nobody has let in that they are waiting, and that they are in
@@ -8871,9 +8876,11 @@ type ClientInterface interface {
 	// let in (`channel_user`), each with their accounts on the team's
 	// channels and when they last said something on one.
 	//
-	// `q` matches the name or the email anywhere in it, in any case.
+	// `q` matches the name or the email anywhere in either, in any case.
 	// `channel` keeps those with an account on that channel, one of this
-	// team's (404 otherwise). `kind` is `signin` or `channel`.
+	// team's (404 otherwise); `last_spoke_at` is then when each last spoke
+	// on that channel, and `accounts` still lists all of theirs. `kind` is
+	// `signin` or `channel`.
 	//
 	// Corresponds with GET /teams/{id}/people (the `ListTeamPeople` operationId).
 	ListTeamPeople(ctx context.Context, id TeamID, params *ListTeamPeopleParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -12844,9 +12851,11 @@ func (c *Client) RestoreMemory(ctx context.Context, id TeamID, memoryID openapi_
 // let in (`channel_user`), each with their accounts on the team's
 // channels and when they last said something on one.
 //
-// `q` matches the name or the email anywhere in it, in any case.
+// `q` matches the name or the email anywhere in either, in any case.
 // `channel` keeps those with an account on that channel, one of this
-// team's (404 otherwise). `kind` is `signin` or `channel`.
+// team's (404 otherwise); `last_spoke_at` is then when each last spoke
+// on that channel, and `accounts` still lists all of theirs. `kind` is
+// `signin` or `channel`.
 //
 // Corresponds with GET /teams/{id}/people (the `ListTeamPeople` operationId).
 func (c *Client) ListTeamPeople(ctx context.Context, id TeamID, params *ListTeamPeopleParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -24407,9 +24416,11 @@ type ClientWithResponsesInterface interface {
 	// let in (`channel_user`), each with their accounts on the team's
 	// channels and when they last said something on one.
 	//
-	// `q` matches the name or the email anywhere in it, in any case.
+	// `q` matches the name or the email anywhere in either, in any case.
 	// `channel` keeps those with an account on that channel, one of this
-	// team's (404 otherwise). `kind` is `signin` or `channel`.
+	// team's (404 otherwise); `last_spoke_at` is then when each last spoke
+	// on that channel, and `accounts` still lists all of theirs. `kind` is
+	// `signin` or `channel`.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -34857,9 +34868,11 @@ func (c *ClientWithResponses) RestoreMemoryWithResponse(ctx context.Context, id 
 // let in (`channel_user`), each with their accounts on the team's
 // channels and when they last said something on one.
 //
-// `q` matches the name or the email anywhere in it, in any case.
+// `q` matches the name or the email anywhere in either, in any case.
 // `channel` keeps those with an account on that channel, one of this
-// team's (404 otherwise). `kind` is `signin` or `channel`.
+// team's (404 otherwise); `last_spoke_at` is then when each last spoke
+// on that channel, and `accounts` still lists all of theirs. `kind` is
+// `signin` or `channel`.
 //
 // Returns a wrapper object for the known response body format(s).
 //

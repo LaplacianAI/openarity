@@ -708,7 +708,7 @@ func TestCreateRejectsAnEmptyOrOversizedName(t *testing.T) {
 	for name, body := range map[string]string{
 		"empty":      `{"agent_id":"6f1c2c2e-1111-4a5b-9c3d-0123456789ab","provider":"custom","name":""}`,
 		"whitespace": `{"agent_id":"6f1c2c2e-1111-4a5b-9c3d-0123456789ab","provider":"custom","name":"   "}`,
-		"too long":   `{"agent_id":"6f1c2c2e-1111-4a5b-9c3d-0123456789ab","provider":"custom","name":"` + strings.Repeat("a", maxNameBytes+1) + `"}`,
+		"too long":   `{"agent_id":"6f1c2c2e-1111-4a5b-9c3d-0123456789ab","provider":"custom","name":"` + strings.Repeat("a", api.MaxNameChars+1) + `"}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

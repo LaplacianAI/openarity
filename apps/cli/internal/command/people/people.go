@@ -14,7 +14,8 @@ import (
 	"github.com/LaplacianAI/openarity/apps/cli/internal/output/printer"
 )
 
-const spokeLayout = "2006-01-02 15:04"
+// spokeLayout is when a person last spoke, in UTC as the CLI shows times.
+const spokeLayout = "2006-01-02 15:04 UTC"
 
 func New(opts *cli.Options) *cobra.Command {
 	cmd := &cobra.Command{
@@ -58,6 +59,10 @@ func newListCmd(opts *cli.Options) *cobra.Command {
 				params.Kind = &k
 				more += " --kind " + kind
 			}
+			channel = strings.TrimSpace(channel)
+			if cmd.Flags().Changed("channel") && channel == "" {
+				return fmt.Errorf("--channel names a channel, by name or id; leave it out for everyone")
+			}
 			if q := strings.TrimSpace(query); q != "" {
 				params.Q = &q
 				more += " --query " + strconv.Quote(q)
@@ -72,7 +77,7 @@ func newListCmd(opts *cli.Options) *cobra.Command {
 				return err
 			}
 			if cmd.Flags().Changed("channel") {
-				id, err := cli.ResolveChannel(cmd.Context(), api, team, strings.TrimSpace(channel))
+				id, err := cli.ResolveChannel(cmd.Context(), api, team, channel)
 				if err != nil {
 					return err
 				}
@@ -95,18 +100,18 @@ func newListCmd(opts *cli.Options) *cobra.Command {
 					if name == "" {
 						name = "(no name)"
 					}
-					way := "signin"
+					way := client.ListTeamPeopleParamsKindSignin
 					if p.ChannelUser {
-						way = "channel"
+						way = client.ListTeamPeopleParamsKindChannel
 					}
 					spoke := opts.Styles.Muted.Render("never spoke")
 					if p.LastSpokeAt != nil {
-						spoke = opts.Styles.Muted.Render(p.LastSpokeAt.Local().Format(spokeLayout))
+						spoke = opts.Styles.Muted.Render(p.LastSpokeAt.UTC().Format(spokeLayout))
 					}
 					table.Row(
 						cli.Safe(name),
 						opts.Styles.Value.Render(p.Role),
-						opts.Styles.Muted.Render(way),
+						opts.Styles.Muted.Render(string(way)),
 						accounts(opts, p.Accounts),
 						spoke,
 						opts.Styles.Muted.Render(p.UserID.String()),

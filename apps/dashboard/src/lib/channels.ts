@@ -142,13 +142,17 @@ export function hasWords(provider: string): boolean {
   return info(provider)?.words ?? false;
 }
 
-/** The brain's own limit on a channel's or a bot's name, in bytes of UTF-8. */
-export const MAX_NAME_BYTES = 200;
-const NAME_RULE = `A name is at most ${MAX_NAME_BYTES} characters, fewer where they are not plain letters.`;
+/** The brain's own limit on a channel's or a bot's name, in characters (code points, as it counts them). */
+export const MAX_NAME_CHARS = 200;
+const NAME_RULE = `A name is at most ${MAX_NAME_CHARS} characters, with no control characters such as a line break.`;
 
-/** Whether a trimmed name is longer than the brain takes: it counts bytes, not characters. */
-function tooLong(name: string): boolean {
-  return new TextEncoder().encode(name).length > MAX_NAME_BYTES;
+/**
+ * Whether a trimmed name is not one the brain takes: longer than it counts,
+ * in code points rather than UTF-16 units, or holding a control character.
+ * The brain's api.Name.
+ */
+function notAName(name: string): boolean {
+  return [...name].length > MAX_NAME_CHARS || /\p{Cc}/u.test(name);
 }
 
 /** The longest trigger word the brain takes, in characters. */
@@ -266,7 +270,7 @@ export function channelNameProblem(d: Pick<ChannelDraft, "name" | "provider">): 
 export function channelNameRule(raw: string): string | null {
   const name = raw.trim();
   if (name === "") return "A channel needs a name.";
-  if (tooLong(name)) return NAME_RULE;
+  if (notAName(name)) return NAME_RULE;
   return null;
 }
 
@@ -374,7 +378,7 @@ export function draftOf(b: Bot): BotDraft {
 /** Why the name can't be sent, or null; empty is allowed where the agent's is taken instead. */
 function nameProblem(name: string, required: boolean): string | null {
   if (required && name === "") return "A bot needs a name.";
-  if (tooLong(name)) return NAME_RULE;
+  if (notAName(name)) return NAME_RULE;
   return null;
 }
 

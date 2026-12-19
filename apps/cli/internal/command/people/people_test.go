@@ -71,7 +71,7 @@ func TestPeopleListRendersEachPersonWithTheirAccounts(t *testing.T) {
 		t.Fatalf("people list: %v\n%s", err, out)
 	}
 	for _, want := range []string{
-		"Priya", "admin", "signin", "Acme Slack", `"U0123"`, "Support line", `"+919800000000"`, priyaID,
+		"Priya", "admin", "signin", "Acme Slack", `"U0123"`, "Support line", `"+919800000000"`, "2026-12-18 09:30 UTC", priyaID,
 		"Omar", "guest", "channel", "no accounts", "never spoke", omarID,
 		"oa people list acme --kind channel --cursor",
 	} {
@@ -97,6 +97,47 @@ func TestPeopleListSendsItsFilters(t *testing.T) {
 	}
 	if !strings.Contains(out, "nobody") {
 		t.Errorf("an empty list does not say so:\n%s", out)
+	}
+}
+
+// The next page is offered with the channel it was narrowed to.
+func TestPeopleListOffersTheNextPageOnTheSameChannel(t *testing.T) {
+	clitest.Routes(t, routes(clitest.Reply{Status: http.StatusOK, Body: twoPeople}))
+
+	out, err := clitest.Execute(t, commands, "people", "list", "acme", "--channel", " Acme Slack ")
+	if err != nil {
+		t.Fatalf("people list: %v\n%s", err, out)
+	}
+	if want := `oa people list acme --channel "Acme Slack" --cursor`; !strings.Contains(out, want) {
+		t.Errorf("the next page is not offered as %q:\n%s", want, out)
+	}
+}
+
+// An empty --channel is refused, not taken as everyone, and nothing is asked.
+func TestPeopleListRefusesAnEmptyChannel(t *testing.T) {
+	script := clitest.Routes(t, routes(clitest.Reply{Status: http.StatusOK, Body: twoPeople}))
+
+	_, err := clitest.Execute(t, commands, "people", "list", "acme", "--channel", "  ")
+	if err == nil || !strings.Contains(err.Error(), "--channel names a channel") {
+		t.Fatalf("err = %v, want the empty channel refused", err)
+	}
+	if n := len(script.All()); n != 0 {
+		t.Errorf("%d requests sent, want none", n)
+	}
+}
+
+// A channel the team does not have is said so, and the people are never asked.
+func TestPeopleListOnAnUnknownChannelSaysSo(t *testing.T) {
+	script := clitest.Routes(t, routes(clitest.Reply{Status: http.StatusOK, Body: twoPeople}))
+
+	_, err := clitest.Execute(t, commands, "people", "list", "acme", "--channel", "Nope")
+	if err == nil || !strings.Contains(err.Error(), "Nope") {
+		t.Fatalf("err = %v, want it to name the channel it could not find", err)
+	}
+	for _, e := range script.All() {
+		if strings.HasSuffix(e.Path, "/people") {
+			t.Errorf("the people were asked for on a channel that does not exist")
+		}
 	}
 }
 

@@ -14,7 +14,8 @@ DELETE FROM channel_senders WHERE channel_id = $1 AND sender_ref = $2;
 -- sender's user, that user's role in the channel's team (null once they have
 -- left it), whether they are a channel user of their own, and when the user
 -- last said something on this channel (an answer, a tap or a vote, is no
--- saying), found down messages_user_received_idx.
+-- saying), found down messages_user_spoke_idx: the user's newest messages first,
+-- read until one is on this channel.
 -- name: ListChannelSenders :many
 SELECT sqlc.embed(cs), u.name AS user_name, u.email AS user_email,
        (u.issuer = 'openarity:channel')::bool AS channel_user, tm.role AS role,

@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
@@ -105,8 +106,8 @@ func (h *handler) list(w http.ResponseWriter, r *http.Request) {
 		func(row db.ListTeamPeopleRow) person {
 			return person{
 				UserID:      row.ID,
-				Name:        first(row.Name, row.Email),
-				Email:       row.Email,
+				Name:        row.Name,
+				Email:       nonEmpty(row.Email),
 				Role:        row.Role,
 				ChannelUser: row.ChannelUser,
 				Accounts:    orEmpty(accounts[row.ID]),
@@ -134,8 +135,7 @@ func (h *handler) params(w http.ResponseWriter, r *http.Request, teamID uuid.UUI
 	switch kind := r.URL.Query().Get("kind"); kind {
 	case "":
 	case kindSignIn, kindChannel:
-		params.UseKind = true
-		params.ChannelUsers = kind == kindChannel
+		params.ChannelUsers = pgtype.Bool{Bool: kind == kindChannel, Valid: true}
 	default:
 		http.Error(w, `kind is "signin" or "channel"`, http.StatusBadRequest)
 		return params, false
@@ -204,13 +204,13 @@ func (h *handler) accounts(ctx context.Context, teamID uuid.UUID, rows []db.List
 	return out, nil
 }
 
-func first(values ...*string) string {
-	for _, v := range values {
-		if v != nil && *v != "" {
-			return *v
-		}
+// nonEmpty is s, or nil when there is nothing in it: an empty email is no
+// email.
+func nonEmpty(s *string) *string {
+	if s == nil || *s == "" {
+		return nil
 	}
-	return ""
+	return s
 }
 
 // orEmpty is a person with no account as [], not null.

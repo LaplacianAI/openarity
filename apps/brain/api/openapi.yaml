@@ -1218,9 +1218,11 @@ paths:
         let in (`channel_user`), each with their accounts on the team's
         channels and when they last said something on one.
 
-        `q` matches the name or the email anywhere in it, in any case.
+        `q` matches the name or the email anywhere in either, in any case.
         `channel` keeps those with an account on that channel, one of this
-        team's (404 otherwise). `kind` is `signin` or `channel`.
+        team's (404 otherwise); `last_spoke_at` is then when each last spoke
+        on that channel, and `accounts` still lists all of theirs. `kind` is
+        `signin` or `channel`.
       parameters:
         - $ref: "#/components/parameters/Query"
         - name: channel
@@ -6654,7 +6656,8 @@ components:
           maxLength: 200
           description: |
             Trimmed before it is stored, and unique across teams. A name of
-            only whitespace is a 400.
+            only whitespace, of more than 200 characters (not bytes), or with
+            a control character is a 400.
 
     AddMemberRequest:
       type: object
@@ -6889,6 +6892,7 @@ components:
         name:
           type: string
           maxLength: 200
+          description: 200 characters at most (not bytes), with no control characters; trimmed
           examples: ["support-tickets"]
         signing_secret:
           type: string
@@ -7056,7 +7060,7 @@ components:
           type: string
           minLength: 1
           maxLength: 200
-          description: A new name for the channel, unique in the team in any case; trimmed
+          description: A new name for the channel, unique in the team in any case. 200 characters at most (not bytes), with no control characters; trimmed
         answers_in:
           $ref: "#/components/schemas/AnswersIn"
         trigger_word:
@@ -7215,7 +7219,7 @@ components:
         name:
           type: string
           maxLength: 200
-          description: Left out, the agent's name
+          description: Left out, the agent's name. 200 characters at most (not bytes), with no control characters; trimmed
         answers_in:
           $ref: "#/components/schemas/AnswersIn"
         trigger_word:
@@ -7239,6 +7243,7 @@ components:
         name:
           type: string
           maxLength: 200
+          description: 200 characters at most (not bytes), with no control characters; trimmed
         answers_in:
           $ref: "#/components/schemas/AnswersIn"
         trigger_word:
@@ -7394,7 +7399,7 @@ components:
           type: string
           nullable: true
           format: date-time
-          description: When they last said something on one of the team's channels; null when they have not. A tap or a vote is no saying
+          description: When they last said something on one of the team's channels, or on the `channel` asked about; null when they have not. A tap or a vote is no saying
 
     PersonAccount:
       type: object
