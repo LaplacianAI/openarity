@@ -35,6 +35,18 @@ export function peopleKey(teamId: string | null) {
   return ["people", teamId] as const;
 }
 
+/**
+ * Where who waits to be let in is kept: every queue of the team under
+ * ["pending", teamId], each read (one channel's, the team's, Home's count)
+ * under its own scope. Letting someone in, or renaming a channel the rows
+ * name, invalidates the lot.
+ */
+export function pendingKey(teamId: string | null, scope?: string) {
+  return scope === undefined
+    ? (["pending", teamId] as const)
+    : (["pending", teamId, scope] as const);
+}
+
 /** Where every bot of a channel is kept. */
 export function botsKey(teamId: string, channelId: string) {
   return ["bots", teamId, channelId] as const;
@@ -74,7 +86,7 @@ const WAITING_READ = 100;
 export function useWaitingByChannel(teamId: string | null, enabled: boolean) {
   return useQuery({
     // Under ["pending", teamId], so letting someone in reads it again.
-    queryKey: ["pending", teamId, "by-channel"],
+    queryKey: pendingKey(teamId, "by-channel"),
     queryFn: async () => {
       const page = await listTeamPendingSenders(teamId as string, null, WAITING_READ);
       const by = new Map<string, number>();

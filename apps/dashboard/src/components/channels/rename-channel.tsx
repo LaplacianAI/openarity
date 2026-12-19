@@ -1,10 +1,10 @@
 /** Renaming a channel: a button, and the dialog it opens. */
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { toast } from "sonner";
 
 import { updateChannel } from "@/api";
-import { peopleKey } from "@/api/channels";
+import { pendingKey, peopleKey } from "@/api/channels";
 import type { ListedChannel } from "@/api/types";
 import { Field } from "@/components/registry-bits";
 import { Button } from "@/components/ui/button";
@@ -29,20 +29,23 @@ export function RenameChannel({
   onChanged,
 }: {
   teamId: string;
-  channel: ListedChannel;
+  /** Only what the dialog reads: the channel to rename, and its name now. */
+  channel: Pick<ListedChannel, "id" | "name">;
   onChanged: () => void;
 }) {
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   const [name, setName] = useState(channel.name);
+  const nameId = useId();
   const save = useMutation({
     mutationFn: (next: string) => updateChannel(teamId, channel.id, { name: next }),
     onSuccess: (c) => {
       setOpen(false);
       toast.success(`Renamed to ${c.name}`);
       onChanged();
-      // People's accounts name their channel.
+      // People's accounts and the waiting rows name their channel.
       void qc.invalidateQueries({ queryKey: peopleKey(teamId) });
+      void qc.invalidateQueries({ queryKey: pendingKey(teamId) });
     },
   });
   const typed = name.trim();
@@ -80,9 +83,9 @@ export function RenameChannel({
             }}
             className="space-y-3"
           >
-            <Field label="Name" htmlFor="channel-name" error={shown}>
+            <Field label="Name" htmlFor={nameId} error={shown}>
               <Input
-                id="channel-name"
+                id={nameId}
                 value={name}
                 autoComplete="off"
                 onChange={(e) => {

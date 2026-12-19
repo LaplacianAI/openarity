@@ -48,7 +48,8 @@ apps/dashboard/
       sse.ts            server-sent events read off a fetch body
     components/         shared pieces: states, status, ui-bits, facts, run-table,
                         run-detail, command-palette, ask-team, unsaved,
-                        filter-chip, waiting-queue
+                        filter-chip, waiting-queue, debounced-search
+      channels/         a channel's tabs and sheets; channel-chip, rename-channel
       ui/               vendored shadcn primitives; not linted, not covered
     lib/                pure logic, each with its .test.ts beside it
     gallery/            every shared component in every state; dev builds only

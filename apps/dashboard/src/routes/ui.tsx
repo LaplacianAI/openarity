@@ -72,6 +72,7 @@ import {
   useNotifySwitch,
   useWaitingTitle,
 } from "@/lib/notify";
+import { READ_PEOPLE } from "@/lib/people";
 import { SETTINGS_PAGES } from "@/lib/settings-pages";
 import { useTheme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
@@ -148,7 +149,13 @@ type NavGroup = { label?: string; items: readonly NavItem[] };
  * for super admins only; People only for those who may read the team's
  * accounts (channel:read), as the page itself refuses everyone else.
  */
-export function navGroups(superAdmin: boolean, seesPeople = true): readonly NavGroup[] {
+export function navGroups({
+  superAdmin,
+  seesPeople,
+}: {
+  superAdmin: boolean;
+  seesPeople: boolean;
+}): readonly NavGroup[] {
   return [
     { items: [HOME] },
     { label: "Needs you", items: [APPROVALS, REQUESTS, IMPROVEMENTS, SCHEDULED] },
@@ -179,7 +186,7 @@ export function navGroups(superAdmin: boolean, seesPeople = true): readonly NavG
 
 /** Every entry, in the navigation's order, as a super admin who may read people sees it. */
 export function navFor(superAdmin: boolean): readonly NavItem[] {
-  return navGroups(superAdmin).flatMap((g) => g.items);
+  return navGroups({ superAdmin, seesPeople: true }).flatMap((g) => g.items);
 }
 
 /**
@@ -309,7 +316,10 @@ function Shell({ pathname }: { pathname: string }) {
   const perms = usePermissions(teamId);
   // Until the permissions are read People stays out, rather than showing
   // and then leaving for a member who may not read it.
-  const groups = navGroups(useOffersDeletedTeams(), !perms.isPending && perms.can("channel:read"));
+  const groups = navGroups({
+    superAdmin: useOffersDeletedTeams(),
+    seesPeople: !perms.isPending && perms.can(READ_PEOPLE),
+  });
   // While notifications are on, the badges ask twice as often: the notices
   // are read from what they bring.
   // and in a hidden tab, which is where a notification is wanted.

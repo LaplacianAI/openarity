@@ -278,6 +278,50 @@ describe("the People page", () => {
     expect(box).toHaveValue("界".repeat(66));
   });
 
+  it("cuts a linked search to what the brain takes, rather than failing", async () => {
+    const seen = brain({ ...team(["channel:read"]), ...routes() });
+    at(`?q=${encodeURIComponent("界".repeat(67))}`);
+    await screen.findByRole("table", { name: "The team's people" });
+    expect(asked(seen)[0]?.get("q")).toBe("界".repeat(66));
+  });
+
+  it("says when each last spoke there, once narrowed to a channel", async () => {
+    brain({ ...team(["channel:read"]), ...routes() });
+    at(`?channel=${C2}`);
+    const table = await screen.findByRole("table", { name: "The team's people" });
+    expect(
+      within(table).getByRole("columnheader", { name: "Last spoke here" }),
+    ).toBeInTheDocument();
+  });
+
+  it("dims the last filter's rows and holds Load more until the new ones arrive", async () => {
+    let answer: (r: { body: object }) => void = () => {};
+    brain({
+      ...team(["channel:read"]),
+      ...routes(),
+      "GET /teams/{id}/people": (s: Seen) =>
+        s.path.includes("kind=")
+          ? new Promise((r) => {
+              answer = r;
+            })
+          : { body: { items: [priya, ravi], next_cursor: "n2" } },
+    });
+    at();
+    await screen.findByRole("table", { name: "The team's people" });
+    await userEvent.click(screen.getByRole("button", { name: "From a channel" }));
+
+    const held = await waitFor(() => {
+      const busy = document.querySelector("[aria-busy=true]");
+      expect(busy).not.toBeNull();
+      return busy as HTMLElement;
+    });
+    expect(held).toHaveClass("opacity-60");
+    expect(within(held).getByRole("button", { name: "Load more" })).toBeDisabled();
+
+    answer({ body: { items: [ravi] } });
+    await waitFor(() => expect(document.querySelector("[aria-busy=true]")).toBeNull());
+  });
+
   it("has nothing axe finds wrong", async () => {
     brain({ ...team(["channel:read", "sender:approve"]), ...routes() });
     at();

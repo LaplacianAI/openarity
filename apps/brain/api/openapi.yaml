@@ -9098,7 +9098,7 @@ components:
         name:
           type: string
           maxLength: 200
-          description: Unique within the team, case-insensitively
+          description: Unique within the team, case-insensitively. 200 characters at most (not bytes), with no control characters and no space at either end
           examples: ["triage"]
         description:
           type: string

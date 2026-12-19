@@ -4,7 +4,7 @@ import { useId, useState } from "react";
 import { toast } from "sonner";
 
 import { approveSender, listTeamPendingSenders } from "@/api";
-import { peopleKey } from "@/api/channels";
+import { pendingKey, peopleKey } from "@/api/channels";
 import { nextCursorOf } from "@/api/client";
 import { useTeamMembers } from "@/api/members";
 import { usePermissions } from "@/api/permissions";
@@ -74,7 +74,7 @@ function Approvals() {
   // Every channel's queue in one, the longest waiting first: whoever has
   // waited longest is the one to see to.
   const queue = useInfiniteQuery({
-    queryKey: ["pending", teamId, "team"],
+    queryKey: pendingKey(teamId, "team"),
     queryFn: ({ pageParam }) => listTeamPendingSenders(teamId as string, pageParam),
     initialPageParam: null as string | null,
     getNextPageParam: nextCursorOf,
@@ -94,7 +94,7 @@ function Approvals() {
     mutationFn: ({ row, as }: { row: TeamPendingSender; as: Approval }) =>
       approveSender(teamId as string, row.channel_id, row.sender_ref, as),
     onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ["pending", teamId] });
+      void qc.invalidateQueries({ queryKey: pendingKey(teamId) });
       void qc.invalidateQueries({ queryKey: ["summary", teamId] });
       // Someone let in is one of the team's people now, or has an account more.
       void qc.invalidateQueries({ queryKey: peopleKey(teamId) });

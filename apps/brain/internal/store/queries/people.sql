@@ -17,15 +17,17 @@
 WITH page AS (
     SELECT p.id, p.shown_name, p.email, p.role, p.channel_user, p.sort_name
     FROM (
-        SELECT u.id, u.email, tm.role,
-               COALESCE(u.name, NULLIF(u.email, ''), '') AS shown_name,
-               lower(COALESCE(u.name, NULLIF(u.email, ''), '')) AS sort_name,
-               (u.issuer = 'openarity:channel') AS channel_user,
-               lower(COALESCE(u.name, '')) AS lower_name,
-               lower(COALESCE(u.email, '')) AS lower_email
-        FROM team_members tm
-        JOIN users u ON u.id = tm.user_id
-        WHERE tm.team_id = sqlc.arg('team_id')
+        SELECT n.*, lower(n.shown_name) AS sort_name
+        FROM (
+            SELECT u.id, u.email, tm.role,
+                   COALESCE(u.name, NULLIF(u.email, ''), '') AS shown_name,
+                   (u.issuer = 'openarity:channel') AS channel_user,
+                   lower(COALESCE(u.name, '')) AS lower_name,
+                   lower(COALESCE(u.email, '')) AS lower_email
+            FROM team_members tm
+            JOIN users u ON u.id = tm.user_id
+            WHERE tm.team_id = sqlc.arg('team_id')
+        ) n
     ) p
     WHERE (strpos(p.lower_name, lower(sqlc.arg('q')::text)) > 0
            OR strpos(p.lower_email, lower(sqlc.arg('q')::text)) > 0)

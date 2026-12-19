@@ -1,6 +1,7 @@
 package api
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -26,5 +27,13 @@ func TestNameCountsCharactersAndRefusesControlCharacters(t *testing.T) {
 	}
 	if got, _ := Name("  Acme Slack  "); got != "Acme Slack" {
 		t.Errorf("Name trimmed to %q, want Acme Slack", got)
+	}
+}
+
+// The sentence a name is refused with states the limit Name keeps.
+func TestNameRuleStatesTheLimit(t *testing.T) {
+	t.Parallel()
+	if !strings.Contains(NameRule, " "+strconv.Itoa(MaxNameChars)+" characters") {
+		t.Errorf("NameRule %q does not say %d characters", NameRule, MaxNameChars)
 	}
 }

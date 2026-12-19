@@ -8,12 +8,16 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 )
 
 const (
-	maxNameBytes   = 200
+	// maxNameChars is the longest agent name, in characters as the spec's
+	// maxLength counts them, as a team's, channel's or bot's (api.Name).
+	maxNameChars   = 200
 	maxTokenBudget = 100_000_000
 )
 
@@ -21,8 +25,8 @@ var toolName = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
 
 func Validate(req Request, loops []string) error {
 	switch {
-	case req.Name == "" || len(req.Name) > maxNameBytes || strings.TrimSpace(req.Name) != req.Name:
-		return errors.New("name must be 1-200 bytes with no space at either end")
+	case !agentName(req.Name):
+		return errors.New("name must be 1-200 characters with no space at either end and no control character")
 	case strings.EqualFold(req.Name, "orchestrator"):
 		return errors.New("orchestrator is the built-in hub's name; choose another")
 	case req.Pattern == "":
@@ -163,4 +167,13 @@ func checkDelegation(req Request) error {
 		seen[id] = true
 	}
 	return nil
+}
+
+// agentName is whether name may be an agent's: 1 to maxNameChars characters
+// of valid UTF-8, with no space at either end and no control character. A
+// name is drawn on one line before an agent's words, in prompts and in
+// delegate lists, so a newline or a tab in it would break each of those.
+func agentName(name string) bool {
+	return name != "" && strings.TrimSpace(name) == name && utf8.ValidString(name) &&
+		utf8.RuneCountInString(name) <= maxNameChars && strings.IndexFunc(name, unicode.IsControl) < 0
 }

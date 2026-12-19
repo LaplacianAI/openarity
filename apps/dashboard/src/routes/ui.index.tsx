@@ -4,6 +4,7 @@ import { ArrowRight } from "lucide-react";
 import { type ReactNode, useMemo } from "react";
 
 import { listMCPServers, listTeamPendingSenders, listTeamRuns } from "@/api";
+import { pendingKey } from "@/api/channels";
 import { RUN_WRITE, usePermissions } from "@/api/permissions";
 import { useCurrentTeam } from "@/api/session";
 import { useTeamSummary } from "@/api/summary";
@@ -295,7 +296,7 @@ function AskedRuns({ teamId }: { teamId: string }) {
 function Waiting({ teamId, waiting }: { teamId: string; waiting: number | null }) {
   const canRead = usePermissions(teamId).can("channel:read");
   const oldest = useQuery({
-    queryKey: ["pending", teamId, "home"],
+    queryKey: pendingKey(teamId, "home"),
     queryFn: () => listTeamPendingSenders(teamId, null, 3),
     enabled: canRead && Boolean(waiting),
   });

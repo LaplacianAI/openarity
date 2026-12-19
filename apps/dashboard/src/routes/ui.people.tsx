@@ -36,8 +36,9 @@ import {
 import { EmptyState, LoadMore, Mono, PageHeader } from "@/components/ui-bits";
 import { WaitingQueue } from "@/components/waiting-queue";
 import { DASHBOARD } from "@/lib/channels";
-import { NEVER_SPOKE, type PeopleSearch, peopleSearch } from "@/lib/people";
+import { NEVER_SPOKE, type PeopleSearch, peopleSearch, READ_PEOPLE } from "@/lib/people";
 import { count } from "@/lib/runs";
+import { MAX_QUERY_BYTES } from "@/lib/text";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/ui/people")({
@@ -45,8 +46,6 @@ export const Route = createFileRoute("/ui/people")({
   component: People,
 });
 
-// Accounts are phone numbers and platform ids: read as a channel's senders are.
-const READ = "channel:read";
 const APPROVE = "sender:approve";
 
 /** "Any channel" in the channel filter; a channel's id is never this. */
@@ -55,7 +54,7 @@ const ANY = "any";
 function People() {
   const { teamId } = useCurrentTeam();
   const perms = usePermissions(teamId);
-  const canRead = perms.can(READ);
+  const canRead = perms.can(READ_PEOPLE);
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
   const set = (next: PeopleSearch) => void navigate({ search: next, replace: true });
@@ -66,18 +65,23 @@ function People() {
         title="People"
         description="Everyone in the team: those who sign in, and those a channel let in. A person's accounts are who they are on the team's channels; every bot of the team answers them, and may write to them."
       />
-      {!teamId ? (
-        <EmptyState title="No team" body="Join or create a team to see its people." />
-      ) : perms.isPending ? null : !canRead ? (
-        <ForbiddenState what="the team's people" permission={READ} />
-      ) : (
-        <div className="space-y-8">
-          <WaitingQueue teamId={teamId} canApprove={perms.can(APPROVE)} />
-          <Everyone teamId={teamId} search={search} onSearch={set} />
-        </div>
-      )}
+      {body()}
     </div>
   );
+
+  function body() {
+    if (!teamId) {
+      return <EmptyState title="No team" body="Join or create a team to see its people." />;
+    }
+    if (perms.isPending) return null;
+    if (!canRead) return <ForbiddenState what="the team's people" permission={READ_PEOPLE} />;
+    return (
+      <div className="space-y-8">
+        <WaitingQueue teamId={teamId} canApprove={perms.can(APPROVE)} />
+        <Everyone teamId={teamId} search={search} onSearch={set} />
+      </div>
+    );
+  }
 }
 
 function Everyone({
@@ -100,6 +104,8 @@ function Everyone({
     placeholderData: keepPreviousData,
   });
   const filtered = Boolean(search.q || search.kind || search.channel);
+  // Narrowed to a channel, it is when they last spoke there.
+  const spokeLabel = search.channel ? "Last spoke here" : "Last spoke";
   const clear = () => onSearch({});
 
   return (
@@ -141,18 +147,23 @@ function Everyone({
                     <TableHead>Person</TableHead>
                     <TableHead>Role</TableHead>
                     <TableHead>Accounts</TableHead>
-                    <TableHead>Last spoke</TableHead>
+                    <TableHead>{spokeLabel}</TableHead>
                   </tr>
                 </TableHeader>
                 <TableBody>
                   {all.map((p) => (
-                    <PersonRow key={p.user_id} person={p} />
+                    <PersonRow key={p.user_id} person={p} spokeLabel={spokeLabel} />
                   ))}
                 </TableBody>
               </Table>
               <LoadMore
-                hasMore={Boolean(people.hasNextPage)}
+                // The rows shown are the last filter's until its own arrive:
+                // whether there is more is not known yet, and their cursor is
+                // not this list's, so Load more stays, held, rather than
+                // "End of list".
+                hasMore={people.isPlaceholderData || Boolean(people.hasNextPage)}
                 loading={people.isFetchingNextPage}
+                disabled={people.isPlaceholderData}
                 onClick={() => people.fetchNextPage()}
                 loadedLabel={count(all.length, "person", "people")}
               />
@@ -164,7 +175,7 @@ function Everyone({
   );
 }
 
-function PersonRow({ person: p }: { person: Person }) {
+function PersonRow({ person: p, spokeLabel }: { person: Person; spokeLabel: string }) {
   return (
     <TableRow>
       <TableCell className="md:max-w-0 md:w-1/4 stacked:w-auto stacked:max-w-none">
@@ -189,7 +200,7 @@ function PersonRow({ person: p }: { person: Person }) {
           </ul>
         )}
       </TableCell>
-      <TableCell label="Last spoke" className="whitespace-nowrap text-muted-foreground">
+      <TableCell label={spokeLabel} className="whitespace-nowrap text-muted-foreground">
         {p.last_spoke_at ? <Time iso={p.last_spoke_at} /> : NEVER_SPOKE}
       </TableCell>
     </TableRow>
@@ -229,6 +240,7 @@ function Filters({
         onCommit={(q) => onSearch({ ...search, q: q || undefined })}
         label="Search people by name or email"
         placeholder="Search by name or email"
+        maxBytes={MAX_QUERY_BYTES}
       />
       <fieldset className="flex flex-wrap gap-2">
         <legend className="sr-only">How they came in</legend>

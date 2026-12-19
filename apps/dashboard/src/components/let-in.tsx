@@ -9,7 +9,7 @@ import {
   removeSender,
   updateMember,
 } from "@/api";
-import { peopleKey } from "@/api/channels";
+import { pendingKey, peopleKey } from "@/api/channels";
 import { nextCursorOf } from "@/api/client";
 import { type Members, useTeamMembers } from "@/api/members";
 import type { ApprovedSender, ListedChannel } from "@/api/types";
@@ -267,7 +267,7 @@ function RemoveSender({
       void qc.invalidateQueries({ queryKey: ["approved", teamId, channel.id] });
       void qc.invalidateQueries({ queryKey: peopleKey(teamId) });
       // Whoever writes again waits once more: the queues are read again too.
-      void qc.invalidateQueries({ queryKey: ["pending", teamId] });
+      void qc.invalidateQueries({ queryKey: pendingKey(teamId) });
       toast.success(`No longer let in on ${channel.name}`);
       close();
     },

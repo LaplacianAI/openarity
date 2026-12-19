@@ -8,6 +8,7 @@ import { Link } from "@tanstack/react-router";
 import { Clock } from "lucide-react";
 
 import { listPendingSenders, listTeamPendingSenders } from "@/api";
+import { pendingKey } from "@/api/channels";
 import { nextCursorOf } from "@/api/client";
 import type { ListedChannel, Page, TeamPendingSender } from "@/api/types";
 import { ChannelChip } from "@/components/channels/channel-chip";
@@ -38,7 +39,7 @@ export function WaitingQueue({
   canApprove: boolean;
 }) {
   const queue = useInfiniteQuery({
-    queryKey: ["pending", teamId, channel ? channel.id : "team"],
+    queryKey: pendingKey(teamId, channel ? channel.id : "team"),
     // One channel's queue is read as the team's is, each row saying where it
     // wrote, so the rows below have one shape whichever was asked.
     queryFn: ({ pageParam }): Promise<Page<TeamPendingSender>> =>
