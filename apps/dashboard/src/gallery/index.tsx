@@ -19,6 +19,7 @@ import {
   notOpenedText,
 } from "@/components/app-chrome";
 import { AppConsent, AppRefused, AppSay, OpenLink } from "@/components/app-questions";
+import { ChannelStateWord, PlatformIcon } from "@/components/channels/platform";
 import { CodeBlock, JsonView } from "@/components/code";
 import { Composer } from "@/components/composer";
 import { ConversationView } from "@/components/conversation-view";
@@ -1683,6 +1684,31 @@ export default function Gallery() {
 
       <Section title="Status">
         <div className="space-y-3">
+          <div className="flex flex-wrap items-center gap-4">
+            {(
+              [
+                [new Date().toISOString(), 4],
+                ["2026-10-01T00:00:00Z", 0],
+                [null, 0],
+              ] as const
+            ).map(([last, n]) => (
+              <span key={String(last)} className="inline-flex items-center gap-2">
+                <PlatformIcon provider="slack" />
+                <ChannelStateWord
+                  channel={{
+                    id: "c",
+                    team_id: "t",
+                    provider: "slack",
+                    name: "Acme Slack",
+                    takes_reply_url: false,
+                    last_message_at: last,
+                    sessions_24h: n,
+                  }}
+                  readsAll
+                />
+              </span>
+            ))}
+          </div>
           <div className="flex flex-wrap items-center gap-4">
             {RUN_STATES.map((s) => (
               <StatusPill key={s} status={s} />

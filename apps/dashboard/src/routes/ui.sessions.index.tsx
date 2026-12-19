@@ -1,28 +1,18 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { createFileRoute } from "@tanstack/react-router";
 
 import { listChannels, listSessions } from "@/api";
 import { nextCursorOf } from "@/api/client";
 import { useCurrentTeam } from "@/api/session";
 import { useTeamSummary } from "@/api/summary";
-import type { ListedSession, RunStatus } from "@/api/types";
-import { Time } from "@/components/facts";
+import type { RunStatus } from "@/api/types";
 import { Filter } from "@/components/filter";
+import { SessionTable } from "@/components/session-table";
 import { ErrorState } from "@/components/states";
-import { StatusPill } from "@/components/status";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
 import { EmptyState, LoadMore, PageHeader } from "@/components/ui-bits";
 import { count, RUN_STATUSES, STATUS_WORDS } from "@/lib/runs";
-import { sessionName } from "@/lib/sessions";
 
 type SessionsSearch = { channel?: string | undefined; run?: RunStatus | undefined };
 
@@ -178,80 +168,5 @@ function Sessions() {
         </div>
       )}
     </div>
-  );
-}
-
-function SessionTable({ sessions }: { sessions: ListedSession[] }) {
-  const navigate = useNavigate();
-  return (
-    <Table stack="md" aria-label="Sessions in this team">
-      <TableHeader>
-        <tr>
-          <TableHead>Session</TableHead>
-          <TableHead>Channel</TableHead>
-          <TableHead>With</TableHead>
-          <TableHead>Last message</TableHead>
-          <TableHead>Latest run</TableHead>
-          <TableHead>Last active</TableHead>
-        </tr>
-      </TableHeader>
-      <TableBody>
-        {sessions.map((s) => (
-          <TableRow
-            key={s.id}
-            onOpen={() =>
-              void navigate({ to: "/ui/sessions/$sessionId", params: { sessionId: s.id } })
-            }
-          >
-            {/* The name and the last message share the width the others leave,
-                three parts to two, each cut to a line: a long first question
-                must not push the row past the frame. */}
-            <TableCell className="sm:w-3/5 sm:max-w-0 stacked:w-auto stacked:max-w-none">
-              <span className="flex min-w-0 items-baseline gap-2">
-                <Link
-                  to="/ui/sessions/$sessionId"
-                  params={{ sessionId: s.id }}
-                  tabIndex={-1}
-                  title={sessionName(s)}
-                  className="truncate font-medium hover:underline"
-                >
-                  {sessionName(s)}
-                </Link>
-                <span className="shrink-0 text-xs text-muted-foreground">{s.kind}</span>
-              </span>
-            </TableCell>
-            {/* Bounded on the span: a cell's own max-width is not honoured in an
-                auto-layout table. */}
-            <TableCell label="Channel" className="text-muted-foreground">
-              <span className="block max-w-[16ch] truncate stacked:max-w-none">
-                {s.channel_name ?? "None"}
-              </span>
-            </TableCell>
-            <TableCell label="With">
-              <span className="block max-w-[16ch] truncate stacked:max-w-none">
-                {s.participant ?? "—"}
-              </span>
-            </TableCell>
-            <TableCell
-              label="Last message"
-              className="text-muted-foreground sm:w-2/5 sm:max-w-0 stacked:w-auto stacked:max-w-none"
-            >
-              {/* A stranger's words: text, cut to a line. */}
-              <span className="block min-w-0 truncate">{s.last_message ?? "Nothing said yet"}</span>
-            </TableCell>
-            <TableCell label="Latest run" className="whitespace-nowrap">
-              {s.latest_run_status ? (
-                <StatusPill status={s.latest_run_status} />
-              ) : (
-                <span className="text-xs text-muted-foreground">No run</span>
-              )}
-            </TableCell>
-            <TableCell label="Last active" className="whitespace-nowrap text-muted-foreground">
-              <Time iso={s.last_message_at} />
-            </TableCell>
-          </TableRow>
-        ))}
-      </TableBody>
-    </Table>
   );
 }

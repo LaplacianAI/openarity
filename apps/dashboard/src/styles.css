@@ -393,6 +393,14 @@
   :focus-visible {
     outline-color: var(--color-ring);
   }
+
+  /* Where focus lands when the control holding it went (lib/focus.ts,
+     LANDING): a place reading goes on from, not something to press, so no
+     ring after a pointer. A keyboard keeps its ring, to see where focus
+     went, and forced colours keep theirs. */
+  [data-focus-landing]:focus:not(:focus-visible) {
+    outline: none;
+  }
 }
 
 /* A code-mode script (components/script-card.tsx): numbered lines that wrap

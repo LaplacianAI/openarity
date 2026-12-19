@@ -30,7 +30,8 @@ shown again, and it is kept in the secret store rather than in Postgres. If the
 provider issues its own secret, pipe it in with `--secret-stdin`. `--reply-url`
 is optional; see [Replies](#replies).
 
-The dashboard does the same under **Channels → Connect channel**.
+The dashboard does the same under **Channels → Connect a channel**: the platform and the
+name, then the agent its first bot speaks for and what the platform asks for.
 
 ## A channel's bots
 
@@ -46,7 +47,9 @@ printf %s "$BOT_TOKEN" | oa channels bots add platform support \
 ```
 
 `oa channels bots list` shows a channel's bots, `update` changes one, and
-`remove` takes one away; each names the bot by its name or id. Through the
+`remove` takes one away; each names the bot by its name or id. In the
+dashboard, open the channel: its **Bots** tab lists them, **Add a bot** adds
+one, and each row's agent is changed in place, the rest from the row's menu. Through the
 API, the same is `POST /teams/{id}/channels/{channelID}/bots` and its
 neighbours.
 
@@ -102,7 +105,7 @@ printf %s "$SLACK_BOT_TOKEN" | oa channels create platform acme \
 
 Slack posts to two addresses of the channel's webhook URL, and the app must be
 told both. Each is verified with the same signing secret. With the channel's
-address `<webhook URL>` (`oa channels list -o json`, or the channel's sheet in
+address `<webhook URL>` (`oa channels list -o json`, or the bot's **Edit** in
 the dashboard):
 
 | App setting | Value |
@@ -140,7 +143,7 @@ printf %s "$BOT_TOKEN" |
     --credential-stdin bot_token
 ```
 
-In the dashboard, choose **Telegram** under **Connect channel** and paste the
+In the dashboard, choose **Telegram** under **Connect a channel** and paste the
 token.
 
 Before the channel exists, the brain asks Telegram which bot the token belongs
@@ -190,7 +193,7 @@ fetch an address on its own. A Telegram channel takes no reply URL.
 The webhook listener (`OPENARITY_WEBHOOK_BIND`) takes a `POST` at the channel's
 webhook URL: `/hooks/custom/<channel id>`, under the brain's public webhook
 address (`OPENARITY_WEBHOOK_PUBLIC_URL`). `oa channels list -o json` and the channel's
-sheet in the dashboard show the address; with no public address set, the
+**Settings** in the dashboard show the address; with no public address set, the
 dashboard shows only the path. The channel id is a routing key, not a secret. What proves a
 message is its signature.
 
@@ -281,7 +284,7 @@ When they are let in, the bot says so in the same place and asks them to send
 their message again, since the first was never kept. A sender who was never
 told they were waiting is not told they are in. Both messages are retried like
 a reply, and both are off with `oa channels update <team> <channel>
---no-notify-strangers`, or **Waiting senders** in the channel's sheet. Needs
+--no-notify-strangers`, or **Waiting senders** in the channel's **Settings**. Needs
 `channel:write`. `custom` channels send neither.
 
 In the dashboard this is **Approvals**: the people waiting across every
@@ -524,8 +527,8 @@ oa channels update platform support --no-reply-url
 `custom` channel with no reply URL takes messages in only: its runs still
 answer, in the conversation, but nothing is written to send, so no reply is
 ever given up for want of an address. In
-the dashboard, open the channel and use **Set where replies go**; the sheet
-shows it as **Replies to**. Both need `channel:write`.
+the dashboard, open the channel's **Settings** and use **Set where replies go**;
+it shows as **Replies to**. Both need `channel:write`.
 
 The address must be `http` or `https` with a host, and carry no credentials,
 query or fragment, because every member can read it. A literal private,
@@ -555,7 +558,7 @@ oa channels update platform support --reply-mode events
 oa channels update platform support --reply-mode final
 ```
 
-In the dashboard, it is **While it works** in the channel's sheet. Both need
+In the dashboard, it is **While it works** in the channel's **Settings**. Both need
 `channel:write`.
 
 Each step is a message of its own, and it stays in the conversation. A step is

@@ -28,6 +28,7 @@ export function Picker({
   search,
   searchKey,
   exclude = [],
+  unavailable = {},
   extra,
   max,
   field,
@@ -43,6 +44,11 @@ export function Picker({
   searchKey: readonly unknown[];
   /** Ids never offered, such as the agent being edited. */
   exclude?: string[];
+  /**
+   * Ids listed but not choosable, each with why: shown so a person who
+   * looks for one learns why it can't be picked, rather than that it is gone.
+   */
+  unavailable?: Record<string, string>;
   /** More on a chip, after its name. */
   extra?: (p: Picked) => ReactNode;
   /** At most this many: a pick past it drops the oldest, so 1 replaces. */
@@ -54,7 +60,13 @@ export function Picker({
    * ignored, so a pick is never chosen out of sight. The field is named by
    * its label and then by what is chosen, as a select is.
    */
-  field?: { id: string; labelId: string; placeholder: string };
+  field?: {
+    id: string;
+    labelId: string;
+    placeholder: string;
+    /** Borderless until hovered or open: for a field in a table row, where a box per row is noise. */
+    quiet?: boolean;
+  };
 }) {
   const [open, setOpen] = useState(false);
   const [typed, setTyped] = useState("");
@@ -79,6 +91,7 @@ export function Picker({
   const asField = single ? field : undefined;
   const full = max !== undefined && value.length >= max;
   const toggle = (o: Picked) => {
+    if (unavailable[o.id] !== undefined) return;
     if (chosen.has(o.id)) {
       onChange(value.filter((v) => v.id !== o.id));
       return;
@@ -160,6 +173,8 @@ export function Picker({
               aria-labelledby={`${asField.labelId} ${asField.id}-value`}
               className={cn(
                 "flex h-9 w-full items-center justify-between gap-2 rounded-md border border-input bg-transparent px-3 text-left text-sm transition-[color,border-color,box-shadow] outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50",
+                asField.quiet &&
+                  "h-8 w-auto max-w-full border-transparent px-2 hover:border-input data-[state=open]:border-ring",
                 value.length === 0 && "text-muted-foreground",
               )}
             >
@@ -219,12 +234,14 @@ export function Picker({
                   role="option"
                   tabIndex={-1}
                   aria-selected={chosen.has(o.id)}
+                  aria-disabled={unavailable[o.id] !== undefined || undefined}
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() => toggle(o)}
                   onMouseEnter={() => setActive(() => i)}
                   className={cn(
                     "flex cursor-pointer items-center gap-2 rounded px-2 py-1 text-xs",
-                    i === active && "bg-secondary",
+                    i === active && unavailable[o.id] === undefined && "bg-secondary",
+                    unavailable[o.id] !== undefined && "cursor-default text-muted-foreground",
                   )}
                 >
                   <span
@@ -236,7 +253,14 @@ export function Picker({
                   >
                     {chosen.has(o.id) ? <Check className="size-3" /> : null}
                   </span>
-                  <span className="truncate">{o.name}</span>
+                  <span className="min-w-0">
+                    <span className="block truncate">{o.name}</span>
+                    {unavailable[o.id] !== undefined ? (
+                      <span className="block truncate text-muted-foreground">
+                        {unavailable[o.id]}
+                      </span>
+                    ) : null}
+                  </span>
                 </div>
               ))}
             </div>

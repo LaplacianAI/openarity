@@ -215,6 +215,67 @@ export type ListedChannel = Channel & {
   last_message_at: string | null;
   /** Its sessions with a message in the last 24 hours, on the brain's clock. */
   sessions_24h: number;
+  /** How many bots it has; 0 for custom and the dashboard. Optional: a brain from before bots sends none. */
+  bot_count?: number;
+  /** The agents of its first three bots, oldest first. */
+  bot_agents?: string[];
+};
+
+/**
+ * GET /teams/{id}/channels/{channelID}/bots: one identity on the channel's
+ * platform (a Slack app, a Telegram bot, a WhatsApp word) that speaks for one
+ * agent. The first carries the channel's id and goes only with the channel.
+ */
+export type Bot = {
+  id: string;
+  channel_id: string;
+  team_id: string;
+  provider: string;
+  name: string;
+  agent_id: string;
+  agent_name: string;
+  answers_in: AnswersIn;
+  /** The word a message must hold to ask it (WhatsApp); null is none. */
+  trigger_word: string | null;
+  /** Its own user on the platform; null until known. */
+  bot_ref: string | null;
+  /** Where the platform posts to it; absent with no public webhook address. */
+  hook_url?: string;
+  first: boolean;
+  created_at: string;
+};
+
+/**
+ * POST and PATCH of a bot. `signing_secret` is present only when the brain
+ * generated it, and only in this response; `connected` is whether the brain
+ * pointed the platform at the bot itself.
+ */
+export type AddedBot = Bot & {
+  connected: boolean;
+  warnings?: string[];
+  signing_secret?: string;
+};
+
+/** POST /teams/{id}/channels/{channelID}/bots. Left out, `name` is the agent's. */
+export type AddBotRequest = {
+  agent_id: string;
+  name?: string;
+  answers_in?: AnswersIn;
+  trigger_word?: string;
+  credentials?: Record<string, string>;
+  signing_secret?: string;
+};
+
+/** PATCH /teams/{id}/channels/{channelID}/bots/{botID}: what is sent changes, the rest stays. */
+export type UpdateBotRequest = {
+  agent_id?: string;
+  name?: string;
+  answers_in?: AnswersIn;
+  /** `""` takes the word away. */
+  trigger_word?: string;
+  credentials?: Record<string, string>;
+  /** Only with new credentials. */
+  signing_secret?: string;
 };
 
 /**

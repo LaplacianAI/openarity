@@ -28,6 +28,7 @@ export function ChannelAgentField({
   hint,
   label = "Answered by",
   exclude,
+  unavailable,
 }: {
   teamId: string;
   value: Picked | null;
@@ -35,6 +36,7 @@ export function ChannelAgentField({
   hint: string;
   label?: string;
   exclude?: string[];
+  unavailable?: Record<string, string>;
 }) {
   const id = useId();
   const known = useAgentsKnown(teamId);
@@ -59,6 +61,7 @@ export function ChannelAgentField({
           value={value}
           onChange={onChange}
           exclude={exclude}
+          unavailable={unavailable}
           field={{ id, labelId: `${id}-label` }}
         />
         <p className="text-xs text-muted-foreground">{hint}</p>

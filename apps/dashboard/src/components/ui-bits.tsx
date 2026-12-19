@@ -1,9 +1,10 @@
 import { Link } from "@tanstack/react-router";
 import { CircleArrowUp, CircleHelp } from "lucide-react";
 import { Popover } from "radix-ui";
-import type { ReactNode } from "react";
+import { type ReactNode, useLayoutEffect, useRef } from "react";
 
 import { Button } from "@/components/ui/button";
+import { useFocusRescue } from "@/lib/focus";
 import { cn } from "@/lib/utils";
 
 /**
@@ -78,15 +79,37 @@ export function LoadMore({
   onClick: () => void;
   loadedLabel: string;
 }) {
+  // Focus on Load more is kept while the page reads: the button is greyed,
+  // then gone when the list has ended. Once the read ends, focus that fell
+  // goes back to the button, or to the line saying the list has ended
+  // (lib/focus.ts); a read that ends releases it, so a later one moves nothing.
+  const rescue = useFocusRescue<HTMLDivElement>();
+  const button = useRef<HTMLButtonElement>(null);
+  const end = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    if (!loading) rescue.settle(() => (hasMore ? button.current : end.current));
+  }, [loading, hasMore, rescue]);
   return (
-    <div className="flex items-center justify-between gap-3 pt-3 text-xs text-muted-foreground">
+    <div
+      ref={rescue.own}
+      className="flex items-center justify-between gap-3 pt-3 text-xs text-muted-foreground"
+    >
       <span>{loadedLabel}</span>
       {hasMore ? (
-        <Button variant="outline" size="sm" onClick={onClick} disabled={loading}>
+        <Button
+          ref={button}
+          variant="outline"
+          size="sm"
+          onClick={() => {
+            rescue.arm();
+            onClick();
+          }}
+          disabled={loading}
+        >
           {loading ? "Loading…" : "Load more"}
         </Button>
       ) : (
-        <span>End of list</span>
+        <span ref={end}>End of list</span>
       )}
     </div>
   );

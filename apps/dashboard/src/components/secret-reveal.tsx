@@ -7,6 +7,7 @@ import { Check, Copy } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 
 /**
  * Copies the text, or says it could not: the clipboard is refused on a plain
@@ -59,7 +60,21 @@ function CopyButton({ text, what, select }: { text: string; what: string; select
   );
 }
 
-function Line({ label, value, what }: { label: string; value: string; what: string }) {
+/**
+ * One value to copy once, labelled, with its copy button: a secret, an
+ * address, or a command, which keeps its lines (pre).
+ */
+export function SecretLine({
+  label,
+  value,
+  what,
+  pre = false,
+}: {
+  label: string;
+  value: string;
+  what: string;
+  pre?: boolean;
+}) {
   const code = useRef<HTMLElement>(null);
   const select = () => {
     const el = code.current;
@@ -76,7 +91,10 @@ function Line({ label, value, what }: { label: string; value: string; what: stri
       <div className="flex flex-wrap items-center gap-2">
         <code
           ref={code}
-          className="min-w-0 flex-1 break-all rounded bg-secondary px-2 py-1 font-mono text-xs"
+          className={cn(
+            "min-w-0 flex-1 break-all rounded bg-secondary px-2 py-1 font-mono text-xs",
+            pre && "whitespace-pre-wrap",
+          )}
         >
           {value}
         </code>
@@ -101,8 +119,8 @@ export function SecretReveal({
       className="space-y-3 rounded-lg bg-surface px-4 py-3 duration-200 ease-out animate-in fade-in-0 motion-safe:slide-in-from-bottom-1"
     >
       <p className="text-sm font-medium">Shown this once. Copy it now: it cannot be shown again.</p>
-      {url ? <Line label="Its address" value={url} what="address" /> : null}
-      <Line label="Its secret" value={secret} what="secret" />
+      {url ? <SecretLine label="Its address" value={url} what="address" /> : null}
+      <SecretLine label="Its secret" value={secret} what="secret" />
       <div className="space-y-1 text-xs text-muted-foreground">
         <p>
           On GitHub: Settings › Webhooks › Add webhook. Paste the address as the payload URL, choose

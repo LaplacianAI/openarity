@@ -184,13 +184,49 @@ agent's own page are for creating and editing one: its instructions, pattern,
 model, grants and delegation. Saving replaces the whole agent. The page also
 deletes it.
 
-**Skills**, **MCP servers** and **Channels** are tables too, and a row opens a
-sheet. A skill's sheet shows its description, source and files, and which agents
-hold it; adding one uploads a folder or zip, or imports from a repository. A
+**Skills** and **MCP servers** are tables too, and a row opens a sheet. A
+skill's sheet shows its description, source and files, and which agents hold
+it; adding one uploads a folder or zip, or imports from a repository. A
 server's sheet shows its tools, when discovery was last tried and why it failed,
 and has **Discover** to ask it again; its credentials are references into the
-secret store, never the secret. A channel's sheet shows its webhook address and
-**Replies to**, and lets you set where replies go or stop them.
+secret store, never the secret.
+
+**Channels** lists each connected account with the agents its bots speak for
+(the first three, then how many more), who waits to be let in, and when it last
+carried a message. Once the team has channels on more than one platform, a chip
+per platform filters the list, and the filter is in the address
+(`/ui/channels?platform=slack`), so a filtered list can be linked; a link with a
+filter shows the chips to clear it. A row opens the channel's own page. **Bots**
+comes first: each bot, the agent it speaks for (changed in place), where it
+answers and, on WhatsApp, its word; **Add a bot** adds one, and a row's menu
+edits it, gives it a new token or removes it. **People** shows who waits on the
+channel and who is let in, **Chats** the conversations on it that you may open,
+and **Settings** its webhook address, **Replies to**, what strangers are told
+and **Disconnect**. The tab is in the address too (`?tab=people`). A custom
+webhook has no bots, so its page opens on **Settings**, which holds the agent
+that answers it, then **Chats** and **People**; the dashboard's own channel has
+only **Settings** and **Chats**, as everyone who writes there signed in. A list
+that can't be read says why in its place, with a way to try again; one that
+can't be read again keeps what it shows and says so above it, empty or not, and
+a **Load more** that fails says so below, where **Load more** tries that page
+again. Each says why: what the brain said, or that it couldn't be reached.
+These are said politely to a screen reader, not as alerts, and a retry that
+works leaves focus on the list it read. While connecting a channel or
+adding a bot, the sheet stays open until the brain answers, so a secret it
+shows once is never lost. When the team's members can't be read, whom a
+sender speaks as is *Not known*, and editing them can't move them to someone
+else until the members are read; the edit says so, as it does while they are
+still being read.
+
+What the list and the page show depends on what you may do. Who waits, and
+**People**, need `channel:read`; without it the count is a dash. On **People**,
+**Let in** and editing or removing someone let in need `sender:approve`;
+changing their role or a channel user's name is part of that edit, so it needs
+`membership:write` as well. Whether
+a channel is receiving or quiet, and **Never** or *no messages yet*, need
+`session:read_all`, as the brain counts only the conversations you may open.
+Adding, changing and removing bots, and every change under **Settings**, need
+`channel:write`.
 
 **Builder** is a conversation with the team's builder: say what agents, MCP
 servers or skills you want, answer what it asks, and apply what it proposes.

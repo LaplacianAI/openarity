@@ -1,20 +1,20 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { toast } from "sonner";
 
 import {
   approveSender,
   listApprovedSenders,
   listChannels,
-  listMembers,
   removeSender,
   updateMember,
 } from "@/api";
 import { nextCursorOf } from "@/api/client";
-import type { ApprovedSender, ListedChannel, Member } from "@/api/types";
+import { type Members, useTeamMembers } from "@/api/members";
+import type { ApprovedSender, ListedChannel } from "@/api/types";
 import { Time } from "@/components/facts";
+import { RefreshFailed, Settled } from "@/components/query-state";
 import { Field } from "@/components/registry-bits";
-import { ErrorState } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -32,7 +32,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Skeleton } from "@/components/ui/skeleton";
 import {
   Table,
   TableBody,
@@ -59,65 +58,71 @@ export function LetIn({
   canRemove: boolean;
   canManage?: boolean;
 }) {
-  // Every member may read the team's members, so who each sender is bound to
-  // is known whether or not the reader may approve.
-  const members = useQuery({
-    queryKey: ["members", teamId],
-    queryFn: () => listMembers(teamId),
-  });
+  // Who each sender is bound to is known whether or not the reader may approve.
+  const { read: membersRead, members } = useTeamMembers(teamId);
   const channels = useQuery({
     queryKey: ["channels", teamId, "let-in"],
     queryFn: () => listChannels(teamId),
   });
 
-  if (channels.isPending) {
-    return <Skeleton className="h-12 w-full" />;
-  }
-  if (channels.isError) {
-    return (
-      <ErrorState
-        what="the team's channels"
-        error={channels.error}
-        onRetry={() => channels.refetch()}
-      />
-    );
-  }
-  if (channels.data.items.length === 0) {
-    return (
-      <EmptyState
-        title="No channels yet"
-        body="Someone is let in on a channel, so with none there is no one to list."
-      />
-    );
-  }
   return (
     <div className="space-y-8">
-      {channels.data.items.map((c) => (
-        <OnChannel
-          key={c.id}
-          teamId={teamId}
-          channel={c}
-          members={members.data?.items ?? null}
-          canRemove={canRemove}
-          canManage={canManage}
-        />
-      ))}
+      <Settled query={channels} what="the team's channels" loading="Loading channels" rows={1}>
+        {(data) =>
+          data.items.length === 0 ? (
+            <EmptyState
+              title="No channels yet"
+              body="Someone is let in on a channel, so with none there is no one to list."
+            />
+          ) : (
+            <>
+              <RefreshFailed query={membersRead} what="the team's members, who senders speak as" />
+              {data.items.map((c) => (
+                <OnChannel
+                  key={c.id}
+                  teamId={teamId}
+                  channel={c}
+                  members={members}
+                  canRemove={canRemove}
+                  canManage={canManage}
+                />
+              ))}
+            </>
+          )
+        }
+      </Settled>
     </div>
   );
 }
 
-function OnChannel({
+/** Whom a sender speaks as, by name: what the list and the edit dialog both say. */
+function speaksAs(s: ApprovedSender, members: Members): string {
+  if (s.name) return s.name;
+  // Until the members are read, nobody is called gone; if they can't be,
+  // whom a sender speaks as is not known, which the page says above.
+  if (members.known === "unread" || members.known === "off") return "Not known";
+  if (members.known === "reading") return "…";
+  const m = members.items.find((x) => x.user_id === s.user_id);
+  return m ? (m.email ?? m.name ?? m.subject) : "Someone no longer in the team";
+}
+
+/** Who is let in on one channel, as whom, with the way to change that or stop it. */
+export function OnChannel({
   teamId,
   channel,
   members,
   canRemove,
   canManage,
+  heading = true,
 }: {
   teamId: string;
   channel: ListedChannel;
-  members: Member[] | null;
+  /** The team's members, as far as they are known. */
+  members: Members;
   canRemove: boolean;
   canManage: boolean;
+  /** Whether to head the list with the channel's name: not on the channel's own page. */
+  heading?: boolean;
 }) {
   const [removing, setRemoving] = useState<ApprovedSender | null>(null);
   const [editing, setEditing] = useState<ApprovedSender | null>(null);
@@ -127,97 +132,91 @@ function OnChannel({
     initialPageParam: null as string | null,
     getNextPageParam: nextCursorOf,
   });
-  const rows = senders.data?.pages.flatMap((p) => p.items) ?? [];
-  // Until the members are read, nobody is called gone.
-  const who = (s: ApprovedSender) => {
-    if (s.name) return s.name;
-    if (members === null) return "…";
-    const m = members.find((x) => x.user_id === s.user_id);
-    return m ? (m.email ?? m.name ?? m.subject) : "Someone no longer in the team";
-  };
   const id = `let-in-${channel.id}`;
 
   return (
     <section aria-labelledby={id} className="space-y-3">
-      <h2 id={id} className="text-base font-medium">
-        {channel.name}
+      <h2 id={id} className={heading ? "text-base font-medium" : "sr-only"}>
+        {heading ? channel.name : `Let in on ${channel.name}`}
       </h2>
-      {senders.isPending ? (
-        <Skeleton className="h-10 w-full" />
-      ) : senders.isError ? (
-        <ErrorState
-          what={`who is let in on ${channel.name}`}
-          error={senders.error}
-          onRetry={() => senders.refetch()}
-        />
-      ) : rows.length === 0 ? (
-        <p className="text-sm text-muted-foreground">No one has been let in on this channel.</p>
-      ) : (
-        <div>
-          <Table aria-label={`Let in on ${channel.name}`}>
-            <TableHeader>
-              <tr>
-                <TableHead>Sender</TableHead>
-                <TableHead>Speaks as</TableHead>
-                <TableHead>Role</TableHead>
-                <TableHead>Let in</TableHead>
-                {canRemove ? (
-                  <TableHead>
-                    <span className="sr-only">Edit or remove</span>
-                  </TableHead>
-                ) : null}
-              </tr>
-            </TableHeader>
-            <TableBody>
-              {rows.map((s) => (
-                <TableRow key={s.sender_ref} data-sender={s.sender_ref}>
-                  <TableCell>
-                    <Mono className="block truncate">{s.sender_ref}</Mono>
-                  </TableCell>
-                  <TableCell label="Speaks as">
-                    {who(s)}
-                    {s.channel_user ? (
-                      <span className="ml-1.5 text-xs text-muted-foreground">their own</span>
+      <Settled
+        query={senders}
+        what={`who is let in on ${channel.name}`}
+        loading={`Loading who is let in on ${channel.name}`}
+        rows={1}
+      >
+        {(data) => {
+          const all = data.pages.flatMap((p) => p.items);
+          return all.length === 0 ? (
+            <p className="text-sm text-muted-foreground">No one has been let in on this channel.</p>
+          ) : (
+            <div>
+              <Table aria-label={`Let in on ${channel.name}`}>
+                <TableHeader>
+                  <tr>
+                    <TableHead>Sender</TableHead>
+                    <TableHead>Speaks as</TableHead>
+                    <TableHead>Role</TableHead>
+                    <TableHead>Let in</TableHead>
+                    {canRemove ? (
+                      <TableHead>
+                        <span className="sr-only">Edit or remove</span>
+                      </TableHead>
                     ) : null}
-                  </TableCell>
-                  <TableCell label="Role" className="whitespace-nowrap">
-                    {s.role || <span className="text-muted-foreground">not in the team</span>}
-                  </TableCell>
-                  <TableCell label="Let in" className="whitespace-nowrap text-muted-foreground">
-                    <Time iso={s.created_at} />
-                  </TableCell>
-                  {canRemove ? (
-                    <TableCell className="text-right stacked:justify-end">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        aria-label={`Edit ${s.sender_ref}`}
-                        onClick={() => setEditing(s)}
-                      >
-                        Edit
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        aria-label={`Remove ${s.sender_ref}`}
-                        onClick={() => setRemoving(s)}
-                      >
-                        Remove
-                      </Button>
-                    </TableCell>
-                  ) : null}
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-          <LoadMore
-            hasMore={Boolean(senders.hasNextPage)}
-            loading={senders.isFetchingNextPage}
-            onClick={() => senders.fetchNextPage()}
-            loadedLabel={`${rows.length} let in`}
-          />
-        </div>
-      )}
+                  </tr>
+                </TableHeader>
+                <TableBody>
+                  {all.map((s) => (
+                    <TableRow key={s.sender_ref} data-sender={s.sender_ref}>
+                      <TableCell>
+                        <Mono className="block truncate">{s.sender_ref}</Mono>
+                      </TableCell>
+                      <TableCell label="Speaks as">
+                        {speaksAs(s, members)}
+                        {s.channel_user ? (
+                          <span className="ml-1.5 text-xs text-muted-foreground">their own</span>
+                        ) : null}
+                      </TableCell>
+                      <TableCell label="Role" className="whitespace-nowrap">
+                        {s.role || <span className="text-muted-foreground">not in the team</span>}
+                      </TableCell>
+                      <TableCell label="Let in" className="whitespace-nowrap text-muted-foreground">
+                        <Time iso={s.created_at} />
+                      </TableCell>
+                      {canRemove ? (
+                        <TableCell className="text-right stacked:justify-end">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            aria-label={`Edit ${s.sender_ref}`}
+                            onClick={() => setEditing(s)}
+                          >
+                            Edit
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            aria-label={`Remove ${s.sender_ref}`}
+                            onClick={() => setRemoving(s)}
+                          >
+                            Remove
+                          </Button>
+                        </TableCell>
+                      ) : null}
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+              <LoadMore
+                hasMore={Boolean(senders.hasNextPage)}
+                loading={senders.isFetchingNextPage}
+                onClick={() => senders.fetchNextPage()}
+                loadedLabel={`${all.length} let in`}
+              />
+            </div>
+          );
+        }}
+      </Settled>
       {canRemove ? (
         <>
           <RemoveSender
@@ -231,7 +230,7 @@ function OnChannel({
             teamId={teamId}
             channel={channel}
             sender={editing}
-            members={members ?? []}
+            members={members}
             canManage={canManage}
             onClose={() => setEditing(null)}
           />
@@ -257,6 +256,8 @@ function RemoveSender({
     mutationFn: (s: ApprovedSender) => removeSender(teamId, channel.id, s.sender_ref),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["approved", teamId, channel.id] });
+      // Whoever writes again waits once more: the queues are read again too.
+      void qc.invalidateQueries({ queryKey: ["pending", teamId] });
       toast.success(`No longer let in on ${channel.name}`);
       close();
     },
@@ -321,22 +322,37 @@ function EditSender({
   teamId: string;
   channel: ListedChannel;
   sender: ApprovedSender | null;
-  members: Member[];
+  members: Members;
   canManage: boolean;
   onClose: () => void;
 }) {
   const qc = useQueryClient();
   const current = sender?.channel_user ? THEIR_OWN : (sender?.user_id ?? "");
-  const [speaksAs, setSpeaksAs] = useState(current);
+  const [speaksAsNow, setSpeaksAs] = useState(current);
   const [role, setRole] = useState(sender?.role ?? "");
   const [name, setName] = useState(sender?.name ?? "");
-  const moving = speaksAs !== current;
-  const people = members.filter((m) => !m.channel_user);
+  const moving = speaksAsNow !== current;
+  const people = members.known === "read" ? members.items.filter((m) => !m.channel_user) : [];
+  // Whom they speak as now is always offered, by name, even when the list
+  // doesn't hold them (not read, or gone), so the choice is never blank.
+  const listedNow =
+    sender !== null && !sender.channel_user && people.some((m) => m.user_id === current);
+  // Why the members can't be chosen from yet, if they can't: then whom
+  // they speak as can't be changed here, and the dialog says so.
+  const held =
+    members.known === "reading"
+      ? "The team's members are still being read; whom they speak as can be changed once they are."
+      : members.known === "read"
+        ? null
+        : members.known === "off"
+          ? "The team's members aren't read here, so whom they speak as can't be changed here."
+          : "The team's members couldn't be read, so they can't be moved to someone else here.";
+  const noteId = useId();
 
   const save = useMutation({
     mutationFn: async (s: ApprovedSender) => {
       if (moving) {
-        await approveSender(teamId, channel.id, s.sender_ref, { user_id: speaksAs });
+        await approveSender(teamId, channel.id, s.sender_ref, { user_id: speaksAsNow });
         return;
       }
       const change: { role?: string; name?: string } = {};
@@ -365,13 +381,21 @@ function EditSender({
         </DialogHeader>
         <div className="space-y-4">
           <Field label="Speaks as" htmlFor="edit-speaks-as">
-            <Select value={speaksAs} onValueChange={setSpeaksAs}>
-              <SelectTrigger id="edit-speaks-as" aria-label="Speaks as" className="w-full">
+            <Select value={speaksAsNow} onValueChange={setSpeaksAs} disabled={held !== null}>
+              <SelectTrigger
+                id="edit-speaks-as"
+                aria-label="Speaks as"
+                aria-describedby={held ? noteId : undefined}
+                className="w-full"
+              >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
                 {sender?.channel_user ? (
                   <SelectItem value={THEIR_OWN}>Their own: {sender.name}</SelectItem>
+                ) : null}
+                {sender && !sender.channel_user && !listedNow ? (
+                  <SelectItem value={current}>{speaksAs(sender, members)}</SelectItem>
                 ) : null}
                 {people.map((m) => (
                   <SelectItem key={m.user_id} value={m.user_id}>
@@ -381,6 +405,11 @@ function EditSender({
               </SelectContent>
             </Select>
           </Field>
+          {held ? (
+            <p id={noteId} className="text-sm text-muted-foreground">
+              {held}
+            </p>
+          ) : null}
           {moving && sender?.channel_user ? (
             <p role="alert" className="text-sm text-failed">
               {sender.name}'s own identity is deleted, with anything they own.

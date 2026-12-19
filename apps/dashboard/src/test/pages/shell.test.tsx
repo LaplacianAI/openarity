@@ -2,10 +2,11 @@ import { createRoute } from "@tanstack/react-router";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
-import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished } from "vitest";
 
 import { useCurrentTeam } from "@/api/session";
 import { brain, showAt, TEAM, team } from "@/test/brain";
+import { stubScroll } from "@/test/helpers";
 
 const { Route: UiRoute } = await import("@/routes/ui");
 
@@ -272,9 +273,8 @@ const OTHER = "8a2c9e10-3b4d-4f5e-8a6b-7c8d9e0f1a2b";
 /** Two teams, the first current, and the shell open at `at`. */
 function twoTeams(at: string) {
   window.sessionStorage.removeItem("openarity.team");
-  Element.prototype.scrollIntoView = vi.fn();
+  stubScroll();
   onTestFinished(() => {
-    delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
     window.sessionStorage.removeItem("openarity.team");
   });
   widths(true, true);

@@ -48,9 +48,19 @@ function telling(error: ApiError): string | undefined {
   return said === "" || said.toLowerCase() === "forbidden" ? undefined : said;
 }
 
-function reason(error: unknown): string | null {
-  if (error instanceof Error && error.message.trim() !== "") return error.message;
-  return null;
+/**
+ * Why a read failed, as a sentence to follow what failed: the brain's own
+ * words when it answered ("The brain said: the database went away."), and
+ * the failure's when it didn't ("The request could not reach the brain.").
+ * Null when there is nothing to say.
+ */
+export function reasonOf(error: unknown): string | null {
+  if (!(error instanceof Error)) return null;
+  const said = error.message.trim();
+  if (said === "") return null;
+  const sentence = /[.!?]$/.test(said) ? said : `${said}.`;
+  if (error instanceof ApiError) return `The brain said: ${sentence}`;
+  return sentence.charAt(0).toUpperCase() + sentence.slice(1);
 }
 
 /**
@@ -68,6 +78,7 @@ export function ErrorState({
   onRetry,
   retrying = false,
   permission,
+  live = true,
   className,
 }: {
   /** What failed to load, as a phrase: "the agents", "this run's steps". */
@@ -77,6 +88,11 @@ export function ErrorState({
   retrying?: boolean;
   /** The permission the read needs, named when the brain refuses it. */
   permission?: string;
+  /**
+   * Whether it says itself, as an alert. False when it is drawn inside a
+   * live region of its caller's, which says it: a second would repeat it.
+   */
+  live?: boolean;
   className?: string;
 }) {
   if (error instanceof ApiError && error.status === 403) {
@@ -92,10 +108,10 @@ export function ErrorState({
   if (error instanceof ApiError && error.status === 404) {
     return <NotHereState what={what} className={className} />;
   }
-  const why = reason(error);
+  const why = reasonOf(error);
   return (
     <div
-      role="alert"
+      role={live ? "alert" : undefined}
       className={cn(
         "flex flex-col items-start gap-3 rounded-lg bg-failed/6 px-4 py-4 text-sm sm:flex-row sm:items-center",
         className,

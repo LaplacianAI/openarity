@@ -1,9 +1,10 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { setToken } from "@/api/token";
 import { brain, pageOf, STAMP, showAt, TEAM, team } from "@/test/brain";
+import { stubScroll } from "@/test/helpers";
 
 const { Route: RunsRoute } = await import("@/routes/ui.runs.index");
 const { Route: SessionRoute } = await import("@/routes/ui.sessions.$sessionId");
@@ -69,13 +70,6 @@ function at(path: string) {
 function lastAsked(seen: { path: string }[]): URL {
   const asked = seen.filter((s) => s.path.startsWith(`/teams/${TEAM}/runs`));
   return new URL(asked.at(-1)?.path ?? "", "http://brain.test");
-}
-
-function stubScroll() {
-  Element.prototype.scrollIntoView = vi.fn();
-  onTestFinished(() => {
-    delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
-  });
 }
 
 describe("the team's runs", () => {

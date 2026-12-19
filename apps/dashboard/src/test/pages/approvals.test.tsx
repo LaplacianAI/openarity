@@ -1,12 +1,16 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { QueryClient } from "@tanstack/react-query";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { setToken } from "@/api/token";
 import { brain, pageOf, showAt, TEAM, team } from "@/test/brain";
+import { axeProblems, failedLines, stubScroll } from "@/test/helpers";
 
 const { Route } = await import("@/routes/ui.approvals");
+const { Route: ChannelsRoute } = await import("@/routes/ui.channels.index");
 await pageOf(Route);
+await pageOf(ChannelsRoute);
 
 /** The page under a router: which list it shows is in the URL. */
 function at(path = "/ui/approvals") {
@@ -65,14 +69,6 @@ const queue = {
     },
   },
 };
-
-/** A Radix select scrolls its highlighted option into view, which jsdom lacks. */
-function stubScroll() {
-  Element.prototype.scrollIntoView = vi.fn();
-  onTestFinished(() => {
-    delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
-  });
-}
 
 function rowOf(name: string): HTMLElement {
   return screen.getByText(name).closest("tr") as HTMLElement;
@@ -168,7 +164,7 @@ it("approves a sender on their own channel, and reads the queue and the count ag
   expect(JSON.parse(String(post?.body))).toEqual({ sender_ref: "U02DEF", user_id: "u-chen" });
 
   await waitFor(() => {
-    const after = seen.slice(seen.indexOf(post as never));
+    const after = seen.slice(seen.findIndex((s) => s.method === "POST"));
     expect(after.some((s) => s.path.includes("/senders/pending"))).toBe(true);
     expect(after.some((s) => s.path.endsWith("/summary"))).toBe(true);
   });
@@ -296,10 +292,16 @@ it("says why the queue could not be read, and reads it again on request", async 
   });
   at();
 
-  expect(await screen.findByRole("alert")).toHaveTextContent("the store is down");
+  const why = (await screen.findByText(/Couldn't load who is waiting/)).closest(
+    "[role=status]",
+  ) as HTMLElement;
+  expect(why).toHaveTextContent("the store is down");
   fail = false;
-  await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await userEvent.click(within(why).getByRole("button", { name: "Try again" }));
   expect(await screen.findByText("No one is waiting")).toBeInTheDocument();
+  // Focus goes to the tab it read again, never to the page.
+  expect(document.activeElement).not.toBe(document.body);
+  expect(document.activeElement).toContainElement(screen.getByText("No one is waiting"));
 });
 
 /* ---------------------------------------------------------------- let in */
@@ -520,4 +522,344 @@ it("shows the brain's refusal in the sheet, and stays", async () => {
   await userEvent.click(within(sheet).getByRole("button", { name: "Save" }));
 
   expect(await within(sheet).findByRole("alert")).toHaveTextContent("last admin keeps their role");
+});
+
+/* ------------------------------------------------- let in, read and again */
+
+it("says so while the team's channels are read for who is let in", async () => {
+  brain({
+    ...team(["channel:read"]),
+    ...queue,
+    ...letIn,
+    "GET /teams/{id}/channels": () => new Promise<never>(() => {}),
+  });
+  at("/ui/approvals?show=let-in");
+  expect(await screen.findByRole("status", { name: "Loading channels" })).toBeInTheDocument();
+});
+
+// A read that fails again keeps what it read, and an Edit open on it; a line
+// above says it could not be refreshed.
+it("keeps who is let in, and an open Edit, when a later read fails", async () => {
+  let down = false;
+  const failing = (ok: (r: { path: string }) => object) => (r: { path: string }) =>
+    down ? { status: 500, text: "the database went away" } : ok(r);
+  brain({
+    ...team(["channel:read", "sender:approve", "membership:write"]),
+    ...queue,
+    ...guestLetIn,
+    "GET /teams/{id}/channels": failing(() => letIn["GET /teams/{id}/channels"]),
+    "GET /teams/{id}/channels/{cid}/senders": failing(
+      guestLetIn["GET /teams/{id}/channels/{cid}/senders"],
+    ),
+  });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  showAt("/ui/approvals?show=let-in", [["/ui/approvals", Route]], false, client);
+  await userEvent.click(await screen.findByRole("button", { name: "Edit 919800000001" }));
+  const sheet = await screen.findByRole("dialog");
+
+  down = true;
+  await act(() => client.refetchQueries());
+  await waitFor(() => expect(failedLines(true).length).toBeGreaterThanOrEqual(2));
+  expect(sheet).toBeInTheDocument();
+  expect(screen.getByText("919800000001", { ignore: "[role=dialog] *" })).toBeInTheDocument();
+  const said = failedLines(true);
+  expect(said).toEqual(
+    expect.arrayContaining([
+      expect.stringContaining("Couldn't refresh the team's channels"),
+      expect.stringContaining("Couldn't refresh who is let in on sales"),
+    ]),
+  );
+});
+
+it("says when the team's members can't be read", async () => {
+  brain({
+    ...team(["channel:read"]),
+    ...queue,
+    ...letIn,
+    "GET /teams/{id}/members": { status: 500, text: "the directory is down" },
+  });
+  at("/ui/approvals?show=let-in");
+  expect(
+    await screen.findByText(/Couldn't read the team's members, who senders speak as\./),
+  ).toBeInTheDocument();
+});
+
+/* ------------------------------------------------ waiting, read and again */
+
+// Letting someone in here reads the queues again, the channel list's counts
+// with them: back on the list, the one let in is no longer counted.
+it("counts one fewer waiting on the channel list once someone is let in", async () => {
+  stubScroll();
+  let approved = false;
+  brain({
+    ...team(["channel:read", "sender:approve"]),
+    ...queue,
+    [QUEUE]: () => ({
+      body: {
+        items: approved
+          ? [waiting("U01ABC", "Asha", "sales", 50 * HOUR)]
+          : [
+              waiting("U01ABC", "Asha", "sales", 50 * HOUR),
+              waiting("U02DEF", "Bala", "support", 3 * HOUR),
+            ],
+      },
+    }),
+    "GET /teams/{id}/channels": {
+      body: {
+        items: [
+          {
+            id: "id-support",
+            team_id: TEAM,
+            provider: "slack",
+            name: "support",
+            last_message_at: null,
+            sessions_24h: 0,
+            bot_count: 1,
+            bot_agents: ["Scout"],
+          },
+        ],
+      },
+    },
+    "POST /teams/{id}/channels/{cid}/senders": () => {
+      approved = true;
+      return { status: 201, body: {} };
+    },
+  });
+  const router = showAt("/ui/channels/", [
+    ["/ui/approvals", Route],
+    ["/ui/channels/", ChannelsRoute],
+  ]);
+  expect(
+    await screen.findByRole("link", { name: "1 person waiting on support" }),
+  ).toBeInTheDocument();
+
+  await router.navigate({ to: "/ui/approvals" });
+  const row = (await screen.findByText("Bala")).closest("tr") as HTMLElement;
+  within(row).getByRole("combobox", { name: "Bind this sender to" }).focus();
+  await userEvent.keyboard("{ArrowDown}");
+  await userEvent.click(await screen.findByRole("option", { name: "chen" }));
+  await userEvent.click(within(row).getByRole("button", { name: "Approve" }));
+  await waitFor(() => expect(screen.queryByText("Bala")).toBeNull());
+
+  await router.navigate({ to: "/ui/channels" });
+  await screen.findByText("support");
+  await waitFor(() =>
+    expect(screen.queryByRole("link", { name: /waiting on support/ })).toBeNull(),
+  );
+});
+
+it("keeps who is waiting when a later read fails, and says so", async () => {
+  let down = false;
+  brain({
+    ...team(["channel:read"]),
+    ...queue,
+    [QUEUE]: () =>
+      down
+        ? { status: 500, text: "the queue is down" }
+        : { body: { items: [waiting("U01ABC", "Asha", "sales", 50 * HOUR)] } },
+  });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  showAt("/ui/approvals", [["/ui/approvals", Route]], false, client);
+  await screen.findByText("Asha");
+  down = true;
+  await act(() => client.refetchQueries());
+  await waitFor(() => expect(failedLines()).not.toEqual([]));
+  expect(screen.getByText("Asha")).toBeInTheDocument();
+  // The count under the title stays too.
+  expect(screen.getByText(/are waiting; the longest/)).toBeInTheDocument();
+  expect(failedLines()).toEqual([
+    expect.stringContaining("Couldn't refresh who is waiting: what is shown may be out of date."),
+  ]);
+  expect(screen.queryByText(/^Couldn't load/)).toBeNull();
+});
+
+it("has nothing axe finds wrong in editing or removing someone let in", async () => {
+  stubScroll();
+  brain({
+    ...team(["channel:read", "sender:approve", "membership:write"]),
+    ...queue,
+    ...guestLetIn,
+  });
+  at("/ui/approvals?show=let-in");
+  await userEvent.click(await screen.findByRole("button", { name: "Edit 919800000001" }));
+  await screen.findByRole("dialog");
+  expect(await axeProblems()).toEqual([]);
+  await userEvent.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await userEvent.click(screen.getByRole("button", { name: "Remove 919800000001" }));
+  await screen.findByRole("dialog", { name: /Stop letting 919800000001 in/ });
+  expect(await axeProblems()).toEqual([]);
+});
+
+// Whoever is no longer let in waits again when they write: the queue is read again.
+it("reads who is waiting again once someone is no longer let in", async () => {
+  const seen = brain({
+    ...team(["channel:read", "sender:approve"]),
+    ...queue,
+    ...letIn,
+    "DELETE /teams/{id}/channels/{cid}/senders": { status: 204 },
+  });
+  at("/ui/approvals?show=let-in");
+  await userEvent.click(await screen.findByRole("button", { name: "Remove U09XYZ" }));
+  const confirm = await screen.findByRole("dialog", { name: "Stop letting U09XYZ in on sales?" });
+  await userEvent.click(within(confirm).getByRole("button", { name: "Remove" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  const removed = seen.findIndex((s) => s.method === "DELETE");
+  await waitFor(() =>
+    expect(seen.slice(removed).some((s) => s.path.endsWith("/senders/pending"))).toBe(true),
+  );
+});
+
+/* ------------------------------------------------- failures, at the edges */
+
+// The next page of the queue fails: the first stays, the line under it says
+// so, and Load more alone reads that page again.
+it("says a next page of the queue didn't load, and reads only that page again", async () => {
+  let down = true;
+  const seen = brain({
+    ...team(["channel:read"]),
+    ...queue,
+    [QUEUE]: (r: { path: string }) =>
+      r.path.includes("cursor=q2")
+        ? down
+          ? { status: 500, text: "page two is down" }
+          : { body: { items: [waiting("U03GHI", "Chen", "ops", HOUR)] } }
+        : {
+            body: {
+              items: [waiting("U01ABC", "Asha", "sales", 50 * HOUR)],
+              next_cursor: "q2",
+            },
+          },
+  });
+  at();
+  await screen.findByText("Asha");
+  await userEvent.click(screen.getByRole("button", { name: "Load more" }));
+  await waitFor(() =>
+    expect(failedLines()).toEqual([
+      "Couldn't load the next page; Load more tries again. The brain said: page two is down.",
+    ]),
+  );
+  expect(screen.getByText("Asha")).toBeInTheDocument();
+  const firsts = () => seen.filter((s) => s.path.endsWith("/senders/pending")).length;
+  const before = firsts();
+  down = false;
+  await userEvent.click(screen.getByRole("button", { name: "Load more" }));
+  expect(await screen.findByText("Chen")).toBeInTheDocument();
+  expect(failedLines()).toEqual([]);
+  expect(firsts()).toBe(before);
+});
+
+// An empty queue read again that fails still says so, above "No one is waiting".
+it("says a failed refresh above an empty queue", async () => {
+  let down = false;
+  brain({
+    ...team(["channel:read"]),
+    ...queue,
+    [QUEUE]: () => (down ? { status: 500, text: "the queue is down" } : { body: { items: [] } }),
+  });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  showAt("/ui/approvals", [["/ui/approvals", Route]], false, client);
+  await screen.findByText("No one is waiting");
+  down = true;
+  await act(() => client.refetchQueries({ queryKey: ["pending"] }));
+  await waitFor(() => expect(failedLines()).not.toEqual([]));
+  expect(screen.getByText("No one is waiting")).toBeInTheDocument();
+  expect(failedLines()).toEqual([
+    expect.stringContaining("Couldn't refresh who is waiting: what is shown may be out of date."),
+  ]);
+});
+
+// No channels, read again and failing: it says so above "No channels yet".
+it("says a failed refresh above no channels, under Let in", async () => {
+  let down = false;
+  brain({
+    ...team(["channel:read"]),
+    ...queue,
+    "GET /teams/{id}/channels": () =>
+      down ? { status: 500, text: "the brain is down" } : { body: { items: [] } },
+  });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  showAt("/ui/approvals?show=let-in", [["/ui/approvals", Route]], false, client);
+  await screen.findByText("No channels yet");
+  down = true;
+  await act(() => client.refetchQueries({ queryKey: ["channels"] }));
+  await waitFor(() => expect(failedLines()).not.toEqual([]));
+  expect(screen.getByText("No channels yet")).toBeInTheDocument();
+  expect(failedLines()).toEqual([expect.stringContaining("Couldn't refresh the team's channels")]);
+});
+
+describe("the team's members, unread", () => {
+  const down = { "GET /teams/{id}/members": { status: 500, text: "the directory is down" } };
+
+  // Who is let in as someone unnamed is not known; nobody is called gone.
+  it("calls whom each sender speaks as not known, under Let in", async () => {
+    brain({ ...team(["channel:read"]), ...queue, ...letIn, ...down });
+    at("/ui/approvals?show=let-in");
+    const sales = await screen.findByRole("region", { name: "sales" });
+    const bala = (await within(sales).findByText("U09XYZ")).closest("tr") as HTMLElement;
+    expect(within(bala).getByText("Not known")).toBeInTheDocument();
+    expect(within(sales).queryByText("Someone no longer in the team")).toBeNull();
+  });
+
+  // The picker can only offer someone new: the page says why there is no one else.
+  it("says why no member is offered to let a sender in as", async () => {
+    brain({ ...team(["channel:read", "sender:approve"]), ...queue, ...down });
+    at();
+    await screen.findByText("Asha");
+    await waitFor(() =>
+      expect(failedLines()).toEqual([
+        expect.stringContaining(
+          "Couldn't read the team's members, whom a sender is let in as. The brain said: the directory is down.",
+        ),
+      ]),
+    );
+  });
+
+  // Edit keeps whom they speak as shown, says why it can't be moved, and offers no blank choice.
+  it("says in Edit why the sender can't be moved, showing whom they speak as", async () => {
+    stubScroll();
+    brain({ ...team(["channel:read", "sender:approve"]), ...queue, ...letIn, ...down });
+    at("/ui/approvals?show=let-in");
+    await userEvent.click(await screen.findByRole("button", { name: "Edit U09XYZ" }));
+    const dialog = await screen.findByRole("dialog", { name: "Edit U09XYZ on sales" });
+    const choice = within(dialog).getByRole("combobox", { name: "Speaks as" });
+    expect(choice).toHaveTextContent("Not known");
+    expect(choice).toBeDisabled();
+    expect(choice).toHaveAccessibleDescription(
+      "The team's members couldn't be read, so they can't be moved to someone else here.",
+    );
+    expect(await axeProblems()).toEqual([]);
+  });
+});
+
+// Someone bound to a member since gone shows as that in Edit, never blank.
+it("names in Edit whom a sender speaks as when they have left the team", async () => {
+  stubScroll();
+  brain({ ...team(["channel:read", "sender:approve"]), ...queue, ...letIn });
+  at("/ui/approvals?show=let-in");
+  await userEvent.click(await screen.findByRole("button", { name: "Edit U08OLD" }));
+  const dialog = await screen.findByRole("dialog", { name: "Edit U08OLD on sales" });
+  expect(within(dialog).getByRole("combobox", { name: "Speaks as" })).toHaveTextContent(
+    "Someone no longer in the team",
+  );
+});
+
+// Opened while the members are still read: whom they speak as can't be
+// changed yet, and the dialog says so rather than offering an empty choice.
+it("says in Edit that the members are still being read", async () => {
+  stubScroll();
+  brain({
+    ...team(["channel:read", "sender:approve"]),
+    ...queue,
+    ...letIn,
+    "GET /teams/{id}/members": () => new Promise<never>(() => {}),
+  });
+  at("/ui/approvals?show=let-in");
+  await userEvent.click(await screen.findByRole("button", { name: "Edit U09XYZ" }));
+  const dialog = await screen.findByRole("dialog", { name: "Edit U09XYZ on sales" });
+  const choice = within(dialog).getByRole("combobox", { name: "Speaks as" });
+  expect(choice).toBeDisabled();
+  expect(choice).toHaveAccessibleDescription(
+    "The team's members are still being read; whom they speak as can be changed once they are.",
+  );
 });
