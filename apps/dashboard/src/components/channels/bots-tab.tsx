@@ -23,7 +23,7 @@ import { answersInWords } from "@/components/answers-in";
 import { takenAgents } from "@/components/channels/bot-sheet";
 import { Time } from "@/components/facts";
 import type { Picked } from "@/components/picker";
-import { Unsettled } from "@/components/query-state";
+import { RefreshFailed, Unsettled } from "@/components/query-state";
 import { EmptyState } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import {
@@ -347,24 +347,29 @@ export function BotsTab({
     return <Unsettled query={bots} what={`the bots of ${channel.name}`} loading="Loading bots" />;
   }
   const { items: all, more } = bots.data;
+  const failed = <RefreshFailed query={bots} what={`the bots of ${channel.name}`} />;
   if (all.length === 0) {
     return (
-      <EmptyState
-        title="No bots yet"
-        body={`Nothing in ${channel.name} answers until a bot speaks for an agent.`}
-        action={
-          canWrite ? (
-            <Button size="sm" onClick={() => onEdit(null, false)}>
-              <Plus aria-hidden />
-              Add a bot
-            </Button>
-          ) : undefined
-        }
-      />
+      <div className="space-y-3">
+        {failed}
+        <EmptyState
+          title="No bots yet"
+          body={`Nothing in ${channel.name} answers until a bot speaks for an agent.`}
+          action={
+            canWrite ? (
+              <Button size="sm" onClick={() => onEdit(null, false)}>
+                <Plus aria-hidden />
+                Add a bot
+              </Button>
+            ) : undefined
+          }
+        />
+      </div>
     );
   }
   return (
-    <>
+    <div className="space-y-3">
+      {failed}
       <Table aria-label={`Bots of ${channel.name}`}>
         <TableHeader>
           <tr>
@@ -409,6 +414,6 @@ export function BotsTab({
           onOpenChange={(open) => setRemoving((r) => (r ? { ...r, open } : r))}
         />
       ) : null}
-    </>
+    </div>
   );
 }

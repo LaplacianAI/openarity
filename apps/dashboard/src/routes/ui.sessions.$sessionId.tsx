@@ -40,6 +40,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { EmptyState } from "@/components/ui-bits";
+import { hasBots, providerName } from "@/lib/channels";
 import { awaitsReply } from "@/lib/conversation";
 import { useFollowEnd } from "@/lib/follow-end";
 import { fileSize } from "@/lib/format";
@@ -696,13 +697,6 @@ function useAccess(teamId: string, session: Session | null, me: string | null) {
   };
 }
 
-/** The platforms a person knows a channel by, where its name alone would not say. */
-const PLATFORMS: Record<string, string> = {
-  slack: "Slack",
-  telegram: "Telegram",
-  whatsapp: "WhatsApp",
-};
-
 /**
  * How what runs show in this conversation is answered: by its person, in
  * their own dashboard conversation, with a tap; anyone else reads who
@@ -814,7 +808,7 @@ function heldOf(
 
 /** A channel as a person knows it: by its platform, where its name alone would not say. */
 function placeOf(channel: { provider: string; name: string }): string {
-  return PLATFORMS[channel.provider] ?? channel.name;
+  return hasBots(channel.provider) ? providerName(channel.provider) : channel.name;
 }
 
 /* ------------------------------------------------------------------- runs */

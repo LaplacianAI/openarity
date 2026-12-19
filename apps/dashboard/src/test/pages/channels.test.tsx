@@ -762,6 +762,42 @@ describe("the list, at its edges", () => {
 });
 
 describe("a channel just connected", () => {
+  // While Connect is out, the sheet can't be dismissed: the answer may hold
+  // a secret shown only once. Once shown, Escape asks, then closes on the
+  // list, and the secret is gone.
+  it("stays open until the brain answers, then closes on the list when dismissed twice", async () => {
+    let answer: (r: object) => void = () => {};
+    const seen = brain({
+      ...team(["channel:write"]),
+      ...AGENTS,
+      "GET /teams/{id}/channels": () => ({
+        body: { items: sent(seen, "POST") ? [support] : [] },
+      }),
+      "POST /teams/{id}/channels": () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    });
+    const router = at();
+    await connect(/custom webhook/i, "support");
+    await pickAgent();
+    await userEvent.click(screen.getByRole("button", { name: /^connect$/i }));
+    await waitFor(() => expect(sent(seen, "POST")).toBeDefined());
+
+    await userEvent.keyboard("{Escape}");
+    await userEvent.keyboard("{Escape}");
+    expect(screen.getByRole("dialog", { name: "Connect a channel" })).toBeInTheDocument();
+
+    answer({ status: 201, body: { ...support, signing_secret: GENERATED } });
+    expect(await screen.findByText(GENERATED)).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    expect(await screen.findByText(/can't be shown again once this closes/i)).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.queryByText(GENERATED)).toBeNull();
+    expect(router.state.location.pathname).toMatch(/^\/ui\/channels\/?$/);
+  });
+
   // Dismissed, the sheet leaves the person on the list, the new channel in
   // it; only its own button opens the channel.
   it("stays on the list when its result is dismissed, and opens the channel from Done", async () => {
@@ -808,8 +844,111 @@ describe("the list, read again", () => {
     showAt("/ui/channels/", [["/ui/channels/", Route]], false, client);
     expect(await screen.findByText("Acme Slack")).toBeInTheDocument();
     await act(() => client.refetchQueries());
-    await waitFor(() => expect(reads).toBe(2));
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    expect(reads).toBe(2);
     expect(screen.getByText("Acme Slack")).toBeInTheDocument();
-    expect(screen.queryByText(/the database went away/)).toBeNull();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Couldn't refresh the channels: what is shown may be out of date. the database went away",
+    );
+    expect(screen.queryByText(/^Couldn't load/)).toBeNull();
+  });
+});
+
+describe("the list, while it is read", () => {
+  it("says so, by name, in place of the table", async () => {
+    brain({ ...team([]), "GET /teams/{id}/channels": () => new Promise<never>(() => {}) });
+    at();
+    expect(await screen.findByRole("status", { name: "Loading channels" })).toBeInTheDocument();
+    expect(screen.queryByRole("table")).toBeNull();
+  });
+
+  // Both leave the counts a dash; only a failure says so, with a retry.
+  it("tells a queue it couldn't read from one it may not read", async () => {
+    brain({
+      ...team(["channel:read"]),
+      ...listed(acme),
+      "GET /teams/{id}/senders/pending": { status: 500, text: "the queue is down" },
+    });
+    at();
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Couldn't read who waits on each channel. the queue is down",
+    );
+    expect(within(rowOf("Acme Slack")).getByText("—")).toBeInTheDocument();
+  });
+
+  it("says nothing of a queue it may not read", async () => {
+    const seen = brain({ ...team([]), ...listed(acme) });
+    at();
+    await screen.findByText("Acme Slack");
+    expect(within(rowOf("Acme Slack")).getByText("—")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(seen.some((x) => x.path.includes("/senders/pending"))).toBe(false);
+  });
+
+  it("gives the number of bots counted when none is named", async () => {
+    brain({ ...team([]), ...listed({ ...acme, bot_count: 2, bot_agents: [] }) });
+    at();
+    await screen.findByText("Acme Slack");
+    expect(within(rowOf("Acme Slack")).getByText("2 bots")).toBeInTheDocument();
+    expect(within(rowOf("Acme Slack")).queryByText("No bots")).toBeNull();
+  });
+});
+
+describe("connecting, to a screen reader", () => {
+  it("has nothing axe finds wrong on either step, or on a secret shown once", async () => {
+    brain({
+      ...team(["channel:write"]),
+      ...AGENTS,
+      ...listed(),
+      "POST /teams/{id}/channels": { status: 201, body: { ...support, signing_secret: GENERATED } },
+    });
+    at();
+    stubScroll();
+    await userEvent.click(await screen.findByRole("button", { name: /connect a channel/i }));
+    await screen.findByRole("dialog", { name: "Connect a channel" });
+    expect(await axeProblems()).toEqual([]);
+    await userEvent.click(screen.getByRole("radio", { name: /custom webhook/i }));
+    await userEvent.type(screen.getByLabelText(/^name$/i), "support");
+    await userEvent.click(screen.getByRole("button", { name: "Next" }));
+    await pickAgent();
+    expect(await axeProblems()).toEqual([]);
+    await userEvent.click(screen.getByRole("button", { name: /^connect$/i }));
+    expect(await screen.findByText(GENERATED)).toBeInTheDocument();
+    expect(await axeProblems()).toEqual([]);
+  });
+});
+
+describe("who waits, once someone is let in", () => {
+  // Letting someone in reads ["pending", team] again: the list's counts are
+  // under it, so they are read again too.
+  it("is read again with the team's queue", async () => {
+    let reads = 0;
+    brain({
+      ...team(["channel:read"]),
+      ...listed(acme),
+      "GET /teams/{id}/senders/pending": () => {
+        reads++;
+        return { body: { items: [] } };
+      },
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    showAt("/ui/channels/", [["/ui/channels/", Route]], false, client);
+    await waitFor(() => expect(reads).toBe(1));
+    await act(() => client.invalidateQueries({ queryKey: ["pending", TEAM] }));
+    await waitFor(() => expect(reads).toBe(2));
+  });
+});
+
+describe("the connect sheet, opened again", () => {
+  it("opens on its first step, wherever it was left", async () => {
+    brain({ ...team(["channel:write"]), ...AGENTS, ...listed() });
+    at();
+    await connect(/telegram/i, "Support TG");
+    expect(await screen.findByLabelText(/^bot token$/i)).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await userEvent.click(screen.getByRole("button", { name: /connect a channel/i }));
+    expect(await screen.findByText(/Step 1 of 2/)).toBeInTheDocument();
+    expect(screen.getByLabelText(/^name$/i)).toHaveValue("");
   });
 });

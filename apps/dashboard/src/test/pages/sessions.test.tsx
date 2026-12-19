@@ -2318,7 +2318,7 @@ describe("the hub in the trace", () => {
 /* ------------------------------------------------------------ fetched page */
 
 describe("a file sent in the trace", () => {
-  function sent(file: Record<string, unknown>) {
+  function traceWithFile(file: Record<string, unknown>) {
     listed({
       [RUNS]: { body: { items: [run("r1", "hub", "succeeded")] } },
       [EVENTS]: () => ({
@@ -2328,7 +2328,7 @@ describe("a file sent in the trace", () => {
   }
 
   it("names the file, its type and size, and its caption", async () => {
-    sent({ id: "f7", filename: "export.csv", media_type: "text/csv", size: 2048 });
+    traceWithFile({ id: "f7", filename: "export.csv", media_type: "text/csv", size: 2048 });
     await open("?tab=runs");
     await within(pane()).findByText("Ended: succeeded");
     const note = pane().querySelector('[data-event="file_sent"]') as HTMLElement;
@@ -2336,7 +2336,7 @@ describe("a file sent in the trace", () => {
   });
 
   it("leaves no dangling colon for a file without a name", async () => {
-    sent({ id: "f7", size: 10 });
+    traceWithFile({ id: "f7", size: 10 });
     await open("?tab=runs");
     await within(pane()).findByText("Ended: succeeded");
     const note = pane().querySelector('[data-event="file_sent"]') as HTMLElement;

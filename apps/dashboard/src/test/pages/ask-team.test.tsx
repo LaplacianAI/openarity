@@ -55,7 +55,7 @@ function home(
 
 const posts = (seen: Seen[]) =>
   seen.filter((s) => s.method === "POST" && s.path === `/teams/${TEAM}/sessions`);
-const sent = (s: Seen | undefined) =>
+const askOf = (s: Seen | undefined) =>
   JSON.parse(String(s?.body)) as { text: string; key: string; agent_id?: string };
 
 describe("asking the team from Home", () => {
@@ -68,7 +68,7 @@ describe("asking the team from Home", () => {
     await waitFor(() => expect(router.state.location.pathname).toBe("/ui/sessions/s-new"));
     expect(router.state.location.search).toEqual({});
     expect(posts(seen)).toHaveLength(1);
-    const body = sent(posts(seen)[0]);
+    const body = askOf(posts(seen)[0]);
     expect(body.text).toBe("What failed in last night's deploy?");
     expect(body.key).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
     // Answered by the team's hub agent, as no other was chosen.
@@ -87,7 +87,7 @@ describe("asking the team from Home", () => {
     await userEvent.click(screen.getByRole("button", { name: "Ask" }));
 
     await waitFor(() => expect(posts(seen)).toHaveLength(1));
-    expect(sent(posts(seen)[0]).agent_id).toBe(TRIAGE.id);
+    expect(askOf(posts(seen)[0]).agent_id).toBe(TRIAGE.id);
     expect(window.localStorage.getItem(`openarity:answerer:${TEAM}`)).toContain(TRIAGE.id);
   });
 
@@ -124,7 +124,7 @@ describe("asking the team from Home", () => {
     await userEvent.click(screen.getByRole("button", { name: "Ask" }));
     await waitFor(() => expect(posts(seen)).toHaveLength(3));
 
-    const [first, again, other] = posts(seen).map(sent);
+    const [first, again, other] = posts(seen).map(askOf);
     expect(again?.key).toBe(first?.key);
     expect(other?.agent_id).toBe(TRIAGE.id);
     expect(other?.key).not.toBe(first?.key);
@@ -240,7 +240,7 @@ describe("asking the team from Home", () => {
 
     await userEvent.keyboard("{Control>}{Enter}{/Control}");
     await waitFor(() => expect(router.state.location.pathname).toBe("/ui/sessions/s-new"));
-    expect(sent(posts(seen)[0]).text).toBe("first line\nsecond");
+    expect(askOf(posts(seen)[0]).text).toBe("first line\nsecond");
   });
 
   it("asks with files, or with files alone, and lands on the conversation", async () => {
@@ -327,6 +327,6 @@ describe("asking the team from Home", () => {
     // Asked again once a model is set, it is a new message, not the stored one.
     await userEvent.click(screen.getByRole("button", { name: "Ask" }));
     await waitFor(() => expect(posts(seen)).toHaveLength(2));
-    expect(sent(posts(seen)[1]).key).not.toBe(sent(posts(seen)[0]).key);
+    expect(askOf(posts(seen)[1]).key).not.toBe(askOf(posts(seen)[0]).key);
   });
 });

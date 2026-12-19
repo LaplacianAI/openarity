@@ -281,7 +281,8 @@ export function BotSheet({
   onClose: () => void;
 }) {
   const qc = useQueryClient();
-  const read = useBots(teamId, channel.id);
+  // Read only while it is open: the page's other tabs need no bots.
+  const read = useBots(teamId, channel.id, open);
   const bots = read.data?.items;
   const sheet = useCredentialSheet<BotDraft, AddedBot>({
     open,
@@ -299,12 +300,8 @@ export function BotSheet({
   const submit = async () => {
     if (!bots) return;
     const save = saveOf(teamId, channel, bot, draft, bots);
-    if (typeof save === "string") {
-      sheet.refuse(save);
-      return;
-    }
-    const answer = await sheet.send(save.call);
-    if (!answer) return;
+    const answer = await sheet.submit(typeof save === "string" ? save : save.call);
+    if (!answer || typeof save === "string") return;
     void qc.invalidateQueries({ queryKey: botsKey(teamId, channel.id) });
     void qc.invalidateQueries({ queryKey: ["channels", teamId] });
     const shown = resultToShow(answer, bot === null, save.newCredentials);

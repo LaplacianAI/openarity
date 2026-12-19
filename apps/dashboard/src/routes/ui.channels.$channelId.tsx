@@ -14,7 +14,7 @@ import { PeopleTab } from "@/components/channels/people-tab";
 import { ChannelStateWord, PlatformIcon } from "@/components/channels/platform";
 import { SettingsTab } from "@/components/channels/settings-tab";
 import { Time } from "@/components/facts";
-import { Unsettled } from "@/components/query-state";
+import { RefreshFailed, Unsettled } from "@/components/query-state";
 import { ReadOnlyNote } from "@/components/registry-bits";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -78,7 +78,12 @@ function ChannelPage() {
   const [editing, setEditing] = useState<Editing | null>(null);
   const readsAll = perms.can("session:read_all");
 
-  const channel = channels.data?.items.find((c) => c.id === channelId) ?? null;
+  // The channel being disconnected stays shown while the page leaves for the
+  // list, which has dropped it already: neither says it is missing.
+  const [leaving, setLeaving] = useState<ListedChannel | null>(null);
+  const channel =
+    channels.data?.items.find((c) => c.id === channelId) ??
+    (leaving?.id === channelId ? leaving : null);
   const changed = () => void qc.invalidateQueries({ queryKey: ["channels", teamId] });
 
   if (!teamId) {
@@ -96,7 +101,7 @@ function ChannelPage() {
           title="This channel isn't in the team"
           body={
             channels.data.more
-              ? "The team has more channels than this page reads, and it isn't among the ones read. Find it in the list."
+              ? "The team has more channels than the dashboard reads, and this one is past them, so it can't be shown here."
               : "It was disconnected, or the link is to another team's channel."
           }
         />
@@ -148,6 +153,7 @@ function ChannelPage() {
       </header>
 
       {!perms.isPending && !canWrite ? <ReadOnlyNote permission={WRITE} what="channels" /> : null}
+      <RefreshFailed query={channels} what="the channel" />
 
       <Tabs
         value={tab}
@@ -202,15 +208,13 @@ function ChannelPage() {
             canWrite={canWrite}
             onChanged={changed}
             onDeleted={() => {
-              // Away first: a list without it, before leaving, would say it
-              // isn't in the team. Then the list drops it at once, so it can't
-              // be opened again before it is read again.
-              void navigate({ to: "/ui/channels" }).then(() => {
-                qc.setQueryData<Every<ListedChannel>>(teamChannelsKey(teamId), (old) =>
-                  old ? { ...old, items: old.items.filter((c) => c.id !== channel.id) } : old,
-                );
-                changed();
-              });
+              // The list drops it at once, so it is never offered again while
+              // the list is read again; this page keeps showing it as it leaves.
+              setLeaving(channel);
+              qc.setQueryData<Every<ListedChannel>>(teamChannelsKey(teamId), (old) =>
+                old ? { ...old, items: old.items.filter((c) => c.id !== channel.id) } : old,
+              );
+              void navigate({ to: "/ui/channels" }).then(changed);
             }}
           />
         </TabsContent>

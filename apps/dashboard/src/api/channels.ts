@@ -46,11 +46,12 @@ export function useTeamChannels(teamId: string | null, enabled = true) {
   });
 }
 
-/** Every bot of a channel: one to a few dozen, all shown. */
-export function useBots(teamId: string, channelId: string) {
+/** Every bot of a channel: one to a few dozen, all shown; read only while enabled. */
+export function useBots(teamId: string, channelId: string, enabled = true) {
   return useQuery({
     queryKey: botsKey(teamId, channelId),
     queryFn: () => readEvery<Bot>((c) => listBots(teamId, channelId, c)),
+    enabled,
   });
 }
 
@@ -64,7 +65,8 @@ const WAITING_READ = 100;
  */
 export function useWaitingByChannel(teamId: string | null, enabled: boolean) {
   return useQuery({
-    queryKey: ["team-pending", teamId, "by-channel"],
+    // Under ["pending", teamId], so letting someone in reads it again.
+    queryKey: ["pending", teamId, "by-channel"],
     queryFn: async () => {
       const page = await listTeamPendingSenders(teamId as string, null, WAITING_READ);
       const by = new Map<string, number>();

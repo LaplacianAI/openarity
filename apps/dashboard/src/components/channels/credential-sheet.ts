@@ -19,6 +19,7 @@ export type Closing = "dismiss" | "cancel" | "done";
 export function useCredentialSheet<D extends object, M>({
   open,
   start,
+  onOpen,
   typed,
   secret,
 }: {
@@ -26,6 +27,8 @@ export function useCredentialSheet<D extends object, M>({
   open: boolean;
   /** The draft it opens on. */
   start: () => D;
+  /** What else the sheet starts again on each open, such as its step. */
+  onOpen?: () => void;
   /** Whether the draft holds a credential, which a dismissal would lose. */
   typed: (draft: D) => boolean;
   /** Whether the answer shows a secret that can't be shown again. */
@@ -50,7 +53,10 @@ export function useCredentialSheet<D extends object, M>({
   const [wasOpen, setWasOpen] = useState(open);
   if (open !== wasOpen) {
     setWasOpen(open);
-    if (open) reset(start());
+    if (open) {
+      reset(start());
+      onOpen?.();
+    }
   }
 
   const set = (patch: Partial<D>) => {
@@ -59,12 +65,20 @@ export function useCredentialSheet<D extends object, M>({
     setWarning(null);
   };
 
-  /** Sends a request; a refusal is said in the sheet. The answer, or null when refused. */
-  const send = async (call: () => Promise<M>): Promise<M | null> => {
+  /**
+   * Sends what the draft asks for, or says why it can't be sent: plan is the
+   * request, or the sentence. A refusal, the sheet's or the brain's, is said
+   * in the sheet. The answer, or null when there is none.
+   */
+  const submit = async (plan: string | (() => Promise<M>)): Promise<M | null> => {
+    if (typeof plan === "string") {
+      setProblem(plan);
+      return null;
+    }
     setPending(true);
     setProblem(null);
     try {
-      return await call();
+      return await plan();
     } catch (err) {
       setProblem(err instanceof Error ? err.message : String(err));
       return null;
@@ -81,12 +95,14 @@ export function useCredentialSheet<D extends object, M>({
 
   /**
    * Forgets the draft and the answer when nothing is lost by it, and says
-   * whether it did, so the sheet may close. A secret shown once asks first
-   * however it closes, but for its own "I have stored it"; typed credentials
-   * ask first only when the sheet is dismissed, as Cancel already means it.
-   * Asked once: closing again goes.
+   * whether it did, so the sheet may close. Nothing closes while a request is
+   * out: its answer may hold a secret shown only once. A secret shown once
+   * asks first however it closes, but for its own "I have stored it"; typed
+   * credentials ask first only when the sheet is dismissed, as Cancel already
+   * means it. Asked once: closing again goes.
    */
   const leave = (how: Closing): boolean => {
+    if (pending) return false;
     const why =
       made !== null && secret(made) && how !== "done"
         ? SECRET_GOES
@@ -105,13 +121,11 @@ export function useCredentialSheet<D extends object, M>({
     draft,
     set,
     problem,
-    /** Says why the draft can't be sent. */
-    refuse: setProblem,
     pending,
     made,
     show,
     warning,
-    send,
+    submit,
     leave,
   };
 }

@@ -23,16 +23,14 @@ export const WHATSAPP = "whatsapp" satisfies Provider;
 /** The dashboard's own channel: made with the team, written to from the dashboard, never deleted. */
 export const DASHBOARD = "dashboard" satisfies Provider;
 
-/** What a platform's bot is checked with: its token, each said as what is missing. */
-type Credentials = {
-  /** Said when the token is missing. */
-  token: string;
-  /**
-   * Said when the signing secret is missing, for a platform that signs with
-   * its own (Slack's), so the brain cannot make one; null where the brain does.
-   */
-  secret: string | null;
-};
+/**
+ * What a platform's bot is checked with: always its token, and a signing
+ * secret where the platform signs with its own (Slack's), so the brain
+ * cannot make one. Each is said, when missing, as where to find it.
+ */
+type Credentials =
+  | { tokenMissing: string; signsOwn: false }
+  | { tokenMissing: string; signsOwn: true; secretMissing: string };
 
 /**
  * What each platform is, in one place: the name a person knows it by, the
@@ -51,8 +49,9 @@ export const PROVIDER_INFO: Record<
     hint: "A workspace. Each bot is a Slack app in it.",
     bots: true,
     credentials: {
-      token: "Paste the bot token from the Slack app's OAuth & Permissions.",
-      secret: "Paste the signing secret from the Slack app's Basic Information.",
+      tokenMissing: "Paste the bot token from the Slack app's OAuth & Permissions.",
+      signsOwn: true,
+      secretMissing: "Paste the signing secret from the Slack app's Basic Information.",
     },
     words: false,
   },
@@ -60,7 +59,7 @@ export const PROVIDER_INFO: Record<
     name: "Telegram",
     hint: "Bots from @BotFather, each its own token.",
     bots: true,
-    credentials: { token: "Paste the bot token from @BotFather.", secret: null },
+    credentials: { tokenMissing: "Paste the bot token from @BotFather.", signsOwn: false },
     words: false,
   },
   whatsapp: {
@@ -275,9 +274,9 @@ export function credentialsOf(
   const asks = info(provider)?.credentials;
   if (!asks) return null;
   const t = token.trim();
-  if (t === "") return asks.token;
-  if (asks.secret === null) return { credentials: { bot_token: t } };
-  if (secret.trim() === "") return asks.secret;
+  if (t === "") return asks.tokenMissing;
+  if (!asks.signsOwn) return { credentials: { bot_token: t } };
+  if (secret.trim() === "") return asks.secretMissing;
   return { credentials: { bot_token: t }, signing_secret: secret };
 }
 
@@ -412,13 +411,14 @@ export function botChanges(
       out.trigger_word = word;
     }
   }
-  const token = d.botToken.trim();
-  if (token === "" && d.secret.trim() !== "")
+  // Only a platform whose bots have tokens takes a new one.
+  const asks = info(provider)?.credentials;
+  const token = asks ? d.botToken.trim() : "";
+  if (asks && token === "" && d.secret.trim() !== "")
     return "A new signing secret goes with a new bot token: paste the token too.";
   if (token !== "") {
     out.credentials = { bot_token: token };
-    if (info(provider)?.credentials?.secret && d.secret.trim() !== "")
-      out.signing_secret = d.secret;
+    if (asks?.signsOwn && d.secret.trim() !== "") out.signing_secret = d.secret;
   }
   if (Object.keys(out).length === 0) return "Nothing has changed.";
   return out;

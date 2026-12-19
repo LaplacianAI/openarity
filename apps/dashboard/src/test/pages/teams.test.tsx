@@ -41,7 +41,7 @@ async function addSheet(): Promise<HTMLElement> {
   return screen.findByRole("dialog", { name: /add a member to platform/i });
 }
 
-function sent(seen: Seen[], method: string) {
+function requestsWith(seen: Seen[], method: string) {
   return seen.filter((s) => s.method === method);
 }
 
@@ -174,7 +174,7 @@ describe("the members", () => {
     show(Teams);
 
     await userEvent.click(await screen.findByRole("button", { name: "Remove alice" }));
-    expect(sent(seen, "DELETE")).toEqual([]);
+    expect(requestsWith(seen, "DELETE")).toEqual([]);
 
     const confirm = await screen.findByRole("dialog", { name: "Remove alice from platform?" });
     await userEvent.click(within(confirm).getByRole("button", { name: /^remove$/i }));
@@ -185,12 +185,14 @@ describe("the members", () => {
     refused = false;
     await userEvent.click(within(confirm).getByRole("button", { name: /^remove$/i }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    expect(sent(seen, "DELETE").map((s) => s.path)).toEqual([
+    expect(requestsWith(seen, "DELETE").map((s) => s.path)).toEqual([
       `/teams/${TEAM}/members/u1`,
       `/teams/${TEAM}/members/u1`,
     ]);
     // The members are read again.
-    expect(sent(seen, "GET").filter((s) => s.path.includes("/members")).length).toBeGreaterThan(1);
+    expect(
+      requestsWith(seen, "GET").filter((s) => s.path.includes("/members")).length,
+    ).toBeGreaterThan(1);
   });
 });
 
@@ -228,7 +230,7 @@ describe("adding a member", () => {
     await userEvent.click(screen.getByRole("button", { name: /^add$/i }));
 
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    const [post] = sent(seen, "POST");
+    const [post] = requestsWith(seen, "POST");
     expect(post?.path).toBe(`/teams/${TEAM}/members`);
     expect(JSON.parse(String(post?.body))).toEqual({ user_id: "u2", role: "approver" });
   });
@@ -266,8 +268,8 @@ describe("adding a member", () => {
     await userEvent.type(await within(sheet).findByLabelText(/sign-in name/i), " bala ");
     await userEvent.click(within(sheet).getByRole("button", { name: /^add$/i }));
 
-    await waitFor(() => expect(sent(seen, "POST")).toHaveLength(1));
-    expect(JSON.parse(String(sent(seen, "POST")[0]?.body))).toEqual({
+    await waitFor(() => expect(requestsWith(seen, "POST")).toHaveLength(1));
+    expect(JSON.parse(String(requestsWith(seen, "POST")[0]?.body))).toEqual({
       subject: "bala",
       role: "member",
     });
@@ -306,7 +308,7 @@ describe("a new team", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Creating a team requires super admin.",
     );
-    expect(JSON.parse(String(sent(seen, "POST")[0]?.body))).toEqual({ name: "ops" });
+    expect(JSON.parse(String(requestsWith(seen, "POST")[0]?.body))).toEqual({ name: "ops" });
   });
 
   it("becomes the current team once created", async () => {

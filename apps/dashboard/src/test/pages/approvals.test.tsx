@@ -1,4 +1,5 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { QueryClient } from "@tanstack/react-query";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 
@@ -513,4 +514,64 @@ it("shows the brain's refusal in the sheet, and stays", async () => {
   await userEvent.click(within(sheet).getByRole("button", { name: "Save" }));
 
   expect(await within(sheet).findByRole("alert")).toHaveTextContent("last admin keeps their role");
+});
+
+/* ------------------------------------------------- let in, read and again */
+
+it("says so while the team's channels are read for who is let in", async () => {
+  brain({
+    ...team(["channel:read"]),
+    ...queue,
+    ...letIn,
+    "GET /teams/{id}/channels": () => new Promise<never>(() => {}),
+  });
+  at("/ui/approvals?show=let-in");
+  expect(await screen.findByRole("status", { name: "Loading channels" })).toBeInTheDocument();
+});
+
+// A read that fails again keeps what it read, and an Edit open on it; a line
+// above says it could not be refreshed.
+it("keeps who is let in, and an open Edit, when a later read fails", async () => {
+  let down = false;
+  const failing = (ok: (r: { path: string }) => object) => (r: { path: string }) =>
+    down ? { status: 500, text: "the database went away" } : ok(r);
+  brain({
+    ...team(["channel:read", "sender:approve", "membership:write"]),
+    ...queue,
+    ...guestLetIn,
+    "GET /teams/{id}/channels": failing(() => letIn["GET /teams/{id}/channels"]),
+    "GET /teams/{id}/channels/{cid}/senders": failing(
+      guestLetIn["GET /teams/{id}/channels/{cid}/senders"],
+    ),
+  });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  showAt("/ui/approvals?show=let-in", [["/ui/approvals", Route]], false, client);
+  await userEvent.click(await screen.findByRole("button", { name: "Edit 919800000001" }));
+  const sheet = await screen.findByRole("dialog");
+
+  down = true;
+  await act(() => client.refetchQueries());
+  await waitFor(() => expect(client.isFetching()).toBe(0));
+  expect(sheet).toBeInTheDocument();
+  expect(screen.getByText("919800000001", { ignore: "[role=dialog] *" })).toBeInTheDocument();
+  const said = screen.getAllByRole("alert", { hidden: true }).map((a) => a.textContent);
+  expect(said).toEqual(
+    expect.arrayContaining([
+      expect.stringContaining("Couldn't refresh the team's channels"),
+      expect.stringContaining("Couldn't refresh who is let in on sales"),
+    ]),
+  );
+});
+
+it("says when the team's members can't be read", async () => {
+  brain({
+    ...team(["channel:read"]),
+    ...queue,
+    ...letIn,
+    "GET /teams/{id}/members": { status: 500, text: "the directory is down" },
+  });
+  at("/ui/approvals?show=let-in");
+  expect(
+    await screen.findByText(/Couldn't read the team's members, who senders speak as\./),
+  ).toBeInTheDocument();
 });

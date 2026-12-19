@@ -1,4 +1,5 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { QueryClient } from "@tanstack/react-query";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -346,7 +347,11 @@ describe("adding a Telegram bot", () => {
       connected: true,
     });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(seen.filter((s) => s.path.endsWith("/bots") && s.method === "GET").length).toBe(2);
+    // Read again once it is added.
+    const posted = seen.findIndex((s) => s.method === "POST");
+    expect(seen.slice(posted).some((s) => s.path.endsWith("/bots") && s.method === "GET")).toBe(
+      true,
+    );
   });
 });
 
@@ -647,31 +652,34 @@ describe("while the bots are read", () => {
 
 describe("a read again that fails", () => {
   // The list and the channel are read again once a bot is added. If that
-  // read fails, what was read stays, and the sheet with its secret with it.
+  // read fails, what was read stays, and the sheet with its secret with it;
+  // the page says the refresh failed.
   it("keeps the page, and an open sheet with the secret it shows once", async () => {
     stubScroll();
     const tg = { ...slack, provider: "telegram", name: "Support TG" };
     const first = bot("s1", "Scout", "a1", { provider: "telegram", first: true });
-    let botReads = 0;
-    let channelReads = 0;
+    let added = false;
+    let failed = 0;
+    const down = () => {
+      failed++;
+      return { status: 500, text: "the database went away" };
+    };
     brain({
       ...team(["channel:write"]),
       ...AGENTS,
-      "GET /teams/{id}/channels": () =>
-        ++channelReads === 1
-          ? { body: { items: [tg] } }
-          : { status: 500, text: "the database went away" },
+      "GET /teams/{id}/channels": () => (added ? down() : { body: { items: [tg] } }),
       "GET /teams/{id}/channels/{channelID}/bots": () =>
-        ++botReads === 1
-          ? { body: { items: [first] } }
-          : { status: 500, text: "the database went away" },
-      "POST /teams/{id}/channels/{channelID}/bots": {
-        status: 201,
-        body: {
-          ...bot("b3", "Billing", "a3", { provider: "telegram" }),
-          connected: false,
-          signing_secret: "oawh_ONCE",
-        },
+        added ? down() : { body: { items: [first] } },
+      "POST /teams/{id}/channels/{channelID}/bots": () => {
+        added = true;
+        return {
+          status: 201,
+          body: {
+            ...bot("b3", "Billing", "a3", { provider: "telegram" }),
+            connected: false,
+            signing_secret: "oawh_ONCE",
+          },
+        };
       },
     });
     at();
@@ -683,27 +691,31 @@ describe("a read again that fails", () => {
     await userEvent.click(within(sheet).getByRole("button", { name: "Check and add" }));
 
     const result = await screen.findByRole("dialog", { name: "One step left in Telegram" });
-    await waitFor(() => expect(botReads).toBe(2));
-    await waitFor(() => expect(channelReads).toBe(2));
+    await waitFor(() => expect(failed).toBe(2));
     expect(result).toBeInTheDocument();
     expect(result.textContent).toContain("secret_token=oawh_ONCE");
-    // Behind the open sheet, the page is still there.
+    // Behind the open sheet, the page is still there, and says the refresh failed.
     expect(screen.getByRole("heading", { name: "Support TG", hidden: true })).toBeInTheDocument();
-    expect(screen.queryByText(/the database went away/)).toBeNull();
+    await waitFor(() =>
+      expect(screen.getAllByRole("alert", { hidden: true }).map((a) => a.textContent)).toEqual(
+        expect.arrayContaining([
+          expect.stringContaining("Couldn't refresh the channel"),
+          expect.stringContaining("Couldn't refresh the bots of Support TG"),
+        ]),
+      ),
+    );
   });
 });
 
 describe("the bot sheet, when the bots can't be read", () => {
   it("says why nothing can be saved, and reads them again when asked", async () => {
     stubScroll();
-    let reads = 0;
+    let down = true;
     brain({
       ...team(["channel:write"]),
       ...routes(slack, []),
       "GET /teams/{id}/channels/{channelID}/bots": () =>
-        ++reads === 1
-          ? { status: 500, text: "the brain is down" }
-          : { body: { items: [scout, ledger] } },
+        down ? { status: 500, text: "the brain is down" } : { body: { items: [scout, ledger] } },
     });
     at();
     await userEvent.click(await screen.findByRole("button", { name: /add a bot/i }));
@@ -715,6 +727,7 @@ describe("the bot sheet, when the bots can't be read", () => {
     expect(why).toHaveTextContent("the brain is down");
     expect(within(sheet).getByRole("button", { name: "Check and add" })).toBeDisabled();
 
+    down = false;
     await userEvent.click(within(why).getByRole("button", { name: /try again/i }));
     await waitFor(() =>
       expect(within(sheet).getByRole("button", { name: "Check and add" })).toBeEnabled(),
@@ -769,5 +782,86 @@ describe("the bots, to a screen reader", () => {
     await userEvent.click(await screen.findByRole("menuitem", { name: /remove/i }));
     await screen.findByRole("alertdialog", { name: "Remove Ledger?" });
     expect(await axeProblems()).toEqual([]);
+  });
+});
+
+describe("an edit open while the bots are read again", () => {
+  it("keeps the sheet, and the token typed in it, when the read fails", async () => {
+    let down = false;
+    brain({
+      ...team(["channel:write"]),
+      ...routes(slack, [scout, ledger]),
+      "GET /teams/{id}/channels": () =>
+        down ? { status: 500, text: "the database went away" } : { body: { items: [slack] } },
+      "GET /teams/{id}/channels/{channelID}/bots": () =>
+        down
+          ? { status: 500, text: "the database went away" }
+          : { body: { items: [scout, ledger] } },
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    showAt("/ui/channels/s1", [["/ui/channels/$channelId", Route]], false, client);
+    await screen.findByRole("table", { name: "Bots of Acme Slack" });
+    await userEvent.click(screen.getByRole("button", { name: "Ledger's actions" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: /replace its token/i }));
+    const sheet = await screen.findByRole("dialog", { name: "Edit Ledger" });
+    await userEvent.type(within(sheet).getByLabelText(/^new bot token$/i), "xoxb-HALF");
+
+    down = true;
+    await act(() => client.refetchQueries());
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    expect(screen.getByRole("dialog", { name: "Edit Ledger" })).toBe(sheet);
+    expect(within(sheet).getByLabelText(/^new bot token$/i)).toHaveValue("xoxb-HALF");
+    expect(within(sheet).getByRole("button", { name: "Save" })).toBeEnabled();
+  });
+});
+
+describe("the bot sheet's every view, to a screen reader", () => {
+  it("has nothing axe finds wrong editing a bot, or on the step a Slack bot leaves", async () => {
+    stubScroll();
+    brain({
+      ...team(["channel:write"]),
+      ...routes(slack, [scout, ledger]),
+      "POST /teams/{id}/channels/{channelID}/bots": {
+        status: 201,
+        body: { ...bot("b3", "Billing", "a3"), hook_url: "https://h.example/b3", connected: false },
+      },
+    });
+    at();
+    await screen.findByRole("table", { name: "Bots of Acme Slack" });
+    await userEvent.click(screen.getByRole("button", { name: "Ledger's actions" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: /replace its token/i }));
+    await screen.findByRole("dialog", { name: "Edit Ledger" });
+    expect(await axeProblems()).toEqual([]);
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    await userEvent.click(screen.getByRole("button", { name: /add a bot/i }));
+    const sheet = await screen.findByRole("dialog", { name: "Add a bot to Acme Slack" });
+    await userEvent.click(within(sheet).getByRole("button", { name: /speaks for/i }));
+    await userEvent.click(await screen.findByRole("option", { name: /Billing/ }));
+    await userEvent.type(within(sheet).getByLabelText(/^bot token$/i), "xoxb-T");
+    await userEvent.type(within(sheet).getByLabelText(/^signing secret$/i), "S");
+    await userEvent.click(within(sheet).getByRole("button", { name: "Check and add" }));
+    await screen.findByRole("dialog", { name: "One step left in Slack" });
+    expect(await axeProblems()).toEqual([]);
+  });
+});
+
+describe("a channel's bots, off the Bots tab", () => {
+  // The sheet reads them only once it opens: another tab needs none.
+  it("are not read until the sheet opens", async () => {
+    stubScroll();
+    const seen = brain({
+      ...team(["channel:write"]),
+      ...routes(slack, [scout, ledger]),
+      "GET /teams/{id}/sessions": { body: { items: [] } },
+    });
+    showAt("/ui/channels/s1?tab=chats", [["/ui/channels/$channelId", Route]]);
+    await screen.findByText("No chats yet");
+    const reads = () => seen.filter((x) => x.path.endsWith("/bots")).length;
+    expect(reads()).toBe(0);
+    await userEvent.click(screen.getByRole("button", { name: /add a bot/i }));
+    await screen.findByRole("dialog", { name: "Add a bot to Acme Slack" });
+    await waitFor(() => expect(reads()).toBe(1));
   });
 });

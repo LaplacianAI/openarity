@@ -4,9 +4,12 @@ import { onTestFinished, vi } from "vitest";
 
 /** The radios and pickers scroll their active option into view, which jsdom lacks. */
 export function stubScroll() {
+  const before = Object.getOwnPropertyDescriptor(Element.prototype, "scrollIntoView");
   Element.prototype.scrollIntoView = vi.fn();
+  // Whatever was there before comes back, the setup's own stub included.
   onTestFinished(() => {
-    delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+    if (before) Object.defineProperty(Element.prototype, "scrollIntoView", before);
+    else delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
   });
 }
 

@@ -10,7 +10,7 @@ import type { ListedChannel } from "@/api/types";
 import { ConnectSheet } from "@/components/channels/connect-sheet";
 import { ChannelStateWord, PlatformIcon } from "@/components/channels/platform";
 import { Time } from "@/components/facts";
-import { Unsettled } from "@/components/query-state";
+import { RefreshFailed, Unsettled } from "@/components/query-state";
 import { ReadOnlyNote } from "@/components/registry-bits";
 import { Button } from "@/components/ui/button";
 import {
@@ -95,6 +95,8 @@ function Channels() {
         />
       ) : (
         <div className="space-y-3">
+          <RefreshFailed query={channels} what="the channels" />
+          <RefreshFailed query={waiting} what="who waits on each channel" />
           {/* One platform needs no filter, unless the address holds one to clear. */}
           {platforms.length > 1 || search.platform ? (
             <fieldset className="flex flex-wrap gap-2">
@@ -243,8 +245,11 @@ function BotAgents({ channel }: { channel: ListedChannel }) {
     );
   }
   const agents = channel.bot_agents;
-  const more = (channel.bot_count ?? agents.length) - agents.length;
-  if (agents.length === 0) return <span className="text-xs text-muted-foreground">No bots</span>;
+  const total = channel.bot_count ?? agents.length;
+  if (total === 0) return <span className="text-xs text-muted-foreground">No bots</span>;
+  // Counted, but no agents named: the number alone.
+  if (agents.length === 0) return <span className="text-xs">{count(total, "bot")}</span>;
+  const more = total - agents.length;
   return (
     <span className="flex flex-wrap items-center gap-1">
       {agents.map((a, i) => (
@@ -253,9 +258,9 @@ function BotAgents({ channel }: { channel: ListedChannel }) {
           // biome-ignore lint/suspicious/noArrayIndexKey: names are not unique, and the order is fixed
           key={i}
           title={a}
-          // On a phone the row is stacked and wide enough to show the whole
+          // Below md the row is stacked and wide enough to show the whole
           // name, as a title is never seen without a pointer.
-          className="max-w-full truncate rounded-full bg-card px-2 py-0.5 text-xs sm:max-w-[14ch]"
+          className="max-w-full truncate rounded-full bg-card px-2 py-0.5 text-xs md:max-w-[14ch]"
         >
           {a}
         </span>

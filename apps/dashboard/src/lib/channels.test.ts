@@ -361,6 +361,15 @@ describe("changing a bot", () => {
     });
   });
 
+  // A WhatsApp bot is a word on a linked number: it has no token to replace.
+  it("sends no token for a platform whose bots have none", () => {
+    const wa = { ...bot, provider: "whatsapp" };
+    expect(botChanges("whatsapp", wa, as({ botToken: "x", secret: "s", name: "L" }), [])).toEqual({
+      name: "L",
+    });
+    expect(botChanges("whatsapp", wa, as({ botToken: "x" }), [])).toBe("Nothing has changed.");
+  });
+
   it("takes a WhatsApp word away with an empty one, and checks a new one", () => {
     const wa = { ...bot, provider: "whatsapp", trigger_word: "@bill" };
     expect(botChanges("whatsapp", wa, as({ triggerWord: "" }), [])).toEqual({ trigger_word: "" });

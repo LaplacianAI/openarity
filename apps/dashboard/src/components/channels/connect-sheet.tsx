@@ -71,14 +71,15 @@ export function ConnectSheet({
   onCreated: () => void;
   onOpenChannel: (id: string) => void;
 }) {
+  const [step, setStep] = useState<1 | 2>(1);
   const sheet = useCredentialSheet<ChannelDraft, CreatedChannel>({
     open,
     start: () => EMPTY_CHANNEL,
+    onOpen: () => setStep(1),
     typed: (d) => d.botToken !== "" || d.secret !== "",
     secret: secretToStore,
   });
   const { draft, set, made } = sheet;
-  const [step, setStep] = useState<1 | 2>(1);
   // Connect waits until the team's agents are known: with none, nothing
   // could answer a channel made now, and the form says so.
   const agents = useAgentsKnown(teamId);
@@ -89,18 +90,15 @@ export function ConnectSheet({
   const close = (how: Closing) => {
     const id = made?.id;
     if (!sheet.leave(how)) return;
-    setStep(1);
     if (id && how === "done") onOpenChannel(id);
     else onClose();
   };
 
   const submit = async () => {
     const body = channelRequest(draft);
-    if (typeof body === "string") {
-      sheet.refuse(body);
-      return;
-    }
-    const created = await sheet.send(() => createChannel(teamId, body));
+    const created = await sheet.submit(
+      typeof body === "string" ? body : () => createChannel(teamId, body),
+    );
     if (!created) return;
     onCreated();
     sheet.show(created);
@@ -148,7 +146,7 @@ export function ConnectSheet({
               e.preventDefault();
               if (step === 1) {
                 const named = channelNameProblem(draft);
-                if (named) sheet.refuse(named);
+                if (named) void sheet.submit(named);
                 else setStep(2);
                 return;
               }

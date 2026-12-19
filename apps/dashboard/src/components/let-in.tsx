@@ -13,7 +13,7 @@ import {
 import { nextCursorOf } from "@/api/client";
 import type { ApprovedSender, ListedChannel, Member } from "@/api/types";
 import { Time } from "@/components/facts";
-import { Unsettled } from "@/components/query-state";
+import { RefreshFailed, Unsettled } from "@/components/query-state";
 import { Field } from "@/components/registry-bits";
 import { Button } from "@/components/ui/button";
 import {
@@ -84,6 +84,8 @@ export function LetIn({
   }
   return (
     <div className="space-y-8">
+      <RefreshFailed query={channels} what="the team's channels" />
+      <RefreshFailed query={members} what="the team's members, who senders speak as" />
       {channels.data.items.map((c) => (
         <OnChannel
           key={c.id}
@@ -138,6 +140,10 @@ export function OnChannel({
       <h2 id={id} className={heading ? "text-base font-medium" : "sr-only"}>
         {heading ? channel.name : `Let in on ${channel.name}`}
       </h2>
+      {/* Over what it read before; with nothing read, Unsettled says it. */}
+      {senders.data !== undefined ? (
+        <RefreshFailed query={senders} what={`who is let in on ${channel.name}`} />
+      ) : null}
       {senders.data === undefined ? (
         <Unsettled
           query={senders}

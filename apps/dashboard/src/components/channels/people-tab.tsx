@@ -12,7 +12,7 @@ import { nextCursorOf } from "@/api/client";
 import type { ListedChannel } from "@/api/types";
 import { Time } from "@/components/facts";
 import { OnChannel } from "@/components/let-in";
-import { Unsettled } from "@/components/query-state";
+import { RefreshFailed, Unsettled } from "@/components/query-state";
 import { ForbiddenState } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import {
@@ -60,6 +60,7 @@ function WaitingQueue({
         Waiting · {rows.length}
         {queue.hasNextPage ? "+" : ""}
       </h2>
+      <RefreshFailed query={queue} what={`who waits on ${channel.name}`} />
       {rows.length === 0 ? (
         <p className="text-sm text-muted-foreground">Nobody is waiting on this channel.</p>
       ) : (
@@ -140,6 +141,7 @@ export function PeopleTab({
   }
   return (
     <div className="space-y-8">
+      <RefreshFailed query={members} what="the team's members, who senders speak as" />
       <WaitingQueue teamId={teamId} channel={channel} canApprove={canApprove} />
       <div className="space-y-3">
         <h2 className="text-base font-medium">Let in</h2>

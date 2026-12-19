@@ -5,7 +5,7 @@ import { Link } from "@tanstack/react-router";
 import { listSessions } from "@/api";
 import { nextCursorOf } from "@/api/client";
 import type { ListedChannel } from "@/api/types";
-import { Unsettled } from "@/components/query-state";
+import { RefreshFailed, Unsettled } from "@/components/query-state";
 import { SESSION_COLUMNS, SessionTable } from "@/components/session-table";
 import { EmptyState, LoadMore } from "@/components/ui-bits";
 
@@ -25,16 +25,21 @@ export function ChatsTab({ teamId, channel }: { teamId: string; channel: ListedC
     );
   }
   const rows = chats.data.pages.flatMap((p) => p.items);
+  const failed = <RefreshFailed query={chats} what={`the chats of ${channel.name}`} />;
   if (rows.length === 0) {
     return (
-      <EmptyState
-        title="No chats yet"
-        body="A chat begins the first time someone let in writes to one of its bots. Ones you may not read are left out."
-      />
+      <div className="space-y-3">
+        {failed}
+        <EmptyState
+          title="No chats yet"
+          body="A chat begins the first time someone let in writes to one of its bots. Ones you may not read are left out."
+        />
+      </div>
     );
   }
   return (
     <div className="space-y-3">
+      {failed}
       <SessionTable sessions={rows} label={`Chats on ${channel.name}`} columns={ON_A_CHANNEL} />
       <LoadMore
         hasMore={Boolean(chats.hasNextPage)}
