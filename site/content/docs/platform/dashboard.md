@@ -214,7 +214,8 @@ that works leaves focus on the list it read. While connecting a channel or
 adding a bot, the sheet stays open until the brain answers, so a secret it
 shows once is never lost. When the team's members can't be read, whom a
 sender speaks as is *Not known*, and editing them can't move them to someone
-else until the members are read.
+else until the members are read; the edit says so, as it does while they are
+still being read.
 
 What the list and the page show depends on what you may do. Who waits, and
 **People**, need `channel:read`; without it the count is a dash. On **People**,

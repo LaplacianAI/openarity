@@ -100,7 +100,7 @@ function speaksAs(s: ApprovedSender, members: Members): string {
   if (s.name) return s.name;
   // Until the members are read, nobody is called gone; if they can't be,
   // whom a sender speaks as is not known, which the page says above.
-  if (members.known === "unread") return "Not known";
+  if (members.known === "unread" || members.known === "off") return "Not known";
   if (members.known === "reading") return "…";
   const m = members.items.find((x) => x.user_id === s.user_id);
   return m ? (m.email ?? m.name ?? m.subject) : "Someone no longer in the team";
@@ -337,7 +337,14 @@ function EditSender({
   // doesn't hold them (not read, or gone), so the choice is never blank.
   const listedNow =
     sender !== null && !sender.channel_user && people.some((m) => m.user_id === current);
-  const unread = members.known === "unread";
+  // Why the members can't be chosen from yet, if they can't: then whom
+  // they speak as can't be changed here, and the dialog says so.
+  const held =
+    members.known === "reading"
+      ? "The team's members are still being read; whom they speak as can be changed once they are."
+      : members.known === "read"
+        ? null
+        : "The team's members couldn't be read, so they can't be moved to someone else here.";
   const noteId = useId();
 
   const save = useMutation({
@@ -372,11 +379,11 @@ function EditSender({
         </DialogHeader>
         <div className="space-y-4">
           <Field label="Speaks as" htmlFor="edit-speaks-as">
-            <Select value={speaksAsNow} onValueChange={setSpeaksAs} disabled={unread}>
+            <Select value={speaksAsNow} onValueChange={setSpeaksAs} disabled={held !== null}>
               <SelectTrigger
                 id="edit-speaks-as"
                 aria-label="Speaks as"
-                aria-describedby={unread ? noteId : undefined}
+                aria-describedby={held ? noteId : undefined}
                 className="w-full"
               >
                 <SelectValue />
@@ -396,9 +403,9 @@ function EditSender({
               </SelectContent>
             </Select>
           </Field>
-          {unread ? (
+          {held ? (
             <p id={noteId} className="text-sm text-muted-foreground">
-              The team's members couldn't be read, so they can't be moved to someone else here.
+              {held}
             </p>
           ) : null}
           {moving && sender?.channel_user ? (

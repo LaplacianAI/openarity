@@ -1,7 +1,7 @@
 import { QueryClient } from "@tanstack/react-query";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { type Every, MAX_PAGES, teamChannelsKey } from "@/api/channels";
 import { setToken } from "@/api/token";
@@ -1127,7 +1127,7 @@ describe("a channel's page, read again", () => {
     expect(await screen.findByText(shown)).toBeInTheDocument();
 
     await act(() => client.refetchQueries());
-    await waitFor(() => expect(client.isFetching()).toBe(0));
+    await waitFor(() => expect(failedLines()).not.toEqual([]));
     expect(reads).toBeGreaterThan(1);
     expect(screen.getByText(shown)).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "support" })).toBeInTheDocument();
@@ -1255,7 +1255,7 @@ describe("more chats, when they can't be read", () => {
     await userEvent.click(screen.getByRole("button", { name: "Load more" }));
     await waitFor(() =>
       expect(failedLines()).toEqual([
-        "Couldn't load the next page; Load more tries again. the second page is down",
+        "Couldn't load the next page; Load more tries again. The brain said: the second page is down",
       ]),
     );
     expect(screen.getByRole("link", { name: "Page one" })).toBeInTheDocument();
@@ -1294,7 +1294,7 @@ describe("a channel's page with the brain down", () => {
     await screen.findByText("Nobody is waiting on this channel.");
     down = true;
     await act(() => client.refetchQueries());
-    await waitFor(() => expect(client.isFetching()).toBe(0));
+    await waitFor(() => expect(failedLines()).toHaveLength(4));
     expect(failedLines()).toHaveLength(4);
     expect(screen.queryAllByRole("alert")).toEqual([]);
     expect(await axeProblems()).toEqual([]);
@@ -1314,7 +1314,7 @@ describe("a channel not in the team, read again", () => {
     expect(await screen.findByText("This channel isn't in the team")).toBeInTheDocument();
     down = true;
     await act(() => client.refetchQueries());
-    await waitFor(() => expect(client.isFetching()).toBe(0));
+    await waitFor(() => expect(failedLines()).not.toEqual([]));
     expect(failedLines()).toEqual([
       expect.stringContaining("Couldn't refresh the team's channels"),
     ]);
@@ -1367,7 +1367,7 @@ describe("more of a channel's people, when they can't be read", () => {
     await userEvent.click(screen.getByRole("button", { name: "Load more" }));
     await waitFor(() =>
       expect(failedLines()).toEqual([
-        "Couldn't load the next page; Load more tries again. page two is down",
+        "Couldn't load the next page; Load more tries again. The brain said: page two is down",
       ]),
     );
     expect(screen.getByText(one)).toBeInTheDocument();
@@ -1419,5 +1419,70 @@ describe("removing someone let in, on a channel's People", () => {
           .some((x) => x.path.startsWith(`/teams/${TEAM}/channels/c1/senders/pending`)),
       ).toBe(true),
     );
+  });
+});
+
+describe("a channel disconnected, when the move to the list fails", () => {
+  // The page stays on its leaving line, whose link is the way on; the list is
+  // read again all the same, and nothing is left unhandled.
+  it("keeps the leaving line and its link, and reads the list again", async () => {
+    let reads = 0;
+    brain({
+      ...team(["channel:write"]),
+      "GET /teams/{id}/channels": () => {
+        reads++;
+        return { body: { items: [support] } };
+      },
+      "DELETE /teams/{id}/channels/{channelID}": { status: 204 },
+    });
+    const router = showAt("/ui/channels/c1?tab=settings", [["/ui/channels/$channelId", Route]]);
+    await userEvent.click(await screen.findByRole("button", { name: /^disconnect$/i }));
+    const confirm = await screen.findByRole("dialog", { name: "Disconnect support?" });
+    const move = vi.spyOn(router, "navigate").mockRejectedValueOnce(new Error("the move failed"));
+    onTestFinished(() => move.mockRestore());
+    const before = reads;
+    await userEvent.click(within(confirm).getByRole("button", { name: /^disconnect$/i }));
+    await waitFor(() => expect(reads).toBeGreaterThan(before));
+    expect(move).toHaveBeenCalledOnce();
+    expect(screen.getByRole("status")).toHaveTextContent("Disconnected support.");
+    expect(
+      within(screen.getByRole("status")).getByRole("link", { name: "the team's channels" }),
+    ).toBeInTheDocument();
+  });
+});
+
+describe("a channel's empty people lists, read again", () => {
+  // Nobody waiting and nobody let in, then a refresh that fails: each list
+  // says so above its own empty line.
+  it("says each refresh failed above its empty line", async () => {
+    let down = false;
+    const failing = () =>
+      down ? { status: 500, text: "the brain is down" } : { body: { items: [] } };
+    brain({
+      ...team(["channel:read"]),
+      ...listed(support),
+      "GET /teams/{id}/members": { body: { items: [] } },
+      "GET /teams/{id}/channels/{channelID}/senders/pending": failing,
+      "GET /teams/{id}/channels/{channelID}/senders": failing,
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    showAt("/ui/channels/c1?tab=people", [["/ui/channels/$channelId", Route]], false, client);
+    const waiting = await screen.findByText("Nobody is waiting on this channel.");
+    const letIn = await screen.findByText("No one has been let in on this channel.");
+    down = true;
+    await act(() => client.refetchQueries({ queryKey: ["pending"] }));
+    await act(() => client.refetchQueries({ queryKey: ["approved"] }));
+    await waitFor(() => expect(failedLines()).toHaveLength(2));
+    const lines = screen
+      .getAllByRole("status")
+      .filter((x) => x.textContent?.startsWith("Couldn't"));
+    expect(lines).toHaveLength(2);
+    const [first, second] = lines as [HTMLElement, HTMLElement];
+    expect(first).toHaveTextContent("Couldn't refresh who waits on support");
+    expect(second).toHaveTextContent("Couldn't refresh who is let in on support");
+    // Each above its own list's empty line, which stays.
+    expect(first.compareDocumentPosition(waiting) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(second.compareDocumentPosition(letIn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(waiting.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });

@@ -844,12 +844,12 @@ describe("the list, read again", () => {
     showAt("/ui/channels/", [["/ui/channels/", Route]], false, client);
     expect(await screen.findByText("Acme Slack")).toBeInTheDocument();
     await act(() => client.refetchQueries());
-    await waitFor(() => expect(client.isFetching()).toBe(0));
+    await waitFor(() => expect(failedLines()).not.toEqual([]));
     expect(reads).toBe(2);
     expect(screen.getByText("Acme Slack")).toBeInTheDocument();
     expect(failedLines()).toEqual([
       expect.stringContaining(
-        "Couldn't refresh the channels: what is shown may be out of date. the database went away",
+        "Couldn't refresh the channels: what is shown may be out of date. The brain said: the database went away",
       ),
     ]);
     expect(screen.queryByText(/^Couldn't load/)).toBeNull();
@@ -874,7 +874,9 @@ describe("the list, while it is read", () => {
     at();
     await waitFor(() =>
       expect(failedLines()).toEqual([
-        expect.stringContaining("Couldn't read who waits on each channel. the queue is down"),
+        expect.stringContaining(
+          "Couldn't read who waits on each channel. The brain said: the queue is down",
+        ),
       ]),
     );
     expect(within(rowOf("Acme Slack")).getByText("—")).toBeInTheDocument();
@@ -1014,7 +1016,7 @@ describe("no channels, read again", () => {
     expect(await screen.findByText("No channels yet")).toBeInTheDocument();
     down = true;
     await act(() => client.refetchQueries());
-    await waitFor(() => expect(client.isFetching()).toBe(0));
+    await waitFor(() => expect(failedLines()).not.toEqual([]));
     expect(screen.getByText("No channels yet")).toBeInTheDocument();
     expect(failedLines()).toEqual([
       expect.stringContaining("Couldn't refresh the channels: what is shown may be out of date."),

@@ -808,7 +808,7 @@ describe("an edit open while the bots are read again", () => {
 
     down = true;
     await act(() => client.refetchQueries());
-    await waitFor(() => expect(client.isFetching()).toBe(0));
+    await waitFor(() => expect(failedLines(true)).not.toEqual([]));
     expect(screen.getByRole("dialog", { name: "Edit Ledger" })).toBe(sheet);
     expect(within(sheet).getByLabelText(/^new bot token$/i)).toHaveValue("xoxb-HALF");
     expect(within(sheet).getByRole("button", { name: "Save" })).toBeEnabled();
@@ -920,7 +920,7 @@ describe("no bots, read again", () => {
     expect(await screen.findByText("No bots yet")).toBeInTheDocument();
     down = true;
     await act(() => client.refetchQueries({ queryKey: ["bots"] }));
-    await waitFor(() => expect(client.isFetching()).toBe(0));
+    await waitFor(() => expect(failedLines()).not.toEqual([]));
     expect(screen.getByText("No bots yet")).toBeInTheDocument();
     expect(failedLines()).toEqual([
       expect.stringContaining("Couldn't refresh the bots of Acme Slack"),

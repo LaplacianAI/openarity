@@ -14,7 +14,7 @@ import { PeopleTab } from "@/components/channels/people-tab";
 import { ChannelStateWord, PlatformIcon } from "@/components/channels/platform";
 import { SettingsTab } from "@/components/channels/settings-tab";
 import { Time } from "@/components/facts";
-import { RefreshFailed, Unsettled } from "@/components/query-state";
+import { type Read, RefreshFailed, Unsettled } from "@/components/query-state";
 import { ReadOnlyNote } from "@/components/registry-bits";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -97,7 +97,7 @@ function ChannelPage() {
     return (
       <div className="space-y-4">
         <Crumb name="Not found" />
-        <RefreshFailed query={channels} what="the team's channels" />
+        <ChannelsStale channels={channels} />
         <EmptyState
           title="This channel isn't in the team"
           body={
@@ -168,7 +168,7 @@ function ChannelPage() {
           {!perms.isPending && !canWrite ? (
             <ReadOnlyNote permission={WRITE} what="channels" />
           ) : null}
-          <RefreshFailed query={channels} what="the team's channels" />
+          <ChannelsStale channels={channels} />
 
           <Tabs
             value={tab}
@@ -229,8 +229,12 @@ function ChannelPage() {
                   qc.setQueryData<Every<ListedChannel>>(teamChannelsKey(teamId), (old) =>
                     old ? { ...old, items: old.items.filter((c) => c.id !== channel.id) } : old,
                   );
-                  // Read again however the move ends: the list is the brain's to say.
-                  void navigate({ to: "/ui/channels" }).finally(changed);
+                  // Read again however the move ends: the list is the brain's to
+                  // say. A move that fails leaves this page, its link to the list
+                  // in hand, and nothing unhandled.
+                  void navigate({ to: "/ui/channels" })
+                    .finally(changed)
+                    .catch(() => {});
                 }}
               />
             </TabsContent>
@@ -250,6 +254,11 @@ function ChannelPage() {
       )}
     </div>
   );
+}
+
+/** The team's channels couldn't be read again: what the page shows may be out of date. */
+function ChannelsStale({ channels }: { channels: Read }) {
+  return <RefreshFailed query={channels} what="the team's channels" />;
 }
 
 function Crumb({ name }: { name: string }) {

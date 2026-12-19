@@ -36,17 +36,22 @@ export function useCredentialSheet<D extends object, M>({
 }) {
   const [draft, setDraft] = useState<D>(start);
   const [problem, setProblem] = useState<string | null>(null);
-  const [pending, setPending] = useState(false);
-  // Whether a request is out, known at once: pending is only seen on the
-  // next render, and two presses before it would both send.
+  // Whether a request is out: the ref, known at once, refuses a second
+  // press before the next render; the state draws it. Only isOut sets them,
+  // so they never disagree.
   const out = useRef(false);
+  const [pending, setPending] = useState(false);
+  const isOut = (now: boolean) => {
+    out.current = now;
+    setPending(now);
+  };
   const [made, setMade] = useState<M | null>(null);
   const [warning, setWarning] = useState<string | null>(null);
 
   const reset = (to: D) => {
     setDraft(to);
     setProblem(null);
-    setPending(false);
+    isOut(false);
     setMade(null);
     setWarning(null);
   };
@@ -81,8 +86,7 @@ export function useCredentialSheet<D extends object, M>({
    */
   const submit = async (send: () => Promise<M>): Promise<M | null> => {
     if (out.current) return null;
-    out.current = true;
-    setPending(true);
+    isOut(true);
     setProblem(null);
     try {
       return await send();
@@ -90,8 +94,7 @@ export function useCredentialSheet<D extends object, M>({
       setProblem(err instanceof Error ? err.message : String(err));
       return null;
     } finally {
-      out.current = false;
-      setPending(false);
+      isOut(false);
     }
   };
 

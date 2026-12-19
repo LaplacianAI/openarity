@@ -133,7 +133,7 @@ export function PeopleTab({
   canManage: boolean;
 }) {
   // Who each sender is bound to: the page doesn't wait for it, and says if it fails.
-  const { read: membersRead, members } = useTeamMembers(teamId, canRead);
+  const { read: membersRead, members } = useTeamMembers(teamId, { when: canRead });
   if (!canRead) {
     return <ForbiddenState what="who waits and who is let in" permission="channel:read" />;
   }

@@ -1,9 +1,10 @@
 import { Link } from "@tanstack/react-router";
 import { CircleArrowUp, CircleHelp } from "lucide-react";
 import { Popover } from "radix-ui";
-import { type ReactNode, useLayoutEffect, useRef } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef } from "react";
 
 import { Button } from "@/components/ui/button";
+import { focusFell, land, onElsewhere } from "@/lib/focus";
 import { cn } from "@/lib/utils";
 
 /**
@@ -78,38 +79,50 @@ export function LoadMore({
   onClick: () => void;
   loadedLabel: string;
 }) {
-  // The last page read takes the button away: focus that was on it goes to
-  // the line saying the list has ended, not to the page. A blur with nowhere
-  // to go is the button going (or greyed while it reads), not focus moving on.
+  // The last page read takes the button away. Focus that was on it, pressed
+  // and not moved since, lands on the line saying the list has ended rather
+  // than falling to the page (lib/focus.ts).
+  const row = useRef<HTMLDivElement>(null);
   const end = useRef<HTMLSpanElement>(null);
-  const held = useRef(false);
+  const held = useRef<(() => void) | null>(null);
+  const letGo = () => {
+    held.current?.();
+    held.current = null;
+  };
+  useEffect(
+    () => () => {
+      held.current?.();
+      held.current = null;
+    },
+    [],
+  );
   useLayoutEffect(() => {
-    const fell = document.activeElement === null || document.activeElement === document.body;
-    if (!hasMore && held.current && fell) end.current?.focus();
-    if (!hasMore) held.current = false;
+    if (hasMore || !held.current) return;
+    held.current();
+    held.current = null;
+    if (focusFell() && end.current) land(end.current);
   }, [hasMore]);
   return (
-    <div className="flex items-center justify-between gap-3 pt-3 text-xs text-muted-foreground">
+    <div
+      ref={row}
+      className="flex items-center justify-between gap-3 pt-3 text-xs text-muted-foreground"
+    >
       <span>{loadedLabel}</span>
       {hasMore ? (
         <Button
           variant="outline"
           size="sm"
-          onClick={onClick}
-          onFocus={() => {
-            held.current = true;
-          }}
-          onBlur={(e) => {
-            if (e.relatedTarget) held.current = false;
+          onClick={() => {
+            letGo();
+            held.current = onElsewhere(() => row.current, letGo);
+            onClick();
           }}
           disabled={loading}
         >
           {loading ? "Loading…" : "Load more"}
         </Button>
       ) : (
-        <span ref={end} tabIndex={-1}>
-          End of list
-        </span>
+        <span ref={end}>End of list</span>
       )}
     </div>
   );

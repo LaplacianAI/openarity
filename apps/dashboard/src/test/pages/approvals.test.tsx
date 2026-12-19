@@ -559,7 +559,7 @@ it("keeps who is let in, and an open Edit, when a later read fails", async () =>
 
   down = true;
   await act(() => client.refetchQueries());
-  await waitFor(() => expect(client.isFetching()).toBe(0));
+  await waitFor(() => expect(failedLines(true).length).toBeGreaterThanOrEqual(2));
   expect(sheet).toBeInTheDocument();
   expect(screen.getByText("919800000001", { ignore: "[role=dialog] *" })).toBeInTheDocument();
   const said = failedLines(true);
@@ -663,7 +663,7 @@ it("keeps who is waiting when a later read fails, and says so", async () => {
   await screen.findByText("Asha");
   down = true;
   await act(() => client.refetchQueries());
-  await waitFor(() => expect(client.isFetching()).toBe(0));
+  await waitFor(() => expect(failedLines()).not.toEqual([]));
   expect(screen.getByText("Asha")).toBeInTheDocument();
   // The count under the title stays too.
   expect(screen.getByText(/are waiting; the longest/)).toBeInTheDocument();
@@ -736,7 +736,7 @@ it("says a next page of the queue didn't load, and reads only that page again", 
   await userEvent.click(screen.getByRole("button", { name: "Load more" }));
   await waitFor(() =>
     expect(failedLines()).toEqual([
-      "Couldn't load the next page; Load more tries again. page two is down",
+      "Couldn't load the next page; Load more tries again. The brain said: page two is down",
     ]),
   );
   expect(screen.getByText("Asha")).toBeInTheDocument();
@@ -762,7 +762,7 @@ it("says a failed refresh above an empty queue", async () => {
   await screen.findByText("No one is waiting");
   down = true;
   await act(() => client.refetchQueries({ queryKey: ["pending"] }));
-  await waitFor(() => expect(client.isFetching()).toBe(0));
+  await waitFor(() => expect(failedLines()).not.toEqual([]));
   expect(screen.getByText("No one is waiting")).toBeInTheDocument();
   expect(failedLines()).toEqual([
     expect.stringContaining("Couldn't refresh who is waiting: what is shown may be out of date."),
@@ -783,7 +783,7 @@ it("says a failed refresh above no channels, under Let in", async () => {
   await screen.findByText("No channels yet");
   down = true;
   await act(() => client.refetchQueries({ queryKey: ["channels"] }));
-  await waitFor(() => expect(client.isFetching()).toBe(0));
+  await waitFor(() => expect(failedLines()).not.toEqual([]));
   expect(screen.getByText("No channels yet")).toBeInTheDocument();
   expect(failedLines()).toEqual([expect.stringContaining("Couldn't refresh the team's channels")]);
 });
@@ -809,7 +809,7 @@ describe("the team's members, unread", () => {
     await waitFor(() =>
       expect(failedLines()).toEqual([
         expect.stringContaining(
-          "Couldn't read the team's members, whom a sender is let in as. the directory is down",
+          "Couldn't read the team's members, whom a sender is let in as. The brain said: the directory is down",
         ),
       ]),
     );
@@ -841,5 +841,25 @@ it("names in Edit whom a sender speaks as when they have left the team", async (
   const dialog = await screen.findByRole("dialog", { name: "Edit U08OLD on sales" });
   expect(within(dialog).getByRole("combobox", { name: "Speaks as" })).toHaveTextContent(
     "Someone no longer in the team",
+  );
+});
+
+// Opened while the members are still read: whom they speak as can't be
+// changed yet, and the dialog says so rather than offering an empty choice.
+it("says in Edit that the members are still being read", async () => {
+  stubScroll();
+  brain({
+    ...team(["channel:read", "sender:approve"]),
+    ...queue,
+    ...letIn,
+    "GET /teams/{id}/members": () => new Promise<never>(() => {}),
+  });
+  at("/ui/approvals?show=let-in");
+  await userEvent.click(await screen.findByRole("button", { name: "Edit U09XYZ" }));
+  const dialog = await screen.findByRole("dialog", { name: "Edit U09XYZ on sales" });
+  const choice = within(dialog).getByRole("combobox", { name: "Speaks as" });
+  expect(choice).toBeDisabled();
+  expect(choice).toHaveAccessibleDescription(
+    "The team's members are still being read; whom they speak as can be changed once they are.",
   );
 });

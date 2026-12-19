@@ -1,7 +1,7 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { LoadMoreFailed, RefreshFailed, Settled, Unsettled } from "@/components/query-state";
 
@@ -17,7 +17,27 @@ describe("a read not yet in hand", () => {
   it("is a skeleton named for a screen reader while it loads", () => {
     render(<Unsettled query={read({})} what="the bots" loading="Loading bots" rows={3} />);
     // One placeholder row for each asked for.
-    expect(screen.getByRole("status", { name: "Loading bots" }).children).toHaveLength(3);
+    const region = screen.getByRole("status", { name: "Loading bots" });
+    expect(region.querySelectorAll("[data-slot=skeleton]")).toHaveLength(3);
+  });
+
+  // The error is a change in the region the skeleton was in, so it is read out.
+  it("says a failure in the same live region it loaded in", () => {
+    const loading = read({});
+    const { rerender } = render(
+      <Unsettled query={loading} what="the bots" loading="Loading bots" />,
+    );
+    const region = screen.getByRole("status", { name: "Loading bots" });
+    rerender(
+      <Unsettled
+        query={read({ isError: true, error: new Error("the brain is down") })}
+        what="the bots"
+        loading="Loading bots"
+      />,
+    );
+    expect(screen.getAllByRole("status")).toEqual([region]);
+    expect(region).toHaveTextContent(/Couldn't load the bots\..*the brain is down/);
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("says the brain's error, with a way to try again", async () => {
@@ -49,7 +69,7 @@ describe("a read that fails again", () => {
     const query = read({ data: [], isError: true, error: new Error("the brain is down") });
     render(<RefreshFailed query={query} what="the bots" />);
     expect(screen.getByRole("status")).toHaveTextContent(
-      "Couldn't refresh the bots: what is shown may be out of date. the brain is down",
+      "Couldn't refresh the bots: what is shown may be out of date. The brain said: the brain is down",
     );
     await userEvent.click(screen.getByRole("button", { name: /try again/i }));
     expect(query.refetch).toHaveBeenCalledOnce();
@@ -79,7 +99,7 @@ describe("a next page that fails", () => {
       />,
     );
     expect(screen.getByRole("status")).toHaveTextContent(
-      "Couldn't load the next page; Load more tries again. page two is down",
+      "Couldn't load the next page; Load more tries again. The brain said: page two is down",
     );
     expect(screen.queryByRole("button")).toBeNull();
   });
@@ -145,7 +165,8 @@ describe("a retry that works", () => {
     };
     return (
       <section aria-label="Bots">
-        <div>
+        {/* Unnamed: nothing a screen reader could say on landing there. */}
+        <section>
           {state === "failed" ? (
             <section aria-label="No bots">
               <div>
@@ -156,7 +177,7 @@ describe("a retry that works", () => {
           ) : (
             <table aria-label="Bots of Acme" />
           )}
-        </div>
+        </section>
       </section>
     );
   }
@@ -172,8 +193,77 @@ describe("a retry that works", () => {
     const region = screen.getByRole("region", { name: "Bots" });
     expect(region).toHaveFocus();
     expect(region).toContainElement(screen.getByRole("table", { name: "Bots of Acme" }));
+    // A place to read from, not a control: it draws no ring.
+    expect(region).toHaveAttribute("data-focus-landing");
     await userEvent.click(screen.getByRole("button", { name: "Elsewhere" }));
     expect(region).not.toHaveAttribute("tabindex");
+    expect(region).not.toHaveAttribute("data-focus-landing");
+  });
+
+  it("doesn't scroll what it lands on to its top", async () => {
+    const focus = vi.spyOn(HTMLElement.prototype, "focus");
+    onTestFinished(() => focus.mockRestore());
+    render(<Swapping retry={async () => ({ isError: false })} />);
+    await userEvent.click(screen.getByRole("button", { name: /try again/i }));
+    expect(screen.getByRole("region", { name: "Bots" })).toHaveFocus();
+    expect(focus).toHaveBeenLastCalledWith({ preventScroll: true });
+  });
+
+  // A retry that threw asked for nothing either.
+  it("moves nothing when a later read works after a retry that threw", async () => {
+    let works = () => {};
+    render(
+      <Swapping
+        retry={async () => {
+          throw new Error("the network went away");
+        }}
+        later={(w) => {
+          works = w;
+        }}
+      />,
+    );
+    const again = screen.getByRole("button", { name: /try again/i });
+    await userEvent.click(again);
+    again.blur();
+    await act(async () => works());
+    expect(screen.getByRole("table", { name: "Bots of Acme" })).toBeInTheDocument();
+    expect(document.body).toHaveFocus();
+  });
+
+  // A press anywhere else while it reads is the person's: focus stays theirs.
+  it("moves nothing after a press elsewhere while it read", async () => {
+    let answer: (r: { isError: boolean }) => void = () => {};
+    render(
+      <Swapping
+        retry={() =>
+          new Promise((resolve) => {
+            answer = resolve;
+          })
+        }
+      />,
+    );
+    await userEvent.click(screen.getByRole("button", { name: /try again/i }));
+    await userEvent.click(document.body);
+    await act(async () => answer({ isError: false }));
+    expect(screen.getByRole("table", { name: "Bots of Acme" })).toBeInTheDocument();
+    expect(document.body).toHaveFocus();
+  });
+
+  // Safari doesn't focus a button it clicks: focus stays where it was, never fell.
+  it("leaves focus that never left where it was", async () => {
+    render(
+      <>
+        <input aria-label="Typing" />
+        <Swapping retry={async () => ({ isError: false })} />
+      </>,
+    );
+    const typing = screen.getByRole("textbox", { name: "Typing" });
+    typing.focus();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /try again/i }));
+    });
+    expect(screen.getByRole("table", { name: "Bots of Acme" })).toBeInTheDocument();
+    expect(typing).toHaveFocus();
   });
 
   it("leaves focus on its button when it fails again", async () => {

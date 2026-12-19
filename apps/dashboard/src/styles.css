@@ -393,6 +393,12 @@
   :focus-visible {
     outline-color: var(--color-ring);
   }
+
+  /* Where focus lands when the control holding it went (lib/focus.ts): a
+     place reading goes on from, not something to press, so no ring. */
+  [data-focus-landing]:focus {
+    outline: none;
+  }
 }
 
 /* A code-mode script (components/script-card.tsx): numbered lines that wrap

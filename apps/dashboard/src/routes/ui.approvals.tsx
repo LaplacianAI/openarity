@@ -86,7 +86,7 @@ function Approvals() {
   // one else. The team's members are readable by every member, where the
   // directory needs user:read, which an approver does not hold.
   const canApprove = perms.can(APPROVE);
-  const { read: membersRead, members } = useTeamMembers(teamId, canApprove);
+  const { read: membersRead, members } = useTeamMembers(teamId, { when: canApprove });
   const bindable = members.known === "read" ? members.items : [];
 
   const approve = useMutation({

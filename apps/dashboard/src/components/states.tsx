@@ -68,7 +68,7 @@ export function ErrorState({
   onRetry,
   retrying = false,
   permission,
-  polite = false,
+  live = true,
   className,
 }: {
   /** What failed to load, as a phrase: "the agents", "this run's steps". */
@@ -79,10 +79,10 @@ export function ErrorState({
   /** The permission the read needs, named when the brain refuses it. */
   permission?: string;
   /**
-   * Said as a polite status, not an alert: for a read that fails with
-   * others on the same screen, where several alerts would talk over each other.
+   * Whether it says itself, as an alert. False when it is drawn inside a
+   * live region of its caller's, which says it: a second would repeat it.
    */
-  polite?: boolean;
+  live?: boolean;
   className?: string;
 }) {
   if (error instanceof ApiError && error.status === 403) {
@@ -101,7 +101,7 @@ export function ErrorState({
   const why = reason(error);
   return (
     <div
-      role={polite ? "status" : "alert"}
+      role={live ? "alert" : undefined}
       className={cn(
         "flex flex-col items-start gap-3 rounded-lg bg-failed/6 px-4 py-4 text-sm sm:flex-row sm:items-center",
         className,
