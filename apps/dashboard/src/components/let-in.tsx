@@ -1,19 +1,19 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { toast } from "sonner";
 
 import {
   approveSender,
   listApprovedSenders,
   listChannels,
-  listMembers,
   removeSender,
   updateMember,
 } from "@/api";
 import { nextCursorOf } from "@/api/client";
-import type { ApprovedSender, ListedChannel, Member } from "@/api/types";
+import { type Members, useTeamMembers } from "@/api/members";
+import type { ApprovedSender, ListedChannel } from "@/api/types";
 import { Time } from "@/components/facts";
-import { RefreshFailed, Settled, Unsettled } from "@/components/query-state";
+import { RefreshFailed, Settled } from "@/components/query-state";
 import { Field } from "@/components/registry-bits";
 import { Button } from "@/components/ui/button";
 import {
@@ -58,55 +58,52 @@ export function LetIn({
   canRemove: boolean;
   canManage?: boolean;
 }) {
-  // Every member may read the team's members, so who each sender is bound to
-  // is known whether or not the reader may approve.
-  const members = useQuery({
-    queryKey: ["members", teamId],
-    queryFn: () => listMembers(teamId),
-  });
+  // Who each sender is bound to is known whether or not the reader may approve.
+  const { read: membersRead, members } = useTeamMembers(teamId);
   const channels = useQuery({
     queryKey: ["channels", teamId, "let-in"],
     queryFn: () => listChannels(teamId),
   });
 
-  if (channels.data === undefined) {
-    return (
-      <Unsettled query={channels} what="the team's channels" loading="Loading channels" rows={1} />
-    );
-  }
-  if (channels.data.items.length === 0) {
-    return (
-      <EmptyState
-        title="No channels yet"
-        body="Someone is let in on a channel, so with none there is no one to list."
-      />
-    );
-  }
   return (
     <div className="space-y-8">
-      <RefreshFailed query={channels} what="the team's channels" />
-      <RefreshFailed query={members} what="the team's members, who senders speak as" />
-      {channels.data.items.map((c) => (
-        <OnChannel
-          key={c.id}
-          teamId={teamId}
-          channel={c}
-          members={membersOf(members)}
-          canRemove={canRemove}
-          canManage={canManage}
-        />
-      ))}
+      <Settled query={channels} what="the team's channels" loading="Loading channels" rows={1}>
+        {(data) =>
+          data.items.length === 0 ? (
+            <EmptyState
+              title="No channels yet"
+              body="Someone is let in on a channel, so with none there is no one to list."
+            />
+          ) : (
+            <>
+              <RefreshFailed query={membersRead} what="the team's members, who senders speak as" />
+              {data.items.map((c) => (
+                <OnChannel
+                  key={c.id}
+                  teamId={teamId}
+                  channel={c}
+                  members={members}
+                  canRemove={canRemove}
+                  canManage={canManage}
+                />
+              ))}
+            </>
+          )
+        }
+      </Settled>
     </div>
   );
 }
 
-/** The team's members as OnChannel takes them: null while read, "unread" when they can't be. */
-export function membersOf(read: {
-  data?: { items: Member[] };
-  isError: boolean;
-}): Member[] | null | "unread" {
-  if (read.data) return read.data.items;
-  return read.isError ? "unread" : null;
+/** Whom a sender speaks as, by name: what the list and the edit dialog both say. */
+function speaksAs(s: ApprovedSender, members: Members): string {
+  if (s.name) return s.name;
+  // Until the members are read, nobody is called gone; if they can't be,
+  // whom a sender speaks as is not known, which the page says above.
+  if (members.known === "unread") return "Not known";
+  if (members.known === "reading") return "…";
+  const m = members.items.find((x) => x.user_id === s.user_id);
+  return m ? (m.email ?? m.name ?? m.subject) : "Someone no longer in the team";
 }
 
 /** Who is let in on one channel, as whom, with the way to change that or stop it. */
@@ -120,8 +117,8 @@ export function OnChannel({
 }: {
   teamId: string;
   channel: ListedChannel;
-  /** The team's members; null while they are read, "unread" when they can't be. */
-  members: Member[] | null | "unread";
+  /** The team's members, as far as they are known. */
+  members: Members;
   canRemove: boolean;
   canManage: boolean;
   /** Whether to head the list with the channel's name: not on the channel's own page. */
@@ -135,15 +132,6 @@ export function OnChannel({
     initialPageParam: null as string | null,
     getNextPageParam: nextCursorOf,
   });
-  // Until the members are read, nobody is called gone; if they can't be,
-  // whom a sender speaks as is not known, which the page says above.
-  const who = (s: ApprovedSender) => {
-    if (s.name) return s.name;
-    if (members === "unread") return "Not known";
-    if (members === null) return "…";
-    const m = members.find((x) => x.user_id === s.user_id);
-    return m ? (m.email ?? m.name ?? m.subject) : "Someone no longer in the team";
-  };
   const id = `let-in-${channel.id}`;
 
   return (
@@ -184,7 +172,7 @@ export function OnChannel({
                         <Mono className="block truncate">{s.sender_ref}</Mono>
                       </TableCell>
                       <TableCell label="Speaks as">
-                        {who(s)}
+                        {speaksAs(s, members)}
                         {s.channel_user ? (
                           <span className="ml-1.5 text-xs text-muted-foreground">their own</span>
                         ) : null}
@@ -242,7 +230,7 @@ export function OnChannel({
             teamId={teamId}
             channel={channel}
             sender={editing}
-            members={Array.isArray(members) ? members : []}
+            members={members}
             canManage={canManage}
             onClose={() => setEditing(null)}
           />
@@ -334,22 +322,28 @@ function EditSender({
   teamId: string;
   channel: ListedChannel;
   sender: ApprovedSender | null;
-  members: Member[];
+  members: Members;
   canManage: boolean;
   onClose: () => void;
 }) {
   const qc = useQueryClient();
   const current = sender?.channel_user ? THEIR_OWN : (sender?.user_id ?? "");
-  const [speaksAs, setSpeaksAs] = useState(current);
+  const [speaksAsNow, setSpeaksAs] = useState(current);
   const [role, setRole] = useState(sender?.role ?? "");
   const [name, setName] = useState(sender?.name ?? "");
-  const moving = speaksAs !== current;
-  const people = members.filter((m) => !m.channel_user);
+  const moving = speaksAsNow !== current;
+  const people = members.known === "read" ? members.items.filter((m) => !m.channel_user) : [];
+  // Whom they speak as now is always offered, by name, even when the list
+  // doesn't hold them (not read, or gone), so the choice is never blank.
+  const listedNow =
+    sender !== null && !sender.channel_user && people.some((m) => m.user_id === current);
+  const unread = members.known === "unread";
+  const noteId = useId();
 
   const save = useMutation({
     mutationFn: async (s: ApprovedSender) => {
       if (moving) {
-        await approveSender(teamId, channel.id, s.sender_ref, { user_id: speaksAs });
+        await approveSender(teamId, channel.id, s.sender_ref, { user_id: speaksAsNow });
         return;
       }
       const change: { role?: string; name?: string } = {};
@@ -378,13 +372,21 @@ function EditSender({
         </DialogHeader>
         <div className="space-y-4">
           <Field label="Speaks as" htmlFor="edit-speaks-as">
-            <Select value={speaksAs} onValueChange={setSpeaksAs}>
-              <SelectTrigger id="edit-speaks-as" aria-label="Speaks as" className="w-full">
+            <Select value={speaksAsNow} onValueChange={setSpeaksAs} disabled={unread}>
+              <SelectTrigger
+                id="edit-speaks-as"
+                aria-label="Speaks as"
+                aria-describedby={unread ? noteId : undefined}
+                className="w-full"
+              >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
                 {sender?.channel_user ? (
                   <SelectItem value={THEIR_OWN}>Their own: {sender.name}</SelectItem>
+                ) : null}
+                {sender && !sender.channel_user && !listedNow ? (
+                  <SelectItem value={current}>{speaksAs(sender, members)}</SelectItem>
                 ) : null}
                 {people.map((m) => (
                   <SelectItem key={m.user_id} value={m.user_id}>
@@ -394,6 +396,11 @@ function EditSender({
               </SelectContent>
             </Select>
           </Field>
+          {unread ? (
+            <p id={noteId} className="text-sm text-muted-foreground">
+              The team's members couldn't be read, so they can't be moved to someone else here.
+            </p>
+          ) : null}
           {moving && sender?.channel_user ? (
             <p role="alert" className="text-sm text-failed">
               {sender.name}'s own identity is deleted, with anything they own.

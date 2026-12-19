@@ -1,7 +1,7 @@
 import { QueryClient } from "@tanstack/react-query";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { setToken } from "@/api/token";
 import { brain, pageOf, showAt, TEAM, team } from "@/test/brain";
@@ -164,7 +164,7 @@ it("approves a sender on their own channel, and reads the queue and the count ag
   expect(JSON.parse(String(post?.body))).toEqual({ sender_ref: "U02DEF", user_id: "u-chen" });
 
   await waitFor(() => {
-    const after = seen.slice(seen.indexOf(post as never));
+    const after = seen.slice(seen.findIndex((s) => s.method === "POST"));
     expect(after.some((s) => s.path.includes("/senders/pending"))).toBe(true);
     expect(after.some((s) => s.path.endsWith("/summary"))).toBe(true);
   });
@@ -292,10 +292,16 @@ it("says why the queue could not be read, and reads it again on request", async 
   });
   at();
 
-  expect(await screen.findByRole("alert")).toHaveTextContent("the store is down");
+  const why = (await screen.findByText(/Couldn't load who is waiting/)).closest(
+    "[role=status]",
+  ) as HTMLElement;
+  expect(why).toHaveTextContent("the store is down");
   fail = false;
-  await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await userEvent.click(within(why).getByRole("button", { name: "Try again" }));
   expect(await screen.findByText("No one is waiting")).toBeInTheDocument();
+  // Focus goes to the tab it read again, never to the page.
+  expect(document.activeElement).not.toBe(document.body);
+  expect(document.activeElement).toContainElement(screen.getByText("No one is waiting"));
 });
 
 /* ---------------------------------------------------------------- let in */
@@ -701,5 +707,139 @@ it("reads who is waiting again once someone is no longer let in", async () => {
   const removed = seen.findIndex((s) => s.method === "DELETE");
   await waitFor(() =>
     expect(seen.slice(removed).some((s) => s.path.endsWith("/senders/pending"))).toBe(true),
+  );
+});
+
+/* ------------------------------------------------- failures, at the edges */
+
+// The next page of the queue fails: the first stays, the line under it says
+// so, and Load more alone reads that page again.
+it("says a next page of the queue didn't load, and reads only that page again", async () => {
+  let down = true;
+  const seen = brain({
+    ...team(["channel:read"]),
+    ...queue,
+    [QUEUE]: (r: { path: string }) =>
+      r.path.includes("cursor=q2")
+        ? down
+          ? { status: 500, text: "page two is down" }
+          : { body: { items: [waiting("U03GHI", "Chen", "ops", HOUR)] } }
+        : {
+            body: {
+              items: [waiting("U01ABC", "Asha", "sales", 50 * HOUR)],
+              next_cursor: "q2",
+            },
+          },
+  });
+  at();
+  await screen.findByText("Asha");
+  await userEvent.click(screen.getByRole("button", { name: "Load more" }));
+  await waitFor(() =>
+    expect(failedLines()).toEqual([
+      "Couldn't load the next page; Load more tries again. page two is down",
+    ]),
+  );
+  expect(screen.getByText("Asha")).toBeInTheDocument();
+  const firsts = () => seen.filter((s) => s.path.endsWith("/senders/pending")).length;
+  const before = firsts();
+  down = false;
+  await userEvent.click(screen.getByRole("button", { name: "Load more" }));
+  expect(await screen.findByText("Chen")).toBeInTheDocument();
+  expect(failedLines()).toEqual([]);
+  expect(firsts()).toBe(before);
+});
+
+// An empty queue read again that fails still says so, above "No one is waiting".
+it("says a failed refresh above an empty queue", async () => {
+  let down = false;
+  brain({
+    ...team(["channel:read"]),
+    ...queue,
+    [QUEUE]: () => (down ? { status: 500, text: "the queue is down" } : { body: { items: [] } }),
+  });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  showAt("/ui/approvals", [["/ui/approvals", Route]], false, client);
+  await screen.findByText("No one is waiting");
+  down = true;
+  await act(() => client.refetchQueries({ queryKey: ["pending"] }));
+  await waitFor(() => expect(client.isFetching()).toBe(0));
+  expect(screen.getByText("No one is waiting")).toBeInTheDocument();
+  expect(failedLines()).toEqual([
+    expect.stringContaining("Couldn't refresh who is waiting: what is shown may be out of date."),
+  ]);
+});
+
+// No channels, read again and failing: it says so above "No channels yet".
+it("says a failed refresh above no channels, under Let in", async () => {
+  let down = false;
+  brain({
+    ...team(["channel:read"]),
+    ...queue,
+    "GET /teams/{id}/channels": () =>
+      down ? { status: 500, text: "the brain is down" } : { body: { items: [] } },
+  });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  showAt("/ui/approvals?show=let-in", [["/ui/approvals", Route]], false, client);
+  await screen.findByText("No channels yet");
+  down = true;
+  await act(() => client.refetchQueries({ queryKey: ["channels"] }));
+  await waitFor(() => expect(client.isFetching()).toBe(0));
+  expect(screen.getByText("No channels yet")).toBeInTheDocument();
+  expect(failedLines()).toEqual([expect.stringContaining("Couldn't refresh the team's channels")]);
+});
+
+describe("the team's members, unread", () => {
+  const down = { "GET /teams/{id}/members": { status: 500, text: "the directory is down" } };
+
+  // Who is let in as someone unnamed is not known; nobody is called gone.
+  it("calls whom each sender speaks as not known, under Let in", async () => {
+    brain({ ...team(["channel:read"]), ...queue, ...letIn, ...down });
+    at("/ui/approvals?show=let-in");
+    const sales = await screen.findByRole("region", { name: "sales" });
+    const bala = (await within(sales).findByText("U09XYZ")).closest("tr") as HTMLElement;
+    expect(within(bala).getByText("Not known")).toBeInTheDocument();
+    expect(within(sales).queryByText("Someone no longer in the team")).toBeNull();
+  });
+
+  // The picker can only offer someone new: the page says why there is no one else.
+  it("says why no member is offered to let a sender in as", async () => {
+    brain({ ...team(["channel:read", "sender:approve"]), ...queue, ...down });
+    at();
+    await screen.findByText("Asha");
+    await waitFor(() =>
+      expect(failedLines()).toEqual([
+        expect.stringContaining(
+          "Couldn't read the team's members, whom a sender is let in as. the directory is down",
+        ),
+      ]),
+    );
+  });
+
+  // Edit keeps whom they speak as shown, says why it can't be moved, and offers no blank choice.
+  it("says in Edit why the sender can't be moved, showing whom they speak as", async () => {
+    stubScroll();
+    brain({ ...team(["channel:read", "sender:approve"]), ...queue, ...letIn, ...down });
+    at("/ui/approvals?show=let-in");
+    await userEvent.click(await screen.findByRole("button", { name: "Edit U09XYZ" }));
+    const dialog = await screen.findByRole("dialog", { name: "Edit U09XYZ on sales" });
+    const choice = within(dialog).getByRole("combobox", { name: "Speaks as" });
+    expect(choice).toHaveTextContent("Not known");
+    expect(choice).toBeDisabled();
+    expect(choice).toHaveAccessibleDescription(
+      "The team's members couldn't be read, so they can't be moved to someone else here.",
+    );
+    expect(await axeProblems()).toEqual([]);
+  });
+});
+
+// Someone bound to a member since gone shows as that in Edit, never blank.
+it("names in Edit whom a sender speaks as when they have left the team", async () => {
+  stubScroll();
+  brain({ ...team(["channel:read", "sender:approve"]), ...queue, ...letIn });
+  at("/ui/approvals?show=let-in");
+  await userEvent.click(await screen.findByRole("button", { name: "Edit U08OLD" }));
+  const dialog = await screen.findByRole("dialog", { name: "Edit U08OLD on sales" });
+  expect(within(dialog).getByRole("combobox", { name: "Speaks as" })).toHaveTextContent(
+    "Someone no longer in the team",
   );
 });

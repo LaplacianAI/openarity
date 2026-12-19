@@ -5,7 +5,7 @@
  * Typed credentials live only in this state, never in the query cache, and
  * go when the sheet closes.
  */
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 /** What a sheet's close loses, in the sentence it asks with. */
 const SECRET_GOES =
@@ -37,6 +37,9 @@ export function useCredentialSheet<D extends object, M>({
   const [draft, setDraft] = useState<D>(start);
   const [problem, setProblem] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  // Whether a request is out, known at once: pending is only seen on the
+  // next render, and two presses before it would both send.
+  const out = useRef(false);
   const [made, setMade] = useState<M | null>(null);
   const [warning, setWarning] = useState<string | null>(null);
 
@@ -77,7 +80,8 @@ export function useCredentialSheet<D extends object, M>({
    * none.
    */
   const submit = async (send: () => Promise<M>): Promise<M | null> => {
-    if (pending) return null;
+    if (out.current) return null;
+    out.current = true;
     setPending(true);
     setProblem(null);
     try {
@@ -86,6 +90,7 @@ export function useCredentialSheet<D extends object, M>({
       setProblem(err instanceof Error ? err.message : String(err));
       return null;
     } finally {
+      out.current = false;
       setPending(false);
     }
   };
@@ -105,7 +110,7 @@ export function useCredentialSheet<D extends object, M>({
    * means it. Asked once: closing again goes.
    */
   const leave = (how: Closing): boolean => {
-    if (pending) return false;
+    if (out.current) return false;
     const why =
       made !== null && secret(made) && how !== "done"
         ? SECRET_GOES

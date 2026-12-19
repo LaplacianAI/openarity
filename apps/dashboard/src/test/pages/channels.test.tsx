@@ -1,5 +1,5 @@
 import { QueryClient } from "@tanstack/react-query";
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
@@ -997,5 +997,74 @@ describe("connecting, while the brain answers", () => {
     await userEvent.keyboard("{Escape}");
     await screen.findByText(/forgotten once this closes/);
     expect(await axeProblems()).toEqual([]);
+  });
+});
+
+describe("no channels, read again", () => {
+  // An empty list read again that fails still says so, above "No channels yet".
+  it("says the refresh failed above the empty state", async () => {
+    let down = false;
+    brain({
+      ...team([]),
+      "GET /teams/{id}/channels": () =>
+        down ? { status: 500, text: "the database went away" } : { body: { items: [] } },
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    showAt("/ui/channels/", [["/ui/channels/", Route]], false, client);
+    expect(await screen.findByText("No channels yet")).toBeInTheDocument();
+    down = true;
+    await act(() => client.refetchQueries());
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    expect(screen.getByText("No channels yet")).toBeInTheDocument();
+    expect(failedLines()).toEqual([
+      expect.stringContaining("Couldn't refresh the channels: what is shown may be out of date."),
+    ]);
+  });
+});
+
+describe("connecting, with the request out", () => {
+  const hung = () => new Promise<never>(() => {});
+
+  // A click outside is a dismissal like Escape: it waits for the answer too.
+  it("stays open on a click outside it", async () => {
+    brain({
+      ...team(["channel:write"]),
+      ...AGENTS,
+      ...listed(),
+      "POST /teams/{id}/channels": hung,
+    });
+    at();
+    await connect(/custom webhook/i, "support");
+    await pickAgent();
+    await userEvent.click(screen.getByRole("button", { name: /^connect$/i }));
+    const sheet = screen.getByRole("dialog", { name: "Connect a channel" });
+    await within(sheet).findByText(/Waiting for the brain's answer/);
+    await userEvent.pointer({
+      keys: "[MouseLeft]",
+      target: document.querySelector("[data-slot=sheet-overlay]") as HTMLElement,
+    });
+    expect(screen.getByRole("dialog", { name: "Connect a channel" })).toBe(sheet);
+  });
+
+  // Two presses before the sheet has drawn its wait send one request, not two.
+  it("sends once for two presses together", async () => {
+    const seen = brain({
+      ...team(["channel:write"]),
+      ...AGENTS,
+      ...listed(),
+      "POST /teams/{id}/channels": hung,
+    });
+    at();
+    await connect(/custom webhook/i, "support");
+    await pickAgent();
+    const form = screen
+      .getByRole("button", { name: /^connect$/i })
+      .closest("form") as HTMLFormElement;
+    act(() => {
+      fireEvent.submit(form);
+      fireEvent.submit(form);
+    });
+    await screen.findByText(/Waiting for the brain's answer/);
+    expect(seen.filter((x) => x.method === "POST")).toHaveLength(1);
   });
 });

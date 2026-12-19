@@ -864,8 +864,12 @@ describe("who is let in, a page at a time", () => {
         down ? { status: 500, text: "the list is down" } : { body: { items: [letIn(1)] } },
     });
     at("c1", "people");
-    const why = await screen.findByRole("alert");
+    // A polite status, as every failed read on the page is: never an alert.
+    const why = (await screen.findByText(/Couldn't load who is let in on support/)).closest(
+      "[role=status]",
+    ) as HTMLElement;
     expect(why).toHaveTextContent("the list is down");
+    expect(screen.queryAllByRole("alert")).toEqual([]);
     expect(screen.getByText("Nobody is waiting on this channel.")).toBeInTheDocument();
     const pending = () => seen.filter((x) => x.path.includes("/senders/pending")).length;
     const before = pending();
@@ -874,6 +878,9 @@ describe("who is let in, a page at a time", () => {
     await userEvent.click(within(why).getByRole("button", { name: /try again/i }));
     expect(await screen.findByText("Let in 1")).toBeInTheDocument();
     expect(pending()).toBe(before);
+    // Focus goes to the list it read, never to the page.
+    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement).toContainElement(screen.getByText("Let in 1"));
   });
 });
 
@@ -911,13 +918,17 @@ describe("a channel just disconnected", () => {
 describe("a channel being disconnected, while the list loads", () => {
   // However long the list takes to open, the page that is leaving keeps
   // showing the channel it disconnected, never that it is missing.
-  it("keeps showing the channel until the list is open", async () => {
+  it.each([
+    ["custom", support],
+    ["slack", { ...support, provider: "slack", bot_count: 1 }],
+  ])("keeps showing the %s channel until the list is open", async (_, channel) => {
     brain({
       ...team(["channel:write"]),
-      ...listed(support),
+      ...listed(channel),
+      ...BOTS,
       "DELETE /teams/{id}/channels/{channelID}": { status: 204 },
     });
-    showAt("/ui/channels/c1", [
+    showAt("/ui/channels/c1?tab=settings", [
       ["/ui/channels/$channelId", Route],
       ["/ui/channels/", heldRoute("/ui/channels/")],
     ]);
@@ -931,6 +942,11 @@ describe("a channel being disconnected, while the list loads", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Disconnected support.");
     expect(screen.queryByRole("tab")).toBeNull();
     expect(screen.queryByRole("button", { name: /disconnect/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /add a bot/i })).toBeNull();
+    // A way on, should opening the list stall.
+    expect(
+      within(screen.getByRole("status")).getByRole("link", { name: "the team's channels" }),
+    ).toHaveAttribute("href", "/ui/channels");
   });
 });
 
@@ -1239,19 +1255,23 @@ describe("more chats, when they can't be read", () => {
     await userEvent.click(screen.getByRole("button", { name: "Load more" }));
     await waitFor(() =>
       expect(failedLines()).toEqual([
-        expect.stringContaining("Couldn't load more of the chats of support."),
+        "Couldn't load the next page; Load more tries again. the second page is down",
       ]),
     );
     expect(screen.getByRole("link", { name: "Page one" })).toBeInTheDocument();
+    // One way to try again, not two that do the same.
+    expect(screen.queryByRole("button", { name: /try again/i })).toBeNull();
     const firstPages = () =>
       seen.filter((x) => x.path.includes("/sessions") && !x.path.includes("cursor")).length;
     const before = firstPages();
 
     down = false;
-    await userEvent.click(screen.getByRole("button", { name: /try again/i }));
+    await userEvent.click(screen.getByRole("button", { name: "Load more" }));
     expect(await screen.findByRole("link", { name: "Page two" })).toBeInTheDocument();
     expect(failedLines()).toEqual([]);
     expect(firstPages()).toBe(before);
+    // The last page took Load more away: focus is on the line saying so.
+    expect(document.activeElement).toBe(screen.getByText("End of list"));
   });
 });
 
@@ -1277,6 +1297,7 @@ describe("a channel's page with the brain down", () => {
     await waitFor(() => expect(client.isFetching()).toBe(0));
     expect(failedLines()).toHaveLength(4);
     expect(screen.queryAllByRole("alert")).toEqual([]);
+    expect(await axeProblems()).toEqual([]);
   });
 });
 
@@ -1297,5 +1318,106 @@ describe("a channel not in the team, read again", () => {
     expect(failedLines()).toEqual([
       expect.stringContaining("Couldn't refresh the team's channels"),
     ]);
+  });
+});
+
+describe("more of a channel's people, when they can't be read", () => {
+  const quiet = {
+    "GET /teams/{id}/members": { body: { items: [] } },
+    "GET /teams/{id}/channels/{channelID}/senders/pending": { body: { items: [] } },
+    "GET /teams/{id}/channels/{channelID}/senders": { body: { items: [] } },
+  };
+  let down = true;
+  const paged = (first: object, next: object) => (s: { path: string }) =>
+    s.path.includes("cursor=p2")
+      ? down
+        ? { status: 500, text: "page two is down" }
+        : { body: { items: [next] } }
+      : { body: { items: [first], next_cursor: "p2" } };
+
+  // Each list's next page fails on its own: its first page stays, the line
+  // says so, and Load more reads that page alone again.
+  it.each([
+    [
+      "who waits",
+      "GET /teams/{id}/channels/{channelID}/senders/pending",
+      { sender_ref: "W1", sender_name: "Waits one", first_seen: STAMP, seen_count: 1 },
+      { sender_ref: "W2", sender_name: "Waits two", first_seen: STAMP, seen_count: 1 },
+      "Waits one",
+      "Waits two",
+    ],
+    [
+      "who is let in",
+      "GET /teams/{id}/channels/{channelID}/senders",
+      { sender_ref: "L1", user_id: "u1", created_at: STAMP, name: "Let in one" },
+      { sender_ref: "L2", user_id: "u2", created_at: STAMP, name: "Let in two" },
+      "Let in one",
+      "Let in two",
+    ],
+  ])("says so for %s, and reads only that page again", async (_, route, first, next, one, two) => {
+    down = true;
+    const seen = brain({
+      ...team(["channel:read"]),
+      ...listed(support),
+      ...quiet,
+      [route]: paged(first, next),
+    });
+    at("c1", "people");
+    expect(await screen.findByText(one)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Load more" }));
+    await waitFor(() =>
+      expect(failedLines()).toEqual([
+        "Couldn't load the next page; Load more tries again. page two is down",
+      ]),
+    );
+    expect(screen.getByText(one)).toBeInTheDocument();
+    const path = route.replace("GET ", "");
+    const firsts = () =>
+      seen.filter(
+        (x) =>
+          !x.path.includes("cursor") &&
+          (path.endsWith("/pending")
+            ? x.path.includes("/senders/pending")
+            : /\/senders(\?|$)/.test(x.path)),
+      ).length;
+    const before = firsts();
+    down = false;
+    await userEvent.click(screen.getByRole("button", { name: "Load more" }));
+    expect(await screen.findByText(two)).toBeInTheDocument();
+    expect(failedLines()).toEqual([]);
+    expect(firsts()).toBe(before);
+  });
+});
+
+describe("removing someone let in, on a channel's People", () => {
+  // Whoever is removed waits again when they write: this channel's queue is read again.
+  it("reads who waits on the channel again", async () => {
+    stubScroll();
+    const seen = brain({
+      ...team(["channel:read", "sender:approve"]),
+      ...listed(support),
+      "GET /teams/{id}/members": { body: { items: [] } },
+      "GET /teams/{id}/channels/{channelID}/senders/pending": { body: { items: [] } },
+      "GET /teams/{id}/channels/{channelID}/senders": {
+        body: { items: [{ sender_ref: "U01AA", user_id: "u1", created_at: STAMP }] },
+      },
+      "DELETE /teams/{id}/channels/{channelID}/senders": { status: 204 },
+    });
+    at("c1", "people");
+    await userEvent.click(await screen.findByRole("button", { name: "Remove U01AA" }));
+    const confirm = await screen.findByRole("dialog", {
+      name: "Stop letting U01AA in on support?",
+    });
+    await userEvent.click(within(confirm).getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const removed = seen.findIndex((x) => x.method === "DELETE");
+    expect(removed).toBeGreaterThan(-1);
+    await waitFor(() =>
+      expect(
+        seen
+          .slice(removed)
+          .some((x) => x.path.startsWith(`/teams/${TEAM}/channels/c1/senders/pending`)),
+      ).toBe(true),
+    );
   });
 });

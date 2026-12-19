@@ -1,8 +1,9 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 
-import { RefreshFailed, Unsettled } from "@/components/query-state";
+import { LoadMoreFailed, RefreshFailed, Settled, Unsettled } from "@/components/query-state";
 
 const read = (patch: Partial<Parameters<typeof Unsettled>[0]["query"]>) => ({
   isError: false,
@@ -22,7 +23,9 @@ describe("a read not yet in hand", () => {
   it("says the brain's error, with a way to try again", async () => {
     const query = read({ isError: true, error: new Error("the brain is down") });
     render(<Unsettled query={query} what="the bots" loading="Loading bots" />);
-    expect(screen.getByText(/the brain is down/)).toBeInTheDocument();
+    // A polite status: other reads on the page may be failing with it.
+    expect(screen.getByRole("status")).toHaveTextContent(/the brain is down/);
+    expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.queryByRole("status", { name: "Loading bots" })).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: /try again/i }));
     expect(query.refetch).toHaveBeenCalledOnce();
@@ -55,5 +58,168 @@ describe("a read that fails again", () => {
   it("says it couldn't be read when nothing was", () => {
     render(<RefreshFailed query={read({ isError: true })} what="who waits" />);
     expect(screen.getByRole("status")).toHaveTextContent("Couldn't read who waits.");
+  });
+});
+
+const paged = (patch: object) => ({
+  ...read({ data: { pages: [] } }),
+  isFetchNextPageError: false,
+  ...patch,
+});
+
+describe("a next page that fails", () => {
+  it("says so under what was read, with no retry of its own", () => {
+    render(
+      <LoadMoreFailed
+        query={paged({
+          isError: true,
+          isFetchNextPageError: true,
+          error: new Error("page two is down"),
+        })}
+      />,
+    );
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Couldn't load the next page; Load more tries again. page two is down",
+    );
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("is not a refresh that failed", () => {
+    const query = paged({ isError: true, isFetchNextPageError: true, error: new Error("x") });
+    const { container } = render(<RefreshFailed query={query} what="the chats" />);
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it("is said by Settled for a paged read, and only for one", () => {
+    const failed = {
+      isError: true,
+      isFetchNextPageError: true,
+      error: new Error("page two is down"),
+    };
+    const { unmount } = render(
+      <Settled
+        query={{ ...paged(failed), data: { pages: [] } }}
+        what="the chats"
+        loading="Loading chats"
+      >
+        {() => <p>rows</p>}
+      </Settled>,
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("Couldn't load the next page");
+    unmount();
+    // A read that isn't paged has no next page to fail: its failure is a refresh.
+    render(
+      <Settled
+        query={{ ...read({ isError: true, error: new Error("down") }), data: [] }}
+        what="the bots"
+        loading="Loading bots"
+      >
+        {() => <p>rows</p>}
+      </Settled>,
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("Couldn't refresh the bots");
+  });
+});
+
+describe("a retry that works", () => {
+  // The read swaps the part the line sat in (an empty state, held in a
+  // section of its own, for a table), so focus can't go there: it goes to
+  // the named part of the page still standing around it.
+  function Swapping({
+    retry,
+    later,
+  }: {
+    retry: () => Promise<{ isError: boolean }>;
+    /** Gets the way to make a later read work, as a background refetch would. */
+    later?: (works: () => void) => void;
+  }) {
+    const [state, setState] = useState<"failed" | "read">("failed");
+    later?.(() => setState("read"));
+    const query = {
+      ...read({ data: [], isError: state === "failed", error: new Error("down") }),
+      refetch: async () => {
+        const result = await retry();
+        if (!result.isError) setState("read");
+        return result;
+      },
+    };
+    return (
+      <section aria-label="Bots">
+        <div>
+          {state === "failed" ? (
+            <section aria-label="No bots">
+              <div>
+                <RefreshFailed query={query} what="the bots" />
+              </div>
+              <p>No bots yet</p>
+            </section>
+          ) : (
+            <table aria-label="Bots of Acme" />
+          )}
+        </div>
+      </section>
+    );
+  }
+
+  it("moves focus to the part it refreshed, which loses its tabindex once left", async () => {
+    render(
+      <>
+        <Swapping retry={async () => ({ isError: false })} />
+        <button type="button">Elsewhere</button>
+      </>,
+    );
+    await userEvent.click(screen.getByRole("button", { name: /try again/i }));
+    const region = screen.getByRole("region", { name: "Bots" });
+    expect(region).toHaveFocus();
+    expect(region).toContainElement(screen.getByRole("table", { name: "Bots of Acme" }));
+    await userEvent.click(screen.getByRole("button", { name: "Elsewhere" }));
+    expect(region).not.toHaveAttribute("tabindex");
+  });
+
+  it("leaves focus on its button when it fails again", async () => {
+    render(<Swapping retry={async () => ({ isError: true })} />);
+    const again = screen.getByRole("button", { name: /try again/i });
+    await userEvent.click(again);
+    expect(again).toHaveFocus();
+    expect(screen.getByRole("region", { name: "Bots" })).not.toHaveAttribute("tabindex");
+  });
+
+  // A retry that failed asked for nothing: a background read that works later moves no focus.
+  it("moves nothing when a later read works after a retry that failed", async () => {
+    let works = () => {};
+    render(
+      <Swapping
+        retry={async () => ({ isError: true })}
+        later={(w) => {
+          works = w;
+        }}
+      />,
+    );
+    const again = screen.getByRole("button", { name: /try again/i });
+    await userEvent.click(again);
+    again.blur();
+    await act(async () => works());
+    expect(screen.getByRole("table", { name: "Bots of Acme" })).toBeInTheDocument();
+    expect(document.body).toHaveFocus();
+  });
+
+  it("leaves focus where it was moved while it read", async () => {
+    let answer: (r: { isError: boolean }) => void = () => {};
+    render(
+      <>
+        <Swapping
+          retry={() =>
+            new Promise((resolve) => {
+              answer = resolve;
+            })
+          }
+        />
+        <input aria-label="Typing" />
+      </>,
+    );
+    await userEvent.click(screen.getByRole("button", { name: /try again/i }));
+    screen.getByRole("textbox", { name: "Typing" }).focus();
+    await act(async () => answer({ isError: false }));
+    expect(screen.getByRole("textbox", { name: "Typing" })).toHaveFocus();
   });
 });

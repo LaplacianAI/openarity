@@ -1,7 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { CircleArrowUp, CircleHelp } from "lucide-react";
 import { Popover } from "radix-ui";
-import type { ReactNode } from "react";
+import { type ReactNode, useLayoutEffect, useRef } from "react";
 
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -78,15 +78,38 @@ export function LoadMore({
   onClick: () => void;
   loadedLabel: string;
 }) {
+  // The last page read takes the button away: focus that was on it goes to
+  // the line saying the list has ended, not to the page. A blur with nowhere
+  // to go is the button going (or greyed while it reads), not focus moving on.
+  const end = useRef<HTMLSpanElement>(null);
+  const held = useRef(false);
+  useLayoutEffect(() => {
+    const fell = document.activeElement === null || document.activeElement === document.body;
+    if (!hasMore && held.current && fell) end.current?.focus();
+    if (!hasMore) held.current = false;
+  }, [hasMore]);
   return (
     <div className="flex items-center justify-between gap-3 pt-3 text-xs text-muted-foreground">
       <span>{loadedLabel}</span>
       {hasMore ? (
-        <Button variant="outline" size="sm" onClick={onClick} disabled={loading}>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={onClick}
+          onFocus={() => {
+            held.current = true;
+          }}
+          onBlur={(e) => {
+            if (e.relatedTarget) held.current = false;
+          }}
+          disabled={loading}
+        >
           {loading ? "Loading…" : "Load more"}
         </Button>
       ) : (
-        <span>End of list</span>
+        <span ref={end} tabIndex={-1}>
+          End of list
+        </span>
       )}
     </div>
   );

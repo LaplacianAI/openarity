@@ -8,30 +8,87 @@
  *   </Settled>
  *
  * Settled is the whole contract: Unsettled until there is data, then the
- * data, with a line above it when a refresh fails and one below it when
- * reading more fails. A screen that has to decide more itself before its data
- * (the channel page, the list) uses Unsettled and RefreshFailed directly.
+ * data, with a line above it when a refresh fails and, for a paged read, one
+ * below it when its next page fails. A screen that has to decide more itself
+ * before its data (the channel page, which first finds its channel) uses
+ * Unsettled and RefreshFailed directly.
  */
 import { RotateCw, TriangleAlert } from "lucide-react";
-import { type ReactNode, useRef } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
 
 import { ErrorState } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 
-type Read = {
+/** A read, as useQuery gives it. */
+export type Read = {
   data?: unknown;
   isError: boolean;
   error: Error | null;
   isRefetching: boolean;
   refetch: () => unknown;
-  /** An infinite read whose last failure was reading its next page. */
-  isFetchNextPageError?: boolean;
-  isFetchingNextPage?: boolean;
-  fetchNextPage?: () => unknown;
 };
 
-/** A read not yet in hand: a skeleton while it loads, the error and a retry once it fails. */
+/** A read in pages, as useInfiniteQuery gives it. */
+export type PagedRead = Read & {
+  /** Whether its last failure was reading its next page. */
+  isFetchNextPageError: boolean;
+};
+
+function isPaged(read: Read): read is PagedRead {
+  return "isFetchNextPageError" in read;
+}
+
+/** Elements worth focus once what they hold is read again: they have a name. */
+const LANDMARK = "section, [role=tabpanel], [role=dialog], [role=region], main";
+
+/**
+ * Focus for a retry whose button goes once the retry works: the line holding
+ * it goes, and focus would fall to the page. When the line goes after a retry
+ * from it, focus moves to the nearest named part of the page still standing
+ * around where it was, which the read refreshed. That is chosen once the page
+ * has drawn what it read, never before: what the line sat in may be gone too.
+ * Only if focus fell; a retry that fails again leaves the line, and focus on
+ * it. A part given tabindex for this loses it again once focus moves on.
+ */
+export function useFocusAfterRetry<E extends HTMLElement>() {
+  const at = useRef<E>(null);
+  // The line's ancestors when its retry was asked for, while that retry may yet work.
+  const asked = useRef<HTMLElement[] | null>(null);
+  useEffect(
+    () => () => {
+      const around = asked.current;
+      asked.current = null;
+      if (!around) return;
+      const now = document.activeElement;
+      if (now !== null && now !== document.body) return;
+      const standing = around.filter((n) => n.isConnected);
+      const target = standing.find((n) => n.matches(LANDMARK)) ?? standing[0];
+      if (!target) return;
+      if (!target.hasAttribute("tabindex")) {
+        target.setAttribute("tabindex", "-1");
+        target.addEventListener("blur", () => target.removeAttribute("tabindex"), { once: true });
+      }
+      target.focus();
+    },
+    [],
+  );
+  const again = async (retry: () => unknown) => {
+    const around: HTMLElement[] = [];
+    for (let n = at.current?.parentElement; n; n = n.parentElement) around.push(n);
+    asked.current = around;
+    const result = (await retry()) as { isError?: boolean } | undefined;
+    // Failed again: the line stays, and a later read that works moves nothing.
+    if (result?.isError) asked.current = null;
+  };
+  return { at, again };
+}
+
+/**
+ * A read not yet in hand: a skeleton while it loads, the error and a retry
+ * once it fails. The error is a polite status: with the brain down a page's
+ * reads fail together, and alerts would talk over each other.
+ */
 export function Unsettled({
   query,
   what,
@@ -46,14 +103,18 @@ export function Unsettled({
   /** How many skeleton rows stand in for it. */
   rows?: number;
 }) {
+  const { at, again } = useFocusAfterRetry<HTMLDivElement>();
   if (query.isError) {
     return (
-      <ErrorState
-        what={what}
-        error={query.error ?? new Error("The read failed, and the brain gave no reason.")}
-        onRetry={() => query.refetch()}
-        retrying={query.isRefetching}
-      />
+      <div ref={at}>
+        <ErrorState
+          polite
+          what={what}
+          error={query.error ?? new Error("The read failed, and the brain gave no reason.")}
+          onRetry={() => void again(() => query.refetch())}
+          retrying={query.isRefetching}
+        />
+      </div>
     );
   }
   return (
@@ -67,37 +128,23 @@ export function Unsettled({
 }
 
 /**
- * One line saying a read failed, with a retry, beside what is still shown.
- * It is a polite status, not an alert: with the brain down, a page's several
- * reads fail together, and each line waits its turn to be read out. A retry
- * that works moves focus to what it refreshed, as the line and its button go.
+ * One line saying a read failed, beside what is still shown, with a retry
+ * when it has one. It is a polite status, not an alert: with the brain down,
+ * a page's several reads fail together, and each line waits its turn.
  */
 function FailedLine({
   text,
   why,
-  busy,
   retry,
 }: {
   text: string;
   why: string | undefined;
-  busy: boolean;
-  retry: () => unknown;
+  retry?: { busy: boolean; run: () => unknown };
 }) {
-  const line = useRef<HTMLDivElement>(null);
-  const again = async () => {
-    const after = line.current?.nextElementSibling ?? line.current?.parentElement;
-    const result = (await retry()) as { isError?: boolean } | undefined;
-    // Focus is on the line's own button, which goes with it once the read works.
-    const held =
-      document.activeElement === document.body || line.current?.contains(document.activeElement);
-    if (!result?.isError && held && after instanceof HTMLElement) {
-      if (!after.hasAttribute("tabindex")) after.setAttribute("tabindex", "-1");
-      after.focus();
-    }
-  };
+  const { at, again } = useFocusAfterRetry<HTMLDivElement>();
   return (
     <div
-      ref={line}
+      ref={at}
       role="status"
       className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md bg-failed/6 px-3 py-2 text-sm"
     >
@@ -106,10 +153,18 @@ function FailedLine({
         {text}
         {why ? <span className="text-muted-foreground"> {why}</span> : null}
       </span>
-      <Button type="button" size="sm" variant="ghost" loading={busy} onClick={() => void again()}>
-        <RotateCw aria-hidden />
-        Try again
-      </Button>
+      {retry ? (
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          loading={retry.busy}
+          onClick={() => void again(retry.run)}
+        >
+          <RotateCw aria-hidden />
+          Try again
+        </Button>
+      ) : null}
     </div>
   );
 }
@@ -122,7 +177,7 @@ function FailedLine({
  * is well.
  */
 export function RefreshFailed({ query, what }: { query: Read; what: string }) {
-  if (!query.isError || query.isFetchNextPageError) return null;
+  if (!query.isError || (isPaged(query) && query.isFetchNextPageError)) return null;
   return (
     <FailedLine
       text={
@@ -131,23 +186,20 @@ export function RefreshFailed({ query, what }: { query: Read; what: string }) {
           : `Couldn't refresh ${what}: what is shown may be out of date.`
       }
       why={query.error?.message.trim()}
-      busy={query.isRefetching}
-      retry={() => query.refetch()}
+      retry={{ busy: query.isRefetching, run: () => query.refetch() }}
     />
   );
 }
 
-/** A next page that failed to load, under what was read: its retry reads that page alone. */
-export function LoadMoreFailed({ query, what }: { query: Read; what: string }) {
-  if (!query.isFetchNextPageError || !query.fetchNextPage) return null;
-  const more = query.fetchNextPage;
+/**
+ * A next page that failed, under what was read. It has no retry of its own:
+ * the list's Load more, still there, reads that page alone again.
+ */
+export function LoadMoreFailed({ query }: { query: PagedRead }) {
+  if (!query.isFetchNextPageError) return null;
+  const why = query.error?.message.trim();
   return (
-    <FailedLine
-      text={`Couldn't load more of ${what}.`}
-      why={query.error?.message.trim()}
-      busy={Boolean(query.isFetchingNextPage)}
-      retry={() => more()}
-    />
+    <FailedLine text="Couldn't load the next page; Load more tries again." why={why || undefined} />
   );
 }
 
@@ -172,7 +224,7 @@ export function Settled<T>({
     <>
       <RefreshFailed query={query} what={what} />
       {children(query.data)}
-      <LoadMoreFailed query={query} what={what} />
+      {isPaged(query) ? <LoadMoreFailed query={query} /> : null}
     </>
   );
 }

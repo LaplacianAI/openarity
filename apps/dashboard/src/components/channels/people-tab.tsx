@@ -3,15 +3,16 @@
  * then who is let in and as whom. Both are what the team's Sender approvals
  * show, this channel's alone.
  */
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Clock } from "lucide-react";
 
-import { listMembers, listPendingSenders } from "@/api";
+import { listPendingSenders } from "@/api";
 import { nextCursorOf } from "@/api/client";
+import { useTeamMembers } from "@/api/members";
 import type { ListedChannel } from "@/api/types";
 import { Time } from "@/components/facts";
-import { membersOf, OnChannel } from "@/components/let-in";
+import { OnChannel } from "@/components/let-in";
 import { RefreshFailed, Settled } from "@/components/query-state";
 import { ForbiddenState } from "@/components/states";
 import { Button } from "@/components/ui/button";
@@ -131,25 +132,21 @@ export function PeopleTab({
   canApprove: boolean;
   canManage: boolean;
 }) {
-  // Every member may read the team's members, so who each sender is bound to is known.
-  const members = useQuery({
-    queryKey: ["members", teamId],
-    queryFn: () => listMembers(teamId),
-    enabled: canRead,
-  });
+  // Who each sender is bound to: the page doesn't wait for it, and says if it fails.
+  const { read: membersRead, members } = useTeamMembers(teamId, canRead);
   if (!canRead) {
     return <ForbiddenState what="who waits and who is let in" permission="channel:read" />;
   }
   return (
     <div className="space-y-8">
-      <RefreshFailed query={members} what="the team's members, who senders speak as" />
+      <RefreshFailed query={membersRead} what="the team's members, who senders speak as" />
       <WaitingQueue teamId={teamId} channel={channel} canApprove={canApprove} />
       <div className="space-y-3">
         <h2 className="text-base font-medium">Let in</h2>
         <OnChannel
           teamId={teamId}
           channel={channel}
-          members={membersOf(members)}
+          members={members}
           canRemove={canApprove}
           canManage={canManage}
           heading={false}

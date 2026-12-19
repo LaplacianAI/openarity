@@ -1,17 +1,18 @@
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { useId, useState } from "react";
 import { toast } from "sonner";
 
-import { approveSender, listMembers, listTeamPendingSenders } from "@/api";
+import { approveSender, listTeamPendingSenders } from "@/api";
 import { nextCursorOf } from "@/api/client";
+import { useTeamMembers } from "@/api/members";
 import { usePermissions } from "@/api/permissions";
 import { useCurrentTeam } from "@/api/session";
 import { useTeamSummary } from "@/api/summary";
 import type { Approval, Member, TeamPendingSender } from "@/api/types";
 import { Time } from "@/components/facts";
 import { LetIn } from "@/components/let-in";
-import { LoadMoreFailed, RefreshFailed, Unsettled } from "@/components/query-state";
+import { RefreshFailed, Settled } from "@/components/query-state";
 import { ForbiddenState } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import {
@@ -85,11 +86,8 @@ function Approvals() {
   // one else. The team's members are readable by every member, where the
   // directory needs user:read, which an approver does not hold.
   const canApprove = perms.can(APPROVE);
-  const members = useQuery({
-    queryKey: ["members", teamId],
-    queryFn: () => listMembers(teamId as string),
-    enabled: Boolean(teamId) && canApprove,
-  });
+  const { read: membersRead, members } = useTeamMembers(teamId, canApprove);
+  const bindable = members.known === "read" ? members.items : [];
 
   const approve = useMutation({
     mutationFn: ({ row, as }: { row: TeamPendingSender; as: Approval }) =>
@@ -140,85 +138,101 @@ function Approvals() {
   );
 
   function waitingList() {
-    // Only a read never had: a failed refresh keeps the rows, and says so.
-    return queue.data === undefined ? (
-      <Unsettled query={queue} what="who is waiting" loading="Loading who is waiting" />
-    ) : rows.length === 0 ? (
+    // A failed refresh keeps the rows, and says so; only a read never had waits.
+    return (
       <div className="space-y-3">
-        <RefreshFailed query={queue} what="who is waiting" />
-        <EmptyState
-          title="No one is waiting"
-          body="Someone who writes in on one of the team's channels before being let in appears here, the longest waiting first."
-        />
-      </div>
-    ) : (
-      <div className="space-y-3">
-        <RefreshFailed query={queue} what="who is waiting" />
-        <Table stack="lg" aria-label="Senders waiting to be let in, the longest waiting first">
-          <TableHeader>
-            <tr>
-              <TableHead>Sender</TableHead>
-              <TableHead>Channel</TableHead>
-              <TableHead>Waiting</TableHead>
-              <TableHead numeric>Messages</TableHead>
-              <TableHead>Last seen</TableHead>
-              {canApprove ? (
-                <TableHead>
-                  <span className="sr-only">Let in</span>
-                </TableHead>
-              ) : null}
-            </tr>
-          </TableHeader>
-          <TableBody>
-            {rows.map((row) => (
-              <TableRow key={`${row.channel_id}/${row.sender_ref}`} data-sender={row.sender_ref}>
-                <TableCell>
-                  <span className="flex min-w-0 items-center gap-2.5">
-                    <Avatar name={row.sender_name || row.sender_ref} />
-                    <span className="min-w-0">
-                      {/* A name the stranger typed: text, never markup. */}
-                      <span className="block truncate font-medium">
-                        {row.sender_name || row.sender_ref}
-                      </span>
-                      {row.sender_name ? (
-                        <Mono className="block truncate">{row.sender_ref}</Mono>
-                      ) : null}
-                    </span>
-                  </span>
-                </TableCell>
-                <TableCell label="Channel" className="text-muted-foreground">
-                  {row.channel_name} · {row.channel_provider}
-                </TableCell>
-                <TableCell label="Waiting" className="whitespace-nowrap">
-                  {waitedFor(row.first_seen)}
-                </TableCell>
-                <TableCell label="Messages" numeric>
-                  {row.seen_count.toLocaleString("en-US")}
-                </TableCell>
-                <TableCell label="Last seen" className="whitespace-nowrap text-muted-foreground">
-                  <Time iso={row.last_seen} />
-                </TableCell>
+        <Settled query={queue} what="who is waiting" loading="Loading who is waiting">
+          {() =>
+            rows.length === 0 ? (
+              <EmptyState
+                title="No one is waiting"
+                body="Someone who writes in on one of the team's channels before being let in appears here, the longest waiting first."
+              />
+            ) : (
+              <>
                 {canApprove ? (
-                  <TableCell>
-                    <BindTo
-                      disabled={approve.isPending || members.isPending}
-                      members={members.data?.items ?? []}
-                      suggested={suggestMember(row.sender_name, members.data?.items ?? [])}
-                      onApprove={(as) => approve.mutate({ row, as })}
-                    />
-                  </TableCell>
+                  <RefreshFailed
+                    query={membersRead}
+                    what="the team's members, whom a sender is let in as"
+                  />
                 ) : null}
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-        <LoadMore
-          hasMore={Boolean(queue.hasNextPage)}
-          loading={queue.isFetchingNextPage}
-          onClick={() => queue.fetchNextPage()}
-          loadedLabel={`${rows.length} sender${rows.length === 1 ? "" : "s"} loaded`}
-        />
-        <LoadMoreFailed query={queue} what="who is waiting" />
+                <Table
+                  stack="lg"
+                  aria-label="Senders waiting to be let in, the longest waiting first"
+                >
+                  <TableHeader>
+                    <tr>
+                      <TableHead>Sender</TableHead>
+                      <TableHead>Channel</TableHead>
+                      <TableHead>Waiting</TableHead>
+                      <TableHead numeric>Messages</TableHead>
+                      <TableHead>Last seen</TableHead>
+                      {canApprove ? (
+                        <TableHead>
+                          <span className="sr-only">Let in</span>
+                        </TableHead>
+                      ) : null}
+                    </tr>
+                  </TableHeader>
+                  <TableBody>
+                    {rows.map((row) => (
+                      <TableRow
+                        key={`${row.channel_id}/${row.sender_ref}`}
+                        data-sender={row.sender_ref}
+                      >
+                        <TableCell>
+                          <span className="flex min-w-0 items-center gap-2.5">
+                            <Avatar name={row.sender_name || row.sender_ref} />
+                            <span className="min-w-0">
+                              {/* A name the stranger typed: text, never markup. */}
+                              <span className="block truncate font-medium">
+                                {row.sender_name || row.sender_ref}
+                              </span>
+                              {row.sender_name ? (
+                                <Mono className="block truncate">{row.sender_ref}</Mono>
+                              ) : null}
+                            </span>
+                          </span>
+                        </TableCell>
+                        <TableCell label="Channel" className="text-muted-foreground">
+                          {row.channel_name} · {row.channel_provider}
+                        </TableCell>
+                        <TableCell label="Waiting" className="whitespace-nowrap">
+                          {waitedFor(row.first_seen)}
+                        </TableCell>
+                        <TableCell label="Messages" numeric>
+                          {row.seen_count.toLocaleString("en-US")}
+                        </TableCell>
+                        <TableCell
+                          label="Last seen"
+                          className="whitespace-nowrap text-muted-foreground"
+                        >
+                          <Time iso={row.last_seen} />
+                        </TableCell>
+                        {canApprove ? (
+                          <TableCell>
+                            <BindTo
+                              disabled={approve.isPending || members.known === "reading"}
+                              members={bindable}
+                              suggested={suggestMember(row.sender_name, bindable)}
+                              onApprove={(as) => approve.mutate({ row, as })}
+                            />
+                          </TableCell>
+                        ) : null}
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+                <LoadMore
+                  hasMore={Boolean(queue.hasNextPage)}
+                  loading={queue.isFetchingNextPage}
+                  onClick={() => queue.fetchNextPage()}
+                  loadedLabel={`${rows.length} sender${rows.length === 1 ? "" : "s"} loaded`}
+                />
+              </>
+            )
+          }
+        </Settled>
       </div>
     );
   }

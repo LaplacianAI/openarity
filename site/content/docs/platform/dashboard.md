@@ -207,9 +207,14 @@ webhook has no bots, so its page opens on **Settings**, which holds the agent
 that answers it, then **Chats** and **People**; the dashboard's own channel has
 only **Settings** and **Chats**, as everyone who writes there signed in. A list
 that can't be read says why in its place, with a way to try again; one that
-can't be read again keeps what it shows and says so above it, and a **Load more**
-that fails says so below. While connecting a channel or adding a bot, the sheet
-stays open until the brain answers, so a secret it shows once is never lost.
+can't be read again keeps what it shows and says so above it, empty or not, and
+a **Load more** that fails says so below, where **Load more** tries that page
+again. These are said politely to a screen reader, not as alerts, and a retry
+that works leaves focus on the list it read. While connecting a channel or
+adding a bot, the sheet stays open until the brain answers, so a secret it
+shows once is never lost. When the team's members can't be read, whom a
+sender speaks as is *Not known*, and editing them can't move them to someone
+else until the members are read.
 
 What the list and the page show depends on what you may do. Who waits, and
 **People**, need `channel:read`; without it the count is a dash. On **People**,

@@ -1,5 +1,5 @@
 import { QueryClient } from "@tanstack/react-query";
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -925,5 +925,102 @@ describe("no bots, read again", () => {
     expect(failedLines()).toEqual([
       expect.stringContaining("Couldn't refresh the bots of Acme Slack"),
     ]);
+  });
+});
+
+describe("the bot sheet, while a request is out", () => {
+  const tg = { ...slack, provider: "telegram", name: "Support TG" };
+  const first = bot("s1", "Scout", "a1", { provider: "telegram", first: true });
+  const hung = () => new Promise<never>(() => {});
+
+  async function adding() {
+    await userEvent.click(await screen.findByRole("button", { name: /add a bot/i }));
+    const sheet = await screen.findByRole("dialog", { name: "Add a bot to Support TG" });
+    await userEvent.click(within(sheet).getByRole("button", { name: /speaks for/i }));
+    await userEvent.click(await screen.findByRole("option", { name: /Billing/ }));
+    await userEvent.type(within(sheet).getByLabelText(/^bot token$/i), "1:TEST");
+    return sheet;
+  }
+
+  // A click outside is a dismissal like Escape: it waits for the answer too.
+  it("stays open on a click outside it", async () => {
+    stubScroll();
+    brain({
+      ...team(["channel:write"]),
+      ...routes(tg, [first]),
+      "POST /teams/{id}/channels/{channelID}/bots": hung,
+    });
+    at();
+    const sheet = await adding();
+    await userEvent.click(within(sheet).getByRole("button", { name: "Check and add" }));
+    await within(sheet).findByText(/Waiting for the brain's answer/);
+    // Twice: a typed token alone would hold the first, asking first.
+    for (let i = 0; i < 2; i++) {
+      await userEvent.pointer({
+        keys: "[MouseLeft]",
+        target: document.querySelector("[data-slot=sheet-overlay]") as HTMLElement,
+      });
+    }
+    expect(screen.getByRole("dialog", { name: "Add a bot to Support TG" })).toBe(sheet);
+    expect(within(sheet).queryByText(/forgotten once this closes/)).toBeNull();
+  });
+
+  // Two presses before the sheet has drawn its wait send one request, not two.
+  it("sends once for two presses together", async () => {
+    stubScroll();
+    const seen = brain({
+      ...team(["channel:write"]),
+      ...routes(tg, [first]),
+      "POST /teams/{id}/channels/{channelID}/bots": hung,
+    });
+    at();
+    const sheet = await adding();
+    const form = within(sheet)
+      .getByRole("button", { name: "Check and add" })
+      .closest("form") as HTMLFormElement;
+    act(() => {
+      fireEvent.submit(form);
+      fireEvent.submit(form);
+    });
+    await within(sheet).findByText(/Waiting for the brain's answer/);
+    expect(seen.filter((x) => x.method === "POST")).toHaveLength(1);
+  });
+
+  // A new token in flight holds the edit as adding does: its answer may be a command to run.
+  it("holds an edit with a new token until the brain answers", async () => {
+    stubScroll();
+    const old = bot("b2", "Ledger", "a2", { provider: "telegram" });
+    brain({
+      ...team(["channel:write"]),
+      ...routes(tg, [first, old]),
+      "PATCH /teams/{id}/channels/{channelID}/bots/{botID}": hung,
+    });
+    at();
+    await screen.findByRole("table", { name: "Bots of Support TG" });
+    await userEvent.click(screen.getByRole("button", { name: "Ledger's actions" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: /replace its token/i }));
+    const sheet = await screen.findByRole("dialog", { name: "Edit Ledger" });
+    await userEvent.type(within(sheet).getByLabelText(/^new bot token$/i), "2:NEW");
+    await userEvent.click(within(sheet).getByRole("button", { name: "Save" }));
+
+    expect(await within(sheet).findByText(/Waiting for the brain's answer/)).toBeInTheDocument();
+    expect(within(sheet).getByRole("button", { name: "Cancel" })).toBeDisabled();
+    await userEvent.keyboard("{Escape}");
+    await userEvent.click(within(sheet).getByRole("button", { name: "Close" }));
+    await userEvent.pointer({
+      keys: "[MouseLeft]",
+      target: document.querySelector("[data-slot=sheet-overlay]") as HTMLElement,
+    });
+    expect(screen.getByRole("dialog", { name: "Edit Ledger" })).toBe(sheet);
+  });
+
+  it("has nothing axe finds wrong in the warning a dismissal gives", async () => {
+    stubScroll();
+    brain({ ...team(["channel:write"]), ...routes(tg, [first]) });
+    at();
+    const sheet = await adding();
+    await userEvent.keyboard("{Escape}");
+    await within(sheet).findByText(/forgotten once this closes/);
+    expect(await axeProblems()).toEqual([]);
   });
 });

@@ -157,7 +157,11 @@ function ChannelPage() {
 
       {gone ? (
         <p role="status" className="text-sm text-muted-foreground">
-          Disconnected {channel.name}. Opening the team's channels…
+          Disconnected {channel.name}. Opening{" "}
+          <Link to="/ui/channels" className="underline underline-offset-2 hover:text-foreground">
+            the team's channels
+          </Link>
+          …
         </p>
       ) : (
         <>
@@ -225,7 +229,8 @@ function ChannelPage() {
                   qc.setQueryData<Every<ListedChannel>>(teamChannelsKey(teamId), (old) =>
                     old ? { ...old, items: old.items.filter((c) => c.id !== channel.id) } : old,
                   );
-                  void navigate({ to: "/ui/channels" }).then(changed);
+                  // Read again however the move ends: the list is the brain's to say.
+                  void navigate({ to: "/ui/channels" }).finally(changed);
                 }}
               />
             </TabsContent>

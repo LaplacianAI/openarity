@@ -68,6 +68,7 @@ export function ErrorState({
   onRetry,
   retrying = false,
   permission,
+  polite = false,
   className,
 }: {
   /** What failed to load, as a phrase: "the agents", "this run's steps". */
@@ -77,6 +78,11 @@ export function ErrorState({
   retrying?: boolean;
   /** The permission the read needs, named when the brain refuses it. */
   permission?: string;
+  /**
+   * Said as a polite status, not an alert: for a read that fails with
+   * others on the same screen, where several alerts would talk over each other.
+   */
+  polite?: boolean;
   className?: string;
 }) {
   if (error instanceof ApiError && error.status === 403) {
@@ -95,7 +101,7 @@ export function ErrorState({
   const why = reason(error);
   return (
     <div
-      role="alert"
+      role={polite ? "status" : "alert"}
       className={cn(
         "flex flex-col items-start gap-3 rounded-lg bg-failed/6 px-4 py-4 text-sm sm:flex-row sm:items-center",
         className,
