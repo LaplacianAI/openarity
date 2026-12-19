@@ -23,7 +23,7 @@ import { answersInWords } from "@/components/answers-in";
 import { takenAgents } from "@/components/channels/bot-sheet";
 import { Time } from "@/components/facts";
 import type { Picked } from "@/components/picker";
-import { RefreshFailed, Unsettled } from "@/components/query-state";
+import { Settled } from "@/components/query-state";
 import { EmptyState } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import {
@@ -342,69 +342,64 @@ export function BotsTab({
   const [refused, setRefused] = useState<Record<string, string | null>>({});
   const words = hasWords(channel.provider);
 
-  // Only a read never had: a failed refetch keeps the bots it read.
-  if (bots.data === undefined) {
-    return <Unsettled query={bots} what={`the bots of ${channel.name}`} loading="Loading bots" />;
-  }
-  const { items: all, more } = bots.data;
-  const failed = <RefreshFailed query={bots} what={`the bots of ${channel.name}`} />;
-  if (all.length === 0) {
-    return (
-      <div className="space-y-3">
-        {failed}
-        <EmptyState
-          title="No bots yet"
-          body={`Nothing in ${channel.name} answers until a bot speaks for an agent.`}
-          action={
-            canWrite ? (
-              <Button size="sm" onClick={() => onEdit(null, false)}>
-                <Plus aria-hidden />
-                Add a bot
-              </Button>
-            ) : undefined
-          }
-        />
-      </div>
-    );
-  }
   return (
     <div className="space-y-3">
-      {failed}
-      <Table aria-label={`Bots of ${channel.name}`}>
-        <TableHeader>
-          <tr>
-            <TableHead>Bot</TableHead>
-            <TableHead>Speaks for</TableHead>
-            <TableHead>Answers in</TableHead>
-            {words ? <TableHead>Word</TableHead> : null}
-            <TableHead>Added</TableHead>
-            <TableHead>
-              <span className="sr-only">Actions</span>
-            </TableHead>
-          </tr>
-        </TableHeader>
-        <TableBody>
-          {all.map((b) => (
-            <BotRow
-              key={b.id}
-              teamId={teamId}
-              bot={b}
-              bots={all}
-              words={words}
-              canWrite={canWrite}
-              refused={refused[b.id] ?? null}
-              onRefused={(w) => setRefused((r) => ({ ...r, [b.id]: w }))}
-              onEdit={onEdit}
-              onRemove={(bot) => setRemoving({ bot, open: true })}
+      <Settled query={bots} what={`the bots of ${channel.name}`} loading="Loading bots">
+        {({ items: all, more }) =>
+          all.length === 0 ? (
+            <EmptyState
+              title="No bots yet"
+              body={`Nothing in ${channel.name} answers until a bot speaks for an agent.`}
+              action={
+                canWrite ? (
+                  <Button size="sm" onClick={() => onEdit(null, false)}>
+                    <Plus aria-hidden />
+                    Add a bot
+                  </Button>
+                ) : undefined
+              }
             />
-          ))}
-        </TableBody>
-      </Table>
-      {more ? (
-        <p role="note" className="text-xs text-muted-foreground">
-          Showing the first {all.length} bots: the channel has more than this page reads.
-        </p>
-      ) : null}
+          ) : (
+            <>
+              <Table aria-label={`Bots of ${channel.name}`}>
+                <TableHeader>
+                  <tr>
+                    <TableHead>Bot</TableHead>
+                    <TableHead>Speaks for</TableHead>
+                    <TableHead>Answers in</TableHead>
+                    {words ? <TableHead>Word</TableHead> : null}
+                    <TableHead>Added</TableHead>
+                    <TableHead>
+                      <span className="sr-only">Actions</span>
+                    </TableHead>
+                  </tr>
+                </TableHeader>
+                <TableBody>
+                  {all.map((b) => (
+                    <BotRow
+                      key={b.id}
+                      teamId={teamId}
+                      bot={b}
+                      bots={all}
+                      words={words}
+                      canWrite={canWrite}
+                      refused={refused[b.id] ?? null}
+                      onRefused={(w) => setRefused((r) => ({ ...r, [b.id]: w }))}
+                      onEdit={onEdit}
+                      onRemove={(bot) => setRemoving({ bot, open: true })}
+                    />
+                  ))}
+                </TableBody>
+              </Table>
+              {more ? (
+                <p role="note" className="text-xs text-muted-foreground">
+                  Showing the first {all.length} bots: the channel has more than this page reads.
+                </p>
+              ) : null}
+            </>
+          )
+        }
+      </Settled>
       {removing ? (
         <RemoveBot
           key={removing.bot.id}

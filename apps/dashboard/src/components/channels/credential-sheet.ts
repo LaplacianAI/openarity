@@ -65,20 +65,23 @@ export function useCredentialSheet<D extends object, M>({
     setWarning(null);
   };
 
+  /** Says why the draft can't be sent, or clears it: whether it can be. */
+  const check = (problem: string | null): boolean => {
+    setProblem(problem);
+    return problem === null;
+  };
+
   /**
-   * Sends what the draft asks for, or says why it can't be sent: plan is the
-   * request, or the sentence. A refusal, the sheet's or the brain's, is said
-   * in the sheet. The answer, or null when there is none.
+   * Sends the request, once: a second while one is out is not sent. The
+   * brain's refusal is said in the sheet. The answer, or null when there is
+   * none.
    */
-  const submit = async (plan: string | (() => Promise<M>)): Promise<M | null> => {
-    if (typeof plan === "string") {
-      setProblem(plan);
-      return null;
-    }
+  const submit = async (send: () => Promise<M>): Promise<M | null> => {
+    if (pending) return null;
     setPending(true);
     setProblem(null);
     try {
-      return await plan();
+      return await send();
     } catch (err) {
       setProblem(err instanceof Error ? err.message : String(err));
       return null;
@@ -121,6 +124,7 @@ export function useCredentialSheet<D extends object, M>({
     draft,
     set,
     problem,
+    check,
     pending,
     made,
     show,

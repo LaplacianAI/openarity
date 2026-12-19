@@ -1,12 +1,12 @@
 import { QueryClient } from "@tanstack/react-query";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { MAX_PAGES } from "@/api/channels";
 import { setToken } from "@/api/token";
 import { brain, pageOf, STAMP, showAt, TEAM, team } from "@/test/brain";
-import { axeProblems, sent, stubScroll } from "@/test/helpers";
+import { axeProblems, failedLines, sent, stubScroll } from "@/test/helpers";
 
 const { Route } = await import("@/routes/ui.channels.index");
 const { Route: ChannelRoute } = await import("@/routes/ui.channels.$channelId");
@@ -744,13 +744,13 @@ describe("the list, at its edges", () => {
 
   it("keys two chips of one name apart, with no warning", async () => {
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    onTestFinished(() => errors.mockRestore());
     const both = { ...acme, bot_count: 2, bot_agents: ["Twin", "Twin"] };
     brain({ ...team([]), ...listed(both) });
     at();
     await screen.findByText("Acme Slack");
     expect(within(rowOf("Acme Slack")).getAllByText("Twin")).toHaveLength(2);
     expect(errors.mock.calls.flat().join(" ")).not.toMatch(/same key/i);
-    errors.mockRestore();
   });
 
   it("has nothing axe finds wrong, chips and all", async () => {
@@ -847,9 +847,11 @@ describe("the list, read again", () => {
     await waitFor(() => expect(client.isFetching()).toBe(0));
     expect(reads).toBe(2);
     expect(screen.getByText("Acme Slack")).toBeInTheDocument();
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      "Couldn't refresh the channels: what is shown may be out of date. the database went away",
-    );
+    expect(failedLines()).toEqual([
+      expect.stringContaining(
+        "Couldn't refresh the channels: what is shown may be out of date. the database went away",
+      ),
+    ]);
     expect(screen.queryByText(/^Couldn't load/)).toBeNull();
   });
 });
@@ -870,8 +872,10 @@ describe("the list, while it is read", () => {
       "GET /teams/{id}/senders/pending": { status: 500, text: "the queue is down" },
     });
     at();
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Couldn't read who waits on each channel. the queue is down",
+    await waitFor(() =>
+      expect(failedLines()).toEqual([
+        expect.stringContaining("Couldn't read who waits on each channel. the queue is down"),
+      ]),
     );
     expect(within(rowOf("Acme Slack")).getByText("—")).toBeInTheDocument();
   });
@@ -918,10 +922,11 @@ describe("connecting, to a screen reader", () => {
   });
 });
 
-describe("who waits, once someone is let in", () => {
-  // Letting someone in reads ["pending", team] again: the list's counts are
-  // under it, so they are read again too.
-  it("is read again with the team's queue", async () => {
+describe("who waits, under the team's queue", () => {
+  // The counts sit under ["pending", team], which letting someone in or
+  // removing someone invalidates: this pins the key; the approvals page's
+  // tests drive the action itself.
+  it("is read again when the team's queue is", async () => {
     let reads = 0;
     brain({
       ...team(["channel:read"]),
@@ -950,5 +955,47 @@ describe("the connect sheet, opened again", () => {
     await userEvent.click(screen.getByRole("button", { name: /connect a channel/i }));
     expect(await screen.findByText(/Step 1 of 2/)).toBeInTheDocument();
     expect(screen.getByLabelText(/^name$/i)).toHaveValue("");
+  });
+});
+
+describe("connecting, while the brain answers", () => {
+  // Nothing closes it and nothing takes it back a step until the answer
+  // comes: it may hold a secret shown once. It says why.
+  it("stays open, says it waits, and holds Back, then shows the answer", async () => {
+    let answer: (r: object) => void = () => {};
+    brain({
+      ...team(["channel:write"]),
+      ...AGENTS,
+      ...listed(),
+      "POST /teams/{id}/channels": () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    });
+    at();
+    await connect(/custom webhook/i, "support");
+    await pickAgent();
+    await userEvent.click(screen.getByRole("button", { name: /^connect$/i }));
+    const sheet = screen.getByRole("dialog", { name: "Connect a channel" });
+    expect(await within(sheet).findByRole("status")).toHaveTextContent(
+      "Waiting for the brain's answer.",
+    );
+    expect(within(sheet).getByRole("button", { name: "Back" })).toBeDisabled();
+    await userEvent.keyboard("{Escape}");
+    await userEvent.click(within(sheet).getByRole("button", { name: "Close" }));
+    expect(screen.getByRole("dialog", { name: "Connect a channel" })).toBe(sheet);
+
+    answer({ status: 201, body: { ...support, signing_secret: GENERATED } });
+    expect(await screen.findByText(GENERATED)).toBeInTheDocument();
+  });
+
+  it("has nothing axe finds wrong in the warning a dismissal gives", async () => {
+    brain({ ...team(["channel:write"]), ...AGENTS, ...listed() });
+    at();
+    await connect(/telegram/i, "Support TG");
+    await userEvent.type(screen.getByLabelText(/^bot token$/i), "1:HALF");
+    await userEvent.keyboard("{Escape}");
+    await screen.findByText(/forgotten once this closes/);
+    expect(await axeProblems()).toEqual([]);
   });
 });

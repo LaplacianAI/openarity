@@ -45,7 +45,7 @@ describe("a read that fails again", () => {
   it("says what is shown may be out of date, with the reason and a retry", async () => {
     const query = read({ data: [], isError: true, error: new Error("the brain is down") });
     render(<RefreshFailed query={query} what="the bots" />);
-    expect(screen.getByRole("alert")).toHaveTextContent(
+    expect(screen.getByRole("status")).toHaveTextContent(
       "Couldn't refresh the bots: what is shown may be out of date. the brain is down",
     );
     await userEvent.click(screen.getByRole("button", { name: /try again/i }));
@@ -54,6 +54,6 @@ describe("a read that fails again", () => {
 
   it("says it couldn't be read when nothing was", () => {
     render(<RefreshFailed query={read({ isError: true })} what="who waits" />);
-    expect(screen.getByRole("alert")).toHaveTextContent("Couldn't read who waits.");
+    expect(screen.getByRole("status")).toHaveTextContent("Couldn't read who waits.");
   });
 });

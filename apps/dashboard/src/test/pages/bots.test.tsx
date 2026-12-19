@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { MAX_PAGES } from "@/api/channels";
 import { setToken } from "@/api/token";
 import { brain, pageOf, STAMP, showAt, TEAM, team } from "@/test/brain";
-import { axeProblems, sent, stubScroll } from "@/test/helpers";
+import { axeProblems, failedLines, sent, stubScroll } from "@/test/helpers";
 
 const { Route } = await import("@/routes/ui.channels.$channelId");
 await pageOf(Route);
@@ -697,9 +697,9 @@ describe("a read again that fails", () => {
     // Behind the open sheet, the page is still there, and says the refresh failed.
     expect(screen.getByRole("heading", { name: "Support TG", hidden: true })).toBeInTheDocument();
     await waitFor(() =>
-      expect(screen.getAllByRole("alert", { hidden: true }).map((a) => a.textContent)).toEqual(
+      expect(failedLines(true)).toEqual(
         expect.arrayContaining([
-          expect.stringContaining("Couldn't refresh the channel"),
+          expect.stringContaining("Couldn't refresh the team's channels"),
           expect.stringContaining("Couldn't refresh the bots of Support TG"),
         ]),
       ),
@@ -863,5 +863,67 @@ describe("a channel's bots, off the Bots tab", () => {
     await userEvent.click(screen.getByRole("button", { name: /add a bot/i }));
     await screen.findByRole("dialog", { name: "Add a bot to Acme Slack" });
     await waitFor(() => expect(reads()).toBe(1));
+  });
+});
+
+describe("adding a bot, while the brain answers", () => {
+  it("stays open, says it waits, and holds Cancel, then shows the secret", async () => {
+    stubScroll();
+    let answer: (r: object) => void = () => {};
+    const tg = { ...slack, provider: "telegram", name: "Support TG" };
+    brain({
+      ...team(["channel:write"]),
+      ...routes(tg, [bot("s1", "Scout", "a1", { provider: "telegram", first: true })]),
+      "POST /teams/{id}/channels/{channelID}/bots": () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    });
+    at();
+    await userEvent.click(await screen.findByRole("button", { name: /add a bot/i }));
+    const sheet = await screen.findByRole("dialog", { name: "Add a bot to Support TG" });
+    await userEvent.click(within(sheet).getByRole("button", { name: /speaks for/i }));
+    await userEvent.click(await screen.findByRole("option", { name: /Billing/ }));
+    await userEvent.type(within(sheet).getByLabelText(/^bot token$/i), "1:TEST");
+    await userEvent.click(within(sheet).getByRole("button", { name: "Check and add" }));
+
+    expect(await within(sheet).findByText(/Waiting for the brain's answer/)).toBeInTheDocument();
+    expect(within(sheet).getByRole("button", { name: "Cancel" })).toBeDisabled();
+    await userEvent.keyboard("{Escape}");
+    await userEvent.click(within(sheet).getByRole("button", { name: "Close" }));
+    expect(screen.getByRole("dialog", { name: "Add a bot to Support TG" })).toBe(sheet);
+
+    answer({
+      status: 201,
+      body: {
+        ...bot("b3", "Billing", "a3", { provider: "telegram" }),
+        connected: false,
+        signing_secret: "oawh_ONCE",
+      },
+    });
+    const result = await screen.findByRole("dialog", { name: "One step left in Telegram" });
+    expect(result.textContent).toContain("secret_token=oawh_ONCE");
+  });
+});
+
+describe("no bots, read again", () => {
+  it("says the refresh failed above the empty state", async () => {
+    let down = false;
+    brain({
+      ...team(["channel:write"]),
+      ...routes(slack, []),
+      "GET /teams/{id}/channels/{channelID}/bots": () =>
+        down ? { status: 500, text: "the database went away" } : { body: { items: [] } },
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    showAt("/ui/channels/s1", [["/ui/channels/$channelId", Route]], false, client);
+    expect(await screen.findByText("No bots yet")).toBeInTheDocument();
+    down = true;
+    await act(() => client.refetchQueries({ queryKey: ["bots"] }));
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    expect(screen.getByText("No bots yet")).toBeInTheDocument();
+    expect(failedLines()).toEqual([
+      expect.stringContaining("Couldn't refresh the bots of Acme Slack"),
+    ]);
   });
 });

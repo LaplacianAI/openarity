@@ -97,6 +97,7 @@ function ChannelPage() {
     return (
       <div className="space-y-4">
         <Crumb name="Not found" />
+        <RefreshFailed query={channels} what="the team's channels" />
         <EmptyState
           title="This channel isn't in the team"
           body={
@@ -116,6 +117,8 @@ function ChannelPage() {
   const tab = search.tab && tabs.includes(search.tab) ? search.tab : tabs[0];
   const bots = hasBots(channel.provider);
   const open = (bot: Bot | null, token: boolean) => setEditing({ bot, token, open: true });
+  // Disconnected, and on its way to the list: nothing on it can be used.
+  const gone = leaving?.id === channel.id;
 
   return (
     <div className="space-y-5">
@@ -131,7 +134,7 @@ function ChannelPage() {
           </h1>
           <ChannelStateWord channel={channel} readsAll={readsAll} />
           <span className="flex-1" />
-          {bots && canWrite ? (
+          {bots && canWrite && !gone ? (
             <Button size="sm" onClick={() => open(null, false)}>
               <Plus aria-hidden />
               Add a bot
@@ -152,84 +155,94 @@ function ChannelPage() {
         </p>
       </header>
 
-      {!perms.isPending && !canWrite ? <ReadOnlyNote permission={WRITE} what="channels" /> : null}
-      <RefreshFailed query={channels} what="the channel" />
+      {gone ? (
+        <p role="status" className="text-sm text-muted-foreground">
+          Disconnected {channel.name}. Opening the team's channels…
+        </p>
+      ) : (
+        <>
+          {!perms.isPending && !canWrite ? (
+            <ReadOnlyNote permission={WRITE} what="channels" />
+          ) : null}
+          <RefreshFailed query={channels} what="the team's channels" />
 
-      <Tabs
-        value={tab}
-        onValueChange={(v) =>
-          void navigate({
-            search: { tab: TABS.find((t) => t === v) },
-            replace: true,
-          })
-        }
-      >
-        <TabsList aria-label={`${channel.name}'s pages`}>
-          {tabs.map((t) => (
-            <TabsTrigger key={t} value={t}>
-              {TAB_WORDS[t]}
-              {t === "bots" && channel.bot_count !== undefined ? (
-                <>
-                  {/* A space, so the tab is read "Bots 2", not "Bots2". */}{" "}
-                  <span className="text-xs font-normal text-muted-foreground tabular-nums">
-                    {channel.bot_count}
-                  </span>
-                </>
-              ) : null}
-            </TabsTrigger>
-          ))}
-        </TabsList>
-        {bots ? (
-          <TabsContent value="bots">
-            <BotsTab
+          <Tabs
+            value={tab}
+            onValueChange={(v) =>
+              void navigate({
+                search: { tab: TABS.find((t) => t === v) },
+                replace: true,
+              })
+            }
+          >
+            <TabsList aria-label={`${channel.name}'s pages`}>
+              {tabs.map((t) => (
+                <TabsTrigger key={t} value={t}>
+                  {TAB_WORDS[t]}
+                  {t === "bots" && channel.bot_count !== undefined ? (
+                    <>
+                      {/* A space, so the tab is read "Bots 2", not "Bots2". */}{" "}
+                      <span className="text-xs font-normal text-muted-foreground tabular-nums">
+                        {channel.bot_count}
+                      </span>
+                    </>
+                  ) : null}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+            {bots ? (
+              <TabsContent value="bots">
+                <BotsTab
+                  teamId={teamId}
+                  channel={channel}
+                  canWrite={canWrite}
+                  onEdit={(b, token) => open(b, token)}
+                />
+              </TabsContent>
+            ) : null}
+            <TabsContent value="people">
+              <PeopleTab
+                teamId={teamId}
+                channel={channel}
+                canRead={perms.can("channel:read")}
+                canApprove={perms.can("sender:approve")}
+                canManage={perms.can("membership:write")}
+              />
+            </TabsContent>
+            <TabsContent value="chats">
+              <ChatsTab teamId={teamId} channel={channel} />
+            </TabsContent>
+            <TabsContent value="settings">
+              <SettingsTab
+                teamId={teamId}
+                channel={channel}
+                canWrite={canWrite}
+                onChanged={changed}
+                onDeleted={() => {
+                  // The list drops it at once, so it is never offered again while
+                  // the list is read again; this page keeps showing it as it leaves.
+                  setLeaving(channel);
+                  qc.setQueryData<Every<ListedChannel>>(teamChannelsKey(teamId), (old) =>
+                    old ? { ...old, items: old.items.filter((c) => c.id !== channel.id) } : old,
+                  );
+                  void navigate({ to: "/ui/channels" }).then(changed);
+                }}
+              />
+            </TabsContent>
+          </Tabs>
+
+          {bots && canWrite ? (
+            <BotSheet
               teamId={teamId}
               channel={channel}
-              canWrite={canWrite}
-              onEdit={(b, token) => open(b, token)}
+              bot={editing?.bot ?? null}
+              tokenFirst={editing?.token ?? false}
+              open={editing?.open ?? false}
+              onClose={() => setEditing((e) => (e ? { ...e, open: false } : e))}
             />
-          </TabsContent>
-        ) : null}
-        <TabsContent value="people">
-          <PeopleTab
-            teamId={teamId}
-            channel={channel}
-            canRead={perms.can("channel:read")}
-            canApprove={perms.can("sender:approve")}
-            canManage={perms.can("membership:write")}
-          />
-        </TabsContent>
-        <TabsContent value="chats">
-          <ChatsTab teamId={teamId} channel={channel} />
-        </TabsContent>
-        <TabsContent value="settings">
-          <SettingsTab
-            teamId={teamId}
-            channel={channel}
-            canWrite={canWrite}
-            onChanged={changed}
-            onDeleted={() => {
-              // The list drops it at once, so it is never offered again while
-              // the list is read again; this page keeps showing it as it leaves.
-              setLeaving(channel);
-              qc.setQueryData<Every<ListedChannel>>(teamChannelsKey(teamId), (old) =>
-                old ? { ...old, items: old.items.filter((c) => c.id !== channel.id) } : old,
-              );
-              void navigate({ to: "/ui/channels" }).then(changed);
-            }}
-          />
-        </TabsContent>
-      </Tabs>
-
-      {bots && canWrite ? (
-        <BotSheet
-          teamId={teamId}
-          channel={channel}
-          bot={editing?.bot ?? null}
-          tokenFirst={editing?.token ?? false}
-          open={editing?.open ?? false}
-          onClose={() => setEditing((e) => (e ? { ...e, open: false } : e))}
-        />
-      ) : null}
+          ) : null}
+        </>
+      )}
     </div>
   );
 }

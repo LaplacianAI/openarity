@@ -42,7 +42,15 @@ type Credentials =
  */
 export const PROVIDER_INFO: Record<
   Provider,
-  { name: string; hint: string; bots: boolean; credentials: Credentials | null; words: boolean }
+  {
+    name: string;
+    hint: string;
+    bots: boolean;
+    credentials: Credentials | null;
+    words: boolean;
+    /** Whether a person knows its channels by the platform ("in Slack"), not their name. */
+    byPlatform: boolean;
+  }
 > = {
   slack: {
     name: "Slack",
@@ -54,6 +62,7 @@ export const PROVIDER_INFO: Record<
       secretMissing: "Paste the signing secret from the Slack app's Basic Information.",
     },
     words: false,
+    byPlatform: true,
   },
   telegram: {
     name: "Telegram",
@@ -61,6 +70,7 @@ export const PROVIDER_INFO: Record<
     bots: true,
     credentials: { tokenMissing: "Paste the bot token from @BotFather.", signsOwn: false },
     words: false,
+    byPlatform: true,
   },
   whatsapp: {
     name: "WhatsApp",
@@ -68,6 +78,7 @@ export const PROVIDER_INFO: Record<
     bots: true,
     credentials: null,
     words: true,
+    byPlatform: true,
   },
   custom: {
     name: "Custom webhook",
@@ -75,6 +86,7 @@ export const PROVIDER_INFO: Record<
     bots: false,
     credentials: null,
     words: false,
+    byPlatform: false,
   },
   dashboard: {
     name: "Dashboard",
@@ -82,6 +94,7 @@ export const PROVIDER_INFO: Record<
     bots: false,
     credentials: null,
     words: false,
+    byPlatform: false,
   },
 };
 
@@ -111,6 +124,12 @@ export function providerName(provider: string): string {
  */
 export function hasBots(provider: string): boolean {
   return info(provider)?.bots ?? false;
+}
+
+/** A channel as a person knows it: by its platform, where its name alone would not say. */
+export function placeOf(channel: { provider: string; name: string }): string {
+  const known = info(channel.provider);
+  return known?.byPlatform ? known.name : channel.name;
 }
 
 /** Whether this platform's bots have a token of their own, which may be replaced. */

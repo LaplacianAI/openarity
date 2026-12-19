@@ -17,6 +17,7 @@ import {
   MadeResult,
   resultTitle,
   SecretField,
+  SendingNote,
   SlackAppSteps,
   secretToStore,
 } from "@/components/channels/setup";
@@ -300,8 +301,12 @@ export function BotSheet({
   const submit = async () => {
     if (!bots) return;
     const save = saveOf(teamId, channel, bot, draft, bots);
-    const answer = await sheet.submit(typeof save === "string" ? save : save.call);
-    if (!answer || typeof save === "string") return;
+    if (typeof save === "string") {
+      sheet.check(save);
+      return;
+    }
+    const answer = await sheet.submit(save.call);
+    if (!answer) return;
     void qc.invalidateQueries({ queryKey: botsKey(teamId, channel.id) });
     void qc.invalidateQueries({ queryKey: ["channels", teamId] });
     const shown = resultToShow(answer, bot === null, save.newCredentials);
@@ -367,8 +372,14 @@ export function BotSheet({
               </p>
             ) : null}
             {warning}
+            <SendingNote pending={sheet.pending} />
             <SheetFooter>
-              <Button type="button" variant="ghost" onClick={() => close("cancel")}>
+              <Button
+                type="button"
+                variant="ghost"
+                disabled={sheet.pending}
+                onClick={() => close("cancel")}
+              >
                 Cancel
               </Button>
               <Button type="submit" loading={sheet.pending} disabled={!bots}>

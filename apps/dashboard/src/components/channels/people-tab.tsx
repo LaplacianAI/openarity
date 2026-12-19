@@ -11,8 +11,8 @@ import { listMembers, listPendingSenders } from "@/api";
 import { nextCursorOf } from "@/api/client";
 import type { ListedChannel } from "@/api/types";
 import { Time } from "@/components/facts";
-import { OnChannel } from "@/components/let-in";
-import { RefreshFailed, Unsettled } from "@/components/query-state";
+import { membersOf, OnChannel } from "@/components/let-in";
+import { RefreshFailed, Settled } from "@/components/query-state";
 import { ForbiddenState } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import {
@@ -42,76 +42,77 @@ function WaitingQueue({
     getNextPageParam: nextCursorOf,
   });
   const id = `waiting-${channel.id}`;
-  if (queue.data === undefined) {
-    return (
-      <Unsettled
-        query={queue}
-        what={`who waits on ${channel.name}`}
-        loading={`Loading who waits on ${channel.name}`}
-        rows={1}
-      />
-    );
-  }
-  const rows = queue.data.pages.flatMap((p) => p.items);
+  const rows = queue.data?.pages.flatMap((p) => p.items);
   return (
     <section aria-labelledby={id} className="space-y-3">
       <h2 id={id} className="flex items-center gap-2 text-base font-medium">
         <Clock aria-hidden className="size-4 text-waiting" />
-        Waiting · {rows.length}
-        {queue.hasNextPage ? "+" : ""}
+        Waiting
+        {rows ? ` · ${rows.length}${queue.hasNextPage ? "+" : ""}` : null}
       </h2>
-      <RefreshFailed query={queue} what={`who waits on ${channel.name}`} />
-      {rows.length === 0 ? (
-        <p className="text-sm text-muted-foreground">Nobody is waiting on this channel.</p>
-      ) : (
-        <>
-          <Table aria-label={`Waiting on ${channel.name}`}>
-            <TableHeader>
-              <tr>
-                <TableHead>Who wrote</TableHead>
-                <TableHead>First wrote</TableHead>
-                <TableHead className="text-right">Messages</TableHead>
-                <TableHead>
-                  <span className="sr-only">Let in</span>
-                </TableHead>
-              </tr>
-            </TableHeader>
-            <TableBody>
-              {rows.map((p) => (
-                <TableRow key={p.sender_ref}>
-                  <TableCell>
-                    {/* A name a stranger chose: text, as it came. */}
-                    <span className="block font-medium">{p.sender_name || "No name given"}</span>
-                    <Mono className="block truncate">{p.sender_ref}</Mono>
-                  </TableCell>
-                  <TableCell
-                    label="First wrote"
-                    className="whitespace-nowrap text-muted-foreground"
-                  >
-                    <Time iso={p.first_seen} />
-                  </TableCell>
-                  <TableCell label="Messages" className="text-right tabular-nums">
-                    {p.seen_count}
-                  </TableCell>
-                  <TableCell className="text-right">
-                    {canApprove ? (
-                      <Button asChild variant="outline" size="sm">
-                        <Link to="/ui/approvals">Let in</Link>
-                      </Button>
-                    ) : null}
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-          <LoadMore
-            hasMore={Boolean(queue.hasNextPage)}
-            loading={queue.isFetchingNextPage}
-            onClick={() => queue.fetchNextPage()}
-            loadedLabel={`${rows.length} waiting`}
-          />
-        </>
-      )}
+      <Settled
+        query={queue}
+        what={`who waits on ${channel.name}`}
+        loading={`Loading who waits on ${channel.name}`}
+        rows={1}
+      >
+        {(data) => {
+          const all = data.pages.flatMap((p) => p.items);
+          return all.length === 0 ? (
+            <p className="text-sm text-muted-foreground">Nobody is waiting on this channel.</p>
+          ) : (
+            <>
+              <Table aria-label={`Waiting on ${channel.name}`}>
+                <TableHeader>
+                  <tr>
+                    <TableHead>Who wrote</TableHead>
+                    <TableHead>First wrote</TableHead>
+                    <TableHead className="text-right">Messages</TableHead>
+                    <TableHead>
+                      <span className="sr-only">Let in</span>
+                    </TableHead>
+                  </tr>
+                </TableHeader>
+                <TableBody>
+                  {all.map((p) => (
+                    <TableRow key={p.sender_ref}>
+                      <TableCell>
+                        {/* A name a stranger chose: text, as it came. */}
+                        <span className="block font-medium">
+                          {p.sender_name || "No name given"}
+                        </span>
+                        <Mono className="block truncate">{p.sender_ref}</Mono>
+                      </TableCell>
+                      <TableCell
+                        label="First wrote"
+                        className="whitespace-nowrap text-muted-foreground"
+                      >
+                        <Time iso={p.first_seen} />
+                      </TableCell>
+                      <TableCell label="Messages" className="text-right tabular-nums">
+                        {p.seen_count}
+                      </TableCell>
+                      <TableCell className="text-right">
+                        {canApprove ? (
+                          <Button asChild variant="outline" size="sm">
+                            <Link to="/ui/approvals">Let in</Link>
+                          </Button>
+                        ) : null}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+              <LoadMore
+                hasMore={Boolean(queue.hasNextPage)}
+                loading={queue.isFetchingNextPage}
+                onClick={() => queue.fetchNextPage()}
+                loadedLabel={`${all.length} waiting`}
+              />
+            </>
+          );
+        }}
+      </Settled>
     </section>
   );
 }
@@ -148,7 +149,7 @@ export function PeopleTab({
         <OnChannel
           teamId={teamId}
           channel={channel}
-          members={members.data?.items ?? null}
+          members={membersOf(members)}
           canRemove={canApprove}
           canManage={canManage}
           heading={false}

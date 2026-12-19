@@ -310,6 +310,20 @@ export function MadeResult({ made, kind }: { made: Made; kind: "channel" | "bot"
   );
 }
 
+/**
+ * Said while a sheet's request is out, when it can't be closed: the answer
+ * may hold a secret shown only once.
+ */
+export function SendingNote({ pending }: { pending: boolean }) {
+  if (!pending) return null;
+  return (
+    <p role="status" className="text-sm text-muted-foreground">
+      Waiting for the brain's answer. This stays open until it comes, so nothing it sends back is
+      lost.
+    </p>
+  );
+}
+
 /** What closing the sheet now would lose, said once before it does. */
 export function CloseWarning({ text }: { text: string | null }) {
   if (!text) return null;

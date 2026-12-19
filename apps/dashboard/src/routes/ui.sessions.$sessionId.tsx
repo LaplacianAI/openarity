@@ -40,7 +40,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { EmptyState } from "@/components/ui-bits";
-import { hasBots, providerName } from "@/lib/channels";
+import { placeOf } from "@/lib/channels";
 import { awaitsReply } from "@/lib/conversation";
 import { useFollowEnd } from "@/lib/follow-end";
 import { fileSize } from "@/lib/format";
@@ -804,11 +804,6 @@ function heldOf(
   if (!session?.channel_id) return "nowhere";
   if (!channel) return "unknown";
   return onDashboard ? "dashboard" : "channel";
-}
-
-/** A channel as a person knows it: by its platform, where its name alone would not say. */
-function placeOf(channel: { provider: string; name: string }): string {
-  return hasBots(channel.provider) ? providerName(channel.provider) : channel.name;
 }
 
 /* ------------------------------------------------------------------- runs */

@@ -11,7 +11,8 @@ import { useTeamSummary } from "@/api/summary";
 import type { Approval, Member, TeamPendingSender } from "@/api/types";
 import { Time } from "@/components/facts";
 import { LetIn } from "@/components/let-in";
-import { ErrorState, ForbiddenState } from "@/components/states";
+import { LoadMoreFailed, RefreshFailed, Unsettled } from "@/components/query-state";
+import { ForbiddenState } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import {
   Select,
@@ -20,7 +21,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Skeleton } from "@/components/ui/skeleton";
 import {
   Table,
   TableBody,
@@ -106,7 +106,7 @@ function Approvals() {
     <div className="space-y-5">
       <PageHeader
         title="Sender approvals"
-        finding={canRead && queue.isSuccess ? waitingFinding(total, rows[0]) : null}
+        finding={canRead && queue.data !== undefined ? waitingFinding(total, rows[0]) : null}
         description="People who wrote in on one of the team's channels and have not been let in. Nothing they send reaches an agent until they are bound to a member, or let in as someone new: a guest of their own, who talks to the agents and changes nothing. There is no reject: someone never let in never reaches an agent."
       />
 
@@ -140,25 +140,20 @@ function Approvals() {
   );
 
   function waitingList() {
-    return queue.isPending ? (
-      <div className="space-y-1" role="status" aria-label="Loading who is waiting">
-        <Skeleton className="h-12 w-full" />
-        <Skeleton className="h-12 w-full" />
-      </div>
-    ) : queue.isError ? (
-      <ErrorState
-        what="who is waiting"
-        error={queue.error}
-        onRetry={() => queue.refetch()}
-        retrying={queue.isRefetching}
-      />
+    // Only a read never had: a failed refresh keeps the rows, and says so.
+    return queue.data === undefined ? (
+      <Unsettled query={queue} what="who is waiting" loading="Loading who is waiting" />
     ) : rows.length === 0 ? (
-      <EmptyState
-        title="No one is waiting"
-        body="Someone who writes in on one of the team's channels before being let in appears here, the longest waiting first."
-      />
+      <div className="space-y-3">
+        <RefreshFailed query={queue} what="who is waiting" />
+        <EmptyState
+          title="No one is waiting"
+          body="Someone who writes in on one of the team's channels before being let in appears here, the longest waiting first."
+        />
+      </div>
     ) : (
-      <div>
+      <div className="space-y-3">
+        <RefreshFailed query={queue} what="who is waiting" />
         <Table stack="lg" aria-label="Senders waiting to be let in, the longest waiting first">
           <TableHeader>
             <tr>
@@ -223,6 +218,7 @@ function Approvals() {
           onClick={() => queue.fetchNextPage()}
           loadedLabel={`${rows.length} sender${rows.length === 1 ? "" : "s"} loaded`}
         />
+        <LoadMoreFailed query={queue} what="who is waiting" />
       </div>
     );
   }

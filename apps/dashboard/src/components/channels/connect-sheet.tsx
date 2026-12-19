@@ -17,6 +17,7 @@ import {
   MadeResult,
   resultTitle,
   SecretField,
+  SendingNote,
   SlackAppSteps,
   secretToStore,
 } from "@/components/channels/setup";
@@ -96,9 +97,11 @@ export function ConnectSheet({
 
   const submit = async () => {
     const body = channelRequest(draft);
-    const created = await sheet.submit(
-      typeof body === "string" ? body : () => createChannel(teamId, body),
-    );
+    if (typeof body === "string") {
+      sheet.check(body);
+      return;
+    }
+    const created = await sheet.submit(() => createChannel(teamId, body));
     if (!created) return;
     onCreated();
     sheet.show(created);
@@ -146,8 +149,7 @@ export function ConnectSheet({
               e.preventDefault();
               if (step === 1) {
                 const named = channelNameProblem(draft);
-                if (named) void sheet.submit(named);
-                else setStep(2);
+                if (sheet.check(named)) setStep(2);
                 return;
               }
               void submit();
@@ -223,9 +225,15 @@ export function ConnectSheet({
               </p>
             ) : null}
             {warning}
+            <SendingNote pending={sheet.pending} />
             <SheetFooter>
               {step === 2 ? (
-                <Button type="button" variant="ghost" onClick={() => setStep(1)}>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  disabled={sheet.pending}
+                  onClick={() => setStep(1)}
+                >
                   Back
                 </Button>
               ) : (

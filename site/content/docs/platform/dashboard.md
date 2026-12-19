@@ -205,14 +205,17 @@ and **Settings** its webhook address, **Replies to**, what strangers are told
 and **Disconnect**. The tab is in the address too (`?tab=people`). A custom
 webhook has no bots, so its page opens on **Settings**, which holds the agent
 that answers it, then **Chats** and **People**; the dashboard's own channel has
-only **Settings** and **Chats**, as everyone who writes there signed in. When a
-list can't be read again, it says so above what it still shows, with a way to
-try again.
+only **Settings** and **Chats**, as everyone who writes there signed in. A list
+that can't be read says why in its place, with a way to try again; one that
+can't be read again keeps what it shows and says so above it, and a **Load more**
+that fails says so below. While connecting a channel or adding a bot, the sheet
+stays open until the brain answers, so a secret it shows once is never lost.
 
 What the list and the page show depends on what you may do. Who waits, and
 **People**, need `channel:read`; without it the count is a dash. On **People**,
-**Let in** and editing or removing someone let in need `sender:approve`, and
-changing their role or a channel user's name needs `membership:write`. Whether
+**Let in** and editing or removing someone let in need `sender:approve`;
+changing their role or a channel user's name is part of that edit, so it needs
+`membership:write` as well. Whether
 a channel is receiving or quiet, and **Never** or *no messages yet*, need
 `session:read_all`, as the brain counts only the conversations you may open.
 Adding, changing and removing bots, and every change under **Settings**, need
