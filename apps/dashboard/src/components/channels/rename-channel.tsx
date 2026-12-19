@@ -50,8 +50,10 @@ export function RenameChannel({
   });
   const typed = name.trim();
   const problem = channelNameRule(name);
+  const unchanged = typed === channel.name;
+  const canSave = !problem && !unchanged;
   // Said once something is typed: an empty box on opening is not a mistake yet.
-  const shown = typed === channel.name ? null : problem;
+  const shown = unchanged ? null : problem;
 
   return (
     <>
@@ -67,7 +69,13 @@ export function RenameChannel({
       >
         Rename
       </Button>
-      <Dialog open={open} onOpenChange={(o) => (save.isPending ? null : setOpen(o))}>
+      <Dialog
+        open={open}
+        onOpenChange={(o) => {
+          // Held while the rename is on its way.
+          if (!save.isPending) setOpen(o);
+        }}
+      >
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>Rename {channel.name}</DialogTitle>
@@ -79,7 +87,7 @@ export function RenameChannel({
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              if (!problem && typed !== channel.name && !save.isPending) save.mutate(typed);
+              if (canSave && !save.isPending) save.mutate(typed);
             }}
             className="space-y-3"
           >
@@ -108,11 +116,7 @@ export function RenameChannel({
               >
                 Cancel
               </Button>
-              <Button
-                type="submit"
-                disabled={Boolean(problem) || typed === channel.name}
-                loading={save.isPending}
-              >
+              <Button type="submit" disabled={!canSave} loading={save.isPending}>
                 Rename
               </Button>
             </DialogFooter>

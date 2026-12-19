@@ -12,6 +12,7 @@ import type {
 } from "@/api/types";
 import type { Picked } from "@/components/picker";
 import { chooseTheAgent } from "@/lib/ask";
+import { NAME_RULE, notAName } from "@/lib/text";
 
 /** A channel's platform, as the brain names its adapter. */
 export type Provider = "slack" | "telegram" | "whatsapp" | "custom" | "dashboard";
@@ -140,19 +141,6 @@ export function hasTokens(provider: string): boolean {
 /** Whether this platform's bots share one account and are told apart by a word. */
 export function hasWords(provider: string): boolean {
   return info(provider)?.words ?? false;
-}
-
-/** The brain's own limit on a channel's or a bot's name, in characters (code points, as it counts them). */
-export const MAX_NAME_CHARS = 200;
-const NAME_RULE = `A name is at most ${MAX_NAME_CHARS} characters, with no control characters such as a line break.`;
-
-/**
- * Whether a trimmed name is not one the brain takes: longer than it counts,
- * in code points rather than UTF-16 units, or holding a control character.
- * The brain's api.Name.
- */
-function notAName(name: string): boolean {
-  return [...name].length > MAX_NAME_CHARS || /\p{Cc}/u.test(name);
 }
 
 /** The longest trigger word the brain takes, in characters. */

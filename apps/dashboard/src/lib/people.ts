@@ -17,11 +17,10 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** What the address holds, read as filters: anything else is no filter. */
 export function peopleSearch(search: Record<string, unknown>): PeopleSearch {
-  // A linked search longer than the brain takes is cut, as the box cuts one typed.
-  const q =
-    typeof search.q === "string" && search.q.trim() !== ""
-      ? clampBytes(search.q, MAX_QUERY_BYTES)
-      : undefined;
+  // A linked search longer than the brain takes is cut, as the box cuts one
+  // typed; what is left must still hold something but spaces.
+  const cut = typeof search.q === "string" ? clampBytes(search.q, MAX_QUERY_BYTES) : "";
+  const q = cut.trim() !== "" ? cut : undefined;
   const kind = search.kind === "signin" || search.kind === "channel" ? search.kind : undefined;
   const channel =
     typeof search.channel === "string" && UUID.test(search.channel) ? search.channel : undefined;

@@ -6657,7 +6657,7 @@ components:
           description: |
             Trimmed before it is stored, and unique across teams. A name of
             only whitespace, of more than 200 characters (not bytes), or with
-            a control character is a 400.
+            a control character or a line break is a 400.
 
     AddMemberRequest:
       type: object
@@ -6892,7 +6892,7 @@ components:
         name:
           type: string
           maxLength: 200
-          description: 200 characters at most (not bytes), with no control characters; trimmed
+          description: 200 characters at most (not bytes), with no control characters or line breaks; trimmed
           examples: ["support-tickets"]
         signing_secret:
           type: string
@@ -7060,7 +7060,7 @@ components:
           type: string
           minLength: 1
           maxLength: 200
-          description: A new name for the channel, unique in the team in any case. 200 characters at most (not bytes), with no control characters; trimmed
+          description: A new name for the channel, unique in the team in any case. 200 characters at most (not bytes), with no control characters or line breaks; trimmed
         answers_in:
           $ref: "#/components/schemas/AnswersIn"
         trigger_word:
@@ -7219,7 +7219,7 @@ components:
         name:
           type: string
           maxLength: 200
-          description: Left out, the agent's name. 200 characters at most (not bytes), with no control characters; trimmed
+          description: Left out, the agent's name. 200 characters at most (not bytes), with no control characters or line breaks; trimmed
         answers_in:
           $ref: "#/components/schemas/AnswersIn"
         trigger_word:
@@ -7243,7 +7243,7 @@ components:
         name:
           type: string
           maxLength: 200
-          description: 200 characters at most (not bytes), with no control characters; trimmed
+          description: 200 characters at most (not bytes), with no control characters or line breaks; trimmed
         answers_in:
           $ref: "#/components/schemas/AnswersIn"
         trigger_word:
@@ -9098,7 +9098,7 @@ components:
         name:
           type: string
           maxLength: 200
-          description: Unique within the team, case-insensitively. 200 characters at most (not bytes), with no control characters and no space at either end
+          description: Unique within the team, case-insensitively. 200 characters at most (not bytes), with no control characters or line breaks and no space at either end
           examples: ["triage"]
         description:
           type: string

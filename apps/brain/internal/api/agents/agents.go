@@ -73,7 +73,7 @@ func (h *handler) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	req, ok := readRequest(w, r, h.loops)
+	req, ok := readRequest(w, r, h.loops, nameNow)
 	if !ok {
 		return
 	}
@@ -112,7 +112,10 @@ func (h *handler) replace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	req, ok := readRequest(w, r, h.loops)
+	// Everything but the name is checked before the agent is read; the name
+	// once it is known whether it is the agent's own, which is taken as it is,
+	// so an agent named before the name rule can be changed without a rename.
+	req, ok := readRequest(w, r, h.loops, nameLater)
 	if !ok {
 		return
 	}
@@ -120,6 +123,12 @@ func (h *handler) replace(w http.ResponseWriter, r *http.Request) {
 	current, ok := h.find(w, r, u, teamID)
 	if !ok {
 		return
+	}
+	if req.Name != current.Name {
+		if err := harness.Validate(req, h.loops); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
 	}
 	if req.Kind != "" && string(req.Kind) != current.Kind {
 		http.Error(w, "kind cannot change: this agent is "+current.Kind, http.StatusBadRequest)
@@ -348,13 +357,26 @@ func (h *handler) write(w http.ResponseWriter, u *auth.User, status int, row db.
 	api.WriteJSON(w, h.logger, status, out)
 }
 
-func readRequest(w http.ResponseWriter, r *http.Request, loops []string) (harness.Request, bool) {
+// When the name of the agent a body describes is checked: with the rest, or
+// later, once it is known whether it is a stored agent's own.
+const (
+	nameNow   = false
+	nameLater = true
+)
+
+// readRequest is the agent the body describes, checked; with later, its name
+// is left for the caller to check (any name but an empty one passes here).
+func readRequest(w http.ResponseWriter, r *http.Request, loops []string, later bool) (harness.Request, bool) {
 	var req harness.Request
 	if !api.DecodeJSON(w, r, &req) {
 		return harness.Request{}, false
 	}
 
-	if err := harness.Validate(req, loops); err != nil {
+	kept := ""
+	if later {
+		kept = req.Name
+	}
+	if err := harness.ValidateKeeping(req, loops, kept); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return harness.Request{}, false
 	}

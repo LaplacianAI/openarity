@@ -4,6 +4,7 @@
  */
 import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
+import type { ReactNode } from "react";
 
 import { listPeople } from "@/api";
 import { peopleKey, useTeamChannels } from "@/api/channels";
@@ -59,29 +60,29 @@ function People() {
   const navigate = Route.useNavigate();
   const set = (next: PeopleSearch) => void navigate({ search: next, replace: true });
 
-  return (
-    <div className="space-y-5">
-      <PageHeader
-        title="People"
-        description="Everyone in the team: those who sign in, and those a channel let in. A person's accounts are who they are on the team's channels; every bot of the team answers them, and may write to them."
-      />
-      {body()}
-    </div>
-  );
-
-  function body() {
-    if (!teamId) {
-      return <EmptyState title="No team" body="Join or create a team to see its people." />;
-    }
-    if (perms.isPending) return null;
-    if (!canRead) return <ForbiddenState what="the team's people" permission={READ_PEOPLE} />;
-    return (
+  let content: ReactNode = null;
+  if (!teamId) {
+    content = <EmptyState title="No team" body="Join or create a team to see its people." />;
+  } else if (!perms.isPending && !canRead) {
+    content = <ForbiddenState what="the team's people" permission={READ_PEOPLE} />;
+  } else if (!perms.isPending) {
+    content = (
       <div className="space-y-8">
         <WaitingQueue teamId={teamId} canApprove={perms.can(APPROVE)} />
         <Everyone teamId={teamId} search={search} onSearch={set} />
       </div>
     );
   }
+
+  return (
+    <div className="space-y-5">
+      <PageHeader
+        title="People"
+        description="Everyone in the team: those who sign in, and those a channel let in. A person's accounts are who they are on the team's channels; every bot of the team answers them, and may write to them."
+      />
+      {content}
+    </div>
+  );
 }
 
 function Everyone({
@@ -134,28 +135,31 @@ function Everyone({
           }
           return (
             // Rows of the last filter stay, dimmed, until the new one's arrive.
-            <div
-              aria-busy={people.isPlaceholderData || undefined}
-              className={cn(
-                "transition-opacity duration-150",
-                people.isPlaceholderData && "opacity-60",
-              )}
-            >
-              <Table stack="md" aria-label="The team's people">
-                <TableHeader>
-                  <tr>
-                    <TableHead>Person</TableHead>
-                    <TableHead>Role</TableHead>
-                    <TableHead>Accounts</TableHead>
-                    <TableHead>{spokeLabel}</TableHead>
-                  </tr>
-                </TableHeader>
-                <TableBody>
-                  {all.map((p) => (
-                    <PersonRow key={p.user_id} person={p} spokeLabel={spokeLabel} />
-                  ))}
-                </TableBody>
-              </Table>
+            <div aria-busy={people.isPlaceholderData || undefined}>
+              {/* Only the rows dim: Load more below keeps its own disabled look. */}
+              <div
+                data-slot="people-rows"
+                className={cn(
+                  "transition-opacity duration-150",
+                  people.isPlaceholderData && "opacity-60",
+                )}
+              >
+                <Table stack="md" aria-label="The team's people">
+                  <TableHeader>
+                    <tr>
+                      <TableHead>Person</TableHead>
+                      <TableHead>Role</TableHead>
+                      <TableHead>Accounts</TableHead>
+                      <TableHead>{spokeLabel}</TableHead>
+                    </tr>
+                  </TableHeader>
+                  <TableBody>
+                    {all.map((p) => (
+                      <PersonRow key={p.user_id} person={p} spokeLabel={spokeLabel} />
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
               <LoadMore
                 // The rows shown are the last filter's until its own arrive:
                 // whether there is more is not known yet, and their cursor is

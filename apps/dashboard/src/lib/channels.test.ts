@@ -18,7 +18,6 @@ import {
   hookAddress,
   hookPath,
   isQuiet,
-  MAX_NAME_CHARS,
   PLATFORMS,
   providerName,
   SLACK_PLACEHOLDER_URL,
@@ -28,6 +27,7 @@ import {
   wordProblem,
   wordsOverlap,
 } from "@/lib/channels";
+import { MAX_NAME_CHARS } from "@/lib/text";
 
 const STAMP = "2026-12-19T09:00:00Z";
 const PASTED = " pasted secret ";
@@ -505,6 +505,7 @@ describe("how a channel is doing", () => {
     ).toMatch(/at most/);
     expect(channelNameRule("Acme\nSlack")).toMatch(/control/);
     expect(channelNameRule("Acme\u0000Slack")).toMatch(/control/);
+    expect(channelNameRule("Acme\u2028Slack")).toMatch(/line breaks/);
     expect(
       botRequest(
         "telegram",

@@ -24,6 +24,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/authz"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway/custom"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/names"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/secrets"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
@@ -708,7 +709,7 @@ func TestCreateRejectsAnEmptyOrOversizedName(t *testing.T) {
 	for name, body := range map[string]string{
 		"empty":      `{"agent_id":"6f1c2c2e-1111-4a5b-9c3d-0123456789ab","provider":"custom","name":""}`,
 		"whitespace": `{"agent_id":"6f1c2c2e-1111-4a5b-9c3d-0123456789ab","provider":"custom","name":"   "}`,
-		"too long":   `{"agent_id":"6f1c2c2e-1111-4a5b-9c3d-0123456789ab","provider":"custom","name":"` + strings.Repeat("a", api.MaxNameChars+1) + `"}`,
+		"too long":   `{"agent_id":"6f1c2c2e-1111-4a5b-9c3d-0123456789ab","provider":"custom","name":"` + strings.Repeat("a", names.Max+1) + `"}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

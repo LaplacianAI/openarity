@@ -8,25 +8,31 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
+
+	"github.com/LaplacianAI/openarity/apps/brain/internal/names"
 )
 
 const (
-	// maxNameChars is the longest agent name, in characters as the spec's
-	// maxLength counts them, as a team's, channel's or bot's (api.Name).
-	maxNameChars   = 200
 	maxTokenBudget = 100_000_000
 )
 
 var toolName = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
 
+// Validate is whether req is an agent the brain can run, as a new agent's.
 func Validate(req Request, loops []string) error {
+	return ValidateKeeping(req, loops, "")
+}
+
+// ValidateKeeping is Validate for a change to an agent whose name is kept:
+// req.Name equal to it is taken as it is, so an agent stored before the name
+// rule (with a tab in its name, say) can still be changed without a rename.
+// A new name must keep the rule.
+func ValidateKeeping(req Request, loops []string, kept string) error {
 	switch {
-	case !agentName(req.Name):
-		return errors.New("name must be 1-200 characters with no space at either end and no control character")
+	case (kept == "" || req.Name != kept) && !agentName(req.Name):
+		return errors.New("name must be 1-200 characters with no space at either end, no control character and no line break")
 	case strings.EqualFold(req.Name, "orchestrator"):
 		return errors.New("orchestrator is the built-in hub's name; choose another")
 	case req.Pattern == "":
@@ -39,8 +45,8 @@ func Validate(req Request, loops []string) error {
 		return errors.New("steer_continuations must not be negative")
 	case req.TokenBudget != nil && (*req.TokenBudget <= 0 || *req.TokenBudget > maxTokenBudget):
 		return fmt.Errorf("token_budget must be between 1 and %d", maxTokenBudget)
-	case hasNUL(req.Name, req.Description, req.Instructions):
-		return errors.New("name, description and instructions must not contain a NUL character")
+	case hasNUL(req.Description, req.Instructions):
+		return errors.New("description and instructions must not contain a NUL character")
 	}
 
 	if err := checkModel("model", req.Model.Name, &req.Model.MaxTokens, req.Model.Temperature); err != nil {
@@ -169,11 +175,9 @@ func checkDelegation(req Request) error {
 	return nil
 }
 
-// agentName is whether name may be an agent's: 1 to maxNameChars characters
-// of valid UTF-8, with no space at either end and no control character. A
-// name is drawn on one line before an agent's words, in prompts and in
-// delegate lists, so a newline or a tab in it would break each of those.
+// agentName is whether name may be an agent's: not empty, no space at either
+// end, and within the rule every name keeps (names.Fits): it is drawn on one
+// line before an agent's words, in prompts and in delegate lists.
 func agentName(name string) bool {
-	return name != "" && strings.TrimSpace(name) == name && utf8.ValidString(name) &&
-		utf8.RuneCountInString(name) <= maxNameChars && strings.IndexFunc(name, unicode.IsControl) < 0
+	return name != "" && strings.TrimSpace(name) == name && names.Fits(name)
 }

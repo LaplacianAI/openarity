@@ -17,6 +17,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Avatar, EmptyState, Mono, PageHeader } from "@/components/ui-bits";
 import { waitedFor } from "@/lib/format";
+import { READ_PEOPLE } from "@/lib/people";
 import { count, DAY_MS, RUN_STATUSES } from "@/lib/runs";
 
 export const Route = createFileRoute("/ui/")({
@@ -294,7 +295,8 @@ function AskedRuns({ teamId }: { teamId: string }) {
 
 /** Who has waited longest, for a reader who may see the queue. */
 function Waiting({ teamId, waiting }: { teamId: string; waiting: number | null }) {
-  const canRead = usePermissions(teamId).can("channel:read");
+  // Who waits is read as a team's people are.
+  const canRead = usePermissions(teamId).can(READ_PEOPLE);
   const oldest = useQuery({
     queryKey: pendingKey(teamId, "home"),
     queryFn: () => listTeamPendingSenders(teamId, null, 3),

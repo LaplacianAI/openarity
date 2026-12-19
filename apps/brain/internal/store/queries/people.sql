@@ -3,6 +3,7 @@
 -- and when they last said something on one of the team's channels, or on
 -- channel_id's alone when the list is narrowed to it. An answer (a tap, a
 -- vote) is no saying. Ordered by the name shown (the name, else the email;
+-- an empty one is none, though users_name_bounded refuses an empty name;
 -- never the sign-in subject),
 -- then id, which the cursor carries both of: names repeat.
 --
@@ -20,7 +21,7 @@ WITH page AS (
         SELECT n.*, lower(n.shown_name) AS sort_name
         FROM (
             SELECT u.id, u.email, tm.role,
-                   COALESCE(u.name, NULLIF(u.email, ''), '') AS shown_name,
+                   COALESCE(NULLIF(u.name, ''), NULLIF(u.email, ''), '') AS shown_name,
                    (u.issuer = 'openarity:channel') AS channel_user,
                    lower(COALESCE(u.name, '')) AS lower_name,
                    lower(COALESCE(u.email, '')) AS lower_email

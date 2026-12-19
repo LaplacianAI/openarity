@@ -384,7 +384,12 @@ func (p *planned) planAgents(t team, specs []agentSpec, loops []string, m may) {
 			continue
 		}
 
-		params, err := t.agentColumns(a, loops)
+		// An agent the blueprint changes keeps its stored name as it is.
+		kept := ""
+		if exists {
+			kept = cur.Name
+		}
+		params, err := t.agentColumns(a, loops, kept)
 		if err != nil {
 			p.refuse(KindAgent, a.Name, err.Error())
 			continue
@@ -403,8 +408,9 @@ func (p *planned) planAgents(t team, specs []agentSpec, loops []string, m may) {
 }
 
 // agentColumns checks an agent the way the agents API does, with a stand-in
-// id for each name the blueprint is yet to create.
-func (t team) agentColumns(a agentSpec, loops []string) (db.CreateAgentParams, error) {
+// id for each name the blueprint is yet to create; kept is the stored name of
+// the agent it changes, or "" for a new one.
+func (t team) agentColumns(a agentSpec, loops []string, kept string) (db.CreateAgentParams, error) {
 	if a.Kind != "" && a.Kind != harness.KindCustom {
 		return db.CreateAgentParams{}, errors.New("kind must be custom: the other kinds are agents the brain provides")
 	}
@@ -419,7 +425,7 @@ func (t team) agentColumns(a agentSpec, loops []string) (db.CreateAgentParams, e
 	if err != nil {
 		return db.CreateAgentParams{}, err
 	}
-	if err := harness.Validate(req, loops); err != nil {
+	if err := harness.ValidateKeeping(req, loops, kept); err != nil {
 		return db.CreateAgentParams{}, err
 	}
 

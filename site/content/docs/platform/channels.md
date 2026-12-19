@@ -37,7 +37,8 @@ A channel is renamed on its **Settings** tab, or with
 `oa channels update <team> <channel> --name "New name"`. No other channel of the
 team may have the name, in any case; its bots, chats, people and hook URLs stay
 as they are. A name, of a channel or a bot, is at most 200 characters (counted
-as characters, not bytes) with no control characters such as a line break.
+as characters, not bytes) with no control characters (a tab, a NUL) or line
+breaks. An agent's name keeps the same rule.
 
 ## A channel's bots
 

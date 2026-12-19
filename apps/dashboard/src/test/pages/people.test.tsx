@@ -292,6 +292,8 @@ describe("the People page", () => {
     expect(
       within(table).getByRole("columnheader", { name: "Last spoke here" }),
     ).toBeInTheDocument();
+    // On a phone each cell carries its column's name: the same words.
+    expect(table.querySelectorAll("[data-label='Last spoke here']").length).toBeGreaterThan(0);
   });
 
   it("dims the last filter's rows and holds Load more until the new ones arrive", async () => {
@@ -315,7 +317,10 @@ describe("the People page", () => {
       expect(busy).not.toBeNull();
       return busy as HTMLElement;
     });
-    expect(held).toHaveClass("opacity-60");
+    // The rows dim; Load more is outside them, so it is not dimmed twice.
+    const rows = held.querySelector("[data-slot=people-rows]") as HTMLElement;
+    expect(rows).toHaveClass("opacity-60");
+    expect(rows).not.toContainElement(within(held).getByRole("button", { name: "Load more" }));
     expect(within(held).getByRole("button", { name: "Load more" })).toBeDisabled();
 
     answer({ body: { items: [ravi] } });

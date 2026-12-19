@@ -1,4 +1,20 @@
-/** Text as the brain measures it: in bytes of UTF-8, where it counts bytes. */
+/**
+ * Text as the brain measures it: a name in characters (code points), a
+ * search in bytes of UTF-8.
+ */
+
+/** The brain's limit on a team's, channel's, bot's or agent's name, in characters (code points, as it counts them). */
+export const MAX_NAME_CHARS = 200;
+export const NAME_RULE = `A name is at most ${MAX_NAME_CHARS} characters, with no control characters (such as a tab) or line breaks.`;
+
+/**
+ * Whether a trimmed name is not one the brain takes: longer than it counts,
+ * in code points rather than UTF-16 units, or holding a control character or
+ * a line or paragraph separator. The brain's names.Fits.
+ */
+export function notAName(name: string): boolean {
+  return [...name].length > MAX_NAME_CHARS || /[\p{Cc}\p{Zl}\p{Zp}]/u.test(name);
+}
 
 /** The longest search (`q`) the brain takes on any list, in bytes of UTF-8. */
 export const MAX_QUERY_BYTES = 200;

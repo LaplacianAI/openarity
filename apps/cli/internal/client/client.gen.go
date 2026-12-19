@@ -2132,7 +2132,7 @@ type AddBotRequest struct {
 	// Credentials The keys the platform asks a person for, such as `bot_token`; never shown back
 	Credentials *map[string]string `json:"credentials,omitempty" yaml:"credentials,omitempty"`
 
-	// Name Left out, the agent's name. 200 characters at most (not bytes), with no control characters; trimmed
+	// Name Left out, the agent's name. 200 characters at most (not bytes), with no control characters or line breaks; trimmed
 	Name *string `json:"name,omitempty" yaml:"name,omitempty"`
 
 	// SigningSecret The platform's own signing secret (`slack`); left out elsewhere, one is generated
@@ -2370,7 +2370,7 @@ type AgentRequest struct {
 	McpServers *[]MCPServerGrant `json:"mcp_servers,omitempty" yaml:"mcp_servers,omitempty"`
 	Model      ModelRef          `json:"model" yaml:"model"`
 
-	// Name Unique within the team, case-insensitively. 200 characters at most (not bytes), with no control characters and no space at either end
+	// Name Unique within the team, case-insensitively. 200 characters at most (not bytes), with no control characters or line breaks and no space at either end
 	//
 	// Examples: triage
 	Name         string        `json:"name" yaml:"name"`
@@ -3279,7 +3279,7 @@ type CreateChannelRequest struct {
 	// Examples: {"bot_token":"\u003ctoken from @BotFather\u003e"}
 	Credentials *map[string]string `json:"credentials,omitempty" yaml:"credentials,omitempty"`
 
-	// Name 200 characters at most (not bytes), with no control characters; trimmed
+	// Name 200 characters at most (not bytes), with no control characters or line breaks; trimmed
 	//
 	// Examples: support-tickets
 	Name string `json:"name" yaml:"name"`
@@ -3350,7 +3350,7 @@ type CreateScheduleRequest struct {
 type CreateTeamRequest struct {
 	// Name Trimmed before it is stored, and unique across teams. A name of
 	// only whitespace, of more than 200 characters (not bytes), or with
-	// a control character is a 400.
+	// a control character or a line break is a 400.
 	Name string `json:"name" yaml:"name"`
 }
 
@@ -6213,7 +6213,7 @@ type UpdateBotRequest struct {
 	// Credentials New credentials, checked with the platform; they replace the old
 	Credentials *map[string]string `json:"credentials,omitempty" yaml:"credentials,omitempty"`
 
-	// Name 200 characters at most (not bytes), with no control characters; trimmed
+	// Name 200 characters at most (not bytes), with no control characters or line breaks; trimmed
 	Name *string `json:"name,omitempty" yaml:"name,omitempty"`
 
 	// SigningSecret A new signing secret, sent with new credentials
@@ -6245,7 +6245,7 @@ type UpdateChannelRequest struct {
 	// and takes no other value: sent, it is refused with 400.
 	AnswersIn *AnswersIn `json:"answers_in,omitempty" yaml:"answers_in,omitempty"`
 
-	// Name A new name for the channel, unique in the team in any case. 200 characters at most (not bytes), with no control characters; trimmed
+	// Name A new name for the channel, unique in the team in any case. 200 characters at most (not bytes), with no control characters or line breaks; trimmed
 	Name *string `json:"name,omitempty" yaml:"name,omitempty"`
 
 	// NotifyStrangers Whether the channel tells a sender nobody has let in that they are waiting, and that they are in

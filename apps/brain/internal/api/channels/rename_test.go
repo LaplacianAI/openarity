@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/names"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
@@ -54,10 +55,10 @@ func TestAChannelIsRenamed(t *testing.T) {
 	t.Run("200 characters of any width", func(t *testing.T) {
 		t.Parallel()
 		s, ch := slack()
-		name := strings.Repeat("名", api.MaxNameChars)
+		name := strings.Repeat("名", names.Max)
 		code, got := patch(s, ch, `{"name":"`+name+`"}`)
 		if code != http.StatusOK || len(s.updates) != 1 || *s.updates[0].Name != name {
-			t.Fatalf("PATCH = %d %s, want 200 naming %d characters", code, got, api.MaxNameChars)
+			t.Fatalf("PATCH = %d %s, want 200 naming %d characters", code, got, names.Max)
 		}
 	})
 

@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+
+	"github.com/LaplacianAI/openarity/apps/brain/internal/names"
 )
 
 func ptr[T any](v T) *T { return &v }
@@ -41,9 +43,31 @@ func TestAnAgentNameOf200WideCharactersIsValid(t *testing.T) {
 	t.Parallel()
 
 	req := valid()
-	req.Name = strings.Repeat("名", maxNameChars)
+	req.Name = strings.Repeat("名", names.Max)
 	if err := Validate(req, testLoops); err != nil {
 		t.Errorf("validate: %v", err)
+	}
+}
+
+// A change that keeps an agent's stored name takes it as it is, even one from
+// before the name rule; a new name, or an empty one, must still keep it.
+func TestAKeptNameIsTakenAsItIs(t *testing.T) {
+	t.Parallel()
+
+	req := valid()
+	req.Name = "re\tsearch"
+	if err := ValidateKeeping(req, testLoops, "re\tsearch"); err != nil {
+		t.Errorf("keeping a stored name: %v", err)
+	}
+	if err := ValidateKeeping(req, testLoops, "research"); err == nil {
+		t.Error("renaming to a name with a tab was taken")
+	}
+	if err := Validate(req, testLoops); err == nil {
+		t.Error("a new agent named with a tab was taken")
+	}
+	req.Name = ""
+	if err := ValidateKeeping(req, testLoops, ""); err == nil {
+		t.Error("an empty name was taken as kept")
 	}
 }
 
@@ -85,6 +109,7 @@ func TestEachRuleHasItsSentence(t *testing.T) {
 		"201 wide characters":        {func(r *Request) { r.Name = strings.Repeat("名", 201) }, "name must be 1-200 characters"},
 		"a newline in the name":      {func(r *Request) { r.Name = "research\nbot" }, "name must be 1-200 characters"},
 		"a tab in the name":          {func(r *Request) { r.Name = "research\tbot" }, "name must be 1-200 characters"},
+		"a line separator":           {func(r *Request) { r.Name = "research\u2028bot" }, "name must be 1-200 characters"},
 		"a padded name":              {func(r *Request) { r.Name = " triage" }, "no space at either end"},
 		"a name ending in a newline": {func(r *Request) { r.Name = "triage\n" }, "no space at either end"},
 		"the orchestrator's name":    {func(r *Request) { r.Name = "orchestrator" }, "orchestrator is the built-in hub's name"},
