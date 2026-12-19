@@ -445,7 +445,8 @@ oa users list alice                           # one exact subject, with her id
 `add` sends the subject to the brain rather than looking it up, so naming
 somebody needs `membership:write` in that team and nothing more. `oa users list`
 is for the other question — who is there at all — and needs `user:read` in some
-team.
+team. `oa people list platform` is a team's own: its members, each with their
+accounts on its channels and when they last spoke, and needs `channel:read`.
 
 A channel is a team's connection to one platform, and names the agent that
 answers it (`--agent`, by name or id; `oa channels update --agent` gives it

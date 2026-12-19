@@ -95,6 +95,8 @@ function Approvals() {
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["pending", teamId] });
       void qc.invalidateQueries({ queryKey: ["summary", teamId] });
+      // Someone let in is one of the team's people now, or has an account more.
+      void qc.invalidateQueries({ queryKey: ["people", teamId] });
       toast.success("Sender let in");
     },
     onError: (err: Error) => toast.error(err.message),

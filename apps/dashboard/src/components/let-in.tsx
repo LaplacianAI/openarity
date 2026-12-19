@@ -158,6 +158,7 @@ export function OnChannel({
                     <TableHead>Speaks as</TableHead>
                     <TableHead>Role</TableHead>
                     <TableHead>Let in</TableHead>
+                    <TableHead>Last spoke</TableHead>
                     {canRemove ? (
                       <TableHead>
                         <span className="sr-only">Edit or remove</span>
@@ -182,6 +183,19 @@ export function OnChannel({
                       </TableCell>
                       <TableCell label="Let in" className="whitespace-nowrap text-muted-foreground">
                         <Time iso={s.created_at} />
+                      </TableCell>
+                      <TableCell
+                        label="Last spoke"
+                        className="whitespace-nowrap text-muted-foreground"
+                      >
+                        {/* Absent from a brain from before it was told: nothing is said. */}
+                        {s.last_spoke_at ? (
+                          <Time iso={s.last_spoke_at} />
+                        ) : s.last_spoke_at === null ? (
+                          "Never here"
+                        ) : (
+                          "—"
+                        )}
                       </TableCell>
                       {canRemove ? (
                         <TableCell className="text-right stacked:justify-end">
@@ -256,6 +270,7 @@ function RemoveSender({
     mutationFn: (s: ApprovedSender) => removeSender(teamId, channel.id, s.sender_ref),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["approved", teamId, channel.id] });
+      void qc.invalidateQueries({ queryKey: ["people", teamId] });
       // Whoever writes again waits once more: the queues are read again too.
       void qc.invalidateQueries({ queryKey: ["pending", teamId] });
       toast.success(`No longer let in on ${channel.name}`);
@@ -363,6 +378,7 @@ function EditSender({
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["approved", teamId, channel.id] });
       void qc.invalidateQueries({ queryKey: ["members", teamId] });
+      void qc.invalidateQueries({ queryKey: ["people", teamId] });
       toast.success("Saved");
       onClose();
     },

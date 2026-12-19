@@ -23,6 +23,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api/mcpoauth"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api/mcpservers"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api/memories"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/api/people"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api/runs"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api/schedules"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api/sessions"
@@ -103,6 +104,7 @@ func newRouters(cfg *config.Config, logger *slog.Logger, d routerDeps) ([]server
 		teamsummary.New(logger, d.dbStore, d.authorizer),
 		teamsettings.New(logger, d.dbStore, d.secretWriter, reachable(cfg.MCPPrivateNetworks), settingsTemplates(cfg, logger, d.dbStore, d.secretStore)),
 		users.New(logger, d.dbStore),
+		people.New(logger, d.dbStore),
 		sessions.New(logger, d.dbStore, d.authorizer, d.attachments, gateway.NewInbox(inbox{d.dbStore}, d.starter, logger),
 			// The dashboard's files arrive in the request: nothing to download.
 			gateway.NewIngest(d.attachments, d.dbStore, nil, logger),

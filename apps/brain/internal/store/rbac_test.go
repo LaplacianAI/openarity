@@ -566,6 +566,9 @@ func TestTheRouteMappingIsWhatWeIntend(t *testing.T) {
 		// Every channel's queue as one: the same strangers' text, so the
 		// same audience as each channel's.
 		"GET /teams/{id}/senders/pending": "team channel:read",
+		// A team's people carry their accounts, phone numbers among them:
+		// read as a channel's senders are.
+		"GET /teams/{id}/people": "team channel:read",
 
 		// Reading is `member`, unlike the sender routes above. A session is
 		// the conversation the team is already having in the provider — the

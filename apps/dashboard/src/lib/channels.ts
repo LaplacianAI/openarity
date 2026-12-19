@@ -258,8 +258,13 @@ export const EMPTY_CHANNEL: ChannelDraft = {
 
 /** Why the first step of connecting can't go on yet, or null: a platform and a name. */
 export function channelNameProblem(d: Pick<ChannelDraft, "name" | "provider">): string | null {
-  const name = d.name.trim();
   if (d.provider.trim() === "") return "Choose the platform.";
+  return channelNameRule(d.name);
+}
+
+/** Why a channel can't be called this, as connecting or renaming it, or null. */
+export function channelNameRule(raw: string): string | null {
+  const name = raw.trim();
   if (name === "") return "A channel needs a name.";
   if (tooLong(name)) return NAME_RULE;
   return null;

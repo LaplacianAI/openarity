@@ -171,6 +171,9 @@ func (f *fakeStore) UpdateChannelAndBot(_ context.Context, arg db.UpdateChannelP
 	f.updates = append(f.updates, arg)
 	for i, c := range f.channels {
 		if c.ID == arg.ID && c.TeamID == arg.TeamID {
+			if arg.Name != nil {
+				f.channels[i].Name = *arg.Name
+			}
 			if arg.SetReplyUrl {
 				f.channels[i].ReplyUrl = arg.ReplyUrl
 			}

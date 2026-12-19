@@ -25,6 +25,7 @@ import { Composer } from "@/components/composer";
 import { ConversationView } from "@/components/conversation-view";
 import { CopyId, KeyValue, KeyValues, Time } from "@/components/facts";
 import { AttachedChip } from "@/components/file-chip";
+import { FilterChip } from "@/components/filter-chip";
 import { MemoryProposal } from "@/components/improvement-card";
 import { Markdown } from "@/components/markdown";
 import { Field, ReadOnlyNote, Tag, TextArea } from "@/components/registry-bits";
@@ -67,6 +68,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Avatar, EmptyState, LoadMore, Mono, PageHeader, StatusDot } from "@/components/ui-bits";
+import { ChannelChip } from "@/components/waiting-queue";
 import { empty, fold } from "@/lib/session-stream";
 import { appReaderText, parseSurface } from "@/lib/surface";
 import { useTheme } from "@/lib/theme";
@@ -1679,6 +1681,10 @@ export default function Gallery() {
           <Mono>6f1b8f4e-6d2a-4d1e-9a1e-2b8f4e6d2a4d</Mono>
           <Avatar name="alice@example.com" />
           <Avatar name="Platform On-call" />
+          <FilterChip label="Everyone" on onClick={() => {}} />
+          <FilterChip label="From a channel" on={false} onClick={() => {}} />
+          <ChannelChip id="c1" name="Acme Slack" provider="slack" />
+          <ChannelChip id="c2" name="Support line" provider="whatsapp" />
         </div>
       </Section>
 

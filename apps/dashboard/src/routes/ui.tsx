@@ -10,6 +10,7 @@ import {
   Bot,
   CalendarClock,
   ChevronsUpDown,
+  Contact,
   Ellipsis,
   FileCode2,
   Home,
@@ -165,6 +166,7 @@ export function navGroups(superAdmin: boolean): readonly NavGroup[] {
     {
       label: "Team",
       items: [
+        { to: "/ui/people", label: "People", icon: Contact, exact: false },
         { to: "/ui/settings", label: "Team settings", icon: Settings, exact: false },
         TEAMS,
         ...(superAdmin ? [DELETED_TEAMS] : []),

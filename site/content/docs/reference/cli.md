@@ -46,7 +46,7 @@ it finds the shared token already in your shell. Anywhere else, `oa login`.
 | `oa improvements clear <team> <proposal>` | Keep a change its watch flagged: a person looked (needs `improvement:approve` only) |
 | `oa channels list <team>`      | List a team's channels                                   |
 | `oa channels create <team> <name>` | Connect a channel: `--provider` and `--agent`, the agent that answers it, and optionally `--reply-url`, `--secret-stdin`, or `--credential-stdin NAME` for a provider's credential such as Telegram's `bot_token` |
-| `oa channels update <team> <channel>` | Set where a channel's replies go (`--reply-url`), stop them (`--no-reply-url`), switch the notices to waiting senders (`--notify-strangers`, `--no-notify-strangers`), send each step of a run before its answer (`--reply-mode events`, `--reply-mode final`), or give it another agent to answer it (`--agent`) |
+| `oa channels update <team> <channel>` | Rename a channel (`--name`), set where its replies go (`--reply-url`), stop them (`--no-reply-url`), switch the notices to waiting senders (`--notify-strangers`, `--no-notify-strangers`), send each step of a run before its answer (`--reply-mode events`, `--reply-mode final`), or give it another agent to answer it (`--agent`) |
 | `oa channels delete <team> <channel>` | Disconnect a channel                              |
 | `oa channels bots list <team> <channel>` (alias `ls`) | List a channel's bots: each one's agent, where it answers, its word, and which is the first |
 | `oa channels bots add <team> <channel>` | Add a bot: `--agent`, and optionally `--name`, `--answers-in`, `--trigger-word` (WhatsApp), `--credential-stdin NAME`, and with it `--secret-file PATH` for a Slack app's signing secret |
@@ -116,6 +116,7 @@ it finds the shared token already in your shell. Anywhere else, `oa login`.
 | `oa build <team> <ask>`       | Ask the team's [builder](../platform/blueprints.md#the-builder) for agents, servers or skills; it proposes and writes nothing. `--session` answers it |
 | `oa proposals list\|get\|apply <team>` | The builder's proposals; `apply` plans one again as you, shows it and asks |
 | `oa setup skills`             | Install oa's [agent skills](../platform/blueprints.md#building-with-a-coding-agent) for Claude Code, Codex, Cursor, Copilot, Gemini CLI and others; `--project`, `--dir` |
+| `oa people list <team>` (alias `ls`) | List a team's people by name: each one's role, how they came in, their accounts on its channels and when they last spoke; `--channel`, `--kind signin\|channel`, `--query` |
 | `oa users list [subject]`      | List users, or find one by subject                       |
 
 `list` accepts `ls`, `delete` and `remove` accept `rm`, and `mcp-servers` accepts `mcp`. `oa memory rm` is a verb of its own, which drops, with `drop` as its alias.

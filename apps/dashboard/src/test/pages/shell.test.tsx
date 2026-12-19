@@ -77,7 +77,7 @@ describe("the navigation on a wide screen", () => {
       ["Needs you", ["Sender approvals", "Tool approvals", "Improvements", "Scheduled"]],
       ["Work", ["Runs", "Sessions", "Schedules"]],
       ["Build", ["Agents", "Skills", "MCP servers", "Channels", "Builder", "Blueprint", "Graph"]],
-      ["Team", ["Team settings", "Teams"]],
+      ["Team", ["People", "Team settings", "Teams"]],
     ]);
   });
 

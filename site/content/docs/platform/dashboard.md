@@ -16,7 +16,7 @@ for, the one used most first in each:
 | Needs you | Sender approvals, Tool approvals, Improvements, Scheduled | Who is waiting to be let in, the tool calls waiting for a person, the changes agents propose to themselves, and what your schedules did that you have not seen |
 | Work | Runs, Sessions, Schedules | What the team did, its conversations, and what runs on a clock or on a change |
 | Build | Agents, Skills, MCP servers, Channels, Builder, Blueprint, Graph | Defining what the team can do and where it hears from, and the graph that holds it |
-| Team | Team settings, Teams, Deleted teams | How the team's agents run; its members; and, for super admins only, deleted teams and restoring one |
+| Team | People, Team settings, Teams, Deleted teams | Everyone in the team with their accounts on its channels; how the team's agents run; its members; and, for super admins only, deleted teams and restoring one |
 
 The team in the top bar is the one everything is scoped to, shown with your
 role in it; with more than one team it is a switcher. Each screen in Needs you

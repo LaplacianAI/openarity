@@ -2022,6 +2022,24 @@ func (e ListMemoriesParamsScope) Valid() bool {
 	}
 }
 
+// Defines values for ListTeamPeopleParamsKind.
+const (
+	ListTeamPeopleParamsKindChannel ListTeamPeopleParamsKind = "channel"
+	ListTeamPeopleParamsKindSignin  ListTeamPeopleParamsKind = "signin"
+)
+
+// Valid indicates whether the value is a known member of the ListTeamPeopleParamsKind enum.
+func (e ListTeamPeopleParamsKind) Valid() bool {
+	switch e {
+	case ListTeamPeopleParamsKindChannel:
+		return true
+	case ListTeamPeopleParamsKindSignin:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ListScheduleTargetsParamsKind.
 const (
 	ListScheduleTargetsParamsKindChannel ListScheduleTargetsParamsKind = "channel"
@@ -3195,6 +3213,9 @@ type ChannelSender struct {
 
 	// CreatedAt When they were approved
 	CreatedAt time.Time `json:"created_at" yaml:"created_at"`
+
+	// LastSpokeAt When the user last said something on this channel; null when they have not. A tap or a vote is no saying
+	LastSpokeAt *time.Time `json:"last_spoke_at,omitempty" yaml:"last_spoke_at,omitempty"`
 
 	// Name The user's name, or their email; empty when they have neither
 	Name *string `json:"name,omitempty" yaml:"name,omitempty"`
@@ -4690,6 +4711,46 @@ type PendingSenderPage struct {
 	NextCursor *string `json:"next_cursor,omitempty" yaml:"next_cursor,omitempty"`
 }
 
+// Person defines model for Person.
+type Person struct {
+	// Accounts Who they are on each of the team's channels, by channel name
+	Accounts []PersonAccount `json:"accounts" yaml:"accounts"`
+
+	// ChannelUser Whether a channel let them in, rather than their own sign-in
+	ChannelUser bool `json:"channel_user" yaml:"channel_user"`
+
+	// Email Null for one who has none, as people a channel let in mostly are
+	Email *string `json:"email,omitempty" yaml:"email,omitempty"`
+
+	// LastSpokeAt When they last said something on one of the team's channels; null when they have not. A tap or a vote is no saying
+	LastSpokeAt *time.Time `json:"last_spoke_at,omitempty" yaml:"last_spoke_at,omitempty"`
+
+	// Name The name they go by, else their email; empty when they have neither
+	Name string `json:"name" yaml:"name"`
+
+	// Role Their role in this team
+	Role   string             `json:"role" yaml:"role"`
+	UserID openapi_types.UUID `json:"user_id" yaml:"user_id"`
+}
+
+// PersonAccount defines model for PersonAccount.
+type PersonAccount struct {
+	ChannelID   openapi_types.UUID `json:"channel_id" yaml:"channel_id"`
+	ChannelName string             `json:"channel_name" yaml:"channel_name"`
+	Provider    string             `json:"provider" yaml:"provider"`
+
+	// SenderRef Who they are on the platform, such as a Slack user id or a phone number
+	SenderRef string `json:"sender_ref" yaml:"sender_ref"`
+}
+
+// PersonPage defines model for PersonPage.
+type PersonPage struct {
+	Items []Person `json:"items" yaml:"items"`
+
+	// NextCursor Absent on the last page
+	NextCursor *string `json:"next_cursor,omitempty" yaml:"next_cursor,omitempty"`
+}
+
 // PreviewScheduleRequest defines model for PreviewScheduleRequest.
 type PreviewScheduleRequest struct {
 	Timezone *string `json:"timezone,omitempty" yaml:"timezone,omitempty"`
@@ -6179,6 +6240,9 @@ type UpdateChannelRequest struct {
 	// and takes no other value: sent, it is refused with 400.
 	AnswersIn *AnswersIn `json:"answers_in,omitempty" yaml:"answers_in,omitempty"`
 
+	// Name A new name for the channel, unique in the team in any case; trimmed
+	Name *string `json:"name,omitempty" yaml:"name,omitempty"`
+
 	// NotifyStrangers Whether the channel tells a sender nobody has let in that they are waiting, and that they are in
 	NotifyStrangers *bool `json:"notify_strangers,omitempty" yaml:"notify_strangers,omitempty"`
 
@@ -6733,6 +6797,33 @@ type ListMemoriesParams struct {
 
 // ListMemoriesParamsScope defines parameters for ListMemories.
 type ListMemoriesParamsScope string
+
+// ListTeamPeopleParams defines parameters for ListTeamPeople.
+type ListTeamPeopleParams struct {
+	// Q Only the rows whose name contains this, ignoring case. It is taken
+	// literally, so `%` and `_` are characters, not wildcards. Spaces around
+	// it are dropped, and an empty one lists everything. A cursor from a
+	// search goes on within the same search.
+	Q *Query `form:"q,omitempty" json:"q,omitempty" yaml:"q,omitempty"`
+
+	// Channel Only the people with an account on this channel
+	Channel *openapi_types.UUID `form:"channel,omitempty" json:"channel,omitempty" yaml:"channel,omitempty"`
+
+	// Kind Only those who sign in of their own (`signin`), or only those a channel let in (`channel`)
+	Kind *ListTeamPeopleParamsKind `form:"kind,omitempty" json:"kind,omitempty" yaml:"kind,omitempty"`
+
+	// Limit Rows per page. A value above the maximum is clamped rather than
+	// refused; zero, a negative and anything unparseable are 400.
+	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty" yaml:"limit,omitempty"`
+
+	// Cursor An opaque position, taken verbatim from the `next_cursor` of the
+	// previous page. It is not constructible by a client, and one that has
+	// been altered is a 400 rather than a silent restart.
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty" yaml:"cursor,omitempty"`
+}
+
+// ListTeamPeopleParamsKind defines parameters for ListTeamPeople.
+type ListTeamPeopleParamsKind string
 
 // ListProposalsParams defines parameters for ListProposals.
 type ListProposalsParams struct {
@@ -7659,11 +7750,16 @@ type ClientInterface interface {
 	// Corresponds with DELETE /teams/{id}/channels/{channelID} (the `DeleteChannel` operationId).
 	DeleteChannel(ctx context.Context, id TeamID, channelID openapi_types.UUID, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// UpdateChannelWithBody Change a channel's agent, reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
+	// UpdateChannelWithBody Rename a channel, or change its agent, reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
 	//
-	// Requires `channel:write` in this team. Send any of `agent_id`,
-	// `reply_url`, `notify_strangers`, `reply_mode`, `answers_in` and
-	// `trigger_word`; what is not sent is left as it is.
+	// Requires `channel:write` in this team. Send any of `name`,
+	// `agent_id`, `reply_url`, `notify_strangers`, `reply_mode`,
+	// `answers_in` and `trigger_word`; what is not sent is left as it is.
+	//
+	// `name` renames the channel by the rules it was connected with:
+	// trimmed, 1 to 200 characters, and no other channel of the team by
+	// that name in any case (409). The dashboard channel keeps its name
+	// (400). Its bots, chats, people and hook URLs stay as they are.
 	//
 	// `agent_id` gives the channel another agent of the team to answer it
 	// (see `UpdateChannelRequest`): its bot's, or a `custom` channel's
@@ -7726,11 +7822,16 @@ type ClientInterface interface {
 	// Corresponds with PATCH /teams/{id}/channels/{channelID} (the `UpdateChannel` operationId).
 	UpdateChannelWithBody(ctx context.Context, id TeamID, channelID openapi_types.UUID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// UpdateChannel Change a channel's agent, reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
+	// UpdateChannel Rename a channel, or change its agent, reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
 	//
-	// Requires `channel:write` in this team. Send any of `agent_id`,
-	// `reply_url`, `notify_strangers`, `reply_mode`, `answers_in` and
-	// `trigger_word`; what is not sent is left as it is.
+	// Requires `channel:write` in this team. Send any of `name`,
+	// `agent_id`, `reply_url`, `notify_strangers`, `reply_mode`,
+	// `answers_in` and `trigger_word`; what is not sent is left as it is.
+	//
+	// `name` renames the channel by the rules it was connected with:
+	// trimmed, 1 to 200 characters, and no other channel of the team by
+	// that name in any case (409). The dashboard channel keeps its name
+	// (400). Its bots, chats, people and hook URLs stay as they are.
 	//
 	// `agent_id` gives the channel another agent of the team to answer it
 	// (see `UpdateChannelRequest`): its bot's, or a `custom` channel's
@@ -8761,6 +8862,21 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /teams/{id}/memories/{memoryID}/restore (the `RestoreMemory` operationId).
 	RestoreMemory(ctx context.Context, id TeamID, memoryID openapi_types.UUID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListTeamPeople List the team's people
+	//
+	// Requires `channel:read` in this team, as each channel's senders do:
+	// an account is a phone number or a platform's id. Every member of the
+	// team, by name: those who sign in of their own and those a channel
+	// let in (`channel_user`), each with their accounts on the team's
+	// channels and when they last said something on one.
+	//
+	// `q` matches the name or the email anywhere in it, in any case.
+	// `channel` keeps those with an account on that channel, one of this
+	// team's (404 otherwise). `kind` is `signin` or `channel`.
+	//
+	// Corresponds with GET /teams/{id}/people (the `ListTeamPeople` operationId).
+	ListTeamPeople(ctx context.Context, id TeamID, params *ListTeamPeopleParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetTeamPermissions What the caller may do in a team
 	//
@@ -10947,11 +11063,16 @@ func (c *Client) DeleteChannel(ctx context.Context, id TeamID, channelID openapi
 	return c.Client.Do(req)
 }
 
-// UpdateChannelWithBody Change a channel's agent, reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
+// UpdateChannelWithBody Rename a channel, or change its agent, reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
 //
-// Requires `channel:write` in this team. Send any of `agent_id`,
-// `reply_url`, `notify_strangers`, `reply_mode`, `answers_in` and
-// `trigger_word`; what is not sent is left as it is.
+// Requires `channel:write` in this team. Send any of `name`,
+// `agent_id`, `reply_url`, `notify_strangers`, `reply_mode`,
+// `answers_in` and `trigger_word`; what is not sent is left as it is.
+//
+// `name` renames the channel by the rules it was connected with:
+// trimmed, 1 to 200 characters, and no other channel of the team by
+// that name in any case (409). The dashboard channel keeps its name
+// (400). Its bots, chats, people and hook URLs stay as they are.
 //
 // `agent_id` gives the channel another agent of the team to answer it
 // (see `UpdateChannelRequest`): its bot's, or a `custom` channel's
@@ -11024,11 +11145,16 @@ func (c *Client) UpdateChannelWithBody(ctx context.Context, id TeamID, channelID
 	return c.Client.Do(req)
 }
 
-// UpdateChannel Change a channel's agent, reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
+// UpdateChannel Rename a channel, or change its agent, reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
 //
-// Requires `channel:write` in this team. Send any of `agent_id`,
-// `reply_url`, `notify_strangers`, `reply_mode`, `answers_in` and
-// `trigger_word`; what is not sent is left as it is.
+// Requires `channel:write` in this team. Send any of `name`,
+// `agent_id`, `reply_url`, `notify_strangers`, `reply_mode`,
+// `answers_in` and `trigger_word`; what is not sent is left as it is.
+//
+// `name` renames the channel by the rules it was connected with:
+// trimmed, 1 to 200 characters, and no other channel of the team by
+// that name in any case (409). The dashboard channel keeps its name
+// (400). Its bots, chats, people and hook URLs stay as they are.
 //
 // `agent_id` gives the channel another agent of the team to answer it
 // (see `UpdateChannelRequest`): its bot's, or a `custom` channel's
@@ -12700,6 +12826,31 @@ func (c *Client) GetMemoryHistory(ctx context.Context, id TeamID, memoryID opena
 // Corresponds with POST /teams/{id}/memories/{memoryID}/restore (the `RestoreMemory` operationId).
 func (c *Client) RestoreMemory(ctx context.Context, id TeamID, memoryID openapi_types.UUID, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewRestoreMemoryRequest(c.Server, id, memoryID)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListTeamPeople List the team's people
+//
+// Requires `channel:read` in this team, as each channel's senders do:
+// an account is a phone number or a platform's id. Every member of the
+// team, by name: those who sign in of their own and those a channel
+// let in (`channel_user`), each with their accounts on the team's
+// channels and when they last said something on one.
+//
+// `q` matches the name or the email anywhere in it, in any case.
+// `channel` keeps those with an account on that channel, one of this
+// team's (404 otherwise). `kind` is `signin` or `channel`.
+//
+// Corresponds with GET /teams/{id}/people (the `ListTeamPeople` operationId).
+func (c *Client) ListTeamPeople(ctx context.Context, id TeamID, params *ListTeamPeopleParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListTeamPeopleRequest(c.Server, id, params)
 	if err != nil {
 		return nil, err
 	}
@@ -18951,6 +19102,115 @@ func NewRestoreMemoryRequest(server string, id TeamID, memoryID openapi_types.UU
 	return req, nil
 }
 
+// NewListTeamPeopleRequest constructs an http.Request for the ListTeamPeople method
+func NewListTeamPeopleRequest(server string, id TeamID, params *ListTeamPeopleParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/teams/%s/people", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Q != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "q", *params.Q, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Channel != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "channel", *params.Channel, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: "uuid"}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Kind != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "kind", *params.Kind, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Limit != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "limit", *params.Limit, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: "int32"}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Cursor != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "cursor", *params.Cursor, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewGetTeamPermissionsRequest constructs an http.Request for the GetTeamPermissions method
 func NewGetTeamPermissionsRequest(server string, id TeamID) (*http.Request, error) {
 	var err error
@@ -22962,11 +23222,16 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with DELETE /teams/{id}/channels/{channelID} (the `DeleteChannel` operationId).
 	DeleteChannelWithResponse(ctx context.Context, id TeamID, channelID openapi_types.UUID, reqEditors ...RequestEditorFn) (*DeleteChannelResponse, error)
 
-	// UpdateChannelWithBodyWithResponse Change a channel's agent, reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
+	// UpdateChannelWithBodyWithResponse Rename a channel, or change its agent, reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
 	//
-	// Requires `channel:write` in this team. Send any of `agent_id`,
-	// `reply_url`, `notify_strangers`, `reply_mode`, `answers_in` and
-	// `trigger_word`; what is not sent is left as it is.
+	// Requires `channel:write` in this team. Send any of `name`,
+	// `agent_id`, `reply_url`, `notify_strangers`, `reply_mode`,
+	// `answers_in` and `trigger_word`; what is not sent is left as it is.
+	//
+	// `name` renames the channel by the rules it was connected with:
+	// trimmed, 1 to 200 characters, and no other channel of the team by
+	// that name in any case (409). The dashboard channel keeps its name
+	// (400). Its bots, chats, people and hook URLs stay as they are.
 	//
 	// `agent_id` gives the channel another agent of the team to answer it
 	// (see `UpdateChannelRequest`): its bot's, or a `custom` channel's
@@ -23029,11 +23294,16 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with PATCH /teams/{id}/channels/{channelID} (the `UpdateChannel` operationId).
 	UpdateChannelWithBodyWithResponse(ctx context.Context, id TeamID, channelID openapi_types.UUID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateChannelResponse, error)
 
-	// UpdateChannelWithResponse Change a channel's agent, reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
+	// UpdateChannelWithResponse Rename a channel, or change its agent, reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
 	//
-	// Requires `channel:write` in this team. Send any of `agent_id`,
-	// `reply_url`, `notify_strangers`, `reply_mode`, `answers_in` and
-	// `trigger_word`; what is not sent is left as it is.
+	// Requires `channel:write` in this team. Send any of `name`,
+	// `agent_id`, `reply_url`, `notify_strangers`, `reply_mode`,
+	// `answers_in` and `trigger_word`; what is not sent is left as it is.
+	//
+	// `name` renames the channel by the rules it was connected with:
+	// trimmed, 1 to 200 characters, and no other channel of the team by
+	// that name in any case (409). The dashboard channel keeps its name
+	// (400). Its bots, chats, people and hook URLs stay as they are.
 	//
 	// `agent_id` gives the channel another agent of the team to answer it
 	// (see `UpdateChannelRequest`): its bot's, or a `custom` channel's
@@ -24128,6 +24398,23 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /teams/{id}/memories/{memoryID}/restore (the `RestoreMemory` operationId).
 	RestoreMemoryWithResponse(ctx context.Context, id TeamID, memoryID openapi_types.UUID, reqEditors ...RequestEditorFn) (*RestoreMemoryResponse, error)
+
+	// ListTeamPeopleWithResponse List the team's people
+	//
+	// Requires `channel:read` in this team, as each channel's senders do:
+	// an account is a phone number or a platform's id. Every member of the
+	// team, by name: those who sign in of their own and those a channel
+	// let in (`channel_user`), each with their accounts on the team's
+	// channels and when they last said something on one.
+	//
+	// `q` matches the name or the email anywhere in it, in any case.
+	// `channel` keeps those with an account on that channel, one of this
+	// team's (404 otherwise). `kind` is `signin` or `channel`.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /teams/{id}/people (the `ListTeamPeople` operationId).
+	ListTeamPeopleWithResponse(ctx context.Context, id TeamID, params *ListTeamPeopleParams, reqEditors ...RequestEditorFn) (*ListTeamPeopleResponse, error)
 
 	// GetTeamPermissionsWithResponse What the caller may do in a team
 	//
@@ -29101,6 +29388,54 @@ func (r RestoreMemoryResponse) ContentType() string {
 	return ""
 }
 
+// ListTeamPeopleResponse401Headers the declared response headers of an HTTP 401 response for ListTeamPeople
+type ListTeamPeopleResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type ListTeamPeopleResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *PersonPage
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *ListTeamPeopleResponse401Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListTeamPeopleResponse) GetJSON200() *PersonPage {
+	return r.JSON200
+}
+
+// GetBody returns the raw response body bytes
+func (r ListTeamPeopleResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListTeamPeopleResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListTeamPeopleResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListTeamPeopleResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 // GetTeamPermissionsResponse401Headers the declared response headers of an HTTP 401 response for GetTeamPermissions
 type GetTeamPermissionsResponse401Headers struct {
 	WWWAuthenticate *string
@@ -32941,11 +33276,16 @@ func (c *ClientWithResponses) DeleteChannelWithResponse(ctx context.Context, id 
 	return ParseDeleteChannelResponse(rsp)
 }
 
-// UpdateChannelWithBodyWithResponse Change a channel's agent, reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
+// UpdateChannelWithBodyWithResponse Rename a channel, or change its agent, reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
 //
-// Requires `channel:write` in this team. Send any of `agent_id`,
-// `reply_url`, `notify_strangers`, `reply_mode`, `answers_in` and
-// `trigger_word`; what is not sent is left as it is.
+// Requires `channel:write` in this team. Send any of `name`,
+// `agent_id`, `reply_url`, `notify_strangers`, `reply_mode`,
+// `answers_in` and `trigger_word`; what is not sent is left as it is.
+//
+// `name` renames the channel by the rules it was connected with:
+// trimmed, 1 to 200 characters, and no other channel of the team by
+// that name in any case (409). The dashboard channel keeps its name
+// (400). Its bots, chats, people and hook URLs stay as they are.
 //
 // `agent_id` gives the channel another agent of the team to answer it
 // (see `UpdateChannelRequest`): its bot's, or a `custom` channel's
@@ -33014,11 +33354,16 @@ func (c *ClientWithResponses) UpdateChannelWithBodyWithResponse(ctx context.Cont
 	return ParseUpdateChannelResponse(rsp)
 }
 
-// UpdateChannelWithResponse Change a channel's agent, reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
+// UpdateChannelWithResponse Rename a channel, or change its agent, reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
 //
-// Requires `channel:write` in this team. Send any of `agent_id`,
-// `reply_url`, `notify_strangers`, `reply_mode`, `answers_in` and
-// `trigger_word`; what is not sent is left as it is.
+// Requires `channel:write` in this team. Send any of `name`,
+// `agent_id`, `reply_url`, `notify_strangers`, `reply_mode`,
+// `answers_in` and `trigger_word`; what is not sent is left as it is.
+//
+// `name` renames the channel by the rules it was connected with:
+// trimmed, 1 to 200 characters, and no other channel of the team by
+// that name in any case (409). The dashboard channel keeps its name
+// (400). Its bots, chats, people and hook URLs stay as they are.
 //
 // `agent_id` gives the channel another agent of the team to answer it
 // (see `UpdateChannelRequest`): its bot's, or a `custom` channel's
@@ -34502,6 +34847,29 @@ func (c *ClientWithResponses) RestoreMemoryWithResponse(ctx context.Context, id 
 		return nil, err
 	}
 	return ParseRestoreMemoryResponse(rsp)
+}
+
+// ListTeamPeopleWithResponse List the team's people
+//
+// Requires `channel:read` in this team, as each channel's senders do:
+// an account is a phone number or a platform's id. Every member of the
+// team, by name: those who sign in of their own and those a channel
+// let in (`channel_user`), each with their accounts on the team's
+// channels and when they last said something on one.
+//
+// `q` matches the name or the email anywhere in it, in any case.
+// `channel` keeps those with an account on that channel, one of this
+// team's (404 otherwise). `kind` is `signin` or `channel`.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /teams/{id}/people (the `ListTeamPeople` operationId).
+func (c *ClientWithResponses) ListTeamPeopleWithResponse(ctx context.Context, id TeamID, params *ListTeamPeopleParams, reqEditors ...RequestEditorFn) (*ListTeamPeopleResponse, error) {
+	rsp, err := c.ListTeamPeople(ctx, id, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListTeamPeopleResponse(rsp)
 }
 
 // GetTeamPermissionsWithResponse What the caller may do in a team
@@ -39178,6 +39546,45 @@ func ParseRestoreMemoryResponse(rsp *http.Response) (*RestoreMemoryResponse, err
 	switch {
 	case rsp.StatusCode == 401:
 		var headers RestoreMemoryResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseListTeamPeopleResponse parses an HTTP response from a ListTeamPeopleWithResponse call
+func ParseListTeamPeopleResponse(rsp *http.Response) (*ListTeamPeopleResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListTeamPeopleResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest PersonPage
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers ListTeamPeopleResponse401Headers
 		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
 			var value string
 			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {

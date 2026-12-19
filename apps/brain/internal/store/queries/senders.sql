@@ -12,14 +12,22 @@ DELETE FROM channel_senders WHERE channel_id = $1 AND sender_ref = $2;
 
 -- ListChannelSenders is who may speak on a channel, and as whom: each
 -- sender's user, that user's role in the channel's team (null once they have
--- left it), and whether they are a channel user of their own.
+-- left it), whether they are a channel user of their own, and when the user
+-- last said something on this channel (an answer, a tap or a vote, is no
+-- saying), found down messages_user_received_idx.
 -- name: ListChannelSenders :many
 SELECT sqlc.embed(cs), u.name AS user_name, u.email AS user_email,
-       (u.issuer = 'openarity:channel')::bool AS channel_user, tm.role AS role
+       (u.issuer = 'openarity:channel')::bool AS channel_user, tm.role AS role,
+       last.received_at AS last_spoke_at
 FROM channel_senders cs
 JOIN channels c ON c.id = cs.channel_id
 JOIN users u ON u.id = cs.user_id
 LEFT JOIN team_members tm ON tm.team_id = c.team_id AND tm.user_id = cs.user_id
+LEFT JOIN messages last ON last.id = (
+    SELECT m.id FROM messages m
+    WHERE m.user_id = cs.user_id AND m.channel_id = cs.channel_id AND NOT m.answer
+    ORDER BY m.received_at DESC, m.id DESC
+    LIMIT 1)
 WHERE cs.channel_id = sqlc.arg('channel_id')
   AND (NOT sqlc.arg('use_cursor')::bool
    OR (cs.created_at, cs.sender_ref) < (sqlc.arg('after_created_at')::timestamptz, sqlc.arg('after_ref')::text))

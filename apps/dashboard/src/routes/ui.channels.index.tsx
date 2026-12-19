@@ -10,6 +10,7 @@ import type { ListedChannel } from "@/api/types";
 import { ConnectSheet } from "@/components/channels/connect-sheet";
 import { ChannelStateWord, PlatformIcon } from "@/components/channels/platform";
 import { Time } from "@/components/facts";
+import { FilterChip } from "@/components/filter-chip";
 import { RefreshFailed, Settled } from "@/components/query-state";
 import { ReadOnlyNote } from "@/components/registry-bits";
 import { Button } from "@/components/ui/button";
@@ -24,7 +25,6 @@ import {
 import { EmptyState, PageHeader } from "@/components/ui-bits";
 import { CUSTOM, DASHBOARD, isQuiet, PLATFORMS, type Provider, providerName } from "@/lib/channels";
 import { count } from "@/lib/runs";
-import { cn } from "@/lib/utils";
 
 type ChannelsSearch = { platform?: Provider | undefined };
 
@@ -103,13 +103,13 @@ function Channels() {
                   {platforms.length > 1 || search.platform ? (
                     <fieldset className="flex flex-wrap gap-2">
                       <legend className="sr-only">Platform</legend>
-                      <PlatformChip
+                      <FilterChip
                         label={`All ${all.length}`}
                         on={!search.platform}
                         onClick={clear}
                       />
                       {platforms.map((p) => (
-                        <PlatformChip
+                        <FilterChip
                           key={p}
                           label={`${providerName(p)} ${all.filter((c) => c.provider === p).length}`}
                           on={search.platform === p}
@@ -220,24 +220,6 @@ function Channels() {
         />
       ) : null}
     </div>
-  );
-}
-
-function PlatformChip({ label, on, onClick }: { label: string; on: boolean; onClick: () => void }) {
-  return (
-    <button
-      type="button"
-      aria-pressed={on}
-      onClick={onClick}
-      className={cn(
-        "inline-flex h-8 items-center rounded-full border px-3 text-xs transition-colors duration-150 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none",
-        on
-          ? "border-foreground bg-foreground text-background"
-          : "border-border-strong hover:bg-foreground/6",
-      )}
-    >
-      {label}
-    </button>
   );
 }
 
