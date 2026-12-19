@@ -63,6 +63,8 @@ describe("the navigation on a wide screen", () => {
     shell();
 
     const nav = await screen.findByRole("navigation", { name: "Main" });
+    // People joins once the permissions say channel:read.
+    await within(nav).findByRole("link", { name: "People" });
     const groups = within(nav)
       .getAllByRole("group")
       .map((g) => [
@@ -77,8 +79,18 @@ describe("the navigation on a wide screen", () => {
       ["Needs you", ["Sender approvals", "Tool approvals", "Improvements", "Scheduled"]],
       ["Work", ["Runs", "Sessions", "Schedules"]],
       ["Build", ["Agents", "Skills", "MCP servers", "Channels", "Builder", "Blueprint", "Graph"]],
-      ["Team", ["Team settings", "Teams"]],
+      ["Team", ["People", "Team settings", "Teams"]],
     ]);
+  });
+
+  it("leaves People out for someone who may not read the team's accounts", async () => {
+    widths(true, true);
+    shell(0, ["agent:write"]);
+    const nav = await screen.findByRole("navigation", { name: "Main" });
+    await within(nav).findByRole("link", { name: "Team settings" });
+    // Wait for the permissions to be read, then People is still not there.
+    await waitFor(() => expect(within(nav).getByRole("link", { name: "Agents" })).toBeVisible());
+    expect(within(nav).queryByRole("link", { name: "People" })).toBeNull();
   });
 
   it("counts the changes waiting for an approver", async () => {

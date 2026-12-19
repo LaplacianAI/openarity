@@ -33,6 +33,13 @@ is optional; see [Replies](#replies).
 The dashboard does the same under **Channels → Connect a channel**: the platform and the
 name, then the agent its first bot speaks for and what the platform asks for.
 
+A channel is renamed on its **Settings** tab, or with
+`oa channels update <team> <channel> --name "New name"`. No other channel of the
+team may have the name, in any case; its bots, chats, people and hook URLs stay
+as they are. A name, of a channel or a bot, is at most 200 characters (counted
+as characters, not bytes) with no control characters (a tab, a NUL) or line
+breaks. An agent's name keeps the same rule.
+
 ## A channel's bots
 
 A channel is the account (a Slack workspace, a WhatsApp number); a bot is
@@ -293,9 +300,25 @@ for who is already bound. The sidebar shows how many are waiting. There is no
 reject. `remove` takes a binding away or dismisses a waiting sender, and is not
 a block: their next message queues them again.
 
+### A team's people
+
+A team's people are its members: those who sign in, and those a channel let
+in. Each holds their accounts on the team's channels (a Slack user, a Telegram
+id, a phone number), and every bot of the team answers them. The dashboard's
+**People** page lists them by name, with their accounts and when each last
+said something on a channel; narrowed to one channel, it is when they last
+spoke there, as that channel's **People** tab shows it. The page is in the
+navigation for those with `channel:read`. From a terminal:
+
+```sh
+oa people list platform
+oa people list platform --channel support --kind channel   # let in on support
+oa people list platform --query erik
+```
+
 Who may do what:
 
-- **See the queue and the approved list**: `channel:read`.
+- **See the queue, the approved list and the team's people**: `channel:read`.
 - **Approve, move or remove a sender**: `sender:approve`. The `admin` and
   `approver` roles hold it; `member` and `guest` do not.
 - **Change a role, or a name**: `membership:write`. Only `admin` holds it.

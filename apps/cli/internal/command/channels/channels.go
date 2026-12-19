@@ -225,14 +225,17 @@ func newCreateCmd(opts *cli.Options) *cobra.Command {
 }
 
 func newUpdateCmd(opts *cli.Options) *cobra.Command {
-	var replyURL, replyMode, answersIn, triggerWord, agent string
+	var name, replyURL, replyMode, answersIn, triggerWord, agent string
 	var noReplyURL, notify, noNotify bool
 
 	cmd := &cobra.Command{
 		Use:   "update <team> <channel>",
-		Short: "Change where a channel's replies go, what they are, or whether it tells strangers they are waiting",
+		Short: "Rename a channel, or change where its replies go, what they are, or whether it tells strangers they are waiting",
 		Long: "Both arguments take a name or an id. Needs channel:write in the team.\n" +
-			"Change either or both; what you leave out stays as it is.\n\n" +
+			"Change any of these; what you leave out stays as it is.\n\n" +
+			"--name renames the channel: no other channel of the team may have the\n" +
+			"name, in any case. Its bots, chats, people and hook URLs stay as they\n" +
+			"are. Not the dashboard channel.\n\n" +
 			"--reply-url sets where the team's replies are posted; --no-reply-url\n" +
 			"stops them, and any reply still waiting is given up rather than sent\n" +
 			"later. The URL must be http or https, with no credentials, query or\n" +
@@ -266,17 +269,25 @@ func newUpdateCmd(opts *cli.Options) *cobra.Command {
 			setWhere := cmd.Flags().Changed("answers-in")
 			setWord := cmd.Flags().Changed("trigger-word")
 			setAgent := cmd.Flags().Changed("agent")
+			setName := cmd.Flags().Changed("name")
+			if setName && strings.TrimSpace(name) == "" {
+				return fmt.Errorf("--name cannot be empty — give the channel's new name")
+			}
 			if setAgent && strings.TrimSpace(agent) == "" {
 				return fmt.Errorf("--agent cannot be empty — name the agent that answers the channel (see oa agents list)")
 			}
-			if !setURL && !noReplyURL && !notify && !noNotify && !setMode && !setWhere && !setWord && !setAgent {
-				return fmt.Errorf("pass --reply-url, --no-reply-url, --notify-strangers, --no-notify-strangers, --reply-mode, --answers-in, --trigger-word or --agent")
+			if !setName && !setURL && !noReplyURL && !notify && !noNotify && !setMode && !setWhere && !setWord && !setAgent {
+				return fmt.Errorf("pass --name, --reply-url, --no-reply-url, --notify-strangers, --no-notify-strangers, --reply-mode, --answers-in, --trigger-word or --agent")
 			}
 			mode := client.UpdateChannelRequestReplyMode(replyMode)
 			if setMode && !mode.Valid() {
 				return fmt.Errorf("--reply-mode is final or events, not %q", replyMode)
 			}
 			body := client.UpdateChannelJSONRequestBody{}
+			if setName {
+				n := strings.TrimSpace(name)
+				body.Name = &n
+			}
 			switch {
 			case setURL:
 				u := strings.TrimSpace(replyURL)
@@ -334,6 +345,9 @@ func newUpdateCmd(opts *cli.Options) *cobra.Command {
 			return opts.Out.Print(ch, printer.Options{
 				Table: func(table *printer.Table) {
 					var what []string
+					if body.Name != nil {
+						what = append(what, opts.Styles.Muted.Render("renamed"))
+					}
 					switch {
 					case body.ReplyURL != nil && ch.ReplyURL == nil, body.ReplyURL != nil && *ch.ReplyURL == "":
 						what = append(what, opts.Styles.Muted.Render("replies stopped"))
@@ -372,6 +386,7 @@ func newUpdateCmd(opts *cli.Options) *cobra.Command {
 		},
 	}
 
+	cmd.Flags().StringVar(&name, "name", "", "a new name for the channel, unique in the team")
 	cmd.Flags().StringVar(&replyURL, "reply-url", "", "where the team's replies are posted")
 	cmd.Flags().BoolVar(&noReplyURL, "no-reply-url", false, "stop sending replies")
 	cmd.Flags().BoolVar(&notify, "notify-strangers", false, "tell a sender nobody has let in that they are waiting, and that they are in")

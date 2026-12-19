@@ -70,7 +70,9 @@ func (t *passTools) build(ctx context.Context, in proposeArgs) (proposals.Propos
 	if err != nil {
 		return n, err
 	}
-	if err := harness.Validate(after.Agent, t.im.loops); err != nil {
+	// The agent's own name is taken as it is: a proposal for an agent named
+	// before the name rule is not refused for a name it does not change.
+	if err := harness.ValidateKeeping(after.Agent, t.im.loops, before.Agent.Name); err != nil {
 		return n, refusal{err.Error()}
 	}
 	n.Before, n.After = proposals.Snapshot{Agent: &before}, proposals.Snapshot{Agent: &after, Skill: skill}

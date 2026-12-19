@@ -904,16 +904,18 @@ func (q *Queries) UpdateBot(ctx context.Context, arg UpdateBotParams) (Bot, erro
 
 const updateChannel = `-- name: UpdateChannel :one
 UPDATE channels
-SET reply_url = CASE WHEN $1::bool THEN $2 ELSE reply_url END,
-    notify_strangers = COALESCE($3::bool, notify_strangers),
-    reply_mode = COALESCE($4::text, reply_mode),
-    default_agent_id = COALESCE($5::uuid, default_agent_id),
+SET name = COALESCE($1::text, name),
+    reply_url = CASE WHEN $2::bool THEN $3 ELSE reply_url END,
+    notify_strangers = COALESCE($4::bool, notify_strangers),
+    reply_mode = COALESCE($5::text, reply_mode),
+    default_agent_id = COALESCE($6::uuid, default_agent_id),
     updated_at = now()
-WHERE id = $6 AND team_id = $7
+WHERE id = $7 AND team_id = $8
 RETURNING id, team_id, provider, name, created_at, updated_at, reply_url, notify_strangers, reply_mode, account_ref, default_agent_id
 `
 
 type UpdateChannelParams struct {
+	Name            *string
 	SetReplyUrl     bool
 	ReplyUrl        *string
 	NotifyStrangers pgtype.Bool
@@ -927,6 +929,7 @@ type UpdateChannelParams struct {
 // from being sent; the ones already waiting fail.
 func (q *Queries) UpdateChannel(ctx context.Context, arg UpdateChannelParams) (Channel, error) {
 	row := q.db.QueryRow(ctx, updateChannel,
+		arg.Name,
 		arg.SetReplyUrl,
 		arg.ReplyUrl,
 		arg.NotifyStrangers,

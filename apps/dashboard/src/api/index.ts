@@ -55,6 +55,8 @@ import type {
   Page,
   PairChannelRequest,
   PendingSender,
+  PeopleFilter,
+  Person,
   Proposal,
   Run,
   RunEvent,
@@ -314,6 +316,18 @@ export function removeSender(teamId: string, channelId: string, senderRef: strin
     `/teams/${teamId}/channels/${channelId}/senders?ref=${encodeURIComponent(senderRef)}`,
     { method: "DELETE" },
   );
+}
+
+/** A page of the team's people, by name, narrowed by the filter; needs channel:read. */
+export function listPeople(
+  teamId: string,
+  filter: PeopleFilter,
+  cursor?: string | null,
+): Promise<Page<Person>> {
+  const q = new URLSearchParams(pageQuery(cursor, undefined, filter.q));
+  if (filter.kind) q.set("kind", filter.kind);
+  if (filter.channel) q.set("channel", filter.channel);
+  return request<Page<Person>>(`/teams/${teamId}/people${queryOf(q)}`);
 }
 
 function queryOf(q: URLSearchParams): string {

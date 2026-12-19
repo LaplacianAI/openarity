@@ -10,6 +10,7 @@ import { toast } from "sonner";
 import { deleteChannel, updateChannel } from "@/api";
 import type { ListedChannel, ReplyMode } from "@/api/types";
 import { AnsweredBy } from "@/components/channel-agent";
+import { RenameChannel } from "@/components/channels/rename-channel";
 import { KeyValue, KeyValues } from "@/components/facts";
 import { LinkNumber } from "@/components/link-number";
 import { Field } from "@/components/registry-bits";
@@ -47,6 +48,14 @@ export function SettingsTab({
   return (
     <div className="space-y-6">
       <KeyValues>
+        {builtIn ? null : (
+          <KeyValue label="Name">
+            {channel.name}
+            {canWrite ? (
+              <RenameChannel teamId={teamId} channel={channel} onChanged={onChanged} />
+            ) : null}
+          </KeyValue>
+        )}
         {builtIn ? (
           <KeyValue label="Answered by">The agent each conversation was started with.</KeyValue>
         ) : bots ? null : (

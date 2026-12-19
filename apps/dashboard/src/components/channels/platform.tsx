@@ -45,6 +45,12 @@ export function PlatformIcon({ provider, className }: { provider: string; classN
   );
 }
 
+/** The platform's icon alone, for inside a chip; decoration, as the name is beside it. */
+export function PlatformMark({ provider, className }: { provider: string; className?: string }) {
+  const Icon = ICONS[provider] ?? Webhook;
+  return <Icon aria-hidden className={cn("size-3.5 shrink-0", className)} />;
+}
+
 /** Each state's icon, word and status colour. */
 const STATES: Record<ChannelState, { icon: LucideIcon; word: string; tone: string }> = {
   receiving: { icon: CircleCheck, word: "Receiving", tone: "text-succeeded" },

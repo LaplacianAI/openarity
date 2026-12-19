@@ -10,6 +10,7 @@ import {
   Bot,
   CalendarClock,
   ChevronsUpDown,
+  Contact,
   Ellipsis,
   FileCode2,
   Home,
@@ -31,7 +32,7 @@ import {
 import { Dialog as DialogPrimitive } from "radix-ui";
 import { useCallback, useState } from "react";
 import { listDeletedTeams, listImprovements, listToolApprovals } from "@/api";
-import { usePermissions } from "@/api/permissions";
+import { CHANNEL_READ, usePermissions } from "@/api/permissions";
 import { newsBadge, useScheduledNews } from "@/api/scheduled";
 import { useCurrentTeam, useMe, useToken, useWhoami } from "@/api/session";
 import { useTeamSummary } from "@/api/summary";
@@ -124,6 +125,7 @@ const SCHEDULED: NavItem = {
   icon: BellRing,
   exact: false,
 };
+const PEOPLE: NavItem = { to: "/ui/people", label: "People", icon: Contact, exact: false };
 const TEAMS: NavItem = { to: "/ui/teams", label: "Teams", icon: Users, exact: false };
 const DELETED_TEAMS: NavItem = {
   to: "/ui/teams/deleted",
@@ -143,9 +145,16 @@ type NavGroup = { label?: string; items: readonly NavItem[] };
  * lists, and in each group by how often it is used. Home stands alone, with no
  * label; what waits for a person comes next, then the work, then what the
  * team is built from, then the team itself. Deleted teams sits under Teams,
- * for super admins only.
+ * for super admins only; People only for those who may read the team's
+ * accounts (channel:read), as the page itself refuses everyone else.
  */
-export function navGroups(superAdmin: boolean): readonly NavGroup[] {
+export function navGroups({
+  superAdmin,
+  seesPeople,
+}: {
+  superAdmin: boolean;
+  seesPeople: boolean;
+}): readonly NavGroup[] {
   return [
     { items: [HOME] },
     { label: "Needs you", items: [APPROVALS, REQUESTS, IMPROVEMENTS, SCHEDULED] },
@@ -165,6 +174,7 @@ export function navGroups(superAdmin: boolean): readonly NavGroup[] {
     {
       label: "Team",
       items: [
+        ...(seesPeople ? [PEOPLE] : []),
         { to: "/ui/settings", label: "Team settings", icon: Settings, exact: false },
         TEAMS,
         ...(superAdmin ? [DELETED_TEAMS] : []),
@@ -173,9 +183,9 @@ export function navGroups(superAdmin: boolean): readonly NavGroup[] {
   ];
 }
 
-/** Every entry, in the navigation's order. */
+/** Every entry, in the navigation's order, as a super admin who may read people sees it. */
 export function navFor(superAdmin: boolean): readonly NavItem[] {
-  return navGroups(superAdmin).flatMap((g) => g.items);
+  return navGroups({ superAdmin, seesPeople: true }).flatMap((g) => g.items);
 }
 
 /**
@@ -302,7 +312,13 @@ function Shell({ pathname }: { pathname: string }) {
   const wide = useMediaQuery("(min-width: 80rem)");
   const layout: Layout = wide ? "full" : tablet ? "rail" : "phone";
   const { teamId } = useCurrentTeam();
-  const groups = navGroups(useOffersDeletedTeams());
+  const perms = usePermissions(teamId);
+  // Until the permissions are read People stays out, rather than showing
+  // and then leaving for a member who may not read it.
+  const groups = navGroups({
+    superAdmin: useOffersDeletedTeams(),
+    seesPeople: !perms.isPending && perms.can(CHANNEL_READ),
+  });
   // While notifications are on, the badges ask twice as often: the notices
   // are read from what they bring.
   // and in a hidden tab, which is where a notification is wanted.
@@ -319,7 +335,6 @@ function Shell({ pathname }: { pathname: string }) {
     [IMPROVEMENTS.to]: improvements,
     [SCHEDULED.to]: newsBadge(scheduled.data),
   };
-  const perms = usePermissions(teamId);
   useApprovalNotices({
     teamId,
     can: perms.can,

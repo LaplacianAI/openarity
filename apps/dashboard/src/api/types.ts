@@ -155,6 +155,8 @@ export type ChannelSharer = {
  * left: a null `reply_url` stops replies.
  */
 export type UpdateChannelRequest = {
+  /** A new name, unique in the team in any case; the dashboard's channel keeps its own. */
+  name?: string;
   reply_url?: string | null;
   notify_strangers?: boolean;
   reply_mode?: ReplyMode;
@@ -311,7 +313,42 @@ export type ApprovedSender = {
   role?: string;
   /** Whether the sender has a user of their own, let in as someone new. */
   channel_user?: boolean;
+  /** When the user last said something on this channel; null when they have not. */
+  last_spoke_at: string | null;
 };
+
+/** GET /teams/{id}/people: who a person is on one of the team's channels. */
+export type PersonAccount = {
+  channel_id: string;
+  channel_name: string;
+  provider: string;
+  /** A Slack user id, a Telegram id, a phone number. */
+  sender_ref: string;
+};
+
+/** GET /teams/{id}/people: one of the team's members, with their accounts on its channels. */
+export type Person = {
+  user_id: string;
+  /** The name they go by, else their email; empty when they have neither. */
+  name: string;
+  /** Null for one who has none, as people a channel let in mostly are. */
+  email?: string | null;
+  role: string;
+  /** Whether a channel let them in, rather than their own sign-in. */
+  channel_user: boolean;
+  accounts: PersonAccount[];
+  /**
+   * When they last said something on one of the team's channels, or on the
+   * channel the list is narrowed to; null when they have not.
+   */
+  last_spoke_at: string | null;
+};
+
+/** How someone came into the team: their own sign-in, or let in from a channel. */
+export type PersonKind = "signin" | "channel";
+
+/** What the team's people are narrowed to. */
+export type PeopleFilter = { q?: string; kind?: PersonKind; channel?: string };
 
 /** Who an approved sender speaks as: a member, or someone new with a role. */
 export type Approval = { user_id: string } | { new: { role: string; name?: string } };

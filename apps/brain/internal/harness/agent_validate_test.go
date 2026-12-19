@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+
+	"github.com/LaplacianAI/openarity/apps/brain/internal/names"
 )
 
 func ptr[T any](v T) *T { return &v }
@@ -32,6 +34,44 @@ func TestTheSmallestAgentIsValid(t *testing.T) {
 
 	if err := Validate(valid(), testLoops); err != nil {
 		t.Errorf("validate: %v", err)
+	}
+}
+
+// A name is counted in characters, as the spec counts it: 200 wide ones are
+// a name.
+func TestAnAgentNameOf200WideCharactersIsValid(t *testing.T) {
+	t.Parallel()
+
+	req := valid()
+	req.Name = strings.Repeat("名", names.Max)
+	if err := Validate(req, testLoops); err != nil {
+		t.Errorf("validate: %v", err)
+	}
+}
+
+// A change that keeps an agent's stored name takes it as it is, even one from
+// before the name rule; a new name, or an empty one, must still keep it.
+func TestAKeptNameIsTakenAsItIs(t *testing.T) {
+	t.Parallel()
+
+	req := valid()
+	req.Name = "re\tsearch"
+	if err := ValidateKeeping(req, testLoops, "re\tsearch"); err != nil {
+		t.Errorf("keeping a stored name: %v", err)
+	}
+	if err := ValidateKeeping(req, testLoops, "research"); err == nil {
+		t.Error("renaming to a name with a tab was taken")
+	}
+	if err := Validate(req, testLoops); err == nil {
+		t.Error("a new agent named with a tab was taken")
+	}
+	req.Name = ""
+	if err := ValidateKeeping(req, testLoops, ""); err == nil {
+		t.Error("an empty name was taken as kept")
+	}
+	// The hub's name is never an agent's, even one stored with it.
+	if err := CheckName("orchestrator", "orchestrator"); err == nil {
+		t.Error("orchestrator was taken as a kept name")
 	}
 }
 
@@ -68,8 +108,12 @@ func TestEachRuleHasItsSentence(t *testing.T) {
 		change func(*Request)
 		want   string
 	}{
-		"no name":                    {func(r *Request) { r.Name = "" }, "name must be 1-200 bytes"},
-		"a long name":                {func(r *Request) { r.Name = strings.Repeat("n", 201) }, "name must be 1-200 bytes"},
+		"no name":                    {func(r *Request) { r.Name = "" }, "name must be 1-200 characters"},
+		"a long name":                {func(r *Request) { r.Name = strings.Repeat("n", 201) }, "name must be 1-200 characters"},
+		"201 wide characters":        {func(r *Request) { r.Name = strings.Repeat("名", 201) }, "name must be 1-200 characters"},
+		"a newline in the name":      {func(r *Request) { r.Name = "research\nbot" }, "name must be 1-200 characters"},
+		"a tab in the name":          {func(r *Request) { r.Name = "research\tbot" }, "name must be 1-200 characters"},
+		"a line separator":           {func(r *Request) { r.Name = "research\u2028bot" }, "name must be 1-200 characters"},
 		"a padded name":              {func(r *Request) { r.Name = " triage" }, "no space at either end"},
 		"a name ending in a newline": {func(r *Request) { r.Name = "triage\n" }, "no space at either end"},
 		"the orchestrator's name":    {func(r *Request) { r.Name = "orchestrator" }, "orchestrator is the built-in hub's name"},
@@ -85,7 +129,7 @@ func TestEachRuleHasItsSentence(t *testing.T) {
 		"a budget of zero":        {func(r *Request) { r.TokenBudget = ptr(int64(0)) }, "token_budget must be between 1 and 100000000"},
 		"a negative budget":       {func(r *Request) { r.TokenBudget = ptr(int64(-1)) }, "token_budget must be between 1 and 100000000"},
 		"a budget past the cap":   {func(r *Request) { r.TokenBudget = ptr(int64(100_000_001)) }, "token_budget must be between 1 and 100000000"},
-		"NUL in the name":         {func(r *Request) { r.Name = "tri\x00age" }, "NUL"},
+		"NUL in the name":         {func(r *Request) { r.Name = "tri\x00age" }, "no control character"},
 		"NUL in the description":  {func(r *Request) { r.Description = "a\x00b" }, "NUL"},
 		"NUL in the instructions": {func(r *Request) { r.Instructions = "a\x00b" }, "NUL"},
 

@@ -4,7 +4,8 @@ import { ArrowRight } from "lucide-react";
 import { type ReactNode, useMemo } from "react";
 
 import { listMCPServers, listTeamPendingSenders, listTeamRuns } from "@/api";
-import { RUN_WRITE, usePermissions } from "@/api/permissions";
+import { pendingKey } from "@/api/channels";
+import { CHANNEL_READ, RUN_WRITE, usePermissions } from "@/api/permissions";
 import { useCurrentTeam } from "@/api/session";
 import { useTeamSummary } from "@/api/summary";
 import type { TeamSummary } from "@/api/types";
@@ -293,9 +294,10 @@ function AskedRuns({ teamId }: { teamId: string }) {
 
 /** Who has waited longest, for a reader who may see the queue. */
 function Waiting({ teamId, waiting }: { teamId: string; waiting: number | null }) {
-  const canRead = usePermissions(teamId).can("channel:read");
+  // Who waits is read as a team's people are.
+  const canRead = usePermissions(teamId).can(CHANNEL_READ);
   const oldest = useQuery({
-    queryKey: ["pending", teamId, "home"],
+    queryKey: pendingKey(teamId, "home"),
     queryFn: () => listTeamPendingSenders(teamId, null, 3),
     enabled: canRead && Boolean(waiting),
   });
@@ -321,7 +323,7 @@ function Waiting({ teamId, waiting }: { teamId: string; waiting: number | null }
       ) : oldest.isError ? (
         <ErrorState
           what="who is waiting"
-          permission="channel:read"
+          permission={CHANNEL_READ}
           error={oldest.error}
           onRetry={() => oldest.refetch()}
         />

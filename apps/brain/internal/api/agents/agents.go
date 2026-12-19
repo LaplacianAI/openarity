@@ -112,13 +112,24 @@ func (h *handler) replace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	req, ok := readRequest(w, r, h.loops)
-	if !ok {
+	// Everything but the name is checked before the agent is read; the name
+	// once it is known whether it is the agent's own, which is taken as it is,
+	// so an agent named before the name rule can be changed without a rename.
+	var req harness.Request
+	if !api.DecodeJSON(w, r, &req) {
+		return
+	}
+	if err := harness.ValidateBody(req, h.loops); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 
 	current, ok := h.find(w, r, u, teamID)
 	if !ok {
+		return
+	}
+	if err := harness.CheckName(req.Name, current.Name); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	if req.Kind != "" && string(req.Kind) != current.Kind {
@@ -348,6 +359,7 @@ func (h *handler) write(w http.ResponseWriter, u *auth.User, status int, row db.
 	api.WriteJSON(w, h.logger, status, out)
 }
 
+// readRequest is the new agent the body describes, checked.
 func readRequest(w http.ResponseWriter, r *http.Request, loops []string) (harness.Request, bool) {
 	var req harness.Request
 	if !api.DecodeJSON(w, r, &req) {

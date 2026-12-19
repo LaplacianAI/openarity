@@ -73,11 +73,14 @@ export function LoadMore({
   loading,
   onClick,
   loadedLabel,
+  disabled = false,
 }: {
   hasMore: boolean;
   loading: boolean;
   onClick: () => void;
   loadedLabel: string;
+  /** Held without reading, as while the rows shown are another list's. */
+  disabled?: boolean;
 }) {
   // Focus on Load more is kept while the page reads: the button is greyed,
   // then gone when the list has ended. Once the read ends, focus that fell
@@ -104,7 +107,7 @@ export function LoadMore({
             rescue.arm();
             onClick();
           }}
-          disabled={loading}
+          disabled={loading || disabled}
         >
           {loading ? "Loading…" : "Load more"}
         </Button>

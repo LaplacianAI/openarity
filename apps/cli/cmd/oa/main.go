@@ -23,6 +23,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/cli/internal/command/logout"
 	"github.com/LaplacianAI/openarity/apps/cli/internal/command/mcpservers"
 	"github.com/LaplacianAI/openarity/apps/cli/internal/command/memory"
+	"github.com/LaplacianAI/openarity/apps/cli/internal/command/people"
 	"github.com/LaplacianAI/openarity/apps/cli/internal/command/runs"
 	"github.com/LaplacianAI/openarity/apps/cli/internal/command/schedules"
 	"github.com/LaplacianAI/openarity/apps/cli/internal/command/sessions"
@@ -76,6 +77,7 @@ func commands(opts *cli.Options) []*cobra.Command {
 		memory.New(opts),
 		watchers.New(opts),
 		users.New(opts),
+		people.New(opts),
 		login.New(opts),
 		logout.New(opts),
 	}

@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/auth"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/names"
 )
 
 func Fail(w http.ResponseWriter, logger *slog.Logger, u *auth.User, msg string, err error) {
@@ -25,9 +26,15 @@ func RequireTeam(w http.ResponseWriter, r *http.Request, logger *slog.Logger) (u
 	return id, true
 }
 
-func Name(raw string, max int) (string, bool) {
+// NameRule is what a name that is not one is refused with: names.Rule.
+const NameRule = names.Rule
+
+// Name is raw trimmed, and whether it is a name: not empty, and within the
+// rule every name keeps (names.Fits). Postgres refuses a NUL in text
+// outright, so letting one through would answer 500 rather than 400.
+func Name(raw string) (string, bool) {
 	name := strings.TrimSpace(raw)
-	if name == "" || len(name) > max {
+	if name == "" || !names.Fits(name) {
 		return "", false
 	}
 	return name, true

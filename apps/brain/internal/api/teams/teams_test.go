@@ -21,6 +21,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/auth"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/authz"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/names"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
@@ -460,7 +461,7 @@ func TestCreateRejectsABadName(t *testing.T) {
 		"empty":       `{"name":""}`,
 		"only spaces": `{"name":"   "}`,
 		"only a tab":  `{"name":"\t"}`,
-		"too long":    `{"name":"` + strings.Repeat("a", maxNameBytes+1) + `"}`,
+		"too long":    `{"name":"` + strings.Repeat("a", names.Max+1) + `"}`,
 		"wrong type":  `{"name":42}`,
 		"unknown key": `{"name":"a","owner":"b"}`,
 		"malformed":   `{"name":`,
@@ -500,7 +501,7 @@ func TestCreateTrimsTheName(t *testing.T) {
 func TestCreateAcceptsANameAtTheLimit(t *testing.T) {
 	t.Parallel()
 
-	name := strings.Repeat("a", maxNameBytes)
+	name := strings.Repeat("a", names.Max)
 	s := &fakeStore{}
 	rec := call(t, s, &fakeAuthz{super: true}, outsider(), http.MethodPost, "/teams", `{"name":"`+name+`"}`)
 

@@ -315,11 +315,17 @@ func (q *Queries) LinkChannelSender(ctx context.Context, arg LinkChannelSenderPa
 
 const listChannelSenders = `-- name: ListChannelSenders :many
 SELECT cs.channel_id, cs.sender_ref, cs.user_id, cs.created_at, u.name AS user_name, u.email AS user_email,
-       (u.issuer = 'openarity:channel')::bool AS channel_user, tm.role AS role
+       (u.issuer = 'openarity:channel')::bool AS channel_user, tm.role AS role,
+       last.received_at AS last_spoke_at
 FROM channel_senders cs
 JOIN channels c ON c.id = cs.channel_id
 JOIN users u ON u.id = cs.user_id
 LEFT JOIN team_members tm ON tm.team_id = c.team_id AND tm.user_id = cs.user_id
+LEFT JOIN messages last ON last.id = (
+    SELECT m.id FROM messages m
+    WHERE m.user_id = cs.user_id AND m.channel_id = cs.channel_id AND NOT m.answer
+    ORDER BY m.received_at DESC, m.id DESC
+    LIMIT 1)
 WHERE cs.channel_id = $1
   AND (NOT $2::bool
    OR (cs.created_at, cs.sender_ref) < ($3::timestamptz, $4::text))
@@ -341,11 +347,15 @@ type ListChannelSendersRow struct {
 	UserEmail     *string
 	ChannelUser   bool
 	Role          *string
+	LastSpokeAt   *time.Time
 }
 
 // ListChannelSenders is who may speak on a channel, and as whom: each
 // sender's user, that user's role in the channel's team (null once they have
-// left it), and whether they are a channel user of their own.
+// left it), whether they are a channel user of their own, and when the user
+// last said something on this channel (an answer, a tap or a vote, is no
+// saying), found down messages_user_spoke_idx: the user's newest messages first,
+// read until one is on this channel.
 func (q *Queries) ListChannelSenders(ctx context.Context, arg ListChannelSendersParams) ([]ListChannelSendersRow, error) {
 	rows, err := q.db.Query(ctx, listChannelSenders,
 		arg.ChannelID,
@@ -370,6 +380,7 @@ func (q *Queries) ListChannelSenders(ctx context.Context, arg ListChannelSenders
 			&i.UserEmail,
 			&i.ChannelUser,
 			&i.Role,
+			&i.LastSpokeAt,
 		); err != nil {
 			return nil, err
 		}

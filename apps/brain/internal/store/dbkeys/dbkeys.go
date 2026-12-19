@@ -24,6 +24,8 @@ const (
 	channelAgent
 	// channelWord refuses a second bot in one channel called by one word.
 	channelWord
+	// channelName refuses a second channel in one team by one name.
+	channelName
 )
 
 // The SQLSTATEs the keys refuse with: a foreign key's, and a unique index's.
@@ -46,6 +48,7 @@ var keys = map[string]key{
 	"sessions_agent_in_team":      {naming, foreignKeyViolation},
 	"bots_channel_agent_key":      {channelAgent, uniqueViolation},
 	"bots_channel_word_key":       {channelWord, uniqueViolation},
+	"channels_team_name_key":      {channelName, uniqueViolation},
 }
 
 // IsAgentHeld is whether err is an agent's delete refused because a bot or
@@ -75,6 +78,13 @@ func IsChannelAgentTaken(err error) bool {
 func IsChannelWordTaken(err error) bool {
 	k, ok := of(err)
 	return ok && k == channelWord
+}
+
+// IsChannelNameTaken is whether err is the refusal of a second channel in one
+// team by the same name, in any case.
+func IsChannelNameTaken(err error) bool {
+	k, ok := of(err)
+	return ok && k == channelName
 }
 
 // Key is one key named here: its name, and whether it is a unique one

@@ -12,6 +12,7 @@ import type {
 } from "@/api/types";
 import type { Picked } from "@/components/picker";
 import { chooseTheAgent } from "@/lib/ask";
+import { NAME_RULE, notAName } from "@/lib/text";
 
 /** A channel's platform, as the brain names its adapter. */
 export type Provider = "slack" | "telegram" | "whatsapp" | "custom" | "dashboard";
@@ -142,15 +143,6 @@ export function hasWords(provider: string): boolean {
   return info(provider)?.words ?? false;
 }
 
-/** The brain's own limit on a channel's or a bot's name, in bytes of UTF-8. */
-export const MAX_NAME_BYTES = 200;
-const NAME_RULE = `A name is at most ${MAX_NAME_BYTES} characters, fewer where they are not plain letters.`;
-
-/** Whether a trimmed name is longer than the brain takes: it counts bytes, not characters. */
-function tooLong(name: string): boolean {
-  return new TextEncoder().encode(name).length > MAX_NAME_BYTES;
-}
-
 /** The longest trigger word the brain takes, in characters. */
 export const TRIGGER_WORD_MAX = 32;
 export const TRIGGER_WORD_RULE = `A trigger word is one word of at most ${TRIGGER_WORD_MAX} characters, with a letter or digit in it, such as @Fduv.`;
@@ -258,10 +250,15 @@ export const EMPTY_CHANNEL: ChannelDraft = {
 
 /** Why the first step of connecting can't go on yet, or null: a platform and a name. */
 export function channelNameProblem(d: Pick<ChannelDraft, "name" | "provider">): string | null {
-  const name = d.name.trim();
   if (d.provider.trim() === "") return "Choose the platform.";
+  return channelNameRule(d.name);
+}
+
+/** Why a channel can't be called this, as connecting or renaming it, or null. */
+export function channelNameRule(raw: string): string | null {
+  const name = raw.trim();
   if (name === "") return "A channel needs a name.";
-  if (tooLong(name)) return NAME_RULE;
+  if (notAName(name)) return NAME_RULE;
   return null;
 }
 
@@ -369,7 +366,7 @@ export function draftOf(b: Bot): BotDraft {
 /** Why the name can't be sent, or null; empty is allowed where the agent's is taken instead. */
 function nameProblem(name: string, required: boolean): string | null {
   if (required && name === "") return "A bot needs a name.";
-  if (tooLong(name)) return NAME_RULE;
+  if (notAName(name)) return NAME_RULE;
   return null;
 }
 

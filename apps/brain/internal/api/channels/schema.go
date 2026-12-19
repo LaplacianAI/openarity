@@ -82,6 +82,8 @@ type createRequest struct {
 
 // updateRequest changes what it names and nothing else.
 type updateRequest struct {
+	// Name renames the channel, by the rules it was connected with.
+	Name            *string        `json:"name"`
 	ReplyURL        nullableString `json:"reply_url"`
 	NotifyStrangers *bool          `json:"notify_strangers"`
 	ReplyMode       *string        `json:"reply_mode"`
@@ -95,7 +97,7 @@ type updateRequest struct {
 
 // empty is whether the edit sends nothing to change.
 func (r updateRequest) empty() bool {
-	return !r.ReplyURL.Set && r.NotifyStrangers == nil && r.ReplyMode == nil && r.AnswersIn == nil &&
+	return r.Name == nil && !r.ReplyURL.Set && r.NotifyStrangers == nil && r.ReplyMode == nil && r.AnswersIn == nil &&
 		r.TriggerWord == nil && r.AgentID == nil
 }
 
@@ -141,6 +143,9 @@ type channelSender struct {
 	Name        string `json:"name"`
 	Role        string `json:"role"`
 	ChannelUser bool   `json:"channel_user"`
+	// LastSpokeAt is when the user last said something on this channel;
+	// null when they have not.
+	LastSpokeAt *time.Time `json:"last_spoke_at"`
 }
 
 type approveRequest struct {

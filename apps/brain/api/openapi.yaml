@@ -662,11 +662,16 @@ paths:
     patch:
       operationId: updateChannel
       tags: [channels]
-      summary: Change a channel's agent, reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
+      summary: Rename a channel, or change its agent, reply URL, its notices to strangers, its reply mode, where it answers or its trigger word
       description: |
-        Requires `channel:write` in this team. Send any of `agent_id`,
-        `reply_url`, `notify_strangers`, `reply_mode`, `answers_in` and
-        `trigger_word`; what is not sent is left as it is.
+        Requires `channel:write` in this team. Send any of `name`,
+        `agent_id`, `reply_url`, `notify_strangers`, `reply_mode`,
+        `answers_in` and `trigger_word`; what is not sent is left as it is.
+
+        `name` renames the channel by the rules it was connected with:
+        trimmed, 1 to 200 characters, and no other channel of the team by
+        that name in any case (409). The dashboard channel keeps its name
+        (400). Its bots, chats, people and hook URLs stay as they are.
 
         `agent_id` gives the channel another agent of the team to answer it
         (see `UpdateChannelRequest`): its bot's, or a `custom` channel's
@@ -743,9 +748,10 @@ paths:
             notices and `notify_strangers` was sent, it sends no steps and
             `reply_mode` was sent, `reply_mode` is neither `final` nor
             `events`, `answers_in` or `trigger_word` was sent on a channel
-            whose provider has no bots (`custom`, `dashboard`), or `agent_id`
+            whose provider has no bots (`custom`, `dashboard`), `agent_id`
             is not an agent of this team or was sent for the dashboard
-            channel, which names none.
+            channel, which names none, or `name` is empty, too long, or was
+            sent for the dashboard channel.
           content:
             text/plain:
               schema:
@@ -755,8 +761,9 @@ paths:
           description: |
             `trigger_word` would leave a shared number with a channel that
             answers everything, or with two words one message could hold, or
-            another bot in this channel is already called by it; or another
-            bot in this channel already speaks for `agent_id`.
+            another bot in this channel is already called by it; another
+            bot in this channel already speaks for `agent_id`; or another
+            channel of the team already has `name`.
           content:
             text/plain:
               schema:
@@ -1188,6 +1195,57 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/TeamPendingSenderPage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /teams/{id}/people:
+    parameters:
+      - $ref: "#/components/parameters/TeamID"
+    get:
+      operationId: listTeamPeople
+      tags: [channels]
+      summary: List the team's people
+      description: |
+        Requires `channel:read` in this team, as each channel's senders do:
+        an account is a phone number or a platform's id. Every member of the
+        team, by name: those who sign in of their own and those a channel
+        let in (`channel_user`), each with their accounts on the team's
+        channels and when they last said something on one.
+
+        `q` matches the name or the email anywhere in either, in any case.
+        `channel` keeps those with an account on that channel, one of this
+        team's (404 otherwise); `last_spoke_at` is then when each last spoke
+        on that channel, and `accounts` still lists all of theirs. `kind` is
+        `signin` or `channel`.
+      parameters:
+        - $ref: "#/components/parameters/Query"
+        - name: channel
+          in: query
+          schema:
+            type: string
+            format: uuid
+          description: Only the people with an account on this channel
+        - name: kind
+          in: query
+          schema:
+            type: string
+            enum: [signin, channel]
+          description: Only those who sign in of their own (`signin`), or only those a channel let in (`channel`)
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: A page of people, by name
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PersonPage"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -2757,6 +2815,12 @@ paths:
         replaced in one step, so a field left out is cleared and a grant left
         out is revoked. `kind` cannot change: leave it out, or send the kind
         the agent already has.
+
+        The body is checked before the agent is read, all but its name: the
+        name is checked once the agent is found, so an unknown agent is a 404
+        whatever its name. The agent's own name is taken as it is, so one
+        named before today's rule (with a tab in it, say) can be replaced
+        without a rename; a new name must keep the rule.
       requestBody:
         required: true
         content:
@@ -6598,7 +6662,8 @@ components:
           maxLength: 200
           description: |
             Trimmed before it is stored, and unique across teams. A name of
-            only whitespace is a 400.
+            only whitespace, of more than 200 characters (not bytes), or with
+            a control character or a line break is a 400.
 
     AddMemberRequest:
       type: object
@@ -6833,6 +6898,7 @@ components:
         name:
           type: string
           maxLength: 200
+          description: 200 characters at most (not bytes), with no control characters or line breaks; trimmed
           examples: ["support-tickets"]
         signing_secret:
           type: string
@@ -6996,6 +7062,11 @@ components:
       type: object
       minProperties: 1
       properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: A new name for the channel, unique in the team in any case. 200 characters at most (not bytes), with no control characters or line breaks; trimmed
         answers_in:
           $ref: "#/components/schemas/AnswersIn"
         trigger_word:
@@ -7154,7 +7225,7 @@ components:
         name:
           type: string
           maxLength: 200
-          description: Left out, the agent's name
+          description: Left out, the agent's name. 200 characters at most (not bytes), with no control characters or line breaks; trimmed
         answers_in:
           $ref: "#/components/schemas/AnswersIn"
         trigger_word:
@@ -7178,6 +7249,7 @@ components:
         name:
           type: string
           maxLength: 200
+          description: 200 characters at most (not bytes), with no control characters or line breaks; trimmed
         answers_in:
           $ref: "#/components/schemas/AnswersIn"
         trigger_word:
@@ -7298,6 +7370,69 @@ components:
         channel_user:
           type: boolean
           description: Whether the sender has a user of their own, let in as someone new
+        last_spoke_at:
+          type: string
+          nullable: true
+          format: date-time
+          description: When the user last said something on this channel; null when they have not. A tap or a vote is no saying
+
+    Person:
+      type: object
+      required: [user_id, name, role, channel_user, accounts]
+      properties:
+        user_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          description: The name they go by, else their email; empty when they have neither
+        email:
+          type: string
+          nullable: true
+          description: Null for one who has none, as people a channel let in mostly are
+        role:
+          type: string
+          description: Their role in this team
+        channel_user:
+          type: boolean
+          description: Whether a channel let them in, rather than their own sign-in
+        accounts:
+          type: array
+          description: Who they are on each of the team's channels, by channel name
+          items:
+            $ref: "#/components/schemas/PersonAccount"
+        last_spoke_at:
+          type: string
+          nullable: true
+          format: date-time
+          description: When they last said something on one of the team's channels, or on the `channel` asked about; null when they have not. A tap or a vote is no saying
+
+    PersonAccount:
+      type: object
+      required: [channel_id, channel_name, provider, sender_ref]
+      properties:
+        channel_id:
+          type: string
+          format: uuid
+        channel_name:
+          type: string
+        provider:
+          type: string
+        sender_ref:
+          type: string
+          description: Who they are on the platform, such as a Slack user id or a phone number
+
+    PersonPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Person"
+        next_cursor:
+          type: string
+          description: Absent on the last page
 
     ChannelSenderPage:
       type: object
@@ -8969,7 +9104,7 @@ components:
         name:
           type: string
           maxLength: 200
-          description: Unique within the team, case-insensitively
+          description: Unique within the team, case-insensitively. 200 characters at most (not bytes), with no control characters or line breaks and no space at either end
           examples: ["triage"]
         description:
           type: string

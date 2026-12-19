@@ -32,7 +32,6 @@ import (
 )
 
 const (
-	maxNameBytes        = 200
 	codeUniqueViolation = "23505"
 
 	secretBytes  = 32
@@ -40,6 +39,9 @@ const (
 
 	setupReadLimit = 64 << 10
 )
+
+// What a taken name is refused with, on connecting a channel and on renaming one.
+const channelNameTaken = "a channel with that name already exists"
 
 // dashboardProvider is the channel every team has for the conversations people
 // hold on the dashboard. No adapter serves it: nothing posts to it from outside.
@@ -239,9 +241,9 @@ type newChannel struct {
 // credentials, and is the rows it makes: the channel, and for a provider
 // with bots, its first bot. A refusal is written to w, and is nil.
 func (h *handler) createRows(w http.ResponseWriter, r *http.Request, teamID uuid.UUID, req createRequest) *newChannel {
-	name, ok := api.Name(req.Name, maxNameBytes)
+	name, ok := api.Name(req.Name)
 	if !ok {
-		http.Error(w, "name must be between 1 and 200 characters", http.StatusBadRequest)
+		http.Error(w, api.NameRule, http.StatusBadRequest)
 		return nil
 	}
 	if _, known := h.providers.Get(req.Provider); !known {
@@ -289,7 +291,7 @@ func (h *handler) createRows(w http.ResponseWriter, r *http.Request, teamID uuid
 func (h *handler) createFailed(w http.ResponseWriter, u *auth.User, err error) {
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == codeUniqueViolation {
-		http.Error(w, "a channel with that name already exists", http.StatusConflict)
+		http.Error(w, channelNameTaken, http.StatusConflict)
 		return
 	}
 	if errors.Is(err, store.ErrBotTaken) {
@@ -710,8 +712,12 @@ type channelEdit struct {
 // channel, and to its bot. A refusal is written to w, and is nil.
 func (h *handler) updateRows(w http.ResponseWriter, r *http.Request, row db.Channel, req updateRequest) *channelEdit {
 	if req.empty() {
-		http.Error(w, "send reply_url, notify_strangers, reply_mode, answers_in, trigger_word, agent_id or several",
+		http.Error(w, "send name, reply_url, notify_strangers, reply_mode, answers_in, trigger_word, agent_id or several",
 			http.StatusBadRequest)
+		return nil
+	}
+	name, ok := h.renameOK(w, row, req.Name)
+	if !ok {
 		return nil
 	}
 	if req.AgentID != nil {
@@ -755,7 +761,7 @@ func (h *handler) updateRows(w http.ResponseWriter, r *http.Request, row db.Chan
 	}
 
 	params := db.UpdateChannelParams{
-		ID: row.ID, TeamID: row.TeamID, SetReplyUrl: req.ReplyURL.Set, ReplyUrl: req.ReplyURL.Value,
+		ID: row.ID, TeamID: row.TeamID, Name: name, SetReplyUrl: req.ReplyURL.Set, ReplyUrl: req.ReplyURL.Value,
 		ReplyMode: req.ReplyMode,
 	}
 	if req.NotifyStrangers != nil {
@@ -791,11 +797,32 @@ func (h *handler) updateFailed(w http.ResponseWriter, u *auth.User, err error) {
 		http.Error(w, "another bot in this channel already speaks for that agent", http.StatusConflict)
 	case dbkeys.IsChannelWordTaken(err):
 		http.Error(w, "another bot in this channel is already called by that word", http.StatusConflict)
+	case dbkeys.IsChannelNameTaken(err):
+		http.Error(w, channelNameTaken, http.StatusConflict)
 	case errors.Is(err, pgx.ErrNoRows):
 		http.Error(w, "not found", http.StatusNotFound)
 	default:
 		api.Fail(w, h.logger, u, "failed to update channel", err)
 	}
+}
+
+// renameOK is a new name checked by the rules a channel is connected with,
+// trimmed; nil when none was sent. The dashboard's channel is the team's own
+// and keeps its name.
+func (h *handler) renameOK(w http.ResponseWriter, row db.Channel, given *string) (*string, bool) {
+	if given == nil {
+		return nil, true
+	}
+	if row.Provider == dashboardProvider {
+		http.Error(w, "the dashboard channel keeps its name", http.StatusBadRequest)
+		return nil, false
+	}
+	name, ok := api.Name(*given)
+	if !ok {
+		http.Error(w, api.NameRule, http.StatusBadRequest)
+		return nil, false
+	}
+	return &name, true
 }
 
 func (h *handler) replyURLOK(w http.ResponseWriter, provider, raw string) bool {

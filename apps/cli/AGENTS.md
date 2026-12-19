@@ -88,7 +88,7 @@ apps/cli/
                        (pair draws a WhatsApp QR or shows a code and waits until linked;
                        create takes --secret-stdin or --secret-file PATH, --credential-stdin NAME,
                        --answers-in, --trigger-word and --no-notify-strangers; update takes
-                       --reply-url, --no-reply-url, --notify-strangers, --no-notify-strangers,
+                       --name, --reply-url, --no-reply-url, --notify-strangers, --no-notify-strangers,
                        --reply-mode, --answers-in and --trigger-word), oa channels senders …,
                        oa channels bots list|add|update|remove (a bot by name or id; a bot's
                        secret comes only from --secret-file, with --credential-stdin)
@@ -102,6 +102,7 @@ apps/cli/
                        web_page|feed|webhook; a webhook's secret reaches stdout once, at create or from secret
     trigger/           not a command: what schedules and watchers share — their permissions, finding the one named, and
                        reading --at/--every/--cron, lengths, --target, --agent/--hub and the objective from flags
+    people/            oa people list — a team's people, their accounts and when they last spoke
     users/             oa users list — who has logged in, and their id
     skills/            oa skills list|get|upload|replace|import|sync|cat|delete
     agents/            oa agents list|get|create|replace|delete — a file, grants by name

@@ -208,6 +208,7 @@ func (h *handler) listSenders(w http.ResponseWriter, r *http.Request) {
 				Name:        first(row.UserName, row.UserEmail),
 				Role:        first(row.Role),
 				ChannelUser: row.ChannelUser,
+				LastSpokeAt: row.LastSpokeAt,
 			}
 		},
 	)

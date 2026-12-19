@@ -4,9 +4,10 @@ import { useId, useState } from "react";
 import { toast } from "sonner";
 
 import { approveSender, listTeamPendingSenders } from "@/api";
+import { pendingKey, peopleKey } from "@/api/channels";
 import { nextCursorOf } from "@/api/client";
 import { useTeamMembers } from "@/api/members";
-import { usePermissions } from "@/api/permissions";
+import { CHANNEL_READ, usePermissions } from "@/api/permissions";
 import { useCurrentTeam } from "@/api/session";
 import { useTeamSummary } from "@/api/summary";
 import type { Approval, Member, TeamPendingSender } from "@/api/types";
@@ -48,7 +49,6 @@ export const Route = createFileRoute("/ui/approvals")({
 
 // Seeing the queue and acting on it are separate grants. The shipped roles
 // hold both or neither; an operator's own role may hold the first alone.
-const READ = "channel:read";
 const APPROVE = "sender:approve";
 
 /** "3 people are waiting; the longest, for 2 days." */
@@ -66,14 +66,14 @@ function Approvals() {
   const show: Show = Route.useSearch().show ?? "waiting";
   const navigate = Route.useNavigate();
   const perms = usePermissions(teamId);
-  const canRead = perms.can(READ);
+  const canRead = perms.can(CHANNEL_READ);
   const summary = useTeamSummary(teamId);
   const qc = useQueryClient();
 
   // Every channel's queue in one, the longest waiting first: whoever has
   // waited longest is the one to see to.
   const queue = useInfiniteQuery({
-    queryKey: ["pending", teamId, "team"],
+    queryKey: pendingKey(teamId, "team"),
     queryFn: ({ pageParam }) => listTeamPendingSenders(teamId as string, pageParam),
     initialPageParam: null as string | null,
     getNextPageParam: nextCursorOf,
@@ -93,8 +93,10 @@ function Approvals() {
     mutationFn: ({ row, as }: { row: TeamPendingSender; as: Approval }) =>
       approveSender(teamId as string, row.channel_id, row.sender_ref, as),
     onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ["pending", teamId] });
+      void qc.invalidateQueries({ queryKey: pendingKey(teamId) });
       void qc.invalidateQueries({ queryKey: ["summary", teamId] });
+      // Someone let in is one of the team's people now, or has an account more.
+      void qc.invalidateQueries({ queryKey: peopleKey(teamId) });
       toast.success("Sender let in");
     },
     onError: (err: Error) => toast.error(err.message),
@@ -111,7 +113,7 @@ function Approvals() {
       {!teamId ? (
         <EmptyState title="No team" body="Join or create a team before reviewing senders." />
       ) : perms.isPending ? null : !canRead ? (
-        <ForbiddenState what="who is waiting" permission={READ} />
+        <ForbiddenState what="who is waiting" permission={CHANNEL_READ} />
       ) : (
         <Tabs
           value={show}

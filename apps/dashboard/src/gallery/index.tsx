@@ -19,12 +19,16 @@ import {
   notOpenedText,
 } from "@/components/app-chrome";
 import { AppConsent, AppRefused, AppSay, OpenLink } from "@/components/app-questions";
+import { ChannelChip } from "@/components/channels/channel-chip";
 import { ChannelStateWord, PlatformIcon } from "@/components/channels/platform";
+import { RenameChannel } from "@/components/channels/rename-channel";
 import { CodeBlock, JsonView } from "@/components/code";
 import { Composer } from "@/components/composer";
 import { ConversationView } from "@/components/conversation-view";
+import { DebouncedSearch } from "@/components/debounced-search";
 import { CopyId, KeyValue, KeyValues, Time } from "@/components/facts";
 import { AttachedChip } from "@/components/file-chip";
+import { FilterChip } from "@/components/filter-chip";
 import { MemoryProposal } from "@/components/improvement-card";
 import { Markdown } from "@/components/markdown";
 import { Field, ReadOnlyNote, Tag, TextArea } from "@/components/registry-bits";
@@ -69,6 +73,7 @@ import {
 import { Avatar, EmptyState, LoadMore, Mono, PageHeader, StatusDot } from "@/components/ui-bits";
 import { empty, fold } from "@/lib/session-stream";
 import { appReaderText, parseSurface } from "@/lib/surface";
+import { MAX_QUERY_BYTES } from "@/lib/text";
 import { useTheme } from "@/lib/theme";
 
 const VARIANTS = ["default", "outline", "ghost", "destructive"] as const;
@@ -1679,6 +1684,30 @@ export default function Gallery() {
           <Mono>6f1b8f4e-6d2a-4d1e-9a1e-2b8f4e6d2a4d</Mono>
           <Avatar name="alice@example.com" />
           <Avatar name="Platform On-call" />
+          <FilterChip label="Everyone" on onClick={() => {}} />
+          <FilterChip label="From a channel" on={false} onClick={() => {}} />
+          <ChannelChip id="c1" name="Acme Slack" provider="slack" />
+          <ChannelChip id="c2" name="Support line" provider="whatsapp" />
+          <ChannelChip id="c2" name="Support line" provider="whatsapp">
+            <Mono className="truncate">919800000001</Mono>
+          </ChannelChip>
+        </div>
+      </Section>
+
+      <Section title="Search and rename">
+        <div className="flex flex-wrap items-start gap-4">
+          <DebouncedSearch
+            value=""
+            onCommit={() => {}}
+            label="Search people by name or email"
+            placeholder="Search by name or email"
+            maxBytes={MAX_QUERY_BYTES}
+          />
+          <RenameChannel
+            teamId="t1"
+            channel={{ id: "c1", name: "Acme Slack" }}
+            onChanged={() => {}}
+          />
         </div>
       </Section>
 

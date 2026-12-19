@@ -19,7 +19,8 @@ RETURNING *;
 -- from being sent; the ones already waiting fail.
 -- name: UpdateChannel :one
 UPDATE channels
-SET reply_url = CASE WHEN sqlc.arg('set_reply_url')::bool THEN sqlc.narg('reply_url') ELSE reply_url END,
+SET name = COALESCE(sqlc.narg('name')::text, name),
+    reply_url = CASE WHEN sqlc.arg('set_reply_url')::bool THEN sqlc.narg('reply_url') ELSE reply_url END,
     notify_strangers = COALESCE(sqlc.narg('notify_strangers')::bool, notify_strangers),
     reply_mode = COALESCE(sqlc.narg('reply_mode')::text, reply_mode),
     default_agent_id = COALESCE(sqlc.narg('default_agent_id')::uuid, default_agent_id),

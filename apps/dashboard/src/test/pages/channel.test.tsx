@@ -646,6 +646,15 @@ describe("people", () => {
             created_at: STAMP,
             name: "Asha Menon",
             role: "admin",
+            last_spoke_at: STAMP,
+          },
+          {
+            sender_ref: "U02BB",
+            user_id: "u2",
+            created_at: STAMP,
+            name: "Rahul Iyer",
+            role: "member",
+            last_spoke_at: null,
           },
         ],
       },
@@ -658,6 +667,19 @@ describe("people", () => {
     expect(await screen.findByText("Priya R.")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Let in" })).toHaveAttribute("href", "/ui/approvals");
     expect(await screen.findByText("Asha Menon")).toBeInTheDocument();
+  });
+
+  it("says when each let in last spoke here, and who never has", async () => {
+    brain({ ...team(["channel:read"]), ...listed(support), ...people });
+    at("c1", "people");
+    const table = await screen.findByRole("table", { name: "Let in on support" });
+    const [asha, rahul] = within(table).getAllByRole("row").slice(1) as [HTMLElement, HTMLElement];
+    expect(
+      within(asha)
+        .getAllByRole("time")
+        .map((t) => t.getAttribute("datetime")),
+    ).toEqual([STAMP, STAMP]);
+    expect(within(rahul).getByText("Never spoke")).toBeInTheDocument();
   });
 
   it("is not read, and says what it takes, without channel:read", async () => {
@@ -1484,5 +1506,116 @@ describe("a channel's empty people lists, read again", () => {
     expect(first.compareDocumentPosition(waiting) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(second.compareDocumentPosition(letIn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(waiting.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+});
+
+describe("renaming a channel", () => {
+  const bot = { ...support, provider: "telegram", name: "Support TG" };
+
+  it("sends the new name alone, trimmed, and shows it", async () => {
+    let name = "Support TG";
+    const seen = brain({
+      ...team(["channel:write"]),
+      "GET /teams/{id}/channels": () => ({ body: { items: [{ ...bot, name }] } }),
+      "PATCH /teams/{id}/channels/{cid}": () => {
+        name = "Orders bot";
+        return { body: { ...bot, name } };
+      },
+      ...BOTS,
+    });
+    at("c1", "settings");
+    await userEvent.click(await screen.findByRole("button", { name: "Rename" }));
+    const dialog = await screen.findByRole("dialog");
+    const box = within(dialog).getByLabelText("Name");
+    await userEvent.clear(box);
+    await userEvent.type(box, "  Orders bot ");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Rename" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(sent(seen, "PATCH")).toEqual({ name: "Orders bot" });
+    expect(await screen.findByRole("heading", { name: "Orders bot" })).toBeInTheDocument();
+  });
+
+  it("keeps the dialog and says why when the name is taken", async () => {
+    brain({
+      ...team(["channel:write"]),
+      ...listed(bot),
+      "PATCH /teams/{id}/channels/{cid}": {
+        status: 409,
+        text: "a channel with that name already exists",
+      },
+      ...BOTS,
+    });
+    at("c1", "settings");
+    await userEvent.click(await screen.findByRole("button", { name: "Rename" }));
+    const dialog = await screen.findByRole("dialog");
+    const box = within(dialog).getByLabelText("Name");
+    await userEvent.clear(box);
+    await userEvent.type(box, "Acme Slack");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Rename" }));
+
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      /a channel with that name already exists/,
+    );
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+
+  it("sends nothing for an empty name, or the one it has", async () => {
+    const seen = brain({ ...team(["channel:write"]), ...listed(bot), ...BOTS });
+    at("c1", "settings");
+    await userEvent.click(await screen.findByRole("button", { name: "Rename" }));
+    const dialog = await screen.findByRole("dialog");
+    const save = within(dialog).getByRole("button", { name: "Rename" });
+    expect(save).toBeDisabled();
+    await userEvent.clear(within(dialog).getByLabelText("Name"));
+    expect(within(dialog).getByText("A channel needs a name.")).toBeInTheDocument();
+    expect(save).toBeDisabled();
+    await userEvent.type(within(dialog).getByLabelText("Name"), "{Enter}");
+    expect(seen.some((s) => s.method === "PATCH")).toBe(false);
+  });
+
+  it("holds the dialog while the rename is on its way, and sends it once", async () => {
+    let answer: (r: { body: object }) => void = () => {};
+    const seen = brain({
+      ...team(["channel:write"]),
+      ...listed(bot),
+      "PATCH /teams/{id}/channels/{cid}": () =>
+        new Promise((r) => {
+          answer = r;
+        }),
+      ...BOTS,
+    });
+    at("c1", "settings");
+    await userEvent.click(await screen.findByRole("button", { name: "Rename" }));
+    const dialog = await screen.findByRole("dialog");
+    const box = within(dialog).getByLabelText("Name");
+    await userEvent.clear(box);
+    await userEvent.type(box, "Orders bot{Enter}");
+    await waitFor(() => expect(seen.filter((s) => s.method === "PATCH")).toHaveLength(1));
+
+    // Escape, Cancel and a second Enter all leave it as it is.
+    await userEvent.type(box, "{Enter}");
+    await userEvent.keyboard("{Escape}");
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeDisabled();
+    expect(seen.filter((s) => s.method === "PATCH")).toHaveLength(1);
+
+    answer({ body: { ...bot, name: "Orders bot" } });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("offers no Rename to a reader, nor on the dashboard's channel", async () => {
+    brain({ ...team([]), ...listed(bot), ...BOTS });
+    at("c1", "settings");
+    expect(await screen.findByText("Name")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Rename" })).toBeNull();
+  });
+
+  it("gives the dashboard's channel no name to change", async () => {
+    const dash = { ...support, provider: "dashboard", name: "Dashboard" };
+    brain({ ...team(["channel:write"]), ...listed(dash) });
+    at("c1", "settings");
+    await screen.findByRole("heading", { name: "Dashboard" });
+    expect(screen.queryByRole("button", { name: "Rename" })).toBeNull();
   });
 });

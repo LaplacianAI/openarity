@@ -23,7 +23,6 @@ import (
 )
 
 const (
-	maxNameBytes        = 200
 	codeUniqueViolation = "23505"
 	maxSubjectMatches   = 10
 	maxMemberName       = 64
@@ -82,9 +81,9 @@ func (h *handler) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	name, ok := api.Name(req.Name, maxNameBytes)
+	name, ok := api.Name(req.Name)
 	if !ok {
-		http.Error(w, "name must be between 1 and 200 characters", http.StatusBadRequest)
+		http.Error(w, api.NameRule, http.StatusBadRequest)
 		return
 	}
 

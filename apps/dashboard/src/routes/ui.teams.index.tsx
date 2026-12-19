@@ -12,6 +12,7 @@ import {
   removeMember,
   updateMember,
 } from "@/api";
+import { peopleKey } from "@/api/channels";
 import { ApiError } from "@/api/client";
 import { usePermissions } from "@/api/permissions";
 import { useCurrentTeam } from "@/api/session";
@@ -327,6 +328,7 @@ function AddMember({
       addMember(team.id, byName ? { subject: subject.trim() } : { user_id: userId }, role),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["members", team.id] });
+      qc.invalidateQueries({ queryKey: peopleKey(team.id) });
       toast.success(`Added to ${team.name}`);
       close();
     },
@@ -448,6 +450,7 @@ function RemoveMember({
     mutationFn: (m: Member) => removeMember(team.id, m.user_id),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["members", team.id] });
+      qc.invalidateQueries({ queryKey: peopleKey(team.id) });
       toast.success(`Removed from ${team.name}`);
       close();
     },
@@ -574,6 +577,7 @@ function RoleMenu({ teamId, member }: { teamId: string; member: Member }) {
     mutationFn: (role: string) => updateMember(teamId, member.user_id, { role }),
     onSuccess: (_, role) => {
       void qc.invalidateQueries({ queryKey: ["members", teamId] });
+      void qc.invalidateQueries({ queryKey: peopleKey(teamId) });
       toast.success(`${member.email ?? member.name ?? member.subject} is now ${role}`);
     },
     onError: (err: Error) => toast.error(err.message),

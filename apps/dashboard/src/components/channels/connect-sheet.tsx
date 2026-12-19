@@ -42,7 +42,6 @@ import {
   channelRequest,
   EMPTY_CHANNEL,
   hasBots,
-  MAX_NAME_BYTES,
   PROVIDER_INFO,
   providerName,
   SLACK,
@@ -210,7 +209,6 @@ export function ConnectSheet({
                   <Input
                     id="channel-name"
                     value={draft.name}
-                    maxLength={MAX_NAME_BYTES}
                     placeholder={p === SLACK ? "Acme Slack" : p === WHATSAPP ? "Support line" : ""}
                     onChange={(e) => set({ name: e.target.value })}
                   />

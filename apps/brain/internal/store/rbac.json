@@ -34,7 +34,7 @@
     },
     {
       "name": "channel:read",
-      "description": "See who is waiting to be approved on a team's channels"
+      "description": "See the team's people and who is waiting to be approved on its channels"
     },
     {
       "name": "channel:write",
@@ -502,6 +502,12 @@
     {
       "method": "GET",
       "path": "/teams/{id}/senders/pending",
+      "scope": "team",
+      "permission": "channel:read"
+    },
+    {
+      "method": "GET",
+      "path": "/teams/{id}/people",
       "scope": "team",
       "permission": "channel:read"
     },

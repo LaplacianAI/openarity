@@ -194,9 +194,11 @@ func agentState(ctx context.Context, q *db.Queries, row db.Agent) (AgentState, e
 }
 
 // writeAgent writes an agent state through harness, exactly as the agents
-// API's replace does, and then its notes. The caller has locked the row.
+// API's replace does, and then its notes. The caller has locked the row. Its
+// stored name is taken as it is, as a replace takes it: an agent named before
+// the name rule can still have a change applied or reverted.
 func writeAgent(ctx context.Context, q *db.Queries, row db.Agent, st AgentState, loops []string) error {
-	if err := harness.Validate(st.Agent, loops); err != nil {
+	if err := harness.ValidateKeeping(st.Agent, loops, row.Name); err != nil {
 		return ruleError{err.Error()}
 	}
 	params, err := harness.Columns(st.Agent)

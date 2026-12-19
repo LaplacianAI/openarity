@@ -29,6 +29,13 @@ export type Permissions = {
   superAdmin: boolean;
 };
 
+/**
+ * Reading a team's channels' people: who waits to be let in, who was, and the
+ * team's People page. An account is a phone number or a platform's id, so it
+ * is read as a channel's senders are.
+ */
+export const CHANNEL_READ = "channel:read";
+
 /** What starting a run takes in a team. */
 export const RUN_WRITE = "run:write";
 

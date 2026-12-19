@@ -881,6 +881,27 @@ func TestTheResponseCarriesTheGrants(t *testing.T) {
 	}
 }
 
+// An agent named before the name rule (a tab in its name) can still be
+// replaced under the name it has; a new name must keep the rule, and a new
+// agent may not take one like it.
+func TestAReplaceKeepsAStoredNameFromBeforeTheRule(t *testing.T) {
+	t.Parallel()
+
+	team := uuid.New()
+	old := anAgent(team, "re\tsearch")
+	s := newFakeStore(old)
+
+	if rec := call(t, s, &fakeAuthz{allowed: true}, memberOf(team), http.MethodPut, one(team, old.ID), body("re\tsearch")); rec.Code != http.StatusOK {
+		t.Errorf("replace keeping its name = %d %s, want 200", rec.Code, rec.Body)
+	}
+	if rec := call(t, s, &fakeAuthz{allowed: true}, memberOf(team), http.MethodPut, one(team, old.ID), body("re\nsearch")); rec.Code != http.StatusBadRequest {
+		t.Errorf("replace renaming to a newline = %d, want 400", rec.Code)
+	}
+	if rec := call(t, s, &fakeAuthz{allowed: true}, memberOf(team), http.MethodPost, collection(team), body("new\tone")); rec.Code != http.StatusBadRequest {
+		t.Errorf("create with a tab = %d, want 400", rec.Code)
+	}
+}
+
 func TestADuplicateNameIsAConflict(t *testing.T) {
 	t.Parallel()
 
