@@ -25,16 +25,41 @@ func Validate(req Request, loops []string) error {
 	return ValidateKeeping(req, loops, "")
 }
 
-// ValidateKeeping is Validate for a change to an agent whose name is kept:
-// req.Name equal to it is taken as it is, so an agent stored before the name
-// rule (with a tab in its name, say) can still be changed without a rename.
-// A new name must keep the rule.
+// ValidateKeeping is Validate for a change to an agent whose stored name is
+// kept: its name is checked by CheckName against kept, the rest as Validate
+// checks it.
 func ValidateKeeping(req Request, loops []string, kept string) error {
+	if err := CheckName(req.Name, kept); err != nil {
+		return err
+	}
+	return ValidateBody(req, loops)
+}
+
+// CheckName is whether name may be an agent's. kept is the stored name of the
+// agent being changed, or "" for a new one: a name equal to it is taken as it
+// is, so an agent stored before the name rule (with a tab in its name, say)
+// can be changed without a rename. A new name must keep the rule, and no
+// agent may be called orchestrator.
+func CheckName(name, kept string) error {
 	switch {
-	case (kept == "" || req.Name != kept) && !agentName(req.Name):
-		return errors.New("name must be 1-200 characters with no space at either end, no control character and no line break")
-	case strings.EqualFold(req.Name, "orchestrator"):
+	case strings.EqualFold(name, "orchestrator"):
 		return errors.New("orchestrator is the built-in hub's name; choose another")
+	case kept != "" && name == kept:
+		return nil
+	case !agentName(name):
+		return errNameRefused
+	}
+	return nil
+}
+
+// errNameRefused is what a name that is not an agent's is refused with.
+var errNameRefused = fmt.Errorf("name must be 1-%d characters with no space at either end, no control character and no line break", names.Max)
+
+// ValidateBody is whether everything in req but its name is an agent the
+// brain can run: a caller that knows the stored name only later checks the
+// body first and the name with CheckName once it does.
+func ValidateBody(req Request, loops []string) error {
+	switch {
 	case req.Pattern == "":
 		return errors.New("pattern is required")
 	case !slices.Contains(loops, req.Pattern):

@@ -7462,6 +7462,12 @@ type ClientInterface interface {
 	// out is revoked. `kind` cannot change: leave it out, or send the kind
 	// the agent already has.
 	//
+	// The body is checked before the agent is read, all but its name: the
+	// name is checked once the agent is found, so an unknown agent is a 404
+	// whatever its name. The agent's own name is taken as it is, so one
+	// named before today's rule (with a tab in it, say) can be replaced
+	// without a rename; a new name must keep the rule.
+	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with PUT /teams/{id}/agents/{agentID} (the `ReplaceAgent` operationId).
@@ -7473,6 +7479,12 @@ type ClientInterface interface {
 	// replaced in one step, so a field left out is cleared and a grant left
 	// out is revoked. `kind` cannot change: leave it out, or send the kind
 	// the agent already has.
+	//
+	// The body is checked before the agent is read, all but its name: the
+	// name is checked once the agent is found, so an unknown agent is a 404
+	// whatever its name. The agent's own name is taken as it is, so one
+	// named before today's rule (with a tab in it, say) can be replaced
+	// without a rename; a new name must keep the rule.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -10557,6 +10569,12 @@ func (c *Client) GetAgent(ctx context.Context, id TeamID, agentID AgentID, reqEd
 // out is revoked. `kind` cannot change: leave it out, or send the kind
 // the agent already has.
 //
+// The body is checked before the agent is read, all but its name: the
+// name is checked once the agent is found, so an unknown agent is a 404
+// whatever its name. The agent's own name is taken as it is, so one
+// named before today's rule (with a tab in it, say) can be replaced
+// without a rename; a new name must keep the rule.
+//
 // Takes any type of body and a specified content type.
 //
 // Corresponds with PUT /teams/{id}/agents/{agentID} (the `ReplaceAgent` operationId).
@@ -10578,6 +10596,12 @@ func (c *Client) ReplaceAgentWithBody(ctx context.Context, id TeamID, agentID Ag
 // replaced in one step, so a field left out is cleared and a grant left
 // out is revoked. `kind` cannot change: leave it out, or send the kind
 // the agent already has.
+//
+// The body is checked before the agent is read, all but its name: the
+// name is checked once the agent is found, so an unknown agent is a 404
+// whatever its name. The agent's own name is taken as it is, so one
+// named before today's rule (with a tab in it, say) can be replaced
+// without a rename; a new name must keep the rule.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -22922,6 +22946,12 @@ type ClientWithResponsesInterface interface {
 	// out is revoked. `kind` cannot change: leave it out, or send the kind
 	// the agent already has.
 	//
+	// The body is checked before the agent is read, all but its name: the
+	// name is checked once the agent is found, so an unknown agent is a 404
+	// whatever its name. The agent's own name is taken as it is, so one
+	// named before today's rule (with a tab in it, say) can be replaced
+	// without a rename; a new name must keep the rule.
+	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with PUT /teams/{id}/agents/{agentID} (the `ReplaceAgent` operationId).
@@ -22933,6 +22963,12 @@ type ClientWithResponsesInterface interface {
 	// replaced in one step, so a field left out is cleared and a grant left
 	// out is revoked. `kind` cannot change: leave it out, or send the kind
 	// the agent already has.
+	//
+	// The body is checked before the agent is read, all but its name: the
+	// name is checked once the agent is found, so an unknown agent is a 404
+	// whatever its name. The agent's own name is taken as it is, so one
+	// named before today's rule (with a tab in it, say) can be replaced
+	// without a rename; a new name must keep the rule.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -32846,6 +32882,12 @@ func (c *ClientWithResponses) GetAgentWithResponse(ctx context.Context, id TeamI
 // out is revoked. `kind` cannot change: leave it out, or send the kind
 // the agent already has.
 //
+// The body is checked before the agent is read, all but its name: the
+// name is checked once the agent is found, so an unknown agent is a 404
+// whatever its name. The agent's own name is taken as it is, so one
+// named before today's rule (with a tab in it, say) can be replaced
+// without a rename; a new name must keep the rule.
+//
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with PUT /teams/{id}/agents/{agentID} (the `ReplaceAgent` operationId).
@@ -32863,6 +32905,12 @@ func (c *ClientWithResponses) ReplaceAgentWithBodyWithResponse(ctx context.Conte
 // replaced in one step, so a field left out is cleared and a grant left
 // out is revoked. `kind` cannot change: leave it out, or send the kind
 // the agent already has.
+//
+// The body is checked before the agent is read, all but its name: the
+// name is checked once the agent is found, so an unknown agent is a 404
+// whatever its name. The agent's own name is taken as it is, so one
+// named before today's rule (with a tab in it, say) can be replaced
+// without a rename; a new name must keep the rule.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //

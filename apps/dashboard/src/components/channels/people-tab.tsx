@@ -4,6 +4,7 @@
  * show, this channel's alone.
  */
 import { useTeamMembers } from "@/api/members";
+import { CHANNEL_READ } from "@/api/permissions";
 import type { ListedChannel } from "@/api/types";
 import { OnChannel } from "@/components/let-in";
 import { RefreshFailed } from "@/components/query-state";
@@ -27,7 +28,7 @@ export function PeopleTab({
   // Who each sender is bound to: the page doesn't wait for it, and says if it fails.
   const { read: membersRead, members } = useTeamMembers(teamId, { when: canRead });
   if (!canRead) {
-    return <ForbiddenState what="who waits and who is let in" permission="channel:read" />;
+    return <ForbiddenState what="who waits and who is let in" permission={CHANNEL_READ} />;
   }
   return (
     <div className="space-y-8">

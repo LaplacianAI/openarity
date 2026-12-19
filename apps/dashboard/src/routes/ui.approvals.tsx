@@ -7,7 +7,7 @@ import { approveSender, listTeamPendingSenders } from "@/api";
 import { pendingKey, peopleKey } from "@/api/channels";
 import { nextCursorOf } from "@/api/client";
 import { useTeamMembers } from "@/api/members";
-import { usePermissions } from "@/api/permissions";
+import { CHANNEL_READ, usePermissions } from "@/api/permissions";
 import { useCurrentTeam } from "@/api/session";
 import { useTeamSummary } from "@/api/summary";
 import type { Approval, Member, TeamPendingSender } from "@/api/types";
@@ -49,7 +49,6 @@ export const Route = createFileRoute("/ui/approvals")({
 
 // Seeing the queue and acting on it are separate grants. The shipped roles
 // hold both or neither; an operator's own role may hold the first alone.
-const READ = "channel:read";
 const APPROVE = "sender:approve";
 
 /** "3 people are waiting; the longest, for 2 days." */
@@ -67,7 +66,7 @@ function Approvals() {
   const show: Show = Route.useSearch().show ?? "waiting";
   const navigate = Route.useNavigate();
   const perms = usePermissions(teamId);
-  const canRead = perms.can(READ);
+  const canRead = perms.can(CHANNEL_READ);
   const summary = useTeamSummary(teamId);
   const qc = useQueryClient();
 
@@ -114,7 +113,7 @@ function Approvals() {
       {!teamId ? (
         <EmptyState title="No team" body="Join or create a team before reviewing senders." />
       ) : perms.isPending ? null : !canRead ? (
-        <ForbiddenState what="who is waiting" permission={READ} />
+        <ForbiddenState what="who is waiting" permission={CHANNEL_READ} />
       ) : (
         <Tabs
           value={show}

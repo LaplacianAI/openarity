@@ -4,12 +4,11 @@
  */
 import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
-import type { ReactNode } from "react";
 
 import { listPeople } from "@/api";
 import { peopleKey, useTeamChannels } from "@/api/channels";
 import { nextCursorOf } from "@/api/client";
-import { usePermissions } from "@/api/permissions";
+import { CHANNEL_READ, usePermissions } from "@/api/permissions";
 import { useCurrentTeam } from "@/api/session";
 import type { PeopleFilter, Person, PersonKind } from "@/api/types";
 import { ChannelChip } from "@/components/channels/channel-chip";
@@ -37,7 +36,7 @@ import {
 import { EmptyState, LoadMore, Mono, PageHeader } from "@/components/ui-bits";
 import { WaitingQueue } from "@/components/waiting-queue";
 import { DASHBOARD } from "@/lib/channels";
-import { NEVER_SPOKE, type PeopleSearch, peopleSearch, READ_PEOPLE } from "@/lib/people";
+import { NEVER_SPOKE, type PeopleSearch, peopleSearch } from "@/lib/people";
 import { count } from "@/lib/runs";
 import { MAX_QUERY_BYTES } from "@/lib/text";
 import { cn } from "@/lib/utils";
@@ -54,25 +53,6 @@ const ANY = "any";
 
 function People() {
   const { teamId } = useCurrentTeam();
-  const perms = usePermissions(teamId);
-  const canRead = perms.can(READ_PEOPLE);
-  const search = Route.useSearch();
-  const navigate = Route.useNavigate();
-  const set = (next: PeopleSearch) => void navigate({ search: next, replace: true });
-
-  let content: ReactNode = null;
-  if (!teamId) {
-    content = <EmptyState title="No team" body="Join or create a team to see its people." />;
-  } else if (!perms.isPending && !canRead) {
-    content = <ForbiddenState what="the team's people" permission={READ_PEOPLE} />;
-  } else if (!perms.isPending) {
-    content = (
-      <div className="space-y-8">
-        <WaitingQueue teamId={teamId} canApprove={perms.can(APPROVE)} />
-        <Everyone teamId={teamId} search={search} onSearch={set} />
-      </div>
-    );
-  }
 
   return (
     <div className="space-y-5">
@@ -80,7 +60,30 @@ function People() {
         title="People"
         description="Everyone in the team: those who sign in, and those a channel let in. A person's accounts are who they are on the team's channels; every bot of the team answers them, and may write to them."
       />
-      {content}
+      {teamId ? (
+        <PeopleBody teamId={teamId} />
+      ) : (
+        <EmptyState title="No team" body="Join or create a team to see its people." />
+      )}
+    </div>
+  );
+}
+
+/** The team's queue and its people, once the permissions say they may be read. */
+function PeopleBody({ teamId }: { teamId: string }) {
+  const perms = usePermissions(teamId);
+  const search = Route.useSearch();
+  const navigate = Route.useNavigate();
+  const set = (next: PeopleSearch) => void navigate({ search: next, replace: true });
+
+  if (perms.isPending) return null;
+  if (!perms.can(CHANNEL_READ)) {
+    return <ForbiddenState what="the team's people" permission={CHANNEL_READ} />;
+  }
+  return (
+    <div className="space-y-8">
+      <WaitingQueue teamId={teamId} canApprove={perms.can(APPROVE)} />
+      <Everyone teamId={teamId} search={search} onSearch={set} />
     </div>
   );
 }

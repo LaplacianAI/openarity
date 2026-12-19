@@ -4,7 +4,7 @@ import { Plus } from "lucide-react";
 import { useState } from "react";
 
 import { type Every, teamChannelsKey, useTeamChannels } from "@/api/channels";
-import { usePermissions } from "@/api/permissions";
+import { CHANNEL_READ, usePermissions } from "@/api/permissions";
 import { useCurrentTeam } from "@/api/session";
 import type { Bot, ListedChannel } from "@/api/types";
 import { BotSheet } from "@/components/channels/bot-sheet";
@@ -208,7 +208,7 @@ function ChannelPage() {
               <PeopleTab
                 teamId={teamId}
                 channel={channel}
-                canRead={perms.can("channel:read")}
+                canRead={perms.can(CHANNEL_READ)}
                 canApprove={perms.can("sender:approve")}
                 canManage={perms.can("membership:write")}
               />

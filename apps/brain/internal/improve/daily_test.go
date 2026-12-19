@@ -35,6 +35,22 @@ func TestADailyPassStoresAFixForWhatItWasShown(t *testing.T) {
 	}
 }
 
+// A fix for an agent named before the name rule (a tab in its name) is
+// stored: the name it keeps is not the edit's to refuse.
+func TestAFixForAnAgentNamedBeforeTheRuleIsStored(t *testing.T) {
+	w := newWorld(t)
+	w.exec(t, `UPDATE agents SET name = $2 WHERE id = $1`, w.agent, "support\tbot")
+	im := w.improver(t)
+	var runs []uuid.UUID
+	for range 2 {
+		runs = append(runs, w.digested(t, skipped, "wrong", false))
+	}
+	pass := w.begin(t, im, plannedPass{TeamID: w.team, AgentID: w.agent, Trigger: triggerDaily})
+	if out, _ := w.proposeWith(t, im, pass, instructionsEdit(runs[0]), reply{text: screenOKText}); !strings.HasPrefix(out, "Stored") {
+		t.Fatalf("propose = %q, want the fix stored", out)
+	}
+}
+
 // Once a pass may propose no more, it says plainly that nothing was stored.
 func TestDoneProposingSaysNotStored(t *testing.T) {
 	w := newWorld(t)

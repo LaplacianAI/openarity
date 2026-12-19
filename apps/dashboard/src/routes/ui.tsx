@@ -32,7 +32,7 @@ import {
 import { Dialog as DialogPrimitive } from "radix-ui";
 import { useCallback, useState } from "react";
 import { listDeletedTeams, listImprovements, listToolApprovals } from "@/api";
-import { usePermissions } from "@/api/permissions";
+import { CHANNEL_READ, usePermissions } from "@/api/permissions";
 import { newsBadge, useScheduledNews } from "@/api/scheduled";
 import { useCurrentTeam, useMe, useToken, useWhoami } from "@/api/session";
 import { useTeamSummary } from "@/api/summary";
@@ -72,7 +72,6 @@ import {
   useNotifySwitch,
   useWaitingTitle,
 } from "@/lib/notify";
-import { READ_PEOPLE } from "@/lib/people";
 import { SETTINGS_PAGES } from "@/lib/settings-pages";
 import { useTheme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
@@ -318,7 +317,7 @@ function Shell({ pathname }: { pathname: string }) {
   // and then leaving for a member who may not read it.
   const groups = navGroups({
     superAdmin: useOffersDeletedTeams(),
-    seesPeople: !perms.isPending && perms.can(READ_PEOPLE),
+    seesPeople: !perms.isPending && perms.can(CHANNEL_READ),
   });
   // While notifications are on, the badges ask twice as often: the notices
   // are read from what they bring.

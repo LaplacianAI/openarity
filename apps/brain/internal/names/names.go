@@ -4,7 +4,6 @@
 package names
 
 import (
-	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -14,8 +13,9 @@ import (
 // maxLength counts them, not in bytes.
 const Max = 200
 
-// Rule is what a name that is not one is refused with.
-var Rule = "name must be between 1 and " + strconv.Itoa(Max) + " characters, with no control characters or line breaks"
+// Rule is what a name that is not one is refused with. It states Max, which
+// TestRuleStatesTheLimit holds it to.
+const Rule = "name must be between 1 and 200 characters, with no control characters or line breaks"
 
 // Fits is whether name is valid UTF-8 of at most Max characters with no
 // control character (Cc: NUL, a newline, a tab, DEL) and no line or

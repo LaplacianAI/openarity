@@ -27,7 +27,7 @@ func RequireTeam(w http.ResponseWriter, r *http.Request, logger *slog.Logger) (u
 }
 
 // NameRule is what a name that is not one is refused with: names.Rule.
-var NameRule = names.Rule
+const NameRule = names.Rule
 
 // Name is raw trimmed, and whether it is a name: not empty, and within the
 // rule every name keeps (names.Fits). Postgres refuses a NUL in text

@@ -69,6 +69,10 @@ func TestAKeptNameIsTakenAsItIs(t *testing.T) {
 	if err := ValidateKeeping(req, testLoops, ""); err == nil {
 		t.Error("an empty name was taken as kept")
 	}
+	// The hub's name is never an agent's, even one stored with it.
+	if err := CheckName("orchestrator", "orchestrator"); err == nil {
+		t.Error("orchestrator was taken as a kept name")
+	}
 }
 
 // Everything the request can carry, set at once and correctly, so a check

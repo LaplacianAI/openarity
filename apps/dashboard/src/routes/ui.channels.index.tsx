@@ -4,7 +4,7 @@ import { Clock, Plus } from "lucide-react";
 import { useState } from "react";
 
 import { useTeamChannels, useWaitingByChannel } from "@/api/channels";
-import { usePermissions } from "@/api/permissions";
+import { CHANNEL_READ, usePermissions } from "@/api/permissions";
 import { useCurrentTeam } from "@/api/session";
 import type { ListedChannel } from "@/api/types";
 import { ConnectSheet } from "@/components/channels/connect-sheet";
@@ -53,7 +53,7 @@ function Channels() {
   const [adding, setAdding] = useState(false);
 
   const channels = useTeamChannels(teamId);
-  const waiting = useWaitingByChannel(teamId, perms.can("channel:read"));
+  const waiting = useWaitingByChannel(teamId, perms.can(CHANNEL_READ));
   const all = channels.data?.items ?? [];
   const rows = search.platform ? all.filter((c) => c.provider === search.platform) : all;
   // The brain counts only the sessions this person may open, so only someone

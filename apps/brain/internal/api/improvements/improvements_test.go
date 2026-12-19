@@ -283,6 +283,27 @@ func TestApproveAppliesAndRevertRestores(t *testing.T) {
 	}
 }
 
+// An agent named before the name rule (a tab in its name) still has a change
+// approved and reverted: the name it keeps is taken as it is.
+func TestApproveAndRevertKeepAStoredNameFromBeforeTheRule(t *testing.T) {
+	w := newWorld(t)
+	a := w.agent(t, "support\tbot")
+	p := w.mustPropose(t, w.instructionsChange(t, a))
+
+	if rec := w.decide(t, p.ID, "approve"); rec.Code != http.StatusOK {
+		t.Fatalf("approve: %d %s", rec.Code, rec.Body)
+	}
+	if got := w.instructions(t, a); !strings.HasPrefix(got, "Confirm the order id") {
+		t.Errorf("after approve, instructions = %q", got)
+	}
+	if rec := w.decide(t, p.ID, "revert"); rec.Code != http.StatusOK {
+		t.Fatalf("revert: %d %s", rec.Code, rec.Body)
+	}
+	if got := w.instructions(t, a); got != "Answer the customer, then close the ticket." {
+		t.Errorf("after revert, instructions = %q", got)
+	}
+}
+
 // An agent a person edited since the proposal was written is not
 // overwritten: the approve is a 409 and nothing changes.
 func TestApproveOfAChangedAgentIsRefused(t *testing.T) {

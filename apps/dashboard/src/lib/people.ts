@@ -1,7 +1,6 @@
 /**
  * The People page's address and words: what the address holds, read as
- * filters, who may read the page, and what a person who never spoke is shown
- * as, here and on a channel's Let in list alike.
+ * filters, and what a person who never spoke is shown as, here and on a channel's Let in list alike.
  */
 import type { PersonKind } from "@/api/types";
 import { clampBytes, MAX_QUERY_BYTES } from "@/lib/text";
@@ -26,9 +25,6 @@ export function peopleSearch(search: Record<string, unknown>): PeopleSearch {
     typeof search.channel === "string" && UUID.test(search.channel) ? search.channel : undefined;
   return { q, kind, channel };
 }
-
-/** What reading a team's people takes: accounts are phone numbers and platform ids, read as a channel's senders are. */
-export const READ_PEOPLE = "channel:read";
 
 /** A person with no last_spoke_at: they have said nothing where the list looks. */
 export const NEVER_SPOKE = "Never spoke";

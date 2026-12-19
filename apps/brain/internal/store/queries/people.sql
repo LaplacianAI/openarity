@@ -3,8 +3,8 @@
 -- and when they last said something on one of the team's channels, or on
 -- channel_id's alone when the list is narrowed to it. An answer (a tap, a
 -- vote) is no saying. Ordered by the name shown (the name, else the email;
--- an empty one is none, though users_name_bounded refuses an empty name;
--- never the sign-in subject),
+-- an empty name counts as none, which is only defensive: users_name_bounded
+-- refuses one; never the sign-in subject),
 -- then id, which the cursor carries both of: names repeat.
 --
 -- channel_id keeps those with an account on that channel, which must be the

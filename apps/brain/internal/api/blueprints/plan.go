@@ -384,12 +384,9 @@ func (p *planned) planAgents(t team, specs []agentSpec, loops []string, m may) {
 			continue
 		}
 
-		// An agent the blueprint changes keeps its stored name as it is.
-		kept := ""
-		if exists {
-			kept = cur.Name
-		}
-		params, err := t.agentColumns(a, loops, kept)
+		// An agent the blueprint changes keeps its stored name as it is; a new
+		// one has none (cur is zero), so its name must keep the rule.
+		params, err := t.agentColumns(a, loops, cur.Name)
 		if err != nil {
 			p.refuse(KindAgent, a.Name, err.Error())
 			continue

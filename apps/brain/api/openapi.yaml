@@ -2815,6 +2815,12 @@ paths:
         replaced in one step, so a field left out is cleared and a grant left
         out is revoked. `kind` cannot change: leave it out, or send the kind
         the agent already has.
+
+        The body is checked before the agent is read, all but its name: the
+        name is checked once the agent is found, so an unknown agent is a 404
+        whatever its name. The agent's own name is taken as it is, so one
+        named before today's rule (with a tab in it, say) can be replaced
+        without a rename; a new name must keep the rule.
       requestBody:
         required: true
         content:

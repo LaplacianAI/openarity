@@ -5,7 +5,7 @@ import { type ReactNode, useMemo } from "react";
 
 import { listMCPServers, listTeamPendingSenders, listTeamRuns } from "@/api";
 import { pendingKey } from "@/api/channels";
-import { RUN_WRITE, usePermissions } from "@/api/permissions";
+import { CHANNEL_READ, RUN_WRITE, usePermissions } from "@/api/permissions";
 import { useCurrentTeam } from "@/api/session";
 import { useTeamSummary } from "@/api/summary";
 import type { TeamSummary } from "@/api/types";
@@ -17,7 +17,6 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Avatar, EmptyState, Mono, PageHeader } from "@/components/ui-bits";
 import { waitedFor } from "@/lib/format";
-import { READ_PEOPLE } from "@/lib/people";
 import { count, DAY_MS, RUN_STATUSES } from "@/lib/runs";
 
 export const Route = createFileRoute("/ui/")({
@@ -296,7 +295,7 @@ function AskedRuns({ teamId }: { teamId: string }) {
 /** Who has waited longest, for a reader who may see the queue. */
 function Waiting({ teamId, waiting }: { teamId: string; waiting: number | null }) {
   // Who waits is read as a team's people are.
-  const canRead = usePermissions(teamId).can(READ_PEOPLE);
+  const canRead = usePermissions(teamId).can(CHANNEL_READ);
   const oldest = useQuery({
     queryKey: pendingKey(teamId, "home"),
     queryFn: () => listTeamPendingSenders(teamId, null, 3),
@@ -324,7 +323,7 @@ function Waiting({ teamId, waiting }: { teamId: string; waiting: number | null }
       ) : oldest.isError ? (
         <ErrorState
           what="who is waiting"
-          permission="channel:read"
+          permission={CHANNEL_READ}
           error={oldest.error}
           onRetry={() => oldest.refetch()}
         />

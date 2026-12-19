@@ -27,6 +27,22 @@ func refusedFor(p planned, name, words string) bool {
 	return false
 }
 
+// A blueprint that matches an agent named before the name rule (a tab in its
+// name) plans a change to it, not a refusal; a new agent named so is refused.
+func TestABlueprintKeepsAStoredNameFromBeforeTheRule(t *testing.T) {
+	t.Parallel()
+
+	tm := emptyTeam()
+	tm.agents["re\tsearch"] = db.Agent{ID: uuid.New(), Name: "re\tsearch", Kind: "custom"}
+	p := planOf(tm, Blueprint{Agents: []agentSpec{agentNamed("re\tsearch"), agentNamed("new\tone")}}, loops, all())
+	if refusedFor(p, "re\tsearch", "name must") {
+		t.Errorf("the stored agent's name was refused: %+v", p.Refusals)
+	}
+	if !refusedFor(p, "new\tone", "name must") {
+		t.Errorf("a new agent named with a tab was not refused: %+v", p.Refusals)
+	}
+}
+
 func TestAnItemNamedTwiceIsRefused(t *testing.T) {
 	t.Parallel()
 
