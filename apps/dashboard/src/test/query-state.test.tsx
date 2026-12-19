@@ -1,13 +1,16 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 
+import { ApiError } from "@/api/client";
 import { LoadMoreFailed, RefreshFailed, Settled, Unsettled } from "@/components/query-state";
 
 const read = (patch: Partial<Parameters<typeof Unsettled>[0]["query"]>) => ({
   isError: false,
   error: null,
+  isFetching: false,
   isRefetching: false,
   refetch: vi.fn(),
   ...patch,
@@ -30,13 +33,15 @@ describe("a read not yet in hand", () => {
     const region = screen.getByRole("status", { name: "Loading bots" });
     rerender(
       <Unsettled
-        query={read({ isError: true, error: new Error("the brain is down") })}
+        query={read({ isError: true, error: new ApiError(500, "the brain is down") })}
         what="the bots"
         loading="Loading bots"
       />,
     );
     expect(screen.getAllByRole("status")).toEqual([region]);
-    expect(region).toHaveTextContent(/Couldn't load the bots\..*the brain is down/);
+    expect(region).toHaveTextContent(
+      /Couldn't load the bots\..*The brain said: the brain is down\./,
+    );
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
@@ -44,7 +49,7 @@ describe("a read not yet in hand", () => {
     const query = read({ isError: true, error: new Error("the brain is down") });
     render(<Unsettled query={query} what="the bots" loading="Loading bots" />);
     // A polite status: other reads on the page may be failing with it.
-    expect(screen.getByRole("status")).toHaveTextContent(/the brain is down/);
+    expect(screen.getByRole("status")).toHaveTextContent(/the brain is down/i);
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.queryByRole("status", { name: "Loading bots" })).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: /try again/i }));
@@ -60,19 +65,39 @@ describe("a read not yet in hand", () => {
 });
 
 describe("a read that fails again", () => {
-  it("says nothing while the read is well", () => {
-    const { container } = render(<RefreshFailed query={read({ data: [] })} what="the bots" />);
-    expect(container).toBeEmptyDOMElement();
+  // Its region is there all along, empty, so a failure is a change in it, which is read out.
+  it("says nothing while the read is well, in a region already there", () => {
+    const { rerender } = render(<RefreshFailed query={read({ data: [] })} what="the bots" />);
+    const region = screen.getByRole("status");
+    expect(region).toBeEmptyDOMElement();
+    rerender(
+      <RefreshFailed
+        query={read({ data: [], isError: true, error: new ApiError(500, "down") })}
+        what="the bots"
+      />,
+    );
+    expect(screen.getAllByRole("status")).toEqual([region]);
+    expect(region).toHaveTextContent("Couldn't refresh the bots");
   });
 
   it("says what is shown may be out of date, with the reason and a retry", async () => {
-    const query = read({ data: [], isError: true, error: new Error("the brain is down") });
+    const query = read({ data: [], isError: true, error: new ApiError(500, "the brain is down") });
     render(<RefreshFailed query={query} what="the bots" />);
     expect(screen.getByRole("status")).toHaveTextContent(
-      "Couldn't refresh the bots: what is shown may be out of date. The brain said: the brain is down",
+      "Couldn't refresh the bots: what is shown may be out of date. The brain said: the brain is down.",
     );
     await userEvent.click(screen.getByRole("button", { name: /try again/i }));
     expect(query.refetch).toHaveBeenCalledOnce();
+  });
+
+  // The brain never answered: its words aren't put in its mouth.
+  it("says a failure to reach the brain in the failure's own words", () => {
+    const error = new TypeError("the request could not reach the brain");
+    render(<RefreshFailed query={read({ data: [], isError: true, error })} what="the bots" />);
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Couldn't refresh the bots: what is shown may be out of date. The request could not reach the brain.",
+    );
+    expect(screen.getByRole("status")).not.toHaveTextContent("The brain said");
   });
 
   it("says it couldn't be read when nothing was", () => {
@@ -94,20 +119,20 @@ describe("a next page that fails", () => {
         query={paged({
           isError: true,
           isFetchNextPageError: true,
-          error: new Error("page two is down"),
+          error: new ApiError(500, "page two is down"),
         })}
       />,
     );
     expect(screen.getByRole("status")).toHaveTextContent(
-      "Couldn't load the next page; Load more tries again. The brain said: page two is down",
+      "Couldn't load the next page; Load more tries again. The brain said: page two is down.",
     );
     expect(screen.queryByRole("button")).toBeNull();
   });
 
   it("is not a refresh that failed", () => {
     const query = paged({ isError: true, isFetchNextPageError: true, error: new Error("x") });
-    const { container } = render(<RefreshFailed query={query} what="the chats" />);
-    expect(container).toBeEmptyDOMElement();
+    render(<RefreshFailed query={query} what="the chats" />);
+    expect(screen.getByRole("status")).toBeEmptyDOMElement();
   });
 
   it("is said by Settled for a paged read, and only for one", () => {
@@ -125,7 +150,10 @@ describe("a next page that fails", () => {
         {() => <p>rows</p>}
       </Settled>,
     );
-    expect(screen.getByRole("status")).toHaveTextContent("Couldn't load the next page");
+    expect(screen.getAllByRole("status").map((x) => x.textContent)).toEqual([
+      "",
+      expect.stringContaining("Couldn't load the next page"),
+    ]);
     unmount();
     // A read that isn't paged has no next page to fail: its failure is a refresh.
     render(
@@ -191,7 +219,8 @@ describe("a retry that works", () => {
     );
     await userEvent.click(screen.getByRole("button", { name: /try again/i }));
     const region = screen.getByRole("region", { name: "Bots" });
-    expect(region).toHaveFocus();
+    // Once the page has drawn what was read, which comes after the click resolves.
+    await waitFor(() => expect(region).toHaveFocus());
     expect(region).toContainElement(screen.getByRole("table", { name: "Bots of Acme" }));
     // A place to read from, not a control: it draws no ring.
     expect(region).toHaveAttribute("data-focus-landing");
@@ -205,7 +234,7 @@ describe("a retry that works", () => {
     onTestFinished(() => focus.mockRestore());
     render(<Swapping retry={async () => ({ isError: false })} />);
     await userEvent.click(screen.getByRole("button", { name: /try again/i }));
-    expect(screen.getByRole("region", { name: "Bots" })).toHaveFocus();
+    await waitFor(() => expect(screen.getByRole("region", { name: "Bots" })).toHaveFocus());
     expect(focus).toHaveBeenLastCalledWith({ preventScroll: true });
   });
 
@@ -311,5 +340,93 @@ describe("a retry that works", () => {
     screen.getByRole("textbox", { name: "Typing" }).focus();
     await act(async () => answer({ isError: false }));
     expect(screen.getByRole("textbox", { name: "Typing" })).toHaveFocus();
+  });
+});
+
+describe("a retry, with a real read", () => {
+  // A read with nothing in hand that is read again starts afresh: its error
+  // is gone until the read ends. The failure and its button stay meanwhile.
+  function client(children: ReactNode) {
+    const c = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    return <QueryClientProvider client={c}>{children}</QueryClientProvider>;
+  }
+  function Bots({ answer }: { answer: () => Promise<{ items: number[] }> }) {
+    const q = useQuery({ queryKey: ["bots"], queryFn: answer });
+    return (
+      <section aria-label="Bots">
+        <Settled query={q} what="the bots" loading="Loading bots">
+          {() => <p>rows</p>}
+        </Settled>
+      </section>
+    );
+  }
+  function Members({ answer }: { answer: () => Promise<{ items: number[] }> }) {
+    const q = useQuery({ queryKey: ["members"], queryFn: answer });
+    return (
+      <section aria-label="People">
+        <RefreshFailed query={q} what="the team's members" />
+        <p>rows</p>
+      </section>
+    );
+  }
+
+  it("keeps the failure and its button, with focus, while a first read is tried again", async () => {
+    let release: (fail: boolean) => void = () => {};
+    let first = true;
+    const answer = () => {
+      if (first) {
+        first = false;
+        return Promise.reject(new ApiError(500, "down"));
+      }
+      return new Promise<{ items: number[] }>((ok, no) => {
+        release = (fail) => (fail ? no(new ApiError(500, "still down")) : ok({ items: [1] }));
+      });
+    };
+    render(client(<Bots answer={answer} />));
+    const again = await screen.findByRole("button", { name: /try again/i });
+    await userEvent.click(again);
+    // While it reads: the same button, busy, still holding focus; no skeleton.
+    expect(screen.getByRole("button", { name: /try again/i })).toBe(again);
+    expect(again).toBeDisabled();
+    expect(screen.queryByRole("status", { name: "Loading bots" })).toBeNull();
+    // A browser may take focus off a greyed button (jsdom keeps it): as if it did.
+    const fell = vi.spyOn(document, "activeElement", "get").mockReturnValue(document.body);
+    const refocus = vi.spyOn(again, "focus");
+    await act(async () => release(true));
+    fell.mockRestore();
+    // Failed again: the button is back, given focus again, saying the new reason.
+    await waitFor(() => expect(again).toBeEnabled());
+    expect(refocus).toHaveBeenCalledWith({ preventScroll: true });
+    expect(again).toHaveFocus();
+    expect(screen.getByRole("status")).toHaveTextContent("The brain said: still down.");
+
+    await userEvent.click(again);
+    await act(async () => release(false));
+    await waitFor(() => expect(screen.getByRole("region", { name: "Bots" })).toHaveFocus());
+    expect(screen.getByText("rows")).toBeInTheDocument();
+  });
+
+  // A line with nothing read under it stays while it is tried again, so focus isn't moved early.
+  it("keeps a line with nothing read while it is tried again", async () => {
+    let release: () => void = () => {};
+    let first = true;
+    const answer = () => {
+      if (first) {
+        first = false;
+        return Promise.reject(new ApiError(500, "down"));
+      }
+      return new Promise<{ items: number[] }>((_, no) => {
+        release = () => no(new ApiError(500, "down"));
+      });
+    };
+    render(client(<Members answer={answer} />));
+    const again = await screen.findByRole("button", { name: /try again/i });
+    await userEvent.click(again);
+    expect(screen.getByRole("status")).toHaveTextContent("Couldn't read the team's members.");
+    expect(again).toHaveFocus();
+    expect(screen.getByRole("region", { name: "People" })).not.toHaveAttribute("tabindex");
+    await act(async () => release());
+    await waitFor(() => expect(again).toBeEnabled());
+    expect(again).toHaveFocus();
   });
 });

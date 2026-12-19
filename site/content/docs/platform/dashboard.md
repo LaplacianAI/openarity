@@ -209,8 +209,9 @@ only **Settings** and **Chats**, as everyone who writes there signed in. A list
 that can't be read says why in its place, with a way to try again; one that
 can't be read again keeps what it shows and says so above it, empty or not, and
 a **Load more** that fails says so below, where **Load more** tries that page
-again. These are said politely to a screen reader, not as alerts, and a retry
-that works leaves focus on the list it read. While connecting a channel or
+again. Each says why: what the brain said, or that it couldn't be reached.
+These are said politely to a screen reader, not as alerts, and a retry that
+works leaves focus on the list it read. While connecting a channel or
 adding a bot, the sheet stays open until the brain answers, so a secret it
 shows once is never lost. When the team's members can't be read, whom a
 sender speaks as is *Not known*, and editing them can't move them to someone

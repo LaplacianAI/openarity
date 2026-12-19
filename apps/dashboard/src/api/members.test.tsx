@@ -26,6 +26,19 @@ describe("the team's members, as a screen knows them", () => {
     expect(seen).toEqual([]);
   });
 
+  // Another screen's read, still cached, is not asked for here.
+  it("are off when not asked for, even with a read cached", () => {
+    brain({});
+    const client = new QueryClient();
+    client.setQueryData(["members", TEAM], { items: [{ user_id: "u1", subject: "a" }] });
+    const { result } = renderHook(() => useTeamMembers(TEAM, { when: false }), {
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    });
+    expect(result.current.members).toEqual({ known: "off" });
+  });
+
   it("are read, or unread when the brain fails", async () => {
     brain({ "GET /teams/{id}/members": { body: { items: [{ user_id: "u1", subject: "a" }] } } });
     const read = renderHook(() => useTeamMembers(TEAM), { wrapper });

@@ -344,7 +344,9 @@ function EditSender({
       ? "The team's members are still being read; whom they speak as can be changed once they are."
       : members.known === "read"
         ? null
-        : "The team's members couldn't be read, so they can't be moved to someone else here.";
+        : members.known === "off"
+          ? "The team's members aren't read here, so whom they speak as can't be changed here."
+          : "The team's members couldn't be read, so they can't be moved to someone else here.";
   const noteId = useId();
 
   const save = useMutation({

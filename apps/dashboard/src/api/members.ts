@@ -25,12 +25,13 @@ export function useTeamMembers(teamId: string | null, { when = true }: { when?: 
     queryFn: () => listMembers(teamId as string),
     enabled: on,
   });
-  const members: Members = read.data
-    ? { known: "read", items: read.data.items }
-    : !on
-      ? { known: "off" }
-      : read.isError
-        ? { known: "unread" }
-        : { known: "reading" };
-  return { read, members };
+  return { read, members: knownOf(on, read) };
+}
+
+/** What a screen knows of the members: off first, as a cache from another screen isn't asked for here. */
+function knownOf(on: boolean, read: { data?: { items: Member[] }; isError: boolean }): Members {
+  if (!on) return { known: "off" };
+  if (read.data) return { known: "read", items: read.data.items };
+  if (read.isError) return { known: "unread" };
+  return { known: "reading" };
 }

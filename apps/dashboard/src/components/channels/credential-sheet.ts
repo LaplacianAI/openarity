@@ -38,7 +38,8 @@ export function useCredentialSheet<D extends object, M>({
   const [problem, setProblem] = useState<string | null>(null);
   // Whether a request is out: the ref, known at once, refuses a second
   // press before the next render; the state draws it. Only isOut sets them,
-  // so they never disagree.
+  // so they never disagree, and only submit calls it, never a render: a
+  // sheet starts afresh only once nothing is out, as leave() refuses before.
   const out = useRef(false);
   const [pending, setPending] = useState(false);
   const isOut = (now: boolean) => {
@@ -51,7 +52,6 @@ export function useCredentialSheet<D extends object, M>({
   const reset = (to: D) => {
     setDraft(to);
     setProblem(null);
-    isOut(false);
     setMade(null);
     setWarning(null);
   };

@@ -1255,7 +1255,7 @@ describe("more chats, when they can't be read", () => {
     await userEvent.click(screen.getByRole("button", { name: "Load more" }));
     await waitFor(() =>
       expect(failedLines()).toEqual([
-        "Couldn't load the next page; Load more tries again. The brain said: the second page is down",
+        "Couldn't load the next page; Load more tries again. The brain said: the second page is down.",
       ]),
     );
     expect(screen.getByRole("link", { name: "Page one" })).toBeInTheDocument();
@@ -1367,7 +1367,7 @@ describe("more of a channel's people, when they can't be read", () => {
     await userEvent.click(screen.getByRole("button", { name: "Load more" }));
     await waitFor(() =>
       expect(failedLines()).toEqual([
-        "Couldn't load the next page; Load more tries again. The brain said: page two is down",
+        "Couldn't load the next page; Load more tries again. The brain said: page two is down.",
       ]),
     );
     expect(screen.getByText(one)).toBeInTheDocument();

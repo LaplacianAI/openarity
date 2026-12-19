@@ -849,7 +849,7 @@ describe("the list, read again", () => {
     expect(screen.getByText("Acme Slack")).toBeInTheDocument();
     expect(failedLines()).toEqual([
       expect.stringContaining(
-        "Couldn't refresh the channels: what is shown may be out of date. The brain said: the database went away",
+        "Couldn't refresh the channels: what is shown may be out of date. The brain said: the database went away.",
       ),
     ]);
     expect(screen.queryByText(/^Couldn't load/)).toBeNull();
@@ -875,7 +875,7 @@ describe("the list, while it is read", () => {
     await waitFor(() =>
       expect(failedLines()).toEqual([
         expect.stringContaining(
-          "Couldn't read who waits on each channel. The brain said: the queue is down",
+          "Couldn't read who waits on each channel. The brain said: the queue is down.",
         ),
       ]),
     );

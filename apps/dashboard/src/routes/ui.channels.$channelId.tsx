@@ -230,8 +230,9 @@ function ChannelPage() {
                     old ? { ...old, items: old.items.filter((c) => c.id !== channel.id) } : old,
                   );
                   // Read again however the move ends: the list is the brain's to
-                  // say. A move that fails leaves this page, its link to the list
-                  // in hand, and nothing unhandled.
+                  // say. A move that fails is swallowed on purpose: the page stays
+                  // on its leaving line, whose link to the list is the way on, and
+                  // there is nothing more to tell than that line already says.
                   void navigate({ to: "/ui/channels" })
                     .finally(changed)
                     .catch(() => {});

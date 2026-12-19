@@ -1,10 +1,10 @@
 import { Link } from "@tanstack/react-router";
 import { CircleArrowUp, CircleHelp } from "lucide-react";
 import { Popover } from "radix-ui";
-import { type ReactNode, useEffect, useLayoutEffect, useRef } from "react";
+import { type ReactNode, useLayoutEffect, useRef } from "react";
 
 import { Button } from "@/components/ui/button";
-import { focusFell, land, onElsewhere } from "@/lib/focus";
+import { useFocusRescue } from "@/lib/focus";
 import { cn } from "@/lib/utils";
 
 /**
@@ -79,42 +79,29 @@ export function LoadMore({
   onClick: () => void;
   loadedLabel: string;
 }) {
-  // The last page read takes the button away. Focus that was on it, pressed
-  // and not moved since, lands on the line saying the list has ended rather
-  // than falling to the page (lib/focus.ts).
-  const row = useRef<HTMLDivElement>(null);
+  // Focus on Load more is kept while the page reads: the button is greyed,
+  // then gone when the list has ended. Once the read ends, focus that fell
+  // goes back to the button, or to the line saying the list has ended
+  // (lib/focus.ts); a read that ends releases it, so a later one moves nothing.
+  const rescue = useFocusRescue<HTMLDivElement>();
+  const button = useRef<HTMLButtonElement>(null);
   const end = useRef<HTMLSpanElement>(null);
-  const held = useRef<(() => void) | null>(null);
-  const letGo = () => {
-    held.current?.();
-    held.current = null;
-  };
-  useEffect(
-    () => () => {
-      held.current?.();
-      held.current = null;
-    },
-    [],
-  );
   useLayoutEffect(() => {
-    if (hasMore || !held.current) return;
-    held.current();
-    held.current = null;
-    if (focusFell() && end.current) land(end.current);
-  }, [hasMore]);
+    if (!loading) rescue.settle(() => (hasMore ? button.current : end.current));
+  }, [loading, hasMore, rescue]);
   return (
     <div
-      ref={row}
+      ref={rescue.own}
       className="flex items-center justify-between gap-3 pt-3 text-xs text-muted-foreground"
     >
       <span>{loadedLabel}</span>
       {hasMore ? (
         <Button
+          ref={button}
           variant="outline"
           size="sm"
           onClick={() => {
-            letGo();
-            held.current = onElsewhere(() => row.current, letGo);
+            rescue.arm();
             onClick();
           }}
           disabled={loading}

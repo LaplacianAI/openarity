@@ -736,7 +736,7 @@ it("says a next page of the queue didn't load, and reads only that page again", 
   await userEvent.click(screen.getByRole("button", { name: "Load more" }));
   await waitFor(() =>
     expect(failedLines()).toEqual([
-      "Couldn't load the next page; Load more tries again. The brain said: page two is down",
+      "Couldn't load the next page; Load more tries again. The brain said: page two is down.",
     ]),
   );
   expect(screen.getByText("Asha")).toBeInTheDocument();
@@ -809,7 +809,7 @@ describe("the team's members, unread", () => {
     await waitFor(() =>
       expect(failedLines()).toEqual([
         expect.stringContaining(
-          "Couldn't read the team's members, whom a sender is let in as. The brain said: the directory is down",
+          "Couldn't read the team's members, whom a sender is let in as. The brain said: the directory is down.",
         ),
       ]),
     );

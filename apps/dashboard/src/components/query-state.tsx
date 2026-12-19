@@ -14,18 +14,19 @@
  * Unsettled and RefreshFailed directly.
  */
 import { RotateCw, TriangleAlert } from "lucide-react";
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 
-import { useFocusAfterRetry } from "@/components/focus-after-retry";
-import { ErrorState } from "@/components/states";
+import { ErrorState, reasonOf } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { landingFor, useFocusRescue } from "@/lib/focus";
 
 /** A read, as useQuery gives it. */
 export type Read = {
   data?: unknown;
   isError: boolean;
   error: Error | null;
+  isFetching: boolean;
   isRefetching: boolean;
   /** Reads again; whether that failed too. */
   refetch: () => Promise<{ isError: boolean }>;
@@ -41,19 +42,53 @@ function isPaged(read: Read): read is PagedRead {
   return "isFetchNextPageError" in read;
 }
 
-/** The brain's reason, after what failed: "The brain said: the database went away". */
-function reasonOf(read: Read): string | undefined {
-  const why = read.error?.message.trim();
-  return why ? `The brain said: ${why}` : undefined;
+/**
+ * A read's failure, held while it is tried again. A read with nothing in
+ * hand that is read again is "pending" afresh, its error gone, until that
+ * read ends; the failure, and the retry the person pressed, stay shown
+ * meanwhile rather than giving way to a skeleton and back. Null while well.
+ */
+function useFailure(query: Read): { error: Error | null; busy: boolean } | null {
+  const [held, setHeld] = useState<{ error: Error | null } | null>(null);
+  if (query.isError && (held === null || held.error !== query.error)) {
+    setHeld({ error: query.error });
+  } else if (!query.isError && !query.isFetching && held !== null) {
+    setHeld(null);
+  }
+  if (query.isError) return { error: query.error, busy: query.isRefetching };
+  if (held !== null && query.isFetching) return { error: held.error, busy: true };
+  return null;
+}
+
+/** Where focus goes when a failure and its retry go once the read works. */
+const landing = ({ around }: { around: Element[] }) => landingFor(around);
+
+/**
+ * A retry whose control keeps focus: kept on it while the read goes again,
+ * put back if it fell and the read failed again, and moved to the nearest
+ * named part of the page once the read works and the control goes.
+ */
+function useRetry<E extends HTMLElement>() {
+  const rescue = useFocusRescue<E>(landing);
+  const again = async (retry: () => Promise<{ isError: boolean }>) => {
+    rescue.arm();
+    try {
+      // Failed again: the control stays, and has focus back if it lost it.
+      if ((await retry()).isError) rescue.settle(({ control }) => control);
+    } catch {
+      rescue.disarm();
+    }
+  };
+  return { at: rescue.own, again };
 }
 
 /**
  * A read not yet in hand: a skeleton while it loads, the error and a retry
- * once it fails. Both are said in one polite live region that stays from the
- * first skeleton to the error, so the error is a change in it, which a
- * screen reader reads out; a region drawn with its text already in it often
- * isn't. Polite, as with the brain down a page's reads fail together, and
- * alerts would talk over each other.
+ * once it fails, kept through the retry. Both are said in one polite live
+ * region that stays from the first skeleton to the error, so the error is a
+ * change in it, which a screen reader reads out; a region drawn with its
+ * text already in it often isn't. Polite, as with the brain down a page's
+ * reads fail together, and alerts would talk over each other.
  */
 export function Unsettled({
   query,
@@ -69,16 +104,17 @@ export function Unsettled({
   /** How many skeleton rows stand in for it. */
   rows?: number;
 }) {
-  const { at, again } = useFocusAfterRetry<HTMLDivElement>();
+  const { at, again } = useRetry<HTMLDivElement>();
+  const failed = useFailure(query);
   return (
-    <div ref={at} role="status" aria-label={query.isError ? undefined : loading}>
-      {query.isError ? (
+    <div ref={at} role="status" aria-label={failed ? undefined : loading}>
+      {failed ? (
         <ErrorState
           live={false}
           what={what}
-          error={query.error ?? new Error("The read failed, and the brain gave no reason.")}
+          error={failed.error ?? new Error("The read failed, and the brain gave no reason.")}
           onRetry={() => void again(() => query.refetch())}
-          retrying={query.isRefetching}
+          retrying={failed.busy}
         />
       ) : (
         <div className="space-y-1">
@@ -92,25 +128,20 @@ export function Unsettled({
   );
 }
 
-/**
- * One line saying a read failed, beside what is still shown, with a retry
- * when it has one. It is a polite status, not an alert: with the brain down,
- * a page's several reads fail together, and each line waits its turn.
- */
+/** One line saying a read failed, beside what is still shown, with a retry when it has one. */
 function FailedLine({
   text,
   why,
   retry,
 }: {
   text: string;
-  why: string | undefined;
+  why: string | null;
   retry?: { busy: boolean; run: () => Promise<{ isError: boolean }> };
 }) {
-  const { at, again } = useFocusAfterRetry<HTMLDivElement>();
+  const { at, again } = useRetry<HTMLDivElement>();
   return (
     <div
       ref={at}
-      role="status"
       className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md bg-failed/6 px-3 py-2 text-sm"
     >
       <TriangleAlert aria-hidden className="size-4 shrink-0 text-failed" />
@@ -138,32 +169,46 @@ function FailedLine({
  * A read that failed, beside whatever is shown: over what it read before,
  * that it may be out of date; with nothing read, where no Unsettled says so
  * (who waits on each channel, the team's members), that it could not be read.
- * A next page that failed is LoadMoreFailed's to say. Nothing while the read
- * is well.
+ * A next page that failed is LoadMoreFailed's to say.
+ *
+ * Its polite live region is always there, empty while the read is well and
+ * taking no room, so a failure is a change in it, which is read out. Polite,
+ * not an alert: with the brain down, a page's reads fail together.
  */
 export function RefreshFailed({ query, what }: { query: Read; what: string }) {
-  if (!query.isError || (isPaged(query) && query.isFetchNextPageError)) return null;
+  const failed = useFailure(query);
+  const shown = failed !== null && !(isPaged(query) && query.isFetchNextPageError);
   return (
-    <FailedLine
-      text={
-        query.data === undefined
-          ? `Couldn't read ${what}.`
-          : `Couldn't refresh ${what}: what is shown may be out of date.`
-      }
-      why={reasonOf(query)}
-      retry={{ busy: query.isRefetching, run: () => query.refetch() }}
-    />
+    <div role="status" className="empty:absolute">
+      {shown ? (
+        <FailedLine
+          text={
+            query.data === undefined
+              ? `Couldn't read ${what}.`
+              : `Couldn't refresh ${what}: what is shown may be out of date.`
+          }
+          why={reasonOf(failed.error)}
+          retry={{ busy: failed.busy, run: () => query.refetch() }}
+        />
+      ) : null}
+    </div>
   );
 }
 
 /**
  * A next page that failed, under what was read. It has no retry of its own:
- * the list's Load more, still there, reads that page alone again.
+ * the list's Load more, still there, reads that page alone again, and its
+ * press is what this answers.
  */
 export function LoadMoreFailed({ query }: { query: PagedRead }) {
   if (!query.isFetchNextPageError) return null;
   return (
-    <FailedLine text="Couldn't load the next page; Load more tries again." why={reasonOf(query)} />
+    <div role="status">
+      <FailedLine
+        text="Couldn't load the next page; Load more tries again."
+        why={reasonOf(query.error)}
+      />
+    </div>
   );
 }
 
