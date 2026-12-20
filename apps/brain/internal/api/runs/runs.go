@@ -597,8 +597,12 @@ func (h *handler) stopChain(w http.ResponseWriter, r *http.Request, row db.Run) 
 	case errors.Is(err, db.ErrNoChain):
 		http.Error(w, "this run is in no chain: it handed nothing over and was handed nothing; cancel it without chain", http.StatusBadRequest)
 		return
-	case errors.Is(err, db.ErrChainIdle), errors.Is(err, pgx.ErrNoRows):
+	case errors.Is(err, db.ErrChainIdle):
 		http.Error(w, "the chain has nothing running and nothing left to hand over", http.StatusConflict)
+		return
+	case errors.Is(err, pgx.ErrNoRows):
+		// The run, or its chain, deleted since it was read.
+		http.NotFound(w, r)
 		return
 	case err != nil:
 		api.Fail(w, h.logger, u, "failed to stop the chain", err)

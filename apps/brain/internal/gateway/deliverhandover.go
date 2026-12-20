@@ -24,9 +24,16 @@ const maxHandoverAttempts = 5
 // transaction per hand-over, holding its conversation as a message's
 // delivery does.
 type HandoverQueries interface {
+	// HoldRunsUsers takes the people the runs name, before the
+	// conversation, in the order of store/members.go (holds.RunsUsers).
+	HoldRunsUsers(ctx context.Context, runIDs ...uuid.UUID) error
+	Savepoint(ctx context.Context, name string) error
+	ReleaseSavepoint(ctx context.Context, name string) error
+	RollbackToSavepoint(ctx context.Context, name string) error
 	ClaimPendingHandover(ctx context.Context, skip []uuid.UUID) (db.Handover, error)
 	BumpHandoverAttempts(ctx context.Context, id uuid.UUID) (int32, error)
 	SettleHandover(ctx context.Context, arg db.SettleHandoverParams) (int64, error)
+	InsertChainLine(ctx context.Context, arg db.InsertChainLineParams) (int64, error)
 	LockSession(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
 	GetChainView(ctx context.Context, id uuid.UUID) (db.GetChainViewRow, error)
 	ActiveAgentRun(ctx context.Context, arg db.ActiveAgentRunParams) (uuid.UUID, error)
@@ -52,8 +59,8 @@ func NewHandovers(s HandoverStore, runs Enqueuer, logger *slog.Logger) *Handover
 	return &Handovers{store: s, runs: runs, logger: logger}
 }
 
-// handedOut is what one delivery did, acted on once it commits.
-type handedOut struct {
+// deliveryOutcome is what one delivery did, acted on once it commits.
+type deliveryOutcome struct {
 	run     uuid.UUID
 	resumed *db.RequeueAnsweredRow
 }
@@ -66,8 +73,8 @@ type handedOut struct {
 func (h *Handovers) Drain(ctx context.Context) (int, error) {
 	done := 0
 	var failed []uuid.UUID
-	for done < handoversPerDrain {
-		var out handedOut
+	for done < handoversPerDrain && len(failed) < handoversPerDrain {
+		var out deliveryOutcome
 		var ho db.Handover
 		claimed := false
 		err := h.store.InHandoverTx(ctx, func(q HandoverQueries) error {
@@ -102,6 +109,13 @@ func (h *Handovers) Drain(ctx context.Context) (int, error) {
 // has failed maxHandoverAttempts times. Counting it failing is logged, not
 // returned: the drain goes on to the rest.
 func (h *Handovers) failed(ctx context.Context, ho db.Handover, cause error) {
+	// A drain cut short (shutdown) or a lock given up for another is no
+	// fault of the hand-over's: it is left as it was, uncounted.
+	if ctx.Err() != nil {
+		h.logger.InfoContext(ctx, "hand-over left for the next drain", "handover", ho.ID, "err", cause)
+		return
+	}
+	refused := false
 	err := h.store.InHandoverTx(ctx, func(q HandoverQueries) error {
 		n, err := q.BumpHandoverAttempts(ctx, ho.ID)
 		switch {
@@ -112,17 +126,60 @@ func (h *Handovers) failed(ctx context.Context, ho db.Handover, cause error) {
 		case n < maxHandoverAttempts:
 			return nil
 		}
-		why := fmt.Sprintf("its delivery failed %d times: %v", n, cause)
-		_, err = q.SettleHandover(ctx, db.SettleHandoverParams{ID: ho.ID, State: HandoverRefused, Reason: &why})
-		return err
+		refused = true
+		return refuse(ctx, q, ho, fmt.Sprintf("its delivery failed %d times", n))
 	})
-	h.logger.WarnContext(ctx, "hand-over not delivered", "handover", ho.ID, "err", cause)
-	if err != nil {
-		h.logger.WarnContext(ctx, "hand-over's failure not counted", "handover", ho.ID, "err", err)
+	switch {
+	case err != nil:
+		h.logger.ErrorContext(ctx, "hand-over's failure not counted", "handover", ho.ID, "err", err, "cause", cause)
+	case refused:
+		h.logger.ErrorContext(ctx, "hand-over refused after its deliveries failed", "handover", ho.ID, "err", cause)
+	default:
+		h.logger.WarnContext(ctx, "hand-over not delivered; tried again at the next drain", "handover", ho.ID, "err", cause)
 	}
 }
 
-func (h *Handovers) follow(ctx context.Context, out handedOut) {
+// refuse settles a hand-over refused, with why, and tells the chat, as the
+// agent it was handed to: the tagging agent was told it was handed over,
+// and the chat would otherwise wait for an answer that never comes. A stop
+// is told by its own line, so it is not told again here.
+func refuse(ctx context.Context, q HandoverQueries, ho db.Handover, reason string) error {
+	if err := settled(q.SettleHandover(ctx, db.SettleHandoverParams{ID: ho.ID, State: HandoverRefused, Reason: &reason})); err != nil {
+		return fmt.Errorf("refuse hand-over %s: %w", ho.ID, err)
+	}
+	if reason == reasonStopped || ho.FromRunID == nil {
+		return nil
+	}
+	line := fmt.Sprintf("%s's hand-over was not taken up: %s. Reply here to carry on.", ho.FromAgent, reason)
+	if _, err := q.InsertChainLine(ctx, db.InsertChainLineParams{RunID: *ho.FromRunID, Text: line}); err != nil {
+		return fmt.Errorf("tell the chat hand-over %s was refused: %w", ho.ID, err)
+	}
+	return nil
+}
+
+// settled is a settle's error, or that it changed nothing: the row is held
+// from its claim, so a settle that finds it no longer pending is a fault.
+func settled(n int64, err error) error {
+	switch {
+	case err != nil:
+		return err
+	case n == 0:
+		return errNotPending
+	}
+	return nil
+}
+
+var errNotPending = errors.New("the hand-over was no longer pending")
+
+// The reasons a hand-over is refused at its delivery, as handovers.reason
+// keeps them: words of the brain's own, never an error's.
+const (
+	reasonStopped = "the chain was stopped"
+	reasonSpent   = "the chain's budget is spent"
+	reasonGone    = "the agent or its conversation is gone"
+)
+
+func (h *Handovers) follow(ctx context.Context, out deliveryOutcome) {
 	if h.runs == nil {
 		return
 	}
@@ -142,50 +199,48 @@ func (h *Handovers) follow(ctx context.Context, out handedOut) {
 // it was written; else the agent's run at work in the conversation is
 // steered with the post (woken when it waits on its delegates), and with
 // none a run starts, its input the post, on what the chain has left.
-func deliverHandover(ctx context.Context, q HandoverQueries, ho db.Handover) (handedOut, error) {
-	// The conversation first, as a post deciding hand-overs and a stop hold
-	// it: a stop that committed meanwhile is read below.
-	if _, err := q.LockSession(ctx, ho.SessionID); err != nil {
-		return handedOut{}, fmt.Errorf("hold session %s: %w", ho.SessionID, err)
+func deliverHandover(ctx context.Context, q HandoverQueries, ho db.Handover) (deliveryOutcome, error) {
+	// The people first, then the conversation (store/members.go), as a post
+	// deciding hand-overs and a stop hold them: a stop that committed
+	// meanwhile is read below. The people are the tagging run's, whom a
+	// handed run names, and the handed agent's run at work's, which a steer
+	// or a wake writes: found before the conversation is held, and found
+	// again after, held afresh when another began meanwhile.
+	active, err := holdDeliveryPeople(ctx, q, ho)
+	if err != nil {
+		return deliveryOutcome{}, err
 	}
-	settle := func(state string, run *uuid.UUID, reason string) error {
-		var why *string
-		if reason != "" {
-			why = &reason
-		}
-		if _, err := q.SettleHandover(ctx, db.SettleHandoverParams{ID: ho.ID, State: state, RunID: run, Reason: why}); err != nil {
+	settle := func(state string, run *uuid.UUID) error {
+		if err := settled(q.SettleHandover(ctx, db.SettleHandoverParams{ID: ho.ID, State: state, RunID: run})); err != nil {
 			return fmt.Errorf("settle hand-over %s as %s: %w", ho.ID, state, err)
 		}
 		return nil
 	}
 	chain, err := q.GetChainView(ctx, ho.ChainID)
 	if err != nil {
-		return handedOut{}, fmt.Errorf("read chain %s: %w", ho.ChainID, err)
+		return deliveryOutcome{}, fmt.Errorf("read chain %s: %w", ho.ChainID, err)
 	}
 	if chain.StoppedAt != nil {
-		return handedOut{}, settle(HandoverRefused, nil, "the chain was stopped")
+		return deliveryOutcome{}, refuse(ctx, q, ho, reasonStopped)
 	}
 	left := int64(chain.TokenBudget) - chain.Spent
 	if left <= 0 {
-		return handedOut{}, settle(HandoverRefused, nil, "the chain's budget is spent")
+		return deliveryOutcome{}, refuse(ctx, q, ho, reasonSpent)
 	}
 
 	steerText := handedText(ho.FromAgent, ho.Text)
-	switch active, err := q.ActiveAgentRun(ctx, db.ActiveAgentRunParams{SessionID: ho.SessionID, AgentID: &ho.ToAgentID, TeamID: ho.TeamID}); {
-	case err == nil:
+	if active != uuid.Nil {
 		if err := SteerTree(ctx, q, active, steerText); err != nil {
-			return handedOut{}, fmt.Errorf("hand over to the run at work: %w", err)
+			return deliveryOutcome{}, fmt.Errorf("hand over to the run at work: %w", err)
 		}
 		woke, ok, err := q.WakeParked(ctx, active)
 		if err != nil {
-			return handedOut{}, fmt.Errorf("queue run %s again: %w", active, err)
+			return deliveryOutcome{}, fmt.Errorf("queue run %s again: %w", active, err)
 		}
 		if ok {
-			return handedOut{resumed: &db.RequeueAnsweredRow{ID: woke.ID, Attempt: woke.Attempt}}, settle(HandoverWoken, &active, "")
+			return deliveryOutcome{resumed: &db.RequeueAnsweredRow{ID: woke.ID, Attempt: woke.Attempt}}, settle(HandoverWoken, &active)
 		}
-		return handedOut{}, settle(HandoverSteered, &active, "")
-	case !errors.Is(err, pgx.ErrNoRows):
-		return handedOut{}, fmt.Errorf("find the run agent %s has at work: %w", ho.ToAgentID, err)
+		return deliveryOutcome{}, settle(HandoverSteered, &active)
 	}
 
 	id := uuid.New()
@@ -195,12 +250,75 @@ func deliverHandover(ctx context.Context, q HandoverQueries, ho db.Handover) (ha
 	})
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
-		return handedOut{}, settle(HandoverRefused, nil, "the agent or its conversation is gone")
+		return deliveryOutcome{}, refuse(ctx, q, ho, reasonGone)
 	case err != nil:
-		return handedOut{}, fmt.Errorf("start the run handed over by %s: %w", ho.FromAgent, err)
+		return deliveryOutcome{}, fmt.Errorf("start the run handed over by %s: %w", ho.FromAgent, err)
 	}
-	return handedOut{run: id}, settle(HandoverStarted, &id, "")
+	return deliveryOutcome{run: id}, settle(HandoverStarted, &id)
 }
+
+// holdDeliveryPeople holds the people a delivery writes for, then its
+// conversation, and says the handed agent's run at work there, uuid.Nil for
+// none. A run that began between the look and the conversation's lock names
+// a person not held: each try is made under a savepoint, whose rollback lets
+// go of what it took, so no lock is kept out of order while the next try
+// waits.
+func holdDeliveryPeople(ctx context.Context, q HandoverQueries, ho db.Handover) (uuid.UUID, error) {
+	activeRun := func() (uuid.UUID, error) {
+		id, err := q.ActiveAgentRun(ctx, db.ActiveAgentRunParams{SessionID: ho.SessionID, AgentID: &ho.ToAgentID, TeamID: ho.TeamID})
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+			return uuid.Nil, nil
+		case err != nil:
+			return uuid.Nil, fmt.Errorf("find the run agent %s has at work: %w", ho.ToAgentID, err)
+		}
+		return id, nil
+	}
+	for range deliveryHoldTries {
+		seen, err := activeRun()
+		if err != nil {
+			return uuid.Nil, err
+		}
+		runs := []uuid.UUID{}
+		if ho.FromRunID != nil {
+			runs = append(runs, *ho.FromRunID)
+		}
+		if seen != uuid.Nil {
+			runs = append(runs, seen)
+		}
+		if err := q.Savepoint(ctx, deliveryHold); err != nil {
+			return uuid.Nil, fmt.Errorf("mark before holding hand-over %s's people: %w", ho.ID, err)
+		}
+		if err := q.HoldRunsUsers(ctx, runs...); err != nil {
+			return uuid.Nil, fmt.Errorf("hold the people of hand-over %s: %w", ho.ID, err)
+		}
+		if _, err := q.LockSession(ctx, ho.SessionID); err != nil {
+			return uuid.Nil, fmt.Errorf("hold session %s: %w", ho.SessionID, err)
+		}
+		active, err := activeRun()
+		if err != nil {
+			return uuid.Nil, err
+		}
+		if active == seen {
+			if err := q.ReleaseSavepoint(ctx, deliveryHold); err != nil {
+				return uuid.Nil, fmt.Errorf("keep hand-over %s's holds: %w", ho.ID, err)
+			}
+			return active, nil
+		}
+		if err := q.RollbackToSavepoint(ctx, deliveryHold); err != nil {
+			return uuid.Nil, fmt.Errorf("let go of hand-over %s's holds: %w", ho.ID, err)
+		}
+	}
+	return uuid.Nil, fmt.Errorf("the run agent %s has at work kept changing while it was held", ho.ToAgentID)
+}
+
+// deliveryHold is the savepoint each try at a delivery's holds is made
+// under, and deliveryHoldTries how many tries it has: a run of the handed
+// agent beginning between the look and the lock takes one more.
+const (
+	deliveryHold      = "handover_hold"
+	deliveryHoldTries = 3
+)
 
 // A hand-over's states once delivered, as handovers.state writes them.
 const (

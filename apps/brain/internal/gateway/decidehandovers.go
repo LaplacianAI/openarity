@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	budgets "github.com/LaplacianAI/openarity/apps/brain/internal/harness"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
@@ -24,8 +25,11 @@ const MaxMentionNames = 20
 // DecideQueries are what deciding a post's hand-overs reads and writes, in a
 // transaction of its own.
 type DecideQueries interface {
+	// HoldRunsUsers takes the people the runs name, before the
+	// conversation, in the order of store/members.go (holds.RunsUsers).
+	HoldRunsUsers(ctx context.Context, runIDs ...uuid.UUID) error
 	LockRunSession(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
-	HandoverContext(ctx context.Context, runID uuid.UUID) (db.HandoverContextRow, error)
+	HandoverContext(ctx context.Context, arg db.HandoverContextParams) (db.HandoverContextRow, error)
 	HandoverAgent(ctx context.Context, arg db.HandoverAgentParams) (db.HandoverAgentRow, error)
 	HandoverAgentBot(ctx context.Context, arg db.HandoverAgentBotParams) (db.HandoverAgentBotRow, error)
 	PeopleNamed(ctx context.Context, arg db.PeopleNamedParams) ([]db.PeopleNamedRow, error)
@@ -86,25 +90,31 @@ type HandoverDecision struct {
 // The post's said event is written before, in a transaction of its own, so
 // a post and its hand-overs are not one write: a failure here leaves the
 // post said and nothing handed over, which the caller tells the agent. The
-// conversation is held first, as a delivery and a stop hold it, so two runs
-// of one chain never both take its last hand-over, and the chain read is the
-// chain as it is.
+// run's person and then its conversation are held first, as a delivery and
+// a stop hold them, so two runs of one chain never both take its last
+// hand-over, and the chain read is the chain as it is.
 func DecideHandovers(
 	ctx context.Context, q DecideQueries, reg Registry, runID uuid.UUID, seq int32, text string, names []string,
 ) (HandoverDecision, error) {
-	if _, err := q.LockRunSession(ctx, runID); err != nil {
-		return HandoverDecision{}, fmt.Errorf("hold the conversation of run %s: %w", runID, err)
+	contextOf := func() (db.HandoverContextRow, error) {
+		c, err := q.HandoverContext(ctx, db.HandoverContextParams{
+			RunID: runID, DefaultMax: db.DefaultMaxHandovers, DefaultBudget: budgets.DefaultTokenBudget,
+		})
+		if err != nil {
+			return c, fmt.Errorf("read the run's conversation: %w", err)
+		}
+		return c, nil
 	}
-	c, err := q.HandoverContext(ctx, runID)
+	// Who the names are, and how the channel writes them, before anything is
+	// held: none of it changes with the chain, and the conversation is held
+	// for no longer than the chain's own reads and writes.
+	c, err := contextOf()
 	if err != nil {
-		return HandoverDecision{}, fmt.Errorf("read the run's conversation: %w", err)
+		return HandoverDecision{}, err
 	}
 	ho, channel := handoverOf(reg, c)
 	d := &decider{q: q, ho: ho, c: c, channel: channel, runID: runID, seq: seq, text: text, names: map[string]*named{}}
-	hand, past := uniqueNames(names)
-
-	// The agents and people the text names, written as the channel's own
-	// mentions, whether or not hand_to names them: a mention starts nothing.
+	hand, past, empty := uniqueNames(names)
 	mentions := map[string]string{}
 	if channel != uuid.Nil {
 		for _, name := range mentionNames(hand, AtNames(text)) {
@@ -116,6 +126,24 @@ func DecideHandovers(
 				mentions[strings.ToLower(name)] = written
 			}
 		}
+	}
+	for _, name := range hand {
+		if _, err := d.lookup(ctx, name); err != nil {
+			return HandoverDecision{}, err
+		}
+	}
+
+	// Then the run's person, then its conversation (store/members.go): a
+	// chain begun here writes the root run, which a bind of that person
+	// rewrites. The chain is read again under the lock.
+	if err := q.HoldRunsUsers(ctx, runID); err != nil {
+		return HandoverDecision{}, fmt.Errorf("hold the person of run %s: %w", runID, err)
+	}
+	if _, err := q.LockRunSession(ctx, runID); err != nil {
+		return HandoverDecision{}, fmt.Errorf("hold the conversation of run %s: %w", runID, err)
+	}
+	if d.c, err = contextOf(); err != nil {
+		return HandoverDecision{}, err
 	}
 
 	out := HandoverDecision{Text: WriteMentions(text, mentions)}
@@ -133,6 +161,9 @@ func DecideHandovers(
 	}
 	for _, name := range past {
 		out.Outcomes = append(out.Outcomes, mentioned(name, fmt.Sprintf("a post hands work to %d agents at most", MaxHandTo)))
+	}
+	if empty > 0 {
+		out.Outcomes = append(out.Outcomes, mentioned("(no name)", "a name in hand_to was empty, so it named no one"))
 	}
 	return out, nil
 }
@@ -299,13 +330,10 @@ func (d *decider) chainOf(ctx context.Context) (*chainState, error) {
 			ID: uuid.New(), TeamID: c.TeamID, SessionID: c.SessionID, RootID: c.RootID,
 			MaxHandovers: c.MaxHandovers, TokenBudget: chainBudget(c.ChainBudget),
 		})
-		switch {
-		case err != nil:
+		if err != nil || made == nil {
 			// The conversation is held, so no other post began the root's
 			// chain since it was read: no row is a root that is gone.
-			return nil, fmt.Errorf("begin a chain for run %s: %w", c.RootID, err)
-		case made == nil:
-			return nil, fmt.Errorf("run %s is in no chain, though one was just begun for it", c.RootID)
+			return nil, fmt.Errorf("begin a chain for run %s: %w", c.RootID, errors.Join(err, errNoChainBegun))
 		}
 		st.id = *made
 	}
@@ -363,6 +391,9 @@ func (d *decider) mention(ctx context.Context, name string) (string, error) {
 	return d.ho.Mention(OutMention{Kind: MentionPerson, Ref: people[0].SenderRef, Name: name}), nil
 }
 
+// errNoChainBegun is a chain begun for a root that came back naming none.
+var errNoChainBegun = errors.New("no chain was begun")
+
 // handoverOf is the channel's hand-over rules and its id: none for a
 // conversation in no channel (an API run's own), whose agents only mention.
 func handoverOf(reg Registry, c db.HandoverContextRow) (Handover, uuid.UUID) {
@@ -394,13 +425,17 @@ func handoversCounted(n int32) string {
 }
 
 // uniqueNames is names trimmed, once each in any case: the first MaxHandTo
-// to decide, and the rest, which are only mentioned.
-func uniqueNames(names []string) (hand, past []string) {
+// to decide, the rest, which are only mentioned, and how many were empty.
+func uniqueNames(names []string) (hand, past []string, empty int) {
 	seen := map[string]bool{}
 	for _, n := range names {
 		n = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(n), "@"))
 		k := strings.ToLower(n)
-		if n == "" || seen[k] {
+		if n == "" {
+			empty++
+			continue
+		}
+		if seen[k] {
 			continue
 		}
 		seen[k] = true
@@ -410,7 +445,7 @@ func uniqueNames(names []string) (hand, past []string) {
 			past = append(past, n)
 		}
 	}
-	return hand, past
+	return hand, past, empty
 }
 
 // mentionNames are the names to write as mentions: hand_to's first, then

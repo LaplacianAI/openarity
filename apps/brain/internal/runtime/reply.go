@@ -156,18 +156,18 @@ func (r *replying) invoke(ctx context.Context, raw json.RawMessage) (string, err
 	}
 	// Said is sent: a hand-over that fails is told beside "Sent.", never as
 	// the reply not going out, which it did.
-	decided, handErr := r.decideHandovers(ctx, seq, text, a.HandTo)
+	decided, handNote := r.decideHandovers(ctx, seq, text, a.HandTo)
 	if err := r.told(ctx, seq, decided.Text, nil); err != nil {
 		return "", err
 	}
-	if r.kickHandovers != nil && handedAny(decided.Outcomes) {
+	if r.kickHandovers != nil && anyHandedOver(decided.Outcomes) {
 		r.kickHandovers(seq)
 	}
 	note := ""
-	if handErr != nil {
-		note = " Note: " + handErr.Error() + "."
+	if handNote != "" {
+		note = " Note: " + handNote + "."
 	}
-	return "Sent." + handedLines(decided.Outcomes) + note + " Carry on; your answer still comes at the end, without repeating this.", nil
+	return "Sent." + handoverLines(decided.Outcomes) + note + " Carry on; your answer still comes at the end, without repeating this.", nil
 }
 
 // errOpened is a reply the opening already said, and errSaidAlready an

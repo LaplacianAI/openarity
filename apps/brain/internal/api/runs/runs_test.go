@@ -59,6 +59,7 @@ type fakeStore struct {
 	handedBy       map[uuid.UUID]db.HandoverOfRunRow
 	stoppedBy      *uuid.UUID
 	stoppedWho     *string
+	stopErr        error
 	repliesErr     error
 	repliesAsked   [][]uuid.UUID
 	listed         []db.ListRunsBySessionParams
@@ -143,6 +144,9 @@ func (s *fakeStore) GetRunVisible(_ context.Context, arg db.GetRunVisibleParams)
 // cancelled; a run in no chain, or one whose chain has none left, refuses.
 func (s *fakeStore) StopRunChain(ctx context.Context, run uuid.UUID, by *uuid.UUID, who string) (db.Chain, []uuid.UUID, error) {
 	s.stoppedWho = &who
+	if s.stopErr != nil {
+		return db.Chain{}, nil, s.stopErr
+	}
 	s.mu.Lock()
 	r := s.runs[run]
 	s.mu.Unlock()
@@ -2021,5 +2025,17 @@ func TestARunSaysItsChainAndWhoHandedItOver(t *testing.T) {
 	if rec := w.call(t, w.me, http.MethodGet, w.one(alone.ID), nil); strings.Contains(rec.Body.String(), `"chain"`) ||
 		strings.Contains(rec.Body.String(), "handed_over_by") {
 		t.Errorf("a run in no chain says %s", rec.Body)
+	}
+}
+
+// A run or its chain deleted between the read and the stop is not there: a
+// 404, never "nothing running".
+func TestAChainStopOfARunGoneIsNotFound(t *testing.T) {
+	w := newWorld(t)
+	r := w.run(w.session("group", nil), "queued")
+	w.chained(r)
+	w.store.stopErr = pgx.ErrNoRows
+	if rec := w.call(t, w.me, http.MethodPost, w.one(r.ID)+"/cancel?chain=true", nil); rec.Code != http.StatusNotFound {
+		t.Errorf("status %d (%s), want 404", rec.Code, rec.Body)
 	}
 }

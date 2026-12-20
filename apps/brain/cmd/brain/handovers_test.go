@@ -26,7 +26,7 @@ type handWorld struct {
 	session  uuid.UUID
 	run      uuid.UUID
 	reg      gateway.Registry
-	handing  handing
+	handing  handoverDecider
 }
 
 func newHandWorld(t *testing.T, kind string, ledgerInChat bool) *handWorld {
@@ -37,7 +37,7 @@ func newHandWorld(t *testing.T, kind string, ledgerInChat bool) *handWorld {
 		t.Fatal(err)
 	}
 	w.reg = reg
-	w.handing = handing{store: w.store.Store, reg: reg}
+	w.handing = handoverDecider{store: w.store.Store, reg: reg}
 	if _, err := w.raw.Exec(t.Context(), `UPDATE agents SET name = 'ledger' WHERE id = $1`, w.agent); err != nil {
 		t.Fatal(err)
 	}
@@ -419,12 +419,13 @@ func TestAnEchoOfOurOwnBotIsNotStored(t *testing.T) {
 // on its own.
 func TestAPostsNamesAreEachDecidedThreeAtMost(t *testing.T) {
 	w := newHandWorld(t, "group", true)
-	h := w.post(t, w.run, 2, "over to you", "ledger", "billing", "@Scout", "fourth", "LEDGER")
+	h := w.post(t, w.run, 2, "over to you", "ledger", "billing", "@Scout", "fourth", "LEDGER", "  ")
 	want := []struct{ to, state, why string }{
 		{"ledger", gateway.OutcomePending, ""},
 		{"billing", gateway.OutcomeMentioned, "not an agent"},
 		{"scout", gateway.OutcomeMentioned, "itself"},
 		{"fourth", gateway.OutcomeMentioned, "3 agents at most"},
+		{"(no name)", gateway.OutcomeMentioned, "was empty"},
 	}
 	if len(h.Outcomes) != len(want) {
 		t.Fatalf("outcomes = %+v, want %d", h.Outcomes, len(want))
@@ -464,6 +465,14 @@ func TestAChainsBudgetCarriesOverAndRunsOut(t *testing.T) {
 	}
 	if state, reason := w.handover(t, w.run, 3); state != "refused" || !strings.Contains(reason, "budget is spent") {
 		t.Errorf("the hand-over is %s (%q), want refused for the budget", state, reason)
+	}
+	// The tagger was told it handed over: the chat is told it did not.
+	var told string
+	if err := w.raw.QueryRow(t.Context(), `SELECT text FROM replies WHERE kind = 'chain' AND text LIKE '%not taken up%'`).Scan(&told); err != nil {
+		t.Fatalf("the chat was not told the hand-over was refused: %v", err)
+	}
+	if !strings.HasPrefix(told, "scout's hand-over was not taken up: the chain's budget is spent.") {
+		t.Errorf("the chat is told %q", told)
 	}
 
 	h := w.post(t, w.run, 4, "@ledger three", "ledger")
@@ -629,8 +638,8 @@ func TestAStopWithOnlyAHandoverPendingStopsTheChain(t *testing.T) {
 	if err := w.raw.QueryRow(t.Context(), `SELECT text FROM replies WHERE kind = 'chain'`).Scan(&line); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(line, "Stopped by Priya:") || strings.Contains(line, "@") {
-		t.Errorf("the chat is told %q, want Priya by name and no email", line)
+	if line != "Stopped by Priya: 1 hand-over on its way was called off; nothing more will be handed over." {
+		t.Errorf("the chat is told %q, want Priya by name, no email, and the hand-over called off", line)
 	}
 }
 
@@ -737,5 +746,35 @@ func TestAHandoverCannotNameAnotherTeamsAgent(t *testing.T) {
 		w.otherAgent)
 	if err == nil {
 		t.Error("a hand-over named another team's agent")
+	}
+}
+
+// A drain takes at most its share of the queue: the rest wait for the next,
+// so one kick never holds a worker for the whole backlog.
+func TestADrainTakesItsShareAndLeavesTheRest(t *testing.T) {
+	w := newHandWorld(t, "group", true)
+	w.exec(t, `INSERT INTO team_settings (team_id, max_handovers) VALUES ($1, 20)`, w.team)
+	// 21 posts by 21 runs of Scout, each handing to Ledger, whose run is
+	// steered after the first starts.
+	for i := range 21 {
+		run := w.run
+		if i > 0 {
+			// One run of an agent at work in a chat at a time: the last
+			// ends before the next begins.
+			w.exec(t, `UPDATE runs SET status = 'succeeded', finished_at = now() WHERE session_id = $1 AND status <> 'succeeded'`, w.session)
+			run = w.scoutRun(t)
+		}
+		w.post(t, run, int32(2+i), "@ledger more", "ledger")
+	}
+	h := gateway.NewHandovers(handoverStore{w.store.Store}, &started{}, discardLogger())
+	n, err := h.Drain(t.Context())
+	if err != nil {
+		t.Fatalf("Drain: %v", err)
+	}
+	if n != 20 {
+		t.Errorf("the drain settled %d, want its 20", n)
+	}
+	if left := w.count(t, "handovers WHERE state = 'pending'"); left != 1 {
+		t.Errorf("%d left pending, want the one past the drain's share", left)
 	}
 }

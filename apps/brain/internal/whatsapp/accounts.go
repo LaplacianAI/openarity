@@ -43,6 +43,7 @@ type Store interface {
 	WhatsAppSharedWords(ctx context.Context, channelID uuid.UUID) ([]string, error)
 	WhatsAppPartSent(ctx context.Context, arg db.WhatsAppPartSentParams) (string, error)
 	RecordWhatsAppPart(ctx context.Context, arg db.RecordWhatsAppPartParams) error
+	WhatsAppSentOnNumber(ctx context.Context, arg db.WhatsAppSentOnNumberParams) (bool, error)
 	WhatsAppPollPart(ctx context.Context, arg db.WhatsAppPollPartParams) (string, error)
 	PruneWhatsAppSent(ctx context.Context) error
 }

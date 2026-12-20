@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -34,19 +35,33 @@ func (s *Store) StopRunChain(ctx context.Context, run uuid.UUID, by *uuid.UUID, 
 // and nothing left to hand over is idle (db.ErrChainIdle), and is not
 // stopped.
 //
-// The conversation is held first, as a post deciding hand-overs and a
-// delivery hold it, so no run is handed over in the chain between the stop
-// and the read of what it has at work. A pending hand-over a delivery holds
+// The stopper and then the conversation are held first, as a post deciding
+// hand-overs and a delivery hold a run's people and then its conversation,
+// so no run is handed over in the chain between the stop and the read of
+// what it has at work. Its runs are cancelled after, each as a cancel
+// does, holding its own person (RequestRunCancel). A pending hand-over a delivery holds
 // is skipped, not waited for: the delivery reads the chain stopped once this
 // commits, and refuses it.
 func (s *Store) StopChainRuns(ctx context.Context, id uuid.UUID, by *uuid.UUID, who string) (db.Chain, []uuid.UUID, error) {
 	var chain db.Chain
 	var live []uuid.UUID
 	var lineRun uuid.UUID
+	var refused int64
 	err := s.InTx(ctx, func(q *db.Queries) error {
 		var err error
 		if chain, err = q.GetChain(ctx, id); err != nil {
 			return fmt.Errorf("read chain %s: %w", id, err)
+		}
+		// The stopper first, then the conversation (members.go): the stop
+		// names them (stopped_by), and a bind of a chat's sender locks them,
+		// then rewrites their conversation. One deleted meanwhile is no one.
+		if by != nil {
+			switch _, err := q.KeyShareUser(ctx, *by); {
+			case errors.Is(err, pgx.ErrNoRows):
+				by = nil
+			case err != nil:
+				return fmt.Errorf("hold who stops chain %s: %w", id, err)
+			}
 		}
 		if _, err := q.LockSession(ctx, chain.SessionID); err != nil {
 			return fmt.Errorf("hold the conversation of chain %s: %w", id, err)
@@ -71,7 +86,7 @@ func (s *Store) StopChainRuns(ctx context.Context, id uuid.UUID, by *uuid.UUID, 
 		case err != nil:
 			return fmt.Errorf("stop chain %s: %w", id, err)
 		}
-		if _, err := q.RefuseChainHandovers(ctx, db.RefuseChainHandoversParams{ChainID: id, Reason: "the chain was stopped"}); err != nil {
+		if refused, err = q.RefuseChainHandovers(ctx, db.RefuseChainHandoversParams{ChainID: id, Reason: "the chain was stopped"}); err != nil {
 			return fmt.Errorf("refuse what chain %s still had to hand over: %w", id, err)
 		}
 		if len(live) > 0 {
@@ -84,6 +99,9 @@ func (s *Store) StopChainRuns(ctx context.Context, id uuid.UUID, by *uuid.UUID, 
 				return fmt.Errorf("read who stopped chain %s: %w", id, err)
 			}
 		}
+		// Whoever set it, a name goes to the chat as text: never a line
+		// break, a control character or a mention of everyone.
+		who = db.Shown(who)
 		return nil
 	})
 	if err != nil {
@@ -100,21 +118,51 @@ func (s *Store) StopChainRuns(ctx context.Context, id uuid.UUID, by *uuid.UUID, 
 			ended = append(ended, run)
 		}
 	}
-	line := StoppedChainLine(who, len(ended))
+	line := StoppedChainLine(who, len(ended), refused)
 	if _, err := s.InsertChainLine(ctx, db.InsertChainLineParams{RunID: lineRun, Text: line}); err != nil {
 		return chain, ended, fmt.Errorf("tell the chat the chain stopped: %w", err)
 	}
 	return chain, ended, nil
 }
 
-// StoppedChainLine is what the chat is told when a person stops its chain.
-func StoppedChainLine(who string, ended int) string {
+// StoppedChainLine is what the chat is told when a person stops its chain:
+// who, how many runs were asked to stop (a running one stops at its next
+// heartbeat, so "asked", not "ended"), and how many hand-overs on their way
+// were called off.
+func StoppedChainLine(who string, asked int, refused int64) string {
 	if who == "" {
 		who = "someone in the team"
 	}
-	runs := "runs"
-	if ended == 1 {
-		runs = "run"
+	var done []string
+	if asked > 0 {
+		done = append(done, fmt.Sprintf("%s in this chain %s asked to stop", counted(int64(asked), "run", "runs"), wasWere(int64(asked))))
 	}
-	return fmt.Sprintf("Stopped by %s: %d %s in this chain ended, nothing more will be handed over.", who, ended, runs)
+	if refused > 0 {
+		done = append(done, fmt.Sprintf("%s on %s way %s called off", counted(refused, "hand-over", "hand-overs"), itsTheir(refused), wasWere(refused)))
+	}
+	if len(done) == 0 {
+		done = append(done, "nothing was left at work")
+	}
+	return fmt.Sprintf("Stopped by %s: %s; nothing more will be handed over.", who, strings.Join(done, ", and "))
+}
+
+func counted(n int64, one, many string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return fmt.Sprintf("%d %s", n, many)
+}
+
+func wasWere(n int64) string {
+	if n == 1 {
+		return "was"
+	}
+	return "were"
+}
+
+func itsTheir(n int64) string {
+	if n == 1 {
+		return "its"
+	}
+	return "their"
 }

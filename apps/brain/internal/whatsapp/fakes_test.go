@@ -372,6 +372,19 @@ func (s *fakeStore) ListWhatsAppJIDs(context.Context) ([]string, error) {
 	return append([]string(nil), s.jids...), nil
 }
 
+// WhatsAppSentOnNumber is whether any channel's sent parts hold id: one
+// fake store is the one number every fixture's channels share.
+func (s *fakeStore) WhatsAppSentOnNumber(_ context.Context, arg db.WhatsAppSentOnNumberParams) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, id := range s.sent {
+		if id == arg.MessageID {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func (s *fakeStore) WhatsAppPartSent(_ context.Context, arg db.WhatsAppPartSentParams) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

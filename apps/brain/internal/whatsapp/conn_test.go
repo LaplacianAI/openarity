@@ -406,3 +406,26 @@ func TestAVoteThatCannotBeDecryptedOrChoseNothingIsDropped(t *testing.T) {
 		t.Errorf("log %q; want each drop said once, the unreadable vote not also taken for an empty one", log)
 	}
 }
+
+// On a shared number every channel's connection sees what the device sends.
+// A message another channel on the number sent, holding this channel's word
+// (a hand-over writes it), is that channel's own post come back: it starts
+// nothing here, though this connection never saw it go.
+func TestOnASharedNumberAnotherChannelsPostIsNotTakenAsACall(t *testing.T) {
+	f, cli := sharedFixture(t, new("@Dhars"), "@Fduv")
+	f.store.mu.Lock()
+	f.store.sent = map[string]string{uuid.NewString() + "/part-1": "SENT-BY-FDUV"}
+	f.store.mu.Unlock()
+	echo := words("SENT-BY-FDUV", "Over to you. @Dhars please send the reminders")
+	echo.Info.Sender, echo.Info.IsFromMe = linkedJID, true
+	cli.emit(echo)
+	owner := words("M2", "@Dhars when is the next train?")
+	owner.Info.Sender, owner.Info.IsFromMe = linkedJID, true
+	cli.emit(owner)
+
+	eventually(t, "the owner's call delivered", func() bool { return len(f.receiver.delivered()) == 1 })
+	time.Sleep(50 * time.Millisecond)
+	if got := f.receiver.delivered(); len(got) != 1 || got[0][0].ExternalID != "M2" {
+		t.Fatalf("delivered %+v; want only the owner's call, not the other channel's post", got)
+	}
+}

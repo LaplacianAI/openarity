@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"slices"
 	"testing"
 
@@ -198,5 +199,16 @@ func TestMentionNamesKeepHandToPastTheCap(t *testing.T) {
 	got := mentionNames([]string{"ledger"}, at)
 	if len(got) != MaxMentionNames || got[0] != "ledger" || slices.Contains(got, "Ledger") {
 		t.Errorf("mention names = %v, want %d, hand_to's ledger first and once", got, MaxMentionNames)
+	}
+}
+
+// A budget past what the chain's int32 column holds is taken as the most;
+// any other is kept.
+func TestAChainsBudgetFitsItsColumn(t *testing.T) {
+	t.Parallel()
+	for in, want := range map[int64]int32{1: 1, 1_000_000: 1_000_000, math.MaxInt32: math.MaxInt32, math.MaxInt32 + 1: math.MaxInt32, math.MaxInt64: math.MaxInt32} {
+		if got := chainBudget(in); got != want {
+			t.Errorf("chainBudget(%d) = %d, want %d", in, got, want)
+		}
 	}
 }

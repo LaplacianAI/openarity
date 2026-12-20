@@ -702,15 +702,23 @@ the agent answering the chat hands over; a delegate's tag is a mention.
 any of the chat's bots while the chain is at work, or with
 `oa runs cancel <team> <run> --chain` (`POST
 /teams/{id}/runs/{runID}/cancel?chain=true`). Every run of the chain at work
-is cancelled, a hand-over not yet taken up is refused, and the chat is told
-who stopped it, by the name they go by ("Stopped by Priya: 2 runs in this
-chain ended, nothing more will be handed over."; "someone in the team" when
-they have none set, never their email). A chain whose agent has finished but
+is asked to stop (one at work stops within 15 seconds), a hand-over not yet
+taken up is called off, and the chat is told who stopped it, by the name they
+go by ("Stopped by Priya: 2 runs in this chain were asked to stop; nothing
+more will be handed over."; "someone in the team" when they have none set,
+never their email). A chain whose agent has finished but
 whose hand-over is still on its way can be stopped too. With no chain at
 work, `stop` is an ordinary message.
 
-A hand-over whose delivery keeps failing is refused after 5 tries, and holds
-up no other.
+A hand-over can still be refused once it is on its way: its chain stopped,
+its budget spent by then, its agent gone, or its delivery failing 5 times
+(it holds up no other). The chat is told ("scout's hand-over was not taken
+up: the chain's budget is spent. Reply here to carry on."); a stop says so in
+its own line. A refused hand-over gives its place in the chain back: the
+limit counts the hand-overs that were taken up.
+
+`oa runs cancel <team> <run> --chain` takes `chain=true` (also `1`, `t`,
+`TRUE`); `chain=false` cancels the run alone, and anything else is a 400.
 
 **The setting.** A team turns hand-overs off, or changes how many a chain
 takes (1 to 20), with `oa teams settings set <team> --handovers off` or

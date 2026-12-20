@@ -29,7 +29,7 @@ internal/gateway/
   choice.go         a tap on a surface a run showed: matched to its reply and options, stored as the words chosen, the first tap settling it
   send.go           the outbox's replies and notices: claim, build through the provider, post, mark
   handover.go       Handover, the one thing a channel says about hand-overs (can this agent answer here, how a mention is written), and the @Name parser
-  handing.go        a reply's hand_to decided the same for every channel: a pending hand-over, or a mention and why; the chain and its limit
+  decidehandovers.go a reply's hand_to decided the same for every channel: a pending hand-over, or a mention and why; the chain and its limit
   deliverhandover.go, handoverjob.go   the hand-over outbox drained: the agent steered, woken or started in its conversation
   job.go            the reply queue, the kick a finished run sends, the sweep
   providertest/     the conformance suite every adapter runs

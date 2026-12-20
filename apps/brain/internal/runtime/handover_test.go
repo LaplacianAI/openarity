@@ -48,8 +48,10 @@ func TestAHandoverThatFailsStillSendsThePost(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reply = %v, want it sent and the failure told", err)
 	}
-	if !strings.HasPrefix(got, "Sent.") || !strings.Contains(got, "nothing was handed over") || !strings.Contains(got, "deadlock detected") {
-		t.Errorf("told %q, want Sent. and why nothing was handed over", got)
+	// The model is told in the brain's own words; the error's text (SQL,
+	// ids) is logged, never shown to it.
+	if !strings.HasPrefix(got, "Sent.") || !strings.Contains(got, "nothing was handed over") || strings.Contains(got, "deadlock") {
+		t.Errorf("told %q, want Sent. and a fixed note, without the error", got)
 	}
 	if len(f.store.replies) != 1 || f.store.replies[0].Text != "@ledger send the reminders" {
 		t.Errorf("replies = %+v, want the post as written", f.store.replies)

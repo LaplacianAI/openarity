@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"strings"
 
 	"github.com/google/uuid"
@@ -25,9 +26,9 @@ func (b *Builder) WithHandovers(h HandoverDecider) *Builder {
 	return b
 }
 
-// handedPayload is the handed event: what became of each name in a reply's
+// handoverEvent is the handed event: what became of each name in a reply's
 // hand_to, at the said event it rode on, for the conversation to draw.
-type handedPayload struct {
+type handoverEvent struct {
 	Said   int32                     `json:"said_seq"`
 	Handed []gateway.HandoverOutcome `json:"handed"`
 }
@@ -35,30 +36,39 @@ type handedPayload struct {
 // decideHandovers decides the reply's hand_to and its mentions, and records
 // what became of each name. With no hand-overs to decide by, the text is
 // sent as written. The reply is said by then and goes out whatever happens
-// here: an error is what the agent is told beside "Sent.", with the decision
-// as far as it got (the text as written when nothing was decided).
-func (r *replying) decideHandovers(ctx context.Context, seq int32, text string, names []string) (gateway.HandoverDecision, error) {
+// here: note is what the agent is told beside "Sent." when something here
+// failed, in words of the brain's own (the error itself is logged, never
+// shown to the model), with the decision as far as it got.
+func (r *replying) decideHandovers(ctx context.Context, seq int32, text string, names []string) (d gateway.HandoverDecision, note string) {
 	plain := gateway.HandoverDecision{Text: text}
 	if r.hand == nil {
 		if len(names) > 0 {
 			plain.Outcomes = mentionedAll(names, "nothing is handed over from here")
 		}
-		return plain, nil
+		return plain, ""
 	}
 	h, err := r.hand.DecideHandovers(ctx, r.run.ID, seq, text, names)
 	if err != nil {
-		return plain, fmt.Errorf("nothing was handed over, so mention them in your answer instead: %w", err)
+		slog.Default().ErrorContext(ctx, "hand-overs not decided; the reply went as written", "run", r.run.ID, "err", err)
+		return plain, noteNotHanded
 	}
 	if len(h.Outcomes) > 0 {
-		if _, err := r.note(ctx, "handed", handedPayload{Said: seq, Handed: h.Outcomes}); err != nil {
-			return h, fmt.Errorf("the hand-overs are not on the conversation's record: %w", err)
+		if _, err := r.note(ctx, "handed", handoverEvent{Said: seq, Handed: h.Outcomes}); err != nil {
+			slog.Default().ErrorContext(ctx, "hand-overs not recorded on the conversation", "run", r.run.ID, "err", err)
+			return h, noteNotRecorded
 		}
 	}
-	return h, nil
+	return h, ""
 }
 
-// handedLines is what the tagging agent is told of each name, after "Sent.".
-func handedLines(handed []gateway.HandoverOutcome) string {
+// What the agent is told when deciding its reply's hand-overs failed.
+const (
+	noteNotHanded   = "nothing was handed over, so mention them in your answer instead"
+	noteNotRecorded = "the hand-overs went, but are not on the conversation's record"
+)
+
+// handoverLines is what the tagging agent is told of each name, after "Sent.".
+func handoverLines(handed []gateway.HandoverOutcome) string {
 	var b strings.Builder
 	for _, h := range handed {
 		b.WriteString(" ")
@@ -83,8 +93,8 @@ func mentionedAll(names []string, why string) []gateway.HandoverOutcome {
 	return out
 }
 
-// handedAny is whether any name was handed over, not only mentioned.
-func handedAny(handed []gateway.HandoverOutcome) bool {
+// anyHandedOver is whether any name was handed over, not only mentioned.
+func anyHandedOver(handed []gateway.HandoverOutcome) bool {
 	for _, h := range handed {
 		if h.State == gateway.OutcomePending {
 			return true

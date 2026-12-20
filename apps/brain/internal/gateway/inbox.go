@@ -245,9 +245,13 @@ func (i *Inbox) follow(ctx context.Context, ch Channel, m Delivery, out outcome)
 	}
 	if out.stopChain != nil && i.chains != nil {
 		by := out.stopBy
+		// After the message commits: the stop holds the stopper and the
+		// conversation, which the delivery held. Stopped or idle, the chat
+		// is told by the stop's own line; a stop that failed is logged as an
+		// error, and the person may send stop again.
 		if _, _, err := i.chains.StopChainRuns(ctx, *out.stopChain, &by, out.stopWho); err != nil &&
 			!errors.Is(err, db.ErrChainIdle) {
-			i.logger.WarnContext(ctx, "chain not stopped", "chain", *out.stopChain, "err", err)
+			i.logger.ErrorContext(ctx, "chain not stopped; a stop sent again tries again", "chain", *out.stopChain, "err", err)
 		}
 	}
 	switch {

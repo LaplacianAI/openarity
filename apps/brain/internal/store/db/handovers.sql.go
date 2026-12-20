@@ -64,7 +64,10 @@ WHERE chain_id = $1::uuid AND state <> 'refused'
 `
 
 // How many hand-overs a chain has made, refused ones apart: what the next
-// one's hop is counted from.
+// one's hop is counted from, and its limit counts. A hand-over refused (a
+// stop, a spent budget, a delivery that kept failing) took no turn in the
+// chain, so it gives its place back: the limit is of hand-overs that were
+// taken up, and the runs a chain starts never share a hop.
 func (q *Queries) ChainHandovers(ctx context.Context, chainID uuid.UUID) (int32, error) {
 	row := q.db.QueryRow(ctx, chainHandovers, chainID)
 	var column_1 int32
@@ -399,18 +402,24 @@ SELECT root.id AS root_id, root.session_id AS session_id, s.kind AS session_kind
        r.agent_id AS agent_id, r.agent_name AS agent_name,
        (r.parent_run_id IS NULL)::bool AS top_level,
        coalesce(ts.handovers, true)::bool AS handovers,
-       coalesce(ts.max_handovers, 5)::integer AS max_handovers,
+       coalesce(ts.max_handovers, $1::integer)::integer AS max_handovers,
        root.chain_id AS chain_id, coalesce(root.chain_hop, 0)::integer AS chain_hop,
        c.max_handovers AS chain_max, c.stopped_at AS chain_stopped_at,
-       coalesce(c.token_budget, root.token_budget, 1000000)::bigint AS chain_budget
+       coalesce(c.token_budget, root.token_budget, $2::bigint)::bigint AS chain_budget
 FROM runs r
 JOIN runs root ON root.id = r.root_run_id
 JOIN sessions s ON s.id = root.session_id
 LEFT JOIN channels ch ON ch.id = s.channel_id
 LEFT JOIN team_settings ts ON ts.team_id = r.team_id
 LEFT JOIN chains c ON c.id = root.chain_id
-WHERE r.id = $1::uuid
+WHERE r.id = $3::uuid
 `
+
+type HandoverContextParams struct {
+	DefaultMax    int32
+	DefaultBudget int64
+	RunID         uuid.UUID
+}
 
 type HandoverContextRow struct {
 	RootID         uuid.UUID
@@ -435,8 +444,8 @@ type HandoverContextRow struct {
 // conversation and channel, the team's switch and limit, the chain it is in
 // (its root's, which every run of a tree shares), and whether it is the
 // conversation's own run (a top-level one) rather than a delegate.
-func (q *Queries) HandoverContext(ctx context.Context, runID uuid.UUID) (HandoverContextRow, error) {
-	row := q.db.QueryRow(ctx, handoverContext, runID)
+func (q *Queries) HandoverContext(ctx context.Context, arg HandoverContextParams) (HandoverContextRow, error) {
+	row := q.db.QueryRow(ctx, handoverContext, arg.DefaultMax, arg.DefaultBudget, arg.RunID)
 	var i HandoverContextRow
 	err := row.Scan(
 		&i.RootID,

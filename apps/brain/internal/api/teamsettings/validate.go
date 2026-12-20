@@ -572,7 +572,7 @@ const (
 // The hand-overs per chain: the migration's checks and the API's
 // description hold the same.
 const (
-	defaultMaxHandovers = 5
+	defaultMaxHandovers = db.DefaultMaxHandovers
 	minMaxHandovers     = 1
 	maxMaxHandovers     = 20
 )

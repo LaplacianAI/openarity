@@ -19,10 +19,10 @@ SELECT root.id AS root_id, root.session_id AS session_id, s.kind AS session_kind
        r.agent_id AS agent_id, r.agent_name AS agent_name,
        (r.parent_run_id IS NULL)::bool AS top_level,
        coalesce(ts.handovers, true)::bool AS handovers,
-       coalesce(ts.max_handovers, 5)::integer AS max_handovers,
+       coalesce(ts.max_handovers, sqlc.arg('default_max')::integer)::integer AS max_handovers,
        root.chain_id AS chain_id, coalesce(root.chain_hop, 0)::integer AS chain_hop,
        c.max_handovers AS chain_max, c.stopped_at AS chain_stopped_at,
-       coalesce(c.token_budget, root.token_budget, 1000000)::bigint AS chain_budget
+       coalesce(c.token_budget, root.token_budget, sqlc.arg('default_budget')::bigint)::bigint AS chain_budget
 FROM runs r
 JOIN runs root ON root.id = r.root_run_id
 JOIN sessions s ON s.id = root.session_id
@@ -67,7 +67,10 @@ RETURNING chain_id;
 UPDATE chains SET limit_said_at = now() WHERE id = sqlc.arg('id')::uuid AND limit_said_at IS NULL;
 
 -- How many hand-overs a chain has made, refused ones apart: what the next
--- one's hop is counted from.
+-- one's hop is counted from, and its limit counts. A hand-over refused (a
+-- stop, a spent budget, a delivery that kept failing) took no turn in the
+-- chain, so it gives its place back: the limit is of hand-overs that were
+-- taken up, and the runs a chain starts never share a hop.
 -- name: ChainHandovers :one
 SELECT count(*)::integer FROM handovers
 WHERE chain_id = sqlc.arg('chain_id')::uuid AND state <> 'refused';
