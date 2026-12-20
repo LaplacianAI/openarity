@@ -96,6 +96,8 @@ WITH messages_ AS (
     WHERE sqlc.arg('from_user')::uuid IN (decided_by, reverted_by)
 ), improvement_watches_ AS (
     UPDATE improvement_watches SET cleared_by = sqlc.arg('to_user')::uuid WHERE cleared_by = sqlc.arg('from_user')::uuid
+), chains_ AS (
+    UPDATE chains SET stopped_by = sqlc.arg('to_user')::uuid WHERE stopped_by = sqlc.arg('from_user')::uuid
 )
 UPDATE mcp_oauth_connections SET connected_by = sqlc.arg('to_user')::uuid WHERE connected_by = sqlc.arg('from_user')::uuid;
 

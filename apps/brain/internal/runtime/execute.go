@@ -132,6 +132,9 @@ type Executor struct {
 	kickEvent func(uuid.UUID, int32) error
 	// kickFile has a file a channel run sent go out now, named by its call.
 	kickFile func(uuid.UUID, string) error
+	// kickHandovers has what a reply handed over delivered now, named by
+	// the reply's event.
+	kickHandovers func(uuid.UUID, int32) error
 	// kickMemory has a run's memory request sorted now; nil until the job
 	// registers, and outside a worker.
 	kickMemory func(uuid.UUID) error
@@ -201,6 +204,16 @@ func NewExecutor(s Store, b *Builder, r *agent.Runner, endpoint agent.Endpoint,
 		}
 		if err := e.kickMemory(id); err != nil {
 			e.logger.Warn("memory request not kicked; the sweep will sort it", "request", id, "err", err)
+		}
+	}
+	// Read when a reply hands over, as the kicks are set once the job
+	// registers.
+	b.kickHandovers = func(id uuid.UUID, seq int32) {
+		if e.kickHandovers == nil {
+			return
+		}
+		if err := e.kickHandovers(id, seq); err != nil {
+			e.logger.Warn("hand-over not kicked; the sweep will deliver it", "run", id, "seq", seq, "err", err)
 		}
 	}
 	// Read when the file is sent, as the kicks are set once the job registers.
@@ -1075,7 +1088,7 @@ func runOf(r db.ClaimRunRow) db.Run {
 		Transcript: r.Transcript, TranscriptFrom: r.TranscriptFrom,
 		Attempt: r.Attempt, Unattended: r.Unattended, WaitedSeconds: r.WaitedSeconds,
 		WaitingSince: r.WaitingSince, WaitingFor: r.WaitingFor,
-		Background: r.Background, ToldAt: r.ToldAt, BotID: r.BotID,
+		Background: r.Background, ToldAt: r.ToldAt, BotID: r.BotID, ChainID: r.ChainID, ChainHop: r.ChainHop,
 	}
 }
 

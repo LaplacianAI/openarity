@@ -103,6 +103,11 @@ type Builder struct {
 	questions QuestionStore
 	noteSeq   func(ctx context.Context, runID uuid.UUID, worker, kind string, payload any) (int32, error)
 	kickEvent func(runID uuid.UUID, seq int32)
+	// handovers decides a reply's hand_to (handover.go); without it a
+	// reply hands nothing over. kickHandovers has what one handed
+	// delivered now, rather than at the hand-over job's sweep.
+	handovers     HandOvers
+	kickHandovers func(runID uuid.UUID, seq int32)
 	// scheduling hands a top-level run the schedule and watch tools
 	// (scheduling.go); without it no run is given them.
 	scheduling Scheduling

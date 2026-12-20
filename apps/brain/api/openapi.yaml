@@ -3469,13 +3469,29 @@ paths:
         caller. A queued run ends at once. A running one is marked, and its
         worker stops it at its next heartbeat, within 15 seconds; read the
         run, or its events, to see it finish.
+
+        With `chain=true`, the chain of hand-overs the run is in is stopped
+        instead: nothing more is handed over in it, what it still had to
+        hand over is refused, every run of it at work is cancelled as above,
+        and the chat is told who stopped it. 400 for a run in no chain, 409
+        for a chain with nothing left at work.
+      parameters:
+        - name: chain
+          in: query
+          schema:
+            type: boolean
+          description: Stop the run's whole chain of hand-overs, not the run alone
       responses:
         "202":
-          description: Cancelled, or asked to stop, described as it now is
+          description: >-
+            Cancelled, or asked to stop, described as it now is; with
+            chain=true, the chain and the runs it ended
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Run"
+                oneOf:
+                  - $ref: "#/components/schemas/Run"
+                  - $ref: "#/components/schemas/ChainStopped"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -9863,6 +9879,23 @@ components:
           minimum: 10
           maximum: 1000
           description: The most memories one owner keeps (the team, one agent, one conversation, one person). 200 until set.
+        handovers:
+          type: boolean
+          description: >-
+            Whether the team's agents may hand work to each other in a
+            conversation: an agent's reply naming another in hand_to, which
+            then takes it up there, caught up. Off, every such name is only a
+            mention. On until set.
+        max_handovers:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 20
+          description: >-
+            How many hand-overs one chain takes, a chain being what is handed
+            on from one person's message. Past it a tag is a mention, and the
+            chat is told why. A chain keeps the limit it began with. 5 until
+            set.
         improvement_since:
           type: string
           format: date-time
@@ -10250,6 +10283,15 @@ components:
           format: int32
           minimum: 10
           maximum: 1000
+          description: Left out, the stored value stays.
+        handovers:
+          type: boolean
+          description: Left out, the stored value stays.
+        max_handovers:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 20
           description: Left out, the stored value stays.
         compaction_messages:
           type: integer
@@ -12050,6 +12092,65 @@ components:
         nothing, and carries on when that comes (`waiting_for` says which);
         the other three are final.
 
+    RunChain:
+      type: object
+      required: [id, hop, max_handovers, path, spent, budget]
+      properties:
+        id:
+          type: string
+          format: uuid
+        hop:
+          type: integer
+          format: int32
+          description: The run's place in the chain; 0 is the run it began with
+        max_handovers:
+          type: integer
+          format: int32
+          description: The chain's most hand-overs, the team's limit when it began
+        path:
+          type: array
+          items:
+            type: string
+          description: The agents the chain went through, in order
+        spent:
+          type: integer
+          format: int64
+          description: What the chain's runs have spent, counted as a run's budget counts
+        budget:
+          type: integer
+          format: int64
+          description: The chain's budget; a run handed over starts with what is left of it
+        stopped_at:
+          type: string
+          format: date-time
+          nullable: true
+
+    HandedOverBy:
+      type: object
+      required: [agent]
+      properties:
+        run_id:
+          type: string
+          format: uuid
+          nullable: true
+          description: The run whose reply handed this one over; null once it was deleted
+        agent:
+          type: string
+
+    ChainStopped:
+      type: object
+      required: [chain, ended]
+      properties:
+        chain:
+          type: string
+          format: uuid
+        ended:
+          type: array
+          items:
+            type: string
+            format: uuid
+          description: The runs the stop cancelled
+
     Run:
       type: object
       required:
@@ -12095,6 +12196,12 @@ components:
         my_feedback:
           $ref: "#/components/schemas/RunFeedback"
           description: The caller's 👍/👎 on the run, on a single run's read only; absent when none.
+        chain:
+          $ref: "#/components/schemas/RunChain"
+          description: The chain of hand-overs the run is in, on a single run's read only; absent when it is in none.
+        handed_over_by:
+          $ref: "#/components/schemas/HandedOverBy"
+          description: The run whose reply handed this one the work, on a single run's read only; absent when none did.
         parent_run_id:
           type: string
           format: uuid

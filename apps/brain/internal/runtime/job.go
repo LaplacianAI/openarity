@@ -67,6 +67,8 @@ type Job struct {
 	// would leave the answer's kick a repeat of a finished workflow.
 	kickQueued func(dbos.Client, uuid.UUID) error
 	kickFile   func(dbos.Client, uuid.UUID, string) error
+	// kickHandovers has what a reply handed over delivered now.
+	kickHandovers func(dbos.Client, uuid.UUID, int32) error
 	// kickMemory has a run's memory request sorted now (RemembersWith).
 	kickMemory func(dbos.Client, uuid.UUID) error
 	// wakeBudget is how long a sweep starts tries for room: roomWakeBudget.
@@ -96,12 +98,15 @@ type ReplyKicks struct {
 	File func(dbos.Client, uuid.UUID, string) error
 	// Queued, the run's queued line, as it is written.
 	Queued func(dbos.Client, uuid.UUID) error
+	// Handovers, what a reply hands to other agents, as it hands it.
+	Handovers func(dbos.Client, uuid.UUID, int32) error
 }
 
 // SendsReplies has a channel run's replies sent through k as they are
 // written. Without it replies wait for their sweep.
 func (j *Job) SendsReplies(k ReplyKicks) *Job {
 	j.kick, j.kickEvent, j.kickFile, j.kickQueued = k.Answer, k.Event, k.File, k.Queued
+	j.kickHandovers = k.Handovers
 	return j
 }
 
@@ -145,6 +150,9 @@ func (j *Job) Register(d dbos.Context) ([]dbos.ScheduleSpec, error) {
 	}
 	if j.kickFile != nil {
 		j.executor.kickFile = func(id uuid.UUID, call string) error { return j.kickFile(d, id, call) }
+	}
+	if j.kickHandovers != nil {
+		j.executor.kickHandovers = func(id uuid.UUID, seq int32) error { return j.kickHandovers(d, id, seq) }
 	}
 	if j.kickMemory != nil {
 		j.executor.kickMemory = func(id uuid.UUID) error { return j.kickMemory(d, id) }

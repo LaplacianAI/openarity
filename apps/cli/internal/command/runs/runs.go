@@ -1,6 +1,7 @@
 package runs
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -74,6 +75,10 @@ type runView struct {
 	// is something to say; a list's rows and a run never judged carry neither.
 	Outcome    *client.RunOutcome  `json:"outcome,omitempty" yaml:"outcome,omitempty"`
 	MyFeedback *client.RunFeedback `json:"my_feedback,omitempty" yaml:"my_feedback,omitempty"`
+	// Chain and HandedOverBy are the run's chain of hand-overs and the run
+	// that handed it over; absent when it is in none.
+	Chain        *client.RunChain     `json:"chain,omitempty" yaml:"chain,omitempty"`
+	HandedOverBy *client.HandedOverBy `json:"handed_over_by,omitempty" yaml:"handed_over_by,omitempty"`
 }
 
 func viewOf(r *client.Run) runView {
@@ -83,6 +88,7 @@ func viewOf(r *client.Run) runView {
 		InputTokens: r.InputTokens, OutputTokens: r.OutputTokens,
 		CreatedAt: r.CreatedAt, StartedAt: r.StartedAt, FinishedAt: r.FinishedAt, Depth: r.Depth,
 		Background: r.Background, Hub: r.Hub, Outcome: r.Outcome, MyFeedback: r.MyFeedback,
+		Chain: r.Chain, HandedOverBy: r.HandedOverBy,
 	}
 	// The client holds a null as no reason at all.
 	if why := string(r.WaitingFor); why != "" {
@@ -355,13 +361,17 @@ func newEventsCmd(opts *cli.Options) *cobra.Command {
 }
 
 func newCancelCmd(opts *cli.Options) *cobra.Command {
-	return &cobra.Command{
+	var chain bool
+	cmd := &cobra.Command{
 		Use:   "cancel <team> <run>",
-		Short: "Stop a run",
+		Short: "Stop a run, or the chain of hand-overs it is in",
 		Long: "Needs run:write in the team. A queued run ends at once. A running one\n" +
 			"is asked to stop, and stops within about 15 seconds;\n" +
 			"`oa runs events` shows it end.\n\n" +
-			"    oa runs cancel platform 0b7c3e52-8a41-4f6d-9e2b-5c1a7d3f8e60",
+			"--chain stops the whole chain of hand-overs the run is in: every run of\n" +
+			"it at work is cancelled, and nothing more is handed over in it.\n\n" +
+			"    oa runs cancel platform 0b7c3e52-8a41-4f6d-9e2b-5c1a7d3f8e60\n" +
+			"    oa runs cancel platform 0b7c3e52-8a41-4f6d-9e2b-5c1a7d3f8e60 --chain",
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			api, err := opts.API(cmd.Context())
@@ -377,15 +387,23 @@ func newCancelCmd(opts *cli.Options) *cobra.Command {
 				return err
 			}
 
-			res, err := api.CancelRunWithResponse(cmd.Context(), team, id)
+			if chain {
+				return stopChain(cmd.Context(), opts, api, team, id)
+			}
+			res, err := api.CancelRunWithResponse(cmd.Context(), team, id, nil)
 			if err == nil && res.StatusCode() == http.StatusConflict {
 				return fmt.Errorf("the run has already finished — `oa runs get %s %s` shows how it ended",
 					args[0], id)
 			}
-			run, err := cli.Accepted(res, err)
+			body, err := cli.Accepted(res, err)
 			if err != nil {
 				return cli.Needs(err, writePermission)
 			}
+			r, err := body.AsRun()
+			if err != nil {
+				return fmt.Errorf("reading the cancelled run: %w", err)
+			}
+			run := &r
 
 			did := "cancelled"
 			if run.Status != client.RunStatusCancelled {
@@ -401,6 +419,41 @@ func newCancelCmd(opts *cli.Options) *cobra.Command {
 			return nil
 		},
 	}
+	cmd.Flags().BoolVar(&chain, "chain", false, "stop the whole chain of hand-overs the run is in")
+	return cmd
+}
+
+// stopChain stops the chain of hand-overs run is in, and says how many of
+// its runs it ended.
+func stopChain(ctx context.Context, opts *cli.Options, api *client.ClientWithResponses, team, run uuid.UUID) error {
+	yes := true
+	res, err := api.CancelRunWithResponse(ctx, team, run, &client.CancelRunParams{Chain: &yes})
+	if err == nil {
+		switch res.StatusCode() {
+		case http.StatusConflict:
+			return errors.New("the chain has nothing running: its runs have all ended")
+		case http.StatusBadRequest:
+			return errors.New("this run was not handed over and hands nothing on: cancel it without --chain")
+		}
+	}
+	body, err := cli.Accepted(res, err)
+	if err != nil {
+		return cli.Needs(err, writePermission)
+	}
+	stopped, err := body.AsChainStopped()
+	if err != nil {
+		return fmt.Errorf("reading the stopped chain: %w", err)
+	}
+	runs := "runs"
+	if len(stopped.Ended) == 1 {
+		runs = "run"
+	}
+	return opts.Out.Print(stopped, printer.Options{
+		Table: func(table *printer.Table) {
+			table.Row(opts.Styles.OK.Render("stopped"), "chain of "+run.String(),
+				opts.Styles.Muted.Render(strconv.Itoa(len(stopped.Ended))+" "+runs+" ended"))
+		},
+	})
 }
 
 func parseRun(args []string) (uuid.UUID, error) {
@@ -476,6 +529,7 @@ func printRun(opts *cli.Options, r *client.Run, did, teamRef string) error {
 			if view.Background {
 				table.Row("background", "started in the background by its parent", "")
 			}
+			chainRows(table, opts, view, teamRef)
 			table.Row("input", cli.Safe(view.Input), "")
 			if view.Error != nil {
 				table.Row("error", opts.Styles.Err.Render(cli.Safe(*view.Error)), "")
@@ -595,4 +649,34 @@ func budgetCell(opts *cli.Options, spent, budget int64) string {
 		return opts.Styles.Warn.Render(cell + ", nearly spent")
 	}
 	return cell
+}
+
+// chainRows say who handed the run over and the chain it is in: its path,
+// its place, its budget, and whether it was stopped. Nothing for a run in no
+// chain.
+func chainRows(table *printer.Table, opts *cli.Options, v runView, teamRef string) {
+	if v.HandedOverBy != nil {
+		hint := ""
+		if v.HandedOverBy.RunID != nil {
+			hint = opts.Styles.Muted.Render("oa runs get " + cli.Safe(teamRef) + " " + v.HandedOverBy.RunID.String())
+		}
+		place := ""
+		if v.Chain != nil {
+			place = fmt.Sprintf(", hand-over %d of %d", v.Chain.Hop, v.Chain.MaxHandovers)
+		}
+		table.Row("handed over", "by "+cli.Safe(v.HandedOverBy.Agent)+place, hint)
+	}
+	if v.Chain == nil {
+		return
+	}
+	path := make([]string, len(v.Chain.Path))
+	for i, p := range v.Chain.Path {
+		path[i] = cli.Safe(p)
+	}
+	stopped := ""
+	if v.Chain.StoppedAt != nil {
+		stopped = opts.Styles.Muted.Render("stopped " + v.Chain.StoppedAt.Format(stampLayout))
+	}
+	table.Row("chain", strings.Join(path, " → "), stopped)
+	table.Row("chain budget", budgetCell(opts, v.Chain.Spent, v.Chain.Budget), opts.Styles.Muted.Render("shared by the chain"))
 }

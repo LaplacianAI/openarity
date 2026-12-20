@@ -56,6 +56,36 @@ type run struct {
 	// it; given on a single run's read only, and absent until there is one.
 	Outcome    *outcomeView  `json:"outcome,omitempty"`
 	MyFeedback *feedbackView `json:"my_feedback,omitempty"`
+	// Chain is the chain of hand-overs the run is in, and HandedOverBy the
+	// run that handed it over; given on a single run's read, null when it
+	// is in none.
+	Chain        *chainView    `json:"chain,omitempty"`
+	HandedOverBy *handedOverBy `json:"handed_over_by,omitempty"`
+}
+
+// chainView is a chain as a run in it reads it: its id, the run's place in
+// it (0 the run it began with), its limit, the agents it went through in
+// order, what it has spent of its budget, and when it was stopped.
+type chainView struct {
+	ID           uuid.UUID  `json:"id"`
+	Hop          int32      `json:"hop"`
+	MaxHandovers int32      `json:"max_handovers"`
+	Path         []string   `json:"path"`
+	Spent        int64      `json:"spent"`
+	Budget       int64      `json:"budget"`
+	StoppedAt    *time.Time `json:"stopped_at"`
+}
+
+// handedOverBy is the run whose reply handed this one over, and its agent.
+type handedOverBy struct {
+	RunID *uuid.UUID `json:"run_id"`
+	Agent string     `json:"agent"`
+}
+
+// chainStopped is a stop's answer: the chain, and the runs it cancelled.
+type chainStopped struct {
+	Chain uuid.UUID   `json:"chain"`
+	Ended []uuid.UUID `json:"ended"`
 }
 
 type reply struct {

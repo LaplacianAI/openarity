@@ -248,6 +248,10 @@ type replyBody struct {
 	InReplyTo string `json:"in_reply_to,omitempty"`
 	Kind      string `json:"kind"`
 	Text      string `json:"text"`
+	// Agent is the agent that wrote it; HandedOverBy, the agent whose post
+	// handed it the work, when one did.
+	Agent        string `json:"agent,omitempty"`
+	HandedOverBy string `json:"handed_over_by,omitempty"`
 	// Approval is a prompt's requests (kind "approval"), for a receiver that
 	// draws its own controls: one with ask set is its person's to answer, by
 	// posting "yes <code>" or "no <code>" back as a message. Text already says
@@ -276,7 +280,10 @@ func (provider) Reply(
 		return nil, errors.New("custom: no signing secret")
 	}
 
-	b := replyBody{ID: out.ID, InReplyTo: out.InReplyTo, Kind: out.Kind, Text: out.Text, Approval: out.Prompt}
+	b := replyBody{
+		ID: out.ID, InReplyTo: out.InReplyTo, Kind: out.Kind, Text: out.Text, Approval: out.Prompt,
+		Agent: out.Agent, HandedOverBy: out.HandedOverBy,
+	}
 	if out.Surface != nil {
 		b.Surface = out.Surface.Message
 	}

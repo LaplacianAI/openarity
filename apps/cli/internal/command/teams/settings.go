@@ -33,6 +33,7 @@ var settingFlags = slices.Concat([]string{
 }, sandboxFlags, []string{
 	"browser", "browser-url", "browser-key-stdin", "no-browser-key",
 	"memory", "memory-user", "memory-max-chars", "memory-always-bytes", "memory-max-per-owner",
+	"handovers", "max-handovers",
 })
 
 // sandboxFlags are the ones that send a sandbox at all. Without any, the
@@ -132,6 +133,8 @@ type settingsFlags struct {
 	memoryMaxChars    int32
 	memoryAlwaysBytes int32
 	memoryMaxPerOwner int32
+	handovers         string
+	maxHandovers      int32
 
 	sandbox         string
 	sandboxURL      string
@@ -341,6 +344,10 @@ func newSettingsSetCmd(opts *cli.Options) *cobra.Command {
 		"the most bytes of one owner's always memories, which go in every prompt, 512 to 8192")
 	cmd.Flags().Int32Var(&f.memoryMaxPerOwner, "memory-max-per-owner", 0,
 		"the most memories one owner keeps (the team, an agent, a conversation, a person), 10 to 1000")
+	cmd.Flags().StringVar(&f.handovers, "handovers", "",
+		"on or off: whether agents may hand work to each other in a conversation; off, a tag is a mention")
+	cmd.Flags().Int32Var(&f.maxHandovers, "max-handovers", 0,
+		"how many hand-overs one chain takes, 1 to 20; a chain keeps the limit it began with")
 	return cmd
 }
 
@@ -474,6 +481,10 @@ func (f *settingsFlags) check(changed func(string) bool) error {
 		return fmt.Errorf("--memory-always-bytes is 512 to 8192, not %d", f.memoryAlwaysBytes)
 	case changed("memory-max-per-owner") && (f.memoryMaxPerOwner < 10 || f.memoryMaxPerOwner > 1000):
 		return fmt.Errorf("--memory-max-per-owner is 10 to 1000, not %d", f.memoryMaxPerOwner)
+	case changed("handovers") && f.handovers != "on" && f.handovers != "off":
+		return fmt.Errorf("--handovers takes on or off, not %q", f.handovers)
+	case changed("max-handovers") && (f.maxHandovers < 1 || f.maxHandovers > 20):
+		return fmt.Errorf("--max-handovers is 1 to 20, not %d", f.maxHandovers)
 	case changed("hub") && f.noHub:
 		return errors.New("--hub and --no-hub contradict each other")
 	case changed("hub") && strings.TrimSpace(f.hub) == "":
@@ -797,6 +808,7 @@ func printSettings(opts *cli.Options, s *client.TeamSettings) error {
 			printJudge(table, opts, s)
 			table.Row(label("compaction"), value(compactionLine(s)))
 			printMemory(table, opts, s)
+			printHandovers(table, opts, s)
 			if s.Hub == nil {
 				table.Row(label("hub"), muted("orchestrator (built in)"))
 			} else {
@@ -849,10 +861,15 @@ func (f *settingsFlags) applyMemory(changed func(string) bool, req *client.TeamS
 		{"memory-max-chars", &f.memoryMaxChars, &req.MemoryMaxChars},
 		{"memory-always-bytes", &f.memoryAlwaysBytes, &req.MemoryAlwaysBytes},
 		{"memory-max-per-owner", &f.memoryMaxPerOwner, &req.MemoryMaxPerOwner},
+		{"max-handovers", &f.maxHandovers, &req.MaxHandovers},
 	} {
 		if changed(v.flag) {
 			*v.to = v.from
 		}
+	}
+	if changed("handovers") {
+		on := f.handovers == "on"
+		req.Handovers = &on
 	}
 }
 
@@ -1104,4 +1121,22 @@ func compactionLine(s *client.TeamSettings) string {
 	}
 	return line + cli.Grouped(int64(s.CompactionTokensMin)) + " to " +
 		cli.Grouped(int64(s.CompactionTokensMax)) + " tokens, a tenth of the run's budget"
+}
+
+// printHandovers prints whether the team's agents hand work to each other,
+// and how many times a chain; nothing for a brain that predates hand-overs.
+func printHandovers(table *printer.Table, opts *cli.Options, s *client.TeamSettings) {
+	if s.Handovers == nil {
+		return
+	}
+	label, value := opts.Styles.Label.Render, opts.Styles.Value.Render
+	if !*s.Handovers {
+		table.Row(label("hand-overs"), opts.Styles.Muted.Render("off: a tag is a mention"))
+		return
+	}
+	most := "?"
+	if s.MaxHandovers != nil {
+		most = strconv.Itoa(int(*s.MaxHandovers))
+	}
+	table.Row(label("hand-overs"), value("on · "+most+" per chain"))
 }

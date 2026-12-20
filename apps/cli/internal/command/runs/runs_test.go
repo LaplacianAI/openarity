@@ -827,3 +827,59 @@ func TestGetJSONCarriesTheOutcome(t *testing.T) {
 		t.Errorf("outcome or my_feedback dropped: %v", got)
 	}
 }
+
+// --- chains of hand-overs ---
+
+// A handed-over run says who handed it over, its place in the chain, the
+// chain's path and its budget.
+func TestGetShowsTheChainARunIsIn(t *testing.T) {
+	handed := runJSON(runID, "succeeded", `,"chain":{"id":"`+sessionID+`","hop":1,"max_handovers":5,
+	  "path":["scout","ledger"],"spent":38200,"budget":1000000},
+	  "handed_over_by":{"run_id":"`+sessionID+`","agent":"scout"}`)
+	clitest.Routes(t, with("GET /teams/{id}/runs/{runID}", clitest.Reply{Status: http.StatusOK, Body: handed}))
+
+	out, err := clitest.Execute(t, commands, "runs", "get", "platform", runID)
+	if err != nil {
+		t.Fatalf("runs get: %v\n%s", err, out)
+	}
+	for _, want := range []string{
+		"handed over", "by scout, hand-over 1 of 5", "oa runs get platform " + sessionID,
+		"scout → ledger", "shared by the chain",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the run is missing %q:\n%s", want, out)
+		}
+	}
+}
+
+// --chain stops the run's chain, asked with chain=true, and says what it
+// ended; a run in no chain, and a chain with nothing running, say so.
+func TestCancelChainStopsTheChain(t *testing.T) {
+	script := clitest.Routes(t, with("POST /teams/{id}/runs/{runID}/cancel",
+		clitest.Reply{Status: http.StatusAccepted, Body: `{"chain":"` + sessionID + `","ended":["` + runID + `","` + sessionID + `"]}`}))
+
+	out, err := clitest.Execute(t, commands, "runs", "cancel", "platform", runID, "--chain")
+	if err != nil {
+		t.Fatalf("runs cancel --chain: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "stopped") || !strings.Contains(out, "2 runs ended") {
+		t.Errorf("the stop does not say what it ended:\n%s", out)
+	}
+	calls := script.All()
+	if len(calls) == 0 || !strings.Contains(calls[len(calls)-1].Query, "chain=true") {
+		t.Errorf("the cancel was not asked for the chain: %+v", calls)
+	}
+}
+
+func TestCancelChainSaysWhyItCannot(t *testing.T) {
+	for status, want := range map[int]string{
+		http.StatusBadRequest: "cancel it without --chain",
+		http.StatusConflict:   "the chain has nothing running",
+	} {
+		clitest.Routes(t, with("POST /teams/{id}/runs/{runID}/cancel", clitest.Reply{Status: status, Body: "no", ContentType: "text/plain"}))
+		_, err := clitest.Execute(t, commands, "runs", "cancel", "platform", runID, "--chain")
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("a %d = %v, want it to say %q", status, err, want)
+		}
+	}
+}

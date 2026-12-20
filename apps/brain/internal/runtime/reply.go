@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/surface"
 	"github.com/LaplacianAI/openarity/sdk/agent"
@@ -77,6 +78,11 @@ type replying struct {
 	// model's next reply meets it (opening.go). Set and read under the
 	// tree's saying lock, with the count and the event's write.
 	opened atomic.Pointer[openedLine]
+	// hand decides a reply's hand_to and its mentions (handover.go); nil
+	// where nothing is handed over, as in a replay. kickHandovers has the
+	// hand-over job deliver what a reply handed now.
+	hand          HandOvers
+	kickHandovers func(seq int32)
 }
 
 // openedLine is an opening the model has not yet been told of: the step it
@@ -100,18 +106,23 @@ func (r *replying) tool() agent.Tool {
 			"you work.",
 			repliesPerTree, keepReplies),
 		Schema: json.RawMessage(fmt.Sprintf(`{"type":"object","properties":{`+
-			`"text":{"type":"string","maxLength":%d,"description":"what to tell them, in a line or a few"}},`+
-			`"required":["text"],"additionalProperties":false}`, maxReply)),
+			`"text":{"type":"string","maxLength":%d,"description":"what to tell them, in a line or a few"},`+
+			`"hand_to":{"type":"array","maxItems":%d,"items":{"type":"string","maxLength":200},`+
+			`"description":"agents of your team to hand this work to, by name, when they are in this chat: `+
+			`each takes it up here, after you, as itself. Write them as @Name in text too. One that cannot `+
+			`take it here is only mentioned, and you are told why. Leave it out to only mention."}},`+
+			`"required":["text"],"additionalProperties":false}`, maxReply, gateway.MaxHandTo)),
 		Invoke: r.invoke,
 	}
 }
 
 func (r *replying) invoke(ctx context.Context, raw json.RawMessage) (string, error) {
 	var a struct {
-		Text string `json:"text"`
+		Text   string   `json:"text"`
+		HandTo []string `json:"hand_to"`
 	}
 	if err := json.Unmarshal(raw, &a); err != nil {
-		return "", fmt.Errorf("the arguments are not what %s takes, a text: %w", ReplyToolName, err)
+		return "", fmt.Errorf("the arguments are not what %s takes, a text and who to hand it to: %w", ReplyToolName, err)
 	}
 	if r.store == nil {
 		return "", errors.New("nothing was sent: this run has no conversation to tell")
@@ -143,10 +154,17 @@ func (r *replying) invoke(ctx context.Context, raw json.RawMessage) (string, err
 	if err != nil {
 		return "", err
 	}
-	if err := r.told(ctx, seq, text, nil); err != nil {
+	handing, err := r.handOff(ctx, seq, text, a.HandTo)
+	if err != nil {
 		return "", err
 	}
-	return "Sent. Carry on; your answer still comes at the end, without repeating this.", nil
+	if err := r.told(ctx, seq, handing.Text, nil); err != nil {
+		return "", err
+	}
+	if r.kickHandovers != nil && handedAny(handing.Handed) {
+		r.kickHandovers(seq)
+	}
+	return "Sent." + handedLines(handing.Handed) + " Carry on; your answer still comes at the end, without repeating this.", nil
 }
 
 // errOpened is a reply the opening already said, and errSaidAlready an
@@ -428,13 +446,16 @@ func (b *Builder) replyFor(run db.Run, l Lineage, reach db.GetReplyReachRow) (t 
 		return agent.Tool{}, false, nil
 	}
 	r := &replying{
-		store: b.replies, run: run, toChannel: !reach.Streamed, noChannel: reach.NoChannel,
+		store: b.replies, run: run, toChannel: !reach.Streamed, noChannel: reach.NoChannel, hand: b.handovers,
 		note: func(ctx context.Context, kind string, p any) (int32, error) {
 			return b.noteSeq(ctx, run.ID, l.Worker, kind, p)
 		},
 	}
 	if b.kickEvent != nil {
 		r.kick = func(seq int32) { b.kickEvent(run.ID, seq) }
+	}
+	if b.kickHandovers != nil {
+		r.kickHandovers = func(seq int32) { b.kickHandovers(run.ID, seq) }
 	}
 	if b.quiet != nil {
 		r.heard = func() { b.quiet.markHeard(run.RootRunID) }

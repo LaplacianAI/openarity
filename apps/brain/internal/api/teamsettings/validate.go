@@ -90,6 +90,9 @@ func validate(req settingsRequest, stored *db.TeamSetting, allow func(netip.Addr
 	if err := checkMemory(req); err != nil {
 		return err
 	}
+	if m := req.MaxHandovers; m != nil && (*m < minMaxHandovers || *m > maxMaxHandovers) {
+		return fmt.Errorf("max_handovers must be between %d and %d", minMaxHandovers, maxMaxHandovers)
+	}
 	if req.CompactionMessages < minCompaction || req.CompactionMessages > maxCompaction {
 		return fmt.Errorf("compaction_messages must be between %d and %d", minCompaction, maxCompaction)
 	}
@@ -564,6 +567,14 @@ const (
 	maxMemoryAlwaysBytes     = 8192
 	minMemoryMaxPerOwner     = 10
 	maxMemoryMaxPerOwner     = 1000
+)
+
+// The hand-overs per chain: the migration's checks and the API's
+// description hold the same.
+const (
+	defaultMaxHandovers = 5
+	minMaxHandovers     = 1
+	maxMaxHandovers     = 20
 )
 
 // checkMemory holds each memory number a request sends to its range.

@@ -670,7 +670,7 @@ func TestApprovingAsNewCarriesTheLastHoldersOwnConversations(t *testing.T) {
 func TestEveryForeignKeyToUsersIsCarried(t *testing.T) {
 	s := queryStore(t)
 	carriedCols := []string{
-		"approvals.decided_by", "approvals.requested_for", "improvement_proposals.decided_by",
+		"approvals.decided_by", "approvals.requested_for", "chains.stopped_by", "improvement_proposals.decided_by",
 		"improvement_proposals.reverted_by", "improvement_watches.cleared_by", "mcp_oauth_connections.connected_by",
 		"memories.changed_by", "memories.created_by", "memories.user_id", "memory_requests.user_id",
 		"messages.user_id", "proposals.applied_by", "questions.answered_by", "run_feedback.user_id",

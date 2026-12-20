@@ -144,6 +144,9 @@ func newRunJob(
 		// on the dashboard or the channel; a schedule's or watcher's never.
 		// Any run that reaches its person, an automation's too, asks them.
 		WithReplies(dbStore).
+		// A reply hands work to another agent of the team in its
+		// conversation, by each channel's own rule.
+		WithHandOvers(handing{store: dbStore, reg: registry}).
 		WithQuestions(dbStore).
 		// A run asks to remember something: queued, and sorted by the memory
 		// job.

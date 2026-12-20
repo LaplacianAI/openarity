@@ -55,6 +55,9 @@ type fakeStore struct {
 	delegatesErr   error
 	delegatesAsked [][]uuid.UUID
 	replies        map[uuid.UUID]db.ListRunRepliesRow
+	chainPath      []string
+	handedBy       map[uuid.UUID]db.HandoverOfRunRow
+	stoppedBy      *uuid.UUID
 	repliesErr     error
 	repliesAsked   [][]uuid.UUID
 	listed         []db.ListRunsBySessionParams
@@ -133,6 +136,46 @@ func (s *fakeStore) GetRunVisible(_ context.Context, arg db.GetRunVisibleParams)
 		return db.Run{}, pgx.ErrNoRows
 	}
 	return r, nil
+}
+
+// StopRunChain stops the run's chain: its live runs, in chainRuns, are
+// cancelled; a run in no chain, or one whose chain has none left, refuses.
+func (s *fakeStore) StopRunChain(ctx context.Context, run uuid.UUID, by *uuid.UUID, _ string) (db.Chain, []uuid.UUID, error) {
+	s.mu.Lock()
+	r := s.runs[run]
+	s.mu.Unlock()
+	if r.ChainID == nil {
+		return db.Chain{}, nil, db.ErrNoChain
+	}
+	var live []uuid.UUID
+	s.mu.Lock()
+	for id, x := range s.runs {
+		if x.ChainID != nil && *x.ChainID == *r.ChainID && x.ParentRunID == nil && x.FinishedAt == nil {
+			live = append(live, id)
+		}
+	}
+	s.mu.Unlock()
+	if len(live) == 0 {
+		return db.Chain{}, nil, db.ErrChainIdle
+	}
+	s.stoppedBy = by
+	for _, id := range live {
+		if _, err := s.RequestRunCancel(ctx, id); err != nil {
+			return db.Chain{}, nil, err
+		}
+	}
+	return db.Chain{ID: *r.ChainID}, live, nil
+}
+
+func (s *fakeStore) GetChainView(_ context.Context, id uuid.UUID) (db.GetChainViewRow, error) {
+	return db.GetChainViewRow{ID: id, MaxHandovers: 5, TokenBudget: 1000000, Path: s.chainPath}, nil
+}
+
+func (s *fakeStore) HandoverOfRun(_ context.Context, runID uuid.UUID) (db.HandoverOfRunRow, error) {
+	if h, ok := s.handedBy[runID]; ok {
+		return h, nil
+	}
+	return db.HandoverOfRunRow{}, pgx.ErrNoRows
 }
 
 func (s *fakeStore) RequestRunCancel(_ context.Context, id uuid.UUID) (db.Run, error) {

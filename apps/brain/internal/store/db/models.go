@@ -158,6 +158,18 @@ type Bot struct {
 	UpdatedAt   time.Time
 }
 
+type Chain struct {
+	ID           uuid.UUID
+	TeamID       uuid.UUID
+	SessionID    uuid.UUID
+	StartedByRun *uuid.UUID
+	MaxHandovers int32
+	TokenBudget  int32
+	StoppedAt    *time.Time
+	StoppedBy    *uuid.UUID
+	CreatedAt    time.Time
+}
+
 type Channel struct {
 	ID              uuid.UUID
 	TeamID          uuid.UUID
@@ -261,6 +273,25 @@ type GraphOutbox struct {
 	CreatedAt     time.Time
 	Attempts      int32
 	LastAttemptAt *time.Time
+}
+
+type Handover struct {
+	ID        uuid.UUID
+	ChainID   uuid.UUID
+	TeamID    uuid.UUID
+	SessionID uuid.UUID
+	FromRunID *uuid.UUID
+	EventSeq  int32
+	FromAgent string
+	ToAgentID uuid.UUID
+	ToBotID   *uuid.UUID
+	Hop       int32
+	Text      string
+	State     string
+	RunID     *uuid.UUID
+	Reason    *string
+	CreatedAt time.Time
+	DoneAt    *time.Time
 }
 
 type ImprovementProposal struct {
@@ -716,6 +747,8 @@ type Run struct {
 	Background        bool
 	ToldAt            *time.Time
 	BotID             *uuid.UUID
+	ChainID           *uuid.UUID
+	ChainHop          *int32
 }
 
 type RunDigest struct {
@@ -850,6 +883,13 @@ type Session struct {
 	AgentID       *uuid.UUID
 }
 
+type SessionBot struct {
+	SessionID uuid.UUID
+	BotID     uuid.UUID
+	FirstSeen time.Time
+	LastSeen  time.Time
+}
+
 type Skill struct {
 	ID            uuid.UUID
 	TeamID        uuid.UUID
@@ -955,6 +995,8 @@ type TeamSetting struct {
 	MemoryAlwaysBytes             int32
 	MemoryMaxPerOwner             int32
 	SandboxOwnImage               *string
+	Handovers                     bool
+	MaxHandovers                  int32
 }
 
 type User struct {

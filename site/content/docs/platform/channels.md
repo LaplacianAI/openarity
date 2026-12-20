@@ -656,6 +656,59 @@ the times it works, and only while its token budget has room for one beside
 its own answer; each is counted in the budget and among the ten things it
 says.
 
+### Handing work to another agent
+
+In a chat where several of the team's agents can answer, one can hand work to
+another: its `reply` names the other agent in `hand_to`, and writes
+`@Ledger` in its words. Ledger takes it up in the same conversation, as its
+own bot, having caught up on what was said, and its answer follows. Scout is
+not kept waiting: a hand-over is not a delegation, and Scout carries on or
+ends.
+
+```text
+priya  @scout find the unpaid Globex invoices from November
+scout  Found 4, 18,400 € in all. @Ledger please send each a reminder.
+ledger Sent reminders for all 4 Globex invoices.
+```
+
+Whether a name is handed over is the same rule on every channel. Each channel
+says only whether the agent can answer in this conversation:
+
+| Channel | Handed over when |
+| --- | --- |
+| Slack | a thread or group chat with the agent's app in it |
+| Telegram | a group or topic with the agent's bot in it |
+| WhatsApp | a group, the agent having a word on the channel's number |
+| Custom webhook | always: each reply names the agent that wrote it (`agent`, and `handed_over_by` on the run handed the work) |
+| Dashboard | always: any agent of the team can answer there |
+
+An agent's bot is in a chat once the platform has sent it a message of that
+chat. Anything else is a mention: the words go out as written, nothing
+starts, and the agent is told why ("ledger's bot is not in this chat"), so it
+can delegate instead. An `@Name` of an agent, or of the one person with that
+name and an account on the channel, is written as the platform's own mention.
+A post by one of the channel's own bots, which the platform sends back through
+the others, is dropped before it is stored.
+
+**Chains.** What is handed on from one person's message is a chain. It takes
+5 hand-overs, a tag back included; the next is a mention, and the chat is
+told "Stopped after 5 hand-overs, so Ledger was not asked. Reply here to
+carry on.". The chain shares its first run's token budget: a run handed over
+starts with what is left, and a hand-over with nothing left is refused. Only
+the agent answering the chat hands over; a delegate's tag is a mention.
+
+**Stopping.** Someone who may start runs stops a chain by sending `stop` to
+any of the chat's bots while the chain is at work, or with
+`oa runs cancel <team> <run> --chain` (`POST
+/teams/{id}/runs/{runID}/cancel?chain=true`). Every run of the chain at work
+is cancelled, nothing more is handed over, and the chat is told who stopped
+it. With no chain at work, `stop` is an ordinary message.
+
+**The setting.** A team turns hand-overs off, or changes how many a chain
+takes (1 to 20), with `oa teams settings set <team> --handovers off` or
+`--max-handovers 8`. Off, every tag is a mention. A chain keeps the limit it
+began with.
+
 ### Asking you something
 
 A run that needs something only you can give (a choice that is yours, or

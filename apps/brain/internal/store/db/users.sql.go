@@ -64,6 +64,8 @@ WITH messages_ AS (
     WHERE $2::uuid IN (decided_by, reverted_by)
 ), improvement_watches_ AS (
     UPDATE improvement_watches SET cleared_by = $1::uuid WHERE cleared_by = $2::uuid
+), chains_ AS (
+    UPDATE chains SET stopped_by = $1::uuid WHERE stopped_by = $2::uuid
 )
 UPDATE mcp_oauth_connections SET connected_by = $1::uuid WHERE connected_by = $2::uuid
 `
