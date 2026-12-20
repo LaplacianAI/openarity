@@ -12177,8 +12177,9 @@ components:
         untold:
           type: boolean
           description: >-
-            The chain is stopped, but its chat could not be told so; a stop
-            sent again has nothing left to stop and tells it nothing
+            The chain is stopped, but its chat could not be told so; with
+            part_way unset, a stop sent again has nothing left to stop (409)
+            and tells it nothing
 
     Run:
       type: object

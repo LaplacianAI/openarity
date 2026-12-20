@@ -251,10 +251,17 @@ func (i *Inbox) follow(ctx context.Context, ch Channel, m Delivery, out outcome)
 		// a stop sent again finishes. A chain found idle meanwhile (its last
 		// run ended between the message and the stop) had nothing to stop,
 		// and is told nothing. A stop that failed before its line, or whose
-		// line failed, is logged as an error.
-		if _, err := i.chains.StopChainRuns(ctx, *out.stopChain, &by, out.stopWho); err != nil &&
-			!errors.Is(err, db.ErrChainIdle) {
+		// line failed, is logged as an error: part-way, a stop sent again
+		// finishes it; only its line failing, the chain is stopped and the
+		// chat was not told, which a stop sent again cannot tell it.
+		switch _, err := i.chains.StopChainRuns(ctx, *out.stopChain, &by, out.stopWho); {
+		case err == nil, errors.Is(err, db.ErrChainIdle):
+		case errors.Is(err, db.ErrStopPartWay):
 			i.logger.ErrorContext(ctx, "chain stop incomplete; a stop sent again finishes it", "chain", *out.stopChain, "err", err)
+		case errors.Is(err, db.ErrStopUntold):
+			i.logger.ErrorContext(ctx, "chain stopped, chat not told", "chain", *out.stopChain, "err", err)
+		default:
+			i.logger.ErrorContext(ctx, "chain not stopped; a stop sent again tries again", "chain", *out.stopChain, "err", err)
 		}
 	}
 	switch {

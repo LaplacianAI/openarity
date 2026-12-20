@@ -97,7 +97,7 @@ func (q *Queries) ChainHandovers(ctx context.Context, chainID uuid.UUID) (ChainH
 
 const chainLastRun = `-- name: ChainLastRun :one
 SELECT id FROM runs WHERE chain_id = $1::uuid AND parent_run_id IS NULL
-ORDER BY created_at DESC LIMIT 1
+ORDER BY created_at DESC, id LIMIT 1
 `
 
 // The newest top-level run of a chain, for its stop line when none is at

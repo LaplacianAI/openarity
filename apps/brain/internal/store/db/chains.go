@@ -29,7 +29,7 @@ var ErrChainIdle = errors.New("the chain has nothing left to stop")
 
 // ErrStopUntold is a stop that did all it was asked but could not tell the
 // chat: the chain is stopped, and a stop sent again finds nothing to stop.
-var ErrStopUntold = errors.New("the chat could not be told the chain stopped")
+var ErrStopUntold = errors.New("the chat was not told")
 
 // ErrStopPartWay is a stop that could not ask one of its chain's runs: the
 // chain is stopped, and a stop sent again asks the rest.

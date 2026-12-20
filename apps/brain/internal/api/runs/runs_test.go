@@ -2093,3 +2093,29 @@ func TestAChainStopThatFailedIsAServerError(t *testing.T) {
 		t.Errorf("status %d, body %s; want a 500 that leaks nothing", rec.Code, rec.Body)
 	}
 }
+
+// A stop part-way and untold says both; one whose untold error carries a
+// missing row is still a stop, not a 404.
+func TestAChainStopSaysEachWayItFellShort(t *testing.T) {
+	for name, c := range map[string]struct {
+		err  error
+		want []string
+	}{
+		"both":        {errors.Join(fmt.Errorf("a: %w", db.ErrStopPartWay), fmt.Errorf("b: %w", db.ErrStopUntold)), []string{`"part_way":true`, `"untold":true`}},
+		"untold, row": {fmt.Errorf("line: %w: %w", db.ErrStopUntold, pgx.ErrNoRows), []string{`"untold":true`}},
+	} {
+		w := newWorld(t)
+		r := w.run(w.session("group", nil), "queued")
+		w.chained(r)
+		w.store.stopErr = c.err
+		rec := w.call(t, w.me, http.MethodPost, w.one(r.ID)+"/cancel?chain=true", nil)
+		if rec.Code != http.StatusAccepted {
+			t.Errorf("%s: status %d, want 202", name, rec.Code)
+		}
+		for _, want := range c.want {
+			if !strings.Contains(rec.Body.String(), want) {
+				t.Errorf("%s: body %s, want %s", name, rec.Body, want)
+			}
+		}
+	}
+}

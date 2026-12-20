@@ -1075,6 +1075,64 @@ func TestAStopWhoseLineFailsIsStillAStop(t *testing.T) {
 	if stop.Chain.StoppedAt == nil || len(stop.Asked) != 1 || stop.Refused != 1 {
 		t.Errorf("stop %+v, want the chain stopped, Scout asked, the hand-over called off", stop)
 	}
+	w.exec(t, `DROP TRIGGER refuse_chain_lines ON replies`)
+	if _, err := w.store.StopRunChain(t.Context(), w.run, &w.user, "Priya"); !errors.Is(err, db.ErrChainIdle) {
+		t.Errorf("the stop sent again = %v, want nothing left to stop", err)
+	}
+	if n := w.count(t, "replies WHERE kind = 'chain'"); n != 0 {
+		t.Errorf("%d chain lines, want none: the chat stays untold", n)
+	}
+}
+
+// A stop that could neither ask a run nor tell the chat is both part-way
+// and untold.
+func TestAStopPartWayAndUntoldIsBoth(t *testing.T) {
+	w := newHandWorld(t, "group", true)
+	w.post(t, w.run, 2, "@ledger one", "ledger")
+	w.exec(t, `CREATE FUNCTION refuse_cancel() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN IF NEW.cancel_requested_at IS NOT NULL AND OLD.cancel_requested_at IS NULL THEN RAISE EXCEPTION 'no cancel'; END IF; RETURN NEW; END $$`)
+	w.exec(t, `CREATE TRIGGER refuse_cancel BEFORE UPDATE ON runs FOR EACH ROW EXECUTE FUNCTION refuse_cancel()`)
+	w.exec(t, `CREATE FUNCTION refuse_chain_lines() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN IF NEW.kind = 'chain' THEN RAISE EXCEPTION 'no lines'; END IF; RETURN NEW; END $$`)
+	w.exec(t, `CREATE TRIGGER refuse_chain_lines BEFORE INSERT ON replies FOR EACH ROW EXECUTE FUNCTION refuse_chain_lines()`)
+	_, err := w.store.StopRunChain(t.Context(), w.run, &w.user, "Priya")
+	if !errors.Is(err, db.ErrStopPartWay) || !errors.Is(err, db.ErrStopUntold) {
+		t.Errorf("the stop = %v, want part-way and untold", err)
+	}
+}
+
+// A stop goes on once committed though its caller has gone: every run is
+// asked and the chat told.
+func TestAStopOutlivesItsCaller(t *testing.T) {
+	w := newHandWorld(t, "group", true)
+	w.post(t, w.run, 2, "@ledger one", "ledger")
+	// Each run's ask takes a while, and the caller goes while it is in
+	// flight: once the stop has committed.
+	w.exec(t, `CREATE FUNCTION slow_cancel() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN IF NEW.cancel_requested_at IS NOT NULL AND OLD.cancel_requested_at IS NULL THEN PERFORM pg_sleep(0.5); END IF; RETURN NEW; END $$`)
+	w.exec(t, `CREATE TRIGGER slow_cancel BEFORE UPDATE ON runs FOR EACH ROW EXECUTE FUNCTION slow_cancel()`)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() {
+		defer cancel()
+		for range 200 {
+			var stopped bool
+			if err := w.raw.QueryRow(t.Context(), `SELECT stopped_at IS NOT NULL FROM chains`).Scan(&stopped); err != nil || stopped {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}()
+	if _, err := w.store.StopRunChain(ctx, w.run, &w.user, "Priya"); err != nil {
+		t.Fatalf("a stop whose caller went after it committed: %v", err)
+	}
+	var asked bool
+	if err := w.raw.QueryRow(t.Context(), `SELECT cancel_requested_at IS NOT NULL FROM runs WHERE id = $1`, w.run).Scan(&asked); err != nil || !asked {
+		t.Errorf("the run was not asked (%v)", err)
+	}
+	if n := w.count(t, "replies WHERE kind = 'chain'"); n != 1 {
+		t.Errorf("%d chain lines, want 1", n)
+	}
 }
 
 // A stop's line goes as the newest run of the chain at work.
@@ -1094,5 +1152,19 @@ func TestAStopsLineGoesAsTheNewestRun(t *testing.T) {
 	}
 	if on != ids[0] {
 		t.Errorf("the line went as run %s, want Ledger's, the newest (%s)", on, ids[0])
+	}
+}
+
+// A reply written again in a chain that reads no limit of its own (the
+// root's chain gone) is told the team's.
+func TestAReplyWrittenAgainWithNoChainIsToldTheTeamsLimit(t *testing.T) {
+	w := newHandWorld(t, "group", true)
+	w.exec(t, `INSERT INTO team_settings (team_id, max_handovers) VALUES ($1, 7)`, w.team)
+	w.post(t, w.run, 2, "@ledger one", "ledger")
+	w.exec(t, `UPDATE chains SET max_handovers = 3`)
+	w.exec(t, `UPDATE runs SET chain_id = NULL, chain_hop = NULL WHERE id = $1`, w.run)
+	again := w.post(t, w.run, 2, "@ledger one", "ledger")
+	if again.Outcomes[0].State != gateway.OutcomePending || again.Outcomes[0].Limit != 7 {
+		t.Errorf("again with no chain = %+v, want pending at the team's limit 7", again.Outcomes)
 	}
 }

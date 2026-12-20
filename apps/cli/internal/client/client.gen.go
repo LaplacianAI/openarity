@@ -3048,7 +3048,7 @@ type ChainStopped struct {
 	// PartWay A run of the chain could not be asked to stop; the chain is stopped, and the stop sent again asks the rest
 	PartWay bool `json:"part_way" yaml:"part_way"`
 
-	// Untold The chain is stopped, but its chat could not be told so; a stop sent again has nothing left to stop and tells it nothing
+	// Untold The chain is stopped, but its chat could not be told so; with part_way unset, a stop sent again has nothing left to stop (409) and tells it nothing
 	Untold bool `json:"untold" yaml:"untold"`
 }
 

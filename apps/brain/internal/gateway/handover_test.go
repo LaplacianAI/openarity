@@ -2,11 +2,13 @@ package gateway
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"math"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -133,11 +135,12 @@ func TestStopIsTheWordAlone(t *testing.T) {
 type stopper struct {
 	ids []uuid.UUID
 	who []string
+	err error
 }
 
 func (s *stopper) StopChainRuns(_ context.Context, id uuid.UUID, _ *uuid.UUID, who string) (db.ChainStop, error) {
 	s.ids, s.who = append(s.ids, id), append(s.who, who)
-	return db.ChainStop{Chain: db.Chain{ID: id}}, nil
+	return db.ChainStop{Chain: db.Chain{ID: id}}, s.err
 }
 
 // "stop" in a chat whose chain is at work stops the chain, said to be the
@@ -210,5 +213,47 @@ func TestAChainsBudgetFitsItsColumn(t *testing.T) {
 		if got := chainBudget(in); got != want {
 			t.Errorf("chainBudget(%d) = %d, want %d", in, got, want)
 		}
+	}
+}
+
+// A chat's stop that fell short is logged for what it was: part-way, which
+// a stop sent again finishes; untold, which it cannot; any other failure;
+// and nothing for a chain found idle.
+func TestAChatStopThatFellShortIsLoggedForWhatItWas(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"part-way", fmt.Errorf("x: %w", db.ErrStopPartWay), "a stop sent again finishes it"},
+		{"untold", fmt.Errorf("x: %w", db.ErrStopUntold), "chain stopped, chat not told"},
+		{"failed", errors.New("boom"), "chain not stopped"},
+		{"idle", db.ErrChainIdle, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			a := newAnswering()
+			st := &stopper{err: c.err}
+			a.inbox.StoppingChains(st)
+			if err := a.deliver(t, delivery("m-1", "find the unpaid invoices")); err != nil {
+				t.Fatal(err)
+			}
+			session := a.store.created[0].SessionID
+			a.store.chains = map[uuid.UUID]db.Chain{session: {ID: uuid.New(), SessionID: session}}
+			if err := a.deliver(t, delivery("m-2", "stop")); err != nil {
+				t.Fatal(err)
+			}
+			logged := a.log.String()
+			if c.want == "" {
+				if strings.Contains(logged, "level=ERROR") {
+					t.Errorf("an idle chain logged an error:\n%s", logged)
+				}
+				return
+			}
+			if !strings.Contains(logged, c.want) {
+				t.Errorf("logged\n%s\nwant %q", logged, c.want)
+			}
+		})
 	}
 }

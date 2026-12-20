@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
@@ -371,7 +372,8 @@ func newCancelCmd(opts *cli.Options) *cobra.Command {
 			"--chain stops the whole chain of hand-overs the run is in: every run of\n" +
 			"it at work is asked to stop as above, every hand-over still on its way\n" +
 			"is called off, and nothing more is handed over in it. A stop left part-way\n" +
-			"(a run it could not ask) is finished by sending it again.\n\n" +
+			"(a run it could not ask) prints what it did and exits non-zero; sending it\n" +
+			"again finishes it.\n\n" +
 			"    oa runs cancel platform 0b7c3e52-8a41-4f6d-9e2b-5c1a7d3f8e60\n" +
 			"    oa runs cancel platform 0b7c3e52-8a41-4f6d-9e2b-5c1a7d3f8e60 --chain",
 		Args: cobra.ExactArgs(2),
@@ -431,17 +433,8 @@ func stopChain(ctx context.Context, opts *cli.Options, api *client.ClientWithRes
 	yes := true
 	res, err := api.CancelRunWithResponse(ctx, team, run, &client.CancelRunParams{Chain: &yes})
 	if err == nil {
-		switch res.StatusCode() {
-		case http.StatusConflict:
-			return errors.New("nothing left to stop: every run of the chain ended or was already asked to stop, and nothing is left to hand over")
-		case http.StatusBadRequest:
-			return errors.New("this run was not handed over and hands nothing on: cancel it without --chain")
-		case http.StatusNotFound:
-			return fmt.Errorf("no run %s in this team — `oa runs list` shows them", run)
-		}
-		if res.StatusCode() >= http.StatusInternalServerError {
-			return fmt.Errorf("the stop may not have run (%d: %s) — `oa runs get` shows the chain; send the same command again to retry",
-				res.StatusCode(), strings.TrimSpace(string(res.Body)))
+		if err := chainStopRefusal(res.StatusCode(), res.Body, run); err != nil {
+			return err
 		}
 	}
 	body, err := cli.Accepted(res, err)
@@ -464,15 +457,52 @@ func stopChain(ctx context.Context, opts *cli.Options, api *client.ClientWithRes
 	}); err != nil {
 		return err
 	}
-	switch {
-	case stopped.PartWay:
+	if stopped.Untold {
+		opts.Out.Note(opts.Styles.Muted.Render("the chain is stopped, but its chat could not be told"))
+	}
+	if stopped.PartWay {
 		// Printed, then an error: a script that goes on after the stop
 		// must not take one left part-way for done.
 		return errors.New("a run of the chain could not be asked to stop — send the same command again to finish it")
-	case stopped.Untold:
-		opts.Out.Note(opts.Styles.Muted.Render("the chain is stopped, but its chat could not be told"))
 	}
 	return nil
+}
+
+// chainStopRefusal is what a stop's answer says went wrong, nil for one to
+// read as a stop.
+func chainStopRefusal(status int, body []byte, run uuid.UUID) error {
+	switch {
+	case status == http.StatusConflict:
+		return errors.New("nothing left to stop: every run of the chain ended or was already asked to stop, and nothing is left to hand over")
+	case status == http.StatusBadRequest:
+		return errors.New("this run was not handed over and hands nothing on: cancel it without --chain")
+	case status == http.StatusNotFound:
+		return fmt.Errorf("no run %s in this team — `oa runs list` shows them", run)
+	case status >= http.StatusInternalServerError:
+		said := ""
+		if text := shownBody(body); text != "" {
+			said = ": " + text
+		}
+		return fmt.Errorf("the stop may not have run (%d%s) — `oa runs get` shows the chain; send the same command again to retry", status, said)
+	}
+	return nil
+}
+
+// shownBody is a server's answer as a terminal is shown it: one line, no
+// control characters, 200 characters at most.
+func shownBody(body []byte) string {
+	const most = 200
+	text := strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, string(body))
+	text = strings.Join(strings.Fields(text), " ")
+	if r := []rune(text); len(r) > most {
+		text = string(r[:most]) + "…"
+	}
+	return text
 }
 
 // stopSummary is what a chain's stop did, in the row's few words: runs

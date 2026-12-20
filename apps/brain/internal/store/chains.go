@@ -46,13 +46,41 @@ func (s *Store) StopRunChain(ctx context.Context, run uuid.UUID, by *uuid.UUID, 
 // delivery holds is skipped, not waited for: the delivery reads the chain
 // stopped once this commits, and refuses it.
 func (s *Store) StopChainRuns(ctx context.Context, id uuid.UUID, by *uuid.UUID, who string) (db.ChainStop, error) {
-	var chain db.Chain
-	var live []uuid.UUID
-	var lineRun uuid.UUID
-	var refused int64
+	st, err := s.stopInTx(ctx, id, by, who)
+	if err != nil {
+		return db.ChainStop{}, err
+	}
+	// The stop is committed: what follows is done for it whatever becomes
+	// of the caller, so a client gone mid-stop leaves no run unasked.
+	ctx = context.WithoutCancel(ctx)
+	asked, failed := s.askRuns(ctx, st.live)
+	stop := db.ChainStop{Chain: st.chain, Asked: asked, Refused: st.refused}
+	line := StoppedChainLine(st.who, len(asked), len(failed), st.refused)
+	if _, err := s.InsertChainLine(ctx, db.InsertChainLineParams{RunID: st.lineRun, Text: line}); err != nil {
+		failed = append(failed, fmt.Errorf("chain line: %w: %w", db.ErrStopUntold, err))
+	}
+	return stop, errors.Join(failed...)
+}
+
+// stopped is a chain's stop as its transaction committed it: what it has
+// at work to ask, what it called off, the run its line goes as, and the
+// stopper's name as the chat is told it.
+type stopped struct {
+	chain   db.Chain
+	live    []uuid.UUID
+	lineRun uuid.UUID
+	refused int64
+	who     string
+}
+
+// stopInTx is StopChainRuns' transaction: the stopper, then the
+// conversation, held; the chain read idle or stopped, and what it still had
+// to hand over called off.
+func (s *Store) stopInTx(ctx context.Context, id uuid.UUID, by *uuid.UUID, who string) (stopped, error) {
+	var st stopped
 	err := s.InTx(ctx, func(q *db.Queries) error {
 		var err error
-		if chain, err = q.GetChain(ctx, id); err != nil {
+		if st.chain, err = q.GetChain(ctx, id); err != nil {
 			return fmt.Errorf("read chain %s: %w", id, err)
 		}
 		// The stopper first, then the conversation (members.go): the stop
@@ -66,57 +94,51 @@ func (s *Store) StopChainRuns(ctx context.Context, id uuid.UUID, by *uuid.UUID, 
 				return fmt.Errorf("hold who stops chain %s: %w", id, err)
 			}
 		}
-		if _, err := q.LockSession(ctx, chain.SessionID); err != nil {
+		if _, err := q.LockSession(ctx, st.chain.SessionID); err != nil {
 			return fmt.Errorf("hold the conversation of chain %s: %w", id, err)
 		}
-		if live, err = q.ChainLiveRuns(ctx, id); err != nil {
+		if st.live, err = q.ChainLiveRuns(ctx, id); err != nil {
 			return fmt.Errorf("read what chain %s has at work: %w", id, err)
 		}
 		pending, err := q.ChainPending(ctx, id)
 		if err != nil {
 			return fmt.Errorf("read what chain %s has to hand over: %w", id, err)
 		}
-		if len(live) == 0 && pending == 0 {
+		if len(st.live) == 0 && pending == 0 {
 			return db.ErrChainIdle
 		}
-		switch chain, err = q.StopChain(ctx, db.StopChainParams{ID: id, By: by}); {
+		switch st.chain, err = q.StopChain(ctx, db.StopChainParams{ID: id, By: by}); {
 		case errors.Is(err, pgx.ErrNoRows):
 			// Stopped already, by someone else a moment ago: its runs are
-			// still asked below, as this stop asked.
-			if chain, err = q.GetChain(ctx, id); err != nil {
+			// still asked after, as this stop asked.
+			if st.chain, err = q.GetChain(ctx, id); err != nil {
 				return fmt.Errorf("read chain %s: %w", id, err)
 			}
 		case err != nil:
 			return fmt.Errorf("stop chain %s: %w", id, err)
 		}
-		if refused, err = q.RefuseChainHandovers(ctx, db.RefuseChainHandoversParams{ChainID: id, Reason: "the chain was stopped"}); err != nil {
+		if st.refused, err = q.RefuseChainHandovers(ctx, db.RefuseChainHandoversParams{ChainID: id, Reason: "the chain was stopped"}); err != nil {
 			return fmt.Errorf("refuse what chain %s still had to hand over: %w", id, err)
 		}
-		if len(live) > 0 {
-			lineRun = live[0]
-		} else if lineRun, err = q.ChainLastRun(ctx, id); err != nil {
+		// ChainLiveRuns is newest first, so the line goes as the run the
+		// chain is at; with none at work, as its newest run.
+		if len(st.live) > 0 {
+			st.lineRun = st.live[0]
+		} else if st.lineRun, err = q.ChainLastRun(ctx, id); err != nil {
 			return fmt.Errorf("find a run of chain %s to say it stopped as: %w", id, err)
 		}
-		if who == "" && by != nil {
-			if who, err = q.StopperName(ctx, *by); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		st.who = who
+		if st.who == "" && by != nil {
+			if st.who, err = q.StopperName(ctx, *by); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 				return fmt.Errorf("read who stopped chain %s: %w", id, err)
 			}
 		}
 		// Whoever set it, a name goes to the chat as text: never a line
 		// break, a control character or a mention of everyone.
-		who = db.Shown(who)
+		st.who = db.Shown(st.who)
 		return nil
 	})
-	if err != nil {
-		return db.ChainStop{}, err
-	}
-	asked, failed := s.askRuns(ctx, live)
-	stop := db.ChainStop{Chain: chain, Asked: asked, Refused: refused}
-	line := StoppedChainLine(who, len(asked), len(failed), refused)
-	if _, err := s.InsertChainLine(ctx, db.InsertChainLineParams{RunID: lineRun, Text: line}); err != nil {
-		failed = append(failed, fmt.Errorf("tell the chat the chain stopped: %w: %w", db.ErrStopUntold, err))
-	}
-	return stop, errors.Join(failed...)
+	return st, err
 }
 
 // askRuns asks each of a stopped chain's runs to stop, whatever became of

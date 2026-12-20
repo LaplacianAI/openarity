@@ -270,7 +270,7 @@ SELECT coalesce(name, '')::text FROM users WHERE id = sqlc.arg('id')::uuid;
 -- work (a stop that refused only what was still to be handed over).
 -- name: ChainLastRun :one
 SELECT id FROM runs WHERE chain_id = sqlc.arg('chain_id')::uuid AND parent_run_id IS NULL
-ORDER BY created_at DESC LIMIT 1;
+ORDER BY created_at DESC, id LIMIT 1;
 
 -- name: GetChain :one
 SELECT * FROM chains WHERE id = sqlc.arg('id')::uuid;

@@ -215,6 +215,8 @@ func earlierOutcome(to string, was db.HandoverOfPostRow, limit int32) HandoverOu
 	return pendingOutcome(to, was.Hop, limit, was.ID)
 }
 
+// pendingOutcome is a hand-over made, pending its delivery, at hop of a
+// chain taking limit.
 func pendingOutcome(to string, hop, limit int32, id uuid.UUID) HandoverOutcome {
 	return HandoverOutcome{To: to, State: OutcomePending, Hop: hop, Limit: limit, ID: id}
 }
@@ -266,7 +268,7 @@ func (d *decider) decide(ctx context.Context, name string) (HandoverOutcome, err
 		return mentioned(name, fmt.Sprintf("%q is not an agent of this team", name)), nil
 	}
 	to := n.agent.Name
-	if h, ok, err := d.earlier(ctx, n, to); err != nil || ok {
+	if h, ok, err := d.earlier(ctx, n); err != nil || ok {
 		return h, err
 	}
 	if why := d.refusal(n); why != "" {
@@ -293,7 +295,8 @@ func (d *decider) decide(ctx context.Context, name string) (HandoverOutcome, err
 // before, if it made one (a reply written again): told before the chain's
 // stop or limit, which that hand-over may since have met. It is one read
 // on every name decided, a new hand-over's too, which finds no row.
-func (d *decider) earlier(ctx context.Context, n *named, to string) (HandoverOutcome, bool, error) {
+func (d *decider) earlier(ctx context.Context, n *named) (HandoverOutcome, bool, error) {
+	to := n.agent.Name
 	was, err := d.q.HandoverOfPost(ctx, db.HandoverOfPostParams{FromRunID: d.runID, EventSeq: d.seq, ToAgentID: n.agent.ID})
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
@@ -301,11 +304,16 @@ func (d *decider) earlier(ctx context.Context, n *named, to string) (HandoverOut
 	case err != nil:
 		return HandoverOutcome{}, false, fmt.Errorf("read the hand-over to %s made before: %w", to, err)
 	}
-	limit := d.c.MaxHandovers
+	return earlierOutcome(to, was, d.limit()), true, nil
+}
+
+// limit is the most hand-overs the post's chain takes: the chain's own once
+// it has begun (ChainMax comes with the root's chain), the team's before.
+func (d *decider) limit() int32 {
 	if d.c.ChainMax != nil {
-		limit = *d.c.ChainMax
+		return *d.c.ChainMax
 	}
-	return earlierOutcome(to, was, limit), true, nil
+	return d.c.MaxHandovers
 }
 
 // refusal is why the agent cannot take work handed over from this run here,
@@ -363,12 +371,9 @@ func (d *decider) chainOf(ctx context.Context) (*chainState, error) {
 		return d.chain, nil
 	}
 	c := d.c
-	st := &chainState{limit: c.MaxHandovers, budget: c.ChainBudget}
+	st := &chainState{limit: d.limit(), budget: c.ChainBudget}
 	if c.ChainID != nil {
 		st.id = *c.ChainID
-		if c.ChainMax != nil {
-			st.limit = *c.ChainMax
-		}
 	} else {
 		made, err := d.q.StartChain(ctx, db.StartChainParams{
 			ID: uuid.New(), TeamID: c.TeamID, SessionID: c.SessionID, RootID: c.RootID,

@@ -890,7 +890,7 @@ func TestAStopSaysWhatItDidInEachForm(t *testing.T) {
 		{1, 0, true, "1 run asked to stop"},
 	} {
 		if got := stopSummary(c.asked, c.calledOff, c.partWay); got != c.want {
-			t.Errorf("stopSummary(%d, %d) = %q, want %q", c.asked, c.calledOff, got, c.want)
+			t.Errorf("stopSummary(%d, %d, %v) = %q, want %q", c.asked, c.calledOff, c.partWay, got, c.want)
 		}
 	}
 }
@@ -979,5 +979,46 @@ func TestCancelChainThatAskedNoRunSaysSo(t *testing.T) {
 	out, _ := clitest.Execute(t, commands, "runs", "cancel", "platform", runID, "--chain")
 	if !strings.Contains(out, "no run could be asked to stop") || strings.Contains(out, "nothing was left") {
 		t.Errorf("a stop that asked no run:\n%s", out)
+	}
+}
+
+// A stop part-way and untold says both: the note, then the error.
+func TestCancelChainPartWayAndUntoldSaysBoth(t *testing.T) {
+	clitest.Routes(t, with("POST /teams/{id}/runs/{runID}/cancel",
+		clitest.Reply{Status: http.StatusAccepted, Body: `{"chain":"` + sessionID + `","ended":[],"called_off":0,"part_way":true,"untold":true}`}))
+	out, err := clitest.Execute(t, commands, "runs", "cancel", "platform", runID, "--chain")
+	if err == nil || !strings.Contains(out, "could not be told") {
+		t.Errorf("err %v, out:\n%s\nwant the untold note and a part-way error", err, out)
+	}
+}
+
+// A part-way stop as JSON or YAML prints its body, then fails.
+func TestCancelChainPartWayPrintsItsBodyFirst(t *testing.T) {
+	for _, format := range []string{"json", "yaml"} {
+		clitest.Routes(t, with("POST /teams/{id}/runs/{runID}/cancel",
+			clitest.Reply{Status: http.StatusAccepted, Body: `{"chain":"` + sessionID + `","ended":[],"called_off":0,"part_way":true,"untold":false}`}))
+		out, err := clitest.Execute(t, commands, "runs", "cancel", "platform", runID, "--chain", "-o", format)
+		if err == nil || !strings.Contains(out, "part_way") {
+			t.Errorf("-o %s: err %v, out:\n%s", format, err, out)
+		}
+	}
+}
+
+// A server's failure is shown in its own words, on one line, bounded.
+func TestCancelChainShowsAServersFailureBounded(t *testing.T) {
+	for _, c := range []struct {
+		status int
+		body   string
+		want   string
+	}{
+		{http.StatusInternalServerError, "boom\n", "(500: boom)"},
+		{http.StatusServiceUnavailable, "", "(503)"},
+		{http.StatusBadGateway, "<html>\x1b[31m" + strings.Repeat("x", 5000), "…"},
+	} {
+		clitest.Routes(t, with("POST /teams/{id}/runs/{runID}/cancel", clitest.Reply{Status: c.status, Body: c.body, ContentType: "text/plain"}))
+		_, err := clitest.Execute(t, commands, "runs", "cancel", "platform", runID, "--chain")
+		if err == nil || !strings.Contains(err.Error(), c.want) || strings.ContainsRune(err.Error(), 0x1b) || len(err.Error()) > 400 {
+			t.Errorf("a %d = %v, want %q, one bounded line", c.status, err, c.want)
+		}
 	}
 }
