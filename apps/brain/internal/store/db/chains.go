@@ -23,5 +23,10 @@ type ChainStop struct {
 	Refused int64
 }
 
-// ErrChainIdle is a chain with nothing left at work: every run in it ended.
-var ErrChainIdle = errors.New("the chain has nothing running")
+// ErrChainIdle is a chain with nothing left to stop: every run in it ended
+// or was asked to stop by a stop of it, and nothing is left to hand over.
+var ErrChainIdle = errors.New("the chain has nothing left to stop")
+
+// ErrStopPartWay is a stop that could not ask one of its chain's runs: the
+// chain is stopped, and a stop sent again asks the rest.
+var ErrStopPartWay = errors.New("a run of the chain could not be asked to stop")

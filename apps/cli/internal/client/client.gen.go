@@ -3044,6 +3044,9 @@ type ChainStopped struct {
 
 	// Ended The runs the stop asked to stop; one at work stops at its next heartbeat, within 15 seconds
 	Ended []openapi_types.UUID `json:"ended" yaml:"ended"`
+
+	// PartWay A run of the chain could not be asked to stop; the chain is stopped, and the stop sent again asks the rest
+	PartWay bool `json:"part_way" yaml:"part_way"`
 }
 
 // Channel defines model for Channel.
@@ -9208,10 +9211,12 @@ type ClientInterface interface {
 	// above, and the chat is told it was stopped, naming the caller by the
 	// name they go by (never their email). The answer is the chain, the
 	// runs asked to stop (`ended`) and the hand-overs called off
-	// (`called_off`). A stop left part-way (a run it could not ask) is an
-	// error, and is finished by sending it again. 400 for a run in no
-	// chain, or a `chain` that is not a boolean; 409 for a chain with
-	// nothing at work and nothing left to hand over.
+	// (`called_off`). A stop left part-way (a run it could not ask) is
+	// still a 202, with `part_way` set, and is finished by sending it
+	// again. 400 for a run in no chain, or a `chain` that is not a
+	// boolean; 409 for a chain with nothing left to stop: every run of it
+	// ended or already asked to stop by a stop, and nothing left to hand
+	// over.
 	//
 	// Corresponds with POST /teams/{id}/runs/{runID}/cancel (the `CancelRun` operationId).
 	CancelRun(ctx context.Context, id TeamID, runID RunID, params *CancelRunParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -13316,10 +13321,12 @@ func (c *Client) GetRun(ctx context.Context, id TeamID, runID RunID, reqEditors 
 // above, and the chat is told it was stopped, naming the caller by the
 // name they go by (never their email). The answer is the chain, the
 // runs asked to stop (`ended`) and the hand-overs called off
-// (`called_off`). A stop left part-way (a run it could not ask) is an
-// error, and is finished by sending it again. 400 for a run in no
-// chain, or a `chain` that is not a boolean; 409 for a chain with
-// nothing at work and nothing left to hand over.
+// (`called_off`). A stop left part-way (a run it could not ask) is
+// still a 202, with `part_way` set, and is finished by sending it
+// again. 400 for a run in no chain, or a `chain` that is not a
+// boolean; 409 for a chain with nothing left to stop: every run of it
+// ended or already asked to stop by a stop, and nothing left to hand
+// over.
 //
 // Corresponds with POST /teams/{id}/runs/{runID}/cancel (the `CancelRun` operationId).
 func (c *Client) CancelRun(ctx context.Context, id TeamID, runID RunID, params *CancelRunParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -24835,10 +24842,12 @@ type ClientWithResponsesInterface interface {
 	// above, and the chat is told it was stopped, naming the caller by the
 	// name they go by (never their email). The answer is the chain, the
 	// runs asked to stop (`ended`) and the hand-overs called off
-	// (`called_off`). A stop left part-way (a run it could not ask) is an
-	// error, and is finished by sending it again. 400 for a run in no
-	// chain, or a `chain` that is not a boolean; 409 for a chain with
-	// nothing at work and nothing left to hand over.
+	// (`called_off`). A stop left part-way (a run it could not ask) is
+	// still a 202, with `part_way` set, and is finished by sending it
+	// again. 400 for a run in no chain, or a `chain` that is not a
+	// boolean; 409 for a chain with nothing left to stop: every run of it
+	// ended or already asked to stop by a stop, and nothing left to hand
+	// over.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -35376,10 +35385,12 @@ func (c *ClientWithResponses) GetRunWithResponse(ctx context.Context, id TeamID,
 // above, and the chat is told it was stopped, naming the caller by the
 // name they go by (never their email). The answer is the chain, the
 // runs asked to stop (`ended`) and the hand-overs called off
-// (`called_off`). A stop left part-way (a run it could not ask) is an
-// error, and is finished by sending it again. 400 for a run in no
-// chain, or a `chain` that is not a boolean; 409 for a chain with
-// nothing at work and nothing left to hand over.
+// (`called_off`). A stop left part-way (a run it could not ask) is
+// still a 202, with `part_way` set, and is finished by sending it
+// again. 400 for a run in no chain, or a `chain` that is not a
+// boolean; 409 for a chain with nothing left to stop: every run of it
+// ended or already asked to stop by a stop, and nothing left to hand
+// over.
 //
 // Returns a wrapper object for the known response body format(s).
 //

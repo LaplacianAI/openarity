@@ -103,9 +103,9 @@ VALUES (sqlc.arg('id')::uuid, sqlc.arg('chain_id')::uuid, sqlc.arg('team_id')::u
 ON CONFLICT (from_run_id, event_seq, to_agent_id) DO NOTHING;
 
 -- The hand-over a post already made to an agent: a reply written again is
--- told the hop it took then.
+-- told what became of it, never decided again.
 -- name: HandoverOfPost :one
-SELECT id, hop FROM handovers
+SELECT id, hop, state, reason FROM handovers
 WHERE from_run_id = sqlc.arg('from_run_id')::uuid AND event_seq = sqlc.arg('event_seq')::integer
   AND to_agent_id = sqlc.arg('to_agent_id')::uuid;
 
@@ -165,7 +165,12 @@ RETURNING *;
 -- name: ChainLiveRuns :many
 SELECT id FROM runs
 WHERE chain_id = sqlc.arg('chain_id')::uuid AND parent_run_id IS NULL
-  AND status IN ('queued', 'running', 'waiting');
+  AND status IN ('queued', 'running', 'waiting')
+  -- One a stop of this chain asked already is winding down: a stop sent
+  -- again asks only the rest. Before any stop, a run asked by a cancel of
+  -- its own is still the chain's at work.
+  AND (cancel_requested_at IS NULL
+       OR EXISTS (SELECT 1 FROM chains c WHERE c.id = runs.chain_id AND c.stopped_at IS NULL));
 
 -- A chain's pending hand-overs, refused when it is stopped. One a delivery
 -- holds is skipped, not waited for: that delivery holds the conversation
@@ -262,7 +267,7 @@ SELECT coalesce(name, '')::text FROM users WHERE id = sqlc.arg('id')::uuid;
 -- work (a stop that refused only what was still to be handed over).
 -- name: ChainLastRun :one
 SELECT id FROM runs WHERE chain_id = sqlc.arg('chain_id')::uuid AND parent_run_id IS NULL
-ORDER BY chain_hop DESC, created_at DESC LIMIT 1;
+ORDER BY created_at DESC LIMIT 1;
 
 -- name: GetChain :one
 SELECT * FROM chains WHERE id = sqlc.arg('id')::uuid;

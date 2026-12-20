@@ -90,6 +90,9 @@ type chainStopped struct {
 	// heartbeat. CalledOff is the hand-overs on their way it refused.
 	Ended     []uuid.UUID `json:"ended"`
 	CalledOff int64       `json:"called_off"`
+	// PartWay is a stop that could not ask one of its runs: sent again, it
+	// asks the rest.
+	PartWay bool `json:"part_way"`
 }
 
 type reply struct {

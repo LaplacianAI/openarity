@@ -1,3 +1,6 @@
+// A post's names: the ones its hand_to decides, and how each @Name it
+// writes is drawn as the channel's mention.
+
 package gateway
 
 import (
@@ -7,9 +10,6 @@ import (
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
-
-// A post's names: the ones its hand_to decides, and how each @Name it
-// writes is drawn as the channel's mention.
 
 // mention is how name is written in a post on this channel when it names
 // one of the team's agents (through its bot here) or exactly one person with

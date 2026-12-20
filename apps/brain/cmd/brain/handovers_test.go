@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
@@ -917,8 +918,11 @@ func TestAStopAsksEveryRunItCanAndTellsTheChat(t *testing.T) {
 	if len(stop.Asked) != 1 || stop.Asked[0] != ids[0] {
 		t.Errorf("asked %v, want the handed run asked though Scout's failed", stop.Asked)
 	}
-	if n := w.count(t, "replies WHERE kind = 'chain' AND text LIKE '%1 run in this chain was asked%'"); n != 1 {
-		t.Errorf("%d lines saying the one run asked, want 1", n)
+	if !errors.Is(err, db.ErrStopPartWay) {
+		t.Errorf("the stop = %v, want it part-way", err)
+	}
+	if n := w.count(t, "replies WHERE kind = 'chain' AND text LIKE '%1 run in this chain was asked%' AND text LIKE '%1 run in this chain could not be asked to stop (say stop again to retry)%'"); n != 1 {
+		t.Errorf("%d lines saying one run asked and one not, want 1", n)
 	}
 
 	w.exec(t, `DROP TRIGGER refuse_cancel ON runs`)
@@ -941,8 +945,9 @@ func TestTwoHandoversInAChainCannotShareAHop(t *testing.T) {
 	w.post(t, w.run, 2, "@ledger one", "ledger")
 	dup := `INSERT INTO handovers (id, chain_id, team_id, session_id, from_run_id, event_seq, from_agent, to_agent_id, hop, text)
 		SELECT gen_random_uuid(), chain_id, team_id, session_id, from_run_id, 9, from_agent, to_agent_id, hop, text FROM handovers`
-	if _, err := w.raw.Exec(t.Context(), dup); err == nil {
-		t.Error("a second hand-over took a hop already taken")
+	_, err := w.raw.Exec(t.Context(), dup)
+	if pe := (*pgconn.PgError)(nil); !errors.As(err, &pe) || pe.Code != "23505" || pe.ConstraintName != "handovers_chain_hop_key" {
+		t.Errorf("a second hand-over at a hop taken = %v, want handovers_chain_hop_key refusing it", err)
 	}
 	w.exec(t, `UPDATE handovers SET state = 'refused', reason = 'x', done_at = now()`)
 	w.exec(t, dup)
@@ -1000,5 +1005,50 @@ func TestAChainsPathIsInTheOrderItsRunsBegan(t *testing.T) {
 	}
 	if !slices.Equal(view.Path, []string{"scout", "ledger"}) {
 		t.Errorf("path %v, want scout then ledger, as they began", view.Path)
+	}
+}
+
+// A stop sent again does not ask again a run a stop of the chain already
+// asked, which is winding down; a run asked by its own cancel before any
+// stop is still the chain's at work.
+func TestAStopDoesNotAskAFlaggedRunAgain(t *testing.T) {
+	w := newHandWorld(t, "group", true)
+	w.post(t, w.run, 2, "@ledger one", "ledger")
+	w.exec(t, `UPDATE runs SET status = 'running', worker = 'w-1', heartbeat_at = now(), cancel_requested_at = now() WHERE id = $1`, w.run)
+	w.exec(t, `UPDATE handovers SET state = 'refused', reason = 'x', done_at = now()`)
+
+	stop, err := w.store.StopRunChain(t.Context(), w.run, &w.user, "Priya")
+	if err != nil {
+		t.Fatalf("a first stop with only a run its own cancel asked: %v", err)
+	}
+	if len(stop.Asked) != 1 || stop.Asked[0] != w.run {
+		t.Errorf("the first stop asked %v, want Scout's run", stop.Asked)
+	}
+	if _, err := w.store.StopRunChain(t.Context(), w.run, &w.user, "Priya"); !errors.Is(err, db.ErrChainIdle) {
+		t.Errorf("a stop sent again with the run winding down = %v, want nothing left to stop", err)
+	}
+}
+
+// A reply written again after its chain reached its limit, or after its
+// hand-over was refused, is told what became of that hand-over: never a
+// limit mention for the one it made, and no second limit line.
+func TestAReplyWrittenAgainIsToldWhatBecameOfItsHandover(t *testing.T) {
+	w := newHandWorld(t, "group", true)
+	w.exec(t, `INSERT INTO team_settings (team_id, max_handovers) VALUES ($1, 1)`, w.team)
+	first := w.post(t, w.run, 2, "@ledger one", "ledger")
+	again := w.post(t, w.run, 2, "@ledger one", "ledger")
+	if again.Outcomes[0].State != gateway.OutcomePending || again.Outcomes[0].Hop != 1 || again.Outcomes[0].ID != first.Outcomes[0].ID || again.Stopped != "" {
+		t.Errorf("again at the limit = %+v, want the same hand-over at hop 1 and no limit line", again)
+	}
+	w.exec(t, `UPDATE handovers SET state = 'refused', reason = 'the chain was stopped', done_at = now()`)
+	refused := w.post(t, w.run, 2, "@ledger one", "ledger")
+	if refused.Outcomes[0].State != gateway.OutcomeMentioned || !strings.Contains(refused.Outcomes[0].Reason, "the chain was stopped") {
+		t.Errorf("again once refused = %+v, want a mention saying why", refused.Outcomes)
+	}
+	if n := w.count(t, "handovers"); n != 1 {
+		t.Errorf("%d hand-overs, want the one", n)
+	}
+	if n := w.count(t, "replies WHERE kind = 'chain'"); n != 0 {
+		t.Errorf("%d chain lines, want none", n)
 	}
 }

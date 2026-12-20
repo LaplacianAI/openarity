@@ -254,7 +254,7 @@ func (i *Inbox) follow(ctx context.Context, ch Channel, m Delivery, out outcome)
 		// line failed, is logged as an error.
 		if _, err := i.chains.StopChainRuns(ctx, *out.stopChain, &by, out.stopWho); err != nil &&
 			!errors.Is(err, db.ErrChainIdle) {
-			i.logger.ErrorContext(ctx, "chain not stopped; a stop sent again tries again", "chain", *out.stopChain, "err", err)
+			i.logger.ErrorContext(ctx, "chain stop incomplete; a stop sent again finishes it", "chain", *out.stopChain, "err", err)
 		}
 	}
 	switch {

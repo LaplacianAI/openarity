@@ -586,8 +586,9 @@ func (h *handler) chainOf(ctx context.Context, row db.Run) (*chainView, *handedO
 }
 
 // stopChain is a cancel with ?chain=true: the chain the run is in stopped,
-// and every run of it at work cancelled. 400 for a run in no chain, 409 for
-// a chain with nothing left at work or to hand over.
+// and every run of it at work asked to stop. 400 for a run in no chain, 409
+// for a chain with nothing left to stop. A stop that could not ask a run is
+// still a stop, answered with what it did and part_way set.
 func (h *handler) stopChain(w http.ResponseWriter, r *http.Request, row db.Run) {
 	u := api.Caller(r)
 	// The chat is told the stopper by the name they go by, never their
@@ -598,12 +599,14 @@ func (h *handler) stopChain(w http.ResponseWriter, r *http.Request, row db.Run) 
 		http.Error(w, "this run is in no chain: it handed nothing over and was handed nothing; cancel it without chain", http.StatusBadRequest)
 		return
 	case errors.Is(err, db.ErrChainIdle):
-		http.Error(w, "the chain has nothing running and nothing left to hand over", http.StatusConflict)
+		http.Error(w, "every run of the chain was already asked to stop, and nothing is left to hand over", http.StatusConflict)
 		return
 	case errors.Is(err, pgx.ErrNoRows):
 		// The run, or its chain, deleted since it was read.
 		http.NotFound(w, r)
 		return
+	case errors.Is(err, db.ErrStopPartWay):
+		h.logger.Error("chain stopped part-way", "subject", u.Subject, "chain", stop.Chain.ID, "error", err)
 	case err != nil:
 		api.Fail(w, h.logger, u, "failed to stop the chain", err)
 		return
@@ -612,5 +615,7 @@ func (h *handler) stopChain(w http.ResponseWriter, r *http.Request, row db.Run) 
 	if asked == nil {
 		asked = []uuid.UUID{}
 	}
-	api.WriteJSON(w, h.logger, http.StatusAccepted, chainStopped{Chain: stop.Chain.ID, Ended: asked, CalledOff: stop.Refused})
+	api.WriteJSON(w, h.logger, http.StatusAccepted, chainStopped{
+		Chain: stop.Chain.ID, Ended: asked, CalledOff: stop.Refused, PartWay: errors.Is(err, db.ErrStopPartWay),
+	})
 }

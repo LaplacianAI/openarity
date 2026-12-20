@@ -97,7 +97,7 @@ func (q *Queries) ChainHandovers(ctx context.Context, chainID uuid.UUID) (ChainH
 
 const chainLastRun = `-- name: ChainLastRun :one
 SELECT id FROM runs WHERE chain_id = $1::uuid AND parent_run_id IS NULL
-ORDER BY chain_hop DESC, created_at DESC LIMIT 1
+ORDER BY created_at DESC LIMIT 1
 `
 
 // The newest top-level run of a chain, for its stop line when none is at
@@ -113,6 +113,11 @@ const chainLiveRuns = `-- name: ChainLiveRuns :many
 SELECT id FROM runs
 WHERE chain_id = $1::uuid AND parent_run_id IS NULL
   AND status IN ('queued', 'running', 'waiting')
+  -- One a stop of this chain asked already is winding down: a stop sent
+  -- again asks only the rest. Before any stop, a run asked by a cancel of
+  -- its own is still the chain's at work.
+  AND (cancel_requested_at IS NULL
+       OR EXISTS (SELECT 1 FROM chains c WHERE c.id = runs.chain_id AND c.stopped_at IS NULL))
 `
 
 // The top-level runs of a chain still at work, for a stop to cancel.
@@ -490,7 +495,7 @@ func (q *Queries) HandoverContext(ctx context.Context, arg HandoverContextParams
 }
 
 const handoverOfPost = `-- name: HandoverOfPost :one
-SELECT id, hop FROM handovers
+SELECT id, hop, state, reason FROM handovers
 WHERE from_run_id = $1::uuid AND event_seq = $2::integer
   AND to_agent_id = $3::uuid
 `
@@ -502,16 +507,23 @@ type HandoverOfPostParams struct {
 }
 
 type HandoverOfPostRow struct {
-	ID  uuid.UUID
-	Hop int32
+	ID     uuid.UUID
+	Hop    int32
+	State  string
+	Reason *string
 }
 
 // The hand-over a post already made to an agent: a reply written again is
-// told the hop it took then.
+// told what became of it, never decided again.
 func (q *Queries) HandoverOfPost(ctx context.Context, arg HandoverOfPostParams) (HandoverOfPostRow, error) {
 	row := q.db.QueryRow(ctx, handoverOfPost, arg.FromRunID, arg.EventSeq, arg.ToAgentID)
 	var i HandoverOfPostRow
-	err := row.Scan(&i.ID, &i.Hop)
+	err := row.Scan(
+		&i.ID,
+		&i.Hop,
+		&i.State,
+		&i.Reason,
+	)
 	return i, err
 }
 

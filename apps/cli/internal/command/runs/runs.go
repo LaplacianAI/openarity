@@ -426,16 +426,21 @@ func newCancelCmd(opts *cli.Options) *cobra.Command {
 }
 
 // stopChain stops the chain of hand-overs run is in, and says how many of
-// its runs it ended.
+// its runs it asked to stop and how many hand-overs it called off.
 func stopChain(ctx context.Context, opts *cli.Options, api *client.ClientWithResponses, team, run uuid.UUID) error {
 	yes := true
 	res, err := api.CancelRunWithResponse(ctx, team, run, &client.CancelRunParams{Chain: &yes})
 	if err == nil {
 		switch res.StatusCode() {
 		case http.StatusConflict:
-			return errors.New("the chain has nothing running and nothing left to hand over")
+			return errors.New("every run of the chain was already asked to stop, and nothing is left to hand over")
 		case http.StatusBadRequest:
 			return errors.New("this run was not handed over and hands nothing on: cancel it without --chain")
+		case http.StatusNotFound:
+			return fmt.Errorf("no run %s in this team — `oa runs list` shows them", run)
+		}
+		if res.StatusCode() >= http.StatusInternalServerError {
+			return fmt.Errorf("the chain may be stopped only part-way (%d) — send the same command again to finish it", res.StatusCode())
 		}
 	}
 	body, err := cli.Accepted(res, err)
@@ -446,12 +451,22 @@ func stopChain(ctx context.Context, opts *cli.Options, api *client.ClientWithRes
 	if err != nil {
 		return fmt.Errorf("reading the stopped chain: %w", err)
 	}
-	return opts.Out.Print(stopped, printer.Options{
+	if err := opts.Out.Print(stopped, printer.Options{
 		Table: func(table *printer.Table) {
-			table.Row(opts.Styles.OK.Render("stopped"), "chain "+stopped.Chain.String(),
+			did := opts.Styles.OK.Render("stopped")
+			if stopped.PartWay {
+				did = opts.Styles.Warn.Render("stopped part-way")
+			}
+			table.Row(did, "chain "+stopped.Chain.String(),
 				opts.Styles.Muted.Render(stopSummary(len(stopped.Ended), stopped.CalledOff)))
 		},
-	})
+	}); err != nil {
+		return err
+	}
+	if stopped.PartWay {
+		opts.Out.Note(opts.Styles.Muted.Render("a run of the chain could not be asked to stop — send the same command again to finish it"))
+	}
+	return nil
 }
 
 // stopSummary is what a chain's stop did, in the row's few words: runs

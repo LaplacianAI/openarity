@@ -3476,10 +3476,12 @@ paths:
         above, and the chat is told it was stopped, naming the caller by the
         name they go by (never their email). The answer is the chain, the
         runs asked to stop (`ended`) and the hand-overs called off
-        (`called_off`). A stop left part-way (a run it could not ask) is an
-        error, and is finished by sending it again. 400 for a run in no
-        chain, or a `chain` that is not a boolean; 409 for a chain with
-        nothing at work and nothing left to hand over.
+        (`called_off`). A stop left part-way (a run it could not ask) is
+        still a 202, with `part_way` set, and is finished by sending it
+        again. 400 for a run in no chain, or a `chain` that is not a
+        boolean; 409 for a chain with nothing left to stop: every run of it
+        ended or already asked to stop by a stop, and nothing left to hand
+        over.
       parameters:
         - name: chain
           in: query
@@ -3509,14 +3511,14 @@ paths:
         "409":
           description: >-
             The run has already finished; with chain=true, its chain has
-            nothing at work and nothing left to hand over
+            nothing left to stop
           content:
             text/plain:
               schema:
                 type: string
                 examples:
                   - "the run has already finished"
-                  - "the chain has nothing running and nothing left to hand over"
+                  - "every run of the chain was already asked to stop, and nothing is left to hand over"
 
   /teams/{id}/runs/{runID}/feedback:
     parameters:
@@ -12149,7 +12151,7 @@ components:
 
     ChainStopped:
       type: object
-      required: [chain, ended, called_off]
+      required: [chain, ended, called_off, part_way]
       properties:
         chain:
           type: string
@@ -12166,6 +12168,11 @@ components:
           type: integer
           format: int64
           description: The hand-overs on their way the stop called off
+        part_way:
+          type: boolean
+          description: >-
+            A run of the chain could not be asked to stop; the chain is
+            stopped, and the stop sent again asks the rest
 
     Run:
       type: object

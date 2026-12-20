@@ -13,10 +13,12 @@ import (
 )
 
 // StopRunChain stops the chain run is in: nothing more is handed over in it,
-// its pending hand-overs are refused, and every run of it still at work is
-// cancelled as a cancel does. by is the person who stopped it, and who the
-// name the chat is told; empty is by's own name, if they have one set,
-// never their email. It says the chain, the runs it asked to stop and the hand-overs it called off.
+// its pending hand-overs are called off, and every run of it still at work
+// is asked to stop as a cancel asks. by is the person who stopped it, and
+// who the name the chat is told; empty is by's own name, if they have one
+// set, never their email. It says the chain, the runs it asked to stop and
+// the hand-overs it called off. A run it could not ask leaves the stop
+// part-way (db.ErrStopPartWay, joined), which a stop sent again finishes.
 func (s *Store) StopRunChain(ctx context.Context, run uuid.UUID, by *uuid.UUID, who string) (db.ChainStop, error) {
 	id, err := s.RunChain(ctx, run)
 	switch {
@@ -31,15 +33,15 @@ func (s *Store) StopRunChain(ctx context.Context, run uuid.UUID, by *uuid.UUID, 
 }
 
 // StopChainRuns is StopRunChain for a chain by its id: a Stop in the chat,
-// whose conversation names its chain at work. A chain with nothing at work
-// and nothing left to hand over is idle (db.ErrChainIdle), and is not
-// stopped.
+// whose conversation names its chain at work. A chain with nothing left to
+// stop is idle (db.ErrChainIdle), and is not stopped: no run at work but
+// those a stop of it already asked, and nothing left to hand over.
 //
 // The stopper and then the conversation are held first, as a post deciding
 // hand-overs and a delivery hold a run's people and then its conversation,
 // so no run is handed over in the chain between the stop and the read of
-// what it has at work. Its runs are cancelled after, each as a cancel
-// does, holding its own person (RequestRunCancel). A pending hand-over a delivery holds
+// what it has at work. Its runs are asked to stop after, each as a cancel
+// asks, holding its own person (RequestRunCancel). A pending hand-over a delivery holds
 // is skipped, not waited for: the delivery reads the chain stopped once this
 // commits, and refuses it.
 func (s *Store) StopChainRuns(ctx context.Context, id uuid.UUID, by *uuid.UUID, who string) (db.ChainStop, error) {
@@ -79,7 +81,7 @@ func (s *Store) StopChainRuns(ctx context.Context, id uuid.UUID, by *uuid.UUID, 
 		switch chain, err = q.StopChain(ctx, db.StopChainParams{ID: id, By: by}); {
 		case errors.Is(err, pgx.ErrNoRows):
 			// Stopped already, by someone else a moment ago: its runs are
-			// still cancelled below, as this stop asked.
+			// still asked below, as this stop asked.
 			if chain, err = q.GetChain(ctx, id); err != nil {
 				return fmt.Errorf("read chain %s: %w", id, err)
 			}
@@ -107,41 +109,49 @@ func (s *Store) StopChainRuns(ctx context.Context, id uuid.UUID, by *uuid.UUID, 
 	if err != nil {
 		return db.ChainStop{}, err
 	}
-	// Each run is asked whatever became of the one before: one that cannot
-	// be asked leaves the rest asked, and the chat told what was. A stop
-	// sent again finds the chain still at work (ActiveSessionChain) and
-	// asks what this one could not.
-	var ended []uuid.UUID
-	var failed []error
-	for _, run := range live {
-		switch _, err := s.RequestRunCancel(ctx, run); {
-		case errors.Is(err, pgx.ErrNoRows):
-			// Finished between the read and its cancel: nothing to end.
-		case err != nil:
-			failed = append(failed, fmt.Errorf("cancel run %s of the stopped chain: %w", run, err))
-		default:
-			ended = append(ended, run)
-		}
-	}
+	ended, failed := s.askRuns(ctx, live)
 	stop := db.ChainStop{Chain: chain, Asked: ended, Refused: refused}
-	line := StoppedChainLine(who, len(ended), refused)
+	line := StoppedChainLine(who, len(ended), len(failed), refused)
 	if _, err := s.InsertChainLine(ctx, db.InsertChainLineParams{RunID: lineRun, Text: line}); err != nil {
 		failed = append(failed, fmt.Errorf("tell the chat the chain stopped: %w", err))
 	}
 	return stop, errors.Join(failed...)
 }
 
+// askRuns asks each of a stopped chain's runs to stop, whatever became of
+// the one before: one that cannot be asked leaves the rest asked, and its
+// failure says the stop is part-way (db.ErrStopPartWay). A stop sent again
+// finds the chain still at work (ActiveSessionChain) and asks what this one
+// could not.
+func (s *Store) askRuns(ctx context.Context, live []uuid.UUID) (ended []uuid.UUID, failed []error) {
+	for _, run := range live {
+		switch _, err := s.RequestRunCancel(ctx, run); {
+		case errors.Is(err, pgx.ErrNoRows):
+			// Finished between the read and its cancel: nothing to ask.
+		case err != nil:
+			failed = append(failed, fmt.Errorf("ask run %s of the stopped chain to stop: %w", run, errors.Join(err, db.ErrStopPartWay)))
+		default:
+			ended = append(ended, run)
+		}
+	}
+	return ended, failed
+}
+
 // StoppedChainLine is what the chat is told when a person stops its chain:
 // who, how many runs were asked to stop (a running one stops at its next
-// heartbeat, so "asked", not "ended"), and how many hand-overs on their way
-// were called off.
-func StoppedChainLine(who string, asked int, refused int64) string {
+// heartbeat, so "asked", not "ended"), how many could not be asked (still
+// at work, so never "nothing was left"), and how many hand-overs on their
+// way were called off.
+func StoppedChainLine(who string, asked, couldNot int, refused int64) string {
 	if who == "" {
 		who = "someone in the team"
 	}
 	var done []string
 	if asked > 0 {
 		done = append(done, fmt.Sprintf("%s in this chain %s asked to stop", counted(int64(asked), "run", "runs"), wasWere(int64(asked))))
+	}
+	if couldNot > 0 {
+		done = append(done, fmt.Sprintf("%s in this chain could not be asked to stop (say stop again to retry)", counted(int64(couldNot), "run", "runs")))
 	}
 	if refused > 0 {
 		done = append(done, fmt.Sprintf("%s on %s way %s called off", counted(refused, "hand-over", "hand-overs"), itsTheir(refused), wasWere(refused)))

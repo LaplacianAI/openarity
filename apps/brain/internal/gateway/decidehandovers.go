@@ -205,6 +205,19 @@ type chainState struct {
 	spent  int64
 }
 
+// made is a hand-over the post made before, as it is now: handed over, at
+// the hop it took, or a mention saying why it was not taken up.
+func made(to string, was db.HandoverOfPostRow, limit *int32) HandoverOutcome {
+	if was.State == string(HandoverRefused) {
+		return mentioned(to, "handed over before and not taken up: "+deref(was.Reason))
+	}
+	h := HandoverOutcome{To: to, State: OutcomePending, Hop: was.Hop, ID: was.ID}
+	if limit != nil {
+		h.Limit = *limit
+	}
+	return h
+}
+
 func mentioned(to, why string) HandoverOutcome {
 	return HandoverOutcome{To: to, State: OutcomeMentioned, Reason: why}
 }
@@ -252,6 +265,15 @@ func (d *decider) decide(ctx context.Context, name string) (HandoverOutcome, err
 		return mentioned(name, fmt.Sprintf("%q is not an agent of this team", name)), nil
 	}
 	to := n.agent.Name
+	// A reply written again is told what became of its hand-over, before
+	// the chain's stop or limit, which that hand-over may since have met.
+	switch was, err := d.q.HandoverOfPost(ctx, db.HandoverOfPostParams{FromRunID: d.runID, EventSeq: d.seq, ToAgentID: n.agent.ID}); {
+	case errors.Is(err, pgx.ErrNoRows):
+	case err != nil:
+		return HandoverOutcome{}, fmt.Errorf("read the hand-over to %s made before: %w", to, err)
+	default:
+		return made(to, was, d.c.ChainMax), nil
+	}
 	if why := d.refusal(n); why != "" {
 		return mentioned(to, why), nil
 	}
@@ -309,13 +331,9 @@ func (d *decider) insert(ctx context.Context, n *named, ch *chainState) (Handove
 		return HandoverOutcome{}, fmt.Errorf("hand over to %s: %w", n.agent.Name, err)
 	}
 	if rows == 0 {
-		// The same post handed to the same agent before (a write retried):
-		// it is one hand-over, already counted, told the hop it took then.
-		was, err := d.q.HandoverOfPost(ctx, db.HandoverOfPostParams{FromRunID: d.runID, EventSeq: d.seq, ToAgentID: n.agent.ID})
-		if err != nil {
-			return HandoverOutcome{}, fmt.Errorf("read the hand-over to %s made before: %w", n.agent.Name, err)
-		}
-		return HandoverOutcome{To: n.agent.Name, State: OutcomePending, Hop: was.Hop, Limit: ch.limit, ID: was.ID}, nil
+		// decide read no hand-over of this post to the agent, with the
+		// conversation held: none can have been written since.
+		return HandoverOutcome{}, fmt.Errorf("hand over to %s: the post's hand-over appeared while held", n.agent.Name)
 	}
 	// The next free hop is read again: the ones above this may be taken.
 	if err := d.count(ctx, ch); err != nil {

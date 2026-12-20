@@ -145,6 +145,9 @@ func (s *fakeStore) GetRunVisible(_ context.Context, arg db.GetRunVisibleParams)
 // cancelled; a run in no chain, or one whose chain has none left, refuses.
 func (s *fakeStore) StopRunChain(ctx context.Context, run uuid.UUID, by *uuid.UUID, who string) (db.ChainStop, error) {
 	s.stoppedWho = &who
+	if errors.Is(s.stopErr, db.ErrStopPartWay) {
+		return db.ChainStop{Chain: db.Chain{ID: uuid.New()}, Asked: []uuid.UUID{run}}, s.stopErr
+	}
 	if s.stopErr != nil {
 		return db.ChainStop{}, s.stopErr
 	}
@@ -1997,7 +2000,7 @@ func TestAChainStopSaysWhyItCannot(t *testing.T) {
 	done := w.run(w.session("group", nil), "succeeded")
 	w.chained(done)
 	if rec := w.call(t, w.me, http.MethodPost, w.one(done.ID)+"/cancel?chain=true", nil); rec.Code != http.StatusConflict ||
-		!strings.Contains(rec.Body.String(), "nothing running") {
+		!strings.Contains(rec.Body.String(), "already asked to stop") {
 		t.Errorf("an idle chain = %d %s, want 409", rec.Code, rec.Body)
 	}
 	if len(w.store.cancelled) != 0 {
@@ -2050,5 +2053,19 @@ func TestAChainStopSaysWhatItCalledOff(t *testing.T) {
 	rec := w.call(t, w.me, http.MethodPost, w.one(r.ID)+"/cancel?chain=true", nil)
 	if rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), `"called_off":2`) {
 		t.Errorf("status %d, body %s; want 202 with called_off 2", rec.Code, rec.Body)
+	}
+}
+
+// A stop that could not ask one of its runs still answers what it did,
+// part_way set, never a bare 500.
+func TestAChainStopLeftPartWaySaysSo(t *testing.T) {
+	w := newWorld(t)
+	r := w.run(w.session("group", nil), "queued")
+	w.chained(r)
+	w.store.stopErr = fmt.Errorf("ask run: %w", db.ErrStopPartWay)
+	rec := w.call(t, w.me, http.MethodPost, w.one(r.ID)+"/cancel?chain=true", nil)
+	if rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), `"part_way":true`) ||
+		!strings.Contains(rec.Body.String(), r.ID.String()) {
+		t.Errorf("status %d, body %s; want 202 naming what was asked, part_way true", rec.Code, rec.Body)
 	}
 }

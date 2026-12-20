@@ -907,8 +907,10 @@ func TestCancelChainPrintsCalledOffAsYAML(t *testing.T) {
 func TestCancelChainSaysWhyItCannot(t *testing.T) {
 	for status, want := range map[int]string{
 		http.StatusBadRequest: "cancel it without --chain",
-		http.StatusConflict:   "the chain has nothing running",
+		http.StatusConflict:   "already asked to stop",
 		http.StatusForbidden:  "run:write",
+		http.StatusNotFound:   "no run",
+		http.StatusBadGateway: "send the same command again",
 	} {
 		clitest.Routes(t, with("POST /teams/{id}/runs/{runID}/cancel", clitest.Reply{Status: status, Body: "no", ContentType: "text/plain"}))
 		_, err := clitest.Execute(t, commands, "runs", "cancel", "platform", runID, "--chain")
@@ -937,5 +939,18 @@ func TestCancelChainPrintsTheStopAsJSON(t *testing.T) {
 	}
 	if got.Chain != sessionID || len(got.Ended) != 1 || got.Ended[0] != runID {
 		t.Errorf("printed %+v, want the chain and the one run it ended", got)
+	}
+}
+
+// A stop left part-way says so, and how to finish it.
+func TestCancelChainLeftPartWaySaysToSendItAgain(t *testing.T) {
+	clitest.Routes(t, with("POST /teams/{id}/runs/{runID}/cancel",
+		clitest.Reply{Status: http.StatusAccepted, Body: `{"chain":"` + sessionID + `","ended":["` + runID + `"],"called_off":0,"part_way":true}`}))
+	out, err := clitest.Execute(t, commands, "runs", "cancel", "platform", runID, "--chain")
+	if err != nil {
+		t.Fatalf("runs cancel --chain: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "stopped part-way") || !strings.Contains(out, "send the same command again") {
+		t.Errorf("a part-way stop does not say so:\n%s", out)
 	}
 }

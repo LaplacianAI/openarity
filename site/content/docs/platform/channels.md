@@ -708,12 +708,14 @@ go by ("Stopped by Priya: 2 runs in this chain were asked to stop; nothing
 more will be handed over."; "someone in the team" when they have none set,
 never their email). A chain whose agent has finished but
 whose hand-over is still on its way can be stopped too. A stop that could
-not ask every run is told as far as it got, and `stop` sent again finishes
-it. With no chain at work, `stop` is an ordinary message.
+not ask every run says so ("1 run in this chain could not be asked to stop
+(say stop again to retry)"), and `stop` sent again asks only the runs left.
+With no chain at work, `stop` is an ordinary message.
 
 `oa runs cancel --chain` prints what the stop did ("2 runs asked to stop, 1
 hand-over called off"); the API answers 202 with the chain, `ended` (the runs
-asked to stop) and `called_off` (the hand-overs called off).
+asked to stop), `called_off` (the hand-overs called off) and `part_way` (a
+run it could not ask, which the same command sent again finishes).
 
 A hand-over can still be refused once it is on its way: its chain stopped,
 its budget spent by then, or its delivery failing 5 times
