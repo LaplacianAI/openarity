@@ -127,8 +127,16 @@ func (h *Handovers) failed(ctx context.Context, ho db.Handover, cause error) {
 			return nil
 		}
 		refused = true
-		return refuse(ctx, q, ho, fmt.Sprintf("its delivery failed %d times", n))
+		return settleRefused(ctx, q, ho, reasonFailed)
 	})
+	// Told after the refusal commits, in a transaction of its own: a chat
+	// line that cannot be written must not undo the refusal, or the
+	// hand-over would be tried forever.
+	if err == nil && refused {
+		if terr := h.store.InHandoverTx(ctx, func(q HandoverQueries) error { return tellRefused(ctx, q, ho, reasonFailed) }); terr != nil {
+			h.logger.ErrorContext(ctx, "hand-over refused, but the chat not told", "handover", ho.ID, "err", terr)
+		}
+	}
 	switch {
 	case err != nil:
 		h.logger.ErrorContext(ctx, "hand-over's failure not counted", "handover", ho.ID, "err", err, "cause", cause)
@@ -144,9 +152,22 @@ func (h *Handovers) failed(ctx context.Context, ho db.Handover, cause error) {
 // and the chat would otherwise wait for an answer that never comes. A stop
 // is told by its own line, so it is not told again here.
 func refuse(ctx context.Context, q HandoverQueries, ho db.Handover, reason string) error {
+	if err := settleRefused(ctx, q, ho, reason); err != nil {
+		return err
+	}
+	return tellRefused(ctx, q, ho, reason)
+}
+
+func settleRefused(ctx context.Context, q HandoverQueries, ho db.Handover, reason string) error {
 	if err := settled(q.SettleHandover(ctx, db.SettleHandoverParams{ID: ho.ID, State: HandoverRefused, Reason: &reason})); err != nil {
 		return fmt.Errorf("refuse hand-over %s: %w", ho.ID, err)
 	}
+	return nil
+}
+
+// tellRefused is the chat line of a refusal, but a stop's: a stop says it
+// in its own.
+func tellRefused(ctx context.Context, q HandoverQueries, ho db.Handover, reason string) error {
 	if reason == reasonStopped || ho.FromRunID == nil {
 		return nil
 	}
@@ -177,6 +198,7 @@ const (
 	reasonStopped = "the chain was stopped"
 	reasonSpent   = "the chain's budget is spent"
 	reasonGone    = "the agent or its conversation is gone"
+	reasonFailed  = "its delivery kept failing"
 )
 
 func (h *Handovers) follow(ctx context.Context, out deliveryOutcome) {

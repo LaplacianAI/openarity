@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -82,6 +83,7 @@ type replying struct {
 	// where nothing is handed over, as in a replay. kickHandovers has the
 	// hand-over job deliver what a reply handed now.
 	hand          HandoverDecider
+	logger        *slog.Logger
 	kickHandovers func(seq int32)
 }
 
@@ -449,7 +451,7 @@ func (b *Builder) replyFor(run db.Run, l Lineage, reach db.GetReplyReachRow) (t 
 		return agent.Tool{}, false, nil
 	}
 	r := &replying{
-		store: b.replies, run: run, toChannel: !reach.Streamed, noChannel: reach.NoChannel, hand: b.handovers,
+		store: b.replies, run: run, toChannel: !reach.Streamed, noChannel: reach.NoChannel, hand: b.handovers, logger: b.handoverLog,
 		note: func(ctx context.Context, kind string, p any) (int32, error) {
 			return b.noteSeq(ctx, run.ID, l.Worker, kind, p)
 		},

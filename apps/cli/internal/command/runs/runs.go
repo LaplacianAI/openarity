@@ -444,16 +444,37 @@ func stopChain(ctx context.Context, opts *cli.Options, api *client.ClientWithRes
 	if err != nil {
 		return fmt.Errorf("reading the stopped chain: %w", err)
 	}
-	runs := "runs"
-	if len(stopped.Ended) == 1 {
-		runs = "run"
-	}
 	return opts.Out.Print(stopped, printer.Options{
 		Table: func(table *printer.Table) {
 			table.Row(opts.Styles.OK.Render("stopped"), "chain "+stopped.Chain.String(),
-				opts.Styles.Muted.Render(strconv.Itoa(len(stopped.Ended))+" "+runs+" ended"))
+				opts.Styles.Muted.Render(stopSummary(len(stopped.Ended), stopped.CalledOff)))
 		},
 	})
+}
+
+// stopSummary is what a chain's stop did, as the chat is told it: runs
+// asked to stop (one at work stops within 15 seconds) and hand-overs on
+// their way called off.
+func stopSummary(asked int, calledOff int64) string {
+	var parts []string
+	switch asked {
+	case 0:
+	case 1:
+		parts = append(parts, "1 run asked to stop")
+	default:
+		parts = append(parts, strconv.Itoa(asked)+" runs asked to stop")
+	}
+	switch calledOff {
+	case 0:
+	case 1:
+		parts = append(parts, "1 hand-over called off")
+	default:
+		parts = append(parts, strconv.FormatInt(calledOff, 10)+" hand-overs called off")
+	}
+	if len(parts) == 0 {
+		return "nothing was left at work"
+	}
+	return strings.Join(parts, ", ")
 }
 
 func parseRun(args []string) (uuid.UUID, error) {

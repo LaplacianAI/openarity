@@ -135,9 +135,9 @@ type stopper struct {
 	who []string
 }
 
-func (s *stopper) StopChainRuns(_ context.Context, id uuid.UUID, _ *uuid.UUID, who string) (db.Chain, []uuid.UUID, error) {
+func (s *stopper) StopChainRuns(_ context.Context, id uuid.UUID, _ *uuid.UUID, who string) (db.ChainStop, error) {
 	s.ids, s.who = append(s.ids, id), append(s.who, who)
-	return db.Chain{ID: id}, nil, nil
+	return db.ChainStop{Chain: db.Chain{ID: id}}, nil
 }
 
 // "stop" in a chat whose chain is at work stops the chain, said to be the

@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"log/slog"
@@ -21,8 +22,8 @@ type HandoverDecider interface {
 
 // WithHandovers has a reply's hand_to handed over through h. Without it a
 // reply's names are only words, and its @Names are sent as written.
-func (b *Builder) WithHandovers(h HandoverDecider) *Builder {
-	b.handovers = h
+func (b *Builder) WithHandovers(h HandoverDecider, logger *slog.Logger) *Builder {
+	b.handovers, b.handoverLog = h, logger
 	return b
 }
 
@@ -49,17 +50,20 @@ func (r *replying) decideHandovers(ctx context.Context, seq int32, text string, 
 	}
 	h, err := r.hand.DecideHandovers(ctx, r.run.ID, seq, text, names)
 	if err != nil {
-		slog.Default().ErrorContext(ctx, "hand-overs not decided; the reply went as written", "run", r.run.ID, "err", err)
+		r.log().ErrorContext(ctx, "hand-overs not decided; the reply went as written", "run", r.run.ID, "err", err)
 		return plain, noteNotHanded
 	}
 	if len(h.Outcomes) > 0 {
 		if _, err := r.note(ctx, "handed", handoverEvent{Said: seq, Handed: h.Outcomes}); err != nil {
-			slog.Default().ErrorContext(ctx, "hand-overs not recorded on the conversation", "run", r.run.ID, "err", err)
+			r.log().ErrorContext(ctx, "hand-overs not recorded on the conversation", "run", r.run.ID, "err", err)
 			return h, noteNotRecorded
 		}
 	}
 	return h, ""
 }
+
+// log is the run's logger for what the agent is not told.
+func (r *replying) log() *slog.Logger { return cmp.Or(r.logger, slog.Default()) }
 
 // What the agent is told when deciding its reply's hand-overs failed.
 const (

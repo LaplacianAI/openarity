@@ -28,7 +28,7 @@ func (d *decider) DecideHandovers(_ context.Context, _ uuid.UUID, _ int32, text 
 
 func handingFixture(d *decider) *replyFixture {
 	f := newReplyFixture(toChannel)
-	f.builder.WithHandovers(d)
+	f.builder.WithHandovers(d, nil)
 	f.builder.kickHandovers = func(_ uuid.UUID, seq int32) {
 		f.mu.Lock()
 		defer f.mu.Unlock()

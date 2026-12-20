@@ -34,7 +34,7 @@ type DecideQueries interface {
 	HandoverAgentBot(ctx context.Context, arg db.HandoverAgentBotParams) (db.HandoverAgentBotRow, error)
 	PeopleNamed(ctx context.Context, arg db.PeopleNamedParams) ([]db.PeopleNamedRow, error)
 	StartChain(ctx context.Context, arg db.StartChainParams) (*uuid.UUID, error)
-	ChainHandovers(ctx context.Context, chainID uuid.UUID) (int32, error)
+	ChainHandovers(ctx context.Context, chainID uuid.UUID) (db.ChainHandoversRow, error)
 	ChainSpent(ctx context.Context, chainID uuid.UUID) (int64, error)
 	InsertHandover(ctx context.Context, arg db.InsertHandoverParams) (int64, error)
 	MarkLimitSaid(ctx context.Context, id uuid.UUID) (int64, error)
@@ -90,9 +90,10 @@ type HandoverDecision struct {
 // The post's said event is written before, in a transaction of its own, so
 // a post and its hand-overs are not one write: a failure here leaves the
 // post said and nothing handed over, which the caller tells the agent. The
-// run's person and then its conversation are held first, as a delivery and
-// a stop hold them, so two runs of one chain never both take its last
-// hand-over, and the chain read is the chain as it is.
+// names are looked up first, holding nothing; then the run's person and its
+// conversation are held, as a delivery and a stop hold them, so two runs of
+// one chain never both take its last hand-over, and the chain is read again
+// as it is under the lock.
 func DecideHandovers(
 	ctx context.Context, q DecideQueries, reg Registry, runID uuid.UUID, seq int32, text string, names []string,
 ) (HandoverDecision, error) {
@@ -193,9 +194,12 @@ type named struct {
 // chainState is the chain a post hands over in, read once and counted as
 // the post's names are decided.
 type chainState struct {
-	id     uuid.UUID
-	limit  int32
-	made   int32
+	id    uuid.UUID
+	limit int32
+	made  int32
+	// next is the hop the next hand-over takes: the lowest no hand-over
+	// taken up holds.
+	next   int32
 	budget int64
 	spent  int64
 }
@@ -295,7 +299,7 @@ func (d *decider) insert(ctx context.Context, n *named, ch *chainState) (Handove
 	if n.bot != nil {
 		botID = &n.bot.ID
 	}
-	hop, id := ch.made+1, uuid.New()
+	hop, id := ch.next, uuid.New()
 	rows, err := d.q.InsertHandover(ctx, db.InsertHandoverParams{
 		ID: id, ChainID: ch.id, TeamID: d.c.TeamID, SessionID: d.c.SessionID, FromRunID: d.runID, EventSeq: d.seq,
 		FromAgent: d.c.AgentName, ToAgentID: n.agent.ID, ToBotID: botID, Hop: hop, Text: d.text,
@@ -308,7 +312,10 @@ func (d *decider) insert(ctx context.Context, n *named, ch *chainState) (Handove
 		// it is one hand-over, and already counted.
 		return HandoverOutcome{To: n.agent.Name, State: OutcomePending, Hop: ch.made, Limit: ch.limit}, nil
 	}
-	ch.made = hop
+	// The next free hop is read again: the ones above this may be taken.
+	if err := d.count(ctx, ch); err != nil {
+		return HandoverOutcome{}, err
+	}
 	return HandoverOutcome{To: n.agent.Name, State: OutcomePending, Hop: hop, Limit: ch.limit, ID: id}, nil
 }
 
@@ -337,15 +344,26 @@ func (d *decider) chainOf(ctx context.Context) (*chainState, error) {
 		}
 		st.id = *made
 	}
-	var err error
-	if st.made, err = d.q.ChainHandovers(ctx, st.id); err != nil {
-		return nil, fmt.Errorf("count the chain's hand-overs: %w", err)
+	if err := d.count(ctx, st); err != nil {
+		return nil, err
 	}
+	var err error
 	if st.spent, err = d.q.ChainSpent(ctx, st.id); err != nil {
 		return nil, fmt.Errorf("add up the chain's spending: %w", err)
 	}
 	d.chain = st
 	return st, nil
+}
+
+// count reads how many hand-overs the chain has taken up, and the hop the
+// next one takes.
+func (d *decider) count(ctx context.Context, ch *chainState) error {
+	counted, err := d.q.ChainHandovers(ctx, ch.id)
+	if err != nil {
+		return fmt.Errorf("count the chain's hand-overs: %w", err)
+	}
+	ch.made, ch.next = counted.Made, counted.NextHop
+	return nil
 }
 
 // sayLimit tells the chat its chain reached its limit, once a chain whoever

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"net/http"
 	"net/url"
@@ -107,6 +108,7 @@ type Builder struct {
 	// reply hands nothing over. kickHandovers has what one handed
 	// delivered now, rather than at the hand-over job's sweep.
 	handovers     HandoverDecider
+	handoverLog   *slog.Logger
 	kickHandovers func(runID uuid.UUID, seq int32)
 	// scheduling hands a top-level run the schedule and watch tools
 	// (scheduling.go); without it no run is given them.

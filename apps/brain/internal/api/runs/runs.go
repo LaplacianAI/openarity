@@ -55,7 +55,7 @@ type Store interface {
 	RequestRunCancel(ctx context.Context, id uuid.UUID) (db.Run, error)
 	// StopRunChain stops the chain a run is in and cancels its runs at work
 	// (store.StopRunChain).
-	StopRunChain(ctx context.Context, run uuid.UUID, by *uuid.UUID, who string) (db.Chain, []uuid.UUID, error)
+	StopRunChain(ctx context.Context, run uuid.UUID, by *uuid.UUID, who string) (db.ChainStop, error)
 	GetChainView(ctx context.Context, id uuid.UUID) (db.GetChainViewRow, error)
 	HandoverOfRun(ctx context.Context, runID uuid.UUID) (db.HandoverOfRunRow, error)
 	ListRunEvents(ctx context.Context, arg db.ListRunEventsParams) ([]db.RunEvent, error)
@@ -592,7 +592,7 @@ func (h *handler) stopChain(w http.ResponseWriter, r *http.Request, row db.Run) 
 	u := api.Caller(r)
 	// The chat is told the stopper by the name they go by, never their
 	// email: the store reads it.
-	chain, ended, err := h.store.StopRunChain(r.Context(), row.ID, &u.ID, "")
+	stop, err := h.store.StopRunChain(r.Context(), row.ID, &u.ID, "")
 	switch {
 	case errors.Is(err, db.ErrNoChain):
 		http.Error(w, "this run is in no chain: it handed nothing over and was handed nothing; cancel it without chain", http.StatusBadRequest)
@@ -608,8 +608,9 @@ func (h *handler) stopChain(w http.ResponseWriter, r *http.Request, row db.Run) 
 		api.Fail(w, h.logger, u, "failed to stop the chain", err)
 		return
 	}
-	if ended == nil {
-		ended = []uuid.UUID{}
+	asked := stop.Asked
+	if asked == nil {
+		asked = []uuid.UUID{}
 	}
-	api.WriteJSON(w, h.logger, http.StatusAccepted, chainStopped{Chain: chain.ID, Ended: ended})
+	api.WriteJSON(w, h.logger, http.StatusAccepted, chainStopped{Chain: stop.Chain.ID, Ended: asked, CalledOff: stop.Refused})
 }

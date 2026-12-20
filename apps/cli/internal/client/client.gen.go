@@ -3038,9 +3038,11 @@ type BuiltinSkillList struct {
 
 // ChainStopped defines model for ChainStopped.
 type ChainStopped struct {
-	Chain openapi_types.UUID `json:"chain" yaml:"chain"`
+	// CalledOff The hand-overs on their way the stop called off
+	CalledOff int64              `json:"called_off" yaml:"called_off"`
+	Chain     openapi_types.UUID `json:"chain" yaml:"chain"`
 
-	// Ended The runs the stop cancelled
+	// Ended The runs the stop asked to stop; one at work stops at its next heartbeat, within 15 seconds
 	Ended []openapi_types.UUID `json:"ended" yaml:"ended"`
 }
 

@@ -383,7 +383,8 @@ INSERT INTO team_settings (
     COALESCE($50::integer, 200),
     -- Null keeps what is stored, or the default on a first save: on, five
     -- per chain.
-    COALESCE($51::bool, true), COALESCE($52::integer, 5)
+    COALESCE($51::bool, true),
+    COALESCE($52::integer, $53::integer)
 )
 ON CONFLICT (team_id) DO UPDATE SET
     model_name          = EXCLUDED.model_name,
@@ -419,7 +420,7 @@ ON CONFLICT (team_id) DO UPDATE SET
     -- the caller's earlier read, so a save that leaves it out never undoes
     -- another's new reference; a save that moves to lite or standard clears
     -- it. The pairing with the image is the table's CHECK.
-    sandbox_own_image           = CASE WHEN $53::bool THEN NULL
+    sandbox_own_image           = CASE WHEN $54::bool THEN NULL
         ELSE COALESCE($45::text, team_settings.sandbox_own_image) END,
     improvement_daily_passes = COALESCE($24::smallint, team_settings.improvement_daily_passes),
     improvement_pass_tokens  = COALESCE($25::integer, team_settings.improvement_pass_tokens),
@@ -505,6 +506,7 @@ type UpsertTeamSettingsParams struct {
 	MemoryMaxPerOwner             *int32
 	Handovers                     pgtype.Bool
 	MaxHandovers                  *int32
+	DefaultMaxHandovers           int32
 	ClearOwnImage                 bool
 }
 
@@ -565,6 +567,7 @@ func (q *Queries) UpsertTeamSettings(ctx context.Context, arg UpsertTeamSettings
 		arg.MemoryMaxPerOwner,
 		arg.Handovers,
 		arg.MaxHandovers,
+		arg.DefaultMaxHandovers,
 		arg.ClearOwnImage,
 	)
 	var i TeamSetting

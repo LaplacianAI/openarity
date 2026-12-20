@@ -12145,7 +12145,7 @@ components:
 
     ChainStopped:
       type: object
-      required: [chain, ended]
+      required: [chain, ended, called_off]
       properties:
         chain:
           type: string
@@ -12155,7 +12155,13 @@ components:
           items:
             type: string
             format: uuid
-          description: The runs the stop cancelled
+          description: >-
+            The runs the stop asked to stop; one at work stops at its next
+            heartbeat, within 15 seconds
+        called_off:
+          type: integer
+          format: int64
+          description: The hand-overs on their way the stop called off
 
     Run:
       type: object

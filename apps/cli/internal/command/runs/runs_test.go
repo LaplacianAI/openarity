@@ -856,13 +856,13 @@ func TestGetShowsTheChainARunIsIn(t *testing.T) {
 // ended; a run in no chain, and a chain with nothing running, say so.
 func TestCancelChainStopsTheChain(t *testing.T) {
 	script := clitest.Routes(t, with("POST /teams/{id}/runs/{runID}/cancel",
-		clitest.Reply{Status: http.StatusAccepted, Body: `{"chain":"` + sessionID + `","ended":["` + runID + `","` + sessionID + `"]}`}))
+		clitest.Reply{Status: http.StatusAccepted, Body: `{"chain":"` + sessionID + `","ended":["` + runID + `","` + sessionID + `"],"called_off":1}`}))
 
 	out, err := clitest.Execute(t, commands, "runs", "cancel", "platform", runID, "--chain")
 	if err != nil {
 		t.Fatalf("runs cancel --chain: %v\n%s", err, out)
 	}
-	if !strings.Contains(out, "stopped") || !strings.Contains(out, "2 runs ended") || !strings.Contains(out, "chain "+sessionID) {
+	if !strings.Contains(out, "stopped") || !strings.Contains(out, "2 runs asked to stop, 1 hand-over called off") || !strings.Contains(out, "chain "+sessionID) {
 		t.Errorf("the stop does not say the chain and what it ended:\n%s", out)
 	}
 	calls := script.All()
@@ -888,7 +888,7 @@ func TestCancelChainSaysWhyItCannot(t *testing.T) {
 // gives them.
 func TestCancelChainPrintsTheStopAsJSON(t *testing.T) {
 	clitest.Routes(t, with("POST /teams/{id}/runs/{runID}/cancel",
-		clitest.Reply{Status: http.StatusAccepted, Body: `{"chain":"` + sessionID + `","ended":["` + runID + `"]}`}))
+		clitest.Reply{Status: http.StatusAccepted, Body: `{"chain":"` + sessionID + `","ended":["` + runID + `"],"called_off":0}`}))
 
 	out, err := clitest.Execute(t, commands, "runs", "cancel", "platform", runID, "--chain", "-o", "json")
 	if err != nil {

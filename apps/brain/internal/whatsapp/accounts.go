@@ -91,6 +91,12 @@ type Accounts struct {
 	// groupReadFor bounds a read of a group's members: membersReadFor.
 	groupReadFor time.Duration
 
+	// sent is what every connection in this process on a number named to
+	// send, in flight too: the database learns of a part only once it lands,
+	// and a sibling channel on the number may see its echo first. Another
+	// process's sends are found in the database (sentOnNumber).
+	sent sentIDs
+
 	mu      sync.Mutex
 	conns   map[uuid.UUID]*conn
 	orphans map[string]bool

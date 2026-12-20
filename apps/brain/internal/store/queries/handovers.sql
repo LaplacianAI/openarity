@@ -66,13 +66,18 @@ RETURNING chain_id;
 -- name: MarkLimitSaid :execrows
 UPDATE chains SET limit_said_at = now() WHERE id = sqlc.arg('id')::uuid AND limit_said_at IS NULL;
 
--- How many hand-overs a chain has made, refused ones apart: what the next
--- one's hop is counted from, and its limit counts. A hand-over refused (a
--- stop, a spent budget, a delivery that kept failing) took no turn in the
--- chain, so it gives its place back: the limit is of hand-overs that were
--- taken up, and the runs a chain starts never share a hop.
+-- How many hand-overs a chain has made, refused ones apart, which its limit
+-- counts, and the lowest hop none of them holds, which the next takes. A
+-- hand-over refused (a stop, a spent budget, a delivery that kept failing)
+-- took no turn in the chain, so it gives its place back, wherever it was:
+-- the limit is of hand-overs that were taken up, and no two of them share a
+-- hop. With none free below the limit, the next hop is one past it.
 -- name: ChainHandovers :one
-SELECT count(*)::integer FROM handovers
+SELECT count(*)::integer AS made,
+       (SELECT min(g.hop) FROM generate_series(1, 21) AS g(hop)
+        WHERE NOT EXISTS (SELECT 1 FROM handovers t WHERE t.chain_id = sqlc.arg('chain_id')::uuid
+                                                     AND t.state <> 'refused' AND t.hop = g.hop))::integer AS next_hop
+FROM handovers
 WHERE chain_id = sqlc.arg('chain_id')::uuid AND state <> 'refused';
 
 -- What a chain has spent so far: every run in it, delegates included,
@@ -169,13 +174,20 @@ WHERE chain_id = sqlc.arg('chain_id')::uuid AND state = 'pending';
 
 -- The chain a conversation has at work: its newest one with a run still
 -- going or a hand-over still to deliver, for its chain line and a Stop in
--- the chat.
+-- the chat. A stopped chain counts while a run of it was never asked to
+-- stop (a stop whose cancels failed part way): a stop sent again finishes
+-- what the first began.
 -- name: ActiveSessionChain :one
 SELECT c.* FROM chains c
-WHERE c.session_id = sqlc.arg('session_id')::uuid AND c.stopped_at IS NULL
-  AND (EXISTS (SELECT 1 FROM runs r WHERE r.chain_id = c.id AND r.parent_run_id IS NULL
-                                      AND r.status IN ('queued', 'running', 'waiting'))
-       OR EXISTS (SELECT 1 FROM handovers h WHERE h.chain_id = c.id AND h.state = 'pending'))
+WHERE c.session_id = sqlc.arg('session_id')::uuid
+  AND ((c.stopped_at IS NULL
+        AND (EXISTS (SELECT 1 FROM runs r WHERE r.chain_id = c.id AND r.parent_run_id IS NULL
+                                            AND r.status IN ('queued', 'running', 'waiting'))
+             OR EXISTS (SELECT 1 FROM handovers h WHERE h.chain_id = c.id AND h.state = 'pending')))
+       OR (c.stopped_at IS NOT NULL
+           AND EXISTS (SELECT 1 FROM runs r WHERE r.chain_id = c.id AND r.parent_run_id IS NULL
+                                              AND r.status IN ('queued', 'running', 'waiting')
+                                              AND r.cancel_requested_at IS NULL)))
 ORDER BY c.created_at DESC
 LIMIT 1;
 

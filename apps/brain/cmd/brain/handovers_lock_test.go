@@ -39,7 +39,7 @@ func TestAHandoverWaitsForABindOfItsPersonRatherThanDeadlocks(t *testing.T) {
 		{"deciding", func(t *testing.T, w *handWorld) bound {
 			return bound{w.user, `UPDATE runs SET user_id = $1::uuid WHERE id = $2::uuid`, []any{w.user, w.run}}
 		}, func(t *testing.T, w *handWorld) error {
-			_, err := w.handing.DecideHandovers(t.Context(), w.run, 2, "@ledger one", []string{"ledger"})
+			_, err := w.decider.DecideHandovers(t.Context(), w.run, 2, "@ledger one", []string{"ledger"})
 			return err
 		}, ""},
 		{"delivering", func(t *testing.T, w *handWorld) bound {
@@ -76,7 +76,7 @@ func TestAHandoverWaitsForABindOfItsPersonRatherThanDeadlocks(t *testing.T) {
 			w.post(t, w.run, 2, "@ledger one", "ledger")
 			return bound{person: w.user}
 		}, func(t *testing.T, w *handWorld) error {
-			_, _, err := w.store.StopRunChain(t.Context(), w.run, &w.user, "Priya")
+			_, err := w.store.StopRunChain(t.Context(), w.run, &w.user, "Priya")
 			return err
 		}, ""},
 	} {

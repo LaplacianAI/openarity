@@ -60,6 +60,7 @@ type fakeStore struct {
 	stoppedBy      *uuid.UUID
 	stoppedWho     *string
 	stopErr        error
+	stopRefused    int64
 	repliesErr     error
 	repliesAsked   [][]uuid.UUID
 	listed         []db.ListRunsBySessionParams
@@ -142,16 +143,16 @@ func (s *fakeStore) GetRunVisible(_ context.Context, arg db.GetRunVisibleParams)
 
 // StopRunChain stops the run's chain: its live runs, in chainRuns, are
 // cancelled; a run in no chain, or one whose chain has none left, refuses.
-func (s *fakeStore) StopRunChain(ctx context.Context, run uuid.UUID, by *uuid.UUID, who string) (db.Chain, []uuid.UUID, error) {
+func (s *fakeStore) StopRunChain(ctx context.Context, run uuid.UUID, by *uuid.UUID, who string) (db.ChainStop, error) {
 	s.stoppedWho = &who
 	if s.stopErr != nil {
-		return db.Chain{}, nil, s.stopErr
+		return db.ChainStop{}, s.stopErr
 	}
 	s.mu.Lock()
 	r := s.runs[run]
 	s.mu.Unlock()
 	if r.ChainID == nil {
-		return db.Chain{}, nil, db.ErrNoChain
+		return db.ChainStop{}, db.ErrNoChain
 	}
 	var live []uuid.UUID
 	s.mu.Lock()
@@ -162,15 +163,15 @@ func (s *fakeStore) StopRunChain(ctx context.Context, run uuid.UUID, by *uuid.UU
 	}
 	s.mu.Unlock()
 	if len(live) == 0 {
-		return db.Chain{}, nil, db.ErrChainIdle
+		return db.ChainStop{}, db.ErrChainIdle
 	}
 	s.stoppedBy = by
 	for _, id := range live {
 		if _, err := s.RequestRunCancel(ctx, id); err != nil {
-			return db.Chain{}, nil, err
+			return db.ChainStop{}, err
 		}
 	}
-	return db.Chain{ID: *r.ChainID}, live, nil
+	return db.ChainStop{Chain: db.Chain{ID: *r.ChainID}, Asked: live, Refused: s.stopRefused}, nil
 }
 
 func (s *fakeStore) GetChainView(_ context.Context, id uuid.UUID) (db.GetChainViewRow, error) {
@@ -2037,5 +2038,17 @@ func TestAChainStopOfARunGoneIsNotFound(t *testing.T) {
 	w.store.stopErr = pgx.ErrNoRows
 	if rec := w.call(t, w.me, http.MethodPost, w.one(r.ID)+"/cancel?chain=true", nil); rec.Code != http.StatusNotFound {
 		t.Errorf("status %d (%s), want 404", rec.Code, rec.Body)
+	}
+}
+
+// A chain's stop says what it called off as well as what it asked to stop.
+func TestAChainStopSaysWhatItCalledOff(t *testing.T) {
+	w := newWorld(t)
+	r := w.run(w.session("group", nil), "queued")
+	w.chained(r)
+	w.store.stopRefused = 2
+	rec := w.call(t, w.me, http.MethodPost, w.one(r.ID)+"/cancel?chain=true", nil)
+	if rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), `"called_off":2`) {
+		t.Errorf("status %d, body %s; want 202 with called_off 2", rec.Code, rec.Body)
 	}
 }

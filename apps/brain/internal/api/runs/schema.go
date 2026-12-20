@@ -84,8 +84,11 @@ type handedOverBy struct {
 
 // chainStopped is a stop's answer: the chain, and the runs it cancelled.
 type chainStopped struct {
-	Chain uuid.UUID   `json:"chain"`
-	Ended []uuid.UUID `json:"ended"`
+	Chain uuid.UUID `json:"chain"`
+	// Ended is the runs asked to stop: one at work stops at its next
+	// heartbeat. CalledOff is the hand-overs on their way it refused.
+	Ended     []uuid.UUID `json:"ended"`
+	CalledOff int64       `json:"called_off"`
 }
 
 type reply struct {

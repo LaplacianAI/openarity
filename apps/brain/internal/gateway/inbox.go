@@ -116,7 +116,7 @@ type Inbox struct {
 // ChainStopper stops a chain and cancels its runs at work, telling the chat
 // who stopped it (store.StopChainRuns).
 type ChainStopper interface {
-	StopChainRuns(ctx context.Context, id uuid.UUID, by *uuid.UUID, who string) (db.Chain, []uuid.UUID, error)
+	StopChainRuns(ctx context.Context, id uuid.UUID, by *uuid.UUID, who string) (db.ChainStop, error)
 }
 
 // StoppingChains has a person's "stop" in a chat stop the chain at work
@@ -249,7 +249,7 @@ func (i *Inbox) follow(ctx context.Context, ch Channel, m Delivery, out outcome)
 		// conversation, which the delivery held. Stopped or idle, the chat
 		// is told by the stop's own line; a stop that failed is logged as an
 		// error, and the person may send stop again.
-		if _, _, err := i.chains.StopChainRuns(ctx, *out.stopChain, &by, out.stopWho); err != nil &&
+		if _, err := i.chains.StopChainRuns(ctx, *out.stopChain, &by, out.stopWho); err != nil &&
 			!errors.Is(err, db.ErrChainIdle) {
 			i.logger.ErrorContext(ctx, "chain not stopped; a stop sent again tries again", "chain", *out.stopChain, "err", err)
 		}
