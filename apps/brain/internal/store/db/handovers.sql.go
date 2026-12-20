@@ -118,9 +118,12 @@ WHERE chain_id = $1::uuid AND parent_run_id IS NULL
   -- its own is still the chain's at work.
   AND (cancel_requested_at IS NULL
        OR EXISTS (SELECT 1 FROM chains c WHERE c.id = runs.chain_id AND c.stopped_at IS NULL))
+ORDER BY created_at DESC, id
 `
 
 // The top-level runs of a chain still at work, for a stop to cancel.
+// Newest first: the stop's line goes as the run the chain is at, as
+// ChainLastRun's does.
 func (q *Queries) ChainLiveRuns(ctx context.Context, chainID uuid.UUID) ([]uuid.UUID, error) {
 	rows, err := q.db.Query(ctx, chainLiveRuns, chainID)
 	if err != nil {

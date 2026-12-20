@@ -3047,6 +3047,9 @@ type ChainStopped struct {
 
 	// PartWay A run of the chain could not be asked to stop; the chain is stopped, and the stop sent again asks the rest
 	PartWay bool `json:"part_way" yaml:"part_way"`
+
+	// Untold The chain is stopped, but its chat could not be told so; a stop sent again has nothing left to stop and tells it nothing
+	Untold bool `json:"untold" yaml:"untold"`
 }
 
 // Channel defines model for Channel.
@@ -9213,7 +9216,8 @@ type ClientInterface interface {
 	// runs asked to stop (`ended`) and the hand-overs called off
 	// (`called_off`). A stop left part-way (a run it could not ask) is
 	// still a 202, with `part_way` set, and is finished by sending it
-	// again. 400 for a run in no chain, or a `chain` that is not a
+	// again; one whose chat line could not be written is a 202 with
+	// `untold` set. 400 for a run in no chain, or a `chain` that is not a
 	// boolean; 409 for a chain with nothing left to stop: every run of it
 	// ended or already asked to stop by a stop, and nothing left to hand
 	// over.
@@ -13323,7 +13327,8 @@ func (c *Client) GetRun(ctx context.Context, id TeamID, runID RunID, reqEditors 
 // runs asked to stop (`ended`) and the hand-overs called off
 // (`called_off`). A stop left part-way (a run it could not ask) is
 // still a 202, with `part_way` set, and is finished by sending it
-// again. 400 for a run in no chain, or a `chain` that is not a
+// again; one whose chat line could not be written is a 202 with
+// `untold` set. 400 for a run in no chain, or a `chain` that is not a
 // boolean; 409 for a chain with nothing left to stop: every run of it
 // ended or already asked to stop by a stop, and nothing left to hand
 // over.
@@ -24844,7 +24849,8 @@ type ClientWithResponsesInterface interface {
 	// runs asked to stop (`ended`) and the hand-overs called off
 	// (`called_off`). A stop left part-way (a run it could not ask) is
 	// still a 202, with `part_way` set, and is finished by sending it
-	// again. 400 for a run in no chain, or a `chain` that is not a
+	// again; one whose chat line could not be written is a 202 with
+	// `untold` set. 400 for a run in no chain, or a `chain` that is not a
 	// boolean; 409 for a chain with nothing left to stop: every run of it
 	// ended or already asked to stop by a stop, and nothing left to hand
 	// over.
@@ -35387,7 +35393,8 @@ func (c *ClientWithResponses) GetRunWithResponse(ctx context.Context, id TeamID,
 // runs asked to stop (`ended`) and the hand-overs called off
 // (`called_off`). A stop left part-way (a run it could not ask) is
 // still a 202, with `part_way` set, and is finished by sending it
-// again. 400 for a run in no chain, or a `chain` that is not a
+// again; one whose chat line could not be written is a 202 with
+// `untold` set. 400 for a run in no chain, or a `chain` that is not a
 // boolean; 409 for a chain with nothing left to stop: every run of it
 // ended or already asked to stop by a stop, and nothing left to hand
 // over.

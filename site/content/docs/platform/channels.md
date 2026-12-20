@@ -714,8 +714,9 @@ With no chain at work, `stop` is an ordinary message.
 
 `oa runs cancel --chain` prints what the stop did ("2 runs asked to stop, 1
 hand-over called off"); the API answers 202 with the chain, `ended` (the runs
-asked to stop), `called_off` (the hand-overs called off) and `part_way` (a
-run it could not ask, which the same command sent again finishes).
+asked to stop), `called_off` (the hand-overs called off), `part_way` (a
+run it could not ask, which the same command sent again finishes; `oa` exits
+non-zero) and `untold` (the chain stopped, but its chat could not be told).
 
 A hand-over can still be refused once it is on its way: its chain stopped,
 its budget spent by then, or its delivery failing 5 times

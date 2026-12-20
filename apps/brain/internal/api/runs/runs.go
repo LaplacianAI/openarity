@@ -599,14 +599,18 @@ func (h *handler) stopChain(w http.ResponseWriter, r *http.Request, row db.Run) 
 		http.Error(w, "this run is in no chain: it handed nothing over and was handed nothing; cancel it without chain", http.StatusBadRequest)
 		return
 	case errors.Is(err, db.ErrChainIdle):
-		http.Error(w, "every run of the chain was already asked to stop, and nothing is left to hand over", http.StatusConflict)
+		http.Error(w, "nothing left to stop: every run of the chain ended or was already asked to stop, and nothing is left to hand over", http.StatusConflict)
 		return
 	case errors.Is(err, pgx.ErrNoRows):
 		// The run, or its chain, deleted since it was read.
 		http.NotFound(w, r)
 		return
 	case errors.Is(err, db.ErrStopPartWay):
-		h.logger.Error("chain stopped part-way", "subject", u.Subject, "chain", stop.Chain.ID, "error", err)
+		h.logger.ErrorContext(r.Context(), "chain stopped part-way", "subject", u.Subject, "chain", stop.Chain.ID, "error", err)
+	case errors.Is(err, db.ErrStopUntold):
+		// Stopped, every run asked: only the chat's line failed, which a
+		// stop sent again cannot write (nothing is left to stop).
+		h.logger.ErrorContext(r.Context(), "chain stopped, its chat not told", "subject", u.Subject, "chain", stop.Chain.ID, "error", err)
 	case err != nil:
 		api.Fail(w, h.logger, u, "failed to stop the chain", err)
 		return
@@ -616,6 +620,7 @@ func (h *handler) stopChain(w http.ResponseWriter, r *http.Request, row db.Run) 
 		asked = []uuid.UUID{}
 	}
 	api.WriteJSON(w, h.logger, http.StatusAccepted, chainStopped{
-		Chain: stop.Chain.ID, Ended: asked, CalledOff: stop.Refused, PartWay: errors.Is(err, db.ErrStopPartWay),
+		Chain: stop.Chain.ID, Ended: asked, CalledOff: stop.Refused,
+		PartWay: errors.Is(err, db.ErrStopPartWay), Untold: errors.Is(err, db.ErrStopUntold),
 	})
 }

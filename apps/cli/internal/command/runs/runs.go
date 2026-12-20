@@ -433,14 +433,15 @@ func stopChain(ctx context.Context, opts *cli.Options, api *client.ClientWithRes
 	if err == nil {
 		switch res.StatusCode() {
 		case http.StatusConflict:
-			return errors.New("every run of the chain was already asked to stop, and nothing is left to hand over")
+			return errors.New("nothing left to stop: every run of the chain ended or was already asked to stop, and nothing is left to hand over")
 		case http.StatusBadRequest:
 			return errors.New("this run was not handed over and hands nothing on: cancel it without --chain")
 		case http.StatusNotFound:
 			return fmt.Errorf("no run %s in this team — `oa runs list` shows them", run)
 		}
 		if res.StatusCode() >= http.StatusInternalServerError {
-			return fmt.Errorf("the chain may be stopped only part-way (%d) — send the same command again to finish it", res.StatusCode())
+			return fmt.Errorf("the stop may not have run (%d: %s) — `oa runs get` shows the chain; send the same command again to retry",
+				res.StatusCode(), strings.TrimSpace(string(res.Body)))
 		}
 	}
 	body, err := cli.Accepted(res, err)
@@ -458,21 +459,28 @@ func stopChain(ctx context.Context, opts *cli.Options, api *client.ClientWithRes
 				did = opts.Styles.Warn.Render("stopped part-way")
 			}
 			table.Row(did, "chain "+stopped.Chain.String(),
-				opts.Styles.Muted.Render(stopSummary(len(stopped.Ended), stopped.CalledOff)))
+				opts.Styles.Muted.Render(stopSummary(len(stopped.Ended), stopped.CalledOff, stopped.PartWay)))
 		},
 	}); err != nil {
 		return err
 	}
-	if stopped.PartWay {
-		opts.Out.Note(opts.Styles.Muted.Render("a run of the chain could not be asked to stop — send the same command again to finish it"))
+	switch {
+	case stopped.PartWay:
+		// Printed, then an error: a script that goes on after the stop
+		// must not take one left part-way for done.
+		return errors.New("a run of the chain could not be asked to stop — send the same command again to finish it")
+	case stopped.Untold:
+		opts.Out.Note(opts.Styles.Muted.Render("the chain is stopped, but its chat could not be told"))
 	}
 	return nil
 }
 
 // stopSummary is what a chain's stop did, in the row's few words: runs
 // asked to stop (one at work stops within 15 seconds) and hand-overs on
-// their way called off. The chat's own line says more (store.StoppedChainLine).
-func stopSummary(asked int, calledOff int64) string {
+// their way called off. A part-way stop left a run unasked, so it never
+// says nothing was left. The chat's own line says more
+// (store.StoppedChainLine).
+func stopSummary(asked int, calledOff int64, partWay bool) string {
 	var parts []string
 	if asked > 0 {
 		parts = append(parts, plural(asked, "run")+" asked to stop")
@@ -480,7 +488,10 @@ func stopSummary(asked int, calledOff int64) string {
 	if calledOff > 0 {
 		parts = append(parts, plural(int(calledOff), "hand-over")+" called off")
 	}
-	if len(parts) == 0 {
+	switch {
+	case partWay && asked == 0:
+		parts = append(parts, "no run could be asked to stop")
+	case len(parts) == 0:
 		return "nothing was left at work"
 	}
 	return strings.Join(parts, ", ")

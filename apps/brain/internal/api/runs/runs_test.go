@@ -145,7 +145,7 @@ func (s *fakeStore) GetRunVisible(_ context.Context, arg db.GetRunVisibleParams)
 // cancelled; a run in no chain, or one whose chain has none left, refuses.
 func (s *fakeStore) StopRunChain(ctx context.Context, run uuid.UUID, by *uuid.UUID, who string) (db.ChainStop, error) {
 	s.stoppedWho = &who
-	if errors.Is(s.stopErr, db.ErrStopPartWay) {
+	if errors.Is(s.stopErr, db.ErrStopPartWay) || errors.Is(s.stopErr, db.ErrStopUntold) {
 		return db.ChainStop{Chain: db.Chain{ID: uuid.New()}, Asked: []uuid.UUID{run}}, s.stopErr
 	}
 	if s.stopErr != nil {
@@ -2000,7 +2000,7 @@ func TestAChainStopSaysWhyItCannot(t *testing.T) {
 	done := w.run(w.session("group", nil), "succeeded")
 	w.chained(done)
 	if rec := w.call(t, w.me, http.MethodPost, w.one(done.ID)+"/cancel?chain=true", nil); rec.Code != http.StatusConflict ||
-		!strings.Contains(rec.Body.String(), "already asked to stop") {
+		!strings.Contains(rec.Body.String(), "nothing left to stop") {
 		t.Errorf("an idle chain = %d %s, want 409", rec.Code, rec.Body)
 	}
 	if len(w.store.cancelled) != 0 {
@@ -2067,5 +2067,29 @@ func TestAChainStopLeftPartWaySaysSo(t *testing.T) {
 	if rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), `"part_way":true`) ||
 		!strings.Contains(rec.Body.String(), r.ID.String()) {
 		t.Errorf("status %d, body %s; want 202 naming what was asked, part_way true", rec.Code, rec.Body)
+	}
+}
+
+// A stop whose chat line failed is still a stop: 202, untold set.
+func TestAChainStopNotToldSaysSo(t *testing.T) {
+	w := newWorld(t)
+	r := w.run(w.session("group", nil), "queued")
+	w.chained(r)
+	w.store.stopErr = fmt.Errorf("tell the chat: %w", db.ErrStopUntold)
+	rec := w.call(t, w.me, http.MethodPost, w.one(r.ID)+"/cancel?chain=true", nil)
+	if rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), `"untold":true`) || !strings.Contains(rec.Body.String(), `"part_way":false`) {
+		t.Errorf("status %d, body %s; want 202, untold, not part-way", rec.Code, rec.Body)
+	}
+}
+
+// Any other failure is a 500 that says nothing of the error.
+func TestAChainStopThatFailedIsAServerError(t *testing.T) {
+	w := newWorld(t)
+	r := w.run(w.session("group", nil), "queued")
+	w.chained(r)
+	w.store.stopErr = errors.New("connection to 10.0.0.7 refused")
+	rec := w.call(t, w.me, http.MethodPost, w.one(r.ID)+"/cancel?chain=true", nil)
+	if rec.Code != http.StatusInternalServerError || strings.Contains(rec.Body.String(), "10.0.0.7") {
+		t.Errorf("status %d, body %s; want a 500 that leaks nothing", rec.Code, rec.Body)
 	}
 }

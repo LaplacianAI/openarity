@@ -921,7 +921,7 @@ func TestAStopAsksEveryRunItCanAndTellsTheChat(t *testing.T) {
 	if !errors.Is(err, db.ErrStopPartWay) {
 		t.Errorf("the stop = %v, want it part-way", err)
 	}
-	if n := w.count(t, "replies WHERE kind = 'chain' AND text LIKE '%1 run in this chain was asked%' AND text LIKE '%1 run in this chain could not be asked to stop (say stop again to retry)%'"); n != 1 {
+	if n := w.count(t, "replies WHERE kind = 'chain' AND text LIKE '%1 run in this chain was asked%' AND text LIKE '%1 run could not be asked to stop (say stop again to retry)%'"); n != 1 {
 		t.Errorf("%d lines saying one run asked and one not, want 1", n)
 	}
 
@@ -935,6 +935,12 @@ func TestAStopAsksEveryRunItCanAndTellsTheChat(t *testing.T) {
 	}
 	if len(stop.Asked) != 1 || stop.Asked[0] != w.run {
 		t.Errorf("the stop sent again asked %v, want Scout's run", stop.Asked)
+	}
+	if n := w.count(t, "replies WHERE kind = 'chain'"); n != 2 {
+		t.Errorf("%d chain lines after the stop sent again, want 2", n)
+	}
+	if n := w.count(t, "replies WHERE kind = 'chain' AND text LIKE '%1 run in this chain was asked to stop;%'"); n != 1 {
+		t.Errorf("%d lines saying only the one run asked, want the second stop's", n)
 	}
 }
 
@@ -1037,7 +1043,8 @@ func TestAReplyWrittenAgainIsToldWhatBecameOfItsHandover(t *testing.T) {
 	w.exec(t, `INSERT INTO team_settings (team_id, max_handovers) VALUES ($1, 1)`, w.team)
 	first := w.post(t, w.run, 2, "@ledger one", "ledger")
 	again := w.post(t, w.run, 2, "@ledger one", "ledger")
-	if again.Outcomes[0].State != gateway.OutcomePending || again.Outcomes[0].Hop != 1 || again.Outcomes[0].ID != first.Outcomes[0].ID || again.Stopped != "" {
+	if again.Outcomes[0].State != gateway.OutcomePending || again.Outcomes[0].Hop != 1 || again.Outcomes[0].Limit != 1 ||
+		again.Outcomes[0].ID != first.Outcomes[0].ID || again.Stopped != "" {
 		t.Errorf("again at the limit = %+v, want the same hand-over at hop 1 and no limit line", again)
 	}
 	w.exec(t, `UPDATE handovers SET state = 'refused', reason = 'the chain was stopped', done_at = now()`)
@@ -1050,5 +1057,42 @@ func TestAReplyWrittenAgainIsToldWhatBecameOfItsHandover(t *testing.T) {
 	}
 	if n := w.count(t, "replies WHERE kind = 'chain'"); n != 0 {
 		t.Errorf("%d chain lines, want none", n)
+	}
+}
+
+// A stop whose chat line cannot be written still stops the chain and asks
+// its runs: it says the chat was not told, never that it stopped nothing.
+func TestAStopWhoseLineFailsIsStillAStop(t *testing.T) {
+	w := newHandWorld(t, "group", true)
+	w.post(t, w.run, 2, "@ledger one", "ledger")
+	w.exec(t, `CREATE FUNCTION refuse_chain_lines() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN IF NEW.kind = 'chain' THEN RAISE EXCEPTION 'no lines'; END IF; RETURN NEW; END $$`)
+	w.exec(t, `CREATE TRIGGER refuse_chain_lines BEFORE INSERT ON replies FOR EACH ROW EXECUTE FUNCTION refuse_chain_lines()`)
+	stop, err := w.store.StopRunChain(t.Context(), w.run, &w.user, "Priya")
+	if !errors.Is(err, db.ErrStopUntold) || errors.Is(err, db.ErrStopPartWay) {
+		t.Fatalf("the stop = %v, want untold and not part-way", err)
+	}
+	if stop.Chain.StoppedAt == nil || len(stop.Asked) != 1 || stop.Refused != 1 {
+		t.Errorf("stop %+v, want the chain stopped, Scout asked, the hand-over called off", stop)
+	}
+}
+
+// A stop's line goes as the newest run of the chain at work.
+func TestAStopsLineGoesAsTheNewestRun(t *testing.T) {
+	w := newHandWorld(t, "group", true)
+	w.post(t, w.run, 2, "@ledger one", "ledger")
+	ids := w.deliver(t)
+	if len(ids) != 1 {
+		t.Fatalf("started %v", ids)
+	}
+	if _, err := w.store.StopRunChain(t.Context(), w.run, &w.user, "Priya"); err != nil {
+		t.Fatal(err)
+	}
+	var on uuid.UUID
+	if err := w.raw.QueryRow(t.Context(), `SELECT run_id FROM replies WHERE kind = 'chain'`).Scan(&on); err != nil {
+		t.Fatal(err)
+	}
+	if on != ids[0] {
+		t.Errorf("the line went as run %s, want Ledger's, the newest (%s)", on, ids[0])
 	}
 }

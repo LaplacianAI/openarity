@@ -205,17 +205,18 @@ type chainState struct {
 	spent  int64
 }
 
-// made is a hand-over the post made before, as it is now: handed over, at
-// the hop it took, or a mention saying why it was not taken up.
-func made(to string, was db.HandoverOfPostRow, limit *int32) HandoverOutcome {
+// earlierOutcome is a hand-over the post made before, as it is now: handed
+// over, at the hop it took, or a mention saying why it was not taken up.
+// limit is its chain's, or the team's when the chain reads none.
+func earlierOutcome(to string, was db.HandoverOfPostRow, limit int32) HandoverOutcome {
 	if was.State == string(HandoverRefused) {
 		return mentioned(to, "handed over before and not taken up: "+deref(was.Reason))
 	}
-	h := HandoverOutcome{To: to, State: OutcomePending, Hop: was.Hop, ID: was.ID}
-	if limit != nil {
-		h.Limit = *limit
-	}
-	return h
+	return pendingOutcome(to, was.Hop, limit, was.ID)
+}
+
+func pendingOutcome(to string, hop, limit int32, id uuid.UUID) HandoverOutcome {
+	return HandoverOutcome{To: to, State: OutcomePending, Hop: hop, Limit: limit, ID: id}
 }
 
 func mentioned(to, why string) HandoverOutcome {
@@ -265,14 +266,8 @@ func (d *decider) decide(ctx context.Context, name string) (HandoverOutcome, err
 		return mentioned(name, fmt.Sprintf("%q is not an agent of this team", name)), nil
 	}
 	to := n.agent.Name
-	// A reply written again is told what became of its hand-over, before
-	// the chain's stop or limit, which that hand-over may since have met.
-	switch was, err := d.q.HandoverOfPost(ctx, db.HandoverOfPostParams{FromRunID: d.runID, EventSeq: d.seq, ToAgentID: n.agent.ID}); {
-	case errors.Is(err, pgx.ErrNoRows):
-	case err != nil:
-		return HandoverOutcome{}, fmt.Errorf("read the hand-over to %s made before: %w", to, err)
-	default:
-		return made(to, was, d.c.ChainMax), nil
+	if h, ok, err := d.earlier(ctx, n, to); err != nil || ok {
+		return h, err
 	}
 	if why := d.refusal(n); why != "" {
 		return mentioned(to, why), nil
@@ -292,6 +287,25 @@ func (d *decider) decide(ctx context.Context, name string) (HandoverOutcome, err
 		return mentioned(to, "the chain's budget is spent, so nothing more is handed over in it"), nil
 	}
 	return d.insert(ctx, n, ch)
+}
+
+// earlier is what became of the hand-over this post made to the agent
+// before, if it made one (a reply written again): told before the chain's
+// stop or limit, which that hand-over may since have met. It is one read
+// on every name decided, a new hand-over's too, which finds no row.
+func (d *decider) earlier(ctx context.Context, n *named, to string) (HandoverOutcome, bool, error) {
+	was, err := d.q.HandoverOfPost(ctx, db.HandoverOfPostParams{FromRunID: d.runID, EventSeq: d.seq, ToAgentID: n.agent.ID})
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return HandoverOutcome{}, false, nil
+	case err != nil:
+		return HandoverOutcome{}, false, fmt.Errorf("read the hand-over to %s made before: %w", to, err)
+	}
+	limit := d.c.MaxHandovers
+	if d.c.ChainMax != nil {
+		limit = *d.c.ChainMax
+	}
+	return earlierOutcome(to, was, limit), true, nil
 }
 
 // refusal is why the agent cannot take work handed over from this run here,
@@ -339,7 +353,7 @@ func (d *decider) insert(ctx context.Context, n *named, ch *chainState) (Handove
 	if err := d.count(ctx, ch); err != nil {
 		return HandoverOutcome{}, err
 	}
-	return HandoverOutcome{To: n.agent.Name, State: OutcomePending, Hop: hop, Limit: ch.limit, ID: id}, nil
+	return pendingOutcome(n.agent.Name, hop, ch.limit, id), nil
 }
 
 // chainOf is the chain the run's tree hands over in: its root's, or one

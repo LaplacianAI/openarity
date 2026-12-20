@@ -14,11 +14,12 @@ import (
 
 // StopRunChain stops the chain run is in: nothing more is handed over in it,
 // its pending hand-overs are called off, and every run of it still at work
-// is asked to stop as a cancel asks. by is the person who stopped it, and
-// who the name the chat is told; empty is by's own name, if they have one
-// set, never their email. It says the chain, the runs it asked to stop and
-// the hand-overs it called off. A run it could not ask leaves the stop
-// part-way (db.ErrStopPartWay, joined), which a stop sent again finishes.
+// is asked to stop as a cancel asks. by is the person who stopped it; who
+// is the name the chat is told, by's own when empty (if they have one set,
+// never their email). It says the chain, the runs it asked to stop and the
+// hand-overs it called off. A run it could not ask leaves the stop part-way
+// (db.ErrStopPartWay), which a stop sent again finishes; a chat line that
+// could not be written is db.ErrStopUntold.
 func (s *Store) StopRunChain(ctx context.Context, run uuid.UUID, by *uuid.UUID, who string) (db.ChainStop, error) {
 	id, err := s.RunChain(ctx, run)
 	switch {
@@ -41,9 +42,9 @@ func (s *Store) StopRunChain(ctx context.Context, run uuid.UUID, by *uuid.UUID, 
 // hand-overs and a delivery hold a run's people and then its conversation,
 // so no run is handed over in the chain between the stop and the read of
 // what it has at work. Its runs are asked to stop after, each as a cancel
-// asks, holding its own person (RequestRunCancel). A pending hand-over a delivery holds
-// is skipped, not waited for: the delivery reads the chain stopped once this
-// commits, and refuses it.
+// asks, holding its own person (RequestRunCancel). A pending hand-over a
+// delivery holds is skipped, not waited for: the delivery reads the chain
+// stopped once this commits, and refuses it.
 func (s *Store) StopChainRuns(ctx context.Context, id uuid.UUID, by *uuid.UUID, who string) (db.ChainStop, error) {
 	var chain db.Chain
 	var live []uuid.UUID
@@ -109,11 +110,11 @@ func (s *Store) StopChainRuns(ctx context.Context, id uuid.UUID, by *uuid.UUID, 
 	if err != nil {
 		return db.ChainStop{}, err
 	}
-	ended, failed := s.askRuns(ctx, live)
-	stop := db.ChainStop{Chain: chain, Asked: ended, Refused: refused}
-	line := StoppedChainLine(who, len(ended), len(failed), refused)
+	asked, failed := s.askRuns(ctx, live)
+	stop := db.ChainStop{Chain: chain, Asked: asked, Refused: refused}
+	line := StoppedChainLine(who, len(asked), len(failed), refused)
 	if _, err := s.InsertChainLine(ctx, db.InsertChainLineParams{RunID: lineRun, Text: line}); err != nil {
-		failed = append(failed, fmt.Errorf("tell the chat the chain stopped: %w", err))
+		failed = append(failed, fmt.Errorf("tell the chat the chain stopped: %w: %w", db.ErrStopUntold, err))
 	}
 	return stop, errors.Join(failed...)
 }
@@ -123,18 +124,18 @@ func (s *Store) StopChainRuns(ctx context.Context, id uuid.UUID, by *uuid.UUID, 
 // failure says the stop is part-way (db.ErrStopPartWay). A stop sent again
 // finds the chain still at work (ActiveSessionChain) and asks what this one
 // could not.
-func (s *Store) askRuns(ctx context.Context, live []uuid.UUID) (ended []uuid.UUID, failed []error) {
+func (s *Store) askRuns(ctx context.Context, live []uuid.UUID) (asked []uuid.UUID, failed []error) {
 	for _, run := range live {
 		switch _, err := s.RequestRunCancel(ctx, run); {
 		case errors.Is(err, pgx.ErrNoRows):
 			// Finished between the read and its cancel: nothing to ask.
 		case err != nil:
-			failed = append(failed, fmt.Errorf("ask run %s of the stopped chain to stop: %w", run, errors.Join(err, db.ErrStopPartWay)))
+			failed = append(failed, fmt.Errorf("ask run %s of the stopped chain to stop: %w: %w", run, db.ErrStopPartWay, err))
 		default:
-			ended = append(ended, run)
+			asked = append(asked, run)
 		}
 	}
-	return ended, failed
+	return asked, failed
 }
 
 // StoppedChainLine is what the chat is told when a person stops its chain:
@@ -151,7 +152,11 @@ func StoppedChainLine(who string, asked, couldNot int, refused int64) string {
 		done = append(done, fmt.Sprintf("%s in this chain %s asked to stop", counted(int64(asked), "run", "runs"), wasWere(int64(asked))))
 	}
 	if couldNot > 0 {
-		done = append(done, fmt.Sprintf("%s in this chain could not be asked to stop (say stop again to retry)", counted(int64(couldNot), "run", "runs")))
+		where := " in this chain"
+		if asked > 0 {
+			where = "" // said once, by the runs asked
+		}
+		done = append(done, fmt.Sprintf("%s%s could not be asked to stop (say stop again to retry)", counted(int64(couldNot), "run", "runs"), where))
 	}
 	if refused > 0 {
 		done = append(done, fmt.Sprintf("%s on %s way %s called off", counted(refused, "hand-over", "hand-overs"), itsTheir(refused), wasWere(refused)))

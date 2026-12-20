@@ -877,15 +877,19 @@ func TestAStopSaysWhatItDidInEachForm(t *testing.T) {
 	for _, c := range []struct {
 		asked     int
 		calledOff int64
+		partWay   bool
 		want      string
 	}{
-		{0, 0, "nothing was left at work"},
-		{1, 0, "1 run asked to stop"},
-		{0, 1, "1 hand-over called off"},
-		{0, 2, "2 hand-overs called off"},
-		{3, 2, "3 runs asked to stop, 2 hand-overs called off"},
+		{0, 0, false, "nothing was left at work"},
+		{1, 0, false, "1 run asked to stop"},
+		{0, 1, false, "1 hand-over called off"},
+		{0, 2, false, "2 hand-overs called off"},
+		{3, 2, false, "3 runs asked to stop, 2 hand-overs called off"},
+		{0, 0, true, "no run could be asked to stop"},
+		{0, 1, true, "1 hand-over called off, no run could be asked to stop"},
+		{1, 0, true, "1 run asked to stop"},
 	} {
-		if got := stopSummary(c.asked, c.calledOff); got != c.want {
+		if got := stopSummary(c.asked, c.calledOff, c.partWay); got != c.want {
 			t.Errorf("stopSummary(%d, %d) = %q, want %q", c.asked, c.calledOff, got, c.want)
 		}
 	}
@@ -906,11 +910,11 @@ func TestCancelChainPrintsCalledOffAsYAML(t *testing.T) {
 
 func TestCancelChainSaysWhyItCannot(t *testing.T) {
 	for status, want := range map[int]string{
-		http.StatusBadRequest: "cancel it without --chain",
-		http.StatusConflict:   "already asked to stop",
-		http.StatusForbidden:  "run:write",
-		http.StatusNotFound:   "no run",
-		http.StatusBadGateway: "send the same command again",
+		http.StatusBadRequest:          "cancel it without --chain",
+		http.StatusConflict:            "nothing left to stop",
+		http.StatusForbidden:           "run:write",
+		http.StatusNotFound:            "no run",
+		http.StatusInternalServerError: "may not have run",
 	} {
 		clitest.Routes(t, with("POST /teams/{id}/runs/{runID}/cancel", clitest.Reply{Status: status, Body: "no", ContentType: "text/plain"}))
 		_, err := clitest.Execute(t, commands, "runs", "cancel", "platform", runID, "--chain")
@@ -947,10 +951,33 @@ func TestCancelChainLeftPartWaySaysToSendItAgain(t *testing.T) {
 	clitest.Routes(t, with("POST /teams/{id}/runs/{runID}/cancel",
 		clitest.Reply{Status: http.StatusAccepted, Body: `{"chain":"` + sessionID + `","ended":["` + runID + `"],"called_off":0,"part_way":true}`}))
 	out, err := clitest.Execute(t, commands, "runs", "cancel", "platform", runID, "--chain")
+	if err == nil || !strings.Contains(err.Error(), "send the same command again") {
+		t.Fatalf("a part-way stop = %v, want an error saying to send it again", err)
+	}
+	if !strings.Contains(out, "stopped part-way") || !strings.Contains(out, "1 run asked to stop") {
+		t.Errorf("a part-way stop does not print what it did:\n%s", out)
+	}
+}
+
+// A stop whose chat could not be told is done, and says the chat was not.
+func TestCancelChainNotToldSaysSo(t *testing.T) {
+	clitest.Routes(t, with("POST /teams/{id}/runs/{runID}/cancel",
+		clitest.Reply{Status: http.StatusAccepted, Body: `{"chain":"` + sessionID + `","ended":["` + runID + `"],"called_off":0,"part_way":false,"untold":true}`}))
+	out, err := clitest.Execute(t, commands, "runs", "cancel", "platform", runID, "--chain")
 	if err != nil {
 		t.Fatalf("runs cancel --chain: %v\n%s", err, out)
 	}
-	if !strings.Contains(out, "stopped part-way") || !strings.Contains(out, "send the same command again") {
-		t.Errorf("a part-way stop does not say so:\n%s", out)
+	if !strings.Contains(out, "could not be told") {
+		t.Errorf("an untold stop does not say so:\n%s", out)
+	}
+}
+
+// A part-way stop that asked no run never says nothing was left.
+func TestCancelChainThatAskedNoRunSaysSo(t *testing.T) {
+	clitest.Routes(t, with("POST /teams/{id}/runs/{runID}/cancel",
+		clitest.Reply{Status: http.StatusAccepted, Body: `{"chain":"` + sessionID + `","ended":[],"called_off":0,"part_way":true,"untold":false}`}))
+	out, _ := clitest.Execute(t, commands, "runs", "cancel", "platform", runID, "--chain")
+	if !strings.Contains(out, "no run could be asked to stop") || strings.Contains(out, "nothing was left") {
+		t.Errorf("a stop that asked no run:\n%s", out)
 	}
 }

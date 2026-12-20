@@ -170,7 +170,10 @@ WHERE chain_id = sqlc.arg('chain_id')::uuid AND parent_run_id IS NULL
   -- again asks only the rest. Before any stop, a run asked by a cancel of
   -- its own is still the chain's at work.
   AND (cancel_requested_at IS NULL
-       OR EXISTS (SELECT 1 FROM chains c WHERE c.id = runs.chain_id AND c.stopped_at IS NULL));
+       OR EXISTS (SELECT 1 FROM chains c WHERE c.id = runs.chain_id AND c.stopped_at IS NULL))
+-- Newest first: the stop's line goes as the run the chain is at, as
+-- ChainLastRun's does.
+ORDER BY created_at DESC, id;
 
 -- A chain's pending hand-overs, refused when it is stopped. One a delivery
 -- holds is skipped, not waited for: that delivery holds the conversation

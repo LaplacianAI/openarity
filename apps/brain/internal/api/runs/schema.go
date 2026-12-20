@@ -93,6 +93,9 @@ type chainStopped struct {
 	// PartWay is a stop that could not ask one of its runs: sent again, it
 	// asks the rest.
 	PartWay bool `json:"part_way"`
+	// Untold is a stop whose chat line could not be written: the chain is
+	// stopped, and the chat was not told.
+	Untold bool `json:"untold"`
 }
 
 type reply struct {
