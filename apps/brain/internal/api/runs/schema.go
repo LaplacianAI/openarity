@@ -82,7 +82,8 @@ type handedOverBy struct {
 	Agent string     `json:"agent"`
 }
 
-// chainStopped is a stop's answer: the chain, and the runs it cancelled.
+// chainStopped is a stop's answer: the chain, the runs it asked to stop
+// and the hand-overs it called off.
 type chainStopped struct {
 	Chain uuid.UUID `json:"chain"`
 	// Ended is the runs asked to stop: one at work stops at its next

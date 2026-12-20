@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -115,4 +116,23 @@ func containsSeq(seqs []int32, want int32) bool {
 		}
 	}
 	return false
+}
+
+// reply's hand_to takes as many names as one post hands to, and no more.
+func TestReplysHandToTakesAsManyAsAPostHandsTo(t *testing.T) {
+	t.Parallel()
+	f := handingFixture(&decider{})
+	var schema struct {
+		Properties struct {
+			HandTo struct {
+				MaxItems int `json:"maxItems"`
+			} `json:"hand_to"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal(tool(t, f.build(t), ReplyToolName).Schema, &schema); err != nil {
+		t.Fatal(err)
+	}
+	if schema.Properties.HandTo.MaxItems != gateway.MaxHandTo {
+		t.Errorf("hand_to takes %d, want %d", schema.Properties.HandTo.MaxItems, gateway.MaxHandTo)
+	}
 }

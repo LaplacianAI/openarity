@@ -71,11 +71,14 @@ UPDATE chains SET limit_said_at = now() WHERE id = sqlc.arg('id')::uuid AND limi
 -- hand-over refused (a stop, a spent budget, a delivery that kept failing)
 -- took no turn in the chain, so it gives its place back, wherever it was:
 -- the limit is of hand-overs that were taken up, and no two of them share a
--- hop. With none free below the limit, the next hop is one past it.
+-- hop (handovers_chain_hop_key). With every hop to the chain's own limit
+-- taken, the next is one past it, which the limit refuses before it is
+-- written.
 -- name: ChainHandovers :one
 SELECT count(*)::integer AS made,
-       (SELECT min(g.hop) FROM generate_series(1, 21) AS g(hop)
-        WHERE NOT EXISTS (SELECT 1 FROM handovers t WHERE t.chain_id = sqlc.arg('chain_id')::uuid
+       (SELECT min(g.hop) FROM chains c, generate_series(1, c.max_handovers + 1) AS g(hop)
+        WHERE c.id = sqlc.arg('chain_id')::uuid
+          AND NOT EXISTS (SELECT 1 FROM handovers t WHERE t.chain_id = c.id
                                                      AND t.state <> 'refused' AND t.hop = g.hop))::integer AS next_hop
 FROM handovers
 WHERE chain_id = sqlc.arg('chain_id')::uuid AND state <> 'refused';
@@ -98,6 +101,13 @@ VALUES (sqlc.arg('id')::uuid, sqlc.arg('chain_id')::uuid, sqlc.arg('team_id')::u
         sqlc.arg('from_agent')::text, sqlc.arg('to_agent_id')::uuid, sqlc.narg('to_bot_id')::uuid,
         sqlc.arg('hop')::integer, sqlc.arg('text')::text)
 ON CONFLICT (from_run_id, event_seq, to_agent_id) DO NOTHING;
+
+-- The hand-over a post already made to an agent: a reply written again is
+-- told the hop it took then.
+-- name: HandoverOfPost :one
+SELECT id, hop FROM handovers
+WHERE from_run_id = sqlc.arg('from_run_id')::uuid AND event_seq = sqlc.arg('event_seq')::integer
+  AND to_agent_id = sqlc.arg('to_agent_id')::uuid;
 
 -- The next pending hand-over: the one tried least, then the oldest, taken by
 -- one worker at a time. One that keeps failing sinks behind the rest.
@@ -192,13 +202,14 @@ ORDER BY c.created_at DESC
 LIMIT 1;
 
 -- A chain as the API shows it: its limit, budget and stop, what it has spent,
--- and the agents it went through in order (its runs by hop).
+-- and the agents it went through in the order they began: a refused
+-- hand-over's hop is given back, so a later run may hold a lower hop.
 -- name: GetChainView :one
 SELECT c.id, c.max_handovers, c.token_budget, c.stopped_at, c.stopped_by, c.created_at,
        (SELECT coalesce(sum(run_spent(d.input_tokens, d.cached_input_tokens, d.output_tokens)), 0)
         FROM runs top JOIN runs d ON d.root_run_id = top.id
         WHERE top.chain_id = c.id AND top.parent_run_id IS NULL)::bigint AS spent,
-       (SELECT coalesce(array_agg(r.agent_name ORDER BY r.chain_hop, r.created_at), '{}')
+       (SELECT coalesce(array_agg(r.agent_name ORDER BY r.created_at, r.chain_hop), '{}')
         FROM runs r WHERE r.chain_id = c.id AND r.parent_run_id IS NULL)::text[] AS path
 FROM chains c
 WHERE c.id = sqlc.arg('id')::uuid;

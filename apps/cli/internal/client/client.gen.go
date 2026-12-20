@@ -9204,11 +9204,14 @@ type ClientInterface interface {
 	//
 	// With `chain=true`, the chain of hand-overs the run is in is stopped
 	// instead: nothing more is handed over in it, what it still had to
-	// hand over is refused, every run of it at work is cancelled as above,
-	// and the chat is told it was stopped, naming the caller by the name
-	// they go by (never their email). 400 for a run in no chain, or a
-	// `chain` that is not a boolean; 409 for a chain with nothing at work
-	// and nothing left to hand over.
+	// hand over is called off, every run of it at work is asked to stop as
+	// above, and the chat is told it was stopped, naming the caller by the
+	// name they go by (never their email). The answer is the chain, the
+	// runs asked to stop (`ended`) and the hand-overs called off
+	// (`called_off`). A stop left part-way (a run it could not ask) is an
+	// error, and is finished by sending it again. 400 for a run in no
+	// chain, or a `chain` that is not a boolean; 409 for a chain with
+	// nothing at work and nothing left to hand over.
 	//
 	// Corresponds with POST /teams/{id}/runs/{runID}/cancel (the `CancelRun` operationId).
 	CancelRun(ctx context.Context, id TeamID, runID RunID, params *CancelRunParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -13309,11 +13312,14 @@ func (c *Client) GetRun(ctx context.Context, id TeamID, runID RunID, reqEditors 
 //
 // With `chain=true`, the chain of hand-overs the run is in is stopped
 // instead: nothing more is handed over in it, what it still had to
-// hand over is refused, every run of it at work is cancelled as above,
-// and the chat is told it was stopped, naming the caller by the name
-// they go by (never their email). 400 for a run in no chain, or a
-// `chain` that is not a boolean; 409 for a chain with nothing at work
-// and nothing left to hand over.
+// hand over is called off, every run of it at work is asked to stop as
+// above, and the chat is told it was stopped, naming the caller by the
+// name they go by (never their email). The answer is the chain, the
+// runs asked to stop (`ended`) and the hand-overs called off
+// (`called_off`). A stop left part-way (a run it could not ask) is an
+// error, and is finished by sending it again. 400 for a run in no
+// chain, or a `chain` that is not a boolean; 409 for a chain with
+// nothing at work and nothing left to hand over.
 //
 // Corresponds with POST /teams/{id}/runs/{runID}/cancel (the `CancelRun` operationId).
 func (c *Client) CancelRun(ctx context.Context, id TeamID, runID RunID, params *CancelRunParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -24825,11 +24831,14 @@ type ClientWithResponsesInterface interface {
 	//
 	// With `chain=true`, the chain of hand-overs the run is in is stopped
 	// instead: nothing more is handed over in it, what it still had to
-	// hand over is refused, every run of it at work is cancelled as above,
-	// and the chat is told it was stopped, naming the caller by the name
-	// they go by (never their email). 400 for a run in no chain, or a
-	// `chain` that is not a boolean; 409 for a chain with nothing at work
-	// and nothing left to hand over.
+	// hand over is called off, every run of it at work is asked to stop as
+	// above, and the chat is told it was stopped, naming the caller by the
+	// name they go by (never their email). The answer is the chain, the
+	// runs asked to stop (`ended`) and the hand-overs called off
+	// (`called_off`). A stop left part-way (a run it could not ask) is an
+	// error, and is finished by sending it again. 400 for a run in no
+	// chain, or a `chain` that is not a boolean; 409 for a chain with
+	// nothing at work and nothing left to hand over.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -35363,11 +35372,14 @@ func (c *ClientWithResponses) GetRunWithResponse(ctx context.Context, id TeamID,
 //
 // With `chain=true`, the chain of hand-overs the run is in is stopped
 // instead: nothing more is handed over in it, what it still had to
-// hand over is refused, every run of it at work is cancelled as above,
-// and the chat is told it was stopped, naming the caller by the name
-// they go by (never their email). 400 for a run in no chain, or a
-// `chain` that is not a boolean; 409 for a chain with nothing at work
-// and nothing left to hand over.
+// hand over is called off, every run of it at work is asked to stop as
+// above, and the chat is told it was stopped, naming the caller by the
+// name they go by (never their email). The answer is the chain, the
+// runs asked to stop (`ended`) and the hand-overs called off
+// (`called_off`). A stop left part-way (a run it could not ask) is an
+// error, and is finished by sending it again. 400 for a run in no
+// chain, or a `chain` that is not a boolean; 409 for a chain with
+// nothing at work and nothing left to hand over.
 //
 // Returns a wrapper object for the known response body format(s).
 //

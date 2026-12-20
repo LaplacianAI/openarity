@@ -470,10 +470,15 @@ func TestASiblingsEchoInFlightIsKnownBeforeTheDatabaseIs(t *testing.T) {
 // connection knows its echo however soon it comes back.
 func TestASendIsNamedForTheNumberBeforeItGoes(t *testing.T) {
 	f, ch, cli := connected(t)
+	var namedAsSent []bool
+	cli.onSend = func(id types.MessageID) { namedAsSent = append(namedAsSent, f.a.sent.has(linkedJID.User, id)) }
 	if err := f.a.Post(t.Context(), ch, part(t, gwa.Part{To: linkedJID.ToNonAD().String(), Text: "Here is today."})); err != nil {
 		t.Fatalf("Post: %v", err)
 	}
 	if len(cli.sent) != 1 || !f.a.sent.has(linkedJID.User, cli.sent[0].id) {
 		t.Fatalf("sent %+v; want its id named for the number", cli.sent)
+	}
+	if len(namedAsSent) != 1 || !namedAsSent[0] {
+		t.Errorf("named while it was sent = %v, want named before it went", namedAsSent)
 	}
 }

@@ -67,8 +67,9 @@ func (q *Queries) BumpHandoverAttempts(ctx context.Context, id uuid.UUID) (int32
 
 const chainHandovers = `-- name: ChainHandovers :one
 SELECT count(*)::integer AS made,
-       (SELECT min(g.hop) FROM generate_series(1, 21) AS g(hop)
-        WHERE NOT EXISTS (SELECT 1 FROM handovers t WHERE t.chain_id = $1::uuid
+       (SELECT min(g.hop) FROM chains c, generate_series(1, c.max_handovers + 1) AS g(hop)
+        WHERE c.id = $1::uuid
+          AND NOT EXISTS (SELECT 1 FROM handovers t WHERE t.chain_id = c.id
                                                      AND t.state <> 'refused' AND t.hop = g.hop))::integer AS next_hop
 FROM handovers
 WHERE chain_id = $1::uuid AND state <> 'refused'
@@ -84,7 +85,9 @@ type ChainHandoversRow struct {
 // hand-over refused (a stop, a spent budget, a delivery that kept failing)
 // took no turn in the chain, so it gives its place back, wherever it was:
 // the limit is of hand-overs that were taken up, and no two of them share a
-// hop. With none free below the limit, the next hop is one past it.
+// hop (handovers_chain_hop_key). With every hop to the chain's own limit
+// taken, the next is one past it, which the limit refuses before it is
+// written.
 func (q *Queries) ChainHandovers(ctx context.Context, chainID uuid.UUID) (ChainHandoversRow, error) {
 	row := q.db.QueryRow(ctx, chainHandovers, chainID)
 	var i ChainHandoversRow
@@ -318,7 +321,7 @@ SELECT c.id, c.max_handovers, c.token_budget, c.stopped_at, c.stopped_by, c.crea
        (SELECT coalesce(sum(run_spent(d.input_tokens, d.cached_input_tokens, d.output_tokens)), 0)
         FROM runs top JOIN runs d ON d.root_run_id = top.id
         WHERE top.chain_id = c.id AND top.parent_run_id IS NULL)::bigint AS spent,
-       (SELECT coalesce(array_agg(r.agent_name ORDER BY r.chain_hop, r.created_at), '{}')
+       (SELECT coalesce(array_agg(r.agent_name ORDER BY r.created_at, r.chain_hop), '{}')
         FROM runs r WHERE r.chain_id = c.id AND r.parent_run_id IS NULL)::text[] AS path
 FROM chains c
 WHERE c.id = $1::uuid
@@ -336,7 +339,8 @@ type GetChainViewRow struct {
 }
 
 // A chain as the API shows it: its limit, budget and stop, what it has spent,
-// and the agents it went through in order (its runs by hop).
+// and the agents it went through in the order they began: a refused
+// hand-over's hop is given back, so a later run may hold a lower hop.
 func (q *Queries) GetChainView(ctx context.Context, id uuid.UUID) (GetChainViewRow, error) {
 	row := q.db.QueryRow(ctx, getChainView, id)
 	var i GetChainViewRow
@@ -482,6 +486,32 @@ func (q *Queries) HandoverContext(ctx context.Context, arg HandoverContextParams
 		&i.ChainStoppedAt,
 		&i.ChainBudget,
 	)
+	return i, err
+}
+
+const handoverOfPost = `-- name: HandoverOfPost :one
+SELECT id, hop FROM handovers
+WHERE from_run_id = $1::uuid AND event_seq = $2::integer
+  AND to_agent_id = $3::uuid
+`
+
+type HandoverOfPostParams struct {
+	FromRunID uuid.UUID
+	EventSeq  int32
+	ToAgentID uuid.UUID
+}
+
+type HandoverOfPostRow struct {
+	ID  uuid.UUID
+	Hop int32
+}
+
+// The hand-over a post already made to an agent: a reply written again is
+// told the hop it took then.
+func (q *Queries) HandoverOfPost(ctx context.Context, arg HandoverOfPostParams) (HandoverOfPostRow, error) {
+	row := q.db.QueryRow(ctx, handoverOfPost, arg.FromRunID, arg.EventSeq, arg.ToAgentID)
+	var i HandoverOfPostRow
+	err := row.Scan(&i.ID, &i.Hop)
 	return i, err
 }
 

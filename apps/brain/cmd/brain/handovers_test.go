@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -891,5 +892,113 @@ func TestAPostHandingToTwoGivesEachItsHop(t *testing.T) {
 	h := w.post(t, w.run, 2, "@ledger @billing over to you", "ledger", "billing")
 	if len(h.Outcomes) != 2 || h.Outcomes[0].Hop != 1 || h.Outcomes[1].Hop != 2 {
 		t.Errorf("outcomes = %+v, want ledger hop 1 and billing hop 2", h.Outcomes)
+	}
+}
+
+// A stop whose cancel of one run fails still asks the others and tells the
+// chat what it did; the stop sent again asks the one left, and says only
+// that.
+func TestAStopAsksEveryRunItCanAndTellsTheChat(t *testing.T) {
+	w := newHandWorld(t, "group", true)
+	w.post(t, w.run, 2, "@ledger one", "ledger")
+	ids := w.deliver(t)
+	if len(ids) != 1 {
+		t.Fatalf("started %v", ids)
+	}
+	w.exec(t, `CREATE FUNCTION refuse_cancel() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN IF NEW.cancel_requested_at IS NOT NULL AND OLD.cancel_requested_at IS NULL AND NEW.id = '`+w.run.String()+`'
+		THEN RAISE EXCEPTION 'no cancel'; END IF; RETURN NEW; END $$`)
+	w.exec(t, `CREATE TRIGGER refuse_cancel BEFORE UPDATE ON runs FOR EACH ROW EXECUTE FUNCTION refuse_cancel()`)
+
+	stop, err := w.store.StopRunChain(t.Context(), w.run, &w.user, "Priya")
+	if err == nil {
+		t.Fatal("a stop that could not ask one of its runs said it did")
+	}
+	if len(stop.Asked) != 1 || stop.Asked[0] != ids[0] {
+		t.Errorf("asked %v, want the handed run asked though Scout's failed", stop.Asked)
+	}
+	if n := w.count(t, "replies WHERE kind = 'chain' AND text LIKE '%1 run in this chain was asked%'"); n != 1 {
+		t.Errorf("%d lines saying the one run asked, want 1", n)
+	}
+
+	w.exec(t, `DROP TRIGGER refuse_cancel ON runs`)
+	c, err := w.store.ActiveSessionChain(t.Context(), w.session)
+	if err != nil {
+		t.Fatalf("the part-way stop left no chain at work: %v", err)
+	}
+	if stop, err = w.store.StopChainRuns(t.Context(), c.ID, &w.user, "Priya"); err != nil {
+		t.Fatalf("the stop sent again: %v", err)
+	}
+	if len(stop.Asked) != 1 || stop.Asked[0] != w.run {
+		t.Errorf("the stop sent again asked %v, want Scout's run", stop.Asked)
+	}
+}
+
+// The database keeps hops apart too: two hand-overs taken up in one chain
+// never share one, though a refused one's may be taken again.
+func TestTwoHandoversInAChainCannotShareAHop(t *testing.T) {
+	w := newHandWorld(t, "group", true)
+	w.post(t, w.run, 2, "@ledger one", "ledger")
+	dup := `INSERT INTO handovers (id, chain_id, team_id, session_id, from_run_id, event_seq, from_agent, to_agent_id, hop, text)
+		SELECT gen_random_uuid(), chain_id, team_id, session_id, from_run_id, 9, from_agent, to_agent_id, hop, text FROM handovers`
+	if _, err := w.raw.Exec(t.Context(), dup); err == nil {
+		t.Error("a second hand-over took a hop already taken")
+	}
+	w.exec(t, `UPDATE handovers SET state = 'refused', reason = 'x', done_at = now()`)
+	w.exec(t, dup)
+}
+
+// A reply written again is one hand-over, told the hop it took the first
+// time, not the chain's count.
+func TestAReplyWrittenAgainIsToldItsOwnHop(t *testing.T) {
+	w := newHandWorld(t, "group", true)
+	for seq := int32(2); seq <= 4; seq++ {
+		w.post(t, w.run, seq, "@ledger more", "ledger")
+	}
+	w.exec(t, `UPDATE handovers SET state = 'refused', reason = 'x', done_at = now() WHERE hop = 1`)
+	first := w.post(t, w.run, 5, "@ledger again", "ledger")
+	again := w.post(t, w.run, 5, "@ledger again", "ledger")
+	if first.Outcomes[0].Hop != 1 || again.Outcomes[0].Hop != 1 || again.Outcomes[0].ID != first.Outcomes[0].ID {
+		t.Errorf("first %+v, again %+v; want hop 1 and the same hand-over both times", first.Outcomes, again.Outcomes)
+	}
+}
+
+// A chain begun for a root that comes back naming none (the root's row
+// left unchanged) is an error, never a hand-over written in no chain.
+func TestAChainThatCouldNotBeBegunHandsNothingOver(t *testing.T) {
+	w := newHandWorld(t, "group", true)
+	w.exec(t, `CREATE FUNCTION keep_chainless() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN IF NEW.chain_id IS DISTINCT FROM OLD.chain_id THEN RETURN NULL; END IF; RETURN NEW; END $$`)
+	w.exec(t, `CREATE TRIGGER keep_chainless BEFORE UPDATE ON runs FOR EACH ROW EXECUTE FUNCTION keep_chainless()`)
+	_, err := w.decider.DecideHandovers(t.Context(), w.run, 2, "@ledger one", []string{"ledger"})
+	if err == nil || !strings.Contains(err.Error(), "no chain was begun") {
+		t.Fatalf("DecideHandovers = %v, want no chain begun", err)
+	}
+	if n := w.count(t, "handovers"); n != 0 {
+		t.Errorf("%d hand-overs written with no chain", n)
+	}
+}
+
+// A chain's path is its agents in the order their runs began: a hop given
+// back may be taken by a later run, which still comes later.
+func TestAChainsPathIsInTheOrderItsRunsBegan(t *testing.T) {
+	w := newHandWorld(t, "group", true)
+	w.post(t, w.run, 2, "@ledger one", "ledger")
+	ids := w.deliver(t)
+	if len(ids) != 1 {
+		t.Fatalf("started %v", ids)
+	}
+	// Ledger's run, begun after Scout's, holding the lower hop.
+	w.exec(t, `UPDATE runs SET chain_hop = 2 WHERE id = $1`, w.run)
+	var chain uuid.UUID
+	if err := w.raw.QueryRow(t.Context(), `SELECT chain_id FROM runs WHERE id = $1`, w.run).Scan(&chain); err != nil {
+		t.Fatal(err)
+	}
+	view, err := w.store.GetChainView(t.Context(), chain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(view.Path, []string{"scout", "ledger"}) {
+		t.Errorf("path %v, want scout then ledger, as they began", view.Path)
 	}
 }

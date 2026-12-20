@@ -871,10 +871,44 @@ func TestCancelChainStopsTheChain(t *testing.T) {
 	}
 }
 
+// The row says what the stop did in each count's own form, and that
+// nothing was left when it did nothing.
+func TestAStopSaysWhatItDidInEachForm(t *testing.T) {
+	for _, c := range []struct {
+		asked     int
+		calledOff int64
+		want      string
+	}{
+		{0, 0, "nothing was left at work"},
+		{1, 0, "1 run asked to stop"},
+		{0, 1, "1 hand-over called off"},
+		{0, 2, "2 hand-overs called off"},
+		{3, 2, "3 runs asked to stop, 2 hand-overs called off"},
+	} {
+		if got := stopSummary(c.asked, c.calledOff); got != c.want {
+			t.Errorf("stopSummary(%d, %d) = %q, want %q", c.asked, c.calledOff, got, c.want)
+		}
+	}
+}
+
+// -o yaml names what the stop called off as the API does.
+func TestCancelChainPrintsCalledOffAsYAML(t *testing.T) {
+	clitest.Routes(t, with("POST /teams/{id}/runs/{runID}/cancel",
+		clitest.Reply{Status: http.StatusAccepted, Body: `{"chain":"` + sessionID + `","ended":[],"called_off":2}`}))
+	out, err := clitest.Execute(t, commands, "runs", "cancel", "platform", runID, "--chain", "-o", "yaml")
+	if err != nil {
+		t.Fatalf("runs cancel --chain -o yaml: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "called_off: 2") {
+		t.Errorf("the YAML does not say what was called off:\n%s", out)
+	}
+}
+
 func TestCancelChainSaysWhyItCannot(t *testing.T) {
 	for status, want := range map[int]string{
 		http.StatusBadRequest: "cancel it without --chain",
 		http.StatusConflict:   "the chain has nothing running",
+		http.StatusForbidden:  "run:write",
 	} {
 		clitest.Routes(t, with("POST /teams/{id}/runs/{runID}/cancel", clitest.Reply{Status: status, Body: "no", ContentType: "text/plain"}))
 		_, err := clitest.Execute(t, commands, "runs", "cancel", "platform", runID, "--chain")

@@ -769,3 +769,46 @@ func TestASaveThatPairsBadlyIsRefusedOrLite(t *testing.T) {
 		})
 	}
 }
+
+// A first save that leaves the hand-over limit out takes the default, which
+// the range check holds a row to: the query's literal is the Go constant.
+func TestAFirstSaveTakesTheDefaultHandoverLimit(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	team := bareTeam(t, s, "handover-default")
+	got := mustUpsertSettings(t, s, settings(team))
+	if !got.Handovers || got.MaxHandovers != db.DefaultMaxHandovers {
+		t.Errorf("a first save's hand-overs = %v, %d; want on, %d", got.Handovers, got.MaxHandovers, db.DefaultMaxHandovers)
+	}
+	eight := int32(8)
+	p := settings(team)
+	p.MaxHandovers = &eight
+	if got = mustUpsertSettings(t, s, p); got.MaxHandovers != 8 {
+		t.Errorf("a save of 8 kept %d", got.MaxHandovers)
+	}
+	if got = mustUpsertSettings(t, s, settings(team)); got.MaxHandovers != 8 {
+		t.Errorf("a save that left it out made it %d, want 8 kept", got.MaxHandovers)
+	}
+}
+
+// The chat's stop line names the stopper, or someone in the team, and each
+// count in its own form.
+func TestTheStopLineSaysWhatWasDone(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		who     string
+		asked   int
+		refused int64
+		want    string
+	}{
+		{"", 0, 0, "Stopped by someone in the team: nothing was left at work; nothing more will be handed over."},
+		{"Priya", 1, 0, "Stopped by Priya: 1 run in this chain was asked to stop; nothing more will be handed over."},
+		{"Priya", 0, 1, "Stopped by Priya: 1 hand-over on its way was called off; nothing more will be handed over."},
+		{"Priya", 2, 3, "Stopped by Priya: 2 runs in this chain were asked to stop, and 3 hand-overs on their way were called off; nothing more will be handed over."},
+	} {
+		if got := StoppedChainLine(c.who, c.asked, c.refused); got != c.want {
+			t.Errorf("StoppedChainLine(%q, %d, %d) =\n %q\nwant\n %q", c.who, c.asked, c.refused, got, c.want)
+		}
+	}
+}

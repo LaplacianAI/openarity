@@ -158,15 +158,17 @@ func refuse(ctx context.Context, q HandoverQueries, ho db.Handover, reason strin
 	return tellRefused(ctx, q, ho, reason)
 }
 
+// settleRefused marks the hand-over refused, with why, if it is still
+// pending (errNotPending when it is not).
 func settleRefused(ctx context.Context, q HandoverQueries, ho db.Handover, reason string) error {
-	if err := settled(q.SettleHandover(ctx, db.SettleHandoverParams{ID: ho.ID, State: HandoverRefused, Reason: &reason})); err != nil {
+	if err := settled(q.SettleHandover(ctx, db.SettleHandoverParams{ID: ho.ID, State: string(HandoverRefused), Reason: &reason})); err != nil {
 		return fmt.Errorf("refuse hand-over %s: %w", ho.ID, err)
 	}
 	return nil
 }
 
-// tellRefused is the chat line of a refusal, but a stop's: a stop says it
-// in its own.
+// tellRefused tells the chat a hand-over was refused, as the agent that
+// handed it: every refusal but a stop's, which a stop's own line tells.
 func tellRefused(ctx context.Context, q HandoverQueries, ho db.Handover, reason string) error {
 	if reason == reasonStopped || ho.FromRunID == nil {
 		return nil
@@ -197,7 +199,6 @@ var errNotPending = errors.New("the hand-over was no longer pending")
 const (
 	reasonStopped = "the chain was stopped"
 	reasonSpent   = "the chain's budget is spent"
-	reasonGone    = "the agent or its conversation is gone"
 	reasonFailed  = "its delivery kept failing"
 )
 
@@ -232,8 +233,8 @@ func deliverHandover(ctx context.Context, q HandoverQueries, ho db.Handover) (de
 	if err != nil {
 		return deliveryOutcome{}, err
 	}
-	settle := func(state string, run *uuid.UUID) error {
-		if err := settled(q.SettleHandover(ctx, db.SettleHandoverParams{ID: ho.ID, State: state, RunID: run})); err != nil {
+	settle := func(state HandoverState, run *uuid.UUID) error {
+		if err := settled(q.SettleHandover(ctx, db.SettleHandoverParams{ID: ho.ID, State: string(state), RunID: run})); err != nil {
 			return fmt.Errorf("settle hand-over %s as %s: %w", ho.ID, state, err)
 		}
 		return nil
@@ -270,10 +271,11 @@ func deliverHandover(ctx context.Context, q HandoverQueries, ho db.Handover) (de
 		ID: id, SessionID: ho.SessionID, AgentID: ho.ToAgentID, BotID: ho.ToBotID, FromRunID: ho.FromRunID,
 		Input: steerText, TokenBudget: left, ChainID: ho.ChainID, Hop: ho.Hop,
 	})
-	switch {
-	case errors.Is(err, pgx.ErrNoRows):
-		return deliveryOutcome{}, refuse(ctx, q, ho, reasonGone)
-	case err != nil:
+	// No row here would be an agent or a conversation gone, which cannot
+	// be: deleting either deletes this hand-over (ON DELETE CASCADE), and
+	// waits for the row this delivery holds. So it is a failure like any
+	// other, tried again and refused after maxHandoverAttempts.
+	if err != nil {
 		return deliveryOutcome{}, fmt.Errorf("start the run handed over by %s: %w", ho.FromAgent, err)
 	}
 	return deliveryOutcome{run: id}, settle(HandoverStarted, &id)
@@ -342,12 +344,15 @@ const (
 	deliveryHoldTries = 3
 )
 
-// A hand-over's states once delivered, as handovers.state writes them.
+// HandoverState is a hand-over's state once delivered, as handovers.state
+// writes it (handovers_state_known).
+type HandoverState string
+
 const (
-	HandoverStarted = "started"
-	HandoverSteered = "steered"
-	HandoverWoken   = "woken"
-	HandoverRefused = "refused"
+	HandoverStarted HandoverState = "started"
+	HandoverSteered HandoverState = "steered"
+	HandoverWoken   HandoverState = "woken"
+	HandoverRefused HandoverState = "refused"
 )
 
 // handedText is what the handed agent is given: who handed it over, and the

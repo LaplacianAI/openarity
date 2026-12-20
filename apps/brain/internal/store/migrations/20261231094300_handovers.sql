@@ -95,6 +95,10 @@ CREATE TABLE handovers (
 );
 CREATE UNIQUE INDEX handovers_post_agent_key ON handovers (from_run_id, event_seq, to_agent_id);
 CREATE INDEX handovers_pending_idx ON handovers (attempts, created_at) WHERE state = 'pending';
+-- No two hand-overs taken up in a chain share a hop: a refused one gives
+-- its hop back. Deciding holds the conversation, so this never fires; it
+-- is the database's word for it.
+CREATE UNIQUE INDEX handovers_chain_hop_key ON handovers (chain_id, hop) WHERE state <> 'refused';
 CREATE INDEX handovers_chain_idx ON handovers (chain_id);
 CREATE INDEX handovers_run_idx ON handovers (run_id) WHERE run_id IS NOT NULL;
 CREATE INDEX handovers_team_idx ON handovers (team_id);

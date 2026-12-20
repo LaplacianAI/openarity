@@ -107,24 +107,28 @@ func (s *Store) StopChainRuns(ctx context.Context, id uuid.UUID, by *uuid.UUID, 
 	if err != nil {
 		return db.ChainStop{}, err
 	}
+	// Each run is asked whatever became of the one before: one that cannot
+	// be asked leaves the rest asked, and the chat told what was. A stop
+	// sent again finds the chain still at work (ActiveSessionChain) and
+	// asks what this one could not.
 	var ended []uuid.UUID
+	var failed []error
 	for _, run := range live {
 		switch _, err := s.RequestRunCancel(ctx, run); {
 		case errors.Is(err, pgx.ErrNoRows):
 			// Finished between the read and its cancel: nothing to end.
 		case err != nil:
-			// The chain is stopped: a stop sent again finds it still at
-			// work (ActiveSessionChain) and asks the rest.
-			return db.ChainStop{Chain: chain, Asked: ended, Refused: refused}, fmt.Errorf("cancel run %s of the stopped chain: %w", run, err)
+			failed = append(failed, fmt.Errorf("cancel run %s of the stopped chain: %w", run, err))
 		default:
 			ended = append(ended, run)
 		}
 	}
+	stop := db.ChainStop{Chain: chain, Asked: ended, Refused: refused}
 	line := StoppedChainLine(who, len(ended), refused)
 	if _, err := s.InsertChainLine(ctx, db.InsertChainLineParams{RunID: lineRun, Text: line}); err != nil {
-		return db.ChainStop{Chain: chain, Asked: ended, Refused: refused}, fmt.Errorf("tell the chat the chain stopped: %w", err)
+		failed = append(failed, fmt.Errorf("tell the chat the chain stopped: %w", err))
 	}
-	return db.ChainStop{Chain: chain, Asked: ended, Refused: refused}, nil
+	return stop, errors.Join(failed...)
 }
 
 // StoppedChainLine is what the chat is told when a person stops its chain:

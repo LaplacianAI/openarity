@@ -707,11 +707,16 @@ taken up is called off, and the chat is told who stopped it, by the name they
 go by ("Stopped by Priya: 2 runs in this chain were asked to stop; nothing
 more will be handed over."; "someone in the team" when they have none set,
 never their email). A chain whose agent has finished but
-whose hand-over is still on its way can be stopped too. With no chain at
-work, `stop` is an ordinary message.
+whose hand-over is still on its way can be stopped too. A stop that could
+not ask every run is told as far as it got, and `stop` sent again finishes
+it. With no chain at work, `stop` is an ordinary message.
+
+`oa runs cancel --chain` prints what the stop did ("2 runs asked to stop, 1
+hand-over called off"); the API answers 202 with the chain, `ended` (the runs
+asked to stop) and `called_off` (the hand-overs called off).
 
 A hand-over can still be refused once it is on its way: its chain stopped,
-its budget spent by then, its agent gone, or its delivery failing 5 times
+its budget spent by then, or its delivery failing 5 times
 (it holds up no other). The chat is told ("scout's hand-over was not taken
 up: the chain's budget is spent. Reply here to carry on."); a stop says so in
 its own line. A refused hand-over gives its place in the chain back: the

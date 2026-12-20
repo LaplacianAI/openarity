@@ -369,7 +369,9 @@ func newCancelCmd(opts *cli.Options) *cobra.Command {
 			"is asked to stop, and stops within about 15 seconds;\n" +
 			"`oa runs events` shows it end.\n\n" +
 			"--chain stops the whole chain of hand-overs the run is in: every run of\n" +
-			"it at work is cancelled, and nothing more is handed over in it.\n\n" +
+			"it at work is asked to stop as above, every hand-over still on its way\n" +
+			"is called off, and nothing more is handed over in it. A stop left part-way\n" +
+			"(a run it could not ask) is finished by sending it again.\n\n" +
 			"    oa runs cancel platform 0b7c3e52-8a41-4f6d-9e2b-5c1a7d3f8e60\n" +
 			"    oa runs cancel platform 0b7c3e52-8a41-4f6d-9e2b-5c1a7d3f8e60 --chain",
 		Args: cobra.ExactArgs(2),
@@ -452,24 +454,16 @@ func stopChain(ctx context.Context, opts *cli.Options, api *client.ClientWithRes
 	})
 }
 
-// stopSummary is what a chain's stop did, as the chat is told it: runs
+// stopSummary is what a chain's stop did, in the row's few words: runs
 // asked to stop (one at work stops within 15 seconds) and hand-overs on
-// their way called off.
+// their way called off. The chat's own line says more (store.StoppedChainLine).
 func stopSummary(asked int, calledOff int64) string {
 	var parts []string
-	switch asked {
-	case 0:
-	case 1:
-		parts = append(parts, "1 run asked to stop")
-	default:
-		parts = append(parts, strconv.Itoa(asked)+" runs asked to stop")
+	if asked > 0 {
+		parts = append(parts, plural(asked, "run")+" asked to stop")
 	}
-	switch calledOff {
-	case 0:
-	case 1:
-		parts = append(parts, "1 hand-over called off")
-	default:
-		parts = append(parts, strconv.FormatInt(calledOff, 10)+" hand-overs called off")
+	if calledOff > 0 {
+		parts = append(parts, plural(int(calledOff), "hand-over")+" called off")
 	}
 	if len(parts) == 0 {
 		return "nothing was left at work"

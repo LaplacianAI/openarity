@@ -407,13 +407,12 @@ func (h *handler) forget(ctx context.Context, teamID uuid.UUID, path string) {
 
 func params(teamID uuid.UUID, req settingsRequest, secretID *uuid.UUID, hub *hubRef) db.UpsertTeamSettingsParams {
 	p := db.UpsertTeamSettingsParams{
-		TeamID:              teamID,
-		DefaultMaxHandovers: db.DefaultMaxHandovers,
-		SearchProvider:      req.Search.Provider,
-		SearchUrl:           req.Search.URL,
-		SearchSecretID:      secretID,
-		Improvement:         req.Improvement,
-		CompactionMessages:  req.CompactionMessages,
+		TeamID:             teamID,
+		SearchProvider:     req.Search.Provider,
+		SearchUrl:          req.Search.URL,
+		SearchSecretID:     secretID,
+		Improvement:        req.Improvement,
+		CompactionMessages: req.CompactionMessages,
 	}
 	if m := req.Model; m != nil {
 		p.ModelName, p.ModelMaxTokens, p.ModelTemperature = &m.Name, &m.MaxTokens, m.Temperature
