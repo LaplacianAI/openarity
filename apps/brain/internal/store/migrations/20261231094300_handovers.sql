@@ -24,9 +24,14 @@ CREATE TABLE chains (
     token_budget  integer NOT NULL,
     stopped_at    timestamptz,
     stopped_by    uuid REFERENCES users(id) ON DELETE SET NULL,
+    -- When the chat was told the chain reached its limit: once a chain, so
+    -- a second post past the limit says nothing more.
+    limit_said_at timestamptz,
     created_at    timestamptz NOT NULL DEFAULT now(),
     CONSTRAINT chains_max_handovers_range CHECK (max_handovers BETWEEN 1 AND 20),
     CONSTRAINT chains_budget_positive CHECK (token_budget > 0),
+    CONSTRAINT chains_id_team_key UNIQUE (id, team_id),
+    CONSTRAINT chains_session_in_team FOREIGN KEY (session_id, team_id) REFERENCES sessions (id, team_id),
     CONSTRAINT chains_stopped_by_when_stopped CHECK (stopped_by IS NULL OR stopped_at IS NOT NULL)
 );
 -- A team's chains, for a team's delete; a conversation's, for its chain line.
@@ -34,15 +39,19 @@ CREATE INDEX chains_team_idx ON chains (team_id);
 CREATE INDEX chains_session_idx ON chains (session_id, created_at DESC);
 
 -- What a run is in a chain: hop 0 is the run the chain began with, 1 the
--- first handed one. Null for every run until one hands over. A new table's
--- columns on runs, nullable and without a default, so adding them rewrites
--- nothing; their indexes are partial and start empty.
+-- first handed one. Null for every run until one hands over. Nullable, with
+-- no default, so adding them rewrites nothing; the key and the checks are
+-- NOT VALID, proven in the next migration under a lock that lets writes
+-- through, and the index is built in the one after, concurrently.
+-- Deleting a chain nulls chain_id and keeps chain_hop, so the check goes
+-- one way only: a hop without a chain is a run whose chain is gone.
 ALTER TABLE runs
-    ADD COLUMN chain_id  uuid REFERENCES chains(id) ON DELETE SET NULL,
+    ADD COLUMN chain_id  uuid,
     ADD COLUMN chain_hop integer,
-    ADD CONSTRAINT runs_chain_hop_with_chain CHECK ((chain_id IS NULL) = (chain_hop IS NULL)),
-    ADD CONSTRAINT runs_chain_hop_range CHECK (chain_hop IS NULL OR chain_hop BETWEEN 0 AND 20);
-CREATE INDEX runs_chain_idx ON runs (chain_id) WHERE chain_id IS NOT NULL;
+    ADD CONSTRAINT runs_chain_id_fkey FOREIGN KEY (chain_id) REFERENCES chains (id) ON DELETE SET NULL NOT VALID,
+    ADD CONSTRAINT runs_chain_in_team FOREIGN KEY (chain_id, team_id) REFERENCES chains (id, team_id) NOT VALID,
+    ADD CONSTRAINT runs_chain_hop_with_chain CHECK (chain_id IS NULL OR chain_hop IS NOT NULL) NOT VALID,
+    ADD CONSTRAINT runs_chain_hop_range CHECK (chain_hop IS NULL OR chain_hop BETWEEN 0 AND 20) NOT VALID;
 
 -- One hand-over: the post that tagged, the agent it went to, and what became
 -- of it. A row is written pending in the transaction that stores the post,
@@ -67,15 +76,25 @@ CREATE TABLE handovers (
     state       text NOT NULL DEFAULT 'pending',
     run_id      uuid REFERENCES runs(id) ON DELETE SET NULL,
     reason      text,
+    -- Deliveries that failed: one that keeps failing is refused after a few,
+    -- rather than holding up every hand-over behind it.
+    attempts    integer NOT NULL DEFAULT 0,
     created_at  timestamptz NOT NULL DEFAULT now(),
     done_at     timestamptz,
+    -- Every key held to the hand-over's own team, as a run's bot is
+    -- (runs_bot_in_team); a null bot satisfies its key.
+    CONSTRAINT handovers_chain_in_team FOREIGN KEY (chain_id, team_id) REFERENCES chains (id, team_id),
+    CONSTRAINT handovers_session_in_team FOREIGN KEY (session_id, team_id) REFERENCES sessions (id, team_id),
+    CONSTRAINT handovers_agent_in_team FOREIGN KEY (to_agent_id, team_id) REFERENCES agents (id, team_id),
+    CONSTRAINT handovers_bot_in_team FOREIGN KEY (to_bot_id, team_id) REFERENCES bots (id, team_id),
     CONSTRAINT handovers_state_known CHECK (state IN ('pending', 'started', 'steered', 'woken', 'refused')),
     CONSTRAINT handovers_hop_range CHECK (hop BETWEEN 1 AND 20),
+    CONSTRAINT handovers_attempts_counted CHECK (attempts >= 0),
     CONSTRAINT handovers_done_when_done CHECK ((state = 'pending') = (done_at IS NULL)),
     CONSTRAINT handovers_reason_when_refused CHECK (state <> 'refused' OR reason IS NOT NULL)
 );
 CREATE UNIQUE INDEX handovers_post_agent_key ON handovers (from_run_id, event_seq, to_agent_id);
-CREATE INDEX handovers_pending_idx ON handovers (created_at) WHERE state = 'pending';
+CREATE INDEX handovers_pending_idx ON handovers (attempts, created_at) WHERE state = 'pending';
 CREATE INDEX handovers_chain_idx ON handovers (chain_id);
 CREATE INDEX handovers_run_idx ON handovers (run_id) WHERE run_id IS NOT NULL;
 CREATE INDEX handovers_team_idx ON handovers (team_id);

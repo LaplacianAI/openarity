@@ -457,7 +457,7 @@ type Registry struct {
 	finders   map[string]ChannelFinder
 	listers   map[string]ChannelLister
 	editors   map[string]StatusEditor
-	handovers map[string]HandOver
+	handovers map[string]Handover
 }
 
 func NewRegistry(providers ...Provider) (Registry, error) {
@@ -466,7 +466,7 @@ func NewRegistry(providers ...Provider) (Registry, error) {
 		toURL: map[string]bool{}, events: map[string]bool{}, files: map[string]fileCaps{}, uploaders: map[string]FileUploader{}, connects: map[string]Connector{}, notifiers: map[string]Notifier{},
 		sockets: map[string]bool{}, issuers: map[string]bool{},
 		directs: map[string]DirectOpener{}, finders: map[string]ChannelFinder{}, listers: map[string]ChannelLister{},
-		editors: map[string]StatusEditor{}, handovers: map[string]HandOver{},
+		editors: map[string]StatusEditor{}, handovers: map[string]Handover{DashboardProvider: DashboardHandover{}},
 	}
 	for _, p := range providers {
 		name := p.Name()
@@ -543,7 +543,7 @@ func NewRegistry(providers ...Provider) (Registry, error) {
 		if e, ok := p.(StatusEditor); ok {
 			reg.editors[name] = e
 		}
-		if h, ok := p.(HandOver); ok {
+		if h, ok := p.(Handover); ok {
 			reg.handovers[name] = h
 		}
 		if s, ok := p.(Setup); ok {
@@ -563,18 +563,16 @@ func (r Registry) Get(name string) (Provider, bool) {
 	return p, ok
 }
 
-// Replier is how the named provider sends replies, if it sends them at all.
-// HandOver is what a channel of provider name says about hand-overs: the
-// provider's own, or the dashboard's for the dashboard, which has no
-// adapter. A provider that says nothing hands over nowhere.
-func (r Registry) HandOver(name string) (HandOver, bool) {
-	if name == DashboardProvider {
-		return DashboardHandOver{}, true
-	}
+// Handover is what a channel of provider name says about hand-overs: the
+// provider's own, or the dashboard's for the dashboard, which has no adapter
+// and is registered with every registry. A provider that says nothing hands
+// over nowhere.
+func (r Registry) Handover(name string) (Handover, bool) {
 	h, ok := r.handovers[name]
 	return h, ok
 }
 
+// Replier is how the named provider sends replies, if it sends them at all.
 func (r Registry) Replier(name string) (Replier, bool) {
 	rp, ok := r.repliers[name]
 	return rp, ok

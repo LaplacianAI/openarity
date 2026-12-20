@@ -106,7 +106,7 @@ type Builder struct {
 	// handovers decides a reply's hand_to (handover.go); without it a
 	// reply hands nothing over. kickHandovers has what one handed
 	// delivered now, rather than at the hand-over job's sweep.
-	handovers     HandOvers
+	handovers     HandoverDecider
 	kickHandovers func(runID uuid.UUID, seq int32)
 	// scheduling hands a top-level run the schedule and watch tools
 	// (scheduling.go); without it no run is given them.

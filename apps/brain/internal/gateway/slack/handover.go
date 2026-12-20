@@ -4,7 +4,7 @@ import "github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
 
 // CanHandTo is a Slack channel's rule: an agent can be handed to in a
 // channel's thread or a group chat where its app is.
-func (provider) CanHandTo(kind gateway.SessionKind, bot *gateway.HandOverBot) (bool, string) {
+func (provider) CanHandTo(kind gateway.SessionKind, bot *gateway.HandoverBot) (bool, string) {
 	return gateway.HandsOverInChats(kind, bot)
 }
 

@@ -11,7 +11,7 @@ import (
 func TestSlackHandsOverAndMentions(t *testing.T) {
 	t.Parallel()
 	p := provider{}
-	bot := &gateway.HandOverBot{Ref: "U0LEDGER", InChat: true}
+	bot := &gateway.HandoverBot{Ref: "U0LEDGER", InChat: true}
 	if ok, _ := p.CanHandTo(gateway.SessionThread, bot); !ok {
 		t.Error("a thread with the app refused")
 	}

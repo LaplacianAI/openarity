@@ -13,7 +13,7 @@ ON CONFLICT (session_id, bot_id) DO UPDATE SET last_seen = now();
 -- conversation and channel, the team's switch and limit, the chain it is in
 -- (its root's, which every run of a tree shares), and whether it is the
 -- conversation's own run (a top-level one) rather than a delegate.
--- name: HandOverContext :one
+-- name: HandoverContext :one
 SELECT root.id AS root_id, root.session_id AS session_id, s.kind AS session_kind,
        s.channel_id AS channel_id, ch.provider AS provider, r.team_id AS team_id,
        r.agent_id AS agent_id, r.agent_name AS agent_name,
@@ -32,14 +32,14 @@ LEFT JOIN chains c ON c.id = root.chain_id
 WHERE r.id = sqlc.arg('run_id')::uuid;
 
 -- The agent a name in hand_to is: one of the team's, by its name in any case.
--- name: HandOverAgent :one
+-- name: HandoverAgent :one
 SELECT id, name FROM agents
 WHERE team_id = sqlc.arg('team_id')::uuid AND lower(name) = lower(sqlc.arg('name')::text);
 
 -- The bot an agent answers through in a channel, and whether a platform has
 -- delivered this conversation's messages through it. No row: the agent has
 -- no bot in this channel.
--- name: HandOverBot :one
+-- name: HandoverAgentBot :one
 SELECT b.id, b.name, b.bot_ref, b.trigger_word,
        EXISTS (SELECT 1 FROM session_bots sb WHERE sb.session_id = sqlc.arg('session_id')::uuid AND sb.bot_id = b.id)::bool AS in_chat
 FROM bots b
@@ -47,8 +47,9 @@ WHERE b.channel_id = sqlc.arg('channel_id')::uuid AND b.agent_id = sqlc.arg('age
 
 -- A chain for a tree that hands over for the first time: begun by its root,
 -- with the team's limit and the root's budget as they are now. The root
--- takes hop 0. Called with the root's row locked (LockRunRow), so a tree
--- that hands over twice at once makes one chain.
+-- takes hop 0. Called with the conversation held (LockRunSession), so a
+-- tree that hands over twice at once makes one chain; a root that has one
+-- already is no row.
 -- name: StartChain :one
 WITH made AS (
     INSERT INTO chains (id, team_id, session_id, started_by_run, max_handovers, token_budget)
@@ -59,6 +60,11 @@ WITH made AS (
 UPDATE runs SET chain_id = (SELECT id FROM made), chain_hop = 0
 WHERE runs.id = sqlc.arg('root_id')::uuid AND runs.chain_id IS NULL
 RETURNING chain_id;
+
+-- That the chat was told the chain reached its limit: once a chain, whoever
+-- was refused, so a second post past it says nothing more. 0: said already.
+-- name: MarkLimitSaid :execrows
+UPDATE chains SET limit_said_at = now() WHERE id = sqlc.arg('id')::uuid AND limit_said_at IS NULL;
 
 -- How many hand-overs a chain has made, refused ones apart: what the next
 -- one's hop is counted from.
@@ -85,13 +91,23 @@ VALUES (sqlc.arg('id')::uuid, sqlc.arg('chain_id')::uuid, sqlc.arg('team_id')::u
         sqlc.arg('hop')::integer, sqlc.arg('text')::text)
 ON CONFLICT (from_run_id, event_seq, to_agent_id) DO NOTHING;
 
--- The pending hand-overs, oldest first, each taken by one worker at a time.
--- name: ClaimPendingHandovers :many
+-- The next pending hand-over: the one tried least, then the oldest, taken by
+-- one worker at a time. One that keeps failing sinks behind the rest.
+-- name: ClaimPendingHandover :one
 SELECT * FROM handovers
 WHERE state = 'pending'
-ORDER BY created_at, id
-LIMIT sqlc.arg('max')::integer
+  -- skip: the ones this drain saw fail; none is an empty list, never NULL.
+  AND id <> ALL(coalesce(sqlc.arg('skip')::uuid[], '{}'))
+ORDER BY attempts, created_at, id
+LIMIT 1
 FOR UPDATE SKIP LOCKED;
+
+-- A delivery that failed, counted in a transaction of its own once the
+-- failed one rolled back: how many it has now. No row: settled meanwhile.
+-- name: BumpHandoverAttempts :one
+UPDATE handovers SET attempts = attempts + 1
+WHERE id = sqlc.arg('id')::uuid AND state = 'pending'
+RETURNING attempts;
 
 -- What became of a hand-over: started, steered, woken, or refused with why.
 -- name: SettleHandover :execrows
@@ -101,19 +117,21 @@ WHERE id = sqlc.arg('id')::uuid AND state = 'pending';
 
 -- A run a hand-over starts: the handed agent's, in the conversation, through
 -- its bot (null where replies carry the agent), in the chain one hop on, its
--- budget what the chain has left. The tagging run's person is its person.
+-- budget what the chain has left. The tagging run's person is its person,
+-- and it answers where the tagging run's tree answers: on the channel, or
+-- on the conversation's stream alone.
 -- name: CreateHandoverRun :one
 INSERT INTO runs (id, team_id, session_id, root_run_id, agent_id, agent_name, user_id, input,
                   token_budget, hub, builder, reply_to_channel, transcript, bot_id, chain_id, chain_hop)
 SELECT sqlc.arg('id')::uuid, s.team_id, s.id, sqlc.arg('id')::uuid, a.id, a.name, from_run.user_id,
        sqlc.arg('input')::text, sqlc.arg('token_budget')::bigint, false, false,
-       ch.provider <> 'dashboard',
+       coalesce(from_root.reply_to_channel, false),
        agent_transcript(s.id, a.id, false, false),
        sqlc.narg('bot_id')::uuid, sqlc.arg('chain_id')::uuid, sqlc.arg('hop')::integer
 FROM sessions s
-JOIN channels ch ON ch.id = s.channel_id
 JOIN agents a ON a.id = sqlc.arg('agent_id')::uuid AND a.team_id = s.team_id
 LEFT JOIN runs from_run ON from_run.id = sqlc.narg('from_run_id')::uuid
+LEFT JOIN runs from_root ON from_root.id = from_run.root_run_id
 WHERE s.id = sqlc.arg('session_id')::uuid
 RETURNING *;
 
@@ -131,18 +149,30 @@ SELECT id FROM runs
 WHERE chain_id = sqlc.arg('chain_id')::uuid AND parent_run_id IS NULL
   AND status IN ('queued', 'running', 'waiting');
 
--- A chain's pending hand-overs, refused when it is stopped.
+-- A chain's pending hand-overs, refused when it is stopped. One a delivery
+-- holds is skipped, not waited for: that delivery holds the conversation
+-- next, once the stop commits, and finds the chain stopped.
 -- name: RefuseChainHandovers :execrows
 UPDATE handovers SET state = 'refused', reason = sqlc.arg('reason')::text, done_at = now()
+WHERE id IN (SELECT p.id FROM handovers p
+             WHERE p.chain_id = sqlc.arg('chain_id')::uuid AND p.state = 'pending'
+             FOR UPDATE SKIP LOCKED);
+
+-- How many hand-overs a chain still has to deliver, those being delivered
+-- now included: a chain with one is still at work.
+-- name: ChainPending :one
+SELECT count(*)::integer FROM handovers
 WHERE chain_id = sqlc.arg('chain_id')::uuid AND state = 'pending';
 
 -- The chain a conversation has at work: its newest one with a run still
--- going, for its chain line and a Stop in the chat.
+-- going or a hand-over still to deliver, for its chain line and a Stop in
+-- the chat.
 -- name: ActiveSessionChain :one
 SELECT c.* FROM chains c
 WHERE c.session_id = sqlc.arg('session_id')::uuid AND c.stopped_at IS NULL
-  AND EXISTS (SELECT 1 FROM runs r WHERE r.chain_id = c.id AND r.parent_run_id IS NULL
-                                     AND r.status IN ('queued', 'running', 'waiting'))
+  AND (EXISTS (SELECT 1 FROM runs r WHERE r.chain_id = c.id AND r.parent_run_id IS NULL
+                                      AND r.status IN ('queued', 'running', 'waiting'))
+       OR EXISTS (SELECT 1 FROM handovers h WHERE h.chain_id = c.id AND h.state = 'pending'))
 ORDER BY c.created_at DESC
 LIMIT 1;
 
@@ -196,6 +226,17 @@ SELECT EXISTS (SELECT 1 FROM bots WHERE channel_id = sqlc.arg('channel_id')::uui
 -- name: RunChain :one
 SELECT root.chain_id FROM runs r JOIN runs root ON root.id = r.root_run_id
 WHERE r.id = sqlc.arg('run_id')::uuid;
+
+-- The name a person goes by, for the chat line saying they stopped a chain:
+-- never their email, which the chat is no place for. Empty: none set.
+-- name: StopperName :one
+SELECT coalesce(name, '')::text FROM users WHERE id = sqlc.arg('id')::uuid;
+
+-- The newest top-level run of a chain, for its stop line when none is at
+-- work (a stop that refused only what was still to be handed over).
+-- name: ChainLastRun :one
+SELECT id FROM runs WHERE chain_id = sqlc.arg('chain_id')::uuid AND parent_run_id IS NULL
+ORDER BY chain_hop DESC, created_at DESC LIMIT 1;
 
 -- name: GetChain :one
 SELECT * FROM chains WHERE id = sqlc.arg('id')::uuid;

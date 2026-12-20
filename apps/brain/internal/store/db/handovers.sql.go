@@ -13,16 +13,18 @@ import (
 )
 
 const activeSessionChain = `-- name: ActiveSessionChain :one
-SELECT c.id, c.team_id, c.session_id, c.started_by_run, c.max_handovers, c.token_budget, c.stopped_at, c.stopped_by, c.created_at FROM chains c
+SELECT c.id, c.team_id, c.session_id, c.started_by_run, c.max_handovers, c.token_budget, c.stopped_at, c.stopped_by, c.limit_said_at, c.created_at FROM chains c
 WHERE c.session_id = $1::uuid AND c.stopped_at IS NULL
-  AND EXISTS (SELECT 1 FROM runs r WHERE r.chain_id = c.id AND r.parent_run_id IS NULL
-                                     AND r.status IN ('queued', 'running', 'waiting'))
+  AND (EXISTS (SELECT 1 FROM runs r WHERE r.chain_id = c.id AND r.parent_run_id IS NULL
+                                      AND r.status IN ('queued', 'running', 'waiting'))
+       OR EXISTS (SELECT 1 FROM handovers h WHERE h.chain_id = c.id AND h.state = 'pending'))
 ORDER BY c.created_at DESC
 LIMIT 1
 `
 
 // The chain a conversation has at work: its newest one with a run still
-// going, for its chain line and a Stop in the chat.
+// going or a hand-over still to deliver, for its chain line and a Stop in
+// the chat.
 func (q *Queries) ActiveSessionChain(ctx context.Context, sessionID uuid.UUID) (Chain, error) {
 	row := q.db.QueryRow(ctx, activeSessionChain, sessionID)
 	var i Chain
@@ -35,9 +37,25 @@ func (q *Queries) ActiveSessionChain(ctx context.Context, sessionID uuid.UUID) (
 		&i.TokenBudget,
 		&i.StoppedAt,
 		&i.StoppedBy,
+		&i.LimitSaidAt,
 		&i.CreatedAt,
 	)
 	return i, err
+}
+
+const bumpHandoverAttempts = `-- name: BumpHandoverAttempts :one
+UPDATE handovers SET attempts = attempts + 1
+WHERE id = $1::uuid AND state = 'pending'
+RETURNING attempts
+`
+
+// A delivery that failed, counted in a transaction of its own once the
+// failed one rolled back: how many it has now. No row: settled meanwhile.
+func (q *Queries) BumpHandoverAttempts(ctx context.Context, id uuid.UUID) (int32, error) {
+	row := q.db.QueryRow(ctx, bumpHandoverAttempts, id)
+	var attempts int32
+	err := row.Scan(&attempts)
+	return attempts, err
 }
 
 const chainHandovers = `-- name: ChainHandovers :one
@@ -52,6 +70,20 @@ func (q *Queries) ChainHandovers(ctx context.Context, chainID uuid.UUID) (int32,
 	var column_1 int32
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const chainLastRun = `-- name: ChainLastRun :one
+SELECT id FROM runs WHERE chain_id = $1::uuid AND parent_run_id IS NULL
+ORDER BY chain_hop DESC, created_at DESC LIMIT 1
+`
+
+// The newest top-level run of a chain, for its stop line when none is at
+// work (a stop that refused only what was still to be handed over).
+func (q *Queries) ChainLastRun(ctx context.Context, chainID uuid.UUID) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, chainLastRun, chainID)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
 }
 
 const chainLiveRuns = `-- name: ChainLiveRuns :many
@@ -81,6 +113,20 @@ func (q *Queries) ChainLiveRuns(ctx context.Context, chainID uuid.UUID) ([]uuid.
 	return items, nil
 }
 
+const chainPending = `-- name: ChainPending :one
+SELECT count(*)::integer FROM handovers
+WHERE chain_id = $1::uuid AND state = 'pending'
+`
+
+// How many hand-overs a chain still has to deliver, those being delivered
+// now included: a chain with one is still at work.
+func (q *Queries) ChainPending(ctx context.Context, chainID uuid.UUID) (int32, error) {
+	row := q.db.QueryRow(ctx, chainPending, chainID)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const chainSpent = `-- name: ChainSpent :one
 SELECT coalesce(sum(run_spent(d.input_tokens, d.cached_input_tokens, d.output_tokens)), 0)::bigint
 FROM runs top
@@ -97,50 +143,41 @@ func (q *Queries) ChainSpent(ctx context.Context, chainID uuid.UUID) (int64, err
 	return column_1, err
 }
 
-const claimPendingHandovers = `-- name: ClaimPendingHandovers :many
-SELECT id, chain_id, team_id, session_id, from_run_id, event_seq, from_agent, to_agent_id, to_bot_id, hop, text, state, run_id, reason, created_at, done_at FROM handovers
+const claimPendingHandover = `-- name: ClaimPendingHandover :one
+SELECT id, chain_id, team_id, session_id, from_run_id, event_seq, from_agent, to_agent_id, to_bot_id, hop, text, state, run_id, reason, attempts, created_at, done_at FROM handovers
 WHERE state = 'pending'
-ORDER BY created_at, id
-LIMIT $1::integer
+  -- skip: the ones this drain saw fail; none is an empty list, never NULL.
+  AND id <> ALL(coalesce($1::uuid[], '{}'))
+ORDER BY attempts, created_at, id
+LIMIT 1
 FOR UPDATE SKIP LOCKED
 `
 
-// The pending hand-overs, oldest first, each taken by one worker at a time.
-func (q *Queries) ClaimPendingHandovers(ctx context.Context, max int32) ([]Handover, error) {
-	rows, err := q.db.Query(ctx, claimPendingHandovers, max)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []Handover
-	for rows.Next() {
-		var i Handover
-		if err := rows.Scan(
-			&i.ID,
-			&i.ChainID,
-			&i.TeamID,
-			&i.SessionID,
-			&i.FromRunID,
-			&i.EventSeq,
-			&i.FromAgent,
-			&i.ToAgentID,
-			&i.ToBotID,
-			&i.Hop,
-			&i.Text,
-			&i.State,
-			&i.RunID,
-			&i.Reason,
-			&i.CreatedAt,
-			&i.DoneAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
+// The next pending hand-over: the one tried least, then the oldest, taken by
+// one worker at a time. One that keeps failing sinks behind the rest.
+func (q *Queries) ClaimPendingHandover(ctx context.Context, skip []uuid.UUID) (Handover, error) {
+	row := q.db.QueryRow(ctx, claimPendingHandover, skip)
+	var i Handover
+	err := row.Scan(
+		&i.ID,
+		&i.ChainID,
+		&i.TeamID,
+		&i.SessionID,
+		&i.FromRunID,
+		&i.EventSeq,
+		&i.FromAgent,
+		&i.ToAgentID,
+		&i.ToBotID,
+		&i.Hop,
+		&i.Text,
+		&i.State,
+		&i.RunID,
+		&i.Reason,
+		&i.Attempts,
+		&i.CreatedAt,
+		&i.DoneAt,
+	)
+	return i, err
 }
 
 const createHandoverRun = `-- name: CreateHandoverRun :one
@@ -148,13 +185,13 @@ INSERT INTO runs (id, team_id, session_id, root_run_id, agent_id, agent_name, us
                   token_budget, hub, builder, reply_to_channel, transcript, bot_id, chain_id, chain_hop)
 SELECT $1::uuid, s.team_id, s.id, $1::uuid, a.id, a.name, from_run.user_id,
        $2::text, $3::bigint, false, false,
-       ch.provider <> 'dashboard',
+       coalesce(from_root.reply_to_channel, false),
        agent_transcript(s.id, a.id, false, false),
        $4::uuid, $5::uuid, $6::integer
 FROM sessions s
-JOIN channels ch ON ch.id = s.channel_id
 JOIN agents a ON a.id = $7::uuid AND a.team_id = s.team_id
 LEFT JOIN runs from_run ON from_run.id = $8::uuid
+LEFT JOIN runs from_root ON from_root.id = from_run.root_run_id
 WHERE s.id = $9::uuid
 RETURNING id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for, background, told_at, bot_id, chain_id, chain_hop
 `
@@ -173,7 +210,9 @@ type CreateHandoverRunParams struct {
 
 // A run a hand-over starts: the handed agent's, in the conversation, through
 // its bot (null where replies carry the agent), in the chain one hop on, its
-// budget what the chain has left. The tagging run's person is its person.
+// budget what the chain has left. The tagging run's person is its person,
+// and it answers where the tagging run's tree answers: on the channel, or
+// on the conversation's stream alone.
 func (q *Queries) CreateHandoverRun(ctx context.Context, arg CreateHandoverRunParams) (Run, error) {
 	row := q.db.QueryRow(ctx, createHandoverRun,
 		arg.ID,
@@ -233,7 +272,7 @@ func (q *Queries) CreateHandoverRun(ctx context.Context, arg CreateHandoverRunPa
 }
 
 const getChain = `-- name: GetChain :one
-SELECT id, team_id, session_id, started_by_run, max_handovers, token_budget, stopped_at, stopped_by, created_at FROM chains WHERE id = $1::uuid
+SELECT id, team_id, session_id, started_by_run, max_handovers, token_budget, stopped_at, stopped_by, limit_said_at, created_at FROM chains WHERE id = $1::uuid
 `
 
 func (q *Queries) GetChain(ctx context.Context, id uuid.UUID) (Chain, error) {
@@ -248,6 +287,7 @@ func (q *Queries) GetChain(ctx context.Context, id uuid.UUID) (Chain, error) {
 		&i.TokenBudget,
 		&i.StoppedAt,
 		&i.StoppedBy,
+		&i.LimitSaidAt,
 		&i.CreatedAt,
 	)
 	return i, err
@@ -293,43 +333,43 @@ func (q *Queries) GetChainView(ctx context.Context, id uuid.UUID) (GetChainViewR
 	return i, err
 }
 
-const handOverAgent = `-- name: HandOverAgent :one
+const handoverAgent = `-- name: HandoverAgent :one
 SELECT id, name FROM agents
 WHERE team_id = $1::uuid AND lower(name) = lower($2::text)
 `
 
-type HandOverAgentParams struct {
+type HandoverAgentParams struct {
 	TeamID uuid.UUID
 	Name   string
 }
 
-type HandOverAgentRow struct {
+type HandoverAgentRow struct {
 	ID   uuid.UUID
 	Name string
 }
 
 // The agent a name in hand_to is: one of the team's, by its name in any case.
-func (q *Queries) HandOverAgent(ctx context.Context, arg HandOverAgentParams) (HandOverAgentRow, error) {
-	row := q.db.QueryRow(ctx, handOverAgent, arg.TeamID, arg.Name)
-	var i HandOverAgentRow
+func (q *Queries) HandoverAgent(ctx context.Context, arg HandoverAgentParams) (HandoverAgentRow, error) {
+	row := q.db.QueryRow(ctx, handoverAgent, arg.TeamID, arg.Name)
+	var i HandoverAgentRow
 	err := row.Scan(&i.ID, &i.Name)
 	return i, err
 }
 
-const handOverBot = `-- name: HandOverBot :one
+const handoverAgentBot = `-- name: HandoverAgentBot :one
 SELECT b.id, b.name, b.bot_ref, b.trigger_word,
        EXISTS (SELECT 1 FROM session_bots sb WHERE sb.session_id = $1::uuid AND sb.bot_id = b.id)::bool AS in_chat
 FROM bots b
 WHERE b.channel_id = $2::uuid AND b.agent_id = $3::uuid
 `
 
-type HandOverBotParams struct {
+type HandoverAgentBotParams struct {
 	SessionID uuid.UUID
 	ChannelID uuid.UUID
 	AgentID   uuid.UUID
 }
 
-type HandOverBotRow struct {
+type HandoverAgentBotRow struct {
 	ID          uuid.UUID
 	Name        string
 	BotRef      *string
@@ -340,9 +380,9 @@ type HandOverBotRow struct {
 // The bot an agent answers through in a channel, and whether a platform has
 // delivered this conversation's messages through it. No row: the agent has
 // no bot in this channel.
-func (q *Queries) HandOverBot(ctx context.Context, arg HandOverBotParams) (HandOverBotRow, error) {
-	row := q.db.QueryRow(ctx, handOverBot, arg.SessionID, arg.ChannelID, arg.AgentID)
-	var i HandOverBotRow
+func (q *Queries) HandoverAgentBot(ctx context.Context, arg HandoverAgentBotParams) (HandoverAgentBotRow, error) {
+	row := q.db.QueryRow(ctx, handoverAgentBot, arg.SessionID, arg.ChannelID, arg.AgentID)
+	var i HandoverAgentBotRow
 	err := row.Scan(
 		&i.ID,
 		&i.Name,
@@ -353,7 +393,7 @@ func (q *Queries) HandOverBot(ctx context.Context, arg HandOverBotParams) (HandO
 	return i, err
 }
 
-const handOverContext = `-- name: HandOverContext :one
+const handoverContext = `-- name: HandoverContext :one
 SELECT root.id AS root_id, root.session_id AS session_id, s.kind AS session_kind,
        s.channel_id AS channel_id, ch.provider AS provider, r.team_id AS team_id,
        r.agent_id AS agent_id, r.agent_name AS agent_name,
@@ -372,7 +412,7 @@ LEFT JOIN chains c ON c.id = root.chain_id
 WHERE r.id = $1::uuid
 `
 
-type HandOverContextRow struct {
+type HandoverContextRow struct {
 	RootID         uuid.UUID
 	SessionID      uuid.UUID
 	SessionKind    string
@@ -395,9 +435,9 @@ type HandOverContextRow struct {
 // conversation and channel, the team's switch and limit, the chain it is in
 // (its root's, which every run of a tree shares), and whether it is the
 // conversation's own run (a top-level one) rather than a delegate.
-func (q *Queries) HandOverContext(ctx context.Context, runID uuid.UUID) (HandOverContextRow, error) {
-	row := q.db.QueryRow(ctx, handOverContext, runID)
-	var i HandOverContextRow
+func (q *Queries) HandoverContext(ctx context.Context, runID uuid.UUID) (HandoverContextRow, error) {
+	row := q.db.QueryRow(ctx, handoverContext, runID)
+	var i HandoverContextRow
 	err := row.Scan(
 		&i.RootID,
 		&i.SessionID,
@@ -539,6 +579,20 @@ func (q *Queries) IsChannelBot(ctx context.Context, arg IsChannelBotParams) (boo
 	return column_1, err
 }
 
+const markLimitSaid = `-- name: MarkLimitSaid :execrows
+UPDATE chains SET limit_said_at = now() WHERE id = $1::uuid AND limit_said_at IS NULL
+`
+
+// That the chat was told the chain reached its limit: once a chain, whoever
+// was refused, so a second post past it says nothing more. 0: said already.
+func (q *Queries) MarkLimitSaid(ctx context.Context, id uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, markLimitSaid, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const peopleNamed = `-- name: PeopleNamed :many
 SELECT cs.sender_ref, u.name FROM channel_senders cs
 JOIN users u ON u.id = cs.user_id
@@ -581,7 +635,9 @@ func (q *Queries) PeopleNamed(ctx context.Context, arg PeopleNamedParams) ([]Peo
 
 const refuseChainHandovers = `-- name: RefuseChainHandovers :execrows
 UPDATE handovers SET state = 'refused', reason = $1::text, done_at = now()
-WHERE chain_id = $2::uuid AND state = 'pending'
+WHERE id IN (SELECT p.id FROM handovers p
+             WHERE p.chain_id = $2::uuid AND p.state = 'pending'
+             FOR UPDATE SKIP LOCKED)
 `
 
 type RefuseChainHandoversParams struct {
@@ -589,7 +645,9 @@ type RefuseChainHandoversParams struct {
 	ChainID uuid.UUID
 }
 
-// A chain's pending hand-overs, refused when it is stopped.
+// A chain's pending hand-overs, refused when it is stopped. One a delivery
+// holds is skipped, not waited for: that delivery holds the conversation
+// next, once the stop commits, and finds the chain stopped.
 func (q *Queries) RefuseChainHandovers(ctx context.Context, arg RefuseChainHandoversParams) (int64, error) {
 	result, err := q.db.Exec(ctx, refuseChainHandovers, arg.Reason, arg.ChainID)
 	if err != nil {
@@ -683,8 +741,9 @@ type StartChainParams struct {
 
 // A chain for a tree that hands over for the first time: begun by its root,
 // with the team's limit and the root's budget as they are now. The root
-// takes hop 0. Called with the root's row locked (LockRunRow), so a tree
-// that hands over twice at once makes one chain.
+// takes hop 0. Called with the conversation held (LockRunSession), so a
+// tree that hands over twice at once makes one chain; a root that has one
+// already is no row.
 func (q *Queries) StartChain(ctx context.Context, arg StartChainParams) (*uuid.UUID, error) {
 	row := q.db.QueryRow(ctx, startChain,
 		arg.RootID,
@@ -702,7 +761,7 @@ func (q *Queries) StartChain(ctx context.Context, arg StartChainParams) (*uuid.U
 const stopChain = `-- name: StopChain :one
 UPDATE chains SET stopped_at = now(), stopped_by = $1::uuid
 WHERE id = $2::uuid AND stopped_at IS NULL
-RETURNING id, team_id, session_id, started_by_run, max_handovers, token_budget, stopped_at, stopped_by, created_at
+RETURNING id, team_id, session_id, started_by_run, max_handovers, token_budget, stopped_at, stopped_by, limit_said_at, created_at
 `
 
 type StopChainParams struct {
@@ -725,7 +784,21 @@ func (q *Queries) StopChain(ctx context.Context, arg StopChainParams) (Chain, er
 		&i.TokenBudget,
 		&i.StoppedAt,
 		&i.StoppedBy,
+		&i.LimitSaidAt,
 		&i.CreatedAt,
 	)
 	return i, err
+}
+
+const stopperName = `-- name: StopperName :one
+SELECT coalesce(name, '')::text FROM users WHERE id = $1::uuid
+`
+
+// The name a person goes by, for the chat line saying they stopped a chain:
+// never their email, which the chat is no place for. Empty: none set.
+func (q *Queries) StopperName(ctx context.Context, id uuid.UUID) (string, error) {
+	row := q.db.QueryRow(ctx, stopperName, id)
+	var column_1 string
+	err := row.Scan(&column_1)
+	return column_1, err
 }

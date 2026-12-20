@@ -1,0 +1,116 @@
+package runtime
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/google/uuid"
+
+	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
+)
+
+// decider is a HandoverDecider that answers each call with decision and err.
+type decider struct {
+	decision gateway.HandoverDecision
+	err      error
+	calls    int
+}
+
+func (d *decider) DecideHandovers(_ context.Context, _ uuid.UUID, _ int32, text string, _ []string) (gateway.HandoverDecision, error) {
+	d.calls++
+	if d.decision.Text == "" {
+		d.decision.Text = text
+	}
+	return d.decision, d.err
+}
+
+func handingFixture(d *decider) *replyFixture {
+	f := newReplyFixture(toChannel)
+	f.builder.WithHandovers(d)
+	f.builder.kickHandovers = func(_ uuid.UUID, seq int32) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.kicked = append(f.kicked, -seq)
+	}
+	return f
+}
+
+// A reply is said before its hand-overs are decided, so deciding them
+// failing still sends it, and the agent is told what failed beside "Sent.",
+// never that nothing went out.
+func TestAHandoverThatFailsStillSendsThePost(t *testing.T) {
+	t.Parallel()
+	f := handingFixture(&decider{err: errors.New("deadlock detected")})
+
+	got, err := f.reply(t, `{"text":"@ledger send the reminders","hand_to":["ledger"]}`)
+	if err != nil {
+		t.Fatalf("reply = %v, want it sent and the failure told", err)
+	}
+	if !strings.HasPrefix(got, "Sent.") || !strings.Contains(got, "nothing was handed over") || !strings.Contains(got, "deadlock detected") {
+		t.Errorf("told %q, want Sent. and why nothing was handed over", got)
+	}
+	if len(f.store.replies) != 1 || f.store.replies[0].Text != "@ledger send the reminders" {
+		t.Errorf("replies = %+v, want the post as written", f.store.replies)
+	}
+}
+
+// Hand-overs written but not on the conversation's record: the post goes
+// out with its mentions, the run it handed to is kicked, and the agent is
+// told both what was handed over and what was not recorded.
+func TestAHandoverNotRecordedIsStillDelivered(t *testing.T) {
+	t.Parallel()
+	d := &decider{decision: gateway.HandoverDecision{
+		Text:     "<@U0LEDGER> send the reminders",
+		Outcomes: []gateway.HandoverOutcome{{To: "ledger", State: gateway.OutcomePending, Hop: 1, Limit: 5}},
+	}}
+	f := handingFixture(d)
+	// The said event is written; the handed one fails.
+	f.builder.noteSeq = func(_ context.Context, _ uuid.UUID, _, kind string, p any) (int32, error) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.notes = append(f.notes, sentNote{kind, p})
+		if kind == "handed" {
+			return 0, errors.New("the conversation is gone")
+		}
+		return int32(6 + len(f.notes)), nil
+	}
+
+	got, err := f.reply(t, `{"text":"@ledger send the reminders","hand_to":["ledger"]}`)
+	if err != nil {
+		t.Fatalf("reply = %v", err)
+	}
+	if !strings.Contains(got, "Handed to ledger (hand-over 1 of 5)") || !strings.Contains(got, "not on the conversation's record") {
+		t.Errorf("told %q, want the hand-over and that it is not recorded", got)
+	}
+	if len(f.store.replies) != 1 || f.store.replies[0].Text != "<@U0LEDGER> send the reminders" {
+		t.Errorf("replies = %+v, want the post with its mention written", f.store.replies)
+	}
+	if !containsSeq(f.kicked, -7) {
+		t.Errorf("kicked %v, want the hand-overs kicked", f.kicked)
+	}
+}
+
+// A reply naming nobody decides nothing and says only "Sent.".
+func TestAReplyWithNoHandToSaysOnlySent(t *testing.T) {
+	t.Parallel()
+	d := &decider{}
+	f := handingFixture(d)
+	got, err := f.reply(t, `{"text":"done"}`)
+	if err != nil || !strings.HasPrefix(got, "Sent. Carry on") {
+		t.Errorf("reply = %q, %v; want Sent. alone", got, err)
+	}
+	if containsSeq(f.kicked, -7) {
+		t.Errorf("kicked hand-overs %v for a reply that handed nothing", f.kicked)
+	}
+}
+
+func containsSeq(seqs []int32, want int32) bool {
+	for _, s := range seqs {
+		if s == want {
+			return true
+		}
+	}
+	return false
+}

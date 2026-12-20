@@ -17,8 +17,7 @@ import (
 // newHandoverJob delivers the hand-overs agents' posts make: each to its
 // agent in its conversation, its run handed to the workers.
 func newHandoverJob(logger *slog.Logger, dbStore *store.Store) worker.Job {
-	h := gateway.NewHandovers(handoverStore{dbStore}, nil, logger)
-	return gateway.HandoverJob(h, func(c dbos.Client) gateway.Enqueuer {
+	return gateway.HandoverJob(handoverStore{dbStore}, logger, func(c dbos.Client) gateway.Enqueuer {
 		return runtime.NewEnqueuer(c, dbStore, logger)
 	})
 }
@@ -30,18 +29,18 @@ func (s handoverStore) InHandoverTx(ctx context.Context, fn func(gateway.Handove
 }
 
 // handing is a run's replies handing work over: each decided against the
-// store in a transaction of its own, after the post is written, through the
-// channels' rules in reg.
+// store in a transaction of its own, after the post's said event is written
+// in its own, through the channels' rules in reg.
 type handing struct {
 	store *store.Store
 	reg   gateway.Registry
 }
 
-func (h handing) HandOff(ctx context.Context, runID uuid.UUID, seq int32, text string, names []string) (gateway.Handing, error) {
-	var out gateway.Handing
+func (h handing) DecideHandovers(ctx context.Context, runID uuid.UUID, seq int32, text string, names []string) (gateway.HandoverDecision, error) {
+	var out gateway.HandoverDecision
 	err := h.store.InTx(ctx, func(q *db.Queries) error {
 		var err error
-		out, err = gateway.HandOff(ctx, q, h.reg, runID, seq, text, names)
+		out, err = gateway.DecideHandovers(ctx, q, h.reg, runID, seq, text, names)
 		return err
 	})
 	return out, err

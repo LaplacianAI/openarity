@@ -8,7 +8,7 @@ import (
 
 // CanHandTo is a Telegram channel's rule: an agent can be handed to in a
 // group, or a forum topic, where its bot is.
-func (provider) CanHandTo(kind gateway.SessionKind, bot *gateway.HandOverBot) (bool, string) {
+func (provider) CanHandTo(kind gateway.SessionKind, bot *gateway.HandoverBot) (bool, string) {
 	return gateway.HandsOverInChats(kind, bot)
 }
 

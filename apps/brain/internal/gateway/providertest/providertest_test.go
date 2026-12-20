@@ -238,6 +238,32 @@ func (n noAuthor) Parse(req gateway.WebhookRequest, creds gateway.Credentials) (
 	return res, nil
 }
 
+// handsOver is a correct adapter whose channel hands over: in groups, with a
+// reason when it will not, and a mention that is the plain name.
+type handsOver struct{ good }
+
+func (handsOver) CanHandTo(kind gateway.SessionKind, _ *gateway.HandoverBot) (bool, string) {
+	if kind == gateway.SessionDirect {
+		return false, "a direct chat is one bot's alone"
+	}
+	return true, ""
+}
+
+func (handsOver) Mention(m gateway.OutMention) string { return m.Plain() }
+
+// silentRefusal refuses a hand-over without saying why, which leaves the
+// tagging agent told nothing it can act on.
+type silentRefusal struct{ handsOver }
+
+func (silentRefusal) CanHandTo(gateway.SessionKind, *gateway.HandoverBot) (bool, string) {
+	return false, ""
+}
+
+// emptyMention writes a mention as nothing, which deletes the agent's words.
+type emptyMention struct{ handsOver }
+
+func (emptyMention) Mention(gateway.OutMention) string { return "" }
+
 // carries is a correct adapter that has attachments: it names them and can
 // resolve them. The baseline plus the two methods that go together.
 type carries struct{ good }
@@ -305,6 +331,8 @@ var brokenAdapters = map[string]gateway.Provider{
 	"attachments with no Fetcher":   refsNoFetcher{},
 	"a Fetcher nothing can call":    fetcherNoRefs{},
 	"two attachments share a ref":   duplicateRefs{},
+	"a refusal says nothing":        silentRefusal{},
+	"a mention is empty":            emptyMention{},
 }
 
 // needsAttachmentFixture names the broken adapters whose failure is about
@@ -327,6 +355,10 @@ func fixturesFor(name string) providertest.Fixtures {
 
 func TestTheSuiteAcceptsACorrectAdapter(t *testing.T) {
 	providertest.Run(t, good{}, fixtures())
+}
+
+func TestTheSuiteAcceptsAnAdapterThatHandsOver(t *testing.T) {
+	providertest.Run(t, handsOver{}, fixtures())
 }
 
 // The other correct shape. An adapter that carries attachments passes only

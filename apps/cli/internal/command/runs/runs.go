@@ -431,7 +431,7 @@ func stopChain(ctx context.Context, opts *cli.Options, api *client.ClientWithRes
 	if err == nil {
 		switch res.StatusCode() {
 		case http.StatusConflict:
-			return errors.New("the chain has nothing running: its runs have all ended")
+			return errors.New("the chain has nothing running and nothing left to hand over")
 		case http.StatusBadRequest:
 			return errors.New("this run was not handed over and hands nothing on: cancel it without --chain")
 		}
@@ -450,7 +450,7 @@ func stopChain(ctx context.Context, opts *cli.Options, api *client.ClientWithRes
 	}
 	return opts.Out.Print(stopped, printer.Options{
 		Table: func(table *printer.Table) {
-			table.Row(opts.Styles.OK.Render("stopped"), "chain of "+run.String(),
+			table.Row(opts.Styles.OK.Render("stopped"), "chain "+stopped.Chain.String(),
 				opts.Styles.Muted.Render(strconv.Itoa(len(stopped.Ended))+" "+runs+" ended"))
 		},
 	})

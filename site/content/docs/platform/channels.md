@@ -684,15 +684,16 @@ says only whether the agent can answer in this conversation:
 
 An agent's bot is in a chat once the platform has sent it a message of that
 chat. Anything else is a mention: the words go out as written, nothing
-starts, and the agent is told why ("ledger's bot is not in this chat"), so it
-can delegate instead. An `@Name` of an agent, or of the one person with that
+starts, and the agent is told why ("ledger: its bot is not in this chat"), so
+it can delegate instead. One post hands to 3 agents at most; any more it names
+are mentioned, and the agent is told so. An `@Name` of an agent, or of the one person with that
 name and an account on the channel, is written as the platform's own mention.
 A post by one of the channel's own bots, which the platform sends back through
 the others, is dropped before it is stored.
 
 **Chains.** What is handed on from one person's message is a chain. It takes
 5 hand-overs, a tag back included; the next is a mention, and the chat is
-told "Stopped after 5 hand-overs, so Ledger was not asked. Reply here to
+told once "Stopped after 5 hand-overs, so Ledger was not asked. Reply here to
 carry on.". The chain shares its first run's token budget: a run handed over
 starts with what is left, and a hand-over with nothing left is refused. Only
 the agent answering the chat hands over; a delegate's tag is a mention.
@@ -701,8 +702,15 @@ the agent answering the chat hands over; a delegate's tag is a mention.
 any of the chat's bots while the chain is at work, or with
 `oa runs cancel <team> <run> --chain` (`POST
 /teams/{id}/runs/{runID}/cancel?chain=true`). Every run of the chain at work
-is cancelled, nothing more is handed over, and the chat is told who stopped
-it. With no chain at work, `stop` is an ordinary message.
+is cancelled, a hand-over not yet taken up is refused, and the chat is told
+who stopped it, by the name they go by ("Stopped by Priya: 2 runs in this
+chain ended, nothing more will be handed over."; "someone in the team" when
+they have none set, never their email). A chain whose agent has finished but
+whose hand-over is still on its way can be stopped too. With no chain at
+work, `stop` is an ordinary message.
+
+A hand-over whose delivery keeps failing is refused after 5 tries, and holds
+up no other.
 
 **The setting.** A team turns hand-overs off, or changes how many a chain
 takes (1 to 20), with `oa teams settings set <team> --handovers off` or

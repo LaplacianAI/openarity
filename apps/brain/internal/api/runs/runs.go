@@ -3,6 +3,7 @@ package runs
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -257,9 +258,16 @@ func (h *handler) cancel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if r.URL.Query().Get("chain") == "true" {
-		h.stopChain(w, r, row)
-		return
+	if raw := r.URL.Query().Get("chain"); raw != "" {
+		chain, err := strconv.ParseBool(raw)
+		if err != nil {
+			http.Error(w, "chain must be true or false", http.StatusBadRequest)
+			return
+		}
+		if chain {
+			h.stopChain(w, r, row)
+			return
+		}
 	}
 	cancelled, err := h.store.RequestRunCancel(r.Context(), row.ID)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -554,7 +562,7 @@ func (h *handler) chainOf(ctx context.Context, row db.Run) (*chainView, *handedO
 	}
 	c, err := h.store.GetChainView(ctx, *row.ChainID)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("read chain %s: %w", *row.ChainID, err)
 	}
 	hop := int32(0)
 	if row.ChainHop != nil {
@@ -571,7 +579,7 @@ func (h *handler) chainOf(ctx context.Context, row db.Run) (*chainView, *handedO
 	case errors.Is(err, pgx.ErrNoRows):
 		return cv, nil, nil
 	case err != nil:
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("read who handed run %s over: %w", row.ID, err)
 	default:
 		return cv, &handedOverBy{RunID: ho.FromRunID, Agent: ho.FromAgent}, nil
 	}
@@ -579,20 +587,18 @@ func (h *handler) chainOf(ctx context.Context, row db.Run) (*chainView, *handedO
 
 // stopChain is a cancel with ?chain=true: the chain the run is in stopped,
 // and every run of it at work cancelled. 400 for a run in no chain, 409 for
-// a chain with nothing left at work.
+// a chain with nothing left at work or to hand over.
 func (h *handler) stopChain(w http.ResponseWriter, r *http.Request, row db.Run) {
 	u := api.Caller(r)
-	who := ""
-	if u.Email != nil {
-		who = *u.Email
-	}
-	chain, ended, err := h.store.StopRunChain(r.Context(), row.ID, &u.ID, who)
+	// The chat is told the stopper by the name they go by, never their
+	// email: the store reads it.
+	chain, ended, err := h.store.StopRunChain(r.Context(), row.ID, &u.ID, "")
 	switch {
 	case errors.Is(err, db.ErrNoChain):
 		http.Error(w, "this run is in no chain: it handed nothing over and was handed nothing; cancel it without chain", http.StatusBadRequest)
 		return
 	case errors.Is(err, db.ErrChainIdle), errors.Is(err, pgx.ErrNoRows):
-		http.Error(w, "the chain has nothing running: its runs have all ended", http.StatusConflict)
+		http.Error(w, "the chain has nothing running and nothing left to hand over", http.StatusConflict)
 		return
 	case err != nil:
 		api.Fail(w, h.logger, u, "failed to stop the chain", err)

@@ -862,8 +862,8 @@ func TestCancelChainStopsTheChain(t *testing.T) {
 	if err != nil {
 		t.Fatalf("runs cancel --chain: %v\n%s", err, out)
 	}
-	if !strings.Contains(out, "stopped") || !strings.Contains(out, "2 runs ended") {
-		t.Errorf("the stop does not say what it ended:\n%s", out)
+	if !strings.Contains(out, "stopped") || !strings.Contains(out, "2 runs ended") || !strings.Contains(out, "chain "+sessionID) {
+		t.Errorf("the stop does not say the chain and what it ended:\n%s", out)
 	}
 	calls := script.All()
 	if len(calls) == 0 || !strings.Contains(calls[len(calls)-1].Query, "chain=true") {
@@ -881,5 +881,27 @@ func TestCancelChainSaysWhyItCannot(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("a %d = %v, want it to say %q", status, err, want)
 		}
+	}
+}
+
+// --chain -o json is the chain stopped and the runs it ended, as the API
+// gives them.
+func TestCancelChainPrintsTheStopAsJSON(t *testing.T) {
+	clitest.Routes(t, with("POST /teams/{id}/runs/{runID}/cancel",
+		clitest.Reply{Status: http.StatusAccepted, Body: `{"chain":"` + sessionID + `","ended":["` + runID + `"]}`}))
+
+	out, err := clitest.Execute(t, commands, "runs", "cancel", "platform", runID, "--chain", "-o", "json")
+	if err != nil {
+		t.Fatalf("runs cancel --chain -o json: %v\n%s", err, out)
+	}
+	var got struct {
+		Chain string   `json:"chain"`
+		Ended []string `json:"ended"`
+	}
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatalf("not JSON: %v\n%s", err, out)
+	}
+	if got.Chain != sessionID || len(got.Ended) != 1 || got.Ended[0] != runID {
+		t.Errorf("printed %+v, want the chain and the one run it ended", got)
 	}
 }

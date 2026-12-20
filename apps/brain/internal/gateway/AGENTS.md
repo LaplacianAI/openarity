@@ -28,7 +28,7 @@ internal/gateway/
   approve.go        an answer given in the chat (typed, a tap, a vote): matched to its request and decided
   choice.go         a tap on a surface a run showed: matched to its reply and options, stored as the words chosen, the first tap settling it
   send.go           the outbox's replies and notices: claim, build through the provider, post, mark
-  handover.go       HandOver, the one thing a channel says about hand-overs (can this agent answer here, how a mention is written), and the @Name parser
+  handover.go       Handover, the one thing a channel says about hand-overs (can this agent answer here, how a mention is written), and the @Name parser
   handing.go        a reply's hand_to decided the same for every channel: a pending hand-over, or a mention and why; the chain and its limit
   deliverhandover.go, handoverjob.go   the hand-over outbox drained: the agent steered, woken or started in its conversation
   job.go            the reply queue, the kick a finished run sends, the sweep
@@ -168,6 +168,11 @@ Things that are easy to get wrong:
 - **`IsBot` covers two situations.** Another bot is useful context; *our own*
   bot is the assistant's prior turn and also the infinite loop. The runtime
   tells them apart by comparing `Author.Ref` to our bot id.
+- **Hand-overs are one optional interface, `Handover`.** A channel whose
+  agents answer through bots uses `HandsOverInChats`; one whose replies name
+  their agent uses `HandsOverAnywhere`. A refusal must say why (the tagging
+  agent is told it) and a mention is never empty. Without it, the channel's
+  agents are only mentioned. The conformance suite checks both.
 - **`DisplayName` is attacker-controlled** on every platform adapter — it is
   typed by the person speaking. Clipping and control-character stripping happen
   once, where senders are recorded, because the gateway cannot know which

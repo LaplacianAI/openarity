@@ -1,12 +1,16 @@
 package gateway
 
 import (
+	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"slices"
 	"testing"
 
 	"github.com/google/uuid"
+
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
 // A message one of the channel's own bots wrote is its post come back
@@ -50,14 +54,14 @@ func TestAnEchoOfOneOfTheChannelsBotsIsDropped(t *testing.T) {
 // Every channel answers the one question the same way through its own
 // rule: on a channel with bots, a group or thread where the agent's bot is;
 // on custom and the dashboard, anywhere.
-func TestEachChannelsRuleForAHandOver(t *testing.T) {
+func TestEachChannelsRuleForAHandover(t *testing.T) {
 	t.Parallel()
-	inChat := &HandOverBot{Ref: "U0LEDGER", InChat: true}
-	absent := &HandOverBot{Ref: "U0LEDGER"}
+	inChat := &HandoverBot{Ref: "U0LEDGER", InChat: true}
+	absent := &HandoverBot{Ref: "U0LEDGER"}
 	for _, c := range []struct {
 		name string
 		kind SessionKind
-		bot  *HandOverBot
+		bot  *HandoverBot
 		ok   bool
 	}{
 		{"a group with the bot", SessionGroup, inChat, true},
@@ -69,21 +73,21 @@ func TestEachChannelsRuleForAHandOver(t *testing.T) {
 		if ok, why := HandsOverInChats(c.kind, c.bot); ok != c.ok || (!ok && why == "") {
 			t.Errorf("%s: HandsOverInChats = %v %q, want %v with a reason when not", c.name, ok, why, c.ok)
 		}
-		if ok, _ := (DashboardHandOver{}).CanHandTo(c.kind, c.bot); !ok {
+		if ok, _ := (DashboardHandover{}).CanHandTo(c.kind, c.bot); !ok {
 			t.Errorf("%s: the dashboard refused; any agent answers there", c.name)
 		}
 	}
-	if m := (DashboardHandOver{}).Mention(OutMention{Kind: MentionBot, Ref: "U0LEDGER", Name: "Ledger"}); m != "@Ledger" {
+	if m := (DashboardHandover{}).Mention(OutMention{Kind: MentionBot, Ref: "U0LEDGER", Name: "Ledger"}); m != "@Ledger" {
 		t.Errorf("the dashboard writes %q, want the plain name", m)
 	}
 	reg, err := NewRegistry(stubProvider{name: "chat"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := reg.HandOver(DashboardProvider); !ok {
+	if _, ok := reg.Handover(DashboardProvider); !ok {
 		t.Error("the registry has no hand-over rule for the dashboard")
 	}
-	if _, ok := reg.HandOver("chat"); ok {
+	if _, ok := reg.Handover("chat"); ok {
 		t.Error("a provider that says nothing about hand-overs was given a rule")
 	}
 }
@@ -115,8 +119,84 @@ func TestStopIsTheWordAlone(t *testing.T) {
 		"@Ledger don't stop": false,
 		"":                   false,
 	} {
-		if got := isStop(text, "@bill"); got != want {
-			t.Errorf("isStop(%q) = %v, want %v", text, got, want)
-		}
+		t.Run(text, func(t *testing.T) {
+			t.Parallel()
+			if got := isStop(text, "@bill"); got != want {
+				t.Errorf("isStop(%q) = %v, want %v", text, got, want)
+			}
+		})
+	}
+}
+
+// stopper is a ChainStopper that records each chain it is asked to stop.
+type stopper struct {
+	ids []uuid.UUID
+	who []string
+}
+
+func (s *stopper) StopChainRuns(_ context.Context, id uuid.UUID, _ *uuid.UUID, who string) (db.Chain, []uuid.UUID, error) {
+	s.ids, s.who = append(s.ids, id), append(s.who, who)
+	return db.Chain{ID: id}, nil, nil
+}
+
+// "stop" in a chat whose chain is at work stops the chain, said to be the
+// sender's by their name, and starts and steers nothing; with no chain it is
+// a message like any; from someone who may not start runs it stops nothing.
+func TestStopInAChatStopsItsChain(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name                   string
+		chain, mayNot, stopped bool
+	}{
+		{"a chain at work", true, false, true},
+		{"no chain", false, false, false},
+		{"may not start runs", true, true, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			a := newAnswering()
+			st := &stopper{}
+			a.inbox.StoppingChains(st)
+			if err := a.deliver(t, delivery("m-1", "find the unpaid invoices")); err != nil {
+				t.Fatalf("Deliver: %v", err)
+			}
+			session := a.store.created[0].SessionID
+			chain := uuid.New()
+			if c.chain {
+				a.store.chains = map[uuid.UUID]db.Chain{session: {ID: chain, SessionID: session}}
+			}
+			a.store.mayNot = c.mayNot
+			if err := a.deliver(t, delivery("m-2", "stop")); err != nil {
+				t.Fatalf("Deliver: %v", err)
+			}
+			if got := len(st.ids) == 1; got != c.stopped {
+				t.Fatalf("stopped %v, want stopped = %v", st.ids, c.stopped)
+			}
+			if !c.stopped {
+				return
+			}
+			if st.ids[0] != chain || st.who[0] != "Asha" {
+				t.Errorf("stopped %v by %q, want the chat's chain by Asha", st.ids, st.who)
+			}
+			if len(a.store.created) != 1 {
+				t.Errorf("a stop started %d runs", len(a.store.created)-1)
+			}
+		})
+	}
+}
+
+// The names written as mentions are hand_to's first, then the text's, 20
+// at most: a post full of @words never pushes a name it hands to past the
+// cap.
+func TestMentionNamesKeepHandToPastTheCap(t *testing.T) {
+	t.Parallel()
+	var at []string
+	for i := range 25 {
+		at = append(at, fmt.Sprintf("word%d", i))
+	}
+	at = append(at, "Ledger")
+	got := mentionNames([]string{"ledger"}, at)
+	if len(got) != MaxMentionNames || got[0] != "ledger" || slices.Contains(got, "Ledger") {
+		t.Errorf("mention names = %v, want %d, hand_to's ledger first and once", got, MaxMentionNames)
 	}
 }

@@ -11,10 +11,10 @@ import (
 func TestTelegramHandsOverAndMentions(t *testing.T) {
 	t.Parallel()
 	p := provider{}
-	if ok, _ := p.CanHandTo(gateway.SessionGroup, &gateway.HandOverBot{Ref: "acme_ledger_bot", InChat: true}); !ok {
+	if ok, _ := p.CanHandTo(gateway.SessionGroup, &gateway.HandoverBot{Ref: "acme_ledger_bot", InChat: true}); !ok {
 		t.Error("a group with the bot refused")
 	}
-	if ok, _ := p.CanHandTo(gateway.SessionGroup, &gateway.HandOverBot{Ref: "acme_ledger_bot"}); ok {
+	if ok, _ := p.CanHandTo(gateway.SessionGroup, &gateway.HandoverBot{Ref: "acme_ledger_bot"}); ok {
 		t.Error("a group without the bot handed over")
 	}
 	for m, want := range map[gateway.OutMention]string{

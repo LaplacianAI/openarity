@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -98,32 +100,59 @@ func (w *handWorld) scoutRun(t *testing.T) uuid.UUID {
 }
 
 // post hands text over to names from run's said event seq, as reply does.
-func (w *handWorld) post(t *testing.T, run uuid.UUID, seq int32, text string, names ...string) gateway.Handing {
+func (w *handWorld) post(t *testing.T, run uuid.UUID, seq int32, text string, names ...string) gateway.HandoverDecision {
 	t.Helper()
-	h, err := w.handing.HandOff(t.Context(), run, seq, text, names)
+	h, err := w.handing.DecideHandovers(t.Context(), run, seq, text, names)
 	if err != nil {
-		t.Fatalf("HandOff: %v", err)
+		t.Fatalf("DecideHandovers: %v", err)
 	}
 	return h
 }
 
 func (w *handWorld) deliver(t *testing.T) []uuid.UUID {
 	t.Helper()
+	return w.drain(t).ids
+}
+
+// drain delivers what is pending once, and says what it started and woke.
+func (w *handWorld) drain(t *testing.T) *started {
+	t.Helper()
 	runs := &started{}
 	h := gateway.NewHandovers(handoverStore{w.store.Store}, runs, discardLogger())
 	if _, err := h.Drain(t.Context()); err != nil {
 		t.Fatalf("Drain: %v", err)
 	}
-	return runs.ids
+	return runs
 }
 
-type started struct{ ids []uuid.UUID }
+// handover is the state and reason of the hand-over a post made to agent.
+func (w *handWorld) handover(t *testing.T, from uuid.UUID, seq int32) (state, reason string) {
+	t.Helper()
+	if err := w.raw.QueryRow(t.Context(), `SELECT state, coalesce(reason, '') FROM handovers WHERE from_run_id = $1 AND event_seq = $2`,
+		from, seq).Scan(&state, &reason); err != nil {
+		t.Fatalf("read the hand-over of %s at %d: %v", from, seq, err)
+	}
+	return state, reason
+}
+
+func (w *handWorld) exec(t *testing.T, sql string, args ...any) {
+	t.Helper()
+	if _, err := w.raw.Exec(t.Context(), sql, args...); err != nil {
+		t.Fatalf("%s: %v", sql, err)
+	}
+}
+
+type started struct{ ids, resumed []uuid.UUID }
 
 func (s *started) Enqueue(_ context.Context, id uuid.UUID) error {
 	s.ids = append(s.ids, id)
 	return nil
 }
-func (s *started) Resume(context.Context, uuid.UUID, int32) error { return nil }
+
+func (s *started) Resume(_ context.Context, id uuid.UUID, _ int32) error {
+	s.resumed = append(s.resumed, id)
+	return nil
+}
 
 // A tag in a group where the agent's bot is hands it over: a run of
 // Ledger's starts in the same conversation, as its bot, in the chain one hop
@@ -132,8 +161,8 @@ func TestATagInAGroupHandsTheWorkOver(t *testing.T) {
 	w := newHandWorld(t, "group", true)
 
 	h := w.post(t, w.run, 3, "Found 4. @ledger please send the reminders.", "ledger")
-	if len(h.Handed) != 1 || h.Handed[0].State != gateway.HandedPending || h.Handed[0].Hop != 1 || h.Handed[0].Limit != 5 {
-		t.Fatalf("handed = %+v, want ledger handed over, hop 1 of 5", h.Handed)
+	if len(h.Outcomes) != 1 || h.Outcomes[0].State != gateway.OutcomePending || h.Outcomes[0].Hop != 1 || h.Outcomes[0].Limit != 5 {
+		t.Fatalf("handed = %+v, want ledger handed over, hop 1 of 5", h.Outcomes)
 	}
 	if !strings.Contains(h.Text, "@acme_ledger_bot") {
 		t.Errorf("text = %q, want Ledger written as its Telegram bot", h.Text)
@@ -170,57 +199,59 @@ func TestATagInAGroupHandsTheWorkOver(t *testing.T) {
 func (w *handWorld) mentionOnly(t *testing.T, run uuid.UUID, want string, names ...string) {
 	t.Helper()
 	h := w.post(t, run, 2, "@ledger take it", names...)
-	if len(h.Handed) != 1 || h.Handed[0].State != gateway.HandedMentioned || !strings.Contains(h.Handed[0].Reason, want) {
-		t.Fatalf("handed = %+v, want a mention saying %q", h.Handed, want)
+	if len(h.Outcomes) != 1 || h.Outcomes[0].State != gateway.OutcomeMentioned || !strings.Contains(h.Outcomes[0].Reason, want) {
+		t.Fatalf("handed = %+v, want a mention saying %q", h.Outcomes, want)
 	}
 	if ids := w.deliver(t); len(ids) != 0 {
 		t.Errorf("a mention started %v", ids)
 	}
 }
 
-// In a direct chat only one bot is: the agent can only be mentioned.
-func TestATagInADirectChatIsAMention(t *testing.T) {
-	w := newHandWorld(t, "direct", true)
-	w.mentionOnly(t, w.run, "direct chat", "ledger")
-}
-
-// A group the agent's bot has had no message of: it is taken as not there.
-func TestATagOfABotNotInTheChatIsAMention(t *testing.T) {
-	w := newHandWorld(t, "group", false)
-	w.mentionOnly(t, w.run, "not in this chat", "ledger")
-}
-
-func TestATagOfNoAgentIsAMention(t *testing.T) {
-	w := newHandWorld(t, "group", true)
-	w.mentionOnly(t, w.run, `"billing" is not an agent`, "billing")
-}
-
-func TestATagOfItselfIsAMention(t *testing.T) {
-	w := newHandWorld(t, "group", true)
-	w.mentionOnly(t, w.run, "does not hand work to itself", "scout")
-}
-
-// A team that turned hand-overs off: every tag is a mention.
-func TestATagWithHandOversOffIsAMention(t *testing.T) {
-	w := newHandWorld(t, "group", true)
-	if _, err := w.raw.Exec(t.Context(), `INSERT INTO team_settings (team_id, handovers) VALUES ($1, false)`, w.team); err != nil {
-		t.Fatal(err)
+// A tag the channel or the team will not hand over is a mention with why,
+// and starts nothing: a direct chat (one bot's alone), a group the agent's
+// bot has had no message of, a name that is no agent, the agent itself, a
+// team that turned hand-overs off, and a delegate (it speaks under its
+// parent's name).
+func TestATagThatCannotBeHandedOverIsAMention(t *testing.T) {
+	for _, c := range []struct {
+		name, kind string
+		inChat     bool
+		setup      func(t *testing.T, w *handWorld) uuid.UUID
+		to, want   string
+	}{
+		{name: "a direct chat", kind: "direct", inChat: true, to: "ledger", want: "direct chat"},
+		{name: "a bot not in the chat", kind: "group", to: "ledger", want: "not in this chat"},
+		{name: "no agent", kind: "group", inChat: true, to: "billing", want: `"billing" is not an agent`},
+		{name: "itself", kind: "group", inChat: true, to: "scout", want: "does not hand work to itself"},
+		{
+			name: "hand-overs off", kind: "group", inChat: true, to: "ledger", want: "off for this team",
+			setup: func(t *testing.T, w *handWorld) uuid.UUID {
+				w.exec(t, `INSERT INTO team_settings (team_id, handovers) VALUES ($1, false)`, w.team)
+				return w.run
+			},
+		},
+		{
+			name: "a delegate", kind: "group", inChat: true, to: "ledger", want: "only the agent answering",
+			setup: func(t *testing.T, w *handWorld) uuid.UUID {
+				child := uuid.New()
+				w.exec(t, `
+					INSERT INTO runs (id, team_id, session_id, root_run_id, parent_run_id, parent_tool_call, depth, agent_id,
+					                  agent_name, input, hub, reply_to_channel, status)
+					VALUES ($1, $2, $3, $4, $4, 'call-1', 1, $5, 'helper', 'x', false, false, 'queued')`,
+					child, w.team, w.session, w.run, w.scout)
+				return child
+			},
+		},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			w := newHandWorld(t, c.kind, c.inChat)
+			run := w.run
+			if c.setup != nil {
+				run = c.setup(t, w)
+			}
+			w.mentionOnly(t, run, c.want, c.to)
+		})
 	}
-	w.mentionOnly(t, w.run, "off for this team", "ledger")
-}
-
-// A delegate speaks under its parent's name, so its tag hands nothing over.
-func TestADelegatesTagIsAMention(t *testing.T) {
-	w := newHandWorld(t, "group", true)
-	child := uuid.New()
-	if _, err := w.raw.Exec(t.Context(), `
-		INSERT INTO runs (id, team_id, session_id, root_run_id, parent_run_id, parent_tool_call, depth, agent_id,
-		                  agent_name, input, hub, reply_to_channel, status)
-		VALUES ($1, $2, $3, $4, $4, 'call-1', 1, $5, 'helper', 'x', false, false, 'queued')`,
-		child, w.team, w.session, w.run, w.scout); err != nil {
-		t.Fatal(err)
-	}
-	w.mentionOnly(t, child, "only the agent answering", "ledger")
 }
 
 // A chain keeps to the team's limit: past it the tag is a mention, and the
@@ -230,15 +261,19 @@ func TestAChainStopsAtItsLimit(t *testing.T) {
 	if _, err := w.raw.Exec(t.Context(), `INSERT INTO team_settings (team_id, max_handovers) VALUES ($1, 1)`, w.team); err != nil {
 		t.Fatal(err)
 	}
-	if h := w.post(t, w.run, 2, "@ledger one", "ledger"); h.Handed[0].State != gateway.HandedPending {
-		t.Fatalf("the first = %+v, want handed over", h.Handed)
+	if h := w.post(t, w.run, 2, "@ledger one", "ledger"); h.Outcomes[0].State != gateway.OutcomePending {
+		t.Fatalf("the first = %+v, want handed over", h.Outcomes)
 	}
 	h := w.post(t, w.run, 3, "@ledger two", "ledger")
-	if h.Handed[0].State != gateway.HandedMentioned || !strings.Contains(h.Handed[0].Reason, "its 1 hand-overs") {
-		t.Fatalf("past the limit = %+v, want a mention for the limit", h.Handed)
+	if h.Outcomes[0].State != gateway.OutcomeMentioned || !strings.Contains(h.Outcomes[0].Reason, "its 1 hand-over") {
+		t.Fatalf("past the limit = %+v, want a mention for the limit", h.Outcomes)
 	}
-	if !strings.HasPrefix(h.Stopped, "Stopped after 1 hand-overs, so ledger was not asked.") {
+	if !strings.HasPrefix(h.Stopped, "Stopped after 1 hand-over, so ledger was not asked.") {
 		t.Errorf("stopped line = %q", h.Stopped)
+	}
+	// Said once a chain: a later post past the limit says nothing more.
+	if again := w.post(t, w.run, 4, "@ledger three", "ledger"); again.Stopped != "" || again.Outcomes[0].State != gateway.OutcomeMentioned {
+		t.Errorf("a second post past the limit = %+v, want a mention and no second line", again)
 	}
 	if n := w.count(t, "replies WHERE kind = 'chain'"); n != 1 {
 		t.Errorf("%d chain lines, want 1", n)
@@ -270,11 +305,80 @@ func TestStoppingAChainEndsItsRuns(t *testing.T) {
 	if _, _, err := w.store.StopRunChain(t.Context(), w.run, &w.user, "Priya"); !errors.Is(err, db.ErrChainIdle) {
 		t.Errorf("stopping it again = %v, want nothing left running", err)
 	}
+	// A tag in the stopped chain is a mention.
+	if h := w.post(t, w.run, 3, "@ledger again", "ledger"); h.Outcomes[0].State != gateway.OutcomeMentioned ||
+		!strings.Contains(h.Outcomes[0].Reason, "was stopped") {
+		t.Errorf("a tag in a stopped chain = %+v, want a mention", h.Outcomes)
+	}
+}
+
+// Deciding a post's hand-overs, delivering one and stopping a chain each
+// hold the conversation first, so none of them acts on a chain another is
+// changing: each waits while the conversation is held, and goes on once it
+// is let go. Held FOR NO KEY UPDATE, which a foreign key's check passes, so
+// only the conversation's own lock (FOR UPDATE) waits on it.
+func TestHandingOverDeliveringAndStoppingHoldTheConversation(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		act   func(t *testing.T, w *handWorld) error
+		moved string // true once the act has written, read as it is held
+	}{
+		{"deciding", func(t *testing.T, w *handWorld) error {
+			_, err := w.handing.DecideHandovers(t.Context(), w.run, 3, "@ledger two", []string{"ledger"})
+			return err
+		}, `SELECT EXISTS (SELECT 1 FROM handovers WHERE event_seq = 3)`},
+		{"delivering", func(t *testing.T, w *handWorld) error {
+			_, err := gateway.NewHandovers(handoverStore{w.store.Store}, &started{}, discardLogger()).Drain(t.Context())
+			return err
+		}, `SELECT EXISTS (SELECT 1 FROM handovers WHERE state <> 'pending')`},
+		{"stopping", func(t *testing.T, w *handWorld) error {
+			_, _, err := w.store.StopRunChain(t.Context(), w.run, &w.user, "Priya")
+			return err
+		}, `SELECT EXISTS (SELECT 1 FROM chains WHERE stopped_at IS NOT NULL)`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			w := newHandWorld(t, "group", true)
+			w.post(t, w.run, 2, "@ledger one", "ledger")
+			tx, err := w.raw.Begin(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = tx.Rollback(context.WithoutCancel(t.Context())) }()
+			if _, err := tx.Exec(t.Context(), `SELECT id FROM sessions WHERE id = $1 FOR NO KEY UPDATE`, w.session); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan error, 1)
+			go func() { done <- c.act(t, w) }()
+			select {
+			case err := <-done:
+				t.Fatalf("%s went on while the conversation was held (%v)", c.name, err)
+			case <-time.After(500 * time.Millisecond):
+			}
+			var moved bool
+			if err := tx.QueryRow(t.Context(), c.moved).Scan(&moved); err != nil {
+				t.Fatal(err)
+			}
+			if moved {
+				t.Errorf("%s wrote while the conversation was held", c.name)
+			}
+			if err := tx.Commit(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Fatalf("%s: %v", c.name, err)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatalf("%s did not go on once the conversation was let go", c.name)
+			}
+		})
+	}
 }
 
 // A hand-over written into a chain just after a stop (its post read the
 // chain before the stop committed) is refused when delivered, not started.
-func TestAHandOverLeftInAStoppedChainIsRefused(t *testing.T) {
+func TestAHandoverLeftInAStoppedChainIsRefused(t *testing.T) {
 	w := newHandWorld(t, "group", true)
 	w.post(t, w.run, 2, "@ledger one", "ledger")
 	var chain uuid.UUID
@@ -307,5 +411,331 @@ func TestAnEchoOfOurOwnBotIsNotStored(t *testing.T) {
 	other, err := w.store.IsChannelBot(t.Context(), db.IsChannelBotParams{ChannelID: w.channel.ID, Ref: "someone_elses_bot"})
 	if err != nil || other {
 		t.Errorf("IsChannelBot(another) = %v, %v; want not ours", other, err)
+	}
+}
+
+// A post hands to three agents at most, each once: the rest are mentioned
+// and the agent is told why, a repeat is dropped, and each name is decided
+// on its own.
+func TestAPostsNamesAreEachDecidedThreeAtMost(t *testing.T) {
+	w := newHandWorld(t, "group", true)
+	h := w.post(t, w.run, 2, "over to you", "ledger", "billing", "@Scout", "fourth", "LEDGER")
+	want := []struct{ to, state, why string }{
+		{"ledger", gateway.OutcomePending, ""},
+		{"billing", gateway.OutcomeMentioned, "not an agent"},
+		{"scout", gateway.OutcomeMentioned, "itself"},
+		{"fourth", gateway.OutcomeMentioned, "3 agents at most"},
+	}
+	if len(h.Outcomes) != len(want) {
+		t.Fatalf("outcomes = %+v, want %d", h.Outcomes, len(want))
+	}
+	for i, x := range want {
+		got := h.Outcomes[i]
+		if got.To != x.to || got.State != x.state || !strings.Contains(got.Reason, x.why) {
+			t.Errorf("outcome %d = %+v, want %s %s (%q)", i, got, x.to, x.state, x.why)
+		}
+	}
+}
+
+// A chain shares its first run's budget: a run handed over starts with what
+// is left, and a chain with nothing left hands nothing over.
+func TestAChainsBudgetCarriesOverAndRunsOut(t *testing.T) {
+	w := newHandWorld(t, "group", true)
+	w.exec(t, `UPDATE runs SET token_budget = 1000, input_tokens = 300 WHERE id = $1`, w.run)
+	w.post(t, w.run, 2, "@ledger one", "ledger")
+	ids := w.deliver(t)
+	if len(ids) != 1 {
+		t.Fatalf("started %v, want one run", ids)
+	}
+	var budget int64
+	if err := w.raw.QueryRow(t.Context(), `SELECT token_budget FROM runs WHERE id = $1`, ids[0]).Scan(&budget); err != nil {
+		t.Fatal(err)
+	}
+	if budget != 700 {
+		t.Errorf("the handed run's budget = %d, want the 700 the chain has left", budget)
+	}
+
+	// Handed over while the chain had room, but spent by the time it is
+	// delivered: refused, not started on nothing.
+	w.post(t, w.run, 3, "@ledger two", "ledger")
+	w.exec(t, `UPDATE runs SET input_tokens = 700 WHERE id = $1`, ids[0])
+	if more := w.deliver(t); len(more) != 0 {
+		t.Errorf("a spent chain started %v", more)
+	}
+	if state, reason := w.handover(t, w.run, 3); state != "refused" || !strings.Contains(reason, "budget is spent") {
+		t.Errorf("the hand-over is %s (%q), want refused for the budget", state, reason)
+	}
+
+	h := w.post(t, w.run, 4, "@ledger three", "ledger")
+	if h.Outcomes[0].State != gateway.OutcomeMentioned || !strings.Contains(h.Outcomes[0].Reason, "budget is spent") {
+		t.Errorf("a spent chain = %+v, want a mention for the budget", h.Outcomes)
+	}
+}
+
+// Two runs of one chain handing over at once never both take its last
+// hand-over: each post holds the conversation while it decides.
+func TestTwoRunsOfAChainNeverBothTakeItsLastHandover(t *testing.T) {
+	w := newHandWorld(t, "group", true)
+	w.exec(t, `INSERT INTO team_settings (team_id, max_handovers) VALUES ($1, 2)`, w.team)
+	w.exec(t, `INSERT INTO session_bots (session_id, bot_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, w.session, w.scoutBot)
+	for round := range 6 {
+		scout := w.run
+		if round > 0 {
+			w.exec(t, `UPDATE runs SET status = 'succeeded', finished_at = now() WHERE session_id = $1 AND status <> 'succeeded'`, w.session)
+			scout = w.scoutRun(t)
+		}
+		w.post(t, scout, 2, "@ledger one", "ledger")
+		ids := w.deliver(t)
+		if len(ids) != 1 {
+			t.Fatalf("round %d: started %v, want ledger's run", round, ids)
+		}
+		ledger := ids[0]
+		var wg sync.WaitGroup
+		gate := make(chan struct{})
+		errs := make([]error, 2)
+		for i, tag := range []struct {
+			run uuid.UUID
+			to  string
+		}{{scout, "ledger"}, {ledger, "scout"}} {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-gate
+				_, errs[i] = w.handing.DecideHandovers(t.Context(), tag.run, 5, "@"+tag.to+" more", []string{tag.to})
+			}()
+		}
+		close(gate)
+		wg.Wait()
+		for _, err := range errs {
+			if err != nil {
+				t.Fatalf("round %d: DecideHandovers: %v", round, err)
+			}
+		}
+		var made int
+		if err := w.raw.QueryRow(t.Context(), `
+			SELECT count(*) FROM handovers h JOIN runs r ON r.id = $1
+			WHERE h.chain_id = r.chain_id AND h.state <> 'refused'`, scout).Scan(&made); err != nil {
+			t.Fatal(err)
+		}
+		if made != 2 {
+			t.Fatalf("round %d: the chain made %d hand-overs, want its limit of 2", round, made)
+		}
+	}
+}
+
+// Handed to an agent already at work in the chat, the post steers its run;
+// handed to one parked waiting on its delegates, it wakes it. Neither starts
+// a second run.
+func TestAHandoverToAnAgentAtWorkSteersOrWakesIt(t *testing.T) {
+	for _, c := range []struct {
+		name, status, state string
+	}{
+		{"at work", "queued", "steered"},
+		{"parked", "waiting", "woken"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			w := newHandWorld(t, "group", true)
+			ledger := uuid.New()
+			w.exec(t, `
+				INSERT INTO runs (id, team_id, session_id, root_run_id, agent_id, agent_name, input, hub, reply_to_channel,
+				                  user_id, status, waiting_since, waiting_for, transcript, bot_id)
+				VALUES ($1, $2, $3, $1, $4, 'ledger', 'reconcile', false, true, $5, $6,
+				        CASE WHEN $6 = 'waiting' THEN now() END, CASE WHEN $6 = 'waiting' THEN 'delegates' END,
+				        agent_transcript($3, $4, false, false), $7)`,
+				ledger, w.team, w.session, w.agent, w.user, c.status, w.bot)
+			w.post(t, w.run, 2, "@ledger take it", "ledger")
+			got := w.drain(t)
+			if len(got.ids) != 0 {
+				t.Errorf("started %v, want ledger's run at work handed it", got.ids)
+			}
+			if state, _ := w.handover(t, w.run, 2); state != c.state {
+				t.Errorf("the hand-over is %s, want %s", state, c.state)
+			}
+			if n := w.count(t, "agent_steers"); n != 1 {
+				t.Errorf("%d steers, want the post given to ledger's run", n)
+			}
+			if c.state == "woken" && (len(got.resumed) != 1 || got.resumed[0] != ledger) {
+				t.Errorf("resumed %v, want ledger's parked run", got.resumed)
+			}
+		})
+	}
+}
+
+// A hand-over whose delivery keeps failing holds up nothing behind it, and
+// is refused after five tries, one a drain.
+func TestAHandoverThatKeepsFailingIsRefusedAndHoldsUpNothing(t *testing.T) {
+	w := newHandWorld(t, "group", true)
+	// The poisoned post fails however it is delivered: as a new run, or
+	// as a steer of the run the healthy one started.
+	for table, col := range map[string]string{"runs": "input", "agent_steers": "text"} {
+		w.exec(t, `CREATE FUNCTION refuse_poison_`+table+`() RETURNS trigger LANGUAGE plpgsql AS $$
+			BEGIN
+				IF NEW.`+col+` LIKE '%poison%' THEN RAISE EXCEPTION 'poisoned'; END IF;
+				RETURN NEW;
+			END $$`)
+		w.exec(t, `CREATE TRIGGER refuse_poison BEFORE INSERT ON `+table+` FOR EACH ROW EXECUTE FUNCTION refuse_poison_`+table+`()`)
+	}
+	w.post(t, w.run, 2, "@ledger poison", "ledger")
+	w.post(t, w.run, 3, "@ledger fine", "ledger")
+
+	if ids := w.deliver(t); len(ids) != 1 {
+		t.Fatalf("the first drain started %v, want the healthy hand-over behind the failing one", ids)
+	}
+	var tries int
+	if err := w.raw.QueryRow(t.Context(), `SELECT attempts FROM handovers WHERE from_run_id = $1 AND event_seq = 2`, w.run).Scan(&tries); err != nil {
+		t.Fatal(err)
+	}
+	if tries != 1 {
+		t.Errorf("one drain tried the failing hand-over %d times, want once", tries)
+	}
+	for range 4 {
+		w.deliver(t)
+	}
+	state, reason := w.handover(t, w.run, 2)
+	if state != "refused" || !strings.Contains(reason, "failed 5 times") {
+		t.Errorf("the failing hand-over is %s (%q), want refused after five tries", state, reason)
+	}
+}
+
+// A stop when the tagging run has finished but its hand-over is still to be
+// delivered stops the chain: the hand-over is refused, not started, and the
+// chat is told, naming the stopper by their name, never their email.
+func TestAStopWithOnlyAHandoverPendingStopsTheChain(t *testing.T) {
+	w := newHandWorld(t, "group", true)
+	w.exec(t, `UPDATE users SET name = 'Priya', email = 'priya@acme.example' WHERE id = $1`, w.user)
+	w.post(t, w.run, 2, "@ledger take it", "ledger")
+	w.exec(t, `UPDATE runs SET status = 'succeeded', finished_at = now() WHERE id = $1`, w.run)
+	// A "stop" in the chat finds it at work too.
+	if c, err := w.store.ActiveSessionChain(t.Context(), w.session); err != nil {
+		t.Errorf("the chat's chain at work = %v, want the one with a hand-over on its way", err)
+	} else if c.StoppedAt != nil {
+		t.Errorf("the chat's chain at work is stopped already: %+v", c)
+	}
+
+	chain, ended, err := w.store.StopRunChain(t.Context(), w.run, &w.user, "")
+	if err != nil {
+		t.Fatalf("StopRunChain: %v", err)
+	}
+	if chain.StoppedAt == nil || len(ended) != 0 {
+		t.Errorf("stopped %+v, ended %v; want the chain stopped and nothing to end", chain, ended)
+	}
+	if state, _ := w.handover(t, w.run, 2); state != "refused" {
+		t.Errorf("the pending hand-over is %s, want refused", state)
+	}
+	if ids := w.deliver(t); len(ids) != 0 {
+		t.Errorf("a stopped chain started %v", ids)
+	}
+	var line string
+	if err := w.raw.QueryRow(t.Context(), `SELECT text FROM replies WHERE kind = 'chain'`).Scan(&line); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(line, "Stopped by Priya:") || strings.Contains(line, "@") {
+		t.Errorf("the chat is told %q, want Priya by name and no email", line)
+	}
+}
+
+// A run handed over answers where the run that handed it answers: a run on
+// the conversation's stream alone hands over to one there too.
+func TestAHandedRunAnswersWhereItsTaggerDoes(t *testing.T) {
+	w := newHandWorld(t, "group", true)
+	w.exec(t, `UPDATE runs SET reply_to_channel = false WHERE id = $1`, w.run)
+	w.post(t, w.run, 2, "@ledger take it", "ledger")
+	ids := w.deliver(t)
+	if len(ids) != 1 {
+		t.Fatalf("started %v", ids)
+	}
+	var replies bool
+	if err := w.raw.QueryRow(t.Context(), `SELECT reply_to_channel FROM runs WHERE id = $1`, ids[0]).Scan(&replies); err != nil {
+		t.Fatal(err)
+	}
+	if replies {
+		t.Error("the handed run posts to the channel; its tagger answers on the stream alone")
+	}
+}
+
+// Deleting a chain keeps its runs and their hops, its id nulled; a run
+// naming a chain still needs its hop. The migration's keys and checks are
+// proven and its index built.
+func TestAChainsRunsOutliveItAndItsKeysAreProven(t *testing.T) {
+	w := newHandWorld(t, "group", true)
+	w.post(t, w.run, 2, "@ledger take it", "ledger")
+	ids := w.deliver(t)
+	if len(ids) != 1 {
+		t.Fatalf("started %v", ids)
+	}
+	w.exec(t, `DELETE FROM chains`)
+	var chain *uuid.UUID
+	var hop *int32
+	if err := w.raw.QueryRow(t.Context(), `SELECT chain_id, chain_hop FROM runs WHERE id = $1`, ids[0]).Scan(&chain, &hop); err != nil {
+		t.Fatal(err)
+	}
+	if chain != nil || hop == nil || *hop != 1 {
+		t.Errorf("the run's chain %v hop %v, want no chain and hop 1 kept", chain, hop)
+	}
+	if _, err := w.raw.Exec(t.Context(), `UPDATE runs SET chain_id = gen_random_uuid(), chain_hop = NULL WHERE id = $1`, ids[0]); err == nil {
+		t.Error("a run named a chain without a hop")
+	}
+	for _, name := range []string{"runs_chain_id_fkey", "runs_chain_in_team", "runs_chain_hop_with_chain", "runs_chain_hop_range", "run_events_kind_known"} {
+		var ok bool
+		if err := w.raw.QueryRow(t.Context(), `SELECT convalidated FROM pg_constraint WHERE conname = $1`, name).Scan(&ok); err != nil || !ok {
+			t.Errorf("%s validated = %v (%v), want proven", name, ok, err)
+		}
+	}
+	var valid bool
+	if err := w.raw.QueryRow(t.Context(), `SELECT i.indisvalid FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid WHERE c.relname = 'runs_chain_idx'`).Scan(&valid); err != nil || !valid {
+		t.Errorf("runs_chain_idx valid = %v (%v)", valid, err)
+	}
+}
+
+// A stop does not wait on a hand-over a delivery holds: a delivery holds its
+// row and then the conversation, a stop the conversation and then the rows,
+// so waiting would be a deadlock. The delivery reads the chain stopped once
+// the stop commits, and refuses it.
+func TestAStopSkipsAHandoverBeingDelivered(t *testing.T) {
+	w := newHandWorld(t, "group", true)
+	w.post(t, w.run, 2, "@ledger one", "ledger")
+	tx, err := w.raw.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(t.Context())) }()
+	if _, err := tx.Exec(t.Context(), `SELECT id FROM handovers FOR UPDATE`); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := w.store.StopRunChain(t.Context(), w.run, &w.user, "Priya")
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("StopRunChain: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the stop waited on the hand-over a delivery holds")
+	}
+	if err := tx.Rollback(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if ids := w.deliver(t); len(ids) != 0 {
+		t.Errorf("the hand-over the stop skipped started %v", ids)
+	}
+	if state, reason := w.handover(t, w.run, 2); state != "refused" || reason != "the chain was stopped" {
+		t.Errorf("the skipped hand-over is %s (%q), want refused for the stop", state, reason)
+	}
+}
+
+// A hand-over is held to its own team in the schema too: one naming
+// another team's agent is refused by the database, whatever the code does.
+func TestAHandoverCannotNameAnotherTeamsAgent(t *testing.T) {
+	w := newHandWorld(t, "group", true)
+	w.post(t, w.run, 2, "@ledger one", "ledger")
+	_, err := w.raw.Exec(t.Context(), `
+		INSERT INTO handovers (id, chain_id, team_id, session_id, from_run_id, event_seq, from_agent, to_agent_id, hop, text)
+		SELECT gen_random_uuid(), chain_id, team_id, session_id, from_run_id, 9, from_agent, $1, 2, 'x' FROM handovers LIMIT 1`,
+		w.otherAgent)
+	if err == nil {
+		t.Error("a hand-over named another team's agent")
 	}
 }

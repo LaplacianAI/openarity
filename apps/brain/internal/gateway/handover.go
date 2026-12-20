@@ -13,25 +13,27 @@ import (
 // channel; a channel says only what it alone can: whether an agent can
 // answer in one of its conversations, and how a mention is written on it.
 
-// HandOver is what a channel says about hand-overs in its conversations.
-// Every channel has one: a platform adapter's provider implements it, and
-// the dashboard's is DashboardHandOver, as the dashboard has no adapter.
-type HandOver interface {
+// Handover is what a channel says about hand-overs in its conversations. A
+// platform adapter's provider implements it to hand over at all: one that
+// does not is a channel whose agents are only mentioned. The dashboard's is
+// DashboardHandover, as the dashboard has no adapter. providertest checks
+// every provider that implements it.
+type Handover interface {
 	// CanHandTo is whether an agent can answer in a conversation of kind
 	// kind, given what the brain knows of the agent's bot on this channel:
 	// nil when it has none here. A refusal says why, in words the tagging
 	// agent is told.
-	CanHandTo(kind SessionKind, bot *HandOverBot) (ok bool, reason string)
+	CanHandTo(kind SessionKind, bot *HandoverBot) (ok bool, reason string)
 	// Mention is how m is written in a message on this channel: the
 	// platform's own mention where it has one, else the plain @name.
 	Mention(m OutMention) string
 }
 
-// HandOverBot is what the brain knows of the bot an agent answers through on
+// HandoverBot is what the brain knows of the bot an agent answers through on
 // a channel: its own user on the platform (bots.bot_ref, empty until known),
 // its trigger word on a shared number, and whether the platform has
 // delivered a message of this conversation through it.
-type HandOverBot struct {
+type HandoverBot struct {
 	Ref     string
 	Trigger string
 	InChat  bool
@@ -64,7 +66,7 @@ func (m OutMention) Plain() string { return "@" + m.Name }
 // HandsOverInChats is the rule of a channel whose agents answer through bots
 // (Slack, Telegram, WhatsApp): an agent can be handed to in a group or a
 // thread where its bot is. A direct chat is one bot's alone.
-func HandsOverInChats(kind SessionKind, bot *HandOverBot) (bool, string) {
+func HandsOverInChats(kind SessionKind, bot *HandoverBot) (bool, string) {
 	switch {
 	case bot == nil:
 		return false, "it has no bot in this channel"
@@ -79,22 +81,22 @@ func HandsOverInChats(kind SessionKind, bot *HandOverBot) (bool, string) {
 // HandsOverAnywhere is the rule of a channel with no bots, whose replies
 // name the agent that wrote them (custom, the dashboard): any agent of the
 // team can answer in any of its conversations.
-func HandsOverAnywhere(SessionKind, *HandOverBot) (bool, string) { return true, "" }
+func HandsOverAnywhere(SessionKind, *HandoverBot) (bool, string) { return true, "" }
 
 // DashboardProvider is the channel every team has for the conversations
 // people hold on the dashboard. It has no adapter.
 const DashboardProvider = "dashboard"
 
-// DashboardHandOver is the dashboard's channel: any agent of the team can
+// DashboardHandover is the dashboard's channel: any agent of the team can
 // answer in one of its conversations, and a mention is its plain name, which
 // the dashboard draws as a mark on the post.
-type DashboardHandOver struct{}
+type DashboardHandover struct{}
 
-func (DashboardHandOver) CanHandTo(kind SessionKind, bot *HandOverBot) (bool, string) {
+func (DashboardHandover) CanHandTo(kind SessionKind, bot *HandoverBot) (bool, string) {
 	return HandsOverAnywhere(kind, bot)
 }
 
-func (DashboardHandOver) Mention(m OutMention) string { return m.Plain() }
+func (DashboardHandover) Mention(m OutMention) string { return m.Plain() }
 
 // AtNames are the @Names text holds, once each, in order: an @ with no
 // letter, digit or _ right before it (an email is no one), then a name of

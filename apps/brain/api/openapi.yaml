@@ -3473,8 +3473,10 @@ paths:
         With `chain=true`, the chain of hand-overs the run is in is stopped
         instead: nothing more is handed over in it, what it still had to
         hand over is refused, every run of it at work is cancelled as above,
-        and the chat is told who stopped it. 400 for a run in no chain, 409
-        for a chain with nothing left at work.
+        and the chat is told it was stopped, naming the caller by the name
+        they go by (never their email). 400 for a run in no chain, or a
+        `chain` that is not a boolean; 409 for a chain with nothing at work
+        and nothing left to hand over.
       parameters:
         - name: chain
           in: query
@@ -3501,12 +3503,16 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
-          description: The run has already finished
+          description: >-
+            The run has already finished; with chain=true, its chain has
+            nothing at work and nothing left to hand over
           content:
             text/plain:
               schema:
                 type: string
-                examples: ["the run has already finished"]
+                examples:
+                  - "the run has already finished"
+                  - "the chain has nothing running and nothing left to hand over"
 
   /teams/{id}/runs/{runID}/feedback:
     parameters:

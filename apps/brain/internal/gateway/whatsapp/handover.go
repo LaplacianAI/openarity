@@ -10,7 +10,7 @@ import (
 // CanHandTo is a WhatsApp channel's rule: an agent can be handed to in a
 // group the channel's number is in. Every bot of a number shares its one
 // device, so the agent's word is in every chat the device gets.
-func (provider) CanHandTo(kind gateway.SessionKind, bot *gateway.HandOverBot) (bool, string) {
+func (provider) CanHandTo(kind gateway.SessionKind, bot *gateway.HandoverBot) (bool, string) {
 	if bot == nil {
 		return false, "it has no word on this channel's number"
 	}

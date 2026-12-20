@@ -81,7 +81,7 @@ type replying struct {
 	// hand decides a reply's hand_to and its mentions (handover.go); nil
 	// where nothing is handed over, as in a replay. kickHandovers has the
 	// hand-over job deliver what a reply handed now.
-	hand          HandOvers
+	hand          HandoverDecider
 	kickHandovers func(seq int32)
 }
 
@@ -154,17 +154,20 @@ func (r *replying) invoke(ctx context.Context, raw json.RawMessage) (string, err
 	if err != nil {
 		return "", err
 	}
-	handing, err := r.handOff(ctx, seq, text, a.HandTo)
-	if err != nil {
+	// Said is sent: a hand-over that fails is told beside "Sent.", never as
+	// the reply not going out, which it did.
+	decided, handErr := r.decideHandovers(ctx, seq, text, a.HandTo)
+	if err := r.told(ctx, seq, decided.Text, nil); err != nil {
 		return "", err
 	}
-	if err := r.told(ctx, seq, handing.Text, nil); err != nil {
-		return "", err
-	}
-	if r.kickHandovers != nil && handedAny(handing.Handed) {
+	if r.kickHandovers != nil && handedAny(decided.Outcomes) {
 		r.kickHandovers(seq)
 	}
-	return "Sent." + handedLines(handing.Handed) + " Carry on; your answer still comes at the end, without repeating this.", nil
+	note := ""
+	if handErr != nil {
+		note = " Note: " + handErr.Error() + "."
+	}
+	return "Sent." + handedLines(decided.Outcomes) + note + " Carry on; your answer still comes at the end, without repeating this.", nil
 }
 
 // errOpened is a reply the opening already said, and errSaidAlready an

@@ -167,6 +167,7 @@ type Chain struct {
 	TokenBudget  int32
 	StoppedAt    *time.Time
 	StoppedBy    *uuid.UUID
+	LimitSaidAt  *time.Time
 	CreatedAt    time.Time
 }
 
@@ -290,6 +291,7 @@ type Handover struct {
 	State     string
 	RunID     *uuid.UUID
 	Reason    *string
+	Attempts  int32
 	CreatedAt time.Time
 	DoneAt    *time.Time
 }

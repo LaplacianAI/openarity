@@ -58,6 +58,7 @@ type fakeStore struct {
 	chainPath      []string
 	handedBy       map[uuid.UUID]db.HandoverOfRunRow
 	stoppedBy      *uuid.UUID
+	stoppedWho     *string
 	repliesErr     error
 	repliesAsked   [][]uuid.UUID
 	listed         []db.ListRunsBySessionParams
@@ -140,7 +141,8 @@ func (s *fakeStore) GetRunVisible(_ context.Context, arg db.GetRunVisibleParams)
 
 // StopRunChain stops the run's chain: its live runs, in chainRuns, are
 // cancelled; a run in no chain, or one whose chain has none left, refuses.
-func (s *fakeStore) StopRunChain(ctx context.Context, run uuid.UUID, by *uuid.UUID, _ string) (db.Chain, []uuid.UUID, error) {
+func (s *fakeStore) StopRunChain(ctx context.Context, run uuid.UUID, by *uuid.UUID, who string) (db.Chain, []uuid.UUID, error) {
+	s.stoppedWho = &who
 	s.mu.Lock()
 	r := s.runs[run]
 	s.mu.Unlock()
@@ -1908,5 +1910,116 @@ func TestARunNamesTheMessageItAnswers(t *testing.T) {
 		if (got == nil) != (want == nil) || (got != nil && *got != *want) {
 			t.Errorf("run %s names message %v, want %v", id, got, want)
 		}
+	}
+}
+
+// chained puts runs in one chain, the first its start.
+func (w *world) chained(runs ...db.Run) uuid.UUID {
+	chain := uuid.New()
+	for i, r := range runs {
+		hop := int32(i)
+		r.ChainID, r.ChainHop = &chain, &hop
+		w.store.runs[r.ID] = r
+	}
+	return chain
+}
+
+// ?chain= is a boolean as Go reads one: true in any spelling stops the
+// chain, false cancels the run alone, anything else is a 400 that changes
+// nothing.
+func TestCancelReadsChainAsABoolean(t *testing.T) {
+	for _, c := range []struct {
+		value string
+		code  int
+		chain bool
+	}{
+		{"true", http.StatusAccepted, true},
+		{"1", http.StatusAccepted, true},
+		{"TRUE", http.StatusAccepted, true},
+		{"false", http.StatusAccepted, false},
+		{"maybe", http.StatusBadRequest, false},
+	} {
+		t.Run(c.value, func(t *testing.T) {
+			w := newWorld(t)
+			r := w.run(w.session("group", nil), "queued")
+			chain := w.chained(r)
+			rec := w.call(t, w.me, http.MethodPost, w.one(r.ID)+"/cancel?chain="+c.value, nil)
+			if rec.Code != c.code {
+				t.Fatalf("status %d (%s), want %d", rec.Code, rec.Body, c.code)
+			}
+			stopped := w.store.stoppedBy != nil
+			if stopped != c.chain {
+				t.Errorf("chain stopped = %v, want %v", stopped, c.chain)
+			}
+			if c.code == http.StatusBadRequest && len(w.store.cancelled) != 0 {
+				t.Errorf("a malformed chain cancelled %v", w.store.cancelled)
+			}
+			if c.chain && !strings.Contains(rec.Body.String(), `"chain":"`+chain.String()+`"`) {
+				t.Errorf("body %s, want the chain stopped", rec.Body)
+			}
+		})
+	}
+}
+
+// A chain stop is the caller's, by their id: the API passes no email for
+// the chat to be told, leaving the store to name them as they go by.
+func TestAChainStopNamesTheCallerByIDNotEmail(t *testing.T) {
+	w := newWorld(t)
+	email := "priya@acme.example"
+	w.me.Email = &email
+	r := w.run(w.session("group", nil), "queued")
+	w.chained(r)
+	if rec := w.call(t, w.me, http.MethodPost, w.one(r.ID)+"/cancel?chain=true", nil); rec.Code != http.StatusAccepted {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body)
+	}
+	if w.store.stoppedBy == nil || *w.store.stoppedBy != w.me.ID {
+		t.Errorf("stopped by %v, want the caller", w.store.stoppedBy)
+	}
+	if w.store.stoppedWho == nil || *w.store.stoppedWho != "" {
+		t.Errorf("the chat would be told %v, want nothing from the API (never the email)", w.store.stoppedWho)
+	}
+}
+
+// A run in no chain cannot have one stopped; a chain with nothing at work
+// says so. Neither cancels anything.
+func TestAChainStopSaysWhyItCannot(t *testing.T) {
+	w := newWorld(t)
+	alone := w.run(w.session("group", nil), "queued")
+	if rec := w.call(t, w.me, http.MethodPost, w.one(alone.ID)+"/cancel?chain=true", nil); rec.Code != http.StatusBadRequest ||
+		!strings.Contains(rec.Body.String(), "in no chain") {
+		t.Errorf("a run in no chain = %d %s, want 400", rec.Code, rec.Body)
+	}
+	done := w.run(w.session("group", nil), "succeeded")
+	w.chained(done)
+	if rec := w.call(t, w.me, http.MethodPost, w.one(done.ID)+"/cancel?chain=true", nil); rec.Code != http.StatusConflict ||
+		!strings.Contains(rec.Body.String(), "nothing running") {
+		t.Errorf("an idle chain = %d %s, want 409", rec.Code, rec.Body)
+	}
+	if len(w.store.cancelled) != 0 {
+		t.Errorf("cancelled %v", w.store.cancelled)
+	}
+}
+
+// A run handed over says its chain and who handed it the work; one in no
+// chain says neither.
+func TestARunSaysItsChainAndWhoHandedItOver(t *testing.T) {
+	w := newWorld(t)
+	session := w.session("group", nil)
+	first, handed := w.root(session, "succeeded", time.Now()), w.root(session, "running", time.Now())
+	w.chained(first, handed)
+	w.store.chainPath = []string{"scout", "triage"}
+	w.store.handedBy = map[uuid.UUID]db.HandoverOfRunRow{handed.ID: {FromRunID: &first.ID, FromAgent: "scout"}}
+	alone := w.root(session, "running", time.Now())
+
+	got := decodeRun(t, w.call(t, w.me, http.MethodGet, w.one(handed.ID), nil))
+	if got.Chain == nil || got.Chain.Hop != 1 || !slices.Equal(got.Chain.Path, []string{"scout", "triage"}) {
+		t.Errorf("chain = %+v, want hop 1 of scout → triage", got.Chain)
+	}
+	if got.HandedOverBy == nil || got.HandedOverBy.Agent != "scout" {
+		t.Errorf("handed over by %+v, want scout", got.HandedOverBy)
+	}
+	if rec := w.call(t, w.me, http.MethodGet, w.one(alone.ID), nil); strings.Contains(rec.Body.String(), `"chain"`) ||
+		strings.Contains(rec.Body.String(), "handed_over_by") {
+		t.Errorf("a run in no chain says %s", rec.Body)
 	}
 }
