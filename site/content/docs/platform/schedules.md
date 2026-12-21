@@ -81,7 +81,9 @@ it handed work to does not. A Slack
 channel's top level has no conversation of its own (each post starts a
 thread), so a schedule posting there keeps its own. Runs from before a
 schedule answered in its chat's conversation were moved into the chat, after
-its newest messages, each keeping its time.
+its newest messages, each keeping its time. Any that could not move then (a
+run still at work, a message waiting for an agent, or its chat closed) stay
+in its own conversation, which the API gives as its earlier runs.
 
 ## A watcher
 
