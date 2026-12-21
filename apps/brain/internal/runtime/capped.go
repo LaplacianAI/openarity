@@ -3,6 +3,7 @@ package runtime
 import (
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"sync"
 )
@@ -11,7 +12,8 @@ const (
 	// maxAnswerBytes is the most of one answer an MCP server may send: a
 	// file kept at mcp.MaxKeptBytes, in base64, with room for its JSON and
 	// text. Decoding one costs about nine times its size, measured, so the
-	// cap is what bounds a call's memory.
+	// cap is what bounds a call's memory. An answer sent as an event stream
+	// is capped per event, not per answer: see cappedBody.
 	maxAnswerBytes = 40 << 20
 	// largeAnswer is where an answer takes the worker's one slot for large
 	// answers before it is read on.
@@ -21,10 +23,13 @@ const (
 // capped is an MCP client's transport, bounded: an answer past
 // maxAnswerBytes fails its read, and a POST's answer past largeAnswer waits
 // for large, the worker's one slot, so a worker reads one large answer at a
-// time. The slot is given back when the answer is read to its end or closed,
-// so it bounds the read and the decode; the decoded files live on while the
-// keeper stores them, so a worker holds a little more than one answer's
-// worth. A GET's answer is a server's standing stream of notifications, so
+// time. The cap bounds what is held to decode at once: a JSON answer is one
+// piece, so it is capped whole; an event stream is decoded one event at a
+// time, so each event is capped and the stream is not, which lets a standing
+// stream of notifications run for as long as the server keeps it. The slot
+// is given back when the answer is read to its end or closed, so it bounds
+// the read and the decode; the decoded files live on while the keeper stores
+// them, so a worker holds a little more than one answer's worth. A GET's answer is a server's standing stream of notifications, so
 // it never takes the slot.
 type capped struct {
 	next  http.RoundTripper
@@ -52,6 +57,7 @@ func (c *capped) RoundTrip(req *http.Request) (*http.Response, error) {
 		// No slot (a Builder not made by NewBuilder) is no wait, not a
 		// read that blocks for ever.
 		post: req.Method == http.MethodPost && c.large != nil,
+		sse:  isEventStream(resp.Header.Get("Content-Type")),
 	}
 	return resp, nil
 }
@@ -62,7 +68,16 @@ type cappedBody struct {
 	large chan struct{}
 	post  bool
 
-	read int // only Read touches it
+	// Only Read touches these. read is the bytes of the whole answer, which
+	// the slot is judged on. For an event stream, event is the bytes since
+	// the last blank line, which is what the cap is judged on, and prev and
+	// lineLen are what is known of the line a read ended in, so a blank line
+	// split across two reads is still found.
+	read    int
+	sse     bool
+	event   int
+	prev    byte
+	lineLen int
 
 	// mu guards held: the client may close a body while it is being read.
 	mu     sync.Mutex
@@ -84,11 +99,10 @@ func (b *cappedBody) Read(p []byte) (int, error) {
 		}
 	}
 	// One byte past the cap is enough to know it was passed.
-	p = p[:min(len(p), maxAnswerBytes+1-b.read)]
+	p = p[:min(len(p), maxAnswerBytes+1-b.counted())]
 	n, err := b.body.Read(p)
-	b.read += n
-	if b.read > maxAnswerBytes {
-		return n, fmt.Errorf("the server's answer is over %d MiB", maxAnswerBytes>>20)
+	if cerr := b.account(p[:n]); cerr != nil {
+		return n, cerr
 	}
 	if err == io.EOF {
 		// Read to its end: the next large answer need not wait for Close.
@@ -96,6 +110,57 @@ func (b *cappedBody) Read(p []byte) (int, error) {
 		b.release()
 	}
 	return n, err
+}
+
+// counted is what the cap is judged on: the whole answer, or for an event
+// stream the event being read.
+func (b *cappedBody) counted() int {
+	if b.sse {
+		return b.event
+	}
+	return b.read
+}
+
+// account counts p, which was read, and fails once it is past the cap.
+func (b *cappedBody) account(p []byte) error {
+	b.read += len(p)
+	if b.sse {
+		for _, c := range p {
+			b.line(c)
+		}
+	}
+	if b.counted() > maxAnswerBytes {
+		return fmt.Errorf("the server's answer is over %d MiB", maxAnswerBytes>>20)
+	}
+	return nil
+}
+
+// line takes in one byte of an event stream. An event ends at a blank line,
+// a line ending straight after another, and a line ends at \n, \r\n or \r.
+func (b *cappedBody) line(c byte) {
+	b.event++
+	switch {
+	case c == '\n' && b.prev == '\r':
+		// The second half of \r\n, which ended its line already. If that
+		// line was blank, the event was counted from zero, so not this byte.
+		if b.event == 1 {
+			b.event = 0
+		}
+	case c == '\n' || c == '\r':
+		if b.lineLen == 0 {
+			b.event = 0
+		}
+		b.lineLen = 0
+	default:
+		b.lineLen++
+	}
+	b.prev = c
+}
+
+// isEventStream is whether a Content-Type names a server-sent event stream.
+func isEventStream(contentType string) bool {
+	mt, _, err := mime.ParseMediaType(contentType)
+	return err == nil && mt == "text/event-stream"
 }
 
 // past reads the first byte beyond largeAnswer, taking the slot only when
@@ -108,7 +173,9 @@ func (b *cappedBody) past(p []byte) (int, error) {
 	if err := b.take(); err != nil {
 		return 0, err
 	}
-	b.read += n
+	if cerr := b.account(p[:n]); cerr != nil {
+		return n, cerr
+	}
 	if err == io.EOF {
 		b.release()
 	}
