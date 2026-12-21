@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -36,9 +37,13 @@ const (
 	// those its own events already tell, such as a delegate call, are left
 	// out of what it is shown.
 	asideLines = 30
-	// asideMaxTokens and asideTimeout keep a side answer short and quick.
-	asideMaxTokens = 300
-	asideTimeout   = 30 * time.Second
+	// asideTimeout keeps a side answer quick, and is the only bound on how
+	// long it takes: its length is the agent's own (its model's max_tokens),
+	// as a cap of its own cut answers that a model which reasons first never
+	// got to write, and a cut answer is dropped. A request that outlasts it
+	// is given up, as one cut off is: the loop answers the message, and it
+	// is not asked again.
+	asideTimeout = 30 * time.Second
 	// asideLineMax is the most of one line of work a side request reads.
 	asideLineMax = 200
 	// asideInputMax is the most of the run's task a side request reads.
@@ -47,10 +52,10 @@ const (
 	// and the most of each it reads: the rest wait for the next tick.
 	asideSteers   = 5
 	asideSteerMax = 1000
-	// asideCost is the most one side request spends, as the budget counts it:
-	// what it reads at three bytes a token, the system, and what it writes. A
-	// run with less than this left after its answer's reserve asks nothing.
-	asideCost = asideMaxTokens + requestTokens + (asideInputMax+asideLines*asideLineMax+asideSteers*asideSteerMax)/bytesPerToken
+	// asideRead is what one side request reads, as the budget counts it: the
+	// system and framing (requestTokens), and its input at bytesPerToken.
+	// What it may write is the agent's max_tokens on top (aside.cost).
+	asideRead = requestTokens + (asideInputMax+asideLines*asideLineMax+asideSteers*asideSteerMax)/bytesPerToken
 	// bytesPerToken is how a side request's input is counted before it is
 	// sent, and requestTokens what its system and framing add.
 	bytesPerToken = 3
@@ -154,7 +159,7 @@ func (a *aside) tick(ctx context.Context) error {
 		}
 		a.tried, a.counted = int(given), true
 	}
-	if a.tried >= asidesPerRun || a.lines.wrapped.Load() || a.lines.left.Load() < asideCost {
+	if a.tried >= asidesPerRun || a.lines.wrapped.Load() || a.lines.left.Load() < a.cost() {
 		return nil
 	}
 	// A root in no call is, after its first step, waiting on its model;
@@ -299,9 +304,9 @@ func (a *aside) answer(ctx context.Context, read, steers []db.UnreadSteersRow) e
 		ids[i] = st.ID
 	}
 	last := ids[len(ids)-1]
-	text, back, err := a.ask(ctx, fmt.Sprintf(asideSystem, a.run.AgentName), asidePrompt(a.run.Input, work, steers),
-		asideMaxTokens, asideTimeout, "side answer")
-	if back {
+	text, done, err := a.ask(ctx, fmt.Sprintf(asideSystem, a.run.AgentName), asidePrompt(a.run.Input, work, steers),
+		a.model.MaxTokens, asideTimeout, "side answer")
+	if done {
 		// Answered or given up from here, never asked again: a request that
 		// came back is paid for, whatever it says.
 		a.handle(read, ids)
@@ -328,12 +333,25 @@ func (a *aside) answer(ctx context.Context, read, steers []db.UnreadSteersRow) e
 	return nil
 }
 
+// cost is the most one side request spends, as the budget counts it: what
+// it reads, and the agent's max_tokens it may write, its worst case. It is
+// checked against what the run has left after the reserve for its own
+// answer (softLines, up to another max_tokens), so a run needs its
+// max_tokens and that reserve to spare before it asks: a tight run answers
+// messages in its loop instead. A run makes asidesPerRun at most, so
+// asidesPerRun of these is the most side answers add to a run's spend.
+func (a *aside) cost() int64 {
+	return asideRead + int64(a.model.MaxTokens)
+}
+
 // ask is one request beside the run's loop, with no tools: its answer as
-// reply would send it, counted as the run's spend. back is whether the
-// request came back, paid for, whatever it says; what names it in errors.
+// reply would send it, counted as the run's spend. done is whether the
+// request is done with, never to be asked again: it came back, paid for,
+// whatever it says, or ran out of its timeout and is given up. what names
+// it in errors.
 func (a *aside) ask(ctx context.Context, system, prompt string, maxTokens int, timeout time.Duration,
 	what string,
-) (text string, back bool, err error) {
+) (text string, done bool, err error) {
 	model := a.model
 	model.MaxTokens = maxTokens
 	asking, cancel := context.WithTimeout(ctx, timeout)
@@ -344,6 +362,15 @@ func (a *aside) ask(ctx context.Context, system, prompt string, maxTokens int, t
 		Messages: []agent.Message{{Role: agent.RoleUser, Content: []agent.Content{{Type: agent.ContentText, Text: prompt}}}},
 	})
 	if err != nil {
+		// Out of time is given up, not retried: a model too slow once is as
+		// slow the next tick. Its usage never came back, so nothing is
+		// counted. The run ending is not this request's timeout: it is left.
+		// Its tokens may be billed and are not counted: the error says so,
+		// and the caller logs it as a warning, so how often it happens shows.
+		if errors.Is(asking.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
+			return "", true, fmt.Errorf("the %s timed out after %s and was given up, its tokens not counted: %w",
+				what, timeout, err)
+		}
 		return "", false, fmt.Errorf("asking the model for the %s: %w", what, err)
 	}
 	if err := a.spend(ctx, agent.UsageEvent{Model: model.Name, Usage: resp.Usage}); err != nil {
