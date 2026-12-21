@@ -624,7 +624,7 @@ func TestAHandoverThatKeepsFailingIsRefusedAndHoldsUpNothing(t *testing.T) {
 	// The poisoned post fails however it is delivered: as a new run, or
 	// as a steer of the run the healthy one started.
 	for table, col := range map[string]string{"runs": "input", "agent_steers": "text"} {
-		w.exec(t, `CREATE FUNCTION refuse_poison_`+table+`() RETURNS trigger LANGUAGE plpgsql AS $$
+		w.exec(t, `CREATE OR REPLACE FUNCTION refuse_poison_`+table+`() RETURNS trigger LANGUAGE plpgsql AS $$
 			BEGIN
 				IF NEW.`+col+` LIKE '%poison%' THEN RAISE EXCEPTION 'poisoned'; END IF;
 				RETURN NEW;
@@ -849,10 +849,10 @@ func TestARefusedHandoverGivesBackItsHop(t *testing.T) {
 func TestAFailedRefusalLineKeepsTheRefusal(t *testing.T) {
 	w := newHandWorld(t, "group", true)
 	for _, sql := range []string{
-		`CREATE FUNCTION refuse_poison_runs() RETURNS trigger LANGUAGE plpgsql AS $$
+		`CREATE OR REPLACE FUNCTION refuse_poison_runs() RETURNS trigger LANGUAGE plpgsql AS $$
 			BEGIN IF NEW.input LIKE '%poison%' THEN RAISE EXCEPTION 'poisoned'; END IF; RETURN NEW; END $$`,
 		`CREATE TRIGGER refuse_poison BEFORE INSERT ON runs FOR EACH ROW EXECUTE FUNCTION refuse_poison_runs()`,
-		`CREATE FUNCTION refuse_chain_lines() RETURNS trigger LANGUAGE plpgsql AS $$
+		`CREATE OR REPLACE FUNCTION refuse_chain_lines() RETURNS trigger LANGUAGE plpgsql AS $$
 			BEGIN IF NEW.kind = 'chain' THEN RAISE EXCEPTION 'no lines'; END IF; RETURN NEW; END $$`,
 		`CREATE TRIGGER refuse_chain_lines BEFORE INSERT ON replies FOR EACH ROW EXECUTE FUNCTION refuse_chain_lines()`,
 	} {
@@ -878,7 +878,7 @@ func TestAFailedRefusalLineKeepsTheRefusal(t *testing.T) {
 // A refusal after its deliveries failed is told to the chat.
 func TestAHandoverRefusedAfterFailingIsTold(t *testing.T) {
 	w := newHandWorld(t, "group", true)
-	w.exec(t, `CREATE FUNCTION refuse_poison_runs() RETURNS trigger LANGUAGE plpgsql AS $$
+	w.exec(t, `CREATE OR REPLACE FUNCTION refuse_poison_runs() RETURNS trigger LANGUAGE plpgsql AS $$
 		BEGIN IF NEW.input LIKE '%poison%' THEN RAISE EXCEPTION 'poisoned'; END IF; RETURN NEW; END $$`)
 	w.exec(t, `CREATE TRIGGER refuse_poison BEFORE INSERT ON runs FOR EACH ROW EXECUTE FUNCTION refuse_poison_runs()`)
 	w.post(t, w.run, 2, "@ledger poison", "ledger")
@@ -1019,7 +1019,7 @@ func TestAReplyWrittenAgainIsToldItsOwnHop(t *testing.T) {
 // left unchanged) is an error, never a hand-over written in no chain.
 func TestAChainThatCouldNotBeBegunHandsNothingOver(t *testing.T) {
 	w := newHandWorld(t, "group", true)
-	w.exec(t, `CREATE FUNCTION keep_chainless() RETURNS trigger LANGUAGE plpgsql AS $$
+	w.exec(t, `CREATE OR REPLACE FUNCTION keep_chainless() RETURNS trigger LANGUAGE plpgsql AS $$
 		BEGIN IF NEW.chain_id IS DISTINCT FROM OLD.chain_id THEN RETURN NULL; END IF; RETURN NEW; END $$`)
 	w.exec(t, `CREATE TRIGGER keep_chainless BEFORE UPDATE ON runs FOR EACH ROW EXECUTE FUNCTION keep_chainless()`)
 	_, err := w.decider.DecideHandovers(t.Context(), w.run, 2, "@ledger one", []string{"ledger"})
@@ -1157,11 +1157,14 @@ func TestAStopOutlivesItsCaller(t *testing.T) {
 	var watchErr error
 	go func() {
 		defer close(watched)
-		for range 500 {
+		// A deadline, not a count of polls: a slow runner's round trips do
+		// not use the wait up before the ask is seen.
+		for until := time.Now().Add(10 * time.Second); time.Now().Before(until); {
 			var stopped bool
 			if watchErr = watch.QueryRow(t.Context(), `SELECT (SELECT stopped_at IS NOT NULL FROM chains)
-				AND EXISTS (SELECT 1 FROM pg_stat_activity WHERE wait_event = 'PgSleep'
-				            AND query LIKE '%cancel_requested_at%' AND pid <> pg_backend_pid())`).Scan(&stopped); watchErr != nil {
+				AND EXISTS (SELECT 1 FROM pg_stat_activity
+				            WHERE datname = current_database() AND wait_event = 'PgSleep'
+				              AND query LIKE '%cancel_requested_at%' AND pid <> pg_backend_pid())`).Scan(&stopped); watchErr != nil {
 				return
 			}
 			if stopped {
@@ -1244,6 +1247,20 @@ func TestAStopsFinishIsBounded(t *testing.T) {
 	}
 }
 
+// A store given a stop bound of zero finishes its stops within the
+// default, not within a bound already over.
+func TestAStopWithABoundOfZeroStillFinishes(t *testing.T) {
+	w := newHandWorld(t, "group", true, store.WithStopFinishWithin(0))
+	w.post(t, w.run, 2, "@ledger one", "ledger")
+	stop, err := w.store.StopRunChain(t.Context(), w.run, &w.user, "Priya")
+	if err != nil || len(stop.Asked) != 1 || stop.Asked[0] != w.run {
+		t.Fatalf("the stop asked %v, %v; want Scout's run asked and nothing wrong", stop.Asked, err)
+	}
+	if n := w.count(t, "replies WHERE kind = 'chain'"); n != 1 {
+		t.Errorf("%d chain lines, want 1", n)
+	}
+}
+
 // A stop part-way and untold, sent again once the faults clear, asks the
 // rest and tells the chat, once.
 func TestAStopPartWayAndUntoldSentAgainFinishes(t *testing.T) {
@@ -1288,7 +1305,7 @@ func TestAStopsLineWithNoneAtWorkGoesAsTheNewestRun(t *testing.T) {
 	// breaks the tie.
 	w.post(t, ids[0], 2, "@scout back", "scout")
 	w.exec(t, `UPDATE runs SET status = 'succeeded', finished_at = now(), created_at = '2026-01-01' WHERE chain_id IS NOT NULL`)
-	high, low := uuid.MustParse("ffffffff-0000-4000-8000-000000000000"), uuid.MustParse("00000000-0000-4000-8000-000000000001")
+	high, low := tieHigh, tieLow
 	w.cloneRuns(t, w.run, high, low)
 	if _, err := w.store.StopRunChain(t.Context(), w.run, &w.user, "Priya"); err != nil {
 		t.Fatal(err)
@@ -1302,9 +1319,14 @@ func TestAStopsLineWithNoneAtWorkGoesAsTheNewestRun(t *testing.T) {
 	}
 }
 
+// tieHigh and tieLow are run ids for runs begun at one time, written high
+// first, so only an order that breaks ties by id picks tieLow.
+var tieHigh, tieLow = uuid.MustParse("ffffffff-0000-4000-8000-000000000000"),
+	uuid.MustParse("00000000-0000-4000-8000-000000000001")
+
 // cloneRuns writes copies of run with the ids given, in that order, each
-// its own root, with no message or transcript (both keys a live copy would
-// share). It copies every other column, so it holds while runs has no
+// its own root, with no message or transcript: a live copy sharing either
+// would break runs_message_key or runs_one_writer. It copies every other column, so it holds while runs has no
 // generated column and no other unique key a copy would break.
 func (w *handWorld) cloneRuns(t *testing.T, run uuid.UUID, ids ...uuid.UUID) {
 	t.Helper()
@@ -1322,7 +1344,7 @@ func TestAStopsLineAmongRunsBegunAtOnceGoesAsTheLowerID(t *testing.T) {
 	// Two more runs at work, the lowest id written last, all begun at one
 	// time, so a scan in the order rows were written never picks it unless
 	// the id breaks the tie.
-	high, low := uuid.MustParse("ffffffff-0000-4000-8000-000000000000"), uuid.MustParse("00000000-0000-4000-8000-000000000001")
+	high, low := tieHigh, tieLow
 	w.cloneRuns(t, w.run, high, low)
 	w.exec(t, `UPDATE runs SET created_at = '2026-01-01' WHERE chain_id IS NOT NULL`)
 	stop, err := w.store.StopRunChain(t.Context(), w.run, &w.user, "Priya")

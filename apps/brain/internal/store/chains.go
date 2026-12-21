@@ -57,12 +57,12 @@ func (s *Store) StopChainRuns(ctx context.Context, id uuid.UUID, by *uuid.UUID, 
 	}
 	// The stop is committed: what follows is done for it whatever becomes
 	// of the caller, so a client gone mid-stop leaves no run unasked; but
-	// within finishStopWithin, so a database that hangs holds nothing for
+	// within stopDeadline, so a database that hangs holds nothing for
 	// good. The asks and the line share it: asks that fail or hang leave the
 	// stop part-way, and its line may be untold too, which a stop sent again
 	// writes; asks that succeed but use it up leave the line untold alone,
 	// which a stop sent again cannot write (nothing is left to stop).
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.finishStopWithin())
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.stopDeadline())
 	defer cancel()
 	asked, failed := s.askRuns(ctx, st.live)
 	stop := db.ChainStop{Chain: st.chain, Asked: asked, Refused: st.refused}
@@ -77,9 +77,10 @@ func (s *Store) StopChainRuns(ctx context.Context, id uuid.UUID, by *uuid.UUID, 
 // its runs and telling the chat (WithStopFinishWithin).
 const defaultStopFinishWithin = 30 * time.Second
 
-// finishStopWithin is the store's stopFinishWithin, or the default when it
-// is zero or less: an option given 0, or a Store built bare.
-func (s *Store) finishStopWithin() time.Duration {
+// stopDeadline is how long a committed stop has to finish: the store's
+// stopFinishWithin, or the default when it is zero or less (an option given
+// 0, or a Store built bare).
+func (s *Store) stopDeadline() time.Duration {
 	if s.stopFinishWithin <= 0 {
 		return defaultStopFinishWithin
 	}

@@ -51,7 +51,7 @@ func TestAStopsFinishBoundFallsBackToTheDefault(t *testing.T) {
 			for _, opt := range c.opts {
 				opt(s)
 			}
-			if got := s.finishStopWithin(); got != c.want {
+			if got := s.stopDeadline(); got != c.want {
 				t.Errorf("bound %v, want %v", got, c.want)
 			}
 		})

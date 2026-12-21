@@ -356,13 +356,20 @@ func TestErrorBodyCutsOnACharacterAndQuotesControls(t *testing.T) {
 	if got := ErrorBody([]byte("a\x1b[2Jb")); strings.ContainsRune(got, 0x1b) {
 		t.Errorf("an escape left bare: %q", got)
 	}
-	// Quoting writes an escape as \x1b, four characters, after the cut: at
-	// most four bytes for each character kept, the two quotes and the
-	// three-byte ellipsis.
+	// Quoting comes after the cut and writes ESC as \x1b: four bytes for each
+	// escape kept, then the two quotes and the three-byte ellipsis. Other
+	// characters quote longer (U+202E as \u202e, six), so this bound is
+	// ESC's alone.
 	const quotedBound = 4*maxBodyInAnError + len(`""`) + len("…")
 	if got := ErrorBody([]byte(strings.Repeat("\x1b", 300))); strings.ContainsRune(got, 0x1b) ||
 		len(got) > quotedBound || !strings.Contains(got, "…") {
 		t.Errorf("300 escapes = %d bytes %q, want quoted, cut and at most %d bytes", len(got), got, quotedBound)
+	}
+	// A bidirectional override quotes as \u202e, six bytes each, and is
+	// still cut on a character and never left bare.
+	if got := ErrorBody([]byte(strings.Repeat("\u202e", 300))); strings.ContainsRune(got, 0x202e) ||
+		len(got) > 6*maxBodyInAnError+len(`""`)+len("…") || !strings.HasSuffix(got, `…"`) {
+		t.Errorf("300 overrides = %d bytes %q, want quoted, cut and bounded", len(got), got)
 	}
 	// Bytes that are not UTF-8 count one character each and stay bytes for
 	// Safe to quote, those before the cut and those at it.
