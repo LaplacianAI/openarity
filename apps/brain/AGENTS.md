@@ -155,7 +155,7 @@ apps/brain/
     apppages.go        the daily job deleting pages no app event has named, kept or read, for 30 days
     appcall.go         an app's call for its conversation's person: the app's own server, a tool offered to pages, the team's approval rules, the person's yes (once, or kept for the conversation), 20 at once then one a second and 4 in progress, checked first, a connection of its own (capped as a run's), the whole call held to its window (5 min 30 s, the API holds its answer that long), an app_called event; answered even when not recorded. Modelled again in api/sessions, which cannot import runtime: cmd/brain/apps.go maps the two, and its test pins what they share
     ask.go             ask(question): a question kept and the run parked until the person's next message answers it, or the team's approval time passes
-    aside.go           a side answer: a root busy in a long call answers what its person writes meanwhile, with one short request of its own
+    aside.go           a side answer: a root busy in a long call answers what its person writes meanwhile, with one request of its own (no tools, up to its agent's max_tokens, 30 s)
     keepfile.go        keep_file(path, server?): a file a tool wrote in the workspace or a command server's room, kept as F2 keeps a returned one
     putfile.go         put_file(id, path?): a file of the conversation, streamed from the store into the workspace (PUT /file)
     capped.go          an MCP client's answers capped at 40 MiB, one large answer read at a time per worker
