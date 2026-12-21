@@ -194,12 +194,13 @@ SELECT
         AND c.checked_at > sqlc.arg('now')::timestamptz - interval '1 hour')
     )::int AS runs;
 
--- A run a schedule or a watcher starts: in the conversation gateOf gave it
--- (its own, or the chat it answers in), as its maker, by its agent or the
--- hub. Nothing is asked of it by a message, so it names none. An agent that
--- is not the team's inserts nothing. gateOf found its agent idle there under
--- the conversation's lock, or the trigger's own (see gateOf), so
--- runs_one_writer never refuses this.
+-- A run a schedule or a watcher starts: in its own conversation (own) or the
+-- chat it answers in (trigger_chat), as gateOf gave it, and nowhere else;
+-- as its maker, by its agent or the hub. Nothing is asked of it by a
+-- message, so it names none. Any other session, or an agent that is not the
+-- team's, inserts nothing. gateOf found its agent idle there under the
+-- conversation's lock, or the trigger's own (see gateOf), so runs_one_writer
+-- never refuses this.
 -- name: CreateTriggeredRun :one
 INSERT INTO runs (id, team_id, session_id, root_run_id, agent_id, agent_name, user_id, input,
                   token_budget, hub, builder, reply_to_channel, transcript)
@@ -216,6 +217,8 @@ LEFT JOIN agents a ON a.team_id = ss.team_id
                   AND a.id = CASE WHEN sqlc.arg('hub')::bool THEN ts.hub_agent_id
                                   ELSE sqlc.narg('agent_id')::uuid END
 WHERE ss.id = sqlc.arg('session_id') AND ss.team_id = sqlc.arg('team_id')
+  AND (ss.id = sqlc.arg('own')::uuid
+       OR ss.id = trigger_chat(sqlc.arg('own')::uuid, sqlc.arg('target')::text))
   AND (sqlc.arg('hub')::bool OR a.id IS NOT NULL)
 RETURNING *;
 

@@ -1,14 +1,26 @@
 -- +goose Up
 -- Whether a schedule or a watcher started a run: its fire or its check names
--- it. A run a schedule starts in a chat runs in the chat's own conversation,
--- beside the person's runs, so the conversation no longer says what started
--- it. A follow-up of a fired run, which answers what a person wrote meanwhile,
--- is no fire's. Both run_id columns are unique, so each is one index read.
+-- it, or it is a run a hand-over started (state started) from a tree one
+-- did, the chain followed back to its first run. A run a schedule starts in a
+-- chat runs in the chat's own conversation, beside the person's runs, so the
+-- conversation no longer says what started it. A follow-up of a fired run,
+-- which answers what a person wrote meanwhile, is no fire's; nor is a
+-- person's run a hand-over steered or woke. A fire or check pruned, or a run
+-- or hand-over in the chain deleted, reads as not fired: by then the run has
+-- long ended. Every step is one index read (run_id is unique on both tables).
 -- +goose StatementBegin
 CREATE FUNCTION run_fired(run uuid) RETURNS boolean
 LANGUAGE sql STABLE AS $$
-    SELECT EXISTS (SELECT 1 FROM schedule_fires f WHERE f.run_id = run)
-        OR EXISTS (SELECT 1 FROM watcher_checks c WHERE c.run_id = run)
+    WITH RECURSIVE up(id) AS (
+        SELECT run
+      UNION
+        SELECT r.root_run_id FROM up
+        JOIN handovers h ON h.run_id = up.id AND h.state = 'started'
+        JOIN runs r ON r.id = h.from_run_id
+    )
+    SELECT EXISTS (SELECT 1 FROM up u
+                   WHERE EXISTS (SELECT 1 FROM schedule_fires f WHERE f.run_id = u.id)
+                      OR EXISTS (SELECT 1 FROM watcher_checks c WHERE c.run_id = u.id))
 $$;
 -- +goose StatementEnd
 

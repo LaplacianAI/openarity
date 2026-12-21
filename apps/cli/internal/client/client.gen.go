@@ -4993,7 +4993,9 @@ type Run struct {
 	// Examples: 2000000
 	TokenBudget int64 `json:"token_budget" yaml:"token_budget"`
 
-	// Trigger The schedule or watcher that started the run; absent for a run a person or an agent started.
+	// Trigger The schedule or watcher that started the run, shown to whoever may
+	// read the run; absent for a run a person or an agent started, and
+	// for one whose fire was pruned (the newest 200 of each are kept).
 	Trigger *RunTrigger `json:"trigger,omitempty" yaml:"trigger,omitempty"`
 
 	// WaitingFor What a `waiting` run waits for: a person's approval, the person's
@@ -5756,10 +5758,11 @@ type Session struct {
 	// its own service calls an episode.
 	ProviderRef *string `json:"provider_ref,omitempty" yaml:"provider_ref,omitempty"`
 
-	// ScheduleID The schedule whose own conversation this is. Each schedule runs in
-	// its own conversation, and answers there unless it was told to answer
-	// in a chat or channel. Absent on every other conversation, including a
-	// chat or channel a schedule answers in.
+	// ScheduleID The schedule whose own conversation this is: where it runs on the
+	// dashboard or at a Slack channel's top level, and where its runs
+	// from before it ran in its chat stay. A schedule answering in a chat
+	// runs in that chat's conversation, which names no schedule (a run
+	// there says what started it in its `trigger`).
 	ScheduleID *openapi_types.UUID `json:"schedule_id,omitempty" yaml:"schedule_id,omitempty"`
 	StartedAt  time.Time           `json:"started_at" yaml:"started_at"`
 
@@ -9450,8 +9453,9 @@ type ClientInterface interface {
 	// CreateScheduleWithBody Make a schedule
 	//
 	// Requires `schedule:write` in this team. The schedule is active at
-	// once, and runs in a conversation of its own as the caller, with
-	// their permissions when it fires. Its rule is held to the team's
+	// once, and runs as the caller, with their permissions when it fires:
+	// in the conversation of the chat it answers in, or in a conversation
+	// of its own on the dashboard or at a Slack channel's top level. Its rule is held to the team's
 	// minimum interval, and the team's limits on schedules per person and
 	// per team apply. A caller who may not start runs in the team is
 	// refused with 403, as the schedule would only pause at its first fire.
@@ -9470,8 +9474,9 @@ type ClientInterface interface {
 	// CreateSchedule Make a schedule
 	//
 	// Requires `schedule:write` in this team. The schedule is active at
-	// once, and runs in a conversation of its own as the caller, with
-	// their permissions when it fires. Its rule is held to the team's
+	// once, and runs as the caller, with their permissions when it fires:
+	// in the conversation of the chat it answers in, or in a conversation
+	// of its own on the dashboard or at a Slack channel's top level. Its rule is held to the team's
 	// minimum interval, and the team's limits on schedules per person and
 	// per team apply. A caller who may not start runs in the team is
 	// refused with 403, as the schedule would only pause at its first fire.
@@ -13692,8 +13697,9 @@ func (c *Client) ListSchedules(ctx context.Context, id TeamID, params *ListSched
 // CreateScheduleWithBody Make a schedule
 //
 // Requires `schedule:write` in this team. The schedule is active at
-// once, and runs in a conversation of its own as the caller, with
-// their permissions when it fires. Its rule is held to the team's
+// once, and runs as the caller, with their permissions when it fires:
+// in the conversation of the chat it answers in, or in a conversation
+// of its own on the dashboard or at a Slack channel's top level. Its rule is held to the team's
 // minimum interval, and the team's limits on schedules per person and
 // per team apply. A caller who may not start runs in the team is
 // refused with 403, as the schedule would only pause at its first fire.
@@ -13722,8 +13728,9 @@ func (c *Client) CreateScheduleWithBody(ctx context.Context, id TeamID, contentT
 // CreateSchedule Make a schedule
 //
 // Requires `schedule:write` in this team. The schedule is active at
-// once, and runs in a conversation of its own as the caller, with
-// their permissions when it fires. Its rule is held to the team's
+// once, and runs as the caller, with their permissions when it fires:
+// in the conversation of the chat it answers in, or in a conversation
+// of its own on the dashboard or at a Slack channel's top level. Its rule is held to the team's
 // minimum interval, and the team's limits on schedules per person and
 // per team apply. A caller who may not start runs in the team is
 // refused with 403, as the schedule would only pause at its first fire.
@@ -25097,8 +25104,9 @@ type ClientWithResponsesInterface interface {
 	// CreateScheduleWithBodyWithResponse Make a schedule
 	//
 	// Requires `schedule:write` in this team. The schedule is active at
-	// once, and runs in a conversation of its own as the caller, with
-	// their permissions when it fires. Its rule is held to the team's
+	// once, and runs as the caller, with their permissions when it fires:
+	// in the conversation of the chat it answers in, or in a conversation
+	// of its own on the dashboard or at a Slack channel's top level. Its rule is held to the team's
 	// minimum interval, and the team's limits on schedules per person and
 	// per team apply. A caller who may not start runs in the team is
 	// refused with 403, as the schedule would only pause at its first fire.
@@ -25117,8 +25125,9 @@ type ClientWithResponsesInterface interface {
 	// CreateScheduleWithResponse Make a schedule
 	//
 	// Requires `schedule:write` in this team. The schedule is active at
-	// once, and runs in a conversation of its own as the caller, with
-	// their permissions when it fires. Its rule is held to the team's
+	// once, and runs as the caller, with their permissions when it fires:
+	// in the conversation of the chat it answers in, or in a conversation
+	// of its own on the dashboard or at a Slack channel's top level. Its rule is held to the team's
 	// minimum interval, and the team's limits on schedules per person and
 	// per team apply. A caller who may not start runs in the team is
 	// refused with 403, as the schedule would only pause at its first fire.
@@ -35720,8 +35729,9 @@ func (c *ClientWithResponses) ListSchedulesWithResponse(ctx context.Context, id 
 // CreateScheduleWithBodyWithResponse Make a schedule
 //
 // Requires `schedule:write` in this team. The schedule is active at
-// once, and runs in a conversation of its own as the caller, with
-// their permissions when it fires. Its rule is held to the team's
+// once, and runs as the caller, with their permissions when it fires:
+// in the conversation of the chat it answers in, or in a conversation
+// of its own on the dashboard or at a Slack channel's top level. Its rule is held to the team's
 // minimum interval, and the team's limits on schedules per person and
 // per team apply. A caller who may not start runs in the team is
 // refused with 403, as the schedule would only pause at its first fire.
@@ -35746,8 +35756,9 @@ func (c *ClientWithResponses) CreateScheduleWithBodyWithResponse(ctx context.Con
 // CreateScheduleWithResponse Make a schedule
 //
 // Requires `schedule:write` in this team. The schedule is active at
-// once, and runs in a conversation of its own as the caller, with
-// their permissions when it fires. Its rule is held to the team's
+// once, and runs as the caller, with their permissions when it fires:
+// in the conversation of the chat it answers in, or in a conversation
+// of its own on the dashboard or at a Slack channel's top level. Its rule is held to the team's
 // minimum interval, and the team's limits on schedules per person and
 // per team apply. A caller who may not start runs in the team is
 // refused with 403, as the schedule would only pause at its first fire.

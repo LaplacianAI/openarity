@@ -229,7 +229,7 @@ func (s *Service) ListSchedules(ctx context.Context, who Who, everyone bool, sta
 	now := s.now()
 	out := make([]ScheduleView, len(rows))
 	for i, r := range rows {
-		out[i] = viewOf(r.Schedule, r.SessionID, r.EarlierSessionID, r.SessionChannelID, r.LastOutcome, now)
+		out[i] = viewOf(scheduleRow(r), now)
 	}
 	return out, nil
 }
@@ -638,7 +638,7 @@ func (s *Service) RunNow(ctx context.Context, who Who, ref Ref) (uuid.UUID, erro
 			return refuse(Conflict, "confirm this schedule before running it")
 		}
 		slot := when.Slot{ScheduledFor: now, Outcome: when.Started, Local: now.In(zoneOr(row.Timezone)).Format(when.LocalLayout)}
-		st, err := start(ctx, q, *row, l, slot, now, time.Time{})
+		st, err := start(ctx, q, *row, l, slot, now, fireWait{asked: true})
 		if errors.Is(err, errMakerHeld) {
 			return refuse(Conflict, "the person who made this schedule is being moved to another user; try again in a moment")
 		}
@@ -746,11 +746,21 @@ func (s *Service) view(ctx context.Context, who Who, id uuid.UUID) (ScheduleView
 	if !mine(who, row.Schedule) {
 		return ScheduleView{}, refuse(NotFound, "no such schedule")
 	}
-	return viewOf(row.Schedule, row.SessionID, row.EarlierSessionID, row.SessionChannelID, row.LastOutcome, s.now()), nil
+	return viewOf(scheduleRow(db.ListScheduleViewsRow(row)), s.now()), nil
 }
 
-func viewOf(row db.Schedule, session uuid.UUID, earlier, channel *uuid.UUID, last string, now time.Time) ScheduleView {
-	v := ScheduleView{Schedule: row, SessionID: session, EarlierSessionID: earlier, SessionChannelID: channel, LastOutcome: last}
+// scheduleRow is a schedule as its view query reads it, without its
+// upcoming fires.
+func scheduleRow(r db.ListScheduleViewsRow) ScheduleView {
+	return ScheduleView{
+		Schedule: r.Schedule, SessionID: r.SessionID, EarlierSessionID: r.EarlierSessionID,
+		SessionChannelID: r.SessionChannelID, LastOutcome: r.LastOutcome,
+	}
+}
+
+// viewOf is v with its next fires, for one that will fire.
+func viewOf(v ScheduleView, now time.Time) ScheduleView {
+	row := v.Schedule
 	if row.Status != Active && row.Status != Proposed {
 		return v
 	}

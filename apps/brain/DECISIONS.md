@@ -309,9 +309,22 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
     own. Its own conversation stays, holding the runs from before
     (`earlier_session_id`); nothing moves. A fired run there is still a
     fired run though it shares the conversation (`run_fired`: its fire or
-    check names it): it tells nobody mid-run, quotes no message, makes no
-    schedules, keeps no one's own memory, and its question is its maker's to
-    answer. Its follow-up, answering what a person wrote meanwhile, is theirs.
+    check names it, or a hand-over from a fired tree started it): it tells
+    nobody mid-run, quotes no message, makes no schedules, keeps no one's own
+    memory, and its question is its maker's to answer. Its follow-up,
+    answering what a person wrote meanwhile, is no fired run; it runs as the
+    fired run's person, the maker, as every steered run's follow-up runs as
+    its run's person (`CreateFollowUpRun`), whoever wrote (*user*,
+    2026-12-21). A run it starts is held to its own conversation or that
+    chat (`CreateTriggeredRun`'s `own` and `target`).
+    - *What it reads is the chat's.* In a group its agent's transcript there
+      is shared: what its tools read as its maker, the same agent's later
+      runs for other people there read too. Accepted (*user*, 2026-12-21):
+      answering in a group takes the maker's `channel:write`, and its answer
+      is posted to everyone in it anyway; a conversation of its own beside
+      the chat's is what left the reply unread. A run's `trigger` (which
+      schedule or watcher, by name) is shown to whoever may read the run:
+      its input already names it.
     - *Busy* is its own agent at work there (`ActiveAgentRun`), not any run:
       each agent has its own transcript and one writer each is the only
       clash. The conversation is taken `SKIP LOCKED`: the fire holds the
@@ -319,8 +332,10 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
       (a fired run's end counts on its schedule), so a held one is busy.
     - *Wait within grace, then skip.* A chat is busy far more often than a
       conversation nobody writes in, so a busy chat defers the fire a minute
-      (`retry_at`, recording nothing) until its grace (`when.Grace`), then
-      records `skipped_busy`. Rejected: skipping at once (many lost reports),
+      (`retry_at`, recording nothing, the last try at the grace's end) until
+      its grace (`when.Grace`: half the period, a day for a one-shot) has
+      gone from its newest due time, then records `skipped_busy`; a catch-up
+      past it is skipped at once. Rejected: skipping at once (many lost reports),
       steering it into the person's run (two tasks in one run), a queue with
       no limit (stale reports pile up). Its own conversation busy is its own
       last run, skipped at once as before. A watcher holds its change, as

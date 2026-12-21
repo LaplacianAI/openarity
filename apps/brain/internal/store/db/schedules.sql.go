@@ -389,6 +389,8 @@ LEFT JOIN agents a ON a.team_id = ss.team_id
                   AND a.id = CASE WHEN $4::bool THEN ts.hub_agent_id
                                   ELSE $5::uuid END
 WHERE ss.id = $6 AND ss.team_id = $7
+  AND (ss.id = $8::uuid
+       OR ss.id = trigger_chat($8::uuid, $9::text))
   AND ($4::bool OR a.id IS NOT NULL)
 RETURNING id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for, background, told_at, bot_id, chain_id, chain_hop
 `
@@ -401,14 +403,17 @@ type CreateTriggeredRunParams struct {
 	AgentID   *uuid.UUID
 	SessionID uuid.UUID
 	TeamID    uuid.UUID
+	Own       uuid.UUID
+	Target    string
 }
 
-// A run a schedule or a watcher starts: in the conversation gateOf gave it
-// (its own, or the chat it answers in), as its maker, by its agent or the
-// hub. Nothing is asked of it by a message, so it names none. An agent that
-// is not the team's inserts nothing. gateOf found its agent idle there under
-// the conversation's lock, or the trigger's own (see gateOf), so
-// runs_one_writer never refuses this.
+// A run a schedule or a watcher starts: in its own conversation (own) or the
+// chat it answers in (trigger_chat), as gateOf gave it, and nowhere else;
+// as its maker, by its agent or the hub. Nothing is asked of it by a
+// message, so it names none. Any other session, or an agent that is not the
+// team's, inserts nothing. gateOf found its agent idle there under the
+// conversation's lock, or the trigger's own (see gateOf), so runs_one_writer
+// never refuses this.
 func (q *Queries) CreateTriggeredRun(ctx context.Context, arg CreateTriggeredRunParams) (Run, error) {
 	row := q.db.QueryRow(ctx, createTriggeredRun,
 		arg.ID,
@@ -418,6 +423,8 @@ func (q *Queries) CreateTriggeredRun(ctx context.Context, arg CreateTriggeredRun
 		arg.AgentID,
 		arg.SessionID,
 		arg.TeamID,
+		arg.Own,
+		arg.Target,
 	)
 	var i Run
 	err := row.Scan(

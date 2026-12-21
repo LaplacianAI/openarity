@@ -385,10 +385,11 @@ type GetReplyReachRow struct {
 // answers nobody who is waiting, in its own conversation or in the chat it
 // shares, so it says no; a delegate answers as its root does. streamed is a conversation read on its stream,
 // whose event is the delivery. asks is whether it can ask its person
-// something and wait (ask): the same, a schedule's or a watcher's included,
-// whose owner is asked in the chat it posts to; but not one in its own
-// conversation on the dashboard (triggers names it 'trigger:<id>'), where
-// nobody writes and no chat of theirs is, so nothing could answer it.
+// something and wait (ask): the same, a schedule's or a watcher's
+// included, whose owner is asked in the chat it posts to; but not one in
+// its own conversation on the dashboard (triggers names it
+// 'trigger:<id>'), where nobody writes and no chat of theirs is, so
+// nothing could answer it.
 // no_channel is a conversation the API or the CLI began: read on its stream,
 // with no chat to tap a choice in.
 func (q *Queries) GetReplyReach(ctx context.Context, runID uuid.UUID) (GetReplyReachRow, error) {
@@ -687,7 +688,7 @@ func (q *Queries) InsertQueuedReply(ctx context.Context, arg InsertQueuedReplyPa
 const insertReply = `-- name: InsertReply :one
 INSERT INTO replies (team_id, run_id, session_id, channel_id, in_reply_to, kind, text)
 SELECT r.team_id, r.id, r.session_id, s.channel_id,
-       (SELECT m.id FROM messages m WHERE m.session_id = r.session_id AND NOT m.answer AND NOT run_fired(r.id)
+       (SELECT m.id FROM messages m WHERE m.session_id = r.session_id AND NOT m.answer AND NOT run_fired(r.root_run_id)
           AND ($1::timestamptz IS NULL OR m.received_at < $1::timestamptz)
         ORDER BY m.received_at DESC, m.id DESC LIMIT 1),
        $2::text, $3::text
@@ -715,7 +716,8 @@ type InsertReplyParams struct {
 // answer a channel, or whose session came from none, inserts nothing and the
 // caller gets pgx.ErrNoRows. So does a custom channel with no reply URL: it
 // takes messages in and has nowhere to post back to, and a reply written for
-// it could only be given up. A run a schedule or a watcher started read no
+// it could only be given up. A run a schedule or a watcher started (its
+// root, as for InsertApprovalPrompt; a channel run is its own) read no
 // message, though it shares its chat's conversation: it quotes none.
 func (q *Queries) InsertReply(ctx context.Context, arg InsertReplyParams) (Reply, error) {
 	row := q.db.QueryRow(ctx, insertReply,
