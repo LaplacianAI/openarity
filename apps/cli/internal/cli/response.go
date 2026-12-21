@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
-	"unicode/utf8"
 )
 
 const (
@@ -112,7 +111,7 @@ func NoContent(res emptyResponse, err error) error {
 }
 
 func APIError(status int, body []byte) error {
-	detail := summarise(body)
+	detail := Summarise(body)
 
 	switch status {
 	case http.StatusUnauthorized:
@@ -144,16 +143,14 @@ func APIError(status int, body []byte) error {
 	return fmt.Errorf("the brain answered %d %s", status, http.StatusText(status))
 }
 
-// summarise is a body as an error shows it: one line, cut on a character,
-// and quoted (Safe) when it holds anything a terminal would act on.
-func summarise(body []byte) string {
+// Summarise is a server's body as an error shows it: one line, its first
+// maxBodyInAnError characters (counted before quoting, which may write a
+// control character as several), then quoted (Safe) when it holds anything
+// a terminal would act on.
+func Summarise(body []byte) string {
 	text := strings.Join(strings.Fields(string(body)), " ")
-	if len(text) > maxBodyInAnError {
-		cut := maxBodyInAnError
-		for cut > 0 && !utf8.RuneStart(text[cut]) {
-			cut--
-		}
-		text = text[:cut] + "…"
+	if r := []rune(text); len(r) > maxBodyInAnError {
+		text = string(r[:maxBodyInAnError]) + "…"
 	}
 	return Safe(text)
 }

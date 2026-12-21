@@ -244,6 +244,9 @@ func TestAChatStopThatFellShortIsLoggedForWhatItWas(t *testing.T) {
 			if err := a.deliver(t, delivery("m-2", "stop")); err != nil {
 				t.Fatal(err)
 			}
+			if len(st.ids) != 1 {
+				t.Fatalf("the stop was tried %d times, want once", len(st.ids))
+			}
 			logged := a.log.String()
 			if c.want == "" {
 				if strings.Contains(logged, "level=ERROR") {

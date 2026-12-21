@@ -457,7 +457,13 @@ func stopChain(ctx context.Context, opts *cli.Options, api *client.ClientWithRes
 		return err
 	}
 	if stopped.Untold {
-		opts.Out.Note(opts.Styles.Muted.Render("the chain is stopped, but its chat could not be told; sending the stop again will not tell it"))
+		note := "the chain is stopped, but its chat could not be told"
+		if !stopped.PartWay {
+			// Nothing is left to stop, so a stop sent again writes no line;
+			// part-way, the one sent again tells the chat as it finishes.
+			note += "; sending the stop again will not tell it"
+		}
+		opts.Out.Note(opts.Styles.Muted.Render(note))
 	}
 	if stopped.PartWay {
 		// Printed, then an error: a script that goes on after the stop
@@ -479,24 +485,12 @@ func chainStopRefusal(status int, body []byte, run uuid.UUID) error {
 		return fmt.Errorf("no run %s in this team — `oa runs list` shows them", run)
 	case status >= http.StatusInternalServerError:
 		said := ""
-		if text := shownBody(body); text != "" {
+		if text := cli.Summarise(body); text != "" {
 			said = ": " + text
 		}
 		return fmt.Errorf("the stop may not have run (%d%s) — `oa runs get` shows the chain; send the same command again to retry", status, said)
 	}
 	return nil
-}
-
-// shownBody is a server's answer as a terminal is shown it: one line, 200
-// characters at most, and quoted (cli.Safe) when it holds anything a
-// terminal would act on.
-func shownBody(body []byte) string {
-	const most = 200
-	text := strings.Join(strings.Fields(string(body)), " ")
-	if r := []rune(text); len(r) > most {
-		text = string(r[:most]) + "…"
-	}
-	return cli.Safe(text)
 }
 
 // stopSummary is what a chain's stop did, in the row's few words: runs

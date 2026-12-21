@@ -57,8 +57,10 @@ func (s *Store) StopChainRuns(ctx context.Context, id uuid.UUID, by *uuid.UUID, 
 	}
 	// The stop is committed: what follows is done for it whatever becomes
 	// of the caller, so a client gone mid-stop leaves no run unasked; but
-	// within stopFinishFor, so a database that hangs holds nothing for good.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stopFinishFor)
+	// within stopFinishWithin, so a database that hangs holds nothing for
+	// good. The asks and the line share it: asks that use it up leave the
+	// line untold, which a stop sent again (part-way) still writes.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stopFinishWithin)
 	defer cancel()
 	asked, failed := s.askRuns(ctx, st.live)
 	stop := db.ChainStop{Chain: st.chain, Asked: asked, Refused: st.refused}
@@ -69,9 +71,17 @@ func (s *Store) StopChainRuns(ctx context.Context, id uuid.UUID, by *uuid.UUID, 
 	return stop, errors.Join(failed...)
 }
 
-// stopFinishFor bounds what a committed stop does after: asking its runs
-// and telling the chat.
-const stopFinishFor = 30 * time.Second
+// stopFinishWithin bounds what a committed stop does after: asking its runs
+// and telling the chat. A variable so a test may make it short.
+var stopFinishWithin = 30 * time.Second
+
+// SetStopFinishWithin sets stopFinishWithin for a test, and says what puts
+// it back.
+func SetStopFinishWithin(d time.Duration) (restore func()) {
+	was := stopFinishWithin
+	stopFinishWithin = d
+	return func() { stopFinishWithin = was }
+}
 
 // committedStop is a chain's stop as its transaction committed it: what it
 // has at work to ask, what it called off, the run its line goes as, and the

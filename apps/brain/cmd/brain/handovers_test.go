@@ -1,11 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -14,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
@@ -1063,7 +1066,7 @@ func TestAReplyWrittenAgainIsToldWhatBecameOfItsHandover(t *testing.T) {
 
 // A stop whose chat line cannot be written still stops the chain and asks
 // its runs: it says the chat was not told, never that it stopped nothing.
-func TestAStopWhoseLineFailsIsStillAStopAndCannotBeResent(t *testing.T) {
+func TestAStopWhoseLineFailsIsStillAStop(t *testing.T) {
 	w := newHandWorld(t, "group", true)
 	w.post(t, w.run, 2, "@ledger one", "ledger")
 	w.exec(t, `CREATE FUNCTION refuse_chain_lines() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -1119,25 +1122,31 @@ func TestAStopOutlivesItsCaller(t *testing.T) {
 	}
 	defer func() { _ = watch.Close(context.WithoutCancel(t.Context())) }()
 	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
 	watched := make(chan struct{})
+	var sawStopped atomic.Bool
 	go func() {
 		defer close(watched)
-		defer cancel()
 		for range 500 {
 			var stopped bool
-			if err := watch.QueryRow(t.Context(), `SELECT stopped_at IS NOT NULL FROM chains`).Scan(&stopped); err != nil || stopped {
+			if err := watch.QueryRow(t.Context(), `SELECT stopped_at IS NOT NULL FROM chains`).Scan(&stopped); err != nil {
+				return
+			}
+			if stopped {
+				sawStopped.Store(true)
+				cancel()
 				return
 			}
 			time.Sleep(5 * time.Millisecond)
 		}
 	}()
+	// Before watch closes (deferred above, so run after): the poller is done.
+	defer func() { cancel(); <-watched }()
 	if _, err := w.store.StopRunChain(ctx, w.run, &w.user, "Priya"); err != nil {
 		t.Fatalf("a stop whose caller went after it committed: %v", err)
 	}
 	<-watched
-	if ctx.Err() == nil {
-		t.Fatal("the caller never went: the test did not test a stop outliving it")
+	if !sawStopped.Load() {
+		t.Fatal("the caller never went once the stop committed: the test did not test a stop outliving it")
 	}
 	var asked bool
 	if err := w.raw.QueryRow(t.Context(), `SELECT cancel_requested_at IS NOT NULL FROM runs WHERE id = $1`, w.run).Scan(&asked); err != nil || !asked {
@@ -1179,5 +1188,77 @@ func TestAReplyWrittenAgainWithNoChainIsToldTheTeamsLimit(t *testing.T) {
 	again := w.post(t, w.run, 2, "@ledger one", "ledger")
 	if again.Outcomes[0].State != gateway.OutcomePending || again.Outcomes[0].Limit != 7 {
 		t.Errorf("again with no chain = %+v, want pending at the team's limit 7", again.Outcomes)
+	}
+}
+
+// What a committed stop does after is bounded: asks that hang give up at
+// stopFinishWithin, leaving the stop part-way and untold, never held for good.
+func TestAStopsFinishIsBounded(t *testing.T) {
+	defer store.SetStopFinishWithin(300 * time.Millisecond)()
+	w := newHandWorld(t, "group", true)
+	w.post(t, w.run, 2, "@ledger one", "ledger")
+	w.exec(t, `CREATE FUNCTION hang_cancel() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN IF NEW.cancel_requested_at IS NOT NULL AND OLD.cancel_requested_at IS NULL THEN PERFORM pg_sleep(5); END IF; RETURN NEW; END $$`)
+	w.exec(t, `CREATE TRIGGER hang_cancel BEFORE UPDATE ON runs FOR EACH ROW EXECUTE FUNCTION hang_cancel()`)
+	began := time.Now()
+	_, err := w.store.StopRunChain(t.Context(), w.run, &w.user, "Priya")
+	if took := time.Since(began); took > 3*time.Second {
+		t.Errorf("the stop took %v, want it to give up near its bound", took)
+	}
+	if !errors.Is(err, db.ErrStopPartWay) || !errors.Is(err, db.ErrStopUntold) {
+		t.Errorf("the stop = %v, want part-way and untold", err)
+	}
+}
+
+// A stop part-way and untold, sent again once the faults clear, asks the
+// rest and tells the chat, once.
+func TestAStopPartWayAndUntoldSentAgainFinishes(t *testing.T) {
+	w := newHandWorld(t, "group", true)
+	w.post(t, w.run, 2, "@ledger one", "ledger")
+	w.exec(t, `CREATE FUNCTION refuse_cancel() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN IF NEW.cancel_requested_at IS NOT NULL AND OLD.cancel_requested_at IS NULL THEN RAISE EXCEPTION 'no cancel'; END IF; RETURN NEW; END $$`)
+	w.exec(t, `CREATE TRIGGER refuse_cancel BEFORE UPDATE ON runs FOR EACH ROW EXECUTE FUNCTION refuse_cancel()`)
+	w.exec(t, `CREATE FUNCTION refuse_chain_lines() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN IF NEW.kind = 'chain' THEN RAISE EXCEPTION 'no lines'; END IF; RETURN NEW; END $$`)
+	w.exec(t, `CREATE TRIGGER refuse_chain_lines BEFORE INSERT ON replies FOR EACH ROW EXECUTE FUNCTION refuse_chain_lines()`)
+	if _, err := w.store.StopRunChain(t.Context(), w.run, &w.user, "Priya"); !errors.Is(err, db.ErrStopPartWay) {
+		t.Fatalf("the first stop = %v, want part-way", err)
+	}
+	w.exec(t, `DROP TRIGGER refuse_cancel ON runs`)
+	w.exec(t, `DROP TRIGGER refuse_chain_lines ON replies`)
+	stop, err := w.store.StopRunChain(t.Context(), w.run, &w.user, "Priya")
+	if err != nil || len(stop.Asked) != 1 {
+		t.Fatalf("sent again: asked %v, %v; want Scout's run asked", stop.Asked, err)
+	}
+	if n := w.count(t, "replies WHERE kind = 'chain'"); n != 1 {
+		t.Errorf("%d chain lines, want the one", n)
+	}
+}
+
+// With no run at work, a stop's line goes as the chain's newest run; two
+// begun at once, the lower id.
+func TestAStopsLineWithNoneAtWorkGoesAsTheNewestRun(t *testing.T) {
+	w := newHandWorld(t, "group", true)
+	w.post(t, w.run, 2, "@ledger one", "ledger")
+	ids := w.deliver(t)
+	if len(ids) != 1 {
+		t.Fatalf("started %v", ids)
+	}
+	// Both finished at one time, a hand-over still pending to stop.
+	w.post(t, ids[0], 2, "@scout back", "scout")
+	w.exec(t, `UPDATE runs SET status = 'succeeded', finished_at = now(), created_at = '2026-01-01' WHERE chain_id IS NOT NULL`)
+	if _, err := w.store.StopRunChain(t.Context(), w.run, &w.user, "Priya"); err != nil {
+		t.Fatal(err)
+	}
+	low := w.run
+	if bytes.Compare(ids[0][:], w.run[:]) < 0 {
+		low = ids[0]
+	}
+	var on uuid.UUID
+	if err := w.raw.QueryRow(t.Context(), `SELECT run_id FROM replies WHERE kind = 'chain'`).Scan(&on); err != nil {
+		t.Fatal(err)
+	}
+	if on != low {
+		t.Errorf("the line went as %s, want the lower id %s", on, low)
 	}
 }

@@ -347,11 +347,17 @@ func TestAcceptedUnwrapsOnly202(t *testing.T) {
 // A body in an error is one line, cut on a character, and quoted when it
 // holds anything a terminal would act on.
 func TestSummariseCutsOnACharacterAndQuotesControls(t *testing.T) {
-	long := strings.Repeat("é", maxBodyInAnError)
-	if got := summarise([]byte(long)); !utf8.ValidString(got) {
-		t.Errorf("cut mid-character: %q", got)
+	// One byte first, so a cut counted in bytes would land inside an é.
+	long := "a" + strings.Repeat("é", maxBodyInAnError)
+	got := Summarise([]byte(long))
+	if !utf8.ValidString(got) || !strings.HasSuffix(got, "…") || utf8.RuneCountInString(got) != maxBodyInAnError+1 {
+		t.Errorf("cut = %q, want %d characters, then …", got, maxBodyInAnError)
 	}
-	if got := summarise([]byte("a\x1b[2Jb")); strings.ContainsRune(got, 0x1b) {
+	if got := Summarise([]byte("a\x1b[2Jb")); strings.ContainsRune(got, 0x1b) {
 		t.Errorf("an escape left bare: %q", got)
+	}
+	// Quoting writes a control as several characters, after the cut.
+	if got := Summarise([]byte(strings.Repeat("\x1b", 300))); strings.ContainsRune(got, 0x1b) || len(got) > 8*maxBodyInAnError {
+		t.Errorf("300 escapes = %d bytes, want quoted and bounded", len(got))
 	}
 }

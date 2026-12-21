@@ -987,8 +987,8 @@ func TestCancelChainPartWayAndUntoldSaysBoth(t *testing.T) {
 	clitest.Routes(t, with("POST /teams/{id}/runs/{runID}/cancel",
 		clitest.Reply{Status: http.StatusAccepted, Body: `{"chain":"` + sessionID + `","ended":[],"called_off":0,"part_way":true,"untold":true}`}))
 	out, err := clitest.Execute(t, commands, "runs", "cancel", "platform", runID, "--chain")
-	if err == nil || !strings.Contains(out, "could not be told") {
-		t.Errorf("err %v, out:\n%s\nwant the untold note and a part-way error", err, out)
+	if err == nil || !strings.Contains(out, "could not be told") || strings.Contains(out, "will not tell it") {
+		t.Errorf("err %v, out:\n%s\nwant the untold note, no word against a resend, and a part-way error", err, out)
 	}
 }
 
