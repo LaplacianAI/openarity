@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -123,6 +124,13 @@ type asideFixture struct {
 
 // newAside is a root on a channel, busy in a call since the fixture's
 // clock began, with one steer unread.
+// asideTestMaxTokens is the fixture agent's max_tokens, and asideBigMaxTokens
+// a bigger agent's.
+const (
+	asideTestMaxTokens = 4096
+	asideBigMaxTokens  = 32000
+)
+
 func newAside(t *testing.T, model *scripted) *asideFixture {
 	t.Helper()
 	f := &asideFixture{
@@ -1071,9 +1079,6 @@ func (f *execFixture) writesWhileAsking(t *testing.T, text string) {
 	}()
 }
 
-// asideTestMaxTokens is the fixture agent's max_tokens.
-const asideTestMaxTokens = 4096
-
 // A side request asks only with room for its agent's max_tokens: a bigger
 // model needs more left before it answers beside, and is asked for that
 // much.
@@ -1084,13 +1089,13 @@ func TestASideAnswerAsksOnlyWithRoomForItsAgentsMaxTokens(t *testing.T) {
 		left int64
 		want int
 	}{
-		{"one short", asideRead + 32000 - 1, 0},
-		{"exactly enough", asideRead + 32000, 1},
+		{"one short", asideRead + asideBigMaxTokens - 1, 0},
+		{"exactly enough", asideRead + asideBigMaxTokens, 1},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			f := newAside(t, newScripted(answer(sideAnswer, 1, 1)))
-			f.a.model.MaxTokens = 32000
+			f.a.model.MaxTokens = asideBigMaxTokens
 			f.a.lines.left.Store(c.left)
 			if err := f.a.tick(t.Context()); err != nil {
 				t.Fatal(err)
@@ -1099,8 +1104,8 @@ func TestASideAnswerAsksOnlyWithRoomForItsAgentsMaxTokens(t *testing.T) {
 			if len(reqs) != c.want {
 				t.Fatalf("%d requests, want %d", len(reqs), c.want)
 			}
-			if c.want == 1 && reqs[0].Model.MaxTokens != 32000 {
-				t.Errorf("asked for %d tokens, want the agent's 32000", reqs[0].Model.MaxTokens)
+			if c.want == 1 && reqs[0].Model.MaxTokens != asideBigMaxTokens {
+				t.Errorf("asked for %d tokens, want the agent's %d", reqs[0].Model.MaxTokens, asideBigMaxTokens)
 			}
 		})
 	}
@@ -1111,6 +1116,8 @@ func TestASideAnswerAsksOnlyWithRoomForItsAgentsMaxTokens(t *testing.T) {
 func TestASideAnswerThatTimesOutIsGivenUpNotRetried(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newAside(t, newScripted(turn{block: true}))
+		var logged bytes.Buffer
+		f.a.logger = slog.New(slog.NewTextHandler(&logged, nil))
 		if err := f.a.tick(t.Context()); err == nil {
 			t.Fatal("a request that timed out said nothing went wrong")
 		}
@@ -1123,6 +1130,9 @@ func TestASideAnswerThatTimesOutIsGivenUpNotRetried(t *testing.T) {
 			t.Errorf("%d requests, after %d, said %v, marked %v, spent %v; want one, given up, nothing else",
 				n, f.a.after, f.said, f.rows.annotated, f.spent)
 		}
+		if !strings.Contains(logged.String(), "level=WARN") || !strings.Contains(logged.String(), "timed out") {
+			t.Errorf("logged %q, want a warning that it timed out", logged.String())
+		}
 	})
 }
 
@@ -1134,12 +1144,22 @@ func TestASideAnswerEndedByItsRunIsNotGivenUp(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() { done <- f.a.tick(ctx) }()
-	<-f.model.called
-	cancel()
-	if err := <-done; err == nil {
-		t.Fatal("a request the run ended said nothing went wrong")
+	select {
+	case <-f.model.called:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the side request was never made")
 	}
-	if f.a.after != 0 {
-		t.Errorf("after %d, want the message left for the run after", f.a.after)
+	cancel()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("a request the run ended said nothing went wrong")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the side request did not end with its run")
+	}
+	if f.a.after != 0 || len(f.model.requests()) != 1 || len(f.spent) != 0 {
+		t.Errorf("after %d, %d requests, spent %v; want the message left for the run after, one request, nothing counted",
+			f.a.after, len(f.model.requests()), f.spent)
 	}
 }

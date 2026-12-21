@@ -3042,6 +3042,25 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   writes the root's events through it: an event's seq is the run's last plus
   one, so a side answer writing beside a second writer could collide with it.
 
+- **A side answer may be as long as its agent's answers.**
+  - *Why.* A side answer was capped at 300 tokens. A model that reasons
+    first spent them before it wrote, the answer finished at its length,
+    and a cut answer is dropped: on staging (21 Dec 2026) a person writing
+    during a long call got no answer at all.
+  - *What.* The request asks for its agent's `max_tokens`. The budget gate
+    counts what it reads (`asideRead`) plus that `max_tokens`, against what
+    the run has left after the reserve for its own answer (up to another
+    `max_tokens`), so a run needs its `max_tokens` and that reserve to spare
+    before it asks; a tight run answers in its loop instead. At most `asidesPerRun` (5) are asked, so 5
+    × `max_tokens` is the most side answers add. The 30 s timeout is the
+    only bound on time: a request that outlasts it is given up as a cut one
+    is, its message answered by the loop, and nothing is counted, as its
+    usage never came back, and logged as a warning, so how often it happens
+    shows. The opening keeps its own 300.
+  - *Rejected.* A timeout scaled with `max_tokens`: a side answer is worth
+    having only while the run is still busy, and a longer wait mostly
+    answers what the loop is about to answer anyway.
+
 - **A resumed run's steps go on from its last.** The SDK numbers each
   execution's steps from 1 and counts `MaxSteps` per execution, so a
   resumed run showed step 1 again and got its agent's whole limit again.
@@ -3244,21 +3263,3 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
 - **Never delete error handling to raise a coverage number.** When a branch is
   untestable, say so in a comment and pin the assumption with a test that fails
   if it stops holding — see `TestTheSessionLockerWeBuildCannotFail`.
-
-- **A side answer may be as long as its agent's answers.**
-  - *Why.* A side answer was capped at 300 tokens. A model that reasons
-    first spent them before it wrote, the answer finished at its length,
-    and a cut answer is dropped: on staging (21 Dec 2026) a person writing
-    during a long call got no answer at all.
-  - *What.* The request asks for its agent's `max_tokens`. The budget gate
-    counts what it reads (`asideRead`) plus that `max_tokens`, against what
-    the run has left after the reserve for its own answer, so a run needs
-    about twice its `max_tokens` to spare before it asks; a tight run
-    answers in its loop instead. At most `asidesPerRun` (5) are asked, so 5
-    × `max_tokens` is the most side answers add. The 30 s timeout is the
-    only bound on time: a request that outlasts it is given up as a cut one
-    is, its message answered by the loop, and nothing is counted, as its
-    usage never came back. The opening keeps its own 300.
-  - *Rejected.* A timeout scaled with `max_tokens`: a side answer is worth
-    having only while the run is still busy, and a longer wait mostly
-    answers what the loop is about to answer anyway.

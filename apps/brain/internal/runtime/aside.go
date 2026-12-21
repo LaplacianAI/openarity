@@ -304,9 +304,9 @@ func (a *aside) answer(ctx context.Context, read, steers []db.UnreadSteersRow) e
 		ids[i] = st.ID
 	}
 	last := ids[len(ids)-1]
-	text, back, err := a.ask(ctx, fmt.Sprintf(asideSystem, a.run.AgentName), asidePrompt(a.run.Input, work, steers),
+	text, done, err := a.ask(ctx, fmt.Sprintf(asideSystem, a.run.AgentName), asidePrompt(a.run.Input, work, steers),
 		a.model.MaxTokens, asideTimeout, "side answer")
-	if back {
+	if done {
 		// Answered or given up from here, never asked again: a request that
 		// came back is paid for, whatever it says.
 		a.handle(read, ids)
@@ -336,8 +336,9 @@ func (a *aside) answer(ctx context.Context, read, steers []db.UnreadSteersRow) e
 // cost is the most one side request spends, as the budget counts it: what
 // it reads, and the agent's max_tokens it may write, its worst case. It is
 // checked against what the run has left after the reserve for its own
-// answer (softLines), so a run needs about twice its max_tokens to spare
-// before it asks: a tight run answers messages in its loop instead. A run
+// answer (softLines, up to another max_tokens), so a run needs its
+// max_tokens and that reserve to spare before it asks: a tight run answers
+// messages in its loop instead. A run
 // makes asidesPerRun at most, so asidesPerRun of these is the most side
 // answers add to a run's spend.
 func (a *aside) cost() int64 {
@@ -345,13 +346,13 @@ func (a *aside) cost() int64 {
 }
 
 // ask is one request beside the run's loop, with no tools: its answer as
-// reply would send it, counted as the run's spend. back is whether the
+// reply would send it, counted as the run's spend. done is whether the
 // request is done with, never to be asked again: it came back, paid for,
 // whatever it says, or ran out of its timeout and is given up. what names
 // it in errors.
 func (a *aside) ask(ctx context.Context, system, prompt string, maxTokens int, timeout time.Duration,
 	what string,
-) (text string, back bool, err error) {
+) (text string, done bool, err error) {
 	model := a.model
 	model.MaxTokens = maxTokens
 	asking, cancel := context.WithTimeout(ctx, timeout)
@@ -366,6 +367,10 @@ func (a *aside) ask(ctx context.Context, system, prompt string, maxTokens int, t
 		// slow the next tick. Its usage never came back, so nothing is
 		// counted. The run ending is not this request's timeout: it is left.
 		timedOut := errors.Is(asking.Err(), context.DeadlineExceeded) && ctx.Err() == nil
+		if timedOut {
+			// Its tokens may be billed and are not counted: say how often.
+			a.logger.WarnContext(ctx, "Side request timed out and was given up", "run", a.run.ID, "what", what, "after", timeout)
+		}
 		return "", timedOut, fmt.Errorf("asking the model for the %s: %w", what, err)
 	}
 	if err := a.spend(ctx, agent.UsageEvent{Model: model.Name, Usage: resp.Usage}); err != nil {
