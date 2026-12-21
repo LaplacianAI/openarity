@@ -88,7 +88,11 @@ type Ref struct {
 // A ScheduleView is a schedule as it is shown.
 type ScheduleView struct {
 	db.Schedule
-	SessionID uuid.UUID
+	// SessionID is where its runs run: the chat it answers in, or its own
+	// conversation. EarlierSessionID is its own, while that holds the runs
+	// from before they ran in the chat.
+	SessionID        uuid.UUID
+	EarlierSessionID *uuid.UUID
 	// SessionChannelID is the channel its conversation is on.
 	SessionChannelID *uuid.UUID
 	LastOutcome      string
@@ -225,7 +229,7 @@ func (s *Service) ListSchedules(ctx context.Context, who Who, everyone bool, sta
 	now := s.now()
 	out := make([]ScheduleView, len(rows))
 	for i, r := range rows {
-		out[i] = viewOf(r.Schedule, r.SessionID, r.SessionChannelID, r.LastOutcome, now)
+		out[i] = viewOf(r.Schedule, r.SessionID, r.EarlierSessionID, r.SessionChannelID, r.LastOutcome, now)
 	}
 	return out, nil
 }
@@ -634,7 +638,7 @@ func (s *Service) RunNow(ctx context.Context, who Who, ref Ref) (uuid.UUID, erro
 			return refuse(Conflict, "confirm this schedule before running it")
 		}
 		slot := when.Slot{ScheduledFor: now, Outcome: when.Started, Local: now.In(zoneOr(row.Timezone)).Format(when.LocalLayout)}
-		st, err := start(ctx, q, *row, l, slot, now, true)
+		st, err := start(ctx, q, *row, l, slot, now, time.Time{})
 		if errors.Is(err, errMakerHeld) {
 			return refuse(Conflict, "the person who made this schedule is being moved to another user; try again in a moment")
 		}
@@ -651,6 +655,8 @@ func (s *Service) RunNow(ctx context.Context, who Who, ref Ref) (uuid.UUID, erro
 			return refuse(Conflict, "the agent this schedule ran was deleted; choose another, or the hub, first")
 		case st.outcome == skippedCap:
 			return refuse(Limit, "this team's schedules and watchers have started %d runs in the last hour, which is its limit", l.FiresPerHour)
+		case st.outcome == skippedBusy && st.inChat:
+			return refuse(Conflict, "the schedule's agent is at work in the chat it answers in; try again when it has finished")
 		case st.outcome == skippedBusy:
 			return refuse(Conflict, "the schedule's last run is still working; try again when it has finished")
 		}
@@ -740,11 +746,11 @@ func (s *Service) view(ctx context.Context, who Who, id uuid.UUID) (ScheduleView
 	if !mine(who, row.Schedule) {
 		return ScheduleView{}, refuse(NotFound, "no such schedule")
 	}
-	return viewOf(row.Schedule, row.SessionID, row.SessionChannelID, row.LastOutcome, s.now()), nil
+	return viewOf(row.Schedule, row.SessionID, row.EarlierSessionID, row.SessionChannelID, row.LastOutcome, s.now()), nil
 }
 
-func viewOf(row db.Schedule, session uuid.UUID, channel *uuid.UUID, last string, now time.Time) ScheduleView {
-	v := ScheduleView{Schedule: row, SessionID: session, SessionChannelID: channel, LastOutcome: last}
+func viewOf(row db.Schedule, session uuid.UUID, earlier, channel *uuid.UUID, last string, now time.Time) ScheduleView {
+	v := ScheduleView{Schedule: row, SessionID: session, EarlierSessionID: earlier, SessionChannelID: channel, LastOutcome: last}
 	if row.Status != Active && row.Status != Proposed {
 		return v
 	}

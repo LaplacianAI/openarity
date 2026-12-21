@@ -115,7 +115,8 @@ func makerStuck(ctx context.Context, q *db.Queries, t trigger) (bool, error) {
 // when it may start, with the conversation it starts in.
 type gate struct {
 	outcome, pause string
-	// busy is its last run still working: a schedule skips the time, a
+	// busy is its agent still at work where it runs, or the chat it answers
+	// in held: a schedule waits within its grace and then skips the time, a
 	// watcher holds the change.
 	busy bool
 	// makerBusy is its maker's user held by a bind moving their sender,
@@ -123,13 +124,17 @@ type gate struct {
 	// shortly, a watcher holds the change as it does for a busy run.
 	makerBusy bool
 	session   db.Session
+	// inChat is a session that is the chat's own, shared with the people in
+	// it, rather than the trigger's own, which only it writes in.
+	inChat bool
 }
 
 // gateOf runs the checks every run a trigger starts passes, in order, as a
 // schedule's fire and a watcher's change both do: the maker may still start
 // runs (D9) and post where a group reads it, its agent is still there (and
 // is held until the run names it), the team is under its hourly cap (D7),
-// and its last run has finished (D5). It takes the team's trigger lock for
+// and its agent is not at work where it runs (D5): the chat it answers in
+// (chatOf), or its own conversation. It takes the team's trigger lock for
 // the cap, and holds it, with the trigger's row, for the busy check after.
 func gateOf(ctx context.Context, q *db.Queries, t trigger, l Limits, now time.Time) (gate, error) {
 	if t.maker == nil {
@@ -188,18 +193,77 @@ func gateOf(ctx context.Context, q *db.Queries, t trigger, l Limits, now time.Ti
 	if int(ran) >= l.FiresPerHour {
 		return gate{outcome: skippedCap}, nil
 	}
-	// ActiveSessionRun is read under the session's lock elsewhere; here the
-	// trigger's row and the team's trigger lock are held instead, and they
-	// are enough. Nobody writes in a trigger's conversation, and a run
-	// finishing there ends and makes its follow-up in one commit, so while
-	// one works this always sees a working run: the old one or its
-	// follow-up. runs_one_writer then never refuses the run this starts.
-	if _, err := q.ActiveSessionRun(ctx, session.ID); err == nil {
-		return gate{busy: true, session: session}, nil
-	} else if !errors.Is(err, pgx.ErrNoRows) {
-		return gate{}, fmt.Errorf("check the %s's last run: %w", t.noun, err)
+	chat, found, err := chatOf(ctx, q, t, session)
+	if err != nil {
+		return gate{}, err
 	}
-	return gate{session: session}, nil
+	if !found {
+		// ActiveSessionRun is read under the session's lock elsewhere; here
+		// the trigger's row and the team's trigger lock are held instead,
+		// and they are enough. Nobody writes in a trigger's own
+		// conversation, and a run finishing there ends and makes its
+		// follow-up in one commit, so while one works this always sees a
+		// working run: the old one or its follow-up. runs_one_writer then
+		// never refuses the run this starts.
+		if _, err := q.ActiveSessionRun(ctx, session.ID); err == nil {
+			return gate{busy: true, session: session}, nil
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			return gate{}, fmt.Errorf("check the %s's last run: %w", t.noun, err)
+		}
+		return gate{session: session}, nil
+	}
+	// The chat's conversation is taken without waiting: the trigger's row is
+	// held, and a delivery or a run finishing there may wait on it (a fired
+	// run's end counts on its schedule). One held is busy. Taken, its
+	// agent's run there is read under its lock, as the gateway reads it; only
+	// its own agent's counts, as each agent has a transcript of its own.
+	if _, err := q.TryLockSession(ctx, chat.ID); errors.Is(err, pgx.ErrNoRows) {
+		return gate{busy: true, session: chat, inChat: true}, nil
+	} else if err != nil {
+		return gate{}, fmt.Errorf("take the chat the %s answers in: %w", t.noun, err)
+	}
+	agent := t.agent
+	if t.hub {
+		agent = nil
+	}
+	if _, err := q.ActiveAgentRun(ctx, db.ActiveAgentRunParams{SessionID: chat.ID, AgentID: agent, TeamID: t.team}); err == nil {
+		return gate{busy: true, session: chat, inChat: true}, nil
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return gate{}, fmt.Errorf("check the %s's agent in its chat: %w", t.noun, err)
+	}
+	return gate{session: chat, inChat: true}, nil
+}
+
+// chatOf is the open conversation of the chat a trigger answers in, where its
+// runs start, so a person's reply to what it posts is in the conversation
+// that posted it: found by its own conversation's channel and ref, or opened
+// as a message there would open it. A direct conversation or a chat is
+// opened when none is; a channel's top level only joins one already there (a
+// Telegram or WhatsApp group's), as on Slack each post starts a thread of
+// its own and the top level has no conversation. false is its own, on the
+// dashboard or a Slack channel's top level.
+func chatOf(ctx context.Context, q *db.Queries, t trigger, own db.Session) (db.Session, bool, error) {
+	chat, err := q.GetTriggerChat(ctx, db.GetTriggerChatParams{Own: own.ID, Target: t.target})
+	if err == nil {
+		return chat, true, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return db.Session{}, false, fmt.Errorf("find the chat the %s answers in: %w", t.noun, err)
+	}
+	if (t.target != TargetChat && t.target != TargetDirect) || own.ChannelID == nil || own.ProviderRef == nil {
+		return db.Session{}, false, nil
+	}
+	chat, err = q.OpenChat(ctx, db.OpenChatParams{
+		TeamID: own.TeamID, ChannelID: *own.ChannelID, ProviderRef: *own.ProviderRef, Kind: own.Kind, UserID: own.UserID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		// Opened meanwhile by a message: that one is the chat's.
+		chat, err = q.GetTriggerChat(ctx, db.GetTriggerChatParams{Own: own.ID, Target: t.target})
+	}
+	if err != nil {
+		return db.Session{}, false, fmt.Errorf("open the chat the %s answers in: %w", t.noun, err)
+	}
+	return chat, true, nil
 }
 
 // tryHoldUser takes a key share on a user without waiting, for a path that

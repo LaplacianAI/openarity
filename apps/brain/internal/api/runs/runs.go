@@ -62,6 +62,7 @@ type Store interface {
 	ListRunsBySession(ctx context.Context, arg db.ListRunsBySessionParams) ([]db.Run, error)
 	ListRunsByTeam(ctx context.Context, arg db.ListRunsByTeamParams) ([]db.Run, error)
 	ListRunDelegates(ctx context.Context, runIDs []uuid.UUID) ([]db.ListRunDelegatesRow, error)
+	RunTriggers(ctx context.Context, runIDs []uuid.UUID) ([]db.RunTriggersRow, error)
 	ListRunReplies(ctx context.Context, runIDs []uuid.UUID) ([]db.ListRunRepliesRow, error)
 	// StartRun creates the run, or, when a run is already working in the
 	// session, hands it the input as a steer and returns that run: a run whose
@@ -421,9 +422,18 @@ func (h *handler) writeRuns(ctx context.Context, w http.ResponseWriter, u *auth.
 		api.Fail(w, h.logger, u, "failed to read the runs' replies", err)
 		return
 	}
+	started, err := h.triggersOf(ctx, shown)
+	if err != nil {
+		api.Fail(w, h.logger, u, "failed to read what started the runs", err)
+		return
+	}
 	page, err := api.MapPage(rows, limit,
 		func(row db.Run) any { return runCursor{CreatedAt: row.CreatedAt, ID: row.ID} },
-		func(row db.Run) run { return view(row, by[row.ID], replies[row.ID]) },
+		func(row db.Run) run {
+			out := view(row, by[row.ID], replies[row.ID])
+			out.Trigger = started[row.ID]
+			return out
+		},
 	)
 	if err != nil {
 		api.Fail(w, h.logger, u, "failed to page runs", err)
@@ -551,7 +561,35 @@ func (h *handler) one(ctx context.Context, row db.Run) (run, error) {
 	if out.Chain, out.HandedOverBy, err = h.chainOf(ctx, row); err != nil {
 		return run{}, err
 	}
+	started, err := h.triggersOf(ctx, []db.Run{row})
+	if err != nil {
+		return run{}, err
+	}
+	out.Trigger = started[row.ID]
 	return out, nil
+}
+
+// triggersOf is the schedule or watcher that started each of rows, for
+// those one did: only a top-level run can have been.
+func (h *handler) triggersOf(ctx context.Context, rows []db.Run) (map[uuid.UUID]*runTrigger, error) {
+	var ids []uuid.UUID
+	for _, r := range rows {
+		if r.ParentRunID == nil {
+			ids = append(ids, r.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	found, err := h.store.RunTriggers(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	by := make(map[uuid.UUID]*runTrigger, len(found))
+	for _, t := range found {
+		by[t.RunID] = &runTrigger{Kind: t.Kind, ID: t.ID, Name: t.Name}
+	}
+	return by, nil
 }
 
 // chainOf is the chain a run is in and who handed it over, for one run's

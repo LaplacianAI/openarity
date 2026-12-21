@@ -60,7 +60,7 @@ func (b *Builder) memorySession(ctx context.Context, run db.Run, settings db.Tea
 	if !isTopLevel(run) || run.Builder || !settings.Memory {
 		return nil, nil
 	}
-	sess, err := b.store.GetMemorySession(ctx, db.GetMemorySessionParams{TeamID: run.TeamID, ID: run.SessionID})
+	sess, err := b.store.GetMemorySession(ctx, db.GetMemorySessionParams{TeamID: run.TeamID, ID: run.SessionID, RunID: &run.ID})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}

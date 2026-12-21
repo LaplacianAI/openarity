@@ -7,11 +7,12 @@
 -- answer a channel, or whose session came from none, inserts nothing and the
 -- caller gets pgx.ErrNoRows. So does a custom channel with no reply URL: it
 -- takes messages in and has nowhere to post back to, and a reply written for
--- it could only be given up.
+-- it could only be given up. A run a schedule or a watcher started read no
+-- message, though it shares its chat's conversation: it quotes none.
 -- name: InsertReply :one
 INSERT INTO replies (team_id, run_id, session_id, channel_id, in_reply_to, kind, text)
 SELECT r.team_id, r.id, r.session_id, s.channel_id,
-       (SELECT m.id FROM messages m WHERE m.session_id = r.session_id AND NOT m.answer
+       (SELECT m.id FROM messages m WHERE m.session_id = r.session_id AND NOT m.answer AND NOT run_fired(r.id)
           AND (sqlc.narg('unread_since')::timestamptz IS NULL OR m.received_at < sqlc.narg('unread_since')::timestamptz)
         ORDER BY m.received_at DESC, m.id DESC LIMIT 1),
        sqlc.arg('kind')::text, sqlc.arg('text')::text
@@ -177,11 +178,12 @@ SELECT COALESCE((
 -- later asks again, and a park written twice is one prompt. Only a top-level
 -- run answers a channel; one whose session came from none, or a custom
 -- channel with no reply URL (nowhere to post), inserts nothing.
--- It answers the newest message the run read, as its answer will.
+-- It answers the newest message the run read, as its answer will; a fired
+-- run's root read none (InsertReply).
 -- name: InsertApprovalPrompt :execrows
 INSERT INTO replies (team_id, run_id, session_id, channel_id, in_reply_to, kind, text, event_seq, detail)
 SELECT r.team_id, r.id, r.session_id, s.channel_id,
-       (SELECT m.id FROM messages m WHERE m.session_id = r.session_id
+       (SELECT m.id FROM messages m WHERE m.session_id = r.session_id AND NOT run_fired(r.root_run_id)
         ORDER BY m.received_at DESC, m.id DESC LIMIT 1),
        'approval', sqlc.arg('text')::text, sqlc.arg('event_seq')::integer, sqlc.arg('detail')::jsonb
 FROM runs r
@@ -289,9 +291,9 @@ ON CONFLICT (run_id, event_seq) WHERE event_seq IS NOT NULL DO NOTHING;
 
 -- Whether a run can tell its person something while it works (reply), and
 -- how: its tree answers a person's message, on the dashboard or the API's
--- stream, or on a channel it can post to. A schedule's or a watcher's
--- conversation answers nobody who is waiting, so it says no; a delegate
--- answers as its root does. streamed is a conversation read on its stream,
+-- stream, or on a channel it can post to. A schedule's or a watcher's run
+-- answers nobody who is waiting, in its own conversation or in the chat it
+-- shares, so it says no; a delegate answers as its root does. streamed is a conversation read on its stream,
 -- whose event is the delivery. asks is whether it can ask its person
 -- something and wait (ask): the same, a schedule's or a watcher's included,
 -- whose owner is asked in the chat it posts to; but not one in its own
@@ -300,7 +302,7 @@ ON CONFLICT (run_id, event_seq) WHERE event_seq IS NOT NULL DO NOTHING;
 -- no_channel is a conversation the API or the CLI began: read on its stream,
 -- with no chat to tap a choice in.
 -- name: GetReplyReach :one
-SELECT (s.schedule_id IS NULL AND s.watcher_id IS NULL
+SELECT (s.schedule_id IS NULL AND s.watcher_id IS NULL AND NOT run_fired(root.id)
         AND (s.channel_id IS NULL OR ch.provider = 'dashboard'
              OR (root.reply_to_channel AND (ch.provider <> 'custom' OR ch.reply_url IS NOT NULL))))::bool AS answers,
        (s.channel_id IS NULL OR ch.provider = 'dashboard')::bool AS streamed,

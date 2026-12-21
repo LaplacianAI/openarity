@@ -436,11 +436,17 @@ func (q *Queries) GetWatchTarget(ctx context.Context, id uuid.UUID) (WatchTarget
 }
 
 const getWatcherView = `-- name: GetWatcherView :one
-SELECT w.id, w.team_id, w.created_by, w.agent_id, w.hub, w.name, w.objective, w.source, w.target_id, w.selector, w.hook_id, w.every_seconds, w.cooldown_seconds, w.state, w.status, w.paused_reason, w.deleted_at, w.next_check_at, w.last_run_at, w.consecutive_failures, w.proposed_run, w.proposed_in, w.created_at, w.updated_at, w.target, w.target_label, w.proposed_at, w.pending, w.pending_run, w.pending_in, w.pending_at, w.yes_code, ss.id AS session_id, ss.channel_id AS session_channel_id,
+SELECT w.id, w.team_id, w.created_by, w.agent_id, w.hub, w.name, w.objective, w.source, w.target_id, w.selector, w.hook_id, w.every_seconds, w.cooldown_seconds, w.state, w.status, w.paused_reason, w.deleted_at, w.next_check_at, w.last_run_at, w.consecutive_failures, w.proposed_run, w.proposed_in, w.created_at, w.updated_at, w.target, w.target_label, w.proposed_at, w.pending, w.pending_run, w.pending_in, w.pending_at, w.yes_code, coalesce(trigger_chat(ss.id, w.target), ss.id)::uuid AS session_id,
+       ss.channel_id AS session_channel_id,
+       -- Its own conversation, while it holds runs from before its runs moved
+       -- to the chat it answers in.
+       es.id AS earlier_session_id,
        coalesce(t.url, '')::text AS url,
        coalesce(lc.outcome, '')::text AS last_outcome, lc.checked_at AS last_checked_at
 FROM watchers w
 JOIN sessions ss ON ss.watcher_id = w.id
+LEFT JOIN sessions es ON es.id = ss.id AND trigger_chat(ss.id, w.target) IS NOT NULL
+                     AND EXISTS (SELECT 1 FROM runs er WHERE er.session_id = ss.id)
 LEFT JOIN watch_targets t ON t.id = w.target_id
 LEFT JOIN watcher_checks lc ON lc.id = (
     SELECT c.id FROM watcher_checks c WHERE c.watcher_id = w.id ORDER BY c.checked_at DESC, c.id DESC LIMIT 1)
@@ -456,6 +462,7 @@ type GetWatcherViewRow struct {
 	Watcher          Watcher
 	SessionID        uuid.UUID
 	SessionChannelID *uuid.UUID
+	EarlierSessionID *uuid.UUID
 	Url              string
 	LastOutcome      string
 	LastCheckedAt    *time.Time
@@ -501,6 +508,7 @@ func (q *Queries) GetWatcherView(ctx context.Context, arg GetWatcherViewParams) 
 		&i.Watcher.YesCode,
 		&i.SessionID,
 		&i.SessionChannelID,
+		&i.EarlierSessionID,
 		&i.Url,
 		&i.LastOutcome,
 		&i.LastCheckedAt,
@@ -706,7 +714,7 @@ func (q *Queries) ListWatcherChecks(ctx context.Context, arg ListWatcherChecksPa
 }
 
 const listWatcherNews = `-- name: ListWatcherNews :many
-SELECT c.watcher_id, w.name, ss.id AS session_id, c.checked_at, c.outcome, c.run_id
+SELECT c.watcher_id, w.name, coalesce(trigger_chat(ss.id, w.target), ss.id)::uuid AS session_id, c.checked_at, c.outcome, c.run_id
 FROM watcher_checks c
 JOIN watchers w ON w.id = c.watcher_id
 JOIN sessions ss ON ss.watcher_id = w.id
@@ -765,11 +773,17 @@ func (q *Queries) ListWatcherNews(ctx context.Context, arg ListWatcherNewsParams
 }
 
 const listWatcherViews = `-- name: ListWatcherViews :many
-SELECT w.id, w.team_id, w.created_by, w.agent_id, w.hub, w.name, w.objective, w.source, w.target_id, w.selector, w.hook_id, w.every_seconds, w.cooldown_seconds, w.state, w.status, w.paused_reason, w.deleted_at, w.next_check_at, w.last_run_at, w.consecutive_failures, w.proposed_run, w.proposed_in, w.created_at, w.updated_at, w.target, w.target_label, w.proposed_at, w.pending, w.pending_run, w.pending_in, w.pending_at, w.yes_code, ss.id AS session_id, ss.channel_id AS session_channel_id,
+SELECT w.id, w.team_id, w.created_by, w.agent_id, w.hub, w.name, w.objective, w.source, w.target_id, w.selector, w.hook_id, w.every_seconds, w.cooldown_seconds, w.state, w.status, w.paused_reason, w.deleted_at, w.next_check_at, w.last_run_at, w.consecutive_failures, w.proposed_run, w.proposed_in, w.created_at, w.updated_at, w.target, w.target_label, w.proposed_at, w.pending, w.pending_run, w.pending_in, w.pending_at, w.yes_code, coalesce(trigger_chat(ss.id, w.target), ss.id)::uuid AS session_id,
+       ss.channel_id AS session_channel_id,
+       -- Its own conversation, while it holds runs from before its runs moved
+       -- to the chat it answers in.
+       es.id AS earlier_session_id,
        coalesce(t.url, '')::text AS url,
        coalesce(lc.outcome, '')::text AS last_outcome, lc.checked_at AS last_checked_at
 FROM watchers w
 JOIN sessions ss ON ss.watcher_id = w.id
+LEFT JOIN sessions es ON es.id = ss.id AND trigger_chat(ss.id, w.target) IS NOT NULL
+                     AND EXISTS (SELECT 1 FROM runs er WHERE er.session_id = ss.id)
 LEFT JOIN watch_targets t ON t.id = w.target_id
 LEFT JOIN watcher_checks lc ON lc.id = (
     SELECT c.id FROM watcher_checks c WHERE c.watcher_id = w.id ORDER BY c.checked_at DESC, c.id DESC LIMIT 1)
@@ -797,6 +811,7 @@ type ListWatcherViewsRow struct {
 	Watcher          Watcher
 	SessionID        uuid.UUID
 	SessionChannelID *uuid.UUID
+	EarlierSessionID *uuid.UUID
 	Url              string
 	LastOutcome      string
 	LastCheckedAt    *time.Time
@@ -857,6 +872,7 @@ func (q *Queries) ListWatcherViews(ctx context.Context, arg ListWatcherViewsPara
 			&i.Watcher.YesCode,
 			&i.SessionID,
 			&i.SessionChannelID,
+			&i.EarlierSessionID,
 			&i.Url,
 			&i.LastOutcome,
 			&i.LastCheckedAt,

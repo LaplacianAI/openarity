@@ -11395,7 +11395,16 @@ components:
         session_id:
           type: string
           format: uuid
-          description: The conversation its runs answer in.
+          description: |
+            The conversation its runs run in: the chat it answers in, so a
+            person's reply to what it posts is in the same conversation, or
+            its own (on the dashboard, or at a Slack channel's top level).
+        earlier_session_id:
+          type: string
+          format: uuid
+          description: |
+            Its own conversation, which holds its runs from before they ran in
+            the chat it answers in; absent when there are none.
         status:
           type: string
           enum: [proposed, active, paused, done, deleted]
@@ -11740,6 +11749,11 @@ components:
         session_id:
           type: string
           format: uuid
+          description: The conversation its runs run in, as a schedule's `session_id`.
+        earlier_session_id:
+          type: string
+          format: uuid
+          description: Its own conversation, as a schedule's `earlier_session_id`.
         status:
           type: string
           description: One of `proposed`, `waiting_secret`, `active`, `paused` or `deleted`.
@@ -12181,6 +12195,19 @@ components:
             part_way unset, a stop sent again has nothing left to stop (409)
             and tells it nothing
 
+    RunTrigger:
+      type: object
+      required: [kind, id, name]
+      properties:
+        kind:
+          type: string
+          enum: [schedule, watcher]
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          description: The schedule's or watcher's name as it was when read.
     Run:
       type: object
       required:
@@ -12232,6 +12259,9 @@ components:
         handed_over_by:
           $ref: "#/components/schemas/HandedOverBy"
           description: The run whose reply handed this one the work, on a single run's read only; absent when none did.
+        trigger:
+          $ref: "#/components/schemas/RunTrigger"
+          description: The schedule or watcher that started the run; absent for a run a person or an agent started.
         parent_run_id:
           type: string
           format: uuid

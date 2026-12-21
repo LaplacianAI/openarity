@@ -295,6 +295,11 @@ func (s *fakeStore) ListRunsBySession(_ context.Context, arg db.ListRunsBySessio
 // direct children, each once, in the order the run first handed them work.
 // Which rows that reads is the query's, tested against Postgres; here the
 // question is what the handler asked and what it did with the answer.
+// RunTriggers: the fake's runs were started by people.
+func (s *fakeStore) RunTriggers(context.Context, []uuid.UUID) ([]db.RunTriggersRow, error) {
+	return nil, nil
+}
+
 func (s *fakeStore) ListRunDelegates(_ context.Context, ids []uuid.UUID) ([]db.ListRunDelegatesRow, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

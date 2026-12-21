@@ -133,7 +133,11 @@ func probeRun(ctx context.Context, q *db.Queries, r ToolRun) (heldRun, string, e
 	if err != nil {
 		return t, "", fmt.Errorf("read the run's conversation: %w", err)
 	}
-	if ss.ScheduleID != nil || ss.WatcherID != nil {
+	fired, err := q.RunFired(ctx, r.Run)
+	if err != nil {
+		return t, "", fmt.Errorf("read whether a schedule or watcher started the run: %w", err)
+	}
+	if fired || ss.ScheduleID != nil || ss.WatcherID != nil {
 		return t, "a run a schedule or watcher started proposes no more of either", nil
 	}
 	// A conversation on no channel, or on the dashboard, has here as a

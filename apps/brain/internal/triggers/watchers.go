@@ -72,7 +72,9 @@ func (p WatcherPatch) changesWhatItDoes() bool {
 // only in the answer that made or rolled it.
 type WatcherView struct {
 	db.Watcher
+	// SessionID and EarlierSessionID are as ScheduleView's.
 	SessionID        uuid.UUID
+	EarlierSessionID *uuid.UUID
 	SessionChannelID *uuid.UUID
 	URL              string
 	LastOutcome      string
@@ -297,7 +299,7 @@ func (s *Service) ListWatchers(ctx context.Context, who Who, everyone bool, stat
 	out := make([]WatcherView, len(rows))
 	for i, r := range rows {
 		out[i] = WatcherView{
-			Watcher: r.Watcher, SessionID: r.SessionID, SessionChannelID: r.SessionChannelID,
+			Watcher: r.Watcher, SessionID: r.SessionID, EarlierSessionID: r.EarlierSessionID, SessionChannelID: r.SessionChannelID,
 			URL: r.Url, LastOutcome: r.LastOutcome, LastCheckedAt: r.LastCheckedAt,
 		}
 	}
@@ -740,7 +742,7 @@ func (s *Service) watcherView(ctx context.Context, who Who, id uuid.UUID) (Watch
 		return WatcherView{}, refuse(NotFound, "no such watcher")
 	}
 	return WatcherView{
-		Watcher: r.Watcher, SessionID: r.SessionID, SessionChannelID: r.SessionChannelID,
+		Watcher: r.Watcher, SessionID: r.SessionID, EarlierSessionID: r.EarlierSessionID, SessionChannelID: r.SessionChannelID,
 		URL: r.Url, LastOutcome: r.LastOutcome, LastCheckedAt: r.LastCheckedAt,
 	}, nil
 }

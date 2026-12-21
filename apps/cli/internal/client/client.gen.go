@@ -1554,6 +1554,24 @@ func (e RunStatus) Valid() bool {
 	}
 }
 
+// Defines values for RunTriggerKind.
+const (
+	RunTriggerKindSchedule RunTriggerKind = "schedule"
+	RunTriggerKindWatcher  RunTriggerKind = "watcher"
+)
+
+// Valid indicates whether the value is a known member of the RunTriggerKind enum.
+func (e RunTriggerKind) Valid() bool {
+	switch e {
+	case RunTriggerKindSchedule:
+		return true
+	case RunTriggerKindWatcher:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SandboxProvider.
 const (
 	SandboxProviderDaytona  SandboxProvider = "daytona"
@@ -4975,6 +4993,9 @@ type Run struct {
 	// Examples: 2000000
 	TokenBudget int64 `json:"token_budget" yaml:"token_budget"`
 
+	// Trigger The schedule or watcher that started the run; absent for a run a person or an agent started.
+	Trigger *RunTrigger `json:"trigger,omitempty" yaml:"trigger,omitempty"`
+
 	// WaitingFor What a `waiting` run waits for: a person's approval, the person's
 	// answer to a question, room in the sandbox, or its delegates
 	// working in the background. Null for a run that is not waiting.
@@ -5116,6 +5137,18 @@ type RunRequest struct {
 // nothing, and carries on when that comes (`waiting_for` says which);
 // the other three are final.
 type RunStatus string
+
+// RunTrigger defines model for RunTrigger.
+type RunTrigger struct {
+	ID   openapi_types.UUID `json:"id" yaml:"id"`
+	Kind RunTriggerKind     `json:"kind" yaml:"kind"`
+
+	// Name The schedule's or watcher's name as it was when read.
+	Name string `json:"name" yaml:"name"`
+}
+
+// RunTriggerKind defines model for RunTrigger.Kind.
+type RunTriggerKind string
 
 // Said defines model for Said.
 type Said struct {
@@ -5343,6 +5376,10 @@ type Schedule struct {
 	// CreatedBy Whom it runs as. Absent once they have left.
 	CreatedBy *openapi_types.UUID `json:"created_by,omitempty" yaml:"created_by,omitempty"`
 
+	// EarlierSessionID Its own conversation, which holds its runs from before they ran in
+	// the chat it answers in; absent when there are none.
+	EarlierSessionID *openapi_types.UUID `json:"earlier_session_id,omitempty" yaml:"earlier_session_id,omitempty"`
+
 	// Hub Whether the team's hub answers, rather than an agent.
 	Hub         bool               `json:"hub" yaml:"hub"`
 	ID          openapi_types.UUID `json:"id" yaml:"id"`
@@ -5363,7 +5400,9 @@ type Schedule struct {
 	// deleted, until another or the hub is chosen.
 	PausedReason *SchedulePausedReason `json:"paused_reason,omitempty" yaml:"paused_reason,omitempty"`
 
-	// SessionID The conversation its runs answer in.
+	// SessionID The conversation its runs run in: the chat it answers in, so a
+	// person's reply to what it posts is in the same conversation, or
+	// its own (on the dashboard, or at a Slack channel's top level).
 	SessionID openapi_types.UUID `json:"session_id" yaml:"session_id"`
 
 	// Status `proposed` waits for its maker to confirm what an agent proposed;
@@ -6425,7 +6464,10 @@ type Watcher struct {
 	CooldownSeconds int32               `json:"cooldown_seconds" yaml:"cooldown_seconds"`
 	CreatedAt       time.Time           `json:"created_at" yaml:"created_at"`
 	CreatedBy       *openapi_types.UUID `json:"created_by,omitempty" yaml:"created_by,omitempty"`
-	EverySeconds    *int32              `json:"every_seconds,omitempty" yaml:"every_seconds,omitempty"`
+
+	// EarlierSessionID Its own conversation, as a schedule's `earlier_session_id`.
+	EarlierSessionID *openapi_types.UUID `json:"earlier_session_id,omitempty" yaml:"earlier_session_id,omitempty"`
+	EverySeconds     *int32              `json:"every_seconds,omitempty" yaml:"every_seconds,omitempty"`
 
 	// HookURL A webhook watcher's URL, on the webhook listener's public
 	// address; absent when the brain has none.
@@ -6451,7 +6493,9 @@ type Watcher struct {
 	Secret *string `json:"secret,omitempty" yaml:"secret,omitempty"`
 
 	// Selector The CSS selector whose text a web_page watcher compares; absent is the page's whole text.
-	Selector  *string            `json:"selector,omitempty" yaml:"selector,omitempty"`
+	Selector *string `json:"selector,omitempty" yaml:"selector,omitempty"`
+
+	// SessionID The conversation its runs run in, as a schedule's `session_id`.
 	SessionID openapi_types.UUID `json:"session_id" yaml:"session_id"`
 
 	// Source One of `web_page`, `feed` or `webhook`.

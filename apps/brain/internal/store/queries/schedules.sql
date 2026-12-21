@@ -103,22 +103,34 @@ RETURNING *;
 
 -- A schedule as it is shown: with its conversation and what its newest fire did.
 -- name: GetScheduleView :one
-SELECT sqlc.embed(s), ss.id AS session_id, ss.channel_id AS session_channel_id,
+SELECT sqlc.embed(s), coalesce(trigger_chat(ss.id, s.target), ss.id)::uuid AS session_id,
+       ss.channel_id AS session_channel_id,
+       -- Its own conversation, while it holds runs from before its runs moved
+       -- to the chat it answers in.
+       es.id AS earlier_session_id,
        coalesce((SELECT f.outcome FROM schedule_fires f WHERE f.schedule_id = s.id
                  ORDER BY f.scheduled_for DESC LIMIT 1), '')::text AS last_outcome
 FROM schedules s
 JOIN sessions ss ON ss.schedule_id = s.id
+LEFT JOIN sessions es ON es.id = ss.id AND trigger_chat(ss.id, s.target) IS NOT NULL
+                     AND EXISTS (SELECT 1 FROM runs er WHERE er.session_id = ss.id)
 WHERE s.id = sqlc.arg('id') AND s.team_id = sqlc.arg('team_id');
 
 -- A team's schedules, newest first, a page at a time. Only the viewer's own
 -- unless everyone's is asked for by one who may see them; deleted ones only
 -- when asked for by status.
 -- name: ListScheduleViews :many
-SELECT sqlc.embed(s), ss.id AS session_id, ss.channel_id AS session_channel_id,
+SELECT sqlc.embed(s), coalesce(trigger_chat(ss.id, s.target), ss.id)::uuid AS session_id,
+       ss.channel_id AS session_channel_id,
+       -- Its own conversation, while it holds runs from before its runs moved
+       -- to the chat it answers in.
+       es.id AS earlier_session_id,
        coalesce((SELECT f.outcome FROM schedule_fires f WHERE f.schedule_id = s.id
                  ORDER BY f.scheduled_for DESC LIMIT 1), '')::text AS last_outcome
 FROM schedules s
 JOIN sessions ss ON ss.schedule_id = s.id
+LEFT JOIN sessions es ON es.id = ss.id AND trigger_chat(ss.id, s.target) IS NOT NULL
+                     AND EXISTS (SELECT 1 FROM runs er WHERE er.session_id = ss.id)
 WHERE s.team_id = sqlc.arg('team_id')
   AND (sqlc.arg('everyone')::bool OR s.created_by = sqlc.arg('viewer')::uuid)
   AND (CASE WHEN cardinality(sqlc.arg('statuses')::text[]) = 0 THEN s.status <> 'deleted'
@@ -182,13 +194,12 @@ SELECT
         AND c.checked_at > sqlc.arg('now')::timestamptz - interval '1 hour')
     )::int AS runs;
 
--- A run a schedule or a watcher starts: in its own conversation, as its maker,
--- by its agent or the hub. Nothing is asked of it by a message, so it names
--- none. A session that is no trigger's, or an agent that is not the team's,
--- inserts nothing. The firer asks ActiveSessionRun first, holding the
--- trigger, and fires only when no run works there. Nothing else starts a run
--- in a trigger's conversation but a follow-up of one working there, which
--- that check sees, so runs_one_writer never refuses this.
+-- A run a schedule or a watcher starts: in the conversation gateOf gave it
+-- (its own, or the chat it answers in), as its maker, by its agent or the
+-- hub. Nothing is asked of it by a message, so it names none. An agent that
+-- is not the team's inserts nothing. gateOf found its agent idle there under
+-- the conversation's lock, or the trigger's own (see gateOf), so
+-- runs_one_writer never refuses this.
 -- name: CreateTriggeredRun :one
 INSERT INTO runs (id, team_id, session_id, root_run_id, agent_id, agent_name, user_id, input,
                   token_budget, hub, builder, reply_to_channel, transcript)
@@ -205,9 +216,54 @@ LEFT JOIN agents a ON a.team_id = ss.team_id
                   AND a.id = CASE WHEN sqlc.arg('hub')::bool THEN ts.hub_agent_id
                                   ELSE sqlc.narg('agent_id')::uuid END
 WHERE ss.id = sqlc.arg('session_id') AND ss.team_id = sqlc.arg('team_id')
-  AND (ss.schedule_id IS NOT NULL OR ss.watcher_id IS NOT NULL)
   AND (sqlc.arg('hub')::bool OR a.id IS NOT NULL)
 RETURNING *;
+
+-- The open conversation of the chat a trigger answers in (trigger_chat), or
+-- no row: its own conversation is where it runs.
+-- name: GetTriggerChat :one
+SELECT * FROM sessions WHERE id = trigger_chat(sqlc.arg('own')::uuid, sqlc.arg('target')::text);
+
+-- A chat's open conversation, opened for a schedule or a watcher about to
+-- answer in it, as a message arriving there would open it (EnsureSession):
+-- the chat's kind and person, and no agent, so whoever the chat's bot speaks
+-- for answers the person's reply. No row is one opened meanwhile by another
+-- transaction, which GetTriggerChat then finds.
+-- name: OpenChat :one
+INSERT INTO sessions (team_id, channel_id, provider_ref, kind, user_id)
+VALUES (sqlc.arg('team_id')::uuid, sqlc.arg('channel_id')::uuid, sqlc.arg('provider_ref')::text,
+        sqlc.arg('kind')::text, sqlc.narg('user_id')::uuid)
+ON CONFLICT (channel_id, provider_ref) WHERE status = 'open' AND schedule_id IS NULL AND watcher_id IS NULL
+DO NOTHING
+RETURNING *;
+
+-- A conversation taken for the rest of the transaction, without waiting: no
+-- row is one another transaction holds (a message being delivered, a run
+-- finishing), or one gone. For a schedule's fire, which holds the schedule's
+-- row and so must never wait on anything a delivery holds.
+-- name: TryLockSession :one
+SELECT id FROM sessions WHERE id = $1 FOR UPDATE SKIP LOCKED;
+
+-- A fire put off because the chat it answers in is busy: tried again at
+-- retry_at for the same time, counted as nothing, within its grace.
+-- name: DeferBusyFire :exec
+UPDATE schedules SET retry_at = sqlc.arg('retry_at')::timestamptz, updated_at = now()
+WHERE id = sqlc.arg('id') AND status = 'active';
+
+-- What started each of these runs, for those a schedule or a watcher did.
+-- name: RunTriggers :many
+SELECT f.run_id::uuid AS run_id, 'schedule'::text AS kind, s.id, s.name
+FROM schedule_fires f JOIN schedules s ON s.id = f.schedule_id
+WHERE f.run_id = ANY(sqlc.arg('run_ids')::uuid[])
+UNION ALL
+SELECT c.run_id::uuid, 'watcher', w.id, w.name
+FROM watcher_checks c JOIN watchers w ON w.id = c.watcher_id
+WHERE c.run_id = ANY(sqlc.arg('run_ids')::uuid[]);
+
+-- Whether a schedule or a watcher started this run: its follow-up, which
+-- answers what a person wrote meanwhile, is the person's.
+-- name: RunFired :one
+SELECT run_fired(sqlc.arg('run_id')::uuid)::bool AS fired;
 
 -- How a fired run ended, on its fire, once: only a fire still waiting on its
 -- run takes it. No row is a run no schedule started, or an end already
@@ -280,7 +336,7 @@ LIMIT sqlc.arg('page_size');
 -- it answers, and what was answered in a conversation of its own, where
 -- nobody else would see it. A silent run tells nobody.
 -- name: ListScheduleNews :many
-SELECT f.schedule_id, s.name, ss.id AS session_id, f.scheduled_for, f.fired_at, f.outcome, f.run_id
+SELECT f.schedule_id, s.name, coalesce(trigger_chat(ss.id, s.target), ss.id)::uuid AS session_id, f.scheduled_for, f.fired_at, f.outcome, f.run_id
 FROM schedule_fires f
 JOIN schedules s ON s.id = f.schedule_id
 JOIN sessions ss ON ss.schedule_id = s.id

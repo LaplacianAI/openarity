@@ -296,9 +296,10 @@ func TestPlacesComeAPageAtATime(t *testing.T) {
 	}
 }
 
-// A schedule answering in a chat shares the chat's channel and ref, and a
-// person writing there is still in their own conversation.
-func TestAScheduleInAChatSharesItAndAMessageStillFindsThePersons(t *testing.T) {
+// A schedule answering in a chat runs in the chat's own conversation, where
+// a person writing there is too, so a reply to what it posts is answered by
+// a run that has read it. Its own conversation holds nothing.
+func TestAScheduleInAChatRunsInTheChatsConversation(t *testing.T) {
 	c := newChats(t)
 	now := time.Now()
 	c.clock = now
@@ -306,14 +307,8 @@ func TestAScheduleInAChatSharesItAndAMessageStillFindsThePersons(t *testing.T) {
 	in := hourly("in my DM")
 	in.Target = Target{Kind: TargetChat, SessionID: mine}
 	v := c.make(t, in)
-
-	var channel uuid.UUID
-	var ref, kind string
-	c.scan(t, &channel, `SELECT channel_id FROM sessions WHERE id = $1`, v.SessionID)
-	c.scan(t, &ref, `SELECT provider_ref FROM sessions WHERE id = $1`, v.SessionID)
-	c.scan(t, &kind, `SELECT kind FROM sessions WHERE id = $1`, v.SessionID)
-	if v.SessionID == mine || channel != c.slack || ref != "D0MAKERDM" || kind != "direct" {
-		t.Errorf("its conversation is %s on %s %q %s, want its own row in the maker's DM", v.SessionID, channel, ref, kind)
+	if v.SessionID != mine || v.EarlierSessionID != nil {
+		t.Errorf("its conversation is %s, earlier %v; want the maker's DM (%s) and none earlier", v.SessionID, v.EarlierSessionID, mine)
 	}
 	if v.Target != TargetChat || v.TargetLabel != "Acme Slack · Your direct messages" {
 		t.Errorf("target %q label %q", v.Target, v.TargetLabel)
@@ -325,42 +320,31 @@ func TestAScheduleInAChatSharesItAndAMessageStillFindsThePersons(t *testing.T) {
 		t.Errorf("a message in the DM found %v, %v; want the person's own conversation", found.ID, err)
 	}
 
-	// Its runs answer in the chat.
+	// Its runs answer in the chat, in the chat's conversation, quoting no
+	// message of the person's: they read none.
 	c.clock = *v.NextFireAt
 	if _, err := c.firer.FireDue(t.Context(), 100, time.Minute); err != nil {
 		t.Fatal(err)
 	}
 	run := c.onlyRun(t, v.ID)
+	var session uuid.UUID
 	var reply bool
+	c.scan(t, &session, `SELECT session_id FROM runs WHERE id = $1`, run)
 	c.scan(t, &reply, `SELECT reply_to_channel FROM runs WHERE id = $1`, run)
+	if session != mine || !reply {
+		t.Errorf("the run is in %s, reply_to_channel %v; want the DM's conversation, answered there", session, reply)
+	}
+	if reach, err := c.store.GetReplyReach(t.Context(), run); err != nil || reach.Answers {
+		t.Errorf("a schedule's run in a chat answers a person mid-run: %+v, %v", reach, err)
+	}
 	c.finish(t, run, "succeeded", "The release went out at nine.")
-	if !reply || c.count(t, `SELECT count(*) FROM replies WHERE run_id = $1 AND kind = 'answer'`, run) != 1 {
-		t.Errorf("reply_to_channel %v and %d answers queued, want the answer sent to the chat",
-			reply, c.count(t, `SELECT count(*) FROM replies WHERE run_id = $1`, run))
+	if n := c.count(t, `SELECT count(*) FROM replies WHERE run_id = $1 AND kind = 'answer' AND in_reply_to IS NULL`, run); n != 1 {
+		t.Errorf("%d answers queued quoting nothing, want the one", n)
 	}
-	// The person's conversation reads what it said once it reached them.
-	read := func() []db.ListPostedTriggerAnswersRow {
-		t.Helper()
-		posted, err := c.store.ListPostedTriggerAnswers(t.Context(), db.ListPostedTriggerAnswersParams{
-			SessionID: mine, After: time.Time{}, Before: time.Now().Add(time.Minute), PageSize: 10,
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return posted
-	}
-	if posted := read(); len(posted) != 0 {
-		t.Errorf("posted before it was sent = %+v, want nothing", posted)
-	}
-	c.sent(t, run, "")
-	if posted := read(); len(posted) != 1 || posted[0].Name != "in my DM" || posted[0].Text != "The release went out at nine." {
-		t.Errorf("posted = %+v", posted)
-	}
-	// Its own conversation has the answer already; it is not posted into itself.
-	if own, err := c.store.ListPostedTriggerAnswers(t.Context(), db.ListPostedTriggerAnswersParams{
-		SessionID: v.SessionID, After: time.Time{}, Before: time.Now().Add(time.Minute), PageSize: 10,
-	}); err != nil || len(own) != 0 {
-		t.Errorf("its own conversation reads %+v, %v; want nothing posted into it", own, err)
+	var own uuid.UUID
+	c.scan(t, &own, `SELECT id FROM sessions WHERE schedule_id = $1`, v.ID)
+	if n := c.count(t, `SELECT count(*) FROM runs WHERE session_id = $1`, own); n != 0 {
+		t.Errorf("%d runs in its own conversation, want none", n)
 	}
 
 	// Its maker's DM is theirs alone: it is not handed on.

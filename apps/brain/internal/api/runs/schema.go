@@ -61,6 +61,16 @@ type run struct {
 	// is in none.
 	Chain        *chainView    `json:"chain,omitempty"`
 	HandedOverBy *handedOverBy `json:"handed_over_by,omitempty"`
+	// Trigger is the schedule or watcher that started the run; absent for
+	// one a person or an agent started.
+	Trigger *runTrigger `json:"trigger,omitempty"`
+}
+
+// runTrigger is what started a run: a schedule or a watcher, by name.
+type runTrigger struct {
+	Kind string    `json:"kind"`
+	ID   uuid.UUID `json:"id"`
+	Name string    `json:"name"`
 }
 
 // chainView is a chain as a run in it reads it: its id, the run's place in
