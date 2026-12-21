@@ -80,8 +80,8 @@ watcher started says which one, by name, to anyone who can read the run; a run
 it handed work to does not. A Slack
 channel's top level has no conversation of its own (each post starts a
 thread), so a schedule posting there keeps its own. Runs from before a
-schedule answered in its chat's conversation stay in its own; the API gives
-that conversation as the schedule's earlier runs.
+schedule answered in its chat's conversation were moved into the chat, after
+its newest messages, each keeping its time.
 
 ## A watcher
 
