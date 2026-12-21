@@ -485,7 +485,7 @@ func chainStopRefusal(status int, body []byte, run uuid.UUID) error {
 		return fmt.Errorf("no run %s in this team — `oa runs list` shows them", run)
 	case status >= http.StatusInternalServerError:
 		said := ""
-		if text := cli.Summarise(body); text != "" {
+		if text := cli.ErrorBody(body); text != "" {
 			said = ": " + text
 		}
 		return fmt.Errorf("the stop may not have run (%d%s) — `oa runs get` shows the chain; send the same command again to retry", status, said)

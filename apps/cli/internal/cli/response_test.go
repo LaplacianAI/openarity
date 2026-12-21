@@ -346,18 +346,43 @@ func TestAcceptedUnwrapsOnly202(t *testing.T) {
 
 // A body in an error is one line, cut on a character, and quoted when it
 // holds anything a terminal would act on.
-func TestSummariseCutsOnACharacterAndQuotesControls(t *testing.T) {
+func TestErrorBodyCutsOnACharacterAndQuotesControls(t *testing.T) {
 	// One byte first, so a cut counted in bytes would land inside an é.
 	long := "a" + strings.Repeat("é", maxBodyInAnError)
-	got := Summarise([]byte(long))
+	got := ErrorBody([]byte(long))
 	if !utf8.ValidString(got) || !strings.HasSuffix(got, "…") || utf8.RuneCountInString(got) != maxBodyInAnError+1 {
 		t.Errorf("cut = %q, want %d characters, then …", got, maxBodyInAnError)
 	}
-	if got := Summarise([]byte("a\x1b[2Jb")); strings.ContainsRune(got, 0x1b) {
+	if got := ErrorBody([]byte("a\x1b[2Jb")); strings.ContainsRune(got, 0x1b) {
 		t.Errorf("an escape left bare: %q", got)
 	}
 	// Quoting writes a control as several characters, after the cut.
-	if got := Summarise([]byte(strings.Repeat("\x1b", 300))); strings.ContainsRune(got, 0x1b) || len(got) > 8*maxBodyInAnError {
-		t.Errorf("300 escapes = %d bytes, want quoted and bounded", len(got))
+	// Quoting writes an escape as \x1b, four characters, after the cut.
+	if got := ErrorBody([]byte(strings.Repeat("\x1b", 300))); strings.ContainsRune(got, 0x1b) ||
+		len(got) > 4*maxBodyInAnError+8 || !strings.Contains(got, "…") {
+		t.Errorf("300 escapes = %d bytes %q, want quoted, cut and bounded", len(got), got)
+	}
+	// Bytes that are not UTF-8, past the cut, stay bytes for Safe to quote.
+	bad := strings.Repeat("a", maxBodyInAnError) + "\xff\xfe"
+	if got := ErrorBody([]byte("\xff" + bad)); !strings.Contains(got, `\xff`) || strings.ContainsRune(got, utf8.RuneError) {
+		t.Errorf("invalid bytes = %q, want them quoted as bytes", got)
+	}
+}
+
+// OneLine keeps a cell to one line and its limit, ellipsis included.
+func TestOneLineKeepsACellToItsLimit(t *testing.T) {
+	for _, c := range []struct {
+		in    string
+		limit int
+		want  string
+	}{
+		{"short", 10, "short"},
+		{"a\nb  c", 10, "a b c"},
+		{"abcdefghij", 5, "abcd…"},
+		{"ééééé", 3, "éé…"},
+	} {
+		if got := OneLine(c.in, c.limit); got != c.want {
+			t.Errorf("OneLine(%q, %d) = %q, want %q", c.in, c.limit, got, c.want)
+		}
 	}
 }

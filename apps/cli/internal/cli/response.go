@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"unicode/utf8"
 )
 
 const (
@@ -111,7 +112,7 @@ func NoContent(res emptyResponse, err error) error {
 }
 
 func APIError(status int, body []byte) error {
-	detail := Summarise(body)
+	detail := ErrorBody(body)
 
 	switch status {
 	case http.StatusUnauthorized:
@@ -143,14 +144,39 @@ func APIError(status int, body []byte) error {
 	return fmt.Errorf("the brain answered %d %s", status, http.StatusText(status))
 }
 
-// Summarise is a server's body as an error shows it: one line, its first
+// ErrorBody is a server's body as an error shows it: one line, its first
 // maxBodyInAnError characters (counted before quoting, which may write a
 // control character as several), then quoted (Safe) when it holds anything
-// a terminal would act on.
-func Summarise(body []byte) string {
+// a terminal would act on. It is cut where a character starts, by index, so
+// bytes that are not UTF-8 stay as they came and Safe quotes them.
+func ErrorBody(body []byte) string {
 	text := strings.Join(strings.Fields(string(body)), " ")
-	if r := []rune(text); len(r) > maxBodyInAnError {
-		text = string(r[:maxBodyInAnError]) + "…"
+	if cut := cutAt(text, maxBodyInAnError); cut < len(text) {
+		text = text[:cut] + "…"
 	}
 	return Safe(text)
+}
+
+// OneLine is s on one line, limit characters at most, the last of them an
+// ellipsis when it is cut: a cell of a table.
+func OneLine(s string, limit int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if utf8.RuneCountInString(s) <= limit {
+		return s
+	}
+	return s[:cutAt(s, limit-1)] + "…"
+}
+
+// cutAt is the index of s's n-th character, len(s) when it has fewer: each
+// invalid byte counts as one.
+func cutAt(s string, n int) int {
+	i := 0
+	for range n {
+		if i >= len(s) {
+			return len(s)
+		}
+		_, size := utf8.DecodeRuneInString(s[i:])
+		i += size
+	}
+	return i
 }
