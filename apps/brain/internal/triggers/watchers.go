@@ -72,7 +72,9 @@ func (p WatcherPatch) changesWhatItDoes() bool {
 // only in the answer that made or rolled it.
 type WatcherView struct {
 	db.Watcher
+	// SessionID and EarlierSessionID are as ScheduleView's.
 	SessionID        uuid.UUID
+	EarlierSessionID *uuid.UUID
 	SessionChannelID *uuid.UUID
 	URL              string
 	LastOutcome      string
@@ -296,10 +298,7 @@ func (s *Service) ListWatchers(ctx context.Context, who Who, everyone bool, stat
 	}
 	out := make([]WatcherView, len(rows))
 	for i, r := range rows {
-		out[i] = WatcherView{
-			Watcher: r.Watcher, SessionID: r.SessionID, SessionChannelID: r.SessionChannelID,
-			URL: r.Url, LastOutcome: r.LastOutcome, LastCheckedAt: r.LastCheckedAt,
-		}
+		out[i] = watcherViewOf(r)
 	}
 	return out, nil
 }
@@ -739,10 +738,15 @@ func (s *Service) watcherView(ctx context.Context, who Who, id uuid.UUID) (Watch
 	if !who.Manage && !madeBy(who, r.Watcher.CreatedBy) {
 		return WatcherView{}, refuse(NotFound, "no such watcher")
 	}
+	return watcherViewOf(db.ListWatcherViewsRow(r)), nil
+}
+
+// watcherViewOf is a watcher as its view query reads it.
+func watcherViewOf(r db.ListWatcherViewsRow) WatcherView {
 	return WatcherView{
-		Watcher: r.Watcher, SessionID: r.SessionID, SessionChannelID: r.SessionChannelID,
+		Watcher: r.Watcher, SessionID: r.SessionID, EarlierSessionID: r.EarlierSessionID, SessionChannelID: r.SessionChannelID,
 		URL: r.Url, LastOutcome: r.LastOutcome, LastCheckedAt: r.LastCheckedAt,
-	}, nil
+	}
 }
 
 // madeBy is a trigger the caller made.

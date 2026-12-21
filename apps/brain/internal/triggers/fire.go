@@ -207,9 +207,26 @@ func (f *Firer) fireOne(ctx context.Context) (bool, uuid.UUID, error) {
 			if err != nil {
 				return err
 			}
-			st, err := start(ctx, q, row, l, *plan.Fire, now, false)
+			// A busy chat is waited for within the fire's grace, as a late
+			// fire runs within it: tried again until then, then skipped. A
+			// catch-up whose newest time is past its grace is skipped at once.
+			until := plan.Fire.ScheduledFor.Add(when.Grace(rule, plan.Fire.ScheduledFor))
+			st, err := start(ctx, q, row, l, *plan.Fire, now, fireWait{until: until})
 			if err != nil {
 				return err
+			}
+			if st.deferred {
+				// Nothing is recorded or moved on: the next try finds the same
+				// time due, late by then. Missed times written above stay.
+				// The last try is at the grace's end itself.
+				retry := now.Add(retryAfter)
+				if retry.After(until) {
+					retry = until
+				}
+				if err := q.DeferBusyFire(ctx, db.DeferBusyFireParams{ID: row.ID, RetryAt: retry}); err != nil {
+					return fmt.Errorf("put off schedule %s while its chat is busy: %w", row.ID, err)
+				}
+				return nil
 			}
 			run = st.run
 			if st.pause != "" {
@@ -244,23 +261,37 @@ func save(ctx context.Context, q *db.Queries, row db.Schedule) error {
 
 // started is what came of starting a fire: its outcome as recorded, the run
 // it started if any, and a reason to pause. already is a time that had fired,
-// which starts and records nothing.
+// which starts and records nothing; deferred is a fire whose agent is busy
+// where it runs, still within its wait, which records nothing either.
 type started struct {
-	outcome, pause string
-	run            uuid.UUID
-	already        bool
+	outcome, pause    string
+	run               uuid.UUID
+	already, deferred bool
+	// inChat is a busy fire whose chat was busy, not its own last run.
+	inChat bool
+}
+
+// fireWait is how a fire meets a busy chat: a fire on the clock waits until
+// its grace ends; one asked for now (Run now) has no until, so it never
+// waits, and is refused.
+type fireWait struct {
+	asked bool
+	until time.Time
 }
 
 // start runs the checks a fire passes, in order, and records the first that
 // fails as the fire's outcome with no run: the maker may still start runs
-// (D9), and post where a group reads it, its agent is still there, the team is under its hourly cap (D7), the
-// schedule's last run has finished (D5). Then it writes the fire before the run, so a time already
-// fired starts nothing, and creates the run. now is to the second, so a run
-// asked for now is its own time. A refusal asked for now records nothing.
-func start(ctx context.Context, q *db.Queries, row db.Schedule, l Limits, slot when.Slot, now time.Time, asked bool) (started, error) {
+// (D9) and post where a group reads it, its agent is still there, the team
+// is under its hourly cap (D7), and the schedule's agent is not at work
+// where it runs (D5). A busy chat before w.until defers the fire; after, or
+// its own conversation busy, skips it. Then it writes the fire before the
+// run, so a time already fired starts nothing, and creates the run. now is
+// to the second, so a run asked for now is its own time. A refusal asked for
+// now records nothing.
+func start(ctx context.Context, q *db.Queries, row db.Schedule, l Limits, slot when.Slot, now time.Time, w fireWait) (started, error) {
 	// A fire that a check stopped, recorded with no run.
 	record := func(outcome string) error {
-		if asked {
+		if w.asked {
 			return nil
 		}
 		if _, err := q.InsertScheduleFire(ctx, db.InsertScheduleFireParams{
@@ -277,13 +308,15 @@ func start(ctx context.Context, q *db.Queries, row db.Schedule, l Limits, slot w
 		return started{}, err
 	case g.makerBusy:
 		return started{}, errMakerHeld
+	case g.busy && g.inChat && now.Before(w.until):
+		// Its own conversation is busy only with its own last run, which is
+		// skipped as ever; a chat is busy with the people in it, waited for.
+		return started{deferred: true}, nil
 	case g.busy:
-		return started{outcome: skippedBusy}, record(skippedBusy)
+		return started{outcome: skippedBusy, inChat: g.inChat}, record(skippedBusy)
 	case g.outcome != "":
 		return started{outcome: g.outcome, pause: g.pause}, record(g.outcome)
 	}
-	session := g.session
-
 	fresh, err := q.InsertScheduleFire(ctx, db.InsertScheduleFireParams{
 		ScheduleID: row.ID, TeamID: row.TeamID, ScheduledFor: slot.ScheduledFor, FiredAt: now,
 		Outcome: string(slot.Outcome),
@@ -296,7 +329,7 @@ func start(ctx context.Context, q *db.Queries, row db.Schedule, l Limits, slot w
 	}
 	id := uuid.New()
 	if _, err := q.CreateTriggeredRun(ctx, db.CreateTriggeredRunParams{
-		ID: id, TeamID: row.TeamID, SessionID: session.ID, UserID: *row.CreatedBy,
+		ID: id, TeamID: row.TeamID, SessionID: g.session.ID, Own: g.own, Target: row.Target, UserID: *row.CreatedBy,
 		AgentID: row.AgentID, Hub: row.Hub, Input: Input(row, slot),
 	}); err != nil {
 		return started{}, fmt.Errorf("start the schedule's run: %w", err)

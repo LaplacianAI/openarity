@@ -4493,8 +4493,9 @@ paths:
       summary: Make a schedule
       description: |
         Requires `schedule:write` in this team. The schedule is active at
-        once, and runs in a conversation of its own as the caller, with
-        their permissions when it fires. Its rule is held to the team's
+        once, and runs as the caller, with their permissions when it fires:
+        in the conversation of the chat it answers in, or in a conversation
+        of its own on the dashboard or at a Slack channel's top level. Its rule is held to the team's
         minimum interval, and the team's limits on schedules per person and
         per team apply. A caller who may not start runs in the team is
         refused with 403, as the schedule would only pause at its first fire.
@@ -7537,10 +7538,11 @@ components:
           type: string
           format: uuid
           description: |
-            The schedule whose own conversation this is. Each schedule runs in
-            its own conversation, and answers there unless it was told to answer
-            in a chat or channel. Absent on every other conversation, including a
-            chat or channel a schedule answers in.
+            The schedule whose own conversation this is: where it runs on the
+            dashboard or at a Slack channel's top level, and where its runs
+            from before it ran in its chat stay. A schedule answering in a chat
+            runs in that chat's conversation, which names no schedule (a run
+            there says what started it in its `trigger`).
         watcher_id:
           type: string
           format: uuid
@@ -11395,7 +11397,16 @@ components:
         session_id:
           type: string
           format: uuid
-          description: The conversation its runs answer in.
+          description: |
+            The conversation its runs run in: the chat it answers in, so a
+            person's reply to what it posts is in the same conversation, or
+            its own (on the dashboard, or at a Slack channel's top level).
+        earlier_session_id:
+          type: string
+          format: uuid
+          description: |
+            Its own conversation, which holds its runs from before they ran in
+            the chat it answers in; absent when there are none.
         status:
           type: string
           enum: [proposed, active, paused, done, deleted]
@@ -11740,6 +11751,11 @@ components:
         session_id:
           type: string
           format: uuid
+          description: The conversation its runs run in, as a schedule's `session_id`.
+        earlier_session_id:
+          type: string
+          format: uuid
+          description: Its own conversation, as a schedule's `earlier_session_id`.
         status:
           type: string
           description: One of `proposed`, `waiting_secret`, `active`, `paused` or `deleted`.
@@ -12181,6 +12197,20 @@ components:
             part_way unset, a stop sent again has nothing left to stop (409)
             and tells it nothing
 
+    RunTrigger:
+      type: object
+      required: [kind, id, name]
+      properties:
+        kind:
+          type: string
+          enum: [schedule, watcher]
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          description: The schedule's or watcher's name as it was when read.
+
     Run:
       type: object
       required:
@@ -12232,6 +12262,14 @@ components:
         handed_over_by:
           $ref: "#/components/schemas/HandedOverBy"
           description: The run whose reply handed this one the work, on a single run's read only; absent when none did.
+        trigger:
+          $ref: "#/components/schemas/RunTrigger"
+          description: |
+            The schedule or watcher that started the run, shown to whoever may
+            read the run; absent for a run a person or an agent started, and
+            for one whose fire or check was pruned (each schedule keeps its
+            newest 200 fires, each watcher its newest 200 checks), and for a run
+            one handed work to.
         parent_run_id:
           type: string
           format: uuid

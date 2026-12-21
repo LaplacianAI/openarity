@@ -86,11 +86,17 @@ RETURNING *;
 -- A watcher as it is shown: with its conversation, the address it polls, and
 -- what its newest check did.
 -- name: GetWatcherView :one
-SELECT sqlc.embed(w), ss.id AS session_id, ss.channel_id AS session_channel_id,
+SELECT sqlc.embed(w), coalesce(trigger_chat(ss.id, w.target), ss.id)::uuid AS session_id,
+       ss.channel_id AS session_channel_id,
+       -- Its own conversation, while it holds runs from before its runs moved
+       -- to the chat it answers in.
+       es.id AS earlier_session_id,
        coalesce(t.url, '')::text AS url,
        coalesce(lc.outcome, '')::text AS last_outcome, lc.checked_at AS last_checked_at
 FROM watchers w
 JOIN sessions ss ON ss.watcher_id = w.id
+LEFT JOIN sessions es ON es.id = ss.id AND trigger_chat(ss.id, w.target) IS NOT NULL
+                     AND EXISTS (SELECT 1 FROM runs er WHERE er.session_id = ss.id)
 LEFT JOIN watch_targets t ON t.id = w.target_id
 LEFT JOIN watcher_checks lc ON lc.id = (
     SELECT c.id FROM watcher_checks c WHERE c.watcher_id = w.id ORDER BY c.checked_at DESC, c.id DESC LIMIT 1)
@@ -100,11 +106,17 @@ WHERE w.id = sqlc.arg('id') AND w.team_id = sqlc.arg('team_id');
 -- everyone's is asked for by one who may see them; deleted ones only when
 -- asked for by status.
 -- name: ListWatcherViews :many
-SELECT sqlc.embed(w), ss.id AS session_id, ss.channel_id AS session_channel_id,
+SELECT sqlc.embed(w), coalesce(trigger_chat(ss.id, w.target), ss.id)::uuid AS session_id,
+       ss.channel_id AS session_channel_id,
+       -- Its own conversation, while it holds runs from before its runs moved
+       -- to the chat it answers in.
+       es.id AS earlier_session_id,
        coalesce(t.url, '')::text AS url,
        coalesce(lc.outcome, '')::text AS last_outcome, lc.checked_at AS last_checked_at
 FROM watchers w
 JOIN sessions ss ON ss.watcher_id = w.id
+LEFT JOIN sessions es ON es.id = ss.id AND trigger_chat(ss.id, w.target) IS NOT NULL
+                     AND EXISTS (SELECT 1 FROM runs er WHERE er.session_id = ss.id)
 LEFT JOIN watch_targets t ON t.id = w.target_id
 LEFT JOIN watcher_checks lc ON lc.id = (
     SELECT c.id FROM watcher_checks c WHERE c.watcher_id = w.id ORDER BY c.checked_at DESC, c.id DESC LIMIT 1)
@@ -266,7 +278,7 @@ RETURNING status, paused_reason;
 -- was answered in a conversation of its own. A silent run tells nobody; a
 -- quiet check is not news.
 -- name: ListWatcherNews :many
-SELECT c.watcher_id, w.name, ss.id AS session_id, c.checked_at, c.outcome, c.run_id
+SELECT c.watcher_id, w.name, coalesce(trigger_chat(ss.id, w.target), ss.id)::uuid AS session_id, c.checked_at, c.outcome, c.run_id
 FROM watcher_checks c
 JOIN watchers w ON w.id = c.watcher_id
 JOIN sessions ss ON ss.watcher_id = w.id

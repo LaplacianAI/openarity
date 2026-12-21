@@ -401,7 +401,7 @@ func deliver(ctx context.Context, q *db.Queries, row *db.Watcher, fresh *pending
 	input, kept := hookInput(*row, all, waiting)
 	id := uuid.New()
 	if _, err := q.CreateTriggeredRun(ctx, db.CreateTriggeredRunParams{
-		ID: id, TeamID: row.TeamID, SessionID: g.session.ID, UserID: *row.CreatedBy,
+		ID: id, TeamID: row.TeamID, SessionID: g.session.ID, Own: g.own, Target: row.Target, UserID: *row.CreatedBy,
 		AgentID: row.AgentID, Hub: row.Hub, Input: input,
 	}); err != nil {
 		return delivered{}, fmt.Errorf("start the watcher's run: %w", err)

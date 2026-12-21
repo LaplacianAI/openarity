@@ -54,6 +54,9 @@ type fakeStore struct {
 
 	delegatesErr   error
 	delegatesAsked [][]uuid.UUID
+	triggers       map[uuid.UUID]db.RunTriggersRow
+	triggersErr    error
+	triggersAsked  [][]uuid.UUID
 	replies        map[uuid.UUID]db.ListRunRepliesRow
 	chainPath      []string
 	handedBy       map[uuid.UUID]db.HandoverOfRunRow
@@ -315,6 +318,23 @@ func (s *fakeStore) ListRunDelegates(_ context.Context, ids []uuid.UUID) ([]db.L
 		row := db.ListRunDelegatesRow{RootRunID: c.RootRunID, AgentName: c.AgentName}
 		if !slices.Contains(out, row) {
 			out = append(out, row)
+		}
+	}
+	return out, nil
+}
+
+// RunTriggers answers from triggers, for the runs asked about.
+func (s *fakeStore) RunTriggers(_ context.Context, ids []uuid.UUID) ([]db.RunTriggersRow, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.triggersAsked = append(s.triggersAsked, slices.Clone(ids))
+	if s.triggersErr != nil {
+		return nil, s.triggersErr
+	}
+	var out []db.RunTriggersRow
+	for _, id := range ids {
+		if t, ok := s.triggers[id]; ok {
+			out = append(out, t)
 		}
 	}
 	return out, nil
@@ -2146,5 +2166,55 @@ func TestAChainStopNeedsRunWrite(t *testing.T) {
 	rec := w.call(t, w.me, http.MethodPost, w.one(r.ID)+"/cancel?chain=true", nil)
 	if rec.Code != http.StatusForbidden || w.store.stoppedWho != nil {
 		t.Errorf("status %d, stopped %v; want 403 and the store untouched", rec.Code, w.store.stoppedWho)
+	}
+}
+
+// A run a schedule started names it, in a list and on its own read; a run a
+// person started names nothing, and only top-level runs are asked about.
+func TestARunNamesTheScheduleThatStartedIt(t *testing.T) {
+	w := newWorld(t)
+	group := w.session("group", nil)
+	fired := w.run(group, "succeeded")
+	person := w.run(group, "succeeded")
+	person.CreatedAt = fired.CreatedAt.Add(-time.Minute)
+	w.store.runs[person.ID] = person
+	schedule := uuid.New()
+	w.store.triggers = map[uuid.UUID]db.RunTriggersRow{
+		fired.ID: {RunID: fired.ID, Kind: "schedule", ID: schedule, Name: "Morning report"},
+	}
+
+	rec := w.call(t, w.me, http.MethodGet, w.ofSession(group), nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d (%s)", rec.Code, rec.Body)
+	}
+	page := decodeRuns(t, rec)
+	if len(page.Items) != 2 || page.Items[0].Trigger == nil || *page.Items[0].Trigger != (runTrigger{Kind: "schedule", ID: schedule, Name: "Morning report"}) ||
+		page.Items[1].Trigger != nil {
+		t.Errorf("listed %+v, want the fired run naming its schedule and the person's naming nothing", page.Items)
+	}
+
+	rec = w.call(t, w.me, http.MethodGet, w.one(fired.ID), nil)
+	if got := decodeRun(t, rec); rec.Code != http.StatusOK || got.Trigger == nil || got.Trigger.Name != "Morning report" {
+		t.Errorf("read %d %+v, want it naming its schedule", rec.Code, got.Trigger)
+	}
+	rec = w.call(t, w.me, http.MethodGet, w.one(person.ID), nil)
+	if strings.Contains(rec.Body.String(), `"trigger"`) {
+		t.Errorf("a person's run says %s, want no trigger", rec.Body)
+	}
+}
+
+// What started the runs failing to read fails the list and a single read,
+// leaking nothing.
+func TestAFailedTriggerReadFailsTheList(t *testing.T) {
+	w := newWorld(t)
+	group := w.session("group", nil)
+	run := w.run(group, "succeeded")
+	w.store.triggersErr = errors.New("connection reset by 10.0.0.7")
+
+	for _, path := range []string{w.ofSession(group), w.one(run.ID)} {
+		rec := w.call(t, w.me, http.MethodGet, path, nil)
+		if rec.Code != http.StatusInternalServerError || strings.Contains(rec.Body.String(), "10.0.0.7") {
+			t.Errorf("%s: status %d %q, want a 500 that says nothing of the cause", path, rec.Code, rec.Body)
+		}
 	}
 }

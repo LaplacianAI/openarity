@@ -39,10 +39,10 @@ Each time is fired once. A fire can be:
 | --- | --- |
 | Answered | It ran and said something |
 | Ran, with nothing to say | It ran; nobody is told |
-| Started late | The brain was down or busy at its time, and it ran soon after: within half its period, and within a day for a once |
+| Started late | The brain was down or busy at its time, and it ran soon after: within its grace, which is half its period but at least 2 minutes and at most 2 hours, and a day for a once |
 | Caught up | Several of its times came and went while the brain was down; one run stands for them all |
 | Missed | One of those times: the catch-up ran for it |
-| Skipped | Its conversation was still busy with its last run, the team's runs an hour were used, its maker may not run it now, or where it answers could not be reached |
+| Skipped | Its agent was still at work in the chat it answers in until its grace had gone, or its last run was still working in its own conversation; or the team's runs an hour were used, its maker may not run it now, or where it answers could not be reached |
 | Failed | The run failed |
 
 Five failed runs in a row pause it. So does its maker leaving the team or
@@ -55,8 +55,8 @@ and stays paused until they resume it.
 
 ## Where it answers
 
-Every schedule and watcher has a conversation of its own on the dashboard,
-where each run can be read. By default it answers there. It can answer instead:
+By default a schedule or watcher answers in a conversation of its own on the
+dashboard, where each run can be read. It can answer instead:
 
 - **in a chat you talked in**, on Slack, Telegram or WhatsApp, in the last 90
   days;
@@ -69,6 +69,19 @@ where each run can be read. By default it answers there. It can answer instead:
 The picker lists every place you may choose, and shows one you cannot, with
 why. Where it answers is fixed once it is made: to move it, delete it and make
 another. Deleting keeps its conversation and its runs.
+
+In a chat or your direct messages, its runs are part of that chat's
+conversation, so when you reply to what it posted, the agent answering you has
+read it. If its agent is still at work in the chat when it is due, it waits:
+it starts late, once the agent is done, within its grace, and is skipped after
+that; a catch-up already past its grace is skipped at once. A watcher keeps the change until the agent is done. Another agent
+at work in the chat does not hold it up. In the API, a run a schedule or
+watcher started says which one, by name, to anyone who can read the run; a run
+it handed work to does not. A Slack
+channel's top level has no conversation of its own (each post starts a
+thread), so a schedule posting there keeps its own. Runs from before a
+schedule answered in its chat's conversation stay in its own; the API gives
+that conversation as the schedule's earlier runs.
 
 ## A watcher
 

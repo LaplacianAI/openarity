@@ -3,9 +3,11 @@
 // agent's tools and the jobs alike: who may make one, the team's limits, the
 // minimum interval, where it answers, and confirming one an agent proposed.
 //
-// A schedule runs in a conversation of its own, as the person who made it,
-// with their permissions when it fires. It is never deleted: a delete marks
-// it so and closes its conversation, which stays with its runs for review.
+// A schedule runs as the person who made it, with their permissions when it
+// fires: in the chat it answers in, in that chat's own conversation, or in a
+// conversation of its own (on the dashboard, or at a Slack channel's top
+// level). It is never deleted: a delete marks it so and closes its own
+// conversation, which stays with its runs for review.
 package triggers
 
 import (

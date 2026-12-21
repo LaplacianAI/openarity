@@ -100,24 +100,27 @@ func placeOf(it triggers.TargetItem) place {
 }
 
 type schedule struct {
-	ID           uuid.UUID   `json:"id"`
-	Name         string      `json:"name"`
-	Objective    string      `json:"objective"`
-	When         whenBody    `json:"when"`
-	Timezone     string      `json:"timezone"`
-	AgentID      *uuid.UUID  `json:"agent_id,omitempty"`
-	Hub          bool        `json:"hub"`
-	Target       target      `json:"target"`
-	SessionID    uuid.UUID   `json:"session_id"`
-	Status       string      `json:"status"`
-	PausedReason *string     `json:"paused_reason,omitempty"`
-	NextFireAt   *time.Time  `json:"next_fire_at,omitempty"`
-	Upcoming     []time.Time `json:"upcoming"`
-	LastFiredAt  *time.Time  `json:"last_fired_at,omitempty"`
-	LastOutcome  *string     `json:"last_outcome,omitempty"`
-	CreatedBy    *uuid.UUID  `json:"created_by,omitempty"`
-	CreatedAt    time.Time   `json:"created_at"`
-	UpdatedAt    time.Time   `json:"updated_at"`
+	ID        uuid.UUID  `json:"id"`
+	Name      string     `json:"name"`
+	Objective string     `json:"objective"`
+	When      whenBody   `json:"when"`
+	Timezone  string     `json:"timezone"`
+	AgentID   *uuid.UUID `json:"agent_id,omitempty"`
+	Hub       bool       `json:"hub"`
+	Target    target     `json:"target"`
+	SessionID uuid.UUID  `json:"session_id"`
+	// EarlierSessionID is its own conversation, holding its runs from
+	// before they ran in its chat.
+	EarlierSessionID *uuid.UUID  `json:"earlier_session_id,omitempty"`
+	Status           string      `json:"status"`
+	PausedReason     *string     `json:"paused_reason,omitempty"`
+	NextFireAt       *time.Time  `json:"next_fire_at,omitempty"`
+	Upcoming         []time.Time `json:"upcoming"`
+	LastFiredAt      *time.Time  `json:"last_fired_at,omitempty"`
+	LastOutcome      *string     `json:"last_outcome,omitempty"`
+	CreatedBy        *uuid.UUID  `json:"created_by,omitempty"`
+	CreatedAt        time.Time   `json:"created_at"`
+	UpdatedAt        time.Time   `json:"updated_at"`
 	// WaitingChange is an agent's change waiting for its maker's yes.
 	WaitingChange *waitingChange `json:"waiting_change,omitempty"`
 }
@@ -139,7 +142,8 @@ func waitingOf(says string, since *time.Time) *waitingChange {
 func view(v triggers.ScheduleView) schedule {
 	out := schedule{
 		ID: v.ID, Name: v.Name, Objective: v.Objective, When: whenOf(v.Schedule), Timezone: v.Timezone,
-		AgentID: v.AgentID, Hub: v.Hub, Target: targetOf(v), SessionID: v.SessionID, Status: v.Status,
+		AgentID: v.AgentID, Hub: v.Hub, Target: targetOf(v), SessionID: v.SessionID, EarlierSessionID: v.EarlierSessionID,
+		Status:       v.Status,
 		PausedReason: v.PausedReason, NextFireAt: v.NextFireAt, Upcoming: v.Upcoming,
 		LastFiredAt: v.LastFiredAt, CreatedBy: v.CreatedBy, CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt,
 	}

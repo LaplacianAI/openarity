@@ -188,11 +188,14 @@ func (q *Queries) GetMemoryEmbeddingFingerprint(ctx context.Context, memoryID uu
 }
 
 const getMemorySession = `-- name: GetMemorySession :one
-SELECT id, kind, user_id, (schedule_id IS NOT NULL OR watcher_id IS NOT NULL)::bool AS automated
-FROM sessions WHERE team_id = $1 AND id = $2
+SELECT id, kind, user_id,
+       (schedule_id IS NOT NULL OR watcher_id IS NOT NULL
+        OR ($1::uuid IS NOT NULL AND run_fired($1::uuid)))::bool AS automated
+FROM sessions WHERE team_id = $2 AND id = $3
 `
 
 type GetMemorySessionParams struct {
+	RunID  *uuid.UUID
 	TeamID uuid.UUID
 	ID     uuid.UUID
 }
@@ -206,9 +209,10 @@ type GetMemorySessionRow struct {
 
 // A session's kind and person, for whether it holds conversation memory and
 // whose direct chat it is; and whether a schedule or a watcher runs in it,
-// where nobody is there to ask for their own memory.
+// where nobody is there to ask for their own memory: its own conversation,
+// or, for run_id, a run one started in the chat it answers in.
 func (q *Queries) GetMemorySession(ctx context.Context, arg GetMemorySessionParams) (GetMemorySessionRow, error) {
-	row := q.db.QueryRow(ctx, getMemorySession, arg.TeamID, arg.ID)
+	row := q.db.QueryRow(ctx, getMemorySession, arg.RunID, arg.TeamID, arg.ID)
 	var i GetMemorySessionRow
 	err := row.Scan(
 		&i.ID,

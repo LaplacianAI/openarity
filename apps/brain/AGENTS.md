@@ -137,7 +137,7 @@ apps/brain/
   internal/surface/    what show takes: an A2UI 1.0 surface checked against a closed catalogue (no HTML, script or address), its text for any channel, the blocks a chat draws, and the createSurface message a client draws and FromMessage reads back
     chartpng/          a Chart drawn as a PNG for a chat, in IBM Plex Sans (embedded, OFL); refused for a script the font lacks; raster.go its shapes and text, axis.go its numbers
   internal/purge/      erasing deleted teams once TEAM_PURGE_AFTER has passed
-  internal/triggers/   runs nobody asked for just then: a person's schedules, their rules (limits, the minimum interval, confirming an agent's proposal), fired on a minute tick in a conversation of their own
+  internal/triggers/   runs nobody asked for just then: a person's schedules, their rules (limits, the minimum interval, confirming an agent's proposal), fired on a minute tick in the chat they answer in (its agent busy there: waited for within the grace, then skipped), or a conversation of their own
     when/              a schedule's time rules, with no database: the next fire, what is due after a gap, the grace, the hour the clocks repeat
   internal/retention/  deletes DBOS's record of finished scheduled work, and of the batches a job names, after a week
   internal/whatsapp/   WhatsApp numbers linked as devices: leases, connections, pairing, paced sending, a reply's handles tagged as the group's members

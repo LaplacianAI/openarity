@@ -287,14 +287,60 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   - **A time fires once.** `schedule_fires` is keyed on the schedule and the
     time it was due, and its row is written before the run: a second worker, a
     retry or a restart finds it and starts nothing. The fire also waits on the
-    team's advisory lock and skips while the schedule's last run works, so the
-    key is the last of three guards, not the only one.
+    team's advisory lock and skips while its agent is at work where it runs,
+    so the key is the last of three guards, not the only one.
   - **Missed times collapse.** Within half the period (2 minutes to 2 hours) a
     fire runs late; beyond, or with several due, one catch-up stands for them
     and the rest are recorded missed. A one-shot runs late for up to a day.
   - **A schedule answers in a conversation of its own,** as its maker, with
-    their permissions when it fires. Nobody writes in it, through a message or
-    a run; a second writer would make its next fire skip.
+    their permissions when it fires, when it answers on the dashboard or at a
+    Slack channel's top level. Nobody writes in it, through a message or a
+    run; a second writer would make its next fire skip.
+  - **One answering in a chat runs in the chat's own conversation**
+    (design: shared schedule conversation, approved 2026-12-21). A person
+    replying to what it posted writes in that conversation, so the run that
+    answers them has the post; in a conversation of its own beside the chat's
+    it did not (on staging a reply asking to start on what a post named got
+    "which one?"). The chat's is the one a message there finds
+    (`trigger_chat`, by its own session's channel and ref), opened as a
+    message would open it when none is: the chat's kind and person, no agent.
+    A group's top level joins the group's conversation only where it has one
+    (Telegram, WhatsApp); on Slack each post starts a thread, so it keeps its
+    own. Its own conversation stays, holding the runs from before
+    (`earlier_session_id`); nothing moves. A fired run there is still a
+    fired run though it shares the conversation (`run_fired`: its fire or
+    check names it, or a hand-over from a fired tree started it): it tells
+    nobody mid-run, quotes no message, makes no schedules, keeps no one's own
+    memory, and its question is its maker's to answer. Its follow-up,
+    answering what a person wrote meanwhile, is no fired run; it runs as the
+    fired run's person, the maker, as every steered run's follow-up runs as
+    its run's person (`CreateFollowUpRun`), whoever wrote (*user*,
+    2026-12-21). A run it starts is held to its own conversation or that
+    chat (`CreateTriggeredRun`'s `own` and `target`).
+    - *What it reads is the chat's.* In a group its agent's transcript there
+      is shared: what its tools read as its maker, the same agent's later
+      runs for other people there read too. Accepted (*user*, 2026-12-21):
+      answering in a group takes the maker's `channel:write`, and its answer
+      is posted to everyone in it anyway; a conversation of its own beside
+      the chat's is what left the reply unread. A run's `trigger` (which
+      schedule or watcher, by name) is shown to whoever may read the run:
+      its input already names it.
+    - *Busy* is its own agent at work there (`ActiveAgentRun`), not any run:
+      each agent has its own transcript and one writer each is the only
+      clash. The conversation is taken `SKIP LOCKED`: the fire holds the
+      schedule's row, and a delivery or a run finishing there may wait on it
+      (a fired run's end counts on its schedule), so a held one is busy.
+    - *Wait within grace, then skip.* A chat is busy far more often than a
+      conversation nobody writes in, so a busy chat defers the fire a minute
+      (`retry_at`, recording nothing, the last try at the grace's end) until
+      its grace (`when.Grace`: half the period, held between 2 minutes and 2 hours,
+      a day for a one-shot) has
+      gone from its newest due time, then records `skipped_busy`; a catch-up
+      past it is skipped at once. Rejected: skipping at once (many lost reports),
+      steering it into the person's run (two tasks in one run), a queue with
+      no limit (stale reports pile up). Its own conversation busy is its own
+      last run, skipped at once as before. A watcher holds its change, as
+      before.
   - **A fired run asks and waits like any run.** It is not `unattended`: its
     approvals reach Tool approvals, and a wait that expires ends it as a
     failure (*user*, 2026-11-26).
@@ -335,9 +381,9 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
     chose.
   - **A schedule may answer in a chat, a channel or its maker's direct
     messages** (`schedules.target`). Its own session takes that chat's
-    channel and ref, outside `sessions_open_chat_key`, so a person writing
-    there is still in their own conversation; the old one-open-session index
-    is dropped for that. A place is checked again when the schedule is made,
+    channel and ref, outside `sessions_open_chat_key`, which is how its runs
+    find the chat's conversation (above); the old one-open-session index is
+    dropped for that. A place is checked again when the schedule is made,
     and looked up on its platform before the transaction; how it was shown is
     kept as `target_label`, as a channel's name is the platform's. Posting at
     a channel's top level, or in a group's chat, takes `channel:write`, when
