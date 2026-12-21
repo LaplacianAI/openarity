@@ -105,7 +105,7 @@ func newRouters(cfg *config.Config, logger *slog.Logger, d routerDeps) ([]server
 		teamsettings.New(logger, d.dbStore, d.secretWriter, reachable(cfg.MCPPrivateNetworks), settingsTemplates(cfg, logger, d.dbStore, d.secretStore)),
 		users.New(logger, d.dbStore),
 		people.New(logger, d.dbStore),
-		sessions.New(logger, d.dbStore, d.authorizer, d.attachments, gateway.NewInbox(inbox{d.dbStore}, d.starter, logger),
+		sessions.New(logger, d.dbStore, d.authorizer, d.attachments, gateway.NewInbox(inbox{d.dbStore}, d.starter, logger).StoppingChains(d.dbStore),
 			// The dashboard's files arrive in the request: nothing to download.
 			gateway.NewIngest(d.attachments, d.dbStore, nil, logger),
 			// An app's calls are the conversation's person's, made through
@@ -142,7 +142,8 @@ func newWebhookRouters(
 	notices gateway.Kicker,
 	downloads *http.Client,
 ) []server.Router {
-	sink := gateway.NewInbox(inbox{dbStore}, runs, logger)
+	// A person's "stop" in a chat stops the chain of hand-overs at work there.
+	sink := gateway.NewInbox(inbox{dbStore}, runs, logger).StoppingChains(dbStore)
 	// An answer given in the chat is told at once, as a stranger's notice is.
 	if k, ok := notices.(interface {
 		KickNoticeReply(ctx context.Context, messageID uuid.UUID) error

@@ -111,7 +111,7 @@ func NoContent(res emptyResponse, err error) error {
 }
 
 func APIError(status int, body []byte) error {
-	detail := summarise(body)
+	detail := ErrorBody(body)
 
 	switch status {
 	case http.StatusUnauthorized:
@@ -143,10 +143,15 @@ func APIError(status int, body []byte) error {
 	return fmt.Errorf("the brain answered %d %s", status, http.StatusText(status))
 }
 
-func summarise(body []byte) string {
+// ErrorBody is a server's body as an error shows it: one line, its first
+// maxBodyInAnError characters (counted before quoting, which may write a
+// control character as several), then quoted (Safe) when it holds anything
+// a terminal would act on. It is cut where a character starts, by index, so
+// bytes that are not UTF-8 stay as they came and Safe quotes them.
+func ErrorBody(body []byte) string {
 	text := strings.Join(strings.Fields(string(body)), " ")
-	if len(text) > maxBodyInAnError {
-		return text[:maxBodyInAnError] + "…"
+	if cut := cutAt(text, maxBodyInAnError); cut < len(text) {
+		text = text[:cut] + "…"
 	}
-	return text
+	return Safe(text)
 }

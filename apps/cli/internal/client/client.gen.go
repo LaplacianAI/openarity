@@ -3036,6 +3036,22 @@ type BuiltinSkillList struct {
 	Skills []BuiltinSkill `json:"skills" yaml:"skills"`
 }
 
+// ChainStopped defines model for ChainStopped.
+type ChainStopped struct {
+	// CalledOff The hand-overs on their way the stop called off
+	CalledOff int64              `json:"called_off" yaml:"called_off"`
+	Chain     openapi_types.UUID `json:"chain" yaml:"chain"`
+
+	// Ended The runs the stop asked to stop; one at work stops at its next heartbeat, within 15 seconds
+	Ended []openapi_types.UUID `json:"ended" yaml:"ended"`
+
+	// PartWay A run of the chain could not be asked to stop; the chain is stopped, and the stop sent again asks the rest
+	PartWay bool `json:"part_way" yaml:"part_way"`
+
+	// Untold The chain is stopped, but its chat could not be told so; with part_way unset, a stop sent again has nothing left to stop (409) and tells it nothing
+	Untold bool `json:"untold" yaml:"untold"`
+}
+
 // Channel defines model for Channel.
 type Channel struct {
 	// AgentID The agent that answers it: its bot's, or a `custom` channel's
@@ -3591,6 +3607,14 @@ type GraphNode struct {
 
 // GraphNodeLabel A Toolkit is an MCP server
 type GraphNodeLabel string
+
+// HandedOverBy defines model for HandedOverBy.
+type HandedOverBy struct {
+	Agent string `json:"agent" yaml:"agent"`
+
+	// RunID The run whose reply handed this one over; null once it was deleted
+	RunID *openapi_types.UUID `json:"run_id,omitempty" yaml:"run_id,omitempty"`
+}
 
 // HubRef defines model for HubRef.
 type HubRef struct {
@@ -4866,7 +4890,10 @@ type Run struct {
 	Background bool `json:"background" yaml:"background"`
 
 	// Builder Whether the run is the team's builder, which proposes and writes nothing.
-	Builder   bool      `json:"builder" yaml:"builder"`
+	Builder bool `json:"builder" yaml:"builder"`
+
+	// Chain The chain of hand-overs the run is in, on a single run's read only; absent when it is in none.
+	Chain     *RunChain `json:"chain,omitempty" yaml:"chain,omitempty"`
 	CreatedAt time.Time `json:"created_at" yaml:"created_at"`
 
 	// Delegates The agents a top-level run handed work to directly, by name, each
@@ -4884,6 +4911,9 @@ type Run struct {
 	// Error Why it failed, null unless it did
 	Error      *string    `json:"error,omitempty" yaml:"error,omitempty"`
 	FinishedAt *time.Time `json:"finished_at,omitempty" yaml:"finished_at,omitempty"`
+
+	// HandedOverBy The run whose reply handed this one the work, on a single run's read only; absent when none did.
+	HandedOverBy *HandedOverBy `json:"handed_over_by,omitempty" yaml:"handed_over_by,omitempty"`
 
 	// Hub Whether the run was started for the team rather than for an
 	// agent. Its `agent` is the hub's name: the chosen agent's, or
@@ -4955,6 +4985,26 @@ type Run struct {
 // answer to a question, room in the sandbox, or its delegates
 // working in the background. Null for a run that is not waiting.
 type RunWaitingFor string
+
+// RunChain defines model for RunChain.
+type RunChain struct {
+	// Budget The chain's budget; a run handed over starts with what is left of it
+	Budget int64 `json:"budget" yaml:"budget"`
+
+	// Hop The run's place in the chain; 0 is the run it began with
+	Hop int32              `json:"hop" yaml:"hop"`
+	ID  openapi_types.UUID `json:"id" yaml:"id"`
+
+	// MaxHandovers The chain's most hand-overs, the team's limit when it began
+	MaxHandovers int32 `json:"max_handovers" yaml:"max_handovers"`
+
+	// Path The agents the chain went through, in order
+	Path []string `json:"path" yaml:"path"`
+
+	// Spent What the chain's runs have spent, counted as a run's budget counts
+	Spent     int64      `json:"spent" yaml:"spent"`
+	StoppedAt *time.Time `json:"stopped_at,omitempty" yaml:"stopped_at,omitempty"`
+}
 
 // RunCounts Top-level runs created in the last 24 hours, on the brain's clock, by
 // status. A delegate's run is part of its parent's and is not counted.
@@ -5958,6 +6008,9 @@ type TeamSettings struct {
 	// compaction_tokens_max. 50,000 until saved.
 	CompactionTokensMin int32 `json:"compaction_tokens_min" yaml:"compaction_tokens_min"`
 
+	// Handovers Whether the team's agents may hand work to each other in a conversation: an agent's reply naming another in hand_to, which then takes it up there, caught up. Off, every such name is only a mention. On until set.
+	Handovers *bool `json:"handovers,omitempty" yaml:"handovers,omitempty"`
+
 	// Hub The agent that answers a run started for the team rather than
 	// for an agent. Null for the built-in orchestrator, which it is
 	// again when the chosen agent is deleted.
@@ -6025,6 +6078,9 @@ type TeamSettings struct {
 	// JudgeModel The model that judges and digests runs; null means the team's model.
 	JudgeModel *ModelRef `json:"judge_model,omitempty" yaml:"judge_model,omitempty"`
 
+	// MaxHandovers How many hand-overs one chain takes, a chain being what is handed on from one person's message. Past it a tag is a mention, and the chat is told why. A chain keeps the limit it began with. 5 until set.
+	MaxHandovers *int32 `json:"max_handovers,omitempty" yaml:"max_handovers,omitempty"`
+
 	// Memory Whether the team's agents remember: memories written by hand go
 	// into their prompts. Off, memories are kept but none is used, and
 	// none may be added or changed; a person may still delete their own.
@@ -6070,6 +6126,9 @@ type TeamSettingsRequest struct {
 	// cannot reset it. Must not be above compaction_tokens_max once the
 	// stored values fill in what is left out.
 	CompactionTokensMin *int32 `json:"compaction_tokens_min,omitempty" yaml:"compaction_tokens_min,omitempty"`
+
+	// Handovers Left out, the stored value stays.
+	Handovers *bool `json:"handovers,omitempty" yaml:"handovers,omitempty"`
 
 	// Hub The name of an agent in this team, ignoring case. Null or absent
 	// for the built-in orchestrator.
@@ -6130,6 +6189,9 @@ type TeamSettingsRequest struct {
 	// JudgeModel Left out, the stored judge model stays; null clears it, so runs are
 	// judged on the team's model.
 	JudgeModel *ModelRef `json:"judge_model,omitempty" yaml:"judge_model,omitempty"`
+
+	// MaxHandovers Left out, the stored value stays.
+	MaxHandovers *int32 `json:"max_handovers,omitempty" yaml:"max_handovers,omitempty"`
 
 	// Memory Left out, the stored value stays.
 	Memory *bool `json:"memory,omitempty" yaml:"memory,omitempty"`
@@ -6872,6 +6934,17 @@ type ListTeamRunsParams struct {
 	Builder *bool `form:"builder,omitempty" json:"builder,omitempty" yaml:"builder,omitempty"`
 }
 
+// CancelRunParams defines parameters for CancelRun.
+type CancelRunParams struct {
+	// Chain Stop the run's whole chain of hand-overs, not the run alone
+	Chain *bool `form:"chain,omitempty" json:"chain,omitempty" yaml:"chain,omitempty"`
+}
+
+// CancelRun202JSONResponseBody defines parameters for CancelRun.
+type CancelRun202JSONResponseBody struct {
+	union json.RawMessage
+}
+
 // StreamRunEventsParams defines parameters for StreamRunEvents.
 type StreamRunEventsParams struct {
 	// After Resume after this sequence number, for a client that cannot set a header.
@@ -7219,6 +7292,68 @@ type CreateWatcherJSONRequestBody = CreateWatcherRequest
 
 // UpdateWatcherJSONRequestBody defines body for UpdateWatcher for application/json ContentType.
 type UpdateWatcherJSONRequestBody = UpdateWatcherRequest
+
+// AsRun returns the union data inside the CancelRun202JSONResponseBody as a Run
+func (t CancelRun202JSONResponseBody) AsRun() (Run, error) {
+	var body Run
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromRun overwrites any union data inside the CancelRun202JSONResponseBody as the provided Run
+func (t *CancelRun202JSONResponseBody) FromRun(v Run) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeRun performs a merge with any union data inside the CancelRun202JSONResponseBody, using the provided Run
+func (t *CancelRun202JSONResponseBody) MergeRun(v Run) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsChainStopped returns the union data inside the CancelRun202JSONResponseBody as a ChainStopped
+func (t CancelRun202JSONResponseBody) AsChainStopped() (ChainStopped, error) {
+	var body ChainStopped
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromChainStopped overwrites any union data inside the CancelRun202JSONResponseBody as the provided ChainStopped
+func (t *CancelRun202JSONResponseBody) FromChainStopped(v ChainStopped) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeChainStopped performs a merge with any union data inside the CancelRun202JSONResponseBody, using the provided ChainStopped
+func (t *CancelRun202JSONResponseBody) MergeChainStopped(v ChainStopped) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+func (t CancelRun202JSONResponseBody) MarshalJSON() ([]byte, error) {
+	b, err := t.union.MarshalJSON()
+	return b, err
+}
+
+func (t *CancelRun202JSONResponseBody) UnmarshalJSON(b []byte) error {
+	err := t.union.UnmarshalJSON(b)
+	return err
+}
 
 // RequestEditorFn is the function signature for the RequestEditor callback function
 type RequestEditorFn func(ctx context.Context, req *http.Request) error
@@ -9073,8 +9208,22 @@ type ClientInterface interface {
 	// worker stops it at its next heartbeat, within 15 seconds; read the
 	// run, or its events, to see it finish.
 	//
+	// With `chain=true`, the chain of hand-overs the run is in is stopped
+	// instead: nothing more is handed over in it, what it still had to
+	// hand over is called off, every run of it at work is asked to stop as
+	// above, and the chat is told it was stopped, naming the caller by the
+	// name they go by (never their email). The answer is the chain, the
+	// runs asked to stop (`ended`) and the hand-overs called off
+	// (`called_off`). A stop left part-way (a run it could not ask) is
+	// still a 202, with `part_way` set, and is finished by sending it
+	// again; one whose chat line could not be written is a 202 with
+	// `untold` set. 400 for a run in no chain, or a `chain` that is not a
+	// boolean; 409 for a chain with nothing left to stop: every run of it
+	// ended or already asked to stop by a stop, and nothing left to hand
+	// over.
+	//
 	// Corresponds with POST /teams/{id}/runs/{runID}/cancel (the `CancelRun` operationId).
-	CancelRun(ctx context.Context, id TeamID, runID RunID, reqEditors ...RequestEditorFn) (*http.Response, error)
+	CancelRun(ctx context.Context, id TeamID, runID RunID, params *CancelRunParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// StreamRunEvents Follow what a run does
 	//
@@ -13170,9 +13319,23 @@ func (c *Client) GetRun(ctx context.Context, id TeamID, runID RunID, reqEditors 
 // worker stops it at its next heartbeat, within 15 seconds; read the
 // run, or its events, to see it finish.
 //
+// With `chain=true`, the chain of hand-overs the run is in is stopped
+// instead: nothing more is handed over in it, what it still had to
+// hand over is called off, every run of it at work is asked to stop as
+// above, and the chat is told it was stopped, naming the caller by the
+// name they go by (never their email). The answer is the chain, the
+// runs asked to stop (`ended`) and the hand-overs called off
+// (`called_off`). A stop left part-way (a run it could not ask) is
+// still a 202, with `part_way` set, and is finished by sending it
+// again; one whose chat line could not be written is a 202 with
+// `untold` set. 400 for a run in no chain, or a `chain` that is not a
+// boolean; 409 for a chain with nothing left to stop: every run of it
+// ended or already asked to stop by a stop, and nothing left to hand
+// over.
+//
 // Corresponds with POST /teams/{id}/runs/{runID}/cancel (the `CancelRun` operationId).
-func (c *Client) CancelRun(ctx context.Context, id TeamID, runID RunID, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewCancelRunRequest(c.Server, id, runID)
+func (c *Client) CancelRun(ctx context.Context, id TeamID, runID RunID, params *CancelRunParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCancelRunRequest(c.Server, id, runID, params)
 	if err != nil {
 		return nil, err
 	}
@@ -19702,7 +19865,7 @@ func NewGetRunRequest(server string, id TeamID, runID RunID) (*http.Request, err
 }
 
 // NewCancelRunRequest constructs an http.Request for the CancelRun method
-func NewCancelRunRequest(server string, id TeamID, runID RunID) (*http.Request, error) {
+func NewCancelRunRequest(server string, id TeamID, runID RunID, params *CancelRunParams) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -19732,6 +19895,33 @@ func NewCancelRunRequest(server string, id TeamID, runID RunID) (*http.Request, 
 	queryURL, err := serverURL.Parse(operationPath)
 	if err != nil {
 		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Chain != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "chain", *params.Chain, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
 	}
 
 	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
@@ -24651,10 +24841,24 @@ type ClientWithResponsesInterface interface {
 	// worker stops it at its next heartbeat, within 15 seconds; read the
 	// run, or its events, to see it finish.
 	//
+	// With `chain=true`, the chain of hand-overs the run is in is stopped
+	// instead: nothing more is handed over in it, what it still had to
+	// hand over is called off, every run of it at work is asked to stop as
+	// above, and the chat is told it was stopped, naming the caller by the
+	// name they go by (never their email). The answer is the chain, the
+	// runs asked to stop (`ended`) and the hand-overs called off
+	// (`called_off`). A stop left part-way (a run it could not ask) is
+	// still a 202, with `part_way` set, and is finished by sending it
+	// again; one whose chat line could not be written is a 202 with
+	// `untold` set. 400 for a run in no chain, or a `chain` that is not a
+	// boolean; 409 for a chain with nothing left to stop: every run of it
+	// ended or already asked to stop by a stop, and nothing left to hand
+	// over.
+	//
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /teams/{id}/runs/{runID}/cancel (the `CancelRun` operationId).
-	CancelRunWithResponse(ctx context.Context, id TeamID, runID RunID, reqEditors ...RequestEditorFn) (*CancelRunResponse, error)
+	CancelRunWithResponse(ctx context.Context, id TeamID, runID RunID, params *CancelRunParams, reqEditors ...RequestEditorFn) (*CancelRunResponse, error)
 
 	// StreamRunEventsWithResponse Follow what a run does
 	//
@@ -29897,13 +30101,13 @@ type CancelRunResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
 	// JSON202 the response for an HTTP 202 `application/json` response
-	JSON202 *Run
+	JSON202 *CancelRun202JSONResponseBody
 	// Headers401 the parsed response headers for an HTTP 401 response
 	Headers401 *CancelRunResponse401Headers
 }
 
 // GetJSON202 returns the response for an HTTP 202 `application/json` response
-func (r CancelRunResponse) GetJSON202() *Run {
+func (r CancelRunResponse) GetJSON202() *CancelRun202JSONResponseBody {
 	return r.JSON202
 }
 
@@ -35181,11 +35385,25 @@ func (c *ClientWithResponses) GetRunWithResponse(ctx context.Context, id TeamID,
 // worker stops it at its next heartbeat, within 15 seconds; read the
 // run, or its events, to see it finish.
 //
+// With `chain=true`, the chain of hand-overs the run is in is stopped
+// instead: nothing more is handed over in it, what it still had to
+// hand over is called off, every run of it at work is asked to stop as
+// above, and the chat is told it was stopped, naming the caller by the
+// name they go by (never their email). The answer is the chain, the
+// runs asked to stop (`ended`) and the hand-overs called off
+// (`called_off`). A stop left part-way (a run it could not ask) is
+// still a 202, with `part_way` set, and is finished by sending it
+// again; one whose chat line could not be written is a 202 with
+// `untold` set. 400 for a run in no chain, or a `chain` that is not a
+// boolean; 409 for a chain with nothing left to stop: every run of it
+// ended or already asked to stop by a stop, and nothing left to hand
+// over.
+//
 // Returns a wrapper object for the known response body format(s).
 //
 // Corresponds with POST /teams/{id}/runs/{runID}/cancel (the `CancelRun` operationId).
-func (c *ClientWithResponses) CancelRunWithResponse(ctx context.Context, id TeamID, runID RunID, reqEditors ...RequestEditorFn) (*CancelRunResponse, error) {
-	rsp, err := c.CancelRun(ctx, id, runID, reqEditors...)
+func (c *ClientWithResponses) CancelRunWithResponse(ctx context.Context, id TeamID, runID RunID, params *CancelRunParams, reqEditors ...RequestEditorFn) (*CancelRunResponse, error) {
+	rsp, err := c.CancelRun(ctx, id, runID, params, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -40010,7 +40228,7 @@ func ParseCancelRunResponse(rsp *http.Response) (*CancelRunResponse, error) {
 
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 202:
-		var dest Run
+		var dest CancelRun202JSONResponseBody
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}

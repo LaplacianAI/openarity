@@ -333,6 +333,12 @@ type Outbound struct {
 	// InReplyTo is the provider's id for the message it answers. Empty when it
 	// answers several that came in while the team was working.
 	InReplyTo string
+	// Agent is the agent that wrote it, and HandedOverBy the agent whose
+	// post handed that agent the work; empty when nobody handed it over.
+	// A platform that shows who wrote each message itself (custom) sends
+	// them; one whose bots are the agents' needs neither.
+	Agent        string
+	HandedOverBy string
 	// Kind is "answer", "apology" when the run failed, "event": one step
 	// of a run still working, sent before its answer and quoting nothing,
 	// "approval": a run asking its person, "notice": the brain's short
@@ -451,6 +457,7 @@ type Registry struct {
 	finders   map[string]ChannelFinder
 	listers   map[string]ChannelLister
 	editors   map[string]StatusEditor
+	handovers map[string]Handover
 }
 
 func NewRegistry(providers ...Provider) (Registry, error) {
@@ -459,7 +466,7 @@ func NewRegistry(providers ...Provider) (Registry, error) {
 		toURL: map[string]bool{}, events: map[string]bool{}, files: map[string]fileCaps{}, uploaders: map[string]FileUploader{}, connects: map[string]Connector{}, notifiers: map[string]Notifier{},
 		sockets: map[string]bool{}, issuers: map[string]bool{},
 		directs: map[string]DirectOpener{}, finders: map[string]ChannelFinder{}, listers: map[string]ChannelLister{},
-		editors: map[string]StatusEditor{},
+		editors: map[string]StatusEditor{}, handovers: map[string]Handover{DashboardProvider: DashboardHandover{}},
 	}
 	for _, p := range providers {
 		name := p.Name()
@@ -536,6 +543,9 @@ func NewRegistry(providers ...Provider) (Registry, error) {
 		if e, ok := p.(StatusEditor); ok {
 			reg.editors[name] = e
 		}
+		if h, ok := p.(Handover); ok {
+			reg.handovers[name] = h
+		}
 		if s, ok := p.(Setup); ok {
 			for _, k := range s.Supplied() {
 				if !slices.Contains(p.Keys(), k) {
@@ -551,6 +561,15 @@ func NewRegistry(providers ...Provider) (Registry, error) {
 func (r Registry) Get(name string) (Provider, bool) {
 	p, ok := r.providers[name]
 	return p, ok
+}
+
+// Handover is what a channel of provider name says about hand-overs: the
+// provider's own, or the dashboard's for the dashboard, which has no adapter
+// and is registered with every registry. A provider that says nothing hands
+// over nowhere.
+func (r Registry) Handover(name string) (Handover, bool) {
+	h, ok := r.handovers[name]
+	return h, ok
 }
 
 // Replier is how the named provider sends replies, if it sends them at all.

@@ -496,3 +496,31 @@ func TestTheLeaseCarriesTheOtherBots(t *testing.T) {
 		t.Errorf("other bots = %+v, want the two, oldest first", others)
 	}
 }
+
+// A message any channel on a number sent is found by the number, whatever
+// device suffix its account's jid carries; another number's is not.
+func TestASentMessageIsFoundByItsNumber(t *testing.T) {
+	t.Parallel()
+	s := queryStore(t)
+	ch := waChannel(t, s)
+	exec(t, s, `UPDATE whatsapp_accounts SET jid = '919000000001:12@s.whatsapp.net' WHERE channel_id = $1`, ch.ID)
+	if err := s.RecordWhatsAppPart(t.Context(), db.RecordWhatsAppPartParams{ChannelID: ch.ID, PartID: "p-1", MessageID: "MSG-1"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		number, id string
+		want       bool
+	}{
+		{"919000000001", "MSG-1", true},
+		{"919000000002", "MSG-1", false},
+		{"919000000001", "MSG-2", false},
+	} {
+		got, err := s.WhatsAppSentOnNumber(t.Context(), db.WhatsAppSentOnNumberParams{MessageID: c.id, Number: c.number})
+		if err != nil || got != c.want {
+			t.Errorf("sent %s on %s = %v, %v; want %v", c.id, c.number, got, err, c.want)
+		}
+	}
+	if !scalar[bool](t, s, `SELECT i.indisvalid FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid WHERE c.relname = 'whatsapp_sent_message_idx'`) {
+		t.Error("whatsapp_sent_message_idx is not valid")
+	}
+}

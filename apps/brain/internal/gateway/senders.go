@@ -22,6 +22,9 @@ type Senders interface {
 	FindChannelSender(ctx context.Context, arg db.FindChannelSenderParams) (uuid.UUID, error)
 	RecordPendingSender(ctx context.Context, arg db.RecordPendingSenderParams) (int64, error)
 	NoteWaitingSender(ctx context.Context, arg db.NoteWaitingSenderParams) (int64, error)
+	// IsChannelBot is whether ref is one of the channel's own bots, whose
+	// posts come back through the others' hooks.
+	IsChannelBot(ctx context.Context, arg db.IsChannelBotParams) (bool, error)
 }
 
 func ResolveSender(

@@ -160,3 +160,61 @@ func RunUserAnd(ctx context.Context, q *db.Queries, runID, other uuid.UUID) erro
 func userIs(a, b *uuid.UUID) bool {
 	return (a == nil && b == nil) || (a != nil && b != nil && *a == *b)
 }
+
+// RunsUsers is UserOf for a path that writes several runs, or a row that
+// names several runs' people, under one conversation: a hand-over's
+// delivery names the tagging run's person and writes the handed agent's run
+// at work, whose person may be another in a group chat. Each user is held
+// in the order of their ids, as a bind locks the users it moves between; a
+// run its bind moved meanwhile is held again for its new user. A run gone is
+// left out: nothing will write it.
+func RunsUsers(ctx context.Context, q *db.Queries, runIDs ...uuid.UUID) error {
+	for range Tries {
+		users, err := usersOf(ctx, q, runIDs)
+		if err != nil {
+			return err
+		}
+		if err := q.Savepoint(ctx, savepoint); err != nil {
+			return fmt.Errorf("mark before holding the people of %d runs: %w", len(runIDs), err)
+		}
+		moved := false
+		for _, id := range users {
+			switch _, err := q.KeyShareUser(ctx, id); {
+			case errors.Is(err, pgx.ErrNoRows):
+				moved = true
+			case err != nil:
+				return fmt.Errorf("hold user %s: %w", id, err)
+			}
+		}
+		again, err := usersOf(ctx, q, runIDs)
+		if err != nil {
+			return err
+		}
+		if !moved && slices.Equal(users, again) {
+			return release(ctx, q)
+		}
+		if err := undo(ctx, q); err != nil {
+			return err
+		}
+	}
+	return fmt.Errorf("the runs kept moving to other people while they were held")
+}
+
+// usersOf is the people the runs name, once each, in id order.
+func usersOf(ctx context.Context, q *db.Queries, runIDs []uuid.UUID) ([]uuid.UUID, error) {
+	var users []uuid.UUID
+	for _, id := range runIDs {
+		run, err := q.GetRun(ctx, id)
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+			continue
+		case err != nil:
+			return nil, fmt.Errorf("read run %s: %w", id, err)
+		}
+		if run.UserID != nil && !slices.Contains(users, *run.UserID) {
+			users = append(users, *run.UserID)
+		}
+	}
+	slices.SortFunc(users, func(a, b uuid.UUID) int { return bytes.Compare(a[:], b[:]) })
+	return users, nil
+}

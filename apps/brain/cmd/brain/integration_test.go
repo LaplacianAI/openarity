@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -74,7 +76,7 @@ func schemaDSN(t *testing.T) string {
 	t.Helper()
 
 	base := liveDSN(t)
-	schema := "brain_cmd_" + strings.ToLower(t.Name())
+	schema := schemaName(t.Name())
 
 	admin, err := pgx.Connect(t.Context(), base)
 	if err != nil {
@@ -113,6 +115,23 @@ func schemaDSN(t *testing.T) string {
 	u.RawQuery = q.Encode()
 
 	return u.String()
+}
+
+// schemaName is a test's own schema: its name in lower case, anything but a
+// letter, digit or _ as _ (a subtest's / included), cut to what Postgres
+// keeps with a hash of the whole, so two long names never share one.
+func schemaName(test string) string {
+	name := []byte("brain_cmd_" + strings.ToLower(test))
+	for i, c := range name {
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '_' {
+			name[i] = '_'
+		}
+	}
+	if len(name) <= 63 {
+		return string(name)
+	}
+	sum := sha256.Sum256([]byte(test))
+	return string(name[:50]) + "_" + hex.EncodeToString(sum[:6])
 }
 
 // migrate up, then up again, then down — driven through run exactly as the

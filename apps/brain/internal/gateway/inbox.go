@@ -22,6 +22,9 @@ type Messages interface {
 
 type Sessions interface {
 	EnsureSession(ctx context.Context, arg db.EnsureSessionParams) (db.Session, error)
+	// SeeSessionBot records that a message of the conversation came in
+	// through a bot: the bot is in the chat, so it can be handed work there.
+	SeeSessionBot(ctx context.Context, arg db.SeeSessionBotParams) error
 }
 
 type AttachmentRows interface {
@@ -50,6 +53,7 @@ type Runs interface {
 	MessageAsksAnswerer(ctx context.Context, arg db.MessageAsksAnswererParams) (bool, error)
 	MarkMessageAnswer(ctx context.Context, id uuid.UUID) error
 	ConsumeMessages(ctx context.Context, arg db.ConsumeMessagesParams) (int64, error)
+	ActiveSessionChain(ctx context.Context, sessionID uuid.UUID) (db.Chain, error)
 	Superseding
 	Approvals
 	Questions
@@ -105,6 +109,21 @@ type Inbox struct {
 	// notices sends a notice queued about a message now; nil leaves it to
 	// the reply sweep, a minute at most.
 	notices func(ctx context.Context, messageID uuid.UUID) error
+	// chains stops a chain a person's "stop" names; nil leaves it running.
+	chains ChainStopper
+}
+
+// ChainStopper stops a chain and cancels its runs at work, telling the chat
+// who stopped it (store.StopChainRuns).
+type ChainStopper interface {
+	StopChainRuns(ctx context.Context, id uuid.UUID, by *uuid.UUID, who string) (db.ChainStop, error)
+}
+
+// StoppingChains has a person's "stop" in a chat stop the chain at work
+// there, through c.
+func (i *Inbox) StoppingChains(c ChainStopper) *Inbox {
+	i.chains = c
+	return i
 }
 
 func NewInbox(s InboxStore, runs Enqueuer, logger *slog.Logger) *Inbox {
@@ -224,6 +243,29 @@ func (i *Inbox) follow(ctx context.Context, ch Channel, m Delivery, out outcome)
 			i.logger.WarnContext(ctx, "notice not kicked; the sweep will send it", "message", out.notice, "err", err)
 		}
 	}
+	if out.stopChain != nil && i.chains != nil {
+		by := out.stopBy
+		// After the message commits: the stop holds the stopper and the
+		// conversation, which the delivery held. A stop tells the chat in
+		// its own line, a part-way one too (a run it could not ask), which
+		// a stop sent again finishes. A chain found idle meanwhile (its last
+		// run ended between the message and the stop) had nothing to stop,
+		// and is told nothing. A stop that failed before its line, or whose
+		// line failed, is logged as an error: part-way, a stop sent again
+		// finishes it; only its line failing, the chain is stopped and the
+		// chat was not told, which a stop sent again cannot tell it.
+		switch _, err := i.chains.StopChainRuns(ctx, *out.stopChain, &by, out.stopWho); {
+		case err == nil, errors.Is(err, db.ErrChainIdle):
+			// Stopped and told; or nothing to stop, nothing to say.
+		case errors.Is(err, db.ErrStopPartWay):
+			// Untold too, maybe: the stop sent again writes the line.
+			i.logger.ErrorContext(ctx, "chain stop incomplete; a stop sent again finishes it", "chain", *out.stopChain, "err", err)
+		case errors.Is(err, db.ErrStopUntold):
+			i.logger.ErrorContext(ctx, "chain stopped, chat not told", "chain", *out.stopChain, "err", err)
+		default:
+			i.logger.ErrorContext(ctx, "chain not stopped; a stop sent again tries again", "chain", *out.stopChain, "err", err)
+		}
+	}
 	switch {
 	case out.run != uuid.Nil:
 		if err := i.runs.Enqueue(ctx, out.run); err != nil {
@@ -308,6 +350,13 @@ func deliverOne(ctx context.Context, q Queries, ch Channel, m Delivery, from via
 		return Delivered{}, outcome{}, fmt.Errorf("resolve session %q: %w", m.Session.Ref, err)
 	}
 	d := Delivered{Session: session.ID}
+	// Every delivery, a repeat too: the second bot in a thread is seen by
+	// the copy it was sent.
+	if ch.BotID != nil {
+		if err := q.SeeSessionBot(ctx, db.SeeSessionBotParams{SessionID: session.ID, BotID: *ch.BotID}); err != nil {
+			return Delivered{}, outcome{}, fmt.Errorf("note bot %s in session %s: %w", *ch.BotID, session.ID, err)
+		}
+	}
 
 	// An answer given with a control is matched before it is stored: one
 	// naming nothing it may act on (a poll vote changed after it decided) is

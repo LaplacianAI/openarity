@@ -2682,7 +2682,9 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   write with a removal; a role change with a memory write; a name and role
   change with a removal; a delivery, a fire, a page watcher, a webhook
   watcher, a run's finish (with a follow-up, and cancelled), a delegate's
-  finish, a parent's delegates reaped, a cancel, a park, a steer taken, a question expired, a wait for a room ended, an
+  finish, a parent's delegates reaped, a cancel, a park, a steer taken, a question expired, a wait for a room ended,
+  an agent's hand-over decided, delivered (to a new run, and steering a run
+  at work) and a chain stopped, an
   answer (by the run's person, and by another), a take-over and a memory
   request's finish (the real `Sorter.Finish`, carried and deleted, and a
   request moved between its read and its claim) each with a bind. In the

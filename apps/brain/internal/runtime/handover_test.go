@@ -1,0 +1,138 @@
+package runtime
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/google/uuid"
+
+	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
+)
+
+// decider is a HandoverDecider that answers each call with decision and err.
+type decider struct {
+	decision gateway.HandoverDecision
+	err      error
+	calls    int
+}
+
+func (d *decider) DecideHandovers(_ context.Context, _ uuid.UUID, _ int32, text string, _ []string) (gateway.HandoverDecision, error) {
+	d.calls++
+	if d.decision.Text == "" {
+		d.decision.Text = text
+	}
+	return d.decision, d.err
+}
+
+func handingFixture(d *decider) *replyFixture {
+	f := newReplyFixture(toChannel)
+	f.builder.WithHandovers(d, nil)
+	f.builder.kickHandovers = func(_ uuid.UUID, seq int32) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.kicked = append(f.kicked, -seq)
+	}
+	return f
+}
+
+// A reply is said before its hand-overs are decided, so deciding them
+// failing still sends it, and the agent is told what failed beside "Sent.",
+// never that nothing went out.
+func TestAHandoverThatFailsStillSendsThePost(t *testing.T) {
+	t.Parallel()
+	f := handingFixture(&decider{err: errors.New("deadlock detected")})
+
+	got, err := f.reply(t, `{"text":"@ledger send the reminders","hand_to":["ledger"]}`)
+	if err != nil {
+		t.Fatalf("reply = %v, want it sent and the failure told", err)
+	}
+	// The model is told in the brain's own words; the error's text (SQL,
+	// ids) is logged, never shown to it.
+	if !strings.HasPrefix(got, "Sent.") || !strings.Contains(got, "nothing was handed over") || strings.Contains(got, "deadlock") {
+		t.Errorf("told %q, want Sent. and a fixed note, without the error", got)
+	}
+	if len(f.store.replies) != 1 || f.store.replies[0].Text != "@ledger send the reminders" {
+		t.Errorf("replies = %+v, want the post as written", f.store.replies)
+	}
+}
+
+// Hand-overs written but not on the conversation's record: the post goes
+// out with its mentions, the run it handed to is kicked, and the agent is
+// told both what was handed over and what was not recorded.
+func TestAHandoverNotRecordedIsStillDelivered(t *testing.T) {
+	t.Parallel()
+	d := &decider{decision: gateway.HandoverDecision{
+		Text:     "<@U0LEDGER> send the reminders",
+		Outcomes: []gateway.HandoverOutcome{{To: "ledger", State: gateway.OutcomePending, Hop: 1, Limit: 5}},
+	}}
+	f := handingFixture(d)
+	// The said event is written; the handed one fails.
+	f.builder.noteSeq = func(_ context.Context, _ uuid.UUID, _, kind string, p any) (int32, error) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.notes = append(f.notes, sentNote{kind, p})
+		if kind == "handed" {
+			return 0, errors.New("the conversation is gone")
+		}
+		return int32(6 + len(f.notes)), nil
+	}
+
+	got, err := f.reply(t, `{"text":"@ledger send the reminders","hand_to":["ledger"]}`)
+	if err != nil {
+		t.Fatalf("reply = %v", err)
+	}
+	if !strings.Contains(got, "Handed to ledger (hand-over 1 of 5)") || !strings.Contains(got, "not on the conversation's record") {
+		t.Errorf("told %q, want the hand-over and that it is not recorded", got)
+	}
+	if len(f.store.replies) != 1 || f.store.replies[0].Text != "<@U0LEDGER> send the reminders" {
+		t.Errorf("replies = %+v, want the post with its mention written", f.store.replies)
+	}
+	if !containsSeq(f.kicked, -7) {
+		t.Errorf("kicked %v, want the hand-overs kicked", f.kicked)
+	}
+}
+
+// A reply naming nobody decides nothing and says only "Sent.".
+func TestAReplyWithNoHandToSaysOnlySent(t *testing.T) {
+	t.Parallel()
+	d := &decider{}
+	f := handingFixture(d)
+	got, err := f.reply(t, `{"text":"done"}`)
+	if err != nil || !strings.HasPrefix(got, "Sent. Carry on") {
+		t.Errorf("reply = %q, %v; want Sent. alone", got, err)
+	}
+	if containsSeq(f.kicked, -7) {
+		t.Errorf("kicked hand-overs %v for a reply that handed nothing", f.kicked)
+	}
+}
+
+func containsSeq(seqs []int32, want int32) bool {
+	for _, s := range seqs {
+		if s == want {
+			return true
+		}
+	}
+	return false
+}
+
+// reply's hand_to takes as many names as one post hands to, and no more.
+func TestReplysHandToTakesAsManyAsAPostHandsTo(t *testing.T) {
+	t.Parallel()
+	f := handingFixture(&decider{})
+	var schema struct {
+		Properties struct {
+			HandTo struct {
+				MaxItems int `json:"maxItems"`
+			} `json:"hand_to"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal(tool(t, f.build(t), ReplyToolName).Schema, &schema); err != nil {
+		t.Fatal(err)
+	}
+	if schema.Properties.HandTo.MaxItems != gateway.MaxHandTo {
+		t.Errorf("hand_to takes %d, want %d", schema.Properties.HandTo.MaxItems, gateway.MaxHandTo)
+	}
+}

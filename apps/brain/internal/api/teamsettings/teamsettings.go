@@ -200,6 +200,10 @@ func (h *handler) put(w http.ResponseWriter, r *http.Request) {
 	}
 	// Held to their ranges by checkMemory, so each fits what keeps it.
 	p.MemoryMaxChars, p.MemoryAlwaysBytes, p.MemoryMaxPerOwner = narrow(req.MemoryMaxChars), req.MemoryAlwaysBytes, req.MemoryMaxPerOwner
+	if req.Handovers != nil {
+		p.Handovers = pgtype.Bool{Bool: *req.Handovers, Valid: true}
+	}
+	p.MaxHandovers = req.MaxHandovers
 	p.SandboxProvider, p.SandboxUrl, p.SandboxTemplate, p.SandboxSecretID = box.provider, box.url, box.template, box.secretID
 	lifecycle(&p, req.Sandbox, stored)
 	p.BrowserProvider, p.BrowserUrl, p.BrowserSecretID = web.provider, web.url, web.secretID
@@ -465,6 +469,9 @@ func view(row db.TeamSetting, hub *hubRef) settings {
 		MemoryAlwaysBytes: row.MemoryAlwaysBytes,
 		MemoryMaxPerOwner: row.MemoryMaxPerOwner,
 
+		Handovers:    row.Handovers,
+		MaxHandovers: row.MaxHandovers,
+
 		CompactionMessages:  row.CompactionMessages,
 		CompactionTokensMin: row.CompactionTokensMin,
 		CompactionTokensMax: row.CompactionTokensMax,
@@ -505,6 +512,8 @@ func defaults() settings {
 		MemoryMaxChars:                defaultMemoryMaxChars,
 		MemoryAlwaysBytes:             defaultMemoryAlwaysBytes,
 		MemoryMaxPerOwner:             defaultMemoryMaxPerOwner,
+		Handovers:                     true,
+		MaxHandovers:                  defaultMaxHandovers,
 		CompactionMessages:            defaultCompaction,
 		CompactionTokensMin:           defaultCompactionTokensMin,
 		CompactionTokensMax:           defaultCompactionTokensMax,

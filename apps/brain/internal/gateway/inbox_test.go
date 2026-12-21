@@ -131,6 +131,8 @@ type inboxStore struct {
 	noModel  bool
 	runErr   error
 	inTx     bool
+	seenBots []db.SeeSessionBotParams
+	chains   map[uuid.UUID]db.Chain
 }
 
 func newInboxStore() *inboxStore {
@@ -423,6 +425,19 @@ func (f *inboxStore) LockLiveTeam(_ context.Context, id uuid.UUID) (uuid.UUID, e
 
 func (f *inboxStore) ReserveObjects(_ context.Context, arg db.ReserveObjectsParams) error {
 	f.reserved = append(f.reserved, arg)
+	return nil
+}
+
+// ActiveSessionChain is the chain at work in a session, set by a test.
+func (f *inboxStore) ActiveSessionChain(_ context.Context, sessionID uuid.UUID) (db.Chain, error) {
+	if c, ok := f.chains[sessionID]; ok {
+		return c, nil
+	}
+	return db.Chain{}, pgx.ErrNoRows
+}
+
+func (f *inboxStore) SeeSessionBot(_ context.Context, arg db.SeeSessionBotParams) error {
+	f.seenBots = append(f.seenBots, arg)
 	return nil
 }
 

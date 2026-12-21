@@ -79,3 +79,31 @@ func TestTheMemorySettingsOutOfRangeRefuseBeforeSending(t *testing.T) {
 		})
 	}
 }
+
+// The hand-over flags are sent only when given, and checked first.
+func TestTheHandoverSettingsAreSentAndChecked(t *testing.T) {
+	body, _, err := set(t, memorySaved, "--handovers", "off", "--max-handovers", "8")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body["handovers"] != false || body["max_handovers"] != float64(8) {
+		t.Errorf("sent %v, want handovers off and 8", body)
+	}
+	for _, tc := range []struct {
+		args []string
+		says string
+	}{
+		{[]string{"--handovers", "maybe"}, "on or off"},
+		{[]string{"--max-handovers", "0"}, "1 to 20"},
+		{[]string{"--max-handovers", "21"}, "1 to 20"},
+	} {
+		script := settingsRoutes(t, memorySaved, http.StatusOK)
+		_, err := clitest.Execute(t, commands, append([]string{"teams", "settings", "set", teamID}, tc.args...)...)
+		if err == nil || !strings.Contains(err.Error(), tc.says) {
+			t.Errorf("%v: err = %v, want %q", tc.args, err, tc.says)
+		}
+		if len(script.All()) != 0 {
+			t.Errorf("%v: a refused flag made %d requests", tc.args, len(script.All()))
+		}
+	}
+}

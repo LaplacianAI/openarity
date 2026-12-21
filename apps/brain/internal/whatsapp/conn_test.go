@@ -406,3 +406,79 @@ func TestAVoteThatCannotBeDecryptedOrChoseNothingIsDropped(t *testing.T) {
 		t.Errorf("log %q; want each drop said once, the unreadable vote not also taken for an empty one", log)
 	}
 }
+
+// On a shared number every channel's connection sees what the device sends.
+// A message another channel on the number sent, holding this channel's word
+// (a hand-over writes it), is that channel's own post come back: it starts
+// nothing here, though this connection never saw it go.
+func TestOnASharedNumberAnotherChannelsPostIsNotTakenAsACall(t *testing.T) {
+	f, cli := sharedFixture(t, new("@Dhars"), "@Fduv")
+	f.store.mu.Lock()
+	f.store.sent = map[string]string{uuid.NewString() + "/part-1": "SENT-BY-FDUV"}
+	f.store.mu.Unlock()
+	echo := words("SENT-BY-FDUV", "Over to you. @Dhars please send the reminders")
+	echo.Info.Sender, echo.Info.IsFromMe = linkedJID, true
+	cli.emit(echo)
+	owner := words("M2", "@Dhars when is the next train?")
+	owner.Info.Sender, owner.Info.IsFromMe = linkedJID, true
+	cli.emit(owner)
+
+	eventually(t, "the owner's call delivered", func() bool { return len(f.receiver.delivered()) == 1 })
+	time.Sleep(50 * time.Millisecond)
+	if got := f.receiver.delivered(); len(got) != 1 || got[0][0].ExternalID != "M2" {
+		t.Fatalf("delivered %+v; want only the owner's call, not the other channel's post", got)
+	}
+}
+
+// A sibling channel's echo can come back before its part is recorded, or
+// after the record failed: a send named in this process is known from the
+// moment it is named. The same id sent from another number is not ours.
+func TestASiblingsEchoInFlightIsKnownBeforeTheDatabaseIs(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		number  string
+		dropped bool
+	}{
+		{"this number", linkedJID.User, true},
+		{"another number", "919000000099", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f, cli := sharedFixture(t, new("@Dhars"), "@Fduv")
+			f.a.sent.add(c.number, "IN-FLIGHT")
+			echo := words("IN-FLIGHT", "@Dhars please send the reminders")
+			echo.Info.Sender, echo.Info.IsFromMe = linkedJID, true
+			cli.emit(echo)
+			owner := words("M2", "@Dhars when is the next train?")
+			owner.Info.Sender, owner.Info.IsFromMe = linkedJID, true
+			cli.emit(owner)
+
+			want := 2
+			if c.dropped {
+				want = 1
+			}
+			eventually(t, "the calls delivered", func() bool { return len(f.receiver.delivered()) == want })
+			time.Sleep(50 * time.Millisecond)
+			got := f.receiver.delivered()
+			if len(got) != want || got[len(got)-1][0].ExternalID != "M2" {
+				t.Fatalf("delivered %+v; want %d, the owner's call last", got, want)
+			}
+		})
+	}
+}
+
+// A message is named as this number's before it goes, so a sibling channel's
+// connection knows its echo however soon it comes back.
+func TestASendIsNamedForTheNumberBeforeItGoes(t *testing.T) {
+	f, ch, cli := connected(t)
+	var namedAsSent []bool
+	cli.onSend = func(id types.MessageID) { namedAsSent = append(namedAsSent, f.a.sent.has(linkedJID.User, id)) }
+	if err := f.a.Post(t.Context(), ch, part(t, gwa.Part{To: linkedJID.ToNonAD().String(), Text: "Here is today."})); err != nil {
+		t.Fatalf("Post: %v", err)
+	}
+	if len(cli.sent) != 1 || !f.a.sent.has(linkedJID.User, cli.sent[0].id) {
+		t.Fatalf("sent %+v; want its id named for the number", cli.sent)
+	}
+	if len(namedAsSent) != 1 || !namedAsSent[0] {
+		t.Errorf("named while it was sent = %v, want named before it went", namedAsSent)
+	}
+}

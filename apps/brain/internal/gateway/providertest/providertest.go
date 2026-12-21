@@ -65,6 +65,35 @@ func Run(t *testing.T, p gateway.Provider, f Fixtures) {
 	t.Run("survives junk", func(t *testing.T) { survivesJunk(t, p, f) })
 	t.Run("produces usable messages", func(t *testing.T) { produces(t, p, f) })
 	t.Run("names its attachments", func(t *testing.T) { attachments(t, p, f) })
+	if h, ok := p.(gateway.Handover); ok {
+		t.Run("hands over sensibly", func(t *testing.T) { Handover(t, h) })
+	}
+}
+
+// Handover is what the gateway assumes of a provider's hand-over rule: a
+// refusal says why, since the tagging agent is told; and a mention is never
+// empty, since it replaces the agent's own words. Run calls it for every
+// provider that hands over; an adapter with no webhook calls it itself.
+func Handover(t *testing.T, h gateway.Handover) {
+	t.Helper()
+	bots := []*gateway.HandoverBot{nil, {}, {Ref: "B1", Trigger: "@word"}, {Ref: "B1", Trigger: "@word", InChat: true}}
+	for _, kind := range []gateway.SessionKind{gateway.SessionDirect, gateway.SessionGroup, gateway.SessionThread} {
+		for _, bot := range bots {
+			if ok, why := h.CanHandTo(kind, bot); !ok && strings.TrimSpace(why) == "" {
+				t.Errorf("CanHandTo(%s, %+v) refused without saying why", kind, bot)
+			}
+		}
+	}
+	for _, m := range []gateway.OutMention{
+		{Kind: gateway.MentionBot, Name: "Ledger"},
+		{Kind: gateway.MentionBot, Ref: "B1", Trigger: "@word", Name: "Ledger"},
+		{Kind: gateway.MentionPerson, Name: "Priya"},
+		{Kind: gateway.MentionPerson, Ref: "4915112345678", Name: "Priya"},
+	} {
+		if got := h.Mention(m); strings.TrimSpace(got) == "" {
+			t.Errorf("Mention(%+v) is empty; it replaces the agent's own @%s", m, m.Name)
+		}
+	}
 }
 
 func declares(t *testing.T, p gateway.Provider, f Fixtures) {

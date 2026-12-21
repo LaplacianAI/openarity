@@ -3,6 +3,7 @@ package runs
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -52,6 +53,11 @@ type Store interface {
 	GetSessionVisible(ctx context.Context, arg db.GetSessionVisibleParams) (db.Session, error)
 	GetRunVisible(ctx context.Context, arg db.GetRunVisibleParams) (db.Run, error)
 	RequestRunCancel(ctx context.Context, id uuid.UUID) (db.Run, error)
+	// StopRunChain stops the chain a run is in and cancels its runs at work
+	// (store.StopRunChain).
+	StopRunChain(ctx context.Context, run uuid.UUID, by *uuid.UUID, who string) (db.ChainStop, error)
+	GetChainView(ctx context.Context, id uuid.UUID) (db.GetChainViewRow, error)
+	HandoverOfRun(ctx context.Context, runID uuid.UUID) (db.HandoverOfRunRow, error)
 	ListRunEvents(ctx context.Context, arg db.ListRunEventsParams) ([]db.RunEvent, error)
 	ListRunsBySession(ctx context.Context, arg db.ListRunsBySessionParams) ([]db.Run, error)
 	ListRunsByTeam(ctx context.Context, arg db.ListRunsByTeamParams) ([]db.Run, error)
@@ -252,6 +258,17 @@ func (h *handler) cancel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if raw := r.URL.Query().Get("chain"); raw != "" {
+		chain, err := strconv.ParseBool(raw)
+		if err != nil {
+			http.Error(w, "chain must be true or false", http.StatusBadRequest)
+			return
+		}
+		if chain {
+			h.stopChain(w, r, row)
+			return
+		}
+	}
 	cancelled, err := h.store.RequestRunCancel(r.Context(), row.ID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		http.Error(w, "the run has already finished", http.StatusConflict)
@@ -530,5 +547,83 @@ func (h *handler) one(ctx context.Context, row db.Run) (run, error) {
 	if err != nil {
 		return run{}, err
 	}
-	return view(row, by[row.ID], replies[row.ID]), nil
+	out := view(row, by[row.ID], replies[row.ID])
+	if out.Chain, out.HandedOverBy, err = h.chainOf(ctx, row); err != nil {
+		return run{}, err
+	}
+	return out, nil
+}
+
+// chainOf is the chain a run is in and who handed it over, for one run's
+// read: nil, nil for a run in no chain.
+func (h *handler) chainOf(ctx context.Context, row db.Run) (*chainView, *handedOverBy, error) {
+	if row.ChainID == nil {
+		return nil, nil, nil
+	}
+	c, err := h.store.GetChainView(ctx, *row.ChainID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("read chain %s: %w", *row.ChainID, err)
+	}
+	hop := int32(0)
+	if row.ChainHop != nil {
+		hop = *row.ChainHop
+	}
+	cv := &chainView{
+		ID: c.ID, Hop: hop, MaxHandovers: c.MaxHandovers, Path: c.Path,
+		Spent: c.Spent, Budget: int64(c.TokenBudget), StoppedAt: c.StoppedAt,
+	}
+	if cv.Path == nil {
+		cv.Path = []string{}
+	}
+	switch ho, err := h.store.HandoverOfRun(ctx, row.ID); {
+	case errors.Is(err, pgx.ErrNoRows):
+		return cv, nil, nil
+	case err != nil:
+		return nil, nil, fmt.Errorf("read who handed run %s over: %w", row.ID, err)
+	default:
+		return cv, &handedOverBy{RunID: ho.FromRunID, Agent: ho.FromAgent}, nil
+	}
+}
+
+// stopChain is a cancel with ?chain=true: the chain the run is in stopped,
+// and every run of it at work asked to stop. 400 for a run in no chain, 409
+// for a chain with nothing left to stop. A stop that could not ask a run is
+// still a stop, answered with what it did and part_way set; one whose chat
+// line failed, with untold set.
+func (h *handler) stopChain(w http.ResponseWriter, r *http.Request, row db.Run) {
+	u := api.Caller(r)
+	// The chat is told the stopper by the name they go by, never their
+	// email: the store reads it.
+	stop, err := h.store.StopRunChain(r.Context(), row.ID, &u.ID, "")
+	// A refusal first; then a stop that happened (part-way, untold), before
+	// any other error it may carry, such as a row gone.
+	switch {
+	case errors.Is(err, db.ErrNoChain):
+		http.Error(w, "this run is in no chain: it handed nothing over and was handed nothing; cancel it without chain", http.StatusBadRequest)
+		return
+	case errors.Is(err, db.ErrChainIdle):
+		http.Error(w, "nothing left to stop: every run of the chain ended or was already asked to stop, and nothing is left to hand over", http.StatusConflict)
+		return
+	case errors.Is(err, db.ErrStopPartWay):
+		h.logger.ErrorContext(r.Context(), "chain stopped part-way", "subject", u.Subject, "chain", stop.Chain.ID, "error", err)
+	case errors.Is(err, db.ErrStopUntold):
+		// Stopped, every run asked: only the chat's line failed, which a
+		// stop sent again cannot write (nothing is left to stop).
+		h.logger.ErrorContext(r.Context(), "chain stopped, its chat not told", "subject", u.Subject, "chain", stop.Chain.ID, "error", err)
+	case errors.Is(err, pgx.ErrNoRows):
+		// The run, or its chain, deleted since it was read.
+		http.NotFound(w, r)
+		return
+	case err != nil:
+		api.Fail(w, h.logger, u, "failed to stop the chain", err)
+		return
+	}
+	asked := stop.Asked
+	if asked == nil {
+		asked = []uuid.UUID{}
+	}
+	api.WriteJSON(w, h.logger, http.StatusAccepted, chainStopped{
+		Chain: stop.Chain.ID, Ended: asked, CalledOff: stop.Refused,
+		PartWay: errors.Is(err, db.ErrStopPartWay), Untold: errors.Is(err, db.ErrStopUntold),
+	})
 }

@@ -42,11 +42,16 @@ SELECT c.id, c.run_id, c.team_id, c.channel_id, c.kind, c.text, c.attempts, c.pa
        ch.provider, ch.reply_url,
        s.provider_ref AS session_ref, s.kind AS session_kind,
        m.external_id AS in_reply_to,
-       sb.id AS bot_id
+       sb.id AS bot_id,
+       -- Who wrote it, and who handed that run over, for a receiver that
+       -- names the agent (custom): its root's, as a delegate speaks under it.
+       root.agent_name AS agent_name,
+       coalesce((SELECT h.from_agent FROM handovers h WHERE h.run_id = root.id AND h.state = 'started'), '')::text AS handed_over_by
 FROM claimed c
 JOIN channels ch ON ch.id = c.channel_id
 JOIN sessions s ON s.id = c.session_id
 JOIN runs r ON r.id = c.run_id
+JOIN runs root ON root.id = r.root_run_id
 LEFT JOIN bots sb ON sb.id = (
     -- Of this channel's bots, the one named, else the channel's own: the
     -- order puts false (not the channel's own) first. The same pick as
@@ -68,22 +73,24 @@ type ClaimDueRepliesParams struct {
 }
 
 type ClaimDueRepliesRow struct {
-	ID          int64
-	RunID       uuid.UUID
-	TeamID      uuid.UUID
-	ChannelID   uuid.UUID
-	Kind        string
-	Text        string
-	Attempts    int32
-	PartsSent   int32
-	EventSeq    *int32
-	Detail      []byte
-	Provider    string
-	ReplyUrl    *string
-	SessionRef  *string
-	SessionKind string
-	InReplyTo   *string
-	BotID       *uuid.UUID
+	ID           int64
+	RunID        uuid.UUID
+	TeamID       uuid.UUID
+	ChannelID    uuid.UUID
+	Kind         string
+	Text         string
+	Attempts     int32
+	PartsSent    int32
+	EventSeq     *int32
+	Detail       []byte
+	Provider     string
+	ReplyUrl     *string
+	SessionRef   *string
+	SessionKind  string
+	InReplyTo    *string
+	BotID        *uuid.UUID
+	AgentName    string
+	HandedOverBy string
 }
 
 // The replies due now, at most one per conversation: the oldest still pending.
@@ -136,6 +143,8 @@ func (q *Queries) ClaimDueReplies(ctx context.Context, arg ClaimDueRepliesParams
 			&i.SessionKind,
 			&i.InReplyTo,
 			&i.BotID,
+			&i.AgentName,
+			&i.HandedOverBy,
 		); err != nil {
 			return nil, err
 		}

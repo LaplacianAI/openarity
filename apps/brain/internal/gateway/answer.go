@@ -23,6 +23,11 @@ type outcome struct {
 	resumed *db.RequeueAnsweredRow
 	// notice is the message the brain queued a notice about, to send now.
 	notice uuid.UUID
+	// stopChain is the chain a person's "stop" stops, once the message
+	// commits; who is how the chat is told who stopped it.
+	stopChain *uuid.UUID
+	stopBy    uuid.UUID
+	stopWho   string
 }
 
 // answer is what a stored message does: answers a request its sender was
@@ -60,6 +65,19 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 		}
 		if why, err := mayStart(ctx, q, ch.TeamID, m.UserID); err != nil || why != "" {
 			return outcome{unanswered: why}, err
+		}
+		// "stop" to a bot of a chat whose chain is at work stops the chain,
+		// from someone who may start runs; with no chain it is a message.
+		if isStop(m.Text, ch.TriggerWord) {
+			switch chain, err := q.ActiveSessionChain(ctx, s.ID); {
+			case err == nil:
+				return outcome{
+					stopChain: &chain.ID, stopBy: m.UserID, stopWho: CleanName(m.Author.DisplayName),
+					unanswered: "it asked the chain at work in this chat to stop",
+				}, nil
+			case !errors.Is(err, pgx.ErrNoRows):
+				return outcome{}, fmt.Errorf("the chain at work in session %s: %w", s.ID, err)
+			}
 		}
 	}
 
@@ -409,4 +427,18 @@ func typedAnswer(ctx context.Context, c chat, addressed bool) (outcome, bool, er
 		return outcome{}, true, fmt.Errorf("mark message %s as an answer: %w", c.message, err)
 	}
 	return out, true, nil
+}
+
+// isStop is whether a message says "stop" and nothing else, past the
+// mentions and the trigger word that address it, in any case: the same
+// rule on every channel, whatever form its mentions take.
+func isStop(text, trigger string) bool {
+	var left []string
+	for _, w := range strings.Fields(text) {
+		if strings.ContainsAny(w, "@<") || (trigger != "" && strings.EqualFold(w, trigger)) {
+			continue
+		}
+		left = append(left, strings.ToLower(strings.Trim(w, ".!,;:")))
+	}
+	return len(left) == 1 && left[0] == "stop"
 }

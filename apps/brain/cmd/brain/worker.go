@@ -38,6 +38,7 @@ var retained = []string{triggers.FireWorkflow, triggers.CheckWorkflow, runtime.Q
 // replyKicks sends each kind of a channel run's reply through its own kick.
 var replyKicks = runtime.ReplyKicks{
 	Answer: gateway.KickReplies, Event: gateway.KickEvent, File: gateway.KickFile, Queued: gateway.KickQueued,
+	Handovers: gateway.KickHandovers,
 }
 
 func runWorker(ctx context.Context, cfg *config.Config, logger *slog.Logger, dbStore *store.Store) error {
@@ -135,7 +136,8 @@ func newJobs(
 		deps.close()
 		return nil, nil, err
 	}
-	jobs := append([]worker.Job{sweep, teamPurge, replies}, running...)
+	handovers := newHandoverJob(logger, dbStore)
+	jobs := append([]worker.Job{sweep, teamPurge, replies, handovers}, running...)
 	jobs = append(append(append(jobs, judging, remembering), improving...), watching, scheduling, retaining, templates, pages)
 	return jobs, func() { closeGraph(); deps.close() }, nil
 }

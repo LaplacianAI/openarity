@@ -25,11 +25,11 @@ type runWorld struct {
 	teamSession uuid.UUID
 }
 
-func newRunWorld(t *testing.T) *runWorld {
+func newRunWorld(t *testing.T, opts ...store.Option) *runWorld {
 	t.Helper()
 
 	dsn := schemaDSN(t)
-	s, err := store.New(t.Context(), dsn)
+	s, err := store.New(t.Context(), dsn, opts...)
 	if err != nil {
 		t.Fatalf("store: %v", err)
 	}

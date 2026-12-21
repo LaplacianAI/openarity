@@ -1,0 +1,461 @@
+package gateway
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"strings"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	budgets "github.com/LaplacianAI/openarity/apps/brain/internal/harness"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+)
+
+// MaxHandTo is the most agents one post hands to.
+const MaxHandTo = 3
+
+// MaxMentionNames is the most @Names of one post looked up to be written as
+// the channel's mentions; past it they stay as written. The names in its
+// hand_to always are, wherever they come in the text.
+const MaxMentionNames = 20
+
+// DecideQueries are what deciding a post's hand-overs reads and writes, in a
+// transaction of its own.
+type DecideQueries interface {
+	// HoldRunsUsers takes the people the runs name, before the
+	// conversation, in the order of store/members.go (holds.RunsUsers).
+	HoldRunsUsers(ctx context.Context, runIDs ...uuid.UUID) error
+	LockRunSession(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
+	HandoverContext(ctx context.Context, arg db.HandoverContextParams) (db.HandoverContextRow, error)
+	HandoverAgent(ctx context.Context, arg db.HandoverAgentParams) (db.HandoverAgentRow, error)
+	HandoverAgentBot(ctx context.Context, arg db.HandoverAgentBotParams) (db.HandoverAgentBotRow, error)
+	PeopleNamed(ctx context.Context, arg db.PeopleNamedParams) ([]db.PeopleNamedRow, error)
+	StartChain(ctx context.Context, arg db.StartChainParams) (*uuid.UUID, error)
+	ChainHandovers(ctx context.Context, chainID uuid.UUID) (db.ChainHandoversRow, error)
+	ChainSpent(ctx context.Context, chainID uuid.UUID) (int64, error)
+	InsertHandover(ctx context.Context, arg db.InsertHandoverParams) (int64, error)
+	HandoverOfPost(ctx context.Context, arg db.HandoverOfPostParams) (db.HandoverOfPostRow, error)
+	MarkLimitSaid(ctx context.Context, id uuid.UUID) (int64, error)
+	InsertChainLine(ctx context.Context, arg db.InsertChainLineParams) (int64, error)
+}
+
+// HandoverOutcome is what became of one name in a post's hand_to, as the
+// tagging agent is told and its conversation's stream shows it.
+type HandoverOutcome struct {
+	// To is the agent's name as the team knows it, or as written when it
+	// names none.
+	To string `json:"to"`
+	// State is pending (handed over, its run not yet started) or
+	// mentioned (not handed over, Reason saying why).
+	State  string `json:"state"`
+	Reason string `json:"reason,omitempty"`
+	// Hop is the hand-over's place in its chain, 1 to its limit; 0 for a
+	// mention.
+	Hop int32 `json:"hop,omitempty"`
+	// Limit is the chain's most hand-overs.
+	Limit int32 `json:"limit,omitempty"`
+	// ID is the hand-over's, for a run to be found by.
+	ID uuid.UUID `json:"handover_id,omitzero"`
+
+	// limited is a mention for the chain's limit, which the chat is told.
+	limited bool
+}
+
+// OutcomePending and OutcomeMentioned are a HandoverOutcome's states as
+// written.
+const (
+	OutcomePending   = "pending"
+	OutcomeMentioned = "mentioned"
+)
+
+// HandoverDecision is a post's hand-overs decided: each name's fate, and the
+// text as the channel writes its mentions.
+type HandoverDecision struct {
+	Outcomes []HandoverOutcome
+	// Text is the post's words with each @Name that names an agent or a
+	// person here written as the channel's mention of them.
+	Text string
+	// Stopped is the chain line this post sent its chat, the chain having
+	// reached its limit: once a chain, so empty on every later post.
+	Stopped string
+}
+
+// DecideHandovers decides a post's hand_to and writes it: for each name, a
+// pending hand-over the gateway's job delivers, or a mention with why; and
+// the text with its mentions written as the channel writes them. runID is
+// the run that posts, seq its said event, text its words, names its hand_to.
+//
+// The post's said event is written before, in a transaction of its own, so
+// a post and its hand-overs are not one write: a failure here leaves the
+// post said and nothing handed over, which the caller tells the agent. The
+// names are looked up first, holding nothing; then the run's person and its
+// conversation are held, as a delivery and a stop hold them, so two runs of
+// one chain never both take its last hand-over, and the chain is read again
+// as it is under the lock.
+func DecideHandovers(
+	ctx context.Context, q DecideQueries, reg Registry, runID uuid.UUID, seq int32, text string, names []string,
+) (HandoverDecision, error) {
+	contextOf := func() (db.HandoverContextRow, error) {
+		c, err := q.HandoverContext(ctx, db.HandoverContextParams{
+			RunID: runID, DefaultMax: db.DefaultMaxHandovers, DefaultBudget: budgets.DefaultTokenBudget,
+		})
+		if err != nil {
+			return c, fmt.Errorf("read the run's conversation: %w", err)
+		}
+		return c, nil
+	}
+	// Who the names are, and how the channel writes them, before anything is
+	// held: none of it changes with the chain, and the conversation is held
+	// for no longer than the chain's own reads and writes.
+	c, err := contextOf()
+	if err != nil {
+		return HandoverDecision{}, err
+	}
+	ho, channel := handoverOf(reg, c)
+	d := &decider{q: q, ho: ho, c: c, channel: channel, runID: runID, seq: seq, text: text, names: map[string]*named{}}
+	hand, past, empty := uniqueNames(names)
+	mentions := map[string]string{}
+	if channel != uuid.Nil {
+		for _, name := range mentionNames(hand, AtNames(text)) {
+			written, err := d.mention(ctx, name)
+			if err != nil {
+				return HandoverDecision{}, err
+			}
+			if written != "" {
+				mentions[strings.ToLower(name)] = written
+			}
+		}
+	}
+	for _, name := range hand {
+		if _, err := d.lookup(ctx, name); err != nil {
+			return HandoverDecision{}, err
+		}
+	}
+
+	// Then the run's person, then its conversation (store/members.go): a
+	// chain begun here writes the root run, which a bind of that person
+	// rewrites. The chain is read again under the lock.
+	if err := q.HoldRunsUsers(ctx, runID); err != nil {
+		return HandoverDecision{}, fmt.Errorf("hold the person of run %s: %w", runID, err)
+	}
+	if _, err := q.LockRunSession(ctx, runID); err != nil {
+		return HandoverDecision{}, fmt.Errorf("hold the conversation of run %s: %w", runID, err)
+	}
+	if d.c, err = contextOf(); err != nil {
+		return HandoverDecision{}, err
+	}
+
+	out := HandoverDecision{Text: WriteMentions(text, mentions)}
+	for _, name := range hand {
+		h, err := d.decide(ctx, name)
+		if err != nil {
+			return HandoverDecision{}, err
+		}
+		out.Outcomes = append(out.Outcomes, h)
+		if h.limited && out.Stopped == "" {
+			if out.Stopped, err = d.sayLimit(ctx, h.To); err != nil {
+				return HandoverDecision{}, err
+			}
+		}
+	}
+	for _, name := range past {
+		out.Outcomes = append(out.Outcomes, mentioned(name, fmt.Sprintf("a post hands work to %d agents at most", MaxHandTo)))
+	}
+	if empty > 0 {
+		out.Outcomes = append(out.Outcomes, mentioned("(no name)", "a name in hand_to was empty, so it named no one"))
+	}
+	return out, nil
+}
+
+// decider is one post's hand-overs being decided: its run and conversation,
+// the channel's rules, each name looked up once, and its chain, read the
+// first time a name needs it.
+type decider struct {
+	q       DecideQueries
+	ho      Handover
+	c       db.HandoverContextRow
+	channel uuid.UUID
+	runID   uuid.UUID
+	seq     int32
+	text    string
+	names   map[string]*named
+	chain   *chainState
+}
+
+// named is what a name is in the team: its agent, and the agent's bot on
+// this channel; nil for none.
+type named struct {
+	agent *db.HandoverAgentRow
+	bot   *db.HandoverAgentBotRow
+}
+
+// chainState is the chain a post hands over in, read once and counted as
+// the post's names are decided.
+type chainState struct {
+	id    uuid.UUID
+	limit int32
+	made  int32
+	// next is the hop the next hand-over takes: the lowest no hand-over
+	// taken up holds.
+	next   int32
+	budget int64
+	spent  int64
+}
+
+// earlierOutcome is a hand-over the post made before, as it is now: handed
+// over, at the hop it took, or a mention saying why it was not taken up.
+// limit is its chain's, or the team's when the chain reads none.
+func earlierOutcome(to string, was db.HandoverOfPostRow, limit int32) HandoverOutcome {
+	if was.State == string(HandoverRefused) {
+		return mentioned(to, "handed over before and not taken up: "+deref(was.Reason))
+	}
+	return pendingOutcome(to, was.Hop, limit, was.ID)
+}
+
+// pendingOutcome is a hand-over made and waiting to be delivered: hop is its
+// place in the chain, limit the chain's most hand-overs.
+func pendingOutcome(to string, hop, limit int32, id uuid.UUID) HandoverOutcome {
+	return HandoverOutcome{To: to, State: OutcomePending, Hop: hop, Limit: limit, ID: id}
+}
+
+func mentioned(to, why string) HandoverOutcome {
+	return HandoverOutcome{To: to, State: OutcomeMentioned, Reason: why}
+}
+
+// lookup is name as the team knows it, read once a post however often the
+// post names it.
+func (d *decider) lookup(ctx context.Context, name string) (*named, error) {
+	k := strings.ToLower(name)
+	if n, ok := d.names[k]; ok {
+		return n, nil
+	}
+	n := &named{}
+	switch a, err := d.q.HandoverAgent(ctx, db.HandoverAgentParams{TeamID: d.c.TeamID, Name: name}); {
+	case errors.Is(err, pgx.ErrNoRows):
+	case err != nil:
+		return nil, fmt.Errorf("find agent %q: %w", name, err)
+	default:
+		n.agent = &a
+		if d.channel != uuid.Nil {
+			switch b, err := d.q.HandoverAgentBot(ctx, db.HandoverAgentBotParams{
+				SessionID: d.c.SessionID, ChannelID: d.channel, AgentID: a.ID,
+			}); {
+			case errors.Is(err, pgx.ErrNoRows):
+			case err != nil:
+				return nil, fmt.Errorf("find %s's bot: %w", a.Name, err)
+			default:
+				n.bot = &b
+			}
+		}
+	}
+	d.names[k] = n
+	return n, nil
+}
+
+// decide is one name of hand_to: handed over, or a mention and why.
+func (d *decider) decide(ctx context.Context, name string) (HandoverOutcome, error) {
+	if !d.c.Handovers {
+		return mentioned(name, "hand-overs are off for this team"), nil
+	}
+	n, err := d.lookup(ctx, name)
+	if err != nil {
+		return HandoverOutcome{}, err
+	}
+	if n.agent == nil {
+		return mentioned(name, fmt.Sprintf("%q is not an agent of this team", name)), nil
+	}
+	to := n.agent.Name
+	if h, ok, err := d.earlier(ctx, n); err != nil || ok {
+		return h, err
+	}
+	if why := d.refusal(n); why != "" {
+		return mentioned(to, why), nil
+	}
+	ch, err := d.chainOf(ctx)
+	if err != nil {
+		return HandoverOutcome{}, err
+	}
+	switch {
+	case d.c.ChainStoppedAt != nil:
+		return mentioned(to, "this chain was stopped, so nothing more is handed over in it"), nil
+	case ch.made >= ch.limit:
+		h := mentioned(to, "this chain has had its "+handoversCounted(ch.limit))
+		h.limited = true
+		return h, nil
+	case ch.spent >= ch.budget:
+		return mentioned(to, "the chain's budget is spent, so nothing more is handed over in it"), nil
+	}
+	return d.insert(ctx, n, ch)
+}
+
+// earlier is what became of the hand-over this post made to the agent
+// before, if it made one (a reply written again): told before the chain's
+// stop or limit, which that hand-over may since have met. It is one read
+// on every name decided, a new hand-over's too, which finds no row.
+func (d *decider) earlier(ctx context.Context, n *named) (HandoverOutcome, bool, error) {
+	to := n.agent.Name
+	was, err := d.q.HandoverOfPost(ctx, db.HandoverOfPostParams{FromRunID: d.runID, EventSeq: d.seq, ToAgentID: n.agent.ID})
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return HandoverOutcome{}, false, nil
+	case err != nil:
+		return HandoverOutcome{}, false, fmt.Errorf("read the hand-over to %s made before: %w", to, err)
+	}
+	return earlierOutcome(to, was, d.limit()), true, nil
+}
+
+// limit is the most hand-overs the post's chain takes: the chain's own once
+// it has begun (ChainMax comes with the root's chain), the team's before.
+func (d *decider) limit() int32 {
+	if d.c.ChainMax != nil {
+		return *d.c.ChainMax
+	}
+	return d.c.MaxHandovers
+}
+
+// refusal is why the agent cannot take work handed over from this run here,
+// or "" when it can.
+func (d *decider) refusal(n *named) string {
+	switch {
+	case d.c.AgentID != nil && n.agent.ID == *d.c.AgentID:
+		return "you are " + n.agent.Name + ": an agent does not hand work to itself"
+	case !d.c.TopLevel:
+		return "only the agent answering the chat hands work over; delegate to it instead"
+	case d.ho == nil || d.channel == uuid.Nil:
+		return "this conversation is in no channel that hands work over"
+	}
+	var bot *HandoverBot
+	if n.bot != nil {
+		bot = &HandoverBot{Ref: deref(n.bot.BotRef), Trigger: deref(n.bot.TriggerWord), InChat: n.bot.InChat}
+	}
+	// A refusal always says why: providertest holds every channel to it.
+	if ok, why := d.ho.CanHandTo(SessionKind(d.c.SessionKind), bot); !ok {
+		return n.agent.Name + ": " + why
+	}
+	return ""
+}
+
+// insert writes the hand-over, pending, one hop on in the chain.
+func (d *decider) insert(ctx context.Context, n *named, ch *chainState) (HandoverOutcome, error) {
+	var botID *uuid.UUID
+	if n.bot != nil {
+		botID = &n.bot.ID
+	}
+	hop, id := ch.next, uuid.New()
+	rows, err := d.q.InsertHandover(ctx, db.InsertHandoverParams{
+		ID: id, ChainID: ch.id, TeamID: d.c.TeamID, SessionID: d.c.SessionID, FromRunID: d.runID, EventSeq: d.seq,
+		FromAgent: d.c.AgentName, ToAgentID: n.agent.ID, ToBotID: botID, Hop: hop, Text: d.text,
+	})
+	if err != nil {
+		return HandoverOutcome{}, fmt.Errorf("hand over to %s: %w", n.agent.Name, err)
+	}
+	if rows == 0 {
+		// decide read no hand-over of this post to the agent, with the
+		// conversation held: none can have been written since.
+		return HandoverOutcome{}, fmt.Errorf("hand over to %s: the post's hand-over appeared while held", n.agent.Name)
+	}
+	// The next free hop is read again: the ones above this may be taken.
+	if err := d.count(ctx, ch); err != nil {
+		return HandoverOutcome{}, err
+	}
+	return pendingOutcome(n.agent.Name, hop, ch.limit, id), nil
+}
+
+// chainOf is the chain the run's tree hands over in: its root's, or one
+// begun now with the team's limit and the root's budget.
+func (d *decider) chainOf(ctx context.Context) (*chainState, error) {
+	if d.chain != nil {
+		return d.chain, nil
+	}
+	c := d.c
+	st := &chainState{limit: d.limit(), budget: c.ChainBudget}
+	if c.ChainID != nil {
+		st.id = *c.ChainID
+	} else {
+		made, err := d.q.StartChain(ctx, db.StartChainParams{
+			ID: uuid.New(), TeamID: c.TeamID, SessionID: c.SessionID, RootID: c.RootID,
+			MaxHandovers: c.MaxHandovers, TokenBudget: chainBudget(c.ChainBudget),
+		})
+		if err != nil || made == nil {
+			// The conversation is held, so no other post began the root's
+			// chain since it was read: no row (pgx.ErrNoRows) is a root
+			// that is gone. A row naming no chain cannot come back, the
+			// update setting it; nil is refused, not followed.
+			return nil, fmt.Errorf("begin a chain for run %s: %w", c.RootID, errors.Join(err, errNoChainBegun))
+		}
+		st.id = *made
+	}
+	if err := d.count(ctx, st); err != nil {
+		return nil, err
+	}
+	var err error
+	if st.spent, err = d.q.ChainSpent(ctx, st.id); err != nil {
+		return nil, fmt.Errorf("add up the chain's spending: %w", err)
+	}
+	d.chain = st
+	return st, nil
+}
+
+// count reads how many hand-overs the chain has taken up, and the hop the
+// next one takes.
+func (d *decider) count(ctx context.Context, ch *chainState) error {
+	counted, err := d.q.ChainHandovers(ctx, ch.id)
+	if err != nil {
+		return fmt.Errorf("count the chain's hand-overs: %w", err)
+	}
+	ch.made, ch.next = counted.Made, counted.NextHop
+	return nil
+}
+
+// sayLimit tells the chat its chain reached its limit, once a chain whoever
+// is refused: the line, or "" when it was said before.
+func (d *decider) sayLimit(ctx context.Context, to string) (string, error) {
+	n, err := d.q.MarkLimitSaid(ctx, d.chain.id)
+	if err != nil || n == 0 {
+		if err != nil {
+			err = fmt.Errorf("mark the chain's limit said: %w", err)
+		}
+		return "", err
+	}
+	line := fmt.Sprintf("Stopped after %s, so %s was not asked. Reply here to carry on.", handoversCounted(d.chain.limit), to)
+	if _, err := d.q.InsertChainLine(ctx, db.InsertChainLineParams{RunID: d.c.RootID, Text: line}); err != nil {
+		return "", fmt.Errorf("say the chain stopped: %w", err)
+	}
+	return line, nil
+}
+
+// errNoChainBegun is a chain begun for a root that came back naming none.
+var errNoChainBegun = errors.New("no chain was begun")
+
+// handoverOf is the channel's hand-over rules and its id: none for a
+// conversation in no channel (an API run's own), whose agents only mention.
+func handoverOf(reg Registry, c db.HandoverContextRow) (Handover, uuid.UUID) {
+	if c.ChannelID == nil || c.Provider == nil {
+		return nil, uuid.Nil
+	}
+	ho, ok := reg.Handover(*c.Provider)
+	if !ok {
+		return nil, uuid.Nil
+	}
+	return ho, *c.ChannelID
+}
+
+// chainBudget is a budget as the chain's int32 column holds it: one past it
+// is taken as the most, as no chain could spend it.
+func chainBudget(budget int64) int32 {
+	if budget >= math.MaxInt32 {
+		return math.MaxInt32
+	}
+	return int32(budget) //nolint:gosec // bounded just above
+}
+
+// handoversCounted is n hand-overs, in words.
+func handoversCounted(n int32) string {
+	if n == 1 {
+		return "1 hand-over"
+	}
+	return fmt.Sprintf("%d hand-overs", n)
+}

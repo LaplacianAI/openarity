@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
 // Files keeps the files a message named, saying each one not kept.
@@ -78,6 +80,20 @@ func (r *Receiver) resolve(ctx context.Context, p Provider, t Target, msgs []Inb
 			r.logger.Warn("gateway: adapter produced an invalid message",
 				"channel_id", ch.ID, "provider_message", in.ExternalID, "error", err)
 			continue
+		}
+
+		// One of this channel's own bots: a post the brain made, come back
+		// through another bot's hook. Its words are already in the
+		// conversation, as the post; stored again, they would be read twice,
+		// and a hand-over is the brain's to route, never a platform echo's.
+		if in.Author.IsBot {
+			ours, err := r.store.IsChannelBot(ctx, db.IsChannelBotParams{ChannelID: ch.ID, Ref: in.Author.Ref})
+			if err != nil {
+				return nil, err
+			}
+			if ours {
+				continue
+			}
 		}
 
 		userID, linked, err := ResolveSender(ctx, r.store, ch.ID, AnsweringOf(t.Bot), in)

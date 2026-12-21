@@ -132,6 +132,7 @@ type fakeStore struct {
 	// assert the order the handler did things in.
 	bodyDrained  *bool
 	drainedOnGet bool
+	ours         map[string]bool
 }
 
 func (s *fakeStore) GetBot(_ context.Context, id uuid.UUID) (db.Bot, error) {
@@ -174,6 +175,10 @@ func (s *fakeStore) RecordPendingSender(_ context.Context, arg db.RecordPendingS
 	}
 	s.pending = append(s.pending, arg)
 	return 1, nil
+}
+
+func (s *fakeStore) IsChannelBot(_ context.Context, arg db.IsChannelBotParams) (bool, error) {
+	return s.ours[arg.Ref], nil
 }
 
 func (s *fakeStore) NoteWaitingSender(_ context.Context, arg db.NoteWaitingSenderParams) (int64, error) {

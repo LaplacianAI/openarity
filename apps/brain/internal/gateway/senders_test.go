@@ -26,6 +26,7 @@ type fakeSenders struct {
 	recorded []db.RecordPendingSenderParams
 	noted    []db.NoteWaitingSenderParams
 	noteErr  error
+	ours     map[string]bool
 }
 
 func newFakeSenders() *fakeSenders {
@@ -60,6 +61,11 @@ func (f *fakeSenders) RecordPendingSender(_ context.Context, arg db.RecordPendin
 func (f *fakeSenders) NoteWaitingSender(_ context.Context, arg db.NoteWaitingSenderParams) (int64, error) {
 	f.noted = append(f.noted, arg)
 	return int64(len(f.noted)), f.noteErr
+}
+
+// IsChannelBot: refs in ours are the channel's own bots.
+func (f *fakeSenders) IsChannelBot(_ context.Context, arg db.IsChannelBotParams) (bool, error) {
+	return f.ours[arg.Ref], nil
 }
 
 func message(ref, name string) Inbound {

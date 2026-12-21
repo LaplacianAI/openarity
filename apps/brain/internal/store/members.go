@@ -51,6 +51,14 @@ type MayGrant func(ctx context.Context, role string) (bool, error)
 //     expired, a wait for a room ended, a parent's delegates reaped (they
 //     name the parent's user): the run's user first (holds.RunUser,
 //     holds.UserOf);
+//   - an agent's hand-over: a post deciding its hand-overs holds the run's
+//     user, then the conversation (gateway.DecideHandovers); a delivery holds
+//     the tagging run's user and the handed agent's run at work's, in id
+//     order, then the conversation, looking again under a savepoint when
+//     another run began meanwhile (holds.RunsUsers,
+//     gateway.holdDeliveryPeople); a chain's stop holds its stopper, then
+//     the conversation, and cancels its runs after, each as a cancel does
+//     (StopChainRuns);
 //   - an answer to a request: the answerer and the run's user, in id order,
 //     as a bind locks two users, then the conversation (holds.RunUserAnd);
 //   - a fire, or a take-over, already holding its schedule's or watcher's
