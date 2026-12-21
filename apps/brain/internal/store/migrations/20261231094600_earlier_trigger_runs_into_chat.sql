@@ -2,29 +2,27 @@
 -- +goose Up
 -- A schedule or watcher answering in a chat has run in the chat's own
 -- conversation since 20261231094500; its runs from before stayed in its own,
--- so a reply to one of its older posts read nothing of it. This moves them
--- into the chat (trigger_chat), with what belongs to them: their events,
--- posts, replies, kept files, questions, room waits and memory requests, and
--- the own conversation's messages, chains, hand-overs, conversation memories
--- and memory proposals. Grants, bots and builder proposals are the
--- conversation's own and stay.
+-- so a reply to one of its older posts read nothing of it. Why it moves them
+-- and how they are numbered is in DECISIONS.md.
 --
--- What moves is numbered after the chat's newest row, in its own order, so
--- history shows it as the newest, each row keeping its time, and no reader's
--- place in the chat moves (DECISIONS.md). Several into one chat land one
--- after another, by own conversation. Transcripts are not touched: a moved
--- run keeps its key, which the chat's own transcripts never read.
---
--- One own conversation a transaction, both conversations taken SKIP LOCKED
--- in id order. Skipped, and left as it was, with a notice: one whose
--- conversations are held, whose chat changed since it was listed, with a run
--- at work, or with a message still waiting for an agent; and one that, once
--- moved, left a row behind (a post no event of its runs numbers), which is
--- rolled back. A skipped one is not tried again: its
--- runs stay, named by the schedule's earlier_session_id. Everything moved is
--- recorded in trigger_moves, which Down reads; trigger_move moves the
--- recorded rows either way, in one statement (a kept file is keyed by its
--- run and conversation together, checked at the statement's end).
+-- Moves, into the chat (trigger_chat): the own conversation's runs with their
+--   events, posts, replies, kept files, questions, room waits and memory
+--   requests; its messages, chains, hand-overs, conversation memories and
+--   memory proposals (the conversation in their JSON too). Numbered after the
+--   chat's newest row in their own order; several into one chat land one
+--   after another, by own conversation. Transcripts are not touched.
+-- Stays: grants, bots and builder proposals, the conversation's own.
+-- Skips, leaving it whole, with a notice: a conversation or chat another
+--   transaction holds, or whose rows it waits on past 5 s; a chat changed
+--   since listing; a run at work; a message waiting for an agent; a move that
+--   would leave a row behind. A skipped one is not tried again (a held one
+--   is tried once more at the end): its runs stay, named by the schedule's
+--   earlier_session_id.
+-- Records: what moved, in trigger_moves, which Down reads. trigger_move moves
+--   the recorded rows either way, in one statement, as a kept file is keyed
+--   by its run and conversation together, checked at the statement's end.
+--   Up and Down both survive a stop part-way: what exists is replaced or
+--   kept, and what is done is not done again.
 CREATE TABLE IF NOT EXISTS trigger_moves (
     kind         text NOT NULL,
     id           uuid NOT NULL,
@@ -36,7 +34,7 @@ CREATE TABLE IF NOT EXISTS trigger_moves (
 -- Moves the rows recorded as moved from own to chat, which are now in here,
 -- to there, numbered after there's newest row. Returns how many rows moved.
 -- +goose StatementBegin
-CREATE FUNCTION trigger_move(here uuid, there uuid, own uuid, chat uuid) RETURNS bigint
+CREATE OR REPLACE FUNCTION trigger_move(here uuid, there uuid, own uuid, chat uuid) RETURNS bigint
 LANGUAGE sql AS $$
     WITH recorded AS (
         SELECT kind, id FROM trigger_moves WHERE from_session = own AND to_session = chat
@@ -101,7 +99,13 @@ LANGUAGE sql AS $$
         UPDATE memories SET session_id = there
         WHERE session_id = here AND id IN (SELECT id FROM recorded WHERE kind = 'memory') RETURNING 1
     ), proposals_moved AS (
-        UPDATE improvement_proposals SET session_id = there
+        -- A memory proposal names its conversation in its sides as well:
+        -- approving it writes where they say.
+        UPDATE improvement_proposals SET session_id = there,
+            before = CASE WHEN before #>> '{memory,session_id}' = here::text
+                          THEN jsonb_set(before, '{memory,session_id}', to_jsonb(there::text)) ELSE before END,
+            after = CASE WHEN after #>> '{memory,session_id}' = here::text
+                         THEN jsonb_set(after, '{memory,session_id}', to_jsonb(there::text)) ELSE after END
         WHERE session_id = here AND id IN (SELECT id FROM recorded WHERE kind = 'improvement_proposal') RETURNING 1
     ), counter AS (
         UPDATE sessions SET event_seq = event_seq + (SELECT count(*) FROM numbered)
@@ -114,7 +118,7 @@ LANGUAGE sql AS $$
          + (SELECT count(*) FROM questions_moved) + (SELECT count(*) FROM waits_moved)
          + (SELECT count(*) FROM requests_moved) + (SELECT count(*) FROM chains_moved)
          + (SELECT count(*) FROM handovers_moved) + (SELECT count(*) FROM memories_moved)
-         + (SELECT count(*) FROM proposals_moved) + (SELECT 0 * count(*) FROM counter)
+         + (SELECT count(*) FROM proposals_moved)
 $$;
 -- +goose StatementEnd
 
@@ -124,7 +128,12 @@ DECLARE
     pair record;
     held int;
     moved bigint;
+    why text;
+    pass int;
 BEGIN
+    CREATE TEMP TABLE IF NOT EXISTS trigger_held (own uuid PRIMARY KEY);
+    -- Pass 1 takes every pair; pass 2 those that were held, once more.
+    FOR pass IN 1..2 LOOP
     FOR pair IN
         SELECT t.own, t.target, t.chat FROM (
             SELECT own.id AS own, coalesce(s.target, w.target) AS target,
@@ -134,57 +143,69 @@ BEGIN
             LEFT JOIN watchers w ON w.id = own.watcher_id
             WHERE (own.schedule_id IS NOT NULL OR own.watcher_id IS NOT NULL)
               AND EXISTS (SELECT 1 FROM runs r WHERE r.session_id = own.id)
+              AND (pass = 1 OR own.id IN (SELECT h.own FROM trigger_held h))
         ) t
         WHERE t.chat IS NOT NULL
         ORDER BY t.own
     LOOP
-        SELECT count(*) INTO held FROM (
-            SELECT 1 FROM sessions WHERE id IN (pair.own, pair.chat) ORDER BY id FOR UPDATE SKIP LOCKED
-        ) l;
-        IF held <> 2 THEN
-            RAISE NOTICE 'conversation % or its chat % is held; its runs stay', pair.own, pair.chat;
-        ELSIF trigger_chat(pair.own, pair.target) IS DISTINCT FROM pair.chat THEN
-            RAISE NOTICE 'conversation % no longer answers in chat %; its runs stay', pair.own, pair.chat;
-        ELSIF EXISTS (SELECT 1 FROM runs WHERE session_id = pair.own
-                      AND status NOT IN ('succeeded', 'failed', 'cancelled')) THEN
-            RAISE NOTICE 'conversation % has a run at work; its runs stay', pair.own;
-        ELSIF EXISTS (SELECT 1 FROM messages m WHERE m.session_id = pair.own AND m.asks
-                      AND (EXISTS (SELECT 1 FROM message_asks a WHERE a.message_id = m.id AND a.consumed_by IS NULL)
-                           OR (m.consumed_by IS NULL
-                               AND NOT EXISTS (SELECT 1 FROM message_asks a WHERE a.message_id = m.id)))) THEN
-            RAISE NOTICE 'conversation % has a message waiting for an agent; its runs stay', pair.own;
-        ELSE
-            INSERT INTO trigger_moves (kind, id, from_session, to_session)
-            SELECT 'run', id, pair.own, pair.chat FROM runs WHERE session_id = pair.own
-            UNION ALL SELECT 'message', id, pair.own, pair.chat FROM messages WHERE session_id = pair.own
-            UNION ALL SELECT 'chain', id, pair.own, pair.chat FROM chains WHERE session_id = pair.own
-            UNION ALL SELECT 'handover', id, pair.own, pair.chat FROM handovers WHERE session_id = pair.own
-            UNION ALL SELECT 'memory', id, pair.own, pair.chat FROM memories WHERE session_id = pair.own
-            UNION ALL SELECT 'improvement_proposal', id, pair.own, pair.chat
-                      FROM improvement_proposals WHERE session_id = pair.own
-            ON CONFLICT (kind, id) DO UPDATE
-                SET from_session = excluded.from_session, to_session = excluded.to_session;
-            moved := trigger_move(pair.own, pair.chat, pair.own, pair.chat);
-            -- A row of the moved runs this did not know of leaves the whole
-            -- conversation where it was.
-            IF EXISTS (SELECT 1 FROM runs WHERE session_id = pair.own)
-               OR EXISTS (SELECT 1 FROM run_events WHERE session_id = pair.own)
-               OR EXISTS (SELECT 1 FROM posts WHERE session_id = pair.own)
-               OR EXISTS (SELECT 1 FROM messages WHERE session_id = pair.own)
-               OR EXISTS (SELECT 1 FROM replies WHERE session_id = pair.own)
-               OR EXISTS (SELECT 1 FROM attachments WHERE session_id = pair.own)
-               OR EXISTS (SELECT 1 FROM questions WHERE session_id = pair.own)
-               OR EXISTS (SELECT 1 FROM room_waits WHERE session_id = pair.own)
-               OR EXISTS (SELECT 1 FROM chains WHERE session_id = pair.own)
-               OR EXISTS (SELECT 1 FROM handovers WHERE session_id = pair.own) THEN
-                ROLLBACK;
-                RAISE NOTICE 'conversation % kept rows its runs left; its runs stay', pair.own;
-                CONTINUE;
+        DELETE FROM trigger_held WHERE own = pair.own;
+        why := NULL;
+        BEGIN
+            PERFORM set_config('lock_timeout', '5s', true);
+            SELECT count(*) INTO held FROM (
+                SELECT 1 FROM sessions WHERE id IN (pair.own, pair.chat) ORDER BY id FOR UPDATE SKIP LOCKED
+            ) l;
+            IF held <> 2 THEN
+                why := 'it or its chat is held by another transaction';
+                INSERT INTO trigger_held VALUES (pair.own) ON CONFLICT DO NOTHING;
+            ELSIF trigger_chat(pair.own, pair.target) IS DISTINCT FROM pair.chat THEN
+                why := 'its chat changed since it was listed';
+            ELSIF EXISTS (SELECT 1 FROM runs WHERE session_id = pair.own
+                          AND status NOT IN ('succeeded', 'failed', 'cancelled')) THEN
+                why := 'it has a run at work';
+            ELSIF EXISTS (SELECT 1 FROM messages m WHERE m.session_id = pair.own AND m.asks
+                          AND (EXISTS (SELECT 1 FROM message_asks a WHERE a.message_id = m.id AND a.consumed_by IS NULL)
+                               OR (m.consumed_by IS NULL
+                                   AND NOT EXISTS (SELECT 1 FROM message_asks a WHERE a.message_id = m.id)))) THEN
+                why := 'it has a message waiting for an agent';
+            ELSE
+                INSERT INTO trigger_moves (kind, id, from_session, to_session)
+                SELECT 'run', id, pair.own, pair.chat FROM runs WHERE session_id = pair.own
+                UNION ALL SELECT 'message', id, pair.own, pair.chat FROM messages WHERE session_id = pair.own
+                UNION ALL SELECT 'chain', id, pair.own, pair.chat FROM chains WHERE session_id = pair.own
+                UNION ALL SELECT 'handover', id, pair.own, pair.chat FROM handovers WHERE session_id = pair.own
+                UNION ALL SELECT 'memory', id, pair.own, pair.chat FROM memories WHERE session_id = pair.own
+                UNION ALL SELECT 'improvement_proposal', id, pair.own, pair.chat
+                          FROM improvement_proposals WHERE session_id = pair.own
+                ON CONFLICT (kind, id) DO UPDATE
+                    SET from_session = excluded.from_session, to_session = excluded.to_session;
+                moved := trigger_move(pair.own, pair.chat, pair.own, pair.chat);
+                -- A row this did not know of undoes the whole conversation's move.
+                IF EXISTS (SELECT 1 FROM runs WHERE session_id = pair.own)
+                   OR EXISTS (SELECT 1 FROM run_events WHERE session_id = pair.own)
+                   OR EXISTS (SELECT 1 FROM posts WHERE session_id = pair.own)
+                   OR EXISTS (SELECT 1 FROM messages WHERE session_id = pair.own)
+                   OR EXISTS (SELECT 1 FROM replies WHERE session_id = pair.own)
+                   OR EXISTS (SELECT 1 FROM attachments WHERE session_id = pair.own)
+                   OR EXISTS (SELECT 1 FROM questions WHERE session_id = pair.own)
+                   OR EXISTS (SELECT 1 FROM room_waits WHERE session_id = pair.own)
+                   OR EXISTS (SELECT 1 FROM chains WHERE session_id = pair.own)
+                   OR EXISTS (SELECT 1 FROM handovers WHERE session_id = pair.own) THEN
+                    RAISE EXCEPTION 'left rows' USING ERRCODE = 'TM001';
+                END IF;
+                RAISE NOTICE 'moved % rows from conversation % into chat %', moved, pair.own, pair.chat;
             END IF;
-            RAISE NOTICE 'moved % rows from conversation % into chat %', moved, pair.own, pair.chat;
+        EXCEPTION
+            WHEN SQLSTATE 'TM001' THEN why := 'moving it would leave a row behind';
+            WHEN lock_not_available THEN why := 'its rows were held past 5 s';
+        END;
+        IF why IS NOT NULL THEN
+            RAISE NOTICE 'conversation % stays where it is: %', pair.own, why;
         END IF;
         COMMIT;
     END LOOP;
+    END LOOP;
+    DROP TABLE trigger_held;
 END $$;
 -- +goose StatementEnd
 
@@ -200,6 +221,9 @@ DECLARE
     pair record;
     moved bigint;
 BEGIN
+    IF to_regclass('trigger_moves') IS NULL THEN
+        RETURN;
+    END IF;
     FOR pair IN SELECT DISTINCT from_session AS own, to_session AS chat FROM trigger_moves ORDER BY 1, 2 LOOP
         PERFORM set_config('lock_timeout', '30s', true);
         IF (SELECT count(*) FROM sessions WHERE id IN (pair.own, pair.chat)) = 2 THEN
@@ -213,5 +237,5 @@ BEGIN
 END $$;
 -- +goose StatementEnd
 
-DROP FUNCTION trigger_move(uuid, uuid, uuid, uuid);
-DROP TABLE trigger_moves;
+DROP FUNCTION IF EXISTS trigger_move(uuid, uuid, uuid, uuid);
+DROP TABLE IF EXISTS trigger_moves;

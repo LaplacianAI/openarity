@@ -311,9 +311,11 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
     2026-12-22): their rows, renumbered after the chat's newest, so they
     read as the newest with their own times and no reader's place moves;
     their transcripts are not touched, as the chat's never read them.
-    `earlier_session_id` names one whose runs could not move (a run at work
-    then, a message waiting for an agent, its conversations held, or its chat
-    since closed); those are not tried again. Conversation memories and
+    `earlier_session_id` names one whose runs could not move: a run at work
+    then, a message waiting for an agent, its chat closed or changed, its
+    conversations held by another transaction (tried once more at the end of
+    the migration) or their rows held past 5 s, or a row the move would have
+    left behind. Those are not tried again: a migration runs once. Conversation memories and
     memory requests move with them, so the chat's own reads them. A fired run there is still a
     fired run though it shares the conversation (`run_fired`: its fire or
     check names it, or a hand-over from a fired tree started it): it tells
