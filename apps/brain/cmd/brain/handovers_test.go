@@ -141,6 +141,17 @@ func (w *handWorld) handover(t *testing.T, from uuid.UUID, seq int32) (state, re
 	return state, reason
 }
 
+// tieHigh and tieLow are ids for runs begun at one time, written high
+// first, so only an order that breaks ties by id picks tieLow.
+var (
+	tieHigh = uuid.MustParse("ffffffff-0000-4000-8000-000000000000")
+	tieLow  = uuid.MustParse("00000000-0000-4000-8000-000000000001")
+)
+
+// stopSeenWithin is how long a test watches for a stop's ask to be in
+// flight before it gives up.
+const stopSeenWithin = 10 * time.Second
+
 // newlyAsked is a runs trigger's test for an update that asks a run to stop.
 const newlyAsked = `NEW.cancel_requested_at IS NOT NULL AND OLD.cancel_requested_at IS NULL`
 
@@ -159,7 +170,7 @@ func (w *handWorld) refuseCancels(t *testing.T, only ...uuid.UUID) (lift func())
 	w.exec(t, `CREATE OR REPLACE FUNCTION refuse_cancel() RETURNS trigger LANGUAGE plpgsql AS $$
 		BEGIN IF `+newlyAsked+which+`
 		THEN RAISE EXCEPTION 'no cancel'; END IF; RETURN NEW; END $$`)
-	w.exec(t, `CREATE TRIGGER refuse_cancel BEFORE UPDATE ON runs FOR EACH ROW EXECUTE FUNCTION refuse_cancel()`)
+	w.exec(t, `CREATE OR REPLACE TRIGGER refuse_cancel BEFORE UPDATE ON runs FOR EACH ROW EXECUTE FUNCTION refuse_cancel()`)
 	return func() { w.exec(t, `DROP TRIGGER refuse_cancel ON runs`) }
 }
 
@@ -169,7 +180,7 @@ func (w *handWorld) refuseChainLines(t *testing.T) (lift func()) {
 	t.Helper()
 	w.exec(t, `CREATE OR REPLACE FUNCTION refuse_chain_lines() RETURNS trigger LANGUAGE plpgsql AS $$
 		BEGIN IF NEW.kind = 'chain' THEN RAISE EXCEPTION 'no lines'; END IF; RETURN NEW; END $$`)
-	w.exec(t, `CREATE TRIGGER refuse_chain_lines BEFORE INSERT ON replies FOR EACH ROW EXECUTE FUNCTION refuse_chain_lines()`)
+	w.exec(t, `CREATE OR REPLACE TRIGGER refuse_chain_lines BEFORE INSERT ON replies FOR EACH ROW EXECUTE FUNCTION refuse_chain_lines()`)
 	return func() { w.exec(t, `DROP TRIGGER refuse_chain_lines ON replies`) }
 }
 
@@ -178,7 +189,7 @@ func (w *handWorld) slowCancels(t *testing.T, d time.Duration) {
 	t.Helper()
 	w.exec(t, fmt.Sprintf(`CREATE OR REPLACE FUNCTION slow_cancel() RETURNS trigger LANGUAGE plpgsql AS $$
 		BEGIN IF %s THEN PERFORM pg_sleep(%f); END IF; RETURN NEW; END $$`, newlyAsked, d.Seconds()))
-	w.exec(t, `CREATE TRIGGER slow_cancel BEFORE UPDATE ON runs FOR EACH ROW EXECUTE FUNCTION slow_cancel()`)
+	w.exec(t, `CREATE OR REPLACE TRIGGER slow_cancel BEFORE UPDATE ON runs FOR EACH ROW EXECUTE FUNCTION slow_cancel()`)
 }
 
 func (w *handWorld) exec(t *testing.T, sql string, args ...any) {
@@ -629,7 +640,7 @@ func TestAHandoverThatKeepsFailingIsRefusedAndHoldsUpNothing(t *testing.T) {
 				IF NEW.`+col+` LIKE '%poison%' THEN RAISE EXCEPTION 'poisoned'; END IF;
 				RETURN NEW;
 			END $$`)
-		w.exec(t, `CREATE TRIGGER refuse_poison BEFORE INSERT ON `+table+` FOR EACH ROW EXECUTE FUNCTION refuse_poison_`+table+`()`)
+		w.exec(t, `CREATE OR REPLACE TRIGGER refuse_poison BEFORE INSERT ON `+table+` FOR EACH ROW EXECUTE FUNCTION refuse_poison_`+table+`()`)
 	}
 	w.post(t, w.run, 2, "@ledger poison", "ledger")
 	w.post(t, w.run, 3, "@ledger fine", "ledger")
@@ -851,10 +862,10 @@ func TestAFailedRefusalLineKeepsTheRefusal(t *testing.T) {
 	for _, sql := range []string{
 		`CREATE OR REPLACE FUNCTION refuse_poison_runs() RETURNS trigger LANGUAGE plpgsql AS $$
 			BEGIN IF NEW.input LIKE '%poison%' THEN RAISE EXCEPTION 'poisoned'; END IF; RETURN NEW; END $$`,
-		`CREATE TRIGGER refuse_poison BEFORE INSERT ON runs FOR EACH ROW EXECUTE FUNCTION refuse_poison_runs()`,
+		`CREATE OR REPLACE TRIGGER refuse_poison BEFORE INSERT ON runs FOR EACH ROW EXECUTE FUNCTION refuse_poison_runs()`,
 		`CREATE OR REPLACE FUNCTION refuse_chain_lines() RETURNS trigger LANGUAGE plpgsql AS $$
 			BEGIN IF NEW.kind = 'chain' THEN RAISE EXCEPTION 'no lines'; END IF; RETURN NEW; END $$`,
-		`CREATE TRIGGER refuse_chain_lines BEFORE INSERT ON replies FOR EACH ROW EXECUTE FUNCTION refuse_chain_lines()`,
+		`CREATE OR REPLACE TRIGGER refuse_chain_lines BEFORE INSERT ON replies FOR EACH ROW EXECUTE FUNCTION refuse_chain_lines()`,
 	} {
 		w.exec(t, sql)
 	}
@@ -880,7 +891,7 @@ func TestAHandoverRefusedAfterFailingIsTold(t *testing.T) {
 	w := newHandWorld(t, "group", true)
 	w.exec(t, `CREATE OR REPLACE FUNCTION refuse_poison_runs() RETURNS trigger LANGUAGE plpgsql AS $$
 		BEGIN IF NEW.input LIKE '%poison%' THEN RAISE EXCEPTION 'poisoned'; END IF; RETURN NEW; END $$`)
-	w.exec(t, `CREATE TRIGGER refuse_poison BEFORE INSERT ON runs FOR EACH ROW EXECUTE FUNCTION refuse_poison_runs()`)
+	w.exec(t, `CREATE OR REPLACE TRIGGER refuse_poison BEFORE INSERT ON runs FOR EACH ROW EXECUTE FUNCTION refuse_poison_runs()`)
 	w.post(t, w.run, 2, "@ledger poison", "ledger")
 	for range 5 {
 		w.deliver(t)
@@ -1021,7 +1032,7 @@ func TestAChainThatCouldNotBeBegunHandsNothingOver(t *testing.T) {
 	w := newHandWorld(t, "group", true)
 	w.exec(t, `CREATE OR REPLACE FUNCTION keep_chainless() RETURNS trigger LANGUAGE plpgsql AS $$
 		BEGIN IF NEW.chain_id IS DISTINCT FROM OLD.chain_id THEN RETURN NULL; END IF; RETURN NEW; END $$`)
-	w.exec(t, `CREATE TRIGGER keep_chainless BEFORE UPDATE ON runs FOR EACH ROW EXECUTE FUNCTION keep_chainless()`)
+	w.exec(t, `CREATE OR REPLACE TRIGGER keep_chainless BEFORE UPDATE ON runs FOR EACH ROW EXECUTE FUNCTION keep_chainless()`)
 	_, err := w.decider.DecideHandovers(t.Context(), w.run, 2, "@ledger one", []string{"ledger"})
 	if err == nil || !strings.Contains(err.Error(), "no chain was begun") {
 		t.Fatalf("DecideHandovers = %v, want no chain begun", err)
@@ -1159,7 +1170,7 @@ func TestAStopOutlivesItsCaller(t *testing.T) {
 		defer close(watched)
 		// A deadline, not a count of polls: a slow runner's round trips do
 		// not use the wait up before the ask is seen.
-		for until := time.Now().Add(10 * time.Second); time.Now().Before(until); {
+		for until := time.Now().Add(stopSeenWithin); time.Now().Before(until); {
 			var stopped bool
 			if watchErr = watch.QueryRow(t.Context(), `SELECT (SELECT stopped_at IS NOT NULL FROM chains)
 				AND EXISTS (SELECT 1 FROM pg_stat_activity
@@ -1232,7 +1243,8 @@ func TestAReplyWrittenAgainWithNoChainIsToldTheTeamsLimit(t *testing.T) {
 }
 
 // What a committed stop does after is bounded: asks that hang give up at
-// the store's WithStopFinishWithin, leaving the stop part-way and untold, never held for good.
+// the store's WithStopFinishWithin, leaving the stop part-way and untold,
+// never held for good.
 func TestAStopsFinishIsBounded(t *testing.T) {
 	w := newHandWorld(t, "group", true, store.WithStopFinishWithin(300*time.Millisecond))
 	w.post(t, w.run, 2, "@ledger one", "ledger")
@@ -1253,8 +1265,11 @@ func TestAStopWithABoundOfZeroStillFinishes(t *testing.T) {
 	w := newHandWorld(t, "group", true, store.WithStopFinishWithin(0))
 	w.post(t, w.run, 2, "@ledger one", "ledger")
 	stop, err := w.store.StopRunChain(t.Context(), w.run, &w.user, "Priya")
-	if err != nil || len(stop.Asked) != 1 || stop.Asked[0] != w.run {
-		t.Fatalf("the stop asked %v, %v; want Scout's run asked and nothing wrong", stop.Asked, err)
+	if errors.Is(err, db.ErrStopPartWay) || errors.Is(err, db.ErrStopUntold) || err != nil {
+		t.Fatalf("the stop = %v, want neither part-way nor untold, nothing wrong", err)
+	}
+	if len(stop.Asked) != 1 || stop.Asked[0] != w.run {
+		t.Fatalf("the stop asked %v, want Scout's run (%s)", stop.Asked, w.run)
 	}
 	if n := w.count(t, "replies WHERE kind = 'chain'"); n != 1 {
 		t.Errorf("%d chain lines, want 1", n)
@@ -1305,8 +1320,7 @@ func TestAStopsLineWithNoneAtWorkGoesAsTheNewestRun(t *testing.T) {
 	// breaks the tie.
 	w.post(t, ids[0], 2, "@scout back", "scout")
 	w.exec(t, `UPDATE runs SET status = 'succeeded', finished_at = now(), created_at = '2026-01-01' WHERE chain_id IS NOT NULL`)
-	high, low := tieHigh, tieLow
-	w.cloneRuns(t, w.run, high, low)
+	w.cloneRuns(t, w.run, tieHigh, tieLow)
 	if _, err := w.store.StopRunChain(t.Context(), w.run, &w.user, "Priya"); err != nil {
 		t.Fatal(err)
 	}
@@ -1314,20 +1328,16 @@ func TestAStopsLineWithNoneAtWorkGoesAsTheNewestRun(t *testing.T) {
 	if err := w.raw.QueryRow(t.Context(), `SELECT run_id FROM replies WHERE kind = 'chain'`).Scan(&on); err != nil {
 		t.Fatal(err)
 	}
-	if on != low {
-		t.Errorf("the line went as %s, want the lower id %s", on, low)
+	if on != tieLow {
+		t.Errorf("the line went as %s, want the lower id %s", on, tieLow)
 	}
 }
 
-// tieHigh and tieLow are run ids for runs begun at one time, written high
-// first, so only an order that breaks ties by id picks tieLow.
-var tieHigh, tieLow = uuid.MustParse("ffffffff-0000-4000-8000-000000000000"),
-	uuid.MustParse("00000000-0000-4000-8000-000000000001")
-
 // cloneRuns writes copies of run with the ids given, in that order, each
 // its own root, with no message or transcript: a live copy sharing either
-// would break runs_message_key or runs_one_writer. It copies every other column, so it holds while runs has no
-// generated column and no other unique key a copy would break.
+// would break runs_message_transcript_key or runs_one_writer. It copies
+// every other column, so it holds while runs has no generated column and no
+// other unique key a copy would break.
 func (w *handWorld) cloneRuns(t *testing.T, run uuid.UUID, ids ...uuid.UUID) {
 	t.Helper()
 	for _, id := range ids {
@@ -1344,8 +1354,7 @@ func TestAStopsLineAmongRunsBegunAtOnceGoesAsTheLowerID(t *testing.T) {
 	// Two more runs at work, the lowest id written last, all begun at one
 	// time, so a scan in the order rows were written never picks it unless
 	// the id breaks the tie.
-	high, low := tieHigh, tieLow
-	w.cloneRuns(t, w.run, high, low)
+	w.cloneRuns(t, w.run, tieHigh, tieLow)
 	w.exec(t, `UPDATE runs SET created_at = '2026-01-01' WHERE chain_id IS NOT NULL`)
 	stop, err := w.store.StopRunChain(t.Context(), w.run, &w.user, "Priya")
 	if err != nil || len(stop.Asked) != 3 {
@@ -1355,7 +1364,7 @@ func TestAStopsLineAmongRunsBegunAtOnceGoesAsTheLowerID(t *testing.T) {
 	if err := w.raw.QueryRow(t.Context(), `SELECT run_id FROM replies WHERE kind = 'chain'`).Scan(&on); err != nil {
 		t.Fatal(err)
 	}
-	if on != low {
-		t.Errorf("the line went as %s, want the lower id %s", on, low)
+	if on != tieLow {
+		t.Errorf("the line went as %s, want the lower id %s", on, tieLow)
 	}
 }

@@ -24,7 +24,7 @@ type Store struct {
 	firstUserBootstrap bool
 	// stopFinishWithin bounds what a committed chain stop does after it:
 	// asking its runs and telling the chat (StopChainRuns), as the option
-	// gave it. Read it through stopDeadline, which gives the default for zero
+	// gave it. Read it through stopTimeout, which gives the default for zero
 	// or less.
 	stopFinishWithin time.Duration
 }

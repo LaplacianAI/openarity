@@ -367,9 +367,10 @@ func TestErrorBodyCutsOnACharacterAndQuotesControls(t *testing.T) {
 	}
 	// A bidirectional override quotes as \u202e, six bytes each, and is
 	// still cut on a character and never left bare.
+	const overrideBound = 6*maxBodyInAnError + len(`""`) + len("…")
 	if got := ErrorBody([]byte(strings.Repeat("\u202e", 300))); strings.ContainsRune(got, 0x202e) ||
-		len(got) > 6*maxBodyInAnError+len(`""`)+len("…") || !strings.HasSuffix(got, `…"`) {
-		t.Errorf("300 overrides = %d bytes %q, want quoted, cut and bounded", len(got), got)
+		len(got) > overrideBound || !strings.HasSuffix(got, `…"`) {
+		t.Errorf("300 overrides = %d bytes %q, want quoted, cut and at most %d bytes", len(got), got, overrideBound)
 	}
 	// Bytes that are not UTF-8 count one character each and stay bytes for
 	// Safe to quote, those before the cut and those at it.
