@@ -1,7 +1,6 @@
 package runtime
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -122,14 +121,15 @@ type asideFixture struct {
 	spent []agent.UsageEvent
 }
 
-// newAside is a root on a channel, busy in a call since the fixture's
-// clock began, with one steer unread.
 // asideTestMaxTokens is the fixture agent's max_tokens, and asideBigMaxTokens
 // a bigger agent's.
 const (
 	asideTestMaxTokens = 4096
 	asideBigMaxTokens  = 32000
 )
+
+// newAside is a root on a channel, busy in a call since the fixture's
+// clock began, with one steer unread.
 
 func newAside(t *testing.T, model *scripted) *asideFixture {
 	t.Helper()
@@ -1111,15 +1111,45 @@ func TestASideAnswerAsksOnlyWithRoomForItsAgentsMaxTokens(t *testing.T) {
 	}
 }
 
+// The gate holds back the run's own reserve too: a run whose budget, past
+// that reserve, is one short of a side request's cost answers in its loop.
+func TestASideAnswerLeavesTheRunsReserve(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name  string
+		short int64
+		want  int
+	}{
+		{"one short", 1, 0},
+		{"exactly enough", 0, 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			f := newAside(t, newScripted(answer(sideAnswer, 1, 1)))
+			f.a.model.MaxTokens = asideBigMaxTokens
+			reserve := newSoftLines(0, 0, asideBigMaxTokens).reserve()
+			if reserve == 0 {
+				t.Fatal("the reserve is 0: the case tests nothing")
+			}
+			f.a.lines = newSoftLines(reserve+asideRead+asideBigMaxTokens-c.short, 0, asideBigMaxTokens)
+			if err := f.a.tick(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if n := len(f.model.requests()); n != c.want {
+				t.Fatalf("%d requests, want %d", n, c.want)
+			}
+		})
+	}
+}
+
 // A side request that outlasts its timeout is given up, as one cut off is:
 // asked once, the message handled, nothing said, marked or counted.
 func TestASideAnswerThatTimesOutIsGivenUpNotRetried(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newAside(t, newScripted(turn{block: true}))
-		var logged bytes.Buffer
-		f.a.logger = slog.New(slog.NewTextHandler(&logged, nil))
-		if err := f.a.tick(t.Context()); err == nil {
-			t.Fatal("a request that timed out said nothing went wrong")
+		err := f.a.tick(t.Context())
+		if err == nil || !strings.Contains(err.Error(), "timed out after 30s and was given up") {
+			t.Fatalf("tick: %v, want an error that says it timed out and was given up", err)
 		}
 		for range asidesPerRun {
 			if err := f.a.tick(t.Context()); err != nil {
@@ -1130,8 +1160,23 @@ func TestASideAnswerThatTimesOutIsGivenUpNotRetried(t *testing.T) {
 			t.Errorf("%d requests, after %d, said %v, marked %v, spent %v; want one, given up, nothing else",
 				n, f.a.after, f.said, f.rows.annotated, f.spent)
 		}
-		if !strings.Contains(logged.String(), "level=WARN") || !strings.Contains(logged.String(), "timed out") {
-			t.Errorf("logged %q, want a warning that it timed out", logged.String())
+	})
+}
+
+// A side request the run's own deadline cut short, before the request's
+// timeout, is not given up either.
+func TestASideAnswerPastItsRunsDeadlineIsNotGivenUp(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newAside(t, newScripted(turn{block: true}))
+		ctx, cancel := context.WithTimeout(t.Context(), asideTimeout/3)
+		defer cancel()
+		err := f.a.tick(ctx)
+		if err == nil || strings.Contains(err.Error(), "given up") {
+			t.Fatalf("tick: %v, want an error that does not say it was given up", err)
+		}
+		if f.a.after != 0 || len(f.model.requests()) != 1 || len(f.spent) != 0 {
+			t.Errorf("after %d, %d requests, spent %v; want the message left for the run after, one request, nothing counted",
+				f.a.after, len(f.model.requests()), f.spent)
 		}
 	})
 }
@@ -1146,16 +1191,16 @@ func TestASideAnswerEndedByItsRunIsNotGivenUp(t *testing.T) {
 	go func() { done <- f.a.tick(ctx) }()
 	select {
 	case <-f.model.called:
-	case <-time.After(10 * time.Second):
+	case <-time.After(callWait):
 		t.Fatal("the side request was never made")
 	}
 	cancel()
 	select {
 	case err := <-done:
-		if err == nil {
-			t.Fatal("a request the run ended said nothing went wrong")
+		if err == nil || strings.Contains(err.Error(), "given up") {
+			t.Fatalf("tick: %v, want an error that does not say it was given up", err)
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(callWait):
 		t.Fatal("the side request did not end with its run")
 	}
 	if f.a.after != 0 || len(f.model.requests()) != 1 || len(f.spent) != 0 {

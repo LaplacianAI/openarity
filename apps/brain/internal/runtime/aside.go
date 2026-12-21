@@ -338,9 +338,8 @@ func (a *aside) answer(ctx context.Context, read, steers []db.UnreadSteersRow) e
 // checked against what the run has left after the reserve for its own
 // answer (softLines, up to another max_tokens), so a run needs its
 // max_tokens and that reserve to spare before it asks: a tight run answers
-// messages in its loop instead. A run
-// makes asidesPerRun at most, so asidesPerRun of these is the most side
-// answers add to a run's spend.
+// messages in its loop instead. A run makes asidesPerRun at most, so
+// asidesPerRun of these is the most side answers add to a run's spend.
 func (a *aside) cost() int64 {
 	return asideRead + int64(a.model.MaxTokens)
 }
@@ -366,12 +365,13 @@ func (a *aside) ask(ctx context.Context, system, prompt string, maxTokens int, t
 		// Out of time is given up, not retried: a model too slow once is as
 		// slow the next tick. Its usage never came back, so nothing is
 		// counted. The run ending is not this request's timeout: it is left.
-		timedOut := errors.Is(asking.Err(), context.DeadlineExceeded) && ctx.Err() == nil
-		if timedOut {
-			// Its tokens may be billed and are not counted: say how often.
-			a.logger.WarnContext(ctx, "Side request timed out and was given up", "run", a.run.ID, "what", what, "after", timeout)
+		// Its tokens may be billed and are not counted: the error says so,
+		// and the caller logs it as a warning, so how often it happens shows.
+		if errors.Is(asking.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
+			return "", true, fmt.Errorf("the %s timed out after %s and was given up, its tokens not counted: %w",
+				what, timeout, err)
 		}
-		return "", timedOut, fmt.Errorf("asking the model for the %s: %w", what, err)
+		return "", false, fmt.Errorf("asking the model for the %s: %w", what, err)
 	}
 	if err := a.spend(ctx, agent.UsageEvent{Model: model.Name, Usage: resp.Usage}); err != nil {
 		return "", true, fmt.Errorf("counting the %s's tokens: %w", what, err)

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/LaplacianAI/openarity/sdk/agent"
@@ -60,6 +61,22 @@ func TestTheOpeningIsSaidPostedAndNotedToTheLoop(t *testing.T) {
 	if want := fmt.Sprintf(openSent, openingText); len(run.noted) != 1 || run.noted[0] != want {
 		t.Errorf("noted %q, want %q", run.noted, want)
 	}
+}
+
+// An opening that outlasts openTimeout is given up: nothing said, posted
+// or counted, and the error says so for the warning it is logged as.
+func TestAnOpeningThatTimesOutIsGivenUp(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newAside(t, newScripted(turn{block: true}))
+		err := f.a.open(t.Context(), openPrompt(f.a.run.Input, nil), notHeard)
+		if err == nil || !strings.Contains(err.Error(), "opening timed out after 15s and was given up") {
+			t.Fatalf("open: %v, want an error that says it timed out and was given up", err)
+		}
+		if len(f.model.requests()) != 1 || len(f.said) != 0 || len(f.rows.posted) != 0 || len(f.spent) != 0 {
+			t.Errorf("%d requests, said %v, posted %v, spent %v; want one request and nothing else",
+				len(f.model.requests()), f.said, f.rows.posted, f.spent)
+		}
+	})
 }
 
 // A line the model writes long, or over several lines, is sent as one line
