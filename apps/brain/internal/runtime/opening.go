@@ -12,9 +12,9 @@ import (
 )
 
 const (
-	// openMaxTokens and openTimeout keep the opening one quick line. The
-	// tokens are more than a line's: a model that reasons spends some before
-	// it writes, and the line is clipped to openLineMax anyway.
+	// openMaxTokens and openTimeout keep the opening one quick line: 300
+	// tokens are room for a model that reasons to do so before one line, its
+	// own cap and not the agent's. (openLineMax, below, is the line's bytes.)
 	openMaxTokens = 300
 	openTimeout   = 15 * time.Second
 	// openLineMax is the most of the line that is sent, as one line.

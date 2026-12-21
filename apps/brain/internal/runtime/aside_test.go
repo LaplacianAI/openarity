@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/uuid"
@@ -147,7 +148,7 @@ func newAside(t *testing.T, model *scripted) *asideFixture {
 		},
 	}
 	f.a = &aside{
-		store: f.rows, client: model, model: agent.ModelRef{Name: "test/model", MaxTokens: 4096}, run: run,
+		store: f.rows, client: model, model: agent.ModelRef{Name: "test/model", MaxTokens: asideTestMaxTokens}, run: run,
 		saying: saying, lines: newSoftLines(maxTokens, 0, 0),
 		busyOf: func(id uuid.UUID) (*busyCalls, bool) { c, ok := f.here[id]; return c, ok },
 		spend:  func(_ context.Context, u agent.UsageEvent) error { f.spent = append(f.spent, u); return nil },
@@ -182,7 +183,7 @@ func TestAMessageWrittenDuringALongCallIsAnsweredBesideIt(t *testing.T) {
 	}
 	req := reqs[0]
 	asked := lastUser(req.Messages)
-	if len(req.Tools) != 0 || req.Model.MaxTokens != 4096 || !strings.Contains(req.System[0].Text, "You are hub") {
+	if len(req.Tools) != 0 || req.Model.MaxTokens != asideTestMaxTokens || !strings.Contains(req.System[0].Text, "You are hub") {
 		t.Errorf("request = %+v, want one with no tools as the run's agent, at its own max tokens", req)
 	}
 	for _, want := range []string{"Refund the duplicate charge", "- hub handed a task to billing\n- billing called stripe__refund", "Asha: what is the status?"} {
@@ -1070,16 +1071,75 @@ func (f *execFixture) writesWhileAsking(t *testing.T, text string) {
 	}()
 }
 
-// A side request may write as much as its agent: what it would spend is what
-// it reads and the agent's max_tokens, so a bigger model asks for more room.
-func TestASideAnswerMayWriteAsMuchAsItsAgent(t *testing.T) {
+// asideTestMaxTokens is the fixture agent's max_tokens.
+const asideTestMaxTokens = 4096
+
+// A side request asks only with room for its agent's max_tokens: a bigger
+// model needs more left before it answers beside, and is asked for that
+// much.
+func TestASideAnswerAsksOnlyWithRoomForItsAgentsMaxTokens(t *testing.T) {
 	t.Parallel()
-	f := newAside(t, newScripted(answer("x", 1, 1)))
-	if got, want := f.a.cost(), int64(asideRead+4096); got != want {
-		t.Errorf("cost %d, want %d", got, want)
+	for _, c := range []struct {
+		name string
+		left int64
+		want int
+	}{
+		{"one short", asideRead + 32000 - 1, 0},
+		{"exactly enough", asideRead + 32000, 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			f := newAside(t, newScripted(answer(sideAnswer, 1, 1)))
+			f.a.model.MaxTokens = 32000
+			f.a.lines.left.Store(c.left)
+			if err := f.a.tick(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			reqs := f.model.requests()
+			if len(reqs) != c.want {
+				t.Fatalf("%d requests, want %d", len(reqs), c.want)
+			}
+			if c.want == 1 && reqs[0].Model.MaxTokens != 32000 {
+				t.Errorf("asked for %d tokens, want the agent's 32000", reqs[0].Model.MaxTokens)
+			}
+		})
 	}
-	f.a.model.MaxTokens = 32000
-	if got, want := f.a.cost(), int64(asideRead+32000); got != want {
-		t.Errorf("cost at 32000 %d, want %d", got, want)
+}
+
+// A side request that outlasts its timeout is given up, as one cut off is:
+// asked once, the message handled, nothing said, marked or counted.
+func TestASideAnswerThatTimesOutIsGivenUpNotRetried(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newAside(t, newScripted(turn{block: true}))
+		if err := f.a.tick(t.Context()); err == nil {
+			t.Fatal("a request that timed out said nothing went wrong")
+		}
+		for range asidesPerRun {
+			if err := f.a.tick(t.Context()); err != nil {
+				t.Fatalf("a later tick: %v", err)
+			}
+		}
+		if n := len(f.model.requests()); n != 1 || f.a.after != 7 || len(f.said) != 0 || len(f.rows.annotated) != 0 || len(f.spent) != 0 {
+			t.Errorf("%d requests, after %d, said %v, marked %v, spent %v; want one, given up, nothing else",
+				n, f.a.after, f.said, f.rows.annotated, f.spent)
+		}
+	})
+}
+
+// A side request the run's own end cut short is not given up: the run
+// after it answers the message.
+func TestASideAnswerEndedByItsRunIsNotGivenUp(t *testing.T) {
+	t.Parallel()
+	f := newAside(t, newScripted(turn{block: true}))
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- f.a.tick(ctx) }()
+	<-f.model.called
+	cancel()
+	if err := <-done; err == nil {
+		t.Fatal("a request the run ended said nothing went wrong")
+	}
+	if f.a.after != 0 {
+		t.Errorf("after %d, want the message left for the run after", f.a.after)
 	}
 }
