@@ -10,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
@@ -433,8 +432,8 @@ func stopChain(ctx context.Context, opts *cli.Options, api *client.ClientWithRes
 	yes := true
 	res, err := api.CancelRunWithResponse(ctx, team, run, &client.CancelRunParams{Chain: &yes})
 	if err == nil {
-		if err := chainStopRefusal(res.StatusCode(), res.Body, run); err != nil {
-			return err
+		if refused := chainStopRefusal(res.StatusCode(), res.Body, run); refused != nil {
+			return refused
 		}
 	}
 	body, err := cli.Accepted(res, err)
@@ -458,7 +457,7 @@ func stopChain(ctx context.Context, opts *cli.Options, api *client.ClientWithRes
 		return err
 	}
 	if stopped.Untold {
-		opts.Out.Note(opts.Styles.Muted.Render("the chain is stopped, but its chat could not be told"))
+		opts.Out.Note(opts.Styles.Muted.Render("the chain is stopped, but its chat could not be told; sending the stop again will not tell it"))
 	}
 	if stopped.PartWay {
 		// Printed, then an error: a script that goes on after the stop
@@ -488,21 +487,16 @@ func chainStopRefusal(status int, body []byte, run uuid.UUID) error {
 	return nil
 }
 
-// shownBody is a server's answer as a terminal is shown it: one line, no
-// control characters, 200 characters at most.
+// shownBody is a server's answer as a terminal is shown it: one line, 200
+// characters at most, and quoted (cli.Safe) when it holds anything a
+// terminal would act on.
 func shownBody(body []byte) string {
 	const most = 200
-	text := strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
-			return ' '
-		}
-		return r
-	}, string(body))
-	text = strings.Join(strings.Fields(text), " ")
+	text := strings.Join(strings.Fields(string(body)), " ")
 	if r := []rune(text); len(r) > most {
 		text = string(r[:most]) + "…"
 	}
-	return text
+	return cli.Safe(text)
 }
 
 // stopSummary is what a chain's stop did, in the row's few words: runs

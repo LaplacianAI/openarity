@@ -215,8 +215,8 @@ func earlierOutcome(to string, was db.HandoverOfPostRow, limit int32) HandoverOu
 	return pendingOutcome(to, was.Hop, limit, was.ID)
 }
 
-// pendingOutcome is a hand-over made, pending its delivery, at hop of a
-// chain taking limit.
+// pendingOutcome is a hand-over made and waiting to be delivered: hop is its
+// place in the chain, limit the chain's most hand-overs.
 func pendingOutcome(to string, hop, limit int32, id uuid.UUID) HandoverOutcome {
 	return HandoverOutcome{To: to, State: OutcomePending, Hop: hop, Limit: limit, ID: id}
 }

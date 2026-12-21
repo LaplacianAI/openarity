@@ -595,6 +595,8 @@ func (h *handler) stopChain(w http.ResponseWriter, r *http.Request, row db.Run) 
 	// The chat is told the stopper by the name they go by, never their
 	// email: the store reads it.
 	stop, err := h.store.StopRunChain(r.Context(), row.ID, &u.ID, "")
+	// A refusal first; then a stop that happened (part-way, untold), before
+	// any other error it may carry, such as a row gone.
 	switch {
 	case errors.Is(err, db.ErrNoChain):
 		http.Error(w, "this run is in no chain: it handed nothing over and was handed nothing; cancel it without chain", http.StatusBadRequest)
@@ -602,12 +604,11 @@ func (h *handler) stopChain(w http.ResponseWriter, r *http.Request, row db.Run) 
 	case errors.Is(err, db.ErrChainIdle):
 		http.Error(w, "nothing left to stop: every run of the chain ended or was already asked to stop, and nothing is left to hand over", http.StatusConflict)
 		return
-	// A stop that happened, before any other error it may carry.
 	case errors.Is(err, db.ErrStopPartWay):
 		h.logger.ErrorContext(r.Context(), "chain stopped part-way", "subject", u.Subject, "chain", stop.Chain.ID, "error", err)
 	case errors.Is(err, db.ErrStopUntold):
 		// Stopped, every run asked: only the chat's line failed, which a
-		// stop sent again alone cannot write (nothing is left to stop).
+		// stop sent again cannot write (nothing is left to stop).
 		h.logger.ErrorContext(r.Context(), "chain stopped, its chat not told", "subject", u.Subject, "chain", stop.Chain.ID, "error", err)
 	case errors.Is(err, pgx.ErrNoRows):
 		// The run, or its chain, deleted since it was read.

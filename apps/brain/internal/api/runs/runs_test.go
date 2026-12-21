@@ -60,6 +60,7 @@ type fakeStore struct {
 	stoppedBy      *uuid.UUID
 	stoppedWho     *string
 	stopErr        error
+	stopAskedNone  bool
 	stopRefused    int64
 	repliesErr     error
 	repliesAsked   [][]uuid.UUID
@@ -146,7 +147,11 @@ func (s *fakeStore) GetRunVisible(_ context.Context, arg db.GetRunVisibleParams)
 func (s *fakeStore) StopRunChain(ctx context.Context, run uuid.UUID, by *uuid.UUID, who string) (db.ChainStop, error) {
 	s.stoppedWho = &who
 	if errors.Is(s.stopErr, db.ErrStopPartWay) || errors.Is(s.stopErr, db.ErrStopUntold) {
-		return db.ChainStop{Chain: db.Chain{ID: uuid.New()}, Asked: []uuid.UUID{run}}, s.stopErr
+		stop := db.ChainStop{Chain: db.Chain{ID: uuid.New()}, Asked: []uuid.UUID{run}}
+		if s.stopAskedNone {
+			stop.Asked = nil
+		}
+		return stop, s.stopErr
 	}
 	if s.stopErr != nil {
 		return db.ChainStop{}, s.stopErr
@@ -2117,5 +2122,29 @@ func TestAChainStopSaysEachWayItFellShort(t *testing.T) {
 				t.Errorf("%s: body %s, want %s", name, rec.Body, want)
 			}
 		}
+	}
+}
+
+// A part-way stop that asked no run says so with an empty list, never null.
+func TestAChainStopThatAskedNoRunListsNone(t *testing.T) {
+	w := newWorld(t)
+	r := w.run(w.session("group", nil), "queued")
+	w.chained(r)
+	w.store.stopErr, w.store.stopAskedNone = fmt.Errorf("x: %w", db.ErrStopPartWay), true
+	rec := w.call(t, w.me, http.MethodPost, w.one(r.ID)+"/cancel?chain=true", nil)
+	if rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), `"ended":[]`) || !strings.Contains(rec.Body.String(), `"part_way":true`) {
+		t.Errorf("status %d, body %s; want 202, ended [], part_way", rec.Code, rec.Body)
+	}
+}
+
+// Stopping a chain needs run:write, and one refused reaches no store.
+func TestAChainStopNeedsRunWrite(t *testing.T) {
+	w := newWorld(t)
+	w.authz.grants = map[authz.Action]bool{}
+	r := w.run(w.session("group", nil), "queued")
+	w.chained(r)
+	rec := w.call(t, w.me, http.MethodPost, w.one(r.ID)+"/cancel?chain=true", nil)
+	if rec.Code != http.StatusForbidden || w.store.stoppedWho != nil {
+		t.Errorf("status %d, stopped %v; want 403 and the store untouched", rec.Code, w.store.stoppedWho)
 	}
 }

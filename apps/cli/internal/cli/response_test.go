@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 // A 401 is the one failure with an action attached. Everything else the user
@@ -340,5 +341,17 @@ func TestAcceptedUnwrapsOnly202(t *testing.T) {
 	boom := errors.New("dial tcp: connection refused")
 	if _, err := Accepted[string](&fakeResponse{}, boom); !errors.Is(err, boom) {
 		t.Errorf("Accepted rewrote the transport error: %v", err)
+	}
+}
+
+// A body in an error is one line, cut on a character, and quoted when it
+// holds anything a terminal would act on.
+func TestSummariseCutsOnACharacterAndQuotesControls(t *testing.T) {
+	long := strings.Repeat("é", maxBodyInAnError)
+	if got := summarise([]byte(long)); !utf8.ValidString(got) {
+		t.Errorf("cut mid-character: %q", got)
+	}
+	if got := summarise([]byte("a\x1b[2Jb")); strings.ContainsRune(got, 0x1b) {
+		t.Errorf("an escape left bare: %q", got)
 	}
 }

@@ -967,7 +967,7 @@ func TestCancelChainNotToldSaysSo(t *testing.T) {
 	if err != nil {
 		t.Fatalf("runs cancel --chain: %v\n%s", err, out)
 	}
-	if !strings.Contains(out, "could not be told") {
+	if !strings.Contains(out, "could not be told") || !strings.Contains(out, "will not tell it") {
 		t.Errorf("an untold stop does not say so:\n%s", out)
 	}
 }
@@ -1004,21 +1004,35 @@ func TestCancelChainPartWayPrintsItsBodyFirst(t *testing.T) {
 	}
 }
 
-// A server's failure is shown in its own words, on one line, bounded.
+// A server's failure is shown in its own words, on one line, bounded, with
+// nothing a terminal would act on left bare.
 func TestCancelChainShowsAServersFailureBounded(t *testing.T) {
+	const bounded = 400 // the sentence round a 200-character body
 	for _, c := range []struct {
+		name   string
 		status int
 		body   string
 		want   string
 	}{
-		{http.StatusInternalServerError, "boom\n", "(500: boom)"},
-		{http.StatusServiceUnavailable, "", "(503)"},
-		{http.StatusBadGateway, "<html>\x1b[31m" + strings.Repeat("x", 5000), "…"},
+		{"words", http.StatusInternalServerError, "boom\n", "(500: boom)"},
+		{"nothing", http.StatusServiceUnavailable, "", "(503)"},
+		{"a long page", http.StatusBadGateway, "<html>" + strings.Repeat("x", 5000), "…"},
+		{"an escape", http.StatusInternalServerError, "a\x1b[31mred", `\x1b`},
+		{"a bell", http.StatusInternalServerError, "ding\a", `\a`},
+		{"a C1 control", http.StatusInternalServerError, "csi\u009b2J", `\u009b`},
+		{"a bidi override", http.StatusInternalServerError, "evil\u202egnp.exe", `\u202e`},
 	} {
-		clitest.Routes(t, with("POST /teams/{id}/runs/{runID}/cancel", clitest.Reply{Status: c.status, Body: c.body, ContentType: "text/plain"}))
-		_, err := clitest.Execute(t, commands, "runs", "cancel", "platform", runID, "--chain")
-		if err == nil || !strings.Contains(err.Error(), c.want) || strings.ContainsRune(err.Error(), 0x1b) || len(err.Error()) > 400 {
-			t.Errorf("a %d = %v, want %q, one bounded line", c.status, err, c.want)
-		}
+		t.Run(c.name, func(t *testing.T) {
+			clitest.Routes(t, with("POST /teams/{id}/runs/{runID}/cancel", clitest.Reply{Status: c.status, Body: c.body, ContentType: "text/plain"}))
+			_, err := clitest.Execute(t, commands, "runs", "cancel", "platform", runID, "--chain")
+			if err == nil || !strings.Contains(err.Error(), c.want) || len(err.Error()) > bounded {
+				t.Fatalf("%v, want %q within %d", err, c.want, bounded)
+			}
+			for _, r := range err.Error() {
+				if r == 0x1b || r == 0x07 || r == 0x9b || r == 0x202e {
+					t.Fatalf("%q left bare in %q", r, err)
+				}
+			}
+		})
 	}
 }

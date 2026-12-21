@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
@@ -1062,7 +1063,7 @@ func TestAReplyWrittenAgainIsToldWhatBecameOfItsHandover(t *testing.T) {
 
 // A stop whose chat line cannot be written still stops the chain and asks
 // its runs: it says the chat was not told, never that it stopped nothing.
-func TestAStopWhoseLineFailsIsStillAStop(t *testing.T) {
+func TestAStopWhoseLineFailsIsStillAStopAndCannotBeResent(t *testing.T) {
 	w := newHandWorld(t, "group", true)
 	w.post(t, w.run, 2, "@ledger one", "ledger")
 	w.exec(t, `CREATE FUNCTION refuse_chain_lines() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -1111,20 +1112,32 @@ func TestAStopOutlivesItsCaller(t *testing.T) {
 	w.exec(t, `CREATE FUNCTION slow_cancel() RETURNS trigger LANGUAGE plpgsql AS $$
 		BEGIN IF NEW.cancel_requested_at IS NOT NULL AND OLD.cancel_requested_at IS NULL THEN PERFORM pg_sleep(0.5); END IF; RETURN NEW; END $$`)
 	w.exec(t, `CREATE TRIGGER slow_cancel BEFORE UPDATE ON runs FOR EACH ROW EXECUTE FUNCTION slow_cancel()`)
+	// Its own connection: w.raw is one pgx.Conn, not safe beside the test's.
+	watch, err := pgx.Connect(t.Context(), w.raw.Config().ConnString())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = watch.Close(context.WithoutCancel(t.Context())) }()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
+	watched := make(chan struct{})
 	go func() {
+		defer close(watched)
 		defer cancel()
-		for range 200 {
+		for range 500 {
 			var stopped bool
-			if err := w.raw.QueryRow(t.Context(), `SELECT stopped_at IS NOT NULL FROM chains`).Scan(&stopped); err != nil || stopped {
+			if err := watch.QueryRow(t.Context(), `SELECT stopped_at IS NOT NULL FROM chains`).Scan(&stopped); err != nil || stopped {
 				return
 			}
-			time.Sleep(10 * time.Millisecond)
+			time.Sleep(5 * time.Millisecond)
 		}
 	}()
 	if _, err := w.store.StopRunChain(ctx, w.run, &w.user, "Priya"); err != nil {
 		t.Fatalf("a stop whose caller went after it committed: %v", err)
+	}
+	<-watched
+	if ctx.Err() == nil {
+		t.Fatal("the caller never went: the test did not test a stop outliving it")
 	}
 	var asked bool
 	if err := w.raw.QueryRow(t.Context(), `SELECT cancel_requested_at IS NOT NULL FROM runs WHERE id = $1`, w.run).Scan(&asked); err != nil || !asked {

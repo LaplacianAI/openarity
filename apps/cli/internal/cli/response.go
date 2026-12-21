@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"unicode/utf8"
 )
 
 const (
@@ -143,10 +144,16 @@ func APIError(status int, body []byte) error {
 	return fmt.Errorf("the brain answered %d %s", status, http.StatusText(status))
 }
 
+// summarise is a body as an error shows it: one line, cut on a character,
+// and quoted (Safe) when it holds anything a terminal would act on.
 func summarise(body []byte) string {
 	text := strings.Join(strings.Fields(string(body)), " ")
 	if len(text) > maxBodyInAnError {
-		return text[:maxBodyInAnError] + "…"
+		cut := maxBodyInAnError
+		for cut > 0 && !utf8.RuneStart(text[cut]) {
+			cut--
+		}
+		text = text[:cut] + "…"
 	}
-	return text
+	return Safe(text)
 }

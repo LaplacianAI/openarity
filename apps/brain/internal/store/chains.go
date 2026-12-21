@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -45,14 +46,20 @@ func (s *Store) StopRunChain(ctx context.Context, run uuid.UUID, by *uuid.UUID, 
 // asks, holding its own person (RequestRunCancel). A pending hand-over a
 // delivery holds is skipped, not waited for: the delivery reads the chain
 // stopped once this commits, and refuses it.
+//
+// The transaction runs under the caller's context: a caller gone before it
+// commits leaves the chain as it was, and one gone during the commit cannot
+// tell whether it stopped, which a stop sent again settles.
 func (s *Store) StopChainRuns(ctx context.Context, id uuid.UUID, by *uuid.UUID, who string) (db.ChainStop, error) {
 	st, err := s.stopInTx(ctx, id, by, who)
 	if err != nil {
 		return db.ChainStop{}, err
 	}
 	// The stop is committed: what follows is done for it whatever becomes
-	// of the caller, so a client gone mid-stop leaves no run unasked.
-	ctx = context.WithoutCancel(ctx)
+	// of the caller, so a client gone mid-stop leaves no run unasked; but
+	// within stopFinishFor, so a database that hangs holds nothing for good.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stopFinishFor)
+	defer cancel()
 	asked, failed := s.askRuns(ctx, st.live)
 	stop := db.ChainStop{Chain: st.chain, Asked: asked, Refused: st.refused}
 	line := StoppedChainLine(st.who, len(asked), len(failed), st.refused)
@@ -62,10 +69,14 @@ func (s *Store) StopChainRuns(ctx context.Context, id uuid.UUID, by *uuid.UUID, 
 	return stop, errors.Join(failed...)
 }
 
-// stopped is a chain's stop as its transaction committed it: what it has
-// at work to ask, what it called off, the run its line goes as, and the
+// stopFinishFor bounds what a committed stop does after: asking its runs
+// and telling the chat.
+const stopFinishFor = 30 * time.Second
+
+// committedStop is a chain's stop as its transaction committed it: what it
+// has at work to ask, what it called off, the run its line goes as, and the
 // stopper's name as the chat is told it.
-type stopped struct {
+type committedStop struct {
 	chain   db.Chain
 	live    []uuid.UUID
 	lineRun uuid.UUID
@@ -76,23 +87,15 @@ type stopped struct {
 // stopInTx is StopChainRuns' transaction: the stopper, then the
 // conversation, held; the chain read idle or stopped, and what it still had
 // to hand over called off.
-func (s *Store) stopInTx(ctx context.Context, id uuid.UUID, by *uuid.UUID, who string) (stopped, error) {
-	var st stopped
+func (s *Store) stopInTx(ctx context.Context, id uuid.UUID, by *uuid.UUID, who string) (committedStop, error) {
+	var st committedStop
 	err := s.InTx(ctx, func(q *db.Queries) error {
 		var err error
 		if st.chain, err = q.GetChain(ctx, id); err != nil {
 			return fmt.Errorf("read chain %s: %w", id, err)
 		}
-		// The stopper first, then the conversation (members.go): the stop
-		// names them (stopped_by), and a bind of a chat's sender locks them,
-		// then rewrites their conversation. One deleted meanwhile is no one.
-		if by != nil {
-			switch _, err := q.KeyShareUser(ctx, *by); {
-			case errors.Is(err, pgx.ErrNoRows):
-				by = nil
-			case err != nil:
-				return fmt.Errorf("hold who stops chain %s: %w", id, err)
-			}
+		if by, err = holdStopper(ctx, q, id, by); err != nil {
+			return err
 		}
 		if _, err := q.LockSession(ctx, st.chain.SessionID); err != nil {
 			return fmt.Errorf("hold the conversation of chain %s: %w", id, err)
@@ -127,18 +130,39 @@ func (s *Store) stopInTx(ctx context.Context, id uuid.UUID, by *uuid.UUID, who s
 		} else if st.lineRun, err = q.ChainLastRun(ctx, id); err != nil {
 			return fmt.Errorf("find a run of chain %s to say it stopped as: %w", id, err)
 		}
-		st.who = who
-		if st.who == "" && by != nil {
-			if st.who, err = q.StopperName(ctx, *by); err != nil && !errors.Is(err, pgx.ErrNoRows) {
-				return fmt.Errorf("read who stopped chain %s: %w", id, err)
-			}
-		}
-		// Whoever set it, a name goes to the chat as text: never a line
-		// break, a control character or a mention of everyone.
-		st.who = db.Shown(st.who)
-		return nil
+		st.who, err = stopperName(ctx, q, id, by, who)
+		return err
 	})
 	return st, err
+}
+
+// holdStopper holds the stopper before the conversation (members.go): the
+// stop names them (stopped_by), and a bind of a chat's sender locks them,
+// then rewrites their conversation. One deleted meanwhile is no one (nil).
+func holdStopper(ctx context.Context, q *db.Queries, chain uuid.UUID, by *uuid.UUID) (*uuid.UUID, error) {
+	if by == nil {
+		return nil, nil
+	}
+	switch _, err := q.KeyShareUser(ctx, *by); {
+	case errors.Is(err, pgx.ErrNoRows):
+		return nil, nil
+	case err != nil:
+		return nil, fmt.Errorf("hold who stops chain %s: %w", chain, err)
+	}
+	return by, nil
+}
+
+// stopperName is who the chat is told stopped the chain: who, or by's own
+// name when who is empty; as text whoever set it, never a line break, a
+// control character or a mention of everyone.
+func stopperName(ctx context.Context, q *db.Queries, chain uuid.UUID, by *uuid.UUID, who string) (string, error) {
+	if who == "" && by != nil {
+		var err error
+		if who, err = q.StopperName(ctx, *by); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return "", fmt.Errorf("read who stopped chain %s: %w", chain, err)
+		}
+	}
+	return db.Shown(who), nil
 }
 
 // askRuns asks each of a stopped chain's runs to stop, whatever became of

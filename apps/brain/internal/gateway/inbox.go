@@ -256,7 +256,9 @@ func (i *Inbox) follow(ctx context.Context, ch Channel, m Delivery, out outcome)
 		// chat was not told, which a stop sent again cannot tell it.
 		switch _, err := i.chains.StopChainRuns(ctx, *out.stopChain, &by, out.stopWho); {
 		case err == nil, errors.Is(err, db.ErrChainIdle):
+			// Stopped and told; or nothing to stop, nothing to say.
 		case errors.Is(err, db.ErrStopPartWay):
+			// Untold too, maybe: the stop sent again writes the line.
 			i.logger.ErrorContext(ctx, "chain stop incomplete; a stop sent again finishes it", "chain", *out.stopChain, "err", err)
 		case errors.Is(err, db.ErrStopUntold):
 			i.logger.ErrorContext(ctx, "chain stopped, chat not told", "chain", *out.stopChain, "err", err)
