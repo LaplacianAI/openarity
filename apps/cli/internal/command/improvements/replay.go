@@ -207,7 +207,7 @@ func replayRows(opts *cli.Options, table *printer.Table, v *replayView) {
 	for _, r := range v.Runs {
 		what := opts.Styles.Muted.Render(unreadableRunNote)
 		if r.Request != nil {
-			what = cli.OneLine(cli.Safe(*r.Request), 60)
+			what = cli.Safe(cli.OneLine(*r.Request, 60))
 		}
 		cell := what + " · " + outcomeWords(r)
 		if line := costLine(r); line != "" {
@@ -220,7 +220,7 @@ func replayRows(opts *cli.Options, table *printer.Table, v *replayView) {
 			cell += " · " + cli.Safe(*r.SkipWhy)
 		}
 		if r.Status == "failed" && r.Error != nil && !r.Withheld {
-			cell += " · " + cli.OneLine(cli.Safe(*r.Error), 80)
+			cell += " · " + cli.Safe(cli.OneLine(*r.Error, 80))
 		}
 		table.Row("", cell, opts.Styles.Muted.Render(r.Run))
 	}
@@ -279,11 +279,11 @@ func printTrace(opts *cli.Options, tr *client.ImprovementReplayTrace) error {
 				result := ""
 				switch {
 				case c.Error != nil:
-					result = opts.Styles.Err.Render(cli.OneLine(cli.Safe(*c.Error), 60))
+					result = opts.Styles.Err.Render(cli.Safe(cli.OneLine(*c.Error, 60)))
 				case c.Output != nil:
-					result = cli.OneLine(cli.Safe(*c.Output), 60)
+					result = cli.Safe(cli.OneLine(*c.Output, 60))
 				}
-				table.Row(cli.Safe(c.Name), howWords[c.How], cli.OneLine(cli.Safe(c.Arguments), 40), result)
+				table.Row(cli.Safe(c.Name), howWords[c.How], cli.Safe(cli.OneLine(c.Arguments, 40)), result)
 			}
 		},
 	})

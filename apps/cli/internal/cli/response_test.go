@@ -356,20 +356,28 @@ func TestErrorBodyCutsOnACharacterAndQuotesControls(t *testing.T) {
 	if got := ErrorBody([]byte("a\x1b[2Jb")); strings.ContainsRune(got, 0x1b) {
 		t.Errorf("an escape left bare: %q", got)
 	}
-	// Quoting writes a control as several characters, after the cut.
-	// Quoting writes an escape as \x1b, four characters, after the cut.
+	// Quoting writes an escape as \x1b, four characters, after the cut: at
+	// most four bytes for each character kept, the two quotes and the
+	// three-byte ellipsis.
+	const quotedBound = 4*maxBodyInAnError + len(`""`) + len("…")
 	if got := ErrorBody([]byte(strings.Repeat("\x1b", 300))); strings.ContainsRune(got, 0x1b) ||
-		len(got) > 4*maxBodyInAnError+8 || !strings.Contains(got, "…") {
-		t.Errorf("300 escapes = %d bytes %q, want quoted, cut and bounded", len(got), got)
+		len(got) > quotedBound || !strings.Contains(got, "…") {
+		t.Errorf("300 escapes = %d bytes %q, want quoted, cut and at most %d bytes", len(got), got, quotedBound)
 	}
-	// Bytes that are not UTF-8, past the cut, stay bytes for Safe to quote.
-	bad := strings.Repeat("a", maxBodyInAnError) + "\xff\xfe"
-	if got := ErrorBody([]byte("\xff" + bad)); !strings.Contains(got, `\xff`) || strings.ContainsRune(got, utf8.RuneError) {
-		t.Errorf("invalid bytes = %q, want them quoted as bytes", got)
+	// Bytes that are not UTF-8 count one character each and stay bytes for
+	// Safe to quote, those before the cut and those at it.
+	bad := "\xff" + strings.Repeat("a", maxBodyInAnError-2) + "\xfe\xfd"
+	if got, want := ErrorBody([]byte(bad)), `"\xff`+strings.Repeat("a", maxBodyInAnError-2)+`\xfe…"`; got != want {
+		t.Errorf("invalid bytes = %q, want %q", got, want)
+	}
+	// Exactly the limit is kept whole, with no ellipsis.
+	if got, want := ErrorBody([]byte(strings.Repeat("é", maxBodyInAnError))), strings.Repeat("é", maxBodyInAnError); got != want {
+		t.Errorf("a body of exactly %d characters = %q, want it whole", maxBodyInAnError, got)
 	}
 }
 
-// OneLine keeps a cell to one line and its limit, ellipsis included.
+// OneLine keeps a cell to one line and its limit, ellipsis included, an
+// invalid byte counted as one character.
 func TestOneLineKeepsACellToItsLimit(t *testing.T) {
 	for _, c := range []struct {
 		in    string
@@ -380,6 +388,10 @@ func TestOneLineKeepsACellToItsLimit(t *testing.T) {
 		{"a\nb  c", 10, "a b c"},
 		{"abcdefghij", 5, "abcd…"},
 		{"ééééé", 3, "éé…"},
+		{"ééééé", 5, "ééééé"},
+		{"abc", 1, "…"},
+		{"a", 1, "a"},
+		{"\xff\xfeabc", 3, "\xff\xfe…"},
 	} {
 		if got := OneLine(c.in, c.limit); got != c.want {
 			t.Errorf("OneLine(%q, %d) = %q, want %q", c.in, c.limit, got, c.want)

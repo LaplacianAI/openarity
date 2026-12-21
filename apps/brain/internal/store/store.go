@@ -23,7 +23,8 @@ type Store struct {
 	// would mean the store knowing what an environment variable is.
 	firstUserBootstrap bool
 	// stopFinishWithin bounds what a committed chain stop does after it:
-	// asking its runs and telling the chat (StopChainRuns).
+	// asking its runs and telling the chat (StopChainRuns). Read it through
+	// finishStopWithin, which gives the default for zero.
 	stopFinishWithin time.Duration
 }
 
@@ -38,7 +39,8 @@ func WithFirstUserBootstrap(enabled bool) Option {
 }
 
 // WithStopFinishWithin bounds what a committed chain stop does after it,
-// defaultStopFinishWithin when not given.
+// defaultStopFinishWithin when not given, or given zero or less: a bound
+// already over would leave every stop part-way and untold.
 func WithStopFinishWithin(d time.Duration) Option {
 	return func(s *Store) { s.stopFinishWithin = d }
 }
@@ -74,7 +76,7 @@ func New(ctx context.Context, dsn string, opts ...Option) (*Store, error) {
 		return nil, fmt.Errorf("failed to create connection pool: %w", err)
 	}
 
-	s := &Store{pool: pool, Queries: db.New(pool), stopFinishWithin: defaultStopFinishWithin}
+	s := &Store{pool: pool, Queries: db.New(pool)}
 	for _, opt := range opts {
 		opt(s)
 	}

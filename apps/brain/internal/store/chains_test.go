@@ -1,6 +1,9 @@
 package store
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 // The chat's stop line names the stopper, or someone in the team, and each
 // count in its own form; runs it could not ask are said to be at work.
@@ -24,5 +27,33 @@ func TestTheStopLineSaysWhatWasDone(t *testing.T) {
 		if got := StoppedChainLine(c.who, c.asked, c.couldNot, c.refused); got != c.want {
 			t.Errorf("StoppedChainLine(%q, %d, %d, %d) =\n %q\nwant\n %q", c.who, c.asked, c.couldNot, c.refused, got, c.want)
 		}
+	}
+}
+
+// A committed stop is bounded by the store's option, or by the default when
+// none was given, or one of zero or less: a bound already over would leave
+// every stop part-way and untold.
+func TestAStopsFinishBoundFallsBackToTheDefault(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name string
+		opts []Option
+		want time.Duration
+	}{
+		{"none given", nil, defaultStopFinishWithin},
+		{"given", []Option{WithStopFinishWithin(time.Second)}, time.Second},
+		{"zero", []Option{WithStopFinishWithin(0)}, defaultStopFinishWithin},
+		{"negative", []Option{WithStopFinishWithin(-time.Second)}, defaultStopFinishWithin},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			s := &Store{}
+			for _, opt := range c.opts {
+				opt(s)
+			}
+			if got := s.finishStopWithin(); got != c.want {
+				t.Errorf("bound %v, want %v", got, c.want)
+			}
+		})
 	}
 }
