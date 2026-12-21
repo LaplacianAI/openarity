@@ -7,7 +7,8 @@
 -- which answers what a person wrote meanwhile, is no fire's; nor is a
 -- person's run a hand-over steered or woke. A fire or check pruned, or a run
 -- or hand-over in the chain deleted, reads as not fired: by then the run has
--- long ended. Every step is one index read (run_id is unique on both tables).
+-- long ended. Every step is one index read (run_id is unique on both tables),
+-- and UNION drops a run already reached, so a cycle ends the walk.
 -- +goose StatementBegin
 CREATE FUNCTION run_fired(run uuid) RETURNS boolean
 LANGUAGE sql STABLE AS $$

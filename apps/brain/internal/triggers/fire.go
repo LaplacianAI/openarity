@@ -289,10 +289,9 @@ type fireWait struct {
 // to the second, so a run asked for now is its own time. A refusal asked for
 // now records nothing.
 func start(ctx context.Context, q *db.Queries, row db.Schedule, l Limits, slot when.Slot, now time.Time, w fireWait) (started, error) {
-	asked := w.asked
 	// A fire that a check stopped, recorded with no run.
 	record := func(outcome string) error {
-		if asked {
+		if w.asked {
 			return nil
 		}
 		if _, err := q.InsertScheduleFire(ctx, db.InsertScheduleFireParams{

@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/triggers/when"
 )
 
 // inDM is a schedule of the maker's answering in their Slack direct
@@ -443,7 +444,7 @@ func TestACatchUpPastItsGraceInABusyChatIsSkippedAtOnce(t *testing.T) {
 	}
 }
 
-// startedHandover writes the hand-over that started to, from a post of from.
+// startedHandover writes a hand-over in state to to, from a post of from.
 func (c *chats) startedHandover(t *testing.T, session, from, to uuid.UUID, state string) {
 	t.Helper()
 	var chain, agent uuid.UUID
@@ -451,8 +452,9 @@ func (c *chats) startedHandover(t *testing.T, session, from, to uuid.UUID, state
 	c.exec(t, `INSERT INTO agents (team_id, name, model_name, max_tokens, pattern, max_steps)
 		SELECT $1, 'ledger', 'test/model', 1024, 'react', 5 WHERE NOT EXISTS (SELECT 1 FROM agents WHERE team_id = $1 AND name = 'ledger')`, c.team)
 	c.scan(t, &agent, `SELECT id FROM agents WHERE team_id = $1 AND name = 'ledger'`, c.team)
-	c.exec(t, `INSERT INTO handovers (id, chain_id, team_id, session_id, from_run_id, event_seq, from_agent, to_agent_id, hop, text, state, run_id, done_at)
-		VALUES (gen_random_uuid(), $1, $2, $3, $4, (SELECT count(*) + 1 FROM handovers WHERE from_run_id = $4), 'orchestrator', $5, 1, 'over to you', $6, $7, now())`,
+	c.exec(t, `INSERT INTO handovers (id, chain_id, team_id, session_id, from_run_id, event_seq, from_agent, to_agent_id, hop, text, state, run_id, done_at, reason)
+		VALUES (gen_random_uuid(), $1, $2, $3, $4, (SELECT count(*) + 1 FROM handovers WHERE from_run_id = $4), 'orchestrator', $5, 1, 'over to you', $6, $7,
+		        CASE WHEN $6 = 'pending' THEN NULL ELSE now() END, CASE WHEN $6 = 'refused' THEN 'not here' END)`,
 		chain, c.team, session, from, agent, state, to)
 }
 
@@ -481,43 +483,166 @@ func TestAHandoverFromAFiredRunIsFired(t *testing.T) {
 	}
 }
 
-// A run a trigger starts goes only into its own conversation or the chat it
-// answers in: any other session of the team is refused.
+// A hand-over chain is followed back every hop, and through a delegate's
+// hand-over to its root; a hand-over that started nothing (pending, woken,
+// refused) makes nobody fired.
+func TestRunFiredFollowsEveryStartedHopAndNoOther(t *testing.T) {
+	c := newChats(t)
+	v, dm := inDM(t, c, "plan")
+	c.clock = *v.NextFireAt
+	c.fire(t)
+	fired := c.onlyRun(t, v.ID)
+	c.finish(t, fired, "succeeded", "@ledger take it.")
+	a := c.personRun(t, dm, "ledger")
+	c.startedHandover(t, dm, fired, a, "started")
+	var delegate uuid.UUID
+	c.scan(t, &delegate, `INSERT INTO runs (id, team_id, session_id, root_run_id, parent_run_id, parent_tool_call, depth, agent_name, user_id, input, token_budget, status)
+		SELECT gen_random_uuid(), $1, $2, $3, $3, 'call-1', 1, 'scout', $4, 'look it up', 1000, 'queued' RETURNING id`, c.team, dm, a, c.maker)
+	c.finish(t, delegate, "succeeded", "@scribe write it.")
+	c.finish(t, a, "succeeded", "@scribe write it.")
+	b := c.personRun(t, dm, "scribe")
+	c.startedHandover(t, dm, delegate, b, "started")
+	c.finish(t, b, "succeeded", "Written.")
+	want := map[uuid.UUID]bool{a: true, b: true}
+	for _, state := range []string{"pending", "woken", "refused"} {
+		run := c.personRun(t, dm, "")
+		c.startedHandover(t, dm, fired, run, state)
+		c.finish(t, run, "succeeded", "Done.")
+		want[run] = false
+	}
+	for id, w := range want {
+		if got, err := c.store.RunFired(t.Context(), id); err != nil || got != w {
+			t.Errorf("RunFired(%s) = %v, %v; want %v", id, got, err, w)
+		}
+	}
+}
+
+// A run a fired run handed over to is held to a fired run's rules: it quotes
+// no message, its memory is nobody's own, and it may not make schedules.
+func TestAHandedOverRunKeepsAFiredRunsRules(t *testing.T) {
+	c := newChats(t)
+	v, dm := inDM(t, c, "plan")
+	c.clock = *v.NextFireAt
+	c.fire(t)
+	fired := c.onlyRun(t, v.ID)
+	c.finish(t, fired, "succeeded", "@ledger take it.")
+	handed := c.personRun(t, dm, "ledger")
+	c.startedHandover(t, dm, fired, handed, "started")
+	person := c.personRun(t, dm, "scout")
+	for id, isFired := range map[uuid.UUID]bool{handed: true, person: false} {
+		r, err := c.store.InsertReply(t.Context(), db.InsertReplyParams{RunID: id, Kind: "answer", Text: "Done."})
+		if err != nil || (r.InReplyTo == nil) != isFired {
+			t.Errorf("run %s (fired %v) replies quoting %v, %v", id, isFired, r.InReplyTo, err)
+		}
+		if n, err := c.store.InsertApprovalPrompt(t.Context(), db.InsertApprovalPromptParams{RunID: id, Text: "May I?", EventSeq: 1, Detail: []byte(`{}`)}); err != nil || n != 1 {
+			t.Fatalf("approval prompt for %s: %d, %v", id, n, err)
+		}
+		var quoted *uuid.UUID
+		c.scan(t, &quoted, `SELECT in_reply_to FROM replies WHERE run_id = $1 AND kind = 'approval'`, id)
+		if (quoted == nil) != isFired {
+			t.Errorf("run %s (fired %v) asks quoting %v", id, isFired, quoted)
+		}
+		sess, err := c.store.GetMemorySession(t.Context(), db.GetMemorySessionParams{TeamID: c.team, ID: dm, RunID: &id})
+		if err != nil || sess.Automated != isFired {
+			t.Errorf("run %s (fired %v) reads the DM as automated %v, %v", id, isFired, sess.Automated, err)
+		}
+		_, why, err := c.service.Tools(t.Context(), c.runOf(Origin{Run: id, Session: dm}))
+		if err != nil || strings.Contains(why, "a schedule or watcher started") != isFired {
+			t.Errorf("run %s (fired %v) tools: %q, %v", id, isFired, why, err)
+		}
+	}
+}
+
+// A run a trigger starts goes only into its own conversation or the open
+// chat it answers in: any other session of the team, the chat once closed,
+// and the chat for a target with no chat conversation are refused.
 func TestATriggeredRunStartsOnlyWhereItsTriggerRuns(t *testing.T) {
 	c := newChats(t)
 	v, dm := inDM(t, c, "plan")
 	var own uuid.UUID
 	c.scan(t, &own, `SELECT id FROM sessions WHERE schedule_id = $1`, v.ID)
 	other := c.session(t, c.slack, "D0OTHERDM", "direct", &c.other, c.clock)
-	for session, ok := range map[uuid.UUID]bool{own: true, dm: true, other: false} {
+	for _, tc := range []struct {
+		name          string
+		session       uuid.UUID
+		target        string
+		close, allows bool
+	}{
+		{"its own", own, TargetChat, false, true},
+		{"its chat", dm, TargetChat, false, true},
+		{"its chat as a direct target", dm, TargetDirect, false, true},
+		{"its chat as a channel target", dm, TargetChannel, false, true},
+		{"its chat for a dashboard target", dm, TargetOwn, false, false},
+		{"another person's chat", other, TargetChat, false, false},
+		{"its own once its chat closed", own, TargetChat, true, true},
+		{"its chat once closed", dm, TargetChat, true, false},
+	} {
+		if tc.close {
+			c.exec(t, `UPDATE sessions SET status = 'closed' WHERE id = $1`, dm)
+		}
 		_, err := c.store.CreateTriggeredRun(t.Context(), db.CreateTriggeredRunParams{
-			ID: uuid.New(), TeamID: c.team, SessionID: session, Own: own, Target: TargetChat,
+			ID: uuid.New(), TeamID: c.team, SessionID: tc.session, Own: own, Target: tc.target,
 			UserID: c.maker, Hub: true, Input: "x",
 		})
-		if ok != (err == nil) || (!ok && !errors.Is(err, pgx.ErrNoRows)) {
-			t.Errorf("a run in %s: %v, want allowed %v", session, err, ok)
+		if tc.allows != (err == nil) || (!tc.allows && !errors.Is(err, pgx.ErrNoRows)) {
+			t.Errorf("%s: %v, want allowed %v", tc.name, err, tc.allows)
 		}
-		c.exec(t, `UPDATE runs SET status = 'succeeded', finished_at = now() WHERE session_id = $1 AND status = 'queued'`, session)
+		c.exec(t, `UPDATE runs SET status = 'succeeded', finished_at = now() WHERE session_id = $1 AND status = 'queued'`, tc.session)
 	}
 }
 
-// What a person wrote while a fired run worked is answered by a follow-up
-// that runs as the run's person, the maker, as every steered run's follow-up
-// is; and it is the person's, not a fired run.
+// A Slack channel's top level has no conversation of its own (each post
+// starts a thread), so a run its schedule starts goes into its own
+// conversation alone, never a thread's.
+func TestATriggeredRunAtASlackTopLevelStartsOnlyInItsOwn(t *testing.T) {
+	c := newChats(t)
+	in := hourly("release notes")
+	in.Target = Target{Kind: TargetChannel, ChannelID: c.slack, Ref: "C0RELEASE"}
+	v, err := c.service.CreateSchedule(t.Context(), c.writer(t), Origin{}, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var own uuid.UUID
+	c.scan(t, &own, `SELECT id FROM sessions WHERE schedule_id = $1`, v.ID)
+	top := c.session(t, c.slack, "C0RELEASE:1700000000.000500", "thread", &c.maker, time.Now())
+	for session, allows := range map[uuid.UUID]bool{own: true, top: false} {
+		_, err := c.store.CreateTriggeredRun(t.Context(), db.CreateTriggeredRunParams{
+			ID: uuid.New(), TeamID: c.team, SessionID: session, Own: own, Target: TargetChannel,
+			UserID: c.maker, Hub: true, Input: "x",
+		})
+		if allows != (err == nil) {
+			t.Errorf("a run in %s: %v, want allowed %v", session, err, allows)
+		}
+	}
+}
+
+// What another person wrote in a group while a fired run worked is answered
+// by a follow-up that runs as the run's person, the maker, as every steered
+// run's follow-up is; and it is the person's, not a fired run.
 func TestAFiredRunsFollowUpRunsAsItsMakerAndIsNotFired(t *testing.T) {
 	c := newChats(t)
-	v, _ := inDM(t, c, "plan")
+	c.clock = time.Now().Truncate(time.Second)
+	group := c.session(t, c.telegram, "-100777", "group", nil, c.clock)
+	in := hourly("to the group")
+	in.Target = Target{Kind: TargetChannel, SessionID: group}
+	v, err := c.service.CreateSchedule(t.Context(), c.writer(t), Origin{}, in)
+	if err != nil {
+		t.Fatal(err)
+	}
 	c.clock = *v.NextFireAt
 	c.fire(t)
 	fired := c.onlyRun(t, v.ID)
-	c.exec(t, `INSERT INTO agent_steers (session, text) SELECT run_steer_key(transcript, id), 'and the docs too' FROM runs WHERE id = $1`, fired)
+	c.exec(t, `INSERT INTO messages (channel_id, user_id, external_id, text, session_id, received_at)
+		VALUES ($1, $2, 'other-1', 'and the docs too', $3, now())`, c.telegram, c.other, group)
+	if _, err := c.store.SteerTree(t.Context(), db.SteerTreeParams{RootID: fired, Text: "and the docs too"}); err != nil {
+		t.Fatal(err)
+	}
 	c.finish(t, fired, "succeeded", "Here is the plan.")
-	var follow uuid.UUID
-	var user uuid.UUID
+	var follow, user uuid.UUID
 	c.scan(t, &follow, `SELECT id FROM runs WHERE id <> $1 AND input = 'and the docs too'`, fired)
 	c.scan(t, &user, `SELECT user_id FROM runs WHERE id = $1`, follow)
 	if user != c.maker {
-		t.Errorf("the follow-up runs as %s, want the maker", user)
+		t.Errorf("the follow-up of another person's message runs as %s, want the maker", user)
 	}
 	if got, err := c.store.RunFired(t.Context(), follow); err != nil || got {
 		t.Errorf("RunFired(follow-up) = %v, %v; want false", got, err)
@@ -545,5 +670,125 @@ func TestAThreadUnderAPostReadsWhatItsOwnConversationPosted(t *testing.T) {
 	})
 	if err != nil || len(posted) != 1 || posted[0].Text != "Release 2.4 went out." {
 		t.Errorf("the thread reads %+v, %v; want the post it replies to", posted, err)
+	}
+}
+
+// A catch-up whose newest time is within its grace waits in a busy chat, as
+// any fire does: its missed times are kept once, and it runs when the agent
+// is done.
+func TestACatchUpWithinItsGraceInABusyChatWaits(t *testing.T) {
+	c := newChats(t)
+	v, dm := inDM(t, c, "plan")
+	busy := c.personRun(t, dm, "")
+	c.clock = v.NextFireAt.Add(3*time.Hour + 10*time.Minute) // 10 minutes past its newest time
+	c.fire(t)
+	var retry *time.Time
+	c.scan(t, &retry, `SELECT retry_at FROM schedules WHERE id = $1`, v.ID)
+	if got := c.fires(t, v.ID); got["catch_up"]+got["skipped_busy"] != 0 || retry == nil || !retry.Equal(c.clock.Add(retryAfter)) {
+		t.Fatalf("fires %v, retry at %v; want the catch-up put off a minute", got, retry)
+	}
+	missed := c.fires(t, v.ID)["missed"]
+	c.finish(t, busy, "succeeded", "Done.")
+	c.clock = c.clock.Add(retryAfter)
+	c.fire(t)
+	if got := c.fires(t, v.ID); got["catch_up"] != 1 || got["missed"] != missed {
+		t.Errorf("fires %v once the chat was free, want the catch-up run and %d missed kept once", got, missed)
+	}
+}
+
+// A one-shot in a busy chat waits up to a day, then is skipped.
+func TestAOneShotInABusyChatWaitsADay(t *testing.T) {
+	c := newChats(t)
+	c.clock = time.Now().Truncate(time.Second)
+	dm := c.session(t, c.slack, "D0MAKERDM", "direct", &c.maker, c.clock.Add(-time.Hour))
+	at := c.clock.Add(time.Hour)
+	v := c.make(t, ScheduleInput{
+		Name: "once", Objective: "Remind me.", When: When{Kind: when.At, At: at},
+		Target: Target{Kind: TargetChat, SessionID: dm},
+	})
+	c.personRun(t, dm, "")
+	for _, now := range []time.Time{at, at.Add(23 * time.Hour)} {
+		c.clock = now
+		c.fire(t)
+		if got := c.fires(t, v.ID); len(got) != 0 {
+			t.Fatalf("fires %v at %v, want it still waiting", got, now.Sub(at))
+		}
+	}
+	c.clock = at.Add(24 * time.Hour)
+	c.fire(t)
+	if got := c.fires(t, v.ID); got["skipped_busy"] != 1 {
+		t.Errorf("fires %v a day on, want skipped_busy", got)
+	}
+}
+
+// watcherInDM is w's Slack DM of the maker's, and a chats view of w for it.
+func watcherInDM(t *testing.T, w *watching) (*chats, uuid.UUID) {
+	t.Helper()
+	c := &chats{world: w.world, plat: &platform{}}
+	w.scan(t, &c.slack, `INSERT INTO channels (team_id, provider, name) VALUES ($1, 'slack', 'Acme Slack') RETURNING id`, w.team)
+	w.service.WithChats(c.plat)
+	return c, c.session(t, c.slack, "D0MAKERDM", "direct", &w.maker, time.Now().Add(-time.Hour))
+}
+
+// A watcher's run in a chat names the watcher, and its view gives the chat,
+// with its own conversation as the earlier one once that holds runs.
+func TestAWatchersRunNamesItAndItsViewItsEarlierConversation(t *testing.T) {
+	w := newWatching(t)
+	c, dm := watcherInDM(t, w)
+	w.clock = time.Now().Truncate(time.Second)
+	w.site.set("/price", pricePage("$10"))
+	none := time.Duration(0)
+	v := w.watcher(t, WatcherInput{
+		Name: "price", Objective: "Price moves.", Source: SourceWebPage, URL: w.site.url("/price"),
+		Selector: ".price", Every: time.Hour, Cooldown: &none, Target: Target{Kind: TargetChat, SessionID: dm},
+	})
+	w.look(t, 0)
+	w.site.set("/price", pricePage("$12"))
+	w.look(t, time.Hour)
+	run, _ := w.lastRun(t, v.ID)
+	found, err := w.store.RunTriggers(t.Context(), []uuid.UUID{run})
+	if err != nil || len(found) != 1 || found[0].Kind != "watcher" || found[0].ID != v.ID || found[0].Name != "price" {
+		t.Errorf("triggers %+v, %v; want the watcher, named price", found, err)
+	}
+	got, err := w.service.Watcher(t.Context(), w.who(), Ref{ID: v.ID})
+	if err != nil || got.SessionID != dm || got.EarlierSessionID != nil {
+		t.Fatalf("view %s earlier %v, %v; want the DM and no earlier", got.SessionID, got.EarlierSessionID, err)
+	}
+	var own uuid.UUID
+	c.scan(t, &own, `SELECT id FROM sessions WHERE watcher_id = $1`, v.ID)
+	c.exec(t, `INSERT INTO runs (id, team_id, session_id, root_run_id, agent_name, user_id, input, token_budget, hub, status, finished_at)
+		SELECT x.id, $1, $2, x.id, 'orchestrator', $3, 'old', 1000, true, 'succeeded', now() FROM (SELECT gen_random_uuid() AS id) x`,
+		c.team, own, c.maker)
+	if got, err = w.service.Watcher(t.Context(), w.who(), Ref{ID: v.ID}); err != nil || got.EarlierSessionID == nil || *got.EarlierSessionID != own {
+		t.Errorf("earlier %v, %v; want its own %s", got.EarlierSessionID, err, own)
+	}
+}
+
+// A webhook's delivery while its agent is at work in the chat is held, not
+// skipped, and runs in the chat once the agent is done.
+func TestAWebhookDeliveryInABusyChatIsHeldThenRunThere(t *testing.T) {
+	h := newHooking(t)
+	c, dm := watcherInDM(t, h.watching)
+	none := time.Duration(0)
+	v := h.watcher(t, WatcherInput{
+		Name: "releases", Objective: "Tell me what was released.", Source: SourceWebhook, Cooldown: &none,
+		Target: Target{Kind: TargetChat, SessionID: dm},
+	})
+	busy := c.personRun(t, dm, "")
+	if err := h.deliver(t, v, h.ours(v.Secret, "v1", "1")); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.checks(t, v.ID); !same(got, "held") || h.runs.count() != 0 {
+		t.Fatalf("checks %v, %d runs; want it held while the chat is busy", got, h.runs.count())
+	}
+	h.finish(t, busy, "succeeded", "Done.")
+	if n := h.release(t); n != 1 {
+		t.Fatalf("released %d once the chat was free, want one", n)
+	}
+	run, _ := h.lastRun(t, v.ID)
+	var session uuid.UUID
+	h.scan(t, &session, `SELECT session_id FROM runs WHERE id = $1`, run)
+	if session != dm {
+		t.Errorf("the delivery ran in %s, want the chat's conversation", session)
 	}
 }

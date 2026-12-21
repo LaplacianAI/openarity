@@ -2203,15 +2203,18 @@ func TestARunNamesTheScheduleThatStartedIt(t *testing.T) {
 	}
 }
 
-// What started the runs failing to read fails the list, leaking nothing.
+// What started the runs failing to read fails the list and a single read,
+// leaking nothing.
 func TestAFailedTriggerReadFailsTheList(t *testing.T) {
 	w := newWorld(t)
 	group := w.session("group", nil)
-	w.run(group, "succeeded")
+	run := w.run(group, "succeeded")
 	w.store.triggersErr = errors.New("connection reset by 10.0.0.7")
 
-	rec := w.call(t, w.me, http.MethodGet, w.ofSession(group), nil)
-	if rec.Code != http.StatusInternalServerError || strings.Contains(rec.Body.String(), "10.0.0.7") {
-		t.Errorf("status %d %q, want a 500 that says nothing of the cause", rec.Code, rec.Body)
+	for _, path := range []string{w.ofSession(group), w.one(run.ID)} {
+		rec := w.call(t, w.me, http.MethodGet, path, nil)
+		if rec.Code != http.StatusInternalServerError || strings.Contains(rec.Body.String(), "10.0.0.7") {
+			t.Errorf("%s: status %d %q, want a 500 that says nothing of the cause", path, rec.Code, rec.Body)
+		}
 	}
 }

@@ -333,7 +333,8 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
     - *Wait within grace, then skip.* A chat is busy far more often than a
       conversation nobody writes in, so a busy chat defers the fire a minute
       (`retry_at`, recording nothing, the last try at the grace's end) until
-      its grace (`when.Grace`: half the period, a day for a one-shot) has
+      its grace (`when.Grace`: half the period, held between 2 minutes and 2 hours,
+      a day for a one-shot) has
       gone from its newest due time, then records `skipped_busy`; a catch-up
       past it is skipped at once. Rejected: skipping at once (many lost reports),
       steering it into the person's run (two tasks in one run), a queue with

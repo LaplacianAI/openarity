@@ -139,7 +139,7 @@ type gate struct {
 // and its agent is not at work where it runs (D5): the chat it answers in
 // (chatOrOpen, whose conversation it takes without waiting), or its own
 // conversation. It takes the team's trigger lock for the cap, and holds it,
-// with the trigger's row, for the busy check after (busyIn).
+// with the trigger's row, for the busy check after (busyInChat, busyInOwn).
 func gateOf(ctx context.Context, q *db.Queries, t trigger, l Limits, now time.Time) (gate, error) {
 	if t.maker == nil {
 		return gate{outcome: skippedMaker, pause: MakerGone}, nil

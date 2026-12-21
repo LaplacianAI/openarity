@@ -4995,7 +4995,9 @@ type Run struct {
 
 	// Trigger The schedule or watcher that started the run, shown to whoever may
 	// read the run; absent for a run a person or an agent started, and
-	// for one whose fire was pruned (the newest 200 of each are kept).
+	// for one whose fire or check was pruned (each schedule keeps its
+	// newest 200 fires, each watcher its newest 200 checks), and for a run
+	// one handed work to.
 	Trigger *RunTrigger `json:"trigger,omitempty" yaml:"trigger,omitempty"`
 
 	// WaitingFor What a `waiting` run waits for: a person's approval, the person's
