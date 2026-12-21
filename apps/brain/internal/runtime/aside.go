@@ -36,9 +36,10 @@ const (
 	// those its own events already tell, such as a delegate call, are left
 	// out of what it is shown.
 	asideLines = 30
-	// asideMaxTokens and asideTimeout keep a side answer short and quick.
-	asideMaxTokens = 300
-	asideTimeout   = 30 * time.Second
+	// asideTimeout keeps a side answer quick. Its length is the agent's own
+	// (its model's max_tokens): a cap of its own cut answers that a model
+	// which reasons first never got to write, and a cut answer is dropped.
+	asideTimeout = 30 * time.Second
 	// asideLineMax is the most of one line of work a side request reads.
 	asideLineMax = 200
 	// asideInputMax is the most of the run's task a side request reads.
@@ -47,10 +48,10 @@ const (
 	// and the most of each it reads: the rest wait for the next tick.
 	asideSteers   = 5
 	asideSteerMax = 1000
-	// asideCost is the most one side request spends, as the budget counts it:
-	// what it reads at three bytes a token, the system, and what it writes. A
-	// run with less than this left after its answer's reserve asks nothing.
-	asideCost = asideMaxTokens + requestTokens + (asideInputMax+asideLines*asideLineMax+asideSteers*asideSteerMax)/bytesPerToken
+	// asideRead is what one side request reads, as the budget counts it: at
+	// three bytes a token, with the system. What it may write is the agent's
+	// max_tokens on top (aside.cost).
+	asideRead = requestTokens + (asideInputMax+asideLines*asideLineMax+asideSteers*asideSteerMax)/bytesPerToken
 	// bytesPerToken is how a side request's input is counted before it is
 	// sent, and requestTokens what its system and framing add.
 	bytesPerToken = 3
@@ -154,7 +155,7 @@ func (a *aside) tick(ctx context.Context) error {
 		}
 		a.tried, a.counted = int(given), true
 	}
-	if a.tried >= asidesPerRun || a.lines.wrapped.Load() || a.lines.left.Load() < asideCost {
+	if a.tried >= asidesPerRun || a.lines.wrapped.Load() || a.lines.left.Load() < a.cost() {
 		return nil
 	}
 	// A root in no call is, after its first step, waiting on its model;
@@ -300,7 +301,7 @@ func (a *aside) answer(ctx context.Context, read, steers []db.UnreadSteersRow) e
 	}
 	last := ids[len(ids)-1]
 	text, back, err := a.ask(ctx, fmt.Sprintf(asideSystem, a.run.AgentName), asidePrompt(a.run.Input, work, steers),
-		asideMaxTokens, asideTimeout, "side answer")
+		a.model.MaxTokens, asideTimeout, "side answer")
 	if back {
 		// Answered or given up from here, never asked again: a request that
 		// came back is paid for, whatever it says.
@@ -326,6 +327,13 @@ func (a *aside) answer(ctx context.Context, read, steers []db.UnreadSteersRow) e
 		return fmt.Errorf("sending the side answer: %w", err)
 	}
 	return nil
+}
+
+// cost is the most one side request spends, as the budget counts it: what
+// it reads, and the agent's max_tokens it may write. A run with less than
+// this left after its answer's reserve asks nothing.
+func (a *aside) cost() int64 {
+	return asideRead + int64(a.model.MaxTokens)
 }
 
 // ask is one request beside the run's loop, with no tools: its answer as

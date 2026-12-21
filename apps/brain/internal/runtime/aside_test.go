@@ -182,8 +182,8 @@ func TestAMessageWrittenDuringALongCallIsAnsweredBesideIt(t *testing.T) {
 	}
 	req := reqs[0]
 	asked := lastUser(req.Messages)
-	if len(req.Tools) != 0 || req.Model.MaxTokens != asideMaxTokens || !strings.Contains(req.System[0].Text, "You are hub") {
-		t.Errorf("request = %+v, want a short one with no tools as the run's agent", req)
+	if len(req.Tools) != 0 || req.Model.MaxTokens != 4096 || !strings.Contains(req.System[0].Text, "You are hub") {
+		t.Errorf("request = %+v, want one with no tools as the run's agent, at its own max tokens", req)
 	}
 	for _, want := range []string{"Refund the duplicate charge", "- hub handed a task to billing\n- billing called stripe__refund", "Asha: what is the status?"} {
 		if !strings.Contains(asked, want) {
@@ -251,7 +251,7 @@ func TestNoSideAnswerWhenTheRunIsNotLongBusy(t *testing.T) {
 		"a short call":      func(f *asideFixture) { f.now = f.now.Add(-time.Nanosecond) },
 		"no requests left":  func(f *asideFixture) { f.rows.given = asidesPerRun },
 		"wrapping up":       func(f *asideFixture) { f.a.lines.wrapped.Store(true) },
-		"no budget for one": func(f *asideFixture) { f.a.lines.left.Store(asideCost - 1) },
+		"no budget for one": func(f *asideFixture) { f.a.lines.left.Store(f.a.cost() - 1) },
 		"the tree said all": func(f *asideFixture) { f.rows.said = repliesPerTree },
 		"nothing written":   func(f *asideFixture) { f.rows.steers = nil },
 	} {
@@ -269,7 +269,7 @@ func TestNoSideAnswerWhenTheRunIsNotLongBusy(t *testing.T) {
 	}
 	// Exactly long enough, and exactly the budget, are enough.
 	f := newAside(t, newScripted(answer("x", 1, 1)))
-	f.a.lines.left.Store(asideCost)
+	f.a.lines.left.Store(f.a.cost())
 	if err := f.a.tick(t.Context()); err != nil || len(f.said) != 1 {
 		t.Errorf("at the line: said %v, %v; want it answered", f.said, err)
 	}
@@ -1068,4 +1068,18 @@ func (f *execFixture) writesWhileAsking(t *testing.T, text string) {
 			t.Errorf("SteerTree: %v", err)
 		}
 	}()
+}
+
+// A side request may write as much as its agent: what it would spend is what
+// it reads and the agent's max_tokens, so a bigger model asks for more room.
+func TestASideAnswerMayWriteAsMuchAsItsAgent(t *testing.T) {
+	t.Parallel()
+	f := newAside(t, newScripted(answer("x", 1, 1)))
+	if got, want := f.a.cost(), int64(asideRead+4096); got != want {
+		t.Errorf("cost %d, want %d", got, want)
+	}
+	f.a.model.MaxTokens = 32000
+	if got, want := f.a.cost(), int64(asideRead+32000); got != want {
+		t.Errorf("cost at 32000 %d, want %d", got, want)
+	}
 }

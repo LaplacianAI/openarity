@@ -13,9 +13,9 @@ import (
 
 const (
 	// openMaxTokens and openTimeout keep the opening one quick line. The
-	// tokens are a side answer's, not a line's: a model that reasons spends
-	// some before it writes, and the line is clipped to openLineMax anyway.
-	openMaxTokens = asideMaxTokens
+	// tokens are more than a line's: a model that reasons spends some before
+	// it writes, and the line is clipped to openLineMax anyway.
+	openMaxTokens = 300
 	openTimeout   = 15 * time.Second
 	// openLineMax is the most of the line that is sent, as one line.
 	openLineMax = 300
