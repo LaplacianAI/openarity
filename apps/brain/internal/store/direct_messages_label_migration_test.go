@@ -1,24 +1,30 @@
 package store
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
 )
 
-const directMessagesLabel = 20261231094700
+// 20261231094700_direct_messages_label.sql, and the version before it.
+const (
+	directMessagesLabel       = 20261231094700
+	beforeDirectMessagesLabel = 20261231094600
+)
 
 // Saved labels lose the "Your" and get it back, on schedules and watchers,
 // picked as a chat or opened by the bot. A label that only holds the words
-// elsewhere, or is a channel's, stays.
+// elsewhere, or is a channel's, stays. Going back, one with no room for the
+// word keeps the label it has.
 func TestASavedDirectMessagesLabelIsTrueForAnyReader(t *testing.T) {
 	s := migrationStore(t)
 	p, err := s.provider()
 	if err != nil {
 		t.Fatalf("provider: %v", err)
 	}
-	if _, err := p.UpTo(t.Context(), earlierTriggerRuns); err != nil {
-		t.Fatalf("UpTo(%d): %v", earlierTriggerRuns, err)
+	if _, err := p.UpTo(t.Context(), beforeDirectMessagesLabel); err != nil {
+		t.Fatalf("UpTo(%d): %v", beforeDirectMessagesLabel, err)
 	}
 	team := scalar[uuid.UUID](t, s, `INSERT INTO teams (name) VALUES ('labelled') RETURNING id`)
 	insert := map[string]string{
@@ -28,21 +34,26 @@ func TestASavedDirectMessagesLabelIsTrueForAnyReader(t *testing.T) {
 			VALUES (gen_random_uuid(), $1, $2, 'Look.', 'webhook', replace(gen_random_uuid()::text, '-', ''), 'active', true, $3, $4) RETURNING id`,
 	}
 	type saved struct {
-		table, before, after string
-		id                   uuid.UUID
+		table, after, back string
+		id                 uuid.UUID
 	}
+	// The longest name whose label still fits 200 with "Your", and one more.
+	fits := strings.Repeat("é", 200-len([]rune(" · Your direct messages")))
+	over := fits + "é"
 	var rows []saved
 	for table, sql := range insert {
-		for _, c := range []struct{ name, target, before, after string }{
-			{"picked", "chat", "Acme · Your direct messages", "Acme · Direct messages"},
-			{"opened", "direct", "Acme · Your direct messages", "Acme · Direct messages"},
-			{"named so", "chat", "Us · Your direct messages · A group", "Us · Your direct messages · A group"},
-			{"named so twice", "chat", "Us · Your direct messages · Your direct messages", "Us · Your direct messages · Direct messages"},
-			{"a channel", "channel", "Acme · Your direct messages", "Acme · Your direct messages"},
-			{"its own", "own", "", ""},
+		for _, c := range []struct{ name, target, before, after, back string }{
+			{"picked", "chat", "Acme · Your direct messages", "Acme · Direct messages", "Acme · Your direct messages"},
+			{"opened", "direct", "Acme · Your direct messages", "Acme · Direct messages", "Acme · Your direct messages"},
+			{"named so", "chat", "Us · Your direct messages · A group", "Us · Your direct messages · A group", "Us · Your direct messages · A group"},
+			{"named so twice", "chat", "Us · Your direct messages · Your direct messages", "Us · Your direct messages · Direct messages", "Us · Your direct messages · Your direct messages"},
+			{"a channel", "channel", "Acme · Your direct messages", "Acme · Your direct messages", "Acme · Your direct messages"},
+			{"its own", "own", "", "", ""},
+			{"just fits", "chat", fits + " · Your direct messages", fits + " · Direct messages", fits + " · Your direct messages"},
+			{"no room", "chat", over + " · Direct messages", over + " · Direct messages", over + " · Direct messages"},
 		} {
 			id := scalar[uuid.UUID](t, s, sql, team, c.name, c.target, c.before)
-			rows = append(rows, saved{table: table, before: c.before, after: c.after, id: id})
+			rows = append(rows, saved{table: table, after: c.after, back: c.back, id: id})
 		}
 	}
 	check := func(step string, want func(saved) string) {
@@ -59,9 +70,9 @@ func TestASavedDirectMessagesLabelIsTrueForAnyReader(t *testing.T) {
 			t.Fatalf("%s: %v", step, err)
 		}
 		check(step, after)
-		if _, err := p.DownTo(t.Context(), earlierTriggerRuns); err != nil {
+		if _, err := p.DownTo(t.Context(), beforeDirectMessagesLabel); err != nil {
 			t.Fatalf("down after %s: %v", step, err)
 		}
-		check("down after "+step, func(r saved) string { return r.before })
+		check("down after "+step, func(r saved) string { return r.back })
 	}
 }
