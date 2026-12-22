@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
@@ -69,20 +70,51 @@ func (provider) ChannelRequest(creds gateway.Credentials, ref string) (gateway.O
 	return req, nil
 }
 
+// channelInfo is conversations.info's answer.
+type channelInfo struct {
+	OK      bool   `json:"ok"`
+	Error   string `json:"error"`
+	Channel struct {
+		Name       string `json:"name"`
+		IsMember   bool   `json:"is_member"`
+		IsArchived bool   `json:"is_archived"`
+		IsIM       bool   `json:"is_im"`
+		IsMpIM     bool   `json:"is_mpim"`
+	} `json:"channel"`
+}
+
+// InChatRequest asks about a conversation's channel as the bot sees it: a
+// thread has the apps of the channel it is in.
+func (p provider) InChatRequest(creds gateway.Credentials, conversation string) (gateway.OutboundRequest, error) {
+	channel, _, err := target(conversation)
+	if err != nil {
+		return gateway.OutboundRequest{}, err
+	}
+	return p.ChannelRequest(creds, channel)
+}
+
+// InChat reads conversations.info's answer. Slack tells a bot of a private
+// channel it is not in that there is none; a group chat is shown only to
+// those in it, and needs mpim:read.
+func (provider) InChat(body []byte) (bool, error) {
+	var a channelInfo
+	if err := json.Unmarshal(body, &a); err != nil {
+		return false, errors.New("the answer Slack gave could not be read")
+	}
+	switch {
+	case a.OK:
+		return a.Channel.IsMember || a.Channel.IsMpIM, nil
+	case a.Error == "channel_not_found":
+		return false, nil
+	default:
+		return false, accepted(http.StatusOK, body)
+	}
+}
+
 // ChannelName reads conversations.info's answer: a channel the bot is in, by
 // name. One it is not in would refuse every post.
 func (provider) ChannelName(body []byte) (string, error) {
-	var a struct {
-		OK      bool   `json:"ok"`
-		Error   string `json:"error"`
-		Channel struct {
-			Name       string `json:"name"`
-			IsMember   bool   `json:"is_member"`
-			IsArchived bool   `json:"is_archived"`
-			IsIM       bool   `json:"is_im"`
-			IsMpIM     bool   `json:"is_mpim"`
-		} `json:"channel"`
-	}
+	var a channelInfo
 	if err := json.Unmarshal(body, &a); err != nil {
 		return "", errors.New("the answer Slack gave could not be read")
 	}
