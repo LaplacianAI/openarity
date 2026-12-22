@@ -19,7 +19,8 @@ export function StartedBy({
   teamId: string | undefined;
   className?: string;
 }) {
-  const perms = usePermissions(teamId ?? null);
+  // Asked only for a link to offer: most runs have no trigger.
+  const perms = usePermissions(trigger && teamId ? teamId : null);
   if (!trigger) return null;
   const name = "min-w-0 truncate font-medium text-foreground";
   return (
