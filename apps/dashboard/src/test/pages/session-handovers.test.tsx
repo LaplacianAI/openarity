@@ -69,6 +69,7 @@ const chain = (extra: Partial<SessionChain> = {}): SessionChain => ({
   run_id: LEDGER,
   stopped_at: null,
   stopped_by: null,
+  called_off: 0,
   handovers: [handover("h1")],
   ...extra,
 });
@@ -159,8 +160,18 @@ describe("a mark under a reply", () => {
       "Handed to Ledger · starting",
       false,
     ],
-    ["given to a run at work", { state: "steered" }, "Handed to Ledger · joined its run", true],
-    ["given to a parked run", { state: "woken" }, "Handed to Ledger · joined its run", true],
+    [
+      "given to a run at work",
+      { state: "steered" },
+      "Handed to Ledger · joined its run · running",
+      true,
+    ],
+    [
+      "given to a parked run",
+      { state: "woken" },
+      "Handed to Ledger · joined its run · running",
+      true,
+    ],
     [
       "refused after it was sent",
       { state: "refused", reason: "the chain's budget is spent", run_id: null, run_status: null },
@@ -170,7 +181,9 @@ describe("a mark under a reply", () => {
   ])("says what became of one %s", async (_, state, words, links) => {
     open({ chains: [chain({ handovers: [handover("h1", state)] })] });
     const scout = within(await turn(SCOUT));
-    expect(await scout.findByText(words)).toBeVisible();
+    await waitFor(() =>
+      expect(document.querySelector("[data-handed-mark]")?.textContent).toBe(words),
+    );
     expect(scout.queryAllByRole("link", { name: words })).toHaveLength(links ? 1 : 0);
   });
 
@@ -212,10 +225,33 @@ describe("a mark under a reply", () => {
     expect(within(await post("Then, the parcels.")).getByText(/Courier/)).toBeVisible();
   });
 
-  it("claims no state when the chains cannot be read", async () => {
-    open({ more: { [CHAINS]: { status: 500, text: "the store is away" } } });
+  it("claims no state when the chains cannot be read, says so, and reads them again when asked", async () => {
+    let away = true;
+    open({
+      more: {
+        [CHAINS]: () =>
+          away ? { status: 500, text: "the store is away" } : { body: { items: [chain()] } },
+      },
+    });
     expect(await within(await turn(SCOUT)).findByText("Handed to Ledger")).toBeVisible();
-    expect(screen.queryByRole("region", { name: "The chain at work" })).toBeNull();
+    expect(await screen.findByText(/could not be read: the store is away/)).toBeVisible();
+    away = false;
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await line();
+    expect(screen.queryByText(/could not be read/)).toBeNull();
+  });
+
+  it.each([
+    [403, 0],
+    [500, 1],
+  ])("reads again by itself after a %i: %i time in ten seconds", async (status, times) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { seen } = open({ more: { [CHAINS]: { status, text: "no" } } });
+    await screen.findByText(/could not be read/);
+    await vi.advanceTimersByTimeAsync(1000);
+    const settled = reads(seen);
+    await vi.advanceTimersByTimeAsync(10_500);
+    expect(reads(seen)).toBe(settled + times);
   });
 });
 
@@ -228,6 +264,18 @@ it("says on the receiving turn who handed it over, and goes to that turn", async
   expect(back.closest("[data-came-from]")).toHaveTextContent("Handed over by Scout · 1 of 5");
   await userEvent.click(back);
   expect(went.mock.contexts[0]).toBe(await turn(SCOUT));
+  // The keyboard goes where the eye was taken.
+  expect(await turn(SCOUT)).toHaveFocus();
+});
+
+it("names who handed over without a way there when that turn is not in the conversation", async () => {
+  open({
+    frames: [...TALK()],
+    chains: [chain({ handovers: [handover("h1", { from_run_id: "gone" })] })],
+  });
+  const ledger = await turn(LEDGER);
+  await waitFor(() => expect(ledger).toHaveTextContent("Handed over by Scout · 1 of 5"));
+  expect(within(ledger).queryByRole("button", { name: "Scout" })).toBeNull();
 });
 
 it("reads nothing more, and shows no line, where nothing was handed over", async () => {
@@ -349,6 +397,41 @@ describe("Stop chain", () => {
     );
   });
 
+  it("keeps what an older chain's stop came to, until a newer chain begins", async () => {
+    let begun = false;
+    const older = chain({ id: "c0", run_id: "older" });
+    const newer = chain({ id: "c1", at_work: false, stoppable: false });
+    const { push } = open({
+      chains: () => [...(begun ? [chain({ id: "c2", at_work: false })] : []), newer, older],
+      more: { [STOP]: { status: 202, body: { ...stopped, untold: true } } },
+    });
+    await userEvent.click((await press()).getByRole("button", { name: "Stop chain" }));
+    expect(await screen.findByText(/its chat could not be told/)).toBeVisible();
+    begun = true;
+    push(began("later", "Scout"));
+    await waitFor(() => expect(screen.queryByText(/its chat could not be told/)).toBeNull());
+  });
+
+  it("says so when the chain ends under the question", async () => {
+    let over = false;
+    const { push, seen } = open({ chains: () => [chain({ at_work: !over, stoppable: !over })] });
+    await press();
+    over = true;
+    push(ended(LEDGER));
+    const now = within(await screen.findByRole("dialog", { name: "The chain has ended" }));
+    expect(now.queryByRole("button", { name: "Stop chain" })).toBeNull();
+    await userEvent.click(now.getAllByRole("button", { name: "Close" })[0] as HTMLElement);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(stops(seen)).toHaveLength(0);
+  });
+
+  it("gives focus back to the button it was asked from", async () => {
+    open();
+    await userEvent.click((await press()).getByRole("button", { name: "Keep going" }));
+    const button = within(await line()).getByRole("button", { name: "Stop chain" });
+    await waitFor(() => expect(button).toHaveFocus());
+  });
+
   it("keeps the question open with the brain's words when it is refused", async () => {
     open({ more: { [STOP]: { status: 403, text: "this takes run:write" } } });
     const dialog = await press();
@@ -363,6 +446,12 @@ describe("Stop chain", () => {
   });
 });
 
+it("names the agents a long path leaves out", async () => {
+  open({ chains: [chain({ path: ["a1", "b2", "c3", "d4", "e5", "f6"] })] });
+  await userEvent.hover(within(await line()).getByRole("button", { name: "2 more" }));
+  expect(await screen.findByRole("tooltip")).toHaveTextContent("b2, then c3");
+});
+
 it("says after the last turn who stopped the chain, and what was called off", async () => {
   open({
     frames: [...TALK(), ended(LEDGER, "cancelled")],
@@ -372,6 +461,7 @@ it("says after the last turn who stopped the chain, and what was called off", as
         stoppable: false,
         stopped_at: STAMP,
         stopped_by: "u-priya",
+        called_off: 1,
         handovers: [
           handover("h1", { run_status: "cancelled" }),
           handover("h2", { state: "refused", reason: "the chain was stopped", run_id: null }),
@@ -405,7 +495,11 @@ describe("a run's page", () => {
   const ev = (n: number, kind: string, data: Record<string, unknown>) =>
     `id: ${n}\nevent: ${kind}\ndata: ${JSON.stringify(data)}\n\n`;
 
-  function openRun(extra: Record<string, unknown>, events: string[] = []) {
+  function openRun(
+    extra: Record<string, unknown>,
+    events: string[] = [],
+    now: Partial<SessionChain> = { spent: 38_200 },
+  ) {
     const e = feed();
     for (const x of [...events, ev(99, "end", { status: "succeeded" })]) e.push(x);
     const f = feed();
@@ -421,6 +515,7 @@ describe("a run's page", () => {
         body: {
           items: [
             chain({
+              ...now,
               at_work: false,
               handovers: [handover("h2", { run_id: "back", run_status: "succeeded" })],
             }),
@@ -453,6 +548,18 @@ describe("a run's page", () => {
     );
     expect(facts).toHaveTextContent("hand-over 1 of 5");
     expect(facts).toHaveTextContent("38,200 of 1,000,000 tokens, shared by its runs");
+  });
+
+  it("follows its chain's spending and stop by other runs", async () => {
+    openRun(
+      {
+        chain: { id: "c1", hop: 1, max_handovers: 5, path: ["Scout"], spent: 1, budget: 1_000_000 },
+      },
+      [],
+      { spent: 52_000, stopped_at: STAMP },
+    );
+    await screen.findByText(/52,000 of 1,000,000 tokens/);
+    expect(document.querySelector("[data-chain-facts]")).toHaveTextContent("stopped");
   });
 
   it("shows nothing of a chain for a run in none", async () => {

@@ -528,13 +528,15 @@ export type SessionChain = {
   budget: number;
   /** A run of it is still going, or a hand-over is still on its way. */
   at_work: boolean;
-  /** Whether a stop would find anything left to do; false for a chain winding down. */
+  /** Whether a person has anything left to stop; false for a chain winding down. */
   stoppable: boolean;
   /** Its newest run, which a stop names it by; null once its runs were deleted. */
   run_id: string | null;
   stopped_at: string | null;
   /** A user id; null when not stopped, or not known. */
   stopped_by: string | null;
+  /** The hand-overs on their way its stop called off. */
+  called_off: number;
   /** Oldest first. */
   handovers: Handover[];
 };

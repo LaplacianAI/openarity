@@ -5859,6 +5859,9 @@ type SessionChain struct {
 	AtWork bool  `json:"at_work" yaml:"at_work"`
 	Budget int64 `json:"budget" yaml:"budget"`
 
+	// CalledOff The hand-overs on their way its stop called off
+	CalledOff int32 `json:"called_off" yaml:"called_off"`
+
 	// Handovers Oldest first
 	Handovers []Handover         `json:"handovers" yaml:"handovers"`
 	ID        openapi_types.UUID `json:"id" yaml:"id"`
@@ -5875,7 +5878,7 @@ type SessionChain struct {
 	// Spent What the chain's runs have spent, counted as a run's budget counts
 	Spent int64 `json:"spent" yaml:"spent"`
 
-	// Stoppable Whether a stop would find anything left to do; false for a chain at work whose runs were all asked to stop already, which is winding down
+	// Stoppable Whether a person has anything left to stop; false for a chain at work whose runs were all asked to stop already, which is winding down
 	Stoppable bool      `json:"stoppable" yaml:"stoppable"`
 	StoppedAt time.Time `json:"stopped_at" yaml:"stopped_at"`
 
@@ -9967,8 +9970,8 @@ type ClientInterface interface {
 
 	// ListSessionChains List the chains of hand-overs in a conversation
 	//
-	// The conversation's newest 50 chains, newest first: a chain is what
-	// agents handed on to one another from one run. Each has its hand-overs
+	// The conversation's newest 50 chains, and any older one still at work,
+	// newest first: a chain is what agents handed on to one another from one run. Each has its hand-overs
 	// and what became of them, which the `handed` event on the stream
 	// cannot say: it is written as the work is handed over, before anything
 	// has taken it up.
@@ -14448,8 +14451,8 @@ func (c *Client) GetSessionAttachment(ctx context.Context, id TeamID, sessionID 
 
 // ListSessionChains List the chains of hand-overs in a conversation
 //
-// The conversation's newest 50 chains, newest first: a chain is what
-// agents handed on to one another from one run. Each has its hand-overs
+// The conversation's newest 50 chains, and any older one still at work,
+// newest first: a chain is what agents handed on to one another from one run. Each has its hand-overs
 // and what became of them, which the `handed` event on the stream
 // cannot say: it is written as the work is handed over, before anything
 // has taken it up.
@@ -25727,8 +25730,8 @@ type ClientWithResponsesInterface interface {
 
 	// ListSessionChainsWithResponse List the chains of hand-overs in a conversation
 	//
-	// The conversation's newest 50 chains, newest first: a chain is what
-	// agents handed on to one another from one run. Each has its hand-overs
+	// The conversation's newest 50 chains, and any older one still at work,
+	// newest first: a chain is what agents handed on to one another from one run. Each has its hand-overs
 	// and what became of them, which the `handed` event on the stream
 	// cannot say: it is written as the work is handed over, before anything
 	// has taken it up.
@@ -36551,8 +36554,8 @@ func (c *ClientWithResponses) GetSessionAttachmentWithResponse(ctx context.Conte
 
 // ListSessionChainsWithResponse List the chains of hand-overs in a conversation
 //
-// The conversation's newest 50 chains, newest first: a chain is what
-// agents handed on to one another from one run. Each has its hand-overs
+// The conversation's newest 50 chains, and any older one still at work,
+// newest first: a chain is what agents handed on to one another from one run. Each has its hand-overs
 // and what became of them, which the `handed` event on the stream
 // cannot say: it is written as the work is handed over, before anything
 // has taken it up.

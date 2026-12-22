@@ -29,7 +29,8 @@ import { Composer } from "@/components/composer";
 import { ConversationView, type Surfaces } from "@/components/conversation-view";
 import { Time } from "@/components/facts";
 import { saveDownload } from "@/components/file-chip";
-import { ChainLines, useSessionChains } from "@/components/handovers";
+import { ChainLines } from "@/components/handovers/chain-lines";
+import { useSessionChains } from "@/components/handovers/use-session-chains";
 import { isLive, RunDetail } from "@/components/run-detail";
 import { RunFeedbackControls, useCanGiveFeedback } from "@/components/run-feedback";
 import { RunSwitcher } from "@/components/run-switcher";
@@ -394,7 +395,7 @@ function Conversation({
 }) {
   const stream = useSessionStream(teamId, sessionId);
   const c = stream.conversation;
-  const chains = useSessionChains(teamId, sessionId, handoverSignal(c));
+  const handedOver = useSessionChains(teamId, sessionId, handoverSignal(c));
   const field = openField(c);
   const attachments = useInfiniteQuery({
     queryKey: ["sessions", teamId, sessionId, "attachments"],
@@ -474,7 +475,7 @@ function Conversation({
       <ChainLines
         teamId={teamId}
         sessionId={sessionId}
-        chains={chains}
+        read={handedOver}
         canStop={canRun}
         className={
           pane
@@ -511,7 +512,7 @@ function Conversation({
               surfaces={surfaces}
               apps={apps}
               found={found}
-              chains={chains}
+              chains={handedOver.chains}
               afterRun={(id) =>
                 // A delegate's run is not the answer; only the run a person's message got is rated.
                 feedbackOn && c.runs[id]?.parent === null && c.runs[id]?.status === "succeeded" ? (

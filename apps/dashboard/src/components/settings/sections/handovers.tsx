@@ -79,6 +79,7 @@ function Stepper({
         type="button"
         variant="outline"
         size="icon"
+        className="max-md:size-11"
         aria-label="One fewer"
         disabled={!fewer}
         onClick={() => fewer?.()}
@@ -89,13 +90,14 @@ function Stepper({
         {...input}
         inputMode="numeric"
         autoComplete="off"
-        className="w-16 text-center tabular-nums"
+        className="w-16 text-center max-md:h-11 tabular-nums"
         onChange={(e) => onChange(e.target.value)}
       />
       <Button
         type="button"
         variant="outline"
         size="icon"
+        className="max-md:size-11"
         aria-label="One more"
         disabled={!more}
         onClick={() => more?.()}

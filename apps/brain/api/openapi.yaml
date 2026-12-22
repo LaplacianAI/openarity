@@ -1899,8 +1899,8 @@ paths:
       tags: [sessions]
       summary: List the chains of hand-overs in a conversation
       description: |
-        The conversation's newest 50 chains, newest first: a chain is what
-        agents handed on to one another from one run. Each has its hand-overs
+        The conversation's newest 50 chains, and any older one still at work,
+        newest first: a chain is what agents handed on to one another from one run. Each has its hand-overs
         and what became of them, which the `handed` event on the stream
         cannot say: it is written as the work is handed over, before anything
         has taken it up.
@@ -12206,7 +12206,7 @@ components:
 
     SessionChain:
       type: object
-      required: [id, max_handovers, path, spent, budget, at_work, stoppable, run_id, stopped_at, stopped_by, handovers]
+      required: [id, max_handovers, path, spent, budget, at_work, stoppable, run_id, stopped_at, stopped_by, called_off, handovers]
       properties:
         id:
           type: string
@@ -12233,7 +12233,7 @@ components:
         stoppable:
           type: boolean
           description: >-
-            Whether a stop would find anything left to do; false for a chain
+            Whether a person has anything left to stop; false for a chain
             at work whose runs were all asked to stop already, which is
             winding down
         run_id:
@@ -12250,6 +12250,10 @@ components:
           format: uuid
           nullable: true
           description: The person who stopped it, by user id; null when not stopped, or not known
+        called_off:
+          type: integer
+          format: int32
+          description: The hand-overs on their way its stop called off
         handovers:
           type: array
           items:

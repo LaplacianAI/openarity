@@ -10,8 +10,8 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
-// maxChains is how many of a conversation's chains are read: its newest. A
-// client marks the hand-overs of the turns near the end of a conversation;
+// maxChains is how many of a conversation's chains are read: its newest, and
+// beside them any older one still at work, which can still be stopped. A client marks the hand-overs of the turns near the end of a conversation;
 // one in an older chain keeps what its event said.
 const maxChains = 50
 
@@ -24,7 +24,7 @@ type chain struct {
 	Budget       int64     `json:"budget"`
 	// AtWork is a run of it still going, or a hand-over still to deliver.
 	AtWork bool `json:"at_work"`
-	// Stoppable is whether a stop would find anything left to do: false for
+	// Stoppable is whether a person has anything left to stop: false for
 	// a chain at work whose runs were all asked to stop already.
 	Stoppable bool `json:"stoppable"`
 	// RunID is the chain's newest run, which a stop names it by; null once
@@ -33,6 +33,8 @@ type chain struct {
 	StoppedAt *time.Time `json:"stopped_at"`
 	// StoppedBy is the person who stopped it, null when they are not known.
 	StoppedBy *uuid.UUID `json:"stopped_by"`
+	// CalledOff is how many hand-overs on their way its stop called off.
+	CalledOff int32      `json:"called_off"`
 	Handovers []handover `json:"handovers"`
 }
 
@@ -66,7 +68,7 @@ func (h *handler) listChains(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	rows, err := h.store.ListSessionChains(r.Context(), db.ListSessionChainsParams{SessionID: session.ID, PageSize: maxChains})
+	rows, err := h.store.ListSessionChains(r.Context(), db.ListSessionChainsParams{SessionID: session.ID, Newest: maxChains})
 	if err != nil {
 		api.Fail(w, h.logger, u, "failed to list the conversation's chains", err)
 		return
@@ -90,7 +92,11 @@ func (h *handler) listChains(w http.ResponseWriter, r *http.Request) {
 
 func chainViews(rows []db.ListSessionChainsRow, handed []db.ListChainHandoversRow) []chain {
 	by := make(map[uuid.UUID][]handover, len(rows))
+	off := map[uuid.UUID]int32{}
 	for _, ho := range handed {
+		if ho.Reason != nil && *ho.Reason == db.ReasonChainStopped {
+			off[ho.ChainID]++
+		}
 		by[ho.ChainID] = append(by[ho.ChainID], handover{
 			ID: ho.ID, FromRunID: ho.FromRunID, FromAgent: ho.FromAgent, ToAgent: ho.ToAgent,
 			Hop: ho.Hop, State: ho.State, Reason: ho.Reason, RunID: ho.RunID, RunStatus: ho.RunStatus,
@@ -101,7 +107,7 @@ func chainViews(rows []db.ListSessionChainsRow, handed []db.ListChainHandoversRo
 		out[i] = chain{
 			ID: c.ID, MaxHandovers: c.MaxHandovers, Path: c.Path, Spent: c.Spent, Budget: int64(c.TokenBudget),
 			AtWork: c.AtWork, Stoppable: c.Stoppable, RunID: c.NewestRunID,
-			StoppedAt: c.StoppedAt, StoppedBy: c.StoppedBy, Handovers: by[c.ID],
+			StoppedAt: c.StoppedAt, StoppedBy: c.StoppedBy, CalledOff: off[c.ID], Handovers: by[c.ID],
 		}
 		if out[i].Path == nil {
 			out[i].Path = []string{}

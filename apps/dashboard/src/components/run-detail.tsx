@@ -27,7 +27,9 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { cancelRun, followRunEvents, getRun } from "@/api";
 import type { Run, RunEvent, RunWaitingFor, SessionChain } from "@/api/types";
 import { CopyId } from "@/components/facts";
-import { ChainFacts, HandoverMarks, useSessionChains } from "@/components/handovers";
+import { ChainFacts } from "@/components/handovers/chain-facts";
+import { HandoverMarks } from "@/components/handovers/marks";
+import { NO_CHAINS, useSessionChains } from "@/components/handovers/use-session-chains";
 import { Markdown } from "@/components/markdown";
 import { OutcomeLine } from "@/components/run-outcome";
 import { ScriptCard } from "@/components/script-card";
@@ -231,23 +233,37 @@ export function RunDetail({
   const live = isLive(run.status);
   const handedOver = handedCount(events);
   // A list leaves out how a run was judged, and the chain it is in; a single
-  // run's read carries both. Read when the run in hand carries neither, and
-  // again once the run is over, as it is judged only then, or hands more
-  // over, as a chain begins with its first hand-over.
+  // run's read carries both, and is the page's own for a run it links to.
   const alone = useQuery({
-    queryKey: ["runs", teamId, run.id, { live, handedOver: live ? handedOver : 0 }],
+    queryKey: ["runs", teamId, run.id],
     queryFn: () => getRun(teamId, run.id),
-    enabled: run.outcome === undefined || run.chain === undefined,
-    placeholderData: (was) => (was?.id === run.id ? was : undefined),
+    staleTime: JUST_READ_MS,
   });
+  // Read again once a live run ends, as it is judged only then, or first hands
+  // work over, which begins its chain.
+  const chained = handedOver > 0;
+  const { refetch } = alone;
+  const was = useRef({ live, chained });
+  useEffect(() => {
+    const before = was.current;
+    was.current = { live, chained };
+    if ((before.live && !live) || (live && chained && !before.chained)) void refetch();
+  }, [live, chained, refetch]);
   const outcome = run.outcome ?? alone.data?.outcome;
-  const chain = alone.data?.chain ?? run.chain;
   const from = alone.data?.handed_over_by ?? run.handed_over_by;
-  const chains = useSessionChains(
+  const known = alone.data?.chain ?? run.chain;
+  // Its chain goes on spending, and may be stopped, by runs that are not this
+  // one: the conversation's read follows it, ahead of the run's own.
+  const read = useSessionChains(
     teamId,
     run.session_id,
-    handedOver > 0 ? `${run.id}:${run.status}:${handedOver}` : "",
+    known || chained ? `${run.id}:${run.status}:${handedOver}` : "",
   );
+  const now = known ? read.chains.find((c) => c.id === known.id) : undefined;
+  const chain =
+    known && now
+      ? { ...known, path: now.path, spent: now.spent, stopped_at: now.stopped_at }
+      : known;
   return (
     <RunView
       teamId={teamId}
@@ -263,10 +279,13 @@ export function RunDetail({
       failed={failed}
       outcomeUnread={!live && !outcome && alone.isError}
       focusCall={focusCall}
-      chains={chains}
+      chains={read.chains}
     />
   );
 }
+
+/** A run read this recently is not read again as its trace opens. */
+const JUST_READ_MS = 5000;
 
 /** How many replies of a run handed work over, by its events. */
 function handedCount(events: readonly RunEvent[]): number {
@@ -511,8 +530,6 @@ export function RunView({
     </article>
   );
 }
-
-const NO_CHAINS: readonly SessionChain[] = [];
 
 /** Every reply a step made that named other agents, a script's included. */
 function postsOf(calls: readonly ToolCall[]): HandedPost[] {

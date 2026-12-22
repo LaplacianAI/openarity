@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 
 import type { Handover, SessionChain } from "@/api/types";
 import {
-  calledOff,
   cameFrom,
   handedPost,
   handoversById,
@@ -37,6 +36,7 @@ const chain = (extra: Partial<SessionChain> = {}): SessionChain => ({
   run_id: "r2",
   stopped_at: null,
   stopped_by: null,
+  called_off: 0,
   handovers: [handover("h1")],
   ...extra,
 });
@@ -95,7 +95,12 @@ describe("markOf", () => {
       status: "succeeded",
     });
     for (const state of ["steered", "woken"] as const) {
-      expect(mark({ state })).toEqual({ kind: "joined", to: "Ledger", runId: "r2" });
+      expect(mark({ state })).toEqual({
+        kind: "joined",
+        to: "Ledger",
+        runId: "r2",
+        status: "running",
+      });
     }
     expect(mark({ state: "refused", reason: "no budget", run_id: null })).toEqual({
       kind: "refused",
@@ -122,7 +127,7 @@ describe("a conversation's chains", () => {
     expect(by.get("r2")?.of).toBe(8);
   });
 
-  it("count what was made without what was refused, and called off apart from other refusals", () => {
+  it("count what was made without what was refused", () => {
     const c = chain({
       handovers: [
         handover("h1"),
@@ -132,7 +137,6 @@ describe("a conversation's chains", () => {
       ],
     });
     expect(madeIn(c)).toBe(2);
-    expect(calledOff(c)).toBe(1);
   });
 
   it("tell a stop after the chain's last run, once the chain is over", () => {

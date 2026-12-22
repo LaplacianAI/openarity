@@ -539,10 +539,13 @@ function handedFrame(kind: string, data: unknown): { runId: string; post: Handed
 
 /**
  * A run's posts with one more. A reply written again after a restart is told
- * again, so its newest word stands; one that names no reply is its last's.
+ * again, so its newest word stands. An older brain's names no reply: it is the
+ * last's, beside whatever that one holds, as two of them may land there.
  */
 function withPost(r: RunTurn, post: HandedPost): HandedPost[] {
-  const p = { ...post, toolCallId: post.toolCallId ?? r.told.at(-1)?.toolCallId ?? null };
+  const toolCallId = post.toolCallId ?? r.told.at(-1)?.toolCallId ?? null;
+  const held = post.toolCallId ? undefined : r.handed.find((h) => h.toolCallId === toolCallId);
+  const p = { toolCallId, names: [...(held?.names ?? []), ...post.names] };
   return [...r.handed.filter((h) => h.toolCallId !== p.toolCallId), p];
 }
 

@@ -915,6 +915,18 @@ describe("what a reply handed over", () => {
     expect(c.runs.r9).toBeUndefined();
   });
 
+  it("keeps both of two an older brain sent for one reply", () => {
+    const c = all(
+      frames(
+        started("r1"),
+        told("r1", "c1"),
+        handed("r1", undefined, "h1"),
+        handed("r1", undefined, "h2"),
+      ),
+    );
+    expect(c.runs.r1?.handed.map((p) => p.names.map((n) => n.handoverId))).toEqual([["h1", "h2"]]);
+  });
+
   it("signals each hand-over and each top-level run's change, and nothing for mentions alone", () => {
     const talk = all(frames(started("r1"), told("r1", "c1"), handed("r1", "c1")));
     expect(handoverSignal(talk)).toBe("");

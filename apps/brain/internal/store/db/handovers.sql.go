@@ -707,6 +707,17 @@ func (q *Queries) ListChainHandovers(ctx context.Context, chainIds []uuid.UUID) 
 }
 
 const listSessionChains = `-- name: ListSessionChains :many
+WITH picked AS (
+    (SELECT n.id FROM chains n WHERE n.session_id = $1::uuid
+     ORDER BY n.created_at DESC, n.id LIMIT $2::integer)
+    UNION
+    SELECT r.chain_id FROM runs r
+    WHERE r.session_id = $1::uuid AND r.chain_id IS NOT NULL
+      AND r.parent_run_id IS NULL AND r.status IN ('queued', 'running', 'waiting')
+    UNION
+    SELECT h.chain_id FROM handovers h
+    WHERE h.session_id = $1::uuid AND h.state = 'pending'
+)
 SELECT c.id, c.max_handovers, c.token_budget, c.stopped_at, c.stopped_by,
        (SELECT coalesce(sum(run_spent(d.input_tokens, d.cached_input_tokens, d.output_tokens)), 0)
         FROM runs top JOIN runs d ON d.root_run_id = top.id
@@ -715,8 +726,9 @@ SELECT c.id, c.max_handovers, c.token_budget, c.stopped_at, c.stopped_by,
         FROM runs r WHERE r.chain_id = c.id AND r.parent_run_id IS NULL)::text[] AS path,
        newest.id AS newest_run_id,
        (live.going OR live.pending)::bool AS at_work,
-       (live.pending OR live.unasked OR (live.going AND c.stopped_at IS NULL))::bool AS stoppable
-FROM chains c
+       (live.unasked OR (c.stopped_at IS NULL AND (live.going OR live.pending)))::bool AS stoppable
+FROM picked
+JOIN chains c ON c.id = picked.id
 LEFT JOIN runs newest ON newest.id = (
     SELECT r.id FROM runs r WHERE r.chain_id = c.id AND r.parent_run_id IS NULL
     ORDER BY r.created_at DESC, r.id LIMIT 1)
@@ -728,14 +740,12 @@ CROSS JOIN LATERAL (
                                           AND r.cancel_requested_at IS NULL) AS unasked,
            EXISTS (SELECT 1 FROM handovers h WHERE h.chain_id = c.id AND h.state = 'pending') AS pending
 ) live
-WHERE c.session_id = $1::uuid
 ORDER BY c.created_at DESC, c.id
-LIMIT $2::integer
 `
 
 type ListSessionChainsParams struct {
 	SessionID uuid.UUID
-	PageSize  int32
+	Newest    int32
 }
 
 type ListSessionChainsRow struct {
@@ -751,14 +761,16 @@ type ListSessionChainsRow struct {
 	Stoppable    bool
 }
 
-// A conversation's newest chains, as its reader sees them: each with what it
+// A conversation's newest chains, and any older one still at work, as its
+// reader sees them, newest first: each with what it
 // has spent, the agents it went through (as GetChainView has both), its
 // newest run, by which a stop names it, whether anything of it is still
-// going, and whether a stop would find something left to do, as a stop
-// counts it (ChainLiveRuns, ChainPending): false once a stopped chain's runs
-// were all asked, which is a chain winding down.
+// going, and whether a person has something left to stop: false once a
+// stopped chain's runs were all asked, which is a chain winding down. A
+// hand-over the stop skipped, as a delivery holds it, is not theirs to stop
+// again: the delivery finds the chain stopped and refuses it.
 func (q *Queries) ListSessionChains(ctx context.Context, arg ListSessionChainsParams) ([]ListSessionChainsRow, error) {
-	rows, err := q.db.Query(ctx, listSessionChains, arg.SessionID, arg.PageSize)
+	rows, err := q.db.Query(ctx, listSessionChains, arg.SessionID, arg.Newest)
 	if err != nil {
 		return nil, err
 	}

@@ -52,7 +52,8 @@ export type Mark =
   | { kind: "starting"; to: string }
   /** Its run is at `status`; null for a run since deleted. */
   | { kind: "started"; to: string; runId: string | null; status: string | null }
-  | { kind: "joined"; to: string; runId: string | null }
+  /** Given to a run its agent had at work or parked, at `status` now. */
+  | { kind: "joined"; to: string; runId: string | null; status: string | null }
   | { kind: "refused"; to: string; reason: string }
   | { kind: "mentioned"; to: string; reason: string };
 
@@ -71,7 +72,7 @@ export function markOf(n: HandedName, known: ReadonlyMap<string, Handover>): Mar
       return { kind: "started", to: n.to, runId: h.run_id, status: h.run_status };
     case "steered":
     case "woken":
-      return { kind: "joined", to: n.to, runId: h.run_id };
+      return { kind: "joined", to: n.to, runId: h.run_id, status: h.run_status };
     case "refused":
       return { kind: "refused", to: n.to, reason: h.reason ?? "" };
     default:
@@ -98,14 +99,6 @@ export function madeIn(c: SessionChain): number {
   return c.handovers.filter((h) => h.state !== "refused").length;
 }
 
-/** What the brain says of a hand-over a stop called off (gateway's reasonStopped). */
-const CALLED_OFF = "the chain was stopped";
-
-/** How many hand-overs a chain's stop called off. */
-export function calledOff(c: SessionChain): number {
-  return c.handovers.filter((h) => h.state === "refused" && h.reason === CALLED_OFF).length;
-}
-
 /** The stopped chains that are over, by the last run of each, after whose turn the stop is told. */
 export function stoppedAfter(chains: readonly SessionChain[]): Map<string, SessionChain> {
   return new Map(
@@ -119,7 +112,7 @@ export function stoppedAfter(chains: readonly SessionChain[]): Map<string, Sessi
 const PATH_SHOWN = 5;
 
 /** A chain's agents for one line: a long path keeps its first and its newest, null for those left out. */
-export function shortPath(path: readonly string[]): (string | null)[] {
-  if (path.length <= PATH_SHOWN) return [...path];
+export function shortPath(path: readonly string[]): readonly (string | null)[] {
+  if (path.length <= PATH_SHOWN) return path;
   return [path[0] ?? "", null, ...path.slice(-(PATH_SHOWN - 2))];
 }

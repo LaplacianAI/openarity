@@ -197,7 +197,7 @@ var errNotPending = errors.New("the hand-over was no longer pending")
 // The reasons a hand-over is refused at its delivery, as handovers.reason
 // keeps them: words of the brain's own, never an error's.
 const (
-	reasonStopped = "the chain was stopped"
+	reasonStopped = db.ReasonChainStopped
 	reasonSpent   = "the chain's budget is spent"
 	reasonFailed  = "its delivery kept failing"
 )

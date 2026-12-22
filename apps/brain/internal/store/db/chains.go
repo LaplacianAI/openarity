@@ -14,6 +14,11 @@ var ErrNoChain = errors.New("the run is in no chain")
 // has not said: the API's default and the column's.
 const DefaultMaxHandovers = 5
 
+// ReasonChainStopped is why a hand-over still on its way is refused when its
+// chain is stopped: what the chat and the dashboard are told, and how one
+// called off is told from any other refusal.
+const ReasonChainStopped = "the chain was stopped"
+
 // ChainStop is what a stop did: the chain, the runs of it asked to stop
 // (one at work stops at its next heartbeat), and how many hand-overs on
 // their way it called off.

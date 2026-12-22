@@ -44,13 +44,14 @@ func TestAConversationsChainsAreServedWithTheirHandovers(t *testing.T) {
 	newer, older := uuid.New(), uuid.New()
 	run, from, by := uuid.New(), uuid.New(), uuid.New()
 	stopped := time.Unix(1755412400, 0).UTC()
-	succeeded, spent := "succeeded", "the chain's budget is spent"
+	succeeded, spent, off := "succeeded", "the chain's budget is spent", db.ReasonChainStopped
 	f.store.chains = []db.ListSessionChainsRow{
 		{ID: newer, MaxHandovers: 5, TokenBudget: 1000, Spent: 40, Path: []string{"scout", "ledger"}, NewestRunID: &run, AtWork: true, Stoppable: true},
 		{ID: older, MaxHandovers: 3, TokenBudget: 2000, StoppedAt: &stopped, StoppedBy: &by},
 	}
 	f.store.handovers = []db.ListChainHandoversRow{
 		{ID: uuid.New(), ChainID: older, FromAgent: "scout", ToAgent: "courier", Hop: 1, State: "refused", Reason: &spent},
+		{ID: uuid.New(), ChainID: older, FromAgent: "scout", ToAgent: "ledger", Hop: 1, State: "refused", Reason: &off},
 		{ID: uuid.New(), ChainID: newer, FromRunID: &from, FromAgent: "scout", ToAgent: "ledger", Hop: 1, State: "started", RunID: &run, RunStatus: &succeeded},
 	}
 
@@ -77,10 +78,10 @@ func TestAConversationsChainsAreServedWithTheirHandovers(t *testing.T) {
 	if b.AtWork || b.Stoppable || b.StoppedAt == nil || !b.StoppedAt.Equal(stopped) || b.StoppedBy == nil || *b.StoppedBy != by || b.Path == nil {
 		t.Errorf("the stopped chain = %+v", b)
 	}
-	if len(b.Handovers) != 1 || b.Handovers[0].State != "refused" || b.Handovers[0].Reason == nil || *b.Handovers[0].Reason != spent {
+	if len(b.Handovers) != 2 || b.CalledOff != 1 || a.CalledOff != 0 || b.Handovers[0].State != "refused" || b.Handovers[0].Reason == nil || *b.Handovers[0].Reason != spent {
 		t.Errorf("its hand-overs = %+v", b.Handovers)
 	}
-	if got := f.store.chainArgs[0]; got.SessionID != f.sessionID || got.PageSize != maxChains {
+	if got := f.store.chainArgs[0]; got.SessionID != f.sessionID || got.Newest != maxChains {
 		t.Errorf("asked for %+v, want this conversation's newest %d", got, maxChains)
 	}
 	if !slices.Equal(f.store.handedAsked[0], []uuid.UUID{newer, older}) {

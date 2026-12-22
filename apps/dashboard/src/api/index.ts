@@ -407,7 +407,7 @@ export function listSessionRuns(
   return request<Page<Run>>(`/teams/${teamId}/sessions/${sessionId}/runs${pageQuery(cursor)}`);
 }
 
-/** The conversation's newest 50 chains of hand-overs, newest first, all in one page. */
+/** The conversation's newest 50 chains of hand-overs and any older one at work, newest first, in one page. */
 export function listSessionChains(teamId: string, sessionId: string): Promise<Page<SessionChain>> {
   return request<Page<SessionChain>>(`/teams/${teamId}/sessions/${sessionId}/chains`);
 }

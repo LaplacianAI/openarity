@@ -1375,7 +1375,7 @@ func TestAStopsLineAmongRunsBegunAtOnceGoesAsTheLowerID(t *testing.T) {
 // chains reads the conversation's chains as the API does.
 func (w *handWorld) chains(t *testing.T) []db.ListSessionChainsRow {
 	t.Helper()
-	rows, err := w.store.ListSessionChains(t.Context(), db.ListSessionChainsParams{SessionID: w.session, PageSize: 50})
+	rows, err := w.store.ListSessionChains(t.Context(), db.ListSessionChainsParams{SessionID: w.session, Newest: 50})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1451,7 +1451,7 @@ func TestAStoppedChainIsReadWindingDown(t *testing.T) {
 	if !rows[0].AtWork || !rows[0].Stoppable || rows[0].StoppedAt == nil || rows[0].StoppedBy == nil || *rows[0].StoppedBy != w.user {
 		t.Errorf("stopped part-way: %+v, want it stopped, at work and stoppable", rows[0])
 	}
-	if got := w.handed(t, rows); got[0].State != "refused" || got[0].Reason == nil || *got[0].Reason != "the chain was stopped" {
+	if got := w.handed(t, rows); got[0].State != "refused" || got[0].Reason == nil || *got[0].Reason != db.ReasonChainStopped {
 		t.Errorf("its hand-over: %+v, want refused with why", got)
 	}
 	lift()
@@ -1481,7 +1481,7 @@ func TestAConversationsChainsAreItsOwnNewestFirst(t *testing.T) {
 		w.exec(t, `INSERT INTO chains (id, team_id, session_id, max_handovers, token_budget, created_at)
 			VALUES ($1, $2, $3, 5, 1000, now() - make_interval(mins => $4))`, c.id, w.team, c.session, c.minutes)
 	}
-	rows, err := w.store.ListSessionChains(t.Context(), db.ListSessionChainsParams{SessionID: w.session, PageSize: 2})
+	rows, err := w.store.ListSessionChains(t.Context(), db.ListSessionChainsParams{SessionID: w.session, Newest: 2})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1490,5 +1490,80 @@ func TestAConversationsChainsAreItsOwnNewestFirst(t *testing.T) {
 	}
 	if rows[0].NewestRunID != nil || rows[0].AtWork || rows[0].Stoppable || rows[0].Spent != 0 || len(rows[0].Path) != 0 {
 		t.Errorf("a chain with no runs = %+v", rows[0])
+	}
+}
+
+// An older chain past the newest asked for is read while it is at work, by a
+// run or by a hand-over on its way, and not once it is over.
+func TestAnOlderChainAtWorkIsStillRead(t *testing.T) {
+	w := newHandWorld(t, "group", true)
+	w.post(t, w.run, 2, "@ledger one", "ledger")
+	w.exec(t, `UPDATE chains SET created_at = now() - interval '1 day'`)
+	w.exec(t, `INSERT INTO chains (id, team_id, session_id, max_handovers, token_budget) VALUES ($1, $2, $3, 5, 1000)`,
+		uuid.New(), w.team, w.session)
+	read := func() int {
+		t.Helper()
+		rows, err := w.store.ListSessionChains(t.Context(), db.ListSessionChainsParams{SessionID: w.session, Newest: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(rows)
+	}
+	w.exec(t, `UPDATE runs SET status = 'succeeded', finished_at = now()`)
+	if n := read(); n != 2 {
+		t.Errorf("%d chains with an older one's hand-over on its way, want 2", n)
+	}
+	w.exec(t, `UPDATE handovers SET state = 'refused', reason = 'x', done_at = now()`)
+	if n := read(); n != 1 {
+		t.Errorf("%d chains with the older one over, want the newest alone", n)
+	}
+	w.exec(t, `UPDATE runs SET status = 'queued', finished_at = NULL WHERE id = $1`, w.run)
+	if n := read(); n != 2 {
+		t.Errorf("%d chains with an older one's run at work, want 2", n)
+	}
+}
+
+// What the read offers to stop is what a stop finds: stoppable is false
+// exactly where a stop is idle, whatever a chain has at work.
+func TestAChainIsStoppableWhereAStopFindsSomething(t *testing.T) {
+	const over = `UPDATE handovers SET state = 'refused', reason = 'x', done_at = now()`
+	const ended = `UPDATE runs SET status = 'succeeded', finished_at = now()`
+	for name, set := range map[string][]string{
+		"a run and a hand-over":        nil,
+		"a run alone":                  {over},
+		"a hand-over alone":            {ended},
+		"nothing":                      {over, ended},
+		"a run its own cancel asked":   {over, `UPDATE runs SET cancel_requested_at = now()`},
+		"stopped, its run not asked":   {over, `UPDATE chains SET stopped_at = now()`},
+		"stopped, its run asked":       {over, `UPDATE chains SET stopped_at = now()`, `UPDATE runs SET cancel_requested_at = now()`},
+		"stopped, and everything over": {over, ended, `UPDATE chains SET stopped_at = now()`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newHandWorld(t, "group", true)
+			w.post(t, w.run, 2, "@ledger one", "ledger")
+			for _, sql := range set {
+				w.exec(t, sql)
+			}
+			row := w.chains(t)[0]
+			_, err := w.store.StopChainRuns(t.Context(), row.ID, &w.user, "Priya")
+			if err != nil && !errors.Is(err, db.ErrChainIdle) {
+				t.Fatal(err)
+			}
+			if found := err == nil; row.Stoppable != found {
+				t.Errorf("stoppable %v, but a stop found something: %v", row.Stoppable, found)
+			}
+		})
+	}
+}
+
+// A stopped chain whose hand-over a delivery still holds is at work with
+// nothing for a person to stop again: the delivery refuses it by itself.
+func TestAStoppedChainsHeldHandoverIsNotOffered(t *testing.T) {
+	w := newHandWorld(t, "group", true)
+	w.post(t, w.run, 2, "@ledger one", "ledger")
+	w.exec(t, `UPDATE runs SET status = 'succeeded', finished_at = now()`)
+	w.exec(t, `UPDATE chains SET stopped_at = now()`)
+	if row := w.chains(t)[0]; !row.AtWork || row.Stoppable {
+		t.Errorf("read as %+v, want it at work and not stoppable", row)
 	}
 }

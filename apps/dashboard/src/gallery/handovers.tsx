@@ -1,7 +1,7 @@
 /** Hand-overs in every state: the chain's line, each mark, a stopped chain, and a run in one. */
 import type { Handover, Run, SessionChain, SessionEnvelope, SessionEvent } from "@/api/types";
 import { ConversationView } from "@/components/conversation-view";
-import { ChainLines } from "@/components/handovers";
+import { ChainLines } from "@/components/handovers/chain-lines";
 import { RunView } from "@/components/run-detail";
 import { empty, fold } from "@/lib/session-stream";
 
@@ -37,6 +37,7 @@ const chain = (extra: Partial<SessionChain> = {}): SessionChain => ({
   run_id: "ho-ledger",
   stopped_at: null,
   stopped_by: null,
+  called_off: 0,
   handovers: [handover("h1")],
   ...extra,
 });
@@ -132,6 +133,7 @@ const stoppedChain = chain({
   stoppable: false,
   stopped_at: AT(125),
   stopped_by: "user-ann",
+  called_off: 1,
   handovers: [
     handover("h1", { run_status: "cancelled" }),
     handover("h2", { state: "refused", reason: "the chain was stopped", ...none }),
@@ -214,9 +216,22 @@ export function HandoversDemo() {
       <div className="min-w-0 space-y-6">
         {LINES.map((l) => (
           <State key={l.label} label={l.label}>
-            <ChainLines teamId={TEAM} sessionId={SESSION} chains={[l.chain]} canStop={l.canStop} />
+            <ChainLines
+              teamId={TEAM}
+              sessionId={SESSION}
+              read={{ chains: [l.chain], error: null, retry: () => {} }}
+              canStop={l.canStop}
+            />
           </State>
         ))}
+        <State label="They could not be read">
+          <ChainLines
+            teamId={TEAM}
+            sessionId={SESSION}
+            read={{ chains: [], error: new Error("the store is away"), retry: () => {} }}
+            canStop
+          />
+        </State>
       </div>
       <State label="Every mark under one reply">
         <ConversationView

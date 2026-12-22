@@ -25,7 +25,7 @@ import { getRun } from "@/api";
 import type { Run, SessionChain, SessionEventFile } from "@/api/types";
 import { AppInWords, AppView } from "@/components/app-view";
 import { SentChip, SentMedia, SentPicture } from "@/components/file-chip";
-import { CameFromLine, HandoverMarks, StoppedLine } from "@/components/handovers";
+import { CameFromLine, HandoverMarks, StoppedLine } from "@/components/handovers/marks";
 import { Markdown } from "@/components/markdown";
 import { RequestCard } from "@/components/request-card";
 import { HubTag } from "@/components/run-table";
@@ -472,8 +472,7 @@ function RunTurnView({
       ref={at}
       data-turn={run.id}
       data-status={run.status}
-      // Clear of what stays at the top while its conversation scrolls: the chain's line.
-      className="scroll-mt-44 space-y-2 md:scroll-mt-20 rounded-lg"
+      className="space-y-2 outline-hidden data-found:rounded-lg"
     >
       <StartedBy trigger={(row ?? own)?.trigger} teamId={teamId} />
       <div
@@ -488,7 +487,12 @@ function RunTurnView({
           <StatusPill status={run.status} word={runStatusWord(run.status, run.waiting?.reason)} />
         )}
         {w.ms !== null && !running ? <span className="tabular-nums">{duration(w.ms)}</span> : null}
-        {from ? <CameFromLine from={from} /> : null}
+        {from ? (
+          <CameFromLine
+            from={from}
+            shown={Boolean(from.handover.from_run_id && c.runs[from.handover.from_run_id])}
+          />
+        ) : null}
         <time dateTime={run.startedAt} className="ml-auto shrink-0">
           {absoluteTime(run.startedAt)}
         </time>
