@@ -15,22 +15,26 @@ func eventsOf(n, size int, sep string) []byte {
 	return bytes.Repeat(one, n)
 }
 
-// answerOf serves body as ct to every request, and returns a GET through a
-// capped client, unread.
-func answerOf(t *testing.T, ct string, body []byte) *http.Response {
+// readAnswer serves body as ct, GETs it through a capped client and reads it to
+// the end: how much was read, and why reading stopped.
+func readAnswer(t *testing.T, ct string, body []byte) (int64, error) {
 	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", ct)
 		_, _ = w.Write(body)
 	}))
 	t.Cleanup(srv.Close)
 	c := cappedClient(&http.Client{Transport: &http.Transport{}}, make(chan struct{}, 1))
-	resp, err := c.Get(srv.URL)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = resp.Body.Close() })
-	return resp
+	resp, err := c.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	return io.Copy(io.Discard, resp.Body)
 }
 
 // A standing stream is capped per event: many events that together pass the
@@ -41,8 +45,7 @@ func TestAnEventStreamPastTheCapInTotalIsReadToItsEnd(t *testing.T) {
 	if len(body) <= maxAnswerBytes {
 		t.Fatal("the stream is not past the cap")
 	}
-	resp := answerOf(t, "text/event-stream; charset=utf-8", body)
-	if n, err := io.Copy(io.Discard, resp.Body); err != nil || n != int64(len(body)) {
+	if n, err := readAnswer(t, "text/event-stream; charset=utf-8", body); err != nil || n != int64(len(body)) {
 		t.Errorf("read %d of %d, err %v; want all of it", n, len(body), err)
 	}
 }
@@ -50,8 +53,7 @@ func TestAnEventStreamPastTheCapInTotalIsReadToItsEnd(t *testing.T) {
 // One event past the cap fails, as an answer past it does.
 func TestAnEventPastTheCapFails(t *testing.T) {
 	t.Parallel()
-	resp := answerOf(t, "text/event-stream", eventsOf(1, maxAnswerBytes, "\n\n"))
-	if _, err := io.Copy(io.Discard, resp.Body); err == nil || !strings.Contains(err.Error(), "over 40 MiB") {
+	if _, err := readAnswer(t, "text/event-stream", eventsOf(1, maxAnswerBytes, "\n\n")); err == nil || !strings.Contains(err.Error(), "over 40 MiB") {
 		t.Errorf("err %v, want the cap named", err)
 	}
 }
@@ -60,8 +62,7 @@ func TestAnEventPastTheCapFails(t *testing.T) {
 func TestLinesWithNoBlankLineAreOneEvent(t *testing.T) {
 	t.Parallel()
 	body := bytes.Repeat([]byte("data: "+strings.Repeat("x", 1<<20)+"\n"), 41)
-	resp := answerOf(t, "text/event-stream", body)
-	if _, err := io.Copy(io.Discard, resp.Body); err == nil || !strings.Contains(err.Error(), "over 40 MiB") {
+	if _, err := readAnswer(t, "text/event-stream", body); err == nil || !strings.Contains(err.Error(), "over 40 MiB") {
 		t.Errorf("err %v, want the cap named", err)
 	}
 }
@@ -69,8 +70,7 @@ func TestLinesWithNoBlankLineAreOneEvent(t *testing.T) {
 // Anything that is not an event stream is capped whole, as it was.
 func TestAJSONAnswerPastTheCapStillFailsOnAGet(t *testing.T) {
 	t.Parallel()
-	resp := answerOf(t, "application/json", eventsOf(50, 1<<20, "\n\n"))
-	if _, err := io.Copy(io.Discard, resp.Body); err == nil || !strings.Contains(err.Error(), "over 40 MiB") {
+	if _, err := readAnswer(t, "application/json", eventsOf(50, 1<<20, "\n\n")); err == nil || !strings.Contains(err.Error(), "over 40 MiB") {
 		t.Errorf("err %v, want the cap named", err)
 	}
 }
