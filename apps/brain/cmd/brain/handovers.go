@@ -44,13 +44,21 @@ func (h holding) HoldRunsUsers(ctx context.Context, runIDs ...uuid.UUID) error {
 type handoverDecider struct {
 	store *store.Store
 	reg   gateway.Registry
+	// chats asks a platform whether a bot is in the conversation.
+	chats  gateway.InChatAsker
+	logger *slog.Logger
 }
 
 func (h handoverDecider) DecideHandovers(ctx context.Context, runID uuid.UUID, seq int32, text string, names []string) (gateway.HandoverDecision, error) {
 	var out gateway.HandoverDecision
-	err := h.store.InTx(ctx, func(q *db.Queries) error {
+	// Before the transaction, which holds the conversation.
+	presence, err := gateway.AskPresence(ctx, h.logger, h.store.Queries, h.chats, h.reg, runID, names)
+	if err != nil {
+		return out, err
+	}
+	err = h.store.InTx(ctx, func(q *db.Queries) error {
 		var err error
-		out, err = gateway.DecideHandovers(ctx, holding{q}, h.reg, runID, seq, text, names)
+		out, err = gateway.DecideHandovers(ctx, holding{q}, h.reg, runID, seq, text, names, presence)
 		return err
 	})
 	return out, err

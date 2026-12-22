@@ -14,7 +14,7 @@ ON CONFLICT (session_id, bot_id) DO UPDATE SET last_seen = now();
 -- (its root's, which every run of a tree shares), and whether it is the
 -- conversation's own run (a top-level one) rather than a delegate.
 -- name: HandoverContext :one
-SELECT root.id AS root_id, root.session_id AS session_id, s.kind AS session_kind,
+SELECT root.id AS root_id, root.session_id AS session_id, s.kind AS session_kind, s.provider_ref AS conversation,
        s.channel_id AS channel_id, ch.provider AS provider, r.team_id AS team_id,
        r.agent_id AS agent_id, r.agent_name AS agent_name,
        (r.parent_run_id IS NULL)::bool AS top_level,

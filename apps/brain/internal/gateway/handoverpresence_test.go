@@ -1,0 +1,171 @@
+package gateway_test
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"log/slog"
+	"maps"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway/slack"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway/telegram"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+)
+
+// reads is a Slack thread's run, with an agent for each name, whose bot is
+// not on record there and has the id of its name in bots.
+type reads struct {
+	bots map[string]uuid.UUID
+	ids  map[uuid.UUID]string
+	// as changes the run's context, when set.
+	as func(*db.HandoverContextRow)
+}
+
+func newReads(names ...string) *reads {
+	r := &reads{bots: map[string]uuid.UUID{}, ids: map[uuid.UUID]string{}}
+	for _, n := range names {
+		r.bots[n] = uuid.New()
+	}
+	return r
+}
+
+func (r *reads) HandoverContext(context.Context, db.HandoverContextParams) (db.HandoverContextRow, error) {
+	provider, conversation, channel := "slack", "C1:1.1", uuid.New()
+	c := db.HandoverContextRow{
+		SessionKind: string(gateway.SessionThread), Conversation: &conversation, Provider: &provider,
+		ChannelID: &channel, Handovers: true, TopLevel: true,
+	}
+	if r.as != nil {
+		r.as(&c)
+	}
+	return c, nil
+}
+
+func (r *reads) HandoverAgent(_ context.Context, a db.HandoverAgentParams) (db.HandoverAgentRow, error) {
+	id := uuid.New()
+	r.ids[id] = a.Name
+	return db.HandoverAgentRow{ID: id, Name: a.Name}, nil
+}
+
+func (r *reads) HandoverAgentBot(_ context.Context, a db.HandoverAgentBotParams) (db.HandoverAgentBotRow, error) {
+	return db.HandoverAgentBotRow{ID: r.bots[r.ids[a.AgentID]]}, nil
+}
+
+type askerFunc func(ctx context.Context, bot uuid.UUID) (bool, error)
+
+func (f askerFunc) InChat(ctx context.Context, _, _, bot uuid.UUID, _, _ string) (bool, error) {
+	return f(ctx, bot)
+}
+
+func presence(t *testing.T, r *reads, log *bytes.Buffer, ask askerFunc, names ...string) gateway.Presence {
+	t.Helper()
+	reg, err := gateway.NewRegistry(slack.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := gateway.AskPresence(t.Context(), slog.New(slog.NewTextHandler(log, nil)), r, ask, reg, uuid.New(), names)
+	if err != nil {
+		t.Fatalf("AskPresence: %v", err)
+	}
+	return got
+}
+
+// Three bots are asked about at once, and one that never answers costs the
+// reply three seconds and only itself.
+func TestBotsAreAskedAboutAtOnceAndNotForLong(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newReads("a", "b", "c")
+		var log bytes.Buffer
+		began := time.Now()
+		got := presence(t, r, &log, func(ctx context.Context, bot uuid.UUID) (bool, error) {
+			if bot == r.bots["c"] {
+				<-ctx.Done()
+				return false, ctx.Err()
+			}
+			time.Sleep(2 * time.Second)
+			return true, nil
+		}, "a", "b", "c")
+		if took := time.Since(began); took != 3*time.Second {
+			t.Errorf("asking took %s, want 3s", took)
+		}
+		want := gateway.Presence{r.bots["a"]: gateway.BotPresent, r.bots["b"]: gateway.BotPresent, r.bots["c"]: gateway.BotUnknown}
+		if !maps.Equal(got, want) {
+			t.Errorf("presence = %v, want %v", got, want)
+		}
+		if n := strings.Count(log.String(), "could not be checked"); n != 1 {
+			t.Errorf("logged %d times, want once: %s", n, &log)
+		}
+	})
+}
+
+// A bot not in the chat, and a platform with no way to ask, are no entry: the
+// name is the mention it was. A panic reading an answer is not knowing.
+func TestWhatIsNotAPresenceIsNotKept(t *testing.T) {
+	t.Parallel()
+	r := newReads("a", "b", "c")
+	got := presence(t, r, &bytes.Buffer{}, func(_ context.Context, bot uuid.UUID) (bool, error) {
+		switch bot {
+		case r.bots["a"]:
+			return false, nil
+		case r.bots["b"]:
+			return false, errors.Join(errors.New("slack"), gateway.ErrCannot)
+		}
+		panic("an answer of no known shape")
+	}, "a", "b", "c")
+	if want := (gateway.Presence{r.bots["c"]: gateway.BotUnknown}); !maps.Equal(got, want) {
+		t.Errorf("presence = %v, want %v", got, want)
+	}
+}
+
+// A run that hands nothing over asks nothing.
+func TestARunThatHandsNothingOverAsksNothing(t *testing.T) {
+	t.Parallel()
+	stopped := time.Now()
+	for name, as := range map[string]func(*db.HandoverContextRow){
+		"a delegate":              func(c *db.HandoverContextRow) { c.TopLevel = false },
+		"a chain that is stopped": func(c *db.HandoverContextRow) { c.ChainStoppedAt = &stopped },
+		"hand-overs off":          func(c *db.HandoverContextRow) { c.Handovers = false },
+		"a direct chat":           func(c *db.HandoverContextRow) { c.SessionKind = string(gateway.SessionDirect) },
+		"no channel":              func(c *db.HandoverContextRow) { c.ChannelID = nil },
+	} {
+		r := newReads("a")
+		r.as = as
+		presence(t, r, &bytes.Buffer{}, func(context.Context, uuid.UUID) (bool, error) {
+			t.Errorf("%s: the platform was asked", name)
+			return true, nil
+		}, "a")
+	}
+}
+
+// refusing answers every request with an HTTP refusal, as Telegram does of a
+// group the bot is not in.
+type refusing struct{}
+
+func (refusing) Post(_ context.Context, _ uuid.UUID, req gateway.OutboundRequest) error {
+	return req.Refused(403, []byte(`{"ok":false,"error_code":403,"description":"Forbidden: bot was kicked"}`))
+}
+
+type anySecret struct{}
+
+func (anySecret) Get(context.Context, string, string) (string, error) { return "102", nil }
+
+// A platform's refusal reaches the provider that takes one for an answer.
+func TestARefusalIsReadWhereItIsAnAnswer(t *testing.T) {
+	t.Parallel()
+	reg, err := gateway.NewRegistry(telegram.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	in, err := gateway.NewChats(anySecret{}, reg, refusing{}).
+		InChat(t.Context(), uuid.New(), uuid.New(), uuid.New(), "telegram", "-100123")
+	if in || err != nil {
+		t.Errorf("InChat = %v, %v; want a clear no", in, err)
+	}
+}

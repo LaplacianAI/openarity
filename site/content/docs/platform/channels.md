@@ -683,9 +683,16 @@ says only whether the agent can answer in this conversation:
 | Dashboard | always: any agent of the team can answer there |
 
 An agent's bot is in a chat once the platform has sent it a message of that
-chat. Anything else is a mention: the words go out as written, nothing
-starts, and the agent is told why ("ledger: its bot is not in this chat"), so
-it can delegate instead. One post hands to 3 agents at most; any more it names
+chat. Until then, as in a Slack thread's first message or a new Telegram
+topic, the brain asks the platform, as that bot: Slack with
+`conversations.info`, which takes the app's `channels:read` and `groups:read`,
+and Telegram with `getChatMember`. The reply waits for the answer, 3 seconds at
+most. Slack answers about a group chat that is no channel only when the app
+also has `mpim:read`; without it, a hand-over there works from the thread's
+second message. Anything else is a mention: the words go out as written, nothing
+starts, and the agent is told why ("ledger: its bot is not in this chat", or
+"ledger: could not check that its bot is in this chat"), so it can delegate
+instead. One post hands to 3 agents at most; any more it names
 are mentioned, and the agent is told so. An `@Name` of an agent, or of the one person with that
 name and an account on the channel, is written as the platform's own mention.
 A post by one of the channel's own bots, which the platform sends back through

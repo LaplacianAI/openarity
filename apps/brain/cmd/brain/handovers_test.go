@@ -43,7 +43,7 @@ func newHandWorld(t *testing.T, kind string, ledgerInChat bool, opts ...store.Op
 		t.Fatal(err)
 	}
 	w.reg = reg
-	w.decider = handoverDecider{store: w.store.Store, reg: reg}
+	w.decider = handoverDecider{store: w.store.Store, reg: reg, logger: discardLogger(), chats: notThere{}}
 	if _, err := w.raw.Exec(t.Context(), `UPDATE agents SET name = 'ledger' WHERE id = $1`, w.agent); err != nil {
 		t.Fatal(err)
 	}
@@ -87,6 +87,13 @@ func newHandWorld(t *testing.T, kind string, ledgerInChat bool, opts ...store.Op
 	}
 	w.run = w.scoutRun(t)
 	return w
+}
+
+// notThere is a platform that says no bot asked about is in the chat.
+type notThere struct{}
+
+func (notThere) InChat(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, string, string) (bool, error) {
+	return false, nil
 }
 
 // scoutRun is a top-level run of Scout's at work in the conversation,

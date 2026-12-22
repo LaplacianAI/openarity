@@ -426,7 +426,7 @@ func (q *Queries) HandoverAgentBot(ctx context.Context, arg HandoverAgentBotPara
 }
 
 const handoverContext = `-- name: HandoverContext :one
-SELECT root.id AS root_id, root.session_id AS session_id, s.kind AS session_kind,
+SELECT root.id AS root_id, root.session_id AS session_id, s.kind AS session_kind, s.provider_ref AS conversation,
        s.channel_id AS channel_id, ch.provider AS provider, r.team_id AS team_id,
        r.agent_id AS agent_id, r.agent_name AS agent_name,
        (r.parent_run_id IS NULL)::bool AS top_level,
@@ -454,6 +454,7 @@ type HandoverContextRow struct {
 	RootID         uuid.UUID
 	SessionID      uuid.UUID
 	SessionKind    string
+	Conversation   *string
 	ChannelID      *uuid.UUID
 	Provider       *string
 	TeamID         uuid.UUID
@@ -480,6 +481,7 @@ func (q *Queries) HandoverContext(ctx context.Context, arg HandoverContextParams
 		&i.RootID,
 		&i.SessionID,
 		&i.SessionKind,
+		&i.Conversation,
 		&i.ChannelID,
 		&i.Provider,
 		&i.TeamID,

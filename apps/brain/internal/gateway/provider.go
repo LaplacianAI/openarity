@@ -223,6 +223,16 @@ type ChannelFinder interface {
 	ChannelName(body []byte) (string, error)
 }
 
+// PresenceAsker asks the platform whether a bot is in a conversation, for a
+// hand-over to an agent whose bot has been sent nothing of it yet: Slack's
+// conversations.info, Telegram's getChatMember. Pure like Reply, and asked
+// with the credentials of the bot it is about. InChat reads the answer: an
+// error is an answer that does not say.
+type PresenceAsker interface {
+	InChatRequest(creds Credentials, conversation string) (OutboundRequest, error)
+	InChat(body []byte) (bool, error)
+}
+
 // A PlatformChannel is a channel as its platform lists it.
 type PlatformChannel struct {
 	Ref     string
@@ -455,6 +465,7 @@ type Registry struct {
 	issuers   map[string]bool
 	directs   map[string]DirectOpener
 	finders   map[string]ChannelFinder
+	presences map[string]PresenceAsker
 	listers   map[string]ChannelLister
 	editors   map[string]StatusEditor
 	handovers map[string]Handover
@@ -465,7 +476,7 @@ func NewRegistry(providers ...Provider) (Registry, error) {
 		providers: map[string]Provider{}, repliers: map[string]Replier{}, setups: map[string]Setup{},
 		toURL: map[string]bool{}, events: map[string]bool{}, files: map[string]fileCaps{}, uploaders: map[string]FileUploader{}, connects: map[string]Connector{}, notifiers: map[string]Notifier{},
 		sockets: map[string]bool{}, issuers: map[string]bool{},
-		directs: map[string]DirectOpener{}, finders: map[string]ChannelFinder{}, listers: map[string]ChannelLister{},
+		directs: map[string]DirectOpener{}, finders: map[string]ChannelFinder{}, presences: map[string]PresenceAsker{}, listers: map[string]ChannelLister{},
 		editors: map[string]StatusEditor{}, handovers: map[string]Handover{DashboardProvider: DashboardHandover{}},
 	}
 	for _, p := range providers {
@@ -536,6 +547,9 @@ func NewRegistry(providers ...Provider) (Registry, error) {
 		}
 		if f, ok := p.(ChannelFinder); ok {
 			reg.finders[name] = f
+		}
+		if a, ok := p.(PresenceAsker); ok {
+			reg.presences[name] = a
 		}
 		if l, ok := p.(ChannelLister); ok {
 			reg.listers[name] = l
@@ -614,6 +628,13 @@ func (r Registry) DirectOpener(name string) (DirectOpener, bool) {
 func (r Registry) ChannelFinder(name string) (ChannelFinder, bool) {
 	f, ok := r.finders[name]
 	return f, ok
+}
+
+// PresenceAsker is how the named provider asks whether a bot is in a
+// conversation, if it can.
+func (r Registry) PresenceAsker(name string) (PresenceAsker, bool) {
+	a, ok := r.presences[name]
+	return a, ok
 }
 
 // ChannelLister is how the named provider lists its channels, if it can.

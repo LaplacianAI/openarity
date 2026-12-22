@@ -1,6 +1,7 @@
 package telegram
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
@@ -24,6 +25,45 @@ func TestTelegramHandsOverAndMentions(t *testing.T) {
 	} {
 		if got := p.Mention(m); got != want {
 			t.Errorf("Mention(%+v) = %q, want %q", m, got, want)
+		}
+	}
+}
+
+// Whether a bot is in a topic is asked of the topic's group, about itself. A
+// refusal is an answer: Telegram refuses a bot that is not there.
+func TestTelegramSaysWhetherTheBotIsInTheGroup(t *testing.T) {
+	t.Parallel()
+	p := provider{}
+	creds := gateway.Credentials{KeyBotToken: "1:tok", KeyBotID: "102"}
+	req, err := p.InChatRequest(creds, "-100123:topic:42")
+	if err != nil || !strings.HasSuffix(req.URL, "/getChatMember") || string(req.Body) != `{"chat_id":-100123,"user_id":102}` {
+		t.Errorf("request = %s %s, %v", req.URL, req.Body, err)
+	}
+	if req.Refused == nil || req.Refused(403, nil) != nil {
+		t.Error("a refusal is not kept to be read")
+	}
+	for name, bad := range map[string]gateway.Credentials{"no token": {KeyBotID: "102"}, "no id": {KeyBotToken: "1:tok"}} {
+		if _, err := p.InChatRequest(bad, "-100123"); err == nil {
+			t.Errorf("%s: asked anyway", name)
+		}
+	}
+	for body, want := range map[string]bool{
+		`{"ok":true,"result":{"status":"member"}}`:                                                    true,
+		`{"ok":true,"result":{"status":"administrator"}}`:                                             true,
+		`{"ok":true,"result":{"status":"restricted","is_member":true}}`:                               true,
+		`{"ok":true,"result":{"status":"restricted"}}`:                                                false,
+		`{"ok":true,"result":{"status":"left"}}`:                                                      false,
+		`{"ok":true,"result":{"status":"kicked"}}`:                                                    false,
+		`{"ok":false,"error_code":403,"description":"Forbidden: bot was kicked from the group chat"}`: false,
+		`{"ok":false,"error_code":400,"description":"Bad Request: chat not found"}`:                   false,
+	} {
+		if got, err := p.InChat([]byte(body)); err != nil || got != want {
+			t.Errorf("InChat(%s) = %v, %v; want %v", body, got, err, want)
+		}
+	}
+	for _, body := range []string{`{"ok":false,"error_code":429,"description":"Too Many Requests"}`, `{"ok":true,"result":{}}`, `<html>`} {
+		if _, err := p.InChat([]byte(body)); err == nil {
+			t.Errorf("%s was taken for an answer", body)
 		}
 	}
 }

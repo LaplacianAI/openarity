@@ -22,16 +22,21 @@ const MaxHandTo = 3
 // hand_to always are, wherever they come in the text.
 const MaxMentionNames = 20
 
+// HandoverReads are who a post's names are, read in a transaction or not.
+type HandoverReads interface {
+	HandoverContext(ctx context.Context, arg db.HandoverContextParams) (db.HandoverContextRow, error)
+	HandoverAgent(ctx context.Context, arg db.HandoverAgentParams) (db.HandoverAgentRow, error)
+	HandoverAgentBot(ctx context.Context, arg db.HandoverAgentBotParams) (db.HandoverAgentBotRow, error)
+}
+
 // DecideQueries are what deciding a post's hand-overs reads and writes, in a
 // transaction of its own.
 type DecideQueries interface {
+	HandoverReads
 	// HoldRunsUsers takes the people the runs name, before the
 	// conversation, in the order of store/members.go (holds.RunsUsers).
 	HoldRunsUsers(ctx context.Context, runIDs ...uuid.UUID) error
 	LockRunSession(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
-	HandoverContext(ctx context.Context, arg db.HandoverContextParams) (db.HandoverContextRow, error)
-	HandoverAgent(ctx context.Context, arg db.HandoverAgentParams) (db.HandoverAgentRow, error)
-	HandoverAgentBot(ctx context.Context, arg db.HandoverAgentBotParams) (db.HandoverAgentBotRow, error)
 	PeopleNamed(ctx context.Context, arg db.PeopleNamedParams) ([]db.PeopleNamedRow, error)
 	StartChain(ctx context.Context, arg db.StartChainParams) (*uuid.UUID, error)
 	ChainHandovers(ctx context.Context, chainID uuid.UUID) (db.ChainHandoversRow, error)
@@ -86,7 +91,8 @@ type HandoverDecision struct {
 // DecideHandovers decides a post's hand_to and writes it: for each name, a
 // pending hand-over the gateway's job delivers, or a mention with why; and
 // the text with its mentions written as the channel writes them. runID is
-// the run that posts, seq its said event, text its words, names its hand_to.
+// the run that posts, seq its said event, text its words, names its hand_to,
+// and presence what the platform said of their bots before (AskPresence).
 //
 // The post's said event is written before, in a transaction of its own, so
 // a post and its hand-overs are not one write: a failure here leaves the
@@ -96,26 +102,17 @@ type HandoverDecision struct {
 // one chain never both take its last hand-over, and the chain is read again
 // as it is under the lock.
 func DecideHandovers(
-	ctx context.Context, q DecideQueries, reg Registry, runID uuid.UUID, seq int32, text string, names []string,
+	ctx context.Context, q DecideQueries, reg Registry, runID uuid.UUID, seq int32, text string, names []string, presence Presence,
 ) (HandoverDecision, error) {
-	contextOf := func() (db.HandoverContextRow, error) {
-		c, err := q.HandoverContext(ctx, db.HandoverContextParams{
-			RunID: runID, DefaultMax: db.DefaultMaxHandovers, DefaultBudget: budgets.DefaultTokenBudget,
-		})
-		if err != nil {
-			return c, fmt.Errorf("read the run's conversation: %w", err)
-		}
-		return c, nil
-	}
 	// Who the names are, and how the channel writes them, before anything is
 	// held: none of it changes with the chain, and the conversation is held
 	// for no longer than the chain's own reads and writes.
-	c, err := contextOf()
+	c, err := handoverContext(ctx, q, runID)
 	if err != nil {
 		return HandoverDecision{}, err
 	}
 	ho, channel := handoverOf(reg, c)
-	d := &decider{q: q, ho: ho, c: c, channel: channel, runID: runID, seq: seq, text: text, names: map[string]*named{}}
+	d := &decider{q: q, ho: ho, c: c, channel: channel, runID: runID, seq: seq, text: text, presence: presence, names: map[string]*named{}}
 	hand, past, empty := uniqueNames(names)
 	mentions := map[string]string{}
 	if channel != uuid.Nil {
@@ -144,7 +141,7 @@ func DecideHandovers(
 	if _, err := q.LockRunSession(ctx, runID); err != nil {
 		return HandoverDecision{}, fmt.Errorf("hold the conversation of run %s: %w", runID, err)
 	}
-	if d.c, err = contextOf(); err != nil {
+	if d.c, err = handoverContext(ctx, q, runID); err != nil {
 		return HandoverDecision{}, err
 	}
 
@@ -170,6 +167,17 @@ func DecideHandovers(
 	return out, nil
 }
 
+// handoverContext is the run's conversation, channel, team rules and chain.
+func handoverContext(ctx context.Context, q HandoverReads, runID uuid.UUID) (db.HandoverContextRow, error) {
+	c, err := q.HandoverContext(ctx, db.HandoverContextParams{
+		RunID: runID, DefaultMax: db.DefaultMaxHandovers, DefaultBudget: budgets.DefaultTokenBudget,
+	})
+	if err != nil {
+		return c, fmt.Errorf("read the run's conversation: %w", err)
+	}
+	return c, nil
+}
+
 // decider is one post's hand-overs being decided: its run and conversation,
 // the channel's rules, each name looked up once, and its chain, read the
 // first time a name needs it.
@@ -181,8 +189,10 @@ type decider struct {
 	runID   uuid.UUID
 	seq     int32
 	text    string
-	names   map[string]*named
-	chain   *chainState
+	// presence is what the platform said of bots not on record here.
+	presence Presence
+	names    map[string]*named
+	chain    *chainState
 }
 
 // named is what a name is in the team: its agent, and the agent's bot on
@@ -232,16 +242,26 @@ func (d *decider) lookup(ctx context.Context, name string) (*named, error) {
 	if n, ok := d.names[k]; ok {
 		return n, nil
 	}
+	n, err := lookupNamed(ctx, d.q, d.c, d.channel, name)
+	if err != nil {
+		return nil, err
+	}
+	d.names[k] = n
+	return n, nil
+}
+
+// lookupNamed is name in the run's team, with its agent's bot on channel.
+func lookupNamed(ctx context.Context, q HandoverReads, c db.HandoverContextRow, channel uuid.UUID, name string) (*named, error) {
 	n := &named{}
-	switch a, err := d.q.HandoverAgent(ctx, db.HandoverAgentParams{TeamID: d.c.TeamID, Name: name}); {
+	switch a, err := q.HandoverAgent(ctx, db.HandoverAgentParams{TeamID: c.TeamID, Name: name}); {
 	case errors.Is(err, pgx.ErrNoRows):
 	case err != nil:
 		return nil, fmt.Errorf("find agent %q: %w", name, err)
 	default:
 		n.agent = &a
-		if d.channel != uuid.Nil {
-			switch b, err := d.q.HandoverAgentBot(ctx, db.HandoverAgentBotParams{
-				SessionID: d.c.SessionID, ChannelID: d.channel, AgentID: a.ID,
+		if channel != uuid.Nil {
+			switch b, err := q.HandoverAgentBot(ctx, db.HandoverAgentBotParams{
+				SessionID: c.SessionID, ChannelID: channel, AgentID: a.ID,
 			}); {
 			case errors.Is(err, pgx.ErrNoRows):
 			case err != nil:
@@ -251,8 +271,13 @@ func (d *decider) lookup(ctx context.Context, name string) (*named, error) {
 			}
 		}
 	}
-	d.names[k] = n
 	return n, nil
+}
+
+// handoverBot is what a channel's rule is told of a bot: in the chat when on
+// record there, or when the platform said so.
+func handoverBot(b db.HandoverAgentBotRow, said BotPresence) *HandoverBot {
+	return &HandoverBot{Ref: deref(b.BotRef), Trigger: deref(b.TriggerWord), InChat: b.InChat || said == BotPresent}
 }
 
 // decide is one name of hand_to: handed over, or a mention and why.
@@ -328,11 +353,16 @@ func (d *decider) refusal(n *named) string {
 		return "this conversation is in no channel that hands work over"
 	}
 	var bot *HandoverBot
+	var said BotPresence
 	if n.bot != nil {
-		bot = &HandoverBot{Ref: deref(n.bot.BotRef), Trigger: deref(n.bot.TriggerWord), InChat: n.bot.InChat}
+		said = d.presence[n.bot.ID]
+		bot = handoverBot(*n.bot, said)
 	}
 	// A refusal always says why: providertest holds every channel to it.
 	if ok, why := d.ho.CanHandTo(SessionKind(d.c.SessionKind), bot); !ok {
+		if said == BotUnknown {
+			why = "could not check that its bot is in this chat"
+		}
 		return n.agent.Name + ": " + why
 	}
 	return ""
