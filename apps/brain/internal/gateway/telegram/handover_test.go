@@ -50,7 +50,9 @@ func TestTelegramSaysWhetherTheBotIsInTheGroup(t *testing.T) {
 	for body, want := range map[string]bool{
 		`{"ok":true,"result":{"status":"member"}}`:                                                    true,
 		`{"ok":true,"result":{"status":"administrator"}}`:                                             true,
-		`{"ok":true,"result":{"status":"restricted","is_member":true}}`:                               true,
+		`{"ok":true,"result":{"status":"restricted","is_member":true,"can_send_messages":true}}`:      true,
+		`{"ok":true,"result":{"status":"restricted","is_member":true}}`:                               false,
+		`{"ok":true,"result":{"status":"restricted","can_send_messages":true}}`:                       false,
 		`{"ok":true,"result":{"status":"restricted"}}`:                                                false,
 		`{"ok":true,"result":{"status":"left"}}`:                                                      false,
 		`{"ok":true,"result":{"status":"kicked"}}`:                                                    false,

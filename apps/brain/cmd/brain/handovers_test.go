@@ -32,7 +32,7 @@ type handWorld struct {
 	session  uuid.UUID
 	run      uuid.UUID
 	reg      gateway.Registry
-	decider  handoverDecider
+	decider  *gateway.HandoverDecider
 }
 
 func newHandWorld(t *testing.T, kind string, ledgerInChat bool, opts ...store.Option) *handWorld {
@@ -43,7 +43,7 @@ func newHandWorld(t *testing.T, kind string, ledgerInChat bool, opts ...store.Op
 		t.Fatal(err)
 	}
 	w.reg = reg
-	w.decider = handoverDecider{store: w.store.Store, reg: reg, logger: discardLogger(), chats: notThere{}}
+	w.decider = gateway.NewHandoverDecider(discardLogger(), decideStore{w.store.Store}, reg, notThere{})
 	if _, err := w.raw.Exec(t.Context(), `UPDATE agents SET name = 'ledger' WHERE id = $1`, w.agent); err != nil {
 		t.Fatal(err)
 	}

@@ -68,6 +68,9 @@ func Run(t *testing.T, p gateway.Provider, f Fixtures) {
 	if h, ok := p.(gateway.Handover); ok {
 		t.Run("hands over sensibly", func(t *testing.T) { Handover(t, h) })
 	}
+	if a, ok := p.(gateway.PresenceAsker); ok {
+		t.Run("knows an answer about a bot from junk", func(t *testing.T) { presence(t, a) })
+	}
 }
 
 // Handover is what the gateway assumes of a provider's hand-over rule: a
@@ -225,10 +228,9 @@ func refusesForgery(t *testing.T, p gateway.Provider, f Fixtures) {
 // survivesJunk runs Parse on bytes a stranger chose. It may return an error
 // for any of these, but it may not panic: a panic on the webhook path is a
 // request that takes the process with it, and the sender controls the input.
-func survivesJunk(t *testing.T, p gateway.Provider, f Fixtures) {
-	t.Helper()
-
-	for name, body := range map[string][]byte{
+// junk is bodies no platform sends.
+func junk() map[string][]byte {
+	return map[string][]byte{
 		"nil":              nil,
 		"empty":            {},
 		"not json":         []byte("not json at all"),
@@ -244,7 +246,31 @@ func survivesJunk(t *testing.T, p gateway.Provider, f Fixtures) {
 		"nul bytes":        {0, 0, 0, 0},
 		"invalid utf-8":    {'{', '"', 'a', '"', ':', '"', 0xff, 0xfe, '"', '}'},
 		"unicode overflow": []byte(`{"text":"\ud800"}`),
-	} {
+	}
+}
+
+// presence is what the gateway assumes of a provider that says whether a bot
+// is in a chat: junk is never an answer, and never a panic.
+func presence(t *testing.T, a gateway.PresenceAsker) {
+	t.Helper()
+	for name, body := range junk() {
+		t.Run(name, func(t *testing.T) {
+			defer func() {
+				if r := recover(); r != nil {
+					t.Fatalf("InChat panicked on %s input: %v", name, r)
+				}
+			}()
+			if in, err := a.InChat(body); err == nil {
+				t.Errorf("InChat took %s input for an answer: %v", name, in)
+			}
+		})
+	}
+}
+
+func survivesJunk(t *testing.T, p gateway.Provider, f Fixtures) {
+	t.Helper()
+
+	for name, body := range junk() {
 		t.Run(name, func(t *testing.T) {
 			req := gateway.WebhookRequest{
 				Method: "POST",

@@ -53,10 +53,13 @@ func (provider) InChatRequest(creds gateway.Credentials, conversation string) (g
 		return gateway.OutboundRequest{}, errors.New("telegram: the bot's own id is not known")
 	}
 	req, err := call(token, "getChatMember", chatMember{ChatID: chat, UserID: self})
+	if err != nil {
+		return gateway.OutboundRequest{}, err
+	}
 	// InChat reads the answer, a refusal included.
 	req.Accepted = nil
 	req.Refused = func(int, []byte) error { return nil }
-	return req, err
+	return req, nil
 }
 
 // InChat reads getChatMember's answer. Telegram refuses a bot that asks of a
@@ -70,6 +73,7 @@ func (provider) InChat(body []byte) (bool, error) {
 		Result      struct {
 			Status   string `json:"status"`
 			IsMember bool   `json:"is_member"`
+			MaySend  bool   `json:"can_send_messages"`
 		} `json:"result"`
 	}
 	if err := json.Unmarshal(body, &a); err != nil {
@@ -85,7 +89,8 @@ func (provider) InChat(body []byte) (bool, error) {
 	case "creator", "administrator", "member":
 		return true, nil
 	case "restricted":
-		return a.Result.IsMember, nil
+		// In it and muted, it could not answer: no better than not there.
+		return a.Result.IsMember && a.Result.MaySend, nil
 	case "left", "kicked":
 		return false, nil
 	}

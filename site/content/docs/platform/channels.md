@@ -95,7 +95,8 @@ places it is added, and install it. The bot scopes are `channels:history`,
 `groups:history`, `im:history`, `mpim:history`, `chat:write`, `files:read`
 (to read a file a person sends), `files:write` (to send one back), `im:write`
 (for a schedule to message its maker directly), and `channels:read` and
-`groups:read` (to list the channels a schedule may post in). An app made
+`groups:read` (to list the channels a schedule may post in, and to tell
+whether an agent's app is in the channel when work is handed to it). An app made
 before a scope was needed takes it under **OAuth & Permissions**, then
 **Reinstall to Workspace**; until then a file the agent sends is given up with
 `missing_scope`, and making a schedule that needs the scope is refused with
@@ -689,12 +690,14 @@ topic, the brain asks the platform, as that bot: Slack with
 and Telegram with `getChatMember`. The reply waits for the answer, 3 seconds at
 most. Slack answers about a group chat that is no channel only when the app
 also has `mpim:read`; without it, a hand-over there works from the thread's
-second message. Anything else is a mention: the words go out as written, nothing
-starts, and the agent is told why ("ledger: its bot is not in this chat", or
-"ledger: could not check that its bot is in this chat"), so it can delegate
-instead. One post hands to 3 agents at most; any more it names
-are mentioned, and the agent is told so. An `@Name` of an agent, or of the one person with that
-name and an account on the channel, is written as the platform's own mention.
+second message. Anything else is a mention: the words go out as written,
+nothing starts, and the agent is told why ("ledger: its bot is not in this
+chat", or "ledger: could not check that its bot is in this chat", the cause
+then in the brain's log as `whether a bot is in the chat could not be
+checked`), so it can delegate instead. One post hands to 3 agents at most; any
+more it names are mentioned, and the agent is told so. An `@Name` of an agent,
+or of the one person with that name and an account on the channel, is written
+as the platform's own mention.
 A post by one of the channel's own bots, which the platform sends back through
 the others, is dropped before it is stored.
 

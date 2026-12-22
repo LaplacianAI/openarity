@@ -26,6 +26,9 @@ type reads struct {
 	ids  map[uuid.UUID]string
 	// as changes the run's context, when set.
 	as func(*db.HandoverContextRow)
+	// made and spent are its chain's, when it has one.
+	made  int32
+	spent int64
 }
 
 func newReads(names ...string) *reads {
@@ -57,6 +60,12 @@ func (r *reads) HandoverAgent(_ context.Context, a db.HandoverAgentParams) (db.H
 func (r *reads) HandoverAgentBot(_ context.Context, a db.HandoverAgentBotParams) (db.HandoverAgentBotRow, error) {
 	return db.HandoverAgentBotRow{ID: r.bots[r.ids[a.AgentID]]}, nil
 }
+
+func (r *reads) ChainHandovers(context.Context, uuid.UUID) (db.ChainHandoversRow, error) {
+	return db.ChainHandoversRow{Made: r.made, NextHop: r.made + 1}, nil
+}
+
+func (r *reads) ChainSpent(context.Context, uuid.UUID) (int64, error) { return r.spent, nil }
 
 type askerFunc func(ctx context.Context, bot uuid.UUID) (bool, error)
 
@@ -127,20 +136,35 @@ func TestWhatIsNotAPresenceIsNotKept(t *testing.T) {
 // A run that hands nothing over asks nothing.
 func TestARunThatHandsNothingOverAsksNothing(t *testing.T) {
 	t.Parallel()
-	stopped := time.Now()
+	stopped, chain := time.Now(), uuid.New()
+	inChain := func(c *db.HandoverContextRow) { c.ChainID, c.MaxHandovers, c.ChainBudget = &chain, 5, 100 }
 	for name, as := range map[string]func(*db.HandoverContextRow){
 		"a delegate":              func(c *db.HandoverContextRow) { c.TopLevel = false },
-		"a chain that is stopped": func(c *db.HandoverContextRow) { c.ChainStoppedAt = &stopped },
+		"a chain that is stopped": func(c *db.HandoverContextRow) { inChain(c); c.ChainStoppedAt = &stopped },
+		"a chain at its limit":    func(c *db.HandoverContextRow) { inChain(c); c.MaxHandovers = 2 },
+		"a chain that is spent":   func(c *db.HandoverContextRow) { inChain(c); c.ChainBudget = 50 },
 		"hand-overs off":          func(c *db.HandoverContextRow) { c.Handovers = false },
 		"a direct chat":           func(c *db.HandoverContextRow) { c.SessionKind = string(gateway.SessionDirect) },
 		"no channel":              func(c *db.HandoverContextRow) { c.ChannelID = nil },
 	} {
 		r := newReads("a")
-		r.as = as
+		r.as, r.made, r.spent = as, 2, 50
 		presence(t, r, &bytes.Buffer{}, func(context.Context, uuid.UUID) (bool, error) {
 			t.Errorf("%s: the platform was asked", name)
 			return true, nil
 		}, "a")
+	}
+}
+
+// A chain with hand-overs and budget left is asked about as any other.
+func TestAChainWithRoomIsAskedAbout(t *testing.T) {
+	t.Parallel()
+	r, chain := newReads("a"), uuid.New()
+	r.as = func(c *db.HandoverContextRow) { c.ChainID, c.MaxHandovers, c.ChainBudget = &chain, 5, 100 }
+	r.made, r.spent = 4, 99
+	got := presence(t, r, &bytes.Buffer{}, func(context.Context, uuid.UUID) (bool, error) { return true, nil }, "a")
+	if got[r.bots["a"]] != gateway.BotPresent {
+		t.Errorf("presence = %v, want the bot in the chat", got)
 	}
 }
 

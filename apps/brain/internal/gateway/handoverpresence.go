@@ -45,11 +45,11 @@ type InChatAsker interface {
 	InChat(ctx context.Context, team, channel, bot uuid.UUID, provider, conversation string) (bool, error)
 }
 
-// AskPresence asks the platform about the bots of the agents a post names in
+// askPresence asks the platform about the bots of the agents a post names in
 // its hand_to, only where the answer decides whether the agent can be handed
 // to. Not knowing is kept and logged, never an error: the reply is sent
 // whatever a platform does.
-func AskPresence(
+func askPresence(
 	ctx context.Context, logger *slog.Logger, q HandoverReads, ask InChatAsker, reg Registry, runID uuid.UUID, names []string,
 ) (Presence, error) {
 	hand, _, _ := uniqueNames(names)
@@ -60,17 +60,26 @@ func AskPresence(
 	if err != nil {
 		return nil, err
 	}
-	ho, channel := handoverOf(reg, c)
-	if ho == nil || !c.Handovers || !c.TopLevel || c.ChainStoppedAt != nil {
+	if !c.Handovers {
 		return Presence{}, nil
 	}
+	if c.ChainID != nil {
+		ch, err := readChain(ctx, q, c, *c.ChainID)
+		if err != nil {
+			return nil, err
+		}
+		if why, _ := chainRefusal(c, ch); why != "" {
+			return Presence{}, nil
+		}
+	}
+	ho, channel := handoverOf(reg, c)
 	var bots []uuid.UUID
 	for _, name := range hand {
 		n, err := lookupNamed(ctx, q, c, channel, name)
 		if err != nil {
 			return nil, err
 		}
-		if n.bot != nil && presenceDecides(ho, SessionKind(c.SessionKind), *n.bot) {
+		if n.bot != nil && presenceDecides(ho, c, n) {
 			bots = append(bots, n.bot.ID)
 		}
 	}
@@ -114,14 +123,8 @@ func inChat(ctx context.Context, ask InChatAsker, c db.HandoverContextRow, chann
 	return ask.InChat(ctx, c.TeamID, channel, bot, deref(c.Provider), deref(c.Conversation))
 }
 
-// presenceDecides is whether the agent could be handed to if its bot were in
-// the chat, and cannot be as things are on record.
-func presenceDecides(ho Handover, kind SessionKind, b db.HandoverAgentBotRow) bool {
-	bot := handoverBot(b, 0)
-	if ok, _ := ho.CanHandTo(kind, bot); ok {
-		return false
-	}
-	bot.InChat = true
-	ok, _ := ho.CanHandTo(kind, bot)
-	return ok
+// presenceDecides is whether the agent is refused as things are on record, and
+// would not be if its bot were in the chat.
+func presenceDecides(ho Handover, c db.HandoverContextRow, n *named) bool {
+	return refusal(ho, c, n, 0) != "" && refusal(ho, c, n, BotPresent) == ""
 }

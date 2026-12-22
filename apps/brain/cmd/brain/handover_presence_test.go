@@ -113,7 +113,7 @@ func newNewThreadWorld(t *testing.T, provider string) *newThreadWorld {
 		}
 		secrets[gateway.BotSecretPath(w.team, b.id)] = creds
 	}
-	w.decider.chats = gateway.NewChats(secrets, w.reg, w.platform)
+	w.decider = gateway.NewHandoverDecider(discardLogger(), decideStore{w.store.Store}, w.reg, gateway.NewChats(secrets, w.reg, w.platform))
 	sink := gateway.NewInbox(inbox{w.store.Store}, w.runs, discardLogger())
 	mux := http.NewServeMux()
 	gateway.New(discardLogger(), w.store, secrets, w.reg, sink, gateway.NewIngest(nil, w.store.Store, nil, discardLogger()), nil).
@@ -218,8 +218,10 @@ func TestASlackThreadsFirstMessageHandsOver(t *testing.T) {
 			}
 			var open int
 			w.platform.during = func() {
-				_ = w.raw.QueryRow(t.Context(), `SELECT count(*) FROM pg_stat_activity
-					WHERE datname = current_database() AND pid <> pg_backend_pid() AND state LIKE 'idle in transaction%'`).Scan(&open)
+				if err := w.raw.QueryRow(t.Context(), `SELECT count(*) FROM pg_stat_activity
+					WHERE datname = current_database() AND pid <> pg_backend_pid() AND state LIKE 'idle in transaction%'`).Scan(&open); err != nil {
+					t.Errorf("count the open transactions: %v", err)
+				}
 			}
 			w.takenUp(t)
 			if open != 0 {
@@ -285,6 +287,30 @@ func TestAPlatformIsNotAskedForNothing(t *testing.T) {
 	w.post(t, run, 15, "a bot on record", "ledger")
 	if n := len(w.platform.asked); n != 0 {
 		t.Errorf("the platform was asked %d times, want never", n)
+	}
+}
+
+// At its chain's limit nothing is asked, and the agent and the chat are told
+// of the limit, not that a bot nobody asked about is missing.
+func TestAtTheLimitAPlatformIsNotAsked(t *testing.T) {
+	w := newNewThreadWorld(t, "slack")
+	w.platform.body = inTheChannel
+	w.slackOpens(t, true)
+	run := w.theRun(t)
+	w.exec(t, `INSERT INTO team_settings (team_id, max_handovers) VALUES ($1, 1)`, w.team)
+	w.post(t, run, 10, "@ledger one", "ledger")
+	h := w.post(t, run, 11, "@ledger two", "ledger")
+	if len(h.Outcomes) != 1 || !strings.Contains(h.Outcomes[0].Reason, "has had its 1 hand-over") || h.Stopped == "" {
+		t.Errorf("handed = %+v, told %q; want the limit, told to both", h.Outcomes, h.Stopped)
+	}
+	if n := len(w.platform.asked); n != 1 {
+		t.Errorf("asked %d times, want once, for the first", n)
+	}
+	// With room left, a bot that is not there is still said not to be.
+	w.exec(t, `UPDATE chains SET max_handovers = 5`)
+	w.platform.body = `{"ok":true,"channel":{"name":"finance"}}`
+	if h := w.post(t, run, 12, "@ledger three", "ledger"); h.Outcomes[0].Reason != "ledger: its bot is not in this chat" {
+		t.Errorf("handed = %+v, want it not in the chat", h.Outcomes)
 	}
 }
 

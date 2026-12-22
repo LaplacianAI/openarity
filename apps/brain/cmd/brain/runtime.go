@@ -149,7 +149,7 @@ func newRunJob(
 		WithReplies(dbStore).
 		// A reply hands work to another agent of the team in its
 		// conversation, by each channel's own rule.
-		WithHandovers(handoverDecider{store: dbStore, reg: registry, chats: chats, logger: logger}, logger).
+		WithHandovers(gateway.NewHandoverDecider(logger, decideStore{dbStore}, registry, chats), logger).
 		WithQuestions(dbStore).
 		// A run asks to remember something: queued, and sorted by the memory
 		// job.
