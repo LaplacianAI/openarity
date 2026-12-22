@@ -65,7 +65,7 @@ func (s *Service) placeChat(ctx context.Context, who Who, t Target) (*placed, er
 		return nil, refuse(Forbidden, "answering in a group takes channel:write: everyone in it reads the answer")
 	}
 	return &placed{
-		target: TargetChat, label: placeLabel(r.ChannelName, chatLabel(r.Kind)), channel: r.ChannelID,
+		target: TargetChat, label: placeLabel(r.ChannelName, chatLabel(r.Kind, savedDirect)), channel: r.ChannelID,
 		ref: r.ProviderRef, kind: r.Kind, user: r.UserID,
 	}, nil
 }
@@ -126,7 +126,7 @@ func (s *Service) placeDirect(ctx context.Context, who Who, t Target) (*placed, 
 		return nil, err
 	}
 	return &placed{
-		target: TargetDirect, label: placeLabel(r.Name, "Your direct messages"), channel: r.ID,
+		target: TargetDirect, label: placeLabel(r.Name, savedDirect), channel: r.ID,
 		ref: ref, kind: string(gateway.SessionDirect), user: &who.User,
 	}, nil
 }

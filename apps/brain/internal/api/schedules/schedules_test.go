@@ -530,7 +530,7 @@ func TestThePlacesToAnswerAndPickingOne(t *testing.T) {
 		t.Fatalf("create = %d %s", rec.Code, rec.Body)
 	}
 	s := decode[schedule](t, rec)
-	if s.Target.Kind != "chat" || s.Target.Label != "Acme Slack · Your direct messages" ||
+	if s.Target.Kind != "chat" || s.Target.Label != "Acme Slack · Direct messages" ||
 		s.Target.ChannelID == nil || *s.Target.ChannelID != channel {
 		t.Errorf("target = %+v", s.Target)
 	}

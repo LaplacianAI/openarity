@@ -45,6 +45,11 @@ const (
 	maxTargetRows = 200
 	// maxLabel bounds a stored label, as the table does.
 	maxLabel = 200
+	// pickedDirect is a direct conversation in the list a person picks from,
+	// which holds only their own; savedDirect is the same place in the label
+	// saved for everyone who may read the schedule.
+	pickedDirect = "Your direct messages"
+	savedDirect  = "Direct messages"
 	// snippet is how much of a person's last words a chat is shown by.
 	snippet = 80
 )
@@ -168,7 +173,7 @@ func (s *Service) chatItems(ctx context.Context, who Who) ([]TargetItem, error) 
 			reason = ReasonNeedsChannelWrite // a group's chat is its top level
 		}
 		out[i] = TargetItem{
-			Kind: TargetChat, Label: chatLabel(r.Kind), Detail: "You: " + clipped(r.LastText, snippet),
+			Kind: TargetChat, Label: chatLabel(r.Kind, pickedDirect), Detail: "You: " + clipped(r.LastText, snippet),
 			ChannelID: r.ChannelID, ChannelName: r.ChannelName, Provider: r.Provider, At: &at,
 			Available: reason == "", Reason: reason,
 			Target: Target{Kind: TargetChat, SessionID: r.ID},
@@ -177,10 +182,11 @@ func (s *Service) chatItems(ctx context.Context, who Who) ([]TargetItem, error) 
 	return out, nil
 }
 
-func chatLabel(kind string) string {
+// chatLabel is a chat by its kind, a direct conversation named direct.
+func chatLabel(kind, direct string) string {
 	switch gateway.SessionKind(kind) {
 	case gateway.SessionDirect:
-		return "Your direct messages"
+		return direct
 	case gateway.SessionThread:
 		return "A thread"
 	case gateway.SessionGroup:
@@ -307,7 +313,7 @@ func (s *Service) directItems(ctx context.Context, who Who) ([]TargetItem, error
 			continue
 		}
 		out = append(out, TargetItem{
-			Kind: TargetDirect, Label: "Your direct messages", Detail: "Sent by the bot to you alone",
+			Kind: TargetDirect, Label: pickedDirect, Detail: "Sent by the bot to you alone",
 			ChannelID: r.ID, ChannelName: r.Name, Provider: r.Provider, Available: true,
 			Target: Target{Kind: TargetDirect, ChannelID: r.ID},
 		})
