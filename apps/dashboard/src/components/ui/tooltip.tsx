@@ -39,7 +39,7 @@ function Tooltip({ children, ...props }: React.ComponentProps<typeof TooltipPrim
 
 // What a tap already does something on. Its tooltip stays shut to touch, so
 // the tap only does that.
-const ACTS_ON_TAP = "a[href], button, input, select, textarea, summary, label";
+const ACTS_ON_TAP = "a[href], button, input, select, textarea, summary, label, [data-openable]";
 
 function TooltipTrigger({
   onPointerDownCapture,

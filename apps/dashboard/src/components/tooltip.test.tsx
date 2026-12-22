@@ -2,6 +2,8 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
+import { Time } from "@/components/facts";
+import { Table, TableBody, TableCell, TableRow } from "@/components/ui/table";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 
 function show(trigger: React.ReactElement) {
@@ -96,4 +98,26 @@ describe("a tooltip on a touch screen", () => {
 
     expect(screen.queryByRole("tooltip")).toBeNull();
   });
+});
+
+it("a tap on a time in an openable row opens the row", async () => {
+  const onOpen = vi.fn();
+  const { container } = render(
+    <TooltipProvider>
+      <Table>
+        <TableBody>
+          <TableRow onOpen={onOpen}>
+            <TableCell>
+              <Time iso="2026-11-03T09:56:00Z" />
+            </TableCell>
+          </TableRow>
+        </TableBody>
+      </Table>
+    </TooltipProvider>,
+  );
+  await userEvent
+    .setup()
+    .pointer({ keys: "[TouchA]", target: container.querySelector("time") as HTMLElement });
+  expect(onOpen).toHaveBeenCalledOnce();
+  expect(document.querySelector('[role="tooltip"]')).toBeNull();
 });
