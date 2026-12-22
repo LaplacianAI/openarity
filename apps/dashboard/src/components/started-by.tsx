@@ -3,6 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { CalendarClock, Eye } from "lucide-react";
 
 import { getSchedule, getWatcher } from "@/api";
+import { isRefusal } from "@/api/client";
 import { usePermissions } from "@/api/permissions";
 import { READ_SCHEDULES, triggerKeys } from "@/api/scheduled";
 import type { RunTrigger, Schedule, Watcher } from "@/api/types";
@@ -64,7 +65,7 @@ export function StartedByView({
  * Whether the reader may open its page. In a shared chat it is often another
  * member's, which the brain shows only to one who may manage it, so the brain
  * is asked for the item its page would read, and not again by each turn that
- * mounts after a refusal. Nothing is asked for a run nothing started.
+ * mounts after a refusal; one that failed for another reason is. Nothing is asked for a run nothing started.
  */
 function useOpens(trigger: RunTrigger | undefined, teamId: string | undefined): boolean {
   const perms = usePermissions(trigger && teamId ? teamId : null);
@@ -77,7 +78,7 @@ function useOpens(trigger: RunTrigger | undefined, teamId: string | undefined): 
         : getWatcher(teamId as string, id, signal),
     enabled: Boolean(trigger && teamId) && perms.can(READ_SCHEDULES),
     staleTime: 60_000,
-    retryOnMount: false,
+    retryOnMount: (q) => !isRefusal(q.state.error),
   });
   return item.isSuccess;
 }

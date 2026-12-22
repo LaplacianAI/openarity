@@ -1020,6 +1020,34 @@ describe("a run a schedule started", () => {
     expect(asked()).toBe(1);
   });
 
+  it("asks again for a schedule whose read failed, as its turn mounts", async () => {
+    let down = true;
+    listed({
+      ...OPENS,
+      "GET /teams/{id}/schedules/{sid}": () =>
+        down
+          ? { status: 500, body: { error: "down" } }
+          : { body: { id: "s1", name: "morning digest" } },
+      [RUNS]: rows,
+      [EVENTS]: () => ({ stream: chunks(END) }),
+      [CONVO]: () =>
+        conversation(
+          sf("run_started", { run_id: "r2", agent: "helper" }),
+          sf("run_finished", { run_id: "r2", status: "succeeded", output: "The digest." }),
+        ),
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    await open("?tab=runs", client);
+    await waitFor(() =>
+      expect(client.getQueryState(triggerKeys.one("schedule", TEAM, "s1"))?.status).toBe("error"),
+    );
+    down = false;
+    await userEvent.click(screen.getByRole("tab", { name: /Conversation/ }));
+    expect(
+      await within(tabPanel("Conversation")).findByRole("link", { name: "morning digest" }),
+    ).toBeInTheDocument();
+  });
+
   /** A page of runs without r2, whose turn is in the chat; its own read says `extra`. */
   const older = (extra: Record<string, unknown>) =>
     listed({
@@ -1034,11 +1062,12 @@ describe("a run a schedule started", () => {
     });
 
   // It is read once, so a reply on its way then would read so for ever.
-  it("says nothing of the reply of a run it read once", async () => {
-    older({ reply: { kind: "answer", status: "pending", attempts: 0 } });
+  it("says a run it read once was the hub's, and nothing of its reply", async () => {
+    older({ hub: true, reply: { kind: "answer", status: "pending", attempts: 0 } });
     await open();
     const panel = tabPanel("Conversation");
     expect(await within(panel).findByRole("link", { name: "morning digest" })).toBeInTheDocument();
+    expect(panel.querySelector('[data-turn="r2"] [data-hub]')).toBeInTheDocument();
     expect(panel.querySelector("[data-reply-status]")).toBeNull();
   });
 
@@ -1067,7 +1096,9 @@ describe("a run a schedule started", () => {
     expect(margins).toEqual({ rootMargin: "100%", scrollMargin: "100%" });
 
     act(near);
-    expect(await within(panel).findByText("morning digest")).toBeInTheDocument();
+    expect(await within(panel).findByRole("link", { name: "morning digest" })).toBeInTheDocument();
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    expect(seen.filter((s) => s.path.endsWith("/runs/r2"))).toHaveLength(1);
   });
 
   it("opens an old fire's run from a chat with no runs of its own", async () => {

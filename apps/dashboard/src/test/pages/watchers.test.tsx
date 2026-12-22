@@ -3,6 +3,7 @@ import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
+import { triggerKeys } from "@/api/scheduled";
 import { setToken } from "@/api/token";
 import type { Watcher } from "@/api/types";
 import { brain, ME, pageOf, type Seen, STAMP, showAt, signedIn, TEAM } from "@/test/brain";
@@ -258,12 +259,10 @@ describe("a watcher's page", () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     at("/ui/schedules/watchers/w1", client);
     await waitFor(() => {
-      const states = client
-        .getQueryCache()
-        .getAll()
-        .map((q) => q.state);
-      expect(states.some((s) => s.status === "error")).toBe(true);
-      expect(seen.some((s) => s.path.includes("/scheduled/news"))).toBe(true);
+      expect(client.getQueryState(triggerKeys.history("watcher", TEAM, "w1"))?.status).toBe(
+        "error",
+      );
+      expect(client.getQueryState(triggerKeys.news(TEAM))?.status).toBe("success");
       expect(client.isFetching()).toBe(0);
     });
     expect(seen.filter((s) => s.method === "POST")).toEqual([]);

@@ -336,8 +336,8 @@ function SaidTurn({
 /**
  * A run the list does not hold, read on its own once its turn is near the
  * screen: a long conversation's older runs are not read for nobody. Read
- * once, so only what never changes may be used of it: what started it, not
- * its status or its reply.
+ * once, so only what never changes may be used of it: what started it and
+ * whether the hub answered, not its status or its reply.
  */
 function useUnlisted(
   at: RefObject<HTMLElement | null>,
@@ -434,7 +434,7 @@ function RunTurnView({
         className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground"
       >
         <span className="min-w-0 truncate text-sm font-medium text-foreground">{run.agent}</span>
-        {row?.hub ? <HubTag /> : null}
+        {(row ?? own)?.hub ? <HubTag /> : null}
         {running ? (
           <LiveBadge />
         ) : (
