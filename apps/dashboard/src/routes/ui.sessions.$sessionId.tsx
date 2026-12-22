@@ -451,6 +451,9 @@ function Conversation({
   };
   const files = attachments.data?.pages.flatMap((p) => p.items) ?? [];
   const body = useRef<HTMLDivElement>(null);
+  // Takes the focus the chain's line held when that goes: the pane's scroller,
+  // so the arrows go on scrolling, or the whole where the page scrolls.
+  const home = useRef<HTMLDivElement>(null);
   // The scroller changes with the layout: this pane, the sheet from a tablet
   // up, or the window on a phone.
   const tablet = useMediaQuery("(min-width: 48rem)");
@@ -472,9 +475,8 @@ function Conversation({
 
   return (
     <section
+      ref={pane ? undefined : home}
       aria-label="Messages"
-      // Takes the focus the chain's line held when that goes.
-      tabIndex={-1}
       className={cn(
         "focus-visible:outline-2 focus-visible:outline-ring",
         pane ? "flex min-h-0 flex-1 flex-col" : "space-y-4",
@@ -485,6 +487,7 @@ function Conversation({
         sessionId={sessionId}
         read={handedOver}
         canStop={canRun}
+        home={home}
         className={
           pane
             ? "shrink-0 pb-3"
@@ -492,8 +495,14 @@ function Conversation({
         }
       />
       <div
+        ref={pane ? home : undefined}
         data-scroller={pane ? "" : undefined}
-        className={pane ? "relative min-h-0 flex-1 overflow-y-auto pr-3" : undefined}
+        // The room on the left is for a turn's focus ring, which this would clip.
+        className={
+          pane
+            ? "relative -ml-2 min-h-0 flex-1 overflow-y-auto pr-3 pl-2 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+            : undefined
+        }
       >
         <div ref={body} className="space-y-4">
           {stream.failed !== null ? (

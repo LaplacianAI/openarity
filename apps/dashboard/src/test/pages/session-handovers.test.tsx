@@ -251,7 +251,12 @@ describe("a mark under a reply", () => {
           return reading < 3
             ? { status: 500, text: "the store is away" }
             : new Promise((r) => {
-                answer = () => r({ body: { items: [chain()] } });
+                answer = () =>
+                  r(
+                    reading === 3
+                      ? { status: 500, text: "the store is away" }
+                      : { body: { items: [chain()] } },
+                  );
               });
         },
       },
@@ -260,11 +265,43 @@ describe("a mark under a reply", () => {
     await waitFor(() => expect(reading).toBe(2));
     await userEvent.click(again);
     await waitFor(() => expect(reading).toBe(3));
-    expect(again).toBeInTheDocument();
     expect(again).toHaveFocus();
+    await waitFor(() => expect(again).toHaveTextContent("Trying again…"));
+    // Failed again: it says so, and may be pressed again.
+    answer();
+    await waitFor(() => expect(again).toHaveTextContent("Try again"));
+    expect(again).toHaveFocus();
+    await userEvent.click(again);
+    await waitFor(() => expect(reading).toBe(4));
     answer();
     await line();
     expect(screen.queryByText(/could not be read/)).toBeNull();
+  });
+
+  it("asks once however often it is pressed while it reads", async () => {
+    let answers: "well" | "badly" | "never" = "well";
+    const { seen, push } = open({
+      more: {
+        [CHAINS]: () =>
+          answers === "well"
+            ? { body: { items: [chain()] } }
+            : answers === "badly"
+              ? { status: 500, text: "the store is away" }
+              : new Promise(() => {}),
+      },
+    });
+    await line();
+    await waitFor(() => expect(reads(seen)).toBe(2));
+    answers = "badly";
+    push(ended(LEDGER));
+    const again = await screen.findByRole("button", { name: "Try again" });
+    answers = "never";
+    const before = reads(seen);
+    await userEvent.click(again);
+    await waitFor(() => expect(again).toHaveTextContent("Trying again…"));
+    await userEvent.click(again);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(reads(seen)).toBe(before + 1);
   });
 
   it.each([
@@ -462,6 +499,39 @@ describe("Stop chain", () => {
     const now = within(await screen.findByRole("dialog", { name: "The chain has ended" }));
     await userEvent.click(now.getAllByRole("button", { name: "Close" })[0] as HTMLElement);
     await waitFor(() => expect(screen.getByRole("region", { name: "Messages" })).toHaveFocus());
+  });
+
+  /** Wide enough that the conversation is beside the run, scrolling inside itself. */
+  function beside() {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query.includes("min-width"),
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+  }
+  const scroller = () =>
+    screen.getByRole("region", { name: "Messages" }).querySelector("[data-scroller]");
+
+  it("gives it to what scrolls when the conversation is beside the run", async () => {
+    beside();
+    let over = false;
+    const { push } = open({ chains: () => [chain({ at_work: !over, stoppable: !over })] });
+    await press();
+    over = true;
+    push(ended(LEDGER));
+    const now = within(await screen.findByRole("dialog", { name: "The chain has ended" }));
+    await userEvent.click(now.getAllByRole("button", { name: "Close" })[0] as HTMLElement);
+    await waitFor(() => expect(scroller()).toHaveFocus());
+  });
+
+  it("leaves focus free when what is written is clicked", async () => {
+    beside();
+    open();
+    await userEvent.click(within(await line()).getByText("Chain"));
+    expect(document.body).toHaveFocus();
+    await userEvent.click(within(await turn(SCOUT)).getByText(/Found 4 unpaid invoices/));
+    expect(scroller()).not.toBeNull();
+    expect(document.body).toHaveFocus();
   });
 
   it("gives focus back to the button it was asked from", async () => {

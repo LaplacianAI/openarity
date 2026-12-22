@@ -1517,9 +1517,16 @@ func TestAnOlderChainAtWorkIsStillRead(t *testing.T) {
 	if n := read(); n != 1 {
 		t.Errorf("%d chains with the older one over, want the newest alone", n)
 	}
-	w.exec(t, `UPDATE runs SET status = 'queued', finished_at = NULL WHERE id = $1`, w.run)
-	if n := read(); n != 2 {
-		t.Errorf("%d chains with an older one's run at work, want 2", n)
+	for status, set := range map[string]string{
+		"queued":  `UPDATE runs SET status = 'queued', finished_at = NULL WHERE id = $1`,
+		"running": `UPDATE runs SET status = 'running', finished_at = NULL, started_at = now(), worker = 'w', heartbeat_at = now() WHERE id = $1`,
+		"waiting": `UPDATE runs SET status = 'waiting', finished_at = NULL, waiting_since = now() WHERE id = $1`,
+	} {
+		w.exec(t, `UPDATE runs SET waiting_since = NULL, worker = NULL, heartbeat_at = NULL, status = 'succeeded', finished_at = now()`)
+		w.exec(t, set, w.run)
+		if n := read(); n != 2 {
+			t.Errorf("%d chains with an older one's run %s, want 2", n, status)
+		}
 	}
 }
 

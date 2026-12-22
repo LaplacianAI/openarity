@@ -17,6 +17,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { shortTokens } from "@/lib/budget";
+import { focusFell, moveFocusTo } from "@/lib/focus";
 import { plural } from "@/lib/format";
 import { madeIn } from "@/lib/handovers";
 import { cn } from "@/lib/utils";
@@ -44,29 +45,31 @@ export function ChainLines({
   sessionId,
   read,
   canStop,
+  home,
   className,
 }: {
   teamId: string;
   sessionId: string;
   read: ChainsRead;
   canStop: boolean;
+  /** What holds the conversation: focus goes there when the lines that held it go. */
+  home: RefObject<HTMLElement | null>;
   className?: string;
 }) {
-  const { chains, error } = read;
+  const { chains, error, retrying } = read;
   const newest = chains[0]?.id;
   const [came, setCame] = useState<{ newest: string | undefined; words: string } | null>(null);
   const [asked, setAsked] = useState<{ id: string; runId: string } | null>(null);
   const [stopping, setStopping] = useState<string | null>(null);
   const pressed = useRef<HTMLButtonElement | null>(null);
   const box = useRef<HTMLDivElement>(null);
-  useKeptFocus(box);
+  useKeptFocus(box, home);
   const atWork = chains.filter((c) => c.at_work);
   const note = came && came.newest === newest ? came.words : null;
   if (atWork.length === 0 && !note && !error && !asked) return null;
   return (
     <div
       ref={box}
-      tabIndex={-1}
       data-chain-lines
       className={cn("space-y-2 focus-visible:outline-2 focus-visible:outline-ring", className)}
     >
@@ -91,8 +94,17 @@ export function ChainLines({
       {error ? (
         <div role="alert" className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <Said>This conversation's hand-overs could not be read: {error.message}</Said>
-          <Button variant="outline" size="sm" className="max-md:h-11" onClick={read.retry}>
-            Try again
+          <Button
+            variant="outline"
+            size="sm"
+            // Not disabled: that would drop the keyboard to the page.
+            aria-disabled={retrying || undefined}
+            onClick={() => {
+              if (!retrying) read.retry();
+            }}
+            className="aria-disabled:cursor-default aria-disabled:opacity-60 max-md:h-11"
+          >
+            {retrying ? "Trying again…" : "Try again"}
           </Button>
         </div>
       ) : null}
@@ -115,18 +127,13 @@ export function ChainLines({
 
 /**
  * Keeps the keyboard in the conversation as the lines go: focus that was in
- * them, or on them, moves to what holds them, which takes it, rather than to
- * the top of the page.
+ * them, or on them, moves to `home` rather than to the top of the page.
  */
-function useKeptFocus(box: RefObject<HTMLDivElement | null>) {
-  const home = useRef<HTMLElement | null>(null);
+function useKeptFocus(box: RefObject<HTMLDivElement | null>, home: RefObject<HTMLElement | null>) {
   // Read before this render's changes reach the page.
   const inside = box.current?.contains(document.activeElement) ?? false;
   useLayoutEffect(() => {
-    if (inside && document.activeElement === document.body) {
-      home.current?.focus({ preventScroll: true });
-    }
-    if (box.current) home.current = box.current.parentElement;
+    if (inside && focusFell() && home.current) moveFocusTo(home.current);
   });
 }
 
@@ -263,7 +270,8 @@ function AskToStop({
         className="sm:max-w-md"
         onCloseAutoFocus={(e) => {
           e.preventDefault();
-          back()?.focus({ preventScroll: true });
+          const to = back();
+          if (to) moveFocusTo(to);
           onClose();
         }}
       >

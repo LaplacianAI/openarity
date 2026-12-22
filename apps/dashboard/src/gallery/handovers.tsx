@@ -1,4 +1,5 @@
 /** Hand-overs in every state: the chain's line, each mark, a stopped chain, and a run in one. */
+import { useRef } from "react";
 import type { Handover, Run, SessionChain, SessionEnvelope, SessionEvent } from "@/api/types";
 import { ConversationView } from "@/components/conversation-view";
 import { ChainLines } from "@/components/handovers/chain-lines";
@@ -211,16 +212,18 @@ function State({ label, children }: { label: string; children: React.ReactNode }
 }
 
 export function HandoversDemo() {
+  const home = useRef<HTMLDivElement>(null);
   return (
-    <div className="grid gap-8 lg:grid-cols-2">
+    <div ref={home} className="grid gap-8 lg:grid-cols-2">
       <div className="min-w-0 space-y-6">
         {LINES.map((l) => (
           <State key={l.label} label={l.label}>
             <ChainLines
               teamId={TEAM}
               sessionId={SESSION}
-              read={{ chains: [l.chain], error: null, retry: () => {} }}
+              read={{ chains: [l.chain], error: null, retry: () => {}, retrying: false }}
               canStop={l.canStop}
+              home={home}
             />
           </State>
         ))}
@@ -228,8 +231,14 @@ export function HandoversDemo() {
           <ChainLines
             teamId={TEAM}
             sessionId={SESSION}
-            read={{ chains: [], error: new Error("the store is away"), retry: () => {} }}
+            read={{
+              chains: [],
+              error: new Error("the store is away"),
+              retry: () => {},
+              retrying: false,
+            }}
             canStop
+            home={home}
           />
         </State>
       </div>

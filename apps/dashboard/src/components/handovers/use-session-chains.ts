@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useRef } from "react";
+import { useEffect, useState } from "react";
 
 import { listSessionChains } from "@/api";
 import { isRefusal } from "@/api/client";
@@ -23,6 +23,8 @@ export type ChainsRead = {
   /** Why the last read that ended failed, kept while another is on its way; null when it did not. */
   error: Error | null;
   retry: () => void;
+  /** The reader asked for another read, and it has not ended. */
+  retrying: boolean;
 };
 
 /**
@@ -50,14 +52,20 @@ export function useSessionChains(teamId: string, sessionId: string, signal: stri
   }, [signal, refetch]);
   // Reading again after a first read that failed starts the query over, its
   // error gone until that one ends too: what is said of it would blink.
-  const failed = useRef<{ of: string; error: Error } | null>(null);
   const of = `${teamId}/${sessionId}`;
-  if (query.error) failed.current = { of, error: query.error };
-  else if (query.isSuccess || failed.current?.of !== of) failed.current = null;
+  const [last, setLast] = useState<{ of: string; error: Error } | null>(null);
+  const kept = query.isSuccess || last?.of !== of ? null : last.error;
+  const error = query.error ?? kept;
+  if (error !== (last?.error ?? null)) setLast(error && { of, error });
+  const [retrying, setRetrying] = useState(false);
   return {
     chains: query.data?.items ?? NO_CHAINS,
-    error: signal === "" ? null : (failed.current?.error ?? null),
-    retry: () => void refetch(),
+    error: signal === "" ? null : error,
+    retry: () => {
+      setRetrying(true);
+      void refetch().finally(() => setRetrying(false));
+    },
+    retrying,
   };
 }
 

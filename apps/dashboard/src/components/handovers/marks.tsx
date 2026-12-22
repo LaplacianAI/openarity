@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 import type { Handover, SessionChain } from "@/api/types";
 import { Said } from "@/components/handovers/said";
 import { toneOf } from "@/components/status";
+import { moveFocusTo } from "@/lib/focus";
 import { absoluteTime, plural } from "@/lib/format";
 import { markFound } from "@/lib/found";
 import { type CameFrom, type HandedPost, type Mark, markOf } from "@/lib/handovers";
@@ -156,8 +157,7 @@ function toTurn(runId: string) {
   el.style.scrollMarginTop = covered > 0 ? `${covered + CLEAR_PX}px` : "";
   const still = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
   markFound(el, { smooth: !still, block: "start" });
-  if (!el.hasAttribute("tabindex")) el.tabIndex = -1;
-  el.focus({ preventScroll: true });
+  moveFocusTo(el);
 }
 
 /** How much of the top the chains' lines hold as the conversation scrolls; 0 where they do not stay. */
