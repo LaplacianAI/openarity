@@ -29,8 +29,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { LoadMore } from "@/components/ui-bits";
 import { SaveBar } from "@/components/unsaved";
 import { type WatcherDraft, watcherDraftOf, watcherUpdate } from "@/lib/schedule-draft";
-import { answersInChat, checkSays, statusWord, watcherFinding, watchesSays } from "@/lib/schedules";
-import { useSeenHere, useTriggerActions, useTriggerRights } from "@/lib/trigger-actions";
+import { checkSays, statusWord, watcherFinding, watchesSays } from "@/lib/schedules";
+import { useInChat, useSeenHere, useTriggerActions, useTriggerRights } from "@/lib/trigger-actions";
 import { lengthSays } from "@/lib/when";
 
 export const Route = createFileRoute("/ui/schedules/watchers/$watcherId")({
@@ -67,13 +67,14 @@ function WatcherScreen() {
       </div>
     );
   }
-  return <Detail teamId={teamId} w={watcher.data} />;
+  // Keyed: another watcher is another page, which reads its own news.
+  return <Detail key={watcher.data.id} teamId={teamId} w={watcher.data} />;
 }
 
 function Detail({ teamId, w }: { teamId: string; w: Watcher }) {
   const qc = useQueryClient();
   const may = useTriggerRights(teamId, w);
-  useSeenHere(teamId, { watcher_id: w.id });
+  const inChat = useInChat(teamId, w);
   const [editing, setEditing] = useState<WatcherDraft | null>(null);
   const agent = useQuery({
     queryKey: ["agents", teamId, w.agent_id],
@@ -275,7 +276,7 @@ function Detail({ teamId, w }: { teamId: string; w: Watcher }) {
               <KeyValue label="Runs">
                 {w.hub || !w.agent_id ? "the hub" : (agent.data?.name ?? "an agent")}
               </KeyValue>
-              <TriggerAnswers item={w} />
+              <TriggerAnswers item={w} inChat={inChat} />
               {w.next_check_at ? (
                 <KeyValue label="Looks next">
                   <Time iso={w.next_check_at} />
@@ -298,6 +299,12 @@ function Checks({ teamId, w }: { teamId: string; w: Watcher }) {
     getNextPageParam: nextCursorOf,
   });
   const rows = checks.data?.pages.flatMap((p) => p.items) ?? [];
+  useSeenHere(
+    teamId,
+    "watcher",
+    w.id,
+    rows.map((c) => c.checked_at),
+  );
   const hook = w.source === "webhook";
   return (
     <section aria-labelledby="checks" className="space-y-2">
@@ -321,7 +328,7 @@ function Checks({ teamId, w }: { teamId: string; w: Watcher }) {
         <>
           <ul className="divide-y divide-rule">
             {rows.map((c) => {
-              const o = checkSays(c.outcome, answersInChat(w.target));
+              const o = checkSays(c.outcome);
               return (
                 <li
                   key={`${c.checked_at}-${c.outcome}`}

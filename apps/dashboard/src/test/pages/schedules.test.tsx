@@ -411,6 +411,22 @@ describe("a schedule's page", () => {
     expect(screen.queryByRole("button", { name: "Confirm" })).not.toBeInTheDocument();
   });
 
+  it("says the chat was busy in the list as on its page", async () => {
+    brain({
+      ...signedIn(ALL),
+      "GET /teams/{id}/scheduled/news": EMPTY_NEWS,
+      "GET /teams/{id}/schedules": {
+        body: {
+          items: [
+            schedule({ target: { kind: "chat", label: "ops" }, last_outcome: "skipped_busy" }),
+          ],
+        },
+      },
+    });
+    at("/ui/schedules");
+    expect(await screen.findByText("ops · last skipped: the chat stayed busy")).toBeInTheDocument();
+  });
+
   it("answers in a chat: opens the chat, and says the chat was what was busy", async () => {
     page(schedule({ target: { kind: "chat", label: "platform-ops" } }));
     at("/ui/schedules/s1");
@@ -442,6 +458,45 @@ describe("a schedule's page", () => {
     expect(await screen.findByText("Skipped: its conversation was busy")).toBeInTheDocument();
   });
 
+  // On some platforms a channel's top level is a chat, and a chat that closed is
+  // one no longer: the conversation its runs are in says which.
+  it.each([
+    ["a channel with a chat of its own", "channel", {}, "Open the chat"],
+    ["a channel without", "channel", { schedule_id: "s1" }, "Open its conversation"],
+    ["a chat that was closed", "chat", { schedule_id: "s1" }, "Open its conversation"],
+  ] as const)("reads where its runs are: %s", async (_, kind, own, says) => {
+    page(schedule({ target: { kind, label: "ops" } }), ALL, {
+      "GET /teams/{id}/sessions/{sid}": { body: { id: "sess-1", kind: "group", ...own } },
+    });
+    at("/ui/schedules/s1");
+    expect(await screen.findByRole("link", { name: says })).toBeInTheDocument();
+    expect(
+      await screen.findByText(
+        says === "Open the chat"
+          ? "Skipped: the chat stayed busy"
+          : "Skipped: its conversation was busy",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  // Said from the time itself, not one already rounded, so oa says the same.
+  it("says a run was late from two whole minutes", async () => {
+    const fired = (at: string) => ({
+      scheduled_for: "2026-11-27T09:00:00Z",
+      fired_at: at,
+      outcome: "answered",
+      run_id: at,
+    });
+    page(schedule(), ALL, {
+      "GET /teams/{id}/schedules/{sid}/fires": {
+        body: { items: [fired("2026-11-27T09:02:00Z"), fired("2026-11-27T09:01:59Z")] },
+      },
+    });
+    at("/ui/schedules/s1");
+    expect(await screen.findByText("Answered, 2 min after it was due")).toBeInTheDocument();
+    expect(screen.getByText("Answered")).toBeInTheDocument();
+  });
+
   it("says how late only of a fire that ran", async () => {
     page(schedule(), ALL, {
       "GET /teams/{id}/schedules/{sid}/fires": {
@@ -462,18 +517,30 @@ describe("a schedule's page", () => {
   });
 
   describe("what needs you", () => {
+    const FIRED = "2026-11-27T09:00:00Z";
     const item = (over: Record<string, unknown>) => ({
       name: "standup",
       schedule_id: "s1",
       session_id: "sess-1",
       outcome: "failed",
-      fired_at: STAMP,
+      fired_at: FIRED,
       ...over,
     });
-    const news = (items: unknown[], more = false) => {
+    const news = (
+      items: unknown[],
+      more = false,
+      fires: Parameters<typeof brain>[0][string] = {
+        body: { items: [{ scheduled_for: FIRED, fired_at: FIRED, outcome: "failed" }] },
+      },
+    ) => {
       const SEEN = "POST /teams/{id}/scheduled/news/seen";
       const seen = page(schedule(), ALL, {
-        "GET /teams/{id}/scheduled/news": { body: { items, count: items.length, more } },
+        "GET /teams/{id}/schedules/{sid}/fires": fires,
+        // Not at once, as over a network: a read under way is seen as one.
+        "GET /teams/{id}/scheduled/news": async () => {
+          await new Promise((r) => setTimeout(r, 5));
+          return { body: { items, count: items.length, more } };
+        },
         [SEEN]: { status: 204 },
       });
       return {
@@ -486,7 +553,8 @@ describe("a schedule's page", () => {
       const { marks } = news([item({}), item({ schedule_id: "s2" })]);
       at("/ui/schedules/s1");
       await waitFor(() => expect(marks()).toEqual([JSON.stringify({ schedule_id: "s1" })]));
-      await screen.findByText(/^Next fires/);
+      // The brain still lists it: read again, and not marked again.
+      await act(() => new Promise((r) => setTimeout(r, 50)));
       expect(marks()).toHaveLength(1);
     });
 
@@ -495,10 +563,31 @@ describe("a schedule's page", () => {
       ["an answer is among them", [item({}), item({ outcome: "answered" })], false],
       ["the news goes on past what was read", [item({})], true],
       ["none of it is this one's", [item({ schedule_id: "s2" })], false],
+      ["the page does not list it", [item({ fired_at: "2026-11-01T09:00:00Z" })], false],
     ])("is left when %s", async (_, items, more) => {
       const { read, marks } = news(items, more);
       at("/ui/schedules/s1");
       await screen.findByText(/^Next fires/);
+      await waitFor(() => expect(read()).toBe(true));
+      await act(() => new Promise((r) => setTimeout(r, 50)));
+      expect(marks()).toEqual([]);
+    });
+
+    it("is left when its fires could not be read", async () => {
+      const { marks } = news([item({})], false, { status: 500, body: { error: "no" } });
+      at("/ui/schedules/s1");
+      await screen.findByText(/its fires/);
+      await act(() => new Promise((r) => setTimeout(r, 50)));
+      expect(marks()).toEqual([]);
+    });
+
+    // The badge read the news a moment ago; an answer has come since.
+    it("is decided on news read since the page opened", async () => {
+      const { read, marks } = news([item({}), item({ outcome: "answered" })]);
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      client.setQueryData(["scheduled-news", TEAM], { items: [item({})], count: 1, more: false });
+      at("/ui/schedules/s1", client);
+      await screen.findByText("Failed");
       await waitFor(() => expect(read()).toBe(true));
       await act(() => new Promise((r) => setTimeout(r, 50)));
       expect(marks()).toEqual([]);

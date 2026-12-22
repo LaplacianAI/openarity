@@ -1,9 +1,11 @@
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { CalendarClock, Eye } from "lucide-react";
 
+import { getSchedule, getWatcher } from "@/api";
 import { usePermissions } from "@/api/permissions";
-import { READ_SCHEDULES } from "@/api/scheduled";
-import type { RunTrigger } from "@/api/types";
+import { READ_SCHEDULES, triggerKeys } from "@/api/scheduled";
+import type { RunTrigger, Schedule, Watcher } from "@/api/types";
 import { cn } from "@/lib/utils";
 
 /**
@@ -19,9 +21,20 @@ export function StartedBy({
   teamId: string | undefined;
   className?: string;
 }) {
-  // Asked only for a link to offer: most runs have no trigger.
-  const perms = usePermissions(trigger && teamId ? teamId : null);
-  if (!trigger) return null;
+  const opens = useOpens(trigger, teamId);
+  return trigger ? <StartedByView trigger={trigger} opens={opens} className={className} /> : null;
+}
+
+/** The line itself, once whether the reader may open its page is known. */
+export function StartedByView({
+  trigger,
+  opens,
+  className,
+}: {
+  trigger: RunTrigger;
+  opens: boolean;
+  className?: string;
+}) {
   const name = "min-w-0 truncate font-medium text-foreground";
   return (
     <p
@@ -30,8 +43,7 @@ export function StartedBy({
     >
       <TriggerIcon kind={trigger.kind} />
       <span className="shrink-0">Started by</span>{" "}
-      {/* Its page takes schedule:read; its name comes with the run. */}
-      {perms.can(READ_SCHEDULES) ? (
+      {opens ? (
         <Link
           {...triggerPage(trigger)}
           className={cn(
@@ -46,6 +58,27 @@ export function StartedBy({
       )}
     </p>
   );
+}
+
+/**
+ * Whether the reader may open its page. In a shared chat it is often another
+ * member's, which the brain shows only to one who may manage it, so the brain
+ * is asked for the item its page would read. Nothing is asked for a run
+ * nothing started.
+ */
+function useOpens(trigger: RunTrigger | undefined, teamId: string | undefined): boolean {
+  const perms = usePermissions(trigger && teamId ? teamId : null);
+  const { kind, id } = trigger ?? { kind: "schedule" as const, id: "" };
+  const item = useQuery<Schedule | Watcher>({
+    queryKey: triggerKeys.one(kind, teamId ?? null, id),
+    queryFn: ({ signal }) =>
+      kind === "schedule"
+        ? getSchedule(teamId as string, id, signal)
+        : getWatcher(teamId as string, id, signal),
+    enabled: Boolean(trigger && teamId) && perms.can(READ_SCHEDULES),
+    staleTime: 60_000,
+  });
+  return item.isSuccess;
 }
 
 /** The same under an agent's name in a list of runs, whose row is the link. */

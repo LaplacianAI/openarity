@@ -60,9 +60,9 @@ run out of view; a line over the run says which of the session's runs it is
 and chooses another, with newer and older beside it. Under a channel's answer is a line saying
 whether the reply was sent, when, or why not; see [Channels](channels.md).
 A schedule's or a watcher's own conversation has a line over it naming it,
-when it fires next, and Pause and Run now. In a chat it answers in, each run it
-started says "Started by" and its name, linked to its page; so do the run
-itself and the lists of runs.
+when it fires next, and Pause and Run now. Wherever it appears, each run one
+started says "Started by" and its name, linked to its page if you may open it:
+you made it, or you hold `schedule:manage`. The lists of runs show the name.
 
 **Schedules** lists your schedules and watchers, in words ("weekdays at
 09:00", "the page example.com, every hour"), each with its next time in your

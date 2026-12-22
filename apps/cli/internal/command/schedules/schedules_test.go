@@ -660,15 +660,34 @@ func TestGetSaysWhereItsRunsAre(t *testing.T) {
 }
 
 // A fire says how late its run started, and that a chat was busy only of one
-// that answers in a chat: elsewhere what was busy is not known here.
+// whose runs are in a chat, which their conversation says.
 func TestFiresSayWhatTheOutcomeDoesNot(t *testing.T) {
 	fires := `{"items":[
 	  {"scheduled_for":"2026-11-28T03:30:00Z","fired_at":"2026-11-28T03:34:10Z","outcome":"answered","run_id":"` + otherID + `"},
 	  {"scheduled_for":"2026-11-27T03:30:00Z","fired_at":"2026-11-27T03:31:59Z","outcome":"answered","run_id":"` + otherID + `"},
 	  {"scheduled_for":"2026-11-26T03:30:00Z","fired_at":"2026-11-26T03:39:00Z","outcome":"skipped_busy"}]}`
-	for kind, busy := range map[string]bool{"chat": true, "direct": true, "channel": false, "own": false} {
-		t.Run(kind, func(t *testing.T) {
+	held := func(own string) clitest.Reply {
+		return clitest.Reply{Status: http.StatusOK, Body: `{"id":"` + sessionID + `","kind":"group"` + own + `}`}
+	}
+	chat, its, unread := held(""), held(`,"schedule_id":"`+scheduleID+`"`), clitest.Reply{Status: http.StatusNotFound, Body: `{"error":"no such session"}`}
+	for name, tc := range map[string]struct {
+		kind    string
+		session clitest.Reply
+		busy    bool
+	}{
+		"a chat":                    {"chat", chat, true},
+		"a chat that closed":        {"chat", its, false},
+		"a chat not theirs to read": {"chat", unread, true},
+		"direct":                    {"direct", chat, true},
+		"a channel that is a chat":  {"channel", chat, true},
+		"a channel that is not":     {"channel", its, false},
+		"a channel unread":          {"channel", unread, false},
+		"its own":                   {"own", chat, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			kind, busy := tc.kind, tc.busy
 			clitest.Routes(t, routes(map[string]clitest.Reply{
+				"GET /teams/{id}/sessions/{session}":    tc.session,
 				"GET /teams/{id}/schedules/{sid}":       {Status: http.StatusOK, Body: inTarget(kind)},
 				"GET /teams/{id}/schedules/{sid}/fires": {Status: http.StatusOK, Body: fires},
 			}))

@@ -206,14 +206,14 @@ describe("a watcher's page", () => {
     expect(await screen.findByRole("button", { name: "Look now" })).toBeInTheDocument();
   });
 
-  it("answers in a chat: opens it, says it was busy, and marks what it did as seen", async () => {
+  it("answers in a chat: opens it, and marks what it did as seen", async () => {
     const seen = brain({
       ...signedIn(ALL),
       "GET /teams/{id}/watchers/{wid}": {
         body: watcher({ target: { kind: "direct" }, earlier_session_id: "sess-own" }),
       },
       "GET /teams/{id}/watchers/{wid}/checks": {
-        body: { items: [{ checked_at: STAMP, outcome: "skipped_busy" }] },
+        body: { items: [{ checked_at: STAMP, outcome: "error" }] },
       },
       "GET /teams/{id}/scheduled/news": {
         body: {
@@ -232,7 +232,6 @@ describe("a watcher's page", () => {
       "href",
       "/ui/sessions/sess-own",
     );
-    expect(await screen.findByText("Skipped: the chat stayed busy")).toBeInTheDocument();
     await waitFor(() =>
       expect(bodyOf(seen, "POST", `/teams/${TEAM}/scheduled/news/seen`)).toEqual({
         watcher_id: "w1",

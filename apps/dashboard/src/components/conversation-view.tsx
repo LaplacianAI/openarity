@@ -7,6 +7,7 @@
  * being written shows as it arrives, and the run's output replaces it once
  * the run has finished.
  */
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
   ArrowRight,
@@ -18,8 +19,9 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
 
+import { getRun } from "@/api";
 import type { Run, SessionEventFile } from "@/api/types";
 import { AppInWords, AppView } from "@/components/app-view";
 import { SentChip, SentMedia, SentPicture } from "@/components/file-chip";
@@ -109,8 +111,11 @@ export function ConversationView({
   teamId?: string;
   conversation: Conversation;
   sessionId: string;
-  /** The session's runs as listed, for what the stream does not carry: the hub, a reply's fate. */
-  rows: Run[];
+  /**
+   * The session's runs as listed, for what the stream does not carry: the
+   * hub, what started one. Undefined until they are read.
+   */
+  rows: Run[] | undefined;
   people: People;
   /**
    * Downloads a file sent with a message, and fetches a picture's bytes to
@@ -148,7 +153,8 @@ export function ConversationView({
             run={c.runs[e.id] as RunTurn}
             teamId={teamId}
             conversation={c}
-            row={rows.find((r) => r.id === e.id)}
+            row={rows?.find((r) => r.id === e.id)}
+            unlisted={rows !== undefined && !rows.some((r) => r.id === e.id)}
             sessionId={sessionId}
             people={people}
             now={now}
@@ -323,11 +329,46 @@ function SaidTurn({
   );
 }
 
+/**
+ * A run the list does not hold, read on its own once its turn is near the
+ * screen: a long conversation's older runs are not read for nobody. Read
+ * once, as only what never changes is used of it.
+ */
+function useUnlisted(
+  at: RefObject<HTMLElement | null>,
+  unlisted: boolean,
+  teamId: string | undefined,
+  id: string,
+): Run | undefined {
+  const near = useNear(at, unlisted && Boolean(teamId));
+  return useQuery({
+    queryKey: ["runs", teamId, id],
+    queryFn: () => getRun(teamId as string, id),
+    enabled: near,
+    staleTime: Number.POSITIVE_INFINITY,
+  }).data;
+}
+
+/** True once it has come within a screen of view, while `watching`. */
+function useNear(at: RefObject<HTMLElement | null>, watching: boolean): boolean {
+  const [near, setNear] = useState(false);
+  useEffect(() => {
+    if (!watching || near || !at.current) return;
+    const o = new IntersectionObserver((es) => es.some((e) => e.isIntersecting) && setNear(true), {
+      rootMargin: "100%",
+    });
+    o.observe(at.current);
+    return () => o.disconnect();
+  }, [at, watching, near]);
+  return watching && near;
+}
+
 function RunTurnView({
   run,
   teamId,
   conversation: c,
-  row,
+  row: listed,
+  unlisted,
   sessionId,
   people,
   now,
@@ -341,6 +382,8 @@ function RunTurnView({
   teamId: string | undefined;
   conversation: Conversation;
   row: Run | undefined;
+  /** The runs were read and this is not among them: an older page has it, or it began since. */
+  unlisted: boolean;
   sessionId: string;
   people: People;
   now: number;
@@ -350,6 +393,9 @@ function RunTurnView({
   apps?: AppAccess;
   found?: FoundApp | undefined;
 }) {
+  const at = useRef<HTMLLIElement>(null);
+  const own = useUnlisted(at, unlisted, teamId, run.id);
+  const row = listed ?? own;
   const running = run.status === "running";
   const w = worked(c, run, now);
   const live = saying(run);
@@ -368,7 +414,7 @@ function RunTurnView({
   ].sort(byTime);
   const questions = questionsIn(c, run);
   return (
-    <li data-turn={run.id} data-status={run.status} className="space-y-2">
+    <li ref={at} data-turn={run.id} data-status={run.status} className="space-y-2">
       <StartedBy trigger={row?.trigger} teamId={teamId} />
       <div
         data-turn-head

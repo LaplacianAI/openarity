@@ -1069,8 +1069,10 @@ func TestGetSaysWhatStartedTheRun(t *testing.T) {
 		"watcher":  "oa watchers get platform " + otherRun,
 	} {
 		t.Run(kind, func(t *testing.T) {
-			clitest.Routes(t, with("GET /teams/{id}/runs/{runID}",
-				clitest.Reply{Status: http.StatusOK, Body: startedBy(kind, `dig\u001b[5mest`)}))
+			routes := with("GET /teams/{id}/runs/{runID}",
+				clitest.Reply{Status: http.StatusOK, Body: startedBy(kind, `dig\u001b[5mest`)})
+			routes["GET /teams/{id}/"+kind+"s/{one}"] = clitest.Reply{Status: http.StatusOK, Body: `{"id":"` + otherRun + `"}`}
+			clitest.Routes(t, routes)
 			out, err := clitest.Execute(t, commands, "runs", "get", "platform", runID)
 			if err != nil {
 				t.Fatalf("runs get: %v\n%s", err, out)
@@ -1085,6 +1087,28 @@ func TestGetSaysWhatStartedTheRun(t *testing.T) {
 				t.Errorf("an escape reached the terminal: %q", out)
 			}
 		})
+	}
+}
+
+// In a shared chat it is often another member's, which the brain shows only to
+// one who may manage it: its name is said, and no command that would fail.
+func TestGetOffersNoCommandForAnothersSchedule(t *testing.T) {
+	for _, kind := range []string{"schedule", "watcher"} {
+		routes := with("GET /teams/{id}/runs/{runID}", clitest.Reply{Status: http.StatusOK, Body: startedBy(kind, "digest")})
+		routes["GET /teams/{id}/"+kind+"s/{one}"] = clitest.Reply{Status: http.StatusNotFound, Body: `{"error":"no such ` + kind + `"}`}
+		for format, asks := range map[string]int{"table": 1, "json": 0} {
+			script := clitest.Routes(t, routes)
+			out, err := clitest.Execute(t, commands, "runs", "get", "platform", runID, "-o", format)
+			if err != nil {
+				t.Fatalf("%s: %v\n%s", kind, err, out)
+			}
+			if !strings.Contains(out, "digest") || strings.Contains(out, "oa "+kind+"s get") {
+				t.Errorf("%s %s: want its name and no command:\n%s", kind, format, out)
+			}
+			if n := script.Calls(http.MethodGet, "/teams/"+teamID+"/"+kind+"s/"+otherRun); n != asks {
+				t.Errorf("%s %s: read it %d times, want %d", kind, format, n, asks)
+			}
+		}
 	}
 }
 

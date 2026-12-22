@@ -3,9 +3,9 @@
  * the brain decides it, and the writes they share, each refreshing what it
  * changed and saying so.
  */
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { markScheduledNewsSeen } from "@/api";
@@ -18,8 +18,9 @@ import {
   WRITE_SCHEDULES,
 } from "@/api/scheduled";
 import { useWhoami } from "@/api/session";
+import { sessionMeta } from "@/api/session-meta";
 import type { Schedule, Watcher } from "@/api/types";
-import { isOrphaned } from "@/lib/schedules";
+import { answersInChat, isOrphaned } from "@/lib/schedules";
 
 type Item = Schedule | Watcher;
 
@@ -69,22 +70,55 @@ export function useMarkSeen(teamId: string) {
   });
 }
 
+export function whoseOf(kind: TriggerKind, id: string): Whose {
+  return kind === "schedule" ? { schedule_id: id } : { watcher_id: id };
+}
+
 /**
- * Its page shows each fire or look that failed or was skipped, so opening it
- * marks them seen. Not while an answer is among them: seen is marked for all
- * of one's news at once, and an answer is read in its conversation, not here.
- * Nor when the news goes on past what was read, where one may be.
+ * Its page shows each fire or look that failed or was skipped, so showing
+ * them marks them seen: `listed` is when each one on the page was. Not while
+ * one of its news is not on the page, nor while an answer is among them: seen
+ * is marked for all of one's news at once, and an answer is read in its
+ * conversation, not here. Nor when the news goes on past what was read, where
+ * one may be. Decided on news read since the page opened, never on what
+ * another screen left: an answer may have come since. One that comes between
+ * that read and the mark is still marked; only the brain could tell.
  */
-export function useSeenHere(teamId: string, whose: Whose) {
-  const news = useScheduledNews(teamId).data;
-  const key = "schedule_id" in whose ? "schedule_id" : "watcher_id";
-  const id = "schedule_id" in whose ? whose.schedule_id : whose.watcher_id;
-  const its = news?.items.filter((i) => i[key] === id) ?? [];
-  const shown = its.length > 0 && !news?.more && its.every((i) => i.outcome !== "answered");
+export function useSeenHere(teamId: string, kind: TriggerKind, id: string, listed: string[]) {
+  const news = useScheduledNews(teamId, 60_000, false, 0);
+  const fresh = news.isFetchedAfterMount && !news.isFetching && news.isSuccess;
+  const its =
+    news.data?.items.filter((i) => (kind === "schedule" ? i.schedule_id : i.watcher_id) === id) ??
+    [];
+  const on = new Set(listed.map((at) => Date.parse(at)));
+  const shown =
+    fresh &&
+    !news.data?.more &&
+    its.every((i) => i.outcome !== "answered" && on.has(Date.parse(i.fired_at)));
+  // What to mark, by when each was: the same ones are marked once, new ones again.
+  const those = shown ? its.map((i) => i.fired_at).join() : "";
+  const marked = useRef("");
   const mark = useMarkSeen(teamId).mutate;
   useEffect(() => {
-    if (shown) mark(key === "schedule_id" ? { schedule_id: id } : { watcher_id: id });
-  }, [shown, key, id, mark]);
+    if (those === "" || those === marked.current) return;
+    marked.current = those;
+    mark(whoseOf(kind, id));
+  }, [those, kind, id, mark]);
+}
+
+/**
+ * Whether its runs are in a chat's conversation rather than its own. The
+ * conversation itself says so: a channel's top level is a chat on some
+ * platforms, and a chat that was closed is one no longer. Until it is read,
+ * or where the reader may not read it, by where it answers.
+ */
+export function useInChat(teamId: string, item: Item): boolean {
+  const held = useQuery({
+    ...sessionMeta(teamId, item.session_id),
+    enabled: item.target.kind !== "own",
+    staleTime: 60_000,
+  }).data;
+  return held ? !held.schedule_id && !held.watcher_id : answersInChat(item.target);
 }
 
 type Status = "active" | "paused";

@@ -175,7 +175,7 @@ func newStartCmd(opts *cli.Options) *cobra.Command {
 				verb = "steered"
 			}
 			if !following {
-				return printRun(opts, run, verb, args[0])
+				return printRun(cmd.Context(), opts, api, team, run, verb, args[0])
 			}
 
 			err = opts.Out.Line(viewOf(run), printer.Options{
@@ -312,7 +312,7 @@ func newGetCmd(opts *cli.Options) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return printRun(opts, run, "", args[0])
+			return printRun(cmd.Context(), opts, api, team, run, "", args[0])
 		},
 	}
 }
@@ -424,7 +424,7 @@ func newCancelCmd(opts *cli.Options) *cobra.Command {
 			if run.Status != client.RunStatusCancelled {
 				did = "cancelling"
 			}
-			if err := printRun(opts, run, did, args[0]); err != nil {
+			if err := printRun(cmd.Context(), opts, api, team, run, did, args[0]); err != nil {
 				return err
 			}
 			if run.Status != client.RunStatusCancelled {
@@ -578,8 +578,28 @@ func waitedHow(why, teamRef string, run uuid.UUID) string {
 	return "oa approvals list " + teamRef + " --run " + run.String()
 }
 
+// triggerHint is the command that shows what started a run, for one who may:
+// in a shared chat it is often another member's, which the brain shows only to
+// one who may manage it. So it is read first, and only for a table.
+func triggerHint(ctx context.Context, api *client.ClientWithResponses, team client.TeamID, t *client.RunTrigger, teamRef string) string {
+	var err error
+	noun := ""
+	switch t.Kind {
+	case client.RunTriggerKindSchedule:
+		noun = "schedules"
+		_, err = cli.Result(api.GetScheduleWithResponse(ctx, team, t.ID))
+	case client.RunTriggerKindWatcher:
+		noun = "watchers"
+		_, err = cli.Result(api.GetWatcherWithResponse(ctx, team, t.ID))
+	}
+	if noun == "" || err != nil {
+		return ""
+	}
+	return "oa " + noun + " get " + cli.Safe(teamRef) + " " + t.ID.String()
+}
+
 // teamRef is the team as it was typed, for the command that reads a parent.
-func printRun(opts *cli.Options, r *client.Run, did, teamRef string) error {
+func printRun(ctx context.Context, opts *cli.Options, api *client.ClientWithResponses, team client.TeamID, r *client.Run, did, teamRef string) error {
 	view := viewOf(r)
 	err := opts.Out.Print(view, printer.Options{
 		Table: func(table *printer.Table) {
@@ -601,9 +621,8 @@ func printRun(opts *cli.Options, r *client.Run, did, teamRef string) error {
 				table.Row("background", "started in the background by its parent", "")
 			}
 			if t := view.Trigger; t != nil {
-				kind := cli.Safe(string(t.Kind))
-				table.Row("started by", kind+" "+cli.Safe(t.Name),
-					opts.Styles.Muted.Render("oa "+kind+"s get "+cli.Safe(teamRef)+" "+t.ID.String()))
+				table.Row("started by", cli.Safe(string(t.Kind))+" "+cli.Safe(t.Name),
+					opts.Styles.Muted.Render(triggerHint(ctx, api, team, t, teamRef)))
 			}
 			chainRows(table, opts, view, teamRef)
 			table.Row("input", cli.Safe(view.Input), "")

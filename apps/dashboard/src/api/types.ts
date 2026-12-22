@@ -430,10 +430,10 @@ export type RunStatus = "queued" | "running" | "waiting" | "succeeded" | "failed
 /** What a waiting run waits for: a person's approval or answer, room in the sandbox, or its delegates. */
 export type RunWaitingFor = "approval" | "question" | "sandbox" | "delegates";
 
-/** GET /teams/{id}/runs and GET /teams/{id}/sessions/{sessionID}/runs, newest first. */
 /** What started a run nobody asked for, by its name as it is now. */
 export type RunTrigger = { kind: "schedule" | "watcher"; id: string; name: string };
 
+/** GET /teams/{id}/runs and GET /teams/{id}/sessions/{sessionID}/runs, newest first. */
 export type Run = {
   id: string;
   session_id: string;

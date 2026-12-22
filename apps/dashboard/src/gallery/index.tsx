@@ -37,9 +37,11 @@ import { RunSwitcher } from "@/components/run-switcher";
 import { RunTable } from "@/components/run-table";
 import { AskStrip } from "@/components/schedule-page";
 import { SecretReveal } from "@/components/secret-reveal";
+import { StartedByView } from "@/components/started-by";
 import { ErrorState, ForbiddenState } from "@/components/states";
 import { Count, LiveBadge, StatusPill } from "@/components/status";
 import { type Answering, SurfaceView } from "@/components/surface-view";
+import { TriggerAnswers } from "@/components/trigger-answers";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -1894,6 +1896,57 @@ export default function Gallery() {
 
       <Section title="Runs waiting on delegates">
         <BackgroundRunsDemo />
+      </Section>
+
+      <Section title="Started by a schedule or watcher">
+        <Grid>
+          {(["schedule", "watcher"] as const).flatMap((kind) =>
+            [true, false].map((opens) => (
+              <State
+                key={`${kind}-${opens}`}
+                label={`${kind}, ${opens ? "" : "not "}the reader's to open`}
+              >
+                <StartedByView
+                  trigger={{ kind, id: "gallery", name: "Morning receivables digest" }}
+                  opens={opens}
+                />
+              </State>
+            )),
+          )}
+          <State label="a long name">
+            <StartedByView trigger={{ kind: "schedule", id: "gallery", name: LONG }} opens />
+          </State>
+        </Grid>
+        <Grid>
+          <State label="answers in a chat">
+            <KeyValues>
+              <TriggerAnswers
+                item={{ target: { kind: "chat", label: "platform-ops" }, session_id: "gallery" }}
+                inChat
+              />
+            </KeyValues>
+          </State>
+          <State label="in a chat, with earlier runs left behind">
+            <KeyValues>
+              <TriggerAnswers
+                item={{
+                  target: { kind: "chat", label: "platform-ops" },
+                  session_id: "gallery",
+                  earlier_session_id: "gallery-own",
+                }}
+                inChat
+              />
+            </KeyValues>
+          </State>
+          <State label="in its own conversation">
+            <KeyValues>
+              <TriggerAnswers
+                item={{ target: { kind: "own" }, session_id: "gallery" }}
+                inChat={false}
+              />
+            </KeyValues>
+          </State>
+        </Grid>
       </Section>
 
       <Section title="Script">

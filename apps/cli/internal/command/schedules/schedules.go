@@ -384,7 +384,7 @@ func newFiresCmd(opts *cli.Options) *cobra.Command {
 			// Asked once, and only for a table with a fire skipped as busy.
 			inChat := sync.OnceValue(func() bool {
 				s, err := cli.Result(api.GetScheduleWithResponse(cmd.Context(), team, id))
-				return err == nil && trigger.InChat(s.Target)
+				return err == nil && trigger.InChat(cmd.Context(), api, team, s.Target, s.SessionID)
 			})
 			return cli.PrintPage(opts, cli.Page[client.ScheduleFire]{
 				Items:      page.Items,

@@ -1,6 +1,7 @@
 package trigger
 
 import (
+	"context"
 	"strconv"
 	"time"
 
@@ -39,10 +40,19 @@ func LengthSays(sec int64) string {
 	return d.String()
 }
 
-// InChat is whether its runs share a chat's conversation. A channel's top
-// level may have one or not, by its platform, so it is not said to.
-func InChat(t client.ScheduleTarget) bool {
-	return t.Kind == client.ScheduleTargetKindChat || t.Kind == client.ScheduleTargetKindDirect
+// InChat is whether its runs are in a chat's conversation rather than its
+// own. The conversation itself says so: a channel's top level is a chat on
+// some platforms, and a chat that was closed is one no longer. Where that
+// cannot be read, it is whether it answers in a chat.
+func InChat(ctx context.Context, api *client.ClientWithResponses, team client.TeamID, t client.ScheduleTarget, session uuid.UUID) bool {
+	if t.Kind == client.ScheduleTargetKindOwn {
+		return false
+	}
+	s, err := cli.Result(api.GetSessionWithResponse(ctx, team, session))
+	if err != nil {
+		return t.Kind != client.ScheduleTargetKindChannel
+	}
+	return s.ScheduleID == nil && s.WatcherID == nil
 }
 
 // AnswersRows are where one answers, with the conversation its runs are in,

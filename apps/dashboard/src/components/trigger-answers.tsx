@@ -4,13 +4,19 @@ import type { ReactNode } from "react";
 
 import type { Schedule, Watcher } from "@/api/types";
 import { KeyValue } from "@/components/facts";
-import { answersInChat } from "@/lib/schedules";
 
 /**
  * Where a schedule or watcher answers, with the way there, and the runs from
  * before it ran in its chat, while some are still in its own conversation.
  */
-export function TriggerAnswers({ item }: { item: Schedule | Watcher }) {
+export function TriggerAnswers({
+  item,
+  inChat,
+}: {
+  item: Pick<Schedule | Watcher, "target" | "session_id" | "earlier_session_id">;
+  /** Whether its runs are in a chat's conversation (useInChat). */
+  inChat: boolean;
+}) {
   const { target } = item;
   return (
     <>
@@ -18,7 +24,7 @@ export function TriggerAnswers({ item }: { item: Schedule | Watcher }) {
         {target.kind === "own" ? "in its own conversation" : (target.label ?? target.kind)}
         {" · "}
         <Open sessionId={item.session_id}>
-          {answersInChat(target) ? "Open the chat" : "Open its conversation"}
+          {inChat ? "Open the chat" : "Open its conversation"}
         </Open>
       </KeyValue>
       {item.earlier_session_id ? (

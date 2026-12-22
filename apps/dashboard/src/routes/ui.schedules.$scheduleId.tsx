@@ -28,8 +28,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { LoadMore } from "@/components/ui-bits";
 import { SaveBar } from "@/components/unsaved";
 import { type ScheduleDraft, scheduleDraftOf, scheduleUpdate } from "@/lib/schedule-draft";
-import { answersInChat, fireSays, scheduleFinding, statusWord } from "@/lib/schedules";
-import { useSeenHere, useTriggerActions, useTriggerRights } from "@/lib/trigger-actions";
+import { fireSays, lateSays, scheduleFinding, statusWord } from "@/lib/schedules";
+import { useInChat, useSeenHere, useTriggerActions, useTriggerRights } from "@/lib/trigger-actions";
 import { timeBoth, whenSays } from "@/lib/when";
 
 export const Route = createFileRoute("/ui/schedules/$scheduleId")({
@@ -67,14 +67,15 @@ function ScheduleScreen() {
       </div>
     );
   }
-  return <Detail teamId={teamId} s={schedule.data} />;
+  // Keyed: another schedule is another page, which reads its own news.
+  return <Detail key={schedule.data.id} teamId={teamId} s={schedule.data} />;
 }
 
 function Detail({ teamId, s }: { teamId: string; s: Schedule }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const may = useTriggerRights(teamId, s);
-  useSeenHere(teamId, { schedule_id: s.id });
+  const inChat = useInChat(teamId, s);
   const [editing, setEditing] = useState<ScheduleDraft | null>(null);
   const agent = useQuery({
     queryKey: ["agents", teamId, s.agent_id],
@@ -100,7 +101,7 @@ function Detail({ teamId, s }: { teamId: string; s: Schedule }) {
     onSuccess: () => {
       toast.success("Running", {
         action: {
-          label: answersInChat(s.target) ? "Open the chat" : "Open its conversation",
+          label: inChat ? "Open the chat" : "Open its conversation",
           onClick: () =>
             void navigate({ to: "/ui/sessions/$sessionId", params: { sessionId: s.session_id } }),
         },
@@ -216,7 +217,7 @@ function Detail({ teamId, s }: { teamId: string; s: Schedule }) {
               <KeyValue label="Runs">
                 {s.hub || !s.agent_id ? "the hub" : (agent.data?.name ?? "an agent")}
               </KeyValue>
-              <TriggerAnswers item={s} />
+              <TriggerAnswers item={s} inChat={inChat} />
               {s.upcoming.length > 0 ? (
                 <KeyValue label="Next">
                   {s.upcoming.map((t, i) => {
@@ -232,22 +233,20 @@ function Detail({ teamId, s }: { teamId: string; s: Schedule }) {
               ) : null}
               {s.last_fired_at ? (
                 <KeyValue label="Last">
-                  {s.last_outcome
-                    ? `${fireSays(s.last_outcome, answersInChat(s.target)).says}, `
-                    : ""}
+                  {s.last_outcome ? `${fireSays(s.last_outcome, inChat).says}, ` : ""}
                   <Time iso={s.last_fired_at} />
                 </KeyValue>
               ) : null}
             </KeyValues>
           </section>
-          <Fires teamId={teamId} s={s} />
+          <Fires teamId={teamId} s={s} inChat={inChat} />
         </>
       )}
     </div>
   );
 }
 
-function Fires({ teamId, s }: { teamId: string; s: Schedule }) {
+function Fires({ teamId, s, inChat }: { teamId: string; s: Schedule; inChat: boolean }) {
   const fires = useInfiniteQuery({
     queryKey: triggerKeys.history("schedule", teamId, s.id),
     queryFn: ({ pageParam, signal }) => listScheduleFires(teamId, s.id, pageParam, signal),
@@ -255,6 +254,12 @@ function Fires({ teamId, s }: { teamId: string; s: Schedule }) {
     getNextPageParam: nextCursorOf,
   });
   const rows = fires.data?.pages.flatMap((p) => p.items) ?? [];
+  useSeenHere(
+    teamId,
+    "schedule",
+    s.id,
+    rows.map((f) => f.fired_at),
+  );
   return (
     <section aria-labelledby="fires" className="space-y-2">
       <h2 id="fires" className="text-base font-medium">
@@ -275,11 +280,8 @@ function Fires({ teamId, s }: { teamId: string; s: Schedule }) {
         <>
           <ul className="divide-y divide-rule">
             {rows.map((f) => {
-              const o = fireSays(f.outcome, answersInChat(s.target));
+              const o = fireSays(f.outcome, inChat);
               const { here, there } = timeBoth(f.scheduled_for, s.timezone);
-              const late = Math.round(
-                (Date.parse(f.fired_at) - Date.parse(f.scheduled_for)) / 60_000,
-              );
               return (
                 <li
                   key={`${f.scheduled_for}-${f.fired_at}`}
@@ -291,7 +293,7 @@ function Fires({ teamId, s }: { teamId: string; s: Schedule }) {
                   <StatusPill status={o.look} />
                   <span className="col-span-3 row-start-2 min-w-0 text-muted-foreground md:col-span-1 md:col-start-3 md:row-start-1">
                     {o.says}
-                    {f.run_id && late >= 2 ? `, ${late} min after it was due` : ""}
+                    {lateSays(f)}
                   </span>
                   {f.run_id ? (
                     <Link

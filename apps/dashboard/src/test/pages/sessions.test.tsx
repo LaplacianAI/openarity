@@ -872,6 +872,12 @@ describe("the runs", () => {
 });
 
 describe("a run a schedule started", () => {
+  /** Its page as the brain answers for it: its maker's, or a manager's. */
+  const OPENS = {
+    ...team(["schedule:read"]),
+    "GET /teams/{id}/schedules/{sid}": { body: { id: "s1", name: "morning digest" } },
+    "GET /teams/{id}/watchers/{wid}": { body: { id: "w1", name: "morning digest" } },
+  };
   const trigger = { kind: "schedule", id: "s1", name: "morning digest" };
   const rows = {
     body: {
@@ -881,7 +887,7 @@ describe("a run a schedule started", () => {
 
   it("says so over its answer in the chat, linked to the schedule, and not over a person's", async () => {
     listed({
-      ...team(["schedule:read"]),
+      ...OPENS,
       [RUNS]: rows,
       [CONVO]: () =>
         conversation(
@@ -905,7 +911,7 @@ describe("a run a schedule started", () => {
 
   it("says so on the run and in the switcher, whose row is already a link", async () => {
     listed({
-      ...team(["schedule:read"]),
+      ...OPENS,
       [RUNS]: rows,
       [EVENTS]: () => ({ stream: chunks(END) }),
     });
@@ -930,7 +936,7 @@ describe("a run a schedule started", () => {
       },
     };
     listed({
-      ...team(["schedule:read"]),
+      ...OPENS,
       [RUNS]: watched,
       [EVENTS]: () => ({ stream: chunks(END) }),
     });
@@ -941,10 +947,58 @@ describe("a run a schedule started", () => {
     );
     cleanup();
 
-    listed({ [RUNS]: watched, [EVENTS]: () => ({ stream: chunks(END) }) });
-    await open("?tab=runs");
-    expect(await within(pane()).findByText("morning digest")).toBeInTheDocument();
-    expect(within(pane()).queryByRole("link", { name: "morning digest" })).toBeNull();
+    // Without schedule:read, and with it when it is another member's.
+    for (const may of [[], ["schedule:read"]]) {
+      const seen = listed({
+        ...team(may),
+        [RUNS]: watched,
+        [EVENTS]: () => ({ stream: chunks(END) }),
+      });
+      await open("?tab=runs");
+      expect(await within(pane()).findByText("morning digest")).toBeInTheDocument();
+      await waitFor(() =>
+        expect(seen.some((s) => s.path.endsWith("/watchers/w1"))).toBe(may.length > 0),
+      );
+      await act(() => new Promise((r) => setTimeout(r, 20)));
+      expect(within(pane()).queryByRole("link", { name: "morning digest" })).toBeNull();
+      cleanup();
+    }
+  });
+
+  // One older than the runs read, or one that fired while the page was open.
+  it("says so over a turn whose run is not among those listed, read once", async () => {
+    const seen = listed({
+      ...OPENS,
+      [RUNS]: { body: { items: [run("r1", "helper", "succeeded")], next_cursor: "more" } },
+      [RUN]: { body: run("r2", "helper", "succeeded", { trigger }) },
+      [CONVO]: () =>
+        conversation(
+          sf("run_started", { run_id: "r1", agent: "helper" }),
+          sf("run_finished", { run_id: "r1", status: "succeeded", output: "Done." }),
+          sf("run_started", { run_id: "r2", agent: "helper" }),
+          sf("run_finished", { run_id: "r2", status: "succeeded", output: "The digest." }),
+        ),
+    });
+    await open();
+    const link = await within(tabPanel("Conversation")).findByRole("link", {
+      name: "morning digest",
+    });
+    expect(link.closest("[data-turn]")).toHaveAttribute("data-turn", "r2");
+    const reads = seen.filter((s) => /\/runs\/r\d$/.test(s.path)).map((s) => s.path.slice(-2));
+    expect(reads).toEqual(["r2"]);
+  });
+
+  it("opens an old fire's run from a chat with no runs of its own", async () => {
+    const OTHER = "5e55a0b1-0000-4000-8000-000000000002";
+    const rx = run("rx", "elsewhere", "succeeded", { session_id: OTHER });
+    listed({
+      [RUNS]: (s) => ({ body: { items: s.path.includes(OTHER) ? [rx] : [] } }),
+      [RUN]: { body: rx },
+      [EVENTS]: () => ({ stream: chunks(END) }),
+    });
+    const router = at(`${PAGE}?tab=runs&run=rx`);
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/ui/sessions/${OTHER}`));
+    expect(await screen.findByText("input of rx")).toBeInTheDocument();
   });
 });
 

@@ -30,7 +30,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useMediaQuery } from "@/lib/media";
 import { statusWord } from "@/lib/schedules";
-import { useMarkSeen, useTriggerRights } from "@/lib/trigger-actions";
+import { useMarkSeen, useTriggerRights, whoseOf } from "@/lib/trigger-actions";
 import { timeBoth } from "@/lib/when";
 
 export function TriggerStrip({ teamId, session }: { teamId: string; session: Session }) {
@@ -54,8 +54,7 @@ export function TriggerStrip({ teamId, session }: { teamId: string; session: Ses
   // What it did is seen once its conversation is open.
   const mark = useMarkSeen(teamId).mutate;
   useEffect(() => {
-    if (kind && item.isSuccess)
-      mark(kind === "schedule" ? { schedule_id: id } : { watcher_id: id });
+    if (kind && item.isSuccess) mark(whoseOf(kind, id));
   }, [kind, id, item.isSuccess, mark]);
 
   const toggle = useMutation<Schedule | Watcher, Error, "active" | "paused">({

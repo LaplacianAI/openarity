@@ -142,8 +142,10 @@ for every agent in its settings.
 **Needs you › Scheduled** counts what your schedules and watchers did that you
 have not seen: a fire that failed, was skipped or was missed; a page that
 could not be read; and an answer kept in a schedule's own conversation.
-Opening one marks it seen, and so does opening the schedule's or watcher's page,
-unless an answer you have not read is waiting in its own conversation. With
+Opening one marks it seen, and so does opening the schedule's or watcher's page
+once each of them is listed there, unless an answer you have not read is
+waiting in its own conversation or you have more news than the dashboard reads
+at once. With
 notifications on, the dashboard tells you of each as it happens, naming the
 schedule and never what it said.
 
