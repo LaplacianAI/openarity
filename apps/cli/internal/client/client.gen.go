@@ -606,6 +606,33 @@ func (e GraphNodeLabel) Valid() bool {
 	}
 }
 
+// Defines values for HandoverState.
+const (
+	HandoverStatePending HandoverState = "pending"
+	HandoverStateRefused HandoverState = "refused"
+	HandoverStateStarted HandoverState = "started"
+	HandoverStateSteered HandoverState = "steered"
+	HandoverStateWoken   HandoverState = "woken"
+)
+
+// Valid indicates whether the value is a known member of the HandoverState enum.
+func (e HandoverState) Valid() bool {
+	switch e {
+	case HandoverStatePending:
+		return true
+	case HandoverStateRefused:
+		return true
+	case HandoverStateStarted:
+		return true
+	case HandoverStateSteered:
+		return true
+	case HandoverStateWoken:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ImprovementGoal.
 const (
 	ImprovementGoalEfficiency ImprovementGoal = "efficiency"
@@ -3634,6 +3661,38 @@ type HandedOverBy struct {
 	RunID *openapi_types.UUID `json:"run_id,omitempty" yaml:"run_id,omitempty"`
 }
 
+// Handover defines model for Handover.
+type Handover struct {
+	FromAgent string `json:"from_agent" yaml:"from_agent"`
+
+	// FromRunID The run whose reply handed the work over; null once it was deleted
+	FromRunID openapi_types.UUID `json:"from_run_id" yaml:"from_run_id"`
+
+	// Hop Its place in the chain, 1 to the limit; a refused one's is given back and may be taken again
+	Hop int32 `json:"hop" yaml:"hop"`
+
+	// ID The `handover_id` its `handed` event carries
+	ID     openapi_types.UUID `json:"id" yaml:"id"`
+	Reason string             `json:"reason" yaml:"reason"`
+
+	// RunID The run it started or joined
+	RunID openapi_types.UUID `json:"run_id" yaml:"run_id"`
+
+	// RunStatus How that run stands, as a run's `status` says it
+	RunStatus string `json:"run_status" yaml:"run_status"`
+
+	// State `pending` is on its way; `started` began a run; `steered` and
+	// `woken` joined a run the agent had at work, or parked, in the
+	// conversation; `refused` was not taken up, and `reason` says why.
+	State   HandoverState `json:"state" yaml:"state"`
+	ToAgent string        `json:"to_agent" yaml:"to_agent"`
+}
+
+// HandoverState `pending` is on its way; `started` began a run; `steered` and
+// `woken` joined a run the agent had at work, or parked, in the
+// conversation; `refused` was not taken up, and `reason` says why.
+type HandoverState string
+
 // HubRef defines model for HubRef.
 type HubRef struct {
 	ID openapi_types.UUID `json:"id" yaml:"id"`
@@ -5793,6 +5852,44 @@ type Session struct {
 // It decides who may read the session: a `group` or `thread` is the
 // team's, a `direct` is one person's.
 type SessionKind string
+
+// SessionChain defines model for SessionChain.
+type SessionChain struct {
+	// AtWork A run of the chain is still going, or a hand-over is still on its way
+	AtWork bool  `json:"at_work" yaml:"at_work"`
+	Budget int64 `json:"budget" yaml:"budget"`
+
+	// CalledOff The hand-overs on their way its stop called off
+	CalledOff int64 `json:"called_off" yaml:"called_off"`
+
+	// Handovers Oldest first
+	Handovers []Handover         `json:"handovers" yaml:"handovers"`
+	ID        openapi_types.UUID `json:"id" yaml:"id"`
+
+	// MaxHandovers The chain's most hand-overs, the team's limit when it began
+	MaxHandovers int32 `json:"max_handovers" yaml:"max_handovers"`
+
+	// Path The agents the chain went through, in order
+	Path []string `json:"path" yaml:"path"`
+
+	// RunID The chain's newest run, which a stop names it by; null once its runs were deleted
+	RunID openapi_types.UUID `json:"run_id" yaml:"run_id"`
+
+	// Spent What the chain's runs have spent, counted as a run's budget counts
+	Spent int64 `json:"spent" yaml:"spent"`
+
+	// Stoppable Whether a person has anything left to stop; false for a chain at work whose runs were all asked to stop already, which is winding down
+	Stoppable bool      `json:"stoppable" yaml:"stoppable"`
+	StoppedAt time.Time `json:"stopped_at" yaml:"stopped_at"`
+
+	// StoppedBy The person who stopped it, by user id; null when not stopped, or not known
+	StoppedBy openapi_types.UUID `json:"stopped_by" yaml:"stopped_by"`
+}
+
+// SessionChainPage defines model for SessionChainPage.
+type SessionChainPage struct {
+	Items []SessionChain `json:"items" yaml:"items"`
+}
 
 // SessionFeedback defines model for SessionFeedback.
 type SessionFeedback struct {
@@ -9870,6 +9967,23 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /teams/{id}/sessions/{sessionID}/attachments/{attachmentID} (the `GetSessionAttachment` operationId).
 	GetSessionAttachment(ctx context.Context, id TeamID, sessionID openapi_types.UUID, attachmentID openapi_types.UUID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListSessionChains List the chains of hand-overs in a conversation
+	//
+	// The conversation's newest 50 chains, and any older one still at work,
+	// newest first: a chain is what agents handed on to one another from one run. Each has its hand-overs
+	// and what became of them, which the `handed` event on the stream
+	// cannot say: it is written as the work is handed over, before anything
+	// has taken it up.
+	//
+	// To stop a chain, cancel its `run_id` with `chain=true`.
+	//
+	// Visible exactly where the session is: a session in another team, or
+	// somebody else's `direct` session without `session:read_all`, answers
+	// 404 with the same body as a session that does not exist.
+	//
+	// Corresponds with GET /teams/{id}/sessions/{sessionID}/chains (the `ListSessionChains` operationId).
+	ListSessionChains(ctx context.Context, id TeamID, sessionID openapi_types.UUID, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// StreamSessionEvents Follow a conversation
 	//
@@ -14325,6 +14439,33 @@ func (c *Client) ListSessionAttachments(ctx context.Context, id TeamID, sessionI
 // Corresponds with GET /teams/{id}/sessions/{sessionID}/attachments/{attachmentID} (the `GetSessionAttachment` operationId).
 func (c *Client) GetSessionAttachment(ctx context.Context, id TeamID, sessionID openapi_types.UUID, attachmentID openapi_types.UUID, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetSessionAttachmentRequest(c.Server, id, sessionID, attachmentID)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListSessionChains List the chains of hand-overs in a conversation
+//
+// The conversation's newest 50 chains, and any older one still at work,
+// newest first: a chain is what agents handed on to one another from one run. Each has its hand-overs
+// and what became of them, which the `handed` event on the stream
+// cannot say: it is written as the work is handed over, before anything
+// has taken it up.
+//
+// To stop a chain, cancel its `run_id` with `chain=true`.
+//
+// Visible exactly where the session is: a session in another team, or
+// somebody else's `direct` session without `session:read_all`, answers
+// 404 with the same body as a session that does not exist.
+//
+// Corresponds with GET /teams/{id}/sessions/{sessionID}/chains (the `ListSessionChains` operationId).
+func (c *Client) ListSessionChains(ctx context.Context, id TeamID, sessionID openapi_types.UUID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListSessionChainsRequest(c.Server, id, sessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -21475,6 +21616,47 @@ func NewGetSessionAttachmentRequest(server string, id TeamID, sessionID openapi_
 	return req, nil
 }
 
+// NewListSessionChainsRequest constructs an http.Request for the ListSessionChains method
+func NewListSessionChainsRequest(server string, id TeamID, sessionID openapi_types.UUID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "sessionID", sessionID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/teams/%s/sessions/%s/chains", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewStreamSessionEventsRequest constructs an http.Request for the StreamSessionEvents method
 func NewStreamSessionEventsRequest(server string, id TeamID, sessionID openapi_types.UUID, params *StreamSessionEventsParams) (*http.Request, error) {
 	var err error
@@ -25545,6 +25727,25 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /teams/{id}/sessions/{sessionID}/attachments/{attachmentID} (the `GetSessionAttachment` operationId).
 	GetSessionAttachmentWithResponse(ctx context.Context, id TeamID, sessionID openapi_types.UUID, attachmentID openapi_types.UUID, reqEditors ...RequestEditorFn) (*GetSessionAttachmentResponse, error)
+
+	// ListSessionChainsWithResponse List the chains of hand-overs in a conversation
+	//
+	// The conversation's newest 50 chains, and any older one still at work,
+	// newest first: a chain is what agents handed on to one another from one run. Each has its hand-overs
+	// and what became of them, which the `handed` event on the stream
+	// cannot say: it is written as the work is handed over, before anything
+	// has taken it up.
+	//
+	// To stop a chain, cancel its `run_id` with `chain=true`.
+	//
+	// Visible exactly where the session is: a session in another team, or
+	// somebody else's `direct` session without `session:read_all`, answers
+	// 404 with the same body as a session that does not exist.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /teams/{id}/sessions/{sessionID}/chains (the `ListSessionChains` operationId).
+	ListSessionChainsWithResponse(ctx context.Context, id TeamID, sessionID openapi_types.UUID, reqEditors ...RequestEditorFn) (*ListSessionChainsResponse, error)
 
 	// StreamSessionEventsWithResponse Follow a conversation
 	//
@@ -31448,6 +31649,54 @@ func (r GetSessionAttachmentResponse) ContentType() string {
 	return ""
 }
 
+// ListSessionChainsResponse401Headers the declared response headers of an HTTP 401 response for ListSessionChains
+type ListSessionChainsResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type ListSessionChainsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *SessionChainPage
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *ListSessionChainsResponse401Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListSessionChainsResponse) GetJSON200() *SessionChainPage {
+	return r.JSON200
+}
+
+// GetBody returns the raw response body bytes
+func (r ListSessionChainsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListSessionChainsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListSessionChainsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListSessionChainsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 // StreamSessionEventsResponse401Headers the declared response headers of an HTTP 401 response for StreamSessionEvents
 type StreamSessionEventsResponse401Headers struct {
 	WWWAuthenticate *string
@@ -36301,6 +36550,31 @@ func (c *ClientWithResponses) GetSessionAttachmentWithResponse(ctx context.Conte
 		return nil, err
 	}
 	return ParseGetSessionAttachmentResponse(rsp)
+}
+
+// ListSessionChainsWithResponse List the chains of hand-overs in a conversation
+//
+// The conversation's newest 50 chains, and any older one still at work,
+// newest first: a chain is what agents handed on to one another from one run. Each has its hand-overs
+// and what became of them, which the `handed` event on the stream
+// cannot say: it is written as the work is handed over, before anything
+// has taken it up.
+//
+// To stop a chain, cancel its `run_id` with `chain=true`.
+//
+// Visible exactly where the session is: a session in another team, or
+// somebody else's `direct` session without `session:read_all`, answers
+// 404 with the same body as a session that does not exist.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /teams/{id}/sessions/{sessionID}/chains (the `ListSessionChains` operationId).
+func (c *ClientWithResponses) ListSessionChainsWithResponse(ctx context.Context, id TeamID, sessionID openapi_types.UUID, reqEditors ...RequestEditorFn) (*ListSessionChainsResponse, error) {
+	rsp, err := c.ListSessionChains(ctx, id, sessionID, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListSessionChainsResponse(rsp)
 }
 
 // StreamSessionEventsWithResponse Follow a conversation
@@ -41339,6 +41613,45 @@ func ParseGetSessionAttachmentResponse(rsp *http.Response) (*GetSessionAttachmen
 		response.Headers200 = &headers
 	case rsp.StatusCode == 401:
 		var headers GetSessionAttachmentResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseListSessionChainsResponse parses an HTTP response from a ListSessionChainsWithResponse call
+func ParseListSessionChainsResponse(rsp *http.Response) (*ListSessionChainsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListSessionChainsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest SessionChainPage
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers ListSessionChainsResponse401Headers
 		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
 			var value string
 			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {

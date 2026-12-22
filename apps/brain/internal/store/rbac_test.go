@@ -580,7 +580,8 @@ func TestTheRouteMappingIsWhatWeIntend(t *testing.T) {
 		"GET /teams/{id}/sessions/{sessionID}/messages": "member",
 		// What a person asked in a conversation, and what each run did: the
 		// session's own visibility rule decides, as it does for its messages.
-		"GET /teams/{id}/sessions/{sessionID}/runs": "member",
+		"GET /teams/{id}/sessions/{sessionID}/runs":   "member",
+		"GET /teams/{id}/sessions/{sessionID}/chains": "member",
 		// Following a conversation is reading it, under the same rule.
 		"GET /teams/{id}/sessions/{sessionID}/events": "member",
 		// Anyone who reads the conversation sees an app's page; only its

@@ -545,6 +545,11 @@
     },
     {
       "method": "GET",
+      "path": "/teams/{id}/sessions/{sessionID}/chains",
+      "scope": "member"
+    },
+    {
+      "method": "GET",
       "path": "/teams/{id}/sessions/{sessionID}/apps/{ref}/page",
       "scope": "member"
     },

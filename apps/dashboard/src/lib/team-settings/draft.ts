@@ -63,6 +63,10 @@ type DraftFields = EfficiencyDraft &
     compaction: string;
     tokensMin: string;
     tokensMax: string;
+    /** Whether agents may hand work to each other in a conversation. */
+    handovers: boolean;
+    /** The most hand-overs in one chain, as typed. */
+    maxHandovers: string;
     /** The chosen hub agent; null for the built-in orchestrator. */
     hub: Picked | null;
   };
@@ -108,6 +112,9 @@ export function draftOf(s: TeamSettings): SettingsDraft {
     compaction: String(s.compaction_messages),
     tokensMin: grouped(s.compaction_tokens_min),
     tokensMax: grouped(s.compaction_tokens_max),
+    // A brain from before hand-overs sends neither: as it sets them for a team that has not said.
+    handovers: s.handovers ?? true,
+    maxHandovers: String(s.max_handovers ?? 5),
     hub: s.hub,
   };
 }
@@ -116,6 +123,7 @@ export function draftOf(s: TeamSettings): SettingsDraft {
 export type Group =
   | "model"
   | "hub"
+  | "handovers"
   | "compaction"
   | "search"
   | "sandbox"
@@ -126,6 +134,7 @@ export type Group =
 export const FIELDS: Record<Group, (keyof SettingsDraft)[]> = {
   model: ["modelOn", "modelName", "maxTokens", "temperature"],
   hub: ["hub"],
+  handovers: ["handovers", "maxHandovers"],
   compaction: ["compaction", "tokensMin", "tokensMax"],
   search: ["provider", "url", "key", "dropKey"],
   sandbox: [
@@ -191,6 +200,7 @@ const WHOLE_NUMBER_FIELDS = new Set<keyof SettingsDraft>([
   "replayTokens",
   "replayMinutes",
   "replayDaily",
+  "maxHandovers",
 ]);
 
 /** The efficiency pass's numbers: hidden, and never sent, while it is off. */
@@ -215,7 +225,9 @@ export function isDirty(group: Group, d: SettingsDraft, stored: TeamSettings): b
     // A reference is sent only with own: typed and left for another image, it is no change.
     (f === "ownImage" && (d.sandbox === "none" || d.roomImage !== "own")) ||
     (EFFICIENCY_NUMBER_FIELDS.has(f) && !d.efficiency) ||
-    (REPLAY_NUMBER_FIELDS.has(f) && !d.replay)
+    (REPLAY_NUMBER_FIELDS.has(f) && !d.replay) ||
+    // Hidden, and never sent, while hand-overs are off.
+    (f === "maxHandovers" && !d.handovers)
       ? false
       : f === "effSpread"
         ? spreadOf(d.effSpread) !== spreadOf(base.effSpread)

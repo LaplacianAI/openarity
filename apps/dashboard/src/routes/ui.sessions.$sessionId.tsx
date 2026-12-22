@@ -29,6 +29,8 @@ import { Composer } from "@/components/composer";
 import { ConversationView, type Surfaces } from "@/components/conversation-view";
 import { Time } from "@/components/facts";
 import { saveDownload } from "@/components/file-chip";
+import { ChainLines } from "@/components/handovers/chain-lines";
+import { useSessionChains } from "@/components/handovers/use-session-chains";
 import { isLive, RunDetail } from "@/components/run-detail";
 import { RunFeedbackControls, useCanGiveFeedback } from "@/components/run-feedback";
 import { RunSwitcher } from "@/components/run-switcher";
@@ -46,7 +48,7 @@ import { useFollowEnd } from "@/lib/follow-end";
 import { fileSize } from "@/lib/format";
 import { useFoundApp } from "@/lib/found";
 import { useMediaQuery } from "@/lib/media";
-import { atRest, type Conversation as Folded } from "@/lib/session-stream";
+import { atRest, type Conversation as Folded, handoverSignal } from "@/lib/session-stream";
 import { sessionName } from "@/lib/sessions";
 import {
   appReaderText,
@@ -393,6 +395,7 @@ function Conversation({
 }) {
   const stream = useSessionStream(teamId, sessionId);
   const c = stream.conversation;
+  const handedOver = useSessionChains(teamId, sessionId, handoverSignal(c));
   const field = openField(c);
   const attachments = useInfiniteQuery({
     queryKey: ["sessions", teamId, sessionId, "attachments"],
@@ -425,6 +428,7 @@ function Conversation({
   // access has loaded is still focused when the composer comes.
   const access = useAccess(teamId, session, me);
   const replying = access.known && access.mine && access.canWrite;
+  const canRun = access.canWrite;
   useEffect(() => {
     if (fieldId === null || fieldsSeen.has(fieldId)) return;
     if (fieldLive && !replying) return;
@@ -447,6 +451,9 @@ function Conversation({
   };
   const files = attachments.data?.pages.flatMap((p) => p.items) ?? [];
   const body = useRef<HTMLDivElement>(null);
+  // Takes the focus the chain's line held when that goes: the pane's scroller,
+  // so the arrows go on scrolling, or the whole where the page scrolls.
+  const home = useRef<HTMLDivElement>(null);
   // The scroller changes with the layout: this pane, the sheet from a tablet
   // up, or the window on a phone.
   const tablet = useMediaQuery("(min-width: 48rem)");
@@ -467,10 +474,37 @@ function Conversation({
   );
 
   return (
-    <section aria-label="Messages" className={pane ? "flex min-h-0 flex-1 flex-col" : "space-y-4"}>
+    <section
+      ref={pane ? undefined : home}
+      aria-label="Messages"
+      className={cn(
+        "focus-visible:outline-2 focus-visible:outline-ring",
+        pane ? "flex min-h-0 flex-1 flex-col" : "space-y-4",
+      )}
+    >
+      <ChainLines
+        teamId={teamId}
+        sessionId={sessionId}
+        read={handedOver}
+        canStop={canRun}
+        home={home}
+        className={
+          pane
+            ? "shrink-0 pb-3"
+            : "sticky top-12 z-10 -mx-4 bg-sheet px-4 py-2 md:top-0 md:mx-0 md:px-0"
+        }
+      />
       <div
+        ref={pane ? home : undefined}
         data-scroller={pane ? "" : undefined}
-        className={pane ? "relative min-h-0 flex-1 overflow-y-auto pr-3" : undefined}
+        // Named, as focus may land here.
+        {...(pane ? { role: "group", "aria-label": "Conversation" } : {})}
+        // The room round the turns is for their focus rings, which this would clip.
+        className={
+          pane
+            ? "relative -mt-2 -ml-2 min-h-0 flex-1 overflow-y-auto pt-2 pr-3 pb-2 pl-2 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+            : undefined
+        }
       >
         <div ref={body} className="space-y-4">
           {stream.failed !== null ? (
@@ -497,6 +531,7 @@ function Conversation({
               surfaces={surfaces}
               apps={apps}
               found={found}
+              chains={handedOver.chains}
               afterRun={(id) =>
                 // A delegate's run is not the answer; only the run a person's message got is rated.
                 feedbackOn && c.runs[id]?.parent === null && c.runs[id]?.status === "succeeded" ? (

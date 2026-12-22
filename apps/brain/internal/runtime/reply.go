@@ -158,7 +158,7 @@ func (r *replying) invoke(ctx context.Context, raw json.RawMessage) (string, err
 	}
 	// Said is sent: a hand-over that fails is told beside "Sent.", never as
 	// the reply not going out, which it did.
-	decided, handNote := r.decideHandovers(ctx, seq, text, a.HandTo)
+	decided, handNote := r.decideHandovers(ctx, seq, call, text, a.HandTo)
 	if err := r.told(ctx, seq, decided.Text, nil); err != nil {
 		return "", err
 	}

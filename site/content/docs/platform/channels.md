@@ -732,7 +732,8 @@ limit counts the hand-overs that were taken up.
 
 **The setting.** A team turns hand-overs off, or changes how many a chain
 takes (1 to 20), with `oa teams settings set <team> --handovers off` or
-`--max-handovers 8`. Off, every tag is a mention. A chain keeps the limit it
+`--max-handovers 8`, or under **Hand-overs** in the dashboard's General
+settings. Off, every tag is a mention. A chain keeps the limit it
 began with.
 
 ### Asking you something

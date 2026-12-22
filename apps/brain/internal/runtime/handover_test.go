@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
+	"github.com/LaplacianAI/openarity/sdk/stream"
 )
 
 // decider is a HandoverDecider that answers each call with decision and err.
@@ -92,6 +93,30 @@ func TestAHandoverNotRecordedIsStillDelivered(t *testing.T) {
 	}
 	if !containsSeq(f.kicked, -7) {
 		t.Errorf("kicked %v, want the hand-overs kicked", f.kicked)
+	}
+}
+
+// The handed event names the reply that made it by its call, as the said
+// event does, so a client marks the post and not another of the same run.
+func TestAHandedEventNamesItsReply(t *testing.T) {
+	t.Parallel()
+	f := handingFixture(&decider{decision: gateway.HandoverDecision{
+		Outcomes: []gateway.HandoverOutcome{{To: "ledger", State: gateway.OutcomePending, Hop: 1, Limit: 5}},
+	}})
+	if _, err := f.reply(t, `{"text":"@ledger send the reminders","hand_to":["ledger"]}`); err != nil {
+		t.Fatal(err)
+	}
+	var said, handed string
+	for _, n := range f.notes {
+		switch p := n.payload.(type) {
+		case stream.Said:
+			said = p.ToolCallID
+		case handoverEvent:
+			handed = p.Call
+		}
+	}
+	if said == "" || handed != said {
+		t.Errorf("handed names the call %q, want the said event's %q", handed, said)
 	}
 }
 

@@ -73,6 +73,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Avatar, EmptyState, LoadMore, Mono, PageHeader, StatusDot } from "@/components/ui-bits";
+import { HandoversDemo } from "@/gallery/handovers";
 import { empty, fold } from "@/lib/session-stream";
 import { appReaderText, parseSurface } from "@/lib/surface";
 import { MAX_QUERY_BYTES } from "@/lib/text";
@@ -1955,6 +1956,10 @@ export default function Gallery() {
 
       <Section title="Conversation">
         <ConversationDemo />
+      </Section>
+
+      <Section title="Hand-overs">
+        <HandoversDemo />
       </Section>
 
       <Section title="Surface">
