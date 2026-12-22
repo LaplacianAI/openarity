@@ -545,7 +545,10 @@ function handedFrame(kind: string, data: unknown): { runId: string; post: Handed
 function withPost(r: RunTurn, post: HandedPost): HandedPost[] {
   const toolCallId = post.toolCallId ?? r.told.at(-1)?.toolCallId ?? null;
   const held = post.toolCallId ? undefined : r.handed.find((h) => h.toolCallId === toolCallId);
-  const p = { toolCallId, names: [...(held?.names ?? []), ...post.names] };
+  const kept = (held?.names ?? []).filter(
+    (h) => !post.names.some((n) => n.to === h.to && n.handoverId === h.handoverId),
+  );
+  const p = { toolCallId, names: [...kept, ...post.names] };
   return [...r.handed.filter((h) => h.toolCallId !== p.toolCallId), p];
 }
 

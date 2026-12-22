@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { type RefObject, useLayoutEffect, useRef, useState } from "react";
 
 import { stopChain } from "@/api";
 import { ApiError } from "@/api/client";
@@ -59,6 +59,7 @@ export function ChainLines({
   const [stopping, setStopping] = useState<string | null>(null);
   const pressed = useRef<HTMLButtonElement | null>(null);
   const box = useRef<HTMLDivElement>(null);
+  useKeptFocus(box);
   const atWork = chains.filter((c) => c.at_work);
   const note = came && came.newest === newest ? came.words : null;
   if (atWork.length === 0 && !note && !error && !asked) return null;
@@ -67,7 +68,7 @@ export function ChainLines({
       ref={box}
       tabIndex={-1}
       data-chain-lines
-      className={cn("space-y-2 outline-hidden", className)}
+      className={cn("space-y-2 focus-visible:outline-2 focus-visible:outline-ring", className)}
     >
       {atWork.map((c) => (
         <ChainLine
@@ -110,6 +111,23 @@ export function ChainLines({
       ) : null}
     </div>
   );
+}
+
+/**
+ * Keeps the keyboard in the conversation as the lines go: focus that was in
+ * them, or on them, moves to what holds them, which takes it, rather than to
+ * the top of the page.
+ */
+function useKeptFocus(box: RefObject<HTMLDivElement | null>) {
+  const home = useRef<HTMLElement | null>(null);
+  // Read before this render's changes reach the page.
+  const inside = box.current?.contains(document.activeElement) ?? false;
+  useLayoutEffect(() => {
+    if (inside && document.activeElement === document.body) {
+      home.current?.focus({ preventScroll: true });
+    }
+    if (box.current) home.current = box.current.parentElement;
+  });
 }
 
 function ChainLine({
@@ -204,7 +222,7 @@ function AskToStop({
   teamId: string;
   sessionId: string;
   runId: string;
-  /** The chain ended by itself while this was open. */
+  /** The chain ended while this was open, by itself or by someone else's stop. */
   ended: boolean;
   onPending: (on: boolean) => void;
   onCame: (words: string) => void;
@@ -253,7 +271,7 @@ function AskToStop({
           <DialogTitle>{over ? "The chain has ended" : "Stop this chain?"}</DialogTitle>
           <DialogDescription>
             {over
-              ? "Its last run finished while this was open, so nothing is left to stop."
+              ? "Nothing of it is at work any more, so there is nothing to stop."
               : "Every run at work in it ends within 15 seconds, and nothing more is handed over. What was already sent stays sent."}
           </DialogDescription>
         </DialogHeader>

@@ -12252,7 +12252,7 @@ components:
           description: The person who stopped it, by user id; null when not stopped, or not known
         called_off:
           type: integer
-          format: int32
+          format: int64
           description: The hand-overs on their way its stop called off
         handovers:
           type: array

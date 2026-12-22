@@ -925,6 +925,8 @@ describe("what a reply handed over", () => {
       ),
     );
     expect(c.runs.r1?.handed.map((p) => p.names.map((n) => n.handoverId))).toEqual([["h1", "h2"]]);
+    const again = all(frames(handed("r1", undefined, "h1")), c);
+    expect(again.runs.r1?.handed[0]?.names.map((n) => n.handoverId)).toEqual(["h2", "h1"]);
   });
 
   it("signals each hand-over and each top-level run's change, and nothing for mentions alone", () => {

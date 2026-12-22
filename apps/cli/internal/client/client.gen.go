@@ -5860,7 +5860,7 @@ type SessionChain struct {
 	Budget int64 `json:"budget" yaml:"budget"`
 
 	// CalledOff The hand-overs on their way its stop called off
-	CalledOff int32 `json:"called_off" yaml:"called_off"`
+	CalledOff int64 `json:"called_off" yaml:"called_off"`
 
 	// Handovers Oldest first
 	Handovers []Handover         `json:"handovers" yaml:"handovers"`

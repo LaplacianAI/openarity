@@ -34,7 +34,7 @@ type chain struct {
 	// StoppedBy is the person who stopped it, null when they are not known.
 	StoppedBy *uuid.UUID `json:"stopped_by"`
 	// CalledOff is how many hand-overs on their way its stop called off.
-	CalledOff int32      `json:"called_off"`
+	CalledOff int64      `json:"called_off"`
 	Handovers []handover `json:"handovers"`
 }
 
@@ -92,7 +92,7 @@ func (h *handler) listChains(w http.ResponseWriter, r *http.Request) {
 
 func chainViews(rows []db.ListSessionChainsRow, handed []db.ListChainHandoversRow) []chain {
 	by := make(map[uuid.UUID][]handover, len(rows))
-	off := map[uuid.UUID]int32{}
+	off := map[uuid.UUID]int64{}
 	for _, ho := range handed {
 		if ho.Reason != nil && *ho.Reason == db.ReasonChainStopped {
 			off[ho.ChainID]++

@@ -151,7 +151,9 @@ function toTurn(runId: string) {
     (e) => e.dataset.turn === runId,
   );
   if (!el) return;
-  el.style.scrollMarginTop = `${coveredAtTop() + CLEAR_PX}px`;
+  // With no line over the conversation, the turn's own margin clears the header.
+  const covered = coveredAtTop();
+  el.style.scrollMarginTop = covered > 0 ? `${covered + CLEAR_PX}px` : "";
   const still = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
   markFound(el, { smooth: !still, block: "start" });
   if (!el.hasAttribute("tabindex")) el.tabIndex = -1;

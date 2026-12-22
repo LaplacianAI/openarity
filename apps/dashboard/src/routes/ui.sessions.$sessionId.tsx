@@ -471,7 +471,15 @@ function Conversation({
   );
 
   return (
-    <section aria-label="Messages" className={pane ? "flex min-h-0 flex-1 flex-col" : "space-y-4"}>
+    <section
+      aria-label="Messages"
+      // Takes the focus the chain's line held when that goes.
+      tabIndex={-1}
+      className={cn(
+        "focus-visible:outline-2 focus-visible:outline-ring",
+        pane ? "flex min-h-0 flex-1 flex-col" : "space-y-4",
+      )}
+    >
       <ChainLines
         teamId={teamId}
         sessionId={sessionId}

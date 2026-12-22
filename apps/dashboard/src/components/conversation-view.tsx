@@ -472,7 +472,8 @@ function RunTurnView({
       ref={at}
       data-turn={run.id}
       data-status={run.status}
-      className="space-y-2 outline-hidden data-found:rounded-lg"
+      // Stops clear of the phone's header; under a chain's line, the jump makes more room.
+      className="scroll-mt-14 space-y-2 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring data-found:rounded-lg md:scroll-mt-2"
     >
       <StartedBy trigger={(row ?? own)?.trigger} teamId={teamId} />
       <div

@@ -241,6 +241,32 @@ describe("a mark under a reply", () => {
     expect(screen.queryByText(/could not be read/)).toBeNull();
   });
 
+  it("keeps saying so, its button under the finger, while it is read again", async () => {
+    let reading = 0;
+    let answer = () => {};
+    open({
+      more: {
+        [CHAINS]: () => {
+          reading += 1;
+          return reading < 3
+            ? { status: 500, text: "the store is away" }
+            : new Promise((r) => {
+                answer = () => r({ body: { items: [chain()] } });
+              });
+        },
+      },
+    });
+    const again = await screen.findByRole("button", { name: "Try again" });
+    await waitFor(() => expect(reading).toBe(2));
+    await userEvent.click(again);
+    await waitFor(() => expect(reading).toBe(3));
+    expect(again).toBeInTheDocument();
+    expect(again).toHaveFocus();
+    answer();
+    await line();
+    expect(screen.queryByText(/could not be read/)).toBeNull();
+  });
+
   it.each([
     [403, 0],
     [500, 1],
@@ -266,6 +292,8 @@ it("says on the receiving turn who handed it over, and goes to that turn", async
   expect(went.mock.contexts[0]).toBe(await turn(SCOUT));
   // The keyboard goes where the eye was taken.
   expect(await turn(SCOUT)).toHaveFocus();
+  // Nothing stays over the turns here, so each keeps its own room under the header.
+  expect((await turn(SCOUT)).style.scrollMarginTop).toBe("");
 });
 
 it("names who handed over without a way there when that turn is not in the conversation", async () => {
@@ -423,6 +451,17 @@ describe("Stop chain", () => {
     await userEvent.click(now.getAllByRole("button", { name: "Close" })[0] as HTMLElement);
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(stops(seen)).toHaveLength(0);
+  });
+
+  it("keeps focus in the conversation when the line goes with its chain", async () => {
+    let over = false;
+    const { push } = open({ chains: () => [chain({ at_work: !over, stoppable: !over })] });
+    await press();
+    over = true;
+    push(ended(LEDGER));
+    const now = within(await screen.findByRole("dialog", { name: "The chain has ended" }));
+    await userEvent.click(now.getAllByRole("button", { name: "Close" })[0] as HTMLElement);
+    await waitFor(() => expect(screen.getByRole("region", { name: "Messages" })).toHaveFocus());
   });
 
   it("gives focus back to the button it was asked from", async () => {

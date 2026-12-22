@@ -9,8 +9,8 @@ import { shortPath } from "@/lib/handovers";
  * of a long one, which its place then names to a pointer and to the keyboard.
  */
 export function AgentPath({ path, short = false }: { path: readonly string[]; short?: boolean }) {
-  const shown = short ? shortPath(path) : path;
-  const gap = shown.indexOf(null as never);
+  const shown: readonly (string | null)[] = short ? shortPath(path) : path;
+  const gap = shown.indexOf(null);
   const left = gap < 0 ? [] : path.slice(gap, path.length - (shown.length - gap - 1));
   return (
     <span className="inline-flex min-w-0 max-w-full flex-wrap items-center gap-x-1">

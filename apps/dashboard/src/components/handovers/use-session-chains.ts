@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 
 import { listSessionChains } from "@/api";
 import { isRefusal } from "@/api/client";
@@ -20,7 +20,7 @@ export const chainsKey = (teamId: string, sessionId: string) => [
 export type ChainsRead = {
   /** As last read; empty until they are. */
   chains: SessionChain[];
-  /** Why the last read failed; null when it did not. */
+  /** Why the last read that ended failed, kept while another is on its way; null when it did not. */
   error: Error | null;
   retry: () => void;
 };
@@ -48,9 +48,15 @@ export function useSessionChains(teamId: string, sessionId: string, signal: stri
     const t = setTimeout(() => void refetch(), SETTLES_MS);
     return () => clearTimeout(t);
   }, [signal, refetch]);
+  // Reading again after a first read that failed starts the query over, its
+  // error gone until that one ends too: what is said of it would blink.
+  const failed = useRef<{ of: string; error: Error } | null>(null);
+  const of = `${teamId}/${sessionId}`;
+  if (query.error) failed.current = { of, error: query.error };
+  else if (query.isSuccess || failed.current?.of !== of) failed.current = null;
   return {
     chains: query.data?.items ?? NO_CHAINS,
-    error: signal === "" ? null : query.error,
+    error: signal === "" ? null : (failed.current?.error ?? null),
     retry: () => void refetch(),
   };
 }
