@@ -59,13 +59,19 @@ const (
 	// bytesPerToken is how a side request's input is counted before it is
 	// sent, and requestTokens what its system and framing add.
 	bytesPerToken = 3
-	requestTokens = 200
+	requestTokens = 300
 
-	// asideSystem says nothing of this request having no tools, as
-	// openSystem does not.
-	asideSystem = "You are %s, an agent in the middle of a task. Your work goes on apart from this message, and you " +
-		"cannot stop it: here, only answer the person, briefly and truthfully, from the record of your work below. " +
-		"Never say that you lack tools or access unless that record shows it."
+	// besidePlain ends the system prompt of each request beside the loop:
+	// what the model writes is posted as it is, a call written out included.
+	besidePlain = "Write plain words only: no code, no markup, no written-out calls."
+
+	// asideSystem does not mention that this request has no tools, for
+	// openSystem's reason. The record names the calls made, not how they
+	// went, so the model may not guess at access either way.
+	asideSystem = "You are %s, an agent in the middle of a task. Your work goes on apart from this message, and " +
+		"reads what they wrote after this: here, only answer the person, briefly and truthfully, from the record " +
+		"of your work below. Do not say that you have or lack a tool or access unless that record shows it: " +
+		"if it does not, say you cannot tell yet. " + besidePlain
 	asideAsk = "They wrote this while you are busy. Answer them now in two or three sentences, from what is " +
 		"above only: say what is happening. Do not promise what you have not done, and do not ask them anything."
 	// asideAnswered is what the loop reads after a message answered beside

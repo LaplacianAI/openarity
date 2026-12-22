@@ -31,10 +31,12 @@ const (
 	// no side answer, as CountRunAsides counts asidePrefix's only.
 	openCall = "opening"
 
-	// openSystem says nothing of this request having no tools: told so, a
-	// model told its person that it had none, as its run used them.
+	// openSystem does not mention that this request has no tools: a model
+	// given that line told the person it had no tools while its run was
+	// using them. Nor can it see which tools the run has, so it names none.
 	openSystem = "You are %s, an agent about to start a task. Your work on it runs apart from this message: " +
-		"here, only tell the person, in one line, what you are about to do. Never say that you lack tools or access."
+		"here, only tell the person, in one line, what you are about to do. Say nothing about which tools or " +
+		"access you have or lack, and name no action you cannot be sure you can take. " + besidePlain
 	openAsk = "In one line, tell them what you will do first, as a plan (\"I'll start by…\"). Do not answer " +
 		"the task, promise a result, or ask them anything."
 	// openSent is the note the loop reads once the opening has gone, and

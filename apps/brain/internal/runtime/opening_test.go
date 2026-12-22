@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -19,14 +20,36 @@ const openingText = "I'll start by looking up order 4411's charges."
 
 func notHeard() bool { return false }
 
-// saysNothingOfHavingNoTools fails when a request beside the loop tells its
-// model it has no tools, or does not tell it to say no such thing: the
-// person reads the answer as the run's, which has them.
-func saysNothingOfHavingNoTools(t *testing.T, req agent.Request) {
+// noTools is a prompt telling its model that it has no tools, in the usual words.
+var noTools = regexp.MustCompile(`(?i)(no|without|not have|lack any) (any )?tools`)
+
+// keepsToWhatItKnows fails when a request beside the loop tells its model it
+// has no tools, or lacks one of rules or besidePlain: the person reads the
+// answer as the run's, which has tools this request cannot see.
+func keepsToWhatItKnows(t *testing.T, req agent.Request, rules ...string) {
 	t.Helper()
 	system := req.System[0].Text
-	if strings.Contains(system, "no tools") || !strings.Contains(system, "Never say that you lack tools") {
-		t.Errorf("the model may tell the person it has no tools:\n%s", system)
+	if said := noTools.FindString(system); said != "" {
+		t.Errorf("the model is told %q:\n%s", said, system)
+	}
+	for _, rule := range append(rules, besidePlain) {
+		if !strings.Contains(system, rule) {
+			t.Errorf("the model is not told %q:\n%s", rule, system)
+		}
+	}
+}
+
+// What the budget counts for a side request's system and framing covers them.
+func TestRequestTokensCoverThePromptsBesideTheLoop(t *testing.T) {
+	t.Parallel()
+
+	for name, framing := range map[string]string{
+		"opening":     openSystem + openPrompt("", nil),
+		"side answer": asideSystem + asidePrompt("", nil, nil),
+	} {
+		if got := len(framing) / bytesPerToken; got > requestTokens {
+			t.Errorf("the %s's system and framing are %d tokens, over the %d counted", name, got, requestTokens)
+		}
 	}
 }
 
@@ -54,7 +77,8 @@ func TestTheOpeningIsSaidPostedAndNotedToTheLoop(t *testing.T) {
 	if len(req.Tools) != 0 || req.Model.MaxTokens != openMaxTokens {
 		t.Errorf("tools %d, max tokens %d; want none and %d", len(req.Tools), req.Model.MaxTokens, openMaxTokens)
 	}
-	saysNothingOfHavingNoTools(t, req)
+	keepsToWhatItKnows(t, req, "Say nothing about which tools or access you have or lack",
+		"name no action you cannot be sure you can take")
 	prompt := textOf(req.Messages)
 	for _, want := range []string{"They: Find the duplicate charges this week.", "You: Two: orders 4411 and 4420.", f.a.run.Input, "I'll start by"} {
 		if !strings.Contains(prompt, want) {
