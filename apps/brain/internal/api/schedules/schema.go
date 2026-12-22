@@ -109,8 +109,8 @@ type schedule struct {
 	Hub       bool       `json:"hub"`
 	Target    target     `json:"target"`
 	SessionID uuid.UUID  `json:"session_id"`
-	// EarlierSessionID is its own conversation, holding its runs from
-	// before they ran in its chat.
+	// EarlierSessionID is its own conversation, while it still holds runs
+	// from before they ran in its chat (those not moved into it).
 	EarlierSessionID *uuid.UUID  `json:"earlier_session_id,omitempty"`
 	Status           string      `json:"status"`
 	PausedReason     *string     `json:"paused_reason,omitempty"`

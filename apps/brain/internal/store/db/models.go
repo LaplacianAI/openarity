@@ -1001,6 +1001,13 @@ type TeamSetting struct {
 	MaxHandovers                  int32
 }
 
+type TriggerMove struct {
+	Kind        string
+	ID          uuid.UUID
+	FromSession uuid.UUID
+	ToSession   uuid.UUID
+}
+
 type User struct {
 	ID           uuid.UUID
 	Issuer       string
