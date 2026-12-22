@@ -302,6 +302,11 @@ describe("a mark under a reply", () => {
     await userEvent.click(again);
     await new Promise((r) => setTimeout(r, 50));
     expect(reads(seen)).toBe(before + 1);
+    // What happens meanwhile reads it anew: that read is still on its way.
+    push(began("later", "Scout"));
+    await waitFor(() => expect(reads(seen)).toBe(before + 2));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(again).toHaveTextContent("Trying again…");
   });
 
   it.each([
@@ -522,6 +527,7 @@ describe("Stop chain", () => {
     const now = within(await screen.findByRole("dialog", { name: "The chain has ended" }));
     await userEvent.click(now.getAllByRole("button", { name: "Close" })[0] as HTMLElement);
     await waitFor(() => expect(scroller()).toHaveFocus());
+    expect(scroller()).toHaveAccessibleName("Conversation");
   });
 
   it("leaves focus free when what is written is clicked", async () => {

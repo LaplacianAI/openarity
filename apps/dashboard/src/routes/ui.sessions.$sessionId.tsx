@@ -497,10 +497,12 @@ function Conversation({
       <div
         ref={pane ? home : undefined}
         data-scroller={pane ? "" : undefined}
-        // The room on the left is for a turn's focus ring, which this would clip.
+        // Named, as focus may land here.
+        {...(pane ? { role: "group", "aria-label": "Conversation" } : {})}
+        // The room round the turns is for their focus rings, which this would clip.
         className={
           pane
-            ? "relative -ml-2 min-h-0 flex-1 overflow-y-auto pr-3 pl-2 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+            ? "relative -mt-2 -ml-2 min-h-0 flex-1 overflow-y-auto pt-2 pr-3 pb-2 pl-2 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
             : undefined
         }
       >

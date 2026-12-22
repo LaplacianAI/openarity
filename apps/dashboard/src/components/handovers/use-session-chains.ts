@@ -44,7 +44,7 @@ export function useSessionChains(teamId: string, sessionId: string, signal: stri
       return wanted ? AT_WORK_EVERY_MS : false;
     },
   });
-  const { refetch } = query;
+  const { refetch, isFetching } = query;
   useEffect(() => {
     if (signal === "") return;
     const t = setTimeout(() => void refetch(), SETTLES_MS);
@@ -57,15 +57,20 @@ export function useSessionChains(teamId: string, sessionId: string, signal: stri
   const kept = query.isSuccess || last?.of !== of ? null : last.error;
   const error = query.error ?? kept;
   if (error !== (last?.error ?? null)) setLast(error && { of, error });
-  const [retrying, setRetrying] = useState(false);
+  // The conversation a retry was asked in, until no read of it is on its way:
+  // a signal's read may take the place of the one asked for.
+  const [asked, setAsked] = useState<string | null>(null);
+  useEffect(() => {
+    if (!isFetching) setAsked(null);
+  }, [isFetching]);
   return {
     chains: query.data?.items ?? NO_CHAINS,
     error: signal === "" ? null : error,
     retry: () => {
-      setRetrying(true);
-      void refetch().finally(() => setRetrying(false));
+      setAsked(of);
+      void refetch();
     },
-    retrying,
+    retrying: asked === of && isFetching,
   };
 }
 
