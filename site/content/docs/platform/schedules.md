@@ -74,17 +74,19 @@ In a chat or your direct messages, its runs are part of that chat's
 conversation, so when you reply to what it posted, the agent answering you has
 read it. If its agent is still at work in the chat when it is due, it waits:
 it starts late, once the agent is done, within its grace, and is skipped after
-that; a catch-up already past its grace is skipped at once. A watcher keeps the change until the agent is done. Another agent
-at work in the chat does not hold it up. In the API, a run a schedule or
-watcher started says which one, by name, to anyone who can read the run; a run
-it handed work to does not. A Slack
-channel's top level has no conversation of its own (each post starts a
-thread), so a schedule posting there keeps its own. Runs from before a
-schedule answered in its chat's conversation were moved into the chat, after
-its newest messages, each keeping its time. Any that could not move then stay
-in its own conversation, which the API gives as its earlier runs: its run or
-a message was still waiting for an agent, its chat was closed or busy past a
-second try, or moving it would have left something behind.
+that; a catch-up already past its grace is skipped at once. A watcher keeps
+the change until the agent is done. Another agent at work in the chat does not
+hold it up. In the API, a run a schedule or watcher started says which one, by
+name, to anyone who can read the run; a run it handed work to does not. A
+Slack channel's top level has no conversation of its own (each post starts a
+thread), so a schedule posting there keeps its own.
+
+Runs from before a schedule answered in its chat's conversation were moved
+into the chat, after its newest messages, each keeping its time. Some could
+not move then and stay in the schedule's own conversation, which the API gives
+as its earlier runs: a run was still at work, a message was waiting for an
+agent, the chat was closed, changed or busy, or moving them would have left
+something behind.
 
 ## A watcher
 

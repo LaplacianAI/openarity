@@ -308,17 +308,20 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
     (Telegram, WhatsApp); on Slack each post starts a thread, so it keeps its
     own. Its own conversation stays. The runs it held from before were
     moved into the chat once (migration 20261231094600, *user*,
-    2026-12-22): their rows, renumbered after the chat's newest, so they
-    read as the newest with their own times and no reader's place moves;
-    their transcripts are not touched, as the chat's never read them.
-    `earlier_session_id` names one whose runs could not move: a run at work
-    then, a message waiting for an agent, its chat closed or changed, its
-    conversations held by another transaction (tried once more at the end of
-    the migration) or their rows held past 5 s, or a row the move would have
-    left behind. Those are not tried again: a migration runs once. Conversation memories and
-    memory requests move with them, so the chat's own reads them. A fired run there is still a
-    fired run though it shares the conversation (`run_fired`: its fire or
-    check names it, or a hand-over from a fired tree started it): it tells
+    2026-12-22), with their events, posts, replies, files, questions, room
+    waits and memory requests, and the conversation's messages, chains,
+    hand-overs, memories and memory proposals. They are numbered after the
+    chat's newest row, so they read as the newest with their own times and
+    no reader's place moves; several into one chat land one after another,
+    by own conversation. Grants, bots and builder proposals are the own
+    conversation's and stay, and transcripts are not touched, as the chat's
+    never read them. A conversation moves whole or stays whole:
+    `earlier_session_id` names one that stayed, for a run at work then, a
+    message waiting for an agent, its chat closed or changed, rows another
+    transaction held past 5 s, or a row the move would have left behind. A
+    migration runs once, so those are not tried again. A fired run there is
+    still a fired run though it shares the conversation (`run_fired`: its
+    fire or check names it, or a hand-over from a fired tree started it): it tells
     nobody mid-run, quotes no message, makes no schedules, keeps no one's own
     memory, and its question is its maker's to answer. Its follow-up,
     answering what a person wrote meanwhile, is no fired run; it runs as the

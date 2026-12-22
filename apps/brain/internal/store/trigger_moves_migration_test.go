@@ -4,8 +4,10 @@ import (
 	"context"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/pressly/goose/v3"
 )
 
@@ -13,6 +15,13 @@ import (
 const (
 	runFired           = 20261231094500
 	earlierTriggerRuns = 20261231094600
+)
+
+// The migration takes own conversations in id order: a world's first is taken
+// before a second.
+var (
+	firstOwn  = uuid.MustParse("00000000-0000-4000-8000-000000000001")
+	secondOwn = uuid.MustParse("ffffffff-ffff-4fff-8fff-ffffffffffff")
 )
 
 // moveWorld is a team with a Slack DM where its maker wrote and a run of
@@ -44,11 +53,7 @@ func newMoveWorld(t *testing.T) moveWorld {
 		VALUES ($1, $2, 'D0DM', 'direct', $3) RETURNING id`, w.team, w.slack, w.user)
 	w.dmMessage = w.message(t, w.dm, "m1", "hello")
 	w.dmRun = w.run(t, w.dm, "hello", "succeeded")
-	w.schedule = scalar[uuid.UUID](t, s, `INSERT INTO schedules (id, team_id, name, objective, kind, rule, anchor, timezone,
-		status, next_fire_at, hub, created_by, target)
-		VALUES (gen_random_uuid(), $1, 'plan', 'Plan.', 'every', '1h', now(), 'UTC', 'active', now() + interval '1 hour',
-		        true, $2, 'chat') RETURNING id`, w.team, w.user)
-	w.own = w.ownOf(t, "schedule_id", w.schedule)
+	w.schedule, w.own = w.scheduleInDM(t, "plan", firstOwn)
 	w.ownRun = w.run(t, w.own, "Plan.", "succeeded")
 	file := scalar[uuid.UUID](t, s, `INSERT INTO attachments (object_key, media_type, size_bytes, filename, session_id, team_id, run_id, tool, call_id)
 		VALUES ('k', 'text/plain', 1, 'plan.txt', $1, $2, $3, 'Write', 'c1') RETURNING id`, w.own, w.team, w.ownRun)
@@ -59,11 +64,23 @@ func newMoveWorld(t *testing.T) moveWorld {
 	return w
 }
 
-// ownOf is the own conversation of a schedule or watcher (column) in the DM.
-func (w moveWorld) ownOf(t *testing.T, column string, id uuid.UUID) uuid.UUID {
+// scheduleInDM is a schedule answering in the DM and its own conversation,
+// whose id is own.
+func (w moveWorld) scheduleInDM(t *testing.T, name string, own uuid.UUID) (schedule, session uuid.UUID) {
 	t.Helper()
-	return scalar[uuid.UUID](t, w.s, `INSERT INTO sessions (team_id, channel_id, provider_ref, kind, user_id, `+column+`)
-		VALUES ($1, $2, 'D0DM', 'direct', $3, $4) RETURNING id`, w.team, w.slack, w.user, id)
+	schedule = scalar[uuid.UUID](t, w.s, `INSERT INTO schedules (id, team_id, name, objective, kind, rule, anchor, timezone,
+		status, next_fire_at, hub, created_by, target)
+		VALUES (gen_random_uuid(), $1, $2, 'Plan.', 'every', '1h', now(), 'UTC', 'active', now() + interval '1 hour',
+		        true, $3, 'chat') RETURNING id`, w.team, name, w.user)
+	return schedule, w.ownOf(t, "schedule_id", schedule, own)
+}
+
+// ownOf is the own conversation, with id own, of a schedule or watcher
+// (column) in the DM.
+func (w moveWorld) ownOf(t *testing.T, column string, trigger, own uuid.UUID) uuid.UUID {
+	t.Helper()
+	return scalar[uuid.UUID](t, w.s, `INSERT INTO sessions (id, team_id, channel_id, provider_ref, kind, user_id, `+column+`)
+		VALUES ($1, $2, $3, 'D0DM', 'direct', $4, $5) RETURNING id`, own, w.team, w.slack, w.user, trigger)
 }
 
 func (w moveWorld) message(t *testing.T, session uuid.UUID, ext, text string) uuid.UUID {
@@ -109,8 +126,8 @@ func (w moveWorld) down(t *testing.T) {
 	}
 }
 
-// in is how many of table's rows are in session.
-func (w moveWorld) in(t *testing.T, table string, session uuid.UUID) int {
+// countIn is how many of table's rows are in session.
+func (w moveWorld) countIn(t *testing.T, table string, session uuid.UUID) int {
 	t.Helper()
 	return scalar[int](t, w.s, `SELECT count(*)::int FROM `+table+` WHERE session_id = $1`, session)
 }
@@ -125,12 +142,13 @@ func (w moveWorld) top(t *testing.T, session uuid.UUID) int64 {
 	return scalar[int64](t, w.s, `SELECT event_seq FROM sessions WHERE id = $1`, session)
 }
 
-// kept is whether the own conversation still holds everything it held.
-func (w moveWorld) kept(t *testing.T, own uuid.UUID, runs int) {
+// holdsWhole checks that own holds this many runs made by run, each with its
+// two events and its post.
+func (w moveWorld) holdsWhole(t *testing.T, own uuid.UUID, runs int) {
 	t.Helper()
-	if n := w.in(t, "runs", own); n != runs || w.in(t, "run_events", own) != 2*runs || w.in(t, "posts", own) != runs {
+	if n := w.countIn(t, "runs", own); n != runs || w.countIn(t, "run_events", own) != 2*runs || w.countIn(t, "posts", own) != runs {
 		t.Errorf("own conversation holds %d runs, %d events, %d posts; want %d runs kept whole",
-			n, w.in(t, "run_events", own), w.in(t, "posts", own), runs)
+			n, w.countIn(t, "run_events", own), w.countIn(t, "posts", own), runs)
 	}
 }
 
@@ -138,6 +156,7 @@ func (w moveWorld) kept(t *testing.T, own uuid.UUID, runs int) {
 // DM's newest row; the DM's own rows and the transcript are untouched; the
 // stream numbers on after it. Each case starts from a fresh world.
 func TestEarlierTriggerRunsMoveIntoTheChat(t *testing.T) {
+	t.Parallel()
 	type moved struct {
 		w           moveWorld
 		top, ownTop int64
@@ -150,14 +169,16 @@ func TestEarlierTriggerRunsMoveIntoTheChat(t *testing.T) {
 		return m
 	}
 	t.Run("nothing stays in the own conversation", func(t *testing.T) {
+		t.Parallel()
 		m := setup(t)
 		for _, table := range []string{"runs", "run_events", "posts", "replies", "attachments"} {
-			if n := m.w.in(t, table, m.w.own); n != 0 {
+			if n := m.w.countIn(t, table, m.w.own); n != 0 {
 				t.Errorf("%d %s left, want none", n, table)
 			}
 		}
 	})
 	t.Run("numbered after the chat's newest", func(t *testing.T) {
+		t.Parallel()
 		m := setup(t)
 		if got := m.w.seqs(t, m.w.ownRun); !slices.Equal(got, []int64{m.top + 1, m.top + 2}) {
 			t.Errorf("moved events %v, want [%d %d]", got, m.top+1, m.top+2)
@@ -170,18 +191,21 @@ func TestEarlierTriggerRunsMoveIntoTheChat(t *testing.T) {
 		}
 	})
 	t.Run("the chat's own rows keep their numbers", func(t *testing.T) {
+		t.Parallel()
 		m := setup(t)
 		if got := m.w.seqs(t, m.w.dmRun); !slices.Equal(got, m.dmSeqs) {
 			t.Errorf("%v → %v", m.dmSeqs, got)
 		}
 	})
 	t.Run("the transcript is kept", func(t *testing.T) {
+		t.Parallel()
 		m := setup(t)
 		if got := scalar[string](t, m.w.s, `SELECT transcript FROM runs WHERE id = $1`, m.w.ownRun); got != "session:"+m.w.own.String() {
 			t.Errorf("transcript %q", got)
 		}
 	})
 	t.Run("the stream numbers on after it", func(t *testing.T) {
+		t.Parallel()
 		m := setup(t)
 		id := m.w.message(t, m.w.dm, "m2", "thanks")
 		if got := scalar[int64](t, m.w.s, `SELECT session_seq FROM messages WHERE id = $1`, id); got != m.top+3 {
@@ -189,27 +213,29 @@ func TestEarlierTriggerRunsMoveIntoTheChat(t *testing.T) {
 		}
 	})
 	t.Run("the schedule names no earlier conversation", func(t *testing.T) {
+		t.Parallel()
 		m := setup(t)
 		if n := scalar[int](t, m.w.s, `SELECT count(*)::int FROM runs WHERE session_id = $1`, m.w.own); n != 0 {
 			t.Errorf("own conversation holds %d runs: earlier_session_id would still name it", n)
 		}
 	})
 	t.Run("down puts it back after its own and leaves what the chat gained", func(t *testing.T) {
+		t.Parallel()
 		m := setup(t)
 		w := m.w
 		gained := w.run(t, w.dm, "later", "succeeded")
 		w.message(t, w.dm, "m2", "thanks")
 		top := w.top(t, w.dm)
 		w.down(t)
-		w.kept(t, w.own, 1)
-		if w.in(t, "replies", w.own) != 2 || w.in(t, "attachments", w.own) != 1 {
-			t.Errorf("replies %d, files %d back; want 2 and 1", w.in(t, "replies", w.own), w.in(t, "attachments", w.own))
+		w.holdsWhole(t, w.own, 1)
+		if w.countIn(t, "replies", w.own) != 2 || w.countIn(t, "attachments", w.own) != 1 {
+			t.Errorf("replies %d, files %d back; want 2 and 1", w.countIn(t, "replies", w.own), w.countIn(t, "attachments", w.own))
 		}
 		if got := w.seqs(t, w.ownRun); !slices.Equal(got, []int64{m.ownTop + 1, m.ownTop + 2}) {
 			t.Errorf("events back as %v, want after the own conversation's %d", got, m.ownTop)
 		}
-		if n := w.in(t, "runs", w.dm); n != 2 || w.in(t, "messages", w.dm) != 2 || w.in(t, "posts", w.dm) != 2 {
-			t.Errorf("DM %d runs, %d messages; want its own two runs and both messages", n, w.in(t, "messages", w.dm))
+		if n := w.countIn(t, "runs", w.dm); n != 2 || w.countIn(t, "messages", w.dm) != 2 || w.countIn(t, "posts", w.dm) != 2 {
+			t.Errorf("DM %d runs, %d messages; want its own two runs and both messages", n, w.countIn(t, "messages", w.dm))
 		}
 		if got := w.seqs(t, gained); got[1] > top || w.top(t, w.dm) != top {
 			t.Errorf("the chat's later run %v, counter %d; want both as they were (%d)", got, w.top(t, w.dm), top)
@@ -219,11 +245,20 @@ func TestEarlierTriggerRunsMoveIntoTheChat(t *testing.T) {
 		}
 	})
 	t.Run("up again moves it again", func(t *testing.T) {
+		t.Parallel()
 		m := setup(t)
 		m.w.down(t)
 		m.w.up(t)
-		if n := m.w.in(t, "runs", m.w.own); n != 0 {
+		if n := m.w.countIn(t, "runs", m.w.own); n != 0 {
 			t.Errorf("%d runs left", n)
+		}
+		// The numbers Up gave first stay used: a reader may hold them.
+		if got := m.w.seqs(t, m.w.ownRun); !slices.Equal(got, []int64{m.top + 3, m.top + 4}) || m.w.top(t, m.w.dm) != m.top+4 {
+			t.Errorf("moved again as %v, counter %d; want [%d %d]", got, m.w.top(t, m.w.dm), m.top+3, m.top+4)
+		}
+		if n := scalar[int](t, m.w.s, `SELECT count(*)::int FROM trigger_moves WHERE id = $1 AND from_session = $2 AND to_session = $3`,
+			m.w.ownRun, m.w.own, m.w.dm); n != 1 {
+			t.Errorf("the run's move recorded %d times, want once", n)
 		}
 	})
 }
@@ -232,6 +267,7 @@ func TestEarlierTriggerRunsMoveIntoTheChat(t *testing.T) {
 // message from before the stream, move in their own order, the numbered ones
 // numbered on from the chat's newest and the rest left unnumbered.
 func TestEarlierTriggerRunsKeepTheirOrder(t *testing.T) {
+	t.Parallel()
 	w := newMoveWorld(t)
 	second := w.run(t, w.own, "again", "succeeded")
 	note := w.message(t, w.own, "m5", "a note")
@@ -266,35 +302,35 @@ func TestEarlierTriggerRunsKeepTheirOrder(t *testing.T) {
 }
 
 // A watcher's earlier runs move as a schedule's do, and two own
-// conversations into one chat land one after the other with unique numbers;
+// conversations into one chat land one after the other, the lower id first;
 // Down sends each back to its own.
 func TestEarlierTriggerRunsOfTwoTriggersShareTheChat(t *testing.T) {
+	t.Parallel()
 	w := newMoveWorld(t)
 	watcher := scalar[uuid.UUID](t, w.s, `INSERT INTO watchers (id, team_id, name, objective, source, status, hub, created_by, target,
 		hook_id, cooldown_seconds)
 		VALUES (gen_random_uuid(), $1, 'releases', 'Tell me.', 'webhook', 'active', true, $2, 'chat',
 		        'hook0123456789abcdef', 0) RETURNING id`, w.team, w.user)
-	wOwn := w.ownOf(t, "watcher_id", watcher)
+	wOwn := w.ownOf(t, "watcher_id", watcher, secondOwn)
 	wRun := w.run(t, wOwn, "v1", "succeeded")
 	top := w.top(t, w.dm)
 	w.up(t)
-	all := append(w.seqs(t, w.ownRun), w.seqs(t, wRun)...)
-	slices.Sort(all)
-	if want := []int64{top + 1, top + 2, top + 3, top + 4}; !slices.Equal(all, want) {
-		t.Errorf("moved numbers %v, want %v", all, want)
+	if a, b := w.seqs(t, w.ownRun), w.seqs(t, wRun); !slices.Equal(a, []int64{top + 1, top + 2}) || !slices.Equal(b, []int64{top + 3, top + 4}) {
+		t.Errorf("moved numbers %v then %v, want %d to %d, the lower own id first", a, b, top+1, top+4)
 	}
-	if w.in(t, "runs", wOwn) != 0 || w.in(t, "runs", w.own) != 0 {
+	if w.countIn(t, "runs", wOwn) != 0 || w.countIn(t, "runs", w.own) != 0 {
 		t.Error("a trigger's runs stayed behind")
 	}
 	w.down(t)
-	w.kept(t, w.own, 1)
-	w.kept(t, wOwn, 1)
+	w.holdsWhole(t, w.own, 1)
+	w.holdsWhole(t, wOwn, 1)
 }
 
 // What belongs to a moved run moves with it: its question, room wait and
 // memory request, and the own conversation's chain and conversation memory;
 // and back again on Down.
 func TestEarlierTriggerRunsTakeWhatIsTheirs(t *testing.T) {
+	t.Parallel()
 	w := newMoveWorld(t)
 	w.exec(t, `INSERT INTO questions (team_id, run_id, root_run_id, session_id, call_id, question, expires_at, status, answer, ended_at)
 		VALUES ($1, $2, $2, $3, 'q1', 'Publish?', now(), 'answered', 'yes', now())`, w.team, w.ownRun, w.own)
@@ -312,20 +348,21 @@ func TestEarlierTriggerRunsTakeWhatIsTheirs(t *testing.T) {
 	tables := []string{"questions", "room_waits", "memory_requests", "memories", "chains", "handovers"}
 	w.up(t)
 	for _, table := range tables {
-		if w.in(t, table, w.own) != 0 || w.in(t, table, w.dm) != 1 {
-			t.Errorf("%s: %d left, %d in the chat; want it moved", table, w.in(t, table, w.own), w.in(t, table, w.dm))
+		if w.countIn(t, table, w.own) != 0 || w.countIn(t, table, w.dm) != 1 {
+			t.Errorf("%s: %d left, %d in the chat; want it moved", table, w.countIn(t, table, w.own), w.countIn(t, table, w.dm))
 		}
 	}
 	w.down(t)
 	for _, table := range tables {
-		if w.in(t, table, w.own) != 1 || w.in(t, table, w.dm) != 0 {
-			t.Errorf("%s after Down: %d back, %d in the chat", table, w.in(t, table, w.own), w.in(t, table, w.dm))
+		if w.countIn(t, table, w.own) != 1 || w.countIn(t, table, w.dm) != 0 {
+			t.Errorf("%s after Down: %d back, %d in the chat", table, w.countIn(t, table, w.own), w.countIn(t, table, w.dm))
 		}
 	}
 }
 
 // A conversation that cannot move whole is left as it was.
 func TestEarlierTriggerRunsStayWhereTheyCannotMove(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		setup func(t *testing.T, w moveWorld)
@@ -360,16 +397,17 @@ func TestEarlierTriggerRunsStayWhereTheyCannotMove(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			w := newMoveWorld(t)
 			tc.setup(t, w)
-			runs := w.in(t, "runs", w.own)
-			dmRuns, dmTop := w.in(t, "runs", w.dm), w.top(t, w.dm)
+			runs := w.countIn(t, "runs", w.own)
+			dmRuns, dmTop := w.countIn(t, "runs", w.dm), w.top(t, w.dm)
 			w.up(t)
-			if n := w.in(t, "runs", w.own); n != runs {
+			if n := w.countIn(t, "runs", w.own); n != runs {
 				t.Errorf("%d runs left of %d, want all kept", n, runs)
 			}
-			if w.in(t, "runs", w.dm) != dmRuns || w.top(t, w.dm) != dmTop {
-				t.Errorf("the chat changed: %d runs, counter %d", w.in(t, "runs", w.dm), w.top(t, w.dm))
+			if w.countIn(t, "runs", w.dm) != dmRuns || w.top(t, w.dm) != dmTop {
+				t.Errorf("the chat changed: %d runs, counter %d", w.countIn(t, "runs", w.dm), w.top(t, w.dm))
 			}
 			if n := scalar[int](t, w.s, `SELECT count(*)::int FROM trigger_moves`); n != 0 {
 				t.Errorf("%d moves recorded, want none", n)
@@ -381,123 +419,251 @@ func TestEarlierTriggerRunsStayWhereTheyCannotMove(t *testing.T) {
 // Down forgets a pair whose own conversation has gone since, and moves the
 // rest back.
 func TestEarlierTriggerRunsDownForgetsAGoneConversation(t *testing.T) {
+	t.Parallel()
 	w := newMoveWorld(t)
-	other := scalar[uuid.UUID](t, w.s, `INSERT INTO schedules (id, team_id, name, objective, kind, rule, anchor, timezone,
-		status, next_fire_at, hub, created_by, target)
-		VALUES (gen_random_uuid(), $1, 'notes', 'Notes.', 'every', '1h', now(), 'UTC', 'active', now() + interval '1 hour',
-		        true, $2, 'chat') RETURNING id`, w.team, w.user)
-	oOwn := w.ownOf(t, "schedule_id", other)
-	w.run(t, oOwn, "Notes.", "succeeded")
+	_, second := w.scheduleInDM(t, "notes", secondOwn)
+	w.run(t, second, "Notes.", "succeeded")
 	w.up(t)
 	w.exec(t, `DELETE FROM sessions WHERE id = $1`, w.own)
 	w.down(t)
-	if n := w.in(t, "runs", w.dm); n != 2 {
+	if n := w.countIn(t, "runs", w.dm); n != 2 {
 		t.Errorf("%d runs in the DM, want the gone one's moved run and the DM's own", n)
 	}
-	w.kept(t, oOwn, 1)
+	w.holdsWhole(t, second, 1)
+}
+
+// Nor does a chat deleted since, its runs with it, stop Down.
+func TestEarlierTriggerRunsDownForgetsAGoneChat(t *testing.T) {
+	t.Parallel()
+	w := newMoveWorld(t)
+	w.up(t)
+	w.exec(t, `DELETE FROM sessions WHERE id = $1`, w.dm)
+	w.down(t)
+	w.holdsWhole(t, w.own, 0)
 }
 
 // A waiting memory proposal for the conversation moves with it, the
 // conversation named in its sides too, so approving it writes into the
-// chat; Down puts both back.
+// chat; Down puts both back. A side naming another conversation is kept.
 func TestEarlierTriggerRunsMoveAMemoryProposalsConversation(t *testing.T) {
+	t.Parallel()
 	w := newMoveWorld(t)
+	stranger := uuid.New()
 	side := func(session uuid.UUID) string {
 		return `{"memory":{"scope":"conversation","session_id":"` + session.String() + `","text":"Ships on Fridays.","always":false}}`
 	}
-	id := scalar[uuid.UUID](t, w.s, `INSERT INTO improvement_proposals (team_id, kind, why, hypothesis, before, after, session_id)
-		VALUES ($1, 'memory_new', 'w', 'h', '{}', $2::jsonb, $3) RETURNING id`, w.team, side(w.own), w.own)
-	named := func() (uuid.UUID, string) {
-		var at uuid.UUID
-		var in string
-		if err := w.s.pool.QueryRow(t.Context(), `SELECT session_id, after #>> '{memory,session_id}' FROM improvement_proposals WHERE id = $1`, id).Scan(&at, &in); err != nil {
-			t.Fatal(err)
+	propose := func(kind, before, after string) uuid.UUID {
+		return scalar[uuid.UUID](t, w.s, `INSERT INTO improvement_proposals (team_id, kind, why, hypothesis, before, after, session_id)
+			VALUES ($1, $2, 'w', 'h', $3::jsonb, $4::jsonb, $5) RETURNING id`, w.team, kind, before, after, w.own)
+	}
+	made := propose("memory_new", `{}`, side(w.own))
+	dropped := propose("memory_drop", side(w.own), `{}`)
+	foreign := propose("memory_edit", side(stranger), side(stranger))
+	check := func(when string, id, at uuid.UUID, before, after string) {
+		t.Helper()
+		if ok := scalar[bool](t, w.s, `SELECT session_id = $2 AND before = $3::jsonb AND after = $4::jsonb
+			FROM improvement_proposals WHERE id = $1`, id, at, before, after); !ok {
+			t.Errorf("%s: proposal %s is not in %s with sides %s and %s", when, id, at, before, after)
 		}
-		return at, in
 	}
 	w.up(t)
-	if at, in := named(); at != w.dm || in != w.dm.String() {
-		t.Errorf("proposal in %s naming %s, want the chat %s in both", at, in, w.dm)
-	}
+	check("up", made, w.dm, `{}`, side(w.dm))
+	check("up", dropped, w.dm, side(w.dm), `{}`)
+	check("up", foreign, w.dm, side(stranger), side(stranger))
 	w.down(t)
-	if at, in := named(); at != w.own || in != w.own.String() {
-		t.Errorf("after Down in %s naming %s, want its own %s", at, in, w.own)
-	}
+	check("down", made, w.own, `{}`, side(w.own))
+	check("down", dropped, w.own, side(w.own), `{}`)
+	check("down", foreign, w.own, side(stranger), side(stranger))
 }
 
 // A function a stopped Up left behind is replaced, not refused.
 func TestEarlierTriggerRunsUpReplacesWhatAStoppedOneLeft(t *testing.T) {
+	t.Parallel()
 	w := newMoveWorld(t)
 	w.exec(t, `CREATE TABLE trigger_moves (kind text NOT NULL, id uuid NOT NULL, from_session uuid NOT NULL, to_session uuid NOT NULL, PRIMARY KEY (kind, id))`)
-	w.exec(t, `CREATE FUNCTION trigger_move(here uuid, there uuid, own uuid, chat uuid) RETURNS bigint LANGUAGE sql AS $$ SELECT 0::bigint $$`)
+	w.exec(t, `CREATE FUNCTION trigger_move(own uuid, chat uuid, back boolean) RETURNS bigint LANGUAGE sql AS $$ SELECT 0::bigint $$`)
+	w.exec(t, `CREATE FUNCTION trigger_move_in(own uuid, answers_in text, chat uuid) RETURNS text LANGUAGE sql AS $$ SELECT 'left behind' $$`)
 	w.up(t)
-	if n := w.in(t, "runs", w.own); n != 0 {
+	if n := w.countIn(t, "runs", w.own); n != 0 {
 		t.Errorf("%d runs left after Up over a stopped one's leftovers", n)
 	}
 }
 
 // A conversation that cannot move does not stop the others moving.
 func TestEarlierTriggerRunsMoveTheRestPastOneSkipped(t *testing.T) {
+	t.Parallel()
 	w := newMoveWorld(t)
 	w.exec(t, `INSERT INTO posts (session_id, session_seq, run_id, event_seq, agent_name, kind, text)
 		VALUES ($1, 9999, $2, 9, 'orchestrator', 'said', 'lost')`, w.own, w.ownRun)
-	other := scalar[uuid.UUID](t, w.s, `INSERT INTO schedules (id, team_id, name, objective, kind, rule, anchor, timezone,
-		status, next_fire_at, hub, created_by, target)
-		VALUES ('ffffffff-ffff-4fff-8fff-ffffffffffff', $1, 'notes', 'Notes.', 'every', '1h', now(), 'UTC', 'active',
-		        now() + interval '1 hour', true, $2, 'chat') RETURNING id`, w.team, w.user)
-	oOwn := scalar[uuid.UUID](t, w.s, `INSERT INTO sessions (id, team_id, channel_id, provider_ref, kind, user_id, schedule_id)
-		VALUES ('ffffffff-ffff-4fff-8fff-ffffffffffff', $1, $2, 'D0DM', 'direct', $3, $4) RETURNING id`, w.team, w.slack, w.user, other)
-	w.run(t, oOwn, "Notes.", "succeeded")
+	_, second := w.scheduleInDM(t, "notes", secondOwn)
+	w.run(t, second, "Notes.", "succeeded")
 	w.up(t)
-	if n := w.in(t, "runs", w.own); n != 1 {
+	if n := w.countIn(t, "runs", w.own); n != 1 {
 		t.Errorf("the skipped conversation holds %d runs, want its one", n)
 	}
-	if n := w.in(t, "runs", oOwn); n != 0 {
+	if n := w.countIn(t, "runs", second); n != 0 {
 		t.Errorf("the conversation after it holds %d runs, want them moved", n)
 	}
 }
 
-// A conversation another connection holds is skipped, not waited on, and
-// the rest still move; the chat held skips every pair.
-func TestEarlierTriggerRunsSkipAHeldConversation(t *testing.T) {
+// Messages no agent owes an answer do not hold the conversation back: one
+// that asked nobody, and ones whose agents have all taken them.
+func TestEarlierTriggerRunsMovePastAnsweredMessages(t *testing.T) {
+	t.Parallel()
 	w := newMoveWorld(t)
-	other := scalar[uuid.UUID](t, w.s, `INSERT INTO schedules (id, team_id, name, objective, kind, rule, anchor, timezone,
-		status, next_fire_at, hub, created_by, target)
-		VALUES (gen_random_uuid(), $1, 'notes', 'Notes.', 'every', '1h', now(), 'UTC', 'active', now() + interval '1 hour',
-		        true, $2, 'chat') RETURNING id`, w.team, w.user)
-	oOwn := w.ownOf(t, "schedule_id", other)
-	w.run(t, oOwn, "Notes.", "succeeded")
-
-	ctx := context.WithoutCancel(t.Context())
-	tx, err := w.s.pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	if _, err := tx.Exec(ctx, `SELECT 1 FROM sessions WHERE id = $1 FOR UPDATE`, w.own); err != nil {
-		t.Fatal(err)
-	}
+	w.message(t, w.own, "chatter", "nice")
+	taken := w.message(t, w.own, "taken", "and the docs")
+	w.exec(t, `UPDATE messages SET asks = true, consumed_by = $2 WHERE id = $1`, taken, w.ownRun)
+	asked := w.message(t, w.own, "asked", "and the tests")
+	w.exec(t, `UPDATE messages SET asks = true WHERE id = $1`, asked)
+	w.exec(t, `INSERT INTO message_asks (message_id, transcript, consumed_by) VALUES ($1, 'session:x', $2)`, asked, w.ownRun)
 	w.up(t)
-	if err := tx.Commit(ctx); err != nil {
-		t.Fatal(err)
-	}
-	w.kept(t, w.own, 1)
-	if n := w.in(t, "runs", oOwn); n != 0 {
-		t.Errorf("the other schedule's %d runs stayed, want them moved", n)
+	if w.countIn(t, "runs", w.own) != 0 || w.countIn(t, "messages", w.own) != 0 || w.countIn(t, "messages", w.dm) != 4 {
+		t.Errorf("%d runs and %d messages left, %d messages in the chat; want all moved",
+			w.countIn(t, "runs", w.own), w.countIn(t, "messages", w.own), w.countIn(t, "messages", w.dm))
 	}
 }
 
-func TestEarlierTriggerRunsSkipEveryPairWhileTheChatIsHeld(t *testing.T) {
+// Up or Down that fails at the second conversation keeps the first's move,
+// and run again does the second alone.
+func TestEarlierTriggerRunsCarryOnAfterAStop(t *testing.T) {
+	t.Parallel()
 	w := newMoveWorld(t)
+	_, second := w.scheduleInDM(t, "notes", secondOwn)
+	secondRun := w.run(t, second, "Notes.", "succeeded")
+	top := w.top(t, w.dm)
+	w.exec(t, `CREATE FUNCTION refuse_run() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'stopped'; END $$`)
+	stop := func() {
+		w.exec(t, `CREATE TRIGGER refuse_run BEFORE UPDATE ON runs FOR EACH ROW WHEN (OLD.id = '`+secondRun.String()+`') EXECUTE FUNCTION refuse_run()`)
+	}
+	goOn := func() { w.exec(t, `DROP TRIGGER refuse_run ON runs`) }
+
+	stop()
+	if _, err := w.p.UpTo(t.Context(), earlierTriggerRuns); err == nil {
+		t.Fatal("Up went on past a failure")
+	}
+	if w.countIn(t, "runs", w.own) != 0 {
+		t.Error("the first conversation's move was lost")
+	}
+	w.holdsWhole(t, second, 1)
+	goOn()
+	w.up(t)
+	if a, b := w.seqs(t, w.ownRun), w.seqs(t, secondRun); !slices.Equal(a, []int64{top + 1, top + 2}) || !slices.Equal(b, []int64{top + 3, top + 4}) {
+		t.Errorf("numbered %v and %v, want each moved once from %d", a, b, top+1)
+	}
+	if got := w.top(t, w.dm); got != top+4 {
+		t.Errorf("counter %d, want %d", got, top+4)
+	}
+
+	stop()
+	if _, err := w.p.DownTo(t.Context(), runFired); err == nil {
+		t.Fatal("Down went on past a failure")
+	}
+	w.holdsWhole(t, w.own, 1)
+	first := w.seqs(t, w.ownRun)
+	goOn()
+	w.down(t)
+	w.holdsWhole(t, second, 1)
+	if got := w.seqs(t, w.ownRun); !slices.Equal(got, first) {
+		t.Errorf("the first moved back twice: %v → %v", first, got)
+	}
+}
+
+// heldWhile runs Up while another transaction holds the rows lock takes, and
+// calls release on it once Up waits for them; release nil holds them until
+// Up is done.
+func (w moveWorld) heldWhile(t *testing.T, lock string, row uuid.UUID, release func(tx pgx.Tx) error) {
+	t.Helper()
 	ctx := context.WithoutCancel(t.Context())
 	tx, err := w.s.pool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	if _, err := tx.Exec(ctx, `SELECT 1 FROM sessions WHERE id = $1 FOR UPDATE`, w.dm); err != nil {
+	if _, err := tx.Exec(ctx, lock, row); err != nil {
 		t.Fatal(err)
 	}
-	w.up(t)
-	w.kept(t, w.own, 1)
+	done := make(chan error, 1)
+	go func() {
+		_, err := w.p.UpTo(ctx, earlierTriggerRuns)
+		done <- err
+	}()
+	if release != nil {
+		w.waitForALock(t)
+		if err := release(tx); err != nil {
+			t.Error(err)
+		}
+		if err := tx.Commit(ctx); err != nil {
+			t.Error(err)
+		}
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("UpTo(%d): %v", earlierTriggerRuns, err)
+	}
+}
+
+// waitForALock returns once a connection to this database waits for a lock.
+func (w moveWorld) waitForALock(t *testing.T) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if scalar[int](t, w.s, `SELECT count(*)::int FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock'`) > 0 {
+			return
+		}
+	}
+	t.Error("Up never waited for the held rows")
+}
+
+const holdSession = `SELECT 1 FROM sessions WHERE id = $1 FOR UPDATE`
+
+// Rows another transaction holds are waited for: let go in time, the runs
+// move; let go with the chat closed meanwhile, they stay.
+func TestEarlierTriggerRunsWaitForAHeldConversation(t *testing.T) {
+	t.Parallel()
+	t.Run("let go in time", func(t *testing.T) {
+		t.Parallel()
+		w := newMoveWorld(t)
+		w.heldWhile(t, holdSession, w.own, func(pgx.Tx) error { return nil })
+		if n := w.countIn(t, "runs", w.own); n != 0 {
+			t.Errorf("%d runs left, want them moved once the rows were free", n)
+		}
+	})
+	t.Run("the chat closed meanwhile", func(t *testing.T) {
+		t.Parallel()
+		w := newMoveWorld(t)
+		w.heldWhile(t, holdSession, w.dm, func(tx pgx.Tx) error {
+			_, err := tx.Exec(context.WithoutCancel(t.Context()), `UPDATE sessions SET status = 'closed' WHERE id = $1`, w.dm)
+			return err
+		})
+		w.holdsWhole(t, w.own, 1)
+	})
+}
+
+// Rows held past the wait leave their conversation whole, and Up goes on:
+// one own conversation's, one of its runs', or the chat's, which every
+// conversation answering there needs.
+func TestEarlierTriggerRunsLeaveAConversationHeldTooLong(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, lock string
+		row        func(w moveWorld) uuid.UUID
+		secondLeft int
+	}{
+		{"the own conversation", holdSession, func(w moveWorld) uuid.UUID { return w.own }, 0},
+		{"a run of it", `SELECT 1 FROM runs WHERE id = $1 FOR UPDATE`, func(w moveWorld) uuid.UUID { return w.ownRun }, 0},
+		{"the chat", holdSession, func(w moveWorld) uuid.UUID { return w.dm }, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			w := newMoveWorld(t)
+			_, second := w.scheduleInDM(t, "notes", secondOwn)
+			w.run(t, second, "Notes.", "succeeded")
+			w.heldWhile(t, tc.lock, tc.row(w), nil)
+			w.holdsWhole(t, w.own, 1)
+			w.holdsWhole(t, second, tc.secondLeft)
+			if n := scalar[int](t, w.s, `SELECT count(*)::int FROM trigger_moves WHERE from_session = $1`, w.own); n != 0 {
+				t.Errorf("%d moves recorded for the one that stayed", n)
+			}
+		})
+	}
 }
