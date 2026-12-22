@@ -397,7 +397,9 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
     find the chat's conversation (above); the old one-open-session index is
     dropped for that. A place is checked again when the schedule is made,
     and looked up on its platform before the transaction; how it was shown is
-    kept as `target_label`, as a channel's name is the platform's. Posting at
+    kept as `target_label`, as a channel's name is the platform's. It is shown
+    to everyone who may read the schedule, so a direct conversation is saved
+    as "Direct messages"; only the list a person picks from says "Your". Posting at
     a channel's top level, or in a group's chat, takes `channel:write`, when
     the schedule is made and again at each fire: a maker who lost it pauses
     the schedule as one who may no longer run does (`maker_cannot_run`). A
