@@ -11405,8 +11405,9 @@ components:
           type: string
           format: uuid
           description: |
-            Its own conversation, which holds its runs from before they ran in
-            the chat it answers in; absent when there are none.
+            Its own conversation, while it still holds runs from before they ran
+            in the chat it answers in (those were moved into the chat, unless one
+            was at work or the chat was closed then); absent when there are none.
         status:
           type: string
           enum: [proposed, active, paused, done, deleted]

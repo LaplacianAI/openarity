@@ -5380,8 +5380,9 @@ type Schedule struct {
 	// CreatedBy Whom it runs as. Absent once they have left.
 	CreatedBy *openapi_types.UUID `json:"created_by,omitempty" yaml:"created_by,omitempty"`
 
-	// EarlierSessionID Its own conversation, which holds its runs from before they ran in
-	// the chat it answers in; absent when there are none.
+	// EarlierSessionID Its own conversation, while it still holds runs from before they ran
+	// in the chat it answers in (those were moved into the chat, unless one
+	// was at work or the chat was closed then); absent when there are none.
 	EarlierSessionID *openapi_types.UUID `json:"earlier_session_id,omitempty" yaml:"earlier_session_id,omitempty"`
 
 	// Hub Whether the team's hub answers, rather than an agent.

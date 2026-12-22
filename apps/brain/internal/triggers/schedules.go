@@ -89,8 +89,8 @@ type Ref struct {
 type ScheduleView struct {
 	db.Schedule
 	// SessionID is where its runs run: the chat it answers in, or its own
-	// conversation. EarlierSessionID is its own, while that holds the runs
-	// from before they ran in the chat.
+	// conversation. EarlierSessionID is its own, while that still holds
+	// runs from before they ran in the chat (those not moved into it).
 	SessionID        uuid.UUID
 	EarlierSessionID *uuid.UUID
 	// SessionChannelID is the channel its conversation is on.
