@@ -1884,6 +1884,46 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
 
+  /teams/{id}/sessions/{sessionID}/chains:
+    parameters:
+      - $ref: "#/components/parameters/TeamID"
+      - name: sessionID
+        in: path
+        required: true
+        description: The conversation
+        schema:
+          type: string
+          format: uuid
+    get:
+      operationId: listSessionChains
+      tags: [sessions]
+      summary: List the chains of hand-overs in a conversation
+      description: |
+        The conversation's newest 50 chains, newest first: a chain is what
+        agents handed on to one another from one run. Each has its hand-overs
+        and what became of them, which the `handed` event on the stream
+        cannot say: it is written as the work is handed over, before anything
+        has taken it up.
+
+        To stop a chain, cancel its `run_id` with `chain=true`.
+
+        Visible exactly where the session is: a session in another team, or
+        somebody else's `direct` session without `session:read_all`, answers
+        404 with the same body as a session that does not exist.
+      responses:
+        "200":
+          description: The chains, newest first; all of them in one page
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionChainPage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
   /teams/{id}/sessions/{sessionID}/apps/{ref}/page:
     parameters:
       - $ref: "#/components/parameters/TeamID"
@@ -8309,7 +8349,7 @@ components:
     SessionEventCustom:
       type: object
       description: |
-        The data of a `custom` frame on a session's stream. An event the catalog has no kind for, named by the kind the run recorded: `delegated`, `plan`, `wrap_up` and the like. A delegate started in the background is a `delegated` whose value has `background: true`; a parent reading its report is `reported` (`run_id`, `agent`, `call_id`); and a request a run in the background put to the person is `approval_prompted` on the top-level run (`approval_id`, `run`, `agent`, `tool`, `code`).
+        The data of a `custom` frame on a session's stream. An event the catalog has no kind for, named by the kind the run recorded: `delegated`, `plan`, `wrap_up` and the like. A delegate started in the background is a `delegated` whose value has `background: true`; a reply that handed work to other agents is `handed` (`tool_call_id`, the reply's; `handed`, one for each name, with `to`, `state` (`pending` for handed over, `mentioned` for not), `reason`, `hop`, `limit` and `handover_id`); a parent reading its report is `reported` (`run_id`, `agent`, `call_id`); and a request a run in the background put to the person is `approval_prompted` on the top-level run (`approval_id`, `run`, `agent`, `tool`, `code`).
       required: [name]
       properties:
         at:
@@ -12154,6 +12194,108 @@ components:
           type: string
           format: date-time
           nullable: true
+
+    SessionChainPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/SessionChain"
+
+    SessionChain:
+      type: object
+      required: [id, max_handovers, path, spent, budget, at_work, stoppable, run_id, stopped_at, stopped_by, handovers]
+      properties:
+        id:
+          type: string
+          format: uuid
+        max_handovers:
+          type: integer
+          format: int32
+          description: The chain's most hand-overs, the team's limit when it began
+        path:
+          type: array
+          items:
+            type: string
+          description: The agents the chain went through, in order
+        spent:
+          type: integer
+          format: int64
+          description: What the chain's runs have spent, counted as a run's budget counts
+        budget:
+          type: integer
+          format: int64
+        at_work:
+          type: boolean
+          description: A run of the chain is still going, or a hand-over is still on its way
+        stoppable:
+          type: boolean
+          description: >-
+            Whether a stop would find anything left to do; false for a chain
+            at work whose runs were all asked to stop already, which is
+            winding down
+        run_id:
+          type: string
+          format: uuid
+          nullable: true
+          description: The chain's newest run, which a stop names it by; null once its runs were deleted
+        stopped_at:
+          type: string
+          format: date-time
+          nullable: true
+        stopped_by:
+          type: string
+          format: uuid
+          nullable: true
+          description: The person who stopped it, by user id; null when not stopped, or not known
+        handovers:
+          type: array
+          items:
+            $ref: "#/components/schemas/Handover"
+          description: Oldest first
+
+    Handover:
+      type: object
+      required: [id, from_run_id, from_agent, to_agent, hop, state, reason, run_id, run_status]
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: The `handover_id` its `handed` event carries
+        from_run_id:
+          type: string
+          format: uuid
+          nullable: true
+          description: The run whose reply handed the work over; null once it was deleted
+        from_agent:
+          type: string
+        to_agent:
+          type: string
+        hop:
+          type: integer
+          format: int32
+          description: Its place in the chain, 1 to the limit; a refused one's is given back and may be taken again
+        state:
+          type: string
+          enum: [pending, started, steered, woken, refused]
+          description: |
+            `pending` is on its way; `started` began a run; `steered` and
+            `woken` joined a run the agent had at work, or parked, in the
+            conversation; `refused` was not taken up, and `reason` says why.
+        reason:
+          type: string
+          nullable: true
+        run_id:
+          type: string
+          format: uuid
+          nullable: true
+          description: The run it started or joined
+        run_status:
+          type: string
+          nullable: true
+          description: How that run stands, as a run's `status` says it
 
     HandedOverBy:
       type: object

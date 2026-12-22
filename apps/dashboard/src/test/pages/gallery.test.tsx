@@ -38,6 +38,7 @@ describe("the states gallery", () => {
       "Facts",
       "Code",
       "Switches",
+      "Hand-overs",
       "Table",
       "Sheet",
       "Read-only note",

@@ -17,6 +17,7 @@ import type {
   SessionEvent,
   SessionEventFile,
 } from "@/api/types";
+import { type HandedPost, handedPost, handsOver } from "@/lib/handovers";
 import { isRecord } from "@/lib/json";
 import { waitReason } from "@/lib/waiting";
 
@@ -101,6 +102,8 @@ export type RunTurn = {
   files: SentFile[];
   /** What it told the person while it worked, in the order said, each once. */
   told: Told[];
+  /** What its replies handed to other agents, or only mentioned, each reply once. */
+  handed: HandedPost[];
   /** What it asked the person and waits on, in the order asked, each once. */
   questions: Question[];
   /** What it showed the person beyond words, in the order shown, each once. */
@@ -274,6 +277,7 @@ export function fold(c: Conversation, env: SessionEnvelope): Conversation {
         requests: [],
         files: [],
         told: [],
+        handed: [],
         questions: [],
         shown: [],
         apps: [],
@@ -503,6 +507,8 @@ export function fold(c: Conversation, env: SessionEnvelope): Conversation {
       }));
     }
     case "other": {
+      const post = handedFrame(env.name, env.data);
+      if (post) return withRun(next, post.runId, (r) => ({ ...r, handed: withPost(r, post.post) }));
       const started = backgroundRun(env.name, env.data);
       return started && !c.backgroundRuns[started]
         ? { ...next, backgroundRuns: { ...c.backgroundRuns, [started]: true } }
@@ -522,6 +528,36 @@ function backgroundRun(kind: string, data: unknown): string | null {
   return isRecord(v) && v.background === true && typeof v.run_id === "string" && v.run_id !== ""
     ? v.run_id
     : null;
+}
+
+/** A custom `handed` frame: the run whose reply named other agents, and what became of each. */
+function handedFrame(kind: string, data: unknown): { runId: string; post: HandedPost } | null {
+  if (kind !== "custom" || !isRecord(data) || data.name !== "handed") return null;
+  const post = handedPost(data.value);
+  return post && typeof data.run_id === "string" ? { runId: data.run_id, post } : null;
+}
+
+/**
+ * A run's posts with one more. A reply written again after a restart is told
+ * again, so its newest word stands; one that names no reply is its last's.
+ */
+function withPost(r: RunTurn, post: HandedPost): HandedPost[] {
+  const p = { ...post, toolCallId: post.toolCallId ?? r.told.at(-1)?.toolCallId ?? null };
+  return [...r.handed.filter((h) => h.toolCallId !== p.toolCallId), p];
+}
+
+/**
+ * What changes when a hand-over may have moved: each hand-over made, and how
+ * each top-level run stands. Empty while nothing was handed over, when there
+ * are no chains to read.
+ */
+export function handoverSignal(c: Conversation): string {
+  const runs = Object.values(c.runs);
+  if (!runs.some((r) => r.handed.some(handsOver))) return "";
+  return runs
+    .filter((r) => !r.parent)
+    .map((r) => `${r.id}:${r.status}:${r.handed.length}`)
+    .join(" ");
 }
 
 /** A run that carries on after being answered is running again. */

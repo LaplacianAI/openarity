@@ -650,6 +650,144 @@ func (q *Queries) IsChannelBot(ctx context.Context, arg IsChannelBotParams) (boo
 	return column_1, err
 }
 
+const listChainHandovers = `-- name: ListChainHandovers :many
+SELECT h.id, h.chain_id, h.from_run_id, h.from_agent, a.name AS to_agent, h.hop, h.state, h.reason,
+       h.run_id, r.status AS run_status
+FROM handovers h
+JOIN agents a ON a.id = h.to_agent_id
+LEFT JOIN runs r ON r.id = h.run_id
+WHERE h.chain_id = ANY($1::uuid[])
+ORDER BY h.created_at, h.hop, h.id
+`
+
+type ListChainHandoversRow struct {
+	ID        uuid.UUID
+	ChainID   uuid.UUID
+	FromRunID *uuid.UUID
+	FromAgent string
+	ToAgent   string
+	Hop       int32
+	State     string
+	Reason    *string
+	RunID     *uuid.UUID
+	RunStatus *string
+}
+
+// The hand-overs of some chains, oldest first, each with the agent it went
+// to by the name it goes by now, and how the run it started or joined stands.
+func (q *Queries) ListChainHandovers(ctx context.Context, chainIds []uuid.UUID) ([]ListChainHandoversRow, error) {
+	rows, err := q.db.Query(ctx, listChainHandovers, chainIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListChainHandoversRow
+	for rows.Next() {
+		var i ListChainHandoversRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ChainID,
+			&i.FromRunID,
+			&i.FromAgent,
+			&i.ToAgent,
+			&i.Hop,
+			&i.State,
+			&i.Reason,
+			&i.RunID,
+			&i.RunStatus,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSessionChains = `-- name: ListSessionChains :many
+SELECT c.id, c.max_handovers, c.token_budget, c.stopped_at, c.stopped_by,
+       (SELECT coalesce(sum(run_spent(d.input_tokens, d.cached_input_tokens, d.output_tokens)), 0)
+        FROM runs top JOIN runs d ON d.root_run_id = top.id
+        WHERE top.chain_id = c.id AND top.parent_run_id IS NULL)::bigint AS spent,
+       (SELECT coalesce(array_agg(r.agent_name ORDER BY r.created_at, r.chain_hop), '{}')
+        FROM runs r WHERE r.chain_id = c.id AND r.parent_run_id IS NULL)::text[] AS path,
+       newest.id AS newest_run_id,
+       (live.going OR live.pending)::bool AS at_work,
+       (live.pending OR live.unasked OR (live.going AND c.stopped_at IS NULL))::bool AS stoppable
+FROM chains c
+LEFT JOIN runs newest ON newest.id = (
+    SELECT r.id FROM runs r WHERE r.chain_id = c.id AND r.parent_run_id IS NULL
+    ORDER BY r.created_at DESC, r.id LIMIT 1)
+CROSS JOIN LATERAL (
+    SELECT EXISTS (SELECT 1 FROM runs r WHERE r.chain_id = c.id AND r.parent_run_id IS NULL
+                                          AND r.status IN ('queued', 'running', 'waiting')) AS going,
+           EXISTS (SELECT 1 FROM runs r WHERE r.chain_id = c.id AND r.parent_run_id IS NULL
+                                          AND r.status IN ('queued', 'running', 'waiting')
+                                          AND r.cancel_requested_at IS NULL) AS unasked,
+           EXISTS (SELECT 1 FROM handovers h WHERE h.chain_id = c.id AND h.state = 'pending') AS pending
+) live
+WHERE c.session_id = $1::uuid
+ORDER BY c.created_at DESC, c.id
+LIMIT $2::integer
+`
+
+type ListSessionChainsParams struct {
+	SessionID uuid.UUID
+	PageSize  int32
+}
+
+type ListSessionChainsRow struct {
+	ID           uuid.UUID
+	MaxHandovers int32
+	TokenBudget  int32
+	StoppedAt    *time.Time
+	StoppedBy    *uuid.UUID
+	Spent        int64
+	Path         []string
+	NewestRunID  *uuid.UUID
+	AtWork       bool
+	Stoppable    bool
+}
+
+// A conversation's newest chains, as its reader sees them: each with what it
+// has spent, the agents it went through (as GetChainView has both), its
+// newest run, by which a stop names it, whether anything of it is still
+// going, and whether a stop would find something left to do, as a stop
+// counts it (ChainLiveRuns, ChainPending): false once a stopped chain's runs
+// were all asked, which is a chain winding down.
+func (q *Queries) ListSessionChains(ctx context.Context, arg ListSessionChainsParams) ([]ListSessionChainsRow, error) {
+	rows, err := q.db.Query(ctx, listSessionChains, arg.SessionID, arg.PageSize)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSessionChainsRow
+	for rows.Next() {
+		var i ListSessionChainsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.MaxHandovers,
+			&i.TokenBudget,
+			&i.StoppedAt,
+			&i.StoppedBy,
+			&i.Spent,
+			&i.Path,
+			&i.NewestRunID,
+			&i.AtWork,
+			&i.Stoppable,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const markLimitSaid = `-- name: MarkLimitSaid :execrows
 UPDATE chains SET limit_said_at = now() WHERE id = $1::uuid AND limit_said_at IS NULL
 `

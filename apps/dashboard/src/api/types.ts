@@ -490,10 +490,83 @@ export type Run = {
    * answers none. Optional: a brain from before the field sends none.
    */
   reply?: Reply | null;
+  /** The chain of hand-overs it is in, on a single run's read only; absent when it is in none. */
+  chain?: RunChain;
+  /** The run whose reply handed it the work, on a single run's read only; absent when none did. */
+  handed_over_by?: HandedOverBy;
   /** How the run was judged, on a single run's read only; absent before, and for a team that never had improvement on. */
   outcome?: RunOutcome;
   /** The caller's 👍/👎 on a single run's read; absent when none. */
   my_feedback?: RunFeedback;
+};
+
+/** A chain of hand-overs as a run in it reads it. */
+export type RunChain = {
+  id: string;
+  /** The run's place in the chain; 0 is the run it began with. */
+  hop: number;
+  max_handovers: number;
+  /** The agents the chain went through, in order. */
+  path: string[];
+  spent: number;
+  budget: number;
+  stopped_at?: string | null;
+};
+
+export type HandedOverBy = {
+  /** Null once that run was deleted. */
+  run_id?: string | null;
+  agent: string;
+};
+
+/** A chain of hand-overs as a reader of its conversation sees it. */
+export type SessionChain = {
+  id: string;
+  max_handovers: number;
+  path: string[];
+  spent: number;
+  budget: number;
+  /** A run of it is still going, or a hand-over is still on its way. */
+  at_work: boolean;
+  /** Whether a stop would find anything left to do; false for a chain winding down. */
+  stoppable: boolean;
+  /** Its newest run, which a stop names it by; null once its runs were deleted. */
+  run_id: string | null;
+  stopped_at: string | null;
+  /** A user id; null when not stopped, or not known. */
+  stopped_by: string | null;
+  /** Oldest first. */
+  handovers: Handover[];
+};
+
+export type HandoverState = "pending" | "started" | "steered" | "woken" | "refused";
+
+export type Handover = {
+  /** The `handover_id` its `handed` event carries. */
+  id: string;
+  from_run_id: string | null;
+  from_agent: string;
+  to_agent: string;
+  hop: number;
+  state: HandoverState;
+  /** Why it was refused. */
+  reason: string | null;
+  /** The run it started or joined. */
+  run_id: string | null;
+  run_status: RunStatus | null;
+};
+
+/** What a stop of a chain did. */
+export type ChainStopped = {
+  chain: string;
+  /** The runs asked to stop. */
+  ended: string[];
+  /** The hand-overs on their way it called off. */
+  called_off: number;
+  /** A run could not be asked; the stop sent again asks it. */
+  part_way: boolean;
+  /** The chain is stopped, but its chat could not be told. */
+  untold: boolean;
 };
 
 export type RunVerdict = "done" | "partly" | "not_done" | "wrong" | "cant_tell";
@@ -1250,6 +1323,10 @@ export type TeamSettings = {
   /** A run compacts at a tenth of its budget, held between these two. */
   compaction_tokens_min: number;
   compaction_tokens_max: number;
+  /** Whether agents may hand work to each other in a conversation. A brain from before it sends none. */
+  handovers?: boolean;
+  /** How many hand-overs one chain takes; 1 to 20. */
+  max_handovers?: number;
   /** The agent a run that names none goes to; null for the built-in orchestrator. */
   hub: { id: string; name: string } | null;
   updated_at: string | null;
@@ -1309,6 +1386,9 @@ export type TeamSettingsRequest = {
   /** 1 to 25. Left out, the stored value stays. */
   improvement_pass_minutes?: number;
   improvement_daily_runs?: number;
+  /** Each left out keeps the stored value; a chain takes 1 to 20 hand-overs. */
+  handovers?: boolean;
+  max_handovers?: number;
   /** Each left out keeps the stored value. */
   improvement_efficiency?: boolean;
   improvement_efficiency_runs?: number;

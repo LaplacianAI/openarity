@@ -12,6 +12,7 @@
  * live and the same trace read after the fact group the same way.
  */
 import type { RunEvent, RunWaitingFor } from "@/api/types";
+import { type HandedPost, handedPost } from "@/lib/handovers";
 import { record } from "@/lib/json";
 import { waitReason } from "@/lib/waiting";
 
@@ -45,6 +46,8 @@ export type ToolCall = {
    * whether it works in the background; absent until it arrives.
    */
   delegated?: { agent: string; runId: string; background: boolean };
+  /** The agents a `reply` call handed work to, or only mentioned, from the `handed` event. */
+  handed?: HandedPost;
   /** The calls a code-mode script made, for a `run_code` call; empty for any other. */
   children: ToolCall[];
   /** The person this call asked before it could be made, and their answer once given. */
@@ -98,6 +101,8 @@ export type TraceItem =
   | { type: "prompted"; prompt: TracePrompt }
   | { type: "sent"; filename: string; mediaType: string; size: number; caption: string }
   | { type: "told"; text: string }
+  /** A reply that named agents, whose call this trace has not seen. */
+  | { type: "handed"; post: HandedPost }
   | { type: "asked"; text: string }
   | { type: "answered"; status: string }
   | { type: "other"; event: RunEvent };
@@ -398,6 +403,13 @@ export function groupTrace(events: readonly RunEvent[], runId?: string): Trace {
       case "said":
         trace.items.push({ type: "told", text: text(d.text) });
         break;
+      case "handed": {
+        const post = handedPost(e.data);
+        const call = post ? latest(calls, post.toolCallId ?? "") : undefined;
+        if (call && post) call.handed = post;
+        else if (post) trace.items.push({ type: "handed", post });
+        break;
+      }
       case "asked":
         trace.items.push({ type: "asked", text: text(d.question) });
         break;

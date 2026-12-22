@@ -31,6 +31,7 @@ import type {
   Bot,
   BuiltinSkillList,
   CallToolResult,
+  ChainStopped,
   Channel,
   ChannelPairing,
   CreateChannelRequest,
@@ -77,6 +78,7 @@ import type {
   ScheduleStatus,
   ScheduleWhen,
   Session,
+  SessionChain,
   SessionEnvelope,
   SessionFeedback,
   SessionStatus,
@@ -405,6 +407,11 @@ export function listSessionRuns(
   return request<Page<Run>>(`/teams/${teamId}/sessions/${sessionId}/runs${pageQuery(cursor)}`);
 }
 
+/** The conversation's newest 50 chains of hand-overs, newest first, all in one page. */
+export function listSessionChains(teamId: string, sessionId: string): Promise<Page<SessionChain>> {
+  return request<Page<SessionChain>>(`/teams/${teamId}/sessions/${sessionId}/chains`);
+}
+
 /** What the team's runs may be narrowed to. */
 export type RunFilter = {
   status?: RunStatus[];
@@ -620,6 +627,16 @@ export function getRun(teamId: string, runId: string): Promise<Run> {
 
 export function cancelRun(teamId: string, runId: string): Promise<void> {
   return request<void>(`/teams/${teamId}/runs/${runId}/cancel`, { method: "POST" });
+}
+
+/**
+ * Stops the whole chain of hand-overs a run is in, not the run alone. Needs
+ * run:write; 409 when nothing of it is left to stop.
+ */
+export function stopChain(teamId: string, runId: string): Promise<ChainStopped> {
+  return request<ChainStopped>(`/teams/${teamId}/runs/${runId}/cancel?chain=true`, {
+    method: "POST",
+  });
 }
 
 /**

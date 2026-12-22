@@ -28,9 +28,12 @@ func (b *Builder) WithHandovers(h HandoverDecider, logger *slog.Logger) *Builder
 }
 
 // handoverEvent is the handed event: what became of each name in a reply's
-// hand_to, at the said event it rode on, for the conversation to draw.
+// hand_to, for the conversation to draw under the post that handed over.
 type handoverEvent struct {
+	// Said is the post's said event, and Call the reply that made it, which
+	// a client knows the post by.
 	Said   int32                     `json:"said_seq"`
+	Call   string                    `json:"tool_call_id"`
 	Handed []gateway.HandoverOutcome `json:"handed"`
 }
 
@@ -40,7 +43,7 @@ type handoverEvent struct {
 // here: note is what the agent is told beside "Sent." when something here
 // failed, in words of the brain's own (the error itself is logged, never
 // shown to the model), with the decision as far as it got.
-func (r *replying) decideHandovers(ctx context.Context, seq int32, text string, names []string) (d gateway.HandoverDecision, note string) {
+func (r *replying) decideHandovers(ctx context.Context, seq int32, call, text string, names []string) (d gateway.HandoverDecision, note string) {
 	plain := gateway.HandoverDecision{Text: text}
 	if r.hand == nil {
 		if len(names) > 0 {
@@ -54,7 +57,7 @@ func (r *replying) decideHandovers(ctx context.Context, seq int32, text string, 
 		return plain, noteNotHanded
 	}
 	if len(h.Outcomes) > 0 {
-		if _, err := r.note(ctx, "handed", handoverEvent{Said: seq, Handed: h.Outcomes}); err != nil {
+		if _, err := r.note(ctx, "handed", handoverEvent{Said: seq, Call: call, Handed: h.Outcomes}); err != nil {
 			r.log().ErrorContext(ctx, "hand-overs not recorded on the conversation", "run", r.run.ID, "err", err)
 			return h, noteNotRecorded
 		}

@@ -940,3 +940,16 @@ describe("work in the background", () => {
     ]);
   });
 });
+
+describe("a reply that handed work over", () => {
+  const post = { tool_call_id: "c1", handed: [{ to: "l", state: "pending", handover_id: "h1" }] };
+  it("is told on its call, and on its own when the call is not in the trace", () => {
+    const on = groupTrace([
+      e("tool_call", { id: "c1", name: "reply", arguments: "{}" }),
+      e("handed", post),
+    ]);
+    expect(stepsOf(on)[0]?.calls[0]?.handed?.names[0]?.handoverId).toBe("h1");
+    expect(groupTrace([e("handed", post)]).items).toMatchObject([{ type: "handed" }]);
+    expect(groupTrace([e("handed", { handed: [] })]).items).toEqual([]);
+  });
+});

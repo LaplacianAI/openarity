@@ -25,8 +25,9 @@ import {
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 
 import { cancelRun, followRunEvents, getRun } from "@/api";
-import type { Run, RunEvent, RunWaitingFor } from "@/api/types";
+import type { Run, RunEvent, RunWaitingFor, SessionChain } from "@/api/types";
 import { CopyId } from "@/components/facts";
+import { ChainFacts, HandoverMarks, useSessionChains } from "@/components/handovers";
 import { Markdown } from "@/components/markdown";
 import { OutcomeLine } from "@/components/run-outcome";
 import { ScriptCard } from "@/components/script-card";
@@ -38,6 +39,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { budgetOf, shortTokens } from "@/lib/budget";
 import { duration, fileSize, plural } from "@/lib/format";
 import { markFound } from "@/lib/found";
+import { type HandedPost, handedPost, handoversById, handsOver } from "@/lib/handovers";
 import { explainRunError } from "@/lib/run-error";
 import {
   argumentPairs,
@@ -226,27 +228,52 @@ export function RunDetail({
   focusCall?: string | undefined;
 }) {
   const { events, failed } = useRunEvents(teamId, run.id, onChanged);
-  // A list leaves out how a run was judged; a single run's read carries it.
-  // Read once the run is over, as it is judged only then, and only when the
-  // run in hand does not already carry it.
-  const judged = useQuery({
-    queryKey: ["runs", teamId, run.id],
+  const live = isLive(run.status);
+  const handedOver = handedCount(events);
+  // A list leaves out how a run was judged, and the chain it is in; a single
+  // run's read carries both. Read when the run in hand carries neither, and
+  // again once the run is over, as it is judged only then, or hands more
+  // over, as a chain begins with its first hand-over.
+  const alone = useQuery({
+    queryKey: ["runs", teamId, run.id, { live, handedOver: live ? handedOver : 0 }],
     queryFn: () => getRun(teamId, run.id),
-    enabled: !isLive(run.status) && run.outcome === undefined,
+    enabled: run.outcome === undefined || run.chain === undefined,
+    placeholderData: (was) => (was?.id === run.id ? was : undefined),
   });
-  const outcome = run.outcome ?? judged.data?.outcome;
+  const outcome = run.outcome ?? alone.data?.outcome;
+  const chain = alone.data?.chain ?? run.chain;
+  const from = alone.data?.handed_over_by ?? run.handed_over_by;
+  const chains = useSessionChains(
+    teamId,
+    run.session_id,
+    handedOver > 0 ? `${run.id}:${run.status}:${handedOver}` : "",
+  );
   return (
     <RunView
       teamId={teamId}
-      run={outcome ? { ...run, outcome } : run}
+      run={{
+        ...run,
+        ...(outcome ? { outcome } : {}),
+        ...(chain ? { chain } : {}),
+        ...(from ? { handed_over_by: from } : {}),
+      }}
       canCancel={canCancel}
       onChanged={onChanged}
       events={events}
       failed={failed}
-      outcomeUnread={!outcome && judged.isError}
+      outcomeUnread={!live && !outcome && alone.isError}
       focusCall={focusCall}
+      chains={chains}
     />
   );
+}
+
+/** How many replies of a run handed work over, by its events. */
+function handedCount(events: readonly RunEvent[]): number {
+  return events.filter((e) => {
+    const post = e.kind === "handed" ? handedPost(e.data) : null;
+    return post !== null && handsOver(post);
+  }).length;
 }
 
 /**
@@ -262,6 +289,7 @@ export function RunView({
   failed,
   outcomeUnread = false,
   focusCall,
+  chains = NO_CHAINS,
 }: {
   teamId: string;
   run: Run;
@@ -273,7 +301,18 @@ export function RunView({
   /** How the run was judged could not be read: said, not mistaken for "not judged". */
   outcomeUnread?: boolean;
   focusCall?: string | undefined;
+  /** The conversation's chains, for what became of what this run handed over. */
+  chains?: readonly SessionChain[];
 }) {
+  const known = useMemo(() => handoversById(chains), [chains]);
+  const marks = (post: HandedPost) => (
+    <HandoverMarks
+      key={post.toolCallId ?? "last"}
+      post={post}
+      known={known}
+      sessionId={run.session_id}
+    />
+  );
   const trace = useMemo(() => groupTrace(events, run.id), [events, run.id]);
   const live = isLive(run.status) && !trace.ended && !failed;
   const now = useNow(live);
@@ -327,6 +366,7 @@ export function RunView({
               </p>
             ) : null}
             <StartedBy trigger={run.trigger} teamId={teamId} className="text-sm" />
+            <ChainFacts run={run} />
             {run.outcome ? (
               <OutcomeLine outcome={run.outcome} />
             ) : outcomeUnread ? (
@@ -465,10 +505,18 @@ export function RunView({
           empty={reading}
           sessionId={run.session_id}
           focus={focusCall ?? null}
+          marks={marks}
         />
       </Section>
     </article>
   );
+}
+
+const NO_CHAINS: readonly SessionChain[] = [];
+
+/** Every reply a step made that named other agents, a script's included. */
+function postsOf(calls: readonly ToolCall[]): HandedPost[] {
+  return calls.flatMap((c) => [...(c.handed ? [c.handed] : []), ...postsOf(c.children)]);
 }
 
 /** Longer than this, an answer starts folded so the trace stays in reach. */
@@ -683,12 +731,15 @@ function TraceView({
   empty,
   sessionId,
   focus,
+  marks,
 }: {
   trace: Trace;
   live: boolean;
   empty: boolean;
   sessionId: string;
   focus: string | null;
+  /** What became of what a reply handed over. */
+  marks: (post: HandedPost) => ReactNode;
 }) {
   if (empty) {
     return live ? (
@@ -725,6 +776,7 @@ function TraceView({
                 last={i === trace.items.length - 1}
                 sessionId={sessionId}
                 focus={focus}
+                marks={marks}
               />
             );
           case "resumed":
@@ -814,6 +866,12 @@ function TraceView({
               <Note key={key} kind="said">
                 <span className="font-medium text-foreground">Told the person</span>
                 <span className="mt-0.5 block whitespace-pre-wrap">{item.text}</span>
+              </Note>
+            );
+          case "handed":
+            return (
+              <Note key={key} kind="handed">
+                {marks(item.post)}
               </Note>
             );
           case "asked":
@@ -1073,6 +1131,7 @@ function StepView({
   last,
   sessionId,
   focus,
+  marks,
 }: {
   step: Step;
   index: number;
@@ -1084,6 +1143,7 @@ function StepView({
   last: boolean;
   sessionId: string;
   focus: string | null;
+  marks: (post: HandedPost) => ReactNode;
 }) {
   return (
     <li
@@ -1155,6 +1215,7 @@ function StepView({
             {live && last ? "Thinking…" : "No tools called."}
           </p>
         ) : null}
+        {postsOf(step.calls).map(marks)}
         {step.other.map((e, i) => (
           <div key={e.seq ?? `o${i}`} data-event={e.kind} className="text-xs text-muted-foreground">
             <Unknown event={e} />
