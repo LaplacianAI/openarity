@@ -19,12 +19,56 @@ function TooltipProvider({
   );
 }
 
-function Tooltip({ ...props }: React.ComponentProps<typeof TooltipPrimitive.Root>) {
-  return <TooltipPrimitive.Root data-slot="tooltip" {...props} />;
+const TooltipState = React.createContext<{
+  open: boolean;
+  setOpen: (open: boolean) => void;
+} | null>(null);
+
+// The open state is held here so a tap can set it: Radix opens a tooltip on
+// hover and keyboard focus only, and a phone has neither.
+function Tooltip({ children, ...props }: React.ComponentProps<typeof TooltipPrimitive.Root>) {
+  const [open, setOpen] = React.useState(false);
+  return (
+    <TooltipState value={{ open, setOpen }}>
+      <TooltipPrimitive.Root data-slot="tooltip" {...props} open={open} onOpenChange={setOpen}>
+        {children}
+      </TooltipPrimitive.Root>
+    </TooltipState>
+  );
 }
 
-function TooltipTrigger({ ...props }: React.ComponentProps<typeof TooltipPrimitive.Trigger>) {
-  return <TooltipPrimitive.Trigger data-slot="tooltip-trigger" {...props} />;
+// What a tap already does something on. Its tooltip stays shut to touch, so
+// the tap only does that.
+const ACTS_ON_TAP = "a[href], button, input, select, textarea, summary, label";
+
+function TooltipTrigger({
+  onPointerDownCapture,
+  onClick,
+  ...props
+}: React.ComponentProps<typeof TooltipPrimitive.Trigger>) {
+  const state = React.useContext(TooltipState);
+  // Set by a touch, with whether the tooltip was open before it: Radix closes
+  // an open one as the finger lands, so the click cannot ask then.
+  const tap = React.useRef<{ wasOpen: boolean } | null>(null);
+  return (
+    <TooltipPrimitive.Trigger
+      data-slot="tooltip-trigger"
+      onPointerDownCapture={(event) => {
+        onPointerDownCapture?.(event);
+        tap.current = event.pointerType === "touch" ? { wasOpen: !!state?.open } : null;
+      }}
+      onClick={(event) => {
+        onClick?.(event);
+        const touched = tap.current;
+        tap.current = null;
+        if (!touched || !state || event.currentTarget.closest(ACTS_ON_TAP)) return;
+        // Stops Radix closing on this click.
+        event.preventDefault();
+        state.setOpen(!touched.wasOpen);
+      }}
+      {...props}
+    />
+  );
 }
 
 function TooltipContent({
