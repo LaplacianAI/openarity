@@ -62,7 +62,7 @@ whether the reply was sent, when, or why not; see [Channels](channels.md).
 A schedule's or a watcher's own conversation has a line over it naming it,
 when it fires next, and Pause and Run now. Wherever it appears, each run one
 started says "Started by" and its name, linked to its page if you may open it:
-you made it, or you hold `schedule:manage`. The lists of runs show the name.
+you hold `schedule:read` and made it, or you hold `schedule:manage`. The lists of runs show the name.
 
 **Schedules** lists your schedules and watchers, in words ("weekdays at
 09:00", "the page example.com, every hour"), each with its next time in your

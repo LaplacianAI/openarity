@@ -239,6 +239,36 @@ describe("a watcher's page", () => {
     );
   });
 
+  it("marks nothing seen when what it did could not be read", async () => {
+    const seen = brain({
+      ...signedIn(ALL),
+      "GET /teams/{id}/watchers/{wid}": { body: watcher() },
+      "GET /teams/{id}/watchers/{wid}/checks": { status: 500, body: { error: "down" } },
+      "GET /teams/{id}/scheduled/news": {
+        body: {
+          items: [
+            { name: "p", session_id: "x", watcher_id: "w1", outcome: "error", fired_at: STAMP },
+          ],
+          count: 1,
+          more: false,
+        },
+      },
+      "POST /teams/{id}/scheduled/news/seen": { status: 204 },
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    at("/ui/schedules/watchers/w1", client);
+    await waitFor(() => {
+      const states = client
+        .getQueryCache()
+        .getAll()
+        .map((q) => q.state);
+      expect(states.some((s) => s.status === "error")).toBe(true);
+      expect(seen.some((s) => s.path.includes("/scheduled/news"))).toBe(true);
+      expect(client.isFetching()).toBe(0);
+    });
+    expect(seen.filter((s) => s.method === "POST")).toEqual([]);
+  });
+
   it("makes a webhook waiting for its secret one, shown here once and dropped on Done", async () => {
     const seen = brain({
       ...signedIn(ALL),

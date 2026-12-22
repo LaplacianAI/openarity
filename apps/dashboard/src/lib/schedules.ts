@@ -87,7 +87,7 @@ export function answersInChat(t: Pick<ScheduleTarget, "kind">): boolean {
 
 const CHAT_BUSY: Outcome = { look: "skipped", says: "Skipped: the chat stayed busy" };
 
-/** `inChat` is whether it answers in a chat, whose agent is then what was busy. */
+/** `inChat` is whether its runs are in a chat, which is then what was busy. */
 export function fireSays(outcome: string, inChat = false): Outcome {
   if (inChat && outcome === "skipped_busy") return CHAT_BUSY;
   return FIRES[outcome] ?? { look: outcome, says: outcome.replaceAll("_", " ") };

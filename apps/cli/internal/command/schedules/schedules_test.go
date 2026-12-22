@@ -664,6 +664,7 @@ func TestGetSaysWhereItsRunsAre(t *testing.T) {
 func TestFiresSayWhatTheOutcomeDoesNot(t *testing.T) {
 	fires := `{"items":[
 	  {"scheduled_for":"2026-11-28T03:30:00Z","fired_at":"2026-11-28T03:34:10Z","outcome":"answered","run_id":"` + otherID + `"},
+	  {"scheduled_for":"2026-11-27T09:30:00Z","fired_at":"2026-11-27T09:32:00Z","outcome":"answered","run_id":"` + otherID + `"},
 	  {"scheduled_for":"2026-11-27T03:30:00Z","fired_at":"2026-11-27T03:31:59Z","outcome":"answered","run_id":"` + otherID + `"},
 	  {"scheduled_for":"2026-11-26T03:30:00Z","fired_at":"2026-11-26T03:39:00Z","outcome":"skipped_busy"}]}`
 	held := func(own string) clitest.Reply {
@@ -695,8 +696,8 @@ func TestFiresSayWhatTheOutcomeDoesNot(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !strings.Contains(out, "4m late") || strings.Count(out, "late") != 1 {
-				t.Errorf("only the first ran late:\n%s", out)
+			if !strings.Contains(out, "4m late") || !strings.Contains(out, "2m late") || strings.Count(out, "late") != 2 {
+				t.Errorf("only the first two ran late:\n%s", out)
 			}
 			if strings.Contains(out, "the chat stayed busy") != busy {
 				t.Errorf("said the chat was busy = %t, want %t:\n%s", !busy, busy, out)

@@ -137,24 +137,28 @@ export function ConversationView({
   const nextReader = Object.values(c.said).some((m) => m.pending) ? readerOf(c) : undefined;
   return (
     <ol className="space-y-5">
-      {c.order.map((e) =>
-        e.kind === "said" ? (
-          <SaidTurn
-            key={e.id}
-            said={c.said[e.id] as Said}
-            conversation={c}
-            nextReader={nextReader}
-            people={people}
-            files={files}
-          />
-        ) : (
+      {c.order.map((e) => {
+        if (e.kind === "said") {
+          return (
+            <SaidTurn
+              key={e.id}
+              said={c.said[e.id] as Said}
+              conversation={c}
+              nextReader={nextReader}
+              people={people}
+              files={files}
+            />
+          );
+        }
+        const row = rows?.find((r) => r.id === e.id);
+        return (
           <RunTurnView
             key={e.id}
             run={c.runs[e.id] as RunTurn}
             teamId={teamId}
             conversation={c}
-            row={rows?.find((r) => r.id === e.id)}
-            unlisted={rows !== undefined && !rows.some((r) => r.id === e.id)}
+            row={row}
+            unlisted={rows !== undefined && !row}
             sessionId={sessionId}
             people={people}
             now={now}
@@ -164,8 +168,8 @@ export function ConversationView({
             apps={apps}
             found={found}
           />
-        ),
-      )}
+        );
+      })}
     </ol>
   );
 }
@@ -332,7 +336,8 @@ function SaidTurn({
 /**
  * A run the list does not hold, read on its own once its turn is near the
  * screen: a long conversation's older runs are not read for nobody. Read
- * once, as only what never changes is used of it.
+ * once, so only what never changes may be used of it: what started it, not
+ * its status or its reply.
  */
 function useUnlisted(
   at: RefObject<HTMLElement | null>,
@@ -349,14 +354,23 @@ function useUnlisted(
   }).data;
 }
 
+/**
+ * A screen around what is seen. The conversation scrolls in a pane of its own
+ * on a wide screen, where only scrollMargin reaches; on a narrow one the page
+ * scrolls, where only rootMargin does. A browser without scrollMargin reads
+ * once the turn is in view.
+ */
+const A_SCREEN_AROUND = { rootMargin: "100%", scrollMargin: "100%" };
+
 /** True once it has come within a screen of view, while `watching`. */
 function useNear(at: RefObject<HTMLElement | null>, watching: boolean): boolean {
   const [near, setNear] = useState(false);
   useEffect(() => {
     if (!watching || near || !at.current) return;
-    const o = new IntersectionObserver((es) => es.some((e) => e.isIntersecting) && setNear(true), {
-      rootMargin: "100%",
-    });
+    const o = new IntersectionObserver(
+      (es) => es.some((e) => e.isIntersecting) && setNear(true),
+      A_SCREEN_AROUND,
+    );
     o.observe(at.current);
     return () => o.disconnect();
   }, [at, watching, near]);
@@ -367,7 +381,7 @@ function RunTurnView({
   run,
   teamId,
   conversation: c,
-  row: listed,
+  row,
   unlisted,
   sessionId,
   people,
@@ -395,7 +409,6 @@ function RunTurnView({
 }) {
   const at = useRef<HTMLLIElement>(null);
   const own = useUnlisted(at, unlisted, teamId, run.id);
-  const row = listed ?? own;
   const running = run.status === "running";
   const w = worked(c, run, now);
   const live = saying(run);
@@ -415,7 +428,7 @@ function RunTurnView({
   const questions = questionsIn(c, run);
   return (
     <li ref={at} data-turn={run.id} data-status={run.status} className="space-y-2">
-      <StartedBy trigger={row?.trigger} teamId={teamId} />
+      <StartedBy trigger={(row ?? own)?.trigger} teamId={teamId} />
       <div
         data-turn-head
         className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground"

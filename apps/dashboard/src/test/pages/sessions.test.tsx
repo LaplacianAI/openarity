@@ -1,7 +1,9 @@
+import { QueryClient } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
+import { triggerKeys } from "@/api/scheduled";
 import { setToken } from "@/api/token";
 import {
   brain,
@@ -50,7 +52,7 @@ const listedSession = {
   latest_run_status: "failed",
 };
 
-function at(path: string, strict = false) {
+function at(path: string, strict = false, client?: QueryClient) {
   return showAt(
     path,
     [
@@ -58,6 +60,7 @@ function at(path: string, strict = false) {
       ["/ui/sessions/$sessionId", PageRoute],
     ],
     strict,
+    client,
   );
 }
 
@@ -93,8 +96,8 @@ function listed(extra: Parameters<typeof brain>[0]) {
 }
 
 /** Opens the session's page on a tab, and waits for it to be drawn. */
-async function open(query = "") {
-  const router = at(`${PAGE}${query}`);
+async function open(query = "", client?: QueryClient) {
+  const router = at(`${PAGE}${query}`, false, client);
   await screen.findByRole("heading", { level: 1, name: "ticket-42" });
   return router;
 }
@@ -954,12 +957,15 @@ describe("a run a schedule started", () => {
         [RUNS]: watched,
         [EVENTS]: () => ({ stream: chunks(END) }),
       });
-      await open("?tab=runs");
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      await open("?tab=runs", client);
       expect(await within(pane()).findByText("morning digest")).toBeInTheDocument();
-      await waitFor(() =>
-        expect(seen.some((s) => s.path.endsWith("/watchers/w1"))).toBe(may.length > 0),
-      );
-      await act(() => new Promise((r) => setTimeout(r, 20)));
+      await waitFor(() => {
+        const item = client.getQueryState(triggerKeys.one("watcher", TEAM, "w1"));
+        expect(item?.status).toBe(may.length > 0 ? "error" : "pending");
+        expect(client.isFetching()).toBe(0);
+      });
+      expect(seen.some((s) => s.path.endsWith("/watchers/w1"))).toBe(may.length > 0);
       expect(within(pane()).queryByRole("link", { name: "morning digest" })).toBeNull();
       cleanup();
     }
@@ -986,6 +992,82 @@ describe("a run a schedule started", () => {
     expect(link.closest("[data-turn]")).toHaveAttribute("data-turn", "r2");
     const reads = seen.filter((s) => /\/runs\/r\d$/.test(s.path)).map((s) => s.path.slice(-2));
     expect(reads).toEqual(["r2"]);
+  });
+
+  it("names another member's schedule over its turn, asked about once, with no link", async () => {
+    const seen = listed({
+      ...team(["schedule:read"]),
+      [RUNS]: rows,
+      [EVENTS]: () => ({ stream: chunks(END) }),
+      [CONVO]: () =>
+        conversation(
+          sf("run_started", { run_id: "r2", agent: "helper" }),
+          sf("run_finished", { run_id: "r2", status: "succeeded", output: "The digest." }),
+        ),
+    });
+    const asked = () => seen.filter((s) => s.path.endsWith("/schedules/s1")).length;
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    await open("?tab=runs", client);
+    await waitFor(() =>
+      expect(client.getQueryState(triggerKeys.one("schedule", TEAM, "s1"))?.status).toBe("error"),
+    );
+    // Its turn mounts after the brain refused.
+    await userEvent.click(screen.getByRole("tab", { name: /Conversation/ }));
+    const panel = tabPanel("Conversation");
+    expect(await within(panel).findByText("morning digest")).toBeInTheDocument();
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    expect(within(panel).queryByRole("link", { name: "morning digest" })).toBeNull();
+    expect(asked()).toBe(1);
+  });
+
+  /** A page of runs without r2, whose turn is in the chat; its own read says `extra`. */
+  const older = (extra: Record<string, unknown>) =>
+    listed({
+      ...OPENS,
+      [RUNS]: { body: { items: [run("r1", "helper", "succeeded")], next_cursor: "more" } },
+      [RUN]: { body: run("r2", "helper", "succeeded", { trigger, ...extra }) },
+      [CONVO]: () =>
+        conversation(
+          sf("run_started", { run_id: "r2", agent: "helper" }),
+          sf("run_finished", { run_id: "r2", status: "succeeded", output: "The digest." }),
+        ),
+    });
+
+  // It is read once, so a reply on its way then would read so for ever.
+  it("says nothing of the reply of a run it read once", async () => {
+    older({ reply: { kind: "answer", status: "pending", attempts: 0 } });
+    await open();
+    const panel = tabPanel("Conversation");
+    expect(await within(panel).findByRole("link", { name: "morning digest" })).toBeInTheDocument();
+    expect(panel.querySelector("[data-reply-status]")).toBeNull();
+  });
+
+  it("reads a run not listed only once its turn comes near", async () => {
+    let near: () => void = () => {};
+    let margins: Record<string, unknown> = {};
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor(said: IntersectionObserverCallback, init: Record<string, unknown>) {
+          margins = init;
+          near = () => said([{ isIntersecting: true } as IntersectionObserverEntry], this as never);
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    const seen = older({});
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    await open("", client);
+    const panel = tabPanel("Conversation");
+    expect(await within(panel).findByText("The digest.")).toBeInTheDocument();
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    expect(seen.some((s) => s.path.endsWith("/runs/r2"))).toBe(false);
+    // The pane scrolls on a wide screen and the page on a narrow one.
+    expect(margins).toEqual({ rootMargin: "100%", scrollMargin: "100%" });
+
+    act(near);
+    expect(await within(panel).findByText("morning digest")).toBeInTheDocument();
   });
 
   it("opens an old fire's run from a chat with no runs of its own", async () => {
