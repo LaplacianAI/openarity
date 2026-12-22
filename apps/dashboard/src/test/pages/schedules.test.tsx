@@ -411,6 +411,100 @@ describe("a schedule's page", () => {
     expect(screen.queryByRole("button", { name: "Confirm" })).not.toBeInTheDocument();
   });
 
+  it("answers in a chat: opens the chat, and says the chat was what was busy", async () => {
+    page(schedule({ target: { kind: "chat", label: "platform-ops" } }));
+    at("/ui/schedules/s1");
+    expect(await screen.findByRole("link", { name: "Open the chat" })).toHaveAttribute(
+      "href",
+      "/ui/sessions/sess-1",
+    );
+    expect(await screen.findByText("Skipped: the chat stayed busy")).toBeInTheDocument();
+    expect(screen.queryByText("Earlier runs")).not.toBeInTheDocument();
+  });
+
+  // A channel's top level may have no conversation to share: it is not called a chat.
+  it("keeps to its conversation for a channel, and links the runs that stayed behind", async () => {
+    page(
+      schedule({
+        target: { kind: "channel", label: "#ops" },
+        earlier_session_id: "sess-own",
+      }),
+    );
+    at("/ui/schedules/s1");
+    expect(await screen.findByRole("link", { name: "Open its conversation" })).toHaveAttribute(
+      "href",
+      "/ui/sessions/sess-1",
+    );
+    expect(screen.getByRole("link", { name: "Open them" })).toHaveAttribute(
+      "href",
+      "/ui/sessions/sess-own",
+    );
+    expect(await screen.findByText("Skipped: its conversation was busy")).toBeInTheDocument();
+  });
+
+  it("says how late only of a fire that ran", async () => {
+    page(schedule(), ALL, {
+      "GET /teams/{id}/schedules/{sid}/fires": {
+        body: {
+          items: [
+            {
+              scheduled_for: "2026-11-27T09:00:00Z",
+              fired_at: "2026-11-27T09:09:00Z",
+              outcome: "skipped_busy",
+            },
+          ],
+        },
+      },
+    });
+    at("/ui/schedules/s1");
+    expect(await screen.findByText("Skipped: its conversation was busy")).toBeInTheDocument();
+    expect(screen.queryByText(/after it was due/)).not.toBeInTheDocument();
+  });
+
+  describe("what needs you", () => {
+    const item = (over: Record<string, unknown>) => ({
+      name: "standup",
+      schedule_id: "s1",
+      session_id: "sess-1",
+      outcome: "failed",
+      fired_at: STAMP,
+      ...over,
+    });
+    const news = (items: unknown[], more = false) => {
+      const SEEN = "POST /teams/{id}/scheduled/news/seen";
+      const seen = page(schedule(), ALL, {
+        "GET /teams/{id}/scheduled/news": { body: { items, count: items.length, more } },
+        [SEEN]: { status: 204 },
+      });
+      return {
+        read: () => seen.some((s) => s.path.endsWith("/scheduled/news")),
+        marks: () => seen.filter((s) => s.path.endsWith("/news/seen")).map((s) => String(s.body)),
+      };
+    };
+
+    it("is seen once its page is open, this one's alone and once", async () => {
+      const { marks } = news([item({}), item({ schedule_id: "s2" })]);
+      at("/ui/schedules/s1");
+      await waitFor(() => expect(marks()).toEqual([JSON.stringify({ schedule_id: "s1" })]));
+      await screen.findByText(/^Next fires/);
+      expect(marks()).toHaveLength(1);
+    });
+
+    // Seen is marked for all of one's news at once, and an answer is read elsewhere.
+    it.each([
+      ["an answer is among them", [item({}), item({ outcome: "answered" })], false],
+      ["the news goes on past what was read", [item({})], true],
+      ["none of it is this one's", [item({ schedule_id: "s2" })], false],
+    ])("is left when %s", async (_, items, more) => {
+      const { read, marks } = news(items, more);
+      at("/ui/schedules/s1");
+      await screen.findByText(/^Next fires/);
+      await waitFor(() => expect(read()).toBe(true));
+      await act(() => new Promise((r) => setTimeout(r, 50)));
+      expect(marks()).toEqual([]);
+    });
+  });
+
   it("offers Confirm on a proposal, and nothing that runs it", async () => {
     const seen = page(schedule({ status: "proposed", next_fire_at: undefined }), ALL, {
       "POST /teams/{id}/schedules/{sid}/confirm": { body: schedule() },

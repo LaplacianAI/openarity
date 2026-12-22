@@ -26,6 +26,7 @@ import { SentChip, SentMedia, SentPicture } from "@/components/file-chip";
 import { Markdown } from "@/components/markdown";
 import { RequestCard } from "@/components/request-card";
 import { HubTag } from "@/components/run-table";
+import { StartedBy } from "@/components/started-by";
 import { InBackground, LiveBadge, StatusPill } from "@/components/status";
 import { type Answering, SurfaceView } from "@/components/surface-view";
 import { Mono } from "@/components/ui-bits";
@@ -368,6 +369,7 @@ function RunTurnView({
   const questions = questionsIn(c, run);
   return (
     <li data-turn={run.id} data-status={run.status} className="space-y-2">
+      <StartedBy trigger={row?.trigger} teamId={teamId} />
       <div
         data-turn-head
         className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground"

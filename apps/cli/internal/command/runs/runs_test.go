@@ -1037,3 +1037,78 @@ func TestCancelChainShowsAServersFailureBounded(t *testing.T) {
 		})
 	}
 }
+
+func startedBy(kind, name string) string {
+	return runJSON(runID, "succeeded", `,"trigger":{"kind":"`+kind+`","id":"`+otherRun+`","name":"`+name+`"}`)
+}
+
+// A schedule's runs are all asked the same, so a list says which schedule
+// asked; a person's run beside it still says what they asked.
+func TestListSaysWhatStartedARun(t *testing.T) {
+	page := `{"items":[` + startedBy("schedule", `morning \u001b[5mdigest`) + `,` + strings.Replace(finishedRun, "Sort the issues opened today.", "why did it fail?", 1) + `]}`
+	clitest.Routes(t, with("GET /teams/{id}/sessions/{sessionID}/runs", clitest.Reply{Status: http.StatusOK, Body: page}))
+
+	out, err := clitest.Execute(t, commands, "runs", "list", "platform", sessionID)
+	if err != nil {
+		t.Fatalf("runs list: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, `schedule: "morning`) || !strings.Contains(out, "digest") || !strings.Contains(out, "why did it fail?") {
+		t.Errorf("what each was asked by or for:\n%s", out)
+	}
+	if strings.Contains(out, "Sort the issues") {
+		t.Errorf("a schedule's instructions are still in its row:\n%s", out)
+	}
+	if strings.ContainsRune(out, 0x1b) {
+		t.Errorf("an escape reached the terminal: %q", out)
+	}
+}
+
+func TestGetSaysWhatStartedTheRun(t *testing.T) {
+	for kind, how := range map[string]string{
+		"schedule": "oa schedules get platform " + otherRun,
+		"watcher":  "oa watchers get platform " + otherRun,
+	} {
+		t.Run(kind, func(t *testing.T) {
+			clitest.Routes(t, with("GET /teams/{id}/runs/{runID}",
+				clitest.Reply{Status: http.StatusOK, Body: startedBy(kind, `dig\u001b[5mest`)}))
+			out, err := clitest.Execute(t, commands, "runs", "get", "platform", runID)
+			if err != nil {
+				t.Fatalf("runs get: %v\n%s", err, out)
+			}
+			// What it was asked is still here, whole.
+			for _, want := range []string{"started by", kind + ` "dig`, how, "Sort the issues opened today."} {
+				if !strings.Contains(out, want) {
+					t.Errorf("the run is missing %q:\n%s", want, out)
+				}
+			}
+			if strings.ContainsRune(out, 0x1b) {
+				t.Errorf("an escape reached the terminal: %q", out)
+			}
+		})
+	}
+}
+
+// JSON gains what started a run, keeps its input, and says nothing of a run
+// a person started.
+func TestJSONCarriesWhatStartedTheRun(t *testing.T) {
+	for body, want := range map[string]bool{startedBy("watcher", "prices"): true, finishedRun: false} {
+		clitest.Routes(t, with("GET /teams/{id}/runs/{runID}", clitest.Reply{Status: http.StatusOK, Body: body}))
+		out, err := clitest.Execute(t, commands, "runs", "get", "platform", runID, "-o", "json")
+		if err != nil {
+			t.Fatalf("runs get -o json: %v\n%s", err, out)
+		}
+		var got struct {
+			Input   string            `json:"input"`
+			Trigger map[string]string `json:"trigger"`
+		}
+		if err := json.Unmarshal([]byte(out), &got); err != nil {
+			t.Fatalf("not json: %v\n%s", err, out)
+		}
+		if got.Input != "Sort the issues opened today." || strings.Contains(out, `"trigger"`) != want {
+			t.Errorf("trigger there = %t, want %t:\n%s", !want, want, out)
+		}
+		if want && (got.Trigger["kind"] != "watcher" || got.Trigger["name"] != "prices" || got.Trigger["id"] != otherRun) {
+			t.Errorf("trigger = %v", got.Trigger)
+		}
+	}
+}

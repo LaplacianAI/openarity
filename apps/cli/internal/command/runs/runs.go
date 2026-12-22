@@ -79,6 +79,9 @@ type runView struct {
 	// that handed it over; absent when it is in none.
 	Chain        *client.RunChain     `json:"chain,omitempty" yaml:"chain,omitempty"`
 	HandedOverBy *client.HandedOverBy `json:"handed_over_by,omitempty" yaml:"handed_over_by,omitempty"`
+	// Trigger is the schedule or watcher that started it, and absent for a run
+	// a person or an agent started.
+	Trigger *client.RunTrigger `json:"trigger,omitempty" yaml:"trigger,omitempty"`
 }
 
 func viewOf(r *client.Run) runView {
@@ -88,7 +91,7 @@ func viewOf(r *client.Run) runView {
 		InputTokens: r.InputTokens, OutputTokens: r.OutputTokens,
 		CreatedAt: r.CreatedAt, StartedAt: r.StartedAt, FinishedAt: r.FinishedAt, Depth: r.Depth,
 		Background: r.Background, Hub: r.Hub, Outcome: r.Outcome, MyFeedback: r.MyFeedback,
-		Chain: r.Chain, HandedOverBy: r.HandedOverBy,
+		Chain: r.Chain, HandedOverBy: r.HandedOverBy, Trigger: r.Trigger,
 	}
 	// The client holds a null as no reason at all.
 	if why := string(r.WaitingFor); why != "" {
@@ -262,7 +265,7 @@ func newListCmd(opts *cli.Options) *cobra.Command {
 						status(opts, r.Status),
 						cli.Safe(r.Agent),
 						opts.Styles.Muted.Render(r.CreatedAt.Format(stampLayout)),
-						cli.Safe(clip(r.Input)),
+						asked(r),
 					)
 				},
 			})
@@ -271,6 +274,15 @@ func newListCmd(opts *cli.Options) *cobra.Command {
 
 	paging.Flags(cmd)
 	return cmd
+}
+
+// asked is what a run was asked, on one line. A schedule's or a watcher's runs
+// are all asked the same, so theirs says which one asked instead.
+func asked(r runView) string {
+	if r.Trigger != nil {
+		return cli.Safe(string(r.Trigger.Kind)) + ": " + cli.Safe(clip(r.Trigger.Name))
+	}
+	return cli.Safe(clip(r.Input))
 }
 
 func newGetCmd(opts *cli.Options) *cobra.Command {
@@ -587,6 +599,11 @@ func printRun(opts *cli.Options, r *client.Run, did, teamRef string) error {
 			}
 			if view.Background {
 				table.Row("background", "started in the background by its parent", "")
+			}
+			if t := view.Trigger; t != nil {
+				kind := cli.Safe(string(t.Kind))
+				table.Row("started by", kind+" "+cli.Safe(t.Name),
+					opts.Styles.Muted.Render("oa "+kind+"s get "+cli.Safe(teamRef)+" "+t.ID.String()))
 			}
 			chainRows(table, opts, view, teamRef)
 			table.Row("input", cli.Safe(view.Input), "")

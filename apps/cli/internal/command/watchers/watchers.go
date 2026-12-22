@@ -537,7 +537,7 @@ func printWatcher(opts *cli.Options, w *client.Watcher, did string) error {
 			case w.AgentID != nil:
 				table.Row("agent", w.AgentID.String(), "")
 			}
-			table.Row("answers", trigger.WhereSays(w.Target), "")
+			trigger.AnswersRows(table, opts, w.Target, w.SessionID, w.EarlierSessionID)
 			if w.LastOutcome != nil {
 				table.Row("last", cli.Safe(*w.LastOutcome), "")
 			}

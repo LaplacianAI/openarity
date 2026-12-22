@@ -289,7 +289,12 @@ function backgroundRuns(): Run[] {
       depth: 1,
       background: false,
     },
-    { ...run, status: "waiting", waiting_for: "delegates" },
+    {
+      ...run,
+      status: "waiting",
+      waiting_for: "delegates",
+      trigger: { kind: "schedule", id: "gallery-schedule", name: "Morning receivables digest" },
+    },
   ];
 }
 

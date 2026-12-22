@@ -5,7 +5,7 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, Navigate } from "@tanstack/react-router";
 import { ArrowDown, ChevronRight, Loader2, Paperclip } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
@@ -834,6 +834,7 @@ function Runs({
   /** A pane of its own: the switcher stays, and the run scrolls under it. */
   pane?: boolean;
 }) {
+  const here = Route.useSearch();
   const canCancel = usePermissions(teamId).can(RUN_WRITE);
   const rows = runs.data?.pages.flatMap((p) => p.items) ?? [];
   const chosenId = selected ?? rows[0]?.id ?? null;
@@ -911,7 +912,13 @@ function Runs({
             focusCall={focusCall}
           />
         ) : chosen ? (
-          <p className="text-sm text-muted-foreground">That run belongs to another session.</p>
+          // Held in another conversation, as an old fire's run may be: it is read there.
+          <Navigate
+            to="/ui/sessions/$sessionId"
+            params={{ sessionId: chosen.session_id }}
+            search={here}
+            replace
+          />
         ) : linked.isError ? (
           <ErrorState
             what="that run"

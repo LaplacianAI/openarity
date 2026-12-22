@@ -845,17 +845,106 @@ describe("the runs", () => {
     ).toBeInTheDocument();
   });
 
-  it("will not show a run from another session", async () => {
+  // An old fire's link names the chat its schedule answers in now, and its run
+  // may be in the schedule's own conversation still.
+  it("opens a run held in another conversation there, on the same run", async () => {
+    const OTHER = "5e55a0b1-0000-4000-8000-000000000002";
+    const rx = run("rx", "elsewhere", "succeeded", { session_id: OTHER });
     listed({
-      [RUNS]: { body: { items: [run("r2", "newer-agent", "succeeded")] } },
-      [RUN]: { body: run("rx", "elsewhere", "succeeded", { session_id: "another" }) },
+      [SESSION]: (s) => ({
+        body: s.path.endsWith(OTHER)
+          ? { ...session, id: OTHER, provider_ref: "ticket-43" }
+          : session,
+      }),
+      [RUNS]: (s) => ({
+        body: { items: [s.path.includes(OTHER) ? rx : run("r2", "newer-agent", "succeeded")] },
+      }),
+      [RUN]: { body: rx },
+      [EVENTS]: () => ({ stream: chunks(END) }),
     });
 
-    await open("?tab=runs&run=rx");
-    expect(
-      await within(pane()).findByText("That run belongs to another session."),
-    ).toBeInTheDocument();
-    expect(within(pane()).queryByText("input of rx")).toBeNull();
+    const router = at(`${PAGE}?tab=runs&run=rx`);
+    expect(await screen.findByRole("heading", { level: 1, name: "ticket-43" })).toBeInTheDocument();
+    expect(await within(pane()).findByText("input of rx")).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe(`/ui/sessions/${OTHER}`);
+    expect(router.state.location.search).toEqual({ tab: "runs", run: "rx" });
+  });
+});
+
+describe("a run a schedule started", () => {
+  const trigger = { kind: "schedule", id: "s1", name: "morning digest" };
+  const rows = {
+    body: {
+      items: [run("r2", "helper", "succeeded", { trigger }), run("r1", "helper", "succeeded")],
+    },
+  };
+
+  it("says so over its answer in the chat, linked to the schedule, and not over a person's", async () => {
+    listed({
+      ...team(["schedule:read"]),
+      [RUNS]: rows,
+      [CONVO]: () =>
+        conversation(
+          sf("run_started", { run_id: "r1", agent: "helper" }),
+          sf("run_finished", { run_id: "r1", status: "succeeded", output: "Done." }),
+          sf("run_started", { run_id: "r2", agent: "helper" }),
+          sf("run_finished", { run_id: "r2", status: "succeeded", output: "The digest." }),
+        ),
+    });
+    await open();
+    const panel = tabPanel("Conversation");
+    expect(await within(panel).findByRole("link", { name: "morning digest" })).toHaveAttribute(
+      "href",
+      "/ui/schedules/s1",
+    );
+    const said = panel.querySelectorAll("[data-started-by]");
+    expect(said).toHaveLength(1);
+    expect(said[0]).toHaveTextContent("Started by morning digest");
+    expect(said[0]?.closest("[data-run-turn], li, article")).toHaveTextContent("The digest.");
+  });
+
+  it("says so on the run and in the switcher, whose row is already a link", async () => {
+    listed({
+      ...team(["schedule:read"]),
+      [RUNS]: rows,
+      [EVENTS]: () => ({ stream: chunks(END) }),
+    });
+    await open("?tab=runs");
+    expect(await within(pane()).findByRole("link", { name: "morning digest" })).toHaveAttribute(
+      "href",
+      "/ui/schedules/s1",
+    );
+    const menu = await runList();
+    const said = menu.querySelectorAll("[data-started-by]");
+    expect(said).toHaveLength(1);
+    expect(said[0]).toHaveTextContent("Started by morning digest");
+    expect(said[0]?.querySelector("a")).toBeNull();
+  });
+
+  it("links a watcher to its own page, and nothing for a reader who may not open it", async () => {
+    const watched = {
+      body: {
+        items: [
+          run("r1", "helper", "succeeded", { trigger: { ...trigger, kind: "watcher", id: "w1" } }),
+        ],
+      },
+    };
+    listed({
+      ...team(["schedule:read"]),
+      [RUNS]: watched,
+      [EVENTS]: () => ({ stream: chunks(END) }),
+    });
+    await open("?tab=runs");
+    expect(await within(pane()).findByRole("link", { name: "morning digest" })).toHaveAttribute(
+      "href",
+      "/ui/schedules/watchers/w1",
+    );
+    cleanup();
+
+    listed({ [RUNS]: watched, [EVENTS]: () => ({ stream: chunks(END) }) });
+    await open("?tab=runs");
+    expect(await within(pane()).findByText("morning digest")).toBeInTheDocument();
+    expect(within(pane()).queryByRole("link", { name: "morning digest" })).toBeNull();
   });
 });
 

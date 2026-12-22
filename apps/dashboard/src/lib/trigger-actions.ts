@@ -5,11 +5,18 @@
  */
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
+import { markScheduledNewsSeen } from "@/api";
 import { usePermissions } from "@/api/permissions";
-import { MANAGE_SCHEDULES, type TriggerKind, triggerKeys, WRITE_SCHEDULES } from "@/api/scheduled";
+import {
+  MANAGE_SCHEDULES,
+  type TriggerKind,
+  triggerKeys,
+  useScheduledNews,
+  WRITE_SCHEDULES,
+} from "@/api/scheduled";
 import { useWhoami } from "@/api/session";
 import type { Schedule, Watcher } from "@/api/types";
 import { isOrphaned } from "@/lib/schedules";
@@ -48,6 +55,36 @@ export function useTriggerRights(teamId: string, item: Item | undefined): Trigge
     takeOver:
       !perms.isPending && perms.can(MANAGE_SCHEDULES) && item !== undefined && isOrphaned(item),
   };
+}
+
+/** Which one's news: exactly one of the two, as the brain takes it. */
+export type Whose = { schedule_id: string } | { watcher_id: string };
+
+/** Marks what one did as seen, and reads the news again. */
+export function useMarkSeen(teamId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (whose: Whose) => markScheduledNewsSeen(teamId, whose),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: triggerKeys.news(teamId) }),
+  });
+}
+
+/**
+ * Its page shows each fire or look that failed or was skipped, so opening it
+ * marks them seen. Not while an answer is among them: seen is marked for all
+ * of one's news at once, and an answer is read in its conversation, not here.
+ * Nor when the news goes on past what was read, where one may be.
+ */
+export function useSeenHere(teamId: string, whose: Whose) {
+  const news = useScheduledNews(teamId).data;
+  const key = "schedule_id" in whose ? "schedule_id" : "watcher_id";
+  const id = "schedule_id" in whose ? whose.schedule_id : whose.watcher_id;
+  const its = news?.items.filter((i) => i[key] === id) ?? [];
+  const shown = its.length > 0 && !news?.more && its.every((i) => i.outcome !== "answered");
+  const mark = useMarkSeen(teamId).mutate;
+  useEffect(() => {
+    if (shown) mark(key === "schedule_id" ? { schedule_id: id } : { watcher_id: id });
+  }, [shown, key, id, mark]);
 }
 
 type Status = "active" | "paused";

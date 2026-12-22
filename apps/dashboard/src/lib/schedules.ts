@@ -9,6 +9,7 @@ import type {
   ScheduledNewsItem,
   SchedulePlace,
   ScheduleStatus,
+  ScheduleTarget,
   Watcher,
   WatcherStatus,
 } from "@/api/types";
@@ -75,11 +76,24 @@ const CHECKS: Record<string, Outcome> = {
   skipped_busy: { look: "skipped", says: "Skipped: its conversation was busy" },
 };
 
-export function fireSays(outcome: string): Outcome {
+/**
+ * Whether its runs share a chat's conversation. A channel's top level may
+ * have one or not, by its platform, so it is said as the conversation it is.
+ */
+export function answersInChat(t: Pick<ScheduleTarget, "kind">): boolean {
+  return t.kind === "chat" || t.kind === "direct";
+}
+
+const CHAT_BUSY: Outcome = { look: "skipped", says: "Skipped: the chat stayed busy" };
+
+/** `inChat` is whether it answers in a chat, whose agent is then what was busy. */
+export function fireSays(outcome: string, inChat = false): Outcome {
+  if (inChat && outcome === "skipped_busy") return CHAT_BUSY;
   return FIRES[outcome] ?? { look: outcome, says: outcome.replaceAll("_", " ") };
 }
 
-export function checkSays(outcome: string): Outcome {
+export function checkSays(outcome: string, inChat = false): Outcome {
+  if (inChat && outcome === "skipped_busy") return CHAT_BUSY;
   return CHECKS[outcome] ?? FIRES[outcome] ?? { look: outcome, says: outcome.replaceAll("_", " ") };
 }
 

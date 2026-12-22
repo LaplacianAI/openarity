@@ -30,6 +30,7 @@ import { CopyId } from "@/components/facts";
 import { Markdown } from "@/components/markdown";
 import { OutcomeLine } from "@/components/run-outcome";
 import { ScriptCard } from "@/components/script-card";
+import { StartedBy } from "@/components/started-by";
 import { InBackground, isLive, LiveBadge, StatusPill as RunStatus } from "@/components/status";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -325,6 +326,7 @@ export function RunView({
                 {finding}
               </p>
             ) : null}
+            <StartedBy trigger={run.trigger} teamId={teamId} className="text-sm" />
             {run.outcome ? (
               <OutcomeLine outcome={run.outcome} />
             ) : outcomeUnread ? (

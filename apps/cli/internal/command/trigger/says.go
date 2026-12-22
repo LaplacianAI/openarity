@@ -4,8 +4,11 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/LaplacianAI/openarity/apps/cli/internal/cli"
 	"github.com/LaplacianAI/openarity/apps/cli/internal/client"
+	"github.com/LaplacianAI/openarity/apps/cli/internal/output/printer"
 )
 
 // ShownTime is how a time reads in a table.
@@ -34,6 +37,21 @@ func LengthSays(sec int64) string {
 		return strconv.FormatInt(int64(d/time.Minute), 10) + "m"
 	}
 	return d.String()
+}
+
+// InChat is whether its runs share a chat's conversation. A channel's top
+// level may have one or not, by its platform, so it is not said to.
+func InChat(t client.ScheduleTarget) bool {
+	return t.Kind == client.ScheduleTargetKindChat || t.Kind == client.ScheduleTargetKindDirect
+}
+
+// AnswersRows are where one answers, with the conversation its runs are in,
+// and its own while runs from before it ran in its chat are still there.
+func AnswersRows(table *printer.Table, opts *cli.Options, t client.ScheduleTarget, session uuid.UUID, earlier *uuid.UUID) {
+	table.Row("answers", WhereSays(t), opts.Styles.Muted.Render("session "+session.String()))
+	if earlier != nil {
+		table.Row("earlier runs", "some are still in its own conversation", opts.Styles.Muted.Render("session "+earlier.String()))
+	}
 }
 
 // WhereSays is where one answers.

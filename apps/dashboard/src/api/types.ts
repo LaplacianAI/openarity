@@ -362,9 +362,14 @@ export type Session = {
   channel_id: string | null;
   /** A dashboard conversation the team's builder answers, rather than an agent of the team. */
   builder?: boolean;
-  /** The schedule whose own conversation this is; absent on any other. */
+  /**
+   * The schedule whose own conversation this is: where it runs on the
+   * dashboard or at a Slack channel's top level, and where its runs from
+   * before it ran in its chat may stay. Absent on any other, the chat a
+   * schedule answers in included.
+   */
   schedule_id?: string;
-  /** The watcher whose own conversation this is; absent on any other. */
+  /** The watcher whose own conversation this is, as schedule_id is a schedule's. */
   watcher_id?: string;
   provider_ref: string;
   kind: string;
@@ -426,6 +431,9 @@ export type RunStatus = "queued" | "running" | "waiting" | "succeeded" | "failed
 export type RunWaitingFor = "approval" | "question" | "sandbox" | "delegates";
 
 /** GET /teams/{id}/runs and GET /teams/{id}/sessions/{sessionID}/runs, newest first. */
+/** What started a run nobody asked for, by its name as it is now. */
+export type RunTrigger = { kind: "schedule" | "watcher"; id: string; name: string };
+
 export type Run = {
   id: string;
   session_id: string;
@@ -451,6 +459,11 @@ export type Run = {
   parent_run_id: string | null;
   /** 0 for a run a person started, one more for each delegation beneath it. */
   depth: number;
+  /**
+   * The schedule or watcher that started it; absent for a run a person or an
+   * agent started, and for one whose fire or check was pruned.
+   */
+  trigger?: RunTrigger;
   /**
    * A delegate whose parent's call was answered at once, which works on
    * alone. Optional: a brain from before the field sends none.
@@ -1745,7 +1758,10 @@ export type Schedule = {
   agent_id?: string;
   hub: boolean;
   target: ScheduleTarget;
+  /** The conversation its runs run in: the chat it answers in, or its own. */
   session_id: string;
+  /** Its own conversation, while runs from before it ran in its chat are still there. */
+  earlier_session_id?: string;
   status: ScheduleStatus;
   paused_reason?: PausedReason;
   next_fire_at?: string;
@@ -1821,7 +1837,10 @@ export type Watcher = {
   agent_id?: string;
   hub: boolean;
   target: ScheduleTarget;
+  /** As a schedule's. */
   session_id: string;
+  /** As a schedule's. */
+  earlier_session_id?: string;
   status: WatcherStatus;
   paused_reason?: PausedReason;
   next_check_at?: string;
