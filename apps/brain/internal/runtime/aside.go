@@ -61,8 +61,11 @@ const (
 	bytesPerToken = 3
 	requestTokens = 200
 
-	asideSystem = "You are %s, an agent in the middle of a task. You cannot stop, and you have no tools now: " +
-		"you can only answer the person, briefly and truthfully, from the record of your work below."
+	// asideSystem says nothing of this request having no tools, as
+	// openSystem does not.
+	asideSystem = "You are %s, an agent in the middle of a task. Your work goes on apart from this message, and you " +
+		"cannot stop it: here, only answer the person, briefly and truthfully, from the record of your work below. " +
+		"Never say that you lack tools or access unless that record shows it."
 	asideAsk = "They wrote this while you are busy. Answer them now in two or three sentences, from what is " +
 		"above only: say what is happening. Do not promise what you have not done, and do not ask them anything."
 	// asideAnswered is what the loop reads after a message answered beside

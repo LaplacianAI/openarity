@@ -191,6 +191,7 @@ func TestAMessageWrittenDuringALongCallIsAnsweredBesideIt(t *testing.T) {
 	}
 	req := reqs[0]
 	asked := lastUser(req.Messages)
+	saysNothingOfHavingNoTools(t, req)
 	if len(req.Tools) != 0 || req.Model.MaxTokens != asideTestMaxTokens || !strings.Contains(req.System[0].Text, "You are hub") {
 		t.Errorf("request = %+v, want one with no tools as the run's agent, at its own max tokens", req)
 	}

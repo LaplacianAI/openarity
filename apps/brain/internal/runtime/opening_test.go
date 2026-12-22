@@ -19,6 +19,17 @@ const openingText = "I'll start by looking up order 4411's charges."
 
 func notHeard() bool { return false }
 
+// saysNothingOfHavingNoTools fails when a request beside the loop tells its
+// model it has no tools, or does not tell it to say no such thing: the
+// person reads the answer as the run's, which has them.
+func saysNothingOfHavingNoTools(t *testing.T, req agent.Request) {
+	t.Helper()
+	system := req.System[0].Text
+	if strings.Contains(system, "no tools") || !strings.Contains(system, "Never say that you lack tools") {
+		t.Errorf("the model may tell the person it has no tools:\n%s", system)
+	}
+}
+
 // The opening is one short request with no tools, from the task and the
 // conversation before it, said and posted as reply says it under its own
 // call, counted as the run's spend, and noted to the loop as already sent.
@@ -43,6 +54,7 @@ func TestTheOpeningIsSaidPostedAndNotedToTheLoop(t *testing.T) {
 	if len(req.Tools) != 0 || req.Model.MaxTokens != openMaxTokens {
 		t.Errorf("tools %d, max tokens %d; want none and %d", len(req.Tools), req.Model.MaxTokens, openMaxTokens)
 	}
+	saysNothingOfHavingNoTools(t, req)
 	prompt := textOf(req.Messages)
 	for _, want := range []string{"They: Find the duplicate charges this week.", "You: Two: orders 4411 and 4420.", f.a.run.Input, "I'll start by"} {
 		if !strings.Contains(prompt, want) {
