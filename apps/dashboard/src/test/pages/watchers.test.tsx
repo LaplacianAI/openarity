@@ -3,6 +3,7 @@ import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
+import { triggerKeys } from "@/api/scheduled";
 import { setToken } from "@/api/token";
 import type { Watcher } from "@/api/types";
 import { brain, ME, pageOf, type Seen, STAMP, showAt, signedIn, TEAM } from "@/test/brain";
@@ -204,6 +205,67 @@ describe("a watcher's page", () => {
     expect(await screen.findByText("Changed: a run started")).toBeInTheDocument();
     expect(screen.getByText("Could not read it")).toBeInTheDocument();
     expect(await screen.findByRole("button", { name: "Look now" })).toBeInTheDocument();
+  });
+
+  it("answers in a chat: opens it, and marks what it did as seen", async () => {
+    const seen = brain({
+      ...signedIn(ALL),
+      "GET /teams/{id}/watchers/{wid}": {
+        body: watcher({ target: { kind: "direct" }, earlier_session_id: "sess-own" }),
+      },
+      "GET /teams/{id}/watchers/{wid}/checks": {
+        body: { items: [{ checked_at: STAMP, outcome: "error" }] },
+      },
+      "GET /teams/{id}/scheduled/news": {
+        body: {
+          items: [
+            { name: "p", session_id: "x", watcher_id: "w1", outcome: "error", fired_at: STAMP },
+          ],
+          count: 1,
+          more: false,
+        },
+      },
+      "POST /teams/{id}/scheduled/news/seen": { status: 204 },
+    });
+    at("/ui/schedules/watchers/w1");
+    expect(await screen.findByRole("link", { name: "Open the chat" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open them" })).toHaveAttribute(
+      "href",
+      "/ui/sessions/sess-own",
+    );
+    await waitFor(() =>
+      expect(bodyOf(seen, "POST", `/teams/${TEAM}/scheduled/news/seen`)).toEqual({
+        watcher_id: "w1",
+      }),
+    );
+  });
+
+  it("marks nothing seen when what it did could not be read", async () => {
+    const seen = brain({
+      ...signedIn(ALL),
+      "GET /teams/{id}/watchers/{wid}": { body: watcher() },
+      "GET /teams/{id}/watchers/{wid}/checks": { status: 500, body: { error: "down" } },
+      "GET /teams/{id}/scheduled/news": {
+        body: {
+          items: [
+            { name: "p", session_id: "x", watcher_id: "w1", outcome: "error", fired_at: STAMP },
+          ],
+          count: 1,
+          more: false,
+        },
+      },
+      "POST /teams/{id}/scheduled/news/seen": { status: 204 },
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    at("/ui/schedules/watchers/w1", client);
+    await waitFor(() => {
+      expect(client.getQueryState(triggerKeys.history("watcher", TEAM, "w1"))?.status).toBe(
+        "error",
+      );
+      expect(client.getQueryState(triggerKeys.news(TEAM))?.status).toBe("success");
+      expect(client.isFetching()).toBe(0);
+    });
+    expect(seen.filter((s) => s.method === "POST")).toEqual([]);
   });
 
   it("makes a webhook waiting for its secret one, shown here once and dropped on Done", async () => {

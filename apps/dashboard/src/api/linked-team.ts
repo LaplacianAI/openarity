@@ -6,7 +6,7 @@
  */
 import { useEffect, useEffectEvent, useState } from "react";
 
-import { ApiError } from "./client";
+import { isRefusal } from "./client";
 import { isTeamId, useCurrentTeam, useTeamOutsideList } from "./session";
 
 /** Where a link that names a team stands: opened, still opening, not the reader's, or not known. */
@@ -69,7 +69,7 @@ export function useLinkedTeam(asked: string | undefined, onChosen: () => void): 
   if (!current.more) return { status: "elsewhere" };
   if (outside.probe.isLoading) return { status: "opening" };
   const e = outside.probe.error;
-  if (e !== null && !(e instanceof ApiError && (e.status === 403 || e.status === 404))) {
+  if (e !== null && !isRefusal(e)) {
     return {
       status: "failed",
       what: "this team",

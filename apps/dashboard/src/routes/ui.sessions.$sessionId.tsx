@@ -5,24 +5,24 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, Navigate } from "@tanstack/react-router";
 import { ArrowDown, ChevronRight, Loader2, Paperclip } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import {
   downloadAttachment,
   getRun,
-  getSession,
   listAttachments,
   listMembers,
   listSessionRuns,
   sendSessionMessage,
 } from "@/api";
 import { useTeamChannels } from "@/api/channels";
-import { ApiError, nextCursorOf } from "@/api/client";
+import { nextCursorOf } from "@/api/client";
 import { type LinkedTeam, useLinkedTeam } from "@/api/linked-team";
 import { RUN_WRITE, TEAM_SETTINGS, usePermissions } from "@/api/permissions";
 import { useAuthConfig, useMe } from "@/api/session";
+import { sessionMeta } from "@/api/session-meta";
 import type { Attachment, Page, Run, Session } from "@/api/types";
 import { useChoose } from "@/components/choose";
 import { Composer } from "@/components/composer";
@@ -111,15 +111,7 @@ export const Route = createFileRoute("/ui/sessions/$sessionId")({
 function useSession(teamId: string | null, sessionId: string) {
   const qc = useQueryClient();
   return useQuery({
-    queryKey: ["sessions", teamId, sessionId, "meta"],
-    queryFn: async (): Promise<Session | null> => {
-      try {
-        return await getSession(teamId as string, sessionId);
-      } catch (err) {
-        if (err instanceof ApiError && err.status === 404) return null;
-        throw err;
-      }
-    },
+    ...sessionMeta(teamId, sessionId),
     // Whichever filtered list the reader came from already holds the row.
     placeholderData: () =>
       qc
@@ -500,7 +492,7 @@ function Conversation({
               teamId={teamId}
               conversation={c}
               sessionId={sessionId}
-              rows={runs.data?.pages.flatMap((p) => p.items) ?? []}
+              rows={runs.data?.pages.flatMap((p) => p.items)}
               people={{ nameOf, me }}
               surfaces={surfaces}
               apps={apps}
@@ -834,6 +826,7 @@ function Runs({
   /** A pane of its own: the switcher stays, and the run scrolls under it. */
   pane?: boolean;
 }) {
+  const here = Route.useSearch();
   const canCancel = usePermissions(teamId).can(RUN_WRITE);
   const rows = runs.data?.pages.flatMap((p) => p.items) ?? [];
   const chosenId = selected ?? rows[0]?.id ?? null;
@@ -873,7 +866,8 @@ function Runs({
       />
     );
   }
-  if (rows.length === 0) {
+  // A run linked to is looked for all the same: it may be in another conversation.
+  if (rows.length === 0 && !selected) {
     return (
       <EmptyState
         title="No agent has run in this session."
@@ -911,7 +905,13 @@ function Runs({
             focusCall={focusCall}
           />
         ) : chosen ? (
-          <p className="text-sm text-muted-foreground">That run belongs to another session.</p>
+          // Held in another conversation, as an old fire's run may be: it is read there.
+          <Navigate
+            to="/ui/sessions/$sessionId"
+            params={{ sessionId: chosen.session_id }}
+            search={here}
+            replace
+          />
         ) : linked.isError ? (
           <ErrorState
             what="that run"

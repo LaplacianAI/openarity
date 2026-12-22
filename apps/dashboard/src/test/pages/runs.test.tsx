@@ -87,6 +87,28 @@ describe("the team's runs", () => {
     expect(within(hub).getByText("hub")).toBeInTheDocument();
   });
 
+  it("says what started a run under its agent, without a second link in the row", async () => {
+    runs({
+      [RUNS]: {
+        body: {
+          items: [
+            run("r1", { trigger: { kind: "schedule", id: "s1", name: "morning digest" } }),
+            run("r2", { agent: "billing", hub: false }),
+          ],
+        },
+      },
+    });
+    at("/ui/runs");
+
+    const row = (await screen.findByRole("link", { name: "orchestrator" })).closest(
+      "tr",
+    ) as HTMLElement;
+    expect(row.querySelector("[data-started-by]")).toHaveTextContent("Started by morning digest");
+    expect(within(row).getAllByRole("link")).toHaveLength(1);
+    const alone = screen.getByRole("link", { name: "billing" }).closest("tr") as HTMLElement;
+    expect(alone.querySelector("[data-started-by]")).toBeNull();
+  });
+
   it("says whom a run handed work to under its agent, and nothing for one that handed none", async () => {
     runs({
       [RUNS]: {

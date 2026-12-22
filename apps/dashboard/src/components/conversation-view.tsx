@@ -7,6 +7,7 @@
  * being written shows as it arrives, and the run's output replaces it once
  * the run has finished.
  */
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
   ArrowRight,
@@ -18,14 +19,16 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
 
+import { getRun } from "@/api";
 import type { Run, SessionEventFile } from "@/api/types";
 import { AppInWords, AppView } from "@/components/app-view";
 import { SentChip, SentMedia, SentPicture } from "@/components/file-chip";
 import { Markdown } from "@/components/markdown";
 import { RequestCard } from "@/components/request-card";
 import { HubTag } from "@/components/run-table";
+import { StartedBy } from "@/components/started-by";
 import { InBackground, LiveBadge, StatusPill } from "@/components/status";
 import { type Answering, SurfaceView } from "@/components/surface-view";
 import { Mono } from "@/components/ui-bits";
@@ -108,8 +111,11 @@ export function ConversationView({
   teamId?: string;
   conversation: Conversation;
   sessionId: string;
-  /** The session's runs as listed, for what the stream does not carry: the hub, a reply's fate. */
-  rows: Run[];
+  /**
+   * The session's runs as listed, for what the stream does not carry: the
+   * hub, what started one. Undefined until they are read.
+   */
+  rows: Run[] | undefined;
   people: People;
   /**
    * Downloads a file sent with a message, and fetches a picture's bytes to
@@ -131,23 +137,28 @@ export function ConversationView({
   const nextReader = Object.values(c.said).some((m) => m.pending) ? readerOf(c) : undefined;
   return (
     <ol className="space-y-5">
-      {c.order.map((e) =>
-        e.kind === "said" ? (
-          <SaidTurn
-            key={e.id}
-            said={c.said[e.id] as Said}
-            conversation={c}
-            nextReader={nextReader}
-            people={people}
-            files={files}
-          />
-        ) : (
+      {c.order.map((e) => {
+        if (e.kind === "said") {
+          return (
+            <SaidTurn
+              key={e.id}
+              said={c.said[e.id] as Said}
+              conversation={c}
+              nextReader={nextReader}
+              people={people}
+              files={files}
+            />
+          );
+        }
+        const row = rows?.find((r) => r.id === e.id);
+        return (
           <RunTurnView
             key={e.id}
             run={c.runs[e.id] as RunTurn}
             teamId={teamId}
             conversation={c}
-            row={rows.find((r) => r.id === e.id)}
+            row={row}
+            unlisted={rows !== undefined && !row}
             sessionId={sessionId}
             people={people}
             now={now}
@@ -157,8 +168,8 @@ export function ConversationView({
             apps={apps}
             found={found}
           />
-        ),
-      )}
+        );
+      })}
     </ol>
   );
 }
@@ -322,11 +333,56 @@ function SaidTurn({
   );
 }
 
+/**
+ * A run the list does not hold, read on its own once its turn is near the
+ * screen: a long conversation's older runs are not read for nobody. Read
+ * once, so only what never changes may be used of it: what started it and
+ * whether the hub answered, not its status or its reply.
+ */
+function useUnlisted(
+  at: RefObject<HTMLElement | null>,
+  unlisted: boolean,
+  teamId: string | undefined,
+  id: string,
+): Run | undefined {
+  const near = useNear(at, unlisted && Boolean(teamId));
+  return useQuery({
+    queryKey: ["runs", teamId, id],
+    queryFn: () => getRun(teamId as string, id),
+    enabled: near,
+    staleTime: Number.POSITIVE_INFINITY,
+  }).data;
+}
+
+/**
+ * A screen around what is seen. The conversation scrolls in a pane of its own
+ * on a wide screen, where only scrollMargin reaches; on a narrow one the page
+ * scrolls, where only rootMargin does. A browser without scrollMargin reads
+ * once the turn is in view.
+ */
+const A_SCREEN_AROUND = { rootMargin: "100%", scrollMargin: "100%" };
+
+/** True once it has come within a screen of view, while `watching`. */
+function useNear(at: RefObject<HTMLElement | null>, watching: boolean): boolean {
+  const [near, setNear] = useState(false);
+  useEffect(() => {
+    if (!watching || near || !at.current) return;
+    const o = new IntersectionObserver(
+      (es) => es.some((e) => e.isIntersecting) && setNear(true),
+      A_SCREEN_AROUND,
+    );
+    o.observe(at.current);
+    return () => o.disconnect();
+  }, [at, watching, near]);
+  return watching && near;
+}
+
 function RunTurnView({
   run,
   teamId,
   conversation: c,
   row,
+  unlisted,
   sessionId,
   people,
   now,
@@ -340,6 +396,8 @@ function RunTurnView({
   teamId: string | undefined;
   conversation: Conversation;
   row: Run | undefined;
+  /** The runs were read and this is not among them: an older page has it, or it began since. */
+  unlisted: boolean;
   sessionId: string;
   people: People;
   now: number;
@@ -349,6 +407,8 @@ function RunTurnView({
   apps?: AppAccess;
   found?: FoundApp | undefined;
 }) {
+  const at = useRef<HTMLLIElement>(null);
+  const own = useUnlisted(at, unlisted, teamId, run.id);
   const running = run.status === "running";
   const w = worked(c, run, now);
   const live = saying(run);
@@ -367,13 +427,14 @@ function RunTurnView({
   ].sort(byTime);
   const questions = questionsIn(c, run);
   return (
-    <li data-turn={run.id} data-status={run.status} className="space-y-2">
+    <li ref={at} data-turn={run.id} data-status={run.status} className="space-y-2">
+      <StartedBy trigger={(row ?? own)?.trigger} teamId={teamId} />
       <div
         data-turn-head
         className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground"
       >
         <span className="min-w-0 truncate text-sm font-medium text-foreground">{run.agent}</span>
-        {row?.hub ? <HubTag /> : null}
+        {(row ?? own)?.hub ? <HubTag /> : null}
         {running ? (
           <LiveBadge />
         ) : (

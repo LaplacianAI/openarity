@@ -4,6 +4,7 @@ import { useState } from "react";
 import type { Run } from "@/api/types";
 import { Time } from "@/components/facts";
 import { HandedTo } from "@/components/run-table";
+import { StartedByLine } from "@/components/started-by";
 import { InBackground, StatusPill } from "@/components/status";
 import { Button } from "@/components/ui/button";
 import {
@@ -150,6 +151,7 @@ export function RunSwitcher({
                   <span data-agent className="block truncate font-medium">
                     {r.agent}
                   </span>
+                  <StartedByLine trigger={r.trigger} />
                   <HandedTo run={r} />
                   {r.background === true ? <InBackground className="block" /> : null}
                 </span>

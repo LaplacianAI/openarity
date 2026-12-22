@@ -7,8 +7,10 @@ import type {
   PausedReason,
   Schedule,
   ScheduledNewsItem,
+  ScheduleFire,
   SchedulePlace,
   ScheduleStatus,
+  ScheduleTarget,
   Watcher,
   WatcherStatus,
 } from "@/api/types";
@@ -72,15 +74,37 @@ const CHECKS: Record<string, Outcome> = {
   duplicate: { look: "unchanged", says: "Called again with the same delivery" },
   skipped_cap: { look: "skipped", says: "Skipped: the team's runs an hour were used" },
   skipped_maker: { look: "skipped", says: "Skipped: its maker may not run it now" },
-  skipped_busy: { look: "skipped", says: "Skipped: its conversation was busy" },
 };
 
-export function fireSays(outcome: string): Outcome {
+/**
+ * Whether where it answers is a chat, whose conversation its runs share. A
+ * channel's top level may have one or not, by its platform: a page that shows
+ * one asks its conversation (useInChat); a list says no more than this.
+ */
+export function answersInChat(t: Pick<ScheduleTarget, "kind">): boolean {
+  return t.kind === "chat" || t.kind === "direct";
+}
+
+const CHAT_BUSY: Outcome = { look: "skipped", says: "Skipped: the chat stayed busy" };
+
+/** `inChat` is whether its runs are in a chat, which is then what was busy. */
+export function fireSays(outcome: string, inChat = false): Outcome {
+  if (inChat && outcome === "skipped_busy") return CHAT_BUSY;
   return FIRES[outcome] ?? { look: outcome, says: outcome.replaceAll("_", " ") };
 }
 
 export function checkSays(outcome: string): Outcome {
   return CHECKS[outcome] ?? FIRES[outcome] ?? { look: outcome, says: outcome.replaceAll("_", " ") };
+}
+
+/** Under this it is the wait for the next tick, not a run that was late. */
+const LATE_FROM_MS = 2 * 60_000;
+
+/** How late a fire's run started, when that is worth saying; one that never ran was not late. */
+export function lateSays(f: ScheduleFire): string {
+  const late = Date.parse(f.fired_at) - Date.parse(f.scheduled_for);
+  if (!f.run_id || late < LATE_FROM_MS) return "";
+  return `, ${Math.round(late / 60_000)} min after it was due`;
 }
 
 /** A news item's outcome, whichever kind made it. */
