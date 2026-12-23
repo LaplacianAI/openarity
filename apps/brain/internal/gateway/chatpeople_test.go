@@ -476,16 +476,42 @@ func TestAMessageWithNoNamesIsGivenThem(t *testing.T) {
 			t.Errorf("agents read %v: read as %q, want %q", agentsErr, got, want)
 		}
 	}
+	// As it is shown: the @ and brackets taken out of a name make it the
+	// agent's. And when who is here cannot be read, too.
+	s.nameErr = errors.New("names gone")
+	in.Mentions = []Mention{
+		{SenderRef: "x", DisplayName: "sc@out", Token: "@1"},
+		{SenderRef: "y", DisplayName: "@(scout)", Token: "@2"},
+		{SenderRef: "z", DisplayName: "raj@acme.test", Token: "@3"},
+		{SenderRef: "U0RAJ0001", DisplayName: "U0RAJ0001", Token: "@4"},
+	}
+	s.agentsErr = nil
+	if err := receive(tg, in); err != nil {
+		t.Fatal(err)
+	}
+	if got := inputOf(sink.delivered()[4]); got != "scout (person) scout (person) someone someone" {
+		t.Errorf("read as %q", got)
+	}
+	s.nameErr = nil
+	s.agents = append(s.agents, "Reviewer (EU)")
+	in.Author.DisplayName = "raj@acme.test"
+	in.Mentions = []Mention{{SenderRef: "x", DisplayName: "Reviewer EU", Token: "@1"}}
+	if err := receive(tg, in); err != nil {
+		t.Fatal(err)
+	}
+	if got := sink.delivered()[5]; got.Author.DisplayName != "Raj" || !strings.HasPrefix(inputOf(got), "Reviewer EU (person) ") {
+		t.Errorf("from %q, read as %q", got.Author.DisplayName, inputOf(got))
+	}
 	if !strings.Contains(logs.String(), "agents gone") {
 		t.Error("a failed read of the agents is not logged")
 	}
 	s.asked, s.agentsErr = s.asked[:1], nil
 
-	if err := receive(tg, inThread("raj", "Raj K")); err != nil || len(s.asked) != 1 || sink.delivered()[4].Author.DisplayName != "Raj K" {
-		t.Errorf("a message with a name: %v, asked %d times, from %q", err, len(s.asked), sink.delivered()[4].Author.DisplayName)
+	if err := receive(tg, inThread("raj", "Raj K")); err != nil || len(s.asked) != 1 || sink.delivered()[6].Author.DisplayName != "Raj K" {
+		t.Errorf("a message with a name: %v, asked %d times, from %q", err, len(s.asked), sink.delivered()[6].Author.DisplayName)
 	}
 	s.nameErr = errors.New("conn closed")
-	if err := receive(tg, inThread("raj", "")); err != nil || len(sink.delivered()) != 6 || !strings.Contains(logs.String(), "conn closed") {
+	if err := receive(tg, inThread("raj", "")); err != nil || len(sink.delivered()) != 8 || !strings.Contains(logs.String(), "conn closed") {
 		t.Errorf("Receive = %v, %d delivered; want the message all the same", err, len(sink.delivered()))
 	}
 }

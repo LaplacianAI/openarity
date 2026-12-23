@@ -3,8 +3,9 @@ SET LOCAL lock_timeout = '3s';
 
 -- A name someone can be called by, or NULL. One that is only a number, whole
 -- or masked, or that has a phone's worth of digits in it, is none: on some
--- platforms it is their phone's. db.IsName is the same rule in Go, and one
--- test holds both to the same names, a number in every script among them.
+-- platforms it is their phone's. Nor is one with an email address in it.
+-- db.IsName is the same rule in Go, and one test holds both to the same
+-- names, a number in every script among them.
 --
 -- The conversation view asks it of every message of a chat, so it is one
 -- expression, which Postgres folds into the read where a call costs ten times
@@ -14,6 +15,7 @@ SET LOCAL lock_timeout = '3s';
 CREATE FUNCTION real_name(name text) RETURNS text
 LANGUAGE sql IMMUTABLE AS $$
     SELECT CASE
+        WHEN strpos(name, '@') > 0 AND name ~ '[^ @]@[^ @]+\.[^ @]' THEN NULL
         WHEN octet_length(name) = length(name) THEN
             CASE WHEN ltrim(name, '-0123456789+(). *') <> ''
                   AND length(name) - length(translate(name, '0123456789', '')) < 7
@@ -27,17 +29,36 @@ LANGUAGE sql IMMUTABLE AS $$
 $$;
 -- +goose StatementEnd
 
--- The name an account has, or NULL. A guest let in with no name is called by
--- their address on the channel, which is in the subject after the channel's id
--- and a colon, and names nobody; 64 is what a name is cut to (CleanName). One
--- that reads as a name, as a custom channel's may ("priya"), is kept: an id
--- has a digit or an @ in it, or is all capitals, as some of Slack's are.
+-- What someone whose address is ref is called by name, or NULL: their address
+-- names nobody, given for a name. One that reads as a name, as a custom
+-- channel's may ("priya"), is kept: an id has a digit or an @ in it, or is all
+-- capitals, as some of Slack's are. 64 is what a name is cut to (CleanName).
+-- db.NameOf is the same in Go.
+-- +goose StatementBegin
+CREATE FUNCTION name_of(name text, ref text) RETURNS text
+LANGUAGE sql IMMUTABLE AS $$
+    SELECT CASE WHEN name = rtrim(left(ref, 64)) AND name ~ '[0-9@]|^[A-Z]+$' THEN NULL
+                ELSE real_name(name) END
+$$;
+-- +goose StatementEnd
+
+-- The name an account has, or NULL. A guest's address is in the subject,
+-- after the channel's id and a colon, and is their name when nobody gave one.
 -- +goose StatementBegin
 CREATE FUNCTION account_name(name text, issuer text, subject text) RETURNS text
 LANGUAGE sql IMMUTABLE AS $$
-    SELECT CASE WHEN issuer = 'openarity:channel' AND name = rtrim(left(substr(subject, 38), 64))
-                 AND name ~ '[0-9@]|^[A-Z]+$' THEN NULL
-                ELSE real_name(name) END
+    SELECT name_of(name, CASE WHEN issuer = 'openarity:channel' THEN substr(subject, 38) END)
+$$;
+-- +goose StatementEnd
+
+-- Who wrote a message: the name it was sent with, else their account's, '' for
+-- someone nobody knows the name of. The dashboard sends the email or the
+-- sign-in id its account has, and neither is a name.
+-- +goose StatementBegin
+CREATE FUNCTION speaker_name(sent text, name text, issuer text, subject text) RETURNS text
+LANGUAGE sql IMMUTABLE AS $$
+    SELECT coalesce(CASE WHEN sent IS DISTINCT FROM subject THEN account_name(sent, issuer, subject) END,
+                    account_name(name, issuer, subject), '')
 $$;
 -- +goose StatementEnd
 
@@ -48,7 +69,7 @@ CREATE OR REPLACE VIEW conversation AS
 SELECT m.session_id, m.session_seq, m.received_at AS at,
        m.id AS message_id, m.user_id,
        NULL::uuid AS run_id, NULL::uuid AS agent_id, ''::text AS agent, ''::text AS kind,
-       coalesce(real_name(m.sender_name), account_name(u.name, u.issuer, u.subject), '')::text AS who,
+       speaker_name(m.sender_name, u.name, u.issuer, u.subject)::text AS who,
        m.text, m.mentions
 FROM messages m
 LEFT JOIN users u ON u.id = m.user_id
@@ -81,5 +102,7 @@ SELECT p.session_id, p.session_seq, p.created_at,
        p.text, '[]'::jsonb
 FROM posts p;
 
+DROP FUNCTION speaker_name(text, text, text, text);
 DROP FUNCTION account_name(text, text, text);
+DROP FUNCTION name_of(text, text);
 DROP FUNCTION real_name(text);

@@ -176,11 +176,13 @@ func gather(ctx context.Context, r Reads, runID uuid.UUID, full bool) (evidence,
 	return ev, nil
 }
 
+// speaker is who said a line, a person: one whose name reads as an agent's or
+// as "you" is marked so.
 func speaker(name string) string {
-	if strings.TrimSpace(name) == "" {
+	if db.Blank(name) {
 		return "person"
 	}
-	return name
+	return db.PersonName(name)
 }
 
 // traceOf is one run's steps as lines, and what it was built with.

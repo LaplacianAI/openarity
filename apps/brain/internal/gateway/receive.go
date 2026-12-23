@@ -130,28 +130,28 @@ func (r *Receiver) seeWriter(ctx context.Context, p Provider, ch db.Channel, in 
 	}
 	if err := r.store.SeeChatPerson(ctx, db.SeeChatPersonParams{
 		TeamID: ch.TeamID, ChannelID: ch.ID, Chat: chat, SenderRef: in.Author.Ref,
-		Name: nameOrNone(in.Author.DisplayName), IsBot: in.Author.IsBot, MaxPeople: chatPeopleCap,
+		Name: nameOrNone(in.Author.DisplayName, in.Author.Ref), IsBot: in.Author.IsBot, MaxPeople: chatPeopleCap,
 	}); err != nil {
 		r.logger.WarnContext(ctx, "gateway: who wrote in a chat could not be kept", "channel_id", ch.ID, "error", err)
 	}
 }
 
 // named is in with a name for its author and those it mentions, where the
-// platform gave only their accounts, or a number for a name: the one the list
+// platform gave only their accounts, or what is no name for one: the one the list
 // of who is in the chat has (ChatPeople), so an agent told who spoke can call
 // on them by it. One mentioned who has an agent's name is marked a person,
 // whoever named them. Best effort, as seeWriter: without a name they are
 // someone.
 func (r *Receiver) named(ctx context.Context, p Provider, ch db.Channel, in Inbound) Inbound {
 	var refs []string
-	if in.Author.DisplayName = nameOrNone(in.Author.DisplayName); in.Author.DisplayName == "" {
+	if in.Author.DisplayName = nameOrNone(in.Author.DisplayName, in.Author.Ref); in.Author.DisplayName == "" {
 		refs = append(refs, in.Author.Ref)
 	}
 	// The message is each of its bots' to take: what is written here is its own.
 	in.Mentions = slices.Clone(in.Mentions)
 	for i := range in.Mentions {
 		m := &in.Mentions[i]
-		m.DisplayName = nameOrNone(m.DisplayName)
+		m.DisplayName = nameOrNone(m.DisplayName, m.SenderRef)
 		// The bot itself is "you" where the platform names it.
 		if m.Token == "" || m.IsUs && m.DisplayName != "" {
 			continue
@@ -167,8 +167,9 @@ func (r *Receiver) named(ctx context.Context, p Provider, ch db.Channel, in Inbo
 		ChannelID: ch.ID, Chat: r.reg.ChatOf(p.Name(), in.Session.Kind, in.Session.Ref), Refs: refs,
 	})
 	if err != nil {
+		// Those the platform names are still marked, below.
 		r.logger.WarnContext(ctx, "gateway: who a message is from could not be read", "channel_id", ch.ID, "error", err)
-		return in
+		rows = nil
 	}
 	who := make(map[string]db.NamesInChatRow, len(rows))
 	for _, row := range rows {
@@ -199,7 +200,7 @@ func (r *Receiver) named(ctx context.Context, p Provider, ch db.Channel, in Inbo
 }
 
 // markPeople marks those of people who have an agent's name, by the rule a
-// name in hand_to is read by.
+// name in hand_to is read by, of the name as it is shown (mention.Plain).
 func (r *Receiver) markPeople(ctx context.Context, ch db.Channel, people []*Mention) {
 	if len(people) == 0 {
 		return
@@ -209,22 +210,20 @@ func (r *Receiver) markPeople(ctx context.Context, ch db.Channel, people []*Ment
 		r.logger.WarnContext(ctx, "gateway: the team's agents could not be read", "channel_id", ch.ID, "error", err)
 		return
 	}
-	agents := make([]string, len(rows))
-	for i, a := range rows {
-		agents[i] = a.Name
+	agents := make([]string, 0, 2*len(rows))
+	for _, a := range rows {
+		agents = append(agents, a.Name, mention.Plain(a.Name))
 	}
 	for _, m := range people {
-		m.Person = db.IsAgents(m.DisplayName, agents)
+		m.Person = db.IsAgents(mention.Plain(m.DisplayName), agents)
 	}
 }
 
 // nameOrNone is a name as CleanName has it, "" for one nobody can be called
-// by (db.IsName): what a platform gives for some is their number.
-func nameOrNone(raw string) string {
-	if name := CleanName(raw); db.IsName(name) {
-		return name
-	}
-	return ""
+// by (db.NameOf): what a platform gives for some is their number, their email
+// or their account, ref.
+func nameOrNone(raw, ref string) string {
+	return db.NameOf(CleanName(raw), CleanName(ref))
 }
 
 // wasAsked is whether a message in a thread is the answer of someone the

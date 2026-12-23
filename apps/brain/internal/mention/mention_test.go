@@ -322,11 +322,12 @@ func TestShowIsLinearInTheText(t *testing.T) {
 // name whatever touches it, and never as the account in it.
 func TestABracketedTokenIsShownByName(t *testing.T) {
 	t.Parallel()
-	named := []Named{{Token: "<@U1>", Name: "Priya", At: true}, {Token: "<@U12|raj>", At: true}, {Token: "<@U2>", Name: "scout", At: true}, {Token: "<@U3>", Name: "scout", At: true, Person: true}, {Token: "<@U4>", At: true, Person: true}}
+	named := []Named{{Token: "<@U1>", Name: "Priya", At: true}, {Token: "<@U12|raj>", At: true}, {Token: "<@U2>", Name: "scout", At: true}, {Token: "<@U3>", Name: "scout", At: true, Person: true}, {Token: "<@U4>", At: true, Person: true}, {Token: "<@U5>", Name: "raj@acme.test", At: true}, {Token: "<@U6>", Name: "Raj (raj@acme.test)", At: true}}
 	for in, want := range map[string]string{
 		"<@U1> ok?":             "@Priya ok?",
 		"ask<@U1>now":           "ask@Priyanow",
 		"<@U2> or <@U3>, <@U4>": "@scout or @scout (person), someone",
+		"<@U5> <@U6>":           "someone someone",
 		"<@U2><@U1>":            "@scout@Priya",
 		"<@U12|raj> can":        "someone can",
 		"a < b, <@U9> left":     "a < b, someone left",

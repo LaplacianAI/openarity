@@ -552,3 +552,18 @@ func TestOnlyAStrangerWhoAskedTheBotIsQueued(t *testing.T) {
 		})
 	}
 }
+
+// A name is cut to a length, and an address the cut would leave part of is
+// dropped with it, as nothing after could tell what is left for one.
+func TestACutLeavesNoPartOfAnEmail(t *testing.T) {
+	t.Parallel()
+	long := strings.Repeat("a", displayNameMax)
+	for raw, want := range map[string]string{
+		long + "@acme.test": "", "Raj <" + long + "@acme.test>": "",
+		"raj@acme.test": "raj@acme.test", long + " Kumar": long,
+	} {
+		if got := CleanName(raw); got != want {
+			t.Errorf("CleanName(%q) = %q, want %q", raw, got, want)
+		}
+	}
+}

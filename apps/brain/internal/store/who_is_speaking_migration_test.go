@@ -50,7 +50,7 @@ func TestAMessageWithNoNameIsItsAccounts(t *testing.T) {
 	check("up", after)
 	// The rules for a name are folded into the read, not called for every
 	// message of a chat, which made a long one's history many times slower.
-	if plan := explain(t, s, `SELECT who FROM conversation WHERE session_id = $1`, session); strings.Contains(plan, "real_name") || strings.Contains(plan, "account_name") {
+	if plan := explain(t, s, `SELECT who FROM conversation WHERE session_id = $1`, session); strings.Contains(plan, "_name(") || strings.Contains(plan, "name_of(") {
 		t.Errorf("a name is a call, not folded in:\n%s", plan)
 	}
 	if _, err := p.DownTo(t.Context(), beforeWhoIsSpeaking); err != nil {
@@ -103,6 +103,8 @@ func TestANameIsOneInGoAndInSQL(t *testing.T) {
 		"": false, " ": false, "-": false, "12 34": false, "+91 98765 43210": false, "+91 ••• 10": false, "…": false,
 		"Raj 98765 43210": false, "Raj 1234567": false, "१२३४५६७८९": false, "१२": false, "٠١٢٣": false, "９８７６５４３": false,
 		"Priyā ९८७६५ 43210": false, "Priyā ९८": true, "•९•": false,
+		"raj@acme.test": false, "Raj <raj@acme.test>": false, "raj@acme.test (Acme)": false, "प्रिया priya@acme.test": false,
+		"@raj": true, "Raj @ Acme.io": true, "raj@acme": true, "a@b .c": true,
 	} {
 		if got := db.IsName(name); got != want {
 			t.Errorf("Go: %q is a name: %t, want %t", name, got, want)
@@ -159,10 +161,42 @@ func TestAGuestsAddressIsNoName(t *testing.T) {
 		{"USLACKBOT", "openarity:channel", channel + ":USLACKBOT", ""},
 		{"raj@acme.test", "openarity:channel", channel + ":raj@acme.test", ""},
 		{"asha", "https://sso.example", channel + ":asha", "asha"},
+		{"raj@acme.test", "https://sso.example", "raj", ""},
 	} {
 		if got := scalar[string](t, s, `SELECT coalesce(account_name($1, $2, $3), '')`, tc.name, tc.issuer, tc.subject); got != tc.want {
 			t.Errorf("%q of %s is called %q, want %q", tc.name, tc.subject, got, tc.want)
 		}
+		if ref := strings.TrimPrefix(tc.subject, channel+":"); tc.issuer == "openarity:channel" && len(ref) <= 64 {
+			if got := db.NameOf(tc.name, ref); got != tc.want {
+				t.Errorf("Go: %q of %s is called %q, want %q", tc.name, ref, got, tc.want)
+			}
+		}
+	}
+}
+
+// A message is its writer's by the name it was sent with, else the account's:
+// not by an email, a sign-in id or an address sent for one.
+func TestASpeakerIsNeverAnAddress(t *testing.T) {
+	t.Parallel()
+	s := queryStore(t)
+	const guest, sso = "openarity:channel", "https://sso.example"
+	ref := uuid.NewString() + ":U0RAJ0001"
+	for _, tc := range []struct{ sent, name, issuer, subject, want string }{
+		{"Raj", "Raj Kumar", sso, "auth0|x", "Raj"},
+		{"raj@acme.test", "Raj Kumar", sso, "auth0|x", "Raj Kumar"},
+		{"auth0|x", "Raj Kumar", sso, "auth0|x", "Raj Kumar"},
+		{"auth0|x", "", sso, "auth0|x", ""},
+		{"raj@acme.test", "raj@acme.test", sso, "auth0|x", ""},
+		{"U0RAJ0001", "Raj Kumar", guest, ref, "Raj Kumar"},
+		{"U0RAJ0001", "U0RAJ0001", guest, ref, ""},
+		{"", "Raj Kumar", guest, ref, "Raj Kumar"},
+	} {
+		if got := scalar[string](t, s, `SELECT speaker_name($1, nullif($2, ''), $3, $4)`, tc.sent, tc.name, tc.issuer, tc.subject); got != tc.want {
+			t.Errorf("%q sent by %q is from %q, want %q", tc.sent, tc.name, got, tc.want)
+		}
+	}
+	if got := scalar[string](t, s, `SELECT speaker_name('Raj', NULL, NULL, NULL)`); got != "Raj" {
+		t.Errorf("a name with no account is %q", got)
 	}
 }
 

@@ -2,6 +2,7 @@ package db
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -74,15 +75,39 @@ func ReadName(name string) string {
 }
 
 // IsAgents is whether name reads as the name of one of agents, so that
-// calling on it reaches that agent.
+// calling on it reaches that agent: an @ before it changes nothing.
 func IsAgents(name string, agents []string) bool {
+	name = strings.TrimLeft(name, " @")
 	return name != "" && slices.ContainsFunc(agents, func(a string) bool { return ReadName(a) == ReadName(name) })
 }
 
+// address is an email address, wherever in a name it is, and id what an
+// account's address on a channel looks like where it is no name.
+var (
+	address = regexp.MustCompile(`[^ @]@[^ @]+\.[^ @]`)
+	id      = regexp.MustCompile(`[0-9@]|^[A-Z]+$`)
+)
+
+// HoldsEmail is whether an email address is in name.
+func HoldsEmail(name string) bool { return address.MatchString(name) }
+
+// NameOf is name where it is one someone whose address is ref can be called
+// by, else "": their own address given for a name is none, unless it reads as
+// one. It is name_of in SQL.
+func NameOf(name, ref string) string {
+	if !IsName(name) || name == ref && id.MatchString(name) {
+		return ""
+	}
+	return name
+}
+
 // IsName is whether name is one someone can be called by: not empty, not only
-// a number, whole or masked, and with no phone's worth of digits in it. It is
-// real_name in SQL.
+// a number, whole or masked, with no phone's worth of digits in it and no
+// email address. It is real_name in SQL.
 func IsName(name string) bool {
+	if HoldsEmail(name) {
+		return false
+	}
 	digits := 0
 	for _, r := range name {
 		if unicode.IsDigit(r) {

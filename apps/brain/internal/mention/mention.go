@@ -95,20 +95,24 @@ func Keep(text string, named []Named) Mentions {
 		seen[n.Token] = true
 		n.Handle = handleOrNone(n.Handle)
 		if !n.Self {
-			n.Name = plainName(n.Name)
+			n.Name = Plain(n.Name)
 		}
 		out = append(out, n)
 	}
 	return out
 }
 
-// plainName is a name with nothing in it that reads as a handle, a number or
+// Plain is a name with nothing in it that reads as a handle, a number or
 // the account: brackets and @ are taken out, so "Boss (@555)" cannot pose as
 // a mention; a name holding NumberDigits digits in a row, spaces and + - .
 // between them aside, is no name at all, so "Alexander 98765 43210" does not
-// carry a number in; and a name that reads as "you" (db.ReadsAs: a joiner or
-// a fullwidth letter in it changes nothing) is the account's alone.
-func plainName(name string) string {
+// carry a number in, nor is one with an email address in it; and a name that
+// reads as "you" (db.ReadsAs: a joiner or a fullwidth letter in it changes
+// nothing) is the account's alone.
+func Plain(name string) string {
+	if db.HoldsEmail(name) {
+		return ""
+	}
 	name = strings.Join(strings.Fields(strings.Map(func(r rune) rune {
 		if r == '(' || r == ')' || r == '@' {
 			return -1

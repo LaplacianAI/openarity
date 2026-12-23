@@ -49,7 +49,7 @@ FROM chats c
 JOIN chat_people p ON p.chat_id = c.id
 LEFT JOIN channel_senders cs ON cs.channel_id = c.channel_id AND cs.sender_ref = p.sender_ref
 LEFT JOIN users u ON u.id = cs.user_id
-CROSS JOIN LATERAL (SELECT coalesce(real_name(p.name), account_name(u.name, u.issuer, u.subject), '')::text AS name) shown
+CROSS JOIN LATERAL (SELECT coalesce(name_of(p.name, p.sender_ref), account_name(u.name, u.issuer, u.subject), '')::text AS name) shown
 WHERE c.channel_id = $1::uuid AND c.provider_ref = $2::text
   AND p.left_at IS NULL AND shown.name <> ''
   AND NOT EXISTS (SELECT 1 FROM bots b WHERE b.channel_id = c.channel_id
@@ -77,7 +77,7 @@ type ChatPeopleRow struct {
 }
 
 // Who is in a chat now and has a name to be called by: the one they go by
-// there, else, where that is no name (real_name), their account's. The
+// there, else, where that is no name (name_of), their account's. The
 // channel's own bots are left out, as their agents are
 // named instead. Those let in come first, as anyone may choose what a
 // stranger is called, then those something is known of, then by name, which
@@ -307,7 +307,7 @@ func (q *Queries) NameChatPerson(ctx context.Context, arg NameChatPersonParams) 
 }
 
 const namesInChat = `-- name: NamesInChat :many
-SELECT r.ref::text AS ref, b.id AS bot_id, coalesce(a.name, '')::text AS agent, coalesce(real_name(p.name), account_name(u.name, u.issuer, u.subject), '')::text AS name
+SELECT r.ref::text AS ref, b.id AS bot_id, coalesce(a.name, '')::text AS agent, coalesce(name_of(p.name, r.ref), account_name(u.name, u.issuer, u.subject), '')::text AS name
 FROM unnest($1::text[]) AS r(ref)
 LEFT JOIN bots b ON b.channel_id = $2::uuid AND b.bot_ref = r.ref
 LEFT JOIN agents a ON a.id = b.agent_id
