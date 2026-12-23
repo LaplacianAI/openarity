@@ -227,7 +227,7 @@ func (q *Queries) GetRunOutcomeView(ctx context.Context, arg GetRunOutcomeViewPa
 }
 
 const listMessagesAfter = `-- name: ListMessagesAfter :many
-SELECT coalesce(real_name(m.sender_name), real_name(u.name), '')::text AS sender_name, m.text, m.mentions, m.user_id, m.session_seq
+SELECT coalesce(real_name(m.sender_name), account_name(u.name, u.issuer, u.subject), '')::text AS sender_name, m.text, m.mentions, m.user_id, m.session_seq
 FROM messages m LEFT JOIN users u ON u.id = m.user_id
 WHERE m.session_id = $1 AND NOT m.answer AND m.session_seq > $2::bigint
 ORDER BY m.session_seq
@@ -277,7 +277,7 @@ func (q *Queries) ListMessagesAfter(ctx context.Context, arg ListMessagesAfterPa
 }
 
 const listMessagesBefore = `-- name: ListMessagesBefore :many
-SELECT coalesce(real_name(m.sender_name), real_name(u.name), '')::text AS sender_name, m.text, m.mentions, m.user_id, m.session_seq
+SELECT coalesce(real_name(m.sender_name), account_name(u.name, u.issuer, u.subject), '')::text AS sender_name, m.text, m.mentions, m.user_id, m.session_seq
 FROM messages m LEFT JOIN users u ON u.id = m.user_id
 WHERE m.session_id = $1 AND NOT m.answer AND m.session_seq < $2::bigint
 ORDER BY m.session_seq DESC

@@ -235,7 +235,7 @@ SELECT who.name, (s.kind IN ('group', 'thread'))::bool AS shared,
 FROM messages m
 JOIN sessions s ON s.id = m.session_id
 LEFT JOIN users u ON u.id = m.user_id
-CROSS JOIN LATERAL (SELECT coalesce(real_name(m.sender_name), real_name(u.name), '')::text AS name) who
+CROSS JOIN LATERAL (SELECT coalesce(real_name(m.sender_name), account_name(u.name, u.issuer, u.subject), '')::text AS name) who
 WHERE m.id = sqlc.arg('message_id')::uuid;
 
 -- A conversation read back: what people wrote and what agents posted,

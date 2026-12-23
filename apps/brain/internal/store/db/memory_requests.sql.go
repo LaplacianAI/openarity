@@ -137,7 +137,7 @@ func (q *Queries) GetMemoryRequest(ctx context.Context, id uuid.UUID) (MemoryReq
 }
 
 const getMemoryRequestInput = `-- name: GetMemoryRequestInput :one
-SELECT r.input, coalesce(u.name, u.email, '')::text AS speaker
+SELECT r.input, coalesce(account_name(u.name, u.issuer, u.subject), '')::text AS speaker
 FROM runs r LEFT JOIN users u ON u.id = r.user_id
 WHERE r.id = $1
 `
@@ -147,7 +147,8 @@ type GetMemoryRequestInputRow struct {
 	Speaker string
 }
 
-// What the run was asked, for making a request clear on its own.
+// What the run was asked, for making a request clear on its own, and by whom:
+// ” for an account with no name, never its email or its address.
 func (q *Queries) GetMemoryRequestInput(ctx context.Context, id uuid.UUID) (GetMemoryRequestInputRow, error) {
 	row := q.db.QueryRow(ctx, getMemoryRequestInput, id)
 	var i GetMemoryRequestInputRow

@@ -42,14 +42,14 @@ func (q *Queries) AskPerson(ctx context.Context, arg AskPersonParams) error {
 }
 
 const chatPeople = `-- name: ChatPeople :many
-SELECT p.sender_ref, p.mention_ref, shown.name, coalesce(u.name, '')::text AS account_name, p.title, p.is_bot,
+SELECT p.sender_ref, p.mention_ref, shown.name, coalesce(account_name(u.name, u.issuer, u.subject), '')::text AS account_name, p.title, p.is_bot,
        (p.wrote_at IS NOT NULL)::bool AS wrote, (cs.user_id IS NOT NULL)::bool AS let_in,
        (count(*) OVER ())::bigint AS total
 FROM chats c
 JOIN chat_people p ON p.chat_id = c.id
 LEFT JOIN channel_senders cs ON cs.channel_id = c.channel_id AND cs.sender_ref = p.sender_ref
 LEFT JOIN users u ON u.id = cs.user_id
-CROSS JOIN LATERAL (SELECT coalesce(real_name(p.name), real_name(u.name), '')::text AS name) shown
+CROSS JOIN LATERAL (SELECT coalesce(real_name(p.name), account_name(u.name, u.issuer, u.subject), '')::text AS name) shown
 WHERE c.channel_id = $1::uuid AND c.provider_ref = $2::text
   AND p.left_at IS NULL AND shown.name <> ''
   AND NOT EXISTS (SELECT 1 FROM bots b WHERE b.channel_id = c.channel_id
@@ -307,33 +307,38 @@ func (q *Queries) NameChatPerson(ctx context.Context, arg NameChatPersonParams) 
 }
 
 const namesInChat = `-- name: NamesInChat :many
-SELECT r.ref::text AS ref, coalesce(a.name, '')::text AS agent, coalesce(real_name(p.name), real_name(u.name), '')::text AS name
-FROM unnest($1::text[]) AS r(ref)
-LEFT JOIN bots b ON b.channel_id = $2::uuid AND b.bot_ref = r.ref
+SELECT r.ref::text AS ref, coalesce(a.name, '')::text AS agent, coalesce(real_name(p.name), account_name(u.name, u.issuer, u.subject), '')::text AS name,
+       EXISTS (SELECT 1 FROM agents t JOIN channels ch ON ch.team_id = t.team_id
+               WHERE ch.id = $1::uuid
+                 AND lower(t.name) = lower(coalesce(real_name(p.name), account_name(u.name, u.issuer, u.subject)))) AS an_agents
+FROM unnest($2::text[]) AS r(ref)
+LEFT JOIN bots b ON b.channel_id = $1::uuid AND b.bot_ref = r.ref
 LEFT JOIN agents a ON a.id = b.agent_id
-LEFT JOIN chats c ON c.channel_id = $2::uuid AND c.provider_ref = $3::text
+LEFT JOIN chats c ON c.channel_id = $1::uuid AND c.provider_ref = $3::text
 LEFT JOIN chat_people p ON p.chat_id = c.id AND p.sender_ref = r.ref
-LEFT JOIN channel_senders cs ON cs.channel_id = $2::uuid AND cs.sender_ref = r.ref
+LEFT JOIN channel_senders cs ON cs.channel_id = $1::uuid AND cs.sender_ref = r.ref
 LEFT JOIN users u ON u.id = cs.user_id
 `
 
 type NamesInChatParams struct {
-	Refs      []string
 	ChannelID uuid.UUID
+	Refs      []string
 	Chat      string
 }
 
 type NamesInChatRow struct {
-	Ref   string
-	Agent string
-	Name  string
+	Ref      string
+	Agent    string
+	Name     string
+	AnAgents bool
 }
 
 // Who accounts are, as the list of a chat names them: a bot of the channel by
 // its agent, anyone else by the name they go by there, else their account's.
-// ” is one nobody knows.
+// ” is one nobody knows. an_agents is whether an agent of the team has their
+// name too.
 func (q *Queries) NamesInChat(ctx context.Context, arg NamesInChatParams) ([]NamesInChatRow, error) {
-	rows, err := q.db.Query(ctx, namesInChat, arg.Refs, arg.ChannelID, arg.Chat)
+	rows, err := q.db.Query(ctx, namesInChat, arg.ChannelID, arg.Refs, arg.Chat)
 	if err != nil {
 		return nil, err
 	}
@@ -341,7 +346,12 @@ func (q *Queries) NamesInChat(ctx context.Context, arg NamesInChatParams) ([]Nam
 	var items []NamesInChatRow
 	for rows.Next() {
 		var i NamesInChatRow
-		if err := rows.Scan(&i.Ref, &i.Agent, &i.Name); err != nil {
+		if err := rows.Scan(
+			&i.Ref,
+			&i.Agent,
+			&i.Name,
+			&i.AnAgents,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

@@ -762,7 +762,7 @@ and `@everyone` never notify anyone.
 In a group or a thread the agent is told who wrote each message, by the name the
 platform sends, else the one this chat has for them, else their account's, and
 a Slack mention reads as `@Priya` rather than an id. Someone with none of these
-is "someone", never an email or a number. So it knows whether it was Raj who
+is "someone": their email, number or Slack id is not used in its place. So it knows whether it was Raj who
 answered. A person who has an agent's name is `Ledger (person)` here too.
 
 In a Slack thread, the person asked need not name the agent back: their next

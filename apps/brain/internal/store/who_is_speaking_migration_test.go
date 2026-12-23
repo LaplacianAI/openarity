@@ -47,15 +47,10 @@ func TestAMessageWithNoNameIsItsAccounts(t *testing.T) {
 	}
 	after := map[string]string{"none": "Raj Kumar", "named": "Raj", "number": "Raj Kumar", "email": ""}
 	check("up", after)
-	// real_name is folded into the read, not called for every message of a
-	// chat, which made a long one's history many times slower.
-	if plan := explain(t, s, `SELECT who FROM conversation WHERE session_id = $1`, session); strings.Contains(plan, "real_name") {
-		t.Errorf("real_name is called, not folded in:\n%s", plan)
-	}
-	for name, want := range map[string]bool{"Raj": true, "Raj 123456": true, "": false, "-": false, "12 34": false, "+91 ••• 10": false, "Raj 98765 43210": false} {
-		if got := scalar[bool](t, s, `SELECT real_name($1) IS NOT NULL`, name); got != want {
-			t.Errorf("%q is a name: %t, want %t", name, got, want)
-		}
+	// The rules for a name are folded into the read, not called for every
+	// message of a chat, which made a long one's history many times slower.
+	if plan := explain(t, s, `SELECT who FROM conversation WHERE session_id = $1`, session); strings.Contains(plan, "real_name") || strings.Contains(plan, "account_name") {
+		t.Errorf("a name is a call, not folded in:\n%s", plan)
 	}
 	if _, err := p.DownTo(t.Context(), beforeWhoIsSpeaking); err != nil {
 		t.Fatalf("down: %v", err)
@@ -93,6 +88,68 @@ func TestTheImproverReadsPeopleByTheConversationsNames(t *testing.T) {
 	for i, want := range []string{"Raj Kumar", "Raj Kumar", "Raj"} {
 		if got := after[i].SenderName; got != want || before[2-i].SenderName != want {
 			t.Errorf("message %d is from %q after and %q before, want %q", i+1, got, before[2-i].SenderName, want)
+		}
+	}
+}
+
+// What is a name is one rule, written in Go for a message coming in and in
+// SQL for one kept: both say the same of each of these.
+func TestANameIsOneInGoAndInSQL(t *testing.T) {
+	t.Parallel()
+	s := queryStore(t)
+	for name, want := range map[string]bool{
+		"Raj": true, "R": true, "Raj 123456": true, "Agent 007": true, "प्रिया": true, "प्रिया १२३": true, "😀": true, "Zoë": true,
+		"": false, " ": false, "-": false, "12 34": false, "+91 98765 43210": false, "+91 ••• 10": false, "…": false,
+		"Raj 98765 43210": false, "Raj 1234567": false, "१२३४५६७८९": false, "१२": false, "٠١٢٣": false, "９８７６５４３": false,
+		"Priyā ९८७६५ 43210": false,
+	} {
+		if got := db.IsName(name); got != want {
+			t.Errorf("Go: %q is a name: %t, want %t", name, got, want)
+		}
+		if got := scalar[bool](t, s, `SELECT real_name($1) IS NOT NULL`, name); got != want {
+			t.Errorf("SQL: %q is a name: %t, want %t", name, got, want)
+		}
+	}
+}
+
+// A guest let in with no name has their address on the channel for one, which
+// is nobody's name; one who has a name has it, and so does anyone signed in.
+func TestAGuestsAddressIsNoName(t *testing.T) {
+	t.Parallel()
+	s := queryStore(t)
+	channel := uuid.NewString()
+	long := strings.Repeat("U0", 60)
+	for _, tc := range []struct{ name, issuer, subject, want string }{
+		{"U0RAJ0001", "openarity:channel", channel + ":U0RAJ0001", ""},
+		{long[:64], "openarity:channel", channel + ":" + long, ""},
+		{"Raj", "openarity:channel", channel + ":U0RAJ0001", "Raj"},
+		{"+91 98765 43210", "openarity:channel", channel + ":x", ""},
+		{"asha", "https://sso.example", channel + ":asha", "asha"},
+	} {
+		if got := scalar[string](t, s, `SELECT coalesce(account_name($1, $2, $3), '')`, tc.name, tc.issuer, tc.subject); got != tc.want {
+			t.Errorf("%q of %s is called %q, want %q", tc.name, tc.subject, got, tc.want)
+		}
+	}
+}
+
+// What the memory sorter reads names whoever asked by their account's name,
+// never by its email or a guest's address.
+func TestAMemoryRequestNamesWhoAskedByNameAlone(t *testing.T) {
+	t.Parallel()
+	s := queryStore(t)
+	f := newStreamFixture(t, s)
+	r := createRun(t, s, f.runFixture)
+	user := mustUser(t, s)
+	if _, err := s.pool.Exec(t.Context(), `UPDATE runs SET user_id = $2 WHERE id = $1`, r.ID, user); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{"Raj": "Raj", "U0RAJ0001": "", "": ""} {
+		if _, err := s.pool.Exec(t.Context(), `UPDATE users SET name = nullif($2, ''), email = 'raj@acme.test',
+			issuer = 'openarity:channel', subject = $3 WHERE id = $1`, user, name, uuid.NewString()+":U0RAJ0001"); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := s.GetMemoryRequestInput(t.Context(), r.ID); err != nil || got.Speaker != want {
+			t.Errorf("an account named %q is %q, %v; want %q", name, got.Speaker, err, want)
 		}
 	}
 }

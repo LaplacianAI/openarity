@@ -290,13 +290,14 @@ func TestShowIsLinearInTheText(t *testing.T) {
 // name whatever touches it, and never as the account in it.
 func TestABracketedTokenIsShownByName(t *testing.T) {
 	t.Parallel()
-	named := []Named{{Token: "<@U1>", Name: "Priya", At: true}, {Token: "<@U12|raj>", At: true}, {Token: "<@U2>", Name: "scout", At: true}}
+	named := []Named{{Token: "<@U1>", Name: "Priya", At: true}, {Token: "<@U12|raj>", At: true}, {Token: "<@U2>", Name: "scout", At: true}, {Token: "<@U3>", Name: "scout", At: true, Person: true}, {Token: "<@U4>", At: true, Person: true}}
 	for in, want := range map[string]string{
-		"<@U1> ok?":         "@Priya ok?",
-		"ask<@U1>now":       "ask@Priyanow",
-		"<@U2><@U1>":        "@scout@Priya",
-		"<@U12|raj> can":    "someone can",
-		"a < b, <@U9> left": "a < b, someone left",
+		"<@U1> ok?":             "@Priya ok?",
+		"ask<@U1>now":           "ask@Priyanow",
+		"<@U2> or <@U3>, <@U4>": "@scout or @scout (person), someone",
+		"<@U2><@U1>":            "@scout@Priya",
+		"<@U12|raj> can":        "someone can",
+		"a < b, <@U9> left":     "a < b, someone left",
 		"<@W9|" + strings.Repeat("l", 2*TokenMax) + ">, <@U9|x<@U1>": "someone, <@U9|x@Priya",
 		"<@u9> <@U> <@U9 <#C1>": "<@u9> <@U> <@U9 <#C1>",
 	} {

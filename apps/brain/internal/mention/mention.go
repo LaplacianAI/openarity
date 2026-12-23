@@ -10,6 +10,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/names"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
@@ -40,6 +41,8 @@ type Named struct {
 	Self   bool   `json:"self,omitempty"`
 	// At is shown with @ before the name.
 	At bool `json:"at,omitempty"`
+	// Person is shown with the mark of one after the name, an agent's too.
+	Person bool `json:"person,omitempty"`
 }
 
 // Mentions are a message's mentions once Keep has held them to its rules:
@@ -51,6 +54,9 @@ type Mentions []Named
 // hides text, none when nothing of it shows.
 func (n Named) shown() string {
 	name := db.Shown(n.Name)
+	if name != "" && n.Person {
+		name += names.PersonMark
+	}
 	switch {
 	case n.Self:
 		return "you"

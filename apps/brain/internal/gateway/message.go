@@ -53,6 +53,9 @@ type Mention struct {
 	// there reads its name, and not "you", which is only one of them, and that
 	// one is told the name is its own (runtime, conversation.go).
 	Agent string
+	// Person marks one who has an agent's name, so it is not read as the
+	// agent.
+	Person bool
 	// Token is the text the message names them by, exactly as it appears in
 	// Text; empty when the platform keeps no such text. Only a mention with
 	// one is shown to a model by name. One that is not in the text, or is too

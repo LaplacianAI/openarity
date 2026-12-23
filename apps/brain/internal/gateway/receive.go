@@ -130,24 +130,28 @@ func (r *Receiver) seeWriter(ctx context.Context, p Provider, ch db.Channel, in 
 	}
 	if err := r.store.SeeChatPerson(ctx, db.SeeChatPersonParams{
 		TeamID: ch.TeamID, ChannelID: ch.ID, Chat: chat, SenderRef: in.Author.Ref,
-		Name: CleanName(in.Author.DisplayName), IsBot: in.Author.IsBot, MaxPeople: chatPeopleCap,
+		Name: nameOrNone(in.Author.DisplayName), IsBot: in.Author.IsBot, MaxPeople: chatPeopleCap,
 	}); err != nil {
 		r.logger.WarnContext(ctx, "gateway: who wrote in a chat could not be kept", "channel_id", ch.ID, "error", err)
 	}
 }
 
 // named is in with a name for its author and those it mentions, where the
-// platform gave only their accounts: the one the list of who is in the chat
+// platform gave only their accounts, or a number for a name: the one the list of who is in the chat
 // has (ChatPeople), so an agent told who spoke can call on them by it. Best
 // effort, as seeWriter: without one they are someone.
 func (r *Receiver) named(ctx context.Context, p Provider, ch db.Channel, in Inbound) Inbound {
-	nameless := func(m Mention) bool { return m.Token != "" && CleanName(m.DisplayName) == "" }
+	nameless := func(m Mention) bool { return m.Token != "" && m.DisplayName == "" }
 	var refs []string
-	if CleanName(in.Author.DisplayName) == "" {
+	if in.Author.DisplayName = nameOrNone(in.Author.DisplayName); in.Author.DisplayName == "" {
 		refs = append(refs, in.Author.Ref)
 	}
-	for _, m := range in.Mentions {
-		if len(refs) <= mention.KeptMax && nameless(m) && !slices.Contains(refs, m.SenderRef) {
+	// The message is each of its bots' to take: what is written here is its own.
+	in.Mentions = slices.Clone(in.Mentions)
+	for i := range in.Mentions {
+		m := &in.Mentions[i]
+		m.DisplayName = nameOrNone(m.DisplayName)
+		if len(refs) <= mention.KeptMax && nameless(*m) && !slices.Contains(refs, m.SenderRef) {
 			refs = append(refs, m.SenderRef)
 		}
 	}
@@ -165,17 +169,25 @@ func (r *Receiver) named(ctx context.Context, p Provider, ch db.Channel, in Inbo
 	for _, row := range rows {
 		who[row.Ref] = row
 	}
-	if CleanName(in.Author.DisplayName) == "" {
+	if in.Author.DisplayName == "" {
 		in.Author.DisplayName = who[in.Author.Ref].Name
 	}
-	// The message is each of its bots' to take: what is written here is its own.
-	in.Mentions = slices.Clone(in.Mentions)
-	for i, m := range in.Mentions {
-		if nameless(m) {
-			in.Mentions[i].DisplayName, in.Mentions[i].Agent = who[m.SenderRef].Name, who[m.SenderRef].Agent
+	for i := range in.Mentions {
+		if m := &in.Mentions[i]; nameless(*m) {
+			known := who[m.SenderRef]
+			m.DisplayName, m.Agent, m.Person = known.Name, known.Agent, known.AnAgents
 		}
 	}
 	return in
+}
+
+// nameOrNone is a name as CleanName has it, "" for one nobody can be called
+// by (db.IsName): what a platform gives for some is their number.
+func nameOrNone(raw string) string {
+	if name := CleanName(raw); db.IsName(name) {
+		return name
+	}
+	return ""
 }
 
 // wasAsked is whether a message in a thread is the answer of someone the

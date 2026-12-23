@@ -109,7 +109,7 @@ SELECT session_seq FROM run_events WHERE run_id = $1 AND kind = 'finished';
 -- name the conversation view has for them, with how their mentions are shown
 -- to a model.
 -- name: ListMessagesBefore :many
-SELECT coalesce(real_name(m.sender_name), real_name(u.name), '')::text AS sender_name, m.text, m.mentions, m.user_id, m.session_seq
+SELECT coalesce(real_name(m.sender_name), account_name(u.name, u.issuer, u.subject), '')::text AS sender_name, m.text, m.mentions, m.user_id, m.session_seq
 FROM messages m LEFT JOIN users u ON u.id = m.user_id
 WHERE m.session_id = sqlc.arg(session_id) AND NOT m.answer AND m.session_seq < sqlc.arg(before)::bigint
 ORDER BY m.session_seq DESC
@@ -118,7 +118,7 @@ LIMIT sqlc.arg(page_size);
 -- What people said in a session after a point, oldest first, named as
 -- ListMessagesBefore names them, with how their mentions are shown to a model.
 -- name: ListMessagesAfter :many
-SELECT coalesce(real_name(m.sender_name), real_name(u.name), '')::text AS sender_name, m.text, m.mentions, m.user_id, m.session_seq
+SELECT coalesce(real_name(m.sender_name), account_name(u.name, u.issuer, u.subject), '')::text AS sender_name, m.text, m.mentions, m.user_id, m.session_seq
 FROM messages m LEFT JOIN users u ON u.id = m.user_id
 WHERE m.session_id = sqlc.arg(session_id) AND NOT m.answer AND m.session_seq > sqlc.arg(after)::bigint
 ORDER BY m.session_seq

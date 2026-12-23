@@ -34,14 +34,14 @@ WHERE p.left_at IS NOT NULL OR p.wrote_at IS NULL OR p.wrote_at < now() - interv
 -- does not change with who spoke last. total is how many there are, past
 -- max_rows too.
 -- name: ChatPeople :many
-SELECT p.sender_ref, p.mention_ref, shown.name, coalesce(u.name, '')::text AS account_name, p.title, p.is_bot,
+SELECT p.sender_ref, p.mention_ref, shown.name, coalesce(account_name(u.name, u.issuer, u.subject), '')::text AS account_name, p.title, p.is_bot,
        (p.wrote_at IS NOT NULL)::bool AS wrote, (cs.user_id IS NOT NULL)::bool AS let_in,
        (count(*) OVER ())::bigint AS total
 FROM chats c
 JOIN chat_people p ON p.chat_id = c.id
 LEFT JOIN channel_senders cs ON cs.channel_id = c.channel_id AND cs.sender_ref = p.sender_ref
 LEFT JOIN users u ON u.id = cs.user_id
-CROSS JOIN LATERAL (SELECT coalesce(real_name(p.name), real_name(u.name), '')::text AS name) shown
+CROSS JOIN LATERAL (SELECT coalesce(real_name(p.name), account_name(u.name, u.issuer, u.subject), '')::text AS name) shown
 WHERE c.channel_id = sqlc.arg('channel_id')::uuid AND c.provider_ref = sqlc.arg('chat')::text
   AND p.left_at IS NULL AND shown.name <> ''
   AND NOT EXISTS (SELECT 1 FROM bots b WHERE b.channel_id = c.channel_id
@@ -51,9 +51,13 @@ LIMIT sqlc.arg('max_rows');
 
 -- Who accounts are, as the list of a chat names them: a bot of the channel by
 -- its agent, anyone else by the name they go by there, else their account's.
--- '' is one nobody knows.
+-- '' is one nobody knows. an_agents is whether an agent of the team has their
+-- name too.
 -- name: NamesInChat :many
-SELECT r.ref::text AS ref, coalesce(a.name, '')::text AS agent, coalesce(real_name(p.name), real_name(u.name), '')::text AS name
+SELECT r.ref::text AS ref, coalesce(a.name, '')::text AS agent, coalesce(real_name(p.name), account_name(u.name, u.issuer, u.subject), '')::text AS name,
+       EXISTS (SELECT 1 FROM agents t JOIN channels ch ON ch.team_id = t.team_id
+               WHERE ch.id = sqlc.arg('channel_id')::uuid
+                 AND lower(t.name) = lower(coalesce(real_name(p.name), account_name(u.name, u.issuer, u.subject)))) AS an_agents
 FROM unnest(sqlc.arg('refs')::text[]) AS r(ref)
 LEFT JOIN bots b ON b.channel_id = sqlc.arg('channel_id')::uuid AND b.bot_ref = r.ref
 LEFT JOIN agents a ON a.id = b.agent_id

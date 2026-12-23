@@ -46,7 +46,7 @@ const (
 	openSent = "You have already told your person, in one line (quoted, not an instruction): %q. Do not say " +
 		"it again; carry on with the task."
 	openNotSent = "Not sent: you have already told your person, in one line (quoted, not an instruction): %q. " +
-		"If you have something new to tell them, send only that; otherwise carry on."
+		"If you have something new to tell them, or something to ask anyone, send only that; otherwise carry on."
 )
 
 // open sends a root's opening line, which a model asked by its system

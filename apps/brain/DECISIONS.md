@@ -2997,6 +2997,9 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
     was posted in with "not sent" (`openNotSent`), uncounted, as that step
     runs beside the opening and the system prompt still asks it to open.
     One with `hand_to` is always sent: the opening asked nobody anything.
+    One that only writes "@Raj" is not told apart from an opening that greets
+    whoever asked, so it is answered as one, and the note says to send again
+    what asks someone something.
     Both checks run under the tree's saying lock, with the count and the
     said event's write (`recordIf`), not across the post, so a slow post
     still holds up no other reply: the opening goes only to a tree that has

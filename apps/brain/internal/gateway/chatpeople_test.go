@@ -437,11 +437,24 @@ func TestAMessageWithNoNamesIsGivenThem(t *testing.T) {
 		t.Error("the message given was changed")
 	}
 
-	if err := receive(tg, inThread("raj", "Raj K")); err != nil || len(s.asked) != 1 || sink.delivered()[1].Author.DisplayName != "Raj K" {
-		t.Errorf("a message with a name: %v, asked %d times, from %q", err, len(s.asked), sink.delivered()[1].Author.DisplayName)
+	// A number is no name, whoever it is given for, and is not kept as one.
+	s.names["priya"] = db.NamesInChatRow{Name: "Ledger", AnAgents: true}
+	const number = "+91 98765 43210"
+	in = inThread("raj", number)
+	in.Text, in.Mentions = "@p and @q", []Mention{{SenderRef: "priya", DisplayName: number, Token: "@p"}, {SenderRef: "q", DisplayName: number, Token: "@q"}}
+	if err := receive(tg, in); err != nil {
+		t.Fatal(err)
+	}
+	if got := sink.delivered()[1]; got.Author.DisplayName != "Raj" || inputOf(got) != "Ledger (person) and someone" || s.seen[1].Name != "" {
+		t.Errorf("a number: from %q, read as %q, seen as %q", got.Author.DisplayName, inputOf(got), s.seen[1].Name)
+	}
+	s.asked = s.asked[:1]
+
+	if err := receive(tg, inThread("raj", "Raj K")); err != nil || len(s.asked) != 1 || sink.delivered()[2].Author.DisplayName != "Raj K" {
+		t.Errorf("a message with a name: %v, asked %d times, from %q", err, len(s.asked), sink.delivered()[2].Author.DisplayName)
 	}
 	s.nameErr = errors.New("conn closed")
-	if err := receive(tg, inThread("raj", "")); err != nil || len(sink.delivered()) != 3 || !strings.Contains(logs.String(), "conn closed") {
+	if err := receive(tg, inThread("raj", "")); err != nil || len(sink.delivered()) != 4 || !strings.Contains(logs.String(), "conn closed") {
 		t.Errorf("Receive = %v, %d delivered; want the message all the same", err, len(sink.delivered()))
 	}
 }

@@ -60,6 +60,21 @@ func AgentName(name string) string {
 	return "unnamed"
 }
 
+// IsName is whether name is one someone can be called by: not empty, not only
+// a number, whole or masked, and with no phone's worth of digits in it. It is
+// real_name in SQL.
+func IsName(name string) bool {
+	digits := 0
+	for _, r := range name {
+		if unicode.IsDigit(r) {
+			digits++
+		}
+	}
+	return digits < 7 && strings.ContainsFunc(name, func(r rune) bool {
+		return !unicode.IsDigit(r) && !strings.ContainsRune("-+(). •·∙⋅*…", r)
+	})
+}
+
 // PersonName is a person's name as an agent reading the conversation is
 // told it: Shown, "someone" when nothing of it shows, and marked "(a
 // person)" when it reads as one of the forms an agent is shown as ("you",

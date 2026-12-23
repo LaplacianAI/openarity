@@ -546,7 +546,7 @@ func TestASlackMessageSaysWhoWroteIt(t *testing.T) {
 		if n := w.number(t, `SELECT count(*) FROM messages m JOIN runs r ON r.message_id = m.id WHERE r.id = $1 AND m.sender_name = $2`, run, from.Name); n != 1 {
 			t.Errorf("the message is not kept with the name %q", speaker)
 		}
-		if h := w.post(t, run, 3, "ok?", speaker); !notified(h.Outcomes[0]) || h.Text != "<@"+raj+">\n\nok?" {
+		if h := w.post(t, run, 3, "ok?", speaker); from.Name != "" && (!notified(h.Outcomes[0]) || h.Text != "<@"+raj+">\n\nok?") {
 			t.Errorf("%q called on = %+v, %q; want whoever wrote told", speaker, h.Outcomes, h.Text)
 		}
 		return input, speaker
@@ -559,9 +559,20 @@ func TestASlackMessageSaysWhoWroteIt(t *testing.T) {
 	if input, who := say("<@U0SCOUT01> ask <@U0PRIYA01>"); who != "Raj" || input != "@scout ask @Priya" {
 		t.Errorf("read %q from %q, want both by this chat's names", input, who)
 	}
+	w.exec(t, `UPDATE chat_people SET name = 'Ledger' WHERE sender_ref = $1`, priya)
+	if input, _ := say("<@U0SCOUT01> ask <@U0PRIYA01>, not <@U0LEDGER1>"); input != "@scout ask @Ledger (person), not @ledger" {
+		t.Errorf("read %q, want the person told apart from the agent", input)
+	}
+	w.exec(t, `UPDATE chat_people SET name = 'Priya' WHERE sender_ref = $1`, priya)
 	w.exec(t, `UPDATE chat_people SET name = 'ledger' WHERE sender_ref = $1`, raj)
 	if _, who := say("<@U0SCOUT01> it was me"); who != "ledger (person)" {
 		t.Errorf("one with an agent's name is %q, want them told apart from it", who)
+	}
+	w.exec(t, `UPDATE chat_people SET name = 'Raj' WHERE sender_ref = $1`, raj)
+	w.exec(t, `UPDATE chat_people SET name = '' WHERE sender_ref = $1`, raj)
+	w.exec(t, `UPDATE users SET name = $1, issuer = 'openarity:channel', subject = $2 WHERE name = 'Raj Kumar'`, raj, w.channel.ID.String()+":"+raj)
+	if _, who := say("<@U0SCOUT01> and me?"); who != "someone" {
+		t.Errorf("a guest with no name is %q, want someone, not their Slack id", who)
 	}
 	w.exec(t, `UPDATE chat_people SET name = 'Raj' WHERE sender_ref = $1`, raj)
 	if got := who(w.takers(t, w.runs.ids[len(w.runs.ids)-1], 10)); !slices.Contains(got, "Raj") {
