@@ -40,6 +40,7 @@ internal/gateway/
   slack/            a Slack app: v0 signatures in, markdown_text out in threads, auth.test at setup
   telegram/         a Telegram bot: secret_token in, rich messages out (a surface's choice of one on a keyboard), getMe at setup, files by getFile
   whatsapp/         a number linked as a device: pure Map and Reply (a surface's choice of one as a poll, a run's status edited); the connection is internal/whatsapp's
+  device/           the team's app: read live and called by name, with no webhook, no secret and nothing to post
   <provider>/       one package per platform
 ```
 
@@ -216,6 +217,23 @@ A dashboard conversation is answered by the agent it was started with
 (`Session.AgentID`), or by the builder when it started as the builder's
 (`Session.Builder`), on the team's model. Both are set only when it begins.
 The hub answers no conversation on any channel.
+
+## The team's app
+
+One channel a team, provider `device`, for the computers its people linked. It
+is a `Live` provider: what is said reaches the inbox from the API
+(`internal/api/device`), through `Inbox.DeliverOne` as the dashboard's does,
+and is answered on the chat's stream, so it has no route, no key, no `Replier`
+and no connection (`checkLive` refuses a provider with any). Unlike the
+dashboard's channel it has bots. They are `Worded`, as WhatsApp's are, and
+`SpokenTo` is who a spoken sentence calls: a word counts among its first three
+words, and the bot with none hears the rest. `Delivery.Device` is which
+computer it was said on.
+
+Whether a chat is posted to or read is one rule, `read_live` in SQL and
+`db.ReadLive` in Go. A query that asks whether a provider is `'dashboard'`
+means the dashboard's own channel; one that means "nothing is posted here"
+asks `read_live`.
 
 ## Not here
 
@@ -427,7 +445,8 @@ neither side), in a direct chat and a group alike; mentions no longer count.
 WhatsApp's adapter also keeps the owner's own message that holds the word, by
 the owner's number, in the chat it was typed in: a direct chat's is the other
 person's conversation, by `RecipientAlt` where the chat is a LID. Only a
-provider that holds a connection takes a word (`can_trigger_word`).
+`Worded` provider takes a word (`can_trigger_word`): WhatsApp, and the team's
+app, where `SpokenTo` reads it.
 
 `custom` signs a reply under `reply:v1:` rather than the `v1:` of an incoming
 message, so a captured reply posted to the webhook does not verify as a
@@ -436,4 +455,4 @@ message — the team would be answering itself.
 ## Decisions
 
 The decisions worth not relitigating, each with its reason, are in [DECISIONS.md](DECISIONS.md). Read it before changing a design, a boundary, or anything a convention above protects.
-Topics: the result of a delivery (`Result{}`), `Validate` on `Inbound`, sessions and messages, attachments fetched later, who may read a direct session, why a reply is built here and sent there, Telegram, Slack, WhatsApp.
+Topics: the result of a delivery (`Result{}`), `Validate` on `Inbound`, sessions and messages, attachments fetched later, who may read a direct session, why a reply is built here and sent there, Telegram, Slack, WhatsApp, the team's app.

@@ -207,8 +207,8 @@ INSERT INTO runs (id, team_id, session_id, root_run_id, agent_id, agent_name, us
 SELECT sqlc.arg('id')::uuid, ss.team_id, ss.id, sqlc.arg('id')::uuid,
        a.id, coalesce(a.name, 'orchestrator'), sqlc.arg('user_id')::uuid, sqlc.arg('input')::text,
        a.token_budget, sqlc.arg('hub')::bool, false,
-       -- The dashboard's answer is its stream: there is nothing to post it to.
-       ch.provider <> 'dashboard',
+       -- A chat read on its stream has its answer there: nothing to post it to.
+       NOT read_live(ch.provider),
        agent_transcript(ss.id, a.id, sqlc.arg('hub')::bool, false)
 FROM sessions ss
 JOIN channels ch ON ch.id = ss.channel_id

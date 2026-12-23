@@ -1,0 +1,918 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/LaplacianAI/openarity/apps/brain/internal/auth"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+)
+
+// app is a team with its app channel, and one person of it.
+type app struct {
+	s       *Store
+	team    uuid.UUID
+	channel db.Channel
+	person  uuid.UUID
+}
+
+func newApp(t *testing.T, s *Store, name string) app {
+	t.Helper()
+	team := mustCreate(t, s, name).ID
+	a := app{s: s, team: team, channel: mustCreateChannel(t, s, team, db.DeviceProvider, "Openarity app")}
+	a.person = a.member(t, "member")
+	return a
+}
+
+func (a app) member(t *testing.T, role string) uuid.UUID {
+	t.Helper()
+	u := mustUser(t, a.s)
+	addMember(t, a.s, a.team, u, role)
+	return u
+}
+
+// press is a person pressing Link: a device waiting, and what claims it.
+func (a app) press(t *testing.T, who uuid.UUID, name string) (db.Device, db.ClaimDeviceParams) {
+	t.Helper()
+	_, pass := auth.NewDeviceSecret(auth.DevicePass)
+	_, key := auth.NewDeviceSecret(auth.DeviceKey)
+	challenge, _ := auth.ChallengeOf(uuid.NewString() + uuid.NewString())
+	d, err := a.s.CreateDevice(t.Context(), db.CreateDeviceParams{
+		TeamID: a.team, ChannelID: a.channel.ID, UserID: who, Name: name, Platform: "macos",
+		PassHash: pass, Challenge: challenge, PassSeconds: 60,
+	})
+	if err != nil {
+		t.Fatalf("CreateDevice: %v", err)
+	}
+	return d, db.ClaimDeviceParams{PassHash: pass, Challenge: challenge, KeyHash: key, AppVersion: "0.1.0"}
+}
+
+// link is a device linked, and the hash of its key.
+func (a app) link(t *testing.T, who uuid.UUID, name string) (uuid.UUID, []byte) {
+	t.Helper()
+	d, claim := a.press(t, who, name)
+	if _, err := a.s.ClaimDevice(t.Context(), claim); err != nil {
+		t.Fatalf("ClaimDevice: %v", err)
+	}
+	return d.ID, claim.KeyHash
+}
+
+func (a app) chat(t *testing.T, who uuid.UUID) db.Session {
+	t.Helper()
+	ss, err := a.s.EnsureSession(t.Context(), db.EnsureSessionParams{
+		TeamID: a.team, ChannelID: a.channel.ID, ProviderRef: who.String(), Kind: "direct", UserID: &who,
+	})
+	if err != nil {
+		t.Fatalf("EnsureSession: %v", err)
+	}
+	return ss
+}
+
+// asks is who saying something on device, and the run it starts.
+func (a app) asks(t *testing.T, who uuid.UUID, device *uuid.UUID, text string) (uuid.UUID, db.Run) {
+	t.Helper()
+	ss := a.chat(t, who)
+	m, err := a.s.InsertMessage(t.Context(), db.InsertMessageParams{
+		ChannelID: a.channel.ID, SessionID: ss.ID, UserID: who, ExternalID: uuid.NewString(), Text: text, DeviceID: device,
+	})
+	if err != nil {
+		t.Fatalf("InsertMessage: %v", err)
+	}
+	r, err := a.s.CreateChannelRun(t.Context(), db.CreateChannelRunParams{
+		ID: uuid.New(), TeamID: a.team, SessionID: ss.ID, UserID: &who, Input: text, MessageID: &m, BotID: &a.channel.ID,
+	})
+	if err != nil {
+		t.Fatalf("CreateChannelRun: %v", err)
+	}
+	return m, r
+}
+
+func (a app) signOut(ctx context.Context, device, by uuid.UUID, anyOwner bool) (db.Device, error) {
+	return a.s.SignOutDevice(ctx, db.MarkDeviceSignedOutParams{
+		ID: device, ChannelID: a.channel.ID, TeamID: a.team, By: by, AnyOwner: anyOwner,
+	})
+}
+
+func (a app) opens(t *testing.T, key []byte) bool {
+	t.Helper()
+	_, err := a.s.DeviceByKey(t.Context(), key)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("DeviceByKey: %v", err)
+	}
+	return err == nil
+}
+
+// The pass goes through a browser, whose history keeps it: it must be worth
+// nothing without the secret the app kept, and nothing the second time.
+func TestAPassLinksADeviceOnceAndOnlyWithTheSecretBehindItsChallenge(t *testing.T) {
+	t.Parallel()
+
+	a := newApp(t, queryStore(t), "claims")
+	d, claim := a.press(t, a.person, "Sam's Mac")
+	if a.opens(t, claim.KeyHash) {
+		t.Fatal("a device nobody claimed has a key that works")
+	}
+
+	stolen := claim
+	stolen.Challenge, _ = auth.ChallengeOf(uuid.NewString() + uuid.NewString())
+	if _, err := a.s.ClaimDevice(t.Context(), stolen); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("the pass with another secret: %v, want no row", err)
+	}
+
+	got, err := a.s.ClaimDevice(t.Context(), claim)
+	if err != nil || got.ID != d.ID || got.TeamName != "claims" {
+		t.Fatalf("ClaimDevice = %+v, %v; want device %s of its team", got, err, d.ID)
+	}
+	row, err := a.s.DeviceByKey(t.Context(), claim.KeyHash)
+	if err != nil {
+		t.Fatalf("DeviceByKey: %v", err)
+	}
+	if row.Device.ID != d.ID || row.Device.UserID != a.person || row.Device.AppVersion != "0.1.0" || row.Stale {
+		t.Errorf("the key speaks for %+v (stale %v), want the device just linked, just seen", row.Device, row.Stale)
+	}
+
+	again := claim
+	_, again.KeyHash = auth.NewDeviceSecret(auth.DeviceKey)
+	if _, err := a.s.ClaimDevice(t.Context(), again); !errors.Is(err, pgx.ErrNoRows) {
+		t.Errorf("the pass a second time: %v, want no row", err)
+	}
+	if !a.opens(t, claim.KeyHash) {
+		t.Error("a second claim took the first one's key away")
+	}
+}
+
+func TestAPassIsDeadOnceItsMinuteIsOver(t *testing.T) {
+	t.Parallel()
+
+	a := newApp(t, queryStore(t), "late")
+	d, claim := a.press(t, a.person, "Mac")
+	if in := time.Until(*d.PassExpiresAt); in < 50*time.Second || in > 70*time.Second {
+		t.Errorf("the pass lives %s, want the minute asked for", in)
+	}
+	exec(t, a.s, `UPDATE devices SET pass_expires_at = now() - interval '1 second' WHERE id = $1`, d.ID)
+	if _, err := a.s.ClaimDevice(t.Context(), claim); !errors.Is(err, pgx.ErrNoRows) {
+		t.Errorf("a pass past its minute: %v, want no row", err)
+	}
+}
+
+// A person who pressed Link twice has one pass that works, the last: the one
+// left in the browser's history is dead, and nothing of it is kept.
+func TestPressingLinkAgainMakesTheEarlierPassDead(t *testing.T) {
+	t.Parallel()
+
+	a := newApp(t, queryStore(t), "twice")
+	other := a.member(t, "member")
+	_, theirs := a.press(t, other, "Priya's Mac")
+	_, first := a.press(t, a.person, "Mac")
+	_, second := a.press(t, a.person, "Mac")
+
+	if _, err := a.s.ClaimDevice(t.Context(), first); !errors.Is(err, pgx.ErrNoRows) {
+		t.Errorf("the first pass: %v, want no row", err)
+	}
+	for who, claim := range map[string]db.ClaimDeviceParams{"the second": second, "another person's": theirs} {
+		if _, err := a.s.ClaimDevice(t.Context(), claim); err != nil {
+			t.Errorf("%s pass: %v, want it to link", who, err)
+		}
+	}
+	if n := scalar[int](t, a.s, `SELECT count(*) FROM devices`); n != 2 {
+		t.Errorf("%d devices, want the two linked and nothing left of the first press", n)
+	}
+	// A linked device is no earlier press: linking another leaves it be.
+	a.press(t, a.person, "Second Mac")
+	if !a.opens(t, second.KeyHash) {
+		t.Error("pressing Link for another computer signed the first out")
+	}
+}
+
+func TestADeviceLinksOnlyToAnAppChannelOfTheTeamNamed(t *testing.T) {
+	t.Parallel()
+
+	a := newApp(t, queryStore(t), "where")
+	slack := mustCreateChannel(t, a.s, a.team, "slack", "support")
+	elsewhere := newApp(t, a.s, "elsewhere")
+	for name, arg := range map[string]db.CreateDeviceParams{
+		"a Slack channel":         {TeamID: a.team, ChannelID: slack.ID},
+		"another team's channel":  {TeamID: a.team, ChannelID: elsewhere.channel.ID},
+		"a channel that is gone":  {TeamID: a.team, ChannelID: uuid.New()},
+		"the channel, not a team": {TeamID: uuid.New(), ChannelID: a.channel.ID},
+	} {
+		arg.UserID, arg.Name, arg.Platform, arg.PassSeconds = a.person, "Mac", "macos", 60
+		_, arg.PassHash = auth.NewDeviceSecret(auth.DevicePass)
+		arg.Challenge = make([]byte, 32)
+		if _, err := a.s.CreateDevice(t.Context(), arg); !errors.Is(err, pgx.ErrNoRows) {
+			t.Errorf("a device on %s: %v, want no row", name, err)
+		}
+	}
+}
+
+// A key is asked about on every call, and says no the moment its person is
+// out of the team or the team is deleted, whatever else was or was not done.
+func TestAKeySpeaksOnlyForAMemberOfALiveTeam(t *testing.T) {
+	t.Parallel()
+
+	a := newApp(t, queryStore(t), "speaks")
+	_, key := a.link(t, a.person, "Mac")
+	_, waiting := a.press(t, a.person, "Next Mac")
+	if !a.opens(t, key) {
+		t.Fatal("a member's key does not work")
+	}
+
+	exec(t, a.s, `UPDATE teams SET deleted_at = now() WHERE id = $1`, a.team)
+	if a.opens(t, key) {
+		t.Error("the key works in a deleted team")
+	}
+	if _, err := a.s.ClaimDevice(t.Context(), waiting); !errors.Is(err, pgx.ErrNoRows) {
+		t.Errorf("a pass claimed in a deleted team: %v, want no row", err)
+	}
+	exec(t, a.s, `UPDATE teams SET deleted_at = NULL WHERE id = $1`, a.team)
+	if !a.opens(t, key) {
+		t.Error("the key does not work in the team restored")
+	}
+
+	exec(t, a.s, `DELETE FROM team_members WHERE user_id = $1`, a.person)
+	if a.opens(t, key) {
+		t.Error("the key works for someone out of the team")
+	}
+	if _, err := a.s.ClaimDevice(t.Context(), waiting); !errors.Is(err, pgx.ErrNoRows) {
+		t.Errorf("a pass claimed by someone out of the team: %v, want no row", err)
+	}
+}
+
+func TestADeviceIsMarkedAsSeenOnceAMinute(t *testing.T) {
+	t.Parallel()
+
+	a := newApp(t, queryStore(t), "seen")
+	id, key := a.link(t, a.person, "Mac")
+	exec(t, a.s, `UPDATE devices SET last_seen_at = now() - interval '61 seconds' WHERE id = $1`, id)
+	if row, err := a.s.DeviceByKey(t.Context(), key); err != nil || !row.Stale {
+		t.Fatalf("a device last seen a minute ago: stale %v, %v; want stale", row.Stale, err)
+	}
+	if err := a.s.SeeDevice(t.Context(), id); err != nil {
+		t.Fatalf("SeeDevice: %v", err)
+	}
+	if row, err := a.s.DeviceByKey(t.Context(), key); err != nil || row.Stale {
+		t.Errorf("a device just seen: stale %v, %v; want not", row.Stale, err)
+	}
+}
+
+// Signed out, a key opens nothing from the next call on, and its device can
+// be told who did it. A row that lost its hash could only say "not linked".
+func TestASignedOutKeyOpensNothingAndSaysWhoSignedItOut(t *testing.T) {
+	t.Parallel()
+
+	a := newApp(t, queryStore(t), "signs-out")
+	admin := a.member(t, "admin")
+	exec(t, a.s, `UPDATE users SET email = 'priya@acme.test' WHERE id = $1`, admin)
+	id, key := a.link(t, a.person, "Mac")
+	if _, err := a.s.SignedOutDevice(t.Context(), key); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("a linked device reads as signed out: %v", err)
+	}
+
+	if _, err := a.signOut(t.Context(), id, admin, false); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("someone else's device, without the right to: %v, want no row", err)
+	}
+	if !a.opens(t, key) {
+		t.Fatal("a refused sign-out took the key away")
+	}
+	if _, err := a.signOut(t.Context(), id, admin, true); err != nil {
+		t.Fatalf("SignOutDevice: %v", err)
+	}
+
+	if a.opens(t, key) {
+		t.Error("the key still works")
+	}
+	row, err := a.s.SignedOutDevice(t.Context(), key)
+	if err != nil || row.SignedOutBy != "priya@acme.test" || time.Since(row.SignedOutAt) > time.Minute {
+		t.Errorf("SignedOutDevice = %+v, %v; want priya@acme.test, just now", row, err)
+	}
+	if _, err := a.signOut(t.Context(), id, a.person, false); !errors.Is(err, pgx.ErrNoRows) {
+		t.Errorf("signed out a second time: %v, want no row", err)
+	}
+	if by := scalar[uuid.UUID](t, a.s, `SELECT signed_out_by FROM devices WHERE id = $1`, id); by != admin {
+		t.Errorf("signed out by %s, want the admin who did", by)
+	}
+}
+
+// A lost computer's orders do not go on: what was begun on it stops, at
+// once where no worker holds it, and at the worker's next look where one
+// does. What the same person began elsewhere is not its to stop.
+func TestSigningADeviceOutStopsWhatWasBegunOnItAlone(t *testing.T) {
+	t.Parallel()
+
+	a := newApp(t, queryStore(t), "stops")
+	lost, _ := a.link(t, a.person, "Lost Mac")
+	kept, _ := a.link(t, a.person, "Kept Mac")
+
+	_, done := a.asks(t, a.person, &lost, "over already")
+	settle(t, a.s, done.ID)
+	_, running := a.asks(t, a.person, &lost, "at work")
+	exec(t, a.s, `UPDATE runs SET status = 'running', worker = 'w1', heartbeat_at = now() WHERE id = $1`, running.ID)
+	other := a.member(t, "member")
+	theirs, _ := a.link(t, other, "Priya's Mac")
+	_, others := a.asks(t, other, &theirs, "not yours")
+
+	if _, err := a.signOut(t.Context(), lost, a.person, false); err != nil {
+		t.Fatalf("SignOutDevice: %v", err)
+	}
+	asked := `SELECT cancel_requested_at IS NOT NULL OR status = 'cancelled' FROM runs WHERE id = $1`
+	if !scalar[bool](t, a.s, asked, running.ID) {
+		t.Error("the run at work on the lost device was not asked to stop")
+	}
+	if scalar[bool](t, a.s, asked, others.ID) {
+		t.Error("another person's run was stopped")
+	}
+	if st := scalar[string](t, a.s, `SELECT status FROM runs WHERE id = $1`, done.ID); st != "succeeded" {
+		t.Errorf("a run that was over is %s now", st)
+	}
+
+	settle(t, a.s, running.ID)
+	_, queued := a.asks(t, a.person, &kept, "from the other one")
+	if _, err := a.signOut(t.Context(), kept, a.person, false); err != nil {
+		t.Fatalf("SignOutDevice: %v", err)
+	}
+	if st := scalar[string](t, a.s, `SELECT status FROM runs WHERE id = $1`, queued.ID); st != "cancelled" {
+		t.Errorf("a queued run of the device is %s, want cancelled at once", st)
+	}
+}
+
+// Words from a device may be stored just after it was signed out, by a request
+// that read its key just before. What they began is stopped by whoever stored
+// them, and on a device still linked, nothing is.
+func TestWhatASignedOutDeviceBeginsLateIsStopped(t *testing.T) {
+	t.Parallel()
+
+	a := newApp(t, queryStore(t), "late")
+	id, _ := a.link(t, a.person, "Mac")
+	status := func(run db.Run) string {
+		t.Helper()
+		if err := a.s.StopSignedOutDevice(t.Context(), id); err != nil {
+			t.Fatalf("StopSignedOutDevice: %v", err)
+		}
+		return scalar[string](t, a.s, `SELECT status FROM runs WHERE id = $1`, run.ID)
+	}
+
+	_, run := a.asks(t, a.person, &id, "in time")
+	if st := status(run); st != "queued" {
+		t.Errorf("a linked device's run is %s, want it left alone", st)
+	}
+	if _, err := a.signOut(t.Context(), id, a.person, false); err != nil {
+		t.Fatalf("SignOutDevice: %v", err)
+	}
+	_, late := a.asks(t, a.person, &id, "too late")
+	if st := status(late); st != "cancelled" {
+		t.Errorf("a run begun after the sign-out is %s, want cancelled", st)
+	}
+}
+
+// A device that signs itself out goes as it asks: its connection ending must
+// not leave what it began at work.
+func TestWhatADeviceBeganIsStoppedThoughItHungUp(t *testing.T) {
+	t.Parallel()
+
+	a := newApp(t, queryStore(t), "hangs-up")
+	id, _ := a.link(t, a.person, "Mac")
+	_, run := a.asks(t, a.person, &id, "work")
+
+	// Held by another, the run cannot be asked until the caller has gone.
+	tx, err := a.s.pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(t.Context())) }()
+	if _, err := tx.Exec(t.Context(), `SELECT 1 FROM runs WHERE id = $1 FOR UPDATE`, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	ctx, hangUp := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() {
+		_, err := a.signOut(ctx, id, a.person, false)
+		done <- err
+	}()
+	waitBlockedBy(t, a.s, tx)
+	hangUp()
+	if err := tx.Rollback(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("SignOutDevice: %v", err)
+	}
+	if st := scalar[string](t, a.s, `SELECT status FROM runs WHERE id = $1`, run.ID); st != "cancelled" {
+		t.Errorf("the run is %s, want cancelled", st)
+	}
+}
+
+// Someone taken out of a team and let back in later links again: a key from
+// before must not work again, and membership alone cannot tell the two.
+func TestLeavingATeamSignsAPersonsDevicesOutForGood(t *testing.T) {
+	t.Parallel()
+
+	a := newApp(t, queryStore(t), "leaves")
+	other := a.member(t, "member")
+	_, theirs := a.link(t, other, "Priya's Mac")
+	elsewhere := newApp(t, a.s, "leaves-not")
+	addMember(t, a.s, elsewhere.team, a.person, "member")
+	_, there := elsewhere.link(t, a.person, "Mac")
+	_, key := a.link(t, a.person, "Mac")
+	_, waiting := a.press(t, a.person, "Next Mac")
+
+	if err := a.s.RemoveMember(t.Context(), a.team, a.person); err != nil {
+		t.Fatalf("RemoveMember: %v", err)
+	}
+	addMember(t, a.s, a.team, a.person, "member")
+
+	if a.opens(t, key) {
+		t.Error("a key from before works again for someone let back in")
+	}
+	if _, err := a.s.ClaimDevice(t.Context(), waiting); !errors.Is(err, pgx.ErrNoRows) {
+		t.Errorf("a pass from before: %v, want no row", err)
+	}
+	row, err := a.s.SignedOutDevice(t.Context(), key)
+	if err != nil || row.SignedOutBy != "" {
+		t.Errorf("SignedOutDevice = %+v, %v; want signed out by nobody", row, err)
+	}
+	if !a.opens(t, theirs) || !elsewhere.opens(t, there) {
+		t.Error("another person's device, or theirs in another team, was signed out too")
+	}
+}
+
+// A claim and a removal in the same moment: whichever goes first, no device
+// is left linked for someone who is out. The interleaving is imposed: one
+// holds, the other is seen waiting on it.
+func TestAClaimAndARemovalAtOnceLeaveNoDeviceLinked(t *testing.T) {
+	t.Parallel()
+
+	t.Run("the claim first", func(t *testing.T) {
+		t.Parallel()
+		a := newApp(t, queryStore(t), "claim-first")
+		_, claim := a.press(t, a.person, "Mac")
+		tx, err := a.s.pool.Begin(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback(context.WithoutCancel(t.Context())) }()
+		if _, err := db.New(tx).ClaimDevice(t.Context(), claim); err != nil {
+			t.Fatalf("ClaimDevice: %v", err)
+		}
+		done := make(chan error, 1)
+		go func() { done <- a.s.RemoveMember(t.Context(), a.team, a.person) }()
+		waitBlockedBy(t, a.s, tx)
+		if err := tx.Commit(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-done; err != nil {
+			t.Fatalf("RemoveMember: %v", err)
+		}
+		addMember(t, a.s, a.team, a.person, "member")
+		if a.opens(t, claim.KeyHash) {
+			t.Error("a device claimed as its person was removed stayed linked")
+		}
+	})
+
+	t.Run("the removal first", func(t *testing.T) {
+		t.Parallel()
+		a := newApp(t, queryStore(t), "removal-first")
+		_, claim := a.press(t, a.person, "Mac")
+		tx, err := a.s.pool.Begin(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback(context.WithoutCancel(t.Context())) }()
+		if err := db.New(tx).RemoveTeamMember(t.Context(), db.RemoveTeamMemberParams{TeamID: a.team, UserID: a.person}); err != nil {
+			t.Fatalf("RemoveTeamMember: %v", err)
+		}
+		done := make(chan error, 1)
+		go func() {
+			_, err := a.s.ClaimDevice(t.Context(), claim)
+			done <- err
+		}()
+		waitBlockedBy(t, a.s, tx)
+		if err := tx.Commit(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-done; !errors.Is(err, pgx.ErrNoRows) {
+			t.Errorf("a claim after its person was removed: %v, want no row", err)
+		}
+	})
+}
+
+// The states are the table's to keep, not each query's: a row in two of them
+// would be a key that is both spent and good.
+func TestADeviceIsInExactlyOneOfItsThreeStates(t *testing.T) {
+	t.Parallel()
+
+	a := newApp(t, queryStore(t), "states")
+	id, _ := a.link(t, a.person, "Mac")
+	waiting, _ := a.press(t, a.person, "Next Mac")
+	for name, c := range map[string]struct {
+		device uuid.UUID
+		set    string
+	}{
+		"linked, with a pass still good":      {id, `pass_hash = '\x01', challenge = '\x02', pass_expires_at = now()`},
+		"linked, and signed out":              {id, `spent_key_hash = '\x03', signed_out_at = now()`},
+		"linked, with nothing to say when":    {id, `last_seen_at = NULL`},
+		"linked, with no key":                 {id, `key_hash = NULL`},
+		"signed out by someone, still linked": {id, `signed_out_by = user_id`},
+		"waiting, with a key":                 {waiting.ID, `key_hash = '\x04'`},
+		"waiting, with no challenge":          {waiting.ID, `challenge = NULL`},
+		"waiting for ever":                    {waiting.ID, `pass_expires_at = NULL`},
+	} {
+		if got := constraintName(execErr(t, a.s, `UPDATE devices SET `+c.set+` WHERE id = $1`, c.device)); got != "devices_one_state" {
+			t.Errorf("a device %s: refused by %q, want devices_one_state", name, got)
+		}
+	}
+}
+
+func TestATeamHasOneAppChannel(t *testing.T) {
+	t.Parallel()
+
+	a := newApp(t, queryStore(t), "one-app")
+	agent := answeringAgent(t, a.s, a.team)
+	_, _, err := a.s.CreateChannelWithBot(t.Context(),
+		db.CreateChannelParams{TeamID: a.team, Provider: db.DeviceProvider, Name: "Another app"}, &db.CreateBotParams{AgentID: &agent})
+	if got := constraintName(err); got != "channels_team_device_key" {
+		t.Errorf("a second app channel: refused by %q (%v), want channels_team_device_key", got, err)
+	}
+}
+
+// The rule is written twice, in SQL for the queries that decide whether a
+// chat is posted to, and in Go for the handlers. Apart, a run would answer
+// where nobody reads.
+func TestReadLiveIsOneRule(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	live := 0
+	for _, p := range []string{gateway.DashboardProvider, db.DeviceProvider, "slack", "telegram", "whatsapp", "custom", "devices", ""} {
+		inSQL := scalar[bool](t, s, `SELECT read_live($1)`, p)
+		if inSQL != db.ReadLive(p) {
+			t.Errorf("%q is read live: %v in SQL, %v in Go", p, inSQL, db.ReadLive(p))
+		}
+		if inSQL {
+			live++
+		}
+	}
+	if live != 2 {
+		t.Errorf("%d providers are read live, want the dashboard and the app", live)
+	}
+	// A channel's provider is never null, and a chat on no channel is asked
+	// about beside it, so null must not read as yes.
+	if scalar[bool](t, s, `SELECT coalesce(read_live(NULL), false)`) {
+		t.Error("no provider is read live")
+	}
+}
+
+// A chat read on its stream has nobody to post to: an answer queued for one
+// would wait in the outbox for good.
+func TestNothingIsQueuedForAChatReadLive(t *testing.T) {
+	t.Parallel()
+
+	a := newApp(t, queryStore(t), "no-post")
+	m, run := a.asks(t, a.person, nil, "hello")
+	if run.ReplyToChannel {
+		t.Error("a run in the app's chat means to post its answer")
+	}
+	notice := func(channel, session, message, run uuid.UUID) int64 {
+		t.Helper()
+		n, err := a.s.InsertNotice(t.Context(), db.InsertNoticeParams{
+			TeamID: a.team, RunID: run, SessionID: session, ChannelID: channel, MessageID: message, Text: "Approved.",
+		})
+		if err != nil {
+			t.Fatalf("InsertNotice: %v", err)
+		}
+		return n
+	}
+	if n := notice(a.channel.ID, run.SessionID, m, run.ID); n != 0 {
+		t.Error("a notice was queued for the app")
+	}
+	reach, err := a.s.GetReplyReach(t.Context(), run.ID)
+	if err != nil || !reach.Streamed || !reach.Answers || !reach.Asks {
+		t.Errorf("GetReplyReach = %+v, %v; want a chat that is streamed, answers and can be asked", reach, err)
+	}
+	files, err := a.s.GetSessionFileReach(t.Context(), run.SessionID)
+	if err != nil || !files.Streamed {
+		t.Errorf("GetSessionFileReach = %+v, %v; want streamed", files, err)
+	}
+
+	// The same on Slack is posted: the rule tells the two apart.
+	c := newBotConversation(t, a.s, "posts", nil, a.team)
+	sm := c.says(t, a.s, "s-1", "hello")
+	sr, err := c.startRunOn(t, a.s, &c.bot.ID, "hello")
+	if err != nil {
+		t.Fatalf("CreateChannelRun: %v", err)
+	}
+	if !sr.ReplyToChannel || notice(c.channel.ID, c.session.ID, sm, sr.ID) != 1 {
+		t.Error("a Slack chat is not posted to")
+	}
+}
+
+func TestDevicesListNewestFirstAPageAtATime(t *testing.T) {
+	t.Parallel()
+
+	a := newApp(t, queryStore(t), "lists")
+	base := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	var want []uuid.UUID
+	for i := range 5 {
+		id, _ := a.link(t, a.person, fmt.Sprintf("Mac %d", i))
+		// The second and the third were linked in the same moment, and a page
+		// of two ends between them: only the tiebreak keeps the next page
+		// from skipping the one it has not shown.
+		at := base.Add(-time.Duration([]int{0, 1, 1, 2, 3}[i]) * time.Hour)
+		exec(t, a.s, `UPDATE devices SET linked_at = $2 WHERE id = $1`, id, at)
+		want = append(want, id)
+	}
+	a.press(t, a.person, "Not a device yet")
+	slices.SortFunc(want[1:3], func(x, y uuid.UUID) int { return slices.Compare(y[:], x[:]) })
+
+	var got []uuid.UUID
+	arg := db.ListDevicesParams{ChannelID: a.channel.ID, TeamID: a.team, Statuses: []string{}, PageSize: 2}
+	for range 4 {
+		rows, err := a.s.ListDevices(t.Context(), arg)
+		if err != nil {
+			t.Fatalf("ListDevices: %v", err)
+		}
+		if len(rows) == 0 {
+			break
+		}
+		for _, r := range rows {
+			got = append(got, r.Device.ID)
+		}
+		last := rows[len(rows)-1].Device
+		arg.UseCursor, arg.AfterLinkedAt, arg.AfterID = true, *last.LinkedAt, last.ID
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("devices, page by page:\n got %v\nwant %v", got, want)
+	}
+}
+
+func TestDevicesAreFoundByNameOwnerAndStatus(t *testing.T) {
+	t.Parallel()
+
+	a := newApp(t, queryStore(t), "finds")
+	exec(t, a.s, `UPDATE users SET email = 'sam@acme.test' WHERE id = $1`, a.person)
+	priya := a.member(t, "admin")
+	exec(t, a.s, `UPDATE users SET name = 'Priya_R', email = 'pr@acme.test' WHERE id = $1`, priya)
+	studio, _ := a.link(t, a.person, "Studio Mac")
+	old, _ := a.link(t, a.person, "Old 100% Mac")
+	laptop, _ := a.link(t, priya, "Laptop")
+	if _, err := a.signOut(t.Context(), old, priya, true); err != nil {
+		t.Fatal(err)
+	}
+
+	for name, c := range map[string]struct {
+		q        string
+		statuses []string
+		owner    *uuid.UUID
+		want     []uuid.UUID
+	}{
+		"everything":                     {want: []uuid.UUID{laptop, old, studio}},
+		"by its name":                    {q: "studio", want: []uuid.UUID{studio}},
+		"by its owner's name":            {q: "PRIYA", want: []uuid.UUID{laptop}},
+		"by its owner's email":           {q: "sam@", want: []uuid.UUID{old, studio}},
+		"a sign that is no wildcard":     {q: "0%", want: []uuid.UUID{old}},
+		"one that is no wildcard either": {q: "a_r", want: []uuid.UUID{laptop}},
+		"nobody's":                       {q: "nobody", want: nil},
+		"linked":                         {statuses: []string{"linked"}, want: []uuid.UUID{laptop, studio}},
+		"signed out":                     {statuses: []string{"signed_out"}, want: []uuid.UUID{old}},
+		"either":                         {statuses: []string{"linked", "signed_out"}, want: []uuid.UUID{laptop, old, studio}},
+		"one person's":                   {owner: &a.person, want: []uuid.UUID{old, studio}},
+	} {
+		if c.statuses == nil {
+			c.statuses = []string{}
+		}
+		rows, err := a.s.ListDevices(t.Context(), db.ListDevicesParams{
+			ChannelID: a.channel.ID, TeamID: a.team, Owner: c.owner, Statuses: c.statuses, Q: c.q, PageSize: 10,
+		})
+		if err != nil {
+			t.Fatalf("%s: ListDevices: %v", name, err)
+		}
+		var got []uuid.UUID
+		for _, r := range rows {
+			got = append(got, r.Device.ID)
+			if r.Device.ID == old && r.SignedOutBy != "Priya_R" {
+				t.Errorf("%s: signed out by %q, want Priya_R", name, r.SignedOutBy)
+			}
+			if r.Device.ID == studio && (r.OwnerName != "sam@acme.test" || r.SignedOutBy != "") {
+				t.Errorf("%s: owned by %q, signed out by %q", name, r.OwnerName, r.SignedOutBy)
+			}
+		}
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%s:\n got %v\nwant %v", name, got, c.want)
+		}
+	}
+}
+
+// One person's chat is never another's to follow, stop or answer in: each of
+// these asks whose it is, beside what it is.
+func TestAPersonReachesOnlyTheirOwnChatOnTheApp(t *testing.T) {
+	t.Parallel()
+
+	a := newApp(t, queryStore(t), "own")
+	other := a.member(t, "admin")
+	if _, err := a.s.DeviceChat(t.Context(), db.DeviceChatParams{ChannelID: a.channel.ID, UserID: a.person}); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("a chat with nothing said: %v, want no row", err)
+	}
+	_, mine := a.asks(t, a.person, nil, "mine")
+	_, theirs := a.asks(t, other, nil, "theirs")
+
+	for who, want := range map[uuid.UUID]uuid.UUID{a.person: mine.SessionID, other: theirs.SessionID} {
+		chat, err := a.s.DeviceChat(t.Context(), db.DeviceChatParams{ChannelID: a.channel.ID, UserID: who})
+		if err != nil || chat.ID != want || chat.EventSeq < 1 {
+			t.Errorf("DeviceChat = %+v, %v; want %s with its last event", chat, err, want)
+		}
+	}
+	run := func(id, who uuid.UUID) error {
+		_, err := a.s.DeviceRun(t.Context(), db.DeviceRunParams{RunID: id, ChannelID: a.channel.ID, UserID: who})
+		return err
+	}
+	if err := run(mine.ID, a.person); err != nil {
+		t.Errorf("their own run: %v", err)
+	}
+	if err := run(theirs.ID, a.person); !errors.Is(err, pgx.ErrNoRows) {
+		t.Errorf("another person's run: %v, want no row", err)
+	}
+
+	approval := mustAsk(t, a.s, asking(runFixture{team: a.team}, theirs.ID, theirs.ID, "call-1", "7K2F")).ID
+	for who, want := range map[uuid.UUID]bool{other: true, a.person: false} {
+		row, err := a.s.DeviceApproval(t.Context(), db.DeviceApprovalParams{ID: approval, ChannelID: a.channel.ID, UserID: who})
+		if (err == nil) != want || err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			t.Errorf("the request, for its own person %v: %v", want, err)
+		}
+		if want && (row.SessionID != theirs.SessionID || row.Approval.ID != approval) {
+			t.Errorf("DeviceApproval = %+v, want it in its chat", row)
+		}
+	}
+}
+
+// A stream of an answer ends when this says so. Said too early it cuts the
+// answer off; said too late it never ends.
+func TestAnAnswerIsWrittenUntilItsRunIsOverOrStopsForAPerson(t *testing.T) {
+	t.Parallel()
+
+	a := newApp(t, queryStore(t), "still")
+	m, run := a.asks(t, a.person, nil, "do it")
+	still := func(arg db.StillAnsweringParams) bool {
+		t.Helper()
+		yes, err := a.s.StillAnswering(t.Context(), arg)
+		if err != nil {
+			t.Fatalf("StillAnswering: %v", err)
+		}
+		return yes
+	}
+	byMessage, byRun := db.StillAnsweringParams{MessageID: &m}, db.StillAnsweringParams{RunID: &run.ID}
+	if still(byMessage) {
+		t.Error("a message that asks nobody is being answered")
+	}
+	askOf(t, a.s, m, run.ID)
+	if !still(byMessage) {
+		t.Error("a message no run has taken yet is answered already")
+	}
+	consume(t, a.s, run.ID, &m)
+
+	for _, c := range []struct {
+		set  string
+		want bool
+	}{
+		{`status = 'queued'`, true},
+		{`status = 'running', worker = 'w', heartbeat_at = now()`, true},
+		{`status = 'waiting', worker = NULL, heartbeat_at = NULL, waiting_since = now(), waiting_for = 'approval'`, false},
+		{`status = 'waiting', waiting_since = now(), waiting_for = 'question'`, false},
+		{`status = 'waiting', waiting_since = now(), waiting_for = 'sandbox'`, true},
+		{`status = 'waiting', waiting_since = now(), waiting_for = 'delegates'`, true},
+		{`status = 'succeeded', waiting_since = NULL, waiting_for = NULL, finished_at = now()`, false},
+		{`status = 'failed', error = 'it broke'`, false},
+		{`status = 'cancelled', error = NULL`, false},
+	} {
+		exec(t, a.s, `UPDATE runs SET `+c.set+` WHERE id = $1`, run.ID)
+		if still(byMessage) != c.want || still(byRun) != c.want {
+			t.Errorf("a run set to %s: answering %v by its message, %v by its id; want %v", c.set, still(byMessage), still(byRun), c.want)
+		}
+	}
+	if still(db.StillAnsweringParams{}) {
+		t.Error("nothing at all is being answered")
+	}
+}
+
+// A message steered into a run at work can be taken by a delegate of it. The
+// answer is still the root's: it goes on after the delegate is done.
+func TestAnAnswerADelegateTookIsItsRootsToFinish(t *testing.T) {
+	t.Parallel()
+
+	a := newApp(t, queryStore(t), "delegate")
+	_, root := a.asks(t, a.person, nil, "do it")
+	ss := a.chat(t, a.person)
+	m, err := a.s.InsertMessage(t.Context(), db.InsertMessageParams{
+		ChannelID: a.channel.ID, SessionID: ss.ID, UserID: a.person, ExternalID: "steer", Text: "and quickly",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	askOf(t, a.s, m, root.ID)
+	exec(t, a.s, `UPDATE runs SET status = 'running', worker = 'w1', heartbeat_at = now() WHERE id = $1`, root.ID)
+	child := mustStartChild(t, a.s, root, mustCreateAgent(t, a.s, a.team, "clerk").ID, "c1")
+	if n := consume(t, a.s, child.ID, &m); n != 1 {
+		t.Fatalf("the delegate took %d messages, want the steer", n)
+	}
+	settle(t, a.s, child.ID)
+	if yes, err := a.s.StillAnswering(t.Context(), db.StillAnsweringParams{MessageID: &m}); err != nil || !yes {
+		t.Errorf("the delegate is done and its root is not: answering %v, %v; want yes", yes, err)
+	}
+	settle(t, a.s, root.ID)
+	if yes, err := a.s.StillAnswering(t.Context(), db.StillAnsweringParams{MessageID: &m}); err != nil || yes {
+		t.Errorf("the root is done: answering %v, %v; want no", yes, err)
+	}
+}
+
+func TestAPersonsAppChannelsAreThoseOfTheirLiveTeams(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	b := newApp(t, s, "Beta")
+	a := newApp(t, s, "alpha")
+	gone := newApp(t, s, "gone")
+	for _, x := range []app{a, gone} {
+		addMember(t, s, x.team, b.person, "member")
+	}
+	newApp(t, s, "not theirs")
+	addMember(t, s, mustCreate(t, s, "no app").ID, b.person, "member")
+	exec(t, s, `UPDATE teams SET deleted_at = now() WHERE id = $1`, gone.team)
+	exec(t, s, `INSERT INTO roles (name, description) VALUES ('watcher', 'reads only')`)
+	exec(t, s, `UPDATE team_members SET role = 'watcher' WHERE team_id = $1 AND user_id = $2`, b.team, b.person)
+
+	rows, err := s.ListDeviceChannels(t.Context(), b.person)
+	if err != nil {
+		t.Fatalf("ListDeviceChannels: %v", err)
+	}
+	if len(rows) != 2 || rows[0].ID != a.channel.ID || rows[1].ID != b.channel.ID {
+		t.Fatalf("channels = %+v, want alpha's then Beta's", rows)
+	}
+	if !rows[0].MayLink || rows[1].MayLink {
+		t.Errorf("may link: alpha %v, Beta %v; want only where their role may start runs", rows[0].MayLink, rows[1].MayLink)
+	}
+}
+
+func TestWhoAnswersOnAnAppChannelIsListedWithoutAWordFirst(t *testing.T) {
+	t.Parallel()
+
+	a := newApp(t, queryStore(t), "answers")
+	coder := mustCreateAgent(t, a.s, a.team, "coder").ID
+	word := "Coder"
+	if _, err := a.s.AddBot(t.Context(), db.CreateAddedBotParams{
+		TeamID: a.team, ChannelID: a.channel.ID, AgentID: &coder, Name: "coder", TriggerWord: &word,
+	}, BotGuard{}); err != nil {
+		t.Fatalf("AddBot: %v", err)
+	}
+	elsewhere := newApp(t, a.s, "answers-elsewhere")
+
+	rows, err := a.s.ListDeviceBots(t.Context(), []uuid.UUID{a.channel.ID})
+	if err != nil {
+		t.Fatalf("ListDeviceBots: %v", err)
+	}
+	if len(rows) != 2 || rows[0].Bot.TriggerWord != nil || rows[0].AgentName != "answerer" ||
+		rows[1].AgentName != "coder" || deref(rows[1].Bot.TriggerWord) != "Coder" {
+		t.Errorf("bots = %+v, want the one with no word, then Coder", rows)
+	}
+	both, err := a.s.ListDeviceBots(t.Context(), []uuid.UUID{a.channel.ID, elsewhere.channel.ID})
+	if err != nil || len(both) != 3 {
+		t.Errorf("on two channels: %d bots, %v; want 3", len(both), err)
+	}
+}
+
+// Its channel gone, a device has nowhere to speak, and its key opens nothing.
+func TestDeletingTheAppChannelTakesItsDevices(t *testing.T) {
+	t.Parallel()
+
+	a := newApp(t, queryStore(t), "deletes")
+	id, key := a.link(t, a.person, "Mac")
+	m, _ := a.asks(t, a.person, &id, "hello")
+	if got := scalar[uuid.UUID](t, a.s, `SELECT device_id FROM messages WHERE id = $1`, m); got != id {
+		t.Fatalf("the message was said on %s, want %s", got, id)
+	}
+	if err := a.s.DeleteChannel(t.Context(), a.channel.ID); err != nil {
+		t.Fatalf("DeleteChannel: %v", err)
+	}
+	if a.opens(t, key) || scalar[int](t, a.s, `SELECT count(*) FROM devices`) != 0 {
+		t.Error("a device outlived its channel")
+	}
+}
+
+// A person deleted takes their devices, while what was said on one stays
+// said: a message outlives the computer it came from.
+func TestWhatWasSaidOnADeviceOutlivesIt(t *testing.T) {
+	t.Parallel()
+
+	a := newApp(t, queryStore(t), "outlives")
+	id, _ := a.link(t, a.person, "Mac")
+	m, _ := a.asks(t, a.person, &id, "hello")
+	exec(t, a.s, `DELETE FROM devices WHERE id = $1`, id)
+	if got := scalar[*uuid.UUID](t, a.s, `SELECT device_id FROM messages WHERE id = $1`, m); got != nil {
+		t.Errorf("the message names %v, a device that is gone", got)
+	}
+}

@@ -80,7 +80,7 @@ apps/brain/
   internal/config/     configuration: load, validate, redact
   internal/server/     the two listeners: build, run, shut down; mounts Routers
   internal/middleware/ request logging, authentication, user resolution
-  internal/auth/       token in, Principal out — no database
+  internal/auth/       token in, Principal out — no database; devicekey.go makes and hashes a linked device's pass and key
   internal/authz/      Can, CanInAnyTeam, the five scopes, the route table
   internal/api/        Router, WriteJSON, DecodeJSON, Page
     authorize.go       the Guard: one check per route, chosen by its scope
@@ -89,6 +89,7 @@ apps/brain/
       schema.go        request and response structs — the wire contract (an agent's request shape is harness.Request)
     runs/              start, read, cancel and follow a run; list a team's runs; events.go is the stream; feedback.go a member's 👍/👎 and a run's judged outcome
     sessions/          read a conversation; start one and write in it on the dashboard; follow its stream; an MCP App's page, and its calls for the conversation's person (apps.go)
+    device/            the team's app: what a linked device's key opens (claim, say, approvals, stop, events), mounted beside the guard; and a person's app channels. Linking, listing and signing out are channels/devices.go
     people/            a team's people: its members, their accounts on the team's channels, when each last spoke
     loops/             the loops an agent may choose, which are the runner's
     blueprints/        a team's servers, skills, agents and approval rules (ask or deny, only ever stricter) in one document: export, plan (pure), apply in one tx; the builder's proposals

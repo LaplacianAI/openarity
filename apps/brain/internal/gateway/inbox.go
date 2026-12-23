@@ -410,6 +410,7 @@ func deliverOne(ctx context.Context, q Queries, ch Channel, m Delivery, from via
 		Answer:   m.Answer != nil || p.taken != "",
 		Mentions: mention.Encode(kept(m)),
 		Choice:   choiceRecord(m, p),
+		DeviceID: m.Device,
 	})
 	c := chat{q: q, ch: ch, s: session, m: m}
 	switch {

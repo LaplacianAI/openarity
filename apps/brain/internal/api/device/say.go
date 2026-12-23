@@ -1,0 +1,260 @@
+package device
+
+import (
+	"errors"
+	"net/http"
+	"regexp"
+	"strings"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/LaplacianAI/openarity/apps/brain/internal/api"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/api/approvals"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+	"github.com/LaplacianAI/openarity/sdk/stream"
+)
+
+// maxSaid is the most that may be said at once, in bytes: what a run may be
+// asked.
+const maxSaid = 100 << 10
+
+// keyPattern is the key an app says something under.
+var keyPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
+// say delivers what a device's person said to each agent it calls, then
+// answers with their chat from there, as it is written, until each of them
+// has finished or asks something. Said again under its key it is the same
+// message: nothing is stored or begun twice, and the answer is followed from
+// its start, which is how an app that lost its connection reads the rest.
+func (h *handler) say(w http.ResponseWriter, r *http.Request, s speaker) {
+	req, ok := readSay(w, r)
+	if !ok {
+		return
+	}
+	bots, ok := h.called(w, r, s, req)
+	if !ok {
+		return
+	}
+
+	// A key is its person's: scoped to them, one person's never meets
+	// another's message.
+	external := s.Device.UserID.String() + ":" + req.Key
+	open := delivered{To: make([]taken, len(bots))}
+	for i, b := range bots {
+		got, err := h.inbox.DeliverOne(r.Context(), gateway.Channel{
+			ID: s.Device.ChannelID, TeamID: s.Device.TeamID, BotID: &b.Bot.ID, AgentID: b.Bot.AgentID,
+		}, gateway.Delivery{
+			Inbound: gateway.Inbound{
+				ExternalID: external,
+				Author:     gateway.Author{Ref: s.Device.UserID.String(), DisplayName: s.person()},
+				Session:    gateway.Session{Ref: s.Device.UserID.String(), Kind: gateway.SessionDirect},
+				Text:       req.Text,
+			},
+			UserID: s.Device.UserID, Device: &s.Device.ID,
+		})
+		// The team, or the person, deleted since the key was read.
+		if errors.Is(err, gateway.ErrTeamDeleted) || errors.Is(err, gateway.ErrSenderGone) {
+			notLinked(w)
+			return
+		}
+		if err != nil {
+			h.fail(w, r, "failed to deliver what was said on a device", err)
+			return
+		}
+		open.To[i] = takenBy(b, got)
+	}
+	// The device may have been signed out since its key was read.
+	if err := h.store.StopSignedOutDevice(r.Context(), s.Device.ID); err != nil {
+		h.fail(w, r, "failed to stop what a signed-out device began", err)
+		return
+	}
+
+	m, err := h.store.GetMessageByExternalID(r.Context(), db.GetMessageByExternalIDParams{
+		ChannelID: s.Device.ChannelID, ExternalID: external,
+	})
+	if err != nil {
+		h.fail(w, r, "failed to read what was said on a device", err)
+		return
+	}
+	open.MessageID = m.ID
+	h.follow(w, r, s, chatFrom{
+		session: m.SessionID, after: seqOf(m), opening: custom("delivered", open),
+		until: &db.StillAnsweringParams{MessageID: &m.ID},
+	})
+}
+
+// readSay reads what was said: some text, no NUL, no more than a run may be
+// asked, and a key.
+func readSay(w http.ResponseWriter, r *http.Request) (sayRequest, bool) {
+	var req sayRequest
+	if !api.DecodeJSON(w, r, &req) {
+		return req, false
+	}
+	problem := ""
+	switch {
+	case strings.TrimSpace(req.Text) == "":
+		problem = "text must say something"
+	case len(req.Text) > maxSaid:
+		problem = "text must be at most 100 KiB"
+	case strings.ContainsRune(req.Text, 0):
+		problem = "text must not contain a NUL character"
+	case !keyPattern.MatchString(req.Key):
+		problem = "key must be 1 to 64 letters, digits, - or _"
+	default:
+		return req, true
+	}
+	http.Error(w, problem, http.StatusBadRequest)
+	return req, false
+}
+
+// called is who the words are for: the bot the app names, else whoever they
+// call (gateway.SpokenTo).
+func (h *handler) called(w http.ResponseWriter, r *http.Request, s speaker, req sayRequest) ([]db.ListDeviceBotsRow, bool) {
+	rows, err := h.store.ListDeviceBots(r.Context(), []uuid.UUID{s.Device.ChannelID})
+	if err != nil {
+		h.fail(w, r, "failed to list who answers on a device", err)
+		return nil, false
+	}
+	wanted := map[uuid.UUID]bool{}
+	if req.BotID != nil {
+		wanted[*req.BotID] = true
+	} else {
+		bots := make([]db.Bot, len(rows))
+		for i, row := range rows {
+			bots[i] = row.Bot
+		}
+		for _, b := range gateway.SpokenTo(bots, req.Text) {
+			wanted[b.ID] = true
+		}
+	}
+	var out []db.ListDeviceBotsRow
+	for _, row := range rows {
+		if wanted[row.Bot.ID] {
+			out = append(out, row)
+		}
+	}
+	if len(out) == 0 {
+		http.Error(w, "nobody on the team's app is called that", http.StatusUnprocessableEntity)
+		return nil, false
+	}
+	return out, true
+}
+
+func takenBy(b db.ListDeviceBotsRow, got gateway.Delivered) taken {
+	out := taken{BotID: b.Bot.ID, Agent: b.AgentName, Unanswered: got.Unanswered}
+	switch {
+	case got.Run != uuid.Nil:
+		out.RunID = &got.Run
+	case got.Steered != uuid.Nil:
+		out.RunID, out.Steered = &got.Steered, true
+	}
+	return out
+}
+
+// seqOf is a message's place in its chat.
+func seqOf(m db.Message) int64 {
+	if m.SessionSeq == nil {
+		return 0
+	}
+	return *m.SessionSeq
+}
+
+// decide answers a request an agent made of this device's person in their
+// chat, then follows what the run does with it, as say does. The person
+// answers here only what was asked of them, and only while their role may
+// approve its own; anything else waits for an approver on the dashboard, as
+// it does from a chat on any channel (gateway.answerTyped).
+func (h *handler) decide(w http.ResponseWriter, r *http.Request, s speaker) {
+	id, err := uuid.Parse(r.PathValue("approvalID"))
+	if err != nil {
+		http.Error(w, "approval id must be a uuid", http.StatusBadRequest)
+		return
+	}
+	var req decisionRequest
+	if !api.DecodeJSON(w, r, &req) {
+		return
+	}
+	if req.Approve == nil {
+		http.Error(w, "approve is required: true or false", http.StatusBadRequest)
+		return
+	}
+	asked, err := h.store.DeviceApproval(r.Context(), db.DeviceApprovalParams{
+		ID: id, ChannelID: s.Device.ChannelID, UserID: s.Device.UserID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		h.fail(w, r, "failed to read a request to answer", err)
+		return
+	}
+	maySelf, err := h.store.MemberMay(r.Context(), db.MemberMayParams{
+		TeamID: s.Device.TeamID, UserID: s.Device.UserID, Action: "approval:self",
+	})
+	if err != nil {
+		h.fail(w, r, "failed to read whether a person may approve their own", err)
+		return
+	}
+
+	got, err := h.decider.Decide(r.Context(), approvals.Answer{
+		ApprovalID: id, TeamID: s.Device.TeamID, By: s.Device.UserID, Approve: *req.Approve,
+		Reason: req.Reason, Via: "channel", MaySelf: maySelf,
+	})
+	switch {
+	case errors.Is(err, approvals.ErrNotAllowed):
+		http.Error(w, "this one waits for an approver, who answers it on the dashboard", http.StatusForbidden)
+		return
+	case errors.Is(err, approvals.ErrNotPending):
+		http.Error(w, "this request is answered already", http.StatusConflict)
+		return
+	case errors.Is(err, approvals.ErrExpired):
+		http.Error(w, "this request expired before it was answered", http.StatusConflict)
+		return
+	case errors.Is(err, approvals.ErrAnswererGone):
+		notLinked(w)
+		return
+	case err != nil && got.ID == uuid.Nil:
+		h.fail(w, r, "failed to answer a request", err)
+		return
+	case err != nil:
+		// Answered and recorded; only handing the run back failed, and the
+		// sweep starts it within a minute.
+		h.logger.WarnContext(r.Context(), "answered from a device, but the run was not handed back; the sweep will start it",
+			"approval_id", got.ID, "error", err)
+	}
+	h.follow(w, r, s, chatFrom{
+		session: asked.SessionID, after: asked.EventSeq,
+		opening: custom("decided", decided{ApprovalID: id, Approved: *req.Approve}),
+		until:   &db.StillAnsweringParams{RunID: &got.RootRunID},
+	})
+}
+
+// events is the person's chat as it goes on, for as long as the device
+// listens: what comes with nothing asked from here, a schedule's answer or
+// one that comes late. It starts after the last event the device saw
+// (Last-Event-ID, or after), else with the next one.
+func (h *handler) events(w http.ResponseWriter, r *http.Request, s speaker) {
+	after, err := stream.Resume(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	from := chatFrom{after: after}
+	chat, err := h.store.DeviceChat(r.Context(), db.DeviceChatParams{ChannelID: s.Device.ChannelID, UserID: s.Device.UserID})
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		// Nothing said yet: the chat is looked for again at each read.
+	case err != nil:
+		h.fail(w, r, "failed to read a person's chat", err)
+		return
+	default:
+		from.session = chat.ID
+		if after == stream.Start {
+			from.after = chat.EventSeq
+		}
+	}
+	h.follow(w, r, s, from)
+}

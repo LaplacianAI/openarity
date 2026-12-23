@@ -649,6 +649,59 @@ yes or no told the code is an answer too, and so hidden: while a request waits
 its run is parked on that request, so the yes is about it, and the model
 reading it would take it for an approval nothing made.
 
+## The team's app: read live, called by name, linked by a key of its own
+
+The `device` channel is for an app of ours on people's computers (design
+approved 2026-12-24). What is said on one reaches the inbox from the API, as
+the dashboard's does, so runs, steers, approvals and the stream are the ones
+every channel has.
+
+- **One channel a team** (`channels_team_device_key`). A team turns the app on
+  once and chooses its agents once; a computer is one person's way in. A
+  channel for each computer would have put a row, a first bot and a set of
+  names on every laptop, and split a person's chat by machine.
+- **A key of its own, not the person's sign-in.** A sign-in opens all its
+  person may do, and signing one computer out would mean signing the person
+  out. A device's key opens `/device` and nothing else, and ending one leaves
+  the rest as they were. It is looked up on every call and at every read of an
+  open stream, so signing out takes hold at once. What was begun on the device
+  stops too, looked for again once words said on it are stored
+  (`StopSignedOutDevice`): a sign-out that came just before could not see them.
+- **A pass goes through the browser, the key never does.** The address a
+  browser hands the app stays in its history, and another program may have
+  claimed it. So what goes that way is a pass: good once, for a minute, and
+  only beside the secret behind the challenge, which never left the app (the
+  idea of RFC 7636). Only hashes are stored, and a plain SHA-256 is enough:
+  each secret is 32 random bytes, so there is nothing to guess.
+- **Its routes stand beside the guard, not behind it.** The guard answers what
+  a signed-in person may do in a team, and a device is not one: a sixth scope
+  would have made every other route say whether it takes one. Each route reads
+  the key first (`linked`), and the person, team and channel come from the
+  key's row, never from the request.
+- **Waiting, linked or signed out, and the table holds it to one**
+  (`devices_one_state`). A signed-out row keeps the hash in a column that opens
+  nothing. That is how an app is told it was signed out, when and by whom,
+  and does not mistake it for a broken install.
+- **Leaving the team signs a person's computers out for good,** in the
+  removal's own transaction. The key's lookup asks for the membership too, so
+  one would have stopped anyway, but only until they were let back in. A claim
+  holds the membership while it links, so a removal at that moment finds the
+  device, or leaves nothing to claim it with.
+- **`say` answers with the stream itself,** not an id to follow, so the first
+  words come with no second request, and a lost connection is the same request
+  again under its key. It ends when no agent asked is still at work, and the
+  store is asked that before the events are read (`StillAnswering`): a run's
+  last event is written with its end, so all of it is in what is read next.
+  Judging by the events alone was tried, and ended a stream right after an
+  approval, before the run had gone on.
+- **A name calls among the first three words** (`calledIn`): "Coder, …", "Hey
+  Coder, …", "Ask Coder to …". Anywhere in the sentence, as on WhatsApp, would
+  call the coder for "send this to the coder": a voice has no `@` to set a
+  name apart with.
+- **An answer is read every half second, a quiet chat every five.** Every
+  linked computer keeps a quiet stream open for what comes unasked, a
+  schedule's answer or a late one, which is in no hurry.
+
 ## A schedule's place is looked up on its platform once, when it is made
 
 A schedule may answer in a channel's top level or in its maker's direct

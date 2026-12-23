@@ -3,6 +3,8 @@ package gateway
 import (
 	"strings"
 	"testing"
+
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
 func TestHasWordFindsTheWordAsAWordOfItsOwn(t *testing.T) {
@@ -89,5 +91,69 @@ func TestAChannelOnASharedNumberAnswersOnlyWhenEveryWordIsItsOwn(t *testing.T) {
 		if got := SharedAnswers(c.word, c.others); got != c.want {
 			t.Errorf("%s: SharedAnswers = %v, want %v", c.name, got, c.want)
 		}
+	}
+}
+
+func bots(words ...string) []db.Bot {
+	out := make([]db.Bot, len(words))
+	for i, w := range words {
+		out[i].Name = w
+		if w != "" {
+			out[i].TriggerWord = &w
+		}
+	}
+	return out
+}
+
+func who(bs []db.Bot) string {
+	out := make([]string, len(bs))
+	for i, b := range bs {
+		out[i] = b.Name
+		if b.TriggerWord == nil {
+			out[i] = "the rest"
+		}
+	}
+	return strings.Join(out, ", ")
+}
+
+// A name is how a person speaking picks who answers, and it is also a word
+// they use of someone. Only where it is said tells the two apart.
+func TestANameCallsSomeoneOnlyAmongTheFirstWordsSaid(t *testing.T) {
+	t.Parallel()
+
+	team := bots("", "Coder", "Nila")
+	for said, want := range map[string]string{
+		"Coder, why is the build red?":         "Coder",
+		"Hey coder, are you there?":            "Coder",
+		"Ask Coder to fix it":                  "Coder",
+		"  \n Coder!":                          "Coder",
+		"Please ask coder to fix it":           "Coder",
+		"What is on today?":                    "the rest",
+		"We hired a coder yesterday":           "the rest",
+		"Send a mail to the coder":             "the rest",
+		"Decoder rings are fun":                "the rest",
+		"Coder and Nila, look at this":         "Coder, Nila",
+		"Coder, ask Nila what broke":           "Coder, Nila",
+		"Coder, could you ask Nila what broke": "Coder",
+		"":                                     "the rest",
+		"நிலா":                                 "the rest",
+	} {
+		if got := who(SpokenTo(team, said)); got != want {
+			t.Errorf("%q calls %s, want %s", said, got, want)
+		}
+	}
+}
+
+func TestSomeoneAlwaysHearsWhatCallsNobodyUnlessEveryBotHasAName(t *testing.T) {
+	t.Parallel()
+
+	if got := who(SpokenTo(bots("Coder"), "What is on today?")); got != "Coder" {
+		t.Errorf("a channel's only bot: %q hears it, want Coder", got)
+	}
+	if got := SpokenTo(bots("Coder", "Nila"), "What is on today?"); len(got) != 0 {
+		t.Errorf("two bots with names, neither called: %s hears it, want nobody", who(got))
+	}
+	if got := SpokenTo(nil, "Coder?"); len(got) != 0 {
+		t.Errorf("a channel with no bots: %s hears it", who(got))
 	}
 }

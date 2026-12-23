@@ -35,6 +35,8 @@ tags:
     description: Teams and their membership
   - name: channels
     description: Where a team's messages arrive from
+  - name: devices
+    description: The team's app, on the computers its people linked, and what one of them may do
   - name: skills
     description: Instructions an agent loads when a task calls for them
   - name: agents
@@ -181,6 +183,258 @@ paths:
                 $ref: "#/components/schemas/Whoami"
         "401":
           $ref: "#/components/responses/Unauthenticated"
+
+  /me/device-channels:
+    get:
+      operationId: listMyDeviceChannels
+      tags: [devices]
+      summary: The app channels of the caller's teams
+      description: |
+        Which of the caller's teams have the app, and whom they may call on
+        each, for the page that links a device. A team has one, so it is one
+        page. A team without it is not listed.
+      responses:
+        "200":
+          description: The channels, by team name
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeviceChannelPage"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+
+  /device/claim:
+    post:
+      operationId: claimDevice
+      tags: [devices]
+      summary: Take a linked device's key
+      description: |
+        For the app, with the pass its person's browser handed it and the
+        secret behind the challenge the device was linked with. It answers
+        with the device's own **key**, shown this once: the only thing the
+        `/device` routes take, and good for nothing else. Every refusal is
+        the same, whichever part was wrong or late.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ClaimDeviceRequest"
+      responses:
+        "200":
+          description: Linked
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClaimedDevice"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          description: The pass links nothing now
+          content:
+            text/plain:
+              schema:
+                type: string
+                examples: ["this pass links nothing now: link the device again"]
+
+  /device:
+    get:
+      operationId: getOwnDevice
+      tags: [devices]
+      summary: The device that asks, and whom it may call
+      security:
+        - deviceKey: []
+      responses:
+        "200":
+          description: The device
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OwnDevice"
+        "401":
+          $ref: "#/components/responses/NotLinked"
+    delete:
+      operationId: signOutOwnDevice
+      tags: [devices]
+      summary: Sign the device that asks out
+      description: As `signOutDevice` does, by its owner.
+      security:
+        - deviceKey: []
+      responses:
+        "204":
+          description: Signed out
+        "401":
+          $ref: "#/components/responses/NotLinked"
+
+  /device/say:
+    post:
+      operationId: sayOnDevice
+      tags: [devices]
+      summary: Say something, and read the answer as it is written
+      description: |
+        Says `text` in the device's person's own chat, which all their
+        devices share, and follows it from there. It is for `bot_id`, or left
+        out, for each agent whose word is among the first three words said
+        ("Coder, …", "Hey Coder, …"), else for the one with no word. An agent
+        at work on something for them reads it there (`steered`).
+
+        The answer is a server-sent event stream in the catalog of
+        `streamSessionEvents`. It opens with a `custom` event named
+        `delivered`, numbered as the message, its `value` the message's
+        `message_id` and, in `to`, for each agent asked: `bot_id`, `agent`,
+        and `run_id` (with `steered` for a run at work already), or
+        `unanswered`, why nothing answers. It ends once each of them has
+        finished, or waits for a person: for a request to be answered, or a
+        question. It ends at once when the device is signed out.
+
+        `key` names what is said. A client that lost the stream says the same
+        again under the same key: the message is stored once and started once,
+        and the answer is followed from its start.
+      security:
+        - deviceKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SayOnDeviceRequest"
+      responses:
+        "200":
+          description: The answer, until it is over
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/NotLinked"
+        "422":
+          description: No agent of the channel is called that, or `bot_id` is not one of its bots
+          content:
+            text/plain:
+              schema:
+                type: string
+
+  /device/approvals/{approvalID}:
+    parameters:
+      - $ref: "#/components/parameters/ApprovalID"
+    post:
+      operationId: answerApprovalOnDevice
+      tags: [devices]
+      summary: Answer what an agent asks the device's person
+      description: |
+        Only a request made of them, in their own chat on the app, and only
+        while their role lets them approve their own (`approval:self`).
+        Anything else waits for an approver on the dashboard. A yes is for
+        the one call asked about.
+
+        The answer is a stream as `sayOnDevice`'s, of what the run does next.
+        It opens with a `custom` event named `decided`: `approval_id` and
+        `approved`. It ends at once when the run still waits, for another
+        request or a question.
+      security:
+        - deviceKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DeviceDecisionRequest"
+      responses:
+        "200":
+          description: What the run does next, until it is over
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/NotLinked"
+        "403":
+          description: It waits for an approver, who answers it on the dashboard
+          content:
+            text/plain:
+              schema:
+                type: string
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: Answered already, or expired
+          content:
+            text/plain:
+              schema:
+                type: string
+
+  /device/stop:
+    post:
+      operationId: stopRunOnDevice
+      tags: [devices]
+      summary: Stop a run in the device's person's chat
+      description: |
+        Whichever of their devices began it. A queued or waiting run is over
+        at once; one at work is asked to stop, and ends within 15 seconds.
+      security:
+        - deviceKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StopOnDeviceRequest"
+      responses:
+        "202":
+          description: Asked to stop
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/NotLinked"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: It has already finished
+          content:
+            text/plain:
+              schema:
+                type: string
+
+  /device/events:
+    get:
+      operationId: streamDeviceEvents
+      tags: [devices]
+      summary: Follow the device's person's chat
+      description: |
+        A stream as `streamSessionEvents`' of the chat they have on the app,
+        for what comes with nothing asked from here: a schedule's answer, one
+        that comes late, or what they say on another device. It is read every
+        5 seconds, and ends when the device is signed out.
+
+        A client sends the last event it saw as `Last-Event-ID`, or `after`,
+        and gets everything since. With neither it starts with the next event,
+        rather than from the beginning.
+      security:
+        - deviceKey: []
+      parameters:
+        - name: after
+          in: query
+          required: false
+          description: Resume after this sequence number, when Last-Event-ID is not sent.
+          schema:
+            type: integer
+            format: int64
+      responses:
+        "200":
+          description: The stream, until the client leaves or the device is signed out
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/NotLinked"
 
   /teams:
     get:
@@ -1252,6 +1506,119 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /teams/{id}/channels/{channelID}/devices:
+    parameters:
+      - $ref: "#/components/parameters/TeamID"
+      - $ref: "#/components/parameters/ChannelID"
+    get:
+      operationId: listDevices
+      tags: [devices]
+      summary: List the devices linked to the team's app channel
+      description: |
+        Linked or signed out, the newest first. A caller with
+        `channel:write` in this team sees everyone's; anyone else sees their
+        own. A device that was never claimed is not listed.
+
+        `q` matches the device's name, or its owner's name or email,
+        anywhere in either, in any case. A cursor is only meaningful with the
+        filters it was issued under.
+      parameters:
+        - $ref: "#/components/parameters/Query"
+        - name: status
+          in: query
+          description: Only devices in this state. Repeat it for either.
+          schema:
+            type: array
+            items:
+              type: string
+              enum: [linked, signed_out]
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: A page of devices
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DevicePage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    post:
+      operationId: linkDevice
+      tags: [devices]
+      summary: Link the computer the caller is at
+      description: |
+        Requires `run:write` in this team: a linked device talks to its
+        agents as its owner. It makes a device that waits, and answers with
+        its **pass**, shown this once. The pass is good once and for a
+        minute, and only for whoever holds the secret behind `challenge`
+        (`POST /device/claim`), so it can go through a browser. A second call
+        makes a new pass, and the first is dead.
+
+        The dashboard's page for this calls it with what the app sent there,
+        and hands the pass to the app on the same computer.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LinkDeviceRequest"
+      responses:
+        "201":
+          description: Waiting to be claimed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DevicePass"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The channel is not the team's app channel, or the caller has 20 devices linked on it
+          content:
+            text/plain:
+              schema:
+                type: string
+
+  /teams/{id}/channels/{channelID}/devices/{deviceID}:
+    parameters:
+      - $ref: "#/components/parameters/TeamID"
+      - $ref: "#/components/parameters/ChannelID"
+      - name: deviceID
+        in: path
+        required: true
+        description: The device, one of this channel's
+        schema:
+          type: string
+          format: uuid
+    delete:
+      operationId: signOutDevice
+      tags: [devices]
+      summary: Sign a device out
+      description: |
+        Its owner may, and whoever has `channel:write` in this team; to
+        anyone else it is not there. Its key opens nothing from its next call
+        on, an answer it is reading ends there, and what was begun on it is
+        asked to stop. The device can be told when and by whom.
+      responses:
+        "204":
+          description: Signed out
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
         "404":
           $ref: "#/components/responses/NotFound"
 
@@ -6217,6 +6584,13 @@ components:
       description: |
         An OIDC access token, or the shared development token when
         OPENARITY_DEV_TOKEN is set. The scheme is matched case-insensitively.
+    deviceKey:
+      type: http
+      scheme: bearer
+      description: |
+        A linked device's own key (`oad_…`), from `POST /device/claim`. It
+        opens the `/device` routes and nothing else, and no other token opens
+        them.
 
   parameters:
     Limit:
@@ -6380,6 +6754,25 @@ components:
           schema:
             type: string
             examples: ["unauthorized"]
+
+    NotLinked:
+      description: |
+        No key, or one that opens nothing: a device never linked, signed out,
+        or whose person has left the team. A device that was signed out is
+        told when and by whom, as JSON. To any other it is one sentence.
+      headers:
+        WWW-Authenticate:
+          schema:
+            type: string
+            examples: ["Bearer realm=\"openarity device\""]
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/SignedOutDevice"
+        text/plain:
+          schema:
+            type: string
+            examples: ["this device is not linked"]
 
     Forbidden:
       description: |
@@ -6825,8 +7218,9 @@ components:
         provider:
           type: string
           description: |
-            The adapter that parses this channel's webhooks, lower case and
-            matched exactly: `custom`, `slack` or `telegram`.
+            The adapter that serves this channel, lower case and matched
+            exactly: `custom`, `slack`, `telegram`, `whatsapp`, or `device`
+            for the team's app, of which a team has one.
           examples: ["custom"]
         name:
           type: string
@@ -6899,8 +7293,9 @@ components:
         can_trigger_word:
           type: boolean
           description: |
-            Whether the channel can be called by a word, as a `whatsapp`
-            channel can, so a client offers `trigger_word` only there.
+            Whether the channel can be called by a word, as a `whatsapp` or
+            `device` channel can, so a client offers `trigger_word` only
+            there.
         trigger_word:
           type: string
           nullable: true
@@ -7027,6 +7422,10 @@ components:
         answered in that chat, from their number; their others are not kept.
         Still only within `answers_in`. One word of at most 32 characters,
         with a letter or digit in it; only where `can_trigger_word`.
+
+        In the team's app (`device`) it is the name people say. It calls the
+        agent only among the first three words said (`Coder, …`), and what
+        calls nobody goes to the bot with no word, of which there is one.
 
     AnswersIn:
       type: string
@@ -7231,7 +7630,8 @@ components:
           type: string
           description: |
             Its channel's provider, the platform it is a bot on: `slack`,
-            `telegram` or `whatsapp`. A plain string, as a channel's is.
+            `telegram`, `whatsapp`, or `device` for the team's app. A plain
+            string, as a channel's is.
           examples: ["slack"]
         name:
           type: string
@@ -7247,7 +7647,7 @@ components:
         trigger_word:
           type: string
           nullable: true
-          description: The word a message must hold to ask it (`whatsapp`); null is none
+          description: The word a message must hold to ask it (`whatsapp`, `device`); null is none
         bot_ref:
           type: string
           nullable: true
@@ -7300,7 +7700,7 @@ components:
           $ref: "#/components/schemas/AnswersIn"
         trigger_word:
           type: string
-          description: The word a message must hold to ask it (`whatsapp`)
+          description: The word a message must hold to ask it (`whatsapp`, `device`)
         credentials:
           type: object
           additionalProperties:
@@ -7345,6 +7745,265 @@ components:
         next_cursor:
           type: string
           description: Absent on the last page
+
+    LinkDeviceRequest:
+      type: object
+      additionalProperties: false
+      required: [name, platform, challenge]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: The computer's name, as its owner knows it
+          examples: ["Sam's MacBook Pro"]
+        platform:
+          $ref: "#/components/schemas/DevicePlatform"
+        challenge:
+          type: string
+          minLength: 43
+          maxLength: 43
+          description: The SHA-256 of a secret the app keeps, in base64url with no padding
+
+    DevicePlatform:
+      type: string
+      enum: [macos, windows, linux, ios, android]
+
+    DevicePass:
+      type: object
+      required: [id, pass, expires_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: The device it links
+        pass:
+          type: string
+          description: Shown this once, and stored only as a hash
+          examples: ["oap_…"]
+        expires_at:
+          type: string
+          format: date-time
+
+    Device:
+      type: object
+      required: [id, name, platform, app_version, owner, status, linked_at, last_seen_at, signed_out_at, signed_out_by]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          maxLength: 200
+        platform:
+          $ref: "#/components/schemas/DevicePlatform"
+        app_version:
+          type: string
+          description: What the app said it was when it was linked; may be empty
+        owner:
+          type: object
+          required: [user_id, name, email]
+          properties:
+            user_id:
+              type: string
+              format: uuid
+            name:
+              type: string
+              description: The name they go by, else their email
+            email:
+              type: string
+              nullable: true
+        status:
+          type: string
+          enum: [linked, signed_out]
+        linked_at:
+          type: string
+          format: date-time
+        last_seen_at:
+          type: string
+          format: date-time
+          description: When it last called, to the minute
+        signed_out_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: Null while it is linked
+        signed_out_by:
+          type: string
+          nullable: true
+          description: |
+            Who signed it out, by name. Null while it is linked, and when it
+            was signed out because its owner left the team.
+
+    DevicePage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Device"
+        next_cursor:
+          type: string
+          description: Absent on the last page
+
+    DeviceBot:
+      type: object
+      required: [id, agent, word]
+      properties:
+        id:
+          type: string
+          format: uuid
+        agent:
+          type: string
+          description: The agent that answers
+        word:
+          type: string
+          nullable: true
+          description: What people call it by; null is the one that hears whatever calls nobody
+
+    DeviceTeam:
+      type: object
+      required: [id, name]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+
+    DeviceChannel:
+      type: object
+      required: [id, name, team, may_link, bots]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        team:
+          $ref: "#/components/schemas/DeviceTeam"
+        may_link:
+          type: boolean
+          description: Whether the caller's role in the team lets them link a device to it
+        bots:
+          type: array
+          items:
+            $ref: "#/components/schemas/DeviceBot"
+
+    DeviceChannelPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/DeviceChannel"
+        next_cursor:
+          type: string
+          description: Never sent; it is one page
+
+    ClaimDeviceRequest:
+      type: object
+      additionalProperties: false
+      required: [pass, verifier]
+      properties:
+        pass:
+          type: string
+        verifier:
+          type: string
+          minLength: 43
+          maxLength: 128
+          description: The secret behind the challenge the device was linked with
+        app_version:
+          type: string
+          maxLength: 40
+
+    ClaimedDevice:
+      type: object
+      required: [id, name, team, key]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        team:
+          type: string
+          description: The team it is linked to, by name
+        key:
+          type: string
+          description: Shown this once, and stored only as a hash
+          examples: ["oad_…"]
+
+    OwnDevice:
+      type: object
+      required: [id, name, person, team, bots]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        person:
+          type: string
+          description: Whose it is, and as whom it speaks
+        team:
+          $ref: "#/components/schemas/DeviceTeam"
+        bots:
+          type: array
+          description: Who answers, the one with no word first
+          items:
+            $ref: "#/components/schemas/DeviceBot"
+
+    SignedOutDevice:
+      type: object
+      required: [signed_out_at]
+      properties:
+        signed_out_at:
+          type: string
+          format: date-time
+        signed_out_by:
+          type: string
+          description: Who did it, by name; absent when its person left the team
+
+    SayOnDeviceRequest:
+      type: object
+      additionalProperties: false
+      required: [key, text]
+      properties:
+        key:
+          type: string
+          pattern: "^[A-Za-z0-9_-]{1,64}$"
+          description: Names what is said, so the same sent again is one message
+        text:
+          type: string
+          minLength: 1
+          description: At most 100 KiB
+        bot_id:
+          type: string
+          format: uuid
+          description: Who it is for; left out, whoever the first words call
+
+    DeviceDecisionRequest:
+      type: object
+      additionalProperties: false
+      required: [approve]
+      properties:
+        approve:
+          type: boolean
+        reason:
+          type: string
+          description: Told to the agent; cut to 1000 characters
+
+    StopOnDeviceRequest:
+      type: object
+      additionalProperties: false
+      required: [run_id]
+      properties:
+        run_id:
+          type: string
+          format: uuid
 
     PendingSender:
       type: object

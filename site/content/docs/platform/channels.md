@@ -9,10 +9,12 @@ answers it: the agent of the bot it was sent to, or a custom channel's
 default. Every channel names one; the team's [hub](hub.md) answers no
 channel. The agent's answer is posted back to the channel.
 
-Each channel belongs to one team and one provider. There are four:
+Each channel belongs to one team and one provider. There are five:
 [`slack`](#slack), a Slack app; [`telegram`](#telegram), a Telegram bot;
-[`whatsapp`](whatsapp.md), a WhatsApp number linked as a device; and `custom`,
-a generic signed webhook for anything else. A Discord adapter is not written.
+[`whatsapp`](whatsapp.md), a WhatsApp number linked as a device;
+[`device`](#the-teams-app), the team's own app on its people's computers; and
+`custom`, a generic signed webhook for anything else. A Discord adapter is not
+written.
 
 ## Connecting a channel
 
@@ -44,9 +46,10 @@ breaks. An agent's name keeps the same rule.
 
 A channel is the account (a Slack workspace, a WhatsApp number); a bot is
 one identity in it that speaks for one agent: a Slack app, a Telegram bot,
-a WhatsApp trigger word. Connecting a channel makes its first bot, which has
-the channel's own id. More are added with `oa channels bots add`, each with
-an id, a hook URL and a secret of its own:
+a WhatsApp trigger word, a name people say in the team's app. Connecting a
+channel makes its first bot, which has the channel's own id. More are added
+with `oa channels bots add`, each with an id, a hook URL and a secret of its
+own (a bot of the team's app has no URL and no secret):
 
 ```sh
 printf %s "$BOT_TOKEN" | oa channels bots add platform support \
@@ -198,6 +201,86 @@ answer longer than one message holds (32768 characters or 500 blocks) is split
 between blocks into several; only the first quotes. Images in an answer are
 sent as links and raw HTML is shown as text, so an answer cannot make Telegram
 fetch an address on its own. A Telegram channel takes no reply URL.
+
+## The team's app
+
+The `device` channel is for an app of Openarity's own on people's computers. It
+is one channel for the whole team. An admin turns it on once and picks the
+agents; everyone links their own computer, talks to the agents by name, and
+reads each answer as it is written.
+
+The app itself is not released yet. What follows is the brain's side of it,
+which any client can use.
+
+```sh
+oa channels create platform "Openarity app" --provider device --agent helper
+oa channels bots add platform "Openarity app" --agent coder --trigger-word Coder
+```
+
+Both need `channel:write`. A bot's trigger word is the name people say. It
+calls the agent among the first three words ("Coder, why is the build red?",
+"Hey Coder, …", "Ask Coder to …") and is a word like any other further on. The
+one bot without a word hears whatever calls nobody. The channel has no hook
+URL, keeps no secret and posts nothing.
+
+### Linking a computer
+
+A computer is linked in two steps, so that nothing secret stays in a browser:
+
+1. A signed-in person who may start runs in the team (`run:write`) asks for a
+   **pass**, with the SHA-256 of a secret the app made up and keeps:
+   `POST /teams/{id}/channels/{channelID}/devices`. The pass is good once, and
+   for a minute. `GET /me/device-channels` says which of their teams have the
+   app.
+2. The app trades the pass and its secret for the computer's own **key**:
+   `POST /device/claim`. The pass alone opens nothing.
+
+```sh
+VERIFIER=$(openssl rand -hex 32)
+CHALLENGE=$(printf %s "$VERIFIER" | openssl dgst -sha256 -binary | openssl base64 -A | tr '+/' '-_' | tr -d =)
+curl -X POST "$BRAIN/teams/$TEAM/channels/$CHANNEL/devices" -H "Authorization: Bearer $TOKEN" \
+  -d '{"name": "Sam'"'"'s Mac", "platform": "macos", "challenge": "'"$CHALLENGE"'"}'
+curl -X POST "$BRAIN/device/claim" -d '{"pass": "oap_…", "verifier": "'"$VERIFIER"'"}'
+```
+
+The key speaks as its person, in their own chat with the team's agents. It
+opens the `/device` routes and nothing else, and it is shown once: the brain
+keeps only its hash. One person links at most 20.
+
+### Talking from it
+
+```sh
+curl -N -X POST "$BRAIN/device/say" -H "Authorization: Bearer $KEY" \
+  -d '{"text": "Coder, why is the build red?", "key": "k-1"}'
+```
+
+The answer is [the conversation's stream](#following-a-conversation), from what
+was said on. It ends when each agent asked has finished, or waits for the
+person. Said again under the same `key`, after a lost connection, it is the
+same message, and the answer comes again from its start.
+
+| Call | For |
+| --- | --- |
+| `GET /device` | whose computer this is, and whom it may call |
+| `POST /device/approvals/{id}` | the person's yes or no to what an agent asked them; what the run does next is streamed |
+| `POST /device/stop` | stopping a run in their chat |
+| `GET /device/events` | their chat as it goes on, for what comes with nothing asked: a schedule's answer, or a late one |
+| `DELETE /device` | the computer signing itself out |
+
+A person answers from their computer only what was asked of them, and only while
+their role lets them approve their own (`approval:self`). Anything else waits
+for an approver on the dashboard.
+
+### Signing a computer out
+
+`DELETE /teams/{id}/channels/{channelID}/devices/{deviceID}`, for its owner or
+anyone with `channel:write`. Its key stops working at once, an answer it is
+reading ends, and what was begun on it is asked to stop. The computer is told
+when it was signed out, and by whom. Someone taken out of the team has all of
+theirs signed out for good: let back in, they link again.
+
+`GET /teams/{id}/channels/{channelID}/devices` lists them, with when each was
+last seen: everyone's for who has `channel:write`, and to anyone else their own.
 
 ## Sending a message in
 
@@ -384,6 +467,9 @@ oa channels update <team> <channel> --trigger-word ""   # take it away
 
 On the dashboard, choosing **Mine** when you connect a WhatsApp number asks
 for the word.
+
+In [the team's app](#the-teams-app) the word is the name people say, and it
+calls an agent only at the start of a sentence.
 
 A message from a bot, ours or anyone's, is never answered. A message with no
 text is not answered. Neither is one from a sender whose member may not start
@@ -706,6 +792,7 @@ says only whether the agent can answer in this conversation:
 | Slack | a thread or group chat with the agent's app in it |
 | Telegram | a group or topic with the agent's bot in it |
 | WhatsApp | a group, the agent having a word on the channel's number |
+| The team's app | any chat, the agent having a name on the app |
 | Custom webhook | always: each reply names the agent that wrote it (`agent`, and `handed_over_by` on the run handed the work) |
 | Dashboard | always: any agent of the team can answer there |
 

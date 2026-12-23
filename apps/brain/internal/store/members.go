@@ -34,9 +34,11 @@ type MayGrant func(ctx context.Context, role string) (bool, error)
 //     bot's add or change takes the number then the channel
 //     (store.holdNumberAndChannel), so neither waits on the other in turn;
 //   - a member's removal (RemoveMember): a channel user, then their
-//     membership, memory requests, memories and senders, then the user when
-//     nothing names them. Those rows go in that order, not the list's, which
-//     is safe as each is reached only through the user, locked first;
+//     membership, devices, memory requests, memories and senders, then the
+//     user when nothing names them. Those rows go in that order, not the
+//     list's, which is safe as each is reached only through the user, locked
+//     first; a device is claimed holding the membership (ClaimDevice), so a
+//     removal finds every device linked before it;
 //   - a memory write, by a person or an agent: the team, the user, then the
 //     membership (memory.ownerIn, memory.HoldOwner);
 //   - a memory request's finish: the team, its person, their membership,
@@ -225,8 +227,10 @@ func (s *Store) DeleteChannel(ctx context.Context, id uuid.UUID) error {
 }
 
 // RemoveMember takes a user out of a team with what the team's agents
-// remember about them. A channel user, who exists for that team alone,
-// loses their senders there and is deleted, unless anything names them.
+// remember about them, and signs out the devices they linked to it, for
+// good: let back in, they link again. A channel user, who exists for that
+// team alone, loses their senders there and is deleted, unless anything
+// names them.
 func (s *Store) RemoveMember(ctx context.Context, teamID, userID uuid.UUID) error {
 	return s.InTx(ctx, func(q *db.Queries) error {
 		// A channel user is locked first, as every path locks users before
@@ -237,6 +241,9 @@ func (s *Store) RemoveMember(ctx context.Context, teamID, userID uuid.UUID) erro
 		}
 		if err := q.RemoveTeamMember(ctx, db.RemoveTeamMemberParams{TeamID: teamID, UserID: userID}); err != nil {
 			return err
+		}
+		if err := q.SignOutMemberDevices(ctx, db.SignOutMemberDevicesParams{TeamID: teamID, UserID: userID}); err != nil {
+			return fmt.Errorf("signing their devices out: %w", err)
 		}
 		// The membership, then the requests, then the memories: the order a
 		// request being finished holds them in.

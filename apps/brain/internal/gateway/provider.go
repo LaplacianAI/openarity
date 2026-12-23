@@ -197,6 +197,22 @@ type Socket interface {
 	HoldsConnection()
 }
 
+// Live is a provider whose chats are read on their stream as they are
+// written: the team's app. What is said reaches the inbox through the API,
+// and nothing is posted, so it declares no routes, keeps no secret and is no
+// Replier. db.ReadLive says the same of a channel's row.
+type Live interface {
+	Provider
+	ReadLive()
+}
+
+// Worded is a provider whose bots are words in a message: a linked number's
+// on WhatsApp, and in the team's app the names people say.
+type Worded interface {
+	Provider
+	CalledByWord()
+}
+
 // Notifier tells a sender nobody has let in where they stand, in the
 // conversation they wrote in: that they are waiting, and later that they are
 // in. Optional, like Replier. Notice is pure.
@@ -521,6 +537,8 @@ type Registry struct {
 	people    map[string]PeopleLister
 	persons   map[string]PersonAsker
 	unnamed   map[string]bool
+	worded    map[string]bool
+	live      map[string]bool
 }
 
 func NewRegistry(providers ...Provider) (Registry, error) {
@@ -531,6 +549,7 @@ func NewRegistry(providers ...Provider) (Registry, error) {
 		directs: map[string]DirectOpener{}, finders: map[string]ChannelFinder{}, presences: map[string]PresenceAsker{}, listers: map[string]ChannelLister{},
 		editors: map[string]StatusEditor{}, handovers: map[string]Handover{DashboardProvider: DashboardHandover{}},
 		chats: map[string]ChatNamer{}, people: map[string]PeopleLister{}, persons: map[string]PersonAsker{}, unnamed: map[string]bool{},
+		worded: map[string]bool{}, live: map[string]bool{},
 	}
 	for _, p := range providers {
 		name := p.Name()
@@ -540,7 +559,15 @@ func NewRegistry(providers ...Provider) (Registry, error) {
 		if _, dup := reg.providers[name]; dup {
 			return Registry{}, fmt.Errorf("gateway: two providers named %q", name)
 		}
-		if _, ok := p.(Socket); ok {
+		if _, ok := p.(Worded); ok {
+			reg.worded[name] = true
+		}
+		if _, ok := p.(Live); ok {
+			if err := checkLive(p); err != nil {
+				return Registry{}, err
+			}
+			reg.live[name] = true
+		} else if _, ok := p.(Socket); ok {
 			// Mounted, a route would be a webhook nothing verifies.
 			if len(p.Routes()) > 0 {
 				return Registry{}, fmt.Errorf("gateway: provider %q holds a connection and declares routes", name)
@@ -760,6 +787,12 @@ func (r Registry) IssuesSigningSecret(name string) bool { return r.issuers[name]
 // sent by the process that holds it.
 func (r Registry) HoldsConnection(name string) bool { return r.sockets[name] }
 
+// CalledByWord is whether the named provider's bots are words in a message.
+func (r Registry) CalledByWord(name string) bool { return r.worded[name] }
+
+// ReadLive is whether the named provider's chats are read on their stream.
+func (r Registry) ReadLive(name string) bool { return r.live[name] }
+
 // Sockets is every provider that holds a connection, sorted.
 func (r Registry) Sockets() []string {
 	return slices.Sorted(maps.Keys(r.sockets))
@@ -768,6 +801,18 @@ func (r Registry) Sockets() []string {
 // Names is every registered provider, sorted.
 func (r Registry) Names() []string {
 	return slices.Sorted(maps.Keys(r.providers))
+}
+
+// checkLive refuses a provider read on its stream that also has a way in or
+// out of its own: a route would be a webhook nothing verifies, a secret or a
+// connection one nothing uses, and a reply would tell the answer twice.
+func checkLive(p Provider) error {
+	_, posts := p.(Replier)
+	_, holds := p.(Socket)
+	if len(p.Routes()) > 0 || len(p.Keys()) > 0 || posts || holds {
+		return fmt.Errorf("gateway: provider %q is read live, so it takes no routes, keys, replies or connection", p.Name())
+	}
+	return nil
 }
 
 func checkRoutes(name string, routes []Route) error {

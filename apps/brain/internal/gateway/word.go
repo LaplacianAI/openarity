@@ -4,6 +4,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
 // TriggerWordMax is the longest word a channel may be called by, in characters.
@@ -69,4 +71,34 @@ func SharedAnswers(word string, others []string) bool {
 		}
 	}
 	return true
+}
+
+// calledIn is how many words of a sentence may call someone, from its start:
+// "Coder, …", "Hey Coder, …", "Ask Coder to …". Further on a name is a word
+// like any other ("send this to the coder").
+const calledIn = 3
+
+// SpokenTo is who a person speaking calls, of a channel's bots: each whose
+// word is among the first words said, else the one with no word, which hears
+// whatever calls nobody. A channel's only bot hears everything. None is a
+// channel with no bots, or whose bots all have words, none of them said.
+func SpokenTo(bots []db.Bot, text string) []db.Bot {
+	if len(bots) == 1 {
+		return bots
+	}
+	said := strings.Fields(text)
+	opening := strings.Join(said[:min(calledIn, len(said))], " ")
+	var called, rest []db.Bot
+	for _, b := range bots {
+		switch word := deref(b.TriggerWord); {
+		case word == "":
+			rest = append(rest, b)
+		case HasWord(opening, word):
+			called = append(called, b)
+		}
+	}
+	if len(called) > 0 {
+		return called
+	}
+	return rest
 }
