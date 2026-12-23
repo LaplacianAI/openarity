@@ -2,6 +2,8 @@ import { cn } from "cn";
 import { Tooltip as TooltipPrimitive } from "radix-ui";
 import * as React from "react";
 
+import { ROW } from "@/components/ui/table";
+
 // The first tooltip waits 400ms so a passing pointer does not set one off;
 // a neighbour opened within 300ms of it comes at once, with no animation.
 function TooltipProvider({
@@ -26,8 +28,20 @@ const TooltipState = React.createContext<{
 
 // The open state is held here so a tap can set it: Radix opens a tooltip on
 // hover and keyboard focus only, and a phone has neither.
-function Tooltip({ children, ...props }: React.ComponentProps<typeof TooltipPrimitive.Root>) {
-  const [open, setOpen] = React.useState(false);
+function Tooltip({
+  children,
+  open: openProp,
+  defaultOpen = false,
+  onOpenChange,
+  ...props
+}: React.ComponentProps<typeof TooltipPrimitive.Root>) {
+  const [ownOpen, setOwnOpen] = React.useState(defaultOpen);
+  const open = openProp ?? ownOpen;
+  const setOpen = (next: boolean) => {
+    if (next === open) return;
+    setOwnOpen(next);
+    onOpenChange?.(next);
+  };
   return (
     <TooltipState value={{ open, setOpen }}>
       <TooltipPrimitive.Root data-slot="tooltip" {...props} open={open} onOpenChange={setOpen}>
@@ -39,7 +53,13 @@ function Tooltip({ children, ...props }: React.ComponentProps<typeof TooltipPrim
 
 // What a tap already does something on. Its tooltip stays shut to touch, so
 // the tap only does that.
-const ACTS_ON_TAP = "a[href], button, input, select, textarea, summary, label, [data-openable]";
+const ACTS_ON_TAP = [
+  "a[href], button, input, select, textarea, summary, label",
+  '[role="button"], [role="link"], [role="tab"], [role="switch"], [role="checkbox"]',
+  '[role="radio"], [role="option"], [role="combobox"], [role="menuitem"]',
+  '[role="menuitemcheckbox"], [role="menuitemradio"]',
+  ROW,
+].join(", ");
 
 function TooltipTrigger({
   onPointerDownCapture,
@@ -47,7 +67,7 @@ function TooltipTrigger({
   ...props
 }: React.ComponentProps<typeof TooltipPrimitive.Trigger>) {
   const state = React.useContext(TooltipState);
-  // Set by a touch, with whether the tooltip was open before it: Radix closes
+  // Set by a finger or a pen, with whether the tooltip was open before it: Radix closes
   // an open one as the finger lands, so the click cannot ask then.
   const tap = React.useRef<{ wasOpen: boolean } | null>(null);
   return (
@@ -55,13 +75,15 @@ function TooltipTrigger({
       data-slot="tooltip-trigger"
       onPointerDownCapture={(event) => {
         onPointerDownCapture?.(event);
-        tap.current = event.pointerType === "touch" ? { wasOpen: !!state?.open } : null;
+        tap.current = event.pointerType !== "mouse" ? { wasOpen: !!state?.open } : null;
       }}
       onClick={(event) => {
         onClick?.(event);
         const touched = tap.current;
         tap.current = null;
-        if (!touched || !state || event.currentTarget.closest(ACTS_ON_TAP)) return;
+        if (!touched || !state || event.defaultPrevented) return;
+        // From what was tapped, which may be a control inside the trigger.
+        if ((event.target as Element).closest(ACTS_ON_TAP)) return;
         // Stops Radix closing on this click.
         event.preventDefault();
         state.setOpen(!touched.wasOpen);
