@@ -206,6 +206,8 @@ type Built struct {
 	// nudge counts by (nudge.go). Nil for a replay and a run that answers
 	// nobody.
 	saying *replying
+	// takers is who can take work handed over from the run.
+	takers takerSource
 	// memories is every memory the prompt carries.
 	memories []uuid.UUID
 }
@@ -314,6 +316,7 @@ func (b *Builder) Build(ctx context.Context, run db.Run, session agent.Session, 
 	}
 	say, says, saying := b.replyFor(run, l, reach)
 	built.saying = saying
+	built.takers = b.takersFor(run, saying)
 	built.servers.apps = b.appsFor(run, saying)
 	files := b.fileReachFor(ctx, run)
 	show, shows := b.showFor(ctx, run, saying, files)
@@ -347,7 +350,7 @@ func (b *Builder) Build(ctx context.Context, run db.Run, session agent.Session, 
 	} else {
 		reach := b.reach(run, a)
 		built.reads[GraphToolName] = true
-		built.Spec.Tools = append(built.Spec.Tools, GraphTool(*b.graph, run.TeamID, reach, owners, held))
+		built.Spec.Tools = append(built.Spec.Tools, GraphTool(*b.graph, run.TeamID, reach, owners, held, built.takers))
 		if len(held.tools) > 0 {
 			built.Spec.Discovery = &agent.Discovery{
 				Search: GraphToolName, Tools: held.tools, Groups: held.groups,

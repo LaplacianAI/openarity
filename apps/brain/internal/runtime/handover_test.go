@@ -18,6 +18,23 @@ type decider struct {
 	decision gateway.HandoverDecision
 	err      error
 	calls    int
+
+	takers    gateway.Takers
+	takerIDs  []uuid.UUID
+	takersErr error
+	// asked is each run whose takers were read, and most the most of them.
+	asked []uuid.UUID
+	most  int32
+}
+
+func (d *decider) Takers(_ context.Context, run uuid.UUID, most int32) (gateway.Takers, error) {
+	d.asked, d.most = append(d.asked, run), most
+	return d.takers, d.takersErr
+}
+
+func (d *decider) TakerIDs(_ context.Context, run uuid.UUID) ([]uuid.UUID, error) {
+	d.asked = append(d.asked, run)
+	return d.takerIDs, d.takersErr
 }
 
 func (d *decider) DecideHandovers(_ context.Context, _ uuid.UUID, _ int32, text string, _ []string) (gateway.HandoverDecision, error) {

@@ -842,6 +842,20 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   mention's name is checked as, a number or `you`, ignores what shows as
   nothing.
 
+- **An agent is told who can take work, and chooses.** A run that can hand
+  work over opens with the agents that can take it in its chat, each with its
+  description (`runtime/takers.go`), before the catch-up and also when nothing
+  was said before; `graph` marks each agent with how it is given work. Before
+  this a vague request was delegated or done alone, as `hand_to` took a name
+  nothing had told the agent. The list is in the input, never the system
+  prompt, which stays cacheable. It is decided by the channel's own
+  `CanHandTo` and the checks a hand-over is decided by
+  (`gateway/handovertakers.go`), so the two never disagree; the platform is not
+  asked for it, which would slow every message, so a bot not on record is
+  marked and asked about when it is handed to. A custom channel gets no list:
+  its messages are mostly an automation's, which wants one finished answer.
+  Rejected: a required reason on every `delegate`, refused when the agent is
+  in the chat, which takes the choice from the agent.
 - **A new run clears the earlier runs' tool results from its view.** Before
   its place, a run writes a clearing mark (`agent.ClearingFor`) when an
   earlier run left a tool result over 1 KiB, a skill's excepted: those

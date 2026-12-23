@@ -16,15 +16,19 @@ const (
 )
 
 // conversation is a top-level run's first message before the date: for a
-// channel's run the word its channel answers to, then its catch-up (who is
-// here and what was said since its agent last worked in the conversation),
-// then the new message. Its agent's earlier work, the tool calls and answers,
+// channel's run the word its channel answers to, then who can take work
+// there (takers.go), then its catch-up (who is here and what was said since
+// its agent last worked in the conversation), then the new message. Its agent's earlier work, the tool calls and answers,
 // is in the transcript the run continues; the catch-up is what it has not
 // seen, people's messages and other agents' posts. A delegate gets none: its
 // brief is its input.
-func (e *Executor) conversation(ctx context.Context, row db.Run) (string, error) {
+func (e *Executor) conversation(ctx context.Context, row db.Run, takers takerSource) (string, error) {
 	if !isTopLevel(row) {
 		return row.Input, nil
+	}
+	before, err := takers.text(ctx)
+	if err != nil {
+		return "", fmt.Errorf("reading who can take work from run %s: %w", row.ID, err)
 	}
 	said, err := catchUp(ctx, e.store, row.ID)
 	if err != nil {
@@ -38,10 +42,14 @@ func (e *Executor) conversation(ctx context.Context, row db.Run) (string, error)
 		}
 		called = calledBy(word)
 	}
-	if said == "" {
+	if before != "" && said != "" {
+		before += "\n"
+	}
+	before += said
+	if before == "" {
 		return called + row.Input, nil
 	}
-	return called + said + "\nThe new message:\n\n" + row.Input, nil
+	return called + before + "\nThe new message:\n\n" + row.Input, nil
 }
 
 // calledBy tells a run the word its channel answers to. Without it a model

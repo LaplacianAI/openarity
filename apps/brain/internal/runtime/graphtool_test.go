@@ -99,6 +99,8 @@ type graphFixture struct {
 	// held is the run's own MCP tools, owners whose memories it reads.
 	held   catalogue
 	owners memoryOwners
+	// takers is who can take work in the chat; the zero value is nobody.
+	takers takerSource
 	logs   bytes.Buffer
 }
 
@@ -115,13 +117,13 @@ func newGraphFixture() *graphFixture {
 
 func (f *graphFixture) invoke(t *testing.T, args string) (string, error) {
 	t.Helper()
-	tool := GraphTool(*f.deps(), f.team, agentReach(f.reach, f.team, f.agent), f.owners, f.held)
+	tool := GraphTool(*f.deps(), f.team, agentReach(f.reach, f.team, f.agent), f.owners, f.held, f.takers)
 	return tool.Invoke(t.Context(), json.RawMessage(args))
 }
 
 func TestGraphToolIsNamedGraphAndDescribesItsArguments(t *testing.T) {
 	f := newGraphFixture()
-	tool := GraphTool(*f.deps(), f.team, agentReach(f.reach, f.team, f.agent), memoryOwners{}, catalogue{})
+	tool := GraphTool(*f.deps(), f.team, agentReach(f.reach, f.team, f.agent), memoryOwners{}, catalogue{}, takerSource{})
 
 	if tool.Name != GraphToolName || GraphToolName != "graph" {
 		t.Errorf("name = %q, want graph", tool.Name)

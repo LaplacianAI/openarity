@@ -94,10 +94,15 @@ type HandoverDecision struct {
 // transaction to ask a platform, then decided in one of its own.
 type HandoverDecideStore interface {
 	HandoverReads
+	// HandoverCandidates and HandoverCandidateIDs are who can take work in a
+	// conversation (Takers).
+	HandoverCandidates(ctx context.Context, arg db.HandoverCandidatesParams) ([]db.HandoverCandidatesRow, error)
+	HandoverCandidateIDs(ctx context.Context, arg db.HandoverCandidateIDsParams) ([]uuid.UUID, error)
 	InDecideTx(ctx context.Context, fn func(DecideQueries) error) error
 }
 
-// HandoverDecider decides the hand-overs of agents' posts.
+// HandoverDecider decides the hand-overs of agents' posts, and says who can
+// take one.
 type HandoverDecider struct {
 	logger *slog.Logger
 	store  HandoverDecideStore

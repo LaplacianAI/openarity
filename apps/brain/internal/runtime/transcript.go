@@ -37,13 +37,13 @@ func transcriptOf(row db.Run) string {
 // its message; when the earlier runs' results are cleared, the mark is saved
 // first and the place is after it. A run from before shared transcripts
 // resumes when its own has anything in it, as it always did.
-func (e *Executor) begin(ctx context.Context, row db.Run, msgs []agent.Message) (bool, []agent.Message, error) {
+func (e *Executor) begin(ctx context.Context, row db.Run, takers takerSource, msgs []agent.Message) (bool, []agent.Message, error) {
 	if row.Transcript == nil { // a delegate, or a run from before shared transcripts
 		if len(msgs) > 0 {
 			closed, err := e.closeCalls(ctx, row, msgs)
 			return true, closed, err
 		}
-		first, err := e.firstMessage(ctx, row)
+		first, err := e.firstMessage(ctx, row, takers)
 		return false, []agent.Message{first}, err
 	}
 
@@ -53,11 +53,11 @@ func (e *Executor) begin(ctx context.Context, row db.Run, msgs []agent.Message) 
 		if err != nil || len(msgs) > from {
 			return true, closed, err
 		}
-		first, err := e.firstMessage(ctx, row)
+		first, err := e.firstMessage(ctx, row, takers)
 		return true, append(closed, first), err
 	}
 
-	first, err := e.firstMessage(ctx, row)
+	first, err := e.firstMessage(ctx, row, takers)
 	if err != nil {
 		return false, nil, err
 	}
@@ -98,14 +98,14 @@ func (e *Executor) saveFrom(ctx context.Context, session string, from int, msgs 
 }
 
 // firstMessage is what a run adds to its transcript: the date, then for a
-// top-level run its catch-up, and its input.
+// top-level run who can take work and its catch-up, and its input.
 //
 // The date is here, not in the system prompt, so every system block stays
 // cacheable: a block that changes daily would end the cached prefix there,
 // and everything after it, the conversation included, would miss. Each turn
 // keeps the date it was asked on, which is also the truth.
-func (e *Executor) firstMessage(ctx context.Context, row db.Run) (agent.Message, error) {
-	input, err := e.conversation(ctx, row)
+func (e *Executor) firstMessage(ctx context.Context, row db.Run, takers takerSource) (agent.Message, error) {
+	input, err := e.conversation(ctx, row, takers)
 	if err != nil {
 		return agent.Message{}, err
 	}

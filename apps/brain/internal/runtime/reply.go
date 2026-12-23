@@ -111,7 +111,9 @@ func (r *replying) tool() agent.Tool {
 			`"text":{"type":"string","maxLength":%d,"description":"what to tell them, in a line or a few"},`+
 			`"hand_to":{"type":"array","maxItems":%d,"items":{"type":"string","maxLength":200},`+
 			`"description":"agents of your team to hand this work to, by name, when they are in this chat: `+
-			`each takes it up here, after you, as itself. Write them as @Name in text too. One that cannot `+
+			`each takes it up here, after you, as itself. Use it when another agent should own this and `+
+			`answer the person here itself; when you need what it finds for your own answer, or it is `+
+			`private, use delegate if you have it. Write them as @Name in text too. One that cannot `+
 			`take it here is only mentioned, and you are told why. Leave it out to only mention."}},`+
 			`"required":["text"],"additionalProperties":false}`, maxReply, gateway.MaxHandTo)),
 		Invoke: r.invoke,

@@ -60,17 +60,11 @@ func askPresence(
 	if err != nil {
 		return nil, err
 	}
-	if !c.Handovers {
+	switch open, err := handsOver(ctx, q, c); {
+	case err != nil:
+		return nil, err
+	case !open:
 		return Presence{}, nil
-	}
-	if c.ChainID != nil {
-		ch, err := readChain(ctx, q, c, *c.ChainID)
-		if err != nil {
-			return nil, err
-		}
-		if why, _ := chainRefusal(c, ch); why != "" {
-			return Presence{}, nil
-		}
 	}
 	ho, channel := handoverOf(reg, c)
 	var bots []uuid.UUID

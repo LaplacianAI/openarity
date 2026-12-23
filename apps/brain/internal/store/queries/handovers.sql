@@ -45,6 +45,30 @@ SELECT b.id, b.name, b.bot_ref, b.trigger_word,
 FROM bots b
 WHERE b.channel_id = sqlc.arg('channel_id')::uuid AND b.agent_id = sqlc.arg('agent_id')::uuid;
 
+-- The agents that could take work in a conversation, but the one asking
+-- (null for none): all the team's, or with_bot those with a bot on the
+-- channel. seen is whether the platform has delivered this conversation's
+-- messages through that bot; those come first, then by name. total is how
+-- many there are, past max_rows too.
+-- name: HandoverCandidates :many
+SELECT a.id, a.name, a.description,
+       EXISTS (SELECT 1 FROM session_bots sb WHERE sb.session_id = sqlc.arg('session_id')::uuid AND sb.bot_id = b.id)::bool AS seen,
+       (count(*) OVER ())::bigint AS total
+FROM agents a
+LEFT JOIN bots b ON b.channel_id = sqlc.arg('channel_id')::uuid AND b.agent_id = a.id
+WHERE a.team_id = sqlc.arg('team_id')::uuid AND a.id IS DISTINCT FROM sqlc.narg('asking')::uuid
+  AND (b.id IS NOT NULL OR NOT sqlc.arg('with_bot')::bool)
+ORDER BY seen DESC, lower(a.name), a.id
+LIMIT sqlc.arg('max_rows');
+
+-- The ids of the same agents, all of them, for a search to be kept to.
+-- name: HandoverCandidateIDs :many
+SELECT a.id FROM agents a
+WHERE a.team_id = sqlc.arg('team_id')::uuid AND a.id IS DISTINCT FROM sqlc.narg('asking')::uuid
+  AND (NOT sqlc.arg('with_bot')::bool
+       OR EXISTS (SELECT 1 FROM bots b WHERE b.channel_id = sqlc.arg('channel_id')::uuid AND b.agent_id = a.id))
+ORDER BY a.id;
+
 -- A chain for a tree that hands over for the first time: begun by its root,
 -- with the team's limit and the root's budget as they are now. The root
 -- takes hop 0. Called with the conversation held (LockRunSession), so a

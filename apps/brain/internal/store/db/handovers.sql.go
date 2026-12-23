@@ -425,6 +425,114 @@ func (q *Queries) HandoverAgentBot(ctx context.Context, arg HandoverAgentBotPara
 	return i, err
 }
 
+const handoverCandidateIDs = `-- name: HandoverCandidateIDs :many
+SELECT a.id FROM agents a
+WHERE a.team_id = $1::uuid AND a.id IS DISTINCT FROM $2::uuid
+  AND (NOT $3::bool
+       OR EXISTS (SELECT 1 FROM bots b WHERE b.channel_id = $4::uuid AND b.agent_id = a.id))
+ORDER BY a.id
+`
+
+type HandoverCandidateIDsParams struct {
+	TeamID    uuid.UUID
+	Asking    *uuid.UUID
+	WithBot   bool
+	ChannelID uuid.UUID
+}
+
+// The ids of the same agents, all of them, for a search to be kept to.
+func (q *Queries) HandoverCandidateIDs(ctx context.Context, arg HandoverCandidateIDsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, handoverCandidateIDs,
+		arg.TeamID,
+		arg.Asking,
+		arg.WithBot,
+		arg.ChannelID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const handoverCandidates = `-- name: HandoverCandidates :many
+SELECT a.id, a.name, a.description,
+       EXISTS (SELECT 1 FROM session_bots sb WHERE sb.session_id = $1::uuid AND sb.bot_id = b.id)::bool AS seen,
+       (count(*) OVER ())::bigint AS total
+FROM agents a
+LEFT JOIN bots b ON b.channel_id = $2::uuid AND b.agent_id = a.id
+WHERE a.team_id = $3::uuid AND a.id IS DISTINCT FROM $4::uuid
+  AND (b.id IS NOT NULL OR NOT $5::bool)
+ORDER BY seen DESC, lower(a.name), a.id
+LIMIT $6
+`
+
+type HandoverCandidatesParams struct {
+	SessionID uuid.UUID
+	ChannelID uuid.UUID
+	TeamID    uuid.UUID
+	Asking    *uuid.UUID
+	WithBot   bool
+	MaxRows   int32
+}
+
+type HandoverCandidatesRow struct {
+	ID          uuid.UUID
+	Name        string
+	Description string
+	Seen        bool
+	Total       int64
+}
+
+// The agents that could take work in a conversation, but the one asking
+// (null for none): all the team's, or with_bot those with a bot on the
+// channel. seen is whether the platform has delivered this conversation's
+// messages through that bot; those come first, then by name. total is how
+// many there are, past max_rows too.
+func (q *Queries) HandoverCandidates(ctx context.Context, arg HandoverCandidatesParams) ([]HandoverCandidatesRow, error) {
+	rows, err := q.db.Query(ctx, handoverCandidates,
+		arg.SessionID,
+		arg.ChannelID,
+		arg.TeamID,
+		arg.Asking,
+		arg.WithBot,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []HandoverCandidatesRow
+	for rows.Next() {
+		var i HandoverCandidatesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Description,
+			&i.Seen,
+			&i.Total,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const handoverContext = `-- name: HandoverContext :one
 SELECT root.id AS root_id, root.session_id AS session_id, s.kind AS session_kind, s.provider_ref AS conversation,
        s.channel_id AS channel_id, ch.provider AS provider, r.team_id AS team_id,
