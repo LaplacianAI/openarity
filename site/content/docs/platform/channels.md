@@ -673,19 +673,20 @@ ledger Sent reminders for all 4 Globex invoices.
 ```
 
 An agent is told who can take work in the chat after the first message it
-reads there, and again when that changes: the agents with a bot on the
-channel, or any of the team's on the dashboard, each with its description. So
-say in an agent's description what it does, as that is what the others choose
-by. Ten are named at most, a description up to 200 characters; the rest are
-found with `graph`, which says of each agent found whether it can be delegated
-to, handed to, or both. `graph` finds them whatever the agent's delegation
-setting is, which still decides whom it may delegate to. On the dashboard, an
-agent that has `graph` in a team with more than ten others is told to look
-there, and none are named. One whose bot has not been heard from in the chat
-is marked so, and checked when it is handed to: it is refused if its bot is
-not there. Which to do is the agent's own choice: hand over when
-another agent should own the work and answer you itself, delegate when it needs
-the result for its own answer.
+reads there, and again when that changes or the conversation is compacted;
+when nobody can any more, it is told that once. The list is the agents with
+a bot on the channel, or any of the team's on the dashboard, each with its
+description. So say in an agent's description what it does, as that is what
+the others choose by. Ten are named at most, a description up to 200
+characters; the rest are found with `graph`, which says of each agent found
+whether it can be delegated to, handed to, or both. `graph` finds them
+whatever the agent's delegation setting is, which still decides whom it may
+delegate to. On the dashboard, an agent that has `graph` in a team with more
+than ten others is told to look there, and none are named. One whose bot has
+not been heard from in the chat is marked so, and checked when it is handed
+to: it is refused if its bot is not there. Which to do is the agent's own
+choice: hand over when another agent should own the work and answer you
+itself, delegate when it needs the result for its own answer.
 
 Nobody is named where nothing could be handed over (a direct chat on Slack,
 Telegram or WhatsApp, hand-overs off, a chain that was stopped, is at its limit

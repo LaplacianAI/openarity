@@ -52,8 +52,7 @@ type InChatAsker interface {
 func askPresence(
 	ctx context.Context, logger *slog.Logger, q HandoverReads, ask InChatAsker, reg Registry, runID uuid.UUID, names []string,
 ) (Presence, error) {
-	hand, _, _ := uniqueNames(names)
-	if len(hand) == 0 {
+	if len(names) == 0 {
 		return Presence{}, nil
 	}
 	c, err := handoverContext(ctx, q, runID)
@@ -67,9 +66,14 @@ func askPresence(
 		return Presence{}, nil
 	}
 	ho, channel := handoverOf(reg, c)
+	who := newNameReader(q, c, channel)
+	hand, _, _, err := who.handTo(ctx, names)
+	if err != nil {
+		return nil, err
+	}
 	var bots []uuid.UUID
 	for _, name := range hand {
-		n, err := lookupNamed(ctx, q, c, channel, name)
+		n, err := who.lookup(ctx, name)
 		if err != nil {
 			return nil, err
 		}

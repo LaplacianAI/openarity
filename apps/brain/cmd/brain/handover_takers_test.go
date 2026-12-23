@@ -141,8 +141,12 @@ func TestAnAgentIsHandedToByTheNameItIsShownAs(t *testing.T) {
 	if h := w.post(t, w.run, 2, "take it", "ledger bot"); h.Outcomes[0].State != gateway.OutcomePending {
 		t.Errorf("handed = %+v, want it handed over", h.Outcomes)
 	}
+	if h := w.post(t, w.run, 5, "take it", "Ledger Bot", "ledger  bot", "nobody", "no one"); len(h.Outcomes) != 3 ||
+		h.Outcomes[0].State != gateway.OutcomePending || !strings.Contains(h.Outcomes[2].Reason, "not an agent") {
+		t.Errorf("handed = %+v, want the agent once, and its other spelling in no one's place", h.Outcomes)
+	}
 	w.addAgent(t, w.team, "Ledger   Bot", true)
-	if h := w.post(t, w.run, 3, "take it", "Ledger Bot"); !strings.Contains(h.Outcomes[0].Reason, "not an agent of this team") {
+	if h := w.post(t, w.run, 3, "take it", "Ledger Bot"); !strings.Contains(h.Outcomes[0].Reason, "more than one agent of this team is shown as") {
 		t.Errorf("handed = %+v, want no one: two are shown as it", h.Outcomes)
 	}
 	w.exec(t, `INSERT INTO session_bots (session_id, bot_id) SELECT $1, id FROM bots WHERE name = 'Ledger   Bot'`, w.session)

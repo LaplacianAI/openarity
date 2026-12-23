@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway/slack"
@@ -29,6 +30,8 @@ type reads struct {
 	// made and spent are its chain's, when it has one.
 	made  int32
 	spent int64
+	// teamReads is how often the team's agents were all read.
+	teamReads int
 }
 
 func newReads(names ...string) *reads {
@@ -54,10 +57,14 @@ func (r *reads) HandoverContext(context.Context, db.HandoverContextParams) (db.H
 func (r *reads) HandoverAgent(_ context.Context, a db.HandoverAgentParams) (db.HandoverAgentRow, error) {
 	id := uuid.New()
 	r.ids[id] = a.Name
+	if r.bots[a.Name] == uuid.Nil {
+		return db.HandoverAgentRow{}, pgx.ErrNoRows
+	}
 	return db.HandoverAgentRow{ID: id, Name: a.Name}, nil
 }
 
 func (r *reads) HandoverAgentNames(context.Context, uuid.UUID) ([]db.HandoverAgentNamesRow, error) {
+	r.teamReads++
 	return nil, nil
 }
 
@@ -195,5 +202,15 @@ func TestARefusalIsReadWhereItIsAnAnswer(t *testing.T) {
 		InChat(t.Context(), uuid.New(), uuid.New(), uuid.New(), "telegram", "-100123")
 	if in || err != nil {
 		t.Errorf("InChat = %v, %v; want a clear no", in, err)
+	}
+}
+
+// The team's agents are read once a post, however many names are none of them.
+func TestTheTeamIsReadOnceForNamesItDoesNotKnow(t *testing.T) {
+	r := newReads("a")
+	var log bytes.Buffer
+	presence(t, r, &log, func(context.Context, uuid.UUID) (bool, error) { return true, nil }, "x", "y", "a", "z")
+	if r.teamReads != 1 {
+		t.Errorf("the team was read %d times, want once", r.teamReads)
 	}
 }

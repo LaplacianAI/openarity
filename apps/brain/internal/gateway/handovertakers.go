@@ -90,7 +90,7 @@ func (h *HandoverDecider) takersOf(ctx context.Context, runID uuid.UUID) (takerS
 	if !c.TopLevel {
 		return takerScope{}, nil
 	}
-	if more, err := handsOver(ctx, h.store, c); err != nil || !more {
+	if ok, err := handsOver(ctx, h.store, c); err != nil || !ok {
 		return takerScope{}, err
 	}
 	ho, channel := handoverOf(h.reg, c)

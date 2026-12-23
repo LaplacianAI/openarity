@@ -135,6 +135,8 @@ func TestWhoCanTakeWorkIsSaidAgainOnlyWhenItIsNews(t *testing.T) {
 	}
 	turn := func(list string) agent.Message { return said(agent.RoleUser, "The new message:\n\nhello\n\n"+list) }
 	plain := said(agent.RoleUser, "and then?")
+	withFile := turn(list)
+	withFile.Content = append(withFile.Content, agent.Content{Type: agent.ContentText, Text: "Sent with this message: a.pdf"})
 	folded := said(agent.RoleUser, "a summary")
 	folded.Compaction = &agent.CompactionSummary{}
 	for name, tc := range map[string]struct {
@@ -147,6 +149,9 @@ func TestWhoCanTakeWorkIsSaidAgainOnlyWhenItIsNews(t *testing.T) {
 		"told, and changed":                 {courier, []agent.Message{turn(list), plain}, other},
 		"changed back":                      {ledger, []agent.Message{turn(list), turn(other)}, list},
 		"told before a compaction":          {ledger, []agent.Message{turn(list), folded, plain}, list},
+		"told with a file":                  {ledger, []agent.Message{withFile, {Role: agent.RoleUser}, plain}, ""},
+		"nobody, after a compaction":        {gateway.Takers{}, []agent.Message{turn(list), folded, plain}, takersNobody},
+		"nobody, told since the compaction": {gateway.Takers{}, []agent.Message{turn(list), folded, turn(takersNobody)}, ""},
 		"nobody any more":                   {gateway.Takers{}, []agent.Message{turn(list), plain}, takersNobody},
 		"nobody, and told so":               {gateway.Takers{}, []agent.Message{turn(list), turn(takersNobody)}, ""},
 		"nobody, and never was":             {gateway.Takers{}, []agent.Message{plain}, ""},

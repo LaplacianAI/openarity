@@ -64,8 +64,9 @@ func (s takerSource) news(ctx context.Context, earlier []agent.Message) (string,
 	if err != nil {
 		return "", err
 	}
-	list, told := takersText(t, s.graph), takersTold(earlier)
-	if list == "" && told != "" {
+	list := takersText(t, s.graph)
+	told, ever := takersTold(earlier)
+	if list == "" && ever {
 		list = takersNobody
 	}
 	if list == told {
@@ -75,22 +76,31 @@ func (s takerSource) news(ctx context.Context, earlier []agent.Message) (string,
 }
 
 // takersTold is the last list in msgs, "" for none since they were last
-// compacted, which may have folded it away. A person who writes one of their
-// own only has the true one said again.
-func takersTold(msgs []agent.Message) string {
+// compacted, which may have folded it away, and whether they ever had one,
+// which a compaction may still show. A person who writes one of their own
+// only has the true one said again.
+func takersTold(msgs []agent.Message) (told string, ever bool) {
+	folded := false
 	for _, m := range slices.Backward(msgs) {
 		if m.Compaction != nil {
-			return ""
+			folded = true
 		}
-		if m.Role != agent.RoleUser {
+		if m.Role != agent.RoleUser || len(m.Content) == 0 {
 			continue
 		}
-		text := m.Text()
-		if i := strings.LastIndex(text, "\n\n"+takersMark); i >= 0 {
-			return text[i+2:]
+		// The first part is what the run was told; those after it are the
+		// message's files.
+		text := m.Content[0].Text
+		i := strings.LastIndex(text, "\n\n"+takersMark)
+		if i < 0 {
+			continue
 		}
+		if folded {
+			return "", true
+		}
+		return text[i+2:], true
 	}
-	return ""
+	return "", false
 }
 
 // ids is every agent that can take work from the run.
