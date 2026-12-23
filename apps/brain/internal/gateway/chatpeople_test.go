@@ -1,0 +1,333 @@
+package gateway
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"log/slog"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+)
+
+// readStore is chats to read, one claim each, and what was kept of them.
+type readStore struct {
+	due      []db.ClaimChatReadRow
+	claims   []db.ClaimChatReadParams
+	saved    []db.SaveChatMembersParams
+	toName   []string
+	named    []db.NameChatPersonParams
+	finished []db.FinishChatReadParams
+	forgot   int
+}
+
+func (s *readStore) ClaimChatRead(_ context.Context, arg db.ClaimChatReadParams) (db.ClaimChatReadRow, error) {
+	arg.Skip = slices.Clone(arg.Skip)
+	s.claims = append(s.claims, arg)
+	for i, c := range s.due {
+		if !slices.Contains(arg.Skip, c.ChannelID) {
+			s.due = slices.Delete(s.due, i, i+1)
+			return c, nil
+		}
+	}
+	return db.ClaimChatReadRow{}, pgx.ErrNoRows
+}
+
+func (s *readStore) SaveChatMembers(_ context.Context, arg db.SaveChatMembersParams) error {
+	s.saved = append(s.saved, arg)
+	return nil
+}
+
+func (s *readStore) ChatPeopleToName(_ context.Context, arg db.ChatPeopleToNameParams) ([]string, error) {
+	return s.toName[:min(len(s.toName), int(arg.MaxRows))], nil
+}
+
+func (s *readStore) NameChatPerson(_ context.Context, arg db.NameChatPersonParams) error {
+	s.named = append(s.named, arg)
+	return nil
+}
+
+func (s *readStore) FinishChatRead(_ context.Context, arg db.FinishChatReadParams) error {
+	s.finished = append(s.finished, arg)
+	return nil
+}
+
+func (s *readStore) ForgetLeftPeople(context.Context) (int64, error) { s.forgot++; return 0, nil }
+
+// source is a platform's answers.
+type source struct {
+	people   []ChatPerson
+	everyone bool
+	err      error
+	person   func(ref string) (ChatPerson, error)
+}
+
+func (s source) People(context.Context, db.ClaimChatReadRow) ([]ChatPerson, bool, error) {
+	return s.people, s.everyone, s.err
+}
+
+func (s source) Person(_ context.Context, _ db.ClaimChatReadRow, ref string) (ChatPerson, error) {
+	return s.person(ref)
+}
+
+func dueChat() db.ClaimChatReadRow { return db.ClaimChatReadRow{ID: uuid.New(), ChannelID: uuid.New()} }
+
+func TestAChatIsReadAndItsPeopleNamed(t *testing.T) {
+	t.Parallel()
+	refs := func(n int) (out []string) {
+		for i := range n {
+			out = append(out, "U"+strconv.Itoa(i))
+		}
+		return out
+	}
+	who := func(ref string) (ChatPerson, error) {
+		return ChatPerson{Ref: ref, Name: "Raj\n" + ref, Title: "Finance\nlead", Named: true}, nil
+	}
+	members := []ChatPerson{{Ref: "U0"}, {Ref: "U1"}, {Ref: "U0"}, {Ref: ""}, {Ref: "U2", Gone: true}}
+	for name, tc := range map[string]struct {
+		from   source
+		toName []string
+		// want is the read's end: wanted again, after how long, and what was
+		// said of everyone (nil: nothing was listed).
+		wanted   bool
+		wait     time.Duration
+		everyone *bool
+		named    int
+		logged   string
+	}{
+		"everyone, all named":  {source{people: members, everyone: true, person: who}, refs(2), false, chatReadEvery, new(true), 2, ""},
+		"some of them":         {source{people: members, person: who}, refs(2), false, chatReadEvery, new(false), 2, ""},
+		"more than a pass":     {source{people: members, everyone: true, person: who}, refs(lookupsPerPass + 1), true, 0, new(true), lookupsPerPass, ""},
+		"exactly a pass":       {source{people: members, everyone: true, person: who}, refs(lookupsPerPass), false, chatReadEvery, new(true), lookupsPerPass, ""},
+		"a list that names":    {source{people: members, everyone: true, person: func(string) (ChatPerson, error) { return ChatPerson{}, ErrCannot }}, refs(2), false, chatReadEvery, new(true), 0, ""},
+		"the platform refuses": {source{err: errors.New("missing_scope")}, refs(2), false, chatReadRetry, nil, 0, "missing_scope"},
+		"nobody is no answer":  {source{everyone: true}, refs(2), false, chatReadRetry, nil, 0, "listed nobody"},
+		"naming refused": {source{people: members, everyone: true, person: func(ref string) (ChatPerson, error) {
+			if ref == "U1" {
+				return ChatPerson{}, errors.New("ratelimited")
+			}
+			return who(ref)
+		}}, refs(3), false, chatReadRetry, new(true), 1, "ratelimited"},
+		"a panic": {source{people: members, person: func(string) (ChatPerson, error) { panic("boom") }}, refs(1), false, chatReadRetry, new(false), 0, "boom"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := &readStore{due: []db.ClaimChatReadRow{dueChat()}, toName: tc.toName}
+			id := s.due[0].ID
+			var logs bytes.Buffer
+			n, err := NewChatReader(s, tc.from, []string{"slack"}, nil, slog.New(slog.NewTextHandler(&logs, nil))).ReadDue(t.Context())
+			if err != nil || n != 1 || s.forgot != 1 {
+				t.Fatalf("ReadDue = %d, %v; forgot %d times", n, err, s.forgot)
+			}
+			end := s.finished[0]
+			if end.ID != id || end.Wanted != tc.wanted || end.WaitSeconds != tc.wait.Seconds() {
+				t.Errorf("finished %+v, want wanted %t after %s", end, tc.wanted, tc.wait)
+			}
+			if end.Everyone.Valid != (tc.everyone != nil) || tc.everyone != nil && end.Everyone.Bool != *tc.everyone {
+				t.Errorf("everyone = %+v, want %v", end.Everyone, tc.everyone)
+			}
+			if (len(s.saved) == 1) != (tc.everyone != nil) {
+				t.Fatalf("saved %+v", s.saved)
+			}
+			if len(s.saved) == 1 && (!slices.Equal(s.saved[0].Refs, []string{"U0", "U1"}) || s.saved[0].Everyone != *tc.everyone) {
+				t.Errorf("saved %+v, want each account once", s.saved[0])
+			}
+			if len(s.named) != tc.named {
+				t.Errorf("named %d, want %d", len(s.named), tc.named)
+			}
+			if tc.named > 0 && (s.named[0].Name != "Raj U0" || s.named[0].Title != "Finance lead") {
+				t.Errorf("named %+v, want it on one line", s.named[0])
+			}
+			if (tc.logged == "") != (logs.Len() == 0) || !strings.Contains(logs.String(), tc.logged) {
+				t.Errorf("logged %q, want %q", logs.String(), tc.logged)
+			}
+		})
+	}
+}
+
+// One pass reads one chat of a channel, so an account's rate is one chat's;
+// and a process that holds no connection reads nothing, rather than every
+// channel.
+func TestAPassReadsOneChatOfAChannelAndOnlyThoseHeld(t *testing.T) {
+	t.Parallel()
+	a, b := dueChat(), dueChat()
+	again := a
+	again.ID = uuid.New()
+	s := &readStore{due: []db.ClaimChatReadRow{a, again, b}}
+	from := source{people: []ChatPerson{{Ref: "1"}}, person: func(string) (ChatPerson, error) { return ChatPerson{}, ErrCannot }}
+	log := slog.New(slog.DiscardHandler)
+	if n, err := NewChatReader(s, from, nil, nil, log).ReadDue(t.Context()); err != nil || n != 2 || len(s.due) != 1 {
+		t.Errorf("read %d, %v, left %d; want one of each channel", n, err, len(s.due))
+	}
+	if s.claims[0].Channels != nil {
+		t.Errorf("claimed only %v, want any", s.claims[0].Channels)
+	}
+	if _, err := NewChatReader(s, from, nil, func() []uuid.UUID { return nil }, log).ReadDue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if last := s.claims[len(s.claims)-1]; last.Channels == nil {
+		t.Error("holding none claims any channel, want none")
+	}
+}
+
+// chatty is a provider whose conversations are in chats, and whose threads
+// are answered by someone asked without naming anyone.
+type chatty struct{ stubProvider }
+
+func (chatty) ChatOf(conversation string) string {
+	chat, _, _ := strings.Cut(conversation, ":")
+	return chat
+}
+func (chatty) AnswersUnnamed() {}
+
+func receiving(t *testing.T, p Provider) (*fakeSenders, *fakeSink, *bytes.Buffer, func(Target, Inbound) error) {
+	t.Helper()
+	reg, err := NewRegistry(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, sink, logs := newFakeSenders(), &fakeSink{}, &bytes.Buffer{}
+	r := NewReceiver(slog.New(slog.NewTextHandler(logs, nil)), s, reg, sink, nil)
+	return s, sink, logs, func(tg Target, in Inbound) error {
+		return r.Receive(context.Background(), p, tg, []Inbound{in}, noFiles)
+	}
+}
+
+func inThread(ref, name string) Inbound {
+	in := message(ref, name)
+	in.Session = Session{Ref: "C1:1.1", Kind: SessionThread}
+	return in
+}
+
+// Whoever writes in a chat is known to be there, let in or not, a bot too;
+// not in a direct chat, not from before the bot was there, not our own bot,
+// and failing to keep it never costs the message.
+func TestWhoeverWritesInAChatIsKnownToBeThere(t *testing.T) {
+	t.Parallel()
+	s, sink, logs, receive := receiving(t, chatty{stubProvider{name: "chat"}})
+	s.ours = map[string]bool{"our_bot": true}
+	tg := botTarget(AnswersEverywhere, nil)
+	s.link(tg.Channel.ID, "u-1", uuid.New())
+	ours, other, old := inThread("our_bot", "Scout"), inThread("b-1", "Auditor"), inThread("u-9", "Old")
+	ours.Author.IsBot, other.Author.IsBot, old.Historical = true, true, true
+	for _, in := range []Inbound{ours, message("u-1", "Direct"), old, inThread("u-1", "Raj\nK"), inThread("stranger", "Tom"), other} {
+		if err := receive(tg, in); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var got []string
+	for _, p := range s.seen {
+		got = append(got, p.Chat+" "+p.SenderRef+" "+p.Name+" "+strconv.FormatBool(p.IsBot))
+	}
+	if want := []string{"C1 u-1 Raj K false", "C1 stranger Tom false", "C1 b-1 Auditor true"}; !slices.Equal(got, want) {
+		t.Errorf("seen %q, want %q", got, want)
+	}
+	before := len(sink.delivered())
+	s.seeErr = errors.New("conn closed")
+	if err := receive(tg, inThread("u-1", "Raj")); err != nil || len(sink.delivered()) != before+1 {
+		t.Errorf("Receive = %v, %d delivered; want the message all the same", err, len(sink.delivered()))
+	}
+	if !strings.Contains(logs.String(), "conn closed") {
+		t.Errorf("logged %q", logs.String())
+	}
+}
+
+// Someone our agent asked in a thread asks its bot with their next message,
+// though it names nobody; one that names another of the channel's bots is
+// for that one.
+func TestAnAskedPersonsNextMessageAsksTheBot(t *testing.T) {
+	t.Parallel()
+	bot := inThread("raj", "Raj")
+	bot.Author.IsBot = true
+	tap := inThread("raj", "Raj")
+	tap.Choice = &Choice{Surface: "s", Options: []int{0}}
+	group := inThread("raj", "Raj")
+	group.Session.Kind = SessionGroup
+	for name, tc := range map[string]struct {
+		p     Provider
+		in    Inbound
+		asks  map[string]bool
+		want  bool
+		reads int
+	}{
+		"asked":                {chatty{stubProvider{name: "chat"}}, inThread("raj", "Raj"), map[string]bool{"raj": false}, true, 1},
+		"names another bot":    {chatty{stubProvider{name: "chat"}}, inThread("raj", "Raj"), map[string]bool{"raj": true}, false, 1},
+		"nobody asked":         {chatty{stubProvider{name: "chat"}}, inThread("raj", "Raj"), nil, false, 1},
+		"a bot":                {chatty{stubProvider{name: "chat"}}, bot, map[string]bool{"raj": false}, false, 0},
+		"a tap":                {chatty{stubProvider{name: "chat"}}, tap, map[string]bool{"raj": false}, false, 0},
+		"a group, no thread":   {chatty{stubProvider{name: "chat"}}, group, map[string]bool{"raj": false}, false, 0},
+		"a channel without it": {stubProvider{name: "chat"}, inThread("raj", "Raj"), map[string]bool{"raj": false}, false, 0},
+	} {
+		s, sink, _, receive := receiving(t, tc.p)
+		s.asks = tc.asks
+		tg := botTarget(AnswersEverywhere, nil)
+		s.link(tg.Channel.ID, "raj", uuid.New())
+		if err := receive(tg, tc.in); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		got := sink.delivered()[0]
+		if got.Asked != tc.want || len(s.askSpent) != tc.reads {
+			t.Errorf("%s: asked %t after %d reads, want %t after %d", name, got.Asked, len(s.askSpent), tc.want, tc.reads)
+		}
+	}
+
+	// A stranger asked by name waits to be let in, as one who asked would;
+	// and one whose ask cannot be read is tried again by the platform.
+	s, _, _, receive := receiving(t, chatty{stubProvider{name: "chat"}})
+	s.asks = map[string]bool{"tom": false}
+	tg := botTarget(AnswersEverywhere, nil)
+	if err := receive(tg, inThread("tom", "Tom")); err != nil || len(s.recorded) != 1 {
+		t.Errorf("queued %d, %v; want the stranger waiting", len(s.recorded), err)
+	}
+	s.askErr = errors.New("conn closed")
+	if err := receive(tg, inThread("tom", "Tom")); err == nil {
+		t.Error("a failed read was answered as taken")
+	}
+}
+
+func TestAnAnswerAsksOnlyWhereTheBotAnswers(t *testing.T) {
+	t.Parallel()
+	in := inThread("raj", "Raj")
+	in.Asked = true
+	if !addressed(Answering{Trigger: "@Scout"}, SessionThread, in) {
+		t.Error("an answer without the bot's word asks nothing")
+	}
+	if addressed(Answering{Where: AnswersInDirect}, SessionThread, in) {
+		t.Error("an answer asks a bot that answers in direct chats alone")
+	}
+}
+
+// A name of several words is one mention, the longest that is there, and only
+// where a word ends.
+func TestANameOfSeveralWordsIsWrittenAsOneMention(t *testing.T) {
+	t.Parallel()
+	by := map[string]string{"raj": "<R>", "raj kumar": "<RK>", "zoë b.": "<Z>"}
+	for text, want := range map[string]string{
+		"@Raj Kumar, ok?":        "<RK>, ok?",
+		"@raj kumarian and @Raj": "<R> kumarian and <R>",
+		"@ZOË B. please":         "<Z> please",
+		"@Raj":                   "<R>",
+		"`@Raj Kumar`":           "`@Raj Kumar`",
+		"a@raj kumar":            "a@raj kumar",
+		"@":                      "@",
+	} {
+		if got := WriteMentions(text, by); got != want {
+			t.Errorf("WriteMentions(%q) = %q, want %q", text, got, want)
+		}
+	}
+	for _, names := range [][]string{{"raj", "raj kumar"}, {"raj kumar", "raj"}} {
+		if n := longestAt("Raj Kumar, ok?", names); n != len("Raj Kumar") {
+			t.Errorf("longestAt with %q takes %d bytes, want the longer name", names, n)
+		}
+	}
+	if !writesAt("ask @Raj Kumar.", "raj kumar") || writesAt("ask Raj Kumar", "Raj Kumar") || writesAt("@Raj Kumarian", "Raj Kumar") {
+		t.Error("writesAt is wrong about who is written")
+	}
+}

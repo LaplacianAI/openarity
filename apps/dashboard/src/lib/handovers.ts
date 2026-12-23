@@ -18,6 +18,8 @@ export type HandedName = {
   handoverId: string | null;
   /** Why it was only mentioned; empty for one handed over. */
   reason: string;
+  /** A person, or a bot that is no agent of the team's, whom the platform tells. */
+  notified: boolean;
 };
 
 /** A reply that named agents: the reply by its call, and each name. */
@@ -35,7 +37,14 @@ export function handedPost(data: unknown): HandedPost | null {
   const names = data.handed.flatMap((h): HandedName[] => {
     if (!isRecord(h) || text(h.to) === "") return [];
     const id = h.state === "pending" ? text(h.handover_id) : "";
-    return [{ to: text(h.to), handoverId: id || null, reason: id ? "" : text(h.reason) }];
+    return [
+      {
+        to: text(h.to),
+        handoverId: id || null,
+        reason: id ? "" : text(h.reason),
+        notified: !id && h.notified === true,
+      },
+    ];
   });
   return names.length > 0 ? { toolCallId: text(data.tool_call_id) || null, names } : null;
 }
@@ -55,7 +64,9 @@ export type Mark =
   /** Given to a run its agent had at work or parked, at `status` now. */
   | { kind: "joined"; to: string; runId: string | null; status: string | null }
   | { kind: "refused"; to: string; reason: string }
-  | { kind: "mentioned"; to: string; reason: string };
+  | { kind: "mentioned"; to: string; reason: string }
+  /** A person or another bot told of it; `reason` is what may keep an answer from coming. */
+  | { kind: "notified"; to: string; reason: string };
 
 /** The hand-overs of these chains, by id. */
 export function handoversById(chains: readonly SessionChain[]): Map<string, Handover> {
@@ -63,7 +74,9 @@ export function handoversById(chains: readonly SessionChain[]): Map<string, Hand
 }
 
 export function markOf(n: HandedName, known: ReadonlyMap<string, Handover>): Mark {
-  if (n.handoverId === null) return { kind: "mentioned", to: n.to, reason: n.reason };
+  if (n.handoverId === null) {
+    return { kind: n.notified ? "notified" : "mentioned", to: n.to, reason: n.reason };
+  }
   const h = known.get(n.handoverId);
   switch (h?.state) {
     case "pending":

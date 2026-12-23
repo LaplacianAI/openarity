@@ -66,7 +66,7 @@ func askPresence(
 		return Presence{}, nil
 	}
 	ho, channel := handoverOf(reg, c)
-	who := newNameReader(q, c, channel)
+	who := newNameReader(q, reg, c, channel)
 	hand, _, _, err := who.handTo(ctx, names)
 	if err != nil {
 		return nil, err

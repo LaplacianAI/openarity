@@ -203,6 +203,24 @@ describe("a mark under a reply", () => {
     expect(reads(seen)).toBe(0);
   });
 
+  it("says a person was told, and what may keep their answer from coming", async () => {
+    open({
+      frames: [
+        began(SCOUT, "Scout"),
+        told(SCOUT, "c1", "@Raj ok?"),
+        handed(
+          SCOUT,
+          "c1",
+          { to: "Raj", state: "mentioned", notified: true },
+          { to: "Tom", state: "mentioned", notified: true, reason: "not let in here" },
+        ),
+        ended(SCOUT),
+      ],
+    });
+    expect(await screen.findByText("Notified Raj")).toBeVisible();
+    expect(screen.getByText("Notified Tom: not let in here")).toBeVisible();
+  });
+
   it("keeps each of two replies' marks under its own", async () => {
     open({
       frames: [

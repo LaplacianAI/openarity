@@ -31,6 +31,7 @@ internal/gateway/
   handover.go       Handover, the one thing a channel says about hand-overs (can this agent answer here, how a mention is written), and the @Name parser
   decidehandovers.go a reply's hand_to decided the same for every channel: a pending hand-over, or a mention and why; the chain and its limit
   handoverpresence.go before that: a platform asked whether a named agent's bot, not on record here, is in the chat (PresenceAsker), with no transaction open
+  chatpeople.go, chatpeoplejob.go   who is in a chat: read from the platform in the background (PeopleLister, PersonAsker), a chat a channel a minute; receive.go keeps whoever writes
   deliverhandover.go, handoverjob.go   the hand-over outbox drained: the agent steered, woken or started in its conversation
   job.go            the reply queue, the kick a finished run sends, the sweep
   providertest/     the conformance suite every adapter runs
@@ -174,6 +175,10 @@ Things that are easy to get wrong:
   their agent uses `HandsOverAnywhere`. A refusal must say why (the tagging
   agent is told it) and a mention is never empty. Without it, the channel's
   agents are only mentioned. The conformance suite checks both.
+- **Whose conversations are in shared chats is a `ChatNamer`.** `ChatOf` is
+  the chat a thread or topic is in, and whoever writes there is kept as in it.
+  A `PeopleLister` also asks its platform who is there, and a `PersonAsker`
+  who one account is; `Ref` must be what `Author.Ref` is on their messages.
 - **`DisplayName` is attacker-controlled** on every platform adapter — it is
   typed by the person speaking. Clipping and control-character stripping happen
   once, where senders are recorded, because the gateway cannot know which

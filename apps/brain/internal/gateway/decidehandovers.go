@@ -15,7 +15,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
-// MaxHandTo is the most agents one post hands to.
+// MaxHandTo is the most agents and people one post calls on.
 const MaxHandTo = 3
 
 // MaxMentionNames is the most @Names of one post looked up to be written as
@@ -32,6 +32,12 @@ type HandoverReads interface {
 	HandoverAgentBot(ctx context.Context, arg db.HandoverAgentBotParams) (db.HandoverAgentBotRow, error)
 	ChainHandovers(ctx context.Context, chainID uuid.UUID) (db.ChainHandoversRow, error)
 	ChainSpent(ctx context.Context, chainID uuid.UUID) (int64, error)
+	// ChatPeople is who is in the conversation's chat, ChatReadAll whether
+	// that is known to be everyone, and PeopleNamed those with an account
+	// on the channel by a name.
+	ChatPeople(ctx context.Context, arg db.ChatPeopleParams) ([]db.ChatPeopleRow, error)
+	ChatReadAll(ctx context.Context, arg db.ChatReadAllParams) (bool, error)
+	PeopleNamed(ctx context.Context, arg db.PeopleNamedParams) ([]db.PeopleNamedRow, error)
 }
 
 // DecideQueries are what deciding a post's hand-overs reads and writes, in a
@@ -42,7 +48,7 @@ type DecideQueries interface {
 	// conversation, in the order of store/members.go (holds.RunsUsers).
 	HoldRunsUsers(ctx context.Context, runIDs ...uuid.UUID) error
 	LockRunSession(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
-	PeopleNamed(ctx context.Context, arg db.PeopleNamedParams) ([]db.PeopleNamedRow, error)
+	AskPerson(ctx context.Context, arg db.AskPersonParams) error
 	StartChain(ctx context.Context, arg db.StartChainParams) (*uuid.UUID, error)
 	InsertHandover(ctx context.Context, arg db.InsertHandoverParams) (int64, error)
 	HandoverOfPost(ctx context.Context, arg db.HandoverOfPostParams) (db.HandoverOfPostRow, error)
@@ -60,6 +66,10 @@ type HandoverOutcome struct {
 	// mentioned (not handed over, Reason saying why).
 	State  string `json:"state"`
 	Reason string `json:"reason,omitempty"`
+	// Notified is a mention of a person or another company's bot, which the
+	// platform tells them of. Reason then says what may keep an answer from
+	// coming; empty for nothing.
+	Notified bool `json:"notified,omitempty"`
 	// Hop is the hand-over's place in its chain, 1 to its limit; 0 for a
 	// mention.
 	Hop int32 `json:"hop,omitempty"`
@@ -99,6 +109,8 @@ type HandoverDecideStore interface {
 	// conversation (Takers).
 	HandoverCandidates(ctx context.Context, arg db.HandoverCandidatesParams) ([]db.HandoverCandidatesRow, error)
 	HandoverCandidateIDs(ctx context.Context, arg db.HandoverCandidateIDsParams) ([]uuid.UUID, error)
+	// WantChatRead has who is in a chat read in the background, when due.
+	WantChatRead(ctx context.Context, arg db.WantChatReadParams) error
 	InDecideTx(ctx context.Context, fn func(DecideQueries) error) error
 }
 
@@ -158,12 +170,12 @@ func decideHandovers(
 		return HandoverDecision{}, err
 	}
 	ho, channel := handoverOf(reg, c)
-	d := &decider{q: q, ho: ho, c: c, channel: channel, runID: runID, seq: seq, text: text, presence: presence, names: newNameReader(q, c, channel)}
+	d := &decider{q: q, ho: ho, c: c, channel: channel, runID: runID, seq: seq, text: text, presence: presence, names: newNameReader(q, reg, c, channel), unnamed: reg.AnswersUnnamed(deref(c.Provider))}
 	hand, past, empty, err := d.names.handTo(ctx, names)
 	if err != nil {
 		return HandoverDecision{}, err
 	}
-	mentions := map[string]string{}
+	d.mentions = map[string]string{}
 	if channel != uuid.Nil {
 		for _, name := range mentionNames(hand, AtNames(text)) {
 			written, err := d.mention(ctx, name)
@@ -171,7 +183,7 @@ func decideHandovers(
 				return HandoverDecision{}, err
 			}
 			if written != "" {
-				mentions[strings.ToLower(name)] = written
+				d.mentions[strings.ToLower(name)] = written
 			}
 		}
 	}
@@ -189,18 +201,27 @@ func decideHandovers(
 		return HandoverDecision{}, err
 	}
 
-	out := HandoverDecision{Text: WriteMentions(text, mentions)}
+	out := HandoverDecision{Text: WriteMentions(text, d.mentions)}
+	var unwritten []string
 	for _, name := range hand {
 		h, err := d.decide(ctx, name)
 		if err != nil {
 			return HandoverDecision{}, err
 		}
 		out.Outcomes = append(out.Outcomes, h)
+		if h.Notified && !writesAt(text, name) {
+			unwritten = append(unwritten, d.mentions[strings.ToLower(name)])
+		}
 		if h.limited && out.Stopped == "" {
 			if out.Stopped, err = d.sayLimit(ctx, h.To); err != nil {
 				return HandoverDecision{}, err
 			}
 		}
+	}
+	if len(unwritten) > 0 {
+		// The mention is what notifies them: one the agent named and did
+		// not write is written for it.
+		out.Text = strings.Join(unwritten, " ") + "\n\n" + out.Text
 	}
 	for _, name := range past {
 		out.Outcomes = append(out.Outcomes, mentioned(name, fmt.Sprintf("a post hands work to %d agents at most", MaxHandTo)))
@@ -236,16 +257,24 @@ type decider struct {
 	// presence is what the platform said of bots not on record here.
 	presence Presence
 	names    *nameReader
-	chain    *chainState
+	// mentions is how each name, in lower case, is written on the channel.
+	mentions map[string]string
+	// unnamed is a channel where someone asked in a thread answers without
+	// naming the agent.
+	unnamed bool
+	chain   *chainState
 }
 
-// named is what a name is in the team: its agent, and the agent's bot on
-// this channel; nil for none. shared is a name more than one agent is shown
-// as, and none is written as: it is no one's.
+// named is what a name is: the team's agent, and the agent's bot on this
+// channel, nil for none; else the person. shared is a name more than one
+// agent is shown as, and none is written as, and twice one that two people
+// here go by: it is no one's.
 type named struct {
 	agent  *db.HandoverAgentRow
 	bot    *db.HandoverAgentBotRow
 	shared bool
+	person *person
+	twice  bool
 }
 
 // chainState is the chain a post hands over in, read once and counted as
@@ -283,18 +312,21 @@ func mentioned(to, why string) HandoverOutcome {
 
 // decide is one name of hand_to: handed over, or a mention and why.
 func (d *decider) decide(ctx context.Context, name string) (HandoverOutcome, error) {
-	if !d.c.Handovers {
-		return mentioned(name, "hand-overs are off for this team"), nil
-	}
 	n, err := d.names.lookup(ctx, name)
 	if err != nil {
 		return HandoverOutcome{}, err
+	}
+	if n.person != nil || n.twice {
+		return d.call(ctx, name, n)
+	}
+	if !d.c.Handovers {
+		return mentioned(name, "hand-overs are off for this team"), nil
 	}
 	if n.shared {
 		return mentioned(name, fmt.Sprintf("more than one agent of this team is shown as %q, so it names none of them until one is renamed", name)), nil
 	}
 	if n.agent == nil {
-		return mentioned(name, fmt.Sprintf("%q is not an agent of this team", name)), nil
+		return mentioned(name, d.nobody(name)), nil
 	}
 	to := n.agent.Name
 	if h, ok, err := d.earlier(ctx, n); err != nil || ok {
@@ -319,6 +351,45 @@ func (d *decider) decide(ctx context.Context, name string) (HandoverOutcome, err
 		return mentioned(to, why), nil
 	}
 	return d.insert(ctx, n, ch)
+}
+
+// nobody is why a name that is no one's was not called on.
+func (d *decider) nobody(name string) string {
+	why := fmt.Sprintf("%q is not an agent of this team", name)
+	if d.names.chat != "" {
+		why += ", nor someone known to be in this chat"
+	}
+	return why
+}
+
+// call is one name of hand_to that is a person's, or another company's bot's:
+// mentioned, so the platform notifies them. It starts no run, so it is no
+// step in a chain, and needs no hand-overs.
+func (d *decider) call(ctx context.Context, name string, n *named) (HandoverOutcome, error) {
+	switch {
+	case n.twice:
+		return mentioned(name, fmt.Sprintf("two people here are called %q: say in words which", name)), nil
+	case !n.person.here:
+		return mentioned(name, d.nobody(name)), nil
+	}
+	if written := d.mentions[strings.ToLower(name)]; written == "" || written == n.person.mention(name).Plain() {
+		return mentioned(name, "only their name is written, as this chat cannot be told how to notify them"), nil
+	}
+	h := HandoverOutcome{To: name, State: OutcomeMentioned, Notified: true}
+	switch {
+	case n.person.bot:
+		h.Reason = "a bot's answer is not read yet"
+		return h, nil
+	case !n.person.letIn:
+		h.Reason = "not let in here, so an answer waits for an admin"
+	}
+	if !d.unnamed || d.c.BotID == nil || SessionKind(d.c.SessionKind) != SessionThread {
+		return h, nil
+	}
+	if err := d.q.AskPerson(ctx, db.AskPersonParams{SessionID: d.c.SessionID, BotID: *d.c.BotID, SenderRef: n.person.ref}); err != nil {
+		return HandoverOutcome{}, fmt.Errorf("keep whom %s asked: %w", d.c.AgentName, err)
+	}
+	return h, nil
 }
 
 // chainRefusal is why nothing more is handed over in the chain, or "" when

@@ -486,6 +486,7 @@ export function slackManifestURL(appName: string): string {
           "im:write",
           "channels:read",
           "groups:read",
+          "users:read",
         ],
       },
     },

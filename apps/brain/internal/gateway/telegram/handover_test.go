@@ -8,7 +8,7 @@ import (
 )
 
 // A Telegram channel hands over in a group with the agent's bot, and writes
-// a bot as its @username and a person as their name.
+// a bot as its @username and a person as a link to their account.
 func TestTelegramHandsOverAndMentions(t *testing.T) {
 	t.Parallel()
 	p := provider{}
@@ -20,7 +20,10 @@ func TestTelegramHandsOverAndMentions(t *testing.T) {
 	}
 	for m, want := range map[gateway.OutMention]string{
 		{Kind: gateway.MentionBot, Ref: "acme_ledger_bot", Name: "Ledger"}: "@acme_ledger_bot",
-		{Kind: gateway.MentionPerson, Ref: "123456789", Name: "Priya"}:     "@Priya",
+		{Kind: gateway.MentionPerson, Ref: "123456789", Name: "Priya"}:     "[Priya](tg://user?id=123456789)",
+		{Kind: gateway.MentionPerson, Ref: "12", Name: "R](x) *`_<b"}:      "[R\\](x) \\*\\`\\_b](tg://user?id=12)",
+		{Kind: gateway.MentionPerson, Ref: "12)", Name: "Priya"}:           "@Priya",
+		{Kind: gateway.MentionPerson, Name: "Priya"}:                       "@Priya",
 		{Kind: gateway.MentionBot, Ref: "a b", Name: "Ledger"}:             "@Ledger",
 	} {
 		if got := p.Mention(m); got != want {

@@ -865,6 +865,32 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   which wants one finished answer.
   Rejected: a required reason on every `delegate`, refused when the agent is
   in the chat, which takes the choice from the agent.
+- **People and other bots in a chat are called on as agents are.** The same
+  list names them, and `hand_to` takes them: a real @mention, which starts
+  nothing, so it is no step in a chain and needs no hand-overs
+  (`gateway/decidehandovers.go`, `call`). An agent of the team wins over a
+  person of its name, and a name two share is nobody's, so taking someone's
+  name on a platform redirects nothing. One named and not written in the text
+  is written before it, as the mention is what notifies.
+- **Who is in a chat is kept, never asked for as a message waits.** Whoever
+  writes is kept as they write, let in or not (`gateway/receive.go`, best
+  effort); the platform is read in the background, wanted by a run and at most
+  once a day (`gateway/chatpeople.go`). A read takes one chat a channel a
+  minute and names 50 accounts, within Slack's rate for `users.info`. Listing
+  everyone is what has the rest leave, so an empty list is a failure, and a
+  part of one has nobody leave. The list goes by what is known and then by
+  name, never by who spoke last, which would change it, and so say it again,
+  all day. A name that is only a number is a phone's, and is no name.
+- **Someone asked in a Slack thread answers without naming the agent**
+  (`asked_people`, `Receiver.wasAsked`), the one exception to a group
+  message needing a mention. Otherwise a person's plain "yes, go ahead"
+  reaches nobody. It is their first message after the ask, by when they sent
+  it, within a day, to the bot that asked; one that mentions another of the
+  channel's bots is for that one, and spends the ask all the same. The ask
+  keeps the message that spent it, so a delivery tried again is told the same.
+  Only where the platform sends every message of a thread and a thread is one
+  subject (`AnswersUnnamed`): a Telegram or WhatsApp group is one long
+  conversation, where the next message may be about anything.
 - **A new run clears the earlier runs' tool results from its view.** Before
   its place, a run writes a clearing mark (`agent.ClearingFor`) when an
   earlier run left a tool result over 1 KiB, a skill's excepted: those

@@ -1,0 +1,162 @@
+-- Chats and who is in them (20261231094800_chats.sql).
+
+-- Someone who wrote in a chat is in it. The chat is made with its first
+-- writer. A name the message lacks is kept as it was; a row is written again
+-- only when something of it changed, or an hour after they last wrote, so a
+-- busy chat costs no write a message. Past max_people a chat takes no one new.
+-- name: SeeChatPerson :exec
+WITH made AS (
+    INSERT INTO chats (team_id, channel_id, provider_ref)
+    VALUES (sqlc.arg('team_id')::uuid, sqlc.arg('channel_id')::uuid, sqlc.arg('chat')::text)
+    ON CONFLICT (channel_id, provider_ref) DO NOTHING
+    RETURNING id
+), chat AS (
+    SELECT id FROM made
+    UNION ALL
+    SELECT id FROM chats
+    WHERE channel_id = sqlc.arg('channel_id')::uuid AND provider_ref = sqlc.arg('chat')::text
+)
+INSERT INTO chat_people AS p (chat_id, sender_ref, name, is_bot, wrote_at)
+SELECT chat.id, sqlc.arg('sender_ref')::text, sqlc.arg('name')::text, sqlc.arg('is_bot')::bool, now()
+FROM chat
+WHERE EXISTS (SELECT 1 FROM chat_people h WHERE h.chat_id = chat.id AND h.sender_ref = sqlc.arg('sender_ref')::text)
+   OR (SELECT count(*) FROM chat_people h WHERE h.chat_id = chat.id) < sqlc.arg('max_people')::integer
+ON CONFLICT (chat_id, sender_ref) DO UPDATE
+SET name = coalesce(nullif(excluded.name, ''), p.name), wrote_at = excluded.wrote_at, left_at = NULL
+WHERE p.left_at IS NOT NULL OR p.wrote_at IS NULL OR p.wrote_at < now() - interval '1 hour'
+   OR (excluded.name <> '' AND excluded.name <> p.name);
+
+-- Who is in a chat now and has a name to be called by: the one they go by
+-- there, else their account's. One that is only a number is no name: on some
+-- platforms it is their phone's. The channel's own bots are left out, as
+-- their agents are named instead. Those something is known of come first,
+-- then by name, which does not change with who spoke last. total is how many
+-- there are, past max_rows too.
+-- name: ChatPeople :many
+SELECT p.sender_ref, p.mention_ref, shown.name, coalesce(u.name, '')::text AS account_name, p.title, p.is_bot,
+       (p.wrote_at IS NOT NULL)::bool AS wrote, (cs.user_id IS NOT NULL)::bool AS let_in,
+       (count(*) OVER ())::bigint AS total
+FROM chats c
+JOIN chat_people p ON p.chat_id = c.id
+LEFT JOIN channel_senders cs ON cs.channel_id = c.channel_id AND cs.sender_ref = p.sender_ref
+LEFT JOIN users u ON u.id = cs.user_id
+CROSS JOIN LATERAL (SELECT coalesce(nullif(p.name, ''), u.name, '')::text AS name) shown
+WHERE c.channel_id = sqlc.arg('channel_id')::uuid AND c.provider_ref = sqlc.arg('chat')::text
+  AND p.left_at IS NULL AND shown.name !~ '^[-0-9+(). ]*$'
+  AND NOT EXISTS (SELECT 1 FROM bots b WHERE b.channel_id = c.channel_id
+                                         AND lower(b.bot_ref) IN (lower(p.sender_ref), lower(p.mention_ref)))
+ORDER BY (p.title <> '') DESC, lower(shown.name), p.sender_ref
+LIMIT sqlc.arg('max_rows');
+
+-- Whether a chat's last read listed everyone in it. No row: a chat nobody
+-- wrote in and nobody read.
+-- name: ChatReadAll :one
+SELECT read_all FROM chats
+WHERE channel_id = sqlc.arg('channel_id')::uuid AND provider_ref = sqlc.arg('chat')::text;
+
+-- An agent works in a chat: have its people read, unless they were lately or
+-- are about to be.
+-- name: WantChatRead :exec
+INSERT INTO chats (team_id, channel_id, provider_ref, bot_id, wanted)
+VALUES (sqlc.arg('team_id')::uuid, sqlc.arg('channel_id')::uuid, sqlc.arg('chat')::text, sqlc.narg('bot_id')::uuid, true)
+ON CONFLICT (channel_id, provider_ref) DO UPDATE SET wanted = true, bot_id = excluded.bot_id
+WHERE NOT chats.wanted AND chats.next_read <= now();
+
+-- The next chat to read, taken by one reader for ten minutes. skip is the
+-- channels this pass read already: one chat of an account at a time keeps
+-- within its platform's rate. channels, when given, are the only ones read.
+-- name: ClaimChatRead :one
+UPDATE chats SET next_read = now() + interval '10 minutes'
+FROM channels ch
+WHERE ch.id = chats.channel_id AND chats.id = (
+    SELECT c.id FROM chats c
+    JOIN channels k ON k.id = c.channel_id
+    JOIN teams t ON t.id = c.team_id AND t.deleted_at IS NULL
+    WHERE c.wanted AND c.next_read <= now()
+      AND k.provider = ANY(sqlc.arg('providers')::text[])
+      AND c.channel_id <> ALL(coalesce(sqlc.arg('skip')::uuid[], '{}'))
+      AND (sqlc.arg('channels')::uuid[] IS NULL OR c.channel_id = ANY(sqlc.arg('channels')::uuid[]))
+    ORDER BY c.next_read, c.id
+    LIMIT 1
+    FOR UPDATE OF c SKIP LOCKED)
+RETURNING chats.id, chats.team_id, chats.channel_id, chats.provider_ref, chats.bot_id, ch.provider;
+
+-- Those a platform listed are in the chat, and, when it listed everyone, the
+-- rest have left. named is one the list said who they are; what a list does
+-- not say is kept.
+-- name: SaveChatMembers :exec
+WITH given AS (
+    SELECT unnest(sqlc.arg('refs')::text[]) AS ref, unnest(sqlc.arg('mention_refs')::text[]) AS mention_ref,
+           unnest(sqlc.arg('names')::text[]) AS name, unnest(sqlc.arg('titles')::text[]) AS title,
+           unnest(sqlc.arg('bots')::bool[]) AS is_bot, unnest(sqlc.arg('named')::bool[]) AS named
+), gone AS (
+    UPDATE chat_people SET left_at = now()
+    WHERE chat_id = sqlc.arg('chat_id')::uuid AND sqlc.arg('everyone')::bool AND left_at IS NULL
+      AND sender_ref <> ALL(sqlc.arg('refs')::text[])
+)
+INSERT INTO chat_people AS p (chat_id, sender_ref, mention_ref, name, title, is_bot, named_at)
+SELECT sqlc.arg('chat_id')::uuid, g.ref, nullif(g.mention_ref, ''), g.name, g.title, g.is_bot,
+       CASE WHEN g.named THEN now() END
+FROM given g
+ON CONFLICT (chat_id, sender_ref) DO UPDATE
+SET mention_ref = coalesce(excluded.mention_ref, p.mention_ref),
+    name = coalesce(nullif(excluded.name, ''), p.name),
+    title = CASE WHEN excluded.named_at IS NULL THEN p.title ELSE excluded.title END,
+    is_bot = CASE WHEN excluded.named_at IS NULL THEN p.is_bot ELSE excluded.is_bot END,
+    named_at = coalesce(excluded.named_at, p.named_at),
+    left_at = NULL;
+
+-- Those in a chat the platform has yet to say who they are, or said over a
+-- week ago: never asked first.
+-- name: ChatPeopleToName :many
+SELECT sender_ref FROM chat_people
+WHERE chat_id = sqlc.arg('chat_id')::uuid AND left_at IS NULL
+  AND (named_at IS NULL OR named_at < now() - interval '7 days')
+ORDER BY named_at NULLS FIRST, sender_ref
+LIMIT sqlc.arg('max_rows');
+
+-- Who one of them is, as the platform says. gone is an account no longer in
+-- use.
+-- name: NameChatPerson :exec
+UPDATE chat_people
+SET name = coalesce(nullif(sqlc.arg('name')::text, ''), name), title = sqlc.arg('title')::text,
+    is_bot = sqlc.arg('is_bot')::bool, named_at = now(),
+    left_at = CASE WHEN sqlc.arg('gone')::bool THEN now() ELSE left_at END
+WHERE chat_id = sqlc.arg('chat_id')::uuid AND sender_ref = sqlc.arg('sender_ref')::text;
+
+-- A read that ended: when the chat may be read again, and whether that is
+-- wanted already, as one with people still to name is. everyone is null for
+-- a read that listed nobody.
+-- name: FinishChatRead :exec
+UPDATE chats
+SET wanted = sqlc.arg('wanted')::bool, next_read = now() + make_interval(secs => sqlc.arg('wait_seconds')::float8),
+    read_at = CASE WHEN sqlc.narg('everyone')::bool IS NULL THEN read_at ELSE now() END,
+    read_all = coalesce(sqlc.narg('everyone')::bool, read_all)
+WHERE id = sqlc.arg('id')::uuid;
+
+-- People who left a chat 90 days ago.
+-- name: ForgetLeftPeople :execrows
+DELETE FROM chat_people WHERE left_at < now() - interval '90 days';
+
+-- A person an agent asked in a thread, through its bot: asked again, they
+-- may answer again.
+-- name: AskPerson :exec
+INSERT INTO asked_people (session_id, bot_id, sender_ref)
+VALUES (sqlc.arg('session_id')::uuid, sqlc.arg('bot_id')::uuid, sqlc.arg('sender_ref')::text)
+ON CONFLICT (session_id, bot_id, sender_ref) DO UPDATE SET asked_at = now(), answered_by = NULL;
+
+-- The first message someone asked writes in the thread after it, within a
+-- day, spends the ask, whatever it says; the same message delivered again
+-- finds it spent by itself. names_another is one that mentions another of the
+-- channel's bots, which is a message to that one. No row: nobody was asked.
+-- name: SpendAsk :one
+UPDATE asked_people a SET answered_by = sqlc.arg('message')::text
+FROM sessions s
+WHERE s.id = a.session_id AND s.channel_id = sqlc.arg('channel_id')::uuid
+  AND s.provider_ref = sqlc.arg('conversation')::text
+  AND a.bot_id = sqlc.arg('bot_id')::uuid AND a.sender_ref = sqlc.arg('sender_ref')::text
+  AND (a.answered_by IS NULL OR a.answered_by = sqlc.arg('message')::text)
+  AND sqlc.arg('sent_at')::timestamptz > a.asked_at
+  AND sqlc.arg('sent_at')::timestamptz < a.asked_at + interval '1 day'
+RETURNING EXISTS (SELECT 1 FROM bots b WHERE b.channel_id = s.channel_id AND b.id <> a.bot_id
+                                         AND b.bot_ref = ANY(sqlc.arg('mentions')::text[]))::bool AS names_another;

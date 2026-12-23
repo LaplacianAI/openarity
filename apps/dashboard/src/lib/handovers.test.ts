@@ -54,8 +54,8 @@ describe("handedPost", () => {
     expect(post).toEqual({
       toolCallId: "c9",
       names: [
-        { to: "ledger", handoverId: "h1", reason: "" },
-        { to: "courier", handoverId: null, reason: "it has no bot here" },
+        { to: "ledger", handoverId: "h1", reason: "", notified: false },
+        { to: "courier", handoverId: null, reason: "it has no bot here", notified: false },
       ],
     });
     expect(post && handsOver(post)).toBe(true);
@@ -79,7 +79,7 @@ describe("handedPost", () => {
 });
 
 describe("markOf", () => {
-  const name = { to: "Ledger", handoverId: "h1", reason: "" };
+  const name = { to: "Ledger", handoverId: "h1", reason: "", notified: false };
   const mark = (extra: Partial<Handover>) =>
     markOf(name, handoversById([chain({ handovers: [handover("h1", extra)] })]));
 
@@ -111,7 +111,9 @@ describe("markOf", () => {
 
   it("claims no state for one the chains do not hold, and says why for a mention", () => {
     expect(markOf(name, new Map())).toEqual({ kind: "handed", to: "Ledger" });
-    expect(markOf({ to: "Courier", handoverId: null, reason: "off" }, new Map())).toEqual({
+    expect(
+      markOf({ to: "Courier", handoverId: null, reason: "off", notified: false }, new Map()),
+    ).toEqual({
       kind: "mentioned",
       to: "Courier",
       reason: "off",

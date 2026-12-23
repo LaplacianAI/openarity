@@ -50,7 +50,11 @@ function MarkView({
 }) {
   const runId = mark.kind === "started" || mark.kind === "joined" ? mark.runId : null;
   const Icon =
-    mark.kind === "refused" ? Info : mark.kind === "mentioned" ? AtSign : ArrowRightToLine;
+    mark.kind === "refused"
+      ? Info
+      : mark.kind === "mentioned" || mark.kind === "notified"
+        ? AtSign
+        : ArrowRightToLine;
   const inside = (
     <>
       <Icon aria-hidden className="mt-px size-3.5 shrink-0" />
@@ -100,6 +104,8 @@ function markWords(m: Mark, statusOf?: (runId: string) => string | undefined): R
       return `${m.to} did not take this up${because(m.reason)}`;
     case "mentioned":
       return `Mentioned ${m.to}, not handed over${because(m.reason)}`;
+    case "notified":
+      return `Notified ${m.to}${because(m.reason)}`;
   }
 }
 

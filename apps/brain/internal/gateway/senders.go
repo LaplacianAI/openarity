@@ -25,6 +25,11 @@ type Senders interface {
 	// IsChannelBot is whether ref is one of the channel's own bots, whose
 	// posts come back through the others' hooks.
 	IsChannelBot(ctx context.Context, arg db.IsChannelBotParams) (bool, error)
+	// SeeChatPerson records that someone wrote in a chat, so they are in it.
+	SeeChatPerson(ctx context.Context, arg db.SeeChatPersonParams) error
+	// SpendAsk is whether the message answers what an agent asked its
+	// author in the thread (asked.go); pgx.ErrNoRows is nobody asked.
+	SpendAsk(ctx context.Context, arg db.SpendAskParams) (bool, error)
 }
 
 func ResolveSender(

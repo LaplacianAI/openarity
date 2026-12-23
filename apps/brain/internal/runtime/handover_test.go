@@ -27,7 +27,7 @@ type decider struct {
 	most  int32
 }
 
-func (d *decider) Takers(_ context.Context, run uuid.UUID, most int32) (gateway.Takers, error) {
+func (d *decider) Takers(_ context.Context, run uuid.UUID, most, _ int32) (gateway.Takers, error) {
 	d.asked, d.most = append(d.asked, run), most
 	return d.takers, d.takersErr
 }
@@ -176,5 +176,20 @@ func TestReplysHandToTakesAsManyAsAPostHandsTo(t *testing.T) {
 	}
 	if schema.Properties.HandTo.MaxItems != gateway.MaxHandTo {
 		t.Errorf("hand_to takes %d, want %d", schema.Properties.HandTo.MaxItems, gateway.MaxHandTo)
+	}
+}
+
+// A person called on is told of as notified, with what may keep an answer from
+// coming, and never as one the work was handed to.
+func TestAPersonCalledOnIsNotifiedNotHandedOver(t *testing.T) {
+	t.Parallel()
+	got := handoverLines([]gateway.HandoverOutcome{
+		{To: "Raj", State: gateway.OutcomeMentioned, Notified: true},
+		{To: "Tom", State: gateway.OutcomeMentioned, Notified: true, Reason: "not let in here, so an answer waits for an admin"},
+	})
+	want := " Raj is notified. Do not wait: an answer comes here as a message." +
+		" Tom is notified, but not let in here, so an answer waits for an admin. Do not wait: an answer comes here as a message."
+	if got != want {
+		t.Errorf("told %q\nwant %q", got, want)
 	}
 }
