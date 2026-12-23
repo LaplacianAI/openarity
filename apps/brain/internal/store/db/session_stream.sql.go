@@ -554,7 +554,7 @@ type ListSessionHistoryRow struct {
 // before a sequence number, newest first. A run's steps, a delegate's answer
 // and the brain's own notices are not part of it. Rows the stream never
 // numbered are not read. agent is the posting agent's name, empty for a
-// person; who is a person's name, else their email, else empty, and the
+// person; who is a person's name, else their account's, else empty, and the
 // agent's name for a post; mentions are how a message's mentions are shown,
 // none for a post.
 func (q *Queries) ListSessionHistory(ctx context.Context, arg ListSessionHistoryParams) ([]ListSessionHistoryRow, error) {
@@ -716,6 +716,32 @@ func (q *Queries) MessageAsksAnswerer(ctx context.Context, arg MessageAsksAnswer
 	return asked, err
 }
 
+const messageSpeaker = `-- name: MessageSpeaker :one
+SELECT who.name, (s.kind IN ('group', 'thread'))::bool AS shared,
+       EXISTS (SELECT 1 FROM agents a WHERE a.team_id = s.team_id AND lower(a.name) = lower(who.name)) AS an_agents
+FROM messages m
+JOIN sessions s ON s.id = m.session_id
+LEFT JOIN users u ON u.id = m.user_id
+CROSS JOIN LATERAL (SELECT coalesce(real_name(m.sender_name), real_name(u.name), '')::text AS name) who
+WHERE m.id = $1::uuid
+`
+
+type MessageSpeakerRow struct {
+	Name     string
+	Shared   bool
+	AnAgents bool
+}
+
+// Who wrote a message, as the conversation view names them, ” for nobody
+// known; whether an agent of the team has that name too, and so wins it in a
+// hand_to; and whether the conversation is one several people are in.
+func (q *Queries) MessageSpeaker(ctx context.Context, messageID uuid.UUID) (MessageSpeakerRow, error) {
+	row := q.db.QueryRow(ctx, messageSpeaker, messageID)
+	var i MessageSpeakerRow
+	err := row.Scan(&i.Name, &i.Shared, &i.AnAgents)
+	return i, err
+}
+
 const participants = `-- name: Participants :many
 WITH me AS (
     SELECT r.session_id, run_agent(r.agent_id, r.hub, r.builder) AS agent
@@ -799,20 +825,4 @@ func (q *Queries) Participants(ctx context.Context, arg ParticipantsParams) ([]P
 		return nil, err
 	}
 	return items, nil
-}
-
-const runSpeaker = `-- name: RunSpeaker :one
-SELECT c.who FROM runs r
-JOIN sessions s ON s.id = r.session_id AND s.kind IN ('group', 'thread')
-JOIN conversation c ON c.session_id = r.session_id AND c.message_id = r.message_id
-WHERE r.id = $1::uuid
-`
-
-// Who wrote the message a run answers, in a conversation several people are
-// in. No row: a direct chat, or a run no message began.
-func (q *Queries) RunSpeaker(ctx context.Context, runID uuid.UUID) (string, error) {
-	row := q.db.QueryRow(ctx, runSpeaker, runID)
-	var who string
-	err := row.Scan(&who)
-	return who, err
 }

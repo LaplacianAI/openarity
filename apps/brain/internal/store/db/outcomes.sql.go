@@ -227,9 +227,10 @@ func (q *Queries) GetRunOutcomeView(ctx context.Context, arg GetRunOutcomeViewPa
 }
 
 const listMessagesAfter = `-- name: ListMessagesAfter :many
-SELECT sender_name, text, mentions, user_id, session_seq FROM messages
-WHERE session_id = $1 AND NOT answer AND session_seq > $2::bigint
-ORDER BY session_seq
+SELECT coalesce(real_name(m.sender_name), real_name(u.name), '')::text AS sender_name, m.text, m.mentions, m.user_id, m.session_seq
+FROM messages m LEFT JOIN users u ON u.id = m.user_id
+WHERE m.session_id = $1 AND NOT m.answer AND m.session_seq > $2::bigint
+ORDER BY m.session_seq
 LIMIT $3
 `
 
@@ -247,8 +248,8 @@ type ListMessagesAfterRow struct {
 	SessionSeq *int64
 }
 
-// What people said in a session after a point, oldest first, with how
-// their mentions are shown to a model.
+// What people said in a session after a point, oldest first, named as
+// ListMessagesBefore names them, with how their mentions are shown to a model.
 func (q *Queries) ListMessagesAfter(ctx context.Context, arg ListMessagesAfterParams) ([]ListMessagesAfterRow, error) {
 	rows, err := q.db.Query(ctx, listMessagesAfter, arg.SessionID, arg.After, arg.PageSize)
 	if err != nil {
@@ -276,9 +277,10 @@ func (q *Queries) ListMessagesAfter(ctx context.Context, arg ListMessagesAfterPa
 }
 
 const listMessagesBefore = `-- name: ListMessagesBefore :many
-SELECT sender_name, text, mentions, user_id, session_seq FROM messages
-WHERE session_id = $1 AND NOT answer AND session_seq < $2::bigint
-ORDER BY session_seq DESC
+SELECT coalesce(real_name(m.sender_name), real_name(u.name), '')::text AS sender_name, m.text, m.mentions, m.user_id, m.session_seq
+FROM messages m LEFT JOIN users u ON u.id = m.user_id
+WHERE m.session_id = $1 AND NOT m.answer AND m.session_seq < $2::bigint
+ORDER BY m.session_seq DESC
 LIMIT $3
 `
 
@@ -296,8 +298,9 @@ type ListMessagesBeforeRow struct {
 	SessionSeq *int64
 }
 
-// What people said in a session before a point, newest first, with how
-// their mentions are shown to a model.
+// What people said in a session before a point, newest first, each by the
+// name the conversation view has for them, with how their mentions are shown
+// to a model.
 func (q *Queries) ListMessagesBefore(ctx context.Context, arg ListMessagesBeforeParams) ([]ListMessagesBeforeRow, error) {
 	rows, err := q.db.Query(ctx, listMessagesBefore, arg.SessionID, arg.Before, arg.PageSize)
 	if err != nil {

@@ -527,11 +527,11 @@ the improver's judge and digest read. A kept mention is `Dharshini
 neither. Slack's mention is `<@U…>`, an account and no name, so it is kept as
 a token too, named as below and shown with an @ (`At`); one of the channel's
 own bots is shown by its agent's name rather than "you", as every agent in the
-thread reads the one stored message. Any other `@` and seven or more digits is shown as someone: a
-mention past the cap, a message kept before mentions were (rows from before
+thread reads the one stored message. Any other `@` and seven or more digits is
+shown as someone: a mention past the cap, a message kept before mentions were (rows from before
 the column hold `[]`, and are not backfilled), or mentions kept in a form
-that does not read. A steer from a sender nobody knows the name of says "Someone in the
-chat", never their ref, on every provider: a ref is an address, and on
+that does not read. A Slack mention that was not kept is someone too. A steer
+from a sender nobody knows the name of says "Someone in the chat", never their ref, on every provider: a ref is an address, and on
 WhatsApp it is a phone number.
 
 What people read is left as it was sent: the dashboard's conversation, its
@@ -544,10 +544,13 @@ none, 2026-12-24), so an agent that asked someone could not tell who answered.
 A message whose writer or mentions have no name gets them as it is taken in
 (`Receiver.named`, one read, best effort): the name the chat has for the
 account, else the account's own, the same order the list of who is here uses
-(`first_name` in SQL), so an agent can call on whoever spoke by the name it was
+(`real_name` in SQL), so an agent can call on whoever spoke by the name it was
 told. It is kept with the message; what the chat was seen to have is not
 changed by it. An older message with no name is its account's in the
-`conversation` view.
+`conversation` view, never their email. That view asks `real_name` of every
+message of a chat, so it is one expression Postgres folds into the read, with
+no pattern in it: as a call, `history` on 100,000 messages took 0.5 s against
+0.08 s.
 
 Rewriting the text as it arrives was smaller and was refused: the stored
 message would no longer say what was sent. Filling `Enrichment.Replace`

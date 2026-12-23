@@ -4,6 +4,7 @@ package mention
 
 import (
 	"encoding/json"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -153,7 +154,9 @@ func handleOrNone(handle string) string {
 //     ("user@1234567.com" is an address, left as it is);
 //   - any other kept mention's token is replaced where it stands whole, with
 //     no letter or digit on either side, the longest first where tokens
-//     share a start.
+//     share a start;
+//   - Slack's mention of an account ("<@U123>") that no kept mention has, one
+//     past the cap or of a message kept before they were, is someone's.
 //
 // A replacement is never read again, so a name that holds a token is shown
 // as it is, and a token right after one still stands whole.
@@ -184,6 +187,12 @@ func Show(text string, kept Mentions) string {
 				i += len(n.Token)
 				continue
 			}
+			if tok := accountAt(text, i); tok != "" {
+				b.WriteString("someone")
+				prev = -1
+				i += len(tok)
+				continue
+			}
 		}
 		r, size := utf8.DecodeRuneInString(text[i:])
 		b.WriteString(text[i : i+size])
@@ -207,6 +216,15 @@ func NumberAt(text string, i int) (string, bool) {
 		return "", false
 	}
 	return text[i:end], true
+}
+
+// account is a mention as Slack writes one: an account, and no name.
+var account = regexp.MustCompile(`^<@[UW][A-Z0-9]+(?:\|[^<>]*)?>`)
+
+// accountAt is the account's mention at text[i:], "" for none. It reads no
+// further than the next "<", so Show stays linear in a text of many.
+func accountAt(text string, i int) string {
+	return account.FindString(text[i:])
 }
 
 // domainAt is whether a domain starts at text[i:]: a dot, then a letter.

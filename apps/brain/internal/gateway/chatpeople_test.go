@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/mention"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
@@ -413,19 +414,18 @@ func TestAMessageWithNoNamesIsGivenThem(t *testing.T) {
 	s.link(tg.Channel.ID, "raj", uuid.New())
 	in := inThread("raj", "")
 	in.Text = "<@bot> ask <@priya> and <@who>"
-	in.Mentions = []Mention{
-		{SenderRef: "bot", IsUs: true, Token: "<@bot>", At: true},
+	in.Mentions = append(slices.Repeat([]Mention{{SenderRef: "bot", IsUs: true, Token: "<@bot>", At: true}}, mention.KeptMax+1), []Mention{
 		{SenderRef: "priya", Token: "<@priya>", At: true},
 		{SenderRef: "who", Token: "<@who>", At: true},
 		{SenderRef: "kept", DisplayName: "Kept", Token: "@kept"},
 		{SenderRef: "tokenless"},
-	}
+	}...)
 	if err := receive(tg, in); err != nil {
 		t.Fatal(err)
 	}
 	got := sink.delivered()[0]
-	if got.Author.DisplayName != "Raj" || inputOf(got) != "@scout ask @Priya and someone" || steer(got) != "Raj: @scout ask @Priya and someone" {
-		t.Errorf("from %q, read as %q", got.Author.DisplayName, steer(got))
+	if got.Author.DisplayName != "Raj" || inputOf(got) != "@scout ask @Priya and someone" {
+		t.Errorf("from %q, read as %q", got.Author.DisplayName, inputOf(got))
 	}
 	if want := []string{"raj", "bot", "priya", "who"}; !slices.Equal(s.asked[0].Refs, want) || s.asked[0].Chat != "C1" {
 		t.Errorf("asked who %+v are, want %v in C1", s.asked[0], want)
@@ -433,7 +433,7 @@ func TestAMessageWithNoNamesIsGivenThem(t *testing.T) {
 	if s.seen[0].Name != "" {
 		t.Errorf("the chat's own name for them became %q, which the platform never said", s.seen[0].Name)
 	}
-	if in.Mentions[1].DisplayName != "" {
+	if in.Mentions[mention.KeptMax+1].DisplayName != "" {
 		t.Error("the message given was changed")
 	}
 

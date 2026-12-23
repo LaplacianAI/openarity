@@ -477,6 +477,23 @@ func TestAMessageAnswersAnAutomationsQuestionInTheChat(t *testing.T) {
 	}
 }
 
+// A steer names its sender as a run it began would be told them, so one who
+// has an agent's name is told apart from it.
+func TestASteerTellsAPersonFromAnAgentOfTheirName(t *testing.T) {
+	t.Parallel()
+
+	a := newAnswering()
+	a.store.agentsToo = map[string]bool{"Asha": true}
+	for _, id := range []string{"m-1", "m-2"} {
+		if err := a.deliver(t, delivery(id, "yes")); err != nil {
+			t.Fatalf("Deliver: %v", err)
+		}
+	}
+	if got := a.store.steers[a.store.created[0].ID]; len(got) != 1 || got[0] != "Asha (person): yes" {
+		t.Errorf("steers = %q, want the name marked as a person's", got)
+	}
+}
+
 // A steer from a sender with no name says someone in the chat sent it,
 // never their ref: on WhatsApp that is their phone number.
 func TestASteerFromANamelessSenderNeverShowsTheirAddress(t *testing.T) {

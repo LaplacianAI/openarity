@@ -6,6 +6,8 @@ import (
 	"unicode"
 
 	"golang.org/x/text/unicode/norm"
+
+	"github.com/LaplacianAI/openarity/apps/brain/internal/names"
 )
 
 // The rules for a name shown to the model, a person's, an agent's, a file's
@@ -73,6 +75,16 @@ func PersonName(who string) string {
 		return who + " (a person)"
 	}
 	return who
+}
+
+// Speaker is who wrote a message, as an agent handed it is told: PersonName,
+// and marked as the list of who is here marks a person when an agent of the
+// team has the name too, or the agent would call on that one by it.
+func (r MessageSpeakerRow) Speaker() string {
+	if r.AnAgents {
+		return PersonName(r.Name) + names.PersonMark
+	}
+	return PersonName(r.Name)
 }
 
 // Cut is text cut at n characters (none when n is below zero), on a

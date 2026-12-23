@@ -534,11 +534,16 @@ func TestASlackMessageSaysWhoWroteIt(t *testing.T) {
 		if err := w.raw.QueryRow(t.Context(), `SELECT id, input FROM runs ORDER BY created_at DESC, id LIMIT 1`).Scan(&run, &input); err != nil {
 			t.Fatal(err)
 		}
-		speaker, err := w.store.RunSpeaker(t.Context(), run)
+		var message uuid.UUID
+		if err := w.raw.QueryRow(t.Context(), `SELECT message_id FROM runs WHERE id = $1`, run).Scan(&message); err != nil {
+			t.Fatal(err)
+		}
+		from, err := w.store.MessageSpeaker(t.Context(), message)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if n := w.number(t, `SELECT count(*) FROM messages m JOIN runs r ON r.message_id = m.id WHERE r.id = $1 AND m.sender_name = $2`, run, speaker); n != 1 {
+		speaker = from.Speaker()
+		if n := w.number(t, `SELECT count(*) FROM messages m JOIN runs r ON r.message_id = m.id WHERE r.id = $1 AND m.sender_name = $2`, run, from.Name); n != 1 {
 			t.Errorf("the message is not kept with the name %q", speaker)
 		}
 		if h := w.post(t, run, 3, "ok?", speaker); !notified(h.Outcomes[0]) || h.Text != "<@"+raj+">\n\nok?" {
@@ -554,6 +559,11 @@ func TestASlackMessageSaysWhoWroteIt(t *testing.T) {
 	if input, who := say("<@U0SCOUT01> ask <@U0PRIYA01>"); who != "Raj" || input != "@scout ask @Priya" {
 		t.Errorf("read %q from %q, want both by this chat's names", input, who)
 	}
+	w.exec(t, `UPDATE chat_people SET name = 'ledger' WHERE sender_ref = $1`, raj)
+	if _, who := say("<@U0SCOUT01> it was me"); who != "ledger (person)" {
+		t.Errorf("one with an agent's name is %q, want them told apart from it", who)
+	}
+	w.exec(t, `UPDATE chat_people SET name = 'Raj' WHERE sender_ref = $1`, raj)
 	if got := who(w.takers(t, w.runs.ids[len(w.runs.ids)-1], 10)); !slices.Contains(got, "Raj") {
 		t.Errorf("the list has %v, want Raj by the same name", got)
 	}

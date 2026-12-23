@@ -2,10 +2,8 @@ package runtime
 
 import (
 	"context"
-	"errors"
 	"fmt"
-
-	"github.com/jackc/pgx/v5"
+	"strings"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 	"github.com/LaplacianAI/openarity/sdk/agent"
@@ -45,6 +43,11 @@ func (e *Executor) conversation(ctx context.Context, row db.Run, takers takerSou
 		if err != nil {
 			return "", fmt.Errorf("reading what run %s's channel is called: %w", row.ID, err)
 		}
+		// Slack keeps no such word, and its mention of the agent's own bot
+		// reads as the agent's name, which nothing else tells the run is its.
+		if own := "@" + row.AgentName; word == "" && strings.Contains(row.Input, own) {
+			word = own
+		}
 		called = calledBy(word)
 	}
 	list, err := takers.news(ctx, earlier)
@@ -75,14 +78,14 @@ func speaker(ctx context.Context, s Store, row db.Run) (string, error) {
 	if row.MessageID == nil {
 		return "", nil
 	}
-	who, err := s.RunSpeaker(ctx, row.ID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return "", nil
-	}
+	who, err := s.MessageSpeaker(ctx, *row.MessageID)
 	if err != nil {
 		return "", fmt.Errorf("reading who wrote what run %s answers: %w", row.ID, err)
 	}
-	return ", from " + db.PersonName(who), nil
+	if !who.Shared {
+		return "", nil
+	}
+	return ", from " + who.Speaker(), nil
 }
 
 // calledBy tells a run the word its channel answers to. Without it a model

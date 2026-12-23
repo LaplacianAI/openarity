@@ -27,7 +27,7 @@ WHERE p.left_at IS NOT NULL OR p.wrote_at IS NULL OR p.wrote_at < now() - interv
    OR (excluded.name <> '' AND excluded.name <> p.name);
 
 -- Who is in a chat now and has a name to be called by: the one they go by
--- there, else, where that is no name (first_name), their account's. The
+-- there, else, where that is no name (real_name), their account's. The
 -- channel's own bots are left out, as their agents are
 -- named instead. Those let in come first, as anyone may choose what a
 -- stranger is called, then those something is known of, then by name, which
@@ -41,7 +41,7 @@ FROM chats c
 JOIN chat_people p ON p.chat_id = c.id
 LEFT JOIN channel_senders cs ON cs.channel_id = c.channel_id AND cs.sender_ref = p.sender_ref
 LEFT JOIN users u ON u.id = cs.user_id
-CROSS JOIN LATERAL (SELECT first_name(ARRAY[p.name, u.name])::text AS name) shown
+CROSS JOIN LATERAL (SELECT coalesce(real_name(p.name), real_name(u.name), '')::text AS name) shown
 WHERE c.channel_id = sqlc.arg('channel_id')::uuid AND c.provider_ref = sqlc.arg('chat')::text
   AND p.left_at IS NULL AND shown.name <> ''
   AND NOT EXISTS (SELECT 1 FROM bots b WHERE b.channel_id = c.channel_id
@@ -53,7 +53,7 @@ LIMIT sqlc.arg('max_rows');
 -- its agent, anyone else by the name they go by there, else their account's.
 -- '' is one nobody knows.
 -- name: NamesInChat :many
-SELECT r.ref::text AS ref, coalesce(a.name, '')::text AS agent, first_name(ARRAY[p.name, u.name])::text AS name
+SELECT r.ref::text AS ref, coalesce(a.name, '')::text AS agent, coalesce(real_name(p.name), real_name(u.name), '')::text AS name
 FROM unnest(sqlc.arg('refs')::text[]) AS r(ref)
 LEFT JOIN bots b ON b.channel_id = sqlc.arg('channel_id')::uuid AND b.bot_ref = r.ref
 LEFT JOIN agents a ON a.id = b.agent_id

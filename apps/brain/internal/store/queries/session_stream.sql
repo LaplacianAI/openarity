@@ -226,19 +226,23 @@ WITH ordered AS (
 SELECT (SELECT count(*) FROM messages_done)::bigint AS messages,
        (SELECT count(*) FROM events_done)::bigint AS events;
 
--- Who wrote the message a run answers, in a conversation several people are
--- in. No row: a direct chat, or a run no message began.
--- name: RunSpeaker :one
-SELECT c.who FROM runs r
-JOIN sessions s ON s.id = r.session_id AND s.kind IN ('group', 'thread')
-JOIN conversation c ON c.session_id = r.session_id AND c.message_id = r.message_id
-WHERE r.id = sqlc.arg('run_id')::uuid;
+-- Who wrote a message, as the conversation view names them, '' for nobody
+-- known; whether an agent of the team has that name too, and so wins it in a
+-- hand_to; and whether the conversation is one several people are in.
+-- name: MessageSpeaker :one
+SELECT who.name, (s.kind IN ('group', 'thread'))::bool AS shared,
+       EXISTS (SELECT 1 FROM agents a WHERE a.team_id = s.team_id AND lower(a.name) = lower(who.name)) AS an_agents
+FROM messages m
+JOIN sessions s ON s.id = m.session_id
+LEFT JOIN users u ON u.id = m.user_id
+CROSS JOIN LATERAL (SELECT coalesce(real_name(m.sender_name), real_name(u.name), '')::text AS name) who
+WHERE m.id = sqlc.arg('message_id')::uuid;
 
 -- A conversation read back: what people wrote and what agents posted,
 -- before a sequence number, newest first. A run's steps, a delegate's answer
 -- and the brain's own notices are not part of it. Rows the stream never
 -- numbered are not read. agent is the posting agent's name, empty for a
--- person; who is a person's name, else their email, else empty, and the
+-- person; who is a person's name, else their account's, else empty, and the
 -- agent's name for a post; mentions are how a message's mentions are shown,
 -- none for a post.
 -- name: ListSessionHistory :many

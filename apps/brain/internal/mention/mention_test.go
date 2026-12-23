@@ -296,7 +296,9 @@ func TestABracketedTokenIsShownByName(t *testing.T) {
 		"ask<@U1>now":       "ask@Priyanow",
 		"<@U2><@U1>":        "@scout@Priya",
 		"<@U12|raj> can":    "someone can",
-		"a < b, <@U9> left": "a < b, <@U9> left",
+		"a < b, <@U9> left": "a < b, someone left",
+		"<@W9|" + strings.Repeat("l", 2*TokenMax) + ">, <@U9|x<@U1>": "someone, <@U9|x@Priya",
+		"<@u9> <@U> <@U9 <#C1>": "<@u9> <@U> <@U9 <#C1>",
 	} {
 		if got := Show(in, Keep(in, named)); got != want {
 			t.Errorf("Show(%q) = %q, want %q", in, got, want)

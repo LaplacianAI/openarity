@@ -49,8 +49,9 @@ type Mention struct {
 	SenderRef   string
 	DisplayName string
 	IsUs        bool
-	// Agent is the agent whose bot it is, on a channel that has more than one:
-	// every agent there reads its name, and not "you", which is one of them.
+	// Agent is the agent whose bot it is, one of this channel's: every agent
+	// there reads its name, and not "you", which is only one of them, and that
+	// one is told the name is its own (runtime, conversation.go).
 	Agent string
 	// Token is the text the message names them by, exactly as it appears in
 	// Text; empty when the platform keeps no such text. Only a mention with

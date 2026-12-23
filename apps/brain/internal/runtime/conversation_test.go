@@ -41,6 +41,19 @@ func TestAClaimedRunKeepsItsChannelColumns(t *testing.T) {
 	}
 }
 
+// A message that names the agent as its bot is mentioned (Slack) says the name
+// is its own; one that does not is given alone.
+func TestARunIsToldTheNameItIsMentionedByIsItsOwn(t *testing.T) {
+	t.Parallel()
+	s, row := channelRun(t, "final")
+	e := &Executor{store: s, logger: quietLogger()}
+	row.Input = "@" + row.AgentName + " ask @ledger"
+	want := "In this chat you are called @" + row.AgentName + ": a message that names it is addressed to you.\n\n" + row.Input
+	if got, err := e.conversation(t.Context(), row, takerSource{}, nil); err != nil || got != want {
+		t.Errorf("conversation = %q, %v; want %q", got, err, want)
+	}
+}
+
 // A channel run is told the word its channel answers to, so "@Fduv, what
 // now?" reads as asked of it; a channel with no word adds nothing.
 func TestAChannelRunIsToldWhatItIsCalled(t *testing.T) {
@@ -68,6 +81,8 @@ func TestAChannelRunIsToldWhatItIsCalled(t *testing.T) {
 		ON CONFLICT (id) DO UPDATE SET trigger_word = EXCLUDED.trigger_word`, row.SessionID); err != nil || tag.RowsAffected() != 1 {
 		t.Fatalf("giving the channel's bot its word: %v (%d rows)", err, tag.RowsAffected())
 	}
+	// It is the word, whatever else the message says.
+	row.Input += " @" + row.AgentName
 	got, err := e.conversation(t.Context(), row, takerSource{}, nil)
 	if err != nil {
 		t.Fatalf("conversation: %v", err)
@@ -185,7 +200,15 @@ func TestARunIsToldWhoWroteItsMessage(t *testing.T) {
 			t.Errorf("%s, from %q: %q, %v; want %q", tc.kind, tc.sent, got, err, tc.want+row.Input)
 		}
 	}
-	exec(`UPDATE users SET name = NULL WHERE id = $1`, user)
+	// One who has an agent's name is told apart from it, in any case.
+	exec(`INSERT INTO agents (team_id, name, model_name, max_tokens, pattern, max_steps) SELECT team_id, 'Reviewer', 'test/model', 1024, 'react', 5 FROM sessions WHERE id = $1`, row.SessionID)
+	exec(`UPDATE sessions SET kind = 'group', user_id = NULL WHERE id = $1`, row.SessionID)
+	exec(`UPDATE messages SET sender_name = 'reviewer' WHERE id = $1`, id)
+	if got, err := e.conversation(t.Context(), row, takerSource{}, nil); err != nil || got != "The new message, from reviewer (person):\n\n"+row.Input {
+		t.Errorf("an agent's name: %q, %v", got, err)
+	}
+	// Never by their email.
+	exec(`UPDATE users SET name = NULL, email = 'raj@acme.test' WHERE id = $1`, user)
 	exec(`UPDATE sessions SET kind = 'thread', user_id = NULL WHERE id = $1`, row.SessionID)
 	exec(`UPDATE messages SET sender_name = '' WHERE id = $1`, id)
 	if got, err := e.conversation(t.Context(), row, takerSource{}, nil); err != nil || got != "The new message, from someone:\n\n"+row.Input {

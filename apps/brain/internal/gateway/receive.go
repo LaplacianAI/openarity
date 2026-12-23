@@ -147,7 +147,7 @@ func (r *Receiver) named(ctx context.Context, p Provider, ch db.Channel, in Inbo
 		refs = append(refs, in.Author.Ref)
 	}
 	for _, m := range in.Mentions {
-		if len(refs) <= mention.KeptMax && nameless(m) {
+		if len(refs) <= mention.KeptMax && nameless(m) && !slices.Contains(refs, m.SenderRef) {
 			refs = append(refs, m.SenderRef)
 		}
 	}
