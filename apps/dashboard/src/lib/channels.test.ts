@@ -408,6 +408,7 @@ describe("addresses", () => {
       "im:write",
       "channels:read",
       "groups:read",
+      "users:read",
     ]);
     expect(m.settings.event_subscriptions).toEqual({
       request_url: SLACK_PLACEHOLDER_URL,

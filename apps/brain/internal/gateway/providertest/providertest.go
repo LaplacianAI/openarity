@@ -71,6 +71,9 @@ func Run(t *testing.T, p gateway.Provider, f Fixtures) {
 	if a, ok := p.(gateway.PresenceAsker); ok {
 		t.Run("knows an answer about a bot from junk", func(t *testing.T) { presence(t, a) })
 	}
+	if l, ok := p.(gateway.PeopleLister); ok {
+		t.Run("knows who is in a chat from junk", func(t *testing.T) { people(t, l) })
+	}
 }
 
 // Handover is what the gateway assumes of a provider's hand-over rule: a
@@ -270,6 +273,32 @@ func presence(t *testing.T, a gateway.PresenceAsker) {
 			}()
 			if in, err := a.InChat(body); err == nil {
 				t.Errorf("InChat took %s input for an answer: %v", name, in)
+			}
+		})
+	}
+}
+
+// people is what the gateway assumes of a provider that lists a chat's people:
+// junk is never a list, which would have everyone leave, nor a person, and
+// never a panic.
+func people(t *testing.T, l gateway.PeopleLister) {
+	t.Helper()
+	who, asks := l.(gateway.PersonAsker)
+	for name, body := range junk() {
+		t.Run(name, func(t *testing.T) {
+			defer func() {
+				if r := recover(); r != nil {
+					t.Fatalf("reading who is there panicked on %s input: %v", name, r)
+				}
+			}()
+			if got, _, err := l.People(body); err == nil {
+				t.Errorf("People took %s input for a list: %v", name, got)
+			}
+			if !asks {
+				return
+			}
+			if got, err := who.Person(body); err == nil {
+				t.Errorf("Person took %s input for one: %+v", name, got)
 			}
 		})
 	}

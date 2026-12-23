@@ -101,6 +101,11 @@ type Inbound struct {
 	// channel's trigger word when it has one.
 	ToSelf bool
 
+	// Asked is the gateway's, never an adapter's: an agent asked this person
+	// in this thread, and this is their answer, so it asks that agent's bot
+	// though it names nobody (Receiver.wasAsked).
+	Asked bool
+
 	// Answer is a person answering a request with the platform's own control
 	// (a button, a keyboard, a poll) rather than typing. Text is then what
 	// they pressed, as the conversation should read it. It is only an

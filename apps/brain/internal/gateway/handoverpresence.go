@@ -66,18 +66,14 @@ func askPresence(
 		return Presence{}, nil
 	}
 	ho, channel := handoverOf(reg, c)
-	who := newNameReader(q, c, channel)
+	who := newNameReader(q, reg, c, channel)
 	hand, _, _, err := who.handTo(ctx, names)
 	if err != nil {
 		return nil, err
 	}
 	var bots []uuid.UUID
-	for _, name := range hand {
-		n, err := who.lookup(ctx, name)
-		if err != nil {
-			return nil, err
-		}
-		if n.bot != nil && presenceDecides(ho, c, n) {
+	for _, t := range hand {
+		if n := t.who; n.bot != nil && presenceDecides(ho, c, n) {
 			bots = append(bots, n.bot.ID)
 		}
 	}

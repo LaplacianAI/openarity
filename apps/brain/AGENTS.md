@@ -175,6 +175,7 @@ apps/brain/
     execute.go         one run: claim, heartbeat, run to the end, finish; a root woken with nothing new parks again quietly
     cancel_steers.go   the session store a run reads between steps: its steers, unless it is being cancelled, and a root's reports as notes (TakeNotes)
     transcript.go      where a run starts in its agent's transcript in the session, or resumes, and its open calls closed, a script's with its record
+    takers.go          who is in the chat, after a message: the agents that can take work, the people and other bots; said again only when it changed
     graphtool.go       graph(query, kinds, hops, server), bound to every run; how the run finds its MCP tools
     remembertool.go    remember(text, scope, always?, correction?): who may ask for whose memory, at most 10 a run, queued for the memory job and kicked
     remember.go        a run's always memories in its system prompt, built every turn and never kept: its agent's and the team's, one cacheable block, then the person's (a run for them alone) or the conversation's, not cached

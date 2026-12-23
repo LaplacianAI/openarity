@@ -568,6 +568,7 @@ const handoverContext = `-- name: HandoverContext :one
 SELECT root.id AS root_id, root.session_id AS session_id, s.kind AS session_kind, s.provider_ref AS conversation,
        s.channel_id AS channel_id, ch.provider AS provider, r.team_id AS team_id,
        r.agent_id AS agent_id, r.agent_name AS agent_name,
+       root.bot_id AS bot_id,
        (r.parent_run_id IS NULL)::bool AS top_level,
        coalesce(ts.handovers, true)::bool AS handovers,
        coalesce(ts.max_handovers, $1::integer)::integer AS max_handovers,
@@ -599,6 +600,7 @@ type HandoverContextRow struct {
 	TeamID         uuid.UUID
 	AgentID        *uuid.UUID
 	AgentName      string
+	BotID          *uuid.UUID
 	TopLevel       bool
 	Handovers      bool
 	MaxHandovers   int32
@@ -626,6 +628,7 @@ func (q *Queries) HandoverContext(ctx context.Context, arg HandoverContextParams
 		&i.TeamID,
 		&i.AgentID,
 		&i.AgentName,
+		&i.BotID,
 		&i.TopLevel,
 		&i.Handovers,
 		&i.MaxHandovers,
@@ -958,12 +961,14 @@ func (q *Queries) MarkLimitSaid(ctx context.Context, id uuid.UUID) (int64, error
 const peopleNamed = `-- name: PeopleNamed :many
 SELECT cs.sender_ref, u.name FROM channel_senders cs
 JOIN users u ON u.id = cs.user_id
-WHERE cs.channel_id = $1::uuid AND lower(u.name) = lower($2::text)
-LIMIT 2
+WHERE cs.channel_id = $1::uuid 
+  AND lower(regexp_replace(u.name, $2::text, '', 'g')) = lower(regexp_replace($3::text, $2::text, '', 'g'))
+LIMIT 50
 `
 
 type PeopleNamedParams struct {
 	ChannelID uuid.UUID
+	Unread    string
 	Name      string
 }
 
@@ -972,11 +977,11 @@ type PeopleNamedRow struct {
 	Name      *string
 }
 
-// A person with an account on this channel whose name, in any case, is
-// exactly name: the one an agent's @Name may draw as their mention. Two or
-// more such accounts, and the caller draws the name as text.
+// The accounts on this channel whose name may be read as name: the same in
+// any case, spaces and the characters that show as nothing left out. The
+// caller compares them as they are shown (readName).
 func (q *Queries) PeopleNamed(ctx context.Context, arg PeopleNamedParams) ([]PeopleNamedRow, error) {
-	rows, err := q.db.Query(ctx, peopleNamed, arg.ChannelID, arg.Name)
+	rows, err := q.db.Query(ctx, peopleNamed, arg.ChannelID, arg.Unread, arg.Name)
 	if err != nil {
 		return nil, err
 	}

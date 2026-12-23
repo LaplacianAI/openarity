@@ -14,7 +14,7 @@ import (
 // fails unless TakerIDs counts as many.
 func (w *handWorld) takers(t *testing.T, run uuid.UUID, most int32) gateway.Takers {
 	t.Helper()
-	got, err := w.decider.Takers(t.Context(), run, most)
+	got, err := w.decider.Takers(t.Context(), run, most, 15)
 	if err != nil {
 		t.Fatalf("Takers: %v", err)
 	}

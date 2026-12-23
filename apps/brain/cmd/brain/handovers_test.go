@@ -489,7 +489,7 @@ func TestAPostsNamesAreEachDecidedThreeAtMost(t *testing.T) {
 		{"ledger", gateway.OutcomePending, ""},
 		{"billing", gateway.OutcomeMentioned, "not an agent"},
 		{"scout", gateway.OutcomeMentioned, "itself"},
-		{"fourth", gateway.OutcomeMentioned, "3 agents at most"},
+		{"fourth", gateway.OutcomeMentioned, "calls on 3 at most"},
 		{"(no name)", gateway.OutcomeMentioned, "was empty"},
 	}
 	if len(h.Outcomes) != len(want) {

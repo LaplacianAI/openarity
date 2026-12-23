@@ -12,11 +12,16 @@ import (
 
 	"github.com/google/uuid"
 	"golang.org/x/sync/singleflight"
+
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
 // ErrCannot is a provider that has no way to do what was asked: it opens no
 // direct conversation, or looks up no channel.
 var ErrCannot = errors.New("the channel's provider cannot do that")
+
+// ErrRateLimited is a platform asked too often: the same may be asked later.
+var ErrRateLimited = errors.New("the platform was asked too often")
 
 // A Refusal is the platform saying no, in words for the person who asked:
 // the app lacks a scope, or the bot is not in the channel.
@@ -256,6 +261,56 @@ func (c *Chats) InChat(ctx context.Context, team, channel, bot uuid.UUID, provid
 		return false, err
 	}
 	return a.InChat(body)
+}
+
+// People is who is in a chat, as the platform tells the bot that last worked
+// there, and whether that is everyone.
+func (c *Chats) People(ctx context.Context, chat db.ClaimChatReadRow) ([]ChatPerson, bool, error) {
+	l, ok := c.reg.people[chat.Provider]
+	if !ok {
+		return nil, false, ErrCannot
+	}
+	creds, err := c.chatCredentials(ctx, chat)
+	if err != nil {
+		return nil, false, err
+	}
+	req, err := l.PeopleRequest(creds, chat.ProviderRef)
+	if err != nil {
+		return nil, false, err
+	}
+	body, err := c.ask(ctx, chat.ChannelID, req)
+	if err != nil {
+		return nil, false, err
+	}
+	return l.People(body)
+}
+
+// Person is who one account in a chat is, as the platform says.
+func (c *Chats) Person(ctx context.Context, chat db.ClaimChatReadRow, ref string) (ChatPerson, error) {
+	a, ok := c.reg.persons[chat.Provider]
+	if !ok {
+		return ChatPerson{}, ErrCannot
+	}
+	creds, err := c.chatCredentials(ctx, chat)
+	if err != nil {
+		return ChatPerson{}, err
+	}
+	req, err := a.PersonRequest(creds, ref)
+	if err != nil {
+		return ChatPerson{}, err
+	}
+	body, err := c.ask(ctx, chat.ChannelID, req)
+	if err != nil {
+		return ChatPerson{}, err
+	}
+	return a.Person(body)
+}
+
+func (c *Chats) chatCredentials(ctx context.Context, chat db.ClaimChatReadRow) (Credentials, error) {
+	if chat.BotID == nil {
+		return nil, errors.New("the bot that worked in the chat is gone")
+	}
+	return c.credentials(ctx, chat.TeamID, *chat.BotID, chat.Provider)
 }
 
 // ask posts req and keeps its answer for the provider to read: a refusal too,

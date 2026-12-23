@@ -9,12 +9,12 @@ import { toneOf } from "@/components/status";
 import { moveFocusTo } from "@/lib/focus";
 import { absoluteTime, plural } from "@/lib/format";
 import { markFound } from "@/lib/found";
-import { type CameFrom, type HandedPost, type Mark, markOf } from "@/lib/handovers";
+import { type CameFrom, type HandedPost, handsOver, type Mark, markOf } from "@/lib/handovers";
 import { cn } from "@/lib/utils";
 import { runStatusWord } from "@/lib/waiting";
 
 /**
- * What became of each agent a reply named, under the reply. `statusOf` is a
+ * What became of each agent or person a reply called on, under the reply. `statusOf` is a
  * run's status where the page follows it live, ahead of the last read.
  */
 export function HandoverMarks({
@@ -29,9 +29,15 @@ export function HandoverMarks({
   statusOf?: (runId: string) => string | undefined;
 }) {
   return (
-    <ul aria-label="Handed over" className="mt-1.5 flex flex-wrap items-start gap-x-4 gap-y-1">
+    <ul
+      aria-label={handsOver(post) ? "Handed over" : "Called on"}
+      className="mt-1.5 flex flex-wrap items-start gap-x-4 gap-y-1"
+    >
       {post.names.map((n) => (
-        <li key={`${n.handoverId ?? "mention"}:${n.to}`} className="min-w-0 max-w-full">
+        <li
+          key={`${n.handoverId ?? (n.person ? "person" : "mention")}:${n.to}`}
+          className="min-w-0 max-w-full"
+        >
           <MarkView mark={markOf(n, known)} sessionId={sessionId} statusOf={statusOf} />
         </li>
       ))}
@@ -50,7 +56,11 @@ function MarkView({
 }) {
   const runId = mark.kind === "started" || mark.kind === "joined" ? mark.runId : null;
   const Icon =
-    mark.kind === "refused" ? Info : mark.kind === "mentioned" ? AtSign : ArrowRightToLine;
+    mark.kind === "refused" || mark.kind === "untold"
+      ? Info
+      : mark.kind === "mentioned" || mark.kind === "notified"
+        ? AtSign
+        : ArrowRightToLine;
   const inside = (
     <>
       <Icon aria-hidden className="mt-px size-3.5 shrink-0" />
@@ -100,6 +110,10 @@ function markWords(m: Mark, statusOf?: (runId: string) => string | undefined): R
       return `${m.to} did not take this up${because(m.reason)}`;
     case "mentioned":
       return `Mentioned ${m.to}, not handed over${because(m.reason)}`;
+    case "untold":
+      return `Mentioned ${m.to}${because(m.reason)}`;
+    case "notified":
+      return `Notified ${m.to}${because(m.reason)}`;
   }
 }
 

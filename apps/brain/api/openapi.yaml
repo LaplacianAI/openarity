@@ -8349,7 +8349,7 @@ components:
     SessionEventCustom:
       type: object
       description: |
-        The data of a `custom` frame on a session's stream. An event the catalog has no kind for, named by the kind the run recorded: `delegated`, `plan`, `wrap_up` and the like. A delegate started in the background is a `delegated` whose value has `background: true`; a reply that handed work to other agents is `handed` (`tool_call_id`, the reply's; `handed`, one for each name, with `to`, `state` (`pending` for handed over, `mentioned` for not), `reason`, `hop`, `limit` and `handover_id`); a parent reading its report is `reported` (`run_id`, `agent`, `call_id`); and a request a run in the background put to the person is `approval_prompted` on the top-level run (`approval_id`, `run`, `agent`, `tool`, `code`).
+        The data of a `custom` frame on a session's stream. An event the catalog has no kind for, named by the kind the run recorded: `delegated`, `plan`, `wrap_up` and the like. A delegate started in the background is a `delegated` whose value has `background: true`; a reply that handed work to other agents is `handed` (`tool_call_id`, the reply's; `handed`, one for each name, with `to`, `state` (`pending` for handed over; `notified` for a person, or a bot that is no agent of the team's, whom the platform tells of the mention; `mentioned` for neither), `person` (true for one called on as a person or such a bot), `reason` (why it was only mentioned, or what may keep the answer of one notified from coming), `hop`, `limit` and `handover_id`); a parent reading its report is `reported` (`run_id`, `agent`, `call_id`); and a request a run in the background put to the person is `approval_prompted` on the top-level run (`approval_id`, `run`, `agent`, `tool`, `code`).
       required: [name]
       properties:
         at:
@@ -9175,7 +9175,7 @@ components:
         name:
           type: string
           maxLength: 200
-          description: Unique within the team, case-insensitively. 200 characters at most (not bytes), with no control characters or line breaks and no space at either end
+          description: Unique within the team, case-insensitively. 200 characters at most (not bytes), with no control characters or line breaks and no space at either end. Not one ending in "(person)" or "(bot)", which is how an agent is told of the people and bots in its chat
           examples: ["triage"]
         description:
           type: string

@@ -233,6 +233,54 @@ type PresenceAsker interface {
 	InChat(body []byte) (bool, error)
 }
 
+// ChatNamer is a provider whose conversations are in chats people share, so
+// the brain keeps who is in each: a Slack thread is in its channel, a
+// Telegram topic in its group. ChatOf is the chat a group's or a thread's
+// conversation is in.
+type ChatNamer interface {
+	ChatOf(conversation string) string
+}
+
+// ChatPerson is one person or bot in a chat, as its platform says. Ref is
+// their account, the same as Author.Ref on what they write; MentionRef what a
+// mention names them by where that is not Ref. Named is whether the answer
+// said who they are, and not only that they are there. Gone is an account no
+// longer in use.
+type ChatPerson struct {
+	Ref        string
+	MentionRef string
+	Name       string
+	Title      string
+	Bot        bool
+	Named      bool
+	Gone       bool
+}
+
+// PeopleLister asks the platform who is in a chat, as a bot in it: Slack's
+// conversations.members, Telegram's getChatAdministrators. Pure like Reply.
+// People reads the answer: everyone is whether it listed all of them.
+type PeopleLister interface {
+	ChatNamer
+	PeopleRequest(creds Credentials, chat string) (OutboundRequest, error)
+	People(body []byte) (people []ChatPerson, everyone bool, err error)
+}
+
+// PersonAsker asks the platform who one account is, for a PeopleLister whose
+// list gives accounts alone: Slack's users.info. Pure like Reply.
+type PersonAsker interface {
+	PersonRequest(creds Credentials, ref string) (OutboundRequest, error)
+	Person(body []byte) (ChatPerson, error)
+}
+
+// AnswersUnnamed is a provider where someone an agent asked in a thread
+// answers it with their next message there, naming nobody (Receiver.wasAsked): Slack.
+// Not one where a reply to the agent's message reaches it already, or whose
+// group is one long conversation, where the next message may be about
+// anything.
+type AnswersUnnamed interface {
+	AnswersUnnamed()
+}
+
 // A PlatformChannel is a channel as its platform lists it.
 type PlatformChannel struct {
 	Ref     string
@@ -469,6 +517,10 @@ type Registry struct {
 	listers   map[string]ChannelLister
 	editors   map[string]StatusEditor
 	handovers map[string]Handover
+	chats     map[string]ChatNamer
+	people    map[string]PeopleLister
+	persons   map[string]PersonAsker
+	unnamed   map[string]bool
 }
 
 func NewRegistry(providers ...Provider) (Registry, error) {
@@ -478,6 +530,7 @@ func NewRegistry(providers ...Provider) (Registry, error) {
 		sockets: map[string]bool{}, issuers: map[string]bool{},
 		directs: map[string]DirectOpener{}, finders: map[string]ChannelFinder{}, presences: map[string]PresenceAsker{}, listers: map[string]ChannelLister{},
 		editors: map[string]StatusEditor{}, handovers: map[string]Handover{DashboardProvider: DashboardHandover{}},
+		chats: map[string]ChatNamer{}, people: map[string]PeopleLister{}, persons: map[string]PersonAsker{}, unnamed: map[string]bool{},
 	}
 	for _, p := range providers {
 		name := p.Name()
@@ -559,6 +612,18 @@ func NewRegistry(providers ...Provider) (Registry, error) {
 		}
 		if h, ok := p.(Handover); ok {
 			reg.handovers[name] = h
+		}
+		if c, ok := p.(ChatNamer); ok {
+			reg.chats[name] = c
+		}
+		if l, ok := p.(PeopleLister); ok {
+			reg.people[name] = l
+		}
+		if a, ok := p.(PersonAsker); ok {
+			reg.persons[name] = a
+		}
+		if _, ok := p.(AnswersUnnamed); ok {
+			reg.unnamed[name] = true
 		}
 		if s, ok := p.(Setup); ok {
 			for _, k := range s.Supplied() {
@@ -642,6 +707,25 @@ func (r Registry) ChannelLister(name string) (ChannelLister, bool) {
 	l, ok := r.listers[name]
 	return l, ok
 }
+
+// ChatOf is the chat people share that a conversation of kind kind is in, or
+// "" for none: a direct chat, or a provider whose conversations are in none.
+func (r Registry) ChatOf(name string, kind SessionKind, conversation string) string {
+	c, ok := r.chats[name]
+	if !ok || kind == SessionDirect {
+		return ""
+	}
+	return c.ChatOf(conversation)
+}
+
+// PeopleListers is every provider that lists who is in a chat, sorted.
+func (r Registry) PeopleListers() []string {
+	return slices.Sorted(maps.Keys(r.people))
+}
+
+// AnswersUnnamed is whether someone asked in a thread of the named
+// provider's answers with their next message there.
+func (r Registry) AnswersUnnamed(name string) bool { return r.unnamed[name] }
 
 // TakesReplyURL is whether the named provider's channels say where replies go.
 func (r Registry) TakesReplyURL(name string) bool { return r.toURL[name] }

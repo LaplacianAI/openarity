@@ -27,6 +27,14 @@ type fakeSenders struct {
 	noted    []db.NoteWaitingSenderParams
 	noteErr  error
 	ours     map[string]bool
+
+	// seen is who wrote in a chat, and seeErr fails keeping it. asks is who
+	// was asked.
+	seen     []db.SeeChatPersonParams
+	seeErr   error
+	asks     map[string]bool
+	askErr   error
+	askSpent []db.SpendAskParams
 }
 
 func newFakeSenders() *fakeSenders {
@@ -66,6 +74,19 @@ func (f *fakeSenders) NoteWaitingSender(_ context.Context, arg db.NoteWaitingSen
 // IsChannelBot: refs in ours are the channel's own bots.
 func (f *fakeSenders) IsChannelBot(_ context.Context, arg db.IsChannelBotParams) (bool, error) {
 	return f.ours[arg.Ref], nil
+}
+
+func (f *fakeSenders) SeeChatPerson(_ context.Context, arg db.SeeChatPersonParams) error {
+	f.seen = append(f.seen, arg)
+	return f.seeErr
+}
+
+func (f *fakeSenders) SpendAsk(_ context.Context, arg db.SpendAskParams) (int64, error) {
+	f.askSpent = append(f.askSpent, arg)
+	if f.askErr != nil || !f.asks[arg.SenderRef] {
+		return 0, f.askErr
+	}
+	return 1, nil
 }
 
 func message(ref, name string) Inbound {

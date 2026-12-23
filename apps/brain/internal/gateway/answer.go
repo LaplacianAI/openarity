@@ -262,11 +262,15 @@ func asksUs(ch Channel, s db.Session, m Delivery) bool {
 // outside where the channel answers. Inside it, a channel with a
 // trigger word is asked by a message holding the word, in a direct chat or a
 // group alike; one without is asked by every direct message and a group
-// message that mentions us. The one rule for starting a run, steering one,
-// queueing a stranger and telling them so.
+// message that mentions us, or answers what our agent asked its author. The
+// one rule for starting a run, steering one, queueing a stranger and telling
+// them so.
 func addressed(a Answering, kind SessionKind, in Inbound) bool {
 	if !answersHere(a, kind, in) {
 		return false
+	}
+	if in.Asked {
+		return true
 	}
 	if in.ToSelf {
 		// A word, once set, applies, so notes to self stay notes.

@@ -15,11 +15,11 @@ import (
 // HandoverDecider is how a reply hands work to other agents of the team in its
 // conversation (gateway.DecideHandovers): each name in its hand_to decided, the
 // hand-overs written for the gateway's job, and its mentions written as its
-// channel writes them. It also says who can take work from a run where it
+// channel writes them. It also says who can be called on from a run where it
 // answers, by the same rules (takers.go).
 type HandoverDecider interface {
 	DecideHandovers(ctx context.Context, runID uuid.UUID, seq int32, text string, names []string) (gateway.HandoverDecision, error)
-	Takers(ctx context.Context, runID uuid.UUID, most int32) (gateway.Takers, error)
+	Takers(ctx context.Context, runID uuid.UUID, agents, people int32) (gateway.Takers, error)
 	TakerIDs(ctx context.Context, runID uuid.UUID) ([]uuid.UUID, error)
 }
 
@@ -82,8 +82,14 @@ func handoverLines(handed []gateway.HandoverOutcome) string {
 	var b strings.Builder
 	for _, h := range handed {
 		b.WriteString(" ")
-		switch h.State {
-		case gateway.OutcomePending:
+		switch {
+		case h.State == gateway.OutcomeNotified && h.Reason == "":
+			fmt.Fprintf(&b, "%s is notified. Do not wait: an answer comes here as a message.", h.To)
+		case h.State == gateway.OutcomeNotified:
+			fmt.Fprintf(&b, "%s is notified, but %s. Do not wait for an answer.", h.To, h.Reason)
+		case h.Person:
+			fmt.Fprintf(&b, "%s was mentioned, but %s.", h.To, h.Reason)
+		case h.State == gateway.OutcomePending:
 			fmt.Fprintf(&b, "Handed to %s (hand-over %d of %d); it answers in this chat.", h.To, h.Hop, h.Limit)
 		default:
 			fmt.Fprintf(&b, "%s was mentioned, not handed over: %s.", h.To, h.Reason)

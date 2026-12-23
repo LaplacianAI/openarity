@@ -451,7 +451,10 @@ export const INTERACTIVITY = "/interactivity";
  * reads the messages it is sent and the channels it is in, answers, and
  * reads the files people share, with Interactivity on for the buttons under
  * an approval. It may also message a person directly and list the channels,
- * for a schedule that answers its maker or posts in a channel. Slack will not
+ * for a schedule that answers its maker or posts in a channel, and read the
+ * names of the people in a channel. mpim:read is left out: it is needed only
+ * in group messages, where an agent then knows those who have written, and a
+ * team that wants more there adds it to its app (the docs say so). Slack will not
  * take events without a Request URL, and the real ones exist only once the
  * bot does, so the manifest holds placeholders the person replaces as the
  * last step.
@@ -486,6 +489,7 @@ export function slackManifestURL(appName: string): string {
           "im:write",
           "channels:read",
           "groups:read",
+          "users:read",
         ],
       },
     },

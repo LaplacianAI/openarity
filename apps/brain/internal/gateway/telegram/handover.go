@@ -23,14 +23,24 @@ func (provider) CanHandTo(kind gateway.SessionKind, bot *gateway.HandoverBot) (b
 var username = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]{4,31}$`)
 
 // Mention is a bot by its @username, which Telegram links and the bot is
-// sent. A person's account is their numeric id, which only a message entity
-// can mention, so a person is their plain name.
+// sent, and a person by a link to their account, which notifies them whether
+// or not they have a username. A ref that is neither is the plain name.
 func (provider) Mention(m gateway.OutMention) string {
-	if m.Kind == gateway.MentionBot && username.MatchString(m.Ref) {
+	switch {
+	case m.Kind == gateway.MentionBot && username.MatchString(m.Ref):
 		return "@" + m.Ref
+	case m.Kind == gateway.MentionPerson && account.MatchString(m.Ref):
+		return "[" + linkText.Replace(m.Name) + "](tg://user?id=" + m.Ref + ")"
 	}
 	return m.Plain()
 }
+
+// account is a person's numeric id, and linkText a name kept from ending the
+// link's text or being drawn as anything but itself.
+var (
+	account  = regexp.MustCompile(`^[1-9][0-9]{0,18}$`)
+	linkText = strings.NewReplacer(`\`, `\\`, "[", `\[`, "]", `\]`, "*", `\*`, "_", `\_`, "`", "\\`", "~", `\~`, "|", `\|`, "<", "")
+)
 
 type chatMember struct {
 	ChatID int64 `json:"chat_id"`

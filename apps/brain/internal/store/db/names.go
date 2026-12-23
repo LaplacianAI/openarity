@@ -1,6 +1,7 @@
 package db
 
 import (
+	"fmt"
 	"strings"
 	"unicode"
 
@@ -177,7 +178,39 @@ func Blank(text string) bool {
 // written; only what a name is compared or checked as leaves them out.
 func Invisible(r rune) bool {
 	return unicode.Is(unicode.Cf, r) || unicode.Is(unicode.Variation_Selector, r) ||
-		unicode.Is(unicode.Other_Default_Ignorable_Code_Point, r) || r == '⠀'
+		unicode.Is(unicode.Other_Default_Ignorable_Code_Point, r) || unicode.Is(braille, r)
+}
+
+// braille is the blank Braille pattern, which draws as a space.
+var braille = &unicode.RangeTable{R16: []unicode.Range16{{Lo: 0x2800, Hi: 0x2800, Stride: 1}}}
+
+// UnreadChars is, as a bracket of a Postgres regular expression, the
+// characters a name is compared without: what Invisible says shows as nothing,
+// spaces, and control characters but NUL, which Postgres holds none of.
+var UnreadChars = bracket(unicode.Cf, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point,
+	braille, unicode.White_Space, unicode.Cc)
+
+// bracket is a regular expression's bracket of the characters in tables.
+func bracket(tables ...*unicode.RangeTable) string {
+	var b strings.Builder
+	add := func(lo, hi, stride uint32) {
+		if stride != 1 {
+			for r := lo; r <= hi; r += stride {
+				fmt.Fprintf(&b, `\U%08x`, r)
+			}
+			return
+		}
+		fmt.Fprintf(&b, `\U%08x-\U%08x`, max(lo, 1), hi)
+	}
+	for _, t := range tables {
+		for _, r := range t.R16 {
+			add(uint32(r.Lo), uint32(r.Hi), uint32(r.Stride))
+		}
+		for _, r := range t.R32 {
+			add(r.Lo, r.Hi, r.Stride)
+		}
+	}
+	return "[" + b.String() + "]"
 }
 
 // OneLine is text on one line, as a name or a file's name is shown in a line

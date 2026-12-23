@@ -78,6 +78,18 @@ func (r *reads) ChainHandovers(context.Context, uuid.UUID) (db.ChainHandoversRow
 
 func (r *reads) ChainSpent(context.Context, uuid.UUID) (int64, error) { return r.spent, nil }
 
+func (r *reads) ChatPeople(context.Context, db.ChatPeopleParams) ([]db.ChatPeopleRow, error) {
+	return nil, nil
+}
+
+func (r *reads) ChatReadAll(context.Context, db.ChatReadAllParams) (bool, error) {
+	return false, pgx.ErrNoRows
+}
+
+func (r *reads) PeopleNamed(context.Context, db.PeopleNamedParams) ([]db.PeopleNamedRow, error) {
+	return nil, nil
+}
+
 type askerFunc func(ctx context.Context, bot uuid.UUID) (bool, error)
 
 func (f askerFunc) InChat(ctx context.Context, _, _, bot uuid.UUID, _, _ string) (bool, error) {

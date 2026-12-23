@@ -129,6 +129,16 @@ type ApprovalRule struct {
 	CreatedAt    time.Time
 }
 
+type AskedPerson struct {
+	SessionID  uuid.UUID
+	BotID      uuid.UUID
+	SenderRef  string
+	RunID      uuid.UUID
+	EventSeq   int32
+	AskedAt    time.Time
+	AnsweredBy *string
+}
+
 type Attachment struct {
 	ID         uuid.UUID
 	MessageID  *uuid.UUID
@@ -190,6 +200,35 @@ type ChannelSender struct {
 	SenderRef string
 	UserID    uuid.UUID
 	CreatedAt time.Time
+}
+
+type Chat struct {
+	ID          uuid.UUID
+	TeamID      uuid.UUID
+	ChannelID   uuid.UUID
+	ProviderRef string
+	BotID       *uuid.UUID
+	Wanted      bool
+	NextRead    time.Time
+	ReadAt      *time.Time
+	ReadAll     bool
+	CreatedAt   time.Time
+}
+
+type ChatPerson struct {
+	ID         uuid.UUID
+	ChatID     uuid.UUID
+	SenderRef  string
+	MentionRef *string
+	Name       string
+	Title      string
+	IsBot      bool
+	WroteAt    *time.Time
+	NamedAt    *time.Time
+	UnnamedAt  *time.Time
+	LeftAt     *time.Time
+	Gone       bool
+	CreatedAt  time.Time
 }
 
 type CodeCall struct {
