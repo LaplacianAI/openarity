@@ -15,14 +15,20 @@ const (
 	channelContinuations = 3
 )
 
-// conversation is a top-level run's first message before the date: for a
+// conversation is a top-level run's first message after the date: for a
 // channel's run the word its channel answers to, then its catch-up (who is
 // here and what was said since its agent last worked in the conversation),
-// then the new message. Its agent's earlier work, the tool calls and answers,
-// is in the transcript the run continues; the catch-up is what it has not
-// seen, people's messages and other agents' posts. A delegate gets none: its
-// brief is its input.
-func (e *Executor) conversation(ctx context.Context, row db.Run) (string, error) {
+// then the new message, and last who can take work there, when that is news
+// to its agent (takers.go). Its agent's earlier work, the tool calls and
+// answers, is in earlier, the transcript the run continues; the catch-up is
+// what it has not seen, people's messages and other agents' posts. A delegate
+// gets none: its brief is its input.
+//
+// Who can take work is after the message, as what reads only the start of a
+// turn (the tools picked for it, the opening line's history) must find what
+// was asked there. A read of it that fails is logged and the run goes on
+// without: it only advises, and a hand-over is decided on its own.
+func (e *Executor) conversation(ctx context.Context, row db.Run, takers takerSource, earlier []agent.Message) (string, error) {
 	if !isTopLevel(row) {
 		return row.Input, nil
 	}
@@ -38,10 +44,20 @@ func (e *Executor) conversation(ctx context.Context, row db.Run) (string, error)
 		}
 		called = calledBy(word)
 	}
-	if said == "" {
+	list, err := takers.news(ctx, earlier)
+	if err != nil {
+		e.logger.WarnContext(ctx, "who can take work could not be read; the run is not told", "run", row.ID, "err", err)
+	}
+	if said == "" && list == "" {
 		return called + row.Input, nil
 	}
-	return called + said + "\nThe new message:\n\n" + row.Input, nil
+	if said != "" {
+		said += "\n"
+	}
+	if list != "" {
+		list = "\n\n" + list
+	}
+	return called + said + "The new message:\n\n" + row.Input + list, nil
 }
 
 // calledBy tells a run the word its channel answers to. Without it a model

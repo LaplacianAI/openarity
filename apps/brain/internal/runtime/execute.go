@@ -552,7 +552,7 @@ func (e *Executor) run(ctx context.Context, row db.Run, l Lineage,
 	defer leave()
 	built.Spec = withOpeningLine(built.Spec, nudger)
 
-	resuming, msgs, err := e.begin(ctx, row, msgs)
+	resuming, msgs, err := e.begin(ctx, row, built.takers, msgs)
 	if err != nil {
 		return "", "", err
 	}

@@ -842,6 +842,29 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   mention's name is checked as, a number or `you`, ignores what shows as
   nothing.
 
+- **An agent is told who can take work, and chooses.** A run that can hand
+  work over is told, after its message, the agents that can take it in its
+  chat, each with its description (`runtime/takers.go`), also when nothing was
+  said before; `graph` marks each agent with how it is given work. Before
+  this a vague request was delegated or done alone, as `hand_to` took a name
+  nothing had told the agent. The list is in the input, never the system
+  prompt, which stays cacheable, and after the message, since the tools picked
+  for a turn and the opening line's history read only its start. It stays in
+  the transcript, so it is said again only when it changed, after a
+  compaction, or to say that nobody can take work now. It goes by the same
+  rules a hand-over is decided by, the channel's own `CanHandTo` and the
+  chain's checks (`gateway/handovertakers.go`); the platform is not asked for
+  it, which would slow every message, so a bot not on record is marked, and
+  may still be refused when it is handed to. A name in `hand_to` is matched as
+  the agent is shown too. A list that cannot be read is logged and left out: it
+  only advises. `graph` finds any agent that can take work, also for one whose
+  delegation is `none` or `listed`, and through a skill or tool it holds with
+  `hops`: they are its own team's, in its chat, and delegating to them is still
+  refused. The builder is told of nobody: it proposes, and hands nothing over.
+  A custom channel gets no list: its messages are mostly an automation's,
+  which wants one finished answer.
+  Rejected: a required reason on every `delegate`, refused when the agent is
+  in the chat, which takes the choice from the agent.
 - **A new run clears the earlier runs' tool results from its view.** Before
   its place, a run writes a clearing mark (`agent.ClearingFor`) when an
   earlier run left a tool result over 1 KiB, a skill's excepted: those

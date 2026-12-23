@@ -48,7 +48,7 @@ func TestAChannelRunIsToldWhatItIsCalled(t *testing.T) {
 
 	s, row := channelRun(t, "final")
 	e := &Executor{store: s, logger: quietLogger()}
-	plain, err := e.conversation(t.Context(), row)
+	plain, err := e.conversation(t.Context(), row, takerSource{}, nil)
 	if err != nil {
 		t.Fatalf("conversation: %v", err)
 	}
@@ -68,7 +68,7 @@ func TestAChannelRunIsToldWhatItIsCalled(t *testing.T) {
 		ON CONFLICT (id) DO UPDATE SET trigger_word = EXCLUDED.trigger_word`, row.SessionID); err != nil || tag.RowsAffected() != 1 {
 		t.Fatalf("giving the channel's bot its word: %v (%d rows)", err, tag.RowsAffected())
 	}
-	got, err := e.conversation(t.Context(), row)
+	got, err := e.conversation(t.Context(), row, takerSource{}, nil)
 	if err != nil {
 		t.Fatalf("conversation: %v", err)
 	}
@@ -116,7 +116,7 @@ func TestAChannelRunIsCaughtUpAndADelegateIsNot(t *testing.T) {
 	}
 
 	e := &Executor{store: s, logger: quietLogger()}
-	got, err := e.conversation(t.Context(), row)
+	got, err := e.conversation(t.Context(), row, takerSource{}, nil)
 	if err != nil {
 		t.Fatalf("conversation: %v", err)
 	}
@@ -139,7 +139,7 @@ func TestAChannelRunIsCaughtUpAndADelegateIsNot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, err := e.conversation(t.Context(), delegate); err != nil || got != delegate.Input {
+	if got, err := e.conversation(t.Context(), delegate, takerSource{}, nil); err != nil || got != delegate.Input {
 		t.Errorf("a delegate's input = %q, %v; want its brief alone", got, err)
 	}
 }

@@ -28,6 +28,7 @@ const MaxMentionNames = 20
 type HandoverReads interface {
 	HandoverContext(ctx context.Context, arg db.HandoverContextParams) (db.HandoverContextRow, error)
 	HandoverAgent(ctx context.Context, arg db.HandoverAgentParams) (db.HandoverAgentRow, error)
+	HandoverAgentNames(ctx context.Context, teamID uuid.UUID) ([]db.HandoverAgentNamesRow, error)
 	HandoverAgentBot(ctx context.Context, arg db.HandoverAgentBotParams) (db.HandoverAgentBotRow, error)
 	ChainHandovers(ctx context.Context, chainID uuid.UUID) (db.ChainHandoversRow, error)
 	ChainSpent(ctx context.Context, chainID uuid.UUID) (int64, error)
@@ -94,10 +95,15 @@ type HandoverDecision struct {
 // transaction to ask a platform, then decided in one of its own.
 type HandoverDecideStore interface {
 	HandoverReads
+	// HandoverCandidates and HandoverCandidateIDs are who can take work in a
+	// conversation (Takers).
+	HandoverCandidates(ctx context.Context, arg db.HandoverCandidatesParams) ([]db.HandoverCandidatesRow, error)
+	HandoverCandidateIDs(ctx context.Context, arg db.HandoverCandidateIDsParams) ([]uuid.UUID, error)
 	InDecideTx(ctx context.Context, fn func(DecideQueries) error) error
 }
 
-// HandoverDecider decides the hand-overs of agents' posts.
+// HandoverDecider decides the hand-overs of agents' posts, and says who can
+// take one.
 type HandoverDecider struct {
 	logger *slog.Logger
 	store  HandoverDecideStore
@@ -152,8 +158,11 @@ func decideHandovers(
 		return HandoverDecision{}, err
 	}
 	ho, channel := handoverOf(reg, c)
-	d := &decider{q: q, ho: ho, c: c, channel: channel, runID: runID, seq: seq, text: text, presence: presence, names: map[string]*named{}}
-	hand, past, empty := uniqueNames(names)
+	d := &decider{q: q, ho: ho, c: c, channel: channel, runID: runID, seq: seq, text: text, presence: presence, names: newNameReader(q, c, channel)}
+	hand, past, empty, err := d.names.handTo(ctx, names)
+	if err != nil {
+		return HandoverDecision{}, err
+	}
 	mentions := map[string]string{}
 	if channel != uuid.Nil {
 		for _, name := range mentionNames(hand, AtNames(text)) {
@@ -164,11 +173,6 @@ func decideHandovers(
 			if written != "" {
 				mentions[strings.ToLower(name)] = written
 			}
-		}
-	}
-	for _, name := range hand {
-		if _, err := d.lookup(ctx, name); err != nil {
-			return HandoverDecision{}, err
 		}
 	}
 
@@ -231,15 +235,17 @@ type decider struct {
 	text    string
 	// presence is what the platform said of bots not on record here.
 	presence Presence
-	names    map[string]*named
+	names    *nameReader
 	chain    *chainState
 }
 
 // named is what a name is in the team: its agent, and the agent's bot on
-// this channel; nil for none.
+// this channel; nil for none. shared is a name more than one agent is shown
+// as, and none is written as: it is no one's.
 type named struct {
-	agent *db.HandoverAgentRow
-	bot   *db.HandoverAgentBotRow
+	agent  *db.HandoverAgentRow
+	bot    *db.HandoverAgentBotRow
+	shared bool
 }
 
 // chainState is the chain a post hands over in, read once and counted as
@@ -275,53 +281,17 @@ func mentioned(to, why string) HandoverOutcome {
 	return HandoverOutcome{To: to, State: OutcomeMentioned, Reason: why}
 }
 
-// lookup is name as the team knows it, read once a post however often the
-// post names it.
-func (d *decider) lookup(ctx context.Context, name string) (*named, error) {
-	k := strings.ToLower(name)
-	if n, ok := d.names[k]; ok {
-		return n, nil
-	}
-	n, err := lookupNamed(ctx, d.q, d.c, d.channel, name)
-	if err != nil {
-		return nil, err
-	}
-	d.names[k] = n
-	return n, nil
-}
-
-// lookupNamed is name in the run's team, with its agent's bot on channel.
-func lookupNamed(ctx context.Context, q HandoverReads, c db.HandoverContextRow, channel uuid.UUID, name string) (*named, error) {
-	n := &named{}
-	switch a, err := q.HandoverAgent(ctx, db.HandoverAgentParams{TeamID: c.TeamID, Name: name}); {
-	case errors.Is(err, pgx.ErrNoRows):
-	case err != nil:
-		return nil, fmt.Errorf("find agent %q: %w", name, err)
-	default:
-		n.agent = &a
-		if channel != uuid.Nil {
-			switch b, err := q.HandoverAgentBot(ctx, db.HandoverAgentBotParams{
-				SessionID: c.SessionID, ChannelID: channel, AgentID: a.ID,
-			}); {
-			case errors.Is(err, pgx.ErrNoRows):
-			case err != nil:
-				return nil, fmt.Errorf("find %s's bot: %w", a.Name, err)
-			default:
-				n.bot = &b
-			}
-		}
-	}
-	return n, nil
-}
-
 // decide is one name of hand_to: handed over, or a mention and why.
 func (d *decider) decide(ctx context.Context, name string) (HandoverOutcome, error) {
 	if !d.c.Handovers {
 		return mentioned(name, "hand-overs are off for this team"), nil
 	}
-	n, err := d.lookup(ctx, name)
+	n, err := d.names.lookup(ctx, name)
 	if err != nil {
 		return HandoverOutcome{}, err
+	}
+	if n.shared {
+		return mentioned(name, fmt.Sprintf("more than one agent of this team is shown as %q, so it names none of them until one is renamed", name)), nil
 	}
 	if n.agent == nil {
 		return mentioned(name, fmt.Sprintf("%q is not an agent of this team", name)), nil

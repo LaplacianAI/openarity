@@ -15,9 +15,12 @@ import (
 // HandoverDecider is how a reply hands work to other agents of the team in its
 // conversation (gateway.DecideHandovers): each name in its hand_to decided, the
 // hand-overs written for the gateway's job, and its mentions written as its
-// channel writes them.
+// channel writes them. It also says who can take work from a run where it
+// answers, by the same rules (takers.go).
 type HandoverDecider interface {
 	DecideHandovers(ctx context.Context, runID uuid.UUID, seq int32, text string, names []string) (gateway.HandoverDecision, error)
+	Takers(ctx context.Context, runID uuid.UUID, most int32) (gateway.Takers, error)
+	TakerIDs(ctx context.Context, runID uuid.UUID) ([]uuid.UUID, error)
 }
 
 // WithHandovers has a reply's hand_to handed over through h. Without it a

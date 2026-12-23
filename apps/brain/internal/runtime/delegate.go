@@ -44,7 +44,9 @@ const delegateDescription = "Hand a task to another agent in your team and wait 
 // rootDelegateDescription is a root's, which may also hand work to the
 // background.
 const rootDelegateDescription = "Hand a task to another agent in your team and wait for its report, or, " +
-	"with background, carry on while it works and read its report when it comes. " + delegateHow
+	"with background, carry on while it works and read its report when it comes. " +
+	"When the agent should answer the person itself, and your input or graph says it can take work in this " +
+	"chat, hand it over with reply's hand_to instead. " + delegateHow
 
 var delegateSchema = json.RawMessage(`{
   "type": "object",
