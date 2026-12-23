@@ -4,16 +4,21 @@
 package words
 
 import (
-	"regexp"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"golang.org/x/text/unicode/norm"
 )
 
-var word = regexp.MustCompile(`[\p{L}\p{N}']+`)
+// ofWord is what a word is made of: letters, the marks written on them, and
+// digits. Without its marks சென்னை would be four words.
+func ofWord(r rune) bool { return r == '\'' || unicode.In(r, unicode.L, unicode.M, unicode.N) }
 
 // small are words that say nothing of what is meant. smallStems are the stems
 // of the longer ones, so that "opened" is as small as "open"; a short one
-// counts only as it is, for "news" is no "new" and a "note" no "not".
+// counts only as it is, for "news" is no "new".
 var (
 	small = strings.Fields(`
 	a an the this that these those it its i me my you your we our he she they
@@ -25,8 +30,22 @@ var (
 	smallStems = stemsOf(slices.DeleteFunc(slices.Clone(small), func(w string) bool { return len(w) <= 3 }))
 )
 
-// Of is the words of a text, in small letters.
-func Of(s string) []string { return word.FindAllString(strings.ToLower(s), -1) }
+// Small is whether a word says nothing of what is meant.
+func Small(w string) bool {
+	return slices.Contains(small, w) || smallStems[Stem(w)]
+}
+
+// Fold is a text as it is compared: in small letters, each written in one way,
+// with one space between words. The é of a file's name on a Mac is an e and a
+// mark, and the one a person types is a letter.
+func Fold(s string) string {
+	return strings.ToLower(norm.NFC.String(strings.Join(strings.Fields(s), " ")))
+}
+
+// Of is the words of a text, folded.
+func Of(s string) []string {
+	return strings.FieldsFunc(Fold(s), func(r rune) bool { return !ofWord(r) })
+}
 
 // Plain is a text without the signs and spaces around it.
 func Plain(s string) string { return strings.Trim(strings.TrimSpace(s), " .!?,…") }
@@ -37,38 +56,47 @@ func Same(a, b string) bool {
 	return strings.Join(strings.Fields(a), " ") == strings.Join(strings.Fields(b), " ")
 }
 
-// Stem is what a word shares with its other forms: "files", "filed" and
-// "file", "passes" and "pass", "categories" and "category". It is for
-// comparing, and often no word itself.
+// singular are words that end as a plural does. Each without its s is another
+// word, or none.
+var singular = strings.Fields("news lens canvas always series species")
+
+func ends(w string, with ...string) bool {
+	return slices.ContainsFunc(with, func(end string) bool { return strings.HasSuffix(w, end) })
+}
+
+// Stem is what a word shares with its other forms: "files" and "file",
+// "passed" and "pass", "categories" and "category". It is for comparing, and
+// often no word itself. A short word keeps its ending, or "note" would be
+// "not"; so some forms of it are missed, which is better than another word
+// taken for it.
 func Stem(w string) string {
 	w = strings.TrimSuffix(w, "'s")
-	drop := func(end string) bool {
+	drop := func(end string, leaves int) bool {
 		short, ok := strings.CutSuffix(w, end)
-		if ok = ok && len(short) >= 3; ok {
+		if ok = ok && utf8.RuneCountInString(short) >= leaves; ok {
 			w = short
 		}
 		return ok
 	}
 	switch {
-	case hissing.MatchString(w):
-		drop("es")
-	case !singular.MatchString(w):
-		drop("s")
+	case slices.Contains(singular, w):
+		return w
+	case ends(w, "sses", "uses", "xes", "zzes", "ches", "shes"):
+		drop("es", 3)
+	case !ends(w, "ss", "us", "is"):
+		drop("s", 3)
 	}
-	_ = drop("ing") || drop("ed")
-	if !drop("e") && drop("y") {
+	_ = drop("ing", 4) || drop("ed", 4)
+	if !drop("e", 4) && drop("y", 3) {
 		w += "i"
 	}
 	return w
 }
 
-var (
-	hissing  = regexp.MustCompile(`(?:ss|x|zz|ch|sh)es$`)
-	singular = regexp.MustCompile(`(?:ss|us|is)$`)
-)
-
-// Stems is the stems of a text's words.
-func Stems(s string) map[string]bool { return stemsOf(Of(s)) }
+// Stems is what a text can be searched by: the stems of its words. Where a
+// script leaves no space between words, it is each two letters that follow
+// one another.
+func Stems(s string) map[string]bool { return stemsOf(terms(s)) }
 
 func stemsOf(ws []string) map[string]bool {
 	out := make(map[string]bool, len(ws))
@@ -78,18 +106,36 @@ func stemsOf(ws []string) map[string]bool {
 	return out
 }
 
-// Telling is the stems of the words in a text that say what is meant, in the
-// order they come.
+// Telling is what of a text says what is meant, as Stems has it, in the order
+// it comes.
 func Telling(s string) []string {
 	var out []string
 	seen := map[string]bool{}
+	for _, w := range terms(s) {
+		if s := Stem(w); !Small(w) && !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// unspaced are the scripts that leave no space between words.
+var unspaced = []*unicode.RangeTable{
+	unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Thai, unicode.Lao, unicode.Khmer, unicode.Myanmar,
+}
+
+func terms(s string) []string {
+	var out []string
 	for _, w := range Of(s) {
-		s := Stem(w)
-		if slices.Contains(small, w) || smallStems[s] || seen[s] {
+		letters := []rune(w)
+		if len(letters) < 3 || !strings.ContainsFunc(w, func(r rune) bool { return unicode.In(r, unspaced...) }) {
+			out = append(out, w)
 			continue
 		}
-		seen[s] = true
-		out = append(out, s)
+		for i := range len(letters) - 1 {
+			out = append(out, string(letters[i:i+2]))
+		}
 	}
 	return out
 }
@@ -118,8 +164,8 @@ func Apart(a, b string) int {
 
 // Cut is a text of at most so many letters, with a sign that there was more.
 func Cut(s string, most int) string {
-	if r := []rune(s); len(r) > most {
-		return string(r[:most]) + "…"
+	if utf8.RuneCountInString(s) <= most {
+		return s
 	}
-	return s
+	return string([]rune(s)[:most]) + "…"
 }

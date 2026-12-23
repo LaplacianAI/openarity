@@ -19,10 +19,12 @@ person sees or hears is part of the design, with mock screens.
 ```text
 apps/device/
   internal/      what every system shares, in Go. It knows none of them
-    words/       what was said against what is on the screen: stems, letters apart
+    words/       what was said against what is on the screen: folded, by stems, by letters apart, in any script
     screen/      a window as items of the same kinds on every system
-      view.go      Item, View: what can be used, found by name, found again after it moved
-      list.go      a view, and an app's menus, written for an agent, with a number for each item it can use
+      view.go      Item, View: what can be used, what each item is known by (id), found again after it moved
+      name.go      byName, the one way something goes by a name: the whole of it, its start, or whole words in it
+      list.go      a view written for an agent, with a number for each item it can use; told, the only way what is on the screen is written
+      menus.go     an app's menus, told, and a command found by its path
       passages.go  the parts of a long page that fit a request
     steps/       what an agent writes: a step a line (step.go), and keys (keys.go)
   Makefile       build and code quality targets
@@ -41,14 +43,19 @@ compiler, and `depguard` refuses the import.
   `AXButton`, and a shortcut's main key is `Main`, not Command. What a system
   calls things is translated once, in its folder.
 - **What is on the screen is data, whatever it says.** Someone else wrote the
-  page or the mail. It reaches an agent quoted, so that it cannot look like a
-  line of the list or like one of its numbers (`TestAPageCannotWriteTheList`).
+  page or the mail. It reaches an agent only through `told`: quoted, on one
+  line, its brackets round, so that it cannot look like a line of the list or
+  like one of its numbers (`TestNothingOnTheScreenCanWriteTheList`).
 - **What a password field holds is never told,** and hands do not read it.
-- **Every number an agent is given has its line.** What does not fit on a list
-  is left out whole and said to be there, never cut in the middle.
-- **Never a guess.** A name that fits two items is nobody's
-  (`View.Named`), and a step that cannot be read stops the job
-  (`ErrUnclear`), since the steps after it may count on it.
+- **Every number an agent is given has its line,** and goes through
+  `List.Pick`, with the name the agent takes it for. What does not fit on a
+  list is left out whole and said to be there.
+- **When in doubt, nothing.** An item is found again only while its row says
+  the same: another row's Delete cannot be undone, and to look again costs a
+  moment. A name that fits several items gives all of them, for whoever asks
+  to tell apart. A line with a word left over is no step (`ErrUnclear`), and
+  stops the job, since the steps after it may count on it: "press 3 - do not"
+  is not a press of 3.
 - **What was said was heard by a machine.** Compare it by stems and letters
   apart (`words`), never as strings.
 - **The lines come from a model and the items from other programs.** Either may

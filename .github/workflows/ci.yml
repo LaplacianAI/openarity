@@ -614,11 +614,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # Keyed on go.mod: the module has no dependency yet, and so no go.sum.
       - uses: actions/setup-go@v7
         with:
           go-version-file: apps/device/go.mod
-          cache-dependency-path: apps/device/go.mod
+          cache-dependency-path: apps/device/go.sum
 
       - name: Install tools
         run: |

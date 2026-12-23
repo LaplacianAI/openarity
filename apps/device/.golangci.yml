@@ -38,7 +38,13 @@ linters:
             - "**/internal/**"
           deny:
             - pkg: github.com/LaplacianAI/openarity/apps/device/mac
-              desc: the shared part knows no system; put an interface in internal/ and implement it in mac/
+              desc: the shared part knows no system; put an interface in internal/ and implement it in the system's folder
+            - pkg: github.com/LaplacianAI/openarity/apps/device/windows
+              desc: the shared part knows no system; put an interface in internal/ and implement it in the system's folder
+            - pkg: github.com/LaplacianAI/openarity/apps/device/linux
+              desc: the shared part knows no system; put an interface in internal/ and implement it in the system's folder
+            - pkg: github.com/LaplacianAI/openarity/apps/device/android
+              desc: the shared part knows no system; put an interface in internal/ and implement it in the system's folder
             - pkg: C
               desc: the shared part builds with no C compiler, for every system
 

@@ -1,6 +1,6 @@
 // Package steps is what an agent writes to work an app: one step a line, each
 // carried out as soon as its line is whole. The lines come from a model, so
-// any of them may be nonsense.
+// any of them may be nonsense. What cannot be read for certain is not done.
 package steps
 
 import (
@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 // Verb is what a step does.
@@ -36,7 +37,9 @@ const (
 )
 
 // Target is what a step is about: an item of the list by its number, one by
-// its name, or a point of the picture.
+// its name, or a point of the picture. With both a number and a name, the name
+// is what the agent takes that number for, and it has to be checked: List.Pick
+// does.
 type Target struct {
 	Item  int
 	Name  string
@@ -57,113 +60,283 @@ type Step struct {
 var (
 	// ErrWords is a line that is no step: the agent is talking.
 	ErrWords = errors.New("not a step")
-	// ErrUnclear is a line that starts as a step does and cannot be read. What
-	// comes after may count on it, so nothing after it may be done.
+	// ErrUnclear is a line that starts as a step does and cannot be read for
+	// certain. What comes after may count on it, so nothing after it may be
+	// done.
 	ErrUnclear = errors.New("a step that cannot be read")
 )
 
 var (
-	quoted = `"((?:[^"\\]|\\.)*)"`
-	// line is a step, with the bullet or the number some models put first.
-	line    = regexp.MustCompile(`^(?:[-*•]\s*|\d+[.)]\s+)?(press|open|type|add|enter|menu|key|click|double[- ]click|right[- ]click|hover|drag|scroll|web|look|see|say)\b\s*(.*)$`)
-	remark  = regexp.MustCompile(`\s{2,}#[^"]*$`) // as the examples it was shown have
-	atItem  = regexp.MustCompile(`^(?:item )?#?(\d{1,6})(?:\s+(.*))?$`)
-	atName  = regexp.MustCompile(`^` + quoted + `\s*(.*)$`)
-	atPoint = regexp.MustCompile(`^\(?(\d{1,5})\s*,\s*(\d{1,5})\)?\s*(.*)$`)
-	// texts is a text alone. Some models write the old one before it.
-	texts = regexp.MustCompile(`^(?:` + quoted + `\s+)*` + quoted + `\s*$`)
+	// starts is a verb, with a letter of any size, and what follows it.
+	starts = regexp.MustCompile(`(?i)^(press|open|type|add|enter|menu|key|click|double[- ]click|right[- ]click|hover|drag|scroll|web|look|see|say)\b\s*(.*)$`)
+	// bullet is what some models put before a step, or around it.
+	bullet = regexp.MustCompile(`^(?:[-*•]\s+|\d{1,3}[.)]\s+)`)
+	bold   = regexp.MustCompile("^(?:\\*\\*|__|`)(.*?)(?:\\*\\*|__|`)$")
+	remark = regexp.MustCompile(`\s{2,}#[^"”]*$`) // as the examples it was shown have
 
-	straight = strings.NewReplacer("“", `"`, "”", `"`)
+	number = regexp.MustCompile(`^(?:item )?#?(\d{1,6})(?:\s+of the list)?(?:\s+|[.;]?$)`)
+	point  = regexp.MustCompile(`^\(?(\d{1,5})\s*,\s*(\d{1,5})\)?(?:\s+|$)`)
+	period = regexp.MustCompile(`^[.;]?$`) // what may follow a step that is whole
+	// app is a name with no quotes: one word, or a few that each start as a
+	// name does. "Open questions remain" is no app.
+	app = regexp.MustCompile(`^(?:\S+|(?:[\p{Lu}\p{N}]\S*)(?: [\p{Lu}\p{N}]\S*){1,4})$`)
 )
 
 // Parse reads one line. Its error is ErrWords or ErrUnclear.
-func Parse(s string) (Step, error) {
-	s = straight.Replace(strings.Trim(strings.TrimSpace(s), "`"))
-	g := line.FindStringSubmatch(remark.ReplaceAllString(s, ""))
+func Parse(line string) (Step, error) {
+	s := strings.TrimSpace(remark.ReplaceAllString(strings.TrimSpace(line), ""))
+	s = strings.TrimSpace(bullet.ReplaceAllString(s, ""))
+	if g := bold.FindStringSubmatch(s); g != nil {
+		s = strings.TrimSpace(g[1])
+	}
+	g := starts.FindStringSubmatch(s)
 	if g == nil {
 		return Step{}, ErrWords
 	}
-	out, rest := Step{Verb: Verb(strings.ReplaceAll(g[1], "-", " "))}, strings.TrimSpace(g[2])
-	ok := false
-	switch out.Verb {
-	case Look, See:
-		if rest != "" {
-			return Step{}, ErrWords // "look at the third one"
+	verb := Verb(strings.ReplaceAll(strings.ToLower(g[1]), "-", " "))
+	out, err := shapes[verb](strings.TrimSpace(g[2]))
+	if errors.Is(err, ErrWords) {
+		return Step{}, ErrWords
+	}
+	if err != nil {
+		return Step{}, fmt.Errorf("%w: %s", ErrUnclear, s)
+	}
+	out.Verb = verb
+	return out, nil
+}
+
+// shapes is how what follows each verb is read. None of them passes over what
+// it does not know: "press 3 - do not" is not a press of 3.
+var shapes = map[Verb]func(rest string) (Step, error){
+	Press: onItem, Enter: onItem,
+	Type: intoItem, Add: intoItem,
+	Click: atPlace, DoubleClick: atPlace, RightClick: atPlace, Hover: atPlace,
+	Drag: fromTo, Open: opens, Scroll: scrolls, Menu: menu, Key: key, Web: address,
+	Look: stops, See: stops, Say: says,
+}
+
+// target reads what a step is about from the start of s, and gives the rest.
+// After a number may come the name the agent takes it for, in quotes.
+func target(s string) (on Target, rest string, err error) {
+	if g := number.FindStringSubmatch(s); g != nil {
+		if on.Item, err = strconv.Atoi(g[1]); err != nil || on.Item == 0 {
+			return on, s, ErrUnclear
 		}
-		ok = true
-	case Say:
-		out.Text = text(rest)
-		if out.Text == "" {
-			return Step{}, ErrWords
-		}
-		ok = true
-	case Press, Enter:
-		out.On, _, ok = target(rest, false)
-	case Type, Add:
-		if out.On, rest, ok = target(rest, false); ok {
-			g := texts.FindStringSubmatch(rest)
-			if ok = g != nil; ok {
-				out.Text = unquote(g[len(g)-1])
-			}
-		}
-	case Click, DoubleClick, RightClick, Hover:
-		out.On, rest, ok = target(rest, true)
-		out.Text = text(rest)
-	case Drag:
-		if out.On, rest, ok = target(rest, true); ok {
-			if rest, ok = strings.CutPrefix(rest, "to "); ok {
-				out.To, rest, ok = target(rest, true)
-				out.Text = text(rest)
-			}
-		}
-	case Open:
-		if on, after, isItem := target(rest, false); isItem && on.Item > 0 && after == "" {
-			out.On, ok = on, true
+		return on, s[len(g[0]):], nil
+	}
+	name, rest, ok := quoted(s)
+	if !ok || strings.TrimSpace(name) == "" {
+		return on, s, ErrUnclear
+	}
+	return Target{Name: name}, rest, nil
+}
+
+// named adds the name after a number, if there is one.
+func (t Target) named(rest string) (Target, string) {
+	if name, after, ok := quoted(rest); ok && t.Item > 0 && strings.TrimSpace(name) != "" {
+		t.Name, rest = name, after
+	}
+	return t, rest
+}
+
+func onItem(rest string) (Step, error) {
+	on, rest, err := target(rest)
+	on, rest = on.named(rest)
+	if err != nil || !period.MatchString(rest) {
+		return Step{}, ErrUnclear
+	}
+	return Step{On: on}, nil
+}
+
+// intoItem reads a field and a text. Some models write what is there now
+// before what is to be, so of several texts it is the last.
+func intoItem(rest string) (Step, error) {
+	on, rest, err := target(rest)
+	if err != nil {
+		return Step{}, err
+	}
+	text, rest, ok := quoted(rest)
+	if !ok {
+		return Step{}, ErrUnclear
+	}
+	for {
+		next, after, ok := quoted(rest)
+		if !ok {
 			break
 		}
-		out.Text = text(rest)
-		ok = out.Text != ""
-	case Scroll:
-		out.Text = strings.ToLower(text(rest))
-		ok = out.Text == "up" || out.Text == "down"
-	case Menu, Key, Web:
-		out.Text = text(rest)
-		ok = out.Text != ""
+		text, rest = next, after
 	}
-	if !ok {
-		return Step{}, fmt.Errorf("%w: %s", ErrUnclear, s)
+	if !period.MatchString(rest) {
+		return Step{}, ErrUnclear
+	}
+	return Step{On: on, Text: text}, nil
+}
+
+// place is a target, or a point of the picture.
+func place(s string) (on Target, rest string, err error) {
+	g := point.FindStringSubmatch(s)
+	if g == nil {
+		return target(s)
+	}
+	on.Point = true
+	on.X, _ = strconv.ParseFloat(g[1], 64) // digits, a few of them
+	on.Y, _ = strconv.ParseFloat(g[2], 64)
+	return on, s[len(g[0]):], nil
+}
+
+// atPlace reads a place and what the agent sees there. A point has no name of
+// its own, so what it sees is how the person will know what is clicked.
+func atPlace(rest string) (Step, error) {
+	on, rest, err := place(rest)
+	if err != nil {
+		return Step{}, err
+	}
+	out := Step{}
+	if on.Point {
+		out.Text, rest, _ = quotedOr(rest)
+	} else {
+		on, rest = on.named(rest)
+	}
+	if out.On = on; !period.MatchString(rest) {
+		return Step{}, ErrUnclear
 	}
 	return out, nil
 }
 
-// target reads what a step is about from the start of s, and gives what is
-// left. Only the mouse goes to a point.
-func target(s string, mouse bool) (on Target, rest string, ok bool) {
-	if g := atPoint.FindStringSubmatch(s); g != nil && mouse {
-		x, _ := strconv.ParseFloat(g[1], 64)
-		y, _ := strconv.ParseFloat(g[2], 64)
-		return Target{Point: true, X: x, Y: y}, g[3], true
+func fromTo(rest string) (Step, error) {
+	from, rest, err := place(rest)
+	if err != nil {
+		return Step{}, err
 	}
-	if g := atItem.FindStringSubmatch(s); g != nil {
-		n, _ := strconv.Atoi(g[1])
-		return Target{Item: n}, g[2], n > 0
+	from, rest = from.named(rest)
+	rest, ok := strings.CutPrefix(rest, "to ")
+	if !ok {
+		return Step{}, ErrUnclear
 	}
-	if g := atName.FindStringSubmatch(s); g != nil {
-		name := unquote(g[1])
-		return Target{Name: name}, g[2], strings.TrimSpace(name) != ""
+	to, rest, err := place(strings.TrimSpace(rest))
+	if err != nil {
+		return Step{}, err
 	}
-	return Target{}, s, false
+	out := Step{On: from}
+	if to.Point {
+		out.Text, rest, _ = quotedOr(rest)
+	} else {
+		to, rest = to.named(rest)
+	}
+	if out.To = to; !period.MatchString(rest) {
+		return Step{}, ErrUnclear
+	}
+	return out, nil
 }
 
-// text is what stands in quotes, or everything where a model left them out.
-func text(s string) string {
-	if g := texts.FindStringSubmatch(s); g != nil {
-		return unquote(g[len(g)-1])
+func opens(rest string) (Step, error) {
+	if on, after, err := target(rest); err == nil && on.Item > 0 {
+		if on, after = on.named(after); period.MatchString(after) {
+			return Step{On: on}, nil
+		}
+		return Step{}, ErrUnclear
 	}
-	return clean(strings.Trim(s, `" `))
+	return alone(rest, app.MatchString)
 }
 
-func unquote(s string) string {
+func menu(rest string) (Step, error) {
+	return alone(rest, func(s string) bool { return strings.ContainsAny(s, ">→›") })
+}
+
+func key(rest string) (Step, error) {
+	return alone(rest, func(s string) bool { _, ok := ParseKeys(s); return ok })
+}
+
+func address(rest string) (Step, error) {
+	return alone(rest, func(s string) bool { return !strings.ContainsAny(s, " \t") })
+}
+
+func scrolls(rest string) (Step, error) {
+	out, err := alone(strings.ToLower(rest), func(s string) bool { return s == "up" || s == "down" })
+	if out.Text != "up" && out.Text != "down" {
+		return Step{}, ErrUnclear
+	}
+	return out, err
+}
+
+// stops reads what follows look and see: nothing, or it is talk, as in "look
+// at the third one".
+func stops(rest string) (Step, error) {
+	if !period.MatchString(rest) && !strings.EqualFold(strings.TrimSuffix(rest, "."), "again") {
+		return Step{}, ErrWords
+	}
+	return Step{}, nil
+}
+
+func says(rest string) (Step, error) {
+	text, after, ok := quotedOr(rest)
+	if !ok || !period.MatchString(after) { // it left the quotes out, or uses them in what it says
+		text = clean(strings.Trim(rest, `"`))
+	}
+	if strings.TrimSpace(text) == "" {
+		return Step{}, ErrWords
+	}
+	return Step{Text: text}, nil
+}
+
+// alone reads one text in quotes and nothing else; or, where a model left the
+// quotes out, what is plain enough without them.
+func alone(rest string, plain func(string) bool) (Step, error) {
+	text, after, ok := quoted(rest)
+	if !ok {
+		text, after = clean(strings.TrimSuffix(rest, ";")), ""
+		if !plain(text) || strings.ContainsAny(text, `"“”`) {
+			return Step{}, ErrUnclear
+		}
+	}
+	if strings.TrimSpace(text) == "" || !period.MatchString(after) {
+		return Step{}, ErrUnclear
+	}
+	return Step{Text: text}, nil
+}
+
+// quotedOr is quoted, or nothing where no quote starts.
+func quotedOr(s string) (text, rest string, ok bool) {
+	if text, rest, ok = quoted(s); ok {
+		return text, rest, true
+	}
+	return "", s, false
+}
+
+// quoted reads a text in quotes from the start of s, straight or curly, and
+// gives the rest. It ends with the quote that closes it, so that the other
+// kind may stand in it, and curly ones may stand in curly ones.
+func quoted(s string) (text, rest string, ok bool) {
+	first, size := utf8.DecodeRuneInString(s)
+	if first != '"' && first != '“' {
+		return "", s, false
+	}
+	var in strings.Builder // with every straight quote in it escaped
+	depth, escaped := 1, false
+	for i, r := range s[size:] {
+		switch {
+		case escaped:
+			escaped = false
+		case r == '\\':
+			escaped = true
+		case first == '"' && r == '"', first == '“' && r == '”':
+			depth--
+		case first == '“' && r == '“':
+			depth++
+		case r == '"':
+			in.WriteByte('\\')
+		}
+		if depth == 0 {
+			return unescape(in.String()), strings.TrimSpace(s[size+i+utf8.RuneLen(r):]), true
+		}
+		in.WriteRune(r)
+	}
+	return "", s, false // it never ends
+}
+
+// unescape reads the escapes in a text, or, where one of them is none, as in
+// "50% \d off", the few that matter.
+func unescape(s string) string {
 	if out, err := strconv.Unquote(`"` + s + `"`); err == nil {
 		return clean(out)
 	}
@@ -185,10 +358,17 @@ func (t Target) String() string {
 	switch {
 	case t.Point:
 		return fmt.Sprintf("%.0f,%.0f", t.X, t.Y)
+	case t.Item > 0 && t.Name != "":
+		return strconv.Itoa(t.Item) + " " + quote(t.Name)
 	case t.Item > 0:
 		return strconv.Itoa(t.Item)
 	}
-	return strconv.Quote(t.Name)
+	return quote(t.Name)
+}
+
+// quote writes a text as quoted reads it.
+func quote(s string) string {
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`, "\t", `\t`).Replace(s) + `"`
 }
 
 // String is the step as an agent writes it.
@@ -204,7 +384,7 @@ func (s Step) String() string {
 	case s.Verb == Scroll:
 		out += " " + s.Text
 	case s.Text != "" || s.Verb == Type || s.Verb == Add:
-		out += " " + strconv.Quote(s.Text)
+		out += " " + quote(s.Text)
 	}
 	return out
 }

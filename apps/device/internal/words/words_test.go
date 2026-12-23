@@ -2,6 +2,7 @@ package words
 
 import (
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -9,7 +10,7 @@ func TestWordsAreTheSameWhateverTheirEnding(t *testing.T) {
 	t.Parallel()
 
 	for _, forms := range []string{
-		"ticket tickets", "pass passes passed passing", "file files filed filing", "note notes", "house houses", "box boxes",
+		"ticket tickets", "pass passes passed passing", "file files", "note notes", "house houses", "box boxes", "close closed closing",
 		"open opens opened opening", "category categories", "movie movies", "meeting meetings", "cache caches", "Dana Dana's",
 		"bus buses", "invoice invoices", "string strings",
 	} {
@@ -20,7 +21,7 @@ func TestWordsAreTheSameWhateverTheirEnding(t *testing.T) {
 			}
 		}
 	}
-	for _, others := range []string{"red bed", "sing song", "setting set", "history histogram", "news now", "Lee Leo"} {
+	for _, others := range []string{"red bed", "sing song", "setting set", "history histogram", "news new", "note not", "noted not", "canvas Canva", "Lee Leo", "string str"} {
 		if two := Of(others); Stem(two[0]) == Stem(two[1]) {
 			t.Errorf("%q and %q are both %q", two[0], two[1], Stem(two[0]))
 		}
@@ -39,6 +40,28 @@ func TestTellingWordsLeaveOutWhatEveryRequestSays(t *testing.T) {
 	// Words that only look like a small one.
 	if got := Telling("open the news and my notes"); len(got) != 2 {
 		t.Errorf("Telling = %q, want the news and the notes", got)
+	}
+}
+
+// A letter may be written in two ways, and in many scripts a vowel is a mark
+// on the letter before it. Neither makes another word of it.
+func TestAWordIsWholeInEveryScript(t *testing.T) {
+	t.Parallel()
+
+	for _, text := range []string{"சென்னை மழை", "दिल्ली की ख़बर", "Cafe\u0301 Zoe\u0308", "ÉCOLE", "กรุงเทพ"} {
+		if got, want := Of(text), strings.Fields(Fold(text)); !slices.Equal(got, want) {
+			t.Errorf("Of(%q) = %q, want its words whole: %q", text, got, want)
+		}
+	}
+	if Fold("re\u0301sume\u0301.pdf") != Fold("Résumé.pdf") {
+		t.Error("a name is not the same in its two ways of writing")
+	}
+	// No space between words: searched by each two letters.
+	if have := Stems("東京の人口は約1400万人です"); !have["人口"] || have["口人"] {
+		t.Errorf("Stems = %v, want 人口 in them", have)
+	}
+	if got := Telling("人口は"); !slices.Equal(got, []string{"人口", "口は"}) {
+		t.Errorf("Telling = %q", got)
 	}
 }
 

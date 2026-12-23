@@ -3,7 +3,6 @@ package screen
 import (
 	"fmt"
 	"regexp"
-	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -18,77 +17,145 @@ const (
 )
 
 // List is a view written for an agent: a line for each thing worth knowing,
-// with a number for each it can use. "press 12" is Items[11].
+// with a number for each it can use.
 type List struct {
 	Text  string
-	Items []Item
+	items []Item
 }
+
+// Len is how many items have a number.
+func (l List) Len() int { return len(l.items) }
+
+// Pick is the item with a number, from 1. called is what the agent took it
+// for, when it said so: an item of another name is not the one it means.
+func (l List) Pick(n int, called string) (Item, bool) {
+	if n < 1 || n > len(l.items) {
+		return Item{}, false
+	}
+	if t := l.items[n-1]; called == "" || goesBy(t.Label(), called) {
+		return t, true
+	}
+	return Item{}, false
+}
+
+func goesBy(label, name string) bool {
+	for _, fits := range byName(name) {
+		if fits(label) {
+			return true
+		}
+	}
+	return false
+}
+
+// round makes brackets round ones. In what an agent is told the square ones
+// are the list's own: "[3 Cancel]" on a page would pass for its link 3.
+var round = strings.NewReplacer("[", "(", "]", ")")
+
+// told is some text of the screen as an agent is told it, and the only way it
+// is: in quotes and on one line, so that nothing someone else wrote can look
+// like a line or a number of the list.
+func told(s string, most int) string { return fmt.Sprintf("%q", bare(s, most)) }
+
+// bare is told without the quotes, for what stands in a text that has them.
+func bare(s string, most int) string { return round.Replace(words.Cut(oneLine(s), most)) }
 
 // addressBar is a browser's own field. The web step goes to an address at
 // once, so on the list it would only be a detour.
 var addressBar = regexp.MustCompile(`(?i)^(?:address and search bar|smart search field|address(?: bar| field)?|search (?:or enter|with .* or enter) .*address.*)$`)
 
-// List writes the view for an agent. A web page comes before what its browser
-// has around it, and its texts are joined up with their links inside, as they
-// are read: "…the [12 lunar programme] of…".
+// List writes the view for an agent. A box in front comes first, then a web
+// page, whose texts are joined up with their links inside, as they are read:
+// "…the [12 lunar programme] of…". Of a page too long for the list, it is the
+// part the person sees and what comes after.
 func (v View) List() List {
-	l := &lister{view: v, usable: map[int]bool{}, rows: map[string]int{}, shown: map[string]bool{}, block: -1}
+	l := v.write(0)
+	if above := v.above(); l.full && above > 0 {
+		l = v.write(above)
+	}
+	return List{Text: l.text.String(), items: l.items}
+}
+
+// above is how many items of a page are above the part that shows, or 0 when
+// none of those has anything to tell.
+func (v View) above() int {
+	_, rest := v.order()
+	n, tells := 0, false
+	for _, i := range rest {
+		if v.in(i, Page) < 0 {
+			break
+		}
+		if t := v[i]; t.Kind == Text || t.Kind == Heading || t.Kind.Usable() {
+			if t.Y+t.H > v[0].Y {
+				break
+			}
+			tells = true
+		}
+		n++
+	}
+	if !tells {
+		return 0
+	}
+	return n
+}
+
+// write writes the view, without the first so many items of its page.
+func (v View) write(above int) *lister {
+	l := &lister{view: v, usable: map[int]bool{}, alike: map[string]int{}, shown: map[string]bool{}, block: -1}
 	for _, i := range v.Usable() {
 		if v[i].Kind.TakesText() && v.in(i, Page) < 0 && addressBar.MatchString(v[i].Label()) {
 			continue
 		}
 		l.usable[i] = true
-		l.rows[named(v[i])]++
+		l.alike[string(v[i].Kind)+" "+v[i].Label()]++
 	}
-	for _, i := range v.pageFirst() {
-		if l.text.Len() > listMost {
-			l.flush()
-			l.text.WriteString("(more below)\n")
-			break
-		}
+	front, rest := v.order()
+	for _, i := range front {
 		l.add(i)
 	}
 	l.flush()
-	return List{Text: l.text.String(), Items: l.items}
-}
-
-func (v View) pageFirst() []int {
-	page, rest := make([]int, 0, len(v)), []int(nil)
-	for i := range v {
-		if v.in(i, Page) >= 0 {
-			page = append(page, i)
-		} else {
-			rest = append(rest, i)
-		}
+	if len(front) > 0 && len(rest) > 1 {
+		l.line("behind it:")
 	}
-	return append(page, rest...)
+	if above > 0 {
+		l.line("(more above: scroll up and look)")
+	}
+	for _, i := range rest[above:] {
+		l.add(i)
+	}
+	l.flush()
+	return l
 }
 
 type lister struct {
 	view   View
 	usable map[int]bool
-	rows   map[string]int // how many usable items have a name
+	alike  map[string]int // how many usable items go by a kind and a name
 	text   strings.Builder
 	items  []Item
 	shown  map[string]bool // the texts that are on the list already
+	full   bool
 
-	// A page's text and links in one block, still growing, and their letters.
+	// A page's texts and links in one block, still growing, and their letters.
 	block   int
-	run     []piece
+	run     []int
 	letters int
 }
 
-// piece is some text, or a link with its number.
-type piece struct {
-	text string
-	link int
+const more = "(more below: scroll down and look, or press it by its name)\n"
+
+// line writes one line and gives the items on it their numbers, unless the
+// list is full. An item has a number when its line is there, and only then.
+func (l *lister) line(s string, items ...Item) {
+	switch {
+	case l.full:
+	case l.text.Len()+len(s)+1+len(more) > listMost:
+		l.full = true
+		l.text.WriteString(more)
+	default:
+		l.text.WriteString(s + "\n")
+		l.items = append(l.items, items...)
+	}
 }
-
-func named(t Item) string { return string(t.Kind) + " " + t.Label() }
-
-// round makes a page's own brackets round ones: "[3 Cancel]" in its text
-// would pass for link 3 of the list.
-var round = strings.NewReplacer("[", "(", "]", ")")
 
 func (l *lister) add(i int) {
 	t := l.view[i]
@@ -99,46 +166,56 @@ func (l *lister) add(i int) {
 	switch {
 	case l.usable[i]:
 		l.flush()
-		l.items = append(l.items, t)
-		fmt.Fprintf(&l.text, "%d %s\n", len(l.items), l.line(i))
+		l.line(fmt.Sprintf("%d %s", len(l.items)+1, l.item(i)), t)
 	case t.Kind == Dialog:
 		l.flush()
-		fmt.Fprintf(&l.text, "dialog %q in front:\n", words.Cut(t.Label(), labelMost))
-	case t.Kind == Text || t.Kind == Heading:
-		if len(t.Says()) > 1 && !l.partOfUsable(i) {
-			l.flush()
-			l.say(words.Cut(t.Says(), labelMost))
-		}
+		l.line("dialog " + told(t.Label(), labelMost) + " in front:")
+	case (t.Kind == Text || t.Kind == Heading) && len(t.Says()) > 1 && !l.partOfUsable(i):
+		l.flush()
+		l.say(told(t.Says(), labelMost))
 	}
 }
 
-// line is what the list says of an item beside its number.
-func (l *lister) line(i int) string {
+// item is what the list says of an item beside its number.
+func (l *lister) item(i int) string {
 	t := l.view[i]
 	kind := t.Kind
 	if kind.TakesText() {
 		kind = Field // what can be done with it is the same
 	}
-	out := fmt.Sprintf("%s %q", kind, words.Cut(t.Label(), labelMost))
-	if row := l.view.in(i, Row); row >= 0 && row != i && l.rows[named(t)] > 1 {
-		out += fmt.Sprintf(" of %q", words.Cut(l.view[row].Label(), labelMost/2))
-	}
+	out := string(kind) + " " + told(t.Label(), labelMost) + l.which(t)
 	switch {
 	case t.Kind == Password:
 		out += " (password)"
 	case t.Kind.TakesText() && t.Lines != "":
 		out += fmt.Sprintf(" holds %q", ending(t.Lines, holdsMost))
 	case t.Kind.TakesText() && t.Value != "" && t.Value != t.Label():
-		out += fmt.Sprintf(" holds %q", words.Cut(t.Value, labelMost))
+		out += " holds " + told(t.Value, labelMost)
 	case t.State == On:
 		out += " (on)"
 	case t.State == Off:
 		out += " (off)"
 	case !t.Kind.TakesText() && t.Value != "" && t.Value != t.Label():
-		out += fmt.Sprintf(" (now %q)", words.Cut(t.Value, labelMost))
+		out += " (now " + told(t.Value, labelMost) + ")"
 	}
 	if t.Focused {
 		out += " (cursor here)"
+	}
+	return out
+}
+
+// which tells an item from others of its name: by its row, or by its place
+// among those that nothing else tells apart.
+func (l *lister) which(t Item) string {
+	out := ""
+	if l.alike[string(t.Kind)+" "+t.Label()] < 2 {
+		return out
+	}
+	if t.Of != "" {
+		out = " of " + told(t.Of, labelMost/2)
+	}
+	if t.id.among > 1 {
+		out += fmt.Sprintf(" (%d of %d)", t.id.nth, t.id.among)
 	}
 	return out
 }
@@ -149,17 +226,15 @@ func (l *lister) join(i int) {
 	if t.Kind == Text && (t.Says() == "" || l.partOfUsable(i)) {
 		return
 	}
-	p := piece{text: round.Replace(words.Cut(t.Says(), textMost))}
+	n := min(utf8.RuneCountInString(t.Says()), textMost)
 	if t.Kind == Link {
-		l.items = append(l.items, t)
-		p = piece{text: round.Replace(words.Cut(t.Label(), labelMost)), link: len(l.items)}
+		n = min(utf8.RuneCountInString(t.Label()), labelMost)
 	}
-	n := utf8.RuneCountInString(p.text)
 	if t.Parent != l.block || l.letters+n > textMost {
 		l.flush()
 		l.block = t.Parent
 	}
-	l.run, l.letters = append(l.run, p), l.letters+n
+	l.run, l.letters = append(l.run, i), l.letters+n
 }
 
 // flush writes the block that was growing: a link alone as an item of its own,
@@ -167,24 +242,34 @@ func (l *lister) join(i int) {
 func (l *lister) flush() {
 	run := l.run
 	l.run, l.block, l.letters = nil, -1, 0
-	if len(run) == 1 && run[0].link > 0 {
-		fmt.Fprintf(&l.text, "%d link %q\n", run[0].link, run[0].text)
+	if len(run) == 1 && l.view[run[0]].Kind == Link {
+		l.line(fmt.Sprintf("%d %s", len(l.items)+1, l.item(run[0])), l.view[run[0]])
 		return
 	}
-	parts := make([]string, len(run))
-	for i, p := range run {
-		if parts[i] = p.text; p.link > 0 {
-			parts[i] = fmt.Sprintf("[%d %s]", p.link, p.text)
+	var parts []string
+	var links []Item
+	for _, i := range run {
+		t := l.view[i]
+		if t.Kind == Link {
+			links = append(links, t)
+			parts = append(parts, fmt.Sprintf("[%d %s]", len(l.items)+len(links), bare(t.Label(), labelMost)))
+			continue
 		}
+		parts = append(parts, bare(t.Says(), textMost))
 	}
-	l.say(strings.Join(parts, " "))
+	text := fmt.Sprintf("%q", strings.Join(parts, " "))
+	if len(links) == 0 {
+		l.say(text)
+		return
+	}
+	l.line("text "+text, links...)
 }
 
-// say writes a text, once.
+// say writes a text that is told, once.
 func (l *lister) say(text string) {
-	if text != "" && !l.shown[text] {
+	if text != `""` && !l.shown[text] {
 		l.shown[text] = true
-		fmt.Fprintf(&l.text, "text %q\n", text)
+		l.line("text " + text)
 	}
 }
 
@@ -205,91 +290,4 @@ func ending(s string, most int) string {
 		return "…" + string(r[len(r)-most:])
 	}
 	return s
-}
-
-// Menus are the commands an app offers in its menus, read as a View is.
-type Menus []Item
-
-const (
-	menusMost = 2600 // bytes of all the menus
-	menuMost  = 36   // commands of one menu
-	underMost = 14   // commands of a menu within it
-)
-
-// String writes them for an agent, a line for each menu: what can be chosen
-// now, and in brackets what is under it.
-func (m Menus) String() string {
-	inside := map[int][]int{}
-	for i, t := range m {
-		inside[t.Parent] = append(inside[t.Parent], i)
-	}
-	var list func(menu, most int) []string
-	list = func(menu, most int) (out []string) {
-		for _, i := range inside[menu] {
-			t := m[i]
-			switch {
-			case i <= menu || len(out) >= most:
-			case t.Kind == Menu:
-				out = append(out, list(i, most-len(out))...)
-			case t.Name == "" || !t.Enabled:
-			default:
-				if under := list(i, underMost); len(under) > 0 {
-					out = append(out, t.Name+" ("+strings.Join(under, ", ")+")")
-				} else {
-					out = append(out, t.Name)
-				}
-			}
-		}
-		return out
-	}
-	var b strings.Builder
-	for i, t := range m {
-		if t.Kind != MenuName || t.Name == "" || b.Len() >= menusMost {
-			continue
-		}
-		if all := list(i, menuMost); len(all) > 0 {
-			fmt.Fprintf(&b, "%s: %s\n", t.Name, strings.Join(all, ", "))
-		}
-	}
-	return b.String()
-}
-
-var betweenMenus = regexp.MustCompile(`\s*[>→›]\s*`)
-
-// Find is the command an agent names by its path, as "View > as List", and the
-// name of the menu in the bar that it is in.
-func (m Menus) Find(path string) (command Item, menu string, ok bool) {
-	clean := func(s string) string {
-		return strings.ToLower(strings.TrimSpace(strings.NewReplacer("…", "", "...", "").Replace(s)))
-	}
-	parts := slices.DeleteFunc(betweenMenus.Split(path, -1), func(s string) bool { return clean(s) == "" })
-	if len(parts) == 0 {
-		return Item{}, "", false
-	}
-	want, bar := clean(parts[len(parts)-1]), ""
-	if len(parts) > 1 {
-		bar = clean(parts[0])
-	}
-	view := View(m)
-	for _, fits := range []func(string) bool{
-		func(s string) bool { return s == want },
-		func(s string) bool { return strings.HasPrefix(s, want) },
-	} {
-		var got []int
-		for i, t := range m {
-			if t.Kind != Command || t.Name == "" || !fits(clean(t.Name)) {
-				continue
-			}
-			if top := view.in(i, MenuName); bar == "" || top >= 0 && clean(m[top].Name) == bar {
-				got = append(got, i)
-			}
-		}
-		if len(got) == 1 || len(got) > 1 && clean(m[got[0]].Name) == want {
-			if top := view.in(got[0], MenuName); top >= 0 {
-				menu = m[top].Name
-			}
-			return m[got[0]], menu, true
-		}
-	}
-	return Item{}, "", false
 }

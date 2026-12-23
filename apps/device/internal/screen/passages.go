@@ -2,6 +2,7 @@ package screen
 
 import (
 	"cmp"
+	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -18,8 +19,9 @@ const (
 )
 
 // Passages picks the parts of a long text that fit a request best, in the
-// order they stand, up to most bytes: so a question about a page is answered
-// without scrolling through it. "" is a request that names nothing in it.
+// order they stand, in most bytes at most: so a question about a page is
+// answered without scrolling through it. "" is a request that names nothing
+// in it.
 func Passages(text, request string, most int) string {
 	parts := paragraphs(text)
 	want := meant(words.Telling(request), words.Stems(text))
@@ -39,18 +41,24 @@ func Passages(text, request string, most int) string {
 	}
 	slices.SortStableFunc(fits, func(a, b scored) int { return cmp.Compare(b.score, a.score) })
 
-	var keep []int
-	size := 0
+	lines, size := map[int]string{}, 0
 	for _, s := range fits {
-		if size += min(len(parts[s.part]), passageMost); size > most {
+		line := "- " + told(parts[s.part], passageMost) + "\n"
+		if len(lines) == 0 { // the best one is given, whole or not
+			for letters := passageMost; len(line) > most && letters > 1; {
+				letters /= 2
+				line = "- " + told(parts[s.part], letters) + "\n"
+			}
+		}
+		if size+len(line) > most {
 			break
 		}
-		keep = append(keep, s.part)
+		size += len(line)
+		lines[s.part] = line
 	}
-	slices.Sort(keep)
 	var b strings.Builder
-	for _, i := range keep {
-		b.WriteString("- " + words.Cut(parts[i], passageMost) + "\n")
+	for _, i := range slices.Sorted(maps.Keys(lines)) {
+		b.WriteString(lines[i])
 	}
 	return b.String()
 }

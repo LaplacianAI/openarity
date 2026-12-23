@@ -7,7 +7,6 @@ import (
 	"cmp"
 	"hash/maphash"
 	"iter"
-	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -83,34 +82,55 @@ type Item struct {
 	Parent int
 	// Ref is the system's own hold on it, for its hands alone.
 	Ref any
+
+	// Of is the name of the row it is in: which "Delete" it is. New gives it.
+	Of string
+	id id
+}
+
+// id is what an item is known by from one view of a window to the next: its
+// name, all that its row says beside it, and which of those alike it is. What
+// is not sure to be the same item is another one: to look for it again costs
+// a moment, and pressing another row's Delete cannot be undone.
+type id struct {
+	kind       Kind
+	label      string
+	row        uint64 // of all that its row says
+	nth, among int    // the second of three
 }
 
 // Label is what a person would call it.
 func (t Item) Label() string {
-	if t.Kind.TakesText() && t.Name == "" && t.Hint == "" {
+	if t.unnamed() {
 		return "text field" // what it holds is not its name
 	}
 	return cmp.Or(t.Name, t.Hint, t.Value)
 }
 
+func (t Item) unnamed() bool { return t.Kind.TakesText() && t.Name == "" && t.Hint == "" }
+
 // Says is what an item that only shows something says.
 func (t Item) Says() string { return cmp.Or(t.Value, t.Name) }
-
-// SameAs is whether two items are one, which has not moved.
-func (t Item) SameAs(o Item) bool {
-	return t.Kind == o.Kind && t.Label() == o.Label() && math.Abs(t.X-o.X) < 3 && math.Abs(t.Y-o.Y) < 3
-}
 
 // View is one window as it was read: its items in reading order, each after
 // the one it is in. The first is the window itself.
 type View []Item
 
-// New makes a view of what hands read. A row is named after the words in it.
+// New makes a view of what hands read. What a program calls a thing is made
+// one line, a row is named after the words in it, and each item is given what
+// it is known by.
 func New(items []Item) View {
 	v := View(items)
+	for i := range v {
+		t := &v[i]
+		t.Name, t.Value, t.Hint = oneLine(t.Name), oneLine(t.Value), oneLine(t.Hint)
+	}
 	v.nameRows()
+	v.identify()
 	return v
 }
+
+func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 
 // Title is the window's name.
 func (v View) Title() string {
@@ -128,13 +148,7 @@ func (v View) Mark() uint64 {
 	var h maphash.Hash
 	h.SetSeed(seed)
 	for _, t := range v {
-		for _, s := range []string{string(t.Kind), t.Name, t.Value} {
-			_, _ = h.WriteString(s)
-			_ = h.WriteByte(0)
-		}
-		_, _ = h.WriteString(strconv.Itoa(int(t.X)))
-		_ = h.WriteByte(',')
-		_, _ = h.WriteString(strconv.Itoa(int(t.Y)))
+		write(&h, string(t.Kind), t.Name, t.Value, t.Hint, t.Lines, strconv.Itoa(int(t.X)), strconv.Itoa(int(t.Y)))
 		_ = h.WriteByte(byte(t.State)<<1 | flag(t.Enabled))
 	}
 	return h.Sum64()
@@ -186,78 +200,87 @@ func (v View) Inside(i, box int) bool {
 	return false
 }
 
-// Usable is the places of the items a person can use now, each once: of two
-// with one name, in one row or in none, only the first can be told from the
-// other.
-func (v View) Usable() []int {
-	type one struct {
-		kind  Kind
-		label string
-		row   int
-	}
-	var out []int
-	seen := map[one]bool{}
-	for i, t := range v {
-		if !t.Kind.Usable() || !t.Enabled || t.Label() == "" || t.W < 2 || t.H < 2 {
-			continue
-		}
-		row := -1
-		if t.Kind != Row {
-			row = v.in(i, Row)
-		}
-		if t.Kind.TakesText() && !t.Focused && row >= 0 && v.in(i, Page) < 0 {
-			continue // a file's name in a list, not something to fill in
-		}
-		if key := (one{t.Kind, t.Label(), row}); !seen[key] {
-			seen[key] = true
-			out = append(out, i)
+// order is the places of all items as they are told: a box in front, then a
+// web page, then what the window has around them. A person reads them so, and
+// what comes first is what a list that is cut still has.
+func (v View) order() (front, rest []int) {
+	var page, around []int
+	for i := range v {
+		switch {
+		case v.in(i, Dialog) >= 0:
+			front = append(front, i)
+		case v.in(i, Page) >= 0:
+			page = append(page, i)
+		default:
+			around = append(around, i)
 		}
 	}
-	return out
+	return front, append(page, around...)
 }
 
-// Named finds the item with a name: the whole of it, or else the only one
-// that starts with it, or that holds it. takesText is whether something is to
-// be typed in it.
-func (v View) Named(name string, takesText bool) (Item, bool) {
+// Usable is the places of the items a person can use now, in the order they
+// are told.
+func (v View) Usable() []int {
+	front, rest := v.order()
+	return slices.DeleteFunc(append(front, rest...), func(i int) bool { return !v.usable(i) })
+}
+
+func (v View) usable(i int) bool {
+	t := v[i]
+	if !t.Kind.Usable() || !t.Enabled || t.Label() == "" || t.W < 2 || t.H < 2 {
+		return false
+	}
+	if t.Kind.TakesText() && !t.Focused && v.in(i, Row) >= 0 && v.in(i, Page) < 0 {
+		return false // a file's name in a list, not something to fill in
+	}
+	for p := range v.around(i) {
+		if p != i && v[p].Kind.Usable() && v[p].Enabled && v[p].Label() == t.Label() {
+			return false // a link with a button in it is one thing to press
+		}
+	}
+	return true
+}
+
+// Named is every item that goes by a name: those with the whole of it, else
+// those that start with it, else those that hold it, always in whole words.
+// More than one is for whoever asks to tell apart, or to leave alone.
+// takesText is whether something is to be typed in it.
+func (v View) Named(name string, takesText bool) []Item {
 	var all []Item
 	for _, i := range v.Usable() {
 		if v[i].Kind.TakesText() == takesText {
 			all = append(all, v[i])
 		}
 	}
-	want := strings.ToLower(words.Plain(name))
-	for _, fits := range []func(label string) bool{
-		func(l string) bool { return l == want },
-		func(l string) bool { return strings.HasPrefix(l, want) },
-		func(l string) bool { return strings.Contains(l, want) },
-	} {
-		got := slices.DeleteFunc(slices.Clone(all), func(t Item) bool { return !fits(strings.ToLower(words.Plain(t.Label()))) })
-		if len(got) == 1 || len(got) > 1 && want == strings.ToLower(words.Plain(got[0].Label())) {
-			return got[0], true
+	for _, fits := range byName(name) {
+		if got := slices.DeleteFunc(slices.Clone(all), func(t Item) bool { return !fits(t.Label()) }); len(got) > 0 {
+			return got
 		}
 	}
-	if takesText && len(all) == 1 {
-		return all[0], true // the only place to type
+	// A field that has no name can be called by none, so whatever the only one
+	// there is called, it is meant.
+	if len(all) == 1 && all[0].unnamed() && all[0].Kind != Password && len(words.Of(name)) > 0 {
+		return all
 	}
-	return Item{}, false
+	return nil
 }
 
-// Again finds an item of an earlier view in this one, wherever it has moved
-// to: of several with its name, the nearest.
+// Again finds an item of an earlier view in this one, wherever it has moved to.
 func (v View) Again(t Item) (Item, bool) {
-	best, far := -1, math.MaxFloat64
-	for i, o := range v {
-		if o.Kind == t.Kind && o.Enabled && o.Label() == t.Label() {
-			if d := math.Hypot(o.X-t.X, o.Y-t.Y); d < far {
-				best, far = i, d
-			}
-		}
-	}
-	if best < 0 {
+	i := v.Place(t)
+	if i < 0 || !v[i].Enabled {
 		return Item{}, false
 	}
-	return v[best], true
+	return v[i], true
+}
+
+// Place is where an item of this view, or of an earlier one, is in this one;
+// or -1.
+func (v View) Place(t Item) int {
+	if t.id == (id{}) {
+		return -1
+	}
+	return slices.IndexFunc(v, func(o Item) bool { return o.id == t.id })
 }
 
 // Nameless is whether a window shows next to nothing by name, as a drawing, a
@@ -279,11 +302,13 @@ func (v View) nameRows() {
 	for i, t := range v {
 		s := ""
 		switch t.Kind {
-		case Text, Heading, Field:
+		case Text, Heading:
 			s = t.Says()
-		case Image:
+		case Field:
+			s = t.Value // a file's name, which can be changed there
+		case Image, Link:
 			s = t.Name
-		case Window, Dialog, Page, Button, Link, Checkbox, Choice, Row, Search, Password, Document, MenuName, Menu, Command, Group:
+		case Window, Dialog, Page, Button, Checkbox, Choice, Row, Search, Password, Document, MenuName, Menu, Command, Group:
 		}
 		if s == "" {
 			continue
@@ -294,7 +319,71 @@ func (v View) nameRows() {
 	}
 	for r, all := range said {
 		if v[r].Name == "" {
-			v[r].Name = words.Cut(strings.Join(all, ", "), 160)
+			v[r].Name = words.Cut(strings.Join(all, ", "), labelMost)
 		}
+	}
+}
+
+// identify gives each item what it is known by.
+func (v View) identify() {
+	rows := map[int][]int{} // what is in each row
+	for i := range v {
+		if r := v.in(i, Row); r >= 0 {
+			rows[r] = append(rows[r], i)
+		}
+	}
+	whole := map[int]uint64{} // of all that a row says
+	for r, in := range rows {
+		whole[r] = v.beside(-1, in)
+	}
+	for i := range v {
+		v[i].id = id{kind: v[i].Kind, label: v[i].Label()}
+		r := v.in(i, Row)
+		switch {
+		case r < 0:
+		case r == i:
+			v[i].id.row = whole[r]
+		case len(rows[r]) > rowMost:
+			v[i].id.row, v[i].Of = whole[r], v[r].Name
+		default:
+			v[i].id.row, v[i].Of = v.beside(i, rows[r]), v[r].Name
+		}
+	}
+	among := map[id]int{}
+	for i := range v {
+		among[v[i].id]++
+		v[i].id.nth = among[v[i].id]
+	}
+	for i := range v {
+		all := v[i].id
+		all.nth = 0
+		v[i].id.among = among[all]
+	}
+}
+
+// rowMost is how many items a row may have for each to be told from what is
+// beside it. A web page may make one row of all it has, and there everything
+// is known by all of it.
+const rowMost = 60
+
+// beside marks all that a row says beside item i: every name, number and
+// value. What is in the item itself is left out, since a field in a row is the
+// same field once something is typed in it.
+func (v View) beside(i int, row []int) uint64 {
+	var h maphash.Hash
+	h.SetSeed(seed)
+	for _, k := range row {
+		if i < 0 || !v.Inside(k, i) {
+			write(&h, string(v[k].Kind), v[k].Label(), v[k].Value)
+		}
+	}
+	return h.Sum64()
+}
+
+// write adds texts to a mark, each with an end of its own.
+func write(h *maphash.Hash, all ...string) {
+	for _, s := range all {
+		_, _ = h.WriteString(s)
+		_ = h.WriteByte(0)
 	}
 }

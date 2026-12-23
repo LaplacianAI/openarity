@@ -87,14 +87,18 @@ func (k Keys) String() string {
 	return out.String() + k.Key
 }
 
-// Moves is whether the keys only move about, or close something small. A tab
-// held with another key goes to another window or tab.
+// Moves is whether the keys only move about, mark text or close something
+// small, whatever the app. They are named one by one with what may be held
+// down: on a Mac the main key with an arrow opens a file, and with esc it ends
+// apps.
 func (k Keys) Moves() bool {
 	switch k.Key {
-	case "esc", "left", "right", "up", "down", "home", "end", "page up", "page down":
-		return true
-	case "tab":
-		return k.Mods&(Main|Control) == 0
+	case "esc":
+		return k.Mods == 0
+	case "tab", "home", "end", "page up", "page down":
+		return k.Mods&^Shift == 0
+	case "left", "right", "up", "down":
+		return k.Mods&^(Shift|Option) == 0 || k.Mods == Control // Control goes to the next desktop, or word
 	}
 	return false
 }
