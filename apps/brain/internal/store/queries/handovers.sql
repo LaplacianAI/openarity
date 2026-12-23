@@ -36,6 +36,11 @@ WHERE r.id = sqlc.arg('run_id')::uuid;
 SELECT id, name FROM agents
 WHERE team_id = sqlc.arg('team_id')::uuid AND lower(name) = lower(sqlc.arg('name')::text);
 
+-- The team's agents, for a name that is none of theirs as written but may be
+-- one as an agent is shown it (db.AgentName).
+-- name: HandoverAgentNames :many
+SELECT id, name FROM agents WHERE team_id = sqlc.arg('team_id')::uuid;
+
 -- The bot an agent answers through in a channel, and whether a platform has
 -- delivered this conversation's messages through it. No row: the agent has
 -- no bot in this channel.

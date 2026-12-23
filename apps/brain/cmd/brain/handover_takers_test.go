@@ -2,6 +2,7 @@ package main
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -92,9 +93,9 @@ func TestTakersAreThoseWithABotSeenOnesFirst(t *testing.T) {
 }
 
 // On the dashboard any agent of the team can take work, a bot or none, and
-// no other team's; a
-// custom webhook is told of nobody, though a hand-over there still works; and
-// on WhatsApp a bot is in every chat of its number, so none is unseen.
+// no other team's; a custom webhook is told of nobody, though a hand-over
+// there still works; and on WhatsApp a bot is in every chat of its number, so
+// none is unseen.
 func TestWhoCanTakeWorkIsTheChannels(t *testing.T) {
 	for provider, want := range map[string]gateway.Takers{
 		gateway.DashboardProvider: {Agents: []gateway.Taker{
@@ -128,6 +129,25 @@ func TestWhoCanTakeWorkIsTheChannels(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// An agent is handed to by the name it is shown as, whatever its team typed:
+// a doubled space, or a character that shows as nothing. A name two are shown
+// as is neither's, though each still has its own as written.
+func TestAnAgentIsHandedToByTheNameItIsShownAs(t *testing.T) {
+	w := newHandWorld(t, "group", true)
+	w.exec(t, `UPDATE agents SET name = $2 WHERE id = $1`, w.agent, "Ledger  \u200bBot")
+	if h := w.post(t, w.run, 2, "take it", "ledger bot"); h.Outcomes[0].State != gateway.OutcomePending {
+		t.Errorf("handed = %+v, want it handed over", h.Outcomes)
+	}
+	w.addAgent(t, w.team, "Ledger   Bot", true)
+	if h := w.post(t, w.run, 3, "take it", "Ledger Bot"); !strings.Contains(h.Outcomes[0].Reason, "not an agent of this team") {
+		t.Errorf("handed = %+v, want no one: two are shown as it", h.Outcomes)
+	}
+	w.exec(t, `INSERT INTO session_bots (session_id, bot_id) SELECT $1, id FROM bots WHERE name = 'Ledger   Bot'`, w.session)
+	if h := w.post(t, w.run, 4, "take it", "Ledger   Bot"); h.Outcomes[0].State != gateway.OutcomePending {
+		t.Errorf("handed = %+v, want the one written so", h.Outcomes)
 	}
 }
 

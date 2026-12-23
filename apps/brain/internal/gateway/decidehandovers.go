@@ -28,6 +28,7 @@ const MaxMentionNames = 20
 type HandoverReads interface {
 	HandoverContext(ctx context.Context, arg db.HandoverContextParams) (db.HandoverContextRow, error)
 	HandoverAgent(ctx context.Context, arg db.HandoverAgentParams) (db.HandoverAgentRow, error)
+	HandoverAgentNames(ctx context.Context, teamID uuid.UUID) ([]db.HandoverAgentNamesRow, error)
 	HandoverAgentBot(ctx context.Context, arg db.HandoverAgentBotParams) (db.HandoverAgentBotRow, error)
 	ChainHandovers(ctx context.Context, chainID uuid.UUID) (db.ChainHandoversRow, error)
 	ChainSpent(ctx context.Context, chainID uuid.UUID) (int64, error)
@@ -297,26 +298,63 @@ func (d *decider) lookup(ctx context.Context, name string) (*named, error) {
 
 // lookupNamed is name in the run's team, with its agent's bot on channel.
 func lookupNamed(ctx context.Context, q HandoverReads, c db.HandoverContextRow, channel uuid.UUID, name string) (*named, error) {
-	n := &named{}
-	switch a, err := q.HandoverAgent(ctx, db.HandoverAgentParams{TeamID: c.TeamID, Name: name}); {
+	a, err := agentNamed(ctx, q, c.TeamID, name)
+	if err != nil {
+		return nil, fmt.Errorf("find agent %q: %w", name, err)
+	}
+	n := &named{agent: a}
+	if a == nil || channel == uuid.Nil {
+		return n, nil
+	}
+	switch b, err := q.HandoverAgentBot(ctx, db.HandoverAgentBotParams{
+		SessionID: c.SessionID, ChannelID: channel, AgentID: a.ID,
+	}); {
 	case errors.Is(err, pgx.ErrNoRows):
 	case err != nil:
-		return nil, fmt.Errorf("find agent %q: %w", name, err)
+		return nil, fmt.Errorf("find %s's bot: %w", a.Name, err)
 	default:
-		n.agent = &a
-		if channel != uuid.Nil {
-			switch b, err := q.HandoverAgentBot(ctx, db.HandoverAgentBotParams{
-				SessionID: c.SessionID, ChannelID: channel, AgentID: a.ID,
-			}); {
-			case errors.Is(err, pgx.ErrNoRows):
-			case err != nil:
-				return nil, fmt.Errorf("find %s's bot: %w", a.Name, err)
-			default:
-				n.bot = &b
-			}
-		}
+		n.bot = &b
 	}
 	return n, nil
+}
+
+// agentNamed is the team's agent called name, nil for none: as its team wrote
+// the name, else as it reads to an agent shown it (readName). Two that read
+// alike are told apart by neither, so name is then no one's.
+func agentNamed(ctx context.Context, q HandoverReads, team uuid.UUID, name string) (*db.HandoverAgentRow, error) {
+	switch a, err := q.HandoverAgent(ctx, db.HandoverAgentParams{TeamID: team, Name: name}); {
+	case err == nil:
+		return &a, nil
+	case !errors.Is(err, pgx.ErrNoRows):
+		return nil, err
+	}
+	rows, err := q.HandoverAgentNames(ctx, team)
+	if err != nil {
+		return nil, err
+	}
+	var found *db.HandoverAgentRow
+	for _, r := range rows {
+		if readName(r.Name) != readName(name) {
+			continue
+		}
+		if found != nil {
+			return nil, nil
+		}
+		found = &db.HandoverAgentRow{ID: r.ID, Name: r.Name}
+	}
+	return found, nil
+}
+
+// readName is what an agent's name is compared as: as an agent is shown it
+// (db.AgentName), in any case, without the characters that show as nothing,
+// which no one reading it writes back.
+func readName(name string) string {
+	return strings.ToLower(db.AgentName(strings.Map(func(r rune) rune {
+		if db.Invisible(r) {
+			return -1
+		}
+		return r
+	}, name)))
 }
 
 // decide is one name of hand_to: handed over, or a mention and why.

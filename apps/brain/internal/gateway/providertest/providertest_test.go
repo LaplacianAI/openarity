@@ -259,6 +259,13 @@ func (silentRefusal) CanHandTo(gateway.SessionKind, *gateway.HandoverBot) (bool,
 	return false, ""
 }
 
+// picksItsBot decides by which bot it is, though it is asked once for all.
+type picksItsBot struct{ handsOver }
+
+func (picksItsBot) CanHandTo(_ gateway.SessionKind, bot *gateway.HandoverBot) (bool, string) {
+	return bot != nil && bot.Ref != "", "its bot is not known"
+}
+
 // emptyMention writes a mention as nothing, which deletes the agent's words.
 type emptyMention struct{ handsOver }
 
@@ -332,6 +339,7 @@ var brokenAdapters = map[string]gateway.Provider{
 	"a Fetcher nothing can call":    fetcherNoRefs{},
 	"two attachments share a ref":   duplicateRefs{},
 	"a refusal says nothing":        silentRefusal{},
+	"which bot it is decides":       picksItsBot{},
 	"a mention is empty":            emptyMention{},
 }
 

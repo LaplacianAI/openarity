@@ -57,6 +57,10 @@ func (r *reads) HandoverAgent(_ context.Context, a db.HandoverAgentParams) (db.H
 	return db.HandoverAgentRow{ID: id, Name: a.Name}, nil
 }
 
+func (r *reads) HandoverAgentNames(context.Context, uuid.UUID) ([]db.HandoverAgentNamesRow, error) {
+	return nil, nil
+}
+
 func (r *reads) HandoverAgentBot(_ context.Context, a db.HandoverAgentBotParams) (db.HandoverAgentBotRow, error) {
 	return db.HandoverAgentBotRow{ID: r.bots[r.ids[a.AgentID]]}, nil
 }

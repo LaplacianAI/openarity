@@ -22,7 +22,9 @@ type Handover interface {
 	// CanHandTo is whether an agent can answer in a conversation of kind
 	// kind, given what the brain knows of the agent's bot on this channel:
 	// nil when it has none here. A refusal says why, in words the tagging
-	// agent is told.
+	// agent is told. Which bot it is, its Ref and Trigger, never changes
+	// whether it can: who can take work is asked once for all of them
+	// (Takers). providertest checks it.
 	CanHandTo(kind SessionKind, bot *HandoverBot) (ok bool, reason string)
 	// Mention is how m is written in a message on this channel: the
 	// platform's own mention where it has one, else the plain @name.

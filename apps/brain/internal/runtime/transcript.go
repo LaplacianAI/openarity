@@ -43,7 +43,7 @@ func (e *Executor) begin(ctx context.Context, row db.Run, takers takerSource, ms
 			closed, err := e.closeCalls(ctx, row, msgs)
 			return true, closed, err
 		}
-		first, err := e.firstMessage(ctx, row, takers)
+		first, err := e.firstMessage(ctx, row, takers, nil)
 		return false, []agent.Message{first}, err
 	}
 
@@ -53,11 +53,11 @@ func (e *Executor) begin(ctx context.Context, row db.Run, takers takerSource, ms
 		if err != nil || len(msgs) > from {
 			return true, closed, err
 		}
-		first, err := e.firstMessage(ctx, row, takers)
+		first, err := e.firstMessage(ctx, row, takers, closed)
 		return true, append(closed, first), err
 	}
 
-	first, err := e.firstMessage(ctx, row, takers)
+	first, err := e.firstMessage(ctx, row, takers, msgs)
 	if err != nil {
 		return false, nil, err
 	}
@@ -98,14 +98,15 @@ func (e *Executor) saveFrom(ctx context.Context, session string, from int, msgs 
 }
 
 // firstMessage is what a run adds to its transcript: the date, then for a
-// top-level run who can take work and its catch-up, and its input.
+// top-level run its catch-up, its input, and who can take work when that is
+// news after earlier, the transcript so far.
 //
 // The date is here, not in the system prompt, so every system block stays
 // cacheable: a block that changes daily would end the cached prefix there,
 // and everything after it, the conversation included, would miss. Each turn
 // keeps the date it was asked on, which is also the truth.
-func (e *Executor) firstMessage(ctx context.Context, row db.Run, takers takerSource) (agent.Message, error) {
-	input, err := e.conversation(ctx, row, takers)
+func (e *Executor) firstMessage(ctx context.Context, row db.Run, takers takerSource, earlier []agent.Message) (agent.Message, error) {
+	input, err := e.conversation(ctx, row, takers, earlier)
 	if err != nil {
 		return agent.Message{}, err
 	}

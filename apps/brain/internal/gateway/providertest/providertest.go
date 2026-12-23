@@ -74,7 +74,8 @@ func Run(t *testing.T, p gateway.Provider, f Fixtures) {
 }
 
 // Handover is what the gateway assumes of a provider's hand-over rule: a
-// refusal says why, since the tagging agent is told; and a mention is never
+// refusal says why, since the tagging agent is told; which bot it is does not
+// decide it, since it is asked once for all of them; and a mention is never
 // empty, since it replaces the agent's own words. Run calls it for every
 // provider that hands over; an adapter with no webhook calls it itself.
 func Handover(t *testing.T, h gateway.Handover) {
@@ -84,6 +85,13 @@ func Handover(t *testing.T, h gateway.Handover) {
 		for _, bot := range bots {
 			if ok, why := h.CanHandTo(kind, bot); !ok && strings.TrimSpace(why) == "" {
 				t.Errorf("CanHandTo(%s, %+v) refused without saying why", kind, bot)
+			}
+		}
+		for _, in := range []bool{false, true} {
+			unknown, _ := h.CanHandTo(kind, &gateway.HandoverBot{InChat: in})
+			known, _ := h.CanHandTo(kind, &gateway.HandoverBot{Ref: "B1", Trigger: "@word", InChat: in})
+			if unknown != known {
+				t.Errorf("CanHandTo(%s) depends on which bot it is (in the chat: %t); it is asked once for all of them", kind, in)
 			}
 		}
 	}

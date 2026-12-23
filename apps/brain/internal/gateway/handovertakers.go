@@ -35,7 +35,7 @@ type Taker struct {
 // hand-over is decided by, and asks no platform.
 func (h *HandoverDecider) Takers(ctx context.Context, runID uuid.UUID, most int32) (Takers, error) {
 	t, err := h.takersOf(ctx, runID)
-	if err != nil || !t.any {
+	if err != nil || !t.open {
 		return Takers{}, err
 	}
 	rows, err := h.store.HandoverCandidates(ctx, db.HandoverCandidatesParams{
@@ -55,7 +55,7 @@ func (h *HandoverDecider) Takers(ctx context.Context, runID uuid.UUID, most int3
 // TakerIDs is every agent that Takers counts, by id.
 func (h *HandoverDecider) TakerIDs(ctx context.Context, runID uuid.UUID) ([]uuid.UUID, error) {
 	t, err := h.takersOf(ctx, runID)
-	if err != nil || !t.any {
+	if err != nil || !t.open {
 		return nil, err
 	}
 	ids, err := h.store.HandoverCandidateIDs(ctx, db.HandoverCandidateIDsParams{
@@ -67,44 +67,45 @@ func (h *HandoverDecider) TakerIDs(ctx context.Context, runID uuid.UUID) ([]uuid
 	return ids, nil
 }
 
-// takers is which agents can take work from a run: any at all, and then
-// whether only those with a bot on its channel, and one that must be on
-// record in the conversation.
-type takers struct {
-	any, withBot, mustBeSeen bool
-	team, session, channel   uuid.UUID
-	asking                   *uuid.UUID
+// takerScope is which agents can take work from a run: open is any at all,
+// and then whether only those with a bot on its channel, and one that must
+// be on record in the conversation.
+type takerScope struct {
+	open, withBot, mustBeSeen bool
+	team, session, channel    uuid.UUID
+	asking                    *uuid.UUID
 }
 
 // takersOf asks the channel's own rule (CanHandTo) about an agent with no bot
-// on it, one with a bot, and one whose bot is not on record. A custom channel
+// on it, one with a bot, and one whose bot is not on record: which bot it is
+// never changes the answer, as Handover says. A custom channel
 // is left out: what it is sent is mostly an automation's, which wants one
 // finished answer, so its agents hand over only when they name one
 // themselves.
-func (h *HandoverDecider) takersOf(ctx context.Context, runID uuid.UUID) (takers, error) {
+func (h *HandoverDecider) takersOf(ctx context.Context, runID uuid.UUID) (takerScope, error) {
 	c, err := handoverContext(ctx, h.store, runID)
 	if err != nil {
-		return takers{}, err
+		return takerScope{}, err
 	}
 	if !c.TopLevel {
-		return takers{}, nil
+		return takerScope{}, nil
 	}
-	if open, err := handsOver(ctx, h.store, c); err != nil || !open {
-		return takers{}, err
+	if more, err := handsOver(ctx, h.store, c); err != nil || !more {
+		return takerScope{}, err
 	}
 	ho, channel := handoverOf(h.reg, c)
 	if ho == nil {
-		return takers{}, nil
+		return takerScope{}, nil
 	}
 	kind := SessionKind(c.SessionKind)
 	anyone, _ := ho.CanHandTo(kind, nil)
 	withBot, _ := ho.CanHandTo(kind, &HandoverBot{InChat: true})
 	unseen, _ := ho.CanHandTo(kind, &HandoverBot{})
 	if !anyone && !withBot || anyone && deref(c.Provider) != DashboardProvider {
-		return takers{}, nil
+		return takerScope{}, nil
 	}
-	return takers{
-		any: true, withBot: !anyone, mustBeSeen: !unseen,
+	return takerScope{
+		open: true, withBot: !anyone, mustBeSeen: !unseen,
 		team: c.TeamID, session: c.SessionID, channel: channel, asking: c.AgentID,
 	}, nil
 }

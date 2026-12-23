@@ -203,7 +203,7 @@ func TestEveryRunIsToldTodaysDateInItsMessage(t *testing.T) {
 		}
 	}
 
-	delegate, err := f.exec.firstMessage(t.Context(), db.Run{ID: uuid.New(), Input: "the brief"}, takerSource{})
+	delegate, err := f.exec.firstMessage(t.Context(), db.Run{ID: uuid.New(), Input: "the brief"}, takerSource{}, nil)
 	if err != nil || delegate.Text() != dated("the brief") {
 		t.Errorf("a delegate's first message is %q, %v; want it dated", delegate.Text(), err)
 	}

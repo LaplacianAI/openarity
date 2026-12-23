@@ -203,10 +203,13 @@ func (g graphCall) search(ctx context.Context, raw json.RawMessage) ([]graphResu
 			return nil, err
 		}
 		if slices.Contains(kinds, graph.KindAgent) {
+			// Who can take work only adds to what is found: without it, those
+			// the run may delegate to are.
 			if takers, err = g.takers.ids(ctx); err != nil {
-				return nil, err
+				cmp.Or(g.deps.Logger, slog.Default()).WarnContext(ctx, "who can take work could not be read; graph searches without them", "err", err)
 			}
-			// An agent it may not delegate to can still take work here.
+			// An agent it may not delegate to can still take work here, and is
+			// found as any other is: with hops, by a skill or tool it holds.
 			delegates = scope.Agents
 			scope.Agents = union(delegates, takers)
 		}

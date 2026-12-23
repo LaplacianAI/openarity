@@ -425,6 +425,37 @@ func (q *Queries) HandoverAgentBot(ctx context.Context, arg HandoverAgentBotPara
 	return i, err
 }
 
+const handoverAgentNames = `-- name: HandoverAgentNames :many
+SELECT id, name FROM agents WHERE team_id = $1::uuid
+`
+
+type HandoverAgentNamesRow struct {
+	ID   uuid.UUID
+	Name string
+}
+
+// The team's agents, for a name that is none of theirs as written but may be
+// one as an agent is shown it (db.AgentName).
+func (q *Queries) HandoverAgentNames(ctx context.Context, teamID uuid.UUID) ([]HandoverAgentNamesRow, error) {
+	rows, err := q.db.Query(ctx, handoverAgentNames, teamID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []HandoverAgentNamesRow
+	for rows.Next() {
+		var i HandoverAgentNamesRow
+		if err := rows.Scan(&i.ID, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const handoverCandidateIDs = `-- name: HandoverCandidateIDs :many
 SELECT a.id FROM agents a
 WHERE a.team_id = $1::uuid AND a.id IS DISTINCT FROM $2::uuid
