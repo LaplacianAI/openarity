@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -147,6 +148,11 @@ func (r *nameReader) handTo(ctx context.Context, written []string) (hand, past [
 		if t.who, err = r.lookup(ctx, t.called); err != nil {
 			return nil, nil, 0, err
 		}
+		if t.mark != "" && t.who.kind == oneAgent {
+			// An agent named so before no new one could be: all of it is
+			// its name.
+			t.called = called{name: t.who.agent.Name}
+		}
 		switch t.who.kind {
 		case oneAgent:
 			if agents[t.who.agent.ID] {
@@ -170,18 +176,16 @@ func (r *nameReader) handTo(ctx context.Context, written []string) (hand, past [
 }
 
 // lookup is who c is: one of the run's team, with its bot on the channel, else
-// someone in the chat. An agent wins over a person of its name, unless the
-// name is marked as a person's or a bot's.
+// someone in the chat. An agent wins over a person of its name. A name marked
+// as a person's or a bot's is an agent's only when the mark is part of the
+// agent's own name, which no new one's is.
 func (r *nameReader) lookup(ctx context.Context, c called) (*named, error) {
 	if n, ok := r.found[c.key()]; ok {
 		return n, nil
 	}
-	n := &named{}
-	if c.mark == "" {
-		var err error
-		if n, err = r.agent(ctx, c.name); err != nil {
-			return nil, fmt.Errorf("find agent %q: %w", c.name, err)
-		}
+	n, err := r.agent(ctx, c)
+	if err != nil {
+		return nil, fmt.Errorf("find agent %q: %w", c.name, err)
 	}
 	if n.kind == oneAgent && r.channel != uuid.Nil {
 		switch b, err := r.q.HandoverAgentBot(ctx, db.HandoverAgentBotParams{
@@ -207,11 +211,15 @@ func (r *nameReader) lookup(ctx context.Context, c called) (*named, error) {
 
 // thePerson is who a name is of those who go by it. A name in a chat is its
 // owner's to choose, so two accounts by one name are neither, however each is
-// known: taking someone's name redirects nothing.
+// known: taking someone's name redirects nothing. One known not to be in the
+// chat is not meant where another is, or may be.
 func thePerson(all []person) *named {
+	absent := func(p person) bool { return p.here == hereNo }
+	anyHere := slices.ContainsFunc(all, func(p person) bool { return !absent(p) })
 	n := &named{}
 	for _, p := range all {
 		switch {
+		case anyHere && absent(p):
 		case n.person == nil:
 			n.kind, n.person = onePerson, &p
 		case n.person.ref != p.ref:
@@ -246,7 +254,7 @@ func (r *nameReader) peopleNamed(ctx context.Context, c called) ([]person, error
 		// An account is a person's.
 		return out, nil
 	}
-	accounts, err := r.q.PeopleNamed(ctx, db.PeopleNamedParams{ChannelID: r.channel, Name: c.name, Unread: unreadChars})
+	accounts, err := r.q.PeopleNamed(ctx, db.PeopleNamedParams{ChannelID: r.channel, Name: c.name, Unread: db.UnreadChars})
 	if err != nil || len(accounts) == 0 {
 		return out, err
 	}
@@ -261,11 +269,6 @@ func (r *nameReader) peopleNamed(ctx context.Context, c called) ([]person, error
 	}
 	return out, nil
 }
-
-// unreadChars is, for Postgres, the characters readName reads past: spaces,
-// control characters and those that show as nothing (db.Invisible).
-const unreadChars = `[\s\u0001-\u001f\u007f-\u00a0\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f` +
-	`\u2000-\u200f\u2028-\u202f\u205f-\u206f\u2800\u3000\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\U000e0000-\U000e0fff]`
 
 // unseen is whether someone not known to be in the chat may be in it.
 func (r *nameReader) unseen(ctx context.Context) (membership, error) {
@@ -284,13 +287,17 @@ func (r *nameReader) unseen(ctx context.Context) (membership, error) {
 
 // agent is the team's agent called name: the one its team wrote so, in any
 // case, whoever else reads alike; else the one that reads so to an agent
-// shown it (readName), if only one does.
-func (r *nameReader) agent(ctx context.Context, name string) (*named, error) {
+// shown it (readName), if only one does. A marked name is only the one its
+// team wrote so, mark and all: one that merely reads so would pass for a person.
+func (r *nameReader) agent(ctx context.Context, c called) (*named, error) {
+	name := c.name + c.mark
 	switch a, err := r.q.HandoverAgent(ctx, db.HandoverAgentParams{TeamID: r.c.TeamID, Name: name}); {
 	case err == nil:
 		return &named{kind: oneAgent, agent: &a}, nil
 	case !errors.Is(err, pgx.ErrNoRows):
 		return nil, err
+	case c.mark != "":
+		return &named{}, nil
 	}
 	if !r.teamRead {
 		var err error

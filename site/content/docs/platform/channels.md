@@ -754,7 +754,8 @@ It is told when one may not come:
 - it is another company's bot, whose answers are not read yet.
 
 A name that two accounts go by calls on neither, so nobody is called by taking
-someone's name. An agent of the team wins over a person of its name, unless the
+someone's name; an account known not to be in the chat does not count when
+another of its name is. An agent of the team wins over a person of its name, unless the
 agent writes the name as the list has it, `Ledger (person)`. `@channel`, `@here`
 and `@everyone` never notify anyone.
 

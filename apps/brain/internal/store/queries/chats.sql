@@ -27,7 +27,7 @@ WHERE p.left_at IS NOT NULL OR p.wrote_at IS NULL OR p.wrote_at < now() - interv
    OR (excluded.name <> '' AND excluded.name <> p.name);
 
 -- Who is in a chat now and has a name to be called by: the one they go by
--- there, else their account's. One that is only a number, whole or masked, or
+-- there, else, where that is no name, their account's. One that is only a number, whole or masked, or
 -- that has a phone's worth of digits in it, is no name: on some platforms it
 -- is their phone's. The channel's own bots are left out, as their agents are
 -- named instead. Those let in come first, as anyone may choose what a
@@ -42,10 +42,12 @@ FROM chats c
 JOIN chat_people p ON p.chat_id = c.id
 LEFT JOIN channel_senders cs ON cs.channel_id = c.channel_id AND cs.sender_ref = p.sender_ref
 LEFT JOIN users u ON u.id = cs.user_id
-CROSS JOIN LATERAL (SELECT coalesce(nullif(p.name, ''), u.name, '')::text AS name) shown
+CROSS JOIN LATERAL (SELECT coalesce((
+    SELECT v.name FROM (VALUES (1, p.name), (2, u.name)) v(n, name)
+    WHERE v.name !~ '^[-0-9+(). •·∙⋅*…]*$' AND length(regexp_replace(v.name, '[^0-9]', '', 'g')) < 7
+    ORDER BY v.n LIMIT 1), '')::text AS name) shown
 WHERE c.channel_id = sqlc.arg('channel_id')::uuid AND c.provider_ref = sqlc.arg('chat')::text
-  AND p.left_at IS NULL AND shown.name !~ '^[-0-9+(). •·∙⋅*…]*$'
-  AND length(regexp_replace(shown.name, '[^0-9]', '', 'g')) < 7
+  AND p.left_at IS NULL AND shown.name <> ''
   AND NOT EXISTS (SELECT 1 FROM bots b WHERE b.channel_id = c.channel_id
                                          AND lower(b.bot_ref) IN (lower(p.sender_ref), lower(p.mention_ref)))
 ORDER BY (cs.user_id IS NOT NULL) DESC, (p.title <> '') DESC, lower(shown.name), p.sender_ref
@@ -148,19 +150,19 @@ WHERE id = sqlc.arg('id')::uuid;
 -- name: ForgetLeftPeople :execrows
 DELETE FROM chat_people WHERE left_at < now() - interval '90 days';
 
--- A person an agent asked in a thread, through its bot: asked again, they
--- may answer again.
+-- A person an agent asked in a thread, through its bot, by one of its replies:
+-- asked again, they may answer again.
 -- name: AskPerson :exec
 INSERT INTO asked_people (session_id, bot_id, sender_ref, run_id, event_seq)
 VALUES (sqlc.arg('session_id')::uuid, sqlc.arg('bot_id')::uuid, sqlc.arg('sender_ref')::text,
         sqlc.arg('run_id')::uuid, sqlc.arg('event_seq')::integer)
-ON CONFLICT (session_id, bot_id, sender_ref) DO UPDATE
-SET run_id = excluded.run_id, event_seq = excluded.event_seq, asked_at = now(), answered_by = NULL;
+ON CONFLICT DO NOTHING;
 
 -- The first message someone asked writes in the thread after it, within a
--- day, spends the ask, whatever it says; the same message delivered again
--- finds it spent by itself. One from someone not let in yet spends nothing,
--- as it is not read. A question that never went out asked nobody.
+-- day, spends it, and any ask before it, whatever it says; the same message
+-- delivered again finds them spent by itself. One from someone not let in yet spends nothing,
+-- as it is not read. A question none of which reached the chat, not
+-- yet or not ever, asked nobody.
 -- name: SpendAsk :execrows
 UPDATE asked_people a
 SET answered_by = CASE WHEN EXISTS (
@@ -173,4 +175,5 @@ WHERE s.id = a.session_id AND s.channel_id = sqlc.arg('channel_id')::uuid
   AND (a.answered_by IS NULL OR a.answered_by = sqlc.arg('message')::text)
   AND sqlc.arg('sent_at')::timestamptz > a.asked_at
   AND sqlc.arg('sent_at')::timestamptz < a.asked_at + interval '1 day'
-  AND EXISTS (SELECT 1 FROM replies r WHERE r.run_id = a.run_id AND r.event_seq = a.event_seq AND r.status <> 'failed');
+  AND EXISTS (SELECT 1 FROM replies r WHERE r.run_id = a.run_id AND r.event_seq = a.event_seq
+                AND (r.status = 'sent' OR r.parts_sent > 0));

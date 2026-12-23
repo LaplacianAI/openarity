@@ -127,6 +127,9 @@ func TestAChatIsReadAndItsPeopleNamed(t *testing.T) {
 			}
 			return who(ref)
 		}}, refs(9), false, chatReadRetry, new(true), 1, "3 accounts could not be named"},
+		"asked too often": {source{people: members, everyone: true, person: func(string) (ChatPerson, error) {
+			return ChatPerson{}, ErrRateLimited
+		}}, refs(9), false, chatReadRetry, new(true), 0, "too often"},
 		"a panic": {source{people: members, person: func(string) (ChatPerson, error) { panic("boom") }}, refs(1), false, chatReadRetry, new(false), 0, "boom"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -154,7 +157,7 @@ func TestAChatIsReadAndItsPeopleNamed(t *testing.T) {
 			if len(s.named) != tc.named {
 				t.Errorf("named %d, want %d", len(s.named), tc.named)
 			}
-			if name == "one not named" && !slices.Equal(s.unnamed, []string{"U1"}) || name == "naming refused" && len(s.unnamed) != lookupFailures {
+			if name == "one not named" && !slices.Equal(s.unnamed, []string{"U1"}) || name == "naming refused" && len(s.unnamed) != lookupFailures || name == "asked too often" && len(s.unnamed) != 0 {
 				t.Errorf("left unnamed %v", s.unnamed)
 			}
 			if tc.named > 0 && (s.named[0].Name != "Raj U0" || s.named[0].Title != "Finance lead") {
@@ -355,8 +358,16 @@ func TestTwoAccountsByOneNameAreNobody(t *testing.T) {
 	if n := thePerson([]person{inChat, account}); n.kind != onePerson || *n.person != inChat {
 		t.Errorf("one account = %+v, want them as the chat knows them", n)
 	}
-	if n := thePerson([]person{inChat, account, {ref: "2"}}); n.kind != manyPeople || n.person != nil {
+	if n := thePerson([]person{inChat, account, {ref: "2", here: hereUnknown}}); n.kind != manyPeople || n.person != nil {
 		t.Errorf("two accounts = %+v, want nobody", n)
+	}
+	// One known not to be there is not meant where another is.
+	absent := person{ref: "3", letIn: true}
+	if n := thePerson([]person{inChat, absent}); n.kind != onePerson || n.person.ref != "1" {
+		t.Errorf("one here and one not = %+v, want the one here", n)
+	}
+	if n := thePerson([]person{absent}); n.kind != onePerson || n.person.ref != "3" {
+		t.Errorf("one not here = %+v, want them, to be said not here", n)
 	}
 	if n := thePerson(nil); n.kind != nobody {
 		t.Errorf("no account = %+v", n)

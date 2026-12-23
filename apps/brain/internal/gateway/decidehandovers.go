@@ -365,7 +365,8 @@ func (d *decider) call(ctx context.Context, t target) (HandoverOutcome, error) {
 		h.Reason = fmt.Sprintf("no one known to be in this chat is called %q", t.name)
 		return h, nil
 	case p.here == hereNo:
-		return mentioned(t.name, d.nobody(t.name)), nil
+		h.Reason = "they are not in this chat"
+		return h, nil
 	}
 	written := d.mention(t)
 	if written == p.mention(t.name).Plain() {
@@ -382,6 +383,9 @@ func (d *decider) call(ctx context.Context, t target) (HandoverOutcome, error) {
 		return h, nil
 	case p.here == hereUnknown:
 		h.Reason = "they are not known to be in this chat, so they may not be notified"
+		if why := mayNotAnswer(d.c.AgentName, p.letIn, heard); why != "" {
+			h.Reason += ", and " + why
+		}
 	default:
 		h.State, h.Reason = OutcomeNotified, mayNotAnswer(d.c.AgentName, p.letIn, heard)
 	}

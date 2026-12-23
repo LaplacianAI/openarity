@@ -62,8 +62,8 @@ CREATE INDEX chat_people_left_idx ON chat_people (left_at) WHERE left_at IS NOT 
 
 -- A person an agent asked in a thread, whose next message there answers it
 -- without naming it: once (answered_by is that message), and for a day. The
--- question is the reply of run_id's said event event_seq: one that never went
--- out asked nothing.
+-- question is the reply of run_id's said event event_seq, a row for each: one
+-- that never went out asked nothing, and takes nothing from one before it.
 CREATE TABLE asked_people (
     session_id  uuid NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
     bot_id      uuid NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
@@ -72,7 +72,7 @@ CREATE TABLE asked_people (
     event_seq   integer NOT NULL,
     asked_at    timestamptz NOT NULL DEFAULT now(),
     answered_by text,
-    PRIMARY KEY (session_id, bot_id, sender_ref),
+    PRIMARY KEY (session_id, bot_id, sender_ref, run_id, event_seq),
     CONSTRAINT asked_people_ref_length CHECK (char_length(sender_ref) BETWEEN 1 AND 256)
 );
 CREATE INDEX asked_people_bot_idx ON asked_people (bot_id);

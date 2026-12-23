@@ -20,6 +20,9 @@ import (
 // direct conversation, or looks up no channel.
 var ErrCannot = errors.New("the channel's provider cannot do that")
 
+// ErrRateLimited is a platform asked too often: the same may be asked later.
+var ErrRateLimited = errors.New("the platform was asked too often")
+
 // A Refusal is the platform saying no, in words for the person who asked:
 // the app lacks a scope, or the bot is not in the channel.
 type Refusal struct{ Msg string }

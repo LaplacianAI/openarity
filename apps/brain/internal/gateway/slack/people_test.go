@@ -1,6 +1,7 @@
 package slack
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -54,6 +55,16 @@ func TestSlackSaysWhoSomeoneIs(t *testing.T) {
 		if got, err := p.Person([]byte(body)); err != nil || got != want {
 			t.Errorf("Person(%s) = %+v, %v; want %+v", body, got, err, want)
 		}
+	}
+	// Asked too often, in either way Slack says so, is no word on the account.
+	if _, err := p.Person([]byte(`{"ok":false,"error":"ratelimited"}`)); !errors.Is(err, gateway.ErrRateLimited) {
+		t.Errorf("ratelimited reads %v", err)
+	}
+	if err := req.Refused(429, nil); !errors.Is(err, gateway.ErrRateLimited) {
+		t.Errorf("a 429 reads %v", err)
+	}
+	if err := req.Refused(500, nil); err == nil || errors.Is(err, gateway.ErrRateLimited) {
+		t.Errorf("a 500 reads %v", err)
 	}
 	if _, err := p.Person([]byte(`{"ok":false,"error":"missing_scope","needed":"users:read"}`)); err == nil || !strings.Contains(err.Error(), "users:read") {
 		t.Errorf("a refusal reads %v, want the scope named", err)

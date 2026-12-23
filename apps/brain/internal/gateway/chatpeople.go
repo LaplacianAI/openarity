@@ -184,7 +184,8 @@ func (r *ChatReader) name(ctx context.Context, chat db.ClaimChatReadRow) (more b
 			return false, nil
 		}
 		if err != nil {
-			if ctx.Err() != nil {
+			if ctx.Err() != nil || errors.Is(err, ErrRateLimited) {
+				// Nothing to do with this account.
 				return false, err
 			}
 			if err := r.store.LeaveChatPersonUnnamed(ctx, db.LeaveChatPersonUnnamedParams{ChatID: chat.ID, SenderRef: ref}); err != nil {

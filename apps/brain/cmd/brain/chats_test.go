@@ -59,6 +59,8 @@ func TestTheListNamesThePeopleOfThisChatAlone(t *testing.T) {
 	w.inChat(t, "g-1", "4", "+91 98765-43210", "", false, false)
 	w.inChat(t, "g-1", "41", "+91 ••••• ••210", "", false, false)
 	w.inChat(t, "g-1", "42", "Raj 9876543210", "", false, false)
+	w.inChat(t, "g-1", "43", "919876543210", "", false, true)
+	w.exec(t, `UPDATE users SET name = 'Nila' WHERE name = 'Account of 919876543210'`)
 	w.inChat(t, "g-1", "5", "", "Nameless", false, false)
 	w.inChat(t, "g-1", "10", "Aaron", "The boss", false, false)
 	w.inChat(t, "g-1", "20", "தமிழ் 42", "", false, false)
@@ -70,18 +72,18 @@ func TestTheListNamesThePeopleOfThisChatAlone(t *testing.T) {
 	w.inChat(t, "g-2", "9", "Elsewhere", "Another group's", false, true)
 
 	got := w.takers(t, w.run, 10)
-	if want := []string{"Raj", "Asha", "Aaron", "Auditor", "tom", "தமிழ் 42"}; !slices.Equal(who(got), want) || got.PeopleTotal != 6 {
+	if want := []string{"Raj", "Asha", "Nila", "Aaron", "Auditor", "tom", "தமிழ் 42"}; !slices.Equal(who(got), want) || got.PeopleTotal != 7 {
 		t.Fatalf("people = %v of %d, want %v", who(got), got.PeopleTotal, want)
 	}
-	if got.People[0].Title != "Finance lead" || got.People[0].Bot || !got.People[3].Bot || got.People[0].Wrote {
+	if got.People[0].Title != "Finance lead" || got.People[0].Bot || !got.People[4].Bot || got.People[0].Wrote {
 		t.Errorf("people = %+v", got.People)
 	}
 	if !slices.Equal(names(got), []string{"ledger"}) {
 		t.Errorf("agents = %v, want them as before", names(got))
 	}
 	two, err := w.decider.Takers(t.Context(), w.run, 10, 2)
-	if err != nil || len(two.People) != 2 || two.PeopleTotal != 6 {
-		t.Errorf("at most 2 = %+v, %v; want 2 of 6", two, err)
+	if err != nil || len(two.People) != 2 || two.PeopleTotal != 7 {
+		t.Errorf("at most 2 = %+v, %v; want 2 of 7", two, err)
 	}
 	if n := w.number(t, `SELECT count(*) FROM chats WHERE wanted AND provider_ref = 'g-1' AND bot_id = $1`, w.scoutBot); n != 1 {
 		t.Error("the chat is not to be read again")
@@ -177,6 +179,17 @@ func TestAPersonInHandToIsNotified(t *testing.T) {
 		h.Outcomes[0].State != gateway.OutcomePending || !notified(h.Outcomes[1]) {
 		t.Errorf("handed = %+v, want ledger the agent, and Raj once", h.Outcomes)
 	}
+	// An agent named with a mark, before none could be, is still called on.
+	w.exec(t, `UPDATE agents SET name = 'Old (bot)' WHERE id = $1`, w.agent)
+	if h := w.post(t, w.run, 44, "@Old (bot) ok?", "Old (Bot)"); h.Outcomes[0].State != gateway.OutcomePending || h.Outcomes[0].To != "Old (bot)" || strings.Contains(h.Text, "@Old") {
+		t.Errorf("handed = %+v, %q; want the agent so named", h.Outcomes, h.Text)
+	}
+	// One whose name only shows as a person's is not taken for them.
+	w.exec(t, "UPDATE agents SET name = E'Ledger (person)\\u200b' WHERE id = $1", w.agent)
+	if h := w.post(t, w.run, 45, "@Ledger ok?", "Ledger (person)"); !notified(h.Outcomes[0]) {
+		t.Errorf("handed = %+v, want the person told", h.Outcomes)
+	}
+	w.exec(t, `UPDATE agents SET name = 'ledger' WHERE id = $1`, w.agent)
 	// The agent and the person of one name, each marked as it is: the text's
 	// name is the agent's, and the person is told all the same.
 	if h := w.post(t, w.run, 43, "@ledger ok?", "ledger", "Ledger (person)"); len(h.Outcomes) != 2 || h.Outcomes[0].Person ||
@@ -201,14 +214,22 @@ func TestAPersonNotSeenInTheChatIsMentionedAndNotSaidToBeTold(t *testing.T) {
 	w.exec(t, `UPDATE users SET name = 'Priya' WHERE id = $1`, w.user)
 	w.exec(t, `INSERT INTO channel_senders (channel_id, sender_ref, user_id) VALUES ($1, '555', $2)`, w.channel.ID, w.user)
 	h := w.post(t, w.run, 2, "ok?", "Priya")
-	if o := h.Outcomes[0]; o.State != gateway.OutcomeMentioned || !o.Person || !strings.Contains(o.Reason, "may not be notified") || h.Text != "[Priya](tg://user?id=555)\n\nok?" {
+	if o := h.Outcomes[0]; o.State != gateway.OutcomeMentioned || !o.Person || !strings.Contains(o.Reason, "may not be notified, and scout hears only") || h.Text != "[Priya](tg://user?id=555)\n\nok?" {
 		t.Errorf("handed = %+v, %q; want her mentioned, and nothing promised", o, h.Text)
 	}
 	w.inChat(t, "g-1", "2", "Raj", "", false, true)
 	w.exec(t, `UPDATE chats SET read_all = true`)
 	h = w.post(t, w.run, 3, "@Priya ok?", "Priya")
-	if notified(h.Outcomes[0]) || !strings.Contains(h.Outcomes[0].Reason, "nor someone known") || h.Text != "@Priya ok?" && !strings.Contains(h.Text, "555") {
-		t.Errorf("handed = %+v, want it said she is not there", h.Outcomes)
+	if o := h.Outcomes[0]; o.State != gateway.OutcomeMentioned || !o.Person || o.Reason != "they are not in this chat" {
+		t.Errorf("handed = %+v, want it said she is not there", o)
+	}
+	if h.Text != "[Priya](tg://user?id=555) ok?" {
+		t.Errorf("sent %q, want her name written as her mention", h.Text)
+	}
+	// Another of her name who is there is the one meant.
+	w.inChat(t, "g-1", "556", "Priya", "", false, false)
+	if h = w.post(t, w.run, 4, "@Priya ok?", "Priya"); !notified(h.Outcomes[0]) || h.Text != "[Priya](tg://user?id=556) ok?" {
+		t.Errorf("handed = %+v, %q; want the Priya in the chat", h.Outcomes, h.Text)
 	}
 }
 
@@ -250,8 +271,8 @@ func TestAnAskedPersonAnswersInTheThreadWithoutNamingTheAgent(t *testing.T) {
 		w.exec(t, `INSERT INTO team_members (team_id, user_id, role) SELECT $1, user_id, 'member' FROM channel_senders WHERE sender_ref = $2`, w.team, raj)
 		run := w.theRun(t)
 		h := w.post(t, run, 3, "@Raj 7,200 €, ok?", "Raj")
-		w.exec(t, `INSERT INTO replies (team_id, run_id, session_id, channel_id, kind, text, event_seq)
-			SELECT r.team_id, r.id, r.session_id, s.channel_id, 'event', 'ok?', 3 FROM runs r JOIN sessions s ON s.id = r.session_id WHERE r.id = $1`, run)
+		w.exec(t, `INSERT INTO replies (team_id, run_id, session_id, channel_id, kind, text, event_seq, status, sent_at)
+			SELECT r.team_id, r.id, r.session_id, s.channel_id, 'event', 'ok?', 3, 'sent', now() FROM runs r JOIN sessions s ON s.id = r.session_id WHERE r.id = $1`, run)
 		if !notified(h.Outcomes[0]) || h.Outcomes[0].Reason != "" || h.Text != "<@"+raj+"> 7,200 €, ok?" {
 			t.Fatalf("handed = %+v, %q", h.Outcomes, h.Text)
 		}
@@ -279,9 +300,16 @@ func TestAnAskedPersonAnswersInTheThreadWithoutNamingTheAgent(t *testing.T) {
 	for name, say := range map[string]func(w *newThreadWorld){
 		"written before the ask": func(w *newThreadWorld) { w.slackSays(t, raj, "hi", time.Now().Add(-time.Minute)) },
 		"over a day later":       func(w *newThreadWorld) { w.slackSays(t, raj, "yes", soon(24*time.Hour)) },
-		"to someone else":        func(w *newThreadWorld) { w.slackSays(t, raj, "<@U0PRIYA01> can you check?", soon(0)) },
+		"to someone else": func(w *newThreadWorld) {
+			w.slackSays(t, raj, "<@U0PRIYA01> can you check?", soon(0))
+			w.slackSays(t, raj, "yes", soon(time.Second))
+		},
+		"not sent yet": func(w *newThreadWorld) {
+			w.exec(t, `UPDATE replies SET status = 'pending', sent_at = NULL WHERE event_seq = 3`)
+			w.slackSays(t, raj, "hi", soon(0))
+		},
 		"never sent": func(w *newThreadWorld) {
-			w.exec(t, `UPDATE replies SET status = 'failed', last_error = 'x' WHERE event_seq = 3`)
+			w.exec(t, `UPDATE replies SET status = 'failed', sent_at = NULL, last_error = 'x' WHERE event_seq = 3`)
 			w.slackSays(t, raj, "hi", soon(0))
 		},
 		"never queued": func(w *newThreadWorld) {
@@ -301,6 +329,16 @@ func TestAnAskedPersonAnswersInTheThreadWithoutNamingTheAgent(t *testing.T) {
 				t.Errorf("%s: it spent the ask", name)
 			}
 		}
+	}
+
+	// A question part of which was sent was read; and one asked again that
+	// never went out takes nothing from the first.
+	w, answered = ask(t)
+	w.exec(t, `UPDATE replies SET status = 'failed', sent_at = NULL, last_error = 'x', parts_sent = 1 WHERE event_seq = 3`)
+	w.exec(t, `INSERT INTO asked_people (session_id, bot_id, sender_ref, run_id, event_seq) SELECT session_id, bot_id, sender_ref, run_id, 9 FROM asked_people`)
+	w.slackSays(t, raj, "yes", soon(0))
+	if answered() != 1 {
+		t.Errorf("their answer to what was sent started %d runs, want one", answered())
 	}
 
 	// One nobody let in is asked too: they wait to be, rather than vanish, and

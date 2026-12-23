@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"strings"
 
@@ -71,6 +72,12 @@ func (provider) PersonRequest(creds gateway.Credentials, ref string) (gateway.Ou
 	}
 	req := form(token, "users.info", url.Values{"user": {ref}})
 	req.Accepted = nil
+	req.Refused = func(status int, _ []byte) error {
+		if status == http.StatusTooManyRequests {
+			return fmt.Errorf("%w: Slack answered %d", gateway.ErrRateLimited, status)
+		}
+		return fmt.Errorf("slack answered %d", status)
+	}
 	return req, nil
 }
 
@@ -98,6 +105,8 @@ func (provider) Person(body []byte) (gateway.ChatPerson, error) {
 	switch {
 	case !a.OK && (a.Error == "user_not_found" || a.Error == "user_not_visible"):
 		return gateway.ChatPerson{Named: true, Gone: true}, nil
+	case !a.OK && a.Error == "ratelimited":
+		return gateway.ChatPerson{}, fmt.Errorf("%w: slack said %s", gateway.ErrRateLimited, a.Error)
 	case !a.OK:
 		return gateway.ChatPerson{}, accepted(0, body)
 	case a.User.ID == "":

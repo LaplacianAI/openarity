@@ -153,6 +153,20 @@ const peopleCalled = talk(
       person: true,
       reason: 'two people here are called "Sam", so neither was told',
     },
+    {
+      to: "Priya",
+      state: "mentioned",
+      person: true,
+      reason:
+        "they are not known to be in this chat, so they may not be notified, and scout hears only a reply to it, its @mention or its word",
+    },
+    { to: "Omar", state: "mentioned", person: true, reason: "they are not in this chat" },
+    {
+      to: "Auditor",
+      state: "notified",
+      person: true,
+      reason: "a bot's answer is not read yet",
+    },
   ]),
   {
     kind: "run_finished",

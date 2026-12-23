@@ -1,8 +1,10 @@
 package db
 
 import (
+	"regexp"
 	"strings"
 	"testing"
+	"unicode"
 )
 
 // A name drops what hides text in it and keeps how it is written; what is
@@ -155,6 +157,21 @@ func TestShown(t *testing.T) {
 	} {
 		if got := Shown(in); got != want {
 			t.Errorf("Shown(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// UnreadChars is the one set Invisible, a space and a control character are:
+// a name that differs in them alone is found.
+func TestUnreadCharsIsWhatNamesAreComparedWithout(t *testing.T) {
+	t.Parallel()
+	in := regexp.MustCompile("^" + regexp.MustCompile(`\\U([0-9a-f]{8})`).ReplaceAllString(UnreadChars, `\x{$1}`) + "$")
+	for r := rune(1); r <= unicode.MaxRune; r++ {
+		if r >= 0xD800 && r <= 0xDFFF {
+			continue
+		}
+		if want := Invisible(r) || unicode.IsSpace(r) || unicode.IsControl(r); in.MatchString(string(r)) != want {
+			t.Fatalf("%U matches %t, want %t", r, !want, want)
 		}
 	}
 }

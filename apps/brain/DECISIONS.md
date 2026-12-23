@@ -872,7 +872,8 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   person of its name, unless the name is marked as the list marks it
   (`names.Marked`; no new agent's name ends so), and a name two accounts share
   is nobody's, wherever each is known from, so taking someone's name on a
-  platform redirects nothing. It is only said that someone is notified when
+  platform redirects nothing. An account known not to be in the chat does not
+  count beside one that is. It is only said that someone is notified when
   they are known to be in the chat. One named and not written in the text
   is written before it, as the mention is what notifies.
 - **Who is in a chat is kept, never asked for as a message waits.** Whoever
@@ -893,7 +894,8 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   reaches nobody. It is their first message after the ask, by when they sent
   it, within a day, to the bot that asked; one that mentions someone else is
   for them, and spends the ask all the same. The ask names the reply that
-  asked, so a question that never went out asked nobody, with nothing to undo;
+  asked, one row each, and counts once some of that reply is sent, so a
+  question that never went out asked nobody and undoes no earlier one;
   and one not let in spends nothing, as their message is not read. The ask
   keeps the message that spent it, so a delivery tried again is told the same.
   Only where the platform sends every message of a thread and a thread is one
