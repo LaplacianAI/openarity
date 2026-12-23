@@ -979,7 +979,7 @@ type PeopleNamedRow struct {
 
 // The accounts on this channel whose name may be read as name: the same in
 // any case, spaces and the characters that show as nothing left out. The
-// caller compares them as they are shown (readName).
+// caller compares them as they are shown (db.ReadName).
 func (q *Queries) PeopleNamed(ctx context.Context, arg PeopleNamedParams) ([]PeopleNamedRow, error) {
 	rows, err := q.db.Query(ctx, peopleNamed, arg.ChannelID, arg.Unread, arg.Name)
 	if err != nil {

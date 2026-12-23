@@ -50,9 +50,10 @@ type Mention struct {
 	DisplayName string
 	IsUs        bool
 	// Agent is the agent whose bot it is, one of this channel's: every agent
-	// there reads its name, and not "you", which is only one of them, and that
-	// one is told the name is its own (runtime, conversation.go).
+	// there reads its name, and not "you", which is only one of them. Bot is
+	// which bot, so that one is told the name is its own (mention.Called).
 	Agent string
+	Bot   uuid.UUID
 	// Person marks one who has an agent's name, so it is not read as the
 	// agent.
 	Person bool

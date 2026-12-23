@@ -11,7 +11,7 @@ func kept(m Delivery) mention.Mentions {
 	for _, x := range m.Mentions {
 		n := mention.Named{Token: x.Token, Name: CleanName(x.DisplayName), Handle: x.Handle, Self: x.IsUs, At: x.At, Person: x.Person}
 		if x.Agent != "" {
-			n.Name, n.Self, n.Person = CleanName(x.Agent), false, false
+			n.Name, n.Bot, n.Self, n.Person = CleanName(x.Agent), x.Bot, false, false
 		}
 		named = append(named, n)
 	}

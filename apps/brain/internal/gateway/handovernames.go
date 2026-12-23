@@ -242,8 +242,8 @@ func (r *nameReader) peopleNamed(ctx context.Context, c called) ([]person, error
 		}
 		r.peopleRead = true
 	}
-	want := readName(c.name)
-	is := func(name string) bool { return name != "" && readName(name) == want }
+	want := db.ReadName(c.name)
+	is := func(name string) bool { return name != "" && db.ReadName(name) == want }
 	var out []person
 	for _, p := range r.people {
 		if (is(p.Name) || is(p.AccountName)) && (c.mark == "" || p.IsBot == (c.mark == names.BotMark)) {
@@ -287,7 +287,7 @@ func (r *nameReader) unseen(ctx context.Context) (membership, error) {
 
 // agent is the team's agent called name: the one its team wrote so, in any
 // case, whoever else reads alike; else the one that reads so to an agent
-// shown it (readName), if only one does. A marked name is only the one its
+// shown it (db.ReadName), if only one does. A marked name is only the one its
 // team wrote so, mark and all: one that merely reads so would pass for a person.
 func (r *nameReader) agent(ctx context.Context, c called) (*named, error) {
 	name := c.name + c.mark
@@ -308,7 +308,7 @@ func (r *nameReader) agent(ctx context.Context, c called) (*named, error) {
 	}
 	n := &named{}
 	for _, a := range r.team {
-		if readName(a.Name) != readName(name) {
+		if db.ReadName(a.Name) != db.ReadName(name) {
 			continue
 		}
 		if n.agent != nil {
@@ -317,18 +317,6 @@ func (r *nameReader) agent(ctx context.Context, c called) (*named, error) {
 		n.kind, n.agent = oneAgent, &db.HandoverAgentRow{ID: a.ID, Name: a.Name}
 	}
 	return n, nil
-}
-
-// readName is what an agent's name is compared as: as an agent is shown it
-// (db.AgentName), in any case, without the characters that show as nothing,
-// which no one reading it writes back.
-func readName(name string) string {
-	return strings.ToLower(db.AgentName(strings.Map(func(r rune) rune {
-		if db.Invisible(r) {
-			return -1
-		}
-		return r
-	}, name)))
 }
 
 // writtenAs is how each @Name in the post is written on the channel, by the

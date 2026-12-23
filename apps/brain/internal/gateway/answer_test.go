@@ -483,7 +483,7 @@ func TestASteerTellsAPersonFromAnAgentOfTheirName(t *testing.T) {
 	t.Parallel()
 
 	a := newAnswering()
-	a.store.agentsToo = map[string]bool{"Asha": true}
+	a.store.agents = []string{"ledger", "a\u200bsha"}
 	for _, id := range []string{"m-1", "m-2"} {
 		if err := a.deliver(t, delivery(id, "yes")); err != nil {
 			t.Fatalf("Deliver: %v", err)

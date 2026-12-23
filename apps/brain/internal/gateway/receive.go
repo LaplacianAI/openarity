@@ -137,11 +137,12 @@ func (r *Receiver) seeWriter(ctx context.Context, p Provider, ch db.Channel, in 
 }
 
 // named is in with a name for its author and those it mentions, where the
-// platform gave only their accounts, or a number for a name: the one the list of who is in the chat
-// has (ChatPeople), so an agent told who spoke can call on them by it. Best
-// effort, as seeWriter: without one they are someone.
+// platform gave only their accounts, or a number for a name: the one the list
+// of who is in the chat has (ChatPeople), so an agent told who spoke can call
+// on them by it. One mentioned who has an agent's name is marked a person,
+// whoever named them. Best effort, as seeWriter: without a name they are
+// someone.
 func (r *Receiver) named(ctx context.Context, p Provider, ch db.Channel, in Inbound) Inbound {
-	nameless := func(m Mention) bool { return m.Token != "" && m.DisplayName == "" }
 	var refs []string
 	if in.Author.DisplayName = nameOrNone(in.Author.DisplayName); in.Author.DisplayName == "" {
 		refs = append(refs, in.Author.Ref)
@@ -151,7 +152,11 @@ func (r *Receiver) named(ctx context.Context, p Provider, ch db.Channel, in Inbo
 	for i := range in.Mentions {
 		m := &in.Mentions[i]
 		m.DisplayName = nameOrNone(m.DisplayName)
-		if len(refs) <= mention.KeptMax && nameless(*m) && !slices.Contains(refs, m.SenderRef) {
+		// The bot itself is "you" where the platform names it.
+		if m.Token == "" || m.IsUs && m.DisplayName != "" {
+			continue
+		}
+		if len(refs) <= mention.KeptMax && !slices.Contains(refs, m.SenderRef) {
 			refs = append(refs, m.SenderRef)
 		}
 	}
@@ -172,13 +177,45 @@ func (r *Receiver) named(ctx context.Context, p Provider, ch db.Channel, in Inbo
 	if in.Author.DisplayName == "" {
 		in.Author.DisplayName = who[in.Author.Ref].Name
 	}
+	var people []*Mention
 	for i := range in.Mentions {
-		if m := &in.Mentions[i]; nameless(*m) {
-			known := who[m.SenderRef]
-			m.DisplayName, m.Agent, m.Person = known.Name, known.Agent, known.AnAgents
+		m := &in.Mentions[i]
+		if m.Token == "" {
+			continue
+		}
+		known := who[m.SenderRef]
+		if m.DisplayName == "" {
+			m.DisplayName, m.Agent = known.Name, known.Agent
+			if known.BotID != nil {
+				m.Bot = *known.BotID
+			}
+		}
+		if known.Agent == "" && !m.IsUs && m.DisplayName != "" {
+			people = append(people, m)
 		}
 	}
+	r.markPeople(ctx, ch, people)
 	return in
+}
+
+// markPeople marks those of people who have an agent's name, by the rule a
+// name in hand_to is read by.
+func (r *Receiver) markPeople(ctx context.Context, ch db.Channel, people []*Mention) {
+	if len(people) == 0 {
+		return
+	}
+	rows, err := r.store.HandoverAgentNames(ctx, ch.TeamID)
+	if err != nil {
+		r.logger.WarnContext(ctx, "gateway: the team's agents could not be read", "channel_id", ch.ID, "error", err)
+		return
+	}
+	agents := make([]string, len(rows))
+	for i, a := range rows {
+		agents[i] = a.Name
+	}
+	for _, m := range people {
+		m.Person = db.IsAgents(m.DisplayName, agents)
+	}
 }
 
 // nameOrNone is a name as CleanName has it, "" for one nobody can be called

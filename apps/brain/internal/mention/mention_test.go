@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 var (
@@ -173,10 +175,40 @@ func TestInTextFindsOnlyAWholeToken(t *testing.T) {
 	}
 }
 
+// What a message calls a bot is how a model reads its mention of that bot,
+// and of no other: two of a channel's bots read one stored message.
+func TestAMessageCallsABotByTheNameItIsReadBy(t *testing.T) {
+	t.Parallel()
+
+	dev, eu, off := uuid.New(), uuid.New(), uuid.New()
+	text := "<@U0> <@U1> <@U1|dev> <@U2> <@U3> <@U4>"
+	stored := Encode(Keep(text, []Named{
+		{Token: "<@U0>", Name: "devops", At: true, Bot: uuid.New()},
+		{Token: "<@U1>", Name: "dev", At: true, Bot: dev},
+		{Token: "<@U1|dev>", Name: "dev", At: true, Bot: dev},
+		{Token: "<@U2>", Name: "Reviewer (EU)", At: true, Bot: eu},
+		{Token: "<@U3>", Name: "+91 98765 43210", At: true, Bot: off},
+		{Token: "<@U4>", Name: "dev", At: true, Person: true},
+	}))
+	if got := Render(text, stored); got != "@devops @dev @dev @Reviewer EU someone @dev (person)" {
+		t.Fatalf("read as %q", got)
+	}
+	for bot, want := range map[uuid.UUID]string{dev: "@dev", eu: "@Reviewer EU", off: "", uuid.New(): "", uuid.Nil: ""} {
+		if got := Called(stored, bot); got != want {
+			t.Errorf("bot %s is called %q, want %q", bot, got, want)
+		}
+	}
+	for _, none := range [][]byte{nil, []byte(`[]`), []byte(`{`), []byte(`[{"token":"<@U1>","name":"dev","at":true}]`)} { // the last from before bots were kept
+		if got := Called(none, dev); got != "" {
+			t.Errorf("Called(%s) = %q, want none", none, got)
+		}
+	}
+}
+
 // Kept mentions read back as they were written; none encodes as nil, which
 // the row keeps as [].
 func TestWhatAMessageKeepsReadsBack(t *testing.T) {
-	named := []Named{dharshini, byNumber}
+	named := []Named{dharshini, byNumber, {Token: "<@U1>", Name: "scout", At: true, Bot: uuid.New()}}
 	if got := decode(Encode(Mentions(named))); !slices.Equal(got, Mentions(named)) {
 		t.Errorf("read back %+v; want %+v", got, named)
 	}

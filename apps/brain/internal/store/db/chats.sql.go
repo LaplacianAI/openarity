@@ -307,38 +307,34 @@ func (q *Queries) NameChatPerson(ctx context.Context, arg NameChatPersonParams) 
 }
 
 const namesInChat = `-- name: NamesInChat :many
-SELECT r.ref::text AS ref, coalesce(a.name, '')::text AS agent, coalesce(real_name(p.name), account_name(u.name, u.issuer, u.subject), '')::text AS name,
-       EXISTS (SELECT 1 FROM agents t JOIN channels ch ON ch.team_id = t.team_id
-               WHERE ch.id = $1::uuid
-                 AND lower(t.name) = lower(coalesce(real_name(p.name), account_name(u.name, u.issuer, u.subject)))) AS an_agents
-FROM unnest($2::text[]) AS r(ref)
-LEFT JOIN bots b ON b.channel_id = $1::uuid AND b.bot_ref = r.ref
+SELECT r.ref::text AS ref, b.id AS bot_id, coalesce(a.name, '')::text AS agent, coalesce(real_name(p.name), account_name(u.name, u.issuer, u.subject), '')::text AS name
+FROM unnest($1::text[]) AS r(ref)
+LEFT JOIN bots b ON b.channel_id = $2::uuid AND b.bot_ref = r.ref
 LEFT JOIN agents a ON a.id = b.agent_id
-LEFT JOIN chats c ON c.channel_id = $1::uuid AND c.provider_ref = $3::text
+LEFT JOIN chats c ON c.channel_id = $2::uuid AND c.provider_ref = $3::text
 LEFT JOIN chat_people p ON p.chat_id = c.id AND p.sender_ref = r.ref
-LEFT JOIN channel_senders cs ON cs.channel_id = $1::uuid AND cs.sender_ref = r.ref
+LEFT JOIN channel_senders cs ON cs.channel_id = $2::uuid AND cs.sender_ref = r.ref
 LEFT JOIN users u ON u.id = cs.user_id
 `
 
 type NamesInChatParams struct {
-	ChannelID uuid.UUID
 	Refs      []string
+	ChannelID uuid.UUID
 	Chat      string
 }
 
 type NamesInChatRow struct {
-	Ref      string
-	Agent    string
-	Name     string
-	AnAgents bool
+	Ref   string
+	BotID *uuid.UUID
+	Agent string
+	Name  string
 }
 
-// Who accounts are, as the list of a chat names them: a bot of the channel by
-// its agent, anyone else by the name they go by there, else their account's.
-// ” is one nobody knows. an_agents is whether an agent of the team has their
-// name too.
+// Who accounts are, as the list of a chat names them: a bot of the channel
+// (bot_id) by its agent, anyone else by the name they go by there, else their account's.
+// ” is one nobody knows.
 func (q *Queries) NamesInChat(ctx context.Context, arg NamesInChatParams) ([]NamesInChatRow, error) {
-	rows, err := q.db.Query(ctx, namesInChat, arg.ChannelID, arg.Refs, arg.Chat)
+	rows, err := q.db.Query(ctx, namesInChat, arg.Refs, arg.ChannelID, arg.Chat)
 	if err != nil {
 		return nil, err
 	}
@@ -348,9 +344,9 @@ func (q *Queries) NamesInChat(ctx context.Context, arg NamesInChatParams) ([]Nam
 		var i NamesInChatRow
 		if err := rows.Scan(
 			&i.Ref,
+			&i.BotID,
 			&i.Agent,
 			&i.Name,
-			&i.AnAgents,
 		); err != nil {
 			return nil, err
 		}

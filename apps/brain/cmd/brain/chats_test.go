@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/mention"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
@@ -543,6 +544,14 @@ func TestASlackMessageSaysWhoWroteIt(t *testing.T) {
 			t.Fatal(err)
 		}
 		speaker = from.Speaker()
+		// Scout is always mentioned, and knows the name is its own; Ledger's
+		// bot only when it is.
+		if got := mention.Called(from.Mentions, w.scoutBot); got != "@scout" {
+			t.Errorf("%q calls scout %q, want @scout", text, got)
+		}
+		if got, want := mention.Called(from.Mentions, w.bot) != "", strings.Contains(text, "U0LEDGER1"); got != want {
+			t.Errorf("%q calls ledger: %v, want %v", text, got, want)
+		}
 		if n := w.number(t, `SELECT count(*) FROM messages m JOIN runs r ON r.message_id = m.id WHERE r.id = $1 AND m.sender_name = $2`, run, from.Name); n != 1 {
 			t.Errorf("the message is not kept with the name %q", speaker)
 		}

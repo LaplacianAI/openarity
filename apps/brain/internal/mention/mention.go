@@ -10,6 +10,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/google/uuid"
+
 	"github.com/LaplacianAI/openarity/apps/brain/internal/names"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
@@ -43,6 +45,8 @@ type Named struct {
 	At bool `json:"at,omitempty"`
 	// Person is shown with the mark of one after the name, an agent's too.
 	Person bool `json:"person,omitempty"`
+	// Bot is which of the channel's bots it is (Called); none for a person.
+	Bot uuid.UUID `json:"bot,omitzero"`
 }
 
 // Mentions are a message's mentions once Keep has held them to its rules:
@@ -249,6 +253,19 @@ func domainAt(text string, i int) bool {
 // every token that may be a number, so it fails closed.
 func Render(text string, stored []byte) string {
 	return Show(text, decode(stored))
+}
+
+// Called is how a message that mentions a bot reads to a model where it does
+// (Render): "@scout". "" is a message that does not, or whose mention of it
+// shows no name. It goes by the mention kept, never by the text: "@devops"
+// holds "@dev", as "x@dev.io" does, and a person may have an agent's name.
+func Called(stored []byte, bot uuid.UUID) string {
+	for _, n := range decode(stored) {
+		if bot != uuid.Nil && n.Bot == bot && db.Shown(n.Name) != "" {
+			return n.shown()
+		}
+	}
+	return ""
 }
 
 // InText is whether token stands whole somewhere in text.

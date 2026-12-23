@@ -81,9 +81,9 @@ type inboxStore struct {
 
 	stored map[string]db.InsertMessageParams
 	ids    map[string]uuid.UUID
-	// agentsToo is the names an agent of the team has as well.
-	agentsToo map[string]bool
-	sessions  map[string]db.Session
+	// agents is the team's agents' names.
+	agents   []string
+	sessions map[string]db.Session
 
 	attachments   []db.CreateAttachmentParams
 	attachmentErr error
@@ -319,12 +319,11 @@ func (f *inboxStore) CreateChannelRun(_ context.Context, arg db.CreateChannelRun
 	return db.Run{ID: arg.ID, SessionID: arg.SessionID, MessageID: arg.MessageID, Hub: true, ReplyToChannel: true}, nil
 }
 
-// MessageSpeaker is the name a message was stored with, an agent's too when
-// agentsToo has it.
+// MessageSpeaker is the name a message was stored with, and the team's agents.
 func (f *inboxStore) MessageSpeaker(_ context.Context, id uuid.UUID) (db.MessageSpeakerRow, error) {
 	for i, m := range f.stored {
 		if f.ids[i] == id {
-			return db.MessageSpeakerRow{Name: m.SenderName, Shared: true, AnAgents: f.agentsToo[m.SenderName]}, nil
+			return db.MessageSpeakerRow{Name: m.SenderName, Shared: true, Agents: f.agents}, nil
 		}
 	}
 	return db.MessageSpeakerRow{}, pgx.ErrNoRows

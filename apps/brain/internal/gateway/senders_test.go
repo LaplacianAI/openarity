@@ -40,6 +40,10 @@ type fakeSenders struct {
 	names   map[string]db.NamesInChatRow
 	nameErr error
 	asked   []db.NamesInChatParams
+
+	// agents is the team's, and agentsErr fails reading them.
+	agents    []string
+	agentsErr error
 }
 
 func newFakeSenders() *fakeSenders {
@@ -94,6 +98,13 @@ func (f *fakeSenders) NamesInChat(_ context.Context, arg db.NamesInChatParams) (
 		out = append(out, row)
 	}
 	return out, f.nameErr
+}
+
+func (f *fakeSenders) HandoverAgentNames(context.Context, uuid.UUID) (out []db.HandoverAgentNamesRow, err error) {
+	for _, name := range f.agents {
+		out = append(out, db.HandoverAgentNamesRow{Name: name})
+	}
+	return out, f.agentsErr
 }
 
 func (f *fakeSenders) SpendAsk(_ context.Context, arg db.SpendAskParams) (int64, error) {

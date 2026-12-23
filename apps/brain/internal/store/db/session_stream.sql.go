@@ -717,8 +717,8 @@ func (q *Queries) MessageAsksAnswerer(ctx context.Context, arg MessageAsksAnswer
 }
 
 const messageSpeaker = `-- name: MessageSpeaker :one
-SELECT who.name, (s.kind IN ('group', 'thread'))::bool AS shared,
-       EXISTS (SELECT 1 FROM agents a WHERE a.team_id = s.team_id AND lower(a.name) = lower(who.name)) AS an_agents
+SELECT who.name, (s.kind IN ('group', 'thread'))::bool AS shared, m.mentions,
+       ARRAY(SELECT a.name FROM agents a WHERE a.team_id = s.team_id)::text[] AS agents
 FROM messages m
 JOIN sessions s ON s.id = m.session_id
 LEFT JOIN users u ON u.id = m.user_id
@@ -729,16 +729,23 @@ WHERE m.id = $1::uuid
 type MessageSpeakerRow struct {
 	Name     string
 	Shared   bool
-	AnAgents bool
+	Mentions []byte
+	Agents   []string
 }
 
 // Who wrote a message, as the conversation view names them, ” for nobody
-// known; whether an agent of the team has that name too, and so wins it in a
-// hand_to; and whether the conversation is one several people are in.
+// known; the team's agents, one of whom may have that name too and so wins it
+// in a hand_to (Speaker); whom it mentions; and whether the conversation is
+// one several people are in.
 func (q *Queries) MessageSpeaker(ctx context.Context, messageID uuid.UUID) (MessageSpeakerRow, error) {
 	row := q.db.QueryRow(ctx, messageSpeaker, messageID)
 	var i MessageSpeakerRow
-	err := row.Scan(&i.Name, &i.Shared, &i.AnAgents)
+	err := row.Scan(
+		&i.Name,
+		&i.Shared,
+		&i.Mentions,
+		&i.Agents,
+	)
 	return i, err
 }
 

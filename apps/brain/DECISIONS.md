@@ -909,10 +909,12 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   the team has too reads "Raj (person)", as the list of who is here has it, as
   the bare name in `hand_to` is the agent's; a message to a run at work names
   its writer the same way (`MessageSpeaker`). Nobody is named by their email.
-- **A run whose message names its own agent is told the name is its own**
+- **A run whose message mentions its own agent is told the name is its own**
   ("In this chat you are called @scout"), as a trigger word is. Slack's mention
   of a bot is shown by its agent's name, and nothing else in the run says what
-  that is.
+  that is. The mention kept with the message says which bot it is of
+  (`mention.Called`): looked for in the text, dev was told it of "@devops
+  restart it" too.
 - **A new run clears the earlier runs' tool results from its view.** Before
   its place, a run writes a clearing mark (`agent.ClearingFor`) when an
   earlier run left a tool result over 1 KiB, a skill's excepted: those

@@ -49,15 +49,11 @@ WHERE c.channel_id = sqlc.arg('channel_id')::uuid AND c.provider_ref = sqlc.arg(
 ORDER BY (cs.user_id IS NOT NULL) DESC, (p.title <> '') DESC, lower(shown.name), p.sender_ref
 LIMIT sqlc.arg('max_rows');
 
--- Who accounts are, as the list of a chat names them: a bot of the channel by
--- its agent, anyone else by the name they go by there, else their account's.
--- '' is one nobody knows. an_agents is whether an agent of the team has their
--- name too.
+-- Who accounts are, as the list of a chat names them: a bot of the channel
+-- (bot_id) by its agent, anyone else by the name they go by there, else their account's.
+-- '' is one nobody knows.
 -- name: NamesInChat :many
-SELECT r.ref::text AS ref, coalesce(a.name, '')::text AS agent, coalesce(real_name(p.name), account_name(u.name, u.issuer, u.subject), '')::text AS name,
-       EXISTS (SELECT 1 FROM agents t JOIN channels ch ON ch.team_id = t.team_id
-               WHERE ch.id = sqlc.arg('channel_id')::uuid
-                 AND lower(t.name) = lower(coalesce(real_name(p.name), account_name(u.name, u.issuer, u.subject)))) AS an_agents
+SELECT r.ref::text AS ref, b.id AS bot_id, coalesce(a.name, '')::text AS agent, coalesce(real_name(p.name), account_name(u.name, u.issuer, u.subject), '')::text AS name
 FROM unnest(sqlc.arg('refs')::text[]) AS r(ref)
 LEFT JOIN bots b ON b.channel_id = sqlc.arg('channel_id')::uuid AND b.bot_ref = r.ref
 LEFT JOIN agents a ON a.id = b.agent_id

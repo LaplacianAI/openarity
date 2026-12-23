@@ -548,14 +548,15 @@ account, else the account's own, the same order the list of who is here uses
 told. A number the platform gives for a name is none, and is looked up the
 same way: what a name is is one rule, `real_name` in SQL and `db.IsName` in Go,
 held to the same names by one test. A guest let in with no name has their
-address for one in `users`, which is no name either (`account_name`). A person
-mentioned who has an agent's name is marked `(person)`. It is kept with the
-message; what the chat was seen to have is not
-changed by it. An older message with no name is its account's in the
-`conversation` view, never their email. That view asks `real_name` of every
-message of a chat, so it is one expression Postgres folds into the read, with
-no pattern in it: as a call, `history` on 100,000 messages took 0.57 s against
-0.10 s.
+address for one in `users`, which is no name either (`account_name`), unless it
+reads as one, as a custom channel's may. A person mentioned who has an agent's
+name is marked `(person)`, whoever named them, by the comparison `hand_to`
+makes (`db.ReadName`). The name is kept with the message; what the chat was
+seen to have is not changed by it. An older message with no name is its
+account's in the `conversation` view, never their email. That view asks
+`real_name` of every message of a chat, so it is one expression Postgres folds
+into the read, with no pattern for a name of ASCII alone: as a call, `history`
+on 100,000 messages took 0.57 s against 0.10 s.
 
 Rewriting the text as it arrives was smaller and was refused: the stored
 message would no longer say what was sent. Filling `Enrichment.Replace`

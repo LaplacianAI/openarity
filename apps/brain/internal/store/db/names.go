@@ -2,6 +2,7 @@ package db
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -60,6 +61,24 @@ func AgentName(name string) string {
 	return "unnamed"
 }
 
+// ReadName is what an agent's name is compared as: as an agent is shown it
+// (AgentName), in any case, without the characters that show as nothing,
+// which no one reading it writes back.
+func ReadName(name string) string {
+	return strings.ToLower(AgentName(strings.Map(func(r rune) rune {
+		if Invisible(r) {
+			return -1
+		}
+		return r
+	}, name)))
+}
+
+// IsAgents is whether name reads as the name of one of agents, so that
+// calling on it reaches that agent.
+func IsAgents(name string, agents []string) bool {
+	return name != "" && slices.ContainsFunc(agents, func(a string) bool { return ReadName(a) == ReadName(name) })
+}
+
 // IsName is whether name is one someone can be called by: not empty, not only
 // a number, whole or masked, and with no phone's worth of digits in it. It is
 // real_name in SQL.
@@ -96,7 +115,7 @@ func PersonName(who string) string {
 // and marked as the list of who is here marks a person when an agent of the
 // team has the name too, or the agent would call on that one by it.
 func (r MessageSpeakerRow) Speaker() string {
-	if r.AnAgents {
+	if IsAgents(r.Name, r.Agents) {
 		return PersonName(r.Name) + names.PersonMark
 	}
 	return PersonName(r.Name)

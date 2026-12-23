@@ -3,6 +3,7 @@ package store
 import (
 	"strings"
 	"testing"
+	"unicode"
 
 	"github.com/google/uuid"
 
@@ -101,7 +102,7 @@ func TestANameIsOneInGoAndInSQL(t *testing.T) {
 		"Raj": true, "R": true, "Raj 123456": true, "Agent 007": true, "प्रिया": true, "प्रिया १२३": true, "😀": true, "Zoë": true,
 		"": false, " ": false, "-": false, "12 34": false, "+91 98765 43210": false, "+91 ••• 10": false, "…": false,
 		"Raj 98765 43210": false, "Raj 1234567": false, "१२३४५६७८९": false, "१२": false, "٠١٢٣": false, "９８７６５４３": false,
-		"Priyā ९८७६५ 43210": false,
+		"Priyā ९८७६५ 43210": false, "Priyā ९८": true, "•९•": false,
 	} {
 		if got := db.IsName(name); got != want {
 			t.Errorf("Go: %q is a name: %t, want %t", name, got, want)
@@ -109,6 +110,36 @@ func TestANameIsOneInGoAndInSQL(t *testing.T) {
 		if got := scalar[bool](t, s, `SELECT real_name($1) IS NOT NULL`, name); got != want {
 			t.Errorf("SQL: %q is a name: %t, want %t", name, got, want)
 		}
+	}
+}
+
+// A phone's worth of digits is a number in every script there is.
+func TestANumberInAnyScriptIsNoName(t *testing.T) {
+	t.Parallel()
+	s := queryStore(t)
+	var numbers []string
+	each := func(lo, hi rune) {
+		for zero := lo; zero+9 <= hi; zero += 10 {
+			var b strings.Builder
+			for i := range rune(7) {
+				b.WriteRune(zero + i)
+			}
+			numbers = append(numbers, b.String(), "Raj "+b.String())
+		}
+	}
+	for _, r := range unicode.Nd.R16 {
+		each(rune(r.Lo), rune(r.Hi))
+	}
+	for _, r := range unicode.Nd.R32 {
+		each(rune(r.Lo), rune(r.Hi)) //nolint:gosec // a code point
+	}
+	for _, n := range numbers {
+		if db.IsName(n) {
+			t.Errorf("Go: %q is a name", n)
+		}
+	}
+	if got := scalar[string](t, s, `SELECT coalesce(string_agg(n, ' | '), '') FROM unnest($1::text[]) n WHERE real_name(n) IS NOT NULL`, numbers); got != "" || len(numbers) < 100 {
+		t.Errorf("SQL: of %d numbers, these are names: %s", len(numbers), got)
 	}
 }
 
@@ -124,6 +155,9 @@ func TestAGuestsAddressIsNoName(t *testing.T) {
 		{long[:64], "openarity:channel", channel + ":" + long, ""},
 		{"Raj", "openarity:channel", channel + ":U0RAJ0001", "Raj"},
 		{"+91 98765 43210", "openarity:channel", channel + ":x", ""},
+		{"priya", "openarity:channel", channel + ":priya", "priya"},
+		{"USLACKBOT", "openarity:channel", channel + ":USLACKBOT", ""},
+		{"raj@acme.test", "openarity:channel", channel + ":raj@acme.test", ""},
 		{"asha", "https://sso.example", channel + ":asha", "asha"},
 	} {
 		if got := scalar[string](t, s, `SELECT coalesce(account_name($1, $2, $3), '')`, tc.name, tc.issuer, tc.subject); got != tc.want {
