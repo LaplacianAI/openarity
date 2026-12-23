@@ -625,8 +625,8 @@ SELECT (EXISTS (SELECT 1 FROM message_asks k
                                            JOIN runs t ON t.id = k.consumed_by
                                            WHERE k.message_id = $1::uuid)
                                      || $2::uuid)
-                  AND (root.status IN ('queued', 'running')
-                       OR root.status = 'waiting' AND root.waiting_for NOT IN ('approval', 'question'))))::bool
+                  AND root.finished_at IS NULL
+                  AND NOT (root.status = 'waiting' AND root.waiting_for IN ('approval', 'question'))))::bool
 `
 
 type StillAnsweringParams struct {
