@@ -48,8 +48,8 @@ func who(t gateway.Takers) []string {
 	return out
 }
 
-// The list names who is in this chat and no other: those something is known
-// of first, then by name. A name that is only a number is a phone's, so it is
+// The list names who is in this chat and no other: those let in first, then
+// those something is known of, then by name. A name that is only a number is a phone's, so it is
 // no name; the channel's own bots are its agents; and one who left is gone.
 func TestTheListNamesThePeopleOfThisChatAlone(t *testing.T) {
 	w := newHandWorld(t, "group", true)
@@ -57,7 +57,11 @@ func TestTheListNamesThePeopleOfThisChatAlone(t *testing.T) {
 	w.inChat(t, "g-1", "2", "Raj", "Finance lead", false, true)
 	w.inChat(t, "g-1", "3", "Asha", "", false, true)
 	w.inChat(t, "g-1", "4", "+91 98765-43210", "", false, false)
+	w.inChat(t, "g-1", "41", "+91 ••••• ••210", "", false, false)
+	w.inChat(t, "g-1", "42", "Raj 9876543210", "", false, false)
 	w.inChat(t, "g-1", "5", "", "Nameless", false, false)
+	w.inChat(t, "g-1", "10", "Aaron", "The boss", false, false)
+	w.inChat(t, "g-1", "20", "தமிழ் 42", "", false, false)
 	w.inChat(t, "g-1", "6", "Ledger the bot", "", true, false)
 	w.exec(t, `UPDATE chat_people SET mention_ref = 'Acme_Ledger_Bot' WHERE sender_ref = '6'`)
 	w.inChat(t, "g-1", "7", "Auditor", "", true, false)
@@ -66,18 +70,18 @@ func TestTheListNamesThePeopleOfThisChatAlone(t *testing.T) {
 	w.inChat(t, "g-2", "9", "Elsewhere", "Another group's", false, true)
 
 	got := w.takers(t, w.run, 10)
-	if want := []string{"Raj", "Asha", "Auditor", "tom"}; !slices.Equal(who(got), want) || got.PeopleTotal != 4 {
+	if want := []string{"Raj", "Asha", "Aaron", "Auditor", "tom", "தமிழ் 42"}; !slices.Equal(who(got), want) || got.PeopleTotal != 6 {
 		t.Fatalf("people = %v of %d, want %v", who(got), got.PeopleTotal, want)
 	}
-	if got.People[0].Title != "Finance lead" || got.People[0].Bot || !got.People[2].Bot || got.People[0].Wrote {
+	if got.People[0].Title != "Finance lead" || got.People[0].Bot || !got.People[3].Bot || got.People[0].Wrote {
 		t.Errorf("people = %+v", got.People)
 	}
 	if !slices.Equal(names(got), []string{"ledger"}) {
 		t.Errorf("agents = %v, want them as before", names(got))
 	}
 	two, err := w.decider.Takers(t.Context(), w.run, 10, 2)
-	if err != nil || len(two.People) != 2 || two.PeopleTotal != 4 {
-		t.Errorf("at most 2 = %+v, %v; want 2 of 4", two, err)
+	if err != nil || len(two.People) != 2 || two.PeopleTotal != 6 {
+		t.Errorf("at most 2 = %+v, %v; want 2 of 6", two, err)
 	}
 	if n := w.number(t, `SELECT count(*) FROM chats WHERE wanted AND provider_ref = 'g-1' AND bot_id = $1`, w.scoutBot); n != 1 {
 		t.Error("the chat is not to be read again")
@@ -117,6 +121,8 @@ func TestWhereThePeopleOfAChatAreNamed(t *testing.T) {
 	}
 }
 
+func notified(o gateway.HandoverOutcome) bool { return o.State == gateway.OutcomeNotified && o.Person }
+
 // A person named in hand_to is mentioned as the platform mentions them, and
 // the agent told what becomes of it. It starts nothing.
 func TestAPersonInHandToIsNotified(t *testing.T) {
@@ -131,25 +137,31 @@ func TestAPersonInHandToIsNotified(t *testing.T) {
 	w.inChat(t, "g-1", "17", "Mute", "", true, false)
 	w.inChat(t, "g-2", "18", "Elsewhere", "", false, false)
 	const raj, tom = "[Raj Kumar](tg://user?id=11)", "[Tom](tg://user?id=12)"
+	const calls = "scout hears only"
 	for i, tc := range []struct {
 		text, name string
 		notified   bool
 		reason     string
 		sent       string
 	}{
-		{"@Raj Kumar 7,200 €, ok?", "Raj Kumar", true, "", raj + " 7,200 €, ok?"},
-		{"7,200 €, ok?", "Raj Kumar", true, "", raj + "\n\n7,200 €, ok?"},
-		{"@raj kumar ok?", "@raj  kumar (person)", true, "", "[raj  kumar](tg://user?id=11)\n\n@raj kumar ok?"},
-		{"ok?", "Account of Raj Kumar", true, "", "[Account of Raj Kumar](tg://user?id=11)\n\nok?"},
-		{"@Tom ok?", "Tom", true, "waits for an admin", tom + " ok?"},
+		{"@Raj Kumar 7,200 €, ok?", "Raj Kumar", true, calls, raj + " 7,200 €, ok?"},
+		{"7,200 €, ok?", "Raj Kumar", true, calls, raj + "\n\n7,200 €, ok?"},
+		{"@raj kumar ok?", "@raj  kumar (person)", true, calls, "[raj  kumar](tg://user?id=11)\n\n@raj kumar ok?"},
+		{"@Raj Kumar (person) ok?", "Raj Kumar (person)", true, calls, raj + " ok?"},
+		{"ok?", "Account of Raj Kumar", true, calls, "[Account of Raj Kumar](tg://user?id=11)\n\nok?"},
+		{"@Tom ok?", "Tom", true, "let them in first, and " + calls, tom + " ok?"},
 		{"@Auditor ok?", "Auditor", true, "not read yet", "@audit_bot ok?"},
 		{"@Mute ok?", "Mute", false, "only their name is written", "@Mute ok?"},
 		{"@Sam ok?", "Sam", false, "two people here", "@Sam ok?"},
 		{"@Elsewhere ok?", "Elsewhere", false, "nor someone known to be in this chat", "@Elsewhere ok?"},
+		// Marked, a name is the person's and never the agent's, in the text too.
+		{"@Ledger ok?", "Ledger (person)", true, calls, "[Ledger](tg://user?id=15) ok?"},
+		{"ok?", "Ledger (bot)", false, "no one known to be in this chat is called", "ok?"},
+		{"ok?", "scout (person)", false, "no one known to be in this chat is called", "ok?"},
 	} {
 		h := w.post(t, w.run, int32(i+10), tc.text, tc.name) //nolint:gosec // a handful
 		o := h.Outcomes[0]
-		if o.State != gateway.OutcomeMentioned || o.Notified != tc.notified || !strings.Contains(o.Reason, tc.reason) || (tc.reason == "") != (o.Reason == "") {
+		if o.State == gateway.OutcomePending || notified(o) != tc.notified || !strings.Contains(o.Reason, tc.reason) {
 			t.Errorf("%q: outcome = %+v, want notified %t, %q", tc.name, o, tc.notified, tc.reason)
 		}
 		if h.Text != tc.sent {
@@ -162,33 +174,57 @@ func TestAPersonInHandToIsNotified(t *testing.T) {
 	// An agent wins over a person of its name, each person counts once, and a
 	// chain that takes no more still lets a person be told.
 	if h := w.post(t, w.run, 40, "@ledger take it", "ledger", "Raj Kumar", "Account of Raj Kumar"); len(h.Outcomes) != 2 ||
-		h.Outcomes[0].State != gateway.OutcomePending || !h.Outcomes[1].Notified {
+		h.Outcomes[0].State != gateway.OutcomePending || !notified(h.Outcomes[1]) {
 		t.Errorf("handed = %+v, want ledger the agent, and Raj once", h.Outcomes)
 	}
+	// The agent and the person of one name, each marked as it is: the text's
+	// name is the agent's, and the person is told all the same.
+	if h := w.post(t, w.run, 43, "@ledger ok?", "ledger", "Ledger (person)"); len(h.Outcomes) != 2 || h.Outcomes[0].Person ||
+		!notified(h.Outcomes[1]) || !strings.HasPrefix(h.Text, "[Ledger](tg://user?id=15)\n\n") {
+		t.Errorf("handed = %+v, %q", h.Outcomes, h.Text)
+	}
 	w.exec(t, `UPDATE chains SET stopped_at = now()`)
-	if h := w.post(t, w.run, 41, "@Raj Kumar ok?", "Raj Kumar"); !h.Outcomes[0].Notified {
+	if h := w.post(t, w.run, 41, "@Raj Kumar ok?", "Raj Kumar"); !notified(h.Outcomes[0]) {
 		t.Errorf("handed = %+v, want Raj told though the chain is over", h.Outcomes)
 	}
 	w.exec(t, `INSERT INTO team_settings (team_id, handovers) VALUES ($1, false)`, w.team)
-	if h := w.post(t, w.run, 42, "@Raj Kumar @ledger ok?", "Raj Kumar", "ledger"); !h.Outcomes[0].Notified || !strings.Contains(h.Outcomes[1].Reason, "off for this team") {
+	if h := w.post(t, w.run, 42, "@Raj Kumar @ledger ok?", "Raj Kumar", "ledger"); !notified(h.Outcomes[0]) || !strings.Contains(h.Outcomes[1].Reason, "off for this team") {
 		t.Errorf("handed = %+v, want Raj told, and nothing handed to ledger, with hand-overs off", h.Outcomes)
 	}
 }
 
-// Someone with an account on the channel who is not yet known to be in the
-// chat may be: until everyone in it is known.
-func TestAPersonNotSeenInTheChatIsTakenToBeThereUntilItIsRead(t *testing.T) {
+// Someone with an account on the channel who is not known to be in the chat
+// may be: they are mentioned, but not said to be told. Once everyone in it is
+// known, they are not there.
+func TestAPersonNotSeenInTheChatIsMentionedAndNotSaidToBeTold(t *testing.T) {
 	w := newHandWorld(t, "group", true)
 	w.exec(t, `UPDATE users SET name = 'Priya' WHERE id = $1`, w.user)
 	w.exec(t, `INSERT INTO channel_senders (channel_id, sender_ref, user_id) VALUES ($1, '555', $2)`, w.channel.ID, w.user)
-	if h := w.post(t, w.run, 2, "ok?", "Priya"); !h.Outcomes[0].Notified {
-		t.Errorf("handed = %+v, want Priya told", h.Outcomes)
+	h := w.post(t, w.run, 2, "ok?", "Priya")
+	if o := h.Outcomes[0]; o.State != gateway.OutcomeMentioned || !o.Person || !strings.Contains(o.Reason, "may not be notified") || h.Text != "[Priya](tg://user?id=555)\n\nok?" {
+		t.Errorf("handed = %+v, %q; want her mentioned, and nothing promised", o, h.Text)
 	}
 	w.inChat(t, "g-1", "2", "Raj", "", false, true)
 	w.exec(t, `UPDATE chats SET read_all = true`)
-	h := w.post(t, w.run, 3, "@Priya ok?", "Priya")
-	if h.Outcomes[0].Notified || !strings.Contains(h.Outcomes[0].Reason, "nor someone known") {
+	h = w.post(t, w.run, 3, "@Priya ok?", "Priya")
+	if notified(h.Outcomes[0]) || !strings.Contains(h.Outcomes[0].Reason, "nor someone known") || h.Text != "@Priya ok?" && !strings.Contains(h.Text, "555") {
 		t.Errorf("handed = %+v, want it said she is not there", h.Outcomes)
+	}
+}
+
+// One who takes the name of someone's account gets no mention of theirs, and
+// neither does the account, seen in the chat or not, however it is spelled.
+func TestTakingSomeonesNameRedirectsNothing(t *testing.T) {
+	w := newHandWorld(t, "group", true)
+	w.exec(t, "UPDATE users SET name = E'Priya\\u200b  Shah' WHERE id = $1", w.user)
+	w.exec(t, `INSERT INTO channel_senders (channel_id, sender_ref, user_id) VALUES ($1, '555', $2)`, w.channel.ID, w.user)
+	w.inChat(t, "g-1", "2", "Raj", "", false, true)
+	for i, name := range []string{"Priya Shah", "Account of Raj"} {
+		w.inChat(t, "g-1", "66"+strconv.Itoa(i), name, "", false, false)
+		h := w.post(t, w.run, int32(i+2), "@"+name+" ok?", name) //nolint:gosec // two
+		if o := h.Outcomes[0]; o.State != gateway.OutcomeMentioned || !strings.Contains(o.Reason, "two people here") || h.Text != "@"+name+" ok?" {
+			t.Errorf("%s: handed = %+v, %q; want neither of the two called", name, o, h.Text)
+		}
 	}
 }
 
@@ -212,8 +248,11 @@ func TestAnAskedPersonAnswersInTheThreadWithoutNamingTheAgent(t *testing.T) {
 		w.slackOpens(t, true)
 		w.inChat(t, "C0FINANCE", raj, "Raj", "", false, true)
 		w.exec(t, `INSERT INTO team_members (team_id, user_id, role) SELECT $1, user_id, 'member' FROM channel_senders WHERE sender_ref = $2`, w.team, raj)
-		h := w.post(t, w.theRun(t), 3, "@Raj 7,200 €, ok?", "Raj")
-		if !h.Outcomes[0].Notified || h.Text != "<@"+raj+"> 7,200 €, ok?" {
+		run := w.theRun(t)
+		h := w.post(t, run, 3, "@Raj 7,200 €, ok?", "Raj")
+		w.exec(t, `INSERT INTO replies (team_id, run_id, session_id, channel_id, kind, text, event_seq)
+			SELECT r.team_id, r.id, r.session_id, s.channel_id, 'event', 'ok?', 3 FROM runs r JOIN sessions s ON s.id = r.session_id WHERE r.id = $1`, run)
+		if !notified(h.Outcomes[0]) || h.Outcomes[0].Reason != "" || h.Text != "<@"+raj+"> 7,200 €, ok?" {
 			t.Fatalf("handed = %+v, %q", h.Outcomes, h.Text)
 		}
 		// Scout's run ends, so an answer starts another.
@@ -240,7 +279,16 @@ func TestAnAskedPersonAnswersInTheThreadWithoutNamingTheAgent(t *testing.T) {
 	for name, say := range map[string]func(w *newThreadWorld){
 		"written before the ask": func(w *newThreadWorld) { w.slackSays(t, raj, "hi", time.Now().Add(-time.Minute)) },
 		"over a day later":       func(w *newThreadWorld) { w.slackSays(t, raj, "yes", soon(24*time.Hour)) },
-		"to another agent":       func(w *newThreadWorld) { w.slackSays(t, raj, "<@U0LEDGER1> is this right?", soon(0)) },
+		"to someone else":        func(w *newThreadWorld) { w.slackSays(t, raj, "<@U0PRIYA01> can you check?", soon(0)) },
+		"never sent": func(w *newThreadWorld) {
+			w.exec(t, `UPDATE replies SET status = 'failed', last_error = 'x' WHERE event_seq = 3`)
+			w.slackSays(t, raj, "hi", soon(0))
+		},
+		"never queued": func(w *newThreadWorld) {
+			w.exec(t, `DELETE FROM replies WHERE event_seq = 3`)
+			w.slackSays(t, raj, "hi", soon(0))
+		},
+		"to another agent": func(w *newThreadWorld) { w.slackSays(t, raj, "<@U0LEDGER1> is this right?", soon(0)) },
 	} {
 		w, answered := ask(t)
 		say(w)
@@ -255,12 +303,21 @@ func TestAnAskedPersonAnswersInTheThreadWithoutNamingTheAgent(t *testing.T) {
 		}
 	}
 
-	// One nobody let in is asked too: they wait to be, rather than vanish.
-	w, _ = ask(t)
-	w.exec(t, `DELETE FROM channel_senders WHERE sender_ref = $1`, raj)
+	// One nobody let in is asked too: they wait to be, rather than vanish, and
+	// answer once they are.
+	w, answered = ask(t)
+	user := uuid.UUID{}
+	if err := w.raw.QueryRow(t.Context(), `DELETE FROM channel_senders WHERE sender_ref = $1 RETURNING user_id`, raj).Scan(&user); err != nil {
+		t.Fatal(err)
+	}
 	w.slackSays(t, raj, "yes", soon(0))
 	if n := w.number(t, `SELECT count(*) FROM pending_senders WHERE sender_ref = $1`, raj); n != 1 {
 		t.Error("the stranger asked is not waiting to be let in")
+	}
+	w.exec(t, `INSERT INTO channel_senders (channel_id, sender_ref, user_id) VALUES ($1, $2, $3)`, w.channel.ID, raj, user)
+	w.slackSays(t, raj, "yes, again", soon(time.Second))
+	if answered() != 1 {
+		t.Errorf("let in, their answer started %d runs, want one", answered())
 	}
 }
 
@@ -354,6 +411,44 @@ func TestAChatsReadIsTakenOnceAndKept(t *testing.T) {
 	save(true, gateway.ChatPerson{Ref: "1"}, gateway.ChatPerson{Ref: "3"})
 	if got := list(); !slices.Equal(got, []string{"Raj", "Una"}) {
 		t.Errorf("people = %v, want Tom to have left", got)
+	}
+
+	// One the platform would not name is left for a day; and an account no
+	// longer in use stays gone though a list still has it, until it writes.
+	save(false, gateway.ChatPerson{Ref: "4"})
+	toName := func() []string {
+		t.Helper()
+		refs, err := q.ChatPeopleToName(t.Context(), db.ChatPeopleToNameParams{ChatID: c.ID, MaxRows: 5})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return refs
+	}
+	if err := q.LeaveChatPersonUnnamed(t.Context(), db.LeaveChatPersonUnnamedParams{ChatID: c.ID, SenderRef: "4"}); err != nil {
+		t.Fatal(err)
+	}
+	if refs := toName(); len(refs) != 0 {
+		t.Errorf("to name = %v, want the one refused left for a day", refs)
+	}
+	w.exec(t, `UPDATE chat_people SET unnamed_at = now() - interval '25 hours' WHERE sender_ref = '4'`)
+	if refs := toName(); !slices.Equal(refs, []string{"4"}) {
+		t.Errorf("to name = %v, want the one refused a day ago", refs)
+	}
+	if err := q.NameChatPerson(t.Context(), db.NameChatPersonParams{ChatID: c.ID, SenderRef: "4", Name: "Zoe", Gone: true}); err != nil {
+		t.Fatal(err)
+	}
+	save(true, gateway.ChatPerson{Ref: "1"}, gateway.ChatPerson{Ref: "3"}, gateway.ChatPerson{Ref: "4"})
+	if got := list(); !slices.Equal(got, []string{"Raj", "Una"}) {
+		t.Errorf("people = %v, want a deactivated account to stay gone", got)
+	}
+	if err := q.SeeChatPerson(t.Context(), db.SeeChatPersonParams{TeamID: w.team, ChannelID: w.channel.ID, Chat: "g-1", SenderRef: "4", MaxPeople: 9}); err != nil {
+		t.Fatal(err)
+	}
+	// In use again, they come and go with the list as anyone does.
+	save(true, gateway.ChatPerson{Ref: "1"}, gateway.ChatPerson{Ref: "3"})
+	save(true, gateway.ChatPerson{Ref: "1"}, gateway.ChatPerson{Ref: "3"}, gateway.ChatPerson{Ref: "4"})
+	if got := list(); !slices.Equal(got, []string{"Raj", "Una", "Zoe"}) {
+		t.Errorf("people = %v, want the one who wrote back", got)
 	}
 
 	if err := q.FinishChatRead(t.Context(), db.FinishChatReadParams{ID: c.ID, WaitSeconds: 86400, Everyone: pgtype.Bool{Bool: true, Valid: true}}); err != nil {

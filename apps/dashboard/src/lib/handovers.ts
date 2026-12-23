@@ -16,9 +16,11 @@ export type HandedName = {
   to: string;
   /** Null for a name only mentioned. */
   handoverId: string | null;
-  /** Why it was only mentioned; empty for one handed over. */
+  /** Why it was only mentioned, or what may keep an answer from coming; empty for one handed over. */
   reason: string;
-  /** A person, or a bot that is no agent of the team's, whom the platform tells. */
+  /** Called on as a person, or as a bot that is no agent of the team's. */
+  person: boolean;
+  /** Whether the platform tells them of it. */
   notified: boolean;
 };
 
@@ -42,7 +44,8 @@ export function handedPost(data: unknown): HandedPost | null {
         to: text(h.to),
         handoverId: id || null,
         reason: id ? "" : text(h.reason),
-        notified: !id && h.notified === true,
+        person: !id && h.person === true,
+        notified: !id && h.state === "notified",
       },
     ];
   });
@@ -65,6 +68,8 @@ export type Mark =
   | { kind: "joined"; to: string; runId: string | null; status: string | null }
   | { kind: "refused"; to: string; reason: string }
   | { kind: "mentioned"; to: string; reason: string }
+  /** A person or another bot who was named, and not told of it for certain. */
+  | { kind: "untold"; to: string; reason: string }
   /** A person or another bot told of it; `reason` is what may keep an answer from coming. */
   | { kind: "notified"; to: string; reason: string };
 
@@ -75,7 +80,8 @@ export function handoversById(chains: readonly SessionChain[]): Map<string, Hand
 
 export function markOf(n: HandedName, known: ReadonlyMap<string, Handover>): Mark {
   if (n.handoverId === null) {
-    return { kind: n.notified ? "notified" : "mentioned", to: n.to, reason: n.reason };
+    const kind = n.notified ? "notified" : n.person ? "untold" : "mentioned";
+    return { kind, to: n.to, reason: n.reason };
   }
   const h = known.get(n.handoverId);
   switch (h?.state) {

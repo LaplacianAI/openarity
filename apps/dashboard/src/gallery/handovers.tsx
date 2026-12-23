@@ -122,6 +122,48 @@ const everyMark = talk(
   ),
   scoutEnds,
 );
+/** People and a bot called on by name: told, told with what may keep an answer away, and not told. */
+const peopleCalled = talk(
+  asked,
+  { kind: "run_started", data: { at: AT(1), run_id: "ho-scout", agent: "scout" } },
+  { kind: "message_consumed", data: { at: AT(1), run_id: "ho-scout", message_ids: ["hm1"] } },
+  { kind: "step_started", data: { at: AT(2), run_id: "ho-scout", step: 1 } },
+  {
+    kind: "said",
+    data: {
+      at: AT(3),
+      run_id: "ho-scout",
+      tool_call_id: "hc1",
+      agent: "scout",
+      text: "Found 4, 18,400 € in all. @Raj, is it all right to send reminders today?",
+    },
+  },
+  handed([
+    { to: "Raj", state: "notified", person: true },
+    {
+      to: "Tom",
+      state: "notified",
+      person: true,
+      reason:
+        "an admin must let them in first, and scout hears only a reply to it, its @mention or its word",
+    },
+    {
+      to: "Sam",
+      state: "mentioned",
+      person: true,
+      reason: 'two people here are called "Sam", so neither was told',
+    },
+  ]),
+  {
+    kind: "run_finished",
+    data: {
+      at: AT(73),
+      run_id: "ho-scout",
+      status: "succeeded",
+      output: "The reminders are ready, and go out once one of them agrees.",
+    },
+  },
+);
 const stoppedTalk = talk(...scout, handed([over("ledger", "h1")]), scoutEnds, ledgerBegins, {
   kind: "run_finished",
   data: { at: AT(130), run_id: "ho-ledger", status: "cancelled", output: "Sent 2 of 4 reminders." },
@@ -249,6 +291,15 @@ export function HandoversDemo() {
           rows={[]}
           people={people}
           chains={[everyChain]}
+        />
+      </State>
+      <State label="People called on">
+        <ConversationView
+          conversation={peopleCalled}
+          sessionId={SESSION}
+          rows={[]}
+          people={people}
+          chains={[]}
         />
       </State>
       <State label="A chain at work">

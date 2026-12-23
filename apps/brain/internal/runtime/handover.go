@@ -83,12 +83,12 @@ func handoverLines(handed []gateway.HandoverOutcome) string {
 	for _, h := range handed {
 		b.WriteString(" ")
 		switch {
-		case h.Notified:
-			fmt.Fprintf(&b, "%s is notified", h.To)
-			if h.Reason != "" {
-				b.WriteString(", but " + h.Reason)
-			}
-			b.WriteString(". Do not wait: an answer comes here as a message.")
+		case h.State == gateway.OutcomeNotified && h.Reason == "":
+			fmt.Fprintf(&b, "%s is notified. Do not wait: an answer comes here as a message.", h.To)
+		case h.State == gateway.OutcomeNotified:
+			fmt.Fprintf(&b, "%s is notified, but %s. Do not wait for an answer.", h.To, h.Reason)
+		case h.Person:
+			fmt.Fprintf(&b, "%s was mentioned, but %s.", h.To, h.Reason)
 		case h.State == gateway.OutcomePending:
 			fmt.Fprintf(&b, "Handed to %s (hand-over %d of %d); it answers in this chat.", h.To, h.Hop, h.Limit)
 		default:

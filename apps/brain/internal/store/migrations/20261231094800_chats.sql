@@ -45,7 +45,12 @@ CREATE TABLE chat_people (
     wrote_at    timestamptz,
     -- When the platform last said who they are; null is not yet.
     named_at    timestamptz,
+    -- When the platform last would not say who they are: asked again a day on.
+    unnamed_at  timestamptz,
     left_at     timestamptz,
+    -- An account no longer in use, which a platform may still list as a
+    -- member: only its writing again brings it back.
+    gone        boolean NOT NULL DEFAULT false,
     created_at  timestamptz NOT NULL DEFAULT now(),
     CONSTRAINT chat_people_ref_length CHECK (char_length(sender_ref) BETWEEN 1 AND 256),
     CONSTRAINT chat_people_mention_ref_length CHECK (char_length(mention_ref) BETWEEN 1 AND 256),
@@ -56,11 +61,15 @@ CREATE TABLE chat_people (
 CREATE INDEX chat_people_left_idx ON chat_people (left_at) WHERE left_at IS NOT NULL;
 
 -- A person an agent asked in a thread, whose next message there answers it
--- without naming it: once (answered_by is that message), and for a day.
+-- without naming it: once (answered_by is that message), and for a day. The
+-- question is the reply of run_id's said event event_seq: one that never went
+-- out asked nothing.
 CREATE TABLE asked_people (
     session_id  uuid NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
     bot_id      uuid NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
     sender_ref  text NOT NULL,
+    run_id      uuid NOT NULL,
+    event_seq   integer NOT NULL,
     asked_at    timestamptz NOT NULL DEFAULT now(),
     answered_by text,
     PRIMARY KEY (session_id, bot_id, sender_ref),

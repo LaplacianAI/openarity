@@ -29,7 +29,7 @@ type fakeSenders struct {
 	ours     map[string]bool
 
 	// seen is who wrote in a chat, and seeErr fails keeping it. asks is who
-	// was asked, to whether their message names another bot.
+	// was asked.
 	seen     []db.SeeChatPersonParams
 	seeErr   error
 	asks     map[string]bool
@@ -81,16 +81,12 @@ func (f *fakeSenders) SeeChatPerson(_ context.Context, arg db.SeeChatPersonParam
 	return f.seeErr
 }
 
-func (f *fakeSenders) SpendAsk(_ context.Context, arg db.SpendAskParams) (bool, error) {
+func (f *fakeSenders) SpendAsk(_ context.Context, arg db.SpendAskParams) (int64, error) {
 	f.askSpent = append(f.askSpent, arg)
-	another, asked := f.asks[arg.SenderRef]
-	if f.askErr != nil {
-		return false, f.askErr
+	if f.askErr != nil || !f.asks[arg.SenderRef] {
+		return 0, f.askErr
 	}
-	if !asked {
-		return false, pgx.ErrNoRows
-	}
-	return another, nil
+	return 1, nil
 }
 
 func message(ref, name string) Inbound {

@@ -24,6 +24,7 @@ type readStore struct {
 	saved    []db.SaveChatMembersParams
 	toName   []string
 	named    []db.NameChatPersonParams
+	unnamed  []string
 	finished []db.FinishChatReadParams
 	forgot   int
 }
@@ -51,6 +52,11 @@ func (s *readStore) ChatPeopleToName(_ context.Context, arg db.ChatPeopleToNameP
 
 func (s *readStore) NameChatPerson(_ context.Context, arg db.NameChatPersonParams) error {
 	s.named = append(s.named, arg)
+	return nil
+}
+
+func (s *readStore) LeaveChatPersonUnnamed(_ context.Context, arg db.LeaveChatPersonUnnamedParams) error {
+	s.unnamed = append(s.unnamed, arg.SenderRef)
 	return nil
 }
 
@@ -109,12 +115,18 @@ func TestAChatIsReadAndItsPeopleNamed(t *testing.T) {
 		"a list that names":    {source{people: members, everyone: true, person: func(string) (ChatPerson, error) { return ChatPerson{}, ErrCannot }}, refs(2), false, chatReadEvery, new(true), 0, ""},
 		"the platform refuses": {source{err: errors.New("missing_scope")}, refs(2), false, chatReadRetry, nil, 0, "missing_scope"},
 		"nobody is no answer":  {source{everyone: true}, refs(2), false, chatReadRetry, nil, 0, "listed nobody"},
-		"naming refused": {source{people: members, everyone: true, person: func(ref string) (ChatPerson, error) {
+		"one not named": {source{people: members, everyone: true, person: func(ref string) (ChatPerson, error) {
 			if ref == "U1" {
+				return ChatPerson{}, errors.New("no such user")
+			}
+			return who(ref)
+		}}, refs(5), false, chatReadEvery, new(true), 4, "no such user"},
+		"naming refused": {source{people: members, everyone: true, person: func(ref string) (ChatPerson, error) {
+			if ref != "U0" {
 				return ChatPerson{}, errors.New("ratelimited")
 			}
 			return who(ref)
-		}}, refs(3), false, chatReadRetry, new(true), 1, "ratelimited"},
+		}}, refs(9), false, chatReadRetry, new(true), 1, "3 accounts could not be named"},
 		"a panic": {source{people: members, person: func(string) (ChatPerson, error) { panic("boom") }}, refs(1), false, chatReadRetry, new(false), 0, "boom"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -141,6 +153,9 @@ func TestAChatIsReadAndItsPeopleNamed(t *testing.T) {
 			}
 			if len(s.named) != tc.named {
 				t.Errorf("named %d, want %d", len(s.named), tc.named)
+			}
+			if name == "one not named" && !slices.Equal(s.unnamed, []string{"U1"}) || name == "naming refused" && len(s.unnamed) != lookupFailures {
+				t.Errorf("left unnamed %v", s.unnamed)
 			}
 			if tc.named > 0 && (s.named[0].Name != "Raj U0" || s.named[0].Title != "Finance lead") {
 				t.Errorf("named %+v, want it on one line", s.named[0])
@@ -240,8 +255,7 @@ func TestWhoeverWritesInAChatIsKnownToBeThere(t *testing.T) {
 }
 
 // Someone our agent asked in a thread asks its bot with their next message,
-// though it names nobody; one that names another of the channel's bots is
-// for that one.
+// though it names nobody; one that names someone else is for them.
 func TestAnAskedPersonsNextMessageAsksTheBot(t *testing.T) {
 	t.Parallel()
 	bot := inThread("raj", "Raj")
@@ -250,6 +264,8 @@ func TestAnAskedPersonsNextMessageAsksTheBot(t *testing.T) {
 	tap.Choice = &Choice{Surface: "s", Options: []int{0}}
 	group := inThread("raj", "Raj")
 	group.Session.Kind = SessionGroup
+	priya, us := inThread("raj", "Raj"), inThread("raj", "Raj")
+	priya.Mentions, us.Mentions = []Mention{{SenderRef: "u-2"}}, []Mention{{SenderRef: "our_bot", IsUs: true}}
 	for name, tc := range map[string]struct {
 		p     Provider
 		in    Inbound
@@ -257,13 +273,14 @@ func TestAnAskedPersonsNextMessageAsksTheBot(t *testing.T) {
 		want  bool
 		reads int
 	}{
-		"asked":                {chatty{stubProvider{name: "chat"}}, inThread("raj", "Raj"), map[string]bool{"raj": false}, true, 1},
-		"names another bot":    {chatty{stubProvider{name: "chat"}}, inThread("raj", "Raj"), map[string]bool{"raj": true}, false, 1},
+		"asked":                {chatty{stubProvider{name: "chat"}}, inThread("raj", "Raj"), map[string]bool{"raj": true}, true, 1},
+		"names someone else":   {chatty{stubProvider{name: "chat"}}, priya, map[string]bool{"raj": true}, false, 1},
+		"names us":             {chatty{stubProvider{name: "chat"}}, us, map[string]bool{"raj": true}, true, 1},
 		"nobody asked":         {chatty{stubProvider{name: "chat"}}, inThread("raj", "Raj"), nil, false, 1},
-		"a bot":                {chatty{stubProvider{name: "chat"}}, bot, map[string]bool{"raj": false}, false, 0},
-		"a tap":                {chatty{stubProvider{name: "chat"}}, tap, map[string]bool{"raj": false}, false, 0},
-		"a group, no thread":   {chatty{stubProvider{name: "chat"}}, group, map[string]bool{"raj": false}, false, 0},
-		"a channel without it": {stubProvider{name: "chat"}, inThread("raj", "Raj"), map[string]bool{"raj": false}, false, 0},
+		"a bot":                {chatty{stubProvider{name: "chat"}}, bot, map[string]bool{"raj": true}, false, 0},
+		"a tap":                {chatty{stubProvider{name: "chat"}}, tap, map[string]bool{"raj": true}, false, 0},
+		"a group, no thread":   {chatty{stubProvider{name: "chat"}}, group, map[string]bool{"raj": true}, false, 0},
+		"a channel without it": {stubProvider{name: "chat"}, inThread("raj", "Raj"), map[string]bool{"raj": true}, false, 0},
 	} {
 		s, sink, _, receive := receiving(t, tc.p)
 		s.asks = tc.asks
@@ -281,7 +298,7 @@ func TestAnAskedPersonsNextMessageAsksTheBot(t *testing.T) {
 	// A stranger asked by name waits to be let in, as one who asked would;
 	// and one whose ask cannot be read is tried again by the platform.
 	s, _, _, receive := receiving(t, chatty{stubProvider{name: "chat"}})
-	s.asks = map[string]bool{"tom": false}
+	s.asks = map[string]bool{"tom": true}
 	tg := botTarget(AnswersEverywhere, nil)
 	if err := receive(tg, inThread("tom", "Tom")); err != nil || len(s.recorded) != 1 {
 		t.Errorf("queued %d, %v; want the stranger waiting", len(s.recorded), err)
@@ -327,7 +344,49 @@ func TestANameOfSeveralWordsIsWrittenAsOneMention(t *testing.T) {
 			t.Errorf("longestAt with %q takes %d bytes, want the longer name", names, n)
 		}
 	}
-	if !writesAt("ask @Raj Kumar.", "raj kumar") || writesAt("ask Raj Kumar", "Raj Kumar") || writesAt("@Raj Kumarian", "Raj Kumar") {
-		t.Error("writesAt is wrong about who is written")
+}
+
+// A name two accounts go by is nobody's, however each is known: one who takes
+// another's name redirects nothing. One account found twice is one person, as
+// the chat knows them.
+func TestTwoAccountsByOneNameAreNobody(t *testing.T) {
+	t.Parallel()
+	inChat, account := person{ref: "1", mentionRef: "m", here: hereYes}, person{ref: "1", letIn: true, here: hereUnknown}
+	if n := thePerson([]person{inChat, account}); n.kind != onePerson || *n.person != inChat {
+		t.Errorf("one account = %+v, want them as the chat knows them", n)
 	}
+	if n := thePerson([]person{inChat, account, {ref: "2"}}); n.kind != manyPeople || n.person != nil {
+		t.Errorf("two accounts = %+v, want nobody", n)
+	}
+	if n := thePerson(nil); n.kind != nobody {
+		t.Errorf("no account = %+v", n)
+	}
+}
+
+// A name an agent and a person share is, in the text, the agent's when
+// hand_to gives both, whichever comes first.
+func TestAMarkedNameIsThePersonsInTheTextUnlessTheAgentIsGivenToo(t *testing.T) {
+	t.Parallel()
+	d := &decider{ho: atHandover{}, channel: uuid.New(), text: "@ledger ok?"}
+	agent := target{called: calledBy("ledger"), who: &named{kind: oneAgent, agent: &db.HandoverAgentRow{Name: "agent"}}}
+	raj := target{called: calledBy("Ledger (person)"), who: &named{kind: onePerson, person: &person{ref: "raj"}}}
+	for _, tc := range []struct {
+		hand []target
+		want string
+	}{{[]target{raj}, "<raj>"}, {[]target{raj, agent}, "<agent>"}, {[]target{agent, raj}, "<agent>"}} {
+		got, err := d.writtenAs(t.Context(), tc.hand)
+		if err != nil || got["ledger"] != tc.want || got["ledger (person)"] != "<raj>" {
+			t.Errorf("%d names: written %v, %v; want %s", len(tc.hand), got, err, tc.want)
+		}
+	}
+}
+
+// atHandover writes a person by their ref and an agent by its name.
+type atHandover struct{ DashboardHandover }
+
+func (atHandover) Mention(m OutMention) string {
+	if m.Kind == MentionPerson {
+		return "<" + m.Ref + ">"
+	}
+	return "<" + m.Name + ">"
 }

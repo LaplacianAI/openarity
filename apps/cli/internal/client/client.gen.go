@@ -2415,7 +2415,7 @@ type AgentRequest struct {
 	McpServers *[]MCPServerGrant `json:"mcp_servers,omitempty" yaml:"mcp_servers,omitempty"`
 	Model      ModelRef          `json:"model" yaml:"model"`
 
-	// Name Unique within the team, case-insensitively. 200 characters at most (not bytes), with no control characters or line breaks and no space at either end
+	// Name Unique within the team, case-insensitively. 200 characters at most (not bytes), with no control characters or line breaks and no space at either end. Not one ending in "(person)" or "(bot)", which is how an agent is told of the people and bots in its chat
 	//
 	// Examples: triage
 	Name         string        `json:"name" yaml:"name"`

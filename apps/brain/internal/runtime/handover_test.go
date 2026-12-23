@@ -184,11 +184,13 @@ func TestReplysHandToTakesAsManyAsAPostHandsTo(t *testing.T) {
 func TestAPersonCalledOnIsNotifiedNotHandedOver(t *testing.T) {
 	t.Parallel()
 	got := handoverLines([]gateway.HandoverOutcome{
-		{To: "Raj", State: gateway.OutcomeMentioned, Notified: true},
-		{To: "Tom", State: gateway.OutcomeMentioned, Notified: true, Reason: "not let in here, so an answer waits for an admin"},
+		{To: "Raj", State: gateway.OutcomeNotified, Person: true},
+		{To: "Tom", State: gateway.OutcomeNotified, Person: true, Reason: "an admin must let them in first"},
+		{To: "Sam", State: gateway.OutcomeMentioned, Person: true, Reason: "two people here are called \"Sam\", so neither was told"},
 	})
 	want := " Raj is notified. Do not wait: an answer comes here as a message." +
-		" Tom is notified, but not let in here, so an answer waits for an admin. Do not wait: an answer comes here as a message."
+		" Tom is notified, but an admin must let them in first. Do not wait for an answer." +
+		" Sam was mentioned, but two people here are called \"Sam\", so neither was told."
 	if got != want {
 		t.Errorf("told %q\nwant %q", got, want)
 	}

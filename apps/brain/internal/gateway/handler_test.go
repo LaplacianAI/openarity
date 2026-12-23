@@ -198,8 +198,8 @@ func (s *fakeStore) NoteWaitingSender(_ context.Context, arg db.NoteWaitingSende
 
 func (s *fakeStore) SeeChatPerson(context.Context, db.SeeChatPersonParams) error { return nil }
 
-func (s *fakeStore) SpendAsk(context.Context, db.SpendAskParams) (bool, error) {
-	return false, pgx.ErrNoRows
+func (s *fakeStore) SpendAsk(context.Context, db.SpendAskParams) (int64, error) {
+	return 0, nil
 }
 
 func (s *fakeStore) KickNotice(_ context.Context, id int64) error {

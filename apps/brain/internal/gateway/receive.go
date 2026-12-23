@@ -4,8 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-
-	"github.com/jackc/pgx/v5"
+	"slices"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
@@ -137,25 +136,20 @@ func (r *Receiver) seeWriter(ctx context.Context, p Provider, ch db.Channel, in 
 
 // wasAsked is whether a message in a thread is the answer of someone the
 // bot's agent asked there: the first they write after it, within a day,
-// unless it mentions another of the channel's bots. That message spends the
-// ask either way, and a retry of it is told the same.
+// unless it mentions someone else, whom it is then for. That message spends
+// the ask either way, and a retry of it is told the same. One not let in yet
+// spends nothing, as their message is not read: they may answer once they are.
 func (r *Receiver) wasAsked(ctx context.Context, p Provider, t Target, in Inbound) (bool, error) {
 	if t.Bot == nil || in.Session.Kind != SessionThread || !r.reg.AnswersUnnamed(p.Name()) ||
 		in.Author.IsBot || in.Answer != nil || in.Choice != nil {
 		return false, nil
 	}
-	mentions := make([]string, 0, len(in.Mentions))
-	for _, m := range in.Mentions {
-		mentions = append(mentions, m.SenderRef)
-	}
-	another, err := r.store.SpendAsk(ctx, db.SpendAskParams{
+	asked, err := r.store.SpendAsk(ctx, db.SpendAskParams{
 		ChannelID: t.Channel.ID, Conversation: in.Session.Ref, BotID: t.Bot.ID, SenderRef: in.Author.Ref,
-		Message: in.ExternalID, SentAt: in.SentAt, Mentions: mentions,
+		Message: in.ExternalID, SentAt: in.SentAt,
 	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
-	}
-	return err == nil && !another, err
+	another := slices.ContainsFunc(in.Mentions, func(m Mention) bool { return !m.IsUs })
+	return asked > 0 && !another, err
 }
 
 // tellWaiting is best effort: a notice that could not be written is logged,

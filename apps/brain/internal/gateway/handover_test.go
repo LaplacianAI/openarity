@@ -199,9 +199,14 @@ func TestMentionNamesKeepHandToPastTheCap(t *testing.T) {
 		at = append(at, fmt.Sprintf("word%d", i))
 	}
 	at = append(at, "Ledger")
-	got := mentionNames([]string{"ledger"}, at)
-	if len(got) != MaxMentionNames || got[0] != "ledger" || slices.Contains(got, "Ledger") {
-		t.Errorf("mention names = %v, want %d, hand_to's ledger first and once", got, MaxMentionNames)
+	r := &nameReader{channel: uuid.New(), found: map[string]*named{}}
+	for i, w := range at {
+		r.found[strings.ToLower(w)] = &named{kind: onePerson, person: &person{ref: fmt.Sprint(i)}}
+	}
+	d := &decider{ho: DashboardHandover{}, channel: r.channel, names: r, text: "@" + strings.Join(at, " @")}
+	got, err := d.writtenAs(t.Context(), []target{{called: called{name: "ledger"}, who: r.found["ledger"]}})
+	if err != nil || len(got) != MaxMentionNames || got["ledger"] == "" || got["word18"] == "" || got["word19"] != "" {
+		t.Errorf("written = %v, %v; want %d, hand_to's ledger among them", got, err, MaxMentionNames)
 	}
 }
 

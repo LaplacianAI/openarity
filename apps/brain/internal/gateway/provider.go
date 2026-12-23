@@ -273,7 +273,7 @@ type PersonAsker interface {
 }
 
 // AnswersUnnamed is a provider where someone an agent asked in a thread
-// answers it with their next message there, naming nobody (asked.go): Slack.
+// answers it with their next message there, naming nobody (Receiver.wasAsked): Slack.
 // Not one where a reply to the agent's message reaches it already, or whose
 // group is one long conversation, where the next message may be about
 // anything.

@@ -139,13 +139,6 @@ func WriteMentions(text string, by map[string]string) string {
 	return b.String()
 }
 
-// writesAt is whether text holds name as an @Name.
-func writesAt(text, name string) bool {
-	found := false
-	eachAtName(text, []string{name}, func(_, _ int, at string) { found = found || strings.EqualFold(at, name) })
-	return found
-}
-
 // eachAtName calls f with each @Name in text: where it starts (the @) and
 // ends, and the name: the longest of known that is there, whatever it is made
 // of, else a run of a name's characters. Inside a code span, "`@Ledger`", it is text, as code

@@ -312,14 +312,15 @@ ORDER BY h.created_at, h.hop, h.id;
 SELECT h.id, h.from_run_id, h.from_agent, h.event_seq, h.hop FROM handovers h
 WHERE h.run_id = sqlc.arg('run_id')::uuid AND h.state = 'started';
 
--- A person with an account on this channel whose name, in any case, is
--- exactly name: the one an agent's @Name may draw as their mention. Two or
--- more such accounts, and the caller draws the name as text.
+-- The accounts on this channel whose name may be read as name: the same in
+-- any case, spaces and the characters that show as nothing left out. The
+-- caller compares them as they are shown (readName).
 -- name: PeopleNamed :many
 SELECT cs.sender_ref, u.name FROM channel_senders cs
 JOIN users u ON u.id = cs.user_id
-WHERE cs.channel_id = sqlc.arg('channel_id')::uuid AND lower(u.name) = lower(sqlc.arg('name')::text)
-LIMIT 2;
+WHERE cs.channel_id = sqlc.arg('channel_id')::uuid 
+  AND lower(regexp_replace(u.name, sqlc.arg('unread')::text, '', 'g')) = lower(regexp_replace(sqlc.arg('name')::text, sqlc.arg('unread')::text, '', 'g'))
+LIMIT 50;
 
 -- The brain's one line about a chain, posted to its chat as the run it is
 -- about: once per run and line, so a stop asked twice says it once. A

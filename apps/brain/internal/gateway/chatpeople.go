@@ -30,6 +30,9 @@ const (
 	// minute's worth of the platform's rate, the rest a minute later.
 	chatsPerPass   = 20
 	lookupsPerPass = 50
+	// lookupFailures is how many accounts of a pass may fail to be named: one
+	// is that account's, but more is the platform refusing them all.
+	lookupFailures = 3
 
 	chatReadEvery = 24 * time.Hour
 	chatReadRetry = time.Hour
@@ -44,6 +47,7 @@ type ChatReadStore interface {
 	SaveChatMembers(ctx context.Context, arg db.SaveChatMembersParams) error
 	ChatPeopleToName(ctx context.Context, arg db.ChatPeopleToNameParams) ([]string, error)
 	NameChatPerson(ctx context.Context, arg db.NameChatPersonParams) error
+	LeaveChatPersonUnnamed(ctx context.Context, arg db.LeaveChatPersonUnnamedParams) error
 	FinishChatRead(ctx context.Context, arg db.FinishChatReadParams) error
 	ForgetLeftPeople(ctx context.Context) (int64, error)
 }
@@ -162,7 +166,8 @@ func (r *ChatReader) read(ctx context.Context, chat db.ClaimChatReadRow) (end db
 }
 
 // name asks who each account not named lately is, a pass's worth of them, and
-// says whether there are more.
+// says whether there are more. One that fails is left for a day and the rest
+// asked, so it never keeps those after it from being named.
 func (r *ChatReader) name(ctx context.Context, chat db.ClaimChatReadRow) (more bool, err error) {
 	refs, err := r.store.ChatPeopleToName(ctx, db.ChatPeopleToNameParams{ChatID: chat.ID, MaxRows: lookupsPerPass + 1})
 	if err != nil {
@@ -171,6 +176,7 @@ func (r *ChatReader) name(ctx context.Context, chat db.ClaimChatReadRow) (more b
 	if more = len(refs) > lookupsPerPass; more {
 		refs = refs[:lookupsPerPass]
 	}
+	failed := 0
 	for _, ref := range refs {
 		p, err := r.source.Person(ctx, chat, ref)
 		if errors.Is(err, ErrCannot) {
@@ -178,7 +184,18 @@ func (r *ChatReader) name(ctx context.Context, chat db.ClaimChatReadRow) (more b
 			return false, nil
 		}
 		if err != nil {
-			return false, err
+			if ctx.Err() != nil {
+				return false, err
+			}
+			if err := r.store.LeaveChatPersonUnnamed(ctx, db.LeaveChatPersonUnnamedParams{ChatID: chat.ID, SenderRef: ref}); err != nil {
+				return false, err
+			}
+			if failed++; failed == lookupFailures {
+				return false, fmt.Errorf("%d accounts could not be named, the last: %w", failed, err)
+			}
+			r.logger.WarnContext(ctx, "gateway: someone in a chat could not be named; asked again in a day",
+				"chat", chat.ID, "channel", chat.ChannelID, "err", err)
+			continue
 		}
 		if err := r.store.NameChatPerson(ctx, db.NameChatPersonParams{
 			ChatID: chat.ID, SenderRef: ref, Name: CleanName(p.Name), Title: cleanTitle(p.Title), IsBot: p.Bot, Gone: p.Gone,

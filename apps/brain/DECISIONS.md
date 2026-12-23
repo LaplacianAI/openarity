@@ -869,8 +869,11 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   list names them, and `hand_to` takes them: a real @mention, which starts
   nothing, so it is no step in a chain and needs no hand-overs
   (`gateway/decidehandovers.go`, `call`). An agent of the team wins over a
-  person of its name, and a name two share is nobody's, so taking someone's
-  name on a platform redirects nothing. One named and not written in the text
+  person of its name, unless the name is marked as the list marks it
+  (`names.Marked`; no new agent's name ends so), and a name two accounts share
+  is nobody's, wherever each is known from, so taking someone's name on a
+  platform redirects nothing. It is only said that someone is notified when
+  they are known to be in the chat. One named and not written in the text
   is written before it, as the mention is what notifies.
 - **Who is in a chat is kept, never asked for as a message waits.** Whoever
   writes is kept as they write, let in or not (`gateway/receive.go`, best
@@ -878,15 +881,20 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   once a day (`gateway/chatpeople.go`). A read takes one chat a channel a
   minute and names 50 accounts, within Slack's rate for `users.info`. Listing
   everyone is what has the rest leave, so an empty list is a failure, and a
-  part of one has nobody leave. The list goes by what is known and then by
-  name, never by who spoke last, which would change it, and so say it again,
-  all day. A name that is only a number is a phone's, and is no name.
+  part of one has nobody leave. The list goes by who is let in, as a stranger
+  chooses what they are called, then by what is known and then by name, never
+  by who spoke last, which would change it, and so say it again, all day. A name that is a number, whole, masked or with words, is a
+  phone's, and is no name. An account that is no longer in use stays gone
+  though Slack may still list it, and one Slack will not name is left for a
+  day, so it never holds up the rest.
 - **Someone asked in a Slack thread answers without naming the agent**
   (`asked_people`, `Receiver.wasAsked`), the one exception to a group
   message needing a mention. Otherwise a person's plain "yes, go ahead"
   reaches nobody. It is their first message after the ask, by when they sent
-  it, within a day, to the bot that asked; one that mentions another of the
-  channel's bots is for that one, and spends the ask all the same. The ask
+  it, within a day, to the bot that asked; one that mentions someone else is
+  for them, and spends the ask all the same. The ask names the reply that
+  asked, so a question that never went out asked nobody, with nothing to undo;
+  and one not let in spends nothing, as their message is not read. The ask
   keeps the message that spent it, so a delivery tried again is told the same.
   Only where the platform sends every message of a thread and a thread is one
   subject (`AnswersUnnamed`): a Telegram or WhatsApp group is one long

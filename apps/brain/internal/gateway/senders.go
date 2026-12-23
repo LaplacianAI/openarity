@@ -27,9 +27,9 @@ type Senders interface {
 	IsChannelBot(ctx context.Context, arg db.IsChannelBotParams) (bool, error)
 	// SeeChatPerson records that someone wrote in a chat, so they are in it.
 	SeeChatPerson(ctx context.Context, arg db.SeeChatPersonParams) error
-	// SpendAsk is whether the message answers what an agent asked its
-	// author in the thread (asked.go); pgx.ErrNoRows is nobody asked.
-	SpendAsk(ctx context.Context, arg db.SpendAskParams) (bool, error)
+	// SpendAsk is how many asks the message is the first after: one when an
+	// agent asked its author in the thread (Receiver.wasAsked), else none.
+	SpendAsk(ctx context.Context, arg db.SpendAskParams) (int64, error)
 }
 
 func ResolveSender(

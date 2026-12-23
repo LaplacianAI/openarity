@@ -12,35 +12,84 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/names"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
-// mention is how name is written in a post on this channel when it names
-// one of the team's agents (through its bot here), exactly one person or
-// other bot in the chat, or exactly one person with an account on the
-// channel; "" leaves it as written.
-func (d *decider) mention(ctx context.Context, name string) (string, error) {
-	n, err := d.names.lookup(ctx, name)
-	switch {
-	case err != nil || n.shared || n.agent == nil && n.person == nil:
-		return "", err
-	case n.agent != nil:
-		m := OutMention{Kind: MentionBot, Name: n.agent.Name}
-		if n.bot != nil {
-			m.Ref, m.Trigger = deref(n.bot.BotRef), deref(n.bot.TriggerWord)
+// called is a name as a post gives it: mark is names.PersonMark or
+// names.BotMark for one written with it, which is then no agent's, and ""
+// for one that may be anyone's.
+type called struct{ name, mark string }
+
+func calledBy(written string) called {
+	name, mark := names.Marked(strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(written), "@")))
+	return called{name: name, mark: mark}
+}
+
+func (c called) key() string { return strings.ToLower(c.name + c.mark) }
+
+// target is one name of a post, and who it is.
+type target struct {
+	called
+	who *named
+}
+
+// named is who a name is: agent, with its bot on this channel (nil for none),
+// for oneAgent; person for onePerson.
+type named struct {
+	kind   nameKind
+	agent  *db.HandoverAgentRow
+	bot    *db.HandoverAgentBotRow
+	person *person
+}
+
+type nameKind int
+
+const (
+	nobody nameKind = iota
+	oneAgent
+	// manyAgents is a name more than one agent is shown as, and none is
+	// written as; manyPeople one that two in the chat go by. Which is a
+	// guess, so it is no one's.
+	manyAgents
+	onePerson
+	manyPeople
+)
+
+// mention is how a name is written in a post on this channel when it is one
+// of the team's agents (through its bot here), or a person or other bot; ""
+// leaves it as written.
+func (d *decider) mention(t target) string {
+	switch t.who.kind {
+	case oneAgent:
+		m := OutMention{Kind: MentionBot, Name: t.who.agent.Name}
+		if b := t.who.bot; b != nil {
+			m.Ref, m.Trigger = deref(b.BotRef), deref(b.TriggerWord)
 		}
-		return d.ho.Mention(m), nil
+		return d.ho.Mention(m)
+	case onePerson:
+		return d.ho.Mention(t.who.person.mention(t.name))
+	case nobody, manyAgents, manyPeople:
 	}
-	return d.ho.Mention(n.person.mention(name)), nil
+	return ""
 }
 
 // person is someone a name is, in the chat or with an account on its channel.
 type person struct {
 	ref, mentionRef string
 	bot, letIn      bool
-	// here is whether they are in the chat, as far as is known.
-	here bool
+	here            membership
 }
+
+// membership is whether someone is in the chat. hereUnknown is one with an
+// account on the channel, in a chat not everyone in which is known.
+type membership int
+
+const (
+	hereNo membership = iota
+	hereUnknown
+	hereYes
+)
 
 func (p *person) mention(name string) OutMention {
 	m := OutMention{Kind: MentionPerson, Ref: p.ref, Name: name}
@@ -80,64 +129,61 @@ func chatOf(reg Registry, c db.HandoverContextRow) string {
 	return reg.ChatOf(deref(c.Provider), SessionKind(c.SessionKind), deref(c.Conversation))
 }
 
-// handTo is a post's hand_to, trimmed, a person's without the mark the list
-// gave it, each agent and person once by whichever of its names came first:
-// the first MaxHandTo to decide, the rest, which are only mentioned, and how
-// many names were empty.
-func (r *nameReader) handTo(ctx context.Context, names []string) (hand, past []string, empty int, err error) {
-	seen := map[string]bool{}
-	agents, people := map[uuid.UUID]bool{}, map[string]bool{}
-	for _, name := range names {
-		name = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(name), "@"))
-		k := strings.ToLower(name)
-		if name == "" {
+// handTo is a post's hand_to and who each is, each agent and person once by
+// whichever of its names came first: the first MaxHandTo to decide, the rest,
+// which are only mentioned, and how many names were empty.
+func (r *nameReader) handTo(ctx context.Context, written []string) (hand, past []target, empty int, err error) {
+	seen, agents, people := map[string]bool{}, map[uuid.UUID]bool{}, map[string]bool{}
+	for _, w := range written {
+		t := target{called: calledBy(w)}
+		if t.name == "" {
 			empty++
 			continue
 		}
-		if seen[k] {
+		if seen[t.key()] {
 			continue
 		}
-		seen[k] = true
-		n, err := r.lookup(ctx, name)
-		if err != nil {
+		seen[t.key()] = true
+		if t.who, err = r.lookup(ctx, t.called); err != nil {
 			return nil, nil, 0, err
 		}
-		if n.agent != nil {
-			if agents[n.agent.ID] {
+		switch t.who.kind {
+		case oneAgent:
+			if agents[t.who.agent.ID] {
 				continue
 			}
-			agents[n.agent.ID] = true
-		}
-		if n.agent == nil {
-			name = unmarked(name)
-		}
-		if n.person != nil {
-			if people[n.person.ref] {
+			agents[t.who.agent.ID] = true
+		case onePerson:
+			if people[t.who.person.ref] {
 				continue
 			}
-			people[n.person.ref] = true
+			people[t.who.person.ref] = true
+		case nobody, manyAgents, manyPeople:
 		}
 		if len(hand) < MaxHandTo {
-			hand = append(hand, name)
+			hand = append(hand, t)
 		} else {
-			past = append(past, name)
+			past = append(past, t)
 		}
 	}
 	return hand, past, empty, nil
 }
 
-// lookup is name in the run's team, with its agent's bot on the channel; else
-// who it is in the chat. An agent always wins over a person of its name.
-func (r *nameReader) lookup(ctx context.Context, name string) (*named, error) {
-	k := strings.ToLower(name)
-	if n, ok := r.found[k]; ok {
+// lookup is who c is: one of the run's team, with its bot on the channel, else
+// someone in the chat. An agent wins over a person of its name, unless the
+// name is marked as a person's or a bot's.
+func (r *nameReader) lookup(ctx context.Context, c called) (*named, error) {
+	if n, ok := r.found[c.key()]; ok {
 		return n, nil
 	}
-	n, err := r.agent(ctx, name)
-	if err != nil {
-		return nil, fmt.Errorf("find agent %q: %w", name, err)
+	n := &named{}
+	if c.mark == "" {
+		var err error
+		if n, err = r.agent(ctx, c.name); err != nil {
+			return nil, fmt.Errorf("find agent %q: %w", c.name, err)
+		}
 	}
-	if n.agent != nil && r.channel != uuid.Nil {
+	if n.kind == oneAgent && r.channel != uuid.Nil {
 		switch b, err := r.q.HandoverAgentBot(ctx, db.HandoverAgentBotParams{
 			SessionID: r.c.SessionID, ChannelID: r.channel, AgentID: n.agent.ID,
 		}); {
@@ -148,76 +194,92 @@ func (r *nameReader) lookup(ctx context.Context, name string) (*named, error) {
 			n.bot = &b
 		}
 	}
-	if n.agent == nil && !n.shared && r.channel != uuid.Nil {
-		if err := r.personNamed(ctx, name, n); err != nil {
-			return nil, fmt.Errorf("find who %q is: %w", name, err)
+	if n.kind == nobody && r.channel != uuid.Nil {
+		all, err := r.peopleNamed(ctx, c)
+		if err != nil {
+			return nil, fmt.Errorf("find who %q is: %w", c.name, err)
 		}
+		n = thePerson(all)
 	}
-	r.found[k] = n
+	r.found[c.key()] = n
 	return n, nil
 }
 
-// personNamed sets who name is in n: the one in the chat who goes by it
-// there, else whose account does, else the one with an account on the channel
-// not yet seen in the chat. Two by a name are neither: which is a guess.
-func (r *nameReader) personNamed(ctx context.Context, name string, n *named) error {
+// thePerson is who a name is of those who go by it. A name in a chat is its
+// owner's to choose, so two accounts by one name are neither, however each is
+// known: taking someone's name redirects nothing.
+func thePerson(all []person) *named {
+	n := &named{}
+	for _, p := range all {
+		switch {
+		case n.person == nil:
+			n.kind, n.person = onePerson, &p
+		case n.person.ref != p.ref:
+			return &named{kind: manyPeople}
+		}
+	}
+	return n
+}
+
+// peopleNamed is everyone c may be: those in the chat who go by it there or
+// whose account does, then those with an account of that name on the channel,
+// seen in the chat or not.
+func (r *nameReader) peopleNamed(ctx context.Context, c called) ([]person, error) {
 	if r.chat != "" && !r.peopleRead {
 		var err error
 		if r.people, err = r.q.ChatPeople(ctx, db.ChatPeopleParams{
 			ChannelID: r.channel, Chat: r.chat, MaxRows: chatPeopleCap,
 		}); err != nil {
-			return err
+			return nil, err
 		}
 		r.peopleRead = true
 	}
-	want := readName(unmarked(name))
-	for _, goesBy := range []func(db.ChatPeopleRow) string{
-		func(p db.ChatPeopleRow) string { return p.Name },
-		func(p db.ChatPeopleRow) string { return p.AccountName },
-	} {
-		for _, p := range r.people {
-			if by := goesBy(p); by == "" || readName(by) != want {
-				continue
-			}
-			if n.person != nil {
-				n.person, n.twice = nil, true
-				return nil
-			}
-			n.person = &person{ref: p.SenderRef, mentionRef: deref(p.MentionRef), bot: p.IsBot, letIn: p.LetIn, here: true}
-		}
-		if n.person != nil {
-			return nil
+	want := readName(c.name)
+	is := func(name string) bool { return name != "" && readName(name) == want }
+	var out []person
+	for _, p := range r.people {
+		if (is(p.Name) || is(p.AccountName)) && (c.mark == "" || p.IsBot == (c.mark == names.BotMark)) {
+			out = append(out, person{ref: p.SenderRef, mentionRef: deref(p.MentionRef), bot: p.IsBot, letIn: p.LetIn, here: hereYes})
 		}
 	}
-	accounts, err := r.q.PeopleNamed(ctx, db.PeopleNamedParams{ChannelID: r.channel, Name: name})
+	if c.mark == names.BotMark {
+		// An account is a person's.
+		return out, nil
+	}
+	accounts, err := r.q.PeopleNamed(ctx, db.PeopleNamedParams{ChannelID: r.channel, Name: c.name, Unread: unreadChars})
+	if err != nil || len(accounts) == 0 {
+		return out, err
+	}
+	here, err := r.unseen(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if len(accounts) != 1 {
-		n.twice = len(accounts) > 1
-		return nil
-	}
-	n.person = &person{ref: accounts[0].SenderRef, letIn: true}
-	if r.chat != "" {
-		// In the chat for all that is known, unless everyone in it is.
-		everyone, err := r.q.ChatReadAll(ctx, db.ChatReadAllParams{ChannelID: r.channel, Chat: r.chat})
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return err
+	for _, a := range accounts {
+		if is(deref(a.Name)) {
+			out = append(out, person{ref: a.SenderRef, letIn: true, here: here})
 		}
-		n.person.here = !everyone
 	}
-	return nil
+	return out, nil
 }
 
-// The marks a person's and a bot's name carry in the list an agent is given
-// (runtime, takers.go), which it may write back with the name.
-const (
-	PersonMark = " (person)"
-	BotMark    = " (bot)"
-)
+// unreadChars is, for Postgres, the characters readName reads past: spaces,
+// control characters and those that show as nothing (db.Invisible).
+const unreadChars = `[\s\u0001-\u001f\u007f-\u00a0\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f` +
+	`\u2000-\u200f\u2028-\u202f\u205f-\u206f\u2800\u3000\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\U000e0000-\U000e0fff]`
 
-func unmarked(name string) string {
-	return strings.TrimSuffix(strings.TrimSuffix(name, PersonMark), BotMark)
+// unseen is whether someone not known to be in the chat may be in it.
+func (r *nameReader) unseen(ctx context.Context) (membership, error) {
+	if r.chat == "" {
+		return hereNo, nil
+	}
+	everyone, err := r.q.ChatReadAll(ctx, db.ChatReadAllParams{ChannelID: r.channel, Chat: r.chat})
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return hereNo, err
+	}
+	if everyone {
+		return hereNo, nil
+	}
+	return hereUnknown, nil
 }
 
 // agent is the team's agent called name: the one its team wrote so, in any
@@ -226,7 +288,7 @@ func unmarked(name string) string {
 func (r *nameReader) agent(ctx context.Context, name string) (*named, error) {
 	switch a, err := r.q.HandoverAgent(ctx, db.HandoverAgentParams{TeamID: r.c.TeamID, Name: name}); {
 	case err == nil:
-		return &named{agent: &a}, nil
+		return &named{kind: oneAgent, agent: &a}, nil
 	case !errors.Is(err, pgx.ErrNoRows):
 		return nil, err
 	}
@@ -243,9 +305,9 @@ func (r *nameReader) agent(ctx context.Context, name string) (*named, error) {
 			continue
 		}
 		if n.agent != nil {
-			return &named{shared: true}, nil
+			return &named{kind: manyAgents}, nil
 		}
-		n.agent = &db.HandoverAgentRow{ID: a.ID, Name: a.Name}
+		n.kind, n.agent = oneAgent, &db.HandoverAgentRow{ID: a.ID, Name: a.Name}
 	}
 	return n, nil
 }
@@ -262,21 +324,42 @@ func readName(name string) string {
 	}, name)))
 }
 
-// mentionNames are the names to write as mentions: hand_to's first, then
-// the text's @Names, once each in any case, MaxMentionNames at most.
-func mentionNames(hand, at []string) []string {
-	var out []string
-	seen := map[string]bool{}
-	for _, n := range append(append([]string{}, hand...), at...) {
-		k := strings.ToLower(n)
-		if seen[k] {
+// writtenAs is how each @Name in the post is written on the channel, by the
+// name in lower case: hand_to's names first, then the text's own, at most
+// MaxMentionNames in all. A name hand_to gives marked is that person's in the
+// text too, unless hand_to also gives it unmarked.
+func (d *decider) writtenAs(ctx context.Context, hand []target) (map[string]string, error) {
+	out := map[string]string{}
+	if d.channel == uuid.Nil {
+		return out, nil
+	}
+	for _, t := range hand {
+		written := d.mention(t)
+		if written == "" {
 			continue
 		}
-		seen[k] = true
-		out = append(out, n)
-		if len(out) == MaxMentionNames {
+		if k := strings.ToLower(t.name); out[k] == "" {
+			out[k] = written
+		}
+		out[t.key()] = written // k itself for a name unmarked
+	}
+	left := MaxMentionNames - len(hand)
+	for _, name := range AtNames(d.text) {
+		k := strings.ToLower(name)
+		if out[k] != "" {
+			continue
+		}
+		if left--; left < 0 {
 			break
 		}
+		t := target{called: called{name: name}}
+		var err error
+		if t.who, err = d.names.lookup(ctx, t.called); err != nil {
+			return nil, err
+		}
+		if written := d.mention(t); written != "" {
+			out[k] = written
+		}
 	}
-	return out
+	return out, nil
 }

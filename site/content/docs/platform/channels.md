@@ -98,7 +98,8 @@ places it is added, and install it. The bot scopes are `channels:history`,
 `groups:read` (to list the channels a schedule may post in, to tell whether
 an agent's app is in the channel when work is handed to it, and to know who
 is in a channel an agent works in), and `users:read` (to know those people's
-names and job titles; without it an agent knows only those who have written). An app made
+names and job titles; without it an agent may know by name only those who have
+written there and are let in). An app made
 before a scope was needed takes it under **OAuth & Permissions**, then
 **Reinstall to Workspace**; until then a file the agent sends is given up with
 `missing_scope`, and making a schedule that needs the scope is refused with
@@ -719,11 +720,11 @@ second message. Anything else is a mention: the words go out as written,
 nothing starts, and the agent is told why ("ledger: its bot is not in this
 chat", or "ledger: could not check that its bot is in this chat", the cause
 then in the brain's log as `whether a bot is in the chat could not be
-checked`), so it can delegate instead. One post hands to 3 agents at most; any
-more it names are mentioned, and the agent is told so. An `@Name` of an agent,
-of the one person or other bot in the chat with that name, or of the one
-person with that name and an account on the channel, is written as the
-platform's own mention.
+checked`), so it can delegate instead. One post calls on 3 at most, agents and
+people together; any more it names are mentioned, and the agent is told so. An
+`@Name` of an agent, or of the one person or other bot with that name, in the
+chat or with an account on the channel, is written as the platform's own
+mention.
 A post by one of the channel's own bots, which the platform sends back through
 the others, is dropped before it is stored.
 
@@ -742,22 +743,31 @@ scout  Paid.
 
 It starts nothing and is no hand-over, so it needs no hand-overs switched on
 and counts in no chain. The agent does not wait: an answer comes as a message.
-It is told when one may not come: the person is not let in yet, so their
-answer waits for an admin, or it is another company's bot, whose answers are
-not read yet. A name two people in the chat share calls on neither, and an
-agent of the team always wins over a person of its name. `@channel`, `@here`
+It is told when one may not come:
+
+- the person is not let in yet, so an admin must let them in, and then they
+  answer again;
+- outside a Slack thread, a message in a group reaches the agent only as a
+  reply to it, or with its @mention or word;
+- the person has an account on the channel but is not known to be in this
+  chat, so they are mentioned and may not be told;
+- it is another company's bot, whose answers are not read yet.
+
+A name that two accounts go by calls on neither, so nobody is called by taking
+someone's name. An agent of the team wins over a person of its name, unless the
+agent writes the name as the list has it, `Ledger (person)`. `@channel`, `@here`
 and `@everyone` never notify anyone.
 
 In a Slack thread, the person asked need not name the agent back: their next
 message there, within a day, is taken as the answer, once, unless it mentions
-another of the channel's agents. On Telegram, replying to the agent's message
-does the same. Anywhere else a message in a group needs the agent's mention
-or word, as ever.
+someone else. On Telegram, replying to the agent's message does the same.
+Anywhere else a message in a group needs the agent's mention or word, as ever.
 
-The list an agent is given names 15 people at most, those with a job title
-first, then by name, and says how many more there are. Who is in the chat is
-learned from those who write there, and from the platform, which is asked in
-the background when an agent works there, once a day:
+The list an agent is given names 15 people at most, those let in on the
+channel first, then those with a job title, then by name, and says how many
+more there are. Who is in the chat is learned from those who write there, and
+from the platform, which is asked in the background when an agent works there,
+once a day:
 
 | Channel | Who is known without having written |
 | --- | --- |
@@ -769,8 +779,11 @@ So the first message in a new chat may know only its writer, and one a few
 minutes later everyone. A group message on Slack also needs `mpim:read` to be
 read. A read that fails is logged as `who is in a chat could not be read`, and
 tried an hour later at the soonest. What is kept is an account, a name, a job
-title and whether it is a bot, for that chat alone; someone who leaves is no
-longer named, and is forgotten 90 days later. No list of people is given in a
+title and whether it is a bot, for that chat alone. In a Slack channel of up to
+200 and in a WhatsApp group, someone who leaves is no longer named after the
+next read, and is forgotten 90 days later; in a larger channel and in a Telegram
+group nobody is seen to leave, so they stay in
+the list. No list of people is given in a
 direct chat, on a custom webhook or on the dashboard.
 
 **Chains.** What is handed on from one person's message is a chain. It takes

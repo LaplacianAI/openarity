@@ -72,12 +72,8 @@ func askPresence(
 		return nil, err
 	}
 	var bots []uuid.UUID
-	for _, name := range hand {
-		n, err := who.lookup(ctx, name)
-		if err != nil {
-			return nil, err
-		}
-		if n.bot != nil && presenceDecides(ho, c, n) {
+	for _, t := range hand {
+		if n := t.who; n.bot != nil && presenceDecides(ho, c, n) {
 			bots = append(bots, n.bot.ID)
 		}
 	}

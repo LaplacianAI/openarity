@@ -21,8 +21,8 @@ type Takers struct {
 	// Anyone is a conversation any agent of the team can answer in.
 	Anyone bool
 	// People are the first of those in the chat who are no agent of the
-	// team's: those something is known of, then by name; and PeopleTotal how
-	// many there are.
+	// team's: those let in, then those something is known of, then by name;
+	// and PeopleTotal how many there are.
 	People      []TakerPerson
 	PeopleTotal int64
 }

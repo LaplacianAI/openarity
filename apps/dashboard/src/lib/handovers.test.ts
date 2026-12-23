@@ -54,11 +54,31 @@ describe("handedPost", () => {
     expect(post).toEqual({
       toolCallId: "c9",
       names: [
-        { to: "ledger", handoverId: "h1", reason: "", notified: false },
-        { to: "courier", handoverId: null, reason: "it has no bot here", notified: false },
+        { to: "ledger", handoverId: "h1", reason: "", person: false, notified: false },
+        {
+          to: "courier",
+          handoverId: null,
+          reason: "it has no bot here",
+          person: false,
+          notified: false,
+        },
       ],
     });
     expect(post && handsOver(post)).toBe(true);
+  });
+
+  it("tells a person who was notified from one who was only named", () => {
+    const post = handedPost({
+      handed: [
+        { to: "Raj", state: "notified", person: true },
+        { to: "Sam", state: "mentioned", person: true, reason: "two people here" },
+      ],
+    });
+    expect(post?.names.map((n) => markOf(n, new Map()))).toEqual([
+      { kind: "notified", to: "Raj", reason: "" },
+      { kind: "untold", to: "Sam", reason: "two people here" },
+    ]);
+    expect(post && handsOver(post)).toBe(false);
   });
 
   it("is null for data that names nobody, and does not hand over with mentions alone", () => {
@@ -79,7 +99,7 @@ describe("handedPost", () => {
 });
 
 describe("markOf", () => {
-  const name = { to: "Ledger", handoverId: "h1", reason: "", notified: false };
+  const name = { to: "Ledger", handoverId: "h1", reason: "", person: false, notified: false };
   const mark = (extra: Partial<Handover>) =>
     markOf(name, handoversById([chain({ handovers: [handover("h1", extra)] })]));
 
@@ -112,7 +132,10 @@ describe("markOf", () => {
   it("claims no state for one the chains do not hold, and says why for a mention", () => {
     expect(markOf(name, new Map())).toEqual({ kind: "handed", to: "Ledger" });
     expect(
-      markOf({ to: "Courier", handoverId: null, reason: "off", notified: false }, new Map()),
+      markOf(
+        { to: "Courier", handoverId: null, reason: "off", person: false, notified: false },
+        new Map(),
+      ),
     ).toEqual({
       kind: "mentioned",
       to: "Courier",

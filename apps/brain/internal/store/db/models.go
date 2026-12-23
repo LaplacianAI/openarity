@@ -133,6 +133,8 @@ type AskedPerson struct {
 	SessionID  uuid.UUID
 	BotID      uuid.UUID
 	SenderRef  string
+	RunID      uuid.UUID
+	EventSeq   int32
 	AskedAt    time.Time
 	AnsweredBy *string
 }
@@ -223,7 +225,9 @@ type ChatPerson struct {
 	IsBot      bool
 	WroteAt    *time.Time
 	NamedAt    *time.Time
+	UnnamedAt  *time.Time
 	LeftAt     *time.Time
+	Gone       bool
 	CreatedAt  time.Time
 }
 

@@ -14,21 +14,31 @@ import (
 )
 
 const askPerson = `-- name: AskPerson :exec
-INSERT INTO asked_people (session_id, bot_id, sender_ref)
-VALUES ($1::uuid, $2::uuid, $3::text)
-ON CONFLICT (session_id, bot_id, sender_ref) DO UPDATE SET asked_at = now(), answered_by = NULL
+INSERT INTO asked_people (session_id, bot_id, sender_ref, run_id, event_seq)
+VALUES ($1::uuid, $2::uuid, $3::text,
+        $4::uuid, $5::integer)
+ON CONFLICT (session_id, bot_id, sender_ref) DO UPDATE
+SET run_id = excluded.run_id, event_seq = excluded.event_seq, asked_at = now(), answered_by = NULL
 `
 
 type AskPersonParams struct {
 	SessionID uuid.UUID
 	BotID     uuid.UUID
 	SenderRef string
+	RunID     uuid.UUID
+	EventSeq  int32
 }
 
 // A person an agent asked in a thread, through its bot: asked again, they
 // may answer again.
 func (q *Queries) AskPerson(ctx context.Context, arg AskPersonParams) error {
-	_, err := q.db.Exec(ctx, askPerson, arg.SessionID, arg.BotID, arg.SenderRef)
+	_, err := q.db.Exec(ctx, askPerson,
+		arg.SessionID,
+		arg.BotID,
+		arg.SenderRef,
+		arg.RunID,
+		arg.EventSeq,
+	)
 	return err
 }
 
@@ -42,10 +52,11 @@ LEFT JOIN channel_senders cs ON cs.channel_id = c.channel_id AND cs.sender_ref =
 LEFT JOIN users u ON u.id = cs.user_id
 CROSS JOIN LATERAL (SELECT coalesce(nullif(p.name, ''), u.name, '')::text AS name) shown
 WHERE c.channel_id = $1::uuid AND c.provider_ref = $2::text
-  AND p.left_at IS NULL AND shown.name !~ '^[-0-9+(). ]*$'
+  AND p.left_at IS NULL AND shown.name !~ '^[-0-9+(). •·∙⋅*…]*$'
+  AND length(regexp_replace(shown.name, '[^0-9]', '', 'g')) < 7
   AND NOT EXISTS (SELECT 1 FROM bots b WHERE b.channel_id = c.channel_id
                                          AND lower(b.bot_ref) IN (lower(p.sender_ref), lower(p.mention_ref)))
-ORDER BY (p.title <> '') DESC, lower(shown.name), p.sender_ref
+ORDER BY (cs.user_id IS NOT NULL) DESC, (p.title <> '') DESC, lower(shown.name), p.sender_ref
 LIMIT $3
 `
 
@@ -68,11 +79,13 @@ type ChatPeopleRow struct {
 }
 
 // Who is in a chat now and has a name to be called by: the one they go by
-// there, else their account's. One that is only a number is no name: on some
-// platforms it is their phone's. The channel's own bots are left out, as
-// their agents are named instead. Those something is known of come first,
-// then by name, which does not change with who spoke last. total is how many
-// there are, past max_rows too.
+// there, else their account's. One that is only a number, whole or masked, or
+// that has a phone's worth of digits in it, is no name: on some platforms it
+// is their phone's. The channel's own bots are left out, as their agents are
+// named instead. Those let in come first, as anyone may choose what a
+// stranger is called, then those something is known of, then by name, which
+// does not change with who spoke last. total is how many there are, past
+// max_rows too.
 func (q *Queries) ChatPeople(ctx context.Context, arg ChatPeopleParams) ([]ChatPeopleRow, error) {
 	rows, err := q.db.Query(ctx, chatPeople, arg.ChannelID, arg.Chat, arg.MaxRows)
 	if err != nil {
@@ -107,6 +120,7 @@ const chatPeopleToName = `-- name: ChatPeopleToName :many
 SELECT sender_ref FROM chat_people
 WHERE chat_id = $1::uuid AND left_at IS NULL
   AND (named_at IS NULL OR named_at < now() - interval '7 days')
+  AND (unnamed_at IS NULL OR unnamed_at < now() - interval '1 day')
 ORDER BY named_at NULLS FIRST, sender_ref
 LIMIT $2
 `
@@ -117,7 +131,7 @@ type ChatPeopleToNameParams struct {
 }
 
 // Those in a chat the platform has yet to say who they are, or said over a
-// week ago: never asked first.
+// week ago: never asked first. One it would not say of is left for a day.
 func (q *Queries) ChatPeopleToName(ctx context.Context, arg ChatPeopleToNameParams) ([]string, error) {
 	rows, err := q.db.Query(ctx, chatPeopleToName, arg.ChatID, arg.MaxRows)
 	if err != nil {
@@ -247,10 +261,27 @@ func (q *Queries) ForgetLeftPeople(ctx context.Context) (int64, error) {
 	return result.RowsAffected(), nil
 }
 
+const leaveChatPersonUnnamed = `-- name: LeaveChatPersonUnnamed :exec
+UPDATE chat_people SET unnamed_at = now()
+WHERE chat_id = $1::uuid AND sender_ref = $2::text
+`
+
+type LeaveChatPersonUnnamedParams struct {
+	ChatID    uuid.UUID
+	SenderRef string
+}
+
+// The platform would not say who one of them is.
+func (q *Queries) LeaveChatPersonUnnamed(ctx context.Context, arg LeaveChatPersonUnnamedParams) error {
+	_, err := q.db.Exec(ctx, leaveChatPersonUnnamed, arg.ChatID, arg.SenderRef)
+	return err
+}
+
 const nameChatPerson = `-- name: NameChatPerson :exec
 UPDATE chat_people
 SET name = coalesce(nullif($1::text, ''), name), title = $2::text,
     is_bot = $3::bool, named_at = now(),
+    gone = $4::bool, unnamed_at = NULL,
     left_at = CASE WHEN $4::bool THEN now() ELSE left_at END
 WHERE chat_id = $5::uuid AND sender_ref = $6::text
 `
@@ -298,7 +329,7 @@ SET mention_ref = coalesce(excluded.mention_ref, p.mention_ref),
     title = CASE WHEN excluded.named_at IS NULL THEN p.title ELSE excluded.title END,
     is_bot = CASE WHEN excluded.named_at IS NULL THEN p.is_bot ELSE excluded.is_bot END,
     named_at = coalesce(excluded.named_at, p.named_at),
-    left_at = NULL
+    left_at = CASE WHEN p.gone THEN p.left_at END
 `
 
 type SaveChatMembersParams struct {
@@ -314,7 +345,7 @@ type SaveChatMembersParams struct {
 
 // Those a platform listed are in the chat, and, when it listed everyone, the
 // rest have left. named is one the list said who they are; what a list does
-// not say is kept.
+// not say is kept. An account no longer in use stays gone, listed or not.
 func (q *Queries) SaveChatMembers(ctx context.Context, arg SaveChatMembersParams) error {
 	_, err := q.db.Exec(ctx, saveChatMembers,
 		arg.ChatID,
@@ -348,7 +379,7 @@ FROM chat
 WHERE EXISTS (SELECT 1 FROM chat_people h WHERE h.chat_id = chat.id AND h.sender_ref = $1::text)
    OR (SELECT count(*) FROM chat_people h WHERE h.chat_id = chat.id) < $4::integer
 ON CONFLICT (chat_id, sender_ref) DO UPDATE
-SET name = coalesce(nullif(excluded.name, ''), p.name), wrote_at = excluded.wrote_at, left_at = NULL
+SET name = coalesce(nullif(excluded.name, ''), p.name), wrote_at = excluded.wrote_at, left_at = NULL, gone = false
 WHERE p.left_at IS NOT NULL OR p.wrote_at IS NULL OR p.wrote_at < now() - interval '1 hour'
    OR (excluded.name <> '' AND excluded.name <> p.name)
 `
@@ -381,8 +412,11 @@ func (q *Queries) SeeChatPerson(ctx context.Context, arg SeeChatPersonParams) er
 	return err
 }
 
-const spendAsk = `-- name: SpendAsk :one
-UPDATE asked_people a SET answered_by = $1::text
+const spendAsk = `-- name: SpendAsk :execrows
+UPDATE asked_people a
+SET answered_by = CASE WHEN EXISTS (
+        SELECT 1 FROM channel_senders cs WHERE cs.channel_id = s.channel_id AND cs.sender_ref = a.sender_ref)
+    THEN $1::text END
 FROM sessions s
 WHERE s.id = a.session_id AND s.channel_id = $2::uuid
   AND s.provider_ref = $3::text
@@ -390,8 +424,7 @@ WHERE s.id = a.session_id AND s.channel_id = $2::uuid
   AND (a.answered_by IS NULL OR a.answered_by = $1::text)
   AND $6::timestamptz > a.asked_at
   AND $6::timestamptz < a.asked_at + interval '1 day'
-RETURNING EXISTS (SELECT 1 FROM bots b WHERE b.channel_id = s.channel_id AND b.id <> a.bot_id
-                                         AND b.bot_ref = ANY($7::text[]))::bool AS names_another
+  AND EXISTS (SELECT 1 FROM replies r WHERE r.run_id = a.run_id AND r.event_seq = a.event_seq AND r.status <> 'failed')
 `
 
 type SpendAskParams struct {
@@ -401,26 +434,25 @@ type SpendAskParams struct {
 	BotID        uuid.UUID
 	SenderRef    string
 	SentAt       time.Time
-	Mentions     []string
 }
 
 // The first message someone asked writes in the thread after it, within a
 // day, spends the ask, whatever it says; the same message delivered again
-// finds it spent by itself. names_another is one that mentions another of the
-// channel's bots, which is a message to that one. No row: nobody was asked.
-func (q *Queries) SpendAsk(ctx context.Context, arg SpendAskParams) (bool, error) {
-	row := q.db.QueryRow(ctx, spendAsk,
+// finds it spent by itself. One from someone not let in yet spends nothing,
+// as it is not read. A question that never went out asked nobody.
+func (q *Queries) SpendAsk(ctx context.Context, arg SpendAskParams) (int64, error) {
+	result, err := q.db.Exec(ctx, spendAsk,
 		arg.Message,
 		arg.ChannelID,
 		arg.Conversation,
 		arg.BotID,
 		arg.SenderRef,
 		arg.SentAt,
-		arg.Mentions,
 	)
-	var names_another bool
-	err := row.Scan(&names_another)
-	return names_another, err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const wantChatRead = `-- name: WantChatRead :exec
