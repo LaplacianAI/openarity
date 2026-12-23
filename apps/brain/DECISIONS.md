@@ -901,6 +901,11 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   Only where the platform sends every message of a thread and a thread is one
   subject (`AnswersUnnamed`): a Telegram or WhatsApp group is one long
   conversation, where the next message may be about anything.
+- **A run is told who wrote the message it answers,** in a group or a thread:
+  "The new message, from Raj:" (`runtime/conversation.go`, `speaker`). The words
+  alone left an agent that had asked someone unsure whose "yes" it read. In a
+  direct chat it is always the same person, and a schedule or a hand-over has
+  no writer. A name gives no rights: those are the account's.
 - **A new run clears the earlier runs' tool results from its view.** Before
   its place, a run writes a clearing mark (`agent.ClearingFor`) when an
   earlier run left a tool result over 1 KiB, a skill's excepted: those
@@ -2984,6 +2989,7 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
     sent, and reply answers the model's first reply from the step the line
     was posted in with "not sent" (`openNotSent`), uncounted, as that step
     runs beside the opening and the system prompt still asks it to open.
+    One with `hand_to` is always sent: the opening asked nobody anything.
     Both checks run under the tree's saying lock, with the count and the
     said event's write (`recordIf`), not across the post, so a slow post
     still holds up no other reply: the opening goes only to a tree that has

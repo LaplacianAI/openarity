@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"slices"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/mention"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
@@ -99,6 +100,7 @@ func (r *Receiver) resolve(ctx context.Context, p Provider, t Target, msgs []Inb
 		}
 
 		r.seeWriter(ctx, p, ch, in)
+		in = r.named(ctx, p, ch, in)
 		if in.Asked, err = r.wasAsked(ctx, p, t, in); err != nil {
 			return nil, err
 		}
@@ -132,6 +134,48 @@ func (r *Receiver) seeWriter(ctx context.Context, p Provider, ch db.Channel, in 
 	}); err != nil {
 		r.logger.WarnContext(ctx, "gateway: who wrote in a chat could not be kept", "channel_id", ch.ID, "error", err)
 	}
+}
+
+// named is in with a name for its author and those it mentions, where the
+// platform gave only their accounts: the one the list of who is in the chat
+// has (ChatPeople), so an agent told who spoke can call on them by it. Best
+// effort, as seeWriter: without one they are someone.
+func (r *Receiver) named(ctx context.Context, p Provider, ch db.Channel, in Inbound) Inbound {
+	nameless := func(m Mention) bool { return m.Token != "" && CleanName(m.DisplayName) == "" }
+	var refs []string
+	if CleanName(in.Author.DisplayName) == "" {
+		refs = append(refs, in.Author.Ref)
+	}
+	for _, m := range in.Mentions {
+		if len(refs) <= mention.KeptMax && nameless(m) {
+			refs = append(refs, m.SenderRef)
+		}
+	}
+	if len(refs) == 0 {
+		return in
+	}
+	rows, err := r.store.NamesInChat(ctx, db.NamesInChatParams{
+		ChannelID: ch.ID, Chat: r.reg.ChatOf(p.Name(), in.Session.Kind, in.Session.Ref), Refs: refs,
+	})
+	if err != nil {
+		r.logger.WarnContext(ctx, "gateway: who a message is from could not be read", "channel_id", ch.ID, "error", err)
+		return in
+	}
+	who := make(map[string]db.NamesInChatRow, len(rows))
+	for _, row := range rows {
+		who[row.Ref] = row
+	}
+	if CleanName(in.Author.DisplayName) == "" {
+		in.Author.DisplayName = who[in.Author.Ref].Name
+	}
+	// The message is each of its bots' to take: what is written here is its own.
+	in.Mentions = slices.Clone(in.Mentions)
+	for i, m := range in.Mentions {
+		if nameless(m) {
+			in.Mentions[i].DisplayName, in.Mentions[i].Agent = who[m.SenderRef].Name, who[m.SenderRef].Agent
+		}
+	}
+	return in
 }
 
 // wasAsked is whether a message in a thread is the answer of someone the

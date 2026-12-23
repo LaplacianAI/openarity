@@ -49,6 +49,9 @@ type Mention struct {
 	SenderRef   string
 	DisplayName string
 	IsUs        bool
+	// Agent is the agent whose bot it is, on a channel that has more than one:
+	// every agent there reads its name, and not "you", which is one of them.
+	Agent string
 	// Token is the text the message names them by, exactly as it appears in
 	// Text; empty when the platform keeps no such text. Only a mention with
 	// one is shown to a model by name. One that is not in the text, or is too
@@ -60,6 +63,9 @@ type Mention struct {
 	// the number leaves it empty, and the person is shown by name. Only the
 	// provider can tell a number from an id, so the gateway trusts it here.
 	Handle string
+	// At is a platform that hides its mark for them (Slack's <@U123>): a model
+	// reads @ before the name, so it still knows they were called on.
+	At bool
 }
 
 type Attachment struct {

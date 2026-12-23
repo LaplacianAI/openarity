@@ -37,6 +37,8 @@ type Named struct {
 	Name   string `json:"name,omitempty"`
 	Handle string `json:"handle,omitempty"`
 	Self   bool   `json:"self,omitempty"`
+	// At is shown with @ before the name.
+	At bool `json:"at,omitempty"`
 }
 
 // Mentions are a message's mentions once Keep has held them to its rules:
@@ -53,6 +55,8 @@ func (n Named) shown() string {
 		return "you"
 	case name != "" && n.Handle != "":
 		return name + " (" + n.Handle + ")"
+	case name != "" && n.At:
+		return "@" + name
 	case name != "":
 		return name
 	case n.Handle != "":
@@ -163,7 +167,7 @@ func Show(text string, kept Mentions) string {
 	var b strings.Builder
 	prev := rune(-1)
 	for i := 0; i < len(text); {
-		if text[i] == '@' {
+		if text[i] == '@' || text[i] == '<' {
 			if tok, ok := NumberAt(text, i); ok {
 				if n, kept := byToken[tok]; kept {
 					b.WriteString(n.shown())
@@ -192,6 +196,9 @@ func Show(text string, kept Mentions) string {
 // NumberAt is the token at text[i:], an @ there, when it may be a phone
 // number: the @ and NumberDigits or more digits, not followed by a domain.
 func NumberAt(text string, i int) (string, bool) {
+	if text[i] != '@' {
+		return "", false
+	}
 	end := i + 1
 	for end < len(text) && text[end] >= '0' && text[end] <= '9' {
 		end++
@@ -240,13 +247,17 @@ func InText(text, token string) bool {
 }
 
 // tokenAt is the mention whose token stands whole at text[i:], prev being the
-// rune before it.
+// rune before it. One in brackets of its own ("<@U123>") is whole whatever
+// touches it.
 func tokenAt(text string, i int, prev rune, named []Named) (Named, bool) {
-	if isWordRune(prev) {
-		return Named{}, false
-	}
 	for _, n := range named {
 		if n.Token == "" || !strings.HasPrefix(text[i:], n.Token) {
+			continue
+		}
+		if n.Token[0] == '<' && n.Token[len(n.Token)-1] == '>' {
+			return n, true
+		}
+		if isWordRune(prev) {
 			continue
 		}
 		end := i + len(n.Token)

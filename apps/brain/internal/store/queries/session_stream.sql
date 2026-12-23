@@ -226,6 +226,14 @@ WITH ordered AS (
 SELECT (SELECT count(*) FROM messages_done)::bigint AS messages,
        (SELECT count(*) FROM events_done)::bigint AS events;
 
+-- Who wrote the message a run answers, in a conversation several people are
+-- in. No row: a direct chat, or a run no message began.
+-- name: RunSpeaker :one
+SELECT c.who FROM runs r
+JOIN sessions s ON s.id = r.session_id AND s.kind IN ('group', 'thread')
+JOIN conversation c ON c.session_id = r.session_id AND c.message_id = r.message_id
+WHERE r.id = sqlc.arg('run_id')::uuid;
+
 -- A conversation read back: what people wrote and what agents posted,
 -- before a sequence number, newest first. A run's steps, a delegate's answer
 -- and the brain's own notices are not part of it. Rows the stream never

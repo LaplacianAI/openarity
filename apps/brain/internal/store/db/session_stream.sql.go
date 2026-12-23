@@ -800,3 +800,19 @@ func (q *Queries) Participants(ctx context.Context, arg ParticipantsParams) ([]P
 	}
 	return items, nil
 }
+
+const runSpeaker = `-- name: RunSpeaker :one
+SELECT c.who FROM runs r
+JOIN sessions s ON s.id = r.session_id AND s.kind IN ('group', 'thread')
+JOIN conversation c ON c.session_id = r.session_id AND c.message_id = r.message_id
+WHERE r.id = $1::uuid
+`
+
+// Who wrote the message a run answers, in a conversation several people are
+// in. No row: a direct chat, or a run no message began.
+func (q *Queries) RunSpeaker(ctx context.Context, runID uuid.UUID) (string, error) {
+	row := q.db.QueryRow(ctx, runSpeaker, runID)
+	var who string
+	err := row.Scan(&who)
+	return who, err
+}

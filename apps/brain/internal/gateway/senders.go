@@ -27,6 +27,9 @@ type Senders interface {
 	IsChannelBot(ctx context.Context, arg db.IsChannelBotParams) (bool, error)
 	// SeeChatPerson records that someone wrote in a chat, so they are in it.
 	SeeChatPerson(ctx context.Context, arg db.SeeChatPersonParams) error
+	// NamesInChat is who accounts are, for a message whose platform names
+	// none of them.
+	NamesInChat(ctx context.Context, arg db.NamesInChatParams) ([]db.NamesInChatRow, error)
 	// SpendAsk is how many asks the message is the first after: one
 	// for each time an agent asked its author in the thread and had no answer
 	// (Receiver.wasAsked).

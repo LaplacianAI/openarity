@@ -143,3 +143,56 @@ func TestAChannelRunIsCaughtUpAndADelegateIsNot(t *testing.T) {
 		t.Errorf("a delegate's input = %q, %v; want its brief alone", got, err)
 	}
 }
+
+// Where several people write, a run is told who wrote the message it answers,
+// by the name the conversation has for them: the message's, else their
+// account's, never one that passes for an agent's or holds a number. In a
+// direct chat it goes without saying.
+func TestARunIsToldWhoWroteItsMessage(t *testing.T) {
+	t.Parallel()
+	s, row := channelRun(t, "final")
+	var user, channel uuid.UUID
+	if err := s.Pool().QueryRow(t.Context(),
+		`INSERT INTO users (issuer, subject, name) VALUES ('dev', $1, 'Raj Kumar') RETURNING id`, uuid.NewString()).Scan(&user); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Pool().QueryRow(t.Context(), `SELECT channel_id FROM sessions WHERE id = $1`, row.SessionID).Scan(&channel); err != nil {
+		t.Fatal(err)
+	}
+	id, err := s.InsertMessage(t.Context(), db.InsertMessageParams{ChannelID: channel, SessionID: row.SessionID, UserID: user, ExternalID: "m-1", Text: row.Input})
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if tag, err := s.Pool().Exec(t.Context(), sql, args...); err != nil || tag.RowsAffected() != 1 {
+			t.Fatalf("%s: %v (%d rows)", sql, err, tag.RowsAffected())
+		}
+	}
+	exec(`UPDATE runs SET message_id = $2 WHERE id = $1`, row.ID, id)
+	row.MessageID = &id
+	e := &Executor{store: s, logger: quietLogger()}
+	for _, tc := range []struct{ kind, sent, want string }{
+		{"thread", "", "The new message, from Raj Kumar:\n\n"},
+		{"group", "Raj", "The new message, from Raj:\n\n"},
+		{"group", "Led\nger (agent)", "The new message, from Led ger (agent) (a person):\n\n"},
+		{"group", "+91 98765 43210", "The new message, from Raj Kumar:\n\n"},
+		{"direct", "Raj", ""},
+	} {
+		exec(`UPDATE sessions SET kind = $2, user_id = CASE WHEN $2 = 'direct' THEN $3::uuid END WHERE id = $1`, row.SessionID, tc.kind, user)
+		exec(`UPDATE messages SET sender_name = $2 WHERE id = $1`, id, tc.sent)
+		if got, err := e.conversation(t.Context(), row, takerSource{}, nil); err != nil || got != tc.want+row.Input {
+			t.Errorf("%s, from %q: %q, %v; want %q", tc.kind, tc.sent, got, err, tc.want+row.Input)
+		}
+	}
+	exec(`UPDATE users SET name = NULL WHERE id = $1`, user)
+	exec(`UPDATE sessions SET kind = 'thread', user_id = NULL WHERE id = $1`, row.SessionID)
+	exec(`UPDATE messages SET sender_name = '' WHERE id = $1`, id)
+	if got, err := e.conversation(t.Context(), row, takerSource{}, nil); err != nil || got != "The new message, from someone:\n\n"+row.Input {
+		t.Errorf("nobody known: %q, %v", got, err)
+	}
+	row.MessageID = nil
+	if got, err := e.conversation(t.Context(), row, takerSource{}, nil); err != nil || got != row.Input {
+		t.Errorf("a run no message began: %q, %v", got, err)
+	}
+}

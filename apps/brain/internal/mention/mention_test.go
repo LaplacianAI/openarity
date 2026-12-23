@@ -285,3 +285,24 @@ func TestShowIsLinearInTheText(t *testing.T) {
 		t.Errorf("hid %d; want every number hidden", strings.Count(shown, "someone"))
 	}
 }
+
+// A token in brackets of its own, as Slack writes one, is shown as @ and the
+// name whatever touches it, and never as the account in it.
+func TestABracketedTokenIsShownByName(t *testing.T) {
+	t.Parallel()
+	named := []Named{{Token: "<@U1>", Name: "Priya", At: true}, {Token: "<@U12|raj>", At: true}, {Token: "<@U2>", Name: "scout", At: true}}
+	for in, want := range map[string]string{
+		"<@U1> ok?":         "@Priya ok?",
+		"ask<@U1>now":       "ask@Priyanow",
+		"<@U2><@U1>":        "@scout@Priya",
+		"<@U12|raj> can":    "someone can",
+		"a < b, <@U9> left": "a < b, <@U9> left",
+	} {
+		if got := Show(in, Keep(in, named)); got != want {
+			t.Errorf("Show(%q) = %q, want %q", in, got, want)
+		}
+		if got := Render(in, Encode(Keep(in, named))); got != want {
+			t.Errorf("Render(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

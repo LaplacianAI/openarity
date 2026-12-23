@@ -401,3 +401,47 @@ func (atHandover) Mention(m OutMention) string {
 	}
 	return "<" + m.Name + ">"
 }
+
+// A message whose platform names nobody is named as the chat's list names
+// them, its writer and those it mentions; one that has a name keeps it. What
+// was seen of the chat stays as the platform said it.
+func TestAMessageWithNoNamesIsGivenThem(t *testing.T) {
+	t.Parallel()
+	s, sink, logs, receive := receiving(t, chatty{stubProvider{name: "chat"}})
+	s.names = map[string]db.NamesInChatRow{"raj": {Name: "Raj"}, "priya": {Name: "Priya"}, "bot": {Agent: "scout", Name: "Scout App"}}
+	tg := botTarget(AnswersEverywhere, nil)
+	s.link(tg.Channel.ID, "raj", uuid.New())
+	in := inThread("raj", "")
+	in.Text = "<@bot> ask <@priya> and <@who>"
+	in.Mentions = []Mention{
+		{SenderRef: "bot", IsUs: true, Token: "<@bot>", At: true},
+		{SenderRef: "priya", Token: "<@priya>", At: true},
+		{SenderRef: "who", Token: "<@who>", At: true},
+		{SenderRef: "kept", DisplayName: "Kept", Token: "@kept"},
+		{SenderRef: "tokenless"},
+	}
+	if err := receive(tg, in); err != nil {
+		t.Fatal(err)
+	}
+	got := sink.delivered()[0]
+	if got.Author.DisplayName != "Raj" || inputOf(got) != "@scout ask @Priya and someone" || steer(got) != "Raj: @scout ask @Priya and someone" {
+		t.Errorf("from %q, read as %q", got.Author.DisplayName, steer(got))
+	}
+	if want := []string{"raj", "bot", "priya", "who"}; !slices.Equal(s.asked[0].Refs, want) || s.asked[0].Chat != "C1" {
+		t.Errorf("asked who %+v are, want %v in C1", s.asked[0], want)
+	}
+	if s.seen[0].Name != "" {
+		t.Errorf("the chat's own name for them became %q, which the platform never said", s.seen[0].Name)
+	}
+	if in.Mentions[1].DisplayName != "" {
+		t.Error("the message given was changed")
+	}
+
+	if err := receive(tg, inThread("raj", "Raj K")); err != nil || len(s.asked) != 1 || sink.delivered()[1].Author.DisplayName != "Raj K" {
+		t.Errorf("a message with a name: %v, asked %d times, from %q", err, len(s.asked), sink.delivered()[1].Author.DisplayName)
+	}
+	s.nameErr = errors.New("conn closed")
+	if err := receive(tg, inThread("raj", "")); err != nil || len(sink.delivered()) != 3 || !strings.Contains(logs.String(), "conn closed") {
+		t.Errorf("Receive = %v, %d delivered; want the message all the same", err, len(sink.delivered()))
+	}
+}

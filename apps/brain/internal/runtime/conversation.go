@@ -2,7 +2,10 @@ package runtime
 
 import (
 	"context"
+	"errors"
 	"fmt"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 	"github.com/LaplacianAI/openarity/sdk/agent"
@@ -48,7 +51,11 @@ func (e *Executor) conversation(ctx context.Context, row db.Run, takers takerSou
 	if err != nil {
 		e.logger.WarnContext(ctx, "who can take work could not be read; the run is not told", "run", row.ID, "err", err)
 	}
-	if said == "" && list == "" {
+	from, err := speaker(ctx, e.store, row)
+	if err != nil {
+		return "", err
+	}
+	if said == "" && list == "" && from == "" {
 		return called + row.Input, nil
 	}
 	if said != "" {
@@ -57,7 +64,25 @@ func (e *Executor) conversation(ctx context.Context, row db.Run, takers takerSou
 	if list != "" {
 		list = "\n\n" + list
 	}
-	return called + said + "The new message:\n\n" + row.Input + list, nil
+	return called + said + "The new message" + from + ":\n\n" + row.Input + list, nil
+}
+
+// speaker is who wrote the message a run answers, as its heading ends, where
+// several people write: by the name the list of who is here has, so an agent
+// that asked someone knows it was they who answered. "" where it goes without
+// saying (a direct chat) or nobody did (a schedule, a hand-over).
+func speaker(ctx context.Context, s Store, row db.Run) (string, error) {
+	if row.MessageID == nil {
+		return "", nil
+	}
+	who, err := s.RunSpeaker(ctx, row.ID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("reading who wrote what run %s answers: %w", row.ID, err)
+	}
+	return ", from " + db.PersonName(who), nil
 }
 
 // calledBy tells a run the word its channel answers to. Without it a model

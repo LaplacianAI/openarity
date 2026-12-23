@@ -524,10 +524,13 @@ Every place a model reads a message shows it through `mention.Show` or
 since its last answer, `history()`, and the conversation around a run that
 the improver's judge and digest read. A kept mention is `Dharshini
 (@55293492875486)`, by name alone with no handle, and as someone with
-neither. Any other `@` and seven or more digits is shown as someone: a
+neither. Slack's mention is `<@U…>`, an account and no name, so it is kept as
+a token too, named as below and shown with an @ (`At`); one of the channel's
+own bots is shown by its agent's name rather than "you", as every agent in the
+thread reads the one stored message. Any other `@` and seven or more digits is shown as someone: a
 mention past the cap, a message kept before mentions were (rows from before
 the column hold `[]`, and are not backfilled), or mentions kept in a form
-that does not read. A steer from a sender with no name says "Someone in the
+that does not read. A steer from a sender nobody knows the name of says "Someone in the
 chat", never their ref, on every provider: a ref is an address, and on
 WhatsApp it is a phone number.
 
@@ -535,6 +538,16 @@ What people read is left as it was sent: the dashboard's conversation, its
 stream and its list of sessions, and the places a schedule may post to. The
 `custom` provider sets no `Token`; its messages are shown with only the
 numbers hidden.
+
+Slack's events carry no name for anyone (182 of 189 messages on staging had
+none, 2026-12-24), so an agent that asked someone could not tell who answered.
+A message whose writer or mentions have no name gets them as it is taken in
+(`Receiver.named`, one read, best effort): the name the chat has for the
+account, else the account's own, the same order the list of who is here uses
+(`first_name` in SQL), so an agent can call on whoever spoke by the name it was
+told. It is kept with the message; what the chat was seen to have is not
+changed by it. An older message with no name is its account's in the
+`conversation` view.
 
 Rewriting the text as it arrives was smaller and was refused: the stored
 message would no longer say what was sent. Filling `Enrichment.Replace`
