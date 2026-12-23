@@ -1,0 +1,100 @@
+package steps
+
+import (
+	"regexp"
+	"slices"
+	"strings"
+)
+
+// Mods are the keys held down with another.
+type Mods uint8
+
+const (
+	Main    Mods = 1 << iota // the system's own: ⌘ on a Mac
+	Shift                    //
+	Control                  //
+	Option                   // Alt on other keyboards
+)
+
+// Keys is one key with those held down with it. Which switch each is on a
+// keyboard is for a system's hands to know.
+type Keys struct {
+	Key  string
+	Mods Mods
+}
+
+var (
+	mods = map[string]Mods{
+		"cmd": Main, "command": Main, "⌘": Main, "shift": Shift, "⇧": Shift, "ctrl": Control, "control": Control, "⌃": Control,
+		"opt": Option, "option": Option, "alt": Option, "⌥": Option,
+	}
+	// named are the keys with a name longer than what they write.
+	named = []string{
+		"return", "tab", "space", "delete", "esc", "home", "end", "page up", "page down", "left", "right", "up", "down",
+	}
+	otherwise = map[string]string{
+		"enter": "return", "backspace": "delete", "escape": "esc", "pageup": "page up", "pagedown": "page down",
+		"arrow left": "left", "arrow right": "right", "arrow up": "up", "arrow down": "down",
+		"left arrow": "left", "right arrow": "right", "up arrow": "up", "down arrow": "down",
+		"plus": "=", "minus": "-", "comma": ",",
+	}
+	single = regexp.MustCompile("^[a-z0-9=\\-\\[\\]';\\\\,/.`]$")
+)
+
+// ParseKeys reads keys the ways a model may write them: "cmd+shift+T",
+// "Command-Y", "⌘Y".
+func ParseKeys(s string) (Keys, bool) {
+	s = strings.ToLower(strings.TrimSpace(s))
+	for _, sign := range []string{"⌘", "⇧", "⌃", "⌥"} {
+		s = strings.ReplaceAll(s, sign, sign+"+")
+	}
+	parts := strings.Split(strings.TrimSuffix(s, "+"), "+")
+	if len(parts) == 1 && len(s) > 1 {
+		parts = strings.Split(s, "-")
+	}
+	var out Keys
+	for i, p := range parts {
+		p = strings.TrimSpace(p)
+		if m, ok := mods[p]; ok && i < len(parts)-1 {
+			out.Mods |= m
+			continue
+		}
+		if name, ok := otherwise[p]; ok {
+			p = name
+		}
+		if p == "" {
+			continue
+		}
+		if out.Key != "" || !single.MatchString(p) && !slices.Contains(named, p) {
+			return Keys{}, false
+		}
+		out.Key = p
+	}
+	return out, out.Key != ""
+}
+
+// String is the keys as an agent writes them.
+func (k Keys) String() string {
+	var out strings.Builder
+	for _, m := range []struct {
+		mod  Mods
+		name string
+	}{{Control, "ctrl"}, {Option, "opt"}, {Shift, "shift"}, {Main, "cmd"}} {
+		if k.Mods&m.mod != 0 {
+			out.WriteString(m.name + "+")
+		}
+	}
+	return out.String() + k.Key
+}
+
+// Moves is whether the keys only move about, or close something small. A tab
+// held with another key goes to another window or tab.
+func (k Keys) Moves() bool {
+	switch k.Key {
+	case "esc", "left", "right", "up", "down", "home", "end", "page up", "page down":
+		return true
+	case "tab":
+		return k.Mods&(Main|Control) == 0
+	}
+	return false
+}

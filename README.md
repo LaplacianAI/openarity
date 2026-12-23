@@ -861,6 +861,8 @@ apps/cli/       oa, the command-line client
   cmd/oa/       the commands
   internal/     config, contexts, credentials, output formats
   internal/client/  generated from the brain's spec by oapi-codegen
+apps/device/    the app for people's own computers — not released yet
+  internal/     what every system shares; each system's own part gets a folder beside it
 apps/dashboard/ the web dashboard, embedded into the brain's binary
   src/api/      the only place it performs HTTP, typed from the brain's schemas
   src/routes/   one file per screen, TanStack Router
