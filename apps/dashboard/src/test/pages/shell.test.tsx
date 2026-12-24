@@ -5,6 +5,7 @@ import { useState } from "react";
 import { afterEach, describe, expect, it, onTestFinished } from "vitest";
 
 import { useCurrentTeam } from "@/api/session";
+import { setToken } from "@/api/token";
 import { brain, showAt, TEAM, team } from "@/test/brain";
 import { stubScroll } from "@/test/helpers";
 
@@ -251,7 +252,21 @@ UiRoute.addChildren([
   createRoute({ getParentRoute: () => UiRoute, path: "/", component: () => <p>home page</p> }),
   createRoute({ getParentRoute: () => UiRoute, path: "agents", component: TeamProbe }),
   createRoute({ getParentRoute: () => UiRoute, path: "teams", component: TeamProbe }),
+  createRoute({ getParentRoute: () => UiRoute, path: "link", component: () => <p>link page</p> }),
 ]);
+
+// It is about one computer and one press, and says itself what signing in is
+// for: neither the navigation nor the usual sign-in stands around it.
+it("leaves linking a computer a page of its own, signed in or not", async () => {
+  widths(true, true);
+  const seen = brain({});
+  showAt("/ui/link", [["/ui", UiRoute]]);
+  expect(await screen.findByText("link page")).toBeInTheDocument();
+  expect(screen.queryByRole("navigation")).toBeNull();
+  act(() => setToken(null));
+  expect(screen.getByText("link page")).toBeInTheDocument();
+  expect(seen).toEqual([]);
+});
 
 // Each width lays the shell out differently. The page inside it must be the
 // same page throughout: rebuilt, it loses whatever was typed and not saved,

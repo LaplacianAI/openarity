@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 
-import { listBots, listChannels, listTeamPendingSenders } from "@/api";
+import { listBots, listChannels, listMyDeviceChannels, listTeamPendingSenders } from "@/api";
 import type { Bot, ListedChannel, Page } from "@/api/types";
 
 /** The most pages read for one whole list: far past any team's channels or a channel's bots. */
@@ -63,6 +63,17 @@ export function useTeamChannels(teamId: string | null, enabled = true) {
     queryKey: teamChannelsKey(teamId),
     queryFn: () => readEvery<ListedChannel>((c) => listChannels(teamId as string, c)),
     enabled: Boolean(teamId) && enabled,
+  });
+}
+
+/** Where the app's channels of the reader's own teams are kept. */
+export const MY_DEVICE_CHANNELS = ["device-channels"] as const;
+
+/** Which of the teams the reader is a member of have the app, and whom they may call on each. */
+export function useMyDeviceChannels() {
+  return useQuery({
+    queryKey: MY_DEVICE_CHANNELS,
+    queryFn: ({ signal }) => listMyDeviceChannels(signal),
   });
 }
 
