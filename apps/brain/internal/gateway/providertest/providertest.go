@@ -279,11 +279,12 @@ func presence(t *testing.T, a gateway.PresenceAsker) {
 }
 
 // people is what the gateway assumes of a provider that lists a chat's people:
-// junk is never a list, which would have everyone leave, nor a person, and
-// never a panic.
+// junk is never a list, which would have everyone leave, nor a person, nor
+// what the chat is called, and never a panic.
 func people(t *testing.T, l gateway.PeopleLister) {
 	t.Helper()
 	who, asks := l.(gateway.PersonAsker)
+	called, names := l.(gateway.ChatNameAsker)
 	for name, body := range junk() {
 		t.Run(name, func(t *testing.T) {
 			defer func() {
@@ -294,11 +295,15 @@ func people(t *testing.T, l gateway.PeopleLister) {
 			if got, _, err := l.People(body); err == nil {
 				t.Errorf("People took %s input for a list: %v", name, got)
 			}
-			if !asks {
-				return
+			if asks {
+				if got, err := who.Person(body); err == nil {
+					t.Errorf("Person took %s input for one: %+v", name, got)
+				}
 			}
-			if got, err := who.Person(body); err == nil {
-				t.Errorf("Person took %s input for one: %+v", name, got)
+			if names {
+				if got, err := called.ChatName(body); err == nil {
+					t.Errorf("ChatName took %s input for a chat's name: %q", name, got)
+				}
 			}
 		})
 	}

@@ -26,12 +26,14 @@ const (
 )
 
 // MemoryRequestStore is what asking to remember takes: the run's count, the
-// row, and whether someone who is not a member spoke in the conversation.
+// row, whether someone who is not a member spoke in the conversation, and
+// whether another agent handed the run anything.
 type MemoryRequestStore interface {
 	CountRunMemoryRequests(ctx context.Context, runID uuid.UUID) (int32, error)
 	InsertMemoryRequest(ctx context.Context, arg db.InsertMemoryRequestParams) (uuid.UUID, error)
 	SessionHasOutsider(ctx context.Context, arg db.SessionHasOutsiderParams) (bool, error)
 	MemberMay(ctx context.Context, arg db.MemberMayParams) (bool, error)
+	RunWasHandedTo(ctx context.Context, runID uuid.UUID) (bool, error)
 }
 
 // WithMemoryRequests gives runs remember, where the team has memory on.
@@ -279,6 +281,13 @@ func (t *rememberTool) aboutSomeone(ctx context.Context, a rememberArgs) (*uuid.
 		// A hand-over's run has its tagger's person, and a follow-up's the run
 		// before's: what either was given is an agent's words, not theirs.
 		return nil, notKept("this run was not started by a person's message, and what is known of someone comes only from what one says; ask again when they next write")
+	}
+	// Handed something while at work, it reads an agent's words as well.
+	switch handed, err := t.store.RunWasHandedTo(ctx, t.run.ID); {
+	case err != nil:
+		return nil, notStored(err)
+	case handed:
+		return nil, notKept("another agent handed this run work, so whose words it goes by is not known; ask again when someone next writes")
 	}
 	who, why, err := t.here.hand.WhoIs(ctx, t.run.ID, a.About)
 	if err != nil {

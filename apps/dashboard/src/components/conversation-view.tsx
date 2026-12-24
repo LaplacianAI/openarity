@@ -682,7 +682,7 @@ function RunTurnView({
           : "Open its trace"}
         <ArrowRight aria-hidden className="size-3" />
       </Link>
-      {stopped ? <StoppedLine chain={stopped} nameOf={people.nameOf} /> : null}
+      {stopped ? <StoppedLine chain={stopped} nameOf={people.accountOf} /> : null}
     </li>
   );
 }

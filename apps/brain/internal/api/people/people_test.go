@@ -80,6 +80,10 @@ func (f *fakeStore) ListTeamPeople(_ context.Context, arg db.ListTeamPeopleParam
 	return rows, nil
 }
 
+func (*fakeStore) ListChatPeople(context.Context, db.ListChatPeopleParams) ([]db.ListChatPeopleRow, error) {
+	return nil, nil
+}
+
 func (f *fakeStore) ListPeopleAccounts(_ context.Context, arg db.ListPeopleAccountsParams) ([]db.ListPeopleAccountsRow, error) {
 	f.accountsRead = append(f.accountsRead, arg.UserIds)
 	var out []db.ListPeopleAccountsRow
@@ -105,15 +109,27 @@ func get(t *testing.T, s *fakeStore, team uuid.UUID, query string) *httptest.Res
 	return getAs(t, s, &fakeAuthz{reads: true}, team, query)
 }
 
+// theRoutes is the package's routes, each with its permission in rbac.json.
+func theRoutes(t *testing.T) authz.Routes {
+	t.Helper()
+	routes := authz.NewRoutes()
+	for path, action := range map[string]authz.Action{
+		"/teams/{id}/people":       api.ReadChannels,
+		"/teams/{id}/chats/people": api.ReadEveryConversation,
+	} {
+		needs := string(action)
+		if err := routes.Add(http.MethodGet, path, "team", &needs); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return routes
+}
+
 // getAs is get by a caller holding what a grants, through the guard with the
 // route's own scope and permission.
 func getAs(t *testing.T, s *fakeStore, a *fakeAuthz, team uuid.UUID, query string) *httptest.ResponseRecorder {
 	t.Helper()
-	routes := authz.NewRoutes()
-	read := string(api.ReadChannels)
-	if err := routes.Add(http.MethodGet, "/teams/{id}/people", "team", &read); err != nil {
-		t.Fatal(err)
-	}
+	routes := theRoutes(t)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	mux := http.NewServeMux()
 	New(logger, s).Register(mux, api.NewGuard(routes, a, liveTeams{}, logger))

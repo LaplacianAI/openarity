@@ -63,11 +63,13 @@ prompt, and lists show it as ended.
 
 Memory is written by hand, with `oa memory`. With no owner flag a memory is
 the team's; `--agent` makes it one agent's, `--conversation` a group
-conversation's, and `--mine` yours.
+conversation's, `--about` what is known of someone in a chat, and `--mine`
+yours.
 
 ```sh
 oa memory add acme "Prod runs on GCP." --always
 oa memory add acme --agent deployer "The deploy repo is infra-live."
+oa memory add acme --about Raj --chat "#finance" "back from leave on 4 January" --until 2027-01-04
 oa memory add acme --mine "I work in IST." --always --until 2026-12-31
 oa memory list acme
 oa memory edit acme <memory> "Prod runs on GKE."
@@ -77,7 +79,8 @@ oa memory forget acme --mine        # every memory of yours, for good
 ```
 
 The API is `/teams/{id}/memories` for the team's, an agent's, a
-conversation's and what is known of people, and `/teams/{id}/me/memories` for your own.
+conversation's and what is known of people, and `/teams/{id}/me/memories` for
+your own.
 
 - **The team's** takes `memory:write`, which admins, approvers and members
   hold; guests do not.
@@ -86,8 +89,10 @@ conversation's and what is known of people, and `/teams/{id}/me/memories` for yo
   admins hold, since it says what a group conversation settled; reading it
   takes `session:read_all` too.
 - **About someone** takes `memory:write` and `session:read_all`, to read it
-  `session:read_all`, as it says what was said in a chat. It is written and
-  listed over the API: `GET /teams/{id}/memories?scope=about`.
+  `session:read_all`, as it says what was said in a chat. A line is used in one
+  chat alone, so for someone in several `--chat` names which, by the name the
+  platform gives it or an id; `oa` asks rather than picks. `--about` takes the
+  whole of someone's name, or an id where two share one.
 - **Yours** is yours alone. Writing and editing it takes `memory:write`, so a
   guest keeps none; any member may read and delete their own.
 
@@ -174,7 +179,9 @@ know whom to ask.
   and by no other team. To know it elsewhere, an agent asks for its own or the
   team's memory, which a person approves.
 - **It comes only from what someone says there**, never from a schedule's run, an
-  agent's guess, or what one agent told another in a hand-over. Someone who holds
+  agent's guess, or what one agent told another in a hand-over. A run another
+  agent handed work to, or that follows up on messages sent while its agent was
+  busy, keeps nothing: say it again and it is heard. Someone who holds
   `memory:write` may say what anyone does. A guest is heard of themselves alone,
   also when a member repeats what they said: the sorting model names who said it,
   and the brain checks what that person may say. A guest changes only what they
@@ -184,8 +191,16 @@ know whom to ask.
 - **It gives no rights.** "Raj approves payouts" lets Raj approve nothing.
 - **What happened once, health, family, pay, opinions of someone and ways to reach
   them are refused.** An email address and a phone number the brain refuses itself.
-  The rest is the sorting model's judgement, which can be wrong, so look at what is
-  kept: `scope=about` lists it with who said it and where.
+  Ten digits or more with only signs and spaces between them, or eight after a plus,
+  are taken for a phone number. A date with its year, a time, a UTC offset, an id, and
+  an IP address that is a network, has a port or starts with 192.168 are not counted.
+  What passes is a number in groups of three by commas, an amount in groups of three
+  (or lakhs and crores) beside its currency, and a ticket's or an invoice's number in
+  one unbroken run; after a plus, only the first two, in whole thousands. Write a list
+  with commas: "2024, 2025, 2026" passes and "2024 2025 2026" does not. The rest is
+  the sorting model's judgement, which can be wrong, so look at what is kept:
+  `oa memory list <team> --about Raj` lists it with who said it and where, and
+  `GET /teams/{id}/memories?scope=about` everyone's.
 - **What a person wrote stays:** an agent never changes or drops it. An agent's own
   lines it may update, or drop when told they are wrong.
 - At most 20 are kept of one person in one chat, of 200 characters each. When they

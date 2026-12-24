@@ -104,6 +104,21 @@ func personOf(ctx context.Context, r aboutReads, req db.MemoryRequest) (p db.Get
 	return p, true, nil
 }
 
+// maySay is whether by may say what a request holds of p: as memory.MaySay
+// has it, or of themselves when it was asked, whoever their account is let in
+// as since.
+func maySay(ctx context.Context, r memory.Members, req db.MemoryRequest, by uuid.UUID, p db.GetAboutPersonRow) (bool, error) {
+	if ofSelf(req, by) {
+		return true, nil
+	}
+	return memory.MaySay(ctx, r, req.TeamID, by, p.UserID)
+}
+
+// ofSelf is whether by was, when it was asked, whom a request is about.
+func ofSelf(req db.MemoryRequest, by uuid.UUID) bool {
+	return req.PersonUserID != nil && *req.PersonUserID == by
+}
+
 // mayAsk is why what the person asked for may not be kept, or "": their own
 // memory by someone who may not keep one, or what someone else does by one who
 // may speak only of themselves.
@@ -127,7 +142,7 @@ func mayAsk(ctx context.Context, r aboutReads, req db.MemoryRequest) (string, er
 	if !found {
 		return personGone, nil
 	}
-	if may, err := memory.MaySay(ctx, r, req.TeamID, *req.UserID, p.UserID); err != nil || may {
+	if may, err := maySay(ctx, r, req, *req.UserID, p); err != nil || may {
 		return "", err
 	}
 	return memory.OnlyOfThemselves, nil

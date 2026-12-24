@@ -281,7 +281,7 @@ func (m Model) sort(ctx context.Context, model agent.ModelRef, a ask) (Verdict, 
 	defer cancel()
 	system, schema := sortSystem, verdictSchema
 	if a.about != nil {
-		system, schema = aboutSystem, aboutSchema
+		system, schema = aboutSystem(a.about.maxChars), aboutSchema
 	}
 	resp, err := client.Complete(ctx, agent.Request{
 		Model:        model,
@@ -398,7 +398,7 @@ func (s *Sorter) Sort(ctx context.Context, id uuid.UUID) (Outcome, error) {
 		return Outcome{}, err
 	}
 	if owner.Scope == memory.About {
-		switch why, err := s.hear(ctx, req, &a); {
+		switch why, err := s.hear(ctx, req, int(set.MaxChars), &a); {
 		case err != nil:
 			return Outcome{}, err
 		case why != "":

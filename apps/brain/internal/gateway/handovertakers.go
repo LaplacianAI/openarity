@@ -148,7 +148,7 @@ func (h *HandoverDecider) WhoIs(ctx context.Context, runID uuid.UUID, name strin
 		if who.person.here == hereYes {
 			return Someone{ID: who.person.id, UserID: who.person.userID}, "", nil
 		}
-	case nobody:
+	case nobody, unread:
 	}
 	return Someone{}, fmt.Sprintf("no one known to be in this chat is called %q", asked.name), nil
 }

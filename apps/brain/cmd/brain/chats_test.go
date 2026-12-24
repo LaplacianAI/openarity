@@ -307,9 +307,23 @@ func TestManyNamesOfNobodyAreRefusedOnceAndNotAllLookedUp(t *testing.T) {
 	for i := range gateway.MaxMentionNames {
 		names = append(names, "nobody"+strconv.Itoa(i))
 	}
-	h = w.post(t, w.run, 3, "ok?", append(names, "Raj")...)
-	if len(h.Outcomes) != len(names)+1 || !strings.Contains(h.Outcomes[len(names)].Reason, "at most") || h.Outcomes[len(names)].Person {
+	h = w.post(t, w.run, 3, "ok? @Raj", append(names, "Raj")...)
+	if len(h.Outcomes) != len(names)+1 || !strings.Contains(h.Outcomes[len(names)].Reason, "20 names looked up at most") || h.Outcomes[len(names)].Person {
 		t.Errorf("handed = %+v, want every name answered, and Raj not looked up", h.Outcomes)
+	}
+	if strings.Contains(h.Text, "tg://") {
+		t.Errorf("text = %q, want a name past the most looked up left as written there too", h.Text)
+	}
+
+	// An agent after as many spellings of nobody is told the same, not that it
+	// is no agent, nor that a post calls on three.
+	spelled := make([]string, 0, gateway.MaxMentionNames+1)
+	for i := range gateway.MaxMentionNames {
+		spelled = append(spelled, "no"+strings.Repeat("\u200b", i)+"body")
+	}
+	h = w.post(t, w.run, 4, "ok?", append(spelled, "ledger")...)
+	if len(h.Outcomes) != 2 || h.Outcomes[1].To != "ledger" || !strings.Contains(h.Outcomes[1].Reason, "came after them") {
+		t.Errorf("handed = %+v, want one refusal of nobody, and ledger said not to be looked up", h.Outcomes)
 	}
 }
 
@@ -553,8 +567,41 @@ func TestAChatsReadIsTakenOnceAndKept(t *testing.T) {
 		t.Errorf("people = %v, want the one who wrote back", got)
 	}
 
-	if err := q.FinishChatRead(t.Context(), db.FinishChatReadParams{ID: c.ID, WaitSeconds: 86400, Everyone: pgtype.Bool{Bool: true, Valid: true}}); err != nil {
-		t.Fatal(err)
+	// What the chat is called, and what its app lacks, are as the last read
+	// that learned them left them.
+	kept := func() (out string) {
+		t.Helper()
+		if err := w.raw.QueryRow(t.Context(), `SELECT name || ' ' || missing_scopes::text FROM chats WHERE id = $1`, c.ID).Scan(&out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	finish := func(name *string, missing []string) {
+		t.Helper()
+		if err := q.FinishChatRead(t.Context(), db.FinishChatReadParams{
+			ID: c.ID, WaitSeconds: 86400, Everyone: pgtype.Bool{Bool: true, Valid: true}, Name: name, MissingScopes: missing,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !c.NameDue {
+		t.Error("the name of a chat never read is not asked")
+	}
+	for _, step := range []struct {
+		name    *string
+		missing []string
+		want    string
+	}{
+		{nil, []string{"users:read"}, " {users:read}"},
+		{new("Finance"), nil, "Finance {users:read}"},
+		{nil, []string{}, "Finance {}"},
+	} {
+		if finish(step.name, step.missing); kept() != step.want {
+			t.Errorf("after %v, %v the chat is %q, want %q", step.name, step.missing, kept(), step.want)
+		}
+	}
+	if w.number(t, `SELECT count(*) FROM chats WHERE name_read_at IS NOT NULL`) != 1 {
+		t.Error("when the name was read is not kept")
 	}
 	list()
 	if _, ok := claim("telegram"); ok || w.number(t, `SELECT count(*) FROM chats WHERE wanted OR NOT read_all OR read_at IS NULL`) != 0 {
@@ -562,8 +609,15 @@ func TestAChatsReadIsTakenOnceAndKept(t *testing.T) {
 	}
 	w.exec(t, `UPDATE chats SET next_read = now()`)
 	list()
-	if _, ok := claim("telegram"); !ok {
-		t.Error("a chat read a day ago was not read again")
+	if c, ok := claim("telegram"); !ok || c.NameDue {
+		t.Errorf("claimed %+v, %t; want a chat due, its name just read", c, ok)
+	}
+	w.exec(t, `UPDATE chats SET name_read_at = now() - interval '1 day'`)
+	finish(nil, nil) // Read again, but not what it is called.
+	w.exec(t, `UPDATE chats SET next_read = now()`)
+	list()
+	if c, ok := claim("telegram"); !ok || !c.NameDue {
+		t.Errorf("claimed %+v, %t; want the name asked again until it is read", c, ok)
 	}
 
 	w.exec(t, `UPDATE chat_people SET left_at = now() - interval '89 days' WHERE sender_ref = '2'`)
@@ -690,15 +744,15 @@ func TestWhatWasLearnedIsInItsOwnChatsList(t *testing.T) {
 	}
 	// What they said of themselves is theirs, and no one else's.
 	w.exec(t, `INSERT INTO channel_senders (channel_id, sender_ref, user_id) VALUES ($1, '1', $2)`, w.channel.ID, w.user)
-	w.exec(t, `UPDATE memories SET created_by = $1 WHERE text = 'keeps the books'`, w.user)
+	w.exec(t, `UPDATE memories SET said_of_self = true WHERE text = 'keeps the books'`)
 	if got := w.takers(t, w.run, 10).People[0].Known; !slices.Equal(got, []gateway.Known{{Text: "works mornings"}, {Text: "keeps the books", Own: true}}) {
 		t.Errorf("known = %+v, want what they said marked", got)
 	}
+	w.exec(t, `DELETE FROM channel_senders WHERE sender_ref = '1'`)
 	w.exec(t, `INSERT INTO team_settings (team_id, memory) VALUES ($1, false)`, w.team)
-	for _, p := range w.takers(t, w.run, 10).People {
-		if len(p.Known) != 0 {
-			t.Errorf("%s has %v with memory off", p.Name, p.Known)
-		}
+	off := w.takers(t, w.run, 10).People
+	if len(off) != 2 || off[0].Name != "Asha" || len(off[0].Known)+len(off[1].Known) != 0 {
+		t.Errorf("with memory off the list is %+v, want nothing known, nor whom something is known of put first", off)
 	}
 	w.exec(t, `UPDATE chat_people SET left_at = now() - interval '91 days' WHERE sender_ref = '1'`)
 	if _, err := w.store.ForgetLeftPeople(t.Context()); err != nil {

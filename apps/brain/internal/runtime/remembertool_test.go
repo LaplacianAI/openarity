@@ -26,9 +26,13 @@ type fakeRequests struct {
 	outsider bool
 	// guest is a person who may not write their own memory.
 	guest bool
+	// handed is a run another agent handed work to while it was at work.
+	handed bool
 	// fail is what the store answers every insert with.
 	fail error
 }
+
+func (f *fakeRequests) RunWasHandedTo(context.Context, uuid.UUID) (bool, error) { return f.handed, nil }
 
 func (f *fakeRequests) MemberMay(_ context.Context, arg db.MemberMayParams) (bool, error) {
 	return arg.Action == memory.WriteAction && !f.guest, nil
@@ -460,6 +464,7 @@ func TestWhatIsSaidOfSomeoneIsQueued(t *testing.T) {
 			return &db.GetMemorySessionRow{ID: f.run.SessionID, Kind: "group", Automated: true}
 		}, why: "nobody is speaking"},
 		"handed over, or a follow-up's": {args: of("Raj", "", nil), setup: func(f *rememberFixture, _ *decider) { f.run.MessageID = nil }, why: "not started by a person's message"},
+		"handed work while at it":       {args: of("Raj", "", nil), setup: func(f *rememberFixture, _ *decider) { f.store.handed = true }, why: "another agent handed this run work"},
 		"a phone number":                {args: of("Raj", "text", "call +49 170 1234567"), why: "a phone number"},
 		"nobody's":                      {args: of("Raj", "", nil), setup: func(f *rememberFixture, _ *decider) { f.run.UserID = nil }, why: "nobody is speaking"},
 		"the store failing":             {args: of("Raj", "", nil), setup: func(_ *rememberFixture, d *decider) { d.err = errors.New("gone") }, why: "could not be written down"},

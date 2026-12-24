@@ -416,7 +416,8 @@ function Conversation({
     const m = memberOf(userId);
     return m ? memberAuthor(m) : null;
   };
-  // Who approved a tool: by their account, as a name is anyone's to choose.
+  // Who approved a tool or stopped a chain: by their account, as a name is
+  // anyone's to choose.
   const accountOf = (userId: string) => {
     const m = memberOf(userId);
     return m ? memberAccount(m) : null;

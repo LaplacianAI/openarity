@@ -39,10 +39,11 @@ type view struct {
 // is the agent that asked for it and LearnedIn its conversation, null for one
 // written by hand.
 type about struct {
-	Person    string     `json:"person"`
-	Bot       bool       `json:"bot"`
-	ChatID    uuid.UUID  `json:"chat_id"`
-	Chat      string     `json:"chat"`
+	Person string    `json:"person"`
+	Bot    bool      `json:"bot"`
+	ChatID uuid.UUID `json:"chat_id"`
+	// Chat is what the platform calls the chat; null until it is read.
+	Chat      *string    `json:"chat"`
 	ChannelID uuid.UUID  `json:"channel_id"`
 	Channel   string     `json:"channel"`
 	Provider  string     `json:"provider"`

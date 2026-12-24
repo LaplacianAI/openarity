@@ -159,7 +159,7 @@ func aboutFromQuery(w http.ResponseWriter, r *http.Request) (person *uuid.UUID, 
 }
 
 // listAbout is what is known of people in the team's chats: of everyone, or
-// of the account person is, in each chat of its channel.
+// of the one person that person is, in each chat they are in.
 func (h *handler) listAbout(w http.ResponseWriter, r *http.Request, team uuid.UUID, person *uuid.UUID) {
 	if !h.mayRead(r, team, memory.About) {
 		http.Error(w, "forbidden", http.StatusForbidden)
@@ -626,9 +626,12 @@ func dateOf(w http.ResponseWriter, raw *string) (*time.Time, bool) {
 func aboutView(r db.ListAboutMemoriesRow, today time.Time) view {
 	v := viewOf(r.Memory, today)
 	v.About = &about{
-		Person: r.Person, Bot: r.IsBot, ChatID: r.ChatID, Chat: r.Chat,
+		Person: r.Person, Bot: r.IsBot, ChatID: r.ChatID,
 		ChannelID: r.ChannelID, Channel: r.Channel, Provider: r.Provider,
 		SaidBy: r.SaidBy, LearnedBy: r.LearnedBy, LearnedIn: r.LearnedIn,
+	}
+	if r.Chat != "" {
+		v.About.Chat = &r.Chat
 	}
 	return v
 }
