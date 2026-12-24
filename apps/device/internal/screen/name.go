@@ -41,7 +41,9 @@ func (n name) fits(label string) Fit {
 		return None
 	}
 	if n.signs == "" {
-		label = icon.ReplaceAllString(label, "")
+		if label = icon.ReplaceAllString(label, ""); strings.ContainsAny(label, "🚫⛔") {
+			return None
+		}
 	}
 	if plain(label) == n.plain {
 		return Whole
@@ -59,15 +61,15 @@ func (n name) fits(label string) Fit {
 	return Within
 }
 
-// icon is a picture before a name, as in "🗑 Delete".
-var icon = regexp.MustCompile(`^[\p{So}\p{Sk}\x{FE0F}\x{200D}]+ ?`)
+// icon is a picture before a name, as in "🗑 Delete", but for one that denies it.
+var icon = regexp.MustCompile(`^(?:[^\P{So}🚫⛔]|[\p{Sk}\x{FE0F}\x{200D}])+ ?`)
 
 // denied is whether some words of a label, from one place to another, mean the
-// opposite for what stands beside them: "Do not automatically delete" is not
-// Delete. Farther off it is about something else, as in "Sign in without a
-// password".
+// opposite with what stands around them: "Never ask me to delete" is not Delete.
+// What denies farther off, or after them, is about something else, as in "Sign
+// in without a password".
 func denied(all []string, from, to int) bool {
-	return slices.ContainsFunc(all[max(0, from-2):from], func(w string) bool { return slices.Contains(denies, w) }) ||
+	return slices.ContainsFunc(all[max(0, from-4):from], func(w string) bool { return slices.Contains(denies, w) }) ||
 		to < len(all) && slices.Contains(deniesAfter, all[to])
 }
 

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/words"
 )
@@ -96,17 +97,21 @@ type soft struct {
 	more  bool // more may be written at its end
 }
 
-// held is a field holding a text. A document is known by its words alone: a
-// program puts its own quotes, dashes and bullets in what is typed.
+// held is a field holding a text. Of a document the dashes and bullets between
+// its words do not count: a program puts its own in what is typed.
 func held(field Item, text string) soft {
-	s := soft{field: field.known.field, more: field.Kind == Document}
+	s := soft{field: field.known.field, more: field.Kind == Document, holds: words.Fold(text)}
 	if s.more {
-		s.holds = strings.Join(words.Of(text), " ")
-	} else {
-		s.holds = words.Fold(text)
+		s.holds = strings.Join(slices.DeleteFunc(strings.Fields(s.holds), func(w string) bool {
+			return !strings.ContainsFunc(w, func(r rune) bool { return unicode.In(r, unicode.L, unicode.N) })
+		}), " ")
 	}
 	return s
 }
+
+// ended is where a text may go on after its last word: "Room 1" does not become
+// "Room 12", nor "10" become "10.50".
+var ended = regexp.MustCompile(`^\pP*(?: |$)`)
 
 // goesOn is whether one became the other by itself or was filled in: a clock
 // goes on, an empty field may hold something by now, and a document have more
@@ -116,10 +121,11 @@ func (s soft) goesOn(now soft) bool {
 	switch {
 	case s.field == 0:
 		return (now.clock-s.clock+day)%day <= most
-	case s.more:
-		return strings.HasPrefix(now.holds, s.holds)
+	case s.holds == "" || s.holds == now.holds:
+		return true
 	}
-	return s.holds == "" || s.holds == now.holds
+	rest, more := strings.CutPrefix(now.holds, s.holds)
+	return s.more && more && ended.MatchString(rest)
 }
 
 const (
@@ -286,11 +292,11 @@ func (v View) headings(part []int) []string {
 	return out
 }
 
-// ticks is what counts down: "Resend code in 30s", "Closing (5s)", "0:29 left".
-// It is told by its words, as "Hits in 80s" is no wait. One in words that are
-// not here loses what is beside it, which is safe.
-var ticks = regexp.MustCompile(`(?i)\b(?:again|re(?:send|try|trying|freshing|directing)|send(?:ing)?|skip|continue|undo|clos(?:es?|ing)|delet(?:es|ing)|expir(?:es?|ing)|end(?:s|ing)|start(?:s|ing)|(?:log|sign)(?:ged|ging|ed|ing)? out)` +
-	`(?: [\pL']+){0,2} (?:in |\()` + wait + `|\b` + wait + ` (?:left|remaining)\b`)
+// ticks is the time of what counts down: "Resend code in 30s", "Closing (5s)",
+// "0:29 left". It is told by the words around it, as "Hits in 80s" is no wait.
+// One in words that are not here loses what is beside it, which is safe.
+var ticks = regexp.MustCompile(`(?i)(\b(?:again|re(?:send|try|trying|freshing|directing)|send(?:ing)?|skip|continue|undo|clos(?:es?|ing)|delet(?:es|ing)|expir(?:es?|ing)|ends|starts|(?:log|sign)(?:ged|ging|ed|ing)? out)` +
+	`(?: [\pL']+){0,2} (?:in |\())` + wait + `|\b` + wait + `( (?:left|remaining))\b`)
 
 const (
 	wait = `(?:\d{1,2}:\d\d|\d+ ?(?:s|secs?|seconds?))\b`
@@ -298,11 +304,13 @@ const (
 	tickMost = 200
 )
 
+// untimed is a text without the time that counts down in it. What it says beside
+// that stays: "Deleting Alice in 10s" is not about Bob.
 func untimed(s string) string {
 	if len(s) > tickMost || !strings.ContainsAny(s, "0123456789") || !strings.ContainsAny(s, "sS:") {
 		return s // as most are, and a pattern takes its time
 	}
-	return ticks.ReplaceAllString(s, "")
+	return ticks.ReplaceAllString(s, "$1$2")
 }
 
 // clock reads a time of day as a clock shows it, in minutes.

@@ -76,10 +76,10 @@ var (
 	// Press 3".
 	leads = regexp.MustCompile("(?i)^(?:(?:" + orders + "|ok|okay|so|sure|yes|no|right|alright|well|great|good|fine|perfect|done)\\b|<[^<>]*>|[^\\pL\"“])+")
 	// ordered is a lead that says a step comes. After any other, what is no step
-	// for certain is one only if it says what exactly: "Great, open the settings
-	// and look around" is talk.
+	// for certain is one only if it works something, or says what exactly: "Great,
+	// open the settings and look around" is talk.
 	ordered = regexp.MustCompile("(?i)\\b(?:" + orders + ")\\b|<")
-	exactly = regexp.MustCompile(`["“\d]`)
+	exactly = regexp.MustCompile(`(?i)["“\d]|^(?:press|type|enter|drag|(?:(?:double|right)[- ])?click)\b`)
 
 	number = regexp.MustCompile(`^(?:item )?#?(\d{1,6})(?:\s+of the list)?(?:\s+|[.;]?$)`)
 	point  = regexp.MustCompile(`^\(?(\d{1,5})\s*,\s*(\d{1,5})\)?(?:\s+|$)`)

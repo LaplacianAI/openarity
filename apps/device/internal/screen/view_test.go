@@ -122,6 +122,10 @@ func TestHowSurelyANameFits(t *testing.T) {
 		{"நீக்கு", "நீக்கு வேண்டாம்", None}, // the same, said after it
 		{"Verwijder", "Verwijder niet", None},
 		{"Delete", "Do not automatically delete", None},
+		{"Delete", "Never ask me to delete", None},
+		{"Delete", "🚫 Delete", None},
+		{"Delete", "⛔️ 🗑 Delete", None},
+		{"🚫 Delete", "🚫 Delete", Whole},
 		{"Password", "Sign in without a password", None},
 		{"Vote 👎", "Vote 👍", None},
 		{"👎 Vote", "👍 Vote", None},
@@ -546,6 +550,10 @@ func TestAButtonBesideATextIsFoundWhileItIsWritten(t *testing.T) {
 		{in: Document, was: "Hello Dana", now: "Hello Dana, see you on Friday", found: true},
 		{in: Document, was: "Hello", typed: `It's "done" -- see you`, now: "It’s “done” — see you\n\nSent from my Mac", found: true},
 		{in: Document, was: "Hello Dana", now: "Hello Bob"},
+		{in: Document, was: "Room 1", now: "Room 12"},
+		{in: Document, was: "Pay Bob 10", now: "Pay Bob 10.50"},
+		{in: Document, was: "Pay -5", now: "Pay 5"},
+		{in: Document, was: "- Milk\n- Eggs", now: "• Milk • Eggs • Rice", found: true},
 		{in: Document, was: "Hello", typed: "It is done", now: "Is it done?"},
 		{in: Field, was: "", now: "Hello", found: true},
 		{in: Field, was: "Hello", typed: "Done", now: "done", found: true},
@@ -614,6 +622,9 @@ func TestALittleDifferenceIsAnotherEntry(t *testing.T) {
 	del := it(0, Button, "Delete")
 	for what, c := range map[string]struct{ was, now View }{
 		"a story of a wait":  {one(says(0, strings.Repeat("It went on. ", 30)+"Closing in 9 seconds."), del), one(says(0, strings.Repeat("It went on. ", 30)+"Closing in 8 seconds."), del)},
+		"a decade of starts": {one(says(0, "Trends starting in 80s"), del), one(says(0, "Trends starting in 90s"), del)},
+		"a box about her":    {one(it(0, Dialog, ""), says(1, "Deleting Alice Smith in 10s"), it(1, Button, "Delete")), one(it(0, Dialog, ""), says(1, "Deleting Bob Jones in 10s"), it(1, Button, "Delete"))},
+		"a wait for him":     {one(says(0, "Sending to Mom in 9s"), del), one(says(0, "Sending to Boss in 9s"), del)},
 		"a decade, alone":    {one(says(0, "Hits in 80s"), del), one(says(0, "Hits in 90s"), del)},
 		"one in brackets":    {one(says(0, "Hits (80s)"), del), one(says(0, "Hits (90s)"), del)},
 		"a house":            {one(it(0, Heading, "12 Oak Road"), it(0, Row, "Kitchen"), it(2, Button, "Delete")), one(it(0, Heading, "14 Oak Road"), it(0, Row, "Kitchen"), it(2, Button, "Delete"))},
@@ -654,7 +665,7 @@ func TestAButtonInABoxIsThatOfWhatTheBoxAsks(t *testing.T) {
 		}
 	}
 	for i, what := range map[int]string{3: "the button beside it", 4: "the one after that"} {
-		if _, ok := box("Deleting it in 9 seconds").Again(box("Deleting it in 10 seconds")[i]); !ok {
+		if _, ok := box("Deleting Alice Smith in 9 seconds").Again(box("Deleting Alice Smith in 10 seconds")[i]); !ok {
 			t.Errorf("%s is lost while the box counts down", what)
 		}
 	}
