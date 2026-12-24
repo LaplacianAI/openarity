@@ -1196,13 +1196,19 @@ func (q *Queries) StopChain(ctx context.Context, arg StopChainParams) (Chain, er
 }
 
 const stopperName = `-- name: StopperName :one
-SELECT coalesce(name, '')::text FROM users WHERE id = $1::uuid
+SELECT speaker_name($1::text, name, issuer, subject)::text FROM users WHERE id = $2::uuid
 `
 
+type StopperNameParams struct {
+	Given string
+	ID    uuid.UUID
+}
+
 // The name a person goes by, for the chat line saying they stopped a chain:
-// never their email, which the chat is no place for. Empty: none set.
-func (q *Queries) StopperName(ctx context.Context, id uuid.UUID) (string, error) {
-	row := q.db.QueryRow(ctx, stopperName, id)
+// the one the stop gives, else their account's, by the rule for who wrote a
+// message, so never an email, a number or an id. Empty: none.
+func (q *Queries) StopperName(ctx context.Context, arg StopperNameParams) (string, error) {
+	row := q.db.QueryRow(ctx, stopperName, arg.Given, arg.ID)
 	var column_1 string
 	err := row.Scan(&column_1)
 	return column_1, err

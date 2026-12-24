@@ -560,7 +560,7 @@ func (q *Queries) ListSessionEvents(ctx context.Context, arg ListSessionEventsPa
 
 const listSessionHistory = `-- name: ListSessionHistory :many
 SELECT coalesce(c.session_seq, 0)::bigint AS seq, c.at::timestamptz AS at,
-       c.agent_id, c.agent::text AS agent, c.who::text AS who, c.text::text AS text,
+       c.agent_id, c.agent::text AS agent, coalesce(c.user_id, '00000000-0000-0000-0000-000000000000')::uuid AS user_id, c.who::text AS who, c.text::text AS text,
        (SELECT coalesce(array_agg(a.filename ORDER BY a.created_at, a.id), '{}')
           FROM attachments a WHERE a.message_id = c.message_id)::text[] AS files,
        c.mentions::jsonb AS mentions
@@ -582,6 +582,7 @@ type ListSessionHistoryRow struct {
 	At       time.Time
 	AgentID  *uuid.UUID
 	Agent    string
+	UserID   uuid.UUID
 	Who      string
 	Text     string
 	Files    []string
@@ -592,7 +593,7 @@ type ListSessionHistoryRow struct {
 // before a sequence number, newest first. A run's steps, a delegate's answer
 // and the brain's own notices are not part of it. Rows the stream never
 // numbered are not read. agent is the posting agent's name, empty for a
-// person; who is a person's name, else their account's, else empty, and the
+// person; user_id is a person's account, all zeros for a post; who is a person's name, else their account's, else empty, and the
 // agent's name for a post; mentions are how a message's mentions are shown,
 // none for a post.
 func (q *Queries) ListSessionHistory(ctx context.Context, arg ListSessionHistoryParams) ([]ListSessionHistoryRow, error) {
@@ -609,6 +610,7 @@ func (q *Queries) ListSessionHistory(ctx context.Context, arg ListSessionHistory
 			&i.At,
 			&i.AgentID,
 			&i.Agent,
+			&i.UserID,
 			&i.Who,
 			&i.Text,
 			&i.Files,

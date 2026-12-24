@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -319,4 +320,125 @@ func TestAFullAlwaysBlockIsAConflict(t *testing.T) {
 	w.add(t, map[string]any{"scope": "team", "text": strings.Repeat("a", 400), "always": true})
 	want(t, w.serve(t, w.person, "POST", "/memories", map[string]any{"scope": "team", "text": strings.Repeat("b", 200), "always": true}),
 		http.StatusConflict, "always block")
+}
+
+// joins puts someone in a chat of a channel, and answers who they are there.
+func (w *world) joins(t *testing.T, channel uuid.UUID, chat, ref, name string) uuid.UUID {
+	t.Helper()
+	var there, id uuid.UUID
+	w.scan(t, &there, `INSERT INTO chats (team_id, channel_id, provider_ref) VALUES ($1, $2, $3)
+		ON CONFLICT (channel_id, provider_ref) DO UPDATE SET wanted = false RETURNING id`, w.team, channel, chat)
+	w.scan(t, &id, `INSERT INTO chat_people (chat_id, sender_ref, name) VALUES ($1, $2, $3) RETURNING id`, there, ref, name)
+	return id
+}
+
+// What is known of someone is listed with who they are, where, and who said
+// it: everyone's, or one account's in each of its chats. It is written and
+// undone as any memory is, and takes reading every conversation.
+func TestWhatIsKnownOfPeopleIsListedAndUndone(t *testing.T) {
+	w := newWorld(t)
+	w.holds["session:read_all"] = true
+	var channel, run uuid.UUID
+	w.scan(t, &channel, `SELECT id FROM channels WHERE team_id = $1 AND provider = 'slack'`, w.team)
+	raj, there, tom := w.joins(t, channel, "C1", "U1", "Raj"), w.joins(t, channel, "C2", "U1", "Raj"), w.joins(t, channel, "C1", "U2", "Tom")
+	if _, err := w.raw.Exec(t.Context(), `UPDATE users SET name = 'Priya' WHERE id = $1`, w.person); err != nil {
+		t.Fatal(err)
+	}
+	w.scan(t, &run, `INSERT INTO runs (id, team_id, session_id, root_run_id, agent_id, agent_name, input)
+		SELECT i, $1, $2, i, $3, 'scout', 'x' FROM gen_random_uuid() i RETURNING id`, w.team, w.group, w.agent)
+	var learned uuid.UUID
+	w.scan(t, &learned, `INSERT INTO memories (team_id, scope, person_id, text, source, from_run_id, created_by, created_at)
+		VALUES ($1, 'about', $2, 'approves payouts', 'run', $3, $4, now() - interval '1 hour') RETURNING id`, w.team, raj, run, w.person)
+	written := w.add(t, map[string]any{"scope": "about", "person_id": there, "text": "back on 4 January"})
+	w.add(t, map[string]any{"scope": "about", "person_id": tom, "text": "keeps the books"})
+	if written.PersonID == nil || *written.PersonID != there || written.Scope != "about" || written.About != nil {
+		t.Errorf("added %+v", written)
+	}
+
+	texts := func(query string) (out []string) {
+		t.Helper()
+		rec := w.serve(t, w.person, "GET", "/memories"+query, nil)
+		want(t, rec, http.StatusOK, "")
+		for _, m := range decode[api.Page[view]](t, rec).Items {
+			out = append(out, m.Text)
+		}
+		return out
+	}
+	for query, of := range map[string]string{
+		"?scope=about":                         "[keeps the books back on 4 January approves payouts]",
+		"?about=" + raj.String():               "[back on 4 January approves payouts]",
+		"?scope=about&about=" + there.String(): "[back on 4 January approves payouts]",
+		"?about=" + tom.String():               "[keeps the books]",
+		"?about=" + uuid.NewString():           "[]",
+		"?scope=about&q=PAYOUTS":               "[approves payouts]",
+		"?scope=about&status=dropped":          "[]",
+		"":                                     "[]",
+	} {
+		if got := fmt.Sprint(texts(query)); got != of {
+			t.Errorf("%q lists %s, want %s", query, got, of)
+		}
+	}
+
+	page := decode[api.Page[view]](t, w.serve(t, w.person, "GET", "/memories?scope=about&limit=2", nil))
+	if len(page.Items) != 2 || page.NextCursor == nil {
+		t.Fatalf("a page of 2 = %+v", page)
+	}
+	next := decode[api.Page[view]](t, w.serve(t, w.person, "GET", "/memories?scope=about&limit=2&cursor="+*page.NextCursor, nil))
+	if len(next.Items) != 1 || next.Items[0].ID != learned {
+		t.Fatalf("the next page = %+v, want the oldest", next)
+	}
+	a := next.Items[0].About
+	if a == nil || a.Person != "Raj" || a.Bot || a.Chat != "C1" || a.Channel != "Acme" || a.Provider != "slack" || a.ChannelID != channel ||
+		a.SaidBy != "Priya" || a.LearnedBy == nil || *a.LearnedBy != "scout" || a.LearnedIn == nil || *a.LearnedIn != w.group {
+		t.Errorf("about = %+v", a)
+	}
+
+	edited := decode[view](t, w.serve(t, w.person, "PATCH", "/memories/"+learned.String(), map[string]any{"text": "approves nothing"}))
+	want(t, w.serve(t, w.person, "DELETE", "/memories/"+edited.ID.String(), nil), http.StatusNoContent, "")
+	want(t, w.serve(t, w.person, "POST", "/memories/"+edited.ID.String()+"/restore", nil), http.StatusOK, "approves nothing")
+}
+
+func TestWhatIsKnownOfPeopleIsRefused(t *testing.T) {
+	w := newWorld(t)
+	var channel uuid.UUID
+	w.scan(t, &channel, `SELECT id FROM channels WHERE team_id = $1 AND provider = 'slack'`, w.team)
+	raj := w.joins(t, channel, "C1", "U1", "Raj")
+	var id uuid.UUID
+	w.scan(t, &id, `INSERT INTO memories (team_id, scope, person_id, text, source) VALUES ($1, 'about', $2, 'approves payouts', 'run') RETURNING id`, w.team, raj)
+
+	// Not for one who may not read every conversation, by any route.
+	for _, c := range []struct {
+		method, path string
+		body         any
+	}{
+		{"GET", "/memories?scope=about", nil},
+		{"GET", "/memories?about=" + raj.String(), nil},
+		{"GET", "/memories/" + id.String(), nil},
+		{"GET", "/memories/" + id.String() + "/history", nil},
+		{"POST", "/memories", map[string]any{"scope": "about", "person_id": raj, "text": "x"}},
+		{"PATCH", "/memories/" + id.String(), map[string]any{"text": "x"}},
+		{"DELETE", "/memories/" + id.String(), nil},
+	} {
+		rec := w.serve(t, w.person, c.method, c.path, c.body)
+		if rec.Code != http.StatusForbidden || strings.Contains(rec.Body.String(), "payouts") {
+			t.Errorf("%s %s = %d %q, want forbidden", c.method, c.path, rec.Code, rec.Body.String())
+		}
+	}
+
+	w.holds["session:read_all"] = true
+	for query, says := range map[string]string{
+		"?about=raj": "about must be a uuid", "?about=" + raj.String() + "&scope=team": "takes no agent",
+		"?scope=about&agent=" + w.agent.String(): "takes no agent", "?scope=about&session=" + w.group.String(): "takes no agent",
+	} {
+		want(t, w.serve(t, w.person, "GET", "/memories"+query, nil), http.StatusBadRequest, says)
+	}
+	for says, body := range map[string]map[string]any{
+		"names person_id":      {"scope": "about", "text": "x"},
+		"no other memory does": {"scope": "team", "person_id": raj, "text": "x"},
+		"no agent_id or":       {"scope": "about", "person_id": raj, "agent_id": w.agent, "text": "x"},
+		"never always":         {"scope": "about", "person_id": raj, "always": true, "text": "x"},
+	} {
+		want(t, w.serve(t, w.person, "POST", "/memories", body), http.StatusBadRequest, says)
+	}
+	want(t, w.serve(t, w.person, "POST", "/memories", map[string]any{"scope": "about", "person_id": uuid.New(), "text": "x"}), http.StatusNotFound, "no one in the team's chats")
 }

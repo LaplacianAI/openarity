@@ -36,7 +36,7 @@ func breaks(r rune) bool {
 // The marks a person's and a bot's name carry in the list of who is in a chat
 // that an agent is given (runtime, takers.go), and may write back with the
 // name. No new agent's name ends in one (harness.CheckName), so a marked name
-// is never an agent's.
+// is an agent's only where it was named so before that was refused.
 const (
 	PersonMark = " (person)"
 	BotMark    = " (bot)"

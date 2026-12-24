@@ -30,24 +30,31 @@ export type Team = {
   purge_at?: string;
 };
 
-/** GET /whoami, as far as the dashboard reads it: who is signed in, and the teams they are a member of. */
-export type Whoami = {
-  id: string;
-  subject: string;
-  email?: string;
-  teams: { id: string; name: string; role: string }[];
-};
-
 /** GET /teams/{id}/members. There is no nested user object and no join date. */
 export type Member = {
   user_id: string;
   subject: string;
   email?: string;
   role: string;
-  /** A channel user's name: they have no email. */
+  /** What they go by: the name they chose, their sign-in's, or a channel user's. */
   name?: string;
   /** A sender let in as someone new, who never logs in. */
   channel_user?: boolean;
+};
+
+/** GET /whoami, and what PATCH /whoami answers. Every team the caller is in, never a page. */
+export type Whoami = {
+  id: string;
+  /** How they signed in: "user", "service" or "dev". */
+  kind: string;
+  issuer?: string;
+  subject: string;
+  email?: string;
+  /** The name they chose, else their sign-in's; absent, agents may read "someone". */
+  name?: string;
+  /** They set the name themselves, rather than their sign-in. */
+  name_chosen: boolean;
+  teams: { id: string; name: string; role: string }[];
 };
 
 /** GET /users */

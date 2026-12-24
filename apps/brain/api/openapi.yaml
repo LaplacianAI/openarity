@@ -4331,7 +4331,14 @@ paths:
         Requires `memory:read` in this team. The team's memories, or an
         agent's (`agent`), or a group conversation's (`session`), which also
         requires `session:read_all`. Newest first; active only unless
-        `status` asks for others. A person's own memory is never listed
+        `status` asks for others.
+
+        `scope=about` is what agents learned of people and other bots in the
+        team's chats, everyone's; `about` narrows it to one account, in every
+        chat of its channel. Each carries `about`: who, where, and who said
+        it. It requires `session:read_all`, as it says what was said there.
+
+        A person's own memory is never listed
         here, for anyone: it is under `/me/memories`.
       parameters:
         - $ref: "#/components/parameters/Limit"
@@ -4339,10 +4346,10 @@ paths:
         - $ref: "#/components/parameters/Query"
         - name: scope
           in: query
-          description: team, agent or conversation; inferred from `agent` or `session` when left out.
+          description: team, agent, conversation or about; inferred from `agent`, `session` or `about` when left out.
           schema:
             type: string
-            enum: [team, agent, conversation]
+            enum: [team, agent, conversation, about]
         - name: agent
           in: query
           schema:
@@ -4351,6 +4358,14 @@ paths:
         - name: session
           in: query
           description: The group conversation.
+          schema:
+            type: string
+            format: uuid
+        - name: about
+          in: query
+          description: |
+            Someone in one of the team's chats: the `person_id` of a memory
+            about them. Not with `agent` or `session`.
           schema:
             type: string
             format: uuid
@@ -4381,7 +4396,11 @@ paths:
       summary: Add a memory
       description: |
         Every scope requires `memory:write`; an agent's also `agent:write`,
-        and a group conversation's also `session:read_all`. The text is at most the
+        and a group conversation's, or one about someone in a chat, also
+        `session:read_all`. One about someone is used in that chat alone, is
+        never `always`, and at most 20 of 200 characters are kept of one person
+        there; what a person writes, no agent changes. Nothing is written of
+        someone who left the chat. The text is at most the
         team's `memory_max_chars`, and any control or invisible character
         refuses it. Marked `always`, it goes in every prompt of its owner's
         runs, within the team's `memory_always_bytes`.
@@ -4429,7 +4448,7 @@ paths:
       operationId: getMemory
       tags: [memories]
       summary: Read a memory
-      description: Requires `memory:read`, and `session:read_all` for a conversation's. A person's own is not found here.
+      description: Requires `memory:read`, and `session:read_all` for a conversation's or one about someone. A person's own is not found here.
       responses:
         "200":
           description: The memory
@@ -12289,7 +12308,7 @@ components:
           format: uuid
         scope:
           type: string
-          enum: [team, agent, conversation, user]
+          enum: [team, agent, conversation, user, about]
         agent_id:
           type: string
           format: uuid
@@ -12299,6 +12318,13 @@ components:
           format: uuid
           nullable: true
           description: The group conversation, for a conversation's memory.
+        person_id:
+          type: string
+          format: uuid
+          nullable: true
+          description: Who it is about, in one chat, for a memory about someone.
+        about:
+          $ref: "#/components/schemas/MemoryAbout"
         text:
           type: string
         always:
@@ -12342,6 +12368,47 @@ components:
           nullable: true
           description: When it last went into a prompt, to the day.
 
+    MemoryAbout:
+      type: object
+      description: |
+        Who a memory is about, and where. Only in a list of memories about
+        people.
+      required: [person, bot, chat_id, chat, channel_id, channel, provider, said_by]
+      properties:
+        person:
+          type: string
+          description: The name they go by in the chat; empty for none.
+        bot:
+          type: boolean
+          description: Another company's bot, rather than a person
+        chat_id:
+          type: string
+          format: uuid
+        chat:
+          type: string
+          description: The chat, as its platform names it to a program, such as a Slack channel's id.
+        channel_id:
+          type: string
+          format: uuid
+        channel:
+          type: string
+        provider:
+          type: string
+        said_by:
+          type: string
+          description: |
+            Who said it to an agent, or wrote it by hand: their name, else
+            their email; empty when neither is known.
+        learned_by:
+          type: string
+          nullable: true
+          description: The agent that asked to keep it; null for one written by hand.
+        learned_in:
+          type: string
+          format: uuid
+          nullable: true
+          description: The conversation it was said in.
+
     MemoryPage:
       type: object
       required: [items]
@@ -12360,7 +12427,7 @@ components:
       properties:
         scope:
           type: string
-          enum: [team, agent, conversation]
+          enum: [team, agent, conversation, about]
         agent_id:
           type: string
           format: uuid
@@ -12369,6 +12436,10 @@ components:
           type: string
           format: uuid
           description: For a group conversation's memory, and only then.
+        person_id:
+          type: string
+          format: uuid
+          description: For a memory about someone in a chat, and only then.
         text:
           type: string
         always:

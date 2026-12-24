@@ -34,26 +34,41 @@ WHERE p.left_at IS NOT NULL OR p.wrote_at IS NULL OR p.wrote_at < now() - interv
 -- does not change with who spoke last. total is how many there are, past
 -- max_rows too.
 -- name: ChatPeople :many
-SELECT p.sender_ref, p.mention_ref, shown.name, coalesce(account_name(u.name, u.issuer, u.subject), '')::text AS account_name, p.title, p.is_bot,
+SELECT p.id, cs.user_id, p.sender_ref, p.mention_ref, shown.name, coalesce(account_name(u.name, u.issuer, u.subject), '')::text AS account_name, p.title, p.is_bot,
        (p.wrote_at IS NOT NULL)::bool AS wrote, (cs.user_id IS NOT NULL)::bool AS let_in,
        (count(*) OVER ())::bigint AS total
 FROM chats c
 JOIN chat_people p ON p.chat_id = c.id
 LEFT JOIN channel_senders cs ON cs.channel_id = c.channel_id AND cs.sender_ref = p.sender_ref
 LEFT JOIN users u ON u.id = cs.user_id
-CROSS JOIN LATERAL (SELECT coalesce(name_of(p.name, p.sender_ref), account_name(u.name, u.issuer, u.subject), '')::text AS name) shown
+CROSS JOIN LATERAL (SELECT chat_name(p.name, p.sender_ref, u.name, u.issuer, u.subject)::text AS name) shown
 WHERE c.channel_id = sqlc.arg('channel_id')::uuid AND c.provider_ref = sqlc.arg('chat')::text
   AND p.left_at IS NULL AND shown.name <> ''
   AND NOT EXISTS (SELECT 1 FROM bots b WHERE b.channel_id = c.channel_id
                                          AND lower(b.bot_ref) IN (lower(p.sender_ref), lower(p.mention_ref)))
-ORDER BY (cs.user_id IS NOT NULL) DESC, (p.title <> '') DESC, lower(shown.name), p.sender_ref
+ORDER BY (cs.user_id IS NOT NULL) DESC, (p.title <> '' OR EXISTS (
+             SELECT 1 FROM memories m WHERE m.person_id = p.id AND m.status = 'active'
+               AND (m.valid_until IS NULL OR m.valid_until >= (now() AT TIME ZONE 'UTC')::date))) DESC, lower(shown.name), p.sender_ref
 LIMIT sqlc.arg('max_rows');
+
+-- What agents learned of some of those in chats, newest first; nothing in a
+-- team with memory off. own is what they said, or wrote, of themselves.
+-- name: KnownOfPeople :many
+SELECT p.id AS person_id, m.text, coalesce(m.created_by = cs.user_id, false)::bool AS own
+FROM memories m
+JOIN chat_people p ON p.id = m.person_id
+JOIN chats c ON c.id = p.chat_id
+LEFT JOIN channel_senders cs ON cs.channel_id = c.channel_id AND cs.sender_ref = p.sender_ref
+WHERE m.person_id = ANY(sqlc.arg('people')::uuid[]) AND m.status = 'active'
+  AND (m.valid_until IS NULL OR m.valid_until >= (now() AT TIME ZONE 'UTC')::date)
+  AND NOT EXISTS (SELECT 1 FROM team_settings ts WHERE ts.team_id = c.team_id AND NOT ts.memory)
+ORDER BY m.created_at DESC, m.id DESC;
 
 -- Who accounts are, as the list of a chat names them: a bot of the channel
 -- (bot_id) by its agent, anyone else by the name they go by there, else their account's.
 -- '' is one nobody knows.
 -- name: NamesInChat :many
-SELECT r.ref::text AS ref, b.id AS bot_id, coalesce(a.name, '')::text AS agent, coalesce(name_of(p.name, r.ref), account_name(u.name, u.issuer, u.subject), '')::text AS name
+SELECT r.ref::text AS ref, b.id AS bot_id, coalesce(a.name, '')::text AS agent, chat_name(p.name, r.ref, u.name, u.issuer, u.subject)::text AS name
 FROM unnest(sqlc.arg('refs')::text[]) AS r(ref)
 LEFT JOIN bots b ON b.channel_id = sqlc.arg('channel_id')::uuid AND b.bot_ref = r.ref
 LEFT JOIN agents a ON a.id = b.agent_id
@@ -61,6 +76,12 @@ LEFT JOIN chats c ON c.channel_id = sqlc.arg('channel_id')::uuid AND c.provider_
 LEFT JOIN chat_people p ON p.chat_id = c.id AND p.sender_ref = r.ref
 LEFT JOIN channel_senders cs ON cs.channel_id = sqlc.arg('channel_id')::uuid AND cs.sender_ref = r.ref
 LEFT JOIN users u ON u.id = cs.user_id;
+
+-- What tells a person of an agent's name from the agent: the names of the
+-- team's agents, and the accounts of the channel's own bots.
+-- name: AgentsAndBots :one
+SELECT ARRAY(SELECT name FROM agents WHERE team_id = sqlc.arg('team_id')::uuid)::text[] AS agents,
+       ARRAY(SELECT bot_ref FROM bots WHERE channel_id = sqlc.arg('channel_id')::uuid AND bot_ref IS NOT NULL)::text[] AS bots;
 
 -- Whether a chat's last read listed everyone in it. No row: a chat nobody
 -- wrote in and nobody read.
@@ -158,6 +179,11 @@ WHERE id = sqlc.arg('id')::uuid;
 -- People who left a chat 90 days ago.
 -- name: ForgetLeftPeople :execrows
 DELETE FROM chat_people WHERE left_at < now() - interval '90 days';
+
+-- Asks nothing can answer any more: an answer comes within a day of one, and
+-- its message may be delivered again for a while after.
+-- name: ForgetAsks :execrows
+DELETE FROM asked_people WHERE asked_at < now() - interval '7 days';
 
 -- A person an agent asked in a thread, through its bot, by one of its replies:
 -- asked again, they may answer again.

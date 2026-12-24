@@ -51,6 +51,7 @@ type ChatReadStore interface {
 	LeaveChatPersonUnnamed(ctx context.Context, arg db.LeaveChatPersonUnnamedParams) error
 	FinishChatRead(ctx context.Context, arg db.FinishChatReadParams) error
 	ForgetLeftPeople(ctx context.Context) (int64, error)
+	ForgetAsks(ctx context.Context) (int64, error)
 }
 
 // PeopleSource is a platform asked who is in a chat (Chats), or the process
@@ -84,6 +85,9 @@ func NewChatReader(s ChatReadStore, source PeopleSource, providers []string, hel
 func (r *ChatReader) ReadDue(ctx context.Context) (int, error) {
 	if _, err := r.store.ForgetLeftPeople(ctx); err != nil {
 		return 0, fmt.Errorf("forget who left chats long ago: %w", err)
+	}
+	if _, err := r.store.ForgetAsks(ctx); err != nil {
+		return 0, fmt.Errorf("forget who was asked long ago: %w", err)
 	}
 	var only []uuid.UUID
 	if r.held != nil {

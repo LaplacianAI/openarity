@@ -11,8 +11,12 @@ import (
 
 // screen is why a text is refused, by the rules the remember tool held the
 // request to, or "".
-func screen(text string, maxChars int, correction bool) string {
-	if err := memory.Screen(text, maxChars, correction); err != nil {
+func screen(scope memory.Scope, text string, maxChars int, correction bool) string {
+	rule := memory.Screen
+	if scope == memory.About {
+		rule = memory.ScreenAbout
+	}
+	if err := rule(text, maxChars, correction); err != nil {
 		return err.Error()
 	}
 	return ""

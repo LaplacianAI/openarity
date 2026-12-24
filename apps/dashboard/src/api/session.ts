@@ -197,12 +197,22 @@ const whoami = {
 };
 
 /**
- * The signed-in user's id, from /whoami, which the shell reads already, and
- * whether reading it failed, so a page can say why it offers less.
+ * Who is signed in, from /whoami, which the shell reads already, and whether
+ * reading it failed, so a page can say why it offers less.
  */
-export function useWhoami(): { id: string | null; label: string | null; failed: boolean } {
-  const { data, isError } = useQuery(whoami);
-  return { id: data?.id ?? null, label: data?.email ?? data?.subject ?? null, failed: isError };
+export function useWhoami() {
+  const { data: me, isError } = useQuery(whoami);
+  return {
+    id: me?.id ?? null,
+    /** The name agents and teams call them by, null for none or not read yet. */
+    name: me?.name || null,
+    /** They set the name themselves, rather than their sign-in. */
+    nameChosen: me?.name_chosen === true,
+    email: me?.email || null,
+    /** What their account is known by: its email, else its sign-in id. */
+    account: me ? me.email || me.subject || null : null,
+    failed: isError,
+  };
 }
 
 /**

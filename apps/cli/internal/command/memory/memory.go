@@ -28,8 +28,8 @@ const (
 	writePermission = "memory:write"
 	// byID are what a command on a memory named by its id may need: it does
 	// not know whose memory it is until the brain answers.
-	readByID  = readPermission + " (session:read_all for a conversation's)"
-	writeByID = writePermission + " (agent:write as well for an agent's, session:read_all for a conversation's)"
+	readByID  = readPermission + " (session:read_all for a conversation's, or one about someone)"
+	writeByID = writePermission + " (agent:write as well for an agent's, session:read_all for a conversation's or one about someone)"
 	// shownChars is how much of a memory a list shows before cutting it.
 	shownChars = 72
 )
@@ -105,7 +105,7 @@ func (r resolved) needs(write bool) string {
 		if write {
 			return writePermission + " and agent:write"
 		}
-	case client.AddMemoryRequestScopeConversation:
+	case client.AddMemoryRequestScopeConversation, client.AddMemoryRequestScopeAbout:
 		if write {
 			return writePermission + " and session:read_all"
 		}
@@ -634,11 +634,16 @@ func printMemory(opts *cli.Options, m *client.Memory, did string) error {
 				whose += " " + m.AgentID.String()
 			case m.SessionID != nil:
 				whose += " " + m.SessionID.String()
+			case m.PersonID != nil:
+				whose = "about someone in a chat, " + m.PersonID.String()
 			}
 			table.Row(label("owner"), whose)
 			always := "no, found by search"
-			if m.Always {
+			switch {
+			case m.Always:
 				always = "yes, in every prompt it reaches"
+			case m.PersonID != nil:
+				always = "no, beside their name in the list of who is in that chat"
 			}
 			table.Row(label("always"), always)
 			switch {
