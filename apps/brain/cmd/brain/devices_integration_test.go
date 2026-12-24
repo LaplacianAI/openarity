@@ -292,3 +292,61 @@ func TestAPersonApprovesFromTheirComputerAndTheRunGoesOn(t *testing.T) {
 		t.Errorf("a no after the yes: %d, want 409", status)
 	}
 }
+
+// An agent asks the person at the computer something. The stream ends there,
+// what they say next is the answer, and its stream is the rest of the work.
+// Said again under its key, as after a lost connection, it is heard again and
+// answers nothing twice.
+func TestAPersonAnswersAnAgentFromTheirComputerAndHearsTheRest(t *testing.T) {
+	llm := newScriptedLLM(t)
+	llm.script = func(request string, results int) (content, tool, args string) {
+		switch {
+		case strings.Contains(request, "They answered: on Friday"):
+			return finalAnswer, "", ""
+		case results == 0:
+			return "", "ask", `{"question":"When is it due?"}`
+		}
+		return "I need the day.", "", ""
+	}
+	m := linkMac(t, newBrain(t, llm))
+	startWorker(t)
+
+	asked := m.hear(t, "/device/say", said("k-1", "File the report."), 60*time.Second)
+	if asked.last(stream.KindRunWaiting) == nil || asked.last(stream.KindRunFinished) != nil {
+		t.Fatalf("the stream held %v, want it to end asking", asked.kinds)
+	}
+	rest := m.hear(t, "/device/say", said("k-2", "on Friday"), 60*time.Second)
+	if done, _ := rest.last(stream.KindRunFinished).(stream.RunFinished); done.Output != finalAnswer {
+		t.Fatalf("after the answer: %+v in %v, want %q", done, rest.kinds, finalAnswer)
+	}
+	if again := m.hear(t, "/device/say", said("k-2", "on Friday"), 30*time.Second); !slices.Equal(again.kinds, rest.kinds) {
+		t.Errorf("the second time %v, want %v", again.kinds, rest.kinds)
+	}
+	if n := m.count(t, `SELECT count(*) FROM runs`); n != 1 {
+		t.Errorf("%d runs, want the one that asked", n)
+	}
+}
+
+// The agent that was asked hands the work to another in the same chat. What
+// the person hears is not over before that one has answered.
+func TestAPersonHearsTheAgentTheirWordsWereHandedTo(t *testing.T) {
+	llm := newScriptedLLM(t)
+	llm.script = func(request string, results int) (content, tool, args string) {
+		switch {
+		case strings.Contains(request, "triage handed this to you:"):
+			return finalAnswer, "", ""
+		case results == 0:
+			return "", "reply", `{"text":"@coder, why is it red?","hand_to":["coder"]}`
+		}
+		return "Coder has it.", "", ""
+	}
+	m := linkMac(t, newBrain(t, llm))
+	startWorker(t)
+
+	got := m.hear(t, "/device/say", said("k-1", "Why is the build red?"), 60*time.Second)
+	started, _ := got.last(stream.KindRunStarted).(stream.RunStarted)
+	done, _ := got.last(stream.KindRunFinished).(stream.RunFinished)
+	if started.Agent != "coder" || done.Output != finalAnswer {
+		t.Errorf("the last to answer was %q with %q in %v, want coder with %q", started.Agent, done.Output, got.kinds, finalAnswer)
+	}
+}
