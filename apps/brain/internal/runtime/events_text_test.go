@@ -68,6 +68,112 @@ func TestALongReplyIsWrittenInPiecesThatAddUp(t *testing.T) {
 	}
 }
 
+// Someone at their computer sees that it answers as it begins, and hears each
+// sentence as it ends; a step of a job is a line. None of them waits for the
+// clock. What is held is written before the next piece is taken, so once that
+// is, the first is there.
+func TestALiveRunsTextIsWrittenAsItBeginsAndAsEachLineOrSentenceEnds(t *testing.T) {
+	t.Parallel()
+	h := newHeldRun(t)
+
+	st := &stops{}
+	ch := make(chan agent.Event)
+	done := record(t.Context(), h.store, h.id, Lineage{Worker: worker, Live: true}, newSoftLines(maxTokens, 0, 0), true, nil, ch, nil, st.stop, nil)
+	said := ""
+	for _, piece := range []struct {
+		text string
+		once bool // whether it is written at once
+	}{
+		{"\n", false},
+		{"On", true},
+		{" it.", true},
+		{" Two", false},
+		{" things:\n", true},
+		{"first?", true},
+		{"step", false},
+		{"Then", true},
+		{" yes!", true},
+		{" ठीक है", false},
+		{"।", true},
+		{"好", false},
+		{"。", true},
+		{" کیا", false},
+		{"؟", true},
+		{"Open settings", false},
+		{"\n", true},
+		{"\n", false},
+		{"Next", false},
+		{"\n\n", true},
+	} {
+		if piece.text == "step" { // the next request, whose answer begins anew
+			ch <- agent.StepEvent{Step: 2}
+			continue
+		}
+		ch <- agent.TextEvent{Delta: piece.text}
+		said += piece.text
+		if !piece.once {
+			continue
+		}
+		ch <- agent.TextEvent{} // nothing, taken once the piece was dealt with
+		if got := strings.Join(texts(t, h), ""); got != said {
+			t.Errorf("after %q: %q is written, want %q", piece.text, got, said)
+		}
+	}
+	close(ch)
+	<-done
+	if got := strings.Join(texts(t, h), ""); got != said {
+		t.Errorf("texts = %q, want %q", got, said)
+	}
+}
+
+// However long it thinks first, its first word is no less the first.
+func TestALiveRunsFirstWordIsWrittenAtOnceAfterLongThoughts(t *testing.T) {
+	t.Parallel()
+	h := newHeldRun(t)
+
+	st := &stops{}
+	ch := make(chan agent.Event)
+	done := record(t.Context(), h.store, h.id, Lineage{Worker: worker, Live: true}, newSoftLines(maxTokens, 0, 0), true, nil, ch, nil, st.stop, nil)
+	ch <- agent.ReasoningEvent{Delta: strings.Repeat("Hm. ", textFlushBytes)}
+	ch <- agent.TextEvent{Delta: "Well"}
+	ch <- agent.TextEvent{} // nothing, taken once the piece was dealt with
+	if got := texts(t, h); len(got) != 1 || got[0] != "Well" {
+		t.Errorf("%q is written, want its first word", got)
+	}
+	close(ch)
+	<-done
+}
+
+// Nobody hears what it thinks, nor half a sentence, so both are still gathered:
+// a row for each piece would be rows for nothing.
+func TestALiveRunsThoughtsAndHalfSentencesAreGathered(t *testing.T) {
+	t.Parallel()
+
+	for kind, piece := range map[string]agent.Event{
+		kindReasoning: agent.ReasoningEvent{Delta: "Hm. "},
+		kindText:      agent.TextEvent{Delta: "and "},
+	} {
+		h := newHeldRun(t)
+		st := &stops{}
+		ch := make(chan agent.Event)
+		done := record(t.Context(), h.store, h.id, Lineage{Worker: worker, Live: true}, newSoftLines(maxTokens, 0, 0), true, nil, ch, nil, st.stop, nil)
+		for range 30 {
+			ch <- piece
+		}
+		close(ch)
+		<-done
+		n := 0
+		for _, e := range h.events(t) {
+			if e.Kind == kind {
+				n++
+			}
+		}
+		if n == 0 || n > 10 { // the clock may divide them, and nothing else
+			t.Errorf("30 pieces of %s are %d rows, want a few", kind, n)
+		}
+	}
+}
+
 // A model that pauses mid-sentence is still read as it writes.
 func TestTextHeldTooLongIsWrittenWithoutWaitingForMore(t *testing.T) {
 	t.Parallel()
@@ -75,7 +181,7 @@ func TestTextHeldTooLongIsWrittenWithoutWaitingForMore(t *testing.T) {
 
 	st := &stops{}
 	ch := make(chan agent.Event)
-	done := record(t.Context(), h.store, h.id, worker, newSoftLines(maxTokens, 0, 0), true, nil, ch, nil, st.stop, nil)
+	done := record(t.Context(), h.store, h.id, Lineage{Worker: worker}, newSoftLines(maxTokens, 0, 0), true, nil, ch, nil, st.stop, nil)
 	ch <- agent.TextEvent{Delta: "Thinking"}
 
 	deadline := time.Now().Add(5 * time.Second)
@@ -99,7 +205,7 @@ func TestANoteIsWrittenAfterTheTextBeforeIt(t *testing.T) {
 	st := &stops{}
 	ch := make(chan agent.Event)
 	notes := make(chan note)
-	done := record(t.Context(), h.store, h.id, worker, newSoftLines(maxTokens, 0, 0), true, nil, ch, notes, st.stop, nil)
+	done := record(t.Context(), h.store, h.id, Lineage{Worker: worker}, newSoftLines(maxTokens, 0, 0), true, nil, ch, notes, st.stop, nil)
 	ch <- agent.TextEvent{Delta: "Proposing"}
 	n := note{kind: "proposed", payload: map[string]any{}, done: make(chan noteWritten, 1)}
 	notes <- n
@@ -141,7 +247,7 @@ func TestASideAnswersUsageIsCountedButNeverEndsTheRun(t *testing.T) {
 		ch := make(chan agent.Event)
 		notes := make(chan note)
 		lines := newSoftLines(budget, 0, 2*minReserve)
-		done := record(t.Context(), h.store, h.id, worker, lines, false, nil, ch, notes, st.stop, nil)
+		done := record(t.Context(), h.store, h.id, Lineage{Worker: worker}, lines, false, nil, ch, notes, st.stop, nil)
 		n := note{usage: &agent.UsageEvent{Model: "test/model", Usage: agent.Usage{InputTokens: in}}, done: make(chan noteWritten, 1)}
 		notes <- n
 		d := <-n.done

@@ -172,7 +172,7 @@ apps/brain/
     roomwait.go        a workspace call the sandbox had no room for: the run's wait kept, the sweep making the room and queuing the root, or giving up after an hour
     delegate.go        delegate(agent, objective, output, boundaries, background?): the checks, then a child run (started under the lock, at most 4 in the background); one that waits reported as waiting; background a root's only, its schema derived from the delegate's
     background.go      a root's delegate in the background: run in a goroutine on the worker's life (refused without one), its end waking a root parked for it (Queries.WakeParked), its report read as a note and given back if it cannot be recorded
-    events.go          what a run does, as run_events, within its token budget; its text and reasoning, gathered
+    events.go          what a run does, as run_events, within its token budget; its text and reasoning, gathered, or written as each line ends where someone hears it (Lineage.Live)
     execute.go         one run: claim, heartbeat, run to the end, finish; a root woken with nothing new parks again quietly
     cancel_steers.go   the session store a run reads between steps: its steers, unless it is being cancelled, and a root's reports as notes (TakeNotes)
     transcript.go      where a run starts in its agent's transcript in the session, or resumes, and its open calls closed, a script's with its record
@@ -182,7 +182,7 @@ apps/brain/
     remember.go        a run's always memories in its system prompt, built every turn and never kept: its agent's and the team's, one cacheable block, then the person's (a run for them alone) or the conversation's, not cached
     hub.go             the hub: the built-in orchestrator, or the team's chosen agent, reaching every agent and its own tools
     builder.go         the builder: team(), find_mcp_servers(), list_mcp_tools() and propose(), nothing that writes; its prompt and its turns
-    job.go             the run queue, the sweep that takes over stale runs, expires unanswered requests and wakes a root whose background delegates were lost, the Enqueuer; Drain, the background delegates stopped and waited for as the worker stops
+    job.go             the run queue and the one for answers at someone's computer (LiveQueue), the sweep that takes over stale runs, expires unanswered requests and wakes a root whose background delegates were lost, the Enqueuer; Drain, the background delegates stopped and waited for as the worker stops
     narrow.go          a child built with fewer than its grants, for the outfitter
     plan.go            plan(items), the hub's checklist, each change a run event
     report.go          a child's answer, wrapped as data for the parent to read

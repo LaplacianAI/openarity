@@ -8184,7 +8184,7 @@ type ClientInterface interface {
 	// StopRunOnDeviceWithBody Stop a run in the device's person's chat
 	//
 	// Whichever of their devices began it. A queued or waiting run is over
-	// at once; one at work is asked to stop, and ends within 15 seconds.
+	// at once; one at work is asked to stop, and ends in about a second.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -8194,7 +8194,7 @@ type ClientInterface interface {
 	// StopRunOnDevice Stop a run in the device's person's chat
 	//
 	// Whichever of their devices began it. A queued or waiting run is over
-	// at once; one at work is asked to stop, and ends within 15 seconds.
+	// at once; one at work is asked to stop, and ends in about a second.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -11632,7 +11632,7 @@ func (c *Client) SayOnDevice(ctx context.Context, body SayOnDeviceJSONRequestBod
 // StopRunOnDeviceWithBody Stop a run in the device's person's chat
 //
 // Whichever of their devices began it. A queued or waiting run is over
-// at once; one at work is asked to stop, and ends within 15 seconds.
+// at once; one at work is asked to stop, and ends in about a second.
 //
 // Takes any type of body and a specified content type.
 //
@@ -11652,7 +11652,7 @@ func (c *Client) StopRunOnDeviceWithBody(ctx context.Context, contentType string
 // StopRunOnDevice Stop a run in the device's person's chat
 //
 // Whichever of their devices began it. A queued or waiting run is over
-// at once; one at work is asked to stop, and ends within 15 seconds.
+// at once; one at work is asked to stop, and ends in about a second.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -25263,7 +25263,7 @@ type ClientWithResponsesInterface interface {
 	// StopRunOnDeviceWithBodyWithResponse Stop a run in the device's person's chat
 	//
 	// Whichever of their devices began it. A queued or waiting run is over
-	// at once; one at work is asked to stop, and ends within 15 seconds.
+	// at once; one at work is asked to stop, and ends in about a second.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -25273,7 +25273,7 @@ type ClientWithResponsesInterface interface {
 	// StopRunOnDeviceWithResponse Stop a run in the device's person's chat
 	//
 	// Whichever of their devices began it. A queued or waiting run is over
-	// at once; one at work is asked to stop, and ends within 15 seconds.
+	// at once; one at work is asked to stop, and ends in about a second.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -36187,7 +36187,7 @@ func (c *ClientWithResponses) SayOnDeviceWithResponse(ctx context.Context, body 
 // StopRunOnDeviceWithBodyWithResponse Stop a run in the device's person's chat
 //
 // Whichever of their devices began it. A queued or waiting run is over
-// at once; one at work is asked to stop, and ends within 15 seconds.
+// at once; one at work is asked to stop, and ends in about a second.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -36203,7 +36203,7 @@ func (c *ClientWithResponses) StopRunOnDeviceWithBodyWithResponse(ctx context.Co
 // StopRunOnDeviceWithResponse Stop a run in the device's person's chat
 //
 // Whichever of their devices began it. A queued or waiting run is over
-// at once; one at work is asked to stop, and ends within 15 seconds.
+// at once; one at work is asked to stop, and ends in about a second.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
