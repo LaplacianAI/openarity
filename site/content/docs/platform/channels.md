@@ -894,8 +894,9 @@ used as a name, even when it is what the platform or their account gives for one
 was Raj who answered. A person who has an agent's name is `Ledger (person)` here
 too.
 
-An account's name is the one its owner chose with `oa whoami name`, else the one
-their sign-in gives. A provider set up without the `profile` scope gives none: see
+An account's name is the one its owner chose, with **Set your name** in the
+dashboard's account menu or `oa whoami name`, else the one their sign-in gives.
+A provider set up without the `profile` scope gives none: see
 [When the sign-in fails](../get-started/docker.md#when-the-sign-in-fails).
 
 In a Slack thread, the person asked need not name the agent back: their next

@@ -118,6 +118,11 @@ export function fetchWhoami(signal?: AbortSignal): Promise<Whoami> {
   return request<Whoami>("/whoami", signal ? { signal } : {});
 }
 
+/** Your own name; null goes back to the one your sign-in gives. */
+export function updateWhoami(name: string | null): Promise<Whoami> {
+  return request<Whoami>("/whoami", { method: "PATCH", body: { name } });
+}
+
 /* ------------------------------------------------------------------ teams */
 
 export function listTeams(cursor?: string | null): Promise<Page<Team>> {

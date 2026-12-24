@@ -664,6 +664,7 @@ describe("people", () => {
             user_id: "u1",
             created_at: STAMP,
             name: "Asha Menon",
+            channel_user: true,
             role: "admin",
             last_spoke_at: STAMP,
           },
@@ -672,6 +673,7 @@ describe("people", () => {
             user_id: "u2",
             created_at: STAMP,
             name: "Rahul Iyer",
+            channel_user: true,
             role: "member",
             last_spoke_at: null,
           },
@@ -850,7 +852,15 @@ describe("people, a page at a time", () => {
         failing ? { status: 500, text: "the queue is down" } : { body: { items: [waiter(1)] } },
       "GET /teams/{id}/channels/{channelID}/senders": {
         body: {
-          items: [{ sender_ref: "U01AA", user_id: "u1", created_at: STAMP, name: "Asha Menon" }],
+          items: [
+            {
+              sender_ref: "U01AA",
+              user_id: "u1",
+              created_at: STAMP,
+              name: "Asha Menon",
+              channel_user: true,
+            },
+          ],
         },
       },
     });
@@ -873,6 +883,7 @@ describe("who is let in, a page at a time", () => {
     user_id: `u${n}`,
     created_at: STAMP,
     name: `Let in ${n}`,
+    channel_user: true,
   });
   const quiet = {
     "GET /teams/{id}/members": { body: { items: [] } },
@@ -1151,7 +1162,15 @@ describe("a channel's page, read again", () => {
         ],
       },
       "GET /teams/{id}/channels/{channelID}/senders": {
-        items: [{ sender_ref: "U01AA", user_id: "u1", created_at: STAMP, name: "Asha Menon" }],
+        items: [
+          {
+            sender_ref: "U01AA",
+            user_id: "u1",
+            created_at: STAMP,
+            name: "Asha Menon",
+            channel_user: true,
+          },
+        ],
       },
     };
     let reads = 0;
@@ -1391,8 +1410,20 @@ describe("more of a channel's people, when they can't be read", () => {
     [
       "who is let in",
       "GET /teams/{id}/channels/{channelID}/senders",
-      { sender_ref: "L1", user_id: "u1", created_at: STAMP, name: "Let in one" },
-      { sender_ref: "L2", user_id: "u2", created_at: STAMP, name: "Let in two" },
+      {
+        sender_ref: "L1",
+        user_id: "u1",
+        created_at: STAMP,
+        name: "Let in one",
+        channel_user: true,
+      },
+      {
+        sender_ref: "L2",
+        user_id: "u2",
+        created_at: STAMP,
+        name: "Let in two",
+        channel_user: true,
+      },
       "Let in one",
       "Let in two",
     ],

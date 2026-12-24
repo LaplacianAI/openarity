@@ -54,6 +54,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Avatar, EmptyState, Mono, PageHeader } from "@/components/ui-bits";
+import { memberInFull, memberName } from "@/lib/members";
 import { ROLES } from "@/lib/roles";
 import { count } from "@/lib/runs";
 
@@ -240,16 +241,10 @@ function TeamSection({
               <TableRow key={m.user_id}>
                 <TableCell className="sm:w-full sm:max-w-0">
                   <div className="flex min-w-0 items-center gap-3">
-                    <Avatar name={m.email ?? m.name ?? m.subject} />
+                    <Avatar name={memberName(m)} />
                     <div className="min-w-0">
-                      <div className="truncate">{m.email ?? m.name ?? m.subject}</div>
-                      {m.channel_user ? (
-                        <span className="block text-xs text-muted-foreground">
-                          Let in from a channel; never logs in
-                        </span>
-                      ) : m.email ? (
-                        <Mono className="block truncate">{m.subject}</Mono>
-                      ) : null}
+                      <div className="truncate">{memberName(m)}</div>
+                      <UnderName member={m} />
                     </div>
                   </div>
                 </TableCell>
@@ -271,7 +266,7 @@ function TeamSection({
                       <Button
                         variant="ghost"
                         size="sm"
-                        aria-label={`Remove ${m.email ?? m.subject}`}
+                        aria-label={`Remove ${memberInFull(m)}`}
                         onClick={() => setRemoving(m)}
                       >
                         Remove
@@ -292,6 +287,21 @@ function TeamSection({
         </>
       ) : null}
     </section>
+  );
+}
+
+/**
+ * The line under a member's name says whose account it is, as anyone may take
+ * a teammate's name and roles are given here.
+ */
+function UnderName({ member: m }: { member: Member }) {
+  if (m.name && !m.channel_user && !m.email) {
+    return <Mono className="block truncate">{m.subject}</Mono>;
+  }
+  return (
+    <span className="block truncate text-xs text-muted-foreground">
+      {m.channel_user ? "Let in from a channel; never logs in" : m.name ? m.email : "No name yet"}
+    </span>
   );
 }
 
@@ -459,7 +469,7 @@ function RemoveMember({
     remove.reset();
     onClose();
   };
-  const who = member ? (member.email ?? member.subject) : "";
+  const who = member ? memberInFull(member) : "";
 
   return (
     <Dialog open={member !== null} onOpenChange={(o) => (o ? null : close())}>
@@ -578,7 +588,7 @@ function RoleMenu({ teamId, member }: { teamId: string; member: Member }) {
     onSuccess: (_, role) => {
       void qc.invalidateQueries({ queryKey: ["members", teamId] });
       void qc.invalidateQueries({ queryKey: peopleKey(teamId) });
-      toast.success(`${member.email ?? member.name ?? member.subject} is now ${role}`);
+      toast.success(`${memberInFull(member)} is now ${role}`);
     },
     onError: (err: Error) => toast.error(err.message),
   });
@@ -589,10 +599,7 @@ function RoleMenu({ teamId, member }: { teamId: string; member: Member }) {
       onValueChange={(role) => (role !== member.role ? change.mutate(role) : null)}
       disabled={change.isPending}
     >
-      <SelectTrigger
-        className="h-8 w-32 text-xs"
-        aria-label={`Role of ${member.email ?? member.name ?? member.subject}`}
-      >
+      <SelectTrigger className="h-8 w-32 text-xs" aria-label={`Role of ${memberInFull(member)}`}>
         <SelectValue />
       </SelectTrigger>
       <SelectContent>
