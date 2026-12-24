@@ -17,30 +17,35 @@ var errNotHeld = errors.New("the number is not connected here")
 
 // People is a group's members, but the account itself, each by the name the
 // linked device knows them by: one with none is in the group and has no name.
-// A group lists all of its members.
-func (a *Accounts) People(ctx context.Context, chat db.ClaimChatReadRow) ([]gateway.ChatPerson, bool, error) {
+// A group lists all of its members, and says what it is called.
+func (a *Accounts) People(ctx context.Context, chat db.ClaimChatReadRow) (gateway.ChatListing, error) {
 	c := a.conn(chat.ChannelID)
 	if c == nil {
-		return nil, false, errNotHeld
+		return gateway.ChatListing{}, errNotHeld
 	}
 	cli, dir := c.client(), c.directory()
 	if cli == nil || dir == nil {
-		return nil, false, errNotHeld
+		return gateway.ChatListing{}, errNotHeld
 	}
 	group, err := types.ParseJID(chat.ProviderRef)
 	if err != nil || group.Server != types.GroupServer {
-		return nil, false, errors.New("the chat is not a WhatsApp group")
+		return gateway.ChatListing{}, errors.New("the chat is not a WhatsApp group")
 	}
 	read, cancel := context.WithTimeout(ctx, a.groupReadFor)
 	defer cancel()
 	info, err := cli.GetGroupInfo(read, group)
 	if err != nil {
-		return nil, false, fmt.Errorf("reading the group's members: %w", err)
+		return gateway.ChatListing{}, fmt.Errorf("reading the group's members: %w", err)
 	}
 	if info == nil {
-		return nil, false, errors.New("WhatsApp answered with no group")
+		return gateway.ChatListing{}, errors.New("WhatsApp answered with no group")
 	}
-	return peopleOf(ctx, dir, info, c.selfUsers()), true, nil
+	return gateway.ChatListing{People: peopleOf(ctx, dir, info, c.selfUsers()), Everyone: true, Name: info.Name}, nil
+}
+
+// ChatName says nothing more: People gives the group's name.
+func (a *Accounts) ChatName(context.Context, db.ClaimChatReadRow) (string, error) {
+	return "", gateway.ErrCannot
 }
 
 // Person names nobody: People names everyone it can.

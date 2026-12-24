@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 	"strconv"
@@ -78,10 +79,20 @@ type source struct {
 	everyone bool
 	err      error
 	person   func(ref string) (ChatPerson, error)
+	// listed is what the list calls the chat, and called what asking says.
+	listed string
+	called func() (string, error)
 }
 
-func (s source) People(context.Context, db.ClaimChatReadRow) ([]ChatPerson, bool, error) {
-	return s.people, s.everyone, s.err
+func (s source) People(context.Context, db.ClaimChatReadRow) (ChatListing, error) {
+	return ChatListing{People: s.people, Everyone: s.everyone, Name: s.listed}, s.err
+}
+
+func (s source) ChatName(context.Context, db.ClaimChatReadRow) (string, error) {
+	if s.called == nil {
+		return "", ErrCannot
+	}
+	return s.called()
 }
 
 func (s source) Person(_ context.Context, _ db.ClaimChatReadRow, ref string) (ChatPerson, error) {
@@ -167,6 +178,67 @@ func TestAChatIsReadAndItsPeopleNamed(t *testing.T) {
 			}
 			if tc.named > 0 && (s.named[0].Name != "Raj U0" || s.named[0].Title != "Finance lead") {
 				t.Errorf("named %+v, want it on one line", s.named[0])
+			}
+			if (tc.logged == "") != (logs.Len() == 0) || !strings.Contains(logs.String(), tc.logged) {
+				t.Errorf("logged %q, want %q", logs.String(), tc.logged)
+			}
+		})
+	}
+}
+
+// A chat's name is kept with who is in it, on one line, from the list where it
+// says it. One that cannot be read costs the name alone; and only a read that
+// worked, or was refused for want of a scope, changes what is said to be
+// missing.
+func TestAChatIsNamedAndWhatItsAppLacksIsKept(t *testing.T) {
+	t.Parallel()
+	in := []ChatPerson{{Ref: "U0"}}
+	who := func(string) (ChatPerson, error) { return ChatPerson{Name: "Raj", Named: true}, nil }
+	says := func(name string, err error) func() (string, error) {
+		return func() (string, error) { return name, err }
+	}
+	lacks := &MissingScopes{Scopes: []string{"users:read"}, Said: errors.New("missing_scope")}
+	for name, tc := range map[string]struct {
+		from   source
+		notDue bool
+		// called is the name kept, "" for none; missing is what the app
+		// lacks, nil for as it was.
+		called  string
+		missing []string
+		wait    time.Duration
+		logged  string
+	}{
+		"asked":            {source{people: in, person: who, called: says("#finance", nil)}, false, "#finance", []string{}, chatReadEvery, ""},
+		"listed":           {source{people: in, person: who, listed: "Family\nchat", called: says("other", nil)}, false, "Family chat", []string{}, chatReadEvery, ""},
+		"very long":        {source{people: in, person: who, listed: strings.Repeat("x", 200)}, false, strings.Repeat("x", chatNameMax), []string{}, chatReadEvery, ""},
+		"not due":          {source{people: in, person: who, called: says("#finance", nil)}, true, "", []string{}, chatReadEvery, ""},
+		"no way to ask":    {source{people: in, person: who}, false, "", []string{}, chatReadEvery, ""},
+		"not told":         {source{people: in, person: who, called: says("", errors.New("not today"))}, false, "", []string{}, chatReadEvery, "not today"},
+		"a group message":  {source{err: fmt.Errorf("asking: %w", ErrGroupMessage)}, false, GroupMessage, []string{}, chatReadRetry, "does not say who is in"},
+		"the list refused": {source{err: fmt.Errorf("asking: %w", lacks), called: says("#finance", nil)}, false, "", []string{"users:read"}, chatReadRetry, "missing_scope"},
+		"naming refused": {source{people: in, called: says("#finance", nil), person: func(string) (ChatPerson, error) {
+			return ChatPerson{}, fmt.Errorf("asking: %w", lacks)
+		}}, false, "#finance", []string{"users:read"}, chatReadRetry, "missing_scope"},
+		"out of reach": {source{err: errors.New("no route")}, false, "", nil, chatReadRetry, "no route"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			chat := dueChat()
+			chat.NameDue = !tc.notDue
+			s := &readStore{due: []db.ClaimChatReadRow{chat}, toName: []string{"U0", "U1"}}
+			var logs bytes.Buffer
+			if _, err := NewChatReader(s, tc.from, nil, nil, slog.New(slog.NewTextHandler(&logs, nil))).ReadDue(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			end := s.finished[0]
+			if (end.Name != nil) != (tc.called != "") || end.Name != nil && *end.Name != tc.called {
+				t.Errorf("called %v, want %q", end.Name, tc.called)
+			}
+			if (end.MissingScopes == nil) != (tc.missing == nil) || !slices.Equal(end.MissingScopes, tc.missing) {
+				t.Errorf("missing %#v, want %#v", end.MissingScopes, tc.missing)
+			}
+			if end.WaitSeconds != tc.wait.Seconds() || len(s.unnamed) != 0 {
+				t.Errorf("read again in %v s, left %v unnamed; want %s and nobody", end.WaitSeconds, s.unnamed, tc.wait)
 			}
 			if (tc.logged == "") != (logs.Len() == 0) || !strings.Contains(logs.String(), tc.logged) {
 				t.Errorf("logged %q, want %q", logs.String(), tc.logged)

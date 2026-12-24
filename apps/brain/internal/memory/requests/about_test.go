@@ -100,7 +100,7 @@ func TestWhatIsSaidOfSomeoneIsKept(t *testing.T) {
 		t.Errorf("kept %+v", m)
 	}
 	asked := w.model.asked[0]
-	if asked.System[0].Text != aboutSystem || asked.OutputSchema != aboutSchema {
+	if asked.System[0].Text != aboutSystem(memory.DefaultMaxChars) || !strings.Contains(asked.System[0].Text, "At most 200 characters") || asked.OutputSchema != aboutSchema {
 		t.Error("the model was not asked by the rules for what is said of someone")
 	}
 	prompt := asked.Messages[0].Text()

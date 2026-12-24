@@ -154,6 +154,10 @@ func TestNoWayToReachSomeonePasses(t *testing.T) {
 	for text, ok := range map[string]bool{
 		"approves payouts over 5,000,000 €": true, "back from leave on 2027-01-04": true, "on leave 2026-12-24 to 2027-01-04": true,
 		"owns PROJ-12345 and room 4.12": true, "approves up to 1 500 000 000 €": true, "works 09:00 to 17:30": true, "back on 2026-12-24 10:30": true, "": true,
+		"approves up to 10 000 000 000 EUR": true, "approves up to EUR 10.000.000.000": true, "approves up to ₹ 1,00,00,00,000": true, "owns ticket 1234567890": true,
+		"owns invoice no. 1234567890": true, "looks after 7b2c1a90-1234-5678-9012-345678901234": true, "away 24.12.2026-04.01.2027": true, "away 24/12/2026 to 4/1/2027": true,
+		"call 0170/1234567": false, "call 98765\u201343210": false, "call 0170 123 4567, not 50 €": false, "dollars: call 9876543210": false,
+		"pays 50 € to 98765 43210": false, "away 24.12.2026, then 98765 43210": false,
 		"raj@acme.test": false, "call +49 170 1234567": false, "call +1 (415) 555-0100": false, "call 98765 43210": false,
 		"call 9876543210": false, "call (415) 555-0100": false, "call 415.555.0100": false,
 	} {

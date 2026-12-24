@@ -132,7 +132,7 @@ func (q *Queries) ForgetUserMemoryRequests(ctx context.Context, arg ForgetUserMe
 }
 
 const getMemory = `-- name: GetMemory :one
-SELECT id, team_id, scope, agent_id, session_id, user_id, text, always, valid_until, status, replaces, source, from_run_id, created_by, created_at, changed_by, changed_at, used_at, person_id FROM memories WHERE team_id = $1 AND id = $2
+SELECT id, team_id, scope, agent_id, session_id, user_id, text, always, valid_until, status, replaces, source, from_run_id, created_by, created_at, changed_by, changed_at, used_at, person_id, said_of_self FROM memories WHERE team_id = $1 AND id = $2
 `
 
 type GetMemoryParams struct {
@@ -163,6 +163,7 @@ func (q *Queries) GetMemory(ctx context.Context, arg GetMemoryParams) (Memory, e
 		&i.ChangedAt,
 		&i.UsedAt,
 		&i.PersonID,
+		&i.SaidOfSelf,
 	)
 	return i, err
 }
@@ -247,13 +248,16 @@ func (q *Queries) HoldChatPerson(ctx context.Context, arg HoldChatPersonParams) 
 const insertMemory = `-- name: InsertMemory :one
 INSERT INTO memories (
     team_id, scope, agent_id, session_id, user_id, person_id,
-    text, always, valid_until, replaces, source, from_run_id, created_by, changed_by
+    text, always, valid_until, replaces, source, from_run_id, created_by, changed_by, said_of_self
 ) VALUES (
     $1, $2, $3, $4, $5, $6,
     $7, $8, $9, $10,
-    $11, $12, $13, $13
+    $11, $12, $13, $13,
+    EXISTS (SELECT 1 FROM chat_people p JOIN chats c ON c.id = p.chat_id
+            JOIN channel_senders cs ON cs.channel_id = c.channel_id AND cs.sender_ref = p.sender_ref
+            WHERE p.id = $6::uuid AND cs.user_id = $13::uuid)
 )
-RETURNING id, team_id, scope, agent_id, session_id, user_id, text, always, valid_until, status, replaces, source, from_run_id, created_by, created_at, changed_by, changed_at, used_at, person_id
+RETURNING id, team_id, scope, agent_id, session_id, user_id, text, always, valid_until, status, replaces, source, from_run_id, created_by, created_at, changed_by, changed_at, used_at, person_id, said_of_self
 `
 
 type InsertMemoryParams struct {
@@ -272,6 +276,8 @@ type InsertMemoryParams struct {
 	CreatedBy  *uuid.UUID
 }
 
+// said_of_self is one about whoever said it: their account in the chat is let
+// in as created_by.
 func (q *Queries) InsertMemory(ctx context.Context, arg InsertMemoryParams) (Memory, error) {
 	row := q.db.QueryRow(ctx, insertMemory,
 		arg.TeamID,
@@ -309,12 +315,23 @@ func (q *Queries) InsertMemory(ctx context.Context, arg InsertMemoryParams) (Mem
 		&i.ChangedAt,
 		&i.UsedAt,
 		&i.PersonID,
+		&i.SaidOfSelf,
 	)
 	return i, err
 }
 
 const listAboutMemories = `-- name: ListAboutMemories :many
-SELECT m.id, m.team_id, m.scope, m.agent_id, m.session_id, m.user_id, m.text, m.always, m.valid_until, m.status, m.replaces, m.source, m.from_run_id, m.created_by, m.created_at, m.changed_by, m.changed_at, m.used_at, m.person_id, shown.name AS person, p.is_bot, c.id AS chat_id, c.provider_ref AS chat,
+WITH one AS (
+    SELECT k.channel_id, q.sender_ref FROM chat_people q JOIN chats k ON k.id = q.chat_id
+    WHERE q.id = $2::uuid AND k.team_id = $1::uuid
+), theirs AS (
+    SELECT one.channel_id, one.sender_ref FROM one
+    UNION
+    SELECT o.channel_id, o.sender_ref FROM one
+    JOIN channel_senders s ON s.channel_id = one.channel_id AND s.sender_ref = one.sender_ref
+    JOIN channel_senders o ON o.user_id = s.user_id
+)
+SELECT m.id, m.team_id, m.scope, m.agent_id, m.session_id, m.user_id, m.text, m.always, m.valid_until, m.status, m.replaces, m.source, m.from_run_id, m.created_by, m.created_at, m.changed_by, m.changed_at, m.used_at, m.person_id, m.said_of_self, shown.name AS person, p.is_bot, c.id AS chat_id, c.name AS chat,
        ch.id AS channel_id, ch.name AS channel, ch.provider,
        coalesce(account_name(w.name, w.issuer, w.subject), w.email, '')::text AS said_by,
        r.agent_name AS learned_by, r.session_id AS learned_in
@@ -328,9 +345,7 @@ LEFT JOIN users w ON w.id = m.created_by
 LEFT JOIN runs r ON r.id = m.from_run_id
 CROSS JOIN LATERAL (SELECT chat_name(p.name, p.sender_ref, u.name, u.issuer, u.subject)::text AS name) shown
 WHERE m.team_id = $1 AND m.scope = 'about'
-  AND ($2::uuid IS NULL OR (c.channel_id, p.sender_ref) IN (
-        SELECT k.channel_id, q.sender_ref FROM chat_people q JOIN chats k ON k.id = q.chat_id
-        WHERE q.id = $2::uuid AND k.team_id = $1))
+  AND ($2::uuid IS NULL OR (c.channel_id, p.sender_ref) IN (SELECT theirs.channel_id, theirs.sender_ref FROM theirs))
   AND m.status = ANY($3::text[])
   AND ($4::text IS NULL OR strpos(lower(m.text), lower($4::text)) > 0)
   AND (NOT $5::bool
@@ -365,8 +380,8 @@ type ListAboutMemoriesRow struct {
 }
 
 // What is known of people in the team's chats, newest first: of everyone, or
-// of the account one of them is, in each chat of its channel. With where it
-// is known, who said or wrote it, and the agent and conversation it was
+// of the one person someone in a chat is, as ListChatPeople has it. With where
+// it is known, who said or wrote it, and the agent and conversation it was
 // learned in.
 func (q *Queries) ListAboutMemories(ctx context.Context, arg ListAboutMemoriesParams) ([]ListAboutMemoriesRow, error) {
 	rows, err := q.db.Query(ctx, listAboutMemories,
@@ -406,6 +421,7 @@ func (q *Queries) ListAboutMemories(ctx context.Context, arg ListAboutMemoriesPa
 			&i.Memory.ChangedAt,
 			&i.Memory.UsedAt,
 			&i.Memory.PersonID,
+			&i.Memory.SaidOfSelf,
 			&i.Person,
 			&i.IsBot,
 			&i.ChatID,
@@ -490,7 +506,7 @@ func (q *Queries) ListChatSearchMemories(ctx context.Context, arg ListChatSearch
 }
 
 const listMemories = `-- name: ListMemories :many
-SELECT id, team_id, scope, agent_id, session_id, user_id, text, always, valid_until, status, replaces, source, from_run_id, created_by, created_at, changed_by, changed_at, used_at, person_id FROM memories
+SELECT id, team_id, scope, agent_id, session_id, user_id, text, always, valid_until, status, replaces, source, from_run_id, created_by, created_at, changed_by, changed_at, used_at, person_id, said_of_self FROM memories
 WHERE team_id = $1 AND scope = $2
   AND agent_id IS NOT DISTINCT FROM $3
   AND session_id IS NOT DISTINCT FROM $4
@@ -562,6 +578,7 @@ func (q *Queries) ListMemories(ctx context.Context, arg ListMemoriesParams) ([]M
 			&i.ChangedAt,
 			&i.UsedAt,
 			&i.PersonID,
+			&i.SaidOfSelf,
 		); err != nil {
 			return nil, err
 		}
@@ -688,7 +705,7 @@ func (q *Queries) ListPromptMemories(ctx context.Context, arg ListPromptMemories
 }
 
 const lockMemory = `-- name: LockMemory :one
-SELECT id, team_id, scope, agent_id, session_id, user_id, text, always, valid_until, status, replaces, source, from_run_id, created_by, created_at, changed_by, changed_at, used_at, person_id FROM memories WHERE team_id = $1 AND id = $2 FOR UPDATE
+SELECT id, team_id, scope, agent_id, session_id, user_id, text, always, valid_until, status, replaces, source, from_run_id, created_by, created_at, changed_by, changed_at, used_at, person_id, said_of_self FROM memories WHERE team_id = $1 AND id = $2 FOR UPDATE
 `
 
 type LockMemoryParams struct {
@@ -720,6 +737,7 @@ func (q *Queries) LockMemory(ctx context.Context, arg LockMemoryParams) (Memory,
 		&i.ChangedAt,
 		&i.UsedAt,
 		&i.PersonID,
+		&i.SaidOfSelf,
 	)
 	return i, err
 }
@@ -764,7 +782,7 @@ WITH RECURSIVE older AS (
     UNION
     SELECT m.id FROM memories m JOIN newer n ON m.replaces = n.id
 )
-SELECT id, team_id, scope, agent_id, session_id, user_id, text, always, valid_until, status, replaces, source, from_run_id, created_by, created_at, changed_by, changed_at, used_at, person_id FROM memories
+SELECT id, team_id, scope, agent_id, session_id, user_id, text, always, valid_until, status, replaces, source, from_run_id, created_by, created_at, changed_by, changed_at, used_at, person_id, said_of_self FROM memories
 WHERE memories.team_id = $1
   AND memories.id IN (SELECT older.id FROM older UNION SELECT newer.id FROM newer)
 ORDER BY memories.created_at DESC, memories.id DESC
@@ -807,6 +825,7 @@ func (q *Queries) MemoryHistory(ctx context.Context, arg MemoryHistoryParams) ([
 			&i.ChangedAt,
 			&i.UsedAt,
 			&i.PersonID,
+			&i.SaidOfSelf,
 		); err != nil {
 			return nil, err
 		}

@@ -122,10 +122,22 @@ func unlikeAWord(r rune) bool {
 }
 
 // phone is what a phone number is written as: a plus and its digits, or ten
-// digits or more in groups. A date and an amount are neither.
+// digits or more in groups. notPhone is what has as many digits and says what
+// it is: a date, an id, an amount with its currency, and a number after what it
+// numbers. Digits alone, and a range that reads as two groups of five, are
+// taken for a phone number: a line refused can be put another way, one kept
+// tells everyone in the chat.
 var (
-	phone = regexp.MustCompile(`\+\d[\d ().-]{6,}\d|\(?\b\d{2,5}\)?(?:[ .-]?\d{2,5}){2,4}\b`)
-	date  = regexp.MustCompile(`\b\d{4}-\d{2}-\d{2}\b`)
+	phone    = regexp.MustCompile(`\+\d[\d ()./\x{2010}-\x{2015}-]{6,}\d|\(?\b\d{2,5}\)?(?:[ ./\x{2010}-\x{2015}-]?\d{2,5}){2,4}\b`)
+	notPhone = regexp.MustCompile(`(?i)\b\d{4}([-./])\d{1,2}[-./]\d{1,2}\b|\b\d{1,2}[-./]\d{1,2}[-./]\d{4}\b` +
+		`|\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b` +
+		`|` + currency + `\s?` + amount + `|\b` + amount + `\s?` + currency +
+		`|\b(?:ticket|invoice|order|issue|contract|budget code|cost cent(?:re|er))s?\s(?:no\.?\s|number\s|id\s)?#?\d+\b`)
+)
+
+const (
+	currency = `(?:[$€£¥₹]|\b(?:EUR|USD|GBP|INR|JPY|CHF|AUD|CAD|SGD|AED|euros?|dollars?|pounds?|rupees?)\b)`
+	amount   = `\d+(?:[ .,]\d+)*`
 )
 
 // ScreenAbout is Screen for what is said of someone in a chat, which also
@@ -138,7 +150,7 @@ func ScreenAbout(text string, maxChars int, correction bool) error {
 	if names.HoldsEmail(text) {
 		return refuse(Invalid, "it holds an email address, and what is known of someone holds no way to reach them")
 	}
-	for _, m := range phone.FindAllString(date.ReplaceAllString(text, " "), -1) {
+	for _, m := range phone.FindAllString(notPhone.ReplaceAllString(text, " "), -1) {
 		if strings.HasPrefix(m, "+") || digitsIn(m) >= 10 {
 			return refuse(Invalid, "it holds what looks like a phone number, and what is known of someone holds no way to reach them")
 		}

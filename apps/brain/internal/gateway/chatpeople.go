@@ -24,8 +24,10 @@ const (
 	// chatPeopleCap is the most people kept of one chat, so a stream of new
 	// names cannot fill the table.
 	chatPeopleCap = 1000
-	// chatTitleMax is the most of a job title kept, in characters.
+	// chatTitleMax is the most of a job title kept, and chatNameMax of a
+	// chat's name, in characters.
 	chatTitleMax = 200
+	chatNameMax  = 128
 	// chatsPerPass is how many chats one pass reads, each of another
 	// channel, and lookupsPerPass how many accounts it asks about in one: a
 	// minute's worth of the platform's rate, the rest a minute later.
@@ -56,9 +58,10 @@ type ChatReadStore interface {
 
 // PeopleSource is a platform asked who is in a chat (Chats), or the process
 // that holds its connection. People may list accounts it does not name; then
-// Person says who one is.
+// Person says who one is. It may not name the chat; then ChatName does.
 type PeopleSource interface {
-	People(ctx context.Context, chat db.ClaimChatReadRow) (people []ChatPerson, everyone bool, err error)
+	People(ctx context.Context, chat db.ClaimChatReadRow) (ChatListing, error)
+	ChatName(ctx context.Context, chat db.ClaimChatReadRow) (string, error)
 	Person(ctx context.Context, chat db.ClaimChatReadRow, ref string) (ChatPerson, error)
 }
 
@@ -142,31 +145,70 @@ func (r *ChatReader) read(ctx context.Context, chat db.ClaimChatReadRow) (end db
 		}
 	}()
 
-	people, everyone, err := r.source.People(ctx, chat)
-	if err == nil && len(people) == 0 {
+	list, err := r.source.People(ctx, chat)
+	if err == nil && len(list.People) == 0 {
 		// A bot asks of a chat it is in: nobody is no answer, and taken for
 		// one it would have everyone leave.
 		err = errors.New("the platform listed nobody")
 	}
 	if err != nil {
-		r.failed(ctx, chat, err)
-		return end
+		if errors.Is(err, ErrGroupMessage) {
+			end.Name, end.MissingScopes = chatNamed(GroupMessage), []string{}
+		}
+		return r.refused(ctx, chat, end, err)
 	}
-	if err := r.store.SaveChatMembers(ctx, membersOf(chat.ID, people, everyone)); err != nil {
-		r.failed(ctx, chat, err)
-		return end
+	if err := r.store.SaveChatMembers(ctx, membersOf(chat.ID, list.People, list.Everyone)); err != nil {
+		return r.refused(ctx, chat, end, err)
 	}
-	end.Everyone = pgtype.Bool{Bool: everyone, Valid: true}
+	end.Everyone = pgtype.Bool{Bool: list.Everyone, Valid: true}
+	if chat.NameDue {
+		end.Name = chatNamed(r.called(ctx, chat, list.Name))
+	}
 
 	more, err := r.name(ctx, chat)
-	switch {
-	case err != nil:
-		r.failed(ctx, chat, err)
-	case more:
+	if err != nil {
+		return r.refused(ctx, chat, end, err)
+	}
+	end.MissingScopes = []string{}
+	if more {
 		end.Wanted, end.WaitSeconds = true, 0
-	default:
+	} else {
 		end.WaitSeconds = chatReadEvery.Seconds()
 	}
+	return end
+}
+
+// called is what the platform calls the chat: listed, what it said with who is
+// there, or else asked for. One that will not say costs the name alone.
+func (r *ChatReader) called(ctx context.Context, chat db.ClaimChatReadRow, listed string) string {
+	if listed != "" {
+		return listed
+	}
+	name, err := r.source.ChatName(ctx, chat)
+	if err != nil && !errors.Is(err, ErrCannot) {
+		r.logger.WarnContext(ctx, "gateway: what a chat is called could not be read; asked again with who is in it",
+			"chat", chat.ID, "channel", chat.ChannelID, "err", err)
+	}
+	return name
+}
+
+// chatNamed is a chat's name as it is kept, on one line; null, which keeps the
+// one it had, for none.
+func chatNamed(raw string) *string {
+	name := names.CutName(names.Shown(raw), chatNameMax)
+	if name == "" {
+		return nil
+	}
+	return &name
+}
+
+// refused is end for a read that failed with err: what the app must be given
+// is kept when that is why, so a person can be told.
+func (r *ChatReader) refused(ctx context.Context, chat db.ClaimChatReadRow, end db.FinishChatReadParams, err error) db.FinishChatReadParams {
+	if missing := (*MissingScopes)(nil); errors.As(err, &missing) {
+		end.MissingScopes = missing.Scopes
+	}
+	r.failed(ctx, chat, err)
 	return end
 }
 
@@ -189,7 +231,7 @@ func (r *ChatReader) name(ctx context.Context, chat db.ClaimChatReadRow) (more b
 			return false, nil
 		}
 		if err != nil {
-			if ctx.Err() != nil || errors.Is(err, ErrRateLimited) {
+			if missing := (*MissingScopes)(nil); ctx.Err() != nil || errors.Is(err, ErrRateLimited) || errors.As(err, &missing) {
 				// Nothing to do with this account.
 				return false, err
 			}

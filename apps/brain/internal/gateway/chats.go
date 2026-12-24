@@ -264,25 +264,26 @@ func (c *Chats) InChat(ctx context.Context, team, channel, bot uuid.UUID, provid
 }
 
 // People is who is in a chat, as the platform tells the bot that last worked
-// there, and whether that is everyone.
-func (c *Chats) People(ctx context.Context, chat db.ClaimChatReadRow) ([]ChatPerson, bool, error) {
+// there.
+func (c *Chats) People(ctx context.Context, chat db.ClaimChatReadRow) (ChatListing, error) {
 	l, ok := c.reg.people[chat.Provider]
 	if !ok {
-		return nil, false, ErrCannot
+		return ChatListing{}, ErrCannot
 	}
 	creds, err := c.chatCredentials(ctx, chat)
 	if err != nil {
-		return nil, false, err
+		return ChatListing{}, err
 	}
 	req, err := l.PeopleRequest(creds, chat.ProviderRef)
 	if err != nil {
-		return nil, false, err
+		return ChatListing{}, err
 	}
 	body, err := c.ask(ctx, chat.ChannelID, req)
 	if err != nil {
-		return nil, false, err
+		return ChatListing{}, err
 	}
-	return l.People(body)
+	people, everyone, err := l.People(body)
+	return ChatListing{People: people, Everyone: everyone}, err
 }
 
 // Person is who one account in a chat is, as the platform says.
@@ -304,6 +305,27 @@ func (c *Chats) Person(ctx context.Context, chat db.ClaimChatReadRow, ref string
 		return ChatPerson{}, err
 	}
 	return a.Person(body)
+}
+
+// ChatName is what the platform calls a chat, as a bot in it is told.
+func (c *Chats) ChatName(ctx context.Context, chat db.ClaimChatReadRow) (string, error) {
+	a, ok := c.reg.chatNames[chat.Provider]
+	if !ok {
+		return "", ErrCannot
+	}
+	creds, err := c.chatCredentials(ctx, chat)
+	if err != nil {
+		return "", err
+	}
+	req, err := a.ChatNameRequest(creds, chat.ProviderRef)
+	if err != nil {
+		return "", err
+	}
+	body, err := c.ask(ctx, chat.ChannelID, req)
+	if err != nil {
+		return "", err
+	}
+	return a.ChatName(body)
 }
 
 func (c *Chats) chatCredentials(ctx context.Context, chat db.ClaimChatReadRow) (Credentials, error) {

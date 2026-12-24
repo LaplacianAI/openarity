@@ -654,6 +654,12 @@ func TestAHandoverToAnAgentAtWorkSteersOrWakesIt(t *testing.T) {
 			if n := w.count(t, "agent_steers"); n != 1 {
 				t.Errorf("%d steers, want the post given to ledger's run", n)
 			}
+			// Both run on: only ledger's now reads another agent's words.
+			for run, want := range map[uuid.UUID]bool{ledger: true, w.run: false} {
+				if handed, err := w.store.RunWasHandedTo(t.Context(), run); err != nil || handed != want {
+					t.Errorf("run %s was handed to: %t, %v; want %t", run, handed, err, want)
+				}
+			}
 			if c.state == "woken" && (len(got.resumed) != 1 || got.resumed[0] != ledger) {
 				t.Errorf("resumed %v, want ledger's parked run", got.resumed)
 			}

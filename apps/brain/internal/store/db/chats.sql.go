@@ -80,7 +80,8 @@ WHERE c.channel_id = $1::uuid AND c.provider_ref = $2::text
                                          AND lower(b.bot_ref) IN (lower(p.sender_ref), lower(p.mention_ref)))
 ORDER BY (cs.user_id IS NOT NULL) DESC, (p.title <> '' OR EXISTS (
              SELECT 1 FROM memories m WHERE m.person_id = p.id AND m.status = 'active'
-               AND (m.valid_until IS NULL OR m.valid_until >= (now() AT TIME ZONE 'UTC')::date))) DESC, lower(shown.name), p.sender_ref
+               AND (m.valid_until IS NULL OR m.valid_until >= (now() AT TIME ZONE 'UTC')::date)
+               AND NOT EXISTS (SELECT 1 FROM team_settings ts WHERE ts.team_id = c.team_id AND NOT ts.memory))) DESC, lower(shown.name), p.sender_ref
 LIMIT $3
 `
 
@@ -212,7 +213,8 @@ WHERE ch.id = chats.channel_id AND chats.id = (
     ORDER BY c.next_read, c.id
     LIMIT 1
     FOR UPDATE OF c SKIP LOCKED)
-RETURNING chats.id, chats.team_id, chats.channel_id, chats.provider_ref, chats.bot_id, ch.provider
+RETURNING chats.id, chats.team_id, chats.channel_id, chats.provider_ref, chats.bot_id, ch.provider,
+          (chats.name = '' OR chats.read_at IS NULL OR chats.read_at < now() - interval '12 hours')::bool AS name_due
 `
 
 type ClaimChatReadParams struct {
@@ -228,11 +230,14 @@ type ClaimChatReadRow struct {
 	ProviderRef string
 	BotID       *uuid.UUID
 	Provider    string
+	NameDue     bool
 }
 
 // The next chat to read, taken by one reader for ten minutes. skip is the
 // channels this pass read already: one chat of an account at a time keeps
 // within its platform's rate. channels, when given, are the only ones read.
+// Its name is asked too (name_due) once a day, however many passes naming its
+// people takes.
 func (q *Queries) ClaimChatRead(ctx context.Context, arg ClaimChatReadParams) (ClaimChatReadRow, error) {
 	row := q.db.QueryRow(ctx, claimChatRead, arg.Providers, arg.Skip, arg.Channels)
 	var i ClaimChatReadRow
@@ -243,6 +248,7 @@ func (q *Queries) ClaimChatRead(ctx context.Context, arg ClaimChatReadParams) (C
 		&i.ProviderRef,
 		&i.BotID,
 		&i.Provider,
+		&i.NameDue,
 	)
 	return i, err
 }
@@ -251,25 +257,33 @@ const finishChatRead = `-- name: FinishChatRead :exec
 UPDATE chats
 SET wanted = $1::bool, next_read = now() + make_interval(secs => $2::float8),
     read_at = CASE WHEN $3::bool IS NULL THEN read_at ELSE now() END,
-    read_all = coalesce($3::bool, read_all)
-WHERE id = $4::uuid
+    read_all = coalesce($3::bool, read_all),
+    name = coalesce($4::text, name),
+    missing_scopes = coalesce($5::text[], missing_scopes)
+WHERE id = $6::uuid
 `
 
 type FinishChatReadParams struct {
-	Wanted      bool
-	WaitSeconds float64
-	Everyone    pgtype.Bool
-	ID          uuid.UUID
+	Wanted        bool
+	WaitSeconds   float64
+	Everyone      pgtype.Bool
+	Name          *string
+	MissingScopes []string
+	ID            uuid.UUID
 }
 
 // A read that ended: when the chat may be read again, and whether that is
 // wanted already, as one with people still to name is. everyone is null for
-// a read that listed nobody.
+// a read that listed nobody, name for one that did not learn what the chat is
+// called, and missing_scopes for one that failed for another reason: what was
+// known stays.
 func (q *Queries) FinishChatRead(ctx context.Context, arg FinishChatReadParams) error {
 	_, err := q.db.Exec(ctx, finishChatRead,
 		arg.Wanted,
 		arg.WaitSeconds,
 		arg.Everyone,
+		arg.Name,
+		arg.MissingScopes,
 		arg.ID,
 	)
 	return err
@@ -303,11 +317,10 @@ func (q *Queries) ForgetLeftPeople(ctx context.Context) (int64, error) {
 }
 
 const knownOfPeople = `-- name: KnownOfPeople :many
-SELECT p.id AS person_id, m.text, coalesce(m.created_by = cs.user_id, false)::bool AS own
+SELECT p.id AS person_id, m.text, m.said_of_self AS own
 FROM memories m
 JOIN chat_people p ON p.id = m.person_id
 JOIN chats c ON c.id = p.chat_id
-LEFT JOIN channel_senders cs ON cs.channel_id = c.channel_id AND cs.sender_ref = p.sender_ref
 WHERE m.person_id = ANY($1::uuid[]) AND m.status = 'active'
   AND (m.valid_until IS NULL OR m.valid_until >= (now() AT TIME ZONE 'UTC')::date)
   AND NOT EXISTS (SELECT 1 FROM team_settings ts WHERE ts.team_id = c.team_id AND NOT ts.memory)
@@ -356,6 +369,118 @@ type LeaveChatPersonUnnamedParams struct {
 func (q *Queries) LeaveChatPersonUnnamed(ctx context.Context, arg LeaveChatPersonUnnamedParams) error {
 	_, err := q.db.Exec(ctx, leaveChatPersonUnnamed, arg.ChatID, arg.SenderRef)
 	return err
+}
+
+const listChatPeople = `-- name: ListChatPeople :many
+WITH one AS (
+    SELECT k.channel_id, q.sender_ref FROM chat_people q JOIN chats k ON k.id = q.chat_id
+    WHERE q.id = $2::uuid AND k.team_id = $1::uuid
+), theirs AS (
+    SELECT one.channel_id, one.sender_ref FROM one
+    UNION
+    SELECT o.channel_id, o.sender_ref FROM one
+    JOIN channel_senders s ON s.channel_id = one.channel_id AND s.sender_ref = one.sender_ref
+    JOIN channel_senders o ON o.user_id = s.user_id
+)
+SELECT p.id, cs.user_id, shown.name, lower(shown.name)::text AS sort_name, p.title, p.is_bot, p.wrote_at, (p.left_at IS NOT NULL)::bool AS has_left,
+       c.id AS chat_id, c.name AS chat, ch.id AS channel_id, ch.name AS channel, ch.provider,
+       (SELECT f.id FROM chats k JOIN chat_people f ON f.chat_id = k.id
+        WHERE k.channel_id = c.channel_id AND f.sender_ref = p.sender_ref
+        ORDER BY f.created_at, f.id LIMIT 1)::uuid AS first_id
+FROM chats c
+JOIN channels ch ON ch.id = c.channel_id
+JOIN chat_people p ON p.chat_id = c.id
+LEFT JOIN channel_senders cs ON cs.channel_id = c.channel_id AND cs.sender_ref = p.sender_ref
+LEFT JOIN users u ON u.id = cs.user_id
+CROSS JOIN LATERAL (SELECT chat_name(p.name, p.sender_ref, u.name, u.issuer, u.subject)::text AS name) shown
+WHERE c.team_id = $1::uuid AND shown.name <> ''
+  AND NOT EXISTS (SELECT 1 FROM bots b WHERE b.channel_id = c.channel_id
+                                         AND lower(b.bot_ref) IN (lower(p.sender_ref), lower(p.mention_ref)))
+  AND ($2::uuid IS NULL OR (c.channel_id, p.sender_ref) IN (SELECT theirs.channel_id, theirs.sender_ref FROM theirs))
+  -- The name shown is one of the two, and working out which is the slow part.
+  AND ($3::text = '' OR strpos(lower(p.name), lower($3::text)) > 0
+       OR strpos(lower(u.name), lower($3::text)) > 0)
+  AND ($3::text = '' OR strpos(lower(shown.name), lower($3::text)) > 0)
+  AND (NOT $4::bool
+       OR (lower(shown.name), p.id) > ($5::text, $6::uuid))
+ORDER BY lower(shown.name), p.id
+LIMIT $7
+`
+
+type ListChatPeopleParams struct {
+	TeamID    uuid.UUID
+	PersonID  *uuid.UUID
+	Q         string
+	UseCursor bool
+	AfterName string
+	AfterID   uuid.UUID
+	PageSize  int32
+}
+
+type ListChatPeopleRow struct {
+	ID        uuid.UUID
+	UserID    *uuid.UUID
+	Name      string
+	SortName  string
+	Title     string
+	IsBot     bool
+	WroteAt   *time.Time
+	HasLeft   bool
+	ChatID    uuid.UUID
+	Chat      string
+	ChannelID uuid.UUID
+	Channel   string
+	Provider  string
+	FirstID   uuid.UUID
+}
+
+// Those in the team's chats, one row a chat they are in, by name: of all, or
+// of the one person someone in a chat is (their account in each chat of its
+// channel, and the other accounts let in as the same user). Only those with a
+// name, and never the channel's own bots. first_id is the same on every row of
+// one account, to tell two people of one name apart without saying what their
+// account is: on WhatsApp it can be a phone number.
+func (q *Queries) ListChatPeople(ctx context.Context, arg ListChatPeopleParams) ([]ListChatPeopleRow, error) {
+	rows, err := q.db.Query(ctx, listChatPeople,
+		arg.TeamID,
+		arg.PersonID,
+		arg.Q,
+		arg.UseCursor,
+		arg.AfterName,
+		arg.AfterID,
+		arg.PageSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListChatPeopleRow
+	for rows.Next() {
+		var i ListChatPeopleRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			&i.Name,
+			&i.SortName,
+			&i.Title,
+			&i.IsBot,
+			&i.WroteAt,
+			&i.HasLeft,
+			&i.ChatID,
+			&i.Chat,
+			&i.ChannelID,
+			&i.Channel,
+			&i.Provider,
+			&i.FirstID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const nameChatPerson = `-- name: NameChatPerson :exec

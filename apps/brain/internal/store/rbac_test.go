@@ -576,6 +576,8 @@ func TestTheRouteMappingIsWhatWeIntend(t *testing.T) {
 		// A team's people carry their accounts, phone numbers among them:
 		// read as a channel's senders are.
 		"GET /teams/{id}/people": "team channel:read",
+		// Which chats there are and who is in them is what conversations say.
+		"GET /teams/{id}/chats/people": "team session:read_all",
 
 		// Reading is `member`, unlike the sender routes above. A session is
 		// the conversation the team is already having in the provider — the

@@ -56,6 +56,9 @@ const (
 	manyAgents
 	onePerson
 	manyPeople
+	// unread is a name past the most one post has looked up, which may be
+	// anyone's.
+	unread
 )
 
 // mention is how a name is written in a post on this channel when it is one
@@ -71,7 +74,7 @@ func (d *decider) mention(t target) string {
 		return d.ho.Mention(m)
 	case onePerson:
 		return d.ho.Mention(t.who.person.mention(t.name))
-	case nobody, manyAgents, manyPeople:
+	case nobody, manyAgents, manyPeople, unread:
 	}
 	return ""
 }
@@ -109,12 +112,15 @@ func (p *person) mention(name string) OutMention {
 }
 
 // nameReader finds who a post's names are, each read once however often the
-// post writes it, and the team's agents at most once.
+// post writes it, MaxMentionNames of them at most, and the team's agents at
+// most once.
 type nameReader struct {
 	q       HandoverReads
 	c       db.HandoverContextRow
 	channel uuid.UUID
 	found   map[string]*named
+	// read is how many names were looked up.
+	read int
 	// chat is the chat the conversation is in, "" for none, and people who
 	// is in it, read for the first name that is no agent's.
 	chat       string
@@ -138,8 +144,7 @@ func chatOf(reg Registry, c db.HandoverContextRow) string {
 // handTo is a post's hand_to and who each is, each agent and person once by
 // whichever of its names came first: the first MaxHandTo to decide, the rest,
 // which are only mentioned, and how many names were empty. One that names
-// nobody is once too, however it is spelled. Past MaxMentionNames a name is not
-// looked up: a post that lists hundreds is refused them without as many reads.
+// nobody is once too, however it is spelled.
 func (r *nameReader) handTo(ctx context.Context, written []string) (hand, past []target, empty int, err error) {
 	seen, agents, people, unknown := map[string]bool{}, map[uuid.UUID]bool{}, map[string]bool{}, map[string]bool{}
 	for _, w := range written {
@@ -152,11 +157,6 @@ func (r *nameReader) handTo(ctx context.Context, written []string) (hand, past [
 			continue
 		}
 		seen[t.key()] = true
-		if len(seen) > MaxMentionNames {
-			t.who = &named{}
-			past = append(past, t)
-			continue
-		}
 		if t.who, err = r.lookup(ctx, t.called); err != nil {
 			return nil, nil, 0, err
 		}
@@ -176,7 +176,7 @@ func (r *nameReader) handTo(ctx context.Context, written []string) (hand, past [
 				continue
 			}
 			people[t.who.person.ref] = true
-		case nobody, manyAgents, manyPeople:
+		case nobody, manyAgents, manyPeople, unread:
 			reads := names.ReadName(t.name) + t.mark
 			if unknown[reads] {
 				continue
@@ -195,11 +195,16 @@ func (r *nameReader) handTo(ctx context.Context, written []string) (hand, past [
 // lookup is who c is: one of the run's team, with its bot on the channel, else
 // someone in the chat. An agent wins over a person of its name. A name marked
 // as a person's or a bot's is an agent's only when the mark is part of the
-// agent's own name, which no new one's is.
+// agent's own name, which no new one's is. Past MaxMentionNames it is unread:
+// a post that lists hundreds, in hand_to or in its text, costs no more reads.
 func (r *nameReader) lookup(ctx context.Context, c called) (*named, error) {
 	if n, ok := r.found[c.key()]; ok {
 		return n, nil
 	}
+	if r.read == MaxMentionNames {
+		return &named{kind: unread}, nil
+	}
+	r.read++
 	n, err := r.agent(ctx, c)
 	if err != nil {
 		return nil, fmt.Errorf("find agent %q: %w", c.name, err)

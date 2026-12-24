@@ -920,6 +920,10 @@ once a day:
 | Telegram | the group's administrators, bots included |
 | WhatsApp | the group's members the linked phone knows by name; never shown by number |
 
+What the platform calls the chat ("#finance") is read with them, so that a
+person can tell one from another in `oa memory list <team> --about <name>`; only
+those who may read every conversation are shown it.
+
 So the first message in a new chat may know only its writer, and one a few
 minutes later everyone. A group message on Slack also needs `mpim:read` to be
 read. A read that fails is logged as `who is in a chat could not be read`, and
@@ -945,8 +949,8 @@ any of the chat's bots while the chain is at work, or with
 is asked to stop (one at work stops within 15 seconds), a hand-over not yet
 taken up is called off, and the chat is told who stopped it, by the name they
 go by ("Stopped by Priya: 2 runs in this chain were asked to stop; nothing
-more will be handed over."; "someone in the team" when they have none set,
-never their email). A chain whose agent has finished but
+more will be handed over."; "someone in the team" when there is no name that
+can be shown, never their email). A chain whose agent has finished but
 whose hand-over is still on its way can be stopped too. A stop that could
 not ask every run says so ("1 run in this chain could not be asked to stop
 (say stop again to retry)"), and `stop` sent again asks only the runs left.

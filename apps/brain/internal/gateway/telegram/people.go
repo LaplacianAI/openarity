@@ -63,3 +63,34 @@ func (provider) People(body []byte) ([]gateway.ChatPerson, bool, error) {
 	}
 	return out, false, nil
 }
+
+type oneChat struct {
+	ChatID int64 `json:"chat_id"`
+}
+
+// ChatNameRequest asks about a group: getChat.
+func (provider) ChatNameRequest(creds gateway.Credentials, chat string) (gateway.OutboundRequest, error) {
+	token := creds.Get(KeyBotToken)
+	if token == "" {
+		return gateway.OutboundRequest{}, errors.New("telegram: no bot token")
+	}
+	id, _, err := target(chat)
+	if err != nil {
+		return gateway.OutboundRequest{}, err
+	}
+	return call(token, "getChat", oneChat{ChatID: id})
+}
+
+// ChatName reads getChat's answer: the group's title.
+func (provider) ChatName(body []byte) (string, error) {
+	var a struct {
+		OK     bool `json:"ok"`
+		Result struct {
+			Title string `json:"title"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(body, &a); err != nil || !a.OK || a.Result.Title == "" {
+		return "", errors.New("telegram's answer could not be read")
+	}
+	return a.Result.Title, nil
+}

@@ -1559,6 +1559,54 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
 
+  /teams/{id}/chats/people:
+    parameters:
+      - $ref: "#/components/parameters/TeamID"
+    get:
+      operationId: listChatPeople
+      tags: [channels]
+      summary: List who is in the team's chats
+      description: |
+        Requires `session:read_all` in this team: which chats there are, and
+        who is in them, is what their conversations say. Everyone known to be,
+        or to have been, in a Slack channel or group message, a Telegram group
+        or a WhatsApp group an agent works in, let in or not, other bots
+        included and the channel's own left out. By name, one entry for each
+        chat someone is in.
+
+        `q` matches the name anywhere in it, in any case. `person` keeps one
+        person: the account that `person_id` is, in each chat of its channel,
+        and the other accounts let in as the same user.
+
+        A `person_id` is what a memory about someone takes, and is in one chat.
+        No account is given, as on WhatsApp it can be a phone number:
+        `account_id` tells two people of one name apart.
+      parameters:
+        - $ref: "#/components/parameters/Query"
+        - name: person
+          in: query
+          schema:
+            type: string
+            format: uuid
+          description: Only this person, by the `person_id` of any of their entries
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: A page of who is in chats, by name
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChatPersonPage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
   /teams/{id}/channels/{channelID}/devices:
     parameters:
       - $ref: "#/components/parameters/TeamID"
@@ -4292,8 +4340,8 @@ paths:
         `status` asks for others.
 
         `scope=about` is what agents learned of people and other bots in the
-        team's chats, everyone's; `about` narrows it to one account, in every
-        chat of its channel. Each carries `about`: who, where, and who said
+        team's chats, everyone's; `about` narrows it to one person, in every
+        chat they are in. Each carries `about`: who, where, and who said
         it. It requires `session:read_all`, as it says what was said there.
 
         A person's own memory is never listed
@@ -4322,8 +4370,8 @@ paths:
         - name: about
           in: query
           description: |
-            Someone in one of the team's chats: the `person_id` of a memory
-            about them. Not with `agent` or `session`.
+            Someone in one of the team's chats: a `person_id`, from
+            `/chats/people` or a memory about them. Not with `agent` or `session`.
           schema:
             type: string
             format: uuid
@@ -8261,6 +8309,67 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Person"
+        next_cursor:
+          type: string
+          description: Absent on the last page
+
+    ChatPerson:
+      type: object
+      required: [person_id, account_id, name, title, bot, left, chat_id, channel_id, channel, provider]
+      properties:
+        person_id:
+          type: string
+          format: uuid
+          description: This person in this chat, which a memory about them names
+        account_id:
+          type: string
+          format: uuid
+          description: The same in every chat one account is in, and not the account itself
+        user_id:
+          type: string
+          format: uuid
+          nullable: true
+          description: Who they were let in as; null for someone not let in
+        name:
+          type: string
+          description: The name they go by in the chat, else their account's
+        title:
+          type: string
+          description: Their job title, as the platform says; empty for none
+        bot:
+          type: boolean
+          description: Another company's bot, rather than a person
+        last_wrote_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: When they last wrote there, to the hour; null when they have not
+        left:
+          type: boolean
+          description: They are no longer in the chat, so nothing more is written of them there
+        chat_id:
+          type: string
+          format: uuid
+        chat:
+          type: string
+          nullable: true
+          description: What the platform calls the chat, such as "#finance"; null until it is read, which is within a day of an agent working there
+        channel_id:
+          type: string
+          format: uuid
+        channel:
+          type: string
+        provider:
+          type: string
+
+    ChatPersonPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ChatPerson"
         next_cursor:
           type: string
           description: Absent on the last page
@@ -12331,7 +12440,7 @@ components:
       description: |
         Who a memory is about, and where. Only in a list of memories about
         people.
-      required: [person, bot, chat_id, chat, channel_id, channel, provider, said_by]
+      required: [person, bot, chat_id, channel_id, channel, provider, said_by]
       properties:
         person:
           type: string
@@ -12344,7 +12453,8 @@ components:
           format: uuid
         chat:
           type: string
-          description: The chat, as its platform names it to a program, such as a Slack channel's id.
+          nullable: true
+          description: What the platform calls the chat, such as "#finance"; null until it is read.
         channel_id:
           type: string
           format: uuid

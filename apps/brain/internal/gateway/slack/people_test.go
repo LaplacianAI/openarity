@@ -20,8 +20,8 @@ func TestSlackSaysWhoIsInAChannel(t *testing.T) {
 	if err != nil || !strings.HasSuffix(req.URL, "/conversations.members") || string(req.Body) != "channel=C0FINANCE&limit=200" {
 		t.Errorf("request = %s %s, %v", req.URL, req.Body, err)
 	}
-	if err := req.Accepted(200, []byte(`{"ok":false,"error":"missing_scope","needed":"mpim:read"}`)); err == nil || !strings.Contains(err.Error(), "mpim:read") {
-		t.Errorf("a refusal reads %v, want the scope named", err)
+	if req.Accepted != nil {
+		t.Error("a refusal is read by the poster, which cannot tell what the app lacks")
 	}
 	if _, err := p.PeopleRequest(creds, "../x"); err == nil {
 		t.Error("asked about no channel")
@@ -32,6 +32,58 @@ func TestSlackSaysWhoIsInAChannel(t *testing.T) {
 	}
 	if _, everyone, _ := p.People([]byte(`{"ok":true,"members":["U01"],"response_metadata":{"next_cursor":"x"}}`)); everyone {
 		t.Error("a first page of more was taken for everyone")
+	}
+}
+
+// A refusal for want of a scope says every one the app still lacks, whichever
+// Slack asked for. An app that has them all asked of a group message.
+func TestSlackSaysWhatTheAppLacks(t *testing.T) {
+	t.Parallel()
+	p := provider{}
+	for name, tc := range map[string]struct {
+		body  string
+		lacks []string
+		group bool
+	}{
+		"has none of them":    {`"error":"missing_scope","needed":"channels:read","provided":"chat:write,app_mentions:read"`, []string{"channels:read", "groups:read", "users:read"}, false},
+		"has some":            {`"error":"missing_scope","needed":"groups:read","provided":"chat:write,channels:read"`, []string{"groups:read", "users:read"}, false},
+		"says only the need":  {`"error":"missing_scope","needed":"users:read"`, []string{"users:read"}, false},
+		"has them all":        {`"error":"missing_scope","needed":"channels:read,groups:read,mpim:read,im:read","provided":"channels:read, groups:read, users:read"`, nil, true},
+		"needs something new": {`"error":"missing_scope","needed":"team:read","provided":"channels:read,groups:read,users:read"`, nil, false},
+		"another refusal":     {`"error":"channel_not_found","provided":"chat:write"`, nil, false},
+	} {
+		body := []byte(`{"ok":false,` + tc.body + `}`)
+		_, _, listed := p.People(body)
+		_, who := p.Person(body)
+		for _, err := range []error{listed, who} {
+			var lacks *gateway.MissingScopes
+			if err == nil || errors.As(err, &lacks) != (tc.lacks != nil) || lacks != nil && !slices.Equal(lacks.Scopes, tc.lacks) {
+				t.Errorf("%s: %v, want it to lack %v", name, err, tc.lacks)
+			}
+			if errors.Is(err, gateway.ErrGroupMessage) != tc.group {
+				t.Errorf("%s: %v, want a group message: %t", name, err, tc.group)
+			}
+		}
+	}
+}
+
+func TestSlackSaysWhatAChannelIsCalled(t *testing.T) {
+	t.Parallel()
+	p := provider{}
+	req, err := p.ChatNameRequest(gateway.Credentials{KeyBotToken: "xoxb-1"}, "C0FINANCE")
+	if err != nil || !strings.HasSuffix(req.URL, "/conversations.info") || string(req.Body) != "channel=C0FINANCE" || req.Accepted != nil {
+		t.Errorf("request = %s %s, %v", req.URL, req.Body, err)
+	}
+	for body, want := range map[string]string{
+		`{"ok":true,"channel":{"name":"finance","is_member":true}}`:                "#finance",
+		`{"ok":true,"channel":{"name":"old","is_archived":true}}`:                  "#old",
+		`{"ok":true,"channel":{"name":"mpdm-raj--priya--scout-1","is_mpim":true}}`: gateway.GroupMessage,
+		`{"ok":true,"channel":{}}`:                                                 "",
+		`{"ok":false,"error":"missing_scope","needed":"channels:read"}`:            "",
+	} {
+		if got, err := p.ChatName([]byte(body)); got != want || (err == nil) != (want != "") {
+			t.Errorf("ChatName(%s) = %q, %v; want %q", body, got, err, want)
+		}
 	}
 }
 

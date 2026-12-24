@@ -203,16 +203,18 @@ type ChannelSender struct {
 }
 
 type Chat struct {
-	ID          uuid.UUID
-	TeamID      uuid.UUID
-	ChannelID   uuid.UUID
-	ProviderRef string
-	BotID       *uuid.UUID
-	Wanted      bool
-	NextRead    time.Time
-	ReadAt      *time.Time
-	ReadAll     bool
-	CreatedAt   time.Time
+	ID            uuid.UUID
+	TeamID        uuid.UUID
+	ChannelID     uuid.UUID
+	ProviderRef   string
+	BotID         *uuid.UUID
+	Wanted        bool
+	NextRead      time.Time
+	ReadAt        *time.Time
+	ReadAll       bool
+	CreatedAt     time.Time
+	Name          string
+	MissingScopes []string
 }
 
 type ChatPerson struct {
@@ -577,6 +579,7 @@ type Memory struct {
 	ChangedAt  time.Time
 	UsedAt     *time.Time
 	PersonID   *uuid.UUID
+	SaidOfSelf bool
 }
 
 type MemoryEmbedding struct {
