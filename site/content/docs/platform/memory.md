@@ -191,12 +191,13 @@ know whom to ask.
 - **It gives no rights.** "Raj approves payouts" lets Raj approve nothing.
 - **What happened once, health, family, pay, opinions of someone and ways to reach
   them are refused.** An email address and a phone number the brain refuses itself.
-  Ten digits or more with only signs and spaces between them are taken for a phone
-  number, unless they are a date or times, a number in groups of three by commas, an
-  amount in groups of three (or lakhs and crores) beside its currency, or the number
-  of a ticket or an invoice in one unbroken run. The rest is the sorting model's
-  judgement, which can be wrong, so look at what is kept: `oa memory list <team>
-  --about Raj` lists it with who said it and where, and
+  Ten digits or more with only signs and spaces between them, or eight after a plus,
+  are taken for a phone number. Dates, times, a UTC offset, IP addresses and ids are
+  not counted, and three things are let through: a number in groups of three by
+  commas, an amount in groups of three (or lakhs and crores) beside its currency, and
+  the number of a ticket or an invoice in one unbroken run. The rest is the sorting
+  model's judgement, which can be wrong, so look at what is kept: `oa memory list
+  <team> --about Raj` lists it with who said it and where, and
   `GET /teams/{id}/memories?scope=about` everyone's.
 - **What a person wrote stays:** an agent never changes or drops it. An agent's own
   lines it may update, or drop when told they are wrong.

@@ -161,7 +161,7 @@ func TestWhatWasSaidOfOneselfIsWhenItWasAsked(t *testing.T) {
 			w.sort(t, own)
 			var marked []string
 			w.scan(t, &marked, `SELECT array_agg(text) FROM memories WHERE person_id = $1 AND said_of_self`, w.tom.person)
-			if len(w.known(t, w.tom)) != 2 || fmt.Sprint(marked) != "[looks after the printers]" {
+			if fmt.Sprint(w.known(t, w.tom)) != "[works mornings looks after the printers]" || fmt.Sprint(marked) != "[looks after the printers]" {
 				t.Errorf("known %q, marked as theirs %q; want both, and only what they said", w.known(t, w.tom), marked)
 			}
 		})

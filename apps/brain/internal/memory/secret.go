@@ -125,21 +125,28 @@ func unlikeAWord(r rune) bool {
 
 // A phone number is ten digits or more, or eight after a plus, however they are
 // set apart: a line is read as its runs of digits, each as long as nothing but
-// signs and spaces is between two of them. A letter, a currency, and what
-// separates the items of a list (", " or ";") end a run. One that long is let
-// through only when all of it says what else it is (notPhone): a line refused
-// can be put another way, one kept tells everyone in the chat.
+// signs and spaces is between two of them. A letter, a currency, a "#", and what
+// separates the items of a list (", " or ";") end a run. A word that is a date,
+// a time or the like is left out first (named), so the digits on each side of
+// one are still counted together. A run that long is let through only when all
+// of it says what else it is (notPhone): a line refused can be put another way,
+// one kept tells everyone in the chat.
 var (
-	digitRun = regexp.MustCompile(`(?:\+ ?)?\d(?:(?:,|[^\p{L}\d,;\p{Sc}]{1,4})?\d)*`)
-	// dateOrID is a word that is a date, its year first or last, two of them, or
-	// an id. It ends a run; a date with more digits against it is part of one.
-	dateOrID = regexp.MustCompile(`(?i)^\D*(?:` + date + `(?:[-/]` + date + `)?|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\D*$`)
+	digitRun = regexp.MustCompile(`(?:\+[^\p{L}\d]{0,3})?\d(?:(?:,|[^\p{L}\d,;#\p{Sc}]+)?\d)*`)
+
+	// named is a date, two of them, or days up to one; times; a time zone's
+	// offset; the address of a machine; or an id.
+	named = regexp.MustCompile(`(?i)^\D*(?:` +
+		`(?:` + day + `(?:\.(?:` + month + `\.)?|/` + month + `)?-)?` + date + `(?:[-/]` + date + `)?` +
+		`|` + clock + `(?:[-,/]` + clock + `)*|` + dotted + `-` + dotted +
+		`|` + octet + `(?:\.` + octet + `){3}(?:/\d{1,2}|:\d{1,5})?` +
+		`|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\D*$` +
+		`|^\(?(?:UTC|GMT)[+-](?:0?\d|1[0-4])\D*$`)
 
 	// amount is in groups of three, or of two and a last three as lakhs are, or
 	// a range of those; count is in groups of three by commas.
 	amount = regexp.MustCompile(`^` + grouped + `(?: ?- ?` + grouped + `)?$`)
 	count  = regexp.MustCompile(`^[1-9]\d{0,2}(?:,\d{3})+$`)
-	times  = regexp.MustCompile(`^` + clock + `(?:[^\d:]{1,4}` + clock + `)*$`)
 	whole  = regexp.MustCompile(`^\d+$`)
 
 	moneyBefore = regexp.MustCompile(`(?i)(?:\p{Sc}|\b` + currency + `) ?$`)
@@ -150,26 +157,28 @@ var (
 const (
 	currency = `(?:EUR|USD|GBP|INR|JPY|CHF|AUD|CAD|SGD|AED|euros?|dollars?|pounds?|rupees?)`
 	grouped  = `(?:[1-9]\d{0,2}(?:(?: \d{3})+(?:[.,]\d{1,2})?|(?:\.\d{3})+(?:,\d{1,2})?|(?:,\d{3})+(?:\.\d{1,2})?)|[1-9]\d?(?:,\d{2})+,\d{3}(?:\.\d{1,2})?)`
-	clock    = `(?:[01]?\d|2[0-3]):[0-5]\d`
 
-	year = `(?:19|20)\d\d`
-	part = `(?:0?[1-9]|[12]\d|3[01])`
-	date = `(?:` + year + `(?:-` + part + `-|\.` + part + `\.|/` + part + `/)` + part + `|` +
-		part + `(?:-` + part + `-|\.` + part + `\.|/` + part + `/)` + year + `)`
+	// A time with a dot is only taken for one on the quarter hour, as two
+	// digits, a dot and two more are part of many a phone number.
+	hour   = `(?:[01]?\d|2[0-3])`
+	clock  = hour + `:[0-5]\d`
+	dotted = hour + `\.(?:00|15|30|45)`
+	octet  = `(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)`
+
+	// The first two parts of a date are in either order, a day or a month.
+	year  = `(?:19|20)\d\d`
+	month = `(?:0?[1-9]|1[0-2])`
+	day   = `(?:0?[1-9]|[12]\d|3[01])`
+	date  = `(?:` + year + `(?:-` + day + `-|\.` + day + `\.|/` + day + `/)` + day + `|` +
+		day + `(?:-` + day + `-|\.` + day + `\.|/` + day + `/)` + year + `)`
 )
 
 // holdsPhone is whether a text has a phone number in it.
 func holdsPhone(text string) bool {
-	words := plain(text)
-	for i, w := range words {
-		if dateOrID.MatchString(w) {
-			words[i] = "x"
-		}
-	}
-	text = strings.Join(words, " ")
+	text = strings.Join(slices.DeleteFunc(plain(text), named.MatchString), " ")
 	for _, at := range digitRun.FindAllStringIndex(text, -1) {
 		run := text[at[0]:at[1]]
-		if plus := strings.Index(run, "+"); plus >= 0 && digitsIn(run[plus:]) >= 8 {
+		if plus := strings.Index(run, "+"); plus >= 0 && digitsIn(run[plus:]) >= 8 && !thousandsMore(run) {
 			return true
 		}
 		if digitsIn(run) >= 10 && !notPhone(text[:at[0]], run, text[at[1]:]) {
@@ -179,10 +188,15 @@ func holdsPhone(text string) bool {
 	return false
 }
 
-// notPhone is whether a run of digits is, as a whole, a count, times, an amount
-// beside its currency, or a ticket's or an invoice's number.
+// thousandsMore is whether a run is so many thousand more, as "+12,000,000" is.
+func thousandsMore(run string) bool {
+	return strings.HasSuffix(run, ",000") && count.MatchString(strings.TrimPrefix(run, "+"))
+}
+
+// notPhone is whether a run of digits is, as a whole, a count, an amount beside
+// its currency, or a ticket's or an invoice's number.
 func notPhone(before, run, after string) bool {
-	return count.MatchString(run) || times.MatchString(run) ||
+	return count.MatchString(run) ||
 		amount.MatchString(run) && (moneyBefore.MatchString(before) || moneyAfter.MatchString(after)) ||
 		whole.MatchString(run) && numbers.MatchString(before)
 }
