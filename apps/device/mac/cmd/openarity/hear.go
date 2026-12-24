@@ -75,10 +75,11 @@ func (s *screen) follow(ctx context.Context, open func(after int64) agents.Heard
 }
 
 // put asks the person about one request, and writes what comes of their answer.
-// One whose time is over, as while this Mac was asleep, is only told of.
+// One whose time is over, as while this Mac was asleep, is only told of. What
+// became of it the dashboard knows: they may have answered there in time.
 func (s *screen) put(ctx context.Context, a request) error {
 	if !a.ExpiresAt.IsZero() && time.Now().After(a.ExpiresAt) {
-		s.line(a.who, "asked for a yes to "+clean(a.Tool)+", and got none in time.")
+		s.line(a.who, "asked for a yes to "+clean(a.Tool)+". The time to answer is over: what became of it is on the dashboard.")
 		s.short = true
 		return nil
 	}

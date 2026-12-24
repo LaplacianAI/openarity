@@ -576,7 +576,7 @@ func TestListeningGoesOnUntilTheyStopIt(t *testing.T) {
 func TestARequestWhoseTimeIsOverIsOnlyToldOf(t *testing.T) {
 	const question = "coder  May I? merge\n       yes or no: "
 	for left, want := range map[time.Duration]string{
-		-time.Second: "coder  asked for a yes to merge, and got none in time.\n",
+		-time.Second: "coder  asked for a yes to merge. The time to answer is over: what became of it is on the dashboard.\n",
 		time.Hour:    question + "coder  Merged.\n",
 	} {
 		s := newTeam(t)
