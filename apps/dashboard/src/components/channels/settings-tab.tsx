@@ -25,7 +25,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Mono } from "@/components/ui-bits";
-import { DASHBOARD, hasBots, hookAddress, SLACK, TELEGRAM } from "@/lib/channels";
+import { DASHBOARD, DEVICE, hasBots, hookAddress, SLACK, TELEGRAM } from "@/lib/channels";
 
 const WRITE = "channel:write";
 
@@ -152,9 +152,7 @@ export function SettingsTab({
             <div className="min-w-0 flex-1">
               <p className="text-sm font-medium">Disconnect {channel.name}</p>
               <p className="text-xs text-muted-foreground">
-                {bots
-                  ? "Removes its bots and their tokens, and tells each platform to stop posting. Its chats stay readable."
-                  : "Its signing secret goes with it, and its webhooks stop being accepted. Its chats stay readable."}
+                {whatGoes(channel.provider)} Its chats stay readable.
               </p>
             </div>
             {canWrite ? (
@@ -167,6 +165,14 @@ export function SettingsTab({
       </div>
     </div>
   );
+}
+
+/** What goes with a channel that is disconnected, in a line. */
+function whatGoes(provider: string): string {
+  if (provider === DEVICE) return "Signs out every computer linked to it, for good.";
+  return hasBots(provider)
+    ? "Removes its bots and their tokens, and tells each platform to stop posting."
+    : "Its signing secret goes with it, and its webhooks stop being accepted.";
 }
 
 /**
@@ -410,9 +416,9 @@ function DeleteChannel({
           <DialogHeader>
             <DialogTitle>Disconnect {channel.name}?</DialogTitle>
             <DialogDescription>
-              Its bots and secrets are deleted with it, and the platform's webhooks stop being
-              accepted. Its chats stay readable. Connecting it again means new addresses and new
-              secrets.
+              {channel.provider === DEVICE
+                ? "Every computer linked to it is signed out for good. Its chats stay readable. Turned on again, everyone links theirs again."
+                : "Its bots and secrets are deleted with it, and the platform's webhooks stop being accepted. Its chats stay readable. Connecting it again means new addresses and new secrets."}
             </DialogDescription>
           </DialogHeader>
           {remove.isError ? (

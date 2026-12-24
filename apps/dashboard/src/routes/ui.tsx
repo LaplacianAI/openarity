@@ -274,7 +274,9 @@ function UiLayout() {
   const completingLogin = pathname.startsWith("/ui/callback");
   // The states gallery is reviewed without a brain, so it has no shell to
   // fetch for. Outside a dev build its route renders a bare "Not found".
-  const bare = completingLogin || pathname.startsWith("/ui/_gallery");
+  // Linking a computer is one press on a page of its own, which the app opens
+  // in a new tab: it asks for the sign-in itself, and says what it is for.
+  const bare = completingLogin || pathname === "/ui/link" || pathname.startsWith("/ui/_gallery");
 
   // Everything else needs a token. Rendering the shell first and letting each
   // screen 401 on its own would show five simultaneous failures and none of

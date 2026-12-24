@@ -37,7 +37,7 @@ export default defineConfig({
     // screen is judged against; changeOrigin lets an HTTPS brain behind a
     // proxy route the request by its own host name.
     proxy: Object.fromEntries(
-      ["/auth", "/teams", "/users", "/whoami"].map((path) => [
+      ["/auth", "/me", "/teams", "/users", "/whoami"].map((path) => [
         path,
         { target: brain, changeOrigin: true },
       ]),

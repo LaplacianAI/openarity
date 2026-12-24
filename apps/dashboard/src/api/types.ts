@@ -30,6 +30,14 @@ export type Team = {
   purge_at?: string;
 };
 
+/** GET /whoami, as far as the dashboard reads it: who is signed in, and the teams they are a member of. */
+export type Whoami = {
+  id: string;
+  subject: string;
+  email?: string;
+  teams: { id: string; name: string; role: string }[];
+};
+
 /** GET /teams/{id}/members. There is no nested user object and no join date. */
 export type Member = {
   user_id: string;
@@ -166,6 +174,28 @@ export type UpdateChannelRequest = {
   /** Another agent of the team to answer it: its bot's, or a custom channel's default. */
   agent_id?: string;
 };
+
+/** The system a linked device runs. */
+export type DevicePlatform = "macos" | "windows" | "linux" | "ios" | "android";
+
+/** An agent to call on the team's app: its word, or null for the one that goes by its own name and hears what is for nobody else. */
+export type DeviceBot = { id: string; agent: string; word: string | null };
+
+/** The app's channel of one of the caller's teams, from GET /me/device-channels. */
+export type DeviceChannel = {
+  id: string;
+  name: string;
+  team: { id: string; name: string };
+  /** Whether the caller's role in the team lets them link a device to it. */
+  may_link: boolean;
+  bots: DeviceBot[];
+};
+
+/** Linking the device the caller is at. challenge is the SHA-256 of a secret the app keeps. */
+export type LinkDeviceRequest = { name: string; platform: DevicePlatform; challenge: string };
+
+/** What the app trades for its key, once and within a minute. */
+export type DevicePass = { id: string; pass: string; expires_at: string };
 
 /**
  * POST /teams/{id}/channels. Leave `signing_secret` out and the brain

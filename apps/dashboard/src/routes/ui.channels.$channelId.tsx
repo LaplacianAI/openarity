@@ -19,7 +19,7 @@ import { ReadOnlyNote } from "@/components/registry-bits";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { EmptyState } from "@/components/ui-bits";
-import { DASHBOARD, hasBots, providerName } from "@/lib/channels";
+import { hasBots, onlyMembers, providerName } from "@/lib/channels";
 import { count } from "@/lib/runs";
 
 const TABS = ["bots", "people", "chats", "settings"] as const;
@@ -43,13 +43,14 @@ const WRITE = "channel:write";
 /**
  * The tabs a channel has, in order: bots first where it has them. A channel
  * without bots opens on its settings, which hold what answers it. The
- * dashboard's has no People: who writes there is a member who signed in,
- * never a sender someone lets in.
+ * dashboard's and the app's have no People: who writes there is a member who
+ * signed in, never a sender someone lets in.
  */
 export function tabsOf(provider: string): Tab[] {
-  if (hasBots(provider)) return ["bots", "people", "chats", "settings"];
-  if (provider === DASHBOARD) return ["settings", "chats"];
-  return ["settings", "chats", "people"];
+  const tabs: Tab[] = hasBots(provider)
+    ? ["bots", "people", "chats", "settings"]
+    : ["settings", "chats", "people"];
+  return onlyMembers(provider) ? tabs.filter((t) => t !== "people") : tabs;
 }
 
 const TAB_WORDS: Record<Tab, string> = {
