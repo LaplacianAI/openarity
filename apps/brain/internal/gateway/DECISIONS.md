@@ -693,16 +693,27 @@ every channel has.
   the rest as they were. It is looked up on every call and at every read of an
   open stream, so signing out takes hold at once.
 - **A lost computer's orders do not go on, however far they got.** What stops
-  is each run that took words said on it (`message_asks.consumed_by`), and the
-  chain such a run handed its work on in, with what is still on its way
-  (`StopSignedOutDevice`). A run is found by what it read and not by the
-  message that began it: a follow-up has none, and one begun at a desk may
-  have been given orders from the lost computer since. It is looked for until
+  is each run at work in its person's chat that carries on work of one that
+  took words said on it (`StopSignedOutDevice`). A run is found by what it read
+  (`message_asks.consumed_by`) and not by the message that began it: a
+  follow-up has none, and one begun at a desk may have been given orders from
+  the lost computer since. Which runs carry on whose work is one rule, `came_of`
+  in SQL, which the end of an answer and a late hand-over ask too: a run's
+  chain, and each chain that handed it work while it was at work already. Such
+  a run is stopped, whatever else it was for: the chat is one person's own, and
+  what it has read cannot be taken back out of it. It is looked for until
   nothing new turns up, as a run that ends may start another, and again once
   words are stored, as a sign-out just before could not see them. A hand-over
   written too late for all that is refused at its delivery
   (`FromSignedOutDevice`). A column on `runs` was the other way: each query
   that starts a run would have had to carry it on.
+- **A yes pressed on a lost computer stays given.** The run it let go on was
+  asked for elsewhere, and by the time the computer is missed the call it
+  allowed has been made. A typed "yes 7K2F" is words, and does stop its run.
+- **A hand-over names the run that reads it** (`PassHandoversOn`). One steered
+  into a run that ended first is the next run's, which begins with it. The
+  steer is written in the transaction that settles the hand-over, so the two
+  bear one time, and a text both hold in full need not be compared.
 - **A pass goes through the browser, the key never does.** The address a
   browser hands the app stays in its history, and another program may have
   claimed it. So what goes that way is a pass: good once, for a minute, and
@@ -740,6 +751,14 @@ every channel has.
   Coder, …", "Ask Coder to …". Anywhere in the sentence, as on WhatsApp, would
   call the coder for "send this to the coder": a voice has no `@` to set a
   name apart with.
+- **What calls nobody goes on with whom they are talking** (`DeviceTalksWith`).
+  Found by talking to it: Coder asked "To staging or to production?", and "to
+  staging" went to the agent that hears whatever calls nobody. A person answers
+  whoever spoke last, and says a name to turn to someone else, so the one bot
+  with no word is called by its agent's name. It is whoever they last said
+  something to, read by it or not, or who last asked or answered, for five
+  minutes, a guess until people use it. The same words sent again go to whoever
+  had them (`DeviceMessageAsked`).
 - **An answer is read every half second, a quiet chat every five.** Every
   linked computer keeps a quiet stream open for what comes unasked, a
   schedule's answer or a late one, which is in no hurry.

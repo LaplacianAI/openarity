@@ -62,6 +62,28 @@ CREATE FUNCTION read_live(provider text) RETURNS boolean
 LANGUAGE sql IMMUTABLE PARALLEL SAFE
 AS $$ SELECT provider IN ('dashboard', 'device') $$;
 
+-- The top-level runs whose work a top-level run carries on, itself among them:
+-- those of its chain, and those of each chain that handed it work while it was
+-- at work already, which is no chain of its own. Such a hand-over names the
+-- run it was sent to, or the next one, where that ended before it read it
+-- (PassHandoversOn).
+CREATE FUNCTION came_of(run uuid) RETURNS SETOF uuid
+LANGUAGE sql STABLE AS $$
+    WITH RECURSIVE came AS (
+        SELECT r.id, r.chain_id FROM runs r WHERE r.id = run
+        UNION
+        SELECT b.id, b.chain_id
+        FROM came
+        CROSS JOIN LATERAL (
+            SELECT came.chain_id AS id
+            UNION ALL
+            SELECT h.chain_id FROM handovers h WHERE h.run_id = came.id AND h.state IN ('steered', 'woken')
+        ) chain
+        JOIN runs b ON b.chain_id = chain.id AND b.parent_run_id IS NULL
+    )
+    SELECT id FROM came
+$$;
+
 -- The device a message was said on; NULL is every other way in. Its column
 -- is new, so every row is NULL and there is nothing for the key to check.
 ALTER TABLE messages
@@ -78,5 +100,6 @@ ALTER TABLE messages DROP COLUMN device_id;
 DELETE FROM channels WHERE provider = 'device';
 
 DROP FUNCTION read_live(text);
+DROP FUNCTION came_of(uuid);
 DROP INDEX channels_team_device_key;
 DROP TABLE devices;

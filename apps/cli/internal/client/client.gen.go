@@ -3471,8 +3471,9 @@ type CreateChannelRequest struct {
 	// with a letter or digit in it; only where `can_trigger_word`.
 	//
 	// In the team's app (`device`) it is the name people say. It calls the
-	// agent only among the first three words said (`Coder, …`), and what
-	// calls nobody goes to the bot with no word, of which there is one.
+	// agent only among the first three words said (`Coder, …`). The bot with
+	// no word, of which there is one, goes by its agent's name, and hears
+	// what is for nobody else.
 	//
 	//
 	// Examples: @Fduv
@@ -3727,7 +3728,7 @@ type DeviceBot struct {
 	Agent string             `json:"agent" yaml:"agent"`
 	ID    openapi_types.UUID `json:"id" yaml:"id"`
 
-	// Word What people call it by; null is the one that hears whatever calls nobody
+	// Word What people call it by; null is the one that goes by `agent`, and hears what is for nobody else
 	Word string `json:"word" yaml:"word"`
 }
 
@@ -6643,8 +6644,9 @@ type ToolNote struct {
 // with a letter or digit in it; only where `can_trigger_word`.
 //
 // In the team's app (`device`) it is the name people say. It calls the
-// agent only among the first three words said (`Coder, …`), and what
-// calls nobody goes to the bot with no word, of which there is one.
+// agent only among the first three words said (`Coder, …`). The bot with
+// no word, of which there is one, goes by its agent's name, and hears
+// what is for nobody else.
 //
 // Examples: @Fduv
 type TriggerWord = string
@@ -7978,8 +7980,11 @@ type ClientInterface interface {
 	// Says `text` in the device's person's own chat, which all their
 	// devices share, and follows it from there. It is for `bot_id`, or left
 	// out, for each agent whose word is among the first three words said
-	// ("Coder, …", "Hey Coder, …"), else for the one with no word. An agent
-	// at work on something for them reads it there (`steered`).
+	// ("Coder, …", "Hey Coder, …"); the one with no word goes by its own
+	// name. What calls nobody is for the agent they are talking with (the
+	// one they last said something to, or that last asked them something or
+	// answered, in the last five minutes), else for the one with no word. An
+	// agent at work on something for them reads it there (`steered`).
 	//
 	// The answer is a server-sent event stream in the catalog of
 	// `streamSessionEvents`. It opens with a `custom` event named
@@ -8006,8 +8011,11 @@ type ClientInterface interface {
 	// Says `text` in the device's person's own chat, which all their
 	// devices share, and follows it from there. It is for `bot_id`, or left
 	// out, for each agent whose word is among the first three words said
-	// ("Coder, …", "Hey Coder, …"), else for the one with no word. An agent
-	// at work on something for them reads it there (`steered`).
+	// ("Coder, …", "Hey Coder, …"); the one with no word goes by its own
+	// name. What calls nobody is for the agent they are talking with (the
+	// one they last said something to, or that last asked them something or
+	// answered, in the last five minutes), else for the one with no word. An
+	// agent at work on something for them reads it there (`steered`).
 	//
 	// The answer is a server-sent event stream in the catalog of
 	// `streamSessionEvents`. It opens with a `custom` event named
@@ -11286,8 +11294,11 @@ func (c *Client) StreamDeviceEvents(ctx context.Context, params *StreamDeviceEve
 // Says `text` in the device's person's own chat, which all their
 // devices share, and follows it from there. It is for `bot_id`, or left
 // out, for each agent whose word is among the first three words said
-// ("Coder, …", "Hey Coder, …"), else for the one with no word. An agent
-// at work on something for them reads it there (`steered`).
+// ("Coder, …", "Hey Coder, …"); the one with no word goes by its own
+// name. What calls nobody is for the agent they are talking with (the
+// one they last said something to, or that last asked them something or
+// answered, in the last five minutes), else for the one with no word. An
+// agent at work on something for them reads it there (`steered`).
 //
 // The answer is a server-sent event stream in the catalog of
 // `streamSessionEvents`. It opens with a `custom` event named
@@ -11324,8 +11335,11 @@ func (c *Client) SayOnDeviceWithBody(ctx context.Context, contentType string, bo
 // Says `text` in the device's person's own chat, which all their
 // devices share, and follows it from there. It is for `bot_id`, or left
 // out, for each agent whose word is among the first three words said
-// ("Coder, …", "Hey Coder, …"), else for the one with no word. An agent
-// at work on something for them reads it there (`steered`).
+// ("Coder, …", "Hey Coder, …"); the one with no word goes by its own
+// name. What calls nobody is for the agent they are talking with (the
+// one they last said something to, or that last asked them something or
+// answered, in the last five minutes), else for the one with no word. An
+// agent at work on something for them reads it there (`steered`).
 //
 // The answer is a server-sent event stream in the catalog of
 // `streamSessionEvents`. It opens with a `custom` event named
@@ -24718,8 +24732,11 @@ type ClientWithResponsesInterface interface {
 	// Says `text` in the device's person's own chat, which all their
 	// devices share, and follows it from there. It is for `bot_id`, or left
 	// out, for each agent whose word is among the first three words said
-	// ("Coder, …", "Hey Coder, …"), else for the one with no word. An agent
-	// at work on something for them reads it there (`steered`).
+	// ("Coder, …", "Hey Coder, …"); the one with no word goes by its own
+	// name. What calls nobody is for the agent they are talking with (the
+	// one they last said something to, or that last asked them something or
+	// answered, in the last five minutes), else for the one with no word. An
+	// agent at work on something for them reads it there (`steered`).
 	//
 	// The answer is a server-sent event stream in the catalog of
 	// `streamSessionEvents`. It opens with a `custom` event named
@@ -24746,8 +24763,11 @@ type ClientWithResponsesInterface interface {
 	// Says `text` in the device's person's own chat, which all their
 	// devices share, and follows it from there. It is for `bot_id`, or left
 	// out, for each agent whose word is among the first three words said
-	// ("Coder, …", "Hey Coder, …"), else for the one with no word. An agent
-	// at work on something for them reads it there (`steered`).
+	// ("Coder, …", "Hey Coder, …"); the one with no word goes by its own
+	// name. What calls nobody is for the agent they are talking with (the
+	// one they last said something to, or that last asked them something or
+	// answered, in the last five minutes), else for the one with no word. An
+	// agent at work on something for them reads it there (`steered`).
 	//
 	// The answer is a server-sent event stream in the catalog of
 	// `streamSessionEvents`. It opens with a `custom` event named
@@ -35462,8 +35482,11 @@ func (c *ClientWithResponses) StreamDeviceEventsWithResponse(ctx context.Context
 // Says `text` in the device's person's own chat, which all their
 // devices share, and follows it from there. It is for `bot_id`, or left
 // out, for each agent whose word is among the first three words said
-// ("Coder, …", "Hey Coder, …"), else for the one with no word. An agent
-// at work on something for them reads it there (`steered`).
+// ("Coder, …", "Hey Coder, …"); the one with no word goes by its own
+// name. What calls nobody is for the agent they are talking with (the
+// one they last said something to, or that last asked them something or
+// answered, in the last five minutes), else for the one with no word. An
+// agent at work on something for them reads it there (`steered`).
 //
 // The answer is a server-sent event stream in the catalog of
 // `streamSessionEvents`. It opens with a `custom` event named
@@ -35496,8 +35519,11 @@ func (c *ClientWithResponses) SayOnDeviceWithBodyWithResponse(ctx context.Contex
 // Says `text` in the device's person's own chat, which all their
 // devices share, and follows it from there. It is for `bot_id`, or left
 // out, for each agent whose word is among the first three words said
-// ("Coder, …", "Hey Coder, …"), else for the one with no word. An agent
-// at work on something for them reads it there (`steered`).
+// ("Coder, …", "Hey Coder, …"); the one with no word goes by its own
+// name. What calls nobody is for the agent they are talking with (the
+// one they last said something to, or that last asked them something or
+// answered, in the last five minutes), else for the one with no word. An
+// agent at work on something for them reads it there (`steered`).
 //
 // The answer is a server-sent event stream in the catalog of
 // `streamSessionEvents`. It opens with a `custom` event named

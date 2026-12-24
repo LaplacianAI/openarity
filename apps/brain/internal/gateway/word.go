@@ -5,6 +5,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/google/uuid"
+
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
@@ -78,27 +80,37 @@ func SharedAnswers(word string, others []string) bool {
 // like any other ("send this to the coder").
 const calledIn = 3
 
-// SpokenTo is who a person speaking calls, of a channel's bots: each whose
-// word is among the first words said, else the one with no word, which hears
-// whatever calls nobody. A channel's only bot hears everything. None is a
-// channel with no bots, or whose bots all have words, none of them said.
-func SpokenTo(bots []db.Bot, text string) []db.Bot {
+// SpokenTo is who a person speaking calls, of those who answer on a channel:
+// each whose word, or whose agent's name where it has no word, is among the
+// first words said. What calls nobody goes on with the agent they are talking
+// with, where there is one: an answer to "To staging or to production?" names
+// nobody. Else the one with no word hears it. A channel's only bot hears
+// everything. None is a channel with no bots, or whose bots all have words,
+// none of them said.
+func SpokenTo(bots []db.ListDeviceBotsRow, text string, with *uuid.UUID) []db.ListDeviceBotsRow {
 	if len(bots) == 1 {
 		return bots
 	}
 	said := strings.Fields(text)
 	opening := strings.Join(said[:min(calledIn, len(said))], " ")
-	var called, rest []db.Bot
+	var called, talking, rest []db.ListDeviceBotsRow
 	for _, b := range bots {
-		switch word := deref(b.TriggerWord); {
-		case word == "":
-			rest = append(rest, b)
-		case HasWord(opening, word):
+		name := deref(b.Bot.TriggerWord)
+		if name == "" {
+			name, rest = b.AgentName, append(rest, b)
+		}
+		if HasWord(opening, name) {
 			called = append(called, b)
 		}
+		if with != nil && b.Bot.AgentID != nil && *b.Bot.AgentID == *with {
+			talking = append(talking, b)
+		}
 	}
-	if len(called) > 0 {
+	switch {
+	case len(called) > 0:
 		return called
+	case len(talking) > 0:
+		return talking[:1]
 	}
 	return rest
 }

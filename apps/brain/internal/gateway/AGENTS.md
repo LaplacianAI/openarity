@@ -227,7 +227,8 @@ and is answered on the chat's stream, so it has no route, no key, no `Replier`
 and no connection (`checkLive` refuses a provider with any). Unlike the
 dashboard's channel it has bots. They are `Worded`, as WhatsApp's are, and
 `SpokenTo` is who a spoken sentence calls: a word counts among its first three
-words, and the bot with none hears the rest. `Delivery.Device` is which
+words, the bot with none goes by its agent's name, and what calls nobody goes
+to whom they are talking with, else to that bot. `Delivery.Device` is which
 computer it was said on.
 
 Whether a chat is posted to or read is one rule, `read_live` in SQL and

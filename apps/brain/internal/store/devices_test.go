@@ -79,21 +79,47 @@ func (a app) chat(t *testing.T, who uuid.UUID) db.Session {
 // asks is who saying something on device, and the run it starts.
 func (a app) asks(t *testing.T, who uuid.UUID, device *uuid.UUID, text string) (uuid.UUID, db.Run) {
 	t.Helper()
+	return a.calls(t, a.channel.ID, who, device, text)
+}
+
+// calls is the same, of one of the channel's bots.
+func (a app) calls(t *testing.T, bot, who uuid.UUID, device *uuid.UUID, text string) (uuid.UUID, db.Run) {
+	t.Helper()
 	ss := a.chat(t, who)
-	m, err := a.s.InsertMessage(t.Context(), db.InsertMessageParams{
-		ChannelID: a.channel.ID, SessionID: ss.ID, UserID: who, ExternalID: uuid.NewString(), Text: text, DeviceID: device,
-	})
-	if err != nil {
-		t.Fatalf("InsertMessage: %v", err)
-	}
+	m := a.says(t, who, device, text)
 	r, err := a.s.CreateChannelRun(t.Context(), db.CreateChannelRunParams{
-		ID: uuid.New(), TeamID: a.team, SessionID: ss.ID, UserID: &who, Input: text, MessageID: &m, BotID: &a.channel.ID,
+		ID: uuid.New(), TeamID: a.team, SessionID: ss.ID, UserID: &who, Input: text, MessageID: &m, BotID: &bot,
 	})
 	if err != nil {
 		t.Fatalf("CreateChannelRun: %v", err)
 	}
 	a.takes(t, m, r.ID)
 	return m, r
+}
+
+// says is who saying something on device that nobody has heard yet.
+func (a app) says(t *testing.T, who uuid.UUID, device *uuid.UUID, text string) uuid.UUID {
+	t.Helper()
+	m, err := a.s.InsertMessage(t.Context(), db.InsertMessageParams{
+		ChannelID: a.channel.ID, SessionID: a.chat(t, who).ID, UserID: who, ExternalID: uuid.NewString(), Text: text, DeviceID: device,
+	})
+	if err != nil {
+		t.Fatalf("InsertMessage: %v", err)
+	}
+	return m
+}
+
+// coder is a second agent on the channel, called by its name.
+func (a app) coder(t *testing.T) db.Bot {
+	t.Helper()
+	agent, word := mustCreateAgent(t, a.s, a.team, "coder").ID, "Coder"
+	bot, err := a.s.AddBot(t.Context(), db.CreateAddedBotParams{
+		TeamID: a.team, ChannelID: a.channel.ID, AgentID: &agent, Name: "coder", TriggerWord: &word,
+	}, BotGuard{})
+	if err != nil {
+		t.Fatalf("AddBot: %v", err)
+	}
+	return bot
 }
 
 // takes is a run asked something, and having read it, as the gateway and the
@@ -331,6 +357,7 @@ func TestSigningADeviceOutStopsWhatWasBegunOnItAlone(t *testing.T) {
 	other := a.member(t, "member")
 	theirs, _ := a.link(t, other, "Priya's Mac")
 	_, others := a.asks(t, other, &theirs, "not yours")
+	_, elsewhere := a.calls(t, a.coder(t).ID, a.person, &kept, "from the other one")
 
 	if _, err := a.signOut(t.Context(), lost, a.person, false); err != nil {
 		t.Fatalf("SignOutDevice: %v", err)
@@ -341,6 +368,9 @@ func TestSigningADeviceOutStopsWhatWasBegunOnItAlone(t *testing.T) {
 	}
 	if scalar[bool](t, a.s, asked, others.ID) {
 		t.Error("another person's run was stopped")
+	}
+	if scalar[bool](t, a.s, asked, elsewhere.ID) {
+		t.Error("a run they began on their other device was stopped")
 	}
 	if st := scalar[string](t, a.s, `SELECT status FROM runs WHERE id = $1`, done.ID); st != "succeeded" {
 		t.Errorf("a run that was over is %s now", st)
@@ -366,12 +396,7 @@ func TestSigningADeviceOutStopsARunItOnlySpokeTo(t *testing.T) {
 	asked := `SELECT cancel_requested_at IS NOT NULL OR status = 'cancelled' FROM runs WHERE id = $1`
 	for what, read := range map[string]bool{"it read what was said": true, "it has yet to": false} {
 		_, run := a.asks(t, a.person, nil, "begun at the desk")
-		m, err := a.s.InsertMessage(t.Context(), db.InsertMessageParams{
-			ChannelID: a.channel.ID, SessionID: run.SessionID, UserID: a.person, ExternalID: uuid.NewString(), Text: "and ship it", DeviceID: &lost,
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
+		m := a.says(t, a.person, &lost, "and ship it")
 		askOf(t, a.s, m, run.ID)
 		if read {
 			consume(t, a.s, run.ID, &m)
@@ -387,6 +412,30 @@ func TestSigningADeviceOutStopsARunItOnlySpokeTo(t *testing.T) {
 	}
 }
 
+// Words that came too late for the run they were sent to are what the next one
+// begins with.
+func TestSigningADeviceOutStopsTheRunThatCameOfItsLateWords(t *testing.T) {
+	t.Parallel()
+
+	a := newApp(t, queryStore(t), "late-words")
+	lost, _ := a.link(t, a.person, "Lost Mac")
+	_, run := a.asks(t, a.person, nil, "begun at the desk")
+	exec(t, a.s, `UPDATE runs SET status = 'running', worker = 'w1', heartbeat_at = now() WHERE id = $1`, run.ID)
+	askOf(t, a.s, a.says(t, a.person, &lost, "and ship it"), run.ID)
+	addSteer(t, a.s, run.ID, "and ship it")
+	next := endRun(t, a.s, run.ID, "succeeded")
+	if next == uuid.Nil {
+		t.Fatal("nothing carries on with the late words")
+	}
+
+	if _, err := a.signOut(t.Context(), lost, a.person, false); err != nil {
+		t.Fatalf("SignOutDevice: %v", err)
+	}
+	if st := scalar[string](t, a.s, `SELECT status FROM runs WHERE id = $1`, next); st != "cancelled" {
+		t.Errorf("the run that carries on is %s, want cancelled", st)
+	}
+}
+
 // A run that ends as it is asked to stop may start another, for what came too
 // late for it. That one took words of the device too, and nobody had listed it.
 func TestAStopLooksAgainForWhatARunStartedAsItEnded(t *testing.T) {
@@ -394,12 +443,10 @@ func TestAStopLooksAgainForWhatARunStartedAsItEnded(t *testing.T) {
 
 	a := newApp(t, queryStore(t), "again")
 	lost, _ := a.link(t, a.person, "Lost Mac")
+	late, over := a.asks(t, a.person, &lost, "and tell them")
+	settle(t, a.s, over.ID)
 	_, first := a.asks(t, a.person, &lost, "ship it")
-	late, _ := a.asks(t, a.member(t, "member"), &lost, "and tell them")
-	other := a.member(t, "member")
-	_, next := a.asks(t, other, nil, "a follow-up")
-	// The late words are nobody's until the first run is asked to stop.
-	exec(t, a.s, `UPDATE runs SET status = 'cancelled', finished_at = now() WHERE id = (SELECT consumed_by FROM message_asks WHERE message_id = $1)`, late)
+	_, next := a.calls(t, a.coder(t).ID, a.person, nil, "from the desk")
 	exec(t, a.s, `CREATE FUNCTION hand_on() RETURNS trigger LANGUAGE plpgsql AS $$
 		BEGIN UPDATE message_asks SET consumed_by = '`+next.ID.String()+`' WHERE message_id = '`+late.String()+`'; RETURN NEW; END $$`)
 	exec(t, a.s, `CREATE TRIGGER hand_on AFTER UPDATE ON runs FOR EACH ROW WHEN (NEW.id = '`+first.ID.String()+`' AND NEW.status = 'cancelled') EXECUTE FUNCTION hand_on()`)
@@ -485,12 +532,14 @@ func TestLeavingATeamSignsAPersonsDevicesOutForGood(t *testing.T) {
 
 	a := newApp(t, queryStore(t), "leaves")
 	other := a.member(t, "member")
-	_, theirs := a.link(t, other, "Priya's Mac")
+	priyas, theirs := a.link(t, other, "Priya's Mac")
 	elsewhere := newApp(t, a.s, "leaves-not")
 	addMember(t, a.s, elsewhere.team, a.person, "member")
 	_, there := elsewhere.link(t, a.person, "Mac")
-	_, key := a.link(t, a.person, "Mac")
+	mac, key := a.link(t, a.person, "Mac")
 	_, waiting := a.press(t, a.person, "Next Mac")
+	_, run := a.asks(t, a.person, &mac, "work")
+	_, others := a.asks(t, other, &priyas, "work of mine")
 
 	if err := a.s.RemoveMember(t.Context(), a.team, a.person); err != nil {
 		t.Fatalf("RemoveMember: %v", err)
@@ -509,6 +558,11 @@ func TestLeavingATeamSignsAPersonsDevicesOutForGood(t *testing.T) {
 	}
 	if !a.opens(t, theirs) || !elsewhere.opens(t, there) {
 		t.Error("another person's device, or theirs in another team, was signed out too")
+	}
+	for what, want := range map[uuid.UUID]string{run.ID: "cancelled", others.ID: "queued"} {
+		if st := scalar[string](t, a.s, `SELECT status FROM runs WHERE id = $1`, what); st != want {
+			t.Errorf("a run is %s, want %s: what they began stops, and nobody else's does", st, want)
+		}
 	}
 }
 
@@ -932,13 +986,7 @@ func TestWhoAnswersOnAnAppChannelIsListedWithoutAWordFirst(t *testing.T) {
 	t.Parallel()
 
 	a := newApp(t, queryStore(t), "answers")
-	coder := mustCreateAgent(t, a.s, a.team, "coder").ID
-	word := "Coder"
-	if _, err := a.s.AddBot(t.Context(), db.CreateAddedBotParams{
-		TeamID: a.team, ChannelID: a.channel.ID, AgentID: &coder, Name: "coder", TriggerWord: &word,
-	}, BotGuard{}); err != nil {
-		t.Fatalf("AddBot: %v", err)
-	}
+	a.coder(t)
 	elsewhere := newApp(t, a.s, "answers-elsewhere")
 
 	rows, err := a.s.ListDeviceBots(t.Context(), []uuid.UUID{a.channel.ID})
@@ -952,6 +1000,86 @@ func TestWhoAnswersOnAnAppChannelIsListedWithoutAWordFirst(t *testing.T) {
 	both, err := a.s.ListDeviceBots(t.Context(), []uuid.UUID{a.channel.ID, elsewhere.channel.ID})
 	if err != nil || len(both) != 3 {
 		t.Errorf("on two channels: %d bots, %v; want 3", len(both), err)
+	}
+}
+
+// Whom a person is talking with is whoever they spoke to last, or who asked
+// them something or answered since, if that was a moment ago. Too long ago, by
+// someone else or in another chat, it is nobody.
+func TestWhomAPersonIsTalkingWith(t *testing.T) {
+	t.Parallel()
+
+	a := newApp(t, queryStore(t), "talks")
+	bot := a.coder(t)
+	coder := *bot.AgentID
+	with := func(who uuid.UUID) uuid.UUID {
+		t.Helper()
+		agent, err := a.s.DeviceTalksWith(t.Context(), db.DeviceTalksWithParams{ChannelID: a.channel.ID, UserID: who})
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			t.Fatalf("DeviceTalksWith: %v", err)
+		}
+		return agent
+	}
+	want := func(agent uuid.UUID, when string) {
+		t.Helper()
+		if got := with(a.person); got != agent {
+			t.Errorf("%s: talking with %s, want %s", when, got, agent)
+		}
+	}
+	want(uuid.Nil, "before anything was said")
+
+	first, helped := a.asks(t, a.person, nil, "What is on today?")
+	helper := *helped.AgentID
+	want(helper, "just asked")
+	m, run := a.calls(t, bot.ID, a.person, nil, "Coder, deploy it")
+	want(coder, "asked after the other")
+
+	// Coder works for an hour, and the other was done six minutes ago.
+	exec(t, a.s, `UPDATE messages SET received_at = now() - interval '1 hour'`)
+	exec(t, a.s, `UPDATE runs SET status = 'succeeded', finished_at = now() - interval '6 minutes' WHERE id = $1`, helped.ID)
+	want(uuid.Nil, "nobody spoke for five minutes")
+	more := a.says(t, a.person, nil, "and the docs")
+	want(uuid.Nil, "said to nobody")
+	askOf(t, a.s, more, run.ID)
+	want(coder, "told more, which it has yet to read")
+	exec(t, a.s, `UPDATE messages SET received_at = now() - interval '1 hour'`)
+	want(uuid.Nil, "that was long ago too")
+
+	for _, c := range []struct{ when, change, back string }{
+		{
+			"it asked them something a minute ago",
+			`INSERT INTO questions (team_id, run_id, root_run_id, session_id, call_id, question, expires_at, created_at)
+			 SELECT team_id, id, id, session_id, 'c1', 'To staging?', now() + interval '1 hour', now() - interval '1 minute' FROM runs WHERE id = '` + run.ID.String() + `'`,
+			`UPDATE questions SET created_at = now() - interval '6 minutes'`,
+		},
+		{
+			"it asked for their yes a minute ago",
+			`INSERT INTO approvals (team_id, run_id, root_run_id, call_id, tool, class, arguments, summary, code, requested_for, expires_at, created_at)
+			 SELECT team_id, id, id, 'c2', 'deploy', 'write', '{}', 'to staging', '7K2F', user_id, now() + interval '1 hour', now() - interval '1 minute' FROM runs WHERE id = '` + run.ID.String() + `'`,
+			`UPDATE approvals SET created_at = now() - interval '6 minutes'`,
+		},
+		{"it answered a minute ago", `UPDATE runs SET status = 'succeeded', finished_at = now() - interval '1 minute' WHERE id = '` + run.ID.String() + `'`, `SELECT 1`},
+	} {
+		exec(t, a.s, c.change)
+		want(coder, c.when)
+		exec(t, a.s, c.back)
+	}
+
+	if got := with(a.member(t, "member")); got != uuid.Nil {
+		t.Errorf("another person talks with %s", got)
+	}
+	exec(t, a.s, `UPDATE runs SET finished_at = now() - interval '10 seconds' WHERE id = $1`, helped.ID)
+	want(helper, "the other answered since")
+	exec(t, a.s, `UPDATE runs SET parent_run_id = $2, root_run_id = $2, depth = 1, parent_tool_call = 'call-1' WHERE id = $1`, helped.ID, run.ID)
+	want(coder, "that was only a delegate")
+
+	for message, agent := range map[uuid.UUID]uuid.UUID{first: helper, m: coder, more: coder} {
+		if asked, err := a.s.DeviceMessageAsked(t.Context(), message); err != nil || asked != agent {
+			t.Errorf("message %s asked %s (%v), want %s", message, asked, err, agent)
+		}
+	}
+	if asked, err := a.s.DeviceMessageAsked(t.Context(), a.says(t, a.person, nil, "hm")); !errors.Is(err, pgx.ErrNoRows) {
+		t.Errorf("a message that asked nobody asked %s (%v)", asked, err)
 	}
 }
 

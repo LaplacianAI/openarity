@@ -398,6 +398,12 @@ func (f *inboxStore) ChainLastRun(_ context.Context, id uuid.UUID) (uuid.UUID, e
 	return id, nil // named as its chain, for a test to know it by
 }
 
+func (f *inboxStore) ChainTookMessage(_ context.Context, arg db.ChainTookMessageParams) (bool, error) {
+	return slices.ContainsFunc(f.taken, func(t db.RecordTakenParams) bool {
+		return t.MessageID == arg.MessageID && t.RunID == arg.ChainID
+	}), nil
+}
+
 func (f *inboxStore) ConsumeMessages(_ context.Context, arg db.ConsumeMessagesParams) (int64, error) {
 	f.consumed = append(f.consumed, arg)
 	return 1, nil

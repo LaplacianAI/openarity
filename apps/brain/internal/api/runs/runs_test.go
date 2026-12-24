@@ -73,6 +73,7 @@ type fakeStore struct {
 	cancelled      []uuid.UUID
 	visible        []db.GetRunVisibleParams
 	calls          int
+	reading        func(context.Context) error // a read of events, held or cut short by a test
 
 	fakeFeedback
 }
@@ -214,7 +215,12 @@ func (s *fakeStore) RequestRunCancel(_ context.Context, id uuid.UUID) (db.Run, e
 	return r, nil
 }
 
-func (s *fakeStore) ListRunEvents(_ context.Context, arg db.ListRunEventsParams) ([]db.RunEvent, error) {
+func (s *fakeStore) ListRunEvents(ctx context.Context, arg db.ListRunEventsParams) ([]db.RunEvent, error) {
+	if s.reading != nil {
+		if err := s.reading(ctx); err != nil {
+			return nil, err
+		}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var out []db.RunEvent
@@ -471,6 +477,7 @@ func runRoutes(t *testing.T) authz.Routes {
 }
 
 type world struct {
+	log     bytes.Buffer
 	store   *fakeStore
 	starter *fakeStarter
 	authz   *fakeAuthz
@@ -490,7 +497,7 @@ func newWorld(t *testing.T) *world {
 	w.store.agents["triage"] = w.agent
 
 	w.mux = http.NewServeMux()
-	New(discardLogger(), w.store, w.authz, w.starter).Register(w.mux, api.NewGuard(runRoutes(t), w.authz, liveTeams{}, discardLogger()))
+	New(slog.New(slog.NewTextHandler(&w.log, nil)), w.store, w.authz, w.starter).Register(w.mux, api.NewGuard(runRoutes(t), w.authz, liveTeams{}, discardLogger()))
 	return w
 }
 

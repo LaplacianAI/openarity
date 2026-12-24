@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -18,21 +20,22 @@ import (
 // w.run took.
 type lostMac struct {
 	db.Device
-	w *handWorld
+	w     *handWorld
+	first uuid.UUID // the message w.run took
 }
 
+// lostMac makes the world's conversation what a computer speaks in: its
+// person's own chat with the app's agents.
 func (w *handWorld) lostMac(t *testing.T) lostMac {
 	t.Helper()
-	ch, err := w.store.CreateChannel(t.Context(), db.CreateChannelParams{TeamID: w.team, Provider: db.DeviceProvider, Name: "app"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	w.exec(t, `UPDATE channels SET provider = $2 WHERE id = $1`, w.channel.ID, db.DeviceProvider)
+	w.exec(t, `UPDATE sessions SET kind = 'direct', user_id = $2 WHERE id = $1`, w.session, w.user)
 	w.exec(t, `INSERT INTO team_members (team_id, user_id, role) VALUES ($1, $2, 'member') ON CONFLICT DO NOTHING`, w.team, w.user)
 	_, pass := auth.NewDeviceSecret(auth.DevicePass)
 	_, key := auth.NewDeviceSecret(auth.DeviceKey)
 	challenge, _ := auth.ChallengeOf(uuid.NewString() + uuid.NewString())
 	d, err := w.store.CreateDevice(t.Context(), db.CreateDeviceParams{
-		TeamID: w.team, ChannelID: ch.ID, UserID: w.user, Name: "Lost Mac", Platform: "macos", PassHash: pass, Challenge: challenge, PassSeconds: 60,
+		TeamID: w.team, ChannelID: w.channel.ID, UserID: w.user, Name: "Lost Mac", Platform: "macos", PassHash: pass, Challenge: challenge, PassSeconds: 60,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -41,12 +44,12 @@ func (w *handWorld) lostMac(t *testing.T) lostMac {
 		t.Fatal(err)
 	}
 	mac := lostMac{Device: d, w: w}
-	mac.said(t, w.run)
+	mac.first = mac.said(t, w.run)
 	return mac
 }
 
 // said is something said on it that run took.
-func (m lostMac) said(t *testing.T, run uuid.UUID) {
+func (m lostMac) said(t *testing.T, run uuid.UUID) uuid.UUID {
 	t.Helper()
 	var id uuid.UUID
 	if err := m.w.raw.QueryRow(t.Context(), `
@@ -60,6 +63,17 @@ func (m lostMac) said(t *testing.T, run uuid.UUID) {
 	}
 	if _, err := m.w.store.ConsumeMessages(t.Context(), db.ConsumeMessagesParams{RunID: run, Only: &id}); err != nil {
 		t.Fatal(err)
+	}
+	return id
+}
+
+// answering checks whether an answer to its first words is still being
+// written.
+func (m lostMac) answering(t *testing.T, want bool, when string) {
+	t.Helper()
+	got, err := m.w.store.StillAnswering(t.Context(), db.StillAnsweringParams{MessageID: &m.first})
+	if err != nil || got != want {
+		t.Errorf("%s: still answering %v (%v), want %v", when, got, err, want)
 	}
 }
 
@@ -94,7 +108,7 @@ func TestSigningADeviceOutStopsWhatItsWordsLedTo(t *testing.T) {
 	if len(handed) != 1 {
 		t.Fatalf("handed to %v, want one run", handed)
 	}
-	w.exec(t, `UPDATE runs SET status = 'succeeded', finished_at = now(), output = 'handed over' WHERE id = $1`, w.run)
+	w.finish(t, w.run)
 	w.post(t, handed[0], 1, "Scout, which are overdue?", "scout")
 
 	mac.signOut(t)
@@ -122,21 +136,123 @@ func TestSigningADeviceOutStopsWhatItsWordsLedTo(t *testing.T) {
 func TestSigningADeviceOutCallsOffAHandoverWithNothingAtWork(t *testing.T) {
 	w := newHandWorld(t, "group", true)
 	mac := w.lostMac(t)
-	over := func(run uuid.UUID) {
-		w.exec(t, `UPDATE runs SET status = 'succeeded', finished_at = now(), output = 'handed over' WHERE id = $1`, run)
-	}
 	w.post(t, w.run, 1, "Ledger, add them up.", "ledger")
 	handed := w.deliver(t)
-	over(w.run)
+	w.finish(t, w.run)
 	w.post(t, handed[0], 1, "Scout, which are overdue?", "scout")
-	over(handed[0])
+	w.finish(t, handed[0])
 
 	mac.signOut(t)
+	// At once, and not when it is delivered: a delivery that had begun would
+	// start the run after the sign-out had looked.
+	if state, reason := w.handover(t, handed[0], 1); state != "refused" {
+		t.Errorf("the hand-over is %s (%s), want it called off", state, reason)
+	}
 	if ids := w.deliver(t); len(ids) != 0 {
 		t.Errorf("it was handed over all the same: %v", ids)
 	}
-	if state, reason := w.handover(t, handed[0], 1); state != "refused" {
-		t.Errorf("the hand-over is %s (%s), want it called off", state, reason)
+}
+
+// An agent at work already is given what is handed to it, and no run of the
+// chain's is started: a lost computer's order goes on in a run that was begun
+// for something else. The answer is over when that run is, and the sign-out
+// stops it.
+func TestSigningADeviceOutStopsAnAgentAtWorkThatWasHandedItsWords(t *testing.T) {
+	for state, status := range map[string]string{"steered": "queued", "woken": "waiting"} {
+		t.Run(state, func(t *testing.T) {
+			w := newHandWorld(t, "group", true)
+			mac := w.lostMac(t)
+			busy := w.ledgerRun(t, status)
+			w.post(t, w.run, 1, "Ledger, pay them.", "ledger")
+			if ids := w.deliver(t); len(ids) != 0 {
+				t.Fatalf("started %v, want Ledger's run at work handed it", ids)
+			}
+			if got, _ := w.handover(t, w.run, 1); got != state {
+				t.Fatalf("the hand-over is %s, want %s", got, state)
+			}
+			w.finish(t, w.run)
+			mac.answering(t, true, "while the agent it was handed to works")
+
+			mac.signOut(t)
+			if st := w.status(t, busy); st != "cancelled" {
+				t.Errorf("the run that was handed the words is %s, want cancelled", st)
+			}
+			mac.answering(t, false, "once that is over")
+		})
+	}
+}
+
+// It may end before it reads what it was handed, or its delegate at work may.
+// The words are then what the next run of that agent begins with. What the
+// agent is asked after, from a desk, is no part of it.
+func TestSigningADeviceOutStopsTheRunThatCarriesOnWithWhatWasHandedOver(t *testing.T) {
+	for _, delegates := range []bool{false, true} {
+		t.Run(fmt.Sprintf("delegates %v", delegates), func(t *testing.T) {
+			w := newHandWorld(t, "group", true)
+			mac := w.lostMac(t)
+			busy := w.ledgerRun(t, "queued")
+			delegate := uuid.New()
+			if delegates {
+				w.exec(t, `
+					INSERT INTO runs (id, team_id, session_id, root_run_id, parent_run_id, parent_tool_call, depth, agent_id,
+					                  agent_name, input, hub, reply_to_channel, status, worker, heartbeat_at)
+					VALUES ($1, $2, $3, $4, $4, 'call-1', 1, $5, 'helper', 'x', false, false, 'running', 'w1', now())`,
+					delegate, w.team, w.session, busy, w.agent)
+				w.exec(t, `UPDATE runs SET status = 'waiting', waiting_since = now(), waiting_for = 'delegates' WHERE id = $1`, busy)
+			}
+			w.post(t, w.run, 1, "Ledger, pay them.", "ledger")
+			w.deliver(t)
+			w.finish(t, w.run)
+			if delegates {
+				w.finish(t, delegate)
+			}
+			next := w.finish(t, busy)
+			if next == uuid.Nil {
+				t.Fatal("nothing carries on with what was handed over")
+			}
+			mac.answering(t, true, "while that carries on")
+			if got := w.handed(t, w.chains(t)); len(got) != 1 || got[0].RunID == nil || *got[0].RunID != next {
+				t.Errorf("the chain is said to have gone to %+v, want the run that carries on", got)
+			}
+
+			mac.signOut(t)
+			if st := w.status(t, next); st != "cancelled" {
+				t.Errorf("the run that carries on is %s, want cancelled", st)
+			}
+
+			later := w.ledgerRun(t, "queued")
+			if err := w.store.StopSignedOutDevice(t.Context(), mac.ID); err != nil {
+				t.Fatal(err)
+			}
+			if st := w.status(t, later); st != "queued" {
+				t.Errorf("a run asked for later is %s, want it left alone", st)
+			}
+			mac.answering(t, false, "though that agent works on something else")
+		})
+	}
+}
+
+// What an agent at work did read is its own: a run that carries on with other
+// words, sent to it too late, has nothing of the lost computer's in it.
+func TestSigningADeviceOutLeavesARunThatCarriesOnWithOtherWords(t *testing.T) {
+	w := newHandWorld(t, "group", true)
+	mac := w.lostMac(t)
+	busy := w.ledgerRun(t, "queued")
+	w.post(t, w.run, 1, "Ledger, pay them.", "ledger")
+	w.deliver(t)
+	w.finish(t, w.run)
+	w.exec(t, `DELETE FROM agent_steers`) // it read them
+	if err := w.store.AddSteer(t.Context(), db.AddSteerParams{RunID: busy, Text: "and what is for lunch?"}); err != nil {
+		t.Fatal(err)
+	}
+	next := w.finish(t, busy)
+	if next == uuid.Nil {
+		t.Fatal("nothing carries on with the late words")
+	}
+	mac.answering(t, false, "while that agent works on other words")
+	mac.signOut(t)
+	if st := w.status(t, next); st != "queued" {
+		t.Errorf("a run that was sent other words is %s, want it left alone", st)
 	}
 }
 
@@ -155,25 +271,41 @@ func (w *handWorld) scoutRunOf(t *testing.T, ref string) uuid.UUID {
 // A run at work is asked to stop, and goes on until its worker looks. What it
 // hands over meanwhile has no chain a sign-out could have found.
 func TestWhatASignedOutDevicesRunHandsOverLateIsRefused(t *testing.T) {
-	w := newHandWorld(t, "group", true)
-	mac := w.lostMac(t)
-	w.exec(t, `UPDATE runs SET status = 'running', worker = 'w1', heartbeat_at = now() WHERE id = $1`, w.run)
-	mac.signOut(t)
-
-	w.post(t, w.run, 1, "Ledger, add them up.", "ledger")
-	if ids := w.deliver(t); len(ids) != 0 {
-		t.Errorf("it started %v", ids)
-	}
-	if state, reason := w.handover(t, w.run, 1); state != "refused" || !strings.Contains(reason, "signed out") {
-		t.Errorf("the hand-over is %s (%s), want it refused for the device", state, reason)
-	}
-
-	// The same from a device still linked is handed over.
-	w = newHandWorld(t, "group", true)
-	w.lostMac(t)
-	w.post(t, w.run, 1, "Ledger, add them up.", "ledger")
-	if ids := w.deliver(t); len(ids) != 1 {
-		t.Errorf("from a linked device it started %v, want one run", ids)
+	for what, run := range map[string]func(*testing.T, *handWorld) uuid.UUID{
+		"it took the words": func(_ *testing.T, w *handWorld) uuid.UUID { return w.run },
+		"it was handed them at work": func(t *testing.T, w *handWorld) uuid.UUID {
+			t.Helper()
+			busy := w.ledgerRun(t, "queued")
+			w.post(t, w.run, 1, "Ledger, pay them.", "ledger")
+			w.deliver(t)
+			w.finish(t, w.run)
+			return busy
+		},
+	} {
+		for _, lost := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s, signed out %v", what, lost), func(t *testing.T) {
+				w := newHandWorld(t, "group", true)
+				mac := w.lostMac(t)
+				working := run(t, w)
+				w.exec(t, `UPDATE runs SET status = 'running', worker = 'w1', heartbeat_at = now() WHERE id = $1`, working)
+				if lost {
+					mac.signOut(t)
+				}
+				to := "ledger"
+				if working != w.run {
+					to = "scout"
+				}
+				w.post(t, working, 2, "Your turn.", to)
+				started := len(w.deliver(t))
+				state, reason := w.handover(t, working, 2)
+				if lost && (started != 0 || state != "refused" || !strings.Contains(reason, "signed out")) {
+					t.Errorf("started %d, and the hand-over is %s (%s); want it refused for the device", started, state, reason)
+				}
+				if !lost && (started != 1 || state != "started") {
+					t.Errorf("from a linked device it started %d, and is %s (%s); want one run", started, state, reason)
+				}
+			})
+		}
 	}
 }
 
@@ -204,26 +336,15 @@ func TestRemovingAMemberStopsWhatTheirDevicesBegan(t *testing.T) {
 // not over when the agent that was asked is.
 func TestAnAnswerIsOverWhenWhatItWasHandedToIs(t *testing.T) {
 	w := newHandWorld(t, "group", true)
-	w.lostMac(t)
-	var message uuid.UUID
-	if err := w.raw.QueryRow(t.Context(), `SELECT message_id FROM message_asks WHERE consumed_by = $1`, w.run).Scan(&message); err != nil {
-		t.Fatal(err)
-	}
-	answering := func(want bool, when string) {
-		t.Helper()
-		got, err := w.store.StillAnswering(t.Context(), db.StillAnsweringParams{MessageID: &message})
-		if err != nil || got != want {
-			t.Errorf("%s: still answering %v (%v), want %v", when, got, err, want)
-		}
-	}
-	answering(true, "while it works")
+	mac := w.lostMac(t)
+	mac.answering(t, true, "while it works")
 	w.post(t, w.run, 1, "Ledger, add them up.", "ledger")
-	w.exec(t, `UPDATE runs SET status = 'succeeded', finished_at = now(), output = 'handed over' WHERE id = $1`, w.run)
-	answering(true, "while the hand-over is on its way")
+	w.finish(t, w.run)
+	mac.answering(t, true, "while the hand-over is on its way")
 	handed := w.deliver(t)
-	answering(true, "while the other agent works")
-	w.exec(t, `UPDATE runs SET status = 'succeeded', finished_at = now(), output = '£120' WHERE id = $1`, handed[0])
-	answering(false, "once that is over")
+	mac.answering(t, true, "while the other agent works")
+	w.finish(t, handed[0])
+	mac.answering(t, false, "once that is over")
 }
 
 // asked is the waiting run having asked its person something.
@@ -326,32 +447,105 @@ func TestAnAnswerSentAgainDoesNothingAgain(t *testing.T) {
 	}
 }
 
+// tells delivers one message to Scout in the group, as often as the platform
+// sends it.
+func (w *handWorld) tells(t *testing.T, id, text string, chains gateway.ChainStopper) {
+	t.Helper()
+	in := gateway.NewInbox(inbox{w.store.Store}, &resumes{}, discardLogger()).StoppingChains(chains)
+	if err := in.Deliver(t.Context(), gateway.Channel{ID: w.channel.ID, TeamID: w.team, BotID: &w.scoutBot, AgentID: &w.scout}, []gateway.Delivery{{
+		UserID: w.user,
+		Inbound: gateway.Inbound{
+			ExternalID: id, Author: gateway.Author{Ref: "u-1"}, Session: gateway.Session{Ref: "g-1", Kind: gateway.SessionGroup}, Text: "@acme_scout_bot " + text,
+			Mentions: []gateway.Mention{{Handle: "@acme_scout_bot", IsUs: true}},
+		},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// stop is one "stop" said in the group, and whether its newest chain is
+// stopped after.
+func (w *handWorld) stop(t *testing.T, chains gateway.ChainStopper) (stopped bool) {
+	t.Helper()
+	w.tells(t, "stop-1", "stop", chains)
+	if err := w.raw.QueryRow(t.Context(), `SELECT stopped_at IS NOT NULL FROM chains WHERE session_id = $1 ORDER BY created_at DESC LIMIT 1`,
+		w.session).Scan(&stopped); err != nil {
+		t.Fatal(err)
+	}
+	return stopped
+}
+
+// chainAtWork is Scout having handed its work to Ledger, from someone who may
+// stop it.
+func (w *handWorld) chainAtWork(t *testing.T) {
+	t.Helper()
+	w.exec(t, `INSERT INTO team_members (team_id, user_id, role) VALUES ($1, $2, 'admin') ON CONFLICT DO NOTHING`, w.team, w.user)
+	w.post(t, w.run, 1, "Ledger, add them up.", "ledger")
+	w.deliver(t)
+}
+
 // "stop" stops a chain. Sent again, there is none at work, and it must not be
 // taken for something to work on.
 func TestAStopSentAgainStartsNothing(t *testing.T) {
 	w := newHandWorld(t, "group", true)
-	w.exec(t, `INSERT INTO team_members (team_id, user_id, role) VALUES ($1, $2, 'admin') ON CONFLICT DO NOTHING`, w.team, w.user)
-	w.post(t, w.run, 1, "Ledger, add them up.", "ledger")
-	w.deliver(t)
+	w.chainAtWork(t)
 	before := w.runCount(t)
 	for range 2 {
-		in := gateway.NewInbox(inbox{w.store.Store}, &resumes{}, discardLogger()).StoppingChains(w.store.Store)
-		if err := in.Deliver(t.Context(), gateway.Channel{ID: w.channel.ID, TeamID: w.team, BotID: &w.scoutBot, AgentID: &w.scout}, []gateway.Delivery{{
-			UserID: w.user,
-			Inbound: gateway.Inbound{
-				ExternalID: "stop-1", Author: gateway.Author{Ref: "u-1"}, Session: gateway.Session{Ref: "g-1", Kind: gateway.SessionGroup}, Text: "@acme_scout_bot stop",
-				Mentions: []gateway.Mention{{Handle: "@acme_scout_bot", IsUs: true}},
-			},
-		}}); err != nil {
-			t.Fatal(err)
+		if !w.stop(t, w.store.Store) {
+			t.Error("the chain is not stopped")
 		}
 		if n := w.runCount(t); n != before {
 			t.Fatalf("%d runs after a stop, want the %d there were", n, before)
 		}
 	}
-	var stopped bool
-	if err := w.raw.QueryRow(t.Context(), `SELECT stopped_at IS NOT NULL FROM chains WHERE session_id = $1`, w.session).Scan(&stopped); err != nil || !stopped {
-		t.Errorf("the chain is not stopped (%v)", err)
+}
+
+// Any other message is answered once, though the chain it is about goes on.
+func TestAMessageToAChainAtWorkIsHeardOnce(t *testing.T) {
+	w := newHandWorld(t, "group", true)
+	w.chainAtWork(t)
+	w.tells(t, "m-1", "and the late fees", w.store.Store)
+	if n := w.count(t, "agent_steers"); n != 1 {
+		t.Fatalf("%d steers, want the message given to Scout's run", n)
+	}
+	if _, err := w.store.ConsumeMessages(t.Context(), db.ConsumeMessagesParams{RunID: w.run}); err != nil { // it read it
+		t.Fatal(err)
+	}
+	w.exec(t, `DELETE FROM agent_steers`)
+	w.tells(t, "m-1", "and the late fees", w.store.Store)
+	if n := w.count(t, "agent_steers"); n != 0 {
+		t.Errorf("sent again, it was given to the run again")
+	}
+}
+
+// ended is a brain that ended before it could ask a chain to stop.
+type ended struct{}
+
+func (ended) StopChainRuns(context.Context, uuid.UUID, *uuid.UUID, string) (db.ChainStop, error) {
+	return db.ChainStop{}, context.Canceled
+}
+
+// The brain may end between taking a "stop" and asking the chain to. Whoever
+// sent it sends it again, and it must stop the chain then: only noted as
+// taken, it did nothing. It is that chain's stop, and none of one begun since.
+func TestAStopThatDidNotGetThroughStopsTheChainWhenSentAgain(t *testing.T) {
+	w := newHandWorld(t, "group", true)
+	w.chainAtWork(t)
+	before := w.runCount(t)
+	if w.stop(t, ended{}) {
+		t.Fatal("the chain is stopped by a brain that ended")
+	}
+	if !w.stop(t, w.store.Store) {
+		t.Error("sent again, it stopped nothing")
+	}
+	if n := w.runCount(t); n != before {
+		t.Errorf("%d runs after the stops, want the %d there were", n, before)
+	}
+
+	w.run = w.scoutRun(t)
+	w.chainAtWork(t)
+	if w.stop(t, w.store.Store) {
+		t.Error("sent once more, it stopped a chain begun since")
 	}
 }
 

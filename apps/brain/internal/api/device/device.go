@@ -41,6 +41,8 @@ type Store interface {
 	DeviceChat(ctx context.Context, arg db.DeviceChatParams) (db.DeviceChatRow, error)
 	GetMessageByExternalID(ctx context.Context, arg db.GetMessageByExternalIDParams) (db.Message, error)
 	StillAnswering(ctx context.Context, arg db.StillAnsweringParams) (bool, error)
+	DeviceTalksWith(ctx context.Context, arg db.DeviceTalksWithParams) (uuid.UUID, error)
+	DeviceMessageAsked(ctx context.Context, messageID uuid.UUID) (uuid.UUID, error)
 
 	DeviceApproval(ctx context.Context, arg db.DeviceApprovalParams) (db.DeviceApprovalRow, error)
 	MemberMay(ctx context.Context, arg db.MemberMayParams) (bool, error)

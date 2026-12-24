@@ -220,8 +220,13 @@ oa channels bots add platform "Openarity app" --agent coder --trigger-word Coder
 Both need `channel:write`. A bot's trigger word is the name people say. It
 calls the agent among the first three words ("Coder, why is the build red?",
 "Hey Coder, …", "Ask Coder to …") and is a word like any other further on. The
-one bot without a word hears whatever calls nobody. The channel has no hook
+one bot without a word is called by its agent's name. The channel has no hook
 URL, keeps no secret and posts nothing.
+
+What calls nobody goes to the agent the person is talking with: the one they
+last said something to, or that last asked them something or answered, if that
+was in the last five minutes. "To staging" answers the agent that asked where
+to deploy. With nobody to go on with, the bot without a word hears it.
 
 ### Linking a computer
 
@@ -260,7 +265,9 @@ was said on. It ends when each agent asked has finished, and any it handed the
 work to, or waits for the person. What a person says next answers a question an
 agent asked them, and the stream follows that agent on. Said again under the
 same `key`, after a lost connection, it is the same message, and the answer
-comes again from its start. A `key` is for one thing said.
+comes again from its start. A `key` is for one thing said: other words under it
+are refused with 409. A computer reads at most eight streams at once. One more
+is 429, and nothing is said or decided by it.
 
 | Call | For |
 | --- | --- |
@@ -278,11 +285,12 @@ for an approver on the dashboard.
 
 `DELETE /teams/{id}/channels/{channelID}/devices/{deviceID}`, for its owner or
 anyone with `channel:write`. Its key stops working at once and an answer it is
-reading ends. Every run that took words said on it is asked to stop, with what
-it handed on to other agents; one that also had words from elsewhere is among
-them. The computer is told when it was signed out, and by whom. Someone taken
-out of the team has all of theirs signed out for good, the same way: let back
-in, they link again.
+reading ends. Every run that took words said on it is asked to stop, with every
+agent it handed the work on to; one that also had words from elsewhere is among
+them. A yes given with `POST /device/approvals/{id}` stays given: the run it let
+go on was asked for elsewhere, and goes on. The computer is told when it was
+signed out, and by whom. Someone taken out of the team has all of theirs signed
+out for good, the same way: let back in, they link again.
 
 `GET /teams/{id}/channels/{channelID}/devices` lists them, with when each was
 last seen: everyone's for who has `channel:write`, and to anyone else their own.

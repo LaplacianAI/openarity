@@ -109,6 +109,14 @@ SELECT (
     )
 )::bool AS asked;
 
+-- Whether a run of a chain took a message: for a "stop", that this chain is
+-- the one it was sent to (RecordTaken).
+-- name: ChainTookMessage :one
+SELECT EXISTS (
+    SELECT 1 FROM message_asks a JOIN runs r ON r.id = a.consumed_by
+    WHERE a.message_id = sqlc.arg('message_id')::uuid AND r.chain_id = sqlc.arg('chain_id')::uuid
+)::bool AS took;
+
 -- A typed message the brain read as an answer to a request: kept, so a
 -- notice can answer it, and out of the conversation as a tap is.
 -- name: MarkMessageAnswer :exec

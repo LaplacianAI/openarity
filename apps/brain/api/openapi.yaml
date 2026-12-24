@@ -276,8 +276,11 @@ paths:
         Says `text` in the device's person's own chat, which all their
         devices share, and follows it from there. It is for `bot_id`, or left
         out, for each agent whose word is among the first three words said
-        ("Coder, …", "Hey Coder, …"), else for the one with no word. An agent
-        at work on something for them reads it there (`steered`).
+        ("Coder, …", "Hey Coder, …"); the one with no word goes by its own
+        name. What calls nobody is for the agent they are talking with (the
+        one they last said something to, or that last asked them something or
+        answered, in the last five minutes), else for the one with no word. An
+        agent at work on something for them reads it there (`steered`).
 
         The answer is a server-sent event stream in the catalog of
         `streamSessionEvents`. It opens with a `custom` event named
@@ -7445,8 +7448,9 @@ components:
         with a letter or digit in it; only where `can_trigger_word`.
 
         In the team's app (`device`) it is the name people say. It calls the
-        agent only among the first three words said (`Coder, …`), and what
-        calls nobody goes to the bot with no word, of which there is one.
+        agent only among the first three words said (`Coder, …`). The bot with
+        no word, of which there is one, goes by its agent's name, and hears
+        what is for nobody else.
 
     AnswersIn:
       type: string
@@ -7881,7 +7885,7 @@ components:
         word:
           type: string
           nullable: true
-          description: What people call it by; null is the one that hears whatever calls nobody
+          description: What people call it by; null is the one that goes by `agent`, and hears what is for nobody else
 
     DeviceTeam:
       type: object

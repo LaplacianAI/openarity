@@ -35,21 +35,22 @@ func (h *handler) say(w http.ResponseWriter, r *http.Request, s speaker) {
 	if !ok {
 		return
 	}
-	bots, ok := h.called(w, r, s, req)
-	if !ok {
-		return
-	}
 
 	// A key is its person's: scoped to them, one person's never meets
 	// another's message.
 	external := s.Device.UserID.String() + ":" + req.Key
-	switch said, err := h.said(r.Context(), s, external); {
+	before, err := h.said(r.Context(), s, external)
+	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 	case err != nil:
 		h.fail(w, r, "failed to read what was said on a device", err)
 		return
-	case said.Text != req.Text:
+	case before.Text != req.Text:
 		http.Error(w, "something else was said under this key: use a new one for each thing said", http.StatusConflict)
+		return
+	}
+	bots, ok := h.called(w, r, s, req, before.ID)
+	if !ok {
 		return
 	}
 
@@ -131,33 +132,32 @@ func readSay(w http.ResponseWriter, r *http.Request) (sayRequest, bool) {
 }
 
 // called is who the words are for: the bot the app names, else whoever they
-// call (gateway.SpokenTo).
-func (h *handler) called(w http.ResponseWriter, r *http.Request, s speaker, req sayRequest) ([]db.ListDeviceBotsRow, bool) {
+// call (gateway.SpokenTo). before is the message, where the words were said
+// already.
+func (h *handler) called(w http.ResponseWriter, r *http.Request, s speaker, req sayRequest, before uuid.UUID) ([]db.ListDeviceBotsRow, bool) {
 	rows, err := h.store.ListDeviceBots(r.Context(), []uuid.UUID{s.Device.ChannelID})
 	if err != nil {
 		h.fail(w, r, "failed to list who answers on a device", err)
 		return nil, false
 	}
-	wanted := map[uuid.UUID]bool{}
+	var wanted []db.ListDeviceBotsRow
 	if req.BotID != nil {
-		wanted[*req.BotID] = true
+		wanted = slices.DeleteFunc(rows, func(b db.ListDeviceBotsRow) bool { return b.Bot.ID != *req.BotID })
 	} else {
-		bots := make([]db.Bot, len(rows))
-		for i, row := range rows {
-			bots[i] = row.Bot
+		with, err := h.talksWith(r.Context(), s, before)
+		if err != nil {
+			h.fail(w, r, "failed to read whom a person talks with on a device", err)
+			return nil, false
 		}
-		for _, b := range gateway.SpokenTo(bots, req.Text) {
-			wanted[b.ID] = true
-		}
+		wanted = gateway.SpokenTo(rows, req.Text, with)
 	}
 	// Two names of one agent, both called, are one agent asked once.
 	var out []db.ListDeviceBotsRow
-	for _, row := range rows {
-		asked := slices.ContainsFunc(out, func(o db.ListDeviceBotsRow) bool {
-			return o.Bot.AgentID != nil && row.Bot.AgentID != nil && *o.Bot.AgentID == *row.Bot.AgentID
-		})
-		if wanted[row.Bot.ID] && !asked {
-			out = append(out, row)
+	for _, b := range wanted {
+		if !slices.ContainsFunc(out, func(o db.ListDeviceBotsRow) bool {
+			return o.Bot.AgentID != nil && b.Bot.AgentID != nil && *o.Bot.AgentID == *b.Bot.AgentID
+		}) {
+			out = append(out, b)
 		}
 	}
 	if len(out) == 0 {
@@ -165,6 +165,23 @@ func (h *handler) called(w http.ResponseWriter, r *http.Request, s speaker, req 
 		return nil, false
 	}
 	return out, true
+}
+
+// talksWith is the agent a person is talking with, nil for none. Words said
+// before went to someone then, and whom they talk with by now does not matter:
+// it would hear them as something new.
+func (h *handler) talksWith(ctx context.Context, s speaker, before uuid.UUID) (*uuid.UUID, error) {
+	var agent uuid.UUID
+	var err error
+	if before != uuid.Nil {
+		agent, err = h.store.DeviceMessageAsked(ctx, before)
+	} else {
+		agent, err = h.store.DeviceTalksWith(ctx, db.DeviceTalksWithParams{ChannelID: s.Device.ChannelID, UserID: s.Device.UserID})
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil //nolint:nilnil // nobody, which is no error
+	}
+	return &agent, err
 }
 
 func takenBy(b db.ListDeviceBotsRow, got gateway.Delivered) taken {

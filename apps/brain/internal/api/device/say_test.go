@@ -106,6 +106,38 @@ func TestTheAppMayNameTheBotItself(t *testing.T) {
 	}
 }
 
+// "To staging or to production?" is answered with no name. It goes to whoever
+// asked, and the same words sent again go to whoever had them, whomever the
+// person talks with by now: anyone else would hear them as something new.
+func TestWhatCallsNobodyGoesToWhomTheyTalkWith(t *testing.T) {
+	t.Parallel()
+
+	f := chatting()
+	helper, coder := f.bots[0].Bot, f.bots[1].Bot
+	f.with = *coder.AgentID
+	say := func(body, want string, bot uuid.UUID) {
+		t.Helper()
+		if got := f.call(t, "POST", "/device/say", body); got.status != 200 || *f.said[len(f.said)-1].ch.BotID != bot {
+			t.Errorf("%s: %d, to %v; want %s", body, got.status, f.said[len(f.said)-1].ch.BotID, want)
+		}
+	}
+	say(`{"key":"k-1","text":"to staging"}`, "coder", coder.ID)
+	m, err := f.GetMessageByExternalID(t.Context(), db.GetMessageByExternalIDParams{ChannelID: f.row.Device.ChannelID, ExternalID: f.row.Device.UserID.String() + ":k-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.had, f.with = map[uuid.UUID]uuid.UUID{m.ID: *coder.AgentID}, *helper.AgentID
+	say(`{"key":"k-1","text":"to staging"}`, "coder, who had it", coder.ID)
+	say(`{"key":"k-2","text":"thanks"}`, "helper", helper.ID)
+	f.with = uuid.Nil
+	say(`{"key":"k-3","text":"What is on today?"}`, "whoever hears the rest", helper.ID)
+
+	f.withErr = errors.New("no database")
+	if got := f.call(t, "POST", "/device/say", `{"key":"k-4","text":"and now?"}`); got.status != 500 || strings.Contains(got.body, "no database") {
+		t.Errorf("whom they talk with cannot be read: %d %s", got.status, got.body)
+	}
+}
+
 func TestWhatCannotBeSaidReachesNobody(t *testing.T) {
 	t.Parallel()
 
@@ -261,7 +293,7 @@ func TestAnAgentCalledByTwoNamesIsAskedOnce(t *testing.T) {
 func TestADeviceHasOnlySoManyStreamsOpen(t *testing.T) {
 	t.Parallel()
 
-	f := chatting()
+	f, approval := asking()
 	f.answering = func(int) bool { return true } // none ends by itself
 	srv := f.serve(t)
 	ctx, hangUp := context.WithCancel(t.Context())
@@ -288,6 +320,9 @@ func TestADeviceHasOnlySoManyStreamsOpen(t *testing.T) {
 	}
 	if got := call(t, srv, "Bearer "+f.key, "POST", "/device/say", `{"key":"k","text":"hello"}`); got.status != 429 || len(f.said) != 0 {
 		t.Errorf("one more: %d after %d deliveries, want 429 and nothing said", got.status, len(f.said))
+	}
+	if got := call(t, srv, "Bearer "+f.key, "POST", approval, `{"approve":true}`); got.status != 429 || len(f.decided) != 0 {
+		t.Errorf("a yes: %d after %d decisions, want 429 and nothing decided", got.status, len(f.decided))
 	}
 	if got := call(t, srv, "Bearer "+f.key, "GET", "/device", ""); got.status != 200 {
 		t.Errorf("what is no stream: %d, want 200", got.status)
@@ -318,12 +353,10 @@ func TestAStreamEndsWhenItsDeviceIsSignedOut(t *testing.T) {
 		f.log = f.log[:2]
 		f.answering = func(int) bool { return true } // it would never end by itself
 		srv := f.serve(t)
-		time.AfterFunc(50*time.Millisecond, func() {
-			f.mu.Lock()
-			defer f.mu.Unlock()
+		f.onceRead = func() {
 			f.signedOut = &db.SignedOutDeviceRow{}
 			f.log = append(f.log, stream.Envelope{Seq: 99, RunID: "r", Event: stream.TextMessageChunk{Delta: "secret"}})
-		})
+		}
 		method, path, _ := strings.Cut(route, " ")
 		got := call(t, srv, "Bearer "+f.key, method, path, keyed[route])
 		if got.status != 200 || strings.Contains(got.body, "secret") {
@@ -582,13 +615,9 @@ func TestEventsWaitForAChatThatHasNotBegun(t *testing.T) {
 	t.Parallel()
 
 	f := newFake()
-	time.AfterFunc(30*time.Millisecond, func() {
-		f.mu.Lock()
-		f.chat = &db.DeviceChatRow{ID: uuid.New(), EventSeq: 1}
-		f.mu.Unlock()
-		f.write(1)
-		f.write(2)
-	})
+	f.begins = &db.DeviceChatRow{ID: uuid.New(), EventSeq: 1}
+	f.write(1)
+	f.write(2)
 	if got := f.events(t, "", "", 2); got[0] != 1 || got[1] != 2 {
 		t.Errorf("events %v, want all of the chat once it begins", got)
 	}

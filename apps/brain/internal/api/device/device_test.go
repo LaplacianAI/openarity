@@ -2,6 +2,7 @@ package device
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -58,12 +59,17 @@ type fake struct {
 	deliver    func(n int, d *gateway.Delivered) error
 	storedErr  error
 	chat       *db.DeviceChatRow
+	begins     *db.DeviceChatRow // the chat, once it was looked for and not there
 	chatErr    error
 	log        []stream.Envelope
 	logErr     error
-	stops      []int // what was said by each time a signed-out device's runs were stopped
+	onceRead   func() // done after the first read of the log, holding the lock
+	stops      []int  // what was said by each time a signed-out device's runs were stopped
 	stopErr    error
 	asked      []db.StillAnsweringParams
+	with       uuid.UUID               // whom the person is talking with, if anyone
+	had        map[uuid.UUID]uuid.UUID // the agent each message asked
+	withErr    error
 	answering  func(n int) bool
 	approval   *db.DeviceApprovalRow
 	maySelf    bool
@@ -178,6 +184,7 @@ func (f *fake) DeviceChat(_ context.Context, arg db.DeviceChatParams) (db.Device
 		return db.DeviceChatRow{}, f.chatErr
 	}
 	if f.chat == nil || arg.UserID != f.row.Device.UserID || arg.ChannelID != f.row.Device.ChannelID {
+		f.chat, f.begins = cmp.Or(f.chat, f.begins), nil
 		return db.DeviceChatRow{}, pgx.ErrNoRows
 	}
 	return *f.chat, nil
@@ -199,6 +206,23 @@ func (f *fake) StillAnswering(_ context.Context, arg db.StillAnsweringParams) (b
 	defer f.mu.Unlock()
 	f.asked = append(f.asked, arg)
 	return f.answering != nil && f.answering(len(f.asked)), nil
+}
+
+func (f *fake) DeviceTalksWith(_ context.Context, arg db.DeviceTalksWithParams) (uuid.UUID, error) {
+	if f.withErr != nil {
+		return uuid.Nil, f.withErr
+	}
+	if f.with == uuid.Nil || arg.UserID != f.row.Device.UserID || arg.ChannelID != f.row.Device.ChannelID {
+		return uuid.Nil, pgx.ErrNoRows
+	}
+	return f.with, nil
+}
+
+func (f *fake) DeviceMessageAsked(_ context.Context, message uuid.UUID) (uuid.UUID, error) {
+	if agent, ok := f.had[message]; ok {
+		return agent, f.withErr
+	}
+	return uuid.Nil, pgx.ErrNoRows
 }
 
 func (f *fake) DeviceApproval(_ context.Context, arg db.DeviceApprovalParams) (db.DeviceApprovalRow, error) {
@@ -278,6 +302,10 @@ func (l logOf) Since(_ context.Context, after int64, limit int) ([]stream.Envelo
 		if e.Seq > after && len(out) < limit {
 			out = append(out, e)
 		}
+	}
+	if l.f.onceRead != nil {
+		l.f.onceRead()
+		l.f.onceRead = nil
 	}
 	return out, l.f.logErr
 }

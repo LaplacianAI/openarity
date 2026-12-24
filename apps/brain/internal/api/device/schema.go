@@ -39,8 +39,8 @@ type team struct {
 	Name string    `json:"name"`
 }
 
-// bot is who answers on the channel: its agent, by the word people say. A
-// null word is the one that hears whatever calls nobody.
+// bot is who answers on the channel: its agent, by the word people say. The one
+// with a null word goes by its agent's name, and hears what is for nobody else.
 type bot struct {
 	ID    uuid.UUID `json:"id"`
 	Agent string    `json:"agent"`

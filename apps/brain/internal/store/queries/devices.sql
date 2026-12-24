@@ -116,49 +116,48 @@ UPDATE devices SET spent_key_hash = key_hash, key_hash = NULL, signed_out_at = n
 WHERE team_id = sqlc.arg('team_id')::uuid AND user_id = sqlc.arg('user_id')::uuid AND key_hash IS NOT NULL
 RETURNING id;
 
--- What goes on with words said on a signed-out device: each top-level run
--- that took some, or is the one that will read them, and is not asked to stop
--- yet; and, in its place, the chain such a run is in, while that has a run at
--- work or a hand-over on its way. by and who are who signed it out, for the
--- chain's own line. None for a device still linked.
+-- What goes on with words said on a signed-out device: each top-level run at
+-- work in its person's chat that carries on work of one that took some
+-- (came_of), or will read some itself, and is not asked to stop yet; and, in
+-- its place, the chain it is in. A chain with only a hand-over on its way is
+-- one too. The chat is one person's own, so what stops is theirs. by and who
+-- are who signed the device out, for a chain's own line. None for a device
+-- still linked.
 -- name: ListSignedOutDeviceWork :many
-WITH said AS (
-    SELECT a.transcript, a.consumed_by, d.signed_out_by
-    FROM devices d
-    JOIN messages m ON m.device_id = d.id
-    JOIN message_asks a ON a.message_id = m.id
-    WHERE d.id = sqlc.arg('device_id')::uuid AND d.key_hash IS NULL
+WITH lost AS (
+    SELECT d.id AS device, d.signed_out_by, s.id AS chat
+    FROM devices d JOIN sessions s ON s.channel_id = d.channel_id AND s.user_id = d.user_id
+    WHERE d.id = sqlc.arg('device_id')::uuid AND d.signed_out_at IS NOT NULL
 ), work AS (
-    SELECT root.id, root.chain_id, said.signed_out_by
-    FROM said JOIN runs t ON t.id = said.consumed_by JOIN runs root ON root.id = t.root_run_id
-    UNION
-    SELECT r.id, r.chain_id, said.signed_out_by
-    FROM said JOIN runs r ON r.transcript = said.transcript AND r.parent_run_id IS NULL
-                         AND r.status IN ('queued', 'running', 'waiting')
-    WHERE said.consumed_by IS NULL
+    SELECT lost.device, lost.signed_out_by, r.id, r.chain_id, r.transcript
+    FROM lost JOIN runs r ON r.session_id = lost.chat AND r.parent_run_id IS NULL
+                         AND r.status IN ('queued', 'running', 'waiting') AND r.cancel_requested_at IS NULL
+    UNION ALL
+    SELECT lost.device, lost.signed_out_by, f.root_run_id, h.chain_id, NULL
+    FROM lost JOIN handovers h ON h.session_id = lost.chat AND h.state = 'pending' JOIN runs f ON f.id = h.from_run_id
 )
 SELECT DISTINCT coalesce(work.chain_id, work.id)::uuid AS id, (work.chain_id IS NOT NULL)::bool AS is_chain,
        work.signed_out_by AS by, coalesce(account_name(u.name, u.issuer, u.subject), '')::text AS who
-FROM work
-JOIN runs r ON r.id = work.id
-LEFT JOIN users u ON u.id = work.signed_out_by
-WHERE CASE WHEN work.chain_id IS NULL
-           THEN r.status IN ('queued', 'running', 'waiting') AND r.cancel_requested_at IS NULL
-           ELSE EXISTS (SELECT 1 FROM runs c WHERE c.chain_id = work.chain_id AND c.parent_run_id IS NULL
-                                               AND c.status IN ('queued', 'running', 'waiting')
-                                               AND c.cancel_requested_at IS NULL)
-             OR EXISTS (SELECT 1 FROM handovers h WHERE h.chain_id = work.chain_id AND h.state = 'pending') END;
+FROM work LEFT JOIN users u ON u.id = work.signed_out_by
+WHERE EXISTS (SELECT 1 FROM came_of(work.id) AS came(id)
+              JOIN runs t ON t.root_run_id = came.id
+              JOIN message_asks a ON a.consumed_by = t.id
+              JOIN messages m ON m.id = a.message_id AND m.device_id = work.device)
+   OR EXISTS (SELECT 1 FROM message_asks a JOIN messages m ON m.id = a.message_id AND m.device_id = work.device
+              WHERE a.transcript = work.transcript AND a.consumed_by IS NULL);
 
--- Whether a run is at work on words said on a device that was signed out
--- since: what was begun there hands nothing on.
+-- Whether a run carries on work of one that took words said on a device that
+-- was signed out since: what was begun there hands nothing on. Asked before
+-- every hand-over, of any channel, so each device is looked up by its id.
 -- name: FromSignedOutDevice :one
 SELECT EXISTS (
     SELECT 1 FROM runs f
-    JOIN runs t ON t.root_run_id = f.root_run_id
+    CROSS JOIN LATERAL came_of(f.root_run_id) AS came(id)
+    JOIN runs t ON t.root_run_id = came.id
     JOIN message_asks a ON a.consumed_by = t.id
     JOIN messages m ON m.id = a.message_id
-    JOIN devices d ON d.id = m.device_id AND d.signed_out_at IS NOT NULL
     WHERE f.id = sqlc.arg('run_id')::uuid
+      AND (SELECT d.signed_out_at IS NOT NULL FROM devices d WHERE d.id = m.device_id)
 )::bool AS signed_out;
 
 -- The chat a person has on an app channel: one, on all their devices. No
@@ -168,6 +167,55 @@ SELECT id, event_seq FROM sessions
 WHERE channel_id = sqlc.arg('channel_id')::uuid AND user_id = sqlc.arg('user_id')::uuid
   AND kind = 'direct' AND status = 'open' AND schedule_id IS NULL AND watcher_id IS NULL
 ORDER BY started_at, id
+LIMIT 1;
+
+-- Whom a person is talking with in their chat on an app channel: the agent
+-- they last said something to, or that last asked them something or finished,
+-- if that was in the last five minutes. What they say then that calls nobody
+-- goes on with it. No row: nobody. Only the newest of the chat's messages and
+-- runs are looked at.
+-- name: DeviceTalksWith :one
+WITH chat AS (
+    SELECT id, channel_id FROM sessions
+    WHERE channel_id = sqlc.arg('channel_id')::uuid AND user_id = sqlc.arg('user_id')::uuid
+      AND kind = 'direct' AND status = 'open' AND schedule_id IS NULL AND watcher_id IS NULL
+    ORDER BY started_at, id
+    LIMIT 1
+), said AS (
+    SELECT id, received_at FROM messages
+    WHERE session_id = (SELECT id FROM chat)
+    ORDER BY received_at DESC
+    LIMIT 20
+), ran AS (
+    SELECT id, agent_id, finished_at FROM runs
+    WHERE session_id = (SELECT id FROM chat) AND parent_run_id IS NULL AND agent_id IS NOT NULL
+    ORDER BY created_at DESC
+    LIMIT 20
+), spoke AS (
+    SELECT b.agent_id, said.received_at AS at
+    FROM chat CROSS JOIN said
+    JOIN message_asks k ON k.message_id = said.id
+    JOIN bots b ON b.channel_id = chat.channel_id AND k.transcript = agent_transcript(chat.id, b.agent_id, false, false)
+    UNION ALL
+    SELECT ran.agent_id, greatest(ran.finished_at,
+        (SELECT max(q.created_at) FROM questions q WHERE q.root_run_id = ran.id),
+        (SELECT max(a.created_at) FROM approvals a WHERE a.root_run_id = ran.id))
+    FROM ran
+)
+SELECT agent_id::uuid FROM spoke
+WHERE at > now() - interval '5 minutes'
+ORDER BY at DESC, agent_id
+LIMIT 1;
+
+-- The agent a message of an app channel asked: the same words sent again under
+-- their key go to whoever had them, whoever the person talks with by now. No
+-- row: it asked nobody.
+-- name: DeviceMessageAsked :one
+SELECT b.agent_id::uuid FROM messages m
+JOIN bots b ON b.channel_id = m.channel_id AND b.agent_id IS NOT NULL
+JOIN message_asks k ON k.message_id = m.id AND k.transcript = agent_transcript(m.session_id, b.agent_id, false, false)
+WHERE m.id = sqlc.arg('message_id')::uuid
+ORDER BY b.id
 LIMIT 1;
 
 -- A top-level run in a person's own chat on an app channel.
@@ -186,32 +234,34 @@ JOIN sessions s ON s.id = r.session_id
 WHERE a.id = sqlc.arg('id')::uuid
   AND s.channel_id = sqlc.arg('channel_id')::uuid AND s.user_id = sqlc.arg('user_id')::uuid;
 
--- Whether an answer is still being written: to a message (some agent it asks
--- has not taken it, or is at work on it), or by a run. A run is at work
--- until it is over or stops for a person, who then has the word; one that
--- waits for room, or for its own delegates, goes on by itself. A delegate
--- that took the message is its root's work. One that handed its work on is
--- answered by whoever has it now, so the runs of its chain count, and a
--- hand-over on its way. Asked before each read of a stream, so the runs are
--- found by id, never by a scan.
+-- Whether an answer is still being written: by whoever a message asks (who
+-- has not taken it, or is at work on it), or by a run. A run is at work until
+-- it is over or stops for a person, who then has the word; one that waits for
+-- room, or for its own delegates, goes on by itself. A delegate that took the
+-- message is its root's work. One that handed its work on is answered by
+-- whoever has it now, so every run of the chat that carries it on counts
+-- (came_of), and a hand-over on its way. Asked before each read of a stream,
+-- so the runs are found by their chat, never by a scan.
 -- name: StillAnswering :one
 WITH took AS (
-    SELECT root.id, root.chain_id FROM runs root
-    WHERE root.id = ANY (ARRAY(SELECT t.root_run_id FROM message_asks k
-                               JOIN runs t ON t.id = k.consumed_by
-                               WHERE k.message_id = sqlc.narg('message_id')::uuid)
-                         || sqlc.narg('run_id')::uuid)
+    SELECT r.id, r.session_id FROM runs r
+    WHERE r.id = ANY (ARRAY(SELECT t.root_run_id FROM message_asks k
+                            JOIN runs t ON t.id = k.consumed_by
+                            WHERE k.message_id = sqlc.narg('message_id')::uuid)
+                      || sqlc.narg('run_id')::uuid)
 ), working AS (
-    SELECT id FROM took
+    SELECT r.id FROM runs r
+    WHERE r.session_id IN (SELECT session_id FROM took) AND r.parent_run_id IS NULL
+      AND r.status IN ('queued', 'running', 'waiting')
+      AND NOT (r.status = 'waiting' AND r.waiting_for IN ('approval', 'question'))
     UNION
-    SELECT c.id FROM took JOIN runs c ON c.chain_id = took.chain_id AND c.parent_run_id IS NULL
+    SELECT f.root_run_id FROM handovers h JOIN runs f ON f.id = h.from_run_id
+    WHERE h.session_id IN (SELECT session_id FROM took) AND h.state = 'pending'
 )
 SELECT (EXISTS (SELECT 1 FROM message_asks k
                 WHERE k.message_id = sqlc.narg('message_id')::uuid AND k.consumed_by IS NULL)
-     OR EXISTS (SELECT 1 FROM working JOIN runs root ON root.id = working.id
-                WHERE root.finished_at IS NULL
-                  AND NOT (root.status = 'waiting' AND root.waiting_for IN ('approval', 'question')))
-     OR EXISTS (SELECT 1 FROM took JOIN handovers h ON h.chain_id = took.chain_id AND h.state = 'pending'))::bool;
+     OR EXISTS (SELECT 1 FROM working CROSS JOIN LATERAL came_of(working.id) AS came(id)
+                JOIN took ON took.id = came.id))::bool;
 
 -- The app channels of the teams a person is in, and whether their role lets
 -- them talk there, which is what linking a device is for.
@@ -225,7 +275,7 @@ WHERE m.user_id = $1
 ORDER BY lower(t.name), t.id;
 
 -- Who answers on each of these app channels: the word each is called by, and
--- its agent. The one with no word hears whatever calls nobody, and is first.
+-- its agent. The one with no word goes by its agent's name, and is first.
 -- name: ListDeviceBots :many
 SELECT sqlc.embed(b), a.name AS agent_name
 FROM bots b JOIN agents a ON a.id = b.agent_id AND a.team_id = b.team_id

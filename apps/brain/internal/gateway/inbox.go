@@ -58,6 +58,7 @@ type Runs interface {
 	ConsumeMessages(ctx context.Context, arg db.ConsumeMessagesParams) (int64, error)
 	ActiveSessionChain(ctx context.Context, sessionID uuid.UUID) (db.Chain, error)
 	ChainLastRun(ctx context.Context, chainID uuid.UUID) (uuid.UUID, error)
+	ChainTookMessage(ctx context.Context, arg db.ChainTookMessageParams) (bool, error)
 	Superseding
 	Approvals
 	Questions
@@ -519,7 +520,7 @@ func participant(m Delivery) *uuid.UUID {
 // asked already, are false, and their files are left to the hold that
 // reserved them. A retry whose first delivery asked no one (it addressed no
 // one, or could not run) goes on, and is decided again as the first was,
-// asking no one again.
+// asking no one again; so does a "stop" that did not get through (stopAgain).
 func claimRepeat(ctx context.Context, c chat) (uuid.UUID, bool, error) {
 	q, ch, s, m := c.q, c.ch, c.s, c.m
 	a := answererOf(ch, s)
@@ -540,10 +541,34 @@ func claimRepeat(ctx context.Context, c chat) (uuid.UUID, bool, error) {
 		return uuid.Nil, false, fmt.Errorf("whom message %s asks: %w", stored.ID, err)
 	}
 	if asked {
-		return uuid.Nil, false, nil
+		if again, err := stopAgain(ctx, c, stored.ID); err != nil || !again {
+			return uuid.Nil, false, err
+		}
 	}
 	if err := tombstone(ctx, q, ch.TeamID, []Delivery{m}); err != nil {
 		return uuid.Nil, false, err
 	}
 	return stored.ID, true, nil
+}
+
+// stopAgain is whether a repeat is a "stop" whose chain is at work all the
+// same. It is noted as taken before the chain is asked to stop (follow), so a
+// brain that ends between the two leaves it to the platform, or the app, that
+// sends it again.
+func stopAgain(ctx context.Context, c chat, message uuid.UUID) (bool, error) {
+	if !isStop(c.m.Text, c.ch.TriggerWord) {
+		return false, nil
+	}
+	chain, err := c.q.ActiveSessionChain(ctx, c.s.ID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("the chain at work in session %s: %w", c.s.ID, err)
+	}
+	took, err := c.q.ChainTookMessage(ctx, db.ChainTookMessageParams{MessageID: message, ChainID: chain.ID})
+	if err != nil {
+		return false, fmt.Errorf("whether chain %s was sent message %s: %w", chain.ID, message, err)
+	}
+	return took, nil
 }

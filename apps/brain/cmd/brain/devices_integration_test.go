@@ -293,10 +293,11 @@ func TestAPersonApprovesFromTheirComputerAndTheRunGoesOn(t *testing.T) {
 	}
 }
 
-// An agent asks the person at the computer something. The stream ends there,
-// what they say next is the answer, and its stream is the rest of the work.
-// Said again under its key, as after a lost connection, it is heard again and
-// answers nothing twice.
+// An agent asks the person at the computer something, and the stream ends
+// there. What they say next is the answer, though it names nobody and another
+// agent is the one that hears such words, and its stream is the rest of the
+// work. Said again under its key, as after a lost connection, it is heard
+// again and answers nothing twice.
 func TestAPersonAnswersAnAgentFromTheirComputerAndHearsTheRest(t *testing.T) {
 	llm := newScriptedLLM(t)
 	llm.script = func(request string, results int) (content, tool, args string) {
@@ -311,7 +312,7 @@ func TestAPersonAnswersAnAgentFromTheirComputerAndHearsTheRest(t *testing.T) {
 	m := linkMac(t, newBrain(t, llm))
 	startWorker(t)
 
-	asked := m.hear(t, "/device/say", said("k-1", "File the report."), 60*time.Second)
+	asked := m.hear(t, "/device/say", said("k-1", "Coder, file the report."), 60*time.Second)
 	if asked.last(stream.KindRunWaiting) == nil || asked.last(stream.KindRunFinished) != nil {
 		t.Fatalf("the stream held %v, want it to end asking", asked.kinds)
 	}
