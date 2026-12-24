@@ -118,11 +118,14 @@ it("asks to come back to this page, its query included", async () => {
   });
   show();
 
-  await userEvent.click(await screen.findByRole("button", { name: /sign in/i }));
+  const button = await screen.findByRole("button", { name: /sign in/i });
+  expect(begin).not.toHaveBeenCalled(); // it waits for a press, unless a page says otherwise
+  await userEvent.click(button);
   expect(begin).toHaveBeenCalledWith(
     "http://127.0.0.1:5556",
     "openarity",
     "/ui/sessions?channel=c1",
+    false,
   );
   window.history.replaceState(null, "", "/");
 });

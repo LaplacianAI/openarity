@@ -26,6 +26,7 @@ import { CodeBlock, JsonView } from "@/components/code";
 import { Composer } from "@/components/composer";
 import { ConversationView } from "@/components/conversation-view";
 import { DebouncedSearch } from "@/components/debounced-search";
+import { EntryWords } from "@/components/entry-frame";
 import { CopyId, KeyValue, KeyValues, Time } from "@/components/facts";
 import { AttachedChip } from "@/components/file-chip";
 import { FilterChip } from "@/components/filter-chip";
@@ -1634,6 +1635,31 @@ export default function Gallery() {
             actions={<Button size="sm">Define agent</Button>}
           />
         </State>
+      </Section>
+
+      <Section title="Entry page">
+        <Grid>
+          <State label="one thing to press">
+            <EntryWords title="Link this Mac to platform?" why="Dana's MacBook Air">
+              <div className="flex gap-2">
+                <Button className="flex-1">Link this Mac</Button>
+                <Button variant="outline">Cancel</Button>
+              </div>
+            </EntryWords>
+          </State>
+          <State label="nothing to press, and long">
+            <EntryWords title="None of your teams has turned the app on yet" why={LONG} />
+          </State>
+          <State label="its read failed">
+            <EntryWords title="Link this Mac" why="Dana's MacBook Air">
+              <ErrorState
+                what="your teams"
+                error={new Error("The brain took too long to answer.")}
+                onRetry={() => {}}
+              />
+            </EntryWords>
+          </State>
+        </Grid>
       </Section>
 
       <Section title="Block states">
