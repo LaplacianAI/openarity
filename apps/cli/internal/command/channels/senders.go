@@ -114,7 +114,7 @@ func newPendingCmd(opts *cli.Options) *cobra.Command {
 				Row: func(table *printer.Table, s client.PendingSender) {
 					table.Row(
 						opts.Styles.Value.Render(strconv.QuoteToGraphic(s.SenderRef)),
-						strconv.QuoteToGraphic(s.SenderName),
+						quotedName(s.SenderName),
 						opts.Styles.Muted.Render(itoa(s.SeenCount)),
 						opts.Styles.Muted.Render(s.LastSeen.Format(seenLayout)),
 					)
@@ -125,6 +125,16 @@ func newPendingCmd(opts *cli.Options) *cobra.Command {
 
 	paging.Flags(cmd)
 	return cmd
+}
+
+// quotedName is the name of someone not let in yet, always in quotes: anyone
+// may write one, and spaces in it could pass for the next columns. Inside them
+// it is written as SafeName has it.
+func quotedName(name string) string {
+	if quoted := strconv.QuoteToGraphic(name); strings.ContainsAny(name, "\"\\") || cli.SafeName(name) != name {
+		return quoted
+	}
+	return `"` + name + `"`
 }
 
 func newSendersListCmd(opts *cli.Options) *cobra.Command {

@@ -48,14 +48,21 @@ func TestSafeQuotesWhatATerminalWouldActOn(t *testing.T) {
 func TestSafeNameKeepsOnlyJoinersThatJoin(t *testing.T) {
 	t.Parallel()
 
-	for _, s := range []string{"Priya Nair", "", "نیم\u200cرخ", "Raj 👩\u200d💻", "👨\u200d👩\u200d👧", "❤\ufe0f\u200d🔥"} {
+	for _, s := range []string{
+		"Priya Nair", "", "نیم\u200cرخ", "Raj 👩\u200d💻", "👨\u200d👩\u200d👧", "❤\ufe0f\u200d🔥",
+		"👩🏽\u200d💻", "🙂\u200d↔\ufe0f",
+		"نیمَ\u200cرخ",                     // a vowel mark before it
+		"क\u094d\u200dष", "क\u094d\u200cष", // a half letter, and one kept whole
+		"അവന\u0d4d\u200d", "അവന\u0d4d\u200d കുമാർ", // a word that ends in one
+	} {
 		if got := SafeName(s); got != s {
 			t.Errorf("SafeName(%q) = %q, want it unchanged", s, got)
 		}
 	}
 	for _, s := range []string{
 		"Pri\u200cya", "Pri\u200dya", "\u200cنیم", "نیم\u200d", "نیم\u200c رخ", "نیم \u200cرخ", "نیم\u00a0\u200cرخ", "نی\u200c\u200cم",
-		"a\u200cم", "م\u200ca", "نیم\u200bرخ", "نیم\u202eرخ", "نیم\u200cرخ\x1b[2J", "نیم\nرخ", "نیم\u200cرخ\xff",
+		"a\u200cم", "م\u200ca", "نیم\u200bرخ", "نیم\u202eرخ", "Юр\u200dий", "Юр\u200cий", "é\u200dé", "Γι\u200cώ", "漢\u200d字",
+		"👩\u200c💻", "Raj\u200d👩", "👩\u200dRaj", "نیم\u200d👩", "é\u0301\u200dم", "अवन\u094d\u200c", "\u200d", "\u0301\u200dم", "®\u200d®", "نیم\u200cرخ\x1b[2J", "نیم\nرخ", "نیم\u200cرخ\xff",
 	} {
 		if got := SafeName(s); got == s || !strings.HasPrefix(got, `"`) || strings.ContainsAny(got, "\x1b\n\u200b\u200c\u200d\u202e") {
 			t.Errorf("SafeName(%q) = %q, want it quoted", s, got)

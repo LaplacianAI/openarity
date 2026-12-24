@@ -57,7 +57,12 @@ func newNameCmd(opts *cli.Options) *cobra.Command {
 			case clearName && len(args) > 0:
 				return errors.New("give a name or --clear, not both: --clear goes back to the one from your sign-in")
 			case len(args) > 1:
-				return fmt.Errorf("a name with a space goes in quotes: oa whoami name %s", cli.ShellWord(strings.Join(args, " ")))
+				whole := strings.Join(args, " ")
+				flagsEnd := ""
+				if strings.HasPrefix(whole, "-") {
+					flagsEnd = "-- "
+				}
+				return fmt.Errorf("a name with a space goes in quotes: oa whoami name %s%s", flagsEnd, cli.ShellWord(whole))
 			case !clearName && len(args) == 0:
 				return errors.New("give a name, in quotes when it has a space, or --clear to go back to the one from your sign-in")
 			case !clearName:

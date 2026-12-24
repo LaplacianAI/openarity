@@ -389,6 +389,7 @@ func TestSettingAndClearingYourName(t *testing.T) {
 	}{
 		{[]string{"Priya Nair"}, named("Priya Nair", true), `{"name":"Priya Nair"}`, "You are Priya Nair now."},
 		{[]string{"نیم\u200cرخ"}, named("نیم\u200cرخ", true), "{\"name\":\"نیم\u200cرخ\"}", "You are نیم\u200cرخ now."},
+		{[]string{"--", "-Priya Nair"}, named("-Priya Nair", true), `{"name":"-Priya Nair"}`, "You are -Priya Nair now."},
 		{[]string{"--clear"}, named("نیم\u200cرخ", false), `{"name":null}`, "You are نیم\u200cرخ, the name your sign-in gives."},
 		{[]string{"--clear"}, devCaller, `{"name":null}`, "You have no name now"},
 	} {
@@ -433,6 +434,7 @@ func TestANameThatIsNotSet(t *testing.T) {
 		{[]string{"$HOME", "`id`"}, ": oa whoami name '$HOME `id`'"},
 		{[]string{"Maeve", "O'Neil"}, `: oa whoami name 'Maeve O'\''Neil'`},
 		{[]string{"نیم\u200cرخ", "رضا"}, ": oa whoami name 'نیم\u200cرخ رضا'"},
+		{[]string{"--", "-Priya", "Nair"}, `: oa whoami name -- '-Priya Nair'`},
 		{[]string{"Priya", "Nair", "--clear"}, "not both"},
 	} {
 		got := clitest.BrainStub(t, http.StatusOK, devCaller)
