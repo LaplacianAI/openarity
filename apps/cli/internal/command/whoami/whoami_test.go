@@ -2,6 +2,7 @@ package whoami
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -349,5 +350,105 @@ func TestAMalformedResponseIsAnError(t *testing.T) {
 
 	if _, err := clitest.Execute(t, commands, "whoami"); err == nil {
 		t.Fatal("an unparseable body was reported as success")
+	}
+}
+
+// No name is said, with what it means and how to set one: agents read "someone".
+func TestWhoamiSaysYourNameOrHowToSetOne(t *testing.T) {
+	for body, want := range map[string][]string{
+		devCaller: {"none: agents may call you \"someone\"", `oa whoami name "Your Name"`},
+		strings.Replace(devCaller, `"teams"`, `"name": "Priya Nair", "teams"`, 1):  {"Priya Nair"},
+		strings.Replace(devCaller, `"teams"`, `"name": "نیم\u200cرخ", "teams"`, 1): {"نیم\u200cرخ"},
+	} {
+		clitest.BrainStub(t, http.StatusOK, body)
+		out, err := clitest.Execute(t, commands, "whoami")
+		if err != nil {
+			t.Fatalf("whoami: %v", err)
+		}
+		for _, w := range want {
+			if !strings.Contains(out, w) {
+				t.Errorf("the output is missing %q:\n%s", w, out)
+			}
+		}
+		if strings.Contains(out, "none: agents") && strings.Contains(out, "Priya") {
+			t.Errorf("a name and none at once:\n%s", out)
+		}
+	}
+}
+
+// The name is sent as written and --clear as a null, which is what tells the
+// brain to go back to the sign-in's.
+func TestSettingAndClearingYourName(t *testing.T) {
+	named := func(name string, chosen bool) string {
+		return strings.Replace(devCaller, `"teams"`, fmt.Sprintf(`"name": "%s", "name_chosen": %t, "teams"`, name, chosen), 1)
+	}
+	for _, c := range []struct {
+		args       []string
+		reply      string
+		sent, said string
+	}{
+		{[]string{"Priya Nair"}, named("Priya Nair", true), `{"name":"Priya Nair"}`, "You are Priya Nair now."},
+		{[]string{"نیم\u200cرخ"}, named("نیم\u200cرخ", true), "{\"name\":\"نیم\u200cرخ\"}", "You are نیم\u200cرخ now."},
+		{[]string{"--", "-Priya Nair"}, named("-Priya Nair", true), `{"name":"-Priya Nair"}`, "You are -Priya Nair now."},
+		{[]string{"--clear"}, named("نیم\u200cرخ", false), `{"name":null}`, "You are نیم\u200cرخ, the name your sign-in gives."},
+		{[]string{"--clear"}, devCaller, `{"name":null}`, "You have no name now"},
+	} {
+		got := clitest.BrainStub(t, http.StatusOK, c.reply)
+		out, err := clitest.Execute(t, commands, append([]string{"whoami", "name"}, c.args...)...)
+		if err != nil {
+			t.Fatalf("%v: %v", c.args, err)
+		}
+		got.Lock()
+		method, path, body := got.Method, got.Path, got.Body
+		got.Unlock()
+		if method != http.MethodPatch || path != "/whoami" || body != c.sent {
+			t.Errorf("%v sent %s %s %s, want PATCH /whoami %s", c.args, method, path, body, c.sent)
+		}
+		if !strings.Contains(out, c.said) {
+			t.Errorf("%v said %q, want %q", c.args, out, c.said)
+		}
+	}
+}
+
+// Neither a name nor --clear, or both, is a mistake said before anything is
+// sent; what the brain refuses is said in its words.
+func TestANameThatIsNotSet(t *testing.T) {
+	for _, args := range [][]string{{}, {"Priya", "--clear"}} {
+		got := clitest.BrainStub(t, http.StatusOK, devCaller)
+		_, err := clitest.Execute(t, commands, append([]string{"whoami", "name"}, args...)...)
+		if err == nil || !strings.Contains(err.Error(), "--clear") {
+			t.Errorf("%v: %v, want how to use it", args, err)
+		}
+		got.Lock()
+		if got.Method != "" {
+			t.Errorf("%v sent %s %s", args, got.Method, got.Path)
+		}
+		got.Unlock()
+	}
+	// The command said is one a shell reads back as the name that was meant.
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"Priya", "Nair"}, `: oa whoami name 'Priya Nair'`},
+		{[]string{"$HOME", "`id`"}, ": oa whoami name '$HOME `id`'"},
+		{[]string{"Maeve", "O'Neil"}, `: oa whoami name 'Maeve O'\''Neil'`},
+		{[]string{"نیم\u200cرخ", "رضا"}, ": oa whoami name 'نیم\u200cرخ رضا'"},
+		{[]string{"--", "-Priya", "Nair"}, `: oa whoami name -- '-Priya Nair'`},
+		{[]string{"Priya", "Nair", "--clear"}, "not both"},
+	} {
+		got := clitest.BrainStub(t, http.StatusOK, devCaller)
+		if _, err := clitest.Execute(t, commands, append([]string{"whoami", "name"}, c.args...)...); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%q: err = %v, want %s", c.args, err, c.want)
+		}
+		got.Lock()
+		if got.Method != "" {
+			t.Errorf("%q sent %s %s", c.args, got.Method, got.Path)
+		}
+		got.Unlock()
+	}
+	clitest.BrainStub(t, http.StatusBadRequest, "that holds an email address")
+	if _, err := clitest.Execute(t, commands, "whoami", "name", "priya@acme.test"); err == nil || !strings.Contains(err.Error(), "that holds an email address") {
+		t.Errorf("err = %v, want the brain's reason", err)
 	}
 }

@@ -158,6 +158,11 @@ HOST=http://$LAN_IP:9000
 curl -s -H "Authorization: Bearer $TOKEN" "$HOST/api/v3/flows/instances/?designation=authorization"
 curl -s -H "Authorization: Bearer $TOKEN" "$HOST/api/v3/flows/instances/?designation=invalidation"
 curl -s -H "Authorization: Bearer $TOKEN" "$HOST/api/v3/crypto/certificatekeypairs/"
+
+# The scopes a token may carry, by the names authentik ships them under.
+SCOPES=$(curl -s -H "Authorization: Bearer $TOKEN" \
+  "$HOST/api/v3/propertymappings/provider/scope/?page_size=100" | jq -c '[.results[]
+    | select(.managed // "" | test("oauth2/scope-(openid|profile|email|offline_access)$")) | .pk]')
 ```
 
 Take the `pk` of `default-provider-authorization-implicit-consent`, of
@@ -177,7 +182,8 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/
     ],
     "signing_key": "<certificate pk>",
     "sub_mode": "user_username",
-    "redirect_uris": [{"matching_mode": "strict", "url": "http://localhost:8080/callback"}]
+    "redirect_uris": [{"matching_mode": "strict", "url": "http://localhost:8080/callback"}],
+    "property_mappings": '"$SCOPES"'
   }'
 
 curl -s -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
@@ -185,7 +191,7 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/
   -d '{"name":"Openarity","slug":"openarity","provider":<provider pk>}'
 ```
 
-Four fields decide whether login works at all:
+Five fields decide whether login works, and keeps working:
 
 - **`client_type` is `public`.** `oa` ships to other people's machines, so a
   client secret in it would not be secret. The person approving in the browser
@@ -199,6 +205,10 @@ Four fields decide whether login works at all:
 - **`sub_mode`** decides what `sub` holds. The default `hashed_user_id` is an
   opaque hash, so `OPENARITY_SUPER_ADMINS=akadmin` never matches and every
   privileged call returns 403. `user_username` puts the username there.
+- **`property_mappings` defaults to `[]`** over the API, though the UI fills some
+  in. Without `profile` and `email` nobody has a name or an email, so an agent
+  may call them "someone"; without `offline_access` there is no refresh token,
+  whatever `grant_types` says. authentik drops a scope it lacks without a word.
 
 Put the returned `client_id` in `OPENARITY_OIDC_AUDIENCE`, then check discovery:
 

@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/names"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/surface"
 )
@@ -261,7 +262,7 @@ func settle(ctx context.Context, c chat, p picked) (outcome, error) {
 	if len(handle) == 0 {
 		return outcome{}, nil
 	}
-	who := CleanName(c.m.Author.DisplayName)
+	who := names.CleanName(c.m.Author.DisplayName)
 	if who == "" {
 		who = "Someone"
 	}

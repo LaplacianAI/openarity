@@ -183,6 +183,39 @@ paths:
                 $ref: "#/components/schemas/Whoami"
         "401":
           $ref: "#/components/responses/Unauthenticated"
+    patch:
+      operationId: updateWhoami
+      tags: [identity]
+      summary: Set your own name
+      description: |
+        What agents call you where a chat's platform does not give your name,
+        and what your teams see beside your email. It wins over the name your
+        sign-in gives, and stays through every sign-in, until you send null.
+
+        Only your own: no id is taken. A name gives no rights.
+
+        Refused with a 400 and the reason: a name nothing of which shows, one
+        over 64 characters, one that holds an email address, and one that is
+        only a number, a phone's worth of digits or your sign-in id.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateWhoamiRequest"
+      responses:
+        "200":
+          description: The caller, as changed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Whoami"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          description: The account was removed while this was asked
 
   /me/device-channels:
     get:
@@ -7035,9 +7068,23 @@ components:
             client sends it as a client id. Same value, two names, because
             each side calls it what its own specification calls it.
 
+    UpdateWhoamiRequest:
+      type: object
+      required: [name]
+      additionalProperties: false
+      properties:
+        name:
+          type: [string, "null"]
+          description: |
+            Your name, or null to go back to the one your sign-in gives.
+            Clearing a name you chose, with a token that leaves the sign-in's
+            out, leaves you none until you use one that has it. When you chose
+            none, null changes nothing.
+          examples: ["Priya Nair"]
+
     Whoami:
       type: object
-      required: [id, kind, subject, teams]
+      required: [id, kind, subject, name_chosen, teams]
       properties:
         id:
           type: string
@@ -7062,6 +7109,15 @@ components:
           type: string
           format: email
           description: Absent when the provider released none
+        name:
+          type: string
+          description: |
+            What agents and teams call you: the name you chose, else the one
+            your sign-in gives. Absent when there is neither, and an agent may
+            then read "someone".
+        name_chosen:
+          type: boolean
+          description: Whether you set the name yourself, rather than your sign-in
         teams:
           type: array
           description: Every team the caller belongs to, never a page
@@ -7133,7 +7189,9 @@ components:
           examples: ["member"]
         name:
           type: string
-          description: A channel user's name, who has no email
+          description: |
+            What they go by: the name they chose, their sign-in's, or the one a
+            channel user was let in with. Absent when there is none.
         channel_user:
           type: boolean
           description: A sender let in as someone new, who never logs in

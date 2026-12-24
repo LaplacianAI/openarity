@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/names"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
@@ -199,7 +200,7 @@ func (r *ChatReader) name(ctx context.Context, chat db.ClaimChatReadRow) (more b
 			continue
 		}
 		if err := r.store.NameChatPerson(ctx, db.NameChatPersonParams{
-			ChatID: chat.ID, SenderRef: ref, Name: CleanName(p.Name), Title: cleanTitle(p.Title), IsBot: p.Bot, Gone: p.Gone,
+			ChatID: chat.ID, SenderRef: ref, Name: names.CleanName(p.Name), Title: cleanTitle(p.Title), IsBot: p.Bot, Gone: p.Gone,
 		}); err != nil {
 			return false, err
 		}
@@ -223,7 +224,7 @@ func membersOf(chat uuid.UUID, people []ChatPerson, everyone bool) db.SaveChatMe
 		seen[p.Ref] = true
 		out.Refs = append(out.Refs, p.Ref)
 		out.MentionRefs = append(out.MentionRefs, p.MentionRef)
-		out.Names = append(out.Names, CleanName(p.Name))
+		out.Names = append(out.Names, names.CleanName(p.Name))
 		out.Titles = append(out.Titles, cleanTitle(p.Title))
 		out.Bots = append(out.Bots, p.Bot)
 		out.Named = append(out.Named, p.Named)
@@ -231,4 +232,4 @@ func membersOf(chat uuid.UUID, people []ChatPerson, everyone bool) db.SaveChatMe
 	return out
 }
 
-func cleanTitle(raw string) string { return db.CutName(db.Shown(raw), chatTitleMax) }
+func cleanTitle(raw string) string { return names.CutName(names.Shown(raw), chatTitleMax) }
