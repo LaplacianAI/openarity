@@ -92,19 +92,28 @@ func (f *fakeSenders) SeeChatPerson(_ context.Context, arg db.SeeChatPersonParam
 
 func (f *fakeSenders) NamesInChat(_ context.Context, arg db.NamesInChatParams) (out []db.NamesInChatRow, err error) {
 	f.asked = append(f.asked, arg)
+	if f.nameErr != nil {
+		return nil, f.nameErr
+	}
 	for _, ref := range arg.Refs {
 		row := f.names[ref]
 		row.Ref = ref
 		out = append(out, row)
 	}
-	return out, f.nameErr
+	return out, nil
 }
 
-func (f *fakeSenders) HandoverAgentNames(context.Context, uuid.UUID) (out []db.HandoverAgentNamesRow, err error) {
-	for _, name := range f.agents {
-		out = append(out, db.HandoverAgentNamesRow{Name: name})
+func (f *fakeSenders) AgentsAndBots(context.Context, db.AgentsAndBotsParams) (db.AgentsAndBotsRow, error) {
+	if f.agentsErr != nil {
+		return db.AgentsAndBotsRow{}, f.agentsErr
 	}
-	return out, f.agentsErr
+	out := db.AgentsAndBotsRow{Agents: f.agents}
+	for ref, row := range f.names {
+		if row.BotID != nil {
+			out.Bots = append(out.Bots, ref)
+		}
+	}
+	return out, nil
 }
 
 func (f *fakeSenders) SpendAsk(_ context.Context, arg db.SpendAskParams) (int64, error) {

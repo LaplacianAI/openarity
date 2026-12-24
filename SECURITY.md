@@ -64,9 +64,10 @@ These are deliberate, documented decisions rather than oversights:
   returns a bare `not ready`. If either leaks anything about the database,
   that is a bug. Every other endpoint of the API requires a bearer token, but
   for how to sign in (`GET /auth/config`), an MCP sign-in's callback and a
-  linked device's claim; the dashboard's pages at `/ui` are public too, and
-  hold no data. In development (`OPENARITY_ENVIRONMENT`), so are `/docs` and
-  `/openapi.yaml`. Anything else that is reachable without a token is a bug.
+  linked device's claim; the dashboard's pages at `/ui` are public too, hold no
+  data, and tell the browser to show them inside no other page. In development
+  (`OPENARITY_ENVIRONMENT`), so are `/docs` and `/openapi.yaml`. Anything else
+  that is reachable without a token is a bug.
 - **A linked device has a key of its own, and `/device` takes nothing else.**
   It is given once, by `POST /device/claim`, for a pass that is good once and
   for a minute and the secret behind the challenge the device was linked with;

@@ -870,11 +870,13 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   nothing, so it is no step in a chain and needs no hand-overs
   (`gateway/decidehandovers.go`, `call`). An agent of the team wins over a
   person of its name, unless the name is marked as the list marks it
-  (`names.Marked`; no new agent's name ends so), and a name two accounts share
-  is nobody's, wherever each is known from, so taking the name of someone in
-  the chat redirects nothing. An account known not to be in the chat does not
-  count beside one that is, so there whoever goes by the name is meant. It is
-  only said that someone is notified when
+  (`names.Marked`; no new agent's name ends so, and one named so before is
+  still called on by all of it), and a name two accounts share
+  is nobody's, wherever each is known from, so taking someone's name redirects
+  nothing. An account known not to be in the chat does not count beside one let
+  in that is, or a teammate who left would keep another of their name from being
+  called; it does beside a stranger, who may have taken the name of someone who
+  joined since the chat was read. It is only said that someone is notified when
   they are known to be in the chat. One named and not written in the text
   is written before it, as the mention is what notifies.
 - **Who is in a chat is kept, never asked for as a message waits.** Whoever
@@ -1286,8 +1288,8 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   provider holds is often poor ("authentik Default Admin"). It is only ever
   their own: the route takes no id, and a name gives no rights. An agent's name
   is marked `(person)`, and one two people in a chat share calls on neither; in
-  a chat the real one is not in, whoever took their name is called for them, as
-  a platform's display names already allow, so the members list keeps the email
+  a chat the real one is not in, a teammate who took their name is called for
+  them, as a platform's display names already allow, so the members list keeps the email
   beside every name. Refusing a name a teammate has was not done: two people may
   well be called the same. A provider's `userinfo` is not asked: it is a call to another
   server for each new account, and only for those whose access token leaves the

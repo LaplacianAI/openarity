@@ -36,10 +36,25 @@ export type Member = {
   subject: string;
   email?: string;
   role: string;
-  /** A channel user's name: they have no email. */
+  /** What they go by: the name they chose, their sign-in's, or a channel user's. */
   name?: string;
   /** A sender let in as someone new, who never logs in. */
   channel_user?: boolean;
+};
+
+/** GET /whoami, and what PATCH /whoami answers. Every team the caller is in, never a page. */
+export type Whoami = {
+  id: string;
+  /** How they signed in: "user", "service" or "dev". */
+  kind: string;
+  issuer?: string;
+  subject: string;
+  email?: string;
+  /** The name they chose, else their sign-in's; absent, agents may read "someone". */
+  name?: string;
+  /** They set the name themselves, rather than their sign-in. */
+  name_chosen: boolean;
+  teams: { id: string; name: string; role: string }[];
 };
 
 /** GET /users */
@@ -166,6 +181,28 @@ export type UpdateChannelRequest = {
   /** Another agent of the team to answer it: its bot's, or a custom channel's default. */
   agent_id?: string;
 };
+
+/** The system a linked device runs. */
+export type DevicePlatform = "macos" | "windows" | "linux" | "ios" | "android";
+
+/** An agent to call on the team's app: its word, or null for the one that goes by its own name and hears what is for nobody else. */
+export type DeviceBot = { id: string; agent: string; word: string | null };
+
+/** The app's channel of one of the caller's teams, from GET /me/device-channels. */
+export type DeviceChannel = {
+  id: string;
+  name: string;
+  team: { id: string; name: string };
+  /** Whether the caller's role in the team lets them link a device to it. */
+  may_link: boolean;
+  bots: DeviceBot[];
+};
+
+/** Linking the device the caller is at. challenge is the SHA-256 of a secret the app keeps. */
+export type LinkDeviceRequest = { name: string; platform: DevicePlatform; challenge: string };
+
+/** What the app trades for its key, once and within a minute. */
+export type DevicePass = { id: string; pass: string; expires_at: string };
 
 /**
  * POST /teams/{id}/channels. Leave `signing_secret` out and the brain

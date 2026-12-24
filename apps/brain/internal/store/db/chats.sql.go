@@ -13,6 +13,30 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const agentsAndBots = `-- name: AgentsAndBots :one
+SELECT ARRAY(SELECT name FROM agents WHERE team_id = $1::uuid)::text[] AS agents,
+       ARRAY(SELECT bot_ref FROM bots WHERE channel_id = $2::uuid AND bot_ref IS NOT NULL)::text[] AS bots
+`
+
+type AgentsAndBotsParams struct {
+	TeamID    uuid.UUID
+	ChannelID uuid.UUID
+}
+
+type AgentsAndBotsRow struct {
+	Agents []string
+	Bots   []string
+}
+
+// What tells a person of an agent's name from the agent: the names of the
+// team's agents, and the accounts of the channel's own bots.
+func (q *Queries) AgentsAndBots(ctx context.Context, arg AgentsAndBotsParams) (AgentsAndBotsRow, error) {
+	row := q.db.QueryRow(ctx, agentsAndBots, arg.TeamID, arg.ChannelID)
+	var i AgentsAndBotsRow
+	err := row.Scan(&i.Agents, &i.Bots)
+	return i, err
+}
+
 const askPerson = `-- name: AskPerson :exec
 INSERT INTO asked_people (session_id, bot_id, sender_ref, run_id, event_seq)
 VALUES ($1::uuid, $2::uuid, $3::text,
@@ -249,6 +273,20 @@ func (q *Queries) FinishChatRead(ctx context.Context, arg FinishChatReadParams) 
 		arg.ID,
 	)
 	return err
+}
+
+const forgetAsks = `-- name: ForgetAsks :execrows
+DELETE FROM asked_people WHERE asked_at < now() - interval '7 days'
+`
+
+// Asks nothing can answer any more: an answer comes within a day of one, and
+// its message may be delivered again for a while after.
+func (q *Queries) ForgetAsks(ctx context.Context) (int64, error) {
+	result, err := q.db.Exec(ctx, forgetAsks)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const forgetLeftPeople = `-- name: ForgetLeftPeople :execrows

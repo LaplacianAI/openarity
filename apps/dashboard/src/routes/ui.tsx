@@ -26,11 +26,12 @@ import {
   ShieldQuestion,
   Sparkles,
   Sun,
+  UserRound,
   Users,
   X,
 } from "lucide-react";
 import { Dialog as DialogPrimitive } from "radix-ui";
-import { useCallback, useState } from "react";
+import { type RefObject, useCallback, useRef, useState } from "react";
 import { listDeletedTeams, listImprovements, listToolApprovals } from "@/api";
 import { CHANNEL_READ, usePermissions } from "@/api/permissions";
 import { newsBadge, useScheduledNews } from "@/api/scheduled";
@@ -63,6 +64,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { Mono } from "@/components/ui-bits";
+import { YourName } from "@/components/your-name";
 import { useMediaQuery } from "@/lib/media";
 import { isActive } from "@/lib/nav";
 import {
@@ -274,7 +277,9 @@ function UiLayout() {
   const completingLogin = pathname.startsWith("/ui/callback");
   // The states gallery is reviewed without a brain, so it has no shell to
   // fetch for. Outside a dev build its route renders a bare "Not found".
-  const bare = completingLogin || pathname.startsWith("/ui/_gallery");
+  // Linking a computer is one press on a page of its own, which the app opens
+  // in a new tab: it asks for the sign-in itself, and says what it is for.
+  const bare = completingLogin || pathname === "/ui/link" || pathname.startsWith("/ui/_gallery");
 
   // Everything else needs a token. Rendering the shell first and letting each
   // screen 401 on its own would show five simultaneous failures and none of
@@ -344,6 +349,10 @@ function Shell({ pathname }: { pathname: string }) {
     scheduled: scheduled.data?.items,
   });
   useWaitingTitle(titleCount(senders ?? 0, requests.n, requests.more));
+  const [naming, setNaming] = useState(false);
+  // The account menu's button, or a phone's More: whichever is on the screen.
+  const account = useRef<HTMLButtonElement>(null);
+  const setName = useCallback(() => setNaming(true), []);
   const [finding, setFinding] = useState(false);
   const find = useCallback(() => setFinding(true), []);
   useCommandKey(find);
@@ -409,7 +418,7 @@ function Shell({ pathname }: { pathname: string }) {
             <Nav groups={groups} pathname={pathname} waiting={waiting} rail={layout === "rail"} />
           </div>
           <div className="px-2 pb-3">
-            <Account rail={layout === "rail"} />
+            <Account rail={layout === "rail"} button={account} onName={setName} />
           </div>
         </aside>
       )}
@@ -444,7 +453,18 @@ function Shell({ pathname }: { pathname: string }) {
           <Outlet />
         </div>
       </main>
-      {phone ? <QuickBar groups={groups} pathname={pathname} waiting={waiting} /> : null}
+      {phone ? (
+        <QuickBar
+          groups={groups}
+          pathname={pathname}
+          waiting={waiting}
+          button={account}
+          onName={setName}
+        />
+      ) : null}
+      {/* Here, not in the menu it opens from: a window resized across the phone's
+          width swaps the menu, and what was typed stays. */}
+      <YourName open={naming} onOpenChange={setNaming} opener={account} />
       {palette}
     </div>
   );
@@ -604,8 +624,41 @@ function TeamSwitcher() {
   );
 }
 
+/** What the reader is shown as: their name, else their account. */
 function usePrincipal(): string {
-  return useWhoami().label ?? "…";
+  const me = useWhoami();
+  return me.name ?? me.account ?? "…";
+}
+
+/**
+ * Who is signed in, at the head of the account menu: the name over the email,
+ * or the account over what having no name means.
+ */
+function Identity() {
+  const me = useWhoami();
+  if (me.account === null) return <p className="truncate text-muted-foreground">…</p>;
+  return me.name ? (
+    <>
+      <p className="truncate font-medium text-foreground">{me.name}</p>
+      {me.email ? (
+        <p className="truncate text-xs text-muted-foreground">{me.email}</p>
+      ) : (
+        <Mono className="block truncate">{me.account}</Mono>
+      )}
+    </>
+  ) : (
+    <>
+      <p className="truncate text-foreground">{me.account}</p>
+      <p className="text-xs text-waiting">Agents may call you “someone”</p>
+    </>
+  );
+}
+
+/** Setting one's name, once it is known whether there is one. */
+function useNameItem(): string | null {
+  const me = useWhoami();
+  if (me.account === null) return null;
+  return me.name ? "Change your name" : "Set your name";
 }
 
 /** The title's count: senders and requests together, "+" when the requests ran past a page. */
@@ -686,13 +739,24 @@ function NotifyButton() {
 }
 
 /** Who is signed in, the theme, notifications, and signing out: one menu at the foot. */
-function Account({ rail }: { rail: boolean }) {
+function Account({
+  rail,
+  button,
+  onName,
+}: {
+  rail: boolean;
+  /** Its button, which the name dialog gives focus back to. */
+  button: RefObject<HTMLButtonElement | null>;
+  onName: () => void;
+}) {
   const who = usePrincipal();
+  const nameItem = useNameItem();
   const { theme, toggle } = useTheme();
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <button
+          ref={button}
           type="button"
           aria-label={rail ? `Account: ${who}` : undefined}
           className={cn(
@@ -704,7 +768,7 @@ function Account({ rail }: { rail: boolean }) {
             aria-hidden
             className="flex size-6 shrink-0 items-center justify-center rounded-full bg-card text-xs font-medium text-foreground shadow-[inset_0_0_0_1px_var(--color-sheet-edge)]"
           >
-            {who.slice(0, 1).toUpperCase()}
+            {[...who][0]?.toUpperCase()}
           </span>
           {rail ? null : (
             <>
@@ -715,10 +779,16 @@ function Account({ rail }: { rail: boolean }) {
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent side={rail ? "right" : "top"} align="start" className="w-56">
-        <DropdownMenuLabel className="truncate font-normal text-muted-foreground">
-          {who}
+        <DropdownMenuLabel className="font-normal">
+          <Identity />
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
+        {nameItem ? (
+          <DropdownMenuItem onSelect={onName}>
+            <UserRound aria-hidden />
+            {nameItem}
+          </DropdownMenuItem>
+        ) : null}
         <DropdownMenuItem onSelect={toggle}>
           {theme === "dark" ? <Sun aria-hidden /> : <Moon aria-hidden />}
           {theme === "dark" ? "Light theme" : "Dark theme"}
@@ -741,10 +811,15 @@ function QuickBar({
   groups,
   pathname,
   waiting,
+  button,
+  onName,
 }: {
   groups: readonly NavGroup[];
   pathname: string;
   waiting: Badges;
+  /** More's button, which the name dialog gives focus back to. */
+  button: RefObject<HTMLButtonElement | null>;
+  onName: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const quick = [HOME, RUNS, APPROVALS];
@@ -759,7 +834,7 @@ function QuickBar({
     .flatMap((g) => g.items)
     .filter((i) => !quick.some((q) => q.to === i.to))
     .some((i) => waiting[i.to]);
-  const who = usePrincipal();
+  const nameItem = useNameItem();
   const { theme, toggle } = useTheme();
   return (
     <nav
@@ -797,6 +872,7 @@ function QuickBar({
       <DialogPrimitive.Root open={open} onOpenChange={setOpen}>
         <DialogPrimitive.Trigger asChild>
           <button
+            ref={button}
             type="button"
             aria-current={inMore ? "page" : undefined}
             className={cn(
@@ -841,12 +917,23 @@ function QuickBar({
                 onPick={() => setOpen(false)}
               />
               <div className="space-y-0.5 border-t border-rule px-0.5 pt-3">
-                <p className="truncate px-2.5 pb-1 text-xs text-muted-foreground">{who}</p>
-                <button
-                  type="button"
-                  onClick={toggle}
-                  className="flex min-h-11 w-full items-center gap-2.5 rounded-md px-2.5 text-sm text-muted-foreground hover:bg-sheet/60"
-                >
+                <div className="px-2.5 pb-1 text-sm">
+                  <Identity />
+                </div>
+                {nameItem ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpen(false);
+                      onName();
+                    }}
+                    className={SHEET_ITEM}
+                  >
+                    <UserRound aria-hidden className="size-4" />
+                    {nameItem}
+                  </button>
+                ) : null}
+                <button type="button" onClick={toggle} className={SHEET_ITEM}>
                   {theme === "dark" ? (
                     <Sun aria-hidden className="size-4" />
                   ) : (
@@ -855,11 +942,7 @@ function QuickBar({
                   {theme === "dark" ? "Light theme" : "Dark theme"}
                 </button>
                 <NotifyButton />
-                <button
-                  type="button"
-                  onClick={() => setToken(null)}
-                  className="flex min-h-11 w-full items-center gap-2.5 rounded-md px-2.5 text-sm text-muted-foreground hover:bg-sheet/60"
-                >
+                <button type="button" onClick={() => setToken(null)} className={SHEET_ITEM}>
                   <LogOut aria-hidden className="size-4" />
                   Sign out
                 </button>

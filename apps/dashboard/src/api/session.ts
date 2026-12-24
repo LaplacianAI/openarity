@@ -13,6 +13,7 @@ import { onSessionExpired } from "./client";
 import { fetchAuthConfig, fetchWhoami, getTeam, listTeams } from "./index";
 import { refreshSession } from "./oidc";
 import { getSession, getToken, setSession, subscribeToken } from "./token";
+import type { Whoami } from "./types";
 
 const TEAM_KEY = "openarity.team";
 
@@ -189,21 +190,38 @@ export function useCurrentTeam() {
   };
 }
 
-/** One string field of /whoami's answer, if it carries it. */
-function fieldOf(whoami: unknown, name: "id" | "email" | "subject"): string | null {
-  if (typeof whoami !== "object" || whoami === null || !(name in whoami)) return null;
-  const v = (whoami as Record<string, unknown>)[name];
-  return typeof v === "string" ? v : null;
+/** Who is signed in, as /whoami says: one read, which every screen shares. */
+const whoami = {
+  queryKey: ["whoami"],
+  queryFn: ({ signal }: { signal: AbortSignal }) => fetchWhoami(signal),
+};
+
+/**
+ * Who is signed in, from /whoami, which the shell reads already, and whether
+ * reading it failed, so a page can say why it offers less.
+ */
+export function useWhoami() {
+  const { data: me, isError } = useQuery(whoami);
+  return {
+    id: me?.id ?? null,
+    /** The name agents and teams call them by, null for none or not read yet. */
+    name: me?.name || null,
+    /** They set the name themselves, rather than their sign-in. */
+    nameChosen: me?.name_chosen === true,
+    email: me?.email || null,
+    /** What their account is known by: its email, else its sign-in id. */
+    account: me ? me.email || me.subject || null : null,
+    failed: isError,
+  };
 }
 
 /**
- * The signed-in user's id, from /whoami, which the shell reads already, and
- * whether reading it failed, so a page can say why it offers less.
+ * The teams the signed-in person is a member of. A super admin's list of
+ * teams (useCurrentTeam) holds every team there is, and what only a member can
+ * do, such as linking a computer, they can do in these alone.
  */
-export function useWhoami(): { id: string | null; label: string | null; failed: boolean } {
-  const whoami = useQuery({ queryKey: ["whoami"], queryFn: ({ signal }) => fetchWhoami(signal) });
-  const label = fieldOf(whoami.data, "email") ?? fieldOf(whoami.data, "subject");
-  return { id: fieldOf(whoami.data, "id"), label, failed: whoami.isError };
+export function useMemberTeams() {
+  return useQuery({ ...whoami, select: (me: Whoami) => me.teams });
 }
 
 /** The signed-in user's id, or null until it is known. */

@@ -50,6 +50,10 @@ func (c conversation) SessionHasOutsider(context.Context, db.SessionHasOutsiderP
 	return false, nil
 }
 
+func (c conversation) HandoverAgentNames(context.Context, uuid.UUID) ([]db.HandoverAgentNamesRow, error) {
+	return []db.HandoverAgentNamesRow{{Name: "Scout"}, {Name: "Ledger"}}, nil
+}
+
 // The conversation a judge or a digest reads shows who a message mentions,
 // as the message keeps them, and never a phone number: not one a mention
 // names, and not one kept in a form that does not read.
@@ -73,13 +77,23 @@ func TestEvidenceShowsMentionsByNameNotNumber(t *testing.T) {
 	}
 }
 
-// A person whose name reads as an agent's or as "you" is marked one to the
-// judge, as to every agent; one with no name is a person.
+// A person whose name reads as an agent's of the team or as "you" is marked one
+// to the judge, as to every agent; one with no name is a person.
 func TestTheJudgeTellsAPersonFromAnAgent(t *testing.T) {
 	t.Parallel()
-	for name, want := range map[string]string{"asha": "asha", "you": "you (a person)", "x (agent)": "x (agent) (a person)", "": "person", " \u200b": "person"} {
-		if got := speaker(name); got != want {
+	for name, want := range map[string]string{"asha": "asha", "you": "you (a person)", "x (agent)": "x (agent) (a person)", "": "person", " \u200b": "person", "scout": "scout (person)", "Scouts": "Scouts"} {
+		if got := speaker(name, []string{"Ledger", "Scout"}); got != want {
 			t.Errorf("speaker(%q) = %q, want %q", name, got, want)
 		}
+	}
+	ev, err := gather(t.Context(), conversation{
+		before: []db.ListMessagesBeforeRow{{SenderName: "ledger", Text: "one"}},
+		after:  []db.ListMessagesAfterRow{{SenderName: "SCOUT", Text: "two"}},
+	}, uuid.New(), false)
+	if err != nil {
+		t.Fatalf("gather: %v", err)
+	}
+	if got := strings.Join(append(ev.context, ev.next...), "|"); got != "ledger (person): one|SCOUT (person): two" {
+		t.Errorf("the judge reads %q", got)
 	}
 }

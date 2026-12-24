@@ -79,7 +79,7 @@ retry; do not handle it in a screen.
 
 ## Step 6 — the dev proxy
 
-`make dev` proxies `/auth`, `/teams`, `/users` and `/whoami` to
+`make dev` proxies `/auth`, `/me`, `/teams`, `/users` and `/whoami` to
 `DASHBOARD_BRAIN` (`vite.config.ts`). An endpoint under a new top-level prefix
 is added to that list, or the dev server answers it with its own HTML.
 

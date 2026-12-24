@@ -217,11 +217,13 @@ oa channels create platform "Openarity app" --provider device --agent helper
 oa channels bots add platform "Openarity app" --agent coder --trigger-word Coder
 ```
 
-Both need `channel:write`. A bot's trigger word is the name people say. It
-calls the agent among the first three words ("Coder, why is the build red?",
-"Hey Coder, …", "Ask Coder to …") and is a word like any other further on. The
-one bot without a word is called by its agent's name. The channel has no hook
-URL, keeps no secret and posts nothing.
+Both need `channel:write`. The dashboard's page for
+[linking](#linking-a-computer) turns it on too, and the channel's **Bots** tab
+adds the others. A bot's trigger word is the name people say. It calls the agent
+among the first three words ("Coder, why is the build red?", "Hey Coder, …",
+"Ask Coder to …") and is a word like any other further on. The one bot without a
+word is called by its agent's name. The channel has no hook URL, keeps no secret
+and posts nothing.
 
 What calls nobody goes to the agent the person is talking with: the one they
 last said something to, or that last asked them something or answered, if that
@@ -239,6 +241,22 @@ A computer is linked in two steps, so that nothing secret stays in a browser:
    app.
 2. The app trades the pass and its secret for the computer's own **key**:
    `POST /device/claim`. The pass alone opens nothing.
+
+The dashboard has a page for the first step. The app listens on a port of
+127.0.0.1 and opens it in the person's browser:
+
+```text
+/ui/link?name=Sam's Mac&platform=macos&port=53211&challenge=…&state=…
+```
+
+The page signs them in, says what linking means and, when they press, goes to
+`http://127.0.0.1:53211/linked?pass=…&state=…`. It takes a port and never an
+address, so a pass goes to no other computer. `state` is 16 to 128 letters,
+digits, `-` or `_` that the app made up: an answer without it is to something
+the app never asked. The port is 1024 or above, and `platform` is `macos`,
+`windows`, `linux`, `ios` or `android`. With one of the five missing, or not
+what it should be, the page links nothing and says to start from the app. By
+hand, the two steps are:
 
 ```sh
 VERIFIER=$(openssl rand -hex 32)
@@ -283,17 +301,23 @@ for an approver on the dashboard.
 
 ### Signing a computer out
 
-`DELETE /teams/{id}/channels/{channelID}/devices/{deviceID}`, for its owner or
-anyone with `channel:write`. Its key stops working at once and an answer it is
-reading ends. Every run that took words said on it is asked to stop, with every
-agent it handed the work on to; one that also had words from elsewhere is among
-them. A yes given with `POST /device/approvals/{id}` stays given: the run it let
-go on was asked for elsewhere, and goes on. The computer is told when it was
-signed out, and by whom. Someone taken out of the team has all of theirs signed
-out for good, the same way: let back in, they link again.
+```sh
+oa channels devices list platform "Openarity app" --search lee
+oa channels devices remove platform "Openarity app" "Lee's MacBook Pro"
+```
 
-`GET /teams/{id}/channels/{channelID}/devices` lists them, with when each was
-last seen: everyone's for who has `channel:write`, and to anyone else their own.
+Its owner can, and anyone with `channel:write`
+(`DELETE /teams/{id}/channels/{channelID}/devices/{deviceID}`). Its key stops
+working at once and an answer it is reading ends. Every run that took words said
+on it is asked to stop, with every agent it handed the work on to; one that also
+had words from elsewhere is among them. A yes given with
+`POST /device/approvals/{id}` stays given: the run it let go on was asked for
+elsewhere, and goes on. The computer is told when it was signed out, and by
+whom. Someone taken out of the team has all of theirs signed out for good, the
+same way: let back in, they link again.
+
+The list says whose each computer is and when it was last seen: everyone's for
+who has `channel:write`, and to anyone else their own.
 
 ## Sending a message in
 
@@ -776,8 +800,8 @@ ledger Sent reminders for all 4 Globex invoices.
 
 An agent is told who is in the chat after the first message it
 reads there, and again when that changes or the conversation is compacted;
-when there is nobody to call on any more, it is told that once. The list is
-the people in the chat ([below](#calling-on-a-person)) and the agents with
+when there is nobody to call on any more, it is told that once, and again after
+each compaction. The list is the people in the chat ([below](#calling-on-a-person)) and the agents with
 a bot on the channel, or any of the team's on the dashboard, each with its
 description. So say in an agent's description what it does, as that is what
 the others choose by. Ten are named at most, a description up to 200
@@ -859,21 +883,24 @@ in this chat.
 
 A name that two accounts go by calls on neither, so nobody in the chat loses
 their questions to someone who takes their name. An account known not to be in
-the chat does not count when another of its name is: there, whoever goes by the
-name is the one called. An agent of the team wins over a person of its name, unless the
+the chat does not count when someone let in who is there has its name: that one
+is called. A stranger there under its name is not. A name that more than one
+agent is shown as hands over to none of them, and the agent is told to have one
+renamed. An agent of the team wins over a person of its name, unless the
 agent writes the name as the list has it, `Ledger (person)`. `@channel`, `@here`
 and `@everyone` never notify anyone.
 
 In a group or a thread the agent is told who wrote each message, by the name the
 platform sends, else the one this chat has for them, else their account's, and a
 Slack mention reads as `@Priya` rather than an id. Someone with none of these is
-"someone": an email, a number or a Slack id is never used as a name, even when
-it is what the platform or their account gives for one. So it knows whether it
+"someone": an email address (`raj@acme.test`), a number or a Slack id is never
+used as a name, even when it is what the platform or their account gives for one. So it knows whether it
 was Raj who answered. A person who has an agent's name is `Ledger (person)` here
 too.
 
-An account's name is the one its owner chose with `oa whoami name`, else the one
-their sign-in gives. A provider set up without the `profile` scope gives none: see
+An account's name is the one its owner chose, with **Set your name** in the
+dashboard's account menu or `oa whoami name`, else the one their sign-in gives.
+A provider set up without the `profile` scope gives none: see
 [When the sign-in fails](../get-started/docker.md#when-the-sign-in-fails).
 
 In a Slack thread, the person asked need not name the agent back: their next

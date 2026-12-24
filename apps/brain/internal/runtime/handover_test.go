@@ -203,11 +203,11 @@ func TestAPersonCalledOnIsNotifiedNotHandedOver(t *testing.T) {
 	got := handoverLines([]gateway.HandoverOutcome{
 		{To: "Raj", State: gateway.OutcomeNotified, Person: true},
 		{To: "Tom", State: gateway.OutcomeNotified, Person: true, Reason: "an admin must let them in first"},
-		{To: "Sam", State: gateway.OutcomeMentioned, Person: true, Reason: "two people here are called \"Sam\", so neither was told"},
+		{To: "Sam", State: gateway.OutcomeMentioned, Person: true, Reason: "two people are called \"Sam\", so neither was told"},
 	})
 	want := " Raj is notified. Do not wait: an answer comes here as a message." +
 		" Tom is notified, but an admin must let them in first. Do not wait for an answer." +
-		" Sam was mentioned, but two people here are called \"Sam\", so neither was told."
+		" Sam was mentioned, but two people are called \"Sam\", so neither was told."
 	if got != want {
 		t.Errorf("told %q\nwant %q", got, want)
 	}

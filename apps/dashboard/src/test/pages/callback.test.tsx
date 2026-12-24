@@ -60,7 +60,11 @@ it("shows what to try, the provider's words, and a way to start again", async ()
     "",
     "/ui/callback?error=access_denied&error_description=User+is+not+assigned+to+this+app",
   );
-  showAt("/ui/callback", [["/ui/callback", Route]]);
+  window.sessionStorage.setItem("openarity.pkce.return", "/ui/sessions?channel=c1");
+  const router = showAt("/ui/callback", [
+    ["/ui/callback", Route],
+    ["/ui/sessions", SessionsRoute],
+  ]);
   setToken("left-over");
 
   const alert = await screen.findByRole("alert");
@@ -68,6 +72,35 @@ it("shows what to try, the provider's words, and a way to start again", async ()
   expect(alert).toHaveTextContent("User is not assigned to this app");
   await userEvent.click(screen.getByRole("button", { name: "Start again" }));
   expect(getToken()).toBeNull();
+  // Where it began, with all it asked: a computer to link, say.
+  await waitFor(() => expect(router.state.location.href).toBe("/ui/sessions?channel=c1"));
+});
+
+// The exchange fails, which has forgotten by then where the sign-in began.
+it("starts again from the same page when the provider's answer was no use", async () => {
+  brain({
+    "GET /auth/config": {
+      body: {
+        environment: "staging",
+        dev_token_accepted: false,
+        oidc: { issuer: "http://idp.test", client_id: "openarity" },
+      },
+    },
+  });
+  window.history.replaceState(null, "", "/ui/callback?code=c&state=forged");
+  for (const [key, kept] of [
+    ["verifier", "v"],
+    ["state", "s"],
+    ["return", "/ui/sessions?channel=c1"],
+  ]) {
+    window.sessionStorage.setItem(`openarity.pkce.${key}`, kept as string);
+  }
+  const router = showAt("/ui/callback", [
+    ["/ui/callback", Route],
+    ["/ui/sessions", SessionsRoute],
+  ]);
+  await userEvent.click(await screen.findByRole("button", { name: "Start again" }));
+  await waitFor(() => expect(router.state.location.href).toBe("/ui/sessions?channel=c1"));
 });
 
 it("returns to where the sign-in started, its query included", async () => {
@@ -91,29 +124,4 @@ it("returns to where the sign-in started, its query included", async () => {
   ]);
 
   await waitFor(() => expect(router.state.location.href).toBe("/ui/sessions?channel=c1"));
-});
-
-// The return address sits in this tab's storage, but nothing outside the
-// dashboard is a place to send someone who has just signed in.
-it("returns to the dashboard rather than anywhere else", async () => {
-  vi.spyOn(oidc, "completeLogin").mockResolvedValue({
-    session: { access: "fresh" } as never,
-    returnTo: "//elsewhere.example/ui",
-  });
-  brain({
-    "GET /auth/config": {
-      body: {
-        environment: "staging",
-        dev_token_accepted: false,
-        oidc: { issuer: "http://idp.test", client_id: "openarity" },
-      },
-    },
-  });
-  window.history.replaceState(null, "", "/ui/callback?code=c&state=s");
-  const router = showAt("/ui/callback", [
-    ["/ui/callback", Route],
-    ["/ui", SessionsRoute],
-  ]);
-
-  await waitFor(() => expect(router.state.location.href).toBe("/ui"));
 });

@@ -34,6 +34,7 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Avatar, EmptyState, LoadMore, Mono, PageHeader } from "@/components/ui-bits";
 import { waitedFor } from "@/lib/format";
+import { memberAccount } from "@/lib/members";
 import { count } from "@/lib/runs";
 import { suggestMember } from "@/lib/senders";
 
@@ -276,7 +277,7 @@ function BindTo({
     <div className="flex flex-wrap items-center justify-end gap-1.5 stacked:justify-start">
       <Select value={userId} onValueChange={setPicked}>
         <SelectTrigger
-          className="h-8 w-48 text-xs stacked:h-10"
+          className="h-8 w-64 text-xs stacked:h-10 stacked:w-full"
           aria-label="Bind this sender to"
           aria-describedby={asked && !userId ? noteId : undefined}
         >
@@ -286,7 +287,7 @@ function BindTo({
           <SelectItem value={SOMEONE_NEW}>Someone new, as a guest</SelectItem>
           {listed.map((m) => (
             <SelectItem key={m.user_id} value={m.user_id}>
-              {m.email ?? m.subject}
+              {memberAccount(m)}
               {m.user_id === suggested ? " (matches their name)" : ""}
             </SelectItem>
           ))}
