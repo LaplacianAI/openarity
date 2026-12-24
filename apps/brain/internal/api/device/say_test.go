@@ -1,6 +1,7 @@
 package device
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -64,10 +65,12 @@ func frames(t *testing.T, body string) (seqs []int64, kinds []string, first json
 func TestWhatIsSaidIsDeliveredAsItsPersonToWhomItCalls(t *testing.T) {
 	t.Parallel()
 
+	names := map[string]string{"helper": "helper", "coder": "Coder"} // what each is called by
 	for said, want := range map[string][]string{
 		"What is on today?":            {"helper"},
 		"Coder, why is the build red?": {"coder"},
 		"We hired a coder yesterday":   {"helper"},
+		"Helper and Coder, stop":       {"helper", "coder"},
 	} {
 		f := chatting()
 		got := f.call(t, "POST", "/device/say", `{"key":"k-1","text":"`+said+`"}`)
@@ -77,11 +80,17 @@ func TestWhatIsSaidIsDeliveredAsItsPersonToWhomItCalls(t *testing.T) {
 		if len(f.said) != len(want) {
 			t.Fatalf("%q reached %d agents, want %v", said, len(f.said), want)
 		}
-		d := f.row.Device
+		d, called := f.row.Device, make([]string, len(want))
+		for i, w := range want {
+			called[i] = names[w]
+		}
 		for i, s := range f.said {
 			b := f.bots[0]
 			if want[i] == "coder" {
 				b = f.bots[1]
+			}
+			if !slices.Equal(s.m.Called, called) {
+				t.Errorf("%q reached %s with the names %q, want %q", said, want[i], s.m.Called, called)
 			}
 			if s.ch.ID != d.ChannelID || s.ch.TeamID != d.TeamID || *s.ch.BotID != b.Bot.ID || *s.ch.AgentID != *b.Bot.AgentID {
 				t.Errorf("%q went to %+v, want %s's bot on the device's channel", said, s.ch, want[i])
@@ -108,7 +117,9 @@ func TestTheAppMayNameTheBotItself(t *testing.T) {
 
 // "To staging or to production?" is answered with no name. It goes to whoever
 // asked, and the same words sent again go to whoever had them, whomever the
-// person talks with by now: anyone else would hear them as something new.
+// person talks with by now: anyone else would hear them as something new. Words
+// that nobody could take the first time go to whom they talk with, as new ones
+// do.
 func TestWhatCallsNobodyGoesToWhomTheyTalkWith(t *testing.T) {
 	t.Parallel()
 
@@ -122,6 +133,7 @@ func TestWhatCallsNobodyGoesToWhomTheyTalkWith(t *testing.T) {
 		}
 	}
 	say(`{"key":"k-1","text":"to staging"}`, "coder", coder.ID)
+	say(`{"key":"k-1","text":"to staging"}`, "coder, when nobody could take it", coder.ID)
 	m, err := f.GetMessageByExternalID(t.Context(), db.GetMessageByExternalIDParams{ChannelID: f.row.Device.ChannelID, ExternalID: f.row.Device.UserID.String() + ":k-1"})
 	if err != nil {
 		t.Fatal(err)
@@ -131,9 +143,12 @@ func TestWhatCallsNobodyGoesToWhomTheyTalkWith(t *testing.T) {
 	say(`{"key":"k-2","text":"thanks"}`, "helper", helper.ID)
 	f.with = uuid.Nil
 	say(`{"key":"k-3","text":"What is on today?"}`, "whoever hears the rest", helper.ID)
+	chat := f.chat
+	f.chat = nil
+	say(`{"key":"k-4","text":"Good morning"}`, "the same, before there is a chat", helper.ID)
 
-	f.withErr = errors.New("no database")
-	if got := f.call(t, "POST", "/device/say", `{"key":"k-4","text":"and now?"}`); got.status != 500 || strings.Contains(got.body, "no database") {
+	f.chat, f.withErr = chat, errors.New("no database")
+	if got := f.call(t, "POST", "/device/say", `{"key":"k-5","text":"and now?"}`); got.status != 500 || strings.Contains(got.body, "no database") {
 		t.Errorf("whom they talk with cannot be read: %d %s", got.status, got.body)
 	}
 }
@@ -170,7 +185,8 @@ func TestWhatCannotBeSaidReachesNobody(t *testing.T) {
 }
 
 // The stream opens with who has the words, holds nothing from before them,
-// and ends by itself once the answer is all in it: an app waits for its end.
+// and ends by itself once the answer is all in it. It says that it is over: one
+// that breaks off ends no differently, and an app has to tell the two apart.
 func TestAnAnswerIsStreamedFromItsMessageToItsEnd(t *testing.T) {
 	t.Parallel()
 
@@ -180,7 +196,7 @@ func TestAnAnswerIsStreamedFromItsMessageToItsEnd(t *testing.T) {
 	f.answering = func(n int) bool { return n < 3 }
 	got := f.call(t, "POST", "/device/say", `{"key":"k","text":"What is on today?"}`)
 	seqs, kinds, first := frames(t, got.body)
-	if want := []string{"delivered", "run_started", "text_message_chunk", "run_finished"}; strings.Join(kinds, " ") != strings.Join(want, " ") {
+	if want := []string{"delivered", "run_started", "text_message_chunk", "run_finished", "over"}; strings.Join(kinds, " ") != strings.Join(want, " ") {
 		t.Errorf("kinds = %v, want %v", kinds, want)
 	}
 	// Numbered as its message, so an app that resumes from it misses nothing.
@@ -249,7 +265,7 @@ func TestTheSameWordsUnderTheSameKeyAreOneMessage(t *testing.T) {
 	one, two := f.call(t, "POST", "/device/say", body), f.call(t, "POST", "/device/say", body)
 	_, a, first := frames(t, one.body)
 	_, b, second := frames(t, two.body)
-	if strings.Join(a, " ") != strings.Join(b, " ") || len(a) != 4 {
+	if strings.Join(a, " ") != strings.Join(b, " ") || len(a) != 5 {
 		t.Errorf("the second time %v, want what the first said: %v", b, a)
 	}
 	var x, y delivered
@@ -464,7 +480,7 @@ func TestAYesFromADeviceIsItsPersonsAndTheAnswerGoesOn(t *testing.T) {
 			t.Errorf("%s: decided %+v, want %+v", body, f.decided[0], want)
 		}
 		seqs, kinds, first := frames(t, got.body)
-		if strings.Join(kinds, " ") != "decided text_message_chunk run_finished" || seqs[0] != 42 {
+		if strings.Join(kinds, " ") != "decided text_message_chunk run_finished over" || seqs[0] != 42 {
 			t.Errorf("%s: %v from %v, want what came after the request was read", body, kinds, seqs)
 		}
 		var d decided
@@ -542,8 +558,108 @@ func TestAnAnswerRecordedIsFollowedThoughTheRunWasNotHandedBack(t *testing.T) {
 	}
 }
 
-// events reads a stream that never ends by itself until n events came.
+// The connection may go right after a yes, and nothing told the app whether it
+// was heard. It gives the same answer again, after the last event it saw, and
+// hears the rest. Another answer, or anyone else's, is no answer any more.
+func TestTheSameAnswerAgainIsHeardAgain(t *testing.T) {
+	t.Parallel()
+
+	by, someone := uuid.New(), uuid.New()
+	for name, c := range map[string]struct {
+		status string
+		by     *uuid.UUID
+		body   string
+		want   int
+	}{
+		"the same yes":           {"approved", &by, `{"approve":true}`, 200},
+		"the same no":            {"denied", &by, `{"approve":false}`, 200},
+		"a no after a yes":       {"approved", &by, `{"approve":false}`, 409},
+		"a yes after a no":       {"denied", &by, `{"approve":true}`, 409},
+		"someone else's yes":     {"approved", &someone, `{"approve":true}`, 409},
+		"one that was cancelled": {"cancelled", nil, `{"approve":true}`, 409},
+	} {
+		f, path := asking()
+		f.row.Device.UserID, f.approval.Approval.RequestedFor = by, &by
+		f.decide = func(approvals.Answer) (db.Approval, error) {
+			a := f.approval.Approval
+			a.Status, a.DecidedBy = c.status, c.by
+			return a, approvals.ErrNotPending
+		}
+		got := f.call(t, "POST", path+"?after=42", c.body)
+		if got.status != c.want {
+			t.Errorf("%s: %d %q, want %d", name, got.status, got.body, c.want)
+		}
+		if c.want != 200 {
+			continue
+		}
+		if seqs, kinds, _ := frames(t, got.body); strings.Join(kinds, " ") != "decided text_message_chunk run_finished over" || seqs[0] != 42 {
+			t.Errorf("%s: %v from %v, want what came after the last event the app saw", name, kinds, seqs)
+		}
+	}
+
+	f, path := asking()
+	if got := f.call(t, "POST", path+"?after=soon", `{"approve":true}`); got.status != 400 || len(f.decided) != 0 {
+		t.Errorf("a place that is none: %d, %d decided; want 400 and none", got.status, len(f.decided))
+	}
+}
+
+// A stream may begin in the middle of a run, whose first event said whose it
+// is. So it opens with who is at work, once, on every route.
+func TestAStreamSaysWhoWasAtWorkWhenItBegan(t *testing.T) {
+	t.Parallel()
+
+	coder, part := uuid.New(), uuid.New()
+	for route, after := range map[string]int64{"POST /device/say": 41, "GET /device/events": 44, "POST approvals": 42} {
+		f, path := asking()
+		f.underWay = []db.ListRunsUnderWayRow{{ID: coder, AgentName: "coder"}, {ID: part, AgentName: "research", ParentRunID: &coder}}
+		f.answering = func(n int) bool { return n < 4 }
+		method, to, _ := strings.Cut(route, " ")
+		if to == "approvals" {
+			to = path
+		}
+		var envs []stream.Envelope
+		if to == "/device/events" {
+			time.AfterFunc(30*time.Millisecond, func() { f.write(45) })
+			envs = f.reads(t, "", "", 2)
+		} else {
+			r := stream.NewReader(strings.NewReader(f.call(t, method, to, cmp.Or(keyed[route], `{"approve":true}`)).body))
+			for env, err := r.Next(); err == nil; env, err = r.Next() {
+				envs = append(envs, env)
+			}
+			envs = envs[1:] // what became of the request
+		}
+		said := 0
+		for _, env := range envs {
+			if c, ok := env.Event.(stream.Custom); ok && c.Name == "at_work" {
+				said++
+			}
+		}
+		first, _ := envs[0].Event.(stream.Custom)
+		want := `{"runs":[{"run_id":"` + coder.String() + `","agent":"coder"},{"run_id":"` + part.String() + `","agent":"research","parent_run_id":"` + coder.String() + `"}]}`
+		if first.Name != "at_work" || string(first.Value) != want || envs[0].Seq != after || said != 1 || len(f.wayAfter) != 1 || f.wayAfter[0] != after {
+			t.Errorf("%s: %d times, first %s %s at %d, asked after %v; want it once, first, at %d", route, said, first.Name, first.Value, envs[0].Seq, f.wayAfter, after)
+		}
+	}
+
+	f := chatting()
+	f.wayErr = errDown
+	if got := f.call(t, "POST", "/device/say", `{"key":"k","text":"hello"}`); got.status != 200 || strings.Contains(got.body, errDown.Error()) || strings.Contains(got.body, "run_started") {
+		t.Errorf("who is at work cannot be read: %d %s, want the stream ended", got.status, got.body)
+	}
+}
+
+// events are the numbers of what reads gives.
 func (f *fake) events(t *testing.T, query, last string, n int) []int64 {
+	t.Helper()
+	var seqs []int64
+	for _, env := range f.reads(t, query, last, n) {
+		seqs = append(seqs, env.Seq)
+	}
+	return seqs
+}
+
+// reads is a stream that never ends by itself, until n events came.
+func (f *fake) reads(t *testing.T, query, last string, n int) []stream.Envelope {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
@@ -564,16 +680,16 @@ func (f *fake) events(t *testing.T, query, last string, n int) []int64 {
 		b, _ := io.ReadAll(res.Body)
 		t.Fatalf("%d %s", res.StatusCode, b)
 	}
-	var seqs []int64
+	var envs []stream.Envelope
 	r := stream.NewReader(res.Body)
-	for len(seqs) < n {
+	for len(envs) < n {
 		env, err := r.Next()
 		if err != nil {
-			t.Fatalf("after %v: %v", seqs, err)
+			t.Fatalf("after %v: %v", envs, err)
 		}
-		seqs = append(seqs, env.Seq)
+		envs = append(envs, env)
 	}
-	return seqs
+	return envs
 }
 
 func (f *fake) write(seq int64) {
@@ -591,10 +707,12 @@ func TestEventsGoOnFromTheLastOneTheDeviceSaw(t *testing.T) {
 		query, last string
 		want        []int64
 	}{
-		"by its header":      {"", "42", []int64{43, 44, 45}},
-		"by the address":     {"?after=43", "", []int64{44, 45}},
-		"from the beginning": {"?after=0", "", []int64{40, 41, 42, 43, 44, 45}},
-		"having seen none":   {"", "", []int64{45}},
+		// Each opens with where it begins, which is what an app goes on from
+		// when it loses its connection before anything comes.
+		"by its header":      {"", "42", []int64{42, 43, 44, 45}},
+		"by the address":     {"?after=43", "", []int64{43, 44, 45}},
+		"from the beginning": {"?after=0", "", []int64{0, 40, 41, 42, 43, 44, 45}},
+		"having seen none":   {"", "", []int64{44, 45}},
 	} {
 		f := chatting()
 		time.AfterFunc(30*time.Millisecond, func() { f.write(45) })
@@ -618,8 +736,15 @@ func TestEventsWaitForAChatThatHasNotBegun(t *testing.T) {
 	f.begins = &db.DeviceChatRow{ID: uuid.New(), EventSeq: 1}
 	f.write(1)
 	f.write(2)
-	if got := f.events(t, "", "", 2); got[0] != 1 || got[1] != 2 {
-		t.Errorf("events %v, want all of the chat once it begins", got)
+	if got := f.events(t, "", "", 3); got[0] != 0 || got[1] != 1 || got[2] != 2 {
+		t.Errorf("events %v, want all of the chat once it begins, after where that is", got)
+	}
+
+	// Before it does, the stream says from where it begins: an app that lost it
+	// meanwhile would else start with the next event, and miss the first ones.
+	first := newFake().reads(t, "", "", 1)[0]
+	if at, _ := first.Event.(stream.Custom); at.Name != "at_work" || string(at.Value) != `{"runs":[]}` || first.Seq != 0 {
+		t.Errorf("it opens with %s %s at %d, want at_work of nobody at 0", at.Name, at.Value, first.Seq)
 	}
 }
 
@@ -656,7 +781,7 @@ func TestTheLastWordsOfAnAnswerAreNotLostToItsEnd(t *testing.T) {
 		return false
 	}
 	_, kinds, _ := frames(t, f.call(t, "POST", "/device/say", `{"key":"k","text":"What is on today?"}`).body)
-	if len(kinds) == 0 || kinds[len(kinds)-1] != "run_finished" {
+	if len(kinds) < 2 || kinds[len(kinds)-2] != "run_finished" || kinds[len(kinds)-1] != "over" {
 		t.Errorf("the stream ended after %v, want its last event in it", kinds)
 	}
 }
@@ -671,8 +796,8 @@ func TestALongAnswerIsSentToItsEnd(t *testing.T) {
 	for i := range 350 {
 		f.log = append(f.log, stream.Envelope{Seq: int64(42 + i), RunID: "r", Event: stream.TextMessageChunk{Delta: "word "}})
 	}
-	seqs, _, _ := frames(t, f.call(t, "POST", "/device/say", `{"key":"k","text":"tell me everything"}`).body)
-	if len(seqs) != 351 || seqs[350] != 391 {
-		t.Errorf("%d events, the last %d; want all 350 after the opening", len(seqs), seqs[len(seqs)-1])
+	seqs, kinds, _ := frames(t, f.call(t, "POST", "/device/say", `{"key":"k","text":"tell me everything"}`).body)
+	if len(seqs) != 352 || seqs[350] != 391 || seqs[351] != 391 || slices.Index(kinds, "over") != 351 {
+		t.Errorf("%d events, the last %d; want all 350 after the opening, and that it is over", len(seqs), seqs[len(seqs)-1])
 	}
 }

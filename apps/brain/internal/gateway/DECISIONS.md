@@ -742,24 +742,69 @@ every channel has.
   last event is written with its end, so all of it is in what is read next.
   Judging by the events alone was tried, and ended a stream right after an
   approval, before the run had gone on. The runs of a chain count as one
-  answer.
+  answer. One whose agent waits for those it set to work in the background is
+  over once only the person can move them, which is judged run by run: a request
+  that stood for its whole tree ended an answer while a second agent worked
+  beside it. It counts once its prompt is written. An answer that ended before
+  that would leave them with nothing to say yes to.
+- **A device's streams say who was at work when they began** (`at_work`). A
+  run's first event says whose it is and whether it does a part for another,
+  and a stream that begins in the middle of the run has not got it: an app
+  would write words with no name, or read an agent's report to another out to
+  the person. Saying it on every event was the other way, and the stream's
+  package keeps those names for the events themselves.
+- **An answer's stream says that it is over** (`over`), in an event of its own.
+  One that breaks off, as when a server is replaced, ends no differently, and an
+  app cannot tell from the events: with two agents asked, one has finished and
+  the other has not. An app that sees no `over` asks again and goes on from the
+  last event it saw. With nothing asked the stream opens by saying where it
+  begins, for the same reason.
+- **The same answer to a request again is the one that was given,** as the same
+  words under their key are. An app whose connection goes right after a yes
+  cannot know whether it was heard, and a 409 would leave it without the rest.
 - **A message that answers, or stops, is noted as taken** (`RecordTaken`), by
   the run it went to, as a message that asks is once it is read. It is on
   every channel: an answer to a question left no trace of who had it, so a
   platform's retry of it steered the run again or, once that was over, began
   another, and a stream had nothing to follow.
-- **A name calls among the first three words** (`calledIn`): "Coder, …", "Hey
-  Coder, …", "Ask Coder to …". Anywhere in the sentence, as on WhatsApp, would
-  call the coder for "send this to the coder": a voice has no `@` to set a
-  name apart with.
+- **A name calls that begins among the first three words** (`calledIn`), or
+  that stands in one list with such a name: "Coder, …", "Ask Coder to …", "Hey
+  Coder, Helper and Nila, …". Anywhere in the sentence, as on WhatsApp, would
+  call the coder for "send this to the coder": a voice has no `@` to set a name
+  apart with. Trigger words cannot hold one another, but an agent's name may
+  hold another's word, so the longest that fits is the one that was said: "Code
+  Review, …" does not call Review.
 - **What calls nobody goes on with whom they are talking** (`DeviceTalksWith`).
   Found by talking to it: Coder asked "To staging or to production?", and "to
   staging" went to the agent that hears whatever calls nobody. A person answers
   whoever spoke last, and says a name to turn to someone else, so the one bot
   with no word is called by its agent's name. It is whoever they last said
   something to, read by it or not, or who last asked or answered, for five
-  minutes, a guess until people use it. The same words sent again go to whoever
-  had them (`DeviceMessageAsked`).
+  minutes, a guess until people use it. After that it is one whose question
+  waits for them, which one of half an hour ago still does: "to staging" with
+  no name is an answer, and an agent that gets other words instead can say so.
+  Before that it is not, as "and tomorrow?" is for the agent that just told them
+  of today. A request for their yes does not count after those minutes. It has a
+  yes and a no of its own (`/device/approvals`), words given to it would cancel
+  it (`Supersede`), and the person may not even be the one who can answer it.
+  The same words sent again go to whoever had them (`DeviceMessageAsked`).
+- **"Hey Coder, stop" is a stop.** On other channels a name in a message has a
+  mark on it, and the rule for "stop" and nothing else passes over it. Said
+  aloud it has none, so a device's words come with the names of all they call
+  (`Delivery.Called`), and beside a name may stand what people say with one. It
+  is for what the one it names is at work on (`toStop`): their chain stops, and
+  a run of their own reads the word. The chat's newest chain, which a typed one
+  stops, may be another agent's: a person has one chat with them all, and
+  "Research, stop" stopped what Coder had handed on. It is stopped where the one
+  named has nothing at work, as "stop" with no name is said by someone who sees
+  it going on. With nothing at work it begins nothing: "Coder and Helper, stop"
+  may find all of it stopped by the time Helper is told. Which chain it is for is
+  decided once: sent again, as after a brain that ended part-way, it is the one
+  it was taken for. Looked for anew it was the chat's newest, which Coder may
+  have begun since, and Research went on.
+- **The same answer again is theirs wherever they gave it first.** A yes on the
+  dashboard and then one on the computer is one yes, and the computer gets what
+  follows. Another answer, or someone else's, is still refused with 409.
 - **An answer is read every half second, a quiet chat every five.** Every
   linked computer keeps a quiet stream open for what comes unasked, a
   schedule's answer or a late one, which is in no hurry.

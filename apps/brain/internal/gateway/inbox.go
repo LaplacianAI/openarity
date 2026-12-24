@@ -57,9 +57,9 @@ type Runs interface {
 	MarkMessageAnswer(ctx context.Context, id uuid.UUID) error
 	RecordTaken(ctx context.Context, arg db.RecordTakenParams) error
 	ConsumeMessages(ctx context.Context, arg db.ConsumeMessagesParams) (int64, error)
-	ActiveSessionChain(ctx context.Context, sessionID uuid.UUID) (db.Chain, error)
+	ActiveSessionChain(ctx context.Context, arg db.ActiveSessionChainParams) (db.Chain, error)
 	ChainLastRun(ctx context.Context, chainID uuid.UUID) (uuid.UUID, error)
-	ChainTookMessage(ctx context.Context, arg db.ChainTookMessageParams) (bool, error)
+	AtWorkWhenSaid(ctx context.Context, arg db.AtWorkWhenSaidParams) (*uuid.UUID, error)
 	Superseding
 	Approvals
 	Questions
@@ -433,8 +433,7 @@ func deliverOne(ctx context.Context, q Queries, ch Channel, m Delivery, from via
 	case errors.Is(err, pgx.ErrNoRows):
 		// Stored already: a repeat, answered only when claimRepeat says so,
 		// as the stored message. Its files were kept on the first delivery.
-		var ok bool
-		if messageID, ok, err = claimRepeat(ctx, c); err != nil || !ok {
+		if messageID, d.Unanswered, err = claimRepeat(ctx, c); err != nil || messageID == uuid.Nil {
 			return d, outcome{}, err
 		}
 	case err != nil:
@@ -511,65 +510,69 @@ func participant(m Delivery) *uuid.UUID {
 	return &m.UserID
 }
 
-// claimRepeat is the stored message a delivery repeats, and whether to
-// answer it; claiming one tombstones the files fetched again with it, kept
-// already on the first delivery, as no row will name them. It claims only a
-// bot's delivery of a plain message, in the same chat, while whoever
-// answers it here (answererOf: the builder, the conversation's agent, else
-// the bot's) is not asked of it yet. A retry, an answer or a tap (one bot's
-// own control), a message no one here answers, and what its answerer was
-// asked already, are false, and their files are left to the hold that
-// reserved them. A retry whose first delivery asked no one (it addressed no
-// one, or could not run) goes on, and is decided again as the first was,
-// asking no one again; so does a "stop" that did not get through (stopAgain).
-func claimRepeat(ctx context.Context, c chat) (uuid.UUID, bool, error) {
+// claimRepeat is the stored message a delivery repeats, to be answered, or
+// uuid.Nil where it is not, with why where that is worth telling; claiming one
+// tombstones the files fetched again with it, kept already on the first
+// delivery, as no row will name them. It claims only a bot's delivery of a
+// plain message, in the same chat, while whoever answers it here (answererOf:
+// the builder, the conversation's agent, else the bot's) is not asked of it
+// yet. A retry, an answer or a tap (one bot's own control), a message no one
+// here answers, and what its answerer was asked already, are not answered, and
+// their files are left to the hold that reserved them. A retry whose first
+// delivery asked no one (it addressed no one, or could not run) goes on, and is
+// decided again as the first was, asking no one again; so does a "stop" that
+// did not get through (stopAgain). One said aloud goes on only for what was at
+// work when it was said: it asked no one where there was nothing to stop, and
+// would stop now what began since.
+func claimRepeat(ctx context.Context, c chat) (message uuid.UUID, why string, err error) {
 	q, ch, s, m := c.q, c.ch, c.s, c.m
 	a := answererOf(ch, s)
 	if ch.BotID == nil || m.Answer != nil || m.Choice != nil || a.nobody() {
-		return uuid.Nil, false, nil
+		return uuid.Nil, "", nil
 	}
 	stored, err := q.GetStoredMessage(ctx, db.GetStoredMessageParams{ChannelID: ch.ID, ExternalID: m.ExternalID})
 	if err != nil {
-		return uuid.Nil, false, fmt.Errorf("read the stored message %q: %w", m.ExternalID, err)
+		return uuid.Nil, "", fmt.Errorf("read the stored message %q: %w", m.ExternalID, err)
 	}
 	if stored.Answer || stored.Chose || stored.SessionID != s.ID {
-		return uuid.Nil, false, nil
+		return uuid.Nil, "", nil
 	}
 	asked, err := q.MessageAsksAnswerer(ctx, db.MessageAsksAnswererParams{
 		MessageID: stored.ID, SessionID: s.ID, AgentID: a.agent, Builder: a.builder,
 	})
 	if err != nil {
-		return uuid.Nil, false, fmt.Errorf("whom message %s asks: %w", stored.ID, err)
+		return uuid.Nil, "", fmt.Errorf("whom message %s asks: %w", stored.ID, err)
 	}
-	if asked {
+	switch {
+	case asked:
 		if again, err := stopAgain(ctx, c, stored.ID); err != nil || !again {
-			return uuid.Nil, false, err
+			return uuid.Nil, "", err
+		}
+	case len(m.Called) > 0 && isStop(m.Text, ch.TriggerWord, m.Called):
+		switch _, err := atWorkWhenSaid(ctx, c, stored.ID); {
+		case errors.Is(err, pgx.ErrNoRows):
+			return uuid.Nil, nothingToStop, nil
+		case err != nil:
+			return uuid.Nil, "", err
 		}
 	}
 	if err := tombstone(ctx, q, ch.TeamID, []Delivery{m}); err != nil {
-		return uuid.Nil, false, err
+		return uuid.Nil, "", err
 	}
-	return stored.ID, true, nil
+	return stored.ID, "", nil
 }
 
-// stopAgain is whether a repeat is a "stop" whose chain is at work all the
-// same. It is noted as taken before the chain is asked to stop (follow), so a
-// brain that ends between the two leaves it to the platform, or the app, that
-// sends it again.
+// stopAgain is whether a repeat is a "stop" whose chain, the one it was taken
+// for, is at work all the same. It is noted as taken before the chain is asked
+// to stop (follow), so a brain that ends between the two leaves it to the
+// platform, or the app, that sends it again.
 func stopAgain(ctx context.Context, c chat, message uuid.UUID) (bool, error) {
-	if !isStop(c.m.Text, c.ch.TriggerWord) {
+	if !isStop(c.m.Text, c.ch.TriggerWord, c.m.Called) {
 		return false, nil
 	}
-	chain, err := c.q.ActiveSessionChain(ctx, c.s.ID)
+	_, err := chainAtWork(ctx, c, &message)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
-	if err != nil {
-		return false, fmt.Errorf("the chain at work in session %s: %w", c.s.ID, err)
-	}
-	took, err := c.q.ChainTookMessage(ctx, db.ChainTookMessageParams{MessageID: message, ChainID: chain.ID})
-	if err != nil {
-		return false, fmt.Errorf("whether chain %s was sent message %s: %w", chain.ID, message, err)
-	}
-	return took, nil
+	return err == nil, err
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -107,6 +108,13 @@ type inboxStore struct {
 	userGone bool
 	trail    []string
 
+	// atWork is that whoever a stop is to was at work when it was said, and
+	// theirs the chain they were in; whenSaid, each time it is asked.
+	atWork      bool
+	theirs      *uuid.UUID
+	whenSaid    []db.AtWorkWhenSaidParams
+	whenSaidErr error
+
 	// Runs, as answering a message sees them. active is the channel run
 	// answering each session; steers are what was added to a run; created is
 	// every run started. mayNot makes the sender unable to start one, and
@@ -136,6 +144,8 @@ type inboxStore struct {
 	inTx     bool
 	seenBots []db.SeeSessionBotParams
 	chains   map[uuid.UUID]db.Chain
+	older    []uuid.UUID // chains at work beside the newest
+	takenErr error       // of reading what a message was taken for
 }
 
 func newInboxStore() *inboxStore {
@@ -398,10 +408,16 @@ func (f *inboxStore) ChainLastRun(_ context.Context, id uuid.UUID) (uuid.UUID, e
 	return id, nil // named as its chain, for a test to know it by
 }
 
-func (f *inboxStore) ChainTookMessage(_ context.Context, arg db.ChainTookMessageParams) (bool, error) {
-	return slices.ContainsFunc(f.taken, func(t db.RecordTakenParams) bool {
-		return t.MessageID == arg.MessageID && t.RunID == arg.ChainID
-	}), nil
+// AtWorkWhenSaid is set by a test: the SQL is tried in cmd/brain.
+func (f *inboxStore) AtWorkWhenSaid(_ context.Context, arg db.AtWorkWhenSaidParams) (*uuid.UUID, error) {
+	f.whenSaid = append(f.whenSaid, arg)
+	switch {
+	case f.whenSaidErr != nil:
+		return nil, f.whenSaidErr
+	case !f.atWork:
+		return nil, pgx.ErrNoRows
+	}
+	return f.theirs, nil
 }
 
 func (f *inboxStore) ConsumeMessages(_ context.Context, arg db.ConsumeMessagesParams) (int64, error) {
@@ -469,10 +485,25 @@ func (f *inboxStore) ReserveObjects(_ context.Context, arg db.ReserveObjectsPara
 	return nil
 }
 
-// ActiveSessionChain is the chain at work in a session, set by a test.
-func (f *inboxStore) ActiveSessionChain(_ context.Context, sessionID uuid.UUID) (db.Chain, error) {
-	if c, ok := f.chains[sessionID]; ok {
-		return c, nil
+// ActiveSessionChain is the chain at work in a session, set by a test: its
+// newest (chains), or of a message that was taken the one it was taken for by
+// the same answerer, while that goes on. The SQL is tried in cmd/brain.
+func (f *inboxStore) ActiveSessionChain(_ context.Context, arg db.ActiveSessionChainParams) (db.Chain, error) {
+	newest, ok := f.chains[arg.SessionID]
+	if arg.Taken == nil {
+		if !ok {
+			return db.Chain{}, pgx.ErrNoRows
+		}
+		return newest, nil
+	}
+	if f.takenErr != nil {
+		return db.Chain{}, f.takenErr
+	}
+	for _, t := range f.taken {
+		if t.MessageID == *arg.Taken && t.Builder == arg.Builder && reflect.DeepEqual(t.AgentID, arg.AgentID) &&
+			(ok && t.RunID == newest.ID || slices.Contains(f.older, t.RunID)) {
+			return db.Chain{ID: t.RunID, SessionID: arg.SessionID}, nil
+		}
 	}
 	return db.Chain{}, pgx.ErrNoRows
 }
