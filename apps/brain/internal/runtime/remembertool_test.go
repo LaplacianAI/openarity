@@ -93,7 +93,7 @@ func newRememberFixture() *rememberFixture {
 		defer f.kicking.Unlock()
 		f.kicked = append(f.kicked, id)
 	}
-	f.run = db.Run{ID: uuid.New(), TeamID: uuid.New(), SessionID: uuid.New(), UserID: &f.person}
+	f.run = db.Run{ID: uuid.New(), TeamID: uuid.New(), SessionID: uuid.New(), UserID: &f.person, MessageID: new(uuid.New())}
 	f.agent = db.Agent{ID: uuid.New()}
 	model, tokens := "team/model", int32(2000)
 	f.set = db.TeamSetting{Memory: true, MemoryUser: true, MemoryMaxChars: 500, ModelName: &model, ModelMaxTokens: &tokens}
@@ -459,8 +459,10 @@ func TestWhatIsSaidOfSomeoneIsQueued(t *testing.T) {
 		"a schedule's": {args: of("Raj", "", nil), sess: func(f *rememberFixture) *db.GetMemorySessionRow {
 			return &db.GetMemorySessionRow{ID: f.run.SessionID, Kind: "group", Automated: true}
 		}, why: "nobody is speaking"},
-		"nobody's":          {args: of("Raj", "", nil), setup: func(f *rememberFixture, _ *decider) { f.run.UserID = nil }, why: "nobody is speaking"},
-		"the store failing": {args: of("Raj", "", nil), setup: func(_ *rememberFixture, d *decider) { d.err = errors.New("gone") }, why: "could not be written down"},
+		"handed over, or a follow-up's": {args: of("Raj", "", nil), setup: func(f *rememberFixture, _ *decider) { f.run.MessageID = nil }, why: "not started by a person's message"},
+		"a phone number":                {args: of("Raj", "text", "call +49 170 1234567"), why: "a phone number"},
+		"nobody's":                      {args: of("Raj", "", nil), setup: func(f *rememberFixture, _ *decider) { f.run.UserID = nil }, why: "nobody is speaking"},
+		"the store failing":             {args: of("Raj", "", nil), setup: func(_ *rememberFixture, d *decider) { d.err = errors.New("gone") }, why: "could not be written down"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

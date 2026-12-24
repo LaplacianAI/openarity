@@ -9,7 +9,7 @@ import (
 // 20261231095400_about_people.sql, the one that validates it, and before both.
 const (
 	aboutPeople          = 20261231095400
-	validatedAboutPeople = 20261231095500
+	validatedAboutPeople = 20261231095600
 	beforeAboutPeople    = 20261231095200
 )
 

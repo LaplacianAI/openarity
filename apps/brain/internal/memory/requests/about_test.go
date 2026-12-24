@@ -218,6 +218,15 @@ func TestWhatAPersonWroteStays(t *testing.T) {
 	w.sort(t, id)
 	w.refused(t, "one who left", id, "left the chat")
 
+	// Nor by hand: what was known of them is on its way out.
+	kept := w.count(t, `SELECT count(*) FROM memories WHERE person_id = $1`, w.tom.person)
+	w.exec(t, `UPDATE chat_people SET left_at = NULL WHERE id = $1`, w.tom.person)
+	line := w.remember(t, memory.Owner{Scope: memory.About, PersonID: w.tom.person}, "keeps the books")
+	w.exec(t, `UPDATE chat_people SET left_at = now() WHERE id = $1`, w.tom.person)
+	if _, err := memory.New(w.store).Edit(t.Context(), w.team, line, memory.Draft{Text: "x"}, w.user); kept != 0 || memory.KindOf(err) != memory.Conflict {
+		t.Errorf("an edit of one who left = %v, want refused", err)
+	}
+
 	_, err := memory.New(w.store).Add(t.Context(), w.team, raj, memory.Draft{Text: "x", Always: true}, w.user)
 	if memory.KindOf(err) != memory.Invalid {
 		t.Errorf("an always line = %v, want refused", err)
@@ -226,6 +235,101 @@ func TestWhatAPersonWroteStays(t *testing.T) {
 	w.scan(t, &other, `INSERT INTO teams (name) VALUES ('other') RETURNING id`)
 	if _, err := memory.New(w.store).Add(t.Context(), other, raj, memory.Draft{Text: "x"}, w.user); memory.KindOf(err) != memory.NotFound {
 		t.Errorf("another team's write = %v, want not found", err)
+	}
+}
+
+// Who said it is kept, and not who asked: they are who a person asks when it is
+// wrong. They are asked again at the finish: gone, or a guest by then, nothing
+// is kept.
+func TestWhoSaidItIsKept(t *testing.T) {
+	w := newAboutWorld(t)
+	w.says(t, w.raj, "I approve payouts over 5,000 €")
+	sorted := func(raj string) (uuid.UUID, Outcome) {
+		t.Helper()
+		id := w.tell(t, w.user, w.raj, "Raj approves payouts", false)
+		w.answers(t, said(raj, relationNew, "approves payouts "+id.String()[:4], ""))
+		o, err := w.sorter.Sort(t.Context(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id, o
+	}
+	finish := func(id uuid.UUID, o Outcome) {
+		t.Helper()
+		if err := w.sorter.Finish(t.Context(), id, o); err != nil {
+			t.Fatal(err)
+		}
+	}
+	id, o := sorted("s2")
+	finish(id, o)
+	if n := w.count(t, `SELECT count(*) FROM memories WHERE person_id = $1 AND created_by = $2`, w.raj.person, w.raj.user); n != 1 {
+		t.Errorf("%d kept as Raj's word, want 1: %+v", n, w.finished(t, id))
+	}
+
+	w.says(t, w.tom, "Tom here")
+	tom := w.tell(t, w.user, w.raj, "Raj is on call", false)
+	w.exec(t, `UPDATE team_members SET role = 'member' WHERE user_id = $1`, w.tom.user)
+	w.answers(t, said("s2", relationNew, "is on call", ""))
+	o, err := w.sorter.Sort(t.Context(), tom)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o.SaidBy == nil || *o.SaidBy != w.tom.user {
+		t.Fatalf("said by %v, want Tom", o.SaidBy)
+	}
+	w.exec(t, `UPDATE team_members SET role = 'guest' WHERE user_id = $1`, w.tom.user)
+	finish(tom, o)
+	w.refused(t, "a speaker made a guest since", tom, "what they do themselves")
+
+	// Tom spoke since, so he is the second read.
+	id, o = sorted("s3")
+	o.SaidBy = nil
+	finish(id, o)
+	w.refused(t, "nobody named", id, "nobody in the conversation")
+	gone := uuid.New()
+	id, o = sorted("s3")
+	o.SaidBy = &gone
+	finish(id, o)
+	w.refused(t, "a speaker deleted since", id, "who said it is gone")
+}
+
+// A guest changes what they said of themselves, and not what a member said of
+// them.
+func TestAGuestChangesOnlyTheirOwnWord(t *testing.T) {
+	w := newAboutWorld(t)
+	tell := func(by uuid.UUID, v Verdict) uuid.UUID {
+		t.Helper()
+		id := w.tell(t, by, w.tom, "Tom does this", false)
+		w.answers(t, v)
+		w.sort(t, id)
+		return id
+	}
+	tell(w.user, said("s1", relationNew, "reports to Raj", ""))
+	w.refused(t, "a member's line", tell(w.tom.user, said("s1", relationReplaces, "reports to nobody", "m1")), "someone else said")
+	tell(w.tom.user, said("s1", relationNew, "works mornings", ""))
+	tell(w.tom.user, said("s1", relationReplaces, "works evenings", "m1"))
+	if got := fmt.Sprint(w.known(t, w.tom)); got != "[reports to Raj works evenings]" {
+		t.Errorf("known = %s, want the member's line, and their own as they changed it", got)
+	}
+}
+
+// No way to reach someone is kept, whatever the model says of it, and nothing
+// longer than fits beside a name.
+func TestNoWayToReachSomeoneIsKept(t *testing.T) {
+	w := newAboutWorld(t)
+	for text, why := range map[string]string{
+		"writes from raj@acme.test": "an email address", "is on +49 170 1234567": "a phone number", strings.Repeat("a", 201): "at most 200",
+	} {
+		id := w.tell(t, w.user, w.raj, "Raj has an address", false)
+		w.answers(t, said("s1", relationNew, text, ""))
+		w.sort(t, id)
+		w.refused(t, text, id, why)
+	}
+	id := w.tell(t, w.user, w.raj, "write to raj@acme.test", false)
+	w.sort(t, id)
+	w.refused(t, "asked for", id, "an email address")
+	if n := w.model.calls(); n != 3 {
+		t.Errorf("the model was asked %d times, want not for the last", n)
 	}
 }
 

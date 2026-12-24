@@ -35,9 +35,9 @@ func lists(ctx context.Context, r ownerLists, team uuid.UUID, owner memory.Owner
 
 // activeOn is an owner's memories that hold on day, newest first.
 func activeOn(ctx context.Context, r ownerLists, team uuid.UUID, owner memory.Owner, set db.GetMemorySortSettingsRow, day string) ([]db.ListOwnerActiveMemoriesRow, error) {
-	agentID, sessionID, userID, personID := owner.IDs()
+	ids := owner.IDs()
 	rows, err := r.ListOwnerActiveMemories(ctx, db.ListOwnerActiveMemoriesParams{
-		TeamID: team, Scope: string(owner.Scope), AgentID: agentID, SessionID: sessionID, UserID: userID, PersonID: personID,
+		TeamID: team, Scope: string(owner.Scope), AgentID: ids.Agent, SessionID: ids.Session, UserID: ids.User, PersonID: ids.Person,
 		Today: dateOf(day), PageSize: set.MaxPerOwner,
 	})
 	if err != nil {
@@ -53,9 +53,9 @@ func waitingOn(ctx context.Context, r ownerLists, team uuid.UUID, owner memory.O
 	if keepsUnasked(owner.Scope) {
 		return nil, nil
 	}
-	agentID, sessionID, _, _ := owner.IDs()
+	ids := owner.IDs()
 	rows, err := r.ListOwnerWaitingMemories(ctx, db.ListOwnerWaitingMemoriesParams{
-		TeamID: team, Scope: string(owner.Scope), AgentID: agentID, SessionID: sessionID,
+		TeamID: team, Scope: string(owner.Scope), AgentID: ids.Agent, SessionID: ids.Session,
 		Today: dateOf(day), PageSize: set.MaxPerOwner,
 	})
 	if err != nil {
@@ -82,57 +82,62 @@ func dateOf(day string) pgtype.Date {
 	return pgtype.Date{Time: t, Valid: true}
 }
 
-// memberMay asks whether a member may do something; the store does, and a
-// transaction.
-type memberMay interface {
-	MemberMay(ctx context.Context, arg db.MemberMayParams) (bool, error)
-}
-
 // keepsUnasked is whether a scope's memories are kept with no approval.
 func keepsUnasked(s memory.Scope) bool { return s == memory.User || s == memory.About }
 
 // aboutReads reads whom a request is about, and what a member may do; the
 // store does, and a transaction.
 type aboutReads interface {
-	memberMay
+	memory.Members
 	GetAboutPerson(ctx context.Context, arg db.GetAboutPersonParams) (db.GetAboutPersonRow, error)
 }
 
-// mayTell is why the person who asked may not say this of whom it is about,
-// or "": someone who may keep memories may say it of anyone, and anyone else,
-// a guest, only of themselves. It is mayKeep for a person's own memory.
-func mayTell(ctx context.Context, r aboutReads, req db.MemoryRequest) (string, error) {
+// personOf is whom a request is about; found is false once they are gone.
+func personOf(ctx context.Context, r aboutReads, req db.MemoryRequest) (p db.GetAboutPersonRow, found bool, err error) {
+	p, err = r.GetAboutPerson(ctx, db.GetAboutPersonParams{ID: *req.PersonID, TeamID: req.TeamID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return p, false, nil
+	}
+	if err != nil {
+		return p, false, fmt.Errorf("reading who the request is about: %w", err)
+	}
+	return p, true, nil
+}
+
+// mayAsk is why what the person asked for may not be kept, or "": their own
+// memory by someone who may not keep one, or what someone else does by one who
+// may speak only of themselves.
+func mayAsk(ctx context.Context, r aboutReads, req db.MemoryRequest) (string, error) {
 	if !keepsUnasked(memory.Scope(req.Scope)) {
 		return "", nil
 	}
 	if req.UserID == nil {
 		return "the person who said it is gone", nil
 	}
-	may, err := mayKeep(ctx, r, req.TeamID, *req.UserID)
-	if err != nil || may {
-		return "", err
-	}
 	if memory.Scope(req.Scope) == memory.User {
+		if may, err := mayKeep(ctx, r, req.TeamID, *req.UserID); err != nil || may {
+			return "", err
+		}
 		return memory.MayNotKeep, nil
 	}
-	p, err := r.GetAboutPerson(ctx, db.GetAboutPersonParams{ID: *req.PersonID, TeamID: req.TeamID})
-	if errors.Is(err, pgx.ErrNoRows) {
+	p, found, err := personOf(ctx, r, req)
+	if err != nil {
+		return "", err
+	}
+	if !found {
 		return personGone, nil
 	}
-	if err != nil {
-		return "", fmt.Errorf("reading who the request is about: %w", err)
+	if may, err := memory.MaySay(ctx, r, req.TeamID, *req.UserID, p.UserID); err != nil || may {
+		return "", err
 	}
-	if p.UserID == nil || *p.UserID != *req.UserID {
-		return memory.OnlyOfThemselves, nil
-	}
-	return "", nil
+	return memory.OnlyOfThemselves, nil
 }
 
 const personGone = "the person it is about is gone"
 
 // mayKeep is whether the person who asked may keep a memory of their own,
 // as they may write one by hand: a guest, or someone who has left, may not.
-func mayKeep(ctx context.Context, r memberMay, team, user uuid.UUID) (bool, error) {
+func mayKeep(ctx context.Context, r memory.Members, team, user uuid.UUID) (bool, error) {
 	may, err := r.MemberMay(ctx, db.MemberMayParams{TeamID: team, UserID: user, Action: memory.WriteAction})
 	if err != nil {
 		return false, fmt.Errorf("checking the person may keep a memory: %w", err)

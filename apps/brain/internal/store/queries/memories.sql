@@ -141,7 +141,7 @@ JOIN memories m ON m.person_id = p.id AND m.team_id = c.team_id
 JOIN memory_embeddings e ON e.memory_id = m.id
 LEFT JOIN channel_senders cs ON cs.channel_id = c.channel_id AND cs.sender_ref = p.sender_ref
 LEFT JOIN users u ON u.id = cs.user_id
-CROSS JOIN LATERAL (SELECT coalesce(name_of(p.name, p.sender_ref), account_name(u.name, u.issuer, u.subject), '')::text AS name) shown
+CROSS JOIN LATERAL (SELECT chat_name(p.name, p.sender_ref, u.name, u.issuer, u.subject)::text AS name) shown
 WHERE c.team_id = sqlc.arg(team_id) AND c.channel_id = sqlc.arg(channel_id) AND c.provider_ref = sqlc.arg(chat)::text
   AND m.status = 'active' AND (m.valid_until IS NULL OR m.valid_until >= sqlc.arg(today)::date)
   AND e.model = sqlc.arg(model);
@@ -163,7 +163,7 @@ LEFT JOIN channel_senders cs ON cs.channel_id = c.channel_id AND cs.sender_ref =
 LEFT JOIN users u ON u.id = cs.user_id
 LEFT JOIN users w ON w.id = m.created_by
 LEFT JOIN runs r ON r.id = m.from_run_id
-CROSS JOIN LATERAL (SELECT coalesce(name_of(p.name, p.sender_ref), account_name(u.name, u.issuer, u.subject), '')::text AS name) shown
+CROSS JOIN LATERAL (SELECT chat_name(p.name, p.sender_ref, u.name, u.issuer, u.subject)::text AS name) shown
 WHERE m.team_id = sqlc.arg(team_id) AND m.scope = 'about'
   AND (sqlc.narg(person_id)::uuid IS NULL OR (c.channel_id, p.sender_ref) IN (
         SELECT k.channel_id, q.sender_ref FROM chat_people q JOIN chats k ON k.id = q.chat_id

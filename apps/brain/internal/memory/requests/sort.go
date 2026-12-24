@@ -192,7 +192,7 @@ func (a ask) user() string {
 		fmt.Fprintf(&b, " Memories are read by UTC's day, which is %s already: a valid_until before it has passed.", a.earliest)
 	}
 	b.WriteString("\n\n")
-	fmt.Fprintf(&b, "The request, for %s:\n", a.owner)
+	fmt.Fprintf(&b, "The request, for %s:\n", inert(a.owner))
 	fmt.Fprintf(&b, "<request speaker=%q always=%t correction=%t>\n%s\n</request>\n\n",
 		inert(a.speaker), a.request.Always, a.request.Correction, inert(a.request.Text))
 	a.list(&b, "The owner's memories, newest first", "memories", false)
@@ -363,7 +363,7 @@ func (s *Sorter) Sort(ctx context.Context, id uuid.UUID) (Outcome, error) {
 	if memory.Scope(req.Scope) == memory.User && !set.MemoryUser {
 		return refused("people's own memory is off for this team"), nil
 	}
-	if why := screen(req.Text, int(set.MaxChars), req.Correction); why != "" {
+	if why := screen(memory.Scope(req.Scope), req.Text, int(set.MaxChars), req.Correction); why != "" {
 		return refused(why), nil
 	}
 	model, ok := modelOf(set)
@@ -376,7 +376,7 @@ func (s *Sorter) Sort(ctx context.Context, id uuid.UUID) (Outcome, error) {
 	}
 	// A guest, or someone gone, would be refused at the finish: no model is
 	// asked for them. The finish asks again, for one who changed since.
-	switch why, err := mayTell(ctx, s.store, req); {
+	switch why, err := mayAsk(ctx, s.store, req); {
 	case err != nil:
 		return Outcome{}, err
 	case why != "":
@@ -419,7 +419,9 @@ func (s *Sorter) Sort(ctx context.Context, id uuid.UUID) (Outcome, error) {
 	if why := a.about.unheard(v); why != "" {
 		return refused(why), nil
 	}
-	return decide(v, a.owned, req), nil
+	o := decide(v, a.owned, req)
+	o.SaidBy = a.about.speaker(v.SaidBy)
+	return o, nil
 }
 
 // conversation reads what was said: the run's input and the session's last

@@ -275,6 +275,10 @@ func (t *rememberTool) aboutSomeone(ctx context.Context, a rememberArgs) (*uuid.
 		return nil, notKept("about is for a group chat, of someone in it")
 	case t.sess.Automated || t.run.UserID == nil:
 		return nil, notKept("nobody is speaking here, and what is known of someone comes only from what is said")
+	case t.run.MessageID == nil:
+		// A hand-over's run has its tagger's person, and a follow-up's the run
+		// before's: what either was given is an agent's words, not theirs.
+		return nil, notKept("this run was not started by a person's message, and what is known of someone comes only from what one says; ask again when they next write")
 	}
 	who, why, err := t.here.hand.WhoIs(ctx, t.run.ID, a.About)
 	if err != nil {
@@ -283,13 +287,10 @@ func (t *rememberTool) aboutSomeone(ctx context.Context, a rememberArgs) (*uuid.
 	if why != "" {
 		return nil, notKept(why)
 	}
-	if err := memory.Screen(a.Text, t.maxChars, a.Correction); err != nil {
+	if err := memory.ScreenAbout(a.Text, t.maxChars, a.Correction); err != nil {
 		return nil, notKept(err)
 	}
-	if who.UserID != nil && *who.UserID == *t.run.UserID {
-		return &who.ID, nil
-	}
-	may, err := t.store.MemberMay(ctx, db.MemberMayParams{TeamID: t.run.TeamID, UserID: *t.run.UserID, Action: memory.WriteAction})
+	may, err := memory.MaySay(ctx, t.store, t.run.TeamID, *t.run.UserID, who.UserID)
 	if err != nil {
 		return nil, notStored(err)
 	}

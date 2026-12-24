@@ -3,11 +3,9 @@ package requests
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/memory"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/names"
@@ -67,6 +65,19 @@ func (v *voices) handle(user uuid.UUID) string {
 	return v.handles[user] + " "
 }
 
+// speaker is the account a handle names, nil for none.
+func (v *voices) speaker(handle string) *uuid.UUID {
+	if v == nil {
+		return nil
+	}
+	for user, h := range v.handles {
+		if h == handle {
+			return &user
+		}
+	}
+	return nil
+}
+
 // unheard is why a fact is refused for who said it, or "": nobody shown, or
 // someone who may only speak of themselves. A guest's claim repeated in a
 // member's request is still the guest's.
@@ -87,12 +98,12 @@ func (v *voices) unheard(got Verdict) string {
 // hear is who the request is about and who speaks around it, or why it is
 // refused: whom it is about is gone.
 func (s *Sorter) hear(ctx context.Context, req db.MemoryRequest, a *ask) (string, error) {
-	p, err := s.store.GetAboutPerson(ctx, db.GetAboutPersonParams{ID: *req.PersonID, TeamID: req.TeamID})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return personGone, nil
-	}
+	p, found, err := personOf(ctx, s.store, req)
 	if err != nil {
-		return "", fmt.Errorf("reading who the request is about: %w", err)
+		return "", err
+	}
+	if !found {
+		return personGone, nil
 	}
 	a.owner = names.PersonName(p.Name) + ", a person in this chat"
 	if p.IsBot {
@@ -100,28 +111,22 @@ func (s *Sorter) hear(ctx context.Context, req db.MemoryRequest, a *ask) (string
 	}
 
 	v := &voices{handles: map[uuid.UUID]string{}, may: map[string]bool{}}
-	var users []uuid.UUID
-	add := func(id uuid.UUID) {
-		if id != uuid.Nil && v.handles[id] == "" {
-			users = append(users, id)
-			v.handles[id] = fmt.Sprintf("s%d", len(users))
-		}
-	}
+	speaks := make([]uuid.UUID, 0, len(a.messages)+1)
 	if req.UserID != nil {
-		add(*req.UserID)
+		speaks = append(speaks, *req.UserID)
 	}
 	for _, m := range a.messages {
-		add(m.UserID)
+		speaks = append(speaks, m.UserID)
 	}
-	may, err := s.store.MembersWhoMay(ctx, db.MembersWhoMayParams{TeamID: req.TeamID, UserIds: users, Action: memory.WriteAction})
-	if err != nil {
-		return "", fmt.Errorf("reading who in the conversation may teach the team's agents: %w", err)
-	}
-	for _, id := range users {
-		v.may[v.handles[id]] = p.UserID != nil && id == *p.UserID
-	}
-	for _, id := range may {
-		v.may[v.handles[id]] = true
+	for _, id := range speaks {
+		if id == uuid.Nil || v.handles[id] != "" {
+			continue
+		}
+		h := fmt.Sprintf("s%d", len(v.handles)+1)
+		v.handles[id] = h
+		if v.may[h], err = memory.MaySay(ctx, s.store, req.TeamID, id, p.UserID); err != nil {
+			return "", err
+		}
 	}
 	a.about = v
 	return "", nil

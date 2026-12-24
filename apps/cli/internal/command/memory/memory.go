@@ -635,12 +635,15 @@ func printMemory(opts *cli.Options, m *client.Memory, did string) error {
 			case m.SessionID != nil:
 				whose += " " + m.SessionID.String()
 			case m.PersonID != nil:
-				whose += " " + m.PersonID.String()
+				whose = "about someone in a chat, " + m.PersonID.String()
 			}
 			table.Row(label("owner"), whose)
 			always := "no, found by search"
-			if m.Always {
+			switch {
+			case m.Always:
 				always = "yes, in every prompt it reaches"
+			case m.PersonID != nil:
+				always = "no, beside their name in the list of who is in that chat"
 			}
 			table.Row(label("always"), always)
 			switch {

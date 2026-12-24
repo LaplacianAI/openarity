@@ -113,7 +113,7 @@ FROM chat_people p
 JOIN chats c ON c.id = p.chat_id
 LEFT JOIN channel_senders cs ON cs.channel_id = c.channel_id AND cs.sender_ref = p.sender_ref
 LEFT JOIN users u ON u.id = cs.user_id
-CROSS JOIN LATERAL (SELECT coalesce(name_of(p.name, p.sender_ref), account_name(u.name, u.issuer, u.subject), '')::text AS name) shown
+CROSS JOIN LATERAL (SELECT chat_name(p.name, p.sender_ref, u.name, u.issuer, u.subject)::text AS name) shown
 WHERE p.id = $1::uuid AND c.team_id = $2::uuid
 `
 
@@ -478,40 +478,6 @@ func (q *Queries) ListUnstartedMemoryRequests(ctx context.Context, arg ListUnsta
 			return nil, err
 		}
 		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const membersWhoMay = `-- name: MembersWhoMay :many
-SELECT DISTINCT tm.user_id FROM team_members tm
-JOIN role_permissions rp ON rp.role = tm.role
-WHERE tm.team_id = $1 AND tm.user_id = ANY($2::uuid[])
-  AND rp.action = $3::text
-`
-
-type MembersWhoMayParams struct {
-	TeamID  uuid.UUID
-	UserIds []uuid.UUID
-	Action  string
-}
-
-// Who of some people may do something in the team, as MemberMay asks of one.
-func (q *Queries) MembersWhoMay(ctx context.Context, arg MembersWhoMayParams) ([]uuid.UUID, error) {
-	rows, err := q.db.Query(ctx, membersWhoMay, arg.TeamID, arg.UserIds, arg.Action)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []uuid.UUID
-	for rows.Next() {
-		var user_id uuid.UUID
-		if err := rows.Scan(&user_id); err != nil {
-			return nil, err
-		}
-		items = append(items, user_id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

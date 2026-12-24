@@ -93,7 +93,8 @@ func (h *handler) mayRead(r *http.Request, team uuid.UUID, scope memory.Scope) b
 	}
 }
 
-// mayWrite is whether the caller may change a scope's memories by hand.
+// mayWrite is whether the caller may change a scope's memories by hand, past
+// memory:write, which the guard asks of every write here (rbac.json).
 func (h *handler) mayWrite(r *http.Request, team uuid.UUID, scope memory.Scope) bool {
 	u := api.Caller(r)
 	switch scope {
@@ -201,9 +202,9 @@ func (h *handler) page(w http.ResponseWriter, r *http.Request, team uuid.UUID, o
 	if !ok {
 		return
 	}
-	agent, session, user, person := o.IDs()
+	ids := o.IDs()
 	rows, err := h.reads.ListMemories(r.Context(), db.ListMemoriesParams{
-		TeamID: team, Scope: string(o.Scope), AgentID: agent, SessionID: session, UserID: user, PersonID: person,
+		TeamID: team, Scope: string(o.Scope), AgentID: ids.Agent, SessionID: ids.Session, UserID: ids.User, PersonID: ids.Person,
 		Statuses: a.statuses, Q: a.q, PageSize: a.limit + 1,
 		UseCursor: a.after != nil, AfterCreatedAt: a.after.at(), AfterID: a.after.id(),
 	})

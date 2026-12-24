@@ -115,6 +115,8 @@ type HandoverDecideStore interface {
 	// conversation (Takers).
 	HandoverCandidates(ctx context.Context, arg db.HandoverCandidatesParams) ([]db.HandoverCandidatesRow, error)
 	HandoverCandidateIDs(ctx context.Context, arg db.HandoverCandidateIDsParams) ([]uuid.UUID, error)
+	// KnownOfPeople is what agents learned of those in a chat (Takers).
+	KnownOfPeople(ctx context.Context, people []uuid.UUID) ([]db.KnownOfPeopleRow, error)
 	// WantChatRead has who is in a chat read in the background, when due.
 	WantChatRead(ctx context.Context, arg db.WantChatReadParams) error
 	InDecideTx(ctx context.Context, fn func(DecideQueries) error) error

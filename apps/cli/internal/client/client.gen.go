@@ -9700,8 +9700,9 @@ type ClientInterface interface {
 	// Every scope requires `memory:write`; an agent's also `agent:write`,
 	// and a group conversation's, or one about someone in a chat, also
 	// `session:read_all`. One about someone is used in that chat alone, is
-	// never `always`, and at most 20 are kept of one person there; what a
-	// person writes, no agent changes. The text is at most the
+	// never `always`, and at most 20 of 200 characters are kept of one person
+	// there; what a person writes, no agent changes. Nothing is written of
+	// someone who left the chat. The text is at most the
 	// team's `memory_max_chars`, and any control or invisible character
 	// refuses it. Marked `always`, it goes in every prompt of its owner's
 	// runs, within the team's `memory_always_bytes`.
@@ -9716,8 +9717,9 @@ type ClientInterface interface {
 	// Every scope requires `memory:write`; an agent's also `agent:write`,
 	// and a group conversation's, or one about someone in a chat, also
 	// `session:read_all`. One about someone is used in that chat alone, is
-	// never `always`, and at most 20 are kept of one person there; what a
-	// person writes, no agent changes. The text is at most the
+	// never `always`, and at most 20 of 200 characters are kept of one person
+	// there; what a person writes, no agent changes. Nothing is written of
+	// someone who left the chat. The text is at most the
 	// team's `memory_max_chars`, and any control or invisible character
 	// refuses it. Marked `always`, it goes in every prompt of its owner's
 	// runs, within the team's `memory_always_bytes`.
@@ -14081,8 +14083,9 @@ func (c *Client) ListMemories(ctx context.Context, id TeamID, params *ListMemori
 // Every scope requires `memory:write`; an agent's also `agent:write`,
 // and a group conversation's, or one about someone in a chat, also
 // `session:read_all`. One about someone is used in that chat alone, is
-// never `always`, and at most 20 are kept of one person there; what a
-// person writes, no agent changes. The text is at most the
+// never `always`, and at most 20 of 200 characters are kept of one person
+// there; what a person writes, no agent changes. Nothing is written of
+// someone who left the chat. The text is at most the
 // team's `memory_max_chars`, and any control or invisible character
 // refuses it. Marked `always`, it goes in every prompt of its owner's
 // runs, within the team's `memory_always_bytes`.
@@ -14107,8 +14110,9 @@ func (c *Client) AddMemoryWithBody(ctx context.Context, id TeamID, contentType s
 // Every scope requires `memory:write`; an agent's also `agent:write`,
 // and a group conversation's, or one about someone in a chat, also
 // `session:read_all`. One about someone is used in that chat alone, is
-// never `always`, and at most 20 are kept of one person there; what a
-// person writes, no agent changes. The text is at most the
+// never `always`, and at most 20 of 200 characters are kept of one person
+// there; what a person writes, no agent changes. Nothing is written of
+// someone who left the chat. The text is at most the
 // team's `memory_max_chars`, and any control or invisible character
 // refuses it. Marked `always`, it goes in every prompt of its owner's
 // runs, within the team's `memory_always_bytes`.
@@ -26714,8 +26718,9 @@ type ClientWithResponsesInterface interface {
 	// Every scope requires `memory:write`; an agent's also `agent:write`,
 	// and a group conversation's, or one about someone in a chat, also
 	// `session:read_all`. One about someone is used in that chat alone, is
-	// never `always`, and at most 20 are kept of one person there; what a
-	// person writes, no agent changes. The text is at most the
+	// never `always`, and at most 20 of 200 characters are kept of one person
+	// there; what a person writes, no agent changes. Nothing is written of
+	// someone who left the chat. The text is at most the
 	// team's `memory_max_chars`, and any control or invisible character
 	// refuses it. Marked `always`, it goes in every prompt of its owner's
 	// runs, within the team's `memory_always_bytes`.
@@ -26730,8 +26735,9 @@ type ClientWithResponsesInterface interface {
 	// Every scope requires `memory:write`; an agent's also `agent:write`,
 	// and a group conversation's, or one about someone in a chat, also
 	// `session:read_all`. One about someone is used in that chat alone, is
-	// never `always`, and at most 20 are kept of one person there; what a
-	// person writes, no agent changes. The text is at most the
+	// never `always`, and at most 20 of 200 characters are kept of one person
+	// there; what a person writes, no agent changes. Nothing is written of
+	// someone who left the chat. The text is at most the
 	// team's `memory_max_chars`, and any control or invisible character
 	// refuses it. Marked `always`, it goes in every prompt of its owner's
 	// runs, within the team's `memory_always_bytes`.
@@ -38171,8 +38177,9 @@ func (c *ClientWithResponses) ListMemoriesWithResponse(ctx context.Context, id T
 // Every scope requires `memory:write`; an agent's also `agent:write`,
 // and a group conversation's, or one about someone in a chat, also
 // `session:read_all`. One about someone is used in that chat alone, is
-// never `always`, and at most 20 are kept of one person there; what a
-// person writes, no agent changes. The text is at most the
+// never `always`, and at most 20 of 200 characters are kept of one person
+// there; what a person writes, no agent changes. Nothing is written of
+// someone who left the chat. The text is at most the
 // team's `memory_max_chars`, and any control or invisible character
 // refuses it. Marked `always`, it goes in every prompt of its owner's
 // runs, within the team's `memory_always_bytes`.
@@ -38193,8 +38200,9 @@ func (c *ClientWithResponses) AddMemoryWithBodyWithResponse(ctx context.Context,
 // Every scope requires `memory:write`; an agent's also `agent:write`,
 // and a group conversation's, or one about someone in a chat, also
 // `session:read_all`. One about someone is used in that chat alone, is
-// never `always`, and at most 20 are kept of one person there; what a
-// person writes, no agent changes. The text is at most the
+// never `always`, and at most 20 of 200 characters are kept of one person
+// there; what a person writes, no agent changes. Nothing is written of
+// someone who left the chat. The text is at most the
 // team's `memory_max_chars`, and any control or invisible character
 // refuses it. Marked `always`, it goes in every prompt of its owner's
 // runs, within the team's `memory_always_bytes`.

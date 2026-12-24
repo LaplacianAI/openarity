@@ -19,7 +19,6 @@ ALTER TABLE memories
         (scope = 'about'        AND person_id IS NOT NULL  AND agent_id IS NULL   AND session_id IS NULL AND user_id IS NULL
                                 AND NOT always)) NOT VALID,
     ADD CONSTRAINT memories_person FOREIGN KEY (person_id) REFERENCES chat_people (id) ON DELETE CASCADE NOT VALID;
-CREATE INDEX memories_person_idx ON memories (person_id, created_at DESC, id DESC) WHERE person_id IS NOT NULL;
 
 ALTER TABLE memory_requests
     ADD COLUMN person_id uuid,
@@ -27,24 +26,34 @@ ALTER TABLE memory_requests
     ADD CONSTRAINT memory_requests_scope CHECK (scope IN ('agent', 'team', 'conversation', 'user', 'about')) NOT VALID,
     ADD CONSTRAINT memory_requests_about CHECK ((scope = 'about') = (person_id IS NOT NULL)) NOT VALID,
     ADD CONSTRAINT memory_requests_person FOREIGN KEY (person_id) REFERENCES chat_people (id) ON DELETE CASCADE NOT VALID;
-CREATE INDEX memory_requests_person_idx ON memory_requests (person_id) WHERE person_id IS NOT NULL;
+
+-- What someone in a chat is called there: the name they go by, else their
+-- account's, '' for neither. One expression, as name_of is, so Postgres folds
+-- it into the read.
+-- +goose StatementBegin
+CREATE FUNCTION chat_name(shown text, ref text, name text, issuer text, subject text) RETURNS text
+LANGUAGE sql IMMUTABLE AS $$
+    SELECT coalesce(name_of(shown, ref), account_name(name, issuer, subject), '')
+$$;
+-- +goose StatementEnd
 
 -- +goose Down
 SET LOCAL lock_timeout = '3s';
-DELETE FROM memory_requests WHERE scope = 'about';
+DROP FUNCTION chat_name(text, text, text, text, text);
 DELETE FROM memories WHERE scope = 'about';
-ALTER TABLE memory_requests
-    DROP CONSTRAINT memory_requests_about,
-    DROP CONSTRAINT memory_requests_scope,
-    DROP COLUMN person_id,
-    ADD CONSTRAINT memory_requests_scope CHECK (scope IN ('agent', 'team', 'conversation', 'user')) NOT VALID;
 ALTER TABLE memories
     DROP CONSTRAINT memories_owner,
     DROP CONSTRAINT memories_scope,
     DROP COLUMN person_id,
-    ADD CONSTRAINT memories_scope CHECK (scope IN ('agent', 'team', 'conversation', 'user')) NOT VALID,
+    ADD CONSTRAINT memories_scope CHECK (scope IN ('agent', 'team', 'conversation', 'user')),
     ADD CONSTRAINT memories_owner CHECK (
         (scope = 'agent'        AND agent_id IS NOT NULL   AND session_id IS NULL AND user_id IS NULL) OR
         (scope = 'team'         AND agent_id IS NULL       AND session_id IS NULL AND user_id IS NULL) OR
         (scope = 'conversation' AND session_id IS NOT NULL AND agent_id IS NULL   AND user_id IS NULL) OR
-        (scope = 'user'         AND user_id IS NOT NULL    AND agent_id IS NULL   AND session_id IS NULL)) NOT VALID;
+        (scope = 'user'         AND user_id IS NOT NULL    AND agent_id IS NULL   AND session_id IS NULL));
+DELETE FROM memory_requests WHERE scope = 'about';
+ALTER TABLE memory_requests
+    DROP CONSTRAINT memory_requests_about,
+    DROP CONSTRAINT memory_requests_scope,
+    DROP COLUMN person_id,
+    ADD CONSTRAINT memory_requests_scope CHECK (scope IN ('agent', 'team', 'conversation', 'user'));

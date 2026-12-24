@@ -317,9 +317,9 @@ func createdMemory(p Proposal) (uuid.UUID, error) {
 // lockMemoryOwner holds the owner a memory proposal writes to: every write to
 // an owner's memories takes this lock first.
 func lockMemoryOwner(ctx context.Context, q *db.Queries, teamID uuid.UUID, m MemoryState) error {
-	agent, session, user, _ := m.Owner().IDs()
+	ids := m.Owner().IDs()
 	return q.LockMemoryOwner(ctx, db.LockMemoryOwnerParams{
-		TeamID: teamID, Scope: m.Scope, AgentID: agent, SessionID: session, UserID: user,
+		TeamID: teamID, Scope: m.Scope, AgentID: ids.Agent, SessionID: ids.Session, UserID: ids.User,
 	})
 }
 

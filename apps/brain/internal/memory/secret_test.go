@@ -146,3 +146,29 @@ func TestScreen(t *testing.T) {
 		t.Errorf("a fact: %v", err)
 	}
 }
+
+// What is said of someone holds no way to reach them; a date, an amount and an
+// id are not one.
+func TestNoWayToReachSomeonePasses(t *testing.T) {
+	t.Parallel()
+	for text, ok := range map[string]bool{
+		"approves payouts over 5,000,000 €": true, "back from leave on 2027-01-04": true, "on leave 2026-12-24 to 2027-01-04": true,
+		"owns PROJ-12345 and room 4.12": true, "approves up to 1 500 000 000 €": true, "works 09:00 to 17:30": true, "back on 2026-12-24 10:30": true, "": true,
+		"raj@acme.test": false, "call +49 170 1234567": false, "call +1 (415) 555-0100": false, "call 98765 43210": false,
+		"call 9876543210": false, "call (415) 555-0100": false, "call 415.555.0100": false,
+	} {
+		err := ScreenAbout(text, 500, text == "")
+		if ok != (err == nil) {
+			t.Errorf("%q = %v, want let through: %t", text, err, ok)
+		}
+	}
+	if err := ScreenAbout(strings.Repeat("a", 201), 500, false); err == nil {
+		t.Error("201 characters were let through")
+	}
+	if err := ScreenAbout(strings.Repeat("a", 101), 100, false); err == nil {
+		t.Error("a team's own most was not held to")
+	}
+	if err := ScreenAbout("password: hunter2!", 500, false); err == nil {
+		t.Error("a password was let through")
+	}
+}

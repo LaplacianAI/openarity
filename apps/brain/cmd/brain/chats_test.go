@@ -617,13 +617,19 @@ func TestWhatWasLearnedIsInItsOwnChatsList(t *testing.T) {
 	w.exec(t, `UPDATE memories SET status = 'dropped' WHERE id = $1`, w.knows(t, "g-1", "1", "was wrong"))
 
 	got := w.takers(t, w.run, 10).People
-	if len(got) != 2 || got[0].Name != "Zoe" || !slices.Equal(got[0].Known, []string{"works mornings", "keeps the books"}) || len(got[1].Known) != 0 {
+	if len(got) != 2 || got[0].Name != "Zoe" || !slices.Equal(got[0].Known, []gateway.Known{{Text: "works mornings"}, {Text: "keeps the books"}}) || len(got[1].Known) != 0 {
 		t.Errorf("people = %+v, want Zoe first with what is known, the newest first, and nothing of Asha", got)
+	}
+	// What they said of themselves is theirs, and no one else's.
+	w.exec(t, `INSERT INTO channel_senders (channel_id, sender_ref, user_id) VALUES ($1, '1', $2)`, w.channel.ID, w.user)
+	w.exec(t, `UPDATE memories SET created_by = $1 WHERE text = 'keeps the books'`, w.user)
+	if got := w.takers(t, w.run, 10).People[0].Known; !slices.Equal(got, []gateway.Known{{Text: "works mornings"}, {Text: "keeps the books", Own: true}}) {
+		t.Errorf("known = %+v, want what they said marked", got)
 	}
 	w.exec(t, `INSERT INTO team_settings (team_id, memory) VALUES ($1, false)`, w.team)
 	for _, p := range w.takers(t, w.run, 10).People {
 		if len(p.Known) != 0 {
-			t.Errorf("%s has %q with memory off", p.Name, p.Known)
+			t.Errorf("%s has %v with memory off", p.Name, p.Known)
 		}
 	}
 	w.exec(t, `UPDATE chat_people SET left_at = now() - interval '91 days' WHERE sender_ref = '1'`)

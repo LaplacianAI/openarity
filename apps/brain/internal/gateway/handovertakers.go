@@ -33,10 +33,17 @@ type TakerPerson struct {
 	// Title is their job title, as the platform has it.
 	Title string
 	// Known is what agents here learned of them, the newest first.
-	Known []string
+	Known []Known
 	Bot   bool
 	// Wrote is whether they have written in the chat since it was known.
 	Wrote bool
+}
+
+// Known is one thing learned of someone; Own is what they said of themselves,
+// which no one else stands by.
+type Known struct {
+	Text string
+	Own  bool
 }
 
 // Taker is one agent work can be handed to.
@@ -82,11 +89,26 @@ func (h *HandoverDecider) peopleHere(ctx context.Context, c db.HandoverContextRo
 	if err != nil {
 		return nil, 0, fmt.Errorf("read who is in the chat of session %s: %w", c.SessionID, err)
 	}
+	if len(rows) == 0 {
+		return nil, 0, nil
+	}
+	ids := make([]uuid.UUID, 0, len(rows))
+	for _, r := range rows {
+		ids = append(ids, r.ID)
+	}
+	facts, err := h.store.KnownOfPeople(ctx, ids)
+	if err != nil {
+		return nil, 0, fmt.Errorf("read what is known of who is in the chat of session %s: %w", c.SessionID, err)
+	}
+	known := map[uuid.UUID][]Known{}
+	for _, f := range facts {
+		known[f.PersonID] = append(known[f.PersonID], Known{Text: f.Text, Own: f.Own})
+	}
 	var out []TakerPerson
 	var total int64
 	for _, r := range rows {
 		total = r.Total
-		out = append(out, TakerPerson{Name: r.Name, Title: r.Title, Known: r.Known, Bot: r.IsBot, Wrote: r.Wrote})
+		out = append(out, TakerPerson{Name: r.Name, Title: r.Title, Known: known[r.ID], Bot: r.IsBot, Wrote: r.Wrote})
 	}
 	return out, total, nil
 }

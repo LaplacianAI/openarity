@@ -901,7 +901,12 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   asked of the model as a handle and judged by the brain, since a member's "Tom
   says he approves payouts" is Tom's claim: only the model can read whose it is,
   and only the store knows what they may say. A sentence nobody shown said is
-  refused. It gives no rights, and the list says so. Rejected: a form, or an
+  refused. The one kept as its source is who said it, not who asked: that is
+  whom a person goes to when it is wrong. A run no person's message started may
+  not teach at all: a hand-over's carries its tagger's person, so an agent's
+  claim would be kept as that person's word. What someone says of themselves is
+  marked "(they say)" for whoever reads the list, since an agent picks whom to
+  ask by it, and a guest may say they approve payouts. It gives no rights, and the list says so. Rejected: a form, or an
   approval for each, which nobody would do; and one memory of a person across
   chats, which would carry a private channel's words to an open one.
 - **Someone asked in a Slack thread answers without naming the agent**

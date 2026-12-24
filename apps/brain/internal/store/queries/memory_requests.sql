@@ -105,15 +105,8 @@ FROM chat_people p
 JOIN chats c ON c.id = p.chat_id
 LEFT JOIN channel_senders cs ON cs.channel_id = c.channel_id AND cs.sender_ref = p.sender_ref
 LEFT JOIN users u ON u.id = cs.user_id
-CROSS JOIN LATERAL (SELECT coalesce(name_of(p.name, p.sender_ref), account_name(u.name, u.issuer, u.subject), '')::text AS name) shown
+CROSS JOIN LATERAL (SELECT chat_name(p.name, p.sender_ref, u.name, u.issuer, u.subject)::text AS name) shown
 WHERE p.id = sqlc.arg(id)::uuid AND c.team_id = sqlc.arg(team_id)::uuid;
-
--- Who of some people may do something in the team, as MemberMay asks of one.
--- name: MembersWhoMay :many
-SELECT DISTINCT tm.user_id FROM team_members tm
-JOIN role_permissions rp ON rp.role = tm.role
-WHERE tm.team_id = sqlc.arg(team_id) AND tm.user_id = ANY(sqlc.arg(user_ids)::uuid[])
-  AND rp.action = sqlc.arg(action)::text;
 
 -- What the run was asked, for making a request clear on its own, and by whom:
 -- '' for an account with no name, never its email or its address.
