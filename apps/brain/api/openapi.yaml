@@ -462,7 +462,7 @@ paths:
       summary: Stop a run in the device's person's chat
       description: |
         Whichever of their devices began it. A queued or waiting run is over
-        at once; one at work is asked to stop, and ends within 15 seconds.
+        at once; one at work is asked to stop, and ends in about a second.
       security:
         - deviceKey: []
       requestBody:

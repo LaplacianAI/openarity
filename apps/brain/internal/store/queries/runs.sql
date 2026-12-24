@@ -46,12 +46,19 @@ UPDATE runs SET
     worker       = sqlc.arg('worker')::text,
     heartbeat_at = now(),
     started_at   = coalesce(started_at, now())
-WHERE id = sqlc.arg('id')
+WHERE runs.id = sqlc.arg('id')
   AND (status = 'queued' OR (status = 'running' AND worker = sqlc.arg('worker')::text))
 RETURNING *,
     extract(epoch FROM started_at
         + make_interval(secs => sqlc.arg('wall_clock_seconds')::float8 + waited_seconds) - now())::float8
-        AS remaining_seconds;
+        AS remaining_seconds,
+    -- As QueuePlace has it.
+    EXISTS (SELECT 1 FROM sessions s JOIN channels ch ON ch.id = s.channel_id
+            WHERE s.id = runs.session_id AND ch.provider = 'device') AS live;
+
+-- Whether someone asked for a run to stop, between two of its heartbeats.
+-- name: RunStopAsked :one
+SELECT (cancel_requested_at IS NOT NULL)::bool FROM runs WHERE id = sqlc.arg('id')::uuid;
 
 -- No row means this worker no longer holds the run.
 -- name: HeartbeatRun :one
@@ -749,7 +756,9 @@ SELECT (SELECT count(*) FROM runs o
        -- InsertQueuedReply's own rule, so a check is queued only where its
        -- line could be written: a custom channel needs a reply URL.
        coalesce(r.reply_to_channel AND r.message_id IS NOT NULL
-                AND (ch.provider <> 'custom' OR ch.reply_url IS NOT NULL), false)::bool AS says
+                AND (ch.provider <> 'custom' OR ch.reply_url IS NOT NULL), false)::bool AS says,
+       -- It answers someone at their computer, who hears it as it is written.
+       coalesce(ch.provider = 'device', false)::bool AS live
 FROM runs r
 JOIN sessions s ON s.id = r.session_id
 LEFT JOIN channels ch ON ch.id = s.channel_id

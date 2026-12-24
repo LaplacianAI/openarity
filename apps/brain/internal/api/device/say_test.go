@@ -225,6 +225,32 @@ func TestAnAnswerIsStreamedFromItsMessageToItsEnd(t *testing.T) {
 	}
 }
 
+// An answer is read twenty times a second, so that each line of it is heard as
+// it is written. Whether it is over, and whether the device is still linked, is
+// asked twice a second at most, and once more when a run ends.
+func TestAnAnswerIsReadOftenAndAskedAboutSeldom(t *testing.T) {
+	t.Parallel()
+
+	f := chatting()
+	f.check = time.Hour
+	all := f.log
+	f.log = all[:len(all)-1]
+	f.onRead = func(n int) {
+		if n == 20 {
+			f.log = all
+		}
+	}
+	f.answering = func(n int) bool { return n < 2 }
+	got := f.call(t, "POST", "/device/say", `{"key":"k","text":"What is on today?"}`)
+	if _, kinds, _ := frames(t, got.body); kinds[len(kinds)-1] != "over" {
+		t.Errorf("kinds = %v, want it to its end", kinds)
+	}
+	// Its key is read to let it in, and then as the answer is asked about.
+	if f.logReads < 20 || len(f.asked) != 2 || f.keyReads != 3 {
+		t.Errorf("read %d times, asked %d times whether it is still written, the key read %d times; want 20 or more, 2 and 3", f.logReads, len(f.asked), f.keyReads)
+	}
+}
+
 func TestTheOpeningSaysWhatEachAgentDoesWithTheWords(t *testing.T) {
 	t.Parallel()
 

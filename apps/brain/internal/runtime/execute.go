@@ -30,6 +30,7 @@ type Store interface {
 	LastStep(ctx context.Context, runID uuid.UUID) (int32, error)
 	ClaimRun(ctx context.Context, arg db.ClaimRunParams) (db.ClaimRunRow, error)
 	HeartbeatRun(ctx context.Context, arg db.HeartbeatRunParams) (*time.Time, error)
+	RunStopAsked(ctx context.Context, id uuid.UUID) (bool, error)
 	FinishRun(ctx context.Context, arg db.FinishRunParams) (int64, error)
 	FinishRunWithEvent(ctx context.Context, finish db.FinishRunParams, event db.AppendRunEventParams) (int64, uuid.UUID, error)
 	catchUpStore
@@ -71,7 +72,10 @@ type Store interface {
 }
 
 const (
-	heartbeatEvery     = 15 * time.Second
+	heartbeatEvery = 15 * time.Second
+	// stopEvery is how often a live run looks for a stop between two
+	// heartbeats: who says "stop" aloud goes on hearing it until then.
+	stopEvery          = time.Second
 	heartbeatLostAfter = 60 * time.Second
 	maxWallClock       = 6 * time.Hour
 	finishTimeout      = 10 * time.Second
@@ -91,6 +95,9 @@ type Lineage struct {
 	Worker string
 	Chain  []uuid.UUID
 	Narrow *Narrowing
+	// Live is that it answers someone at their computer, who hears it as it
+	// is written; never a delegate, which answers its parent.
+	Live bool
 }
 
 type Delegation struct {
@@ -117,6 +124,7 @@ type Executor struct {
 	sessions  agent.Store
 	logger    *slog.Logger
 	every     time.Duration
+	stopEvery time.Duration
 	lostAfter time.Duration
 	// now is what a run is told today is.
 	now func() time.Time
@@ -177,7 +185,7 @@ func NewExecutor(s Store, b *Builder, r *agent.Runner, endpoint agent.Endpoint,
 ) *Executor {
 	e := &Executor{
 		store: s, builder: b, runner: r, endpoint: endpoint,
-		sessions: sessions, logger: logger, every: heartbeatEvery,
+		sessions: sessions, logger: logger, every: heartbeatEvery, stopEvery: stopEvery,
 		lostAfter: heartbeatLostAfter, now: time.Now,
 		asideEvery: asideEvery, asideAfter: asideAfter, asideModelWaitAfter: asideModelWaitAfter,
 	}
@@ -298,7 +306,7 @@ func (e *Executor) Execute(ctx context.Context, runID uuid.UUID, worker string) 
 	bounded, cancelClock := context.WithTimeoutCause(ctx, remaining, errWallClock)
 	defer cancelClock()
 
-	return e.hold(bounded, runOf(row), Lineage{Worker: worker, Chain: chainOf(row.AgentID)})
+	return e.hold(bounded, runOf(row), Lineage{Worker: worker, Chain: chainOf(row.AgentID), Live: row.Live})
 }
 
 // adopt takes up a child that waited, as its parent resumes: what it did
@@ -409,7 +417,7 @@ func (e *Executor) hold(ctx context.Context, row db.Run, l Lineage) error {
 	beating := make(chan struct{})
 	go func() {
 		defer close(beating)
-		e.heartbeat(beatCtx, row.ID, l.Worker, stop)
+		e.heartbeat(beatCtx, row.ID, l, stop)
 	}()
 
 	var model string
@@ -686,7 +694,7 @@ func (e *Executor) startRecording(ctx context.Context, row db.Run, l Lineage, bu
 	lines.nudger = nudger
 	calls := newBusyCalls(time.Now)
 	e.busy.Store(row.ID, calls)
-	recorded := record(context.WithoutCancel(ctx), e.store, row.ID, l.Worker, lines,
+	recorded := record(context.WithoutCancel(ctx), e.store, row.ID, l, lines,
 		streams, tell, events, notes, stop, calls)
 	side := e.startAside(withSession(ctx, row.SessionID), row, built, lines)
 	return &recording{events: events, lines: lines, calls: calls, beside: side, end: sync.OnceFunc(func() {
@@ -918,19 +926,32 @@ func linesFor(row db.Run, maxOut int64) *softLines {
 		harness.Spent(row.InputTokens, row.CachedInputTokens, row.OutputTokens), maxOut)
 }
 
-func (e *Executor) heartbeat(ctx context.Context, runID uuid.UUID, worker string, stop context.CancelCauseFunc) {
+func (e *Executor) heartbeat(ctx context.Context, runID uuid.UUID, l Lineage, stop context.CancelCauseFunc) {
 	tick := time.NewTicker(e.every)
 	defer tick.Stop()
+	var stops <-chan time.Time
+	if l.Live {
+		t := time.NewTicker(e.stopEvery)
+		defer t.Stop()
+		stops = t.C
+	}
 	beaten := time.Now()
 
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-stops:
+			// One that cannot be read is found by the next heartbeat.
+			if asked, err := e.store.RunStopAsked(ctx, runID); err == nil && asked {
+				stop(ErrCancelled)
+				return
+			}
+			continue
 		case <-tick.C:
 		}
 
-		cancelled, err := e.store.HeartbeatRun(ctx, db.HeartbeatRunParams{ID: runID, Worker: worker})
+		cancelled, err := e.store.HeartbeatRun(ctx, db.HeartbeatRunParams{ID: runID, Worker: l.Worker})
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
 			stop(ErrLostRun)

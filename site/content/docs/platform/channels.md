@@ -283,14 +283,15 @@ curl -N -X POST "$BRAIN/device/say" -H "Authorization: Bearer $KEY" \
 ```
 
 The answer is [the conversation's stream](#following-a-conversation), from what
-was said on. It ends when each agent asked has finished, and any it handed the
-work to, or waits for the person: its last event is then a `custom` one named
-`over`, and a stream that ends without it broke off. An agent that works for
-another in the background asks for a yes in its own time, while the other goes
-on: the event is a `custom` one named `approval_prompted`. An answer with
-nothing left but such waits is over, and what comes of the yes is told by the
-agent the work is for. What a person says next answers a question an agent
-asked them, and the stream follows that agent on.
+was said on, each line or sentence of it as it ends. It is over when each agent
+asked has finished, and any it handed the work to, or waits for the person: its
+last event is then a `custom` one named `over`, and a stream that ends without
+it broke off. An agent that works for another in the background asks for a yes
+in its own time, while the other goes on: the event is a `custom` one named
+`approval_prompted`. An answer with nothing left but such waits is over, and
+what comes of the yes is told by the agent the work is for. What a person says
+next answers a question an agent asked them, and the stream follows that agent
+on.
 
 A name and "stop", and nothing else, is for what that agent is at work on. The
 chain of hand-overs it is in stops, and an agent at work alone reads the word.
@@ -313,7 +314,7 @@ work, to say where the stream begins.
 | --- | --- |
 | `GET /device` | whose computer this is, and whom it may call |
 | `POST /device/approvals/{id}` | the person's yes or no to what an agent asked them; what the run does next is streamed. After a lost connection, the same answer with the last event seen as `Last-Event-ID` gives the rest |
-| `POST /device/stop` | stopping a run in their chat |
+| `POST /device/stop` | stopping a run in their chat, in about a second |
 | `GET /device/events` | their chat as it goes on, for what comes with nothing asked: a schedule's answer, or a late one |
 | `DELETE /device` | the computer signing itself out |
 
@@ -964,8 +965,8 @@ the agent answering the chat hands over; a delegate's tag is a mention.
 any of the chat's bots while the chain is at work, or with
 `oa runs cancel <team> <run> --chain` (`POST
 /teams/{id}/runs/{runID}/cancel?chain=true`). Every run of the chain at work
-is asked to stop (one at work stops within 15 seconds), a hand-over not yet
-taken up is called off, and the chat is told who stopped it, by the name they
+is asked to stop (one at work stops within 15 seconds, or in about one on
+[the team's app](#the-teams-app)), a hand-over not yet taken up is called off, and the chat is told who stopped it, by the name they
 go by ("Stopped by Priya: 2 runs in this chain were asked to stop; nothing
 more will be handed over."; "someone in the team" when they have none set,
 never their email). A chain whose agent has finished but

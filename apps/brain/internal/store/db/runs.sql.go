@@ -332,12 +332,15 @@ UPDATE runs SET
     worker       = $1::text,
     heartbeat_at = now(),
     started_at   = coalesce(started_at, now())
-WHERE id = $2
+WHERE runs.id = $2
   AND (status = 'queued' OR (status = 'running' AND worker = $1::text))
 RETURNING id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for, background, told_at, bot_id, chain_id, chain_hop,
     extract(epoch FROM started_at
         + make_interval(secs => $3::float8 + waited_seconds) - now())::float8
-        AS remaining_seconds
+        AS remaining_seconds,
+    -- As QueuePlace has it.
+    EXISTS (SELECT 1 FROM sessions s JOIN channels ch ON ch.id = s.channel_id
+            WHERE s.id = runs.session_id AND ch.provider = 'device') AS live
 `
 
 type ClaimRunParams struct {
@@ -388,6 +391,7 @@ type ClaimRunRow struct {
 	ChainID           *uuid.UUID
 	ChainHop          *int32
 	RemainingSeconds  float64
+	Live              bool
 }
 
 // Queued: take it. Running and already ours, after a takeover: carry on.
@@ -438,6 +442,7 @@ func (q *Queries) ClaimRun(ctx context.Context, arg ClaimRunParams) (ClaimRunRow
 		&i.ChainID,
 		&i.ChainHop,
 		&i.RemainingSeconds,
+		&i.Live,
 	)
 	return i, err
 }
@@ -1667,7 +1672,9 @@ SELECT (SELECT count(*) FROM runs o
        -- InsertQueuedReply's own rule, so a check is queued only where its
        -- line could be written: a custom channel needs a reply URL.
        coalesce(r.reply_to_channel AND r.message_id IS NOT NULL
-                AND (ch.provider <> 'custom' OR ch.reply_url IS NOT NULL), false)::bool AS says
+                AND (ch.provider <> 'custom' OR ch.reply_url IS NOT NULL), false)::bool AS says,
+       -- It answers someone at their computer, who hears it as it is written.
+       coalesce(ch.provider = 'device', false)::bool AS live
 FROM runs r
 JOIN sessions s ON s.id = r.session_id
 LEFT JOIN channels ch ON ch.id = s.channel_id
@@ -1677,6 +1684,7 @@ WHERE r.id = $1::uuid
 type QueuePlaceRow struct {
 	Load int64
 	Says bool
+	Live bool
 }
 
 // Where a run goes in the run queue (runtime.place): how many root runs its
@@ -1688,7 +1696,7 @@ type QueuePlaceRow struct {
 func (q *Queries) QueuePlace(ctx context.Context, runID uuid.UUID) (QueuePlaceRow, error) {
 	row := q.db.QueryRow(ctx, queuePlace, runID)
 	var i QueuePlaceRow
-	err := row.Scan(&i.Load, &i.Says)
+	err := row.Scan(&i.Load, &i.Says, &i.Live)
 	return i, err
 }
 
@@ -1951,6 +1959,18 @@ func (q *Queries) RunAwaits(ctx context.Context, id uuid.UUID) (RunAwaitsRow, er
 		&i.Reported,
 	)
 	return i, err
+}
+
+const runStopAsked = `-- name: RunStopAsked :one
+SELECT (cancel_requested_at IS NOT NULL)::bool FROM runs WHERE id = $1::uuid
+`
+
+// Whether someone asked for a run to stop, between two of its heartbeats.
+func (q *Queries) RunStopAsked(ctx context.Context, id uuid.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, runStopAsked, id)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const sessionIsIdle = `-- name: SessionIsIdle :one
