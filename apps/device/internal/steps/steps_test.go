@@ -70,6 +70,8 @@ func TestAStepIsReadHoweverAModelWritesIt(t *testing.T) {
 		`Scroll "Up"`:                       {Verb: Scroll, Text: "up"},
 		`menu "View > Zoom In"`:             {Verb: Menu, Text: "View > Zoom In"},
 		`menu View > Zoom In`:               {Verb: Menu, Text: "View > Zoom In"},
+		`menu "View" > "Zoom In"`:           {Verb: Menu, Text: "View > Zoom In"},
+		`menu “File” → “Save As…”.`:         {Verb: Menu, Text: "File → Save As…"},
 		`key cmd+y`:                         {Verb: Key, Text: "cmd+y"},
 		`key cmd+y.`:                        {Verb: Key, Text: "cmd+y"},
 		`key cmd+.`:                         {Verb: Key, Text: "cmd+."},
@@ -104,6 +106,7 @@ func TestWordsAndUnclearStepsAreToldApart(t *testing.T) {
 		ErrWords: {
 			``, `I will open the mail now.`, `Pressing it`, `look at item 3`, `See you on Friday`, `pressure is high`, `say`, `say ""`, "```",
 			`Then look at the third one`, `Next I will press Send`, `First the news`, `**Done**`, `3 are left`, `<b>`, `1.`, `"press 3" is what I would do`,
+			`OK, I will open the mail`, `So that is done.`, `"Done."`, `Good news`,
 		},
 		ErrUnclear: {
 			`press`, `press 0`, `press the button`, `press ""`, `press " "`, `press 640,380`, `press 99999999999999999999`, `press 3, 4`,
@@ -115,10 +118,12 @@ func TestWordsAndUnclearStepsAreToldApart(t *testing.T) {
 			`press 3  # do NOT, wait for them`, `press 4   # open it`, `type 3 "Yes"  # not yet`, `open Safari  # or not`, `look # at the list`, `look (again)`,
 			// To pass over a step and do the next is worse than to stop.
 			`Then press 3`, `Next, press 3`, `Step 2: press 3`, `<b>press</b> 3`, `> press 3`, `- [ ] press 3`, `**press 3** and **press 4**`, `**press 3`, `=> type 3 "x"`, `**type 3 "a ** b"`,
+			`OK, press 3`, `So press 3`, `Sure! press "Send"`, `"press 3"`, `“press 3”.`, `Then "press 3"`,
 			// Quotes that are doubled, or one too many. Read as two texts, the second would clear the field.
 			`type 3 "He wrote ""yes"""`, `type 3 "Hello" ""`, `type 3 """yes"" he wrote"`, `type 3 “a”“b”`,
 			// Letters that only look like others.
 			`preſs 3`, `ſee`, `ſay hi`,
+			`menu "File" > "Save" or not`, `menu "File" "Save"`, `menu "File" >`,
 			`menu`, `menu Zoom In`, `menu "View > Zoom" or not`, `key`, `key press y`, `web ""`, `web the news`, `web "a" "b"`,
 		},
 	} {

@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"strings"
 	"testing"
-	"time"
 )
 
 func TestPassagesAreThePartsThatAnswer(t *testing.T) {
@@ -73,18 +72,16 @@ func TestPassagesAreQuotedAndKeepToTheirSize(t *testing.T) {
 	}
 }
 
-func TestAVeryLongPageIsSearchedInTime(t *testing.T) {
-	t.Parallel()
-
-	var b strings.Builder
-	for i := range 8000 {
-		fmt.Fprintf(&b, "Paragraph %d speaks of the gate and of the code that opens it, at some length, so that it stands alone on the page.\n", i)
-	}
-	began := time.Now()
-	got := Passages(b.String(), "what is the gate code", 3200)
-	if took := time.Since(began); took > 20*time.Second || got == "" || len(got) > 3200 { // a fifth of one, and more where races are looked for
-		t.Errorf("%d bytes after %s", len(got), took)
-	}
+func TestAVeryLongPageIsSearchedInTime(t *testing.T) { //nolint:paralleltest // it is timed
+	evenly(t, func(n int) {
+		var b strings.Builder
+		for i := range n / 4 {
+			fmt.Fprintf(&b, "Paragraph %d speaks of the gate and of the code that opens it, at some length, so that it stands alone on the page.\n", i)
+		}
+		if got := Passages(b.String(), "what is the gate code", 3200); got == "" || len(got) > 3200 {
+			t.Errorf("of %d paragraphs it gives %d bytes", n/4, len(got))
+		}
+	})
 }
 
 // A table is short lines. Alone each says nothing, so they are read together.

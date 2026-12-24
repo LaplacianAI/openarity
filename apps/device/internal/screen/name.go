@@ -44,22 +44,24 @@ func (n name) fits(label string) Fit {
 	}
 	all, has := words.Of(label), signs(label)
 	at := within(all, n.words)
+	denied := func(w string) bool { return slices.Contains(denies, w) && !slices.Contains(n.words, w) }
 	switch {
-	case at < 0, !strings.Contains(has, n.signs):
+	case at < 0, !strings.Contains(has, n.signs), slices.ContainsFunc(all, denied):
 		return None
 	case len(all) == len(n.words) && has == n.signs:
 		return Whole
 	case at == 0:
 		return Start
-	case slices.ContainsFunc(all[:at], func(w string) bool { return slices.Contains(denies, w) }):
-		return None
 	}
 	return Within
 }
 
-// denies are words that make the opposite of what comes after them: "Do not
-// delete" is not Delete.
-var denies = strings.Fields("not no never don't dont can't cannot won't without cancel stop undo un")
+// denies are words that make the opposite of what they stand beside, before it
+// or after: "Do not delete" is not Delete, in the languages it is known for.
+var denies = strings.Fields(`
+	not no never don't dont can't cannot won't without cancel stop undo un
+	nicht kein keine ohne nie ne pas non sans jamais nunca sin não nao sem senza niet geen zonder ikke inte ej uden utan nej
+	nie bez не нет без değil hayır yok नहीं मत न வேண்டாம் வேண்டா இல்லை لا بدون`)
 
 // within is where some words stand in others, one after the other, or -1.
 func within(all, some []string) int {
@@ -75,14 +77,15 @@ func within(all, some []string) int {
 }
 
 // signs is what of a name is signs that change its meaning: C# and C++, £10
-// and $10, Sort ↑ and Sort ↓. A hyphen in a word or a dash between two is none.
+// and $10, Sort ↑ and Sort ↓, a thumb up and one down. A hyphen in a word and a
+// dash between two are none.
 func signs(s string) string {
 	r := []rune(decorated(s))
 	var out strings.Builder
 	for i, c := range r {
 		before, after := i > 0 && r[i-1] != ' ', i+1 < len(r) && r[i+1] != ' '
 		last, digit := i+1 == len(r), after && unicode.IsDigit(r[i+1])
-		if c == '-' && (last || digit && !before) || strings.ContainsRune("+#%±×÷$€£₹¥♯♭↑↓←→▲▼", c) {
+		if c == '-' && (last || digit && !before) || strings.ContainsRune("#%", c) || unicode.IsSymbol(c) {
 			out.WriteRune(c)
 		}
 	}

@@ -7,7 +7,6 @@ import (
 	"cmp"
 	"hash/maphash"
 	"iter"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -85,23 +84,10 @@ type Item struct {
 	// Ref is the system's own hold on it, for its hands alone.
 	Ref any
 
-	// Of is the name of the row it is in: which "Delete" it is. New gives it.
-	Of string
-	id id
-}
-
-// id is what an item is known by from one view of a window to the next. What
-// is not sure to be the same item is another one: to look for it again costs a
-// moment, and pressing another row's Delete cannot be undone.
-type id struct {
-	kind  Kind
-	label string
-	// within marks what it is in: all that its row says beside it, what a box
-	// in front says, the names of the groups around it; and what it says of
-	// itself, or where it leads. near marks what stands before and after it,
-	// where it is in no row.
-	within, near uint64
-	nth, among   int // the second of three that all this does not tell apart
+	// Of is the name of the row it is in: which "Delete" it is. New gives it,
+	// and what the item is known by (identity.go).
+	Of    string
+	known known
 }
 
 // Label is what a person would call it.
@@ -113,6 +99,9 @@ func (t Item) Label() string {
 }
 
 func (t Item) unnamed() bool { return t.Kind.TakesText() && t.Name == "" && t.Hint == "" }
+
+// text is what a field holds.
+func (t Item) text() string { return cmp.Or(t.Lines, t.Value) }
 
 // Says is what an item that only shows something says.
 func (t Item) Says() string { return cmp.Or(t.Value, t.Name) }
@@ -149,8 +138,6 @@ func (v View) Title() string {
 	}
 	return v[0].Name
 }
-
-var seed = maphash.MakeSeed()
 
 // Mark differs between two views when what they show does. Where the cursor is
 // makes no difference: it moves before what is typed there arrives.
@@ -293,24 +280,6 @@ func (v View) Named(called string, takesText bool) ([]Item, Fit) {
 	return nil, None
 }
 
-// Again finds an item of an earlier view in this one, wherever it has moved to.
-func (v View) Again(t Item) (Item, bool) {
-	i := v.Place(t)
-	if i < 0 || !v[i].Enabled {
-		return Item{}, false
-	}
-	return v[i], true
-}
-
-// Place is where an item of this view, or of an earlier one, is in this one;
-// or -1.
-func (v View) Place(t Item) int {
-	if t.id == (id{}) {
-		return -1
-	}
-	return slices.IndexFunc(v, func(o Item) bool { return o.id == t.id })
-}
-
 // Nameless is whether a window shows next to nothing by name, as a drawing, a
 // map or a game does. What a browser has around its page does not count.
 func (v View) Nameless() bool {
@@ -378,122 +347,6 @@ func (v View) nameRows() {
 	}
 }
 
-// identify gives each item what it is known by.
-func (v View) identify() {
-	rows, boxes := map[int][]int{}, map[int]uint64{} // what is in each row, and what each box says
-	in := make([]int, len(v))                        // the row each is in
-	for i, t := range v {
-		if in[i] = v.in(i, Row); in[i] >= 0 {
-			rows[in[i]] = append(rows[in[i]], i)
-		}
-		says := (t.Kind == Text || t.Kind == Heading) && !v.partOfUsable(i) // not what a list or a field in it holds
-		if box := v.in(i, Dialog); box >= 0 && (i == box || says) {
-			boxes[box] = mark(boxes[box], untimed(t.Label()), untimed(t.Value))
-		}
-	}
-	whole := map[int]uint64{} // all that a row says
-	for r, all := range rows {
-		whole[r] = v.beside(-1, all)
-	}
-	near, among := v.near(in), make(map[id]int, len(v))
-	for i, t := range v {
-		var within uint64
-		for p := range v.around(i) {
-			if p != i && v[p].Kind == Group {
-				within = mark(within, v[p].Name)
-			}
-		}
-		if !t.Kind.TakesText() { // what a field says of itself may go once it is filled
-			within = mark(within, t.Hint, t.To)
-		}
-		if box := v.in(i, Dialog); box >= 0 {
-			within = mix(within, boxes[box])
-		}
-		switch r := in[i]; {
-		case r < 0:
-		case r == i, len(rows[r]) > rowMost:
-			within = mix(within, whole[r])
-		default:
-			within = mix(within, v.beside(i, rows[r]))
-		}
-		v[i].id = id{kind: t.Kind, label: t.Label(), within: within, near: near[i]}
-		among[v[i].id]++
-		v[i].id.nth = among[v[i].id]
-	}
-	for i := range v {
-		all := v[i].id
-		all.nth = 0
-		v[i].id.among = among[all]
-	}
-}
-
-// ticks is what counts down in a box: "Restarting in 59 seconds".
-var ticks = regexp.MustCompile(`(?i)\b\d+ ?(?:s|secs?|seconds?)\b`)
-
-func untimed(s string) string {
-	if !strings.ContainsAny(s, "0123456789") || !strings.ContainsAny(s, "sS") {
-		return s // as most are, and a pattern takes its time
-	}
-	return ticks.ReplaceAllString(s, "")
-}
-
-// nearMost is how many names on each side of an item count.
-const nearMost = 8
-
-// near marks what stands around each item that is in no row: the names before
-// and after it, as far as the next item called as it is, or a heading. In a
-// list with no rows it is all that tells one Delete from another. The only box
-// to type in of its name needs none of it: what people write above it changes
-// all the time.
-func (v View) near(row []int) []uint64 {
-	type box struct {
-		part int
-		name string
-	}
-	named := map[int][]int{} // the items with a name in each box or page, and around those
-	boxes := map[box]int{}
-	part, at, says := make([]int, len(v)), make([]int, len(v)), make([]uint64, len(v))
-	for i, t := range v {
-		part[i] = max(v.in(i, Dialog), v.in(i, Page))
-		at[i] = len(named[part[i]])
-		if t.Kind.TakesText() {
-			boxes[box{part[i], t.Label()}]++
-			t.Value = "" // what is typed in it is not its name
-		}
-		if t.Kind == Window || t.Kind == Group || i == part[i] || row[i] >= 0 || t.Label() == "" || v.partOfUsable(i) {
-			continue
-		}
-		says[i] = mark(0, t.Name, t.Hint, untimed(t.Value), t.To)
-		named[part[i]] = append(named[part[i]], i)
-	}
-	out := make([]uint64, len(v))
-	for i, t := range v {
-		if row[i] >= 0 || t.Kind.TakesText() && boxes[box{part[i], t.Label()}] == 1 {
-			continue
-		}
-		around := func(others iter.Seq2[int, int]) {
-			n := 0
-			for _, k := range others {
-				if n == nearMost || v[k].Kind == t.Kind && v[k].Label() == t.Label() {
-					break
-				}
-				out[i] = mix(out[i], says[k])
-				if n++; v[k].Kind == Heading {
-					break
-				}
-			}
-			out[i] = mix(out[i], 1) // where one side ends
-		}
-		before, after := named[part[i]][:at[i]], named[part[i]][at[i]:]
-		if len(after) > 0 && after[0] == i {
-			after = after[1:]
-		}
-		around(slices.Backward(before))
-		around(slices.All(after))
-	}
-	return out
-}
-
 // partOfUsable is whether an item is in one that can be used, which speaks for
 // it.
 func (v View) partOfUsable(i int) bool {
@@ -503,36 +356,4 @@ func (v View) partOfUsable(i int) bool {
 		}
 	}
 	return false
-}
-
-// rowMost is how many items a row may have for each to be told from what is
-// beside it. A web page may make one row of all it has, and there everything
-// is known by all of it.
-const rowMost = 60
-
-// beside marks all that a row says beside item i: every name, number, value
-// and star. What is in the item itself is left out, since a field in a row is
-// the same field once something is typed in it. So is what can be used just
-// now: the button beside a field often can once it is filled.
-func (v View) beside(i int, row []int) (all uint64) {
-	for _, k := range row {
-		if t := v[k]; i < 0 || !v.Inside(k, i) {
-			all = mark(all, string(t.Kind), t.Label(), t.Value, t.Hint, string('0'+rune(t.State)))
-		}
-	}
-	return all
-}
-
-// mark adds texts to a mark of those before them.
-func mark(so uint64, texts ...string) uint64 {
-	for _, s := range texts {
-		so = mix(so, maphash.String(seed, s))
-	}
-	return so
-}
-
-// mix puts two marks into one, that differs with their order.
-func mix(so, next uint64) uint64 {
-	so = (so ^ next) * 0x9e3779b97f4a7c15
-	return so ^ so>>32
 }

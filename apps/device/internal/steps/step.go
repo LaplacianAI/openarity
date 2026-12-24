@@ -73,7 +73,7 @@ var (
 	bullet = regexp.MustCompile(`^(?:[-*•]\s+|\d{1,3}[.)]\s+)`)
 	// leads is what else may stand before one. A line with it may be a step or
 	// talk of one: "Then press 3", "Step 2: press 3", "<b>press</b> 3".
-	leads = regexp.MustCompile("(?i)^(?:(?:then|now|next|first|second|third|finally|lastly|and|also|please|step|action|command)\\b|<[^<>]*>|[^\\pL\"“])+")
+	leads = regexp.MustCompile("(?i)^(?:(?:then|now|next|first|second|third|finally|lastly|and|also|please|step|action|command|ok|okay|so|sure|right|alright|well|great|good)\\b|<[^<>]*>|[^\\pL\"“])+")
 
 	number = regexp.MustCompile(`^(?:item )?#?(\d{1,6})(?:\s+of the list)?(?:\s+|[.;]?$)`)
 	point  = regexp.MustCompile(`^\(?(\d{1,5})\s*,\s*(\d{1,5})\)?(?:\s+|$)`)
@@ -88,12 +88,19 @@ var (
 func Parse(line string) (Step, error) {
 	s := bare(bullet.ReplaceAllString(strings.TrimSpace(line), ""))
 	out, err := read(s)
-	if after := s[len(leads.FindString(s)):]; errors.Is(err, ErrWords) && after != s {
+	if !errors.Is(err, ErrWords) {
+		return out, err
+	}
+	after := s[len(leads.FindString(s)):]
+	if in, rest, ok := quoted(after); ok && period.MatchString(strings.TrimSpace(rest)) {
+		after = in // all of it in quotes
+	}
+	if after != s {
 		if _, err := read(after); !errors.Is(err, ErrWords) {
 			return Step{}, fmt.Errorf("%w: %s", ErrUnclear, s)
 		}
 	}
-	return out, err
+	return Step{}, ErrWords
 }
 
 // bare takes off the signs a model may put around a step, or around its verb:
@@ -276,9 +283,16 @@ func opens(rest string) (Step, error) {
 	return alone(rest, app.MatchString)
 }
 
+// menu reads a path, in quotes or not. As an agent is told each name in quotes,
+// it may write them so: "File" > "Save".
 func menu(rest string) (Step, error) {
+	if g := quotedPath.FindString(rest); g != "" {
+		rest = strings.NewReplacer(`"`, "", "“", "", "”", "").Replace(g)
+	}
 	return alone(rest, func(s string) bool { return strings.ContainsAny(s, ">→›") })
 }
+
+var quotedPath = regexp.MustCompile(`^(?:"[^"]+"|“[^”]+”)(?:\s*[>→›]\s*(?:"[^"]+"|“[^”]+”))+[.;]?$`)
 
 func key(rest string) (Step, error) {
 	return alone(rest, func(s string) bool { _, ok := ParseKeys(s); return ok })

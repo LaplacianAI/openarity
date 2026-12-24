@@ -21,7 +21,8 @@ apps/device/
   internal/      what every system shares, in Go. It knows none of them
     words/       what was said against what is on the screen: folded, by stems, by letters apart, in any script
     screen/      a window as items of the same kinds on every system
-      view.go      Item, View: what can be used, what each item is known by (id), found again after it moved
+      view.go      Item, View: what can be used, and what a row is called
+      identity.go  what an item is known by, so that it is found again after it moved: its row, or the names of its entry
       name.go      Fit, how surely something goes by a name: it is the name, starts with it, or has it in it
       list.go      a view written for an agent, with a number for each item it can use; told, the only way what is on the screen is written
       menus.go     an app's menus, told, and a command found by its path
@@ -51,7 +52,7 @@ compiler, and `depguard` refuses the import.
   and a number goes through `List.Pick`, with the name the agent takes it for.
   What does not fit on a list is left out whole and said to be there.
 - **When in doubt, nothing.** An item is found again only while its row says
-  the same, or what stands around it where there are no rows: another entry's
+  the same, or the names of its entry where there are no rows: another entry's
   Delete cannot be undone, and to look again costs a moment
   (`TestTheDeleteOfAnotherEntryIsNeverTaken`). A name that fits several items
   gives all of them, and how surely, for whoever asks to tell apart; what is

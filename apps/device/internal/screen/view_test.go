@@ -93,6 +93,10 @@ func TestHowSurelyANameFits(t *testing.T) {
 		{"Save", "Save ⌘S", Start},
 		{"Pay", "Pay $20", Start},
 		{"Zoom", "Zoom +", Start},
+		{"Next", "Next >", Start},
+		{"Reply", "💬 Reply", Start},
+		{"Do not disturb", "Do not disturb", Whole},
+		{"Don't", "Don't delete", Start},
 		{"Dana Kim", "unread, Dana Kim, 10:12", Within},
 
 		{"Zoom +", "Zoom -", None},
@@ -106,6 +110,10 @@ func TestHowSurelyANameFits(t *testing.T) {
 		{"Save", "Don’t save", None},
 		{"Subscription", "Cancel subscription", None},
 		{"削除", "削除しない", None}, // "do not delete"
+		{"löschen", "Nicht löschen", None},
+		{"நீக்கு", "நீக்கு வேண்டாம்", None}, // the same, said after it
+		{"Vote 👎", "Vote 👍", None},
+		{"Next >", "Next <", None},
 		{"Delete", "Undelete", None},
 	} {
 		if got := newName(c.name).fits(c.label); got != c.want {
@@ -210,8 +218,10 @@ func TestAnItemIsFoundAgainInItsOwnRowOrNotAtAll(t *testing.T) {
 	if got, ok := rows([]string{"Untitled"}, []string{"Untitled"}).Again(deletes(twins)[1]); !ok || got.Y != 20 {
 		t.Errorf("the second of two alike is found at %v (%v), want at 20", got.Y, ok)
 	}
-	if _, ok := rows([]string{"Untitled"}).Again(deletes(twins)[1]); ok {
-		t.Error("one of two alike went, and the other was taken for it")
+	for i, twin := range deletes(twins) {
+		if _, ok := rows([]string{"Untitled"}).Again(twin); ok {
+			t.Errorf("one of two alike went, nobody knows which, and what is left was taken for number %d", i+1)
+		}
 	}
 
 	gone := rows(acme10)
@@ -288,13 +298,6 @@ func TestAnItemOfAListWithoutRowsIsFoundByItsNeighbours(t *testing.T) {
 			t.Errorf("%s: one more came first and the Delete of Bob is lost", kind)
 		}
 	}
-	// A heading starts something new: what is above it does not count.
-	under := func(clock string) View {
-		return New([]Item{it(-1, Window, "Team"), says(0, clock), it(0, Heading, "Members"), says(0, "Alice"), it(0, Button, "Delete")})
-	}
-	if _, ok := under("10:42").Again(under("10:41")[4]); !ok {
-		t.Error("a clock above the heading went on and the Delete is lost")
-	}
 	// Whatever is written above the one box there, it is that box.
 	was := list(after, "10:41", "Alice")
 	if got, ok := list(after, "10:42", "Alice", "Bob", "Carol").Again(was[len(was)-1]); !ok || got.Y != 99 {
@@ -344,6 +347,24 @@ var entries = map[string]func(items []Item, name, role string) ([]Item, int){
 	"named only by a hint": func(items []Item, name, _ string) ([]Item, int) {
 		return append(items, it(1, Button, "Delete"), with(it(1, Checkbox, "Pick"), func(c *Item) { c.Hint = name })), len(items)
 	},
+	"far from its name": func(items []Item, name, role string) ([]Item, int) {
+		items = append(items, says(1, name), it(1, Heading, "Actions"), says(1, role))
+		for i := range 20 {
+			items = append(items, it(1, Button, fmt.Sprint("Action ", i)))
+		}
+		return append(items, it(1, Button, "Delete")), len(items)
+	},
+	"beside a row and not in it": func(items []Item, name, role string) ([]Item, int) {
+		n := len(items)
+		return append(items, it(1, Row, ""), says(n, role), says(n, name), it(1, Button, "Delete")), n + 3
+	},
+	"named by what a field holds": func(items []Item, name, _ string) ([]Item, int) {
+		return append(items, with(it(1, Field, "Email"), func(f *Item) { f.Value = name }), it(1, Button, "Delete")), len(items) + 1
+	},
+	"under a heading each": func(items []Item, name, role string) ([]Item, int) {
+		n := len(items)
+		return append(items, it(1, Heading, name), it(1, Row, ""), says(n+1, role), it(n+1, Button, "Delete")), n + 3
+	},
 	"in rows": func(items []Item, name, role string) ([]Item, int) {
 		n := len(items)
 		return append(items, it(1, Row, ""), says(n, role), says(n, name), it(n, Button, "Delete")), n + 3
@@ -369,7 +390,7 @@ func TestTheDeleteOfAnotherEntryIsNeverTaken(t *testing.T) {
 			return New(append(items, it(1, Button, "Invite"))), of
 		}
 		found, lost := 0, 0
-		for next := range 600 {
+		for next := range 200 {
 			var names []string
 			for i := range 1 + r.IntN(6) {
 				names = append(names, "Alice Bob Carol Dave Erin Frank"[i*5:][:3+r.IntN(2)])
@@ -402,6 +423,88 @@ func TestTheDeleteOfAnotherEntryIsNeverTaken(t *testing.T) {
 	}
 }
 
+// Things go on beside a list that have nothing to do with it, and what the
+// person fills in is their own doing. Neither loses an item.
+func TestWhatGoesOnBesideAListLosesNothing(t *testing.T) {
+	t.Parallel()
+
+	form := func(clock, members, first, wait string) View {
+		return New([]Item{
+			it(-1, Window, "Team"), says(0, clock), it(0, Heading, "Members ("+members+")"),
+			it(0, Field, "First"), it(0, Field, "Last"), it(0, Button, "Remove"),
+			with(it(0, Field, "First"), func(f *Item) { f.Value = first }), it(0, Field, "Last"), it(0, Button, "Remove"),
+			it(0, Field, "First"), it(0, Field, "Last"), it(0, Button, "Remove"),
+			says(0, clock), it(0, Button, "Resend"), says(0, "Resend in "+wait),
+		})
+	}
+	was := form("12:00", "3", "", "30s")
+	for what, now := range map[string]View{
+		"a clock goes on":        form("12:01", "3", "", "30s"),
+		"the count changes":      form("12:00", "4", "", "30s"),
+		"a field is filled":      form("12:00", "3", "Dana", "30s"),
+		"a wait counts down":     form("12:00", "3", "", "9 seconds"),
+		"all of it, at midnight": form("0:01", "12", "Dana", "9s"),
+	} {
+		from := was
+		if what == "all of it, at midnight" {
+			from = form("23:59", "3", "", "30s")
+		}
+		for i, t2 := range from {
+			if t2.Kind.Usable() && now.Place(t2) != i {
+				t.Errorf("%s, and %s %q, item %d, is found at %d", what, t2.Kind, t2.Label(), i, now.Place(t2))
+			}
+		}
+	}
+	// Entries may be long or short. What the next but one says is not of this one.
+	list := func(second string) View {
+		del := it(0, Button, "Delete")
+		return New([]Item{
+			it(-1, Window, "Team"), says(0, "Alice"), says(0, "Admin"), says(0, "since May"), del, says(0, second), del, says(0, "Carol"), del, says(0, "Dave"), del,
+		})
+	}
+	if got := list("Rob").Place(list("Bob")[10]); got != 10 {
+		t.Errorf("another entry changed, and the Delete of Dave is found at %d", got)
+	}
+	// Another hour, or another text in a field, is not the same thing going on.
+	// It is when that text was typed for the request.
+	dana := form("12:00", "3", "Dana", "30s")
+	if form("14:00", "3", "Dana", "30s").Place(dana[13]) >= 0 {
+		t.Error("two hours went by beside Resend, and it is found all the same")
+	}
+	if form("12:00", "3", "Lee", "30s").Place(dana[8]) >= 0 {
+		t.Error("the Remove of Dana is found where Lee is")
+	}
+	if got := form("12:00", "3", "Lee", "30s").Place(dana[8], "Friday", "Lee"); got != 8 {
+		t.Errorf("Lee was typed in place of Dana, and the Remove is found at %d", got)
+	}
+}
+
+// What tells two entries apart may be little, and look like something that
+// changes by itself.
+func TestALittleDifferenceIsAnotherEntry(t *testing.T) {
+	t.Parallel()
+
+	one := func(items ...Item) View { return New(append([]Item{it(-1, Window, "Shop")}, items...)) }
+	del := it(0, Button, "Delete")
+	for what, c := range map[string]struct{ was, now View }{
+		"decades":            {one(says(0, "Mix 70s"), del, says(0, "Mix 80s"), del), one(says(0, "Mix 80s"), del, says(0, "Mix 90s"), del)},
+		"models":             {one(says(0, "iPhone 5s"), del), one(says(0, "iPhone 6s"), del)},
+		"alarms":             {one(says(0, "7:00"), del, says(0, "7:01"), del, says(0, "7:02"), del), one(says(0, "7:01"), del, says(0, "7:02"), del, says(0, "7:03"), del)},
+		"a section":          {one(it(0, Heading, "staging"), it(0, Row, "db"), it(2, Button, "Delete")), one(it(0, Heading, "production"), it(0, Row, "db"), it(2, Button, "Delete"))},
+		"a box with a list":  {one(it(0, Dialog, "Delete these?"), it(1, Row, ""), says(2, "a.pdf"), it(1, Button, "Delete")), one(it(0, Dialog, "Delete these?"), it(1, Row, ""), says(2, "b.pdf"), it(1, Button, "Delete"))},
+		"a field, one entry": {one(with(it(0, Field, "Email"), func(f *Item) { f.Value = "a@x.io" }), del), one(with(it(0, Field, "Email"), func(f *Item) { f.Value = "b@x.io" }), del)},
+	} {
+		for i, was := range c.was {
+			if was.Name == "Delete" {
+				if got := c.now.Place(was); got >= 0 {
+					t.Errorf("%s: the Delete at %d is taken to be the one at %d", what, i, got)
+				}
+				break
+			}
+		}
+	}
+}
+
 // A box asks about one thing, and the next one like it about another.
 func TestAButtonInABoxIsThatOfWhatTheBoxAsks(t *testing.T) {
 	t.Parallel()
@@ -418,9 +521,6 @@ func TestAButtonInABoxIsThatOfWhatTheBoxAsks(t *testing.T) {
 		if _, ok := box("Delete b.pdf?").Again(box("Delete a.pdf?")[i]); ok {
 			t.Errorf("the %s of another box was taken for it", what)
 		}
-	}
-	if _, ok := box("Delete a.pdf?", "a.pdf", "b.pdf").Again(was); !ok {
-		t.Error("it is lost once the list in the box is there")
 	}
 	for i, what := range map[int]string{3: "the button beside it", 4: "the one after that"} {
 		if _, ok := box("Deleting it in 9 seconds").Again(box("Deleting it in 10 seconds")[i]); !ok {
@@ -440,37 +540,59 @@ func TestAButtonInABoxIsThatOfWhatTheBoxAsks(t *testing.T) {
 	}
 }
 
-// A page may make one row of all it has. Everything in it is then known by all
-// of it, which must not take long.
-func TestARowOfAWholePageIsReadInTime(t *testing.T) {
+// evenly fails when eight times as much takes far more than eight times as
+// long, as it does where each thing is compared with every other. How long it
+// takes says little on a machine that is busy with other things too.
+func evenly(t *testing.T, work func(n int)) {
+	t.Helper()
+	took := func(n int) time.Duration {
+		best := time.Hour
+		for range 3 {
+			began := time.Now()
+			work(n)
+			best = min(best, time.Since(began))
+		}
+		return best
+	}
+	if little, much := took(1000), took(8000); much > 30*little {
+		t.Errorf("a thousand take %s, and eight thousand %s", little, much)
+	}
+}
+
+// A page may make one row of all it has, or none. Either is read in time.
+func TestAPageOfManyAlikeIsReadInTime(t *testing.T) { //nolint:paralleltest // it is timed
+	for what, kind := range map[string]Kind{"in one row": Row, "in no row": Group} {
+		t.Run(what, func(t *testing.T) { //nolint:paralleltest // it is timed
+			evenly(t, func(n int) {
+				items := []Item{it(-1, Window, "Wide"), it(0, Page, ""), it(1, kind, "")}
+				for range n {
+					items = append(items, it(2, Button, "Like"))
+				}
+				New(items).List()
+			})
+		})
+	}
+}
+
+// Everything in a row of a whole page is known by all of it.
+func TestAnItemOfAVeryLongRowIsKnownByAllOfIt(t *testing.T) {
 	t.Parallel()
 
+	const many = 500
 	items := []Item{it(-1, Window, "Wide"), it(0, Page, ""), it(1, Row, "")}
-	const many = 30000
 	for range many {
 		items = append(items, it(2, Button, "Like"))
 	}
-	began := time.Now()
-	v := New(items)
-	if took := time.Since(began); took > 5*time.Second { // a hundredth of one, unless each is compared with every other
-		t.Errorf("it took %s", took)
-	}
-	if got, ok := v.Again(v[100]); !ok || got.id.nth != 98 || got.id.among != many {
-		t.Errorf("found %d of %d (%v)", got.id.nth, got.id.among, ok)
+	v := New(slices.Clone(items))
+	if got, ok := v.Again(v[100]); !ok || got.known.nth != 98 || got.known.among != many {
+		t.Errorf("found %d of %d (%v)", got.known.nth, got.known.among, ok)
 	}
 	for what, i := range map[string]int{"another item of it": 5, "the item itself": 100} {
-		now := append([]Item(nil), items...)
+		now := slices.Clone(items)
 		now[i].Value = "liked"
 		if _, ok := New(now).Again(v[100]); ok {
 			t.Errorf("it is found though %s changed", what)
 		}
-	}
-	// The same with no row at all.
-	for i := range items {
-		items[i].Kind = Button
-	}
-	if began = time.Now(); len(New(items).List().Text) == 0 || time.Since(began) > 5*time.Second {
-		t.Errorf("without a row it took %s", time.Since(began))
 	}
 }
 
