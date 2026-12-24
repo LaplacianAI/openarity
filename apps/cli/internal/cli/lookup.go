@@ -284,6 +284,42 @@ func ResolveBot(
 		func(b client.Bot) uuid.UUID { return b.ID })
 }
 
+// ResolveDevice is a computer linked to a team's app channel, by its name or
+// id. A Mac names itself "Lee’s MacBook Pro" with a quote nobody types, so the
+// two kinds of quote are one, and so is the case. Two people's computers may
+// have one name; then it asks for the id.
+func ResolveDevice(
+	ctx context.Context, api *client.ClientWithResponses, team, channel uuid.UUID, ref, hint string,
+) (uuid.UUID, error) {
+	ref = strings.TrimSpace(ref)
+	// The brain finds a name by a part of it: the longest that has no quote.
+	part := ""
+	for _, p := range strings.Split(straightQuotes.Replace(ref), "'") {
+		if p = strings.TrimSpace(p); len(p) > len(part) {
+			part = p
+		}
+	}
+	linked := []client.ListDevicesParamsStatus{client.ListDevicesParamsStatusLinked}
+	return onlyNamed(ctx, ref, "computer", hint, "linked there",
+		func(ctx context.Context, limit int32, cursor *string) ([]client.Device, *string, error) {
+			page, err := Result(api.ListDevicesWithResponse(ctx, team, channel,
+				&client.ListDevicesParams{Q: &part, Status: &linked, Limit: &limit, Cursor: cursor}))
+			if err != nil {
+				return nil, nil, err
+			}
+			return page.Items, page.NextCursor, nil
+		},
+		func(d client.Device) string {
+			if strings.EqualFold(straightQuotes.Replace(d.Name), straightQuotes.Replace(ref)) {
+				return ref
+			}
+			return d.Name
+		},
+		func(d client.Device) uuid.UUID { return d.ID })
+}
+
+var straightQuotes = strings.NewReplacer("‘", "'", "’", "'")
+
 func ResolveMCPServer(
 	ctx context.Context, api *client.ClientWithResponses, team uuid.UUID, ref string,
 ) (uuid.UUID, error) {

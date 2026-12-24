@@ -18,8 +18,9 @@ func newBotsCmd(opts *cli.Options) *cobra.Command {
 		Short: "Add, change and remove the bots of a channel",
 		Long: "A channel is a platform account: a Slack workspace, a Telegram bot\n" +
 			"account, a WhatsApp number. A bot is one identity in it that speaks for\n" +
-			"one agent: a Slack app, a Telegram bot, a WhatsApp trigger word.\n" +
-			"Connecting a channel makes its first bot; these add the others.\n\n" +
+			"one agent: a Slack app, a Telegram bot, a WhatsApp trigger word, a name\n" +
+			"people say to the team's app. Connecting a channel makes its first bot;\n" +
+			"these add the others.\n\n" +
 			"Seeing a channel's bots needs only to be in the team. Adding, changing\n" +
 			"or removing one needs channel:write. Custom and dashboard channels have\n" +
 			"no bots: the agent comes with each message, or is picked.",
@@ -68,12 +69,12 @@ func (f *botFlags) flags(cmd *cobra.Command) {
 	if f.adding {
 		cmd.Flags().StringVar(&f.agent, "agent", "", "the agent the bot speaks for, by name or id (required)")
 		cmd.Flags().StringVar(&f.name, "name", "", "the bot's name; the agent's when left out")
-		cmd.Flags().StringVar(&f.triggerWord, "trigger-word", "", "the word a message must hold to ask it, such as @bill (WhatsApp)")
+		cmd.Flags().StringVar(&f.triggerWord, "trigger-word", "", "the word a message must hold to ask it, such as @bill (WhatsApp), or the name people call it by (device)")
 	} else {
 		cmd.Flags().StringVar(&f.agent, "agent", "", "another agent for the bot to speak for, by name or id")
 		cmd.Flags().StringVar(&f.name, "name", "", "the bot's new name")
 		cmd.Flags().StringVar(&f.triggerWord, "trigger-word", "",
-			`the word a message must hold to ask it; "" takes it away (WhatsApp)`)
+			`the word a message must hold to ask it, or the name people call it by; "" takes it away (WhatsApp, device)`)
 	}
 	cmd.Flags().StringVar(&f.answersIn, "answers-in", "", "where it answers: everywhere, groups or direct")
 }
@@ -221,9 +222,13 @@ func newBotsAddCmd(opts *cli.Options) *cobra.Command {
 			"A WhatsApp bot is a word on the channel's one linked device, with no\n" +
 			"credential:\n\n" +
 			"    oa channels bots add platform line --agent billing --trigger-word @bill\n\n" +
-			"At most one bot of a number answers without a word, and no two words\n" +
-			"may be ones a single message could hold. A bot connected anywhere\n" +
-			"already, in any team, is refused: a bot has one webhook.\n\n" +
+			"A bot of the team's app is the name people call the agent by, as in\n" +
+			"\"Coder, why is the build red?\":\n\n" +
+			"    oa channels bots add platform \"Openarity app\" --agent coder \\\n" +
+			"        --trigger-word Coder\n\n" +
+			"At most one bot of a number, or of the app, answers without a word, and\n" +
+			"no two words may be ones a single message could hold. A bot connected\n" +
+			"anywhere already, in any team, is refused: a bot has one webhook.\n\n" +
 			"--answers-in says where it answers: everywhere (the default), groups\n" +
 			"or direct.",
 		Args: cobra.ExactArgs(2),
