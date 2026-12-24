@@ -1,0 +1,113 @@
+package device
+
+import (
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/LaplacianAI/openarity/apps/brain/internal/api"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+)
+
+type claimRequest struct {
+	Pass string `json:"pass"`
+	// Verifier is the secret behind the challenge the device was linked
+	// with, which never left the app.
+	Verifier   string `json:"verifier"`
+	AppVersion string `json:"app_version"`
+}
+
+// claimed is a device linked. Key is shown this once.
+type claimed struct {
+	ID   uuid.UUID `json:"id"`
+	Name string    `json:"name"`
+	Team string    `json:"team"`
+	Key  string    `json:"key"`
+}
+
+// self is what a device is told of itself: whose it is, and whom it may call.
+type self struct {
+	ID     uuid.UUID `json:"id"`
+	Name   string    `json:"name"`
+	Person string    `json:"person"`
+	Team   team      `json:"team"`
+	Bots   []bot     `json:"bots"`
+}
+
+type team struct {
+	ID   uuid.UUID `json:"id"`
+	Name string    `json:"name"`
+}
+
+// bot is who answers on the channel: its agent, by the word people say. The one
+// with a null word goes by its agent's name, and hears what is for nobody else.
+type bot struct {
+	ID    uuid.UUID `json:"id"`
+	Agent string    `json:"agent"`
+	Word  *string   `json:"word"`
+}
+
+func viewBot(row db.ListDeviceBotsRow) bot {
+	return bot{ID: row.Bot.ID, Agent: row.AgentName, Word: row.Bot.TriggerWord}
+}
+
+// signedOut is what a device is told whose key was taken from it. By is who
+// did it, by name; empty when its person left the team.
+type signedOut struct {
+	SignedOutAt time.Time `json:"signed_out_at"`
+	SignedOutBy string    `json:"signed_out_by,omitempty"`
+}
+
+// channel is a team's app channel, as the page that links a device lists it.
+type channel struct {
+	ID   uuid.UUID `json:"id"`
+	Name string    `json:"name"`
+	Team team      `json:"team"`
+	// MayLink is whether the caller may link a device to it: whether their
+	// role in the team lets them talk to its agents.
+	MayLink bool  `json:"may_link"`
+	Bots    []bot `json:"bots"`
+}
+
+type channels = api.Page[channel]
+
+type sayRequest struct {
+	// Key names what is said, so the same words sent again are one message.
+	Key  string `json:"key"`
+	Text string `json:"text"`
+	// BotID is who it is for; left out, whoever the first words call.
+	BotID *uuid.UUID `json:"bot_id"`
+}
+
+// delivered opens the answer to what was said: the message as it is stored,
+// and what each agent it asks does with it.
+type delivered struct {
+	MessageID uuid.UUID `json:"message_id"`
+	To        []taken   `json:"to"`
+}
+
+// taken is one agent's side of it: the run it starts, or the one at work it
+// was sent to (Steered). Both are empty for words sent before, which the
+// stream shows taken, and when Unanswered says why nothing answers.
+type taken struct {
+	BotID      uuid.UUID  `json:"bot_id"`
+	Agent      string     `json:"agent"`
+	RunID      *uuid.UUID `json:"run_id,omitempty"`
+	Steered    bool       `json:"steered,omitempty"`
+	Unanswered string     `json:"unanswered,omitempty"`
+}
+
+type decisionRequest struct {
+	Approve *bool  `json:"approve"`
+	Reason  string `json:"reason"`
+}
+
+// decided opens what follows an answer to a request.
+type decided struct {
+	ApprovalID uuid.UUID `json:"approval_id"`
+	Approved   bool      `json:"approved"`
+}
+
+type stopRequest struct {
+	RunID uuid.UUID `json:"run_id"`
+}

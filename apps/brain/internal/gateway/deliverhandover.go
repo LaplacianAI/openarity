@@ -36,6 +36,7 @@ type HandoverQueries interface {
 	InsertChainLine(ctx context.Context, arg db.InsertChainLineParams) (int64, error)
 	LockSession(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
 	GetChainView(ctx context.Context, id uuid.UUID) (db.GetChainViewRow, error)
+	FromSignedOutDevice(ctx context.Context, runID uuid.UUID) (bool, error)
 	ActiveAgentRun(ctx context.Context, arg db.ActiveAgentRunParams) (uuid.UUID, error)
 	SteerTree(ctx context.Context, arg db.SteerTreeParams) (string, error)
 	WakeParked(ctx context.Context, run uuid.UUID) (db.WakeForReportRow, bool, error)
@@ -200,6 +201,9 @@ const (
 	reasonStopped = db.ReasonChainStopped
 	reasonSpent   = "the chain's budget is spent"
 	reasonFailed  = "its delivery kept failing"
+	// reasonSignedOut: a lost computer's orders do not go on. A sign-out stops
+	// the chains it finds; this is one begun as it looked.
+	reasonSignedOut = "the device it was asked from was signed out"
 )
 
 func (h *Handovers) follow(ctx context.Context, out deliveryOutcome) {
@@ -245,6 +249,14 @@ func deliverHandover(ctx context.Context, q HandoverQueries, ho db.Handover) (de
 	}
 	if chain.StoppedAt != nil {
 		return deliveryOutcome{}, refuse(ctx, q, ho, reasonStopped)
+	}
+	if ho.FromRunID != nil {
+		switch out, err := q.FromSignedOutDevice(ctx, *ho.FromRunID); {
+		case err != nil:
+			return deliveryOutcome{}, fmt.Errorf("where run %s was asked from: %w", *ho.FromRunID, err)
+		case out:
+			return deliveryOutcome{}, refuse(ctx, q, ho, reasonSignedOut)
+		}
 	}
 	left := int64(chain.TokenBudget) - chain.Spent
 	if left <= 0 {

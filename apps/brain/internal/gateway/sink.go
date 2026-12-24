@@ -65,6 +65,8 @@ type Delivery struct {
 	// Missed says, a sentence each, which files were sent and not kept, and
 	// why, so the run can tell the person rather than the file vanishing.
 	Missed []string
+	// Device is the linked device it was said on; nil for any other way in.
+	Device *uuid.UUID
 }
 
 type Sink interface {

@@ -227,6 +227,12 @@ func (h *handler) approve(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if db.ReadLive(channel.Provider) {
+		// Who writes there is someone of the team, known by their sign-in or
+		// by their device's key.
+		http.Error(w, "nobody writes to this channel from outside, so there is no sender to let in", http.StatusConflict)
+		return
+	}
 
 	var req approveRequest
 	if !api.DecodeJSON(w, r, &req) {

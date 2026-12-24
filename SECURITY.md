@@ -62,8 +62,19 @@ These are deliberate, documented decisions rather than oversights:
 - **The health and readiness endpoints are unauthenticated by design**, and
   neither returns internal detail — `/readyz` logs the underlying error and
   returns a bare `not ready`. If either leaks anything about the database,
-  that is a bug. Every endpoint on the API listener requires a bearer token;
-  one that is reachable without one is a bug.
+  that is a bug. Every other endpoint of the API requires a bearer token, but
+  for how to sign in (`GET /auth/config`), an MCP sign-in's callback and a
+  linked device's claim; the dashboard's pages at `/ui` are public too, and
+  hold no data. In development (`OPENARITY_ENVIRONMENT`), so are `/docs` and
+  `/openapi.yaml`. Anything else that is reachable without a token is a bug.
+- **A linked device has a key of its own, and `/device` takes nothing else.**
+  It is given once, by `POST /device/claim`, for a pass that is good once and
+  for a minute and the secret behind the challenge the device was linked with;
+  only hashes of the two are stored. It opens one person's own chat with their
+  team's agents, until it is signed out or they leave the team. A key that
+  opens any other route, another person's chat, or anything after it was
+  signed out is a bug, and so is a token of any other kind that opens
+  `/device`.
 - **The webhook listener is unauthenticated by design and authenticates by
   request signature instead.** `/hooks/{provider}/{channel_id}` proves that a
   delivery came from someone holding that one channel's signing secret; there

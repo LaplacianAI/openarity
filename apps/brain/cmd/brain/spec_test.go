@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"slices"
 	"sort"
@@ -38,8 +40,17 @@ var devOnlyRoutes = []string{"GET /docs", "GET /openapi.yaml"}
 // deliberately hand-written and short: a route joins it by being named here,
 // never by a flag someone set on a router. An MCP sign-in's callback is one:
 // the browser arrives from the authorization server with no token, and the
-// state it carries is the only proof, taken once.
-var publicRoutes = []string{"GET /auth/config", "GET /oauth/mcp/callback"}
+// state it carries is the only proof, taken once. A device's claim is
+// another: the pass and the secret behind it are its proof, taken once.
+var publicRoutes = []string{"GET /auth/config", "GET /oauth/mcp/callback", "POST /device/claim"}
+
+// deviceRoutes take a linked device's key, which the package checks itself
+// (internal/api/device), and no person's token. The spec says so of each, and
+// TestEveryDeviceRouteAsksForADevicesKey asks them.
+var deviceRoutes = []string{
+	"GET /device", "DELETE /device", "POST /device/say", "POST /device/approvals/{approvalID}",
+	"POST /device/stop", "GET /device/events",
+}
 
 // uiRoutes serve the dashboard: HTML and its assets, not API operations.
 //
@@ -255,7 +266,7 @@ func TestOnlyDeclaredRoutesArePublic(t *testing.T) {
 	t.Parallel()
 
 	cfg := withApps(&config.Config{Environment: config.EnvironmentDevelopment})
-	allowed := slices.Concat(devOnlyRoutes, publicRoutes, uiRoutes, appsRoutes)
+	allowed := slices.Concat(devOnlyRoutes, publicRoutes, deviceRoutes, uiRoutes, appsRoutes)
 
 	for _, r := range routersFor(t, cfg) {
 		if !r.Public() {
@@ -270,6 +281,56 @@ func TestOnlyDeclaredRoutesArePublic(t *testing.T) {
 			if !slices.Contains(allowed, route) {
 				t.Errorf("%s is served without authentication", route)
 			}
+		}
+	}
+}
+
+// The device's routes stand outside the guard, so each must refuse on its own
+// whoever brings no device's key: nobody at all, or a person signed in. Asked
+// of the routers as they are mounted, with no store behind them: a route that
+// looked further first would panic here. The spec says the same of each.
+func TestEveryDeviceRouteAsksForADevicesKey(t *testing.T) {
+	t.Parallel()
+
+	mux := http.NewServeMux()
+	for _, r := range routersFor(t, &config.Config{Environment: config.EnvironmentProduction}) {
+		if p, ok := r.(patterned); ok && slices.Contains(p.Patterns(), deviceRoutes[0]) {
+			r.Register(mux, nil)
+			for _, pattern := range p.Patterns() {
+				if !slices.Contains(deviceRoutes, pattern) && !slices.Contains(publicRoutes, pattern) {
+					t.Errorf("%s is served beside them and is in neither list", pattern)
+				}
+			}
+		}
+	}
+	var doc struct {
+		Paths map[string]map[string]yaml.Node `yaml:"paths"`
+	}
+	if err := yaml.Unmarshal(apispec.Spec, &doc); err != nil {
+		t.Fatal(err)
+	}
+	for _, route := range deviceRoutes {
+		method, path, _ := strings.Cut(route, " ")
+		for _, bearer := range []string{"", "Bearer eyJhbGciOiJSUzI1NiJ9.e30.c2ln"} {
+			req := httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(`{}`))
+			if bearer != "" {
+				req.Header.Set("Authorization", bearer)
+			}
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
+			if rec.Code != http.StatusUnauthorized {
+				t.Errorf("%s with %q: %d, want 401", route, bearer, rec.Code)
+			}
+		}
+		var op struct {
+			Security []map[string][]string `yaml:"security"`
+		}
+		node := doc.Paths[path][strings.ToLower(method)]
+		if err := node.Decode(&op); err != nil {
+			t.Fatalf("%s in the spec: %v", route, err)
+		}
+		if len(op.Security) != 1 || op.Security[0]["deviceKey"] == nil {
+			t.Errorf("the spec says %s takes %v, want a device's key", route, op.Security)
 		}
 	}
 }

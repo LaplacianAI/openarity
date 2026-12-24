@@ -310,6 +310,33 @@ func TestAMessageMidRunGoesToTheDelegateAtWork(t *testing.T) {
 	}
 }
 
+// Words from the app come over the API, as the dashboard's do, but they are
+// not the dashboard's: a request they give up is recorded as given up in a
+// chat.
+func TestWordsFromTheAppAreRecordedAsAChatsWords(t *testing.T) {
+	t.Parallel()
+
+	for via, device := range map[string]*uuid.UUID{"dashboard": nil, "channel": new(uuid.UUID)} {
+		a := newAnswering()
+		first := delivery("m-1", "email the invoice to Alice")
+		if err := a.deliver(t, first); err != nil {
+			t.Fatalf("Deliver: %v", err)
+		}
+		waiting := a.store.created[0].ID
+		a.store.asking = []db.Approval{{ID: uuid.New(), RootRunID: waiting, RequestedFor: &first.UserID}}
+		a.store.requeued = &db.RequeueAnsweredRow{ID: waiting, Attempt: 1}
+
+		again := delivery("m-2", "wait, send it to Bob instead")
+		again.UserID, again.Device = first.UserID, device
+		if _, err := a.inbox.DeliverOne(t.Context(), a.ch, again); err != nil {
+			t.Fatalf("DeliverOne: %v", err)
+		}
+		if got := a.store.superseded; len(got) != 1 || got[0].Via != via {
+			t.Errorf("from a device %v: superseded %+v, want via the %s", device != nil, got, via)
+		}
+	}
+}
+
 // Writing to a run that waits on you, instead of answering, gives up your
 // request: the run is queued again to read what you wrote, and handed back to
 // the workers once the message commits. Someone else's request stands, and
