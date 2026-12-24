@@ -1,0 +1,329 @@
+package agents
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/LaplacianAI/openarity/sdk/stream"
+)
+
+// frame is one event of a chat, as the server writes it.
+func frame(seq int, run string, e stream.Event) string {
+	kind, data, err := stream.Encode(stream.Envelope{At: time.Unix(int64(seq), 0), RunID: run, Event: e})
+	if err != nil {
+		panic(err)
+	}
+	return fmt.Sprintf("id: %d\nevent: %s\ndata: %s\n\n", seq, kind, data)
+}
+
+// streams writes some frames and ends, or breaks off when cut.
+func streams(cut bool, frames ...string) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		for _, f := range frames {
+			_, _ = w.Write([]byte(f))
+		}
+		_ = http.NewResponseController(w).Flush()
+		if cut {
+			panic(http.ErrAbortHandler)
+		}
+	}
+}
+
+var (
+	delivered = frame(4, "", stream.Custom{Name: Delivered, Value: []byte(`{"to":[{"agent":"coder","run_id":"r1"}]}`)})
+	started   = frame(5, "r1", stream.RunStarted{Agent: "coder"})
+	one       = frame(6, "r1", stream.TextMessageChunk{MessageID: "m", Delta: "One test "})
+	two       = frame(7, "r1", stream.TextMessageChunk{MessageID: "m", Delta: "fails."})
+	finished  = frame(8, "r1", stream.RunFinished{Status: stream.StatusSucceeded, Output: "One test fails."})
+	question  = frame(8, "r1", stream.RunWaiting{Reason: "question"})
+	handed    = frame(9, "r2", stream.RunStarted{Agent: "ops"})
+	theirs    = frame(10, "r2", stream.RunFinished{Status: stream.StatusSucceeded, Output: "Done."})
+)
+
+// heard is what came of a chat: the number and the kind of each event, and
+// whose it is.
+func heard(h Heard) (out string, err error) {
+	var all []string
+	for e, failed := range h {
+		if failed != nil {
+			err = failed
+			continue
+		}
+		line := fmt.Sprint(e.Seq, " ", e.Event.Kind())
+		if c, ok := e.Event.(stream.Custom); ok {
+			line = fmt.Sprint(e.Seq, " ", c.Name)
+		}
+		if e.Agent != "" {
+			line += " " + e.Agent
+		}
+		if e.Part {
+			line += " (a part)"
+		}
+		all = append(all, line)
+	}
+	return strings.Join(all, ", "), err
+}
+
+const whole = "4 delivered, 5 run_started coder, 6 text_message_chunk coder, 7 text_message_chunk coder, 8 run_finished coder"
+
+func TestWhatIsSaidIsAnsweredToItsEnd(t *testing.T) {
+	t.Parallel()
+
+	b := newBrain(t, streams(false, delivered, started, one, two, finished))
+	if got, err := heard(b.client().Say(t.Context(), "Coder, why is the build red?")); err != nil || got != whole {
+		t.Errorf("heard %s (%v), want %s", got, err, whole)
+	}
+	seen := b.seen()
+	if key, _ := seen[0].body["key"].(string); len(seen) != 1 || seen[0].what != "POST /device/say" || seen[0].body["text"] != "Coder, why is the build red?" || len(key) < 20 {
+		t.Errorf("asked with %+v", seen)
+	}
+}
+
+// The network goes, or the server restarts in the middle of an answer. The same
+// is said under the same key, which the server takes for the same, and nothing
+// is heard twice or missed.
+func TestAnAnswerThatIsCutGoesOnFromThere(t *testing.T) {
+	t.Parallel()
+
+	for what, answers := range map[string][]http.HandlerFunc{
+		"broken off":                 {streams(true, delivered, started, one), streams(false, delivered, started, one, two, finished)},
+		"broken off twice":           {streams(true, delivered), streams(true, delivered, started, one), streams(false, delivered, started, one, two, finished)},
+		"ended by a restart":         {streams(false, delivered, started, one), says(503, "starting"), streams(false, delivered, started, one, two, finished)},
+		"broken off at its last":     {streams(true, delivered, started, one, two, finished), streams(false, delivered, started, one, two, finished)},
+		"before anything was heard":  {streams(true), says(502, "<html>"), streams(false, delivered, started, one, two, finished)},
+		"asked too often for a time": {says(429, "too many streams"), streams(false, delivered, started, one, two, finished)},
+	} {
+		b := newBrain(t, answers...)
+		if got, err := heard(b.client().Say(t.Context(), "why?")); err != nil || got != whole {
+			t.Errorf("%s: heard %s (%v), want %s", what, got, err, whole)
+		}
+		seen := b.seen()
+		if len(seen) != len(answers) {
+			t.Errorf("%s: asked %d times, want %d", what, len(seen), len(answers))
+		}
+		for _, a := range seen {
+			if a.body["key"] != seen[0].body["key"] || a.what != "POST /device/say" {
+				t.Errorf("%s: said as something new: %+v", what, a)
+			}
+		}
+	}
+}
+
+func TestAnAnswerEndsWhereThePersonHasTheWord(t *testing.T) {
+	t.Parallel()
+
+	nobody := frame(4, "", stream.Custom{Name: Delivered, Value: []byte(`{"to":[{"agent":"coder","unanswered":"the agent was deleted"}]}`)})
+	for what, c := range map[string]struct {
+		frames []string
+		want   string
+		asked  int
+	}{
+		"a question":             {[]string{delivered, started, question}, "4 delivered, 5 run_started coder, 8 run_waiting coder", 1},
+		"nobody answers":         {[]string{nobody}, "4 delivered", 1},
+		"handed on to another":   {[]string{delivered, started, finished, handed, theirs}, "4 delivered, 5 run_started coder, 8 run_finished coder, 9 run_started ops, 10 run_finished ops", 1},
+		"told while it works":    {[]string{delivered, frame(8, "r1", stream.RunFinished{Status: stream.StatusSucceeded, Output: "Yes."})}, "4 delivered, 8 run_finished coder", 1},
+		"it waits for room":      {[]string{delivered, started, frame(8, "r1", stream.RunWaiting{Reason: "sandbox"})}, "4 delivered, 5 run_started coder, 8 run_waiting coder", 2}, // which is no end
+		"nothing more to be had": {[]string{delivered, started}, "4 delivered, 5 run_started coder", 2},                                                                            // looked at once more, as it may have been cut
+	} {
+		b := newBrain(t, streams(false, c.frames...))
+		if got, err := heard(b.client().Say(t.Context(), "why?")); err != nil || got != c.want || len(b.seen()) != c.asked {
+			t.Errorf("%s: heard %s (%v) of %d, want %s of %d", what, got, err, len(b.seen()), c.want, c.asked)
+		}
+	}
+}
+
+func TestWhatCannotBeSaidIsSaidOnce(t *testing.T) {
+	t.Parallel()
+
+	b := newBrain(t, says(422, "nobody is called Codr here\n"))
+	if got, err := heard(b.client().Say(t.Context(), "Codr, why?")); got != "" || err == nil || err.Error() != "nobody is called Codr here" || len(b.seen()) != 1 {
+		t.Errorf("heard %q (%v) of %d", got, err, len(b.seen()))
+	}
+}
+
+func TestAnAnswerIsGivenUpWhenNoServerIsThere(t *testing.T) {
+	t.Parallel()
+
+	b := newBrain(t, streams(true, delivered, started), says(503, "down"))
+	got, err := heard(b.client().Say(t.Context(), "why?"))
+	if no := new(RefusedError); !errors.As(err, &no) || no.Status != 503 || got != "4 delivered, 5 run_started coder" || len(b.seen()) != 1+giveUp {
+		t.Errorf("heard %q (%v) of %d", got, err, len(b.seen()))
+	}
+}
+
+// Signed out in the middle of an answer: the server ends it there, and the next
+// call says why.
+func TestAnAnswerEndsWithItsKey(t *testing.T) {
+	t.Parallel()
+
+	b := newBrain(t, streams(false, delivered, started, one), says(401, `{"signed_out_at":"2026-12-24T08:35:00Z","signed_out_by":"Asha"}`))
+	_, err := heard(b.client().Say(t.Context(), "why?"))
+	if out := new(SignedOutError); !errors.As(err, &out) || out.By != "Asha" || len(b.seen()) != 2 {
+		t.Errorf("%v of %d", err, len(b.seen()))
+	}
+}
+
+// The connection may go right after a yes, and nothing says whether it was
+// heard. The same answer is given again, after the last thing heard, which the
+// server takes for the same.
+func TestAnAnswerToARequestThatIsCutIsGivenAgain(t *testing.T) {
+	t.Parallel()
+
+	decided := func(seq int) string {
+		return frame(seq, "", stream.Custom{Name: "decided", Value: []byte(`{"approved":true}`)})
+	}
+	want := "4 decided, 5 run_started coder, 6 text_message_chunk coder, 7 text_message_chunk coder, 8 run_finished coder"
+	for what, c := range map[string]struct {
+		answers []http.HandlerFunc
+		after   string // each time
+	}{
+		"in the middle":            {[]http.HandlerFunc{streams(true, decided(4), started, one), streams(false, decided(6), two, finished)}, "4 6"},
+		"before anything was said": {[]http.HandlerFunc{streams(true), streams(false, decided(4), started, one, two, finished)}, "4 4"},
+	} {
+		b := newBrain(t, c.answers...)
+		if got, err := heard(b.client().Decide(t.Context(), "a/1", 4, true, "go on")); err != nil || got != want {
+			t.Errorf("%s: heard %s (%v), want %s", what, got, err, want)
+		}
+		var after []string
+		for _, a := range b.seen() {
+			after = append(after, a.after)
+			if a.what != "POST /device/approvals/a/1" || a.body["approve"] != true || a.body["reason"] != "go on" {
+				t.Errorf("%s: asked with %+v", what, a)
+			}
+		}
+		if strings.Join(after, " ") != c.after {
+			t.Errorf("%s: after %v, want %s", what, after, c.after)
+		}
+	}
+}
+
+// Whose a run is, and that it does a part for another, is said once, when it
+// begins or when the stream does. A part that is over is not the answer.
+func TestEachEventSaysWhoseItIs(t *testing.T) {
+	t.Parallel()
+
+	atWork := frame(4, "", stream.Custom{Name: "at_work", Value: []byte(`{"runs":[{"run_id":"r0","agent":"ops"},{"run_id":"p0","agent":"search","parent_run_id":"r0"}]}`)})
+	part := frame(6, "p1", stream.RunStarted{Agent: "research", ParentRunID: "r1"})
+	theirs := frame(7, "p0", stream.TextMessageChunk{MessageID: "x", Delta: "3 found"})
+	over := frame(8, "p1", stream.RunFinished{Status: stream.StatusSucceeded, Output: "a report"})
+	last := frame(9, "r0", stream.RunFinished{Status: stream.StatusSucceeded, Output: "Done."})
+	want := "4 delivered, 4 at_work, 5 run_started coder, 6 run_started research (a part), 7 text_message_chunk search (a part), 8 run_finished research (a part), 9 run_finished ops"
+	for what, answers := range map[string][]http.HandlerFunc{
+		"in one":             {streams(false, delivered, atWork, started, part, theirs, over, last)},
+		"ended by a restart": {streams(false, delivered, atWork, started, part, theirs, over), streams(false, delivered, atWork, started, part, theirs, over, last)},
+	} {
+		b := newBrain(t, answers...)
+		if got, err := heard(b.client().Say(t.Context(), "why?")); err != nil || got != want || len(b.seen()) != len(answers) {
+			t.Errorf("%s: heard %s (%v) of %d, want %s", what, got, err, len(b.seen()), want)
+		}
+	}
+
+	// Cut before it was said, it is known from the next stream.
+	b := newBrain(t, streams(true, delivered), streams(false, delivered, atWork, started, theirs, last))
+	if got, err := heard(b.client().Say(t.Context(), "why?")); err != nil || !strings.Contains(got, "7 text_message_chunk search (a part)") {
+		t.Errorf("heard %s (%v), want search's words told to be a part", got, err)
+	}
+}
+
+// Listening goes on for as long as the computer is linked, through every cut,
+// from the last thing heard.
+func TestListeningGoesOnFromWhatWasHeard(t *testing.T) {
+	t.Parallel()
+
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	b := newBrain(t, streams(false, started), says(503, "down"), streams(true, one, two), streams(false, finished))
+	var got []int64
+	for env, err := range b.client().Listen(ctx, 3) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got = append(got, env.Seq); env.Seq == 8 {
+			break // and no more is asked for
+		}
+	}
+	var after []string
+	for _, a := range b.seen() {
+		after = append(after, a.after)
+	}
+	if !slices.Equal(got, []int64{5, 6, 7, 8}) || strings.Join(after, " ") != "3 5 5 7" {
+		t.Errorf("heard %v after %v", got, after)
+	}
+
+	stop()
+	for _, err := range b.client().Listen(ctx, 0) {
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("stopped: %v", err)
+		}
+	}
+}
+
+// A computer that slept, or changed its network, holds a connection that says
+// nothing for ever. The server gives a sign of life; without one it is opened
+// again.
+func TestAStreamThatFallsSilentIsOpenedAgain(t *testing.T) {
+	t.Parallel()
+
+	alive := func(w http.ResponseWriter, r *http.Request) {
+		streams(false, delivered, started)(w, r)
+		for range 5 { // signs of life, for longer than silence may last
+			time.Sleep(60 * time.Millisecond)
+			_, _ = w.Write([]byte(": keep-alive\n\n"))
+			_ = http.NewResponseController(w).Flush()
+		}
+		streams(false, one, two, finished)(w, r)
+	}
+	opened := func(w http.ResponseWriter, r *http.Request) {
+		streams(false)(w, r) // and not a word
+		<-r.Context().Done()
+	}
+	for what, c := range map[string]struct {
+		first http.HandlerFunc
+		asked int
+	}{"alive": {alive, 1}, "silent from the start": {opened, 2}} {
+		b := newBrain(t, c.first, streams(false, delivered, started, one, two, finished))
+		cl := b.client()
+		cl.quiet = 200 * time.Millisecond
+		if got, err := heard(cl.Say(t.Context(), "why?")); err != nil || got != whole || len(b.seen()) != c.asked {
+			t.Errorf("%s: heard %s (%v) of %d, want %s of %d", what, got, err, len(b.seen()), whole, c.asked)
+		}
+	}
+
+	silent := func(w http.ResponseWriter, r *http.Request) {
+		streams(false, delivered, started)(w, r)
+		for range 5 { // signs of life, for longer than silence may last
+			time.Sleep(60 * time.Millisecond)
+			_, _ = w.Write([]byte(": keep-alive\n\n"))
+			_ = http.NewResponseController(w).Flush()
+		}
+		_, _ = w.Write([]byte(one))
+		_ = http.NewResponseController(w).Flush()
+		<-r.Context().Done()
+	}
+	b := newBrain(t, silent, streams(false, delivered, started, one, two, finished))
+	c := b.client()
+	c.quiet = 200 * time.Millisecond
+	if got, err := heard(c.Say(t.Context(), "why?")); err != nil || got != whole || len(b.seen()) != 2 {
+		t.Errorf("heard %s (%v) of %d, want %s of 2", got, err, len(b.seen()), whole)
+	}
+}
+
+func TestItWaitsLongerEachTime(t *testing.T) {
+	t.Parallel()
+
+	c := New("https://openarity.acme.dev", "k")
+	var got []time.Duration
+	for try := 1; try <= 7; try++ {
+		got = append(got, c.again(try))
+	}
+	if want := []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 15 * time.Second, 15 * time.Second, 15 * time.Second}; !slices.Equal(got, want) {
+		t.Errorf("waits %v, want %v", got, want)
+	}
+}

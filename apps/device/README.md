@@ -4,8 +4,18 @@ Openarity on a person's own computer: they say what they want, the team's
 agents answer, and the app presses and types for them where they ask it to.
 
 **Not released yet.** The part every system shares comes first, in
-`internal/`. The Mac follows, in a folder of its own, then other systems in
-theirs. On a phone it will be a chat only.
+`internal/`. The Mac has a folder of its own, `mac/`, with a command to try the
+app by, before it has a window. Other systems follow in theirs. On a phone it
+will be a chat only.
+
+```sh
+go run ./mac/cmd/openarity link openarity.example.com   # in the browser: press Link
+go run ./mac/cmd/openarity say "Coder, why is the build red?"
+go run ./mac/cmd/openarity unlink
+```
+
+It needs a team whose admin turned the app on, and keeps this computer's key in
+the Keychain.
 
 ```sh
 make tools   # once, and after a Go upgrade
