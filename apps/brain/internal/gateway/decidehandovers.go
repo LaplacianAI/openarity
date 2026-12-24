@@ -359,7 +359,7 @@ func (d *decider) call(ctx context.Context, t target) (HandoverOutcome, error) {
 	p := t.who.person
 	switch {
 	case t.who.kind == manyPeople:
-		h.Reason = fmt.Sprintf("two people here are called %q, so neither was told", t.name)
+		h.Reason = fmt.Sprintf("two people are called %q, so neither was told", t.name)
 		return h, nil
 	case p == nil:
 		h.Reason = fmt.Sprintf("no one known to be in this chat is called %q", t.name)

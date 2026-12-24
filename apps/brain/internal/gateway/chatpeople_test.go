@@ -28,6 +28,8 @@ type readStore struct {
 	unnamed  []string
 	finished []db.FinishChatReadParams
 	forgot   int
+	// forgotAsks is how often the old asks were deleted.
+	forgotAsks int
 }
 
 func (s *readStore) ClaimChatRead(_ context.Context, arg db.ClaimChatReadParams) (db.ClaimChatReadRow, error) {
@@ -67,6 +69,8 @@ func (s *readStore) FinishChatRead(_ context.Context, arg db.FinishChatReadParam
 }
 
 func (s *readStore) ForgetLeftPeople(context.Context) (int64, error) { s.forgot++; return 0, nil }
+
+func (s *readStore) ForgetAsks(context.Context) (int64, error) { s.forgotAsks++; return 0, nil }
 
 // source is a platform's answers.
 type source struct {
@@ -139,7 +143,7 @@ func TestAChatIsReadAndItsPeopleNamed(t *testing.T) {
 			id := s.due[0].ID
 			var logs bytes.Buffer
 			n, err := NewChatReader(s, tc.from, []string{"slack"}, nil, slog.New(slog.NewTextHandler(&logs, nil))).ReadDue(t.Context())
-			if err != nil || n != 1 || s.forgot != 1 {
+			if err != nil || n != 1 || s.forgot != 1 || s.forgotAsks != 1 {
 				t.Fatalf("ReadDue = %d, %v; forgot %d times", n, err, s.forgot)
 			}
 			end := s.finished[0]
@@ -351,7 +355,7 @@ func TestANameOfSeveralWordsIsWrittenAsOneMention(t *testing.T) {
 }
 
 // A name two accounts go by is nobody's, however each is known: one who takes
-// the name of someone in the chat redirects nothing. One account found twice is one person, as
+// someone's name redirects nothing. One account found twice is one person, as
 // the chat knows them.
 func TestTwoAccountsByOneNameAreNobody(t *testing.T) {
 	t.Parallel()
@@ -362,10 +366,14 @@ func TestTwoAccountsByOneNameAreNobody(t *testing.T) {
 	if n := thePerson([]person{inChat, account, {ref: "2", here: hereUnknown}}); n.kind != manyPeople || n.person != nil {
 		t.Errorf("two accounts = %+v, want nobody", n)
 	}
-	// One known not to be there is not meant where another is.
+	// One known not to be there is not meant where another let in is, but a
+	// stranger there may have taken their name.
 	absent := person{ref: "3", letIn: true}
-	if n := thePerson([]person{inChat, absent}); n.kind != onePerson || n.person.ref != "1" {
+	if n := thePerson([]person{absent, account}); n.kind != onePerson || n.person.ref != "1" {
 		t.Errorf("one here and one not = %+v, want the one here", n)
+	}
+	if n := thePerson([]person{inChat, absent}); n.kind != manyPeople || n.person != nil {
+		t.Errorf("a stranger here and one not = %+v, want nobody", n)
 	}
 	if n := thePerson([]person{absent}); n.kind != onePerson || n.person.ref != "3" {
 		t.Errorf("one not here = %+v, want them, to be said not here", n)
@@ -477,19 +485,22 @@ func TestAMessageWithNoNamesIsGivenThem(t *testing.T) {
 		}
 	}
 	// As it is shown: the @ and brackets taken out of a name make it the
-	// agent's. And when who is here cannot be read, too.
+	// agent's. And when who is here cannot be read, too, but not the
+	// channel's own bot.
 	s.nameErr = errors.New("names gone")
+	in.Text = "@1 @2 @3 @4 @5"
 	in.Mentions = []Mention{
 		{SenderRef: "x", DisplayName: "sc@out", Token: "@1"},
 		{SenderRef: "y", DisplayName: "@(scout)", Token: "@2"},
 		{SenderRef: "z", DisplayName: "raj@acme.test", Token: "@3"},
 		{SenderRef: "U0RAJ0001", DisplayName: "U0RAJ0001", Token: "@4"},
+		{SenderRef: "bot", DisplayName: "scout", Token: "@5"},
 	}
 	s.agentsErr = nil
 	if err := receive(tg, in); err != nil {
 		t.Fatal(err)
 	}
-	if got := inputOf(sink.delivered()[4]); got != "scout (person) scout (person) someone someone" {
+	if got := inputOf(sink.delivered()[4]); got != "scout (person) scout (person) someone someone scout" {
 		t.Errorf("read as %q", got)
 	}
 	s.nameErr = nil
