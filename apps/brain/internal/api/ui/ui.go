@@ -89,6 +89,10 @@ func (h *handler) toDashboard(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) serve(w http.ResponseWriter, r *http.Request) {
+	// No page may show these inside it: under a picture of something else, a
+	// person would press what they cannot see, such as Link this Mac.
+	w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
+
 	if !h.built {
 		h.notBuilt(w)
 		return
@@ -142,9 +146,6 @@ func (h *handler) index(w http.ResponseWriter, r *http.Request) {
 	// assets, so a cached copy after a deploy asks for scripts that no longer
 	// exist and the page fails with nothing on screen to explain it.
 	w.Header().Set("Cache-Control", "no-store")
-	// No page shows this one inside it: under a picture of something else, a
-	// person would press what they cannot see, such as Link this Mac.
-	w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	http.ServeContent(w, r, indexFile, zeroTime, strings.NewReader(string(page)))
 }

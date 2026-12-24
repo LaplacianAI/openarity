@@ -113,15 +113,20 @@ func TestIndexIsNeverCached(t *testing.T) {
 func TestNoPageShowsTheDashboardInsideIt(t *testing.T) {
 	t.Parallel()
 
-	for _, path := range []string{"/ui/", "/ui/link", "/ui/teams/42/sessions"} {
-		if got := get(t, handlerFor(t, built()), path).Result().Header.Get("Content-Security-Policy"); got != "frame-ancestors 'none'" {
-			t.Errorf("GET %s Content-Security-Policy = %q", path, got)
+	none := func(path string, h *handler, status int) {
+		t.Helper()
+		res := get(t, h, path).Result()
+		if got := res.Header.Get("Content-Security-Policy"); res.StatusCode != status || got != "frame-ancestors 'none'" {
+			t.Errorf("GET %s = %d with Content-Security-Policy %q, want %d and none allowed", path, res.StatusCode, got, status)
 		}
 	}
-	// The file by its own name is the same page, and is not a way round it.
-	if w := get(t, handlerFor(t, built()), "/ui/index.html"); w.Code == http.StatusOK && w.Result().Header.Get("Content-Security-Policy") == "" {
-		t.Error("GET /ui/index.html gives the page without the header")
+	for _, path := range []string{"/ui/", "/ui/link", "/ui/teams/42/sessions"} {
+		none(path, handlerFor(t, built()), http.StatusOK)
 	}
+	// The page by the name of its file leads to the same, and one that was
+	// never built has the rule too.
+	none("/ui/index.html", handlerFor(t, built()), http.StatusMovedPermanently)
+	none("/ui/", handlerFor(t, fstest.MapFS{".gitkeep": {Data: []byte{}}}), http.StatusServiceUnavailable)
 }
 
 func TestAnUnbuiltBundleExplainsItself(t *testing.T) {
