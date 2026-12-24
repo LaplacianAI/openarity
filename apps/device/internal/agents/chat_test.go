@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"log"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -47,6 +50,9 @@ var (
 	theirs    = frame(10, "r2", stream.RunFinished{Status: stream.StatusSucceeded, Output: "Done."})
 )
 
+// ends is that an answer is over with the event before.
+func ends(seq int) string { return frame(seq, "", stream.Custom{Name: over, Value: []byte(`{}`)}) }
+
 // heard is what came of a chat: the number and the kind of each event, and
 // whose it is.
 func heard(h Heard) (out string, err error) {
@@ -76,7 +82,7 @@ const whole = "4 delivered, 5 run_started coder, 6 text_message_chunk coder, 7 t
 func TestWhatIsSaidIsAnsweredToItsEnd(t *testing.T) {
 	t.Parallel()
 
-	b := newBrain(t, streams(false, delivered, started, one, two, finished))
+	b := newBrain(t, streams(false, delivered, started, one, two, finished, ends(8)))
 	if got, err := heard(b.client().Say(t.Context(), "Coder, why is the build red?")); err != nil || got != whole {
 		t.Errorf("heard %s (%v), want %s", got, err, whole)
 	}
@@ -93,12 +99,13 @@ func TestAnAnswerThatIsCutGoesOnFromThere(t *testing.T) {
 	t.Parallel()
 
 	for what, answers := range map[string][]http.HandlerFunc{
-		"broken off":                 {streams(true, delivered, started, one), streams(false, delivered, started, one, two, finished)},
-		"broken off twice":           {streams(true, delivered), streams(true, delivered, started, one), streams(false, delivered, started, one, two, finished)},
-		"ended by a restart":         {streams(false, delivered, started, one), says(503, "starting"), streams(false, delivered, started, one, two, finished)},
-		"broken off at its last":     {streams(true, delivered, started, one, two, finished), streams(false, delivered, started, one, two, finished)},
-		"before anything was heard":  {streams(true), says(502, "<html>"), streams(false, delivered, started, one, two, finished)},
-		"asked too often for a time": {says(429, "too many streams"), streams(false, delivered, started, one, two, finished)},
+		"broken off":                 {streams(true, delivered, started, one), streams(false, delivered, started, one, two, finished, ends(8))},
+		"broken off twice":           {streams(true, delivered), streams(true, delivered, started, one), streams(false, delivered, started, one, two, finished, ends(8))},
+		"ended by a restart":         {streams(false, delivered, started, one), says(503, "starting"), streams(false, delivered, started, one, two, finished, ends(8))},
+		"broken off at its last":     {streams(true, delivered, started, one, two, finished), streams(false, delivered, started, one, two, finished, ends(8))},
+		"ended before it was over":   {streams(false, delivered, started, one, two, finished), streams(false, delivered, started, one, two, finished, ends(8))},
+		"before anything was heard":  {streams(true), says(502, "<html>"), streams(false, delivered, started, one, two, finished, ends(8))},
+		"asked too often for a time": {says(429, "too many streams"), streams(false, delivered, started, one, two, finished, ends(8))},
 	} {
 		b := newBrain(t, answers...)
 		if got, err := heard(b.client().Say(t.Context(), "why?")); err != nil || got != whole {
@@ -116,25 +123,34 @@ func TestAnAnswerThatIsCutGoesOnFromThere(t *testing.T) {
 	}
 }
 
-func TestAnAnswerEndsWhereThePersonHasTheWord(t *testing.T) {
+// Only the server knows when an answer is over: of two that were asked one is
+// done before the other, one hands the work on, one waits for room and goes on
+// by itself. A stream that ends with none of that said is asked for again.
+func TestAnAnswerIsOverWhenTheServerSaysSo(t *testing.T) {
 	t.Parallel()
 
+	both := frame(4, "", stream.Custom{Name: Delivered, Value: []byte(`{"to":[{"agent":"coder","run_id":"r1"},{"agent":"ops","run_id":"r2"}]}`)})
 	nobody := frame(4, "", stream.Custom{Name: Delivered, Value: []byte(`{"to":[{"agent":"coder","unanswered":"the agent was deleted"}]}`)})
+	room := frame(8, "r1", stream.RunWaiting{Reason: "sandbox"})
 	for what, c := range map[string]struct {
-		frames []string
-		want   string
-		asked  int
+		first, then []string
+		want        string
 	}{
-		"a question":             {[]string{delivered, started, question}, "4 delivered, 5 run_started coder, 8 run_waiting coder", 1},
-		"nobody answers":         {[]string{nobody}, "4 delivered", 1},
-		"handed on to another":   {[]string{delivered, started, finished, handed, theirs}, "4 delivered, 5 run_started coder, 8 run_finished coder, 9 run_started ops, 10 run_finished ops", 1},
-		"told while it works":    {[]string{delivered, frame(8, "r1", stream.RunFinished{Status: stream.StatusSucceeded, Output: "Yes."})}, "4 delivered, 8 run_finished coder", 1},
-		"it waits for room":      {[]string{delivered, started, frame(8, "r1", stream.RunWaiting{Reason: "sandbox"})}, "4 delivered, 5 run_started coder, 8 run_waiting coder", 2}, // which is no end
-		"nothing more to be had": {[]string{delivered, started}, "4 delivered, 5 run_started coder", 2},                                                                            // looked at once more, as it may have been cut
+		"a question":           {[]string{delivered, started, question, ends(8)}, nil, "4 delivered, 5 run_started coder, 8 run_waiting coder"},
+		"nobody answers":       {[]string{nobody, ends(4)}, nil, "4 delivered"},
+		"handed on to another": {[]string{delivered, finished, handed, theirs, ends(10)}, nil, "4 delivered, 8 run_finished coder, 9 run_started ops, 10 run_finished ops"},
+		"two, and it ended after the first": {
+			[]string{both, finished}, []string{both, finished, theirs, ends(10)}, "4 delivered, 8 run_finished coder, 10 run_finished ops",
+		},
+		"it waited for room when it ended": {[]string{delivered, room}, []string{delivered, room, theirs, ends(10)}, "4 delivered, 8 run_waiting coder, 10 run_finished"},
 	} {
-		b := newBrain(t, streams(false, c.frames...))
-		if got, err := heard(b.client().Say(t.Context(), "why?")); err != nil || got != c.want || len(b.seen()) != c.asked {
-			t.Errorf("%s: heard %s (%v) of %d, want %s of %d", what, got, err, len(b.seen()), c.want, c.asked)
+		answers := []http.HandlerFunc{streams(false, c.first...)}
+		if c.then != nil {
+			answers = append(answers, streams(false, c.then...))
+		}
+		b := newBrain(t, answers...)
+		if got, err := heard(b.client().Say(t.Context(), "why?")); err != nil || got != c.want || len(b.seen()) != len(answers) {
+			t.Errorf("%s: heard %s (%v) of %d, want %s of %d", what, got, err, len(b.seen()), c.want, len(answers))
 		}
 	}
 }
@@ -148,13 +164,78 @@ func TestWhatCannotBeSaidIsSaidOnce(t *testing.T) {
 	}
 }
 
+// It is said that no server is there once it is likely, and once alone: the
+// first time it may only be one that restarts.
 func TestAnAnswerIsGivenUpWhenNoServerIsThere(t *testing.T) {
 	t.Parallel()
 
 	b := newBrain(t, streams(true, delivered, started), says(503, "down"))
-	got, err := heard(b.client().Say(t.Context(), "why?"))
+	c := b.client()
+	var lost []string
+	c.Lost = func(err error) { lost = append(lost, fmt.Sprintf("%d: %v", len(b.seen()), err)) }
+	got, err := heard(c.Say(t.Context(), "why?"))
 	if no := new(RefusedError); !errors.As(err, &no) || no.Status != 503 || got != "4 delivered, 5 run_started coder" || len(b.seen()) != 1+giveUp {
 		t.Errorf("heard %q (%v) of %d", got, err, len(b.seen()))
+	}
+	if want := []string{"2: the server answered 503 Service Unavailable"}; !slices.Equal(lost, want) {
+		t.Errorf("told of it %q, want %q", lost, want)
+	}
+}
+
+// A bad line cuts it again and again, and each time a little more is heard: that
+// is an answer, however long it takes.
+func TestAnAnswerThatComesInPiecesIsHeardToItsEnd(t *testing.T) {
+	t.Parallel()
+
+	var pieces []http.HandlerFunc
+	for i := range 2 * giveUp {
+		pieces = append(pieces, streams(true, frame(5+i, "r1", stream.TextMessageChunk{MessageID: "m", Delta: "a word "})))
+	}
+	b := newBrain(t, append(pieces, streams(false, ends(4+2*giveUp)))...)
+	if got, err := heard(b.client().Say(t.Context(), "why?")); err != nil || strings.Count(got, "chunk") != 2*giveUp {
+		t.Errorf("heard %q (%v)", got, err)
+	}
+}
+
+// Whoever answers for the server and cannot show that it is one gets no key,
+// however often it is asked.
+func TestAServerThatIsNotWhoItSaysIsAskedOnce(t *testing.T) {
+	t.Parallel()
+
+	asked := 0
+	s := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { asked++ }))
+	defer s.Close()
+	s.Config.ErrorLog = log.New(io.Discard, "", 0)
+	c := New(s.URL, "oad_key")
+	c.again = func(try int) time.Duration {
+		if try > 1 {
+			t.Error("it was tried again")
+		}
+		return 0
+	}
+	if got, err := heard(c.Say(t.Context(), "why?")); err == nil || got != "" || asked != 0 || !strings.Contains(err.Error(), "certificate") {
+		t.Errorf("heard %q (%v), it was asked %d times", got, err, asked)
+	}
+}
+
+// A server may be down for a night. Who listens is told so once, and hears what
+// comes when it is back.
+func TestListeningOutlastsAServerThatIsDown(t *testing.T) {
+	t.Parallel()
+
+	b := newBrain(t, append(slices.Repeat([]http.HandlerFunc{says(503, "down")}, 2*giveUp), streams(false, started))...)
+	c, told := b.client(), 0
+	c.Lost = func(error) { told++ }
+	for e, err := range c.Listen(t.Context(), 4) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		if e.Seq == 5 {
+			break
+		}
+	}
+	if n := len(b.seen()); told != 1 || n != 2*giveUp+1 {
+		t.Errorf("told of it %d times, and asked %d times", told, n)
 	}
 }
 
@@ -184,8 +265,8 @@ func TestAnAnswerToARequestThatIsCutIsGivenAgain(t *testing.T) {
 		answers []http.HandlerFunc
 		after   string // each time
 	}{
-		"in the middle":            {[]http.HandlerFunc{streams(true, decided(4), started, one), streams(false, decided(6), two, finished)}, "4 6"},
-		"before anything was said": {[]http.HandlerFunc{streams(true), streams(false, decided(4), started, one, two, finished)}, "4 4"},
+		"in the middle":            {[]http.HandlerFunc{streams(true, decided(4), started, one), streams(false, decided(6), two, finished, ends(8))}, "4 6"},
+		"before anything was said": {[]http.HandlerFunc{streams(true), streams(false, decided(4), started, one, two, finished, ends(8))}, "4 4"},
 	} {
 		b := newBrain(t, c.answers...)
 		if got, err := heard(b.client().Decide(t.Context(), "a/1", 4, true, "go on")); err != nil || got != want {
@@ -205,19 +286,19 @@ func TestAnAnswerToARequestThatIsCutIsGivenAgain(t *testing.T) {
 }
 
 // Whose a run is, and that it does a part for another, is said once, when it
-// begins or when the stream does. A part that is over is not the answer.
+// begins or when the stream does.
 func TestEachEventSaysWhoseItIs(t *testing.T) {
 	t.Parallel()
 
 	atWork := frame(4, "", stream.Custom{Name: "at_work", Value: []byte(`{"runs":[{"run_id":"r0","agent":"ops"},{"run_id":"p0","agent":"search","parent_run_id":"r0"}]}`)})
 	part := frame(6, "p1", stream.RunStarted{Agent: "research", ParentRunID: "r1"})
 	theirs := frame(7, "p0", stream.TextMessageChunk{MessageID: "x", Delta: "3 found"})
-	over := frame(8, "p1", stream.RunFinished{Status: stream.StatusSucceeded, Output: "a report"})
+	report := frame(8, "p1", stream.RunFinished{Status: stream.StatusSucceeded, Output: "a report"})
 	last := frame(9, "r0", stream.RunFinished{Status: stream.StatusSucceeded, Output: "Done."})
 	want := "4 delivered, 4 at_work, 5 run_started coder, 6 run_started research (a part), 7 text_message_chunk search (a part), 8 run_finished research (a part), 9 run_finished ops"
 	for what, answers := range map[string][]http.HandlerFunc{
-		"in one":             {streams(false, delivered, atWork, started, part, theirs, over, last)},
-		"ended by a restart": {streams(false, delivered, atWork, started, part, theirs, over), streams(false, delivered, atWork, started, part, theirs, over, last)},
+		"in one":             {streams(false, delivered, atWork, started, part, theirs, report, last, ends(9))},
+		"ended by a restart": {streams(false, delivered, atWork, started, part, theirs, report), streams(false, delivered, atWork, started, part, theirs, report, last, ends(9))},
 	} {
 		b := newBrain(t, answers...)
 		if got, err := heard(b.client().Say(t.Context(), "why?")); err != nil || got != want || len(b.seen()) != len(answers) {
@@ -226,7 +307,7 @@ func TestEachEventSaysWhoseItIs(t *testing.T) {
 	}
 
 	// Cut before it was said, it is known from the next stream.
-	b := newBrain(t, streams(true, delivered), streams(false, delivered, atWork, started, theirs, last))
+	b := newBrain(t, streams(true, delivered), streams(false, delivered, atWork, started, theirs, last, ends(9)))
 	if got, err := heard(b.client().Say(t.Context(), "why?")); err != nil || !strings.Contains(got, "7 text_message_chunk search (a part)") {
 		t.Errorf("heard %s (%v), want search's words told to be a part", got, err)
 	}
@@ -257,6 +338,21 @@ func TestListeningGoesOnFromWhatWasHeard(t *testing.T) {
 		t.Errorf("heard %v after %v", got, after)
 	}
 
+	// Lost before anything comes, it goes on from where the stream began: what
+	// a schedule said meanwhile is news.
+	b = newBrain(t, streams(true, frame(4, "", stream.Custom{Name: atWork, Value: []byte(`{"runs":[]}`)})), streams(false, frame(4, "", stream.Custom{Name: atWork}), started))
+	for env, err := range b.client().Listen(ctx, 0) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		if env.Seq == 5 {
+			break
+		}
+	}
+	if seen := b.seen(); len(seen) != 2 || seen[0].after != "" || seen[1].after != "4" {
+		t.Errorf("asked after %+v, want from where the first stream began", seen)
+	}
+
 	stop()
 	for _, err := range b.client().Listen(ctx, 0) {
 		if !errors.Is(err, context.Canceled) {
@@ -278,7 +374,7 @@ func TestAStreamThatFallsSilentIsOpenedAgain(t *testing.T) {
 			_, _ = w.Write([]byte(": keep-alive\n\n"))
 			_ = http.NewResponseController(w).Flush()
 		}
-		streams(false, one, two, finished)(w, r)
+		streams(false, one, two, finished, ends(8))(w, r)
 	}
 	opened := func(w http.ResponseWriter, r *http.Request) {
 		streams(false)(w, r) // and not a word
@@ -288,7 +384,7 @@ func TestAStreamThatFallsSilentIsOpenedAgain(t *testing.T) {
 		first http.HandlerFunc
 		asked int
 	}{"alive": {alive, 1}, "silent from the start": {opened, 2}} {
-		b := newBrain(t, c.first, streams(false, delivered, started, one, two, finished))
+		b := newBrain(t, c.first, streams(false, delivered, started, one, two, finished, ends(8)))
 		cl := b.client()
 		cl.quiet = 200 * time.Millisecond
 		if got, err := heard(cl.Say(t.Context(), "why?")); err != nil || got != whole || len(b.seen()) != c.asked {
@@ -307,7 +403,7 @@ func TestAStreamThatFallsSilentIsOpenedAgain(t *testing.T) {
 		_ = http.NewResponseController(w).Flush()
 		<-r.Context().Done()
 	}
-	b := newBrain(t, silent, streams(false, delivered, started, one, two, finished))
+	b := newBrain(t, silent, streams(false, delivered, started, one, two, finished, ends(8)))
 	c := b.client()
 	c.quiet = 200 * time.Millisecond
 	if got, err := heard(c.Say(t.Context(), "why?")); err != nil || got != whole || len(b.seen()) != 2 {

@@ -3,6 +3,7 @@ package keys
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"testing"
 
@@ -25,9 +26,11 @@ func TestALinkIsKeptAndForgotten(t *testing.T) {
 	if got, err := Load(); err != nil || got != want {
 		t.Errorf("kept %+v (%v)", got, err)
 	}
-	for _, v := range []string{fmt.Sprint(want), fmt.Sprintf("%+v %#v %s", want, want, want)} {
-		if strings.Contains(v, "oad_secret") {
-			t.Errorf("the key is told: %s", v)
+	var logged strings.Builder
+	slog.New(slog.NewJSONHandler(&logged, nil)).Info("linked", "as", want)
+	for _, v := range []string{fmt.Sprint(want), fmt.Sprintf("%+v %#v %s", want, want, want), logged.String()} {
+		if strings.Contains(v, "oad_secret") || !strings.Contains(v, "Dana’s Mac") {
+			t.Errorf("a log would say %s", v)
 		}
 	}
 	if err := Forget(); err != nil {

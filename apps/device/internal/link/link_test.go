@@ -132,7 +132,7 @@ func TestAnAnswerToSomethingElseIsNoAnswer(t *testing.T) {
 	_, err := Run(t.Context(), b.URL, mac, func(address string) error {
 		answer := b.asked(t, address)
 		for _, state := range []string{"abcdefghijklmnopqrstuvwxyz", strings.Repeat("x", 43)} {
-			if status, _, page := browser(t, answer("oap_good", state)); status != 400 || !strings.Contains(page, "Press Connect in the app again") {
+			if status, _, page := browser(t, answer("oap_good", state)); status != 400 || !strings.Contains(page, "Start again from the app") {
 				t.Errorf("with the state %q: %d %s", state, status, page)
 			}
 		}
@@ -194,6 +194,39 @@ func TestATabThatIsClosedMeanwhileLinksAllTheSame(t *testing.T) {
 	})
 	if err != nil || got.Key != "oad_key" {
 		t.Errorf("linked %+v (%v), want its key", got, err)
+	}
+}
+
+// They may stop the app in the very moment the pass is traded. The server made
+// the key then, so the app takes it: a computer that is linked and does not know
+// it could not sign itself out. A pass that comes later links nothing.
+func TestAPassThatIsBeingTradedIsTraded(t *testing.T) {
+	t.Parallel()
+
+	b := newBrain(t)
+	ctx, stop := context.WithCancel(t.Context())
+	b.claiming = func(context.Context) { stop(); time.Sleep(50 * time.Millisecond) }
+	got, err := Run(ctx, b.URL, mac, func(address string) error {
+		answer := b.asked(t, address)
+		go func() {
+			req, _ := http.NewRequestWithContext(context.WithoutCancel(ctx), http.MethodGet, answer("oap_good", ""), nil)
+			if resp, err := http.DefaultClient.Do(req); err == nil {
+				_ = resp.Body.Close()
+			}
+		}()
+		return nil
+	})
+	if err != nil || got.Key != "oad_key" || b.claims.Load() != 1 {
+		t.Errorf("linked %+v (%v) by %d claims, want its key", got, err, b.claims.Load())
+	}
+
+	a := &answer{host: "127.0.0.1:1", state: "s", server: b.URL, got: make(chan result, 1)}
+	if a.close() != nil {
+		t.Error("something came of a pass that never was")
+	}
+	a.linked(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/linked?state=s&pass=oap_good", nil))
+	if n := b.claims.Load(); n != 1 {
+		t.Errorf("a pass that came once nobody waited was traded: %d claims", n)
 	}
 }
 

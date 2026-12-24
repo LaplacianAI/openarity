@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 
 	"github.com/zalando/go-keyring"
 )
@@ -24,6 +25,9 @@ func (l Link) String() string { return l.Device + ", linked to " + l.Team + " at
 
 // GoString is the same for %#v.
 func (l Link) GoString() string { return l.String() }
+
+// LogValue is the same for a log that writes each field.
+func (l Link) LogValue() slog.Value { return slog.StringValue(l.String()) }
 
 // ErrNone is a computer that is not linked.
 var ErrNone = errors.New("this computer is not linked")

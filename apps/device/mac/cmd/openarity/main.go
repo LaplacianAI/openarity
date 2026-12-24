@@ -4,7 +4,6 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -24,19 +23,25 @@ import (
 
 const usage = `openarity talks to your team's agents from this Mac.
 
-  openarity link <server>   link this Mac to your team, in the browser
-  openarity say <words>     say something, and hear the answer
-  openarity listen          hear what comes with nothing asked, until ctrl+C
-  openarity unlink          sign this Mac out
+  openarity link <server>    link this Mac to your team, in the browser
+  openarity say "<words>"    say something, and hear the answer
+  openarity listen           hear what comes with nothing asked, until ctrl+C
+  openarity unlink           sign this Mac out
+  openarity unlink --force   forget the link, though the server cannot be told
 
 `
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	t := terminal{out: os.Stdout, in: bufio.NewReader(os.Stdin), asks: isTerminal(os.Stdin) && isTerminal(os.Stdout), system: mac{}}
+	t := terminal{out: os.Stdout, system: mac{}}
+	if isTerminal(os.Stdin) && isTerminal(os.Stdout) {
+		t.typed = typing(os.Stdin)
+	}
 	if err := t.run(ctx, os.Args[1:]); err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		if !errors.Is(err, errShort) {
+			fmt.Fprintln(os.Stderr, tame(err.Error()))
+		}
 		stop()
 		os.Exit(1) //nolint:gocritic // stop has run
 	}
@@ -82,15 +87,23 @@ func version() string {
 // terminal is a person at a terminal.
 type terminal struct {
 	out    io.Writer
-	in     *bufio.Reader
-	asks   bool // whether they can be asked something here
+	typed  *typed // what they type; nil where nobody can be asked, as in a script
 	system system
 }
+
+// errShort is that something they asked for is not done, which they have read
+// already.
+var errShort = errors.New("not all of it is done")
 
 func (t terminal) run(ctx context.Context, args []string) error {
 	what, rest := "", ""
 	if len(args) > 0 {
 		what, rest = args[0], strings.TrimSpace(strings.Join(args[1:], " "))
+	}
+	for _, a := range args {
+		if a == "-h" || a == "--help" {
+			what = "help"
+		}
 	}
 	switch {
 	case what == "link" && rest != "":
@@ -99,9 +112,9 @@ func (t terminal) run(ctx context.Context, args []string) error {
 		return t.say(ctx, rest)
 	case what == "listen" && rest == "":
 		return t.listen(ctx)
-	case what == "unlink" && rest == "":
-		return t.unlink(ctx)
-	case what == "" || what == "help" || what == "-h" || what == "--help":
+	case what == "unlink" && (rest == "" || rest == "--force"):
+		return t.unlink(ctx, rest != "")
+	case what == "" || what == "help":
 		fmt.Fprint(t.out, usage)
 		return nil
 	}
@@ -113,12 +126,19 @@ func (t terminal) link(ctx context.Context, address string) error {
 	if err != nil {
 		return err
 	}
-	if was, err := keys.Load(); err == nil {
-		return fmt.Errorf("this Mac is linked to %s already. To link it to another team, sign it out first: openarity unlink", was.Team)
+	switch was, err := keys.Load(); {
+	case err == nil:
+		return fmt.Errorf("this Mac is linked to %s already. To link it to another team, sign it out first: openarity unlink", clean(was.Team))
+	case !errors.Is(err, keys.ErrNone): // it may be linked, and a new key would lose that one
+		return err
 	}
 	got, err := link.Run(ctx, server, link.Device{Name: t.system.Name(ctx), Platform: "macos", Version: version()}, func(address string) error {
-		fmt.Fprintln(t.out, "Your browser is open. Press “Link this Mac” there.")
-		return t.system.Browse(ctx, address)
+		says := "Your browser opens. Press “Link this Mac” there."
+		if t.system.Browse(ctx, address) != nil {
+			says = "Your browser did not open. Open this page in it, and press “Link this Mac” there:\n" + address
+		}
+		fmt.Fprintln(t.out, says)
+		return nil
 	})
 	if err != nil {
 		return err
@@ -184,7 +204,20 @@ func (t terminal) say(ctx context.Context, words string) error {
 	if err != nil {
 		return err
 	}
-	return t.hear(ctx, l, c, c.Say(ctx, words))
+	s := t.screen()
+	c.Lost = s.lost
+	if err = s.hear(c.Say(ctx, words), false); err == nil {
+		err = s.settle(ctx, c)
+	}
+	switch {
+	case ctx.Err() != nil:
+		return errors.New(`the answer goes on without you. To hear the rest: openarity listen. To stop it: openarity say "stop"`)
+	case err != nil:
+		return ended(l, err)
+	case s.short:
+		return errShort
+	}
+	return nil
 }
 
 func (t terminal) listen(ctx context.Context) error {
@@ -192,25 +225,43 @@ func (t terminal) listen(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := t.hear(ctx, l, c, c.Listen(ctx, 0)); ctx.Err() == nil {
-		return err
+	s := t.screen()
+	c.Lost = s.lost
+	for ctx.Err() == nil { // until they press ctrl+C
+		if err = s.hear(c.Listen(ctx, s.last), true); err == nil {
+			err = s.settle(ctx, c)
+		}
+		if err != nil && ctx.Err() == nil {
+			return ended(l, err)
+		}
 	}
-	return nil // they pressed ctrl+C
+	return nil
 }
 
-func (t terminal) unlink(ctx context.Context) error {
+// lost says that the server is not there for now.
+func (s *screen) lost(err error) {
+	s.close()
+	fmt.Fprintln(s.t.out, "(the connection is lost, and tried again: "+clean(err.Error())+")")
+}
+
+func (t terminal) unlink(ctx context.Context, force bool) error {
 	l, c, err := linked()
 	if err != nil {
 		return err
 	}
 	// The server first: a key that is only forgotten here still opens the chat.
-	if err := c.SignOut(ctx); err != nil {
-		return fmt.Errorf("%s was not told, so this Mac is still linked: %w", clean(l.Team), err)
+	told := c.SignOut(ctx)
+	if told != nil && !force {
+		return fmt.Errorf("%s was not told, so this Mac is still linked: %w. If that server is gone for good: openarity unlink --force", clean(l.Team), told)
 	}
 	if err := keys.Forget(); err != nil {
 		return err
 	}
-	fmt.Fprintf(t.out, "signed out  this Mac of %s\n", clean(l.Team))
+	says := "signed out  this Mac of %s\n"
+	if told != nil {
+		says = "forgotten  the link to %s, which was not told. If it is still there, an admin has to sign this Mac out\n"
+	}
+	fmt.Fprintf(t.out, says, clean(l.Team))
 	return nil
 }
 

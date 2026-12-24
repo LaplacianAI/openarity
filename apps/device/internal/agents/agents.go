@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -19,6 +20,10 @@ import (
 
 // Client is this computer, linked to one team on one server.
 type Client struct {
+	// Lost, when set, is told that the server is not there, and why. It is
+	// tried again all the same.
+	Lost func(error)
+
 	server, key string
 	http        *http.Client
 	// quiet is how long a stream may say nothing before it is taken for cut:
@@ -61,8 +66,8 @@ func Server(address string) (string, error) {
 	}
 	u, err := url.Parse(address)
 	switch {
-	case err != nil || u.Hostname() == "" || u.User != nil:
-		return "", fmt.Errorf("%q is no address of a server, such as openarity.example.com", address)
+	case err != nil || u.Hostname() == "" || u.User != nil || strings.Trim(u.Path, "/") != "" || u.RawQuery != "" || u.Fragment != "":
+		return "", fmt.Errorf("%q is no address of a server alone, such as openarity.example.com", address)
 	case u.Scheme == "http" && !local(u.Hostname()), u.Scheme != "http" && u.Scheme != "https":
 		return "", fmt.Errorf("%s has to be https: this computer's key goes to it", u.Host)
 	}
@@ -115,6 +120,15 @@ type Linked struct {
 	Key  string `json:"key"`
 }
 
+// String leaves the key out, so that no log gets one by mistake.
+func (l Linked) String() string { return l.Name + ", linked to " + l.Team }
+
+// GoString is the same for %#v.
+func (l Linked) GoString() string { return l.String() }
+
+// LogValue is the same for a log that writes each field.
+func (l Linked) LogValue() slog.Value { return slog.StringValue(l.String()) }
+
 // Claim trades the pass a browser brought, with the secret behind the link, for
 // this computer's key.
 func Claim(ctx context.Context, server, pass, verifier, version string) (Linked, error) {
@@ -158,11 +172,6 @@ func (c *Client) SignOut(ctx context.Context) error {
 		return nil
 	}
 	return err
-}
-
-// Stop asks a run of this person's chat to stop.
-func (c *Client) Stop(ctx context.Context, run string) error {
-	return c.call(ctx, http.MethodPost, "/device/stop", map[string]string{"run_id": run}, nil)
 }
 
 // callIn is how long a call with a short answer may take.
@@ -240,7 +249,10 @@ func unwrap(err error) error {
 // request had this computer's key.
 func refused(resp *http.Response, keyed bool) error {
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, whyMost))
-	if resp.StatusCode == http.StatusUnauthorized && keyed {
+	// Something between here and the server may ask for a sign-in of its own,
+	// which says nothing of this key.
+	servers := strings.Contains(resp.Header.Get("WWW-Authenticate"), `realm="openarity device"`)
+	if resp.StatusCode == http.StatusUnauthorized && keyed && servers {
 		var out struct {
 			At time.Time `json:"signed_out_at"`
 			By string    `json:"signed_out_by"`

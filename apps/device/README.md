@@ -11,6 +11,7 @@ will be a chat only.
 ```sh
 go run ./mac/cmd/openarity link openarity.example.com   # in the browser: press Link
 go run ./mac/cmd/openarity say "Coder, why is the build red?"
+go run ./mac/cmd/openarity listen   # what comes with nothing asked, until ctrl+C
 go run ./mac/cmd/openarity unlink
 ```
 

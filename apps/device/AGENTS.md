@@ -22,7 +22,7 @@ apps/device/
   internal/      what every system shares, in Go. It knows none of them
     agents/      the team's agents, over the brain's /device calls
       agents.go    the calls that answer at once, and what a refusal means
-      chat.go      what is said and heard: streams, joined where they were cut, each event with whose it is
+      chat.go      what is said and heard until it is over: streams, joined where they were cut, each event with whose it is
     link/        linking this computer: the browser is opened on the team's page, and brings a pass back to 127.0.0.1
     keys/        this computer's key, in the system's own safe place (the Keychain on a Mac)
     words/       what was said against what is on the screen: folded, by stems, by letters apart, in any script
@@ -57,17 +57,27 @@ compiler, and `depguard` refuses the import.
   like one of its numbers (`TestNothingOnTheScreenCanWriteTheList`).
 - **What a password field holds is never told,** and hands do not read it.
 - **This computer's key is in the system's safe place and nowhere else:** in no
-  file, no log and no error (`keys.Link` leaves it out of its own text). It
-  goes to the server it was made for, over https, and follows no redirect.
+  file, no log and no error (`keys.Link` and `agents.Linked` leave it out of
+  their own text). It goes to the server it was made for, over https, and
+  follows no redirect. It is forgotten when that server says it was signed out,
+  and not at any 401: something on the way may want a sign-in of its own.
 - **Said once, however often it is sent.** A lost connection says the same again
   under the same key, and a yes again after the last event heard. The server
   takes both for the same, so no failure of the network does a thing twice
   (`TestAnAnswerThatIsCutGoesOnFromThere`).
+- **An answer is over when the server says so,** with `over`, and not when a run
+  or a stream ends: another agent may still be at work, or have been handed it.
+  A stream that ends without it broke off, and is joined again
+  (`TestAnAnswerIsOverWhenTheServerSaysSo`).
+- **A yes is to what they have read.** Nothing typed before the question counts
+  (`TestWhatWasTypedBeforeAQuestionIsNoAnswer`), and each part of what an agent
+  asks leave for has a line of its own, set in, since a value may look like
+  another part or like the question.
 - **What one agent writes for another is not for the person** (`Event.Part`).
   The one that asked says what comes of it.
-- **A pretend server in a test ends a stream only where the real one does.**
-  `/device/events` never ends: a test whose server ended it hid an app that
-  listened for ever.
+- **A pretend server in a test begins and ends a stream as the real one does.**
+  Each begins with `at_work`, and `/device/events` never ends: a test whose
+  server ended it hid an app that listened for ever.
 - **Every number an agent is given has its line,** no two lines say the same,
   and a number goes through `List.Pick`, with the name the agent takes it for.
   What does not fit on a list is left out whole and said to be there.

@@ -3,7 +3,9 @@ package agents
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -55,8 +57,13 @@ func (b *brain) client() *Client {
 	return c
 }
 
+// says is one answer, as the server gives it: to a key it does not take it says
+// whose sign-in it wants.
 func says(status int, body string) http.HandlerFunc {
 	return func(w http.ResponseWriter, _ *http.Request) {
+		if status == http.StatusUnauthorized {
+			w.Header().Set("WWW-Authenticate", `Bearer realm="openarity device"`)
+		}
 		if strings.HasPrefix(body, "{") {
 			w.Header().Set("Content-Type", "application/json")
 		}
@@ -69,14 +76,14 @@ func TestAServerIsHTTPSUnlessItIsThisComputer(t *testing.T) {
 	t.Parallel()
 
 	for address, want := range map[string]string{
-		"openarity.acme.dev":             "https://openarity.acme.dev",
-		"https://Openarity.acme.dev/ui/": "https://openarity.acme.dev",
-		"openarity.acme.dev:8443":        "https://openarity.acme.dev:8443",
-		"127.0.0.1:21120":                "http://127.0.0.1:21120",
-		"localhost:21120":                "http://localhost:21120",
-		"[::1]:21120":                    "http://[::1]:21120",
-		"http://localhost:21120":         "http://localhost:21120",
-		"https://localhost":              "https://localhost",
+		"openarity.acme.dev":          "https://openarity.acme.dev",
+		"https://Openarity.acme.dev/": "https://openarity.acme.dev",
+		"openarity.acme.dev:8443":     "https://openarity.acme.dev:8443",
+		"127.0.0.1:21120":             "http://127.0.0.1:21120",
+		"localhost:21120":             "http://localhost:21120",
+		"[::1]:21120":                 "http://[::1]:21120",
+		"http://localhost:21120":      "http://localhost:21120",
+		"https://localhost":           "https://localhost",
 	} {
 		if got, err := Server(" " + address + "\n"); err != nil || got != want {
 			t.Errorf("%q is %q (%v), want %q", address, got, err, want)
@@ -85,6 +92,7 @@ func TestAServerIsHTTPSUnlessItIsThisComputer(t *testing.T) {
 	for _, address := range []string{
 		"", " ", "http://openarity.acme.dev", "http://127.0.0.1.evil.example", "ftp://openarity.acme.dev", "https://", "https://me:secret@openarity.acme.dev",
 		"file:///etc/passwd", "a b", "http://10.0.0.7",
+		"https://openarity.acme.dev/ui", "openarity.acme.dev/brain/", "openarity.acme.dev?team=1", "openarity.acme.dev#link",
 	} {
 		if got, err := Server(address); err == nil {
 			t.Errorf("%q is taken as %q", address, got)
@@ -165,6 +173,38 @@ func TestASignedOutKeyIsToldApart(t *testing.T) {
 	}
 }
 
+// A proxy on the way may want a sign-in of its own, which says nothing of this
+// key: it is not taken for signed out, and so not thrown away.
+func TestAnothersSignInIsNoSignOut(t *testing.T) {
+	t.Parallel()
+
+	b := newBrain(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("WWW-Authenticate", `Basic realm="the office"`)
+		http.Error(w, "sign in to the office network", http.StatusUnauthorized)
+	})
+	_, err := b.client().Self(t.Context())
+	if no := new(RefusedError); !errors.As(err, &no) || no.Status != 401 || no.Error() != "sign in to the office network" {
+		t.Errorf("self: %v, want the proxy's own words", err)
+	}
+	if err := b.client().SignOut(t.Context()); err == nil {
+		t.Error("signed out, though the server was never asked")
+	}
+}
+
+// What is written of a new link, in whatever way, holds no key.
+func TestANewKeyIsInNoLog(t *testing.T) {
+	t.Parallel()
+
+	l := Linked{ID: "d1", Name: "Dana’s Mac", Team: "Acme", Key: "oad_new"}
+	var out strings.Builder
+	slog.New(slog.NewJSONHandler(&out, nil)).Info("linked", "as", l)
+	for _, s := range []string{l.String(), fmt.Sprintf("%v %+v %#v", l, l, l), out.String()} {
+		if strings.Contains(s, "oad_new") || !strings.Contains(s, "Dana’s Mac, linked to Acme") {
+			t.Errorf("it says %s", s)
+		}
+	}
+}
+
 // Giving up a key that opens nothing is as good as giving up one that does. One
 // the server was not told of still opens the chat.
 func TestSigningOutIsDoneOnceTheKeyOpensNothing(t *testing.T) {
@@ -179,22 +219,6 @@ func TestSigningOutIsDoneOnceTheKeyOpensNothing(t *testing.T) {
 	}
 	if ask := b.seen()[0]; ask.what != "DELETE /device" {
 		t.Errorf("asked with %+v", ask)
-	}
-}
-
-func TestARunIsStoppedByItsID(t *testing.T) {
-	t.Parallel()
-
-	b := newBrain(t, says(202, ""), says(409, "the run has already finished\n"))
-	if err := b.client().Stop(t.Context(), "r1"); err != nil {
-		t.Error(err)
-	}
-	if ask := b.seen()[0]; ask.what != "POST /device/stop" || ask.body["run_id"] != "r1" {
-		t.Errorf("asked with %+v", ask)
-	}
-	no := new(RefusedError)
-	if err := b.client().Stop(t.Context(), "r1"); !errors.As(err, &no) || no.Status != 409 || no.Error() != "the run has already finished" {
-		t.Errorf("a second time: %v", err)
 	}
 }
 

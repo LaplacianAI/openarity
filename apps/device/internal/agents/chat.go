@@ -3,6 +3,7 @@ package agents
 import (
 	"context"
 	"crypto/rand"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"io"
@@ -34,7 +35,7 @@ type Heard = iter.Seq2[Event, error]
 // takes for the same, and goes on from what was heard.
 func (c *Client) Say(ctx context.Context, text string) Heard {
 	body := map[string]string{"key": rand.Text(), "text": text}
-	return c.joined(ctx, isOver, func(ctx context.Context, _ int64) (*http.Response, error) {
+	return c.joined(ctx, true, func(ctx context.Context, _ int64) (*http.Response, error) {
 		return c.open(ctx, http.MethodPost, "/device/say", body, 0)
 	})
 }
@@ -44,7 +45,7 @@ func (c *Client) Say(ctx context.Context, text string) Heard {
 // same again, which the server takes for the same.
 func (c *Client) Decide(ctx context.Context, approval string, after int64, yes bool, reason string) Heard {
 	body := map[string]any{"approve": yes, "reason": reason}
-	return c.joined(ctx, isOver, func(ctx context.Context, last int64) (*http.Response, error) {
+	return c.joined(ctx, true, func(ctx context.Context, last int64) (*http.Response, error) {
 		return c.open(ctx, http.MethodPost, "/device/approvals/"+url.PathEscape(approval), body, max(after, last))
 	})
 }
@@ -53,31 +54,19 @@ func (c *Client) Decide(ctx context.Context, approval string, after int64, yes b
 // late one: all since the event after, or what is new when that is 0. It ends
 // with its context, or with the key.
 func (c *Client) Listen(ctx context.Context, after int64) Heard {
-	return c.joined(ctx, nil, func(ctx context.Context, last int64) (*http.Response, error) {
+	return c.joined(ctx, false, func(ctx context.Context, last int64) (*http.Response, error) {
 		return c.open(ctx, http.MethodGet, "/device/events", nil, max(after, last))
 	})
 }
 
-// isOver is whether an answer may end with this: the run is over, or the person
-// has the word. A stream that ends anywhere else was cut, as by a server that
-// restarts.
-func isOver(e Event) bool {
-	switch is := e.Event.(type) {
-	case stream.RunFinished:
-		return !e.Part
-	case stream.RunWaiting:
-		return is.Reason == "approval" || is.Reason == "question"
-	case stream.Custom:
-		return is.Name == Delivered && nobodyAnswers(is)
-	}
-	return false
-}
-
-// The names of the server's own events: who has what was said, and who was at
-// work when a stream began.
+// The names of the server's own events: who has what was said, who was at work
+// when a stream began, and that an answer is over. Two agents may have been
+// asked, or one may have handed the work on, so nothing else tells: a stream
+// that ends without it broke off.
 const (
 	Delivered = "delivered"
 	atWork    = "at_work"
+	over      = "over"
 )
 
 // Taken is what one agent does with what was said. Unanswered is why it does
@@ -95,15 +84,6 @@ func To(e stream.Custom) []Taken {
 	}
 	_ = json.Unmarshal(e.Value, &out) // one that makes no sense names nobody
 	return out.To
-}
-
-func nobodyAnswers(e stream.Custom) bool {
-	for _, t := range To(e) {
-		if t.Unanswered == "" {
-			return false
-		}
-	}
-	return true
 }
 
 // cast is whose each run of a chat is, as far as it was said.
@@ -150,29 +130,32 @@ func (c cast) of(env stream.Envelope) Event {
 const giveUp = 8
 
 // joined gives the streams that open opens, one after the other, as one:
-// without what was heard before, and opened again where it was cut. over is
-// whether it may end with an event; nil for one that never does.
-func (c *Client) joined(ctx context.Context, over func(Event) bool, open func(ctx context.Context, after int64) (*http.Response, error)) Heard {
+// without what was heard before, and opened again where it broke off. answers is
+// whether it is an answer, which is over at some time; what is not goes on for
+// as long as it is listened to.
+func (c *Client) joined(ctx context.Context, answers bool, open func(ctx context.Context, after int64) (*http.Response, error)) Heard {
 	return func(yield func(Event, error) bool) {
 		var last int64
-		whose := cast{}
-		opened, more := false, true // whether it was open once, and whether they still listen
+		whose, begun := cast{}, false
 		for try := 0; ; {
-			first, news, ended := !opened, false, false
+			first, news, whole, more := !begun, false, false, true
 			err := c.hear(ctx, last, open, func(env stream.Envelope) bool {
 				e := whose.of(env) // whatever it is: the last stream may have been cut before it
+				is, servers := env.Event.(stream.Custom)
+				if servers && is.Name == over {
+					whole = true
+					return false
+				}
 				// What the server says first bears the number of what came before.
-				_, opening := env.Event.(stream.Custom)
-				if env.Seq < last || env.Seq == last && (!first || !opening) {
+				if env.Seq < last || env.Seq == last && (!first || !servers) {
 					return true // heard before
 				}
-				opened, news, last = true, true, env.Seq
-				ended = over != nil && over(e)
+				begun, news, last = true, true, env.Seq
 				more = yield(e, nil)
 				return more
 			})
 			switch {
-			case !more:
+			case !more || whole:
 				return
 			case ctx.Err() != nil:
 				yield(Event{}, ctx.Err())
@@ -180,15 +163,16 @@ func (c *Client) joined(ctx context.Context, over func(Event) bool, open func(ct
 			case err != nil && !passes(err):
 				yield(Event{}, err)
 				return
-			case err == nil && over != nil && (ended || !first && !news):
-				return // it ended where an answer does, or has nothing more to say
 			}
 			if news {
 				try = 0
 			}
-			if try++; over != nil && try > giveUp {
+			switch try++; {
+			case answers && try > giveUp:
 				yield(Event{}, cutErr(err))
 				return
+			case try == 2 && c.Lost != nil: // once may be a server that restarts
+				c.Lost(cutErr(err))
 			}
 			if pause(ctx, c.again(try)) != nil {
 				yield(Event{}, ctx.Err())
@@ -208,9 +192,13 @@ func cutErr(err error) error {
 }
 
 // passes is whether something may work if it is tried again: the network, or a
-// server that restarts or has too much to do.
+// server that restarts or has too much to do. One that cannot show that it is
+// who it says is not talked to.
 func passes(err error) bool {
 	if out := new(SignedOutError); errors.As(err, &out) {
+		return false
+	}
+	if other := new(tls.CertificateVerificationError); errors.As(err, &other) {
 		return false
 	}
 	no := new(RefusedError)

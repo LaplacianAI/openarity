@@ -3,13 +3,14 @@ package main
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/agents"
-	"github.com/LaplacianAI/openarity/apps/device/internal/keys"
 	"github.com/LaplacianAI/openarity/sdk/stream"
 )
 
@@ -18,58 +19,74 @@ import (
 // written: that one says what comes of it.
 type screen struct {
 	t terminal
-	// said is what each run has said of late, which its end would only repeat.
-	said map[string]string
+	// said is the last message of each run, as far as it was heard: the run's
+	// end would only repeat it.
+	said map[string]message
 	// at is the message that is being written; none between two. in is how far
 	// its lines are set in, to stand beside the name.
 	at, in string
-	// asks is a request that waits for the person's yes, who the agent that made
-	// it, and last the number of the last thing heard.
-	asks *stream.ApprovalRequested
-	who  string
-	last int64
+	// asks are the requests that wait for the person's yes, the oldest first.
+	asks []request
+	last int64 // the number of the last thing heard
+	// short is that something they asked for is not done: an agent failed, or
+	// waits for a yes they did not give.
+	short bool
 }
 
-// hear writes a chat until it ends, and puts to the person what an agent may not
-// do without them.
-func (t terminal) hear(ctx context.Context, l keys.Link, c *agents.Client, heard agents.Heard) error {
-	for heard != nil {
-		s := &screen{t: t, said: map[string]string{}}
-		var failed error
-		for e, err := range heard {
-			if err != nil {
-				failed = err
-				break
-			}
-			s.show(e)
-			if s.asks != nil && over(e.Event) {
-				break // it waits for them, so that is next
-			}
+type message struct{ id, text string }
+
+// request is what an agent may not do without the person, and which agent.
+type request struct {
+	who string
+	stream.ApprovalRequested
+}
+
+func (t terminal) screen() *screen { return &screen{t: t, said: map[string]message{}} }
+
+// hear writes a chat until it ends. One that never does is left when a request
+// waits for the person, if tillAsked.
+func (s *screen) hear(heard agents.Heard, tillAsked bool) error {
+	defer s.close()
+	for e, err := range heard {
+		if err != nil {
+			return err
 		}
-		s.close()
-		if failed != nil {
-			return ended(l, failed)
-		}
-		heard = nil
-		if s.asks != nil {
-			yes, answered := t.leave(s.who, *s.asks)
-			if !answered {
-				return nil
-			}
-			heard = c.Decide(ctx, s.asks.ApprovalID, s.last, yes, "")
+		s.show(e)
+		if w, ok := e.Event.(stream.RunWaiting); ok && tillAsked && w.Reason == "approval" && len(s.asks) > 0 {
+			return nil
 		}
 	}
 	return nil
 }
 
-// over is whether a run stops at this for the person's yes.
-func over(e stream.Event) bool {
-	w, ok := e.(stream.RunWaiting)
-	return ok && w.Reason == "approval"
+// settle puts to the person each thing that an agent may not do without them,
+// and writes what comes of their answer, until nothing more waits.
+func (s *screen) settle(ctx context.Context, c *agents.Client) error {
+	for len(s.asks) > 0 {
+		a := s.asks[0]
+		s.asks = s.asks[1:]
+		yes, answered := s.t.leave(ctx, a)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if !answered {
+			s.short = true
+			continue
+		}
+		err := s.hear(c.Decide(ctx, a.ApprovalID, s.last, yes, ""), false)
+		if no := new(agents.RefusedError); errors.As(err, &no) && no.Status/100 == 4 {
+			s.line(a.who, no.Why) // it was answered elsewhere, or is not theirs to answer
+			continue
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *screen) show(e agents.Event) {
-	s.last = e.Seq
+	s.last = max(s.last, e.Seq)
 	switch is := e.Event.(type) {
 	case stream.TextMessageChunk:
 		if !e.Part {
@@ -84,9 +101,9 @@ func (s *screen) show(e agents.Event) {
 	case stream.Asked:
 		s.line(is.Agent, is.Question)
 	case stream.ApprovalRequested:
-		s.asks, s.who = &is, e.Agent
+		s.asks = append(s.asks, request{e.Agent, is})
 	case stream.ApprovalDecided:
-		s.asks = nil
+		s.asks = slices.DeleteFunc(s.asks, func(a request) bool { return a.ApprovalID == is.ApprovalID })
 	case stream.FileSent:
 		s.line(e.Agent, "Here is "+is.File.Filename+": open it on the dashboard. "+is.Caption)
 	case stream.Custom:
@@ -95,6 +112,7 @@ func (s *screen) show(e agents.Event) {
 		}
 		for _, to := range agents.To(is) {
 			if to.Unanswered != "" {
+				s.short = true
 				s.line(to.Agent, "does not answer: "+to.Unanswered)
 			}
 		}
@@ -107,20 +125,32 @@ func (s *screen) finished(run, who string, e stream.RunFinished) {
 	case e.Status == stream.StatusCancelled:
 		s.line(who, "stopped.")
 	case e.Status == stream.StatusFailed:
+		s.short = true
 		s.line(who, "could not finish: "+e.Error)
-	case strings.TrimSpace(s.said[run]) != strings.TrimSpace(e.Output):
+	case strings.TrimSpace(s.said[run].text) != strings.TrimSpace(e.Output):
 		s.line(who, e.Output)
 	}
 }
 
-// write adds to the message that is being written, or begins it.
-func (s *screen) write(run, message, who, text string) {
-	if s.at != message {
+// write adds to a message, or begins it. One that others spoke into goes on
+// under its name.
+func (s *screen) write(run, id, who, text string) {
+	m := s.said[run]
+	if m.id != id {
+		m = message{id: id}
+	}
+	if m.text == "" { // some begin with a blank, or say nothing else before they work
+		if text = strings.TrimLeftFunc(text, unicode.IsSpace); text == "" {
+			return
+		}
+	}
+	if s.at != id {
 		s.close()
 		s.name(who)
-		s.at, s.said[run] = message, ""
+		s.at = id
 	}
-	s.said[run] += text
+	m.text += text
+	s.said[run] = m
 	fmt.Fprint(s.t.out, beside(text, s.in))
 }
 
@@ -155,8 +185,8 @@ func (s *screen) close() {
 // beside is a text beside the name of who says it, each line set in as far.
 func beside(text, in string) string { return strings.ReplaceAll(tame(text), "\n", "\n"+in) }
 
-// tame leaves out what a terminal would act on: an agent's words may hold what
-// someone else wrote.
+// tame leaves out what a terminal would act on: an agent's words, and a
+// server's, may hold what someone else wrote.
 func tame(s string) string {
 	return strings.Map(func(r rune) rune {
 		if r == '\n' || r == '\t' || !unicode.IsControl(r) && !unicode.Is(unicode.Bidi_Control, r) {
@@ -171,21 +201,38 @@ func clean(s string) string { return strings.Join(strings.Fields(tame(s)), " ") 
 
 // leave asks the person whether an agent may do something. answered is false
 // where they cannot be asked here, or say nothing that is a yes or a no.
-func (t terminal) leave(who string, a stream.ApprovalRequested) (yes, answered bool) {
-	in := t.name(who)
-	fmt.Fprintln(t.out, "May I? "+clean(a.Tool+": "+a.Summary))
-	if !t.asks {
+//
+// Each part of it has a line of its own, and is set in further than anything
+// this command says: a value can hold what looks like another part, or like the
+// question.
+func (t terminal) leave(ctx context.Context, a request) (yes, answered bool) {
+	in := t.name(a.who)
+	fmt.Fprintln(t.out, "May I? "+clean(a.Tool))
+	for part := range strings.Lines(a.Summary) {
+		if part = clean(part); part != "" {
+			fmt.Fprintln(t.out, in+"  "+part)
+		}
+	}
+	if strings.Contains(a.Summary, "…") {
+		fmt.Fprintln(t.out, in+"Some of it is shortened. All of it is on the dashboard.")
+	}
+	if t.typed == nil {
 		fmt.Fprintln(t.out, in+"It waits for a yes on the dashboard.")
 		return false, false
 	}
+	t.typed.drop()
 	fmt.Fprint(t.out, in+"yes or no: ")
-	line, _ := t.in.ReadString('\n')
+	line, ok := t.typed.next(ctx)
+	if !ok {
+		fmt.Fprintln(t.out)
+		return false, false
+	}
 	switch strings.ToLower(strings.TrimSpace(line)) {
 	case "y", "yes":
 		return true, true
 	case "n", "no":
 		return false, true
 	}
-	fmt.Fprintln(t.out, in+"Not answered. It waits, here or on the dashboard.")
+	fmt.Fprintln(t.out, in+"Not answered. It waits on the dashboard.")
 	return false, false
 }

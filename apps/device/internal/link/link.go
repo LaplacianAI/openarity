@@ -61,6 +61,11 @@ func run(ctx context.Context, most time.Duration, server string, d Device, brows
 	}
 	select {
 	case <-ctx.Done():
+		// A pass that is being traded links this computer, whatever they press
+		// here meanwhile, so what comes of it is waited for.
+		if r := a.close(); r != nil {
+			return r.linked, r.err
+		}
 		return agents.Linked{}, context.Cause(ctx)
 	case r := <-a.got:
 		// They read in the browser that it is done, or why it is not.
@@ -96,10 +101,20 @@ type answer struct {
 	// comes back with the answer to what this app asked.
 	verifier, state string
 
-	mu   sync.Mutex
-	last *result // what came of the pass; none until it is here
-	got  chan result
-	told chan struct{} // the page that says so was read
+	mu     sync.Mutex // held while the pass is traded
+	last   *result    // what came of it; none until it is here
+	closed bool       // nobody waits for it any more
+	got    chan result
+	told   chan struct{} // the page that says so was read
+}
+
+// close takes no more passes, and gives what came of the one that was here, if
+// one was.
+func (a *answer) close() *result {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.closed = true
+	return a.last
 }
 
 // page is the address of the team's page for this computer.
@@ -136,11 +151,11 @@ func (a *answer) routes() http.Handler {
 func (a *answer) linked(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	if subtle.ConstantTimeCompare([]byte(q.Get("state")), []byte(a.state)) != 1 {
-		http.Error(w, "This is no answer to what the app asked. Press Connect in the app again.", http.StatusBadRequest)
+		http.Error(w, "This is no answer to what the app asked. Start again from the app.", http.StatusBadRequest)
 		return
 	}
 	a.mu.Lock()
-	if a.last == nil {
+	if a.last == nil && !a.closed {
 		// A browser that goes away meanwhile leaves no computer half linked.
 		got, err := agents.Claim(context.WithoutCancel(r.Context()), a.server, q.Get("pass"), a.verifier, a.version)
 		a.last = &result{got, err}
@@ -178,6 +193,6 @@ var said = template.Must(template.New("said").Parse(`<!doctype html>
 body{margin:0;min-height:100dvh;display:grid;place-content:center;padding:16px;background:var(--bg);color:var(--ink);font:14px/1.45 ui-sans-serif,system-ui,sans-serif}
 main{max-width:352px}h1{font-size:24px;line-height:1.3;letter-spacing:-.025em;margin:0 0 4px;text-wrap:balance}p{margin:0;color:var(--mu)}
 </style></head><body><main>
-{{if .Failed}}<h1>It was not linked</h1><p>The app says why. Press Connect there again.</p>
+{{if .Failed}}<h1>It was not linked</h1><p>The app says why. Start again from there.</p>
 {{else}}<h1>{{.Name}} is linked to {{.Team}}</h1><p>You can close this tab.</p>{{end}}
 </main></body></html>`))
