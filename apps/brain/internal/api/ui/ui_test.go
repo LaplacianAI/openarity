@@ -108,6 +108,22 @@ func TestIndexIsNeverCached(t *testing.T) {
 	}
 }
 
+// A page that shows the dashboard inside it, unseen, would have a person press
+// what is there: every address of it says that none may.
+func TestNoPageShowsTheDashboardInsideIt(t *testing.T) {
+	t.Parallel()
+
+	for _, path := range []string{"/ui/", "/ui/link", "/ui/teams/42/sessions"} {
+		if got := get(t, handlerFor(t, built()), path).Result().Header.Get("Content-Security-Policy"); got != "frame-ancestors 'none'" {
+			t.Errorf("GET %s Content-Security-Policy = %q", path, got)
+		}
+	}
+	// The file by its own name is the same page, and is not a way round it.
+	if w := get(t, handlerFor(t, built()), "/ui/index.html"); w.Code == http.StatusOK && w.Result().Header.Get("Content-Security-Policy") == "" {
+		t.Error("GET /ui/index.html gives the page without the header")
+	}
+}
+
 func TestAnUnbuiltBundleExplainsItself(t *testing.T) {
 	t.Parallel()
 
