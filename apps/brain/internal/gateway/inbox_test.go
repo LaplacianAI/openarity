@@ -23,6 +23,9 @@ import (
 // (channel_id, external_id) absorbing a replay, and EnsureSession returning
 // the session that already exists for a ref.
 type inboxStore struct {
+	// windows is each window kept for a run, with windowErr in place of keeping it.
+	windows   []db.ShowComputerParams
+	windowErr error
 	// asking is what the active run waits for people to approve; requeued is
 	// what queuing it again returns once nothing is left pending, nil for a
 	// run that is not waiting.
@@ -313,6 +316,15 @@ func (f *inboxStore) WakeParked(context.Context, uuid.UUID) (db.WakeForReportRow
 
 func (f *inboxStore) BuilderCanRun(context.Context, uuid.UUID) (bool, error) {
 	return !f.noModel, nil
+}
+
+// ShowComputer keeps the window a run was shown with its words.
+func (f *inboxStore) ShowComputer(_ context.Context, arg db.ShowComputerParams) error {
+	if f.windowErr != nil {
+		return f.windowErr
+	}
+	f.windows = append(f.windows, arg)
+	return nil
 }
 
 func (f *inboxStore) CreateChannelRun(_ context.Context, arg db.CreateChannelRunParams) (db.Run, error) {

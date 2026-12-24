@@ -89,7 +89,7 @@ apps/brain/
       schema.go        request and response structs — the wire contract (an agent's request shape is harness.Request)
     runs/              start, read, cancel and follow a run; list a team's runs; events.go is the stream; feedback.go a member's 👍/👎 and a run's judged outcome
     sessions/          read a conversation; start one and write in it on the dashboard; follow its stream; an MCP App's page, and its calls for the conversation's person (apps.go)
-    device/            the team's app: what a linked device's key opens (claim, say, approvals, stop, events), mounted beside the guard; and a person's app channels. Linking, listing and signing out are channels/devices.go
+    device/            the team's app: what a linked device's key opens (claim, say, approvals, looks, stop, events), mounted beside the guard; and a person's app channels. Linking, listing and signing out are channels/devices.go
     people/            a team's people: its members, their accounts on the team's channels, when each last spoke
     loops/             the loops an agent may choose, which are the runner's
     blueprints/        a team's servers, skills, agents and approval rules (ask or deny, only ever stricter) in one document: export, plan (pure), apply in one tx; the builder's proposals
@@ -157,6 +157,7 @@ apps/brain/
     appcall.go         an app's call for its conversation's person: the app's own server, a tool offered to pages, the team's approval rules, the person's yes (once, or kept for the conversation), 20 at once then one a second and 4 in progress, checked first, a connection of its own (capped as a run's), the whole call held to its window (5 min 30 s, the API holds its answer that long), an app_called event; answered even when not recorded. Modelled again in api/sessions, which cannot import runtime: cmd/brain/apps.go maps the two, and its test pins what they share
     ask.go             ask(question): a question kept and the run parked until the person's next message answers it, or the team's approval time passes
     aside.go           a side answer: a root busy in a long call answers what its person writes meanwhile, with one request of its own (no tools, up to its agent's max_tokens, 30 s)
+    computer.go        a person's computer, worked by a run where they let it: what its agent is told of it, the steps told from the words of its answer (stepping), look(), which waits for that computer's answer
     keepfile.go        keep_file(path, server?): a file a tool wrote in the workspace or a command server's room, kept as F2 keeps a returned one
     putfile.go         put_file(id, path?): a file of the conversation, streamed from the store into the workspace (PUT /file)
     capped.go          an MCP client's answers capped at 40 MiB, one large answer read at a time per worker

@@ -123,18 +123,32 @@ func (e *Executor) firstMessage(ctx context.Context, row db.Run, takers takerSou
 		}
 		msg.Content = append(msg.Content, filesOf(files)...)
 	}
+	if works := computerOf(e.store, row); works != nil {
+		window, err := works.withWords(ctx)
+		if err != nil {
+			return agent.Message{}, err
+		}
+		msg.Content = append(msg.Content, window...)
+	}
 	return msg, nil
 }
 
-// closeCalls closes the transcript's open calls, a script's with what the
-// record of the run that called it says it did. A read that fails fails the
-// close: telling the model nothing is known of a script that sent half its
-// emails is worse than a run that starts again.
+// closeCalls closes the transcript's open calls: a script's with what the
+// record of the run that called it says it did, and this run's look with what
+// the computer answered. A read that fails fails the close: telling the model
+// nothing is known of a script that sent half its emails is worse than a run
+// that starts again.
 func (e *Executor) closeCalls(ctx context.Context, row db.Run, msgs []agent.Message) ([]agent.Message, error) {
 	return closeCallsWith(msgs, func(call agent.ToolCall, at int) (string, error) {
-		return scriptAccount(ctx, e.store, call, func() (uuid.UUID, bool, error) {
-			return e.callerRun(ctx, row, at)
-		})
+		caller := func() (uuid.UUID, bool, error) { return e.callerRun(ctx, row, at) }
+		if works := computerOf(e.store, row); works != nil && call.Name == LookToolName {
+			// An earlier run's went with what it was shown.
+			if run, found, err := caller(); err != nil || !found || run != row.ID {
+				return "", err
+			}
+			return works.lookAccount(ctx, call)
+		}
+		return scriptAccount(ctx, e.store, call, caller)
 	})
 }
 

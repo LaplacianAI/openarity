@@ -35,6 +35,7 @@ type Store interface {
 	FinishRunWithEvent(ctx context.Context, finish db.FinishRunParams, event db.AppendRunEventParams) (int64, uuid.UUID, error)
 	catchUpStore
 	ListAttachmentsByMessage(ctx context.Context, messageID uuid.UUID) ([]db.Attachment, error)
+	LookStore
 	SetTranscriptFrom(ctx context.Context, arg db.SetTranscriptFromParams) error
 	StartChild(ctx context.Context, arg db.StartChildRunParams, root uuid.UUID, most int64) (db.Run, bool, error)
 	StartBackgroundChild(ctx context.Context, arg db.StartChildRunParams, root uuid.UUID, most, mostBackground int64) (db.Run, bool, bool, error)
@@ -193,6 +194,7 @@ func NewExecutor(s Store, b *Builder, r *agent.Runner, endpoint agent.Endpoint,
 	e.quiet = newQuietBook(func() time.Time { return e.now() })
 	b.delegates = &DelegateDeps{Store: s, Run: e}
 	b.inPlace = &inPlace{store: s, prompt: e.promptInPlace, logger: logger}
+	b.looks = s
 	b.quiet = e.quiet
 	b.note = e.note
 	b.noteSeq = e.noteSeq
@@ -648,7 +650,18 @@ func (e *Executor) run(ctx context.Context, row db.Run, l Lineage,
 	rec.end()
 	rec.lines.ended()
 
-	return result.Output, run.Summary(), err
+	works := computerOf(e.store, row)
+	if works == nil {
+		return result.Output, run.Summary(), err
+	}
+	// Its steps were for their computer, and are no answer.
+	words, last := wordsOf(result.Output, works.mark)
+	if err == nil && last != "" {
+		// The answer came to its end, so the step it ends with is whole.
+		err = e.note(ctx, row.ID, l.Worker, kindDevice, works.step(last))
+	}
+	summary, _ = wordsOf(run.Summary(), works.mark)
+	return words, summary, err
 }
 
 // remainingSteps is what is left of an agent's step limit after the steps a
@@ -695,7 +708,7 @@ func (e *Executor) startRecording(ctx context.Context, row db.Run, l Lineage, bu
 	calls := newBusyCalls(time.Now)
 	e.busy.Store(row.ID, calls)
 	recorded := record(context.WithoutCancel(ctx), e.store, row.ID, l, lines,
-		streams, tell, events, notes, stop, calls)
+		streams, tell, events, notes, stop, calls, computerOf(e.store, row))
 	side := e.startAside(withSession(ctx, row.SessionID), row, built, lines)
 	return &recording{events: events, lines: lines, calls: calls, beside: side, end: sync.OnceFunc(func() {
 		side.end()
@@ -726,6 +739,15 @@ func (e *Executor) resume(ctx context.Context, row db.Run, built Built, l Lineag
 		return nil, false, err
 	}
 	msgs, told = got.msgs, got.inCalls
+	if works := computerOf(e.store, row); works != nil {
+		cut, err := works.cutOff(ctx)
+		if err != nil {
+			return nil, false, err
+		}
+		if cut != "" {
+			c.parts = append(c.parts, cut)
+		}
+	}
 	if said := caughtUp(append(c.parts, got.reports...), c.files); len(said) > 0 {
 		told = true
 		msgs = append(msgs, agent.Message{Role: agent.RoleUser, Content: said})
@@ -792,7 +814,7 @@ func (e *Executor) nudgerFor(row db.Run, built Built, stepsShown, modeKnown bool
 	} else if _, ok := e.quiet.of(row.RootRunID); !ok {
 		return nil, leave
 	}
-	return &nudging{book: e.quiet, root: row.RootRunID, said: built.saying.store, isRoot: isTopLevel(row)}, leave
+	return &nudging{book: e.quiet, root: row.RootRunID, said: built.saying.store, isRoot: isTopLevel(row) && row.DeviceID == nil}, leave
 }
 
 // note writes one of the brain's own events through the run's recorder, its
@@ -1116,6 +1138,7 @@ func runOf(r db.ClaimRunRow) db.Run {
 		Attempt: r.Attempt, Unattended: r.Unattended, WaitedSeconds: r.WaitedSeconds,
 		WaitingSince: r.WaitingSince, WaitingFor: r.WaitingFor,
 		Background: r.Background, ToldAt: r.ToldAt, BotID: r.BotID, ChainID: r.ChainID, ChainHop: r.ChainHop,
+		DeviceID: r.DeviceID,
 	}
 }
 

@@ -286,6 +286,48 @@ func TestAMessageMidRunIsSteeredIntoIt(t *testing.T) {
 	}
 }
 
+// A run may work the computer its words were said on where the person lets it,
+// and is shown the window that came with them. Which computer sent the words is
+// no leave to work it.
+func TestARunIsGivenTheComputerItsPersonLetsItWork(t *testing.T) {
+	t.Parallel()
+
+	mac := uuid.New()
+	for name, c := range map[string]struct {
+		computer *Computer
+		works    bool
+		windows  int
+	}{
+		"not allowed":        {nil, false, 0},
+		"allowed":            {&Computer{}, true, 0},
+		"allowed, and shown": {&Computer{Screen: "App: Mail."}, true, 1},
+	} {
+		a := newAnswering()
+		d := delivery("m-1", "answer Dana")
+		d.Device, d.Computer = &mac, c.computer
+		if err := a.deliver(t, d); err != nil {
+			t.Fatalf("Deliver: %v", err)
+		}
+		run := a.store.created[0]
+		if works := run.DeviceID != nil && *run.DeviceID == mac; works != c.works || !works && run.DeviceID != nil {
+			t.Errorf("%s: the run may work %v", name, run.DeviceID)
+		}
+		if len(a.store.windows) != c.windows || c.windows == 1 && a.store.windows[0] != (db.ShowComputerParams{RunID: run.ID, Screen: "App: Mail."}) {
+			t.Errorf("%s: it was shown %+v, want %d windows", name, a.store.windows, c.windows)
+		}
+	}
+
+	// A run that cannot be shown the window is not started: it would answer
+	// words about something it never saw.
+	a := newAnswering()
+	a.store.windowErr = errors.New("connection reset")
+	d := delivery("m-1", "answer Dana")
+	d.Device, d.Computer = &mac, &Computer{Screen: "App: Mail."}
+	if err := a.deliver(t, d); err == nil || len(a.runs.runs) != 0 {
+		t.Errorf("the window was not kept: %v, and %d runs started", err, len(a.runs.runs))
+	}
+}
+
 // A message while the run has a delegate at work goes to the delegate, which
 // reads it at its next step, not to the root that waits for it to return.
 func TestAMessageMidRunGoesToTheDelegateAtWork(t *testing.T) {

@@ -62,6 +62,8 @@ export type TraceAsk = { request: TraceRequest; decision: TraceDecision | null }
 export type Step = {
   /** The step's number as the agent counted it; null for events that came before any step. */
   number: number | null;
+  /** What it wrote for the person's computer to do, before it made its calls. */
+  computer: string[];
   calls: ToolCall[];
   usage: Tokens;
   /** The model each usage event named, in order, without repeats. */
@@ -204,7 +206,14 @@ export function groupTrace(events: readonly RunEvent[], runId?: string): Trace {
   // Usage and tool calls that arrive before any step still need a home.
   const step = (): Step => {
     if (current) return current;
-    current = { number: null, calls: [], usage: emptyTokens(), models: [], other: [] };
+    current = {
+      number: null,
+      computer: [],
+      calls: [],
+      usage: emptyTokens(),
+      models: [],
+      other: [],
+    };
     trace.items.push({ type: "step", step: current });
     return current;
   };
@@ -259,6 +268,7 @@ export function groupTrace(events: readonly RunEvent[], runId?: string): Trace {
         const n = d.step;
         current = {
           number: typeof n === "number" ? n : null,
+          computer: [],
           calls: [],
           usage: emptyTokens(),
           models: [],
@@ -416,6 +426,12 @@ export function groupTrace(events: readonly RunEvent[], runId?: string): Trace {
       case "answered":
         trace.items.push({ type: "answered", status: text(d.status) });
         break;
+      case "device": {
+        // A look is a call as well, which is shown as one.
+        const does = text(d.do);
+        if (does !== "") step().computer.push(does);
+        break;
+      }
       case "plan": {
         // Each plan replaces the last; each stays where it was kept.
         const items = planItems(d.items);

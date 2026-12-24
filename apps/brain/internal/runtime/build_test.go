@@ -48,6 +48,9 @@ type fakeStore struct {
 	// attached are the attachments of every session, newest first.
 	attached    []db.Attachment
 	attachedErr error
+	// screens are the windows that computers showed, by look and session.
+	screens   map[db.ScreenOfLookParams]string
+	screenErr error
 	// history is every session's conversation, newest first.
 	history    map[uuid.UUID][]db.ListSessionHistoryRow
 	historyErr error
@@ -155,6 +158,20 @@ func (f *fakeStore) ListSessionHistory(_ context.Context, arg db.ListSessionHist
 		}
 	}
 	return out, f.historyErr
+}
+
+// ScreenOfLook is what a window of the session said, by its look; one that is
+// not there is forgotten.
+func (f *fakeStore) ScreenOfLook(_ context.Context, arg db.ScreenOfLookParams) (*string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.screenErr != nil {
+		return nil, f.screenErr
+	}
+	if s, ok := f.screens[arg]; ok {
+		return &s, nil
+	}
+	return nil, pgx.ErrNoRows
 }
 
 func (f *fakeStore) GetAttachmentInSession(_ context.Context, arg db.GetAttachmentInSessionParams) (db.Attachment, error) {

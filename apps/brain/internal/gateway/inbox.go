@@ -48,6 +48,7 @@ type Runs interface {
 	ActiveAgentRun(ctx context.Context, arg db.ActiveAgentRunParams) (uuid.UUID, error)
 	SteerTree(ctx context.Context, arg db.SteerTreeParams) (string, error)
 	CreateChannelRun(ctx context.Context, arg db.CreateChannelRunParams) (db.Run, error)
+	ShowComputer(ctx context.Context, arg db.ShowComputerParams) error
 	BuilderCanRun(ctx context.Context, teamID uuid.UUID) (bool, error)
 	MarkMessageAsks(ctx context.Context, arg db.MarkMessageAsksParams) error
 	// MessageSpeaker is who wrote a stored message, as a run is told it.

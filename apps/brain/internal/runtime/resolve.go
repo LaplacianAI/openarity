@@ -26,6 +26,7 @@ const bytesPerRequest = 20 << 20
 
 type AttachmentReader interface {
 	GetAttachmentInSession(ctx context.Context, arg db.GetAttachmentInSessionParams) (db.Attachment, error)
+	ScreenOfLook(ctx context.Context, arg db.ScreenOfLookParams) (*string, error)
 }
 
 type sessionKey struct{}
@@ -211,10 +212,13 @@ type place struct{ msg, part int }
 // text files are still sent as their text. It copies what it changes, so the
 // caller's messages, which are the transcript, keep only the references and
 // every file. It reports how many files went as files.
+//
+// Of the windows a person's computer showed only the newest is sent: the steps
+// go by its list, and an older one would only be mistaken for it.
 func (r *resolving) resolve(ctx context.Context, req agent.Request, withFiles bool) (agent.Request, int, error) {
 	var (
-		files []place
-		refs  bool
+		files, screens []place
+		refs           bool
 	)
 	for i, m := range req.Messages {
 		for j, c := range m.Content {
@@ -225,10 +229,13 @@ func (r *resolving) resolve(ctx context.Context, req agent.Request, withFiles bo
 			case strings.HasPrefix(c.Blob.Ref, attachmentRef):
 				files = append(files, place{i, j})
 				refs = true
+			case strings.HasPrefix(c.Blob.Ref, screenRef):
+				screens = append(screens, place{i, j})
+				refs = true
 			}
 		}
 	}
-	if len(files) == 0 {
+	if len(files)+len(screens) == 0 {
 		return req, 0, nil
 	}
 	session, ok := sessionOf(ctx)
@@ -244,6 +251,16 @@ func (r *resolving) resolve(ctx context.Context, req agent.Request, withFiles bo
 			copied[p.msg] = true
 		}
 		msgs[p.msg].Content[p.part] = c
+	}
+	for k, p := range screens {
+		text := "[an earlier look at their window: a later one follows]"
+		if k == len(screens)-1 {
+			var err error
+			if text, err = r.screen(ctx, session, msgs[p.msg].Content[p.part].Blob.Ref); err != nil {
+				return req, 0, err
+			}
+		}
+		set(p, textPart(text))
 	}
 	leftOut := func(p place, name string) {
 		set(p, textPart(fmt.Sprintf("[%s: an earlier file, not sent with this request]", name)))
@@ -292,6 +309,22 @@ func (r *resolving) resolve(ctx context.Context, req agent.Request, withFiles bo
 	}
 	req.Messages = msgs
 	return req, sent, nil
+}
+
+// screen is what a window said, while the run that was shown it goes on.
+func (r *resolving) screen(ctx context.Context, session uuid.UUID, ref string) (string, error) {
+	id, err := uuid.Parse(strings.TrimPrefix(ref, screenRef))
+	if err != nil {
+		return "", fmt.Errorf("the reference %q names no look", ref)
+	}
+	switch text, err := r.store.ScreenOfLook(ctx, db.ScreenOfLookParams{ID: id, SessionID: session}); {
+	case errors.Is(err, pgx.ErrNoRows), err == nil && text == nil:
+		return "[a look at their window, which is not kept after the work it was for]", nil
+	case err != nil:
+		return "", fmt.Errorf("reading what their window said: %w", err)
+	default:
+		return *text, nil
+	}
 }
 
 // errPastBytes is a file larger than what is left of a request's bytes, so

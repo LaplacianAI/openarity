@@ -3149,8 +3149,9 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
     has registered it: a deploy or a rollback leaves nothing behind in it.
   - *The text.* Its first word is written as it comes, and then each line or
     sentence as it ends. Thoughts and half sentences are gathered as before.
-    That is a row for each full stop at most, in an address as well; a hundred
-    such answers at once cost the database less than one core.
+    That is a row for each piece that ends a line or a sentence, the full stops
+    of an address as well. A hundred such answers at once, tried with an earlier
+    build, cost the database less than one core.
   - *The stream.* It is read every 50 ms while an answer is written. Whether
     the device is still linked, and the answer still being written, is asked
     every 500 ms as before, and once more when a run ends.
@@ -3163,6 +3164,37 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   - *Turned down.* `LISTEN`/`NOTIFY` for the stream: a connection held for each
     open answer, and a tenth of a second at most to gain. All of it for every
     channel: what is posted when it is finished gains nothing by it.
+
+- **An agent works a person's computer by lines of its answer, and looks with a
+  tool.** On the team's app a run may work the app in front of its person, where
+  they let agents do that (`runs.device_id`, `runtime/computer.go`).
+  - *Steps are lines.* A tool call is known once the whole answer is written, a
+    line as it ends, so the first step is done while the rest is still to come.
+    It is an event of its own (`device`), in order with the words, and never in
+    the words that are read out.
+  - *A step starts with a mark,* made from the chat's id. A mail or a page an
+    agent reads out may say "press Delete", and nobody who wrote it knew the
+    mark. One for a chat and not for a computer: a person's computers share a
+    chat, and an agent would write the other's from its own transcript.
+  - *Each event names its computer,* as all of them follow the same chat. Only
+    that one can answer the run's look (`AnswerLook`).
+  - *The look waits inside the run,* and reads its answer every 50 ms. To park
+    the run, as `ask` does, takes a turn in the queue and a resume for each
+    look, about a second.
+  - *What a window says is in one place,* `looks`, and a trigger on `runs`
+    deletes it as the run ends, whoever ends it. A transcript and an event hold
+    a reference (`screen:`). The newest is filled in for each request, and an
+    older one reads "an earlier look": an agent would press by its numbers.
+  - *A worker that stops* leaves steps its transcript does not have, in the
+    answer it was writing. The run taken up again is told of them, and to look:
+    written once more they would be done twice.
+  - *The plain loop,* whatever the agent's pattern is. Reflection writes its
+    answer again, and ReWOO plans before it has seen what a step brought.
+  - *Not tried again by the improver,* as what the windows said is gone.
+  - *Turned down.* A tool for each step: slower by the length of the answer. The
+    window in the transcript: it would be kept with the chat for good. Leave for
+    each agent on the dashboard: the person gives it, on their computer, and an
+    admin's switch can come when one asks for it.
 
 - **A message goes to the run doing the work.** On staging on 11 Dec a
   person's messages waited behind a delegate for up to 14 minutes: a steer

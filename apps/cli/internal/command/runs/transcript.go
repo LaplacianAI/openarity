@@ -226,6 +226,8 @@ func (t *transcript) event(f frame, p payload) error {
 		t.asked(p)
 	case "answered":
 		t.answered(p)
+	case "device":
+		t.worked(p)
 	case finishedEvent, endEvent:
 	default:
 		t.block()
@@ -335,6 +337,16 @@ func (t *transcript) asked(p payload) {
 	for _, l := range answer(t.paint, p.Question) {
 		t.line(strings.TrimRight("  "+l, " "))
 	}
+}
+
+// worked is a step for the person's computer, as the agent wrote it. A look
+// there is a call as well, which has its line already.
+func (t *transcript) worked(p payload) {
+	if p.Do == "" {
+		return
+	}
+	t.block()
+	t.line(t.paint.mark("›") + " " + t.clipAfter("› ", "on the person's computer: "+cli.Line(p.Do)))
 }
 
 // answered is how a question ended. The answer itself is the person's

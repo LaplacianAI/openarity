@@ -352,6 +352,36 @@ paths:
         again under the same key: the message is stored once and started once,
         and the answer is followed from its start. A "stop" said again is for
         what was at work when it was first said, and not for what began since.
+
+        With `computer` the agent may work the computer the words are said on.
+        The app says so with each thing said, once its person allows it there.
+        The agent then writes steps between its words, and a `custom` event
+        named `device` brings each as its line ends, in order with the words:
+        `device_id`, the one computer it is for, and `do`, the step.
+
+        | `do` | What it does |
+        | --- | --- |
+        | `press 12`, `press "Reply"` | presses an item, by its number or its name |
+        | `open 12` | opens an item, such as a mail in a list |
+        | `type 14 "text"`, `type "Message" "text"` | puts text in a field, in place of what is there |
+        | `add 14 "text"` | adds text at the end of what is there |
+        | `enter 14` | presses Return in a field |
+        | `menu "View > Zoom In"` | takes a command of the app's menus |
+        | `key "cmd+f"` | presses keys |
+        | `scroll down`, `scroll up` | scrolls the window |
+        | `open "Safari"` | opens an app, or goes to it |
+        | `web "https://example.com"` | opens a web address |
+
+        A number is an item's in the newest window shown to the run. Text is
+        quoted as in JSON. An agent wrote these, so any may be nonsense, and
+        none is leave to do it: what sends, deletes or pays waits for the
+        person's yes, which the app asks for on that computer.
+
+        With `look` in place of `do` the agent waits to be told what became
+        of the steps before it: `answerLookOnDevice`, with this as `callID`.
+        Every device of the person gets these events, and each does only its
+        own. Each is done once: a client that follows an answer again passes
+        over those it did, by the events' numbers.
       security:
         - deviceKey: []
       requestBody:
@@ -455,6 +485,53 @@ paths:
         "429":
           $ref: "#/components/responses/TooManyStreams"
 
+  /device/looks/{callID}:
+    parameters:
+      - name: callID
+        in: path
+        required: true
+        description: The `look` of a `device` event.
+        schema:
+          type: string
+    post:
+      operationId: answerLookOnDevice
+      tags: [devices]
+      summary: Tell an agent what became of its steps, and show it the window
+      description: |
+        Answers a look (`sayOnDevice`) of a run at work on this computer: what
+        was done since the last one, why the steps stopped if they did, and the
+        window as it is now. The agent is told that nothing came after 30
+        seconds without a word. So while its steps go on the app says
+        `still: working` before that, as often as it takes, and `still: asking`
+        when its person is asked something there first, which gives them 5
+        minutes.
+
+        A look is answered once. The same answer sent again after a lost
+        connection is taken for given. One that comes too late for its look is
+        read with the run's next. What the window says is kept until the run
+        ends, and is then deleted; what was done stays with the run.
+      security:
+        - deviceKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LookAnswerRequest"
+      responses:
+        "204":
+          description: Taken
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/NotLinked"
+        "404":
+          description: No run at work on this computer waits for that look
+          content:
+            text/plain:
+              schema:
+                type: string
+
   /device/stop:
     post:
       operationId: stopRunOnDevice
@@ -462,7 +539,8 @@ paths:
       summary: Stop a run in the device's person's chat
       description: |
         Whichever of their devices began it. A queued or waiting run is over
-        at once; one at work is asked to stop, and ends in about a second.
+        at once; one at work is asked to stop, and ends in about a second, or
+        within 15 where a schedule or a watcher began it.
       security:
         - deviceKey: []
       requestBody:
@@ -8182,6 +8260,46 @@ components:
           type: string
           format: uuid
           description: Who it is for; left out, whoever the first words call
+        computer:
+          $ref: "#/components/schemas/AllowedComputer"
+
+    AllowedComputer:
+      type: object
+      additionalProperties: false
+      description: The computer something is said on, which the agent may work for it. Left out, it may not.
+      properties:
+        screen:
+          type: string
+          description: |
+            The window in front, as a list with a number for each item, at
+            most 64 KiB. Left out where the words are not about it: the agent
+            looks if they are. What it says is kept until the run ends, and is
+            then deleted.
+
+    LookAnswerRequest:
+      type: object
+      additionalProperties: false
+      required: [run_id]
+      properties:
+        run_id:
+          type: string
+          format: uuid
+        still:
+          type: string
+          enum: [working, asking]
+          description: Why the answer is yet to come. It is sent alone, and left out with the answer.
+        done:
+          type: array
+          maxItems: 200
+          description: What was done since the last look, a line for each step, each at most 4 KiB
+          items:
+            type: string
+        problem:
+          type: string
+          description: Why the steps stopped before the last of them, if they did, at most 4 KiB
+        screen:
+          type: [string, "null"]
+          description: The window as it is now, as in `computer`; left out when there is none to show
 
     DeviceDecisionRequest:
       type: object
@@ -9267,7 +9385,7 @@ components:
     SessionEventCustom:
       type: object
       description: |
-        The data of a `custom` frame on a session's stream. An event the catalog has no kind for, named by the kind the run recorded: `delegated`, `plan`, `wrap_up` and the like. A delegate started in the background is a `delegated` whose value has `background: true`; a reply that handed work to other agents is `handed` (`tool_call_id`, the reply's; `handed`, one for each name, with `to`, `state` (`pending` for handed over; `notified` for a person, or a bot that is no agent of the team's, whom the platform tells of the mention; `mentioned` for neither), `person` (true for one called on as a person or such a bot), `reason` (why it was only mentioned, or what may keep the answer of one notified from coming), `hop`, `limit` and `handover_id`); a parent reading its report is `reported` (`run_id`, `agent`, `call_id`); and a request a run in the background put to the person is `approval_prompted` on the top-level run (`approval_id`, `run`, `agent`, `tool`, `code`).
+        The data of a `custom` frame on a session's stream. An event the catalog has no kind for, named by the kind the run recorded: `delegated`, `plan`, `wrap_up` and the like. A delegate started in the background is a `delegated` whose value has `background: true`; a reply that handed work to other agents is `handed` (`tool_call_id`, the reply's; `handed`, one for each name, with `to`, `state` (`pending` for handed over; `notified` for a person, or a bot that is no agent of the team's, whom the platform tells of the mention; `mentioned` for neither), `person` (true for one called on as a person or such a bot), `reason` (why it was only mentioned, or what may keep the answer of one notified from coming), `hop`, `limit` and `handover_id`); a parent reading its report is `reported` (`run_id`, `agent`, `call_id`); and a request a run in the background put to the person is `approval_prompted` on the top-level run (`approval_id`, `run`, `agent`, `tool`, `code`); and what a run asks of its person's computer is `device` (`device_id`, and `do`, a step, or `look`, the call whose answer it waits for: `sayOnDevice`).
       required: [name]
       properties:
         at:
