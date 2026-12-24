@@ -228,7 +228,7 @@ last said something to, or that last asked them something or answered, if that
 was in the last five minutes. "To staging" answers the agent that asked where
 to deploy. After that it goes to one whose question still waits for the person.
 With neither, the bot without a word hears it. "Coder, stop" and nothing else
-stops the chain at work.
+stops what Coder is at work on, with the whole chain of hand-overs it is in.
 
 ### Linking a computer
 
@@ -267,11 +267,17 @@ was said on. It ends when each agent asked has finished, and any it handed the
 work to, or waits for the person: its last event is then a `custom` one named
 `over`, and a stream that ends without it broke off. An agent that works for
 another in the background asks for a yes in its own time, while the other goes
-on: the event is `approval_prompted`. What a person says next answers a question
-an agent asked them, and the stream follows that agent on.
-A name and "stop", and nothing else, stops a chain of hand-overs at work; an
-agent at work alone reads it. With nothing at work it begins nothing, also
-where an agent that has finished wrote "shall I stop?" at its end.
+on: the event is a `custom` one named `approval_prompted`. An answer with
+nothing left but such waits is over, and what comes of the yes is told by the
+agent the work is for. What a person says next answers a question an agent
+asked them, and the stream follows that agent on.
+
+A name and "stop", and nothing else, is for what that agent is at work on. The
+chain of hand-overs it is in stops, and an agent at work alone reads the word.
+With nothing of its own at work it stops the chain at work in the chat, and with
+none it begins nothing, also where an agent that has finished wrote "shall I
+stop?" at its end.
+
 Said again under the same `key`, after a lost connection, it is the same
 message, and the answer comes again from its start. A `key` is for one thing said: other words under it
 are refused with 409. A computer reads at most eight streams at once. One more

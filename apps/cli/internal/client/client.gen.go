@@ -7917,7 +7917,10 @@ type ClientInterface interface {
 	// The answer is a stream as `sayOnDevice`'s, of what the run does next.
 	// It opens with a `custom` event named `decided`: `approval_id` and
 	// `approved`. It ends at once when the run still waits, for another
-	// request or a question.
+	// request or a question. What comes of an answer to an agent at work in
+	// the background is told by the one it works for, whose run this
+	// follows. Where that one waits for the person itself the stream ends
+	// at once too, and the rest is on `streamDeviceEvents`.
 	//
 	// The same answer again is the one that was given: a client that lost
 	// its connection sends it again with the last event it saw, as
@@ -7939,7 +7942,10 @@ type ClientInterface interface {
 	// The answer is a stream as `sayOnDevice`'s, of what the run does next.
 	// It opens with a `custom` event named `decided`: `approval_id` and
 	// `approved`. It ends at once when the run still waits, for another
-	// request or a question.
+	// request or a question. What comes of an answer to an agent at work in
+	// the background is told by the one it works for, whose run this
+	// follows. Where that one waits for the person itself the stream ends
+	// at once too, and the rest is on `streamDeviceEvents`.
 	//
 	// The same answer again is the one that was given: a client that lost
 	// its connection sends it again with the last event it saw, as
@@ -8005,9 +8011,11 @@ type ClientInterface interface {
 	// answered, in the last five minutes), else for one whose question
 	// waits for them, else for the one with no word. An agent at work on
 	// something for them reads it there (`steered`). A name and "stop",
-	// and nothing else, stops the chain of hand-overs at work. With nothing
-	// at work it begins nothing, also where an agent that has finished wrote
-	// a question at its end.
+	// and nothing else, is for what that agent is at work on: the chain of
+	// hand-overs it is in stops, and a run of its own reads the word. With
+	// nothing of its own at work it is for the chain at work in the chat,
+	// and with none it begins nothing, also where an agent that has finished
+	// wrote a question at its end.
 	//
 	// The answer is a server-sent event stream in the catalog of
 	// `streamSessionEvents`. It opens with a `custom` event named
@@ -8023,9 +8031,9 @@ type ClientInterface interface {
 	// out.
 	//
 	// An agent that works for another in the background asks for a yes in
-	// its own time (`approval_prompted`), while the other goes on. The
-	// stream ends when nothing goes on any more but such a wait, as it does
-	// for any request.
+	// its own time, in a `custom` event named `approval_prompted`, while the
+	// other goes on. The stream ends when such waits are all that is left,
+	// and the person was asked about each.
 	//
 	// A stream may begin in the middle of a run, whose first event said
 	// whose it is. So where any run was at work, `custom` named `at_work`
@@ -8056,9 +8064,11 @@ type ClientInterface interface {
 	// answered, in the last five minutes), else for one whose question
 	// waits for them, else for the one with no word. An agent at work on
 	// something for them reads it there (`steered`). A name and "stop",
-	// and nothing else, stops the chain of hand-overs at work. With nothing
-	// at work it begins nothing, also where an agent that has finished wrote
-	// a question at its end.
+	// and nothing else, is for what that agent is at work on: the chain of
+	// hand-overs it is in stops, and a run of its own reads the word. With
+	// nothing of its own at work it is for the chain at work in the chat,
+	// and with none it begins nothing, also where an agent that has finished
+	// wrote a question at its end.
 	//
 	// The answer is a server-sent event stream in the catalog of
 	// `streamSessionEvents`. It opens with a `custom` event named
@@ -8074,9 +8084,9 @@ type ClientInterface interface {
 	// out.
 	//
 	// An agent that works for another in the background asks for a yes in
-	// its own time (`approval_prompted`), while the other goes on. The
-	// stream ends when nothing goes on any more but such a wait, as it does
-	// for any request.
+	// its own time, in a `custom` event named `approval_prompted`, while the
+	// other goes on. The stream ends when such waits are all that is left,
+	// and the person was asked about each.
 	//
 	// A stream may begin in the middle of a run, whose first event said
 	// whose it is. So where any run was at work, `custom` named `at_work`
@@ -11234,7 +11244,10 @@ func (c *Client) GetOwnDevice(ctx context.Context, reqEditors ...RequestEditorFn
 // The answer is a stream as `sayOnDevice`'s, of what the run does next.
 // It opens with a `custom` event named `decided`: `approval_id` and
 // `approved`. It ends at once when the run still waits, for another
-// request or a question.
+// request or a question. What comes of an answer to an agent at work in
+// the background is told by the one it works for, whose run this
+// follows. Where that one waits for the person itself the stream ends
+// at once too, and the rest is on `streamDeviceEvents`.
 //
 // The same answer again is the one that was given: a client that lost
 // its connection sends it again with the last event it saw, as
@@ -11266,7 +11279,10 @@ func (c *Client) AnswerApprovalOnDeviceWithBody(ctx context.Context, approvalID 
 // The answer is a stream as `sayOnDevice`'s, of what the run does next.
 // It opens with a `custom` event named `decided`: `approval_id` and
 // `approved`. It ends at once when the run still waits, for another
-// request or a question.
+// request or a question. What comes of an answer to an agent at work in
+// the background is told by the one it works for, whose run this
+// follows. Where that one waits for the person itself the stream ends
+// at once too, and the rest is on `streamDeviceEvents`.
 //
 // The same answer again is the one that was given: a client that lost
 // its connection sends it again with the last event it saw, as
@@ -11372,9 +11388,11 @@ func (c *Client) StreamDeviceEvents(ctx context.Context, params *StreamDeviceEve
 // answered, in the last five minutes), else for one whose question
 // waits for them, else for the one with no word. An agent at work on
 // something for them reads it there (`steered`). A name and "stop",
-// and nothing else, stops the chain of hand-overs at work. With nothing
-// at work it begins nothing, also where an agent that has finished wrote
-// a question at its end.
+// and nothing else, is for what that agent is at work on: the chain of
+// hand-overs it is in stops, and a run of its own reads the word. With
+// nothing of its own at work it is for the chain at work in the chat,
+// and with none it begins nothing, also where an agent that has finished
+// wrote a question at its end.
 //
 // The answer is a server-sent event stream in the catalog of
 // `streamSessionEvents`. It opens with a `custom` event named
@@ -11390,9 +11408,9 @@ func (c *Client) StreamDeviceEvents(ctx context.Context, params *StreamDeviceEve
 // out.
 //
 // An agent that works for another in the background asks for a yes in
-// its own time (`approval_prompted`), while the other goes on. The
-// stream ends when nothing goes on any more but such a wait, as it does
-// for any request.
+// its own time, in a `custom` event named `approval_prompted`, while the
+// other goes on. The stream ends when such waits are all that is left,
+// and the person was asked about each.
 //
 // A stream may begin in the middle of a run, whose first event said
 // whose it is. So where any run was at work, `custom` named `at_work`
@@ -11433,9 +11451,11 @@ func (c *Client) SayOnDeviceWithBody(ctx context.Context, contentType string, bo
 // answered, in the last five minutes), else for one whose question
 // waits for them, else for the one with no word. An agent at work on
 // something for them reads it there (`steered`). A name and "stop",
-// and nothing else, stops the chain of hand-overs at work. With nothing
-// at work it begins nothing, also where an agent that has finished wrote
-// a question at its end.
+// and nothing else, is for what that agent is at work on: the chain of
+// hand-overs it is in stops, and a run of its own reads the word. With
+// nothing of its own at work it is for the chain at work in the chat,
+// and with none it begins nothing, also where an agent that has finished
+// wrote a question at its end.
 //
 // The answer is a server-sent event stream in the catalog of
 // `streamSessionEvents`. It opens with a `custom` event named
@@ -11451,9 +11471,9 @@ func (c *Client) SayOnDeviceWithBody(ctx context.Context, contentType string, bo
 // out.
 //
 // An agent that works for another in the background asks for a yes in
-// its own time (`approval_prompted`), while the other goes on. The
-// stream ends when nothing goes on any more but such a wait, as it does
-// for any request.
+// its own time, in a `custom` event named `approval_prompted`, while the
+// other goes on. The stream ends when such waits are all that is left,
+// and the person was asked about each.
 //
 // A stream may begin in the middle of a run, whose first event said
 // whose it is. So where any run was at work, `custom` named `at_work`
@@ -24800,7 +24820,10 @@ type ClientWithResponsesInterface interface {
 	// The answer is a stream as `sayOnDevice`'s, of what the run does next.
 	// It opens with a `custom` event named `decided`: `approval_id` and
 	// `approved`. It ends at once when the run still waits, for another
-	// request or a question.
+	// request or a question. What comes of an answer to an agent at work in
+	// the background is told by the one it works for, whose run this
+	// follows. Where that one waits for the person itself the stream ends
+	// at once too, and the rest is on `streamDeviceEvents`.
 	//
 	// The same answer again is the one that was given: a client that lost
 	// its connection sends it again with the last event it saw, as
@@ -24822,7 +24845,10 @@ type ClientWithResponsesInterface interface {
 	// The answer is a stream as `sayOnDevice`'s, of what the run does next.
 	// It opens with a `custom` event named `decided`: `approval_id` and
 	// `approved`. It ends at once when the run still waits, for another
-	// request or a question.
+	// request or a question. What comes of an answer to an agent at work in
+	// the background is told by the one it works for, whose run this
+	// follows. Where that one waits for the person itself the stream ends
+	// at once too, and the rest is on `streamDeviceEvents`.
 	//
 	// The same answer again is the one that was given: a client that lost
 	// its connection sends it again with the last event it saw, as
@@ -24890,9 +24916,11 @@ type ClientWithResponsesInterface interface {
 	// answered, in the last five minutes), else for one whose question
 	// waits for them, else for the one with no word. An agent at work on
 	// something for them reads it there (`steered`). A name and "stop",
-	// and nothing else, stops the chain of hand-overs at work. With nothing
-	// at work it begins nothing, also where an agent that has finished wrote
-	// a question at its end.
+	// and nothing else, is for what that agent is at work on: the chain of
+	// hand-overs it is in stops, and a run of its own reads the word. With
+	// nothing of its own at work it is for the chain at work in the chat,
+	// and with none it begins nothing, also where an agent that has finished
+	// wrote a question at its end.
 	//
 	// The answer is a server-sent event stream in the catalog of
 	// `streamSessionEvents`. It opens with a `custom` event named
@@ -24908,9 +24936,9 @@ type ClientWithResponsesInterface interface {
 	// out.
 	//
 	// An agent that works for another in the background asks for a yes in
-	// its own time (`approval_prompted`), while the other goes on. The
-	// stream ends when nothing goes on any more but such a wait, as it does
-	// for any request.
+	// its own time, in a `custom` event named `approval_prompted`, while the
+	// other goes on. The stream ends when such waits are all that is left,
+	// and the person was asked about each.
 	//
 	// A stream may begin in the middle of a run, whose first event said
 	// whose it is. So where any run was at work, `custom` named `at_work`
@@ -24941,9 +24969,11 @@ type ClientWithResponsesInterface interface {
 	// answered, in the last five minutes), else for one whose question
 	// waits for them, else for the one with no word. An agent at work on
 	// something for them reads it there (`steered`). A name and "stop",
-	// and nothing else, stops the chain of hand-overs at work. With nothing
-	// at work it begins nothing, also where an agent that has finished wrote
-	// a question at its end.
+	// and nothing else, is for what that agent is at work on: the chain of
+	// hand-overs it is in stops, and a run of its own reads the word. With
+	// nothing of its own at work it is for the chain at work in the chat,
+	// and with none it begins nothing, also where an agent that has finished
+	// wrote a question at its end.
 	//
 	// The answer is a server-sent event stream in the catalog of
 	// `streamSessionEvents`. It opens with a `custom` event named
@@ -24959,9 +24989,9 @@ type ClientWithResponsesInterface interface {
 	// out.
 	//
 	// An agent that works for another in the background asks for a yes in
-	// its own time (`approval_prompted`), while the other goes on. The
-	// stream ends when nothing goes on any more but such a wait, as it does
-	// for any request.
+	// its own time, in a `custom` event named `approval_prompted`, while the
+	// other goes on. The stream ends when such waits are all that is left,
+	// and the person was asked about each.
 	//
 	// A stream may begin in the middle of a run, whose first event said
 	// whose it is. So where any run was at work, `custom` named `at_work`
@@ -35573,7 +35603,10 @@ func (c *ClientWithResponses) GetOwnDeviceWithResponse(ctx context.Context, reqE
 // The answer is a stream as `sayOnDevice`'s, of what the run does next.
 // It opens with a `custom` event named `decided`: `approval_id` and
 // `approved`. It ends at once when the run still waits, for another
-// request or a question.
+// request or a question. What comes of an answer to an agent at work in
+// the background is told by the one it works for, whose run this
+// follows. Where that one waits for the person itself the stream ends
+// at once too, and the rest is on `streamDeviceEvents`.
 //
 // The same answer again is the one that was given: a client that lost
 // its connection sends it again with the last event it saw, as
@@ -35601,7 +35634,10 @@ func (c *ClientWithResponses) AnswerApprovalOnDeviceWithBodyWithResponse(ctx con
 // The answer is a stream as `sayOnDevice`'s, of what the run does next.
 // It opens with a `custom` event named `decided`: `approval_id` and
 // `approved`. It ends at once when the run still waits, for another
-// request or a question.
+// request or a question. What comes of an answer to an agent at work in
+// the background is told by the one it works for, whose run this
+// follows. Where that one waits for the person itself the stream ends
+// at once too, and the rest is on `streamDeviceEvents`.
 //
 // The same answer again is the one that was given: a client that lost
 // its connection sends it again with the last event it saw, as
@@ -35693,9 +35729,11 @@ func (c *ClientWithResponses) StreamDeviceEventsWithResponse(ctx context.Context
 // answered, in the last five minutes), else for one whose question
 // waits for them, else for the one with no word. An agent at work on
 // something for them reads it there (`steered`). A name and "stop",
-// and nothing else, stops the chain of hand-overs at work. With nothing
-// at work it begins nothing, also where an agent that has finished wrote
-// a question at its end.
+// and nothing else, is for what that agent is at work on: the chain of
+// hand-overs it is in stops, and a run of its own reads the word. With
+// nothing of its own at work it is for the chain at work in the chat,
+// and with none it begins nothing, also where an agent that has finished
+// wrote a question at its end.
 //
 // The answer is a server-sent event stream in the catalog of
 // `streamSessionEvents`. It opens with a `custom` event named
@@ -35711,9 +35749,9 @@ func (c *ClientWithResponses) StreamDeviceEventsWithResponse(ctx context.Context
 // out.
 //
 // An agent that works for another in the background asks for a yes in
-// its own time (`approval_prompted`), while the other goes on. The
-// stream ends when nothing goes on any more but such a wait, as it does
-// for any request.
+// its own time, in a `custom` event named `approval_prompted`, while the
+// other goes on. The stream ends when such waits are all that is left,
+// and the person was asked about each.
 //
 // A stream may begin in the middle of a run, whose first event said
 // whose it is. So where any run was at work, `custom` named `at_work`
@@ -35750,9 +35788,11 @@ func (c *ClientWithResponses) SayOnDeviceWithBodyWithResponse(ctx context.Contex
 // answered, in the last five minutes), else for one whose question
 // waits for them, else for the one with no word. An agent at work on
 // something for them reads it there (`steered`). A name and "stop",
-// and nothing else, stops the chain of hand-overs at work. With nothing
-// at work it begins nothing, also where an agent that has finished wrote
-// a question at its end.
+// and nothing else, is for what that agent is at work on: the chain of
+// hand-overs it is in stops, and a run of its own reads the word. With
+// nothing of its own at work it is for the chain at work in the chat,
+// and with none it begins nothing, also where an agent that has finished
+// wrote a question at its end.
 //
 // The answer is a server-sent event stream in the catalog of
 // `streamSessionEvents`. It opens with a `custom` event named
@@ -35768,9 +35808,9 @@ func (c *ClientWithResponses) SayOnDeviceWithBodyWithResponse(ctx context.Contex
 // out.
 //
 // An agent that works for another in the background asks for a yes in
-// its own time (`approval_prompted`), while the other goes on. The
-// stream ends when nothing goes on any more but such a wait, as it does
-// for any request.
+// its own time, in a `custom` event named `approval_prompted`, while the
+// other goes on. The stream ends when such waits are all that is left,
+// and the person was asked about each.
 //
 // A stream may begin in the middle of a run, whose first event said
 // whose it is. So where any run was at work, `custom` named `at_work`

@@ -956,40 +956,106 @@ func TestAnAnswerADelegateTookIsItsRootsToFinish(t *testing.T) {
 
 // A delegate in the background asks for a yes under its own run, and waits for
 // it there while its root goes on. What comes of the yes is the root's to say,
-// so an answer to it is not over as soon as it is given.
+// so an answer to it is not over as soon as it is given. It is once nothing goes
+// on beneath the root but by a yes, and each run is looked at for itself: of
+// two in one tree the first may wait while the second works.
 func TestAnAnswerToADelegateInTheBackgroundIsItsRootsToFinish(t *testing.T) {
 	t.Parallel()
 
 	a := newApp(t, queryStore(t), "background")
 	m, root := a.asks(t, a.person, nil, "ship it")
-	child := mustStartChild(t, a.s, root, mustCreateAgent(t, a.s, a.team, "shipper").ID, "c1")
-	exec(t, a.s, `UPDATE runs SET background = true WHERE id = $1`, child.ID)
-	request := mustAsk(t, a.s, asking(runFixture{team: a.team}, child.ID, child.ID, "call-1", "7K2F"))
-	exec(t, a.s, `UPDATE runs SET status = 'waiting', waiting_since = now(), waiting_for = 'delegates' WHERE id = $1`, root.ID)
+	begins := func(parent db.Run, agent, call string, background bool) db.Run {
+		t.Helper()
+		run := mustStartChild(t, a.s, parent, mustCreateAgent(t, a.s, a.team, agent).ID, call)
+		exec(t, a.s, `UPDATE runs SET background = $2 WHERE id = $1`, run.ID, background)
+		return run
+	}
+	asks := func(run, under db.Run, code string) db.Approval {
+		t.Helper()
+		return mustAsk(t, a.s, asking(runFixture{team: a.team}, run.ID, under.ID, "call-"+code, code))
+	}
+	reads := func(asked db.Approval) { // the person can read it from here on
+		t.Helper()
+		if _, err := a.s.AppendBrainRunEvent(t.Context(), db.AppendBrainRunEventParams{
+			RunID: root.ID, Kind: "approval_prompted", Payload: []byte(`{"approval_id": "` + asked.ID.String() + `"}`),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	told := func(asked db.Approval) { // the run has acted on the answer
+		t.Helper()
+		if err := a.s.MarkApprovalsTold(t.Context(), []uuid.UUID{asked.ID}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reported := func(run db.Run) {
+		t.Helper()
+		exec(t, a.s, `UPDATE runs SET told_at = now() WHERE id = $1`, run.ID)
+	}
+	parked := func() {
+		t.Helper()
+		exec(t, a.s, `UPDATE runs SET status = 'waiting', worker = NULL, heartbeat_at = NULL, waiting_since = now(), waiting_for = 'delegates' WHERE id = $1`, root.ID)
+	}
+
+	shipper := begins(root, "shipper", "c1", true)
+	ship := asks(shipper, shipper, "7K2F")
+	parked()
 	still := func(when string, want bool) {
 		t.Helper()
-		for by, arg := range map[string]db.StillAnsweringParams{"the request": {RunID: &request.RootRunID}, "the words": {MessageID: &m}} {
+		for by, arg := range map[string]db.StillAnsweringParams{"the request": {RunID: &ship.RootRunID}, "the words": {MessageID: &m}} {
 			if yes, err := a.s.StillAnswering(t.Context(), arg); err != nil || yes != want {
 				t.Errorf("%s, by %s: answering %v, %v; want %v", when, by, yes, err, want)
 			}
 		}
 	}
+	still("while it asks, and the person cannot read it yet", true)
+	reads(ship)
 	still("while it waits for the yes, and its root for it", false)
-	below := mustStartChild(t, a.s, child, mustCreateAgent(t, a.s, a.team, "packer").ID, "c3")
-	still("while it is one of its own delegates that waits, under its run", false)
-	settle(t, a.s, below.ID)
+	exec(t, a.s, `UPDATE approvals SET expires_at = now() - interval '1 second' WHERE id = $1`, ship.ID)
+	still("once its time is over, which it is yet to be told", true)
+	exec(t, a.s, `UPDATE approvals SET expires_at = now() + interval '1 hour' WHERE id = $1`, ship.ID)
+
 	exec(t, a.s, `UPDATE runs SET status = 'running', worker = 'w1', heartbeat_at = now(), waiting_since = NULL, waiting_for = NULL WHERE id = $1`, root.ID)
 	still("while its root writes on", true)
-	exec(t, a.s, `UPDATE runs SET status = 'waiting', worker = NULL, heartbeat_at = NULL, waiting_since = now(), waiting_for = 'delegates' WHERE id = $1`, root.ID)
-	other := mustStartChild(t, a.s, root, mustCreateAgent(t, a.s, a.team, "clerk").ID, "c2")
-	exec(t, a.s, `UPDATE runs SET background = true WHERE id = $1`, other.ID)
-	still("while another delegate works", true)
-	settle(t, a.s, other.ID)
-	still("once that one is done", false)
-	exec(t, a.s, `UPDATE approvals SET status = 'approved', decided_by = $2, decided_via = 'channel', decided_at = now() WHERE id = $1`, request.ID, a.person)
-	still("once the yes is given", true)
-	settle(t, a.s, child.ID)
-	still("once it is done, and its root is not", true)
+	parked()
+
+	packer := begins(shipper, "packer", "c2", false)
+	still("while a delegate of its own works beside the wait", true)
+	pack := asks(packer, shipper, "8M3G")
+	still("while that one asks as well, and they cannot read that yet", true)
+	reads(pack)
+	still("while both wait", false)
+	approve(t, a.s, ship)
+	still("once one of the two has its yes", true)
+	told(ship)
+	still("once that is done, and it waits for its delegate alone", false)
+	approve(t, a.s, pack)
+	told(pack)
+	still("once the delegate goes on", true)
+	settle(t, a.s, packer.ID)
+	still("once it goes on by itself", true)
+
+	sign := asks(shipper, shipper, "9N4H")
+	reads(sign)
+	clerk := begins(root, "clerk", "c3", true)
+	still("while another delegate of the root works", true)
+	reads(asks(clerk, clerk, "3Q6K")) // left open by a worker that was lost
+	settle(t, a.s, clerk.ID)
+	still("once that one is done, and its report is not read", true)
+	reported(clerk)
+	still("once it is", false)
+	if n, err := a.s.CancelPendingApproval(t.Context(), sign.ID, a.team); err != nil || n != 1 {
+		t.Fatalf("CancelPendingApproval = %d, %v", n, err)
+	}
+	seal := asks(shipper, shipper, "2P5J")
+	reads(seal)
+	still("while it waits again, and an earlier request was taken back", false)
+
+	approve(t, a.s, seal)
+	told(seal)
+	settle(t, a.s, shipper.ID)
+	reported(shipper)
+	still("once all are done, and their root is not", true)
 	settle(t, a.s, root.ID)
 	still("once its root is done", false)
 }

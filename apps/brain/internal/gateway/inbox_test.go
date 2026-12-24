@@ -107,9 +107,10 @@ type inboxStore struct {
 	userGone bool
 	trail    []string
 
-	// atWork is that whoever a stop is to was at work when it was said;
-	// whenSaid, each time it is asked.
+	// atWork is that whoever a stop is to was at work when it was said, and
+	// theirs the chain they were in; whenSaid, each time it is asked.
 	atWork      bool
+	theirs      *uuid.UUID
 	whenSaid    []db.AtWorkWhenSaidParams
 	whenSaidErr error
 
@@ -411,9 +412,15 @@ func (f *inboxStore) ChainTookMessage(_ context.Context, arg db.ChainTookMessage
 }
 
 // AtWorkWhenSaid is set by a test: the SQL is tried in cmd/brain.
-func (f *inboxStore) AtWorkWhenSaid(_ context.Context, arg db.AtWorkWhenSaidParams) (bool, error) {
+func (f *inboxStore) AtWorkWhenSaid(_ context.Context, arg db.AtWorkWhenSaidParams) (*uuid.UUID, error) {
 	f.whenSaid = append(f.whenSaid, arg)
-	return f.atWork, f.whenSaidErr
+	switch {
+	case f.whenSaidErr != nil:
+		return nil, f.whenSaidErr
+	case !f.atWork:
+		return nil, pgx.ErrNoRows
+	}
+	return f.theirs, nil
 }
 
 func (f *inboxStore) ConsumeMessages(_ context.Context, arg db.ConsumeMessagesParams) (int64, error) {

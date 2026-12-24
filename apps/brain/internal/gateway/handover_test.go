@@ -259,6 +259,49 @@ func TestAChainsBudgetFitsItsColumn(t *testing.T) {
 	}
 }
 
+// Two agents may be at work in one chat, one of them alone. Said aloud, a "stop"
+// goes to one of them, and is for what that one is at work on: the other's
+// chain, the newest here, goes on. One that is at work on nothing was called by
+// someone who sees the chain at work, or called nobody.
+func TestAStopSaidToOneIsForWhatThatOneIsAtWorkOn(t *testing.T) {
+	t.Parallel()
+
+	theirs, newest := uuid.New(), uuid.New()
+	for _, c := range []struct {
+		name   string
+		called []string
+		atWork bool
+		theirs *uuid.UUID
+		stops  []uuid.UUID
+		steers int
+	}{
+		{"at work in a chain", []string{"Coder"}, true, &theirs, []uuid.UUID{theirs}, 0},
+		{"at work alone", []string{"Coder"}, true, nil, nil, 1},
+		{"at work on nothing", []string{"Coder"}, false, nil, []uuid.UUID{newest}, 0},
+		{"typed", nil, true, nil, []uuid.UUID{newest}, 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			a, st := newAnswering(), &stopper{}
+			a.inbox.StoppingChains(st)
+			if err := a.deliver(t, delivery("m-1", "find the unpaid invoices")); err != nil {
+				t.Fatal(err)
+			}
+			session := a.store.created[0].SessionID
+			a.store.chains = map[uuid.UUID]db.Chain{session: {ID: newest, SessionID: session}}
+			a.store.atWork, a.store.theirs = c.atWork, c.theirs
+			stop := delivery("m-2", "stop")
+			stop.Called = c.called
+			if err := a.deliver(t, stop); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(st.ids, c.stops) || len(a.store.steers) != c.steers || len(a.store.created) != 1 {
+				t.Errorf("it stopped %v, steered %d and began %d; want %v, %d and none", st.ids, len(a.store.steers), len(a.store.created)-1, c.stops, c.steers)
+			}
+		})
+	}
+}
+
 // A chat's stop that fell short is logged for what it was: part-way, which
 // a stop sent again finishes; untold, which it cannot; any other failure;
 // and nothing for a chain found idle.

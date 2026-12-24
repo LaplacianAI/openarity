@@ -741,7 +741,11 @@ every channel has.
   last event is written with its end, so all of it is in what is read next.
   Judging by the events alone was tried, and ended a stream right after an
   approval, before the run had gone on. The runs of a chain count as one
-  answer.
+  answer. One whose agent waits for those it set to work in the background is
+  over once only the person can move them, which is judged run by run: a request
+  that stood for its whole tree ended an answer while a second agent worked
+  beside it. It counts once its prompt is written. An answer that ended before
+  that would leave them with nothing to say yes to.
 - **A device's streams say who was at work when they began** (`at_work`). A
   run's first event says whose it is and whether it does a part for another,
   and a stream that begins in the middle of the run has not got it: an app
@@ -786,10 +790,14 @@ every channel has.
 - **"Hey Coder, stop" is a stop.** On other channels a name in a message has a
   mark on it, and the rule for "stop" and nothing else passes over it. Said
   aloud it has none, so a device's words come with the names of all they call
-  (`Delivery.Called`), and beside a name may stand what people say with one. As
-  anywhere it stops the chain at work, and an agent at work alone reads it. One
-  with nothing at work begins nothing for it: "Coder and Helper, stop" may find
-  all of it stopped by the time Helper is told.
+  (`Delivery.Called`), and beside a name may stand what people say with one. It
+  is for what the one it names is at work on (`toStop`): their chain stops, and
+  a run of their own reads the word. The chat's newest chain, which a typed one
+  stops, may be another agent's: a person has one chat with them all, and
+  "Research, stop" stopped what Coder had handed on. It is stopped where the one
+  named has nothing at work, as "stop" with no name is said by someone who sees
+  it going on. With nothing at work it begins nothing: "Coder and Helper, stop"
+  may find all of it stopped by the time Helper is told.
 - **The same answer again is theirs wherever they gave it first.** A yes on the
   dashboard and then one on the computer is one yes, and the computer gets what
   follows. Another answer, or someone else's, is still refused with 409.

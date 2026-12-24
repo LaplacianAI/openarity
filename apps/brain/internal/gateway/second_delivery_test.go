@@ -5,8 +5,6 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-
-	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
 // botsOf is one channel seen through two of its bots, each speaking for an
@@ -270,8 +268,8 @@ func TestAStopSaidAgainIsForWhatWasAtWorkWhenItWasSaid(t *testing.T) {
 			inbox := inboxFor(store)
 			stop := delivery("m-1", "Coder, stop")
 			stop.Called = []string{"Coder"}
-			if first, err := inbox.DeliverOne(t.Context(), a, stop); err != nil || first.Unanswered != nothingToStop || len(store.whenSaid) != 0 {
-				t.Fatalf("first: %+v (%v), asked of what was at work %d times", first, err, len(store.whenSaid))
+			if first, err := inbox.DeliverOne(t.Context(), a, stop); err != nil || first.Unanswered != nothingToStop {
+				t.Fatalf("first: %+v (%v)", first, err)
 			}
 			if _, err := inbox.DeliverOne(t.Context(), a, delivery("m-2", "Coder, find the invoices")); err != nil {
 				t.Fatal(err)
@@ -285,9 +283,10 @@ func TestAStopSaidAgainIsForWhatWasAtWorkWhenItWasSaid(t *testing.T) {
 				t.Errorf("again: %+v (%v), %d steers, %d asks, %d runs; want %q, %d, %d, the one run", again, err,
 					len(store.steers)-steered, len(store.asked)-asked, len(store.created), c.why, c.steers, c.asked)
 			}
-			want := db.AtWorkWhenSaidParams{MessageID: store.ids[a.ID.String()+"/m-1"], AgentID: a.AgentID}
-			if len(store.whenSaid) != 1 || store.whenSaid[0].MessageID != want.MessageID || *store.whenSaid[0].AgentID != *want.AgentID || store.whenSaid[0].Builder {
-				t.Errorf("asked %+v, want of the first message and this agent", store.whenSaid)
+			for _, asked := range store.whenSaid {
+				if asked.MessageID != store.ids[a.ID.String()+"/m-1"] || *asked.AgentID != *a.AgentID || asked.Builder {
+					t.Errorf("asked %+v, want of the first message and this agent", asked)
+				}
 			}
 		})
 	}
@@ -300,8 +299,11 @@ func TestAStopSaidAgainIsForWhatWasAtWorkWhenItWasSaid(t *testing.T) {
 		t.Fatal(err)
 	}
 	store.whenSaidErr = errors.New("the database went away")
-	if _, err := inboxFor(store).DeliverOne(t.Context(), a, stop); !errors.Is(err, store.whenSaidErr) {
-		t.Errorf("a store that fails: %v, want it told", err)
+	for _, id := range []string{"m-1", "m-2"} { // said again, and for the first time
+		stop.ExternalID = id
+		if _, err := inboxFor(store).DeliverOne(t.Context(), a, stop); !errors.Is(err, store.whenSaidErr) {
+			t.Errorf("%s, with a store that fails: %v, want it told", id, err)
+		}
 	}
 }
 

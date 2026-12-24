@@ -117,9 +117,11 @@ SELECT EXISTS (
     WHERE a.message_id = sqlc.arg('message_id')::uuid AND r.chain_id = sqlc.arg('chain_id')::uuid
 )::bool AS took;
 
--- Whether whoever a message is to was at work when it was said, and that work
--- still goes on: with them, or with an agent of the chain they are in. For a
--- "stop" that is sent again: what began since is not what it was about.
+-- What whoever a message is to was at work on when it was said, and that goes
+-- on still, for a "stop": the chain their run is in, or NULL for a run with
+-- none; where they are done, a chain they did a part of. The newest of these,
+-- which is the run they have at work, if any. What began since is not what a
+-- stop sent again was about. No row: nothing.
 -- name: AtWorkWhenSaid :one
 WITH said AS (
     SELECT session_id, received_at,
@@ -132,11 +134,11 @@ WITH said AS (
     SELECT NULL, h.chain_id FROM said JOIN handovers h ON h.session_id = said.session_id
     WHERE h.state = 'pending'
 )
-SELECT EXISTS (
-    SELECT 1 FROM said CROSS JOIN work
-    JOIN runs r ON (r.id = work.id OR r.chain_id = work.chain_id) AND r.parent_run_id IS NULL
-    WHERE r.transcript = said.transcript AND r.created_at <= said.received_at
-)::bool AS at_work;
+SELECT work.chain_id FROM said CROSS JOIN work
+JOIN runs r ON (r.id = work.id OR r.chain_id = work.chain_id) AND r.parent_run_id IS NULL
+WHERE r.transcript = said.transcript AND r.created_at <= said.received_at
+ORDER BY r.created_at DESC
+LIMIT 1;
 
 -- A typed message the brain read as an answer to a request: kept, so a
 -- notice can answer it, and out of the conversation as a tap is.

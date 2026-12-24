@@ -816,9 +816,17 @@ WITH took AS (
     WHERE r.session_id IN (SELECT session_id FROM took) AND r.parent_run_id IS NULL
       AND r.status IN ('queued', 'running', 'waiting')
       AND NOT (r.status = 'waiting' AND r.waiting_for IN ('approval', 'question'))
-      AND NOT (r.status = 'waiting' AND r.waiting_for = 'delegates' AND coalesce((
-          SELECT bool_and(EXISTS (SELECT 1 FROM approvals a WHERE a.root_run_id = d.id AND a.status = 'pending'))
-          FROM runs d WHERE d.root_run_id = r.id AND d.background AND d.status IN ('queued', 'running', 'waiting')), false))
+      AND NOT (r.status = 'waiting' AND r.waiting_for = 'delegates' AND (
+          SELECT bool_and(d.finished_at IS NULL
+              AND (EXISTS (SELECT 1 FROM approvals a WHERE a.run_id = d.id AND a.status = 'pending')
+                OR EXISTS (SELECT 1 FROM runs c WHERE c.parent_run_id = d.id AND c.finished_at IS NULL))
+              AND NOT EXISTS (
+                  SELECT 1 FROM approvals a WHERE a.run_id = d.id AND a.told_at IS NULL AND a.status <> 'cancelled'
+                    AND NOT (a.status = 'pending' AND a.expires_at > now() AND EXISTS (
+                        SELECT 1 FROM run_events e WHERE e.run_id = r.id AND e.kind = 'approval_prompted'
+                          AND e.payload ->> 'approval_id' = a.id::text))))
+          FROM runs d WHERE d.root_run_id = r.id
+            AND (d.finished_at IS NULL OR (d.background AND d.told_at IS NULL))))
     UNION
     SELECT f.root_run_id FROM handovers h JOIN runs f ON f.id = h.from_run_id
     WHERE h.session_id IN (SELECT session_id FROM took) AND h.state = 'pending'
@@ -837,11 +845,16 @@ type StillAnsweringParams struct {
 // Whether an answer is still being written: by whoever a message asks (who
 // has not taken it, or is at work on it), or by a run. A run is at work until
 // it is over or stops for a person, who then has the word; one that waits for
-// room, or for its own delegates, goes on by itself, unless each of those at
-// work in the background waits for a yes itself. A delegate that took the
-// message, or that asked for a yes under its own run as one in the background
-// does, is its root's work. One that handed its work on is answered by
-// whoever has it now, so every run of the chat that carries it on counts
+// room, or for its own delegates, goes on by itself, unless nothing in its tree
+// goes on before the person says so. That is judged run by run, as one may work
+// while another beside it waits: each run not over waits for a delegate of its
+// own, or for a yes the person was asked for (approval_prompted), with no answer
+// it has yet to act on; and none is done with a report its root has yet to read.
+// A call a run makes beside the one that waits is not looked at: what comes of
+// it is not told before the yes either. A delegate that took
+// the message, or that asked for a yes under its own run as one in the
+// background does, is its root's work. One that handed its work on is answered
+// by whoever has it now, so every run of the chat that carries it on counts
 // (came_of), and a hand-over on its way. Asked before each read of a stream,
 // so the runs are found by their chat, never by a scan.
 func (q *Queries) StillAnswering(ctx context.Context, arg StillAnsweringParams) (bool, error) {

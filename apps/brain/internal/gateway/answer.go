@@ -72,17 +72,17 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 		// "stop" to a bot of a chat whose chain is at work stops the chain,
 		// from someone who may start runs; with no chain it is a message.
 		if stop = isStop(m.Text, ch.TriggerWord, m.Called); stop {
-			switch chain, err := q.ActiveSessionChain(ctx, s.ID); {
-			case err == nil:
-				if err := stopTaken(ctx, q, ch, s, messageID, chain.ID); err != nil {
+			switch chain, err := toStop(ctx, c); {
+			case err != nil && !errors.Is(err, pgx.ErrNoRows):
+				return outcome{}, err
+			case chain != nil:
+				if err := stopTaken(ctx, q, ch, s, messageID, *chain); err != nil {
 					return outcome{}, err
 				}
 				return outcome{
-					stopChain: &chain.ID, stopBy: m.UserID, stopWho: CleanName(m.Author.DisplayName),
+					stopChain: chain, stopBy: m.UserID, stopWho: CleanName(m.Author.DisplayName),
 					unanswered: "it asked the chain at work in this chat to stop",
 				}, nil
-			case !errors.Is(err, pgx.ErrNoRows):
-				return outcome{}, fmt.Errorf("the chain at work in session %s: %w", s.ID, err)
 			}
 		}
 	}
@@ -170,6 +170,35 @@ func taken(ctx context.Context, q Queries, ch Channel, s db.Session, messageID, 
 		return fmt.Errorf("note that run %s has message %s: %w", run, messageID, err)
 	}
 	return nil
+}
+
+// toStop is the chain a "stop" stops: nil is none, and its answerer's run, if
+// one is at work, reads the word. Said aloud it is for what whoever it goes to
+// is at work on, as another agent's chain may be at work beside them; with
+// nothing of theirs, and typed, it is for the chain at work in the chat.
+func toStop(ctx context.Context, c chat) (*uuid.UUID, error) {
+	if len(c.m.Called) > 0 {
+		if chain, err := atWorkWhenSaid(ctx, c, c.message); !errors.Is(err, pgx.ErrNoRows) {
+			return chain, err
+		}
+	}
+	chain, err := c.q.ActiveSessionChain(ctx, c.s.ID)
+	if err != nil {
+		return nil, fmt.Errorf("the chain at work in session %s: %w", c.s.ID, err)
+	}
+	return &chain.ID, nil
+}
+
+// atWorkWhenSaid is what a chat's answerer was at work on when a message was
+// said (store query AtWorkWhenSaid): a chain, nil for a run with none, or
+// pgx.ErrNoRows for nothing.
+func atWorkWhenSaid(ctx context.Context, c chat, message uuid.UUID) (*uuid.UUID, error) {
+	a := answererOf(c.ch, c.s)
+	chain, err := c.q.AtWorkWhenSaid(ctx, db.AtWorkWhenSaidParams{MessageID: message, AgentID: a.agent, Builder: a.builder})
+	if err != nil {
+		return nil, fmt.Errorf("what was at work when message %s was said: %w", message, err)
+	}
+	return chain, nil
 }
 
 // stopTaken notes a "stop" as taken, by the run its chain is at. Sent again

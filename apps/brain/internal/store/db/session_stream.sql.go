@@ -45,11 +45,11 @@ WITH said AS (
     SELECT NULL, h.chain_id FROM said JOIN handovers h ON h.session_id = said.session_id
     WHERE h.state = 'pending'
 )
-SELECT EXISTS (
-    SELECT 1 FROM said CROSS JOIN work
-    JOIN runs r ON (r.id = work.id OR r.chain_id = work.chain_id) AND r.parent_run_id IS NULL
-    WHERE r.transcript = said.transcript AND r.created_at <= said.received_at
-)::bool AS at_work
+SELECT work.chain_id FROM said CROSS JOIN work
+JOIN runs r ON (r.id = work.id OR r.chain_id = work.chain_id) AND r.parent_run_id IS NULL
+WHERE r.transcript = said.transcript AND r.created_at <= said.received_at
+ORDER BY r.created_at DESC
+LIMIT 1
 `
 
 type AtWorkWhenSaidParams struct {
@@ -58,14 +58,16 @@ type AtWorkWhenSaidParams struct {
 	MessageID uuid.UUID
 }
 
-// Whether whoever a message is to was at work when it was said, and that work
-// still goes on: with them, or with an agent of the chain they are in. For a
-// "stop" that is sent again: what began since is not what it was about.
-func (q *Queries) AtWorkWhenSaid(ctx context.Context, arg AtWorkWhenSaidParams) (bool, error) {
+// What whoever a message is to was at work on when it was said, and that goes
+// on still, for a "stop": the chain their run is in, or NULL for a run with
+// none; where they are done, a chain they did a part of. The newest of these,
+// which is the run they have at work, if any. What began since is not what a
+// stop sent again was about. No row: nothing.
+func (q *Queries) AtWorkWhenSaid(ctx context.Context, arg AtWorkWhenSaidParams) (*uuid.UUID, error) {
 	row := q.db.QueryRow(ctx, atWorkWhenSaid, arg.AgentID, arg.Builder, arg.MessageID)
-	var at_work bool
-	err := row.Scan(&at_work)
-	return at_work, err
+	var chain_id *uuid.UUID
+	err := row.Scan(&chain_id)
+	return chain_id, err
 }
 
 const backfillSessionSeq = `-- name: BackfillSessionSeq :one

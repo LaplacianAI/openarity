@@ -533,6 +533,55 @@ func TestOfTwoToldToStopTheSecondBeginsNothing(t *testing.T) {
 	}
 }
 
+// chainWithout is a chain at work in the chat that Scout has no part in.
+func (w *handWorld) chainWithout(t *testing.T) (run uuid.UUID) {
+	t.Helper()
+	run = w.ledgerRun(t, "queued")
+	chain := uuid.New()
+	w.exec(t, `INSERT INTO chains (id, team_id, session_id, started_by_run, max_handovers, token_budget) VALUES ($1, $2, $3, $4, 5, 1000)`,
+		chain, w.team, w.session, run)
+	w.exec(t, `UPDATE runs SET chain_id = $2, chain_hop = 0 WHERE id = $1`, run, chain)
+	return run
+}
+
+// Two agents are at work in one chat, each on something of its own, though Scout
+// did a part of what Ledger is on. Told to stop, each stops what it is at work
+// on, whichever of the two is told first.
+func TestAStopIsForWhatTheOneItNamesIsAtWorkOn(t *testing.T) {
+	w := newHandWorld(t, "group", true)
+	w.exec(t, `INSERT INTO team_members (team_id, user_id, role) VALUES ($1, $2, 'admin') ON CONFLICT DO NOTHING`, w.team, w.user)
+	ledgers := w.chainWithout(t)
+	w.exec(t, `UPDATE runs SET chain_id = (SELECT chain_id FROM runs WHERE id = $2), chain_hop = 0, created_at = now() - interval '1 minute' WHERE id = $1`, w.run, ledgers)
+	w.finish(t, w.run)
+	w.scoutRun(t)
+	runs := w.runCount(t)
+	for _, c := range []struct {
+		text          string
+		called        []string
+		steers, chain int
+	}{
+		{"Scout, stop", []string{"Scout"}, 1, 0},
+		{"Ledger, stop", []string{"Ledger"}, 0, 1},
+		{"Ledger and Scout, stop", []string{"Ledger", "Scout"}, 1, 1},
+		{"Scout and Ledger, stop", []string{"Scout", "Ledger"}, 1, 1},
+	} {
+		for _, name := range c.called {
+			bot, agent := w.scoutBot, w.scout
+			if name == "Ledger" {
+				bot, agent = w.bot, w.agent
+			}
+			w.tellsBot(t, bot, agent, c.text, c.text, w.store.Store, c.called...)
+		}
+		if n, steers, stopped := w.runCount(t), w.count(t, "agent_steers"), w.count(t, "chains WHERE stopped_at IS NOT NULL"); n != runs || steers != c.steers || stopped != c.chain {
+			t.Errorf("%q: it began %d runs, steered %d and stopped %d chains; want none, %d and %d", c.text, n-runs, steers, stopped, c.steers, c.chain)
+		}
+		// As it was, for the next.
+		w.exec(t, `DELETE FROM agent_steers`)
+		w.exec(t, `UPDATE runs SET status = 'queued', finished_at = NULL, cancel_requested_at = NULL WHERE id = $1`, ledgers)
+		w.exec(t, `UPDATE chains SET stopped_at = NULL, stopped_by = NULL`)
+	}
+}
+
 // Any other message is answered once, though the chain it is about goes on.
 func TestAMessageToAChainAtWorkIsHeardOnce(t *testing.T) {
 	w := newHandWorld(t, "group", true)
@@ -639,6 +688,7 @@ func TestAStopThatOneOfTwoNeverHeardStopsItWhenSentAgain(t *testing.T) {
 			w.finish(t, w.run)
 		}, 0, 1},
 		"it finished, and no more": {func(t *testing.T, w *handWorld) { t.Helper(); w.finish(t, w.run) }, 0, 0},
+		"another chain began":      {func(t *testing.T, w *handWorld) { t.Helper(); w.chainWithout(t) }, 1, 0},
 	} {
 		w := newHandWorld(t, "group", true)
 		w.exec(t, `INSERT INTO team_members (team_id, user_id, role) VALUES ($1, $2, 'admin') ON CONFLICT DO NOTHING`, w.team, w.user)

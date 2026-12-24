@@ -59,7 +59,7 @@ type Runs interface {
 	ActiveSessionChain(ctx context.Context, sessionID uuid.UUID) (db.Chain, error)
 	ChainLastRun(ctx context.Context, chainID uuid.UUID) (uuid.UUID, error)
 	ChainTookMessage(ctx context.Context, arg db.ChainTookMessageParams) (bool, error)
-	AtWorkWhenSaid(ctx context.Context, arg db.AtWorkWhenSaidParams) (bool, error)
+	AtWorkWhenSaid(ctx context.Context, arg db.AtWorkWhenSaidParams) (*uuid.UUID, error)
 	Superseding
 	Approvals
 	Questions
@@ -549,12 +549,11 @@ func claimRepeat(ctx context.Context, c chat) (message uuid.UUID, why string, er
 			return uuid.Nil, "", err
 		}
 	case len(m.Called) > 0 && isStop(m.Text, ch.TriggerWord, m.Called):
-		still, err := q.AtWorkWhenSaid(ctx, db.AtWorkWhenSaidParams{MessageID: stored.ID, AgentID: a.agent, Builder: a.builder})
-		if err != nil {
-			return uuid.Nil, "", fmt.Errorf("whether anyone was at work when message %s was said: %w", stored.ID, err)
-		}
-		if !still {
+		switch _, err := atWorkWhenSaid(ctx, c, stored.ID); {
+		case errors.Is(err, pgx.ErrNoRows):
 			return uuid.Nil, nothingToStop, nil
+		case err != nil:
+			return uuid.Nil, "", err
 		}
 	}
 	if err := tombstone(ctx, q, ch.TeamID, []Delivery{m}); err != nil {
