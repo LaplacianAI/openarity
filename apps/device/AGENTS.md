@@ -2,7 +2,8 @@
 
 The team's app on a person's own computer. They talk, the team's agents do the
 thinking, and the app reads the screen and presses, types and asks for them.
-One Go module. Nothing is released yet: the shared part comes first.
+One Go module. Nothing is released yet: the shared part comes first, and the
+Mac has a command to try it with.
 
 The design is in the openarity-ideation repo:
 `Specs/2026-12-23-openarity-for-mac-design.md` ("the real app") and
@@ -19,6 +20,11 @@ person sees or hears is part of the design, with mock screens.
 ```text
 apps/device/
   internal/      what every system shares, in Go. It knows none of them
+    agents/      the team's agents, over the brain's /device calls
+      agents.go    the calls that answer at once, and what a refusal means
+      chat.go      what is said and heard until it is over: streams, joined where they were cut, each event with whose it is
+    link/        linking this computer: the browser is opened on the team's page, and brings a pass back to 127.0.0.1
+    keys/        this computer's key, in the system's own safe place (the Keychain on a Mac)
     words/       what was said against what is on the screen: folded, by stems, by letters apart, in any script
     screen/      a window as items of the same kinds on every system
       view.go      Item, View: what can be used, and what a row is called
@@ -28,12 +34,14 @@ apps/device/
       menus.go     an app's menus, told, and a command found by its path
       passages.go  the parts of a long page that fit a request
     steps/       what an agent writes: a step a line (step.go), and keys (keys.go)
+  mac/           what only a Mac has
+    cmd/openarity/  the app without its window: link, say, listen and unlink, in a terminal
   Makefile       build and code quality targets
   .golangci.yml  linters and formatters
 ```
 
-A system gets a folder beside `internal/` when its turn comes, `mac/` first,
-and not before. It holds what only that system can do (reading and pressing,
+A system gets a folder beside `internal/` when its turn comes, and not before.
+It holds what only that system can do (reading and pressing,
 the part a person sees, its installer) and uses `internal/`, never the other
 way round. `make systems` builds the shared part for each of them with no C
 compiler, and `depguard` refuses the import.
@@ -48,6 +56,34 @@ compiler, and `depguard` refuses the import.
   line, its brackets round, so that it cannot look like a line of the list or
   like one of its numbers (`TestNothingOnTheScreenCanWriteTheList`).
 - **What a password field holds is never told,** and hands do not read it.
+- **This computer's key is in the system's safe place and nowhere else:** in no
+  file, no log and no error (`keys.Link` and `agents.Linked` leave it out of
+  their own text). It goes to the server it was made for, over https, and
+  follows no redirect. It is forgotten when that server says it was signed out,
+  and not at any 401: something on the way may want a sign-in of its own.
+- **Said once, however often it is sent.** A lost connection says the same again
+  under the same key, and a yes again after the last event heard. The server
+  takes both for the same, so no failure of the network does a thing twice
+  (`TestAnAnswerThatIsCutGoesOnFromThere`).
+- **An answer is over when the server says so,** with `over`, and not when a run
+  or a stream ends: another agent may still be at work, or have been handed it.
+  A stream that ends without it broke off, and is joined again
+  (`TestAnAnswerIsOverWhenTheServerSaysSo`).
+- **A yes is to what they have read.** Nothing typed before the question counts,
+  a line that was not ended included
+  (`TestWhatWasTypedBeforeAQuestionIsNoAnswer`), and each part of what an agent
+  asks leave for has a line of its own, set in, since a value may look like
+  another part or like the question.
+- **They are asked while an agent stands still for it,** and not when all else is
+  done: it says so with `run_waiting`, or, from the background, with
+  `approval_prompted` (`TestAnAgentInTheBackgroundAsksThemAtOnce`). A request
+  goes with its run.
+- **What one agent writes for another is not for the person** (`Event.Part`).
+  The one that asked says what comes of it.
+- **A pretend server in a test has one chat, as the real one does.** Every
+  stream gives all of it from where it was heard, begins with `at_work`, and
+  ends with `over` or never: a server that gave each call a script of its own
+  hid an app that listened for ever, and one that asked too late.
 - **Every number an agent is given has its line,** no two lines say the same,
   and a number goes through `List.Pick`, with the name the agent takes it for.
   What does not fit on a list is left out whole and said to be there.

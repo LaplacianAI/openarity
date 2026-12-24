@@ -63,6 +63,8 @@ jobs:
               - '.github/workflows/ci.yml'
             device:
               - 'apps/device/**'
+              # What it hears is read with it, from this checkout.
+              - 'sdk/stream/**'
               - 'go.work'
               - 'go.work.sum'
               - '.github/workflows/ci.yml'
