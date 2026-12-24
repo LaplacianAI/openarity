@@ -139,7 +139,7 @@ func TestWhatIsSaidOfSomeoneIsKept(t *testing.T) {
 	}
 }
 
-// What someone said of themselves is theirs when their account is let go, or
+// What a guest said of themselves is kept, and theirs, when their account is let go, or
 // let in as another, before it is sorted; what a member said of them is not.
 func TestWhatWasSaidOfOneselfIsWhenItWasAsked(t *testing.T) {
 	for name, after := range map[string]string{
@@ -151,7 +151,6 @@ func TestWhatWasSaidOfOneselfIsWhenItWasAsked(t *testing.T) {
 			own := w.tell(t, w.tom.user, w.tom, "I look after the printers", false)
 			of := w.tell(t, w.user, w.tom, "Tom works mornings", false)
 			w.exec(t, after, w.tom.user)
-			w.exec(t, `UPDATE team_members SET role = 'member' WHERE user_id = $1`, w.tom.user)
 			w.answers(t, said("s1", relationNew, "looks after the printers", ""))
 			w.sort(t, own)
 			w.answers(t, said("s1", relationNew, "works mornings", ""))
@@ -162,15 +161,6 @@ func TestWhatWasSaidOfOneselfIsWhenItWasAsked(t *testing.T) {
 				t.Errorf("known %q, marked as theirs %q; want both, and only what they said", w.known(t, w.tom), marked)
 			}
 		})
-	}
-	// A guest let go is still heard of themselves.
-	w := newAboutWorld(t)
-	own := w.tell(t, w.tom.user, w.tom, "I look after the printers", false)
-	w.exec(t, `DELETE FROM channel_senders WHERE user_id = $1`, w.tom.user)
-	w.answers(t, said("s1", relationNew, "looks after the printers", ""))
-	w.sort(t, own)
-	if got := w.known(t, w.tom); len(got) != 1 {
-		t.Errorf("known %q (%s), want what they said", got, deref(w.finished(t, own).Reason))
 	}
 }
 

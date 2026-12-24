@@ -413,7 +413,7 @@ func newAddCmd(opts *cli.Options) *cobra.Command {
 						return err
 					}
 					person = &there.PersonID
-					whose = cli.Line(there.Name) + ", for " + chatName(there) + " alone; agents do not change it"
+					whose = cli.Line(r.who[0].Name) + ", for " + chatName(there) + " alone; agents do not change it"
 				}
 				m, err = cli.Created(api.AddMemoryWithResponse(cmd.Context(), team, client.AddMemoryRequest{
 					Scope: r.scope, AgentID: r.agent, SessionID: r.session, PersonID: person, Text: text, Always: &always, ValidUntil: valid,

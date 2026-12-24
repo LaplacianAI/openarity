@@ -92,8 +92,7 @@ type aboutReads interface {
 	GetAboutPerson(ctx context.Context, arg db.GetAboutPersonParams) (db.GetAboutPersonRow, error)
 }
 
-// personOf is whom a request is about; found is false once they are gone. An
-// account let go since it was asked is still who it was then.
+// personOf is whom a request is about; found is false once they are gone.
 func personOf(ctx context.Context, r aboutReads, req db.MemoryRequest) (p db.GetAboutPersonRow, found bool, err error) {
 	p, err = r.GetAboutPerson(ctx, db.GetAboutPersonParams{ID: *req.PersonID, TeamID: req.TeamID})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -102,10 +101,22 @@ func personOf(ctx context.Context, r aboutReads, req db.MemoryRequest) (p db.Get
 	if err != nil {
 		return p, false, fmt.Errorf("reading who the request is about: %w", err)
 	}
-	if p.UserID == nil {
-		p.UserID = req.PersonUserID
-	}
 	return p, true, nil
+}
+
+// maySay is whether by may say what a request holds of p: as memory.MaySay
+// has it, or of themselves when it was asked, whoever their account is let in
+// as since.
+func maySay(ctx context.Context, r memory.Members, req db.MemoryRequest, by uuid.UUID, p db.GetAboutPersonRow) (bool, error) {
+	if ofSelf(req, by) {
+		return true, nil
+	}
+	return memory.MaySay(ctx, r, req.TeamID, by, p.UserID)
+}
+
+// ofSelf is whether by was, when it was asked, whom a request is about.
+func ofSelf(req db.MemoryRequest, by uuid.UUID) bool {
+	return req.PersonUserID != nil && *req.PersonUserID == by
 }
 
 // mayAsk is why what the person asked for may not be kept, or "": their own
@@ -131,7 +142,7 @@ func mayAsk(ctx context.Context, r aboutReads, req db.MemoryRequest) (string, er
 	if !found {
 		return personGone, nil
 	}
-	if may, err := memory.MaySay(ctx, r, req.TeamID, *req.UserID, p.UserID); err != nil || may {
+	if may, err := maySay(ctx, r, req, *req.UserID, p); err != nil || may {
 		return "", err
 	}
 	return memory.OnlyOfThemselves, nil

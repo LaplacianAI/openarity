@@ -165,6 +165,12 @@ func TestNoWayToReachSomeonePasses(t *testing.T) {
 		"EUR 500 9876543210": false, "100 € 98765 43210 €": false, "call 9876543210 dollars": false, "0 612 345 678 900 €": false, "98.765.432.10 €": false,
 		"order 9876543210": false, "for any issue 9876543210": false, "contract 98765 43210": false, "ticket 98765 43210": false, "invoice 12 9876543210": false,
 		"call 020 - 7946 0958": false, "call (040) - 12345678": false,
+		// However its digits, its spaces and its dashes are written.
+		"call 98765  43210": false, "call 98765\u00a043210": false, "call 98765,43210": false, "call 98765_43210": false, "call 98765\u200b43210": false,
+		"call 98765--43210": false, "call 98765\uff0f43210": false, "€ 98765--43210": false, "call 98765 \u2212 43210": false, "call \uff19\uff18\uff17\uff16\uff15 43210": false,
+		"call \u096f\u096e\u096d\u096c\u096b\u096a\u0969\u0968\u0967\u0966": false, "call (415) (555) 0100": false, "call 9 876 543 210": false,
+		"looks after 1,234,567,890 rows": true, "rooms 101, 102, 103 and 104": true, "back \u0968\u0966\u0968\u096c-\u0967\u0968-\u0968\u096a": true,
+		"approves up to 10\u202f000\u202f000\u202f000\u00a0€": true, "invoice 2026-000123": false, "invoice 2026000123": true,
 		"owns order 4521": true, "approves up to € 1,234.56": true, "approves 50.000-100.000 €": true, "approves € 50 000 \u2013 100 000": true,
 		"ticket 4521 2026-12-24": true, "away 12/24/2026 10:30": true, "works 9 - 17, Mon - Fri": true, "approves up to 500000000 €": true,
 	} {

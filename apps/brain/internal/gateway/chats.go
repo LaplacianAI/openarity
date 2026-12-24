@@ -307,6 +307,10 @@ func (c *Chats) Person(ctx context.Context, chat db.ClaimChatReadRow, ref string
 	return a.Person(body)
 }
 
+// A reader asks for names only of a source that has this: said here, so a change
+// of either is not that.
+var _ ChatNameSource = (*Chats)(nil)
+
 // ChatName is what the platform calls a chat, as a bot in it is told.
 func (c *Chats) ChatName(ctx context.Context, chat db.ClaimChatReadRow) (string, error) {
 	a, ok := c.reg.chatNames[chat.Provider]

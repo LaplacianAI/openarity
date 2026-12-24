@@ -46,11 +46,7 @@ func whoIs(ctx context.Context, api *client.ClientWithResponses, team uuid.UUID,
 		return nil, errNoOne
 	}
 	if id, err := uuid.Parse(bare); err == nil {
-		all, err := peopleInChats(ctx, api, team, client.ListChatPeopleParams{Person: &id})
-		if err == nil && len(all) == 0 {
-			err = errors.New("no one in the team's chats has that id")
-		}
-		return all, err
+		return everywhere(ctx, api, team, id)
 	}
 
 	// A name may itself begin with an "@".
@@ -62,7 +58,7 @@ func whoIs(ctx context.Context, api *client.ClientWithResponses, team uuid.UUID,
 		switch people := apart(named); len(people) {
 		case 0:
 		case 1:
-			return people[0], nil
+			return everywhere(ctx, api, team, people[0][0].PersonID)
 		default:
 			return nil, fmt.Errorf("%d people are called %s; say which by id:\n%s", len(people), cli.Line(named[0].Name), choices(people))
 		}
@@ -81,6 +77,21 @@ func whoIs(ctx context.Context, api *client.ClientWithResponses, team uuid.UUID,
 		more = "\n  and more: give more of the name"
 	}
 	return nil, fmt.Errorf("no one in the team's chats is called %q; say which by id:\n%s%s", bare, choices(near), more)
+}
+
+// everywhere is one person by all of their entries, the one id is of first: in
+// another chat they may go by another name.
+func everywhere(ctx context.Context, api *client.ClientWithResponses, team, id uuid.UUID) (someone, error) {
+	all, err := peopleInChats(ctx, api, team, client.ListChatPeopleParams{Person: &id})
+	if err != nil {
+		return nil, err
+	}
+	at := slices.IndexFunc(all, func(p client.ChatPerson) bool { return p.PersonID == id })
+	if at < 0 {
+		return nil, errors.New("no one in the team's chats has that id")
+	}
+	first := all[at]
+	return append(someone{first}, slices.Delete(all, at, at+1)...), nil
 }
 
 func chatPeoplePage(ctx context.Context, api *client.ClientWithResponses, team uuid.UUID, ask client.ListChatPeopleParams) (*client.ChatPersonPage, error) {

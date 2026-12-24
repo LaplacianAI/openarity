@@ -37,13 +37,18 @@ func entry(person, account, name, chatID, chat string, more map[string]any) map[
 }
 
 // inChats answers as the brain does: those called name, or whose name holds q,
-// in any case, else everyone.
+// in any case, or who are the one person is of, else everyone.
 func inChats(entries ...map[string]any) map[string]clitest.Reply {
 	return map[string]clitest.Reply{"GET /teams/{id}/chats/people": {Status: http.StatusOK, ByQuery: func(ask url.Values) string {
 		found := []map[string]any{}
+		who := slices.IndexFunc(entries, func(e map[string]any) bool { return e["person_id"] == ask.Get("person") })
 		for _, e := range entries {
 			name, _ := e["name"].(string)
 			if ask.Has("name") && !strings.EqualFold(name, ask.Get("name")) || !strings.Contains(strings.ToLower(name), strings.ToLower(ask.Get("q"))) {
+				continue
+			}
+			if ask.Has("person") && (who < 0 || e["account_id"] != entries[who]["account_id"] &&
+				(e["user_id"] == nil || e["user_id"] != entries[who]["user_id"])) {
 				continue
 			}
 			found = append(found, e)
@@ -105,12 +110,13 @@ func TestAddAboutSomeoneIsForOneChat(t *testing.T) {
 		person string
 		where  string
 	}{
-		"the only one":        {[]map[string]any{inFinance(nil)}, nil, rajFinance, "#finance"},
-		"by its name":         {[]map[string]any{inFinance(nil), inSales(nil)}, []string{"--chat", "#SALES"}, rajSales, "#sales"},
-		"without the hash":    {[]map[string]any{inFinance(nil), inSales(nil)}, []string{"--chat", "sales"}, rajSales, "#sales"},
-		"by its id":           {[]map[string]any{inFinance(nil), inSales(map[string]any{"chat": nil})}, []string{"--chat", salesID}, rajSales, "a chat in Acme Slack"},
-		"the one not left":    {[]map[string]any{inFinance(left), inSales(nil)}, nil, rajSales, "#sales"},
-		"let in on two sides": {[]map[string]any{inFinance(map[string]any{"user_id": rajUser}), entry(rajSales, rajSales, "Raj", salesID, "Family", map[string]any{"user_id": rajUser})}, []string{"--chat", "family"}, rajSales, "Family"},
+		"the only one":              {[]map[string]any{inFinance(nil)}, nil, rajFinance, "#finance"},
+		"by its name":               {[]map[string]any{inFinance(nil), inSales(nil)}, []string{"--chat", "#SALES"}, rajSales, "#sales"},
+		"without the hash":          {[]map[string]any{inFinance(nil), inSales(nil)}, []string{"--chat", "sales"}, rajSales, "#sales"},
+		"by its id":                 {[]map[string]any{inFinance(nil), inSales(map[string]any{"chat": nil})}, []string{"--chat", salesID}, rajSales, "a chat in Acme Slack"},
+		"the one not left":          {[]map[string]any{inFinance(left), inSales(nil)}, nil, rajSales, "#sales"},
+		"let in on two sides":       {[]map[string]any{inFinance(map[string]any{"user_id": rajUser}), entry(rajSales, rajSales, "Raj", salesID, "Family", map[string]any{"user_id": rajUser})}, []string{"--chat", "family"}, rajSales, "Family"},
+		"let in under another name": {[]map[string]any{inFinance(map[string]any{"user_id": rajUser}), entry(rajSales, rajSales, "raj.k", salesID, "#sales", map[string]any{"user_id": rajUser})}, []string{"--chat", "sales"}, rajSales, "#sales"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			script := clitest.Routes(t, routes(inChats(c.in...)))
@@ -143,6 +149,14 @@ func TestAboutAsksRatherThanPicks(t *testing.T) {
 			two,
 			[]string{"add", "acme", "--about", "Raj", "x"},
 			[]string{"Raj is in 2 chats", "--chat '#finance'   last wrote 2026-12-17", "--chat '#sales'"},
+		},
+		"in two, by another name in one": {
+			[]map[string]any{
+				entry(rajFinance, rajFinance, "raj.k", financeID, "#finance", map[string]any{"user_id": rajUser}),
+				entry(rajSales, rajSales, "Raj", salesID, "#sales", map[string]any{"user_id": rajUser}),
+			},
+			[]string{"add", "acme", "--about", "Raj", "x"},
+			[]string{"Raj is in 2 chats", "--chat '#finance'", "--chat '#sales'"},
 		},
 		"in no such chat": {
 			two,

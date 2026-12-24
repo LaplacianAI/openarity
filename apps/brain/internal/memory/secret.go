@@ -7,6 +7,8 @@ import (
 	"strings"
 	"unicode"
 
+	"golang.org/x/text/unicode/norm"
+
 	"github.com/LaplacianAI/openarity/apps/brain/internal/names"
 )
 
@@ -128,23 +130,43 @@ func unlikeAWord(r rune) bool {
 // group of digits there is, so a phone number beside one is never cut short.
 // Digits alone, and a range of plain numbers, are taken for a phone number: a
 // line refused can be put another way, one kept tells everyone in the chat.
+// All read the text as plain has it.
 var (
-	phone    = regexp.MustCompile(`\+\d[\d ()./\x{2010}-\x{2015}-]{6,}\d|\(?\b\d{2,5}\)?(?:(?:[ .]| ?[/\x{2010}-\x{2015}-] ?)?\d{2,5}){2,4}\b`)
+	phone    = regexp.MustCompile(`\+\d[\d ()./-]{6,}\d|\(?\b\d{1,5}\)?(?:` + between + `?\(?\d{2,5}\)?){2,4}\b`)
 	dateOrID = regexp.MustCompile(`(?i)\b(?:` + dated("-") + `|` + dated(`\.`) + `|` + dated("/") + `|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\b`)
-	amounts  = regexp.MustCompile(`(?i)` + currency + `\s?` + digits + `|(?:\+|\b)` + digits + `\s?` + currency)
-	numbered = regexp.MustCompile(`(?i)\b(?:ticket|invoice)s?\s(?:no\.?\s|number\s|id\s)?#?` + digits + `\b`)
+	amounts  = regexp.MustCompile(`(?i)` + currency + ` ?` + digits + `|(?:\+|\b)` + digits + ` ?` + currency)
+	numbered = regexp.MustCompile(`(?i)\b(?:ticket|invoice)s? (?:no\.? |number |id )?#?` + digits + `\b`)
 
 	// amount is written as one: nine digits at most unbroken, or in groups of
 	// three, or of two and a last three as lakhs are, and a range of those.
-	amount = regexp.MustCompile(`^(?:\d{1,9}(?:[.,]\d{1,2})?|` + grouped + `(?: ?[\x{2010}-\x{2015}-] ?` + grouped + `)?)$`)
+	amount = regexp.MustCompile(`^(?:\d{1,9}(?:[.,]\d{1,2})?|` + grouped + `(?: ?-+ ?` + grouped + `)?)$`)
 	oneRun = regexp.MustCompile(`^\D*\d+$`)
+	// count is a number in groups of three by commas, which no phone number is.
+	count = regexp.MustCompile(`^[1-9]\d{0,2}(?:,\d{3})+$`)
 )
 
 const (
 	currency = `(?:[$€£¥₹]|\b(?:EUR|USD|GBP|INR|JPY|CHF|AUD|CAD|SGD|AED|euros?|dollars?|pounds?|rupees?)\b)`
-	digits   = `\d+(?:(?:[ .,]| ?[/\x{2010}-\x{2015}-] ?)\d+)*`
+	between  = `(?:[ .,]| ?[/-]+ ?)`
+	digits   = `\d+(?:` + between + `\d+)*`
 	grouped  = `(?:[1-9]\d{0,2}(?:(?: \d{3})+(?:[.,]\d{1,2})?|(?:\.\d{3})+(?:,\d{1,2})?|(?:,\d{3})+(?:\.\d{1,2})?)|[1-9]\d?(?:,\d{2})+,\d{3}(?:\.\d{1,2})?)`
 )
+
+// plain is a text with every way to write a digit, a space or a dash as one: a
+// digit of another script, whose value is not needed, is 9.
+// Invisible characters are refused before (CheckText).
+func plain(text string) string {
+	text = strings.Map(func(r rune) rune {
+		switch {
+		case unicode.In(r, unicode.Pd, unicode.Pc), r == '\u2212':
+			return '-'
+		case r > unicode.MaxASCII && unicode.IsDigit(r):
+			return '9'
+		}
+		return r
+	}, norm.NFKC.String(text))
+	return strings.Join(strings.Fields(text), " ")
+}
 
 // dated is a date with sep between its parts, its year first or last.
 func dated(sep string) string {
@@ -179,8 +201,8 @@ func ScreenAbout(text string, maxChars int, correction bool) error {
 	if names.HoldsEmail(text) {
 		return refuse(Invalid, "it holds an email address, and what is known of someone holds no way to reach them")
 	}
-	for _, m := range phone.FindAllString(unsaid(text), -1) {
-		if strings.HasPrefix(m, "+") || digitsIn(m) >= 10 {
+	for _, m := range phone.FindAllString(unsaid(plain(text)), -1) {
+		if strings.HasPrefix(m, "+") || digitsIn(m) >= 10 && !count.MatchString(m) {
 			return refuse(Invalid, "it holds what looks like a phone number, and what is known of someone holds no way to reach them")
 		}
 	}

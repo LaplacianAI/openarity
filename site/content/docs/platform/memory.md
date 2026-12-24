@@ -190,12 +190,13 @@ know whom to ask.
   themselves reads "(they say)" in the list, as nobody else stands by it.
 - **It gives no rights.** "Raj approves payouts" lets Raj approve nothing.
 - **What happened once, health, family, pay, opinions of someone and ways to reach
-  them are refused.** An email address and a phone number the brain refuses itself. Ten digits or
-  more are taken for a phone number, unless they are a date, an amount written with
-  its currency and in groups of three, or the number of a ticket or an invoice.
-  The rest is the sorting model's judgement, which can be wrong, so look at what is
-  kept: `oa memory list <team> --about Raj` lists it with who said it and where,
-  and `GET /teams/{id}/memories?scope=about` everyone's.
+  them are refused.** An email address and a phone number the brain refuses itself.
+  Ten digits or more are taken for a phone number, unless they are a date, a number
+  in groups of three by commas, an amount in groups of three beside its currency,
+  or a ticket's or an invoice's number with no space or dash in it. The rest is the
+  sorting model's judgement, which can be wrong, so look at what is kept:
+  `oa memory list <team> --about Raj` lists it with who said it and where, and
+  `GET /teams/{id}/memories?scope=about` everyone's.
 - **What a person wrote stays:** an agent never changes or drops it. An agent's own
   lines it may update, or drop when told they are wrong.
 - At most 20 are kept of one person in one chat, of 200 characters each. When they

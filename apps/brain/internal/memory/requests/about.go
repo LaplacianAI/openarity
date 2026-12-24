@@ -131,7 +131,7 @@ func (s *Sorter) hear(ctx context.Context, req db.MemoryRequest, maxChars int, a
 		}
 		h := fmt.Sprintf("s%d", len(v.handles)+1)
 		v.handles[id] = h
-		if v.may[h], err = memory.MaySay(ctx, s.store, req.TeamID, id, p.UserID); err != nil {
+		if v.may[h], err = maySay(ctx, s.store, req, id, p); err != nil {
 			return "", err
 		}
 	}

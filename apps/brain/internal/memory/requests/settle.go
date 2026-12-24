@@ -297,7 +297,7 @@ func mayTell(ctx context.Context, st settling, by *uuid.UUID, target *db.Memory)
 	if !found {
 		return personGone, nil
 	}
-	may, err := memory.MaySay(ctx, st.q, st.req.TeamID, *by, p.UserID)
+	may, err := maySay(ctx, st.q, st.req, *by, p)
 	if err != nil {
 		return "", err
 	}
@@ -440,10 +440,7 @@ func ends(day, held string) (*time.Time, error) {
 // is who said it.
 func (s *Sorter) keep(ctx context.Context, st settling, d memory.Draft, target *db.Memory, by uuid.UUID) (settled, error) {
 	req, owner := st.req, st.owner
-	from := memory.Origin{
-		By: by, Source: memory.SourceRun, FromRun: req.RunID,
-		OfSelf: req.PersonUserID != nil && *req.PersonUserID == by,
-	}
+	from := memory.Origin{By: by, Source: memory.SourceRun, FromRun: req.RunID, OfSelf: ofSelf(req, by)}
 	var (
 		m   db.Memory
 		err error
