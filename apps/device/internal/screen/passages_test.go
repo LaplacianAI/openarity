@@ -73,7 +73,7 @@ func TestPassagesAreQuotedAndKeepToTheirSize(t *testing.T) {
 }
 
 func TestAVeryLongPageIsSearchedInTime(t *testing.T) { //nolint:paralleltest // it is timed
-	evenly(t, func(n int) {
+	grows(t, 1000, 8000, 30, func(n int) {
 		var b strings.Builder
 		for i := range n / 4 {
 			fmt.Fprintf(&b, "Paragraph %d speaks of the gate and of the code that opens it, at some length, so that it stands alone on the page.\n", i)

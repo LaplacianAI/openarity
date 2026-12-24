@@ -94,7 +94,15 @@ func TestHowSurelyANameFits(t *testing.T) {
 		{"Pay", "Pay $20", Start},
 		{"Zoom", "Zoom +", Start},
 		{"Next", "Next >", Start},
-		{"Reply", "💬 Reply", Start},
+		{"Reply", "💬 Reply", Whole},
+		{"Delete", "🗑\ufe0f Delete", Whole}, // the bin as an emoji
+		{"Yes", "👍🏽 Yes", Whole},
+		{"👍 Yes", "👍 Yes!", Whole},
+		{"Delete", "Delete 🗑", Start},
+		{"Créer", "Créer un compte", Start},
+		{"Invoice", "Invoice No. 12", Start},
+		{"Sign in", "Sign in without a password", Start},
+		{"Save", "Save, do not send", Start},
 		{"Do not disturb", "Do not disturb", Whole},
 		{"Don't", "Don't delete", Start},
 		{"Dana Kim", "unread, Dana Kim, 10:12", Within},
@@ -112,7 +120,11 @@ func TestHowSurelyANameFits(t *testing.T) {
 		{"削除", "削除しない", None}, // "do not delete"
 		{"löschen", "Nicht löschen", None},
 		{"நீக்கு", "நீக்கு வேண்டாம்", None}, // the same, said after it
+		{"Verwijder", "Verwijder niet", None},
+		{"Delete", "Do not automatically delete", None},
+		{"Password", "Sign in without a password", None},
 		{"Vote 👎", "Vote 👍", None},
+		{"👎 Vote", "👍 Vote", None},
 		{"Next >", "Next <", None},
 		{"Delete", "Undelete", None},
 	} {
@@ -358,6 +370,17 @@ var entries = map[string]func(items []Item, name, role string) ([]Item, int){
 		n := len(items)
 		return append(items, it(1, Row, ""), says(n, role), says(n, name), it(1, Button, "Delete")), n + 3
 	},
+	"with more or less to say": func(items []Item, name, _ string) ([]Item, int) {
+		items = append(items, says(1, name))
+		for _, s := range []string{"Owner", "Member", "Since May", "Paid", "Away"}[:int(name[len(name)-1])%6] {
+			items = append(items, says(1, s))
+		}
+		return append(items, it(1, Button, "Delete")), len(items)
+	},
+	"in rows, named by what a field holds": func(items []Item, name, role string) ([]Item, int) {
+		n := len(items)
+		return append(items, it(1, Row, ""), says(n, role), with(it(n, Field, "Name"), func(f *Item) { f.Value = name }), it(n, Button, "Delete")), n + 3
+	},
 	"named by what a field holds": func(items []Item, name, _ string) ([]Item, int) {
 		return append(items, with(it(1, Field, "Email"), func(f *Item) { f.Value = name }), it(1, Button, "Delete")), len(items) + 1
 	},
@@ -428,26 +451,25 @@ func TestTheDeleteOfAnotherEntryIsNeverTaken(t *testing.T) {
 func TestWhatGoesOnBesideAListLosesNothing(t *testing.T) {
 	t.Parallel()
 
-	form := func(clock, members, first, wait string) View {
+	form := func(clock, first, wait string) View {
 		return New([]Item{
-			it(-1, Window, "Team"), says(0, clock), it(0, Heading, "Members ("+members+")"),
+			it(-1, Window, "Team"), says(0, clock), it(0, Heading, "Members"),
 			it(0, Field, "First"), it(0, Field, "Last"), it(0, Button, "Remove"),
 			with(it(0, Field, "First"), func(f *Item) { f.Value = first }), it(0, Field, "Last"), it(0, Button, "Remove"),
 			it(0, Field, "First"), it(0, Field, "Last"), it(0, Button, "Remove"),
-			says(0, clock), it(0, Button, "Resend"), says(0, "Resend in "+wait),
+			says(0, clock), it(0, Button, "Resend"), says(0, "Resend the code in "+wait),
 		})
 	}
-	was := form("12:00", "3", "", "30s")
+	was := form("12:00", "", "30s")
 	for what, now := range map[string]View{
-		"a clock goes on":        form("12:01", "3", "", "30s"),
-		"the count changes":      form("12:00", "4", "", "30s"),
-		"a field is filled":      form("12:00", "3", "Dana", "30s"),
-		"a wait counts down":     form("12:00", "3", "", "9 seconds"),
-		"all of it, at midnight": form("0:01", "12", "Dana", "9s"),
+		"a clock goes on":        form("12:01", "", "30s"),
+		"a field is filled":      form("12:00", "Dana", "30s"),
+		"a wait counts down":     form("12:00", "", "9 seconds"),
+		"all of it, at midnight": form("0:01", "Dana", "0:09"),
 	} {
 		from := was
 		if what == "all of it, at midnight" {
-			from = form("23:59", "3", "", "30s")
+			from = form("23:59", "", "30s")
 		}
 		for i, t2 := range from {
 			if t2.Kind.Usable() && now.Place(t2) != i {
@@ -466,16 +488,120 @@ func TestWhatGoesOnBesideAListLosesNothing(t *testing.T) {
 		t.Errorf("another entry changed, and the Delete of Dave is found at %d", got)
 	}
 	// Another hour, or another text in a field, is not the same thing going on.
-	// It is when that text was typed for the request.
-	dana := form("12:00", "3", "Dana", "30s")
-	if form("14:00", "3", "Dana", "30s").Place(dana[13]) >= 0 {
+	// It is when that text was typed in that very field.
+	dana, lee := form("12:00", "Dana", "30s"), form("12:00", "Lee", "30s")
+	if form("14:00", "Dana", "30s").Place(dana[13]) >= 0 {
 		t.Error("two hours went by beside Resend, and it is found all the same")
 	}
-	if form("12:00", "3", "Lee", "30s").Place(dana[8]) >= 0 {
+	if lee.Place(dana[8]) >= 0 {
 		t.Error("the Remove of Dana is found where Lee is")
 	}
-	if got := form("12:00", "3", "Lee", "30s").Place(dana[8], "Friday", "Lee"); got != 8 {
+	if got := lee.Place(dana[8], Typed{dana[4], "Friday"}, Typed{dana[6], "Lee"}); got != 8 {
 		t.Errorf("Lee was typed in place of Dana, and the Remove is found at %d", got)
+	}
+	if lee.Place(dana[8], Typed{dana[3], "Lee"}) >= 0 {
+		t.Error("Lee was typed in another First, and the Remove of Dana is found where Lee is")
+	}
+}
+
+// What is typed in one entry says nothing of the others.
+func TestWhatIsTypedIsInItsOwnField(t *testing.T) {
+	t.Parallel()
+
+	people := func(emails ...string) View {
+		items := []Item{it(-1, Window, "Team")}
+		for _, e := range emails {
+			items = append(items, with(it(0, Field, "Email"), func(f *Item) { f.Value = e }), it(0, Button, "Remove"))
+		}
+		return New(items)
+	}
+	was := people("a@x.io", "b@x.io")
+	typed := Typed{was[1], "New@x.io"}
+	now := people("new@x.io", "b@x.io")
+	for _, i := range []int{2, 4} {
+		if got := now.Place(was[i], typed); got != i {
+			t.Errorf("the Remove at %d is found at %d", i, got)
+		}
+	}
+	if got := people("new@x.io").Place(was[4], typed); got >= 0 {
+		t.Errorf("its entry went, and the Remove of the one typed in is taken for it, at %d", got)
+	}
+}
+
+// A person writes on, and a program puts its own signs in what is typed. The
+// Send beside it is the same one, unless another text stands there.
+func TestAButtonBesideATextIsFoundWhileItIsWritten(t *testing.T) {
+	t.Parallel()
+
+	mail := func(k Kind, text string) View {
+		return New([]Item{it(-1, Window, "Mail"), with(it(0, k, "Message"), func(d *Item) { d.Value = text }), it(0, Button, "Send")})
+	}
+	for _, c := range []struct {
+		in         Kind
+		was, typed string
+		now        string
+		found      bool
+	}{
+		{in: Document, was: "", now: "Hello", found: true},
+		{in: Document, was: "Hello Dana", now: "Hello Dana, see you on Friday", found: true},
+		{in: Document, was: "Hello", typed: `It's "done" -- see you`, now: "It’s “done” — see you\n\nSent from my Mac", found: true},
+		{in: Document, was: "Hello Dana", now: "Hello Bob"},
+		{in: Document, was: "Hello", typed: "It is done", now: "Is it done?"},
+		{in: Field, was: "", now: "Hello", found: true},
+		{in: Field, was: "Hello", typed: "Done", now: "done", found: true},
+		{in: Field, was: "Hello", now: "Hello Dana"},
+	} {
+		was := mail(c.in, c.was)
+		var typed []Typed
+		if c.typed != "" {
+			typed = append(typed, Typed{was[1], c.typed})
+		}
+		if _, ok := mail(c.in, c.now).Again(was[2], typed...); ok != c.found {
+			t.Errorf("%s: %q, typed %q, then %q: found %v", c.in, c.was, c.typed, c.now, ok)
+		}
+	}
+}
+
+// Where a list ends nothing says where the entry does, and the first may have
+// more to say than any other: only what all of it says tells whose Remove it is.
+func TestTheEndsOfAListAreKnownByAllTheyMaySay(t *testing.T) {
+	t.Parallel()
+
+	remove := it(0, Button, "Remove")
+	var rights []Item
+	for i := range 12 {
+		rights = append(rights, says(0, fmt.Sprint("Right ", i)))
+	}
+	for what, c := range map[string]struct{ more, others []Item }{
+		"a word more":                {more: []Item{says(0, "Owner")}},
+		"a heading in it":            {more: []Item{says(0, "Owner"), it(0, Heading, "Pending invite")}},
+		"seven texts, the name last": {more: rights[:6]},
+		"as long as the others":      {more: rights, others: rights},
+	} {
+		list := func(first string) View {
+			items := append([]Item{it(-1, Window, "Team"), says(0, first)}, c.more...)
+			items = append(items, says(0, "Member"), remove)
+			for _, name := range []string{"bob", "carol"} {
+				items = append(append(items, says(0, name), says(0, "Member")), c.others...)
+				items = append(items, remove)
+			}
+			return New(items)
+		}
+		last := func(name string) View { // the same, with each button first
+			items := append([]Item{it(-1, Window, "Team"), remove, says(0, "Member"), says(0, "bob")}, c.others...)
+			items = append(items, remove, says(0, "Member"))
+			return New(append(append(items, c.more...), says(0, name)))
+		}
+		first, at := 3+len(c.more), 4+len(c.others)
+		if got := list("zed").Place(list("alice")[first]); got >= 0 {
+			t.Errorf("%s: the Remove of zed, at %d, is taken for that of alice", what, got)
+		}
+		if got := list("alice").Place(list("alice")[first]); got != first {
+			t.Errorf("%s: nothing changed, and the Remove of alice is found at %d", what, got)
+		}
+		if got := last("zed").Place(last("alice")[at]); got >= 0 {
+			t.Errorf("%s: the Remove of zed, at %d, is taken for that of alice, the last", what, got)
+		}
 	}
 }
 
@@ -487,6 +613,11 @@ func TestALittleDifferenceIsAnotherEntry(t *testing.T) {
 	one := func(items ...Item) View { return New(append([]Item{it(-1, Window, "Shop")}, items...)) }
 	del := it(0, Button, "Delete")
 	for what, c := range map[string]struct{ was, now View }{
+		"a story of a wait":  {one(says(0, strings.Repeat("It went on. ", 30)+"Closing in 9 seconds."), del), one(says(0, strings.Repeat("It went on. ", 30)+"Closing in 8 seconds."), del)},
+		"a decade, alone":    {one(says(0, "Hits in 80s"), del), one(says(0, "Hits in 90s"), del)},
+		"one in brackets":    {one(says(0, "Hits (80s)"), del), one(says(0, "Hits (90s)"), del)},
+		"a house":            {one(it(0, Heading, "12 Oak Road"), it(0, Row, "Kitchen"), it(2, Button, "Delete")), one(it(0, Heading, "14 Oak Road"), it(0, Row, "Kitchen"), it(2, Button, "Delete"))},
+		"a copy of a sheet":  {one(it(0, Heading, "Budget (1)"), it(0, Row, "Rent"), it(2, Button, "Delete")), one(it(0, Heading, "Budget (2)"), it(0, Row, "Rent"), it(2, Button, "Delete"))},
 		"decades":            {one(says(0, "Mix 70s"), del, says(0, "Mix 80s"), del), one(says(0, "Mix 80s"), del, says(0, "Mix 90s"), del)},
 		"models":             {one(says(0, "iPhone 5s"), del), one(says(0, "iPhone 6s"), del)},
 		"alarms":             {one(says(0, "7:00"), del, says(0, "7:01"), del, says(0, "7:02"), del), one(says(0, "7:01"), del, says(0, "7:02"), del, says(0, "7:03"), del)},
@@ -540,10 +671,10 @@ func TestAButtonInABoxIsThatOfWhatTheBoxAsks(t *testing.T) {
 	}
 }
 
-// evenly fails when eight times as much takes far more than eight times as
-// long, as it does where each thing is compared with every other. How long it
-// takes says little on a machine that is busy with other things too.
-func evenly(t *testing.T, work func(n int)) {
+// grows fails when more of something takes over so many times as long as a
+// little of it. How long it takes says nothing on a machine that is busy with
+// other things too.
+func grows(t *testing.T, little, much, most int, work func(n int)) {
 	t.Helper()
 	took := func(n int) time.Duration {
 		best := time.Hour
@@ -554,24 +685,43 @@ func evenly(t *testing.T, work func(n int)) {
 		}
 		return best
 	}
-	if little, much := took(1000), took(8000); much > 30*little {
-		t.Errorf("a thousand take %s, and eight thousand %s", little, much)
+	if one, all := took(little), took(much); all > time.Duration(most)*one {
+		t.Errorf("%d take %s, and %d take %s", little, one, much, all)
 	}
 }
 
 // A page may make one row of all it has, or none. Either is read in time.
 func TestAPageOfManyAlikeIsReadInTime(t *testing.T) { //nolint:paralleltest // it is timed
-	for what, kind := range map[string]Kind{"in one row": Row, "in no row": Group} {
+	for what, c := range map[string]struct {
+		in   Kind
+		each []Item
+	}{
+		"in one row":            {Row, []Item{it(2, Button, "Like")}},
+		"in no row":             {Group, []Item{it(2, Button, "Like")}},
+		"with a field for each": {Group, []Item{it(2, Field, "Note"), it(2, Button, "Like")}},
+	} {
 		t.Run(what, func(t *testing.T) { //nolint:paralleltest // it is timed
-			evenly(t, func(n int) {
-				items := []Item{it(-1, Window, "Wide"), it(0, Page, ""), it(1, kind, "")}
-				for range n {
-					items = append(items, it(2, Button, "Like"))
+			grows(t, 1000, 8000, 30, func(n int) { // far more, were each compared with every other
+				items := []Item{it(-1, Window, "Wide"), it(0, Page, ""), it(1, c.in, "")}
+				for len(items) < n {
+					items = append(items, c.each...)
 				}
 				New(items).List()
 			})
 		})
 	}
+}
+
+// A field may hold a book, and everything around it is known by that too.
+func TestABookIsReadOnceHoweverMuchStandsAroundIt(t *testing.T) { //nolint:paralleltest // it is timed
+	book := strings.Repeat("It was a dark and stormy night. ", 10_000)
+	grows(t, 1, 60, 8, func(n int) {
+		items := []Item{it(-1, Window, "Notes"), with(it(0, Document, "Note"), func(d *Item) { d.Lines = book })}
+		for i := range n {
+			items = append(items, it(0, Button, fmt.Sprint("Button ", i)))
+		}
+		New(items)
+	})
 }
 
 // Everything in a row of a whole page is known by all of it.

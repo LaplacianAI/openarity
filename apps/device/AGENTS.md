@@ -65,6 +65,15 @@ compiler, and `depguard` refuses the import.
 - **The lines come from a model and the items from other programs.** Either may
   be nonsense, so neither may make this fail: no panic, no endless loop.
 
+## Known limits
+
+- **An entry at an end of its list, or the only one,** is known by its eight
+  nearest texts, or by as many as the longest entry has. One that differs from
+  another only farther from its button than that is taken for it.
+- **What counts down is known by its words, in English,** and what denies in
+  the languages `name.go` lists. A countdown in another language only loses
+  what stands beside it.
+
 The conventions of the other Go apps hold here too: `apps/brain/AGENTS.md`,
 "Conventions".
 

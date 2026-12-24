@@ -20,6 +20,9 @@ type known struct {
 	// nth and among are which it is of those in its view that could be taken
 	// for it: the second of three.
 	nth, among int
+	// field is which it is of the fields of its view that are called the same:
+	// the second Email. 0 for what takes no text.
+	field uint64
 }
 
 // id is what stays the same as long as the item does.
@@ -35,10 +38,16 @@ type id struct {
 	entry uint64
 }
 
+// Typed is what a field of an earlier view was given to hold since, in place of
+// what it held there.
+type Typed struct {
+	Field Item
+	Text  string
+}
+
 // Again finds an item of an earlier view in this one, wherever it has moved
-// to. typed is what was typed in the window since: a field that holds it now is
-// the one that held something else.
-func (v View) Again(t Item, typed ...string) (Item, bool) {
+// to. typed is what was typed in the window since.
+func (v View) Again(t Item, typed ...Typed) (Item, bool) {
 	i := v.Place(t, typed...)
 	if i < 0 || !v[i].Enabled {
 		return Item{}, false
@@ -48,49 +57,69 @@ func (v View) Again(t Item, typed ...string) (Item, bool) {
 
 // Place is where an item of this view, or of an earlier one, is in this one;
 // or -1.
-func (v View) Place(t Item, typed ...string) int {
-	goesOn := func(was, now soft) bool {
-		return was.goesOn(now) || now.holds != 0 && slices.ContainsFunc(typed, func(s string) bool { return now.holds == held(s).holds })
+func (v View) Place(t Item, typed ...Typed) int {
+	wrote, places := make([]soft, len(typed)), make([]int, len(v))
+	for i, w := range typed {
+		wrote[i] = held(w.Field, w.Text)
 	}
-	at, n := -1, 0
-	for i, o := range v {
-		if o.known.id != t.known.id || !slices.EqualFunc(t.known.beside, o.known.beside, goesOn) {
-			continue
-		}
-		if n++; n == t.known.nth {
-			at = i
-		}
+	for i := range places {
+		places[i] = i
 	}
-	if n != t.known.among {
+	all := v.like(t.known, places, wrote)
+	if len(all) == 0 || len(all) != t.known.among {
 		return -1 // one of them came or went, and nobody knows which
 	}
-	return at
+	return all[t.known.nth-1]
 }
 
-// soft is what may change in an entry that stays the same one.
+// like is which of some items could be taken for one that is known by k: those
+// known by the same, where what may change beside it has only gone on, from
+// what it was or from what was typed there.
+func (v View) like(k known, some []int, typed []soft) (all []int) {
+	goesOn := func(was, now soft) bool {
+		return was.goesOn(now) || slices.ContainsFunc(typed, func(w soft) bool { return w.field == was.field && w.goesOn(now) })
+	}
+	for _, i := range some {
+		if o := v[i].known; o.id == k.id && slices.EqualFunc(k.beside, o.beside, goesOn) {
+			all = append(all, i)
+		}
+	}
+	return all
+}
+
+// soft is what may change in an entry that stays the same one: the time a
+// clock shows, or what a field holds.
 type soft struct {
-	holds uint64 // what a field holds, 0 while it is empty
-	clock int    // the minute of the day a clock shows; -1 for a field
+	field uint64 // which field it is, as known has it; 0 for a clock
+	clock int    // the minute of the day
+	holds string
+	more  bool // more may be written at its end
 }
 
-// held is a field that holds a text.
-func held(text string) soft {
-	s := soft{clock: -1}
-	if text = words.Fold(text); text != "" {
-		s.holds = mark(1, text)
+// held is a field holding a text. A document is known by its words alone: a
+// program puts its own quotes, dashes and bullets in what is typed.
+func held(field Item, text string) soft {
+	s := soft{field: field.known.field, more: field.Kind == Document}
+	if s.more {
+		s.holds = strings.Join(words.Of(text), " ")
+	} else {
+		s.holds = words.Fold(text)
 	}
 	return s
 }
 
 // goesOn is whether one became the other by itself or was filled in: a clock
-// goes on, and an empty field may hold something by now. Another hour, or
-// another text in a field, is that of another entry.
+// goes on, an empty field may hold something by now, and a document have more
+// written at its end. Another hour, or another text, is that of another entry.
 func (s soft) goesOn(now soft) bool {
 	const day, most = 24 * 60, 2
-	if s.clock < 0 || now.clock < 0 {
-		return s.clock == now.clock && (s.holds == 0 || s.holds == now.holds)
+	switch {
+	case s.field == 0:
+		return (now.clock-s.clock+day)%day <= most
+	case s.more:
+		return strings.HasPrefix(now.holds, s.holds)
 	}
-	return (now.clock-s.clock+day)%day <= most
+	return s.holds == "" || s.holds == now.holds
 }
 
 const (
@@ -123,7 +152,7 @@ func (v View) identify() {
 	for r, all := range rows {
 		whole[r] = v.whole(all)
 	}
-	boxes, above := v.boxes(), v.headings(part)
+	boxes, above, fields := v.boxes(), v.headings(part), v.fields()
 	names := v.names(in, part, whole)
 	alike := make(map[id][]int, len(v))
 	for i, t := range v {
@@ -142,13 +171,13 @@ func (v View) identify() {
 		d, k := id{kind: t.Kind, label: t.Label(), within: within}, &v[i].known
 		switch r := in[i]; {
 		case r < 0:
-			d.entry, k.beside = names.around(i)
+			d.entry, k.beside = names.around(i, fields)
 		case len(rows[r]) > rowMost:
 			d.entry = whole[r]
 		case r == i:
-			d.entry, k.beside = v.inRow(-1, rows[r])
+			d.entry, k.beside = v.inRow(-1, rows[r], fields)
 		default:
-			d.entry, k.beside = v.inRow(i, rows[r])
+			d.entry, k.beside = v.inRow(i, rows[r], fields)
 		}
 		k.id = d
 		alike[d] = append(alike[d], i)
@@ -161,22 +190,32 @@ func (v View) identify() {
 // count says which it is of those that could be taken for it, for each of some
 // items that only what may change tells apart.
 func (v View) count(alike []int) {
-	fields := len(v[alike[0]].known.beside) > 0 // all of them have as many
-	for n, i := range alike {
-		switch k := &v[i].known; {
-		case !fields:
-			k.nth, k.among = n+1, len(alike)
-		case len(alike) > alikeMost: // too many to compare, so none is found again
-		default:
-			for _, o := range alike {
-				if slices.EqualFunc(k.beside, v[o].known.beside, soft.goesOn) {
-					if k.among++; o == i {
-						k.nth = k.among
-					}
-				}
-			}
+	switch {
+	case len(v[alike[0]].known.beside) == 0: // nothing does; so for all of them
+		for n, i := range alike {
+			v[i].known.nth, v[i].known.among = n+1, len(alike)
+		}
+	case len(alike) <= alikeMost: // of more, none is found again
+		for _, i := range alike {
+			all := v.like(v[i].known, alike, nil)
+			v[i].known.nth, v[i].known.among = slices.Index(all, i)+1, len(all)
 		}
 	}
+}
+
+// fields is what each field holds, read once: it may be a book, and count for
+// everything around it.
+func (v View) fields() []soft {
+	out, called := make([]soft, len(v)), map[string]uint64{}
+	for i, t := range v {
+		if t.Kind.TakesText() {
+			name := t.Label()
+			called[name]++
+			v[i].known.field = mark(called[name], name)
+			out[i] = held(v[i], t.text())
+		}
+	}
+	return out
 }
 
 // whole marks all that a row says.
@@ -191,14 +230,14 @@ func (v View) whole(row []int) (all uint64) {
 // inRow marks all that a row says beside item i, and gives what its fields
 // hold. What the item itself holds is left out: a field in a row is the same
 // field once something is typed in it.
-func (v View) inRow(i int, row []int) (all uint64, beside []soft) {
+func (v View) inRow(i int, row []int, fields []soft) (all uint64, beside []soft) {
 	for _, k := range row {
 		switch {
 		case k == i:
 			all = mark(all, "itself")
 		case i >= 0 && v.Inside(k, i):
 		case v[k].Kind.TakesText():
-			all, beside = v.says(all, k), append(beside, held(v[k].text()))
+			all, beside = v.says(all, k), append(beside, fields[k])
 		default:
 			all = mark(v.says(all, k), v[k].Value)
 		}
@@ -241,21 +280,26 @@ func (v View) headings(part []int) []string {
 	for i, t := range v {
 		out[i] = last[part[i]]
 		if t.Kind == Heading && v.in(i, Row) < 0 {
-			last[part[i]] = counts.ReplaceAllString(t.Says(), "")
+			last[part[i]] = t.Says()
 		}
 	}
 	return out
 }
 
-var (
-	// ticks is what counts down: "Resend in 30s". The s of "Mix 70s" does not.
-	ticks = regexp.MustCompile(`(?i)\bin \d+ ?(?:s|secs?|seconds?)\b|\b\d+ ?(?:s|secs?|seconds?) (?:left|remaining)\b|\(\d+ ?(?:s|secs?|seconds?)\)`)
-	// counts is how many there are in a list, as its heading may say.
-	counts = regexp.MustCompile(`^\d{1,3} | ?\(\d{1,3}\+?\)`)
+// ticks is what counts down: "Resend code in 30s", "Closing (5s)", "0:29 left".
+// It is told by its words, as "Hits in 80s" is no wait. One in words that are
+// not here loses what is beside it, which is safe.
+var ticks = regexp.MustCompile(`(?i)\b(?:again|re(?:send|try|trying|freshing|directing)|send(?:ing)?|skip|continue|undo|clos(?:es?|ing)|delet(?:es|ing)|expir(?:es?|ing)|end(?:s|ing)|start(?:s|ing)|(?:log|sign)(?:ged|ging|ed|ing)? out)` +
+	`(?: [\pL']+){0,2} (?:in |\()` + wait + `|\b` + wait + ` (?:left|remaining)\b`)
+
+const (
+	wait = `(?:\d{1,2}:\d\d|\d+ ?(?:s|secs?|seconds?))\b`
+	// tickMost is how long the line of one may be.
+	tickMost = 200
 )
 
 func untimed(s string) string {
-	if !strings.ContainsAny(s, "0123456789") || !strings.ContainsAny(s, "sS") {
+	if len(s) > tickMost || !strings.ContainsAny(s, "0123456789") || !strings.ContainsAny(s, "sS:") {
 		return s // as most are, and a pattern takes its time
 	}
 	return ticks.ReplaceAllString(s, "")
@@ -321,8 +365,6 @@ func (v View) names(in, part []int, whole map[int]uint64) names {
 			n.marks[i] = whole[i]
 		case t.Kind.TakesText():
 			n.marks[i] = v.says(0, i)
-		case t.Kind == Heading:
-			n.marks[i] = mark(0, string(Heading), counts.ReplaceAllString(t.Says(), ""))
 		default:
 			n.marks[i] = mark(v.says(0, i), untimed(t.Value))
 		}
@@ -338,60 +380,64 @@ func (v View) names(in, part []int, whole map[int]uint64) names {
 }
 
 // around marks the entry of an item in a list that has no rows: the names from
-// the one before it that is called the same to the next. Where the list ends,
-// that is as many as its longest entry has. An item that nothing else is
-// called like has the nearest names. A field that is the only one of its name
-// needs none of it: what people write above it changes all the time.
-func (n names) around(i int) (entry uint64, beside []soft) {
-	named, at, alike := n.parts[n.part[i]], n.at[i], n.same[i].at
-	if n.view[i].Kind.TakesText() && len(alike) < 2 {
+// the one before it that is called the same to the next, and what may change
+// among them. A field that is the only one of its name needs none of it: what
+// people write above it changes all the time.
+func (n names) around(i int, fields []soft) (entry uint64, beside []soft) {
+	named, at, same := n.parts[n.part[i]], n.at[i], n.same[i]
+	if n.view[i].Kind.TakesText() && len(same.at) < 2 {
 		return 0, nil
 	}
 	before, after := named[:at], named[at:]
 	prev, next := -1, -1 // how many names are between it and those called the same
 	if listed := len(after) > 0 && after[0] == i; listed {
 		after = after[1:]
-		k, _ := slices.BinarySearch(alike, at)
+		k, _ := slices.BinarySearch(same.at, at)
 		if k > 0 {
-			prev = at - alike[k-1] - 1
+			prev = at - same.at[k-1] - 1
 		}
-		if k+1 < len(alike) {
-			next = alike[k+1] - at - 1
+		if k+1 < len(same.at) {
+			next = same.at[k+1] - at - 1
 		}
 	}
-	side := func(all iter.Seq2[int, int], between int) {
-		inside := between >= 0 && between <= entryMost
-		most, texts := namesMost, aloneMost
-		if inside {
-			most, texts = between, between
-		} else if long := n.same[i].longest; long > 0 {
-			most, texts = long, long
-		}
-		for _, o := range all {
+	add := func(side iter.Seq2[int, int], between int) {
+		most, texts, inside := same.reach(between)
+		for _, o := range side {
 			if most == 0 || texts == 0 {
 				break
 			}
-			t, minute, isClock := n.view[o], 0, false
+			t := n.view[o]
 			if most--; t.Kind != Button && t.Kind != Checkbox && t.Kind != Choice {
 				texts--
 			}
 			if t.Kind == Text && !inside { // in an entry, a time is what it is of
-				minute, isClock = clock(t.Says())
-			}
-			if isClock {
-				entry, beside = mark(entry, "a clock"), append(beside, soft{clock: minute})
-				continue
+				if minute, ok := clock(t.Says()); ok {
+					entry, beside = mark(entry, "a clock"), append(beside, soft{clock: minute})
+					continue
+				}
 			}
 			entry = mix(entry, n.marks[o])
 			if t.Kind.TakesText() {
-				beside = append(beside, held(t.text()))
+				beside = append(beside, fields[o])
 			}
 		}
 		entry = mix(entry, 1) // where one side ends
 	}
-	side(slices.Backward(before), prev)
-	side(slices.All(after), next)
+	add(slices.Backward(before), prev)
+	add(slices.All(after), next)
 	return entry, beside
+}
+
+// reach is how many names count on one side of an item, and how many texts of
+// them, and whether they are all in its entry: those up to the next one that is
+// called the same. Where the list ends nothing says where the entry does. It is
+// as much as the longest has, and no less than for an item that is in no list,
+// as the first may well have more to say than any other.
+func (s *same) reach(between int) (names, texts int, inside bool) {
+	if between >= 0 && between <= entryMost {
+		return between, between, true
+	}
+	return max(namesMost, s.longest), max(aloneMost, s.longest), false
 }
 
 var seed = maphash.MakeSeed()

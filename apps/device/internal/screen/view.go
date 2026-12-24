@@ -218,13 +218,7 @@ func (v View) order() (front, rest []int) {
 	return front, append(page, around...)
 }
 
-// Usable is the places of the items a person can use now, in the order they
-// are told.
-func (v View) Usable() []int {
-	front, rest := v.order()
-	return slices.DeleteFunc(append(front, rest...), func(i int) bool { return !v.usable(i) })
-}
-
+// usable is whether a person can use an item now.
 func (v View) usable(i int) bool { return v[i].Enabled && v.offered(i) }
 
 // offered is usable for something that may be greyed out.

@@ -1,6 +1,7 @@
 package screen
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -39,14 +40,16 @@ func (n name) fits(label string) Fit {
 		}
 		return None
 	}
+	if n.signs == "" {
+		label = icon.ReplaceAllString(label, "")
+	}
 	if plain(label) == n.plain {
 		return Whole
 	}
 	all, has := words.Of(label), signs(label)
 	at := within(all, n.words)
-	denied := func(w string) bool { return slices.Contains(denies, w) && !slices.Contains(n.words, w) }
 	switch {
-	case at < 0, !strings.Contains(has, n.signs), slices.ContainsFunc(all, denied):
+	case at < 0, !strings.Contains(has, n.signs), denied(all, at, at+len(n.words)):
 		return None
 	case len(all) == len(n.words) && has == n.signs:
 		return Whole
@@ -56,12 +59,27 @@ func (n name) fits(label string) Fit {
 	return Within
 }
 
-// denies are words that make the opposite of what they stand beside, before it
-// or after: "Do not delete" is not Delete, in the languages it is known for.
-var denies = strings.Fields(`
-	not no never don't dont can't cannot won't without cancel stop undo un
+// icon is a picture before a name, as in "🗑 Delete".
+var icon = regexp.MustCompile(`^[\p{So}\p{Sk}\x{FE0F}\x{200D}]+ ?`)
+
+// denied is whether some words of a label, from one place to another, mean the
+// opposite for what stands beside them: "Do not automatically delete" is not
+// Delete. Farther off it is about something else, as in "Sign in without a
+// password".
+func denied(all []string, from, to int) bool {
+	return slices.ContainsFunc(all[max(0, from-2):from], func(w string) bool { return slices.Contains(denies, w) }) ||
+		to < len(all) && slices.Contains(deniesAfter, all[to])
+}
+
+// denies are the words that deny what comes after them, and deniesAfter those
+// that deny what comes before, in the languages they are known for.
+var (
+	denies = strings.Fields(`
+	not no never don't dont can't cannot won't without cancel stop undo
 	nicht kein keine ohne nie ne pas non sans jamais nunca sin não nao sem senza niet geen zonder ikke inte ej uden utan nej
-	nie bez не нет без değil hayır yok नहीं मत न வேண்டாம் வேண்டா இல்லை لا بدون`)
+	nie bez не нет без hayır नहीं मत न لا بدون`)
+	deniesAfter = strings.Fields(`nicht niet ikke inte ej pas değil yok नहीं मत न வேண்டாம் வேண்டா இல்லை`)
+)
 
 // within is where some words stand in others, one after the other, or -1.
 func within(all, some []string) int {

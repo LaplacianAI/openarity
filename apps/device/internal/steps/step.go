@@ -72,8 +72,14 @@ var (
 	// bullet is what some models put before a step.
 	bullet = regexp.MustCompile(`^(?:[-*•]\s+|\d{1,3}[.)]\s+)`)
 	// leads is what else may stand before one. A line with it may be a step or
-	// talk of one: "Then press 3", "Step 2: press 3", "<b>press</b> 3".
-	leads = regexp.MustCompile("(?i)^(?:(?:then|now|next|first|second|third|finally|lastly|and|also|please|step|action|command|ok|okay|so|sure|right|alright|well|great|good)\\b|<[^<>]*>|[^\\pL\"“])+")
+	// talk of one: "Then press 3", "Step 2: press 3", "<b>press</b> 3", "Done.
+	// Press 3".
+	leads = regexp.MustCompile("(?i)^(?:(?:" + orders + "|ok|okay|so|sure|yes|no|right|alright|well|great|good|fine|perfect|done)\\b|<[^<>]*>|[^\\pL\"“])+")
+	// ordered is a lead that says a step comes. After any other, what is no step
+	// for certain is one only if it says what exactly: "Great, open the settings
+	// and look around" is talk.
+	ordered = regexp.MustCompile("(?i)\\b(?:" + orders + ")\\b|<")
+	exactly = regexp.MustCompile(`["“\d]`)
 
 	number = regexp.MustCompile(`^(?:item )?#?(\d{1,6})(?:\s+of the list)?(?:\s+|[.;]?$)`)
 	point  = regexp.MustCompile(`^\(?(\d{1,5})\s*,\s*(\d{1,5})\)?(?:\s+|$)`)
@@ -84,6 +90,9 @@ var (
 	app = regexp.MustCompile(`^(?:\S+|(?:[\p{Lu}\p{N}]\S*)(?: [\p{Lu}\p{N}]\S*){1,4})$`)
 )
 
+// orders are the words before a step that say it is one.
+const orders = "then|now|next|first|second|third|finally|lastly|and|also|please|step|action|command"
+
 // Parse reads one line. Its error is ErrWords or ErrUnclear.
 func Parse(line string) (Step, error) {
 	s := bare(bullet.ReplaceAllString(strings.TrimSpace(line), ""))
@@ -91,14 +100,17 @@ func Parse(line string) (Step, error) {
 	if !errors.Is(err, ErrWords) {
 		return out, err
 	}
-	after := s[len(leads.FindString(s)):]
+	lead := leads.FindString(s)
+	after := s[len(lead):]
 	if in, rest, ok := quoted(after); ok && period.MatchString(strings.TrimSpace(rest)) {
 		after = in // all of it in quotes
 	}
-	if after != s {
-		if _, err := read(after); !errors.Is(err, ErrWords) {
-			return Step{}, fmt.Errorf("%w: %s", ErrUnclear, s)
-		}
+	if after == s {
+		return Step{}, ErrWords
+	}
+	_, err = read(after)
+	if err == nil || errors.Is(err, ErrUnclear) && (ordered.MatchString(lead) || exactly.MatchString(after)) {
+		return Step{}, fmt.Errorf("%w: %s", ErrUnclear, s)
 	}
 	return Step{}, ErrWords
 }
