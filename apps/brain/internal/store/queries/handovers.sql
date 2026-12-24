@@ -231,10 +231,17 @@ WHERE chain_id = sqlc.arg('chain_id')::uuid AND state = 'pending';
 -- going or a hand-over still to deliver, for its chain line and a Stop in
 -- the chat. A stopped chain counts while a run of it was never asked to
 -- stop (a stop whose cancels failed part way): a stop sent again finishes
--- what the first began.
+-- what the first began. Given that stop's message, it is the chain whoever
+-- answers it on this delivery took it for (RecordTaken), and no other: one
+-- begun since is newer, and not what the stop was for.
 -- name: ActiveSessionChain :one
 SELECT c.* FROM chains c
 WHERE c.session_id = sqlc.arg('session_id')::uuid
+  AND (sqlc.narg('taken')::uuid IS NULL OR EXISTS (
+        SELECT 1 FROM message_asks a JOIN runs r ON r.id = a.consumed_by
+        WHERE a.message_id = sqlc.narg('taken')::uuid AND r.chain_id = c.id
+          AND a.transcript = agent_transcript(sqlc.arg('session_id')::uuid, sqlc.narg('agent_id')::uuid,
+                                              false, sqlc.arg('builder')::bool)))
   AND ((c.stopped_at IS NULL
         AND (EXISTS (SELECT 1 FROM runs r WHERE r.chain_id = c.id AND r.parent_run_id IS NULL
                                             AND r.status IN ('queued', 'running', 'waiting'))

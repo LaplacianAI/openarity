@@ -447,27 +447,34 @@ func TestAnAnswerSentAgainDoesNothingAgain(t *testing.T) {
 	}
 }
 
-// tells delivers one message to Scout in the group, as often as the platform
-// sends it.
+// tells delivers one message to Scout in the group, said aloud, as often as it
+// is sent.
 func (w *handWorld) tells(t *testing.T, id, text string, chains gateway.ChainStopper) {
 	t.Helper()
+	w.tellsBot(t, w.scoutBot, w.scout, id, text, chains, "Scout")
+}
+
+// tellsBot delivers it to one bot, of all whose names it calls.
+func (w *handWorld) tellsBot(t *testing.T, bot, agent uuid.UUID, id, text string, chains gateway.ChainStopper, called ...string) {
+	t.Helper()
 	in := gateway.NewInbox(inbox{w.store.Store}, &resumes{}, discardLogger()).StoppingChains(chains)
-	if err := in.Deliver(t.Context(), gateway.Channel{ID: w.channel.ID, TeamID: w.team, BotID: &w.scoutBot, AgentID: &w.scout}, []gateway.Delivery{{
+	if err := in.Deliver(t.Context(), gateway.Channel{ID: w.channel.ID, TeamID: w.team, BotID: &bot, AgentID: &agent}, []gateway.Delivery{{
 		UserID: w.user,
 		Inbound: gateway.Inbound{
-			ExternalID: id, Author: gateway.Author{Ref: "u-1"}, Session: gateway.Session{Ref: "g-1", Kind: gateway.SessionGroup}, Text: "@acme_scout_bot " + text,
-			Mentions: []gateway.Mention{{Handle: "@acme_scout_bot", IsUs: true}},
+			ExternalID: id, Author: gateway.Author{Ref: "u-1"}, Session: gateway.Session{Ref: "g-1", Kind: gateway.SessionGroup}, Text: text,
+			Mentions: []gateway.Mention{{Handle: "@acme_bot", IsUs: true}},
 		},
+		Called: called,
 	}}); err != nil {
 		t.Fatal(err)
 	}
 }
 
-// stop is one "stop" said in the group, and whether its newest chain is
+// stop is one "Scout, stop" said in the group, and whether its newest chain is
 // stopped after.
 func (w *handWorld) stop(t *testing.T, chains gateway.ChainStopper) (stopped bool) {
 	t.Helper()
-	w.tells(t, "stop-1", "stop", chains)
+	w.tells(t, "stop-1", "Scout, stop", chains)
 	if err := w.raw.QueryRow(t.Context(), `SELECT stopped_at IS NOT NULL FROM chains WHERE session_id = $1 ORDER BY created_at DESC LIMIT 1`,
 		w.session).Scan(&stopped); err != nil {
 		t.Fatal(err)
@@ -497,6 +504,86 @@ func TestAStopSentAgainStartsNothing(t *testing.T) {
 		if n := w.runCount(t); n != before {
 			t.Fatalf("%d runs after a stop, want the %d there were", n, before)
 		}
+	}
+}
+
+// Two agents told to stop are told one after the other. The first stops the
+// chain, with the other's run in it, and the other must not begin a new one to
+// ask what there is to stop. Told anything else, it does.
+func TestOfTwoToldToStopTheSecondBeginsNothing(t *testing.T) {
+	w := newHandWorld(t, "group", true)
+	w.chainAtWork(t)
+	before := w.runCount(t)
+	both := func(id, text string) {
+		t.Helper()
+		w.tellsBot(t, w.scoutBot, w.scout, id, text, w.store.Store, "Scout", "Ledger")
+		w.exec(t, `UPDATE runs SET status = 'cancelled', finished_at = now() WHERE cancel_requested_at IS NOT NULL AND finished_at IS NULL`)
+		w.tellsBot(t, w.bot, w.agent, id, text, w.store.Store, "Scout", "Ledger")
+	}
+	both("stop-1", "Scout and Ledger, stop")
+	if n := w.count(t, "chains WHERE stopped_at IS NOT NULL"); n != 1 {
+		t.Errorf("%d chains stopped, want the one at work", n)
+	}
+	if n := w.runCount(t); n != before {
+		t.Errorf("%d runs after the stop, want the %d there were", n, before)
+	}
+	both("m-2", "Scout and Ledger, what broke?")
+	if n := w.runCount(t); n != before+2 {
+		t.Errorf("%d runs after a question to both, want one more of each than %d", n, before)
+	}
+}
+
+// chainWithout is a chain at work in the chat that Scout has no part in.
+func (w *handWorld) chainWithout(t *testing.T) (run uuid.UUID) {
+	t.Helper()
+	run = w.ledgerRun(t, "queued")
+	w.beginsAChain(t, run)
+	return run
+}
+
+func (w *handWorld) beginsAChain(t *testing.T, run uuid.UUID) {
+	t.Helper()
+	chain := uuid.New()
+	w.exec(t, `INSERT INTO chains (id, team_id, session_id, started_by_run, max_handovers, token_budget) VALUES ($1, $2, $3, $4, 5, 1000)`,
+		chain, w.team, w.session, run)
+	w.exec(t, `UPDATE runs SET chain_id = $2, chain_hop = 0 WHERE id = $1`, run, chain)
+}
+
+// Two agents are at work in one chat, each on something of its own, though Scout
+// did a part of what Ledger is on. Told to stop, each stops what it is at work
+// on, whichever of the two is told first.
+func TestAStopIsForWhatTheOneItNamesIsAtWorkOn(t *testing.T) {
+	w := newHandWorld(t, "group", true)
+	w.exec(t, `INSERT INTO team_members (team_id, user_id, role) VALUES ($1, $2, 'admin') ON CONFLICT DO NOTHING`, w.team, w.user)
+	ledgers := w.chainWithout(t)
+	w.exec(t, `UPDATE runs SET chain_id = (SELECT chain_id FROM runs WHERE id = $2), chain_hop = 0, created_at = now() - interval '1 minute' WHERE id = $1`, w.run, ledgers)
+	w.finish(t, w.run)
+	w.scoutRun(t)
+	runs := w.runCount(t)
+	for _, c := range []struct {
+		text          string
+		called        []string
+		steers, chain int
+	}{
+		{"Scout, stop", []string{"Scout"}, 1, 0},
+		{"Ledger, stop", []string{"Ledger"}, 0, 1},
+		{"Ledger and Scout, stop", []string{"Ledger", "Scout"}, 1, 1},
+		{"Scout and Ledger, stop", []string{"Scout", "Ledger"}, 1, 1},
+	} {
+		for _, name := range c.called {
+			bot, agent := w.scoutBot, w.scout
+			if name == "Ledger" {
+				bot, agent = w.bot, w.agent
+			}
+			w.tellsBot(t, bot, agent, c.text, c.text, w.store.Store, c.called...)
+		}
+		if n, steers, stopped := w.runCount(t), w.count(t, "agent_steers"), w.count(t, "chains WHERE stopped_at IS NOT NULL"); n != runs || steers != c.steers || stopped != c.chain {
+			t.Errorf("%q: it began %d runs, steered %d and stopped %d chains; want none, %d and %d", c.text, n-runs, steers, stopped, c.steers, c.chain)
+		}
+		// As it was, for the next.
+		w.exec(t, `DELETE FROM agent_steers`)
+		w.exec(t, `UPDATE runs SET status = 'queued', finished_at = NULL, cancel_requested_at = NULL WHERE id = $1`, ledgers)
+		w.exec(t, `UPDATE chains SET stopped_at = NULL, stopped_by = NULL`)
 	}
 }
 
@@ -546,6 +633,124 @@ func TestAStopThatDidNotGetThroughStopsTheChainWhenSentAgain(t *testing.T) {
 	w.chainAtWork(t)
 	if w.stop(t, w.store.Store) {
 		t.Error("sent once more, it stopped a chain begun since")
+	}
+}
+
+// So it does when another agent has begun something since: that is the newest
+// chain of the chat, and not what the stop was for. A new stop is for that one,
+// and so is the same one to the other agent, whose bot got it too.
+func TestAStopSentAgainIsForTheChainItWasTakenFor(t *testing.T) {
+	type told struct{ who, id, stopped string }
+	for text, c := range map[string]struct {
+		called []string
+		then   [][]told
+	}{
+		"Scout, stop": {[]string{"Scout"}, [][]told{
+			{{"Scout", "stop-1", "its own"}, {"Scout", "stop-1", "its own"}},
+		}},
+		"stop": {nil, [][]told{
+			{{"Scout", "stop-1", "its own"}, {"Scout", "stop-1", "its own"}},
+			{{"Scout", "stop-2", "the one since"}, {"Scout", "stop-1", "its own, the one since"}},
+			{{"Ledger", "stop-1", "the one since"}, {"Scout", "stop-1", "its own, the one since"}},
+		}},
+	} {
+		for _, then := range c.then {
+			w := newHandWorld(t, "group", true)
+			w.exec(t, `INSERT INTO team_members (team_id, user_id, role) VALUES ($1, $2, 'admin') ON CONFLICT DO NOTHING`, w.team, w.user)
+			w.beginsAChain(t, w.run)
+			w.tellsBot(t, w.scoutBot, w.scout, "stop-1", text, ended{}, c.called...)
+			since := w.chainWithout(t)
+			for _, m := range then {
+				bot, agent := w.scoutBot, w.scout
+				if m.who == "Ledger" {
+					bot, agent = w.bot, w.agent
+				}
+				w.tellsBot(t, bot, agent, m.id, text, w.store.Store, c.called...)
+				var stopped string
+				if err := w.raw.QueryRow(t.Context(), `
+					SELECT coalesce(string_agg(CASE WHEN started_by_run = $1 THEN 'the one since' ELSE 'its own' END, ', ' ORDER BY created_at), 'none')
+					FROM chains WHERE stopped_at IS NOT NULL`, since).Scan(&stopped); err != nil {
+					t.Fatal(err)
+				}
+				if stopped != m.stopped {
+					t.Errorf("%q, %s to %s: stopped are %s, want %s", text, m.id, m.who, stopped, m.stopped)
+				}
+			}
+		}
+	}
+}
+
+// Said to an agent with nothing at work, a "stop" stops nothing. The answer is
+// lost, and it is sent again after they asked for something new: that goes on,
+// with whoever it was handed to.
+func TestAStopThatFoundNothingStopsNothingBegunSince(t *testing.T) {
+	chain := func(t *testing.T, w *handWorld) {
+		t.Helper()
+		w.run = w.scoutRun(t)
+		w.chainAtWork(t)
+	}
+	for what, begin := range map[string]func(t *testing.T, w *handWorld){
+		"a run":   func(t *testing.T, w *handWorld) { t.Helper(); w.scoutRun(t) },
+		"a chain": chain,
+		"a chain it is done in": func(t *testing.T, w *handWorld) {
+			t.Helper()
+			chain(t, w)
+			w.finish(t, w.run)
+		},
+		"a chain another began before": func(t *testing.T, w *handWorld) {
+			t.Helper()
+			chain(t, w)
+			w.exec(t, `UPDATE runs SET created_at = now() - interval '1 hour' WHERE agent_id = $1`, w.agent)
+		},
+		"another agent's run": func(t *testing.T, w *handWorld) { t.Helper(); w.ledgerRun(t, "queued") },
+	} {
+		w := newHandWorld(t, "group", true)
+		w.exec(t, `INSERT INTO team_members (team_id, user_id, role) VALUES ($1, $2, 'admin') ON CONFLICT DO NOTHING`, w.team, w.user)
+		w.finish(t, w.run) // what it did before is over
+		before := w.runCount(t)
+		w.tells(t, "stop-1", "Scout, stop", w.store.Store)
+		if n := w.runCount(t); n != before {
+			t.Fatalf("%s: %d runs after a stop that found nothing, want %d", what, n, before)
+		}
+		begin(t, w)
+		runs := w.runCount(t)
+		w.tells(t, "stop-1", "Scout, stop", w.store.Store)
+		if n, steers, stopped := w.runCount(t), w.count(t, "agent_steers"), w.count(t, "chains WHERE stopped_at IS NOT NULL"); n != runs || steers != 0 || stopped != 0 {
+			t.Errorf("%s: sent again it made %d runs, %d steers and stopped %d chains; want nothing done", what, n-runs, steers, stopped)
+		}
+	}
+}
+
+// Two are told to stop, and the brain fails between them. Sent again, the
+// second is stopped too: it was at work when it was said, and what it handed on
+// since is the same work.
+func TestAStopThatOneOfTwoNeverHeardStopsItWhenSentAgain(t *testing.T) {
+	for what, c := range map[string]struct {
+		since         func(t *testing.T, w *handWorld)
+		steers, chain int
+	}{
+		"still at work":         {func(*testing.T, *handWorld) {}, 1, 0},
+		"it handed the work on": {func(t *testing.T, w *handWorld) { t.Helper(); w.chainAtWork(t); w.finish(t, w.run) }, 0, 1},
+		"a hand-over on its way": {func(t *testing.T, w *handWorld) {
+			t.Helper()
+			w.post(t, w.run, 1, "Ledger, add them up.", "ledger")
+			w.finish(t, w.run)
+		}, 0, 1},
+		"it finished, and no more": {func(t *testing.T, w *handWorld) { t.Helper(); w.finish(t, w.run) }, 0, 0},
+		"another chain began":      {func(t *testing.T, w *handWorld) { t.Helper(); w.chainWithout(t) }, 1, 0},
+	} {
+		w := newHandWorld(t, "group", true)
+		w.exec(t, `INSERT INTO team_members (team_id, user_id, role) VALUES ($1, $2, 'admin') ON CONFLICT DO NOTHING`, w.team, w.user)
+		// Ledger, with nothing at work, heard it. Scout, at work, did not.
+		w.tellsBot(t, w.bot, w.agent, "stop-1", "Ledger and Scout, stop", w.store.Store, "Ledger", "Scout")
+		if n := w.count(t, "message_asks"); n != 0 {
+			t.Fatalf("%s: it asked %d, want nobody", what, n)
+		}
+		c.since(t, w)
+		w.tellsBot(t, w.scoutBot, w.scout, "stop-1", "Ledger and Scout, stop", w.store.Store, "Ledger", "Scout")
+		if steers, stopped := w.count(t, "agent_steers"), w.count(t, "chains WHERE stopped_at IS NOT NULL"); steers != c.steers || stopped != c.chain {
+			t.Errorf("%s: %d steers and %d chains stopped, want %d and %d", what, steers, stopped, c.steers, c.chain)
+		}
 	}
 }
 

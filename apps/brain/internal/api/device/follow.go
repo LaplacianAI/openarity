@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -16,8 +17,12 @@ import (
 )
 
 const (
-	// answerPoll is how often a chat is read while an answer is written.
-	answerPoll = 500 * time.Millisecond
+	// answerPoll is how often a chat is read while an answer is written: its
+	// person waits for each line of it.
+	answerPoll = 50 * time.Millisecond
+	// checkEvery is how often, at most, it is also asked whether the device
+	// is still linked and the answer still being written.
+	checkEvery = 500 * time.Millisecond
 	// quietPoll is how often it is with nothing asked: what comes then is in
 	// no hurry, and every linked device keeps such a stream open.
 	quietPoll = 5 * time.Second
@@ -93,6 +98,11 @@ type chatLog struct {
 	h      *handler
 	device db.Device
 	end    context.CancelFunc
+	// named is that who was at work when it began was said.
+	named bool
+	// checked is when it was last asked whether the device is still linked,
+	// and whether the answer is still being written; zero to ask now.
+	checked time.Time
 	// last is that everything up to the end of the answer was sent.
 	last bool
 }
@@ -103,15 +113,14 @@ var errOver = errors.New("the stream is over")
 
 func (l *chatLog) Since(ctx context.Context, after int64, limit int) ([]stream.Envelope, error) {
 	if l.last {
-		return l.over()
+		return l.quit()
 	}
-	switch row, err := l.h.store.DeviceByKey(ctx, l.device.KeyHash); {
-	case errors.Is(err, pgx.ErrNoRows):
-		return l.over()
-	case err != nil:
+	due, err := l.stillLinked(ctx)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return l.quit()
+	}
+	if err != nil {
 		return nil, err
-	default:
-		l.h.see(ctx, row)
 	}
 
 	var out []stream.Envelope
@@ -121,14 +130,32 @@ func (l *chatLog) Since(ctx context.Context, after int64, limit int) ([]stream.E
 		out = append(out, stream.Envelope{Seq: after, At: time.Now(), Event: l.opening})
 		l.opening = nil
 	}
-	if ok, err := l.find(ctx); err != nil || !ok {
+	found, err := l.find(ctx)
+	if err != nil {
 		return out, err
+	}
+	if !l.named {
+		var runs []db.ListRunsUnderWayRow
+		if found {
+			if runs, err = l.h.store.ListRunsUnderWay(ctx, db.ListRunsUnderWayParams{SessionID: l.session, After: after}); err != nil {
+				return nil, err
+			}
+		}
+		// With nothing asked it opens the stream though nobody is, and though
+		// nothing was said in the chat yet: an app that loses its connection
+		// before anything comes has to know from where to go on.
+		if len(runs) > 0 || l.until == nil {
+			out = append(out, stream.Envelope{Seq: max(after, 0), At: time.Now(), Event: custom("at_work", viewAtWork(runs))})
+		}
+		l.named = true
+	}
+	if !found {
+		return out, nil
 	}
 	// Asked before the events are read: a run's last event is written with
 	// its end, so an answer that is over here is all in what is read next.
 	writing := true
-	if l.until != nil {
-		var err error
+	if l.until != nil && due {
 		if writing, err = l.h.store.StillAnswering(ctx, *l.until); err != nil {
 			return nil, err
 		}
@@ -138,8 +165,44 @@ func (l *chatLog) Since(ctx context.Context, after int64, limit int) ([]stream.E
 	if err != nil {
 		return nil, err
 	}
-	l.last = !writing && len(envs) < room
-	return append(out, envs...), nil
+	out = append(out, envs...)
+	switch l.last = !writing && len(envs) < room; {
+	case l.last:
+		// Said, as a stream that breaks off ends no differently.
+		seq := after
+		if len(out) > 0 {
+			seq = out[len(out)-1].Seq
+		}
+		out = append(out, stream.Envelope{Seq: seq, At: time.Now(), Event: custom("over", struct{}{})})
+	case !writing || slices.ContainsFunc(envs, stops):
+		l.checked = time.Time{} // it may be over with this, which is asked next
+	}
+	return out, nil
+}
+
+// stillLinked asks whether the device is, where that is due again: with it is
+// asked whether the answer is still being written. pgx.ErrNoRows is that it is
+// not.
+func (l *chatLog) stillLinked(ctx context.Context) (due bool, err error) {
+	if time.Since(l.checked) < l.h.check {
+		return false, nil
+	}
+	row, err := l.h.store.DeviceByKey(ctx, l.device.KeyHash)
+	if err != nil {
+		return true, err
+	}
+	l.h.see(ctx, row)
+	l.checked = time.Now()
+	return true, nil
+}
+
+// stops is whether a run ended with an event, or stopped for a person.
+func stops(env stream.Envelope) bool {
+	switch env.Event.(type) {
+	case stream.RunFinished, stream.RunWaiting:
+		return true
+	}
+	return false
 }
 
 // find is whether there is a chat to read, looking for one not begun yet.
@@ -155,7 +218,8 @@ func (l *chatLog) find(ctx context.Context) (bool, error) {
 	return err == nil, err
 }
 
-func (l *chatLog) over() ([]stream.Envelope, error) {
+// quit ends the stream. That the answer is over is said before, if it is.
+func (l *chatLog) quit() ([]stream.Envelope, error) {
 	l.end()
 	return nil, errOver
 }

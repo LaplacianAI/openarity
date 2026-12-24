@@ -2277,8 +2277,8 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
     are random per process, so nothing else ever clears those rows: a few
     gather per deploy. They block nothing, as both queues limit concurrency
     per worker only, and the next tick or reply sweep redoes their work.
-    Never cancel `openarity-runs` rows to tidy up: a cancelled run is never
-    taken up again.
+    Never cancel `openarity-runs` or `openarity-live-runs` rows to tidy up: a
+    cancelled run is never taken up again.
   - **It rests on a DBOS internal,** the cause its shutdown cancels with. The
     Postgres tests in `internal/worker/shutdown_test.go` hold it, with
     `TestTheWorkerKeepsOneVersionAcrossBuilds`; run them with `db=` on every
@@ -2299,12 +2299,12 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
 
     ```sql
     SELECT application_version, status, count(*) FROM dbos.workflow_status
-     WHERE queue_name = 'openarity-runs' AND status IN ('ENQUEUED', 'PENDING')
+     WHERE queue_name IN ('openarity-runs', 'openarity-live-runs') AND status IN ('ENQUEUED', 'PENDING')
        AND application_version <> 'openarity-brain-v1'
      GROUP BY 1, 2 ORDER BY 1, 2;
 
     UPDATE dbos.workflow_status SET application_version = 'openarity-brain-v1'
-     WHERE queue_name = 'openarity-runs' AND status IN ('ENQUEUED', 'PENDING')
+     WHERE queue_name IN ('openarity-runs', 'openarity-live-runs') AND status IN ('ENQUEUED', 'PENDING')
        AND application_version <> 'openarity-brain-v1';
     ```
 
@@ -2797,7 +2797,8 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   (each loop's streaming variant), and the recorder gathers the deltas into
   `text` events, written at 512 bytes, every 250 ms, and before any other
   event, so the text and the call it led to stay in order and a reply is tens
-  of rows, not thousands. Postgres is the bus because the worker and the API
+  of rows, not thousands. What someone hears at their computer is written
+  sooner (below). Postgres is the bus because the worker and the API
   are separate processes; the SSE route already polls it. A delegated run's
   writing is its parent's to report.
 - **Signing in to an MCP server is the brain's, never the SDK's.** The agent
@@ -3131,6 +3132,37 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
     allows. The line from the minute sweep: too slow. A line always, at once:
     noise for a run that starts a second later. A notice in the `notices`
     outbox: that is a stranger's, addressed by sender; this is the run's.
+
+- **An answer at someone's computer waits for no clock.** On the team's app a
+  person hears an answer as it is written, and later works by it, so each of
+  the brain's own waits is one of theirs: the run queue read once a second,
+  text gathered for 250 ms, the stream read every 500 ms, a stop found by the
+  next heartbeat, up to 15 s later.
+  - *The queue.* `LiveQueue` is read ten times a second and has 16 slots a
+    worker that nothing else holds. In the run queue such a run would wait
+    behind schedules and long jobs, and this channel posts nothing, so no line
+    could say so. 16 and not 4: a slot mostly waits for a model, or for its
+    person. The rooms a box holds are sandboxd's to limit, by its own budget.
+    A run's place in it is counted as in the run queue, and every attempt goes
+    there. DBOS keeps its queues in the database and a worker reads all of
+    them, so an older build takes from this one too once a worker of this one
+    has registered it: a deploy or a rollback leaves nothing behind in it.
+  - *The text.* Its first word is written as it comes, and then each line or
+    sentence as it ends. Thoughts and half sentences are gathered as before.
+    That is a row for each full stop at most, in an address as well; a hundred
+    such answers at once cost the database less than one core.
+  - *The stream.* It is read every 50 ms while an answer is written. Whether
+    the device is still linked, and the answer still being written, is asked
+    every 500 ms as before, and once more when a run ends.
+  - *A stop.* Every run of such a tree looks for one every second between two
+    heartbeats, and for the end of the run it works for: a delegate in the
+    background ends with its root.
+  - *Which runs.* Those of a chat on a `device` channel, by `live` in
+    `QueuePlace` and `ClaimRun`, but for what a schedule or a watcher began
+    (`run_fired`): nobody waits for that.
+  - *Turned down.* `LISTEN`/`NOTIFY` for the stream: a connection held for each
+    open answer, and a tenth of a second at most to gain. All of it for every
+    channel: what is posted when it is finished gains nothing by it.
 
 - **A message goes to the run doing the work.** On staging on 11 Dec a
   person's messages waited behind a delegate for up to 14 minutes: a steer

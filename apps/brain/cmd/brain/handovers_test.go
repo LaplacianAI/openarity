@@ -712,7 +712,7 @@ func TestAStopWithOnlyAHandoverPendingStopsTheChain(t *testing.T) {
 	w.post(t, w.run, 2, "@ledger take it", "ledger")
 	w.exec(t, `UPDATE runs SET status = 'succeeded', finished_at = now() WHERE id = $1`, w.run)
 	// A "stop" in the chat finds it at work too.
-	if c, err := w.store.ActiveSessionChain(t.Context(), w.session); err != nil {
+	if c, err := w.store.ActiveSessionChain(t.Context(), db.ActiveSessionChainParams{SessionID: w.session}); err != nil {
 		t.Errorf("the chat's chain at work = %v, want the one with a hand-over on its way", err)
 	} else if c.StoppedAt != nil {
 		t.Errorf("the chat's chain at work is stopped already: %+v", c)
@@ -950,7 +950,7 @@ func TestAStopLeftPartWayCanBeSentAgain(t *testing.T) {
 	w := newHandWorld(t, "group", true)
 	w.post(t, w.run, 2, "@ledger one", "ledger")
 	w.exec(t, `UPDATE chains SET stopped_at = now()`)
-	c, err := w.store.ActiveSessionChain(t.Context(), w.session)
+	c, err := w.store.ActiveSessionChain(t.Context(), db.ActiveSessionChainParams{SessionID: w.session})
 	if err != nil {
 		t.Fatalf("a stopped chain with a run never asked to stop is not at work: %v", err)
 	}
@@ -961,7 +961,7 @@ func TestAStopLeftPartWayCanBeSentAgain(t *testing.T) {
 	if err := w.raw.QueryRow(t.Context(), `SELECT cancel_requested_at IS NOT NULL FROM runs WHERE id = $1`, w.run).Scan(&asked); err != nil || !asked {
 		t.Errorf("the run was not asked to stop (%v)", err)
 	}
-	if _, err := w.store.ActiveSessionChain(t.Context(), w.session); err == nil {
+	if _, err := w.store.ActiveSessionChain(t.Context(), db.ActiveSessionChainParams{SessionID: w.session}); err == nil {
 		t.Error("the chain is still at work once every run was asked")
 	}
 }
@@ -1017,7 +1017,7 @@ func TestAStopAsksEveryRunItCanAndTellsTheChat(t *testing.T) {
 	}
 
 	liftCancels()
-	c, err := w.store.ActiveSessionChain(t.Context(), w.session)
+	c, err := w.store.ActiveSessionChain(t.Context(), db.ActiveSessionChainParams{SessionID: w.session})
 	if err != nil {
 		t.Fatalf("the part-way stop left no chain at work: %v", err)
 	}

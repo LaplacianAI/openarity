@@ -64,7 +64,13 @@ type fake struct {
 	log        []stream.Envelope
 	logErr     error
 	onceRead   func() // done after the first read of the log, holding the lock
-	stops      []int  // what was said by each time a signed-out device's runs were stopped
+	logReads   int
+	onRead     func(n int)   // done before each read of the log, holding the lock
+	check      time.Duration // how often, at most, the device and the answer are asked about
+	stops      []int         // what was said by each time a signed-out device's runs were stopped
+	underWay   []db.ListRunsUnderWayRow
+	wayAfter   []int64 // the event it was asked after, each time
+	wayErr     error
 	stopErr    error
 	asked      []db.StillAnsweringParams
 	with       uuid.UUID               // whom the person is talking with, if anyone
@@ -157,6 +163,16 @@ func (f *fake) SignOutDevice(_ context.Context, arg db.MarkDeviceSignedOutParams
 	return f.outRow, f.outErr
 }
 
+func (f *fake) ListRunsUnderWay(_ context.Context, arg db.ListRunsUnderWayParams) ([]db.ListRunsUnderWayRow, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.wayAfter = append(f.wayAfter, arg.After)
+	if f.chat == nil || arg.SessionID != f.chat.ID {
+		return nil, errors.New("another chat was asked about")
+	}
+	return f.underWay, f.wayErr
+}
+
 // StopSignedOutDevice notes how much was delivered by when it is asked.
 func (f *fake) StopSignedOutDevice(_ context.Context, id uuid.UUID) error {
 	f.mu.Lock()
@@ -208,11 +224,11 @@ func (f *fake) StillAnswering(_ context.Context, arg db.StillAnsweringParams) (b
 	return f.answering != nil && f.answering(len(f.asked)), nil
 }
 
-func (f *fake) DeviceTalksWith(_ context.Context, arg db.DeviceTalksWithParams) (uuid.UUID, error) {
+func (f *fake) DeviceTalksWith(_ context.Context, chat uuid.UUID) (uuid.UUID, error) {
 	if f.withErr != nil {
 		return uuid.Nil, f.withErr
 	}
-	if f.with == uuid.Nil || arg.UserID != f.row.Device.UserID || arg.ChannelID != f.row.Device.ChannelID {
+	if f.with == uuid.Nil || f.chat == nil || chat != f.chat.ID {
 		return uuid.Nil, pgx.ErrNoRows
 	}
 	return f.with, nil
@@ -297,6 +313,10 @@ func (l logOf) Since(_ context.Context, after int64, limit int) ([]stream.Envelo
 	if l.f.chat != nil && l.session != l.f.chat.ID {
 		return nil, errors.New("another chat was read")
 	}
+	l.f.logReads++
+	if l.f.onRead != nil {
+		l.f.onRead(l.f.logReads)
+	}
 	var out []stream.Envelope
 	for _, e := range l.f.log {
 		if e.Seq > after && len(out) < limit {
@@ -316,7 +336,7 @@ func quiet() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)
 func (f *fake) serve(t *testing.T) *httptest.Server {
 	t.Helper()
 	h := newHandler(quiet(), f, f, f, func(s uuid.UUID) stream.Log { return logOf{f, s} })
-	h.answering, h.quiet = 5*time.Millisecond, 5*time.Millisecond
+	h.answering, h.quiet, h.check = 5*time.Millisecond, 5*time.Millisecond, f.check
 	mux := http.NewServeMux()
 	h.routes().Register(mux, nil) // public: no guard is asked
 	srv := httptest.NewServer(mux)

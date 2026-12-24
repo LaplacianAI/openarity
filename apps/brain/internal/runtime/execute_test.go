@@ -772,6 +772,20 @@ func TestACancelRequestStopsTheRunAtTheNextHeartbeat(t *testing.T) {
 	}
 }
 
+// Who says "stop" at their computer goes on hearing the run until it ends, so
+// it does not wait for a heartbeat.
+func TestALiveRunStopsBetweenTwoHeartbeats(t *testing.T) {
+	f := newExecFixture(t, newScripted(blocked()))
+	f.channelRun(t)
+	f.answersAtAComputer(t)
+	f.exec.every, f.exec.stopEvery = time.Hour, 10*time.Millisecond
+	f.onFirstCall(t, `UPDATE runs SET cancel_requested_at = now() WHERE id = $1`)
+
+	f.mustExecute(t)
+
+	wantStatus(t, f.row(t), "cancelled", "")
+}
+
 func TestADequeuedRunThatWasCancelledDoesNothing(t *testing.T) {
 	f := newExecFixture(t, newScripted(answer("never", 1, 1)))
 	w := f.spy()

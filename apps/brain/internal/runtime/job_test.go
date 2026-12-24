@@ -188,6 +188,27 @@ func TestAnEnqueuedRunIsExecutedWithinSeconds(t *testing.T) {
 	}
 }
 
+// Someone at their computer waits for each line, so their queue is looked at
+// far more often than once a second, by every worker that starts.
+func TestTheLiveQueueIsReadTenTimesASecond(t *testing.T) {
+	f := newJobFixture(t, newScripted(answer("42", 1, 1)))
+	d, _, _ := f.worker(t, "w1")
+
+	q, err := dbos.RetrieveQueue(d, LiveQueue)
+	if err != nil || q.GetPollingInterval() != 100*time.Millisecond {
+		t.Fatalf("the live queue is read every %v (%v), want a tenth of a second", q, err)
+	}
+	f.channelRun(t)
+	f.answersAtAComputer(t)
+	if err := (runQueue{places: f.store}).put(d, d, f.run, 0); err != nil {
+		t.Fatalf("enqueue: %v", err)
+	}
+	f.waitForStatus(t, f.run, "succeeded")
+	if w, err := dbos.ListWorkflows(d, dbos.WithFilterQueueName(LiveQueue)); err != nil || len(w) != 1 || w[0].ID != f.run.String() {
+		t.Errorf("the live queue had %+v (%v), want the run", w, err)
+	}
+}
+
 // The API's enqueue, a retried enqueue and the sweep's enqueue all name the
 // workflow by the run, so none of them can start it twice.
 func TestEnqueuingARunTwiceRunsItOnce(t *testing.T) {
@@ -314,6 +335,25 @@ func TestTheSweepResumesAStalledRun(t *testing.T) {
 	}
 }
 
+// A run that answers someone at their computer is taken over in its own queue.
+// In the other it might wait behind four long jobs.
+func TestTheSweepResumesALiveRunInItsOwnQueue(t *testing.T) {
+	f := newJobFixture(t, interruptedScript())
+	f.channelRun(t)
+	f.answersAtAComputer(t)
+	f.killMidRun(t)
+
+	bd, b, _ := f.worker(t, "worker-b")
+	if err := b.sweepOnce(t.Context()); err != nil {
+		t.Fatalf("worker-b's sweep: %v", err)
+	}
+	st, err := dbos.ListWorkflows(bd, dbos.WithFilterWorkflowIDs(f.run.String()))
+	if err != nil || len(st) != 1 || st[0].QueueName != LiveQueue {
+		t.Errorf("the resumed workflow is on %+v, %v; want %s", st, err, LiveQueue)
+	}
+	f.waitForStatus(t, f.run, "succeeded")
+}
+
 type runRecord struct {
 	status, output string
 	calls          []string
@@ -433,6 +473,48 @@ func TestTheWorkerRunsAtMostFourRunsAtOnce(t *testing.T) {
 
 	close(g.release)
 	for _, id := range runs {
+		f.waitForStatus(t, id, "succeeded")
+	}
+}
+
+// Long jobs hold every slot of the run queue, and someone at their computer is
+// answered all the same.
+func TestALiveRunWaitsBehindNoOtherWork(t *testing.T) {
+	f := newJobFixture(t, newScripted())
+	g := &gate{release: make(chan struct{})}
+	f.exec = f.executor(t, func(agent.Endpoint) (agent.ModelClient, error) { return g, nil },
+		agent.Endpoint{BaseURL: "http://model.test"})
+	d, _, _ := f.worker(t, "w1")
+	reach := func(want int) {
+		t.Helper()
+		for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+			if now, _ := g.counts(); now == want {
+				return
+			} else if time.Now().After(deadline) {
+				t.Fatalf("%d runs reached the model, want %d", now, want)
+			}
+		}
+	}
+
+	var long []uuid.UUID
+	for range runsPerWorker {
+		id := f.anotherRun(t)
+		long = append(long, id)
+		if err := (runQueue{places: f.store}).put(d, d, id, 0); err != nil {
+			t.Fatalf("enqueue: %v", err)
+		}
+	}
+	reach(runsPerWorker)
+
+	f.channelRun(t)
+	f.answersAtAComputer(t)
+	if err := (runQueue{places: f.store}).put(d, d, f.run, 0); err != nil {
+		t.Fatalf("enqueue: %v", err)
+	}
+	reach(runsPerWorker + 1)
+
+	close(g.release)
+	for _, id := range append(long, f.run) {
 		f.waitForStatus(t, id, "succeeded")
 	}
 }

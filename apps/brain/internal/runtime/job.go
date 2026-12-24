@@ -19,6 +19,13 @@ const (
 	RunQueue      = "openarity-runs"
 	runsPerWorker = 4
 
+	// LiveQueue is for the runs that answer someone at their computer. They
+	// wait for each line of it, so it is read ten times a second rather than
+	// once, and nothing else holds its slots.
+	LiveQueue         = "openarity-live-runs"
+	liveRunsPerWorker = 16
+	liveQueueEvery    = 100 * time.Millisecond
+
 	sweepWorkflow  = "openarity.runtime.sweep"
 	sweepSchedule  = "runtime-sweep"
 	sweepCron      = "0 * * * * *"
@@ -128,6 +135,10 @@ func (j *Job) Register(d dbos.Context) ([]dbos.ScheduleSpec, error) {
 	// or not priority is enabled (priority); enabled, it says so.
 	if _, err := dbos.RegisterQueue(d, RunQueue, dbos.WithWorkerConcurrency(runsPerWorker), dbos.WithPriorityEnabled()); err != nil {
 		return nil, fmt.Errorf("registering the run queue: %w", err)
+	}
+	if _, err := dbos.RegisterQueue(d, LiveQueue, dbos.WithWorkerConcurrency(liveRunsPerWorker), dbos.WithPriorityEnabled(),
+		dbos.WithQueueBasePollingInterval(liveQueueEvery)); err != nil {
+		return nil, fmt.Errorf("registering the live run queue: %w", err)
 	}
 	if _, err := dbos.RegisterQueue(d, queuedQueue, dbos.WithWorkerConcurrency(queuedPerWorker)); err != nil {
 		return nil, fmt.Errorf("registering the queued-line queue: %w", err)
@@ -331,10 +342,11 @@ func (j *Job) expireQuestions(ctx context.Context) []error {
 }
 
 func (j *Job) restartRun(id uuid.UUID, attempt int32) error {
-	if err := j.queue.put(j.dbos, j.dbos, id, attempt); err != nil {
+	at := j.queue.place(j.dbos, id, attempt)
+	if err := j.queue.putAt(j.dbos, j.dbos, id, attempt, at); err != nil {
 		return err
 	}
-	if _, err := dbos.ResumeWorkflow[string](j.dbos, workflowID(id, attempt), dbos.WithResumeQueue(RunQueue)); err != nil {
+	if _, err := dbos.ResumeWorkflow[string](j.dbos, workflowID(id, attempt), dbos.WithResumeQueue(at.queue)); err != nil {
 		return fmt.Errorf("resuming run %s: %w", id, err)
 	}
 	return nil
