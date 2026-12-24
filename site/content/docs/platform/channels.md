@@ -217,11 +217,13 @@ oa channels create platform "Openarity app" --provider device --agent helper
 oa channels bots add platform "Openarity app" --agent coder --trigger-word Coder
 ```
 
-Both need `channel:write`. A bot's trigger word is the name people say. It
-calls the agent among the first three words ("Coder, why is the build red?",
-"Hey Coder, …", "Ask Coder to …") and is a word like any other further on. The
-one bot without a word is called by its agent's name. The channel has no hook
-URL, keeps no secret and posts nothing.
+Both need `channel:write`. The dashboard's page for
+[linking](#linking-a-computer) turns it on too, and the channel's **Bots** tab
+adds the others. A bot's trigger word is the name people say. It calls the agent
+among the first three words ("Coder, why is the build red?", "Hey Coder, …",
+"Ask Coder to …") and is a word like any other further on. The one bot without a
+word is called by its agent's name. The channel has no hook URL, keeps no secret
+and posts nothing.
 
 What calls nobody goes to the agent the person is talking with: the one they
 last said something to, or that last asked them something or answered, if that
@@ -239,6 +241,22 @@ A computer is linked in two steps, so that nothing secret stays in a browser:
    app.
 2. The app trades the pass and its secret for the computer's own **key**:
    `POST /device/claim`. The pass alone opens nothing.
+
+The dashboard has a page for the first step. The app listens on a port of
+127.0.0.1 and opens it in the person's browser:
+
+```text
+/ui/link?name=Sam's Mac&platform=macos&port=53211&challenge=…&state=…
+```
+
+The page signs them in, says what linking means and, when they press, goes to
+`http://127.0.0.1:53211/linked?pass=…&state=…`. It takes a port and never an
+address, so a pass goes to no other computer. `state` is 16 to 128 letters,
+digits, `-` or `_` that the app made up: an answer without it is to something
+the app never asked. The port is 1024 or above, and `platform` is `macos`,
+`windows`, `linux`, `ios` or `android`. With one of the five missing, or not
+what it should be, the page links nothing and says to start from the app. By
+hand, the two steps are:
 
 ```sh
 VERIFIER=$(openssl rand -hex 32)
@@ -283,17 +301,23 @@ for an approver on the dashboard.
 
 ### Signing a computer out
 
-`DELETE /teams/{id}/channels/{channelID}/devices/{deviceID}`, for its owner or
-anyone with `channel:write`. Its key stops working at once and an answer it is
-reading ends. Every run that took words said on it is asked to stop, with every
-agent it handed the work on to; one that also had words from elsewhere is among
-them. A yes given with `POST /device/approvals/{id}` stays given: the run it let
-go on was asked for elsewhere, and goes on. The computer is told when it was
-signed out, and by whom. Someone taken out of the team has all of theirs signed
-out for good, the same way: let back in, they link again.
+```sh
+oa channels devices list platform "Openarity app" --search lee
+oa channels devices remove platform "Openarity app" "Lee's MacBook Pro"
+```
 
-`GET /teams/{id}/channels/{channelID}/devices` lists them, with when each was
-last seen: everyone's for who has `channel:write`, and to anyone else their own.
+Its owner can, and anyone with `channel:write`
+(`DELETE /teams/{id}/channels/{channelID}/devices/{deviceID}`). Its key stops
+working at once and an answer it is reading ends. Every run that took words said
+on it is asked to stop, with every agent it handed the work on to; one that also
+had words from elsewhere is among them. A yes given with
+`POST /device/approvals/{id}` stays given: the run it let go on was asked for
+elsewhere, and goes on. The computer is told when it was signed out, and by
+whom. Someone taken out of the team has all of theirs signed out for good, the
+same way: let back in, they link again.
+
+The list says whose each computer is and when it was last seen: everyone's for
+who has `channel:write`, and to anyone else their own.
 
 ## Sending a message in
 

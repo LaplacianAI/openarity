@@ -38,11 +38,14 @@ import type {
   CreatedChannel,
   CreateScheduleRequest,
   CreateWatcherRequest,
+  DeviceChannel,
+  DevicePass,
   Improvement,
   ImprovementDecision,
   ImprovementFilter,
   ImprovementReplayTrace,
   ImproverPass,
+  LinkDeviceRequest,
   ListedAgent,
   ListedChannel,
   ListedSession,
@@ -100,6 +103,7 @@ import type {
   WatcherCheck,
   WatcherSecret,
   WatcherStatus,
+  Whoami,
 } from "./types";
 
 /* ------------------------------------------------------------------- auth */
@@ -110,8 +114,8 @@ export function fetchAuthConfig(signal?: AbortSignal): Promise<AuthConfig> {
 }
 
 /** The current principal — the cheapest call that proves a token works. */
-export function fetchWhoami(signal?: AbortSignal): Promise<unknown> {
-  return request<unknown>("/whoami", signal ? { signal } : {});
+export function fetchWhoami(signal?: AbortSignal): Promise<Whoami> {
+  return request<Whoami>("/whoami", signal ? { signal } : {});
 }
 
 /* ------------------------------------------------------------------ teams */
@@ -218,6 +222,25 @@ export function getChannelPairing(teamId: string, channelId: string): Promise<Ch
 
 export function deleteChannel(teamId: string, channelId: string): Promise<void> {
   return request<void>(`/teams/${teamId}/channels/${channelId}`, { method: "DELETE" });
+}
+
+/* ---------------------------------------------------------------- devices */
+
+/** Which of the caller's teams have the app, and whom they may call on each. One page. */
+export function listMyDeviceChannels(signal?: AbortSignal): Promise<Page<DeviceChannel>> {
+  return request<Page<DeviceChannel>>("/me/device-channels", signal ? { signal } : {});
+}
+
+/** Links the device the caller is at: its pass, for its app to trade for a key. */
+export function linkDevice(
+  teamId: string,
+  channelId: string,
+  device: LinkDeviceRequest,
+): Promise<DevicePass> {
+  return request<DevicePass>(`/teams/${teamId}/channels/${channelId}/devices`, {
+    method: "POST",
+    body: device,
+  });
 }
 
 /* ------------------------------------------------------------------- bots */

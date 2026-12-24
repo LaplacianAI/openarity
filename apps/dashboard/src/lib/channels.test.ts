@@ -10,20 +10,24 @@ import {
   channelRequest,
   channelState,
   credentialsOf,
+  DEVICE,
   EMPTY_BOT,
   hasBots,
+  hasGroups,
   hasTokens,
   hasWord,
   hasWords,
   hookAddress,
   hookPath,
   isQuiet,
+  onlyMembers,
   PLATFORMS,
   providerName,
   SLACK_PLACEHOLDER_URL,
   setWebhookCommand,
   slackManifestURL,
   triggerWordOK,
+  WHATSAPP,
   wordProblem,
   wordsOverlap,
 } from "@/lib/channels";
@@ -192,7 +196,8 @@ describe("connecting a channel", () => {
 
   it("names the platforms by the names people know them by", () => {
     expect(CONNECTABLE).toEqual(["slack", "telegram", "whatsapp", "custom"]);
-    expect(PLATFORMS).toEqual([...CONNECTABLE, "dashboard"]);
+    expect(PLATFORMS).toEqual([...CONNECTABLE, "device", "dashboard"]);
+    expect(providerName("device")).toBe("Openarity app");
     expect(providerName("whatsapp")).toBe("WhatsApp");
     expect(providerName("dashboard")).toBe("Dashboard");
     expect(providerName("discord")).toBe("discord");
@@ -251,14 +256,31 @@ describe("a trigger word", () => {
   const scout = { id: "b2", name: "Scout", trigger_word: null };
 
   it("is refused where another bot of the number could be called by it", () => {
-    expect(wordProblem("@Bill", [ledger])).toMatch(/could call Ledger too/);
-    expect(wordProblem("@billing", [ledger])).toBeNull();
+    expect(wordProblem(WHATSAPP, "@Bill", [ledger])).toMatch(/could call Ledger too/);
+    expect(wordProblem(WHATSAPP, "@billing", [ledger])).toBeNull();
   });
 
   it("is asked for when another bot of the number already answers without one", () => {
-    expect(wordProblem("", [scout])).toMatch(/Scout already answers every message/);
-    expect(wordProblem("", [ledger])).toBeNull();
-    expect(wordProblem("two words", [])).toMatch(/one word/);
+    expect(wordProblem(WHATSAPP, "", [scout])).toMatch(/Scout already answers every message/);
+    expect(wordProblem(WHATSAPP, "", [ledger])).toBeNull();
+    expect(wordProblem(WHATSAPP, "two words", [])).toMatch(/one word/);
+  });
+
+  // In the app a word is what people say, so nothing there speaks of a trigger,
+  // a mark before it, or messages.
+  it("is what people call a bot, where it is said aloud", () => {
+    const coder = { id: "b1", name: "Coder bot", trigger_word: "Coder" };
+    const said = [
+      wordProblem(DEVICE, "two words", []),
+      wordProblem(DEVICE, "", [scout]),
+      wordProblem(DEVICE, "coder", [coder]),
+    ];
+    expect(said).toEqual([
+      "What people call it is one word of at most 32 characters, with a letter or digit in it, such as Coder.",
+      "Scout already hears what is for nobody else: say what people call this one.",
+      "coder would call Coder bot too, whom people call Coder: pick another.",
+    ]);
+    expect(wordProblem(DEVICE, "Code", [coder])).toBeNull();
   });
 });
 
@@ -462,16 +484,24 @@ describe("how a channel is doing", () => {
   });
 
   it("holds bots only on the platforms that have them, and none on one it does not know", () => {
-    expect(["slack", "telegram", "whatsapp"].every(hasBots)).toBe(true);
+    expect(["slack", "telegram", "whatsapp", "device"].every(hasBots)).toBe(true);
     expect(hasBots("custom")).toBe(false);
     expect(hasBots("dashboard")).toBe(false);
     expect(hasBots("discord")).toBe(false);
     expect(hasBots("constructor")).toBe(false);
   });
 
-  it("gives tokens to Slack's and Telegram's bots alone, and words to WhatsApp's", () => {
+  // Nobody waits to be let in where only the team writes, and a chat there is
+  // one person's own, so where a bot answers is no choice.
+  it("knows the channels only the team writes on, and that those have no groups", () => {
+    expect(PLATFORMS.filter(onlyMembers)).toEqual(["device", "dashboard"]);
+    expect(PLATFORMS.filter(hasGroups)).toEqual(["slack", "telegram", "whatsapp", "custom"]);
+    expect(onlyMembers("discord")).toBe(false);
+  });
+
+  it("gives tokens to Slack's and Telegram's bots alone, and words to WhatsApp's and the app's", () => {
     expect(PLATFORMS.filter(hasTokens)).toEqual(["slack", "telegram"]);
-    expect(PLATFORMS.filter(hasWords)).toEqual(["whatsapp"]);
+    expect(PLATFORMS.filter(hasWords)).toEqual(["whatsapp", "device"]);
     for (const unknown of ["discord", "constructor", "toString"]) {
       expect(hasTokens(unknown)).toBe(false);
       expect(hasWords(unknown)).toBe(false);
