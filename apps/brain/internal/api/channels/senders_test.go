@@ -29,6 +29,8 @@ type senderState struct {
 	pending  []db.PendingSender
 	approved []db.ChannelSender
 	members  map[uuid.UUID]string
+	// own are the refs let in as a channel user of their own.
+	own map[string]bool
 	// bound is who each ref speaks as now, for the rebind and remove checks.
 	bound map[string]uuid.UUID
 
@@ -122,7 +124,7 @@ func (f *fakeStore) ListChannelSenders(_ context.Context, arg db.ListChannelSend
 	var out []db.ListChannelSendersRow
 	for _, s := range f.senders.approved {
 		if s.ChannelID == arg.ChannelID {
-			row := db.ListChannelSendersRow{ChannelSender: s}
+			row := db.ListChannelSendersRow{ChannelSender: s, UserSubject: "sub-" + s.SenderRef, UserEmail: new("mail-" + s.SenderRef), ChannelUser: f.senders.own[s.SenderRef]}
 			if role, ok := f.senders.members[s.UserID]; ok {
 				row.Role = &role
 			}
@@ -552,6 +554,28 @@ func TestApprovedSendersComeBackAsAPage(t *testing.T) {
 	}
 	if page.Items[0].UserID != f.userID {
 		t.Errorf("UserID = %s, want %s", page.Items[0].UserID, f.userID)
+	}
+}
+
+// Whose account a sender speaks as is told by its email and sign-in id, as a
+// name is its owner's to choose; someone let in as themselves has neither.
+func TestApprovedSendersSayWhoseAccountTheySpeakAs(t *testing.T) {
+	t.Parallel()
+
+	f := newSenderFixture(t)
+	f.store.senders.own = map[string]bool{"U02": true}
+	for _, ref := range []string{"U01", "U02"} {
+		f.store.senders.approved = append(f.store.senders.approved, db.ChannelSender{ChannelID: f.channelID, SenderRef: ref, UserID: f.userID})
+	}
+	page := sendersPage(t, f.do(t, http.MethodGet, f.base(), ""))
+	if len(page.Items) != 2 {
+		t.Fatalf("%d senders, want 2", len(page.Items))
+	}
+	if s := page.Items[0]; s.Email == nil || *s.Email != "mail-U01" || s.Subject == nil || *s.Subject != "sub-U01" {
+		t.Errorf("a member's account is %v, %v", s.Email, s.Subject)
+	}
+	if s := page.Items[1]; s.Email != nil || s.Subject != nil {
+		t.Errorf("a channel user's account is %v, %v; want neither", s.Email, s.Subject)
 	}
 }
 

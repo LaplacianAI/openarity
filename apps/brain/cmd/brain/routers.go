@@ -110,7 +110,7 @@ func newRouters(cfg *config.Config, logger *slog.Logger, d routerDeps) ([]server
 		teamsummary.New(logger, d.dbStore, d.authorizer),
 		teamsettings.New(logger, d.dbStore, d.secretWriter, reachable(cfg.MCPPrivateNetworks), settingsTemplates(cfg, logger, d.dbStore, d.secretStore)),
 		users.New(logger, d.dbStore),
-		people.New(logger, d.dbStore),
+		people.New(logger, d.dbStore, d.authorizer),
 		sessions.New(logger, d.dbStore, d.authorizer, d.attachments, said,
 			// The dashboard's files arrive in the request: nothing to download.
 			gateway.NewIngest(d.attachments, d.dbStore, nil, logger),

@@ -614,6 +614,25 @@ func (q *Queries) SaveChatMembers(ctx context.Context, arg SaveChatMembersParams
 	return err
 }
 
+const scopesMissing = `-- name: ScopesMissing :exec
+UPDATE chats SET missing_scopes = $1::text[]
+WHERE id IN (SELECT c.id FROM chats c
+             WHERE c.bot_id = $2::uuid AND c.missing_scopes <> '{}' AND c.missing_scopes <> $1::text[]
+             ORDER BY c.id FOR UPDATE)
+`
+
+type ScopesMissingParams struct {
+	MissingScopes []string
+	BotID         uuid.UUID
+}
+
+// What an app may read is the same in every chat it is asked of, so what one
+// read of a bot's found it lacks is so of the others that were refused.
+func (q *Queries) ScopesMissing(ctx context.Context, arg ScopesMissingParams) error {
+	_, err := q.db.Exec(ctx, scopesMissing, arg.MissingScopes, arg.BotID)
+	return err
+}
+
 const seeChatPerson = `-- name: SeeChatPerson :exec
 
 WITH made AS (

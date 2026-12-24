@@ -94,10 +94,15 @@ func (c *chatRights) Can(_ context.Context, _ *auth.User, a authz.Action, _ auth
 
 func (w *chatWorld) get(t *testing.T, reads bool, query string) *httptest.ResponseRecorder {
 	t.Helper()
-	const path = "/teams/{id}/chats/people"
+	return w.getPath(t, reads, "/teams/{id}/chats/people", query)
+}
+
+func (w *chatWorld) getPath(t *testing.T, reads bool, path, query string) *httptest.ResponseRecorder {
+	t.Helper()
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	mux := http.NewServeMux()
-	New(logger, w.store).Register(mux, api.NewGuard(theRoutes(t), &chatRights{reads: reads}, liveTeams{}, logger))
+	rights := &chatRights{reads: reads}
+	New(logger, w.store, rights).Register(mux, api.NewGuard(theRoutes(t), rights, liveTeams{}, logger))
 	req := httptest.NewRequestWithContext(auth.WithUser(t.Context(), &auth.User{ID: uuid.New(), Teams: []auth.Membership{{TeamID: w.team, Name: "ops", Role: "member"}}}), http.MethodGet,
 		strings.Replace(path, "{id}", w.team.String(), 1)+"?"+query, http.NoBody)
 	rec := httptest.NewRecorder()

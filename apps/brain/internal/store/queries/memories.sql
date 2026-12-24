@@ -154,7 +154,8 @@ WHERE c.team_id = sqlc.arg(team_id) AND c.channel_id = sqlc.arg(channel_id) AND 
 
 -- name: ListAboutMemories :many
 -- What is known of people in the team's chats, newest first: of everyone, or
--- of the one person someone in a chat is (same_person). With where it is
+-- of the one person someone in a chat is (same_person), or of the accounts let
+-- in as one user (user_id), for what they may read of themselves. With where it is
 -- known, who said or wrote it, and the agent and conversation it was learned in.
 SELECT sqlc.embed(m), shown.name AS person, p.is_bot, c.id AS chat_id, c.name AS chat,
        ch.id AS channel_id, ch.name AS channel, ch.provider,
@@ -172,12 +173,29 @@ CROSS JOIN LATERAL (SELECT chat_name(p.name, p.sender_ref, u.name, u.issuer, u.s
 WHERE m.team_id = sqlc.arg(team_id) AND m.scope = 'about'
   AND (sqlc.narg(person_id)::uuid IS NULL OR (c.channel_id, p.sender_ref) IN (
        SELECT s.channel_id, s.sender_ref FROM same_person s WHERE s.person_id = sqlc.narg(person_id)::uuid AND s.team_id = sqlc.arg(team_id)::uuid))
+  AND (sqlc.narg(user_id)::uuid IS NULL OR cs.user_id = sqlc.narg(user_id)::uuid)
   AND m.status = ANY(sqlc.arg(statuses)::text[])
   AND (sqlc.narg(q)::text IS NULL OR strpos(lower(m.text), lower(sqlc.narg(q)::text)) > 0)
   AND (NOT sqlc.arg(use_cursor)::bool
        OR (m.created_at, m.id) < (sqlc.arg(after_created_at)::timestamptz, sqlc.arg(after_id)::uuid))
 ORDER BY m.created_at DESC, m.id DESC
 LIMIT sqlc.arg(page_size);
+
+-- What is known of someone in a chat, deleted by the user their account is let
+-- in as, with every line it replaced: 0 rows for a line that is not of them,
+-- or no longer in use.
+-- name: DeleteOwnAboutMemory :execrows
+WITH RECURSIVE gone AS (
+    SELECT m.id, m.replaces FROM memories m
+    JOIN chat_people p ON p.id = m.person_id
+    JOIN chats c ON c.id = p.chat_id
+    JOIN channel_senders cs ON cs.channel_id = c.channel_id AND cs.sender_ref = p.sender_ref
+    WHERE m.team_id = sqlc.arg(team_id) AND m.id = sqlc.arg(id) AND m.scope = 'about' AND m.status = 'active'
+      AND cs.user_id = sqlc.arg(user_id)::uuid
+    UNION
+    SELECT m.id, m.replaces FROM memories m JOIN gone g ON m.id = g.replaces
+)
+DELETE FROM memories WHERE memories.id IN (SELECT gone.id FROM gone);
 
 -- name: HoldChatPerson :one
 -- Someone in one of the team's chats, held so they are not deleted while a

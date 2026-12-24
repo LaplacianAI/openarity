@@ -202,7 +202,12 @@ func (h *handler) listSenders(w http.ResponseWriter, r *http.Request) {
 		},
 		func(row db.ListChannelSendersRow) channelSender {
 			cs := row.ChannelSender
+			var email, subject *string
+			if !row.ChannelUser {
+				email, subject = row.UserEmail, &row.UserSubject
+			}
 			return channelSender{
+				Email: email, Subject: subject,
 				SenderRef:   cs.SenderRef,
 				UserID:      cs.UserID,
 				CreatedAt:   cs.CreatedAt,

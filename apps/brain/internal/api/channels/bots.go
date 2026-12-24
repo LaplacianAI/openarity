@@ -180,11 +180,19 @@ func (h *handler) listBots(w http.ResponseWriter, r *http.Request) {
 		api.Fail(w, h.logger, api.Caller(r), "failed to list bots", err)
 		return
 	}
+	// What to ask of the platform's app is told to those who can change it.
+	mayFix := api.Can(r, h.logger, h.authz, api.Caller(r), ch.TeamID, writeChannels)
 	page, err := api.MapPage(rows, limit,
 		func(row db.ListChannelBotsRow) any {
 			return channelCursor{CreatedAt: row.Bot.CreatedAt, ID: row.Bot.ID}
 		},
-		func(row db.ListChannelBotsRow) botView { return h.viewBot(ch, row.Bot, row.AgentName) },
+		func(row db.ListChannelBotsRow) botView {
+			v := h.viewBot(ch, row.Bot, row.AgentName)
+			if mayFix {
+				v.MissingScopes = row.MissingScopes
+			}
+			return v
+		},
 	)
 	if err != nil {
 		api.Fail(w, h.logger, api.Caller(r), "failed to page bots", err)
@@ -578,6 +586,9 @@ type botView struct {
 	// only with it.
 	First     bool      `json:"first"`
 	CreatedAt time.Time `json:"created_at"`
+	// MissingScopes is what its app lacks to say who is in the chats it was
+	// asked of, only in the list and for those who may change the channel.
+	MissingScopes []string `json:"missing_scopes,omitempty"`
 }
 
 // addedBot is a bot just added or changed: a generated signing secret, shown

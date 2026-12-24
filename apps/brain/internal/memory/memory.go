@@ -448,11 +448,16 @@ func (s *Service) RestoreIn(ctx context.Context, q *db.Queries, team, id, by uui
 	return q.GetMemory(ctx, db.GetMemoryParams{TeamID: team, ID: m.ID})
 }
 
-// Delete deletes one of a person's own memories. It answers NotFound for one
-// that is not theirs.
+// Delete deletes one of a person's own memories, or what is known of them in a
+// chat with every line it replaced. It answers NotFound for one that is
+// neither.
 func (s *Service) Delete(ctx context.Context, team, id, user uuid.UUID) error {
 	n, err := s.storeQueries(ctx, func(q *db.Queries) (int64, error) {
-		return q.DeleteUserMemory(ctx, db.DeleteUserMemoryParams{TeamID: team, ID: id, UserID: &user})
+		n, err := q.DeleteUserMemory(ctx, db.DeleteUserMemoryParams{TeamID: team, ID: id, UserID: &user})
+		if err != nil || n > 0 {
+			return n, err
+		}
+		return q.DeleteOwnAboutMemory(ctx, db.DeleteOwnAboutMemoryParams{TeamID: team, ID: id, UserID: user})
 	})
 	if err != nil {
 		return fmt.Errorf("deleting the memory: %w", err)

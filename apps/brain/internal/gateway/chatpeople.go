@@ -52,6 +52,7 @@ type ChatReadStore interface {
 	NameChatPerson(ctx context.Context, arg db.NameChatPersonParams) error
 	LeaveChatPersonUnnamed(ctx context.Context, arg db.LeaveChatPersonUnnamedParams) error
 	FinishChatRead(ctx context.Context, arg db.FinishChatReadParams) error
+	ScopesMissing(ctx context.Context, arg db.ScopesMissingParams) error
 	ForgetLeftPeople(ctx context.Context) (int64, error)
 	ForgetAsks(ctx context.Context) (int64, error)
 }
@@ -113,8 +114,14 @@ func (r *ChatReader) ReadDue(ctx context.Context) (int, error) {
 			return len(done), fmt.Errorf("take a chat to read: %w", err)
 		}
 		done = append(done, chat.ChannelID)
-		if err := r.store.FinishChatRead(ctx, r.read(ctx, chat)); err != nil {
+		end := r.read(ctx, chat)
+		if err := r.store.FinishChatRead(ctx, end); err != nil {
 			return len(done), fmt.Errorf("finish reading chat %s: %w", chat.ID, err)
+		}
+		if chat.BotID != nil && end.MissingScopes != nil {
+			if err := r.store.ScopesMissing(ctx, db.ScopesMissingParams{BotID: *chat.BotID, MissingScopes: end.MissingScopes}); err != nil {
+				return len(done), fmt.Errorf("keep what the app of bot %s lacks: %w", *chat.BotID, err)
+			}
 		}
 	}
 	return len(done), nil

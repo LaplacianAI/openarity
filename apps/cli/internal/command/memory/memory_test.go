@@ -159,9 +159,38 @@ func TestListMineReadsOnlyYourOwn(t *testing.T) {
 	}
 }
 
+// What is known of you in chats is asked for at your own address, which takes
+// no permission, and shows where each line is used and whose word it is.
+func TestListAboutMeReadsWhatIsKnownOfYou(t *testing.T) {
+	script := clitest.Routes(t, routes(map[string]clitest.Reply{"GET /teams/{id}/me/memories": {Status: http.StatusOK, Body: `{"items":[{
+		"id":"` + memoryID + `","scope":"about","text":"approves payouts","always":false,"ended":false,"status":"active","source":"run",
+		"created_at":"2026-12-12T10:00:00Z","changed_at":"2026-12-12T10:00:00Z",
+		"about":{"person":"Raj","bot":false,"chat_id":"` + memoryID + `","chat":"#finance","channel_id":"` + memoryID + `","channel":"Acme","provider":"slack","said_by":"Priya","learned_by":"scout"}}],
+		"next_cursor":"abc"}`}}))
+	out, err := clitest.Execute(t, commands, "memory", "list", "acme", "--about-me")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{memoryID, "approves payouts", "#finance", "learned by scout from Priya", "oa memory list acme --about-me --cursor"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the list is missing %q:\n%s", want, out)
+		}
+	}
+	if script.Calls(http.MethodGet, minePath) != 1 || script.Calls(http.MethodGet, teamPath) != 0 {
+		t.Errorf("list --about-me went to %+v, want only /me/memories", script.All())
+	}
+	for _, e := range script.All() {
+		if e.Path == minePath && e.Query != "scope=about" {
+			t.Errorf("asked with %q, want scope=about", e.Query)
+		}
+	}
+}
+
 func TestARefusedCommandSendsNothing(t *testing.T) {
 	for name, args := range map[string][]string{
 		"dropped with mine":   {"list", "acme", "--mine", "--dropped"},
+		"dropped about me":    {"list", "acme", "--about-me", "--dropped"},
+		"about me and mine":   {"list", "acme", "--about-me", "--mine"},
 		"two owners":          {"list", "acme", "--mine", "--agent", "deployer"},
 		"not a date":          {"add", "acme", "Prod runs on GCP.", "--until", "31/12/2026"},
 		"empty text":          {"add", "acme", "  "},

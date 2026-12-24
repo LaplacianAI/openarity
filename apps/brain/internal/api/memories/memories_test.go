@@ -418,6 +418,65 @@ func TestWhatIsKnownOfPeopleIsListedAndUndone(t *testing.T) {
 	want(t, w.serve(t, w.person, "POST", "/memories/"+edited.ID.String()+"/restore", nil), http.StatusOK, "approves nothing")
 }
 
+// Anyone may see and delete what is known of themselves, on every account
+// let in as them, with no right but being in the team: their lines alone, and
+// gone for good, with what each replaced.
+func TestWhatIsKnownOfYouIsYoursToSeeAndDelete(t *testing.T) {
+	w := newWorld(t)
+	var channel, theirs, wrote uuid.UUID
+	w.scan(t, &channel, `SELECT id FROM channels WHERE team_id = $1 AND provider = 'slack'`, w.team)
+	me, tom := w.joins(t, channel, "C1", "U1", "Raj"), w.joins(t, channel, "C1", "U2", "Tom")
+	w.scan(t, &wrote, `INSERT INTO channel_senders (channel_id, sender_ref, user_id) VALUES ($1, 'U1', $2) RETURNING user_id`, channel, w.other)
+	line := func(person uuid.UUID, text, status string, replaces *uuid.UUID) (id uuid.UUID) {
+		w.scan(t, &id, `INSERT INTO memories (team_id, scope, person_id, text, source, status, replaces, created_by, created_at)
+			VALUES ($1, 'about', $2, $3, 'run', $4, $5, $6, now() - make_interval(secs => 100 - length($3))) RETURNING id`, w.team, person, text, status, replaces, w.person)
+		return id
+	}
+	old := line(me, "approved payouts", memory.Replaced, nil)
+	now := line(me, "approves payouts, all", memory.Active, &old)
+	kept := line(me, "from Lisbon", memory.Active, nil)
+	dropped := line(me, "x", memory.Dropped, nil)
+	theirs = line(tom, "keeps the books", memory.Active, nil)
+
+	mine := func(query string) string {
+		t.Helper()
+		rec := w.serve(t, w.other, "GET", "/me/memories"+query, nil)
+		want(t, rec, http.StatusOK, "")
+		var out []string
+		for _, m := range decode[api.Page[view]](t, rec).Items {
+			if out = append(out, m.Text); m.Scope == "about" && (m.About == nil || m.About.LearnedIn != nil) {
+				t.Errorf("%q says %+v, want where it is known, and no conversation to open", m.Text, m.About)
+			}
+		}
+		return strings.Join(out, " | ")
+	}
+	const both = "approves payouts, all | from Lisbon"
+	for query, of := range map[string]string{
+		"?scope=about": both, "?scope=about&q=LISBON": "from Lisbon", "?scope=about&status=dropped": both, "": "", "?scope=user": "",
+	} {
+		if got := mine(query); got != of {
+			t.Errorf("%q lists %q, want %q", query, got, of)
+		}
+	}
+	want(t, w.serve(t, w.other, "GET", "/me/memories?scope=team", nil), http.StatusBadRequest, "scope is")
+	if got := decode[api.Page[view]](t, w.serve(t, w.person, "GET", "/me/memories?scope=about", nil)); len(got.Items) != 0 {
+		t.Errorf("someone nothing is known of sees %+v", got.Items)
+	}
+
+	for _, id := range []uuid.UUID{theirs, dropped, old, uuid.New()} {
+		want(t, w.serve(t, w.other, "DELETE", "/me/memories/"+id.String(), nil), http.StatusNotFound, "memory not found")
+	}
+	want(t, w.serve(t, w.other, "PATCH", "/me/memories/"+now.String(), map[string]any{"text": "approves everything"}), http.StatusNotFound, "memory not found")
+	want(t, w.serve(t, w.other, "DELETE", "/me/memories/"+now.String(), nil), http.StatusNoContent, "")
+	var left int
+	if err := w.raw.QueryRow(t.Context(), `SELECT count(*) FROM memories WHERE id = ANY($1)`, []uuid.UUID{old, now, kept, dropped, theirs}).Scan(&left); err != nil || left != 3 {
+		t.Errorf("%d lines are left, %v; want the one deleted gone with the one it replaced", left, err)
+	}
+	if got := mine("?scope=about"); got != "from Lisbon" {
+		t.Errorf("after deleting one they see %q", got)
+	}
+}
+
 func TestWhatIsKnownOfPeopleIsRefused(t *testing.T) {
 	w := newWorld(t)
 	var channel uuid.UUID
