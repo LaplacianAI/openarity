@@ -22,7 +22,8 @@ func New(opts *cli.Options) *cobra.Command {
 		Short: "Connect the places a team's messages arrive from",
 		Long: "A channel is one provider instance — a Slack workspace, a support tool\n" +
 			"posting to a webhook. Its id is the routing key in its own hook URL, and\n" +
-			"its signing secret is what proves a request really came from it.\n\n" +
+			"its signing secret is what proves a request really came from it. The\n" +
+			"team's app is one too, with no hook: people link their computers to it.\n\n" +
 			"Seeing a team's channels needs only to be in the team. Connecting or\n" +
 			"disconnecting one needs channel:write.",
 	}
@@ -35,6 +36,7 @@ func New(opts *cli.Options) *cobra.Command {
 		newPairCmd(opts),
 		newSendersCmd(opts),
 		newBotsCmd(opts),
+		newDevicesCmd(opts),
 	)
 	return cmd
 }
@@ -121,9 +123,13 @@ func newCreateCmd(opts *cli.Options) *cobra.Command {
 			"--agent, required, is the agent that answers the channel, by name or\n" +
 			"id: its bot's, or a custom channel's default. Every channel names one;\n" +
 			"the team's hub answers no channel.\n\n" +
+			"--provider device is the team's app, for people's own computers. A team\n" +
+			"has one, with no secret and no hook:\n\n" +
+			"    oa channels create platform \"Openarity app\" --provider device \\\n" +
+			"        --agent helper\n\n" +
 			"--answers-in says where the channel answers: everywhere (the default:\n" +
 			"direct chats, and groups where it is mentioned), groups, or direct.\n\n" +
-			"--trigger-word, WhatsApp only, is the word a message must hold to ask\n" +
+			"--trigger-word, for WhatsApp, is the word a message must hold to ask\n" +
 			"the channel, such as @Fduv: in a group or a direct chat alike, and a\n" +
 			"mention of the number no longer does. On your own number you call it\n" +
 			"from any chat by typing the word. For a WhatsApp number that is also\n" +
@@ -211,10 +217,10 @@ func newCreateCmd(opts *cli.Options) *cobra.Command {
 	}
 
 	cmd.Flags().StringVar(&provider, "provider", "",
-		"which adapter parses this channel's webhooks, for example custom")
+		"what the channel is: slack, telegram, whatsapp, custom, or device for the team's app")
 	secrets.flags(cmd)
 	cmd.Flags().StringVar(&answersIn, "answers-in", "", "where it answers: everywhere, groups or direct")
-	cmd.Flags().StringVar(&triggerWord, "trigger-word", "", "the word a message must hold to ask it, such as @Fduv (WhatsApp)")
+	cmd.Flags().StringVar(&triggerWord, "trigger-word", "", "the word a message must hold to ask it, such as @Fduv (WhatsApp), or the name people call it by (device)")
 	cmd.Flags().StringVar(&agent, "agent", "", "the agent that answers the channel, by name or id (required)")
 	cmd.Flags().BoolVar(&noNotify, "no-notify-strangers", false, "tell a sender nobody has let in nothing")
 	cmd.Flags().StringVar(&replyURL, "reply-url", "",
@@ -251,8 +257,9 @@ func newUpdateCmd(opts *cli.Options) *cobra.Command {
 			"--answers-in says where it answers: everywhere (direct chats, and groups\n" +
 			"where it is mentioned), groups, or direct. Outside it a message asks\n" +
 			"nothing: no answer, and no stranger queued or told.\n\n" +
-			"--trigger-word, WhatsApp only, sets the word a message must hold to ask\n" +
-			"it, such as @Fduv; --trigger-word \"\" takes it away.\n\n" +
+			"--trigger-word sets the word a message must hold to ask it, such as\n" +
+			"@Fduv (WhatsApp), or the name people call it by (device);\n" +
+			"--trigger-word \"\" takes it away.\n\n" +
 			"--agent gives the channel another agent to answer it, by name or id:\n" +
 			"its bot's, or a custom channel's default. Not the dashboard channel,\n" +
 			"where each conversation is started with its own.",
@@ -392,7 +399,7 @@ func newUpdateCmd(opts *cli.Options) *cobra.Command {
 	cmd.Flags().BoolVar(&notify, "notify-strangers", false, "tell a sender nobody has let in that they are waiting, and that they are in")
 	cmd.Flags().BoolVar(&noNotify, "no-notify-strangers", false, "stop telling them")
 	cmd.Flags().StringVar(&answersIn, "answers-in", "", "where it answers: everywhere, groups or direct")
-	cmd.Flags().StringVar(&triggerWord, "trigger-word", "", `the word a message must hold to ask it, such as @Fduv; "" takes it away (WhatsApp)`)
+	cmd.Flags().StringVar(&triggerWord, "trigger-word", "", `the word a message must hold to ask it, such as @Fduv, or the name people call it by; "" takes it away (WhatsApp, device)`)
 	cmd.Flags().StringVar(&replyMode, "reply-mode", "", "final: the answer alone; events: each step, then the answer")
 	cmd.Flags().StringVar(&agent, "agent", "", "another agent to answer the channel, by name or id")
 	return cmd
@@ -458,6 +465,7 @@ func slackHint(hookURL string) string {
 type connection struct {
 	provider  string
 	bot       bool // a bot's account, else a channel's
+	word      bool // whether the bot is asked by a word of its own
 	connected bool
 	hookURL   *string
 	secret    *string
@@ -473,6 +481,17 @@ func (c connection) notes(opts *cli.Options) {
 		opts.Out.Note(opts.Styles.Muted.Render("the signing secret is shown once and cannot be read back"))
 	}
 	switch {
+	case c.provider == "device":
+		// No platform sends anything: the brain has it as connected from the
+		// moment it is made.
+		switch {
+		case !c.bot:
+			opts.Out.Note("People link their own computers to it from the app.")
+		case c.word:
+			opts.Out.Note("People call it by its word, among the first three they say.")
+		default:
+			opts.Out.Note("People call it by its agent's name, and it hears what is for nobody else.")
+		}
 	case c.connected:
 		platform := cli.Safe(c.provider)
 		if platform == "" {

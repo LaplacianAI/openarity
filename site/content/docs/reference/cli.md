@@ -51,9 +51,11 @@ it finds the shared token already in your shell. Anywhere else, `oa login`.
 | `oa channels update <team> <channel>` | Rename a channel (`--name`), set where its replies go (`--reply-url`), stop them (`--no-reply-url`), switch the notices to waiting senders (`--notify-strangers`, `--no-notify-strangers`), send each step of a run before its answer (`--reply-mode events`, `--reply-mode final`), or give it another agent to answer it (`--agent`) |
 | `oa channels delete <team> <channel>` | Disconnect a channel                              |
 | `oa channels bots list <team> <channel>` (alias `ls`) | List a channel's bots: each one's agent, where it answers, its word, and which is the first |
-| `oa channels bots add <team> <channel>` | Add a bot: `--agent`, and optionally `--name`, `--answers-in`, `--trigger-word` (WhatsApp), `--credential-stdin NAME`, and with it `--secret-file PATH` for a Slack app's signing secret |
+| `oa channels bots add <team> <channel>` | Add a bot: `--agent`, and optionally `--name`, `--answers-in`, `--trigger-word` (WhatsApp, and the name people call it by in the team's app), `--credential-stdin NAME`, and with it `--secret-file PATH` for a Slack app's signing secret |
 | `oa channels bots update <team> <channel> <bot>` | Change a bot's `--agent`, `--name`, `--answers-in`, `--trigger-word`, or its token (`--credential-stdin NAME`, and with it `--secret-file PATH` for a new signing secret) |
 | `oa channels bots remove <team> <channel> <bot>` (alias `rm`) | Remove a bot; the channel's first goes only with the channel |
+| `oa channels devices list <team> <channel>` (alias `ls`) | List the computers linked to the team's app: whose each is, and when it was last seen; `--search TEXT`, `--status linked` or `signed-out` |
+| `oa channels devices remove <team> <channel> <computer>` (alias `rm`) | Sign a computer out, by its name or id: its key opens nothing, and what was asked for on it is told to stop |
 | `oa channels senders pending <team> <channel>` | List senders waiting to be approved      |
 | `oa channels senders list <team> <channel>` | List approved senders                       |
 | `oa channels senders approve <team> <channel> <sender-ref> <user>` | Let a sender speak as a user |

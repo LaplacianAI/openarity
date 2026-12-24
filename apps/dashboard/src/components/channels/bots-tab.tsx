@@ -49,7 +49,15 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { hasTokens, hasWords, SLACK, TELEGRAM, WHATSAPP } from "@/lib/channels";
+import {
+  hasGroups,
+  hasTokens,
+  hasWords,
+  SLACK,
+  saidAloud,
+  TELEGRAM,
+  WHATSAPP,
+} from "@/lib/channels";
 
 /** What goes with a removed bot, in its platform's terms. */
 function goes(provider: string, name: string): string {
@@ -249,12 +257,17 @@ function BotMenu({
   );
 }
 
+/** The column of what calls each bot. */
+function wordHead(provider: string): string {
+  return saidAloud(provider) ? "Called" : "Word";
+}
+
 /** One bot's row, and under it why its agent could not be changed, when it could not. */
 function BotRow({
   teamId,
   bot,
   bots,
-  words,
+  provider,
   canWrite,
   refused,
   onRefused,
@@ -264,13 +277,15 @@ function BotRow({
   teamId: string;
   bot: Bot;
   bots: Bot[];
-  words: boolean;
+  provider: string;
   canWrite: boolean;
   refused: string | null;
   onRefused: (why: string | null) => void;
   onEdit: (bot: Bot, token: boolean) => void;
   onRemove: (bot: Bot) => void;
 }) {
+  const words = hasWords(provider);
+  const groups = hasGroups(provider);
   return (
     <>
       <TableRow>
@@ -291,15 +306,19 @@ function BotRow({
             onRefused={onRefused}
           />
         </TableCell>
-        <TableCell label="Answers in">{answersInWords(bot.answers_in)}</TableCell>
+        {groups ? <TableCell label="Answers in">{answersInWords(bot.answers_in)}</TableCell> : null}
         {words ? (
-          <TableCell label="Word">
+          <TableCell label={wordHead(provider)}>
             {bot.trigger_word ? (
               <span className="rounded px-1.5 py-0.5 font-mono text-xs shadow-[inset_0_0_0_1px_var(--color-rule)]">
                 {bot.trigger_word}
               </span>
             ) : (
-              <span className="text-muted-foreground">None: every other message</span>
+              <span className="text-muted-foreground">
+                {saidAloud(provider)
+                  ? "Its agent's name. Hears the rest"
+                  : "None: every other message"}
+              </span>
             )}
           </TableCell>
         ) : null}
@@ -312,7 +331,7 @@ function BotRow({
       </TableRow>
       {refused ? (
         <tr>
-          <td colSpan={words ? 6 : 5} className="px-3 pb-3">
+          <td colSpan={4 + Number(words) + Number(groups)} className="px-3 pb-3">
             <p role="alert" className="flex gap-2 rounded-md bg-failed/6 px-3 py-2 text-sm">
               <CircleX aria-hidden className="mt-0.5 size-4 shrink-0 text-failed" />
               {refused}
@@ -341,6 +360,7 @@ export function BotsTab({
   const [removing, setRemoving] = useState<{ bot: Bot; open: boolean } | null>(null);
   const [refused, setRefused] = useState<Record<string, string | null>>({});
   const words = hasWords(channel.provider);
+  const groups = hasGroups(channel.provider);
 
   return (
     <div className="space-y-3">
@@ -366,8 +386,8 @@ export function BotsTab({
                   <tr>
                     <TableHead>Bot</TableHead>
                     <TableHead>Speaks for</TableHead>
-                    <TableHead>Answers in</TableHead>
-                    {words ? <TableHead>Word</TableHead> : null}
+                    {groups ? <TableHead>Answers in</TableHead> : null}
+                    {words ? <TableHead>{wordHead(channel.provider)}</TableHead> : null}
                     <TableHead>Added</TableHead>
                     <TableHead>
                       <span className="sr-only">Actions</span>
@@ -381,7 +401,7 @@ export function BotsTab({
                       teamId={teamId}
                       bot={b}
                       bots={all}
-                      words={words}
+                      provider={channel.provider}
                       canWrite={canWrite}
                       refused={refused[b.id] ?? null}
                       onRefused={(w) => setRefused((r) => ({ ...r, [b.id]: w }))}

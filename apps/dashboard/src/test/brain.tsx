@@ -233,9 +233,12 @@ export function team(actions: string[], superAdmin = false): Record<string, Repl
 /** The signed-in user's id when a test signs in with `signedIn`. */
 export const ME = "u-me";
 
-/** The team with these permissions, and /whoami answering as ME. */
-export function signedIn(actions: string[]): Record<string, Reply> {
-  return { ...team(actions), "GET /whoami": { body: { id: ME, subject: "me" } } };
+/** The team with these permissions, and /whoami answering as ME, a member of these teams. */
+export function signedIn(
+  actions: string[],
+  teams = [{ id: TEAM, name: "platform", role: "member" }],
+): Record<string, Reply> {
+  return { ...team(actions), "GET /whoami": { body: { id: ME, subject: "me", teams } } };
 }
 
 /**
