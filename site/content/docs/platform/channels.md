@@ -877,6 +877,10 @@ It is told when one may not come:
   chat, so they are mentioned and may not be told;
 - it is another company's bot, whose answers are not read yet.
 
+Beside each name the agent reads their job title, where the platform gives one,
+and what agents [learned of them](memory.md#what-an-agent-learns-of-the-people-in-a-chat)
+in this chat.
+
 A name that two accounts go by calls on neither, so nobody in the chat loses
 their questions to someone who takes their name. An account known not to be in
 the chat does not count when someone let in who is there has its name: that one

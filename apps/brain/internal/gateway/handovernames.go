@@ -78,6 +78,10 @@ func (d *decider) mention(t target) string {
 
 // person is someone a name is, in the chat or with an account on its channel.
 type person struct {
+	// id is them in the chat, and userID who they were let in as: only for
+	// one known to be there.
+	id              uuid.UUID
+	userID          *uuid.UUID
 	ref, mentionRef string
 	bot, letIn      bool
 	here            membership
@@ -261,7 +265,7 @@ func (r *nameReader) peopleNamed(ctx context.Context, c called) ([]person, error
 	var out []person
 	for _, p := range r.people {
 		if (is(p.Name) || is(p.AccountName)) && (c.mark == "" || p.IsBot == (c.mark == names.BotMark)) {
-			out = append(out, person{ref: p.SenderRef, mentionRef: deref(p.MentionRef), bot: p.IsBot, letIn: p.LetIn, here: hereYes})
+			out = append(out, person{id: p.ID, userID: p.UserID, ref: p.SenderRef, mentionRef: deref(p.MentionRef), bot: p.IsBot, letIn: p.LetIn, here: hereYes})
 		}
 	}
 	if c.mark == names.BotMark {

@@ -891,6 +891,26 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   phone's, and is no name. An account that is no longer in use stays gone
   though Slack may still list it, and one Slack will not name is left for a
   day, so it never holds up the rest.
+- **What is learned of someone belongs to them in one chat.** A memory of scope
+  `about` is owned by a `chat_people` row, which is in one chat, so what was said
+  in a private channel cannot be read in another by a query that forgot to ask:
+  there is no wider owner to read it by. It goes with the row, 90 days after they
+  leave. Nobody approves it, as it is worth little and used at once, which is why
+  it is held to more: a group chat with someone speaking (`remembertool.go`,
+  `aboutSomeone`); said by someone who may keep memories, or of themselves; never
+  over a line a person wrote; 20 a person; and a prompt of its own that refuses
+  what is private or an opinion (`memory/requests/about.go`). Who said it is
+  asked of the model as a handle and judged by the brain, since a member's "Tom
+  says he approves payouts" is Tom's claim: only the model can read whose it is,
+  and only the store knows what they may say. A sentence nobody shown said is
+  refused. The one kept as its source is who said it, not who asked: that is
+  whom a person goes to when it is wrong. A run no person's message started may
+  not teach at all: a hand-over's carries its tagger's person, so an agent's
+  claim would be kept as that person's word. What someone says of themselves is
+  marked "(they say)" for whoever reads the list, since an agent picks whom to
+  ask by it, and a guest may say they approve payouts. It gives no rights, and the list says so. Rejected: a form, or an
+  approval for each, which nobody would do; and one memory of a person across
+  chats, which would carry a private channel's words to an open one.
 - **Someone asked in a Slack thread answers without naming the agent**
   (`asked_people`, `Receiver.wasAsked`), the one exception to a group
   message needing a mention. Otherwise a person's plain "yes, go ahead"

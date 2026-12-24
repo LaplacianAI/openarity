@@ -5,10 +5,10 @@ SELECT run_id FROM memory_requests WHERE id = $1 AND team_id = $2;
 -- A run's ask to remember something, queued for the memory job.
 -- name: InsertMemoryRequest :one
 INSERT INTO memory_requests (
-    team_id, run_id, session_id, agent_id, user_id, scope, text, always, correction, outsider
+    team_id, run_id, session_id, agent_id, user_id, person_id, scope, text, always, correction, outsider
 ) VALUES (
     sqlc.arg(team_id), sqlc.arg(run_id), sqlc.arg(session_id), sqlc.narg(agent_id), sqlc.narg(user_id),
-    sqlc.arg(scope), sqlc.arg(text), sqlc.arg(always), sqlc.arg(correction), sqlc.arg(outsider)
+    sqlc.narg(person_id), sqlc.arg(scope), sqlc.arg(text), sqlc.arg(always), sqlc.arg(correction), sqlc.arg(outsider)
 ) RETURNING id;
 
 -- How many times a run has asked, against its cap.
@@ -75,6 +75,7 @@ WHERE team_id = sqlc.arg(team_id) AND scope = sqlc.arg(scope) AND status = 'acti
   AND agent_id IS NOT DISTINCT FROM sqlc.narg(agent_id)
   AND session_id IS NOT DISTINCT FROM sqlc.narg(session_id)
   AND user_id IS NOT DISTINCT FROM sqlc.narg(user_id)
+  AND person_id IS NOT DISTINCT FROM sqlc.narg(person_id)
   AND (valid_until IS NULL OR valid_until >= sqlc.arg(today)::date)
 ORDER BY created_at DESC, id DESC
 LIMIT sqlc.arg(page_size);
@@ -95,6 +96,17 @@ WHERE team_id = sqlc.arg(team_id) AND status = 'waiting' AND kind = 'memory_new'
   AND coalesce(nullif(after -> 'memory' ->> 'valid_until', '')::date >= sqlc.arg(today)::date, true)
 ORDER BY created_at DESC, id DESC
 LIMIT sqlc.arg(page_size);
+
+-- Whom a request is about, as the model sorting it is told: their name, and
+-- the account they are here, to tell who speaks of themselves.
+-- name: GetAboutPerson :one
+SELECT shown.name, p.is_bot, cs.user_id
+FROM chat_people p
+JOIN chats c ON c.id = p.chat_id
+LEFT JOIN channel_senders cs ON cs.channel_id = c.channel_id AND cs.sender_ref = p.sender_ref
+LEFT JOIN users u ON u.id = cs.user_id
+CROSS JOIN LATERAL (SELECT chat_name(p.name, p.sender_ref, u.name, u.issuer, u.subject)::text AS name) shown
+WHERE p.id = sqlc.arg(id)::uuid AND c.team_id = sqlc.arg(team_id)::uuid;
 
 -- What the run was asked, for making a request clear on its own, and by whom:
 -- '' for an account with no name, never its email or its address.

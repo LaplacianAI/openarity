@@ -66,19 +66,21 @@ func (q *Queries) AskPerson(ctx context.Context, arg AskPersonParams) error {
 }
 
 const chatPeople = `-- name: ChatPeople :many
-SELECT p.sender_ref, p.mention_ref, shown.name, coalesce(account_name(u.name, u.issuer, u.subject), '')::text AS account_name, p.title, p.is_bot,
+SELECT p.id, cs.user_id, p.sender_ref, p.mention_ref, shown.name, coalesce(account_name(u.name, u.issuer, u.subject), '')::text AS account_name, p.title, p.is_bot,
        (p.wrote_at IS NOT NULL)::bool AS wrote, (cs.user_id IS NOT NULL)::bool AS let_in,
        (count(*) OVER ())::bigint AS total
 FROM chats c
 JOIN chat_people p ON p.chat_id = c.id
 LEFT JOIN channel_senders cs ON cs.channel_id = c.channel_id AND cs.sender_ref = p.sender_ref
 LEFT JOIN users u ON u.id = cs.user_id
-CROSS JOIN LATERAL (SELECT coalesce(name_of(p.name, p.sender_ref), account_name(u.name, u.issuer, u.subject), '')::text AS name) shown
+CROSS JOIN LATERAL (SELECT chat_name(p.name, p.sender_ref, u.name, u.issuer, u.subject)::text AS name) shown
 WHERE c.channel_id = $1::uuid AND c.provider_ref = $2::text
   AND p.left_at IS NULL AND shown.name <> ''
   AND NOT EXISTS (SELECT 1 FROM bots b WHERE b.channel_id = c.channel_id
                                          AND lower(b.bot_ref) IN (lower(p.sender_ref), lower(p.mention_ref)))
-ORDER BY (cs.user_id IS NOT NULL) DESC, (p.title <> '') DESC, lower(shown.name), p.sender_ref
+ORDER BY (cs.user_id IS NOT NULL) DESC, (p.title <> '' OR EXISTS (
+             SELECT 1 FROM memories m WHERE m.person_id = p.id AND m.status = 'active'
+               AND (m.valid_until IS NULL OR m.valid_until >= (now() AT TIME ZONE 'UTC')::date))) DESC, lower(shown.name), p.sender_ref
 LIMIT $3
 `
 
@@ -89,6 +91,8 @@ type ChatPeopleParams struct {
 }
 
 type ChatPeopleRow struct {
+	ID          uuid.UUID
+	UserID      *uuid.UUID
 	SenderRef   string
 	MentionRef  *string
 	Name        string
@@ -117,6 +121,8 @@ func (q *Queries) ChatPeople(ctx context.Context, arg ChatPeopleParams) ([]ChatP
 	for rows.Next() {
 		var i ChatPeopleRow
 		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
 			&i.SenderRef,
 			&i.MentionRef,
 			&i.Name,
@@ -296,6 +302,46 @@ func (q *Queries) ForgetLeftPeople(ctx context.Context) (int64, error) {
 	return result.RowsAffected(), nil
 }
 
+const knownOfPeople = `-- name: KnownOfPeople :many
+SELECT p.id AS person_id, m.text, coalesce(m.created_by = cs.user_id, false)::bool AS own
+FROM memories m
+JOIN chat_people p ON p.id = m.person_id
+JOIN chats c ON c.id = p.chat_id
+LEFT JOIN channel_senders cs ON cs.channel_id = c.channel_id AND cs.sender_ref = p.sender_ref
+WHERE m.person_id = ANY($1::uuid[]) AND m.status = 'active'
+  AND (m.valid_until IS NULL OR m.valid_until >= (now() AT TIME ZONE 'UTC')::date)
+  AND NOT EXISTS (SELECT 1 FROM team_settings ts WHERE ts.team_id = c.team_id AND NOT ts.memory)
+ORDER BY m.created_at DESC, m.id DESC
+`
+
+type KnownOfPeopleRow struct {
+	PersonID uuid.UUID
+	Text     string
+	Own      bool
+}
+
+// What agents learned of some of those in chats, newest first; nothing in a
+// team with memory off. own is what they said, or wrote, of themselves.
+func (q *Queries) KnownOfPeople(ctx context.Context, people []uuid.UUID) ([]KnownOfPeopleRow, error) {
+	rows, err := q.db.Query(ctx, knownOfPeople, people)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []KnownOfPeopleRow
+	for rows.Next() {
+		var i KnownOfPeopleRow
+		if err := rows.Scan(&i.PersonID, &i.Text, &i.Own); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const leaveChatPersonUnnamed = `-- name: LeaveChatPersonUnnamed :exec
 UPDATE chat_people SET unnamed_at = now()
 WHERE chat_id = $1::uuid AND sender_ref = $2::text
@@ -345,7 +391,7 @@ func (q *Queries) NameChatPerson(ctx context.Context, arg NameChatPersonParams) 
 }
 
 const namesInChat = `-- name: NamesInChat :many
-SELECT r.ref::text AS ref, b.id AS bot_id, coalesce(a.name, '')::text AS agent, coalesce(name_of(p.name, r.ref), account_name(u.name, u.issuer, u.subject), '')::text AS name
+SELECT r.ref::text AS ref, b.id AS bot_id, coalesce(a.name, '')::text AS agent, chat_name(p.name, r.ref, u.name, u.issuer, u.subject)::text AS name
 FROM unnest($1::text[]) AS r(ref)
 LEFT JOIN bots b ON b.channel_id = $2::uuid AND b.bot_ref = r.ref
 LEFT JOIN agents a ON a.id = b.agent_id

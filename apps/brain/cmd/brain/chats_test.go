@@ -656,3 +656,107 @@ func TestASlackMessageSaysWhoWroteIt(t *testing.T) {
 		t.Errorf("the list has %v, want Raj by the same name", got)
 	}
 }
+
+// knows keeps text of someone in a chat, as learning does.
+func (w *handWorld) knows(t *testing.T, chat, ref, text string) uuid.UUID {
+	t.Helper()
+	var id uuid.UUID
+	if err := w.raw.QueryRow(t.Context(), `INSERT INTO memories (team_id, scope, person_id, text, source)
+		SELECT $1, 'about', p.id, $4, 'run' FROM chat_people p JOIN chats c ON c.id = p.chat_id
+		WHERE c.provider_ref = $2 AND p.sender_ref = $3 RETURNING id`, w.team, chat, ref, text).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+// What was learned of someone is beside them in the list of the chat it was
+// said in, and of no other; not once it ended or was dropped, nor with memory
+// off. It goes with them.
+func TestWhatWasLearnedIsInItsOwnChatsList(t *testing.T) {
+	w := newHandWorld(t, "group", true)
+	w.inChat(t, "g-1", "1", "Zoe", "", false, false)
+	w.inChat(t, "g-1", "2", "Asha", "", false, false)
+	w.inChat(t, "g-2", "2", "Asha", "", false, false)
+	w.knows(t, "g-1", "1", "keeps the books")
+	w.exec(t, `UPDATE memories SET created_at = now() - interval '1 hour'`)
+	w.knows(t, "g-1", "1", "works mornings")
+	w.knows(t, "g-2", "2", "a secret of another group")
+	w.exec(t, `UPDATE memories SET valid_until = '2020-01-01' WHERE id = $1`, w.knows(t, "g-1", "1", "was on leave"))
+	w.exec(t, `UPDATE memories SET status = 'dropped' WHERE id = $1`, w.knows(t, "g-1", "1", "was wrong"))
+
+	got := w.takers(t, w.run, 10).People
+	if len(got) != 2 || got[0].Name != "Zoe" || !slices.Equal(got[0].Known, []gateway.Known{{Text: "works mornings"}, {Text: "keeps the books"}}) || len(got[1].Known) != 0 {
+		t.Errorf("people = %+v, want Zoe first with what is known, the newest first, and nothing of Asha", got)
+	}
+	// What they said of themselves is theirs, and no one else's.
+	w.exec(t, `INSERT INTO channel_senders (channel_id, sender_ref, user_id) VALUES ($1, '1', $2)`, w.channel.ID, w.user)
+	w.exec(t, `UPDATE memories SET created_by = $1 WHERE text = 'keeps the books'`, w.user)
+	if got := w.takers(t, w.run, 10).People[0].Known; !slices.Equal(got, []gateway.Known{{Text: "works mornings"}, {Text: "keeps the books", Own: true}}) {
+		t.Errorf("known = %+v, want what they said marked", got)
+	}
+	w.exec(t, `INSERT INTO team_settings (team_id, memory) VALUES ($1, false)`, w.team)
+	for _, p := range w.takers(t, w.run, 10).People {
+		if len(p.Known) != 0 {
+			t.Errorf("%s has %v with memory off", p.Name, p.Known)
+		}
+	}
+	w.exec(t, `UPDATE chat_people SET left_at = now() - interval '91 days' WHERE sender_ref = '1'`)
+	if _, err := w.store.ForgetLeftPeople(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if n := w.number(t, `SELECT count(*) FROM memories WHERE scope = 'about'`); n != 1 {
+		t.Errorf("%d memories left, want only the other chat's", n)
+	}
+}
+
+// A name in about is read as one in hand_to: one person or other bot known to
+// be in this chat, and of anyone else it is said why.
+func TestWhoANameInAboutIs(t *testing.T) {
+	w := newHandWorld(t, "group", true)
+	w.inChat(t, "g-1", "11", "Raj Kumar", "", false, true)
+	w.inChat(t, "g-1", "12", "Tom", "", false, false)
+	w.inChat(t, "g-1", "13", "Sam", "", false, true)
+	w.inChat(t, "g-1", "14", "sam", "", false, true)
+	w.inChat(t, "g-1", "15", "Ledger", "", false, true)
+	w.inChat(t, "g-1", "16", "Auditor", "", true, false)
+	w.inChat(t, "g-2", "17", "Elsewhere", "", false, false)
+	w.exec(t, `UPDATE users SET name = 'Priya' WHERE id = $1`, w.user)
+	w.exec(t, `INSERT INTO channel_senders (channel_id, sender_ref, user_id) VALUES ($1, '555', $2)`, w.channel.ID, w.user)
+	for name, want := range map[string]struct {
+		ref   string
+		letIn bool
+		why   string
+	}{
+		"@raj kumar": {"11", true, ""}, "Tom (person)": {"12", false, ""}, "Auditor": {"16", false, ""}, "Ledger (person)": {"15", true, ""},
+		"Sam": {why: "two people are called"}, "ledger": {why: "an agent of this team"}, "Elsewhere": {why: "no one known to be in this chat"},
+		"Priya": {why: "no one known to be in this chat"}, " @ ": {why: "names no one"},
+	} {
+		who, why, err := w.decider.WhoIs(t.Context(), w.run, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want.why != "" {
+			if !strings.Contains(why, want.why) || who.ID != uuid.Nil {
+				t.Errorf("%q = %+v, %q; want nobody: %s", name, who, why, want.why)
+			}
+			continue
+		}
+		var id uuid.UUID
+		if err := w.raw.QueryRow(t.Context(), `SELECT id FROM chat_people WHERE sender_ref = $1`, want.ref).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		if why != "" || who.ID != id || (who.UserID != nil) != want.letIn {
+			t.Errorf("%q = %+v, %q; want %s, let in %t", name, who, why, want.ref, want.letIn)
+		}
+	}
+	if channel, chat, err := w.decider.ChatOf(t.Context(), w.run); err != nil || chat != "g-1" || channel != w.channel.ID {
+		t.Errorf("the run's chat = %s %q, %v", channel, chat, err)
+	}
+	w.exec(t, `UPDATE sessions SET kind = 'direct', user_id = $1`, w.user)
+	if _, why, err := w.decider.WhoIs(t.Context(), w.run, "Tom"); err != nil || !strings.Contains(why, "no group chat") {
+		t.Errorf("in a direct chat = %q, %v", why, err)
+	}
+	if _, chat, err := w.decider.ChatOf(t.Context(), w.run); err != nil || chat != "" {
+		t.Errorf("a direct chat's = %q, %v; want none", chat, err)
+	}
+}

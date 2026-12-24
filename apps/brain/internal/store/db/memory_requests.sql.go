@@ -14,7 +14,7 @@ import (
 )
 
 const claimMemoryRequest = `-- name: ClaimMemoryRequest :one
-SELECT id, team_id, run_id, session_id, agent_id, user_id, scope, text, always, correction, outsider, status, memory_id, proposal_id, duplicate_of, reason, created_at, finished_at FROM memory_requests WHERE id = $1 AND status = 'queued' FOR UPDATE SKIP LOCKED
+SELECT id, team_id, run_id, session_id, agent_id, user_id, scope, text, always, correction, outsider, status, memory_id, proposal_id, duplicate_of, reason, created_at, finished_at, person_id FROM memory_requests WHERE id = $1 AND status = 'queued' FOR UPDATE SKIP LOCKED
 `
 
 // A queued request held while it is finished, so two workers finish it
@@ -41,6 +41,7 @@ func (q *Queries) ClaimMemoryRequest(ctx context.Context, id uuid.UUID) (MemoryR
 		&i.Reason,
 		&i.CreatedAt,
 		&i.FinishedAt,
+		&i.PersonID,
 	)
 	return i, err
 }
@@ -106,8 +107,38 @@ func (q *Queries) FinishMemoryRequest(ctx context.Context, arg FinishMemoryReque
 	return err
 }
 
+const getAboutPerson = `-- name: GetAboutPerson :one
+SELECT shown.name, p.is_bot, cs.user_id
+FROM chat_people p
+JOIN chats c ON c.id = p.chat_id
+LEFT JOIN channel_senders cs ON cs.channel_id = c.channel_id AND cs.sender_ref = p.sender_ref
+LEFT JOIN users u ON u.id = cs.user_id
+CROSS JOIN LATERAL (SELECT chat_name(p.name, p.sender_ref, u.name, u.issuer, u.subject)::text AS name) shown
+WHERE p.id = $1::uuid AND c.team_id = $2::uuid
+`
+
+type GetAboutPersonParams struct {
+	ID     uuid.UUID
+	TeamID uuid.UUID
+}
+
+type GetAboutPersonRow struct {
+	Name   string
+	IsBot  bool
+	UserID *uuid.UUID
+}
+
+// Whom a request is about, as the model sorting it is told: their name, and
+// the account they are here, to tell who speaks of themselves.
+func (q *Queries) GetAboutPerson(ctx context.Context, arg GetAboutPersonParams) (GetAboutPersonRow, error) {
+	row := q.db.QueryRow(ctx, getAboutPerson, arg.ID, arg.TeamID)
+	var i GetAboutPersonRow
+	err := row.Scan(&i.Name, &i.IsBot, &i.UserID)
+	return i, err
+}
+
 const getMemoryRequest = `-- name: GetMemoryRequest :one
-SELECT id, team_id, run_id, session_id, agent_id, user_id, scope, text, always, correction, outsider, status, memory_id, proposal_id, duplicate_of, reason, created_at, finished_at FROM memory_requests WHERE id = $1
+SELECT id, team_id, run_id, session_id, agent_id, user_id, scope, text, always, correction, outsider, status, memory_id, proposal_id, duplicate_of, reason, created_at, finished_at, person_id FROM memory_requests WHERE id = $1
 `
 
 func (q *Queries) GetMemoryRequest(ctx context.Context, id uuid.UUID) (MemoryRequest, error) {
@@ -132,6 +163,7 @@ func (q *Queries) GetMemoryRequest(ctx context.Context, id uuid.UUID) (MemoryReq
 		&i.Reason,
 		&i.CreatedAt,
 		&i.FinishedAt,
+		&i.PersonID,
 	)
 	return i, err
 }
@@ -228,10 +260,10 @@ func (q *Queries) GetMemorySortSettings(ctx context.Context, arg GetMemorySortSe
 
 const insertMemoryRequest = `-- name: InsertMemoryRequest :one
 INSERT INTO memory_requests (
-    team_id, run_id, session_id, agent_id, user_id, scope, text, always, correction, outsider
+    team_id, run_id, session_id, agent_id, user_id, person_id, scope, text, always, correction, outsider
 ) VALUES (
     $1, $2, $3, $4, $5,
-    $6, $7, $8, $9, $10
+    $6, $7, $8, $9, $10, $11
 ) RETURNING id
 `
 
@@ -241,6 +273,7 @@ type InsertMemoryRequestParams struct {
 	SessionID  *uuid.UUID
 	AgentID    *uuid.UUID
 	UserID     *uuid.UUID
+	PersonID   *uuid.UUID
 	Scope      string
 	Text       string
 	Always     bool
@@ -256,6 +289,7 @@ func (q *Queries) InsertMemoryRequest(ctx context.Context, arg InsertMemoryReque
 		arg.SessionID,
 		arg.AgentID,
 		arg.UserID,
+		arg.PersonID,
 		arg.Scope,
 		arg.Text,
 		arg.Always,
@@ -273,9 +307,10 @@ WHERE team_id = $1 AND scope = $2 AND status = 'active'
   AND agent_id IS NOT DISTINCT FROM $3
   AND session_id IS NOT DISTINCT FROM $4
   AND user_id IS NOT DISTINCT FROM $5
-  AND (valid_until IS NULL OR valid_until >= $6::date)
+  AND person_id IS NOT DISTINCT FROM $6
+  AND (valid_until IS NULL OR valid_until >= $7::date)
 ORDER BY created_at DESC, id DESC
-LIMIT $7
+LIMIT $8
 `
 
 type ListOwnerActiveMemoriesParams struct {
@@ -284,6 +319,7 @@ type ListOwnerActiveMemoriesParams struct {
 	AgentID   *uuid.UUID
 	SessionID *uuid.UUID
 	UserID    *uuid.UUID
+	PersonID  *uuid.UUID
 	Today     pgtype.Date
 	PageSize  int32
 }
@@ -306,6 +342,7 @@ func (q *Queries) ListOwnerActiveMemories(ctx context.Context, arg ListOwnerActi
 		arg.AgentID,
 		arg.SessionID,
 		arg.UserID,
+		arg.PersonID,
 		arg.Today,
 		arg.PageSize,
 	)
