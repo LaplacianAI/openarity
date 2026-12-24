@@ -112,6 +112,36 @@ func (w *handWorld) scoutRun(t *testing.T) uuid.UUID {
 	return id
 }
 
+// ledgerRun is a run of Ledger's in the conversation, on something else: at
+// work (queued), or parked until its delegates report (waiting).
+func (w *handWorld) ledgerRun(t *testing.T, status string) uuid.UUID {
+	t.Helper()
+	id := uuid.New()
+	w.exec(t, `
+		INSERT INTO runs (id, team_id, session_id, root_run_id, agent_id, agent_name, input, hub, reply_to_channel,
+		                  user_id, status, waiting_since, waiting_for, transcript, bot_id)
+		VALUES ($1, $2, $3, $1, $4, 'ledger', 'reconcile', false, true, $5, $6,
+		        CASE WHEN $6 = 'waiting' THEN now() END, CASE WHEN $6 = 'waiting' THEN 'delegates' END,
+		        agent_transcript($3, $4, false, false), $7)`,
+		id, w.team, w.session, w.agent, w.user, status, w.bot)
+	return id
+}
+
+// finish ends a run as its worker does, and says the run that carries on with
+// what it never read, uuid.Nil for none.
+func (w *handWorld) finish(t *testing.T, run uuid.UUID) uuid.UUID {
+	t.Helper()
+	w.exec(t, `UPDATE runs SET status = 'running', worker = 'w1', heartbeat_at = now(), waiting_since = NULL, waiting_for = NULL WHERE id = $1`, run)
+	output := "done"
+	n, next, err := w.store.FinishRunWithEvent(t.Context(),
+		db.FinishRunParams{ID: run, Worker: "w1", Status: "succeeded", Output: &output},
+		db.AppendRunEventParams{RunID: run, Kind: "finished", Payload: []byte(`{}`), Worker: "w1"})
+	if err != nil || n != 1 {
+		t.Fatalf("FinishRunWithEvent(%s) = %d, %v; want the run ended", run, n, err)
+	}
+	return next
+}
+
 // post hands text over to names from run's said event seq, as reply does.
 func (w *handWorld) post(t *testing.T, run uuid.UUID, seq int32, text string, names ...string) gateway.HandoverDecision {
 	t.Helper()
@@ -609,14 +639,7 @@ func TestAHandoverToAnAgentAtWorkSteersOrWakesIt(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			w := newHandWorld(t, "group", true)
-			ledger := uuid.New()
-			w.exec(t, `
-				INSERT INTO runs (id, team_id, session_id, root_run_id, agent_id, agent_name, input, hub, reply_to_channel,
-				                  user_id, status, waiting_since, waiting_for, transcript, bot_id)
-				VALUES ($1, $2, $3, $1, $4, 'ledger', 'reconcile', false, true, $5, $6,
-				        CASE WHEN $6 = 'waiting' THEN now() END, CASE WHEN $6 = 'waiting' THEN 'delegates' END,
-				        agent_transcript($3, $4, false, false), $7)`,
-				ledger, w.team, w.session, w.agent, w.user, c.status, w.bot)
+			ledger := w.ledgerRun(t, c.status)
 			w.post(t, w.run, 2, "@ledger take it", "ledger")
 			got := w.drain(t)
 			if len(got.ids) != 0 {

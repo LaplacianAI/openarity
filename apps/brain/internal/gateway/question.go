@@ -61,8 +61,8 @@ func foundQuestion(asked db.Question, err error) (db.Question, bool, error) {
 // when that agent has none at work. The message is the answer, not a
 // steer and not a run's input, and gives up nothing else the tree waits for.
 // It is left unmarked, neither asking nor a tap's answer, so it stays in the
-// conversation as what they wrote, and no run takes it. false is no question
-// it answers.
+// conversation as what they wrote, and no run takes it as its input; the run
+// that asked is noted as having it (taken). false is no question it answers.
 func answerQuestion(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery, messageID uuid.UUID, root *uuid.UUID) (outcome, bool, error) {
 	asked, found, err := pendingQuestion(ctx, q, ch, s, m, root)
 	if err != nil {
@@ -90,6 +90,9 @@ func answerQuestion(ctx context.Context, q Queries, ch Channel, s db.Session, m 
 	}
 	if err := q.AppendAnsweredEvent(ctx, answered.ID); err != nil {
 		return outcome{}, false, fmt.Errorf("record that question %s was answered: %w", answered.ID, err)
+	}
+	if err := taken(ctx, q, ch, s, messageID, answered.RootRunID); err != nil {
+		return outcome{}, false, err
 	}
 	row, err := q.RequeueAnswered(ctx, answered.RootRunID)
 	switch {

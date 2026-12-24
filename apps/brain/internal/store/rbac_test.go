@@ -563,6 +563,13 @@ func TestTheRouteMappingIsWhatWeIntend(t *testing.T) {
 		"GET /teams/{id}/channels/{channelID}/senders":         "team channel:read",
 		"POST /teams/{id}/channels/{channelID}/senders":        "team sender:approve",
 		"DELETE /teams/{id}/channels/{channelID}/senders":      "team sender:approve",
+		// Linking a device is talking to the agents from it. Its owner lists
+		// and signs out their own, so both are a member's; the handler shows
+		// everyone's to who may change the channel.
+		"POST /teams/{id}/channels/{channelID}/devices":              "team run:write",
+		"GET /teams/{id}/channels/{channelID}/devices":               "member",
+		"DELETE /teams/{id}/channels/{channelID}/devices/{deviceID}": "member",
+		"GET /me/device-channels":                                    "authenticated",
 		// Every channel's queue as one: the same strangers' text, so the
 		// same audience as each channel's.
 		"GET /teams/{id}/senders/pending": "team channel:read",

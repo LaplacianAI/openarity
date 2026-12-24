@@ -1,0 +1,167 @@
+package device
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/LaplacianAI/openarity/apps/brain/internal/api"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+	"github.com/LaplacianAI/openarity/sdk/stream"
+)
+
+const (
+	// answerPoll is how often a chat is read while an answer is written.
+	answerPoll = 500 * time.Millisecond
+	// quietPoll is how often it is with nothing asked: what comes then is in
+	// no hurry, and every linked device keeps such a stream open.
+	quietPoll = 5 * time.Second
+)
+
+// maxStreams is how many streams one device may have open at once: one that
+// listens, and one for each thing said that is still being answered. Each
+// reads the store as long as it is open.
+const maxStreams = 8
+
+// streaming runs next, which answers with a stream, unless the device has as
+// many open as it may. It is asked before anything is done: words that were
+// said and could not be followed would look unsaid.
+func (h *handler) streaming(next func(http.ResponseWriter, *http.Request, speaker)) func(http.ResponseWriter, *http.Request, speaker) {
+	return func(w http.ResponseWriter, r *http.Request, s speaker) {
+		h.mu.Lock()
+		many := h.open[s.Device.ID] >= maxStreams
+		if !many {
+			h.open[s.Device.ID]++
+		}
+		h.mu.Unlock()
+		if many {
+			http.Error(w, "this device has too many streams open", http.StatusTooManyRequests)
+			return
+		}
+		defer func() {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			if h.open[s.Device.ID]--; h.open[s.Device.ID] == 0 {
+				delete(h.open, s.Device.ID)
+			}
+		}()
+		next(w, r, s)
+	}
+}
+
+// chatFrom is a person's chat as one stream reads it.
+type chatFrom struct {
+	// session is the chat; uuid.Nil is one with nothing said in it yet,
+	// looked for at each read.
+	session uuid.UUID
+	after   int64
+	// opening is sent first: what became of the request the stream answers.
+	opening stream.Event
+	// until is the answer the stream is of, and ends with; nil never ends.
+	until *db.StillAnsweringParams
+}
+
+// follow streams a chat to the device s spoke from: until the answer it is of
+// is given, the device is signed out, or the client goes.
+func (h *handler) follow(w http.ResponseWriter, r *http.Request, s speaker, from chatFrom) {
+	ctx, end := api.UntilShutdown(r.Context())
+	defer end()
+	poll := h.quiet
+	if from.until != nil {
+		poll = h.answering
+	}
+	log := &chatLog{chatFrom: from, h: h, device: s.Device, end: end}
+	// The client sees only a gap in the sequence, so it is said here.
+	skip := func(env stream.Envelope, err error) {
+		h.logger.WarnContext(ctx, "an event too long to send to a device was passed over",
+			"device_id", s.Device.ID, "session_id", log.session, "seq", env.Seq, "error", err)
+	}
+	if err := (stream.Follower{Log: log, Poll: poll, OnSkip: skip}).Follow(w, r.WithContext(ctx), from.after); err != nil {
+		h.logger.ErrorContext(ctx, "following a person's chat on a device", "device_id", s.Device.ID, "error", err)
+	}
+}
+
+// chatLog is a person's chat as a stream.Log that ends. A stream.Follower
+// follows until its request's context does, so that is how: end cancels it.
+type chatLog struct {
+	chatFrom
+	h      *handler
+	device db.Device
+	end    context.CancelFunc
+	// last is that everything up to the end of the answer was sent.
+	last bool
+}
+
+// errOver is a log that ended. The follower never reports it, as the context
+// is over by then too.
+var errOver = errors.New("the stream is over")
+
+func (l *chatLog) Since(ctx context.Context, after int64, limit int) ([]stream.Envelope, error) {
+	if l.last {
+		return l.over()
+	}
+	switch row, err := l.h.store.DeviceByKey(ctx, l.device.KeyHash); {
+	case errors.Is(err, pgx.ErrNoRows):
+		return l.over()
+	case err != nil:
+		return nil, err
+	default:
+		l.h.see(ctx, row)
+	}
+
+	var out []stream.Envelope
+	if l.opening != nil {
+		// Numbered as what it follows, so a client that resumes from it
+		// misses nothing.
+		out = append(out, stream.Envelope{Seq: after, At: time.Now(), Event: l.opening})
+		l.opening = nil
+	}
+	if ok, err := l.find(ctx); err != nil || !ok {
+		return out, err
+	}
+	// Asked before the events are read: a run's last event is written with
+	// its end, so an answer that is over here is all in what is read next.
+	writing := true
+	if l.until != nil {
+		var err error
+		if writing, err = l.h.store.StillAnswering(ctx, *l.until); err != nil {
+			return nil, err
+		}
+	}
+	room := limit - len(out)
+	envs, err := l.h.chats(l.session).Since(ctx, after, room)
+	if err != nil {
+		return nil, err
+	}
+	l.last = !writing && len(envs) < room
+	return append(out, envs...), nil
+}
+
+// find is whether there is a chat to read, looking for one not begun yet.
+func (l *chatLog) find(ctx context.Context) (bool, error) {
+	if l.session != uuid.Nil {
+		return true, nil
+	}
+	chat, err := l.h.store.DeviceChat(ctx, db.DeviceChatParams{ChannelID: l.device.ChannelID, UserID: l.device.UserID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	l.session = chat.ID
+	return err == nil, err
+}
+
+func (l *chatLog) over() ([]stream.Envelope, error) {
+	l.end()
+	return nil, errOver
+}
+
+// custom is an event of the brain's own, for what the catalog has no kind of.
+func custom(name string, v any) stream.Event {
+	b, _ := json.Marshal(v) // a struct of plain fields: never fails
+	return stream.Custom{Name: name, Value: b}
+}

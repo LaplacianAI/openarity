@@ -22,6 +22,8 @@ type outcome struct {
 	// resumed is the steered run, queued again because the message gave up
 	// what it was waiting for its sender to approve.
 	resumed *db.RequeueAnsweredRow
+	// decided is the run whose request the message decided.
+	decided uuid.UUID
 	// notice is the message the brain queued a notice about, to send now.
 	notice uuid.UUID
 	// stopChain is the chain a person's "stop" stops, once the message
@@ -32,8 +34,8 @@ type outcome struct {
 }
 
 // answer is what a stored message does: answers a request its sender was
-// asked, starts a run, or steers the one already working. via is where it was
-// written, dashboard or channel, as a request it gives up records it.
+// asked, starts a run, or steers the one already working. from is where it was
+// written, as a request it gives up records it.
 //
 // An answer comes first: a tap on the brain's own prompt asks it whatever the
 // channel's word or where it answers, as does a typed code, and a typed
@@ -72,6 +74,9 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 		if isStop(m.Text, ch.TriggerWord) {
 			switch chain, err := q.ActiveSessionChain(ctx, s.ID); {
 			case err == nil:
+				if err := stopTaken(ctx, q, ch, s, messageID, chain.ID); err != nil {
+					return outcome{}, err
+				}
 				return outcome{
 					stopChain: &chain.ID, stopBy: m.UserID, stopWho: names.CleanName(m.Author.DisplayName),
 					unanswered: "it asked the chain at work in this chat to stop",
@@ -110,7 +115,7 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 		if err := SteerTree(ctx, q, active, steer(who, m)); err != nil {
 			return outcome{}, err
 		}
-		resumed, err := Supersede(ctx, q, active, m.UserID, string(from))
+		resumed, err := Supersede(ctx, q, active, m.UserID, from.name)
 		if err != nil {
 			return outcome{}, err
 		}
@@ -142,6 +147,36 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 		return outcome{}, fmt.Errorf("hand run %s the message it answers: %w", id, err)
 	}
 	return outcome{run: id}, nil
+}
+
+// taken notes that a message went to a run for what it is, an answer or a
+// stop, and not as its input (store query RecordTaken): the same message
+// delivered again does nothing again, and a stream of what comes of it can
+// follow that run. A conversation nobody answers has no one to note.
+func taken(ctx context.Context, q Queries, ch Channel, s db.Session, messageID, run uuid.UUID) error {
+	a := answererOf(ch, s)
+	if a.nobody() {
+		return nil
+	}
+	if err := q.RecordTaken(ctx, db.RecordTakenParams{
+		MessageID: messageID, SessionID: s.ID, AgentID: a.agent, Builder: a.builder, RunID: run,
+	}); err != nil {
+		return fmt.Errorf("note that run %s has message %s: %w", run, messageID, err)
+	}
+	return nil
+}
+
+// stopTaken notes a "stop" as taken, by the run its chain is at. Sent again
+// once the chain has stopped, it would else be read as something to work on.
+func stopTaken(ctx context.Context, q Queries, ch Channel, s db.Session, messageID, chain uuid.UUID) error {
+	run, err := q.ChainLastRun(ctx, chain)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("the run chain %s is at: %w", chain, err)
+	}
+	return taken(ctx, q, ch, s, messageID, run)
 }
 
 // Steering is what steering a tree needs.
@@ -434,6 +469,11 @@ func typedAnswer(ctx context.Context, c chat, addressed bool) (outcome, bool, er
 	}
 	if err := c.q.MarkMessageAnswer(ctx, c.message); err != nil {
 		return outcome{}, true, fmt.Errorf("mark message %s as an answer: %w", c.message, err)
+	}
+	if out.decided != uuid.Nil {
+		if err := taken(ctx, c.q, c.ch, c.s, c.message, out.decided); err != nil {
+			return outcome{}, true, err
+		}
 	}
 	return out, true, nil
 }

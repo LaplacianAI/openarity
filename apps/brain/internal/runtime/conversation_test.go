@@ -136,6 +136,38 @@ func TestAChannelRunIsToldWhatItIsCalled(t *testing.T) {
 	}
 }
 
+// The team's app posts nothing, so its runs reply to no channel, and people
+// there call an agent by the name it has. Told only where a reply is posted, a
+// run started with "Coder, what now?" would look for a coder to pass it to.
+func TestARunInTheTeamsAppIsToldWhatItIsCalled(t *testing.T) {
+	t.Parallel()
+
+	s, row := channelRun(t, "final")
+	if _, err := s.Pool().Exec(t.Context(), `
+		WITH c AS (UPDATE channels SET provider = 'device' WHERE id = (SELECT channel_id FROM sessions WHERE id = $2)
+		           RETURNING id),
+		     b AS (UPDATE bots SET trigger_word = 'Coder' WHERE channel_id = (SELECT channel_id FROM sessions WHERE id = $2)
+		           RETURNING id)
+		UPDATE runs SET reply_to_channel = false, bot_id = (SELECT id FROM b) WHERE id = $1`, row.ID, row.SessionID); err != nil {
+		t.Fatalf("making it a run of the team's app: %v", err)
+	}
+	row, err := s.GetRun(t.Context(), row.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.ReplyToChannel || row.BotID == nil {
+		t.Fatalf("the run is %+v, want one that posts nothing and names its bot", row)
+	}
+
+	got, err := (&Executor{store: s, logger: quietLogger()}).conversation(t.Context(), row, takerSource{}, nil)
+	if err != nil {
+		t.Fatalf("conversation: %v", err)
+	}
+	if want := "In this chat you are called Coder: a message that names it is addressed to you.\n\n" + row.Input; got != want {
+		t.Errorf("conversation = %q, want %q", got, want)
+	}
+}
+
 // A channel run with something said before it is told, after the word its
 // channel answers to, who is here and what was said, then the new message. A
 // delegate of it is told none of it: its brief is its input.

@@ -120,9 +120,13 @@ func TestTheKeepRuleNamesEveryHistoryADeleteWouldTake(t *testing.T) {
 	s := queryStore(t)
 	// Cascades that are not history: the user's senders (none are left when
 	// this runs), their membership (dropped as they leave), a sign-in in
-	// flight, and what the team remembers about them and what they asked it
-	// to remember (forgotten as they leave).
-	settled := []string{"channel_senders.user_id", "team_members.user_id", "mcp_oauth_pending.started_by", "memories.user_id", "memory_requests.user_id"}
+	// flight, what the team remembers about them and what they asked it to
+	// remember (forgotten as they leave), and the devices they linked, which
+	// takes signing in, and nobody can sign in as a channel user.
+	settled := []string{
+		"channel_senders.user_id", "team_members.user_id", "mcp_oauth_pending.started_by", "memories.user_id", "memory_requests.user_id",
+		"devices.user_id",
+	}
 	rows, err := s.pool.Query(t.Context(), `
 		SELECT c.conrelid::regclass::text || '.' || a.attname
 		FROM pg_constraint c

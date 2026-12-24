@@ -66,6 +66,11 @@ WITH messages_ AS (
     UPDATE improvement_watches SET cleared_by = $1::uuid WHERE cleared_by = $2::uuid
 ), chains_ AS (
     UPDATE chains SET stopped_by = $1::uuid WHERE stopped_by = $2::uuid
+), devices_ AS (
+    UPDATE devices SET
+        user_id       = CASE WHEN user_id       = $2::uuid THEN $1::uuid ELSE user_id END,
+        signed_out_by = CASE WHEN signed_out_by = $2::uuid THEN $1::uuid ELSE signed_out_by END
+    WHERE $2::uuid IN (user_id, signed_out_by)
 )
 UPDATE mcp_oauth_connections SET connected_by = $1::uuid WHERE connected_by = $2::uuid
 `

@@ -108,6 +108,11 @@ WITH messages_ AS (
     UPDATE improvement_watches SET cleared_by = sqlc.arg('to_user')::uuid WHERE cleared_by = sqlc.arg('from_user')::uuid
 ), chains_ AS (
     UPDATE chains SET stopped_by = sqlc.arg('to_user')::uuid WHERE stopped_by = sqlc.arg('from_user')::uuid
+), devices_ AS (
+    UPDATE devices SET
+        user_id       = CASE WHEN user_id       = sqlc.arg('from_user')::uuid THEN sqlc.arg('to_user')::uuid ELSE user_id END,
+        signed_out_by = CASE WHEN signed_out_by = sqlc.arg('from_user')::uuid THEN sqlc.arg('to_user')::uuid ELSE signed_out_by END
+    WHERE sqlc.arg('from_user')::uuid IN (user_id, signed_out_by)
 )
 UPDATE mcp_oauth_connections SET connected_by = sqlc.arg('to_user')::uuid WHERE connected_by = sqlc.arg('from_user')::uuid;
 

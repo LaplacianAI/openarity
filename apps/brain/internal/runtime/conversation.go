@@ -43,8 +43,11 @@ func (e *Executor) conversation(ctx context.Context, row db.Run, takers takerSou
 			return "", fmt.Errorf("reading who wrote what run %s answers: %w", row.ID, err)
 		}
 	}
+	// A bot may have a word wherever its runs are its own (BotID), and the
+	// team's app posts nothing. A run from before runs named their bot is a
+	// channel's by its reply.
 	called := ""
-	if row.ReplyToChannel {
+	if row.ReplyToChannel || row.BotID != nil {
 		word, err := e.store.RunTriggerWord(ctx, row.ID)
 		if err != nil {
 			return "", fmt.Errorf("reading what run %s's channel is called: %w", row.ID, err)

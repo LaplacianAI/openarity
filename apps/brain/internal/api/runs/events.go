@@ -1,6 +1,7 @@
 package runs
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -8,6 +9,9 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/google/uuid"
+
+	"github.com/LaplacianAI/openarity/apps/brain/internal/api"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
@@ -36,6 +40,8 @@ func (h *handler) events(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	ctx, end := api.UntilShutdown(r.Context())
+	defer end()
 	poll := time.NewTicker(pollEvery)
 	defer poll.Stop()
 	alive := time.NewTicker(keepAliveEvery)
@@ -43,11 +49,11 @@ func (h *handler) events(w http.ResponseWriter, r *http.Request) {
 
 	ended := false
 	for {
-		page, err := h.store.ListRunEvents(r.Context(), db.ListRunEventsParams{
+		page, err := h.store.ListRunEvents(ctx, db.ListRunEventsParams{
 			RunID: row.ID, After: after, PageSize: eventsPage,
 		})
 		if err != nil {
-			h.logger.ErrorContext(r.Context(), "Reading run events", "run_id", row.ID, "error", err)
+			h.unread(ctx, "Reading run events", row.ID, err)
 			return
 		}
 		for _, e := range page {
@@ -65,7 +71,7 @@ func (h *handler) events(w http.ResponseWriter, r *http.Request) {
 		}
 
 		select {
-		case <-r.Context().Done():
+		case <-ctx.Done():
 			return
 		case <-alive.C:
 			if !send(rc, w, ": keep-alive\n\n") {
@@ -74,12 +80,20 @@ func (h *handler) events(w http.ResponseWriter, r *http.Request) {
 		case <-poll.C:
 		}
 
-		row, err = h.store.GetRunVisible(r.Context(), params)
+		row, err = h.store.GetRunVisible(ctx, params)
 		if err != nil {
-			h.logger.ErrorContext(r.Context(), "Re-reading a followed run", "run_id", params.ID, "error", err)
+			h.unread(ctx, "Re-reading a followed run", params.ID, err)
 			return
 		}
 		ended = row.FinishedAt != nil
+	}
+}
+
+// unread logs a read that failed, but for one cut short because its client left
+// or its server is shutting down.
+func (h *handler) unread(ctx context.Context, what string, run uuid.UUID, err error) {
+	if ctx.Err() == nil {
+		h.logger.ErrorContext(ctx, what, "run_id", run, "error", err)
 	}
 }
 

@@ -379,8 +379,8 @@ INSERT INTO runs (id, team_id, session_id, root_run_id, agent_id, agent_name, us
 SELECT $1::uuid, ss.team_id, ss.id, $1::uuid,
        a.id, coalesce(a.name, 'orchestrator'), $2::uuid, $3::text,
        a.token_budget, $4::bool, false,
-       -- The dashboard's answer is its stream: there is nothing to post it to.
-       ch.provider <> 'dashboard',
+       -- A chat read on its stream has its answer there: nothing to post it to.
+       NOT read_live(ch.provider),
        agent_transcript(ss.id, a.id, $4::bool, false)
 FROM sessions ss
 JOIN channels ch ON ch.id = ss.channel_id

@@ -290,6 +290,26 @@ type DeletedSecret struct {
 	LastAttemptAt *time.Time
 }
 
+type Device struct {
+	ID            uuid.UUID
+	TeamID        uuid.UUID
+	ChannelID     uuid.UUID
+	UserID        uuid.UUID
+	Name          string
+	Platform      string
+	AppVersion    string
+	PassHash      []byte
+	Challenge     []byte
+	PassExpiresAt *time.Time
+	KeyHash       []byte
+	SpentKeyHash  []byte
+	CreatedAt     time.Time
+	LinkedAt      *time.Time
+	LastSeenAt    *time.Time
+	SignedOutAt   *time.Time
+	SignedOutBy   *uuid.UUID
+}
+
 type E2BTemplate struct {
 	ID              uuid.UUID
 	TeamID          uuid.UUID
@@ -603,6 +623,7 @@ type Message struct {
 	Answer   bool
 	Mentions []byte
 	Choice   []byte
+	DeviceID *uuid.UUID
 }
 
 type MessageAsk struct {

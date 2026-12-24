@@ -9,3 +9,13 @@ package db
 func HasBots(provider string) bool {
 	return provider != "custom" && provider != "dashboard"
 }
+
+// DeviceProvider is the team's app channel: the computers its people linked.
+const DeviceProvider = "device"
+
+// ReadLive is whether a chat on provider is read on its stream as it is
+// written, so nothing is posted to it: the dashboard's, and the app's. The
+// SQL function read_live is the same rule; a test holds them together.
+func ReadLive(provider string) bool {
+	return provider == "dashboard" || provider == DeviceProvider
+}

@@ -677,6 +677,93 @@ yes or no told the code is an answer too, and so hidden: while a request waits
 its run is parked on that request, so the yes is about it, and the model
 reading it would take it for an approval nothing made.
 
+## The team's app: read live, called by name, linked by a key of its own
+
+The `device` channel is for an app of ours on people's computers (design
+approved 2026-12-24). What is said on one reaches the inbox from the API, as
+the dashboard's does, so runs, steers, approvals and the stream are the ones
+every channel has.
+
+- **One channel a team** (`channels_team_device_key`). A team turns the app on
+  once and chooses its agents once; a computer is one person's way in. A
+  channel for each computer would have put a row, a first bot and a set of
+  names on every laptop, and split a person's chat by machine.
+- **A key of its own, not the person's sign-in.** A sign-in opens all its
+  person may do, and signing one computer out would mean signing the person
+  out. A device's key opens `/device` and nothing else, and ending one leaves
+  the rest as they were. It is looked up on every call and at every read of an
+  open stream, so signing out takes hold at once.
+- **A lost computer's orders do not go on, however far they got.** What stops
+  is each run at work in its person's chat that carries on work of one that
+  took words said on it (`StopSignedOutDevice`). A run is found by what it read
+  (`message_asks.consumed_by`) and not by the message that began it: a
+  follow-up has none, and one begun at a desk may have been given orders from
+  the lost computer since. Which runs carry on whose work is one rule, `came_of`
+  in SQL, which the end of an answer and a late hand-over ask too: a run's
+  chain, and each chain that handed it work while it was at work already. Such
+  a run is stopped, whatever else it was for: the chat is one person's own, and
+  what it has read cannot be taken back out of it. It is looked for until
+  nothing new turns up, as a run that ends may start another, and again once
+  words are stored, as a sign-out just before could not see them. A hand-over
+  written too late for all that is refused at its delivery
+  (`FromSignedOutDevice`). A column on `runs` was the other way: each query
+  that starts a run would have had to carry it on.
+- **A yes pressed on a lost computer stays given.** The run it let go on was
+  asked for elsewhere, and by the time the computer is missed the call it
+  allowed has been made. A typed "yes 7K2F" is words, and does stop its run.
+- **A hand-over names the run that reads it** (`PassHandoversOn`). One steered
+  into a run that ended first is the next run's, which begins with it. The
+  steer is written in the transaction that settles the hand-over, so the two
+  bear one time, and a text both hold in full need not be compared.
+- **A pass goes through the browser, the key never does.** The address a
+  browser hands the app stays in its history, and another program may have
+  claimed it. So what goes that way is a pass: good once, for a minute, and
+  only beside the secret behind the challenge, which never left the app (the
+  idea of RFC 7636). Only hashes are stored, and a plain SHA-256 is enough:
+  each secret is 32 random bytes, so there is nothing to guess.
+- **Its routes stand beside the guard, not behind it.** The guard answers what
+  a signed-in person may do in a team, and a device is not one: a sixth scope
+  would have made every other route say whether it takes one. Each route reads
+  the key first (`linked`), and the person, team and channel come from the
+  key's row, never from the request.
+- **Waiting, linked or signed out, and the table holds it to one**
+  (`devices_one_state`). A signed-out row keeps the hash in a column that opens
+  nothing. That is how an app is told it was signed out, when and by whom,
+  and does not mistake it for a broken install.
+- **Leaving the team signs a person's computers out for good,** in the
+  removal's own transaction. The key's lookup asks for the membership too, so
+  one would have stopped anyway, but only until they were let back in. A claim
+  holds the membership while it links, so a removal at that moment finds the
+  device, or leaves nothing to claim it with.
+- **`say` answers with the stream itself,** not an id to follow, so the first
+  words come with no second request, and a lost connection is the same request
+  again under its key. It ends when no agent asked is still at work, and the
+  store is asked that before the events are read (`StillAnswering`): a run's
+  last event is written with its end, so all of it is in what is read next.
+  Judging by the events alone was tried, and ended a stream right after an
+  approval, before the run had gone on. The runs of a chain count as one
+  answer.
+- **A message that answers, or stops, is noted as taken** (`RecordTaken`), by
+  the run it went to, as a message that asks is once it is read. It is on
+  every channel: an answer to a question left no trace of who had it, so a
+  platform's retry of it steered the run again or, once that was over, began
+  another, and a stream had nothing to follow.
+- **A name calls among the first three words** (`calledIn`): "Coder, …", "Hey
+  Coder, …", "Ask Coder to …". Anywhere in the sentence, as on WhatsApp, would
+  call the coder for "send this to the coder": a voice has no `@` to set a
+  name apart with.
+- **What calls nobody goes on with whom they are talking** (`DeviceTalksWith`).
+  Found by talking to it: Coder asked "To staging or to production?", and "to
+  staging" went to the agent that hears whatever calls nobody. A person answers
+  whoever spoke last, and says a name to turn to someone else, so the one bot
+  with no word is called by its agent's name. It is whoever they last said
+  something to, read by it or not, or who last asked or answered, for five
+  minutes, a guess until people use it. The same words sent again go to whoever
+  had them (`DeviceMessageAsked`).
+- **An answer is read every half second, a quiet chat every five.** Every
+  linked computer keeps a quiet stream open for what comes unasked, a
+  schedule's answer or a late one, which is in no hurry.
+
 ## A schedule's place is looked up on its platform once, when it is made
 
 A schedule may answer in a channel's top level or in its maker's direct

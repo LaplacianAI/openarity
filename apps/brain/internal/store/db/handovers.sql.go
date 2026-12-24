@@ -958,6 +958,25 @@ func (q *Queries) MarkLimitSaid(ctx context.Context, id uuid.UUID) (int64, error
 	return result.RowsAffected(), nil
 }
 
+const passHandoversOn = `-- name: PassHandoversOn :exec
+UPDATE handovers SET run_id = $1::uuid
+WHERE run_id = $2::uuid AND done_at = ANY ($3::timestamptz[])
+`
+
+type PassHandoversOnParams struct {
+	ToRun   uuid.UUID
+	FromRun uuid.UUID
+	Unread  []time.Time
+}
+
+// What a run at work was handed and never read is the next run's, which begins
+// with it (startFollowUp). unread is when each steer it left was written: a
+// hand-over's is in the transaction that settles it, so at its done_at.
+func (q *Queries) PassHandoversOn(ctx context.Context, arg PassHandoversOnParams) error {
+	_, err := q.db.Exec(ctx, passHandoversOn, arg.ToRun, arg.FromRun, arg.Unread)
+	return err
+}
+
 const peopleNamed = `-- name: PeopleNamed :many
 SELECT cs.sender_ref, u.name FROM channel_senders cs
 JOIN users u ON u.id = cs.user_id
