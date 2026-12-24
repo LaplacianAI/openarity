@@ -458,7 +458,7 @@ func (w *handWorld) tells(t *testing.T, id, text string, chains gateway.ChainSto
 			ExternalID: id, Author: gateway.Author{Ref: "u-1"}, Session: gateway.Session{Ref: "g-1", Kind: gateway.SessionGroup}, Text: "@acme_scout_bot " + text,
 			Mentions: []gateway.Mention{{Handle: "@acme_scout_bot", IsUs: true}},
 		},
-		Called: "Scout",
+		Called: []string{"Scout"},
 	}}); err != nil {
 		t.Fatal(err)
 	}

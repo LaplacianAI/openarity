@@ -7999,9 +7999,10 @@ type ClientInterface interface {
 	// ("Coder, …", "Hey Coder, …"); the one with no word goes by its own
 	// name. What calls nobody is for the agent they are talking with (the
 	// one they last said something to, or that last asked them something or
-	// answered, in the last five minutes), else for one that waits for them
-	// to answer, else for the one with no word. An agent at work on
-	// something for them reads it there (`steered`).
+	// answered, in the last five minutes), else for one whose question
+	// waits for them, else for the one with no word. An agent at work on
+	// something for them reads it there (`steered`). A name and "stop",
+	// and nothing else, stops what goes on.
 	//
 	// The answer is a server-sent event stream in the catalog of
 	// `streamSessionEvents`. It opens with a `custom` event named
@@ -8039,9 +8040,10 @@ type ClientInterface interface {
 	// ("Coder, …", "Hey Coder, …"); the one with no word goes by its own
 	// name. What calls nobody is for the agent they are talking with (the
 	// one they last said something to, or that last asked them something or
-	// answered, in the last five minutes), else for one that waits for them
-	// to answer, else for the one with no word. An agent at work on
-	// something for them reads it there (`steered`).
+	// answered, in the last five minutes), else for one whose question
+	// waits for them, else for the one with no word. An agent at work on
+	// something for them reads it there (`steered`). A name and "stop",
+	// and nothing else, stops what goes on.
 	//
 	// The answer is a server-sent event stream in the catalog of
 	// `streamSessionEvents`. It opens with a `custom` event named
@@ -11341,9 +11343,10 @@ func (c *Client) StreamDeviceEvents(ctx context.Context, params *StreamDeviceEve
 // ("Coder, …", "Hey Coder, …"); the one with no word goes by its own
 // name. What calls nobody is for the agent they are talking with (the
 // one they last said something to, or that last asked them something or
-// answered, in the last five minutes), else for one that waits for them
-// to answer, else for the one with no word. An agent at work on
-// something for them reads it there (`steered`).
+// answered, in the last five minutes), else for one whose question
+// waits for them, else for the one with no word. An agent at work on
+// something for them reads it there (`steered`). A name and "stop",
+// and nothing else, stops what goes on.
 //
 // The answer is a server-sent event stream in the catalog of
 // `streamSessionEvents`. It opens with a `custom` event named
@@ -11391,9 +11394,10 @@ func (c *Client) SayOnDeviceWithBody(ctx context.Context, contentType string, bo
 // ("Coder, …", "Hey Coder, …"); the one with no word goes by its own
 // name. What calls nobody is for the agent they are talking with (the
 // one they last said something to, or that last asked them something or
-// answered, in the last five minutes), else for one that waits for them
-// to answer, else for the one with no word. An agent at work on
-// something for them reads it there (`steered`).
+// answered, in the last five minutes), else for one whose question
+// waits for them, else for the one with no word. An agent at work on
+// something for them reads it there (`steered`). A name and "stop",
+// and nothing else, stops what goes on.
 //
 // The answer is a server-sent event stream in the catalog of
 // `streamSessionEvents`. It opens with a `custom` event named
@@ -24834,9 +24838,10 @@ type ClientWithResponsesInterface interface {
 	// ("Coder, …", "Hey Coder, …"); the one with no word goes by its own
 	// name. What calls nobody is for the agent they are talking with (the
 	// one they last said something to, or that last asked them something or
-	// answered, in the last five minutes), else for one that waits for them
-	// to answer, else for the one with no word. An agent at work on
-	// something for them reads it there (`steered`).
+	// answered, in the last five minutes), else for one whose question
+	// waits for them, else for the one with no word. An agent at work on
+	// something for them reads it there (`steered`). A name and "stop",
+	// and nothing else, stops what goes on.
 	//
 	// The answer is a server-sent event stream in the catalog of
 	// `streamSessionEvents`. It opens with a `custom` event named
@@ -24874,9 +24879,10 @@ type ClientWithResponsesInterface interface {
 	// ("Coder, …", "Hey Coder, …"); the one with no word goes by its own
 	// name. What calls nobody is for the agent they are talking with (the
 	// one they last said something to, or that last asked them something or
-	// answered, in the last five minutes), else for one that waits for them
-	// to answer, else for the one with no word. An agent at work on
-	// something for them reads it there (`steered`).
+	// answered, in the last five minutes), else for one whose question
+	// waits for them, else for the one with no word. An agent at work on
+	// something for them reads it there (`steered`). A name and "stop",
+	// and nothing else, stops what goes on.
 	//
 	// The answer is a server-sent event stream in the catalog of
 	// `streamSessionEvents`. It opens with a `custom` event named
@@ -35612,9 +35618,10 @@ func (c *ClientWithResponses) StreamDeviceEventsWithResponse(ctx context.Context
 // ("Coder, …", "Hey Coder, …"); the one with no word goes by its own
 // name. What calls nobody is for the agent they are talking with (the
 // one they last said something to, or that last asked them something or
-// answered, in the last five minutes), else for one that waits for them
-// to answer, else for the one with no word. An agent at work on
-// something for them reads it there (`steered`).
+// answered, in the last five minutes), else for one whose question
+// waits for them, else for the one with no word. An agent at work on
+// something for them reads it there (`steered`). A name and "stop",
+// and nothing else, stops what goes on.
 //
 // The answer is a server-sent event stream in the catalog of
 // `streamSessionEvents`. It opens with a `custom` event named
@@ -35658,9 +35665,10 @@ func (c *ClientWithResponses) SayOnDeviceWithBodyWithResponse(ctx context.Contex
 // ("Coder, …", "Hey Coder, …"); the one with no word goes by its own
 // name. What calls nobody is for the agent they are talking with (the
 // one they last said something to, or that last asked them something or
-// answered, in the last five minutes), else for one that waits for them
-// to answer, else for the one with no word. An agent at work on
-// something for them reads it there (`steered`).
+// answered, in the last five minutes), else for one whose question
+// waits for them, else for the one with no word. An agent at work on
+// something for them reads it there (`steered`). A name and "stop",
+// and nothing else, stops what goes on.
 //
 // The answer is a server-sent event stream in the catalog of
 // `streamSessionEvents`. It opens with a `custom` event named

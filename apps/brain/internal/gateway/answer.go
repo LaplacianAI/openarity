@@ -479,13 +479,29 @@ func typedAnswer(ctx context.Context, c chat, addressed bool) (outcome, bool, er
 
 // isStop is whether a message says "stop" and nothing else, past the
 // mentions and the names that address it, in any case: the same rule on every
-// channel, whatever form its mentions take.
-func isStop(text string, names ...string) bool {
+// channel, whatever form its mentions take. Beside a name may stand what people
+// say with one: "Hey Coder, stop", "Coder and Nila, please stop".
+func isStop(text, trigger string, called []string) bool {
 	text = strings.Join(slices.DeleteFunc(strings.Fields(text), func(w string) bool { return strings.ContainsAny(w, "@<") }), " ")
-	for _, n := range names {
-		if before, after, ok := cutWord(text, n); ok {
-			text = before + after
+	if saysStop(text) { // before a name is taken out, which may be Stop
+		return true
+	}
+	named := false
+	for _, n := range append([]string{trigger}, called...) {
+		for before, after, ok := cutWord(text, n); ok; before, after, ok = cutWord(text, n) {
+			text, named = before+" "+after, true
 		}
 	}
-	return strings.EqualFold(strings.Trim(text, " .!,;:"), "stop")
+	return named && saysStop(text, "hey", "hi", "ok", "okay", "and", "please")
+}
+
+// saysStop is whether a text is the word "stop", past some others.
+func saysStop(text string, aside ...string) bool {
+	var left []string
+	for _, w := range strings.Fields(text) {
+		if w = strings.ToLower(strings.Trim(w, ".!,;:")); w != "" && !slices.Contains(aside, w) {
+			left = append(left, w)
+		}
+	}
+	return len(left) == 1 && left[0] == "stop"
 }

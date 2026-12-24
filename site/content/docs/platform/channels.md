@@ -226,8 +226,9 @@ URL, keeps no secret and posts nothing.
 What calls nobody goes to the agent the person is talking with: the one they
 last said something to, or that last asked them something or answered, if that
 was in the last five minutes. "To staging" answers the agent that asked where
-to deploy. After that it goes to one that still waits for the person, to answer
-its question or a request. With neither, the bot without a word hears it.
+to deploy. After that it goes to one whose question still waits for the person.
+With neither, the bot without a word hears it. "Coder, stop" and nothing else
+stops what goes on.
 
 ### Linking a computer
 

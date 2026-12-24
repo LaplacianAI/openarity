@@ -113,11 +113,22 @@ func TestAtNamesFindsWhoTextNames(t *testing.T) {
 func TestStopIsTheWordAlone(t *testing.T) {
 	t.Parallel()
 	for text, want := range map[string]bool{
-		"Coder, stop":        true, // said aloud, with no mark on the name
-		"Stop, coder!":       true,
-		"coder":              false,
-		"Coder, stop it now": false,
-		"Decoder, stop":      false,
+		// Said aloud, with no mark on the name, and with what people say beside one.
+		"Coder, stop":                 true,
+		"Stop, coder!":                true,
+		"Hey Coder, stop":             true,
+		"OK coder, please stop":       true,
+		"Hi Coder, stop":              true,
+		"Okay, Coder, stop":           true,
+		"Coder and Code Review, stop": true,
+		"Coder! Coder! Stop!":         true,
+		"coder":                       false,
+		"hey stop":                    false,
+		"Coder, stop?":                false,
+		"Coder, stop it now":          false,
+		"Coder, stop and look at it":  false,
+		"Decoder, stop":               false,
+
 		"stop":               true,
 		"@Ledger stop":       true,
 		"<@U0LEDGER> Stop.":  true,
@@ -129,10 +140,14 @@ func TestStopIsTheWordAlone(t *testing.T) {
 	} {
 		t.Run(text, func(t *testing.T) {
 			t.Parallel()
-			if got := isStop(text, "@bill", "Coder"); got != want {
+			if got := isStop(text, "@bill", []string{"Coder", "Code Review"}); got != want {
 				t.Errorf("isStop(%q) = %v, want %v", text, got, want)
 			}
 		})
+	}
+	// Someone will call a bot that.
+	if !isStop("Stop!", "", []string{"Stop"}) || isStop("Stop, what is on today?", "", []string{"Stop"}) {
+		t.Error("a bot called Stop takes the word away, or is stopped by its own name")
 	}
 }
 

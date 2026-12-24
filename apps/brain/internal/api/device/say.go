@@ -54,7 +54,10 @@ func (h *handler) say(w http.ResponseWriter, r *http.Request, s speaker) {
 		return
 	}
 
-	open := delivered{To: make([]taken, 0, len(bots))}
+	open, names := delivered{To: make([]taken, 0, len(bots))}, make([]string, len(bots))
+	for i, b := range bots {
+		names[i] = gateway.CalledBy(b)
+	}
 	for _, b := range bots {
 		got, err := h.inbox.DeliverOne(r.Context(), gateway.Channel{
 			ID: s.Device.ChannelID, TeamID: s.Device.TeamID, BotID: &b.Bot.ID, AgentID: b.Bot.AgentID,
@@ -65,7 +68,7 @@ func (h *handler) say(w http.ResponseWriter, r *http.Request, s speaker) {
 				Session:    gateway.Session{Ref: s.Device.UserID.String(), Kind: gateway.SessionDirect},
 				Text:       req.Text,
 			},
-			UserID: s.Device.UserID, Device: &s.Device.ID, Called: gateway.CalledBy(b),
+			UserID: s.Device.UserID, Device: &s.Device.ID, Called: names,
 		})
 		if err != nil {
 			// What an agent before this one began is stopped all the same.
@@ -257,6 +260,8 @@ func (h *handler) decide(w http.ResponseWriter, r *http.Request, s speaker) {
 		http.Error(w, "this one waits for an approver, who answers it on the dashboard", http.StatusForbidden)
 		return
 	case errors.Is(err, approvals.ErrNotPending) && answeredSo(got, s.Device.UserID, *req.Approve):
+		// The answer they gave already, here or on the dashboard: the rest
+		// follows, as it does after the first.
 	case errors.Is(err, approvals.ErrNotPending):
 		http.Error(w, "this request is answered already", http.StatusConflict)
 		return

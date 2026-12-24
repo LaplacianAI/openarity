@@ -65,10 +65,12 @@ func frames(t *testing.T, body string) (seqs []int64, kinds []string, first json
 func TestWhatIsSaidIsDeliveredAsItsPersonToWhomItCalls(t *testing.T) {
 	t.Parallel()
 
+	names := map[string]string{"helper": "helper", "coder": "Coder"} // what each is called by
 	for said, want := range map[string][]string{
 		"What is on today?":            {"helper"},
 		"Coder, why is the build red?": {"coder"},
 		"We hired a coder yesterday":   {"helper"},
+		"Helper and Coder, stop":       {"helper", "coder"},
 	} {
 		f := chatting()
 		got := f.call(t, "POST", "/device/say", `{"key":"k-1","text":"`+said+`"}`)
@@ -78,14 +80,17 @@ func TestWhatIsSaidIsDeliveredAsItsPersonToWhomItCalls(t *testing.T) {
 		if len(f.said) != len(want) {
 			t.Fatalf("%q reached %d agents, want %v", said, len(f.said), want)
 		}
-		d := f.row.Device
+		d, called := f.row.Device, make([]string, len(want))
+		for i, w := range want {
+			called[i] = names[w]
+		}
 		for i, s := range f.said {
 			b := f.bots[0]
 			if want[i] == "coder" {
 				b = f.bots[1]
 			}
-			if s.m.Called != want[i] && s.m.Called != "Coder" || (s.m.Called == "Coder") != (want[i] == "coder") {
-				t.Errorf("%q: %s is said to be called by %q", said, want[i], s.m.Called)
+			if !slices.Equal(s.m.Called, called) {
+				t.Errorf("%q reached %s with the names %q, want %q", said, want[i], s.m.Called, called)
 			}
 			if s.ch.ID != d.ChannelID || s.ch.TeamID != d.TeamID || *s.ch.BotID != b.Bot.ID || *s.ch.AgentID != *b.Bot.AgentID {
 				t.Errorf("%q went to %+v, want %s's bot on the device's channel", said, s.ch, want[i])

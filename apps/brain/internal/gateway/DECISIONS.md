@@ -756,24 +756,33 @@ every channel has.
   every channel: an answer to a question left no trace of who had it, so a
   platform's retry of it steered the run again or, once that was over, began
   another, and a stream had nothing to follow.
-- **A name calls among the first three words** (`calledIn`): "Coder, …", "Hey
-  Coder, …", "Ask Coder to …". Anywhere in the sentence, as on WhatsApp, would
-  call the coder for "send this to the coder": a voice has no `@` to set a
-  name apart with.
+- **A name calls that begins among the first three words** (`calledIn`):
+  "Coder, …", "Hey Coder, …", "Ask Coder to …". Anywhere in the sentence, as on
+  WhatsApp, would call the coder for "send this to the coder": a voice has no
+  `@` to set a name apart with. Trigger words cannot hold one another, but an
+  agent's name may hold another's word, so the longest is read first, and once:
+  "Code Review, …" does not call Review.
 - **What calls nobody goes on with whom they are talking** (`DeviceTalksWith`).
   Found by talking to it: Coder asked "To staging or to production?", and "to
   staging" went to the agent that hears whatever calls nobody. A person answers
   whoever spoke last, and says a name to turn to someone else, so the one bot
   with no word is called by its agent's name. It is whoever they last said
   something to, read by it or not, or who last asked or answered, for five
-  minutes, a guess until people use it. After that it is one that waits for
-  their answer, which a question of an hour ago still does; before that it is
-  not, as "and tomorrow?" is for the agent that just told them of today. The
-  same words sent again go to whoever had them (`DeviceMessageAsked`).
-- **"Coder, stop" is a stop.** On other channels a name in a message has a mark
-  on it, and the rule for "stop" and nothing else passes over it. Said aloud it
-  has none, so a device's words come with the name their agent is called by
-  (`Delivery.Called`).
+  minutes, a guess until people use it. After that it is one whose question
+  waits for them, which one of an hour ago still does: "to staging" with no
+  name is an answer, and an agent that gets other words instead can say so.
+  Before that it is not, as "and tomorrow?" is for the agent that just told them
+  of today. A request for their yes does not count. It has a yes and a no of its
+  own (`/device/approvals`), words given to it would cancel it (`Supersede`),
+  and the person may not even be the one who can answer it. The same words sent
+  again go to whoever had them (`DeviceMessageAsked`).
+- **"Hey Coder, stop" is a stop.** On other channels a name in a message has a
+  mark on it, and the rule for "stop" and nothing else passes over it. Said
+  aloud it has none, so a device's words come with the names of all they call
+  (`Delivery.Called`), and beside a name may stand what people say with one.
+- **The same answer again is theirs wherever they gave it first.** A yes on the
+  dashboard and then one on the computer is one yes, and the computer gets what
+  follows. Another answer, or someone else's, is still refused with 409.
 - **An answer is read every half second, a quiet chat every five.** Every
   linked computer keeps a quiet stream open for what comes unasked, a
   schedule's answer or a late one, which is in no hurry.

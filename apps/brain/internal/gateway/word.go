@@ -84,9 +84,9 @@ func SharedAnswers(word string, others []string) bool {
 	return true
 }
 
-// calledIn is how many words of a sentence may call someone, from its start:
-// "Coder, …", "Hey Coder, …", "Ask Coder to …". Further on a name is a word
-// like any other ("send this to the coder").
+// calledIn is among how many words of a sentence a name calls someone, from its
+// start: "Coder, …", "Hey Coder, …", "Please ask Coder to …". Further on a name
+// is a word like any other ("send this to the coder").
 const calledIn = 3
 
 // CalledBy is the name a person speaking calls a bot by: its word, or its
@@ -95,30 +95,51 @@ func CalledBy(b db.ListDeviceBotsRow) string {
 	return cmp.Or(deref(b.Bot.TriggerWord), b.AgentName)
 }
 
+// calledByName is which bots are called in what was said, each by a name that
+// begins among the first words (calledIn). A name that was said is read once,
+// the longest first: "Code Review, …" does not call Review. Of two that go by
+// one name it is the bot whose word it is: that was chosen for it.
+func calledByName(bots []db.ListDeviceBotsRow, text string) []bool {
+	order := make([]int, len(bots))
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortStableFunc(order, func(i, k int) int {
+		return cmp.Or(len(CalledBy(bots[k]))-len(CalledBy(bots[i])), len(deref(bots[k].Bot.TriggerWord))-len(deref(bots[i].Bot.TriggerWord)))
+	})
+	out, said := make([]bool, len(bots)), strings.Fields(text)
+	for _, i := range order {
+		name := strings.Fields(CalledBy(bots[i]))
+		before, _, ok := cutWord(strings.Join(said[:min(calledIn-1+len(name), len(said))], " "), strings.Join(name, " "))
+		if !ok {
+			continue
+		}
+		out[i] = true
+		for at := strings.Count(before, " "); len(name) > 0; at, name = at+1, name[1:] {
+			said[at] = "," // its place stays, so that what follows is as far on as it was
+		}
+	}
+	return out
+}
+
 // SpokenTo is who a person speaking calls, of those who answer on a channel:
-// each whose name (CalledBy) is among the first words said. A bot's word goes
-// before another's agent of the same name. What calls nobody goes on with the
-// agent they are talking with, where there is one: an answer to "To staging or
-// to production?" names nobody. Else the one with no word hears it. A
-// channel's only bot hears everything. None is a channel with no bots, or
-// whose bots all have words, none of them said.
+// whom they name (calledByName). What calls nobody goes on with the agent they are
+// talking with, where there is one: an answer to "To staging or to
+// production?" names nobody. Else the one with no word hears it. A channel's
+// only bot hears everything. None is a channel with no bots, or whose bots all
+// have words, none of them said.
 func SpokenTo(bots []db.ListDeviceBotsRow, text string, with *uuid.UUID) []db.ListDeviceBotsRow {
 	if len(bots) == 1 {
 		return bots
 	}
-	said := strings.Fields(text)
-	opening := strings.Join(said[:min(calledIn, len(said))], " ")
 	var called, talking, rest []db.ListDeviceBotsRow
-	for _, b := range bots {
-		another := false // goes by that name, as its word
+	names := calledByName(bots, text)
+	for i, b := range bots {
+		if names[i] {
+			called = append(called, b)
+		}
 		if deref(b.Bot.TriggerWord) == "" {
 			rest = append(rest, b)
-			another = slices.ContainsFunc(bots, func(o db.ListDeviceBotsRow) bool {
-				return WordsOverlap(b.AgentName, deref(o.Bot.TriggerWord))
-			})
-		}
-		if !another && HasWord(opening, CalledBy(b)) {
-			called = append(called, b)
 		}
 		if with != nil && b.Bot.AgentID != nil && *b.Bot.AgentID == *with {
 			talking = append(talking, b)

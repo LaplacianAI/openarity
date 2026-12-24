@@ -1159,10 +1159,17 @@ func TestWhomAPersonIsTalkingWith(t *testing.T) {
 	}
 	exec(t, a.s, `UPDATE messages SET received_at = now() - interval '1 hour'`)
 	exec(t, a.s, `UPDATE runs SET finished_at = now() - interval '6 minutes' WHERE status = 'succeeded'`)
-	for _, what := range []string{"question", "approval"} {
-		exec(t, a.s, `UPDATE runs SET waiting_for = $2 WHERE id = $1`, waits.ID, what)
-		want(coder, "it waits for them with a "+what)
+	for _, made := range []string{"now", "an hour ago"} { // one of the newest, and not
+		exec(t, a.s, `UPDATE runs SET waiting_for = 'approval', created_at = CASE $2 WHEN 'now' THEN now() ELSE now() - interval '1 hour' END WHERE id = $1`, waits.ID, made)
+		want(uuid.Nil, "it waits for their yes, which words about something else would cancel, made "+made)
+		exec(t, a.s, `UPDATE runs SET waiting_for = 'question' WHERE id = $1`, waits.ID)
+		want(coder, "its question waits for them, made "+made)
 	}
+	for _, over := range []string{"cancelled", "failed"} { // the newest, and it keeps what it waited for
+		exec(t, a.s, `UPDATE runs SET status = $2, created_at = now(), finished_at = now() - interval '6 minutes', error = CASE $2 WHEN 'failed' THEN 'its model is down' END WHERE id = $1`, waits.ID, over)
+		want(uuid.Nil, "the one that asked is "+over)
+	}
+	exec(t, a.s, `UPDATE runs SET status = 'waiting', created_at = now() - interval '1 hour', finished_at = NULL, error = NULL WHERE id = $1`, waits.ID)
 	exec(t, a.s, `UPDATE runs SET finished_at = now() - interval '10 seconds' WHERE id = $1`, since)
 	want(helper, "though it waits, the other answered a moment ago")
 

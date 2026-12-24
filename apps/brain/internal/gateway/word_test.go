@@ -176,6 +176,30 @@ func TestAWordGoesBeforeTheNameOfAnAgentThatHasNone(t *testing.T) {
 	}
 }
 
+// One name may hold another. Who says the whole of the longer one calls that
+// agent, and who says the shorter one calls the other.
+func TestANameInALongerOneThatWasSaidCallsNobody(t *testing.T) {
+	t.Parallel()
+
+	team := bots("", "Review", "Coder")
+	team[0].AgentName = "Code Review"
+	for said, want := range map[string]string{
+		"Code review, look at this":           "Helper", // as who calls the one with no word
+		"Review, look at this":                "Review",
+		"Review and Code Review, look":        "Helper, Review",
+		"Please ask Code Review to look":      "Helper", // it begins among the first three
+		"Would you please ask Review to look": "Helper",
+		"Coder could you review it":           "Coder", // as far on as it was, though Coder is read already
+	} {
+		if got := who(SpokenTo(team, said, nil)); got != want {
+			t.Errorf("%q calls %s, want %s", said, got, want)
+		}
+	}
+	if got := who(SpokenTo(team, "Would you please ask Code Review to look", team[2].Bot.AgentID)); got != "Coder" {
+		t.Errorf("a name too far on calls %s, want whom they talk with", got)
+	}
+}
+
 // "To staging or to production?" is answered with a place and no name. What
 // calls nobody goes on with whoever they talk with; a name calls all the same.
 func TestWhatCallsNobodyGoesOnWithWhomTheyTalkWith(t *testing.T) {

@@ -171,10 +171,11 @@ LIMIT 1;
 
 -- Whom a person is talking with in their chat on an app channel: the agent
 -- they last said something to, or that last asked them something or finished,
--- if that was in the last five minutes; else the one that waits for them, to
--- answer a question or a request. What they say then that calls nobody goes on
--- with it. No row: nobody. Only the newest of the chat's messages and runs are
--- looked at, and those at work.
+-- if that was in the last five minutes; else the one whose question waits for
+-- them. What they say then that calls nobody goes on with it. No row: nobody.
+-- A request for their yes is no question: it has a yes and a no of its own, and
+-- words about something else would cancel it. Only the newest of the chat's
+-- messages and runs are looked at, and those that wait.
 -- name: DeviceTalksWith :one
 WITH said AS (
     SELECT id, channel_id, received_at FROM messages
@@ -182,16 +183,17 @@ WITH said AS (
     ORDER BY received_at DESC
     LIMIT 20
 ), ran AS (
-    (SELECT id, agent_id, finished_at, waiting_for FROM runs
+    -- A run that ended keeps what it last waited for.
+    (SELECT id, agent_id, finished_at, status = 'waiting' AND waiting_for = 'question' AS asks FROM runs
      WHERE session_id = sqlc.arg('session_id')::uuid AND parent_run_id IS NULL AND agent_id IS NOT NULL
      ORDER BY created_at DESC
      LIMIT 20)
     UNION
-    SELECT id, agent_id, finished_at, waiting_for FROM runs
+    SELECT id, agent_id, finished_at, true FROM runs
     WHERE session_id = sqlc.arg('session_id')::uuid AND parent_run_id IS NULL AND agent_id IS NOT NULL
-      AND status = 'waiting'
+      AND status = 'waiting' AND waiting_for = 'question'
 ), spoke AS (
-    SELECT b.agent_id, said.received_at AS at, false AS waits
+    SELECT b.agent_id, said.received_at AS at, false AS asks
     FROM said
     JOIN message_asks k ON k.message_id = said.id
     JOIN bots b ON b.channel_id = said.channel_id
@@ -200,11 +202,11 @@ WITH said AS (
     SELECT ran.agent_id, greatest(ran.finished_at,
         (SELECT max(q.created_at) FROM questions q WHERE q.root_run_id = ran.id),
         (SELECT max(a.created_at) FROM approvals a WHERE a.root_run_id = ran.id)),
-        coalesce(ran.waiting_for IN ('question', 'approval'), false)
+        ran.asks
     FROM ran
 )
 SELECT agent_id::uuid FROM spoke
-WHERE at > now() - interval '5 minutes' OR waits
+WHERE at > now() - interval '5 minutes' OR asks
 ORDER BY at > now() - interval '5 minutes' DESC, at DESC, agent_id
 LIMIT 1;
 
