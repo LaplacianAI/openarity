@@ -54,7 +54,7 @@ func TestSafeNameKeepsOnlyJoinersThatJoin(t *testing.T) {
 		"نیمَ\u200cرخ",                     // a vowel mark before it
 		"क\u094d\u200dष", "क\u094d\u200cष", // a half letter, and one kept whole
 		"അവന\u0d4d\u200d", "അവന\u0d4d\u200d കുമാർ", // a word that ends in one
-		"की\u200cर", // a vowel sign that takes room before it
+		"की\u200cर",            // a vowel sign that takes room before it
 		"𞤀\u200c𞤣", "𐴀\u200c𐴁", // Adlam and Hanifi Rohingya, drawn joined too
 	} {
 		if got := SafeName(s); got != s {
