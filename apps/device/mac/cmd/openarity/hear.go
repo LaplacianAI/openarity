@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -51,12 +52,13 @@ func (t terminal) screen(c *agents.Client) *screen {
 }
 
 // follow writes what comes in a chat to its end. Where an agent waits for the
-// person's yes it is put to them, and the chat goes on from there. open gives
-// the chat after an event.
+// person's yes it is put to them, and the chat goes on from there; a request
+// that still waits at the end is put to them too, as nobody else asks it here.
+// open gives the chat after an event.
 func (s *screen) follow(ctx context.Context, open func(after int64) agents.Heard) error {
 	for {
 		over, err := s.hear(open(s.last))
-		if err != nil || over {
+		if err != nil {
 			return err
 		}
 		for len(s.asks) > 0 {
@@ -66,11 +68,20 @@ func (s *screen) follow(ctx context.Context, open func(after int64) agents.Heard
 				return err
 			}
 		}
+		if over {
+			return nil
+		}
 	}
 }
 
 // put asks the person about one request, and writes what comes of their answer.
+// One whose time is over, as while this Mac was asleep, is only told of.
 func (s *screen) put(ctx context.Context, a request) error {
+	if !a.ExpiresAt.IsZero() && time.Now().After(a.ExpiresAt) {
+		s.line(a.who, "asked for a yes to "+clean(a.Tool)+", and got none in time.")
+		s.short = true
+		return nil
+	}
 	yes, answered := s.t.leave(ctx, a)
 	if ctx.Err() != nil {
 		return ctx.Err()

@@ -100,7 +100,7 @@ func (t terminal) run(ctx context.Context, args []string) error {
 	if len(args) > 0 {
 		what, rest = args[0], strings.TrimSpace(strings.Join(args[1:], " "))
 	}
-	if first := strings.Join(args[min(len(args), 1):min(len(args), 2)], ""); isHelp(what) || isHelp(first) {
+	if isHelp(what) || len(args) > 1 && isHelp(args[1]) {
 		what = "help"
 	}
 	switch {

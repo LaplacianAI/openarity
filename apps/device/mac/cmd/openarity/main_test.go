@@ -492,15 +492,17 @@ func TestEachRequestIsPutToThem(t *testing.T) {
 //nolint:paralleltest // the key store is the process's
 func TestAnAgentInTheBackgroundAsksThemAtOnce(t *testing.T) {
 	const question = "shipper  May I? ship\n           2.4.1\n         "
+	prompted := at(7, "r1", stream.Custom{Name: "approval_prompted", Value: []byte(`{"approval_id":"a1","agent":"shipper"}`)})
 	for name, c := range map[string]struct {
 		typed []string
 		no    refusal
 		want  string
 		short bool
 	}{
-		"yes":       {[]string{"yes"}, refusal{}, question + "yes or no: coder  Meanwhile, the notes.\ncoder  It is out.\n", false},
-		"no answer": {[]string{""}, refusal{}, question + "yes or no:          Not answered. It waits on the dashboard.\ncoder  Meanwhile, the notes.\n", true},
-		"a script":  {nil, refusal{}, question + "It waits for a yes on the dashboard.\ncoder  Meanwhile, the notes.\n", true},
+		"yes":        {[]string{"yes"}, refusal{}, question + "yes or no: coder  Meanwhile, the notes.\ncoder  It is out.\n", false},
+		"over first": {[]string{"yes"}, refusal{}, "coder  Meanwhile, the notes.\n" + question + "yes or no: coder  It is out.\n", false},
+		"no answer":  {[]string{""}, refusal{}, question + "yes or no:          Not answered. It waits on the dashboard.\ncoder  Meanwhile, the notes.\n", true},
+		"a script":   {nil, refusal{}, question + "It waits for a yes on the dashboard.\ncoder  Meanwhile, the notes.\n", true},
 		"may not": {
 			[]string{"yes"},
 			refusal{http.StatusForbidden, "this one waits for an approver, who answers it on the dashboard"},
@@ -516,8 +518,10 @@ func TestAnAgentInTheBackgroundAsksThemAtOnce(t *testing.T) {
 		s.link(t)
 		s.chat = []stream.Envelope{
 			to(`{"agent":"coder","run_id":"r1"}`), at(5, "p1", stream.RunStarted{Agent: "shipper", ParentRunID: "r1"}), asks(6, "p1", "a1", "ship", "2.4.1"),
-			at(7, "r1", stream.Custom{Name: "approval_prompted", Value: []byte(`{"approval_id":"a1","agent":"shipper"}`)}),
-			at(8, "r1", stream.TextMessageChunk{MessageID: "m", Delta: "Meanwhile, the notes."}),
+			prompted, at(8, "r1", stream.TextMessageChunk{MessageID: "m", Delta: "Meanwhile, the notes."}),
+		}
+		if name == "over first" { // the answer ended before it said that they are asked
+			s.chat = slices.DeleteFunc(s.chat, func(e stream.Envelope) bool { return e.Seq == prompted.Seq })
 		}
 		s.work = `{"run_id":"r1","agent":"coder"},{"run_id":"p1","agent":"shipper","parent_run_id":"r1"}`
 		s.after = map[string][]stream.Envelope{"a1": {done(10, "r1", "It is out.")}}
@@ -562,6 +566,32 @@ func TestListeningGoesOnUntilTheyStopIt(t *testing.T) {
 		if len(s.from) == 0 || s.from[0] != "" {
 			t.Errorf("listened from %q, want what is new", s.from)
 		}
+	}
+}
+
+// This Mac was asleep, and hears of the night: a request that waits for nobody
+// any more is told of, and holds nothing up. One with time left is asked.
+//
+//nolint:paralleltest // the key store is the process's
+func TestARequestWhoseTimeIsOverIsOnlyToldOf(t *testing.T) {
+	const question = "coder  May I? merge\n       yes or no: "
+	for left, want := range map[time.Duration]string{
+		-time.Second: "coder  asked for a yes to merge, and got none in time.\n",
+		time.Hour:    question + "coder  Merged.\n",
+	} {
+		s := newTeam(t)
+		s.link(t)
+		s.chat = []stream.Envelope{
+			to(`{"agent":"coder","run_id":"r1"}`),
+			at(5, "r1", stream.ApprovalRequested{ApprovalID: "a1", Tool: "merge", ExpiresAt: time.Now().Add(left)}), stands(6, "r1"),
+		}
+		s.work = `{"run_id":"r1","agent":"coder"}`
+		s.after = map[string][]stream.Envelope{"a1": {done(9, "r1", "Merged.")}}
+		out, err := types(t, []string{"yes"}, "say", "merge it")
+		if errors.Is(err, errShort) != (left < 0) || left > 0 && err != nil {
+			t.Errorf("%v left: %v", left, err)
+		}
+		wrote(t, out, want)
 	}
 }
 
