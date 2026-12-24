@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -90,7 +91,7 @@ func newFake() *fake {
 				ID: uuid.New(), TeamID: uuid.New(), ChannelID: uuid.New(), UserID: uuid.New(),
 				Name: "Sam's Mac", Platform: "macos", KeyHash: hash,
 			},
-			TeamName: "Platform", Email: &email, Subject: "sub-1",
+			TeamName: "Platform", Email: &email, Subject: "sub-1", PersonName: "Sam",
 		},
 	}
 	f.outRow = f.row.Device
@@ -241,7 +242,7 @@ func (f *fake) DeliverOne(_ context.Context, ch gateway.Channel, m gateway.Deliv
 	}
 	if _, repeat := f.stored[m.ExternalID]; !repeat {
 		seq := int64(41)
-		f.stored[m.ExternalID] = db.Message{ID: uuid.New(), SessionID: d.Session, SessionSeq: &seq}
+		f.stored[m.ExternalID] = db.Message{ID: uuid.New(), SessionID: d.Session, SessionSeq: &seq, Text: m.Text}
 		d.Message = f.stored[m.ExternalID].ID
 	}
 	return d, nil
@@ -562,7 +563,7 @@ func TestADeviceSignsItselfOutAsItsOwner(t *testing.T) {
 		want int
 	}{
 		"signed out meanwhile":      {db.Device{}, pgx.ErrNoRows, 204},
-		"signed out, a run goes on": {d, errDown, 204},
+		"signed out, a run goes on": {d, fmt.Errorf("%w: %w", db.ErrStopPartWay, errDown), 204},
 		"not signed out":            {db.Device{}, errDown, 500},
 	} {
 		f := newFake()

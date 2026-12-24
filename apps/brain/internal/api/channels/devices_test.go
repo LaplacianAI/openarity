@@ -414,6 +414,25 @@ func TestADeviceIsSignedOutByItsOwnerOrWhoMayChangeTheChannel(t *testing.T) {
 	}
 }
 
+// Who writes from the app is someone of the team, by their device's key. A
+// sender let in there would be a person nobody can be.
+func TestTheAppHasNoSendersToLetIn(t *testing.T) {
+	t.Parallel()
+
+	a := newAppTeam()
+	a.authz.holds = []string{"channel:read", "sender:approve"}
+	senders := func(ch db.Channel) string {
+		return "/teams/" + ch.TeamID.String() + "/channels/" + ch.ID.String() + "/senders"
+	}
+	body := `{"sender_ref":"U1","user_id":"` + a.member.ID.String() + `"}`
+	if rec := a.do(t, a.member, http.MethodPost, senders(a.app), body); rec.Code != 409 {
+		t.Errorf("on the app: %d %s, want 409", rec.Code, rec.Body)
+	}
+	if rec := a.do(t, a.member, http.MethodPost, senders(a.slack), body); rec.Code == 409 {
+		t.Errorf("on Slack: %d %s, want it not refused for this", rec.Code, rec.Body)
+	}
+}
+
 func TestSigningOutSaysWhatWentWrongOnlyWhenTheDeviceIsStillLinked(t *testing.T) {
 	t.Parallel()
 
@@ -427,7 +446,7 @@ func TestSigningOutSaysWhatWentWrongOnlyWhenTheDeviceIsStillLinked(t *testing.T)
 	}
 	// The key is gone, which is what was asked. A run that could not be told
 	// to stop is ours to look into, not a reason to say it failed.
-	a.store.devices.stopErr = errAny
+	a.store.devices.stopErr = fmt.Errorf("%w: %w", db.ErrStopPartWay, errAny)
 	if rec := a.do(t, a.member, http.MethodDelete, path, ""); rec.Code != 204 {
 		t.Errorf("signed out, a run not stopped: %d %s, want 204", rec.Code, rec.Body)
 	}

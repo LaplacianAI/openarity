@@ -228,11 +228,13 @@ func (s *Store) DeleteChannel(ctx context.Context, id uuid.UUID) error {
 
 // RemoveMember takes a user out of a team with what the team's agents
 // remember about them, and signs out the devices they linked to it, for
-// good: let back in, they link again. A channel user, who exists for that
-// team alone, loses their senders there and is deleted, unless anything
-// names them.
+// good: let back in, they link again. What goes on with words said on those
+// is stopped once they are out; db.ErrStopPartWay is that not all of it could
+// be asked to. A channel user, who exists for that team alone, loses their
+// senders there and is deleted, unless anything names them.
 func (s *Store) RemoveMember(ctx context.Context, teamID, userID uuid.UUID) error {
-	return s.InTx(ctx, func(q *db.Queries) error {
+	var devices []uuid.UUID
+	err := s.InTx(ctx, func(q *db.Queries) error {
 		// A channel user is locked first, as every path locks users before
 		// memberships, so the delete reads a message sent meanwhile. A user
 		// who logs in is never deleted, and is not held up.
@@ -242,7 +244,8 @@ func (s *Store) RemoveMember(ctx context.Context, teamID, userID uuid.UUID) erro
 		if err := q.RemoveTeamMember(ctx, db.RemoveTeamMemberParams{TeamID: teamID, UserID: userID}); err != nil {
 			return err
 		}
-		if err := q.SignOutMemberDevices(ctx, db.SignOutMemberDevicesParams{TeamID: teamID, UserID: userID}); err != nil {
+		var err error
+		if devices, err = q.SignOutMemberDevices(ctx, db.SignOutMemberDevicesParams{TeamID: teamID, UserID: userID}); err != nil {
 			return fmt.Errorf("signing their devices out: %w", err)
 		}
 		// The membership, then the requests, then the memories: the order a
@@ -261,4 +264,12 @@ func (s *Store) RemoveMember(ctx context.Context, teamID, userID uuid.UUID) erro
 		}
 		return nil
 	})
+	if err != nil {
+		return err
+	}
+	var failed []error
+	for _, d := range devices {
+		failed = append(failed, s.StopSignedOutDevice(ctx, d))
+	}
+	return errors.Join(failed...)
 }

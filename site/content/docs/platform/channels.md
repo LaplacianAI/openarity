@@ -241,6 +241,7 @@ CHALLENGE=$(printf %s "$VERIFIER" | openssl dgst -sha256 -binary | openssl base6
 curl -X POST "$BRAIN/teams/$TEAM/channels/$CHANNEL/devices" -H "Authorization: Bearer $TOKEN" \
   -d '{"name": "Sam'"'"'s Mac", "platform": "macos", "challenge": "'"$CHALLENGE"'"}'
 curl -X POST "$BRAIN/device/claim" -d '{"pass": "oap_…", "verifier": "'"$VERIFIER"'"}'
+KEY=oad_…   # the "key" that answers
 ```
 
 The key speaks as its person, in their own chat with the team's agents. It
@@ -255,9 +256,11 @@ curl -N -X POST "$BRAIN/device/say" -H "Authorization: Bearer $KEY" \
 ```
 
 The answer is [the conversation's stream](#following-a-conversation), from what
-was said on. It ends when each agent asked has finished, or waits for the
-person. Said again under the same `key`, after a lost connection, it is the
-same message, and the answer comes again from its start.
+was said on. It ends when each agent asked has finished, and any it handed the
+work to, or waits for the person. What a person says next answers a question an
+agent asked them, and the stream follows that agent on. Said again under the
+same `key`, after a lost connection, it is the same message, and the answer
+comes again from its start. A `key` is for one thing said.
 
 | Call | For |
 | --- | --- |
@@ -274,10 +277,12 @@ for an approver on the dashboard.
 ### Signing a computer out
 
 `DELETE /teams/{id}/channels/{channelID}/devices/{deviceID}`, for its owner or
-anyone with `channel:write`. Its key stops working at once, an answer it is
-reading ends, and what was begun on it is asked to stop. The computer is told
-when it was signed out, and by whom. Someone taken out of the team has all of
-theirs signed out for good: let back in, they link again.
+anyone with `channel:write`. Its key stops working at once and an answer it is
+reading ends. Every run that took words said on it is asked to stop, with what
+it handed on to other agents; one that also had words from elsewhere is among
+them. The computer is told when it was signed out, and by whom. Someone taken
+out of the team has all of theirs signed out for good, the same way: let back
+in, they link again.
 
 `GET /teams/{id}/channels/{channelID}/devices` lists them, with when each was
 last seen: everyone's for who has `channel:write`, and to anyone else their own.

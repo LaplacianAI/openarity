@@ -1,9 +1,11 @@
 package device
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -41,19 +43,35 @@ func (h *handler) say(w http.ResponseWriter, r *http.Request, s speaker) {
 	// A key is its person's: scoped to them, one person's never meets
 	// another's message.
 	external := s.Device.UserID.String() + ":" + req.Key
-	open := delivered{To: make([]taken, len(bots))}
-	for i, b := range bots {
+	switch said, err := h.said(r.Context(), s, external); {
+	case errors.Is(err, pgx.ErrNoRows):
+	case err != nil:
+		h.fail(w, r, "failed to read what was said on a device", err)
+		return
+	case said.Text != req.Text:
+		http.Error(w, "something else was said under this key: use a new one for each thing said", http.StatusConflict)
+		return
+	}
+
+	open := delivered{To: make([]taken, 0, len(bots))}
+	for _, b := range bots {
 		got, err := h.inbox.DeliverOne(r.Context(), gateway.Channel{
 			ID: s.Device.ChannelID, TeamID: s.Device.TeamID, BotID: &b.Bot.ID, AgentID: b.Bot.AgentID,
 		}, gateway.Delivery{
 			Inbound: gateway.Inbound{
 				ExternalID: external,
-				Author:     gateway.Author{Ref: s.Device.UserID.String(), DisplayName: s.person()},
+				Author:     gateway.Author{Ref: s.Device.UserID.String(), DisplayName: s.PersonName},
 				Session:    gateway.Session{Ref: s.Device.UserID.String(), Kind: gateway.SessionDirect},
 				Text:       req.Text,
 			},
 			UserID: s.Device.UserID, Device: &s.Device.ID,
 		})
+		if err != nil {
+			// What an agent before this one began is stopped all the same.
+			if err := h.store.StopSignedOutDevice(r.Context(), s.Device.ID); err != nil {
+				h.logger.ErrorContext(r.Context(), "not all that goes on for a signed-out device was stopped", "device_id", s.Device.ID, "error", err)
+			}
+		}
 		// The team, or the person, deleted since the key was read.
 		if errors.Is(err, gateway.ErrTeamDeleted) || errors.Is(err, gateway.ErrSenderGone) {
 			notLinked(w)
@@ -63,7 +81,7 @@ func (h *handler) say(w http.ResponseWriter, r *http.Request, s speaker) {
 			h.fail(w, r, "failed to deliver what was said on a device", err)
 			return
 		}
-		open.To[i] = takenBy(b, got)
+		open.To = append(open.To, takenBy(b, got))
 	}
 	// The device may have been signed out since its key was read.
 	if err := h.store.StopSignedOutDevice(r.Context(), s.Device.ID); err != nil {
@@ -71,9 +89,7 @@ func (h *handler) say(w http.ResponseWriter, r *http.Request, s speaker) {
 		return
 	}
 
-	m, err := h.store.GetMessageByExternalID(r.Context(), db.GetMessageByExternalIDParams{
-		ChannelID: s.Device.ChannelID, ExternalID: external,
-	})
+	m, err := h.said(r.Context(), s, external)
 	if err != nil {
 		h.fail(w, r, "failed to read what was said on a device", err)
 		return
@@ -83,6 +99,11 @@ func (h *handler) say(w http.ResponseWriter, r *http.Request, s speaker) {
 		session: m.SessionID, after: seqOf(m), opening: custom("delivered", open),
 		until: &db.StillAnsweringParams{MessageID: &m.ID},
 	})
+}
+
+// said is what was said under a key.
+func (h *handler) said(ctx context.Context, s speaker, external string) (db.Message, error) {
+	return h.store.GetMessageByExternalID(ctx, db.GetMessageByExternalIDParams{ChannelID: s.Device.ChannelID, ExternalID: external})
 }
 
 // readSay reads what was said: some text, no NUL, no more than a run may be
@@ -129,9 +150,13 @@ func (h *handler) called(w http.ResponseWriter, r *http.Request, s speaker, req 
 			wanted[b.ID] = true
 		}
 	}
+	// Two names of one agent, both called, are one agent asked once.
 	var out []db.ListDeviceBotsRow
 	for _, row := range rows {
-		if wanted[row.Bot.ID] {
+		asked := slices.ContainsFunc(out, func(o db.ListDeviceBotsRow) bool {
+			return o.Bot.AgentID != nil && row.Bot.AgentID != nil && *o.Bot.AgentID == *row.Bot.AgentID
+		})
+		if wanted[row.Bot.ID] && !asked {
 			out = append(out, row)
 		}
 	}
@@ -209,6 +234,9 @@ func (h *handler) decide(w http.ResponseWriter, r *http.Request, s speaker) {
 		return
 	case errors.Is(err, approvals.ErrNotPending):
 		http.Error(w, "this request is answered already", http.StatusConflict)
+		return
+	case errors.Is(err, pgx.ErrNoRows): // its run went since it was read
+		http.Error(w, "not found", http.StatusNotFound)
 		return
 	case errors.Is(err, approvals.ErrExpired):
 		http.Error(w, "this request expired before it was answered", http.StatusConflict)

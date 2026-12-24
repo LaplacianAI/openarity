@@ -92,7 +92,20 @@ func (a app) asks(t *testing.T, who uuid.UUID, device *uuid.UUID, text string) (
 	if err != nil {
 		t.Fatalf("CreateChannelRun: %v", err)
 	}
+	a.takes(t, m, r.ID)
 	return m, r
+}
+
+// takes is a run asked something, and having read it, as the gateway and the
+// run leave it.
+func (a app) takes(t *testing.T, message, run uuid.UUID) {
+	t.Helper()
+	if err := a.s.MarkMessageAsks(t.Context(), db.MarkMessageAsksParams{MessageID: message, RunID: run}); err != nil {
+		t.Fatalf("MarkMessageAsks: %v", err)
+	}
+	if _, err := a.s.ConsumeMessages(t.Context(), db.ConsumeMessagesParams{RunID: run, Only: &message}); err != nil {
+		t.Fatalf("ConsumeMessages: %v", err)
+	}
 }
 
 func (a app) signOut(ctx context.Context, device, by uuid.UUID, anyOwner bool) (db.Device, error) {
@@ -340,6 +353,62 @@ func TestSigningADeviceOutStopsWhatWasBegunOnItAlone(t *testing.T) {
 	}
 	if st := scalar[string](t, a.s, `SELECT status FROM runs WHERE id = $1`, queued.ID); st != "cancelled" {
 		t.Errorf("a queued run of the device is %s, want cancelled at once", st)
+	}
+}
+
+// What was said on a lost computer may be work for a run begun at a desk: one
+// that read it, and one that has yet to. Both would carry it out.
+func TestSigningADeviceOutStopsARunItOnlySpokeTo(t *testing.T) {
+	t.Parallel()
+
+	a := newApp(t, queryStore(t), "steers")
+	lost, _ := a.link(t, a.person, "Lost Mac")
+	asked := `SELECT cancel_requested_at IS NOT NULL OR status = 'cancelled' FROM runs WHERE id = $1`
+	for what, read := range map[string]bool{"it read what was said": true, "it has yet to": false} {
+		_, run := a.asks(t, a.person, nil, "begun at the desk")
+		m, err := a.s.InsertMessage(t.Context(), db.InsertMessageParams{
+			ChannelID: a.channel.ID, SessionID: run.SessionID, UserID: a.person, ExternalID: uuid.NewString(), Text: "and ship it", DeviceID: &lost,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		askOf(t, a.s, m, run.ID)
+		if read {
+			consume(t, a.s, run.ID, &m)
+		}
+		exec(t, a.s, `UPDATE devices SET key_hash = NULL, spent_key_hash = decode(md5(random()::text), 'hex'), signed_out_at = now() WHERE id = $1`, lost)
+		if err := a.s.StopSignedOutDevice(t.Context(), lost); err != nil {
+			t.Fatalf("StopSignedOutDevice: %v", err)
+		}
+		if !scalar[bool](t, a.s, asked, run.ID) {
+			t.Errorf("%s, and goes on", what)
+		}
+		settle(t, a.s, run.ID)
+	}
+}
+
+// A run that ends as it is asked to stop may start another, for what came too
+// late for it. That one took words of the device too, and nobody had listed it.
+func TestAStopLooksAgainForWhatARunStartedAsItEnded(t *testing.T) {
+	t.Parallel()
+
+	a := newApp(t, queryStore(t), "again")
+	lost, _ := a.link(t, a.person, "Lost Mac")
+	_, first := a.asks(t, a.person, &lost, "ship it")
+	late, _ := a.asks(t, a.member(t, "member"), &lost, "and tell them")
+	other := a.member(t, "member")
+	_, next := a.asks(t, other, nil, "a follow-up")
+	// The late words are nobody's until the first run is asked to stop.
+	exec(t, a.s, `UPDATE runs SET status = 'cancelled', finished_at = now() WHERE id = (SELECT consumed_by FROM message_asks WHERE message_id = $1)`, late)
+	exec(t, a.s, `CREATE FUNCTION hand_on() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN UPDATE message_asks SET consumed_by = '`+next.ID.String()+`' WHERE message_id = '`+late.String()+`'; RETURN NEW; END $$`)
+	exec(t, a.s, `CREATE TRIGGER hand_on AFTER UPDATE ON runs FOR EACH ROW WHEN (NEW.id = '`+first.ID.String()+`' AND NEW.status = 'cancelled') EXECUTE FUNCTION hand_on()`)
+
+	if _, err := a.signOut(t.Context(), lost, a.person, false); err != nil {
+		t.Fatalf("SignOutDevice: %v", err)
+	}
+	if st := scalar[string](t, a.s, `SELECT status FROM runs WHERE id = $1`, next.ID); st != "cancelled" {
+		t.Errorf("the run that got the late words is %s, want cancelled", st)
 	}
 }
 
@@ -767,6 +836,7 @@ func TestAnAnswerIsWrittenUntilItsRunIsOverOrStopsForAPerson(t *testing.T) {
 		return yes
 	}
 	byMessage, byRun := db.StillAnsweringParams{MessageID: &m}, db.StillAnsweringParams{RunID: &run.ID}
+	exec(t, a.s, `DELETE FROM message_asks WHERE message_id = $1`, m)
 	if still(byMessage) {
 		t.Error("a message that asks nobody is being answered")
 	}

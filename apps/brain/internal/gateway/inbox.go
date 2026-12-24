@@ -54,8 +54,10 @@ type Runs interface {
 	GetStoredMessage(ctx context.Context, arg db.GetStoredMessageParams) (db.GetStoredMessageRow, error)
 	MessageAsksAnswerer(ctx context.Context, arg db.MessageAsksAnswererParams) (bool, error)
 	MarkMessageAnswer(ctx context.Context, id uuid.UUID) error
+	RecordTaken(ctx context.Context, arg db.RecordTakenParams) error
 	ConsumeMessages(ctx context.Context, arg db.ConsumeMessagesParams) (int64, error)
 	ActiveSessionChain(ctx context.Context, sessionID uuid.UUID) (db.Chain, error)
+	ChainLastRun(ctx context.Context, chainID uuid.UUID) (uuid.UUID, error)
 	Superseding
 	Approvals
 	Questions
@@ -154,7 +156,7 @@ type Delivered struct {
 }
 
 // DeliverOne writes one message as Deliver does, and says what became of it,
-// for a caller that answers the sender itself: the dashboard.
+// for a caller whose chat is read live: the dashboard, or the team's app.
 func (i *Inbox) DeliverOne(ctx context.Context, ch Channel, m Delivery) (Delivered, error) {
 	var out outcome
 	var d Delivered
@@ -169,7 +171,11 @@ func (i *Inbox) DeliverOne(ctx context.Context, ch Channel, m Delivery) (Deliver
 			refused = true
 			return tombstone(ctx, q, ch.TeamID, []Delivery{m})
 		}
-		d, out, err = deliverOne(ctx, q, ch, m, viaDashboard)
+		from := viaDashboard
+		if m.Device != nil {
+			from = viaDevice
+		}
+		d, out, err = deliverOne(ctx, q, ch, m, from)
 		return err
 	}); err != nil {
 		return Delivered{}, err
@@ -329,13 +335,19 @@ func tombstone(ctx context.Context, q Queries, teamID uuid.UUID, msgs []Delivery
 	return nil
 }
 
-// via is where a message came in: the dashboard, which reads the
-// conversation on its stream, or a channel, which is posted to.
-type via string
+// via is where a message came in, as a request it answers or gives up
+// records it, and whether its chat is read there as it is written, so that
+// nothing is posted to it.
+type via struct {
+	name string
+	live bool
+}
 
-const (
-	viaDashboard via = "dashboard"
-	viaChannel   via = "channel"
+var (
+	viaDashboard = via{name: "dashboard", live: true}
+	viaChannel   = via{name: "channel"}
+	// viaDevice is the team's app: a channel whose chats are read live.
+	viaDevice = via{name: "channel", live: true}
 )
 
 func deliverOne(ctx context.Context, q Queries, ch Channel, m Delivery, from via) (Delivered, outcome, error) {
@@ -383,7 +395,7 @@ func deliverOne(ctx context.Context, q Queries, ch Channel, m Delivery, from via
 	var p picked
 	if m.Choice != nil {
 		var why string
-		if p, why, err = acceptChoice(ctx, q, ch, session, m, from == viaDashboard); err != nil {
+		if p, why, err = acceptChoice(ctx, q, ch, session, m, from.live); err != nil {
 			return Delivered{}, outcome{}, err
 		}
 		if why != "" {
@@ -434,10 +446,10 @@ func deliverOne(ctx context.Context, q Queries, ch Channel, m Delivery, from via
 	d.Message = messageID
 	c.message = messageID
 	if p.taken != "" {
-		// The dashboard's tap is told by what it answers and by the stream,
-		// which shows the surface settled; nothing is posted there.
+		// A tap in a chat read live is told by what it answers and by the
+		// stream, which shows the surface settled; nothing is posted there.
 		var out outcome
-		if from != viaDashboard {
+		if !from.live {
 			if out, err = settle(ctx, c, p); err != nil {
 				return Delivered{}, outcome{}, err
 			}

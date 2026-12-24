@@ -7987,8 +7987,10 @@ type ClientInterface interface {
 	// `message_id` and, in `to`, for each agent asked: `bot_id`, `agent`,
 	// and `run_id` (with `steered` for a run at work already), or
 	// `unanswered`, why nothing answers. It ends once each of them has
-	// finished, or waits for a person: for a request to be answered, or a
-	// question. It ends at once when the device is signed out.
+	// finished, with any agent it handed the work to, or waits for a person:
+	// for a request to be answered, or a question. Words that answer such a
+	// question are followed as the run that asked goes on. It ends at once
+	// when the device is signed out.
 	//
 	// `key` names what is said. A client that lost the stream says the same
 	// again under the same key: the message is stored once and started once,
@@ -8013,8 +8015,10 @@ type ClientInterface interface {
 	// `message_id` and, in `to`, for each agent asked: `bot_id`, `agent`,
 	// and `run_id` (with `steered` for a run at work already), or
 	// `unanswered`, why nothing answers. It ends once each of them has
-	// finished, or waits for a person: for a request to be answered, or a
-	// question. It ends at once when the device is signed out.
+	// finished, with any agent it handed the work to, or waits for a person:
+	// for a request to be answered, or a question. Words that answer such a
+	// question are followed as the run that asked goes on. It ends at once
+	// when the device is signed out.
 	//
 	// `key` names what is said. A client that lost the stream says the same
 	// again under the same key: the message is stored once and started once,
@@ -11291,8 +11295,10 @@ func (c *Client) StreamDeviceEvents(ctx context.Context, params *StreamDeviceEve
 // `message_id` and, in `to`, for each agent asked: `bot_id`, `agent`,
 // and `run_id` (with `steered` for a run at work already), or
 // `unanswered`, why nothing answers. It ends once each of them has
-// finished, or waits for a person: for a request to be answered, or a
-// question. It ends at once when the device is signed out.
+// finished, with any agent it handed the work to, or waits for a person:
+// for a request to be answered, or a question. Words that answer such a
+// question are followed as the run that asked goes on. It ends at once
+// when the device is signed out.
 //
 // `key` names what is said. A client that lost the stream says the same
 // again under the same key: the message is stored once and started once,
@@ -11327,8 +11333,10 @@ func (c *Client) SayOnDeviceWithBody(ctx context.Context, contentType string, bo
 // `message_id` and, in `to`, for each agent asked: `bot_id`, `agent`,
 // and `run_id` (with `steered` for a run at work already), or
 // `unanswered`, why nothing answers. It ends once each of them has
-// finished, or waits for a person: for a request to be answered, or a
-// question. It ends at once when the device is signed out.
+// finished, with any agent it handed the work to, or waits for a person:
+// for a request to be answered, or a question. Words that answer such a
+// question are followed as the run that asked goes on. It ends at once
+// when the device is signed out.
 //
 // `key` names what is said. A client that lost the stream says the same
 // again under the same key: the message is stored once and started once,
@@ -24719,8 +24727,10 @@ type ClientWithResponsesInterface interface {
 	// `message_id` and, in `to`, for each agent asked: `bot_id`, `agent`,
 	// and `run_id` (with `steered` for a run at work already), or
 	// `unanswered`, why nothing answers. It ends once each of them has
-	// finished, or waits for a person: for a request to be answered, or a
-	// question. It ends at once when the device is signed out.
+	// finished, with any agent it handed the work to, or waits for a person:
+	// for a request to be answered, or a question. Words that answer such a
+	// question are followed as the run that asked goes on. It ends at once
+	// when the device is signed out.
 	//
 	// `key` names what is said. A client that lost the stream says the same
 	// again under the same key: the message is stored once and started once,
@@ -24745,8 +24755,10 @@ type ClientWithResponsesInterface interface {
 	// `message_id` and, in `to`, for each agent asked: `bot_id`, `agent`,
 	// and `run_id` (with `steered` for a run at work already), or
 	// `unanswered`, why nothing answers. It ends once each of them has
-	// finished, or waits for a person: for a request to be answered, or a
-	// question. It ends at once when the device is signed out.
+	// finished, with any agent it handed the work to, or waits for a person:
+	// for a request to be answered, or a question. Words that answer such a
+	// question are followed as the run that asked goes on. It ends at once
+	// when the device is signed out.
 	//
 	// `key` names what is said. A client that lost the stream says the same
 	// again under the same key: the message is stored once and started once,
@@ -35459,8 +35471,10 @@ func (c *ClientWithResponses) StreamDeviceEventsWithResponse(ctx context.Context
 // `message_id` and, in `to`, for each agent asked: `bot_id`, `agent`,
 // and `run_id` (with `steered` for a run at work already), or
 // `unanswered`, why nothing answers. It ends once each of them has
-// finished, or waits for a person: for a request to be answered, or a
-// question. It ends at once when the device is signed out.
+// finished, with any agent it handed the work to, or waits for a person:
+// for a request to be answered, or a question. Words that answer such a
+// question are followed as the run that asked goes on. It ends at once
+// when the device is signed out.
 //
 // `key` names what is said. A client that lost the stream says the same
 // again under the same key: the message is stored once and started once,
@@ -35491,8 +35505,10 @@ func (c *ClientWithResponses) SayOnDeviceWithBodyWithResponse(ctx context.Contex
 // `message_id` and, in `to`, for each agent asked: `bot_id`, `agent`,
 // and `run_id` (with `steered` for a run at work already), or
 // `unanswered`, why nothing answers. It ends once each of them has
-// finished, or waits for a person: for a request to be answered, or a
-// question. It ends at once when the device is signed out.
+// finished, with any agent it handed the work to, or waits for a person:
+// for a request to be answered, or a question. Words that answer such a
+// question are followed as the run that asked goes on. It ends at once
+// when the device is signed out.
 //
 // `key` names what is said. A client that lost the stream says the same
 // again under the same key: the message is stored once and started once,

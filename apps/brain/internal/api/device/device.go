@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -65,6 +66,9 @@ type handler struct {
 	// answering and quiet are how often a chat is read: answerPoll and
 	// quietPoll, unless a test shortens them.
 	answering, quiet time.Duration
+
+	mu   sync.Mutex
+	open map[uuid.UUID]int // the streams each device has open here
 }
 
 // maxAppVersion is the longest version an app may say it is; the table holds
@@ -79,7 +83,7 @@ func New(logger *slog.Logger, s Store, inbox Deliverer, decider approvals.Decide
 func newHandler(logger *slog.Logger, s Store, inbox Deliverer, decider approvals.Decider, chats Chats) *handler {
 	return &handler{
 		logger: logger, store: s, inbox: inbox, decider: decider, chats: chats,
-		answering: answerPoll, quiet: quietPoll,
+		answering: answerPoll, quiet: quietPoll, open: map[uuid.UUID]int{},
 	}
 }
 
@@ -88,10 +92,10 @@ func (h *handler) routes() *api.Router {
 	r.Post("/claim", h.claim)
 	r.Get("", h.linked(h.get))
 	r.Delete("", h.linked(h.signOut))
-	r.Post("/say", h.linked(h.say))
-	r.Post("/approvals/{approvalID}", h.linked(h.decide))
+	r.Post("/say", h.linked(h.streaming(h.say)))
+	r.Post("/approvals/{approvalID}", h.linked(h.streaming(h.decide)))
 	r.Post("/stop", h.linked(h.stop))
-	r.Get("/events", h.linked(h.events))
+	r.Get("/events", h.linked(h.streaming(h.events)))
 	return r
 }
 
@@ -100,7 +104,8 @@ func (h *handler) routes() *api.Router {
 // request, so there is nothing in one to change to reach someone else.
 type speaker struct{ db.DeviceByKeyRow }
 
-// person is who speaks, named as the dashboard names them.
+// person is who speaks, as they are named to themself. In their chat they go
+// by PersonName, which is never an address.
 func (s speaker) person() string {
 	if s.Email != nil && *s.Email != "" {
 		return *s.Email
@@ -237,18 +242,18 @@ func (h *handler) get(w http.ResponseWriter, r *http.Request, s speaker) {
 
 // signOut is a device giving its key up, as its person signing it out does.
 func (h *handler) signOut(w http.ResponseWriter, r *http.Request, s speaker) {
-	d, err := h.store.SignOutDevice(r.Context(), db.MarkDeviceSignedOutParams{
+	_, err := h.store.SignOutDevice(r.Context(), db.MarkDeviceSignedOutParams{
 		ID: s.Device.ID, ChannelID: s.Device.ChannelID, TeamID: s.Device.TeamID, By: s.Device.UserID,
 	})
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		// Signed out since its key was read: as asked.
-	case err != nil && d.ID == uuid.Nil:
+	case errors.Is(err, db.ErrStopPartWay):
+		h.logger.ErrorContext(r.Context(), "a device signed out, and not all it began was stopped",
+			"device_id", s.Device.ID, "error", err)
+	case err != nil:
 		h.fail(w, r, "failed to sign a device out", err)
 		return
-	case err != nil:
-		h.logger.ErrorContext(r.Context(), "a device signed out, and not all it began was stopped",
-			"device_id", d.ID, "error", err)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

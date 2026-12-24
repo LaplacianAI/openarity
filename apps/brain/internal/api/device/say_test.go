@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api/approvals"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
@@ -86,7 +87,7 @@ func TestWhatIsSaidIsDeliveredAsItsPersonToWhomItCalls(t *testing.T) {
 				t.Errorf("%q went to %+v, want %s's bot on the device's channel", said, s.ch, want[i])
 			}
 			if s.m.UserID != d.UserID || s.m.Device == nil || *s.m.Device != d.ID || s.m.Text != said ||
-				s.m.ExternalID != d.UserID.String()+":k-1" || s.m.Author.DisplayName != "sam@acme.test" ||
+				s.m.ExternalID != d.UserID.String()+":k-1" || s.m.Author.DisplayName != "Sam" ||
 				s.m.Session.Ref != d.UserID.String() || s.m.Session.Kind != gateway.SessionDirect {
 				t.Errorf("%q was delivered as %+v", said, s.m)
 			}
@@ -225,6 +226,88 @@ func TestTheSameWordsUnderTheSameKeyAreOneMessage(t *testing.T) {
 	}
 }
 
+// A key is for one thing said. Under a key used before, other words would
+// reach some agents as the first ones did and others as new.
+func TestOtherWordsUnderAKeyUsedBeforeAreRefused(t *testing.T) {
+	t.Parallel()
+
+	f := chatting()
+	f.call(t, "POST", "/device/say", `{"key":"k","text":"What is on today?"}`)
+	if got := f.call(t, "POST", "/device/say", `{"key":"k","text":"Coder, ship it"}`); got.status != 409 || len(f.said) != 1 {
+		t.Errorf("%d %s after %d deliveries, want 409 and nothing more said", got.status, got.body, len(f.said))
+	}
+}
+
+// One agent may have two names there. Called by both, it is asked once.
+func TestAnAgentCalledByTwoNamesIsAskedOnce(t *testing.T) {
+	t.Parallel()
+
+	f := chatting()
+	alias := f.bot("coder", "Dev")
+	alias.Bot.AgentID = f.bots[1].Bot.AgentID
+	f.bots = append(f.bots, alias)
+	_, _, first := frames(t, f.call(t, "POST", "/device/say", `{"key":"k","text":"Coder, Dev, ship it"}`).body)
+	var open struct {
+		To []taken `json:"to"`
+	}
+	if err := json.Unmarshal(first, &open); err != nil || len(open.To) != 1 || len(f.said) != 1 {
+		t.Errorf("it was asked %d times, and told of as %+v (%v); want once", len(f.said), open.To, err)
+	}
+}
+
+// Each stream reads the store as long as it is open, so a device has only so
+// many. One too many is refused before anything is said, or the words would
+// be at work and look unsaid.
+func TestADeviceHasOnlySoManyStreamsOpen(t *testing.T) {
+	t.Parallel()
+
+	f := chatting()
+	f.answering = func(int) bool { return true } // none ends by itself
+	srv := f.serve(t)
+	ctx, hangUp := context.WithCancel(t.Context())
+	defer hangUp()
+	opened, client := make(chan int, maxStreams), testhttp.IsolatedClient(t)
+	for range maxStreams {
+		go func() {
+			req, _ := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/device/events", nil)
+			req.Header.Set("Authorization", "Bearer "+f.key)
+			resp, err := client.Do(req)
+			if err != nil {
+				opened <- 0
+				return
+			}
+			opened <- resp.StatusCode
+			<-ctx.Done()
+			_ = resp.Body.Close()
+		}()
+	}
+	for range maxStreams {
+		if got := <-opened; got != 200 {
+			t.Fatalf("one of the first %d: %d, want 200", maxStreams, got)
+		}
+	}
+	if got := call(t, srv, "Bearer "+f.key, "POST", "/device/say", `{"key":"k","text":"hello"}`); got.status != 429 || len(f.said) != 0 {
+		t.Errorf("one more: %d after %d deliveries, want 429 and nothing said", got.status, len(f.said))
+	}
+	if got := call(t, srv, "Bearer "+f.key, "GET", "/device", ""); got.status != 200 {
+		t.Errorf("what is no stream: %d, want 200", got.status)
+	}
+	hangUp()
+	f.mu.Lock()
+	f.answering = nil // from here an answer ends as it should
+	f.mu.Unlock()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if got := call(t, srv, "Bearer "+f.key, "POST", "/device/say", `{"key":"k","text":"hello"}`); got.status == 200 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the streams that ended count still")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 // Signed out in the middle, a stream must stop: a stolen Mac may hold one
 // open, reading.
 func TestAStreamEndsWhenItsDeviceIsSignedOut(t *testing.T) {
@@ -269,6 +352,19 @@ func TestWordsStoredAsTheirDeviceIsSignedOutAreStopped(t *testing.T) {
 	}
 	if !slices.Equal(f.stops, []int{2}) {
 		t.Errorf("stopped after %v deliveries, want once, after both", f.stops)
+	}
+
+	// The first agent began something, and the second could not be reached.
+	f = chatting()
+	f.bots = append(f.bots, f.bot("ops", "Ops"))
+	f.deliver = func(n int, _ *gateway.Delivered) error {
+		if n == 2 {
+			return errDown
+		}
+		return nil
+	}
+	if got := f.call(t, "POST", "/device/say", `{"key":"k","text":"Coder, Ops, ship it"}`); got.status != 500 || !slices.Equal(f.stops, []int{2}) {
+		t.Errorf("%d, stopped after %v deliveries; want 500 and what the first began looked for", got.status, f.stops)
 	}
 
 	f = chatting()
@@ -361,6 +457,7 @@ func TestAPersonAnswersFromADeviceOnlyWhatIsTheirsToAnswer(t *testing.T) {
 		"not theirs":              {approvals.ErrNotAllowed, 403, "approver"},
 		"answered already":        {approvals.ErrNotPending, 409, "answered already"},
 		"too late":                {approvals.ErrExpired, 409, "expired"},
+		"its run went meanwhile":  {pgx.ErrNoRows, 404, "not found"},
 		"the person deleted":      {approvals.ErrAnswererGone, 401, ""},
 		"it could not be written": {errDown, 500, ""},
 	} {

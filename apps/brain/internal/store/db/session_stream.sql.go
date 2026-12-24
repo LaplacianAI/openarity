@@ -834,3 +834,35 @@ func (q *Queries) Participants(ctx context.Context, arg ParticipantsParams) ([]P
 	}
 	return items, nil
 }
+
+const recordTaken = `-- name: RecordTaken :exec
+INSERT INTO message_asks (message_id, transcript, consumed_by)
+VALUES ($1::uuid,
+        agent_transcript($2::uuid, $3::uuid, false, $4::bool),
+        $5::uuid)
+ON CONFLICT (message_id, transcript) DO NOTHING
+`
+
+type RecordTakenParams struct {
+	MessageID uuid.UUID
+	SessionID uuid.UUID
+	AgentID   *uuid.UUID
+	Builder   bool
+	RunID     uuid.UUID
+}
+
+// A message taken for what it is and not as a run's input: the answer to a
+// question, a decision on a request, a stop. Its answerer is noted as asked
+// and as having it, by the run it went to, so the same message delivered again
+// does nothing again, and whoever waits for what comes of it can follow that
+// run. messages.asks stays as it is: no run takes the message.
+func (q *Queries) RecordTaken(ctx context.Context, arg RecordTakenParams) error {
+	_, err := q.db.Exec(ctx, recordTaken,
+		arg.MessageID,
+		arg.SessionID,
+		arg.AgentID,
+		arg.Builder,
+		arg.RunID,
+	)
+	return err
+}

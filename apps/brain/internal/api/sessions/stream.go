@@ -44,7 +44,9 @@ func (h *handler) events(w http.ResponseWriter, r *http.Request) {
 		h.logger.WarnContext(r.Context(), "An event too long to send was passed over",
 			"session_id", session.ID, "seq", env.Seq, "error", err)
 	}
-	if err := (stream.Follower{Log: log, OnSkip: skip}).Follow(w, r, after); err != nil {
+	ctx, end := api.UntilShutdown(r.Context())
+	defer end()
+	if err := (stream.Follower{Log: log, OnSkip: skip}).Follow(w, r.WithContext(ctx), after); err != nil {
 		h.logger.ErrorContext(r.Context(), "Following a session", "session_id", session.ID, "error", err)
 	}
 }

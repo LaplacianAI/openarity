@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/api"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 	"github.com/LaplacianAI/openarity/sdk/stream"
 )
@@ -21,6 +22,37 @@ const (
 	// no hurry, and every linked device keeps such a stream open.
 	quietPoll = 5 * time.Second
 )
+
+// maxStreams is how many streams one device may have open at once: one that
+// listens, and one for each thing said that is still being answered. Each
+// reads the store as long as it is open.
+const maxStreams = 8
+
+// streaming runs next, which answers with a stream, unless the device has as
+// many open as it may. It is asked before anything is done: words that were
+// said and could not be followed would look unsaid.
+func (h *handler) streaming(next func(http.ResponseWriter, *http.Request, speaker)) func(http.ResponseWriter, *http.Request, speaker) {
+	return func(w http.ResponseWriter, r *http.Request, s speaker) {
+		h.mu.Lock()
+		many := h.open[s.Device.ID] >= maxStreams
+		if !many {
+			h.open[s.Device.ID]++
+		}
+		h.mu.Unlock()
+		if many {
+			http.Error(w, "this device has too many streams open", http.StatusTooManyRequests)
+			return
+		}
+		defer func() {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			if h.open[s.Device.ID]--; h.open[s.Device.ID] == 0 {
+				delete(h.open, s.Device.ID)
+			}
+		}()
+		next(w, r, s)
+	}
+}
 
 // chatFrom is a person's chat as one stream reads it.
 type chatFrom struct {
@@ -37,7 +69,7 @@ type chatFrom struct {
 // follow streams a chat to the device s spoke from: until the answer it is of
 // is given, the device is signed out, or the client goes.
 func (h *handler) follow(w http.ResponseWriter, r *http.Request, s speaker, from chatFrom) {
-	ctx, end := context.WithCancel(r.Context())
+	ctx, end := api.UntilShutdown(r.Context())
 	defer end()
 	poll := h.quiet
 	if from.until != nil {

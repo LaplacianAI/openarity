@@ -198,7 +198,7 @@ SELECT greatest(0,
      WHERE r.root_run_id = $1::uuid AND e.kind IN ('said', 'ui'))
   - (SELECT count(*) FROM runs root
      JOIN messages m ON m.session_id = root.session_id AND m.received_at >= root.created_at
-     WHERE root.id = $1::uuid AND m.id IS DISTINCT FROM root.message_id
+     WHERE root.id = $1::uuid AND m.id IS DISTINCT FROM root.message_id AND NOT m.answer
        -- legacy-asks: messages.consumed_by, for a message from before.
        AND (m.consumed_by IN (SELECT r.id FROM runs r WHERE r.root_run_id = root.id)
          OR EXISTS (SELECT 1 FROM message_asks a JOIN runs r ON r.id = a.consumed_by
@@ -211,7 +211,8 @@ SELECT greatest(0,
 // fifty. What it showed (show) is told too, so words and surfaces share the
 // one limit. Each message the tree read while it worked, beyond the one that
 // started it, gives the tree one more say: room for its answer, however
-// much it said before. A message with no row (a direct session steered
+// much it said before; a yes or no to a request is a decision and nothing the
+// tree read. A message with no row (a direct session steered
 // through the API) gives none, and the count never falls below zero.
 func (q *Queries) CountSaidInTree(ctx context.Context, rootID uuid.UUID) (int64, error) {
 	row := q.db.QueryRow(ctx, countSaidInTree, rootID)

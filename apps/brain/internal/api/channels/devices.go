@@ -244,7 +244,7 @@ func (h *handler) signOutDevice(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "device id must be a uuid", http.StatusBadRequest)
 		return
 	}
-	d, err := h.store.SignOutDevice(r.Context(), db.MarkDeviceSignedOutParams{
+	_, err = h.store.SignOutDevice(r.Context(), db.MarkDeviceSignedOutParams{
 		ID: id, ChannelID: ch.ID, TeamID: ch.TeamID, By: u.ID,
 		AnyOwner: api.Can(r, h.logger, h.authz, u, ch.TeamID, writeChannels),
 	})
@@ -252,14 +252,14 @@ func (h *handler) signOutDevice(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, pgx.ErrNoRows):
 		http.Error(w, "not found", http.StatusNotFound)
 		return
-	case err != nil && d.ID == uuid.Nil:
-		api.Fail(w, h.logger, u, "failed to sign a device out", err)
-		return
-	case err != nil:
+	case errors.Is(err, db.ErrStopPartWay):
 		// Signed out all the same: what goes on is a run or two, which its
 		// person sees in the chat.
 		h.logger.ErrorContext(r.Context(), "a device was signed out, and not all it began was stopped",
-			"device_id", d.ID, "error", err)
+			"device_id", id, "error", err)
+	case err != nil:
+		api.Fail(w, h.logger, u, "failed to sign a device out", err)
+		return
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

@@ -691,9 +691,18 @@ every channel has.
   person may do, and signing one computer out would mean signing the person
   out. A device's key opens `/device` and nothing else, and ending one leaves
   the rest as they were. It is looked up on every call and at every read of an
-  open stream, so signing out takes hold at once. What was begun on the device
-  stops too, looked for again once words said on it are stored
-  (`StopSignedOutDevice`): a sign-out that came just before could not see them.
+  open stream, so signing out takes hold at once.
+- **A lost computer's orders do not go on, however far they got.** What stops
+  is each run that took words said on it (`message_asks.consumed_by`), and the
+  chain such a run handed its work on in, with what is still on its way
+  (`StopSignedOutDevice`). A run is found by what it read and not by the
+  message that began it: a follow-up has none, and one begun at a desk may
+  have been given orders from the lost computer since. It is looked for until
+  nothing new turns up, as a run that ends may start another, and again once
+  words are stored, as a sign-out just before could not see them. A hand-over
+  written too late for all that is refused at its delivery
+  (`FromSignedOutDevice`). A column on `runs` was the other way: each query
+  that starts a run would have had to carry it on.
 - **A pass goes through the browser, the key never does.** The address a
   browser hands the app stays in its history, and another program may have
   claimed it. So what goes that way is a pass: good once, for a minute, and
@@ -720,7 +729,13 @@ every channel has.
   store is asked that before the events are read (`StillAnswering`): a run's
   last event is written with its end, so all of it is in what is read next.
   Judging by the events alone was tried, and ended a stream right after an
-  approval, before the run had gone on.
+  approval, before the run had gone on. The runs of a chain count as one
+  answer.
+- **A message that answers, or stops, is noted as taken** (`RecordTaken`), by
+  the run it went to, as a message that asks is once it is read. It is on
+  every channel: an answer to a question left no trace of who had it, so a
+  platform's retry of it steered the run again or, once that was over, began
+  another, and a stream had nothing to follow.
 - **A name calls among the first three words** (`calledIn`): "Coder, …", "Hey
   Coder, …", "Ask Coder to …". Anywhere in the sentence, as on WhatsApp, would
   call the coder for "send this to the coder": a voice has no `@` to set a

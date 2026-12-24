@@ -285,8 +285,10 @@ paths:
         `message_id` and, in `to`, for each agent asked: `bot_id`, `agent`,
         and `run_id` (with `steered` for a run at work already), or
         `unanswered`, why nothing answers. It ends once each of them has
-        finished, or waits for a person: for a request to be answered, or a
-        question. It ends at once when the device is signed out.
+        finished, with any agent it handed the work to, or waits for a person:
+        for a request to be answered, or a question. Words that answer such a
+        question are followed as the run that asked goes on. It ends at once
+        when the device is signed out.
 
         `key` names what is said. A client that lost the stream says the same
         again under the same key: the message is stored once and started once,
@@ -310,12 +312,20 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/NotLinked"
+        "409":
+          description: Something else was said under this `key`
+          content:
+            text/plain:
+              schema:
+                type: string
         "422":
           description: No agent of the channel is called that, or `bot_id` is not one of its bots
           content:
             text/plain:
               schema:
                 type: string
+        "429":
+          $ref: "#/components/responses/TooManyStreams"
 
   /device/approvals/{approvalID}:
     parameters:
@@ -367,6 +377,8 @@ paths:
             text/plain:
               schema:
                 type: string
+        "429":
+          $ref: "#/components/responses/TooManyStreams"
 
   /device/stop:
     post:
@@ -435,6 +447,8 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/NotLinked"
+        "429":
+          $ref: "#/components/responses/TooManyStreams"
 
   /teams:
     get:
@@ -1767,7 +1781,8 @@ paths:
             The sender's binding changed between the check and the write
             (look again and retry), or the new user already has a schedule or
             watcher by a name the move would bring (rename one, then retry):
-            the body says which, and the names.
+            the body says which, and the names. Or nobody writes to this
+            channel from outside, as on the team's app.
           content:
             text/plain:
               schema:
@@ -6755,6 +6770,12 @@ components:
             type: string
             examples: ["unauthorized"]
 
+    TooManyStreams:
+      description: The device has as many streams open as it may (8). Nothing was done.
+      content:
+        text/plain:
+          schema:
+            type: string
     NotLinked:
       description: |
         No key, or one that opens nothing: a device never linked, signed out,

@@ -201,6 +201,7 @@ func (q *Queries) DeviceApproval(ctx context.Context, arg DeviceApprovalParams) 
 
 const deviceByKey = `-- name: DeviceByKey :one
 SELECT d.id, d.team_id, d.channel_id, d.user_id, d.name, d.platform, d.app_version, d.pass_hash, d.challenge, d.pass_expires_at, d.key_hash, d.spent_key_hash, d.created_at, d.linked_at, d.last_seen_at, d.signed_out_at, d.signed_out_by, t.name AS team_name, u.email, u.subject,
+       coalesce(account_name(u.name, u.issuer, u.subject), '')::text AS person_name,
        (d.last_seen_at < now() - interval '1 minute')::bool AS stale
 FROM devices d
 JOIN users u ON u.id = d.user_id
@@ -210,11 +211,12 @@ WHERE d.key_hash = $1::bytea
 `
 
 type DeviceByKeyRow struct {
-	Device   Device
-	TeamName string
-	Email    *string
-	Subject  string
-	Stale    bool
+	Device     Device
+	TeamName   string
+	Email      *string
+	Subject    string
+	PersonName string
+	Stale      bool
 }
 
 // Who a key speaks for: its device, whose person is in the team, and whose
@@ -245,6 +247,7 @@ func (q *Queries) DeviceByKey(ctx context.Context, keyHash []byte) (DeviceByKeyR
 		&i.TeamName,
 		&i.Email,
 		&i.Subject,
+		&i.PersonName,
 		&i.Stale,
 	)
 	return i, err
@@ -296,6 +299,26 @@ func (q *Queries) DeviceRun(ctx context.Context, arg DeviceRunParams) (uuid.UUID
 	var id uuid.UUID
 	err := row.Scan(&id)
 	return id, err
+}
+
+const fromSignedOutDevice = `-- name: FromSignedOutDevice :one
+SELECT EXISTS (
+    SELECT 1 FROM runs f
+    JOIN runs t ON t.root_run_id = f.root_run_id
+    JOIN message_asks a ON a.consumed_by = t.id
+    JOIN messages m ON m.id = a.message_id
+    JOIN devices d ON d.id = m.device_id AND d.signed_out_at IS NOT NULL
+    WHERE f.id = $1::uuid
+)::bool AS signed_out
+`
+
+// Whether a run is at work on words said on a device that was signed out
+// since: what was begun there hands nothing on.
+func (q *Queries) FromSignedOutDevice(ctx context.Context, runID uuid.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, fromSignedOutDevice, runID)
+	var signed_out bool
+	err := row.Scan(&signed_out)
+	return signed_out, err
 }
 
 const listDeviceBots = `-- name: ListDeviceBots :many
@@ -484,30 +507,65 @@ func (q *Queries) ListDevices(ctx context.Context, arg ListDevicesParams) ([]Lis
 	return items, nil
 }
 
-const listSignedOutDeviceRuns = `-- name: ListSignedOutDeviceRuns :many
-SELECT r.id FROM runs r
-JOIN messages m ON m.id = r.message_id
-JOIN devices d ON d.id = m.device_id AND d.key_hash IS NULL
-WHERE d.id = $1::uuid
-  AND r.parent_run_id IS NULL AND r.status IN ('queued', 'running', 'waiting')
-ORDER BY r.id
+const listSignedOutDeviceWork = `-- name: ListSignedOutDeviceWork :many
+WITH said AS (
+    SELECT a.transcript, a.consumed_by, d.signed_out_by
+    FROM devices d
+    JOIN messages m ON m.device_id = d.id
+    JOIN message_asks a ON a.message_id = m.id
+    WHERE d.id = $1::uuid AND d.key_hash IS NULL
+), work AS (
+    SELECT root.id, root.chain_id, said.signed_out_by
+    FROM said JOIN runs t ON t.id = said.consumed_by JOIN runs root ON root.id = t.root_run_id
+    UNION
+    SELECT r.id, r.chain_id, said.signed_out_by
+    FROM said JOIN runs r ON r.transcript = said.transcript AND r.parent_run_id IS NULL
+                         AND r.status IN ('queued', 'running', 'waiting')
+    WHERE said.consumed_by IS NULL
+)
+SELECT DISTINCT coalesce(work.chain_id, work.id)::uuid AS id, (work.chain_id IS NOT NULL)::bool AS is_chain,
+       work.signed_out_by AS by, coalesce(account_name(u.name, u.issuer, u.subject), '')::text AS who
+FROM work
+JOIN runs r ON r.id = work.id
+LEFT JOIN users u ON u.id = work.signed_out_by
+WHERE CASE WHEN work.chain_id IS NULL
+           THEN r.status IN ('queued', 'running', 'waiting') AND r.cancel_requested_at IS NULL
+           ELSE EXISTS (SELECT 1 FROM runs c WHERE c.chain_id = work.chain_id AND c.parent_run_id IS NULL
+                                               AND c.status IN ('queued', 'running', 'waiting')
+                                               AND c.cancel_requested_at IS NULL)
+             OR EXISTS (SELECT 1 FROM handovers h WHERE h.chain_id = work.chain_id AND h.state = 'pending') END
 `
 
-// What was begun on a signed-out device and is not over: the top-level runs
-// its person's messages from it started. None for a device still linked.
-func (q *Queries) ListSignedOutDeviceRuns(ctx context.Context, deviceID uuid.UUID) ([]uuid.UUID, error) {
-	rows, err := q.db.Query(ctx, listSignedOutDeviceRuns, deviceID)
+type ListSignedOutDeviceWorkRow struct {
+	ID      uuid.UUID
+	IsChain bool
+	By      *uuid.UUID
+	Who     string
+}
+
+// What goes on with words said on a signed-out device: each top-level run
+// that took some, or is the one that will read them, and is not asked to stop
+// yet; and, in its place, the chain such a run is in, while that has a run at
+// work or a hand-over on its way. by and who are who signed it out, for the
+// chain's own line. None for a device still linked.
+func (q *Queries) ListSignedOutDeviceWork(ctx context.Context, deviceID uuid.UUID) ([]ListSignedOutDeviceWorkRow, error) {
+	rows, err := q.db.Query(ctx, listSignedOutDeviceWork, deviceID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []uuid.UUID
+	var items []ListSignedOutDeviceWorkRow
 	for rows.Next() {
-		var id uuid.UUID
-		if err := rows.Scan(&id); err != nil {
+		var i ListSignedOutDeviceWorkRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.IsChain,
+			&i.By,
+			&i.Who,
+		); err != nil {
 			return nil, err
 		}
-		items = append(items, id)
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -574,13 +632,14 @@ func (q *Queries) SeeDevice(ctx context.Context, id uuid.UUID) error {
 	return err
 }
 
-const signOutMemberDevices = `-- name: SignOutMemberDevices :exec
+const signOutMemberDevices = `-- name: SignOutMemberDevices :many
 WITH waiting AS (
     DELETE FROM devices
     WHERE team_id = $1::uuid AND user_id = $2::uuid AND pass_hash IS NOT NULL
 )
 UPDATE devices SET spent_key_hash = key_hash, key_hash = NULL, signed_out_at = now()
 WHERE team_id = $1::uuid AND user_id = $2::uuid AND key_hash IS NOT NULL
+RETURNING id
 `
 
 type SignOutMemberDevicesParams struct {
@@ -591,9 +650,24 @@ type SignOutMemberDevicesParams struct {
 // A person who leaves a team: their devices there are signed out for good,
 // so a key from before never works again should they be let back in, and one
 // still waiting to be claimed goes. By nobody: they left.
-func (q *Queries) SignOutMemberDevices(ctx context.Context, arg SignOutMemberDevicesParams) error {
-	_, err := q.db.Exec(ctx, signOutMemberDevices, arg.TeamID, arg.UserID)
-	return err
+func (q *Queries) SignOutMemberDevices(ctx context.Context, arg SignOutMemberDevicesParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, signOutMemberDevices, arg.TeamID, arg.UserID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const signedOutDevice = `-- name: SignedOutDevice :one
@@ -618,15 +692,23 @@ func (q *Queries) SignedOutDevice(ctx context.Context, keyHash []byte) (SignedOu
 }
 
 const stillAnswering = `-- name: StillAnswering :one
+WITH took AS (
+    SELECT root.id, root.chain_id FROM runs root
+    WHERE root.id = ANY (ARRAY(SELECT t.root_run_id FROM message_asks k
+                               JOIN runs t ON t.id = k.consumed_by
+                               WHERE k.message_id = $1::uuid)
+                         || $2::uuid)
+), working AS (
+    SELECT id FROM took
+    UNION
+    SELECT c.id FROM took JOIN runs c ON c.chain_id = took.chain_id AND c.parent_run_id IS NULL
+)
 SELECT (EXISTS (SELECT 1 FROM message_asks k
                 WHERE k.message_id = $1::uuid AND k.consumed_by IS NULL)
-     OR EXISTS (SELECT 1 FROM runs root
-                WHERE root.id = ANY (ARRAY(SELECT t.root_run_id FROM message_asks k
-                                           JOIN runs t ON t.id = k.consumed_by
-                                           WHERE k.message_id = $1::uuid)
-                                     || $2::uuid)
-                  AND root.finished_at IS NULL
-                  AND NOT (root.status = 'waiting' AND root.waiting_for IN ('approval', 'question'))))::bool
+     OR EXISTS (SELECT 1 FROM working JOIN runs root ON root.id = working.id
+                WHERE root.finished_at IS NULL
+                  AND NOT (root.status = 'waiting' AND root.waiting_for IN ('approval', 'question')))
+     OR EXISTS (SELECT 1 FROM took JOIN handovers h ON h.chain_id = took.chain_id AND h.state = 'pending'))::bool
 `
 
 type StillAnsweringParams struct {
@@ -638,8 +720,10 @@ type StillAnsweringParams struct {
 // has not taken it, or is at work on it), or by a run. A run is at work
 // until it is over or stops for a person, who then has the word; one that
 // waits for room, or for its own delegates, goes on by itself. A delegate
-// that took the message is its root's work. Asked before each read of a
-// stream, so the runs are found by id, never by a scan.
+// that took the message is its root's work. One that handed its work on is
+// answered by whoever has it now, so the runs of its chain count, and a
+// hand-over on its way. Asked before each read of a stream, so the runs are
+// found by id, never by a scan.
 func (q *Queries) StillAnswering(ctx context.Context, arg StillAnsweringParams) (bool, error) {
 	row := q.db.QueryRow(ctx, stillAnswering, arg.MessageID, arg.RunID)
 	var column_1 bool
