@@ -13,7 +13,6 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/names"
-	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
 const (
@@ -54,10 +53,10 @@ type Named struct {
 type Mentions []Named
 
 // shown is what a model reads in place of the token. The name is shown as
-// db.Shown has it, whenever it was kept: on one line, nothing in it that
+// names.Shown has it, whenever it was kept: on one line, nothing in it that
 // hides text, none when nothing of it shows.
 func (n Named) shown() string {
-	name := db.Shown(n.Name)
+	name := names.Shown(n.Name)
 	if name != "" && n.Person {
 		name += names.PersonMark
 	}
@@ -107,10 +106,10 @@ func Keep(text string, named []Named) Mentions {
 // a mention; a name holding NumberDigits digits in a row, spaces and + - .
 // between them aside, is no name at all, so "Alexander 98765 43210" does not
 // carry a number in, nor is one with an email address in it; and a name that
-// reads as "you" (db.ReadsAs: a joiner or a fullwidth letter in it changes
+// reads as "you" (names.ReadsAs: a joiner or a fullwidth letter in it changes
 // nothing) is the account's alone.
 func Plain(name string) string {
-	if db.HoldsEmail(name) {
+	if names.HoldsEmail(name) {
 		return ""
 	}
 	name = strings.Join(strings.Fields(strings.Map(func(r rune) rune {
@@ -119,7 +118,7 @@ func Plain(name string) string {
 		}
 		return r
 	}, name)), " ")
-	if db.ReadsAs(name) == "you" || holdsNumber(name) {
+	if names.ReadsAs(name) == "you" || holdsNumber(name) {
 		return ""
 	}
 	return name
@@ -127,7 +126,7 @@ func Plain(name string) string {
 
 // holdsNumber is whether s has NumberDigits digits in a row, spaces and
 // + - . between them aside, and what is drawn on or with a digit and not
-// between them: a character that shows as nothing (db.Invisible: a joiner,
+// between them: a character that shows as nothing (names.Invisible: a joiner,
 // a zero-width space) or a mark, so neither splits a number that reads whole.
 func holdsNumber(s string) bool {
 	run := 0
@@ -138,7 +137,7 @@ func holdsNumber(s string) bool {
 				return true
 			}
 		case r == ' ' || r == '+' || r == '-' || r == '.':
-		case db.Invisible(r), unicode.In(r, unicode.Mn, unicode.Me):
+		case names.Invisible(r), unicode.In(r, unicode.Mn, unicode.Me):
 		default:
 			run = 0
 		}
@@ -265,7 +264,7 @@ func Render(text string, stored []byte) string {
 // holds "@dev", as "x@dev.io" does, and a person may have an agent's name.
 func Called(stored []byte, bot uuid.UUID) string {
 	for _, n := range decode(stored) {
-		if bot != uuid.Nil && n.Bot == bot && db.Shown(n.Name) != "" {
+		if bot != uuid.Nil && n.Bot == bot && names.Shown(n.Name) != "" {
 			return n.shown()
 		}
 	}

@@ -1,10 +1,20 @@
+-- Every request of someone signed in goes through here. A name they chose is
+-- theirs until they clear it; else it follows the provider's, and a token with
+-- none, as one from another client may be, leaves it as it was.
 -- name: UpsertUser :one
-INSERT INTO users (issuer, subject, email)
-VALUES ($1, $2, $3)
+INSERT INTO users (issuer, subject, email, name)
+VALUES (sqlc.arg('issuer'), sqlc.arg('subject'), sqlc.narg('email'), sqlc.narg('name'))
 ON CONFLICT (issuer, subject) DO UPDATE
 SET email      = EXCLUDED.email,
+    name       = CASE WHEN users.name_chosen THEN users.name ELSE coalesce(EXCLUDED.name, users.name) END,
     updated_at = now()
 RETURNING *;
+
+-- What someone is called by, as they chose it, or as their sign-in gives it
+-- once they no longer choose one.
+-- name: SetUserName :execrows
+UPDATE users SET name = sqlc.narg('name'), name_chosen = sqlc.arg('chosen'), updated_at = now()
+WHERE id = sqlc.arg('id')::uuid;
 
 -- name: LockFirstUserBootstrap :exec
 -- Serialises the check-then-promote below. Without it two logins arriving

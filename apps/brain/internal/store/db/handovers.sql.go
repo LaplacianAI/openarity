@@ -435,7 +435,7 @@ type HandoverAgentNamesRow struct {
 }
 
 // The team's agents, for a name that is none of theirs as written but may be
-// one as an agent is shown it (db.AgentName).
+// one as an agent is shown it (names.AgentName).
 func (q *Queries) HandoverAgentNames(ctx context.Context, teamID uuid.UUID) ([]HandoverAgentNamesRow, error) {
 	rows, err := q.db.Query(ctx, handoverAgentNames, teamID)
 	if err != nil {
@@ -998,7 +998,7 @@ type PeopleNamedRow struct {
 
 // The accounts on this channel whose name may be read as name: the same in
 // any case, spaces and the characters that show as nothing left out. The
-// caller compares them as they are shown (db.ReadName).
+// caller compares them as they are shown (names.ReadName).
 func (q *Queries) PeopleNamed(ctx context.Context, arg PeopleNamedParams) ([]PeopleNamedRow, error) {
 	rows, err := q.db.Query(ctx, peopleNamed, arg.ChannelID, arg.Unread, arg.Name)
 	if err != nil {

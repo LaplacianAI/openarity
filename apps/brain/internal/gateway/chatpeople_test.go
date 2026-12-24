@@ -351,7 +351,7 @@ func TestANameOfSeveralWordsIsWrittenAsOneMention(t *testing.T) {
 }
 
 // A name two accounts go by is nobody's, however each is known: one who takes
-// another's name redirects nothing. One account found twice is one person, as
+// the name of someone in the chat redirects nothing. One account found twice is one person, as
 // the chat knows them.
 func TestTwoAccountsByOneNameAreNobody(t *testing.T) {
 	t.Parallel()
