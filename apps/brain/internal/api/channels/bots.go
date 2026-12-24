@@ -245,9 +245,14 @@ func (h *handler) addBot(w http.ResponseWriter, r *http.Request) {
 		arg.BotRef = &got.who.Bot
 	}
 	write := &secretWrite{provider: ch.Provider, team: ch.TeamID, channel: ch.ID, creds: got.creds, signing: true}
-	made, err := h.store.AddBot(r.Context(), arg, store.BotGuard{
-		Account: got.who.Account, Check: h.wordCheck(ch.Provider, f.word, true), After: h.keepSecret(r.Context(), write),
-	})
+	guard := store.BotGuard{Account: got.who.Account, Check: h.wordCheck(ch.Provider, f.word, true)}
+	// A bot of a chat read on its stream has no webhook and no connection to
+	// keep a secret for, as its channel has none (create).
+	keeps := !h.providers.ReadLive(ch.Provider)
+	if keeps {
+		guard.After = h.keepSecret(r.Context(), write)
+	}
+	made, err := h.store.AddBot(r.Context(), arg, guard)
 	if err != nil {
 		h.undoWrite(r.Context(), write)
 		h.botFailed(w, u, err, "the bot was not added")
@@ -256,6 +261,11 @@ func (h *handler) addBot(w http.ResponseWriter, r *http.Request) {
 
 	t := botTarget{ch.Provider, ch.TeamID, made.ID}
 	out := addedBot{botView: h.viewBot(ch, made, f.agent.Name), Warnings: got.warnings}
+	if !keeps {
+		out.Connected = true
+		api.WriteJSON(w, h.logger, http.StatusCreated, out)
+		return
+	}
 	if secret.generated {
 		out.SigningSecret = secret.value
 	}
@@ -472,7 +482,7 @@ func (h *handler) disconnectAll(ctx context.Context, gone []leaving) {
 // nil where the provider is not called by words. adding is whether a word
 // left out means none (a new bot) rather than unchanged.
 func (h *handler) wordCheck(provider string, word *string, adding bool) store.WordCheck {
-	if !h.providers.HoldsConnection(provider) || word == nil && !adding {
+	if !h.providers.CalledByWord(provider) || word == nil && !adding {
 		return nil
 	}
 	w := ""

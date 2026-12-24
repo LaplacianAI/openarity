@@ -14,8 +14,8 @@
 -- message id is unique within its channel, and a retry that arrived after a
 -- session closed would otherwise be stored twice under two sessions.
 -- name: InsertMessage :one
-INSERT INTO messages (channel_id, session_id, user_id, external_id, text, sent_at, sender_name, answer, mentions, choice)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, coalesce(sqlc.narg('mentions')::jsonb, '[]'), sqlc.narg('choice')::jsonb)
+INSERT INTO messages (channel_id, session_id, user_id, external_id, text, sent_at, sender_name, answer, mentions, choice, device_id)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, coalesce(sqlc.narg('mentions')::jsonb, '[]'), sqlc.narg('choice')::jsonb, sqlc.narg('device_id')::uuid)
 ON CONFLICT (channel_id, external_id) DO NOTHING
 RETURNING id;
 

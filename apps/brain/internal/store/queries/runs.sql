@@ -270,8 +270,8 @@ SELECT sqlc.arg('id')::uuid, p.team_id, sqlc.arg('session_id')::uuid, sqlc.arg('
        -- Never the hub's: the hub answers no channel (20261231093650).
        false, p.builder,
        sqlc.narg('message_id')::uuid,
-       -- The dashboard's answer is its stream: there is nothing to post it to.
-       p.provider <> 'dashboard',
+       -- A chat read on its stream has its answer there: nothing to post it to.
+       NOT read_live(p.provider),
        agent_transcript(sqlc.arg('session_id')::uuid,
                         CASE WHEN p.builder THEN NULL ELSE a.id END, false, p.builder),
        p.bot_id

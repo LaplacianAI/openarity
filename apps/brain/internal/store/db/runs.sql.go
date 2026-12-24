@@ -471,8 +471,8 @@ SELECT $1::uuid, p.team_id, $2::uuid, $1::uuid,
        -- Never the hub's: the hub answers no channel (20261231093650).
        false, p.builder,
        $5::uuid,
-       -- The dashboard's answer is its stream: there is nothing to post it to.
-       p.provider <> 'dashboard',
+       -- A chat read on its stream has its answer there: nothing to post it to.
+       NOT read_live(p.provider),
        agent_transcript($2::uuid,
                         CASE WHEN p.builder THEN NULL ELSE a.id END, false, p.builder),
        p.bot_id

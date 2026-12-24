@@ -44,13 +44,15 @@ func (h *handler) events(w http.ResponseWriter, r *http.Request) {
 		h.logger.WarnContext(r.Context(), "An event too long to send was passed over",
 			"session_id", session.ID, "seq", env.Seq, "error", err)
 	}
-	if err := (stream.Follower{Log: log, OnSkip: skip}).Follow(w, r, after); err != nil {
+	ctx, end := api.UntilShutdown(r.Context())
+	defer end()
+	if err := (stream.Follower{Log: log, OnSkip: skip}).Follow(w, r.WithContext(ctx), after); err != nil {
 		h.logger.ErrorContext(r.Context(), "Following a session", "session_id", session.ID, "error", err)
 	}
 }
 
 type sessionLog struct {
-	store   Store
+	store   EventReader
 	session uuid.UUID
 }
 
@@ -304,4 +306,16 @@ func (l *loggedSkips) add(session uuid.UUID, seq int64) bool {
 	}
 	l.seen[key] = struct{}{}
 	return true
+}
+
+// EventReader is what reading a conversation's stream needs of the store.
+type EventReader interface {
+	ListSessionEvents(ctx context.Context, arg db.ListSessionEventsParams) ([]db.ListSessionEventsRow, error)
+}
+
+// LogOf is a conversation as the stream of it is read, for a caller that has
+// checked who may read it: the team's app, whose devices follow their
+// person's own chat outside the guarded API (internal/api/device).
+func LogOf(s EventReader, session uuid.UUID) stream.Log {
+	return sessionLog{store: s, session: session}
 }

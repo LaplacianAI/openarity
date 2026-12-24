@@ -163,6 +163,13 @@ UPDATE handovers SET state = sqlc.arg('state')::text, run_id = sqlc.narg('run_id
                      reason = sqlc.narg('reason')::text, done_at = now()
 WHERE id = sqlc.arg('id')::uuid AND state = 'pending';
 
+-- What a run at work was handed and never read is the next run's, which begins
+-- with it (startFollowUp). unread is when each steer it left was written: a
+-- hand-over's is in the transaction that settles it, so at its done_at.
+-- name: PassHandoversOn :exec
+UPDATE handovers SET run_id = sqlc.arg('to_run')::uuid
+WHERE run_id = sqlc.arg('from_run')::uuid AND done_at = ANY (sqlc.arg('unread')::timestamptz[]);
+
 -- A run a hand-over starts: the handed agent's, in the conversation, through
 -- its bot (null where replies carry the agent), in the chain one hop on, its
 -- budget what the chain has left. The tagging run's person is its person,
