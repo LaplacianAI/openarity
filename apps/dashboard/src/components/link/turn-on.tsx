@@ -69,6 +69,7 @@ export function TurnOn({
   if (!perms.can(CHANNEL_WRITE)) {
     const url = adminLink(team.id);
     const copy = async () => {
+      setCopied(null); // said again, if it is copied again
       try {
         await navigator.clipboard.writeText(url);
         setCopied(true);

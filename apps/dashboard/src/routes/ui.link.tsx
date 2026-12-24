@@ -154,7 +154,7 @@ function LinkThis({ ask, notYou }: { ask: LinkAsk; notYou: ReactNode }) {
     return (
       <Reading
         title={`Link this ${word}`}
-        why={ask.name}
+        why={unread ? "The app is on for your team now." : ask.name}
         what="your teams"
         read={channels}
         notYou={notYou}

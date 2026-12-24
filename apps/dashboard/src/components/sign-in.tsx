@@ -1,6 +1,6 @@
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 
-import { beginLogin, pkceAvailable, wantsSomeoneElse } from "@/api/oidc";
+import { beginLogin, firstTimeHere, pkceAvailable } from "@/api/oidc";
 import { useAuthConfig } from "@/api/session";
 import { setToken } from "@/api/token";
 import { EntryFrame } from "@/components/entry-frame";
@@ -60,24 +60,6 @@ export function SignInFrame({
       {children}
     </EntryFrame>
   );
-}
-
-const AUTO_KEY = "openarity.signin.auto";
-
-/**
- * Whether sign-in may start by itself at this address: once in a tab. A
- * session the brain refuses, or a person who comes back with Back, would
- * otherwise be sent to the provider again and again.
- */
-function firstTimeHere(): boolean {
-  const here = window.location.pathname + window.location.search;
-  try {
-    if (window.sessionStorage.getItem(AUTO_KEY) === here) return false;
-    window.sessionStorage.setItem(AUTO_KEY, here);
-    return true;
-  } catch {
-    return false; // nothing to remember it by, so it waits for a press
-  }
 }
 
 function Unreachable({ message }: { message: string }) {
@@ -149,8 +131,17 @@ function Oidc({ issuer, clientId, auto }: { issuer: string; clientId: string; au
     // verifier the first one's code needs.
     if (!auto || begun.current || !pkceAvailable()) return;
     begun.current = true;
-    if (wantsSomeoneElse() || firstTimeHere()) begin();
+    if (firstTimeHere()) begin();
   }, [auto, begin]);
+
+  // Back from the provider, the browser may show this page as it was left.
+  useEffect(() => {
+    const shown = (e: PageTransitionEvent) => {
+      if (e.persisted) setGoing(false);
+    };
+    window.addEventListener("pageshow", shown);
+    return () => window.removeEventListener("pageshow", shown);
+  }, []);
 
   // Not a warning: without SubtleCrypto there is no S256 challenge, and a
   // "plain" one would make the verifier decorative. Said before the button is

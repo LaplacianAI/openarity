@@ -289,7 +289,8 @@ func newBotsUpdateCmd(opts *cli.Options) *cobra.Command {
 			"--agent gives the bot another agent to speak for; its next message is\n" +
 			"the new agent's, and a run the old one has at work finishes as it\n" +
 			"would. --trigger-word \"\" takes away the word (WhatsApp), or the name\n" +
-			"people call it by (device).\n\n" +
+			"people call it by (device): it then goes by its agent's name. Only one\n" +
+			"bot of a channel can be without.\n\n" +
 			"A new token, with --credential-stdin, is checked with the platform as\n" +
 			"a new bot's is and replaces the old; the signing secret stays unless\n" +
 			"one comes with it, from --secret-file. A token for\n" +

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 
@@ -127,4 +127,25 @@ it("asks to come back to this page, its query included", async () => {
     "/ui/sessions?channel=c1",
   );
   window.history.replaceState(null, "", "/");
+});
+
+// Chrome shows the page as it was left: with a button that says "Redirecting…"
+// for ever, and no way to sign in but to load the page again.
+it("can be pressed again when they come back from the provider", async () => {
+  const begin = vi.spyOn(oidc, "beginLogin").mockResolvedValue(undefined);
+  respond({
+    environment: "staging",
+    dev_token_accepted: false,
+    oidc: { issuer: "http://127.0.0.1:5556", client_id: "openarity" },
+  });
+  show();
+  await userEvent.click(await screen.findByRole("button", { name: "Sign in" }));
+  const going = await screen.findByRole("button", { name: "Redirecting…" });
+  // The page's own first showing says nothing of a way back.
+  fireEvent(window, new PageTransitionEvent("pageshow", { persisted: false }));
+  expect(going).toBeDisabled();
+
+  fireEvent(window, new PageTransitionEvent("pageshow", { persisted: true }));
+  await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
+  expect(begin).toHaveBeenCalledTimes(2);
 });

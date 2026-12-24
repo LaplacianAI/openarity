@@ -3,11 +3,11 @@ import {
   beginLogin,
   completeLogin,
   fetchDiscovery,
+  firstTimeHere,
   letSomeoneElseIn,
   pkceAvailable,
   redirectUri,
   refreshSession,
-  wantsSomeoneElse,
   whereLoginBegan,
 } from "./oidc";
 
@@ -127,15 +127,32 @@ describe("beginLogin", () => {
       const state = sessionStorage.getItem("openarity.pkce.state") as string;
       return completeLogin(ISSUER, "openarity", new URLSearchParams({ code: "c0de", state }));
     };
-    expect(wantsSomeoneElse()).toBe(false);
+    expect(await prompt()).toBeNull();
     letSomeoneElseIn();
-    expect(wantsSomeoneElse()).toBe(true);
     expect(await prompt()).toBe("login");
     expect(await prompt()).toBe("login");
     await expect(back({ error: "invalid_grant" }, 400)).rejects.toThrow();
     expect(await prompt()).toBe("login");
+    const refused = new URLSearchParams({ error: "access_denied" });
+    await expect(completeLogin(ISSUER, "openarity", refused)).rejects.toThrow();
+    expect(await prompt()).toBe("login");
     await back({ access_token: "at_1" });
     expect(await prompt()).toBeNull();
+  });
+
+  // Back from the provider lands on the page that sent them there.
+  it("starts by itself once in a tab, and once more for someone else", () => {
+    expect([firstTimeHere(), firstTimeHere()]).toEqual([true, false]);
+    letSomeoneElseIn();
+    expect([firstTimeHere(), firstTimeHere()]).toEqual([true, false]);
+  });
+
+  it("waits for a press where the browser keeps nothing for the tab", () => {
+    vi.spyOn(window, "sessionStorage", "get").mockImplementation(() => {
+      throw new DOMException("blocked", "SecurityError");
+    });
+    expect(firstTimeHere()).toBe(false);
+    expect(letSomeoneElseIn).not.toThrow();
   });
 });
 

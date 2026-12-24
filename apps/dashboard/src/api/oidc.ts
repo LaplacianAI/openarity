@@ -13,6 +13,7 @@ const VERIFIER_KEY = "openarity.pkce.verifier";
 const STATE_KEY = "openarity.pkce.state";
 const RETURN_KEY = "openarity.pkce.return";
 const AFRESH_KEY = "openarity.pkce.afresh";
+const AUTO_KEY = "openarity.signin.auto";
 
 /** The scopes the CLI asks for, so a token from either behaves the same. */
 const SCOPE = "openid profile email offline_access";
@@ -85,16 +86,34 @@ function dashboardOnly(at: string | null): string {
 }
 
 /**
- * Has the next sign-in be someone else's: the provider knows who was here, and
- * would let the same person in without a word. The tab remembers it until
- * somebody is in, through a reload, Back, or a sign-in that failed.
+ * Whether sign-in may start by itself at this address: once in a tab. A
+ * session the brain refuses, or a person who comes back with Back, would
+ * otherwise be sent to the provider again and again.
  */
-export function letSomeoneElseIn() {
-  sessionStorage.setItem(AFRESH_KEY, "yes");
+export function firstTimeHere(): boolean {
+  const here = window.location.pathname + window.location.search;
+  try {
+    if (sessionStorage.getItem(AUTO_KEY) === here) return false;
+    sessionStorage.setItem(AUTO_KEY, here);
+    return true;
+  } catch {
+    return false; // nothing to remember it by, so it waits for a press
+  }
 }
 
-export function wantsSomeoneElse(): boolean {
-  return sessionStorage.getItem(AFRESH_KEY) !== null;
+/**
+ * Has the next sign-in be someone else's: the provider knows who was here, and
+ * would let the same person in without a word. The tab remembers it until
+ * somebody is in, through a reload, Back, or a sign-in that failed. It may
+ * start by itself once more.
+ */
+export function letSomeoneElseIn() {
+  try {
+    sessionStorage.removeItem(AUTO_KEY);
+    sessionStorage.setItem(AFRESH_KEY, "yes");
+  } catch {
+    // Nobody can sign in here without it, but who was in must still get out.
+  }
 }
 
 /** Where the provider sends the browser back. Same origin as this page. */
@@ -126,7 +145,7 @@ export async function beginLogin(issuer: string, clientId: string, returnTo: str
     code_challenge: await challengeFor(verifier),
     code_challenge_method: "S256",
   });
-  if (wantsSomeoneElse()) params.set("prompt", "login");
+  if (sessionStorage.getItem(AFRESH_KEY)) params.set("prompt", "login");
 
   window.location.assign(`${doc.authorization_endpoint}?${params}`);
 }
