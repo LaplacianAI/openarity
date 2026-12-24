@@ -18,8 +18,9 @@ import (
 )
 
 // called is a name as a post gives it: mark is names.PersonMark or
-// names.BotMark for one written with it, which is then no agent's, and ""
-// for one that may be anyone's.
+// names.BotMark for one written with it, which is then an agent's only if its
+// team named it so, mark and all, before no new one could be; and "" for one
+// that may be anyone's.
 type called struct{ name, mark string }
 
 func calledBy(written string) called {
@@ -77,6 +78,10 @@ func (d *decider) mention(t target) string {
 
 // person is someone a name is, in the chat or with an account on its channel.
 type person struct {
+	// id is them in the chat, and userID who they were let in as: only for
+	// one known to be there.
+	id              uuid.UUID
+	userID          *uuid.UUID
 	ref, mentionRef string
 	bot, letIn      bool
 	here            membership
@@ -132,9 +137,11 @@ func chatOf(reg Registry, c db.HandoverContextRow) string {
 
 // handTo is a post's hand_to and who each is, each agent and person once by
 // whichever of its names came first: the first MaxHandTo to decide, the rest,
-// which are only mentioned, and how many names were empty.
+// which are only mentioned, and how many names were empty. One that names
+// nobody is once too, however it is spelled. Past MaxMentionNames a name is not
+// looked up: a post that lists hundreds is refused them without as many reads.
 func (r *nameReader) handTo(ctx context.Context, written []string) (hand, past []target, empty int, err error) {
-	seen, agents, people := map[string]bool{}, map[uuid.UUID]bool{}, map[string]bool{}
+	seen, agents, people, unknown := map[string]bool{}, map[uuid.UUID]bool{}, map[string]bool{}, map[string]bool{}
 	for _, w := range written {
 		t := target{called: calledBy(w)}
 		if t.name == "" {
@@ -145,6 +152,11 @@ func (r *nameReader) handTo(ctx context.Context, written []string) (hand, past [
 			continue
 		}
 		seen[t.key()] = true
+		if len(seen) > MaxMentionNames {
+			t.who = &named{}
+			past = append(past, t)
+			continue
+		}
 		if t.who, err = r.lookup(ctx, t.called); err != nil {
 			return nil, nil, 0, err
 		}
@@ -165,6 +177,11 @@ func (r *nameReader) handTo(ctx context.Context, written []string) (hand, past [
 			}
 			people[t.who.person.ref] = true
 		case nobody, manyAgents, manyPeople:
+			reads := names.ReadName(t.name) + t.mark
+			if unknown[reads] {
+				continue
+			}
+			unknown[reads] = true
 		}
 		if len(hand) < MaxHandTo {
 			hand = append(hand, t)
@@ -211,12 +228,12 @@ func (r *nameReader) lookup(ctx context.Context, c called) (*named, error) {
 
 // thePerson is who a name is of those who go by it. A name in a chat is its
 // owner's to choose, so two accounts by one name are neither, however each is
-// known: taking the name of someone in the chat redirects nothing. One known not
-// to be in it is not meant where another is, or may be, so there whoever took
-// their name is the one meant.
+// known: taking someone's name redirects nothing. One known not to be in the
+// chat is not meant where another who is let in is, or may be; a stranger there
+// under their name may have taken it.
 func thePerson(all []person) *named {
 	absent := func(p person) bool { return p.here == hereNo }
-	anyHere := slices.ContainsFunc(all, func(p person) bool { return !absent(p) })
+	anyHere := slices.ContainsFunc(all, func(p person) bool { return !absent(p) && p.letIn })
 	n := &named{}
 	for _, p := range all {
 		switch {
@@ -248,7 +265,7 @@ func (r *nameReader) peopleNamed(ctx context.Context, c called) ([]person, error
 	var out []person
 	for _, p := range r.people {
 		if (is(p.Name) || is(p.AccountName)) && (c.mark == "" || p.IsBot == (c.mark == names.BotMark)) {
-			out = append(out, person{ref: p.SenderRef, mentionRef: deref(p.MentionRef), bot: p.IsBot, letIn: p.LetIn, here: hereYes})
+			out = append(out, person{id: p.ID, userID: p.UserID, ref: p.SenderRef, mentionRef: deref(p.MentionRef), bot: p.IsBot, letIn: p.LetIn, here: hereYes})
 		}
 	}
 	if c.mark == names.BotMark {

@@ -30,6 +30,17 @@ const (
 	Team         Scope = "team"
 	Conversation Scope = "conversation"
 	User         Scope = "user"
+	// About is what is known of one person or bot in one chat: used in that
+	// chat alone, in the list of who is there.
+	About Scope = "about"
+)
+
+// MaxAbout is the most memories kept of one person in one chat, and
+// MaxAboutChars the longest of them: each is a phrase beside a name, and one
+// that did not fit there would be cut to say something else.
+const (
+	MaxAbout      = 20
+	MaxAboutChars = 200
 )
 
 // Status is where a memory is in its chain.
@@ -47,6 +58,29 @@ const WriteAction = "memory:write"
 // MayNotKeep is why someone without WriteAction keeps no memory of their own
 // when an agent asks for one.
 const MayNotKeep = "this person may not keep memories of their own (" + WriteAction + ")"
+
+// OnlyOfThemselves is why someone without WriteAction teaches an agent nothing
+// about another person in the chat.
+const OnlyOfThemselves = "this person may say only what they do themselves, not what someone else does (" + WriteAction + ")"
+
+// Members reads what a member of a team may do.
+type Members interface {
+	MemberMay(ctx context.Context, arg db.MemberMayParams) (bool, error)
+}
+
+// MaySay is whether by may teach agents what of does, of being the account
+// that person is, nil for one with none: someone who may keep memories, of
+// anyone; anyone else, of themselves alone (OnlyOfThemselves).
+func MaySay(ctx context.Context, r Members, team, by uuid.UUID, of *uuid.UUID) (bool, error) {
+	if of != nil && *of == by {
+		return true, nil
+	}
+	may, err := r.MemberMay(ctx, db.MemberMayParams{TeamID: team, UserID: by, Action: WriteAction})
+	if err != nil {
+		return false, fmt.Errorf("reading whether they may teach the team's agents: %w", err)
+	}
+	return may, nil
+}
 
 // HasModel is whether a model setting names one to call: a name and the
 // tokens it may write.
@@ -74,7 +108,7 @@ func ByHand(by uuid.UUID) Origin { return Origin{By: by, Source: SourcePerson} }
 // ParseScope reads a scope from outside.
 func ParseScope(s string) (Scope, bool) {
 	switch sc := Scope(s); sc {
-	case Agent, Team, Conversation, User:
+	case Agent, Team, Conversation, User, About:
 		return sc, true
 	default:
 		return "", false
@@ -82,12 +116,14 @@ func ParseScope(s string) (Scope, bool) {
 }
 
 // Owner is the one a memory belongs to: the team, or an agent, a group
-// conversation or a person in it, by its scope.
+// conversation, a person in the team, or someone in one of its chats
+// (chat_people), by its scope.
 type Owner struct {
 	Scope     Scope
 	AgentID   uuid.UUID
 	SessionID uuid.UUID
 	UserID    uuid.UUID
+	PersonID  uuid.UUID
 }
 
 // OwnerOf is the owner a stored memory names.
@@ -102,22 +138,30 @@ func OwnerOf(m db.Memory) Owner {
 	if m.UserID != nil {
 		o.UserID = *m.UserID
 	}
+	if m.PersonID != nil {
+		o.PersonID = *m.PersonID
+	}
 	return o
 }
 
+// OwnerIDs are an owner's columns, by name so that no two can be swapped.
+type OwnerIDs struct{ Agent, Session, User, Person *uuid.UUID }
+
 // IDs are the owner's columns: the one its scope uses, the rest null.
-func (o Owner) IDs() (agent, session, user *uuid.UUID) {
+func (o Owner) IDs() OwnerIDs {
 	switch o.Scope {
 	case Agent:
-		return &o.AgentID, nil, nil
+		return OwnerIDs{Agent: &o.AgentID}
 	case Conversation:
-		return nil, &o.SessionID, nil
+		return OwnerIDs{Session: &o.SessionID}
 	case User:
-		return nil, nil, &o.UserID
+		return OwnerIDs{User: &o.UserID}
+	case About:
+		return OwnerIDs{Person: &o.PersonID}
 	case Team:
-		return nil, nil, nil
+		return OwnerIDs{}
 	default:
-		return nil, nil, nil
+		return OwnerIDs{}
 	}
 }
 
@@ -254,7 +298,7 @@ func (s *Service) AddIn(ctx context.Context, q *db.Queries, team uuid.UUID, o Ow
 	if err := ownerIn(ctx, q, team, o); err != nil {
 		return db.Memory{}, err
 	}
-	text, until, err := s.check(set, d)
+	text, until, err := s.check(set, o.Scope, d)
 	if err != nil {
 		return db.Memory{}, err
 	}
@@ -293,7 +337,13 @@ func (s *Service) EditIn(ctx context.Context, q *db.Queries, team, id uuid.UUID,
 	if err := writable(set, o.Scope); err != nil {
 		return db.Memory{}, err
 	}
-	text, until, err := s.check(set, d)
+	if o.Scope == About {
+		// Of one who left, nothing more is written: it is on its way out.
+		if err := ownerIn(ctx, q, team, o); err != nil {
+			return db.Memory{}, err
+		}
+	}
+	text, until, err := s.check(set, o.Scope, d)
 	if err != nil {
 		return db.Memory{}, err
 	}
@@ -452,8 +502,8 @@ func Today(now time.Time) pgtype.Date {
 // check holds a draft to the team's rules, and answers the text and date to
 // keep. A text with anything a person would not see in it is refused rather
 // than cleaned, so what a person reads is what the model reads.
-func (s *Service) check(set Settings, d Draft) (string, pgtype.Date, error) {
-	text, err := CheckText(d.Text, set.MaxChars)
+func (s *Service) check(set Settings, scope Scope, d Draft) (string, pgtype.Date, error) {
+	text, err := CheckText(d.Text, LongestOf(scope, set.MaxChars))
 	if err != nil {
 		return "", pgtype.Date{}, err
 	}
@@ -466,6 +516,15 @@ func (s *Service) check(set Settings, d Draft) (string, pgtype.Date, error) {
 		return "", pgtype.Date{}, refuse(Invalid, "valid_until %s has passed", until.Format(time.DateOnly))
 	}
 	return text, pgtype.Date{Time: until, Valid: true}, nil
+}
+
+// LongestOf is the most characters a scope's memory has, in a team whose own
+// most is maxChars.
+func LongestOf(scope Scope, maxChars int) int {
+	if scope == About {
+		return min(maxChars, MaxAboutChars)
+	}
+	return maxChars
 }
 
 // CheckText is a memory's text as it is kept, or why it cannot be: some
@@ -498,17 +557,23 @@ const MaxChars = 2000
 // lock is the one lock() took already, for a write to an existing memory;
 // taken twice in a transaction, it is held once.
 func (s *Service) fits(ctx context.Context, q *db.Queries, team uuid.UUID, o Owner, set Settings, always bool, text string, leaving []uuid.UUID) error {
-	agent, session, user := o.IDs()
-	err := q.LockMemoryOwner(ctx, db.LockMemoryOwnerParams{TeamID: team, Scope: string(o.Scope), AgentID: agent, SessionID: session, UserID: user})
+	if o.Scope == About && always {
+		return refuse(Invalid, "what is known of someone is in the list of who is in their chat, so it is never always")
+	}
+	ids := o.IDs()
+	err := q.LockMemoryOwner(ctx, db.LockMemoryOwnerParams{TeamID: team, Scope: string(o.Scope), AgentID: ids.Agent, SessionID: ids.Session, UserID: ids.User, PersonID: ids.Person})
 	if err != nil {
 		return fmt.Errorf("locking the memories: %w", err)
 	}
 	use, err := q.OwnerMemoryUse(ctx, db.OwnerMemoryUseParams{
-		TeamID: team, Scope: string(o.Scope), AgentID: agent, SessionID: session, UserID: user,
+		TeamID: team, Scope: string(o.Scope), AgentID: ids.Agent, SessionID: ids.Session, UserID: ids.User, PersonID: ids.Person,
 		Today: Today(s.now()), Leaving: append([]uuid.UUID{}, leaving...),
 	})
 	if err != nil {
 		return fmt.Errorf("counting the memories: %w", err)
+	}
+	if o.Scope == About && int(use.Active)+1 > MaxAbout {
+		return refuse(Limit, "%d things are known of this person here already, the most kept; drop one first", use.Active)
 	}
 	if int(use.Active)+1 > set.MaxPerOwner {
 		return refuse(Limit, "this %s already has %d memories, the team's most; drop one first", o.Scope, use.Active)
@@ -592,9 +657,31 @@ func ownerIn(ctx context.Context, q *db.Queries, team uuid.UUID, o Owner) error 
 			return fmt.Errorf("reading the member: %w", err)
 		}
 		return nil
+	case About:
+		gone, err := holdPerson(ctx, q, team, o.PersonID)
+		if err != nil {
+			return err
+		}
+		if gone {
+			return refuse(Conflict, "they left the chat, so nothing more is kept of them there")
+		}
+		return nil
 	default:
-		return refuse(Invalid, "scope must be agent, team, conversation or user")
+		return refuse(Invalid, "scope must be agent, team, conversation, user or about")
 	}
+}
+
+// holdPerson holds someone in one of the team's chats, so they are not deleted
+// while a memory of them is written, and says whether they left it.
+func holdPerson(ctx context.Context, q *db.Queries, team, id uuid.UUID) (gone bool, err error) {
+	gone, err = q.HoldChatPerson(ctx, db.HoldChatPersonParams{ID: id, TeamID: team})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, refuse(NotFound, "no one in the team's chats has that id")
+	}
+	if err != nil {
+		return false, fmt.Errorf("holding who the memory is about: %w", err)
+	}
+	return gone, nil
 }
 
 // DirectKind is whether a session of this kind is one person's own
@@ -631,8 +718,8 @@ func lock(ctx context.Context, q *db.Queries, team, id uuid.UUID) (db.Memory, er
 }
 
 // HoldOwner takes an owner's locks, until the transaction ends, in the one
-// order every write of a memory takes them: a person's membership, then the
-// owner's memories, then (the caller's) a memory's row. A write that took
+// order every write of a memory takes them: a person's membership, or who in
+// a chat it is about, then the owner's memories, then (the caller's) a memory's row. A write that took
 // them another way would deadlock with one that did not. The membership is
 // held so a removal that forgets the person cannot pass a write of their
 // memory; a person not in the team is refused NotFound.
@@ -642,8 +729,13 @@ func HoldOwner(ctx context.Context, q *db.Queries, team uuid.UUID, o Owner) erro
 			return err
 		}
 	}
-	agent, session, user := o.IDs()
-	err := q.LockMemoryOwner(ctx, db.LockMemoryOwnerParams{TeamID: team, Scope: string(o.Scope), AgentID: agent, SessionID: session, UserID: user})
+	if o.Scope == About {
+		if _, err := holdPerson(ctx, q, team, o.PersonID); err != nil {
+			return err
+		}
+	}
+	ids := o.IDs()
+	err := q.LockMemoryOwner(ctx, db.LockMemoryOwnerParams{TeamID: team, Scope: string(o.Scope), AgentID: ids.Agent, SessionID: ids.Session, UserID: ids.User, PersonID: ids.Person})
 	if err != nil {
 		return fmt.Errorf("locking the memories: %w", err)
 	}
@@ -651,9 +743,9 @@ func HoldOwner(ctx context.Context, q *db.Queries, team uuid.UUID, o Owner) erro
 }
 
 func insert(ctx context.Context, q *db.Queries, team uuid.UUID, o Owner, text string, always bool, until pgtype.Date, replaces *uuid.UUID, from Origin) (db.Memory, error) {
-	agent, session, user := o.IDs()
+	ids := o.IDs()
 	m, err := q.InsertMemory(ctx, db.InsertMemoryParams{
-		TeamID: team, Scope: string(o.Scope), AgentID: agent, SessionID: session, UserID: user,
+		TeamID: team, Scope: string(o.Scope), AgentID: ids.Agent, SessionID: ids.Session, UserID: ids.User, PersonID: ids.Person,
 		Text: text, Always: always, ValidUntil: until, Replaces: replaces,
 		Source: from.Source, FromRunID: from.FromRun, CreatedBy: &from.By,
 	})

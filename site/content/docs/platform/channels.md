@@ -800,8 +800,8 @@ ledger Sent reminders for all 4 Globex invoices.
 
 An agent is told who is in the chat after the first message it
 reads there, and again when that changes or the conversation is compacted;
-when there is nobody to call on any more, it is told that once. The list is
-the people in the chat ([below](#calling-on-a-person)) and the agents with
+when there is nobody to call on any more, it is told that once, and again after
+each compaction. The list is the people in the chat ([below](#calling-on-a-person)) and the agents with
 a bot on the channel, or any of the team's on the dashboard, each with its
 description. So say in an agent's description what it does, as that is what
 the others choose by. Ten are named at most, a description up to 200
@@ -877,23 +877,30 @@ It is told when one may not come:
   chat, so they are mentioned and may not be told;
 - it is another company's bot, whose answers are not read yet.
 
+Beside each name the agent reads their job title, where the platform gives one,
+and what agents [learned of them](memory.md#what-an-agent-learns-of-the-people-in-a-chat)
+in this chat.
+
 A name that two accounts go by calls on neither, so nobody in the chat loses
 their questions to someone who takes their name. An account known not to be in
-the chat does not count when another of its name is: there, whoever goes by the
-name is the one called. An agent of the team wins over a person of its name, unless the
+the chat does not count when someone let in who is there has its name: that one
+is called. A stranger there under its name is not. A name that more than one
+agent is shown as hands over to none of them, and the agent is told to have one
+renamed. An agent of the team wins over a person of its name, unless the
 agent writes the name as the list has it, `Ledger (person)`. `@channel`, `@here`
 and `@everyone` never notify anyone.
 
 In a group or a thread the agent is told who wrote each message, by the name the
 platform sends, else the one this chat has for them, else their account's, and a
 Slack mention reads as `@Priya` rather than an id. Someone with none of these is
-"someone": an email, a number or a Slack id is never used as a name, even when
-it is what the platform or their account gives for one. So it knows whether it
+"someone": an email address (`raj@acme.test`), a number or a Slack id is never
+used as a name, even when it is what the platform or their account gives for one. So it knows whether it
 was Raj who answered. A person who has an agent's name is `Ledger (person)` here
 too.
 
-An account's name is the one its owner chose with `oa whoami name`, else the one
-their sign-in gives. A provider set up without the `profile` scope gives none: see
+An account's name is the one its owner chose, with **Set your name** in the
+dashboard's account menu or `oa whoami name`, else the one their sign-in gives.
+A provider set up without the `profile` scope gives none: see
 [When the sign-in fails](../get-started/docker.md#when-the-sign-in-fails).
 
 In a Slack thread, the person asked need not name the agent back: their next

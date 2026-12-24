@@ -20,6 +20,7 @@ import (
 
 // Defines values for AddMemoryRequestScope.
 const (
+	AddMemoryRequestScopeAbout        AddMemoryRequestScope = "about"
 	AddMemoryRequestScopeAgent        AddMemoryRequestScope = "agent"
 	AddMemoryRequestScopeConversation AddMemoryRequestScope = "conversation"
 	AddMemoryRequestScopeTeam         AddMemoryRequestScope = "team"
@@ -28,6 +29,8 @@ const (
 // Valid indicates whether the value is a known member of the AddMemoryRequestScope enum.
 func (e AddMemoryRequestScope) Valid() bool {
 	switch e {
+	case AddMemoryRequestScopeAbout:
+		return true
 	case AddMemoryRequestScopeAgent:
 		return true
 	case AddMemoryRequestScopeConversation:
@@ -1313,6 +1316,7 @@ func (e MCPServerRequestAuthKind) Valid() bool {
 
 // Defines values for MemoryScope.
 const (
+	MemoryScopeAbout        MemoryScope = "about"
 	MemoryScopeAgent        MemoryScope = "agent"
 	MemoryScopeConversation MemoryScope = "conversation"
 	MemoryScopeTeam         MemoryScope = "team"
@@ -1322,6 +1326,8 @@ const (
 // Valid indicates whether the value is a known member of the MemoryScope enum.
 func (e MemoryScope) Valid() bool {
 	switch e {
+	case MemoryScopeAbout:
+		return true
 	case MemoryScopeAgent:
 		return true
 	case MemoryScopeConversation:
@@ -2111,6 +2117,7 @@ func (e ListDevicesParamsStatus) Valid() bool {
 
 // Defines values for ListMemoriesParamsScope.
 const (
+	ListMemoriesParamsScopeAbout        ListMemoriesParamsScope = "about"
 	ListMemoriesParamsScopeAgent        ListMemoriesParamsScope = "agent"
 	ListMemoriesParamsScopeConversation ListMemoriesParamsScope = "conversation"
 	ListMemoriesParamsScopeTeam         ListMemoriesParamsScope = "team"
@@ -2119,6 +2126,8 @@ const (
 // Valid indicates whether the value is a known member of the ListMemoriesParamsScope enum.
 func (e ListMemoriesParamsScope) Valid() bool {
 	switch e {
+	case ListMemoriesParamsScopeAbout:
+		return true
 	case ListMemoriesParamsScopeAgent:
 		return true
 	case ListMemoriesParamsScopeConversation:
@@ -2288,9 +2297,12 @@ type AddMemberRequest struct {
 // AddMemoryRequest defines model for AddMemoryRequest.
 type AddMemoryRequest struct {
 	// AgentID For an agent's memory, and only then.
-	AgentID *openapi_types.UUID   `json:"agent_id,omitempty" yaml:"agent_id,omitempty"`
-	Always  *bool                 `json:"always,omitempty" yaml:"always,omitempty"`
-	Scope   AddMemoryRequestScope `json:"scope" yaml:"scope"`
+	AgentID *openapi_types.UUID `json:"agent_id,omitempty" yaml:"agent_id,omitempty"`
+	Always  *bool               `json:"always,omitempty" yaml:"always,omitempty"`
+
+	// PersonID For a memory about someone in a chat, and only then.
+	PersonID *openapi_types.UUID   `json:"person_id,omitempty" yaml:"person_id,omitempty"`
+	Scope    AddMemoryRequestScope `json:"scope" yaml:"scope"`
 
 	// SessionID For a group conversation's memory, and only then.
 	SessionID  *openapi_types.UUID `json:"session_id,omitempty" yaml:"session_id,omitempty"`
@@ -4830,6 +4842,9 @@ type Membership struct {
 
 // Memory defines model for Memory.
 type Memory struct {
+	// About Who a memory is about, and where. Only in a list of memories about
+	// people.
+	About   *MemoryAbout        `json:"about,omitempty" yaml:"about,omitempty"`
 	AgentID *openapi_types.UUID `json:"agent_id,omitempty" yaml:"agent_id,omitempty"`
 
 	// Always In every prompt of its owner's runs, rather than only found by search.
@@ -4842,6 +4857,9 @@ type Memory struct {
 	// Ended Past its valid_until.
 	Ended bool               `json:"ended" yaml:"ended"`
 	ID    openapi_types.UUID `json:"id" yaml:"id"`
+
+	// PersonID Who it is about, in one chat, for a memory about someone.
+	PersonID *openapi_types.UUID `json:"person_id,omitempty" yaml:"person_id,omitempty"`
 
 	// Replaces The memory this one replaced.
 	Replaces *openapi_types.UUID `json:"replaces,omitempty" yaml:"replaces,omitempty"`
@@ -4865,6 +4883,33 @@ type MemoryScope string
 
 // MemorySource defines model for Memory.Source.
 type MemorySource string
+
+// MemoryAbout Who a memory is about, and where. Only in a list of memories about
+// people.
+type MemoryAbout struct {
+	// Bot Another company's bot, rather than a person
+	Bot       bool               `json:"bot" yaml:"bot"`
+	Channel   string             `json:"channel" yaml:"channel"`
+	ChannelID openapi_types.UUID `json:"channel_id" yaml:"channel_id"`
+
+	// Chat The chat, as its platform names it to a program, such as a Slack channel's id.
+	Chat   string             `json:"chat" yaml:"chat"`
+	ChatID openapi_types.UUID `json:"chat_id" yaml:"chat_id"`
+
+	// LearnedBy The agent that asked to keep it; null for one written by hand.
+	LearnedBy *string `json:"learned_by,omitempty" yaml:"learned_by,omitempty"`
+
+	// LearnedIn The conversation it was said in.
+	LearnedIn *openapi_types.UUID `json:"learned_in,omitempty" yaml:"learned_in,omitempty"`
+
+	// Person The name they go by in the chat; empty for none.
+	Person   string `json:"person" yaml:"person"`
+	Provider string `json:"provider" yaml:"provider"`
+
+	// SaidBy Who said it to an agent, or wrote it by hand: their name, else
+	// their email; empty when neither is known.
+	SaidBy string `json:"said_by" yaml:"said_by"`
+}
 
 // MemoryPage defines model for MemoryPage.
 type MemoryPage struct {
@@ -7305,13 +7350,17 @@ type ListMemoriesParams struct {
 	// search goes on within the same search.
 	Q *Query `form:"q,omitempty" json:"q,omitempty" yaml:"q,omitempty"`
 
-	// Scope team, agent or conversation; inferred from `agent` or `session` when left out.
+	// Scope team, agent, conversation or about; inferred from `agent`, `session` or `about` when left out.
 	Scope *ListMemoriesParamsScope `form:"scope,omitempty" json:"scope,omitempty" yaml:"scope,omitempty"`
 	Agent *openapi_types.UUID      `form:"agent,omitempty" json:"agent,omitempty" yaml:"agent,omitempty"`
 
 	// Session The group conversation.
 	Session *openapi_types.UUID `form:"session,omitempty" json:"session,omitempty" yaml:"session,omitempty"`
-	Status  *[]MemoryStatus     `form:"status,omitempty" json:"status,omitempty" yaml:"status,omitempty"`
+
+	// About Someone in one of the team's chats: the `person_id` of a memory
+	// about them. Not with `agent` or `session`.
+	About  *openapi_types.UUID `form:"about,omitempty" json:"about,omitempty" yaml:"about,omitempty"`
+	Status *[]MemoryStatus     `form:"status,omitempty" json:"status,omitempty" yaml:"status,omitempty"`
 }
 
 // ListMemoriesParamsScope defines parameters for ListMemories.
@@ -9633,7 +9682,14 @@ type ClientInterface interface {
 	// Requires `memory:read` in this team. The team's memories, or an
 	// agent's (`agent`), or a group conversation's (`session`), which also
 	// requires `session:read_all`. Newest first; active only unless
-	// `status` asks for others. A person's own memory is never listed
+	// `status` asks for others.
+	//
+	// `scope=about` is what agents learned of people and other bots in the
+	// team's chats, everyone's; `about` narrows it to one account, in every
+	// chat of its channel. Each carries `about`: who, where, and who said
+	// it. It requires `session:read_all`, as it says what was said there.
+	//
+	// A person's own memory is never listed
 	// here, for anyone: it is under `/me/memories`.
 	//
 	// Corresponds with GET /teams/{id}/memories (the `ListMemories` operationId).
@@ -9642,7 +9698,11 @@ type ClientInterface interface {
 	// AddMemoryWithBody Add a memory
 	//
 	// Every scope requires `memory:write`; an agent's also `agent:write`,
-	// and a group conversation's also `session:read_all`. The text is at most the
+	// and a group conversation's, or one about someone in a chat, also
+	// `session:read_all`. One about someone is used in that chat alone, is
+	// never `always`, and at most 20 of 200 characters are kept of one person
+	// there; what a person writes, no agent changes. Nothing is written of
+	// someone who left the chat. The text is at most the
 	// team's `memory_max_chars`, and any control or invisible character
 	// refuses it. Marked `always`, it goes in every prompt of its owner's
 	// runs, within the team's `memory_always_bytes`.
@@ -9655,7 +9715,11 @@ type ClientInterface interface {
 	// AddMemory Add a memory
 	//
 	// Every scope requires `memory:write`; an agent's also `agent:write`,
-	// and a group conversation's also `session:read_all`. The text is at most the
+	// and a group conversation's, or one about someone in a chat, also
+	// `session:read_all`. One about someone is used in that chat alone, is
+	// never `always`, and at most 20 of 200 characters are kept of one person
+	// there; what a person writes, no agent changes. Nothing is written of
+	// someone who left the chat. The text is at most the
 	// team's `memory_max_chars`, and any control or invisible character
 	// refuses it. Marked `always`, it goes in every prompt of its owner's
 	// runs, within the team's `memory_always_bytes`.
@@ -9674,7 +9738,7 @@ type ClientInterface interface {
 
 	// GetMemory Read a memory
 	//
-	// Requires `memory:read`, and `session:read_all` for a conversation's. A person's own is not found here.
+	// Requires `memory:read`, and `session:read_all` for a conversation's or one about someone. A person's own is not found here.
 	//
 	// Corresponds with GET /teams/{id}/memories/{memoryID} (the `GetMemory` operationId).
 	GetMemory(ctx context.Context, id TeamID, memoryID openapi_types.UUID, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -13991,7 +14055,14 @@ func (c *Client) UpdateTeamMember(ctx context.Context, id TeamID, userID openapi
 // Requires `memory:read` in this team. The team's memories, or an
 // agent's (`agent`), or a group conversation's (`session`), which also
 // requires `session:read_all`. Newest first; active only unless
-// `status` asks for others. A person's own memory is never listed
+// `status` asks for others.
+//
+// `scope=about` is what agents learned of people and other bots in the
+// team's chats, everyone's; `about` narrows it to one account, in every
+// chat of its channel. Each carries `about`: who, where, and who said
+// it. It requires `session:read_all`, as it says what was said there.
+//
+// A person's own memory is never listed
 // here, for anyone: it is under `/me/memories`.
 //
 // Corresponds with GET /teams/{id}/memories (the `ListMemories` operationId).
@@ -14010,7 +14081,11 @@ func (c *Client) ListMemories(ctx context.Context, id TeamID, params *ListMemori
 // AddMemoryWithBody Add a memory
 //
 // Every scope requires `memory:write`; an agent's also `agent:write`,
-// and a group conversation's also `session:read_all`. The text is at most the
+// and a group conversation's, or one about someone in a chat, also
+// `session:read_all`. One about someone is used in that chat alone, is
+// never `always`, and at most 20 of 200 characters are kept of one person
+// there; what a person writes, no agent changes. Nothing is written of
+// someone who left the chat. The text is at most the
 // team's `memory_max_chars`, and any control or invisible character
 // refuses it. Marked `always`, it goes in every prompt of its owner's
 // runs, within the team's `memory_always_bytes`.
@@ -14033,7 +14108,11 @@ func (c *Client) AddMemoryWithBody(ctx context.Context, id TeamID, contentType s
 // AddMemory Add a memory
 //
 // Every scope requires `memory:write`; an agent's also `agent:write`,
-// and a group conversation's also `session:read_all`. The text is at most the
+// and a group conversation's, or one about someone in a chat, also
+// `session:read_all`. One about someone is used in that chat alone, is
+// never `always`, and at most 20 of 200 characters are kept of one person
+// there; what a person writes, no agent changes. Nothing is written of
+// someone who left the chat. The text is at most the
 // team's `memory_max_chars`, and any control or invisible character
 // refuses it. Marked `always`, it goes in every prompt of its owner's
 // runs, within the team's `memory_always_bytes`.
@@ -14072,7 +14151,7 @@ func (c *Client) DropMemory(ctx context.Context, id TeamID, memoryID openapi_typ
 
 // GetMemory Read a memory
 //
-// Requires `memory:read`, and `session:read_all` for a conversation's. A person's own is not found here.
+// Requires `memory:read`, and `session:read_all` for a conversation's or one about someone. A person's own is not found here.
 //
 // Corresponds with GET /teams/{id}/memories/{memoryID} (the `GetMemory` operationId).
 func (c *Client) GetMemory(ctx context.Context, id TeamID, memoryID openapi_types.UUID, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -20749,6 +20828,18 @@ func NewListMemoriesRequest(server string, id TeamID, params *ListMemoriesParams
 
 		}
 
+		if params.About != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "about", *params.About, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: "uuid"}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
 		if params.Status != nil {
 
 			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "status", *params.Status, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "array", Format: ""}); err != nil {
@@ -26607,7 +26698,14 @@ type ClientWithResponsesInterface interface {
 	// Requires `memory:read` in this team. The team's memories, or an
 	// agent's (`agent`), or a group conversation's (`session`), which also
 	// requires `session:read_all`. Newest first; active only unless
-	// `status` asks for others. A person's own memory is never listed
+	// `status` asks for others.
+	//
+	// `scope=about` is what agents learned of people and other bots in the
+	// team's chats, everyone's; `about` narrows it to one account, in every
+	// chat of its channel. Each carries `about`: who, where, and who said
+	// it. It requires `session:read_all`, as it says what was said there.
+	//
+	// A person's own memory is never listed
 	// here, for anyone: it is under `/me/memories`.
 	//
 	// Returns a wrapper object for the known response body format(s).
@@ -26618,7 +26716,11 @@ type ClientWithResponsesInterface interface {
 	// AddMemoryWithBodyWithResponse Add a memory
 	//
 	// Every scope requires `memory:write`; an agent's also `agent:write`,
-	// and a group conversation's also `session:read_all`. The text is at most the
+	// and a group conversation's, or one about someone in a chat, also
+	// `session:read_all`. One about someone is used in that chat alone, is
+	// never `always`, and at most 20 of 200 characters are kept of one person
+	// there; what a person writes, no agent changes. Nothing is written of
+	// someone who left the chat. The text is at most the
 	// team's `memory_max_chars`, and any control or invisible character
 	// refuses it. Marked `always`, it goes in every prompt of its owner's
 	// runs, within the team's `memory_always_bytes`.
@@ -26631,7 +26733,11 @@ type ClientWithResponsesInterface interface {
 	// AddMemoryWithResponse Add a memory
 	//
 	// Every scope requires `memory:write`; an agent's also `agent:write`,
-	// and a group conversation's also `session:read_all`. The text is at most the
+	// and a group conversation's, or one about someone in a chat, also
+	// `session:read_all`. One about someone is used in that chat alone, is
+	// never `always`, and at most 20 of 200 characters are kept of one person
+	// there; what a person writes, no agent changes. Nothing is written of
+	// someone who left the chat. The text is at most the
 	// team's `memory_max_chars`, and any control or invisible character
 	// refuses it. Marked `always`, it goes in every prompt of its owner's
 	// runs, within the team's `memory_always_bytes`.
@@ -26652,7 +26758,7 @@ type ClientWithResponsesInterface interface {
 
 	// GetMemoryWithResponse Read a memory
 	//
-	// Requires `memory:read`, and `session:read_all` for a conversation's. A person's own is not found here.
+	// Requires `memory:read`, and `session:read_all` for a conversation's or one about someone. A person's own is not found here.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -38045,7 +38151,14 @@ func (c *ClientWithResponses) UpdateTeamMemberWithResponse(ctx context.Context, 
 // Requires `memory:read` in this team. The team's memories, or an
 // agent's (`agent`), or a group conversation's (`session`), which also
 // requires `session:read_all`. Newest first; active only unless
-// `status` asks for others. A person's own memory is never listed
+// `status` asks for others.
+//
+// `scope=about` is what agents learned of people and other bots in the
+// team's chats, everyone's; `about` narrows it to one account, in every
+// chat of its channel. Each carries `about`: who, where, and who said
+// it. It requires `session:read_all`, as it says what was said there.
+//
+// A person's own memory is never listed
 // here, for anyone: it is under `/me/memories`.
 //
 // Returns a wrapper object for the known response body format(s).
@@ -38062,7 +38175,11 @@ func (c *ClientWithResponses) ListMemoriesWithResponse(ctx context.Context, id T
 // AddMemoryWithBodyWithResponse Add a memory
 //
 // Every scope requires `memory:write`; an agent's also `agent:write`,
-// and a group conversation's also `session:read_all`. The text is at most the
+// and a group conversation's, or one about someone in a chat, also
+// `session:read_all`. One about someone is used in that chat alone, is
+// never `always`, and at most 20 of 200 characters are kept of one person
+// there; what a person writes, no agent changes. Nothing is written of
+// someone who left the chat. The text is at most the
 // team's `memory_max_chars`, and any control or invisible character
 // refuses it. Marked `always`, it goes in every prompt of its owner's
 // runs, within the team's `memory_always_bytes`.
@@ -38081,7 +38198,11 @@ func (c *ClientWithResponses) AddMemoryWithBodyWithResponse(ctx context.Context,
 // AddMemoryWithResponse Add a memory
 //
 // Every scope requires `memory:write`; an agent's also `agent:write`,
-// and a group conversation's also `session:read_all`. The text is at most the
+// and a group conversation's, or one about someone in a chat, also
+// `session:read_all`. One about someone is used in that chat alone, is
+// never `always`, and at most 20 of 200 characters are kept of one person
+// there; what a person writes, no agent changes. Nothing is written of
+// someone who left the chat. The text is at most the
 // team's `memory_max_chars`, and any control or invisible character
 // refuses it. Marked `always`, it goes in every prompt of its owner's
 // runs, within the team's `memory_always_bytes`.
@@ -38114,7 +38235,7 @@ func (c *ClientWithResponses) DropMemoryWithResponse(ctx context.Context, id Tea
 
 // GetMemoryWithResponse Read a memory
 //
-// Requires `memory:read`, and `session:read_all` for a conversation's. A person's own is not found here.
+// Requires `memory:read`, and `session:read_all` for a conversation's or one about someone. A person's own is not found here.
 //
 // Returns a wrapper object for the known response body format(s).
 //

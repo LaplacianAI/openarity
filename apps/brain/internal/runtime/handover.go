@@ -16,11 +16,14 @@ import (
 // conversation (gateway.DecideHandovers): each name in its hand_to decided, the
 // hand-overs written for the gateway's job, and its mentions written as its
 // channel writes them. It also says who can be called on from a run where it
-// answers, by the same rules (takers.go).
+// answers, by the same rules (takers.go), and who in its chat a name is
+// (remembertool.go).
 type HandoverDecider interface {
 	DecideHandovers(ctx context.Context, runID uuid.UUID, seq int32, text string, names []string) (gateway.HandoverDecision, error)
 	Takers(ctx context.Context, runID uuid.UUID, agents, people int32) (gateway.Takers, error)
 	TakerIDs(ctx context.Context, runID uuid.UUID) ([]uuid.UUID, error)
+	WhoIs(ctx context.Context, runID uuid.UUID, name string) (gateway.Someone, string, error)
+	ChatOf(ctx context.Context, runID uuid.UUID) (channel uuid.UUID, chat string, err error)
 }
 
 // WithHandovers has a reply's hand_to handed over through h. Without it a

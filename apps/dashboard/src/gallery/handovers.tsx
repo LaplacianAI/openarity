@@ -11,6 +11,7 @@ const TEAM = "gallery-team";
 const SESSION = "s-demo";
 const people = {
   nameOf: (id: string) => (id === "user-ann" ? "ann@team.test" : null),
+  accountOf: (id: string) => (id === "user-ann" ? "ann@team.test" : null),
   me: "user-me",
 };
 

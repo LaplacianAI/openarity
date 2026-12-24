@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+
+	"github.com/LaplacianAI/openarity/apps/brain/internal/names"
 )
 
 // secretShapes are what a key, a token or a password looks like. A memory is
@@ -117,6 +119,40 @@ func tokenLike(part string) bool {
 // a symbol other than a hyphen or the punctuation that ends a clause.
 func unlikeAWord(r rune) bool {
 	return !unicode.IsLetter(r) && !strings.ContainsRune("-.,;:!?)", r)
+}
+
+// phone is what a phone number is written as: a plus and its digits, or ten
+// digits or more in groups. A date and an amount are neither.
+var (
+	phone = regexp.MustCompile(`\+\d[\d ().-]{6,}\d|\(?\b\d{2,5}\)?(?:[ .-]?\d{2,5}){2,4}\b`)
+	date  = regexp.MustCompile(`\b\d{4}-\d{2}-\d{2}\b`)
+)
+
+// ScreenAbout is Screen for what is said of someone in a chat, which also
+// holds no way to reach them: nobody approves it, so this is not left to the
+// model alone.
+func ScreenAbout(text string, maxChars int, correction bool) error {
+	if err := Screen(text, LongestOf(About, maxChars), correction); err != nil {
+		return err
+	}
+	if names.HoldsEmail(text) {
+		return refuse(Invalid, "it holds an email address, and what is known of someone holds no way to reach them")
+	}
+	for _, m := range phone.FindAllString(date.ReplaceAllString(text, " "), -1) {
+		if strings.HasPrefix(m, "+") || digitsIn(m) >= 10 {
+			return refuse(Invalid, "it holds what looks like a phone number, and what is known of someone holds no way to reach them")
+		}
+	}
+	return nil
+}
+
+func digitsIn(s string) (n int) {
+	for _, r := range s {
+		if unicode.IsDigit(r) {
+			n++
+		}
+	}
+	return n
 }
 
 // Screen holds what a run asks to remember to the rules every memory meets,

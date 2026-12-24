@@ -14,8 +14,13 @@ type view struct {
 	Scope     string     `json:"scope"`
 	AgentID   *uuid.UUID `json:"agent_id"`
 	SessionID *uuid.UUID `json:"session_id"`
-	Text      string     `json:"text"`
-	Always    bool       `json:"always"`
+	// PersonID is who in a chat it is about, for scope about alone.
+	PersonID *uuid.UUID `json:"person_id"`
+	// About is that person, and where it was learned, only in the list of
+	// what is known of people.
+	About  *about `json:"about,omitempty"`
+	Text   string `json:"text"`
+	Always bool   `json:"always"`
 	// ValidUntil is the last day it holds, as YYYY-MM-DD; null for none.
 	ValidUntil *string `json:"valid_until"`
 	// Ended is a memory past its valid-until: kept, but in no prompt.
@@ -30,12 +35,30 @@ type view struct {
 	UsedAt    *time.Time `json:"used_at"`
 }
 
+// about is who a memory is about and in which chat, and who said it: LearnedBy
+// is the agent that asked for it and LearnedIn its conversation, null for one
+// written by hand.
+type about struct {
+	Person    string     `json:"person"`
+	Bot       bool       `json:"bot"`
+	ChatID    uuid.UUID  `json:"chat_id"`
+	Chat      string     `json:"chat"`
+	ChannelID uuid.UUID  `json:"channel_id"`
+	Channel   string     `json:"channel"`
+	Provider  string     `json:"provider"`
+	SaidBy    string     `json:"said_by"`
+	LearnedBy *string    `json:"learned_by"`
+	LearnedIn *uuid.UUID `json:"learned_in"`
+}
+
 // addRequest is a memory to keep. The owner is named by its scope: an agent's
-// by agent_id, a conversation's by session_id; the team's by neither.
+// by agent_id, a conversation's by session_id, what is known of someone in a
+// chat by person_id; the team's by none.
 type addRequest struct {
 	Scope      string     `json:"scope"`
 	AgentID    *uuid.UUID `json:"agent_id"`
 	SessionID  *uuid.UUID `json:"session_id"`
+	PersonID   *uuid.UUID `json:"person_id"`
 	Text       string     `json:"text"`
 	Always     bool       `json:"always"`
 	ValidUntil *string    `json:"valid_until"`

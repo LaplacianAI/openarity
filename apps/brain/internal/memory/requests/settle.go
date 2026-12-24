@@ -16,8 +16,8 @@ import (
 )
 
 // Finish writes what sorting decided, in one transaction holding the
-// request: a person's own memory kept, any other proposed, or the request
-// marked a duplicate or refused. A request already finished, or held by
+// request: a person's own memory and what is known of someone in a chat kept,
+// any other proposed, or the request marked a duplicate or refused. A request already finished, or held by
 // another worker finishing it, is left.
 //
 // Its locks come in memory's order with the request's row after the
@@ -60,6 +60,15 @@ var afterAskerRead func()
 func (s *Sorter) finishOnce(ctx context.Context, id uuid.UUID, o Outcome) (bool, error) {
 	var finished bool
 	err := s.store.InTx(ctx, func(q *db.Queries) error {
+		if o.SaidBy != nil {
+			there, err := holdSpeaker(ctx, q, id, *o.SaidBy)
+			if err != nil {
+				return err
+			}
+			if !there {
+				o = refused("who said it is gone")
+			}
+		}
 		held, err := holdAskersMembership(ctx, q, id)
 		if err != nil {
 			return err
@@ -89,9 +98,33 @@ func (s *Sorter) finishOnce(ctx context.Context, id uuid.UUID, o Outcome) (bool,
 	return finished && err == nil, err
 }
 
+// holdSpeaker holds who said what is kept, before anything that names them is
+// written, in the order store/members.go takes a team and its people; false
+// when they are gone.
+func holdSpeaker(ctx context.Context, q *db.Queries, id, speaker uuid.UUID) (bool, error) {
+	req, err := q.GetMemoryRequest(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return true, nil // The claim finds it gone.
+	}
+	if err != nil {
+		return false, fmt.Errorf("reading the memory request: %w", err)
+	}
+	if err := q.KeyShareTeam(ctx, req.TeamID); err != nil {
+		return false, fmt.Errorf("holding the team: %w", err)
+	}
+	_, err = q.KeyShareUser(ctx, speaker)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("holding who said it: %w", err)
+	}
+	return true, nil
+}
+
 // holdAskersMembership takes the team, the person a request is for and
-// their membership, when it is for their own memory, before the request's
-// row: the order memory.ownerIn takes them in, users before the rows that
+// their membership, when it is for their own memory, or who in a chat it is
+// about, before the request's row: the order memory.ownerIn takes them in, users before the rows that
 // name them. It returns the person held, if any. A request's team and scope
 // never change, but its person does when a sender's bind carries them to
 // another user (store.CarryUser): read before the request is held, it may
@@ -108,6 +141,14 @@ func holdAskersMembership(ctx context.Context, q *db.Queries, id uuid.UUID) (*uu
 	}
 	if afterAskerRead != nil {
 		afterAskerRead()
+	}
+	if memory.Scope(req.Scope) == memory.About {
+		// Held before the request's row, as deleting them takes the two.
+		_, err := q.HoldChatPerson(ctx, db.HoldChatPersonParams{ID: *req.PersonID, TeamID: req.TeamID})
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return nil, fmt.Errorf("holding who the request is about: %w", err)
+		}
+		return nil, nil
 	}
 	if memory.Scope(req.Scope) != memory.User || req.UserID == nil {
 		return nil, nil
@@ -177,8 +218,11 @@ func (s *Sorter) settle(ctx context.Context, q *db.Queries, req db.MemoryRequest
 	// each other's.
 	if err := memory.HoldOwner(ctx, q, req.TeamID, owner); err != nil {
 		// HoldOwner is NotFound only for a person's own memory, when they
-		// are no longer in the team.
+		// are no longer in the team, and for someone in a chat deleted since.
 		if memory.KindOf(err) == memory.NotFound {
+			if owner.Scope == memory.About {
+				return refusal(personGone), nil
+			}
 			return refusal(memory.MayNotKeep), nil
 		}
 		return settled{}, err
@@ -199,7 +243,7 @@ func (s *Sorter) settle(ctx context.Context, q *db.Queries, req db.MemoryRequest
 	}
 	drop := req.Text == "" && o.Text == "" && o.Relation == relationCorrects
 	// The model wrote the text kept: it meets the rules the request met.
-	if why := screen(o.Text, int(set.MaxChars), drop); why != "" {
+	if why := screen(owner.Scope, o.Text, int(set.MaxChars), drop); why != "" {
 		return refusal(why), nil
 	}
 	until, err := ends(o.ValidUntil, st.day)
@@ -215,13 +259,17 @@ func (s *Sorter) settle(ctx context.Context, q *db.Queries, req db.MemoryRequest
 	}
 
 	draft := memory.Draft{Text: o.Text, Always: req.Always, ValidUntil: until}
-	if owner.Scope == memory.User {
-		may, err := mayKeep(ctx, st.q, st.req.TeamID, st.owner.UserID)
-		if err != nil {
-			return settled{}, err
-		}
-		if !may {
-			return refusal(memory.MayNotKeep), nil
+	switch why, err := mayAsk(ctx, st.q, req); {
+	case err != nil:
+		return settled{}, err
+	case why != "":
+		return refusal(why), nil
+	}
+	by := req.UserID
+	if owner.Scope == memory.About {
+		by = o.SaidBy
+		if why, err := mayTell(ctx, st, by, target); err != nil || why != "" {
+			return refusal(why), err
 		}
 	}
 	if target == nil {
@@ -229,10 +277,47 @@ func (s *Sorter) settle(ctx context.Context, q *db.Queries, req db.MemoryRequest
 			return same, err
 		}
 	}
-	if owner.Scope == memory.User {
-		return s.keep(ctx, st, draft, target)
+	if keepsUnasked(owner.Scope) {
+		return s.keep(ctx, st, draft, target, *by)
 	}
 	return s.propose(ctx, st, o.Reason, draft, target)
+}
+
+// mayTell is why what by said of someone may not be kept, or "": they may
+// speak only of themselves, or it changes what is not theirs to: a line a
+// person wrote, or, for one who speaks only of themselves, one someone else said.
+func mayTell(ctx context.Context, st settling, by *uuid.UUID, target *db.Memory) (string, error) {
+	if by == nil {
+		return "nobody in the conversation said it", nil
+	}
+	p, found, err := personOf(ctx, st.q, st.req)
+	if err != nil {
+		return "", err
+	}
+	if !found {
+		return personGone, nil
+	}
+	may, err := memory.MaySay(ctx, st.q, st.req.TeamID, *by, p.UserID)
+	if err != nil {
+		return "", err
+	}
+	if !may {
+		return memory.OnlyOfThemselves, nil
+	}
+	if target == nil {
+		return "", nil
+	}
+	if target.Source == memory.SourcePerson {
+		return "a person wrote what it changes, so that stays", nil
+	}
+	ofAnyone, err := memory.MaySay(ctx, st.q, st.req.TeamID, *by, nil)
+	if err != nil {
+		return "", err
+	}
+	if !ofAnyone && (target.CreatedBy == nil || *target.CreatedBy != *by) {
+		return "someone else said what it changes, and this person may change only what they said", nil
+	}
+	return "", nil
 }
 
 const waitingReason = "the same is waiting for approval"
@@ -349,11 +434,13 @@ func ends(day, held string) (*time.Time, error) {
 	return &t, nil
 }
 
-// keep writes a person's own memory, which they asked for themselves: a new
-// one, one replacing another, or one deleted that was wrong.
-func (s *Sorter) keep(ctx context.Context, st settling, d memory.Draft, target *db.Memory) (settled, error) {
+// keep writes a person's own memory, which they asked for themselves, or what
+// one said of someone in the chat: a new one, one replacing another, or one
+// that was wrong, deleted when it is the person's own and dropped when not. by
+// is who said it.
+func (s *Sorter) keep(ctx context.Context, st settling, d memory.Draft, target *db.Memory, by uuid.UUID) (settled, error) {
 	req, owner := st.req, st.owner
-	from := memory.Origin{By: owner.UserID, Source: memory.SourceRun, FromRun: req.RunID}
+	from := memory.Origin{By: by, Source: memory.SourceRun, FromRun: req.RunID}
 	var (
 		m   db.Memory
 		err error
@@ -361,6 +448,11 @@ func (s *Sorter) keep(ctx context.Context, st settling, d memory.Draft, target *
 	switch {
 	case target == nil:
 		m, err = s.memory.AddIn(ctx, st.q, req.TeamID, owner, d, from)
+	case d.Text == "" && owner.Scope == memory.About:
+		if err := s.memory.DropIn(ctx, st.q, req.TeamID, target.ID, by); err != nil {
+			return settled{}, fmt.Errorf("dropping the memory it corrects: %w", err)
+		}
+		return settled{status: statusKept, reason: "the memory it corrects was dropped"}, nil
 	case d.Text == "":
 		n, err := st.q.DeleteUserMemory(ctx, db.DeleteUserMemoryParams{TeamID: req.TeamID, ID: target.ID, UserID: &owner.UserID})
 		if err != nil {
@@ -393,7 +485,8 @@ const memoryExpects = "Runs that reach this memory know it without being told ag
 func (s *Sorter) propose(ctx context.Context, st settling, why string, d memory.Draft, target *db.Memory) (settled, error) {
 	req := st.req
 	next := &proposals.MemoryState{Scope: string(st.owner.Scope), Text: d.Text, Always: d.Always}
-	next.AgentID, next.SessionID, _ = st.owner.IDs()
+	ids := st.owner.IDs()
+	next.AgentID, next.SessionID = ids.Agent, ids.Session
 	if d.ValidUntil != nil {
 		day := d.ValidUntil.Format(time.DateOnly)
 		next.ValidUntil = &day

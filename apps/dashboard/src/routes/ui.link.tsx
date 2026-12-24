@@ -69,12 +69,12 @@ function LinkPage() {
 
 /** Who is signed in, and the way for someone else to be, on this page alone. */
 function NotYou({ onLeave }: { onLeave: () => void }) {
-  const { label } = useWhoami();
+  const { account } = useWhoami();
   return (
     <p className="text-xs text-muted-foreground">
-      {label ? (
+      {account ? (
         <>
-          Signed in as <span className="break-all text-foreground">{label}</span>.{" "}
+          Signed in as <span className="break-all text-foreground">{account}</span>.{" "}
         </>
       ) : null}
       <button
