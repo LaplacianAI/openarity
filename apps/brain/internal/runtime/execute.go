@@ -30,7 +30,7 @@ type Store interface {
 	LastStep(ctx context.Context, runID uuid.UUID) (int32, error)
 	ClaimRun(ctx context.Context, arg db.ClaimRunParams) (db.ClaimRunRow, error)
 	HeartbeatRun(ctx context.Context, arg db.HeartbeatRunParams) (*time.Time, error)
-	RunStopAsked(ctx context.Context, id uuid.UUID) (bool, error)
+	RunStopAsked(ctx context.Context, id uuid.UUID) (db.RunStopAskedRow, error)
 	FinishRun(ctx context.Context, arg db.FinishRunParams) (int64, error)
 	FinishRunWithEvent(ctx context.Context, finish db.FinishRunParams, event db.AppendRunEventParams) (int64, uuid.UUID, error)
 	catchUpStore
@@ -73,7 +73,7 @@ type Store interface {
 
 const (
 	heartbeatEvery = 15 * time.Second
-	// stopEvery is how often a live run looks for a stop between two
+	// stopEvery is how often a run of a live tree looks for a stop between two
 	// heartbeats: who says "stop" aloud goes on hearing it until then.
 	stopEvery          = time.Second
 	heartbeatLostAfter = 60 * time.Second
@@ -95,8 +95,8 @@ type Lineage struct {
 	Worker string
 	Chain  []uuid.UUID
 	Narrow *Narrowing
-	// Live is that it answers someone at their computer, who hears it as it
-	// is written; never a delegate, which answers its parent.
+	// Live is that its tree answers someone at their computer. They hear the
+	// root as it is written, and "stop" is for every run beneath it as well.
 	Live bool
 }
 
@@ -358,7 +358,7 @@ func (e *Executor) Delegate(ctx context.Context, d Delegation) (db.Run, error) {
 // child is started, under its session's lock: delegates asked for in one
 // turn start at once, and an earlier count lets them all pass the limit.
 func (e *Executor) startDelegate(ctx context.Context, d Delegation) (db.Run, Lineage, error) {
-	l := Lineage{Worker: d.Lineage.Worker, Chain: append(slices.Clone(d.Lineage.Chain), d.Agent.ID)}
+	l := Lineage{Worker: d.Lineage.Worker, Chain: append(slices.Clone(d.Lineage.Chain), d.Agent.ID), Live: d.Lineage.Live}
 
 	id := uuid.New()
 	arg := db.StartChildRunParams{
@@ -942,8 +942,13 @@ func (e *Executor) heartbeat(ctx context.Context, runID uuid.UUID, l Lineage, st
 		case <-ctx.Done():
 			return
 		case <-stops:
-			// One that cannot be read is found by the next heartbeat.
-			if asked, err := e.store.RunStopAsked(ctx, runID); err == nil && asked {
+			now, err := e.store.RunStopAsked(ctx, runID)
+			switch {
+			case err != nil: // the next heartbeat finds what this could not read
+			case now.Ended:
+				stop(ErrLostRun)
+				return
+			case now.Asked:
 				stop(ErrCancelled)
 				return
 			}

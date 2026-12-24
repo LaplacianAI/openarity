@@ -3132,17 +3132,22 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
     could say so. 16 and not 4: a slot mostly waits for a model, or for its
     person. The rooms a box holds are sandboxd's to limit, by its own budget.
     A run's place in it is counted as in the run queue, and every attempt goes
-    there. An older build does not read it: what waits there after a rollback
-    is moved to the run queue by that build's sweep.
+    there. DBOS keeps its queues in the database and a worker reads all of
+    them, so an older build takes from this one too once a worker of this one
+    has registered it: a deploy or a rollback leaves nothing behind in it.
   - *The text.* Its first word is written as it comes, and then each line or
     sentence as it ends. Thoughts and half sentences are gathered as before.
+    That is a row for each full stop at most, in an address as well; a hundred
+    such answers at once cost the database less than one core.
   - *The stream.* It is read every 50 ms while an answer is written. Whether
     the device is still linked, and the answer still being written, is asked
     every 500 ms as before, and once more when a run ends.
-  - *A stop.* Such a run looks for one every second between two heartbeats.
+  - *A stop.* Every run of such a tree looks for one every second between two
+    heartbeats, and for the end of the run it works for: a delegate in the
+    background ends with its root.
   - *Which runs.* Those of a chat on a `device` channel, by `live` in
-    `QueuePlace` and `ClaimRun`. Never a delegate, whose words are its
-    parent's to report.
+    `QueuePlace` and `ClaimRun`, but for what a schedule or a watcher began
+    (`run_fired`): nobody waits for that.
   - *Turned down.* `LISTEN`/`NOTIFY` for the stream: a connection held for each
     open answer, and a tenth of a second at most to gain. All of it for every
     channel: what is posted when it is finished gains nothing by it.

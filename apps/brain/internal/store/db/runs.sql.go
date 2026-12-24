@@ -338,9 +338,9 @@ RETURNING id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call,
     extract(epoch FROM started_at
         + make_interval(secs => $3::float8 + waited_seconds) - now())::float8
         AS remaining_seconds,
-    -- As QueuePlace has it.
+    -- As QueuePlace has it; a test holds the two together.
     EXISTS (SELECT 1 FROM sessions s JOIN channels ch ON ch.id = s.channel_id
-            WHERE s.id = runs.session_id AND ch.provider = 'device') AS live
+            WHERE s.id = runs.session_id AND ch.provider = 'device' AND NOT run_fired(runs.id)) AS live
 `
 
 type ClaimRunParams struct {
@@ -1674,7 +1674,8 @@ SELECT (SELECT count(*) FROM runs o
        coalesce(r.reply_to_channel AND r.message_id IS NOT NULL
                 AND (ch.provider <> 'custom' OR ch.reply_url IS NOT NULL), false)::bool AS says,
        -- It answers someone at their computer, who hears it as it is written.
-       coalesce(ch.provider = 'device', false)::bool AS live
+       -- For what a schedule or a watcher began there nobody waits.
+       (coalesce(ch.provider = 'device', false) AND NOT run_fired(r.id))::bool AS live
 FROM runs r
 JOIN sessions s ON s.id = r.session_id
 LEFT JOIN channels ch ON ch.id = s.channel_id
@@ -1962,15 +1963,22 @@ func (q *Queries) RunAwaits(ctx context.Context, id uuid.UUID) (RunAwaitsRow, er
 }
 
 const runStopAsked = `-- name: RunStopAsked :one
-SELECT (cancel_requested_at IS NOT NULL)::bool FROM runs WHERE id = $1::uuid
+SELECT (cancel_requested_at IS NOT NULL)::bool AS asked, (status <> 'running')::bool AS ended
+FROM runs WHERE id = $1::uuid
 `
 
-// Whether someone asked for a run to stop, between two of its heartbeats.
-func (q *Queries) RunStopAsked(ctx context.Context, id uuid.UUID) (bool, error) {
+type RunStopAskedRow struct {
+	Asked bool
+	Ended bool
+}
+
+// Whether a run goes on, between two of its heartbeats: someone may have asked
+// for it to stop, and a delegate ends with its parent (ReapChildren).
+func (q *Queries) RunStopAsked(ctx context.Context, id uuid.UUID) (RunStopAskedRow, error) {
 	row := q.db.QueryRow(ctx, runStopAsked, id)
-	var column_1 bool
-	err := row.Scan(&column_1)
-	return column_1, err
+	var i RunStopAskedRow
+	err := row.Scan(&i.Asked, &i.Ended)
+	return i, err
 }
 
 const sessionIsIdle = `-- name: SessionIsIdle :one

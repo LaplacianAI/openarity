@@ -83,7 +83,28 @@ func TestALiveRunsTextIsWrittenAsItBeginsAndAsEachLineOrSentenceEnds(t *testing.
 	for _, piece := range []struct {
 		text string
 		once bool // whether it is written at once
-	}{{"\n", false}, {"On", true}, {" it.", true}, {" Two", false}, {" things:\n", true}, {"first?", true}, {"step", false}, {"Then", true}, {" yes!", true}, {" ठीक है", false}, {"।", true}, {"好", false}, {"。", true}} {
+	}{
+		{"\n", false},
+		{"On", true},
+		{" it.", true},
+		{" Two", false},
+		{" things:\n", true},
+		{"first?", true},
+		{"step", false},
+		{"Then", true},
+		{" yes!", true},
+		{" ठीक है", false},
+		{"।", true},
+		{"好", false},
+		{"。", true},
+		{" کیا", false},
+		{"؟", true},
+		{"Open settings", false},
+		{"\n", true},
+		{"\n", false},
+		{"Next", false},
+		{"\n\n", true},
+	} {
 		if piece.text == "step" { // the next request, whose answer begins anew
 			ch <- agent.StepEvent{Step: 2}
 			continue
@@ -103,6 +124,24 @@ func TestALiveRunsTextIsWrittenAsItBeginsAndAsEachLineOrSentenceEnds(t *testing.
 	if got := strings.Join(texts(t, h), ""); got != said {
 		t.Errorf("texts = %q, want %q", got, said)
 	}
+}
+
+// However long it thinks first, its first word is no less the first.
+func TestALiveRunsFirstWordIsWrittenAtOnceAfterLongThoughts(t *testing.T) {
+	t.Parallel()
+	h := newHeldRun(t)
+
+	st := &stops{}
+	ch := make(chan agent.Event)
+	done := record(t.Context(), h.store, h.id, Lineage{Worker: worker, Live: true}, newSoftLines(maxTokens, 0, 0), true, nil, ch, nil, st.stop, nil)
+	ch <- agent.ReasoningEvent{Delta: strings.Repeat("Hm. ", textFlushBytes)}
+	ch <- agent.TextEvent{Delta: "Well"}
+	ch <- agent.TextEvent{} // nothing, taken once the piece was dealt with
+	if got := texts(t, h); len(got) != 1 || got[0] != "Well" {
+		t.Errorf("%q is written, want its first word", got)
+	}
+	close(ch)
+	<-done
 }
 
 // Nobody hears what it thinks, nor half a sentence, so both are still gathered:

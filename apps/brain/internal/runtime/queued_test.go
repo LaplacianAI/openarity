@@ -62,7 +62,7 @@ func TestARunsPlaceInTheRunQueue(t *testing.T) {
 		{"a run that is not there", places{}, 0, queuePlace{RunQueue, 1, false}},
 		{"a place that cannot be read", places{err: errors.New("db down")}, 0, queuePlace{RunQueue, 1, true}},
 		{"nothing to read places by", nil, 0, queuePlace{RunQueue, 1, true}},
-		{"for someone at their computer", places{n: map[uuid.UUID]int64{id: 2}, live: true}, 0, queuePlace{LiveQueue, 3, true}},
+		{"for someone at their computer", places{n: map[uuid.UUID]int64{id: 2}, live: true}, 0, queuePlace{LiveQueue, 3, false}},
 		{"for them, resumed", places{n: map[uuid.UUID]int64{id: 2}, live: true}, 1, queuePlace{LiveQueue, 0, false}},
 	} {
 		q := runQueue{places: tc.places, logger: quietLogger()}
@@ -226,6 +226,42 @@ func TestARunsPlaceCountsItsTeamsRunsQueuedOrRunning(t *testing.T) {
 	f.answersAtAComputer(t)
 	if p, err := f.store.QueuePlace(t.Context(), f.run); err != nil || !p.Live {
 		t.Errorf("the team's app: %+v (%v), want it live", p, err)
+	}
+}
+
+// Where a run is queued and how it is carried out both turn on whether someone at
+// their computer waits for it, which two queries say. For what a schedule began
+// in their chat nobody does.
+func TestARunIsLiveForSomeoneAtTheirComputerAlone(t *testing.T) {
+	f := newExecFixture(t, newScripted())
+	_, _, _ = f.queuedOnAChannel(t)
+	for _, c := range []struct {
+		what string
+		make func()
+		want bool
+	}{
+		{"on another channel", func() {}, false},
+		{"on the team's app", func() { f.answersAtAComputer(t) }, true},
+		{"a schedule's on the app", func() {
+			f.mustExec(t, `WITH s AS (
+				INSERT INTO schedules (id, team_id, created_by, hub, name, objective, kind, rule, anchor, timezone, status, next_fire_at)
+				SELECT gen_random_uuid(), r.team_id, m.user_id, true, 'Walk', 'o', 'every', '86400', now(), 'UTC', 'active', now() + interval '1 day'
+				FROM runs r JOIN messages m ON m.id = r.message_id WHERE r.id = $1 RETURNING id, team_id)
+				INSERT INTO schedule_fires (schedule_id, team_id, scheduled_for, outcome, run_id) SELECT id, team_id, now(), 'started', $1 FROM s`, f.run)
+		}, false},
+	} {
+		c.make()
+		at, err := f.store.QueuePlace(t.Context(), f.run)
+		if err != nil {
+			t.Fatalf("QueuePlace: %v", err)
+		}
+		run, err := f.store.ClaimRun(t.Context(), db.ClaimRunParams{ID: f.run, Worker: "w1", WallClockSeconds: 60})
+		if err != nil {
+			t.Fatalf("ClaimRun: %v", err)
+		}
+		if at.Live != c.want || run.Live != c.want {
+			t.Errorf("a run %s: live in its place %v, as it is claimed %v; want both %v", c.what, at.Live, run.Live, c.want)
+		}
 	}
 }
 

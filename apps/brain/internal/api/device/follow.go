@@ -115,17 +115,12 @@ func (l *chatLog) Since(ctx context.Context, after int64, limit int) ([]stream.E
 	if l.last {
 		return l.quit()
 	}
-	due := time.Since(l.checked) >= l.h.check
-	if due {
-		switch row, err := l.h.store.DeviceByKey(ctx, l.device.KeyHash); {
-		case errors.Is(err, pgx.ErrNoRows):
-			return l.quit()
-		case err != nil:
-			return nil, err
-		default:
-			l.h.see(ctx, row)
-		}
-		l.checked = time.Now()
+	due, err := l.stillLinked(ctx)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return l.quit()
+	}
+	if err != nil {
+		return nil, err
 	}
 
 	var out []stream.Envelope
@@ -183,6 +178,22 @@ func (l *chatLog) Since(ctx context.Context, after int64, limit int) ([]stream.E
 		l.checked = time.Time{} // it may be over with this, which is asked next
 	}
 	return out, nil
+}
+
+// stillLinked asks whether the device is, where that is due again: with it is
+// asked whether the answer is still being written. pgx.ErrNoRows is that it is
+// not.
+func (l *chatLog) stillLinked(ctx context.Context) (due bool, err error) {
+	if time.Since(l.checked) < l.h.check {
+		return false, nil
+	}
+	row, err := l.h.store.DeviceByKey(ctx, l.device.KeyHash)
+	if err != nil {
+		return true, err
+	}
+	l.h.see(ctx, row)
+	l.checked = time.Now()
+	return true, nil
 }
 
 // stops is whether a run ended with an event, or stopped for a person.

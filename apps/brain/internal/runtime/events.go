@@ -210,7 +210,7 @@ const (
 	textFlushBytes = 512
 	textFlushEvery = 250 * time.Millisecond
 	// lineEnds are what ends a line or a sentence, in more scripts than ours.
-	lineEnds = "\n.?!…।॥。！？"
+	lineEnds = "\n.?!…।॥。！？؟۔։።"
 )
 
 // textPayload is a piece of the model's text or reasoning, in the order it
@@ -346,10 +346,12 @@ func (r *recorder) gather(kind, delta string) {
 		r.kind = kind
 	}
 	r.text.WriteString(delta)
-	said := r.live && kind == kindText && strings.TrimSpace(delta) != "" && (r.first || strings.ContainsAny(delta, lineEnds))
+	// It is what is held that has to say something, and not the piece: a line may
+	// end in one of its own.
+	said := r.live && kind == kindText && (r.first || strings.ContainsAny(delta, lineEnds)) && strings.TrimSpace(r.text.String()) != ""
 	if said || r.text.Len() >= textFlushBytes {
 		r.flush()
-		r.first = false
+		r.first = r.first && kind != kindText // long thoughts are no word yet
 	}
 }
 

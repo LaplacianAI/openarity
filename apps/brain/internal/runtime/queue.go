@@ -53,9 +53,9 @@ func (q runQueue) place(ctx context.Context, id uuid.UUID, attempt int32) queueP
 		case errors.Is(err, pgx.ErrNoRows):
 			at.check = false
 		case err != nil:
-			q.warn(ctx, "run queued at 1: its team's runs could not be counted", id, err)
+			q.warn(ctx, "run queued at 1, and among all others: its team's runs could not be counted, nor who waits for it read", id, err)
 		default:
-			at.check = p.Says
+			at.check = p.Says && !p.Live // the check looks in the run queue alone
 			if p.Load > 0 {
 				at.priority += uint(min(p.Load, maxTeamLoad)) //nolint:gosec // between 1 and maxTeamLoad
 			}
