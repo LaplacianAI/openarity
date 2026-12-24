@@ -61,6 +61,8 @@ const open = (at = ASK) =>
     ["/ui/channels/$channelId", ChannelRoute],
   ]);
 const title = (name: string | RegExp) => screen.findByRole("heading", { level: 1, name });
+/** Whether the next sign-in is to be asked for afresh, as beginLogin reads it. */
+const asksAfresh = () => window.sessionStorage.getItem("openarity.pkce.afresh") !== null;
 
 // Opened by hand, or with half an address, the page has nothing to link and
 // asks the brain nothing.
@@ -249,7 +251,9 @@ it("asks again when the teams could not be read", async () => {
     },
   });
   open();
-  await userEvent.click(await screen.findByRole("button", { name: /try again|retry/i }));
+  const again = await screen.findByRole("button", { name: /try again|retry/i });
+  expect(screen.queryByText(/the app is on/i)).not.toBeInTheDocument(); // which nobody knows yet
+  await userEvent.click(again);
   expect(await title("Link this Mac to platform?")).toBeInTheDocument();
 });
 
@@ -260,11 +264,23 @@ it("gives a member a link for their admin when no team has the app", async () =>
   expect(await title("platform hasn't turned the app on yet")).toBeInTheDocument();
   const user = userEvent.setup();
   vi.spyOn(navigator.clipboard, "writeText").mockImplementation(writeText);
-  await user.click(await screen.findByRole("button", { name: "Copy a link for your admin" }));
+  const copy = await screen.findByRole("button", { name: "Copy a link for your admin" });
+  // There before it says something: one that comes with its words is not read out.
+  const status = screen.getByRole("status");
+  expect(status).toBeEmptyDOMElement();
+  await user.click(copy);
   expect(await screen.findByRole("button", { name: "Copied" })).toBeInTheDocument();
-  expect(screen.getByRole("status")).toHaveTextContent("Copied");
+  expect(status).toHaveTextContent("Copied");
   expect(writeText).toHaveBeenCalledWith(`https://dash.example/ui/link?team=${TEAM}`);
   expect(screen.queryByRole("button", { name: "Turn it on" })).not.toBeInTheDocument();
+
+  // Copied again, it is said again: words that stay the same are not read out.
+  let copied = () => {};
+  writeText.mockReturnValueOnce(new Promise((done) => (copied = done)));
+  await user.click(screen.getByRole("button", { name: "Copied" }));
+  expect(status).toBeEmptyDOMElement();
+  copied();
+  await waitFor(() => expect(status).toHaveTextContent("Copied"));
 
   // Refused, the link itself is shown to copy by hand.
   writeText.mockRejectedValueOnce(new Error("no"));
@@ -307,6 +323,34 @@ it("lets an admin turn it on there and then, and goes on to the link", async () 
     name: "Openarity app",
     agent_id: "a1",
   });
+});
+
+// It is on, and only reading which teams have it failed: a button that says
+// "Turning it on…" for ever would have them press Connect again for nothing.
+it("asks again when it was turned on and the teams could not be read after", async () => {
+  let on = false;
+  let down = false;
+  const seen = brain({
+    ...signedIn(["channel:write"]),
+    "GET /me/device-channels": () =>
+      down ? { status: 500, text: "down" } : on ? apps(appOf(TEAM, "platform")) : apps(),
+    "GET /teams/{id}/agents": agents,
+    "POST /teams/{id}/channels": () => {
+      on = true;
+      down = true;
+      return made;
+    },
+  });
+  open();
+  await pickHelper();
+  await userEvent.click(screen.getByRole("button", { name: "Turn it on" }));
+  const again = await screen.findByRole("button", { name: /try again|retry/i });
+  expect(screen.getByText("The app is on for your team now.")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /turning it on/i })).not.toBeInTheDocument();
+  down = false;
+  await userEvent.click(again);
+  expect(await title("Link this Mac to platform?")).toBeInTheDocument();
+  expect(seen.filter((s) => s.method === "POST")).toHaveLength(1);
 });
 
 it("turns it on for the team a member's link names, with no computer to link", async () => {
@@ -510,7 +554,30 @@ it("signs them in by itself, once, and lets someone else in instead", async () =
   await userEvent.click(screen.getByRole("button", { name: "Not you?" }));
   expect(await title("Sign in to link this Mac")).toBeInTheDocument();
   expect(getToken()).toBeNull();
-  await waitFor(() => expect(begin.mock.calls).toEqual([["https://id.example", "o", here, true]]));
+  await waitFor(() => expect(begin.mock.calls).toEqual([["https://id.example", "o", here]]));
+
+  // Back from the provider, or reloaded, it waits for a press: going on by
+  // itself would send them forward again. The press is still for someone else.
+  cleanup();
+  open();
+  act(() => setToken(null));
+  const press = await screen.findByRole("button", { name: "Sign in" });
+  expect(begin).toHaveBeenCalledTimes(1);
+  await userEvent.click(press);
+  expect(begin).toHaveBeenCalledTimes(2);
+  expect(asksAfresh()).toBe(true);
+});
+
+it("signs them out where the browser keeps nothing for the tab", async () => {
+  brain({ ...signedIn([]), "GET /me/device-channels": apps(appOf(TEAM, "platform")) });
+  open();
+  await title("Link this Mac to platform?");
+  vi.spyOn(window, "sessionStorage", "get").mockImplementation(() => {
+    throw new DOMException("blocked", "SecurityError");
+  });
+  await userEvent.click(screen.getByRole("button", { name: "Not you?" }));
+  expect(await title("Sign in to link this Mac")).toBeInTheDocument();
+  expect(getToken()).toBeNull();
 });
 
 it("starts the sign-in once for an address, however often it comes back without a session", async () => {
@@ -528,5 +595,5 @@ it("starts the sign-in once for an address, however often it comes back without 
     expect(await within(main).findByRole("button", { name: /sign in|redirecting/i })).toBeVisible();
   }
   expect(begin).toHaveBeenCalledTimes(1);
-  expect(begin.mock.calls[0]?.[3]).toBe(false);
+  expect(asksAfresh()).toBe(false);
 });

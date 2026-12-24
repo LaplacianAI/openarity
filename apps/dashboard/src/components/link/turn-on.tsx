@@ -4,7 +4,7 @@ import { type ReactNode, useState } from "react";
 
 import { createChannel } from "@/api";
 import { MY_DEVICE_CHANNELS } from "@/api/channels";
-import { usePermissions } from "@/api/permissions";
+import { CHANNEL_WRITE, usePermissions } from "@/api/permissions";
 import type { Team } from "@/api/types";
 import { ChannelAgentField } from "@/components/channel-agent";
 import { EntryFrame } from "@/components/entry-frame";
@@ -14,9 +14,6 @@ import type { Picked } from "@/components/picker";
 import { Button } from "@/components/ui/button";
 import { chooseTheAgent } from "@/lib/ask";
 import { DEVICE, providerName } from "@/lib/channels";
-
-/** Turning the app on, and adding agents to it. */
-export const CHANNEL_WRITE = "channel:write";
 
 /** What one member sends an admin of a team whose app is not on: this page, for that team. */
 function adminLink(teamId: string): string {
@@ -72,6 +69,7 @@ export function TurnOn({
   if (!perms.can(CHANNEL_WRITE)) {
     const url = adminLink(team.id);
     const copy = async () => {
+      setCopied(null); // said again, if it is copied again
       try {
         await navigator.clipboard.writeText(url);
         setCopied(true);
@@ -87,11 +85,9 @@ export function TurnOn({
             <Button className="w-full" onClick={() => void copy()}>
               {copied ? "Copied" : "Copy a link for your admin"}
             </Button>
-            {copied ? (
-              <span role="status" className="sr-only">
-                Copied
-              </span>
-            ) : null}
+            <span role="status" className="sr-only">
+              {copied ? "Copied" : ""}
+            </span>
             {copied === false ? (
               <div role="alert" className="space-y-1 text-xs text-muted-foreground">
                 <p>This browser would not copy it. Select it and copy it by hand:</p>
