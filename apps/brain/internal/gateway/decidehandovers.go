@@ -18,9 +18,9 @@ import (
 // MaxHandTo is the most agents and people one post calls on.
 const MaxHandTo = 3
 
-// MaxMentionNames is the most @Names of one post looked up to be written as
-// the channel's mentions; past it they stay as written. The names in its
-// hand_to always are, wherever they come in the text.
+// MaxMentionNames is the most names of one post looked up: its hand_to's
+// first, wherever they come in the text, then the text's own @Names. Past it a
+// name in hand_to is refused, and one in the text stays as written.
 const MaxMentionNames = 20
 
 // HandoverReads are who a post's names are and how its chain stands, read in
@@ -230,7 +230,11 @@ func decideHandovers(
 		out.Text = strings.Join(unwritten, " ") + "\n\n" + out.Text
 	}
 	for _, t := range past {
-		h := mentioned(t.name, fmt.Sprintf("a post calls on %d at most", MaxHandTo))
+		why := fmt.Sprintf("a post calls on %d at most", MaxHandTo)
+		if t.who.kind == unread {
+			why = unreadReason
+		}
+		h := mentioned(t.name, why)
 		h.Person = t.who.kind == onePerson || t.who.kind == manyPeople
 		out.Outcomes = append(out.Outcomes, h)
 	}
@@ -304,9 +308,16 @@ func mentioned(to, why string) HandoverOutcome {
 	return HandoverOutcome{To: to, State: OutcomeMentioned, Reason: why}
 }
 
+// unreadReason is why a name past MaxMentionNames was not called on, whoever's
+// it is.
+var unreadReason = fmt.Sprintf("a post has %d names looked up at most, and this one came after them: call on it in a post of its own", MaxMentionNames)
+
 // decide is one name of hand_to: handed over, or a mention and why.
 func (d *decider) decide(ctx context.Context, t target) (HandoverOutcome, error) {
 	name, n := t.name, t.who
+	if n.kind == unread {
+		return mentioned(name, unreadReason), nil
+	}
 	if t.mark != "" || n.kind == onePerson || n.kind == manyPeople {
 		return d.call(ctx, t)
 	}

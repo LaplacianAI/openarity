@@ -100,6 +100,9 @@ type Origin struct {
 	By      uuid.UUID
 	Source  string
 	FromRun *uuid.UUID
+	// OfSelf is that By was, when they said it, who it is about. One who still
+	// is needs no saying.
+	OfSelf bool
 }
 
 // ByHand is a person's own write.
@@ -747,7 +750,7 @@ func insert(ctx context.Context, q *db.Queries, team uuid.UUID, o Owner, text st
 	m, err := q.InsertMemory(ctx, db.InsertMemoryParams{
 		TeamID: team, Scope: string(o.Scope), AgentID: ids.Agent, SessionID: ids.Session, UserID: ids.User, PersonID: ids.Person,
 		Text: text, Always: always, ValidUntil: until, Replaces: replaces,
-		Source: from.Source, FromRunID: from.FromRun, CreatedBy: &from.By,
+		Source: from.Source, FromRunID: from.FromRun, CreatedBy: &from.By, OfSelf: from.OfSelf,
 	})
 	if err != nil {
 		return db.Memory{}, fmt.Errorf("keeping the memory: %w", err)

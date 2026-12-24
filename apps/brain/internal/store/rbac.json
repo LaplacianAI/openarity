@@ -529,6 +529,12 @@
     },
     {
       "method": "GET",
+      "path": "/teams/{id}/chats/people",
+      "scope": "team",
+      "permission": "session:read_all"
+    },
+    {
+      "method": "GET",
       "path": "/teams/{id}/channels/{channelID}/sessions",
       "scope": "member"
     },

@@ -498,6 +498,11 @@ describe("the reader's own name", () => {
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
     await userEvent.keyboard("{Escape}");
     const third = await dialogFrom("Set your name");
+    expect(third.box).toHaveAccessibleDescription(
+      "The name you set just now is still being saved.",
+    );
+    // A letter typed and taken back is no edit: the box still follows the name.
+    await userEvent.type(third.box, "x{Backspace}");
     send();
     await waitFor(() => expect(said).toHaveBeenCalledWith("You are Ann Lee now"));
     expect(third.dialog).toBeInTheDocument();
@@ -505,6 +510,28 @@ describe("the reader's own name", () => {
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
     await userEvent.type(third.box, "{Enter}");
     expect(patched(seen)).toEqual([{ name: "Ann Lee" }]);
+  });
+
+  it("keeps the new name when an answer from before it was set comes late", async () => {
+    as(ann, { body: { ...lee, name_chosen: true } });
+    await screen.findByRole("button", { name: /ann/i });
+    const answer = window.fetch;
+    let late = () => {};
+    // The next read of who one is leaves with the old name, and arrives last.
+    vi.stubGlobal("fetch", async (...args: Parameters<typeof fetch>) => {
+      const res = await answer(...args);
+      const read = !args[1]?.method || args[1].method === "GET";
+      if (read && String(args[0]).endsWith("/whoami")) {
+        await new Promise<void>((go) => (late = go));
+      }
+      return res;
+    });
+    const { box } = await dialogFrom("Set your name");
+    await userEvent.type(box, "Ann Lee{Enter}");
+    expect(await screen.findByRole("button", { name: "Ann Lee" })).toBeInTheDocument();
+    late();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.getByRole("button", { name: "Ann Lee" })).toBeInTheDocument();
   });
 
   it("keeps what was typed when the window crosses a phone's width", async () => {

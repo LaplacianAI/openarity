@@ -30,3 +30,18 @@ func TestTelegramSaysWhoRunsAGroup(t *testing.T) {
 		t.Errorf("People = %+v, %t, %v; want %+v, not everyone", got, everyone, err, want)
 	}
 }
+
+func TestTelegramSaysWhatAGroupIsCalled(t *testing.T) {
+	t.Parallel()
+	p := provider{}
+	req, err := p.ChatNameRequest(gateway.Credentials{KeyBotToken: "1:a"}, "-100123:topic:7")
+	if err != nil || !strings.HasSuffix(req.URL, "/getChat") || string(req.Body) != `{"chat_id":-100123}` {
+		t.Errorf("request = %s %s, %v", req.URL, req.Body, err)
+	}
+	if got, err := p.ChatName([]byte(`{"ok":true,"result":{"id":-100123,"title":"Finance team"}}`)); err != nil || got != "Finance team" {
+		t.Errorf("ChatName = %q, %v", got, err)
+	}
+	if got, err := p.ChatName([]byte(`{"ok":true,"result":{"id":7,"first_name":"Raj"}}`)); err == nil {
+		t.Errorf("a direct chat is called %q", got)
+	}
+}

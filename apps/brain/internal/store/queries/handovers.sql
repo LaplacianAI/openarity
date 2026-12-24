@@ -375,3 +375,8 @@ ORDER BY created_at DESC, id LIMIT 1;
 
 -- name: GetChain :one
 SELECT * FROM chains WHERE id = sqlc.arg('id')::uuid;
+
+-- Whether another agent's post was handed to a run while it was at work: its
+-- words are in what the run reads, beside its person's.
+-- name: RunWasHandedTo :one
+SELECT EXISTS (SELECT 1 FROM handovers WHERE run_id = sqlc.arg('run_id')::uuid)::bool;

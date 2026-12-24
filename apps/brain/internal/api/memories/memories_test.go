@@ -344,6 +344,17 @@ func TestWhatIsKnownOfPeopleIsListedAndUndone(t *testing.T) {
 	if _, err := w.raw.Exec(t.Context(), `UPDATE users SET name = 'Priya' WHERE id = $1`, w.person); err != nil {
 		t.Fatal(err)
 	}
+	// Raj is let in on WhatsApp too, where the group's name is not read yet.
+	var phone uuid.UUID
+	w.scan(t, &phone, `INSERT INTO channels (team_id, provider, name) VALUES ($1, 'whatsapp', 'Phone') RETURNING id`, w.team)
+	family := w.joins(t, phone, "9198-1@g.us", "9198@s.whatsapp.net", "Raju")
+	if _, err := w.raw.Exec(t.Context(), `INSERT INTO channel_senders (channel_id, sender_ref, user_id) VALUES ($1, 'U1', $3), ($2, '9198@s.whatsapp.net', $3)`,
+		channel, phone, w.other); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.raw.Exec(t.Context(), `UPDATE chats SET name = '#finance' WHERE provider_ref = 'C1'`); err != nil {
+		t.Fatal(err)
+	}
 	w.scan(t, &run, `INSERT INTO runs (id, team_id, session_id, root_run_id, agent_id, agent_name, input)
 		SELECT i, $1, $2, i, $3, 'scout', 'x' FROM gen_random_uuid() i RETURNING id`, w.team, w.group, w.agent)
 	var learned uuid.UUID
@@ -388,9 +399,18 @@ func TestWhatIsKnownOfPeopleIsListedAndUndone(t *testing.T) {
 		t.Fatalf("the next page = %+v, want the oldest", next)
 	}
 	a := next.Items[0].About
-	if a == nil || a.Person != "Raj" || a.Bot || a.Chat != "C1" || a.Channel != "Acme" || a.Provider != "slack" || a.ChannelID != channel ||
+	if a == nil || a.Person != "Raj" || a.Bot || a.Chat == nil || *a.Chat != "#finance" || a.Channel != "Acme" || a.Provider != "slack" || a.ChannelID != channel ||
 		a.SaidBy != "Priya" || a.LearnedBy == nil || *a.LearnedBy != "scout" || a.LearnedIn == nil || *a.LearnedIn != w.group {
 		t.Errorf("about = %+v", a)
+	}
+
+	w.add(t, map[string]any{"scope": "about", "person_id": family, "text": "cooks on Sundays"})
+	if got := fmt.Sprint(texts("?about=" + raj.String())); got != "[cooks on Sundays back on 4 January approves payouts]" {
+		t.Errorf("Raj's lines are %s, want those of his other account too", got)
+	}
+	rec := w.serve(t, w.person, "GET", "/memories?about="+family.String()+"&q=cooks", nil)
+	if m := decode[api.Page[view]](t, rec); len(m.Items) != 1 || m.Items[0].About.Chat != nil || strings.Contains(rec.Body.String(), "@") {
+		t.Errorf("a chat with no name read is %s, want none, and no number", rec.Body)
 	}
 
 	edited := decode[view](t, w.serve(t, w.person, "PATCH", "/memories/"+learned.String(), map[string]any{"text": "approves nothing"}))
@@ -441,4 +461,51 @@ func TestWhatIsKnownOfPeopleIsRefused(t *testing.T) {
 		want(t, w.serve(t, w.person, "POST", "/memories", body), http.StatusBadRequest, says)
 	}
 	want(t, w.serve(t, w.person, "POST", "/memories", map[string]any{"scope": "about", "person_id": uuid.New(), "text": "x"}), http.StatusNotFound, "no one in the team's chats")
+}
+
+// What someone says of themselves stays theirs when their account is let go,
+// and is not another's for being let in as them later.
+func TestWhatSomeoneSaysOfThemselvesStaysTheirs(t *testing.T) {
+	w := newWorld(t)
+	w.holds["session:read_all"] = true
+	var channel uuid.UUID
+	w.scan(t, &channel, `SELECT id FROM channels WHERE team_id = $1 AND provider = 'slack'`, w.team)
+	raj := w.joins(t, channel, "C1", "U1", "Raj")
+	letIn := func(user uuid.UUID) {
+		t.Helper()
+		if _, err := w.raw.Exec(t.Context(), `INSERT INTO channel_senders (channel_id, sender_ref, user_id) VALUES ($1, 'U1', $2)
+			ON CONFLICT (channel_id, sender_ref) DO UPDATE SET user_id = excluded.user_id`, channel, user); err != nil {
+			t.Fatal(err)
+		}
+	}
+	letIn(w.other)
+	for user, text := range map[uuid.UUID]string{w.other: "works mornings", w.person: "approves payouts"} {
+		want(t, w.serve(t, user, "POST", "/memories", map[string]any{"scope": "about", "person_id": raj, "text": text}), http.StatusCreated, "")
+	}
+	own := func() map[string]bool {
+		t.Helper()
+		rows, err := w.store.KnownOfPeople(t.Context(), []uuid.UUID{raj})
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]bool{}
+		for _, r := range rows {
+			out[r.Text] = r.Own
+		}
+		return out
+	}
+	for name, then := range map[string]func(){
+		"at first":          func() {},
+		"let in as another": func() { letIn(w.person) },
+		"no longer let in": func() {
+			w.scan(t, new(string), `DELETE FROM channel_senders WHERE sender_ref = 'U1' RETURNING sender_ref`)
+		},
+	} {
+		if name != "no longer let in" {
+			letIn(w.other)
+		}
+		if then(); len(own()) != 2 || !own()["works mornings"] || own()["approves payouts"] {
+			t.Errorf("%s, their own = %v, want only what they said themselves", name, own())
+		}
+	}
 }

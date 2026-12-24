@@ -203,16 +203,19 @@ type ChannelSender struct {
 }
 
 type Chat struct {
-	ID          uuid.UUID
-	TeamID      uuid.UUID
-	ChannelID   uuid.UUID
-	ProviderRef string
-	BotID       *uuid.UUID
-	Wanted      bool
-	NextRead    time.Time
-	ReadAt      *time.Time
-	ReadAll     bool
-	CreatedAt   time.Time
+	ID            uuid.UUID
+	TeamID        uuid.UUID
+	ChannelID     uuid.UUID
+	ProviderRef   string
+	BotID         *uuid.UUID
+	Wanted        bool
+	NextRead      time.Time
+	ReadAt        *time.Time
+	ReadAll       bool
+	CreatedAt     time.Time
+	Name          string
+	NameReadAt    *time.Time
+	MissingScopes []string
 }
 
 type ChatPerson struct {
@@ -577,6 +580,7 @@ type Memory struct {
 	ChangedAt  time.Time
 	UsedAt     *time.Time
 	PersonID   *uuid.UUID
+	SaidOfSelf bool
 }
 
 type MemoryEmbedding struct {
@@ -587,25 +591,26 @@ type MemoryEmbedding struct {
 }
 
 type MemoryRequest struct {
-	ID          uuid.UUID
-	TeamID      uuid.UUID
-	RunID       *uuid.UUID
-	SessionID   *uuid.UUID
-	AgentID     *uuid.UUID
-	UserID      *uuid.UUID
-	Scope       string
-	Text        string
-	Always      bool
-	Correction  bool
-	Outsider    bool
-	Status      string
-	MemoryID    *uuid.UUID
-	ProposalID  *uuid.UUID
-	DuplicateOf *uuid.UUID
-	Reason      *string
-	CreatedAt   time.Time
-	FinishedAt  *time.Time
-	PersonID    *uuid.UUID
+	ID           uuid.UUID
+	TeamID       uuid.UUID
+	RunID        *uuid.UUID
+	SessionID    *uuid.UUID
+	AgentID      *uuid.UUID
+	UserID       *uuid.UUID
+	Scope        string
+	Text         string
+	Always       bool
+	Correction   bool
+	Outsider     bool
+	Status       string
+	MemoryID     *uuid.UUID
+	ProposalID   *uuid.UUID
+	DuplicateOf  *uuid.UUID
+	Reason       *string
+	CreatedAt    time.Time
+	FinishedAt   *time.Time
+	PersonID     *uuid.UUID
+	PersonUserID *uuid.UUID
 }
 
 type Message struct {
@@ -869,6 +874,13 @@ type RunOutcome struct {
 	Digest       string
 	DigestRound  int32
 	CreatedAt    time.Time
+}
+
+type SamePerson struct {
+	PersonID  uuid.UUID
+	TeamID    uuid.UUID
+	ChannelID uuid.UUID
+	SenderRef string
 }
 
 type SandboxRoom struct {

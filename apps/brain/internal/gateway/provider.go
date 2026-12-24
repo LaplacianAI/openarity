@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -281,12 +282,47 @@ type PeopleLister interface {
 	People(body []byte) (people []ChatPerson, everyone bool, err error)
 }
 
+// ChatListing is who is in a chat, as its platform says. Everyone is whether
+// that is all of them. Name is what the chat is called, where the list says it.
+type ChatListing struct {
+	People   []ChatPerson
+	Everyone bool
+	Name     string
+}
+
 // PersonAsker asks the platform who one account is, for a PeopleLister whose
 // list gives accounts alone: Slack's users.info. Pure like Reply.
 type PersonAsker interface {
 	PersonRequest(creds Credentials, ref string) (OutboundRequest, error)
 	Person(body []byte) (ChatPerson, error)
 }
+
+// ChatNameAsker asks the platform what a chat is called, for a PeopleLister
+// whose list does not say: Slack's conversations.info, Telegram's getChat.
+// Pure like Reply. ChatName is the name as a person there sees it, with
+// whatever the platform writes before one ("#finance"), or GroupMessage.
+type ChatNameAsker interface {
+	ChatNameRequest(creds Credentials, chat string) (OutboundRequest, error)
+	ChatName(body []byte) (string, error)
+}
+
+// GroupMessage is what a chat between a few people that has no name of its own
+// is called: Slack's group message.
+const GroupMessage = "a group message"
+
+// ErrGroupMessage is a platform that will not say who is in a group message,
+// which the app is not meant to be let read.
+var ErrGroupMessage = errors.New("the platform does not say who is in " + GroupMessage)
+
+// MissingScopes is a platform that will not say who is in a chat until the
+// channel's app is given Scopes. Said is its refusal.
+type MissingScopes struct {
+	Scopes []string
+	Said   error
+}
+
+func (m *MissingScopes) Error() string { return m.Said.Error() }
+func (m *MissingScopes) Unwrap() error { return m.Said }
 
 // AnswersUnnamed is a provider where someone an agent asked in a thread
 // answers it with their next message there, naming nobody (Receiver.wasAsked): Slack.
@@ -536,6 +572,7 @@ type Registry struct {
 	chats     map[string]ChatNamer
 	people    map[string]PeopleLister
 	persons   map[string]PersonAsker
+	chatNames map[string]ChatNameAsker
 	unnamed   map[string]bool
 	worded    map[string]bool
 	live      map[string]bool
@@ -548,7 +585,7 @@ func NewRegistry(providers ...Provider) (Registry, error) {
 		sockets: map[string]bool{}, issuers: map[string]bool{},
 		directs: map[string]DirectOpener{}, finders: map[string]ChannelFinder{}, presences: map[string]PresenceAsker{}, listers: map[string]ChannelLister{},
 		editors: map[string]StatusEditor{}, handovers: map[string]Handover{DashboardProvider: DashboardHandover{}},
-		chats: map[string]ChatNamer{}, people: map[string]PeopleLister{}, persons: map[string]PersonAsker{}, unnamed: map[string]bool{},
+		chats: map[string]ChatNamer{}, people: map[string]PeopleLister{}, persons: map[string]PersonAsker{}, chatNames: map[string]ChatNameAsker{}, unnamed: map[string]bool{},
 		worded: map[string]bool{}, live: map[string]bool{},
 	}
 	for _, p := range providers {
@@ -648,6 +685,9 @@ func NewRegistry(providers ...Provider) (Registry, error) {
 		}
 		if a, ok := p.(PersonAsker); ok {
 			reg.persons[name] = a
+		}
+		if a, ok := p.(ChatNameAsker); ok {
+			reg.chatNames[name] = a
 		}
 		if _, ok := p.(AnswersUnnamed); ok {
 			reg.unnamed[name] = true

@@ -175,8 +175,8 @@ func TestAColdStartIsNotCountedAgainstTheDiscoveryTimeout(t *testing.T) {
 	t.Parallel()
 
 	m := newMCPServer(t, false, nil, served{name: "send_mail"})
-	rooms := &fakeRooms{ep: sandbox.Endpoint{URL: m.URL, Header: roomHeader()}, delay: 400 * time.Millisecond}
-	d := New(&fakeSecrets{}, m.policy(), 200*time.Millisecond).RunsCommandsIn(rooms)
+	rooms := &fakeRooms{ep: sandbox.Endpoint{URL: m.URL, Header: roomHeader()}, delay: 1500 * time.Millisecond}
+	d := New(&fakeSecrets{}, m.policy(), time.Second).RunsCommandsIn(rooms)
 
 	if _, err := d.Discover(t.Context(), commandRow()); err != nil {
 		t.Fatalf("Discover: %v", err)

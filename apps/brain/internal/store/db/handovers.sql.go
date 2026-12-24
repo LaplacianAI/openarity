@@ -1074,6 +1074,19 @@ func (q *Queries) RunChain(ctx context.Context, runID uuid.UUID) (*uuid.UUID, er
 	return chain_id, err
 }
 
+const runWasHandedTo = `-- name: RunWasHandedTo :one
+SELECT EXISTS (SELECT 1 FROM handovers WHERE run_id = $1::uuid)::bool
+`
+
+// Whether another agent's post was handed to a run while it was at work: its
+// words are in what the run reads, beside its person's.
+func (q *Queries) RunWasHandedTo(ctx context.Context, runID uuid.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, runWasHandedTo, runID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const seeSessionBot = `-- name: SeeSessionBot :exec
 
 INSERT INTO session_bots (session_id, bot_id)

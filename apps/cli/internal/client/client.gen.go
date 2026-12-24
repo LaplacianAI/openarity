@@ -3389,6 +3389,48 @@ type ChannelSharer struct {
 	TriggerWord string `json:"trigger_word" yaml:"trigger_word"`
 }
 
+// ChatPerson defines model for ChatPerson.
+type ChatPerson struct {
+	// AccountID The same in every chat one account is in, and not the account itself
+	AccountID openapi_types.UUID `json:"account_id" yaml:"account_id"`
+
+	// Bot Another company's bot, rather than a person
+	Bot       bool               `json:"bot" yaml:"bot"`
+	Channel   string             `json:"channel" yaml:"channel"`
+	ChannelID openapi_types.UUID `json:"channel_id" yaml:"channel_id"`
+
+	// Chat What the platform calls the chat, such as "#finance"; null until it is read, which is within a day of an agent working there
+	Chat   *string            `json:"chat,omitempty" yaml:"chat,omitempty"`
+	ChatID openapi_types.UUID `json:"chat_id" yaml:"chat_id"`
+
+	// LastWroteAt When they last wrote there, to the hour; null when they have not
+	LastWroteAt *time.Time `json:"last_wrote_at,omitempty" yaml:"last_wrote_at,omitempty"`
+
+	// Left They are no longer in the chat, so nothing more is written of them there
+	Left bool `json:"left" yaml:"left"`
+
+	// Name The name they go by in the chat, else their account's
+	Name string `json:"name" yaml:"name"`
+
+	// PersonID This person in this chat, which a memory about them names
+	PersonID openapi_types.UUID `json:"person_id" yaml:"person_id"`
+	Provider string             `json:"provider" yaml:"provider"`
+
+	// Title Their job title, as the platform says; empty for none
+	Title string `json:"title" yaml:"title"`
+
+	// UserID Who they were let in as; null for someone not let in
+	UserID *openapi_types.UUID `json:"user_id,omitempty" yaml:"user_id,omitempty"`
+}
+
+// ChatPersonPage defines model for ChatPersonPage.
+type ChatPersonPage struct {
+	Items []ChatPerson `json:"items" yaml:"items"`
+
+	// NextCursor Absent on the last page
+	NextCursor *string `json:"next_cursor,omitempty" yaml:"next_cursor,omitempty"`
+}
+
 // ClaimDeviceRequest defines model for ClaimDeviceRequest.
 type ClaimDeviceRequest struct {
 	AppVersion *string `json:"app_version,omitempty" yaml:"app_version,omitempty"`
@@ -4892,8 +4934,8 @@ type MemoryAbout struct {
 	Channel   string             `json:"channel" yaml:"channel"`
 	ChannelID openapi_types.UUID `json:"channel_id" yaml:"channel_id"`
 
-	// Chat The chat, as its platform names it to a program, such as a Slack channel's id.
-	Chat   string             `json:"chat" yaml:"chat"`
+	// Chat What the platform calls the chat, such as "#finance"; null until it is read.
+	Chat   *string            `json:"chat,omitempty" yaml:"chat,omitempty"`
 	ChatID openapi_types.UUID `json:"chat_id" yaml:"chat_id"`
 
 	// LearnedBy The agent that asked to keep it; null for one written by hand.
@@ -7237,6 +7279,30 @@ type ListChannelSessionsParams struct {
 	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty" yaml:"cursor,omitempty"`
 }
 
+// ListChatPeopleParams defines parameters for ListChatPeople.
+type ListChatPeopleParams struct {
+	// Q Only the rows whose name contains this, ignoring case. It is taken
+	// literally, so `%` and `_` are characters, not wildcards. Spaces around
+	// it are dropped, and an empty one lists everything. A cursor from a
+	// search goes on within the same search.
+	Q *Query `form:"q,omitempty" json:"q,omitempty" yaml:"q,omitempty"`
+
+	// Person Only this person, by the `person_id` of any of their entries
+	Person *openapi_types.UUID `form:"person,omitempty" json:"person,omitempty" yaml:"person,omitempty"`
+
+	// Name Only those called exactly this, in any case
+	Name *string `form:"name,omitempty" json:"name,omitempty" yaml:"name,omitempty"`
+
+	// Limit Rows per page. A value above the maximum is clamped rather than
+	// refused; zero, a negative and anything unparseable are 400.
+	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty" yaml:"limit,omitempty"`
+
+	// Cursor An opaque position, taken verbatim from the `next_cursor` of the
+	// previous page. It is not constructible by a client, and one that has
+	// been altered is a 400 rather than a silent restart.
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty" yaml:"cursor,omitempty"`
+}
+
 // GetTeamGraphParams defines parameters for GetTeamGraph.
 type GetTeamGraphParams struct {
 	Limit *int32 `form:"limit,omitempty" json:"limit,omitempty" yaml:"limit,omitempty"`
@@ -7363,8 +7429,8 @@ type ListMemoriesParams struct {
 	// Session The group conversation.
 	Session *openapi_types.UUID `form:"session,omitempty" json:"session,omitempty" yaml:"session,omitempty"`
 
-	// About Someone in one of the team's chats: the `person_id` of a memory
-	// about them. Not with `agent` or `session`.
+	// About Someone in one of the team's chats: a `person_id`, from
+	// `/chats/people` or a memory about them. Not with `agent` or `session`.
 	About  *openapi_types.UUID `form:"about,omitempty" json:"about,omitempty" yaml:"about,omitempty"`
 	Status *[]MemoryStatus     `form:"status,omitempty" json:"status,omitempty" yaml:"status,omitempty"`
 }
@@ -9235,6 +9301,26 @@ type ClientInterface interface {
 	// Corresponds with GET /teams/{id}/channels/{channelID}/sessions (the `ListChannelSessions` operationId).
 	ListChannelSessions(ctx context.Context, id TeamID, channelID ChannelID, params *ListChannelSessionsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// ListChatPeople List who is in the team's chats
+	//
+	// Requires `session:read_all` in this team: which chats there are, and
+	// who is in them, is what their conversations say. Everyone known to be,
+	// or to have been, in a Slack channel or group message, a Telegram group
+	// or a WhatsApp group an agent works in, let in or not, other bots
+	// included and the channel's own left out. By name, one entry for each
+	// chat someone is in.
+	//
+	// `q` matches the name anywhere in it, in any case, and `name` the whole
+	// of it. `person` keeps one person: the account that `person_id` is, in each chat of its channel,
+	// and the other accounts let in as the same user.
+	//
+	// A `person_id` is what a memory about someone takes, and is in one chat.
+	// No account is given, as on WhatsApp it can be a phone number:
+	// `account_id` tells two people of one name apart.
+	//
+	// Corresponds with GET /teams/{id}/chats/people (the `ListChatPeople` operationId).
+	ListChatPeople(ctx context.Context, id TeamID, params *ListChatPeopleParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// GetTeamGraph The team's graph
 	//
 	// The team's agents, toolkits, tools and skills, and the edges between
@@ -9756,8 +9842,8 @@ type ClientInterface interface {
 	// `status` asks for others.
 	//
 	// `scope=about` is what agents learned of people and other bots in the
-	// team's chats, everyone's; `about` narrows it to one account, in every
-	// chat of its channel. Each carries `about`: who, where, and who said
+	// team's chats, everyone's; `about` narrows it to one person, in every
+	// chat they are in. Each carries `about`: who, where, and who said
 	// it. It requires `session:read_all`, as it says what was said there.
 	//
 	// A person's own memory is never listed
@@ -13283,6 +13369,36 @@ func (c *Client) ListChannelSessions(ctx context.Context, id TeamID, channelID C
 	return c.Client.Do(req)
 }
 
+// ListChatPeople List who is in the team's chats
+//
+// Requires `session:read_all` in this team: which chats there are, and
+// who is in them, is what their conversations say. Everyone known to be,
+// or to have been, in a Slack channel or group message, a Telegram group
+// or a WhatsApp group an agent works in, let in or not, other bots
+// included and the channel's own left out. By name, one entry for each
+// chat someone is in.
+//
+// `q` matches the name anywhere in it, in any case, and `name` the whole
+// of it. `person` keeps one person: the account that `person_id` is, in each chat of its channel,
+// and the other accounts let in as the same user.
+//
+// A `person_id` is what a memory about someone takes, and is in one chat.
+// No account is given, as on WhatsApp it can be a phone number:
+// `account_id` tells two people of one name apart.
+//
+// Corresponds with GET /teams/{id}/chats/people (the `ListChatPeople` operationId).
+func (c *Client) ListChatPeople(ctx context.Context, id TeamID, params *ListChatPeopleParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListChatPeopleRequest(c.Server, id, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // GetTeamGraph The team's graph
 //
 // The team's agents, toolkits, tools and skills, and the edges between
@@ -14194,8 +14310,8 @@ func (c *Client) UpdateTeamMember(ctx context.Context, id TeamID, userID openapi
 // `status` asks for others.
 //
 // `scope=about` is what agents learned of people and other bots in the
-// team's chats, everyone's; `about` narrows it to one account, in every
-// chat of its channel. Each carries `about`: who, where, and who said
+// team's chats, everyone's; `about` narrows it to one person, in every
+// chat they are in. Each carries `about`: who, where, and who said
 // it. It requires `session:read_all`, as it says what was said there.
 //
 // A person's own memory is never listed
@@ -19302,6 +19418,115 @@ func NewListChannelSessionsRequest(server string, id TeamID, channelID ChannelID
 		// styled parameters, preserving literal commas as delimiters
 		// per the OpenAPI spec (e.g. "color=blue,black,brown").
 		var rawQueryFragments []string
+
+		if params.Limit != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "limit", *params.Limit, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: "int32"}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Cursor != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "cursor", *params.Cursor, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewListChatPeopleRequest constructs an http.Request for the ListChatPeople method
+func NewListChatPeopleRequest(server string, id TeamID, params *ListChatPeopleParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/teams/%s/chats/people", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Q != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "q", *params.Q, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Person != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "person", *params.Person, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: "uuid"}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Name != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "name", *params.Name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
 
 		if params.Limit != nil {
 
@@ -26370,6 +26595,28 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /teams/{id}/channels/{channelID}/sessions (the `ListChannelSessions` operationId).
 	ListChannelSessionsWithResponse(ctx context.Context, id TeamID, channelID ChannelID, params *ListChannelSessionsParams, reqEditors ...RequestEditorFn) (*ListChannelSessionsResponse, error)
 
+	// ListChatPeopleWithResponse List who is in the team's chats
+	//
+	// Requires `session:read_all` in this team: which chats there are, and
+	// who is in them, is what their conversations say. Everyone known to be,
+	// or to have been, in a Slack channel or group message, a Telegram group
+	// or a WhatsApp group an agent works in, let in or not, other bots
+	// included and the channel's own left out. By name, one entry for each
+	// chat someone is in.
+	//
+	// `q` matches the name anywhere in it, in any case, and `name` the whole
+	// of it. `person` keeps one person: the account that `person_id` is, in each chat of its channel,
+	// and the other accounts let in as the same user.
+	//
+	// A `person_id` is what a memory about someone takes, and is in one chat.
+	// No account is given, as on WhatsApp it can be a phone number:
+	// `account_id` tells two people of one name apart.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /teams/{id}/chats/people (the `ListChatPeople` operationId).
+	ListChatPeopleWithResponse(ctx context.Context, id TeamID, params *ListChatPeopleParams, reqEditors ...RequestEditorFn) (*ListChatPeopleResponse, error)
+
 	// GetTeamGraphWithResponse The team's graph
 	//
 	// The team's agents, toolkits, tools and skills, and the edges between
@@ -26929,8 +27176,8 @@ type ClientWithResponsesInterface interface {
 	// `status` asks for others.
 	//
 	// `scope=about` is what agents learned of people and other bots in the
-	// team's chats, everyone's; `about` narrows it to one account, in every
-	// chat of its channel. Each carries `about`: who, where, and who said
+	// team's chats, everyone's; `about` narrows it to one person, in every
+	// chat they are in. Each carries `about`: who, where, and who said
 	// it. It requires `session:read_all`, as it says what was said there.
 	//
 	// A person's own memory is never listed
@@ -30941,6 +31188,54 @@ func (r ListChannelSessionsResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r ListChannelSessionsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// ListChatPeopleResponse401Headers the declared response headers of an HTTP 401 response for ListChatPeople
+type ListChatPeopleResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type ListChatPeopleResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ChatPersonPage
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *ListChatPeopleResponse401Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListChatPeopleResponse) GetJSON200() *ChatPersonPage {
+	return r.JSON200
+}
+
+// GetBody returns the raw response body bytes
+func (r ListChatPeopleResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListChatPeopleResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListChatPeopleResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListChatPeopleResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -37654,6 +37949,34 @@ func (c *ClientWithResponses) ListChannelSessionsWithResponse(ctx context.Contex
 	return ParseListChannelSessionsResponse(rsp)
 }
 
+// ListChatPeopleWithResponse List who is in the team's chats
+//
+// Requires `session:read_all` in this team: which chats there are, and
+// who is in them, is what their conversations say. Everyone known to be,
+// or to have been, in a Slack channel or group message, a Telegram group
+// or a WhatsApp group an agent works in, let in or not, other bots
+// included and the channel's own left out. By name, one entry for each
+// chat someone is in.
+//
+// `q` matches the name anywhere in it, in any case, and `name` the whole
+// of it. `person` keeps one person: the account that `person_id` is, in each chat of its channel,
+// and the other accounts let in as the same user.
+//
+// A `person_id` is what a memory about someone takes, and is in one chat.
+// No account is given, as on WhatsApp it can be a phone number:
+// `account_id` tells two people of one name apart.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /teams/{id}/chats/people (the `ListChatPeople` operationId).
+func (c *ClientWithResponses) ListChatPeopleWithResponse(ctx context.Context, id TeamID, params *ListChatPeopleParams, reqEditors ...RequestEditorFn) (*ListChatPeopleResponse, error) {
+	rsp, err := c.ListChatPeople(ctx, id, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListChatPeopleResponse(rsp)
+}
+
 // GetTeamGraphWithResponse The team's graph
 //
 // The team's agents, toolkits, tools and skills, and the edges between
@@ -38447,8 +38770,8 @@ func (c *ClientWithResponses) UpdateTeamMemberWithResponse(ctx context.Context, 
 // `status` asks for others.
 //
 // `scope=about` is what agents learned of people and other bots in the
-// team's chats, everyone's; `about` narrows it to one account, in every
-// chat of its channel. Each carries `about`: who, where, and who said
+// team's chats, everyone's; `about` narrows it to one person, in every
+// chat they are in. Each carries `about`: who, where, and who said
 // it. It requires `session:read_all`, as it says what was said there.
 //
 // A person's own memory is never listed
@@ -42509,6 +42832,45 @@ func ParseListChannelSessionsResponse(rsp *http.Response) (*ListChannelSessionsR
 	switch {
 	case rsp.StatusCode == 401:
 		var headers ListChannelSessionsResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseListChatPeopleResponse parses an HTTP response from a ListChatPeopleWithResponse call
+func ParseListChatPeopleResponse(rsp *http.Response) (*ListChatPeopleResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListChatPeopleResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ChatPersonPage
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers ListChatPeopleResponse401Headers
 		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
 			var value string
 			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {

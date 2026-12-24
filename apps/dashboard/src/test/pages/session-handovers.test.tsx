@@ -612,6 +612,31 @@ it("says after the last turn who stopped the chain, and what was called off", as
   expect(within(await turn(SCOUT)).queryByText(/Chain stopped/)).toBeNull();
 });
 
+// A name is anyone's to choose: enough for who wrote, not for who did something.
+it("names who wrote by their name, and who stopped the chain by their account", async () => {
+  open({
+    frames: [
+      sf("message", {
+        id: "m1",
+        user_id: "u-raj",
+        parts: [{ type: "text", text: "chase the invoices" }],
+      }),
+      ...TALK(),
+      ended(LEDGER, "cancelled"),
+    ],
+    chains: [chain({ at_work: false, stoppable: false, stopped_at: STAMP, stopped_by: "u-raj" })],
+    more: {
+      "GET /teams/{id}/members": {
+        body: { items: [{ user_id: "u-raj", name: "Raj Kumar", subject: "7f3a" }] },
+      },
+    },
+  });
+  expect(
+    await within(await turn(LEDGER)).findByText(/Chain stopped by Raj Kumar \(7f3a\) at/),
+  ).toBeInTheDocument();
+  expect(screen.getByText("Raj Kumar")).toBeInTheDocument();
+});
+
 describe("a run's page", () => {
   const row = {
     id: LEDGER,

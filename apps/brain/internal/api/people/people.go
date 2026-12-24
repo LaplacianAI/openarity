@@ -1,7 +1,8 @@
 // Package people serves a team's people: its members, each with their
-// accounts on the team's channels and when they last spoke on one. Nothing
-// here is stored apart: a person is a team member, an account is a channel
-// sender, and what they said are their messages.
+// accounts on the team's channels and when they last spoke on one; and whoever
+// is in its chats, let in or not (chats.go). A member is not stored apart: a
+// person is a team member, an account is a channel sender, and what they said
+// are their messages.
 package people
 
 import (
@@ -30,6 +31,7 @@ const (
 type Store interface {
 	ListTeamPeople(ctx context.Context, arg db.ListTeamPeopleParams) ([]db.ListTeamPeopleRow, error)
 	ListPeopleAccounts(ctx context.Context, arg db.ListPeopleAccountsParams) ([]db.ListPeopleAccountsRow, error)
+	ListChatPeople(ctx context.Context, arg db.ListChatPeopleParams) ([]db.ListChatPeopleRow, error)
 	GetChannel(ctx context.Context, id uuid.UUID) (db.Channel, error)
 }
 
@@ -43,6 +45,7 @@ func New(logger *slog.Logger, s Store) *api.Router {
 
 	r := api.NewRouter("/teams")
 	r.Get("/{id}/people", h.list)
+	r.Get("/{id}/chats/people", h.inChats)
 	return r
 }
 

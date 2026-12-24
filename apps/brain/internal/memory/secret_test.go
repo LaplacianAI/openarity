@@ -147,6 +147,91 @@ func TestScreen(t *testing.T) {
 	}
 }
 
+// A phone number is found wherever it is cut, whatever is between its parts,
+// and beside anything that by itself is let through.
+func TestAPhoneNumberIsFoundHoweverItIsWritten(t *testing.T) {
+	t.Parallel()
+	const number = "9876543210"
+	let := []string{
+		"", "gate 5 ", "EUR 500 ", "€ ", "ticket ", "invoice 12 ", "order ", "100 € ", "2026-12-24 ", "24.12.2026 10:30 ", "09:00-17:00 ",
+		"1,000,000 ", "5,000,000 € ", "rooms 101, ", "UTC+1 ", "9.00-17.30 ", "192.168.10.20 ", "24.-31.12.2026 ", "#505 ",
+	}
+	for _, sep := range []string{" ", "-", ".", "/", ",", " - ", "  ", "\u00a0", "\u2013", "_", "·", ") (", ":", " / ", "--", " ----- "} {
+		for a := 1; a <= len(number); a++ {
+			for b := a; b <= len(number); b++ {
+				written := number[:a]
+				for _, rest := range []string{number[a:b], number[b:]} {
+					if rest != "" {
+						written += sep + rest
+					}
+				}
+				if written == number && sep != " " {
+					continue
+				}
+				for i, before := range let {
+					// Unbroken, it may be what a ticket is numbered.
+					if before == "ticket " && written == number {
+						continue
+					}
+					text := before + written + " " + let[len(let)-1-i]
+					if ScreenAbout(text, 500, false) == nil {
+						t.Errorf("%q was let through", text)
+					}
+				}
+			}
+		}
+	}
+}
+
+// A phone number is found as each country writes one, however its groups are set
+// apart, with its country's code and without, and with a time after it.
+func TestAPhoneNumberIsFoundAsCountriesWriteIt(t *testing.T) {
+	t.Parallel()
+	for _, number := range []string{
+		"+1 212 555 0123", "+1 212 55 51 234", "+31 6 12 34 56 78", "+32 2 123 45 67", "+33 6 12 34 56 78", "+34 91 123 45 67", "+39 06 1234 5678",
+		"+41 79 123 45 67", "+44 7700 900123", "+44 20 7946 0958", "+45 12 34 56 78", "+46 70 123 45 67", "+47 22 12 34 56", "+48 22 123 45 67",
+		"+49 170 1234567", "+55 11 91234 5678", "+61 412 345 678", "+65 8123 4567", "+81 90 1234 5678", "+91 98765 43210", "+91 98 76 54 32 10",
+		"+971 50 123 4567", "0212 555 01 23", "06 12 34 56 78", "079 123 45 67", "98 76 54 32 10", "192 555 0123 45",
+	} {
+		groups := strings.Split(number, " ")
+		for _, code := range []string{" ", "-", ".", "/", " (0)", ""} {
+			for _, sep := range []string{" ", "-", ".", "/", " - ", ""} {
+				for last := range len(groups) - 1 {
+					// The last groups may be set apart as the first are.
+					rest := strings.Join(groups[1:len(groups)-last], sep) + strings.Repeat(" ", min(last, 1)) + strings.Join(groups[len(groups)-last:], " ")
+					written := groups[0] + code + rest
+					for _, text := range []string{written, "call " + written + ".", "mobile " + written + " 09:00-17:00", "desk 12, " + written} {
+						if ScreenAbout(text, 500, false) == nil {
+							t.Errorf("%q was let through", text)
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+// The facts people do say of themselves and each other pass, numbers and all.
+func TestOrdinaryFactsAreNotPhoneNumbers(t *testing.T) {
+	t.Parallel()
+	for _, text := range []string{
+		"works UTC+1 09:00-17:00", "works 09:00-17:00 (UTC+05:30)", "works CET (UTC+1) 09:00-17:00", "is around 10:30 - 19:30 +05:30", "desk 12 09:00-17:00",
+		"room 204 09:00 - 17:00", "extension 4021 09:05-17:05", "in since 2019 09:00-17:00", "works 09:00-17:00 24/7", "works 09:00-12:00,13:00-17:30 since 2019",
+		"works 9.00-12.00 13.00-17.30", "works 10-13, 14-19 from Monday", "meets 24 December 2026 10:00-11:00", "meets December 24 2026 10:00",
+		"on call December 24, 2026 09:00-17:00", "away 24.12.-31.12.2026", "away 24-31.12.2026", "away 24.\u201331.12.2026", "away 24/12-31/12/2026",
+		"away 24.12.2026 - 04.01.2027", "back 2026-12-24 10:30, away again 2027-01-04 10:30", "grew MRR +12,000,000", "looks after 192.168.10.0/24 and 10.0.12.0/22",
+		"runs the database at 192.168.100.200:5432", "reviews #503 #504 #505 #507", "owns PROJ-12345 and PROJ-67890", "keeps v1.27.3 and v10.20.30",
+		"works 9.00 - 12.00 13.00 - 17.30", "away 24.12-31.12.2026", "owns 10.0.0.0/8 and 192.168.0.0/16", "runs 192.168.100.200 09:00-17:00", "VLAN 20 10.0.20.0/24",
+		"grew ARR +$12,000,000", "grew ARR +€10,500,000", "raised +₹1,00,00,000", "grew MRR +1,200,000,000", "grew MRR by +12 000 000 EUR",
+		"knows C++ (2015-2019)", "knows C++, 2015 - 2019", "uses C++; 20261224 build", "writes C++20 since 2019",
+		"approves 5,000 to 10,000,000 €", "approves up to 12 000 000 € in 2026", "covers Q1 2026 - Q4 2027", "audits 2024, 2025, 2026", "runs 3 teams, 45 people, 12 countries",
+	} {
+		if err := ScreenAbout(text, 500, false); err != nil {
+			t.Errorf("%q = %v, want it let through", text, err)
+		}
+	}
+}
+
 // What is said of someone holds no way to reach them; a date, an amount and an
 // id are not one.
 func TestNoWayToReachSomeonePasses(t *testing.T) {
@@ -154,8 +239,36 @@ func TestNoWayToReachSomeonePasses(t *testing.T) {
 	for text, ok := range map[string]bool{
 		"approves payouts over 5,000,000 €": true, "back from leave on 2027-01-04": true, "on leave 2026-12-24 to 2027-01-04": true,
 		"owns PROJ-12345 and room 4.12": true, "approves up to 1 500 000 000 €": true, "works 09:00 to 17:30": true, "back on 2026-12-24 10:30": true, "": true,
+		"approves up to 10 000 000 000 EUR": true, "approves up to EUR 10.000.000.000": true, "approves up to ₹ 1,00,00,00,000": true, "owns ticket 1234567890": true,
+		"owns invoice no. 1234567890": true, "looks after 7b2c1a90-1234-5678-9012-345678901234": true, "away 24.12.2026-04.01.2027": true, "away 24/12/2026 to 4/1/2027": true,
+		"call 0170/1234567": false, "call 98765\u201343210": false, "call 0170 123 4567, not 50 €": false, "dollars: call 9876543210": false,
+		"pays 50 € to 98765 43210": false, "away 24.12.2026, then 98765 43210": false,
 		"raj@acme.test": false, "call +49 170 1234567": false, "call +1 (415) 555-0100": false, "call 98765 43210": false,
 		"call 9876543210": false, "call (415) 555-0100": false, "call 415.555.0100": false,
+		// A number beside a currency, or after what is numbered, is still one.
+		"call 0612.34.56.78": false, "call 0612.11.12.13": false, "€ 98765 43210": false, "€ 98765-43210": false, "98765 - 43210 €": false, "call +33 612 345 678 €": false,
+		"EUR 500 9876543210": false, "100 € 98765 43210 €": false, "call 9876543210 dollars": false, "0 612 345 678 900 €": false, "98.765.432.10 €": false,
+		"order 9876543210": false, "for any issue 9876543210": false, "contract 98765 43210": false, "ticket 98765 43210": false, "invoice 12 9876543210": false,
+		"call 020 - 7946 0958": false, "call (040) - 12345678": false,
+		// However its digits, its spaces and its dashes are written.
+		"call 98765  43210": false, "call 98765\u00a043210": false, "call 98765,43210": false, "call 98765_43210": false, "call 98765\u200b43210": false,
+		"call 98765--43210": false, "call 98765\uff0f43210": false, "€ 98765--43210": false, "call 98765 \u2212 43210": false, "call \uff19\uff18\uff17\uff16\uff15 43210": false,
+		"call \u096f\u096e\u096d\u096c\u096b\u096a\u0969\u0968\u0967\u0966": false, "call (415) (555) 0100": false, "call 9 876 543 210": false,
+		"call 98765 . 43210": false, "call 98765\u00b743210": false, "call 98765 ~~ 43210": false, "call 9 8 7 6 5 4 3 2 1 0": false, "call 98765:43210": false,
+		"call 98765\ufe0f43210": false, "call 98765\u034f43210": false, "call 98765\u316443210": false, "call + 1 234 5678": false, "desk 5 +1 234 5678": false, "call +1 234 5678 + 5": false, "call \uff0b1 234 5678": false,
+		"call 709810.2014.9.6": false, "call 98-12.12.2026-765": false, "back (2026-12-24, 10:30)": true, "until:2026-12-24 10:30": true, "away 2026-12-24/2027-01-04 10:30": true,
+		"call 98765 09:00 43210": false, "call 98765 UTC+1 43210": false, "call 98765 2026-12-24 43210": false, "+1 09:00-17:00 234 5678": false,
+		"call UTC+49 170 12345": false, "call 06.12-13.45 16.17": false, "+(31) 612 34 56": false, "+45.12.34.56/78": false, "call tel++31612345": false, "call tel+31612345": false, "+31 612 345 678 €": false, "call +31,612,345": false, "call 98765-12.12.2026": false, "call 044.123.45.67.8": false,
+		// What is before or after one does not cut it short.
+		"gate 5 06 12 34 56 78": false, "call 1 98 76 54 32 10": false, "desk 3 98 76 54 32 10": false, "call 98765 43210 1234567 1234567": false,
+		"09:00-17:30 98765 43210": false, "call 06:12:34:56:78": false, "€ 1,000,000,000 98765 43210": false, "ticket 1234567890 98765": false,
+		"works 09:00-12:00 13:00-17:30": true, "audits 2024, 2025, 2026": true, "rooms 101, 102, 103, 104": true, "up 1 234 567 since": true,
+		"away \u0968\u096a.\u0967\u0968.\u0968\u0966\u0968\u096c-\u0966\u096a.\u0966\u0967.\u0968\u0966\u0968\u096d": true,
+		"approves up to 1,00,00,00,000 INR": true, "approves up to $10,000,000,000.50": true, "approves EUR 10.000.000.000, 5 a day": true,
+		"looks after 1,234,567,890 rows": true, "rooms 101, 102, 103 and 104": true, "back \u0968\u0966\u0968\u096c-\u0967\u0968-\u0968\u096a": true,
+		"approves up to 10\u202f000\u202f000\u202f000\u00a0€": true, "invoice 2026-000123": false, "invoice 2026000123": true,
+		"owns order 4521": true, "approves up to € 1,234.56": true, "approves 50.000-100.000 €": true, "approves € 50 000 \u2013 100 000": true,
+		"ticket 4521 2026-12-24": true, "away 12/24/2026 10:30": true, "works 9 - 17, Mon - Fri": true, "approves up to 500000000 €": true,
 	} {
 		err := ScreenAbout(text, 500, text == "")
 		if ok != (err == nil) {

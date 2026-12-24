@@ -908,9 +908,20 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   not teach at all: a hand-over's carries its tagger's person, so an agent's
   claim would be kept as that person's word. What someone says of themselves is
   marked "(they say)" for whoever reads the list, since an agent picks whom to
-  ask by it, and a guest may say they approve payouts. It gives no rights, and the list says so. Rejected: a form, or an
-  approval for each, which nobody would do; and one memory of a person across
-  chats, which would carry a private channel's words to an open one.
+  ask by it, and a guest may say they approve payouts. It gives no rights, and
+  the list says so. Rejected: a form, or an approval for each, which nobody
+  would do; and one memory of a person across chats, which would carry a private
+  channel's words to an open one.
+- **A chat has the name its platform gives it** (`chats.name`), read with who is
+  in it and once a day, so a person can tell where a line about someone is used.
+  Only those who may read every conversation are given it, and it is never an id:
+  a WhatsApp group's can hold its maker's phone number, so until a name is read
+  there is none. Nor is an account given beside someone's name
+  (`/chats/people`), for the same reason: `account_id`, a row's own id, tells two
+  of one name apart. A name that cannot be read costs the name alone. When Slack
+  will not say who is there for want of a scope, `chats.missing_scopes` keeps
+  every one the app still lacks, read off the ones Slack says it has: naming only
+  the one it asked for would have the app installed again three times.
 - **Someone asked in a Slack thread answers without naming the agent**
   (`asked_people`, `Receiver.wasAsked`), the one exception to a group
   message needing a mention. Otherwise a person's plain "yes, go ahead"
@@ -920,7 +931,8 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   asked, one row each, and counts once some of that reply is sent, so a
   question that never went out asked nobody and undoes no earlier one;
   and one not let in spends nothing, as their message is not read. The ask
-  keeps the message that spent it, so a delivery tried again is told the same.
+  keeps the message that spent it, so a delivery tried again is told the same,
+  and is deleted after seven days, long past the last it could answer.
   Only where the platform sends every message of a thread and a thread is one
   subject (`AnswersUnnamed`): a Telegram or WhatsApp group is one long
   conversation, where the next message may be about anything.

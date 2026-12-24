@@ -48,17 +48,17 @@ WHERE c.channel_id = sqlc.arg('channel_id')::uuid AND c.provider_ref = sqlc.arg(
                                          AND lower(b.bot_ref) IN (lower(p.sender_ref), lower(p.mention_ref)))
 ORDER BY (cs.user_id IS NOT NULL) DESC, (p.title <> '' OR EXISTS (
              SELECT 1 FROM memories m WHERE m.person_id = p.id AND m.status = 'active'
-               AND (m.valid_until IS NULL OR m.valid_until >= (now() AT TIME ZONE 'UTC')::date))) DESC, lower(shown.name), p.sender_ref
+               AND (m.valid_until IS NULL OR m.valid_until >= (now() AT TIME ZONE 'UTC')::date)
+               AND NOT EXISTS (SELECT 1 FROM team_settings ts WHERE ts.team_id = c.team_id AND NOT ts.memory))) DESC, lower(shown.name), p.sender_ref
 LIMIT sqlc.arg('max_rows');
 
 -- What agents learned of some of those in chats, newest first; nothing in a
 -- team with memory off. own is what they said, or wrote, of themselves.
 -- name: KnownOfPeople :many
-SELECT p.id AS person_id, m.text, coalesce(m.created_by = cs.user_id, false)::bool AS own
+SELECT p.id AS person_id, m.text, m.said_of_self AS own
 FROM memories m
 JOIN chat_people p ON p.id = m.person_id
 JOIN chats c ON c.id = p.chat_id
-LEFT JOIN channel_senders cs ON cs.channel_id = c.channel_id AND cs.sender_ref = p.sender_ref
 WHERE m.person_id = ANY(sqlc.arg('people')::uuid[]) AND m.status = 'active'
   AND (m.valid_until IS NULL OR m.valid_until >= (now() AT TIME ZONE 'UTC')::date)
   AND NOT EXISTS (SELECT 1 FROM team_settings ts WHERE ts.team_id = c.team_id AND NOT ts.memory)
@@ -100,6 +100,8 @@ WHERE NOT chats.wanted AND chats.next_read <= now();
 -- The next chat to read, taken by one reader for ten minutes. skip is the
 -- channels this pass read already: one chat of an account at a time keeps
 -- within its platform's rate. channels, when given, are the only ones read.
+-- Its name is asked too (name_due) once a day, however many passes naming its
+-- people takes.
 -- name: ClaimChatRead :one
 UPDATE chats SET next_read = now() + interval '10 minutes'
 FROM channels ch
@@ -114,7 +116,8 @@ WHERE ch.id = chats.channel_id AND chats.id = (
     ORDER BY c.next_read, c.id
     LIMIT 1
     FOR UPDATE OF c SKIP LOCKED)
-RETURNING chats.id, chats.team_id, chats.channel_id, chats.provider_ref, chats.bot_id, ch.provider;
+RETURNING chats.id, chats.team_id, chats.channel_id, chats.provider_ref, chats.bot_id, ch.provider,
+          (chats.name_read_at IS NULL OR chats.name_read_at < now() - interval '12 hours')::bool AS name_due;
 
 -- Those a platform listed are in the chat, and, when it listed everyone, the
 -- rest have left. named is one the list said who they are; what a list does
@@ -168,13 +171,52 @@ WHERE chat_id = sqlc.arg('chat_id')::uuid AND sender_ref = sqlc.arg('sender_ref'
 
 -- A read that ended: when the chat may be read again, and whether that is
 -- wanted already, as one with people still to name is. everyone is null for
--- a read that listed nobody.
+-- a read that listed nobody, name for one that did not learn what the chat is
+-- called, and missing_scopes for one that failed for another reason: what was
+-- known stays.
 -- name: FinishChatRead :exec
 UPDATE chats
 SET wanted = sqlc.arg('wanted')::bool, next_read = now() + make_interval(secs => sqlc.arg('wait_seconds')::float8),
     read_at = CASE WHEN sqlc.narg('everyone')::bool IS NULL THEN read_at ELSE now() END,
-    read_all = coalesce(sqlc.narg('everyone')::bool, read_all)
+    read_all = coalesce(sqlc.narg('everyone')::bool, read_all),
+    name = coalesce(sqlc.narg('name')::text, name),
+    name_read_at = CASE WHEN sqlc.narg('name')::text IS NULL THEN name_read_at ELSE now() END,
+    missing_scopes = coalesce(sqlc.narg('missing_scopes')::text[], missing_scopes)
 WHERE id = sqlc.arg('id')::uuid;
+
+-- Those in the team's chats, one row a chat they are in, by name: of all, or
+-- of the one person someone in a chat is (same_person), or called one name in
+-- any case. Only those with a name, and never the channel's own bots. first_id
+-- is the same on every row of one account, to tell two people of one name apart
+-- without saying what their account is: on WhatsApp it can be a phone number.
+-- name: ListChatPeople :many
+SELECT p.id, cs.user_id, shown.name, lower(shown.name)::text AS sort_name, p.title, p.is_bot, p.wrote_at, (p.left_at IS NOT NULL)::bool AS has_left,
+       c.id AS chat_id, c.name AS chat, ch.id AS channel_id, ch.name AS channel, ch.provider,
+       (SELECT f.id FROM chats k JOIN chat_people f ON f.chat_id = k.id
+        WHERE k.channel_id = c.channel_id AND f.sender_ref = p.sender_ref
+        ORDER BY f.created_at, f.id LIMIT 1)::uuid AS first_id
+FROM chats c
+JOIN channels ch ON ch.id = c.channel_id
+JOIN chat_people p ON p.chat_id = c.id
+LEFT JOIN channel_senders cs ON cs.channel_id = c.channel_id AND cs.sender_ref = p.sender_ref
+LEFT JOIN users u ON u.id = cs.user_id
+CROSS JOIN LATERAL (SELECT chat_name(p.name, p.sender_ref, u.name, u.issuer, u.subject)::text AS name) shown
+-- The channel's team is its chats', and has the index.
+WHERE ch.team_id = sqlc.arg('team_id')::uuid AND c.team_id = ch.team_id AND shown.name <> ''
+  AND NOT EXISTS (SELECT 1 FROM bots b WHERE b.channel_id = c.channel_id
+                                         AND lower(b.bot_ref) IN (lower(p.sender_ref), lower(p.mention_ref)))
+  AND (sqlc.narg('person_id')::uuid IS NULL OR (c.channel_id, p.sender_ref) IN (
+       SELECT s.channel_id, s.sender_ref FROM same_person s WHERE s.person_id = sqlc.narg('person_id')::uuid AND s.team_id = sqlc.arg('team_id')::uuid))
+  -- The name shown is one of the two, and working out which is the slow part.
+  AND (sqlc.arg('q')::text = '' OR strpos(lower(p.name), lower(sqlc.arg('q')::text)) > 0
+       OR strpos(lower(u.name), lower(sqlc.arg('q')::text)) > 0)
+  AND (sqlc.arg('q')::text = '' OR strpos(lower(shown.name), lower(sqlc.arg('q')::text)) > 0)
+  AND (sqlc.arg('called')::text = '' OR lower(sqlc.arg('called')::text) IN (lower(p.name), lower(u.name)))
+  AND (sqlc.arg('called')::text = '' OR lower(shown.name) = lower(sqlc.arg('called')::text))
+  AND (NOT sqlc.arg('use_cursor')::bool
+       OR (lower(shown.name), p.id) > (sqlc.arg('after_name')::text, sqlc.arg('after_id')::uuid))
+ORDER BY lower(shown.name), p.id
+LIMIT sqlc.arg('page_size');
 
 -- People who left a chat 90 days ago.
 -- name: ForgetLeftPeople :execrows

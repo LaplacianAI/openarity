@@ -79,7 +79,9 @@ function NameForm({ onClose }: { onClose: () => void }) {
     mutationKey: SETTING,
     // Emptied, it goes back to the sign-in's.
     mutationFn: (next: string) => updateWhoami(next || null),
-    onSuccess: (now) => {
+    onSuccess: async (now) => {
+      // One asked before the save and answered after it has the name before.
+      await qc.cancelQueries({ queryKey: ["whoami"] });
       qc.setQueryData(["whoami"], now);
       // Every team's lists name them.
       void qc.invalidateQueries({ queryKey: ["members"] });
@@ -114,7 +116,13 @@ function NameForm({ onClose }: { onClose: () => void }) {
       <Field
         label="Name"
         htmlFor={id}
-        hint={problem ? null : hintOf(me.name !== null, me.nameChosen)}
+        hint={
+          problem
+            ? null
+            : setting && !save.isPending
+              ? "The name you set just now is still being saved."
+              : hintOf(me.name !== null, me.nameChosen)
+        }
         error={problem}
         limit={long > NAME_MAX - 14 ? `${long} of ${NAME_MAX}` : null}
       >
@@ -123,7 +131,9 @@ function NameForm({ onClose }: { onClose: () => void }) {
           value={name}
           autoComplete="name"
           onChange={(e) => {
-            setEdited(e.target.value);
+            // Put back as it was, it is no edit, and follows the name again.
+            const v = e.target.value;
+            setEdited(v === current ? null : v);
             setProblem(null);
           }}
         />

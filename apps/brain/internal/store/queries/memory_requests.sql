@@ -3,12 +3,16 @@
 SELECT run_id FROM memory_requests WHERE id = $1 AND team_id = $2;
 
 -- A run's ask to remember something, queued for the memory job.
+-- person_user_id is who the one it is about is let in as now.
 -- name: InsertMemoryRequest :one
 INSERT INTO memory_requests (
-    team_id, run_id, session_id, agent_id, user_id, person_id, scope, text, always, correction, outsider
+    team_id, run_id, session_id, agent_id, user_id, person_id, scope, text, always, correction, outsider, person_user_id
 ) VALUES (
     sqlc.arg(team_id), sqlc.arg(run_id), sqlc.arg(session_id), sqlc.narg(agent_id), sqlc.narg(user_id),
-    sqlc.narg(person_id), sqlc.arg(scope), sqlc.arg(text), sqlc.arg(always), sqlc.arg(correction), sqlc.arg(outsider)
+    sqlc.narg(person_id), sqlc.arg(scope), sqlc.arg(text), sqlc.arg(always), sqlc.arg(correction), sqlc.arg(outsider),
+    (SELECT cs.user_id FROM chat_people p JOIN chats c ON c.id = p.chat_id
+     JOIN channel_senders cs ON cs.channel_id = c.channel_id AND cs.sender_ref = p.sender_ref
+     WHERE p.id = sqlc.narg(person_id)::uuid)
 ) RETURNING id;
 
 -- How many times a run has asked, against its cap.

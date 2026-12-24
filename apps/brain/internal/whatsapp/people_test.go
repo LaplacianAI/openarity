@@ -54,7 +54,7 @@ func TestAGroupsPeopleAreWhoTheyWriteAs(t *testing.T) {
 func TestAGroupOfANumberNotHeldIsNotRead(t *testing.T) {
 	t.Parallel()
 	a := &Accounts{conns: map[uuid.UUID]*conn{}}
-	if _, _, err := a.People(t.Context(), db.ClaimChatReadRow{ChannelID: uuid.New()}); !errors.Is(err, errNotHeld) {
+	if _, err := a.People(t.Context(), db.ClaimChatReadRow{ChannelID: uuid.New()}); !errors.Is(err, errNotHeld) {
 		t.Errorf("People = %v, want it said that the number is not held", err)
 	}
 	if _, err := a.Person(t.Context(), db.ClaimChatReadRow{}, "x"); !errors.Is(err, gateway.ErrCannot) {
