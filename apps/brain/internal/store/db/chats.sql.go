@@ -42,17 +42,14 @@ func (q *Queries) AskPerson(ctx context.Context, arg AskPersonParams) error {
 }
 
 const chatPeople = `-- name: ChatPeople :many
-SELECT p.sender_ref, p.mention_ref, shown.name, coalesce(u.name, '')::text AS account_name, p.title, p.is_bot,
+SELECT p.sender_ref, p.mention_ref, shown.name, coalesce(account_name(u.name, u.issuer, u.subject), '')::text AS account_name, p.title, p.is_bot,
        (p.wrote_at IS NOT NULL)::bool AS wrote, (cs.user_id IS NOT NULL)::bool AS let_in,
        (count(*) OVER ())::bigint AS total
 FROM chats c
 JOIN chat_people p ON p.chat_id = c.id
 LEFT JOIN channel_senders cs ON cs.channel_id = c.channel_id AND cs.sender_ref = p.sender_ref
 LEFT JOIN users u ON u.id = cs.user_id
-CROSS JOIN LATERAL (SELECT coalesce((
-    SELECT v.name FROM (VALUES (1, p.name), (2, u.name)) v(n, name)
-    WHERE v.name !~ '^[-0-9+(). •·∙⋅*…]*$' AND length(regexp_replace(v.name, '[^0-9]', '', 'g')) < 7
-    ORDER BY v.n LIMIT 1), '')::text AS name) shown
+CROSS JOIN LATERAL (SELECT coalesce(name_of(p.name, p.sender_ref), account_name(u.name, u.issuer, u.subject), '')::text AS name) shown
 WHERE c.channel_id = $1::uuid AND c.provider_ref = $2::text
   AND p.left_at IS NULL AND shown.name <> ''
   AND NOT EXISTS (SELECT 1 FROM bots b WHERE b.channel_id = c.channel_id
@@ -80,9 +77,8 @@ type ChatPeopleRow struct {
 }
 
 // Who is in a chat now and has a name to be called by: the one they go by
-// there, else, where that is no name, their account's. One that is only a number, whole or masked, or
-// that has a phone's worth of digits in it, is no name: on some platforms it
-// is their phone's. The channel's own bots are left out, as their agents are
+// there, else, where that is no name (name_of), their account's. The
+// channel's own bots are left out, as their agents are
 // named instead. Those let in come first, as anyone may choose what a
 // stranger is called, then those something is known of, then by name, which
 // does not change with who spoke last. total is how many there are, past
@@ -308,6 +304,58 @@ func (q *Queries) NameChatPerson(ctx context.Context, arg NameChatPersonParams) 
 		arg.SenderRef,
 	)
 	return err
+}
+
+const namesInChat = `-- name: NamesInChat :many
+SELECT r.ref::text AS ref, b.id AS bot_id, coalesce(a.name, '')::text AS agent, coalesce(name_of(p.name, r.ref), account_name(u.name, u.issuer, u.subject), '')::text AS name
+FROM unnest($1::text[]) AS r(ref)
+LEFT JOIN bots b ON b.channel_id = $2::uuid AND b.bot_ref = r.ref
+LEFT JOIN agents a ON a.id = b.agent_id
+LEFT JOIN chats c ON c.channel_id = $2::uuid AND c.provider_ref = $3::text
+LEFT JOIN chat_people p ON p.chat_id = c.id AND p.sender_ref = r.ref
+LEFT JOIN channel_senders cs ON cs.channel_id = $2::uuid AND cs.sender_ref = r.ref
+LEFT JOIN users u ON u.id = cs.user_id
+`
+
+type NamesInChatParams struct {
+	Refs      []string
+	ChannelID uuid.UUID
+	Chat      string
+}
+
+type NamesInChatRow struct {
+	Ref   string
+	BotID *uuid.UUID
+	Agent string
+	Name  string
+}
+
+// Who accounts are, as the list of a chat names them: a bot of the channel
+// (bot_id) by its agent, anyone else by the name they go by there, else their account's.
+// ” is one nobody knows.
+func (q *Queries) NamesInChat(ctx context.Context, arg NamesInChatParams) ([]NamesInChatRow, error) {
+	rows, err := q.db.Query(ctx, namesInChat, arg.Refs, arg.ChannelID, arg.Chat)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []NamesInChatRow
+	for rows.Next() {
+		var i NamesInChatRow
+		if err := rows.Scan(
+			&i.Ref,
+			&i.BotID,
+			&i.Agent,
+			&i.Name,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const saveChatMembers = `-- name: SaveChatMembers :exec

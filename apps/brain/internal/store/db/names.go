@@ -2,10 +2,14 @@ package db
 
 import (
 	"fmt"
+	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 
 	"golang.org/x/text/unicode/norm"
+
+	"github.com/LaplacianAI/openarity/apps/brain/internal/names"
 )
 
 // The rules for a name shown to the model, a person's, an agent's, a file's
@@ -58,6 +62,63 @@ func AgentName(name string) string {
 	return "unnamed"
 }
 
+// ReadName is what an agent's name is compared as: as an agent is shown it
+// (AgentName), in any case, without the characters that show as nothing,
+// which no one reading it writes back.
+func ReadName(name string) string {
+	return strings.ToLower(AgentName(strings.Map(func(r rune) rune {
+		if Invisible(r) {
+			return -1
+		}
+		return r
+	}, name)))
+}
+
+// IsAgents is whether name reads as the name of one of agents, so that
+// calling on it reaches that agent: an @ before it changes nothing.
+func IsAgents(name string, agents []string) bool {
+	name = strings.TrimLeft(name, " @")
+	return name != "" && slices.ContainsFunc(agents, func(a string) bool { return ReadName(a) == ReadName(name) })
+}
+
+// address is an email address, wherever in a name it is, and id what an
+// account's address on a channel looks like where it is no name.
+var (
+	address = regexp.MustCompile(`[^ @]@[^ @]+\.[^ @]`)
+	id      = regexp.MustCompile(`[0-9@]|^[A-Z]+$`)
+)
+
+// HoldsEmail is whether an email address is in name.
+func HoldsEmail(name string) bool { return address.MatchString(name) }
+
+// NameOf is name where it is one someone whose address is ref can be called
+// by, else "": their own address given for a name is none, unless it reads as
+// one. It is name_of in SQL.
+func NameOf(name, ref string) string {
+	if !IsName(name) || name == ref && id.MatchString(name) {
+		return ""
+	}
+	return name
+}
+
+// IsName is whether name is one someone can be called by: not empty, not only
+// a number, whole or masked, with no phone's worth of digits in it and no
+// email address. It is real_name in SQL.
+func IsName(name string) bool {
+	if HoldsEmail(name) {
+		return false
+	}
+	digits := 0
+	for _, r := range name {
+		if unicode.IsDigit(r) {
+			digits++
+		}
+	}
+	return digits < 7 && strings.ContainsFunc(name, func(r rune) bool {
+		return !unicode.IsDigit(r) && !strings.ContainsRune("-+(). •·∙⋅*…", r)
+	})
+}
+
 // PersonName is a person's name as an agent reading the conversation is
 // told it: Shown, "someone" when nothing of it shows, and marked "(a
 // person)" when it reads as one of the forms an agent is shown as ("you",
@@ -73,6 +134,16 @@ func PersonName(who string) string {
 		return who + " (a person)"
 	}
 	return who
+}
+
+// Speaker is who wrote a message, as an agent handed it is told: PersonName,
+// and marked as the list of who is here marks a person when an agent of the
+// team has the name too, or the agent would call on that one by it.
+func (r MessageSpeakerRow) Speaker() string {
+	if IsAgents(r.Name, r.Agents) {
+		return PersonName(r.Name) + names.PersonMark
+	}
+	return PersonName(r.Name)
 }
 
 // Cut is text cut at n characters (none when n is below zero), on a

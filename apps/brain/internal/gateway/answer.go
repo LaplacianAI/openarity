@@ -102,7 +102,11 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 		if err := q.MarkMessageAsks(ctx, db.MarkMessageAsksParams{MessageID: messageID, RunID: active}); err != nil {
 			return outcome{}, fmt.Errorf("mark message %s as asking: %w", messageID, err)
 		}
-		if err := SteerTree(ctx, q, active, steer(m)); err != nil {
+		who, err := q.MessageSpeaker(ctx, messageID)
+		if err != nil {
+			return outcome{}, fmt.Errorf("who wrote message %s: %w", messageID, err)
+		}
+		if err := SteerTree(ctx, q, active, steer(who, m)); err != nil {
 			return outcome{}, err
 		}
 		resumed, err := Supersede(ctx, q, active, m.UserID, string(from))
@@ -299,13 +303,13 @@ func answersHere(a Answering, kind SessionKind, in Inbound) bool {
 	return a.Where != AnswersInDirect
 }
 
-// steer is a message as the run it steers reads it, with who sent it: by
-// their name, or as someone in the chat, never by their address, which on
-// some platforms is their phone number.
-func steer(m Delivery) string {
-	who := CleanName(m.Author.DisplayName)
-	if who == "" {
-		who = "Someone in the chat"
+// steer is a message as the run it steers reads it, with who sent it: by the
+// name a run it began would be told, or as someone in the chat, never by
+// their address, which on some platforms is their phone number.
+func steer(from db.MessageSpeakerRow, m Delivery) string {
+	who := "Someone in the chat"
+	if from.Name != "" {
+		who = from.Speaker()
 	}
 	said := who + ": " + inputOf(m)
 	if len(m.Files) == 0 {

@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/mention"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
@@ -400,4 +401,117 @@ func (atHandover) Mention(m OutMention) string {
 		return "<" + m.Ref + ">"
 	}
 	return "<" + m.Name + ">"
+}
+
+// A message whose platform names nobody is named as the chat's list names
+// them, its writer and those it mentions; one that has a name keeps it. What
+// was seen of the chat stays as the platform said it.
+func TestAMessageWithNoNamesIsGivenThem(t *testing.T) {
+	t.Parallel()
+	s, sink, logs, receive := receiving(t, chatty{stubProvider{name: "chat"}})
+	scout := uuid.New()
+	s.names = map[string]db.NamesInChatRow{"raj": {Name: "Raj"}, "priya": {Name: "Priya"}, "bot": {Agent: "scout", Name: "Scout App", BotID: &scout}}
+	tg := botTarget(AnswersEverywhere, nil)
+	s.link(tg.Channel.ID, "raj", uuid.New())
+	in := inThread("raj", "")
+	in.Text = "<@bot> ask <@priya> and <@who>"
+	in.Mentions = append(slices.Repeat([]Mention{{SenderRef: "bot", IsUs: true, Token: "<@bot>", At: true}}, mention.KeptMax+1), []Mention{
+		{SenderRef: "priya", Token: "<@priya>", At: true},
+		{SenderRef: "who", Token: "<@who>", At: true},
+		{SenderRef: "kept", DisplayName: "Kept", Token: "@kept"},
+		{SenderRef: "tokenless"},
+	}...)
+	if err := receive(tg, in); err != nil {
+		t.Fatal(err)
+	}
+	got := sink.delivered()[0]
+	if got.Author.DisplayName != "Raj" || inputOf(got) != "@scout ask @Priya and someone" {
+		t.Errorf("from %q, read as %q", got.Author.DisplayName, inputOf(got))
+	}
+	if stored := mention.Encode(kept(got)); mention.Called(stored, scout) != "@scout" || mention.Called(stored, uuid.New()) != "" {
+		t.Errorf("kept %s, want the bot it mentions known by it", stored)
+	}
+	if want := []string{"raj", "bot", "priya", "who", "kept"}; !slices.Equal(s.asked[0].Refs, want) || s.asked[0].Chat != "C1" {
+		t.Errorf("asked who %+v are, want %v in C1", s.asked[0], want)
+	}
+	if s.seen[0].Name != "" {
+		t.Errorf("the chat's own name for them became %q, which the platform never said", s.seen[0].Name)
+	}
+	if in.Mentions[mention.KeptMax+1].DisplayName != "" {
+		t.Error("the message given was changed")
+	}
+
+	// A number is no name, whoever it is given for, and is not kept as one.
+	s.names["priya"] = db.NamesInChatRow{Name: "Ledger"}
+	s.agents = []string{"ledger", "scout"}
+	const number = "+91 98765 43210"
+	in = inThread("raj", number)
+	in.Text, in.Mentions = "@p and @q", []Mention{{SenderRef: "priya", DisplayName: number, Token: "@p"}, {SenderRef: "q", DisplayName: number, Token: "@q"}}
+	if err := receive(tg, in); err != nil {
+		t.Fatal(err)
+	}
+	if got := sink.delivered()[1]; got.Author.DisplayName != "Raj" || inputOf(got) != "Ledger (person) and someone" || s.seen[1].Name != "" {
+		t.Errorf("a number: from %q, read as %q, seen as %q", got.Author.DisplayName, inputOf(got), s.seen[1].Name)
+	}
+	// So is one the platform names, however the name is spelled; not the
+	// channel's own bot, nor the bot the message came through.
+	in = inThread("raj", "Raj")
+	in.Text = "@1 @2 @3 @4"
+	in.Mentions = []Mention{
+		{SenderRef: "x", DisplayName: "led\u200bger", Token: "@1"},
+		{SenderRef: "bot", DisplayName: "Scout", Token: "@2"},
+		{SenderRef: "us", DisplayName: "scout", Token: "@3", IsUs: true},
+		{SenderRef: "y", DisplayName: "Ledgers", Token: "@4"},
+	}
+	for _, agentsErr := range []error{nil, errors.New("agents gone")} {
+		s.agentsErr = agentsErr
+		if err := receive(tg, in); err != nil {
+			t.Fatal(err)
+		}
+		mark := " (person)"
+		if agentsErr != nil {
+			mark = ""
+		}
+		if got, want := inputOf(sink.delivered()[len(sink.delivered())-1]), "led\u200bger"+mark+" Scout you Ledgers"; got != want {
+			t.Errorf("agents read %v: read as %q, want %q", agentsErr, got, want)
+		}
+	}
+	// As it is shown: the @ and brackets taken out of a name make it the
+	// agent's. And when who is here cannot be read, too.
+	s.nameErr = errors.New("names gone")
+	in.Mentions = []Mention{
+		{SenderRef: "x", DisplayName: "sc@out", Token: "@1"},
+		{SenderRef: "y", DisplayName: "@(scout)", Token: "@2"},
+		{SenderRef: "z", DisplayName: "raj@acme.test", Token: "@3"},
+		{SenderRef: "U0RAJ0001", DisplayName: "U0RAJ0001", Token: "@4"},
+	}
+	s.agentsErr = nil
+	if err := receive(tg, in); err != nil {
+		t.Fatal(err)
+	}
+	if got := inputOf(sink.delivered()[4]); got != "scout (person) scout (person) someone someone" {
+		t.Errorf("read as %q", got)
+	}
+	s.nameErr = nil
+	s.agents = append(s.agents, "Reviewer (EU)")
+	in.Author.DisplayName = "raj@acme.test"
+	in.Mentions = []Mention{{SenderRef: "x", DisplayName: "Reviewer EU", Token: "@1"}}
+	if err := receive(tg, in); err != nil {
+		t.Fatal(err)
+	}
+	if got := sink.delivered()[5]; got.Author.DisplayName != "Raj" || !strings.HasPrefix(inputOf(got), "Reviewer EU (person) ") {
+		t.Errorf("from %q, read as %q", got.Author.DisplayName, inputOf(got))
+	}
+	if !strings.Contains(logs.String(), "agents gone") {
+		t.Error("a failed read of the agents is not logged")
+	}
+	s.asked, s.agentsErr = s.asked[:1], nil
+
+	if err := receive(tg, inThread("raj", "Raj K")); err != nil || len(s.asked) != 1 || sink.delivered()[6].Author.DisplayName != "Raj K" {
+		t.Errorf("a message with a name: %v, asked %d times, from %q", err, len(s.asked), sink.delivered()[6].Author.DisplayName)
+	}
+	s.nameErr = errors.New("conn closed")
+	if err := receive(tg, inThread("raj", "")); err != nil || len(sink.delivered()) != 8 || !strings.Contains(logs.String(), "conn closed") {
+		t.Errorf("Receive = %v, %d delivered; want the message all the same", err, len(sink.delivered()))
+	}
 }

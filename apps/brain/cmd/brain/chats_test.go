@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/mention"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
@@ -510,5 +511,80 @@ func TestAChatsReadIsTakenOnceAndKept(t *testing.T) {
 	w.exec(t, `DELETE FROM channels WHERE id = $1`, w.channel.ID)
 	if n := w.number(t, `SELECT (SELECT count(*) FROM chats) + (SELECT count(*) FROM chat_people)`); n != 0 {
 		t.Errorf("%s rows outlive their channel", strconv.Itoa(n))
+	}
+}
+
+// Slack names nobody in what it sends. Whoever wrote is known as the list of
+// who is here has them, so an agent can call on them by it: by the name this
+// chat has, no other chat's, else their account's.
+func TestASlackMessageSaysWhoWroteIt(t *testing.T) {
+	const raj, priya = "U0RAJ0001", "U0PRIYA01"
+	w := newNewThreadWorld(t, "slack")
+	w.platform.body = inTheChannel
+	w.inChat(t, "C0FINANCE", raj, "", "", false, true)
+	w.exec(t, `UPDATE users SET name = 'Raj Kumar' WHERE name = 'Account of '`)
+	w.exec(t, `INSERT INTO team_members (team_id, user_id, role) SELECT $1, user_id, 'member' FROM channel_senders WHERE sender_ref = $2`, w.team, raj)
+	w.inChat(t, "C0OTHER", priya, "Another chat's name", "", false, false)
+	at := time.Now()
+	say := func(text string) (input, speaker string) {
+		t.Helper()
+		at = at.Add(time.Second)
+		extra := fmt.Sprintf(`"ts":"%d.%06d"`, at.Unix(), at.Nanosecond()/1000)
+		w.hook(t, w.scoutBot, "scout", slackEvent("U0SCOUT01", raj, text, extra))
+		var run uuid.UUID
+		if err := w.raw.QueryRow(t.Context(), `SELECT id, input FROM runs ORDER BY created_at DESC, id LIMIT 1`).Scan(&run, &input); err != nil {
+			t.Fatal(err)
+		}
+		var message uuid.UUID
+		if err := w.raw.QueryRow(t.Context(), `SELECT message_id FROM runs WHERE id = $1`, run).Scan(&message); err != nil {
+			t.Fatal(err)
+		}
+		from, err := w.store.MessageSpeaker(t.Context(), message)
+		if err != nil {
+			t.Fatal(err)
+		}
+		speaker = from.Speaker()
+		// Scout is always mentioned, and knows the name is its own; Ledger's
+		// bot only when it is.
+		if got := mention.Called(from.Mentions, w.scoutBot); got != "@scout" {
+			t.Errorf("%q calls scout %q, want @scout", text, got)
+		}
+		if got, want := mention.Called(from.Mentions, w.bot) != "", strings.Contains(text, "U0LEDGER1"); got != want {
+			t.Errorf("%q calls ledger: %v, want %v", text, got, want)
+		}
+		if n := w.number(t, `SELECT count(*) FROM messages m JOIN runs r ON r.message_id = m.id WHERE r.id = $1 AND m.sender_name = $2`, run, from.Name); n != 1 {
+			t.Errorf("the message is not kept with the name %q", speaker)
+		}
+		if h := w.post(t, run, 3, "ok?", speaker); from.Name != "" && (!notified(h.Outcomes[0]) || h.Text != "<@"+raj+">\n\nok?") {
+			t.Errorf("%q called on = %+v, %q; want whoever wrote told", speaker, h.Outcomes, h.Text)
+		}
+		return input, speaker
+	}
+	if input, who := say("<@U0SCOUT01> ask <@U0PRIYA01> with <@U0LEDGER1>"); who != "Raj Kumar" || input != "@scout ask someone with @ledger" {
+		t.Errorf("read %q from %q, want Raj by their account, and no name from another chat", input, who)
+	}
+	w.exec(t, `UPDATE chat_people SET name = 'Raj' WHERE sender_ref = $1`, raj)
+	w.inChat(t, "C0FINANCE", priya, "Priya", "", false, false)
+	if input, who := say("<@U0SCOUT01> ask <@U0PRIYA01>"); who != "Raj" || input != "@scout ask @Priya" {
+		t.Errorf("read %q from %q, want both by this chat's names", input, who)
+	}
+	w.exec(t, `UPDATE chat_people SET name = 'Ledger' WHERE sender_ref = $1`, priya)
+	if input, _ := say("<@U0SCOUT01> ask <@U0PRIYA01>, not <@U0LEDGER1>"); input != "@scout ask @Ledger (person), not @ledger" {
+		t.Errorf("read %q, want the person told apart from the agent", input)
+	}
+	w.exec(t, `UPDATE chat_people SET name = 'Priya' WHERE sender_ref = $1`, priya)
+	w.exec(t, `UPDATE chat_people SET name = 'ledger' WHERE sender_ref = $1`, raj)
+	if _, who := say("<@U0SCOUT01> it was me"); who != "ledger (person)" {
+		t.Errorf("one with an agent's name is %q, want them told apart from it", who)
+	}
+	w.exec(t, `UPDATE chat_people SET name = 'Raj' WHERE sender_ref = $1`, raj)
+	w.exec(t, `UPDATE chat_people SET name = '' WHERE sender_ref = $1`, raj)
+	w.exec(t, `UPDATE users SET name = $1, issuer = 'openarity:channel', subject = $2 WHERE name = 'Raj Kumar'`, raj, w.channel.ID.String()+":"+raj)
+	if _, who := say("<@U0SCOUT01> and me?"); who != "someone" {
+		t.Errorf("a guest with no name is %q, want someone, not their Slack id", who)
+	}
+	w.exec(t, `UPDATE chat_people SET name = 'Raj' WHERE sender_ref = $1`, raj)
+	if got := who(w.takers(t, w.runs.ids[len(w.runs.ids)-1], 10)); !slices.Contains(got, "Raj") {
+		t.Errorf("the list has %v, want Raj by the same name", got)
 	}
 }
