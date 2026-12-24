@@ -265,8 +265,11 @@ curl -N -X POST "$BRAIN/device/say" -H "Authorization: Bearer $KEY" \
 The answer is [the conversation's stream](#following-a-conversation), from what
 was said on. It ends when each agent asked has finished, and any it handed the
 work to, or waits for the person: its last event is then a `custom` one named
-`over`, and a stream that ends without it broke off. What a person says next
-answers a question an agent asked them, and the stream follows that agent on.
+`over`, and a stream that ends without it broke off. An agent that works for
+another in the background asks for a yes without ending it: the event is
+`approval_prompted`, and what comes of the yes is on the same stream. What a
+person says next answers a question an agent asked them, and the stream follows
+that agent on.
 A name and "stop", and nothing else, stops a chain of hand-overs at work; an
 agent at work alone reads it. With nothing at work it begins nothing, also
 where an agent that has finished wrote "shall I stop?" at its end.

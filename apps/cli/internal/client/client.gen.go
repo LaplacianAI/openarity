@@ -8022,6 +8022,12 @@ type ClientInterface interface {
 	// off, and there may be more. It ends at once when the device is signed
 	// out.
 	//
+	// An agent that works for another in the background asks for a yes
+	// without ending the stream: its request waits where it is
+	// (`approval_prompted`), and the other goes on meanwhile. The answer
+	// goes to `answerApprovalOnDevice` as any other, and what comes of it is
+	// on this stream too.
+	//
 	// A stream may begin in the middle of a run, whose first event said
 	// whose it is. So where any run was at work, `custom` named `at_work`
 	// comes next, on each of the device's streams: its `value` holds
@@ -8067,6 +8073,12 @@ type ClientInterface interface {
 	// then a `custom` one named `over`. A stream that ends without it broke
 	// off, and there may be more. It ends at once when the device is signed
 	// out.
+	//
+	// An agent that works for another in the background asks for a yes
+	// without ending the stream: its request waits where it is
+	// (`approval_prompted`), and the other goes on meanwhile. The answer
+	// goes to `answerApprovalOnDevice` as any other, and what comes of it is
+	// on this stream too.
 	//
 	// A stream may begin in the middle of a run, whose first event said
 	// whose it is. So where any run was at work, `custom` named `at_work`
@@ -11379,6 +11391,12 @@ func (c *Client) StreamDeviceEvents(ctx context.Context, params *StreamDeviceEve
 // off, and there may be more. It ends at once when the device is signed
 // out.
 //
+// An agent that works for another in the background asks for a yes
+// without ending the stream: its request waits where it is
+// (`approval_prompted`), and the other goes on meanwhile. The answer
+// goes to `answerApprovalOnDevice` as any other, and what comes of it is
+// on this stream too.
+//
 // A stream may begin in the middle of a run, whose first event said
 // whose it is. So where any run was at work, `custom` named `at_work`
 // comes next, on each of the device's streams: its `value` holds
@@ -11434,6 +11452,12 @@ func (c *Client) SayOnDeviceWithBody(ctx context.Context, contentType string, bo
 // then a `custom` one named `over`. A stream that ends without it broke
 // off, and there may be more. It ends at once when the device is signed
 // out.
+//
+// An agent that works for another in the background asks for a yes
+// without ending the stream: its request waits where it is
+// (`approval_prompted`), and the other goes on meanwhile. The answer
+// goes to `answerApprovalOnDevice` as any other, and what comes of it is
+// on this stream too.
 //
 // A stream may begin in the middle of a run, whose first event said
 // whose it is. So where any run was at work, `custom` named `at_work`
@@ -24887,6 +24911,12 @@ type ClientWithResponsesInterface interface {
 	// off, and there may be more. It ends at once when the device is signed
 	// out.
 	//
+	// An agent that works for another in the background asks for a yes
+	// without ending the stream: its request waits where it is
+	// (`approval_prompted`), and the other goes on meanwhile. The answer
+	// goes to `answerApprovalOnDevice` as any other, and what comes of it is
+	// on this stream too.
+	//
 	// A stream may begin in the middle of a run, whose first event said
 	// whose it is. So where any run was at work, `custom` named `at_work`
 	// comes next, on each of the device's streams: its `value` holds
@@ -24932,6 +24962,12 @@ type ClientWithResponsesInterface interface {
 	// then a `custom` one named `over`. A stream that ends without it broke
 	// off, and there may be more. It ends at once when the device is signed
 	// out.
+	//
+	// An agent that works for another in the background asks for a yes
+	// without ending the stream: its request waits where it is
+	// (`approval_prompted`), and the other goes on meanwhile. The answer
+	// goes to `answerApprovalOnDevice` as any other, and what comes of it is
+	// on this stream too.
 	//
 	// A stream may begin in the middle of a run, whose first event said
 	// whose it is. So where any run was at work, `custom` named `at_work`
@@ -35680,6 +35716,12 @@ func (c *ClientWithResponses) StreamDeviceEventsWithResponse(ctx context.Context
 // off, and there may be more. It ends at once when the device is signed
 // out.
 //
+// An agent that works for another in the background asks for a yes
+// without ending the stream: its request waits where it is
+// (`approval_prompted`), and the other goes on meanwhile. The answer
+// goes to `answerApprovalOnDevice` as any other, and what comes of it is
+// on this stream too.
+//
 // A stream may begin in the middle of a run, whose first event said
 // whose it is. So where any run was at work, `custom` named `at_work`
 // comes next, on each of the device's streams: its `value` holds
@@ -35731,6 +35773,12 @@ func (c *ClientWithResponses) SayOnDeviceWithBodyWithResponse(ctx context.Contex
 // then a `custom` one named `over`. A stream that ends without it broke
 // off, and there may be more. It ends at once when the device is signed
 // out.
+//
+// An agent that works for another in the background asks for a yes
+// without ending the stream: its request waits where it is
+// (`approval_prompted`), and the other goes on meanwhile. The answer
+// goes to `answerApprovalOnDevice` as any other, and what comes of it is
+// on this stream too.
 //
 // A stream may begin in the middle of a run, whose first event said
 // whose it is. So where any run was at work, `custom` named `at_work`

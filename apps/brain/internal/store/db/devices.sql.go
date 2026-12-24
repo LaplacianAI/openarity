@@ -810,7 +810,7 @@ WITH took AS (
     WHERE r.id = ANY (ARRAY(SELECT t.root_run_id FROM message_asks k
                             JOIN runs t ON t.id = k.consumed_by
                             WHERE k.message_id = $1::uuid)
-                      || $2::uuid)
+                      || (SELECT t.root_run_id FROM runs t WHERE t.id = $2::uuid))
 ), working AS (
     SELECT r.id FROM runs r
     WHERE r.session_id IN (SELECT session_id FROM took) AND r.parent_run_id IS NULL
@@ -835,7 +835,8 @@ type StillAnsweringParams struct {
 // has not taken it, or is at work on it), or by a run. A run is at work until
 // it is over or stops for a person, who then has the word; one that waits for
 // room, or for its own delegates, goes on by itself. A delegate that took the
-// message is its root's work. One that handed its work on is answered by
+// message, or that asked for a yes under its own run as one in the background
+// does, is its root's work. One that handed its work on is answered by
 // whoever has it now, so every run of the chat that carries it on counts
 // (came_of), and a hand-over on its way. Asked before each read of a stream,
 // so the runs are found by their chat, never by a scan.

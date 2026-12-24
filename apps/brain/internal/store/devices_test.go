@@ -954,6 +954,33 @@ func TestAnAnswerADelegateTookIsItsRootsToFinish(t *testing.T) {
 	}
 }
 
+// A delegate in the background asks for a yes under its own run, and waits for
+// it there while its root goes on. What comes of the yes is the root's to say,
+// so an answer to it is not over as soon as it is given.
+func TestAnAnswerToADelegateInTheBackgroundIsItsRootsToFinish(t *testing.T) {
+	t.Parallel()
+
+	a := newApp(t, queryStore(t), "background")
+	m, root := a.asks(t, a.person, nil, "ship it")
+	child := mustStartChild(t, a.s, root, mustCreateAgent(t, a.s, a.team, "shipper").ID, "c1")
+	exec(t, a.s, `UPDATE runs SET background = true WHERE id = $1`, child.ID)
+	request := mustAsk(t, a.s, asking(runFixture{team: a.team}, child.ID, child.ID, "call-1", "7K2F"))
+	exec(t, a.s, `UPDATE runs SET status = 'waiting', waiting_since = now(), waiting_for = 'delegates' WHERE id = $1`, root.ID)
+	still := func(when string, want bool) {
+		t.Helper()
+		for by, arg := range map[string]db.StillAnsweringParams{"the request": {RunID: &request.RootRunID}, "the words": {MessageID: &m}} {
+			if yes, err := a.s.StillAnswering(t.Context(), arg); err != nil || yes != want {
+				t.Errorf("%s, by %s: answering %v, %v; want %v", when, by, yes, err, want)
+			}
+		}
+	}
+	still("while the delegate waits", true)
+	settle(t, a.s, child.ID)
+	still("once it is done, and its root is not", true)
+	settle(t, a.s, root.ID)
+	still("once its root is done", false)
+}
+
 // A stream of a chat may begin in the middle of a run, and only a run's first
 // event says whose it is. So it is told who was at work then: each run that
 // had begun and was not over, one done for another among them. What begins
