@@ -141,6 +141,13 @@ func TestANameCallsSomeoneOnlyAmongTheFirstWordsSaid(t *testing.T) {
 		"Coder, ask Nila what broke":           "Coder, Nila",
 		"Coder, could you ask Nila what broke": "Coder",
 		"Helper and Coder, look at this":       "Helper, Coder",
+		"Hey Coder and Nila, look at this":     "Coder, Nila", // a list goes on past the first three
+		"Coder, Helper and Nila, look at this": "Helper, Coder, Nila",
+		"Coder/Nila, look at this":             "Coder, Nila",
+		"What's up, Coder?":                    "Coder",
+		"Coder's build is red":                 "Coder",
+		"Coder could you ask Nila":             "Coder",
+		"Coder, tell them and Nila":            "Coder",  // no list: a word stands between
 		"Builder, are you there?":              "Helper", // an agent with a word is called by that alone
 		"":                                     "Helper",
 		"நிலா":                                 "Helper",
@@ -170,9 +177,22 @@ func TestSomeoneAlwaysHearsWhatCallsNobodyUnlessEveryBotHasAName(t *testing.T) {
 func TestAWordGoesBeforeTheNameOfAnAgentThatHasNone(t *testing.T) {
 	t.Parallel()
 
-	got := SpokenTo(bots("", "Coder", "Helper"), "Helper, are you there?", nil)
-	if len(got) != 1 || deref(got[0].Bot.TriggerWord) != "Helper" {
-		t.Errorf("%s hears it, %d of them; want the one whose word it is", who(got), len(got))
+	for _, said := range []string{"Helper, are you there?", "Helper! Helper! Look!"} {
+		got := SpokenTo(bots("", "Coder", "Helper"), said, nil)
+		if len(got) != 1 || deref(got[0].Bot.TriggerWord) != "Helper" {
+			t.Errorf("%q: %s hears it, %d of them; want the one whose word it is", said, who(got), len(got))
+		}
+	}
+}
+
+// A sign that a vowel is makes another word, and is no end of one.
+func TestANameInAnotherScriptIsTheWholeOfIt(t *testing.T) {
+	t.Parallel()
+
+	for said, want := range map[string]string{"நிலா, வணக்கம்": "நிலா", "நில வணக்கம்": "Helper"} {
+		if got := who(SpokenTo(bots("", "நிலா"), said, nil)); got != want {
+			t.Errorf("%q calls %s, want %s", said, got, want)
+		}
 	}
 }
 
@@ -189,8 +209,15 @@ func TestANameInALongerOneThatWasSaidCallsNobody(t *testing.T) {
 		"Review and Code Review, look":        "Helper, Review",
 		"Please ask Code Review to look":      "Helper", // it begins among the first three
 		"Would you please ask Review to look": "Helper",
-		"Coder could you review it":           "Coder", // as far on as it was, though Coder is read already
+		"Coder could you review it":           "Coder",
 	} {
+		if got := who(SpokenTo(team, said, nil)); got != want {
+			t.Errorf("%q calls %s, want %s", said, got, want)
+		}
+	}
+	code := "Code" // which the other's name begins with
+	team[1].Bot.TriggerWord = &code
+	for said, want := range map[string]string{"Code Review, look at this": "Helper", "Code, look at this": "Code"} {
 		if got := who(SpokenTo(team, said, nil)); got != want {
 			t.Errorf("%q calls %s, want %s", said, got, want)
 		}

@@ -185,7 +185,8 @@ func TestWhatCannotBeSaidReachesNobody(t *testing.T) {
 }
 
 // The stream opens with who has the words, holds nothing from before them,
-// and ends by itself once the answer is all in it: an app waits for its end.
+// and ends by itself once the answer is all in it. It says that it is over: one
+// that breaks off ends no differently, and an app has to tell the two apart.
 func TestAnAnswerIsStreamedFromItsMessageToItsEnd(t *testing.T) {
 	t.Parallel()
 
@@ -195,7 +196,7 @@ func TestAnAnswerIsStreamedFromItsMessageToItsEnd(t *testing.T) {
 	f.answering = func(n int) bool { return n < 3 }
 	got := f.call(t, "POST", "/device/say", `{"key":"k","text":"What is on today?"}`)
 	seqs, kinds, first := frames(t, got.body)
-	if want := []string{"delivered", "run_started", "text_message_chunk", "run_finished"}; strings.Join(kinds, " ") != strings.Join(want, " ") {
+	if want := []string{"delivered", "run_started", "text_message_chunk", "run_finished", "over"}; strings.Join(kinds, " ") != strings.Join(want, " ") {
 		t.Errorf("kinds = %v, want %v", kinds, want)
 	}
 	// Numbered as its message, so an app that resumes from it misses nothing.
@@ -264,7 +265,7 @@ func TestTheSameWordsUnderTheSameKeyAreOneMessage(t *testing.T) {
 	one, two := f.call(t, "POST", "/device/say", body), f.call(t, "POST", "/device/say", body)
 	_, a, first := frames(t, one.body)
 	_, b, second := frames(t, two.body)
-	if strings.Join(a, " ") != strings.Join(b, " ") || len(a) != 4 {
+	if strings.Join(a, " ") != strings.Join(b, " ") || len(a) != 5 {
 		t.Errorf("the second time %v, want what the first said: %v", b, a)
 	}
 	var x, y delivered
@@ -479,7 +480,7 @@ func TestAYesFromADeviceIsItsPersonsAndTheAnswerGoesOn(t *testing.T) {
 			t.Errorf("%s: decided %+v, want %+v", body, f.decided[0], want)
 		}
 		seqs, kinds, first := frames(t, got.body)
-		if strings.Join(kinds, " ") != "decided text_message_chunk run_finished" || seqs[0] != 42 {
+		if strings.Join(kinds, " ") != "decided text_message_chunk run_finished over" || seqs[0] != 42 {
 			t.Errorf("%s: %v from %v, want what came after the request was read", body, kinds, seqs)
 		}
 		var d decided
@@ -591,7 +592,7 @@ func TestTheSameAnswerAgainIsHeardAgain(t *testing.T) {
 		if c.want != 200 {
 			continue
 		}
-		if seqs, kinds, _ := frames(t, got.body); strings.Join(kinds, " ") != "decided text_message_chunk run_finished" || seqs[0] != 42 {
+		if seqs, kinds, _ := frames(t, got.body); strings.Join(kinds, " ") != "decided text_message_chunk run_finished over" || seqs[0] != 42 {
 			t.Errorf("%s: %v from %v, want what came after the last event the app saw", name, kinds, seqs)
 		}
 	}
@@ -706,10 +707,12 @@ func TestEventsGoOnFromTheLastOneTheDeviceSaw(t *testing.T) {
 		query, last string
 		want        []int64
 	}{
-		"by its header":      {"", "42", []int64{43, 44, 45}},
-		"by the address":     {"?after=43", "", []int64{44, 45}},
-		"from the beginning": {"?after=0", "", []int64{40, 41, 42, 43, 44, 45}},
-		"having seen none":   {"", "", []int64{45}},
+		// Each opens with where it begins, which is what an app goes on from
+		// when it loses its connection before anything comes.
+		"by its header":      {"", "42", []int64{42, 43, 44, 45}},
+		"by the address":     {"?after=43", "", []int64{43, 44, 45}},
+		"from the beginning": {"?after=0", "", []int64{0, 40, 41, 42, 43, 44, 45}},
+		"having seen none":   {"", "", []int64{44, 45}},
 	} {
 		f := chatting()
 		time.AfterFunc(30*time.Millisecond, func() { f.write(45) })
@@ -733,8 +736,8 @@ func TestEventsWaitForAChatThatHasNotBegun(t *testing.T) {
 	f.begins = &db.DeviceChatRow{ID: uuid.New(), EventSeq: 1}
 	f.write(1)
 	f.write(2)
-	if got := f.events(t, "", "", 2); got[0] != 1 || got[1] != 2 {
-		t.Errorf("events %v, want all of the chat once it begins", got)
+	if got := f.events(t, "", "", 3); got[0] != 0 || got[1] != 1 || got[2] != 2 {
+		t.Errorf("events %v, want all of the chat once it begins, after where that is", got)
 	}
 }
 
@@ -771,7 +774,7 @@ func TestTheLastWordsOfAnAnswerAreNotLostToItsEnd(t *testing.T) {
 		return false
 	}
 	_, kinds, _ := frames(t, f.call(t, "POST", "/device/say", `{"key":"k","text":"What is on today?"}`).body)
-	if len(kinds) == 0 || kinds[len(kinds)-1] != "run_finished" {
+	if len(kinds) < 2 || kinds[len(kinds)-2] != "run_finished" || kinds[len(kinds)-1] != "over" {
 		t.Errorf("the stream ended after %v, want its last event in it", kinds)
 	}
 }
@@ -786,8 +789,8 @@ func TestALongAnswerIsSentToItsEnd(t *testing.T) {
 	for i := range 350 {
 		f.log = append(f.log, stream.Envelope{Seq: int64(42 + i), RunID: "r", Event: stream.TextMessageChunk{Delta: "word "}})
 	}
-	seqs, _, _ := frames(t, f.call(t, "POST", "/device/say", `{"key":"k","text":"tell me everything"}`).body)
-	if len(seqs) != 351 || seqs[350] != 391 {
-		t.Errorf("%d events, the last %d; want all 350 after the opening", len(seqs), seqs[len(seqs)-1])
+	seqs, kinds, _ := frames(t, f.call(t, "POST", "/device/say", `{"key":"k","text":"tell me everything"}`).body)
+	if len(seqs) != 352 || seqs[350] != 391 || seqs[351] != 391 || slices.Index(kinds, "over") != 351 {
+		t.Errorf("%d events, the last %d; want all 350 after the opening, and that it is over", len(seqs), seqs[len(seqs)-1])
 	}
 }

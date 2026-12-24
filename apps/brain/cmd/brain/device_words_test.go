@@ -447,18 +447,24 @@ func TestAnAnswerSentAgainDoesNothingAgain(t *testing.T) {
 	}
 }
 
-// tells delivers one message to Scout in the group, as often as the platform
-// sends it.
+// tells delivers one message to Scout in the group, said aloud, as often as it
+// is sent.
 func (w *handWorld) tells(t *testing.T, id, text string, chains gateway.ChainStopper) {
 	t.Helper()
+	w.tellsBot(t, w.scoutBot, w.scout, id, text, chains, "Scout")
+}
+
+// tellsBot delivers it to one bot, of all whose names it calls.
+func (w *handWorld) tellsBot(t *testing.T, bot, agent uuid.UUID, id, text string, chains gateway.ChainStopper, called ...string) {
+	t.Helper()
 	in := gateway.NewInbox(inbox{w.store.Store}, &resumes{}, discardLogger()).StoppingChains(chains)
-	if err := in.Deliver(t.Context(), gateway.Channel{ID: w.channel.ID, TeamID: w.team, BotID: &w.scoutBot, AgentID: &w.scout}, []gateway.Delivery{{
+	if err := in.Deliver(t.Context(), gateway.Channel{ID: w.channel.ID, TeamID: w.team, BotID: &bot, AgentID: &agent}, []gateway.Delivery{{
 		UserID: w.user,
 		Inbound: gateway.Inbound{
-			ExternalID: id, Author: gateway.Author{Ref: "u-1"}, Session: gateway.Session{Ref: "g-1", Kind: gateway.SessionGroup}, Text: "@acme_scout_bot " + text,
-			Mentions: []gateway.Mention{{Handle: "@acme_scout_bot", IsUs: true}},
+			ExternalID: id, Author: gateway.Author{Ref: "u-1"}, Session: gateway.Session{Ref: "g-1", Kind: gateway.SessionGroup}, Text: text,
+			Mentions: []gateway.Mention{{Handle: "@acme_bot", IsUs: true}},
 		},
-		Called: []string{"Scout"},
+		Called: called,
 	}}); err != nil {
 		t.Fatal(err)
 	}
@@ -498,6 +504,32 @@ func TestAStopSentAgainStartsNothing(t *testing.T) {
 		if n := w.runCount(t); n != before {
 			t.Fatalf("%d runs after a stop, want the %d there were", n, before)
 		}
+	}
+}
+
+// Two agents told to stop are told one after the other. The first stops the
+// chain, with the other's run in it, and the other must not begin a new one to
+// ask what there is to stop. Told anything else, it does.
+func TestOfTwoToldToStopTheSecondBeginsNothing(t *testing.T) {
+	w := newHandWorld(t, "group", true)
+	w.chainAtWork(t)
+	before := w.runCount(t)
+	both := func(id, text string) {
+		t.Helper()
+		w.tellsBot(t, w.scoutBot, w.scout, id, text, w.store.Store, "Scout", "Ledger")
+		w.exec(t, `UPDATE runs SET status = 'cancelled', finished_at = now() WHERE cancel_requested_at IS NOT NULL AND finished_at IS NULL`)
+		w.tellsBot(t, w.bot, w.agent, id, text, w.store.Store, "Scout", "Ledger")
+	}
+	both("stop-1", "Scout and Ledger, stop")
+	if n := w.count(t, "chains WHERE stopped_at IS NOT NULL"); n != 1 {
+		t.Errorf("%d chains stopped, want the one at work", n)
+	}
+	if n := w.runCount(t); n != before {
+		t.Errorf("%d runs after the stop, want the %d there were", n, before)
+	}
+	both("m-2", "Scout and Ledger, what broke?")
+	if n := w.runCount(t); n != before+2 {
+		t.Errorf("%d runs after a question to both, want one more of each than %d", n, before)
 	}
 }
 

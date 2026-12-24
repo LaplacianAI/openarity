@@ -59,6 +59,7 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 	if strings.TrimSpace(m.Text) == "" && len(m.Files) == 0 && len(m.Missed) == 0 {
 		return outcome{unanswered: "the message has no text"}, nil
 	}
+	stop := false
 	// A tap's words are what was chosen, never a typed yes; and
 	// acceptChoice asked a tap whether it may start before it was stored.
 	if m.Choice == nil {
@@ -70,7 +71,7 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 		}
 		// "stop" to a bot of a chat whose chain is at work stops the chain,
 		// from someone who may start runs; with no chain it is a message.
-		if isStop(m.Text, ch.TriggerWord, m.Called) {
+		if stop = isStop(m.Text, ch.TriggerWord, m.Called); stop {
 			switch chain, err := q.ActiveSessionChain(ctx, s.ID); {
 			case err == nil:
 				if err := stopTaken(ctx, q, ch, s, messageID, chain.ID); err != nil {
@@ -119,6 +120,12 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 			return outcome{}, err
 		}
 		return outcome{steered: active, resumed: resumed}, nil
+	}
+
+	// Said aloud to an agent with nothing at work it begins nothing: of two that
+	// were told to stop, the first may have been all there was to stop.
+	if stop && len(m.Called) > 0 {
+		return outcome{unanswered: "it has nothing at work to stop"}, nil
 	}
 
 	if why, err := cannotRun(ctx, q, ch.TeamID, answererOf(ch, s)); err != nil || why != "" {
@@ -477,31 +484,20 @@ func typedAnswer(ctx context.Context, c chat, addressed bool) (outcome, bool, er
 	return out, true, nil
 }
 
-// isStop is whether a message says "stop" and nothing else, past the
-// mentions and the names that address it, in any case: the same rule on every
-// channel, whatever form its mentions take. Beside a name may stand what people
-// say with one: "Hey Coder, stop", "Coder and Nila, please stop".
+// isStop is whether a message says "stop" and nothing else, past the mentions
+// and the trigger word that address it, in any case: the same rule on every
+// channel, whatever form its mentions take. Said aloud a name has no mark on
+// it, so there the names it goes to are given (spokenStop).
 func isStop(text, trigger string, called []string) bool {
-	text = strings.Join(slices.DeleteFunc(strings.Fields(text), func(w string) bool { return strings.ContainsAny(w, "@<") }), " ")
-	if saysStop(text) { // before a name is taken out, which may be Stop
-		return true
+	if len(called) > 0 {
+		return spokenStop(text, called)
 	}
-	named := false
-	for _, n := range append([]string{trigger}, called...) {
-		for before, after, ok := cutWord(text, n); ok; before, after, ok = cutWord(text, n) {
-			text, named = before+" "+after, true
-		}
-	}
-	return named && saysStop(text, "hey", "hi", "ok", "okay", "and", "please")
-}
-
-// saysStop is whether a text is the word "stop", past some others.
-func saysStop(text string, aside ...string) bool {
 	var left []string
 	for _, w := range strings.Fields(text) {
-		if w = strings.ToLower(strings.Trim(w, ".!,;:")); w != "" && !slices.Contains(aside, w) {
-			left = append(left, w)
+		if strings.ContainsAny(w, "@<") || (trigger != "" && strings.EqualFold(w, trigger)) {
+			continue
 		}
+		left = append(left, strings.ToLower(strings.Trim(w, ".!,;:")))
 	}
 	return len(left) == 1 && left[0] == "stop"
 }

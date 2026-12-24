@@ -282,7 +282,7 @@ paths:
         answered, in the last five minutes), else for one whose question
         waits for them, else for the one with no word. An agent at work on
         something for them reads it there (`steered`). A name and "stop",
-        and nothing else, stops what goes on.
+        and nothing else, stops the chain of hand-overs at work.
 
         The answer is a server-sent event stream in the catalog of
         `streamSessionEvents`. It opens with a `custom` event named
@@ -292,8 +292,10 @@ paths:
         `unanswered`, why nothing answers. It ends once each of them has
         finished, with any agent it handed the work to, or waits for a person:
         for a request to be answered, or a question. Words that answer such a
-        question are followed as the run that asked goes on. It ends at once
-        when the device is signed out.
+        question are followed as the run that asked goes on. Its last event is
+        then a `custom` one named `over`. A stream that ends without it broke
+        off, and there may be more. It ends at once when the device is signed
+        out.
 
         A stream may begin in the middle of a run, whose first event said
         whose it is. So where any run was at work, `custom` named `at_work`
@@ -451,7 +453,9 @@ paths:
 
         A client sends the last event it saw as `Last-Event-ID`, or `after`,
         and gets everything since. With neither it starts with the next event,
-        rather than from the beginning.
+        rather than from the beginning. The first event is `at_work`, though
+        nobody may be, and bears the number the stream begins after: what a
+        client goes on from that loses it before anything else comes.
       security:
         - deviceKey: []
       parameters:

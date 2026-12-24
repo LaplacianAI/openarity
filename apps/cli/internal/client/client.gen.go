@@ -7986,7 +7986,9 @@ type ClientInterface interface {
 	//
 	// A client sends the last event it saw as `Last-Event-ID`, or `after`,
 	// and gets everything since. With neither it starts with the next event,
-	// rather than from the beginning.
+	// rather than from the beginning. The first event is `at_work`, though
+	// nobody may be, and bears the number the stream begins after: what a
+	// client goes on from that loses it before anything else comes.
 	//
 	// Corresponds with GET /device/events (the `StreamDeviceEvents` operationId).
 	StreamDeviceEvents(ctx context.Context, params *StreamDeviceEventsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -8002,7 +8004,7 @@ type ClientInterface interface {
 	// answered, in the last five minutes), else for one whose question
 	// waits for them, else for the one with no word. An agent at work on
 	// something for them reads it there (`steered`). A name and "stop",
-	// and nothing else, stops what goes on.
+	// and nothing else, stops the chain of hand-overs at work.
 	//
 	// The answer is a server-sent event stream in the catalog of
 	// `streamSessionEvents`. It opens with a `custom` event named
@@ -8012,8 +8014,10 @@ type ClientInterface interface {
 	// `unanswered`, why nothing answers. It ends once each of them has
 	// finished, with any agent it handed the work to, or waits for a person:
 	// for a request to be answered, or a question. Words that answer such a
-	// question are followed as the run that asked goes on. It ends at once
-	// when the device is signed out.
+	// question are followed as the run that asked goes on. Its last event is
+	// then a `custom` one named `over`. A stream that ends without it broke
+	// off, and there may be more. It ends at once when the device is signed
+	// out.
 	//
 	// A stream may begin in the middle of a run, whose first event said
 	// whose it is. So where any run was at work, `custom` named `at_work`
@@ -8043,7 +8047,7 @@ type ClientInterface interface {
 	// answered, in the last five minutes), else for one whose question
 	// waits for them, else for the one with no word. An agent at work on
 	// something for them reads it there (`steered`). A name and "stop",
-	// and nothing else, stops what goes on.
+	// and nothing else, stops the chain of hand-overs at work.
 	//
 	// The answer is a server-sent event stream in the catalog of
 	// `streamSessionEvents`. It opens with a `custom` event named
@@ -8053,8 +8057,10 @@ type ClientInterface interface {
 	// `unanswered`, why nothing answers. It ends once each of them has
 	// finished, with any agent it handed the work to, or waits for a person:
 	// for a request to be answered, or a question. Words that answer such a
-	// question are followed as the run that asked goes on. It ends at once
-	// when the device is signed out.
+	// question are followed as the run that asked goes on. Its last event is
+	// then a `custom` one named `over`. A stream that ends without it broke
+	// off, and there may be more. It ends at once when the device is signed
+	// out.
 	//
 	// A stream may begin in the middle of a run, whose first event said
 	// whose it is. So where any run was at work, `custom` named `at_work`
@@ -11320,7 +11326,9 @@ func (c *Client) ClaimDevice(ctx context.Context, body ClaimDeviceJSONRequestBod
 //
 // A client sends the last event it saw as `Last-Event-ID`, or `after`,
 // and gets everything since. With neither it starts with the next event,
-// rather than from the beginning.
+// rather than from the beginning. The first event is `at_work`, though
+// nobody may be, and bears the number the stream begins after: what a
+// client goes on from that loses it before anything else comes.
 //
 // Corresponds with GET /device/events (the `StreamDeviceEvents` operationId).
 func (c *Client) StreamDeviceEvents(ctx context.Context, params *StreamDeviceEventsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -11346,7 +11354,7 @@ func (c *Client) StreamDeviceEvents(ctx context.Context, params *StreamDeviceEve
 // answered, in the last five minutes), else for one whose question
 // waits for them, else for the one with no word. An agent at work on
 // something for them reads it there (`steered`). A name and "stop",
-// and nothing else, stops what goes on.
+// and nothing else, stops the chain of hand-overs at work.
 //
 // The answer is a server-sent event stream in the catalog of
 // `streamSessionEvents`. It opens with a `custom` event named
@@ -11356,8 +11364,10 @@ func (c *Client) StreamDeviceEvents(ctx context.Context, params *StreamDeviceEve
 // `unanswered`, why nothing answers. It ends once each of them has
 // finished, with any agent it handed the work to, or waits for a person:
 // for a request to be answered, or a question. Words that answer such a
-// question are followed as the run that asked goes on. It ends at once
-// when the device is signed out.
+// question are followed as the run that asked goes on. Its last event is
+// then a `custom` one named `over`. A stream that ends without it broke
+// off, and there may be more. It ends at once when the device is signed
+// out.
 //
 // A stream may begin in the middle of a run, whose first event said
 // whose it is. So where any run was at work, `custom` named `at_work`
@@ -11397,7 +11407,7 @@ func (c *Client) SayOnDeviceWithBody(ctx context.Context, contentType string, bo
 // answered, in the last five minutes), else for one whose question
 // waits for them, else for the one with no word. An agent at work on
 // something for them reads it there (`steered`). A name and "stop",
-// and nothing else, stops what goes on.
+// and nothing else, stops the chain of hand-overs at work.
 //
 // The answer is a server-sent event stream in the catalog of
 // `streamSessionEvents`. It opens with a `custom` event named
@@ -11407,8 +11417,10 @@ func (c *Client) SayOnDeviceWithBody(ctx context.Context, contentType string, bo
 // `unanswered`, why nothing answers. It ends once each of them has
 // finished, with any agent it handed the work to, or waits for a person:
 // for a request to be answered, or a question. Words that answer such a
-// question are followed as the run that asked goes on. It ends at once
-// when the device is signed out.
+// question are followed as the run that asked goes on. Its last event is
+// then a `custom` one named `over`. A stream that ends without it broke
+// off, and there may be more. It ends at once when the device is signed
+// out.
 //
 // A stream may begin in the middle of a run, whose first event said
 // whose it is. So where any run was at work, `custom` named `at_work`
@@ -24823,7 +24835,9 @@ type ClientWithResponsesInterface interface {
 	//
 	// A client sends the last event it saw as `Last-Event-ID`, or `after`,
 	// and gets everything since. With neither it starts with the next event,
-	// rather than from the beginning.
+	// rather than from the beginning. The first event is `at_work`, though
+	// nobody may be, and bears the number the stream begins after: what a
+	// client goes on from that loses it before anything else comes.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -24841,7 +24855,7 @@ type ClientWithResponsesInterface interface {
 	// answered, in the last five minutes), else for one whose question
 	// waits for them, else for the one with no word. An agent at work on
 	// something for them reads it there (`steered`). A name and "stop",
-	// and nothing else, stops what goes on.
+	// and nothing else, stops the chain of hand-overs at work.
 	//
 	// The answer is a server-sent event stream in the catalog of
 	// `streamSessionEvents`. It opens with a `custom` event named
@@ -24851,8 +24865,10 @@ type ClientWithResponsesInterface interface {
 	// `unanswered`, why nothing answers. It ends once each of them has
 	// finished, with any agent it handed the work to, or waits for a person:
 	// for a request to be answered, or a question. Words that answer such a
-	// question are followed as the run that asked goes on. It ends at once
-	// when the device is signed out.
+	// question are followed as the run that asked goes on. Its last event is
+	// then a `custom` one named `over`. A stream that ends without it broke
+	// off, and there may be more. It ends at once when the device is signed
+	// out.
 	//
 	// A stream may begin in the middle of a run, whose first event said
 	// whose it is. So where any run was at work, `custom` named `at_work`
@@ -24882,7 +24898,7 @@ type ClientWithResponsesInterface interface {
 	// answered, in the last five minutes), else for one whose question
 	// waits for them, else for the one with no word. An agent at work on
 	// something for them reads it there (`steered`). A name and "stop",
-	// and nothing else, stops what goes on.
+	// and nothing else, stops the chain of hand-overs at work.
 	//
 	// The answer is a server-sent event stream in the catalog of
 	// `streamSessionEvents`. It opens with a `custom` event named
@@ -24892,8 +24908,10 @@ type ClientWithResponsesInterface interface {
 	// `unanswered`, why nothing answers. It ends once each of them has
 	// finished, with any agent it handed the work to, or waits for a person:
 	// for a request to be answered, or a question. Words that answer such a
-	// question are followed as the run that asked goes on. It ends at once
-	// when the device is signed out.
+	// question are followed as the run that asked goes on. Its last event is
+	// then a `custom` one named `over`. A stream that ends without it broke
+	// off, and there may be more. It ends at once when the device is signed
+	// out.
 	//
 	// A stream may begin in the middle of a run, whose first event said
 	// whose it is. So where any run was at work, `custom` named `at_work`
@@ -35597,7 +35615,9 @@ func (c *ClientWithResponses) ClaimDeviceWithResponse(ctx context.Context, body 
 //
 // A client sends the last event it saw as `Last-Event-ID`, or `after`,
 // and gets everything since. With neither it starts with the next event,
-// rather than from the beginning.
+// rather than from the beginning. The first event is `at_work`, though
+// nobody may be, and bears the number the stream begins after: what a
+// client goes on from that loses it before anything else comes.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -35621,7 +35641,7 @@ func (c *ClientWithResponses) StreamDeviceEventsWithResponse(ctx context.Context
 // answered, in the last five minutes), else for one whose question
 // waits for them, else for the one with no word. An agent at work on
 // something for them reads it there (`steered`). A name and "stop",
-// and nothing else, stops what goes on.
+// and nothing else, stops the chain of hand-overs at work.
 //
 // The answer is a server-sent event stream in the catalog of
 // `streamSessionEvents`. It opens with a `custom` event named
@@ -35631,8 +35651,10 @@ func (c *ClientWithResponses) StreamDeviceEventsWithResponse(ctx context.Context
 // `unanswered`, why nothing answers. It ends once each of them has
 // finished, with any agent it handed the work to, or waits for a person:
 // for a request to be answered, or a question. Words that answer such a
-// question are followed as the run that asked goes on. It ends at once
-// when the device is signed out.
+// question are followed as the run that asked goes on. Its last event is
+// then a `custom` one named `over`. A stream that ends without it broke
+// off, and there may be more. It ends at once when the device is signed
+// out.
 //
 // A stream may begin in the middle of a run, whose first event said
 // whose it is. So where any run was at work, `custom` named `at_work`
@@ -35668,7 +35690,7 @@ func (c *ClientWithResponses) SayOnDeviceWithBodyWithResponse(ctx context.Contex
 // answered, in the last five minutes), else for one whose question
 // waits for them, else for the one with no word. An agent at work on
 // something for them reads it there (`steered`). A name and "stop",
-// and nothing else, stops what goes on.
+// and nothing else, stops the chain of hand-overs at work.
 //
 // The answer is a server-sent event stream in the catalog of
 // `streamSessionEvents`. It opens with a `custom` event named
@@ -35678,8 +35700,10 @@ func (c *ClientWithResponses) SayOnDeviceWithBodyWithResponse(ctx context.Contex
 // `unanswered`, why nothing answers. It ends once each of them has
 // finished, with any agent it handed the work to, or waits for a person:
 // for a request to be answered, or a question. Words that answer such a
-// question are followed as the run that asked goes on. It ends at once
-// when the device is signed out.
+// question are followed as the run that asked goes on. Its last event is
+// then a `custom` one named `over`. A stream that ends without it broke
+// off, and there may be more. It ends at once when the device is signed
+// out.
 //
 // A stream may begin in the middle of a run, whose first event said
 // whose it is. So where any run was at work, `custom` named `at_work`

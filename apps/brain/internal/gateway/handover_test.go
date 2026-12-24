@@ -113,22 +113,6 @@ func TestAtNamesFindsWhoTextNames(t *testing.T) {
 func TestStopIsTheWordAlone(t *testing.T) {
 	t.Parallel()
 	for text, want := range map[string]bool{
-		// Said aloud, with no mark on the name, and with what people say beside one.
-		"Coder, stop":                 true,
-		"Stop, coder!":                true,
-		"Hey Coder, stop":             true,
-		"OK coder, please stop":       true,
-		"Hi Coder, stop":              true,
-		"Okay, Coder, stop":           true,
-		"Coder and Code Review, stop": true,
-		"Coder! Coder! Stop!":         true,
-		"coder":                       false,
-		"hey stop":                    false,
-		"Coder, stop?":                false,
-		"Coder, stop it now":          false,
-		"Coder, stop and look at it":  false,
-		"Decoder, stop":               false,
-
 		"stop":               true,
 		"@Ledger stop":       true,
 		"<@U0LEDGER> Stop.":  true,
@@ -140,14 +124,47 @@ func TestStopIsTheWordAlone(t *testing.T) {
 	} {
 		t.Run(text, func(t *testing.T) {
 			t.Parallel()
-			if got := isStop(text, "@bill", []string{"Coder", "Code Review"}); got != want {
+			if got := isStop(text, "@bill", nil); got != want {
 				t.Errorf("isStop(%q) = %v, want %v", text, got, want)
 			}
 		})
 	}
-	// Someone will call a bot that.
-	if !isStop("Stop!", "", []string{"Stop"}) || isStop("Stop, what is on today?", "", []string{"Stop"}) {
-		t.Error("a bot called Stop takes the word away, or is stopped by its own name")
+}
+
+// Said aloud a name has no mark on it, and people say more with one than the
+// name. Someone will call a bot Stop.
+func TestStopIsSaidAloudWithANameAndWhatPeopleSayWithOne(t *testing.T) {
+	t.Parallel()
+
+	for text, want := range map[string]bool{
+		"stop":                        true,
+		"Coder, stop":                 true,
+		"Stop, coder!":                true,
+		"Hey Coder, stop":             true,
+		"OK coder, please stop":       true,
+		"Hi Coder, stop":              true,
+		"Okay, Coder, stop":           true,
+		"Hey Coder and Review, stop.": true,
+		"Code Review, stop":           true,
+		"Coder/Review: stop":          true,
+		"Coder! Coder! Stop!":         true,
+		"Coder? Stop!":                true,
+		"Stop, stop!":                 false, // is it the bot, or the word twice?
+		"coder":                       false,
+		"hey stop":                    false,
+		"please stop":                 false,
+		"Coder, stop?":                false,
+		"Coder, stop it now":          false,
+		"Coder, stop and look at it":  false,
+		"Coder, don't stop":           false,
+		"Decoder, stop":               false,
+		"":                            false,
+	} {
+		for _, called := range [][]string{{"Coder", "Code", "Review", "Code Review", "Stop"}, {"Stop", "Code Review", "Review", "Code", "Coder"}} {
+			if got := isStop(text, "", called); got != want {
+				t.Errorf("isStop(%q) of %q = %v, want %v", text, called, got, want)
+			}
+		}
 	}
 }
 

@@ -228,7 +228,7 @@ last said something to, or that last asked them something or answered, if that
 was in the last five minutes. "To staging" answers the agent that asked where
 to deploy. After that it goes to one whose question still waits for the person.
 With neither, the bot without a word hears it. "Coder, stop" and nothing else
-stops what goes on.
+stops the chain at work.
 
 ### Linking a computer
 
@@ -264,17 +264,19 @@ curl -N -X POST "$BRAIN/device/say" -H "Authorization: Bearer $KEY" \
 
 The answer is [the conversation's stream](#following-a-conversation), from what
 was said on. It ends when each agent asked has finished, and any it handed the
-work to, or waits for the person. What a person says next answers a question an
-agent asked them, and the stream follows that agent on. Said again under the
-same `key`, after a lost connection, it is the same message, and the answer
-comes again from its start. A `key` is for one thing said: other words under it
+work to, or waits for the person: its last event is then a `custom` one named
+`over`, and a stream that ends without it broke off. What a person says next
+answers a question an agent asked them, and the stream follows that agent on.
+Said again under the same `key`, after a lost connection, it is the same
+message, and the answer comes again from its start. A `key` is for one thing said: other words under it
 are refused with 409. A computer reads at most eight streams at once. One more
 is 429, and nothing is said or decided by it.
 
 Each stream here may begin while agents are at work. It then opens with a
 `custom` event named `at_work`, which says whose each run is, and which of them
 does a part for another. What such a part writes is for the agent it works for,
-and not for the person.
+and not for the person. `GET /device/events` opens with it though nobody is at
+work, to say where the stream begins.
 
 | Call | For |
 | --- | --- |

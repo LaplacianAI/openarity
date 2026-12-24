@@ -131,8 +131,11 @@ func (l *chatLog) Since(ctx context.Context, after int64, limit int) ([]stream.E
 		if err != nil {
 			return nil, err
 		}
-		if len(runs) > 0 {
-			out = append(out, stream.Envelope{Seq: after, At: time.Now(), Event: custom("at_work", viewAtWork(runs))})
+		// With nothing asked it opens the stream though nobody is: an app that
+		// loses its connection before anything comes has to know from where to
+		// go on.
+		if len(runs) > 0 || l.until == nil {
+			out = append(out, stream.Envelope{Seq: max(after, 0), At: time.Now(), Event: custom("at_work", viewAtWork(runs))})
 		}
 		l.named = true
 	}
@@ -150,8 +153,16 @@ func (l *chatLog) Since(ctx context.Context, after int64, limit int) ([]stream.E
 	if err != nil {
 		return nil, err
 	}
-	l.last = !writing && len(envs) < room
-	return append(out, envs...), nil
+	out = append(out, envs...)
+	if l.last = !writing && len(envs) < room; l.last {
+		// Said, as a stream that breaks off ends no differently.
+		seq := after
+		if len(out) > 0 {
+			seq = out[len(out)-1].Seq
+		}
+		out = append(out, stream.Envelope{Seq: seq, At: time.Now(), Event: custom("over", struct{}{})})
+	}
+	return out, nil
 }
 
 // find is whether there is a chat to read, looking for one not begun yet.
