@@ -34,6 +34,7 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Avatar, EmptyState, LoadMore, Mono, PageHeader } from "@/components/ui-bits";
 import { waitedFor } from "@/lib/format";
+import { memberAccount } from "@/lib/members";
 import { count } from "@/lib/runs";
 import { suggestMember } from "@/lib/senders";
 
@@ -286,7 +287,7 @@ function BindTo({
           <SelectItem value={SOMEONE_NEW}>Someone new, as a guest</SelectItem>
           {listed.map((m) => (
             <SelectItem key={m.user_id} value={m.user_id}>
-              {m.email ?? m.subject}
+              {memberAccount(m)}
               {m.user_id === suggested ? " (matches their name)" : ""}
             </SelectItem>
           ))}

@@ -71,7 +71,7 @@ const ANSWER_FOLD = 1200;
 const ARGS_MAX = 80;
 
 export type People = {
-  /** A member's email or subject, by user id; null for someone unknown. */
+  /** A member's account (memberAccount), by user id; null for someone unknown. */
   nameOf: (userId: string) => string | null;
   /** The signed-in user, whose messages read as "you". */
   me: string | null;

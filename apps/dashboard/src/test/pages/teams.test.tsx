@@ -112,6 +112,51 @@ describe("the members", () => {
     expect(screen.queryByRole("button", { name: /add member/i })).not.toBeInTheDocument();
   });
 
+  // Roles are given here, and a name is its owner's to choose: whose account it
+  // is stays under it.
+  it("names each by their name, over whose account it is", async () => {
+    const row = (r: object) => ({ role: "member", subject: "7f3a", ...r });
+    brain({
+      ...team(["membership:write"]),
+      ...people,
+      "GET /teams/{id}/members": {
+        body: {
+          items: [
+            row({ user_id: "u1", name: "Priya Nair", email: "priya@acme.test", role: "admin" }),
+            row({ user_id: "u2", name: "Raj", subject: "9c1e" }),
+            row({ user_id: "u3", email: "kei@acme.test" }),
+            row({ user_id: "u4", name: "Asha", channel_user: true }),
+            row({ user_id: "u5", role: "admin" }),
+          ],
+        },
+      },
+    });
+    show(Teams);
+
+    const table = await screen.findByRole("table", { name: "Members of platform" });
+    expect(
+      within(table)
+        .getAllByRole("row")
+        .slice(1)
+        .map((r) => {
+          const lines =
+            within(r).getAllByRole("cell")[0]?.querySelectorAll(".truncate, .text-xs.block") ?? [];
+          return [...lines].map((l) => l.textContent);
+        }),
+    ).toEqual([
+      ["Priya Nair", "priya@acme.test"],
+      ["Raj", "9c1e"],
+      ["kei@acme.test", "No name yet"],
+      ["Asha", "Let in from a channel; never logs in"],
+      ["7f3a", "No name yet"],
+    ]);
+    const remove = { name: "Remove Priya Nair (priya@acme.test)" };
+    await userEvent.click(within(table).getByRole("button", remove));
+    expect(
+      await screen.findByText("Remove Priya Nair (priya@acme.test) from platform?"),
+    ).toBeInTheDocument();
+  });
+
   it("offers them with membership:write", async () => {
     brain({ ...team(["membership:write"]), ...people });
     show(Teams);

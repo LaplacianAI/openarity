@@ -26,11 +26,12 @@ import {
   ShieldQuestion,
   Sparkles,
   Sun,
+  UserRound,
   Users,
   X,
 } from "lucide-react";
 import { Dialog as DialogPrimitive } from "radix-ui";
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { listDeletedTeams, listImprovements, listToolApprovals } from "@/api";
 import { CHANNEL_READ, usePermissions } from "@/api/permissions";
 import { newsBadge, useScheduledNews } from "@/api/scheduled";
@@ -63,6 +64,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { YourName } from "@/components/your-name";
 import { useMediaQuery } from "@/lib/media";
 import { isActive } from "@/lib/nav";
 import {
@@ -606,8 +608,37 @@ function TeamSwitcher() {
   );
 }
 
+/** What the reader is shown as: their name, else their account. */
 function usePrincipal(): string {
-  return useWhoami().label ?? "…";
+  const me = useWhoami();
+  return me.name ?? me.account ?? "…";
+}
+
+/**
+ * Who is signed in, at the head of the account menu: the name over the email,
+ * or the account over what having no name means.
+ */
+function Identity() {
+  const me = useWhoami();
+  if (me.account === null) return <p className="truncate text-muted-foreground">…</p>;
+  return me.name ? (
+    <>
+      <p className="truncate font-medium text-foreground">{me.name}</p>
+      {me.email ? <p className="truncate text-xs text-muted-foreground">{me.email}</p> : null}
+    </>
+  ) : (
+    <>
+      <p className="truncate text-foreground">{me.account}</p>
+      <p className="text-xs text-waiting">Agents may call you “someone”</p>
+    </>
+  );
+}
+
+/** Setting one's name, once it is known whether there is one. */
+function useNameItem(): string | null {
+  const me = useWhoami();
+  if (me.account === null) return null;
+  return me.name ? "Change your name" : "Set your name";
 }
 
 /** The title's count: senders and requests together, "+" when the requests ran past a page. */
@@ -690,48 +721,61 @@ function NotifyButton() {
 /** Who is signed in, the theme, notifications, and signing out: one menu at the foot. */
 function Account({ rail }: { rail: boolean }) {
   const who = usePrincipal();
+  const nameItem = useNameItem();
   const { theme, toggle } = useTheme();
+  const [naming, setNaming] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <button
-          type="button"
-          aria-label={rail ? `Account: ${who}` : undefined}
-          className={cn(
-            "flex min-h-9 w-full items-center gap-2 rounded-md text-left text-sm text-muted-foreground hover:bg-sheet/60 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-[-2px]",
-            rail ? "justify-center" : "px-2.5",
-          )}
-        >
-          <span
-            aria-hidden
-            className="flex size-6 shrink-0 items-center justify-center rounded-full bg-card text-xs font-medium text-foreground shadow-[inset_0_0_0_1px_var(--color-sheet-edge)]"
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <button
+            ref={trigger}
+            type="button"
+            aria-label={rail ? `Account: ${who}` : undefined}
+            className={cn(
+              "flex min-h-9 w-full items-center gap-2 rounded-md text-left text-sm text-muted-foreground hover:bg-sheet/60 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-[-2px]",
+              rail ? "justify-center" : "px-2.5",
+            )}
           >
-            {who.slice(0, 1).toUpperCase()}
-          </span>
-          {rail ? null : (
-            <>
-              <span className="min-w-0 flex-1 truncate">{who}</span>
-              <ChevronsUpDown aria-hidden className="size-3.5 shrink-0" />
-            </>
-          )}
-        </button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent side={rail ? "right" : "top"} align="start" className="w-56">
-        <DropdownMenuLabel className="truncate font-normal text-muted-foreground">
-          {who}
-        </DropdownMenuLabel>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem onSelect={toggle}>
-          {theme === "dark" ? <Sun aria-hidden /> : <Moon aria-hidden />}
-          {theme === "dark" ? "Light theme" : "Dark theme"}
-        </DropdownMenuItem>
-        <NotifyItem />
-        <DropdownMenuItem onSelect={() => setToken(null)}>
-          <LogOut aria-hidden />
-          Sign out
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
+            <span
+              aria-hidden
+              className="flex size-6 shrink-0 items-center justify-center rounded-full bg-card text-xs font-medium text-foreground shadow-[inset_0_0_0_1px_var(--color-sheet-edge)]"
+            >
+              {who.slice(0, 1).toUpperCase()}
+            </span>
+            {rail ? null : (
+              <>
+                <span className="min-w-0 flex-1 truncate">{who}</span>
+                <ChevronsUpDown aria-hidden className="size-3.5 shrink-0" />
+              </>
+            )}
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent side={rail ? "right" : "top"} align="start" className="w-56">
+          <DropdownMenuLabel className="font-normal">
+            <Identity />
+          </DropdownMenuLabel>
+          <DropdownMenuSeparator />
+          {nameItem ? (
+            <DropdownMenuItem onSelect={() => setNaming(true)}>
+              <UserRound aria-hidden />
+              {nameItem}
+            </DropdownMenuItem>
+          ) : null}
+          <DropdownMenuItem onSelect={toggle}>
+            {theme === "dark" ? <Sun aria-hidden /> : <Moon aria-hidden />}
+            {theme === "dark" ? "Light theme" : "Dark theme"}
+          </DropdownMenuItem>
+          <NotifyItem />
+          <DropdownMenuItem onSelect={() => setToken(null)}>
+            <LogOut aria-hidden />
+            Sign out
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <YourName open={naming} onOpenChange={setNaming} opener={trigger} />
+    </>
   );
 }
 
@@ -761,8 +805,10 @@ function QuickBar({
     .flatMap((g) => g.items)
     .filter((i) => !quick.some((q) => q.to === i.to))
     .some((i) => waiting[i.to]);
-  const who = usePrincipal();
+  const nameItem = useNameItem();
   const { theme, toggle } = useTheme();
+  const [naming, setNaming] = useState(false);
+  const more = useRef<HTMLButtonElement>(null);
   return (
     <nav
       aria-label="Quick"
@@ -799,6 +845,7 @@ function QuickBar({
       <DialogPrimitive.Root open={open} onOpenChange={setOpen}>
         <DialogPrimitive.Trigger asChild>
           <button
+            ref={more}
             type="button"
             aria-current={inMore ? "page" : undefined}
             className={cn(
@@ -843,12 +890,23 @@ function QuickBar({
                 onPick={() => setOpen(false)}
               />
               <div className="space-y-0.5 border-t border-rule px-0.5 pt-3">
-                <p className="truncate px-2.5 pb-1 text-xs text-muted-foreground">{who}</p>
-                <button
-                  type="button"
-                  onClick={toggle}
-                  className="flex min-h-11 w-full items-center gap-2.5 rounded-md px-2.5 text-sm text-muted-foreground hover:bg-sheet/60"
-                >
+                <div className="px-2.5 pb-1 text-sm">
+                  <Identity />
+                </div>
+                {nameItem ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpen(false);
+                      setNaming(true);
+                    }}
+                    className={SHEET_ITEM}
+                  >
+                    <UserRound aria-hidden className="size-4" />
+                    {nameItem}
+                  </button>
+                ) : null}
+                <button type="button" onClick={toggle} className={SHEET_ITEM}>
                   {theme === "dark" ? (
                     <Sun aria-hidden className="size-4" />
                   ) : (
@@ -857,11 +915,7 @@ function QuickBar({
                   {theme === "dark" ? "Light theme" : "Dark theme"}
                 </button>
                 <NotifyButton />
-                <button
-                  type="button"
-                  onClick={() => setToken(null)}
-                  className="flex min-h-11 w-full items-center gap-2.5 rounded-md px-2.5 text-sm text-muted-foreground hover:bg-sheet/60"
-                >
+                <button type="button" onClick={() => setToken(null)} className={SHEET_ITEM}>
                   <LogOut aria-hidden className="size-4" />
                   Sign out
                 </button>
@@ -870,6 +924,7 @@ function QuickBar({
           </DialogPrimitive.Content>
         </DialogPrimitive.Portal>
       </DialogPrimitive.Root>
+      <YourName open={naming} onOpenChange={setNaming} opener={more} />
     </nav>
   );
 }

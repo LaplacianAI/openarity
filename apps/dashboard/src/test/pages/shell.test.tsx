@@ -2,11 +2,11 @@ import { createRoute } from "@tanstack/react-router";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
-import { afterEach, describe, expect, it, onTestFinished } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { useCurrentTeam } from "@/api/session";
 import { setToken } from "@/api/token";
-import { brain, showAt, TEAM, team } from "@/test/brain";
+import { brain, type Reply, type Seen, showAt, TEAM, team } from "@/test/brain";
 import { stubScroll } from "@/test/helpers";
 
 const { Route: UiRoute } = await import("@/routes/ui");
@@ -350,5 +350,147 @@ describe("switching teams", () => {
 
     expect(await screen.findByText(`showing ${OTHER}`)).toBeInTheDocument();
     expect(router.state.location.pathname).toBe("/ui/teams");
+  });
+});
+
+describe("the reader's own name", () => {
+  const ann = {
+    id: "u1",
+    kind: "user",
+    subject: "7f3a",
+    email: "ann@example.com",
+    name_chosen: false,
+    teams: [],
+  };
+  const lee = { ...ann, name: "Ann Lee" };
+
+  /** The shell as `me`, whose PATCH answers `then`; a phone's when wide is false. */
+  function as(me: object, then: Reply = { body: me }, wide = true) {
+    widths(wide, wide);
+    const seen: Seen[] = brain({
+      ...team(["agent:write"]),
+      // Read again as the menu opens: the brain has kept what was set.
+      "GET /whoami": {
+        get body() {
+          return seen.some((s) => s.method === "PATCH") && then.body ? then.body : me;
+        },
+      },
+      "PATCH /whoami": then,
+    });
+    showAt("/ui", [["/ui", UiRoute]]);
+    return seen;
+  }
+
+  async function dialogFrom(item: string) {
+    await userEvent.click(await screen.findByRole("button", { name: /ann/i }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: item }));
+    const dialog = await screen.findByRole("dialog", { name: "Your name" });
+    return { dialog, box: within(dialog).getByRole("textbox", { name: "Name" }) };
+  }
+
+  const patched = (seen: { method: string; body?: unknown }[]) =>
+    seen.filter((s) => s.method === "PATCH").map((s) => JSON.parse(String(s.body)));
+
+  it("says what having none means, and sets one", async () => {
+    const seen = as(ann, { body: { ...lee, name_chosen: true } });
+    const { dialog, box } = await dialogFrom("Set your name");
+    expect(box).toHaveFocus();
+    expect(box).toHaveAccessibleDescription("Two or three words are enough.");
+    expect(within(dialog).getByRole("button", { name: "Save" })).toBeDisabled();
+
+    await userEvent.type(box, "  Ann Lee {Enter}");
+    await waitFor(() => expect(patched(seen)).toEqual([{ name: "Ann Lee" }]));
+    // The menu has it at once, and focus is back where it began.
+    const account = await screen.findByRole("button", { name: "Ann Lee" });
+    await waitFor(() => expect(account).toHaveFocus());
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await userEvent.click(account);
+    const menu = await screen.findByRole("menu");
+    expect(within(menu).getByText("ann@example.com")).toBeInTheDocument();
+    expect(within(menu).queryByText(/someone/)).toBeNull();
+    expect(within(menu).getByRole("menuitem", { name: "Change your name" })).toBeInTheDocument();
+  });
+
+  it("warns in the menu that agents may call them someone", async () => {
+    as(ann);
+    await userEvent.click(await screen.findByRole("button", { name: /ann@example.com/ }));
+    expect(await screen.findByText("Agents may call you “someone”")).toBeInTheDocument();
+  });
+
+  it("refuses an email before it is sent, until it is changed", async () => {
+    const seen = as(ann);
+    const { box } = await dialogFrom("Set your name");
+    await userEvent.type(box, "ann@example.com{Enter}");
+    expect(box).toBeInvalid();
+    expect(box).toHaveAccessibleDescription(/^That is an email address\./);
+    expect(patched(seen)).toEqual([]);
+    await userEvent.type(box, "x");
+    expect(box).toBeValid();
+  });
+
+  it("shows the brain's reason, and keeps what was typed", async () => {
+    as(ann, { status: 400, text: "a name is at most 64 characters" });
+    const { box } = await dialogFrom("Set your name");
+    await userEvent.type(box, "Ann{Enter}");
+    await waitFor(() =>
+      expect(box).toHaveAccessibleDescription("A name is at most 64 characters."),
+    );
+    expect(box).toHaveValue("Ann");
+  });
+
+  it("goes back to the sign-in's name when a chosen one is emptied", async () => {
+    const seen = as({ ...lee, name: "Annie", name_chosen: true }, { body: lee });
+    const { box } = await dialogFrom("Change your name");
+    expect(box).toHaveAccessibleDescription("Leave it empty to go back to your sign-in's.");
+    await userEvent.clear(box);
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(patched(seen)).toEqual([{ name: null }]));
+    expect(await screen.findByRole("button", { name: "Ann Lee" })).toBeInTheDocument();
+  });
+
+  it("has nothing to empty in a sign-in's name", async () => {
+    as(lee);
+    const { box } = await dialogFrom("Change your name");
+    expect(box).toHaveAccessibleDescription(/^From your sign-in\./);
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    await userEvent.clear(box);
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+  });
+
+  it("stays open while the name is on its way, so a refusal is seen", async () => {
+    as(ann, { status: 400, text: "no" });
+    const { box } = await dialogFrom("Set your name");
+    const answer = window.fetch;
+    let send = () => {};
+    vi.stubGlobal("fetch", async (...args: Parameters<typeof fetch>) => {
+      if (args[1]?.method === "PATCH") await new Promise<void>((go) => (send = go));
+      return answer(...args);
+    });
+    await userEvent.type(box, "Ann{Enter}");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled());
+    await userEvent.keyboard("{Escape}");
+    expect(screen.getByRole("dialog", { name: "Your name" })).toBeInTheDocument();
+    send();
+    await waitFor(() => expect(box).toHaveAccessibleDescription("No."));
+  });
+
+  it("opens from More on a phone, and goes back there", async () => {
+    as(ann, { body: ann }, false);
+    await userEvent.click(await screen.findByRole("button", { name: "More" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Set your name" }));
+    expect(await screen.findByRole("dialog", { name: "Your name" })).toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Everything" })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "More" })).toHaveFocus());
+  });
+
+  it("offers no name to set until it is known whether there is one", async () => {
+    widths(true, true);
+    brain({ ...team([]), "GET /whoami": { status: 500, text: "down" } });
+    showAt("/ui", [["/ui", UiRoute]]);
+    await userEvent.click(await screen.findByRole("button", { name: "…" }));
+    expect(await screen.findByRole("menuitem", { name: "Sign out" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: /name/ })).toBeNull();
+    expect(screen.queryByText(/someone/)).toBeNull();
   });
 });

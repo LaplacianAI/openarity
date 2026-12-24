@@ -48,6 +48,7 @@ import { useFollowEnd } from "@/lib/follow-end";
 import { fileSize } from "@/lib/format";
 import { useFoundApp } from "@/lib/found";
 import { useMediaQuery } from "@/lib/media";
+import { memberAccount } from "@/lib/members";
 import { atRest, type Conversation as Folded, handoverSignal } from "@/lib/session-stream";
 import { sessionName } from "@/lib/sessions";
 import {
@@ -412,7 +413,7 @@ function Conversation({
   });
   const nameOf = (userId: string) => {
     const m = members.data?.items.find((x) => x.user_id === userId);
-    return m ? m.email || m.subject : null;
+    return m ? memberAccount(m) : null;
   };
   const me = useMe();
   // A field that opens asks for the next message: the composer takes focus,

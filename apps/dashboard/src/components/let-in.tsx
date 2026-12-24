@@ -42,6 +42,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { EmptyState, LoadMore, Mono } from "@/components/ui-bits";
+import { memberAccount } from "@/lib/members";
 import { NEVER_SPOKE } from "@/lib/people";
 import { ROLES } from "@/lib/roles";
 
@@ -105,7 +106,7 @@ function speaksAs(s: ApprovedSender, members: Members): string {
   if (members.known === "unread" || members.known === "off") return "Not known";
   if (members.known === "reading") return "…";
   const m = members.items.find((x) => x.user_id === s.user_id);
-  return m ? (m.email ?? m.name ?? m.subject) : "Someone no longer in the team";
+  return m ? memberAccount(m) : "Someone no longer in the team";
 }
 
 /** Who is let in on one channel, as whom, with the way to change that or stop it. */
@@ -410,7 +411,7 @@ function EditSender({
                 ) : null}
                 {people.map((m) => (
                   <SelectItem key={m.user_id} value={m.user_id}>
-                    {m.email ?? m.subject}
+                    {memberAccount(m)}
                   </SelectItem>
                 ))}
               </SelectContent>

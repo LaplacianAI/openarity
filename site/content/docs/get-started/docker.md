@@ -163,7 +163,8 @@ every hour.** The provider has no `profile`, `email` or `offline_access` scope,
 which authentik drops without a word when the dashboard and `oa` ask for them.
 Run `make start-docker PROVIDER=authentik` again, which adds them, or add the
 three under *Advanced protocol settings* on the provider, then sign in again.
-`oa whoami` shows the name you have, and `oa whoami name` sets your own.
+The dashboard's account menu and `oa whoami` show the name you have; **Set your
+name** there, or `oa whoami name`, sets your own.
 
 ## Doing it by hand
 
