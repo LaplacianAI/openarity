@@ -288,7 +288,8 @@ func newBotsUpdateCmd(opts *cli.Options) *cobra.Command {
 			"What you leave out stays as it is.\n\n" +
 			"--agent gives the bot another agent to speak for; its next message is\n" +
 			"the new agent's, and a run the old one has at work finishes as it\n" +
-			"would. --trigger-word \"\" takes the word away (WhatsApp).\n\n" +
+			"would. --trigger-word \"\" takes away the word (WhatsApp), or the name\n" +
+			"people call it by (device).\n\n" +
 			"A new token, with --credential-stdin, is checked with the platform as\n" +
 			"a new bot's is and replaces the old; the signing secret stays unless\n" +
 			"one comes with it, from --secret-file. A token for\n" +

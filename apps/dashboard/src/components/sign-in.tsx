@@ -1,6 +1,6 @@
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 
-import { beginLogin, pkceAvailable } from "@/api/oidc";
+import { beginLogin, pkceAvailable, wantsSomeoneElse } from "@/api/oidc";
 import { useAuthConfig } from "@/api/session";
 import { setToken } from "@/api/token";
 import { EntryFrame } from "@/components/entry-frame";
@@ -19,15 +19,12 @@ export function SignIn({
   title,
   why,
   auto = false,
-  afresh = false,
 }: {
   /** What signing in is for here, where that is not the dashboard. */
   title?: string;
   why?: string;
   /** Goes to the provider by itself, once: for a page an app opened in a new tab, which never has a session. */
   auto?: boolean;
-  /** Lets someone else in than whoever the provider knows here. */
-  afresh?: boolean;
 }) {
   const config = useAuthConfig();
 
@@ -38,12 +35,7 @@ export function SignIn({
       ) : config.isError ? (
         <Unreachable message={config.error.message} />
       ) : config.data.oidc ? (
-        <Oidc
-          issuer={config.data.oidc.issuer}
-          clientId={config.data.oidc.client_id}
-          auto={auto}
-          afresh={afresh}
-        />
+        <Oidc issuer={config.data.oidc.issuer} clientId={config.data.oidc.client_id} auto={auto} />
       ) : config.data.dev_token_accepted ? (
         <DevToken />
       ) : (
@@ -135,17 +127,7 @@ function DevToken() {
   );
 }
 
-function Oidc({
-  issuer,
-  clientId,
-  auto,
-  afresh,
-}: {
-  issuer: string;
-  clientId: string;
-  auto: boolean;
-  afresh: boolean;
-}) {
+function Oidc({ issuer, clientId, auto }: { issuer: string; clientId: string; auto: boolean }) {
   const [error, setError] = useState<string | null>(null);
   const [going, setGoing] = useState(false);
   const begun = useRef(false);
@@ -156,19 +138,19 @@ function Oidc({
     // The path being left, so the provider returns to the screen that
     // was wanted rather than always to the overview.
     const back = window.location.pathname + window.location.search;
-    beginLogin(issuer, clientId, back, afresh).catch((err: unknown) => {
+    beginLogin(issuer, clientId, back).catch((err: unknown) => {
       setGoing(false);
       setError(err instanceof Error ? err.message : String(err));
     });
-  }, [issuer, clientId, afresh]);
+  }, [issuer, clientId]);
 
   useEffect(() => {
     // StrictMode runs effects twice, and a second start would throw away the
     // verifier the first one's code needs.
     if (!auto || begun.current || !pkceAvailable()) return;
     begun.current = true;
-    if (afresh || firstTimeHere()) begin();
-  }, [auto, afresh, begin]);
+    if (wantsSomeoneElse() || firstTimeHere()) begin();
+  }, [auto, begin]);
 
   // Not a warning: without SubtleCrypto there is no S256 challenge, and a
   // "plain" one would make the verifier decorative. Said before the button is

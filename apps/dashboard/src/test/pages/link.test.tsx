@@ -260,9 +260,13 @@ it("gives a member a link for their admin when no team has the app", async () =>
   expect(await title("platform hasn't turned the app on yet")).toBeInTheDocument();
   const user = userEvent.setup();
   vi.spyOn(navigator.clipboard, "writeText").mockImplementation(writeText);
-  await user.click(await screen.findByRole("button", { name: "Copy a link for your admin" }));
+  const copy = await screen.findByRole("button", { name: "Copy a link for your admin" });
+  // There before it says something: one that comes with its words is not read out.
+  const status = screen.getByRole("status");
+  expect(status).toBeEmptyDOMElement();
+  await user.click(copy);
   expect(await screen.findByRole("button", { name: "Copied" })).toBeInTheDocument();
-  expect(screen.getByRole("status")).toHaveTextContent("Copied");
+  expect(status).toHaveTextContent("Copied");
   expect(writeText).toHaveBeenCalledWith(`https://dash.example/ui/link?team=${TEAM}`);
   expect(screen.queryByRole("button", { name: "Turn it on" })).not.toBeInTheDocument();
 
@@ -307,6 +311,33 @@ it("lets an admin turn it on there and then, and goes on to the link", async () 
     name: "Openarity app",
     agent_id: "a1",
   });
+});
+
+// It is on, and only reading which teams have it failed: a button that says
+// "Turning it on…" for ever would have them press Connect again for nothing.
+it("asks again when it was turned on and the teams could not be read after", async () => {
+  let on = false;
+  let down = false;
+  const seen = brain({
+    ...signedIn(["channel:write"]),
+    "GET /me/device-channels": () =>
+      down ? { status: 500, text: "down" } : on ? apps(appOf(TEAM, "platform")) : apps(),
+    "GET /teams/{id}/agents": agents,
+    "POST /teams/{id}/channels": () => {
+      on = true;
+      down = true;
+      return made;
+    },
+  });
+  open();
+  await pickHelper();
+  await userEvent.click(screen.getByRole("button", { name: "Turn it on" }));
+  const again = await screen.findByRole("button", { name: /try again|retry/i });
+  expect(screen.queryByRole("button", { name: /turning it on/i })).not.toBeInTheDocument();
+  down = false;
+  await userEvent.click(again);
+  expect(await title("Link this Mac to platform?")).toBeInTheDocument();
+  expect(seen.filter((s) => s.method === "POST")).toHaveLength(1);
 });
 
 it("turns it on for the team a member's link names, with no computer to link", async () => {
@@ -510,7 +541,14 @@ it("signs them in by itself, once, and lets someone else in instead", async () =
   await userEvent.click(screen.getByRole("button", { name: "Not you?" }));
   expect(await title("Sign in to link this Mac")).toBeInTheDocument();
   expect(getToken()).toBeNull();
-  await waitFor(() => expect(begin.mock.calls).toEqual([["https://id.example", "o", here, true]]));
+  await waitFor(() => expect(begin.mock.calls).toEqual([["https://id.example", "o", here]]));
+  expect(oidc.wantsSomeoneElse()).toBe(true);
+
+  // Reloaded before the provider answered, it still asks for someone else.
+  cleanup();
+  open();
+  act(() => setToken(null));
+  await waitFor(() => expect(begin).toHaveBeenCalledTimes(2));
 });
 
 it("starts the sign-in once for an address, however often it comes back without a session", async () => {
@@ -528,5 +566,5 @@ it("starts the sign-in once for an address, however often it comes back without 
     expect(await within(main).findByRole("button", { name: /sign in|redirecting/i })).toBeVisible();
   }
   expect(begin).toHaveBeenCalledTimes(1);
-  expect(begin.mock.calls[0]?.[3]).toBe(false);
+  expect(oidc.wantsSomeoneElse()).toBe(false);
 });

@@ -84,6 +84,19 @@ function dashboardOnly(at: string | null): string {
   return at?.startsWith("/ui") ? at : "/ui";
 }
 
+/**
+ * Has the next sign-in be someone else's: the provider knows who was here, and
+ * would let the same person in without a word. The tab remembers it until
+ * somebody is in, through a reload, Back, or a sign-in that failed.
+ */
+export function letSomeoneElseIn() {
+  sessionStorage.setItem(AFRESH_KEY, "yes");
+}
+
+export function wantsSomeoneElse(): boolean {
+  return sessionStorage.getItem(AFRESH_KEY) !== null;
+}
+
 /** Where the provider sends the browser back. Same origin as this page. */
 export function redirectUri(): string {
   return `${window.location.origin}/ui/callback`;
@@ -95,18 +108,7 @@ export function redirectUri(): string {
  * survive a navigation this app does not control, and they must not survive
  * the tab.
  */
-export async function beginLogin(
-  issuer: string,
-  clientId: string,
-  returnTo: string,
-  /**
-   * Asks the provider for a sign-in though it knows someone here already, for
-   * someone else to come in. The tab remembers it until somebody is in: after
-   * Back, or a sign-in that failed, the one who left would be let in again.
-   */
-  afresh = false,
-) {
-  if (afresh) sessionStorage.setItem(AFRESH_KEY, "yes");
+export async function beginLogin(issuer: string, clientId: string, returnTo: string) {
   const doc = await fetchDiscovery(issuer);
 
   const verifier = randomText();
@@ -124,7 +126,7 @@ export async function beginLogin(
     code_challenge: await challengeFor(verifier),
     code_challenge_method: "S256",
   });
-  if (sessionStorage.getItem(AFRESH_KEY)) params.set("prompt", "login");
+  if (wantsSomeoneElse()) params.set("prompt", "login");
 
   window.location.assign(`${doc.authorization_endpoint}?${params}`);
 }

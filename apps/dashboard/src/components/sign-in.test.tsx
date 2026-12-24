@@ -125,7 +125,6 @@ it("asks to come back to this page, its query included", async () => {
     "http://127.0.0.1:5556",
     "openarity",
     "/ui/sessions?channel=c1",
-    false,
   );
   window.history.replaceState(null, "", "/");
 });
