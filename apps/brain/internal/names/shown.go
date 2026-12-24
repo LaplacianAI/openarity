@@ -176,6 +176,16 @@ func PersonName(who string) string {
 	return who
 }
 
+// PersonAmong is PersonName, marked as the list of who is in a chat marks a
+// person (PersonMark) when it reads as the name of one of agents: by the bare
+// name, an agent would be meant.
+func PersonAmong(who string, agents []string) string {
+	if IsAgents(who, agents) {
+		return PersonName(who) + PersonMark
+	}
+	return PersonName(who)
+}
+
 // Cut is text cut at n characters (none when n is below zero), on a
 // character, without what the cut left at its end that shows nothing and
 // belongs to nothing: a character that shows as nothing (a joiner, a

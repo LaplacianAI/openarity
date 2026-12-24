@@ -131,8 +131,8 @@ func newPendingCmd(opts *cli.Options) *cobra.Command {
 // may write one, and spaces in it could pass for the next columns. Inside them
 // it is written as SafeName has it.
 func quotedName(name string) string {
-	if quoted := strconv.QuoteToGraphic(name); strings.ContainsAny(name, "\"\\") || cli.SafeName(name) != name {
-		return quoted
+	if strings.ContainsAny(name, "\"\\") || cli.SafeName(name) != name {
+		return strconv.QuoteToGraphic(name)
 	}
 	return `"` + name + `"`
 }

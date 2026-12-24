@@ -355,9 +355,10 @@ SELECT root.chain_id FROM runs r JOIN runs root ON root.id = r.root_run_id
 WHERE r.id = sqlc.arg('run_id')::uuid;
 
 -- The name a person goes by, for the chat line saying they stopped a chain:
--- never their email, which the chat is no place for. Empty: none set.
+-- the one the stop gives, else their account's, by the rule for who wrote a
+-- message, so never an email, a number or an id. Empty: none.
 -- name: StopperName :one
-SELECT coalesce(name, '')::text FROM users WHERE id = sqlc.arg('id')::uuid;
+SELECT speaker_name(sqlc.arg('given')::text, name, issuer, subject)::text FROM users WHERE id = sqlc.arg('id')::uuid;
 
 -- The newest top-level run of a chain, for its stop line when none is at
 -- work (a stop that refused only what was still to be handed over).

@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -61,37 +62,44 @@ const (
 // joiningScripts are those whose letters are drawn joined, or as one, so a
 // joiner between two of them says how.
 var joiningScripts = []*unicode.RangeTable{
-	unicode.Arabic, unicode.Syriac, unicode.Nko, unicode.Mongolian,
+	unicode.Arabic, unicode.Syriac, unicode.Nko, unicode.Mongolian, unicode.Adlam, unicode.Hanifi_Rohingya,
 	unicode.Devanagari, unicode.Bengali, unicode.Gurmukhi, unicode.Gujarati, unicode.Oriya,
 	unicode.Tamil, unicode.Telugu, unicode.Kannada, unicode.Malayalam, unicode.Sinhala,
 	unicode.Khmer, unicode.Myanmar, unicode.Tibetan,
 }
 
-// viramas take the vowel off the letter before them. A joiner right after one
-// changes how that letter is drawn, whatever follows: a word may end in it.
+// viramas take the vowel off the letter before them. A zero width joiner right
+// after one changes how that letter is drawn, whatever follows: a word may end in it.
 const viramas = "\u094d\u09cd\u0a4d\u0acd\u0b4d\u0bcd\u0c4d\u0ccd\u0d4d\u0dca"
 
 // joinerIsWritten is whether runes[i] is a joiner that is part of how the text
-// is written: after a virama, between two letters of joiningScripts, or, for
-// the zero width joiner, between two emoji.
+// is written: between two letters of one of joiningScripts, or, for the zero
+// width joiner, after a letter and its virama or between two emoji.
 func joinerIsWritten(runes []rune, i int) bool {
 	if runes[i] != nonJoiner && runes[i] != joiner || i == 0 {
 		return false
 	}
-	if runes[i] == joiner && strings.ContainsRune(viramas, runes[i-1]) {
+	// A mark or an emoji's variation selector belongs to what it is on.
+	on := i - 1
+	for on > 0 && unicode.Is(unicode.M, runes[on]) {
+		on--
+	}
+	before := runes[on]
+	if runes[i] == joiner && strings.ContainsRune(viramas, runes[i-1]) && joins(before, runes[i-1]) {
 		return true
 	}
 	if i+1 == len(runes) {
 		return false
 	}
-	// A vowel mark or an emoji's variation selector belongs to what it is on.
-	on := i - 1
-	for on > 0 && unicode.Is(unicode.Mn, runes[on]) {
-		on--
-	}
-	before, after := runes[on], runes[i+1]
-	return unicode.In(before, joiningScripts...) && unicode.In(after, joiningScripts...) ||
-		runes[i] == joiner && isEmoji(before) && isEmoji(after)
+	after := runes[i+1]
+	return joins(before, after) || runes[i] == joiner && isEmoji(before) && isEmoji(after)
+}
+
+// joins is whether letter is one of joiningScripts, and next a letter or mark
+// of the same.
+func joins(letter, next rune) bool {
+	return unicode.IsLetter(letter) && (unicode.IsLetter(next) || unicode.Is(unicode.M, next)) &&
+		slices.ContainsFunc(joiningScripts, func(s *unicode.RangeTable) bool { return unicode.Is(s, letter) && unicode.Is(s, next) })
 }
 
 // isEmoji is whether a character may be part of a joined emoji: a symbol, a

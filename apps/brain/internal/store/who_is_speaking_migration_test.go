@@ -64,6 +64,44 @@ func TestAMessageWithNoNameIsItsAccounts(t *testing.T) {
 	check("up again", after)
 }
 
+// A sign-in id longer than a name is kept with is no name either, cut as a
+// message keeps it; going back it is one again.
+func TestALongSignInIDIsNoName(t *testing.T) {
+	s := migrationStore(t)
+	p, err := s.provider()
+	if err != nil {
+		t.Fatalf("provider: %v", err)
+	}
+	const longSignInIDs, before = 20261231095300, 20261231095200
+	id := "oidc-" + strings.Repeat("abcdefg-", 10)
+	for _, step := range []struct {
+		version int64
+		up      bool
+		want    string
+	}{{before, true, names.CleanName(id)}, {longSignInIDs, true, "Raj"}, {before, false, names.CleanName(id)}, {longSignInIDs, true, "Raj"}} {
+		if step.up {
+			_, err = p.UpTo(t.Context(), step.version)
+		} else {
+			_, err = p.DownTo(t.Context(), step.version)
+		}
+		if err != nil {
+			t.Fatalf("to %d: %v", step.version, err)
+		}
+		if got := scalar[string](t, s, `SELECT speaker_name($1, 'Raj', 'https://id.test', $2)`, names.CleanName(id), id); got != step.want {
+			t.Errorf("at %d the writer is %q, want %q", step.version, got, step.want)
+		}
+		for sent, want := range map[string]string{"Raj K": "Raj K", "": "Raj"} {
+			if got := scalar[string](t, s, `SELECT speaker_name($1, 'Raj', 'https://id.test', $2)`, sent, id); got != want {
+				t.Errorf("at %d %q is %q, want %q", step.version, sent, got, want)
+			}
+		}
+	}
+	// Folded into the read still, not called for every message.
+	if plan := explain(t, s, `SELECT who FROM conversation WHERE session_id = $1`, uuid.New()); strings.Contains(plan, "_name(") {
+		t.Errorf("a name is a call, not folded in:\n%s", plan)
+	}
+}
+
 // What the improver's judge and digest read names people as the conversation
 // does: by their account where the message has no name, or only a number.
 func TestTheImproverReadsPeopleByTheConversationsNames(t *testing.T) {

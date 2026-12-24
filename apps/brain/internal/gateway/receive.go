@@ -192,7 +192,7 @@ func (r *Receiver) named(ctx context.Context, p Provider, ch db.Channel, in Inbo
 				m.Bot = *known.BotID
 			}
 		}
-		if known.Agent == "" && !m.IsUs && m.DisplayName != "" {
+		if !m.IsUs && m.DisplayName != "" {
 			people = append(people, m)
 		}
 	}
@@ -201,22 +201,24 @@ func (r *Receiver) named(ctx context.Context, p Provider, ch db.Channel, in Inbo
 }
 
 // markPeople marks those of people who have an agent's name, by the rule a
-// name in hand_to is read by, of the name as it is shown (mention.Plain).
+// name in hand_to is read by, of the name as it is shown (mention.Plain). The
+// channel's own bots are not marked: who they are is read with the names, so
+// either failing marks nobody, and never a bot as a person.
 func (r *Receiver) markPeople(ctx context.Context, ch db.Channel, people []*Mention) {
 	if len(people) == 0 {
 		return
 	}
-	rows, err := r.store.HandoverAgentNames(ctx, ch.TeamID)
+	team, err := r.store.AgentsAndBots(ctx, db.AgentsAndBotsParams{TeamID: ch.TeamID, ChannelID: ch.ID})
 	if err != nil {
 		r.logger.WarnContext(ctx, "gateway: the team's agents could not be read", "channel_id", ch.ID, "error", err)
 		return
 	}
-	agents := make([]string, 0, 2*len(rows))
-	for _, a := range rows {
-		agents = append(agents, a.Name, mention.Plain(a.Name))
+	agents := make([]string, 0, 2*len(team.Agents))
+	for _, name := range team.Agents {
+		agents = append(agents, name, mention.Plain(name))
 	}
 	for _, m := range people {
-		m.Person = names.IsAgents(mention.Plain(m.DisplayName), agents)
+		m.Person = !slices.Contains(team.Bots, m.SenderRef) && names.IsAgents(mention.Plain(m.DisplayName), agents)
 	}
 }
 

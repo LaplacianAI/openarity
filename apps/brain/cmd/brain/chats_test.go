@@ -155,7 +155,7 @@ func TestAPersonInHandToIsNotified(t *testing.T) {
 		{"@Tom ok?", "Tom", true, "let them in first, and " + calls, tom + " ok?"},
 		{"@Auditor ok?", "Auditor", true, "not read yet", "@audit_bot ok?"},
 		{"@Mute ok?", "Mute", false, "only their name is written", "@Mute ok?"},
-		{"@Sam ok?", "Sam", false, "two people here", "@Sam ok?"},
+		{"@Sam ok?", "Sam", false, "two people are called", "@Sam ok?"},
 		{"@Elsewhere ok?", "Elsewhere", false, "nor someone known to be in this chat", "@Elsewhere ok?"},
 		// Marked, a name is the person's and never the agent's, in the text too.
 		{"@Ledger ok?", "Ledger (person)", true, calls, "[Ledger](tg://user?id=15) ok?"},
@@ -227,10 +227,21 @@ func TestAPersonNotSeenInTheChatIsMentionedAndNotSaidToBeTold(t *testing.T) {
 	if h.Text != "[Priya](tg://user?id=555) ok?" {
 		t.Errorf("sent %q, want her name written as her mention", h.Text)
 	}
-	// Another of her name who is there is the one meant.
+	// A stranger there who goes by her name may have taken it: neither is told.
 	w.inChat(t, "g-1", "556", "Priya", "", false, false)
-	if h = w.post(t, w.run, 4, "@Priya ok?", "Priya"); !notified(h.Outcomes[0]) || h.Text != "[Priya](tg://user?id=556) ok?" {
+	if h = w.post(t, w.run, 4, "@Priya ok?", "Priya"); !strings.Contains(h.Outcomes[0].Reason, "two people are called") || h.Text != "@Priya ok?" {
+		t.Errorf("handed = %+v, %q; want neither Priya", h.Outcomes, h.Text)
+	}
+	// Another of her name who is there and let in is the one meant.
+	w.exec(t, `INSERT INTO channel_senders (channel_id, sender_ref, user_id) SELECT $1, '556', user_id FROM channel_senders WHERE sender_ref = '2'`, w.channel.ID)
+	if h = w.post(t, w.run, 5, "@Priya ok?", "Priya"); !notified(h.Outcomes[0]) || h.Text != "[Priya](tg://user?id=556) ok?" {
 		t.Errorf("handed = %+v, %q; want the Priya in the chat", h.Outcomes, h.Text)
+	}
+	// Two of one name, neither there, are not said to be.
+	w.exec(t, `UPDATE chat_people SET left_at = now()`)
+	w.exec(t, `UPDATE users SET name = 'priya' WHERE id = (SELECT user_id FROM channel_senders WHERE sender_ref = '2')`)
+	if h = w.post(t, w.run, 6, "@Priya ok?", "Priya"); h.Outcomes[0].Reason != `two people are called "Priya", so neither was told` {
+		t.Errorf("handed = %+v, want neither Priya, and neither said to be here", h.Outcomes)
 	}
 }
 
@@ -244,9 +255,61 @@ func TestTakingSomeonesNameRedirectsNothing(t *testing.T) {
 	for i, name := range []string{"Priya Shah", "Account of Raj"} {
 		w.inChat(t, "g-1", "66"+strconv.Itoa(i), name, "", false, false)
 		h := w.post(t, w.run, int32(i+2), "@"+name+" ok?", name) //nolint:gosec // two
-		if o := h.Outcomes[0]; o.State != gateway.OutcomeMentioned || !strings.Contains(o.Reason, "two people here") || h.Text != "@"+name+" ok?" {
+		if o := h.Outcomes[0]; o.State != gateway.OutcomeMentioned || !strings.Contains(o.Reason, "two people are called") || h.Text != "@"+name+" ok?" {
 			t.Errorf("%s: handed = %+v, %q; want neither of the two called", name, o, h.Text)
 		}
+	}
+}
+
+// What a stop tells the chat names its person as a message's writer is named:
+// by the name the stop gives or their account's, and only where it is a name.
+func TestAStopIsNeverByAnEmailOrANumber(t *testing.T) {
+	w := newHandWorld(t, "group", true)
+	for _, tc := range []struct{ account, given, want string }{
+		{"Priya", "", "Priya"},
+		{"Priya", "Pri", "Pri"},
+		{"Priya", "priya@acme.example", "Priya"},
+		{"Priya", "+91 98765 43210", "Priya"},
+		{"priya@acme.example", "", "someone in the team"},
+		{"+91 98765 43210", "919876543210", "someone in the team"},
+		{"", "sign-in-id", "someone in the team"},
+		{"", "Priya\nShah", "Priya Shah"},
+	} {
+		w.exec(t, `UPDATE users SET name = nullif($2, ''), subject = 'sign-in-id', email = 'priya@acme.example' WHERE id = $1`, w.user, tc.account)
+		w.exec(t, `UPDATE runs SET status = 'cancelled', finished_at = now()`)
+		run := w.scoutRun(t)
+		w.post(t, run, 2, "@ledger take it", "ledger")
+		if _, err := w.store.StopRunChain(t.Context(), run, &w.user, tc.given); err != nil {
+			t.Fatalf("%+v: %v", tc, err)
+		}
+		var line string
+		if err := w.raw.QueryRow(t.Context(), `DELETE FROM replies WHERE kind = 'chain' RETURNING text`).Scan(&line); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasPrefix(line, "Stopped by "+tc.want+": ") {
+			t.Errorf("%+v: the chat is told %q", tc, line)
+		}
+	}
+}
+
+// Names of hand_to that name nobody are one refusal however each is spelled,
+// and past the most looked up the rest are refused unread.
+func TestManyNamesOfNobodyAreRefusedOnceAndNotAllLookedUp(t *testing.T) {
+	w := newHandWorld(t, "group", true)
+	w.exec(t, `INSERT INTO agents (team_id, name, model_name, max_tokens, pattern, max_steps)
+		SELECT $1, n, 'test/model', 1024, 'react', 5 FROM unnest(ARRAY[E'Twin\u200b', E'Twin\u200c']) n`, w.team)
+	h := w.post(t, w.run, 2, "ok?", "Twin", "tw\u200bin", "nobody", "NO\u200bBODY", "ledger")
+	if len(h.Outcomes) != 3 || !strings.Contains(h.Outcomes[0].Reason, "more than one agent") || h.Outcomes[2].State != gateway.OutcomePending {
+		t.Errorf("handed = %+v, want one refusal a name, and ledger handed to", h.Outcomes)
+	}
+	w.inChat(t, "g-1", "2", "Raj", "", false, true)
+	names := make([]string, 0, gateway.MaxMentionNames+1)
+	for i := range gateway.MaxMentionNames {
+		names = append(names, "nobody"+strconv.Itoa(i))
+	}
+	h = w.post(t, w.run, 3, "ok?", append(names, "Raj")...)
+	if len(h.Outcomes) != len(names)+1 || !strings.Contains(h.Outcomes[len(names)].Reason, "at most") || h.Outcomes[len(names)].Person {
+		t.Errorf("handed = %+v, want every name answered, and Raj not looked up", h.Outcomes)
 	}
 }
 
@@ -507,6 +570,11 @@ func TestAChatsReadIsTakenOnceAndKept(t *testing.T) {
 	w.exec(t, `UPDATE chat_people SET left_at = now() - interval '91 days' WHERE sender_ref = '3'`)
 	if n, err := q.ForgetLeftPeople(t.Context()); err != nil || n != 1 {
 		t.Errorf("forgot %d, %v; want the one who left 90 days ago", n, err)
+	}
+	w.exec(t, `INSERT INTO asked_people (session_id, bot_id, sender_ref, run_id, event_seq, asked_at)
+		SELECT $1, b.id, '2', $2, d, now() - make_interval(days => d, hours => 1) FROM bots b, generate_series(1, 8) d WHERE b.id = $3`, w.session, w.run, w.scoutBot)
+	if n, err := q.ForgetAsks(t.Context()); err != nil || n != 2 {
+		t.Errorf("forgot %d asks, %v; want those over 7 days old", n, err)
 	}
 	w.exec(t, `DELETE FROM channels WHERE id = $1`, w.channel.ID)
 	if n := w.number(t, `SELECT (SELECT count(*) FROM chats) + (SELECT count(*) FROM chat_people)`); n != 0 {

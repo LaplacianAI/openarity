@@ -62,6 +62,12 @@ LEFT JOIN chat_people p ON p.chat_id = c.id AND p.sender_ref = r.ref
 LEFT JOIN channel_senders cs ON cs.channel_id = sqlc.arg('channel_id')::uuid AND cs.sender_ref = r.ref
 LEFT JOIN users u ON u.id = cs.user_id;
 
+-- What tells a person of an agent's name from the agent: the names of the
+-- team's agents, and the accounts of the channel's own bots.
+-- name: AgentsAndBots :one
+SELECT ARRAY(SELECT name FROM agents WHERE team_id = sqlc.arg('team_id')::uuid)::text[] AS agents,
+       ARRAY(SELECT bot_ref FROM bots WHERE channel_id = sqlc.arg('channel_id')::uuid AND bot_ref IS NOT NULL)::text[] AS bots;
+
 -- Whether a chat's last read listed everyone in it. No row: a chat nobody
 -- wrote in and nobody read.
 -- name: ChatReadAll :one
@@ -158,6 +164,11 @@ WHERE id = sqlc.arg('id')::uuid;
 -- People who left a chat 90 days ago.
 -- name: ForgetLeftPeople :execrows
 DELETE FROM chat_people WHERE left_at < now() - interval '90 days';
+
+-- Asks nothing can answer any more: an answer comes within a day of one, and
+-- its message may be delivered again for a while after.
+-- name: ForgetAsks :execrows
+DELETE FROM asked_people WHERE asked_at < now() - interval '7 days';
 
 -- A person an agent asked in a thread, through its bot, by one of its replies:
 -- asked again, they may answer again.
