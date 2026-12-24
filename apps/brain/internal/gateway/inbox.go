@@ -556,7 +556,7 @@ func claimRepeat(ctx context.Context, c chat) (uuid.UUID, bool, error) {
 // brain that ends between the two leaves it to the platform, or the app, that
 // sends it again.
 func stopAgain(ctx context.Context, c chat, message uuid.UUID) (bool, error) {
-	if !isStop(c.m.Text, c.ch.TriggerWord) {
+	if !isStop(c.m.Text, c.ch.TriggerWord, c.m.Called) {
 		return false, nil
 	}
 	chain, err := c.q.ActiveSessionChain(ctx, c.s.ID)

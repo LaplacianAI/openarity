@@ -97,6 +97,27 @@ type taken struct {
 	Unanswered string     `json:"unanswered,omitempty"`
 }
 
+// atWork is who was at work when a stream of the chat begins: nothing that
+// follows says whose their runs are.
+type atWork struct {
+	Runs []running `json:"runs"`
+}
+
+// running is a run at work, and the one it does a part for, if it does.
+type running struct {
+	RunID       uuid.UUID  `json:"run_id"`
+	Agent       string     `json:"agent"`
+	ParentRunID *uuid.UUID `json:"parent_run_id,omitempty"`
+}
+
+func viewAtWork(rows []db.ListRunsUnderWayRow) atWork {
+	out := atWork{Runs: make([]running, len(rows))}
+	for i, r := range rows {
+		out.Runs[i] = running{RunID: r.ID, Agent: r.AgentName, ParentRunID: r.ParentRunID}
+	}
+	return out
+}
+
 type decisionRequest struct {
 	Approve *bool  `json:"approve"`
 	Reason  string `json:"reason"`

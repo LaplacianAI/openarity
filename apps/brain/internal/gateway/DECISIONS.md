@@ -742,6 +742,15 @@ every channel has.
   Judging by the events alone was tried, and ended a stream right after an
   approval, before the run had gone on. The runs of a chain count as one
   answer.
+- **A device's streams say who was at work when they began** (`at_work`). A
+  run's first event says whose it is and whether it does a part for another,
+  and a stream that begins in the middle of the run has not got it: an app
+  would write words with no name, or read an agent's report to another out to
+  the person. Saying it on every event was the other way, and the stream's
+  package keeps those names for the events themselves.
+- **The same answer to a request again is the one that was given,** as the same
+  words under their key are. An app whose connection goes right after a yes
+  cannot know whether it was heard, and a 409 would leave it without the rest.
 - **A message that answers, or stops, is noted as taken** (`RecordTaken`), by
   the run it went to, as a message that asks is once it is read. It is on
   every channel: an answer to a question left no trace of who had it, so a
@@ -757,8 +766,14 @@ every channel has.
   whoever spoke last, and says a name to turn to someone else, so the one bot
   with no word is called by its agent's name. It is whoever they last said
   something to, read by it or not, or who last asked or answered, for five
-  minutes, a guess until people use it. The same words sent again go to whoever
-  had them (`DeviceMessageAsked`).
+  minutes, a guess until people use it. After that it is one that waits for
+  their answer, which a question of an hour ago still does; before that it is
+  not, as "and tomorrow?" is for the agent that just told them of today. The
+  same words sent again go to whoever had them (`DeviceMessageAsked`).
+- **"Coder, stop" is a stop.** On other channels a name in a message has a mark
+  on it, and the rule for "stop" and nothing else passes over it. Said aloud it
+  has none, so a device's words come with the name their agent is called by
+  (`Delivery.Called`).
 - **An answer is read every half second, a quiet chat every five.** Every
   linked computer keeps a quiet stream open for what comes unasked, a
   schedule's answer or a late one, which is in no hurry.

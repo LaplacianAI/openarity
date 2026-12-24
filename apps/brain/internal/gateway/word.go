@@ -1,6 +1,8 @@
 package gateway
 
 import (
+	"cmp"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -33,20 +35,27 @@ func ValidTriggerWord(w string) bool {
 // HasWord is whether text holds word, in any case, as a word of its own:
 // "@fduv, what now?" holds "@Fduv", "@Fduvx" and "mail@Fduv" do not.
 func HasWord(text, word string) bool {
+	_, _, ok := cutWord(text, word)
+	return ok
+}
+
+// cutWord is what comes before word in text and after it, where text holds it
+// as HasWord asks.
+func cutWord(text, word string) (before, after string, ok bool) {
 	if word == "" {
-		return false
+		return "", "", false
 	}
 	for k := 0; k+len(word) <= len(text); k++ {
 		if !utf8.RuneStart(text[k]) || !strings.EqualFold(text[k:k+len(word)], word) {
 			continue
 		}
-		before, _ := utf8.DecodeLastRuneInString(text[:k])
-		after, _ := utf8.DecodeRuneInString(text[k+len(word):])
-		if !wordy(before) && !wordy(after) {
-			return true
+		left, _ := utf8.DecodeLastRuneInString(text[:k])
+		right, _ := utf8.DecodeRuneInString(text[k+len(word):])
+		if !wordy(left) && !wordy(right) {
+			return text[:k], text[k+len(word):], true
 		}
 	}
-	return false
+	return "", "", false
 }
 
 func wordy(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
@@ -80,13 +89,19 @@ func SharedAnswers(word string, others []string) bool {
 // like any other ("send this to the coder").
 const calledIn = 3
 
+// CalledBy is the name a person speaking calls a bot by: its word, or its
+// agent's name where it has none.
+func CalledBy(b db.ListDeviceBotsRow) string {
+	return cmp.Or(deref(b.Bot.TriggerWord), b.AgentName)
+}
+
 // SpokenTo is who a person speaking calls, of those who answer on a channel:
-// each whose word, or whose agent's name where it has no word, is among the
-// first words said. What calls nobody goes on with the agent they are talking
-// with, where there is one: an answer to "To staging or to production?" names
-// nobody. Else the one with no word hears it. A channel's only bot hears
-// everything. None is a channel with no bots, or whose bots all have words,
-// none of them said.
+// each whose name (CalledBy) is among the first words said. A bot's word goes
+// before another's agent of the same name. What calls nobody goes on with the
+// agent they are talking with, where there is one: an answer to "To staging or
+// to production?" names nobody. Else the one with no word hears it. A
+// channel's only bot hears everything. None is a channel with no bots, or
+// whose bots all have words, none of them said.
 func SpokenTo(bots []db.ListDeviceBotsRow, text string, with *uuid.UUID) []db.ListDeviceBotsRow {
 	if len(bots) == 1 {
 		return bots
@@ -95,11 +110,14 @@ func SpokenTo(bots []db.ListDeviceBotsRow, text string, with *uuid.UUID) []db.Li
 	opening := strings.Join(said[:min(calledIn, len(said))], " ")
 	var called, talking, rest []db.ListDeviceBotsRow
 	for _, b := range bots {
-		name := deref(b.Bot.TriggerWord)
-		if name == "" {
-			name, rest = b.AgentName, append(rest, b)
+		another := false // goes by that name, as its word
+		if deref(b.Bot.TriggerWord) == "" {
+			rest = append(rest, b)
+			another = slices.ContainsFunc(bots, func(o db.ListDeviceBotsRow) bool {
+				return WordsOverlap(b.AgentName, deref(o.Bot.TriggerWord))
+			})
 		}
-		if HasWord(opening, name) {
+		if !another && HasWord(opening, CalledBy(b)) {
 			called = append(called, b)
 		}
 		if with != nil && b.Bot.AgentID != nil && *b.Bot.AgentID == *with {

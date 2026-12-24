@@ -171,40 +171,41 @@ LIMIT 1;
 
 -- Whom a person is talking with in their chat on an app channel: the agent
 -- they last said something to, or that last asked them something or finished,
--- if that was in the last five minutes. What they say then that calls nobody
--- goes on with it. No row: nobody. Only the newest of the chat's messages and
--- runs are looked at.
+-- if that was in the last five minutes; else the one that waits for them, to
+-- answer a question or a request. What they say then that calls nobody goes on
+-- with it. No row: nobody. Only the newest of the chat's messages and runs are
+-- looked at, and those at work.
 -- name: DeviceTalksWith :one
-WITH chat AS (
-    SELECT id, channel_id FROM sessions
-    WHERE channel_id = sqlc.arg('channel_id')::uuid AND user_id = sqlc.arg('user_id')::uuid
-      AND kind = 'direct' AND status = 'open' AND schedule_id IS NULL AND watcher_id IS NULL
-    ORDER BY started_at, id
-    LIMIT 1
-), said AS (
-    SELECT id, received_at FROM messages
-    WHERE session_id = (SELECT id FROM chat)
+WITH said AS (
+    SELECT id, channel_id, received_at FROM messages
+    WHERE session_id = sqlc.arg('session_id')::uuid
     ORDER BY received_at DESC
     LIMIT 20
 ), ran AS (
-    SELECT id, agent_id, finished_at FROM runs
-    WHERE session_id = (SELECT id FROM chat) AND parent_run_id IS NULL AND agent_id IS NOT NULL
-    ORDER BY created_at DESC
-    LIMIT 20
+    (SELECT id, agent_id, finished_at, waiting_for FROM runs
+     WHERE session_id = sqlc.arg('session_id')::uuid AND parent_run_id IS NULL AND agent_id IS NOT NULL
+     ORDER BY created_at DESC
+     LIMIT 20)
+    UNION
+    SELECT id, agent_id, finished_at, waiting_for FROM runs
+    WHERE session_id = sqlc.arg('session_id')::uuid AND parent_run_id IS NULL AND agent_id IS NOT NULL
+      AND status = 'waiting'
 ), spoke AS (
-    SELECT b.agent_id, said.received_at AS at
-    FROM chat CROSS JOIN said
+    SELECT b.agent_id, said.received_at AS at, false AS waits
+    FROM said
     JOIN message_asks k ON k.message_id = said.id
-    JOIN bots b ON b.channel_id = chat.channel_id AND k.transcript = agent_transcript(chat.id, b.agent_id, false, false)
+    JOIN bots b ON b.channel_id = said.channel_id
+               AND k.transcript = agent_transcript(sqlc.arg('session_id')::uuid, b.agent_id, false, false)
     UNION ALL
     SELECT ran.agent_id, greatest(ran.finished_at,
         (SELECT max(q.created_at) FROM questions q WHERE q.root_run_id = ran.id),
-        (SELECT max(a.created_at) FROM approvals a WHERE a.root_run_id = ran.id))
+        (SELECT max(a.created_at) FROM approvals a WHERE a.root_run_id = ran.id)),
+        coalesce(ran.waiting_for IN ('question', 'approval'), false)
     FROM ran
 )
 SELECT agent_id::uuid FROM spoke
-WHERE at > now() - interval '5 minutes'
-ORDER BY at DESC, agent_id
+WHERE at > now() - interval '5 minutes' OR waits
+ORDER BY at > now() - interval '5 minutes' DESC, at DESC, agent_id
 LIMIT 1;
 
 -- The agent a message of an app channel asked: the same words sent again under
@@ -217,6 +218,20 @@ JOIN message_asks k ON k.message_id = m.id AND k.transcript = agent_transcript(m
 WHERE m.id = sqlc.arg('message_id')::uuid
 ORDER BY b.id
 LIMIT 1;
+
+-- The runs a stream of a chat joins in the middle: each that began by event
+-- after and was not over by then, a delegate's too. Nothing that follows says
+-- whose they are, as what a run begins with does.
+-- name: ListRunsUnderWay :many
+SELECT r.id, r.agent_name, r.parent_run_id FROM runs r
+WHERE r.id IN (
+    SELECT w.id FROM runs w
+    WHERE w.session_id = sqlc.arg('session_id')::uuid AND w.status IN ('queued', 'running', 'waiting')
+    UNION
+    SELECT e.run_id FROM run_events e
+    WHERE e.session_id = sqlc.arg('session_id')::uuid AND e.session_seq > sqlc.arg('after')::bigint AND e.kind = 'finished'
+) AND EXISTS (SELECT 1 FROM run_events b WHERE b.run_id = r.id AND b.kind = 'started' AND b.session_seq <= sqlc.arg('after')::bigint)
+ORDER BY r.created_at, r.id;
 
 -- A top-level run in a person's own chat on an app channel.
 -- name: DeviceRun :one

@@ -70,7 +70,7 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 		}
 		// "stop" to a bot of a chat whose chain is at work stops the chain,
 		// from someone who may start runs; with no chain it is a message.
-		if isStop(m.Text, ch.TriggerWord) {
+		if isStop(m.Text, ch.TriggerWord, m.Called) {
 			switch chain, err := q.ActiveSessionChain(ctx, s.ID); {
 			case err == nil:
 				if err := stopTaken(ctx, q, ch, s, messageID, chain.ID); err != nil {
@@ -478,15 +478,14 @@ func typedAnswer(ctx context.Context, c chat, addressed bool) (outcome, bool, er
 }
 
 // isStop is whether a message says "stop" and nothing else, past the
-// mentions and the trigger word that address it, in any case: the same
-// rule on every channel, whatever form its mentions take.
-func isStop(text, trigger string) bool {
-	var left []string
-	for _, w := range strings.Fields(text) {
-		if strings.ContainsAny(w, "@<") || (trigger != "" && strings.EqualFold(w, trigger)) {
-			continue
+// mentions and the names that address it, in any case: the same rule on every
+// channel, whatever form its mentions take.
+func isStop(text string, names ...string) bool {
+	text = strings.Join(slices.DeleteFunc(strings.Fields(text), func(w string) bool { return strings.ContainsAny(w, "@<") }), " ")
+	for _, n := range names {
+		if before, after, ok := cutWord(text, n); ok {
+			text = before + after
 		}
-		left = append(left, strings.ToLower(strings.Trim(w, ".!,;:")))
 	}
-	return len(left) == 1 && left[0] == "stop"
+	return strings.EqualFold(strings.Trim(text, " .!,;:"), "stop")
 }

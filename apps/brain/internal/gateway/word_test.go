@@ -165,6 +165,17 @@ func TestSomeoneAlwaysHearsWhatCallsNobodyUnlessEveryBotHasAName(t *testing.T) {
 	}
 }
 
+// An agent with no word may bear the name another is called by. The word was
+// chosen for that one, and they are not both asked.
+func TestAWordGoesBeforeTheNameOfAnAgentThatHasNone(t *testing.T) {
+	t.Parallel()
+
+	got := SpokenTo(bots("", "Coder", "Helper"), "Helper, are you there?", nil)
+	if len(got) != 1 || deref(got[0].Bot.TriggerWord) != "Helper" {
+		t.Errorf("%s hears it, %d of them; want the one whose word it is", who(got), len(got))
+	}
+}
+
 // "To staging or to production?" is answered with a place and no name. What
 // calls nobody goes on with whoever they talk with; a name calls all the same.
 func TestWhatCallsNobodyGoesOnWithWhomTheyTalkWith(t *testing.T) {

@@ -321,51 +321,47 @@ func (q *Queries) DeviceRun(ctx context.Context, arg DeviceRunParams) (uuid.UUID
 }
 
 const deviceTalksWith = `-- name: DeviceTalksWith :one
-WITH chat AS (
-    SELECT id, channel_id FROM sessions
-    WHERE channel_id = $1::uuid AND user_id = $2::uuid
-      AND kind = 'direct' AND status = 'open' AND schedule_id IS NULL AND watcher_id IS NULL
-    ORDER BY started_at, id
-    LIMIT 1
-), said AS (
-    SELECT id, received_at FROM messages
-    WHERE session_id = (SELECT id FROM chat)
+WITH said AS (
+    SELECT id, channel_id, received_at FROM messages
+    WHERE session_id = $1::uuid
     ORDER BY received_at DESC
     LIMIT 20
 ), ran AS (
-    SELECT id, agent_id, finished_at FROM runs
-    WHERE session_id = (SELECT id FROM chat) AND parent_run_id IS NULL AND agent_id IS NOT NULL
-    ORDER BY created_at DESC
-    LIMIT 20
+    (SELECT id, agent_id, finished_at, waiting_for FROM runs
+     WHERE session_id = $1::uuid AND parent_run_id IS NULL AND agent_id IS NOT NULL
+     ORDER BY created_at DESC
+     LIMIT 20)
+    UNION
+    SELECT id, agent_id, finished_at, waiting_for FROM runs
+    WHERE session_id = $1::uuid AND parent_run_id IS NULL AND agent_id IS NOT NULL
+      AND status = 'waiting'
 ), spoke AS (
-    SELECT b.agent_id, said.received_at AS at
-    FROM chat CROSS JOIN said
+    SELECT b.agent_id, said.received_at AS at, false AS waits
+    FROM said
     JOIN message_asks k ON k.message_id = said.id
-    JOIN bots b ON b.channel_id = chat.channel_id AND k.transcript = agent_transcript(chat.id, b.agent_id, false, false)
+    JOIN bots b ON b.channel_id = said.channel_id
+               AND k.transcript = agent_transcript($1::uuid, b.agent_id, false, false)
     UNION ALL
     SELECT ran.agent_id, greatest(ran.finished_at,
         (SELECT max(q.created_at) FROM questions q WHERE q.root_run_id = ran.id),
-        (SELECT max(a.created_at) FROM approvals a WHERE a.root_run_id = ran.id))
+        (SELECT max(a.created_at) FROM approvals a WHERE a.root_run_id = ran.id)),
+        coalesce(ran.waiting_for IN ('question', 'approval'), false)
     FROM ran
 )
 SELECT agent_id::uuid FROM spoke
-WHERE at > now() - interval '5 minutes'
-ORDER BY at DESC, agent_id
+WHERE at > now() - interval '5 minutes' OR waits
+ORDER BY at > now() - interval '5 minutes' DESC, at DESC, agent_id
 LIMIT 1
 `
 
-type DeviceTalksWithParams struct {
-	ChannelID uuid.UUID
-	UserID    uuid.UUID
-}
-
 // Whom a person is talking with in their chat on an app channel: the agent
 // they last said something to, or that last asked them something or finished,
-// if that was in the last five minutes. What they say then that calls nobody
-// goes on with it. No row: nobody. Only the newest of the chat's messages and
-// runs are looked at.
-func (q *Queries) DeviceTalksWith(ctx context.Context, arg DeviceTalksWithParams) (uuid.UUID, error) {
-	row := q.db.QueryRow(ctx, deviceTalksWith, arg.ChannelID, arg.UserID)
+// if that was in the last five minutes; else the one that waits for them, to
+// answer a question or a request. What they say then that calls nobody goes on
+// with it. No row: nobody. Only the newest of the chat's messages and runs are
+// looked at, and those at work.
+func (q *Queries) DeviceTalksWith(ctx context.Context, sessionID uuid.UUID) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, deviceTalksWith, sessionID)
 	var agent_id uuid.UUID
 	err := row.Scan(&agent_id)
 	return agent_id, err
@@ -569,6 +565,52 @@ func (q *Queries) ListDevices(ctx context.Context, arg ListDevicesParams) ([]Lis
 			&i.OwnerEmail,
 			&i.SignedOutBy,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRunsUnderWay = `-- name: ListRunsUnderWay :many
+SELECT r.id, r.agent_name, r.parent_run_id FROM runs r
+WHERE r.id IN (
+    SELECT w.id FROM runs w
+    WHERE w.session_id = $1::uuid AND w.status IN ('queued', 'running', 'waiting')
+    UNION
+    SELECT e.run_id FROM run_events e
+    WHERE e.session_id = $1::uuid AND e.session_seq > $2::bigint AND e.kind = 'finished'
+) AND EXISTS (SELECT 1 FROM run_events b WHERE b.run_id = r.id AND b.kind = 'started' AND b.session_seq <= $2::bigint)
+ORDER BY r.created_at, r.id
+`
+
+type ListRunsUnderWayParams struct {
+	SessionID uuid.UUID
+	After     int64
+}
+
+type ListRunsUnderWayRow struct {
+	ID          uuid.UUID
+	AgentName   string
+	ParentRunID *uuid.UUID
+}
+
+// The runs a stream of a chat joins in the middle: each that began by event
+// after and was not over by then, a delegate's too. Nothing that follows says
+// whose they are, as what a run begins with does.
+func (q *Queries) ListRunsUnderWay(ctx context.Context, arg ListRunsUnderWayParams) ([]ListRunsUnderWayRow, error) {
+	rows, err := q.db.Query(ctx, listRunsUnderWay, arg.SessionID, arg.After)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListRunsUnderWayRow
+	for rows.Next() {
+		var i ListRunsUnderWayRow
+		if err := rows.Scan(&i.ID, &i.AgentName, &i.ParentRunID); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

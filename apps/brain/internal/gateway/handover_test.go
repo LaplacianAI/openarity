@@ -113,6 +113,11 @@ func TestAtNamesFindsWhoTextNames(t *testing.T) {
 func TestStopIsTheWordAlone(t *testing.T) {
 	t.Parallel()
 	for text, want := range map[string]bool{
+		"Coder, stop":        true, // said aloud, with no mark on the name
+		"Stop, coder!":       true,
+		"coder":              false,
+		"Coder, stop it now": false,
+		"Decoder, stop":      false,
 		"stop":               true,
 		"@Ledger stop":       true,
 		"<@U0LEDGER> Stop.":  true,
@@ -124,7 +129,7 @@ func TestStopIsTheWordAlone(t *testing.T) {
 	} {
 		t.Run(text, func(t *testing.T) {
 			t.Parallel()
-			if got := isStop(text, "@bill"); got != want {
+			if got := isStop(text, "@bill", "Coder"); got != want {
 				t.Errorf("isStop(%q) = %v, want %v", text, got, want)
 			}
 		})

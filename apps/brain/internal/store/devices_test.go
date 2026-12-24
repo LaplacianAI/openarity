@@ -954,6 +954,73 @@ func TestAnAnswerADelegateTookIsItsRootsToFinish(t *testing.T) {
 	}
 }
 
+// A stream of a chat may begin in the middle of a run, and only a run's first
+// event says whose it is. So it is told who was at work then: each run that
+// had begun and was not over, one done for another among them. What begins
+// after says so itself, however long ago the stream begins.
+func TestWhoWasAtWorkWhenAStreamBegins(t *testing.T) {
+	t.Parallel()
+
+	a := newApp(t, queryStore(t), "under-way")
+	begins := func(run uuid.UUID) {
+		t.Helper()
+		exec(t, a.s, `UPDATE runs SET status = 'running', worker = 'w1', heartbeat_at = now() WHERE id = $1`, run)
+		if _, err := a.s.AppendRunEvent(t.Context(), db.AppendRunEventParams{RunID: run, Kind: "started", Payload: []byte(`{}`), Worker: "w1"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	chat := a.chat(t, a.person).ID
+	now := func() int64 { return scalar[int64](t, a.s, `SELECT event_seq FROM sessions WHERE id = $1`, chat) }
+	want := func(after int64, when string, runs ...uuid.UUID) {
+		t.Helper()
+		got, err := a.s.ListRunsUnderWay(t.Context(), db.ListRunsUnderWayParams{SessionID: chat, After: after})
+		if err != nil {
+			t.Fatalf("ListRunsUnderWay: %v", err)
+		}
+		var ids []uuid.UUID
+		for _, r := range got {
+			ids = append(ids, r.ID)
+		}
+		if !slices.Equal(ids, runs) {
+			t.Errorf("%s: %v, want %v", when, ids, runs)
+		}
+	}
+
+	beginning := now()
+	_, over := a.asks(t, a.person, nil, "over before")
+	begins(over.ID)
+	endRun(t, a.s, over.ID, "succeeded")
+	_, long := a.calls(t, a.coder(t).ID, a.person, nil, "a long job")
+	begins(long.ID)
+	part := uuid.New()
+	exec(t, a.s, `
+		INSERT INTO runs (id, team_id, session_id, root_run_id, parent_run_id, parent_tool_call, depth, agent_id, agent_name, input, hub, reply_to_channel, status)
+		SELECT $2, team_id, session_id, id, id, 'call-1', 1, agent_id, 'research', 'x', false, false, 'queued' FROM runs WHERE id = $1`, long.ID, part)
+	begins(part)
+	other := a.member(t, "member")
+	_, theirs := a.asks(t, other, nil, "in another chat")
+	begins(theirs.ID)
+
+	then := now()
+	want(then, "two at work", long.ID, part)
+	_, next := a.asks(t, a.person, nil, "said now")
+	want(now(), "one that has not begun", long.ID, part)
+	begins(next.ID)
+	want(then, "one that began since", long.ID, part)
+	want(now(), "once it has begun", long.ID, part, next.ID)
+	endRun(t, a.s, part, "succeeded")
+	endRun(t, a.s, long.ID, "succeeded")
+	want(then, "both over since", long.ID, part)
+	want(now(), "both over", next.ID)
+	want(beginning, "from the beginning")
+
+	got, err := a.s.ListRunsUnderWay(t.Context(), db.ListRunsUnderWayParams{SessionID: chat, After: then})
+	if err != nil || len(got) != 2 || got[0].AgentName != "coder" || got[0].ParentRunID != nil ||
+		got[1].AgentName != "research" || got[1].ParentRunID == nil || *got[1].ParentRunID != long.ID {
+		t.Errorf("%+v (%v), want coder, and research for it", got, err)
+	}
+}
+
 func TestAPersonsAppChannelsAreThoseOfTheirLiveTeams(t *testing.T) {
 	t.Parallel()
 
@@ -1014,7 +1081,7 @@ func TestWhomAPersonIsTalkingWith(t *testing.T) {
 	coder := *bot.AgentID
 	with := func(who uuid.UUID) uuid.UUID {
 		t.Helper()
-		agent, err := a.s.DeviceTalksWith(t.Context(), db.DeviceTalksWithParams{ChannelID: a.channel.ID, UserID: who})
+		agent, err := a.s.DeviceTalksWith(t.Context(), a.chat(t, who).ID)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			t.Fatalf("DeviceTalksWith: %v", err)
 		}
@@ -1072,6 +1139,32 @@ func TestWhomAPersonIsTalkingWith(t *testing.T) {
 	want(helper, "the other answered since")
 	exec(t, a.s, `UPDATE runs SET parent_run_id = $2, root_run_id = $2, depth = 1, parent_tool_call = 'call-1' WHERE id = $1`, helped.ID, run.ID)
 	want(coder, "that was only a delegate")
+
+	// One that waits for them is whom they answer, however long it waits, and
+	// however much was said since. Whoever spoke a moment ago goes first.
+	exec(t, a.s, `UPDATE runs SET finished_at = now() - interval '6 minutes' WHERE status = 'succeeded'`)
+	want(uuid.Nil, "nobody spoke for five minutes, once more")
+	_, waits := a.calls(t, bot.ID, a.person, nil, "Coder, ship it")
+	exec(t, a.s, `UPDATE messages SET received_at = now() - interval '1 hour'`)
+	exec(t, a.s, `UPDATE runs SET status = 'waiting', waiting_since = now(), created_at = now() - interval '1 hour', waiting_for = 'delegates' WHERE id = $1`, waits.ID)
+	exec(t, a.s, `
+		INSERT INTO questions (team_id, run_id, root_run_id, session_id, call_id, question, expires_at, created_at)
+		SELECT team_id, id, id, session_id, 'c1', 'To staging?', now() + interval '1 hour', now() - interval '6 minutes' FROM runs WHERE id = $1`, waits.ID)
+	want(uuid.Nil, "it waits for others")
+	var since uuid.UUID
+	for range 20 { // as many as are looked at
+		_, run := a.asks(t, a.person, nil, "and this?")
+		settle(t, a.s, run.ID)
+		since = run.ID
+	}
+	exec(t, a.s, `UPDATE messages SET received_at = now() - interval '1 hour'`)
+	exec(t, a.s, `UPDATE runs SET finished_at = now() - interval '6 minutes' WHERE status = 'succeeded'`)
+	for _, what := range []string{"question", "approval"} {
+		exec(t, a.s, `UPDATE runs SET waiting_for = $2 WHERE id = $1`, waits.ID, what)
+		want(coder, "it waits for them with a "+what)
+	}
+	exec(t, a.s, `UPDATE runs SET finished_at = now() - interval '10 seconds' WHERE id = $1`, since)
+	want(helper, "though it waits, the other answered a moment ago")
 
 	for message, agent := range map[uuid.UUID]uuid.UUID{first: helper, m: coder, more: coder} {
 		if asked, err := a.s.DeviceMessageAsked(t.Context(), message); err != nil || asked != agent {

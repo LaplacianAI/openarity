@@ -93,6 +93,8 @@ type chatLog struct {
 	h      *handler
 	device db.Device
 	end    context.CancelFunc
+	// named is that who was at work when it began was said.
+	named bool
 	// last is that everything up to the end of the answer was sent.
 	last bool
 }
@@ -123,6 +125,16 @@ func (l *chatLog) Since(ctx context.Context, after int64, limit int) ([]stream.E
 	}
 	if ok, err := l.find(ctx); err != nil || !ok {
 		return out, err
+	}
+	if !l.named {
+		runs, err := l.h.store.ListRunsUnderWay(ctx, db.ListRunsUnderWayParams{SessionID: l.session, After: after})
+		if err != nil {
+			return nil, err
+		}
+		if len(runs) > 0 {
+			out = append(out, stream.Envelope{Seq: after, At: time.Now(), Event: custom("at_work", viewAtWork(runs))})
+		}
+		l.named = true
 	}
 	// Asked before the events are read: a run's last event is written with
 	// its end, so an answer that is over here is all in what is read next.

@@ -458,16 +458,17 @@ func (w *handWorld) tells(t *testing.T, id, text string, chains gateway.ChainSto
 			ExternalID: id, Author: gateway.Author{Ref: "u-1"}, Session: gateway.Session{Ref: "g-1", Kind: gateway.SessionGroup}, Text: "@acme_scout_bot " + text,
 			Mentions: []gateway.Mention{{Handle: "@acme_scout_bot", IsUs: true}},
 		},
+		Called: "Scout",
 	}}); err != nil {
 		t.Fatal(err)
 	}
 }
 
-// stop is one "stop" said in the group, and whether its newest chain is
+// stop is one "Scout, stop" said in the group, and whether its newest chain is
 // stopped after.
 func (w *handWorld) stop(t *testing.T, chains gateway.ChainStopper) (stopped bool) {
 	t.Helper()
-	w.tells(t, "stop-1", "stop", chains)
+	w.tells(t, "stop-1", "Scout, stop", chains)
 	if err := w.raw.QueryRow(t.Context(), `SELECT stopped_at IS NOT NULL FROM chains WHERE session_id = $1 ORDER BY created_at DESC LIMIT 1`,
 		w.session).Scan(&stopped); err != nil {
 		t.Fatal(err)

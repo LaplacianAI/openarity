@@ -226,7 +226,8 @@ URL, keeps no secret and posts nothing.
 What calls nobody goes to the agent the person is talking with: the one they
 last said something to, or that last asked them something or answered, if that
 was in the last five minutes. "To staging" answers the agent that asked where
-to deploy. With nobody to go on with, the bot without a word hears it.
+to deploy. After that it goes to one that still waits for the person, to answer
+its question or a request. With neither, the bot without a word hears it.
 
 ### Linking a computer
 
@@ -269,10 +270,15 @@ comes again from its start. A `key` is for one thing said: other words under it
 are refused with 409. A computer reads at most eight streams at once. One more
 is 429, and nothing is said or decided by it.
 
+Each stream here may begin while agents are at work. It then opens with a
+`custom` event named `at_work`, which says whose each run is, and which of them
+does a part for another. What such a part writes is for the agent it works for,
+and not for the person.
+
 | Call | For |
 | --- | --- |
 | `GET /device` | whose computer this is, and whom it may call |
-| `POST /device/approvals/{id}` | the person's yes or no to what an agent asked them; what the run does next is streamed |
+| `POST /device/approvals/{id}` | the person's yes or no to what an agent asked them; what the run does next is streamed. After a lost connection, the same answer with the last event seen as `Last-Event-ID` gives the rest |
 | `POST /device/stop` | stopping a run in their chat |
 | `GET /device/events` | their chat as it goes on, for what comes with nothing asked: a schedule's answer, or a late one |
 | `DELETE /device` | the computer signing itself out |
