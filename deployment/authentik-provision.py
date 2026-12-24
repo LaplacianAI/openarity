@@ -103,15 +103,27 @@ def existing(path, field, value):
 
 
 def scope_mappings():
-    """The ids of WANTED_SCOPES, in their order."""
-    shipped = {
-        row.get("managed"): row["pk"]
-        for row in api("/propertymappings/provider/scope/?page_size=100").get("results", [])
-    }
-    absent = [name for name in WANTED_SCOPES if name not in shipped]
+    """Every scope mapping authentik has, WANTED_SCOPES among them."""
+    rows = api("/propertymappings/provider/scope/?page_size=100").get("results", [])
+    absent = set(WANTED_SCOPES) - {row.get("managed") for row in rows}
     if absent:
-        raise SystemExit(f"authentik has no scope mapping {', '.join(absent)} — it ships them")
-    return [shipped[name] for name in WANTED_SCOPES]
+        raise SystemExit(f"authentik has no scope mapping {', '.join(sorted(absent))} — it ships them")
+    return rows
+
+
+def missing_scopes(have):
+    """The mappings of WANTED_SCOPES whose scope none of have, by id, gives.
+
+    By the scope and not the mapping: somebody who made their own for `profile`
+    wants that one, and a second for the same scope would add to what it says.
+    """
+    rows = scope_mappings()
+    given = {row["scope_name"] for row in rows if row["pk"] in have}
+    return [
+        row
+        for row in rows
+        if row.get("managed") in WANTED_SCOPES and row["scope_name"] not in given
+    ]
 
 
 def repair(found):
@@ -133,8 +145,12 @@ def repair(found):
         changes["redirect_uris"] = uris + [
             {"matching_mode": "strict", "url": url} for url in missing
         ]
-    if missing := [pk for pk in scope_mappings() if pk not in scopes]:
-        changes["property_mappings"] = scopes + missing
+    if missing := missing_scopes(scopes):
+        changes["property_mappings"] = scopes + [row["pk"] for row in missing]
+        # On stderr: what this prints is read as the client id. Said because it
+        # changes what a login is given: offline_access is a refresh token.
+        added = ", ".join(sorted(row["scope_name"] for row in missing))
+        print(f"authentik: adding the scopes {added} to the provider", file=sys.stderr)
     if not changes:
         return found
 
@@ -182,7 +198,7 @@ def provider():
             "redirect_uris": [
                 {"matching_mode": "strict", "url": url} for url in WANTED_REDIRECTS
             ],
-            "property_mappings": scope_mappings(),
+            "property_mappings": [row["pk"] for row in missing_scopes([])],
         },
     )
 

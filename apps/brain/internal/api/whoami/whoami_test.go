@@ -363,6 +363,7 @@ func TestWhatIsNoNameIsRefused(t *testing.T) {
 		`{"name":"+91 98765 43210"}`:                             "a number",
 		`{"name":"user-42"}`:                                     "a sign-in id",
 		`{"name":""}`:                                            "or send null",
+		`{"name":"\ufffd\ufffd"}`:                                "or send null",
 		`{"name":" \u200b "}`:                                    "or send null",
 		`{"name":"` + strings.Repeat("a", 65) + `"}`:             "64 characters",
 		`{"name":7}`:                                             "text or null",
@@ -374,6 +375,18 @@ func TestWhatIsNoNameIsRefused(t *testing.T) {
 		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), why) || len(store.set) != 0 {
 			t.Errorf("%s: %d %q, set %v; want a 400 saying %q and nothing set", body, rec.Code, rec.Body, store.set, why)
 		}
+	}
+}
+
+// A null from someone who chose no name changes nothing: the name they have is
+// their sign-in's, and this token may be one that leaves it out.
+func TestClearingANameYouDidNotChooseKeepsIt(t *testing.T) {
+	t.Parallel()
+
+	store := &account{}
+	rec := callWith(t, http.MethodPatch, `{"name":null}`, store, testPrincipal(), &auth.User{ID: uuid.New(), Subject: "user-42", Name: ptr("Priya N")})
+	if got := decode(t, rec); rec.Code != http.StatusOK || !same(got.Name, ptr("Priya N")) || got.NameChosen || len(store.set) != 0 {
+		t.Errorf("%d %s, set %v; want Priya N as it was", rec.Code, rec.Body, store.set)
 	}
 }
 

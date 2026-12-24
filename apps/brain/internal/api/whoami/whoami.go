@@ -3,16 +3,16 @@ package whoami
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"unicode/utf8"
-
-	"github.com/LaplacianAI/openarity/apps/brain/internal/names"
 
 	"github.com/google/uuid"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/auth"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/names"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
@@ -80,7 +80,8 @@ func (h *handler) whoami(w http.ResponseWriter, r *http.Request) {
 }
 
 // update sets the caller's own name, and nobody else's: there is no id to give
-// it. Null goes back to the one their sign-in gives, none when it gives none.
+// it. Null goes back to the one their sign-in gives: the token's, and none
+// until one that has it when this one leaves it out.
 func (h *handler) update(w http.ResponseWriter, r *http.Request) {
 	p, u, ok := h.caller(w, r)
 	if !ok {
@@ -97,6 +98,13 @@ func (h *handler) update(w http.ResponseWriter, r *http.Request) {
 	var given *string
 	if err := json.Unmarshal(req.Name, &given); err != nil {
 		http.Error(w, "name must be text or null", http.StatusBadRequest)
+		return
+	}
+
+	// Not theirs to clear: the name they have is their sign-in's, which this
+	// token may leave out.
+	if given == nil && !u.NameChosen {
+		h.write(w, p, u)
 		return
 	}
 
@@ -134,12 +142,12 @@ func (h *handler) update(w http.ResponseWriter, r *http.Request) {
 func chosenName(raw, subject string) (name, why string) {
 	whole := names.Name(raw)
 	switch {
-	case names.Blank(whole):
-		return "", "write a name, or send null to go back to the one your sign-in gives"
 	case names.HoldsEmail(whole):
 		return "", "that holds an email address, and agents never call anyone by one: write a name"
 	case utf8.RuneCountInString(whole) > names.PersonMax:
-		return "", "a name is at most 64 characters"
+		return "", fmt.Sprintf("a name is at most %d characters", names.PersonMax)
+	case names.CleanName(raw) == "":
+		return "", "write a name, or send null to go back to the one your sign-in gives"
 	}
 	if name = names.AccountName(raw, subject); name == "" {
 		return "", "that is a number or a sign-in id, and agents never call anyone by one: write a name"

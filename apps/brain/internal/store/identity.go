@@ -4,9 +4,8 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/LaplacianAI/openarity/apps/brain/internal/names"
-
 	"github.com/LaplacianAI/openarity/apps/brain/internal/auth"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/names"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 

@@ -5,10 +5,9 @@ import (
 	"testing"
 	"unicode"
 
-	"github.com/LaplacianAI/openarity/apps/brain/internal/names"
-
 	"github.com/google/uuid"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/names"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 

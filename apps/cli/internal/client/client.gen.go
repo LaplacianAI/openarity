@@ -6521,12 +6521,13 @@ type UpdateWatcherRequest struct {
 
 // UpdateWhoamiRequest defines model for UpdateWhoamiRequest.
 type UpdateWhoamiRequest struct {
-	// Name Your name, or null to go back to the one your sign-in gives, if it
-	// gives one
+	// Name Your name, or null to go back to the one your sign-in gives. When
+	// the token you send leaves it out, you have none until you use one
+	// that has it.
 	//
 	//
 	// Examples: Priya Nair
-	Name string `json:"name" yaml:"name"`
+	Name *string `json:"name" yaml:"name"`
 }
 
 // User defines model for User.
@@ -43145,6 +43146,9 @@ func ParseUpdateWhoamiResponse(rsp *http.Response) (*UpdateWhoamiResponse, error
 			return nil, err
 		}
 		response.JSON200 = &dest
+
+	case rsp.StatusCode == 404:
+		break // No content-type
 
 	}
 

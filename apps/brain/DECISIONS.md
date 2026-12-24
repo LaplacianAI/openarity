@@ -871,9 +871,10 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   (`gateway/decidehandovers.go`, `call`). An agent of the team wins over a
   person of its name, unless the name is marked as the list marks it
   (`names.Marked`; no new agent's name ends so), and a name two accounts share
-  is nobody's, wherever each is known from, so taking someone's name on a
-  platform redirects nothing. An account known not to be in the chat does not
-  count beside one that is. It is only said that someone is notified when
+  is nobody's, wherever each is known from, so taking the name of someone in
+  the chat redirects nothing. An account known not to be in the chat does not
+  count beside one that is, so there whoever goes by the name is meant. It is
+  only said that someone is notified when
   they are known to be in the chat. One named and not written in the text
   is written before it, as the mention is what notifies.
 - **Who is in a chat is kept, never asked for as a message waits.** Whoever
@@ -1263,9 +1264,12 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   of a provider may ask for different scopes. One they choose
   (`PATCH /whoami`, `users.name_chosen`) wins until they clear it, since what a
   provider holds is often poor ("authentik Default Admin"). It is only ever
-  their own: the route takes no id, and a name gives no rights, so choosing
-  another person's gains nothing but being told apart by `(person)` or called
-  by neither. A provider's `userinfo` is not asked: it is a call to another
+  their own: the route takes no id, and a name gives no rights. An agent's name
+  is marked `(person)`, and one two people in a chat share calls on neither; in
+  a chat the real one is not in, whoever took their name is called for them, as
+  a platform's display names already allow, so the members list keeps the email
+  beside every name. Refusing a name a teammate has was not done: two people may
+  well be called the same. A provider's `userinfo` is not asked: it is a call to another
   server for each new account, and only for those whose access token leaves the
   name out, whose people can write their own.
 - **A deleted team is read-only even to a super admin, and the guard says

@@ -212,6 +212,8 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthenticated"
+        "404":
+          description: The account was removed while this was asked
 
   /teams:
     get:
@@ -6655,11 +6657,11 @@ components:
       additionalProperties: false
       properties:
         name:
-          type: string
-          nullable: true
+          type: [string, "null"]
           description: |
-            Your name, or null to go back to the one your sign-in gives, if it
-            gives one
+            Your name, or null to go back to the one your sign-in gives. When
+            the token you send leaves it out, you have none until you use one
+            that has it.
           examples: ["Priya Nair"]
 
     Whoami:

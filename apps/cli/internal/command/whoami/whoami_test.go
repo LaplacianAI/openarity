@@ -422,6 +422,15 @@ func TestANameThatIsNotSet(t *testing.T) {
 		}
 		got.Unlock()
 	}
+	got := clitest.BrainStub(t, http.StatusOK, devCaller)
+	if _, err := clitest.Execute(t, commands, "whoami", "name", "Priya", "Nair"); err == nil || !strings.Contains(err.Error(), `oa whoami name "Priya Nair"`) {
+		t.Errorf("err = %v, want it in quotes to copy", err)
+	}
+	got.Lock()
+	if got.Method != "" {
+		t.Errorf("a name in two arguments sent %s %s", got.Method, got.Path)
+	}
+	got.Unlock()
 	clitest.BrainStub(t, http.StatusBadRequest, "that holds an email address")
 	if _, err := clitest.Execute(t, commands, "whoami", "name", "priya@acme.test"); err == nil || !strings.Contains(err.Error(), "that holds an email address") {
 		t.Errorf("err = %v, want the brain's reason", err)

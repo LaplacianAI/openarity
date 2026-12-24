@@ -211,8 +211,9 @@ func (r *nameReader) lookup(ctx context.Context, c called) (*named, error) {
 
 // thePerson is who a name is of those who go by it. A name in a chat is its
 // owner's to choose, so two accounts by one name are neither, however each is
-// known: taking someone's name redirects nothing. One known not to be in the
-// chat is not meant where another is, or may be.
+// known: taking the name of someone in the chat redirects nothing. One known not
+// to be in it is not meant where another is, or may be, so there whoever took
+// their name is the one meant.
 func thePerson(all []person) *named {
 	absent := func(p person) bool { return p.here == hereNo }
 	anyHere := slices.ContainsFunc(all, func(p person) bool { return !absent(p) })

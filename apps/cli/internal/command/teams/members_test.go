@@ -159,6 +159,29 @@ func TestAMemberWithNoEmailSaysSo(t *testing.T) {
 	}
 }
 
+// A name is shown with the email beside it, never alone where there is one: it
+// is its owner's to choose, and this is where roles are given.
+func TestMembersAreShownByNameAndEmail(t *testing.T) {
+	member := func(rest string) string {
+		return `{"items": [{"user_id": "9c4e1a2b-3d5f-4a6b-8c7d-1e2f3a4b5c6d", "subject": "s1", "role": "member"` + rest + `}]}`
+	}
+	for rest, want := range map[string]string{
+		`, "name": "Priya Nair", "email": "priya@acme.test"`: "Priya Nair (priya@acme.test)",
+		`, "name": "Priya Nair"`:                             "Priya Nair (no email)",
+		`, "email": "priya@acme.test"`:                       "priya@acme.test",
+		`, "name": "Asha", "channel_user": true`:             "Asha (channel)",
+	} {
+		clitest.BrainStub(t, http.StatusOK, member(rest))
+		out, err := clitest.Execute(t, commands, "teams", "members", "list", teamID)
+		if err != nil {
+			t.Fatalf("teams members list: %v", err)
+		}
+		if !strings.Contains(out, want) {
+			t.Errorf("%s: want %q in:\n%s", rest, want, out)
+		}
+	}
+}
+
 // A team a super admin just created has no members, so this is the first thing
 // they see. It must be an empty array under -o json: a nil slice marshals to
 // null and `jq length` fails on null.
