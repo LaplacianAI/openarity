@@ -147,6 +147,42 @@ func TestScreen(t *testing.T) {
 	}
 }
 
+// A phone number is found wherever it is cut, whatever is between its parts,
+// and beside anything that by itself is let through.
+func TestAPhoneNumberIsFoundHoweverItIsWritten(t *testing.T) {
+	t.Parallel()
+	const number = "9876543210"
+	let := []string{
+		"", "gate 5 ", "EUR 500 ", "€ ", "ticket ", "invoice 12 ", "order ", "100 € ", "2026-12-24 ", "24.12.2026 10:30 ", "09:00-17:00 ",
+		"1,000,000 ", "5,000,000 € ", "rooms 101, ",
+	}
+	for _, sep := range []string{" ", "-", ".", "/", ",", " - ", "  ", "\u00a0", "\u2013", "_", "·", ") (", ":", " / ", "--"} {
+		for a := 1; a <= len(number); a++ {
+			for b := a; b <= len(number); b++ {
+				written := number[:a]
+				for _, rest := range []string{number[a:b], number[b:]} {
+					if rest != "" {
+						written += sep + rest
+					}
+				}
+				if written == number && sep != " " {
+					continue
+				}
+				for i, before := range let {
+					// Unbroken, it may be what a ticket is numbered.
+					if before == "ticket " && written == number {
+						continue
+					}
+					text := before + written + " " + let[len(let)-1-i]
+					if ScreenAbout(text, 500, false) == nil {
+						t.Errorf("%q was let through", text)
+					}
+				}
+			}
+		}
+	}
+}
+
 // What is said of someone holds no way to reach them; a date, an amount and an
 // id are not one.
 func TestNoWayToReachSomeonePasses(t *testing.T) {
@@ -169,6 +205,15 @@ func TestNoWayToReachSomeonePasses(t *testing.T) {
 		"call 98765  43210": false, "call 98765\u00a043210": false, "call 98765,43210": false, "call 98765_43210": false, "call 98765\u200b43210": false,
 		"call 98765--43210": false, "call 98765\uff0f43210": false, "€ 98765--43210": false, "call 98765 \u2212 43210": false, "call \uff19\uff18\uff17\uff16\uff15 43210": false,
 		"call \u096f\u096e\u096d\u096c\u096b\u096a\u0969\u0968\u0967\u0966": false, "call (415) (555) 0100": false, "call 9 876 543 210": false,
+		"call 98765 . 43210": false, "call 98765\u00b743210": false, "call 98765 ~~ 43210": false, "call 9 8 7 6 5 4 3 2 1 0": false, "call 98765:43210": false,
+		"call 98765\ufe0f43210": false, "call 98765\u034f43210": false, "call 98765\u316443210": false, "call + 1 234 5678": false, "desk 5 +1 234 5678": false, "call +1 234 5678 + 5": false, "call \uff0b1 234 5678": false,
+		"call 709810.2014.9.6": false, "call 98-12.12.2026-765": false, "back (2026-12-24, 10:30)": true, "until:2026-12-24 10:30": true, "away 2026-12-24/2027-01-04 10:30": true,
+		// What is before or after one does not cut it short.
+		"gate 5 06 12 34 56 78": false, "call 1 98 76 54 32 10": false, "desk 3 98 76 54 32 10": false, "call 98765 43210 1234567 1234567": false,
+		"09:00-17:30 98765 43210": false, "call 06:12:34:56:78": false, "€ 1,000,000,000 98765 43210": false, "ticket 1234567890 98765": false,
+		"works 09:00-12:00 13:00-17:30": true, "audits 2024, 2025, 2026": true, "rooms 101, 102, 103, 104": true, "up 1 234 567 since": true,
+		"away \u0968\u096a.\u0967\u0968.\u0968\u0966\u0968\u096c-\u0966\u096a.\u0966\u0967.\u0968\u0966\u0968\u096d": true,
+		"approves up to 1,00,00,00,000 INR": true, "approves up to $10,000,000,000.50": true, "approves EUR 10.000.000.000, 5 a day": true,
 		"looks after 1,234,567,890 rows": true, "rooms 101, 102, 103 and 104": true, "back \u0968\u0966\u0968\u096c-\u0967\u0968-\u0968\u096a": true,
 		"approves up to 10\u202f000\u202f000\u202f000\u00a0€": true, "invoice 2026-000123": false, "invoice 2026000123": true,
 		"owns order 4521": true, "approves up to € 1,234.56": true, "approves 50.000-100.000 €": true, "approves € 50 000 \u2013 100 000": true,

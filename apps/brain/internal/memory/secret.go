@@ -123,72 +123,103 @@ func unlikeAWord(r rune) bool {
 	return !unicode.IsLetter(r) && !strings.ContainsRune("-.,;:!?)", r)
 }
 
-// phone is what a phone number is written as: a plus and its digits, or ten
-// digits or more in groups. dateOrID, amounts and numbered are what may have as
-// many digits and says what it is: a date or an id, an amount beside its
-// currency, and a ticket's or an invoice's number. The last two take every
-// group of digits there is, so a phone number beside one is never cut short.
-// Digits alone, and a range of plain numbers, are taken for a phone number: a
-// line refused can be put another way, one kept tells everyone in the chat.
-// All read the text as plain has it.
+// A phone number is ten digits or more, or eight after a plus, however they are
+// set apart: a line is read as its runs of digits, each as long as nothing but
+// signs and spaces is between two of them. A letter, a currency, and what
+// separates the items of a list (", " or ";") end a run. One that long is let
+// through only when all of it says what else it is (notPhone): a line refused
+// can be put another way, one kept tells everyone in the chat.
 var (
-	phone    = regexp.MustCompile(`\+\d[\d ()./-]{6,}\d|\(?\b\d{1,5}\)?(?:` + between + `?\(?\d{2,5}\)?){2,4}\b`)
-	dateOrID = regexp.MustCompile(`(?i)\b(?:` + dated("-") + `|` + dated(`\.`) + `|` + dated("/") + `|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\b`)
-	amounts  = regexp.MustCompile(`(?i)` + currency + ` ?` + digits + `|(?:\+|\b)` + digits + ` ?` + currency)
-	numbered = regexp.MustCompile(`(?i)\b(?:ticket|invoice)s? (?:no\.? |number |id )?#?` + digits + `\b`)
+	digitRun = regexp.MustCompile(`(?:\+ ?)?\d(?:(?:,|[^\p{L}\d,;\p{Sc}]{1,4})?\d)*`)
+	// dateOrID is a word that is a date, its year first or last, two of them, or
+	// an id. It ends a run; a date with more digits against it is part of one.
+	dateOrID = regexp.MustCompile(`(?i)^\D*(?:` + date + `(?:[-/]` + date + `)?|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\D*$`)
 
-	// amount is written as one: nine digits at most unbroken, or in groups of
-	// three, or of two and a last three as lakhs are, and a range of those.
-	amount = regexp.MustCompile(`^(?:\d{1,9}(?:[.,]\d{1,2})?|` + grouped + `(?: ?-+ ?` + grouped + `)?)$`)
-	oneRun = regexp.MustCompile(`^\D*\d+$`)
-	// count is a number in groups of three by commas, which no phone number is.
-	count = regexp.MustCompile(`^[1-9]\d{0,2}(?:,\d{3})+$`)
+	// amount is in groups of three, or of two and a last three as lakhs are, or
+	// a range of those; count is in groups of three by commas.
+	amount = regexp.MustCompile(`^` + grouped + `(?: ?- ?` + grouped + `)?$`)
+	count  = regexp.MustCompile(`^[1-9]\d{0,2}(?:,\d{3})+$`)
+	times  = regexp.MustCompile(`^` + clock + `(?:[^\d:]{1,4}` + clock + `)*$`)
+	whole  = regexp.MustCompile(`^\d+$`)
+
+	moneyBefore = regexp.MustCompile(`(?i)(?:\p{Sc}|\b` + currency + `) ?$`)
+	moneyAfter  = regexp.MustCompile(`(?i)^ ?(?:\p{Sc}|` + currency + `\b)`)
+	numbers     = regexp.MustCompile(`(?i)\b(?:ticket|invoice)s? (?:no\.? |number |id )?#?$`)
 )
 
 const (
-	currency = `(?:[$€£¥₹]|\b(?:EUR|USD|GBP|INR|JPY|CHF|AUD|CAD|SGD|AED|euros?|dollars?|pounds?|rupees?)\b)`
-	between  = `(?:[ .,]| ?[/-]+ ?)`
-	digits   = `\d+(?:` + between + `\d+)*`
+	currency = `(?:EUR|USD|GBP|INR|JPY|CHF|AUD|CAD|SGD|AED|euros?|dollars?|pounds?|rupees?)`
 	grouped  = `(?:[1-9]\d{0,2}(?:(?: \d{3})+(?:[.,]\d{1,2})?|(?:\.\d{3})+(?:,\d{1,2})?|(?:,\d{3})+(?:\.\d{1,2})?)|[1-9]\d?(?:,\d{2})+,\d{3}(?:\.\d{1,2})?)`
+	clock    = `(?:[01]?\d|2[0-3]):[0-5]\d`
+
+	year = `(?:19|20)\d\d`
+	part = `(?:0?[1-9]|[12]\d|3[01])`
+	date = `(?:` + year + `(?:-` + part + `-|\.` + part + `\.|/` + part + `/)` + part + `|` +
+		part + `(?:-` + part + `-|\.` + part + `\.|/` + part + `/)` + year + `)`
 )
 
-// plain is a text with every way to write a digit, a space or a dash as one: a
-// digit of another script, whose value is not needed, is 9.
-// Invisible characters are refused before (CheckText).
-func plain(text string) string {
-	text = strings.Map(func(r rune) rune {
+// holdsPhone is whether a text has a phone number in it.
+func holdsPhone(text string) bool {
+	words := plain(text)
+	for i, w := range words {
+		if dateOrID.MatchString(w) {
+			words[i] = "x"
+		}
+	}
+	text = strings.Join(words, " ")
+	for _, at := range digitRun.FindAllStringIndex(text, -1) {
+		run := text[at[0]:at[1]]
+		if plus := strings.Index(run, "+"); plus >= 0 && digitsIn(run[plus:]) >= 8 {
+			return true
+		}
+		if digitsIn(run) >= 10 && !notPhone(text[:at[0]], run, text[at[1]:]) {
+			return true
+		}
+	}
+	return false
+}
+
+// notPhone is whether a run of digits is, as a whole, a count, times, an amount
+// beside its currency, or a ticket's or an invoice's number.
+func notPhone(before, run, after string) bool {
+	return count.MatchString(run) || times.MatchString(run) ||
+		amount.MatchString(run) && (moneyBefore.MatchString(before) || moneyAfter.MatchString(after)) ||
+		whole.MatchString(run) && numbers.MatchString(before)
+}
+
+// plain is a text's words, with one way to write a digit and a dash, and
+// without what shows as nothing.
+func plain(text string) []string {
+	return strings.Fields(strings.Map(func(r rune) rune {
 		switch {
-		case unicode.In(r, unicode.Pd, unicode.Pc), r == '\u2212':
+		case unicode.In(r, unicode.Cf, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point):
+			return -1
+		case unicode.Is(unicode.Pd, r), r == '\u2212':
 			return '-'
 		case r > unicode.MaxASCII && unicode.IsDigit(r):
-			return '9'
+			return digitOf(r)
 		}
 		return r
-	}, norm.NFKC.String(text))
-	return strings.Join(strings.Fields(text), " ")
+	}, norm.NFKC.String(text)))
 }
 
-// dated is a date with sep between its parts, its year first or last.
-func dated(sep string) string {
-	const year, part = `(?:19|20)\d\d`, `(?:0?[1-9]|[12]\d|3[01])`
-	return year + sep + part + sep + part + `|` + part + sep + part + sep + year
+// digitOf is a digit of another script as ours: each script has its ten in a
+// row, from nought.
+func digitOf(r rune) rune {
+	value := rune(0)
+	for unicode.IsDigit(r - value - 1) {
+		value++
+	}
+	return '0' + value%10
 }
 
-// unsaid is a text without the numbers that say what they are.
-func unsaid(text string) string {
-	text = dateOrID.ReplaceAllString(text, " ")
-	text = amounts.ReplaceAllStringFunc(text, func(m string) string {
-		if amount.MatchString(strings.TrimFunc(m, func(r rune) bool { return !unicode.IsDigit(r) && r != '+' })) {
-			return " "
+func digitsIn(s string) (n int) {
+	for _, r := range s {
+		if unicode.IsDigit(r) {
+			n++
 		}
-		return m
-	})
-	return numbered.ReplaceAllStringFunc(text, func(m string) string {
-		if oneRun.MatchString(m) {
-			return " "
-		}
-		return m
-	})
+	}
+	return n
 }
 
 // ScreenAbout is Screen for what is said of someone in a chat, which also
@@ -201,21 +232,10 @@ func ScreenAbout(text string, maxChars int, correction bool) error {
 	if names.HoldsEmail(text) {
 		return refuse(Invalid, "it holds an email address, and what is known of someone holds no way to reach them")
 	}
-	for _, m := range phone.FindAllString(unsaid(plain(text)), -1) {
-		if strings.HasPrefix(m, "+") || digitsIn(m) >= 10 && !count.MatchString(m) {
-			return refuse(Invalid, "it holds what looks like a phone number, and what is known of someone holds no way to reach them")
-		}
+	if holdsPhone(text) {
+		return refuse(Invalid, "it holds what looks like a phone number, and what is known of someone holds no way to reach them")
 	}
 	return nil
-}
-
-func digitsIn(s string) (n int) {
-	for _, r := range s {
-		if unicode.IsDigit(r) {
-			n++
-		}
-	}
-	return n
 }
 
 // Screen holds what a run asks to remember to the rules every memory meets,

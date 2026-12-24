@@ -150,11 +150,15 @@ func TestWhatWasSaidOfOneselfIsWhenItWasAsked(t *testing.T) {
 			w := newAboutWorld(t)
 			own := w.tell(t, w.tom.user, w.tom, "I look after the printers", false)
 			of := w.tell(t, w.user, w.tom, "Tom works mornings", false)
+			changes := w.tell(t, w.tom.user, w.tom, "I work nights", false)
 			w.exec(t, after, w.tom.user)
-			w.answers(t, said("s1", relationNew, "looks after the printers", ""))
-			w.sort(t, own)
 			w.answers(t, said("s1", relationNew, "works mornings", ""))
 			w.sort(t, of)
+			w.answers(t, said("s1", relationReplaces, "works nights", "m1"))
+			w.sort(t, changes)
+			w.refused(t, "a guest changing what a member said", changes, "someone else said what it changes")
+			w.answers(t, said("s1", relationNew, "looks after the printers", ""))
+			w.sort(t, own)
 			var marked []string
 			w.scan(t, &marked, `SELECT array_agg(text) FROM memories WHERE person_id = $1 AND said_of_self`, w.tom.person)
 			if len(w.known(t, w.tom)) != 2 || fmt.Sprint(marked) != "[looks after the printers]" {

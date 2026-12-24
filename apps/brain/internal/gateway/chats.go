@@ -307,8 +307,8 @@ func (c *Chats) Person(ctx context.Context, chat db.ClaimChatReadRow, ref string
 	return a.Person(body)
 }
 
-// A reader asks for names only of a source that has this: said here, so a change
-// of either is not that.
+// A reader asks for names only of a source that has this, so a changed
+// signature must fail the build.
 var _ ChatNameSource = (*Chats)(nil)
 
 // ChatName is what the platform calls a chat, as a bot in it is told.
