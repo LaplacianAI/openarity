@@ -71,14 +71,7 @@ func newMembersListCmd(opts *cli.Options) *cobra.Command {
 				Empty:      "no members",
 				More:       "oa teams members list " + team.String(),
 				Row: func(table *printer.Table, member client.Member) {
-					email := opts.Styles.Muted.Render("no email")
-					switch {
-					case member.Email != nil:
-						email = string(*member.Email)
-					case member.ChannelUser != nil && *member.ChannelUser && member.Name != nil:
-						email = cli.Safe(*member.Name) + opts.Styles.Muted.Render(" (channel)")
-					}
-					table.Row(opts.Styles.Value.Render(member.Subject), member.Role, email,
+					table.Row(opts.Styles.Value.Render(member.Subject), member.Role, whoIs(opts, member),
 						opts.Styles.Muted.Render(member.UserID.String()))
 				},
 			})
@@ -88,6 +81,23 @@ func newMembersListCmd(opts *cli.Options) *cobra.Command {
 	paging.Flags(cmd)
 
 	return cmd
+}
+
+// whoIs is a member's name with their email beside it, so a name someone chose
+// is never all that says who they are; either alone when the other is missing.
+func whoIs(opts *cli.Options, m client.Member) string {
+	muted := opts.Styles.Muted.Render
+	switch {
+	case m.Name != nil && m.ChannelUser != nil && *m.ChannelUser:
+		return cli.SafeName(*m.Name) + muted(" (channel)")
+	case m.Name != nil && m.Email != nil:
+		return cli.SafeName(*m.Name) + muted(" ("+string(*m.Email)+")")
+	case m.Name != nil:
+		return cli.SafeName(*m.Name) + muted(" (no email)")
+	case m.Email != nil:
+		return string(*m.Email)
+	}
+	return muted("no email")
 }
 
 func newMembersAddCmd(opts *cli.Options) *cobra.Command {

@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/names"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
@@ -176,7 +177,7 @@ func stopperName(ctx context.Context, q *db.Queries, chain uuid.UUID, by *uuid.U
 			return "", fmt.Errorf("read who stopped chain %s: %w", chain, err)
 		}
 	}
-	return db.Shown(who), nil
+	return names.Shown(who), nil
 }
 
 // askRuns asks each of a stopped chain's runs to stop, whatever became of

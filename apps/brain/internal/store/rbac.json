@@ -747,6 +747,11 @@
       "scope": "authenticated"
     },
     {
+      "method": "PATCH",
+      "path": "/whoami",
+      "scope": "authenticated"
+    },
+    {
       "method": "GET",
       "path": "/me/device-channels",
       "scope": "authenticated"

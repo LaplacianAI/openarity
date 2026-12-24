@@ -1,6 +1,8 @@
-// Package names is the one rule a name of a team, channel, bot or agent
-// keeps: the API's handlers and the agent harness both read it here, so the
-// limit and what is refused cannot drift apart.
+// Package names is the rules a name keeps: which a team, channel, bot or
+// agent may be given (this file), which the API's handlers and the agent
+// harness both read here so the limit and what is refused cannot drift apart;
+// and how one is cleaned, compared and shown to a model, and what a person may
+// be called by (shown.go).
 package names
 
 import (

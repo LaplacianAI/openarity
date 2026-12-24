@@ -22,6 +22,7 @@ func (o oidcVerifier) Verify(ctx context.Context, token string) (*Principal, err
 
 	var claims struct {
 		Email string `json:"email"`
+		Name  string `json:"name"`
 	}
 	_ = idToken.Claims(&claims)
 
@@ -30,6 +31,7 @@ func (o oidcVerifier) Verify(ctx context.Context, token string) (*Principal, err
 		Issuer:  idToken.Issuer,
 		Subject: idToken.Subject,
 		Email:   claims.Email,
+		Name:    claims.Name,
 	}, nil
 }
 

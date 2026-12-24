@@ -611,6 +611,7 @@ Everything except the probes requires `Authorization: Bearer <token>`.
 | `GET /healthz`, `GET /readyz`         | anyone, unauthenticated             |
 | `GET /auth/config`                    | anyone, unauthenticated             |
 | `GET /whoami`                         | any authenticated caller            |
+| `PATCH /whoami`                       | the caller, for their own name      |
 | `GET /users`                          | `user:read` in **some** team        |
 | `POST /teams`                         | super admins                        |
 | `GET /teams`                          | every team, or your own             |

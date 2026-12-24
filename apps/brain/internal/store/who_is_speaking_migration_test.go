@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/names"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
@@ -106,7 +107,7 @@ func TestANameIsOneInGoAndInSQL(t *testing.T) {
 		"raj@acme.test": false, "Raj <raj@acme.test>": false, "raj@acme.test (Acme)": false, "प्रिया priya@acme.test": false,
 		"@raj": true, "Raj @ Acme.io": true, "raj@acme": true, "a@b .c": true,
 	} {
-		if got := db.IsName(name); got != want {
+		if got := names.IsName(name); got != want {
 			t.Errorf("Go: %q is a name: %t, want %t", name, got, want)
 		}
 		if got := scalar[bool](t, s, `SELECT real_name($1) IS NOT NULL`, name); got != want {
@@ -136,7 +137,7 @@ func TestANumberInAnyScriptIsNoName(t *testing.T) {
 		each(rune(r.Lo), rune(r.Hi)) //nolint:gosec // a code point
 	}
 	for _, n := range numbers {
-		if db.IsName(n) {
+		if names.IsName(n) {
 			t.Errorf("Go: %q is a name", n)
 		}
 	}
@@ -167,7 +168,7 @@ func TestAGuestsAddressIsNoName(t *testing.T) {
 			t.Errorf("%q of %s is called %q, want %q", tc.name, tc.subject, got, tc.want)
 		}
 		if ref := strings.TrimPrefix(tc.subject, channel+":"); tc.issuer == "openarity:channel" && len(ref) <= 64 {
-			if got := db.NameOf(tc.name, ref); got != tc.want {
+			if got := names.NameOf(tc.name, ref); got != tc.want {
 				t.Errorf("Go: %q of %s is called %q, want %q", tc.name, ref, got, tc.want)
 			}
 		}

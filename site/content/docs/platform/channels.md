@@ -871,9 +871,10 @@ It is told when one may not come:
   chat, so they are mentioned and may not be told;
 - it is another company's bot, whose answers are not read yet.
 
-A name that two accounts go by calls on neither, so nobody is called by taking
-someone's name; an account known not to be in the chat does not count when
-another of its name is. An agent of the team wins over a person of its name, unless the
+A name that two accounts go by calls on neither, so nobody in the chat loses
+their questions to someone who takes their name. An account known not to be in
+the chat does not count when another of its name is: there, whoever goes by the
+name is the one called. An agent of the team wins over a person of its name, unless the
 agent writes the name as the list has it, `Ledger (person)`. `@channel`, `@here`
 and `@everyone` never notify anyone.
 
@@ -884,6 +885,10 @@ Slack mention reads as `@Priya` rather than an id. Someone with none of these is
 it is what the platform or their account gives for one. So it knows whether it
 was Raj who answered. A person who has an agent's name is `Ledger (person)` here
 too.
+
+An account's name is the one its owner chose with `oa whoami name`, else the one
+their sign-in gives. A provider set up without the `profile` scope gives none: see
+[When the sign-in fails](../get-started/docker.md#when-the-sign-in-fails).
 
 In a Slack thread, the person asked need not name the agent back: their next
 message there, within a day, is taken as the answer, once, unless it mentions
