@@ -14,18 +14,21 @@ func TestAStepIsReadHoweverAModelWritesIt(t *testing.T) {
 	t.Parallel()
 
 	for line, want := range map[string]Step{
-		`press 12`:                      {Verb: Press, On: item(12)},
-		`press #12`:                     {Verb: Press, On: item(12)},
-		`press item 12 of the list`:     {Verb: Press, On: item(12)},
-		`press "Reply"`:                 {Verb: Press, On: name("Reply")},
-		`- press “Reply”`:               {Verb: Press, On: name("Reply")},
-		"`press 4`":                     {Verb: Press, On: item(4)},
-		`Press 3`:                       {Verb: Press, On: item(3)},
-		`**press 3**`:                   {Verb: Press, On: item(3)},
-		`* **Press 3.**`:                {Verb: Press, On: item(3)},
-		`press 4             # open it`: {Verb: Press, On: item(4)},
-		`press 12 "Reply"`:              {Verb: Press, On: Target{Item: 12, Name: "Reply"}},
-		`enter 3`:                       {Verb: Enter, On: item(3)},
+		`press 12`:                  {Verb: Press, On: item(12)},
+		`press #12`:                 {Verb: Press, On: item(12)},
+		`press item 12 of the list`: {Verb: Press, On: item(12)},
+		`press "Reply"`:             {Verb: Press, On: name("Reply")},
+		`- press “Reply”`:           {Verb: Press, On: name("Reply")},
+		"`press 4`":                 {Verb: Press, On: item(4)},
+		`Press 3`:                   {Verb: Press, On: item(3)},
+		`**press 3**`:               {Verb: Press, On: item(3)},
+		`* **Press 3.**`:            {Verb: Press, On: item(3)},
+		`**Press 3**.`:              {Verb: Press, On: item(3)},
+		"`press 3`.":                {Verb: Press, On: item(3)},
+		"**`press 3`**":             {Verb: Press, On: item(3)},
+		`**press** 3`:               {Verb: Press, On: item(3)},
+		`press 12 "Reply"`:          {Verb: Press, On: Target{Item: 12, Name: "Reply"}},
+		`enter 3`:                   {Verb: Enter, On: item(3)},
 
 		`2. type 14 "Friday works."`:                   {Verb: Type, On: item(14), Text: "Friday works."},
 		`type "Message" "He said \"hi\""`:              {Verb: Type, On: name("Message"), Text: `He said "hi"`},
@@ -34,18 +37,22 @@ func TestAStepIsReadHoweverAModelWritesIt(t *testing.T) {
 		`type 3 “He said “yes” to me”`:                 {Verb: Type, On: item(3), Text: `He said “yes” to me`},
 		`type 3 "one\ntwo"`:                            {Verb: Type, On: item(3), Text: "one\ntwo"},
 		`type 13 "The build looks great" "Looks good"`: {Verb: Type, On: item(13), Text: "Looks good"},
-		`type 13 ""`:           {Verb: Type, On: item(13)},
-		`type 13 "caf\u00e9"`:  {Verb: Type, On: item(13), Text: "café"},
-		`type 13 "50% \d off"`: {Verb: Type, On: item(13), Text: `50% \d off`},
-		`type 13 "item 5  #1"`: {Verb: Type, On: item(13), Text: "item 5  #1"},
-		`type 13 “item 5  #1”`: {Verb: Type, On: item(13), Text: "item 5  #1"},
-		`add 14 "\nmilk"`:      {Verb: Add, On: item(14), Text: "\nmilk"},
+		`**type** 13 "**now**"`:                        {Verb: Type, On: item(13), Text: "**now**"},
+		"**type 13 \"a `b`\"**.":                       {Verb: Type, On: item(13), Text: "a `b`"},
+		`type 13 "" "new"`:                             {Verb: Type, On: item(13), Text: "new"},
+		`type 13 ""`:                                   {Verb: Type, On: item(13)},
+		`type 13 "caf\u00e9"`:                          {Verb: Type, On: item(13), Text: "café"},
+		`type 13 "50% \d off"`:                         {Verb: Type, On: item(13), Text: `50% \d off`},
+		`type 13 "item 5  #1"`:                         {Verb: Type, On: item(13), Text: "item 5  #1"},
+		`type 13 “item 5  #1”`:                         {Verb: Type, On: item(13), Text: "item 5  #1"},
+		`add 14 "\nmilk"`:                              {Verb: Add, On: item(14), Text: "\nmilk"},
 
 		`open 12`:              {Verb: Open, On: item(12)},
 		`open 12 "report.pdf"`: {Verb: Open, On: Target{Item: 12, Name: "report.pdf"}},
 		`open "Safari"`:        {Verb: Open, Text: "Safari"},
 		`open Safari`:          {Verb: Open, Text: "Safari"},
 		`Open System Settings`: {Verb: Open, Text: "System Settings"},
+		`open Safari.`:         {Verb: Open, Text: "Safari"},
 		`open report.pdf`:      {Verb: Open, Text: "report.pdf"},
 		`open "2024 plan"`:     {Verb: Open, Text: "2024 plan"},
 
@@ -59,10 +66,14 @@ func TestAStepIsReadHoweverAModelWritesIt(t *testing.T) {
 		`drag 200,300 to 480,300 "the slider"`: {Verb: Drag, On: at(200, 300), To: at(480, 300), Text: "the slider"},
 
 		`scroll down`:                       {Verb: Scroll, Text: "down"},
+		`scroll down.`:                      {Verb: Scroll, Text: "down"},
 		`Scroll "Up"`:                       {Verb: Scroll, Text: "up"},
 		`menu "View > Zoom In"`:             {Verb: Menu, Text: "View > Zoom In"},
 		`menu View > Zoom In`:               {Verb: Menu, Text: "View > Zoom In"},
 		`key cmd+y`:                         {Verb: Key, Text: "cmd+y"},
+		`key cmd+y.`:                        {Verb: Key, Text: "cmd+y"},
+		`key cmd+.`:                         {Verb: Key, Text: "cmd+."},
+		"key cmd+`":                         {Verb: Key, Text: "cmd+`"},
 		`key "page down"`:                   {Verb: Key, Text: "page down"},
 		`web "https://example.com/a?b=1#c"`: {Verb: Web, Text: "https://example.com/a?b=1#c"},
 		`web https://example.com`:           {Verb: Web, Text: "https://example.com"},
@@ -92,6 +103,7 @@ func TestWordsAndUnclearStepsAreToldApart(t *testing.T) {
 	for want, lines := range map[error][]string{
 		ErrWords: {
 			``, `I will open the mail now.`, `Pressing it`, `look at item 3`, `See you on Friday`, `pressure is high`, `say`, `say ""`, "```",
+			`Then look at the third one`, `Next I will press Send`, `First the news`, `**Done**`, `3 are left`, `<b>`, `1.`, `"press 3" is what I would do`,
 		},
 		ErrUnclear: {
 			`press`, `press 0`, `press the button`, `press ""`, `press " "`, `press 640,380`, `press 99999999999999999999`, `press 3, 4`,
@@ -99,6 +111,14 @@ func TestWordsAndUnclearStepsAreToldApart(t *testing.T) {
 			`enter 3 twice`, `type 14`, `type 14 Friday works`, `type "Message"`, `type 3 "Yes" no wait`, `type 3 "Yes`,
 			`open`, `open questions remain`, `Open questions remain about this`, `open 3 or 4`, `open "Safari" or not`, `open the mail`,
 			`scroll left`, `scroll`, `scroll down a bit`, `drag 12`, `drag 12 to`, `drag 12 to 15 maybe`, `click somewhere`, `click 640,380 - do not`, `click 12 hard`,
+			// A remark may say not to.
+			`press 3  # do NOT, wait for them`, `press 4   # open it`, `type 3 "Yes"  # not yet`, `open Safari  # or not`, `look # at the list`, `look (again)`,
+			// To pass over a step and do the next is worse than to stop.
+			`Then press 3`, `Next, press 3`, `Step 2: press 3`, `<b>press</b> 3`, `> press 3`, `- [ ] press 3`, `**press 3** and **press 4**`, `**press 3`, `=> type 3 "x"`, `**type 3 "a ** b"`,
+			// Quotes that are doubled, or one too many. Read as two texts, the second would clear the field.
+			`type 3 "He wrote ""yes"""`, `type 3 "Hello" ""`, `type 3 """yes"" he wrote"`, `type 3 “a”“b”`,
+			// Letters that only look like others.
+			`preſs 3`, `ſee`, `ſay hi`,
 			`menu`, `menu Zoom In`, `menu "View > Zoom" or not`, `key`, `key press y`, `web ""`, `web the news`, `web "a" "b"`,
 		},
 	} {
@@ -124,7 +144,7 @@ func TestATextHoldsNoKeys(t *testing.T) {
 // Whatever a line is, it is read as a step, as talk or as unclear; and a step
 // that was read says the same when it is written out and read again.
 func FuzzParseNeverFails(f *testing.F) {
-	for _, s := range []string{`press 12`, `type "a" "b\"c"`, `drag 1,2 to 3,4 "x"`, `say "\u00e9"`, "press \"\\", `web "%zz"`, `add 3 “a "b" c”`, `open 1Password`} {
+	for _, s := range []string{`press 12`, `type "a" "b\"c"`, `drag 1,2 to 3,4 "x"`, `say "\u00e9"`, `preſs 3`, `**look**. `, "`__**type", `Then <b>`, "press \"\\", `web "%zz"`, `add 3 “a "b" c”`, `open 1Password`} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, s string) {

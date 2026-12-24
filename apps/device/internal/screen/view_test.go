@@ -1,6 +1,9 @@
 package screen
 
 import (
+	"fmt"
+	"math/rand/v2"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -21,13 +24,15 @@ func with(t Item, change func(*Item)) Item {
 	return t
 }
 
-func labels(all []Item) string {
+func labels(all []Item, _ Fit) string {
 	var out []string
 	for _, t := range all {
 		out = append(out, t.Label())
 	}
 	return strings.Join(out, "|")
 }
+
+func greyed(t Item) Item { t.Enabled = false; return t }
 
 // A name may fit one item, several or none. Which of several is meant is never
 // guessed here, and a name is only ever matched in whole words.
@@ -52,7 +57,7 @@ func TestANameGivesEveryItemItFits(t *testing.T) {
 		{"rep", false, ""},
 		{"OK", false, ""}, // it is in "Book"
 		{"…", false, "…"},
-		{"...", false, ""},
+		{"...", false, "…"},
 		{"", false, ""},
 		{"Send (now)", false, "Send [now]"}, // as the list shows it
 		{"Send", false, "Send [now]"},
@@ -65,12 +70,67 @@ func TestANameGivesEveryItemItFits(t *testing.T) {
 			t.Errorf("%q (to type: %v) is %q, want %q", c.name, c.takesText, got, c.want)
 		}
 	}
-	if got := New([]Item{it(-1, Window, "ファイル"), it(0, Button, "削除しない")}).Named("削除", false); len(got) != 0 {
-		t.Errorf("“delete” is %q, which says not to", labels(got))
+}
+
+// A name that fits is not enough. It has to be sure, and to mean the same: one
+// sign or one word before it may make it the opposite.
+func TestHowSurelyANameFits(t *testing.T) {
+	t.Parallel()
+
+	for _, c := range []struct {
+		name, label string
+		want        Fit
+	}{
+		{"Reply", "reply", Whole},
+		{"To", "To:", Whole},
+		{"Re send", "Re-send", Whole},
+		{"Don't save", "Don’t Save", Whole},
+		{"résumé.pdf", "Re\u0301sume\u0301.pdf", Whole},
+		{"Add", "+ Add", Whole},
+		{"Zoom +", "Zoom +", Whole},
+		{"Zoom -", "Zoom −", Whole}, // a minus of its own
+		{"Inbox", "Inbox - 3 unread", Start},
+		{"Save", "Save ⌘S", Start},
+		{"Pay", "Pay $20", Start},
+		{"Zoom", "Zoom +", Start},
+		{"Dana Kim", "unread, Dana Kim, 10:12", Within},
+
+		{"Zoom +", "Zoom -", None},
+		{"Zoom +", "Zoom", None},
+		{"-1", "+1", None},
+		{"C#", "C++", None},
+		{"$10", "£10", None},
+		{"Sort ↑", "Sort ↓", None},
+		{"Zoom +", "Zoom - out", None},
+		{"Delete", "Do not delete", None},
+		{"Save", "Don’t save", None},
+		{"Subscription", "Cancel subscription", None},
+		{"削除", "削除しない", None}, // "do not delete"
+		{"Delete", "Undelete", None},
+	} {
+		if got := newName(c.name).fits(c.label); got != c.want {
+			t.Errorf("%q fits %q: %d, want %d", c.name, c.label, got, c.want)
+		}
 	}
-	accents := New([]Item{it(-1, Window, "Files"), it(0, Row, "Re\u0301sume\u0301.pdf")})
-	if got := accents.Named("résumé.pdf", false); len(got) != 1 {
-		t.Error("a name with accents was not found in its other way of writing")
+}
+
+// Send is greyed out until something is typed. "Send and archive" is not what
+// was meant, however well it fits what is left.
+func TestWhatIsGreyedOutIsNotTakenForAnother(t *testing.T) {
+	t.Parallel()
+
+	v := New([]Item{it(-1, Window, "Mail"), greyed(it(0, Button, "Send")), it(0, Button, "Send and archive")})
+	if got, fit := v.Named("Send", false); len(got) != 0 || fit != None {
+		t.Errorf("Send is %q (%d) while it is greyed out", labels(got, fit), fit)
+	}
+	if got, fit := v.Named("Send and", false); labels(got, fit) != "Send and archive" || fit != Start {
+		t.Errorf("Send and is %q (%d)", labels(got, fit), fit)
+	}
+	if got, ok := v.List().Pick(1, "Send"); ok {
+		t.Errorf("number 1, taken for Send, is %q", got.Name)
+	}
+	if _, ok := v.List().Pick(1, "Send and archive"); !ok {
+		t.Error("number 1 is not found by its own name")
 	}
 }
 
@@ -154,22 +214,229 @@ func TestAnItemIsFoundAgainInItsOwnRowOrNotAtAll(t *testing.T) {
 		t.Error("one of two alike went, and the other was taken for it")
 	}
 
-	// What is typed in a field of the row makes no other row of it.
-	note := func(v View) *Item { return &v[5] }
-	typed := rows(acme10, acme20)
-	note(typed).Value = "paid"
-	typed = New(typed)
-	if got, ok := typed.Again(*note(was)); !ok || got.Kind != Field || got.Value != "paid" {
-		t.Errorf("a field in a row, once typed in, is %+v (%v)", got, ok)
-	}
-	greyed := rows(acme10)
-	greyed[4].Enabled = false
-	if _, ok := greyed.Again(deletes(rows(acme10))[0]); ok {
+	gone := rows(acme10)
+	gone[4].Enabled = false
+	if _, ok := gone.Again(deletes(rows(acme10))[0]); ok {
 		t.Error("one that is greyed out was found as if it could be used")
 	}
 	made := it(0, Button, "Delete") // by no view, so nobody knows which it is
 	if _, ok := (View{it(-1, Window, "Files"), made}).Again(made); ok {
 		t.Error("an item of no view was found in one")
+	}
+}
+
+// What is typed in a field of a row, and the button that can be pressed since,
+// make no other row of it. A star does: it may be all that tells two apart.
+func TestWhatIsTypedInARowMakesNoOtherRowOfIt(t *testing.T) {
+	t.Parallel()
+
+	row := func(note string, star State) View {
+		return New([]Item{
+			it(-1, Window, "Invoices"), it(0, Row, ""), says(1, "Acme"),
+			with(it(1, Field, "Note"), func(f *Item) { f.Value = note }),
+			with(it(1, Button, "Save"), func(b *Item) { b.Enabled = note != "" }),
+			with(it(1, Checkbox, "Star"), func(b *Item) { b.State = star }),
+		})
+	}
+	was := row("", Off)
+	if got, ok := row("paid", Off).Again(was[3]); !ok || got.Value != "paid" {
+		t.Errorf("the field, once typed in, is %+v (%v)", got, ok)
+	}
+	if _, ok := row("", On).Again(was[3]); ok {
+		t.Error("it is found in a row with a star, and had none")
+	}
+}
+
+// Many lists on the web are no rows to a program, just names and buttons one
+// after the other. A Delete is known there by what stands around it.
+func TestAnItemOfAListWithoutRowsIsFoundByItsNeighbours(t *testing.T) {
+	t.Parallel()
+
+	const after, before, linked, twice = "a name and its button", "a button and its name", "a link and its button", "with a word they share"
+	list := func(kind, clock string, names ...string) View {
+		items := []Item{it(-1, Window, "Team"), it(0, Page, "Team"), says(1, clock), says(1, "Members")}
+		for i, n := range names {
+			button := with(it(1, Button, "Delete"), func(b *Item) { b.Y = float64(i) })
+			switch kind {
+			case before:
+				items = append(items, button, says(1, n))
+			case linked: // a link holds its text once more
+				items = append(items, it(1, Link, n), says(len(items), n), button)
+			case twice:
+				items = append(items, says(1, n), says(1, "Admin"), it(1, Button, "Edit"), button)
+			default:
+				items = append(items, says(1, n), button)
+			}
+		}
+		return New(append(items, it(1, Button, "Invite"), with(it(1, Field, "Search members"), func(f *Item) { f.Y = 99 })))
+	}
+	for _, kind := range []string{after, before, linked, twice} {
+		was := list(kind, "10:41", "Alice", "Bob")
+		alice, bob := deletes(was)[0], deletes(was)[1]
+		for what, now := range map[string]View{"it moved up": list(kind, "10:41", "Bob", "Carol"), "it is alone": list(kind, "10:41", "Bob")} {
+			if got, ok := now.Again(alice); ok {
+				t.Errorf("%s: %s went and the Delete at %v was taken for it", kind, "Alice", got.Y)
+			}
+			if got, ok := now.Again(bob); ok && got.Y != 0 {
+				t.Errorf("%s, %s: the Delete of Bob is the one at %v", kind, what, got.Y)
+			}
+		}
+		if got, ok := list(kind, "10:42", "Alice", "Bob").Again(bob); !ok || got.Y != 1 {
+			t.Errorf("%s: a clock went on and the Delete of Bob is lost", kind)
+		}
+		if got, ok := list(kind, "10:41", "Zoe", "Alice", "Bob").Again(bob); !ok || got.Y != 2 {
+			t.Errorf("%s: one more came first and the Delete of Bob is lost", kind)
+		}
+	}
+	// A heading starts something new: what is above it does not count.
+	under := func(clock string) View {
+		return New([]Item{it(-1, Window, "Team"), says(0, clock), it(0, Heading, "Members"), says(0, "Alice"), it(0, Button, "Delete")})
+	}
+	if _, ok := under("10:42").Again(under("10:41")[4]); !ok {
+		t.Error("a clock above the heading went on and the Delete is lost")
+	}
+	// Whatever is written above the one box there, it is that box.
+	was := list(after, "10:41", "Alice")
+	if got, ok := list(after, "10:42", "Alice", "Bob", "Carol").Again(was[len(was)-1]); !ok || got.Y != 99 {
+		t.Errorf("a box with a name of its own is lost: %+v (%v)", got, ok)
+	}
+	chat := func(box Item, said ...string) View {
+		items := []Item{it(-1, Window, "Chat")}
+		for _, s := range said {
+			items = append(items, says(0, s))
+		}
+		return New(append(items, says(0, "Message"), box))
+	}
+	for what, box := range map[string]Item{"with a name that stands beside it too": it(0, Document, "Message"), "with no name": it(0, Document, "")} {
+		was := chat(box, "Hi")
+		if _, ok := chat(box, "Hi", "Are you there?").Again(was[len(was)-1]); !ok {
+			t.Errorf("a box %s is lost once someone writes", what)
+		}
+	}
+	// Two links of one name, that lead to two places.
+	link := func(to string) View {
+		return New([]Item{it(-1, Window, "Shop"), with(it(0, Link, "Edit"), func(l *Item) { l.To = to })})
+	}
+	if _, ok := link("/orders/2").Again(link("/orders/1")[1]); ok {
+		t.Error("a link that leads elsewhere now was taken for the one there was")
+	}
+}
+
+// entries are ways a program may show a list that it does not call one. Each
+// adds an entry to a page and says where its Delete is.
+var entries = map[string]func(items []Item, name, role string) ([]Item, int){
+	"a name first": func(items []Item, name, _ string) ([]Item, int) {
+		return append(items, says(1, name), it(1, Button, "Delete")), len(items) + 1
+	},
+	"a name last": func(items []Item, name, _ string) ([]Item, int) {
+		return append(items, it(1, Button, "Delete"), says(1, name)), len(items)
+	},
+	"with a word they share": func(items []Item, name, role string) ([]Item, int) {
+		return append(items, says(1, name), says(1, role), it(1, Button, "Edit"), it(1, Button, "Delete")), len(items) + 3
+	},
+	"in a group, as a link that holds its text": func(items []Item, name, role string) ([]Item, int) {
+		n := len(items)
+		return append(items, Item{Kind: Group, Parent: 1, W: 9, H: 9}, it(n, Link, name), says(n+1, name), says(n, role), it(n, Button, "Delete")), n + 4
+	},
+	"between other buttons": func(items []Item, name, role string) ([]Item, int) {
+		return append(items, it(1, Button, "Edit"), says(1, role), says(1, name), it(1, Button, "Delete"), it(1, Button, "Share")), len(items) + 3
+	},
+	"named only by a hint": func(items []Item, name, _ string) ([]Item, int) {
+		return append(items, it(1, Button, "Delete"), with(it(1, Checkbox, "Pick"), func(c *Item) { c.Hint = name })), len(items)
+	},
+	"in rows": func(items []Item, name, role string) ([]Item, int) {
+		n := len(items)
+		return append(items, it(1, Row, ""), says(n, role), says(n, name), it(n, Button, "Delete")), n + 3
+	},
+}
+
+// However a list is shown and whatever comes and goes in it, one entry's
+// Delete is never taken for another's. That it is found at all is worth less,
+// but it should be, as long as what stands around it is the same.
+func TestTheDeleteOfAnotherEntryIsNeverTaken(t *testing.T) {
+	t.Parallel()
+
+	r := rand.New(rand.NewPCG(1, 2)) // #nosec G404 -- a test that is the same each time
+	for what, add := range entries {
+		show := func(names []string) (v View, of map[int]string) {
+			items := []Item{it(-1, Window, "Team"), it(0, Page, "Team"), says(1, "Members")}
+			of = map[int]string{}
+			for _, n := range names {
+				var at int
+				items, at = add(items, n, []string{"Admin", "Member"}[len(n)%2])
+				of[at] = n
+			}
+			return New(append(items, it(1, Button, "Invite"))), of
+		}
+		found, lost := 0, 0
+		for next := range 600 {
+			var names []string
+			for i := range 1 + r.IntN(6) {
+				names = append(names, "Alice Bob Carol Dave Erin Frank"[i*5:][:3+r.IntN(2)])
+			}
+			now := slices.Clone(names)
+			for range 1 + r.IntN(2) {
+				if at := r.IntN(len(now) + 1); at < len(now) && r.IntN(2) == 0 {
+					now = slices.Delete(now, at, at+1)
+				} else {
+					now = slices.Insert(now, at, fmt.Sprint("Zoe", next%(9+r.IntN(90)), at))
+				}
+			}
+			before, whose := show(names)
+			after, whoseNow := show(now)
+			for i, name := range whose {
+				switch got := after.Place(before[i]); {
+				case got < 0 && slices.Contains(now, name):
+					lost++
+				case got < 0:
+				case whoseNow[got] != name:
+					t.Fatalf("%s: %q became %q, and the Delete of %s is that of %s", what, names, now, name, whoseNow[got])
+				default:
+					found++
+				}
+			}
+		}
+		if found < lost {
+			t.Errorf("%s: %d were found again and %d were not", what, found, lost)
+		}
+	}
+}
+
+// A box asks about one thing, and the next one like it about another.
+func TestAButtonInABoxIsThatOfWhatTheBoxAsks(t *testing.T) {
+	t.Parallel()
+
+	box := func(asks string, files ...string) View {
+		items := []Item{it(-1, Window, "Files"), it(0, Dialog, ""), says(1, asks), it(1, Button, "Cancel"), it(1, Button, "Delete"), it(1, Document, "Why")}
+		for _, f := range files {
+			items = append(items, it(1, Row, ""), says(len(items), f))
+		}
+		return New(items)
+	}
+	was := box("Delete a.pdf?")[4]
+	for i, what := range map[int]string{4: "Delete", 5: "field"} {
+		if _, ok := box("Delete b.pdf?").Again(box("Delete a.pdf?")[i]); ok {
+			t.Errorf("the %s of another box was taken for it", what)
+		}
+	}
+	if _, ok := box("Delete a.pdf?", "a.pdf", "b.pdf").Again(was); !ok {
+		t.Error("it is lost once the list in the box is there")
+	}
+	for i, what := range map[int]string{3: "the button beside it", 4: "the one after that"} {
+		if _, ok := box("Deleting it in 9 seconds").Again(box("Deleting it in 10 seconds")[i]); !ok {
+			t.Errorf("%s is lost while the box counts down", what)
+		}
+	}
+	typed := box("Delete a.pdf?")
+	typed[5].Value = "It is old"
+	if _, ok := New(append(typed, says(5, "It is old"))).Again(was); !ok { // a program may tell it as a text in the field too
+		t.Error("it is lost once something is typed in the box")
+	}
+	group := func(name string) View {
+		return New([]Item{it(-1, Window, "Boards"), {Kind: Group, Name: name, W: 9, H: 9}, it(1, Button, "Clear")})
+	}
+	if _, ok := group("Done").Again(group("To do")[2]); ok {
+		t.Error("the Clear of another group was taken for it")
 	}
 }
 
@@ -192,11 +459,18 @@ func TestARowOfAWholePageIsReadInTime(t *testing.T) {
 		t.Errorf("found %d of %d (%v)", got.id.nth, got.id.among, ok)
 	}
 	for what, i := range map[string]int{"another item of it": 5, "the item itself": 100} {
-		now := append([]Item(nil), v...)
+		now := append([]Item(nil), items...)
 		now[i].Value = "liked"
 		if _, ok := New(now).Again(v[100]); ok {
 			t.Errorf("it is found though %s changed", what)
 		}
+	}
+	// The same with no row at all.
+	for i := range items {
+		items[i].Kind = Button
+	}
+	if began = time.Now(); len(New(items).List().Text) == 0 || time.Since(began) > 5*time.Second {
+		t.Errorf("without a row it took %s", time.Since(began))
 	}
 }
 

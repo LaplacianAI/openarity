@@ -110,3 +110,21 @@ func TestCutKeepsWholeLetters(t *testing.T) {
 		t.Errorf("Cut = %q, want it whole", got)
 	}
 }
+
+// An app may write what is typed in its own way. It is the same text, and still
+// another one when a word of it is.
+func TestATextIsTheSameHoweverItIsWritten(t *testing.T) {
+	t.Parallel()
+
+	const typed = `Café at 7 - "don't be late"...`
+	for _, held := range []string{"Cafe\u0301 at 7 – “don’t be late”…", "Café at 7 -\n\"don't  be\u00a0late\"..."} {
+		if !Same(typed, held) {
+			t.Errorf("%q is not %q", held, typed)
+		}
+	}
+	for _, other := range []string{`Café at 8 - "don't be late"...`, `cafe at 7 - "don't be late"...`, `Café at 7 - "do be late"...`} {
+		if Same(typed, other) {
+			t.Errorf("%q is %q", other, typed)
+		}
+	}
+}

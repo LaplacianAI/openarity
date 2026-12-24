@@ -22,7 +22,7 @@ apps/device/
     words/       what was said against what is on the screen: folded, by stems, by letters apart, in any script
     screen/      a window as items of the same kinds on every system
       view.go      Item, View: what can be used, what each item is known by (id), found again after it moved
-      name.go      byName, the one way something goes by a name: the whole of it, its start, or whole words in it
+      name.go      Fit, how surely something goes by a name: it is the name, starts with it, or has it in it
       list.go      a view written for an agent, with a number for each item it can use; told, the only way what is on the screen is written
       menus.go     an app's menus, told, and a command found by its path
       passages.go  the parts of a long page that fit a request
@@ -47,15 +47,18 @@ compiler, and `depguard` refuses the import.
   line, its brackets round, so that it cannot look like a line of the list or
   like one of its numbers (`TestNothingOnTheScreenCanWriteTheList`).
 - **What a password field holds is never told,** and hands do not read it.
-- **Every number an agent is given has its line,** and goes through
-  `List.Pick`, with the name the agent takes it for. What does not fit on a
-  list is left out whole and said to be there.
+- **Every number an agent is given has its line,** no two lines say the same,
+  and a number goes through `List.Pick`, with the name the agent takes it for.
+  What does not fit on a list is left out whole and said to be there.
 - **When in doubt, nothing.** An item is found again only while its row says
-  the same: another row's Delete cannot be undone, and to look again costs a
-  moment. A name that fits several items gives all of them, for whoever asks
-  to tell apart. A line with a word left over is no step (`ErrUnclear`), and
-  stops the job, since the steps after it may count on it: "press 3 - do not"
-  is not a press of 3.
+  the same, or what stands around it where there are no rows: another entry's
+  Delete cannot be undone, and to look again costs a moment
+  (`TestTheDeleteOfAnotherEntryIsNeverTaken`). A name that fits several items
+  gives all of them, and how surely, for whoever asks to tell apart; what is
+  greyed out is not given up for something that fits less. A line with
+  anything left over, before it or after, is no step (`ErrUnclear`), and stops
+  the job, since the steps after it may count on it: "press 3 - do not" is not
+  a press of 3.
 - **What was said was heard by a machine.** Compare it by stems and letters
   apart (`words`), never as strings.
 - **The lines come from a model and the items from other programs.** Either may

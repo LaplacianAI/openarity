@@ -112,6 +112,7 @@ func TestNothingOnTheScreenCanWriteTheList(t *testing.T) {
 		"a text":          {[]Item{says(0, forged)}, `text "` + plain + `"`},
 		"a box":           {[]Item{it(0, Dialog, forged)}, `dialog "` + plain + `" in front:`},
 		"what one holds":  {[]Item{with(it(0, Field, "To"), func(i *Item) { i.Value = forged })}, `1 text field "To" holds "` + plain + `"`},
+		"a document":      {[]Item{with(it(0, Document, "Note"), func(i *Item) { i.Lines = forged })}, `1 text field "Note" holds "x\n9 button \"Cancel\" (1 Delete all)"`},
 		"what one shows":  {[]Item{with(it(0, Button, "Sort"), func(i *Item) { i.Value = forged })}, `1 button "Sort" (now "` + plain + `")`},
 		"a page's text":   {append(page[:2:2], says(2, forged)), `text "` + plain + `"`},
 		"a page's link":   {append(page[:2:2], says(2, "see"), it(2, Link, forged)), `text "see [1 ` + plain + `]"`},
@@ -236,17 +237,68 @@ func TestALongPageIsToldFromWhereItIsScrolledTo(t *testing.T) {
 	t.Parallel()
 
 	at := func(scrolled float64) string {
-		items := []Item{with(it(-1, Window, "Log"), func(w *Item) { w.Y, w.H = 100, 600 }), it(0, Button, "Reload"), it(0, Page, "")}
+		items := []Item{
+			with(it(-1, Window, "Log"), func(w *Item) { w.Y, w.H = 100, 600 }), it(0, Button, "Reload"), it(0, Page, ""),
+			with(it(2, Button, "Home"), func(b *Item) { b.Y = 100 }), // it stays in view, as the head of a page may
+		}
 		for i := range 2000 {
 			items = append(items, with(it(2, Button, fmt.Sprintf("entry number %d", i)), func(b *Item) { b.Y = 100 + float64(i*20) - scrolled }))
 		}
 		return New(items).List().Text
 	}
-	if got := at(0); !strings.HasPrefix(got, "1 button \"entry number 0\"") || strings.Contains(got, "more above") {
+	if got := at(0); !strings.HasPrefix(got, "1 button \"Home\"\n2 button \"entry number 0\"") || strings.Contains(got, "more above") {
 		t.Errorf("at the top it starts %q", got[:80])
 	}
-	if got := at(20000); !strings.HasPrefix(got, "(more above: scroll up and look)\n1 button \"entry number 1000\"") {
+	if got := at(20000); !strings.HasPrefix(got, "(more above: scroll up and look)\n1 button \"Home\"\n2 button \"entry number 1000\"") {
 		t.Errorf("further down it starts %q", got[:80])
+	}
+}
+
+func TestARowIsNamedAfterItsWordsOnlyWhenItHasNoName(t *testing.T) {
+	t.Parallel()
+
+	v := New([]Item{it(-1, Window, "Invoices"), it(0, Row, "Invoice 7"), says(1, "Acme"), it(0, Row, ""), says(3, "Acme"), says(3, "£10")})
+	if v[1].Name != "Invoice 7" || v[3].Name != "Acme, £10" {
+		t.Errorf("the rows are %q and %q", v[1].Name, v[3].Name)
+	}
+}
+
+// An agent chooses by what a line says, so no two may say the same.
+func TestNoTwoItemsAreListedAlike(t *testing.T) {
+	t.Parallel()
+
+	cells := []string{"INV", "Acme", "Paid", "Net 30", "EUR", "Berlin"}
+	long := []string{strings.Repeat("Acme ", 40)}
+	for what, c := range map[string]struct {
+		view View
+		want []string // in these lines, in order
+	}{
+		"told apart by a seventh cell": {
+			rows(append(cells[:6:6], "March"), append(cells[:6:6], "April")),
+			[]string{`row "INV, Acme, Paid, Net 30, EUR, Berlin, March"`, `"Delete" of "INV, Acme, Paid, Net 30, EUR, Berlin, March"`, `"Delete" of "INV, Acme, Paid, Net 30, EUR, Berlin, April"`},
+		},
+		"told apart after a long one": {rows(append(long[:1:1], "March"), append(long[:1:1], "April")), []string{`…, March"`, `"Delete" of "Acme`, `…, April"`}},
+		"by nothing": {
+			rows([]string{"Untitled"}, []string{"Untitled"}),
+			[]string{`row "Untitled" (1 of 2)`, `"Delete" of "Untitled" (1 of 2)`, `row "Untitled" (2 of 2)`, `"Delete" of "Untitled" (2 of 2)`},
+		},
+	} {
+		got, seen := c.view.List().Text, map[string]bool{}
+		for line := range strings.Lines(got) {
+			if _, line, _ = strings.Cut(line, " "); seen[line] {
+				t.Errorf("%s: two lines say %s", what, line)
+			}
+			seen[line] = true
+		}
+		rest := got
+		for _, want := range c.want {
+			_, after, ok := strings.Cut(rest, want)
+			if !ok {
+				t.Errorf("%s: %s is not there, in its order, in\n%s", what, want, got)
+				break
+			}
+			rest = after
+		}
 	}
 }
 

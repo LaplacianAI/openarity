@@ -38,9 +38,16 @@ func Small(w string) bool {
 // Fold is a text as it is compared: in small letters, each written in one way,
 // with one space between words. The é of a file's name on a Mac is an e and a
 // mark, and the one a person types is a letter.
-func Fold(s string) string {
-	return strings.ToLower(norm.NFC.String(strings.Join(strings.Fields(s), " ")))
+func Fold(s string) string { return strings.ToLower(oneWay(s)) }
+
+// oneWay is a text with each letter and sign of it written in one way, and one
+// space between words. A program may put a curly quote for a straight one as it
+// is typed.
+func oneWay(s string) string {
+	return norm.NFC.String(signs.Replace(strings.Join(strings.Fields(s), " ")))
 }
+
+var signs = strings.NewReplacer("‘", "'", "’", "'", "“", `"`, "”", `"`, "…", "...", "—", "-", "–", "-", "−", "-")
 
 // Of is the words of a text, folded.
 func Of(s string) []string {
@@ -50,11 +57,9 @@ func Of(s string) []string {
 // Plain is a text without the signs and spaces around it.
 func Plain(s string) string { return strings.Trim(strings.TrimSpace(s), " .!?,…") }
 
-// Same says whether two texts hold the same words in the same order. An app
-// may break the lines of a text anew, so spaces do not count.
-func Same(a, b string) bool {
-	return strings.Join(strings.Fields(a), " ") == strings.Join(strings.Fields(b), " ")
-}
+// Same says whether two texts are the same but for how they are written: an
+// app may break the lines of a text anew, or put its own quotes in it.
+func Same(a, b string) bool { return oneWay(a) == oneWay(b) }
 
 // singular are words that end as a plural does. Each without its s is another
 // word, or none.

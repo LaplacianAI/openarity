@@ -3,43 +3,101 @@ package screen
 import (
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/words"
 )
 
-// byName is the ways something may go by a name, the surest first: it is the
-// whole of it, it starts with it, or it holds it. Only whole words count, so
-// that OK is not in "Book flight". Where a script leaves no space between
-// words, that is the whole name: 削除 is not in 削除しない, "do not delete".
-func byName(name string) []func(label string) bool {
-	want, of := plain(name), words.Of(name)
-	ways := []func(string) bool{func(l string) bool { return want != "" && plain(l) == want }}
-	if raw := words.Fold(name); want == "" && raw != "" { // "…" and the like are names too
-		ways[0] = func(l string) bool { return words.Fold(l) == raw }
-	}
-	if len(of) == 0 {
-		return ways
-	}
-	return append(ways,
-		func(l string) bool {
-			all := words.Of(l)
-			return len(all) >= len(of) && slices.Equal(all[:len(of)], of)
-		},
-		func(l string) bool {
-			all := words.Of(l)
-			for i := range len(all) - len(of) + 1 {
-				if slices.Equal(all[i:i+len(of)], of) {
-					return true
-				}
-			}
-			return false
-		},
-	)
+// Fit is how surely something goes by a name.
+type Fit uint8
+
+const (
+	None   Fit = iota
+	Within     // the name is in what it is called, as Dana is in "Forward to Dana"
+	Start      // what it is called starts with the name, as "Reply all" does with Reply
+	Whole      // it is called that
+)
+
+// name is a name to look for, read once for all that may go by it.
+type name struct {
+	plain, raw, signs string
+	words             []string
 }
 
-// plain is a name as names are compared: folded, its brackets round, as a list
-// shows them, and no signs around it.
-func plain(name string) string { return words.Plain(round.Replace(words.Fold(name))) }
+func newName(s string) name {
+	return name{plain: plain(s), raw: words.Fold(s), signs: signs(s), words: words.Of(s)}
+}
+
+// fits is how surely something of this label goes by the name. Only whole
+// words count, so that OK is not in "Book flight". Where a script leaves no
+// space between words, that is the whole name: 削除 is not in 削除しない, "do
+// not delete". Signs that change what is meant count too: Zoom - is not Zoom +.
+func (n name) fits(label string) Fit {
+	if n.plain == "" { // "…" and the like are names too
+		if n.raw != "" && words.Fold(label) == n.raw {
+			return Whole
+		}
+		return None
+	}
+	if plain(label) == n.plain {
+		return Whole
+	}
+	all, has := words.Of(label), signs(label)
+	at := within(all, n.words)
+	switch {
+	case at < 0, !strings.Contains(has, n.signs):
+		return None
+	case len(all) == len(n.words) && has == n.signs:
+		return Whole
+	case at == 0:
+		return Start
+	case slices.ContainsFunc(all[:at], func(w string) bool { return slices.Contains(denies, w) }):
+		return None
+	}
+	return Within
+}
+
+// denies are words that make the opposite of what comes after them: "Do not
+// delete" is not Delete.
+var denies = strings.Fields("not no never don't dont can't cannot won't without cancel stop undo un")
+
+// within is where some words stand in others, one after the other, or -1.
+func within(all, some []string) int {
+	if len(some) == 0 {
+		return -1
+	}
+	for i := range len(all) - len(some) + 1 {
+		if slices.Equal(all[i:i+len(some)], some) {
+			return i
+		}
+	}
+	return -1
+}
+
+// signs is what of a name is signs that change its meaning: C# and C++, £10
+// and $10, Sort ↑ and Sort ↓. A hyphen in a word or a dash between two is none.
+func signs(s string) string {
+	r := []rune(decorated(s))
+	var out strings.Builder
+	for i, c := range r {
+		before, after := i > 0 && r[i-1] != ' ', i+1 < len(r) && r[i+1] != ' '
+		last, digit := i+1 == len(r), after && unicode.IsDigit(r[i+1])
+		if c == '-' && (last || digit && !before) || strings.ContainsRune("+#%±×÷$€£₹¥♯♭↑↓←→▲▼", c) {
+			out.WriteRune(c)
+		}
+	}
+	return out.String()
+}
+
+// decorated is a name as names are compared: folded, its brackets round as a
+// list shows them, and with no plus before it, which many a button for
+// something new has.
+func decorated(s string) string {
+	return strings.TrimPrefix(words.Fold(round.Replace(s)), "+ ")
+}
+
+// plain is a name with no signs around it that mean nothing.
+func plain(s string) string { return words.Plain(decorated(s)) }
 
 // menuName is plain for a menu's command, which may end in dots or be written
 // so.

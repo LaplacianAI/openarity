@@ -3,20 +3,22 @@ package screen
 import (
 	"slices"
 	"strings"
+
+	"github.com/LaplacianAI/openarity/apps/device/internal/words"
 )
 
 // Menus are the commands an app offers in its menus, read as a View is.
 type Menus []Item
 
 const (
-	menusMost   = 2600 // bytes of all the menus
+	menusMost   = 3000 // bytes of all the menus
 	menuMost    = 36   // commands of one menu
 	underMost   = 14   // commands of a menu within it
 	commandMost = 60   // letters of a command's name: a history lists whole titles
 )
 
 // String writes them for an agent, a line for each menu: what can be chosen
-// now, and in brackets what is under it.
+// now, and in brackets what is under it. "…" is where some were left out.
 func (m Menus) String() string {
 	inside := map[int][]int{}
 	for i, t := range m {
@@ -27,12 +29,14 @@ func (m Menus) String() string {
 		for _, i := range inside[menu] {
 			t := m[i]
 			switch {
-			case i <= menu || len(out) >= most:
+			case i <= menu:
 			case t.Kind == Menu:
 				out = append(out, list(i, most-len(out))...)
 			case oneLine(t.Name) == "" || !t.Enabled:
+			case len(out) >= most:
+				return append(out, "…")
 			default:
-				name := bare(t.Name, commandMost)
+				name := told(t.Name, commandMost)
 				if under := list(i, underMost); len(under) > 0 {
 					name += " (" + strings.Join(under, ", ") + ")"
 				}
@@ -51,10 +55,10 @@ func (m Menus) String() string {
 			continue
 		}
 		room := menusMost - b.Len() - len("…\n")
-		line := bare(t.Name, commandMost) + ": " + strings.Join(all, ", ")
+		line := told(t.Name, commandMost) + ": " + strings.Join(all, ", ")
 		for len(line) > room && len(all) > 1 { // as many whole commands as fit
 			all = all[:len(all)-1]
-			line = bare(t.Name, commandMost) + ": " + strings.Join(all, ", ") + ", …"
+			line = told(t.Name, commandMost) + ": " + strings.Join(all, ", ") + ", …"
 		}
 		if len(line) > room {
 			b.WriteString("…\n")
@@ -81,7 +85,7 @@ func (m Menus) Find(path string) (command Item, menu string, ok bool) {
 	}
 	var got, whole []int
 	for i, t := range m {
-		if t.Kind != Command || menuName(t.Name) != parts[len(parts)-1] {
+		if t.Kind != Command || !goesBy(t.Name, parts[len(parts)-1]) {
 			continue
 		}
 		to := m.to(i)
@@ -110,18 +114,24 @@ func (m Menus) Find(path string) (command Item, menu string, ok bool) {
 func (m Menus) to(i int) []string {
 	var out []string
 	for p := range View(m).around(i) {
-		if name := menuName(m[p].Name); name != "" && m[p].Kind != Menu {
-			out = append(out, name)
+		if menuName(m[p].Name) != "" && m[p].Kind != Menu {
+			out = append(out, m[p].Name)
 		}
 	}
 	slices.Reverse(out)
 	return out
 }
 
+// goesBy is whether a menu or a command goes by a part of a path: its name, or
+// as much of a long one as an agent is told.
+func goesBy(name, part string) bool {
+	return menuName(name) == part || menuName(words.Cut(oneLine(name), commandMost)) == part
+}
+
 // holds is whether all has each of parts, in their order.
 func holds(all, parts []string) bool {
 	for _, s := range all {
-		if len(parts) > 0 && s == parts[0] {
+		if len(parts) > 0 && goesBy(s, parts[0]) {
 			parts = parts[1:]
 		}
 	}

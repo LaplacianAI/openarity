@@ -69,32 +69,63 @@ var (
 var (
 	// starts is a verb, with a letter of any size, and what follows it.
 	starts = regexp.MustCompile(`(?i)^(press|open|type|add|enter|menu|key|click|double[- ]click|right[- ]click|hover|drag|scroll|web|look|see|say)\b\s*(.*)$`)
-	// bullet is what some models put before a step, or around it.
+	// bullet is what some models put before a step.
 	bullet = regexp.MustCompile(`^(?:[-*•]\s+|\d{1,3}[.)]\s+)`)
-	bold   = regexp.MustCompile("^(?:\\*\\*|__|`)(.*?)(?:\\*\\*|__|`)$")
-	remark = regexp.MustCompile(`\s{2,}#[^"”]*$`) // as the examples it was shown have
+	// leads is what else may stand before one. A line with it may be a step or
+	// talk of one: "Then press 3", "Step 2: press 3", "<b>press</b> 3".
+	leads = regexp.MustCompile("(?i)^(?:(?:then|now|next|first|second|third|finally|lastly|and|also|please|step|action|command)\\b|<[^<>]*>|[^\\pL\"“])+")
 
 	number = regexp.MustCompile(`^(?:item )?#?(\d{1,6})(?:\s+of the list)?(?:\s+|[.;]?$)`)
 	point  = regexp.MustCompile(`^\(?(\d{1,5})\s*,\s*(\d{1,5})\)?(?:\s+|$)`)
 	period = regexp.MustCompile(`^[.;]?$`) // what may follow a step that is whole
 	// app is a name with no quotes: one word, or a few that each start as a
-	// name does. "Open questions remain" is no app.
+	// name does. "Open questions remain" is no app. "Open Issues" is one, and
+	// nothing goes by that name, so nothing is done.
 	app = regexp.MustCompile(`^(?:\S+|(?:[\p{Lu}\p{N}]\S*)(?: [\p{Lu}\p{N}]\S*){1,4})$`)
 )
 
 // Parse reads one line. Its error is ErrWords or ErrUnclear.
 func Parse(line string) (Step, error) {
-	s := strings.TrimSpace(remark.ReplaceAllString(strings.TrimSpace(line), ""))
-	s = strings.TrimSpace(bullet.ReplaceAllString(s, ""))
-	if g := bold.FindStringSubmatch(s); g != nil {
-		s = strings.TrimSpace(g[1])
+	s := bare(bullet.ReplaceAllString(strings.TrimSpace(line), ""))
+	out, err := read(s)
+	if after := s[len(leads.FindString(s)):]; errors.Is(err, ErrWords) && after != s {
+		if _, err := read(after); !errors.Is(err, ErrWords) {
+			return Step{}, fmt.Errorf("%w: %s", ErrUnclear, s)
+		}
 	}
+	return out, err
+}
+
+// bare takes off the signs a model may put around a step, or around its verb:
+// "**press 3**.", "`press` 3". Those in a text it quotes are the text's own.
+func bare(s string) string {
+	for _, mark := range []string{"**", "__", "`", "**"} {
+		in, ok := strings.CutPrefix(strings.TrimSpace(s), mark)
+		if !ok {
+			continue
+		}
+		whole := strings.TrimRight(in, ".;")
+		first := strings.IndexAny(in+`"`, `"“`) // where a text begins
+		if inner, ok := strings.CutSuffix(whole, mark); ok {
+			s = inner + in[len(whole):]
+		} else if at := strings.Index(in[:first], mark); at >= 0 {
+			s = in[:at] + in[at+len(mark):]
+		}
+	}
+	return strings.TrimSpace(s)
+}
+
+func read(s string) (Step, error) {
 	g := starts.FindStringSubmatch(s)
 	if g == nil {
 		return Step{}, ErrWords
 	}
 	verb := Verb(strings.ReplaceAll(strings.ToLower(g[1]), "-", " "))
-	out, err := shapes[verb](strings.TrimSpace(g[2]))
+	shape, ok := shapes[verb]
+	if !ok { // a letter that only looks like one: to a pattern "preſs" is "press"
+		return Step{}, fmt.Errorf("%w: %s", ErrUnclear, s)
+	}
+	out, err := shape(strings.TrimSpace(g[2]))
 	if errors.Is(err, ErrWords) {
 		return Step{}, ErrWords
 	}
@@ -128,13 +159,13 @@ func target(s string) (on Target, rest string, err error) {
 	if !ok || strings.TrimSpace(name) == "" {
 		return on, s, ErrUnclear
 	}
-	return Target{Name: name}, rest, nil
+	return Target{Name: name}, strings.TrimSpace(rest), nil
 }
 
 // named adds the name after a number, if there is one.
 func (t Target) named(rest string) (Target, string) {
 	if name, after, ok := quoted(rest); ok && t.Item > 0 && strings.TrimSpace(name) != "" {
-		t.Name, rest = name, after
+		t.Name, rest = name, strings.TrimSpace(after)
 	}
 	return t, rest
 }
@@ -149,7 +180,10 @@ func onItem(rest string) (Step, error) {
 }
 
 // intoItem reads a field and a text. Some models write what is there now
-// before what is to be, so of several texts it is the last.
+// before what is to be, so of several texts it is the last. One that starts
+// where another ends is none: a model that doubles the quotes in a text, as in
+// "He said ""yes""", means one text, and nobody can tell which. Nor is an
+// empty one after another, which would clear the field.
 func intoItem(rest string) (Step, error) {
 	on, rest, err := target(rest)
 	if err != nil {
@@ -160,13 +194,16 @@ func intoItem(rest string) (Step, error) {
 		return Step{}, ErrUnclear
 	}
 	for {
-		next, after, ok := quoted(rest)
+		next, after, ok := quoted(strings.TrimSpace(rest))
 		if !ok {
 			break
 		}
+		if next == "" || rest == strings.TrimSpace(rest) {
+			return Step{}, ErrUnclear
+		}
 		text, rest = next, after
 	}
-	if !period.MatchString(rest) {
+	if !period.MatchString(strings.TrimSpace(rest)) {
 		return Step{}, ErrUnclear
 	}
 	return Step{On: on, Text: text}, nil
@@ -260,12 +297,15 @@ func scrolls(rest string) (Step, error) {
 }
 
 // stops reads what follows look and see: nothing, or it is talk, as in "look
-// at the third one".
+// at the third one". A remark, as in "look # at the list", is neither.
 func stops(rest string) (Step, error) {
-	if !period.MatchString(rest) && !strings.EqualFold(strings.TrimSuffix(rest, "."), "again") {
-		return Step{}, ErrWords
+	switch {
+	case period.MatchString(rest), strings.EqualFold(strings.TrimSuffix(rest, "."), "again"):
+		return Step{}, nil
+	case strings.ContainsAny(rest[:1], "#/([{<"):
+		return Step{}, ErrUnclear
 	}
-	return Step{}, nil
+	return Step{}, ErrWords
 }
 
 func says(rest string) (Step, error) {
@@ -285,11 +325,16 @@ func alone(rest string, plain func(string) bool) (Step, error) {
 	text, after, ok := quoted(rest)
 	if !ok {
 		text, after = clean(strings.TrimSuffix(rest, ";")), ""
+		// The full stop ends the line, unless nothing is left without it: it
+		// is a key too.
+		if short, ok := strings.CutSuffix(text, "."); ok && plain(short) {
+			text = short
+		}
 		if !plain(text) || strings.ContainsAny(text, `"“”`) {
 			return Step{}, ErrUnclear
 		}
 	}
-	if strings.TrimSpace(text) == "" || !period.MatchString(after) {
+	if strings.TrimSpace(text) == "" || !period.MatchString(strings.TrimSpace(after)) {
 		return Step{}, ErrUnclear
 	}
 	return Step{Text: text}, nil
@@ -298,14 +343,14 @@ func alone(rest string, plain func(string) bool) (Step, error) {
 // quotedOr is quoted, or nothing where no quote starts.
 func quotedOr(s string) (text, rest string, ok bool) {
 	if text, rest, ok = quoted(s); ok {
-		return text, rest, true
+		return text, strings.TrimSpace(rest), true
 	}
 	return "", s, false
 }
 
 // quoted reads a text in quotes from the start of s, straight or curly, and
-// gives the rest. It ends with the quote that closes it, so that the other
-// kind may stand in it, and curly ones may stand in curly ones.
+// gives the rest as it stands. It ends with the quote that closes it, so that
+// the other kind may stand in it, and curly ones may stand in curly ones.
 func quoted(s string) (text, rest string, ok bool) {
 	first, size := utf8.DecodeRuneInString(s)
 	if first != '"' && first != '“' {
@@ -327,7 +372,7 @@ func quoted(s string) (text, rest string, ok bool) {
 			in.WriteByte('\\')
 		}
 		if depth == 0 {
-			return unescape(in.String()), strings.TrimSpace(s[size+i+utf8.RuneLen(r):]), true
+			return unescape(in.String()), s[size+i+utf8.RuneLen(r):], true
 		}
 		in.WriteRune(r)
 	}

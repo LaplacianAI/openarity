@@ -3,6 +3,7 @@ package screen
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -21,30 +22,30 @@ const (
 type List struct {
 	Text  string
 	items []Item
+	names []string // of all that could be meant, with a number or greyed out
 }
 
 // Len is how many items have a number.
 func (l List) Len() int { return len(l.items) }
 
 // Pick is the item with a number, from 1. called is what the agent took it
-// for, when it said so: an item of another name is not the one it means.
+// for, when it said so: an item of another name is not the one it means, nor
+// is one while something else there fits that name better.
 func (l List) Pick(n int, called string) (Item, bool) {
 	if n < 1 || n > len(l.items) {
 		return Item{}, false
 	}
-	if t := l.items[n-1]; called == "" || goesBy(t.Label(), called) {
+	t := l.items[n-1]
+	if called == "" {
 		return t, true
 	}
-	return Item{}, false
-}
-
-func goesBy(label, name string) bool {
-	for _, fits := range byName(name) {
-		if fits(label) {
-			return true
-		}
+	want := newName(called)
+	fit := want.fits(t.Label())
+	better := func(other string) bool { return want.fits(other) > fit }
+	if fit == None || slices.ContainsFunc(l.names, better) {
+		return Item{}, false
 	}
-	return false
+	return t, true
 }
 
 // round makes brackets round ones. In what an agent is told the square ones
@@ -68,47 +69,52 @@ var addressBar = regexp.MustCompile(`(?i)^(?:address and search bar|smart search
 // "…the [12 lunar programme] of…". Of a page too long for the list, it is the
 // part the person sees and what comes after.
 func (v View) List() List {
-	l := v.write(0)
-	if above := v.above(); l.full && above > 0 {
-		l = v.write(above)
+	l := v.write(false)
+	if l.full && v.tellsAbove() {
+		l = v.write(true)
 	}
-	return List{Text: l.text.String(), items: l.items}
+	return List{Text: l.text.String(), items: l.items, names: l.names}
 }
 
-// above is how many items of a page are above the part that shows, or 0 when
-// none of those has anything to tell.
-func (v View) above() int {
-	_, rest := v.order()
-	n, tells := 0, false
-	for _, i := range rest {
-		if v.in(i, Page) < 0 {
-			break
-		}
-		if t := v[i]; t.Kind == Text || t.Kind == Heading || t.Kind.Usable() {
-			if t.Y+t.H > v[0].Y {
-				break
-			}
-			tells = true
-		}
-		n++
-	}
-	if !tells {
-		return 0
-	}
-	return n
+// above is whether an item of a page is scrolled out above the part that
+// shows. A page may keep its head in view, so what is above is not all that
+// comes first.
+func (v View) above(i int) bool {
+	t := v[i]
+	return t.H > 0 && t.Y+t.H <= v[0].Y && v.in(i, Page) >= 0
 }
 
-// write writes the view, without the first so many items of its page.
-func (v View) write(above int) *lister {
-	l := &lister{view: v, usable: map[int]bool{}, alike: map[string]int{}, shown: map[string]bool{}, block: -1}
-	for _, i := range v.Usable() {
-		if v[i].Kind.TakesText() && v.in(i, Page) < 0 && addressBar.MatchString(v[i].Label()) {
+// tellsAbove is whether anything worth telling is above.
+func (v View) tellsAbove() bool {
+	for i, t := range v {
+		if (t.Kind == Text || t.Kind == Heading || t.Kind.Usable()) && v.above(i) {
+			return true
+		}
+	}
+	return false
+}
+
+// write writes the view, from where its page is scrolled to if fromHere.
+func (v View) write(fromHere bool) *lister {
+	l := &lister{view: v, usable: map[int]bool{}, alike: map[string]int{}, shown: map[string]bool{}, twins: map[string]int{}, nth: map[int]int{}, block: -1}
+	front, rest := v.order()
+	for _, i := range append(front[:len(front):len(front)], rest...) {
+		if t := v[i]; t.Kind.Usable() && t.Label() != "" {
+			l.names = append(l.names, t.Label())
+		}
+		if !v.usable(i) || v[i].Kind.TakesText() && v.in(i, Page) < 0 && addressBar.MatchString(v[i].Label()) {
 			continue
 		}
 		l.usable[i] = true
 		l.alike[string(v[i].Kind)+" "+v[i].Label()]++
 	}
-	front, rest := v.order()
+	for _, i := range append(front[:len(front):len(front)], rest...) {
+		if l.usable[i] {
+			called := l.called(i)
+			l.twins[called]++
+			l.nth[i] = l.twins[called]
+		}
+	}
 	for _, i := range front {
 		l.add(i)
 	}
@@ -116,11 +122,13 @@ func (v View) write(above int) *lister {
 	if len(front) > 0 && len(rest) > 1 {
 		l.line("behind it:")
 	}
-	if above > 0 {
+	if fromHere {
 		l.line("(more above: scroll up and look)")
 	}
-	for _, i := range rest[above:] {
-		l.add(i)
+	for _, i := range rest {
+		if !fromHere || !v.above(i) {
+			l.add(i)
+		}
 	}
 	l.flush()
 	return l
@@ -130,8 +138,11 @@ type lister struct {
 	view   View
 	usable map[int]bool
 	alike  map[string]int // how many usable items go by a kind and a name
+	twins  map[string]int // how many are called the same on the list
+	nth    map[int]int    // which of those an item is, from 1
 	text   strings.Builder
 	items  []Item
+	names  []string
 	shown  map[string]bool // the texts that are on the list already
 	full   bool
 
@@ -158,6 +169,9 @@ func (l *lister) line(s string, items ...Item) {
 }
 
 func (l *lister) add(i int) {
+	if l.full {
+		return
+	}
 	t := l.view[i]
 	if inline := t.Kind == Text || t.Kind == Link && l.usable[i]; inline && l.view.in(i, Page) >= 0 {
 		l.join(i)
@@ -179,16 +193,15 @@ func (l *lister) add(i int) {
 // item is what the list says of an item beside its number.
 func (l *lister) item(i int) string {
 	t := l.view[i]
-	kind := t.Kind
-	if kind.TakesText() {
-		kind = Field // what can be done with it is the same
+	out := l.called(i)
+	if twins := l.twins[out]; twins > 1 {
+		out += fmt.Sprintf(" (%d of %d)", l.nth[i], twins)
 	}
-	out := string(kind) + " " + told(t.Label(), labelMost) + l.which(t)
 	switch {
 	case t.Kind == Password:
 		out += " (password)"
 	case t.Kind.TakesText() && t.Lines != "":
-		out += fmt.Sprintf(" holds %q", ending(t.Lines, holdsMost))
+		out += fmt.Sprintf(" holds %q", round.Replace(ending(t.Lines, holdsMost))) // told, but with its lines
 	case t.Kind.TakesText() && t.Value != "" && t.Value != t.Label():
 		out += " holds " + told(t.Value, labelMost)
 	case t.State == On:
@@ -204,18 +217,18 @@ func (l *lister) item(i int) string {
 	return out
 }
 
-// which tells an item from others of its name: by its row, or by its place
-// among those that nothing else tells apart.
-func (l *lister) which(t Item) string {
-	out := ""
-	if l.alike[string(t.Kind)+" "+t.Label()] < 2 {
-		return out
+// called is what an item is called on the list: with the row it is in, where
+// others have its name. No two lines may be the same, or nobody could say
+// which is meant, so what is called the same is counted.
+func (l *lister) called(i int) string {
+	t := l.view[i]
+	kind := t.Kind
+	if kind.TakesText() {
+		kind = Field // what can be done with it is the same
 	}
-	if t.Of != "" {
-		out = " of " + told(t.Of, labelMost/2)
-	}
-	if t.id.among > 1 {
-		out += fmt.Sprintf(" (%d of %d)", t.id.nth, t.id.among)
+	out := string(kind) + " " + told(t.Label(), labelMost)
+	if t.Of != "" && l.alike[string(t.Kind)+" "+t.Label()] > 1 {
+		out += " of " + told(t.Of, labelMost)
 	}
 	return out
 }

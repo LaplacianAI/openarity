@@ -7,6 +7,7 @@ import (
 	"cmp"
 	"hash/maphash"
 	"iter"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -72,6 +73,7 @@ type Item struct {
 	Value string // what it holds or shows. Never that of a password field
 	Hint  string // what it says of itself where it has no name
 	Lines string // a document's text with its line breaks, which Value lacks
+	To    string // where a link leads
 	State State
 
 	Enabled, Focused bool
@@ -88,15 +90,18 @@ type Item struct {
 	id id
 }
 
-// id is what an item is known by from one view of a window to the next: its
-// name, all that its row says beside it, and which of those alike it is. What
-// is not sure to be the same item is another one: to look for it again costs
-// a moment, and pressing another row's Delete cannot be undone.
+// id is what an item is known by from one view of a window to the next. What
+// is not sure to be the same item is another one: to look for it again costs a
+// moment, and pressing another row's Delete cannot be undone.
 type id struct {
-	kind       Kind
-	label      string
-	row        uint64 // of all that its row says
-	nth, among int    // the second of three
+	kind  Kind
+	label string
+	// within marks what it is in: all that its row says beside it, what a box
+	// in front says, the names of the groups around it; and what it says of
+	// itself, or where it leads. near marks what stands before and after it,
+	// where it is in no row.
+	within, near uint64
+	nth, among   int // the second of three that all this does not tell apart
 }
 
 // Label is what a person would call it.
@@ -117,16 +122,21 @@ func (t Item) Says() string { return cmp.Or(t.Value, t.Name) }
 type View []Item
 
 // New makes a view of what hands read. What a program calls a thing is made
-// one line, a row is named after the words in it, and each item is given what
-// it is known by.
+// one line, each item is given what it is known by, and a row is named after
+// the words in it.
 func New(items []Item) View {
 	v := View(items)
 	for i := range v {
 		t := &v[i]
 		t.Name, t.Value, t.Hint = oneLine(t.Name), oneLine(t.Value), oneLine(t.Hint)
 	}
+	v.identify() // from what the program says alone, so before any name is made up
 	v.nameRows()
-	v.identify()
+	for i := range v {
+		if r := v.in(i, Row); r >= 0 && r != i {
+			v[i].Of = v[r].Name
+		}
+	}
 	return v
 }
 
@@ -148,7 +158,10 @@ func (v View) Mark() uint64 {
 	var h maphash.Hash
 	h.SetSeed(seed)
 	for _, t := range v {
-		write(&h, string(t.Kind), t.Name, t.Value, t.Hint, t.Lines, strconv.Itoa(int(t.X)), strconv.Itoa(int(t.Y)))
+		for _, s := range []string{string(t.Kind), t.Name, t.Value, t.Hint, t.Lines, strconv.Itoa(int(t.X)), strconv.Itoa(int(t.Y))} {
+			_, _ = h.WriteString(s)
+			_ = h.WriteByte(0)
+		}
 		_ = h.WriteByte(byte(t.State)<<1 | flag(t.Enabled))
 	}
 	return h.Sum64()
@@ -225,9 +238,12 @@ func (v View) Usable() []int {
 	return slices.DeleteFunc(append(front, rest...), func(i int) bool { return !v.usable(i) })
 }
 
-func (v View) usable(i int) bool {
+func (v View) usable(i int) bool { return v[i].Enabled && v.offered(i) }
+
+// offered is usable for something that may be greyed out.
+func (v View) offered(i int) bool {
 	t := v[i]
-	if !t.Kind.Usable() || !t.Enabled || t.Label() == "" || t.W < 2 || t.H < 2 {
+	if !t.Kind.Usable() || t.Label() == "" || t.W < 2 || t.H < 2 {
 		return false
 	}
 	if t.Kind.TakesText() && !t.Focused && v.in(i, Row) >= 0 && v.in(i, Page) < 0 {
@@ -241,28 +257,40 @@ func (v View) usable(i int) bool {
 	return true
 }
 
-// Named is every item that goes by a name: those with the whole of it, else
-// those that start with it, else those that hold it, always in whole words.
-// More than one is for whoever asks to tell apart, or to leave alone.
+// Named is every item that goes by a name as surely as any does, and how
+// surely that is. More than one is for whoever asks to tell apart, or to leave
+// alone. Where what fits best is greyed out it is none: what fits less, such as
+// "Send and archive" while Send cannot be pressed yet, is not what was meant.
 // takesText is whether something is to be typed in it.
-func (v View) Named(name string, takesText bool) []Item {
-	var all []Item
-	for _, i := range v.Usable() {
-		if v[i].Kind.TakesText() == takesText {
+func (v View) Named(called string, takesText bool) ([]Item, Fit) {
+	n := newName(called)
+	front, rest := v.order()
+	var got, all []Item
+	best := None
+	for _, i := range append(front, rest...) {
+		if v[i].Kind.TakesText() != takesText || !v.offered(i) {
+			continue
+		}
+		if v[i].Enabled {
 			all = append(all, v[i])
 		}
-	}
-	for _, fits := range byName(name) {
-		if got := slices.DeleteFunc(slices.Clone(all), func(t Item) bool { return !fits(t.Label()) }); len(got) > 0 {
-			return got
+		fit := n.fits(v[i].Label())
+		if fit > best {
+			best, got = fit, nil
 		}
+		if fit == best && fit != None && v[i].Enabled {
+			got = append(got, v[i])
+		}
+	}
+	if len(got) > 0 {
+		return got, best
 	}
 	// A field that has no name can be called by none, so whatever the only one
 	// there is called, it is meant.
-	if len(all) == 1 && all[0].unnamed() && all[0].Kind != Password && len(words.Of(name)) > 0 {
-		return all
+	if best == None && len(all) == 1 && all[0].unnamed() && all[0].Kind != Password && len(n.words) > 0 {
+		return all, Within
 	}
-	return nil
+	return nil, None
 }
 
 // Again finds an item of an earlier view in this one, wherever it has moved to.
@@ -296,7 +324,14 @@ func (v View) Nameless() bool {
 	return n < 6
 }
 
-// nameRows names each row that has no name after the first words in it.
+const (
+	cellsMost = 6  // of a row's texts, how many it is named after
+	tellsMost = 60 // letters of the one that tells it from a row of the same name
+)
+
+// nameRows names each row that has no name after the first words in it. Rows
+// that would go by one name are given a word more, the first that tells them
+// apart, however far on in the row it stands.
 func (v View) nameRows() {
 	said := map[int][]string{}
 	for i, t := range v {
@@ -313,44 +348,75 @@ func (v View) nameRows() {
 		if s == "" {
 			continue
 		}
-		if r := v.in(i, Row); r >= 0 && len(said[r]) < 6 && !slices.Contains(said[r], s) {
+		if r := v.in(i, Row); r >= 0 && v[r].Name == "" && !slices.Contains(said[r], s) {
 			said[r] = append(said[r], s)
 		}
 	}
+	alike := map[string][]int{}
 	for r, all := range said {
-		if v[r].Name == "" {
-			v[r].Name = words.Cut(strings.Join(all, ", "), labelMost)
+		name := words.Cut(strings.Join(all[:min(len(all), cellsMost)], ", "), labelMost)
+		alike[name] = append(alike[name], r)
+	}
+	for name, rows := range alike {
+		has := map[string]int{} // in how many of them a text is
+		for _, r := range rows {
+			for _, s := range said[r] {
+				has[s]++
+			}
+		}
+		for _, r := range rows {
+			v[r].Name = name
+			if len(rows) == 1 {
+				continue
+			}
+			tells := slices.MinFunc(said[r], func(a, b string) int { return has[a] - has[b] })
+			if has[tells] < len(rows) {
+				tells = words.Cut(tells, tellsMost)
+				v[r].Name = words.Cut(name, labelMost-tellsMost-len(", …")) + ", " + tells
+			}
 		}
 	}
 }
 
 // identify gives each item what it is known by.
 func (v View) identify() {
-	rows := map[int][]int{} // what is in each row
-	for i := range v {
-		if r := v.in(i, Row); r >= 0 {
-			rows[r] = append(rows[r], i)
+	rows, boxes := map[int][]int{}, map[int]uint64{} // what is in each row, and what each box says
+	in := make([]int, len(v))                        // the row each is in
+	for i, t := range v {
+		if in[i] = v.in(i, Row); in[i] >= 0 {
+			rows[in[i]] = append(rows[in[i]], i)
+		}
+		says := (t.Kind == Text || t.Kind == Heading) && !v.partOfUsable(i) // not what a list or a field in it holds
+		if box := v.in(i, Dialog); box >= 0 && (i == box || says) {
+			boxes[box] = mark(boxes[box], untimed(t.Label()), untimed(t.Value))
 		}
 	}
-	whole := map[int]uint64{} // of all that a row says
-	for r, in := range rows {
-		whole[r] = v.beside(-1, in)
+	whole := map[int]uint64{} // all that a row says
+	for r, all := range rows {
+		whole[r] = v.beside(-1, all)
 	}
-	for i := range v {
-		v[i].id = id{kind: v[i].Kind, label: v[i].Label()}
-		r := v.in(i, Row)
-		switch {
+	near, among := v.near(in), make(map[id]int, len(v))
+	for i, t := range v {
+		var within uint64
+		for p := range v.around(i) {
+			if p != i && v[p].Kind == Group {
+				within = mark(within, v[p].Name)
+			}
+		}
+		if !t.Kind.TakesText() { // what a field says of itself may go once it is filled
+			within = mark(within, t.Hint, t.To)
+		}
+		if box := v.in(i, Dialog); box >= 0 {
+			within = mix(within, boxes[box])
+		}
+		switch r := in[i]; {
 		case r < 0:
-		case r == i:
-			v[i].id.row = whole[r]
-		case len(rows[r]) > rowMost:
-			v[i].id.row, v[i].Of = whole[r], v[r].Name
+		case r == i, len(rows[r]) > rowMost:
+			within = mix(within, whole[r])
 		default:
-			v[i].id.row, v[i].Of = v.beside(i, rows[r]), v[r].Name
+			within = mix(within, v.beside(i, rows[r]))
 		}
-	}
-	among := map[id]int{}
-	for i := range v {
+		v[i].id = id{kind: t.Kind, label: t.Label(), within: within, near: near[i]}
 		among[v[i].id]++
 		v[i].id.nth = among[v[i].id]
 	}
@@ -361,29 +427,112 @@ func (v View) identify() {
 	}
 }
 
+// ticks is what counts down in a box: "Restarting in 59 seconds".
+var ticks = regexp.MustCompile(`(?i)\b\d+ ?(?:s|secs?|seconds?)\b`)
+
+func untimed(s string) string {
+	if !strings.ContainsAny(s, "0123456789") || !strings.ContainsAny(s, "sS") {
+		return s // as most are, and a pattern takes its time
+	}
+	return ticks.ReplaceAllString(s, "")
+}
+
+// nearMost is how many names on each side of an item count.
+const nearMost = 8
+
+// near marks what stands around each item that is in no row: the names before
+// and after it, as far as the next item called as it is, or a heading. In a
+// list with no rows it is all that tells one Delete from another. The only box
+// to type in of its name needs none of it: what people write above it changes
+// all the time.
+func (v View) near(row []int) []uint64 {
+	type box struct {
+		part int
+		name string
+	}
+	named := map[int][]int{} // the items with a name in each box or page, and around those
+	boxes := map[box]int{}
+	part, at, says := make([]int, len(v)), make([]int, len(v)), make([]uint64, len(v))
+	for i, t := range v {
+		part[i] = max(v.in(i, Dialog), v.in(i, Page))
+		at[i] = len(named[part[i]])
+		if t.Kind.TakesText() {
+			boxes[box{part[i], t.Label()}]++
+			t.Value = "" // what is typed in it is not its name
+		}
+		if t.Kind == Window || t.Kind == Group || i == part[i] || row[i] >= 0 || t.Label() == "" || v.partOfUsable(i) {
+			continue
+		}
+		says[i] = mark(0, t.Name, t.Hint, untimed(t.Value), t.To)
+		named[part[i]] = append(named[part[i]], i)
+	}
+	out := make([]uint64, len(v))
+	for i, t := range v {
+		if row[i] >= 0 || t.Kind.TakesText() && boxes[box{part[i], t.Label()}] == 1 {
+			continue
+		}
+		around := func(others iter.Seq2[int, int]) {
+			n := 0
+			for _, k := range others {
+				if n == nearMost || v[k].Kind == t.Kind && v[k].Label() == t.Label() {
+					break
+				}
+				out[i] = mix(out[i], says[k])
+				if n++; v[k].Kind == Heading {
+					break
+				}
+			}
+			out[i] = mix(out[i], 1) // where one side ends
+		}
+		before, after := named[part[i]][:at[i]], named[part[i]][at[i]:]
+		if len(after) > 0 && after[0] == i {
+			after = after[1:]
+		}
+		around(slices.Backward(before))
+		around(slices.All(after))
+	}
+	return out
+}
+
+// partOfUsable is whether an item is in one that can be used, which speaks for
+// it.
+func (v View) partOfUsable(i int) bool {
+	for p := range v.around(i) {
+		if p != i && v[p].Kind.Usable() {
+			return true
+		}
+	}
+	return false
+}
+
 // rowMost is how many items a row may have for each to be told from what is
 // beside it. A web page may make one row of all it has, and there everything
 // is known by all of it.
 const rowMost = 60
 
-// beside marks all that a row says beside item i: every name, number and
-// value. What is in the item itself is left out, since a field in a row is the
-// same field once something is typed in it.
-func (v View) beside(i int, row []int) uint64 {
-	var h maphash.Hash
-	h.SetSeed(seed)
+// beside marks all that a row says beside item i: every name, number, value
+// and star. What is in the item itself is left out, since a field in a row is
+// the same field once something is typed in it. So is what can be used just
+// now: the button beside a field often can once it is filled.
+func (v View) beside(i int, row []int) (all uint64) {
 	for _, k := range row {
-		if i < 0 || !v.Inside(k, i) {
-			write(&h, string(v[k].Kind), v[k].Label(), v[k].Value)
+		if t := v[k]; i < 0 || !v.Inside(k, i) {
+			all = mark(all, string(t.Kind), t.Label(), t.Value, t.Hint, string('0'+rune(t.State)))
 		}
 	}
-	return h.Sum64()
+	return all
 }
 
-// write adds texts to a mark, each with an end of its own.
-func write(h *maphash.Hash, all ...string) {
-	for _, s := range all {
-		_, _ = h.WriteString(s)
-		_ = h.WriteByte(0)
+// mark adds texts to a mark of those before them.
+func mark(so uint64, texts ...string) uint64 {
+	for _, s := range texts {
+		so = mix(so, maphash.String(seed, s))
 	}
+	return so
+}
+
+// mix puts two marks into one, that differs with their order.
+func mix(so, next uint64) uint64 {
+	so = (so ^ next) * 0x9e3779b97f4a7c15
+	return so ^ so>>32
 }
