@@ -2,7 +2,7 @@ package gateway
 
 import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/mention"
-	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/names"
 )
 
 // kept is what a message keeps of its mentions, for a model to be shown
@@ -12,9 +12,9 @@ import (
 func kept(m Delivery) mention.Mentions {
 	named := make([]mention.Named, 0, len(m.Mentions))
 	for _, x := range m.Mentions {
-		n := mention.Named{Token: x.Token, Name: db.CleanName(x.DisplayName), Handle: x.Handle, Self: x.IsUs, At: x.At, Person: x.Person}
+		n := mention.Named{Token: x.Token, Name: names.CleanName(x.DisplayName), Handle: x.Handle, Self: x.IsUs, At: x.At, Person: x.Person}
 		if x.Agent != "" {
-			n.Name, n.Bot, n.Self, n.Person = db.CleanName(x.Agent), x.Bot, false, false
+			n.Name, n.Bot, n.Self, n.Person = names.CleanName(x.Agent), x.Bot, false, false
 		}
 		named = append(named, n)
 	}

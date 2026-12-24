@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"unicode/utf8"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/names"
+
 	"github.com/google/uuid"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api"
@@ -100,7 +102,7 @@ func (h *handler) update(w http.ResponseWriter, r *http.Request) {
 
 	var name string
 	if given == nil {
-		name = db.AccountName(p.Name, p.Subject)
+		name = names.AccountName(p.Name, p.Subject)
 	} else {
 		var why string
 		if name, why = chosenName(*given, u.Subject); why != "" {
@@ -130,16 +132,16 @@ func (h *handler) update(w http.ResponseWriter, r *http.Request) {
 // chosenName is a name as it is kept, or why it cannot be one. A sign-in's
 // name is cut to fit; someone writing their own is told instead.
 func chosenName(raw, subject string) (name, why string) {
-	whole := db.Name(raw)
+	whole := names.Name(raw)
 	switch {
-	case db.Blank(whole):
+	case names.Blank(whole):
 		return "", "write a name, or send null to go back to the one your sign-in gives"
-	case db.HoldsEmail(whole):
+	case names.HoldsEmail(whole):
 		return "", "that holds an email address, and agents never call anyone by one: write a name"
-	case utf8.RuneCountInString(whole) > db.NameMax:
+	case utf8.RuneCountInString(whole) > names.PersonMax:
 		return "", "a name is at most 64 characters"
 	}
-	if name = db.AccountName(raw, subject); name == "" {
+	if name = names.AccountName(raw, subject); name == "" {
 		return "", "that is a number or a sign-in id, and agents never call anyone by one: write a name"
 	}
 	return name, ""

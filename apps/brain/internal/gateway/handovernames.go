@@ -242,8 +242,8 @@ func (r *nameReader) peopleNamed(ctx context.Context, c called) ([]person, error
 		}
 		r.peopleRead = true
 	}
-	want := db.ReadName(c.name)
-	is := func(name string) bool { return name != "" && db.ReadName(name) == want }
+	want := names.ReadName(c.name)
+	is := func(name string) bool { return name != "" && names.ReadName(name) == want }
 	var out []person
 	for _, p := range r.people {
 		if (is(p.Name) || is(p.AccountName)) && (c.mark == "" || p.IsBot == (c.mark == names.BotMark)) {
@@ -254,7 +254,7 @@ func (r *nameReader) peopleNamed(ctx context.Context, c called) ([]person, error
 		// An account is a person's.
 		return out, nil
 	}
-	accounts, err := r.q.PeopleNamed(ctx, db.PeopleNamedParams{ChannelID: r.channel, Name: c.name, Unread: db.UnreadChars})
+	accounts, err := r.q.PeopleNamed(ctx, db.PeopleNamedParams{ChannelID: r.channel, Name: c.name, Unread: names.UnreadChars})
 	if err != nil || len(accounts) == 0 {
 		return out, err
 	}
@@ -287,7 +287,7 @@ func (r *nameReader) unseen(ctx context.Context) (membership, error) {
 
 // agent is the team's agent called name: the one its team wrote so, in any
 // case, whoever else reads alike; else the one that reads so to an agent
-// shown it (db.ReadName), if only one does. A marked name is only the one its
+// shown it (names.ReadName), if only one does. A marked name is only the one its
 // team wrote so, mark and all: one that merely reads so would pass for a person.
 func (r *nameReader) agent(ctx context.Context, c called) (*named, error) {
 	name := c.name + c.mark
@@ -308,7 +308,7 @@ func (r *nameReader) agent(ctx context.Context, c called) (*named, error) {
 	}
 	n := &named{}
 	for _, a := range r.team {
-		if db.ReadName(a.Name) != db.ReadName(name) {
+		if names.ReadName(a.Name) != names.ReadName(name) {
 			continue
 		}
 		if n.agent != nil {

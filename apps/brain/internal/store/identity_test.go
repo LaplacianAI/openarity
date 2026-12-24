@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/names"
+
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
@@ -880,7 +882,7 @@ func TestSomeoneWhoSignsInHasTheirNameInAChat(t *testing.T) {
 	if err != nil || len(told) != 1 || told[0].Name != "Priya Nair" {
 		t.Errorf("NamesInChat = %+v, %v", told, err)
 	}
-	called, err := s.PeopleNamed(t.Context(), db.PeopleNamedParams{ChannelID: channel, Unread: db.UnreadChars, Name: "priya nair"})
+	called, err := s.PeopleNamed(t.Context(), db.PeopleNamedParams{ChannelID: channel, Unread: names.UnreadChars, Name: "priya nair"})
 	if err != nil || len(called) != 1 || called[0].SenderRef != "U0PRIYA" {
 		t.Errorf("PeopleNamed = %+v, %v", called, err)
 	}

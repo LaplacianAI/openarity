@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/names"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
@@ -339,13 +340,13 @@ func TestOnlyAStrangerWhoAskedTheBotIsQueued(t *testing.T) {
 // dropped with it, as nothing after could tell what is left for one.
 func TestACutLeavesNoPartOfAnEmail(t *testing.T) {
 	t.Parallel()
-	long := strings.Repeat("a", db.NameMax)
+	long := strings.Repeat("a", names.PersonMax)
 	for raw, want := range map[string]string{
 		long + "@acme.test": "", "Raj <" + long + "@acme.test>": "",
 		"raj@acme.test": "raj@acme.test", long + " Kumar": long,
 	} {
-		if got := db.CleanName(raw); got != want {
-			t.Errorf("db.CleanName(%q) = %q, want %q", raw, got, want)
+		if got := names.CleanName(raw); got != want {
+			t.Errorf("names.CleanName(%q) = %q, want %q", raw, got, want)
 		}
 	}
 }

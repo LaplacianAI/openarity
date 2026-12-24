@@ -16,7 +16,7 @@ type Principal struct {
 	Subject string
 	Email   string
 	// Name is what the provider calls them, as it wrote it; empty when it gave
-	// none. What an account may be called by is db.AccountName's to say.
+	// none. What an account may be called by is names.AccountName's to say.
 	Name string
 }
 

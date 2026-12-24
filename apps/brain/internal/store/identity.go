@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/names"
+
 	"github.com/LaplacianAI/openarity/apps/brain/internal/auth"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
@@ -22,7 +24,7 @@ func emailOf(p *auth.Principal) *string {
 
 // nameOf is the name p's provider gives, nil when it gives none.
 func nameOf(p *auth.Principal) *string {
-	if name := db.AccountName(p.Name, p.Subject); name != "" {
+	if name := names.AccountName(p.Name, p.Subject); name != "" {
 		return &name
 	}
 	return nil

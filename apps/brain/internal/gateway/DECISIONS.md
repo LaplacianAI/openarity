@@ -546,7 +546,7 @@ A message whose writer or mentions have no name gets them as it is taken in
 account, else the account's own, the same order the list of who is here uses
 (`real_name` in SQL), so an agent can call on whoever spoke by the name it was
 told. A number the platform gives for a name is none, and is looked up the same
-way: what a name is is one rule, `real_name` in SQL and `db.IsName` in Go, held
+way: what a name is is one rule, `real_name` in SQL and `names.IsName` in Go, held
 to the same names by one test. A guest let in with no name has their address
 for one in `users`, which is no name either (`name_of`), unless it reads as
 one, as a custom channel's may. Nor is anything with an email address in it,
@@ -556,7 +556,7 @@ dashboard's messages are sent with their account's name, and older ones, sent
 with its email or sign-in id, are named by the account (`speaker_name`, which
 every read of who wrote a message uses).
 A person mentioned who has an agent's name is marked `(person)`, whoever named
-them, by the comparison `hand_to` makes (`db.ReadName`), of the name as it is
+them, by the comparison `hand_to` makes (`names.ReadName`), of the name as it is
 shown (`mention.Plain`). The name is kept with the message; what the chat was
 seen to have is not changed by it. An older message with no name is its
 account's in the `conversation` view, never their email. That view asks

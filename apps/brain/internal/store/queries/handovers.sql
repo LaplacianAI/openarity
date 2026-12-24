@@ -38,7 +38,7 @@ SELECT id, name FROM agents
 WHERE team_id = sqlc.arg('team_id')::uuid AND lower(name) = lower(sqlc.arg('name')::text);
 
 -- The team's agents, for a name that is none of theirs as written but may be
--- one as an agent is shown it (db.AgentName).
+-- one as an agent is shown it (names.AgentName).
 -- name: HandoverAgentNames :many
 SELECT id, name FROM agents WHERE team_id = sqlc.arg('team_id')::uuid;
 
@@ -314,7 +314,7 @@ WHERE h.run_id = sqlc.arg('run_id')::uuid AND h.state = 'started';
 
 -- The accounts on this channel whose name may be read as name: the same in
 -- any case, spaces and the characters that show as nothing left out. The
--- caller compares them as they are shown (db.ReadName).
+-- caller compares them as they are shown (names.ReadName).
 -- name: PeopleNamed :many
 SELECT cs.sender_ref, u.name FROM channel_senders cs
 JOIN users u ON u.id = cs.user_id

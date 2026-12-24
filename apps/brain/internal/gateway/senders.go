@@ -7,6 +7,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/names"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/secrets"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
@@ -58,7 +59,7 @@ func ResolveSender(
 	_, err = s.RecordPendingSender(ctx, db.RecordPendingSenderParams{
 		ChannelID:  channelID,
 		SenderRef:  in.Author.Ref,
-		SenderName: db.CleanName(in.Author.DisplayName),
+		SenderName: names.CleanName(in.Author.DisplayName),
 		Cap:        PendingCap,
 	})
 	if err != nil {

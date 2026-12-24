@@ -36,17 +36,17 @@ func ptr(s string) *string { return &s }
 func call(t *testing.T, method string, p *auth.Principal, u *auth.User) *httptest.ResponseRecorder {
 	t.Helper()
 
-	return callWith(t, method, "", &names{}, p, u)
+	return callWith(t, method, "", &account{}, p, u)
 }
 
-// names is a store of one account's name: what it was last set to.
-type names struct {
+// account is a store of one account's name: what it was last set to.
+type account struct {
 	set  []db.SetUserNameParams
 	gone bool
 	err  error
 }
 
-func (n *names) SetUserName(_ context.Context, arg db.SetUserNameParams) (int64, error) {
+func (n *account) SetUserName(_ context.Context, arg db.SetUserNameParams) (int64, error) {
 	if n.err != nil || n.gone {
 		return 0, n.err
 	}
@@ -338,7 +338,7 @@ func TestSettingYourName(t *testing.T) {
 	} {
 		p := testPrincipal()
 		p.Name = c.signIn
-		store := &names{}
+		store := &account{}
 		u := &auth.User{ID: uuid.New(), Subject: "user-42", Name: ptr("before"), NameChosen: true}
 		rec := callWith(t, http.MethodPatch, c.body, store, p, u)
 		if rec.Code != http.StatusOK || len(store.set) != 1 {
@@ -369,7 +369,7 @@ func TestWhatIsNoNameIsRefused(t *testing.T) {
 		`{}`:                                                     "name is required",
 		`{"name":"Raj","id":"x"}`:                                "invalid request body",
 	} {
-		store := &names{}
+		store := &account{}
 		rec := callWith(t, http.MethodPatch, body, store, testPrincipal(), &auth.User{ID: uuid.New(), Subject: "user-42"})
 		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), why) || len(store.set) != 0 {
 			t.Errorf("%s: %d %q, set %v; want a 400 saying %q and nothing set", body, rec.Code, rec.Body, store.set, why)
@@ -381,18 +381,18 @@ func TestANameThatCannotBeKeptIsAnError(t *testing.T) {
 	t.Parallel()
 
 	for _, c := range []struct {
-		store *names
+		store *account
 		want  int
 	}{
-		{&names{err: errors.New("no database")}, http.StatusInternalServerError},
-		{&names{gone: true}, http.StatusNotFound},
+		{&account{err: errors.New("no database")}, http.StatusInternalServerError},
+		{&account{gone: true}, http.StatusNotFound},
 	} {
 		rec := callWith(t, http.MethodPatch, `{"name":"Priya"}`, c.store, testPrincipal(), &auth.User{ID: uuid.New(), Subject: "user-42"})
 		if rec.Code != c.want {
 			t.Errorf("status = %d, want %d: %s", rec.Code, c.want, rec.Body)
 		}
 	}
-	if rec := callWith(t, http.MethodPatch, `{"name":"Priya"}`, &names{}, nil, nil); rec.Code != http.StatusInternalServerError {
+	if rec := callWith(t, http.MethodPatch, `{"name":"Priya"}`, &account{}, nil, nil); rec.Code != http.StatusInternalServerError {
 		t.Errorf("with nobody known: %d", rec.Code)
 	}
 }

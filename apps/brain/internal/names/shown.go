@@ -1,4 +1,4 @@
-package db
+package names
 
 import (
 	"fmt"
@@ -9,17 +9,15 @@ import (
 	"unicode/utf8"
 
 	"golang.org/x/text/unicode/norm"
-
-	"github.com/LaplacianAI/openarity/apps/brain/internal/names"
 )
 
-// NameMax is the most characters a person's name is kept with. name_of in SQL
+// PersonMax is the most characters a person's name is kept with. name_of in SQL
 // cuts an address to as many.
-const NameMax = 64
+const PersonMax = 64
 
-// The rules for a name shown to the model, a person's, an agent's, a file's
-// or one a channel gives: written by hand beside the generated code, so the
-// catch-up, history, mentions and the gateway name things one way.
+// What follows is the rules for a name shown to the model, a person's, an
+// agent's, a file's or one a channel gives: here once, so the catch-up,
+// history, mentions and the gateway name things one way.
 
 // Name is a name as it is shown in a line the model reads: on one line
 // (OneLine), without what hidesText says has no place in a name, and with a
@@ -53,7 +51,7 @@ func Name(text string) string {
 // Bytes that do not decode become spaces. The rest becomes a Name: one
 // line, with nothing that hides text, but with the joiners and selectors it
 // is written with (a Persian "نیم‌رخ" keeps its non-joiner). It is cut by CutName to
-// NameMax characters, so it never ends in a space, or in a joiner
+// PersonMax characters, so it never ends in a space, or in a joiner
 // left with nothing to join. Blank is asked last, as the cut can leave only
 // what shows as nothing: such a name is empty, so a caller's word for nobody
 // is used. So is a name whose email address the cut would leave part of,
@@ -70,7 +68,7 @@ func CleanName(raw string) string {
 		}
 		return r
 	}, raw))
-	cleaned := CutName(whole, NameMax)
+	cleaned := CutName(whole, PersonMax)
 	if Blank(cleaned) || HoldsEmail(whole) && !HoldsEmail(cleaned) {
 		return ""
 	}
@@ -176,16 +174,6 @@ func PersonName(who string) string {
 		return who + " (a person)"
 	}
 	return who
-}
-
-// Speaker is who wrote a message, as an agent handed it is told: PersonName,
-// and marked as the list of who is here marks a person when an agent of the
-// team has the name too, or the agent would call on that one by it.
-func (r MessageSpeakerRow) Speaker() string {
-	if IsAgents(r.Name, r.Agents) {
-		return PersonName(r.Name) + names.PersonMark
-	}
-	return PersonName(r.Name)
 }
 
 // Cut is text cut at n characters (none when n is below zero), on a

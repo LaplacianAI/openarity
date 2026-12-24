@@ -9,6 +9,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/names"
+
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
@@ -179,10 +181,10 @@ func gather(ctx context.Context, r Reads, runID uuid.UUID, full bool) (evidence,
 // speaker is who said a line, a person: one whose name reads as an agent's or
 // as "you" is marked so.
 func speaker(name string) string {
-	if db.Blank(name) {
+	if names.Blank(name) {
 		return "person"
 	}
-	return db.PersonName(name)
+	return names.PersonName(name)
 }
 
 // traceOf is one run's steps as lines, and what it was built with.
