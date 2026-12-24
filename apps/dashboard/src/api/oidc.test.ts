@@ -93,6 +93,19 @@ describe("beginLogin", () => {
     expect(assign.mock.calls[0]?.[0]).not.toContain(verifier as string);
 
     expect(sessionStorage.getItem("openarity.pkce.return")).toBe("/ui/teams");
+    // Whoever the provider knows here already comes straight back.
+    expect(url.searchParams.has("prompt")).toBe(false);
+  });
+
+  // "Not you?" on a computer someone else signed in on: the provider still
+  // knows them, and would let the same person in again without asking.
+  it("asks for a sign-in afresh, for someone else to come in", async () => {
+    respondJson({ body: discovery() });
+    const assign = vi.fn();
+    vi.stubGlobal("location", { ...window.location, origin: "http://127.0.0.1:21120", assign });
+    await beginLogin(ISSUER, "openarity", "/ui/link", true);
+    const url = new URL(assign.mock.calls[0]?.[0] as string);
+    expect(url.searchParams.get("prompt")).toBe("login");
   });
 });
 

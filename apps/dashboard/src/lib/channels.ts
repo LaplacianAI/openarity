@@ -15,12 +15,14 @@ import { chooseTheAgent } from "@/lib/ask";
 import { NAME_RULE, notAName } from "@/lib/text";
 
 /** A channel's platform, as the brain names its adapter. */
-export type Provider = "slack" | "telegram" | "whatsapp" | "custom" | "dashboard";
+export type Provider = "slack" | "telegram" | "whatsapp" | "device" | "custom" | "dashboard";
 
 export const CUSTOM = "custom" satisfies Provider;
 export const SLACK = "slack" satisfies Provider;
 export const TELEGRAM = "telegram" satisfies Provider;
 export const WHATSAPP = "whatsapp" satisfies Provider;
+/** The team's app on people's own computers: linked, never connected, and read there as it is written. */
+export const DEVICE = "device" satisfies Provider;
 /** The dashboard's own channel: made with the team, written to from the dashboard, never deleted. */
 export const DASHBOARD = "dashboard" satisfies Provider;
 
@@ -38,8 +40,8 @@ type Credentials =
  * line under it on the connect sheet, whether its channel holds bots, what a
  * bot is checked with, and whether its bots are words on one account. The
  * platforms with bots are the ones that can tell a sender nobody has let in
- * that they wait, so one flag says both. The dashboard is not connected:
- * every team has it.
+ * that they wait, so one flag says both, but for the app, where nobody waits
+ * (onlyMembers). The dashboard is not connected: every team has it.
  */
 export const PROVIDER_INFO: Record<
   Provider,
@@ -81,6 +83,14 @@ export const PROVIDER_INFO: Record<
     words: true,
     byPlatform: true,
   },
+  device: {
+    name: "Openarity app",
+    hint: "Everyone's own computer, linked. Its bots are names people say.",
+    bots: true,
+    credentials: null,
+    words: true,
+    byPlatform: true,
+  },
   custom: {
     name: "Custom webhook",
     hint: "Your own system posts messages. No bots: one agent answers.",
@@ -107,8 +117,8 @@ export const CONNECTABLE = [
   CUSTOM,
 ] as const satisfies readonly Provider[];
 
-/** The platforms the list may be filtered to. */
-export const PLATFORMS = [...CONNECTABLE, DASHBOARD] as const satisfies readonly Provider[];
+/** The platforms the list may be filtered to. The app is turned on where it is linked (ui.link.tsx). */
+export const PLATFORMS = [...CONNECTABLE, DEVICE, DASHBOARD] as const satisfies readonly Provider[];
 
 function info(provider: string) {
   return Object.hasOwn(PROVIDER_INFO, provider) ? PROVIDER_INFO[provider as Provider] : null;
@@ -136,6 +146,19 @@ export function placeOf(channel: { provider: string; name: string }): string {
 /** Whether this platform's bots have a token of their own, which may be replaced. */
 export function hasTokens(provider: string): boolean {
   return Boolean(info(provider)?.credentials);
+}
+
+/**
+ * Whether who writes there is always someone of the team, known by their
+ * sign-in: nobody waits to be let in, and nobody is told that they wait.
+ */
+export function onlyMembers(provider: string): boolean {
+  return provider === DASHBOARD || provider === DEVICE;
+}
+
+/** Whether a chat there may hold several people, so that where a bot answers is a choice. */
+export function hasGroups(provider: string): boolean {
+  return !onlyMembers(provider);
 }
 
 /** Whether this platform's bots share one account and are told apart by a word. */

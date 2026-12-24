@@ -396,6 +396,47 @@ describe("adding a WhatsApp bot", () => {
   });
 });
 
+describe("the app's agents", () => {
+  const app = { ...slack, provider: "device", name: "Openarity app" };
+  const bots = [
+    bot("s1", "Openarity app", "a1", { provider: "device", first: true }),
+    bot("b2", "Coder", "a2", { provider: "device", trigger_word: "Coder" }),
+  ];
+
+  // A chat on the app is one person's own, so nothing asks or says where a
+  // bot answers: "only groups" would be a bot that never does.
+  it("are names people say, with no choice of where they answer", async () => {
+    stubScroll();
+    const seen = brain({
+      ...team(["channel:write"]),
+      ...routes(app, bots),
+      "POST /teams/{id}/channels/{channelID}/bots": {
+        status: 201,
+        body: { ...bot("b3", "Billing", "a3", { provider: "device" }), connected: true },
+      },
+    });
+    at();
+    const table = await screen.findByRole("table", { name: "Bots of Openarity app" });
+    expect(
+      within(table)
+        .getAllByRole("columnheader")
+        .map((h) => h.textContent),
+    ).toEqual(["Bot", "Speaks for", "Word", "Added", "Actions"]);
+
+    await userEvent.click(screen.getByRole("button", { name: /add a bot/i }));
+    const sheet = await screen.findByRole("dialog", { name: "Add a bot to Openarity app" });
+    expect(within(sheet).queryByRole("radio")).toBeNull();
+    expect(within(sheet).queryByText("Openarity app · Openarity app")).toBeNull();
+    await userEvent.click(within(sheet).getByRole("button", { name: /speaks for/i }));
+    await userEvent.click(await screen.findByRole("option", { name: /Billing/ }));
+    await userEvent.type(within(sheet).getByLabelText("What people call it"), "Bills");
+    await userEvent.click(within(sheet).getByRole("button", { name: "Add" }));
+    await waitFor(() =>
+      expect(sent(seen, "POST")).toEqual({ agent_id: "a3", trigger_word: "Bills" }),
+    );
+  });
+});
+
 describe("editing a bot", () => {
   it("sends only what changed", async () => {
     stubScroll();

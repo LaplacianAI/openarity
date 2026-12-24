@@ -84,7 +84,13 @@ export function redirectUri(): string {
  * survive a navigation this app does not control, and they must not survive
  * the tab.
  */
-export async function beginLogin(issuer: string, clientId: string, returnTo: string) {
+export async function beginLogin(
+  issuer: string,
+  clientId: string,
+  returnTo: string,
+  /** Asks the provider for a sign-in though it knows someone here already, for someone else to come in. */
+  afresh = false,
+) {
   const doc = await fetchDiscovery(issuer);
 
   const verifier = randomText();
@@ -102,6 +108,7 @@ export async function beginLogin(issuer: string, clientId: string, returnTo: str
     code_challenge: await challengeFor(verifier),
     code_challenge_method: "S256",
   });
+  if (afresh) params.set("prompt", "login");
 
   window.location.assign(`${doc.authorization_endpoint}?${params}`);
 }

@@ -35,7 +35,7 @@ import {
 } from "@/components/ui/table";
 import { EmptyState, LoadMore, Mono, PageHeader } from "@/components/ui-bits";
 import { WaitingQueue } from "@/components/waiting-queue";
-import { DASHBOARD } from "@/lib/channels";
+import { onlyMembers } from "@/lib/channels";
 import { NEVER_SPOKE, type PeopleSearch, peopleSearch } from "@/lib/people";
 import { count } from "@/lib/runs";
 import { MAX_QUERY_BYTES } from "@/lib/text";
@@ -233,7 +233,7 @@ function Filters({
 }) {
   const channels = useTeamChannels(teamId);
   // The dashboard's channel has no accounts: whoever writes there signs in.
-  const withAccounts = (channels.data?.items ?? []).filter((c) => c.provider !== DASHBOARD);
+  const withAccounts = (channels.data?.items ?? []).filter((c) => !onlyMembers(c.provider));
   const kinds: { label: string; kind: PersonKind | undefined }[] = [
     { label: "Everyone", kind: undefined },
     { label: "Sign in", kind: "signin" },

@@ -12,12 +12,14 @@ import {
   credentialsOf,
   EMPTY_BOT,
   hasBots,
+  hasGroups,
   hasTokens,
   hasWord,
   hasWords,
   hookAddress,
   hookPath,
   isQuiet,
+  onlyMembers,
   PLATFORMS,
   providerName,
   SLACK_PLACEHOLDER_URL,
@@ -192,7 +194,8 @@ describe("connecting a channel", () => {
 
   it("names the platforms by the names people know them by", () => {
     expect(CONNECTABLE).toEqual(["slack", "telegram", "whatsapp", "custom"]);
-    expect(PLATFORMS).toEqual([...CONNECTABLE, "dashboard"]);
+    expect(PLATFORMS).toEqual([...CONNECTABLE, "device", "dashboard"]);
+    expect(providerName("device")).toBe("Openarity app");
     expect(providerName("whatsapp")).toBe("WhatsApp");
     expect(providerName("dashboard")).toBe("Dashboard");
     expect(providerName("discord")).toBe("discord");
@@ -462,16 +465,24 @@ describe("how a channel is doing", () => {
   });
 
   it("holds bots only on the platforms that have them, and none on one it does not know", () => {
-    expect(["slack", "telegram", "whatsapp"].every(hasBots)).toBe(true);
+    expect(["slack", "telegram", "whatsapp", "device"].every(hasBots)).toBe(true);
     expect(hasBots("custom")).toBe(false);
     expect(hasBots("dashboard")).toBe(false);
     expect(hasBots("discord")).toBe(false);
     expect(hasBots("constructor")).toBe(false);
   });
 
-  it("gives tokens to Slack's and Telegram's bots alone, and words to WhatsApp's", () => {
+  // Nobody waits to be let in where only the team writes, and a chat there is
+  // one person's own, so where a bot answers is no choice.
+  it("knows the channels only the team writes on, and that those have no groups", () => {
+    expect(PLATFORMS.filter(onlyMembers)).toEqual(["device", "dashboard"]);
+    expect(PLATFORMS.filter(hasGroups)).toEqual(["slack", "telegram", "whatsapp", "custom"]);
+    expect(onlyMembers("discord")).toBe(false);
+  });
+
+  it("gives tokens to Slack's and Telegram's bots alone, and words to WhatsApp's and the app's", () => {
     expect(PLATFORMS.filter(hasTokens)).toEqual(["slack", "telegram"]);
-    expect(PLATFORMS.filter(hasWords)).toEqual(["whatsapp"]);
+    expect(PLATFORMS.filter(hasWords)).toEqual(["whatsapp", "device"]);
     for (const unknown of ["discord", "constructor", "toString"]) {
       expect(hasTokens(unknown)).toBe(false);
       expect(hasWords(unknown)).toBe(false);

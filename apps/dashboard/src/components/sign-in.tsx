@@ -1,9 +1,9 @@
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 
 import { beginLogin, pkceAvailable } from "@/api/oidc";
 import { useAuthConfig } from "@/api/session";
 import { setToken } from "@/api/token";
-import { Mark } from "@/components/mark";
+import { EntryFrame } from "@/components/entry-frame";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -15,17 +15,35 @@ import { Label } from "@/components/ui/label";
  * can ask "how do I sign in here" and get a different answer on a laptop and
  * in a cluster without a second build.
  */
-export function SignIn() {
+export function SignIn({
+  title,
+  why,
+  auto = false,
+  afresh = false,
+}: {
+  /** What signing in is for here, where that is not the dashboard. */
+  title?: string;
+  why?: string;
+  /** Goes to the provider by itself, once: for a page an app opened in a new tab, which never has a session. */
+  auto?: boolean;
+  /** Lets someone else in than whoever the provider knows here. */
+  afresh?: boolean;
+}) {
   const config = useAuthConfig();
 
   return (
-    <SignInFrame>
+    <SignInFrame title={title} why={why}>
       {config.isPending ? (
         <p className="text-sm text-muted-foreground">Asking the brain how to sign in…</p>
       ) : config.isError ? (
         <Unreachable message={config.error.message} />
       ) : config.data.oidc ? (
-        <Oidc issuer={config.data.oidc.issuer} clientId={config.data.oidc.client_id} />
+        <Oidc
+          issuer={config.data.oidc.issuer}
+          clientId={config.data.oidc.client_id}
+          auto={auto}
+          afresh={afresh}
+        />
       ) : config.data.dev_token_accepted ? (
         <DevToken />
       ) : (
@@ -35,29 +53,39 @@ export function SignIn() {
   );
 }
 
-/**
- * The product's name, what it is in one sentence, and room for the one thing
- * to do. Shared with the callback, so a failed sign-in looks like where it
- * started.
- */
-export function SignInFrame({ children }: { children: ReactNode }) {
+/** Signing in, on its own page. Shared with the callback, so a failed sign-in looks like where it started. */
+export function SignInFrame({
+  title = "Sign in",
+  why = "Your team's agents, what they are doing, and how they are set up.",
+  children,
+}: {
+  title?: string;
+  why?: string;
+  children: ReactNode;
+}) {
   return (
-    <main className="mx-auto flex min-h-dvh w-full max-w-sm flex-col justify-center gap-6 px-4 py-10">
-      <div className="space-y-4">
-        <div className="flex items-center gap-2.5">
-          <Mark className="size-8" />
-          <span className="text-lg font-semibold tracking-tight">openarity</span>
-        </div>
-        <div className="space-y-1">
-          <h1 className="text-2xl font-semibold tracking-tight">Sign in</h1>
-          <p className="text-sm text-muted-foreground">
-            Your team's agents, what they are doing, and how they are set up.
-          </p>
-        </div>
-      </div>
+    <EntryFrame title={title} why={why}>
       {children}
-    </main>
+    </EntryFrame>
   );
+}
+
+const AUTO_KEY = "openarity.signin.auto";
+
+/**
+ * Whether sign-in may start by itself at this address: once in a tab. A
+ * session the brain refuses, or a person who comes back with Back, would
+ * otherwise be sent to the provider again and again.
+ */
+function firstTimeHere(): boolean {
+  const here = window.location.pathname + window.location.search;
+  try {
+    if (window.sessionStorage.getItem(AUTO_KEY) === here) return false;
+    window.sessionStorage.setItem(AUTO_KEY, here);
+    return true;
+  } catch {
+    return false; // nothing to remember it by, so it waits for a press
+  }
 }
 
 function Unreachable({ message }: { message: string }) {
@@ -107,9 +135,40 @@ function DevToken() {
   );
 }
 
-function Oidc({ issuer, clientId }: { issuer: string; clientId: string }) {
+function Oidc({
+  issuer,
+  clientId,
+  auto,
+  afresh,
+}: {
+  issuer: string;
+  clientId: string;
+  auto: boolean;
+  afresh: boolean;
+}) {
   const [error, setError] = useState<string | null>(null);
   const [going, setGoing] = useState(false);
+  const begun = useRef(false);
+
+  const begin = useCallback(() => {
+    setGoing(true);
+    setError(null);
+    // The path being left, so the provider returns to the screen that
+    // was wanted rather than always to the overview.
+    const back = window.location.pathname + window.location.search;
+    beginLogin(issuer, clientId, back, afresh).catch((err: unknown) => {
+      setGoing(false);
+      setError(err instanceof Error ? err.message : String(err));
+    });
+  }, [issuer, clientId, afresh]);
+
+  useEffect(() => {
+    // StrictMode runs effects twice, and a second start would throw away the
+    // verifier the first one's code needs.
+    if (!auto || begun.current || !pkceAvailable()) return;
+    begun.current = true;
+    if (afresh || firstTimeHere()) begin();
+  }, [auto, afresh, begin]);
 
   // Not a warning: without SubtleCrypto there is no S256 challenge, and a
   // "plain" one would make the verifier decorative. Said before the button is
@@ -133,22 +192,7 @@ function Oidc({ issuer, clientId }: { issuer: string; clientId: string }) {
 
   return (
     <div className="space-y-3">
-      <Button
-        className="w-full"
-        disabled={going}
-        onClick={() => {
-          setGoing(true);
-          setError(null);
-          // The path being left, so the provider returns to the screen that
-          // was wanted rather than always to the overview.
-          beginLogin(issuer, clientId, window.location.pathname + window.location.search).catch(
-            (err: unknown) => {
-              setGoing(false);
-              setError(err instanceof Error ? err.message : String(err));
-            },
-          );
-        }}
-      >
+      <Button className="w-full" disabled={going} onClick={begin}>
         {going ? "Redirecting…" : "Sign in"}
       </Button>
       <p className="text-xs text-muted-foreground">

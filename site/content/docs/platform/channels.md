@@ -217,11 +217,13 @@ oa channels create platform "Openarity app" --provider device --agent helper
 oa channels bots add platform "Openarity app" --agent coder --trigger-word Coder
 ```
 
-Both need `channel:write`. A bot's trigger word is the name people say. It
-calls the agent among the first three words ("Coder, why is the build red?",
-"Hey Coder, …", "Ask Coder to …") and is a word like any other further on. The
-one bot without a word is called by its agent's name. The channel has no hook
-URL, keeps no secret and posts nothing.
+Both need `channel:write`. The dashboard's page for
+[linking](#linking-a-computer) turns it on too, and the channel's **Bots** tab
+adds the others. A bot's trigger word is the name people say. It calls the agent
+among the first three words ("Coder, why is the build red?", "Hey Coder, …",
+"Ask Coder to …") and is a word like any other further on. The one bot without a
+word is called by its agent's name. The channel has no hook URL, keeps no secret
+and posts nothing.
 
 What calls nobody goes to the agent the person is talking with: the one they
 last said something to, or that last asked them something or answered, if that
@@ -239,6 +241,19 @@ A computer is linked in two steps, so that nothing secret stays in a browser:
    app.
 2. The app trades the pass and its secret for the computer's own **key**:
    `POST /device/claim`. The pass alone opens nothing.
+
+The dashboard has a page for the first step. The app listens on a port of
+127.0.0.1 and opens it in the person's browser:
+
+```text
+/ui/link?name=Sam's Mac&platform=macos&port=53211&challenge=…&state=…
+```
+
+The page signs them in, says what linking means and, when they press, goes to
+`http://127.0.0.1:53211/linked?pass=…&state=…`. It takes a port and never an
+address, so a pass goes to no other computer. `state` is 16 to 128 letters,
+digits, `-` or `_` that the app made up: an answer without it is to something
+the app never asked. By hand, the two steps are:
 
 ```sh
 VERIFIER=$(openssl rand -hex 32)
