@@ -3,8 +3,6 @@ package gateway
 import (
 	"context"
 	"errors"
-	"strings"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -13,10 +11,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
-const (
-	PendingCap     = 50
-	displayNameMax = 64
-)
+const PendingCap = 50
 
 type Senders interface {
 	FindChannelSender(ctx context.Context, arg db.FindChannelSenderParams) (uuid.UUID, error)
@@ -63,7 +58,7 @@ func ResolveSender(
 	_, err = s.RecordPendingSender(ctx, db.RecordPendingSenderParams{
 		ChannelID:  channelID,
 		SenderRef:  in.Author.Ref,
-		SenderName: CleanName(in.Author.DisplayName),
+		SenderName: db.CleanName(in.Author.DisplayName),
 		Cap:        PendingCap,
 	})
 	if err != nil {
@@ -71,36 +66,6 @@ func ResolveSender(
 	}
 
 	return uuid.Nil, false, nil
-}
-
-// CleanName turns a name a channel gives, a sender's or a mention's, into one
-// that is safe to keep and show.
-//
-// Bytes that do not decode become spaces. The rest becomes a db.Name: one
-// line, with nothing that hides text, but with the joiners and selectors it
-// is written with (a Persian "نیم‌رخ" keeps its non-joiner). It is cut by db.CutName to
-// displayNameMax characters, so it never ends in a space, or in a joiner
-// left with nothing to join. Blank is asked last, as the cut can leave only
-// what shows as nothing: such a name is empty, so a caller's word for nobody
-// is used. So is a name whose email address the cut would leave part of,
-// which nothing after could tell for one.
-//
-// Other characters that show as nothing, such as a zero-width space, stay
-// inside a name. They add no way to pose as someone: a sender is told apart
-// by their ref, not their name, and anyone can already take any name by
-// writing it plainly.
-func CleanName(raw string) string {
-	whole := db.Name(strings.Map(func(r rune) rune {
-		if r == utf8.RuneError {
-			return ' '
-		}
-		return r
-	}, raw))
-	cleaned := db.CutName(whole, displayNameMax)
-	if db.Blank(cleaned) || db.HoldsEmail(whole) && !db.HoldsEmail(cleaned) {
-		return ""
-	}
-	return cleaned
 }
 
 // BotSecretPath is where a bot's credentials are kept: at its own id, a bot

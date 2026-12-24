@@ -20,6 +20,14 @@ func emailOf(p *auth.Principal) *string {
 	return &p.Email
 }
 
+// nameOf is the name p's provider gives, nil when it gives none.
+func nameOf(p *auth.Principal) *string {
+	if name := db.AccountName(p.Name, p.Subject); name != "" {
+		return &name
+	}
+	return nil
+}
+
 func (s *Store) Resolve(ctx context.Context, p *auth.Principal) (*auth.User, error) {
 	var user *auth.User
 
@@ -28,6 +36,7 @@ func (s *Store) Resolve(ctx context.Context, p *auth.Principal) (*auth.User, err
 			Issuer:  p.Issuer,
 			Subject: p.Subject,
 			Email:   emailOf(p),
+			Name:    nameOf(p),
 		})
 		if err != nil {
 			return fmt.Errorf("upsert user: %w", err)
@@ -55,6 +64,8 @@ func (s *Store) Resolve(ctx context.Context, p *auth.Principal) (*auth.User, err
 			Issuer:     row.Issuer,
 			Subject:    row.Subject,
 			Email:      row.Email,
+			Name:       row.Name,
+			NameChosen: row.NameChosen,
 			Teams:      teams,
 			SuperAdmin: row.IsSuperAdmin,
 		}

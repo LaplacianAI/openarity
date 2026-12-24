@@ -375,7 +375,7 @@ func (h *handler) approveNew(w http.ResponseWriter, r *http.Request, u *auth.Use
 func (h *handler) newSenderName(
 	w http.ResponseWriter, r *http.Request, u *auth.User, channel db.Channel, ref, asked string,
 ) (string, bool) {
-	if name := gateway.CleanName(asked); name != "" {
+	if name := db.CleanName(asked); name != "" {
 		return name, true
 	}
 	waiting, err := h.store.FindPendingSenderName(r.Context(), db.FindPendingSenderNameParams{ChannelID: channel.ID, SenderRef: ref})
@@ -383,10 +383,10 @@ func (h *handler) newSenderName(
 		api.Fail(w, h.logger, u, "failed to read the waiting sender's name", err)
 		return "", false
 	}
-	if name := gateway.CleanName(waiting); name != "" {
+	if name := db.CleanName(waiting); name != "" {
 		return name, true
 	}
-	return gateway.CleanName(ref), true
+	return db.CleanName(ref), true
 }
 
 func first(values ...*string) string {

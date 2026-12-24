@@ -1,7 +1,9 @@
 package whoami
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -12,6 +14,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/auth"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
 // openGuard maps every route and changes nothing. The guard's own behaviour is
@@ -33,10 +36,31 @@ func ptr(s string) *string { return &s }
 func call(t *testing.T, method string, p *auth.Principal, u *auth.User) *httptest.ResponseRecorder {
 	t.Helper()
 
-	mux := http.NewServeMux()
-	New(discardLogger()).Register(mux, openGuard{})
+	return callWith(t, method, "", &names{}, p, u)
+}
 
-	req := httptest.NewRequestWithContext(t.Context(), method, "/whoami", nil)
+// names is a store of one account's name: what it was last set to.
+type names struct {
+	set  []db.SetUserNameParams
+	gone bool
+	err  error
+}
+
+func (n *names) SetUserName(_ context.Context, arg db.SetUserNameParams) (int64, error) {
+	if n.err != nil || n.gone {
+		return 0, n.err
+	}
+	n.set = append(n.set, arg)
+	return 1, nil
+}
+
+func callWith(t *testing.T, method, body string, store Store, p *auth.Principal, u *auth.User) *httptest.ResponseRecorder {
+	t.Helper()
+
+	mux := http.NewServeMux()
+	New(discardLogger(), store).Register(mux, openGuard{})
+
+	req := httptest.NewRequestWithContext(t.Context(), method, "/whoami", strings.NewReader(body))
 	if p != nil {
 		req = req.WithContext(auth.WithPrincipal(req.Context(), p))
 	}
@@ -156,7 +180,7 @@ func TestWhoamiExposesOnlyTheContractedFields(t *testing.T) {
 	t.Parallel()
 
 	u := &auth.User{
-		ID: uuid.New(), Issuer: "https://idp", Subject: "user-42", Email: ptr("a@b.c"),
+		ID: uuid.New(), Issuer: "https://idp", Subject: "user-42", Email: ptr("a@b.c"), Name: ptr("Priya"),
 		Teams: []auth.Membership{{TeamID: uuid.New(), Name: "platform", Role: "admin"}},
 	}
 
@@ -169,6 +193,7 @@ func TestWhoamiExposesOnlyTheContractedFields(t *testing.T) {
 
 	allowed := map[string]bool{
 		"id": true, "kind": true, "issuer": true, "subject": true, "email": true, "teams": true,
+		"name": true, "name_chosen": true,
 	}
 	for key := range raw {
 		if !allowed[key] {
@@ -294,3 +319,82 @@ func TestWhoamiIsGETOnly(t *testing.T) {
 		}
 	}
 }
+
+// Your name is set as it is kept, and null goes back to the one your token
+// gives, or to none. The answer is you as changed.
+func TestSettingYourName(t *testing.T) {
+	t.Parallel()
+
+	for _, c := range []struct {
+		body, signIn string
+		want         *string
+		chosen       bool
+	}{
+		{`{"name":"Priya Nair"}`, "Priya N", ptr("Priya Nair"), true},
+		{`{"name":"  Priya\n Nair "}`, "", ptr("Priya Nair"), true},
+		{`{"name":null}`, "Priya N", ptr("Priya N"), false},
+		{`{"name":null}`, "", nil, false},
+		{`{"name":null}`, "priya@acme.test", nil, false},
+	} {
+		p := testPrincipal()
+		p.Name = c.signIn
+		store := &names{}
+		u := &auth.User{ID: uuid.New(), Subject: "user-42", Name: ptr("before"), NameChosen: true}
+		rec := callWith(t, http.MethodPatch, c.body, store, p, u)
+		if rec.Code != http.StatusOK || len(store.set) != 1 {
+			t.Fatalf("%s: %d %s, set %d times", c.body, rec.Code, rec.Body, len(store.set))
+		}
+		if got := store.set[0]; got.ID != u.ID || !same(got.Name, c.want) || got.Chosen != c.chosen {
+			t.Errorf("%s: kept %+v, want %v chosen %t for the caller", c.body, got, c.want, c.chosen)
+		}
+		if got := decode(t, rec); !same(got.Name, c.want) || got.NameChosen != c.chosen {
+			t.Errorf("%s: answered %v chosen %t", c.body, got.Name, got.NameChosen)
+		}
+	}
+}
+
+// What is no name is refused with why, and nothing is changed.
+func TestWhatIsNoNameIsRefused(t *testing.T) {
+	t.Parallel()
+
+	for body, why := range map[string]string{
+		`{"name":"priya@acme.test"}`:                             "email address",
+		`{"name":"` + strings.Repeat("a", 60) + ` p@acme.test"}`: "email address",
+		`{"name":"+91 98765 43210"}`:                             "a number",
+		`{"name":"user-42"}`:                                     "a sign-in id",
+		`{"name":""}`:                                            "or send null",
+		`{"name":" \u200b "}`:                                    "or send null",
+		`{"name":"` + strings.Repeat("a", 65) + `"}`:             "64 characters",
+		`{"name":7}`:                                             "text or null",
+		`{}`:                                                     "name is required",
+		`{"name":"Raj","id":"x"}`:                                "invalid request body",
+	} {
+		store := &names{}
+		rec := callWith(t, http.MethodPatch, body, store, testPrincipal(), &auth.User{ID: uuid.New(), Subject: "user-42"})
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), why) || len(store.set) != 0 {
+			t.Errorf("%s: %d %q, set %v; want a 400 saying %q and nothing set", body, rec.Code, rec.Body, store.set, why)
+		}
+	}
+}
+
+func TestANameThatCannotBeKeptIsAnError(t *testing.T) {
+	t.Parallel()
+
+	for _, c := range []struct {
+		store *names
+		want  int
+	}{
+		{&names{err: errors.New("no database")}, http.StatusInternalServerError},
+		{&names{gone: true}, http.StatusNotFound},
+	} {
+		rec := callWith(t, http.MethodPatch, `{"name":"Priya"}`, c.store, testPrincipal(), &auth.User{ID: uuid.New(), Subject: "user-42"})
+		if rec.Code != c.want {
+			t.Errorf("status = %d, want %d: %s", rec.Code, c.want, rec.Body)
+		}
+	}
+	if rec := callWith(t, http.MethodPatch, `{"name":"Priya"}`, &names{}, nil, nil); rec.Code != http.StatusInternalServerError {
+		t.Errorf("with nobody known: %d", rec.Code)
+	}
+}
+
+func same(a, b *string) bool { return (a == nil) == (b == nil) && (a == nil || *a == *b) }

@@ -81,7 +81,7 @@ func newRouters(cfg *config.Config, logger *slog.Logger, d routerDeps) ([]server
 	routers := []server.Router{
 		start,
 		callback,
-		whoami.New(logger),
+		whoami.New(logger, d.dbStore),
 		teams.New(logger, teamStore{d.dbStore}, d.authorizer, cfg.TeamPurgeAfter),
 		channels.New(logger, d.dbStore, d.authorizer, channelSecrets{d.secretStore, d.secretWriter}, d.registry, cfg.WebhookPublicURL,
 			reachable(cfg.MCPPrivateNetworks), replyClient(reachable(cfg.MCPPrivateNetworks)), d.notices, d.dbStore),

@@ -209,8 +209,8 @@ again — `docker volume rm openarity_authentik-database`.
 
 ### Step 3 — create the provider and application
 
-The UI works, but three fields decide whether login succeeds and two of them
-are easy to miss. Doing it over the API makes them explicit:
+The UI works, but four fields decide whether login works well and they are easy
+to miss. Doing it over the API makes them explicit:
 
 ```sh
 TOKEN=$(sed -n 's/^AUTHENTIK_BOOTSTRAP_TOKEN=//p' .env | tail -1)
@@ -224,6 +224,11 @@ curl -s -H "Authorization: Bearer $TOKEN" \
 curl -s -H "Authorization: Bearer $TOKEN" \
   "$HOST/api/v3/crypto/certificatekeypairs/"
 
+# The scopes a token may carry, by the names authentik ships them under.
+SCOPES=$(curl -s -H "Authorization: Bearer $TOKEN" \
+  "$HOST/api/v3/propertymappings/provider/scope/?page_size=100" | jq -c '[.results[]
+    | select(.managed // "" | test("oauth2/scope-(openid|profile|email|offline_access)$")) | .pk]')
+
 curl -s -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   "$HOST/api/v3/providers/oauth2/" -d '{
     "name": "openarity",
@@ -233,7 +238,8 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/
     "grant_types": ["authorization_code", "refresh_token"],
     "signing_key": "<the self-signed certificate pk>",
     "sub_mode": "user_username",
-    "redirect_uris": [{"matching_mode": "strict", "url": "http://localhost:8080/callback"}]
+    "redirect_uris": [{"matching_mode": "strict", "url": "http://localhost:8080/callback"}],
+    "property_mappings": '"$SCOPES"'
   }'
 
 # The application, for the pk the provider call printed.
@@ -243,7 +249,7 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/
   -d '{"name": "Openarity", "slug": "openarity", "provider": '"$PROVIDER"'}'
 ```
 
-The three that matter:
+The four that matter:
 
 - **`grant_types` defaults to `[]`**, and an empty list refuses every login with
   `invalid_request` / "The request is otherwise malformed". The log line that
@@ -254,6 +260,10 @@ The three that matter:
   gives an opaque hash, so `OPENARITY_SUPER_ADMINS=akadmin` will never match and
   every privileged call returns 403. `user_username` puts the username there.
   Either is fine — just know which you chose before setting super admins.
+- **`property_mappings` defaults to `[]`** over the API, though the UI fills some
+  in. The dashboard and `oa` ask for `profile`, `email` and `offline_access`, and
+  a provider without them drops them silently: people have no name, so an agent
+  may call them "someone", no email, and a session that cannot renew itself.
 
 A **public** client means no secret to distribute, which is what a CLI and a
 browser both want. Authentik then requires PKCE, so a hand-built authorize URL

@@ -831,7 +831,7 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   session's messages and its top-level runs' answers, by `session_seq`, bound
   to the session when the run is built and to the top-level run alone. A
   message keeps its sender's cleaned display name (`messages.sender_name`), so
-  a group read back has speakers: `gateway.CleanName` is a `db.Name` too, cut
+  a group read back has speakers: `db.CleanName` is a `db.Name` too, cut
   by `db.CutName` (no space, joiner or stray selector left at its end) and
   empty when the cut leaves nothing that shows, so a name a channel gives
   keeps its joiners and selectors from the way in. Other characters that show
@@ -1255,6 +1255,19 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   the run. The race test fails without either lock. The same reasoning puts
   the window on `PurgeTeams`' outer `DELETE` as well as in its pick: a restore
   committing while the purge waits on the row must keep the team.
+- **Someone who signs in is called what they chose, else what their sign-in
+  gives.** Until 2026-12-24 they had no name at all: `UpsertUser` kept only the
+  email, and 65 messages of one account on staging were from "someone". The
+  token's `name` is kept by every request, through the one rule for what a name
+  is (`db.AccountName`), and a token with none leaves the last one: two clients
+  of a provider may ask for different scopes. One they choose
+  (`PATCH /whoami`, `users.name_chosen`) wins until they clear it, since what a
+  provider holds is often poor ("authentik Default Admin"). It is only ever
+  their own: the route takes no id, and a name gives no rights, so choosing
+  another person's gains nothing but being told apart by `(person)` or called
+  by neither. A provider's `userinfo` is not asked: it is a call to another
+  server for each new account, and only for those whose access token leaves the
+  name out, whose people can write their own.
 - **A deleted team is read-only even to a super admin, and the guard says
   so.** `Guard.Wrap` asks `TeamState` before any write a super admin sends to
   a `{id}` route, and answers 409 unless the route is deleting the team again

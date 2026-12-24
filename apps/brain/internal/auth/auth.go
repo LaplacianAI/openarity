@@ -15,6 +15,9 @@ type Principal struct {
 	Issuer  string
 	Subject string
 	Email   string
+	// Name is what the provider calls them, as it wrote it; empty when it gave
+	// none. What an account may be called by is db.AccountName's to say.
+	Name string
 }
 
 var ErrUnauthenticated = errors.New("unauthenticated")

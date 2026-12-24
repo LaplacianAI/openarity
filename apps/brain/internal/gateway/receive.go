@@ -223,7 +223,7 @@ func (r *Receiver) markPeople(ctx context.Context, ch db.Channel, people []*Ment
 // by (db.NameOf): what a platform gives for some is their number, their email
 // or their account, ref.
 func nameOrNone(raw, ref string) string {
-	return db.NameOf(CleanName(raw), CleanName(ref))
+	return db.NameOf(db.CleanName(raw), db.CleanName(ref))
 }
 
 // wasAsked is whether a message in a thread is the answer of someone the

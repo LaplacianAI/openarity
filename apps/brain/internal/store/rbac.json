@@ -731,6 +731,11 @@
       "scope": "authenticated"
     },
     {
+      "method": "PATCH",
+      "path": "/whoami",
+      "scope": "authenticated"
+    },
+    {
       "method": "GET",
       "path": "/teams/{id}/schedules",
       "scope": "team",

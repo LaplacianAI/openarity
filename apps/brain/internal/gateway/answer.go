@@ -72,7 +72,7 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 			switch chain, err := q.ActiveSessionChain(ctx, s.ID); {
 			case err == nil:
 				return outcome{
-					stopChain: &chain.ID, stopBy: m.UserID, stopWho: CleanName(m.Author.DisplayName),
+					stopChain: &chain.ID, stopBy: m.UserID, stopWho: db.CleanName(m.Author.DisplayName),
 					unanswered: "it asked the chain at work in this chat to stop",
 				}, nil
 			case !errors.Is(err, pgx.ErrNoRows):

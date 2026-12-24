@@ -409,10 +409,10 @@ func uploadFailed(w http.ResponseWriter, err error) {
 }
 
 func nameOf(u *auth.User) string {
-	if u.Email != nil && *u.Email != "" {
-		return *u.Email
+	if u.Name == nil {
+		return ""
 	}
-	return u.Subject
+	return *u.Name
 }
 
 func saidView(d gateway.Delivered) said {

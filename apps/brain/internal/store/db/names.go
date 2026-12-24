@@ -6,11 +6,16 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/text/unicode/norm"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/names"
 )
+
+// NameMax is the most characters a person's name is kept with. name_of in SQL
+// cuts an address to as many.
+const NameMax = 64
 
 // The rules for a name shown to the model, a person's, an agent's, a file's
 // or one a channel gives: written by hand beside the generated code, so the
@@ -40,6 +45,43 @@ func Name(text string) string {
 		b.WriteRune(r)
 	}
 	return OneLine(b.String())
+}
+
+// CleanName turns a name from outside, a sender's, a mention's or one a
+// sign-in gives, into one that is safe to keep and show.
+//
+// Bytes that do not decode become spaces. The rest becomes a Name: one
+// line, with nothing that hides text, but with the joiners and selectors it
+// is written with (a Persian "نیم‌رخ" keeps its non-joiner). It is cut by CutName to
+// NameMax characters, so it never ends in a space, or in a joiner
+// left with nothing to join. Blank is asked last, as the cut can leave only
+// what shows as nothing: such a name is empty, so a caller's word for nobody
+// is used. So is a name whose email address the cut would leave part of,
+// which nothing after could tell for one.
+//
+// Other characters that show as nothing, such as a zero-width space, stay
+// inside a name. They add no way to pose as someone: a sender is told apart
+// by their ref, not their name, and anyone can already take any name by
+// writing it plainly.
+func CleanName(raw string) string {
+	whole := Name(strings.Map(func(r rune) rune {
+		if r == utf8.RuneError {
+			return ' '
+		}
+		return r
+	}, raw))
+	cleaned := CutName(whole, NameMax)
+	if Blank(cleaned) || HoldsEmail(whole) && !HoldsEmail(cleaned) {
+		return ""
+	}
+	return cleaned
+}
+
+// AccountName is what someone who signs in is called by, of a name that they or
+// their provider give: CleanName, or "" where NameOf says it is none. Their
+// sign-in id is one only where it reads as a name.
+func AccountName(raw, subject string) string {
+	return NameOf(CleanName(raw), CleanName(subject))
 }
 
 // Shown is a Name, or "" when nothing of it shows: what a caller names

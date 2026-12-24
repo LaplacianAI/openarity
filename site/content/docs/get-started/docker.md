@@ -139,7 +139,7 @@ called `clean`.
 
 ## When the sign-in fails
 
-Three failures account for nearly all of them, and none says what is wrong.
+Four failures account for nearly all of them, and none says what is wrong.
 
 **"Failed to fetch" when you click sign in.** The dashboard is being served at
 an origin the provider will not talk to. Authentik derives the origins it
@@ -157,6 +157,13 @@ reach. `docker compose logs brain` says which address it tried.
 flow with the *Stage Configuration* designation and its brand points at none,
 so the device flow hands you a code and then has nowhere to show it.
 `start-docker` creates that flow; a provider set up by hand needs it too.
+
+**You are signed in, but agents call you "someone", or you must sign in again
+every hour.** The provider has no `profile`, `email` or `offline_access` scope,
+which authentik drops without a word when the dashboard and `oa` ask for them.
+Run `make start-docker PROVIDER=authentik` again, which adds them, or add the
+three under *Advanced protocol settings* on the provider, then sign in again.
+`oa whoami` shows the name you have, and `oa whoami name` sets your own.
 
 ## Doing it by hand
 

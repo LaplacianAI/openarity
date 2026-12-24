@@ -1,6 +1,11 @@
 package whoami
 
 import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+
 	"github.com/spf13/cobra"
 
 	"github.com/LaplacianAI/openarity/apps/cli/internal/cli"
@@ -9,7 +14,7 @@ import (
 )
 
 func New(opts *cli.Options) *cobra.Command {
-	return &cobra.Command{
+	cmd := &cobra.Command{
 		Use:   "whoami",
 		Short: "Show who the current credential authenticates as",
 		Long: "Resolves the credential and asks the brain who it belongs to.\n\n" +
@@ -31,6 +36,65 @@ func New(opts *cli.Options) *cobra.Command {
 			return printWhoami(opts, *me)
 		},
 	}
+	cmd.AddCommand(newNameCmd(opts))
+	return cmd
+}
+
+// newNameCmd sets the caller's own name: there is no one else to name here.
+func newNameCmd(opts *cli.Options) *cobra.Command {
+	var clearName bool
+	cmd := &cobra.Command{
+		Use:   "name <your name>",
+		Short: "Set the name agents and your teams call you by",
+		Long: "What agents call you where a chat app does not give your name, and what\n" +
+			"your teams see beside your email. It wins over the name your sign-in gives,\n" +
+			"until you clear it. Only your own: an admin names no one who signs in.\n\n" +
+			"An email address, a number and your sign-in id are refused, as agents never\n" +
+			"call anyone by one.",
+		Example: "  oa whoami name \"Priya Nair\"\n  oa whoami name --clear",
+		Args:    cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if clearName == (len(args) == 1) {
+				return errors.New("give a name, in quotes when it has a space, or --clear to go back to the one from your sign-in")
+			}
+			// A map, as the generated type has no way to say null.
+			body, err := json.Marshal(map[string]*string{"name": argOrNull(args)})
+			if err != nil {
+				return err
+			}
+
+			api, err := opts.API(cmd.Context())
+			if err != nil {
+				return err
+			}
+			me, err := cli.Result(api.UpdateWhoamiWithBodyWithResponse(cmd.Context(), "application/json", bytes.NewReader(body)))
+			if err != nil {
+				return err
+			}
+			return printName(opts, *me)
+		},
+	}
+	cmd.Flags().BoolVar(&clearName, "clear", false, "go back to the name your sign-in gives")
+	return cmd
+}
+
+func argOrNull(args []string) *string {
+	if len(args) == 0 {
+		return nil
+	}
+	return &args[0]
+}
+
+// printName says what the caller is called now, or in full for a script.
+func printName(o *cli.Options, me client.Whoami) error {
+	said := "You have no name now: your sign-in gives none, and agents may call you \"someone\"."
+	switch {
+	case me.Name != nil && me.NameChosen:
+		said = fmt.Sprintf("You are %s now.", *me.Name)
+	case me.Name != nil:
+		said = fmt.Sprintf("You are %s, the name your sign-in gives.", *me.Name)
+	}
+	return o.Out.Print(viewOf(me), printer.Options{Table: func(table *printer.Table) { table.Row(said) }})
 }
 
 func viewOf(me client.Whoami) whoamiView {
@@ -47,6 +111,10 @@ func viewOf(me client.Whoami) whoamiView {
 	if me.Email != nil {
 		view.Email = string(*me.Email)
 	}
+	if me.Name != nil {
+		view.Name = *me.Name
+	}
+	view.NameChosen = me.NameChosen
 
 	for _, team := range me.Teams {
 		view.Teams = append(view.Teams, teamView{
@@ -65,6 +133,12 @@ func printWhoami(o *cli.Options, me client.Whoami) error {
 	return o.Out.Print(view, printer.Options{
 		Table: func(table *printer.Table) {
 			table.Row(o.Styles.Label.Render("kind"), o.Styles.Value.Render(view.Kind))
+			if view.Name != "" {
+				table.Row(o.Styles.Label.Render("name"), o.Styles.Value.Render(view.Name))
+			} else {
+				table.Row(o.Styles.Label.Render("name"), o.Styles.Warn.Render("none: agents may call you \"someone\""))
+				table.Row("", o.Styles.Muted.Render("set it with: oa whoami name \"Your Name\""))
+			}
 			table.Row(o.Styles.Label.Render("subject"), o.Styles.Value.Render(view.Subject))
 			table.Row(o.Styles.Label.Render("id"), o.Styles.Muted.Render(view.ID))
 

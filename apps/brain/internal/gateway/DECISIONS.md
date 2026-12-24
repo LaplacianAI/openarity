@@ -552,8 +552,9 @@ for one in `users`, which is no name either (`name_of`), unless it reads as
 one, as a custom channel's may. Nor is anything with an email address in it,
 given by a platform, a sign-in provider or whoever let them in: it is how to
 reach someone, in a chat others and other companies' bots may read. The
-dashboard's messages, sent with their account's email or sign-in id, are named
-by the account (`speaker_name`, which every read of who wrote a message uses).
+dashboard's messages are sent with their account's name, and older ones, sent
+with its email or sign-in id, are named by the account (`speaker_name`, which
+every read of who wrote a message uses).
 A person mentioned who has an agent's name is marked `(person)`, whoever named
 them, by the comparison `hand_to` makes (`db.ReadName`), of the name as it is
 shown (`mention.Plain`). The name is kept with the message; what the chat was

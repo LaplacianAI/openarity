@@ -12,7 +12,6 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 	"github.com/LaplacianAI/openarity/sdk/agent"
 )
@@ -419,8 +418,8 @@ func TestTheCatchUpLimitsAreTheDocumentedOnes(t *testing.T) {
 func TestAChannelNameReachesTheCatchUpAsWritten(t *testing.T) {
 	t.Parallel()
 
-	sender := gateway.CleanName("  نیم\u200cرخ\u202e ")
-	agentName := gateway.CleanName("Dev 👩\u200d💻\U000E0041")
+	sender := db.CleanName("  نیم\u200cرخ\u202e ")
+	agentName := db.CleanName("Dev 👩\u200d💻\U000E0041")
 	got := catchUpText(withTotal([]db.CatchUpRow{
 		line(2, agentName, agentName, "on it", false),
 		line(1, sender, "", "hi", false),

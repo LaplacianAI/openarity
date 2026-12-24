@@ -199,7 +199,7 @@ func (r *ChatReader) name(ctx context.Context, chat db.ClaimChatReadRow) (more b
 			continue
 		}
 		if err := r.store.NameChatPerson(ctx, db.NameChatPersonParams{
-			ChatID: chat.ID, SenderRef: ref, Name: CleanName(p.Name), Title: cleanTitle(p.Title), IsBot: p.Bot, Gone: p.Gone,
+			ChatID: chat.ID, SenderRef: ref, Name: db.CleanName(p.Name), Title: cleanTitle(p.Title), IsBot: p.Bot, Gone: p.Gone,
 		}); err != nil {
 			return false, err
 		}
@@ -223,7 +223,7 @@ func membersOf(chat uuid.UUID, people []ChatPerson, everyone bool) db.SaveChatMe
 		seen[p.Ref] = true
 		out.Refs = append(out.Refs, p.Ref)
 		out.MentionRefs = append(out.MentionRefs, p.MentionRef)
-		out.Names = append(out.Names, CleanName(p.Name))
+		out.Names = append(out.Names, db.CleanName(p.Name))
 		out.Titles = append(out.Titles, cleanTitle(p.Title))
 		out.Bots = append(out.Bots, p.Bot)
 		out.Named = append(out.Named, p.Named)

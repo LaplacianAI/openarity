@@ -1,8 +1,8 @@
 """Create the OAuth provider authentik needs, and print its client id.
 
 Everything here is what README.md's authentik section asks a person to do by
-hand with six curl calls. Doing it from a script is not only faster — three of
-the fields decide whether a login succeeds and are wrong by default, and a
+hand with seven curl calls. Doing it from a script is not only faster — four of
+the fields decide whether a login works well and are wrong by default, and a
 person copying commands has to know that. They are called out below.
 
 Run twice and nothing is created twice: every step looks for what it is about
@@ -54,6 +54,18 @@ for origin in LOOPBACK_ORIGINS:
         WANTED_REDIRECTS.append(callback)
 
 
+# What a token may say of who signed in, by the names authentik ships them
+# under. A provider created over the API has none, where the UI fills them in:
+# the dashboard and `oa` ask for profile, email and offline_access, authentik
+# drops what the provider does not have without a word, and the token then has
+# no name (agents say "someone"), no email, and no refresh token to renew the
+# session with.
+WANTED_SCOPES = [
+    f"goauthentik.io/providers/oauth2/scope-{name}"
+    for name in ("openid", "profile", "email", "offline_access")
+]
+
+
 def api(path, body=None, method=None):
     request = urllib.request.Request(
         f"{URL}/api/v3{path}",
@@ -90,34 +102,49 @@ def existing(path, field, value):
     return None
 
 
-def repair_redirects(found):
-    """Add any redirect URI the provider is missing, keeping what is there.
+def scope_mappings():
+    """The ids of WANTED_SCOPES, in their order."""
+    shipped = {
+        row.get("managed"): row["pk"]
+        for row in api("/propertymappings/provider/scope/?page_size=100").get("results", [])
+    }
+    absent = [name for name in WANTED_SCOPES if name not in shipped]
+    if absent:
+        raise SystemExit(f"authentik has no scope mapping {', '.join(absent)} — it ships them")
+    return [shipped[name] for name in WANTED_SCOPES]
+
+
+def repair(found):
+    """Add any redirect URI or scope the provider is missing, keeping what is there.
 
     A provider created against a different address — a LAN address the machine
     no longer has, an ngrok tunnel long since expired — keeps those URIs, and
     a login against the current address then fails on a redirect_uri the
-    provider has never heard of. Adding rather than replacing, because a URI
+    provider has never heard of. One this script created before it knew of
+    scopes has none. Adding rather than replacing, because a URI or a mapping
     somebody added by hand for their own client is not ours to delete.
     """
-    have = [entry["url"] for entry in found.get("redirect_uris", [])]
-    missing = [url for url in WANTED_REDIRECTS if url not in have]
-    if not missing:
+    uris = found.get("redirect_uris", [])
+    have = [entry["url"] for entry in uris]
+    scopes = found.get("property_mappings", [])
+
+    changes = {}
+    if missing := [url for url in WANTED_REDIRECTS if url not in have]:
+        changes["redirect_uris"] = uris + [
+            {"matching_mode": "strict", "url": url} for url in missing
+        ]
+    if missing := [pk for pk in scope_mappings() if pk not in scopes]:
+        changes["property_mappings"] = scopes + missing
+    if not changes:
         return found
 
-    return api(
-        f"/providers/oauth2/{found['pk']}/",
-        {
-            "redirect_uris": found.get("redirect_uris", [])
-            + [{"matching_mode": "strict", "url": url} for url in missing]
-        },
-        method="PATCH",
-    )
+    return api(f"/providers/oauth2/{found['pk']}/", changes, method="PATCH")
 
 
 def provider():
     found = existing("/providers/oauth2/", "name", "openarity")
     if found:
-        return repair_redirects(found)
+        return repair(found)
 
     authorization = first(
         "/flows/instances/?designation=authorization", "authorization flow"
@@ -155,6 +182,7 @@ def provider():
             "redirect_uris": [
                 {"matching_mode": "strict", "url": url} for url in WANTED_REDIRECTS
             ],
+            "property_mappings": scope_mappings(),
         },
     )
 
