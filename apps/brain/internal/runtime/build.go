@@ -393,9 +393,10 @@ func (b *Builder) Build(ctx context.Context, run db.Run, session agent.Session, 
 		return Built{}, err
 	}
 	// Not gated: what it asks for is sorted by the memory job, and only a
-	// person's own memory, asked for in their own chat, is kept without a
-	// person approving it.
-	if t, ok := b.rememberFor(run, a, sess, settings); ok {
+	// person's own memory, asked for in their own chat, and what is said of
+	// someone in a group chat, for that chat, are kept without a person
+	// approving them.
+	if t, ok := b.rememberFor(run, a, sess, settings, built.takers); ok {
 		built.Spec.Tools = append(built.Spec.Tools, t)
 	}
 

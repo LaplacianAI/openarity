@@ -4,19 +4,21 @@ title: Memory
 
 An agent forgets everything between conversations unless it is told. **Memory**
 is what a team's agents are told every time: short facts about the team, about
-one agent's work, about one group conversation, or about one person, kept by
+one agent's work, about one group conversation, about someone in a group
+chat, or about you, kept by
 the brain and put into the prompts of the runs they belong to.
 
 Memory holds **facts**. A procedure an agent should follow belongs in a
 [skill](skills.md).
 
-## The four kinds
+## The five kinds
 
 | Memory | What it holds | Who it reaches |
 | --- | --- | --- |
 | **The team's** | Facts every agent should know: "prod runs on GCP", "the on-call rota is in #oncall" | every run of every agent in the team |
 | **An agent's** | What one agent has learned doing its job: "the deploy repo is `infra-live`" | that agent's runs, and its runs as a delegate |
 | **A conversation's** | What one group chat or thread settled: "this thread is about release 3.2" | runs answering in that group conversation |
+| **About someone** | What a person, or another company's bot, does in one group chat: "approves payouts over 5,000 €" | the team's agents answering in that chat, and no other |
 | **Yours** | Facts and preferences about you: "prefers short answers", "works in IST" | only runs for you alone |
 
 **Yours is read only in runs for you alone**: your chats on the dashboard,
@@ -43,7 +45,13 @@ one conversation at a time. When yours and the
 team's disagree, yours win; a conversation's win over the agent's and the
 team's.
 
-Memory not marked always is kept, but agents do not search it yet.
+Memory not marked always is found when an agent searches for it, with `graph`
+and kind `memories`.
+
+**What is known of someone** in a chat is neither: it is beside their name in the
+list of who is there that an agent is given ([calling on a
+person](channels.md#calling-on-a-person)), as much as fits in 200 characters,
+and the rest is found with `graph`.
 
 ## A date it ends
 
@@ -68,8 +76,8 @@ oa memory history acme <memory>
 oa memory forget acme --mine        # every memory of yours, for good
 ```
 
-The API is `/teams/{id}/memories` for the team's, an agent's and a
-conversation's, and `/teams/{id}/me/memories` for your own.
+The API is `/teams/{id}/memories` for the team's, an agent's, a
+conversation's and what is known of people, and `/teams/{id}/me/memories` for your own.
 
 - **The team's** takes `memory:write`, which admins, approvers and members
   hold; guests do not.
@@ -77,6 +85,9 @@ conversation's, and `/teams/{id}/me/memories` for your own.
 - **A conversation's** takes `memory:write` and `session:read_all`, which only
   admins hold, since it says what a group conversation settled; reading it
   takes `session:read_all` too.
+- **About someone** takes `memory:write` and `session:read_all`, to read it
+  `session:read_all`, as it says what was said in a chat. It is written and
+  listed over the API: `GET /teams/{id}/memories?scope=about`.
 - **Yours** is yours alone. Writing and editing it takes `memory:write`, so a
   guest keeps none; any member may read and delete their own.
 
@@ -120,6 +131,8 @@ within a minute, and may still be refused.
   reason is the sorting model's, written not to repeat the conversation, but
   a fact asked for in a private chat is still that chat's to some degree:
   the approver reads it.
+- **What someone in a group chat does** is kept without anyone approving it, for
+  that chat alone (below).
 
 Each request is sorted in the background by one call to the team's judge
 model, or its model if it has none:
@@ -145,6 +158,35 @@ a request was refused. A refused or duplicate request is deleted 30 days
 after it was sorted. One that was kept or proposed is kept as the record of
 who asked: a request for your own memory until you forget everything or leave
 the team, and any other until its team is deleted or the person who asked is.
+
+### What an agent learns of the people in a chat
+
+```text
+priya  @scout pay Globex. Raj approves anything over 5,000 €.
+```
+
+Scout may keep "approves payouts over 5,000 €" of Raj, with no form to fill and
+nobody to approve it. From then on the team's agents see it beside Raj's name in
+that Slack channel, Telegram group or WhatsApp group, threads included, and so
+know whom to ask.
+
+- **It stays where it was said.** It is used in no other chat, no direct message
+  and by no other team. To know it elsewhere, an agent asks for its own or the
+  team's memory, which a person approves.
+- **It comes only from what someone says there**, never from a schedule's run or
+  an agent's guess. Someone who holds `memory:write` may say what anyone does. A
+  guest is heard of themselves alone, also when a member repeats what they said:
+  the sorting model names who said it, and the brain checks what that person may
+  say.
+- **It gives no rights.** "Raj approves payouts" lets Raj approve nothing.
+- **What happened once, health, family, pay, opinions of someone and ways to reach
+  them are refused.** This is the sorting model's judgement, which can be wrong,
+  so look at what is kept: `scope=about` lists it with who said it and where.
+- **What a person wrote stays:** an agent never changes or drops it. An agent's own
+  lines it may update, or drop when told they are wrong.
+- At most 20 are kept of one person in one chat. When they leave, they are in no
+  list, and 90 days later what was known of them is deleted; coming back sooner
+  brings it back.
 
 ## Settings
 

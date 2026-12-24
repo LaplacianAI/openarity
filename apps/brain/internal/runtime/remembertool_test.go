@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/memory"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 	"github.com/LaplacianAI/openarity/sdk/agent"
@@ -76,6 +77,8 @@ type rememberFixture struct {
 	run     db.Run
 	agent   db.Agent
 	set     db.TeamSetting
+	// here is who is in the run's chat.
+	here takerSource
 	// The kick happens after the tool's lock, so parallel calls kick at
 	// once, as DBOS's enqueue may be called.
 	kicking sync.Mutex
@@ -108,7 +111,7 @@ func (f *rememberFixture) call(t *testing.T, sess *db.GetMemorySessionRow, args 
 
 func (f *rememberFixture) tool(t *testing.T, sess *db.GetMemorySessionRow) agent.Tool {
 	t.Helper()
-	tool, ok := f.builder.rememberFor(f.run, f.agent, sess, f.set)
+	tool, ok := f.builder.rememberFor(f.run, f.agent, sess, f.set, f.here)
 	if !ok {
 		t.Fatal("no remember tool")
 	}
@@ -271,23 +274,23 @@ func TestRememberIsWhereItShouldBe(t *testing.T) {
 	f := newRememberFixture()
 	builder := f.run
 	builder.Builder = true
-	if _, ok := f.builder.rememberFor(builder, f.agent, nil, f.set); ok {
+	if _, ok := f.builder.rememberFor(builder, f.agent, nil, f.set, f.here); ok {
 		t.Error("the builder was given remember")
 	}
 	off := f.set
 	off.Memory = false
-	if _, ok := f.builder.rememberFor(f.run, f.agent, nil, off); ok {
+	if _, ok := f.builder.rememberFor(f.run, f.agent, nil, off, f.here); ok {
 		t.Error("a team with memory off was given remember")
 	}
 	none := f.set
 	none.ModelName = nil
-	if _, ok := f.builder.rememberFor(f.run, f.agent, nil, none); ok {
+	if _, ok := f.builder.rememberFor(f.run, f.agent, nil, none, f.here); ok {
 		t.Error("a team with no model was given remember")
 	}
 	judged := none
 	judge, tokens := "team/judge", int32(1000)
 	judged.JudgeModelName, judged.JudgeModelMaxTokens = &judge, &tokens
-	if _, ok := f.builder.rememberFor(f.run, f.agent, nil, judged); !ok {
+	if _, ok := f.builder.rememberFor(f.run, f.agent, nil, judged, f.here); !ok {
 		t.Error("a team with only a judge model has no remember")
 	}
 	if _, ok := spoken(agent.ToolCallEvent{Name: RememberToolName}); ok {
@@ -295,7 +298,7 @@ func TestRememberIsWhereItShouldBe(t *testing.T) {
 	}
 
 	replay := &Builder{replay: true, memoryRequests: f.store}
-	tool, ok := replay.rememberFor(f.run, f.agent, nil, f.set)
+	tool, ok := replay.rememberFor(f.run, f.agent, nil, f.set, f.here)
 	if !ok {
 		t.Fatal("a replay has no stand-in")
 	}
@@ -414,5 +417,77 @@ func TestARunIsBuiltWithRemember(t *testing.T) {
 	}
 	if defaultTeamSettings().MemoryMaxChars == 0 {
 		t.Error("a team with no saved settings holds memories to no characters at all")
+	}
+}
+
+// What is said of someone is asked for in a group chat, of one person in it,
+// by someone who may say it; and each refusal says why, and queues nothing.
+func TestWhatIsSaidOfSomeoneIsQueued(t *testing.T) {
+	t.Parallel()
+	raj, priya := uuid.New(), uuid.New()
+	other := uuid.New()
+	group := func(f *rememberFixture) *db.GetMemorySessionRow {
+		return &db.GetMemorySessionRow{ID: f.run.SessionID, Kind: "thread"}
+	}
+	of := func(name, key string, value any) map[string]any {
+		args := map[string]any{"text": "approves payouts over 5,000", "about": name}
+		if key != "" {
+			args[key] = value
+		}
+		return args
+	}
+	for name, tc := range map[string]struct {
+		args  map[string]any
+		sess  func(*rememberFixture) *db.GetMemorySessionRow
+		setup func(*rememberFixture, *decider)
+		// why is what a refusal says, "" for one queued of person.
+		why    string
+		person uuid.UUID
+	}{
+		"of another":             {args: of("Raj", "", nil), person: raj},
+		"a guest of themselves":  {args: of("Priya", "", nil), setup: func(f *rememberFixture, _ *decider) { f.store.guest = true }, person: priya},
+		"a guest of another":     {args: of("Raj", "", nil), setup: func(f *rememberFixture, _ *decider) { f.store.guest = true }, why: "what they do themselves"},
+		"no one here":            {args: of("Zed", "", nil), why: "is called Zed"},
+		"with a scope":           {args: of("Raj", "scope", "team"), why: "takes no scope"},
+		"always":                 {args: of("Raj", "always", true), why: "takes no always"},
+		"a secret":               {args: of("Raj", "text", "password: hunter2!"), why: "a password"},
+		"the scope by its name":  {args: map[string]any{"text": "x", "scope": "about"}, why: "scope is user"},
+		"neither":                {args: map[string]any{"text": "x"}, why: "scope is user"},
+		"in a direct chat":       {args: of("Raj", "", nil), sess: (*rememberFixture).direct, why: "a group chat"},
+		"a delegate's":           {args: of("Raj", "", nil), sess: func(*rememberFixture) *db.GetMemorySessionRow { return nil }, why: "a group chat"},
+		"where nobody is listed": {args: of("Raj", "", nil), setup: func(f *rememberFixture, _ *decider) { f.here = takerSource{} }, why: "a group chat"},
+		"a schedule's": {args: of("Raj", "", nil), sess: func(f *rememberFixture) *db.GetMemorySessionRow {
+			return &db.GetMemorySessionRow{ID: f.run.SessionID, Kind: "group", Automated: true}
+		}, why: "nobody is speaking"},
+		"nobody's":          {args: of("Raj", "", nil), setup: func(f *rememberFixture, _ *decider) { f.run.UserID = nil }, why: "nobody is speaking"},
+		"the store failing": {args: of("Raj", "", nil), setup: func(_ *rememberFixture, d *decider) { d.err = errors.New("gone") }, why: "could not be written down"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newRememberFixture()
+			d := &decider{here: map[string]gateway.Someone{"Raj": {ID: raj, UserID: &other}, "Priya": {ID: priya, UserID: &f.person}}}
+			f.here = takerSource{hand: d, run: f.run.ID}
+			if tc.setup != nil {
+				tc.setup(f, d)
+			}
+			sess := group(f)
+			if tc.sess != nil {
+				sess = tc.sess(f)
+			}
+			got, err := f.call(t, sess, tc.args)
+			if tc.why != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.why) || f.store.count() != 0 {
+					t.Fatalf("= %q, %v, %d queued; want refused: %s", got, err, f.store.count(), tc.why)
+				}
+				return
+			}
+			if err != nil || !strings.Contains(got, "this chat alone") {
+				t.Fatalf("= %q, %v", got, err)
+			}
+			q := f.store.queued[0]
+			if q.Scope != "about" || q.PersonID == nil || *q.PersonID != tc.person || len(f.kicked) != 1 {
+				t.Errorf("queued %+v", q)
+			}
+		})
 	}
 }

@@ -88,7 +88,8 @@ type Store interface {
 	ListSessionHistory(ctx context.Context, arg db.ListSessionHistoryParams) ([]db.ListSessionHistoryRow, error)
 	ListUnstartedMemoryRequests(ctx context.Context, arg db.ListUnstartedMemoryRequestsParams) ([]db.ListUnstartedMemoryRequestsRow, error)
 	DeleteSettledMemoryRequests(ctx context.Context, afterDays int32) (int64, error)
-	MemberMay(ctx context.Context, arg db.MemberMayParams) (bool, error)
+	aboutReads
+	MembersWhoMay(ctx context.Context, arg db.MembersWhoMayParams) ([]uuid.UUID, error)
 }
 
 // Sorter sorts one request: screened, asked of the model, and written or

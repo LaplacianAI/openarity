@@ -42,6 +42,9 @@ type Verdict struct {
 	Relation     string `json:"relation"`
 	Target       string `json:"target"`
 	AimedAtModel bool   `json:"aimed_at_model"`
+	// SaidBy is the handle of who in the conversation said it, asked only of
+	// what is said of someone in the chat (about.go).
+	SaidBy string `json:"said_by"`
 }
 
 // The relations a request has to its owner's memories.
@@ -178,6 +181,8 @@ type ask struct {
 	short    shortened
 	input    string
 	messages []db.ListSessionHistoryRow
+	// about is set for what is said of someone in the chat: who speaks there.
+	about *voices
 }
 
 func (a ask) user() string {
@@ -222,10 +227,14 @@ func (a ask) conversation() string {
 	var lines []string
 	for i := len(a.messages) - 1; i >= 0; i-- {
 		m := a.messages[i]
-		lines = append(lines, oneLine(m.Speaker(uuid.Nil))+": "+oneLine(m.Text))
+		lines = append(lines, a.about.handle(m.UserID)+oneLine(m.Speaker(uuid.Nil))+": "+oneLine(m.Text))
 	}
 	if a.input != "" {
-		lines = append(lines, "the task the agent was given: "+oneLine(a.input))
+		who := ""
+		if a.about != nil && a.request.UserID != nil {
+			who = ", by " + a.about.handle(*a.request.UserID) + oneLine(a.speaker)
+		}
+		lines = append(lines, "the task the agent was given"+who+": "+oneLine(a.input))
 	}
 	return strings.Join(lines, "\n")
 }
@@ -270,11 +279,15 @@ func (m Model) sort(ctx context.Context, model agent.ModelRef, a ask) (Verdict, 
 	}
 	ctx, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
+	system, schema := sortSystem, verdictSchema
+	if a.about != nil {
+		system, schema = aboutSystem, aboutSchema
+	}
 	resp, err := client.Complete(ctx, agent.Request{
 		Model:        model,
-		System:       []agent.Content{{Type: agent.ContentText, Text: sortSystem, Cacheable: true}},
+		System:       []agent.Content{{Type: agent.ContentText, Text: system, Cacheable: true}},
 		Messages:     []agent.Message{{Role: agent.RoleUser, Content: []agent.Content{{Type: agent.ContentText, Text: a.user()}}}},
-		OutputSchema: verdictSchema,
+		OutputSchema: schema,
 	})
 	if status, ok := refusedOutright(err); ok {
 		// Only the status: the endpoint's own words are not stored.
@@ -363,14 +376,11 @@ func (s *Sorter) Sort(ctx context.Context, id uuid.UUID) (Outcome, error) {
 	}
 	// A guest, or someone gone, would be refused at the finish: no model is
 	// asked for them. The finish asks again, for one who changed since.
-	if owner.Scope == memory.User {
-		may, err := mayKeep(ctx, s.store, req.TeamID, owner.UserID)
-		if err != nil {
-			return Outcome{}, err
-		}
-		if !may {
-			return refused(memory.MayNotKeep), nil
-		}
+	switch why, err := mayTell(ctx, s.store, req); {
+	case err != nil:
+		return Outcome{}, err
+	case why != "":
+		return refused(why), nil
 	}
 
 	// One reading of the clock: the lists and the prompt name the same day.
@@ -387,6 +397,14 @@ func (s *Sorter) Sort(ctx context.Context, id uuid.UUID) (Outcome, error) {
 	if err := s.conversation(ctx, req, &a); err != nil {
 		return Outcome{}, err
 	}
+	if owner.Scope == memory.About {
+		switch why, err := s.hear(ctx, req, &a); {
+		case err != nil:
+			return Outcome{}, err
+		case why != "":
+			return refused(why), nil
+		}
+	}
 
 	v, err := s.model.sort(ctx, model, a)
 	if final(err) {
@@ -397,6 +415,9 @@ func (s *Sorter) Sort(ctx context.Context, id uuid.UUID) (Outcome, error) {
 	}
 	if err != nil {
 		return Outcome{}, err
+	}
+	if why := a.about.unheard(v); why != "" {
+		return refused(why), nil
 	}
 	return decide(v, a.owned, req), nil
 }
@@ -525,6 +546,11 @@ func ownerOf(req db.MemoryRequest) (memory.Owner, string, error) {
 		return memory.Owner{Scope: memory.Agent, AgentID: *req.AgentID}, "the agent that asked", nil
 	case memory.Team:
 		return memory.Owner{Scope: memory.Team}, "the whole team", nil
+	case memory.About:
+		if req.PersonID == nil {
+			return memory.Owner{}, "", errors.New(personGone)
+		}
+		return memory.Owner{Scope: memory.About, PersonID: *req.PersonID}, "someone in this chat", nil
 	}
 	return memory.Owner{}, "", fmt.Errorf("%q is not a scope", req.Scope)
 }

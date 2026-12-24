@@ -132,7 +132,7 @@ func (q *Queries) ForgetUserMemoryRequests(ctx context.Context, arg ForgetUserMe
 }
 
 const getMemory = `-- name: GetMemory :one
-SELECT id, team_id, scope, agent_id, session_id, user_id, text, always, valid_until, status, replaces, source, from_run_id, created_by, created_at, changed_by, changed_at, used_at FROM memories WHERE team_id = $1 AND id = $2
+SELECT id, team_id, scope, agent_id, session_id, user_id, text, always, valid_until, status, replaces, source, from_run_id, created_by, created_at, changed_by, changed_at, used_at, person_id FROM memories WHERE team_id = $1 AND id = $2
 `
 
 type GetMemoryParams struct {
@@ -162,6 +162,7 @@ func (q *Queries) GetMemory(ctx context.Context, arg GetMemoryParams) (Memory, e
 		&i.ChangedBy,
 		&i.ChangedAt,
 		&i.UsedAt,
+		&i.PersonID,
 	)
 	return i, err
 }
@@ -223,16 +224,36 @@ func (q *Queries) GetMemorySession(ctx context.Context, arg GetMemorySessionPara
 	return i, err
 }
 
+const holdChatPerson = `-- name: HoldChatPerson :one
+SELECT (p.left_at IS NOT NULL)::bool AS gone FROM chat_people p JOIN chats c ON c.id = p.chat_id
+WHERE p.id = $1::uuid AND c.team_id = $2::uuid
+FOR KEY SHARE OF p
+`
+
+type HoldChatPersonParams struct {
+	ID     uuid.UUID
+	TeamID uuid.UUID
+}
+
+// Someone in one of the team's chats, held so they are not deleted while a
+// memory of them is written, and whether they left it.
+func (q *Queries) HoldChatPerson(ctx context.Context, arg HoldChatPersonParams) (bool, error) {
+	row := q.db.QueryRow(ctx, holdChatPerson, arg.ID, arg.TeamID)
+	var gone bool
+	err := row.Scan(&gone)
+	return gone, err
+}
+
 const insertMemory = `-- name: InsertMemory :one
 INSERT INTO memories (
-    team_id, scope, agent_id, session_id, user_id,
+    team_id, scope, agent_id, session_id, user_id, person_id,
     text, always, valid_until, replaces, source, from_run_id, created_by, changed_by
 ) VALUES (
-    $1, $2, $3, $4, $5,
-    $6, $7, $8, $9,
-    $10, $11, $12, $12
+    $1, $2, $3, $4, $5, $6,
+    $7, $8, $9, $10,
+    $11, $12, $13, $13
 )
-RETURNING id, team_id, scope, agent_id, session_id, user_id, text, always, valid_until, status, replaces, source, from_run_id, created_by, created_at, changed_by, changed_at, used_at
+RETURNING id, team_id, scope, agent_id, session_id, user_id, text, always, valid_until, status, replaces, source, from_run_id, created_by, created_at, changed_by, changed_at, used_at, person_id
 `
 
 type InsertMemoryParams struct {
@@ -241,6 +262,7 @@ type InsertMemoryParams struct {
 	AgentID    *uuid.UUID
 	SessionID  *uuid.UUID
 	UserID     *uuid.UUID
+	PersonID   *uuid.UUID
 	Text       string
 	Always     bool
 	ValidUntil pgtype.Date
@@ -257,6 +279,7 @@ func (q *Queries) InsertMemory(ctx context.Context, arg InsertMemoryParams) (Mem
 		arg.AgentID,
 		arg.SessionID,
 		arg.UserID,
+		arg.PersonID,
 		arg.Text,
 		arg.Always,
 		arg.ValidUntil,
@@ -285,22 +308,200 @@ func (q *Queries) InsertMemory(ctx context.Context, arg InsertMemoryParams) (Mem
 		&i.ChangedBy,
 		&i.ChangedAt,
 		&i.UsedAt,
+		&i.PersonID,
 	)
 	return i, err
 }
 
+const listAboutMemories = `-- name: ListAboutMemories :many
+SELECT m.id, m.team_id, m.scope, m.agent_id, m.session_id, m.user_id, m.text, m.always, m.valid_until, m.status, m.replaces, m.source, m.from_run_id, m.created_by, m.created_at, m.changed_by, m.changed_at, m.used_at, m.person_id, shown.name AS person, p.is_bot, c.id AS chat_id, c.provider_ref AS chat,
+       ch.id AS channel_id, ch.name AS channel, ch.provider,
+       coalesce(account_name(w.name, w.issuer, w.subject), w.email, '')::text AS said_by,
+       r.agent_name AS learned_by, r.session_id AS learned_in
+FROM memories m
+JOIN chat_people p ON p.id = m.person_id
+JOIN chats c ON c.id = p.chat_id
+JOIN channels ch ON ch.id = c.channel_id
+LEFT JOIN channel_senders cs ON cs.channel_id = c.channel_id AND cs.sender_ref = p.sender_ref
+LEFT JOIN users u ON u.id = cs.user_id
+LEFT JOIN users w ON w.id = m.created_by
+LEFT JOIN runs r ON r.id = m.from_run_id
+CROSS JOIN LATERAL (SELECT coalesce(name_of(p.name, p.sender_ref), account_name(u.name, u.issuer, u.subject), '')::text AS name) shown
+WHERE m.team_id = $1 AND m.scope = 'about'
+  AND ($2::uuid IS NULL OR (c.channel_id, p.sender_ref) IN (
+        SELECT k.channel_id, q.sender_ref FROM chat_people q JOIN chats k ON k.id = q.chat_id
+        WHERE q.id = $2::uuid AND k.team_id = $1))
+  AND m.status = ANY($3::text[])
+  AND ($4::text IS NULL OR strpos(lower(m.text), lower($4::text)) > 0)
+  AND (NOT $5::bool
+       OR (m.created_at, m.id) < ($6::timestamptz, $7::uuid))
+ORDER BY m.created_at DESC, m.id DESC
+LIMIT $8
+`
+
+type ListAboutMemoriesParams struct {
+	TeamID         uuid.UUID
+	PersonID       *uuid.UUID
+	Statuses       []string
+	Q              *string
+	UseCursor      bool
+	AfterCreatedAt time.Time
+	AfterID        uuid.UUID
+	PageSize       int32
+}
+
+type ListAboutMemoriesRow struct {
+	Memory    Memory
+	Person    string
+	IsBot     bool
+	ChatID    uuid.UUID
+	Chat      string
+	ChannelID uuid.UUID
+	Channel   string
+	Provider  string
+	SaidBy    string
+	LearnedBy *string
+	LearnedIn *uuid.UUID
+}
+
+// What is known of people in the team's chats, newest first: of everyone, or
+// of the account one of them is, in each chat of its channel. With where it
+// is known, who said or wrote it, and the agent and conversation it was
+// learned in.
+func (q *Queries) ListAboutMemories(ctx context.Context, arg ListAboutMemoriesParams) ([]ListAboutMemoriesRow, error) {
+	rows, err := q.db.Query(ctx, listAboutMemories,
+		arg.TeamID,
+		arg.PersonID,
+		arg.Statuses,
+		arg.Q,
+		arg.UseCursor,
+		arg.AfterCreatedAt,
+		arg.AfterID,
+		arg.PageSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAboutMemoriesRow
+	for rows.Next() {
+		var i ListAboutMemoriesRow
+		if err := rows.Scan(
+			&i.Memory.ID,
+			&i.Memory.TeamID,
+			&i.Memory.Scope,
+			&i.Memory.AgentID,
+			&i.Memory.SessionID,
+			&i.Memory.UserID,
+			&i.Memory.Text,
+			&i.Memory.Always,
+			&i.Memory.ValidUntil,
+			&i.Memory.Status,
+			&i.Memory.Replaces,
+			&i.Memory.Source,
+			&i.Memory.FromRunID,
+			&i.Memory.CreatedBy,
+			&i.Memory.CreatedAt,
+			&i.Memory.ChangedBy,
+			&i.Memory.ChangedAt,
+			&i.Memory.UsedAt,
+			&i.Memory.PersonID,
+			&i.Person,
+			&i.IsBot,
+			&i.ChatID,
+			&i.Chat,
+			&i.ChannelID,
+			&i.Channel,
+			&i.Provider,
+			&i.SaidBy,
+			&i.LearnedBy,
+			&i.LearnedIn,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listChatSearchMemories = `-- name: ListChatSearchMemories :many
+SELECT m.id, shown.name, m.text, e.embedding::real[] AS embedding
+FROM chats c
+JOIN chat_people p ON p.chat_id = c.id AND p.left_at IS NULL
+JOIN memories m ON m.person_id = p.id AND m.team_id = c.team_id
+JOIN memory_embeddings e ON e.memory_id = m.id
+LEFT JOIN channel_senders cs ON cs.channel_id = c.channel_id AND cs.sender_ref = p.sender_ref
+LEFT JOIN users u ON u.id = cs.user_id
+CROSS JOIN LATERAL (SELECT coalesce(name_of(p.name, p.sender_ref), account_name(u.name, u.issuer, u.subject), '')::text AS name) shown
+WHERE c.team_id = $1 AND c.channel_id = $2 AND c.provider_ref = $3::text
+  AND m.status = 'active' AND (m.valid_until IS NULL OR m.valid_until >= $4::date)
+  AND e.model = $5
+`
+
+type ListChatSearchMemoriesParams struct {
+	TeamID    uuid.UUID
+	ChannelID uuid.UUID
+	Chat      string
+	Today     pgtype.Date
+	Model     string
+}
+
+type ListChatSearchMemoriesRow struct {
+	ID        uuid.UUID
+	Name      string
+	Text      string
+	Embedding []float32
+}
+
+// What a run may search of what is known of those in its chat now, and of
+// whom: no other chat's, and nobody's who left.
+func (q *Queries) ListChatSearchMemories(ctx context.Context, arg ListChatSearchMemoriesParams) ([]ListChatSearchMemoriesRow, error) {
+	rows, err := q.db.Query(ctx, listChatSearchMemories,
+		arg.TeamID,
+		arg.ChannelID,
+		arg.Chat,
+		arg.Today,
+		arg.Model,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListChatSearchMemoriesRow
+	for rows.Next() {
+		var i ListChatSearchMemoriesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Text,
+			&i.Embedding,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listMemories = `-- name: ListMemories :many
-SELECT id, team_id, scope, agent_id, session_id, user_id, text, always, valid_until, status, replaces, source, from_run_id, created_by, created_at, changed_by, changed_at, used_at FROM memories
+SELECT id, team_id, scope, agent_id, session_id, user_id, text, always, valid_until, status, replaces, source, from_run_id, created_by, created_at, changed_by, changed_at, used_at, person_id FROM memories
 WHERE team_id = $1 AND scope = $2
   AND agent_id IS NOT DISTINCT FROM $3
   AND session_id IS NOT DISTINCT FROM $4
   AND user_id IS NOT DISTINCT FROM $5
-  AND status = ANY($6::text[])
-  AND ($7::text IS NULL OR strpos(lower(text), lower($7::text)) > 0)
-  AND (NOT $8::bool
-       OR (created_at, id) < ($9::timestamptz, $10::uuid))
+  AND person_id IS NOT DISTINCT FROM $6
+  AND status = ANY($7::text[])
+  AND ($8::text IS NULL OR strpos(lower(text), lower($8::text)) > 0)
+  AND (NOT $9::bool
+       OR (created_at, id) < ($10::timestamptz, $11::uuid))
 ORDER BY created_at DESC, id DESC
-LIMIT $11
+LIMIT $12
 `
 
 type ListMemoriesParams struct {
@@ -309,6 +510,7 @@ type ListMemoriesParams struct {
 	AgentID        *uuid.UUID
 	SessionID      *uuid.UUID
 	UserID         *uuid.UUID
+	PersonID       *uuid.UUID
 	Statuses       []string
 	Q              *string
 	UseCursor      bool
@@ -325,6 +527,7 @@ func (q *Queries) ListMemories(ctx context.Context, arg ListMemoriesParams) ([]M
 		arg.AgentID,
 		arg.SessionID,
 		arg.UserID,
+		arg.PersonID,
 		arg.Statuses,
 		arg.Q,
 		arg.UseCursor,
@@ -358,6 +561,7 @@ func (q *Queries) ListMemories(ctx context.Context, arg ListMemoriesParams) ([]M
 			&i.ChangedBy,
 			&i.ChangedAt,
 			&i.UsedAt,
+			&i.PersonID,
 		); err != nil {
 			return nil, err
 		}
@@ -484,7 +688,7 @@ func (q *Queries) ListPromptMemories(ctx context.Context, arg ListPromptMemories
 }
 
 const lockMemory = `-- name: LockMemory :one
-SELECT id, team_id, scope, agent_id, session_id, user_id, text, always, valid_until, status, replaces, source, from_run_id, created_by, created_at, changed_by, changed_at, used_at FROM memories WHERE team_id = $1 AND id = $2 FOR UPDATE
+SELECT id, team_id, scope, agent_id, session_id, user_id, text, always, valid_until, status, replaces, source, from_run_id, created_by, created_at, changed_by, changed_at, used_at, person_id FROM memories WHERE team_id = $1 AND id = $2 FOR UPDATE
 `
 
 type LockMemoryParams struct {
@@ -515,6 +719,7 @@ func (q *Queries) LockMemory(ctx context.Context, arg LockMemoryParams) (Memory,
 		&i.ChangedBy,
 		&i.ChangedAt,
 		&i.UsedAt,
+		&i.PersonID,
 	)
 	return i, err
 }
@@ -522,7 +727,8 @@ func (q *Queries) LockMemory(ctx context.Context, arg LockMemoryParams) (Memory,
 const lockMemoryOwner = `-- name: LockMemoryOwner :exec
 SELECT pg_advisory_xact_lock(hashtext('memories'), hashtext(
     $1::uuid::text || ':' || $2::text || ':' ||
-    COALESCE($3::uuid::text, $4::uuid::text, $5::uuid::text, '')))
+    COALESCE($3::uuid::text, $4::uuid::text, $5::uuid::text,
+    $6::uuid::text, '')))
 `
 
 type LockMemoryOwnerParams struct {
@@ -531,6 +737,7 @@ type LockMemoryOwnerParams struct {
 	AgentID   *uuid.UUID
 	SessionID *uuid.UUID
 	UserID    *uuid.UUID
+	PersonID  *uuid.UUID
 }
 
 // One owner's memories changed one write at a time, so two writes that each
@@ -542,6 +749,7 @@ func (q *Queries) LockMemoryOwner(ctx context.Context, arg LockMemoryOwnerParams
 		arg.AgentID,
 		arg.SessionID,
 		arg.UserID,
+		arg.PersonID,
 	)
 	return err
 }
@@ -556,7 +764,7 @@ WITH RECURSIVE older AS (
     UNION
     SELECT m.id FROM memories m JOIN newer n ON m.replaces = n.id
 )
-SELECT id, team_id, scope, agent_id, session_id, user_id, text, always, valid_until, status, replaces, source, from_run_id, created_by, created_at, changed_by, changed_at, used_at FROM memories
+SELECT id, team_id, scope, agent_id, session_id, user_id, text, always, valid_until, status, replaces, source, from_run_id, created_by, created_at, changed_by, changed_at, used_at, person_id FROM memories
 WHERE memories.team_id = $1
   AND memories.id IN (SELECT older.id FROM older UNION SELECT newer.id FROM newer)
 ORDER BY memories.created_at DESC, memories.id DESC
@@ -598,6 +806,7 @@ func (q *Queries) MemoryHistory(ctx context.Context, arg MemoryHistoryParams) ([
 			&i.ChangedBy,
 			&i.ChangedAt,
 			&i.UsedAt,
+			&i.PersonID,
 		); err != nil {
 			return nil, err
 		}
@@ -618,9 +827,10 @@ WHERE team_id = $1 AND scope = $2
   AND agent_id IS NOT DISTINCT FROM $3
   AND session_id IS NOT DISTINCT FROM $4
   AND user_id IS NOT DISTINCT FROM $5
+  AND person_id IS NOT DISTINCT FROM $6
   AND status = 'active'
-  AND (valid_until IS NULL OR valid_until >= $6::date)
-  AND id <> ALL($7::uuid[])
+  AND (valid_until IS NULL OR valid_until >= $7::date)
+  AND id <> ALL($8::uuid[])
 `
 
 type OwnerMemoryUseParams struct {
@@ -629,6 +839,7 @@ type OwnerMemoryUseParams struct {
 	AgentID   *uuid.UUID
 	SessionID *uuid.UUID
 	UserID    *uuid.UUID
+	PersonID  *uuid.UUID
 	Today     pgtype.Date
 	Leaving   []uuid.UUID
 }
@@ -647,6 +858,7 @@ func (q *Queries) OwnerMemoryUse(ctx context.Context, arg OwnerMemoryUseParams) 
 		arg.AgentID,
 		arg.SessionID,
 		arg.UserID,
+		arg.PersonID,
 		arg.Today,
 		arg.Leaving,
 	)

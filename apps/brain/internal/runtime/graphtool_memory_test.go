@@ -36,6 +36,15 @@ type fakeOwnMemories struct {
 	err      error
 	touched  [][]uuid.UUID
 	touchErr error
+	// here is what is known of those in the chat asked for, and chats each.
+	here    []db.ListChatSearchMemoriesRow
+	hereErr error
+	chats   []db.ListChatSearchMemoriesParams
+}
+
+func (f *fakeOwnMemories) ListChatSearchMemories(_ context.Context, p db.ListChatSearchMemoriesParams) ([]db.ListChatSearchMemoriesRow, error) {
+	f.chats = append(f.chats, p)
+	return f.here, f.hereErr
 }
 
 func (f *fakeOwnMemories) ListOwnSearchMemories(_ context.Context, p db.ListOwnSearchMemoriesParams) ([]db.ListOwnSearchMemoriesRow, error) {
@@ -54,6 +63,42 @@ func personsGraphFixture() (*graphFixture, uuid.UUID) {
 	person := uuid.New()
 	f.owners = memoryOwners{on: true, agent: &f.agent, person: &person}
 	return f, person
+}
+
+// What is known of those in the run's chat is found with the rest, each with
+// whom it is about; it is read for that chat alone, and not at all in none.
+func TestWhatIsKnownOfThoseHereIsFound(t *testing.T) {
+	f, _ := personsGraphFixture()
+	id, channel := uuid.New(), uuid.New()
+	d := &decider{channel: channel, chat: "C1"}
+	f.takers = takerSource{hand: d, run: uuid.New()}
+	f.own.here = []db.ListChatSearchMemoriesRow{{ID: id, Name: "you", Text: "approves payouts", Embedding: []float32{1, 0}}}
+	got, err := f.invoke(t, `{"query":"who approves payouts","kinds":["memories"]}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got, `"name":"you (a person)"`) || !strings.Contains(got, `"text":"approves payouts","scope":"about"`) {
+		t.Errorf("found %s, want what is known, and of whom", got)
+	}
+	if len(f.own.chats) != 1 || f.own.chats[0].Chat != "C1" || f.own.chats[0].ChannelID != channel || f.own.chats[0].TeamID != f.team {
+		t.Errorf("read %+v, want this chat's", f.own.chats)
+	}
+	if len(f.own.touched) != 1 || f.own.touched[0][0] != id {
+		t.Errorf("touched %v, want what was found", f.own.touched)
+	}
+
+	f.own.chats, d.chat = nil, ""
+	if _, err := f.invoke(t, `{"query":"x","kinds":["memories"]}`); err != nil || len(f.own.chats) != 0 {
+		t.Errorf("in no chat: %v, read %+v; want nothing read", err, f.own.chats)
+	}
+	d.chatErr = errors.New("gone")
+	if _, err := f.invoke(t, `{"query":"x","kinds":["memories"]}`); err == nil {
+		t.Error("the chat unread was no failure")
+	}
+	d.chat, d.chatErr, f.own.hereErr = "C1", nil, errors.New("gone")
+	if _, err := f.invoke(t, `{"query":"x","kinds":["memories"]}`); err == nil {
+		t.Error("what is known unread was no failure")
+	}
 }
 
 func TestMemoriesAreNotADefaultKind(t *testing.T) {

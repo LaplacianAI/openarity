@@ -25,6 +25,23 @@ type decider struct {
 	// asked is each run whose takers were read, and most the most of them.
 	asked []uuid.UUID
 	most  int32
+
+	// here is who each name in the chat is, channel and chat which it is.
+	here    map[string]gateway.Someone
+	channel uuid.UUID
+	chat    string
+	chatErr error
+}
+
+func (d *decider) WhoIs(_ context.Context, _ uuid.UUID, name string) (gateway.Someone, string, error) {
+	if who, ok := d.here[name]; ok {
+		return who, "", d.err
+	}
+	return gateway.Someone{}, "no one known to be in this chat is called " + name, d.err
+}
+
+func (d *decider) ChatOf(context.Context, uuid.UUID) (uuid.UUID, string, error) {
+	return d.channel, d.chat, d.chatErr
 }
 
 func (d *decider) Takers(_ context.Context, run uuid.UUID, most, _ int32) (gateway.Takers, error) {

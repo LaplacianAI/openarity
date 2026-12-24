@@ -149,6 +149,8 @@ func checkMemoryState(m MemoryState) error {
 		}
 	case memory.User:
 		return refuse("a person's own memory is kept when they ask, never proposed")
+	case memory.About:
+		return refuse("what is known of someone in a chat is kept as it is learned, never proposed")
 	default:
 		return refuse("a memory's scope is team, agent or conversation")
 	}
@@ -315,7 +317,7 @@ func createdMemory(p Proposal) (uuid.UUID, error) {
 // lockMemoryOwner holds the owner a memory proposal writes to: every write to
 // an owner's memories takes this lock first.
 func lockMemoryOwner(ctx context.Context, q *db.Queries, teamID uuid.UUID, m MemoryState) error {
-	agent, session, user := m.Owner().IDs()
+	agent, session, user, _ := m.Owner().IDs()
 	return q.LockMemoryOwner(ctx, db.LockMemoryOwnerParams{
 		TeamID: teamID, Scope: m.Scope, AgentID: agent, SessionID: session, UserID: user,
 	})

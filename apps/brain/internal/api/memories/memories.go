@@ -1,6 +1,6 @@
 // Package memories is how people read and write what a team's agents
-// remember by hand: the team's, an agent's and a group conversation's under
-// /memories, and a person's own under /me/memories, which nobody else reads.
+// remember by hand: the team's, an agent's, a group conversation's and what is
+// known of someone in one of its chats under /memories, and a person's own under /me/memories, which nobody else reads.
 // The rules are internal/memory's; this is their HTTP face.
 package memories
 
@@ -26,9 +26,9 @@ const (
 	// writeAgent, as changing the agent does.
 	writeTeam  = authz.Action(memory.WriteAction)
 	writeAgent = authz.Action("agent:write")
-	// readConversations is what a group conversation's memory takes, to read
-	// or write: it says what the conversation settled, and only those who may
-	// read every conversation do.
+	// readConversations is what a group conversation's memory, and what is
+	// known of someone in a chat, take, to read or write: they say what was
+	// said there, and only those who may read every conversation do.
 	readConversations = api.ReadEveryConversation
 	maxBody           = 16 << 10
 )
@@ -39,6 +39,7 @@ var statuses = []string{memory.Active, memory.Replaced, memory.Dropped}
 type Reads interface {
 	GetMemory(ctx context.Context, arg db.GetMemoryParams) (db.Memory, error)
 	ListMemories(ctx context.Context, arg db.ListMemoriesParams) ([]db.Memory, error)
+	ListAboutMemories(ctx context.Context, arg db.ListAboutMemoriesParams) ([]db.ListAboutMemoriesRow, error)
 	MemoryHistory(ctx context.Context, arg db.MemoryHistoryParams) ([]db.Memory, error)
 }
 
@@ -81,7 +82,7 @@ func (h *handler) mayRead(r *http.Request, team uuid.UUID, scope memory.Scope) b
 	switch scope {
 	case memory.Team, memory.Agent:
 		return true
-	case memory.Conversation:
+	case memory.Conversation, memory.About:
 		return h.can(r, api.Caller(r), team, readConversations)
 	case memory.User:
 		// Never reached: found and ownerOf refuse a person's own first. Listed
@@ -100,7 +101,7 @@ func (h *handler) mayWrite(r *http.Request, team uuid.UUID, scope memory.Scope) 
 		return h.can(r, u, team, writeTeam)
 	case memory.Agent:
 		return h.can(r, u, team, writeAgent)
-	case memory.Conversation:
+	case memory.Conversation, memory.About:
 		return h.can(r, u, team, readConversations)
 	case memory.User:
 		return false
@@ -114,6 +115,14 @@ func (h *handler) list(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	person, about, ok := aboutFromQuery(w, r)
+	if !ok {
+		return
+	}
+	if about {
+		h.listAbout(w, r, team, person)
+		return
+	}
 	o, ok := ownerFromQuery(w, r)
 	if !ok {
 		return
@@ -123,6 +132,59 @@ func (h *handler) list(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.page(w, r, team, o)
+}
+
+// aboutFromQuery is whether a list asks for what is known of people in the
+// team's chats, and of whom: person is nil for everyone.
+func aboutFromQuery(w http.ResponseWriter, r *http.Request) (person *uuid.UUID, about, ok bool) {
+	q := r.URL.Query()
+	raw, scope := q.Get("about"), q.Get("scope")
+	if raw == "" && scope != string(memory.About) {
+		return nil, false, true
+	}
+	if scope != "" && scope != string(memory.About) || q.Get("agent") != "" || q.Get("session") != "" {
+		http.Error(w, "about names someone in a chat, so it takes no agent, session or other scope", http.StatusBadRequest)
+		return nil, false, false
+	}
+	if raw == "" {
+		return nil, true, true
+	}
+	id, err := uuid.Parse(raw)
+	if err != nil {
+		http.Error(w, "about must be a uuid, a memory's person_id", http.StatusBadRequest)
+		return nil, false, false
+	}
+	return &id, true, true
+}
+
+// listAbout is what is known of people in the team's chats: of everyone, or
+// of the account person is, in each chat of its channel.
+func (h *handler) listAbout(w http.ResponseWriter, r *http.Request, team uuid.UUID, person *uuid.UUID) {
+	if !h.mayRead(r, team, memory.About) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	a, ok := asks(w, r)
+	if !ok {
+		return
+	}
+	rows, err := h.reads.ListAboutMemories(r.Context(), db.ListAboutMemoriesParams{
+		TeamID: team, PersonID: person, Statuses: a.statuses, Q: a.q, PageSize: a.limit + 1,
+		UseCursor: a.after != nil, AfterCreatedAt: a.after.at(), AfterID: a.after.id(),
+	})
+	if err != nil {
+		api.Fail(w, h.logger, api.Caller(r), "failed to list what is known of people", err)
+		return
+	}
+	today := memory.Today(h.now())
+	out, err := api.MapPage(rows, a.limit,
+		func(m db.ListAboutMemoriesRow) any { return cursor{CreatedAt: m.Memory.CreatedAt, ID: m.Memory.ID} },
+		func(m db.ListAboutMemoriesRow) view { return aboutView(m, today.Time) })
+	if err != nil {
+		api.Fail(w, h.logger, api.Caller(r), "failed to page what is known of people", err)
+		return
+	}
+	api.WriteJSON(w, h.logger, http.StatusOK, out)
 }
 
 func (h *handler) listMine(w http.ResponseWriter, r *http.Request) {
@@ -135,43 +197,22 @@ func (h *handler) listMine(w http.ResponseWriter, r *http.Request) {
 
 func (h *handler) page(w http.ResponseWriter, r *http.Request, team uuid.UUID, o memory.Owner) {
 	u := api.Caller(r)
-	asked, ok := api.OneOf(w, r, "status", statuses)
+	a, ok := asks(w, r)
 	if !ok {
 		return
 	}
-	if len(asked) == 0 {
-		asked = []string{memory.Active}
-	}
-	limit, ok := api.Limit(w, r)
-	if !ok {
-		return
-	}
-	q, ok := api.Query(w, r)
-	if !ok {
-		return
-	}
-	agent, session, user := o.IDs()
-	p := db.ListMemoriesParams{
-		TeamID: team, Scope: string(o.Scope), AgentID: agent, SessionID: session, UserID: user,
-		Statuses: asked, PageSize: limit + 1,
-	}
-	if q != "" {
-		p.Q = &q
-	}
-	if raw := r.URL.Query().Get("cursor"); raw != "" {
-		var c cursor
-		if !api.DecodeCursor(w, raw, &c) {
-			return
-		}
-		p.UseCursor, p.AfterCreatedAt, p.AfterID = true, c.CreatedAt, c.ID
-	}
-	rows, err := h.reads.ListMemories(r.Context(), p)
+	agent, session, user, person := o.IDs()
+	rows, err := h.reads.ListMemories(r.Context(), db.ListMemoriesParams{
+		TeamID: team, Scope: string(o.Scope), AgentID: agent, SessionID: session, UserID: user, PersonID: person,
+		Statuses: a.statuses, Q: a.q, PageSize: a.limit + 1,
+		UseCursor: a.after != nil, AfterCreatedAt: a.after.at(), AfterID: a.after.id(),
+	})
 	if err != nil {
 		api.Fail(w, h.logger, u, "failed to list memories", err)
 		return
 	}
 	today := memory.Today(h.now())
-	out, err := api.MapPage(rows, limit,
+	out, err := api.MapPage(rows, a.limit,
 		func(m db.Memory) any { return cursor{CreatedAt: m.CreatedAt, ID: m.ID} },
 		func(m db.Memory) view { return viewOf(m, today.Time) })
 	if err != nil {
@@ -184,6 +225,55 @@ func (h *handler) page(w http.ResponseWriter, r *http.Request, team uuid.UUID, o
 type cursor struct {
 	CreatedAt time.Time `json:"created_at"`
 	ID        uuid.UUID `json:"id"`
+}
+
+// at and id are the zero of each with no cursor, which a list then ignores.
+func (c *cursor) at() time.Time {
+	if c == nil {
+		return time.Time{}
+	}
+	return c.CreatedAt
+}
+
+func (c *cursor) id() uuid.UUID {
+	if c == nil {
+		return uuid.Nil
+	}
+	return c.ID
+}
+
+// asked is what every list of memories is asked with.
+type asked struct {
+	statuses []string
+	q        *string
+	limit    int32
+	after    *cursor
+}
+
+func asks(w http.ResponseWriter, r *http.Request) (asked, bool) {
+	var a asked
+	var ok bool
+	if a.statuses, ok = api.OneOf(w, r, "status", statuses); !ok {
+		return a, false
+	}
+	if len(a.statuses) == 0 {
+		a.statuses = []string{memory.Active}
+	}
+	if a.limit, ok = api.Limit(w, r); !ok {
+		return a, false
+	}
+	q, ok := api.Query(w, r)
+	if !ok {
+		return a, false
+	}
+	if q != "" {
+		a.q = &q
+	}
+	if raw := r.URL.Query().Get("cursor"); raw != "" {
+		a.after = &cursor{}
+		return a, api.DecodeCursor(w, raw, a.after)
+	}
+	return a, true
 }
 
 func (h *handler) add(w http.ResponseWriter, r *http.Request) {
@@ -470,10 +560,14 @@ func ownerFromQuery(w http.ResponseWriter, r *http.Request) (memory.Owner, bool)
 func ownerOf(w http.ResponseWriter, req addRequest) (memory.Owner, bool) {
 	scope, ok := memory.ParseScope(req.Scope)
 	if !ok || scope == memory.User {
-		http.Error(w, "scope must be team, agent or conversation; a person's own memory is under /me/memories", http.StatusBadRequest)
+		http.Error(w, "scope must be team, agent, conversation or about; a person's own memory is under /me/memories", http.StatusBadRequest)
 		return memory.Owner{}, false
 	}
 	o := memory.Owner{Scope: scope}
+	if (scope == memory.About) != (req.PersonID != nil) {
+		http.Error(w, "what is known of someone names person_id, and no other memory does", http.StatusBadRequest)
+		return memory.Owner{}, false
+	}
 	switch scope {
 	case memory.Agent:
 		if req.AgentID == nil || req.SessionID != nil {
@@ -487,6 +581,12 @@ func ownerOf(w http.ResponseWriter, req addRequest) (memory.Owner, bool) {
 			return memory.Owner{}, false
 		}
 		o.SessionID = *req.SessionID
+	case memory.About:
+		if req.AgentID != nil || req.SessionID != nil {
+			http.Error(w, "what is known of someone names person_id, and no agent_id or session_id", http.StatusBadRequest)
+			return memory.Owner{}, false
+		}
+		o.PersonID = *req.PersonID
 	case memory.Team, memory.User:
 		fallthrough
 	default:
@@ -520,9 +620,21 @@ func dateOf(w http.ResponseWriter, raw *string) (*time.Time, bool) {
 	return &t, true
 }
 
+// aboutView is a memory of someone in a chat, with who and where that is, and
+// where it was learned.
+func aboutView(r db.ListAboutMemoriesRow, today time.Time) view {
+	v := viewOf(r.Memory, today)
+	v.About = &about{
+		Person: r.Person, Bot: r.IsBot, ChatID: r.ChatID, Chat: r.Chat,
+		ChannelID: r.ChannelID, Channel: r.Channel, Provider: r.Provider,
+		SaidBy: r.SaidBy, LearnedBy: r.LearnedBy, LearnedIn: r.LearnedIn,
+	}
+	return v
+}
+
 func viewOf(m db.Memory, today time.Time) view {
 	v := view{
-		ID: m.ID, Scope: m.Scope, AgentID: m.AgentID, SessionID: m.SessionID,
+		ID: m.ID, Scope: m.Scope, AgentID: m.AgentID, SessionID: m.SessionID, PersonID: m.PersonID,
 		Text: m.Text, Always: m.Always, Status: m.Status, Replaces: m.Replaces, Source: m.Source,
 		CreatedBy: m.CreatedBy, CreatedAt: m.CreatedAt, ChangedBy: m.ChangedBy, ChangedAt: m.ChangedAt, UsedAt: m.UsedAt,
 	}

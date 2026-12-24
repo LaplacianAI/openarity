@@ -42,7 +42,7 @@ func (q *Queries) AskPerson(ctx context.Context, arg AskPersonParams) error {
 }
 
 const chatPeople = `-- name: ChatPeople :many
-SELECT p.sender_ref, p.mention_ref, shown.name, coalesce(account_name(u.name, u.issuer, u.subject), '')::text AS account_name, p.title, p.is_bot,
+SELECT p.id, cs.user_id, learned.known, p.sender_ref, p.mention_ref, shown.name, coalesce(account_name(u.name, u.issuer, u.subject), '')::text AS account_name, p.title, p.is_bot,
        (p.wrote_at IS NOT NULL)::bool AS wrote, (cs.user_id IS NOT NULL)::bool AS let_in,
        (count(*) OVER ())::bigint AS total
 FROM chats c
@@ -50,11 +50,18 @@ JOIN chat_people p ON p.chat_id = c.id
 LEFT JOIN channel_senders cs ON cs.channel_id = c.channel_id AND cs.sender_ref = p.sender_ref
 LEFT JOIN users u ON u.id = cs.user_id
 CROSS JOIN LATERAL (SELECT coalesce(name_of(p.name, p.sender_ref), account_name(u.name, u.issuer, u.subject), '')::text AS name) shown
+CROSS JOIN LATERAL (
+    SELECT coalesce(array_agg(m.text ORDER BY m.created_at DESC, m.id DESC), '{}')::text[] AS known
+    FROM memories m
+    WHERE m.person_id = p.id AND m.status = 'active'
+      AND (m.valid_until IS NULL OR m.valid_until >= (now() AT TIME ZONE 'UTC')::date)
+      AND NOT EXISTS (SELECT 1 FROM team_settings ts WHERE ts.team_id = c.team_id AND NOT ts.memory)
+) learned
 WHERE c.channel_id = $1::uuid AND c.provider_ref = $2::text
   AND p.left_at IS NULL AND shown.name <> ''
   AND NOT EXISTS (SELECT 1 FROM bots b WHERE b.channel_id = c.channel_id
                                          AND lower(b.bot_ref) IN (lower(p.sender_ref), lower(p.mention_ref)))
-ORDER BY (cs.user_id IS NOT NULL) DESC, (p.title <> '') DESC, lower(shown.name), p.sender_ref
+ORDER BY (cs.user_id IS NOT NULL) DESC, (p.title <> '' OR learned.known <> '{}') DESC, lower(shown.name), p.sender_ref
 LIMIT $3
 `
 
@@ -65,6 +72,9 @@ type ChatPeopleParams struct {
 }
 
 type ChatPeopleRow struct {
+	ID          uuid.UUID
+	UserID      *uuid.UUID
+	Known       []string
 	SenderRef   string
 	MentionRef  *string
 	Name        string
@@ -81,8 +91,8 @@ type ChatPeopleRow struct {
 // channel's own bots are left out, as their agents are
 // named instead. Those let in come first, as anyone may choose what a
 // stranger is called, then those something is known of, then by name, which
-// does not change with who spoke last. total is how many there are, past
-// max_rows too.
+// does not change with who spoke last. known is what agents here learned of
+// them, the newest first. total is how many there are, past max_rows too.
 func (q *Queries) ChatPeople(ctx context.Context, arg ChatPeopleParams) ([]ChatPeopleRow, error) {
 	rows, err := q.db.Query(ctx, chatPeople, arg.ChannelID, arg.Chat, arg.MaxRows)
 	if err != nil {
@@ -93,6 +103,9 @@ func (q *Queries) ChatPeople(ctx context.Context, arg ChatPeopleParams) ([]ChatP
 	for rows.Next() {
 		var i ChatPeopleRow
 		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			&i.Known,
 			&i.SenderRef,
 			&i.MentionRef,
 			&i.Name,

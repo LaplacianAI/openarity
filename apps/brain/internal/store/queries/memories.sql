@@ -1,9 +1,9 @@
 -- name: InsertMemory :one
 INSERT INTO memories (
-    team_id, scope, agent_id, session_id, user_id,
+    team_id, scope, agent_id, session_id, user_id, person_id,
     text, always, valid_until, replaces, source, from_run_id, created_by, changed_by
 ) VALUES (
-    sqlc.arg(team_id), sqlc.arg(scope), sqlc.narg(agent_id), sqlc.narg(session_id), sqlc.narg(user_id),
+    sqlc.arg(team_id), sqlc.arg(scope), sqlc.narg(agent_id), sqlc.narg(session_id), sqlc.narg(user_id), sqlc.narg(person_id),
     sqlc.arg(text), sqlc.arg(always), sqlc.narg(valid_until), sqlc.narg(replaces),
     sqlc.arg(source), sqlc.narg(from_run_id), sqlc.narg(created_by), sqlc.narg(created_by)
 )
@@ -53,6 +53,7 @@ WHERE team_id = sqlc.arg(team_id) AND scope = sqlc.arg(scope)
   AND agent_id IS NOT DISTINCT FROM sqlc.narg(agent_id)
   AND session_id IS NOT DISTINCT FROM sqlc.narg(session_id)
   AND user_id IS NOT DISTINCT FROM sqlc.narg(user_id)
+  AND person_id IS NOT DISTINCT FROM sqlc.narg(person_id)
   AND status = 'active'
   AND (valid_until IS NULL OR valid_until >= sqlc.arg(today)::date)
   AND id <> ALL(sqlc.arg(leaving)::uuid[]);
@@ -64,6 +65,7 @@ WHERE team_id = sqlc.arg(team_id) AND scope = sqlc.arg(scope)
   AND agent_id IS NOT DISTINCT FROM sqlc.narg(agent_id)
   AND session_id IS NOT DISTINCT FROM sqlc.narg(session_id)
   AND user_id IS NOT DISTINCT FROM sqlc.narg(user_id)
+  AND person_id IS NOT DISTINCT FROM sqlc.narg(person_id)
   AND status = ANY(sqlc.arg(statuses)::text[])
   AND (sqlc.narg(q)::text IS NULL OR strpos(lower(text), lower(sqlc.narg(q)::text)) > 0)
   AND (NOT sqlc.arg(use_cursor)::bool
@@ -129,6 +131,57 @@ WHERE m.team_id = sqlc.arg(team_id) AND m.status = 'active' AND NOT m.always
   AND ((m.scope = 'conversation' AND m.session_id = sqlc.narg(session_id))
     OR (m.scope = 'user'         AND m.user_id    = sqlc.narg(user_id)));
 
+-- name: ListChatSearchMemories :many
+-- What a run may search of what is known of those in its chat now, and of
+-- whom: no other chat's, and nobody's who left.
+SELECT m.id, shown.name, m.text, e.embedding::real[] AS embedding
+FROM chats c
+JOIN chat_people p ON p.chat_id = c.id AND p.left_at IS NULL
+JOIN memories m ON m.person_id = p.id AND m.team_id = c.team_id
+JOIN memory_embeddings e ON e.memory_id = m.id
+LEFT JOIN channel_senders cs ON cs.channel_id = c.channel_id AND cs.sender_ref = p.sender_ref
+LEFT JOIN users u ON u.id = cs.user_id
+CROSS JOIN LATERAL (SELECT coalesce(name_of(p.name, p.sender_ref), account_name(u.name, u.issuer, u.subject), '')::text AS name) shown
+WHERE c.team_id = sqlc.arg(team_id) AND c.channel_id = sqlc.arg(channel_id) AND c.provider_ref = sqlc.arg(chat)::text
+  AND m.status = 'active' AND (m.valid_until IS NULL OR m.valid_until >= sqlc.arg(today)::date)
+  AND e.model = sqlc.arg(model);
+
+-- name: ListAboutMemories :many
+-- What is known of people in the team's chats, newest first: of everyone, or
+-- of the account one of them is, in each chat of its channel. With where it
+-- is known, who said or wrote it, and the agent and conversation it was
+-- learned in.
+SELECT sqlc.embed(m), shown.name AS person, p.is_bot, c.id AS chat_id, c.provider_ref AS chat,
+       ch.id AS channel_id, ch.name AS channel, ch.provider,
+       coalesce(account_name(w.name, w.issuer, w.subject), w.email, '')::text AS said_by,
+       r.agent_name AS learned_by, r.session_id AS learned_in
+FROM memories m
+JOIN chat_people p ON p.id = m.person_id
+JOIN chats c ON c.id = p.chat_id
+JOIN channels ch ON ch.id = c.channel_id
+LEFT JOIN channel_senders cs ON cs.channel_id = c.channel_id AND cs.sender_ref = p.sender_ref
+LEFT JOIN users u ON u.id = cs.user_id
+LEFT JOIN users w ON w.id = m.created_by
+LEFT JOIN runs r ON r.id = m.from_run_id
+CROSS JOIN LATERAL (SELECT coalesce(name_of(p.name, p.sender_ref), account_name(u.name, u.issuer, u.subject), '')::text AS name) shown
+WHERE m.team_id = sqlc.arg(team_id) AND m.scope = 'about'
+  AND (sqlc.narg(person_id)::uuid IS NULL OR (c.channel_id, p.sender_ref) IN (
+        SELECT k.channel_id, q.sender_ref FROM chat_people q JOIN chats k ON k.id = q.chat_id
+        WHERE q.id = sqlc.narg(person_id)::uuid AND k.team_id = sqlc.arg(team_id)))
+  AND m.status = ANY(sqlc.arg(statuses)::text[])
+  AND (sqlc.narg(q)::text IS NULL OR strpos(lower(m.text), lower(sqlc.narg(q)::text)) > 0)
+  AND (NOT sqlc.arg(use_cursor)::bool
+       OR (m.created_at, m.id) < (sqlc.arg(after_created_at)::timestamptz, sqlc.arg(after_id)::uuid))
+ORDER BY m.created_at DESC, m.id DESC
+LIMIT sqlc.arg(page_size);
+
+-- name: HoldChatPerson :one
+-- Someone in one of the team's chats, held so they are not deleted while a
+-- memory of them is written, and whether they left it.
+SELECT (p.left_at IS NOT NULL)::bool AS gone FROM chat_people p JOIN chats c ON c.id = p.chat_id
+WHERE p.id = sqlc.arg(id)::uuid AND c.team_id = sqlc.arg(team_id)::uuid
+FOR KEY SHARE OF p;
+
 -- name: TouchMemories :exec
 -- When memories were last put in a prompt, at most once a day each.
 UPDATE memories SET used_at = now()
@@ -150,7 +203,8 @@ FROM sessions WHERE team_id = sqlc.arg('team_id') AND id = sqlc.arg('id');
 -- fit its limits alone cannot both land past them.
 SELECT pg_advisory_xact_lock(hashtext('memories'), hashtext(
     sqlc.arg(team_id)::uuid::text || ':' || sqlc.arg(scope)::text || ':' ||
-    COALESCE(sqlc.narg(agent_id)::uuid::text, sqlc.narg(session_id)::uuid::text, sqlc.narg(user_id)::uuid::text, '')));
+    COALESCE(sqlc.narg(agent_id)::uuid::text, sqlc.narg(session_id)::uuid::text, sqlc.narg(user_id)::uuid::text,
+    sqlc.narg(person_id)::uuid::text, '')));
 
 -- name: GetMemoryEmbeddingFingerprint :one
 -- What a person's or a conversation's memory was last embedded from, so the
