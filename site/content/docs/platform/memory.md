@@ -192,12 +192,14 @@ know whom to ask.
 - **What happened once, health, family, pay, opinions of someone and ways to reach
   them are refused.** An email address and a phone number the brain refuses itself.
   Ten digits or more with only signs and spaces between them, or eight after a plus,
-  are taken for a phone number. Dates, times, a UTC offset, IP addresses and ids are
-  not counted, and three things are let through: a number in groups of three by
-  commas, an amount in groups of three (or lakhs and crores) beside its currency, and
-  the number of a ticket or an invoice in one unbroken run. The rest is the sorting
-  model's judgement, which can be wrong, so look at what is kept: `oa memory list
-  <team> --about Raj` lists it with who said it and where, and
+  are taken for a phone number. A date with its year, a time, a UTC offset, an id, and
+  an IP address that is a network, has a port or starts with 192.168 are not counted.
+  What passes is a number in groups of three by commas, an amount in groups of three
+  (or lakhs and crores) beside its currency, and a ticket's or an invoice's number in
+  one unbroken run; after a plus, only the first two, in whole thousands. Write a list
+  with commas: "2024, 2025, 2026" passes and "2024 2025 2026" does not. The rest is
+  the sorting model's judgement, which can be wrong, so look at what is kept:
+  `oa memory list <team> --about Raj` lists it with who said it and where, and
   `GET /teams/{id}/memories?scope=about` everyone's.
 - **What a person wrote stays:** an agent never changes or drops it. An agent's own
   lines it may update, or drop when told they are wrong.

@@ -132,16 +132,27 @@ func unlikeAWord(r rune) bool {
 // of it says what else it is (notPhone): a line refused can be put another way,
 // one kept tells everyone in the chat.
 var (
-	digitRun = regexp.MustCompile(`(?:\+[^\p{L}\d]{0,3})?\d(?:(?:,|[^\p{L}\d,;#\p{Sc}]+)?\d)*`)
+	digitRun = regexp.MustCompile(`(?:\+[^\p{L}\d\p{Sc}]{0,3})?\d(?:(?:,|[^\p{L}\d,;#\p{Sc}]+)?\d)*`)
+	// increment is the pluses of a name such as "C++", which start no number.
+	increment = regexp.MustCompile(`(\p{L})\+{2,}([^\d+]|$)`)
+	// spaced is hours with a dot set apart, which plain writes as one word.
+	spaced = regexp.MustCompile(`\b(` + dotted + `) - (` + dotted + `)\b`)
 
-	// named is a date, two of them, or days up to one; times; a time zone's
-	// offset; the address of a machine; or an id.
-	named = regexp.MustCompile(`(?i)^\D*(?:` +
-		`(?:` + day + `(?:\.(?:` + month + `\.)?|/` + month + `)?-)?` + date + `(?:[-/]` + date + `)?` +
-		`|` + clock + `(?:[-,/]` + clock + `)*|` + dotted + `-` + dotted +
-		`|` + octet + `(?:\.` + octet + `){3}(?:/\d{1,2}|:\d{1,5})?` +
-		`|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\D*$` +
-		`|^\(?(?:UTC|GMT)[+-](?:0?\d|1[0-4])\D*$`)
+	// named is what a word can be as a whole that is no part of a number.
+	named = []*regexp.Regexp{
+		// A date, two of them, or days up to one.
+		regexp.MustCompile(`^\D*(?:` + day + `(?:\.(?:` + month + `\.?)?|/` + month + `)?-)?` + date + `(?:[-/]` + date + `)?\D*$`),
+		// Times.
+		regexp.MustCompile(`^\D*` + clock + `(?:[-,/]` + clock + `)*\D*$`),
+		regexp.MustCompile(`^\D*` + dotted + `-` + dotted + `\D*$`),
+		// A time zone's offset.
+		regexp.MustCompile(`(?i)^\(?(?:UTC|GMT)[+-](?:0?\d|1[0-4])\D*$`),
+		// An IP address no phone number is written as: a network, one with its
+		// port, or a private one. Any other can be the end of "+41 79.123.45.67".
+		regexp.MustCompile(`^[^\d+]*(?:` + octet + `(?:\.` + octet + `){3}(?:/\d{1,2}|:\d{1,5})|192\.168\.` + octet + `\.` + octet + `)\D*$`),
+		// An id.
+		regexp.MustCompile(`(?i)^(?:.*[^0-9a-z])?[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\D*$`),
+	}
 
 	// amount is in groups of three, or of two and a last three as lakhs are, or
 	// a range of those; count is in groups of three by commas.
@@ -175,22 +186,23 @@ const (
 
 // holdsPhone is whether a text has a phone number in it.
 func holdsPhone(text string) bool {
-	text = strings.Join(slices.DeleteFunc(plain(text), named.MatchString), " ")
+	words := slices.DeleteFunc(plain(text), func(w string) bool {
+		return slices.ContainsFunc(named, func(r *regexp.Regexp) bool { return r.MatchString(w) })
+	})
+	text = increment.ReplaceAllString(strings.Join(words, " "), "$1$2")
 	for _, at := range digitRun.FindAllStringIndex(text, -1) {
 		run := text[at[0]:at[1]]
-		if plus := strings.Index(run, "+"); plus >= 0 && digitsIn(run[plus:]) >= 8 && !thousandsMore(run) {
-			return true
+		plus := strings.Index(run, "+")
+		if digitsIn(run) < 10 && (plus < 0 || digitsIn(run[plus:]) < 8) {
+			continue
 		}
-		if digitsIn(run) >= 10 && !notPhone(text[:at[0]], run, text[at[1]:]) {
+		// After a plus, only so many thousand more, as "+12,000,000" is.
+		number := strings.TrimPrefix(run, "+")
+		if !notPhone(text[:at[0]], number, text[at[1]:]) || number != run && !strings.HasSuffix(number, "000") {
 			return true
 		}
 	}
 	return false
-}
-
-// thousandsMore is whether a run is so many thousand more, as "+12,000,000" is.
-func thousandsMore(run string) bool {
-	return strings.HasSuffix(run, ",000") && count.MatchString(strings.TrimPrefix(run, "+"))
 }
 
 // notPhone is whether a run of digits is, as a whole, a count, an amount beside
@@ -204,7 +216,7 @@ func notPhone(before, run, after string) bool {
 // plain is a text's words, with one way to write a digit and a dash, and
 // without what shows as nothing.
 func plain(text string) []string {
-	return strings.Fields(strings.Map(func(r rune) rune {
+	text = strings.Map(func(r rune) rune {
 		switch {
 		case unicode.In(r, unicode.Cf, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point):
 			return -1
@@ -214,7 +226,8 @@ func plain(text string) []string {
 			return digitOf(r)
 		}
 		return r
-	}, norm.NFKC.String(text)))
+	}, norm.NFKC.String(text))
+	return strings.Fields(spaced.ReplaceAllString(strings.Join(strings.Fields(text), " "), "$1-$2"))
 }
 
 // digitOf is a digit of another script as ours: each script has its ten in a
