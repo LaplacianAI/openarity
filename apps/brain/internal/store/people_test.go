@@ -356,7 +356,7 @@ func explain(t *testing.T, s *Store, query string, args ...any) string {
 		if _, err := tx.Exec(t.Context(), `SET LOCAL enable_seqscan = off`); err != nil {
 			return err
 		}
-		rows, err := tx.Query(t.Context(), "EXPLAIN "+query, args...)
+		rows, err := tx.Query(t.Context(), "EXPLAIN (VERBOSE) "+query, args...)
 		if err != nil {
 			return err
 		}

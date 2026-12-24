@@ -105,20 +105,23 @@ FROM run_feedback WHERE run_id = $1;
 -- name: GetRunFinishedSeq :one
 SELECT session_seq FROM run_events WHERE run_id = $1 AND kind = 'finished';
 
--- What people said in a session before a point, newest first, with how
--- their mentions are shown to a model.
+-- What people said in a session before a point, newest first, each by the
+-- name the conversation view has for them, with how their mentions are shown
+-- to a model.
 -- name: ListMessagesBefore :many
-SELECT sender_name, text, mentions, user_id, session_seq FROM messages
-WHERE session_id = sqlc.arg(session_id) AND NOT answer AND session_seq < sqlc.arg(before)::bigint
-ORDER BY session_seq DESC
+SELECT speaker_name(m.sender_name, u.name, u.issuer, u.subject)::text AS sender_name, m.text, m.mentions, m.user_id, m.session_seq
+FROM messages m LEFT JOIN users u ON u.id = m.user_id
+WHERE m.session_id = sqlc.arg(session_id) AND NOT m.answer AND m.session_seq < sqlc.arg(before)::bigint
+ORDER BY m.session_seq DESC
 LIMIT sqlc.arg(page_size);
 
--- What people said in a session after a point, oldest first, with how
--- their mentions are shown to a model.
+-- What people said in a session after a point, oldest first, named as
+-- ListMessagesBefore names them, with how their mentions are shown to a model.
 -- name: ListMessagesAfter :many
-SELECT sender_name, text, mentions, user_id, session_seq FROM messages
-WHERE session_id = sqlc.arg(session_id) AND NOT answer AND session_seq > sqlc.arg(after)::bigint
-ORDER BY session_seq
+SELECT speaker_name(m.sender_name, u.name, u.issuer, u.subject)::text AS sender_name, m.text, m.mentions, m.user_id, m.session_seq
+FROM messages m LEFT JOIN users u ON u.id = m.user_id
+WHERE m.session_id = sqlc.arg(session_id) AND NOT m.answer AND m.session_seq > sqlc.arg(after)::bigint
+ORDER BY m.session_seq
 LIMIT sqlc.arg(page_size);
 
 -- Every run of a tree, the root first, with whether its agent is one the

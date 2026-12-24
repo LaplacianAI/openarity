@@ -9,7 +9,11 @@ import "github.com/LaplacianAI/openarity/apps/brain/internal/mention"
 func kept(m Delivery) mention.Mentions {
 	named := make([]mention.Named, 0, len(m.Mentions))
 	for _, x := range m.Mentions {
-		named = append(named, mention.Named{Token: x.Token, Name: CleanName(x.DisplayName), Handle: x.Handle, Self: x.IsUs})
+		n := mention.Named{Token: x.Token, Name: CleanName(x.DisplayName), Handle: x.Handle, Self: x.IsUs, At: x.At, Person: x.Person}
+		if x.Agent != "" {
+			n.Name, n.Bot, n.Self, n.Person = CleanName(x.Agent), x.Bot, false, false
+		}
+		named = append(named, n)
 	}
 	return mention.Keep(m.Text, named)
 }

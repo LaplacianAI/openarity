@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/mention"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 	"github.com/LaplacianAI/openarity/sdk/agent"
 )
@@ -36,6 +37,12 @@ func (e *Executor) conversation(ctx context.Context, row db.Run, takers takerSou
 	if err != nil {
 		return "", err
 	}
+	var from db.MessageSpeakerRow
+	if row.MessageID != nil {
+		if from, err = e.store.MessageSpeaker(ctx, *row.MessageID); err != nil {
+			return "", fmt.Errorf("reading who wrote what run %s answers: %w", row.ID, err)
+		}
+	}
 	// A bot may have a word wherever its runs are its own (BotID), and the
 	// team's app posts nothing. A run from before runs named their bot is a
 	// channel's by its reply.
@@ -45,13 +52,19 @@ func (e *Executor) conversation(ctx context.Context, row db.Run, takers takerSou
 		if err != nil {
 			return "", fmt.Errorf("reading what run %s's channel is called: %w", row.ID, err)
 		}
+		// Slack keeps no such word, and its mention of the agent's own bot
+		// reads as the agent's name, which nothing else tells the run is its.
+		if word == "" && row.BotID != nil {
+			word = mention.Called(from.Mentions, *row.BotID)
+		}
 		called = calledBy(word)
 	}
 	list, err := takers.news(ctx, earlier)
 	if err != nil {
 		e.logger.WarnContext(ctx, "who can take work could not be read; the run is not told", "run", row.ID, "err", err)
 	}
-	if said == "" && list == "" {
+	speaker := speakerOf(from)
+	if said == "" && list == "" && speaker == "" {
 		return called + row.Input, nil
 	}
 	if said != "" {
@@ -60,7 +73,18 @@ func (e *Executor) conversation(ctx context.Context, row db.Run, takers takerSou
 	if list != "" {
 		list = "\n\n" + list
 	}
-	return called + said + "The new message:\n\n" + row.Input + list, nil
+	return called + said + "The new message" + speaker + ":\n\n" + row.Input + list, nil
+}
+
+// speakerOf is who wrote the message a run answers, as its heading ends,
+// where several people write: by the name the list of who is here has, so an
+// agent that asked someone knows it was they who answered. "" where it goes
+// without saying (a direct chat) or nobody did (a schedule, a hand-over).
+func speakerOf(from db.MessageSpeakerRow) string {
+	if !from.Shared {
+		return ""
+	}
+	return ", from " + from.Speaker()
 }
 
 // calledBy tells a run the word its channel answers to. Without it a model

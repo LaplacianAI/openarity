@@ -49,6 +49,8 @@ type Runs interface {
 	CreateChannelRun(ctx context.Context, arg db.CreateChannelRunParams) (db.Run, error)
 	BuilderCanRun(ctx context.Context, teamID uuid.UUID) (bool, error)
 	MarkMessageAsks(ctx context.Context, arg db.MarkMessageAsksParams) error
+	// MessageSpeaker is who wrote a stored message, as a run is told it.
+	MessageSpeaker(ctx context.Context, messageID uuid.UUID) (db.MessageSpeakerRow, error)
 	GetStoredMessage(ctx context.Context, arg db.GetStoredMessageParams) (db.GetStoredMessageRow, error)
 	MessageAsksAnswerer(ctx context.Context, arg db.MessageAsksAnswererParams) (bool, error)
 	MarkMessageAnswer(ctx context.Context, id uuid.UUID) error

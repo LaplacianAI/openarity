@@ -27,6 +27,12 @@ type Senders interface {
 	IsChannelBot(ctx context.Context, arg db.IsChannelBotParams) (bool, error)
 	// SeeChatPerson records that someone wrote in a chat, so they are in it.
 	SeeChatPerson(ctx context.Context, arg db.SeeChatPersonParams) error
+	// NamesInChat is who accounts are, for a message whose platform names
+	// none of them.
+	NamesInChat(ctx context.Context, arg db.NamesInChatParams) ([]db.NamesInChatRow, error)
+	// HandoverAgentNames is the team's agents, to tell a person of an agent's
+	// name apart.
+	HandoverAgentNames(ctx context.Context, teamID uuid.UUID) ([]db.HandoverAgentNamesRow, error)
 	// SpendAsk is how many asks the message is the first after: one
 	// for each time an agent asked its author in the thread and had no answer
 	// (Receiver.wasAsked).
@@ -76,21 +82,22 @@ func ResolveSender(
 // displayNameMax characters, so it never ends in a space, or in a joiner
 // left with nothing to join. Blank is asked last, as the cut can leave only
 // what shows as nothing: such a name is empty, so a caller's word for nobody
-// is used.
+// is used. So is a name whose email address the cut would leave part of,
+// which nothing after could tell for one.
 //
 // Other characters that show as nothing, such as a zero-width space, stay
 // inside a name. They add no way to pose as someone: a sender is told apart
 // by their ref, not their name, and anyone can already take any name by
 // writing it plainly.
 func CleanName(raw string) string {
-	cleaned := db.Name(strings.Map(func(r rune) rune {
+	whole := db.Name(strings.Map(func(r rune) rune {
 		if r == utf8.RuneError {
 			return ' '
 		}
 		return r
 	}, raw))
-	cleaned = db.CutName(cleaned, displayNameMax)
-	if db.Blank(cleaned) {
+	cleaned := db.CutName(whole, displayNameMax)
+	if db.Blank(cleaned) || db.HoldsEmail(whole) && !db.HoldsEmail(cleaned) {
 		return ""
 	}
 	return cleaned

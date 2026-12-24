@@ -79,8 +79,10 @@ type inboxStore struct {
 	// rivals is how many choice inserts in a row lose the race outright.
 	rivals int
 
-	stored   map[string]db.InsertMessageParams
-	ids      map[string]uuid.UUID
+	stored map[string]db.InsertMessageParams
+	ids    map[string]uuid.UUID
+	// agents is the team's agents' names.
+	agents   []string
 	sessions map[string]db.Session
 
 	attachments   []db.CreateAttachmentParams
@@ -315,6 +317,16 @@ func (f *inboxStore) CreateChannelRun(_ context.Context, arg db.CreateChannelRun
 		f.runBot[arg.ID] = *arg.BotID
 	}
 	return db.Run{ID: arg.ID, SessionID: arg.SessionID, MessageID: arg.MessageID, Hub: true, ReplyToChannel: true}, nil
+}
+
+// MessageSpeaker is the name a message was stored with, and the team's agents.
+func (f *inboxStore) MessageSpeaker(_ context.Context, id uuid.UUID) (db.MessageSpeakerRow, error) {
+	for i, m := range f.stored {
+		if f.ids[i] == id {
+			return db.MessageSpeakerRow{Name: m.SenderName, Shared: true, Agents: f.agents}, nil
+		}
+	}
+	return db.MessageSpeakerRow{}, pgx.ErrNoRows
 }
 
 // MarkMessageAsks records the message as asking the agent of the run's
