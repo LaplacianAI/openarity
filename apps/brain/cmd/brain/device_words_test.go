@@ -537,11 +537,16 @@ func TestOfTwoToldToStopTheSecondBeginsNothing(t *testing.T) {
 func (w *handWorld) chainWithout(t *testing.T) (run uuid.UUID) {
 	t.Helper()
 	run = w.ledgerRun(t, "queued")
+	w.beginsAChain(t, run)
+	return run
+}
+
+func (w *handWorld) beginsAChain(t *testing.T, run uuid.UUID) {
+	t.Helper()
 	chain := uuid.New()
 	w.exec(t, `INSERT INTO chains (id, team_id, session_id, started_by_run, max_handovers, token_budget) VALUES ($1, $2, $3, $4, 5, 1000)`,
 		chain, w.team, w.session, run)
 	w.exec(t, `UPDATE runs SET chain_id = $2, chain_hop = 0 WHERE id = $1`, run, chain)
-	return run
 }
 
 // Two agents are at work in one chat, each on something of its own, though Scout
@@ -628,6 +633,50 @@ func TestAStopThatDidNotGetThroughStopsTheChainWhenSentAgain(t *testing.T) {
 	w.chainAtWork(t)
 	if w.stop(t, w.store.Store) {
 		t.Error("sent once more, it stopped a chain begun since")
+	}
+}
+
+// So it does when another agent has begun something since: that is the newest
+// chain of the chat, and not what the stop was for. A new stop is for that one,
+// and so is the same one to the other agent, whose bot got it too.
+func TestAStopSentAgainIsForTheChainItWasTakenFor(t *testing.T) {
+	type told struct{ who, id, stopped string }
+	for text, c := range map[string]struct {
+		called []string
+		then   [][]told
+	}{
+		"Scout, stop": {[]string{"Scout"}, [][]told{
+			{{"Scout", "stop-1", "its own"}, {"Scout", "stop-1", "its own"}},
+		}},
+		"stop": {nil, [][]told{
+			{{"Scout", "stop-1", "its own"}, {"Scout", "stop-1", "its own"}},
+			{{"Scout", "stop-2", "the one since"}, {"Scout", "stop-1", "its own, the one since"}},
+			{{"Ledger", "stop-1", "the one since"}, {"Scout", "stop-1", "its own, the one since"}},
+		}},
+	} {
+		for _, then := range c.then {
+			w := newHandWorld(t, "group", true)
+			w.exec(t, `INSERT INTO team_members (team_id, user_id, role) VALUES ($1, $2, 'admin') ON CONFLICT DO NOTHING`, w.team, w.user)
+			w.beginsAChain(t, w.run)
+			w.tellsBot(t, w.scoutBot, w.scout, "stop-1", text, ended{}, c.called...)
+			since := w.chainWithout(t)
+			for _, m := range then {
+				bot, agent := w.scoutBot, w.scout
+				if m.who == "Ledger" {
+					bot, agent = w.bot, w.agent
+				}
+				w.tellsBot(t, bot, agent, m.id, text, w.store.Store, c.called...)
+				var stopped string
+				if err := w.raw.QueryRow(t.Context(), `
+					SELECT coalesce(string_agg(CASE WHEN started_by_run = $1 THEN 'the one since' ELSE 'its own' END, ', ' ORDER BY created_at), 'none')
+					FROM chains WHERE stopped_at IS NOT NULL`, since).Scan(&stopped); err != nil {
+					t.Fatal(err)
+				}
+				if stopped != m.stopped {
+					t.Errorf("%q, %s to %s: stopped are %s, want %s", text, m.id, m.who, stopped, m.stopped)
+				}
+			}
+		}
 	}
 }
 

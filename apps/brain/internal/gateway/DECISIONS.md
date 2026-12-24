@@ -798,7 +798,10 @@ every channel has.
   "Research, stop" stopped what Coder had handed on. It is stopped where the one
   named has nothing at work, as "stop" with no name is said by someone who sees
   it going on. With nothing at work it begins nothing: "Coder and Helper, stop"
-  may find all of it stopped by the time Helper is told.
+  may find all of it stopped by the time Helper is told. Which chain it is for is
+  decided once: sent again, as after a brain that ended part-way, it is the one
+  it was taken for. Looked for anew it was the chat's newest, which Coder may
+  have begun since, and Research went on.
 - **The same answer again is theirs wherever they gave it first.** A yes on the
   dashboard and then one on the computer is one yes, and the computer gets what
   follows. Another answer, or someone else's, is still refused with 409.

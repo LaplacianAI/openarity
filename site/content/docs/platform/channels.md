@@ -231,6 +231,8 @@ was in the last five minutes. "To staging" answers the agent that asked where
 to deploy. After that it goes to one whose question still waits for the person.
 With neither, the bot without a word hears it. "Coder, stop" and nothing else
 stops what Coder is at work on, with the whole chain of hand-overs it is in.
+Where Coder is at work on nothing, it stops the chain at work in the chat,
+whoever has it.
 
 ### Linking a computer
 

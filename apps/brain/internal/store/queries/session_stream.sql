@@ -109,14 +109,6 @@ SELECT (
     )
 )::bool AS asked;
 
--- Whether a run of a chain took a message: for a "stop", that this chain is
--- the one it was sent to (RecordTaken).
--- name: ChainTookMessage :one
-SELECT EXISTS (
-    SELECT 1 FROM message_asks a JOIN runs r ON r.id = a.consumed_by
-    WHERE a.message_id = sqlc.arg('message_id')::uuid AND r.chain_id = sqlc.arg('chain_id')::uuid
-)::bool AS took;
-
 -- What whoever a message is to was at work on when it was said, and that goes
 -- on still, for a "stop": the chain their run is in, or NULL for a run with
 -- none; where they are done, a chain they did a part of. The newest of these,

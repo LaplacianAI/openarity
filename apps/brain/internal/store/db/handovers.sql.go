@@ -15,6 +15,11 @@ import (
 const activeSessionChain = `-- name: ActiveSessionChain :one
 SELECT c.id, c.team_id, c.session_id, c.started_by_run, c.max_handovers, c.token_budget, c.stopped_at, c.stopped_by, c.limit_said_at, c.created_at FROM chains c
 WHERE c.session_id = $1::uuid
+  AND ($2::uuid IS NULL OR EXISTS (
+        SELECT 1 FROM message_asks a JOIN runs r ON r.id = a.consumed_by
+        WHERE a.message_id = $2::uuid AND r.chain_id = c.id
+          AND a.transcript = agent_transcript($1::uuid, $3::uuid,
+                                              false, $4::bool)))
   AND ((c.stopped_at IS NULL
         AND (EXISTS (SELECT 1 FROM runs r WHERE r.chain_id = c.id AND r.parent_run_id IS NULL
                                             AND r.status IN ('queued', 'running', 'waiting'))
@@ -27,13 +32,27 @@ ORDER BY c.created_at DESC
 LIMIT 1
 `
 
+type ActiveSessionChainParams struct {
+	SessionID uuid.UUID
+	Taken     *uuid.UUID
+	AgentID   *uuid.UUID
+	Builder   bool
+}
+
 // The chain a conversation has at work: its newest one with a run still
 // going or a hand-over still to deliver, for its chain line and a Stop in
 // the chat. A stopped chain counts while a run of it was never asked to
 // stop (a stop whose cancels failed part way): a stop sent again finishes
-// what the first began.
-func (q *Queries) ActiveSessionChain(ctx context.Context, sessionID uuid.UUID) (Chain, error) {
-	row := q.db.QueryRow(ctx, activeSessionChain, sessionID)
+// what the first began. Given that stop's message, it is the chain whoever
+// answers it on this delivery took it for (RecordTaken), and no other: one
+// begun since is newer, and not what the stop was for.
+func (q *Queries) ActiveSessionChain(ctx context.Context, arg ActiveSessionChainParams) (Chain, error) {
+	row := q.db.QueryRow(ctx, activeSessionChain,
+		arg.SessionID,
+		arg.Taken,
+		arg.AgentID,
+		arg.Builder,
+	)
 	var i Chain
 	err := row.Scan(
 		&i.ID,

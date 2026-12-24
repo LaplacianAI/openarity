@@ -251,27 +251,6 @@ func (q *Queries) CatchUp(ctx context.Context, arg CatchUpParams) ([]CatchUpRow,
 	return items, nil
 }
 
-const chainTookMessage = `-- name: ChainTookMessage :one
-SELECT EXISTS (
-    SELECT 1 FROM message_asks a JOIN runs r ON r.id = a.consumed_by
-    WHERE a.message_id = $1::uuid AND r.chain_id = $2::uuid
-)::bool AS took
-`
-
-type ChainTookMessageParams struct {
-	MessageID uuid.UUID
-	ChainID   uuid.UUID
-}
-
-// Whether a run of a chain took a message: for a "stop", that this chain is
-// the one it was sent to (RecordTaken).
-func (q *Queries) ChainTookMessage(ctx context.Context, arg ChainTookMessageParams) (bool, error) {
-	row := q.db.QueryRow(ctx, chainTookMessage, arg.MessageID, arg.ChainID)
-	var took bool
-	err := row.Scan(&took)
-	return took, err
-}
-
 const consumeMessages = `-- name: ConsumeMessages :execrows
 WITH me AS (
     SELECT r.session_id, run_steer_key(root.transcript, root.id) AS reads

@@ -8057,7 +8057,8 @@ type ClientInterface interface {
 	// An agent that works for another in the background asks for a yes in
 	// its own time, in a `custom` event named `approval_prompted`, while the
 	// other goes on. The stream ends when such waits are all that is left,
-	// and the person was asked about each.
+	// and the person was asked about each. A call made beside one that waits
+	// may end later: what came of it is told with what follows the answer.
 	//
 	// A stream may begin in the middle of a run, whose first event said
 	// whose it is. So where any run was at work, `custom` named `at_work`
@@ -8110,7 +8111,8 @@ type ClientInterface interface {
 	// An agent that works for another in the background asks for a yes in
 	// its own time, in a `custom` event named `approval_prompted`, while the
 	// other goes on. The stream ends when such waits are all that is left,
-	// and the person was asked about each.
+	// and the person was asked about each. A call made beside one that waits
+	// may end later: what came of it is told with what follows the answer.
 	//
 	// A stream may begin in the middle of a run, whose first event said
 	// whose it is. So where any run was at work, `custom` named `at_work`
@@ -11468,7 +11470,8 @@ func (c *Client) StreamDeviceEvents(ctx context.Context, params *StreamDeviceEve
 // An agent that works for another in the background asks for a yes in
 // its own time, in a `custom` event named `approval_prompted`, while the
 // other goes on. The stream ends when such waits are all that is left,
-// and the person was asked about each.
+// and the person was asked about each. A call made beside one that waits
+// may end later: what came of it is told with what follows the answer.
 //
 // A stream may begin in the middle of a run, whose first event said
 // whose it is. So where any run was at work, `custom` named `at_work`
@@ -11531,7 +11534,8 @@ func (c *Client) SayOnDeviceWithBody(ctx context.Context, contentType string, bo
 // An agent that works for another in the background asks for a yes in
 // its own time, in a `custom` event named `approval_prompted`, while the
 // other goes on. The stream ends when such waits are all that is left,
-// and the person was asked about each.
+// and the person was asked about each. A call made beside one that waits
+// may end later: what came of it is told with what follows the answer.
 //
 // A stream may begin in the middle of a run, whose first event said
 // whose it is. So where any run was at work, `custom` named `at_work`
@@ -25090,7 +25094,8 @@ type ClientWithResponsesInterface interface {
 	// An agent that works for another in the background asks for a yes in
 	// its own time, in a `custom` event named `approval_prompted`, while the
 	// other goes on. The stream ends when such waits are all that is left,
-	// and the person was asked about each.
+	// and the person was asked about each. A call made beside one that waits
+	// may end later: what came of it is told with what follows the answer.
 	//
 	// A stream may begin in the middle of a run, whose first event said
 	// whose it is. So where any run was at work, `custom` named `at_work`
@@ -25143,7 +25148,8 @@ type ClientWithResponsesInterface interface {
 	// An agent that works for another in the background asks for a yes in
 	// its own time, in a `custom` event named `approval_prompted`, while the
 	// other goes on. The stream ends when such waits are all that is left,
-	// and the person was asked about each.
+	// and the person was asked about each. A call made beside one that waits
+	// may end later: what came of it is told with what follows the answer.
 	//
 	// A stream may begin in the middle of a run, whose first event said
 	// whose it is. So where any run was at work, `custom` named `at_work`
@@ -35985,7 +35991,8 @@ func (c *ClientWithResponses) StreamDeviceEventsWithResponse(ctx context.Context
 // An agent that works for another in the background asks for a yes in
 // its own time, in a `custom` event named `approval_prompted`, while the
 // other goes on. The stream ends when such waits are all that is left,
-// and the person was asked about each.
+// and the person was asked about each. A call made beside one that waits
+// may end later: what came of it is told with what follows the answer.
 //
 // A stream may begin in the middle of a run, whose first event said
 // whose it is. So where any run was at work, `custom` named `at_work`
@@ -36044,7 +36051,8 @@ func (c *ClientWithResponses) SayOnDeviceWithBodyWithResponse(ctx context.Contex
 // An agent that works for another in the background asks for a yes in
 // its own time, in a `custom` event named `approval_prompted`, while the
 // other goes on. The stream ends when such waits are all that is left,
-// and the person was asked about each.
+// and the person was asked about each. A call made beside one that waits
+// may end later: what came of it is told with what follows the answer.
 //
 // A stream may begin in the middle of a run, whose first event said
 // whose it is. So where any run was at work, `custom` named `at_work`

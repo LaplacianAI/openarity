@@ -233,8 +233,9 @@ computer it was said on.
 
 A name and "stop" (`spokenStop`) is for what whoever it goes to is at work on,
 else for the chain at work in the chat (`toStop`). With nothing at work it
-begins nothing, and sent again it stops nothing that began since it was said
-(`AtWorkWhenSaid`).
+begins nothing. Sent again it is for the chain it was taken for
+(`ActiveSessionChain`, given the message), else for what was at work when it was
+said (`AtWorkWhenSaid`), and never for what began since.
 
 Whether a chat is posted to or read is one rule, `read_live` in SQL and
 `db.ReadLive` in Go. A query that asks whether a provider is `'dashboard'`

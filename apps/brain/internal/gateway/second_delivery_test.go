@@ -2,9 +2,12 @@ package gateway
 
 import (
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/google/uuid"
+
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
 // botsOf is one channel seen through two of its bots, each speaking for an
@@ -304,6 +307,63 @@ func TestAStopSaidAgainIsForWhatWasAtWorkWhenItWasSaid(t *testing.T) {
 		if _, err := inboxFor(store).DeliverOne(t.Context(), a, stop); !errors.Is(err, store.whenSaidErr) {
 			t.Errorf("%s, with a store that fails: %v, want it told", id, err)
 		}
+	}
+	store.whenSaidErr = nil
+	stop.ExternalID = "m-3"
+	store.chains = map[uuid.UUID]db.Chain{store.calls[0].SessionID: {ID: uuid.New()}}
+	if _, err := inboxFor(store).DeliverOne(t.Context(), a, stop); err != nil {
+		t.Fatal(err)
+	}
+	store.takenErr = errors.New("the database went away again")
+	for _, id := range []string{"m-3", "m-4"} {
+		stop.ExternalID = id
+		if _, err := inboxFor(store).DeliverOne(t.Context(), a, stop); !errors.Is(err, store.takenErr) {
+			t.Errorf("%s, with a store that fails: %v, want it told", id, err)
+		}
+	}
+}
+
+// A "stop" that did not get through is sent again. It is for the chain it was
+// taken for, though another agent has begun a newer one since, and for none
+// once that one is over. Another bot that gets the same typed message has a
+// stop of its own.
+func TestAStopSentAgainIsForTheChainItWasTakenFor(t *testing.T) {
+	t.Parallel()
+
+	first, newer := uuid.New(), uuid.New()
+	for name, called := range map[string][]string{"said to one": {"Coder"}, "typed": nil} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			store, st := newInboxStore(), &stopper{err: errors.New("the brain ended")}
+			a, b := botsOf(store)
+			inbox := inboxFor(store).StoppingChains(st)
+			told := func(bot Channel, want ...uuid.UUID) {
+				t.Helper()
+				stop := delivery("m-2", "stop")
+				stop.Called = called
+				if err := inbox.Deliver(t.Context(), bot, []Delivery{stop}); err != nil {
+					t.Fatal(err)
+				}
+				if !slices.Equal(st.ids, want) {
+					t.Errorf("it stopped %v, want %v", st.ids, want)
+				}
+			}
+			if err := inbox.Deliver(t.Context(), a, []Delivery{delivery("m-1", "find the unpaid invoices")}); err != nil {
+				t.Fatal(err)
+			}
+			session := store.created[0].SessionID
+			store.chains = map[uuid.UUID]db.Chain{session: {ID: first, SessionID: session}}
+			store.atWork, store.theirs = called != nil, &first
+			told(a, first)
+
+			store.chains[session], store.older = db.Chain{ID: newer, SessionID: session}, []uuid.UUID{first}
+			told(a, first, first)
+			store.older, store.atWork = nil, false
+			told(a, first, first)
+			if called == nil {
+				told(b, first, first, newer)
+			}
+		})
 	}
 }
 

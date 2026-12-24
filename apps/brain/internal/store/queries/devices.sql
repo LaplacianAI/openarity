@@ -259,9 +259,9 @@ WHERE a.id = sqlc.arg('id')::uuid
 -- while another beside it waits: each run not over waits for a delegate of its
 -- own, or for a yes the person was asked for (approval_prompted), with no answer
 -- it has yet to act on; and none is done with a report its root has yet to read.
--- A call a run makes beside the one that waits is not looked at: what comes of
--- it is not told before the yes either. A delegate that took
--- the message, or that asked for a yes under its own run as one in the
+-- A call a run makes beside the one that waits is not looked at: where it ends
+-- later, what came of it is told with what follows the yes. A delegate that
+-- took the message, or that asked for a yes under its own run as one in the
 -- background does, is its root's work. One that handed its work on is answered
 -- by whoever has it now, so every run of the chat that carries it on counts
 -- (came_of), and a hand-over on its way. Asked before each read of a stream,

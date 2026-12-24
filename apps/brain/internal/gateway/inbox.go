@@ -57,9 +57,8 @@ type Runs interface {
 	MarkMessageAnswer(ctx context.Context, id uuid.UUID) error
 	RecordTaken(ctx context.Context, arg db.RecordTakenParams) error
 	ConsumeMessages(ctx context.Context, arg db.ConsumeMessagesParams) (int64, error)
-	ActiveSessionChain(ctx context.Context, sessionID uuid.UUID) (db.Chain, error)
+	ActiveSessionChain(ctx context.Context, arg db.ActiveSessionChainParams) (db.Chain, error)
 	ChainLastRun(ctx context.Context, chainID uuid.UUID) (uuid.UUID, error)
-	ChainTookMessage(ctx context.Context, arg db.ChainTookMessageParams) (bool, error)
 	AtWorkWhenSaid(ctx context.Context, arg db.AtWorkWhenSaidParams) (*uuid.UUID, error)
 	Superseding
 	Approvals
@@ -563,24 +562,17 @@ func claimRepeat(ctx context.Context, c chat) (message uuid.UUID, why string, er
 	return stored.ID, "", nil
 }
 
-// stopAgain is whether a repeat is a "stop" whose chain is at work all the
-// same. It is noted as taken before the chain is asked to stop (follow), so a
-// brain that ends between the two leaves it to the platform, or the app, that
-// sends it again.
+// stopAgain is whether a repeat is a "stop" whose chain, the one it was taken
+// for, is at work all the same. It is noted as taken before the chain is asked
+// to stop (follow), so a brain that ends between the two leaves it to the
+// platform, or the app, that sends it again.
 func stopAgain(ctx context.Context, c chat, message uuid.UUID) (bool, error) {
 	if !isStop(c.m.Text, c.ch.TriggerWord, c.m.Called) {
 		return false, nil
 	}
-	chain, err := c.q.ActiveSessionChain(ctx, c.s.ID)
+	_, err := chainAtWork(ctx, c, &message)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
-	if err != nil {
-		return false, fmt.Errorf("the chain at work in session %s: %w", c.s.ID, err)
-	}
-	took, err := c.q.ChainTookMessage(ctx, db.ChainTookMessageParams{MessageID: message, ChainID: chain.ID})
-	if err != nil {
-		return false, fmt.Errorf("whether chain %s was sent message %s: %w", chain.ID, message, err)
-	}
-	return took, nil
+	return err == nil, err
 }

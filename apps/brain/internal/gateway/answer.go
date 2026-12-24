@@ -174,16 +174,30 @@ func taken(ctx context.Context, q Queries, ch Channel, s db.Session, messageID, 
 }
 
 // toStop is the chain a "stop" stops: nil is none, and its answerer's run, if
-// one is at work, reads the word. Said aloud it is for what whoever it goes to
-// is at work on, as another agent's chain may be at work beside them; with
-// nothing of theirs, and typed, it is for the chain at work in the chat.
+// one is at work, reads the word. Sent again it is for the chain it was taken
+// for. Said aloud it is for what whoever it goes to is at work on, as another
+// agent's chain may be at work beside them; with nothing of theirs, and typed,
+// it is for the chain at work in the chat.
 func toStop(ctx context.Context, c chat) (*uuid.UUID, error) {
+	if chain, err := chainAtWork(ctx, c, &c.message); !errors.Is(err, pgx.ErrNoRows) {
+		return chain, err
+	}
 	if len(c.m.Called) > 0 {
 		if chain, err := atWorkWhenSaid(ctx, c, c.message); !errors.Is(err, pgx.ErrNoRows) {
 			return chain, err
 		}
 	}
-	chain, err := c.q.ActiveSessionChain(ctx, c.s.ID)
+	return chainAtWork(ctx, c, nil)
+}
+
+// chainAtWork is the chain a chat has at work (store query ActiveSessionChain),
+// and of a "stop" that was taken only the one it was taken for, by whoever
+// answers it here. pgx.ErrNoRows is none.
+func chainAtWork(ctx context.Context, c chat, taken *uuid.UUID) (*uuid.UUID, error) {
+	a := answererOf(c.ch, c.s)
+	chain, err := c.q.ActiveSessionChain(ctx, db.ActiveSessionChainParams{
+		SessionID: c.s.ID, Taken: taken, AgentID: a.agent, Builder: a.builder,
+	})
 	if err != nil {
 		return nil, fmt.Errorf("the chain at work in session %s: %w", c.s.ID, err)
 	}
