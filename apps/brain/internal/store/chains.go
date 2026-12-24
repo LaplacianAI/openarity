@@ -17,8 +17,8 @@ import (
 // StopRunChain stops the chain run is in: nothing more is handed over in it,
 // its pending hand-overs are called off, and every run of it still at work
 // is asked to stop as a cancel asks. by is the person who stopped it; who
-// is the name the chat is told, by's own when empty (if they have one set,
-// never their email). It says the chain, the runs it asked to stop and the
+// is the name the chat is told, by's own where it is empty or no name (if they
+// have one, never their email). It says the chain, the runs it asked to stop and the
 // hand-overs it called off. A run it could not ask leaves the stop part-way
 // (db.ErrStopPartWay), which a stop sent again finishes; a chat line that
 // could not be written is db.ErrStopUntold.
@@ -167,17 +167,20 @@ func holdStopper(ctx context.Context, q *db.Queries, chain uuid.UUID, by *uuid.U
 	return by, nil
 }
 
-// stopperName is who the chat is told stopped the chain: who, or by's own
-// name when who is empty; as text whoever set it, never a line break, a
-// control character or a mention of everyone.
+// stopperName is who the chat is told stopped the chain: who, else the name of
+// by's account, each only where it is a name (StopperName), so never an email
+// or a number; as text whoever set it, never a line break, a control character
+// or a mention of everyone. Empty: nobody it can name.
 func stopperName(ctx context.Context, q *db.Queries, chain uuid.UUID, by *uuid.UUID, who string) (string, error) {
-	if who == "" && by != nil {
-		var err error
-		if who, err = q.StopperName(ctx, *by); err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return "", fmt.Errorf("read who stopped chain %s: %w", chain, err)
-		}
+	if by == nil {
+		// No account to tell its id from a name by.
+		return "", nil
 	}
-	return names.Shown(who), nil
+	name, err := q.StopperName(ctx, db.StopperNameParams{ID: *by, Given: who})
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return "", fmt.Errorf("read who stopped chain %s: %w", chain, err)
+	}
+	return names.Shown(name), nil
 }
 
 // askRuns asks each of a stopped chain's runs to stop, whatever became of

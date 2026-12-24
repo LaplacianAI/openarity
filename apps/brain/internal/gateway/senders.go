@@ -26,9 +26,8 @@ type Senders interface {
 	// NamesInChat is who accounts are, for a message whose platform names
 	// none of them.
 	NamesInChat(ctx context.Context, arg db.NamesInChatParams) ([]db.NamesInChatRow, error)
-	// HandoverAgentNames is the team's agents, to tell a person of an agent's
-	// name apart.
-	HandoverAgentNames(ctx context.Context, teamID uuid.UUID) ([]db.HandoverAgentNamesRow, error)
+	// AgentsAndBots tells a person of an agent's name from the agent.
+	AgentsAndBots(ctx context.Context, arg db.AgentsAndBotsParams) (db.AgentsAndBotsRow, error)
 	// SpendAsk is how many asks the message is the first after: one
 	// for each time an agent asked its author in the thread and had no answer
 	// (Receiver.wasAsked).
