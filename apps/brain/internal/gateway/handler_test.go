@@ -198,6 +198,14 @@ func (s *fakeStore) NoteWaitingSender(_ context.Context, arg db.NoteWaitingSende
 
 func (s *fakeStore) SeeChatPerson(context.Context, db.SeeChatPersonParams) error { return nil }
 
+func (s *fakeStore) NamesInChat(context.Context, db.NamesInChatParams) ([]db.NamesInChatRow, error) {
+	return nil, nil
+}
+
+func (s *fakeStore) HandoverAgentNames(context.Context, uuid.UUID) ([]db.HandoverAgentNamesRow, error) {
+	return nil, nil
+}
+
 func (s *fakeStore) SpendAsk(context.Context, db.SpendAskParams) (int64, error) {
 	return 0, nil
 }

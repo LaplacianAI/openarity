@@ -72,3 +72,14 @@ func TestEvidenceShowsMentionsByNameNotNumber(t *testing.T) {
 		t.Errorf("the evidence reads %q; want no phone number", read)
 	}
 }
+
+// A person whose name reads as an agent's or as "you" is marked one to the
+// judge, as to every agent; one with no name is a person.
+func TestTheJudgeTellsAPersonFromAnAgent(t *testing.T) {
+	t.Parallel()
+	for name, want := range map[string]string{"asha": "asha", "you": "you (a person)", "x (agent)": "x (agent) (a person)", "": "person", " \u200b": "person"} {
+		if got := speaker(name); got != want {
+			t.Errorf("speaker(%q) = %q, want %q", name, got, want)
+		}
+	}
+}

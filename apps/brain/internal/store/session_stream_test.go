@@ -956,8 +956,8 @@ func history(t *testing.T, s *Store, session uuid.UUID, before int64, n int32) [
 
 // What people wrote and what the bot answered, newest first, by number. A
 // step, a delegated agent's answer, a failed run and a run with nothing to
-// say are not the conversation; a name wins over an email, and neither is
-// empty, not invented.
+// say are not the conversation; someone with no name is empty, never their
+// email.
 func TestAConversationReadsBackAsPeopleAndAnswers(t *testing.T) {
 	t.Parallel()
 
@@ -988,7 +988,7 @@ func TestAConversationReadsBackAsPeopleAndAnswers(t *testing.T) {
 
 	want := []string{
 		"8 : anyone?",
-		"5 ravi@example.com: and the retry?",
+		"5 : and the retry?",
 		"4 BOT: it waited on the lock",
 		"1 Priya: why did the deploy fail?",
 	}

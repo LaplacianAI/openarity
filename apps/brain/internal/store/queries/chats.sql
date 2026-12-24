@@ -27,31 +27,40 @@ WHERE p.left_at IS NOT NULL OR p.wrote_at IS NULL OR p.wrote_at < now() - interv
    OR (excluded.name <> '' AND excluded.name <> p.name);
 
 -- Who is in a chat now and has a name to be called by: the one they go by
--- there, else, where that is no name, their account's. One that is only a number, whole or masked, or
--- that has a phone's worth of digits in it, is no name: on some platforms it
--- is their phone's. The channel's own bots are left out, as their agents are
+-- there, else, where that is no name (name_of), their account's. The
+-- channel's own bots are left out, as their agents are
 -- named instead. Those let in come first, as anyone may choose what a
 -- stranger is called, then those something is known of, then by name, which
 -- does not change with who spoke last. total is how many there are, past
 -- max_rows too.
 -- name: ChatPeople :many
-SELECT p.sender_ref, p.mention_ref, shown.name, coalesce(u.name, '')::text AS account_name, p.title, p.is_bot,
+SELECT p.sender_ref, p.mention_ref, shown.name, coalesce(account_name(u.name, u.issuer, u.subject), '')::text AS account_name, p.title, p.is_bot,
        (p.wrote_at IS NOT NULL)::bool AS wrote, (cs.user_id IS NOT NULL)::bool AS let_in,
        (count(*) OVER ())::bigint AS total
 FROM chats c
 JOIN chat_people p ON p.chat_id = c.id
 LEFT JOIN channel_senders cs ON cs.channel_id = c.channel_id AND cs.sender_ref = p.sender_ref
 LEFT JOIN users u ON u.id = cs.user_id
-CROSS JOIN LATERAL (SELECT coalesce((
-    SELECT v.name FROM (VALUES (1, p.name), (2, u.name)) v(n, name)
-    WHERE v.name !~ '^[-0-9+(). •·∙⋅*…]*$' AND length(regexp_replace(v.name, '[^0-9]', '', 'g')) < 7
-    ORDER BY v.n LIMIT 1), '')::text AS name) shown
+CROSS JOIN LATERAL (SELECT coalesce(name_of(p.name, p.sender_ref), account_name(u.name, u.issuer, u.subject), '')::text AS name) shown
 WHERE c.channel_id = sqlc.arg('channel_id')::uuid AND c.provider_ref = sqlc.arg('chat')::text
   AND p.left_at IS NULL AND shown.name <> ''
   AND NOT EXISTS (SELECT 1 FROM bots b WHERE b.channel_id = c.channel_id
                                          AND lower(b.bot_ref) IN (lower(p.sender_ref), lower(p.mention_ref)))
 ORDER BY (cs.user_id IS NOT NULL) DESC, (p.title <> '') DESC, lower(shown.name), p.sender_ref
 LIMIT sqlc.arg('max_rows');
+
+-- Who accounts are, as the list of a chat names them: a bot of the channel
+-- (bot_id) by its agent, anyone else by the name they go by there, else their account's.
+-- '' is one nobody knows.
+-- name: NamesInChat :many
+SELECT r.ref::text AS ref, b.id AS bot_id, coalesce(a.name, '')::text AS agent, coalesce(name_of(p.name, r.ref), account_name(u.name, u.issuer, u.subject), '')::text AS name
+FROM unnest(sqlc.arg('refs')::text[]) AS r(ref)
+LEFT JOIN bots b ON b.channel_id = sqlc.arg('channel_id')::uuid AND b.bot_ref = r.ref
+LEFT JOIN agents a ON a.id = b.agent_id
+LEFT JOIN chats c ON c.channel_id = sqlc.arg('channel_id')::uuid AND c.provider_ref = sqlc.arg('chat')::text
+LEFT JOIN chat_people p ON p.chat_id = c.id AND p.sender_ref = r.ref
+LEFT JOIN channel_senders cs ON cs.channel_id = sqlc.arg('channel_id')::uuid AND cs.sender_ref = r.ref
+LEFT JOIN users u ON u.id = cs.user_id;
 
 -- Whether a chat's last read listed everyone in it. No row: a chat nobody
 -- wrote in and nobody read.

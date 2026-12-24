@@ -35,6 +35,15 @@ type fakeSenders struct {
 	asks     map[string]bool
 	askErr   error
 	askSpent []db.SpendAskParams
+
+	// names is who accounts are, and nameErr fails reading them.
+	names   map[string]db.NamesInChatRow
+	nameErr error
+	asked   []db.NamesInChatParams
+
+	// agents is the team's, and agentsErr fails reading them.
+	agents    []string
+	agentsErr error
 }
 
 func newFakeSenders() *fakeSenders {
@@ -79,6 +88,23 @@ func (f *fakeSenders) IsChannelBot(_ context.Context, arg db.IsChannelBotParams)
 func (f *fakeSenders) SeeChatPerson(_ context.Context, arg db.SeeChatPersonParams) error {
 	f.seen = append(f.seen, arg)
 	return f.seeErr
+}
+
+func (f *fakeSenders) NamesInChat(_ context.Context, arg db.NamesInChatParams) (out []db.NamesInChatRow, err error) {
+	f.asked = append(f.asked, arg)
+	for _, ref := range arg.Refs {
+		row := f.names[ref]
+		row.Ref = ref
+		out = append(out, row)
+	}
+	return out, f.nameErr
+}
+
+func (f *fakeSenders) HandoverAgentNames(context.Context, uuid.UUID) (out []db.HandoverAgentNamesRow, err error) {
+	for _, name := range f.agents {
+		out = append(out, db.HandoverAgentNamesRow{Name: name})
+	}
+	return out, f.agentsErr
 }
 
 func (f *fakeSenders) SpendAsk(_ context.Context, arg db.SpendAskParams) (int64, error) {
@@ -524,5 +550,20 @@ func TestOnlyAStrangerWhoAskedTheBotIsQueued(t *testing.T) {
 				t.Errorf("queued = %v, want %v", got, tc.queued)
 			}
 		})
+	}
+}
+
+// A name is cut to a length, and an address the cut would leave part of is
+// dropped with it, as nothing after could tell what is left for one.
+func TestACutLeavesNoPartOfAnEmail(t *testing.T) {
+	t.Parallel()
+	long := strings.Repeat("a", displayNameMax)
+	for raw, want := range map[string]string{
+		long + "@acme.test": "", "Raj <" + long + "@acme.test>": "",
+		"raj@acme.test": "raj@acme.test", long + " Kumar": long,
+	} {
+		if got := CleanName(raw); got != want {
+			t.Errorf("CleanName(%q) = %q, want %q", raw, got, want)
+		}
 	}
 }

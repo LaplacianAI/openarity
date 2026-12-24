@@ -175,3 +175,18 @@ func TestUnreadCharsIsWhatNamesAreComparedWithout(t *testing.T) {
 		}
 	}
 }
+
+// Whoever writes a name as hand_to reads it calls the agent: in any case, with
+// an @ before it, or with what shows as nothing in it.
+func TestANameIsAnAgentsAsHandToReadsIt(t *testing.T) {
+	t.Parallel()
+	agents := []string{"Reviewer", "ledger"}
+	for name, want := range map[string]bool{
+		"reviewer": true, "@Ledger": true, " @ledger": true, "led\u200bger": true,
+		"": false, "@": false, "ledgers": false, "Reviewer EU": false,
+	} {
+		if got := IsAgents(name, agents); got != want {
+			t.Errorf("IsAgents(%q) = %t, want %t", name, got, want)
+		}
+	}
+}

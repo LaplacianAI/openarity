@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -143,12 +144,13 @@ func (r *replying) invoke(ctx context.Context, raw json.RawMessage) (string, err
 	}
 	// The model opening as its system prompt asks, after the brain opened
 	// for it and before it read so: not sent, and not counted. Once only,
-	// so a second reply, something new, is sent. Checked with the count,
+	// so a second reply, something new, is sent; and never one that calls on
+	// someone, which the opening did not. Checked with the count,
 	// so the opening and this reply are never both said.
 	var opened *openedLine
 	seq, err := r.recordIf(ctx, "said", stream.Said{ToolCallID: call, Agent: r.run.AgentName, Text: text},
 		func(int64) error {
-			if o := r.opened.Swap(nil); o != nil && o.now() <= o.step {
+			if o := r.opened.Swap(nil); o != nil && o.now() <= o.step && !callsOn(a.HandTo) {
 				opened = o
 				return errOpened
 			}
@@ -174,6 +176,11 @@ func (r *replying) invoke(ctx context.Context, raw json.RawMessage) (string, err
 		note = " Note: " + handNote + "."
 	}
 	return "Sent." + handoverLines(decided.Outcomes) + note + " Carry on; your answer still comes at the end, without repeating this.", nil
+}
+
+// callsOn is whether hand_to names anyone.
+func callsOn(names []string) bool {
+	return slices.ContainsFunc(names, func(n string) bool { return strings.TrimSpace(n) != "" })
 }
 
 // errOpened is a reply the opening already said, and errSaidAlready an

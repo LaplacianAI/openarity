@@ -255,6 +255,24 @@ func TestAReplyAfterTheOpeningIsNotSentTwice(t *testing.T) {
 			t.Errorf("the second reply = %q, %v, said %d; want it sent", out, err, len(f.said))
 		}
 	})
+	t.Run("one that calls on someone", func(t *testing.T) {
+		for hand, sent := range map[string]bool{`["Raj"]`: true, `[]`: false, `[" "]`: false} {
+			f := newAside(t, newScripted(answer(openingText, 1, 1)))
+			if err := f.a.open(t.Context(), "task", notHeard); err != nil {
+				t.Fatal(err)
+			}
+			out, err := f.a.saying.invoke(ctx, []byte(`{"text":"@Raj ok?","hand_to":`+hand+`}`))
+			if err != nil || strings.HasPrefix(out, "Sent.") != sent {
+				t.Errorf("hand_to %s: reply = %q, %v; want sent %t", hand, out, err, sent)
+			}
+			if !sent {
+				continue
+			}
+			if out, err := invoke(f); err != nil || !strings.HasPrefix(out, "Sent.") {
+				t.Errorf("the reply after it = %q, %v; want it sent, the opening met once", out, err)
+			}
+		}
+	})
 	t.Run("a step after the one it was posted in", func(t *testing.T) {
 		f := newAside(t, newScripted(answer(openingText, 1, 1)))
 		if err := f.a.open(t.Context(), "task", notHeard); err != nil {
