@@ -66,9 +66,10 @@ type handler struct {
 	inbox   Deliverer
 	decider approvals.Decider
 	chats   Chats
-	// answering and quiet are how often a chat is read: answerPoll and
-	// quietPoll, unless a test shortens them.
-	answering, quiet time.Duration
+	// answering and quiet are how often a chat is read, and check how often
+	// its device is looked up: answerPoll, quietPoll and checkEvery, unless a
+	// test shortens them.
+	answering, quiet, check time.Duration
 
 	mu   sync.Mutex
 	open map[uuid.UUID]int // the streams each device has open here
@@ -86,7 +87,7 @@ func New(logger *slog.Logger, s Store, inbox Deliverer, decider approvals.Decide
 func newHandler(logger *slog.Logger, s Store, inbox Deliverer, decider approvals.Decider, chats Chats) *handler {
 	return &handler{
 		logger: logger, store: s, inbox: inbox, decider: decider, chats: chats,
-		answering: answerPoll, quiet: quietPoll, open: map[uuid.UUID]int{},
+		answering: answerPoll, quiet: quietPoll, check: checkEvery, open: map[uuid.UUID]int{},
 	}
 }
 

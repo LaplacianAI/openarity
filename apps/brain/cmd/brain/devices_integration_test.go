@@ -210,6 +210,10 @@ func TestALinkedComputerTalksToItsTeamsAgentsUntilItIsSignedOut(t *testing.T) {
 		t.Fatalf("the answer = %+v in %v, want %q", done, got.kinds, finalAnswer)
 	}
 
+	if n := m.count(t, `SELECT count(*) FROM dbos.workflow_status w JOIN runs r ON w.workflow_uuid = r.id::text WHERE w.queue_name = 'openarity-live-runs'`); n != 1 {
+		t.Errorf("%d runs went through the queue that is read ten times a second, want this one", n)
+	}
+
 	// Said again, as after a lost connection: the same answer, and one run.
 	again := m.hear(t, "/device/say", said("k-1", "What needs me?"), 30*time.Second)
 	if !slices.Equal(again.kinds, got.kinds) {

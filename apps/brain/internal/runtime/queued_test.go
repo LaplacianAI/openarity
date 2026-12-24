@@ -23,8 +23,9 @@ import (
 // places is a Places by run, for placing runs in the queue at will: a run
 // it does not know says nothing.
 type places struct {
-	n   map[uuid.UUID]int64
-	err error
+	n    map[uuid.UUID]int64
+	live bool
+	err  error
 }
 
 func (l places) QueuePlace(_ context.Context, id uuid.UUID) (db.QueuePlaceRow, error) {
@@ -35,12 +36,13 @@ func (l places) QueuePlace(_ context.Context, id uuid.UUID) (db.QueuePlaceRow, e
 	if !ok {
 		return db.QueuePlaceRow{}, pgx.ErrNoRows
 	}
-	return db.QueuePlaceRow{Load: n, Says: true}, nil
+	return db.QueuePlaceRow{Load: n, Says: true, Live: l.live}, nil
 }
 
 // A new run goes behind its team's runs already going, at most maxTeamLoad
 // of them; a resume goes ahead of every new run and checks nothing; a place
-// that cannot be read puts the run at 1 and still checks.
+// that cannot be read puts the run at 1 and still checks. One that answers
+// someone at their computer has a queue of its own, resumed as well.
 func TestARunsPlaceInTheRunQueue(t *testing.T) {
 	t.Parallel()
 	id := uuid.New()
@@ -51,15 +53,17 @@ func TestARunsPlaceInTheRunQueue(t *testing.T) {
 		attempt int32
 		want    queuePlace
 	}{
-		{"a team with nothing going", going(0), 0, queuePlace{1, true}},
-		{"a team with four going", going(4), 0, queuePlace{5, true}},
-		{"a team at the cap", going(maxTeamLoad), 0, queuePlace{maxTeamLoad + 1, true}},
-		{"a team past the cap", going(maxTeamLoad + 1), 0, queuePlace{maxTeamLoad + 1, true}},
-		{"a team far past it", going(50), 0, queuePlace{maxTeamLoad + 1, true}},
-		{"a resume, whatever its team has going", going(9), 2, queuePlace{0, false}},
-		{"a run that is not there", places{}, 0, queuePlace{1, false}},
-		{"a place that cannot be read", places{err: errors.New("db down")}, 0, queuePlace{1, true}},
-		{"nothing to read places by", nil, 0, queuePlace{1, true}},
+		{"a team with nothing going", going(0), 0, queuePlace{RunQueue, 1, true}},
+		{"a team with four going", going(4), 0, queuePlace{RunQueue, 5, true}},
+		{"a team at the cap", going(maxTeamLoad), 0, queuePlace{RunQueue, maxTeamLoad + 1, true}},
+		{"a team past the cap", going(maxTeamLoad + 1), 0, queuePlace{RunQueue, maxTeamLoad + 1, true}},
+		{"a team far past it", going(50), 0, queuePlace{RunQueue, maxTeamLoad + 1, true}},
+		{"a resume, whatever its team has going", going(9), 2, queuePlace{RunQueue, 0, false}},
+		{"a run that is not there", places{}, 0, queuePlace{RunQueue, 1, false}},
+		{"a place that cannot be read", places{err: errors.New("db down")}, 0, queuePlace{RunQueue, 1, true}},
+		{"nothing to read places by", nil, 0, queuePlace{RunQueue, 1, true}},
+		{"for someone at their computer", places{n: map[uuid.UUID]int64{id: 2}, live: true}, 0, queuePlace{LiveQueue, 3, false}},
+		{"for them, resumed", places{n: map[uuid.UUID]int64{id: 2}, live: true}, 1, queuePlace{LiveQueue, 0, false}},
 	} {
 		q := runQueue{places: tc.places, logger: quietLogger()}
 		if got := q.place(t.Context(), id, tc.attempt); got != tc.want {
@@ -216,8 +220,48 @@ func TestARunsPlaceCountsItsTeamsRunsQueuedOrRunning(t *testing.T) {
 	}
 	f.mustExec(t, `UPDATE channels SET provider = 'custom', reply_url = NULL
 		WHERE id = (SELECT channel_id FROM sessions WHERE id = (SELECT session_id FROM runs WHERE id = $1))`, f.run)
-	if p, err := f.store.QueuePlace(t.Context(), f.run); err != nil || p.Says {
-		t.Errorf("a custom channel with no reply URL: %+v (%v), want it not to say", p, err)
+	if p, err := f.store.QueuePlace(t.Context(), f.run); err != nil || p.Says || p.Live {
+		t.Errorf("a custom channel with no reply URL: %+v (%v), want it not to say, nor to be live", p, err)
+	}
+	f.answersAtAComputer(t)
+	if p, err := f.store.QueuePlace(t.Context(), f.run); err != nil || !p.Live {
+		t.Errorf("the team's app: %+v (%v), want it live", p, err)
+	}
+}
+
+// Where a run is queued and how it is carried out both turn on whether someone at
+// their computer waits for it, which two queries say. For what a schedule began
+// in their chat nobody does.
+func TestARunIsLiveForSomeoneAtTheirComputerAlone(t *testing.T) {
+	f := newExecFixture(t, newScripted())
+	_, _, _ = f.queuedOnAChannel(t)
+	for _, c := range []struct {
+		what string
+		make func()
+		want bool
+	}{
+		{"on another channel", func() {}, false},
+		{"on the team's app", func() { f.answersAtAComputer(t) }, true},
+		{"a schedule's on the app", func() {
+			f.mustExec(t, `WITH s AS (
+				INSERT INTO schedules (id, team_id, created_by, hub, name, objective, kind, rule, anchor, timezone, status, next_fire_at)
+				SELECT gen_random_uuid(), r.team_id, m.user_id, true, 'Walk', 'o', 'every', '86400', now(), 'UTC', 'active', now() + interval '1 day'
+				FROM runs r JOIN messages m ON m.id = r.message_id WHERE r.id = $1 RETURNING id, team_id)
+				INSERT INTO schedule_fires (schedule_id, team_id, scheduled_for, outcome, run_id) SELECT id, team_id, now(), 'started', $1 FROM s`, f.run)
+		}, false},
+	} {
+		c.make()
+		at, err := f.store.QueuePlace(t.Context(), f.run)
+		if err != nil {
+			t.Fatalf("QueuePlace: %v", err)
+		}
+		run, err := f.store.ClaimRun(t.Context(), db.ClaimRunParams{ID: f.run, Worker: "w1", WallClockSeconds: 60})
+		if err != nil {
+			t.Fatalf("ClaimRun: %v", err)
+		}
+		if at.Live != c.want || run.Live != c.want {
+			t.Errorf("a run %s: live in its place %v, as it is claimed %v; want both %v", c.what, at.Live, run.Live, c.want)
+		}
 	}
 }
 
@@ -308,6 +352,13 @@ func (f *execFixture) queuedOnAChannel(t *testing.T) (*Job, dbos.Client, *kicks)
 	j := RunJob(f.exec, f.store, quietLogger())
 	j.kickQueued = func(_ dbos.Client, id uuid.UUID) error { return k.kick(id) }
 	return j, c, k
+}
+
+// answersAtAComputer has the run answer someone on the team's app.
+func (f *execFixture) answersAtAComputer(t *testing.T) {
+	t.Helper()
+	f.mustExec(t, `UPDATE channels SET provider = 'device', reply_url = NULL, default_agent_id = NULL
+		WHERE id = (SELECT channel_id FROM sessions WHERE id = (SELECT session_id FROM runs WHERE id = $1))`, f.run)
 }
 
 // queuedReplies is the run's queued lines: their text, and the message each

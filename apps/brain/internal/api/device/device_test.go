@@ -64,7 +64,10 @@ type fake struct {
 	log        []stream.Envelope
 	logErr     error
 	onceRead   func() // done after the first read of the log, holding the lock
-	stops      []int  // what was said by each time a signed-out device's runs were stopped
+	logReads   int
+	onRead     func(n int)   // done before each read of the log, holding the lock
+	check      time.Duration // how often, at most, the device and the answer are asked about
+	stops      []int         // what was said by each time a signed-out device's runs were stopped
 	underWay   []db.ListRunsUnderWayRow
 	wayAfter   []int64 // the event it was asked after, each time
 	wayErr     error
@@ -310,6 +313,10 @@ func (l logOf) Since(_ context.Context, after int64, limit int) ([]stream.Envelo
 	if l.f.chat != nil && l.session != l.f.chat.ID {
 		return nil, errors.New("another chat was read")
 	}
+	l.f.logReads++
+	if l.f.onRead != nil {
+		l.f.onRead(l.f.logReads)
+	}
 	var out []stream.Envelope
 	for _, e := range l.f.log {
 		if e.Seq > after && len(out) < limit {
@@ -329,7 +336,7 @@ func quiet() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)
 func (f *fake) serve(t *testing.T) *httptest.Server {
 	t.Helper()
 	h := newHandler(quiet(), f, f, f, func(s uuid.UUID) stream.Log { return logOf{f, s} })
-	h.answering, h.quiet = 5*time.Millisecond, 5*time.Millisecond
+	h.answering, h.quiet, h.check = 5*time.Millisecond, 5*time.Millisecond, f.check
 	mux := http.NewServeMux()
 	h.routes().Register(mux, nil) // public: no guard is asked
 	srv := httptest.NewServer(mux)
