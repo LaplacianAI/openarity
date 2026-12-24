@@ -33,6 +33,43 @@ func (q *Queries) AppendFinishedEvents(ctx context.Context, ids []uuid.UUID) err
 	return err
 }
 
+const atWorkWhenSaid = `-- name: AtWorkWhenSaid :one
+WITH said AS (
+    SELECT session_id, received_at,
+           agent_transcript(session_id, $1::uuid, false, $2::bool) AS transcript
+    FROM messages WHERE id = $3::uuid
+), work AS (
+    SELECT r.id, r.chain_id FROM said JOIN runs r ON r.session_id = said.session_id
+    WHERE r.parent_run_id IS NULL AND r.status IN ('queued', 'running', 'waiting')
+    UNION ALL
+    SELECT NULL, h.chain_id FROM said JOIN handovers h ON h.session_id = said.session_id
+    WHERE h.state = 'pending'
+)
+SELECT work.chain_id FROM said CROSS JOIN work
+JOIN runs r ON (r.id = work.id OR r.chain_id = work.chain_id) AND r.parent_run_id IS NULL
+WHERE r.transcript = said.transcript AND r.created_at <= said.received_at
+ORDER BY r.created_at DESC
+LIMIT 1
+`
+
+type AtWorkWhenSaidParams struct {
+	AgentID   *uuid.UUID
+	Builder   bool
+	MessageID uuid.UUID
+}
+
+// What whoever a message is to was at work on when it was said, and that goes
+// on still, for a "stop": the chain their run is in, or NULL for a run with
+// none; where they are done, a chain they did a part of. The newest of these,
+// which is the run they have at work, if any. What began since is not what a
+// stop sent again was about. No row: nothing.
+func (q *Queries) AtWorkWhenSaid(ctx context.Context, arg AtWorkWhenSaidParams) (*uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, atWorkWhenSaid, arg.AgentID, arg.Builder, arg.MessageID)
+	var chain_id *uuid.UUID
+	err := row.Scan(&chain_id)
+	return chain_id, err
+}
+
 const backfillSessionSeq = `-- name: BackfillSessionSeq :one
 WITH ordered AS (
     SELECT m.id AS message_id, NULL::uuid AS run_id, NULL::int AS run_seq, m.received_at AS at
@@ -212,27 +249,6 @@ func (q *Queries) CatchUp(ctx context.Context, arg CatchUpParams) ([]CatchUpRow,
 		return nil, err
 	}
 	return items, nil
-}
-
-const chainTookMessage = `-- name: ChainTookMessage :one
-SELECT EXISTS (
-    SELECT 1 FROM message_asks a JOIN runs r ON r.id = a.consumed_by
-    WHERE a.message_id = $1::uuid AND r.chain_id = $2::uuid
-)::bool AS took
-`
-
-type ChainTookMessageParams struct {
-	MessageID uuid.UUID
-	ChainID   uuid.UUID
-}
-
-// Whether a run of a chain took a message: for a "stop", that this chain is
-// the one it was sent to (RecordTaken).
-func (q *Queries) ChainTookMessage(ctx context.Context, arg ChainTookMessageParams) (bool, error) {
-	row := q.db.QueryRow(ctx, chainTookMessage, arg.MessageID, arg.ChainID)
-	var took bool
-	err := row.Scan(&took)
-	return took, err
 }
 
 const consumeMessages = `-- name: ConsumeMessages :execrows
@@ -544,7 +560,7 @@ func (q *Queries) ListSessionEvents(ctx context.Context, arg ListSessionEventsPa
 
 const listSessionHistory = `-- name: ListSessionHistory :many
 SELECT coalesce(c.session_seq, 0)::bigint AS seq, c.at::timestamptz AS at,
-       c.agent_id, c.agent::text AS agent, c.who::text AS who, c.text::text AS text,
+       c.agent_id, c.agent::text AS agent, coalesce(c.user_id, '00000000-0000-0000-0000-000000000000')::uuid AS user_id, c.who::text AS who, c.text::text AS text,
        (SELECT coalesce(array_agg(a.filename ORDER BY a.created_at, a.id), '{}')
           FROM attachments a WHERE a.message_id = c.message_id)::text[] AS files,
        c.mentions::jsonb AS mentions
@@ -566,6 +582,7 @@ type ListSessionHistoryRow struct {
 	At       time.Time
 	AgentID  *uuid.UUID
 	Agent    string
+	UserID   uuid.UUID
 	Who      string
 	Text     string
 	Files    []string
@@ -576,7 +593,7 @@ type ListSessionHistoryRow struct {
 // before a sequence number, newest first. A run's steps, a delegate's answer
 // and the brain's own notices are not part of it. Rows the stream never
 // numbered are not read. agent is the posting agent's name, empty for a
-// person; who is a person's name, else their account's, else empty, and the
+// person; user_id is a person's account, all zeros for a post; who is a person's name, else their account's, else empty, and the
 // agent's name for a post; mentions are how a message's mentions are shown,
 // none for a post.
 func (q *Queries) ListSessionHistory(ctx context.Context, arg ListSessionHistoryParams) ([]ListSessionHistoryRow, error) {
@@ -593,6 +610,7 @@ func (q *Queries) ListSessionHistory(ctx context.Context, arg ListSessionHistory
 			&i.At,
 			&i.AgentID,
 			&i.Agent,
+			&i.UserID,
 			&i.Who,
 			&i.Text,
 			&i.Files,

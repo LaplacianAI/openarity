@@ -32,9 +32,18 @@ type TakerPerson struct {
 	Name string
 	// Title is their job title, as the platform has it.
 	Title string
+	// Known is what agents here learned of them, the newest first.
+	Known []Known
 	Bot   bool
 	// Wrote is whether they have written in the chat since it was known.
 	Wrote bool
+}
+
+// Known is one thing learned of someone; Own is what they said of themselves,
+// which no one else stands by.
+type Known struct {
+	Text string
+	Own  bool
 }
 
 // Taker is one agent work can be handed to.
@@ -80,13 +89,77 @@ func (h *HandoverDecider) peopleHere(ctx context.Context, c db.HandoverContextRo
 	if err != nil {
 		return nil, 0, fmt.Errorf("read who is in the chat of session %s: %w", c.SessionID, err)
 	}
+	if len(rows) == 0 {
+		return nil, 0, nil
+	}
+	ids := make([]uuid.UUID, 0, len(rows))
+	for _, r := range rows {
+		ids = append(ids, r.ID)
+	}
+	facts, err := h.store.KnownOfPeople(ctx, ids)
+	if err != nil {
+		return nil, 0, fmt.Errorf("read what is known of who is in the chat of session %s: %w", c.SessionID, err)
+	}
+	known := map[uuid.UUID][]Known{}
+	for _, f := range facts {
+		known[f.PersonID] = append(known[f.PersonID], Known{Text: f.Text, Own: f.Own})
+	}
 	var out []TakerPerson
 	var total int64
 	for _, r := range rows {
 		total = r.Total
-		out = append(out, TakerPerson{Name: r.Name, Title: r.Title, Bot: r.IsBot, Wrote: r.Wrote})
+		out = append(out, TakerPerson{Name: r.Name, Title: r.Title, Known: known[r.ID], Bot: r.IsBot, Wrote: r.Wrote})
 	}
 	return out, total, nil
+}
+
+// Someone is one person or other bot a run's chat has.
+type Someone struct {
+	// ID is them in that chat (chat_people).
+	ID uuid.UUID
+	// UserID is the account they were let in as, nil for one who was not.
+	UserID *uuid.UUID
+}
+
+// WhoIs is who in the run's chat goes by name, by the rule hand_to reads one
+// by; or why it is nobody, for the agent to be told.
+func (h *HandoverDecider) WhoIs(ctx context.Context, runID uuid.UUID, name string) (Someone, string, error) {
+	c, err := handoverContext(ctx, h.store, runID)
+	if err != nil {
+		return Someone{}, "", err
+	}
+	if chatOf(h.reg, c) == "" || c.ChannelID == nil || !c.TopLevel {
+		return Someone{}, "there is no group chat here", nil
+	}
+	asked := calledBy(name)
+	if asked.name == "" {
+		return Someone{}, "it names no one", nil
+	}
+	who, err := newNameReader(h.store, h.reg, c, *c.ChannelID).lookup(ctx, asked)
+	if err != nil {
+		return Someone{}, "", err
+	}
+	switch who.kind {
+	case oneAgent, manyAgents:
+		return Someone{}, fmt.Sprintf("%q is an agent of this team, whose own description says what it does", asked.name), nil
+	case manyPeople:
+		return Someone{}, fmt.Sprintf("two people are called %q, so whom it is about is not known", asked.name), nil
+	case onePerson:
+		if who.person.here == hereYes {
+			return Someone{ID: who.person.id, UserID: who.person.userID}, "", nil
+		}
+	case nobody:
+	}
+	return Someone{}, fmt.Sprintf("no one known to be in this chat is called %q", asked.name), nil
+}
+
+// ChatOf is the chat a run's conversation is in, "" for none, and its channel.
+func (h *HandoverDecider) ChatOf(ctx context.Context, runID uuid.UUID) (channel uuid.UUID, chat string, err error) {
+	c, err := handoverContext(ctx, h.store, runID)
+	if err != nil || c.ChannelID == nil || !c.TopLevel {
+		return uuid.Nil, "", err
+	}
+	return *c.ChannelID, chatOf(h.reg, c), nil
 }
 
 func (h *HandoverDecider) agentTakers(ctx context.Context, c db.HandoverContextRow, most int32) (Takers, error) {

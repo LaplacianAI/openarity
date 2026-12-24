@@ -54,7 +54,10 @@ func (h *handler) say(w http.ResponseWriter, r *http.Request, s speaker) {
 		return
 	}
 
-	open := delivered{To: make([]taken, 0, len(bots))}
+	open, names := delivered{To: make([]taken, 0, len(bots))}, make([]string, len(bots))
+	for i, b := range bots {
+		names[i] = gateway.CalledBy(b)
+	}
 	for _, b := range bots {
 		got, err := h.inbox.DeliverOne(r.Context(), gateway.Channel{
 			ID: s.Device.ChannelID, TeamID: s.Device.TeamID, BotID: &b.Bot.ID, AgentID: b.Bot.AgentID,
@@ -65,7 +68,7 @@ func (h *handler) say(w http.ResponseWriter, r *http.Request, s speaker) {
 				Session:    gateway.Session{Ref: s.Device.UserID.String(), Kind: gateway.SessionDirect},
 				Text:       req.Text,
 			},
-			UserID: s.Device.UserID, Device: &s.Device.ID,
+			UserID: s.Device.UserID, Device: &s.Device.ID, Called: names,
 		})
 		if err != nil {
 			// What an agent before this one began is stopped all the same.
@@ -171,12 +174,12 @@ func (h *handler) called(w http.ResponseWriter, r *http.Request, s speaker, req 
 // before went to someone then, and whom they talk with by now does not matter:
 // it would hear them as something new.
 func (h *handler) talksWith(ctx context.Context, s speaker, before uuid.UUID) (*uuid.UUID, error) {
-	var agent uuid.UUID
-	var err error
-	if before != uuid.Nil {
-		agent, err = h.store.DeviceMessageAsked(ctx, before)
-	} else {
-		agent, err = h.store.DeviceTalksWith(ctx, db.DeviceTalksWithParams{ChannelID: s.Device.ChannelID, UserID: s.Device.UserID})
+	agent, err := h.store.DeviceMessageAsked(ctx, before)
+	if errors.Is(err, pgx.ErrNoRows) { // it asked nobody, or was never said
+		var chat db.DeviceChatRow
+		if chat, err = h.store.DeviceChat(ctx, db.DeviceChatParams{ChannelID: s.Device.ChannelID, UserID: s.Device.UserID}); err == nil {
+			agent, err = h.store.DeviceTalksWith(ctx, chat.ID)
+		}
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil //nolint:nilnil // nobody, which is no error
@@ -207,7 +210,9 @@ func seqOf(m db.Message) int64 {
 // chat, then follows what the run does with it, as say does. The person
 // answers here only what was asked of them, and only while their role may
 // approve its own; anything else waits for an approver on the dashboard, as
-// it does from a chat on any channel (gateway.answerTyped).
+// it does from a chat on any channel (gateway.answerTyped). The same answer
+// again is the one they gave: an app that lost its connection says it again,
+// after the last event it saw, to hear the rest.
 func (h *handler) decide(w http.ResponseWriter, r *http.Request, s speaker) {
 	id, err := uuid.Parse(r.PathValue("approvalID"))
 	if err != nil {
@@ -220,6 +225,11 @@ func (h *handler) decide(w http.ResponseWriter, r *http.Request, s speaker) {
 	}
 	if req.Approve == nil {
 		http.Error(w, "approve is required: true or false", http.StatusBadRequest)
+		return
+	}
+	after, err := stream.Resume(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	asked, err := h.store.DeviceApproval(r.Context(), db.DeviceApprovalParams{
@@ -249,6 +259,9 @@ func (h *handler) decide(w http.ResponseWriter, r *http.Request, s speaker) {
 	case errors.Is(err, approvals.ErrNotAllowed):
 		http.Error(w, "this one waits for an approver, who answers it on the dashboard", http.StatusForbidden)
 		return
+	case errors.Is(err, approvals.ErrNotPending) && answeredSo(got, s.Device.UserID, *req.Approve):
+		// The answer they gave already, here or on the dashboard: the rest
+		// follows, as it does after the first.
 	case errors.Is(err, approvals.ErrNotPending):
 		http.Error(w, "this request is answered already", http.StatusConflict)
 		return
@@ -270,11 +283,23 @@ func (h *handler) decide(w http.ResponseWriter, r *http.Request, s speaker) {
 		h.logger.WarnContext(r.Context(), "answered from a device, but the run was not handed back; the sweep will start it",
 			"approval_id", got.ID, "error", err)
 	}
+	if after == stream.Start {
+		after = asked.EventSeq
+	}
 	h.follow(w, r, s, chatFrom{
-		session: asked.SessionID, after: asked.EventSeq,
+		session: asked.SessionID, after: after,
 		opening: custom("decided", decided{ApprovalID: id, Approved: *req.Approve}),
 		until:   &db.StillAnsweringParams{RunID: &got.RootRunID},
 	})
+}
+
+// answeredSo is whether a request was answered by who, and with this.
+func answeredSo(a db.Approval, who uuid.UUID, approve bool) bool {
+	with := "denied"
+	if approve {
+		with = "approved"
+	}
+	return a.Status == with && a.DecidedBy != nil && *a.DecidedBy == who
 }
 
 // events is the person's chat as it goes on, for as long as the device

@@ -576,6 +576,7 @@ type Memory struct {
 	ChangedBy  *uuid.UUID
 	ChangedAt  time.Time
 	UsedAt     *time.Time
+	PersonID   *uuid.UUID
 }
 
 type MemoryEmbedding struct {
@@ -604,6 +605,7 @@ type MemoryRequest struct {
 	Reason      *string
 	CreatedAt   time.Time
 	FinishedAt  *time.Time
+	PersonID    *uuid.UUID
 }
 
 type Message struct {

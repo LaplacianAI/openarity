@@ -28,6 +28,7 @@ type Reads interface {
 	ListTreeApprovals(ctx context.Context, rootRunID uuid.UUID) ([]db.ListTreeApprovalsRow, error)
 	ListRunEvents(ctx context.Context, arg db.ListRunEventsParams) ([]db.RunEvent, error)
 	SessionHasOutsider(ctx context.Context, arg db.SessionHasOutsiderParams) (bool, error)
+	HandoverAgentNames(ctx context.Context, teamID uuid.UUID) ([]db.HandoverAgentNamesRow, error)
 }
 
 const (
@@ -121,16 +122,24 @@ func gather(ctx context.Context, r Reads, runID uuid.UUID, full bool) (evidence,
 		if err != nil {
 			return evidence{}, fmt.Errorf("reading the conversation before the run: %w", err)
 		}
-		slices.Reverse(prior)
-		for _, m := range prior {
-			ev.context = append(ev.context, speaker(m.SenderName)+": "+clip(mention.Render(m.Text, m.Mentions), contextChars))
-		}
 		later, err := r.ListMessagesAfter(ctx, db.ListMessagesAfterParams{SessionID: root.SessionID, After: *seq, PageSize: after})
 		if err != nil {
 			return evidence{}, fmt.Errorf("reading what came after the run: %w", err)
 		}
+		team, err := r.HandoverAgentNames(ctx, root.TeamID)
+		if err != nil {
+			return evidence{}, fmt.Errorf("reading the team's agents: %w", err)
+		}
+		agents := make([]string, 0, len(team))
+		for _, a := range team {
+			agents = append(agents, a.Name)
+		}
+		slices.Reverse(prior)
+		for _, m := range prior {
+			ev.context = append(ev.context, speaker(m.SenderName, agents)+": "+clip(mention.Render(m.Text, m.Mentions), contextChars))
+		}
 		for _, m := range later {
-			ev.next = append(ev.next, speaker(m.SenderName)+": "+clip(mention.Render(m.Text, m.Mentions), nextChars))
+			ev.next = append(ev.next, speaker(m.SenderName, agents)+": "+clip(mention.Render(m.Text, m.Mentions), nextChars))
 		}
 	}
 
@@ -177,13 +186,13 @@ func gather(ctx context.Context, r Reads, runID uuid.UUID, full bool) (evidence,
 	return ev, nil
 }
 
-// speaker is who said a line, a person: one whose name reads as an agent's or
-// as "you" is marked so.
-func speaker(name string) string {
+// speaker is who said a line, a person: one whose name reads as one of the
+// team's agents' or as "you" is marked so.
+func speaker(name string, agents []string) string {
 	if names.Blank(name) {
 		return "person"
 	}
-	return names.PersonName(name)
+	return names.PersonAmong(name, agents)
 }
 
 // traceOf is one run's steps as lines, and what it was built with.

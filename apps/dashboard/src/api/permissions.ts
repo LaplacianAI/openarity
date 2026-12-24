@@ -36,6 +36,9 @@ export type Permissions = {
  */
 export const CHANNEL_READ = "channel:read";
 
+/** Connecting a channel, turning the app on, and changing either and its bots. */
+export const CHANNEL_WRITE = "channel:write";
+
 /** What starting a run takes in a team. */
 export const RUN_WRITE = "run:write";
 

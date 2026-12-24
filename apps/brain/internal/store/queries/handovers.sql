@@ -231,10 +231,17 @@ WHERE chain_id = sqlc.arg('chain_id')::uuid AND state = 'pending';
 -- going or a hand-over still to deliver, for its chain line and a Stop in
 -- the chat. A stopped chain counts while a run of it was never asked to
 -- stop (a stop whose cancels failed part way): a stop sent again finishes
--- what the first began.
+-- what the first began. Given that stop's message, it is the chain whoever
+-- answers it on this delivery took it for (RecordTaken), and no other: one
+-- begun since is newer, and not what the stop was for.
 -- name: ActiveSessionChain :one
 SELECT c.* FROM chains c
 WHERE c.session_id = sqlc.arg('session_id')::uuid
+  AND (sqlc.narg('taken')::uuid IS NULL OR EXISTS (
+        SELECT 1 FROM message_asks a JOIN runs r ON r.id = a.consumed_by
+        WHERE a.message_id = sqlc.narg('taken')::uuid AND r.chain_id = c.id
+          AND a.transcript = agent_transcript(sqlc.arg('session_id')::uuid, sqlc.narg('agent_id')::uuid,
+                                              false, sqlc.arg('builder')::bool)))
   AND ((c.stopped_at IS NULL
         AND (EXISTS (SELECT 1 FROM runs r WHERE r.chain_id = c.id AND r.parent_run_id IS NULL
                                             AND r.status IN ('queued', 'running', 'waiting'))
@@ -355,9 +362,10 @@ SELECT root.chain_id FROM runs r JOIN runs root ON root.id = r.root_run_id
 WHERE r.id = sqlc.arg('run_id')::uuid;
 
 -- The name a person goes by, for the chat line saying they stopped a chain:
--- never their email, which the chat is no place for. Empty: none set.
+-- the one the stop gives, else their account's, by the rule for who wrote a
+-- message, so never an email, a number or an id. Empty: none.
 -- name: StopperName :one
-SELECT coalesce(name, '')::text FROM users WHERE id = sqlc.arg('id')::uuid;
+SELECT speaker_name(sqlc.arg('given')::text, name, issuer, subject)::text FROM users WHERE id = sqlc.arg('id')::uuid;
 
 -- The newest top-level run of a chain, for its stop line when none is at
 -- work (a stop that refused only what was still to be handed over).

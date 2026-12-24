@@ -67,6 +67,10 @@ type Delivery struct {
 	Missed []string
 	// Device is the linked device it was said on; nil for any other way in.
 	Device *uuid.UUID
+	// Called are the names a person speaking calls the bots by that their words
+	// go to, which stand in them with no mark, as an @ is. None where names are
+	// written.
+	Called []string
 }
 
 type Sink interface {

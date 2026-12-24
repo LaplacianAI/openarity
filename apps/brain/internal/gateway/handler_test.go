@@ -202,8 +202,8 @@ func (s *fakeStore) NamesInChat(context.Context, db.NamesInChatParams) ([]db.Nam
 	return nil, nil
 }
 
-func (s *fakeStore) HandoverAgentNames(context.Context, uuid.UUID) ([]db.HandoverAgentNamesRow, error) {
-	return nil, nil
+func (s *fakeStore) AgentsAndBots(context.Context, db.AgentsAndBotsParams) (db.AgentsAndBotsRow, error) {
+	return db.AgentsAndBotsRow{}, nil
 }
 
 func (s *fakeStore) SpendAsk(context.Context, db.SpendAskParams) (int64, error) {

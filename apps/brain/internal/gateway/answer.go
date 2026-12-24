@@ -60,6 +60,7 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 	if strings.TrimSpace(m.Text) == "" && len(m.Files) == 0 && len(m.Missed) == 0 {
 		return outcome{unanswered: "the message has no text"}, nil
 	}
+	stop := false
 	// A tap's words are what was chosen, never a typed yes; and
 	// acceptChoice asked a tap whether it may start before it was stored.
 	if m.Choice == nil {
@@ -71,18 +72,18 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 		}
 		// "stop" to a bot of a chat whose chain is at work stops the chain,
 		// from someone who may start runs; with no chain it is a message.
-		if isStop(m.Text, ch.TriggerWord) {
-			switch chain, err := q.ActiveSessionChain(ctx, s.ID); {
-			case err == nil:
-				if err := stopTaken(ctx, q, ch, s, messageID, chain.ID); err != nil {
+		if stop = isStop(m.Text, ch.TriggerWord, m.Called); stop {
+			switch chain, err := toStop(ctx, c); {
+			case err != nil && !errors.Is(err, pgx.ErrNoRows):
+				return outcome{}, err
+			case chain != nil:
+				if err := stopTaken(ctx, q, ch, s, messageID, *chain); err != nil {
 					return outcome{}, err
 				}
 				return outcome{
-					stopChain: &chain.ID, stopBy: m.UserID, stopWho: names.CleanName(m.Author.DisplayName),
+					stopChain: chain, stopBy: m.UserID, stopWho: names.CleanName(m.Author.DisplayName),
 					unanswered: "it asked the chain at work in this chat to stop",
 				}, nil
-			case !errors.Is(err, pgx.ErrNoRows):
-				return outcome{}, fmt.Errorf("the chain at work in session %s: %w", s.ID, err)
 			}
 		}
 	}
@@ -120,6 +121,12 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 			return outcome{}, err
 		}
 		return outcome{steered: active, resumed: resumed}, nil
+	}
+
+	// Said aloud to an agent with nothing at work it begins nothing: of two that
+	// were told to stop, the first may have been all there was to stop.
+	if stop && len(m.Called) > 0 {
+		return outcome{unanswered: nothingToStop}, nil
 	}
 
 	if why, err := cannotRun(ctx, q, ch.TeamID, answererOf(ch, s)); err != nil || why != "" {
@@ -166,6 +173,49 @@ func taken(ctx context.Context, q Queries, ch Channel, s db.Session, messageID, 
 	return nil
 }
 
+// toStop is the chain a "stop" stops: nil is none, and its answerer's run, if
+// one is at work, reads the word. Sent again it is for the chain it was taken
+// for. Said aloud it is for what whoever it goes to is at work on, as another
+// agent's chain may be at work beside them; with nothing of theirs, and typed,
+// it is for the chain at work in the chat.
+func toStop(ctx context.Context, c chat) (*uuid.UUID, error) {
+	if chain, err := chainAtWork(ctx, c, &c.message); !errors.Is(err, pgx.ErrNoRows) {
+		return chain, err
+	}
+	if len(c.m.Called) > 0 {
+		if chain, err := atWorkWhenSaid(ctx, c, c.message); !errors.Is(err, pgx.ErrNoRows) {
+			return chain, err
+		}
+	}
+	return chainAtWork(ctx, c, nil)
+}
+
+// chainAtWork is the chain a chat has at work (store query ActiveSessionChain),
+// and of a "stop" that was taken only the one it was taken for, by whoever
+// answers it here. pgx.ErrNoRows is none.
+func chainAtWork(ctx context.Context, c chat, taken *uuid.UUID) (*uuid.UUID, error) {
+	a := answererOf(c.ch, c.s)
+	chain, err := c.q.ActiveSessionChain(ctx, db.ActiveSessionChainParams{
+		SessionID: c.s.ID, Taken: taken, AgentID: a.agent, Builder: a.builder,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("the chain at work in session %s: %w", c.s.ID, err)
+	}
+	return &chain.ID, nil
+}
+
+// atWorkWhenSaid is what a chat's answerer was at work on when a message was
+// said (store query AtWorkWhenSaid): a chain, nil for a run with none, or
+// pgx.ErrNoRows for nothing.
+func atWorkWhenSaid(ctx context.Context, c chat, message uuid.UUID) (*uuid.UUID, error) {
+	a := answererOf(c.ch, c.s)
+	chain, err := c.q.AtWorkWhenSaid(ctx, db.AtWorkWhenSaidParams{MessageID: message, AgentID: a.agent, Builder: a.builder})
+	if err != nil {
+		return nil, fmt.Errorf("what was at work when message %s was said: %w", message, err)
+	}
+	return chain, nil
+}
+
 // stopTaken notes a "stop" as taken, by the run its chain is at. Sent again
 // once the chain has stopped, it would else be read as something to work on.
 func stopTaken(ctx context.Context, q Queries, ch Channel, s db.Session, messageID, chain uuid.UUID) error {
@@ -203,6 +253,7 @@ const (
 	mayNotStart    = "the sender's member may not start runs"
 	noAgentAnswers = "no agent answers this conversation: start one with an agent"
 	noBuilderModel = "the team has no model set, so its builder cannot run"
+	nothingToStop  = "it has nothing at work to stop"
 )
 
 // mayStart is why the sender may not start runs, or "" when they may: the
@@ -478,10 +529,14 @@ func typedAnswer(ctx context.Context, c chat, addressed bool) (outcome, bool, er
 	return out, true, nil
 }
 
-// isStop is whether a message says "stop" and nothing else, past the
-// mentions and the trigger word that address it, in any case: the same
-// rule on every channel, whatever form its mentions take.
-func isStop(text, trigger string) bool {
+// isStop is whether a message says "stop" and nothing else, past the mentions
+// and the trigger word that address it, in any case: the same rule on every
+// channel, whatever form its mentions take. Said aloud a name has no mark on
+// it, so there the names it goes to are given (spokenStop).
+func isStop(text, trigger string, called []string) bool {
+	if len(called) > 0 {
+		return spokenStop(text, called)
+	}
 	var left []string
 	for _, w := range strings.Fields(text) {
 		if strings.ContainsAny(w, "@<") || (trigger != "" && strings.EqualFold(w, trigger)) {

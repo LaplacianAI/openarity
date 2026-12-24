@@ -312,8 +312,14 @@ paths:
         ("Coder, …", "Hey Coder, …"); the one with no word goes by its own
         name. What calls nobody is for the agent they are talking with (the
         one they last said something to, or that last asked them something or
-        answered, in the last five minutes), else for the one with no word. An
-        agent at work on something for them reads it there (`steered`).
+        answered, in the last five minutes), else for one whose question
+        waits for them, else for the one with no word. An agent at work on
+        something for them reads it there (`steered`). A name and "stop",
+        and nothing else, is for what that agent is at work on: the chain of
+        hand-overs it is in stops, and a run of its own reads the word. With
+        nothing of its own at work it is for the chain at work in the chat,
+        and with none it begins nothing, also where an agent that has finished
+        wrote a question at its end.
 
         The answer is a server-sent event stream in the catalog of
         `streamSessionEvents`. It opens with a `custom` event named
@@ -323,12 +329,29 @@ paths:
         `unanswered`, why nothing answers. It ends once each of them has
         finished, with any agent it handed the work to, or waits for a person:
         for a request to be answered, or a question. Words that answer such a
-        question are followed as the run that asked goes on. It ends at once
-        when the device is signed out.
+        question are followed as the run that asked goes on. Its last event is
+        then a `custom` one named `over`. A stream that ends without it broke
+        off, and there may be more. It ends at once when the device is signed
+        out.
+
+        An agent that works for another in the background asks for a yes in
+        its own time, in a `custom` event named `approval_prompted`, while the
+        other goes on. The stream ends when such waits are all that is left,
+        and the person was asked about each. A call made beside one that waits
+        may end later: what came of it is told with what follows the answer.
+
+        A stream may begin in the middle of a run, whose first event said
+        whose it is. So where any run was at work, `custom` named `at_work`
+        comes next, on each of the device's streams: its `value` holds
+        `runs`, each with its `run_id`, its `agent` and, for one that does a
+        part for another, that one's `parent_run_id`. What such a part says
+        in `text_message_chunk` and `run_finished` is for the run it is done
+        for, not for the person.
 
         `key` names what is said. A client that lost the stream says the same
         again under the same key: the message is stored once and started once,
-        and the answer is followed from its start.
+        and the answer is followed from its start. A "stop" said again is for
+        what was at work when it was first said, and not for what began since.
       security:
         - deviceKey: []
       requestBody:
@@ -379,9 +402,25 @@ paths:
         The answer is a stream as `sayOnDevice`'s, of what the run does next.
         It opens with a `custom` event named `decided`: `approval_id` and
         `approved`. It ends at once when the run still waits, for another
-        request or a question.
+        request or a question. What comes of an answer to an agent at work in
+        the background is told by the one it works for, whose run this
+        follows. Where that one waits for the person itself the stream ends
+        at once too, and the rest is on `streamDeviceEvents`.
+
+        The same answer again is the one that was given: a client that lost
+        its connection sends it again with the last event it saw, as
+        `Last-Event-ID` or `after`, and gets the rest. With neither the
+        stream starts with the next event, and what came before is not told.
       security:
         - deviceKey: []
+      parameters:
+        - name: after
+          in: query
+          required: false
+          description: Resume after this sequence number, when Last-Event-ID is not sent.
+          schema:
+            type: integer
+            format: int64
       requestBody:
         required: true
         content:
@@ -408,7 +447,7 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
-          description: Answered already, or expired
+          description: Answered already, in another way or by someone else, or expired
           content:
             text/plain:
               schema:
@@ -461,7 +500,10 @@ paths:
 
         A client sends the last event it saw as `Last-Event-ID`, or `after`,
         and gets everything since. With neither it starts with the next event,
-        rather than from the beginning.
+        rather than from the beginning. The first event is `at_work`, though
+        nobody may be, and bears the number the stream begins after, 0 where
+        nothing was said in the chat yet: what a client goes on from that
+        loses it before anything else comes.
       security:
         - deviceKey: []
       parameters:
@@ -4289,7 +4331,14 @@ paths:
         Requires `memory:read` in this team. The team's memories, or an
         agent's (`agent`), or a group conversation's (`session`), which also
         requires `session:read_all`. Newest first; active only unless
-        `status` asks for others. A person's own memory is never listed
+        `status` asks for others.
+
+        `scope=about` is what agents learned of people and other bots in the
+        team's chats, everyone's; `about` narrows it to one account, in every
+        chat of its channel. Each carries `about`: who, where, and who said
+        it. It requires `session:read_all`, as it says what was said there.
+
+        A person's own memory is never listed
         here, for anyone: it is under `/me/memories`.
       parameters:
         - $ref: "#/components/parameters/Limit"
@@ -4297,10 +4346,10 @@ paths:
         - $ref: "#/components/parameters/Query"
         - name: scope
           in: query
-          description: team, agent or conversation; inferred from `agent` or `session` when left out.
+          description: team, agent, conversation or about; inferred from `agent`, `session` or `about` when left out.
           schema:
             type: string
-            enum: [team, agent, conversation]
+            enum: [team, agent, conversation, about]
         - name: agent
           in: query
           schema:
@@ -4309,6 +4358,14 @@ paths:
         - name: session
           in: query
           description: The group conversation.
+          schema:
+            type: string
+            format: uuid
+        - name: about
+          in: query
+          description: |
+            Someone in one of the team's chats: the `person_id` of a memory
+            about them. Not with `agent` or `session`.
           schema:
             type: string
             format: uuid
@@ -4339,7 +4396,11 @@ paths:
       summary: Add a memory
       description: |
         Every scope requires `memory:write`; an agent's also `agent:write`,
-        and a group conversation's also `session:read_all`. The text is at most the
+        and a group conversation's, or one about someone in a chat, also
+        `session:read_all`. One about someone is used in that chat alone, is
+        never `always`, and at most 20 of 200 characters are kept of one person
+        there; what a person writes, no agent changes. Nothing is written of
+        someone who left the chat. The text is at most the
         team's `memory_max_chars`, and any control or invisible character
         refuses it. Marked `always`, it goes in every prompt of its owner's
         runs, within the team's `memory_always_bytes`.
@@ -4387,7 +4448,7 @@ paths:
       operationId: getMemory
       tags: [memories]
       summary: Read a memory
-      description: Requires `memory:read`, and `session:read_all` for a conversation's. A person's own is not found here.
+      description: Requires `memory:read`, and `session:read_all` for a conversation's or one about someone. A person's own is not found here.
       responses:
         "200":
           description: The memory
@@ -12247,7 +12308,7 @@ components:
           format: uuid
         scope:
           type: string
-          enum: [team, agent, conversation, user]
+          enum: [team, agent, conversation, user, about]
         agent_id:
           type: string
           format: uuid
@@ -12257,6 +12318,13 @@ components:
           format: uuid
           nullable: true
           description: The group conversation, for a conversation's memory.
+        person_id:
+          type: string
+          format: uuid
+          nullable: true
+          description: Who it is about, in one chat, for a memory about someone.
+        about:
+          $ref: "#/components/schemas/MemoryAbout"
         text:
           type: string
         always:
@@ -12300,6 +12368,47 @@ components:
           nullable: true
           description: When it last went into a prompt, to the day.
 
+    MemoryAbout:
+      type: object
+      description: |
+        Who a memory is about, and where. Only in a list of memories about
+        people.
+      required: [person, bot, chat_id, chat, channel_id, channel, provider, said_by]
+      properties:
+        person:
+          type: string
+          description: The name they go by in the chat; empty for none.
+        bot:
+          type: boolean
+          description: Another company's bot, rather than a person
+        chat_id:
+          type: string
+          format: uuid
+        chat:
+          type: string
+          description: The chat, as its platform names it to a program, such as a Slack channel's id.
+        channel_id:
+          type: string
+          format: uuid
+        channel:
+          type: string
+        provider:
+          type: string
+        said_by:
+          type: string
+          description: |
+            Who said it to an agent, or wrote it by hand: their name, else
+            their email; empty when neither is known.
+        learned_by:
+          type: string
+          nullable: true
+          description: The agent that asked to keep it; null for one written by hand.
+        learned_in:
+          type: string
+          format: uuid
+          nullable: true
+          description: The conversation it was said in.
+
     MemoryPage:
       type: object
       required: [items]
@@ -12318,7 +12427,7 @@ components:
       properties:
         scope:
           type: string
-          enum: [team, agent, conversation]
+          enum: [team, agent, conversation, about]
         agent_id:
           type: string
           format: uuid
@@ -12327,6 +12436,10 @@ components:
           type: string
           format: uuid
           description: For a group conversation's memory, and only then.
+        person_id:
+          type: string
+          format: uuid
+          description: For a memory about someone in a chat, and only then.
         text:
           type: string
         always:

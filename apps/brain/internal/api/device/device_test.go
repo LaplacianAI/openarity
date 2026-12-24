@@ -65,6 +65,9 @@ type fake struct {
 	logErr     error
 	onceRead   func() // done after the first read of the log, holding the lock
 	stops      []int  // what was said by each time a signed-out device's runs were stopped
+	underWay   []db.ListRunsUnderWayRow
+	wayAfter   []int64 // the event it was asked after, each time
+	wayErr     error
 	stopErr    error
 	asked      []db.StillAnsweringParams
 	with       uuid.UUID               // whom the person is talking with, if anyone
@@ -157,6 +160,16 @@ func (f *fake) SignOutDevice(_ context.Context, arg db.MarkDeviceSignedOutParams
 	return f.outRow, f.outErr
 }
 
+func (f *fake) ListRunsUnderWay(_ context.Context, arg db.ListRunsUnderWayParams) ([]db.ListRunsUnderWayRow, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.wayAfter = append(f.wayAfter, arg.After)
+	if f.chat == nil || arg.SessionID != f.chat.ID {
+		return nil, errors.New("another chat was asked about")
+	}
+	return f.underWay, f.wayErr
+}
+
 // StopSignedOutDevice notes how much was delivered by when it is asked.
 func (f *fake) StopSignedOutDevice(_ context.Context, id uuid.UUID) error {
 	f.mu.Lock()
@@ -208,11 +221,11 @@ func (f *fake) StillAnswering(_ context.Context, arg db.StillAnsweringParams) (b
 	return f.answering != nil && f.answering(len(f.asked)), nil
 }
 
-func (f *fake) DeviceTalksWith(_ context.Context, arg db.DeviceTalksWithParams) (uuid.UUID, error) {
+func (f *fake) DeviceTalksWith(_ context.Context, chat uuid.UUID) (uuid.UUID, error) {
 	if f.withErr != nil {
 		return uuid.Nil, f.withErr
 	}
-	if f.with == uuid.Nil || arg.UserID != f.row.Device.UserID || arg.ChannelID != f.row.Device.ChannelID {
+	if f.with == uuid.Nil || f.chat == nil || chat != f.chat.ID {
 		return uuid.Nil, pgx.ErrNoRows
 	}
 	return f.with, nil

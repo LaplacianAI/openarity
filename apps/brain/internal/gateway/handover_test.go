@@ -124,10 +124,48 @@ func TestStopIsTheWordAlone(t *testing.T) {
 	} {
 		t.Run(text, func(t *testing.T) {
 			t.Parallel()
-			if got := isStop(text, "@bill"); got != want {
+			if got := isStop(text, "@bill", nil); got != want {
 				t.Errorf("isStop(%q) = %v, want %v", text, got, want)
 			}
 		})
+	}
+}
+
+// Said aloud a name has no mark on it, and people say more with one than the
+// name. Someone will call a bot Stop.
+func TestStopIsSaidAloudWithANameAndWhatPeopleSayWithOne(t *testing.T) {
+	t.Parallel()
+
+	for text, want := range map[string]bool{
+		"stop":                        true,
+		"Coder, stop":                 true,
+		"Stop, coder!":                true,
+		"Hey Coder, stop":             true,
+		"OK coder, please stop":       true,
+		"Hi Coder, stop":              true,
+		"Okay, Coder, stop":           true,
+		"Hey Coder and Review, stop.": true,
+		"Code Review, stop":           true,
+		"Coder/Review: stop":          true,
+		"Coder! Coder! Stop!":         true,
+		"Coder? Stop!":                true,
+		"' Coder, stop '":             true,  // a lone sign is no word
+		"Stop, stop!":                 false, // is it the bot, or the word twice?
+		"coder":                       false,
+		"hey stop":                    false,
+		"please stop":                 false,
+		"Coder, stop?":                false,
+		"Coder, stop it now":          false,
+		"Coder, stop and look at it":  false,
+		"Coder, don't stop":           false,
+		"Decoder, stop":               false,
+		"":                            false,
+	} {
+		for _, called := range [][]string{{"Coder", "Code", "Review", "Code Review", "Stop"}, {"Stop", "Code Review", "Review", "Code", "Coder"}} {
+			if got := isStop(text, "", called); got != want {
+				t.Errorf("isStop(%q) of %q = %v, want %v", text, called, got, want)
+			}
+		}
 	}
 }
 
@@ -218,6 +256,49 @@ func TestAChainsBudgetFitsItsColumn(t *testing.T) {
 		if got := chainBudget(in); got != want {
 			t.Errorf("chainBudget(%d) = %d, want %d", in, got, want)
 		}
+	}
+}
+
+// Two agents may be at work in one chat, one of them alone. Said aloud, a "stop"
+// goes to one of them, and is for what that one is at work on: the other's
+// chain, the newest here, goes on. One that is at work on nothing was called by
+// someone who sees the chain at work, or called nobody.
+func TestAStopSaidToOneIsForWhatThatOneIsAtWorkOn(t *testing.T) {
+	t.Parallel()
+
+	theirs, newest := uuid.New(), uuid.New()
+	for _, c := range []struct {
+		name   string
+		called []string
+		atWork bool
+		theirs *uuid.UUID
+		stops  []uuid.UUID
+		steers int
+	}{
+		{"at work in a chain", []string{"Coder"}, true, &theirs, []uuid.UUID{theirs}, 0},
+		{"at work alone", []string{"Coder"}, true, nil, nil, 1},
+		{"at work on nothing", []string{"Coder"}, false, nil, []uuid.UUID{newest}, 0},
+		{"typed", nil, true, nil, []uuid.UUID{newest}, 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			a, st := newAnswering(), &stopper{}
+			a.inbox.StoppingChains(st)
+			if err := a.deliver(t, delivery("m-1", "find the unpaid invoices")); err != nil {
+				t.Fatal(err)
+			}
+			session := a.store.created[0].SessionID
+			a.store.chains = map[uuid.UUID]db.Chain{session: {ID: newest, SessionID: session}}
+			a.store.atWork, a.store.theirs = c.atWork, c.theirs
+			stop := delivery("m-2", "stop")
+			stop.Called = c.called
+			if err := a.deliver(t, stop); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(st.ids, c.stops) || len(a.store.steers) != c.steers || len(a.store.created) != 1 {
+				t.Errorf("it stopped %v, steered %d and began %d; want %v, %d and none", st.ids, len(a.store.steers), len(a.store.created)-1, c.stops, c.steers)
+			}
+		})
 	}
 }
 

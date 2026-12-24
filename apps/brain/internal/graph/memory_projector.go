@@ -45,7 +45,7 @@ func (p *Projector) memory(ctx context.Context, team, id uuid.UUID) error {
 			return err
 		}
 		return p.graphMemory(ctx, team, ref, row)
-	case memory.User, memory.Conversation:
+	case memory.User, memory.Conversation, memory.About:
 		if err := p.graph.DeleteNode(ctx, team, ref); err != nil {
 			return err
 		}

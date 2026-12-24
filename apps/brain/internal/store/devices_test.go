@@ -954,6 +954,179 @@ func TestAnAnswerADelegateTookIsItsRootsToFinish(t *testing.T) {
 	}
 }
 
+// A delegate in the background asks for a yes under its own run, and waits for
+// it there while its root goes on. What comes of the yes is the root's to say,
+// so an answer to it is not over as soon as it is given. It is once nothing goes
+// on beneath the root but by a yes, and each run is looked at for itself: of
+// two in one tree the first may wait while the second works.
+func TestAnAnswerToADelegateInTheBackgroundIsItsRootsToFinish(t *testing.T) {
+	t.Parallel()
+
+	a := newApp(t, queryStore(t), "background")
+	m, root := a.asks(t, a.person, nil, "ship it")
+	begins := func(parent db.Run, agent, call string, background bool) db.Run {
+		t.Helper()
+		run := mustStartChild(t, a.s, parent, mustCreateAgent(t, a.s, a.team, agent).ID, call)
+		exec(t, a.s, `UPDATE runs SET background = $2 WHERE id = $1`, run.ID, background)
+		return run
+	}
+	asks := func(run, under db.Run, code string) db.Approval {
+		t.Helper()
+		return mustAsk(t, a.s, asking(runFixture{team: a.team}, run.ID, under.ID, "call-"+code, code))
+	}
+	reads := func(asked db.Approval) { // the person can read it from here on
+		t.Helper()
+		if _, err := a.s.AppendBrainRunEvent(t.Context(), db.AppendBrainRunEventParams{
+			RunID: root.ID, Kind: "approval_prompted", Payload: []byte(`{"approval_id": "` + asked.ID.String() + `"}`),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	told := func(asked db.Approval) { // the run has acted on the answer
+		t.Helper()
+		if err := a.s.MarkApprovalsTold(t.Context(), []uuid.UUID{asked.ID}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reported := func(run db.Run) {
+		t.Helper()
+		exec(t, a.s, `UPDATE runs SET told_at = now() WHERE id = $1`, run.ID)
+	}
+	parked := func() {
+		t.Helper()
+		exec(t, a.s, `UPDATE runs SET status = 'waiting', worker = NULL, heartbeat_at = NULL, waiting_since = now(), waiting_for = 'delegates' WHERE id = $1`, root.ID)
+	}
+
+	shipper := begins(root, "shipper", "c1", true)
+	ship := asks(shipper, shipper, "7K2F")
+	parked()
+	still := func(when string, want bool) {
+		t.Helper()
+		for by, arg := range map[string]db.StillAnsweringParams{"the request": {RunID: &ship.RootRunID}, "the words": {MessageID: &m}} {
+			if yes, err := a.s.StillAnswering(t.Context(), arg); err != nil || yes != want {
+				t.Errorf("%s, by %s: answering %v, %v; want %v", when, by, yes, err, want)
+			}
+		}
+	}
+	still("while it asks, and the person cannot read it yet", true)
+	reads(ship)
+	still("while it waits for the yes, and its root for it", false)
+	exec(t, a.s, `UPDATE approvals SET expires_at = now() - interval '1 second' WHERE id = $1`, ship.ID)
+	still("once its time is over, which it is yet to be told", true)
+	exec(t, a.s, `UPDATE approvals SET expires_at = now() + interval '1 hour' WHERE id = $1`, ship.ID)
+
+	exec(t, a.s, `UPDATE runs SET status = 'running', worker = 'w1', heartbeat_at = now(), waiting_since = NULL, waiting_for = NULL WHERE id = $1`, root.ID)
+	still("while its root writes on", true)
+	parked()
+
+	packer := begins(shipper, "packer", "c2", false)
+	still("while a delegate of its own works beside the wait", true)
+	pack := asks(packer, shipper, "8M3G")
+	still("while that one asks as well, and they cannot read that yet", true)
+	reads(pack)
+	still("while both wait", false)
+	approve(t, a.s, ship)
+	still("once one of the two has its yes", true)
+	told(ship)
+	still("once that is done, and it waits for its delegate alone", false)
+	approve(t, a.s, pack)
+	told(pack)
+	still("once the delegate goes on", true)
+	settle(t, a.s, packer.ID)
+	still("once it goes on by itself", true)
+
+	sign := asks(shipper, shipper, "9N4H")
+	reads(sign)
+	clerk := begins(root, "clerk", "c3", true)
+	still("while another delegate of the root works", true)
+	reads(asks(clerk, clerk, "3Q6K")) // left open by a worker that was lost
+	settle(t, a.s, clerk.ID)
+	still("once that one is done, and its report is not read", true)
+	reported(clerk)
+	still("once it is", false)
+	if n, err := a.s.CancelPendingApproval(t.Context(), sign.ID, a.team); err != nil || n != 1 {
+		t.Fatalf("CancelPendingApproval = %d, %v", n, err)
+	}
+	seal := asks(shipper, shipper, "2P5J")
+	reads(seal)
+	still("while it waits again, and an earlier request was taken back", false)
+
+	approve(t, a.s, seal)
+	told(seal)
+	settle(t, a.s, shipper.ID)
+	reported(shipper)
+	still("once all are done, and their root is not", true)
+	settle(t, a.s, root.ID)
+	still("once its root is done", false)
+}
+
+// A stream of a chat may begin in the middle of a run, and only a run's first
+// event says whose it is. So it is told who was at work then: each run that
+// had begun and was not over, one done for another among them. What begins
+// after says so itself, however long ago the stream begins.
+func TestWhoWasAtWorkWhenAStreamBegins(t *testing.T) {
+	t.Parallel()
+
+	a := newApp(t, queryStore(t), "under-way")
+	begins := func(run uuid.UUID) {
+		t.Helper()
+		exec(t, a.s, `UPDATE runs SET status = 'running', worker = 'w1', heartbeat_at = now() WHERE id = $1`, run)
+		if _, err := a.s.AppendRunEvent(t.Context(), db.AppendRunEventParams{RunID: run, Kind: "started", Payload: []byte(`{}`), Worker: "w1"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	chat := a.chat(t, a.person).ID
+	now := func() int64 { return scalar[int64](t, a.s, `SELECT event_seq FROM sessions WHERE id = $1`, chat) }
+	want := func(after int64, when string, runs ...uuid.UUID) {
+		t.Helper()
+		got, err := a.s.ListRunsUnderWay(t.Context(), db.ListRunsUnderWayParams{SessionID: chat, After: after})
+		if err != nil {
+			t.Fatalf("ListRunsUnderWay: %v", err)
+		}
+		var ids []uuid.UUID
+		for _, r := range got {
+			ids = append(ids, r.ID)
+		}
+		if !slices.Equal(ids, runs) {
+			t.Errorf("%s: %v, want %v", when, ids, runs)
+		}
+	}
+
+	beginning := now()
+	_, over := a.asks(t, a.person, nil, "over before")
+	begins(over.ID)
+	endRun(t, a.s, over.ID, "succeeded")
+	_, long := a.calls(t, a.coder(t).ID, a.person, nil, "a long job")
+	begins(long.ID)
+	part := uuid.New()
+	exec(t, a.s, `
+		INSERT INTO runs (id, team_id, session_id, root_run_id, parent_run_id, parent_tool_call, depth, agent_id, agent_name, input, hub, reply_to_channel, status)
+		SELECT $2, team_id, session_id, id, id, 'call-1', 1, agent_id, 'research', 'x', false, false, 'queued' FROM runs WHERE id = $1`, long.ID, part)
+	begins(part)
+	other := a.member(t, "member")
+	_, theirs := a.asks(t, other, nil, "in another chat")
+	begins(theirs.ID)
+
+	then := now()
+	want(then, "two at work", long.ID, part)
+	_, next := a.asks(t, a.person, nil, "said now")
+	want(now(), "one that has not begun", long.ID, part)
+	begins(next.ID)
+	want(then, "one that began since", long.ID, part)
+	want(now(), "once it has begun", long.ID, part, next.ID)
+	endRun(t, a.s, part, "succeeded")
+	endRun(t, a.s, long.ID, "succeeded")
+	want(then, "both over since", long.ID, part)
+	want(now(), "both over", next.ID)
+	want(beginning, "from the beginning")
+
+	got, err := a.s.ListRunsUnderWay(t.Context(), db.ListRunsUnderWayParams{SessionID: chat, After: then})
+	if err != nil || len(got) != 2 || got[0].AgentName != "coder" || got[0].ParentRunID != nil ||
+		got[1].AgentName != "research" || got[1].ParentRunID == nil || *got[1].ParentRunID != long.ID {
+		t.Errorf("%+v (%v), want coder, and research for it", got, err)
+	}
+}
+
 func TestAPersonsAppChannelsAreThoseOfTheirLiveTeams(t *testing.T) {
 	t.Parallel()
 
@@ -1014,7 +1187,7 @@ func TestWhomAPersonIsTalkingWith(t *testing.T) {
 	coder := *bot.AgentID
 	with := func(who uuid.UUID) uuid.UUID {
 		t.Helper()
-		agent, err := a.s.DeviceTalksWith(t.Context(), db.DeviceTalksWithParams{ChannelID: a.channel.ID, UserID: who})
+		agent, err := a.s.DeviceTalksWith(t.Context(), a.chat(t, who).ID)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			t.Fatalf("DeviceTalksWith: %v", err)
 		}
@@ -1072,6 +1245,39 @@ func TestWhomAPersonIsTalkingWith(t *testing.T) {
 	want(helper, "the other answered since")
 	exec(t, a.s, `UPDATE runs SET parent_run_id = $2, root_run_id = $2, depth = 1, parent_tool_call = 'call-1' WHERE id = $1`, helped.ID, run.ID)
 	want(coder, "that was only a delegate")
+
+	// One that waits for them is whom they answer, however long it waits, and
+	// however much was said since. Whoever spoke a moment ago goes first.
+	exec(t, a.s, `UPDATE runs SET finished_at = now() - interval '6 minutes' WHERE status = 'succeeded'`)
+	want(uuid.Nil, "nobody spoke for five minutes, once more")
+	_, waits := a.calls(t, bot.ID, a.person, nil, "Coder, ship it")
+	exec(t, a.s, `UPDATE messages SET received_at = now() - interval '1 hour'`)
+	exec(t, a.s, `UPDATE runs SET status = 'waiting', waiting_since = now(), created_at = now() - interval '1 hour', waiting_for = 'delegates' WHERE id = $1`, waits.ID)
+	exec(t, a.s, `
+		INSERT INTO questions (team_id, run_id, root_run_id, session_id, call_id, question, expires_at, created_at)
+		SELECT team_id, id, id, session_id, 'c1', 'To staging?', now() + interval '1 hour', now() - interval '6 minutes' FROM runs WHERE id = $1`, waits.ID)
+	want(uuid.Nil, "it waits for others")
+	var since uuid.UUID
+	for range 20 { // as many as are looked at
+		_, run := a.asks(t, a.person, nil, "and this?")
+		settle(t, a.s, run.ID)
+		since = run.ID
+	}
+	exec(t, a.s, `UPDATE messages SET received_at = now() - interval '1 hour'`)
+	exec(t, a.s, `UPDATE runs SET finished_at = now() - interval '6 minutes' WHERE status = 'succeeded'`)
+	for _, made := range []string{"now", "an hour ago"} { // one of the newest, and not
+		exec(t, a.s, `UPDATE runs SET waiting_for = 'approval', created_at = CASE $2 WHEN 'now' THEN now() ELSE now() - interval '1 hour' END WHERE id = $1`, waits.ID, made)
+		want(uuid.Nil, "it waits for their yes, which words about something else would cancel, made "+made)
+		exec(t, a.s, `UPDATE runs SET waiting_for = 'question' WHERE id = $1`, waits.ID)
+		want(coder, "its question waits for them, made "+made)
+	}
+	for _, over := range []string{"cancelled", "failed"} { // the newest, and it keeps what it waited for
+		exec(t, a.s, `UPDATE runs SET status = $2, created_at = now(), finished_at = now() - interval '6 minutes', error = CASE $2 WHEN 'failed' THEN 'its model is down' END WHERE id = $1`, waits.ID, over)
+		want(uuid.Nil, "the one that asked is "+over)
+	}
+	exec(t, a.s, `UPDATE runs SET status = 'waiting', created_at = now() - interval '1 hour', finished_at = NULL, error = NULL WHERE id = $1`, waits.ID)
+	exec(t, a.s, `UPDATE runs SET finished_at = now() - interval '10 seconds' WHERE id = $1`, since)
+	want(helper, "though it waits, the other answered a moment ago")
 
 	for message, agent := range map[uuid.UUID]uuid.UUID{first: helper, m: coder, more: coder} {
 		if asked, err := a.s.DeviceMessageAsked(t.Context(), message); err != nil || asked != agent {
