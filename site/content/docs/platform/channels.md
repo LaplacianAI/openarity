@@ -301,17 +301,23 @@ for an approver on the dashboard.
 
 ### Signing a computer out
 
-`DELETE /teams/{id}/channels/{channelID}/devices/{deviceID}`, for its owner or
-anyone with `channel:write`. Its key stops working at once and an answer it is
-reading ends. Every run that took words said on it is asked to stop, with every
-agent it handed the work on to; one that also had words from elsewhere is among
-them. A yes given with `POST /device/approvals/{id}` stays given: the run it let
-go on was asked for elsewhere, and goes on. The computer is told when it was
-signed out, and by whom. Someone taken out of the team has all of theirs signed
-out for good, the same way: let back in, they link again.
+```sh
+oa channels devices list platform "Openarity app" --search lee
+oa channels devices remove platform "Openarity app" "Lee's MacBook Pro"
+```
 
-`GET /teams/{id}/channels/{channelID}/devices` lists them, with when each was
-last seen: everyone's for who has `channel:write`, and to anyone else their own.
+Its owner can, and anyone with `channel:write`
+(`DELETE /teams/{id}/channels/{channelID}/devices/{deviceID}`). Its key stops
+working at once and an answer it is reading ends. Every run that took words said
+on it is asked to stop, with every agent it handed the work on to; one that also
+had words from elsewhere is among them. A yes given with
+`POST /device/approvals/{id}` stays given: the run it let go on was asked for
+elsewhere, and goes on. The computer is told when it was signed out, and by
+whom. Someone taken out of the team has all of theirs signed out for good, the
+same way: let back in, they link again.
+
+The list says whose each computer is and when it was last seen: everyone's for
+who has `channel:write`, and to anyone else their own.
 
 ## Sending a message in
 
