@@ -222,7 +222,7 @@ func TestMemoriesAreRefusedWhereTheyAreNotWired(t *testing.T) {
 			f, _ := personsGraphFixture()
 			deps := *f.deps()
 			c.set(&deps)
-			tool := GraphTool(deps, f.team, agentReach(f.reach, f.team, f.agent), f.owners, f.held)
+			tool := GraphTool(deps, f.team, agentReach(f.reach, f.team, f.agent), f.owners, f.held, f.takers)
 			_, err := tool.Invoke(t.Context(), json.RawMessage(`{"query":"cloud","kinds":["memories"]}`))
 			if err == nil || !strings.Contains(err.Error(), "cannot be searched on this brain") {
 				t.Errorf("err = %v, want the kind refused", err)
@@ -311,7 +311,7 @@ func TestAFailedTouchWithNoLoggerStillAnswers(t *testing.T) {
 	deps := *f.deps()
 	deps.Logger = nil
 
-	tool := GraphTool(deps, f.team, agentReach(f.reach, f.team, f.agent), f.owners, f.held)
+	tool := GraphTool(deps, f.team, agentReach(f.reach, f.team, f.agent), f.owners, f.held, f.takers)
 	out, err := tool.Invoke(t.Context(), json.RawMessage(`{"query":"cloud","kinds":["memories"]}`))
 	if err != nil || !strings.Contains(out, "Prod is on GCP.") {
 		t.Errorf("output %q, err %v; want the memory found", out, err)

@@ -476,6 +476,22 @@
       "permission": "channel:write"
     },
     {
+      "method": "POST",
+      "path": "/teams/{id}/channels/{channelID}/devices",
+      "scope": "team",
+      "permission": "run:write"
+    },
+    {
+      "method": "GET",
+      "path": "/teams/{id}/channels/{channelID}/devices",
+      "scope": "member"
+    },
+    {
+      "method": "DELETE",
+      "path": "/teams/{id}/channels/{channelID}/devices/{deviceID}",
+      "scope": "member"
+    },
+    {
       "method": "GET",
       "path": "/teams/{id}/channels/{channelID}/senders/pending",
       "scope": "team",
@@ -541,6 +557,11 @@
     {
       "method": "GET",
       "path": "/teams/{id}/sessions/{sessionID}/events",
+      "scope": "member"
+    },
+    {
+      "method": "GET",
+      "path": "/teams/{id}/sessions/{sessionID}/chains",
       "scope": "member"
     },
     {
@@ -723,6 +744,16 @@
     {
       "method": "GET",
       "path": "/whoami",
+      "scope": "authenticated"
+    },
+    {
+      "method": "PATCH",
+      "path": "/whoami",
+      "scope": "authenticated"
+    },
+    {
+      "method": "GET",
+      "path": "/me/device-channels",
       "scope": "authenticated"
     },
     {

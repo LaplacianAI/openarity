@@ -30,6 +30,14 @@ export type Team = {
   purge_at?: string;
 };
 
+/** GET /whoami, as far as the dashboard reads it: who is signed in, and the teams they are a member of. */
+export type Whoami = {
+  id: string;
+  subject: string;
+  email?: string;
+  teams: { id: string; name: string; role: string }[];
+};
+
 /** GET /teams/{id}/members. There is no nested user object and no join date. */
 export type Member = {
   user_id: string;
@@ -166,6 +174,28 @@ export type UpdateChannelRequest = {
   /** Another agent of the team to answer it: its bot's, or a custom channel's default. */
   agent_id?: string;
 };
+
+/** The system a linked device runs. */
+export type DevicePlatform = "macos" | "windows" | "linux" | "ios" | "android";
+
+/** An agent to call on the team's app: its word, or null for the one that goes by its own name and hears what is for nobody else. */
+export type DeviceBot = { id: string; agent: string; word: string | null };
+
+/** The app's channel of one of the caller's teams, from GET /me/device-channels. */
+export type DeviceChannel = {
+  id: string;
+  name: string;
+  team: { id: string; name: string };
+  /** Whether the caller's role in the team lets them link a device to it. */
+  may_link: boolean;
+  bots: DeviceBot[];
+};
+
+/** Linking the device the caller is at. challenge is the SHA-256 of a secret the app keeps. */
+export type LinkDeviceRequest = { name: string; platform: DevicePlatform; challenge: string };
+
+/** What the app trades for its key, once and within a minute. */
+export type DevicePass = { id: string; pass: string; expires_at: string };
 
 /**
  * POST /teams/{id}/channels. Leave `signing_secret` out and the brain
@@ -362,9 +392,14 @@ export type Session = {
   channel_id: string | null;
   /** A dashboard conversation the team's builder answers, rather than an agent of the team. */
   builder?: boolean;
-  /** The schedule whose own conversation this is; absent on any other. */
+  /**
+   * The schedule whose own conversation this is: where it runs on the
+   * dashboard or at a Slack channel's top level, and where its runs from
+   * before it ran in its chat may stay. Absent on any other, the chat a
+   * schedule answers in included.
+   */
   schedule_id?: string;
-  /** The watcher whose own conversation this is; absent on any other. */
+  /** The watcher whose own conversation this is, as schedule_id is a schedule's. */
   watcher_id?: string;
   provider_ref: string;
   kind: string;
@@ -425,6 +460,9 @@ export type RunStatus = "queued" | "running" | "waiting" | "succeeded" | "failed
 /** What a waiting run waits for: a person's approval or answer, room in the sandbox, or its delegates. */
 export type RunWaitingFor = "approval" | "question" | "sandbox" | "delegates";
 
+/** What started a run nobody asked for, by its name as it is now. */
+export type RunTrigger = { kind: "schedule" | "watcher"; id: string; name: string };
+
 /** GET /teams/{id}/runs and GET /teams/{id}/sessions/{sessionID}/runs, newest first. */
 export type Run = {
   id: string;
@@ -452,6 +490,11 @@ export type Run = {
   /** 0 for a run a person started, one more for each delegation beneath it. */
   depth: number;
   /**
+   * The schedule or watcher that started it; absent for a run a person or an
+   * agent started, and for one whose fire or check was pruned.
+   */
+  trigger?: RunTrigger;
+  /**
    * A delegate whose parent's call was answered at once, which works on
    * alone. Optional: a brain from before the field sends none.
    */
@@ -477,10 +520,85 @@ export type Run = {
    * answers none. Optional: a brain from before the field sends none.
    */
   reply?: Reply | null;
+  /** The chain of hand-overs it is in, on a single run's read only; absent when it is in none. */
+  chain?: RunChain;
+  /** The run whose reply handed it the work, on a single run's read only; absent when none did. */
+  handed_over_by?: HandedOverBy;
   /** How the run was judged, on a single run's read only; absent before, and for a team that never had improvement on. */
   outcome?: RunOutcome;
   /** The caller's 👍/👎 on a single run's read; absent when none. */
   my_feedback?: RunFeedback;
+};
+
+/** A chain of hand-overs as a run in it reads it. */
+export type RunChain = {
+  id: string;
+  /** The run's place in the chain; 0 is the run it began with. */
+  hop: number;
+  max_handovers: number;
+  /** The agents the chain went through, in order. */
+  path: string[];
+  spent: number;
+  budget: number;
+  stopped_at?: string | null;
+};
+
+export type HandedOverBy = {
+  /** Null once that run was deleted. */
+  run_id?: string | null;
+  agent: string;
+};
+
+/** A chain of hand-overs as a reader of its conversation sees it. */
+export type SessionChain = {
+  id: string;
+  max_handovers: number;
+  path: string[];
+  spent: number;
+  budget: number;
+  /** A run of it is still going, or a hand-over is still on its way. */
+  at_work: boolean;
+  /** Whether a person has anything left to stop; false for a chain winding down. */
+  stoppable: boolean;
+  /** Its newest run, which a stop names it by; null once its runs were deleted. */
+  run_id: string | null;
+  stopped_at: string | null;
+  /** A user id; null when not stopped, or not known. */
+  stopped_by: string | null;
+  /** The hand-overs on their way its stop called off. */
+  called_off: number;
+  /** Oldest first. */
+  handovers: Handover[];
+};
+
+export type HandoverState = "pending" | "started" | "steered" | "woken" | "refused";
+
+export type Handover = {
+  /** The `handover_id` its `handed` event carries. */
+  id: string;
+  from_run_id: string | null;
+  from_agent: string;
+  to_agent: string;
+  hop: number;
+  state: HandoverState;
+  /** Why it was refused. */
+  reason: string | null;
+  /** The run it started or joined. */
+  run_id: string | null;
+  run_status: RunStatus | null;
+};
+
+/** What a stop of a chain did. */
+export type ChainStopped = {
+  chain: string;
+  /** The runs asked to stop. */
+  ended: string[];
+  /** The hand-overs on their way it called off. */
+  called_off: number;
+  /** A run could not be asked; the stop sent again asks it. */
+  part_way: boolean;
+  /** The chain is stopped, but its chat could not be told. */
+  untold: boolean;
 };
 
 export type RunVerdict = "done" | "partly" | "not_done" | "wrong" | "cant_tell";
@@ -1237,6 +1355,10 @@ export type TeamSettings = {
   /** A run compacts at a tenth of its budget, held between these two. */
   compaction_tokens_min: number;
   compaction_tokens_max: number;
+  /** Whether agents may hand work to each other in a conversation. A brain from before it sends none. */
+  handovers?: boolean;
+  /** How many hand-overs one chain takes; 1 to 20. */
+  max_handovers?: number;
   /** The agent a run that names none goes to; null for the built-in orchestrator. */
   hub: { id: string; name: string } | null;
   updated_at: string | null;
@@ -1296,6 +1418,9 @@ export type TeamSettingsRequest = {
   /** 1 to 25. Left out, the stored value stays. */
   improvement_pass_minutes?: number;
   improvement_daily_runs?: number;
+  /** Each left out keeps the stored value; a chain takes 1 to 20 hand-overs. */
+  handovers?: boolean;
+  max_handovers?: number;
   /** Each left out keeps the stored value. */
   improvement_efficiency?: boolean;
   improvement_efficiency_runs?: number;
@@ -1745,7 +1870,10 @@ export type Schedule = {
   agent_id?: string;
   hub: boolean;
   target: ScheduleTarget;
+  /** The conversation its runs run in: the chat it answers in, or its own. */
   session_id: string;
+  /** Its own conversation, while runs from before it ran in its chat are still there. */
+  earlier_session_id?: string;
   status: ScheduleStatus;
   paused_reason?: PausedReason;
   next_fire_at?: string;
@@ -1821,7 +1949,10 @@ export type Watcher = {
   agent_id?: string;
   hub: boolean;
   target: ScheduleTarget;
+  /** As a schedule's. */
   session_id: string;
+  /** As a schedule's. */
+  earlier_session_id?: string;
   status: WatcherStatus;
   paused_reason?: PausedReason;
   next_check_at?: string;

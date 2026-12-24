@@ -1,15 +1,23 @@
-package db
+package names
 
 import (
+	"fmt"
+	"regexp"
+	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/text/unicode/norm"
 )
 
-// The rules for a name shown to the model, a person's, an agent's, a file's
-// or one a channel gives: written by hand beside the generated code, so the
-// catch-up, history, mentions and the gateway name things one way.
+// PersonMax is the most characters a person's name is kept with. name_of in SQL
+// cuts an address to as many.
+const PersonMax = 64
+
+// What follows is the rules for a name shown to the model, a person's, an
+// agent's, a file's or one a channel gives: here once, so the catch-up,
+// history, mentions and the gateway name things one way.
 
 // Name is a name as it is shown in a line the model reads: on one line
 // (OneLine), without what hidesText says has no place in a name, and with a
@@ -37,6 +45,43 @@ func Name(text string) string {
 	return OneLine(b.String())
 }
 
+// CleanName turns a name from outside, a sender's, a mention's or one a
+// sign-in gives, into one that is safe to keep and show.
+//
+// Bytes that do not decode become spaces. The rest becomes a Name: one
+// line, with nothing that hides text, but with the joiners and selectors it
+// is written with (a Persian "نیم‌رخ" keeps its non-joiner). It is cut by CutName to
+// PersonMax characters, so it never ends in a space, or in a joiner
+// left with nothing to join. Blank is asked last, as the cut can leave only
+// what shows as nothing: such a name is empty, so a caller's word for nobody
+// is used. So is a name whose email address the cut would leave part of,
+// which nothing after could tell for one.
+//
+// Other characters that show as nothing, such as a zero-width space, stay
+// inside a name. They add no way to pose as someone: a sender is told apart
+// by their ref, not their name, and anyone can already take any name by
+// writing it plainly.
+func CleanName(raw string) string {
+	whole := Name(strings.Map(func(r rune) rune {
+		if r == utf8.RuneError {
+			return ' '
+		}
+		return r
+	}, raw))
+	cleaned := CutName(whole, PersonMax)
+	if Blank(cleaned) || HoldsEmail(whole) && !HoldsEmail(cleaned) {
+		return ""
+	}
+	return cleaned
+}
+
+// AccountName is what someone who signs in is called by, of a name that they or
+// their provider give: CleanName, or "" where NameOf says it is none. Their
+// sign-in id is one only where it reads as a name.
+func AccountName(raw, subject string) string {
+	return NameOf(CleanName(raw), CleanName(subject))
+}
+
 // Shown is a Name, or "" when nothing of it shows: what a caller names
 // something by, before its own word for nothing.
 func Shown(text string) string {
@@ -55,6 +100,63 @@ func AgentName(name string) string {
 		return name
 	}
 	return "unnamed"
+}
+
+// ReadName is what an agent's name is compared as: as an agent is shown it
+// (AgentName), in any case, without the characters that show as nothing,
+// which no one reading it writes back.
+func ReadName(name string) string {
+	return strings.ToLower(AgentName(strings.Map(func(r rune) rune {
+		if Invisible(r) {
+			return -1
+		}
+		return r
+	}, name)))
+}
+
+// IsAgents is whether name reads as the name of one of agents, so that
+// calling on it reaches that agent: an @ before it changes nothing.
+func IsAgents(name string, agents []string) bool {
+	name = strings.TrimLeft(name, " @")
+	return name != "" && slices.ContainsFunc(agents, func(a string) bool { return ReadName(a) == ReadName(name) })
+}
+
+// address is an email address, wherever in a name it is, and id what an
+// account's address on a channel looks like where it is no name.
+var (
+	address = regexp.MustCompile(`[^ @]@[^ @]+\.[^ @]`)
+	id      = regexp.MustCompile(`[0-9@]|^[A-Z]+$`)
+)
+
+// HoldsEmail is whether an email address is in name.
+func HoldsEmail(name string) bool { return address.MatchString(name) }
+
+// NameOf is name where it is one someone whose address is ref can be called
+// by, else "": their own address given for a name is none, unless it reads as
+// one. It is name_of in SQL.
+func NameOf(name, ref string) string {
+	if !IsName(name) || name == ref && id.MatchString(name) {
+		return ""
+	}
+	return name
+}
+
+// IsName is whether name is one someone can be called by: not empty, not only
+// a number, whole or masked, with no phone's worth of digits in it and no
+// email address. It is real_name in SQL.
+func IsName(name string) bool {
+	if HoldsEmail(name) {
+		return false
+	}
+	digits := 0
+	for _, r := range name {
+		if unicode.IsDigit(r) {
+			digits++
+		}
+	}
+	return digits < 7 && strings.ContainsFunc(name, func(r rune) bool {
+		return !unicode.IsDigit(r) && !strings.ContainsRune("-+(). •·∙⋅*…", r)
+	})
 }
 
 // PersonName is a person's name as an agent reading the conversation is
@@ -177,7 +279,39 @@ func Blank(text string) bool {
 // written; only what a name is compared or checked as leaves them out.
 func Invisible(r rune) bool {
 	return unicode.Is(unicode.Cf, r) || unicode.Is(unicode.Variation_Selector, r) ||
-		unicode.Is(unicode.Other_Default_Ignorable_Code_Point, r) || r == '⠀'
+		unicode.Is(unicode.Other_Default_Ignorable_Code_Point, r) || unicode.Is(braille, r)
+}
+
+// braille is the blank Braille pattern, which draws as a space.
+var braille = &unicode.RangeTable{R16: []unicode.Range16{{Lo: 0x2800, Hi: 0x2800, Stride: 1}}}
+
+// UnreadChars is, as a bracket of a Postgres regular expression, the
+// characters a name is compared without: what Invisible says shows as nothing,
+// spaces, and control characters but NUL, which Postgres holds none of.
+var UnreadChars = bracket(unicode.Cf, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point,
+	braille, unicode.White_Space, unicode.Cc)
+
+// bracket is a regular expression's bracket of the characters in tables.
+func bracket(tables ...*unicode.RangeTable) string {
+	var b strings.Builder
+	add := func(lo, hi, stride uint32) {
+		if stride != 1 {
+			for r := lo; r <= hi; r += stride {
+				fmt.Fprintf(&b, `\U%08x`, r)
+			}
+			return
+		}
+		fmt.Fprintf(&b, `\U%08x-\U%08x`, max(lo, 1), hi)
+	}
+	for _, t := range tables {
+		for _, r := range t.R16 {
+			add(uint32(r.Lo), uint32(r.Hi), uint32(r.Stride))
+		}
+		for _, r := range t.R32 {
+			add(r.Lo, r.Hi, r.Stride)
+		}
+	}
+	return "[" + b.String() + "]"
 }
 
 // OneLine is text on one line, as a name or a file's name is shown in a line

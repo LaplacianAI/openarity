@@ -14,9 +14,10 @@ ON CONFLICT (session_id, bot_id) DO UPDATE SET last_seen = now();
 -- (its root's, which every run of a tree shares), and whether it is the
 -- conversation's own run (a top-level one) rather than a delegate.
 -- name: HandoverContext :one
-SELECT root.id AS root_id, root.session_id AS session_id, s.kind AS session_kind,
+SELECT root.id AS root_id, root.session_id AS session_id, s.kind AS session_kind, s.provider_ref AS conversation,
        s.channel_id AS channel_id, ch.provider AS provider, r.team_id AS team_id,
        r.agent_id AS agent_id, r.agent_name AS agent_name,
+       root.bot_id AS bot_id,
        (r.parent_run_id IS NULL)::bool AS top_level,
        coalesce(ts.handovers, true)::bool AS handovers,
        coalesce(ts.max_handovers, sqlc.arg('default_max')::integer)::integer AS max_handovers,
@@ -36,6 +37,11 @@ WHERE r.id = sqlc.arg('run_id')::uuid;
 SELECT id, name FROM agents
 WHERE team_id = sqlc.arg('team_id')::uuid AND lower(name) = lower(sqlc.arg('name')::text);
 
+-- The team's agents, for a name that is none of theirs as written but may be
+-- one as an agent is shown it (names.AgentName).
+-- name: HandoverAgentNames :many
+SELECT id, name FROM agents WHERE team_id = sqlc.arg('team_id')::uuid;
+
 -- The bot an agent answers through in a channel, and whether a platform has
 -- delivered this conversation's messages through it. No row: the agent has
 -- no bot in this channel.
@@ -44,6 +50,30 @@ SELECT b.id, b.name, b.bot_ref, b.trigger_word,
        EXISTS (SELECT 1 FROM session_bots sb WHERE sb.session_id = sqlc.arg('session_id')::uuid AND sb.bot_id = b.id)::bool AS in_chat
 FROM bots b
 WHERE b.channel_id = sqlc.arg('channel_id')::uuid AND b.agent_id = sqlc.arg('agent_id')::uuid;
+
+-- The agents that could take work in a conversation, but the one asking
+-- (null for none): all the team's, or with_bot those with a bot on the
+-- channel. seen is whether the platform has delivered this conversation's
+-- messages through that bot; those come first, then by name. total is how
+-- many there are, past max_rows too.
+-- name: HandoverCandidates :many
+SELECT a.id, a.name, a.description,
+       EXISTS (SELECT 1 FROM session_bots sb WHERE sb.session_id = sqlc.arg('session_id')::uuid AND sb.bot_id = b.id)::bool AS seen,
+       (count(*) OVER ())::bigint AS total
+FROM agents a
+LEFT JOIN bots b ON b.channel_id = sqlc.arg('channel_id')::uuid AND b.agent_id = a.id
+WHERE a.team_id = sqlc.arg('team_id')::uuid AND a.id IS DISTINCT FROM sqlc.narg('asking')::uuid
+  AND (b.id IS NOT NULL OR NOT sqlc.arg('with_bot')::bool)
+ORDER BY seen DESC, lower(a.name), a.id
+LIMIT sqlc.arg('max_rows');
+
+-- The ids of the same agents, all of them, for a search to be kept to.
+-- name: HandoverCandidateIDs :many
+SELECT a.id FROM agents a
+WHERE a.team_id = sqlc.arg('team_id')::uuid AND a.id IS DISTINCT FROM sqlc.narg('asking')::uuid
+  AND (NOT sqlc.arg('with_bot')::bool
+       OR EXISTS (SELECT 1 FROM bots b WHERE b.channel_id = sqlc.arg('channel_id')::uuid AND b.agent_id = a.id))
+ORDER BY a.id;
 
 -- A chain for a tree that hands over for the first time: begun by its root,
 -- with the team's limit and the root's budget as they are now. The root
@@ -132,6 +162,13 @@ RETURNING attempts;
 UPDATE handovers SET state = sqlc.arg('state')::text, run_id = sqlc.narg('run_id')::uuid,
                      reason = sqlc.narg('reason')::text, done_at = now()
 WHERE id = sqlc.arg('id')::uuid AND state = 'pending';
+
+-- What a run at work was handed and never read is the next run's, which begins
+-- with it (startFollowUp). unread is when each steer it left was written: a
+-- hand-over's is in the transaction that settles it, so at its done_at.
+-- name: PassHandoversOn :exec
+UPDATE handovers SET run_id = sqlc.arg('to_run')::uuid
+WHERE run_id = sqlc.arg('from_run')::uuid AND done_at = ANY (sqlc.arg('unread')::timestamptz[]);
 
 -- A run a hand-over starts: the handed agent's, in the conversation, through
 -- its bot (null where replies carry the agent), in the chain one hop on, its
@@ -222,19 +259,75 @@ SELECT c.id, c.max_handovers, c.token_budget, c.stopped_at, c.stopped_by, c.crea
 FROM chains c
 WHERE c.id = sqlc.arg('id')::uuid;
 
+-- A conversation's newest chains, and any older one still at work, as its
+-- reader sees them, newest first: each with what it
+-- has spent, the agents it went through (as GetChainView has both), its
+-- newest run, by which a stop names it, whether anything of it is still
+-- going, and whether a person has something left to stop: false once a
+-- stopped chain's runs were all asked, which is a chain winding down. A
+-- hand-over the stop skipped, as a delivery holds it, is not theirs to stop
+-- again: the delivery finds the chain stopped and refuses it.
+-- name: ListSessionChains :many
+WITH picked AS (
+    (SELECT n.id FROM chains n WHERE n.session_id = sqlc.arg('session_id')::uuid
+     ORDER BY n.created_at DESC, n.id LIMIT sqlc.arg('newest')::integer)
+    UNION
+    SELECT r.chain_id FROM runs r
+    WHERE r.session_id = sqlc.arg('session_id')::uuid AND r.chain_id IS NOT NULL
+      AND r.parent_run_id IS NULL AND r.status IN ('queued', 'running', 'waiting')
+    UNION
+    SELECT h.chain_id FROM handovers h
+    WHERE h.session_id = sqlc.arg('session_id')::uuid AND h.state = 'pending'
+)
+SELECT c.id, c.max_handovers, c.token_budget, c.stopped_at, c.stopped_by,
+       (SELECT coalesce(sum(run_spent(d.input_tokens, d.cached_input_tokens, d.output_tokens)), 0)
+        FROM runs top JOIN runs d ON d.root_run_id = top.id
+        WHERE top.chain_id = c.id AND top.parent_run_id IS NULL)::bigint AS spent,
+       (SELECT coalesce(array_agg(r.agent_name ORDER BY r.created_at, r.chain_hop), '{}')
+        FROM runs r WHERE r.chain_id = c.id AND r.parent_run_id IS NULL)::text[] AS path,
+       newest.id AS newest_run_id,
+       (live.going OR live.pending)::bool AS at_work,
+       (live.unasked OR (c.stopped_at IS NULL AND (live.going OR live.pending)))::bool AS stoppable
+FROM picked
+JOIN chains c ON c.id = picked.id
+LEFT JOIN runs newest ON newest.id = (
+    SELECT r.id FROM runs r WHERE r.chain_id = c.id AND r.parent_run_id IS NULL
+    ORDER BY r.created_at DESC, r.id LIMIT 1)
+CROSS JOIN LATERAL (
+    SELECT EXISTS (SELECT 1 FROM runs r WHERE r.chain_id = c.id AND r.parent_run_id IS NULL
+                                          AND r.status IN ('queued', 'running', 'waiting')) AS going,
+           EXISTS (SELECT 1 FROM runs r WHERE r.chain_id = c.id AND r.parent_run_id IS NULL
+                                          AND r.status IN ('queued', 'running', 'waiting')
+                                          AND r.cancel_requested_at IS NULL) AS unasked,
+           EXISTS (SELECT 1 FROM handovers h WHERE h.chain_id = c.id AND h.state = 'pending') AS pending
+) live
+ORDER BY c.created_at DESC, c.id;
+
+-- The hand-overs of some chains, oldest first, each with the agent it went
+-- to by the name it goes by now, and how the run it started or joined stands.
+-- name: ListChainHandovers :many
+SELECT h.id, h.chain_id, h.from_run_id, h.from_agent, a.name AS to_agent, h.hop, h.state, h.reason,
+       h.run_id, r.status AS run_status
+FROM handovers h
+JOIN agents a ON a.id = h.to_agent_id
+LEFT JOIN runs r ON r.id = h.run_id
+WHERE h.chain_id = ANY(sqlc.arg('chain_ids')::uuid[])
+ORDER BY h.created_at, h.hop, h.id;
+
 -- Who handed a run over: the hand-over that started it, if one did.
 -- name: HandoverOfRun :one
 SELECT h.id, h.from_run_id, h.from_agent, h.event_seq, h.hop FROM handovers h
 WHERE h.run_id = sqlc.arg('run_id')::uuid AND h.state = 'started';
 
--- A person with an account on this channel whose name, in any case, is
--- exactly name: the one an agent's @Name may draw as their mention. Two or
--- more such accounts, and the caller draws the name as text.
+-- The accounts on this channel whose name may be read as name: the same in
+-- any case, spaces and the characters that show as nothing left out. The
+-- caller compares them as they are shown (names.ReadName).
 -- name: PeopleNamed :many
 SELECT cs.sender_ref, u.name FROM channel_senders cs
 JOIN users u ON u.id = cs.user_id
-WHERE cs.channel_id = sqlc.arg('channel_id')::uuid AND lower(u.name) = lower(sqlc.arg('name')::text)
-LIMIT 2;
+WHERE cs.channel_id = sqlc.arg('channel_id')::uuid 
+  AND lower(regexp_replace(u.name, sqlc.arg('unread')::text, '', 'g')) = lower(regexp_replace(sqlc.arg('name')::text, sqlc.arg('unread')::text, '', 'g'))
+LIMIT 50;
 
 -- The brain's one line about a chain, posted to its chat as the run it is
 -- about: once per run and line, so a stop asked twice says it once. A

@@ -64,6 +64,7 @@ else you ship.
 go.work                                    the go directive
 apps/brain/go.mod                          the go directive
 apps/cli/go.mod                            the go directive
+apps/device/go.mod                         the go directive
 README.md                                  the Quick start prerequisites
 CONTRIBUTING.md                            the prerequisites table
 apps/brain/README.md                       the prerequisites line

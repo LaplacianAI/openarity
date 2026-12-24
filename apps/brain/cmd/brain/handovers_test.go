@@ -32,7 +32,7 @@ type handWorld struct {
 	session  uuid.UUID
 	run      uuid.UUID
 	reg      gateway.Registry
-	decider  handoverDecider
+	decider  *gateway.HandoverDecider
 }
 
 func newHandWorld(t *testing.T, kind string, ledgerInChat bool, opts ...store.Option) *handWorld {
@@ -43,7 +43,7 @@ func newHandWorld(t *testing.T, kind string, ledgerInChat bool, opts ...store.Op
 		t.Fatal(err)
 	}
 	w.reg = reg
-	w.decider = handoverDecider{store: w.store.Store, reg: reg}
+	w.decider = gateway.NewHandoverDecider(discardLogger(), decideStore{w.store.Store}, reg, notThere{})
 	if _, err := w.raw.Exec(t.Context(), `UPDATE agents SET name = 'ledger' WHERE id = $1`, w.agent); err != nil {
 		t.Fatal(err)
 	}
@@ -89,6 +89,13 @@ func newHandWorld(t *testing.T, kind string, ledgerInChat bool, opts ...store.Op
 	return w
 }
 
+// notThere is a platform that says no bot asked about is in the chat.
+type notThere struct{}
+
+func (notThere) InChat(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, string, string) (bool, error) {
+	return false, nil
+}
+
 // scoutRun is a top-level run of Scout's at work in the conversation,
 // queued: one running is held by a worker.
 func (w *handWorld) scoutRun(t *testing.T) uuid.UUID {
@@ -103,6 +110,36 @@ func (w *handWorld) scoutRun(t *testing.T) uuid.UUID {
 		t.Fatal(err)
 	}
 	return id
+}
+
+// ledgerRun is a run of Ledger's in the conversation, on something else: at
+// work (queued), or parked until its delegates report (waiting).
+func (w *handWorld) ledgerRun(t *testing.T, status string) uuid.UUID {
+	t.Helper()
+	id := uuid.New()
+	w.exec(t, `
+		INSERT INTO runs (id, team_id, session_id, root_run_id, agent_id, agent_name, input, hub, reply_to_channel,
+		                  user_id, status, waiting_since, waiting_for, transcript, bot_id)
+		VALUES ($1, $2, $3, $1, $4, 'ledger', 'reconcile', false, true, $5, $6,
+		        CASE WHEN $6 = 'waiting' THEN now() END, CASE WHEN $6 = 'waiting' THEN 'delegates' END,
+		        agent_transcript($3, $4, false, false), $7)`,
+		id, w.team, w.session, w.agent, w.user, status, w.bot)
+	return id
+}
+
+// finish ends a run as its worker does, and says the run that carries on with
+// what it never read, uuid.Nil for none.
+func (w *handWorld) finish(t *testing.T, run uuid.UUID) uuid.UUID {
+	t.Helper()
+	w.exec(t, `UPDATE runs SET status = 'running', worker = 'w1', heartbeat_at = now(), waiting_since = NULL, waiting_for = NULL WHERE id = $1`, run)
+	output := "done"
+	n, next, err := w.store.FinishRunWithEvent(t.Context(),
+		db.FinishRunParams{ID: run, Worker: "w1", Status: "succeeded", Output: &output},
+		db.AppendRunEventParams{RunID: run, Kind: "finished", Payload: []byte(`{}`), Worker: "w1"})
+	if err != nil || n != 1 {
+		t.Fatalf("FinishRunWithEvent(%s) = %d, %v; want the run ended", run, n, err)
+	}
+	return next
 }
 
 // post hands text over to names from run's said event seq, as reply does.
@@ -482,7 +519,7 @@ func TestAPostsNamesAreEachDecidedThreeAtMost(t *testing.T) {
 		{"ledger", gateway.OutcomePending, ""},
 		{"billing", gateway.OutcomeMentioned, "not an agent"},
 		{"scout", gateway.OutcomeMentioned, "itself"},
-		{"fourth", gateway.OutcomeMentioned, "3 agents at most"},
+		{"fourth", gateway.OutcomeMentioned, "calls on 3 at most"},
 		{"(no name)", gateway.OutcomeMentioned, "was empty"},
 	}
 	if len(h.Outcomes) != len(want) {
@@ -602,14 +639,7 @@ func TestAHandoverToAnAgentAtWorkSteersOrWakesIt(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			w := newHandWorld(t, "group", true)
-			ledger := uuid.New()
-			w.exec(t, `
-				INSERT INTO runs (id, team_id, session_id, root_run_id, agent_id, agent_name, input, hub, reply_to_channel,
-				                  user_id, status, waiting_since, waiting_for, transcript, bot_id)
-				VALUES ($1, $2, $3, $1, $4, 'ledger', 'reconcile', false, true, $5, $6,
-				        CASE WHEN $6 = 'waiting' THEN now() END, CASE WHEN $6 = 'waiting' THEN 'delegates' END,
-				        agent_transcript($3, $4, false, false), $7)`,
-				ledger, w.team, w.session, w.agent, w.user, c.status, w.bot)
+			ledger := w.ledgerRun(t, c.status)
 			w.post(t, w.run, 2, "@ledger take it", "ledger")
 			got := w.drain(t)
 			if len(got.ids) != 0 {
@@ -617,6 +647,9 @@ func TestAHandoverToAnAgentAtWorkSteersOrWakesIt(t *testing.T) {
 			}
 			if state, _ := w.handover(t, w.run, 2); state != c.state {
 				t.Errorf("the hand-over is %s, want %s", state, c.state)
+			}
+			if got := w.handed(t, w.chains(t)); len(got) != 1 || got[0].State != c.state || got[0].RunID == nil || *got[0].RunID != ledger {
+				t.Errorf("read as %+v, want it to name the run it joined", got)
 			}
 			if n := w.count(t, "agent_steers"); n != 1 {
 				t.Errorf("%d steers, want the post given to ledger's run", n)
@@ -1366,5 +1399,208 @@ func TestAStopsLineAmongRunsBegunAtOnceGoesAsTheLowerID(t *testing.T) {
 	}
 	if on != tieLow {
 		t.Errorf("the line went as %s, want the lower id %s", on, tieLow)
+	}
+}
+
+// chains reads the conversation's chains as the API does.
+func (w *handWorld) chains(t *testing.T) []db.ListSessionChainsRow {
+	t.Helper()
+	rows, err := w.store.ListSessionChains(t.Context(), db.ListSessionChainsParams{SessionID: w.session, Newest: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rows
+}
+
+// handed reads the hand-overs of rows as the API does.
+func (w *handWorld) handed(t *testing.T, rows []db.ListSessionChainsRow) []db.ListChainHandoversRow {
+	t.Helper()
+	ids := make([]uuid.UUID, len(rows))
+	for i, r := range rows {
+		ids[i] = r.ID
+	}
+	out, err := w.store.ListChainHandovers(t.Context(), ids)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// A conversation's chain is read as it goes: on its way, begun, ended, and
+// what became of its hand-over with the run it began.
+func TestAConversationsChainIsReadAsItGoes(t *testing.T) {
+	w := newHandWorld(t, "group", true)
+	if rows := w.chains(t); len(rows) != 0 {
+		t.Fatalf("chains before any hand-over: %+v", rows)
+	}
+	made := w.post(t, w.run, 2, "@ledger one", "ledger")
+	w.exec(t, `UPDATE runs SET status = 'succeeded', finished_at = now(), input_tokens = 100, output_tokens = 20 WHERE id = $1`, w.run)
+
+	rows := w.chains(t)
+	if len(rows) != 1 || !rows[0].AtWork || !rows[0].Stoppable || rows[0].NewestRunID == nil || *rows[0].NewestRunID != w.run {
+		t.Fatalf("with a hand-over on its way: %+v, want it at work, its newest run Scout's", rows)
+	}
+	got := w.handed(t, rows)
+	if len(got) != 1 || got[0].ID != made.Outcomes[0].ID || got[0].State != "pending" || got[0].RunID != nil || got[0].RunStatus != nil ||
+		got[0].FromRunID == nil || *got[0].FromRunID != w.run || got[0].FromAgent != "scout" || got[0].ToAgent != "ledger" || got[0].Hop != 1 {
+		t.Fatalf("the hand-over on its way: %+v", got)
+	}
+
+	ids := w.deliver(t)
+	rows = w.chains(t)
+	if got = w.handed(t, rows); len(ids) != 1 || got[0].State != "started" || got[0].RunID == nil || *got[0].RunID != ids[0] ||
+		got[0].RunStatus == nil || *got[0].RunStatus != "queued" {
+		t.Fatalf("the hand-over begun: %+v, want run %v queued", got, ids)
+	}
+	view, err := w.store.GetChainView(t.Context(), rows[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !rows[0].AtWork || *rows[0].NewestRunID != ids[0] || rows[0].Spent != view.Spent || view.Spent == 0 || !slices.Equal(rows[0].Path, view.Path) ||
+		rows[0].MaxHandovers != view.MaxHandovers || rows[0].TokenBudget != view.TokenBudget {
+		t.Errorf("the chain at work: %+v, want as a run's read has it %+v", rows[0], view)
+	}
+
+	w.exec(t, `UPDATE runs SET status = 'succeeded', finished_at = now() WHERE id = $1`, ids[0])
+	if rows = w.chains(t); rows[0].AtWork || rows[0].Stoppable {
+		t.Errorf("the chain over: %+v, want nothing at work", rows[0])
+	}
+}
+
+// A stopped chain winds down: still at work while its run ends, with nothing
+// left to stop; a run its stop could not ask can still be stopped.
+func TestAStoppedChainIsReadWindingDown(t *testing.T) {
+	w := newHandWorld(t, "group", true)
+	w.post(t, w.run, 2, "@ledger one", "ledger")
+	w.exec(t, `UPDATE runs SET status = 'running', worker = 'w-1', heartbeat_at = now() WHERE id = $1`, w.run)
+	lift := w.refuseCancels(t)
+	if _, err := w.store.StopRunChain(t.Context(), w.run, &w.user, "Priya"); !errors.Is(err, db.ErrStopPartWay) {
+		t.Fatalf("stop = %v, want part-way", err)
+	}
+	rows := w.chains(t)
+	if !rows[0].AtWork || !rows[0].Stoppable || rows[0].StoppedAt == nil || rows[0].StoppedBy == nil || *rows[0].StoppedBy != w.user {
+		t.Errorf("stopped part-way: %+v, want it stopped, at work and stoppable", rows[0])
+	}
+	if got := w.handed(t, rows); got[0].State != "refused" || got[0].Reason == nil || *got[0].Reason != db.ReasonChainStopped {
+		t.Errorf("its hand-over: %+v, want refused with why", got)
+	}
+	lift()
+	if _, err := w.store.StopRunChain(t.Context(), w.run, &w.user, "Priya"); err != nil {
+		t.Fatal(err)
+	}
+	if rows = w.chains(t); !rows[0].AtWork || rows[0].Stoppable {
+		t.Errorf("winding down: %+v, want it at work and nothing left to stop", rows[0])
+	}
+}
+
+// Chains are a conversation's own, newest first, no more than asked for, and
+// one whose runs were deleted is still read, with no run.
+func TestAConversationsChainsAreItsOwnNewestFirst(t *testing.T) {
+	w := newHandWorld(t, "group", true)
+	var other uuid.UUID
+	if err := w.raw.QueryRow(t.Context(), `INSERT INTO sessions (team_id, channel_id, provider_ref, kind)
+		VALUES ($1, $2, 'g-2', 'group') RETURNING id`, w.team, w.channel.ID).Scan(&other); err != nil {
+		t.Fatal(err)
+	}
+	// Written oldest last, so only the order by when each began is right.
+	newest, middle, oldest := uuid.New(), uuid.New(), uuid.New()
+	for _, c := range []struct {
+		id, session uuid.UUID
+		minutes     int
+	}{{middle, w.session, 2}, {newest, w.session, 1}, {uuid.New(), other, 0}, {oldest, w.session, 3}} {
+		w.exec(t, `INSERT INTO chains (id, team_id, session_id, max_handovers, token_budget, created_at)
+			VALUES ($1, $2, $3, 5, 1000, now() - make_interval(mins => $4))`, c.id, w.team, c.session, c.minutes)
+	}
+	rows, err := w.store.ListSessionChains(t.Context(), db.ListSessionChainsParams{SessionID: w.session, Newest: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 2 || rows[0].ID != newest || rows[1].ID != middle {
+		t.Fatalf("chains = %+v, want this conversation's newest two", rows)
+	}
+	if rows[0].NewestRunID != nil || rows[0].AtWork || rows[0].Stoppable || rows[0].Spent != 0 || len(rows[0].Path) != 0 {
+		t.Errorf("a chain with no runs = %+v", rows[0])
+	}
+}
+
+// An older chain past the newest asked for is read while it is at work, by a
+// run or by a hand-over on its way, and not once it is over.
+func TestAnOlderChainAtWorkIsStillRead(t *testing.T) {
+	w := newHandWorld(t, "group", true)
+	w.post(t, w.run, 2, "@ledger one", "ledger")
+	w.exec(t, `UPDATE chains SET created_at = now() - interval '1 day'`)
+	w.exec(t, `INSERT INTO chains (id, team_id, session_id, max_handovers, token_budget) VALUES ($1, $2, $3, 5, 1000)`,
+		uuid.New(), w.team, w.session)
+	read := func() int {
+		t.Helper()
+		rows, err := w.store.ListSessionChains(t.Context(), db.ListSessionChainsParams{SessionID: w.session, Newest: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(rows)
+	}
+	w.exec(t, `UPDATE runs SET status = 'succeeded', finished_at = now()`)
+	if n := read(); n != 2 {
+		t.Errorf("%d chains with an older one's hand-over on its way, want 2", n)
+	}
+	w.exec(t, `UPDATE handovers SET state = 'refused', reason = 'x', done_at = now()`)
+	if n := read(); n != 1 {
+		t.Errorf("%d chains with the older one over, want the newest alone", n)
+	}
+	for status, set := range map[string]string{
+		"queued":  `UPDATE runs SET status = 'queued', finished_at = NULL WHERE id = $1`,
+		"running": `UPDATE runs SET status = 'running', finished_at = NULL, started_at = now(), worker = 'w', heartbeat_at = now() WHERE id = $1`,
+		"waiting": `UPDATE runs SET status = 'waiting', finished_at = NULL, waiting_since = now() WHERE id = $1`,
+	} {
+		w.exec(t, `UPDATE runs SET waiting_since = NULL, worker = NULL, heartbeat_at = NULL, status = 'succeeded', finished_at = now()`)
+		w.exec(t, set, w.run)
+		if n := read(); n != 2 {
+			t.Errorf("%d chains with an older one's run %s, want 2", n, status)
+		}
+	}
+}
+
+// What the read offers to stop is what a stop finds: stoppable is false
+// exactly where a stop is idle, whatever a chain has at work.
+func TestAChainIsStoppableWhereAStopFindsSomething(t *testing.T) {
+	const over = `UPDATE handovers SET state = 'refused', reason = 'x', done_at = now()`
+	const ended = `UPDATE runs SET status = 'succeeded', finished_at = now()`
+	for name, set := range map[string][]string{
+		"a run and a hand-over":        nil,
+		"a run alone":                  {over},
+		"a hand-over alone":            {ended},
+		"nothing":                      {over, ended},
+		"a run its own cancel asked":   {over, `UPDATE runs SET cancel_requested_at = now()`},
+		"stopped, its run not asked":   {over, `UPDATE chains SET stopped_at = now()`},
+		"stopped, its run asked":       {over, `UPDATE chains SET stopped_at = now()`, `UPDATE runs SET cancel_requested_at = now()`},
+		"stopped, and everything over": {over, ended, `UPDATE chains SET stopped_at = now()`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newHandWorld(t, "group", true)
+			w.post(t, w.run, 2, "@ledger one", "ledger")
+			for _, sql := range set {
+				w.exec(t, sql)
+			}
+			row := w.chains(t)[0]
+			_, err := w.store.StopChainRuns(t.Context(), row.ID, &w.user, "Priya")
+			if err != nil && !errors.Is(err, db.ErrChainIdle) {
+				t.Fatal(err)
+			}
+			if found := err == nil; row.Stoppable != found {
+				t.Errorf("stoppable %v, but a stop found something: %v", row.Stoppable, found)
+			}
+		})
+	}
+}
+
+// A stopped chain whose hand-over a delivery still holds is at work with
+// nothing for a person to stop again: the delivery refuses it by itself.
+func TestAStoppedChainsHeldHandoverIsNotOffered(t *testing.T) {
+	w := newHandWorld(t, "group", true)
+	w.post(t, w.run, 2, "@ledger one", "ledger")
+	w.exec(t, `UPDATE runs SET status = 'succeeded', finished_at = now()`)
+	w.exec(t, `UPDATE chains SET stopped_at = now()`)
+	if row := w.chains(t)[0]; !row.AtWork || row.Stoppable {
+		t.Errorf("read as %+v, want it at work and not stoppable", row)
 	}
 }

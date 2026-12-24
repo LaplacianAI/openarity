@@ -1,6 +1,5 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { ArrowRight } from "lucide-react";
 import { useState } from "react";
 
 import {
@@ -24,13 +23,14 @@ import { AskStrip, RightsNote, TriggerActions, TriggerHeader } from "@/component
 import { SecretReveal } from "@/components/secret-reveal";
 import { ErrorState } from "@/components/states";
 import { StatusPill } from "@/components/status";
+import { TriggerAnswers } from "@/components/trigger-answers";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { LoadMore } from "@/components/ui-bits";
 import { SaveBar } from "@/components/unsaved";
 import { type WatcherDraft, watcherDraftOf, watcherUpdate } from "@/lib/schedule-draft";
 import { checkSays, statusWord, watcherFinding, watchesSays } from "@/lib/schedules";
-import { useTriggerActions, useTriggerRights } from "@/lib/trigger-actions";
+import { useInChat, useSeenHere, useTriggerActions, useTriggerRights } from "@/lib/trigger-actions";
 import { lengthSays } from "@/lib/when";
 
 export const Route = createFileRoute("/ui/schedules/watchers/$watcherId")({
@@ -67,12 +67,14 @@ function WatcherScreen() {
       </div>
     );
   }
-  return <Detail teamId={teamId} w={watcher.data} />;
+  // Keyed: another watcher is another page, which reads its own news.
+  return <Detail key={watcher.data.id} teamId={teamId} w={watcher.data} />;
 }
 
 function Detail({ teamId, w }: { teamId: string; w: Watcher }) {
   const qc = useQueryClient();
   const may = useTriggerRights(teamId, w);
+  const inChat = useInChat(teamId, w);
   const [editing, setEditing] = useState<WatcherDraft | null>(null);
   const agent = useQuery({
     queryKey: ["agents", teamId, w.agent_id],
@@ -274,20 +276,7 @@ function Detail({ teamId, w }: { teamId: string; w: Watcher }) {
               <KeyValue label="Runs">
                 {w.hub || !w.agent_id ? "the hub" : (agent.data?.name ?? "an agent")}
               </KeyValue>
-              <KeyValue label="Answers">
-                {w.target.kind === "own"
-                  ? "in its own conversation"
-                  : (w.target.label ?? w.target.kind)}
-                {" · "}
-                <Link
-                  to="/ui/sessions/$sessionId"
-                  params={{ sessionId: w.session_id }}
-                  className="inline-flex items-center gap-1 text-primary underline-offset-4 hover:underline"
-                >
-                  Open its conversation
-                  <ArrowRight aria-hidden className="size-3" />
-                </Link>
-              </KeyValue>
+              <TriggerAnswers item={w} inChat={inChat} />
               {w.next_check_at ? (
                 <KeyValue label="Looks next">
                   <Time iso={w.next_check_at} />
@@ -310,6 +299,12 @@ function Checks({ teamId, w }: { teamId: string; w: Watcher }) {
     getNextPageParam: nextCursorOf,
   });
   const rows = checks.data?.pages.flatMap((p) => p.items) ?? [];
+  useSeenHere(
+    teamId,
+    "watcher",
+    w.id,
+    rows.map((c) => c.checked_at),
+  );
   const hook = w.source === "webhook";
   return (
     <section aria-labelledby="checks" className="space-y-2">

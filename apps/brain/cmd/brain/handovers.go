@@ -38,20 +38,11 @@ func (h holding) HoldRunsUsers(ctx context.Context, runIDs ...uuid.UUID) error {
 	return holds.RunsUsers(ctx, h.Queries, runIDs...)
 }
 
-// handoverDecider is a run's replies handing work over: each decided against the
-// store in a transaction of its own, after the post's said event is written
-// in its own, through the channels' rules in reg.
-type handoverDecider struct {
-	store *store.Store
-	reg   gateway.Registry
-}
+// decideStore is where a run's replies' hand-overs are decided
+// (gateway.HandoverDecider), after each post's said event is written in a
+// transaction of its own.
+type decideStore struct{ *store.Store }
 
-func (h handoverDecider) DecideHandovers(ctx context.Context, runID uuid.UUID, seq int32, text string, names []string) (gateway.HandoverDecision, error) {
-	var out gateway.HandoverDecision
-	err := h.store.InTx(ctx, func(q *db.Queries) error {
-		var err error
-		out, err = gateway.DecideHandovers(ctx, holding{q}, h.reg, runID, seq, text, names)
-		return err
-	})
-	return out, err
+func (s decideStore) InDecideTx(ctx context.Context, fn func(gateway.DecideQueries) error) error {
+	return s.InTx(ctx, func(q *db.Queries) error { return fn(holding{q}) })
 }

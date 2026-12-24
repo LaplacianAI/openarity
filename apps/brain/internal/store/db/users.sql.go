@@ -66,6 +66,11 @@ WITH messages_ AS (
     UPDATE improvement_watches SET cleared_by = $1::uuid WHERE cleared_by = $2::uuid
 ), chains_ AS (
     UPDATE chains SET stopped_by = $1::uuid WHERE stopped_by = $2::uuid
+), devices_ AS (
+    UPDATE devices SET
+        user_id       = CASE WHEN user_id       = $2::uuid THEN $1::uuid ELSE user_id END,
+        signed_out_by = CASE WHEN signed_out_by = $2::uuid THEN $1::uuid ELSE signed_out_by END
+    WHERE $2::uuid IN (user_id, signed_out_by)
 )
 UPDATE mcp_oauth_connections SET connected_by = $1::uuid WHERE connected_by = $2::uuid
 `
@@ -149,7 +154,7 @@ func (q *Queries) FindUsersBySubject(ctx context.Context, arg FindUsersBySubject
 }
 
 const getUser = `-- name: GetUser :one
-SELECT id, issuer, subject, email, created_at, updated_at, is_super_admin, name FROM users WHERE id = $1
+SELECT id, issuer, subject, email, created_at, updated_at, is_super_admin, name, name_chosen FROM users WHERE id = $1
 `
 
 func (q *Queries) GetUser(ctx context.Context, id uuid.UUID) (User, error) {
@@ -164,6 +169,7 @@ func (q *Queries) GetUser(ctx context.Context, id uuid.UUID) (User, error) {
 		&i.UpdatedAt,
 		&i.IsSuperAdmin,
 		&i.Name,
+		&i.NameChosen,
 	)
 	return i, err
 }
@@ -346,7 +352,7 @@ func (q *Queries) LockUsersAndChannelUser(ctx context.Context, arg LockUsersAndC
 const promoteToSuperAdmin = `-- name: PromoteToSuperAdmin :one
 UPDATE users SET is_super_admin = true, updated_at = now()
 WHERE id = $1
-RETURNING id, issuer, subject, email, created_at, updated_at, is_super_admin, name
+RETURNING id, issuer, subject, email, created_at, updated_at, is_super_admin, name, name_chosen
 `
 
 func (q *Queries) PromoteToSuperAdmin(ctx context.Context, id uuid.UUID) (User, error) {
@@ -361,8 +367,30 @@ func (q *Queries) PromoteToSuperAdmin(ctx context.Context, id uuid.UUID) (User, 
 		&i.UpdatedAt,
 		&i.IsSuperAdmin,
 		&i.Name,
+		&i.NameChosen,
 	)
 	return i, err
+}
+
+const setUserName = `-- name: SetUserName :execrows
+UPDATE users SET name = $1, name_chosen = $2, updated_at = now()
+WHERE id = $3::uuid
+`
+
+type SetUserNameParams struct {
+	Name   *string
+	Chosen bool
+	ID     uuid.UUID
+}
+
+// What someone is called by, as they chose it, or as their sign-in gives it
+// once they no longer choose one.
+func (q *Queries) SetUserName(ctx context.Context, arg SetUserNameParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setUserName, arg.Name, arg.Chosen, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const tryKeyShareUser = `-- name: TryKeyShareUser :one
@@ -381,22 +409,32 @@ func (q *Queries) TryKeyShareUser(ctx context.Context, id uuid.UUID) (uuid.UUID,
 }
 
 const upsertUser = `-- name: UpsertUser :one
-INSERT INTO users (issuer, subject, email)
-VALUES ($1, $2, $3)
+INSERT INTO users (issuer, subject, email, name)
+VALUES ($1, $2, $3, $4)
 ON CONFLICT (issuer, subject) DO UPDATE
 SET email      = EXCLUDED.email,
+    name       = CASE WHEN users.name_chosen THEN users.name ELSE coalesce(EXCLUDED.name, users.name) END,
     updated_at = now()
-RETURNING id, issuer, subject, email, created_at, updated_at, is_super_admin, name
+RETURNING id, issuer, subject, email, created_at, updated_at, is_super_admin, name, name_chosen
 `
 
 type UpsertUserParams struct {
 	Issuer  string
 	Subject string
 	Email   *string
+	Name    *string
 }
 
+// Every request of someone signed in goes through here. A name they chose is
+// theirs until they clear it; else it follows the provider's, and a token with
+// none, as one from another client may be, leaves it as it was.
 func (q *Queries) UpsertUser(ctx context.Context, arg UpsertUserParams) (User, error) {
-	row := q.db.QueryRow(ctx, upsertUser, arg.Issuer, arg.Subject, arg.Email)
+	row := q.db.QueryRow(ctx, upsertUser,
+		arg.Issuer,
+		arg.Subject,
+		arg.Email,
+		arg.Name,
+	)
 	var i User
 	err := row.Scan(
 		&i.ID,
@@ -407,6 +445,7 @@ func (q *Queries) UpsertUser(ctx context.Context, arg UpsertUserParams) (User, e
 		&i.UpdatedAt,
 		&i.IsSuperAdmin,
 		&i.Name,
+		&i.NameChosen,
 	)
 	return i, err
 }

@@ -39,6 +39,16 @@ globalThis.ResizeObserver ??= class {
   disconnect() {}
 };
 
+// Nor an IntersectionObserver: with no layout, everything is on screen.
+globalThis.IntersectionObserver ??= class {
+  constructor(private readonly said: IntersectionObserverCallback) {}
+  observe() {
+    this.said([{ isIntersecting: true } as IntersectionObserverEntry], this as never);
+  }
+  unobserve() {}
+  disconnect() {}
+} as never;
+
 // jsdom does not scroll, and a Radix select scrolls its highlighted option
 // into view as it opens.
 Element.prototype.scrollIntoView ??= () => {};

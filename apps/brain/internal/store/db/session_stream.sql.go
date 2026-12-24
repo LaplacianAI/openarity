@@ -214,6 +214,27 @@ func (q *Queries) CatchUp(ctx context.Context, arg CatchUpParams) ([]CatchUpRow,
 	return items, nil
 }
 
+const chainTookMessage = `-- name: ChainTookMessage :one
+SELECT EXISTS (
+    SELECT 1 FROM message_asks a JOIN runs r ON r.id = a.consumed_by
+    WHERE a.message_id = $1::uuid AND r.chain_id = $2::uuid
+)::bool AS took
+`
+
+type ChainTookMessageParams struct {
+	MessageID uuid.UUID
+	ChainID   uuid.UUID
+}
+
+// Whether a run of a chain took a message: for a "stop", that this chain is
+// the one it was sent to (RecordTaken).
+func (q *Queries) ChainTookMessage(ctx context.Context, arg ChainTookMessageParams) (bool, error) {
+	row := q.db.QueryRow(ctx, chainTookMessage, arg.MessageID, arg.ChainID)
+	var took bool
+	err := row.Scan(&took)
+	return took, err
+}
+
 const consumeMessages = `-- name: ConsumeMessages :execrows
 WITH me AS (
     SELECT r.session_id, run_steer_key(root.transcript, root.id) AS reads
@@ -327,7 +348,7 @@ func (q *Queries) DashboardChannel(ctx context.Context, teamID uuid.UUID) (Chann
 }
 
 const getMessageByExternalID = `-- name: GetMessageByExternalID :one
-SELECT id, channel_id, user_id, external_id, text, sent_at, received_at, session_id, session_seq, asks, consumed_by, sender_name, answer, mentions, choice FROM messages WHERE channel_id = $1 AND external_id = $2
+SELECT id, channel_id, user_id, external_id, text, sent_at, received_at, session_id, session_seq, asks, consumed_by, sender_name, answer, mentions, choice, device_id FROM messages WHERE channel_id = $1 AND external_id = $2
 `
 
 type GetMessageByExternalIDParams struct {
@@ -355,6 +376,7 @@ func (q *Queries) GetMessageByExternalID(ctx context.Context, arg GetMessageByEx
 		&i.Answer,
 		&i.Mentions,
 		&i.Choice,
+		&i.DeviceID,
 	)
 	return i, err
 }
@@ -554,7 +576,7 @@ type ListSessionHistoryRow struct {
 // before a sequence number, newest first. A run's steps, a delegate's answer
 // and the brain's own notices are not part of it. Rows the stream never
 // numbered are not read. agent is the posting agent's name, empty for a
-// person; who is a person's name, else their email, else empty, and the
+// person; who is a person's name, else their account's, else empty, and the
 // agent's name for a post; mentions are how a message's mentions are shown,
 // none for a post.
 func (q *Queries) ListSessionHistory(ctx context.Context, arg ListSessionHistoryParams) ([]ListSessionHistoryRow, error) {
@@ -716,6 +738,39 @@ func (q *Queries) MessageAsksAnswerer(ctx context.Context, arg MessageAsksAnswer
 	return asked, err
 }
 
+const messageSpeaker = `-- name: MessageSpeaker :one
+SELECT who.name, (s.kind IN ('group', 'thread'))::bool AS shared, m.mentions,
+       ARRAY(SELECT a.name FROM agents a WHERE a.team_id = s.team_id)::text[] AS agents
+FROM messages m
+JOIN sessions s ON s.id = m.session_id
+LEFT JOIN users u ON u.id = m.user_id
+CROSS JOIN LATERAL (SELECT speaker_name(m.sender_name, u.name, u.issuer, u.subject)::text AS name) who
+WHERE m.id = $1::uuid
+`
+
+type MessageSpeakerRow struct {
+	Name     string
+	Shared   bool
+	Mentions []byte
+	Agents   []string
+}
+
+// Who wrote a message, as the conversation view names them, ” for nobody
+// known; the team's agents, one of whom may have that name too and so wins it
+// in a hand_to (Speaker); whom it mentions; and whether the conversation is
+// one several people are in.
+func (q *Queries) MessageSpeaker(ctx context.Context, messageID uuid.UUID) (MessageSpeakerRow, error) {
+	row := q.db.QueryRow(ctx, messageSpeaker, messageID)
+	var i MessageSpeakerRow
+	err := row.Scan(
+		&i.Name,
+		&i.Shared,
+		&i.Mentions,
+		&i.Agents,
+	)
+	return i, err
+}
+
 const participants = `-- name: Participants :many
 WITH me AS (
     SELECT r.session_id, run_agent(r.agent_id, r.hub, r.builder) AS agent
@@ -799,4 +854,36 @@ func (q *Queries) Participants(ctx context.Context, arg ParticipantsParams) ([]P
 		return nil, err
 	}
 	return items, nil
+}
+
+const recordTaken = `-- name: RecordTaken :exec
+INSERT INTO message_asks (message_id, transcript, consumed_by)
+VALUES ($1::uuid,
+        agent_transcript($2::uuid, $3::uuid, false, $4::bool),
+        $5::uuid)
+ON CONFLICT (message_id, transcript) DO NOTHING
+`
+
+type RecordTakenParams struct {
+	MessageID uuid.UUID
+	SessionID uuid.UUID
+	AgentID   *uuid.UUID
+	Builder   bool
+	RunID     uuid.UUID
+}
+
+// A message taken for what it is and not as a run's input: the answer to a
+// question, a decision on a request, a stop. Its answerer is noted as asked
+// and as having it, by the run it went to, so the same message delivered again
+// does nothing again, and whoever waits for what comes of it can follow that
+// run. messages.asks stays as it is: no run takes the message.
+func (q *Queries) RecordTaken(ctx context.Context, arg RecordTakenParams) error {
+	_, err := q.db.Exec(ctx, recordTaken,
+		arg.MessageID,
+		arg.SessionID,
+		arg.AgentID,
+		arg.Builder,
+		arg.RunID,
+	)
+	return err
 }

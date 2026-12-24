@@ -48,6 +48,7 @@ type Store interface {
 	GetRun(ctx context.Context, id uuid.UUID) (db.Run, error)
 	RunShowsEvents(ctx context.Context, runID uuid.UUID) (bool, error)
 	RunTriggerWord(ctx context.Context, runID uuid.UUID) (string, error)
+	MessageSpeaker(ctx context.Context, messageID uuid.UUID) (db.MessageSpeakerRow, error)
 	InsertEventReply(ctx context.Context, arg db.InsertEventReplyParams) (int64, error)
 	IdleSessionOf(ctx context.Context, runID uuid.UUID) (db.IdleSessionOfRow, error)
 	SessionIsIdle(ctx context.Context, sessionID uuid.UUID) (bool, error)
@@ -552,7 +553,7 @@ func (e *Executor) run(ctx context.Context, row db.Run, l Lineage,
 	defer leave()
 	built.Spec = withOpeningLine(built.Spec, nudger)
 
-	resuming, msgs, err := e.begin(ctx, row, msgs)
+	resuming, msgs, err := e.begin(ctx, row, built.takers, msgs)
 	if err != nil {
 		return "", "", err
 	}

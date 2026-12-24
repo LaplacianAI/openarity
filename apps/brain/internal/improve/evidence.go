@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/mention"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/names"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/sandbox/workroom"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
@@ -176,11 +177,13 @@ func gather(ctx context.Context, r Reads, runID uuid.UUID, full bool) (evidence,
 	return ev, nil
 }
 
+// speaker is who said a line, a person: one whose name reads as an agent's or
+// as "you" is marked so.
 func speaker(name string) string {
-	if strings.TrimSpace(name) == "" {
+	if names.Blank(name) {
 		return "person"
 	}
-	return name
+	return names.PersonName(name)
 }
 
 // traceOf is one run's steps as lines, and what it was built with.

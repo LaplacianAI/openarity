@@ -31,17 +31,21 @@ import type {
   Bot,
   BuiltinSkillList,
   CallToolResult,
+  ChainStopped,
   Channel,
   ChannelPairing,
   CreateChannelRequest,
   CreatedChannel,
   CreateScheduleRequest,
   CreateWatcherRequest,
+  DeviceChannel,
+  DevicePass,
   Improvement,
   ImprovementDecision,
   ImprovementFilter,
   ImprovementReplayTrace,
   ImproverPass,
+  LinkDeviceRequest,
   ListedAgent,
   ListedChannel,
   ListedSession,
@@ -77,6 +81,7 @@ import type {
   ScheduleStatus,
   ScheduleWhen,
   Session,
+  SessionChain,
   SessionEnvelope,
   SessionFeedback,
   SessionStatus,
@@ -98,6 +103,7 @@ import type {
   WatcherCheck,
   WatcherSecret,
   WatcherStatus,
+  Whoami,
 } from "./types";
 
 /* ------------------------------------------------------------------- auth */
@@ -108,8 +114,8 @@ export function fetchAuthConfig(signal?: AbortSignal): Promise<AuthConfig> {
 }
 
 /** The current principal — the cheapest call that proves a token works. */
-export function fetchWhoami(signal?: AbortSignal): Promise<unknown> {
-  return request<unknown>("/whoami", signal ? { signal } : {});
+export function fetchWhoami(signal?: AbortSignal): Promise<Whoami> {
+  return request<Whoami>("/whoami", signal ? { signal } : {});
 }
 
 /* ------------------------------------------------------------------ teams */
@@ -216,6 +222,25 @@ export function getChannelPairing(teamId: string, channelId: string): Promise<Ch
 
 export function deleteChannel(teamId: string, channelId: string): Promise<void> {
   return request<void>(`/teams/${teamId}/channels/${channelId}`, { method: "DELETE" });
+}
+
+/* ---------------------------------------------------------------- devices */
+
+/** Which of the caller's teams have the app, and whom they may call on each. One page. */
+export function listMyDeviceChannels(signal?: AbortSignal): Promise<Page<DeviceChannel>> {
+  return request<Page<DeviceChannel>>("/me/device-channels", signal ? { signal } : {});
+}
+
+/** Links the device the caller is at: its pass, for its app to trade for a key. */
+export function linkDevice(
+  teamId: string,
+  channelId: string,
+  device: LinkDeviceRequest,
+): Promise<DevicePass> {
+  return request<DevicePass>(`/teams/${teamId}/channels/${channelId}/devices`, {
+    method: "POST",
+    body: device,
+  });
 }
 
 /* ------------------------------------------------------------------- bots */
@@ -403,6 +428,11 @@ export function listSessionRuns(
   cursor?: string | null,
 ): Promise<Page<Run>> {
   return request<Page<Run>>(`/teams/${teamId}/sessions/${sessionId}/runs${pageQuery(cursor)}`);
+}
+
+/** The conversation's newest 50 chains of hand-overs and any older one at work, newest first, in one page. */
+export function listSessionChains(teamId: string, sessionId: string): Promise<Page<SessionChain>> {
+  return request<Page<SessionChain>>(`/teams/${teamId}/sessions/${sessionId}/chains`);
 }
 
 /** What the team's runs may be narrowed to. */
@@ -620,6 +650,16 @@ export function getRun(teamId: string, runId: string): Promise<Run> {
 
 export function cancelRun(teamId: string, runId: string): Promise<void> {
   return request<void>(`/teams/${teamId}/runs/${runId}/cancel`, { method: "POST" });
+}
+
+/**
+ * Stops the whole chain of hand-overs a run is in, not the run alone. Needs
+ * run:write; 409 when nothing of it is left to stop.
+ */
+export function stopChain(teamId: string, runId: string): Promise<ChainStopped> {
+  return request<ChainStopped>(`/teams/${teamId}/runs/${runId}/cancel?chain=true`, {
+    method: "POST",
+  });
 }
 
 /**

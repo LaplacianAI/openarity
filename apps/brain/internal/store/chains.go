@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/names"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
@@ -134,7 +135,7 @@ func (s *Store) stopInTx(ctx context.Context, id uuid.UUID, by *uuid.UUID, who s
 		case err != nil:
 			return fmt.Errorf("stop chain %s: %w", id, err)
 		}
-		if st.refused, err = q.RefuseChainHandovers(ctx, db.RefuseChainHandoversParams{ChainID: id, Reason: "the chain was stopped"}); err != nil {
+		if st.refused, err = q.RefuseChainHandovers(ctx, db.RefuseChainHandoversParams{ChainID: id, Reason: db.ReasonChainStopped}); err != nil {
 			return fmt.Errorf("refuse what chain %s still had to hand over: %w", id, err)
 		}
 		// ChainLiveRuns is newest first, so the line goes as the run the
@@ -176,7 +177,7 @@ func stopperName(ctx context.Context, q *db.Queries, chain uuid.UUID, by *uuid.U
 			return "", fmt.Errorf("read who stopped chain %s: %w", chain, err)
 		}
 	}
-	return db.Shown(who), nil
+	return names.Shown(who), nil
 }
 
 // askRuns asks each of a stopped chain's runs to stop, whatever became of

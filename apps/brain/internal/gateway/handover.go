@@ -1,6 +1,8 @@
 package gateway
 
 import (
+	"maps"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -22,7 +24,9 @@ type Handover interface {
 	// CanHandTo is whether an agent can answer in a conversation of kind
 	// kind, given what the brain knows of the agent's bot on this channel:
 	// nil when it has none here. A refusal says why, in words the tagging
-	// agent is told.
+	// agent is told. Which bot it is, its Ref and Trigger, never changes
+	// whether it can: who can take work is asked once for all of them
+	// (Takers). providertest checks it.
 	CanHandTo(kind SessionKind, bot *HandoverBot) (ok bool, reason string)
 	// Mention is how m is written in a message on this channel: the
 	// platform's own mention where it has one, else the plain @name.
@@ -50,7 +54,8 @@ const (
 
 // OutMention is a name an agent wrote as @Name, matched to who it names:
 // Ref is the bot's own user on the platform, or the person's account
-// (channel_senders.sender_ref); Trigger a bot's word, where it has one;
+// (channel_senders.sender_ref), or what the chat names them by where that is
+// another (chat_people.mention_ref); Trigger a bot's word, where it has one;
 // Name as the agent wrote it.
 type OutMention struct {
 	Kind    MentionKind
@@ -105,7 +110,7 @@ func (DashboardHandover) Mention(m OutMention) string { return m.Plain() }
 func AtNames(text string) []string {
 	var out []string
 	seen := map[string]bool{}
-	eachAtName(text, func(_, _ int, name string) {
+	eachAtName(text, nil, func(_, _ int, name string) {
 		if k := strings.ToLower(name); !seen[k] {
 			seen[k] = true
 			out = append(out, name)
@@ -115,15 +120,15 @@ func AtNames(text string) []string {
 }
 
 // WriteMentions is text with each @Name that names someone in by (by its
-// name in any case) written as that one's mention, in one pass; any other
-// @Name stays as written.
+// name in any case, one of several words too) written as that one's mention,
+// in one pass; any other @Name stays as written.
 func WriteMentions(text string, by map[string]string) string {
 	if len(by) == 0 {
 		return text
 	}
 	var b strings.Builder
 	last := 0
-	eachAtName(text, func(start, end int, name string) {
+	eachAtName(text, slices.Collect(maps.Keys(by)), func(start, end int, name string) {
 		if written, ok := by[strings.ToLower(name)]; ok {
 			b.WriteString(text[last:start])
 			b.WriteString(written)
@@ -135,9 +140,10 @@ func WriteMentions(text string, by map[string]string) string {
 }
 
 // eachAtName calls f with each @Name in text: where it starts (the @) and
-// ends, and the name. Inside a code span, "`@Ledger`", it is text, as code
+// ends, and the name: the longest of known that is there, whatever it is made
+// of, else a run of a name's characters. Inside a code span, "`@Ledger`", it is text, as code
 // is shown as written.
-func eachAtName(text string, f func(start, end int, name string)) {
+func eachAtName(text string, known []string, f func(start, end int, name string)) {
 	inCode := false
 	for i := 0; i < len(text); {
 		r, size := utf8.DecodeRuneInString(text[i:])
@@ -157,6 +163,12 @@ func eachAtName(text string, f func(start, end int, name string)) {
 				continue
 			}
 		}
+		if n := longestAt(text[i+size:], known); n > 0 {
+			end := i + size + n
+			f(i, end, text[i+size:end])
+			i = end
+			continue
+		}
 		end := i + size
 		for end < len(text) {
 			r, s := utf8.DecodeRuneInString(text[end:])
@@ -173,6 +185,27 @@ func eachAtName(text string, f func(start, end int, name string)) {
 		}
 		i = end
 	}
+}
+
+// longestAt is how many bytes at the start of text the longest of names takes,
+// in any case and ending where a word does; 0 for none.
+func longestAt(text string, names []string) int {
+	best := 0
+	for _, name := range names {
+		end, left := 0, utf8.RuneCountInString(name)
+		for end < len(text) && left > 0 {
+			_, size := utf8.DecodeRuneInString(text[end:])
+			end, left = end+size, left-1
+		}
+		if left > 0 || end <= best || !strings.EqualFold(text[:end], name) {
+			continue
+		}
+		if next, _ := utf8.DecodeRuneInString(text[end:]); end < len(text) && nameRune(next) {
+			continue
+		}
+		best = end
+	}
+	return best
 }
 
 func nameRune(r rune) bool { return r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r) }

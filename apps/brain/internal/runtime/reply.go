@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -110,9 +111,13 @@ func (r *replying) tool() agent.Tool {
 		Schema: json.RawMessage(fmt.Sprintf(`{"type":"object","properties":{`+
 			`"text":{"type":"string","maxLength":%d,"description":"what to tell them, in a line or a few"},`+
 			`"hand_to":{"type":"array","maxItems":%d,"items":{"type":"string","maxLength":200},`+
-			`"description":"agents of your team to hand this work to, by name, when they are in this chat: `+
-			`each takes it up here, after you, as itself. Write them as @Name in text too. One that cannot `+
-			`take it here is only mentioned, and you are told why. Leave it out to only mention."}},`+
+			`"description":"who in this chat to call on, by name. An agent of your team is handed this work: `+
+			`it takes it up here, after you, as itself. Use it when another agent should own this and `+
+			`answer the person here itself; when you need what it finds for your own answer, or it is `+
+			`private, use delegate if you have it. A person, or a bot that is not your team's, is notified `+
+			`with a real @mention: use it to ask them something, and do not wait for the answer. Write `+
+			`each as @Name in text too. You are told what became of each name. Leave it out to only name `+
+			`someone."}},`+
 			`"required":["text"],"additionalProperties":false}`, maxReply, gateway.MaxHandTo)),
 		Invoke: r.invoke,
 	}
@@ -124,7 +129,7 @@ func (r *replying) invoke(ctx context.Context, raw json.RawMessage) (string, err
 		HandTo []string `json:"hand_to"`
 	}
 	if err := json.Unmarshal(raw, &a); err != nil {
-		return "", fmt.Errorf("the arguments are not what %s takes, a text and who to hand it to: %w", ReplyToolName, err)
+		return "", fmt.Errorf("the arguments are not what %s takes, a text and who to call on: %w", ReplyToolName, err)
 	}
 	if r.store == nil {
 		return "", errors.New("nothing was sent: this run has no conversation to tell")
@@ -139,12 +144,13 @@ func (r *replying) invoke(ctx context.Context, raw json.RawMessage) (string, err
 	}
 	// The model opening as its system prompt asks, after the brain opened
 	// for it and before it read so: not sent, and not counted. Once only,
-	// so a second reply, something new, is sent. Checked with the count,
+	// so a second reply, something new, is sent; and never one that calls on
+	// someone, which the opening did not. Checked with the count,
 	// so the opening and this reply are never both said.
 	var opened *openedLine
 	seq, err := r.recordIf(ctx, "said", stream.Said{ToolCallID: call, Agent: r.run.AgentName, Text: text},
 		func(int64) error {
-			if o := r.opened.Swap(nil); o != nil && o.now() <= o.step {
+			if o := r.opened.Swap(nil); o != nil && o.now() <= o.step && !callsOn(a.HandTo) {
 				opened = o
 				return errOpened
 			}
@@ -158,7 +164,7 @@ func (r *replying) invoke(ctx context.Context, raw json.RawMessage) (string, err
 	}
 	// Said is sent: a hand-over that fails is told beside "Sent.", never as
 	// the reply not going out, which it did.
-	decided, handNote := r.decideHandovers(ctx, seq, text, a.HandTo)
+	decided, handNote := r.decideHandovers(ctx, seq, call, text, a.HandTo)
 	if err := r.told(ctx, seq, decided.Text, nil); err != nil {
 		return "", err
 	}
@@ -170,6 +176,11 @@ func (r *replying) invoke(ctx context.Context, raw json.RawMessage) (string, err
 		note = " Note: " + handNote + "."
 	}
 	return "Sent." + handoverLines(decided.Outcomes) + note + " Carry on; your answer still comes at the end, without repeating this.", nil
+}
+
+// callsOn is whether hand_to names anyone.
+func callsOn(names []string) bool {
+	return slices.ContainsFunc(names, func(n string) bool { return strings.TrimSpace(n) != "" })
 }
 
 // errOpened is a reply the opening already said, and errSaidAlready an

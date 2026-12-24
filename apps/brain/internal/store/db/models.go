@@ -129,6 +129,16 @@ type ApprovalRule struct {
 	CreatedAt    time.Time
 }
 
+type AskedPerson struct {
+	SessionID  uuid.UUID
+	BotID      uuid.UUID
+	SenderRef  string
+	RunID      uuid.UUID
+	EventSeq   int32
+	AskedAt    time.Time
+	AnsweredBy *string
+}
+
 type Attachment struct {
 	ID         uuid.UUID
 	MessageID  *uuid.UUID
@@ -192,6 +202,35 @@ type ChannelSender struct {
 	CreatedAt time.Time
 }
 
+type Chat struct {
+	ID          uuid.UUID
+	TeamID      uuid.UUID
+	ChannelID   uuid.UUID
+	ProviderRef string
+	BotID       *uuid.UUID
+	Wanted      bool
+	NextRead    time.Time
+	ReadAt      *time.Time
+	ReadAll     bool
+	CreatedAt   time.Time
+}
+
+type ChatPerson struct {
+	ID         uuid.UUID
+	ChatID     uuid.UUID
+	SenderRef  string
+	MentionRef *string
+	Name       string
+	Title      string
+	IsBot      bool
+	WroteAt    *time.Time
+	NamedAt    *time.Time
+	UnnamedAt  *time.Time
+	LeftAt     *time.Time
+	Gone       bool
+	CreatedAt  time.Time
+}
+
 type CodeCall struct {
 	RunID   uuid.UUID
 	CellKey string
@@ -249,6 +288,26 @@ type DeletedSecret struct {
 	DeletedAt     time.Time
 	Attempts      int32
 	LastAttemptAt *time.Time
+}
+
+type Device struct {
+	ID            uuid.UUID
+	TeamID        uuid.UUID
+	ChannelID     uuid.UUID
+	UserID        uuid.UUID
+	Name          string
+	Platform      string
+	AppVersion    string
+	PassHash      []byte
+	Challenge     []byte
+	PassExpiresAt *time.Time
+	KeyHash       []byte
+	SpentKeyHash  []byte
+	CreatedAt     time.Time
+	LinkedAt      *time.Time
+	LastSeenAt    *time.Time
+	SignedOutAt   *time.Time
+	SignedOutBy   *uuid.UUID
 }
 
 type E2BTemplate struct {
@@ -564,6 +623,7 @@ type Message struct {
 	Answer   bool
 	Mentions []byte
 	Choice   []byte
+	DeviceID *uuid.UUID
 }
 
 type MessageAsk struct {
@@ -1017,6 +1077,7 @@ type User struct {
 	UpdatedAt    time.Time
 	IsSuperAdmin bool
 	Name         *string
+	NameChosen   bool
 }
 
 type WatchHost struct {

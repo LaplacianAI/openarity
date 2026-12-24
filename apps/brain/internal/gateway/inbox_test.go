@@ -79,8 +79,10 @@ type inboxStore struct {
 	// rivals is how many choice inserts in a row lose the race outright.
 	rivals int
 
-	stored   map[string]db.InsertMessageParams
-	ids      map[string]uuid.UUID
+	stored map[string]db.InsertMessageParams
+	ids    map[string]uuid.UUID
+	// agents is the team's agents' names.
+	agents   []string
 	sessions map[string]db.Session
 
 	attachments   []db.CreateAttachmentParams
@@ -121,6 +123,7 @@ type inboxStore struct {
 	// agents each message asks.
 	runBot    map[uuid.UUID]uuid.UUID
 	askedBots map[uuid.UUID]map[uuid.UUID]bool
+	taken     []db.RecordTakenParams
 	// fromBefore are the messages asked before message_asks: no ask rows,
 	// asking whoever answers them, as the query's legacy-asks branch says.
 	fromBefore map[uuid.UUID]bool
@@ -317,6 +320,16 @@ func (f *inboxStore) CreateChannelRun(_ context.Context, arg db.CreateChannelRun
 	return db.Run{ID: arg.ID, SessionID: arg.SessionID, MessageID: arg.MessageID, Hub: true, ReplyToChannel: true}, nil
 }
 
+// MessageSpeaker is the name a message was stored with, and the team's agents.
+func (f *inboxStore) MessageSpeaker(_ context.Context, id uuid.UUID) (db.MessageSpeakerRow, error) {
+	for i, m := range f.stored {
+		if f.ids[i] == id {
+			return db.MessageSpeakerRow{Name: m.SenderName, Shared: true, Agents: f.agents}, nil
+		}
+	}
+	return db.MessageSpeakerRow{}, pgx.ErrNoRows
+}
+
 // MarkMessageAsks records the message as asking the agent of the run's
 // bot, as the store keys an ask by the run's transcript.
 func (f *inboxStore) MarkMessageAsks(_ context.Context, arg db.MarkMessageAsksParams) error {
@@ -362,6 +375,34 @@ func (f *inboxStore) MessageAsksAnswerer(_ context.Context, arg db.MessageAsksAn
 // MarkMessageAnswer is a typed answer marked: the fake answers no typed
 // message, so it records nothing.
 func (f *inboxStore) MarkMessageAnswer(context.Context, uuid.UUID) error { return nil }
+
+// RecordTaken is a message taken by its answerer as MarkMessageAsks has it
+// asked: a repeat finds it so.
+func (f *inboxStore) RecordTaken(_ context.Context, arg db.RecordTakenParams) error {
+	f.taken = append(f.taken, arg)
+	for bot, agent := range f.botAgent {
+		if arg.AgentID != nil && agent == *arg.AgentID {
+			if f.askedBots == nil {
+				f.askedBots = map[uuid.UUID]map[uuid.UUID]bool{}
+			}
+			if f.askedBots[arg.MessageID] == nil {
+				f.askedBots[arg.MessageID] = map[uuid.UUID]bool{}
+			}
+			f.askedBots[arg.MessageID][bot] = true
+		}
+	}
+	return nil
+}
+
+func (f *inboxStore) ChainLastRun(_ context.Context, id uuid.UUID) (uuid.UUID, error) {
+	return id, nil // named as its chain, for a test to know it by
+}
+
+func (f *inboxStore) ChainTookMessage(_ context.Context, arg db.ChainTookMessageParams) (bool, error) {
+	return slices.ContainsFunc(f.taken, func(t db.RecordTakenParams) bool {
+		return t.MessageID == arg.MessageID && t.RunID == arg.ChainID
+	}), nil
+}
 
 func (f *inboxStore) ConsumeMessages(_ context.Context, arg db.ConsumeMessagesParams) (int64, error) {
 	f.consumed = append(f.consumed, arg)

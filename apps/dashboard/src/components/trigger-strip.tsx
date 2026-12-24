@@ -13,7 +13,6 @@ import {
   checkWatcherNow,
   getSchedule,
   getWatcher,
-  markScheduledNewsSeen,
   runSchedule,
   updateSchedule,
   updateWatcher,
@@ -31,7 +30,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useMediaQuery } from "@/lib/media";
 import { statusWord } from "@/lib/schedules";
-import { useTriggerRights } from "@/lib/trigger-actions";
+import { useMarkSeen, useTriggerRights, whoseOf } from "@/lib/trigger-actions";
 import { timeBoth } from "@/lib/when";
 
 export function TriggerStrip({ teamId, session }: { teamId: string; session: Session }) {
@@ -53,15 +52,10 @@ export function TriggerStrip({ teamId, session }: { teamId: string; session: Ses
   const may = useTriggerRights(teamId, item.data);
 
   // What it did is seen once its conversation is open.
-  const seen = useMutation({
-    mutationFn: () =>
-      markScheduledNewsSeen(teamId, kind === "schedule" ? { schedule_id: id } : { watcher_id: id }),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: triggerKeys.news(teamId) }),
-  });
-  const mark = seen.mutate;
+  const mark = useMarkSeen(teamId).mutate;
   useEffect(() => {
-    if (kind && item.isSuccess) mark();
-  }, [kind, item.isSuccess, mark]);
+    if (kind && item.isSuccess) mark(whoseOf(kind, id));
+  }, [kind, id, item.isSuccess, mark]);
 
   const toggle = useMutation<Schedule | Watcher, Error, "active" | "paused">({
     mutationFn: (status) =>

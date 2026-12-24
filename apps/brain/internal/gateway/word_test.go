@@ -3,6 +3,10 @@ package gateway
 import (
 	"strings"
 	"testing"
+
+	"github.com/google/uuid"
+
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
 func TestHasWordFindsTheWordAsAWordOfItsOwn(t *testing.T) {
@@ -88,6 +92,103 @@ func TestAChannelOnASharedNumberAnswersOnlyWhenEveryWordIsItsOwn(t *testing.T) {
 	for _, c := range cases {
 		if got := SharedAnswers(c.word, c.others); got != c.want {
 			t.Errorf("%s: SharedAnswers = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+// bots answer on a channel, one for each word, each a builder's but the one
+// with none, which is Helper's.
+func bots(words ...string) []db.ListDeviceBotsRow {
+	out := make([]db.ListDeviceBotsRow, len(words))
+	for i, w := range words {
+		id := uuid.New()
+		out[i].Bot.AgentID, out[i].AgentName = &id, "helper"
+		if w != "" {
+			out[i].Bot.TriggerWord, out[i].AgentName = &w, "builder"
+		}
+	}
+	return out
+}
+
+func who(bs []db.ListDeviceBotsRow) string {
+	out := make([]string, len(bs))
+	for i, b := range bs {
+		out[i] = "Helper"
+		if b.Bot.TriggerWord != nil {
+			out[i] = *b.Bot.TriggerWord
+		}
+	}
+	return strings.Join(out, ", ")
+}
+
+// A name is how a person speaking picks who answers, and it is also a word
+// they use of someone. Only where it is said tells the two apart.
+func TestANameCallsSomeoneOnlyAmongTheFirstWordsSaid(t *testing.T) {
+	t.Parallel()
+
+	team := bots("", "Coder", "Nila")
+	for said, want := range map[string]string{
+		"Coder, why is the build red?":         "Coder",
+		"Hey coder, are you there?":            "Coder",
+		"Ask Coder to fix it":                  "Coder",
+		"  \n Coder!":                          "Coder",
+		"Please ask coder to fix it":           "Coder",
+		"What is on today?":                    "Helper",
+		"We hired a coder yesterday":           "Helper",
+		"Send a mail to the coder":             "Helper",
+		"Decoder rings are fun":                "Helper",
+		"Coder and Nila, look at this":         "Coder, Nila",
+		"Coder, ask Nila what broke":           "Coder, Nila",
+		"Coder, could you ask Nila what broke": "Coder",
+		"Helper and Coder, look at this":       "Helper, Coder",
+		"Builder, are you there?":              "Helper", // an agent with a word is called by that alone
+		"":                                     "Helper",
+		"நிலா":                                 "Helper",
+	} {
+		if got := who(SpokenTo(team, said, nil)); got != want {
+			t.Errorf("%q calls %s, want %s", said, got, want)
+		}
+	}
+}
+
+func TestSomeoneAlwaysHearsWhatCallsNobodyUnlessEveryBotHasAName(t *testing.T) {
+	t.Parallel()
+
+	if got := who(SpokenTo(bots("Coder"), "What is on today?", nil)); got != "Coder" {
+		t.Errorf("a channel's only bot: %q hears it, want Coder", got)
+	}
+	if got := SpokenTo(bots("Coder", "Nila"), "What is on today?", nil); len(got) != 0 {
+		t.Errorf("two bots with names, neither called: %s hears it, want nobody", who(got))
+	}
+	if got := SpokenTo(nil, "Coder?", nil); len(got) != 0 {
+		t.Errorf("a channel with no bots: %s hears it", who(got))
+	}
+}
+
+// "To staging or to production?" is answered with a place and no name. What
+// calls nobody goes on with whoever they talk with; a name calls all the same.
+func TestWhatCallsNobodyGoesOnWithWhomTheyTalkWith(t *testing.T) {
+	t.Parallel()
+
+	team := bots("", "Coder", "Nila")
+	gone := uuid.New()
+	for _, c := range []struct {
+		bots []db.ListDeviceBotsRow
+		with *uuid.UUID
+		said string
+		want string
+	}{
+		{team, team[1].Bot.AgentID, "to staging", "Coder"},
+		{team, team[1].Bot.AgentID, "Nila, to staging", "Nila"},
+		{team, team[1].Bot.AgentID, "Helper, what is on today?", "Helper"}, // back to the one with no word
+		{team, team[0].Bot.AgentID, "to staging", "Helper"},
+		{team, &gone, "to staging", "Helper"}, // its bot was removed since
+		{team, nil, "to staging", "Helper"},
+		{team[1:], team[2].Bot.AgentID, "to staging", "Nila"},
+		{team[1:], &gone, "to staging", ""},
+	} {
+		if got := who(SpokenTo(c.bots, c.said, c.with)); got != c.want {
+			t.Errorf("%q goes to %q, want %q", c.said, got, c.want)
 		}
 	}
 }

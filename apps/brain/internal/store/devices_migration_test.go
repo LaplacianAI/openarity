@@ -1,0 +1,99 @@
+package store
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/google/uuid"
+)
+
+// 20261231095000_devices.sql, 20261231095100_messages_device_key.sql after
+// it, and the version before.
+const (
+	devicesTable       = 20261231095000
+	messagesDeviceKey  = 20261231095100
+	beforeDevicesTable = 20261231094800
+)
+
+// Going back leaves a database the brain before it can run on: no channel of
+// a kind it does not know, whatever was said there, and everything else as
+// it was. Coming forward again works on what is left.
+func TestTheDevicesMigrationGoesBackWithTheAppInUse(t *testing.T) {
+	s := migrationStore(t)
+	p, err := s.provider()
+	if err != nil {
+		t.Fatalf("provider: %v", err)
+	}
+	if _, err := p.UpTo(t.Context(), messagesDeviceKey); err != nil {
+		t.Fatalf("UpTo(%d): %v", messagesDeviceKey, err)
+	}
+	a := newApp(t, s, "in-use")
+	id, _ := a.link(t, a.person, "Mac")
+	a.asks(t, a.person, &id, "hello")
+	c := newBotConversation(t, s, "stays", nil, a.team)
+	kept := c.says(t, s, "s-1", "on Slack")
+
+	if _, err := p.DownTo(t.Context(), beforeDevicesTable); err != nil {
+		t.Fatalf("DownTo(%d): %v", beforeDevicesTable, err)
+	}
+	if n := scalar[int](t, s, `SELECT count(*) FROM channels WHERE provider = 'device'`); n != 0 {
+		t.Errorf("%d app channels left for a brain that knows none", n)
+	}
+	for _, gone := range []string{`to_regclass('devices')`, `to_regclass('messages_device_idx')`, `to_regclass('channels_team_device_key')`} {
+		if scalar[bool](t, s, `SELECT `+gone+` IS NOT NULL`) {
+			t.Errorf("%s is still there", gone)
+		}
+	}
+	if scalar[bool](t, s, `SELECT EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'read_live')`) {
+		t.Error("read_live is still there")
+	}
+	if got := scalar[uuid.UUID](t, s, `SELECT id FROM messages`); got != kept {
+		t.Errorf("the message left is %s, want the one on Slack, %s", got, kept)
+	}
+
+	if _, err := p.UpTo(t.Context(), messagesDeviceKey); err != nil {
+		t.Fatalf("UpTo(%d) again: %v", messagesDeviceKey, err)
+	}
+	if n := scalar[int](t, s, `SELECT count(*) FROM pg_constraint WHERE conname = 'messages_device_fkey' AND convalidated`); n != 1 {
+		t.Error("messages.device_id has no key that is known to hold")
+	}
+}
+
+// The index is built beside the writers, so what a device's row going looks
+// up is found by it and never by reading every message.
+func TestMessagesOfADeviceAreFoundByTheirIndex(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	if !scalar[bool](t, s, `SELECT indisvalid FROM pg_index WHERE indexrelid = 'messages_device_idx'::regclass`) {
+		t.Fatal("messages_device_idx is not valid")
+	}
+	a := newApp(t, s, "indexed")
+	id, _ := a.link(t, a.person, "Mac")
+	conn, err := s.pool.Acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Release()
+	// A small table is read whole whatever its indexes: only whether this one
+	// can serve is asked.
+	if _, err := conn.Exec(t.Context(), `SET enable_seqscan = off`); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := conn.Query(t.Context(), `EXPLAIN UPDATE messages SET device_id = NULL WHERE device_id = '`+id.String()+`'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	plan := ""
+	for rows.Next() {
+		var line string
+		if err := rows.Scan(&line); err != nil {
+			t.Fatal(err)
+		}
+		plan += line + "\n"
+	}
+	if !strings.Contains(plan, "messages_device_idx") {
+		t.Errorf("the lookup does not use the index:\n%s", plan)
+	}
+}

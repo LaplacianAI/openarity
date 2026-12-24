@@ -191,6 +191,11 @@ func TestAMessageWrittenDuringALongCallIsAnsweredBesideIt(t *testing.T) {
 	}
 	req := reqs[0]
 	asked := lastUser(req.Messages)
+	keepsToWhatItKnows(t, req, "Do not say that you have or lack a tool or access unless that record shows it",
+		"if it does not, say you cannot tell yet")
+	if strings.Contains(req.System[0].Text, "cannot stop") {
+		t.Errorf("the model may tell a person who wrote \"stop\" that it cannot:\n%s", req.System[0].Text)
+	}
 	if len(req.Tools) != 0 || req.Model.MaxTokens != asideTestMaxTokens || !strings.Contains(req.System[0].Text, "You are hub") {
 		t.Errorf("request = %+v, want one with no tools as the run's agent, at its own max tokens", req)
 	}

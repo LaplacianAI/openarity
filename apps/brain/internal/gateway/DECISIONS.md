@@ -524,17 +524,45 @@ Every place a model reads a message shows it through `mention.Show` or
 since its last answer, `history()`, and the conversation around a run that
 the improver's judge and digest read. A kept mention is `Dharshini
 (@55293492875486)`, by name alone with no handle, and as someone with
-neither. Any other `@` and seven or more digits is shown as someone: a
-mention past the cap, a message kept before mentions were (rows from before
+neither. Slack's mention is `<@U…>`, an account and no name, so it is kept as
+a token too, named as below and shown with an @ (`At`); one of the channel's
+own bots is shown by its agent's name rather than "you", as every agent in the
+thread reads the one stored message. Any other `@` and seven or more digits is
+shown as someone: a mention past the cap, a message kept before mentions were (rows from before
 the column hold `[]`, and are not backfilled), or mentions kept in a form
-that does not read. A steer from a sender with no name says "Someone in the
-chat", never their ref, on every provider: a ref is an address, and on
+that does not read. A Slack mention that was not kept is someone too. A steer
+from a sender nobody knows the name of says "Someone in the chat", never their ref, on every provider: a ref is an address, and on
 WhatsApp it is a phone number.
 
 What people read is left as it was sent: the dashboard's conversation, its
 stream and its list of sessions, and the places a schedule may post to. The
 `custom` provider sets no `Token`; its messages are shown with only the
 numbers hidden.
+
+Slack's events carry no name for anyone (182 of 189 messages on staging had
+none, 2026-12-24), so an agent that asked someone could not tell who answered.
+A message whose writer or mentions have no name gets them as it is taken in
+(`Receiver.named`, one read, best effort): the name the chat has for the
+account, else the account's own, the same order the list of who is here uses
+(`real_name` in SQL), so an agent can call on whoever spoke by the name it was
+told. A number the platform gives for a name is none, and is looked up the same
+way: what a name is is one rule, `real_name` in SQL and `names.IsName` in Go, held
+to the same names by one test. A guest let in with no name has their address
+for one in `users`, which is no name either (`name_of`), unless it reads as
+one, as a custom channel's may. Nor is anything with an email address in it,
+given by a platform, a sign-in provider or whoever let them in: it is how to
+reach someone, in a chat others and other companies' bots may read. The
+dashboard's messages are sent with their account's name, and older ones, sent
+with its email or sign-in id, are named by the account (`speaker_name`, which
+every read of who wrote a message uses).
+A person mentioned who has an agent's name is marked `(person)`, whoever named
+them, by the comparison `hand_to` makes (`names.ReadName`), of the name as it is
+shown (`mention.Plain`). The name is kept with the message; what the chat was
+seen to have is not changed by it. An older message with no name is its
+account's in the `conversation` view, never their email. That view asks
+`real_name` of every message of a chat, so it is one expression Postgres folds
+into the read, with no pattern for a name of ASCII alone: as a call, `history`
+on 100,000 messages took 0.57 s against 0.20 s.
 
 Rewriting the text as it arrives was smaller and was refused: the stored
 message would no longer say what was sent. Filling `Enrichment.Replace`
@@ -648,6 +676,93 @@ telling an old vote from something said would be a guess by its text. A bare
 yes or no told the code is an answer too, and so hidden: while a request waits
 its run is parked on that request, so the yes is about it, and the model
 reading it would take it for an approval nothing made.
+
+## The team's app: read live, called by name, linked by a key of its own
+
+The `device` channel is for an app of ours on people's computers (design
+approved 2026-12-24). What is said on one reaches the inbox from the API, as
+the dashboard's does, so runs, steers, approvals and the stream are the ones
+every channel has.
+
+- **One channel a team** (`channels_team_device_key`). A team turns the app on
+  once and chooses its agents once; a computer is one person's way in. A
+  channel for each computer would have put a row, a first bot and a set of
+  names on every laptop, and split a person's chat by machine.
+- **A key of its own, not the person's sign-in.** A sign-in opens all its
+  person may do, and signing one computer out would mean signing the person
+  out. A device's key opens `/device` and nothing else, and ending one leaves
+  the rest as they were. It is looked up on every call and at every read of an
+  open stream, so signing out takes hold at once.
+- **A lost computer's orders do not go on, however far they got.** What stops
+  is each run at work in its person's chat that carries on work of one that
+  took words said on it (`StopSignedOutDevice`). A run is found by what it read
+  (`message_asks.consumed_by`) and not by the message that began it: a
+  follow-up has none, and one begun at a desk may have been given orders from
+  the lost computer since. Which runs carry on whose work is one rule, `came_of`
+  in SQL, which the end of an answer and a late hand-over ask too: a run's
+  chain, and each chain that handed it work while it was at work already. Such
+  a run is stopped, whatever else it was for: the chat is one person's own, and
+  what it has read cannot be taken back out of it. It is looked for until
+  nothing new turns up, as a run that ends may start another, and again once
+  words are stored, as a sign-out just before could not see them. A hand-over
+  written too late for all that is refused at its delivery
+  (`FromSignedOutDevice`). A column on `runs` was the other way: each query
+  that starts a run would have had to carry it on.
+- **A yes pressed on a lost computer stays given.** The run it let go on was
+  asked for elsewhere, and by the time the computer is missed the call it
+  allowed has been made. A typed "yes 7K2F" is words, and does stop its run.
+- **A hand-over names the run that reads it** (`PassHandoversOn`). One steered
+  into a run that ended first is the next run's, which begins with it. The
+  steer is written in the transaction that settles the hand-over, so the two
+  bear one time, and a text both hold in full need not be compared.
+- **A pass goes through the browser, the key never does.** The address a
+  browser hands the app stays in its history, and another program may have
+  claimed it. So what goes that way is a pass: good once, for a minute, and
+  only beside the secret behind the challenge, which never left the app (the
+  idea of RFC 7636). Only hashes are stored, and a plain SHA-256 is enough:
+  each secret is 32 random bytes, so there is nothing to guess.
+- **Its routes stand beside the guard, not behind it.** The guard answers what
+  a signed-in person may do in a team, and a device is not one: a sixth scope
+  would have made every other route say whether it takes one. Each route reads
+  the key first (`linked`), and the person, team and channel come from the
+  key's row, never from the request.
+- **Waiting, linked or signed out, and the table holds it to one**
+  (`devices_one_state`). A signed-out row keeps the hash in a column that opens
+  nothing. That is how an app is told it was signed out, when and by whom,
+  and does not mistake it for a broken install.
+- **Leaving the team signs a person's computers out for good,** in the
+  removal's own transaction. The key's lookup asks for the membership too, so
+  one would have stopped anyway, but only until they were let back in. A claim
+  holds the membership while it links, so a removal at that moment finds the
+  device, or leaves nothing to claim it with.
+- **`say` answers with the stream itself,** not an id to follow, so the first
+  words come with no second request, and a lost connection is the same request
+  again under its key. It ends when no agent asked is still at work, and the
+  store is asked that before the events are read (`StillAnswering`): a run's
+  last event is written with its end, so all of it is in what is read next.
+  Judging by the events alone was tried, and ended a stream right after an
+  approval, before the run had gone on. The runs of a chain count as one
+  answer.
+- **A message that answers, or stops, is noted as taken** (`RecordTaken`), by
+  the run it went to, as a message that asks is once it is read. It is on
+  every channel: an answer to a question left no trace of who had it, so a
+  platform's retry of it steered the run again or, once that was over, began
+  another, and a stream had nothing to follow.
+- **A name calls among the first three words** (`calledIn`): "Coder, …", "Hey
+  Coder, …", "Ask Coder to …". Anywhere in the sentence, as on WhatsApp, would
+  call the coder for "send this to the coder": a voice has no `@` to set a
+  name apart with.
+- **What calls nobody goes on with whom they are talking** (`DeviceTalksWith`).
+  Found by talking to it: Coder asked "To staging or to production?", and "to
+  staging" went to the agent that hears whatever calls nobody. A person answers
+  whoever spoke last, and says a name to turn to someone else, so the one bot
+  with no word is called by its agent's name. It is whoever they last said
+  something to, read by it or not, or who last asked or answered, for five
+  minutes, a guess until people use it. The same words sent again go to whoever
+  had them (`DeviceMessageAsked`).
+- **An answer is read every half second, a quiet chat every five.** Every
+  linked computer keeps a quiet stream open for what comes unasked, a
+  schedule's answer or a late one, which is in no hurry.
 
 ## A schedule's place is looked up on its platform once, when it is made
 

@@ -17,6 +17,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api/authconfig"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api/blueprints"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api/channels"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/api/device"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api/docs"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api/improvements"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api/loops"
@@ -48,6 +49,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/triggers"
+	"github.com/LaplacianAI/openarity/sdk/stream"
 )
 
 // channelSecrets reads as well as writes: deleting a Telegram channel reads
@@ -78,10 +80,14 @@ type routerDeps struct {
 func newRouters(cfg *config.Config, logger *slog.Logger, d routerDeps) ([]server.Router, error) {
 	start, callback := mcpoauth.New(logger, d.dbStore, d.oauth, channelSecrets{d.secretStore, d.secretWriter},
 		mcpservers.NewRefresher(logger, d.discoverer, mcpStore{d.dbStore}), cfg.PublicURL)
+	// What a person says through the API, on the dashboard or a device of
+	// theirs, and their yes or no to what an agent asks.
+	said := gateway.NewInbox(inbox{d.dbStore}, d.starter, logger).StoppingChains(d.dbStore)
+	decide := decider{store: d.dbStore, resumer: d.starter}
 	routers := []server.Router{
 		start,
 		callback,
-		whoami.New(logger),
+		whoami.New(logger, d.dbStore),
 		teams.New(logger, teamStore{d.dbStore}, d.authorizer, cfg.TeamPurgeAfter),
 		channels.New(logger, d.dbStore, d.authorizer, channelSecrets{d.secretStore, d.secretWriter}, d.registry, cfg.WebhookPublicURL,
 			reachable(cfg.MCPPrivateNetworks), replyClient(reachable(cfg.MCPPrivateNetworks)), d.notices, d.dbStore),
@@ -92,7 +98,7 @@ func newRouters(cfg *config.Config, logger *slog.Logger, d routerDeps) ([]server
 			mcpservers.NewRefresher(logger, d.discoverer, mcpStore{d.dbStore}), runtime.Loops()),
 		loops.New(logger, runtime.Loops()),
 		runs.New(logger, runStore{d.dbStore}, d.authorizer, d.starter),
-		approvals.New(logger, d.dbStore, d.authorizer, decider{store: d.dbStore, resumer: d.starter}),
+		approvals.New(logger, d.dbStore, d.authorizer, decide),
 		schedules.New(logger, d.dbStore, d.authorizer, triggers.NewService(d.dbStore, d.starter, logger).WithChats(
 			// A schedule's place is looked up on its platform with the
 			// channel's own credentials, through the same reach as replies.
@@ -105,13 +111,15 @@ func newRouters(cfg *config.Config, logger *slog.Logger, d routerDeps) ([]server
 		teamsettings.New(logger, d.dbStore, d.secretWriter, reachable(cfg.MCPPrivateNetworks), settingsTemplates(cfg, logger, d.dbStore, d.secretStore)),
 		users.New(logger, d.dbStore),
 		people.New(logger, d.dbStore),
-		sessions.New(logger, d.dbStore, d.authorizer, d.attachments, gateway.NewInbox(inbox{d.dbStore}, d.starter, logger).StoppingChains(d.dbStore),
+		sessions.New(logger, d.dbStore, d.authorizer, d.attachments, said,
 			// The dashboard's files arrive in the request: nothing to download.
 			gateway.NewIngest(d.attachments, d.dbStore, nil, logger),
 			// An app's calls are the conversation's person's, made through
 			// the brain on a connection of their own.
 			appCalls{runtime.NewAppCaller(d.dbStore, d.reach, logger)}),
 		authconfig.New(logger, cfg),
+		device.New(logger, d.dbStore, said, decide, func(session uuid.UUID) stream.Log { return sessions.LogOf(d.dbStore, session) }),
+		device.NewChannels(logger, d.dbStore),
 		ui.New(logger),
 	}
 

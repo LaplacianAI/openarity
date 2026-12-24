@@ -1,11 +1,15 @@
 package trigger
 
 import (
+	"context"
 	"strconv"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/LaplacianAI/openarity/apps/cli/internal/cli"
 	"github.com/LaplacianAI/openarity/apps/cli/internal/client"
+	"github.com/LaplacianAI/openarity/apps/cli/internal/output/printer"
 )
 
 // ShownTime is how a time reads in a table.
@@ -34,6 +38,30 @@ func LengthSays(sec int64) string {
 		return strconv.FormatInt(int64(d/time.Minute), 10) + "m"
 	}
 	return d.String()
+}
+
+// InChat is whether its runs are in a chat's conversation rather than its
+// own. The conversation itself says so: a channel's top level is a chat on
+// some platforms, and a chat that was closed is one no longer. Where that
+// cannot be read, it is whether it answers in a chat.
+func InChat(ctx context.Context, api *client.ClientWithResponses, team client.TeamID, t client.ScheduleTarget, session uuid.UUID) bool {
+	if t.Kind == client.ScheduleTargetKindOwn {
+		return false
+	}
+	s, err := cli.Result(api.GetSessionWithResponse(ctx, team, session))
+	if err != nil {
+		return t.Kind != client.ScheduleTargetKindChannel
+	}
+	return s.ScheduleID == nil && s.WatcherID == nil
+}
+
+// AnswersRows are where one answers, with the conversation its runs are in,
+// and its own while runs from before it ran in its chat are still there.
+func AnswersRows(table *printer.Table, opts *cli.Options, t client.ScheduleTarget, session uuid.UUID, earlier *uuid.UUID) {
+	table.Row("answers", WhereSays(t), opts.Styles.Muted.Render("session "+session.String()))
+	if earlier != nil {
+		table.Row("earlier runs", "some are still in its own conversation", opts.Styles.Muted.Render("session "+earlier.String()))
+	}
 }
 
 // WhereSays is where one answers.

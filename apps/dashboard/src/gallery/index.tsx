@@ -26,6 +26,7 @@ import { CodeBlock, JsonView } from "@/components/code";
 import { Composer } from "@/components/composer";
 import { ConversationView } from "@/components/conversation-view";
 import { DebouncedSearch } from "@/components/debounced-search";
+import { EntryWords } from "@/components/entry-frame";
 import { CopyId, KeyValue, KeyValues, Time } from "@/components/facts";
 import { AttachedChip } from "@/components/file-chip";
 import { FilterChip } from "@/components/filter-chip";
@@ -37,9 +38,11 @@ import { RunSwitcher } from "@/components/run-switcher";
 import { RunTable } from "@/components/run-table";
 import { AskStrip } from "@/components/schedule-page";
 import { SecretReveal } from "@/components/secret-reveal";
+import { StartedByView } from "@/components/started-by";
 import { ErrorState, ForbiddenState } from "@/components/states";
 import { Count, LiveBadge, StatusPill } from "@/components/status";
 import { type Answering, SurfaceView } from "@/components/surface-view";
+import { TriggerAnswers } from "@/components/trigger-answers";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -71,6 +74,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Avatar, EmptyState, LoadMore, Mono, PageHeader, StatusDot } from "@/components/ui-bits";
+import { HandoversDemo } from "@/gallery/handovers";
 import { empty, fold } from "@/lib/session-stream";
 import { appReaderText, parseSurface } from "@/lib/surface";
 import { MAX_QUERY_BYTES } from "@/lib/text";
@@ -289,7 +293,12 @@ function backgroundRuns(): Run[] {
       depth: 1,
       background: false,
     },
-    { ...run, status: "waiting", waiting_for: "delegates" },
+    {
+      ...run,
+      status: "waiting",
+      waiting_for: "delegates",
+      trigger: { kind: "schedule", id: "gallery-schedule", name: "Morning receivables digest" },
+    },
   ];
 }
 
@@ -1628,6 +1637,31 @@ export default function Gallery() {
         </State>
       </Section>
 
+      <Section title="Entry page">
+        <Grid>
+          <State label="one thing to press">
+            <EntryWords title="Link this Mac to platform?" why="Dana's MacBook Air">
+              <div className="flex gap-2">
+                <Button className="flex-1">Link this Mac</Button>
+                <Button variant="outline">Cancel</Button>
+              </div>
+            </EntryWords>
+          </State>
+          <State label="nothing to press, and long">
+            <EntryWords title="None of your teams has turned the app on yet" why={LONG} />
+          </State>
+          <State label="its read failed">
+            <EntryWords title="Link this Mac" why="Dana's MacBook Air">
+              <ErrorState
+                what="your teams"
+                error={new Error("The brain took too long to answer.")}
+                onRetry={() => {}}
+              />
+            </EntryWords>
+          </State>
+        </Grid>
+      </Section>
+
       <Section title="Block states">
         <Grid>
           <State label="body only">
@@ -1891,12 +1925,67 @@ export default function Gallery() {
         <BackgroundRunsDemo />
       </Section>
 
+      <Section title="Started by a schedule or watcher">
+        <Grid>
+          {(["schedule", "watcher"] as const).flatMap((kind) =>
+            [true, false].map((opens) => (
+              <State
+                key={`${kind}-${opens}`}
+                label={`${kind}, ${opens ? "" : "not "}the reader's to open`}
+              >
+                <StartedByView
+                  trigger={{ kind, id: "gallery", name: "Morning receivables digest" }}
+                  opens={opens}
+                />
+              </State>
+            )),
+          )}
+          <State label="a long name">
+            <StartedByView trigger={{ kind: "schedule", id: "gallery", name: LONG }} opens />
+          </State>
+        </Grid>
+        <Grid>
+          <State label="answers in a chat">
+            <KeyValues>
+              <TriggerAnswers
+                item={{ target: { kind: "chat", label: "platform-ops" }, session_id: "gallery" }}
+                inChat
+              />
+            </KeyValues>
+          </State>
+          <State label="in a chat, with earlier runs left behind">
+            <KeyValues>
+              <TriggerAnswers
+                item={{
+                  target: { kind: "chat", label: "platform-ops" },
+                  session_id: "gallery",
+                  earlier_session_id: "gallery-own",
+                }}
+                inChat
+              />
+            </KeyValues>
+          </State>
+          <State label="in its own conversation">
+            <KeyValues>
+              <TriggerAnswers
+                item={{ target: { kind: "own" }, session_id: "gallery" }}
+                inChat={false}
+              />
+            </KeyValues>
+          </State>
+        </Grid>
+      </Section>
+
       <Section title="Script">
         <ScriptDemo />
       </Section>
 
       <Section title="Conversation">
         <ConversationDemo />
+      </Section>
+
+      <Section title="Hand-overs">
+        <HandoversDemo />
       </Section>
 
       <Section title="Surface">

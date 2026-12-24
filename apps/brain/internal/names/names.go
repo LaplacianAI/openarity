@@ -1,6 +1,8 @@
-// Package names is the one rule a name of a team, channel, bot or agent
-// keeps: the API's handlers and the agent harness both read it here, so the
-// limit and what is refused cannot drift apart.
+// Package names is the rules a name keeps: which a team, channel, bot or
+// agent may be given (this file), which the API's handlers and the agent
+// harness both read here so the limit and what is refused cannot drift apart;
+// and how one is cleaned, compared and shown to a model, and what a person may
+// be called by (shown.go).
 package names
 
 import (
@@ -29,4 +31,24 @@ func Fits(name string) bool {
 
 func breaks(r rune) bool {
 	return unicode.IsControl(r) || unicode.In(r, unicode.Zl, unicode.Zp)
+}
+
+// The marks a person's and a bot's name carry in the list of who is in a chat
+// that an agent is given (runtime, takers.go), and may write back with the
+// name. No new agent's name ends in one (harness.CheckName), so a marked name
+// is never an agent's.
+const (
+	PersonMark = " (person)"
+	BotMark    = " (bot)"
+)
+
+// Marked is name without the mark it ends in, in any case, and that mark; ""
+// for a name with none.
+func Marked(name string) (plain, mark string) {
+	for _, m := range []string{PersonMark, BotMark} {
+		if at := len(name) - len(m); at > 0 && strings.EqualFold(name[at:], m) {
+			return strings.TrimSpace(name[:at]), m
+		}
+	}
+	return name, ""
 }

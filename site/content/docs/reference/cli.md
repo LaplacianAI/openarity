@@ -13,6 +13,7 @@ it finds the shared token already in your shell. Anywhere else, `oa login`.
 | `oa login`                     | Log in to the current context's brain                    |
 | `oa logout`                    | Discard the current context's credential                 |
 | `oa whoami`                    | Show who the current credential authenticates as         |
+| `oa whoami name <your name>`   | Set the name agents and your teams call you by; `--clear` goes back to your sign-in's |
 | `oa context list`              | List the saved contexts                                  |
 | `oa context create <name>`     | Add a context and switch to it                           |
 | `oa context use <name>`        | Make a context the one every command talks to            |
@@ -50,9 +51,11 @@ it finds the shared token already in your shell. Anywhere else, `oa login`.
 | `oa channels update <team> <channel>` | Rename a channel (`--name`), set where its replies go (`--reply-url`), stop them (`--no-reply-url`), switch the notices to waiting senders (`--notify-strangers`, `--no-notify-strangers`), send each step of a run before its answer (`--reply-mode events`, `--reply-mode final`), or give it another agent to answer it (`--agent`) |
 | `oa channels delete <team> <channel>` | Disconnect a channel                              |
 | `oa channels bots list <team> <channel>` (alias `ls`) | List a channel's bots: each one's agent, where it answers, its word, and which is the first |
-| `oa channels bots add <team> <channel>` | Add a bot: `--agent`, and optionally `--name`, `--answers-in`, `--trigger-word` (WhatsApp), `--credential-stdin NAME`, and with it `--secret-file PATH` for a Slack app's signing secret |
+| `oa channels bots add <team> <channel>` | Add a bot: `--agent`, and optionally `--name`, `--answers-in`, `--trigger-word` (WhatsApp, and the name people call it by in the team's app), `--credential-stdin NAME`, and with it `--secret-file PATH` for a Slack app's signing secret |
 | `oa channels bots update <team> <channel> <bot>` | Change a bot's `--agent`, `--name`, `--answers-in`, `--trigger-word`, or its token (`--credential-stdin NAME`, and with it `--secret-file PATH` for a new signing secret) |
 | `oa channels bots remove <team> <channel> <bot>` (alias `rm`) | Remove a bot; the channel's first goes only with the channel |
+| `oa channels devices list <team> <channel>` (alias `ls`) | List the computers linked to the team's app: whose each is, and when it was last seen; `--search TEXT`, `--status linked` or `signed-out` |
+| `oa channels devices remove <team> <channel> <computer>` (alias `rm`) | Sign a computer out, by its name or id: its key opens nothing, and what was asked for on it is told to stop |
 | `oa channels senders pending <team> <channel>` | List senders waiting to be approved      |
 | `oa channels senders list <team> <channel>` | List approved senders                       |
 | `oa channels senders approve <team> <channel> <sender-ref> <user>` | Let a sender speak as a user |
@@ -63,16 +66,16 @@ it finds the shared token already in your shell. Anywhere else, `oa login`.
 | `oa sessions feedback <team> <run> up\|down [--note TEXT]` | Give or change your 👍/👎 on a run's answer, which outranks the judge's verdict; `--clear` removes it |
 | `oa runs start <team> [agent] <input>` | Ask the team's hub, or start an agent on a task; `--session` continues a conversation (a run already working there takes the input as a message, and the row says `steered`), `--follow` prints its events |
 | `oa runs events <team> <run>`  | Follow what a run does, as it does it: each call and result, `↧ compacted` when it set part of its context aside (`--verbose` adds the summary), `⚠ wrapping up` when it was asked to finish before a limit, and a code-mode script's calls indented under it, then how it ended (`--verbose` adds the script); a call made after a person approved it prints under `in script <id>:`. A run that waits says for what (`⏸ waiting for its delegates in the background`); a delegate's report it read prints as `↩ read <agent>'s report`, and a request one of its delegates in the background put to the person as `? <agent>, in the background, needs approval`, with the code and the command that answer it. A stream that ends with the run still waiting exits non-zero, naming the command that shows what it waits for: `oa runs get` for a question, room in the sandbox or its delegates, and `oa approvals list` for a person's approval or a reason this `oa` does not know |
-| `oa runs get <team> <run>`     | Show a run: its status (and, while it waits, what for), input, answer, and what it spent of its token budget; a delegate says whose it is, and whether it was started in the background |
-| `oa runs list <team> <session>`| List the runs started in a conversation                  |
+| `oa runs get <team> <run>`     | Show a run: its status (and, while it waits, what for), input, answer, and what it spent of its token budget; one a schedule or watcher started names it; a delegate says whose it is, and whether it was started in the background |
+| `oa runs list <team> <session>`| List the runs started in a conversation; one a schedule or watcher started shows its name in place of its instructions |
 | `oa runs cancel <team> <run>`  | Stop a run; `--chain` stops the whole chain of hand-overs the run is in: every run of it at work is asked to stop, and every hand-over still on its way is called off, and the row says how many of each. A stop left part-way prints what it did and exits non-zero; sending it again finishes it. One whose chat could not be told says so; part-way too, sending it again tells the chat as it finishes. A chain with nothing left to stop is refused, "nothing left to stop: every run of the chain ended or was already asked to stop, and nothing is left to hand over" |
 | `oa schedules list <team>`     | List your schedules, or everyone's with `--all`; `--status` for some; a row says what an agent asked of it, waiting for your yes |
-| `oa schedules get <team> <schedule>` | Show a schedule: its objective, when it runs and the next three times, its agent, and where it answers |
+| `oa schedules get <team> <schedule>` | Show a schedule: its objective, when it runs and the next three times, its agent, where it answers with that conversation's session, and the session some of its earlier runs are still in, if any |
 | `oa schedules create <team>`   | Make a schedule: `--name`, `--objective` or `--objective-file` (`-` for stdin, 4,000 characters at most), one of `--at` (RFC 3339, or `YYYY-MM-DD HH:MM` in `--tz`), `--every` (whole minutes: `30m`, `1h`, `1d`, `1w`) or `--cron`, then `--tz` (the team's zone unless given), `--agent` or `--hub`, and `--target`: `own` (the default), `chat:<session>`, `channel:<channel>:<ref>` or `direct:<channel>`, as `places` lists them |
 | `oa schedules update <team> <schedule>` | Change its name, objective, time, zone or agent; what is not given stays. A `YYYY-MM-DD HH:MM` `--at` is read in `--tz`, or the schedule's own zone |
 | `oa schedules pause\|resume <team> <schedule>` | Stop it firing, or start it again |
 | `oa schedules run <team> <schedule>` | Run it now, once, without moving its next time |
-| `oa schedules fires <team> <schedule>` | What each time it fired did |
+| `oa schedules fires <team> <schedule>` | What each time it fired did, how late its run started when that was 2 minutes or more, and whether the chat it answers in stayed busy |
 | `oa schedules confirm <team> <schedule>` | Confirm what an agent proposed or asked of it; in a chat you reply with its code instead |
 | `oa schedules take-over <team> <schedule>` | Take a paused one whose maker left or may no longer run it (`schedule:manage`) |
 | `oa schedules delete <team> <schedule>` | Delete it; its conversation and runs are kept |

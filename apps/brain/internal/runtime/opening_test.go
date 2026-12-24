@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -18,6 +19,39 @@ import (
 const openingText = "I'll start by looking up order 4411's charges."
 
 func notHeard() bool { return false }
+
+// noTools is a prompt telling its model that it has no tools, in the usual words.
+var noTools = regexp.MustCompile(`(?i)(no|without|not have|lack any) (any )?tools`)
+
+// keepsToWhatItKnows fails when a request beside the loop tells its model it
+// has no tools, or lacks one of rules or besidePlain: the person reads the
+// answer as the run's, which has tools this request cannot see.
+func keepsToWhatItKnows(t *testing.T, req agent.Request, rules ...string) {
+	t.Helper()
+	system := req.System[0].Text
+	if said := noTools.FindString(system); said != "" {
+		t.Errorf("the model is told %q:\n%s", said, system)
+	}
+	for _, rule := range append(rules, besidePlain) {
+		if !strings.Contains(system, rule) {
+			t.Errorf("the model is not told %q:\n%s", rule, system)
+		}
+	}
+}
+
+// What the budget counts for a side request's system and framing covers them.
+func TestRequestTokensCoverThePromptsBesideTheLoop(t *testing.T) {
+	t.Parallel()
+
+	for name, framing := range map[string]string{
+		"opening":     openSystem + openPrompt("", nil),
+		"side answer": asideSystem + asidePrompt("", nil, nil),
+	} {
+		if got := len(framing) / bytesPerToken; got > requestTokens {
+			t.Errorf("the %s's system and framing are %d tokens, over the %d counted", name, got, requestTokens)
+		}
+	}
+}
 
 // The opening is one short request with no tools, from the task and the
 // conversation before it, said and posted as reply says it under its own
@@ -43,6 +77,8 @@ func TestTheOpeningIsSaidPostedAndNotedToTheLoop(t *testing.T) {
 	if len(req.Tools) != 0 || req.Model.MaxTokens != openMaxTokens {
 		t.Errorf("tools %d, max tokens %d; want none and %d", len(req.Tools), req.Model.MaxTokens, openMaxTokens)
 	}
+	keepsToWhatItKnows(t, req, "Say nothing about which tools or access you have or lack",
+		"name no action you cannot be sure you can take")
 	prompt := textOf(req.Messages)
 	for _, want := range []string{"They: Find the duplicate charges this week.", "You: Two: orders 4411 and 4420.", f.a.run.Input, "I'll start by"} {
 		if !strings.Contains(prompt, want) {
@@ -217,6 +253,24 @@ func TestAReplyAfterTheOpeningIsNotSentTwice(t *testing.T) {
 		}
 		if out, err := invoke(f); err != nil || !strings.HasPrefix(out, "Sent.") || len(f.said) != 2 {
 			t.Errorf("the second reply = %q, %v, said %d; want it sent", out, err, len(f.said))
+		}
+	})
+	t.Run("one that calls on someone", func(t *testing.T) {
+		for hand, sent := range map[string]bool{`["Raj"]`: true, `[]`: false, `[" "]`: false} {
+			f := newAside(t, newScripted(answer(openingText, 1, 1)))
+			if err := f.a.open(t.Context(), "task", notHeard); err != nil {
+				t.Fatal(err)
+			}
+			out, err := f.a.saying.invoke(ctx, []byte(`{"text":"@Raj ok?","hand_to":`+hand+`}`))
+			if err != nil || strings.HasPrefix(out, "Sent.") != sent {
+				t.Errorf("hand_to %s: reply = %q, %v; want sent %t", hand, out, err, sent)
+			}
+			if !sent {
+				continue
+			}
+			if out, err := invoke(f); err != nil || !strings.HasPrefix(out, "Sent.") {
+				t.Errorf("the reply after it = %q, %v; want it sent, the opening met once", out, err)
+			}
 		}
 	})
 	t.Run("a step after the one it was posted in", func(t *testing.T) {

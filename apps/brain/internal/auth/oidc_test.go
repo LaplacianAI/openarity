@@ -62,6 +62,7 @@ func TestOIDCAcceptsAValidToken(t *testing.T) {
 		Issuer:  s.URL(),
 		Subject: "user-42",
 		Email:   "someone@example.com",
+		Name:    "Someone Nair",
 	}
 	if *p != want {
 		t.Errorf("Principal = %+v, want %+v", *p, want)

@@ -20,6 +20,9 @@ func (provider) CanHandTo(kind gateway.SessionKind, bot *gateway.HandoverBot) (b
 	return true, ""
 }
 
+// ChatOf is the group itself: WhatsApp has no conversations inside one.
+func (provider) ChatOf(conversation string) string { return conversation }
+
 // Mention is a bot by its word, which is how the number's device is asked
 // for it, and a person by their number as a handle, which the reply tags as
 // a member of the group. Anyone else is their plain name.

@@ -281,3 +281,26 @@ func TestEveryVerbIsRegistered(t *testing.T) {
 		}
 	}
 }
+
+func TestGetSaysWhereItsRunsAre(t *testing.T) {
+	const own = "2b8f4e6d-2a4d-4d1e-9a1e-6f1b8f4e6d2a"
+	for _, stayed := range []bool{false, true} {
+		extra := ""
+		if stayed {
+			extra = `,"earlier_session_id":"` + own + `"`
+		}
+		clitest.Routes(t, routes(map[string]clitest.Reply{
+			"GET /teams/{id}/watchers/{wid}": {Status: http.StatusOK, Body: watcher(extra)},
+		}))
+		out, err := clitest.Execute(t, commands, "watchers", "get", "acme", watcherID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out, "session "+sessionID) {
+			t.Errorf("where it answers has no session:\n%s", out)
+		}
+		if strings.Contains(out, "earlier runs") != stayed || strings.Contains(out, "session "+own) != stayed {
+			t.Errorf("earlier runs said wrongly, want %t:\n%s", stayed, out)
+		}
+	}
+}

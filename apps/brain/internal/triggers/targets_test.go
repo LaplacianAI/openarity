@@ -144,6 +144,11 @@ func TestTheChatsAPersonTalkedInLatelyArePickable(t *testing.T) {
 	if page, _ := c.service.Targets(t.Context(), c.who(), TargetQuery{Q: "nothing like it", Limit: 50}); len(page.Items) != 0 {
 		t.Errorf("a search for other words found %d, want none", len(page.Items))
 	}
+
+	c.session(t, c.slack, "D0MINE", "direct", &c.maker, now)
+	if page, _ := c.service.Targets(t.Context(), c.who(), TargetQuery{Kind: TargetChat, Q: "your direct", Limit: 50}); len(page.Items) != 1 || page.Items[0].Label != "Your direct messages" {
+		t.Errorf("the caller's own direct chat = %+v, want it called theirs", page.Items)
+	}
 }
 
 // Channels come from the platform's own list where it gives one, and groups
@@ -271,8 +276,9 @@ func TestADirectConversationIsOfferedWhereThePlatformOpensIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(page.Items) != 1 || page.Items[0].ChannelID != c.slack || page.Items[0].Target.Kind != TargetDirect {
-		t.Errorf("direct = %+v, want only Slack's", page.Items)
+	if len(page.Items) != 1 || page.Items[0].ChannelID != c.slack || page.Items[0].Target.Kind != TargetDirect ||
+		page.Items[0].Label != "Your direct messages" {
+		t.Errorf("direct = %+v, want only Slack's, as the caller's own", page.Items)
 	}
 }
 
@@ -310,7 +316,7 @@ func TestAScheduleInAChatRunsInTheChatsConversation(t *testing.T) {
 	if v.SessionID != mine || v.EarlierSessionID != nil {
 		t.Errorf("its conversation is %s, earlier %v; want the maker's DM (%s) and none earlier", v.SessionID, v.EarlierSessionID, mine)
 	}
-	if v.Target != TargetChat || v.TargetLabel != "Acme Slack · Your direct messages" {
+	if v.Target != TargetChat || v.TargetLabel != "Acme Slack · Direct messages" {
 		t.Errorf("target %q label %q", v.Target, v.TargetLabel)
 	}
 	found, err := c.store.EnsureSession(t.Context(), db.EnsureSessionParams{
@@ -527,6 +533,9 @@ func TestADirectScheduleOpensTheMakersConversation(t *testing.T) {
 	c.scan(t, &user, `SELECT user_id FROM sessions WHERE id = $1`, v.SessionID)
 	if ref != "D00MAKER12" || user != c.maker || c.plat.opened[len(c.plat.opened)-1] != "U0MAKER12" {
 		t.Errorf("session %q with %s after opening %v", ref, user, c.plat.opened)
+	}
+	if v.TargetLabel != "Acme Slack · Direct messages" {
+		t.Errorf("label %q, want one true for whoever reads it", v.TargetLabel)
 	}
 	in.Target.ChannelID = c.telegram
 	_, err = c.service.CreateSchedule(t.Context(), c.who(), Origin{}, in)

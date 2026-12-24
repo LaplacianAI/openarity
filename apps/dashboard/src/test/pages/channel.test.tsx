@@ -207,6 +207,25 @@ describe("settings", () => {
     expect(screen.queryByText(/Webhook (URL|path)/)).toBeNull();
   });
 
+  // The team's app has no webhook, no secret and no senders to tell anything:
+  // what goes with it is the computers people linked.
+  it("gives the app's channel no webhook, and says whose computers go with it", async () => {
+    brain({
+      ...team(["channel:write"]),
+      ...listed({ ...support, provider: "device", name: "Openarity app", bot_count: 1 }),
+      ...BOTS,
+    });
+    at("c1", "settings");
+    expect(
+      await screen.findByText(
+        "Signs out every computer linked to it, for good. Its chats stay readable.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Webhook|secret|token|platform/i)).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Disconnect" }));
+    expect(await screen.findByRole("dialog")).toHaveTextContent(/everyone links theirs again/);
+  });
+
   // Every team has the dashboard's channel, made with the team: there is
   // nothing to disconnect, and no webhook reaches it.
   it("shows the dashboard's channel as built in, with no disconnect and no webhook", async () => {
@@ -734,6 +753,7 @@ describe("a channel's tabs", () => {
     }
     expect(tabsOf("custom")).toEqual(["settings", "chats", "people"]);
     expect(tabsOf("dashboard")).toEqual(["settings", "chats"]);
+    expect(tabsOf("device")).toEqual(["bots", "chats", "settings"]);
   });
 
   it("show no count on Bots when the brain did not count them", async () => {

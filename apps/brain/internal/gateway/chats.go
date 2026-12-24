@@ -12,11 +12,16 @@ import (
 
 	"github.com/google/uuid"
 	"golang.org/x/sync/singleflight"
+
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
 // ErrCannot is a provider that has no way to do what was asked: it opens no
 // direct conversation, or looks up no channel.
 var ErrCannot = errors.New("the channel's provider cannot do that")
+
+// ErrRateLimited is a platform asked too often: the same may be asked later.
+var ErrRateLimited = errors.New("the platform was asked too often")
 
 // A Refusal is the platform saying no, in words for the person who asked:
 // the app lacks a scope, or the bot is not in the channel.
@@ -236,16 +241,94 @@ func (c *Chats) ChannelName(ctx context.Context, team, channel uuid.UUID, provid
 	return name, nil
 }
 
-// ask posts req and keeps its answer for the provider to read.
+// InChat is whether bot is in a conversation of the channel, as the platform
+// tells that bot. An error is not knowing.
+func (c *Chats) InChat(ctx context.Context, team, channel, bot uuid.UUID, provider, conversation string) (bool, error) {
+	a, ok := c.reg.PresenceAsker(provider)
+	if !ok {
+		return false, ErrCannot
+	}
+	creds, err := c.credentials(ctx, team, bot, provider)
+	if err != nil {
+		return false, err
+	}
+	req, err := a.InChatRequest(creds, conversation)
+	if err != nil {
+		return false, err
+	}
+	body, err := c.ask(ctx, channel, req)
+	if err != nil {
+		return false, err
+	}
+	return a.InChat(body)
+}
+
+// People is who is in a chat, as the platform tells the bot that last worked
+// there, and whether that is everyone.
+func (c *Chats) People(ctx context.Context, chat db.ClaimChatReadRow) ([]ChatPerson, bool, error) {
+	l, ok := c.reg.people[chat.Provider]
+	if !ok {
+		return nil, false, ErrCannot
+	}
+	creds, err := c.chatCredentials(ctx, chat)
+	if err != nil {
+		return nil, false, err
+	}
+	req, err := l.PeopleRequest(creds, chat.ProviderRef)
+	if err != nil {
+		return nil, false, err
+	}
+	body, err := c.ask(ctx, chat.ChannelID, req)
+	if err != nil {
+		return nil, false, err
+	}
+	return l.People(body)
+}
+
+// Person is who one account in a chat is, as the platform says.
+func (c *Chats) Person(ctx context.Context, chat db.ClaimChatReadRow, ref string) (ChatPerson, error) {
+	a, ok := c.reg.persons[chat.Provider]
+	if !ok {
+		return ChatPerson{}, ErrCannot
+	}
+	creds, err := c.chatCredentials(ctx, chat)
+	if err != nil {
+		return ChatPerson{}, err
+	}
+	req, err := a.PersonRequest(creds, ref)
+	if err != nil {
+		return ChatPerson{}, err
+	}
+	body, err := c.ask(ctx, chat.ChannelID, req)
+	if err != nil {
+		return ChatPerson{}, err
+	}
+	return a.Person(body)
+}
+
+func (c *Chats) chatCredentials(ctx context.Context, chat db.ClaimChatReadRow) (Credentials, error) {
+	if chat.BotID == nil {
+		return nil, errors.New("the bot that worked in the chat is gone")
+	}
+	return c.credentials(ctx, chat.TeamID, *chat.BotID, chat.Provider)
+}
+
+// ask posts req and keeps its answer for the provider to read: a refusal too,
+// where the provider takes one for an answer.
 func (c *Chats) ask(ctx context.Context, channel uuid.UUID, req OutboundRequest) ([]byte, error) {
 	var answer []byte
-	accept := req.Accepted
-	req.Accepted = func(status int, body []byte) error {
-		answer = bytes.Clone(body)
-		if accept != nil {
-			return accept(status, body)
+	keep := func(then func(int, []byte) error) func(int, []byte) error {
+		return func(status int, body []byte) error {
+			answer = bytes.Clone(body)
+			if then != nil {
+				return then(status, body)
+			}
+			return nil
 		}
-		return nil
+	}
+	req.Accepted = keep(req.Accepted)
+	if req.Refused != nil {
+		req.Refused = keep(req.Refused)
 	}
 	if err := c.poster.Post(ctx, channel, req); err != nil {
 		return nil, fmt.Errorf("asking the platform: %w", err)
@@ -253,19 +336,19 @@ func (c *Chats) ask(ctx context.Context, channel uuid.UUID, req OutboundRequest)
 	return answer, nil
 }
 
-func (c *Chats) credentials(ctx context.Context, team, channel uuid.UUID, provider string) (Credentials, error) {
+// credentials are bot's. A channel's own bot has the channel's id: a list of
+// chats and a reply to one are the channel's, made with that bot.
+func (c *Chats) credentials(ctx context.Context, team, bot uuid.UUID, provider string) (Credentials, error) {
 	p, ok := c.reg.Get(provider)
 	if !ok {
 		return nil, fmt.Errorf("no %s provider is registered", provider)
 	}
-	// A channel's own bot's: a list of chats and a reply to one are the
-	// channel's, made with the bot that has its id.
-	path := ChannelSecretPath(team, channel)
+	path := BotSecretPath(team, bot)
 	creds := make(Credentials, len(p.Keys()))
 	for _, key := range p.Keys() {
 		v, err := c.secrets.Get(ctx, path, key)
 		if err != nil {
-			return nil, fmt.Errorf("reading the channel's %s: %w", key, err)
+			return nil, fmt.Errorf("reading the bot's %s: %w", key, err)
 		}
 		creds[key] = v
 	}

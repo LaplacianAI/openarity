@@ -563,6 +563,13 @@ func TestTheRouteMappingIsWhatWeIntend(t *testing.T) {
 		"GET /teams/{id}/channels/{channelID}/senders":         "team channel:read",
 		"POST /teams/{id}/channels/{channelID}/senders":        "team sender:approve",
 		"DELETE /teams/{id}/channels/{channelID}/senders":      "team sender:approve",
+		// Linking a device is talking to the agents from it. Its owner lists
+		// and signs out their own, so both are a member's; the handler shows
+		// everyone's to who may change the channel.
+		"POST /teams/{id}/channels/{channelID}/devices":              "team run:write",
+		"GET /teams/{id}/channels/{channelID}/devices":               "member",
+		"DELETE /teams/{id}/channels/{channelID}/devices/{deviceID}": "member",
+		"GET /me/device-channels":                                    "authenticated",
 		// Every channel's queue as one: the same strangers' text, so the
 		// same audience as each channel's.
 		"GET /teams/{id}/senders/pending": "team channel:read",
@@ -580,7 +587,8 @@ func TestTheRouteMappingIsWhatWeIntend(t *testing.T) {
 		"GET /teams/{id}/sessions/{sessionID}/messages": "member",
 		// What a person asked in a conversation, and what each run did: the
 		// session's own visibility rule decides, as it does for its messages.
-		"GET /teams/{id}/sessions/{sessionID}/runs": "member",
+		"GET /teams/{id}/sessions/{sessionID}/runs":   "member",
+		"GET /teams/{id}/sessions/{sessionID}/chains": "member",
 		// Following a conversation is reading it, under the same rule.
 		"GET /teams/{id}/sessions/{sessionID}/events": "member",
 		// Anyone who reads the conversation sees an app's page; only its
@@ -761,6 +769,8 @@ func TestTheRouteMappingIsWhatWeIntend(t *testing.T) {
 
 		"GET /users":  "any_team user:read",
 		"GET /whoami": "authenticated",
+		// Your own name, and only yours: the route takes no id.
+		"PATCH /whoami": "authenticated",
 	}
 
 	got := make(map[string]string, len(f.Routes))

@@ -83,10 +83,12 @@ thread), so a schedule posting there keeps its own.
 
 Runs from before a schedule answered in its chat's conversation were moved
 into the chat, after its newest messages, each keeping its time. Some could
-not move then and stay in the schedule's own conversation, which the API gives
-as its earlier runs: a run was still at work, a message was waiting for an
-agent, the chat was closed, changed or busy, or moving them would have left
-something behind.
+not move then and stay in the schedule's own conversation, which its page and
+`oa schedules get` point to as earlier runs: a run was still at work, a
+message was waiting for an agent, the chat was closed, changed or busy, or
+moving them would have left something behind. While the chat is closed and no
+new one is open there, the schedule points to its own conversation, and to no
+earlier runs.
 
 ## A watcher
 
@@ -140,8 +142,12 @@ for every agent in its settings.
 **Needs you › Scheduled** counts what your schedules and watchers did that you
 have not seen: a fire that failed, was skipped or was missed; a page that
 could not be read; and an answer kept in a schedule's own conversation.
-Opening one marks it seen. With notifications on, the dashboard tells you of
-each as it happens, naming the schedule and never what it said.
+Opening one marks it seen, and so does opening the schedule's or watcher's page
+once each of them is listed there, unless an answer you have not read is
+waiting in its own conversation or you have more news than the dashboard reads
+at once. With
+notifications on, the dashboard tells you of each as it happens, naming the
+schedule and never what it said.
 
 ## The team's limits
 

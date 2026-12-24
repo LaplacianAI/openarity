@@ -80,7 +80,7 @@ apps/brain/
   internal/config/     configuration: load, validate, redact
   internal/server/     the two listeners: build, run, shut down; mounts Routers
   internal/middleware/ request logging, authentication, user resolution
-  internal/auth/       token in, Principal out — no database
+  internal/auth/       token in, Principal out — no database; devicekey.go makes and hashes a linked device's pass and key
   internal/authz/      Can, CanInAnyTeam, the five scopes, the route table
   internal/api/        Router, WriteJSON, DecodeJSON, Page
     authorize.go       the Guard: one check per route, chosen by its scope
@@ -89,6 +89,7 @@ apps/brain/
       schema.go        request and response structs — the wire contract (an agent's request shape is harness.Request)
     runs/              start, read, cancel and follow a run; list a team's runs; events.go is the stream; feedback.go a member's 👍/👎 and a run's judged outcome
     sessions/          read a conversation; start one and write in it on the dashboard; follow its stream; an MCP App's page, and its calls for the conversation's person (apps.go)
+    device/            the team's app: what a linked device's key opens (claim, say, approvals, stop, events), mounted beside the guard; and a person's app channels. Linking, listing and signing out are channels/devices.go
     people/            a team's people: its members, their accounts on the team's channels, when each last spoke
     loops/             the loops an agent may choose, which are the runner's
     blueprints/        a team's servers, skills, agents and approval rules (ask or deny, only ever stricter) in one document: export, plan (pure), apply in one tx; the builder's proposals
@@ -175,6 +176,7 @@ apps/brain/
     execute.go         one run: claim, heartbeat, run to the end, finish; a root woken with nothing new parks again quietly
     cancel_steers.go   the session store a run reads between steps: its steers, unless it is being cancelled, and a root's reports as notes (TakeNotes)
     transcript.go      where a run starts in its agent's transcript in the session, or resumes, and its open calls closed, a script's with its record
+    takers.go          who is in the chat, after a message: the agents that can take work, the people and other bots; said again only when it changed
     graphtool.go       graph(query, kinds, hops, server), bound to every run; how the run finds its MCP tools
     remembertool.go    remember(text, scope, always?, correction?): who may ask for whose memory, at most 10 a run, queued for the memory job and kicked
     remember.go        a run's always memories in its system prompt, built every turn and never kept: its agent's and the team's, one cacheable block, then the person's (a run for them alone) or the conversation's, not cached

@@ -7,6 +7,7 @@
  * being written shows as it arrives, and the run's output replaces it once
  * the run has finished.
  */
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
   ArrowRight,
@@ -18,14 +19,17 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from "react";
 
-import type { Run, SessionEventFile } from "@/api/types";
+import { getRun } from "@/api";
+import type { Run, SessionChain, SessionEventFile } from "@/api/types";
 import { AppInWords, AppView } from "@/components/app-view";
 import { SentChip, SentMedia, SentPicture } from "@/components/file-chip";
+import { CameFromLine, HandoverMarks, StoppedLine } from "@/components/handovers/marks";
 import { Markdown } from "@/components/markdown";
 import { RequestCard } from "@/components/request-card";
 import { HubTag } from "@/components/run-table";
+import { StartedBy } from "@/components/started-by";
 import { InBackground, LiveBadge, StatusPill } from "@/components/status";
 import { type Answering, SurfaceView } from "@/components/surface-view";
 import { Mono } from "@/components/ui-bits";
@@ -34,6 +38,7 @@ import { isPicture, playable } from "@/lib/attach";
 import { replyLine } from "@/lib/conversation";
 import { absoluteTime, duration } from "@/lib/format";
 import type { FoundApp } from "@/lib/found";
+import { cameFrom, type HandedPost, handoversById, stoppedAfter } from "@/lib/handovers";
 import { explainRunError } from "@/lib/run-error";
 import {
   appsIn,
@@ -103,13 +108,17 @@ export function ConversationView({
   surfaces,
   apps,
   found,
+  chains = NO_CHAINS,
 }: {
   /** The team, for answering the requests its runs make; without it they are shown, not answered. */
   teamId?: string;
   conversation: Conversation;
   sessionId: string;
-  /** The session's runs as listed, for what the stream does not carry: the hub, a reply's fate. */
-  rows: Run[];
+  /**
+   * The session's runs as listed, for what the stream does not carry: the
+   * hub, what started one. Undefined until they are read.
+   */
+  rows: Run[] | undefined;
   people: People;
   /**
    * Downloads a file sent with a message, and fetches a picture's bytes to
@@ -124,30 +133,45 @@ export function ConversationView({
   apps?: AppAccess;
   /** A tool's screen to scroll to once it is drawn: a chat's link names one. */
   found?: FoundApp | undefined;
+  /** The conversation's chains, for what became of what its runs handed over. */
+  chains?: readonly SessionChain[];
 }) {
+  const handed = useMemo<HandedOver>(
+    () => ({
+      known: handoversById(chains),
+      from: cameFrom(chains),
+      stopped: stoppedAfter(chains),
+    }),
+    [chains],
+  );
   const now = useClock(Object.values(c.runs).some((r) => r.status === "running"));
   // Who reads a message waiting now: one answer for every waiting message,
   // worked out only when one waits.
   const nextReader = Object.values(c.said).some((m) => m.pending) ? readerOf(c) : undefined;
   return (
     <ol className="space-y-5">
-      {c.order.map((e) =>
-        e.kind === "said" ? (
-          <SaidTurn
-            key={e.id}
-            said={c.said[e.id] as Said}
-            conversation={c}
-            nextReader={nextReader}
-            people={people}
-            files={files}
-          />
-        ) : (
+      {c.order.map((e) => {
+        if (e.kind === "said") {
+          return (
+            <SaidTurn
+              key={e.id}
+              said={c.said[e.id] as Said}
+              conversation={c}
+              nextReader={nextReader}
+              people={people}
+              files={files}
+            />
+          );
+        }
+        const row = rows?.find((r) => r.id === e.id);
+        return (
           <RunTurnView
             key={e.id}
             run={c.runs[e.id] as RunTurn}
             teamId={teamId}
             conversation={c}
-            row={rows.find((r) => r.id === e.id)}
+            row={row}
+            unlisted={rows !== undefined && !row}
             sessionId={sessionId}
             people={people}
             now={now}
@@ -156,12 +180,22 @@ export function ConversationView({
             surfaces={surfaces}
             apps={apps}
             found={found}
+            handed={handed}
           />
-        ),
-      )}
+        );
+      })}
     </ol>
   );
 }
+
+const NO_CHAINS: readonly SessionChain[] = [];
+
+/** The conversation's hand-overs, as its turns look them up. */
+type HandedOver = {
+  known: ReturnType<typeof handoversById>;
+  from: ReturnType<typeof cameFrom>;
+  stopped: ReturnType<typeof stoppedAfter>;
+};
 
 /** What the page does with a file sent in the conversation: download it, or read its bytes to draw or play it. */
 export type SentFiles = {
@@ -322,11 +356,56 @@ function SaidTurn({
   );
 }
 
+/**
+ * A run the list does not hold, read on its own once its turn is near the
+ * screen: a long conversation's older runs are not read for nobody. Read
+ * once, so only what never changes may be used of it: what started it and
+ * whether the hub answered, not its status or its reply.
+ */
+function useUnlisted(
+  at: RefObject<HTMLElement | null>,
+  unlisted: boolean,
+  teamId: string | undefined,
+  id: string,
+): Run | undefined {
+  const near = useNear(at, unlisted && Boolean(teamId));
+  return useQuery({
+    queryKey: ["runs", teamId, id],
+    queryFn: () => getRun(teamId as string, id),
+    enabled: near,
+    staleTime: Number.POSITIVE_INFINITY,
+  }).data;
+}
+
+/**
+ * A screen around what is seen. The conversation scrolls in a pane of its own
+ * on a wide screen, where only scrollMargin reaches; on a narrow one the page
+ * scrolls, where only rootMargin does. A browser without scrollMargin reads
+ * once the turn is in view.
+ */
+const A_SCREEN_AROUND = { rootMargin: "100%", scrollMargin: "100%" };
+
+/** True once it has come within a screen of view, while `watching`. */
+function useNear(at: RefObject<HTMLElement | null>, watching: boolean): boolean {
+  const [near, setNear] = useState(false);
+  useEffect(() => {
+    if (!watching || near || !at.current) return;
+    const o = new IntersectionObserver(
+      (es) => es.some((e) => e.isIntersecting) && setNear(true),
+      A_SCREEN_AROUND,
+    );
+    o.observe(at.current);
+    return () => o.disconnect();
+  }, [at, watching, near]);
+  return watching && near;
+}
+
 function RunTurnView({
   run,
   teamId,
   conversation: c,
   row,
+  unlisted,
   sessionId,
   people,
   now,
@@ -335,11 +414,14 @@ function RunTurnView({
   surfaces,
   apps,
   found,
+  handed,
 }: {
   run: RunTurn;
   teamId: string | undefined;
   conversation: Conversation;
   row: Run | undefined;
+  /** The runs were read and this is not among them: an older page has it, or it began since. */
+  unlisted: boolean;
   sessionId: string;
   people: People;
   now: number;
@@ -348,7 +430,10 @@ function RunTurnView({
   surfaces?: Surfaces;
   apps?: AppAccess;
   found?: FoundApp | undefined;
+  handed: HandedOver;
 }) {
+  const at = useRef<HTMLLIElement>(null);
+  const own = useUnlisted(at, unlisted, teamId, run.id);
   const running = run.status === "running";
   const w = worked(c, run, now);
   const live = saying(run);
@@ -366,20 +451,49 @@ function RunTurnView({
     ...appsIn(c, run).map((x) => ({ kind: "app" as const, app: x, at: x.at })),
   ].sort(byTime);
   const questions = questionsIn(c, run);
+  const marks = (post: HandedPost | null) =>
+    post ? (
+      <HandoverMarks
+        key={post.toolCallId ?? "last"}
+        post={post}
+        known={handed.known}
+        sessionId={sessionId}
+        statusOf={(id) => c.runs[id]?.status}
+      />
+    ) : null;
+  const postOf = (t: Told) =>
+    c.runs[t.runId]?.handed.find((p) => p.toolCallId === t.toolCallId) ?? null;
+  // A post whose words the stream did not carry still says where its work went.
+  const unsaid = run.handed.filter((p) => !run.told.some((t) => t.toolCallId === p.toolCallId));
+  const from = handed.from.get(run.id);
+  const stopped = handed.stopped.get(run.id);
   return (
-    <li data-turn={run.id} data-status={run.status} className="space-y-2">
+    <li
+      ref={at}
+      data-turn={run.id}
+      data-status={run.status}
+      // Stops clear of the phone's header; under a chain's line, the jump makes more room.
+      className="scroll-mt-14 space-y-2 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring data-found:rounded-lg md:scroll-mt-2"
+    >
+      <StartedBy trigger={(row ?? own)?.trigger} teamId={teamId} />
       <div
         data-turn-head
         className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground"
       >
         <span className="min-w-0 truncate text-sm font-medium text-foreground">{run.agent}</span>
-        {row?.hub ? <HubTag /> : null}
+        {(row ?? own)?.hub ? <HubTag /> : null}
         {running ? (
           <LiveBadge />
         ) : (
           <StatusPill status={run.status} word={runStatusWord(run.status, run.waiting?.reason)} />
         )}
         {w.ms !== null && !running ? <span className="tabular-nums">{duration(w.ms)}</span> : null}
+        {from ? (
+          <CameFromLine
+            from={from}
+            shown={Boolean(from.handover.from_run_id && c.runs[from.handover.from_run_id])}
+          />
+        ) : null}
         <time dateTime={run.startedAt} className="ml-auto shrink-0">
           {absoluteTime(run.startedAt)}
         </time>
@@ -411,6 +525,7 @@ function RunTurnView({
                   <span className="mb-0.5 block text-xs text-muted-foreground">{e.told.agent}</span>
                 ) : null}
                 <Markdown>{e.told.text}</Markdown>
+                {marks(postOf(e.told))}
               </li>
             ) : e.kind === "app" ? (
               <li
@@ -463,6 +578,8 @@ function RunTurnView({
           )}
         </ul>
       ) : null}
+
+      {unsaid.map(marks)}
 
       {questions.length > 0 ? (
         // What it asked, as the person reads it in their waiting message: a
@@ -563,6 +680,7 @@ function RunTurnView({
           : "Open its trace"}
         <ArrowRight aria-hidden className="size-3" />
       </Link>
+      {stopped ? <StoppedLine chain={stopped} nameOf={people.nameOf} /> : null}
     </li>
   );
 }

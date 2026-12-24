@@ -397,7 +397,9 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
     find the chat's conversation (above); the old one-open-session index is
     dropped for that. A place is checked again when the schedule is made,
     and looked up on its platform before the transaction; how it was shown is
-    kept as `target_label`, as a channel's name is the platform's. Posting at
+    kept as `target_label`, as a channel's name is the platform's. It is shown
+    to everyone who may read the schedule, so a direct conversation is saved
+    as "Direct messages"; only the list a person picks from says "Your". Posting at
     a channel's top level, or in a group's chat, takes `channel:write`, when
     the schedule is made and again at each fire: a maker who lost it pauses
     the schedule as one who may no longer run does (`maker_cannot_run`). A
@@ -814,12 +816,12 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   (they reach it as steers) are left out, and a delegate gets none, its brief
   being its input. Only lines the brain writes start with `#` or `[`: a
   message's line breaks are indented, and names and file names are kept on one
-  line (`store/db/names.go`, `db.Name`: whitespace and control characters fold
+  line (`names/shown.go`, `names.Name`: whitespace and control characters fold
   to one space, tag characters and the ignorable code points beside them and
   direction overrides are dropped, joiners stay, and a selector stays right
   after a character that shows), `someone`, `unnamed` or `unnamed file` when
   nothing of one shows, and a person's marked when it reads as `you`, `(you)`
-  or `(agent)` (`db.PersonName`, by its letters, digits and brackets after
+  or `(agent)` (`names.PersonName`, by its letters, digits and brackets after
   NFKC, so no invisible character or lookalike bracket hides the form; letters
   of another script that look Latin, a Cyrillic `у`, are not caught, so the
   mark is a second guard to the line prefix). One fixed sentence, telling it
@@ -829,17 +831,91 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   session's messages and its top-level runs' answers, by `session_seq`, bound
   to the session when the run is built and to the top-level run alone. A
   message keeps its sender's cleaned display name (`messages.sender_name`), so
-  a group read back has speakers: `gateway.CleanName` is a `db.Name` too, cut
-  by `db.CutName` (no space, joiner or stray selector left at its end) and
+  a group read back has speakers: `names.CleanName` is a `names.Name` too, cut
+  by `names.CutName` (no space, joiner or stray selector left at its end) and
   empty when the cut leaves nothing that shows, so a name a channel gives
   keeps its joiners and selectors from the way in. Other characters that show
   as nothing (a zero-width space) are kept too and not made spaces: a sender
   is their ref, not their name, and anyone can already take any name by
   writing it plainly, so they add no way to pose as someone; and a
-  mention's name is shown through `db.Name` however old its row. What a
+  mention's name is shown through `names.Name` however old its row. What a
   mention's name is checked as, a number or `you`, ignores what shows as
   nothing.
 
+- **An agent is told who can take work, and chooses.** A run that can hand
+  work over is told, after its message, the agents that can take it in its
+  chat, each with its description (`runtime/takers.go`), also when nothing was
+  said before; `graph` marks each agent with how it is given work. Before
+  this a vague request was delegated or done alone, as `hand_to` took a name
+  nothing had told the agent. The list is in the input, never the system
+  prompt, which stays cacheable, and after the message, since the tools picked
+  for a turn and the opening line's history read only its start. It stays in
+  the transcript, so it is said again only when it changed, after a
+  compaction, or to say that nobody can take work now. It goes by the same
+  rules a hand-over is decided by, the channel's own `CanHandTo` and the
+  chain's checks (`gateway/handovertakers.go`); the platform is not asked for
+  it, which would slow every message, so a bot not on record is marked, and
+  may still be refused when it is handed to. A name in `hand_to` is matched as
+  the agent is shown too. A list that cannot be read is logged and left out: it
+  only advises. `graph` finds any agent that can take work, also for one whose
+  delegation is `none` or `listed`, and through a skill or tool it holds with
+  `hops`: they are its own team's, in its chat, and delegating to them is still
+  refused. The builder is told of nobody: it proposes, and hands nothing over.
+  A custom channel gets no list: its messages are mostly an automation's,
+  which wants one finished answer.
+  Rejected: a required reason on every `delegate`, refused when the agent is
+  in the chat, which takes the choice from the agent.
+- **People and other bots in a chat are called on as agents are.** The same
+  list names them, and `hand_to` takes them: a real @mention, which starts
+  nothing, so it is no step in a chain and needs no hand-overs
+  (`gateway/decidehandovers.go`, `call`). An agent of the team wins over a
+  person of its name, unless the name is marked as the list marks it
+  (`names.Marked`; no new agent's name ends so), and a name two accounts share
+  is nobody's, wherever each is known from, so taking the name of someone in
+  the chat redirects nothing. An account known not to be in the chat does not
+  count beside one that is, so there whoever goes by the name is meant. It is
+  only said that someone is notified when
+  they are known to be in the chat. One named and not written in the text
+  is written before it, as the mention is what notifies.
+- **Who is in a chat is kept, never asked for as a message waits.** Whoever
+  writes is kept as they write, let in or not (`gateway/receive.go`, best
+  effort); the platform is read in the background, wanted by a run and at most
+  once a day (`gateway/chatpeople.go`). A read takes one chat a channel a
+  minute and names 50 accounts, within Slack's rate for `users.info`. Listing
+  everyone is what has the rest leave, so an empty list is a failure, and a
+  part of one has nobody leave. The list goes by who is let in, as a stranger
+  chooses what they are called, then by what is known and then by name, never
+  by who spoke last, which would change it, and so say it again, all day. A name that is a number, whole, masked or with words, is a
+  phone's, and is no name. An account that is no longer in use stays gone
+  though Slack may still list it, and one Slack will not name is left for a
+  day, so it never holds up the rest.
+- **Someone asked in a Slack thread answers without naming the agent**
+  (`asked_people`, `Receiver.wasAsked`), the one exception to a group
+  message needing a mention. Otherwise a person's plain "yes, go ahead"
+  reaches nobody. It is their first message after the ask, by when they sent
+  it, within a day, to the bot that asked; one that mentions someone else is
+  for them, and spends the ask all the same. The ask names the reply that
+  asked, one row each, and counts once some of that reply is sent, so a
+  question that never went out asked nobody and undoes no earlier one;
+  and one not let in spends nothing, as their message is not read. The ask
+  keeps the message that spent it, so a delivery tried again is told the same.
+  Only where the platform sends every message of a thread and a thread is one
+  subject (`AnswersUnnamed`): a Telegram or WhatsApp group is one long
+  conversation, where the next message may be about anything.
+- **A run is told who wrote the message it answers,** in a group or a thread:
+  "The new message, from Raj:" (`runtime/conversation.go`, `speaker`). The words
+  alone left an agent that had asked someone unsure whose "yes" it read. In a
+  direct chat it is always the same person, and a schedule or a hand-over has
+  no writer. A name gives no rights: those are the account's. One an agent of
+  the team has too reads "Raj (person)", as the list of who is here has it, as
+  the bare name in `hand_to` is the agent's; a message to a run at work names
+  its writer the same way (`MessageSpeaker`). Nobody is named by their email.
+- **A run whose message mentions its own agent is told the name is its own**
+  ("In this chat you are called @scout"), as a trigger word is. Slack's mention
+  of a bot is shown by its agent's name, and nothing else in the run says what
+  that is. The mention kept with the message says which bot it is of
+  (`mention.Called`): looked for in the text, dev was told it of "@devops
+  restart it" too.
 - **A new run clears the earlier runs' tool results from its view.** Before
   its place, a run writes a clearing mark (`agent.ClearingFor`) when an
   earlier run left a tool result over 1 KiB, a skill's excepted: those
@@ -1180,6 +1256,22 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   the run. The race test fails without either lock. The same reasoning puts
   the window on `PurgeTeams`' outer `DELETE` as well as in its pick: a restore
   committing while the purge waits on the row must keep the team.
+- **Someone who signs in is called what they chose, else what their sign-in
+  gives.** Until 2026-12-24 they had no name at all: `UpsertUser` kept only the
+  email, and 65 messages of one account on staging were from "someone". The
+  token's `name` is kept by every request, through the one rule for what a name
+  is (`names.AccountName`), and a token with none leaves the last one: two clients
+  of a provider may ask for different scopes. One they choose
+  (`PATCH /whoami`, `users.name_chosen`) wins until they clear it, since what a
+  provider holds is often poor ("authentik Default Admin"). It is only ever
+  their own: the route takes no id, and a name gives no rights. An agent's name
+  is marked `(person)`, and one two people in a chat share calls on neither; in
+  a chat the real one is not in, whoever took their name is called for them, as
+  a platform's display names already allow, so the members list keeps the email
+  beside every name. Refusing a name a teammate has was not done: two people may
+  well be called the same. A provider's `userinfo` is not asked: it is a call to another
+  server for each new account, and only for those whose access token leaves the
+  name out, whose people can write their own.
 - **A deleted team is read-only even to a super admin, and the guard says
   so.** `Guard.Wrap` asks `TeamState` before any write a super admin sends to
   a `{id}` route, and answers 409 unless the route is deleting the team again
@@ -2923,6 +3015,10 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
     sent, and reply answers the model's first reply from the step the line
     was posted in with "not sent" (`openNotSent`), uncounted, as that step
     runs beside the opening and the system prompt still asks it to open.
+    One with `hand_to` is always sent: the opening asked nobody anything.
+    One that only writes "@Raj" is not told apart from an opening that greets
+    whoever asked, so it is answered as one, and the note says to send again
+    what asks someone something.
     Both checks run under the tree's saying lock, with the count and the
     said event's write (`recordIf`), not across the post, so a slow post
     still holds up no other reply: the opening goes only to a tree that has

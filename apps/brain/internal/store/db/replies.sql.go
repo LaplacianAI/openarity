@@ -198,7 +198,7 @@ SELECT greatest(0,
      WHERE r.root_run_id = $1::uuid AND e.kind IN ('said', 'ui'))
   - (SELECT count(*) FROM runs root
      JOIN messages m ON m.session_id = root.session_id AND m.received_at >= root.created_at
-     WHERE root.id = $1::uuid AND m.id IS DISTINCT FROM root.message_id
+     WHERE root.id = $1::uuid AND m.id IS DISTINCT FROM root.message_id AND NOT m.answer
        -- legacy-asks: messages.consumed_by, for a message from before.
        AND (m.consumed_by IN (SELECT r.id FROM runs r WHERE r.root_run_id = root.id)
          OR EXISTS (SELECT 1 FROM message_asks a JOIN runs r ON r.id = a.consumed_by
@@ -211,7 +211,8 @@ SELECT greatest(0,
 // fifty. What it showed (show) is told too, so words and surfaces share the
 // one limit. Each message the tree read while it worked, beyond the one that
 // started it, gives the tree one more say: room for its answer, however
-// much it said before. A message with no row (a direct session steered
+// much it said before; a yes or no to a request is a decision and nothing the
+// tree read. A message with no row (a direct session steered
 // through the API) gives none, and the count never falls below zero.
 func (q *Queries) CountSaidInTree(ctx context.Context, rootID uuid.UUID) (int64, error) {
 	row := q.db.QueryRow(ctx, countSaidInTree, rootID)
@@ -358,11 +359,11 @@ func (q *Queries) GetReplyFile(ctx context.Context, id int64) (GetReplyFileRow, 
 
 const getReplyReach = `-- name: GetReplyReach :one
 SELECT (s.schedule_id IS NULL AND s.watcher_id IS NULL AND NOT run_fired(root.id)
-        AND (s.channel_id IS NULL OR ch.provider = 'dashboard'
+        AND (s.channel_id IS NULL OR read_live(ch.provider)
              OR (root.reply_to_channel AND (ch.provider <> 'custom' OR ch.reply_url IS NOT NULL))))::bool AS answers,
-       (s.channel_id IS NULL OR ch.provider = 'dashboard')::bool AS streamed,
+       (s.channel_id IS NULL OR read_live(ch.provider))::bool AS streamed,
        (s.channel_id IS NULL)::bool AS no_channel,
-       ((s.channel_id IS NULL OR ch.provider = 'dashboard'
+       ((s.channel_id IS NULL OR read_live(ch.provider)
          OR (root.reply_to_channel AND (ch.provider <> 'custom' OR ch.reply_url IS NOT NULL)))
         AND s.provider_ref IS DISTINCT FROM 'trigger:' || coalesce(s.schedule_id, s.watcher_id)::text)::bool AS asks
 FROM runs r
@@ -380,8 +381,8 @@ type GetReplyReachRow struct {
 }
 
 // Whether a run can tell its person something while it works (reply), and
-// how: its tree answers a person's message, on the dashboard or the API's
-// stream, or on a channel it can post to. A schedule's or a watcher's run
+// how: its tree answers a person's message, on a stream (the dashboard's, the
+// app's or the API's), or on a channel it can post to. A schedule's or a watcher's run
 // answers nobody who is waiting, in its own conversation or in the chat it
 // shares, so it says no; a delegate answers as its root does. streamed is a conversation read on its stream,
 // whose event is the delivery. asks is whether it can ask its person
@@ -405,7 +406,7 @@ func (q *Queries) GetReplyReach(ctx context.Context, runID uuid.UUID) (GetReplyR
 }
 
 const getSessionFileReach = `-- name: GetSessionFileReach :one
-SELECT (s.channel_id IS NULL OR ch.provider = 'dashboard')::bool AS streamed,
+SELECT (s.channel_id IS NULL OR read_live(ch.provider))::bool AS streamed,
        COALESCE(ch.provider, '')::text AS provider,
        (ch.provider IS NOT NULL AND (ch.provider <> 'custom' OR ch.reply_url IS NOT NULL))::bool AS postable
 FROM sessions s
@@ -420,8 +421,8 @@ type GetSessionFileReachRow struct {
 }
 
 // Where a conversation's files can reach. One read on its stream, the
-// dashboard's or the API's, takes them there: it has no channel, or the
-// team's dashboard channel, which nothing posts to. Any other is its
+// dashboard's, the app's or the API's, takes them there: it has no channel,
+// or one nothing posts to (read_live). Any other is its
 // channel's provider, and whether that channel can be posted back to.
 func (q *Queries) GetSessionFileReach(ctx context.Context, sessionID uuid.UUID) (GetSessionFileReachRow, error) {
 	row := q.db.QueryRow(ctx, getSessionFileReach, sessionID)
@@ -619,6 +620,7 @@ SELECT $1::uuid, $2::uuid, $3::uuid,
        $6::jsonb
 FROM channels ch
 WHERE ch.id = $7::uuid
+  AND NOT read_live(ch.provider)
   AND (ch.provider <> 'custom' OR ch.reply_url IS NOT NULL)
 ON CONFLICT (in_reply_to) WHERE kind = 'notice' DO NOTHING
 `
@@ -637,6 +639,7 @@ type InsertNoticeParams struct {
 // asked, answering the message (or the tap) it is about: one at most for
 // each, so a delivery the platform repeats is told once. A custom channel
 // with no reply URL is told nothing, as InsertReply: it has nowhere to post.
+// Nor is a chat read on its stream, which shows the answer itself.
 func (q *Queries) InsertNotice(ctx context.Context, arg InsertNoticeParams) (int64, error) {
 	result, err := q.db.Exec(ctx, insertNotice,
 		arg.TeamID,
@@ -887,7 +890,7 @@ JOIN sessions s ON s.id = root.session_id
 LEFT JOIN channels ch ON ch.id = s.channel_id
 LEFT JOIN replies rp ON rp.run_id = e.run_id AND rp.event_seq = e.seq
 WHERE e.run_id = $1::uuid AND e.kind IN ('said', 'ui')
-  AND (rp.id IS NOT NULL OR s.channel_id IS NULL OR ch.provider = 'dashboard')
+  AND (rp.id IS NOT NULL OR s.channel_id IS NULL OR read_live(ch.provider))
 ORDER BY e.seq
 `
 

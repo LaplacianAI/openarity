@@ -36,6 +36,7 @@ and response field this table leaves out.
 | GET    | `/readyz`                                                     | Readiness                                          |
 | GET    | `/auth/config`                                                | How to obtain a token                              |
 | GET    | `/whoami`                                                     | The authenticated caller                           |
+| PATCH  | `/whoami`                                                     | Set your own name                                  |
 | GET    | `/teams`                                                      | List teams                                         |
 | POST   | `/teams`                                                      | Create a team                                      |
 | GET    | `/teams/{id}`                                                 | Read one team                                      |
@@ -66,6 +67,7 @@ and response field this table leaves out.
 | GET    | `/teams/{id}/sessions/{sessionID}/messages`                   | Read a conversation                                |
 | POST   | `/teams/{id}/sessions/{sessionID}/messages`                   | Write in a conversation on the dashboard           |
 | GET    | `/teams/{id}/sessions/{sessionID}/runs`                       | List the runs in a conversation                    |
+| GET    | `/teams/{id}/sessions/{sessionID}/chains`                     | List the chains of hand-overs in a conversation    |
 | GET    | `/teams/{id}/sessions/{sessionID}/attachments`                | List the files in a conversation                   |
 | GET    | `/teams/{id}/sessions/{sessionID}/attachments/{attachmentID}` | Download a file                                    |
 | GET    | `/teams/{id}/skills`                                          | List a team's skills                               |

@@ -25,11 +25,15 @@ import {
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 
 import { cancelRun, followRunEvents, getRun } from "@/api";
-import type { Run, RunEvent, RunWaitingFor } from "@/api/types";
+import type { Run, RunEvent, RunWaitingFor, SessionChain } from "@/api/types";
 import { CopyId } from "@/components/facts";
+import { ChainFacts } from "@/components/handovers/chain-facts";
+import { HandoverMarks } from "@/components/handovers/marks";
+import { NO_CHAINS, useSessionChains } from "@/components/handovers/use-session-chains";
 import { Markdown } from "@/components/markdown";
 import { OutcomeLine } from "@/components/run-outcome";
 import { ScriptCard } from "@/components/script-card";
+import { StartedBy } from "@/components/started-by";
 import { InBackground, isLive, LiveBadge, StatusPill as RunStatus } from "@/components/status";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -37,6 +41,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { budgetOf, shortTokens } from "@/lib/budget";
 import { duration, fileSize, plural } from "@/lib/format";
 import { markFound } from "@/lib/found";
+import { type HandedPost, handedPost, handoversById, handsOver } from "@/lib/handovers";
 import { explainRunError } from "@/lib/run-error";
 import {
   argumentPairs,
@@ -225,27 +230,69 @@ export function RunDetail({
   focusCall?: string | undefined;
 }) {
   const { events, failed } = useRunEvents(teamId, run.id, onChanged);
-  // A list leaves out how a run was judged; a single run's read carries it.
-  // Read once the run is over, as it is judged only then, and only when the
-  // run in hand does not already carry it.
-  const judged = useQuery({
+  const live = isLive(run.status);
+  const handedOver = handedCount(events);
+  // A list leaves out how a run was judged, and the chain it is in; a single
+  // run's read carries both, and is the page's own for a run it links to.
+  const alone = useQuery({
     queryKey: ["runs", teamId, run.id],
     queryFn: () => getRun(teamId, run.id),
-    enabled: !isLive(run.status) && run.outcome === undefined,
+    staleTime: JUST_READ_MS,
   });
-  const outcome = run.outcome ?? judged.data?.outcome;
+  // Read again once a live run ends, as it is judged only then, or first hands
+  // work over, which begins its chain.
+  const chained = handedOver > 0;
+  const { refetch } = alone;
+  const was = useRef({ live, chained });
+  useEffect(() => {
+    const before = was.current;
+    was.current = { live, chained };
+    if ((before.live && !live) || (live && chained && !before.chained)) void refetch();
+  }, [live, chained, refetch]);
+  const outcome = run.outcome ?? alone.data?.outcome;
+  const from = alone.data?.handed_over_by ?? run.handed_over_by;
+  const known = alone.data?.chain ?? run.chain;
+  // Its chain goes on spending, and may be stopped, by runs that are not this
+  // one: the conversation's read follows it, ahead of the run's own.
+  const read = useSessionChains(
+    teamId,
+    run.session_id,
+    known || chained ? `${run.id}:${run.status}:${handedOver}` : "",
+  );
+  const now = known ? read.chains.find((c) => c.id === known.id) : undefined;
+  const chain =
+    known && now
+      ? { ...known, path: now.path, spent: now.spent, stopped_at: now.stopped_at }
+      : known;
   return (
     <RunView
       teamId={teamId}
-      run={outcome ? { ...run, outcome } : run}
+      run={{
+        ...run,
+        ...(outcome ? { outcome } : {}),
+        ...(chain ? { chain } : {}),
+        ...(from ? { handed_over_by: from } : {}),
+      }}
       canCancel={canCancel}
       onChanged={onChanged}
       events={events}
       failed={failed}
-      outcomeUnread={!outcome && judged.isError}
+      outcomeUnread={!live && !outcome && alone.isError}
       focusCall={focusCall}
+      chains={read.chains}
     />
   );
+}
+
+/** A run read this recently is not read again as its trace opens. */
+const JUST_READ_MS = 5000;
+
+/** How many replies of a run handed work over, by its events. */
+function handedCount(events: readonly RunEvent[]): number {
+  return events.filter((e) => {
+    const post = e.kind === "handed" ? handedPost(e.data) : null;
+    return post !== null && handsOver(post);
+  }).length;
 }
 
 /**
@@ -261,6 +308,7 @@ export function RunView({
   failed,
   outcomeUnread = false,
   focusCall,
+  chains = NO_CHAINS,
 }: {
   teamId: string;
   run: Run;
@@ -272,7 +320,18 @@ export function RunView({
   /** How the run was judged could not be read: said, not mistaken for "not judged". */
   outcomeUnread?: boolean;
   focusCall?: string | undefined;
+  /** The conversation's chains, for what became of what this run handed over. */
+  chains?: readonly SessionChain[];
 }) {
+  const known = useMemo(() => handoversById(chains), [chains]);
+  const marks = (post: HandedPost) => (
+    <HandoverMarks
+      key={post.toolCallId ?? "last"}
+      post={post}
+      known={known}
+      sessionId={run.session_id}
+    />
+  );
   const trace = useMemo(() => groupTrace(events, run.id), [events, run.id]);
   const live = isLive(run.status) && !trace.ended && !failed;
   const now = useNow(live);
@@ -325,6 +384,8 @@ export function RunView({
                 {finding}
               </p>
             ) : null}
+            <StartedBy trigger={run.trigger} teamId={teamId} className="text-sm" />
+            <ChainFacts run={run} />
             {run.outcome ? (
               <OutcomeLine outcome={run.outcome} />
             ) : outcomeUnread ? (
@@ -463,10 +524,16 @@ export function RunView({
           empty={reading}
           sessionId={run.session_id}
           focus={focusCall ?? null}
+          marks={marks}
         />
       </Section>
     </article>
   );
+}
+
+/** Every reply a step made that named other agents, a script's included. */
+function postsOf(calls: readonly ToolCall[]): HandedPost[] {
+  return calls.flatMap((c) => [...(c.handed ? [c.handed] : []), ...postsOf(c.children)]);
 }
 
 /** Longer than this, an answer starts folded so the trace stays in reach. */
@@ -681,12 +748,15 @@ function TraceView({
   empty,
   sessionId,
   focus,
+  marks,
 }: {
   trace: Trace;
   live: boolean;
   empty: boolean;
   sessionId: string;
   focus: string | null;
+  /** What became of what a reply handed over. */
+  marks: (post: HandedPost) => ReactNode;
 }) {
   if (empty) {
     return live ? (
@@ -723,6 +793,7 @@ function TraceView({
                 last={i === trace.items.length - 1}
                 sessionId={sessionId}
                 focus={focus}
+                marks={marks}
               />
             );
           case "resumed":
@@ -812,6 +883,12 @@ function TraceView({
               <Note key={key} kind="said">
                 <span className="font-medium text-foreground">Told the person</span>
                 <span className="mt-0.5 block whitespace-pre-wrap">{item.text}</span>
+              </Note>
+            );
+          case "handed":
+            return (
+              <Note key={key} kind="handed">
+                {marks(item.post)}
               </Note>
             );
           case "asked":
@@ -1071,6 +1148,7 @@ function StepView({
   last,
   sessionId,
   focus,
+  marks,
 }: {
   step: Step;
   index: number;
@@ -1082,6 +1160,7 @@ function StepView({
   last: boolean;
   sessionId: string;
   focus: string | null;
+  marks: (post: HandedPost) => ReactNode;
 }) {
   return (
     <li
@@ -1153,6 +1232,7 @@ function StepView({
             {live && last ? "Thinking…" : "No tools called."}
           </p>
         ) : null}
+        {postsOf(step.calls).map(marks)}
         {step.other.map((e, i) => (
           <div key={e.seq ?? `o${i}`} data-event={e.kind} className="text-xs text-muted-foreground">
             <Unknown event={e} />

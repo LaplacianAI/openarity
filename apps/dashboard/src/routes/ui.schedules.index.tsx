@@ -24,6 +24,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { EmptyState, LoadMore, PageHeader } from "@/components/ui-bits";
 import {
+  answersInChat,
   checkSays,
   fireSays,
   newsSays,
@@ -32,6 +33,7 @@ import {
   WATCHER_STATUSES,
   watchesSays,
 } from "@/lib/schedules";
+import { whoseOf } from "@/lib/trigger-actions";
 import { cn } from "@/lib/utils";
 import { timeBoth, whenSays } from "@/lib/when";
 
@@ -170,8 +172,8 @@ function News({ teamId }: { teamId: string }) {
       markScheduledNewsSeen(
         teamId,
         item.watcher_id
-          ? { watcher_id: item.watcher_id }
-          : { schedule_id: item.schedule_id as string },
+          ? whoseOf("watcher", item.watcher_id)
+          : whoseOf("schedule", item.schedule_id as string),
       ),
     // The conversation opens either way; a mark that failed is said, as the item stays new.
     onError: (err: Error) => toast.error(`Could not mark it seen: ${err.message}`),
@@ -318,7 +320,7 @@ function ScheduleList({ teamId, all }: { teamId: string; all: boolean }) {
 
 function ScheduleRow({ s }: { s: Schedule }) {
   const next = s.next_fire_at ? timeBoth(s.next_fire_at, s.timezone) : null;
-  const last = s.last_outcome ? fireSays(s.last_outcome) : null;
+  const last = s.last_outcome ? fireSays(s.last_outcome, answersInChat(s.target)) : null;
   return (
     <Link to="/ui/schedules/$scheduleId" params={{ scheduleId: s.id }} className={ROW}>
       <span className="flex min-w-0 items-center gap-2">

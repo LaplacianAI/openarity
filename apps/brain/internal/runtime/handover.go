@@ -15,9 +15,12 @@ import (
 // HandoverDecider is how a reply hands work to other agents of the team in its
 // conversation (gateway.DecideHandovers): each name in its hand_to decided, the
 // hand-overs written for the gateway's job, and its mentions written as its
-// channel writes them.
+// channel writes them. It also says who can be called on from a run where it
+// answers, by the same rules (takers.go).
 type HandoverDecider interface {
 	DecideHandovers(ctx context.Context, runID uuid.UUID, seq int32, text string, names []string) (gateway.HandoverDecision, error)
+	Takers(ctx context.Context, runID uuid.UUID, agents, people int32) (gateway.Takers, error)
+	TakerIDs(ctx context.Context, runID uuid.UUID) ([]uuid.UUID, error)
 }
 
 // WithHandovers has a reply's hand_to handed over through h. Without it a
@@ -28,9 +31,12 @@ func (b *Builder) WithHandovers(h HandoverDecider, logger *slog.Logger) *Builder
 }
 
 // handoverEvent is the handed event: what became of each name in a reply's
-// hand_to, at the said event it rode on, for the conversation to draw.
+// hand_to, for the conversation to draw under the post that handed over.
 type handoverEvent struct {
+	// Said is the post's said event, and Call the reply that made it, which
+	// a client knows the post by.
 	Said   int32                     `json:"said_seq"`
+	Call   string                    `json:"tool_call_id"`
 	Handed []gateway.HandoverOutcome `json:"handed"`
 }
 
@@ -40,7 +46,7 @@ type handoverEvent struct {
 // here: note is what the agent is told beside "Sent." when something here
 // failed, in words of the brain's own (the error itself is logged, never
 // shown to the model), with the decision as far as it got.
-func (r *replying) decideHandovers(ctx context.Context, seq int32, text string, names []string) (d gateway.HandoverDecision, note string) {
+func (r *replying) decideHandovers(ctx context.Context, seq int32, call, text string, names []string) (d gateway.HandoverDecision, note string) {
 	plain := gateway.HandoverDecision{Text: text}
 	if r.hand == nil {
 		if len(names) > 0 {
@@ -54,7 +60,7 @@ func (r *replying) decideHandovers(ctx context.Context, seq int32, text string, 
 		return plain, noteNotHanded
 	}
 	if len(h.Outcomes) > 0 {
-		if _, err := r.note(ctx, "handed", handoverEvent{Said: seq, Handed: h.Outcomes}); err != nil {
+		if _, err := r.note(ctx, "handed", handoverEvent{Said: seq, Call: call, Handed: h.Outcomes}); err != nil {
 			r.log().ErrorContext(ctx, "hand-overs not recorded on the conversation", "run", r.run.ID, "err", err)
 			return h, noteNotRecorded
 		}
@@ -76,8 +82,14 @@ func handoverLines(handed []gateway.HandoverOutcome) string {
 	var b strings.Builder
 	for _, h := range handed {
 		b.WriteString(" ")
-		switch h.State {
-		case gateway.OutcomePending:
+		switch {
+		case h.State == gateway.OutcomeNotified && h.Reason == "":
+			fmt.Fprintf(&b, "%s is notified. Do not wait: an answer comes here as a message.", h.To)
+		case h.State == gateway.OutcomeNotified:
+			fmt.Fprintf(&b, "%s is notified, but %s. Do not wait for an answer.", h.To, h.Reason)
+		case h.Person:
+			fmt.Fprintf(&b, "%s was mentioned, but %s.", h.To, h.Reason)
+		case h.State == gateway.OutcomePending:
 			fmt.Fprintf(&b, "Handed to %s (hand-over %d of %d); it answers in this chat.", h.To, h.Hop, h.Limit)
 		default:
 			fmt.Fprintf(&b, "%s was mentioned, not handed over: %s.", h.To, h.Reason)

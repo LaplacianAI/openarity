@@ -128,6 +128,9 @@ func newRunJob(
 	if err != nil {
 		return nil, err
 	}
+	// What is asked of a channel's platform, as its bot: a direct
+	// conversation, a channel to post in, whether a bot is in a chat.
+	chats := gateway.NewChats(secretStore, registry, gateway.HTTPPoster(replyClient(reachable(cfg.MCPPrivateNetworks))))
 	builder := runtime.NewBuilder(dbStore, d.attachments, d.discoverer, graphDeps, d.search, d.fetch).
 		WithWorkshop(workshop{blueprints.NewWorkshop(blueprintStore{dbStore}, d.discoverer, runtime.Loops())}).
 		WithApprovals(dbStore).
@@ -146,7 +149,7 @@ func newRunJob(
 		WithReplies(dbStore).
 		// A reply hands work to another agent of the team in its
 		// conversation, by each channel's own rule.
-		WithHandovers(handoverDecider{store: dbStore, reg: registry}, logger).
+		WithHandovers(gateway.NewHandoverDecider(logger, decideStore{dbStore}, registry, chats), logger).
 		WithQuestions(dbStore).
 		// A run asks to remember something: queued, and sorted by the memory
 		// job.
@@ -181,8 +184,7 @@ func newRunJob(
 	// executor, and a direct conversation is opened on its platform as the
 	// routes open one.
 	builder.WithScheduling(scheduling{
-		service: triggers.NewService(dbStore, executor, logger).WithChats(
-			gateway.NewChats(secretStore, registry, gateway.HTTPPoster(replyClient(reachable(cfg.MCPPrivateNetworks))))),
+		service:   triggers.NewService(dbStore, executor, logger).WithChats(chats),
 		dashboard: cfg.PublicURL,
 	})
 

@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
@@ -380,6 +381,11 @@ func newFiresCmd(opts *cli.Options) *cobra.Command {
 			if err != nil {
 				return cli.Needs(err, readPermission)
 			}
+			// Asked once, and only for a table with a fire skipped as busy.
+			inChat := sync.OnceValue(func() bool {
+				s, err := cli.Result(api.GetScheduleWithResponse(cmd.Context(), team, id))
+				return err == nil && trigger.InChat(cmd.Context(), api, team, s.Target, s.SessionID)
+			})
 			return cli.PrintPage(opts, cli.Page[client.ScheduleFire]{
 				Items:      page.Items,
 				NextCursor: page.NextCursor,
@@ -390,7 +396,7 @@ func newFiresCmd(opts *cli.Options) *cobra.Command {
 					if f.RunID != nil {
 						run = f.RunID.String()
 					}
-					table.Row(f.ScheduledFor.UTC().Format(trigger.ShownTime+" UTC"), cli.Safe(string(f.Outcome)), opts.Styles.Muted.Render(run))
+					table.Row(f.ScheduledFor.UTC().Format(trigger.ShownTime+" UTC"), cli.Safe(string(f.Outcome)), fireNote(f, inChat), opts.Styles.Muted.Render(run))
 				},
 			})
 		},
@@ -472,7 +478,7 @@ func printSchedule(opts *cli.Options, s *client.Schedule, did string) error {
 			case s.AgentID != nil:
 				table.Row("agent", s.AgentID.String(), "")
 			}
-			table.Row("answers", trigger.WhereSays(s.Target), "")
+			trigger.AnswersRows(table, opts, s.Target, s.SessionID, s.EarlierSessionID)
 			if s.LastOutcome != nil {
 				at := ""
 				if s.LastFiredAt != nil {

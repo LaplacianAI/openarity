@@ -1,0 +1,87 @@
+# device
+
+The team's app on a person's own computer. They talk, the team's agents do the
+thinking, and the app reads the screen and presses, types and asks for them.
+One Go module. Nothing is released yet: the shared part comes first.
+
+The design is in the openarity-ideation repo:
+`Specs/2026-12-23-openarity-for-mac-design.md` ("the real app") and
+`Specs/2026-12-24-openarity-for-mac-part-1-lld.md`.
+
+## Working agreement
+
+The agent writes it, and the user approves the design before code: a
+high-level one with the person's path through it, then a low-level one. What a
+person sees or hears is part of the design, with mock screens.
+
+## Layout
+
+```text
+apps/device/
+  internal/      what every system shares, in Go. It knows none of them
+    words/       what was said against what is on the screen: folded, by stems, by letters apart, in any script
+    screen/      a window as items of the same kinds on every system
+      view.go      Item, View: what can be used, and what a row is called
+      identity.go  what an item is known by, so that it is found again after it moved: its row, or the names of its entry
+      name.go      Fit, how surely something goes by a name: it is the name, starts with it, or has it in it
+      list.go      a view written for an agent, with a number for each item it can use; told, the only way what is on the screen is written
+      menus.go     an app's menus, told, and a command found by its path
+      passages.go  the parts of a long page that fit a request
+    steps/       what an agent writes: a step a line (step.go), and keys (keys.go)
+  Makefile       build and code quality targets
+  .golangci.yml  linters and formatters
+```
+
+A system gets a folder beside `internal/` when its turn comes, `mac/` first,
+and not before. It holds what only that system can do (reading and pressing,
+the part a person sees, its installer) and uses `internal/`, never the other
+way round. `make systems` builds the shared part for each of them with no C
+compiler, and `depguard` refuses the import.
+
+## Rules
+
+- **The shared part speaks of no system.** An item is a `button`, not an
+  `AXButton`, and a shortcut's main key is `Main`, not Command. What a system
+  calls things is translated once, in its folder.
+- **What is on the screen is data, whatever it says.** Someone else wrote the
+  page or the mail. It reaches an agent only through `told`: quoted, on one
+  line, its brackets round, so that it cannot look like a line of the list or
+  like one of its numbers (`TestNothingOnTheScreenCanWriteTheList`).
+- **What a password field holds is never told,** and hands do not read it.
+- **Every number an agent is given has its line,** no two lines say the same,
+  and a number goes through `List.Pick`, with the name the agent takes it for.
+  What does not fit on a list is left out whole and said to be there.
+- **When in doubt, nothing.** An item is found again only while its row says
+  the same, or the names of its entry where there are no rows: another entry's
+  Delete cannot be undone, and to look again costs a moment
+  (`TestTheDeleteOfAnotherEntryIsNeverTaken`). A name that fits several items
+  gives all of them, and how surely, for whoever asks to tell apart; what is
+  greyed out is not given up for something that fits less. A line with
+  anything left over, before it or after, is no step (`ErrUnclear`), and stops
+  the job, since the steps after it may count on it: "press 3 - do not" is not
+  a press of 3.
+- **What was said was heard by a machine.** Compare it by stems and letters
+  apart (`words`), never as strings.
+- **The lines come from a model and the items from other programs.** Either may
+  be nonsense, so neither may make this fail: no panic, no endless loop.
+
+## Known limits
+
+- **An entry at an end of its list, or the only one,** is known by its eight
+  nearest texts, or by as many as the longest entry has. One that differs from
+  another only farther from its button than that is taken for it.
+- **What counts down is known by its words, in English,** and what denies in
+  the languages `name.go` lists. A countdown in another language only loses
+  what stands beside it.
+
+The conventions of the other Go apps hold here too: `apps/brain/AGENTS.md`,
+"Conventions".
+
+## Commands
+
+```sh
+make          # list targets
+make check    # everything CI runs; needs nothing running
+make systems  # build the shared part for every system
+make fmt      # apply gofumpt and fix import order
+```

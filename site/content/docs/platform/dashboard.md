@@ -60,7 +60,20 @@ run out of view; a line over the run says which of the session's runs it is
 and chooses another, with newer and older beside it. Under a channel's answer is a line saying
 whether the reply was sent, when, or why not; see [Channels](channels.md).
 A schedule's or a watcher's own conversation has a line over it naming it,
-when it fires next, and Pause and Run now.
+when it fires next, and Pause and Run now. Wherever it appears, each run one
+started says "Started by" and its name, linked to its page if you may open it:
+you hold `schedule:read`, and either made it or hold `schedule:manage`. The lists of runs show the name.
+
+When an agent [hands work to another](channels.md#handing-work-to-another-agent),
+a line under its message says what became of it: "Handed to ledger · running",
+linked to that run and following it to its end; "joined its run" when Ledger
+was already working there; or why it was not taken up, or was only a mention.
+The turn it started says "Handed over by scout · 1 of 5". While a chain is at
+work, a line over the conversation shows the agents it went through, its
+hand-overs and its tokens, and **Stop chain**, if you may start runs: it asks
+once, then every run in the chain ends within 15 seconds and nothing more is
+handed over. Afterwards the conversation says who stopped it. A run's page
+names who handed it over, its chain and the budget the chain shares.
 
 **Schedules** lists your schedules and watchers, in words ("weekdays at
 09:00", "the page example.com, every hour"), each with its next time in your
@@ -249,7 +262,7 @@ plan, and any change to the draft takes the plan away. It is a
 
 **Teams** lists the teams you can see and their members, with each member's
 role: `member`, `approver` or `admin`. **Team settings** has five pages:
-**General** (the model, the hub and compaction, and deleting the team for a
+**General** (the model, the hub, hand-overs and compaction, and deleting the team for a
 super admin), **Tools** (web search, the sandbox and the browser),
 **Approvals** (which tool calls wait for a person, and the rules) and
 **Improvement** (whether the team's agents improve themselves from their

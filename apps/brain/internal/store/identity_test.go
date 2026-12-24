@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/auth"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/names"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
@@ -763,5 +764,125 @@ func TestResolveReportsAFailedUpsert(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "upsert user") {
 		t.Errorf("the error does not say which query failed: %v", err)
+	}
+}
+
+// The name of someone who signs in: their provider's, kept up to date, never
+// wiped by a token without one, and never what is no name.
+func TestResolveKeepsTheNameTheSignInGives(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	for _, c := range []struct{ step, given, want string }{
+		{"a token without one", "", ""},
+		{"an email is no name", "priya@acme.test", ""},
+		{"nor is their sign-in id", "user-42", ""},
+		{"nor a number", "+91 98765 43210", ""},
+		{"a name", "Priya N", "Priya N"},
+		{"it changed", "  Priya\n Nair ", "Priya Nair"},
+		{"a token without one keeps it", "", "Priya Nair"},
+		{"so does one that is no name", "priya@acme.test", "Priya Nair"},
+	} {
+		p := principal("user-42", "")
+		p.Name = c.given
+		u, err := s.Resolve(t.Context(), p)
+		if err != nil {
+			t.Fatalf("%s: %v", c.step, err)
+		}
+		if got := nameIs(u.Name); got != c.want || u.NameChosen {
+			t.Errorf("%s: %q chosen %t, want %q from the sign-in", c.step, got, u.NameChosen, c.want)
+		}
+	}
+}
+
+// A name someone chose is theirs through every sign-in, until they go back to
+// the sign-in's. Nobody else's changes.
+func TestAChosenNameWinsOverTheSignIns(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	p, other := principal("user-42", ""), principal("user-43", "")
+	p.Name, other.Name = "akadmin default", "Raj Iyer"
+	u, err := s.Resolve(t.Context(), p)
+	if err != nil {
+		t.Fatalf("Resolve: %v", err)
+	}
+	if _, err := s.Resolve(t.Context(), other); err != nil {
+		t.Fatalf("Resolve: %v", err)
+	}
+	set := func(name string, chosen bool) {
+		t.Helper()
+		if n, err := s.SetUserName(t.Context(), db.SetUserNameParams{ID: u.ID, Name: ptr(name), Chosen: chosen}); err != nil || n != 1 {
+			t.Fatalf("SetUserName(%q): %d rows, %v", name, n, err)
+		}
+	}
+	check := func(step string, who *auth.Principal, want string, chosen bool) {
+		t.Helper()
+		got, err := s.Resolve(t.Context(), who)
+		if err != nil {
+			t.Fatalf("%s: %v", step, err)
+		}
+		if nameIs(got.Name) != want || got.NameChosen != chosen {
+			t.Errorf("%s: %q chosen %t, want %q chosen %t", step, nameIs(got.Name), got.NameChosen, want, chosen)
+		}
+	}
+
+	set("Priya Nair", true)
+	check("the next request", p, "Priya Nair", true)
+	check("someone else", other, "Raj Iyer", false)
+	set("akadmin default", false)
+	p.Name = "Priya N"
+	check("cleared, the sign-in's again", p, "Priya N", false)
+}
+
+func nameIs(name *string) string {
+	if name == nil {
+		return ""
+	}
+	return *name
+}
+
+// The name a sign-in gives reaches the chats: what they wrote where Slack
+// sends no name, or on the dashboard while it sent their sign-in id or email,
+// and the two reads an agent is told and calls people by.
+func TestSomeoneWhoSignsInHasTheirNameInAChat(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	p := principal("akadmin", "priya@acme.test")
+	u, err := s.Resolve(t.Context(), p)
+	if err != nil {
+		t.Fatalf("Resolve: %v", err)
+	}
+	team := scalar[uuid.UUID](t, s, `INSERT INTO teams (name) VALUES ('t') RETURNING id`)
+	agent := scalar[uuid.UUID](t, s, `INSERT INTO agents (team_id, name, model_name, max_tokens, pattern, max_steps) VALUES ($1, 'scout', 'test/model', 1024, 'react', 5) RETURNING id`, team)
+	channel := scalar[uuid.UUID](t, s, `INSERT INTO channels (team_id, name, provider, default_agent_id) VALUES ($1, 'c', 'custom', $2) RETURNING id`, team, agent)
+	session := scalar[uuid.UUID](t, s, `INSERT INTO sessions (team_id, channel_id, provider_ref, kind) VALUES ($1, $2, 'g-1', 'group') RETURNING id`, team, channel)
+	scalar[uuid.UUID](t, s, `INSERT INTO channel_senders (channel_id, sender_ref, user_id) VALUES ($1, 'U0PRIYA', $2) RETURNING user_id`, channel, u.ID)
+	for _, sent := range []string{"", "akadmin", "priya@acme.test"} {
+		scalar[uuid.UUID](t, s, `INSERT INTO messages (channel_id, session_id, user_id, external_id, text, sender_name) VALUES ($1, $2, $3, 'as ' || $4, 'hi', $4) RETURNING id`,
+			channel, session, u.ID, sent)
+	}
+	speakers := func() []string {
+		return scalar[[]string](t, s, `SELECT array_agg(DISTINCT who) FROM conversation WHERE session_id = $1`, session)
+	}
+	if got := speakers(); !slices.Equal(got, []string{""}) {
+		t.Fatalf("with no name they are %q, want nobody", got)
+	}
+
+	p.Name = "Priya Nair"
+	if _, err := s.Resolve(t.Context(), p); err != nil {
+		t.Fatalf("Resolve: %v", err)
+	}
+	if got := speakers(); !slices.Equal(got, []string{"Priya Nair"}) {
+		t.Errorf("what they wrote is from %q, want Priya Nair for all", got)
+	}
+	told, err := s.NamesInChat(t.Context(), db.NamesInChatParams{ChannelID: channel, Chat: "g-1", Refs: []string{"U0PRIYA"}})
+	if err != nil || len(told) != 1 || told[0].Name != "Priya Nair" {
+		t.Errorf("NamesInChat = %+v, %v", told, err)
+	}
+	called, err := s.PeopleNamed(t.Context(), db.PeopleNamedParams{ChannelID: channel, Unread: names.UnreadChars, Name: "priya nair"})
+	if err != nil || len(called) != 1 || called[0].SenderRef != "U0PRIYA" {
+		t.Errorf("PeopleNamed = %+v, %v", called, err)
 	}
 }
