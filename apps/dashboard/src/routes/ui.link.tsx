@@ -1,26 +1,16 @@
-import { createFileRoute, Link, useRouter } from "@tanstack/react-router";
+import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { type ReactNode, useState, useSyncExternalStore } from "react";
 
-import { useMyDeviceChannels, useTeamChannels } from "@/api/channels";
-import { useLinkedTeam } from "@/api/linked-team";
-import { usePermissions } from "@/api/permissions";
-import {
-  isTeamId,
-  useCurrentTeam,
-  useMemberTeams,
-  useTeamOutsideList,
-  useToken,
-  useWhoami,
-} from "@/api/session";
+import { useMyDeviceChannels } from "@/api/channels";
+import { letSomeoneElseIn } from "@/api/oidc";
+import { isTeamId, useMemberTeams, useToken, useWhoami } from "@/api/session";
 import { setSession } from "@/api/token";
 import { EntryFrame } from "@/components/entry-frame";
 import { Choose } from "@/components/link/choose";
-import { Loading, TeamSelect } from "@/components/link/parts";
-import { CHANNEL_WRITE, TurnOn } from "@/components/link/turn-on";
+import { FromAMember } from "@/components/link/from-a-member";
+import { Reading, TeamSelect } from "@/components/link/parts";
+import { TurnOn } from "@/components/link/turn-on";
 import { SignIn } from "@/components/sign-in";
-import { ErrorState } from "@/components/states";
-import { Button } from "@/components/ui/button";
-import { DEVICE } from "@/lib/channels";
 import { appAddress, deviceWord, type LinkAsk, linkAsk } from "@/lib/link";
 
 export const Route = createFileRoute("/ui/link")({ component: LinkPage });
@@ -44,7 +34,6 @@ function useAsked(): URLSearchParams {
 function LinkPage() {
   const asked = useAsked();
   const token = useToken();
-  const [afresh, setAfresh] = useState(false);
   const ask = linkAsk(asked);
   const teamId = asked.get("team") ?? "";
 
@@ -60,18 +49,17 @@ function LinkPage() {
     return ask ? (
       <SignIn
         auto
-        afresh={afresh}
         title={`Sign in to link this ${deviceWord(ask.platform)}`}
         why="Then one press links it to your team."
       />
     ) : (
-      <SignIn auto afresh={afresh} title="Sign in to turn the app on" why="For the whole team." />
+      <SignIn auto title="Sign in to turn the app on" why="For the whole team." />
     );
   }
   const notYou = (
     <NotYou
       onLeave={() => {
-        setAfresh(true);
+        letSomeoneElseIn();
         setSession(null);
       }}
     />
@@ -124,41 +112,6 @@ const answered = {
   },
 };
 
-/** A read, as far as a page that waits for it has to know it. */
-type Read = { isError: boolean; isFetching: boolean; error: unknown; refetch: () => unknown };
-
-/** The page while what it is about is read, or could not be. */
-function Reading({
-  title,
-  why,
-  what,
-  read,
-  notYou,
-}: {
-  title: string;
-  why: string;
-  /** What is read, as a phrase: "your teams". */
-  what: string;
-  read: Read;
-  notYou: ReactNode;
-}) {
-  return (
-    <EntryFrame title={title} why={why}>
-      {read.isError ? (
-        <ErrorState
-          what={what}
-          error={read.error}
-          onRetry={() => void read.refetch()}
-          retrying={read.isFetching}
-        />
-      ) : (
-        <Loading what={`Looking for ${what}`} />
-      )}
-      {notYou}
-    </EntryFrame>
-  );
-}
-
 /** A computer to link: to one team, one of several, or none that has the app yet. */
 function LinkThis({ ask, notYou }: { ask: LinkAsk; notYou: ReactNode }) {
   const [left, setLeft] = useState<"linked" | "cancelled" | "before" | null>(() =>
@@ -194,11 +147,14 @@ function LinkThis({ ask, notYou }: { ask: LinkAsk; notYou: ReactNode }) {
       />
     );
   }
-  if (channels.data === undefined) {
+  // Turned on here, and the list that says so could not be read: there is a team
+  // to link to, and no name for it yet.
+  const unread = turnedOn && channels.isError && channels.data?.items.length === 0;
+  if (channels.data === undefined || unread) {
     return (
       <Reading
         title={`Link this ${word}`}
-        why={ask.name}
+        why={unread ? "The app is on for your team now." : ask.name}
         what="your teams"
         read={channels}
         notYou={notYou}
@@ -279,89 +235,5 @@ function NotOnYet({
       onTurnedOn={onTurnedOn}
       notYou={notYou}
     />
-  );
-}
-
-/** The link a member copied for their admin: turning the app on for that team, with no computer to link. */
-function FromAMember({ id, notYou }: { id: string; notYou: ReactNode }) {
-  // It becomes the team that is open, as this page leads to one about its channel.
-  const linked = useLinkedTeam(id, () => {});
-  const open = linked.status === "open";
-  const listed = useCurrentTeam().teams.find((t) => t.id === id);
-  const outside = useTeamOutsideList(id, open && !listed);
-  const team = listed ?? outside.probe.data;
-  const perms = usePermissions(open ? id : null);
-
-  // A super admin may not be in it, and their own teams' channels say nothing of it.
-  const member = useMemberTeams();
-  const joined = member.data?.some((t) => t.id === id);
-  const own = useMyDeviceChannels();
-  const all = useTeamChannels(id, open && joined === false);
-  const [turnedOn, setTurnedOn] = useState<string | null>(null);
-  const has =
-    turnedOn ??
-    (joined
-      ? own.data?.items.find((c) => c.team.id === id)?.id
-      : all.data?.items.find((c) => c.provider === DEVICE)?.id);
-
-  const reading = { title: "Turn the app on", why: "For the whole team.", notYou };
-  if (linked.status === "elsewhere") {
-    return (
-      <EntryFrame
-        title="This team isn't one of yours"
-        why="It was deleted, or you are signed in as someone who isn't in it."
-      >
-        {notYou}
-      </EntryFrame>
-    );
-  }
-  if (linked.status === "failed") {
-    const read = { isError: true, isFetching: false, error: linked.error, refetch: linked.retry };
-    return <Reading {...reading} what={linked.what} read={read} />;
-  }
-  const channels = joined === false ? all : own;
-  for (const read of [member, channels]) {
-    if (read.data === undefined) return <Reading {...reading} what="the team's app" read={read} />;
-  }
-  if (!team || !open || perms.isPending) {
-    return <Reading {...reading} what="the team" read={outside.probe} />;
-  }
-  if (!has) {
-    return (
-      <TurnOn
-        team={team}
-        title={`Turn the app on for ${team.name}`}
-        otherwise=""
-        onTurnedOn={setTurnedOn}
-        notYou={notYou}
-      />
-    );
-  }
-  return (
-    <EntryFrame
-      arrived={turnedOn !== null}
-      title={`The app is on for ${team.name}`}
-      why={
-        joined
-          ? "Everyone in the team can press Connect in the app now, and link their own computer."
-          : "Its members can press Connect in the app now, and link their own computer. You aren't one of them, so you can't link yours to it."
-      }
-    >
-      <div className="space-y-5">
-        {perms.can(CHANNEL_WRITE) ? (
-          <Button asChild className="w-full">
-            <Link to="/ui/channels/$channelId" params={{ channelId: has }}>
-              Give it more agents to call
-            </Link>
-          </Button>
-        ) : (
-          <p role="note" className="text-sm text-muted-foreground">
-            Giving it more agents to call needs{" "}
-            <span className="font-mono text-xs">{CHANNEL_WRITE}</span>: ask an admin of the team.
-          </p>
-        )}
-        {notYou}
-      </div>
-    </EntryFrame>
   );
 }

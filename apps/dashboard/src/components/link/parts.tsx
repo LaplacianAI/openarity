@@ -1,5 +1,9 @@
 /** What the pages about linking a computer share. */
+import type { ReactNode } from "react";
+
 import type { Team } from "@/api/types";
+import { EntryFrame } from "@/components/entry-frame";
+import { ErrorState } from "@/components/states";
 import {
   Select,
   SelectContent,
@@ -17,6 +21,41 @@ export function Loading({ what }: { what: string }) {
       <Skeleton aria-hidden className="h-4 w-2/3" />
       <Skeleton aria-hidden className="h-9 w-full" />
     </div>
+  );
+}
+
+/** A read, as far as a page that waits for it has to know it. */
+type Read = { isError: boolean; isFetching: boolean; error: unknown; refetch: () => unknown };
+
+/** The page while what it is about is read, or could not be. */
+export function Reading({
+  title,
+  why,
+  what,
+  read,
+  notYou,
+}: {
+  title: string;
+  why: string;
+  /** What is read, as a phrase: "your teams". */
+  what: string;
+  read: Read;
+  notYou: ReactNode;
+}) {
+  return (
+    <EntryFrame title={title} why={why}>
+      {read.isError ? (
+        <ErrorState
+          what={what}
+          error={read.error}
+          onRetry={() => void read.refetch()}
+          retrying={read.isFetching}
+        />
+      ) : (
+        <Loading what={`Looking for ${what}`} />
+      )}
+      {notYou}
+    </EntryFrame>
   );
 }
 

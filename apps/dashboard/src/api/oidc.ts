@@ -13,6 +13,7 @@ const VERIFIER_KEY = "openarity.pkce.verifier";
 const STATE_KEY = "openarity.pkce.state";
 const RETURN_KEY = "openarity.pkce.return";
 const AFRESH_KEY = "openarity.pkce.afresh";
+const AUTO_KEY = "openarity.signin.auto";
 
 /** The scopes the CLI asks for, so a token from either behaves the same. */
 const SCOPE = "openid profile email offline_access";
@@ -84,6 +85,37 @@ function dashboardOnly(at: string | null): string {
   return at?.startsWith("/ui") ? at : "/ui";
 }
 
+/**
+ * Whether sign-in may start by itself at this address: once in a tab. A
+ * session the brain refuses, or a person who comes back with Back, would
+ * otherwise be sent to the provider again and again.
+ */
+export function firstTimeHere(): boolean {
+  const here = window.location.pathname + window.location.search;
+  try {
+    if (sessionStorage.getItem(AUTO_KEY) === here) return false;
+    sessionStorage.setItem(AUTO_KEY, here);
+    return true;
+  } catch {
+    return false; // nothing to remember it by, so it waits for a press
+  }
+}
+
+/**
+ * Has the next sign-in be someone else's: the provider knows who was here, and
+ * would let the same person in without a word. The tab remembers it until
+ * somebody is in, through a reload, Back, or a sign-in that failed. It may
+ * start by itself once more.
+ */
+export function letSomeoneElseIn() {
+  try {
+    sessionStorage.removeItem(AUTO_KEY);
+    sessionStorage.setItem(AFRESH_KEY, "yes");
+  } catch {
+    // Nobody can sign in here without it, but who was in must still get out.
+  }
+}
+
 /** Where the provider sends the browser back. Same origin as this page. */
 export function redirectUri(): string {
   return `${window.location.origin}/ui/callback`;
@@ -95,18 +127,7 @@ export function redirectUri(): string {
  * survive a navigation this app does not control, and they must not survive
  * the tab.
  */
-export async function beginLogin(
-  issuer: string,
-  clientId: string,
-  returnTo: string,
-  /**
-   * Asks the provider for a sign-in though it knows someone here already, for
-   * someone else to come in. The tab remembers it until somebody is in: after
-   * Back, or a sign-in that failed, the one who left would be let in again.
-   */
-  afresh = false,
-) {
-  if (afresh) sessionStorage.setItem(AFRESH_KEY, "yes");
+export async function beginLogin(issuer: string, clientId: string, returnTo: string) {
   const doc = await fetchDiscovery(issuer);
 
   const verifier = randomText();

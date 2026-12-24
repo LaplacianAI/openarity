@@ -8,6 +8,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 
 import { deleteChannel, updateChannel } from "@/api";
+import { CHANNEL_WRITE } from "@/api/permissions";
 import type { ListedChannel, ReplyMode } from "@/api/types";
 import { AnsweredBy } from "@/components/channel-agent";
 import { RenameChannel } from "@/components/channels/rename-channel";
@@ -26,8 +27,6 @@ import {
 import { Input } from "@/components/ui/input";
 import { Mono } from "@/components/ui-bits";
 import { DASHBOARD, DEVICE, hasBots, hookAddress, SLACK, TELEGRAM } from "@/lib/channels";
-
-const WRITE = "channel:write";
 
 /** A channel's settings, each changed in place by someone with channel:write. */
 export function SettingsTab({
@@ -85,7 +84,7 @@ export function SettingsTab({
                 word={channel.trigger_word ?? ""}
               />
             ) : (
-              <>Linked by pairing a phone, which needs {WRITE}.</>
+              <>Linked by pairing a phone, which needs {CHANNEL_WRITE}.</>
             )}
           </KeyValue>
         ) : bots ? null : (
@@ -158,7 +157,7 @@ export function SettingsTab({
             {canWrite ? (
               <DeleteChannel teamId={teamId} channel={channel} onDeleted={onDeleted} />
             ) : (
-              <p className="text-xs text-muted-foreground">Disconnecting needs {WRITE}.</p>
+              <p className="text-xs text-muted-foreground">Disconnecting needs {CHANNEL_WRITE}.</p>
             )}
           </>
         )}

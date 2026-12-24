@@ -4,7 +4,7 @@ import { Plus } from "lucide-react";
 import { useState } from "react";
 
 import { type Every, teamChannelsKey, useTeamChannels } from "@/api/channels";
-import { CHANNEL_READ, usePermissions } from "@/api/permissions";
+import { CHANNEL_READ, CHANNEL_WRITE, usePermissions } from "@/api/permissions";
 import { useCurrentTeam } from "@/api/session";
 import type { Bot, ListedChannel } from "@/api/types";
 import { BotSheet } from "@/components/channels/bot-sheet";
@@ -37,8 +37,6 @@ export const Route = createFileRoute("/ui/channels/$channelId")({
   validateSearch: channelSearch,
   component: ChannelPage,
 });
-
-const WRITE = "channel:write";
 
 /**
  * The tabs a channel has, in order: bots first where it has them. A channel
@@ -73,7 +71,7 @@ function ChannelPage() {
   const navigate = Route.useNavigate();
   const { teamId } = useCurrentTeam();
   const perms = usePermissions(teamId);
-  const canWrite = perms.can(WRITE);
+  const canWrite = perms.can(CHANNEL_WRITE);
   const qc = useQueryClient();
   const channels = useTeamChannels(teamId);
   const [editing, setEditing] = useState<Editing | null>(null);
@@ -167,7 +165,7 @@ function ChannelPage() {
       ) : (
         <>
           {!perms.isPending && !canWrite ? (
-            <ReadOnlyNote permission={WRITE} what="channels" />
+            <ReadOnlyNote permission={CHANNEL_WRITE} what="channels" />
           ) : null}
           <ChannelsStale channels={channels} />
 
