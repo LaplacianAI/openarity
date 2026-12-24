@@ -4,7 +4,7 @@ import { Clock, Plus } from "lucide-react";
 import { useState } from "react";
 
 import { useTeamChannels, useWaitingByChannel } from "@/api/channels";
-import { CHANNEL_READ, usePermissions } from "@/api/permissions";
+import { CHANNEL_READ, CHANNEL_WRITE, usePermissions } from "@/api/permissions";
 import { useCurrentTeam } from "@/api/session";
 import type { ListedChannel } from "@/api/types";
 import { ConnectSheet } from "@/components/channels/connect-sheet";
@@ -38,7 +38,6 @@ export const Route = createFileRoute("/ui/channels/")({
   component: Channels,
 });
 
-const WRITE = "channel:write";
 const READ_ALL = "session:read_all";
 
 function Channels() {
@@ -48,7 +47,7 @@ function Channels() {
   const setSearch = Route.useNavigate();
   const { teamId } = useCurrentTeam();
   const perms = usePermissions(teamId);
-  const canWrite = perms.can(WRITE);
+  const canWrite = perms.can(CHANNEL_WRITE);
   const readsAll = perms.can(READ_ALL);
   const [adding, setAdding] = useState(false);
 
@@ -81,7 +80,7 @@ function Channels() {
       />
 
       {teamId && !perms.isPending && !canWrite ? (
-        <ReadOnlyNote permission={WRITE} what="channels" />
+        <ReadOnlyNote permission={CHANNEL_WRITE} what="channels" />
       ) : null}
 
       {!teamId ? (

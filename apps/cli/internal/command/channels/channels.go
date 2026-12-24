@@ -129,7 +129,8 @@ func newCreateCmd(opts *cli.Options) *cobra.Command {
 			"        --agent helper\n\n" +
 			"--answers-in says where the channel answers: everywhere (the default:\n" +
 			"direct chats, and groups where it is mentioned), groups, or direct.\n\n" +
-			"--trigger-word, for WhatsApp, is the word a message must hold to ask\n" +
+			"--trigger-word is, for the team's app (device), the name people call\n" +
+			"its agent by. For WhatsApp it is the word a message must hold to ask\n" +
 			"the channel, such as @Fduv: in a group or a direct chat alike, and a\n" +
 			"mention of the number no longer does. On your own number you call it\n" +
 			"from any chat by typing the word. For a WhatsApp number that is also\n" +
