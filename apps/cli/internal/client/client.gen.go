@@ -8022,11 +8022,10 @@ type ClientInterface interface {
 	// off, and there may be more. It ends at once when the device is signed
 	// out.
 	//
-	// An agent that works for another in the background asks for a yes
-	// without ending the stream: its request waits where it is
-	// (`approval_prompted`), and the other goes on meanwhile. The answer
-	// goes to `answerApprovalOnDevice` as any other, and what comes of it is
-	// on this stream too.
+	// An agent that works for another in the background asks for a yes in
+	// its own time (`approval_prompted`), while the other goes on. The
+	// stream ends when nothing goes on any more but such a wait, as it does
+	// for any request.
 	//
 	// A stream may begin in the middle of a run, whose first event said
 	// whose it is. So where any run was at work, `custom` named `at_work`
@@ -8074,11 +8073,10 @@ type ClientInterface interface {
 	// off, and there may be more. It ends at once when the device is signed
 	// out.
 	//
-	// An agent that works for another in the background asks for a yes
-	// without ending the stream: its request waits where it is
-	// (`approval_prompted`), and the other goes on meanwhile. The answer
-	// goes to `answerApprovalOnDevice` as any other, and what comes of it is
-	// on this stream too.
+	// An agent that works for another in the background asks for a yes in
+	// its own time (`approval_prompted`), while the other goes on. The
+	// stream ends when nothing goes on any more but such a wait, as it does
+	// for any request.
 	//
 	// A stream may begin in the middle of a run, whose first event said
 	// whose it is. So where any run was at work, `custom` named `at_work`
@@ -11391,11 +11389,10 @@ func (c *Client) StreamDeviceEvents(ctx context.Context, params *StreamDeviceEve
 // off, and there may be more. It ends at once when the device is signed
 // out.
 //
-// An agent that works for another in the background asks for a yes
-// without ending the stream: its request waits where it is
-// (`approval_prompted`), and the other goes on meanwhile. The answer
-// goes to `answerApprovalOnDevice` as any other, and what comes of it is
-// on this stream too.
+// An agent that works for another in the background asks for a yes in
+// its own time (`approval_prompted`), while the other goes on. The
+// stream ends when nothing goes on any more but such a wait, as it does
+// for any request.
 //
 // A stream may begin in the middle of a run, whose first event said
 // whose it is. So where any run was at work, `custom` named `at_work`
@@ -11453,11 +11450,10 @@ func (c *Client) SayOnDeviceWithBody(ctx context.Context, contentType string, bo
 // off, and there may be more. It ends at once when the device is signed
 // out.
 //
-// An agent that works for another in the background asks for a yes
-// without ending the stream: its request waits where it is
-// (`approval_prompted`), and the other goes on meanwhile. The answer
-// goes to `answerApprovalOnDevice` as any other, and what comes of it is
-// on this stream too.
+// An agent that works for another in the background asks for a yes in
+// its own time (`approval_prompted`), while the other goes on. The
+// stream ends when nothing goes on any more but such a wait, as it does
+// for any request.
 //
 // A stream may begin in the middle of a run, whose first event said
 // whose it is. So where any run was at work, `custom` named `at_work`
@@ -24911,11 +24907,10 @@ type ClientWithResponsesInterface interface {
 	// off, and there may be more. It ends at once when the device is signed
 	// out.
 	//
-	// An agent that works for another in the background asks for a yes
-	// without ending the stream: its request waits where it is
-	// (`approval_prompted`), and the other goes on meanwhile. The answer
-	// goes to `answerApprovalOnDevice` as any other, and what comes of it is
-	// on this stream too.
+	// An agent that works for another in the background asks for a yes in
+	// its own time (`approval_prompted`), while the other goes on. The
+	// stream ends when nothing goes on any more but such a wait, as it does
+	// for any request.
 	//
 	// A stream may begin in the middle of a run, whose first event said
 	// whose it is. So where any run was at work, `custom` named `at_work`
@@ -24963,11 +24958,10 @@ type ClientWithResponsesInterface interface {
 	// off, and there may be more. It ends at once when the device is signed
 	// out.
 	//
-	// An agent that works for another in the background asks for a yes
-	// without ending the stream: its request waits where it is
-	// (`approval_prompted`), and the other goes on meanwhile. The answer
-	// goes to `answerApprovalOnDevice` as any other, and what comes of it is
-	// on this stream too.
+	// An agent that works for another in the background asks for a yes in
+	// its own time (`approval_prompted`), while the other goes on. The
+	// stream ends when nothing goes on any more but such a wait, as it does
+	// for any request.
 	//
 	// A stream may begin in the middle of a run, whose first event said
 	// whose it is. So where any run was at work, `custom` named `at_work`
@@ -35716,11 +35710,10 @@ func (c *ClientWithResponses) StreamDeviceEventsWithResponse(ctx context.Context
 // off, and there may be more. It ends at once when the device is signed
 // out.
 //
-// An agent that works for another in the background asks for a yes
-// without ending the stream: its request waits where it is
-// (`approval_prompted`), and the other goes on meanwhile. The answer
-// goes to `answerApprovalOnDevice` as any other, and what comes of it is
-// on this stream too.
+// An agent that works for another in the background asks for a yes in
+// its own time (`approval_prompted`), while the other goes on. The
+// stream ends when nothing goes on any more but such a wait, as it does
+// for any request.
 //
 // A stream may begin in the middle of a run, whose first event said
 // whose it is. So where any run was at work, `custom` named `at_work`
@@ -35774,11 +35767,10 @@ func (c *ClientWithResponses) SayOnDeviceWithBodyWithResponse(ctx context.Contex
 // off, and there may be more. It ends at once when the device is signed
 // out.
 //
-// An agent that works for another in the background asks for a yes
-// without ending the stream: its request waits where it is
-// (`approval_prompted`), and the other goes on meanwhile. The answer
-// goes to `answerApprovalOnDevice` as any other, and what comes of it is
-// on this stream too.
+// An agent that works for another in the background asks for a yes in
+// its own time (`approval_prompted`), while the other goes on. The
+// stream ends when nothing goes on any more but such a wait, as it does
+// for any request.
 //
 // A stream may begin in the middle of a run, whose first event said
 // whose it is. So where any run was at work, `custom` named `at_work`

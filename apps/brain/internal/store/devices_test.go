@@ -974,7 +974,20 @@ func TestAnAnswerToADelegateInTheBackgroundIsItsRootsToFinish(t *testing.T) {
 			}
 		}
 	}
-	still("while the delegate waits", true)
+	still("while it waits for the yes, and its root for it", false)
+	below := mustStartChild(t, a.s, child, mustCreateAgent(t, a.s, a.team, "packer").ID, "c3")
+	still("while it is one of its own delegates that waits, under its run", false)
+	settle(t, a.s, below.ID)
+	exec(t, a.s, `UPDATE runs SET status = 'running', worker = 'w1', heartbeat_at = now(), waiting_since = NULL, waiting_for = NULL WHERE id = $1`, root.ID)
+	still("while its root writes on", true)
+	exec(t, a.s, `UPDATE runs SET status = 'waiting', worker = NULL, heartbeat_at = NULL, waiting_since = now(), waiting_for = 'delegates' WHERE id = $1`, root.ID)
+	other := mustStartChild(t, a.s, root, mustCreateAgent(t, a.s, a.team, "clerk").ID, "c2")
+	exec(t, a.s, `UPDATE runs SET background = true WHERE id = $1`, other.ID)
+	still("while another delegate works", true)
+	settle(t, a.s, other.ID)
+	still("once that one is done", false)
+	exec(t, a.s, `UPDATE approvals SET status = 'approved', decided_by = $2, decided_via = 'channel', decided_at = now() WHERE id = $1`, request.ID, a.person)
+	still("once the yes is given", true)
 	settle(t, a.s, child.ID)
 	still("once it is done, and its root is not", true)
 	settle(t, a.s, root.ID)

@@ -816,6 +816,9 @@ WITH took AS (
     WHERE r.session_id IN (SELECT session_id FROM took) AND r.parent_run_id IS NULL
       AND r.status IN ('queued', 'running', 'waiting')
       AND NOT (r.status = 'waiting' AND r.waiting_for IN ('approval', 'question'))
+      AND NOT (r.status = 'waiting' AND r.waiting_for = 'delegates' AND coalesce((
+          SELECT bool_and(EXISTS (SELECT 1 FROM approvals a WHERE a.root_run_id = d.id AND a.status = 'pending'))
+          FROM runs d WHERE d.root_run_id = r.id AND d.background AND d.status IN ('queued', 'running', 'waiting')), false))
     UNION
     SELECT f.root_run_id FROM handovers h JOIN runs f ON f.id = h.from_run_id
     WHERE h.session_id IN (SELECT session_id FROM took) AND h.state = 'pending'
@@ -834,7 +837,8 @@ type StillAnsweringParams struct {
 // Whether an answer is still being written: by whoever a message asks (who
 // has not taken it, or is at work on it), or by a run. A run is at work until
 // it is over or stops for a person, who then has the word; one that waits for
-// room, or for its own delegates, goes on by itself. A delegate that took the
+// room, or for its own delegates, goes on by itself, unless each of those at
+// work in the background waits for a yes itself. A delegate that took the
 // message, or that asked for a yes under its own run as one in the background
 // does, is its root's work. One that handed its work on is answered by
 // whoever has it now, so every run of the chat that carries it on counts
