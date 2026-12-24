@@ -231,6 +231,10 @@ words, the bot with none goes by its agent's name, and what calls nobody goes
 to whom they are talking with, else to that bot. `Delivery.Device` is which
 computer it was said on.
 
+A name and "stop" (`spokenStop`) is for what was at work when it was said. With
+nothing at work it begins nothing, and sent again it stops nothing that began
+since (`AtWorkWhenSaid`).
+
 Whether a chat is posted to or read is one rule, `read_live` in SQL and
 `db.ReadLive` in Go. A query that asks whether a provider is `'dashboard'`
 means the dashboard's own channel; one that means "nothing is posted here"

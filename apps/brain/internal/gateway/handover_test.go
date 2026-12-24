@@ -149,6 +149,7 @@ func TestStopIsSaidAloudWithANameAndWhatPeopleSayWithOne(t *testing.T) {
 		"Coder/Review: stop":          true,
 		"Coder! Coder! Stop!":         true,
 		"Coder? Stop!":                true,
+		"' Coder, stop '":             true,  // a lone sign is no word
 		"Stop, stop!":                 false, // is it the bot, or the word twice?
 		"coder":                       false,
 		"hey stop":                    false,

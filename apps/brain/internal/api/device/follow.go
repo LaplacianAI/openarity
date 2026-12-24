@@ -105,11 +105,11 @@ var errOver = errors.New("the stream is over")
 
 func (l *chatLog) Since(ctx context.Context, after int64, limit int) ([]stream.Envelope, error) {
 	if l.last {
-		return l.over()
+		return l.quit()
 	}
 	switch row, err := l.h.store.DeviceByKey(ctx, l.device.KeyHash); {
 	case errors.Is(err, pgx.ErrNoRows):
-		return l.over()
+		return l.quit()
 	case err != nil:
 		return nil, err
 	default:
@@ -123,27 +123,32 @@ func (l *chatLog) Since(ctx context.Context, after int64, limit int) ([]stream.E
 		out = append(out, stream.Envelope{Seq: after, At: time.Now(), Event: l.opening})
 		l.opening = nil
 	}
-	if ok, err := l.find(ctx); err != nil || !ok {
+	found, err := l.find(ctx)
+	if err != nil {
 		return out, err
 	}
 	if !l.named {
-		runs, err := l.h.store.ListRunsUnderWay(ctx, db.ListRunsUnderWayParams{SessionID: l.session, After: after})
-		if err != nil {
-			return nil, err
+		var runs []db.ListRunsUnderWayRow
+		if found {
+			if runs, err = l.h.store.ListRunsUnderWay(ctx, db.ListRunsUnderWayParams{SessionID: l.session, After: after}); err != nil {
+				return nil, err
+			}
 		}
-		// With nothing asked it opens the stream though nobody is: an app that
-		// loses its connection before anything comes has to know from where to
-		// go on.
+		// With nothing asked it opens the stream though nobody is, and though
+		// nothing was said in the chat yet: an app that loses its connection
+		// before anything comes has to know from where to go on.
 		if len(runs) > 0 || l.until == nil {
 			out = append(out, stream.Envelope{Seq: max(after, 0), At: time.Now(), Event: custom("at_work", viewAtWork(runs))})
 		}
 		l.named = true
 	}
+	if !found {
+		return out, nil
+	}
 	// Asked before the events are read: a run's last event is written with
 	// its end, so an answer that is over here is all in what is read next.
 	writing := true
 	if l.until != nil {
-		var err error
 		if writing, err = l.h.store.StillAnswering(ctx, *l.until); err != nil {
 			return nil, err
 		}
@@ -178,7 +183,8 @@ func (l *chatLog) find(ctx context.Context) (bool, error) {
 	return err == nil, err
 }
 
-func (l *chatLog) over() ([]stream.Envelope, error) {
+// quit ends the stream. That the answer is over is said before, if it is.
+func (l *chatLog) quit() ([]stream.Envelope, error) {
 	l.end()
 	return nil, errOver
 }

@@ -282,7 +282,9 @@ paths:
         answered, in the last five minutes), else for one whose question
         waits for them, else for the one with no word. An agent at work on
         something for them reads it there (`steered`). A name and "stop",
-        and nothing else, stops the chain of hand-overs at work.
+        and nothing else, stops the chain of hand-overs at work. With nothing
+        at work it begins nothing, also where an agent that has finished wrote
+        a question at its end.
 
         The answer is a server-sent event stream in the catalog of
         `streamSessionEvents`. It opens with a `custom` event named
@@ -307,7 +309,8 @@ paths:
 
         `key` names what is said. A client that lost the stream says the same
         again under the same key: the message is stored once and started once,
-        and the answer is followed from its start.
+        and the answer is followed from its start. A "stop" said again is for
+        what was at work when it was first said, and not for what began since.
       security:
         - deviceKey: []
       requestBody:
@@ -363,7 +366,7 @@ paths:
         The same answer again is the one that was given: a client that lost
         its connection sends it again with the last event it saw, as
         `Last-Event-ID` or `after`, and gets the rest. With neither the
-        stream starts with the next event.
+        stream starts with the next event, and what came before is not told.
       security:
         - deviceKey: []
       parameters:
@@ -454,8 +457,9 @@ paths:
         A client sends the last event it saw as `Last-Event-ID`, or `after`,
         and gets everything since. With neither it starts with the next event,
         rather than from the beginning. The first event is `at_work`, though
-        nobody may be, and bears the number the stream begins after: what a
-        client goes on from that loses it before anything else comes.
+        nobody may be, and bears the number the stream begins after, 0 where
+        nothing was said in the chat yet: what a client goes on from that
+        loses it before anything else comes.
       security:
         - deviceKey: []
       parameters:

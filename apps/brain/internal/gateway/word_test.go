@@ -196,6 +196,31 @@ func TestANameInAnotherScriptIsTheWholeOfIt(t *testing.T) {
 	}
 }
 
+// What is written of a voice is full of signs it made up, and a name may end in
+// one that is its own.
+func TestASignANameEndsInIsPartOfIt(t *testing.T) {
+	t.Parallel()
+
+	team := bots("", "C++", "C#")
+	for said, want := range map[string]string{
+		"C#, look at this":        "C#",
+		"#C++, look at this":      "C++",
+		"c++, look at this":       "C++",
+		"C++'s build is red":      "C++",
+		"C++ and C#, look":        "C++, C#",
+		"Plan C is better":        "Helper",
+		"#1 is better":            "Helper",
+		"Is it + or # that calls": "Helper",
+	} {
+		if got := who(SpokenTo(team, said, nil)); got != want {
+			t.Errorf("%q calls %s, want %s", said, got, want)
+		}
+	}
+	if !isStop("C++ and C#, stop", "", []string{"C++", "C#"}) {
+		t.Error(`"C++ and C#, stop" is no stop`)
+	}
+}
+
 // One name may hold another. Who says the whole of the longer one calls that
 // agent, and who says the shorter one calls the other.
 func TestANameInALongerOneThatWasSaidCallsNobody(t *testing.T) {

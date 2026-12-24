@@ -107,6 +107,12 @@ type inboxStore struct {
 	userGone bool
 	trail    []string
 
+	// atWork is that whoever a stop is to was at work when it was said;
+	// whenSaid, each time it is asked.
+	atWork      bool
+	whenSaid    []db.AtWorkWhenSaidParams
+	whenSaidErr error
+
 	// Runs, as answering a message sees them. active is the channel run
 	// answering each session; steers are what was added to a run; created is
 	// every run started. mayNot makes the sender unable to start one, and
@@ -402,6 +408,12 @@ func (f *inboxStore) ChainTookMessage(_ context.Context, arg db.ChainTookMessage
 	return slices.ContainsFunc(f.taken, func(t db.RecordTakenParams) bool {
 		return t.MessageID == arg.MessageID && t.RunID == arg.ChainID
 	}), nil
+}
+
+// AtWorkWhenSaid is set by a test: the SQL is tried in cmd/brain.
+func (f *inboxStore) AtWorkWhenSaid(_ context.Context, arg db.AtWorkWhenSaidParams) (bool, error) {
+	f.whenSaid = append(f.whenSaid, arg)
+	return f.atWork, f.whenSaidErr
 }
 
 func (f *inboxStore) ConsumeMessages(_ context.Context, arg db.ConsumeMessagesParams) (int64, error) {

@@ -173,9 +173,9 @@ LIMIT 1;
 -- they last said something to, or that last asked them something or finished,
 -- if that was in the last five minutes; else the one whose question waits for
 -- them. What they say then that calls nobody goes on with it. No row: nobody.
--- A request for their yes is no question: it has a yes and a no of its own, and
--- words about something else would cancel it. Only the newest of the chat's
--- messages and runs are looked at, and those that wait.
+-- After that a request for their yes is no question: it has a yes and a no of
+-- its own, and words about something else would cancel it. Only the newest of
+-- the chat's messages and runs are looked at, and those that wait.
 -- name: DeviceTalksWith :one
 WITH said AS (
     SELECT id, channel_id, received_at FROM messages

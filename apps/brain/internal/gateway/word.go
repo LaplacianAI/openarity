@@ -89,15 +89,16 @@ func CalledBy(b db.ListDeviceBotsRow) string {
 }
 
 // spokenWords is what was said as words alone: a voice has no signs, and what
-// writes it down makes them up. "Coder's" is Coder.
+// writes it down makes them up. "Coder's" is Coder. Only the signs a name may
+// end in are part of it, or C++ and C# would both be C.
 func spokenWords(text string) []string {
 	words := strings.FieldsFunc(strings.ReplaceAll(text, "’", "'"), func(r rune) bool {
-		return !wordy(r) && !unicode.IsMark(r) && r != '\''
+		return !wordy(r) && !unicode.IsMark(r) && !strings.ContainsRune("'+#", r)
 	})
 	for i, w := range words {
-		words[i] = strings.TrimSuffix(strings.Trim(w, "'"), "'s")
+		words[i] = strings.TrimSuffix(strings.TrimRight(strings.TrimLeft(w, "'+#"), "'"), "'s")
 	}
-	return words
+	return slices.DeleteFunc(words, func(w string) bool { return w == "" })
 }
 
 // nameAt is which of some names, each in its words, the words said begin with:

@@ -125,7 +125,7 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 	// Said aloud to an agent with nothing at work it begins nothing: of two that
 	// were told to stop, the first may have been all there was to stop.
 	if stop && len(m.Called) > 0 {
-		return outcome{unanswered: "it has nothing at work to stop"}, nil
+		return outcome{unanswered: nothingToStop}, nil
 	}
 
 	if why, err := cannotRun(ctx, q, ch.TeamID, answererOf(ch, s)); err != nil || why != "" {
@@ -209,6 +209,7 @@ const (
 	mayNotStart    = "the sender's member may not start runs"
 	noAgentAnswers = "no agent answers this conversation: start one with an agent"
 	noBuilderModel = "the team has no model set, so its builder cannot run"
+	nothingToStop  = "it has nothing at work to stop"
 )
 
 // mayStart is why the sender may not start runs, or "" when they may: the

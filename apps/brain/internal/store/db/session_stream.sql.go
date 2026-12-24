@@ -33,6 +33,41 @@ func (q *Queries) AppendFinishedEvents(ctx context.Context, ids []uuid.UUID) err
 	return err
 }
 
+const atWorkWhenSaid = `-- name: AtWorkWhenSaid :one
+WITH said AS (
+    SELECT session_id, received_at,
+           agent_transcript(session_id, $1::uuid, false, $2::bool) AS transcript
+    FROM messages WHERE id = $3::uuid
+), work AS (
+    SELECT r.id, r.chain_id FROM said JOIN runs r ON r.session_id = said.session_id
+    WHERE r.parent_run_id IS NULL AND r.status IN ('queued', 'running', 'waiting')
+    UNION ALL
+    SELECT NULL, h.chain_id FROM said JOIN handovers h ON h.session_id = said.session_id
+    WHERE h.state = 'pending'
+)
+SELECT EXISTS (
+    SELECT 1 FROM said CROSS JOIN work
+    JOIN runs r ON (r.id = work.id OR r.chain_id = work.chain_id) AND r.parent_run_id IS NULL
+    WHERE r.transcript = said.transcript AND r.created_at <= said.received_at
+)::bool AS at_work
+`
+
+type AtWorkWhenSaidParams struct {
+	AgentID   *uuid.UUID
+	Builder   bool
+	MessageID uuid.UUID
+}
+
+// Whether whoever a message is to was at work when it was said, and that work
+// still goes on: with them, or with an agent of the chain they are in. For a
+// "stop" that is sent again: what began since is not what it was about.
+func (q *Queries) AtWorkWhenSaid(ctx context.Context, arg AtWorkWhenSaidParams) (bool, error) {
+	row := q.db.QueryRow(ctx, atWorkWhenSaid, arg.AgentID, arg.Builder, arg.MessageID)
+	var at_work bool
+	err := row.Scan(&at_work)
+	return at_work, err
+}
+
 const backfillSessionSeq = `-- name: BackfillSessionSeq :one
 WITH ordered AS (
     SELECT m.id AS message_id, NULL::uuid AS run_id, NULL::int AS run_seq, m.received_at AS at

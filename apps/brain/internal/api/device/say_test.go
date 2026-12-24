@@ -739,6 +739,13 @@ func TestEventsWaitForAChatThatHasNotBegun(t *testing.T) {
 	if got := f.events(t, "", "", 3); got[0] != 0 || got[1] != 1 || got[2] != 2 {
 		t.Errorf("events %v, want all of the chat once it begins, after where that is", got)
 	}
+
+	// Before it does, the stream says from where it begins: an app that lost it
+	// meanwhile would else start with the next event, and miss the first ones.
+	first := newFake().reads(t, "", "", 1)[0]
+	if at, _ := first.Event.(stream.Custom); at.Name != "at_work" || string(at.Value) != `{"runs":[]}` || first.Seq != 0 {
+		t.Errorf("it opens with %s %s at %d, want at_work of nobody at 0", at.Name, at.Value, first.Seq)
+	}
 }
 
 func TestEventsThatCannotBeFollowedAreRefusedBeforeTheyBegin(t *testing.T) {

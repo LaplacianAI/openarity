@@ -117,6 +117,27 @@ SELECT EXISTS (
     WHERE a.message_id = sqlc.arg('message_id')::uuid AND r.chain_id = sqlc.arg('chain_id')::uuid
 )::bool AS took;
 
+-- Whether whoever a message is to was at work when it was said, and that work
+-- still goes on: with them, or with an agent of the chain they are in. For a
+-- "stop" that is sent again: what began since is not what it was about.
+-- name: AtWorkWhenSaid :one
+WITH said AS (
+    SELECT session_id, received_at,
+           agent_transcript(session_id, sqlc.narg('agent_id')::uuid, false, sqlc.arg('builder')::bool) AS transcript
+    FROM messages WHERE id = sqlc.arg('message_id')::uuid
+), work AS (
+    SELECT r.id, r.chain_id FROM said JOIN runs r ON r.session_id = said.session_id
+    WHERE r.parent_run_id IS NULL AND r.status IN ('queued', 'running', 'waiting')
+    UNION ALL
+    SELECT NULL, h.chain_id FROM said JOIN handovers h ON h.session_id = said.session_id
+    WHERE h.state = 'pending'
+)
+SELECT EXISTS (
+    SELECT 1 FROM said CROSS JOIN work
+    JOIN runs r ON (r.id = work.id OR r.chain_id = work.chain_id) AND r.parent_run_id IS NULL
+    WHERE r.transcript = said.transcript AND r.created_at <= said.received_at
+)::bool AS at_work;
+
 -- A typed message the brain read as an answer to a request: kept, so a
 -- notice can answer it, and out of the conversation as a tap is.
 -- name: MarkMessageAnswer :exec

@@ -267,6 +267,9 @@ was said on. It ends when each agent asked has finished, and any it handed the
 work to, or waits for the person: its last event is then a `custom` one named
 `over`, and a stream that ends without it broke off. What a person says next
 answers a question an agent asked them, and the stream follows that agent on.
+A name and "stop", and nothing else, stops a chain of hand-overs at work; an
+agent at work alone reads it. With nothing at work it begins nothing, also
+where an agent that has finished wrote "shall I stop?" at its end.
 Said again under the same `key`, after a lost connection, it is the same
 message, and the answer comes again from its start. A `key` is for one thing said: other words under it
 are refused with 409. A computer reads at most eight streams at once. One more
