@@ -36,6 +36,7 @@ and response field this table leaves out.
 | GET    | `/readyz`                                                     | Readiness                                          |
 | GET    | `/auth/config`                                                | How to obtain a token                              |
 | GET    | `/whoami`                                                     | The authenticated caller                           |
+| PATCH  | `/whoami`                                                     | Set your own name                                  |
 | GET    | `/teams`                                                      | List teams                                         |
 | POST   | `/teams`                                                      | Create a team                                      |
 | GET    | `/teams/{id}`                                                 | Read one team                                      |

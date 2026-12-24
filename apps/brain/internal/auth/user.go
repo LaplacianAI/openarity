@@ -13,7 +13,11 @@ type User struct {
 	Issuer  string
 	Subject string
 	Email   *string
-	Teams   []Membership
+	// Name is what they are called by, nil for one with none, and NameChosen
+	// whether they set it themselves rather than their provider.
+	Name       *string
+	NameChosen bool
+	Teams      []Membership
 
 	// SuperAdmin is the grant held in the database, which is the half of the
 	// answer that can change while the brain is running. The other half lives

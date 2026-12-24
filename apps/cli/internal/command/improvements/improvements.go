@@ -522,7 +522,7 @@ func printOne(opts *cli.Options, v view, did string) error {
 				table.Row("memory", reach, "")
 				speaker := "someone no longer in the team"
 				if v.Speaker != nil {
-					speaker = cli.Safe(v.Speaker.Name)
+					speaker = cli.SafeName(v.Speaker.Name)
 				}
 				table.Row("said by", speaker, "")
 				if c := v.Conversation; c != nil {

@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/mention"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/names"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
@@ -419,7 +420,7 @@ func deliverOne(ctx context.Context, q Queries, ch Channel, m Delivery, from via
 		ExternalID: m.ExternalID,
 		Text:       m.Text,
 		SentAt:     sentAt,
-		SenderName: CleanName(m.Author.DisplayName),
+		SenderName: names.CleanName(m.Author.DisplayName),
 		// A later tap on an answered surface is kept as the record of it,
 		// out of the conversation's reads, as a spent approval tap is.
 		Answer:   m.Answer != nil || p.taken != "",

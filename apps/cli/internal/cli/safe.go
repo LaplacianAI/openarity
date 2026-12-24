@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io"
 	"strconv"
+	"strings"
 	"unicode"
 	"unicode/utf8"
 
@@ -32,6 +33,71 @@ func Safe(s string) string {
 		}
 	}
 	return s
+}
+
+// SafeName is Safe for a person's name, which may hold the two joiners the
+// brain keeps in one, where they are part of how it is written (a Persian
+// name, a joined emoji): a terminal prints them. Anywhere else, as between
+// Latin or Cyrillic letters, one draws nothing and only hides that two names
+// differ, so the name is quoted.
+func SafeName(s string) string {
+	if !utf8.ValidString(s) {
+		return strconv.QuoteToGraphic(s)
+	}
+	runes := []rune(s)
+	for i, r := range runes {
+		if !strconv.IsGraphic(r) && !joinerIsWritten(runes, i) {
+			return strconv.QuoteToGraphic(s)
+		}
+	}
+	return s
+}
+
+const (
+	nonJoiner = '\u200c'
+	joiner    = '\u200d'
+)
+
+// joiningScripts are those whose letters are drawn joined, or as one, so a
+// joiner between two of them says how.
+var joiningScripts = []*unicode.RangeTable{
+	unicode.Arabic, unicode.Syriac, unicode.Nko, unicode.Mongolian,
+	unicode.Devanagari, unicode.Bengali, unicode.Gurmukhi, unicode.Gujarati, unicode.Oriya,
+	unicode.Tamil, unicode.Telugu, unicode.Kannada, unicode.Malayalam, unicode.Sinhala,
+	unicode.Khmer, unicode.Myanmar, unicode.Tibetan,
+}
+
+// viramas take the vowel off the letter before them. A joiner right after one
+// changes how that letter is drawn, whatever follows: a word may end in it.
+const viramas = "\u094d\u09cd\u0a4d\u0acd\u0b4d\u0bcd\u0c4d\u0ccd\u0d4d\u0dca"
+
+// joinerIsWritten is whether runes[i] is a joiner that is part of how the text
+// is written: after a virama, between two letters of joiningScripts, or, for
+// the zero width joiner, between two emoji.
+func joinerIsWritten(runes []rune, i int) bool {
+	if runes[i] != nonJoiner && runes[i] != joiner || i == 0 {
+		return false
+	}
+	if runes[i] == joiner && strings.ContainsRune(viramas, runes[i-1]) {
+		return true
+	}
+	if i+1 == len(runes) {
+		return false
+	}
+	// A vowel mark or an emoji's variation selector belongs to what it is on.
+	on := i - 1
+	for on > 0 && unicode.Is(unicode.Mn, runes[on]) {
+		on--
+	}
+	before, after := runes[on], runes[i+1]
+	return unicode.In(before, joiningScripts...) && unicode.In(after, joiningScripts...) ||
+		runes[i] == joiner && isEmoji(before) && isEmoji(after)
+}
+
+// isEmoji is whether a character may be part of a joined emoji: a symbol, a
+// skin tone, or the one arrow Unicode counts as a mathematical sign.
+func isEmoji(r rune) bool {
+	return r > unicode.MaxLatin1 && unicode.In(r, unicode.So, unicode.Sk) || r == '\u2194'
 }
 
 // ErrUnsafeForTerminal is a file that would act on the terminal it is printed

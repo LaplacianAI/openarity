@@ -31,7 +31,7 @@ const twoPeople = `{
        {"channel_id": "` + channelID + `", "channel_name": "Acme Slack", "provider": "slack", "sender_ref": "U0123"},
        {"channel_id": "51aa7c02-1b2c-4d3e-8f40-5a6b7c8d9e0f", "channel_name": "Support line", "provider": "whatsapp", "sender_ref": "+919800000000"}
      ]},
-    {"user_id": "` + omarID + `", "name": "Omar", "role": "guest", "channel_user": true, "accounts": []}
+    {"user_id": "` + omarID + `", "name": "عمر\u200cرضا", "role": "guest", "channel_user": true, "accounts": []}
   ],
   "next_cursor": "eyJuIjoib21hciJ9"
 }`
@@ -72,7 +72,7 @@ func TestPeopleListRendersEachPersonWithTheirAccounts(t *testing.T) {
 	}
 	for _, want := range []string{
 		"Priya", "admin", "signin", "Acme Slack", `"U0123"`, "Support line", `"+919800000000"`, "2026-12-18 09:30 UTC", priyaID,
-		"Omar", "guest", "channel", "no accounts", "never spoke", omarID,
+		"عمر\u200cرضا", "guest", "channel", "no accounts", "never spoke", omarID,
 		"oa people list acme --kind channel --cursor",
 	} {
 		if !strings.Contains(out, want) {

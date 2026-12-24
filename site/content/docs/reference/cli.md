@@ -13,6 +13,7 @@ it finds the shared token already in your shell. Anywhere else, `oa login`.
 | `oa login`                     | Log in to the current context's brain                    |
 | `oa logout`                    | Discard the current context's credential                 |
 | `oa whoami`                    | Show who the current credential authenticates as         |
+| `oa whoami name <your name>`   | Set the name agents and your teams call you by; `--clear` goes back to your sign-in's |
 | `oa context list`              | List the saved contexts                                  |
 | `oa context create <name>`     | Add a context and switch to it                           |
 | `oa context use <name>`        | Make a context the one every command talks to            |

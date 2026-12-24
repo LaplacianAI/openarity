@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/mention"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/names"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
@@ -215,15 +216,15 @@ func (r *Receiver) markPeople(ctx context.Context, ch db.Channel, people []*Ment
 		agents = append(agents, a.Name, mention.Plain(a.Name))
 	}
 	for _, m := range people {
-		m.Person = db.IsAgents(mention.Plain(m.DisplayName), agents)
+		m.Person = names.IsAgents(mention.Plain(m.DisplayName), agents)
 	}
 }
 
 // nameOrNone is a name as CleanName has it, "" for one nobody can be called
-// by (db.NameOf): what a platform gives for some is their number, their email
+// by (names.NameOf): what a platform gives for some is their number, their email
 // or their account, ref.
 func nameOrNone(raw, ref string) string {
-	return db.NameOf(CleanName(raw), CleanName(ref))
+	return names.NameOf(names.CleanName(raw), names.CleanName(ref))
 }
 
 // wasAsked is whether a message in a thread is the answer of someone the
