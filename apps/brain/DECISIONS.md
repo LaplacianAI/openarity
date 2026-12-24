@@ -816,12 +816,12 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   (they reach it as steers) are left out, and a delegate gets none, its brief
   being its input. Only lines the brain writes start with `#` or `[`: a
   message's line breaks are indented, and names and file names are kept on one
-  line (`store/db/names.go`, `db.Name`: whitespace and control characters fold
+  line (`names/shown.go`, `names.Name`: whitespace and control characters fold
   to one space, tag characters and the ignorable code points beside them and
   direction overrides are dropped, joiners stay, and a selector stays right
   after a character that shows), `someone`, `unnamed` or `unnamed file` when
   nothing of one shows, and a person's marked when it reads as `you`, `(you)`
-  or `(agent)` (`db.PersonName`, by its letters, digits and brackets after
+  or `(agent)` (`names.PersonName`, by its letters, digits and brackets after
   NFKC, so no invisible character or lookalike bracket hides the form; letters
   of another script that look Latin, a Cyrillic `у`, are not caught, so the
   mark is a second guard to the line prefix). One fixed sentence, telling it
@@ -831,14 +831,14 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   session's messages and its top-level runs' answers, by `session_seq`, bound
   to the session when the run is built and to the top-level run alone. A
   message keeps its sender's cleaned display name (`messages.sender_name`), so
-  a group read back has speakers: `gateway.CleanName` is a `db.Name` too, cut
-  by `db.CutName` (no space, joiner or stray selector left at its end) and
+  a group read back has speakers: `names.CleanName` is a `names.Name` too, cut
+  by `names.CutName` (no space, joiner or stray selector left at its end) and
   empty when the cut leaves nothing that shows, so a name a channel gives
   keeps its joiners and selectors from the way in. Other characters that show
   as nothing (a zero-width space) are kept too and not made spaces: a sender
   is their ref, not their name, and anyone can already take any name by
   writing it plainly, so they add no way to pose as someone; and a
-  mention's name is shown through `db.Name` however old its row. What a
+  mention's name is shown through `names.Name` however old its row. What a
   mention's name is checked as, a number or `you`, ignores what shows as
   nothing.
 
@@ -871,9 +871,10 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   (`gateway/decidehandovers.go`, `call`). An agent of the team wins over a
   person of its name, unless the name is marked as the list marks it
   (`names.Marked`; no new agent's name ends so), and a name two accounts share
-  is nobody's, wherever each is known from, so taking someone's name on a
-  platform redirects nothing. An account known not to be in the chat does not
-  count beside one that is. It is only said that someone is notified when
+  is nobody's, wherever each is known from, so taking the name of someone in
+  the chat redirects nothing. An account known not to be in the chat does not
+  count beside one that is, so there whoever goes by the name is meant. It is
+  only said that someone is notified when
   they are known to be in the chat. One named and not written in the text
   is written before it, as the mention is what notifies.
 - **Who is in a chat is kept, never asked for as a message waits.** Whoever
@@ -1255,6 +1256,22 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   the run. The race test fails without either lock. The same reasoning puts
   the window on `PurgeTeams`' outer `DELETE` as well as in its pick: a restore
   committing while the purge waits on the row must keep the team.
+- **Someone who signs in is called what they chose, else what their sign-in
+  gives.** Until 2026-12-24 they had no name at all: `UpsertUser` kept only the
+  email, and 65 messages of one account on staging were from "someone". The
+  token's `name` is kept by every request, through the one rule for what a name
+  is (`names.AccountName`), and a token with none leaves the last one: two clients
+  of a provider may ask for different scopes. One they choose
+  (`PATCH /whoami`, `users.name_chosen`) wins until they clear it, since what a
+  provider holds is often poor ("authentik Default Admin"). It is only ever
+  their own: the route takes no id, and a name gives no rights. An agent's name
+  is marked `(person)`, and one two people in a chat share calls on neither; in
+  a chat the real one is not in, whoever took their name is called for them, as
+  a platform's display names already allow, so the members list keeps the email
+  beside every name. Refusing a name a teammate has was not done: two people may
+  well be called the same. A provider's `userinfo` is not asked: it is a call to another
+  server for each new account, and only for those whose access token leaves the
+  name out, whose people can write their own.
 - **A deleted team is read-only even to a super admin, and the guard says
   so.** `Guard.Wrap` asks `TeamState` before any write a super admin sends to
   a `{id}` route, and answers 409 unless the route is deleting the team again

@@ -769,6 +769,8 @@ func TestTheRouteMappingIsWhatWeIntend(t *testing.T) {
 
 		"GET /users":  "any_team user:read",
 		"GET /whoami": "authenticated",
+		// Your own name, and only yours: the route takes no id.
+		"PATCH /whoami": "authenticated",
 	}
 
 	got := make(map[string]string, len(f.Routes))

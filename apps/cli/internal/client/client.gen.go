@@ -4799,7 +4799,8 @@ type Member struct {
 	// Email Absent when the provider released none
 	Email *openapi_types.Email `json:"email,omitempty" yaml:"email,omitempty"`
 
-	// Name A channel user's name, who has no email
+	// Name What they go by: the name they chose, their sign-in's, or the one a
+	// channel user was let in with. Absent when there is none.
 	Name *string `json:"name,omitempty" yaml:"name,omitempty"`
 
 	// Role Examples: member
@@ -6769,6 +6770,18 @@ type UpdateWatcherRequest struct {
 	Status *string `json:"status,omitempty" yaml:"status,omitempty"`
 }
 
+// UpdateWhoamiRequest defines model for UpdateWhoamiRequest.
+type UpdateWhoamiRequest struct {
+	// Name Your name, or null to go back to the one your sign-in gives.
+	// Clearing a name you chose, with a token that leaves the sign-in's
+	// out, leaves you none until you use one that has it. When you chose
+	// none, null changes nothing.
+	//
+	//
+	// Examples: Priya Nair
+	Name *string `json:"name" yaml:"name"`
+}
+
 // User defines model for User.
 type User struct {
 	// Email Absent when the provider released none
@@ -6930,6 +6943,14 @@ type Whoami struct {
 
 	// Kind How the caller authenticated
 	Kind WhoamiKind `json:"kind" yaml:"kind"`
+
+	// Name What agents and teams call you: the name you chose, else the one
+	// your sign-in gives. Absent when there is neither, and an agent may
+	// then read "someone".
+	Name *string `json:"name,omitempty" yaml:"name,omitempty"`
+
+	// NameChosen Whether you set the name yourself, rather than your sign-in
+	NameChosen bool `json:"name_chosen" yaml:"name_chosen"`
 
 	// Subject The caller's stable identifier at that issuer. This is what
 	// OPENARITY_SUPER_ADMINS matches on.
@@ -7744,6 +7765,9 @@ type CreateWatcherJSONRequestBody = CreateWatcherRequest
 
 // UpdateWatcherJSONRequestBody defines body for UpdateWatcher for application/json ContentType.
 type UpdateWatcherJSONRequestBody = UpdateWatcherRequest
+
+// UpdateWhoamiJSONRequestBody defines body for UpdateWhoami for application/json ContentType.
+type UpdateWhoamiJSONRequestBody = UpdateWhoamiRequest
 
 // AsRun returns the union data inside the CancelRun202JSONResponseBody as a Run
 func (t CancelRun202JSONResponseBody) AsRun() (Run, error) {
@@ -11176,6 +11200,40 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /whoami (the `GetWhoami` operationId).
 	GetWhoami(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateWhoamiWithBody Set your own name
+	//
+	// What agents call you where a chat's platform does not give your name,
+	// and what your teams see beside your email. It wins over the name your
+	// sign-in gives, and stays through every sign-in, until you send null.
+	//
+	// Only your own: no id is taken. A name gives no rights.
+	//
+	// Refused with a 400 and the reason: a name nothing of which shows, one
+	// over 64 characters, one that holds an email address, and one that is
+	// only a number, a phone's worth of digits or your sign-in id.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PATCH /whoami (the `UpdateWhoami` operationId).
+	UpdateWhoamiWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateWhoami Set your own name
+	//
+	// What agents call you where a chat's platform does not give your name,
+	// and what your teams see beside your email. It wins over the name your
+	// sign-in gives, and stays through every sign-in, until you send null.
+	//
+	// Only your own: no id is taken. A name gives no rights.
+	//
+	// Refused with a 400 and the reason: a name nothing of which shows, one
+	// over 64 characters, one that holds an email address, and one that is
+	// only a number, a phone's worth of digits or your sign-in id.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PATCH /whoami (the `UpdateWhoami` operationId).
+	UpdateWhoami(ctx context.Context, body UpdateWhoamiJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 }
 
 // GetAuthConfig How to obtain a token
@@ -16455,6 +16513,60 @@ func (c *Client) ListUsers(ctx context.Context, params *ListUsersParams, reqEdit
 // Corresponds with GET /whoami (the `GetWhoami` operationId).
 func (c *Client) GetWhoami(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetWhoamiRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateWhoamiWithBody Set your own name
+//
+// What agents call you where a chat's platform does not give your name,
+// and what your teams see beside your email. It wins over the name your
+// sign-in gives, and stays through every sign-in, until you send null.
+//
+// Only your own: no id is taken. A name gives no rights.
+//
+// Refused with a 400 and the reason: a name nothing of which shows, one
+// over 64 characters, one that holds an email address, and one that is
+// only a number, a phone's worth of digits or your sign-in id.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PATCH /whoami (the `UpdateWhoami` operationId).
+func (c *Client) UpdateWhoamiWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateWhoamiRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateWhoami Set your own name
+//
+// What agents call you where a chat's platform does not give your name,
+// and what your teams see beside your email. It wins over the name your
+// sign-in gives, and stays through every sign-in, until you send null.
+//
+// Only your own: no id is taken. A name gives no rights.
+//
+// Refused with a 400 and the reason: a name nothing of which shows, one
+// over 64 characters, one that holds an email address, and one that is
+// only a number, a phone's worth of digits or your sign-in id.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PATCH /whoami (the `UpdateWhoami` operationId).
+func (c *Client) UpdateWhoami(ctx context.Context, body UpdateWhoamiJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateWhoamiRequest(c.Server, body)
 	if err != nil {
 		return nil, err
 	}
@@ -24734,6 +24846,46 @@ func NewGetWhoamiRequest(server string) (*http.Request, error) {
 	return req, nil
 }
 
+// NewUpdateWhoamiRequest calls the generic UpdateWhoami builder with application/json body
+func NewUpdateWhoamiRequest(server string, body UpdateWhoamiJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewUpdateWhoamiRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewUpdateWhoamiRequestWithBody constructs an http.Request for the UpdateWhoami method, with any body, and a specified content type
+func NewUpdateWhoamiRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/whoami")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPatch, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 func (c *Client) applyEditors(ctx context.Context, req *http.Request, additionalEditors []RequestEditorFn) error {
 	for _, r := range c.RequestEditors {
 		if err := r(ctx, req); err != nil {
@@ -28283,6 +28435,40 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /whoami (the `GetWhoami` operationId).
 	GetWhoamiWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetWhoamiResponse, error)
+
+	// UpdateWhoamiWithBodyWithResponse Set your own name
+	//
+	// What agents call you where a chat's platform does not give your name,
+	// and what your teams see beside your email. It wins over the name your
+	// sign-in gives, and stays through every sign-in, until you send null.
+	//
+	// Only your own: no id is taken. A name gives no rights.
+	//
+	// Refused with a 400 and the reason: a name nothing of which shows, one
+	// over 64 characters, one that holds an email address, and one that is
+	// only a number, a phone's worth of digits or your sign-in id.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PATCH /whoami (the `UpdateWhoami` operationId).
+	UpdateWhoamiWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateWhoamiResponse, error)
+
+	// UpdateWhoamiWithResponse Set your own name
+	//
+	// What agents call you where a chat's platform does not give your name,
+	// and what your teams see beside your email. It wins over the name your
+	// sign-in gives, and stays through every sign-in, until you send null.
+	//
+	// Only your own: no id is taken. A name gives no rights.
+	//
+	// Refused with a 400 and the reason: a name nothing of which shows, one
+	// over 64 characters, one that holds an email address, and one that is
+	// only a number, a phone's worth of digits or your sign-in id.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PATCH /whoami (the `UpdateWhoami` operationId).
+	UpdateWhoamiWithResponse(ctx context.Context, body UpdateWhoamiJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateWhoamiResponse, error)
 }
 
 type GetAuthConfigResponse struct {
@@ -35543,6 +35729,54 @@ func (r GetWhoamiResponse) ContentType() string {
 	return ""
 }
 
+// UpdateWhoamiResponse401Headers the declared response headers of an HTTP 401 response for UpdateWhoami
+type UpdateWhoamiResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type UpdateWhoamiResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Whoami
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *UpdateWhoamiResponse401Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r UpdateWhoamiResponse) GetJSON200() *Whoami {
+	return r.JSON200
+}
+
+// GetBody returns the raw response body bytes
+func (r UpdateWhoamiResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r UpdateWhoamiResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r UpdateWhoamiResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r UpdateWhoamiResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 // GetAuthConfigWithResponse How to obtain a token
 //
 // Unauthenticated, because a client holding no credential has to start
@@ -40242,6 +40476,52 @@ func (c *ClientWithResponses) GetWhoamiWithResponse(ctx context.Context, reqEdit
 		return nil, err
 	}
 	return ParseGetWhoamiResponse(rsp)
+}
+
+// UpdateWhoamiWithBodyWithResponse Set your own name
+//
+// What agents call you where a chat's platform does not give your name,
+// and what your teams see beside your email. It wins over the name your
+// sign-in gives, and stays through every sign-in, until you send null.
+//
+// Only your own: no id is taken. A name gives no rights.
+//
+// Refused with a 400 and the reason: a name nothing of which shows, one
+// over 64 characters, one that holds an email address, and one that is
+// only a number, a phone's worth of digits or your sign-in id.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PATCH /whoami (the `UpdateWhoami` operationId).
+func (c *ClientWithResponses) UpdateWhoamiWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateWhoamiResponse, error) {
+	rsp, err := c.UpdateWhoamiWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateWhoamiResponse(rsp)
+}
+
+// UpdateWhoamiWithResponse Set your own name
+//
+// What agents call you where a chat's platform does not give your name,
+// and what your teams see beside your email. It wins over the name your
+// sign-in gives, and stays through every sign-in, until you send null.
+//
+// Only your own: no id is taken. A name gives no rights.
+//
+// Refused with a 400 and the reason: a name nothing of which shows, one
+// over 64 characters, one that holds an email address, and one that is
+// only a number, a phone's worth of digits or your sign-in id.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PATCH /whoami (the `UpdateWhoami` operationId).
+func (c *ClientWithResponses) UpdateWhoamiWithResponse(ctx context.Context, body UpdateWhoamiJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateWhoamiResponse, error) {
+	rsp, err := c.UpdateWhoami(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateWhoamiResponse(rsp)
 }
 
 // ParseGetAuthConfigResponse parses an HTTP response from a GetAuthConfigWithResponse call
@@ -46100,6 +46380,48 @@ func ParseGetWhoamiResponse(rsp *http.Response) (*GetWhoamiResponse, error) {
 	switch {
 	case rsp.StatusCode == 401:
 		var headers GetWhoamiResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseUpdateWhoamiResponse parses an HTTP response from a UpdateWhoamiWithResponse call
+func ParseUpdateWhoamiResponse(rsp *http.Response) (*UpdateWhoamiResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &UpdateWhoamiResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Whoami
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case rsp.StatusCode == 404:
+		break // No content-type
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers UpdateWhoamiResponse401Headers
 		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
 			var value string
 			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {

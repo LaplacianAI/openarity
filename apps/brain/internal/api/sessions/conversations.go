@@ -170,7 +170,7 @@ func (h *handler) say(w http.ResponseWriter, r *http.Request, ch db.Channel, ref
 	d, err := h.inbox.DeliverOne(r.Context(), gateway.Channel{ID: ch.ID, TeamID: teamID}, gateway.Delivery{
 		Inbound: gateway.Inbound{
 			ExternalID: external,
-			Author:     gateway.Author{Ref: u.ID.String(), DisplayName: nameOf(u)},
+			Author:     gateway.Author{Ref: u.ID.String(), DisplayName: displayName(u)},
 			Session:    gateway.Session{Ref: ref, Kind: gateway.SessionDirect, Builder: req.Builder, Agent: req.AgentID},
 			Text:       req.Text,
 			Choice:     choiceOf(req.Choice),
@@ -408,11 +408,13 @@ func uploadFailed(w http.ResponseWriter, err error) {
 	http.Error(w, "the body could not be read: "+err.Error(), http.StatusBadRequest)
 }
 
-func nameOf(u *auth.User) string {
-	if u.Email != nil && *u.Email != "" {
-		return *u.Email
+// displayName is what u's message is from: their name, "" while they have none,
+// never their email or their sign-in id.
+func displayName(u *auth.User) string {
+	if u.Name == nil {
+		return ""
 	}
-	return u.Subject
+	return *u.Name
 }
 
 func saidView(d gateway.Delivered) said {

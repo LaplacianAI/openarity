@@ -1077,6 +1077,7 @@ type User struct {
 	UpdatedAt    time.Time
 	IsSuperAdmin bool
 	Name         *string
+	NameChosen   bool
 }
 
 type WatchHost struct {

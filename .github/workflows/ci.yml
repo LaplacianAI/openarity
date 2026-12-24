@@ -83,6 +83,8 @@ jobs:
             start-docker:
               - 'deployment/start-docker.sh'
               - 'deployment/start-docker_test.sh'
+              - 'deployment/authentik-provision.py'
+              - 'deployment/authentik-provision_test.py'
               - '.github/workflows/ci.yml'
             cli:
               - 'apps/cli/**'
@@ -119,7 +121,8 @@ jobs:
           apps/brain/scripts/migrations-after.sh HEAD^1
 
   # start-docker.sh's apps host: its own cases, each on a scratch folder
-  # with the script's own functions. Nothing is started.
+  # with the script's own functions; and authentik-provision.py against a stub
+  # of authentik's API. Nothing is started.
   start-docker:
     needs: changes
     if: needs.changes.outputs.start-docker == 'true'
@@ -135,6 +138,9 @@ jobs:
 
       - name: The apps host's cases
         run: deployment/start-docker_test.sh
+
+      - name: What authentik is asked for
+        run: python3 deployment/authentik-provision_test.py
 
   # The brain's documented Postgres floor, 14 (CONTRIBUTING.md), held: every
   # migration applies on it, one Down per migration file runs without error,

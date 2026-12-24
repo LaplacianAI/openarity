@@ -266,7 +266,7 @@ func TestANameKeptAsWrittenStillCannotHoldANumberOrPoseAsYou(t *testing.T) {
 	}
 }
 
-// A mention is shown by its name as db.Name has it, whenever it was kept:
+// A mention is shown by its name as names.Name has it, whenever it was kept:
 // nothing in it that hides text, and by its handle when nothing of it shows.
 func TestAMentionsNameIsShownWithNothingHidden(t *testing.T) {
 	kept := Mentions{
