@@ -58,11 +58,17 @@ type ChatReadStore interface {
 
 // PeopleSource is a platform asked who is in a chat (Chats), or the process
 // that holds its connection. People may list accounts it does not name; then
-// Person says who one is. It may not name the chat; then ChatName does.
+// Person says who one is. It may not name the chat; then ChatName does, for a
+// ChatNameSource.
 type PeopleSource interface {
 	People(ctx context.Context, chat db.ClaimChatReadRow) (ChatListing, error)
-	ChatName(ctx context.Context, chat db.ClaimChatReadRow) (string, error)
 	Person(ctx context.Context, chat db.ClaimChatReadRow, ref string) (ChatPerson, error)
+}
+
+// ChatNameSource is a PeopleSource that is asked what a chat is called on its
+// own.
+type ChatNameSource interface {
+	ChatName(ctx context.Context, chat db.ClaimChatReadRow) (string, error)
 }
 
 // ChatReader reads who is in the chats agents work in.
@@ -181,10 +187,11 @@ func (r *ChatReader) read(ctx context.Context, chat db.ClaimChatReadRow) (end db
 // called is what the platform calls the chat: listed, what it said with who is
 // there, or else asked for. One that will not say costs the name alone.
 func (r *ChatReader) called(ctx context.Context, chat db.ClaimChatReadRow, listed string) string {
-	if listed != "" {
+	asks, ok := r.source.(ChatNameSource)
+	if listed != "" || !ok {
 		return listed
 	}
-	name, err := r.source.ChatName(ctx, chat)
+	name, err := asks.ChatName(ctx, chat)
 	if err != nil && !errors.Is(err, ErrCannot) {
 		r.logger.WarnContext(ctx, "gateway: what a chat is called could not be read; asked again with who is in it",
 			"chat", chat.ID, "channel", chat.ChannelID, "err", err)

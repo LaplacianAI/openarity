@@ -247,6 +247,24 @@ func TestAChatIsNamedAndWhatItsAppLacksIsKept(t *testing.T) {
 	}
 }
 
+// A platform that names a chat with who is in it, or not at all, is asked
+// nothing more.
+func TestAChatIsNamedByItsListAlone(t *testing.T) {
+	t.Parallel()
+	for _, listed := range []string{"Family", ""} {
+		chat := dueChat()
+		chat.NameDue = true
+		s := &readStore{due: []db.ClaimChatReadRow{chat}}
+		from := struct{ PeopleSource }{source{people: []ChatPerson{{Ref: "1"}}, listed: listed}}
+		if _, err := NewChatReader(s, from, nil, nil, slog.New(slog.DiscardHandler)).ReadDue(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if got := s.finished[0]; (got.Name != nil) != (listed != "") || got.Name != nil && *got.Name != listed || got.WaitSeconds != chatReadEvery.Seconds() {
+			t.Errorf("listed as %q, finished %+v", listed, got)
+		}
+	}
+}
+
 // One pass reads one chat of a channel, so an account's rate is one chat's;
 // and a process that holds no connection reads nothing, rather than every
 // channel.

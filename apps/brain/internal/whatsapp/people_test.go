@@ -60,7 +60,4 @@ func TestAGroupOfANumberNotHeldIsNotRead(t *testing.T) {
 	if _, err := a.Person(t.Context(), db.ClaimChatReadRow{}, "x"); !errors.Is(err, gateway.ErrCannot) {
 		t.Errorf("Person = %v", err)
 	}
-	if _, err := a.ChatName(t.Context(), db.ClaimChatReadRow{}); !errors.Is(err, gateway.ErrCannot) {
-		t.Errorf("ChatName = %v, want People's to be the group's name", err)
-	}
 }

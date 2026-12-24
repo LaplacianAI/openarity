@@ -14,7 +14,7 @@ import (
 )
 
 const claimMemoryRequest = `-- name: ClaimMemoryRequest :one
-SELECT id, team_id, run_id, session_id, agent_id, user_id, scope, text, always, correction, outsider, status, memory_id, proposal_id, duplicate_of, reason, created_at, finished_at, person_id FROM memory_requests WHERE id = $1 AND status = 'queued' FOR UPDATE SKIP LOCKED
+SELECT id, team_id, run_id, session_id, agent_id, user_id, scope, text, always, correction, outsider, status, memory_id, proposal_id, duplicate_of, reason, created_at, finished_at, person_id, person_user_id FROM memory_requests WHERE id = $1 AND status = 'queued' FOR UPDATE SKIP LOCKED
 `
 
 // A queued request held while it is finished, so two workers finish it
@@ -42,6 +42,7 @@ func (q *Queries) ClaimMemoryRequest(ctx context.Context, id uuid.UUID) (MemoryR
 		&i.CreatedAt,
 		&i.FinishedAt,
 		&i.PersonID,
+		&i.PersonUserID,
 	)
 	return i, err
 }
@@ -138,7 +139,7 @@ func (q *Queries) GetAboutPerson(ctx context.Context, arg GetAboutPersonParams) 
 }
 
 const getMemoryRequest = `-- name: GetMemoryRequest :one
-SELECT id, team_id, run_id, session_id, agent_id, user_id, scope, text, always, correction, outsider, status, memory_id, proposal_id, duplicate_of, reason, created_at, finished_at, person_id FROM memory_requests WHERE id = $1
+SELECT id, team_id, run_id, session_id, agent_id, user_id, scope, text, always, correction, outsider, status, memory_id, proposal_id, duplicate_of, reason, created_at, finished_at, person_id, person_user_id FROM memory_requests WHERE id = $1
 `
 
 func (q *Queries) GetMemoryRequest(ctx context.Context, id uuid.UUID) (MemoryRequest, error) {
@@ -164,6 +165,7 @@ func (q *Queries) GetMemoryRequest(ctx context.Context, id uuid.UUID) (MemoryReq
 		&i.CreatedAt,
 		&i.FinishedAt,
 		&i.PersonID,
+		&i.PersonUserID,
 	)
 	return i, err
 }
@@ -260,10 +262,13 @@ func (q *Queries) GetMemorySortSettings(ctx context.Context, arg GetMemorySortSe
 
 const insertMemoryRequest = `-- name: InsertMemoryRequest :one
 INSERT INTO memory_requests (
-    team_id, run_id, session_id, agent_id, user_id, person_id, scope, text, always, correction, outsider
+    team_id, run_id, session_id, agent_id, user_id, person_id, scope, text, always, correction, outsider, person_user_id
 ) VALUES (
     $1, $2, $3, $4, $5,
-    $6, $7, $8, $9, $10, $11
+    $6, $7, $8, $9, $10, $11,
+    (SELECT cs.user_id FROM chat_people p JOIN chats c ON c.id = p.chat_id
+     JOIN channel_senders cs ON cs.channel_id = c.channel_id AND cs.sender_ref = p.sender_ref
+     WHERE p.id = $6::uuid)
 ) RETURNING id
 `
 
@@ -282,6 +287,7 @@ type InsertMemoryRequestParams struct {
 }
 
 // A run's ask to remember something, queued for the memory job.
+// person_user_id is who the one it is about is let in as now.
 func (q *Queries) InsertMemoryRequest(ctx context.Context, arg InsertMemoryRequestParams) (uuid.UUID, error) {
 	row := q.db.QueryRow(ctx, insertMemoryRequest,
 		arg.TeamID,

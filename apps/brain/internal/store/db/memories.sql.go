@@ -253,7 +253,8 @@ INSERT INTO memories (
     $1, $2, $3, $4, $5, $6,
     $7, $8, $9, $10,
     $11, $12, $13, $13,
-    EXISTS (SELECT 1 FROM chat_people p JOIN chats c ON c.id = p.chat_id
+    $14::bool OR EXISTS (
+            SELECT 1 FROM chat_people p JOIN chats c ON c.id = p.chat_id
             JOIN channel_senders cs ON cs.channel_id = c.channel_id AND cs.sender_ref = p.sender_ref
             WHERE p.id = $6::uuid AND cs.user_id = $13::uuid)
 )
@@ -274,10 +275,11 @@ type InsertMemoryParams struct {
 	Source     string
 	FromRunID  *uuid.UUID
 	CreatedBy  *uuid.UUID
+	OfSelf     bool
 }
 
 // said_of_self is one about whoever said it: their account in the chat is let
-// in as created_by.
+// in as created_by, or was when it was asked for (of_self).
 func (q *Queries) InsertMemory(ctx context.Context, arg InsertMemoryParams) (Memory, error) {
 	row := q.db.QueryRow(ctx, insertMemory,
 		arg.TeamID,
@@ -293,6 +295,7 @@ func (q *Queries) InsertMemory(ctx context.Context, arg InsertMemoryParams) (Mem
 		arg.Source,
 		arg.FromRunID,
 		arg.CreatedBy,
+		arg.OfSelf,
 	)
 	var i Memory
 	err := row.Scan(
@@ -321,16 +324,6 @@ func (q *Queries) InsertMemory(ctx context.Context, arg InsertMemoryParams) (Mem
 }
 
 const listAboutMemories = `-- name: ListAboutMemories :many
-WITH one AS (
-    SELECT k.channel_id, q.sender_ref FROM chat_people q JOIN chats k ON k.id = q.chat_id
-    WHERE q.id = $2::uuid AND k.team_id = $1::uuid
-), theirs AS (
-    SELECT one.channel_id, one.sender_ref FROM one
-    UNION
-    SELECT o.channel_id, o.sender_ref FROM one
-    JOIN channel_senders s ON s.channel_id = one.channel_id AND s.sender_ref = one.sender_ref
-    JOIN channel_senders o ON o.user_id = s.user_id
-)
 SELECT m.id, m.team_id, m.scope, m.agent_id, m.session_id, m.user_id, m.text, m.always, m.valid_until, m.status, m.replaces, m.source, m.from_run_id, m.created_by, m.created_at, m.changed_by, m.changed_at, m.used_at, m.person_id, m.said_of_self, shown.name AS person, p.is_bot, c.id AS chat_id, c.name AS chat,
        ch.id AS channel_id, ch.name AS channel, ch.provider,
        coalesce(account_name(w.name, w.issuer, w.subject), w.email, '')::text AS said_by,
@@ -345,7 +338,8 @@ LEFT JOIN users w ON w.id = m.created_by
 LEFT JOIN runs r ON r.id = m.from_run_id
 CROSS JOIN LATERAL (SELECT chat_name(p.name, p.sender_ref, u.name, u.issuer, u.subject)::text AS name) shown
 WHERE m.team_id = $1 AND m.scope = 'about'
-  AND ($2::uuid IS NULL OR (c.channel_id, p.sender_ref) IN (SELECT theirs.channel_id, theirs.sender_ref FROM theirs))
+  AND ($2::uuid IS NULL OR (c.channel_id, p.sender_ref) IN (
+       SELECT s.channel_id, s.sender_ref FROM same_person s WHERE s.person_id = $2::uuid AND s.team_id = $1::uuid))
   AND m.status = ANY($3::text[])
   AND ($4::text IS NULL OR strpos(lower(m.text), lower($4::text)) > 0)
   AND (NOT $5::bool
@@ -380,9 +374,8 @@ type ListAboutMemoriesRow struct {
 }
 
 // What is known of people in the team's chats, newest first: of everyone, or
-// of the one person someone in a chat is, as ListChatPeople has it. With where
-// it is known, who said or wrote it, and the agent and conversation it was
-// learned in.
+// of the one person someone in a chat is (same_person). With where it is
+// known, who said or wrote it, and the agent and conversation it was learned in.
 func (q *Queries) ListAboutMemories(ctx context.Context, arg ListAboutMemoriesParams) ([]ListAboutMemoriesRow, error) {
 	rows, err := q.db.Query(ctx, listAboutMemories,
 		arg.TeamID,

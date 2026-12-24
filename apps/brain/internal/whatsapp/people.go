@@ -43,11 +43,6 @@ func (a *Accounts) People(ctx context.Context, chat db.ClaimChatReadRow) (gatewa
 	return gateway.ChatListing{People: peopleOf(ctx, dir, info, c.selfUsers()), Everyone: true, Name: info.Name}, nil
 }
 
-// ChatName says nothing more: People gives the group's name.
-func (a *Accounts) ChatName(context.Context, db.ClaimChatReadRow) (string, error) {
-	return "", gateway.ErrCannot
-}
-
 // Person names nobody: People names everyone it can.
 func (a *Accounts) Person(context.Context, db.ClaimChatReadRow, string) (gateway.ChatPerson, error) {
 	return gateway.ChatPerson{}, gateway.ErrCannot

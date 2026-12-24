@@ -146,12 +146,18 @@ func TestWhoIsInChatsIsListedOnceAChat(t *testing.T) {
 	agent := w.id(t, `INSERT INTO agents (team_id, name, model_name, max_tokens, pattern, max_steps) VALUES ($1, 'scout', 'm', 1024, 'react', 5) RETURNING id`, w.team)
 	w.id(t, `INSERT INTO bots (team_id, channel_id, agent_id, name, bot_ref) VALUES ($1, $2, $3, 'Scout', 'u9') RETURNING id`, w.team, w.slack, agent)
 	theirs := w.id(t, `INSERT INTO teams (name) VALUES ('others') RETURNING id`)
-	stranger := w.joins(t, w.id(t, `INSERT INTO channels (team_id, provider, name) VALUES ($1, 'slack', 'Theirs') RETURNING id`, theirs), "C1", "#secret", "U1", "Raj")
+	elsewhere := w.id(t, `INSERT INTO channels (team_id, provider, name) VALUES ($1, 'slack', 'Theirs') RETURNING id`, theirs)
+	stranger := w.joins(t, elsewhere, "C1", "#secret", "U1", "Raj")
+	w.letIn(t, user, elsewhere, "U1") // One user of both teams.
 
 	for query, want := range map[string][]string{
 		"":                                   {"raj in #sales", "Raj in #finance", "Raj in #sales", "Raju in ?"},
 		"q=RAJU":                             {"Raju in ?"},
 		"q=nobody":                           {},
+		"name=RAJ":                           {"raj in #sales", "Raj in #finance", "Raj in #sales"},
+		"name=ra":                            {},
+		"name=raj+k":                         {},
+		"name=raju&q=raj":                    {"Raju in ?"},
 		"person=" + raj.String():             {"Raj in #finance", "Raj in #sales", "Raju in ?"},
 		"person=" + family.String():          {"Raj in #finance", "Raj in #sales", "Raju in ?"},
 		"person=" + other.String():           {"raj in #sales"},
@@ -225,7 +231,7 @@ func TestWhoIsInChatsNeedsEveryConversation(t *testing.T) {
 	if rec := w.get(t, false, ""); rec.Code != http.StatusForbidden || strings.Contains(rec.Body.String(), "finance") {
 		t.Errorf("GET = %d %s, want a 403 that names no chat", rec.Code, rec.Body)
 	}
-	for query, says := range map[string]string{"person=raj": "person must be a uuid", "cursor=%25": "invalid cursor", "limit=0": "limit must be"} {
+	for query, says := range map[string]string{"person=raj": "person must be a uuid", "cursor=%25": "invalid cursor", "limit=0": "limit must be", "name=" + strings.Repeat("x", 201): "name is at most"} {
 		if rec := w.get(t, true, query); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), says) {
 			t.Errorf("%s = %d %s, want 400 saying %q", query, rec.Code, rec.Body, says)
 		}

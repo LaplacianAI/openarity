@@ -7284,6 +7284,9 @@ type ListChatPeopleParams struct {
 	// Person Only this person, by the `person_id` of any of their entries
 	Person *openapi_types.UUID `form:"person,omitempty" json:"person,omitempty" yaml:"person,omitempty"`
 
+	// Name Only those called exactly this, in any case
+	Name *string `form:"name,omitempty" json:"name,omitempty" yaml:"name,omitempty"`
+
 	// Limit Rows per page. A value above the maximum is clamped rather than
 	// refused; zero, a negative and anything unparseable are 400.
 	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty" yaml:"limit,omitempty"`
@@ -9236,8 +9239,8 @@ type ClientInterface interface {
 	// included and the channel's own left out. By name, one entry for each
 	// chat someone is in.
 	//
-	// `q` matches the name anywhere in it, in any case. `person` keeps one
-	// person: the account that `person_id` is, in each chat of its channel,
+	// `q` matches the name anywhere in it, in any case, and `name` the whole
+	// of it. `person` keeps one person: the account that `person_id` is, in each chat of its channel,
 	// and the other accounts let in as the same user.
 	//
 	// A `person_id` is what a memory about someone takes, and is in one chat.
@@ -13239,8 +13242,8 @@ func (c *Client) ListChannelSessions(ctx context.Context, id TeamID, channelID C
 // included and the channel's own left out. By name, one entry for each
 // chat someone is in.
 //
-// `q` matches the name anywhere in it, in any case. `person` keeps one
-// person: the account that `person_id` is, in each chat of its channel,
+// `q` matches the name anywhere in it, in any case, and `name` the whole
+// of it. `person` keeps one person: the account that `person_id` is, in each chat of its channel,
 // and the other accounts let in as the same user.
 //
 // A `person_id` is what a memory about someone takes, and is in one chat.
@@ -19341,6 +19344,18 @@ func NewListChatPeopleRequest(server string, id TeamID, params *ListChatPeoplePa
 		if params.Person != nil {
 
 			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "person", *params.Person, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: "uuid"}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Name != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "name", *params.Name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
 				return nil, err
 			} else {
 				for _, qp := range strings.Split(queryFrag, "&") {
@@ -26361,8 +26376,8 @@ type ClientWithResponsesInterface interface {
 	// included and the channel's own left out. By name, one entry for each
 	// chat someone is in.
 	//
-	// `q` matches the name anywhere in it, in any case. `person` keeps one
-	// person: the account that `person_id` is, in each chat of its channel,
+	// `q` matches the name anywhere in it, in any case, and `name` the whole
+	// of it. `person` keeps one person: the account that `person_id` is, in each chat of its channel,
 	// and the other accounts let in as the same user.
 	//
 	// A `person_id` is what a memory about someone takes, and is in one chat.
@@ -37650,8 +37665,8 @@ func (c *ClientWithResponses) ListChannelSessionsWithResponse(ctx context.Contex
 // included and the channel's own left out. By name, one entry for each
 // chat someone is in.
 //
-// `q` matches the name anywhere in it, in any case. `person` keeps one
-// person: the account that `person_id` is, in each chat of its channel,
+// `q` matches the name anywhere in it, in any case, and `name` the whole
+// of it. `person` keeps one person: the account that `person_id` is, in each chat of its channel,
 // and the other accounts let in as the same user.
 //
 // A `person_id` is what a memory about someone takes, and is in one chat.

@@ -1574,8 +1574,8 @@ paths:
         included and the channel's own left out. By name, one entry for each
         chat someone is in.
 
-        `q` matches the name anywhere in it, in any case. `person` keeps one
-        person: the account that `person_id` is, in each chat of its channel,
+        `q` matches the name anywhere in it, in any case, and `name` the whole
+        of it. `person` keeps one person: the account that `person_id` is, in each chat of its channel,
         and the other accounts let in as the same user.
 
         A `person_id` is what a memory about someone takes, and is in one chat.
@@ -1589,6 +1589,12 @@ paths:
             type: string
             format: uuid
           description: Only this person, by the `person_id` of any of their entries
+        - name: name
+          in: query
+          schema:
+            type: string
+            maxLength: 200
+          description: Only those called exactly this, in any case
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Cursor"
       responses:

@@ -48,6 +48,9 @@ func (h *handler) inChats(w http.ResponseWriter, r *http.Request) {
 	if params.Q, ok = api.Query(w, r); !ok {
 		return
 	}
+	if params.Called, ok = api.QueryText(w, r, "name"); !ok {
+		return
+	}
 	if raw := r.URL.Query().Get("person"); raw != "" {
 		id, err := uuid.Parse(raw)
 		if err != nil {

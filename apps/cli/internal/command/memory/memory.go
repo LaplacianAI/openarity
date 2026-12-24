@@ -79,7 +79,7 @@ func (o *owner) bind(cmd *cobra.Command) {
 // names refuses an --about that names no one, which would read as the team's.
 func (o *owner) names(cmd *cobra.Command) error {
 	if cmd.Flags().Changed("about") && strings.TrimSpace(o.about) == "" {
-		return errors.New("--about names someone in one of the team's chats, by name or id")
+		return errNoOne
 	}
 	return nil
 }
@@ -369,6 +369,8 @@ func newAddCmd(opts *cli.Options) *cobra.Command {
 			switch {
 			case cmd.Flags().Changed("chat") && o.about == "":
 				return errors.New("--chat says where a line about someone is used, so it goes with --about")
+			case cmd.Flags().Changed("chat") && strings.TrimSpace(chat) == "":
+				return errors.New("--chat names one of the chats they are in, by name or id")
 			case always && o.about != "":
 				return errors.New("what is known of someone is beside their name in the list of who is in the chat, so it takes no --always")
 			}

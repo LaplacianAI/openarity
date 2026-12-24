@@ -600,6 +600,9 @@ func TestAChatsReadIsTakenOnceAndKept(t *testing.T) {
 			t.Errorf("after %v, %v the chat is %q, want %q", step.name, step.missing, kept(), step.want)
 		}
 	}
+	if w.number(t, `SELECT count(*) FROM chats WHERE name_read_at IS NOT NULL`) != 1 {
+		t.Error("when the name was read is not kept")
+	}
 	list()
 	if _, ok := claim("telegram"); ok || w.number(t, `SELECT count(*) FROM chats WHERE wanted OR NOT read_all OR read_at IS NULL`) != 0 {
 		t.Error("a chat read today is to be read again")
@@ -609,9 +612,12 @@ func TestAChatsReadIsTakenOnceAndKept(t *testing.T) {
 	if c, ok := claim("telegram"); !ok || c.NameDue {
 		t.Errorf("claimed %+v, %t; want a chat due, its name just read", c, ok)
 	}
-	w.exec(t, `UPDATE chats SET next_read = now(), read_at = now() - interval '1 day'`)
+	w.exec(t, `UPDATE chats SET name_read_at = now() - interval '1 day'`)
+	finish(nil, nil) // Read again, but not what it is called.
+	w.exec(t, `UPDATE chats SET next_read = now()`)
+	list()
 	if c, ok := claim("telegram"); !ok || !c.NameDue {
-		t.Errorf("claimed %+v, %t; want the name asked again after a day", c, ok)
+		t.Errorf("claimed %+v, %t; want the name asked again until it is read", c, ok)
 	}
 
 	w.exec(t, `UPDATE chat_people SET left_at = now() - interval '89 days' WHERE sender_ref = '2'`)

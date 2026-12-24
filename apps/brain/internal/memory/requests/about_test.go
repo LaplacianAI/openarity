@@ -53,9 +53,13 @@ func (w *aboutWorld) says(t *testing.T, who member, text string) {
 // tell queues what by said of someone, as remember does with about.
 func (w *aboutWorld) tell(t *testing.T, by uuid.UUID, of member, text string, correction bool) uuid.UUID {
 	t.Helper()
-	var id uuid.UUID
-	w.scan(t, &id, `INSERT INTO memory_requests (team_id, run_id, session_id, agent_id, user_id, person_id, scope, text, correction)
-		VALUES ($1, $2, $3, $4, $5, $6, 'about', $7, $8) RETURNING id`, w.team, w.run, w.session, w.agent, by, of.person, text, correction)
+	id, err := w.store.InsertMemoryRequest(t.Context(), db.InsertMemoryRequestParams{
+		TeamID: w.team, RunID: &w.run, SessionID: &w.session, AgentID: &w.agent, UserID: &by, PersonID: &of.person,
+		Scope: "about", Text: text, Correction: correction,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	return id
 }
 
@@ -132,6 +136,41 @@ func TestWhatIsSaidOfSomeoneIsKept(t *testing.T) {
 	}
 	if n := w.count(t, `SELECT count(*) FROM memories WHERE person_id = $1 AND status = 'dropped'`, w.raj.person); n != 1 {
 		t.Errorf("%d dropped, want it kept to restore", n)
+	}
+}
+
+// What someone said of themselves is theirs when their account is let go, or
+// let in as another, before it is sorted; what a member said of them is not.
+func TestWhatWasSaidOfOneselfIsWhenItWasAsked(t *testing.T) {
+	for name, after := range map[string]string{
+		"let go":            `DELETE FROM channel_senders WHERE user_id = $1`,
+		"let in as another": `UPDATE channel_senders SET user_id = (SELECT id FROM users WHERE name = 'Raj') WHERE user_id = $1`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newAboutWorld(t)
+			own := w.tell(t, w.tom.user, w.tom, "I look after the printers", false)
+			of := w.tell(t, w.user, w.tom, "Tom works mornings", false)
+			w.exec(t, after, w.tom.user)
+			w.exec(t, `UPDATE team_members SET role = 'member' WHERE user_id = $1`, w.tom.user)
+			w.answers(t, said("s1", relationNew, "looks after the printers", ""))
+			w.sort(t, own)
+			w.answers(t, said("s1", relationNew, "works mornings", ""))
+			w.sort(t, of)
+			var marked []string
+			w.scan(t, &marked, `SELECT array_agg(text) FROM memories WHERE person_id = $1 AND said_of_self`, w.tom.person)
+			if len(w.known(t, w.tom)) != 2 || fmt.Sprint(marked) != "[looks after the printers]" {
+				t.Errorf("known %q, marked as theirs %q; want both, and only what they said", w.known(t, w.tom), marked)
+			}
+		})
+	}
+	// A guest let go is still heard of themselves.
+	w := newAboutWorld(t)
+	own := w.tell(t, w.tom.user, w.tom, "I look after the printers", false)
+	w.exec(t, `DELETE FROM channel_senders WHERE user_id = $1`, w.tom.user)
+	w.answers(t, said("s1", relationNew, "looks after the printers", ""))
+	w.sort(t, own)
+	if got := w.known(t, w.tom); len(got) != 1 {
+		t.Errorf("known %q (%s), want what they said", got, deref(w.finished(t, own).Reason))
 	}
 }
 

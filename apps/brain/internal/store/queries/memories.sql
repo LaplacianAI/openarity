@@ -1,6 +1,6 @@
 -- name: InsertMemory :one
 -- said_of_self is one about whoever said it: their account in the chat is let
--- in as created_by.
+-- in as created_by, or was when it was asked for (of_self).
 INSERT INTO memories (
     team_id, scope, agent_id, session_id, user_id, person_id,
     text, always, valid_until, replaces, source, from_run_id, created_by, changed_by, said_of_self
@@ -8,7 +8,8 @@ INSERT INTO memories (
     sqlc.arg(team_id), sqlc.arg(scope), sqlc.narg(agent_id), sqlc.narg(session_id), sqlc.narg(user_id), sqlc.narg(person_id),
     sqlc.arg(text), sqlc.arg(always), sqlc.narg(valid_until), sqlc.narg(replaces),
     sqlc.arg(source), sqlc.narg(from_run_id), sqlc.narg(created_by), sqlc.narg(created_by),
-    EXISTS (SELECT 1 FROM chat_people p JOIN chats c ON c.id = p.chat_id
+    sqlc.arg(of_self)::bool OR EXISTS (
+            SELECT 1 FROM chat_people p JOIN chats c ON c.id = p.chat_id
             JOIN channel_senders cs ON cs.channel_id = c.channel_id AND cs.sender_ref = p.sender_ref
             WHERE p.id = sqlc.narg(person_id)::uuid AND cs.user_id = sqlc.narg(created_by)::uuid)
 )
@@ -153,19 +154,8 @@ WHERE c.team_id = sqlc.arg(team_id) AND c.channel_id = sqlc.arg(channel_id) AND 
 
 -- name: ListAboutMemories :many
 -- What is known of people in the team's chats, newest first: of everyone, or
--- of the one person someone in a chat is, as ListChatPeople has it. With where
--- it is known, who said or wrote it, and the agent and conversation it was
--- learned in.
-WITH one AS (
-    SELECT k.channel_id, q.sender_ref FROM chat_people q JOIN chats k ON k.id = q.chat_id
-    WHERE q.id = sqlc.narg(person_id)::uuid AND k.team_id = sqlc.arg(team_id)::uuid
-), theirs AS (
-    SELECT one.channel_id, one.sender_ref FROM one
-    UNION
-    SELECT o.channel_id, o.sender_ref FROM one
-    JOIN channel_senders s ON s.channel_id = one.channel_id AND s.sender_ref = one.sender_ref
-    JOIN channel_senders o ON o.user_id = s.user_id
-)
+-- of the one person someone in a chat is (same_person). With where it is
+-- known, who said or wrote it, and the agent and conversation it was learned in.
 SELECT sqlc.embed(m), shown.name AS person, p.is_bot, c.id AS chat_id, c.name AS chat,
        ch.id AS channel_id, ch.name AS channel, ch.provider,
        coalesce(account_name(w.name, w.issuer, w.subject), w.email, '')::text AS said_by,
@@ -180,7 +170,8 @@ LEFT JOIN users w ON w.id = m.created_by
 LEFT JOIN runs r ON r.id = m.from_run_id
 CROSS JOIN LATERAL (SELECT chat_name(p.name, p.sender_ref, u.name, u.issuer, u.subject)::text AS name) shown
 WHERE m.team_id = sqlc.arg(team_id) AND m.scope = 'about'
-  AND (sqlc.narg(person_id)::uuid IS NULL OR (c.channel_id, p.sender_ref) IN (SELECT theirs.channel_id, theirs.sender_ref FROM theirs))
+  AND (sqlc.narg(person_id)::uuid IS NULL OR (c.channel_id, p.sender_ref) IN (
+       SELECT s.channel_id, s.sender_ref FROM same_person s WHERE s.person_id = sqlc.narg(person_id)::uuid AND s.team_id = sqlc.arg(team_id)::uuid))
   AND m.status = ANY(sqlc.arg(statuses)::text[])
   AND (sqlc.narg(q)::text IS NULL OR strpos(lower(m.text), lower(sqlc.narg(q)::text)) > 0)
   AND (NOT sqlc.arg(use_cursor)::bool

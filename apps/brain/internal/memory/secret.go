@@ -122,23 +122,52 @@ func unlikeAWord(r rune) bool {
 }
 
 // phone is what a phone number is written as: a plus and its digits, or ten
-// digits or more in groups. notPhone is what has as many digits and says what
-// it is: a date, an id, an amount with its currency, and a number after what it
-// numbers. Digits alone, and a range that reads as two groups of five, are
-// taken for a phone number: a line refused can be put another way, one kept
-// tells everyone in the chat.
+// digits or more in groups. dateOrID, amounts and numbered are what may have as
+// many digits and says what it is: a date or an id, an amount beside its
+// currency, and a ticket's or an invoice's number. The last two take every
+// group of digits there is, so a phone number beside one is never cut short.
+// Digits alone, and a range of plain numbers, are taken for a phone number: a
+// line refused can be put another way, one kept tells everyone in the chat.
 var (
-	phone    = regexp.MustCompile(`\+\d[\d ()./\x{2010}-\x{2015}-]{6,}\d|\(?\b\d{2,5}\)?(?:[ ./\x{2010}-\x{2015}-]?\d{2,5}){2,4}\b`)
-	notPhone = regexp.MustCompile(`(?i)\b\d{4}([-./])\d{1,2}[-./]\d{1,2}\b|\b\d{1,2}[-./]\d{1,2}[-./]\d{4}\b` +
-		`|\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b` +
-		`|` + currency + `\s?` + amount + `|\b` + amount + `\s?` + currency +
-		`|\b(?:ticket|invoice|order|issue|contract|budget code|cost cent(?:re|er))s?\s(?:no\.?\s|number\s|id\s)?#?\d+\b`)
+	phone    = regexp.MustCompile(`\+\d[\d ()./\x{2010}-\x{2015}-]{6,}\d|\(?\b\d{2,5}\)?(?:(?:[ .]| ?[/\x{2010}-\x{2015}-] ?)?\d{2,5}){2,4}\b`)
+	dateOrID = regexp.MustCompile(`(?i)\b(?:` + dated("-") + `|` + dated(`\.`) + `|` + dated("/") + `|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\b`)
+	amounts  = regexp.MustCompile(`(?i)` + currency + `\s?` + digits + `|(?:\+|\b)` + digits + `\s?` + currency)
+	numbered = regexp.MustCompile(`(?i)\b(?:ticket|invoice)s?\s(?:no\.?\s|number\s|id\s)?#?` + digits + `\b`)
+
+	// amount is written as one: nine digits at most unbroken, or in groups of
+	// three, or of two and a last three as lakhs are, and a range of those.
+	amount = regexp.MustCompile(`^(?:\d{1,9}(?:[.,]\d{1,2})?|` + grouped + `(?: ?[\x{2010}-\x{2015}-] ?` + grouped + `)?)$`)
+	oneRun = regexp.MustCompile(`^\D*\d+$`)
 )
 
 const (
 	currency = `(?:[$€£¥₹]|\b(?:EUR|USD|GBP|INR|JPY|CHF|AUD|CAD|SGD|AED|euros?|dollars?|pounds?|rupees?)\b)`
-	amount   = `\d+(?:[ .,]\d+)*`
+	digits   = `\d+(?:(?:[ .,]| ?[/\x{2010}-\x{2015}-] ?)\d+)*`
+	grouped  = `(?:[1-9]\d{0,2}(?:(?: \d{3})+(?:[.,]\d{1,2})?|(?:\.\d{3})+(?:,\d{1,2})?|(?:,\d{3})+(?:\.\d{1,2})?)|[1-9]\d?(?:,\d{2})+,\d{3}(?:\.\d{1,2})?)`
 )
+
+// dated is a date with sep between its parts, its year first or last.
+func dated(sep string) string {
+	const year, part = `(?:19|20)\d\d`, `(?:0?[1-9]|[12]\d|3[01])`
+	return year + sep + part + sep + part + `|` + part + sep + part + sep + year
+}
+
+// unsaid is a text without the numbers that say what they are.
+func unsaid(text string) string {
+	text = dateOrID.ReplaceAllString(text, " ")
+	text = amounts.ReplaceAllStringFunc(text, func(m string) string {
+		if amount.MatchString(strings.TrimFunc(m, func(r rune) bool { return !unicode.IsDigit(r) && r != '+' })) {
+			return " "
+		}
+		return m
+	})
+	return numbered.ReplaceAllStringFunc(text, func(m string) string {
+		if oneRun.MatchString(m) {
+			return " "
+		}
+		return m
+	})
+}
 
 // ScreenAbout is Screen for what is said of someone in a chat, which also
 // holds no way to reach them: nobody approves it, so this is not left to the
@@ -150,7 +179,7 @@ func ScreenAbout(text string, maxChars int, correction bool) error {
 	if names.HoldsEmail(text) {
 		return refuse(Invalid, "it holds an email address, and what is known of someone holds no way to reach them")
 	}
-	for _, m := range phone.FindAllString(notPhone.ReplaceAllString(text, " "), -1) {
+	for _, m := range phone.FindAllString(unsaid(text), -1) {
 		if strings.HasPrefix(m, "+") || digitsIn(m) >= 10 {
 			return refuse(Invalid, "it holds what looks like a phone number, and what is known of someone holds no way to reach them")
 		}

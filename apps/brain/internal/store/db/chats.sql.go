@@ -214,7 +214,7 @@ WHERE ch.id = chats.channel_id AND chats.id = (
     LIMIT 1
     FOR UPDATE OF c SKIP LOCKED)
 RETURNING chats.id, chats.team_id, chats.channel_id, chats.provider_ref, chats.bot_id, ch.provider,
-          (chats.name = '' OR chats.read_at IS NULL OR chats.read_at < now() - interval '12 hours')::bool AS name_due
+          (chats.name_read_at IS NULL OR chats.name_read_at < now() - interval '12 hours')::bool AS name_due
 `
 
 type ClaimChatReadParams struct {
@@ -259,6 +259,7 @@ SET wanted = $1::bool, next_read = now() + make_interval(secs => $2::float8),
     read_at = CASE WHEN $3::bool IS NULL THEN read_at ELSE now() END,
     read_all = coalesce($3::bool, read_all),
     name = coalesce($4::text, name),
+    name_read_at = CASE WHEN $4::text IS NULL THEN name_read_at ELSE now() END,
     missing_scopes = coalesce($5::text[], missing_scopes)
 WHERE id = $6::uuid
 `
@@ -372,16 +373,6 @@ func (q *Queries) LeaveChatPersonUnnamed(ctx context.Context, arg LeaveChatPerso
 }
 
 const listChatPeople = `-- name: ListChatPeople :many
-WITH one AS (
-    SELECT k.channel_id, q.sender_ref FROM chat_people q JOIN chats k ON k.id = q.chat_id
-    WHERE q.id = $2::uuid AND k.team_id = $1::uuid
-), theirs AS (
-    SELECT one.channel_id, one.sender_ref FROM one
-    UNION
-    SELECT o.channel_id, o.sender_ref FROM one
-    JOIN channel_senders s ON s.channel_id = one.channel_id AND s.sender_ref = one.sender_ref
-    JOIN channel_senders o ON o.user_id = s.user_id
-)
 SELECT p.id, cs.user_id, shown.name, lower(shown.name)::text AS sort_name, p.title, p.is_bot, p.wrote_at, (p.left_at IS NOT NULL)::bool AS has_left,
        c.id AS chat_id, c.name AS chat, ch.id AS channel_id, ch.name AS channel, ch.provider,
        (SELECT f.id FROM chats k JOIN chat_people f ON f.chat_id = k.id
@@ -393,24 +384,28 @@ JOIN chat_people p ON p.chat_id = c.id
 LEFT JOIN channel_senders cs ON cs.channel_id = c.channel_id AND cs.sender_ref = p.sender_ref
 LEFT JOIN users u ON u.id = cs.user_id
 CROSS JOIN LATERAL (SELECT chat_name(p.name, p.sender_ref, u.name, u.issuer, u.subject)::text AS name) shown
-WHERE c.team_id = $1::uuid AND shown.name <> ''
+WHERE ch.team_id = $1::uuid AND c.team_id = ch.team_id AND shown.name <> ''
   AND NOT EXISTS (SELECT 1 FROM bots b WHERE b.channel_id = c.channel_id
                                          AND lower(b.bot_ref) IN (lower(p.sender_ref), lower(p.mention_ref)))
-  AND ($2::uuid IS NULL OR (c.channel_id, p.sender_ref) IN (SELECT theirs.channel_id, theirs.sender_ref FROM theirs))
+  AND ($2::uuid IS NULL OR (c.channel_id, p.sender_ref) IN (
+       SELECT s.channel_id, s.sender_ref FROM same_person s WHERE s.person_id = $2::uuid AND s.team_id = $1::uuid))
   -- The name shown is one of the two, and working out which is the slow part.
   AND ($3::text = '' OR strpos(lower(p.name), lower($3::text)) > 0
        OR strpos(lower(u.name), lower($3::text)) > 0)
   AND ($3::text = '' OR strpos(lower(shown.name), lower($3::text)) > 0)
-  AND (NOT $4::bool
-       OR (lower(shown.name), p.id) > ($5::text, $6::uuid))
+  AND ($4::text = '' OR lower($4::text) IN (lower(p.name), lower(u.name)))
+  AND ($4::text = '' OR lower(shown.name) = lower($4::text))
+  AND (NOT $5::bool
+       OR (lower(shown.name), p.id) > ($6::text, $7::uuid))
 ORDER BY lower(shown.name), p.id
-LIMIT $7
+LIMIT $8
 `
 
 type ListChatPeopleParams struct {
 	TeamID    uuid.UUID
 	PersonID  *uuid.UUID
 	Q         string
+	Called    string
 	UseCursor bool
 	AfterName string
 	AfterID   uuid.UUID
@@ -435,16 +430,17 @@ type ListChatPeopleRow struct {
 }
 
 // Those in the team's chats, one row a chat they are in, by name: of all, or
-// of the one person someone in a chat is (their account in each chat of its
-// channel, and the other accounts let in as the same user). Only those with a
-// name, and never the channel's own bots. first_id is the same on every row of
-// one account, to tell two people of one name apart without saying what their
-// account is: on WhatsApp it can be a phone number.
+// of the one person someone in a chat is (same_person), or called one name in
+// any case. Only those with a name, and never the channel's own bots. first_id
+// is the same on every row of one account, to tell two people of one name apart
+// without saying what their account is: on WhatsApp it can be a phone number.
+// The channel's team is its chats', and has the index.
 func (q *Queries) ListChatPeople(ctx context.Context, arg ListChatPeopleParams) ([]ListChatPeopleRow, error) {
 	rows, err := q.db.Query(ctx, listChatPeople,
 		arg.TeamID,
 		arg.PersonID,
 		arg.Q,
+		arg.Called,
 		arg.UseCursor,
 		arg.AfterName,
 		arg.AfterID,

@@ -6,11 +6,12 @@ import (
 	"github.com/google/uuid"
 )
 
-// 20261231095700_chat_names.sql, 20261231095800_said_of_self.sql, and before
-// both.
+// 20261231095700_chat_names.sql, 20261231095800_said_of_self.sql,
+// 20261231096000_validate_chat_names.sql, and before them.
 const (
 	chatNames       = 20261231095700
 	saidOfSelf      = 20261231095800
+	namesValidated  = 20261231096000
 	beforeChatNames = 20261231095600
 )
 
@@ -53,6 +54,15 @@ func TestChatNamesAndOwnWordsGoUpAndDown(t *testing.T) {
 		}
 		if got := scalar[string](t, s, `SELECT string_agg(text, ',') FROM memories WHERE said_of_self`); got != "his own" {
 			t.Errorf("marked as someone's own: %q", got)
+		}
+		if _, err := p.UpTo(t.Context(), namesValidated); err != nil {
+			t.Fatalf("up: %v", err)
+		}
+		if got := scalar[int64](t, s, `SELECT count(*) FROM pg_constraint WHERE conname = 'chats_name_bounded' AND convalidated`); got != 1 {
+			t.Error("the names' bound is not validated")
+		}
+		if got := scalar[int64](t, s, `SELECT count(*) FROM same_person WHERE person_id = $1`, person); got != 2 {
+			t.Errorf("%d accounts of one person, want theirs, as itself and by who it is let in as", got)
 		}
 		if _, err := p.DownTo(t.Context(), beforeChatNames); err != nil {
 			t.Fatalf("down: %v", err)

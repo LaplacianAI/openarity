@@ -190,7 +190,9 @@ know whom to ask.
   themselves reads "(they say)" in the list, as nobody else stands by it.
 - **It gives no rights.** "Raj approves payouts" lets Raj approve nothing.
 - **What happened once, health, family, pay, opinions of someone and ways to reach
-  them are refused.** An email address and a phone number the brain refuses itself.
+  them are refused.** An email address and a phone number the brain refuses itself. Ten digits or
+  more are taken for a phone number, unless they are a date, an amount written with
+  its currency and in groups of three, or the number of a ticket or an invoice.
   The rest is the sorting model's judgement, which can be wrong, so look at what is
   kept: `oa memory list <team> --about Raj` lists it with who said it and where,
   and `GET /teams/{id}/memories?scope=about` everyone's.

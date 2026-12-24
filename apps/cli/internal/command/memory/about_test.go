@@ -3,6 +3,7 @@ package memory
 import (
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -35,16 +36,21 @@ func entry(person, account, name, chatID, chat string, more map[string]any) map[
 	return e
 }
 
-func inChats(t *testing.T, entries ...map[string]any) map[string]clitest.Reply {
-	t.Helper()
-	if entries == nil {
-		entries = []map[string]any{}
-	}
-	body, err := json.Marshal(map[string]any{"items": entries})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return map[string]clitest.Reply{"GET /teams/{id}/chats/people": {Status: http.StatusOK, Body: string(body)}}
+// inChats answers as the brain does: those called name, or whose name holds q,
+// in any case, else everyone.
+func inChats(entries ...map[string]any) map[string]clitest.Reply {
+	return map[string]clitest.Reply{"GET /teams/{id}/chats/people": {Status: http.StatusOK, ByQuery: func(ask url.Values) string {
+		found := []map[string]any{}
+		for _, e := range entries {
+			name, _ := e["name"].(string)
+			if ask.Has("name") && !strings.EqualFold(name, ask.Get("name")) || !strings.Contains(strings.ToLower(name), strings.ToLower(ask.Get("q"))) {
+				continue
+			}
+			found = append(found, e)
+		}
+		body, _ := json.Marshal(map[string]any{"items": found})
+		return string(body)
+	}}}
 }
 
 func inFinance(more map[string]any) map[string]any {
@@ -58,7 +64,7 @@ func inSales(more map[string]any) map[string]any {
 // What is known of someone is listed with where it is used and whose word it
 // is, by a name in any case.
 func TestListAboutSomeone(t *testing.T) {
-	r := inChats(t, inFinance(nil), inSales(nil), entry(sessionID, sessionID, "Raju", salesID, "#sales", nil))
+	r := inChats(inFinance(nil), inSales(nil), entry(sessionID, sessionID, "Raju", salesID, "#sales", nil))
 	about := func(more string) string {
 		return `{"id":"` + memoryID + `","scope":"about","text":"approves payouts","always":false,"ended":false,"status":"active","source":"run",
 			"created_at":"2026-12-05T10:00:00Z","changed_at":"2026-12-05T10:00:00Z","about":{"person":"Raj","bot":false,"chat_id":"` + financeID + `",
@@ -74,8 +80,8 @@ func TestListAboutSomeone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if q := query(t, script, http.MethodGet, peoplePath); q.Get("q") != "raj" || q.Get("person") != "" {
-		t.Errorf("looked up %v, want the name without its @", q)
+	if q := query(t, script, http.MethodGet, peoplePath); q.Get("name") != "@raj" || q.Has("person") || q.Has("q") {
+		t.Errorf("looked up %v first, want the name as it was given", q)
 	}
 	if q := query(t, script, http.MethodGet, teamPath); q.Get("scope") != "about" || q.Get("about") != rajFinance {
 		t.Errorf("list asked %v, want what is known of Raj", q)
@@ -107,7 +113,7 @@ func TestAddAboutSomeoneIsForOneChat(t *testing.T) {
 		"let in on two sides": {[]map[string]any{inFinance(map[string]any{"user_id": rajUser}), entry(rajSales, rajSales, "Raj", salesID, "Family", map[string]any{"user_id": rajUser})}, []string{"--chat", "family"}, rajSales, "Family"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			script := clitest.Routes(t, routes(inChats(t, c.in...)))
+			script := clitest.Routes(t, routes(inChats(c.in...)))
 			out, err := clitest.Execute(t, commands, append([]string{"memory", "add", "acme", "--about", "Raj", "back on 4 January", "--until", "2027-01-04"}, c.args...)...)
 			if err != nil {
 				t.Fatal(err)
@@ -148,6 +154,11 @@ func TestAboutAsksRatherThanPicks(t *testing.T) {
 			[]string{"add", "acme", "--about", "Raj", "--chat", "finance", "x"},
 			[]string{"2 chats called", "--chat " + financeID + "   #finance in Acme Slack", "--chat " + salesID + "   #Finance in Beta Slack"},
 		},
+		"in two, one name with a hash": {
+			[]map[string]any{inFinance(nil), inSales(map[string]any{"chat": "Finance", "channel": "Beta Slack"})},
+			[]string{"add", "acme", "--about", "Raj", "x"},
+			[]string{"--chat " + financeID + "   #finance in Acme Slack", "--chat " + salesID + "   Finance in Beta Slack"},
+		},
 		"in one with no name": {
 			[]map[string]any{inFinance(nil), inSales(map[string]any{"chat": nil})},
 			[]string{"add", "acme", "--about", "Raj", "x"},
@@ -172,7 +183,7 @@ func TestAboutAsksRatherThanPicks(t *testing.T) {
 		"nobody's id": {nil, []string{"list", "acme", "--about", rajUser}, []string{"has that id"}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			script := clitest.Routes(t, routes(inChats(t, c.in...)))
+			script := clitest.Routes(t, routes(inChats(c.in...)))
 			_, err := clitest.Execute(t, commands, append([]string{"memory"}, c.args...)...)
 			for _, w := range c.want {
 				if err == nil || !strings.Contains(err.Error(), w) {
@@ -189,12 +200,27 @@ func TestAboutAsksRatherThanPicks(t *testing.T) {
 
 // An id is looked up as one, so a name that asked for ids can be answered.
 func TestAboutTakesAnID(t *testing.T) {
-	script := clitest.Routes(t, routes(inChats(t, inFinance(nil))))
+	script := clitest.Routes(t, routes(inChats(inFinance(nil))))
 	if _, err := clitest.Execute(t, commands, "memory", "list", "acme", "--about", rajFinance); err != nil {
 		t.Fatal(err)
 	}
 	if q := query(t, script, http.MethodGet, peoplePath); q.Get("person") != rajFinance || q.Get("q") != "" {
 		t.Errorf("looked up %v, want the one person", q)
+	}
+}
+
+// A name that begins with an "@" is found by it, before one without; and the
+// whole of a name is asked for, so a short one many names hold is found.
+func TestAboutTakesANameAsItIsWritten(t *testing.T) {
+	at := entry(rajSales, rajSales, "@raj", salesID, "#sales", nil)
+	for ref, want := range map[string]string{"@raj": rajSales, "raj": rajFinance, "@RAJ": rajSales, "RAJ": rajFinance} {
+		script := clitest.Routes(t, routes(inChats(inFinance(nil), at, entry(sessionID, sessionID, "Rajesh", salesID, "#sales", nil))))
+		if _, err := clitest.Execute(t, commands, "memory", "list", "acme", "--about", ref); err != nil {
+			t.Fatal(err)
+		}
+		if q := query(t, script, http.MethodGet, teamPath); q.Get("about") != want {
+			t.Errorf("--about %q lists what is known of %s, want %s", ref, q.Get("about"), want)
+		}
 	}
 }
 
@@ -206,11 +232,12 @@ func TestAboutIsRefusedBeforeAnythingIsAsked(t *testing.T) {
 		"no one, in a list":  {[]string{"list", "acme", "--about", " "}, "--about names someone"},
 		"no one, in an add":  {[]string{"add", "acme", "--about", "", "x"}, "--about names someone"},
 		"a chat of nobody's": {[]string{"add", "acme", "--chat", "#finance", "x"}, "goes with --about"},
+		"a chat of no name":  {[]string{"add", "acme", "--about", "Raj", "--chat", " ", "x"}, "--chat names one"},
 		"always":             {[]string{"add", "acme", "--about", "Raj", "x", "--always"}, "takes no --always"},
 		"with an agent":      {[]string{"list", "acme", "--about", "Raj", "--agent", "deployer"}, "none of the others can be"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			script := clitest.Routes(t, routes(inChats(t, inFinance(nil))))
+			script := clitest.Routes(t, routes(inChats(inFinance(nil))))
 			_, err := clitest.Execute(t, commands, append([]string{"memory"}, c.args...)...)
 			if err == nil || !strings.Contains(err.Error(), c.want) {
 				t.Errorf("err = %v, want %q", err, c.want)

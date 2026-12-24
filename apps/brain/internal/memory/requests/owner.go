@@ -92,7 +92,8 @@ type aboutReads interface {
 	GetAboutPerson(ctx context.Context, arg db.GetAboutPersonParams) (db.GetAboutPersonRow, error)
 }
 
-// personOf is whom a request is about; found is false once they are gone.
+// personOf is whom a request is about; found is false once they are gone. An
+// account let go since it was asked is still who it was then.
 func personOf(ctx context.Context, r aboutReads, req db.MemoryRequest) (p db.GetAboutPersonRow, found bool, err error) {
 	p, err = r.GetAboutPerson(ctx, db.GetAboutPersonParams{ID: *req.PersonID, TeamID: req.TeamID})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -100,6 +101,9 @@ func personOf(ctx context.Context, r aboutReads, req db.MemoryRequest) (p db.Get
 	}
 	if err != nil {
 		return p, false, fmt.Errorf("reading who the request is about: %w", err)
+	}
+	if p.UserID == nil {
+		p.UserID = req.PersonUserID
 	}
 	return p, true, nil
 }

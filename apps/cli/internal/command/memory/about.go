@@ -15,11 +15,13 @@ import (
 	"github.com/LaplacianAI/openarity/apps/cli/internal/output/printer"
 )
 
-// peoplePageSize and maxPeoplePages bound looking someone up by name.
+// peoplePageSize and maxPeoplePages bound looking someone up.
 const (
 	peoplePageSize = 100
 	maxPeoplePages = 20
 )
+
+var errNoOne = errors.New("--about names someone in one of the team's chats, by name or id")
 
 // someone is one person in the team's chats, by one entry for each chat.
 type someone []client.ChatPerson
@@ -34,15 +36,16 @@ func key(p client.ChatPerson) uuid.UUID {
 }
 
 // whoIs is the one person --about names, by name or by an id this command or
-// a list of people gave. A name is the whole of it, in any case. Two people of
-// one name are told apart by id, never by their account, which on WhatsApp can
-// be a phone number.
+// a list of people gave. A name is the whole of it, in any case, with or
+// without an "@" before it. Two people of one name are told apart by id, never
+// by their account, which on WhatsApp can be a phone number.
 func whoIs(ctx context.Context, api *client.ClientWithResponses, team uuid.UUID, ref string) (someone, error) {
-	ref = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(ref), "@"))
-	if ref == "" {
-		return nil, errors.New("--about names someone in one of the team's chats, by name or id")
+	ref = strings.TrimSpace(ref)
+	bare := strings.TrimSpace(strings.TrimPrefix(ref, "@"))
+	if bare == "" {
+		return nil, errNoOne
 	}
-	if id, err := uuid.Parse(ref); err == nil {
+	if id, err := uuid.Parse(bare); err == nil {
 		all, err := peopleInChats(ctx, api, team, client.ListChatPeopleParams{Person: &id})
 		if err == nil && len(all) == 0 {
 			err = errors.New("no one in the team's chats has that id")
@@ -50,22 +53,42 @@ func whoIs(ctx context.Context, api *client.ClientWithResponses, team uuid.UUID,
 		return all, err
 	}
 
-	like, err := peopleInChats(ctx, api, team, client.ListChatPeopleParams{Q: &ref})
+	// A name may itself begin with an "@".
+	for _, name := range slices.Compact([]string{ref, bare}) {
+		named, err := peopleInChats(ctx, api, team, client.ListChatPeopleParams{Name: &name})
+		if err != nil {
+			return nil, err
+		}
+		switch people := apart(named); len(people) {
+		case 0:
+		case 1:
+			return people[0], nil
+		default:
+			return nil, fmt.Errorf("%d people are called %s; say which by id:\n%s", len(people), cli.Line(named[0].Name), choices(people))
+		}
+	}
+	limit := int32(peoplePageSize)
+	like, err := chatPeoplePage(ctx, api, team, client.ListChatPeopleParams{Q: &bare, Limit: &limit})
 	if err != nil {
 		return nil, err
 	}
-	named := slices.DeleteFunc(slices.Clone(like), func(p client.ChatPerson) bool { return !strings.EqualFold(p.Name, ref) })
-	switch people := apart(named); len(people) {
-	case 0:
-		if near := apart(like); len(near) > 0 {
-			return nil, fmt.Errorf("no one in the team's chats is called %q; say which by id:\n%s", ref, choices(near))
-		}
-		return nil, fmt.Errorf("no one in the team's chats is called %q: someone is known once they write in a chat an agent works in", ref)
-	case 1:
-		return people[0], nil
-	default:
-		return nil, fmt.Errorf("%d people are called %s; say which by id:\n%s", len(people), cli.Line(named[0].Name), choices(people))
+	near := apart(like.Items)
+	if len(near) == 0 {
+		return nil, fmt.Errorf("no one in the team's chats is called %q: someone is known once they write in a chat an agent works in", bare)
 	}
+	more := ""
+	if like.NextCursor != nil {
+		more = "\n  and more: give more of the name"
+	}
+	return nil, fmt.Errorf("no one in the team's chats is called %q; say which by id:\n%s%s", bare, choices(near), more)
+}
+
+func chatPeoplePage(ctx context.Context, api *client.ClientWithResponses, team uuid.UUID, ask client.ListChatPeopleParams) (*client.ChatPersonPage, error) {
+	page, err := cli.Result(api.ListChatPeopleWithResponse(ctx, team, &ask))
+	if err != nil {
+		return nil, cli.Needs(fmt.Errorf("look up who is in the team's chats: %w", err), "session:read_all")
+	}
+	return page, nil
 }
 
 // peopleInChats reads every page of a list of who is in the team's chats.
@@ -74,9 +97,9 @@ func peopleInChats(ctx context.Context, api *client.ClientWithResponses, team uu
 	ask.Limit = &limit
 	var all []client.ChatPerson
 	for range maxPeoplePages {
-		page, err := cli.Result(api.ListChatPeopleWithResponse(ctx, team, &ask))
+		page, err := chatPeoplePage(ctx, api, team, ask)
 		if err != nil {
-			return nil, cli.Needs(fmt.Errorf("look up who is in the team's chats: %w", err), "session:read_all")
+			return nil, err
 		}
 		all = append(all, page.Items...)
 		if page.NextCursor == nil {
@@ -84,7 +107,7 @@ func peopleInChats(ctx context.Context, api *client.ClientWithResponses, team uu
 		}
 		ask.Cursor = page.NextCursor
 	}
-	return nil, errors.New("too many people have a name like that: give more of it")
+	return nil, errors.New("too many people have that name: say which by id")
 }
 
 // apart is entries as the people they are, in the order they came.
@@ -148,7 +171,7 @@ func (s someone) in(chat string) (client.ChatPerson, error) {
 	}
 	id, _ := uuid.Parse(chat)
 	is := func(p client.ChatPerson) bool {
-		return p.ChatID == id || p.Chat != nil && strings.EqualFold(strings.TrimPrefix(*p.Chat, "#"), strings.TrimPrefix(chat, "#"))
+		return p.ChatID == id || p.Chat != nil && chatKey(*p.Chat) == chatKey(chat)
 	}
 	found := slices.DeleteFunc(slices.Clone(here), func(p client.ChatPerson) bool { return !is(p) })
 	switch len(found) {
@@ -161,19 +184,23 @@ func (s someone) in(chat string) (client.ChatPerson, error) {
 	}
 }
 
+// chatKey is what --chat finds a chat's name by: in any case, with or without
+// its "#".
+func chatKey(name string) string { return strings.ToLower(strings.TrimPrefix(name, "#")) }
+
 // chats is a line for each chat, with what --chat takes for it: its name, or
 // its id where it has none or shares it.
 func chats(in []client.ChatPerson) string {
 	named := map[string]int{}
 	for _, p := range in {
 		if p.Chat != nil {
-			named[strings.ToLower(*p.Chat)]++
+			named[chatKey(*p.Chat)]++
 		}
 	}
 	lines := make([]string, len(in))
 	for i, p := range in {
 		line := "  --chat " + p.ChatID.String() + "   " + chatName(p)
-		if p.Chat != nil && named[strings.ToLower(*p.Chat)] == 1 {
+		if p.Chat != nil && named[chatKey(*p.Chat)] == 1 {
 			line = "  --chat " + cli.ShellWord(*p.Chat)
 		} else if p.Chat != nil {
 			line += " in " + cli.Line(p.Channel)

@@ -160,6 +160,13 @@ func TestNoWayToReachSomeonePasses(t *testing.T) {
 		"pays 50 € to 98765 43210": false, "away 24.12.2026, then 98765 43210": false,
 		"raj@acme.test": false, "call +49 170 1234567": false, "call +1 (415) 555-0100": false, "call 98765 43210": false,
 		"call 9876543210": false, "call (415) 555-0100": false, "call 415.555.0100": false,
+		// A number beside a currency, or after what is numbered, is still one.
+		"call 0612.34.56.78": false, "call 0612.11.12.13": false, "€ 98765 43210": false, "€ 98765-43210": false, "98765 - 43210 €": false, "call +33 612 345 678 €": false,
+		"EUR 500 9876543210": false, "100 € 98765 43210 €": false, "call 9876543210 dollars": false, "0 612 345 678 900 €": false, "98.765.432.10 €": false,
+		"order 9876543210": false, "for any issue 9876543210": false, "contract 98765 43210": false, "ticket 98765 43210": false, "invoice 12 9876543210": false,
+		"call 020 - 7946 0958": false, "call (040) - 12345678": false,
+		"owns order 4521": true, "approves up to € 1,234.56": true, "approves 50.000-100.000 €": true, "approves € 50 000 \u2013 100 000": true,
+		"ticket 4521 2026-12-24": true, "away 12/24/2026 10:30": true, "works 9 - 17, Mon - Fri": true, "approves up to 500000000 €": true,
 	} {
 		err := ScreenAbout(text, 500, text == "")
 		if ok != (err == nil) {
