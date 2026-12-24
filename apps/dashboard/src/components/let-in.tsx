@@ -107,10 +107,15 @@ function speaksAs(s: ApprovedSender, members: Members): string {
   if (s.channel_user && s.name) return s.name;
   // Until the members are read, nobody is called gone; if they can't be,
   // whom a sender speaks as is not known, which the page says above.
-  if (members.known === "unread" || members.known === "off") return s.name || "Not known";
+  if (members.known === "unread" || members.known === "off") return unmatched(s, "Not known");
   if (members.known === "reading") return "…";
   const m = members.items.find((x) => x.user_id === s.user_id);
-  return m ? memberAccount(m) : s.name || "Someone no longer in the team";
+  return m ? memberAccount(m) : unmatched(s, "Someone no longer in the team");
+}
+
+/** A member whose account is not at hand: the name alone could be anyone's, so it says so. */
+function unmatched(s: ApprovedSender, nameless: string): string {
+  return s.name ? `${s.name} (account not shown)` : nameless;
 }
 
 /** Who is let in on one channel, as whom, with the way to change that or stop it. */

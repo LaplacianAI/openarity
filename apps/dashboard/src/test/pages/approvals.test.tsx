@@ -381,6 +381,26 @@ it.each([
   expect(within(dialog).getByRole("combobox", { name: "Speaks as" })).toHaveTextContent(shown);
 });
 
+// The members are read a page at a time, so one may be missing from what is
+// known: their name alone could be anyone's.
+it("says when a member's account is not at hand", async () => {
+  brain({
+    ...team(["channel:read", "sender:approve"]),
+    ...queue,
+    ...letIn,
+    "GET /teams/{id}/channels/{cid}/senders": {
+      body: {
+        items: [
+          { sender_ref: "U09XYZ", user_id: "u-far", name: "Priya Nair", created_at: ago(HOUR) },
+        ],
+      },
+    },
+  });
+  at("/ui/approvals?show=let-in");
+  const sales = await screen.findByRole("region", { name: "sales" });
+  expect(await within(sales).findByText("Priya Nair (account not shown)")).toBeInTheDocument();
+});
+
 it("keeps the chosen list in the URL", async () => {
   brain({ ...team(["channel:read", "sender:approve"]), ...queue, ...letIn });
   const router = at();

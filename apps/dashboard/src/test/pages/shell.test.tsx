@@ -476,7 +476,7 @@ describe("the reader's own name", () => {
     const { box } = await dialogFrom("Set your name");
     const send = held();
     await userEvent.type(box, "Ann{Enter}");
-    await waitFor(() => expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled());
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull());
     await userEvent.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     send();
@@ -485,16 +485,26 @@ describe("the reader's own name", () => {
 
   it("leaves a dialog opened again alone when the first name arrives", async () => {
     const said = vi.spyOn(toast, "success");
-    as(ann, { body: { ...lee, name_chosen: true } });
+    const seen = as(ann, { body: { ...lee, name_chosen: true } });
     const { box } = await dialogFrom("Set your name");
     const send = held();
     await userEvent.type(box, "Ann Lee{Enter}");
     await userEvent.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    await dialogFrom("Set your name");
+    const again = await dialogFrom("Set your name");
+    // Nothing typed here: the box follows the name as it lands, and Enter sends
+    // nothing. Nor does an edit made before it does.
+    await userEvent.type(again.box, "x{Enter}{Backspace}");
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    await userEvent.keyboard("{Escape}");
+    const third = await dialogFrom("Set your name");
     send();
     await waitFor(() => expect(said).toHaveBeenCalledWith("You are Ann Lee now"));
-    expect(screen.getByRole("dialog", { name: "Your name" })).toBeInTheDocument();
+    expect(third.dialog).toBeInTheDocument();
+    await waitFor(() => expect(third.box).toHaveValue("Ann Lee"));
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    await userEvent.type(third.box, "{Enter}");
+    expect(patched(seen)).toEqual([{ name: "Ann Lee" }]);
   });
 
   it("keeps what was typed when the window crosses a phone's width", async () => {

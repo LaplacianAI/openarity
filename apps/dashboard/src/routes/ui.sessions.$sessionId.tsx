@@ -48,7 +48,7 @@ import { useFollowEnd } from "@/lib/follow-end";
 import { fileSize } from "@/lib/format";
 import { useFoundApp } from "@/lib/found";
 import { useMediaQuery } from "@/lib/media";
-import { memberAccount } from "@/lib/members";
+import { memberAccount, memberAuthor } from "@/lib/members";
 import { atRest, type Conversation as Folded, handoverSignal } from "@/lib/session-stream";
 import { sessionName } from "@/lib/sessions";
 import {
@@ -411,8 +411,14 @@ function Conversation({
     queryFn: () => listMembers(teamId),
     retry: false,
   });
+  const memberOf = (userId: string) => members.data?.items.find((x) => x.user_id === userId);
   const nameOf = (userId: string) => {
-    const m = members.data?.items.find((x) => x.user_id === userId);
+    const m = memberOf(userId);
+    return m ? memberAuthor(m) : null;
+  };
+  // Who approved a tool: by their account, as a name is anyone's to choose.
+  const accountOf = (userId: string) => {
+    const m = memberOf(userId);
     return m ? memberAccount(m) : null;
   };
   const me = useMe();
@@ -528,7 +534,7 @@ function Conversation({
               conversation={c}
               sessionId={sessionId}
               rows={runs.data?.pages.flatMap((p) => p.items)}
-              people={{ nameOf, me }}
+              people={{ nameOf, accountOf, me }}
               surfaces={surfaces}
               apps={apps}
               found={found}

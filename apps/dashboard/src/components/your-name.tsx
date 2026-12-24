@@ -1,5 +1,5 @@
 /** The dialog a person sets their own name in, opened from the account menu. */
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
 import { type RefObject, useEffect, useId, useRef, useState } from "react";
 import { toast } from "sonner";
 
@@ -52,12 +52,19 @@ export function YourName({
   );
 }
 
-/** The form alone: mounted as the dialog opens, so it starts from the name as it is then. */
+/** One name is set at a time, whichever dialog sent it: closed, its save goes on. */
+const SETTING = ["whoami", "name"];
+
+/** The form alone: mounted as the dialog opens, so it holds no edit from before. */
 function NameForm({ onClose }: { onClose: () => void }) {
   const qc = useQueryClient();
   const me = useWhoami();
   const current = me.name ?? "";
-  const [name, setName] = useState(current);
+  // Only what was typed: until then the box follows the name, which a save from
+  // before the dialog was opened again may still change.
+  const [edited, setEdited] = useState<string | null>(null);
+  const name = edited ?? current;
+  const setting = useIsMutating({ mutationKey: SETTING }) > 0;
   const [problem, setProblem] = useState<string | null>(null);
   const id = useId();
   // Closed while the name is on its way, a refusal is said in a toast instead.
@@ -69,6 +76,7 @@ function NameForm({ onClose }: { onClose: () => void }) {
     };
   }, []);
   const save = useMutation({
+    mutationKey: SETTING,
     // Emptied, it goes back to the sign-in's.
     mutationFn: (next: string) => updateWhoami(next || null),
     onSuccess: (now) => {
@@ -90,14 +98,14 @@ function NameForm({ onClose }: { onClose: () => void }) {
   const typed = name.trim();
   const long = [...typed].length;
   // Emptying it says something only of a name one chose.
-  const canSave = typed !== current && (typed !== "" || me.nameChosen);
+  const canSave = !setting && typed !== current && (typed !== "" || me.nameChosen);
   return (
     <form
       noValidate
       className="space-y-4"
       onSubmit={(e) => {
         e.preventDefault();
-        if (!canSave || save.isPending) return;
+        if (!canSave) return;
         const why = ownNameProblem(typed);
         setProblem(why);
         if (!why) save.mutate(typed);
@@ -115,7 +123,7 @@ function NameForm({ onClose }: { onClose: () => void }) {
           value={name}
           autoComplete="name"
           onChange={(e) => {
-            setName(e.target.value);
+            setEdited(e.target.value);
             setProblem(null);
           }}
         />
@@ -125,8 +133,9 @@ function NameForm({ onClose }: { onClose: () => void }) {
         {problem}
       </p>
       <DialogFooter>
-        <Button type="button" variant="outline" disabled={save.isPending} onClick={onClose}>
-          Cancel
+        {/* Once it is on its way there is nothing to cancel, only to leave. */}
+        <Button type="button" variant="outline" onClick={onClose}>
+          {save.isPending ? "Close" : "Cancel"}
         </Button>
         <Button type="submit" disabled={!canSave} loading={save.isPending}>
           Save

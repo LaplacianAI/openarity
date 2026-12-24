@@ -25,11 +25,16 @@ export function memberInFull(m: Named): string {
   return m.name && m.email ? `${m.name} (${m.email})` : memberAccount(m);
 }
 
+/** Who wrote a message, where nothing is given or taken: an id only when there is no more. */
+export function memberAuthor(m: Named): string {
+  return m.email || memberName(m);
+}
+
 /** An email address, wherever in a name it is: names.HoldsEmail in the brain. */
 const EMAIL = /[^ @]@[^ @]+\.[^ @]/;
 
-/** Anything of a name that shows: not a space, nor what draws nothing. */
-const SHOWS = /[^\s\p{Default_Ignorable_Code_Point}\p{Cf}]/u;
+/** Anything of a name that shows: not a space, nor what draws nothing, a blank Braille cell among it. */
+const SHOWS = /[^\s\p{Default_Ignorable_Code_Point}\p{Cf}\u2800]/u;
 
 /** The longest name, in characters: names.PersonMax in the brain. */
 export const NAME_MAX = 64;

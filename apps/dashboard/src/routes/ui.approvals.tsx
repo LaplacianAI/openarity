@@ -277,7 +277,7 @@ function BindTo({
     <div className="flex flex-wrap items-center justify-end gap-1.5 stacked:justify-start">
       <Select value={userId} onValueChange={setPicked}>
         <SelectTrigger
-          className="h-8 w-48 text-xs stacked:h-10"
+          className="h-8 w-64 text-xs stacked:h-10 stacked:w-full"
           aria-label="Bind this sender to"
           aria-describedby={asked && !userId ? noteId : undefined}
         >

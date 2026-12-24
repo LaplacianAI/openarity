@@ -71,8 +71,10 @@ const ANSWER_FOLD = 1200;
 const ARGS_MAX = 80;
 
 export type People = {
-  /** A member's account (memberAccount), by user id; null for someone unknown. */
+  /** Who a member is as an author (memberAuthor), by user id; null for someone unknown. */
   nameOf: (userId: string) => string | null;
+  /** The same by their account (memberAccount), for who approved something. */
+  accountOf: (userId: string) => string | null;
   /** The signed-in user, whose messages read as "you". */
   me: string | null;
 };
@@ -659,7 +661,7 @@ function RunTurnView({
                   teamId={teamId}
                   request={fromStream(r)}
                   fetchFull
-                  nameOf={(u) => (people.me === u ? "you" : people.nameOf(u))}
+                  nameOf={(u) => (people.me === u ? "you" : people.accountOf(u))}
                 />
               </li>
             ) : null;
