@@ -1,6 +1,6 @@
 /** The dialog a person sets their own name in, opened from the account menu. */
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { type RefObject, useId, useState } from "react";
+import { type RefObject, useEffect, useId, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { updateWhoami } from "@/api";
@@ -17,7 +17,7 @@ import {
 } from "@/components/ui/dialog";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { ownNameProblem } from "@/lib/members";
+import { NAME_MAX, ownNameProblem } from "@/lib/members";
 
 export function YourName({
   open,
@@ -29,15 +29,9 @@ export function YourName({
   /** What opened the menu this came from: focus goes back there. */
   opener: RefObject<HTMLElement | null>;
 }) {
-  const [saving, setSaving] = useState(false);
+  const me = useWhoami();
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(o) => {
-        // Held while the name is on its way.
-        if (!saving) onOpenChange(o);
-      }}
-    >
+    <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         className="sm:max-w-md"
         onCloseAutoFocus={(e) => {
@@ -49,46 +43,52 @@ export function YourName({
           <DialogTitle>Your name</DialogTitle>
           <DialogDescription>
             What agents call you where a chat app does not give your name. Your teams see it beside
-            your email.
+            your {me.email ? "email" : "sign-in id"}.
           </DialogDescription>
         </DialogHeader>
-        <NameForm onSaving={setSaving} onClose={() => onOpenChange(false)} />
+        <NameForm onClose={() => onOpenChange(false)} />
       </DialogContent>
     </Dialog>
   );
 }
 
 /** The form alone: mounted as the dialog opens, so it starts from the name as it is then. */
-function NameForm({
-  onSaving,
-  onClose,
-}: {
-  onSaving: (saving: boolean) => void;
-  onClose: () => void;
-}) {
+function NameForm({ onClose }: { onClose: () => void }) {
   const qc = useQueryClient();
   const me = useWhoami();
   const current = me.name ?? "";
   const [name, setName] = useState(current);
   const [problem, setProblem] = useState<string | null>(null);
   const id = useId();
+  // Closed while the name is on its way, a refusal is said in a toast instead.
+  const shown = useRef(false);
+  useEffect(() => {
+    shown.current = true;
+    return () => {
+      shown.current = false;
+    };
+  }, []);
   const save = useMutation({
     // Emptied, it goes back to the sign-in's.
     mutationFn: (next: string) => updateWhoami(next || null),
-    onMutate: () => onSaving(true),
-    onSettled: () => onSaving(false),
     onSuccess: (now) => {
       qc.setQueryData(["whoami"], now);
       // Every team's lists name them.
       void qc.invalidateQueries({ queryKey: ["members"] });
       void qc.invalidateQueries({ queryKey: ["people"] });
+      void qc.invalidateQueries({ queryKey: ["approved"] });
       toast.success(saidOf(now));
-      onClose();
+      if (shown.current) onClose();
     },
-    onError: (err: Error) => setProblem(sentence(err.message)),
+    onError: (err: Error) => {
+      const why = sentence(err.message);
+      if (shown.current) setProblem(why);
+      else toast.error(`Your name was not saved. ${why}`);
+    },
   });
 
   const typed = name.trim();
+  const long = [...typed].length;
   // Emptying it says something only of a name one chose.
   const canSave = typed !== current && (typed !== "" || me.nameChosen);
   return (
@@ -108,6 +108,7 @@ function NameForm({
         htmlFor={id}
         hint={problem ? null : hintOf(me.name !== null, me.nameChosen)}
         error={problem}
+        limit={long > NAME_MAX - 14 ? `${long} of ${NAME_MAX}` : null}
       >
         <Input
           id={id}
@@ -119,6 +120,10 @@ function NameForm({
           }}
         />
       </Field>
+      {/* The box keeps focus as it is refused, so why is read out from here. */}
+      <p role="status" className="sr-only">
+        {problem}
+      </p>
       <DialogFooter>
         <Button type="button" variant="outline" disabled={save.isPending} onClick={onClose}>
           Cancel

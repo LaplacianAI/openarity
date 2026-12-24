@@ -31,7 +31,7 @@ import {
   X,
 } from "lucide-react";
 import { Dialog as DialogPrimitive } from "radix-ui";
-import { useCallback, useRef, useState } from "react";
+import { type RefObject, useCallback, useRef, useState } from "react";
 import { listDeletedTeams, listImprovements, listToolApprovals } from "@/api";
 import { CHANNEL_READ, usePermissions } from "@/api/permissions";
 import { newsBadge, useScheduledNews } from "@/api/scheduled";
@@ -64,6 +64,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { Mono } from "@/components/ui-bits";
 import { YourName } from "@/components/your-name";
 import { useMediaQuery } from "@/lib/media";
 import { isActive } from "@/lib/nav";
@@ -348,6 +349,10 @@ function Shell({ pathname }: { pathname: string }) {
     scheduled: scheduled.data?.items,
   });
   useWaitingTitle(titleCount(senders ?? 0, requests.n, requests.more));
+  const [naming, setNaming] = useState(false);
+  // The account menu's button, or a phone's More: whichever is on the screen.
+  const account = useRef<HTMLButtonElement>(null);
+  const setName = useCallback(() => setNaming(true), []);
   const [finding, setFinding] = useState(false);
   const find = useCallback(() => setFinding(true), []);
   useCommandKey(find);
@@ -413,7 +418,7 @@ function Shell({ pathname }: { pathname: string }) {
             <Nav groups={groups} pathname={pathname} waiting={waiting} rail={layout === "rail"} />
           </div>
           <div className="px-2 pb-3">
-            <Account rail={layout === "rail"} />
+            <Account rail={layout === "rail"} button={account} onName={setName} />
           </div>
         </aside>
       )}
@@ -448,7 +453,18 @@ function Shell({ pathname }: { pathname: string }) {
           <Outlet />
         </div>
       </main>
-      {phone ? <QuickBar groups={groups} pathname={pathname} waiting={waiting} /> : null}
+      {phone ? (
+        <QuickBar
+          groups={groups}
+          pathname={pathname}
+          waiting={waiting}
+          button={account}
+          onName={setName}
+        />
+      ) : null}
+      {/* Here, not in the menu it opens from: a window resized across the phone's
+          width swaps the menu, and what was typed stays. */}
+      <YourName open={naming} onOpenChange={setNaming} opener={account} />
       {palette}
     </div>
   );
@@ -624,7 +640,11 @@ function Identity() {
   return me.name ? (
     <>
       <p className="truncate font-medium text-foreground">{me.name}</p>
-      {me.email ? <p className="truncate text-xs text-muted-foreground">{me.email}</p> : null}
+      {me.email ? (
+        <p className="truncate text-xs text-muted-foreground">{me.email}</p>
+      ) : (
+        <Mono className="block truncate">{me.account}</Mono>
+      )}
     </>
   ) : (
     <>
@@ -719,63 +739,67 @@ function NotifyButton() {
 }
 
 /** Who is signed in, the theme, notifications, and signing out: one menu at the foot. */
-function Account({ rail }: { rail: boolean }) {
+function Account({
+  rail,
+  button,
+  onName,
+}: {
+  rail: boolean;
+  /** Its button, which the name dialog gives focus back to. */
+  button: RefObject<HTMLButtonElement | null>;
+  onName: () => void;
+}) {
   const who = usePrincipal();
   const nameItem = useNameItem();
   const { theme, toggle } = useTheme();
-  const [naming, setNaming] = useState(false);
-  const trigger = useRef<HTMLButtonElement>(null);
   return (
-    <>
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <button
-            ref={trigger}
-            type="button"
-            aria-label={rail ? `Account: ${who}` : undefined}
-            className={cn(
-              "flex min-h-9 w-full items-center gap-2 rounded-md text-left text-sm text-muted-foreground hover:bg-sheet/60 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-[-2px]",
-              rail ? "justify-center" : "px-2.5",
-            )}
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button
+          ref={button}
+          type="button"
+          aria-label={rail ? `Account: ${who}` : undefined}
+          className={cn(
+            "flex min-h-9 w-full items-center gap-2 rounded-md text-left text-sm text-muted-foreground hover:bg-sheet/60 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-[-2px]",
+            rail ? "justify-center" : "px-2.5",
+          )}
+        >
+          <span
+            aria-hidden
+            className="flex size-6 shrink-0 items-center justify-center rounded-full bg-card text-xs font-medium text-foreground shadow-[inset_0_0_0_1px_var(--color-sheet-edge)]"
           >
-            <span
-              aria-hidden
-              className="flex size-6 shrink-0 items-center justify-center rounded-full bg-card text-xs font-medium text-foreground shadow-[inset_0_0_0_1px_var(--color-sheet-edge)]"
-            >
-              {who.slice(0, 1).toUpperCase()}
-            </span>
-            {rail ? null : (
-              <>
-                <span className="min-w-0 flex-1 truncate">{who}</span>
-                <ChevronsUpDown aria-hidden className="size-3.5 shrink-0" />
-              </>
-            )}
-          </button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent side={rail ? "right" : "top"} align="start" className="w-56">
-          <DropdownMenuLabel className="font-normal">
-            <Identity />
-          </DropdownMenuLabel>
-          <DropdownMenuSeparator />
-          {nameItem ? (
-            <DropdownMenuItem onSelect={() => setNaming(true)}>
-              <UserRound aria-hidden />
-              {nameItem}
-            </DropdownMenuItem>
-          ) : null}
-          <DropdownMenuItem onSelect={toggle}>
-            {theme === "dark" ? <Sun aria-hidden /> : <Moon aria-hidden />}
-            {theme === "dark" ? "Light theme" : "Dark theme"}
+            {[...who][0]?.toUpperCase()}
+          </span>
+          {rail ? null : (
+            <>
+              <span className="min-w-0 flex-1 truncate">{who}</span>
+              <ChevronsUpDown aria-hidden className="size-3.5 shrink-0" />
+            </>
+          )}
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent side={rail ? "right" : "top"} align="start" className="w-56">
+        <DropdownMenuLabel className="font-normal">
+          <Identity />
+        </DropdownMenuLabel>
+        <DropdownMenuSeparator />
+        {nameItem ? (
+          <DropdownMenuItem onSelect={onName}>
+            <UserRound aria-hidden />
+            {nameItem}
           </DropdownMenuItem>
-          <NotifyItem />
-          <DropdownMenuItem onSelect={() => setToken(null)}>
-            <LogOut aria-hidden />
-            Sign out
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
-      <YourName open={naming} onOpenChange={setNaming} opener={trigger} />
-    </>
+        ) : null}
+        <DropdownMenuItem onSelect={toggle}>
+          {theme === "dark" ? <Sun aria-hidden /> : <Moon aria-hidden />}
+          {theme === "dark" ? "Light theme" : "Dark theme"}
+        </DropdownMenuItem>
+        <NotifyItem />
+        <DropdownMenuItem onSelect={() => setToken(null)}>
+          <LogOut aria-hidden />
+          Sign out
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
@@ -787,10 +811,15 @@ function QuickBar({
   groups,
   pathname,
   waiting,
+  button,
+  onName,
 }: {
   groups: readonly NavGroup[];
   pathname: string;
   waiting: Badges;
+  /** More's button, which the name dialog gives focus back to. */
+  button: RefObject<HTMLButtonElement | null>;
+  onName: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const quick = [HOME, RUNS, APPROVALS];
@@ -807,8 +836,6 @@ function QuickBar({
     .some((i) => waiting[i.to]);
   const nameItem = useNameItem();
   const { theme, toggle } = useTheme();
-  const [naming, setNaming] = useState(false);
-  const more = useRef<HTMLButtonElement>(null);
   return (
     <nav
       aria-label="Quick"
@@ -845,7 +872,7 @@ function QuickBar({
       <DialogPrimitive.Root open={open} onOpenChange={setOpen}>
         <DialogPrimitive.Trigger asChild>
           <button
-            ref={more}
+            ref={button}
             type="button"
             aria-current={inMore ? "page" : undefined}
             className={cn(
@@ -898,7 +925,7 @@ function QuickBar({
                     type="button"
                     onClick={() => {
                       setOpen(false);
-                      setNaming(true);
+                      onName();
                     }}
                     className={SHEET_ITEM}
                   >
@@ -924,7 +951,6 @@ function QuickBar({
           </DialogPrimitive.Content>
         </DialogPrimitive.Portal>
       </DialogPrimitive.Root>
-      <YourName open={naming} onOpenChange={setNaming} opener={more} />
     </nav>
   );
 }

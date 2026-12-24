@@ -588,7 +588,7 @@ function RoleMenu({ teamId, member }: { teamId: string; member: Member }) {
     onSuccess: (_, role) => {
       void qc.invalidateQueries({ queryKey: ["members", teamId] });
       void qc.invalidateQueries({ queryKey: peopleKey(teamId) });
-      toast.success(`${memberName(member)} is now ${role}`);
+      toast.success(`${memberInFull(member)} is now ${role}`);
     },
     onError: (err: Error) => toast.error(err.message),
   });

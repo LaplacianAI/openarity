@@ -348,6 +348,39 @@ it("opens on who is let in when the URL says so, channel by channel", async () =
   ).toBeInTheDocument();
 });
 
+it.each([
+  ["a member by their account", false, "bala@team.test"],
+  ["someone let in as themselves by their name", true, "Priya Nair"],
+])("says %s, whatever name the sender carries", async (_, channelUser, shown) => {
+  brain({
+    ...team(["channel:read", "sender:approve"]),
+    ...queue,
+    ...letIn,
+    "GET /teams/{id}/channels/{cid}/senders": {
+      body: {
+        items: [
+          {
+            sender_ref: "U09XYZ",
+            user_id: "u-bala",
+            name: "Priya Nair",
+            channel_user: channelUser,
+            created_at: ago(HOUR),
+          },
+        ],
+      },
+    },
+  });
+  at("/ui/approvals?show=let-in");
+
+  const sales = await screen.findByRole("region", { name: "sales" });
+  const row = (await within(sales).findByText("U09XYZ")).closest("tr") as HTMLElement;
+  expect(await within(row).findByText(shown)).toBeInTheDocument();
+
+  await userEvent.click(within(row).getByRole("button", { name: "Edit U09XYZ" }));
+  const dialog = await screen.findByRole("dialog");
+  expect(within(dialog).getByRole("combobox", { name: "Speaks as" })).toHaveTextContent(shown);
+});
+
 it("keeps the chosen list in the URL", async () => {
   brain({ ...team(["channel:read", "sender:approve"]), ...queue, ...letIn });
   const router = at();

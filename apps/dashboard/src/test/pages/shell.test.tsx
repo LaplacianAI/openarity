@@ -2,6 +2,7 @@ import { createRoute } from "@tanstack/react-router";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
+import { toast } from "sonner";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { useCurrentTeam } from "@/api/session";
@@ -423,6 +424,7 @@ describe("the reader's own name", () => {
     await userEvent.type(box, "ann@example.com{Enter}");
     expect(box).toBeInvalid();
     expect(box).toHaveAccessibleDescription(/^That is an email address\./);
+    expect(screen.getByRole("status")).toHaveTextContent(/^That is an email address\./);
     expect(patched(seen)).toEqual([]);
     await userEvent.type(box, "x");
     expect(box).toBeValid();
@@ -457,21 +459,71 @@ describe("the reader's own name", () => {
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
   });
 
-  it("stays open while the name is on its way, so a refusal is seen", async () => {
-    as(ann, { status: 400, text: "no" });
-    const { box } = await dialogFrom("Set your name");
+  /** Holds the PATCH until the function it answers is called. */
+  function held() {
     const answer = window.fetch;
     let send = () => {};
     vi.stubGlobal("fetch", async (...args: Parameters<typeof fetch>) => {
       if (args[1]?.method === "PATCH") await new Promise<void>((go) => (send = go));
       return answer(...args);
     });
+    return () => send();
+  }
+
+  it("may be closed while the name is on its way, and still says a refusal", async () => {
+    const failed = vi.spyOn(toast, "error");
+    as(ann, { status: 400, text: "no" });
+    const { box } = await dialogFrom("Set your name");
+    const send = held();
     await userEvent.type(box, "Ann{Enter}");
     await waitFor(() => expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled());
     await userEvent.keyboard("{Escape}");
-    expect(screen.getByRole("dialog", { name: "Your name" })).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     send();
-    await waitFor(() => expect(box).toHaveAccessibleDescription("No."));
+    await waitFor(() => expect(failed).toHaveBeenCalledWith("Your name was not saved. No."));
+  });
+
+  it("leaves a dialog opened again alone when the first name arrives", async () => {
+    const said = vi.spyOn(toast, "success");
+    as(ann, { body: { ...lee, name_chosen: true } });
+    const { box } = await dialogFrom("Set your name");
+    const send = held();
+    await userEvent.type(box, "Ann Lee{Enter}");
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await dialogFrom("Set your name");
+    send();
+    await waitFor(() => expect(said).toHaveBeenCalledWith("You are Ann Lee now"));
+    expect(screen.getByRole("dialog", { name: "Your name" })).toBeInTheDocument();
+  });
+
+  it("keeps what was typed when the window crosses a phone's width", async () => {
+    as(ann);
+    const width = resizable();
+    width(true, true);
+    const { box } = await dialogFrom("Set your name");
+    await userEvent.type(box, "Ann L");
+    width(false, false);
+    expect(await screen.findByRole("navigation", { name: "Quick", hidden: true })).toBeVisible();
+    expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Ann L");
+  });
+
+  it("says how long a name is as it nears the most", async () => {
+    as(ann);
+    const { box, dialog } = await dialogFrom("Set your name");
+    await userEvent.type(box, "a".repeat(50));
+    expect(within(dialog).queryByText(/of 64/)).toBeNull();
+    await userEvent.type(box, "😀");
+    expect(within(dialog).getByText("51 of 64")).toBeInTheDocument();
+  });
+
+  it("shows the sign-in id of someone with no email", async () => {
+    as({ ...lee, email: undefined });
+    const { dialog } = await dialogFrom("Change your name");
+    expect(dialog).toHaveAccessibleDescription(/beside your sign-in id/);
+    await userEvent.keyboard("{Escape}");
+    await userEvent.click(await screen.findByRole("button", { name: "Ann Lee" }));
+    expect(await screen.findByText("7f3a")).toBeInTheDocument();
   });
 
   it("opens from More on a phone, and goes back there", async () => {

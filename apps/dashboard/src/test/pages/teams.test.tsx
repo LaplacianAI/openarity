@@ -150,6 +150,9 @@ describe("the members", () => {
       ["Asha", "Let in from a channel; never logs in"],
       ["7f3a", "No name yet"],
     ]);
+    // Two of one name are told apart by the account, with no email too.
+    expect(within(table).getByRole("button", { name: "Remove Raj (9c1e)" })).toBeInTheDocument();
+    expect(within(table).getByRole("combobox", { name: "Role of Raj (9c1e)" })).toBeInTheDocument();
     const remove = { name: "Remove Priya Nair (priya@acme.test)" };
     await userEvent.click(within(table).getByRole("button", remove));
     expect(
