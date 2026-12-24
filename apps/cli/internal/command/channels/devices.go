@@ -190,8 +190,8 @@ func newDevicesRemoveCmd(opts *cli.Options) *cobra.Command {
 		Aliases: []string{"rm"},
 		Short:   "Sign a computer out of the team's app",
 		Long: "Each argument takes a name or an id. For a lost computer: its key opens\n" +
-			"nothing from now on, and what was asked for on it is stopped, with what\n" +
-			"its agents handed on. What was said there stays in the chat.\n\n" +
+			"nothing from now on, and what was asked for on it is told to stop, with\n" +
+			"what its agents handed on. What was said there stays in the chat.\n\n" +
 			"Its owner may, and anyone with channel:write in the team. The owner can\n" +
 			"link it again from the app.\n\n" +
 			"    oa channels devices remove platform \"Openarity app\" \"Lee's MacBook Pro\"",
@@ -205,13 +205,19 @@ func newDevicesRemoveCmd(opts *cli.Options) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := cli.NoContent(api.SignOutDeviceWithResponse(cmd.Context(), team, channel, device)); err != nil {
+			if err := cli.NoContent(api.SignOutDeviceWithResponse(cmd.Context(), team, channel, device.ID)); err != nil {
 				return err
 			}
-			return opts.Out.Print(removedDevice{ID: device, ChannelID: channel, TeamID: team}, printer.Options{
+			// The computer as the brain has it, and whose: a name may be more
+			// than one person's, and only one of them has just lost theirs.
+			which, whose := device.ID.String(), "its owner"
+			if device.Name != "" {
+				which, whose = cli.Safe(device.Name), cli.Safe(device.Owner.Name)
+			}
+			return opts.Out.Print(removedDevice{ID: device.ID, ChannelID: channel, TeamID: team}, printer.Options{
 				Table: func(table *printer.Table) {
-					table.Row(opts.Styles.OK.Render("signed out"), opts.Styles.Value.Render(cli.Safe(strings.TrimSpace(args[2]))),
-						opts.Styles.Muted.Render("it stopped at once; its owner can link it again"))
+					table.Row(opts.Styles.OK.Render("signed out"), opts.Styles.Value.Render(which),
+						opts.Styles.Muted.Render("its key opens nothing now; "+whose+" can link it again"))
 				},
 			})
 		},

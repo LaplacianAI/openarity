@@ -158,13 +158,14 @@ func TestDevicesListAsJSONKeepsWhatIsAbsentAbsent(t *testing.T) {
 	}
 }
 
-// A Mac names itself with a quote that nobody types.
+// A Mac names itself with a quote that nobody types. What was signed out is
+// said as the brain has it, and whose it was: a name may be another person's.
 func TestDevicesRemoveFindsAComputerByTheNameAPersonTypes(t *testing.T) {
 	for _, typed := range []string{"Lee’s MacBook Pro", "Lee's MacBook Pro", " lee's macbook pro "} {
 		script := clitest.Routes(t, deviceRoutes(
 			linkedDevice(danasPhone, "Lee’s MacBook Pro (2)", "Lee Park", "macos", 0), linkedDevice(leesMac, "Lee’s MacBook Pro", "Lee Park", "macos", 0)))
 		out, err := clitest.Execute(t, commands, "channels", "devices", "remove", "platform", "Openarity app", typed)
-		if err != nil || !strings.Contains(out, "signed out") || !strings.Contains(out, "its owner can link it again") {
+		if err != nil || !strings.Contains(out, "signed out") || !strings.Contains(out, "Lee’s MacBook Pro") || !strings.Contains(out, "Lee Park can link it again") {
 			t.Fatalf("%q: remove = %v\n%s", typed, err, out)
 		}
 		if n := script.Calls(http.MethodDelete, devicesPath+"/"+leesMac); n != 1 {
@@ -173,6 +174,27 @@ func TestDevicesRemoveFindsAComputerByTheNameAPersonTypes(t *testing.T) {
 		q := lookedFor(t, script)
 		if len(q) != 1 || !strings.EqualFold(q[0].Get("q"), "s MacBook Pro") || !slices.Equal(q[0]["status"], []string{"linked"}) {
 			t.Errorf("%q: looked for with %v, want the part with no quote, among the linked", typed, q)
+		}
+	}
+}
+
+// The brain looks for a name by a part of it, and by no more than it takes.
+func TestDevicesRemoveLooksForAPartOfTheNameTheBrainTakes(t *testing.T) {
+	long := "x" + strings.Repeat("Ж", 120) // two bytes each
+	for typed, c := range map[string]struct{ name, part string }{
+		`the 14" macbook`: {"The 14” MacBook", "macbook"},
+		long:              {long, long[:199]},
+		"“work”":          {`\"Work\"`, "work"},
+	} {
+		script := clitest.Routes(t, deviceRoutes(linkedDevice(leesMac, c.name, "Lee Park", "macos", 0)))
+		if out, err := clitest.Execute(t, commands, "channels", "devices", "remove", "platform", "Openarity app", typed); err != nil {
+			t.Errorf("%q: remove = %v\n%s", typed, err, out)
+		}
+		if q := lookedFor(t, script); len(q) != 1 || q[0].Get("q") != c.part {
+			t.Errorf("%q: looked for with %v, want %q", typed, q, c.part)
+		}
+		if n := script.Calls(http.MethodDelete, devicesPath+"/"+leesMac); n != 1 {
+			t.Errorf("%q: signed out %d times, want once", typed, n)
 		}
 	}
 }
@@ -189,6 +211,9 @@ func TestDevicesRemoveByIDReadsNoList(t *testing.T) {
 	}
 	if len(lookedFor(t, script)) != 0 || script.Calls(http.MethodDelete, devicesPath+"/"+leesMac) != 1 {
 		t.Errorf("calls: %v", script.All())
+	}
+	if out, err = clitest.Execute(t, commands, "channels", "devices", "rm", "platform", appChan, leesMac); err != nil || !strings.Contains(out, leesMac) || !strings.Contains(out, "its owner can link it again") {
+		t.Errorf("remove = %v\n%s", err, out)
 	}
 }
 
@@ -246,13 +271,19 @@ func TestTheAppsChannelSaysWhatComesNext(t *testing.T) {
 			`","agent_name":"coder","answers_in":"everywhere","trigger_word":"Coder","bot_ref":null,"first":false,"created_at":"2026-12-19T09:00:00Z","connected":true}`,
 	}
 	clitest.Routes(t, routes)
-	for want, args := range map[string][]string{
-		"People link their own computers to it from the app.": {"create", "platform", "Openarity app", "--provider", "device", "--agent", testAgentID},
-		"People call it by its word":                          {"bots", "add", "platform", "Openarity app", "--agent", testAgentID, "--trigger-word", "Coder"},
-	} {
+	says := func(want string, args ...string) {
+		t.Helper()
 		out, err := clitest.Execute(t, commands, append([]string{"channels"}, args...)...)
 		if err != nil || !strings.Contains(out, want) || strings.Contains(out, "to the brain") {
 			t.Errorf("%v: %v\n%s\nwant %q", args, err, out, want)
 		}
 	}
+	says("People link their own computers to it from the app.", "create", "platform", "Openarity app", "--provider", "device", "--agent", testAgentID)
+	says("People call it by its word", "bots", "add", "platform", "Openarity app", "--agent", testAgentID, "--trigger-word", "Coder")
+
+	added := routes["POST /teams/{id}/channels/{channelID}/bots"]
+	added.Body = strings.Replace(added.Body, `"trigger_word":"Coder"`, `"trigger_word":null`, 1)
+	routes["POST /teams/{id}/channels/{channelID}/bots"] = added
+	clitest.Routes(t, routes)
+	says("People call it by its agent's name", "bots", "add", "platform", "Openarity app", "--agent", testAgentID)
 }

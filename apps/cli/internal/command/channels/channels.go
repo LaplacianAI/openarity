@@ -257,8 +257,9 @@ func newUpdateCmd(opts *cli.Options) *cobra.Command {
 			"--answers-in says where it answers: everywhere (direct chats, and groups\n" +
 			"where it is mentioned), groups, or direct. Outside it a message asks\n" +
 			"nothing: no answer, and no stranger queued or told.\n\n" +
-			"--trigger-word, WhatsApp only, sets the word a message must hold to ask\n" +
-			"it, such as @Fduv; --trigger-word \"\" takes it away.\n\n" +
+			"--trigger-word sets the word a message must hold to ask it, such as\n" +
+			"@Fduv (WhatsApp), or the name people call it by (device);\n" +
+			"--trigger-word \"\" takes it away.\n\n" +
 			"--agent gives the channel another agent to answer it, by name or id:\n" +
 			"its bot's, or a custom channel's default. Not the dashboard channel,\n" +
 			"where each conversation is started with its own.",
@@ -398,7 +399,7 @@ func newUpdateCmd(opts *cli.Options) *cobra.Command {
 	cmd.Flags().BoolVar(&notify, "notify-strangers", false, "tell a sender nobody has let in that they are waiting, and that they are in")
 	cmd.Flags().BoolVar(&noNotify, "no-notify-strangers", false, "stop telling them")
 	cmd.Flags().StringVar(&answersIn, "answers-in", "", "where it answers: everywhere, groups or direct")
-	cmd.Flags().StringVar(&triggerWord, "trigger-word", "", `the word a message must hold to ask it, such as @Fduv; "" takes it away (WhatsApp)`)
+	cmd.Flags().StringVar(&triggerWord, "trigger-word", "", `the word a message must hold to ask it, such as @Fduv, or the name people call it by; "" takes it away (WhatsApp, device)`)
 	cmd.Flags().StringVar(&replyMode, "reply-mode", "", "final: the answer alone; events: each step, then the answer")
 	cmd.Flags().StringVar(&agent, "agent", "", "another agent to answer the channel, by name or id")
 	return cmd
@@ -464,6 +465,7 @@ func slackHint(hookURL string) string {
 type connection struct {
 	provider  string
 	bot       bool // a bot's account, else a channel's
+	word      bool // whether the bot is asked by a word of its own
 	connected bool
 	hookURL   *string
 	secret    *string
@@ -482,10 +484,13 @@ func (c connection) notes(opts *cli.Options) {
 	case c.provider == "device":
 		// No platform sends anything: the brain has it as connected from the
 		// moment it is made.
-		if c.bot {
-			opts.Out.Note("People call it by its word, among the first three they say.")
-		} else {
+		switch {
+		case !c.bot:
 			opts.Out.Note("People link their own computers to it from the app.")
+		case c.word:
+			opts.Out.Note("People call it by its word, among the first three they say.")
+		default:
+			opts.Out.Note("People call it by its agent's name, and it hears what is for nobody else.")
 		}
 	case c.connected:
 		platform := cli.Safe(c.provider)

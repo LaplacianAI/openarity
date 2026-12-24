@@ -54,7 +54,7 @@ it finds the shared token already in your shell. Anywhere else, `oa login`.
 | `oa channels bots update <team> <channel> <bot>` | Change a bot's `--agent`, `--name`, `--answers-in`, `--trigger-word`, or its token (`--credential-stdin NAME`, and with it `--secret-file PATH` for a new signing secret) |
 | `oa channels bots remove <team> <channel> <bot>` (alias `rm`) | Remove a bot; the channel's first goes only with the channel |
 | `oa channels devices list <team> <channel>` (alias `ls`) | List the computers linked to the team's app: whose each is, and when it was last seen; `--search TEXT`, `--status linked` or `signed-out` |
-| `oa channels devices remove <team> <channel> <computer>` (alias `rm`) | Sign a computer out, by its name or id: its key opens nothing, and what was asked for on it stops |
+| `oa channels devices remove <team> <channel> <computer>` (alias `rm`) | Sign a computer out, by its name or id: its key opens nothing, and what was asked for on it is told to stop |
 | `oa channels senders pending <team> <channel>` | List senders waiting to be approved      |
 | `oa channels senders list <team> <channel>` | List approved senders                       |
 | `oa channels senders approve <team> <channel> <sender-ref> <user>` | Let a sender speak as a user |

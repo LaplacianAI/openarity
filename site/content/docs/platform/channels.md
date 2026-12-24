@@ -288,7 +288,7 @@ oa channels devices list platform "Openarity app" --search lee
 oa channels devices remove platform "Openarity app" "Lee's MacBook Pro"
 ```
 
-For its owner, or anyone with `channel:write`
+Its owner can, and anyone with `channel:write`
 (`DELETE /teams/{id}/channels/{channelID}/devices/{deviceID}`). Its key stops
 working at once and an answer it is reading ends. Every run that took words said
 on it is asked to stop, with every agent it handed the work on to; one that also

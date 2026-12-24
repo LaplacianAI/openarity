@@ -134,7 +134,7 @@ func providerAndID(b client.AddedBot) string {
 // botConnection is what the brain says of a bot's account.
 func botConnection(b *client.AddedBot) connection {
 	return connection{
-		provider: b.Provider, bot: true, connected: b.Connected,
+		provider: b.Provider, bot: true, word: b.TriggerWord != "", connected: b.Connected,
 		hookURL: b.HookURL, secret: b.SigningSecret, warnings: b.Warnings,
 	}
 }
