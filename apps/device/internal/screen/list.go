@@ -76,6 +76,13 @@ func (v View) List() List {
 	return List{Text: l.text.String(), items: l.items, names: l.names}
 }
 
+// Quote is told for a sentence, which a person may read or hear: “Send”. No
+// quote in it can end it, so that a button called "Cancel” is pressed. Say
+// “yes" is seen to be one.
+func Quote(s string, most int) string { return "“" + straight.Replace(bare(s, most)) + "”" }
+
+var straight = strings.NewReplacer("“", "'", "”", "'", "„", "'", `"`, "'")
+
 // above is whether an item of a page is scrolled out above the part that
 // shows. A page may keep its head in view, so what is above is not all that
 // comes first.

@@ -1,0 +1,223 @@
+package act
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/LaplacianAI/openarity/apps/device/internal/screen"
+	"github.com/LaplacianAI/openarity/apps/device/internal/steps"
+)
+
+const (
+	scrollsIn = 1500 * time.Millisecond // a window, until it shows that it scrolled
+	opensIn   = 3 * time.Second         // a file, until its app is in front
+)
+
+// deed is one thing done to an app: pressing an item of its window, choosing a
+// command of its menus, or pressing keys, in a field or wherever they go.
+type deed struct {
+	it   screen.Item // none for keys that go wherever they go
+	keys steps.Keys  // none where the item is pressed
+	what string      // it, once it is done: "Pressed “Send”"
+}
+
+// byKeys is whether keys are pressed, and not the item.
+func (d deed) byKeys() bool { return d.keys.Key != "" }
+
+// inWindow is whether it is about an item of the window, which may move or go.
+func (d deed) inWindow() bool { return d.it.Kind != "" && d.it.Kind != screen.Command }
+
+// press presses an item, asking first where the rules say so, or where that
+// sends what was typed. A Reply opens a box for one, and later sends it.
+func (w *Worker) press(ctx context.Context, v screen.View, it screen.Item) error {
+	d := deed{it: it, what: "Pressed " + called(it)}
+	if len(w.goesOut(v, d)) > 0 {
+		return w.agree(ctx, d)
+	}
+	if w.asks(ctx, pressing(it, w.allSaid()), it.Label()) {
+		d.what += where(v, it)
+		return w.agree(ctx, d)
+	}
+	got, err := w.carry(ctx, v, d, showsIn, nil)
+	if err != nil {
+		return err
+	}
+	w.opened(it, got.view)
+	w.did(d.what + got.unseen())
+	return got.then
+}
+
+// asks is whether to ask about pressing something. The rules decide first.
+// Where they know nothing the judge does, and without one, or when it cannot
+// be reached, the person is asked.
+func (w *Worker) asks(ctx context.Context, r rule, button string) bool {
+	if r != unsure || w.judge == nil {
+		return r != free
+	}
+	risky, err := w.judge.Risky(ctx, w.app, button)
+	return risky || err != nil
+}
+
+// carry does a deed and waits for what it brings. What of the window has to be
+// as v has it to the last moment is in stays: after a yes, all it was given to.
+func (w *Worker) carry(ctx context.Context, v screen.View, d deed, most time.Duration, stays []screen.Item) (brought, error) {
+	inField := d.byKeys() && d.inWindow()
+	return w.act(ctx, v, wait{most: most, leads: !inField}, func() error {
+		switch {
+		case inField:
+			return w.on.KeysIn(ctx, w.app, d.keys, d.it, append(stays, d.it))
+		case d.byKeys():
+			return w.on.Keys(ctx, w.app, d.keys)
+		case len(stays) > 0:
+			return w.on.PressHolding(ctx, w.app, d.it, stays)
+		}
+		return w.on.Press(ctx, w.app, d.it)
+	})
+}
+
+// open opens a row of a list, as a double click does. Anything else that can
+// be opened is pressed, by the rules for that.
+func (w *Worker) open(ctx context.Context, v screen.View, it screen.Item) error {
+	if it.Kind != screen.Row {
+		return w.press(ctx, v, it)
+	}
+	name := quote(head(it.Label()))
+	if opening(it.Label(), w.allSaid(), w.app.Kind == Files) != free {
+		if _, err := w.yes(ctx, Question{Text: "Open " + name + "?", Yes: "Open", Item: it}, nil); err != nil {
+			return err
+		}
+		var err error
+		if v, it, err = w.again(ctx, it); err != nil {
+			return err
+		}
+	}
+	until := wait{most: showsIn, leads: true}
+	if w.app.Kind == Files {
+		// A list of files marks the one that is opened at once, and shows it
+		// later: in its own window, which then has another title, or in
+		// another app.
+		until.most, until.enough = opensIn, func(now screen.View) bool { return now.Title() != v.Title() }
+	}
+	got, err := w.act(ctx, v, until, func() error { return w.on.Open(ctx, w.app, it) })
+	if err != nil {
+		return err
+	}
+	if !got.changed && got.then == nil {
+		return fmt.Errorf("opening %s changed nothing that can be seen", name)
+	}
+	w.opened(it, got.view)
+	w.did("Opened " + name + got.unseen())
+	return got.then
+}
+
+// opened keeps whose mail or chat an item of a list brought up, so that a
+// question about sending can name them.
+func (w *Worker) opened(it screen.Item, after screen.View) {
+	who := head(it.Label())
+	if it.Kind != screen.Row && who == it.Label() {
+		return // a button, as Reply is
+	}
+	w.whose = whose{app: w.app}
+	if after.Headed(who) {
+		w.whose.name = who
+	}
+}
+
+// menu runs a command of the app's menus, named by its path.
+func (w *Worker) menu(ctx context.Context, path string) error {
+	v, err := w.reach(ctx)
+	if err != nil {
+		return err
+	}
+	m, err := w.on.Menus(ctx, w.app)
+	if err != nil {
+		return err
+	}
+	command, menu, ok := m.Find(path)
+	if !ok {
+		return fmt.Errorf("%s has no menu command %s", w.app.Name, quote(path))
+	}
+	if !command.Enabled {
+		return fmt.Errorf("%s is greyed out", quote(command.Name))
+	}
+	r := pressing(command, w.allSaid())
+	if (menu == "Go" || menu == "View") && !danger.MatchString(command.Name) {
+		r = free // these move about, or change how things look
+	}
+	return w.either(ctx, v, r, deed{it: command, what: "Chose " + quote(command.Name)})
+}
+
+// keys presses a shortcut or a single key. Return goes to the field that was
+// typed in last, or the one with the cursor, and is asked about as it is there.
+func (w *Worker) keys(ctx context.Context, s string) error {
+	k, ok := steps.ParseKeys(s)
+	if !ok {
+		return fmt.Errorf("%s is no key and no shortcut", quote(s))
+	}
+	v, err := w.reach(ctx)
+	if err != nil {
+		return err
+	}
+	if command, ok := w.on.Shortcut(ctx, w.app, k); ok {
+		r := pressingKeys(k, command.Name, w.allSaid())
+		return w.either(ctx, v, r, deed{it: command, what: "Pressed " + k.String() + ", " + quote(command.Name)})
+	}
+	if at := w.cursor(v); k.Key == "return" && at >= 0 {
+		return w.enter(ctx, v[at], k)
+	}
+	return w.either(ctx, v, pressingKeys(k, "", w.allSaid()), deed{keys: k, what: "Pressed " + k.String()})
+}
+
+// cursor is the place of the field that keys go to, or -1.
+func (w *Worker) cursor(v screen.View) int {
+	if n := len(w.typed); n > 0 {
+		if at := w.place(v, w.typed[n-1]); at >= 0 {
+			return at
+		}
+	}
+	return slices.IndexFunc(v, func(t screen.Item) bool { return t.Focused && t.Kind.TakesText() })
+}
+
+// either does a deed to the app as a whole, asking first where the rule says
+// so.
+func (w *Worker) either(ctx context.Context, v screen.View, r rule, d deed) error {
+	if r != free {
+		return w.agree(ctx, d)
+	}
+	got, err := w.carry(ctx, v, d, showsIn, nil)
+	if err != nil {
+		return err
+	}
+	w.did(d.what + got.unseen())
+	return got.then
+}
+
+// reach is the window that menus and keys work on. An app with none open can
+// be worked by them all the same; one whose window is not looked at cannot.
+func (w *Worker) reach(ctx context.Context) (screen.View, error) {
+	v, err := w.look(ctx)
+	if errors.Is(err, ErrNoWindow) {
+		err = nil
+	}
+	return v, err
+}
+
+func (w *Worker) scroll(ctx context.Context, up bool) error {
+	v, err := w.look(ctx)
+	if err != nil {
+		return err
+	}
+	got, err := w.act(ctx, v, wait{most: scrollsIn}, func() error { return w.on.Scroll(ctx, w.app, up) })
+	if err != nil {
+		return err
+	}
+	if !got.changed && got.then == nil {
+		w.did("Scrolled, and it goes no further")
+		return nil
+	}
+	w.did("Scrolled")
+	return got.then
+}

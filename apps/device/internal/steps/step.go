@@ -72,14 +72,20 @@ var (
 	// bullet is what some models put before a step.
 	bullet = regexp.MustCompile(`^(?:[-*•]\s+|\d{1,3}[.)]\s+)`)
 	// leads is what else may stand before one. A line with it may be a step or
-	// talk of one: "Then press 3", "Step 2: press 3", "<b>press</b> 3", "Done.
-	// Press 3".
-	leads = regexp.MustCompile("(?i)^(?:(?:" + orders + "|ok|okay|so|sure|yes|no|right|alright|well|great|good|fine|perfect|done)\\b|<[^<>]*>|[^\\pL\"“])+")
+	// talk of one: "Then press 3", "Step 2: press 3", "<b>press</b> 3", "OK press
+	// 3".
+	leads = regexp.MustCompile("(?i)^(?:(?:" + orders + "|ok|okay|so|sure|yes|no)\\b|<[^<>]*>|[^\\pL\"“])+")
 	// ordered is a lead that says a step comes. After any other, what is no step
 	// for certain is one only if it works something, or says what exactly: "Great,
 	// open the settings and look around" is talk.
 	ordered = regexp.MustCompile("(?i)\\b(?:" + orders + ")\\b|<")
-	exactly = regexp.MustCompile(`(?i)["“\d]|^(?:press|type|enter|drag|(?:(?:double|right)[- ])?click)\b`)
+	exactly = regexp.MustCompile(`(?i)["“\d]|(?:^| )['‘]\pL|^(?:press|type|enter|drag|(?:(?:double|right)[- ])?click)\b`)
+	// opener is any other few words set off from a step: "Done. Press 3", "Got
+	// it, press Send".
+	// One that tells is of a sentence about what comes: "I'll reply, press Send
+	// and tell you". The steps themselves come after it.
+	opener = regexp.MustCompile(`^[\pL']+(?: [\pL']+){0,2}(?: ?[-–—]|[,.:;!])+ `)
+	tells  = regexp.MustCompile(`(?i)^(?:i|we|let|to|if|when|once|after|before)\b`)
 
 	number = regexp.MustCompile(`^(?:item )?#?(\d{1,6})(?:\s+of the list)?(?:\s+|[.;]?$)`)
 	point  = regexp.MustCompile(`^\(?(\d{1,5})\s*,\s*(\d{1,5})\)?(?:\s+|$)`)
@@ -100,17 +106,20 @@ func Parse(line string) (Step, error) {
 	if !errors.Is(err, ErrWords) {
 		return out, err
 	}
-	lead := leads.FindString(s)
-	after := s[len(lead):]
-	if in, rest, ok := quoted(after); ok && period.MatchString(strings.TrimSpace(rest)) {
-		after = in // all of it in quotes
-	}
-	if after == s {
-		return Step{}, ErrWords
-	}
-	_, err = read(after)
-	if err == nil || errors.Is(err, ErrUnclear) && (ordered.MatchString(lead) || exactly.MatchString(after)) {
-		return Step{}, fmt.Errorf("%w: %s", ErrUnclear, s)
+	for _, before := range []*regexp.Regexp{leads, opener} {
+		lead := before.FindString(s)
+		lead += leads.FindString(s[len(lead):])
+		after := s[len(lead):]
+		if in, rest, ok := quoted(after); ok && period.MatchString(strings.TrimSpace(rest)) {
+			after = in // all of it in quotes
+		}
+		if after == s {
+			continue
+		}
+		_, err := read(after)
+		if err == nil || errors.Is(err, ErrUnclear) && (ordered.MatchString(lead) || exactly.MatchString(after) && !tells.MatchString(lead)) {
+			return Step{}, fmt.Errorf("%w: %s", ErrUnclear, s)
+		}
 	}
 	return Step{}, ErrWords
 }

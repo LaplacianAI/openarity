@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/words"
 )
@@ -216,6 +218,71 @@ func (v View) order() (front, rest []int) {
 		}
 	}
 	return front, append(page, around...)
+}
+
+// Headed is whether a window is headed by a name: a text says it, alone or
+// first, that is in no list and no button. So a chat says whose it is, and not
+// who else has written.
+func (v View) Headed(name string) bool {
+	for i, t := range v {
+		rest, ok := strings.CutPrefix(t.Says(), name)
+		next, _ := utf8.DecodeRuneInString(strings.TrimSpace(rest))
+		if ok && name != "" && (t.Kind == Text || t.Kind == Heading) && !unicode.In(next, unicode.L, unicode.M, unicode.N) && !v.partOfUsable(i) {
+			return true
+		}
+	}
+	return false
+}
+
+// Around tells a person which one of several an item is that is in no row, by
+// what stands on each side of it: of the texts from there to the next one that
+// is called the same, the one said least often in the window, so a name and not
+// the "Admin" they all have. What a box in front asks stands before its buttons.
+func (v View) Around(i int) (before, after string) {
+	said, part := map[string]int{}, max(v.in(i, Dialog), v.in(i, Page))
+	for at := range v {
+		said[v.tells(at)]++
+	}
+	side := func(step int) (best string) {
+		for at, texts := i+step, 0; at >= 0 && at < len(v) && texts < aloneMost; at += step {
+			t := v[at]
+			if t.Kind == v[i].Kind && t.Label() == v[i].Label() {
+				break
+			}
+			if s := v.tells(at); s != "" && max(v.in(at, Dialog), v.in(at, Page)) == part && !v.Inside(at, i) {
+				if texts++; best == "" || said[s] < said[best] {
+					best = s
+				}
+			}
+		}
+		return best
+	}
+	return side(-1), side(1)
+}
+
+// tells is what an item says that something beside it may be known by. A time
+// and a countdown are none: they change while they are read out. Nor is what
+// the link says that it is in.
+func (v View) tells(i int) string {
+	s, t := "", v[i]
+	switch t.Kind {
+	case Text, Heading:
+		s = t.Says()
+	case Field, Search:
+		s = t.Value
+	case Link, Image, Row:
+		s = t.Name
+	case Window, Dialog, Page, Button, Checkbox, Choice, Password, Document, MenuName, Menu, Command, Group:
+	}
+	if _, ok := clock(s); ok || untimed(s) != s {
+		return ""
+	}
+	for p := range v.around(i) {
+		if p != i && v[p].Kind.Usable() && v[p].Label() == s {
+			return ""
+		}
+	}
+	return s
 }
 
 // usable is whether a person can use an item now.
