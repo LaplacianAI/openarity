@@ -32,11 +32,11 @@ apps/device/
     act/         an agent's steps done on a computer, with a yes first where the rules say so
       computer.go  Computer, the port each system's hands implement; App, Page
       person.go    Person, the port to who the work is for: may it use an app, a question, what was done; Judge, for a button no rule knows
-      rules.go     what may be done without a question, all of it: names, keys, files, Return, addresses, what counts as a yes, what is never touched
+      rules.go     what may be done without a question, all of it, and how it is read from a name: of buttons, keys, files, fields and addresses; what counts as a yes, what is never touched
       worker.go    Worker: goes through the lines, finds an item as it is now, waits for what a step brought, follows a file into its app; Look, what an agent is shown
       press.go     deed, one thing done to an app; press, open, menu, keys, scroll
-      ask.go       question, with all that goes out and to whom, and which button is meant; agree, the one way something is done after a yes
-      write.go     type, add, Return; what of a text is the person's own, and what goes out when it is sent
+      ask.go       going, all that goes along with a deed: words, who gets them, files; the question written from it; agree, the one way something is done after a yes
+      write.go     type, add, Return; what of a text is the person's own
       places.go    another app, a web address
       pretend/     a computer that is not there, with a mail app: what thinks is tried on it whole. Only tests import it
   Makefile       build and code quality targets
@@ -76,14 +76,25 @@ compiler, and `depguard` refuses the import.
   thought of it. An app they did not name comes up once they let agents use it.
   Every rule about it is in `act/rules.go` and nowhere else. A judge (the small
   model) may add a question, never take one away.
-- **A question shows all that goes out and who gets it,** as the window has
+- **A name is matched whole where a match lets something through, and loosely
+  where it only asks more.** "Message #search" is a box to write in, "Sure,
+  delete it" deletes, and "github.zip" is not what someone means by GitHub
+  (`looksUp` beside `mayLookUp`, `pressing`, `namedSite`).
+- **A question shows all that goes along and who gets it,** as the window has
   them, and not as they were typed or opened: a letter from Dana can be
-  forwarded to anyone. Of a Delete it says what stands around it. A yes counts
-  for what was on show. When that changed since, it is asked about anew, and
-  "make it Saturday" is no yes (`TestNothingGoesOutThatWasNotOnShow`).
+  forwarded to anyone, and a form holds more than the agent typed. Of a Delete
+  it says what stands around it. What the screen says stands in quotes, but for
+  plain names.
+- **A yes is compared with what goes along (`going`), never with the sentence**
+  about it, which has room for a part of it only. When any of it changed since,
+  it is asked about anew, and "make it Saturday" is no yes
+  (`TestAYesCountsForAllThatGoesAlong`, `TestNothingGoesOutThatWasNotOnShow`).
 - **What was done is noted, whatever comes after it,** and what was agreed to
-  is done once. When nothing shows that it worked it is said so (`Unknown`),
-  and never tried again: a mail may have gone.
+  is done once. When nothing shows that it worked, or the hands failed on the
+  way, it is said so (`Unknown`), and never tried again: a mail may have gone.
+  Of all errors only `ErrChanged` says that nothing was done.
+- **A window is read through `read` alone,** and a private one is given to
+  nobody, also when it became one a moment ago.
 - **The person's own words are never written over,** in a document or a note.
 - **Hands decide nothing and ask nobody.** They read a window or do one thing
   to it. What may be done, and whether it worked, is decided in `act`.
@@ -104,6 +115,12 @@ compiler, and `depguard` refuses the import.
   language a button goes to the judge or the person, but a link does not.
 - **What is typed in a web page is there for the page to read** before anything
   is sent, and typing is not asked about, but in a search.
+- **Someone who gets a mail and stands beside its To as a name alone** is not
+  seen. Addresses are. Hands that know their programs give both as what the
+  field holds.
+- **A file that is added in the moment of the press goes along unasked.** The
+  last look is at the words and at who gets them.
+- **Which boxes are ticked is not said** in a question about a form.
 - **When the person goes to another app in the moment a press is waited for,**
   the work goes there with them.
 - **The mouse and pictures cannot be used yet.**

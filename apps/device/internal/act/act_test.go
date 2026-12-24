@@ -249,7 +249,7 @@ func TestWordsAreAskedAboutUntilTheyAreSent(t *testing.T) {
 		}
 		who := &person{}
 		run(t, pretend.New(app), who, nil, app.App, "comment on it", `type "Comment" "Well done"`, `press "Buy now"`, `press "Post"`, `press "Share"`)
-		equal(t, "asked", who.asked, []string{"Press “Buy now”?", "“Well done.” Post it?", "Press “Share”?"})
+		equal(t, "asked", who.asked, []string{"Comment “Well done”. Press “Buy now”?", "“Well done.” Post it?", "Press “Share”?"})
 	})
 }
 

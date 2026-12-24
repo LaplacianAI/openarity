@@ -119,7 +119,7 @@ func New(items []Item) View {
 	v := View(items)
 	for i := range v {
 		t := &v[i]
-		t.Name, t.Value, t.Hint = oneLine(t.Name), oneLine(t.Value), oneLine(t.Hint)
+		t.Name, t.Value, t.Hint = oneLine(seen(t.Name)), oneLine(t.Value), oneLine(seen(t.Hint))
 	}
 	v.identify() // from what the program says alone, so before any name is made up
 	v.nameRows()
@@ -132,6 +132,19 @@ func New(items []Item) View {
 }
 
 func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+// seen is a text without the signs that show nothing, one of which can turn
+// round how an address is read, or keep "Del\u200bete" from being Delete. Those
+// that join letters, as many scripts need, stay. What a field holds is left as it
+// is, since it is compared with what is there.
+func seen(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.Is(unicode.Cf, r) && r != '\u200c' && r != '\u200d' {
+			return -1
+		}
+		return r
+	}, s)
+}
 
 // Title is the window's name.
 func (v View) Title() string {
@@ -192,6 +205,10 @@ func (v View) in(i int, k Kind) int {
 	return -1
 }
 
+// Part is which part of the window an item stands in, by the place of its box or
+// its web page. -1 is the window itself.
+func (v View) Part(i int) int { return max(v.in(i, Dialog), v.in(i, Page)) }
+
 // Inside is whether item i is box, or in it.
 func (v View) Inside(i, box int) bool {
 	for p := range v.around(i) {
@@ -239,7 +256,7 @@ func (v View) Headed(name string) bool {
 // is called the same, the one said least often in the window, so a name and not
 // the "Admin" they all have. What a box in front asks stands before its buttons.
 func (v View) Around(i int) (before, after string) {
-	said, part := map[string]int{}, max(v.in(i, Dialog), v.in(i, Page))
+	said, part := map[string]int{}, v.Part(i)
 	for at := range v {
 		said[v.tells(at)]++
 	}
@@ -249,7 +266,7 @@ func (v View) Around(i int) (before, after string) {
 			if t.Kind == v[i].Kind && t.Label() == v[i].Label() {
 				break
 			}
-			if s := v.tells(at); s != "" && max(v.in(at, Dialog), v.in(at, Page)) == part && !v.Inside(at, i) {
+			if s := v.tells(at); s != "" && v.Part(at) == part && !v.Inside(at, i) {
 				if texts++; best == "" || said[s] < said[best] {
 					best = s
 				}

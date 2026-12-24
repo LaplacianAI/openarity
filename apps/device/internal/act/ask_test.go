@@ -2,6 +2,7 @@ package act_test
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/device/internal/act"
 	"github.com/LaplacianAI/openarity/apps/device/internal/act/pretend"
 	"github.com/LaplacianAI/openarity/apps/device/internal/screen"
+	askeys "github.com/LaplacianAI/openarity/apps/device/internal/steps"
 )
 
 // job is a job in a mail app where a letter is open.
@@ -36,12 +38,13 @@ func TestAQuestionSaysAllThatGoesOutAndToWhom(t *testing.T) {
 		"by the menu":         {[]string{forward, to, body, `menu "Message > Send"`}, asked},
 		"by the menu's keys":  {[]string{forward, to, body, `key cmd+shift+d`}, asked},
 		"by keys in the text": {[]string{forward, to, body, `key cmd+return`}, asked},
-		"from the subject":    {[]string{forward, to, body, `type "Subject" "Friday"`, `key cmd+return`}, "“Friday”, “See below.” Send it to lee@example.com?"},
+		"from the subject":    {[]string{forward, to, body, `type "Subject" "Friday"`, `key cmd+return`}, "Subject “Friday”, Message “See below.” Send it to lee@example.com?"},
 		"the address last":    {[]string{forward, body, to, `press "Send"`}, asked},
-		"with a subject":      {[]string{forward, to, body, `type "Subject" "Friday"`, `press "Send"`}, "“Friday”, “See below.” Send it to lee@example.com?"},
-		"no words":            {[]string{forward, to, `press "Send"`}, "Press “Send”, to lee@example.com?"},
-		"no words, by keys":   {[]string{forward, to, `key cmd+return`}, "Press cmd+return in “To:”, to lee@example.com?"},
-		"nobody to be seen":   {[]string{forward, body, `press "Send"`}, "“See below.” Send it? I cannot see who gets it."},
+		"with a subject":      {[]string{forward, to, body, `type "Subject" "Friday"`, `press "Send"`}, "Subject “Friday”, Message “See below.” Send it to lee@example.com?"},
+		"no words":            {[]string{forward, to, `press "Send"`}, "Send to lee@example.com, with no message?"},
+		"no words, by keys":   {[]string{forward, to, `key cmd+return`}, "Send to lee@example.com, with no message?"},
+		"an empty answer":     {[]string{`press "Reply"`, `key cmd+return`}, "Send to Priya Nair, with no message?"},
+		"nobody to be seen":   {[]string{forward, body, `press "Send"`}, "“See below.” I cannot see who gets it. Send it?"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -72,7 +75,7 @@ func TestWordsThePersonWroteAreShownToo(t *testing.T) {
 				}
 				on.Change(func() { mail.Draft = "Friday is fine by me." })
 				run(t, on, who, nil, mail.App, "send it", step)
-				equal(t, "asked", who.asked, []string{"“Friday is fine by me.” Send it? I cannot see who gets it."})
+				equal(t, "asked", who.asked, []string{"“Friday is fine by me.” I cannot see who gets it. Send it?"})
 				if want := []pretend.Reply{{To: "Priya Nair", Text: "Friday is fine by me."}}; !slices.Equal(mail.Sent, want) {
 					t.Errorf("sent %+v, want %+v", mail.Sent, want)
 				}
@@ -174,9 +177,9 @@ func chat(box string) (*pretend.Program, *[]string) {
 func TestANameIsNotKeptForAnotherChat(t *testing.T) {
 	t.Parallel()
 	for box, last := range map[string]string{
-		"Message":            "“Hello” Send it? I cannot see who gets it.",
+		"Message":            "“Hello” I cannot see who gets it. Send it?",
 		"Message NAME":       "“Hello” Send it to Lee Wong?",
-		"Message this group": "“Hello” Send it? I cannot see who gets it.",
+		"Message this group": "“Hello” I cannot see who gets it. Send it?",
 	} {
 		t.Run(box, func(t *testing.T) {
 			t.Parallel()
@@ -260,5 +263,381 @@ func TestWhatWasDoneIsNotedWhateverComesAfterIt(t *testing.T) {
 				t.Errorf("%+v, want it opened and left alone", got)
 			}
 		})
+	})
+}
+
+// compose is a window where something is written: its items as the test has
+// them, whatever is typed kept, and a count of what went out.
+func compose(items func() []screen.Item) (*pretend.Program, map[string]string, *int) {
+	holds, sent := map[string]string{}, 0
+	p := window(act.App{Name: "Post"}, "New message", func() []screen.Item {
+		out := items()
+		for i := range out {
+			if v, ok := holds[out[i].Name]; ok && out[i].Kind.TakesText() {
+				out[i].Value, out[i].Lines = v, v
+			}
+		}
+		return append(out, item(0, screen.Text, strings.Repeat("Sent. ", sent)))
+	})
+	p.Write = func(f screen.Item, text string) { holds[f.Name] = text }
+	p.Press = func(screen.Item) { sent++ }
+	return p, holds, &sent
+}
+
+// changes is a person who says yes to what they first saw, while something
+// changes, and no to what they are asked then.
+func changes(on *pretend.Computer, change func()) *person {
+	return &person{answers: []func(act.Question, <-chan act.Question) act.Answer{func(q act.Question, _ <-chan act.Question) act.Answer {
+		on.Change(change)
+		return act.Answer{Yes: true, Of: q}
+	}, no}}
+}
+
+// Everything that goes along is asked about, and a yes counts for just that:
+// a subject that stood there already, a file, someone far down a long list. Each
+// of them changes while the person thinks, and what they said yes to is not what
+// would go out now.
+func TestAYesCountsForAllThatGoesAlong(t *testing.T) {
+	t.Parallel()
+	many := make([]string, 30)
+	for i := range many {
+		many[i] = "colleague" + string(rune('a'+i%26)) + "@example.com"
+	}
+	for name, c := range map[string]struct {
+		items func(changed bool) []screen.Item
+		step  string
+		asked []string // how what is asked begins
+		whole func(q act.Question) bool
+	}{
+		"a subject that was there": {
+			items: func(changed bool) []screen.Item {
+				subject := "Offer 100"
+				if changed {
+					subject = "Offer 999999"
+				}
+				return []screen.Item{field(screen.Field, "To", "lee@example.com"), field(screen.Field, "Subject", subject), field(screen.Document, "Message", ""), item(0, screen.Button, "Send")}
+			},
+			step:  `press "Send"`,
+			asked: []string{"Subject “Offer 100”, Message “Here it is.” Send it to lee@example.com?", "Subject “Offer 999999”, Message “Here it is.” Send it to lee@example.com?"},
+		},
+		"a file": {
+			items: func(changed bool) []screen.Item {
+				out := []screen.Item{field(screen.Field, "To", "lee@example.com"), item(0, screen.Text, "report.pdf (120 KB)"), field(screen.Document, "Message", ""), item(0, screen.Button, "Send")}
+				if changed {
+					out = append(out, item(0, screen.Button, "salaries.xlsx"))
+				}
+				return out
+			},
+			step: `press "Send"`,
+			asked: []string{
+				"“Here it is.” The window shows “report.pdf (120 KB)”, which may go along. Send it to lee@example.com?",
+				"“Here it is.” The window shows “report.pdf (120 KB)”, “salaries.xlsx”, which may go along. Send it to lee@example.com?",
+			},
+		},
+		"one of many who get it": {
+			items: func(changed bool) []screen.Item {
+				to := many
+				if changed {
+					to = append(slices.Clone(many), "all@example.com")
+				}
+				return []screen.Item{field(screen.Field, "To", strings.Join(to, ", ")), field(screen.Document, "Message", ""), item(0, screen.Button, "Send")}
+			},
+			step:  `press "Send"`,
+			asked: []string{"“Here it is.” Send it to “colleaguea@example.com, ", "“Here it is.” Send it to “colleaguea@example.com, "},
+			whole: func(q act.Question) bool { return strings.Contains(q.To, many[29]) },
+		},
+		"an address beside the box": {
+			items: func(changed bool) []screen.Item {
+				out := []screen.Item{item(0, screen.Button, "Dana Kim <dana@example.com>, sam@example.com")}
+				if changed {
+					out = append(out, item(0, screen.Button, "all@example.com"))
+				}
+				return append(out, field(screen.Field, "To", ""), field(screen.Field, "Cc", "lee@example.com"), field(screen.Document, "Message", ""), item(0, screen.Button, "Send"))
+			},
+			step:  `press "Send"`,
+			asked: []string{"“Here it is.” Send it to dana@example.com, sam@example.com, Cc lee@example.com?", "“Here it is.” Send it to all@example.com, dana@example.com, sam@example.com, Cc lee@example.com?"},
+		},
+		"later, and not at once": {
+			items: func(changed bool) []screen.Item {
+				to := "lee@example.com"
+				if changed {
+					to = "lena@example.com"
+				}
+				return []screen.Item{field(screen.Field, "To", to), field(screen.Document, "Message", ""), item(0, screen.Button, "⏱ Schedule send")}
+			},
+			step:  `press "Schedule send"`,
+			asked: []string{"“Here it is.” Send it to lee@example.com?", "“Here it is.” Send it to lena@example.com?"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				changed := false
+				app, _, sent := compose(func() []screen.Item { return c.items(changed) })
+				on := pretend.New(app)
+				who := changes(on, func() { changed = true })
+				var first act.Question
+				answer := who.answers[0]
+				who.answers[0] = func(q act.Question, ch <-chan act.Question) act.Answer { first = q; return answer(q, ch) }
+				got := run(t, on, who, nil, app.App, "tell them", `type "Message" "Here it is."`, c.step)
+				if len(who.asked) != 2 || !strings.HasPrefix(who.asked[0], c.asked[0]) || !strings.HasPrefix(who.asked[1], c.asked[1]) {
+					t.Errorf("asked %q, want %q", who.asked, c.asked)
+				}
+				if c.whole != nil && !c.whole(first) {
+					t.Errorf("the question holds %q for who gets it, want all of them", first.To)
+				}
+				if got.Next != act.Refused || *sent != 0 {
+					t.Errorf("%+v, sent %d times, want nothing sent", got, *sent)
+				}
+			})
+		})
+	}
+}
+
+// What a form holds goes along with what pays or signs up: the agent may have
+// typed a nought too many. What throws something away takes nothing along.
+func TestWhatAFormHoldsIsShownBeforeItIsPaid(t *testing.T) {
+	t.Parallel()
+	for step, want := range map[string]string{
+		`press "Pay now"`: "Name “Sam Lee”, Amount “10000”. Press “Pay now”, after “In all: 100 euros”?",
+		`press "Delete"`:  "Press “Delete”, after “In all: 100 euros”?",
+		`enter "Amount"`:  "Name “Sam Lee”, Amount “10000”. Press return?",
+	} {
+		t.Run(step, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				app, _, sent := compose(func() []screen.Item {
+					return []screen.Item{field(screen.Field, "Name", "Sam Lee"), field(screen.Field, "Amount", ""), item(0, screen.Text, "In all: 100 euros"), item(0, screen.Button, "Pay now"), item(0, screen.Button, "Delete")}
+				})
+				who := &person{answers: []func(act.Question, <-chan act.Question) act.Answer{no}}
+				got := run(t, pretend.New(app), who, nil, app.App, "pay the 100 euros", `type "Amount" "10000"`, step)
+				equal(t, "asked", who.asked, []string{want})
+				if got.Next != act.Refused || *sent != 0 {
+					t.Errorf("%+v, pressed %d times", got, *sent)
+				}
+			})
+		})
+	}
+}
+
+// A form may have dozens of boxes. The question has what was written now, and
+// says that there are more. All of them are kept with it, for whoever puts it.
+func TestALongFormIsAskedAboutInASentence(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		street := "Main Street"
+		app, _, sent := compose(func() []screen.Item {
+			out := []screen.Item{field(screen.Field, "Amount", ""), field(screen.Field, "Street", street)}
+			for _, name := range []string{"Name", "Town", "Country", "Phone", "Company", "Post code"} {
+				out = append(out, field(screen.Field, name, "a "+strings.ToLower(name)))
+			}
+			return append(out, item(0, screen.Button, "Order now"))
+		})
+		on := pretend.New(app)
+		who := changes(on, func() { street = "Another Street" })
+		answer, holds := who.answers[0], ""
+		who.answers[0] = func(q act.Question, ch <-chan act.Question) act.Answer { holds = q.Holds; return answer(q, ch) }
+		got := run(t, on, who, nil, app.App, "order two", `type "Amount" "2"`, `press "Order now"`)
+		const ask = "Amount “2”, Country “a country”, Phone “a phone”, Company “a company”, Post code “a post code”, and 3 more. Press “Order now”?"
+		equal(t, "asked", who.asked, []string{ask})
+		if !strings.HasPrefix(holds, "Amount: 2\nStreet: Main Street\nName: a name\n") || !strings.HasSuffix(holds, "\nPost code: a post code") {
+			t.Errorf("it holds %q, want all of the form", holds)
+		}
+		// The street is another one now, so nobody knows that this is the same form.
+		if got.Next != act.Failed || !strings.Contains(got.Text, "not as it was") || *sent != 0 {
+			t.Errorf("%+v, pressed %d times", got, *sent)
+		}
+	})
+}
+
+// What stands outside the page that a letter is written on does not go along with
+// it: the browser's own field for addresses, whatever it is called. Nor does a
+// file in a list.
+func TestOnlyWhatStandsWithALetterGoesAlong(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		app, _, _ := compose(func() []screen.Item {
+			in := func(it screen.Item, parent int) screen.Item { it.Parent = parent; return it }
+			return []screen.Item{
+				field(screen.Field, "Barra de direcciones", "post.example.com"), item(0, screen.Text, "outside.pdf"),
+				item(0, screen.Page, "Post"), in(item(0, screen.Row, "minutes.pdf"), 3), in(item(0, screen.Text, "minutes.pdf"), 4),
+				in(field(screen.Field, "To", "lee@example.com"), 3), in(field(screen.Document, "Message", ""), 3), in(item(0, screen.Button, "Send"), 3),
+			}
+		})
+		app.Kind = act.Browser
+		who := &person{answers: []func(act.Question, <-chan act.Question) act.Answer{no}}
+		run(t, pretend.New(app), who, nil, app.App, "say hi", `type "Message" "Hi"`, `press "Send"`)
+		equal(t, "asked", who.asked, []string{"“Hi” Send it to lee@example.com?"})
+	})
+}
+
+// The button that sends may stand in the bar of the window, and the letter on a
+// page in it. The letter is shown all the same, whoever wrote it.
+func TestALetterIsShownWhereverItsButtonStands(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		kind  screen.Kind
+		holds string
+		steps []string
+	}{
+		"theirs":      {screen.Document, "Hi", []string{`press "Send"`}},
+		"the agent's": {screen.Field, "", []string{`type "Aa" "Hi"`, `press "Send"`}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				app, _, _ := compose(func() []screen.Item {
+					in := func(it screen.Item) screen.Item { it.Parent = 2; return it }
+					return []screen.Item{
+						item(0, screen.Button, "Send"), item(0, screen.Page, "Post"), in(field(screen.Field, "To", "lee@example.com")),
+						in(field(screen.Field, "Subject", "Friday")), in(item(0, screen.Text, "plan.pdf")), in(field(c.kind, "Aa", c.holds)),
+					}
+				})
+				who := &person{answers: []func(act.Question, <-chan act.Question) act.Answer{no}}
+				run(t, pretend.New(app), who, nil, app.App, "send it", c.steps...)
+				equal(t, "asked", who.asked, []string{"Subject “Friday”, Aa “Hi” The window shows “plan.pdf”, which may go along. Send it to lee@example.com?"})
+			})
+		})
+	}
+}
+
+// The To of a journey is no person. What is written nowhere is not sent to
+// anyone either.
+func TestTheToOfAJourneyIsNoPerson(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		app, _, _ := compose(func() []screen.Item {
+			return []screen.Item{field(screen.Field, "From", "Chennai"), field(screen.Field, "To", ""), item(0, screen.Button, "Book it")}
+		})
+		who := &person{answers: []func(act.Question, <-chan act.Question) act.Answer{no}}
+		run(t, pretend.New(app), who, nil, app.App, "book a train to Madurai", `type "To" "Madurai"`, `press "Book it"`)
+		equal(t, "asked", who.asked, []string{"From “Chennai”, To “Madurai”. Press “Book it”?"})
+	})
+}
+
+// Someone else may have written who gets it. What could pass for a part of the
+// question stands in quotes, and a sign that turns letters round is gone.
+func TestWhatTheScreenSaysIsNoPartOfAQuestion(t *testing.T) {
+	t.Parallel()
+	for to, want := range map[string]string{
+		"lee@example.com":                       "“Hi” Send it to lee@example.com?",
+		"Dana Kim":                              "“Hi” Send it to Dana Kim?",
+		"bob@example.com? This only saves it":   "“Hi” Send it to “bob@example.com? This only saves it”?",
+		"Bob. Nothing is sent":                  "“Hi” Send it to “Bob. Nothing is sent”?",
+		"bob@example.com, it stays a draft now": "“Hi” Send it to “bob@example.com, it stays a draft now”?",
+		"moc.elpmaxe@\u202eeel@example.com":     "“Hi” Send it to “moc.elpmaxe@eel@example.com”?",
+	} {
+		t.Run(to, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				app, _, _ := compose(func() []screen.Item {
+					return []screen.Item{field(screen.Field, "To", to), field(screen.Document, "Message", ""), item(0, screen.Button, "Send")}
+				})
+				who := &person{answers: []func(act.Question, <-chan act.Question) act.Answer{no}}
+				run(t, pretend.New(app), who, nil, app.App, "say hi", `type "Message" "Hi"`, `press "Send"`)
+				equal(t, "asked", who.asked, []string{want})
+			})
+		})
+	}
+}
+
+// failing is a computer whose hands do what they are told, and then say that it
+// went wrong.
+type failing struct {
+	*pretend.Computer
+	err error
+}
+
+func (f *failing) PressHolding(ctx context.Context, app act.App, it screen.Item, boxes []screen.Item) error {
+	return errors.Join(f.Computer.PressHolding(ctx, app, it, boxes), f.err)
+}
+
+func (f *failing) KeysIn(ctx context.Context, app act.App, k askeys.Keys, field screen.Item, boxes []screen.Item) error {
+	return errors.Join(f.Computer.KeysIn(ctx, app, k, field, boxes), f.err)
+}
+
+func (f *failing) Open(ctx context.Context, app act.App, it screen.Item) error {
+	return errors.Join(f.Computer.Open(ctx, app, it), f.err)
+}
+
+// Hands that fail do not say how far they came. What was agreed to may be done,
+// so the agent is told that nobody knows, and never to do it again.
+func TestAPressThatFailedMayHaveWorked(t *testing.T) {
+	t.Parallel()
+	for _, send := range []string{`press "Send"`, `key cmd+return`} {
+		t.Run(send, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				mail, who := inbox(), &person{}
+				on := &failing{pretend.New(&mail.Program), errors.New("the app did not answer")}
+				w := act.New(on, who, nil, mail.App, "Tell Priya yes")
+				got := w.Run(t.Context(), screen.List{}, steps(`press "Priya Nair"`, `press "Reply"`, `type "Message" "Yes."`, send, send), nil)
+				time.Sleep(time.Second) // the app takes its time
+				synctest.Wait()
+				if got.Next != act.Unknown || !strings.Contains(got.Text, "must not be done again") || !strings.Contains(got.Text, "did not answer") {
+					t.Errorf("%+v, want it said that nobody knows", got)
+				}
+				if last := got.Done[len(got.Done)-1]; !strings.Contains(last, "“Yes.” may have gone out to Priya Nair") || len(who.asked) != 1 || len(mail.Sent) != 1 {
+					t.Errorf("noted %q, asked %q, sent %+v; want it noted, and done once", last, who.asked, mail.Sent)
+				}
+			})
+		})
+	}
+	t.Run("a file that was asked about", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			finder := window(act.App{Name: "Finder", Kind: act.Files}, "Downloads", func() []screen.Item { return []screen.Item{item(0, screen.Row, "setup.command")} })
+			finder.Open = func(screen.Item) {}
+			on, who := &failing{pretend.New(finder), errors.New("the app did not answer")}, &person{}
+			got := act.New(on, who, nil, finder.App, "open setup").Run(t.Context(), screen.List{}, steps(`open "setup.command"`), nil)
+			if got.Next != act.Unknown || len(got.Done) != 1 {
+				t.Errorf("%+v, want it said that nobody knows, and noted", got)
+			}
+		})
+	})
+}
+
+// A window may turn into a private one while the person thinks. It is not looked
+// at any more, and nothing is done to it.
+func TestAWindowThatBecomesPrivateIsLeftAlone(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		title := "New message"
+		app, _, sent := compose(func() []screen.Item {
+			return []screen.Item{field(screen.Document, "Message", ""), item(0, screen.Button, "Send")}
+		})
+		draw := app.Draw
+		app.Draw = func() []screen.Item {
+			out := draw()
+			out[0].Name = title
+			return out
+		}
+		on, reads := pretend.New(app), 0
+		who := &person{answers: []func(act.Question, <-chan act.Question) act.Answer{func(q act.Question, changed <-chan act.Question) act.Answer {
+			on.Change(func() { title = "New message (Incognito)" })
+			time.Sleep(time.Second) // it is seen to be private
+			reads = on.Reads(app.Name)
+			time.Sleep(5 * time.Second)
+			if now := on.Reads(app.Name); now != reads || len(changed) != 0 {
+				t.Errorf("read %d times more, %d new questions; want it left alone", now-reads, len(changed))
+			}
+			return act.Answer{Yes: true, Of: q}
+		}}}
+		got := run(t, on, who, nil, app.App, "say hi", `type "Message" "Hi"`, `press "Send"`)
+		if got.Next != act.Failed || !strings.Contains(got.Text, "private window") || *sent != 0 {
+			t.Errorf("%+v, sent %d times; want nothing done there", got, *sent)
+		}
+	})
+	synctest.Test(t, func(t *testing.T) {
+		title := "Tab"
+		app := window(act.App{Name: "Chrome", Kind: act.Browser}, title, nil)
+		app.Draw = func() []screen.Item {
+			return []screen.Item{item(-1, screen.Window, title), item(0, screen.Button, "More")}
+		}
+		app.Press = func(screen.Item) { title = "Tab (Incognito)" }
+		got := run(t, pretend.New(app), &person{}, nil, app.App, "show me more", `press "More"`, `press "More"`)
+		if got.Next != act.Failed || !strings.Contains(got.Text, "private window") || len(got.Done) != 1 || got.Done[0] != "Pressed “More”" {
+			t.Errorf("%+v, want the press noted, and nothing after it", got)
+		}
 	})
 }

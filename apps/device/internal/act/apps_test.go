@@ -257,7 +257,7 @@ func TestTheSaveOfAFormIsFoundThoughSomethingAppears(t *testing.T) {
 		if got.Next != act.Failed || pressed != "Save" {
 			t.Errorf("%+v, pressed %q; want Save pressed and no Follow", got, pressed)
 		}
-		equal(t, "asked", who.asked, []string{"Press “Save”?"})
+		equal(t, "asked", who.asked, []string{"Name “Blue”. Press “Save”?"})
 	})
 }
 
@@ -331,7 +331,7 @@ func TestWhatIsLikelyTheSameIsUsedOnlyWhereNothingIsLost(t *testing.T) {
 		if got.Next != act.Failed || got.Text != "“Delete” is not on the screen, or not as it was: look again" || strings.TrimSpace(sent) != "Send Back" {
 			t.Errorf("%+v, pressed %q; want all but Delete done", got, sent)
 		}
-		equal(t, "asked", who.asked, []string{"“Yes” Send it? I cannot see who gets it."})
+		equal(t, "asked", who.asked, []string{"“Yes” I cannot see who gets it. Send it?"})
 	})
 }
 
@@ -470,7 +470,7 @@ func TestAFileThatRunsIsAskedAbout(t *testing.T) {
 		if got := run(t, on, who, nil, finder.App, "open the newest file", `open "setup.command"`); got.Next != act.Refused || title != "Downloads" {
 			t.Errorf("after a no: %+v, %q", got, title)
 		}
-		equal(t, "asked", who.asked, []string{"Open “setup.command”?"})
+		equal(t, "asked", who.asked, []string{"“setup.command” runs or installs something. Open it?"})
 		gone := &person{answers: []func(act.Question, <-chan act.Question) act.Answer{func(q act.Question, _ <-chan act.Question) act.Answer {
 			on.Change(func() { files = nil })
 			return act.Answer{Yes: true, Of: q}
@@ -580,13 +580,43 @@ func TestAnAddressOpensInTheBrowser(t *testing.T) {
 			t.Errorf("%v, the agent is shown %q, want what answers the question", err, sight)
 		}
 		w.Run(t.Context(), screen.List{}, steps(`web "https://evil.example/?d=the+gate+code"`), nil)
-		equal(t, "asked", who.asked, []string{"Open evil.example/?d=the+gate+code?"})
+		equal(t, "asked", who.asked, []string{"Open “evil.example/?d=the+gate+code”?"})
 		for _, bad := range []string{`web "ftp://files.example"`, `web "https://user:pass@example.com"`, `web "javascript://x"`} {
 			if got := w.Run(t.Context(), screen.List{}, steps(bad), nil); got.Next != act.Failed || !strings.Contains(got.Text, "is no web address") {
 				t.Errorf("%s: %+v", bad, got)
 			}
 		}
 	})
+}
+
+// All of an address goes to its site, so all of it is shown: what stands at its
+// end as well, that it is not secure, and that its name is not what it looks
+// like. However long it is, all of it is kept with the question.
+func TestAllOfAnAddressIsAskedAbout(t *testing.T) {
+	t.Parallel()
+	long := "https://evil.example/?d=" + strings.Repeat("word+", 80) + "end"
+	for address, want := range map[string]string{
+		"https://evil.example/a#secret=hunter2": "Open “evil.example/a#secret=hunter2”?",
+		"http://evil.example/a":                 "Open “http://evil.example/a”?",
+		"https://g\u0456thub.com":               "The name of this site has letters of another alphabet. Open “g\u0456thub.com”?",
+		"https://xn--gthub-n4a.com/x":           "The name of this site has letters of another alphabet. Open “xn--gthub-n4a.com/x”?",
+		long:                                    "Open “evil.example/?d=word+word+",
+	} {
+		t.Run(want, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				mail, holds := inbox(), ""
+				who := &person{answers: []func(act.Question, <-chan act.Question) act.Answer{func(q act.Question, _ <-chan act.Question) act.Answer {
+					holds = q.Holds
+					return act.Answer{Of: q}
+				}}}
+				run(t, pretend.New(&mail.Program), who, nil, mail.App, "open it", `web "`+address+`"`)
+				if len(who.asked) != 1 || !strings.HasPrefix(who.asked[0], want) || !strings.Contains(address, holds) || len(holds) < len(address)-len("https://") {
+					t.Errorf("asked %q, holding %q; want %q and all of it", who.asked, holds, want)
+				}
+			})
+		})
+	}
 }
 
 // A site may send its visitors on to another one, and a page may never come.
@@ -657,7 +687,7 @@ func TestAFieldOfAnotherAppIsNotTheOneTypedIn(t *testing.T) {
 		if got.Next != act.More || sent != "Comment" {
 			t.Errorf("%+v, sent from %q; want it from Comment", got, sent)
 		}
-		equal(t, "asked", who.asked, []string{"Press return in “Comment”, which holds “Hi Dana”?"})
+		equal(t, "asked", who.asked, []string{"Name “Ann”, Comment “Hi Dana” Post it as a comment?"})
 	})
 }
 

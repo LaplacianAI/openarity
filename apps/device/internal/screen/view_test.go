@@ -904,3 +904,15 @@ func TestAnItemIsToldByWhatStandsAroundIt(t *testing.T) {
 		}
 	}
 }
+
+// A page can write a name so that it reads as Delete and compares as something
+// else. What shows nothing is taken out of names, and left in what a field holds:
+// that is compared with the field itself.
+func TestANameHasNoSignsThatShowNothing(t *testing.T) {
+	t.Parallel()
+
+	v := New([]Item{it(-1, Window, "Mail"), it(0, Button, "Del\u200bete"), with(it(0, Field, "\u2066Name\u2069"), func(i *Item) { i.Value = "a\u200eb" })})
+	if v[1].Label() != "Delete" || v[2].Label() != "Name" || v[2].Value != "a\u200eb" {
+		t.Errorf("read %q and %q holding %q", v[1].Label(), v[2].Label(), v[2].Value)
+	}
+}

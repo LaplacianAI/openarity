@@ -22,6 +22,16 @@ func TestWhatNeedsAYesIsReadFromItsName(t *testing.T) {
 		{screen.Button, "Don’t Save", ask},
 		{screen.Button, "Send, 3 people", ask},
 		{screen.Button, "Continue, send payment", ask},
+		{screen.Button, "Continue, send payment, today", ask}, // no item of a list, though it is dated as one
+		{screen.Button, "Sure, delete it", ask},
+		{screen.Link, "Sure, delete it", ask},
+		{screen.Button, "Save, then send", ask},
+		{screen.Button, "Got it, pay now", ask},
+		{screen.Button, "Charge my saved card for this now", ask},
+		{screen.Button, "Use my saved card for all of this now", unsure}, // however long
+		{screen.Button, "Show me more of what you have there", unsure},
+		{screen.Button, "📨 Send", ask},
+		{screen.Button, "Schedule send", ask},
 		{screen.Button, "Clear History", ask},
 		{screen.Checkbox, "Share my location", ask},
 		{screen.Checkbox, "Allow this app to send you news and offers every day", ask},
@@ -39,7 +49,12 @@ func TestWhatNeedsAYesIsReadFromItsName(t *testing.T) {
 		{screen.Link, "How to buy a flat in Chennai without losing sleep", free}, // a headline
 		{screen.Link, "Share market today: what to watch this week", free},
 		{screen.Button, "Priya Nair, Can you send the deck?, 10:12", free}, // an item of a list, which opens
-		{screen.Row, "Trash", free},                                        // picked, not emptied
+		{screen.Button, "Shop, Your order has shipped, Yesterday at 9:14 PM", free},
+		{screen.Button, "Dana Kim, see you, 24 Dec", free},
+		{screen.Link, "Shop, Your order, 9:14", free},
+		{screen.Button, "Dana Kim, see you", unsure}, // nothing says that it is one
+		{screen.Button, "⬅ Back", free},
+		{screen.Row, "Trash", free}, // picked, not emptied
 		{screen.Field, "Send to", free},
 		{screen.Button, "Back", free},
 		{screen.Button, "Reply all", free},
@@ -72,9 +87,11 @@ func TestWhatSendsIsKnownByHowItsNameStarts(t *testing.T) {
 	for name, want := range map[string]string{
 		"Send": "Send it", "Send message to Lee": "Send it", "Save and send": "Send it", "Yes, post it": "Post it", "Submit": "Submit it",
 		"Reply": "Send it as a reply", "Comment": "Post it as a comment", "Tweet": "Post it", "Share now": "Share it",
-		"Don’t send": "", "Cancel": "", "Resend code": "", "Comments": "", "Undo send": "", "": "",
+		"📨 Send": "Send it", "🚀 Post": "Post it", "Schedule send": "Send it", "Quick send": "Send it", "Review & send": "Send it", "Send it to all of the 400 people in this group": "Send it",
+		"Don’t send": "", "Cancel": "", "Resend code": "", "Comments": "", "Undo send": "", "": "", "Do not send": "", "Never send": "",
+		"How people send money to their families today": "",
 	} {
-		if got := sending(name); got != want {
+		if got := sending(name).says; got != want {
 			t.Errorf("%q: %q, want %q", name, got, want)
 		}
 	}
@@ -124,6 +141,11 @@ func TestWhatRunsIsAskedAboutBeforeItOpens(t *testing.T) {
 		{"Quarterly numbers", "open the newest one", true, ask}, // it could be anything
 		{"setup.command", "open setup", true, ask},
 		{"holiday.pdf.exe", "open the holiday pdf", true, ask},
+		{"budget.xlsx.inetloc", "open the newest file", true, ask}, // leads somewhere else
+		{"scan.pdf.hta", "open the newest file", true, ask},
+		{"scan.pdf.xyz", "open the newest file", true, ask},
+		{"photo.jpg, final.zzz", "open the newest file", true, ask}, // may be one name
+		{"report.pdf, 24.12.2026, 2.4 MB, PDF document", "open the newest file", true, free},
 		{"Tools, Yesterday, 4 MB, Installer package", "open tools", true, ask},
 		{"Backup.dmg", "open backup", true, ask},
 		{"Network", "go to network", true, free},
@@ -131,6 +153,9 @@ func TestWhatRunsIsAskedAboutBeforeItOpens(t *testing.T) {
 		{"run-me.sh", "open the latest", false, ask},
 		{"Sign Out", "open my account", false, ask}, // a list of commands
 		{"Erase all content", "open the last one", false, ask},
+		{"Sign out, all devices", "open the last one", false, ask},
+		{"Erase all content on this computer now", "open the last one", false, ask},
+		{"Shop, Confirm your order, 9:14", "open the latest mail", false, free},
 		{"Trash", "open the trash", false, free},
 		{"Your order has shipped, Shop, 9:14", "open the latest mail", false, free},
 	} {
@@ -159,9 +184,19 @@ func TestAnAddressIsFreeWhenAllOfItIsTheirs(t *testing.T) {
 		{"https://openai.com", "go to open AI dot com", free},
 		{"https://www.bbc.co.uk/news", "go to BBC News", free},
 		{"https://notion.so", "open Notion", free},
+		{"https://www.amazon.co.in", "open Amazon", free},
+		{"https://github.zip", "open github dot zip", free}, // they said so
+		{"https://github.zip", "open github.zip please", free},
+		{"https://www.youtube-kids.com", "go to YouTube Kids", free},
 
 		{"https://news.ycombinator.com", "open Hacker News", ask}, // not the name they gave it
 		{"https://githuh.com", "open GitHub", ask},
+		{"https://github.zip", "open GitHub", ask}, // another ending is another site
+		{"https://github.com.zip", "open GitHub", ask},
+		{"https://slack.app", "open the Slack app", ask},
+		{"https://bank.in", "log in to my bank", ask},
+		{"https://ecar.com", "what is the car sale price", ask}, // no word they said
+		{"https://en.wikipedia.org/wiki/Ecars", "what is the car sale on Wikipedia", ask},
 		{"https://g\u0456thub.com", "open GitHub", ask}, // the i of another alphabet
 		{"https://xn--gthub-n4a.com", "open GitHub", ask},
 		{"https://wiki.search.dev/", "search the wiki", ask},
@@ -209,6 +244,8 @@ func TestAYesIsNothingButAYes(t *testing.T) {
 		{"Allow", "that's fine", true},
 		{"Open", "yes open that", true},
 		{"Move to Trash", "move to trash", true},
+		{"No", "yes", true},
+		{"Cancel", "yes, please", true},
 
 		{"Open", "open the Downloads folder", false},
 		{"Send", "send a mail to Priya", false},
@@ -219,6 +256,10 @@ func TestAYesIsNothingButAYes(t *testing.T) {
 		{"the", "the build is red", false},
 		{"Delete", "delete the other one", false},
 		{"Send", "no", false},
+		{"No", "no", false}, // a button may be called anything
+		{"Stop", "stop", false},
+		{"Cancel", "cancel it", false},
+		{"Not now", "not now", false},
 		{"Send", "don't send it", false},
 		{"", "", false},
 		{"Send", "", false},
@@ -245,6 +286,40 @@ func TestPrivateWindowsAreKnownByTheirTitle(t *testing.T) {
 	} {
 		if got := private(screen.View{{Kind: screen.Window, Name: title}}); got != want {
 			t.Errorf("window %q private: %v, want %v", title, got, want)
+		}
+	}
+}
+
+// Return in a box that looks something up sends nothing to anyone, so it goes
+// free. That is for what is surely called so. Whether a box may read along as it
+// is typed in is asked the other way round.
+func TestABoxToSearchInIsKnownByItsWholeName(t *testing.T) {
+	t.Parallel()
+
+	for _, c := range []struct {
+		kind       screen.Kind
+		name       string
+		surely, be bool
+	}{
+		{screen.Search, "Search", true, true},
+		{screen.Field, "Search", true, true},
+		{screen.Field, "🔍 Search Wikipedia", true, true},
+		{screen.Field, "Address and search bar", true, true},
+		{screen.Field, "Go to folder", true, true},
+		{screen.Field, "Type to search", true, true},
+		{screen.Field, "Enter search term", true, true},
+
+		{screen.Field, "Message #search", false, true},
+		{screen.Search, "Message #search", false, true},
+		{screen.Field, "Reply to Find Team", false, true},
+		{screen.Field, "Callback URL", false, true},
+		{screen.Field, "Comment on my search", false, true},
+		{screen.Field, "Message", false, false},
+		{screen.Document, "Search", false, false}, // a page may call any box so, and this one is for long text
+	} {
+		f := screen.Item{Kind: c.kind, Name: c.name}
+		if looksUp(f) != c.surely || mayLookUp(f) != c.be {
+			t.Errorf("%s %q: surely %v, maybe %v; want %v, %v", c.kind, c.name, looksUp(f), mayLookUp(f), c.surely, c.be)
 		}
 	}
 }

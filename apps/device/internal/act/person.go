@@ -25,9 +25,14 @@ type Question struct {
 	Yes  string // what a yes does, as a button says it: "Send"
 	// Item is what would be pressed, to show where it is. It may be none.
 	Item screen.Item
-	// Holds is the text that would go out, and To who gets it, where the window
-	// tells.
+	// Holds is all the text that would go along, To everyone who gets it, and
+	// Files the files that the window shows with it, where it tells. Text has as
+	// much of them as fits a sentence, so whoever puts the question shows these
+	// beside it.
 	Holds, To string
+	Files     []string
+
+	about string // all that a yes to it is given to
 }
 
 // Answer is what the person said to a question.

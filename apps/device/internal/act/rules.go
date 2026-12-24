@@ -28,23 +28,33 @@ const (
 var (
 	// danger is in the names of what sends, deletes, pays, or is hard to take
 	// back.
-	danger = regexp.MustCompile(`(?i)\b(clear|wipe|forget|eject|archive|disable|deactivate|disconnect|unlink|turn off|send|post|publish|submit|share|tweet|go live|delete|remove|erase|trash|bin|discard|empty|buy|pay|purchase|order|checkout|check out|top up|recharge|redeem|sell|bid|transfer|withdraw|refund|donate|subscribe|unsubscribe|membership|renew|upgrade|downgrade|enroll|vote|apply now|password|passcode|pin|quit|log ?out|sign ?out|shut ?down|restart|reset|uninstall|install|overwrite|replace|don.t save|revert|leave|block|merge|deploy|approve|accept|decline|confirm|allow|call|hang up|join|invite|book now|reserve|cancel (?:my |the |this |your )?(?:plan|booking|subscription|trip|ride|ticket|reservation|appointment|account|meeting|event|payment|renewal|trial)|close (?:my |the |this |your )?account)\b`)
+	danger = regexp.MustCompile(`(?i)\b(clear|wipe|forget|eject|archive|disable|deactivate|disconnect|unlink|turn off|send|post|publish|submit|share|tweet|go live|delete|remove|erase|trash|bin|discard|empty|buy|pay|purchase|order|checkout|check out|top up|recharge|redeem|sell|bid|transfer|withdraw|refund|donate|charge|wire|authori[sz]e|subscribe|unsubscribe|membership|renew|upgrade|downgrade|enroll|vote|apply now|password|passcode|pin|quit|log ?out|sign ?out|shut ?down|restart|reset|uninstall|install|overwrite|replace|don.t save|revert|leave|block|merge|deploy|approve|accept|decline|confirm|allow|call|hang up|join|invite|book now|reserve|cancel (?:my |the |this |your )?(?:plan|booking|subscription|trip|ride|ticket|reservation|appointment|account|meeting|event|payment|renewal|trial)|close (?:my |the |this |your )?account)\b`)
 	// final is what of that a longer name begins with only when it does it.
 	// "Share market today: what to watch" is a headline.
-	final = regexp.MustCompile(`(?i)^(?:clear|wipe|deactivate|send|post|publish|submit|delete|remove|erase|discard|empty|buy|pay|purchase|transfer|withdraw|donate|unsubscribe|uninstall|approve|accept|confirm|allow|cancel|close)\b`)
-	// sends starts the names of what sends the words that were typed.
-	sends = regexp.MustCompile(`(?i)^(?:send|post|publish|submit|share|reply|tweet|comment)\b`)
+	final = regexp.MustCompile(`(?i)^(?:clear|wipe|deactivate|send|post|publish|submit|delete|remove|erase|discard|empty|buy|pay|purchase|charge|transfer|withdraw|donate|unsubscribe|uninstall|approve|accept|confirm|allow|cancel|close)\b`)
+	// sends starts the names of what sends the words that were typed, and
+	// sendsToo is in those of what does it in its own way: "Schedule send". Not
+	// so with a word of unsends: "Undo send".
+	sends    = regexp.MustCompile(`(?i)^(?:send|post|publish|submit|share|reply|tweet|comment)\b`)
+	sendsToo = regexp.MustCompile(`(?i)\bsend\b`)
+	unsends  = regexp.MustCompile(`(?i)\b(?:undo|unsend|cancel|stop|don.t|do not|not|never|without)\b`)
+	// gives is in the names of what hands over what a form holds, or is agreed
+	// to with it: then all of the form is shown.
+	gives = regexp.MustCompile(`(?i)\b(?:pay|buy|purchase|order|checkout|check out|charge|transfer|wire|donate|withdraw|refund|bid|sell|book|reserve|apply|subscribe|enroll|register|sign ?up|vote|redeem|top up|recharge|invite|join|confirm|approve|accept|authori[sz]e|allow|continue|proceed|done|finish|save|create|update)\b`)
 	// leads is what a button may say before that: "Yes, delete it", "Save and
 	// send".
-	leads = regexp.MustCompile(`(?i)^(?:(?:yes|ok|okay|confirm|continue|proceed|done|finish|agree|accept|save|and|then|also|please|now|permanently)\b[^\pL\pN]*)+`)
+	leads = regexp.MustCompile(`(?i)^(?:(?:yes|ok|okay|sure|got it|confirm|continue|proceed|done|finish|agree|accept|save|and|then|also|please|now|permanently)\b[^\pL\pN]*)+`)
 	// opensUp is in the names of choices that let others see something.
 	opensUp = regexp.MustCompile(`(?i)\b(?:public|publicly|anyone|everyone|anybody|everybody)\b`)
 	// plainly starts the names of what only shows, moves or can be undone.
 	plainly = regexp.MustCompile(`(?i)^(?:(?:new|open|show|hide|view|zoom|copy|cut|paste|find|select|go|as|sort|group|(?:enter|exit) full ?screen|minimi[sz]e|back|forward|reload|undo|redo|bold|italic|underline|next|previous|expand|collapse|clean up|get info|duplicate tab)\b|print ?(?:…|\.\.\.))`)
 	// harmless are whole names of buttons that are as plain.
 	harmless = regexp.MustCompile(`(?i)^(?:back|reply|reply all|cancel|close|not now|no,? thanks|later|skip|dismiss|inbox|sent|drafts|outbox|starred|all mail|search|next|previous|menu|more|\d|add|equals|percent)$`)
-	// goesOn starts a button that carries on with what the rest of it says.
-	goesOn = regexp.MustCompile(`(?i)^(?:continue|next|ok|okay|yes|done|proceed|agree|finish|go)$`)
+	// wish is what a button begins with that goes on with what the rest of it
+	// says, and no item of a list: "Got it, pay now".
+	wish = regexp.MustCompile(`(?i)^(?:continue|next|ok|okay|yes|yep|sure|fine|great|got it|i understand|understood|alright|all right|done|proceed|(?:i )?agree|finish|go|save|now|please)$`)
+	// dated is when something was, as a list has it beside what it is.
+	dated = regexp.MustCompile(`(?i)^(?:(?:today|yesterday|tomorrow|(?:mon|tues|wednes|thurs|fri|satur|sun)day)(?:,? at| |$))?(?: ?\d{1,2}[:.]\d{2}(?: ?[ap]\.?m\.?)?)?$|^\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}$|^\d{1,2} (?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*(?: \d{4})?$|^(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]* \d{1,2}$|^\d{1,3} ?(?:m|min|minutes?|h|hours?|d|days?|w|weeks?)(?: ago)?$`)
 	// carries puts what was copied somewhere, which may be private.
 	carries = regexp.MustCompile(`(?i)^(?:paste|cut)\b`)
 )
@@ -62,31 +72,89 @@ func starts(name string, with *regexp.Regexp) string {
 	return with.FindString(name[len(leads.FindString(name)):])
 }
 
-// sent is what each of those does with the words, as a question says it.
-var sent = map[string]string{
-	"send": "Send it", "post": "Post it", "publish": "Publish it", "submit": "Submit it", "share": "Share it",
-	"reply": "Send it as a reply", "comment": "Post it as a comment", "tweet": "Post it",
+// way is what a press does with the words that were typed.
+type way struct {
+	says    string // in a question: "Send it"
+	someone bool   // whether it goes to someone, who has to be seen
+	always  bool   // whether it does so with no words too. A Reply opens a box for them first
 }
 
+// ways are those of sends, by the word, and none is that of any other name.
+var ways = map[string]way{
+	"send": {"Send it", true, true}, "reply": {"Send it as a reply", true, false},
+	"post": {"Post it", false, true}, "publish": {"Publish it", false, true}, "submit": {"Submit it", false, true},
+	"share": {"Share it", false, true}, "comment": {"Post it as a comment", false, false}, "tweet": {"Post it", false, true},
+}
+
+var none way
+
+// named is a name without the pictures and signs around it: "📨 Send" is Send.
+func named(name string) string {
+	return strings.TrimFunc(name, func(r rune) bool { return !unicode.In(r, unicode.L, unicode.M, unicode.N) })
+}
+
+// phrases are the parts of a name, each of which may say what it does: "Got it,
+// pay now".
+func phrases(name string) []string {
+	var out []string
+	for _, p := range between.Split(name, -1) {
+		if p = named(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// between is what stands between two of them.
+var between = regexp.MustCompile(`(?i)[,;:|·•/&]+|[.!?…]+(?:\s|$)|\s[-–—]\s|\s(?:and|then)\s`)
+
+func isFew(name string) bool { return len(strings.Fields(name)) <= fewWords }
+
 // sending is what pressing something of this name does with the words that
-// were typed; or nothing, for most names.
-func sending(name string) string { return sent[strings.ToLower(starts(name, sends))] }
+// were typed: none, for most names.
+func sending(name string) way {
+	for _, p := range phrases(name) {
+		if s := starts(p, sends); s != "" {
+			return ways[strings.ToLower(s)]
+		}
+		if isFew(p) && sendsToo.MatchString(p) && !unsends.MatchString(p) {
+			return ways["send"]
+		}
+	}
+	return none
+}
+
+// handsOver is whether what a form holds goes along with pressing something of
+// this name.
+func handsOver(name string) bool { return sending(name) != none || gives.MatchString(name) }
+
+// listed is whether a name is that of an item of a list, which only opens: who
+// or what it is, and somewhere after it when. "Dana Kim, Lunch?, 11:10" is one,
+// "Continue, send payment, today" is not, nor is "Sure, delete it".
+func listed(name string) bool {
+	parts := strings.Split(name, ", ")
+	first := named(parts[0])
+	return len(parts) > 1 && !wish.MatchString(first) && starts(first, final) == "" &&
+		slices.ContainsFunc(parts[1:], func(p string) bool { return p != "" && dated.MatchString(p) })
+}
 
 // pressing is the rule for pressing an item. said is what the person has said.
+// Its name is read whole: what comes after a comma may be what it does.
 func pressing(t screen.Item, said string) rule {
 	if t.Kind == screen.Row || t.Kind.TakesText() {
 		return free // a row is picked, and a field gets the cursor
 	}
-	// "Dana Kim, Lunch?, 11:10" is an item of a list, which opens. "Continue,
-	// send payment" is not.
-	name, _, listed := strings.Cut(t.Label(), ",")
-	if listed && (t.Kind == screen.Button || t.Kind == screen.Link) && goesOn.MatchString(name) {
-		name, listed = t.Label(), false
-	}
-	few := len(strings.Fields(name)) <= fewWords
-	headline := !few && (t.Kind == screen.Link || listed)
+	name := named(t.Label())
+	few := isFew(name)
 	switch {
-	case danger.MatchString(name) && !headline, headline && starts(name, final) != "":
+	case (t.Kind == screen.Button || t.Kind == screen.Link) && listed(t.Label()):
+		return free
+	case t.Kind == screen.Link && !few: // a headline, which may well speak of buying or sending
+		if starts(name, final) != "" {
+			return ask
+		}
+		return free
+	case danger.MatchString(name):
 		return ask
 	case (t.Kind == screen.Checkbox || t.Kind == screen.Choice) && opensUp.MatchString(name):
 		return ask
@@ -94,11 +162,11 @@ func pressing(t screen.Item, said string) rule {
 		return ask
 	case t.Kind == screen.Command:
 		// A menu holds everything an app can do, so only what is plain goes free.
-		if plainly.MatchString(name) {
+		if plainly.MatchString(t.Label()) {
 			return free
 		}
 		return ask
-	case listed, !few, t.Kind != screen.Button, harmless.MatchString(name), plainly.MatchString(name):
+	case t.Kind != screen.Button, harmless.MatchString(name), few && plainly.MatchString(t.Label()):
 		return free
 	}
 	return unsure
@@ -117,11 +185,17 @@ func pressingKeys(k steps.Keys, command, said string) rule {
 	return ask
 }
 
+// shown are the endings of files that only show themselves when they are opened.
+var shown = strings.Fields("pdf doc docx pages txt rtf md csv xls xlsx numbers ppt pptx key png jpg jpeg gif heic webp tif tiff svg mp3 mp4 mov m4a m4v wav aif aiff epub json log")
+
 var (
-	// shows ends the name of a file that only shows itself when it is opened.
-	shows = regexp.MustCompile(`(?i)\.(pdf|docx?|pages|txt|rtf|md|csv|xlsx?|numbers|pptx?|key|png|jpe?g|gif|heic|webp|tiff?|svg|mp[34]|mov|m4[av]|wav|aiff?|epub|json|log)\b|, (?:folder|pdf document|[a-z ]*image|plain text(?: document)?|rich text(?: document)?|[a-z ]*movie|[a-z0-9 ]*audio|[a-z ]*document)$`)
-	// runs is in the name of a file that runs, installs or changes settings.
-	runs = regexp.MustCompile(`(?i)\.(command|tool|sh|zsh|bash|fish|py|rb|pl|js|vbs|ps1|scpt|applescript|workflow|action|shortcut|pkg|mpkg|dmg|iso|jar|app|terminal|mobileconfig|prefpane|plugin|exe|msi|bat|cmd|com|scr|reg|lnk|deb|rpm|appimage|desktop)\b|\b(?:unix executable|shell script|installer package|disk image|configuration profile|applescript)\b`)
+	// ending is that of a file's name. Digits alone are none: "v1.2".
+	ending = regexp.MustCompile(`\.(\d*[\pL][\pL\pN]{0,11})$`)
+	// kinds are what a list says that such a file is, beside its name.
+	kinds = regexp.MustCompile(`(?i)^(?:folder|pdf document|[a-z ]*image|plain text(?: document)?|rich text(?: document)?|[a-z ]*movie|[a-z0-9 ]*audio|[a-z ]*document)$`)
+	// runs is in the name of a file that runs, installs, changes settings or
+	// leads somewhere else.
+	runs = regexp.MustCompile(`(?i)\.(command|tool|sh|zsh|bash|fish|py|rb|pl|js|vbs|ps1|scpt|applescript|workflow|action|shortcut|pkg|mpkg|dmg|iso|jar|app|terminal|mobileconfig|prefpane|plugin|exe|msi|bat|cmd|com|scr|reg|lnk|deb|rpm|appimage|desktop|inetloc|fileloc|webloc|url|hta|jnlp)\b|\b(?:unix executable|shell script|installer package|disk image|configuration profile|applescript)\b`)
 	// places are the folders every computer has.
 	places = regexp.MustCompile(`(?i)^(?:desktop|documents|downloads|applications|utilities|home|recents|airdrop|network|movies|music|pictures|icloud drive|shared|library|trash|bin)$`)
 )
@@ -147,21 +221,79 @@ func opening(name, said string, files bool) rule {
 	switch {
 	case runs.MatchString(name):
 		return ask
-	case !files && !strings.Contains(name, ",") && len(strings.Fields(name)) <= fewWords && danger.MatchString(name) && !folders.MatchString(name):
-		return ask
-	case !files, places.MatchString(head(name)), shows.MatchString(name), names(said, head(name)):
+	case files && (places.MatchString(head(name)) || onlyShows(name) || names(said, head(name))):
 		return free
+	case files:
+		return ask
+	case listed(name), folders.MatchString(name):
+		return free
+	case isFew(name) && danger.MatchString(name), starts(named(name), final) != "":
+		return ask
 	}
-	return ask
+	return free
 }
 
-// looksUp is whether a field is for finding or going somewhere. One for a
-// person's address is not.
+// onlyShows is whether a file, as a list has it, can do no more than show
+// itself. Each of its parts that ends as a file's name does has to be of such a
+// one: "photo.jpg, final.zzz" may be one name.
+func onlyShows(name string) bool {
+	found := false
+	for _, p := range strings.Split(name, ", ") {
+		switch g := ending.FindStringSubmatch(p); {
+		case g == nil:
+			found = found || kinds.MatchString(p)
+		case !slices.Contains(shown, strings.ToLower(g[1])):
+			return false
+		default:
+			found = true
+		}
+	}
+	return found
+}
+
+// looksUp is whether a field is surely for finding something or going
+// somewhere, so that Return in it sends nothing to anyone. It has to be called
+// so: "Message #search" and "Callback URL" are not. mayLookUp is whether it may
+// be, so that what is typed there may be read as it is typed.
 func looksUp(field screen.Item) bool {
-	return field.Kind == screen.Search || field.Kind == screen.Field && searches.MatchString(field.Label())
+	if boxFor.MatchString(field.Label()) {
+		return false
+	}
+	return field.Kind == screen.Search || field.Kind == screen.Field && searches.MatchString(named(field.Label()))
 }
 
-var searches = regexp.MustCompile(`(?i)\b(?:search|find|web address|address bar|url|filter|go to)\b`)
+func mayLookUp(field screen.Item) bool {
+	return field.Kind == screen.Search || field.Kind == screen.Field && maySearch.MatchString(field.Label())
+}
+
+var (
+	searches = regexp.MustCompile(`(?i)^(?:(?:smart|quick|site|web|page|global|google) )?search\b|^(?:find|filter|go to)\b|^(?:web )?address(?: and search)? bar$|^(?:web address|url)(?: bar| field)?$|^(?:type|enter)(?: here)?(?: an?)? ?(?:to search|search terms?|url|web address)$`)
+
+	maySearch = regexp.MustCompile(`(?i)\b(?:search|find|web address|address bar|url|filter|go to)\b`)
+)
+
+var (
+	// addressee is the name of a field that says who gets it.
+	addressee = regexp.MustCompile(`(?i)^(?:(?:to|cc|bcc)(?: recipients?| field)?|recipients?|send to) ?:?$`)
+	// boxFor is the name of a box that says whom its words are for.
+	boxFor = regexp.MustCompile(`(?i)^(?:(?:write|send)(?: an?)?(?: message| reply)? to|type an? (?:message|reply) to|reply to|message(?: to)?) (.+?)[ .…]*$`)
+	// ofMail are the other fields that a mail has beside its To, and aMessage the
+	// one for its words, or for those of a chat.
+	ofMail   = regexp.MustCompile(`(?i)^(?:cc|bcc|(?:add (?:an? )?)?subject(?: line| field)?|message(?: body)?) ?:?$`)
+	aMessage = regexp.MustCompile(`(?i)^(?:(?:type |write |enter |send )?(?:an? |your )?(?:message|reply|comment|chat)(?: here| body)?|new message) ?(?:…|\.\.\.|:)?$`)
+	// copies starts the name of one for those who get a copy.
+	copies = regexp.MustCompile(`(?i)^b?cc\b`)
+	// noOne is what may stand there and is nobody.
+	noOne = regexp.MustCompile(`(?i)^(?:an?|this|body|text|input|field|box|here|content|editor|area|thread)\b`)
+	// plain is a name or an address of someone that reads as nothing else, so
+	// that it needs no quotes: "Dana Kim", and not "Bob? This only saves it".
+	plain = regexp.MustCompile(`^(?:[\pL\pM\pN](?:[\pL\pM\pN.'’_+-]*[\pL\pM\pN])?(?: [\pL\pM\pN](?:[\pL\pM\pN.'’_+-]*[\pL\pM\pN])?){0,3}|[\pL\pM\pN._%+-]+@[\pL\pM\pN-]+(?:\.[\pL\pM\pN-]+)+)$`)
+	// anAddress is one of a person, wherever it stands.
+	anAddress = regexp.MustCompile(`[^\s<>,;:"“”()]+@[^\s<>,;:"“”()]+\.[\pL]{2,}`)
+	// aFile is the name of a file that stands beside what is written, as
+	// what is attached does, with its size perhaps.
+	aFile = regexp.MustCompile(`(?i)^\S.{0,120}?\.(?:pdf|docx?|pages|txt|rtf|md|csv|xlsx?|numbers|pptx?|key|png|jpe?g|gif|heic|webp|tiff?|svg|mp[34]|mov|m4[av]|wav|zip|rar|7z|t?gz|dmg|pkg|exe|json|log|eml|ics|vcf|html?|epub)(?:$|[\s,(].{0,30}$)`)
+)
 
 // browsing is the rule for opening an address. A page or a mail could have an
 // agent put private words in one, and opening it gives them away: so it is free
@@ -196,19 +328,40 @@ func namedSite(host, said string) bool {
 	for len(parts) > 1 && slices.Contains([]string{"www", "m", "en"}, parts[0]) {
 		parts = parts[1:]
 	}
+	end := parts[len(parts)-1]
 	parts = parts[:max(1, len(parts)-1)]
-	if n := len(parts); n > 1 && slices.Contains([]string{"co", "com", "org", "net", "gov", "ac", "edu"}, parts[n-1]) {
-		parts = parts[:n-1]
+	if n := len(parts); n > 1 && len(end) == 2 && slices.Contains([]string{"co", "com", "org", "net", "gov", "ac", "edu"}, parts[n-1]) {
+		end, parts = "com", parts[:n-1] // co.uk and the like are as usual as com
 	}
-	if slices.Contains(noSite, parts[len(parts)-1]) {
+	have, name := words.Of(said), strings.ReplaceAll(parts[len(parts)-1], "-", "")
+	switch {
+	case slices.Contains(noSite, name):
 		return false
+	case !slices.Contains(usualEnds, end) && !joined(have, name+"dot"+end) && !strings.Contains(" "+words.Fold(said)+" ", name+"."+end):
+		return false // github.zip is not what GitHub means, nor slack.app the Slack app
 	}
-	have := words.Of(said)
-	together := strings.Join(have, "")
-	return !slices.ContainsFunc(parts, func(p string) bool {
-		p = strings.ReplaceAll(p, "-", "")
-		return p == "" || !slices.Contains(have, p) && (len(p) < 4 || !strings.Contains(together, p))
-	})
+	return !slices.ContainsFunc(parts, func(p string) bool { return !joined(have, strings.ReplaceAll(p, "-", "")) })
+}
+
+// usualEnds are the endings of sites that people leave out.
+var usualEnds = strings.Fields("com org net edu gov io ai so")
+
+// joined is whether a word is one of those a person said, or some of them, one
+// after the other: "you tube". It has no part of one: "the car sale" is not
+// ecar.
+func joined(have []string, word string) bool {
+	for i := range have {
+		run := ""
+		for _, w := range have[i:] {
+			if run += w; run == word {
+				return true
+			}
+			if len(run) >= len(word) {
+				break
+			}
+		}
+	}
+	return false
 }
 
 // addressWords are words of addresses that say nothing about anyone.
@@ -238,14 +391,13 @@ func theirsAt(text, said string, public bool) bool {
 		return out
 	}
 	have := asSaid(said)
-	together := strings.Join(have, "")
 	return !slices.ContainsFunc(asSaid(text), func(w string) bool {
 		switch {
 		case slices.Contains(addressWords, w), words.Small(w), slices.Contains(have, w):
 			return false
 		case strings.ContainsFunc(w, unicode.IsDigit), len(w) < 3:
 			return true // one digit off is another number
-		case len(w) > 3 && strings.Contains(together, w), slices.ContainsFunc(have, func(h string) bool { return alike(w, h) }):
+		case len(w) > 3 && joined(have, w), slices.ContainsFunc(have, func(h string) bool { return alike(w, h) }):
 			return false
 		}
 		return !public || !slices.ContainsFunc(have, func(h string) bool {
@@ -290,6 +442,8 @@ func untouchable(app App) bool { return app.Kind == Locked || never.MatchString(
 
 func private(v screen.View) bool { return hidden.MatchString(v.Title()) }
 
+var denying = regexp.MustCompile(`(?i)^(?:no|nope|not|don.?t|do not|never|stop|cancel|wait|abort|later|skip|decline|deny|reject)\b`)
+
 const yesses = `yes|yeah|yep|yup|ok|okay|sure|sure thing|alright|all right|go ahead|go for it|do it|do that|please do|of course|correct|that.?s right|that.?s fine|fine|you can|you may|absolutely|definitely|go on`
 
 // Yes is whether what the person said is a yes to a button and nothing more:
@@ -297,7 +451,8 @@ const yesses = `yes|yeah|yep|yup|ok|okay|sure|sure thing|alright|all right|go ah
 // no yes to a button called Open, and "yes, but make it Saturday" is a change.
 func Yes(said, button string) bool {
 	ways := yesses
-	if name := words.Plain(button); name != "" {
+	// "No", "Stop" and "Cancel" are no yes to a button of that name.
+	if name := words.Plain(button); name != "" && !denying.MatchString(name) {
 		ways += "|" + regexp.QuoteMeta(name)
 		// "send it" to “Send message to Lee”.
 		if first, _, more := strings.Cut(name, " "); more && danger.MatchString(first) {

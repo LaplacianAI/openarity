@@ -48,21 +48,44 @@ func TestThePersonsOwnWordsAreNeverWrittenOver(t *testing.T) {
 	}
 }
 
-// The person may go on typing in the box that Return is asked about.
+// The person may go on typing in the box that Return is asked about, or move the
+// window. The question follows both.
 func TestAQuestionAboutReturnFollowsWhatTheyType(t *testing.T) {
 	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		app, holds := page(screen.Field, "Comment", "well")
-		app.Return = func(screen.Item, askeys.Keys) { *holds = "" }
-		on := pretend.New(app)
-		who := &person{answers: []func(act.Question, <-chan act.Question) act.Answer{func(_ act.Question, changed <-chan act.Question) act.Answer {
-			on.Change(func() { *holds = "well done" })
-			return act.Answer{Yes: true, Of: <-changed}
-		}}}
-		if got := run(t, on, who, nil, app.App, "press return", `enter "Comment"`); got.Next != act.More || *holds != "" || len(who.asked) != 1 {
-			t.Errorf("%+v, it holds %q, asked %q", got, *holds, who.asked)
-		}
-	})
+	for _, c := range []struct {
+		kind       screen.Kind
+		name, then string // what is asked once they typed on
+	}{
+		{screen.Field, "Comment", "“well done” Post it as a comment?"},
+		{screen.Search, "Search", "Search the web for “well done”?"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				app, holds := page(c.kind, c.name, "well")
+				down, draw := 0.0, app.Draw
+				app.Draw = func() []screen.Item {
+					out := draw()
+					out[1].Y = down
+					return out
+				}
+				app.Kind = act.Browser
+				app.Return = func(screen.Item, askeys.Keys) { *holds = "" }
+				on := pretend.New(app)
+				who := &person{answers: []func(act.Question, <-chan act.Question) act.Answer{func(_ act.Question, changed <-chan act.Question) act.Answer {
+					on.Change(func() { *holds, down = "well done", 300 })
+					now := <-changed
+					if now.Text != c.then || now.Item.Y != 300 {
+						t.Errorf("the question became %q at %v, want %q at 300", now.Text, now.Item.Y, c.then)
+					}
+					return act.Answer{Yes: true, Of: now}
+				}}}
+				if got := run(t, on, who, nil, app.App, "press return", `enter "`+c.name+`"`); got.Next != act.More || *holds != "" || len(who.asked) != 1 {
+					t.Errorf("%+v, it holds %q, asked %q", got, *holds, who.asked)
+				}
+			})
+		})
+	}
 }
 
 func TestSomeTextIsNotTyped(t *testing.T) {
@@ -108,9 +131,9 @@ func TestWordsLookedUpOnTheWebAreAskedAboutBeforeTheyAreTyped(t *testing.T) {
 		holds       string
 	}{
 		"their words":         {"find trains to Madurai", "trains to Madurai", nil, nil, "done"},
-		"someone else's":      {"find trains", "account 4471", []string{"Search for “account 4471”?"}, nil, "done"},
-		"someone else's, no":  {"find trains", "account 4471", []string{"Search for “account 4471”?"}, no, ""},
-		"changed by the page": {"find trains", "account 4471", []string{"Search for “account 4471”?", "Search for “account 4471 dana kim”?"}, nil, "done"},
+		"someone else's":      {"find trains", "account 4471", []string{"Search the web for “account 4471”?"}, nil, "done"},
+		"someone else's, no":  {"find trains", "account 4471", []string{"Search the web for “account 4471”?"}, no, ""},
+		"changed by the page": {"find trains", "account 4471", []string{"Search the web for “account 4471”?", "Search the web for “account 4471 dana kim”?"}, nil, "done"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -129,6 +152,38 @@ func TestWordsLookedUpOnTheWebAreAskedAboutBeforeTheyAreTyped(t *testing.T) {
 				if equal(t, "asked", who.asked, c.asked); *holds != c.holds {
 					t.Errorf("it holds %q, want %q", *holds, c.holds)
 				}
+			})
+		})
+	}
+}
+
+// The question says where words that are looked up go: to the web, by a
+// browser's own field, or to the site of the page that the box is in. A box that
+// only may be one to search in is asked about as well.
+func TestAQuestionAboutASearchSaysWhereItGoes(t *testing.T) {
+	t.Parallel()
+	for name, want := range map[string]string{
+		"Address and search bar":    "Search the web for “account 4471”?",
+		"Search":                    "Search shop.example.com for “account 4471”?",
+		"What shall we search for?": "Search shop.example.com for “account 4471”?",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				app := window(act.App{Name: "Chrome", Kind: act.Browser}, "Shop", func() []screen.Item {
+					in := func(k screen.Kind, name string) screen.Item {
+						it := field(k, name, "")
+						it.Parent = 2
+						return it
+					}
+					return []screen.Item{field(screen.Field, "Address and search bar", ""), item(0, screen.Page, "Shop"), in(screen.Search, "Search"), in(screen.Field, "What shall we search for?")}
+				})
+				app.Page = func() act.Page {
+					return act.Page{Address: "https://www.shop.example.com/things?of=mine", Loaded: true}
+				}
+				who := &person{answers: []func(act.Question, <-chan act.Question) act.Answer{no}}
+				run(t, pretend.New(app), who, nil, app.App, "find trains", `type "`+name+`" "account 4471"`)
+				equal(t, "asked", who.asked, []string{want})
 			})
 		})
 	}
@@ -156,7 +211,7 @@ func TestOnlyWhatIsWrittenGoesOutAndNotWhatIsLookedFor(t *testing.T) {
 		if got.Next != act.More {
 			t.Errorf("%+v", got)
 		}
-		ask := "“Yes” Send it? I cannot see who gets it."
+		ask := "“Yes” I cannot see who gets it. Send it?"
 		equal(t, "asked", who.asked, []string{ask, ask})
 	})
 }
@@ -175,9 +230,9 @@ func TestReturnIsAskedAboutWhereItSends(t *testing.T) {
 		"in a chat":            {screen.Document, "Message Lee", "tell Lee hi", []string{`type "Message Lee" "Hi!"`, `enter "Message Lee"`}, "“Hi!” Send it to Lee?", ""},
 		"as a key":             {screen.Document, "Message Lee", "tell Lee hi", []string{`type "Message Lee" "Hi!"`, `key return`}, "“Hi!” Send it to Lee?", ""},
 		"in an app's search":   {screen.Search, "Search", "find the bill", []string{`type "Search" "invoice March"`, `enter "Search"`}, "", ""},
-		"in a box named so":    {screen.Document, "Search or write", "find the bill", []string{`type "Search or write" "the bill"`, `enter "Search or write"`}, "“the bill” Send it? I cannot see who gets it.", ""},
-		"what they had typed":  {screen.Field, "Comment", "press return", []string{`enter "Comment"`}, "Press return in “Comment”, which holds “well done”?", ""},
-		"an address of theirs": {screen.Field, "Email address", "sign Sam up", []string{`type "Email address" "sam"`, `key return`}, "“sam” Send it? I cannot see who gets it.", ""},
+		"in a box named so":    {screen.Document, "Search or write", "find the bill", []string{`type "Search or write" "the bill"`, `enter "Search or write"`}, "“the bill” I cannot see who gets it. Send it?", ""},
+		"what they had typed":  {screen.Field, "Comment", "press return", []string{`enter "Comment"`}, "“well done” Post it as a comment?", ""},
+		"an address of theirs": {screen.Field, "Email address", "sign Sam up", []string{`type "Email address" "sam"`, `key return`}, "Email address “sam”. Press return?", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

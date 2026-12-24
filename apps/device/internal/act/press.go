@@ -34,7 +34,7 @@ func (d deed) inWindow() bool { return d.it.Kind != "" && d.it.Kind != screen.Co
 // sends what was typed. A Reply opens a box for one, and later sends it.
 func (w *Worker) press(ctx context.Context, v screen.View, it screen.Item) error {
 	d := deed{it: it, what: "Pressed " + called(it)}
-	if len(w.goesOut(v, d)) > 0 {
+	if w.goes(v, d).sends() {
 		return w.agree(ctx, d)
 	}
 	if w.asks(ctx, pressing(it, w.allSaid()), it.Label()) {
@@ -85,8 +85,13 @@ func (w *Worker) open(ctx context.Context, v screen.View, it screen.Item) error 
 		return w.press(ctx, v, it)
 	}
 	name := quote(head(it.Label()))
-	if opening(it.Label(), w.allSaid(), w.app.Kind == Files) != free {
-		if _, err := w.yes(ctx, Question{Text: "Open " + name + "?", Yes: "Open", Item: it}, nil); err != nil {
+	asked := opening(it.Label(), w.allSaid(), w.app.Kind == Files) != free
+	if asked {
+		q := Question{Text: "Open " + name + "?", Yes: "Open", Item: it}
+		if runs.MatchString(it.Label()) {
+			q.Text = name + " runs or installs something. Open it?"
+		}
+		if _, err := w.yes(ctx, q, nil); err != nil {
 			return err
 		}
 		var err error
@@ -102,7 +107,11 @@ func (w *Worker) open(ctx context.Context, v screen.View, it screen.Item) error 
 		until.most, until.enough = opensIn, func(now screen.View) bool { return now.Title() != v.Title() }
 	}
 	got, err := w.act(ctx, v, until, func() error { return w.on.Open(ctx, w.app, it) })
-	if err != nil {
+	switch {
+	case err != nil && asked:
+		w.did("Opened " + name + got.unseen())
+		return fmt.Errorf("%w (%w). %s", errUnknown, err, onlyOnce)
+	case err != nil:
 		return err
 	}
 	if !got.changed && got.then == nil {

@@ -228,7 +228,7 @@ func (w *Worker) do(ctx context.Context, list screen.List, s steps.Step) (moved 
 		return w.app != was, err
 	case steps.Click, steps.DoubleClick, steps.RightClick, steps.Hover, steps.Drag:
 		return false, errors.New("the mouse cannot be used yet: press or open it by its number or name")
-	case steps.Look, steps.See, steps.Say:
+	case steps.Look, steps.See, steps.Say: // they end a run before they come here (ends)
 	}
 	return w.app != was, err
 }
@@ -247,14 +247,24 @@ func (w *Worker) look(ctx context.Context) (screen.View, error) {
 	if err := w.mayUse(ctx, w.app); err != nil {
 		return nil, err
 	}
+	v, err := w.read(ctx)
+	if err != nil && !errors.Is(err, errPrivate) {
+		err = fmt.Errorf("%s: %w", w.app.Name, err)
+	}
+	return v, err
+}
+
+var errPrivate = errors.New("that is a private window, and those are not looked at")
+
+// read reads the window of the app the work is in, once that may be used. What a
+// private one shows is given to nobody, and it may have become one since it was
+// read last.
+func (w *Worker) read(ctx context.Context) (screen.View, error) {
 	v, err := w.on.Read(ctx, w.app)
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", w.app.Name, err)
+	if err == nil && private(v) {
+		return nil, errPrivate
 	}
-	if private(v) {
-		return nil, errors.New("that is a private window, and those are not looked at")
-	}
-	return v, nil
+	return v, err
 }
 
 func errNever(app string) error { return fmt.Errorf("%s is never touched", app) }
@@ -399,7 +409,7 @@ func (w *Worker) now(v screen.View, it screen.Item) (screen.Item, bool) {
 		return screen.Item{}, false
 	}
 	r := pressing(got[0], w.allSaid())
-	safe := it.Kind.TakesText() || r == free || r == unsure && it.Alone() || len(w.goesOut(v, deed{it: got[0]})) > 0
+	safe := it.Kind.TakesText() || r == free || r == unsure && it.Alone() || w.goes(v, deed{it: got[0]}).sends()
 	return got[0], safe
 }
 
@@ -437,7 +447,8 @@ func (b brought) unseen() string {
 
 // act does something to the app and waits for what that brings: a window that
 // shows something else than before and then holds still, or another app that
-// came in front. An error is that it was not done.
+// came in front. An error is of the deed itself, and says that it was not done
+// only where it is ErrChanged.
 //
 // Only an app that was in front can give way to another. One the person left,
 // to do something else meanwhile, is worked on behind them.
@@ -460,9 +471,12 @@ func (w *Worker) act(ctx context.Context, before screen.View, until wait, do fun
 				return brought{changed: true, then: w.mayUse(ctx, w.app)}, nil
 			}
 		}
-		v, err := w.on.Read(ctx, w.app)
+		v, err := w.read(ctx)
 		if errors.Is(err, ErrNoWindow) {
 			return brought{changed: len(before) > 0}, nil // it closed
+		}
+		if errors.Is(err, errPrivate) {
+			return brought{changed: true, then: err}, nil
 		}
 		if err != nil {
 			continue // busy for a moment, as an app is while it changes

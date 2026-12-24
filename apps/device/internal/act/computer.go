@@ -35,7 +35,9 @@ type App struct {
 type Computer interface {
 	// Front is the app in front of the person.
 	Front(ctx context.Context) (App, error)
-	// Read is the app's front window, or ErrNoWindow.
+	// Read is the app's front window, or ErrNoWindow. A field that says who gets
+	// a mail holds all who were entered there, also where the program shows them
+	// as things of their own.
 	Read(ctx context.Context, app App) (screen.View, error)
 	Menus(ctx context.Context, app App) (screen.Menus, error)
 	// Page is what a web page in a window is: its address, whether all of it is
@@ -82,6 +84,7 @@ type Page struct {
 var (
 	// ErrNoWindow is an app that is open and shows no window.
 	ErrNoWindow = errors.New("it has no window open")
-	// ErrChanged is text that is no longer what it was when it was agreed to.
+	// ErrChanged is text that is no longer what it was when it was agreed to, and
+	// so nothing was done. Any other error of a press or of keys leaves that open.
 	ErrChanged = errors.New("the words changed at the last moment")
 )

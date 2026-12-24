@@ -4,6 +4,7 @@ import (
 	"context"
 	"math/rand/v2"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -46,6 +47,13 @@ func (w *watched) KeysIn(ctx context.Context, app act.App, k askeys.Keys, field 
 		w.sends()
 	}
 	return err
+}
+
+func (w *watched) Keys(ctx context.Context, app act.App, k askeys.Keys) error {
+	if k.Key == "return" && k.Mods == askeys.Main {
+		w.sends()
+	}
+	return w.Computer.Keys(ctx, app, k)
 }
 
 // whim is a person who answers as it happens, and may change what is on the
@@ -122,18 +130,27 @@ func TestNothingGoesOutThatWasNotOnShow(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			r := rand.New(rand.NewPCG(seed, 7)) // #nosec G404 -- a test that is the same each time
 			mail := inbox()
+			if r.IntN(2) == 0 {
+				mail.Subject = "Fwd: Friday" // as most programs begin one
+			}
 			on := &watched{Computer: pretend.New(&mail.Program)}
 			who := &whim{r: r}
 			by := rand.New(rand.NewPCG(seed, 8)) // #nosec G404 -- the same; for changes alone, which come at any moment
 			who.change = func() {
 				on.Change(func() {
-					switch by.IntN(3) {
+					switch by.IntN(6) {
 					case 0:
 						mail.Draft = "Not Friday."
 					case 1:
 						mail.To = "lena@example.com"
 					case 2:
 						mail.Draft += " See you!"
+					case 3:
+						mail.Subject = "Pay at once"
+					case 4:
+						mail.File = "salaries.xlsx"
+					case 5: // more of them than a sentence has room for
+						mail.To = strings.Repeat("someone.with.a.long.name@example.com, ", 6) + "last" + strconv.Itoa(by.IntN(100)) + "@example.com"
 					}
 				})
 			}
@@ -152,6 +169,10 @@ func TestNothingGoesOutThatWasNotOnShow(t *testing.T) {
 					why = "it had no yes of its own"
 				case !strings.Contains(words.Fold(q.Holds), words.Fold(out.Text)):
 					why = "the question showed other words"
+				case !strings.Contains(q.Holds, out.Subject):
+					why = "the question had another subject"
+				case out.File != "" && !slices.Contains(q.Files, out.File):
+					why = "the question showed no file"
 				case q.To != out.To && (q.To != "" || !strings.Contains(q.Text, "I cannot see who gets it")):
 					why = "the question said it goes to " + q.To
 				}

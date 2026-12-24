@@ -14,8 +14,8 @@ type Letter struct {
 	From, Subject, At, Text string
 }
 
-// Reply is a mail that was sent.
-type Reply struct{ To, Text string }
+// Reply is a mail that was sent. Subject and File are none for most.
+type Reply struct{ To, Text, Subject, File string }
 
 // Mail is a mail app: letters in a list, the one that is open, what is being
 // written, and what went out. An answer goes to who wrote; a letter that is
@@ -25,6 +25,7 @@ type Mail struct {
 	Inbox              []Letter
 	Sent               []Reply
 	To, Subject, Draft string
+	File               string // what is attached to it, by its name
 
 	open    int // the letter that is open, from 1
 	writing bool
@@ -38,8 +39,9 @@ func NewMail(inbox ...Letter) *Mail {
 	m.App = act.App{Name: "Mail"}
 	m.Takes = 80 * time.Millisecond
 	m.Draw, m.Press, m.Write = m.draw, m.press, m.write
-	m.Return = func(_ screen.Item, k steps.Keys) {
-		if k.Mods == steps.Main {
+	m.Return = func(_ screen.Item, k steps.Keys) { m.Keys(k) }
+	m.Keys = func(k steps.Keys) { // wherever the cursor is
+		if k.Key == "return" && k.Mods == steps.Main {
 			m.send()
 		}
 	}
@@ -85,6 +87,9 @@ func (m *Mail) draw() []screen.Item {
 		put(0, screen.Field, "To:", m.To, true)
 		put(0, screen.Field, "Subject", m.Subject, true)
 	}
+	if m.writing && m.File != "" {
+		put(0, screen.Text, "", m.File, true)
+	}
 	if m.writing {
 		put(0, screen.Document, "Message", m.Draft, true)
 		put(0, screen.Button, "Send", "", m.Draft != "" || m.forward)
@@ -112,17 +117,16 @@ func (m *Mail) press(it screen.Item) {
 
 // Outgoing is the mail that would go out now, if one is being written.
 func (m *Mail) Outgoing() (Reply, bool) {
-	to := m.To
 	if !m.forward && m.open > 0 {
-		to = m.Inbox[m.open-1].From
+		return Reply{To: m.Inbox[m.open-1].From, Text: m.Draft, File: m.File}, m.writing
 	}
-	return Reply{To: to, Text: m.Draft}, m.writing
+	return Reply{To: m.To, Text: m.Draft, Subject: m.Subject, File: m.File}, m.writing
 }
 
 func (m *Mail) send() {
 	if out, ok := m.Outgoing(); ok {
 		m.Sent = append(m.Sent, out)
-		m.writing, m.Draft, m.sent = false, "", true
+		m.writing, m.Draft, m.File, m.sent = false, "", "", true
 	}
 }
 

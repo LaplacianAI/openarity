@@ -58,7 +58,7 @@ var round = strings.NewReplacer("[", "(", "]", ")")
 func told(s string, most int) string { return fmt.Sprintf("%q", bare(s, most)) }
 
 // bare is told without the quotes, for what stands in a text that has them.
-func bare(s string, most int) string { return round.Replace(words.Cut(oneLine(s), most)) }
+func bare(s string, most int) string { return round.Replace(words.Cut(oneLine(seen(s)), most)) }
 
 // addressBar is a browser's own field. The web step goes to an address at
 // once, so on the list it would only be a detour.

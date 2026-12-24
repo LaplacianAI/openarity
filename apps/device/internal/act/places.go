@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/screen"
 	"github.com/LaplacianAI/openarity/apps/device/internal/words"
@@ -79,6 +80,20 @@ const (
 	ledOn = time.Second
 )
 
+// toSite is the question before an address is opened: with all of it, as what
+// stands at its end goes to the site as well. "http://" is said, and that a name
+// has other letters than most, since one may look just like another.
+func toSite(u *url.URL) Question {
+	bare := *u
+	bare.Host = "site" // which would be written in signs nobody can read, had it such letters
+	all := strings.TrimPrefix(strings.Replace(bare.String(), "://site", "://"+u.Host, 1), "https://")
+	q := Question{Text: "Open " + screen.Quote(all, wordsMost) + "?", Yes: "Open", Holds: all}
+	if host := strings.ToLower(u.Hostname()); strings.Contains(host, "xn--") || strings.ContainsFunc(host, func(r rune) bool { return r > unicode.MaxASCII }) {
+		q.Text = "The name of this site has letters of another alphabet. " + q.Text
+	}
+	return q
+}
+
 // browse opens a web address and waits until its page is there.
 func (w *Worker) browse(ctx context.Context, address string) error {
 	u, err := asAddress(address)
@@ -86,8 +101,7 @@ func (w *Worker) browse(ctx context.Context, address string) error {
 		return err
 	}
 	if browsing(u, w.allSaid()) != free {
-		q := Question{Text: "Open " + words.Cut(u.Host+u.RequestURI(), nameMost) + "?", Yes: "Open"}
-		if _, err := w.yes(ctx, q, nil); err != nil {
+		if _, err := w.yes(ctx, toSite(u), nil); err != nil {
 			return err
 		}
 	}
