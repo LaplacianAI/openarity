@@ -119,7 +119,7 @@ func New(items []Item) View {
 	v := View(items)
 	for i := range v {
 		t := &v[i]
-		t.Name, t.Value, t.Hint = oneLine(seen(t.Name)), oneLine(t.Value), oneLine(seen(t.Hint))
+		t.Name, t.Value, t.Hint = oneLine(Seen(t.Name)), oneLine(t.Value), oneLine(Seen(t.Hint))
 	}
 	v.identify() // from what the program says alone, so before any name is made up
 	v.nameRows()
@@ -133,11 +133,11 @@ func New(items []Item) View {
 
 func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 
-// seen is a text without the signs that show nothing, one of which can turn
+// Seen is a text without the signs that show nothing, one of which can turn
 // round how an address is read, or keep "Del\u200bete" from being Delete. Those
 // that join letters, as many scripts need, stay. What a field holds is left as it
 // is, since it is compared with what is there.
-func seen(s string) string {
+func Seen(s string) string {
 	return strings.Map(func(r rune) rune {
 		if unicode.Is(unicode.Cf, r) && r != '\u200c' && r != '\u200d' {
 			return -1

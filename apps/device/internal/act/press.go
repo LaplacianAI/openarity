@@ -88,7 +88,7 @@ func (w *Worker) open(ctx context.Context, v screen.View, it screen.Item) error 
 	asked := opening(it.Label(), w.allSaid(), w.app.Kind == Files) != free
 	if asked {
 		q := Question{Text: "Open " + name + "?", Yes: "Open", Item: it}
-		if runs.MatchString(it.Label()) {
+		if running(it.Label(), w.app.Kind == Files) {
 			q.Text = name + " runs or installs something. Open it?"
 		}
 		if _, err := w.yes(ctx, q, nil); err != nil {

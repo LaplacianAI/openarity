@@ -366,7 +366,7 @@ func TestAYesCountsForAllThatGoesAlong(t *testing.T) {
 				return []screen.Item{field(screen.Field, "To", to), field(screen.Document, "Message", ""), item(0, screen.Button, "⏱ Schedule send")}
 			},
 			step:  `press "Schedule send"`,
-			asked: []string{"“Here it is.” Send it to lee@example.com?", "“Here it is.” Send it to lena@example.com?"},
+			asked: []string{"“Here it is.” Send it later to lee@example.com?", "“Here it is.” Send it later to lena@example.com?"},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

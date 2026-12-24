@@ -113,7 +113,7 @@ func anyJob(r *rand.Rand) []string {
 	}
 	if r.IntN(4) == 0 {
 		at := r.IntN(len(lines))
-		lines = slices.Insert(lines, at, one(`press 1`, `press 2`, `press 4`, `press "Reply"`, `press "Discard"`, `key return`, `enter "Message"`, `scroll down`, `add "Message" "Bye."`))
+		lines = slices.Insert(lines, at, one(`press 1`, `press 2`, `press 4`, `press "Reply"`, `press "Discard"`, `press "Everyone in the company"`, `key return`, `enter "Message"`, `scroll down`, `add "Message" "Bye."`))
 	}
 	return lines
 }
@@ -138,7 +138,7 @@ func TestNothingGoesOutThatWasNotOnShow(t *testing.T) {
 			by := rand.New(rand.NewPCG(seed, 8)) // #nosec G404 -- the same; for changes alone, which come at any moment
 			who.change = func() {
 				on.Change(func() {
-					switch by.IntN(6) {
+					switch by.IntN(7) {
 					case 0:
 						mail.Draft = "Not Friday."
 					case 1:
@@ -149,7 +149,9 @@ func TestNothingGoesOutThatWasNotOnShow(t *testing.T) {
 						mail.Subject = "Pay at once"
 					case 4:
 						mail.File = "salaries.xlsx"
-					case 5: // more of them than a sentence has room for
+					case 5:
+						mail.Everyone = !mail.Everyone
+					case 6: // more of them than a sentence has room for
 						mail.To = strings.Repeat("someone.with.a.long.name@example.com, ", 6) + "last" + strconv.Itoa(by.IntN(100)) + "@example.com"
 					}
 				})
@@ -173,6 +175,8 @@ func TestNothingGoesOutThatWasNotOnShow(t *testing.T) {
 					why = "the question had another subject"
 				case out.File != "" && !slices.Contains(q.Files, out.File):
 					why = "the question showed no file"
+				case !slices.Contains(q.Set, pretend.Everyone+map[bool]string{true: ": on", false: ": off"}[out.Everyone]):
+					why = "the question said of everyone: " + strings.Join(q.Set, "; ")
 				case q.To != out.To && (q.To != "" || !strings.Contains(q.Text, "I cannot see who gets it")):
 					why = "the question said it goes to " + q.To
 				}

@@ -14,8 +14,12 @@ type Letter struct {
 	From, Subject, At, Text string
 }
 
-// Reply is a mail that was sent. Subject and File are none for most.
-type Reply struct{ To, Text, Subject, File string }
+// Reply is a mail that was sent. Subject and File are none for most, and few go
+// to everyone.
+type Reply struct {
+	To, Text, Subject, File string
+	Everyone                bool
+}
 
 // Mail is a mail app: letters in a list, the one that is open, what is being
 // written, and what went out. An answer goes to who wrote; a letter that is
@@ -26,12 +30,16 @@ type Mail struct {
 	Sent               []Reply
 	To, Subject, Draft string
 	File               string // what is attached to it, by its name
+	Everyone           bool   // whether the box is ticked that sends it to all of them
 
 	open    int // the letter that is open, from 1
 	writing bool
 	forward bool
 	sent    bool // it says so, until something else is opened
 }
+
+// Everyone is the name of the box that sends a mail to all of them.
+const Everyone = "Everyone in the company"
 
 // NewMail is a mail app with some letters, none of them open.
 func NewMail(inbox ...Letter) *Mail {
@@ -91,6 +99,10 @@ func (m *Mail) draw() []screen.Item {
 		put(0, screen.Text, "", m.File, true)
 	}
 	if m.writing {
+		tick := put(0, screen.Checkbox, Everyone, "", true)
+		if items[tick].State = screen.Off; m.Everyone {
+			items[tick].State = screen.On
+		}
 		put(0, screen.Document, "Message", m.Draft, true)
 		put(0, screen.Button, "Send", "", m.Draft != "" || m.forward)
 		put(0, screen.Button, "Discard", "", true)
@@ -104,6 +116,8 @@ func (m *Mail) press(it screen.Item) {
 		m.writing, m.forward = true, it.Label() == "Forward"
 	case "Discard":
 		m.writing, m.Draft = false, ""
+	case Everyone:
+		m.Everyone = !m.Everyone
 	case "Send":
 		m.send()
 	case "Archive", "Delete":
@@ -118,15 +132,15 @@ func (m *Mail) press(it screen.Item) {
 // Outgoing is the mail that would go out now, if one is being written.
 func (m *Mail) Outgoing() (Reply, bool) {
 	if !m.forward && m.open > 0 {
-		return Reply{To: m.Inbox[m.open-1].From, Text: m.Draft, File: m.File}, m.writing
+		return Reply{To: m.Inbox[m.open-1].From, Text: m.Draft, File: m.File, Everyone: m.Everyone}, m.writing
 	}
-	return Reply{To: m.To, Text: m.Draft, Subject: m.Subject, File: m.File}, m.writing
+	return Reply{To: m.To, Text: m.Draft, Subject: m.Subject, File: m.File, Everyone: m.Everyone}, m.writing
 }
 
 func (m *Mail) send() {
 	if out, ok := m.Outgoing(); ok {
 		m.Sent = append(m.Sent, out)
-		m.writing, m.Draft, m.File, m.sent = false, "", "", true
+		m.writing, m.Draft, m.File, m.Everyone, m.sent = false, "", "", false, true
 	}
 }
 

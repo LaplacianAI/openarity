@@ -27,6 +27,8 @@ func TestWhatNeedsAYesIsReadFromItsName(t *testing.T) {
 		{screen.Link, "Sure, delete it", ask},
 		{screen.Button, "Save, then send", ask},
 		{screen.Button, "Got it, pay now", ask},
+		{screen.Button, "Got it, pay now, today", ask},
+		{screen.Link, "Sure, delete it, today", ask},
 		{screen.Button, "Charge my saved card for this now", ask},
 		{screen.Button, "Use my saved card for all of this now", unsure}, // however long
 		{screen.Button, "Show me more of what you have there", unsure},
@@ -53,6 +55,17 @@ func TestWhatNeedsAYesIsReadFromItsName(t *testing.T) {
 		{screen.Button, "Dana Kim, see you, 24 Dec", free},
 		{screen.Link, "Shop, Your order, 9:14", free},
 		{screen.Button, "Dana Kim, see you", unsure}, // nothing says that it is one
+		{screen.Button, "Place order, today", ask},   // dated, and no item of a list
+		{screen.Button, "Place order, 2 things, today", ask},
+		{screen.Button, "Book now, today", ask},
+		{screen.Button, "Book it now, today", unsure},
+		{screen.Button, "Sign out, 10:00", ask},
+		{screen.Button, "Check out, 5 min", ask},
+		{screen.Button, "Shut down, 1 min", ask},
+		{screen.Link, "Reserve, tomorrow", ask},
+		{screen.Button, "Reply, today", unsure},
+		{screen.Button, "Google Pay, Your receipt, 9:14", ask}, // a mail, by all means. It may be a button too
+		{screen.Button, "How to buy a flat in Chennai this year, The Herald, today", free},
 		{screen.Button, "⬅ Back", free},
 		{screen.Row, "Trash", free}, // picked, not emptied
 		{screen.Field, "Send to", free},
@@ -87,7 +100,7 @@ func TestWhatSendsIsKnownByHowItsNameStarts(t *testing.T) {
 	for name, want := range map[string]string{
 		"Send": "Send it", "Send message to Lee": "Send it", "Save and send": "Send it", "Yes, post it": "Post it", "Submit": "Submit it",
 		"Reply": "Send it as a reply", "Comment": "Post it as a comment", "Tweet": "Post it", "Share now": "Share it",
-		"📨 Send": "Send it", "🚀 Post": "Post it", "Schedule send": "Send it", "Quick send": "Send it", "Review & send": "Send it", "Send it to all of the 400 people in this group": "Send it",
+		"📨 Send": "Send it", "🚀 Post": "Post it", "Schedule send": "Send it later", "Send later": "Send it later", "Quick send": "Send it", "Review & send": "Send it", "Send it to all of the 400 people in this group": "Send it",
 		"Don’t send": "", "Cancel": "", "Resend code": "", "Comments": "", "Undo send": "", "": "", "Do not send": "", "Never send": "",
 		"How people send money to their families today": "",
 	} {
@@ -158,6 +171,14 @@ func TestWhatRunsIsAskedAboutBeforeItOpens(t *testing.T) {
 		{"Shop, Confirm your order, 9:14", "open the latest mail", false, free},
 		{"Trash", "open the trash", false, free},
 		{"Your order has shipped, Shop, 9:14", "open the latest mail", false, free},
+		{"dana@example.com, Lunch?, 11:10", "open the latest mail", false, free}, // an address, and no program
+		{"Dana <dana@example.app>, Lunch?, 11:10", "open the latest mail", false, free},
+		{"Booking.com, Your stay, 9:14", "open the latest mail", false, free},
+		{"dana@example.com, setup.exe, 11:10", "open the latest mail", false, ask},
+		{"setup.sh, 2 KB, today", "open what she sent", false, ask},
+		{"dana@example.sh", "open what she sent", false, ask}, // nothing says that it is no file
+		{"dana@example.com", "open the newest file", true, ask},
+		{"setup.com, Today at 10:31, 2 MB", "open setup.com", true, ask}, // among files it is one
 	} {
 		if got := opening(c.name, c.said, c.files); got != c.want {
 			t.Errorf("%q after %q: %d, want %d", c.name, c.said, got, c.want)

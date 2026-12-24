@@ -48,9 +48,9 @@ type Computer interface {
 	// there. A row it only picks, and never clicks: what some lists do at a
 	// click is asked about when it is opened.
 	Press(ctx context.Context, app App, it screen.Item) error
-	// PressHolding presses it only while each of these boxes still holds what
-	// it held when it was read, spaces aside. It looks at the last moment, and
-	// gives ErrChanged where one does not.
+	// PressHolding presses it only while each of these is there as it was read:
+	// a box with what it held, spaces aside, a checkbox on or off. It looks at the
+	// last moment, and gives ErrChanged where one is not.
 	PressHolding(ctx context.Context, app App, it screen.Item, boxes []screen.Item) error
 	// Open does what a double click on the item does.
 	Open(ctx context.Context, app App, it screen.Item) error

@@ -35,7 +35,8 @@ apps/device/
       rules.go     what may be done without a question, all of it, and how it is read from a name: of buttons, keys, files, fields and addresses; what counts as a yes, what is never touched
       worker.go    Worker: goes through the lines, finds an item as it is now, waits for what a step brought, follows a file into its app; Look, what an agent is shown
       press.go     deed, one thing done to an app; press, open, menu, keys, scroll
-      ask.go       going, all that goes along with a deed: words, who gets them, files; the question written from it; agree, the one way something is done after a yes
+      going.go     going, all that goes along with a deed: words, who gets them, files, how it is set
+      ask.go       the question written from that; agree, the one way something is done after a yes
       write.go     type, add, Return; what of a text is the person's own
       places.go    another app, a web address
       pretend/     a computer that is not there, with a mail app: what thinks is tried on it whole. Only tests import it
@@ -85,10 +86,14 @@ compiler, and `depguard` refuses the import.
   forwarded to anyone, and a form holds more than the agent typed. Of a Delete
   it says what stands around it. What the screen says stands in quotes, but for
   plain names.
-- **A yes is compared with what goes along (`going`), never with the sentence**
-  about it, which has room for a part of it only. When any of it changed since,
-  it is asked about anew, and "make it Saturday" is no yes
-  (`TestAYesCountsForAllThatGoesAlong`, `TestNothingGoesOutThatWasNotOnShow`).
+- **A yes is compared with all that goes along (`going`), as the window has it,**
+  and not with the sentence alone, which has room for a part of it only: the
+  words, who gets them, the files, and how it is set, which is what is ticked or
+  chosen, whom it is from and when it goes. When any of it changed since, it is
+  asked about anew, and "make it Saturday" is no yes
+  (`TestAYesCountsForAllThatGoesAlong`, `TestAYesCountsForHowItIsSet`,
+  `TestNothingGoesOutThatWasNotOnShow`). What a window says besides is not in it:
+  in a chat someone is always typing, and people would be asked twice.
 - **What was done is noted, whatever comes after it,** and what was agreed to
   is done once. When nothing shows that it worked, or the hands failed on the
   way, it is said so (`Unknown`), and never tried again: a mail may have gone.
@@ -119,8 +124,12 @@ compiler, and `depguard` refuses the import.
   seen. Addresses are. Hands that know their programs give both as what the
   field holds.
 - **A file that is added in the moment of the press goes along unasked.** The
-  last look is at the words and at who gets them.
-- **Which boxes are ticked is not said** in a question about a form.
+  last look is at the words, at who gets them and at how it is set.
+- **A file in a row above the fields of its page is not shown.** There stand the
+  page's lists, and a chat is full of files that go nowhere.
+- **When something goes is known by words in English,** or by a day and a time
+  alone on a button. A price that changes in the moment of the yes is seen only
+  beside the button.
 - **When the person goes to another app in the moment a press is waited for,**
   the work goes there with them.
 - **The mouse and pictures cannot be used yet.**

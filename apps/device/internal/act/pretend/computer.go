@@ -185,7 +185,7 @@ func (c *Computer) holding(ctx context.Context, app act.App, boxes []screen.Item
 	}
 	for _, box := range boxes {
 		at := v.Place(box)
-		if at < 0 || !words.Same(v[at].Lines, box.Lines) || !words.Same(v[at].Value, box.Value) {
+		if at < 0 || !words.Same(v[at].Lines, box.Lines) || !words.Same(v[at].Value, box.Value) || v[at].State != box.State {
 			return act.ErrChanged
 		}
 	}

@@ -37,6 +37,7 @@ var (
 	// so with a word of unsends: "Undo send".
 	sends    = regexp.MustCompile(`(?i)^(?:send|post|publish|submit|share|reply|tweet|comment)\b`)
 	sendsToo = regexp.MustCompile(`(?i)\bsend\b`)
+	laterOn  = regexp.MustCompile(`(?i)\b(?:schedule|later)\b`)
 	unsends  = regexp.MustCompile(`(?i)\b(?:undo|unsend|cancel|stop|don.t|do not|not|never|without)\b`)
 	// gives is in the names of what hands over what a form holds, or is agreed
 	// to with it: then all of the form is shown.
@@ -81,7 +82,7 @@ type way struct {
 
 // ways are those of sends, by the word, and none is that of any other name.
 var ways = map[string]way{
-	"send": {"Send it", true, true}, "reply": {"Send it as a reply", true, false},
+	"send": {"Send it", true, true}, "later": {"Send it later", true, true}, "reply": {"Send it as a reply", true, false},
 	"post": {"Post it", false, true}, "publish": {"Publish it", false, true}, "submit": {"Submit it", false, true},
 	"share": {"Share it", false, true}, "comment": {"Post it as a comment", false, false}, "tweet": {"Post it", false, true},
 }
@@ -114,11 +115,15 @@ func isFew(name string) bool { return len(strings.Fields(name)) <= fewWords }
 // were typed: none, for most names.
 func sending(name string) way {
 	for _, p := range phrases(name) {
-		if s := starts(p, sends); s != "" {
-			return ways[strings.ToLower(s)]
+		s := strings.ToLower(starts(p, sends))
+		if s == "" && isFew(p) && sendsToo.MatchString(p) && !unsends.MatchString(p) {
+			s = "send"
 		}
-		if isFew(p) && sendsToo.MatchString(p) && !unsends.MatchString(p) {
-			return ways["send"]
+		switch {
+		case s == "send" && isFew(p) && laterOn.MatchString(p):
+			return ways["later"]
+		case s != "":
+			return ways[s]
 		}
 	}
 	return none
@@ -138,6 +143,10 @@ func listed(name string) bool {
 		slices.ContainsFunc(parts[1:], func(p string) bool { return p != "" && dated.MatchString(p) })
 }
 
+// acts is whether a few words may do something. A button that begins with them is
+// no item of a list, however it is dated: "Book now, today", "Sign out, 10:00".
+func acts(first string) bool { return isFew(first) && (danger.MatchString(first) || handsOver(first)) }
+
 // pressing is the rule for pressing an item. said is what the person has said.
 // Its name is read whole: what comes after a comma may be what it does.
 func pressing(t screen.Item, said string) rule {
@@ -147,7 +156,7 @@ func pressing(t screen.Item, said string) rule {
 	name := named(t.Label())
 	few := isFew(name)
 	switch {
-	case (t.Kind == screen.Button || t.Kind == screen.Link) && listed(t.Label()):
+	case (t.Kind == screen.Button || t.Kind == screen.Link) && listed(t.Label()) && !acts(named(head(t.Label()))):
 		return free
 	case t.Kind == screen.Link && !few: // a headline, which may well speak of buying or sending
 		if starts(name, final) != "" {
@@ -219,7 +228,7 @@ var folders = regexp.MustCompile(`(?i)^(?:trash|bin|archive|junk|spam|sent|draft
 // are of commands, as "Sign Out" and "Erase all" in an app's settings.
 func opening(name, said string, files bool) rule {
 	switch {
-	case runs.MatchString(name):
+	case running(name, files):
 		return ask
 	case files && (places.MatchString(head(name)) || onlyShows(name) || names(said, head(name))):
 		return free
@@ -231,6 +240,16 @@ func opening(name, said string, files bool) rule {
 		return ask
 	}
 	return free
+}
+
+// running is whether a name is that of something that runs. In a list of mails or
+// chats an address is someone's, and so is the site that one comes from, though
+// both may end as the name of a program does.
+func running(name string, files bool) bool {
+	if !files && listed(name) {
+		name = aSender.ReplaceAllString(name, "")
+	}
+	return runs.MatchString(name)
 }
 
 // onlyShows is whether a file, as a list has it, can do no more than show
@@ -288,11 +307,20 @@ var (
 	// plain is a name or an address of someone that reads as nothing else, so
 	// that it needs no quotes: "Dana Kim", and not "Bob? This only saves it".
 	plain = regexp.MustCompile(`^(?:[\pL\pM\pN](?:[\pL\pM\pN.'’_+-]*[\pL\pM\pN])?(?: [\pL\pM\pN](?:[\pL\pM\pN.'’_+-]*[\pL\pM\pN])?){0,3}|[\pL\pM\pN._%+-]+@[\pL\pM\pN-]+(?:\.[\pL\pM\pN-]+)+)$`)
-	// anAddress is one of a person, wherever it stands.
+	// removes is the name of a button that takes someone out.
+	removes = regexp.MustCompile(`(?i)^(?:(?:remove|delete|clear)\b.*|x)$`)
+	// anAddress is one of a person, wherever it stands, and aSender that or a site.
 	anAddress = regexp.MustCompile(`[^\s<>,;:"“”()]+@[^\s<>,;:"“”()]+\.[\pL]{2,}`)
+	aSender   = regexp.MustCompile(`(?i)[^\s<>,;:"“”()]+@[^\s<>,;:"“”()]+\.[\pL]{2,}|^[\pL\pN.-]+\.com\b`)
+	// later is in what says when something goes, with aTime. aDay is a day, and
+	// besideTime what else stands in a day and a time.
+	later      = regexp.MustCompile(`(?i)\b(?:schedul\w*|(?:send|deliver|post|publish)(?:s|es|ing|y)? ?(?:at|on|by|later)\b|will (?:be )?(?:sent|send|post(?:ed)?|publish(?:ed)?))`)
+	aTime      = regexp.MustCompile(`(?i)\d{1,2}[:.]\d\d\b|\b\d{1,2} ?[ap]\.?m\b|\b(?:noon|midnight|tonight|tomorrow)\b`)
+	aDay       = regexp.MustCompile(`(?i)\b(?:today|tonight|tomorrow|(?:mon|tue|tues|wed|wednes|thu|thur|thurs|fri|sat|satur|sun)(?:day)?|(?:jan|feb|mar|apr|may|june?|july?|aug|sept?|oct|nov|dec)[a-z]*)\b`)
+	besideTime = regexp.MustCompile(`(?i)\b(?:at|on|noon|midnight|morning|afternoon|evening)\b|\b[ap]\.?m\b`)
 	// aFile is the name of a file that stands beside what is written, as
 	// what is attached does, with its size perhaps.
-	aFile = regexp.MustCompile(`(?i)^\S.{0,120}?\.(?:pdf|docx?|pages|txt|rtf|md|csv|xlsx?|numbers|pptx?|key|png|jpe?g|gif|heic|webp|tiff?|svg|mp[34]|mov|m4[av]|wav|zip|rar|7z|t?gz|dmg|pkg|exe|json|log|eml|ics|vcf|html?|epub)(?:$|[\s,(].{0,30}$)`)
+	aFile = regexp.MustCompile(`(?i)^\S.{0,120}?\.(?:pdf|docx?|pages|txt|rtf|md|csv|xlsx?|numbers|pptx?|key|png|jpe?g|gif|heic|webp|tiff?|svg|mp[34]|mov|m4[av]|wav|zip|rar|7z|t?gz|tar|dmg|pkg|exe|json|log|eml|ics|vcf|html?|epub|od[tsp]|pem|env|p12|pfx|crt|cer|ppk|kdbx|gpg|asc|sql|sqlite|db|ya?ml|toml|ini|conf|plist|xml|py|js|sh|command|ipynb|psd|sketch|fig)(?:$|[\s,(].{0,30}$)|^\.env(?:\.[\w-]+)?$`)
 )
 
 // browsing is the rule for opening an address. A page or a mail could have an
@@ -343,7 +371,8 @@ func namedSite(host, said string) bool {
 	return !slices.ContainsFunc(parts, func(p string) bool { return !joined(have, strings.ReplaceAll(p, "-", "")) })
 }
 
-// usualEnds are the endings of sites that people leave out.
+// usualEnds are the endings of sites that people leave out. Those of countries
+// are asked about: "log in to my bank" does not mean bank.in.
 var usualEnds = strings.Fields("com org net edu gov io ai so")
 
 // joined is whether a word is one of those a person said, or some of them, one
