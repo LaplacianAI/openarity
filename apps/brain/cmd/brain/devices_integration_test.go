@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"slices"
@@ -287,6 +288,12 @@ func TestAPersonApprovesFromTheirComputerAndTheRunGoesOn(t *testing.T) {
 	}
 	if n := m.count(t, `SELECT count(*) FROM approvals WHERE status = 'approved' AND decided_via = 'channel' AND decided_by = requested_for`); n != 1 {
 		t.Errorf("%d requests approved by their own person in the chat, want 1", n)
+	}
+	// Their connection went right after: the same yes, after what they had seen,
+	// is heard again and decides nothing.
+	again := m.hear(t, fmt.Sprintf("%s?after=%d", path, asked.events[len(asked.events)-1].Seq), map[string]bool{"approve": true}, 30*time.Second)
+	if done, _ := again.last(stream.KindRunFinished).(stream.RunFinished); done.Output != finalAnswer || again.last(stream.KindApprovalDecided) == nil {
+		t.Errorf("the same yes again: %+v in %v, want the rest of the answer", done, again.kinds)
 	}
 	if status := m.ask(t, m.key, http.MethodPost, path, map[string]bool{"approve": false}, nil); status != 409 {
 		t.Errorf("a no after the yes: %d, want 409", status)

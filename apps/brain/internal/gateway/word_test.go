@@ -141,6 +141,13 @@ func TestANameCallsSomeoneOnlyAmongTheFirstWordsSaid(t *testing.T) {
 		"Coder, ask Nila what broke":           "Coder, Nila",
 		"Coder, could you ask Nila what broke": "Coder",
 		"Helper and Coder, look at this":       "Helper, Coder",
+		"Hey Coder and Nila, look at this":     "Coder, Nila", // a list goes on past the first three
+		"Coder, Helper and Nila, look at this": "Helper, Coder, Nila",
+		"Coder/Nila, look at this":             "Coder, Nila",
+		"What's up, Coder?":                    "Coder",
+		"Coder's build is red":                 "Coder",
+		"Coder could you ask Nila":             "Coder",
+		"Coder, tell them and Nila":            "Coder",  // no list: a word stands between
 		"Builder, are you there?":              "Helper", // an agent with a word is called by that alone
 		"":                                     "Helper",
 		"நிலா":                                 "Helper",
@@ -162,6 +169,86 @@ func TestSomeoneAlwaysHearsWhatCallsNobodyUnlessEveryBotHasAName(t *testing.T) {
 	}
 	if got := SpokenTo(nil, "Coder?", nil); len(got) != 0 {
 		t.Errorf("a channel with no bots: %s hears it", who(got))
+	}
+}
+
+// An agent with no word may bear the name another is called by. The word was
+// chosen for that one, and they are not both asked.
+func TestAWordGoesBeforeTheNameOfAnAgentThatHasNone(t *testing.T) {
+	t.Parallel()
+
+	for _, said := range []string{"Helper, are you there?", "Helper! Helper! Look!"} {
+		got := SpokenTo(bots("", "Coder", "Helper"), said, nil)
+		if len(got) != 1 || deref(got[0].Bot.TriggerWord) != "Helper" {
+			t.Errorf("%q: %s hears it, %d of them; want the one whose word it is", said, who(got), len(got))
+		}
+	}
+}
+
+// A sign that a vowel is makes another word, and is no end of one.
+func TestANameInAnotherScriptIsTheWholeOfIt(t *testing.T) {
+	t.Parallel()
+
+	for said, want := range map[string]string{"நிலா, வணக்கம்": "நிலா", "நில வணக்கம்": "Helper"} {
+		if got := who(SpokenTo(bots("", "நிலா"), said, nil)); got != want {
+			t.Errorf("%q calls %s, want %s", said, got, want)
+		}
+	}
+}
+
+// What is written of a voice is full of signs it made up, and a name may end in
+// one that is its own.
+func TestASignANameEndsInIsPartOfIt(t *testing.T) {
+	t.Parallel()
+
+	team := bots("", "C++", "C#")
+	for said, want := range map[string]string{
+		"C#, look at this":        "C#",
+		"#C++, look at this":      "C++",
+		"c++, look at this":       "C++",
+		"C++'s build is red":      "C++",
+		"C++ and C#, look":        "C++, C#",
+		"Plan C is better":        "Helper",
+		"#1 is better":            "Helper",
+		"Is it + or # that calls": "Helper",
+	} {
+		if got := who(SpokenTo(team, said, nil)); got != want {
+			t.Errorf("%q calls %s, want %s", said, got, want)
+		}
+	}
+	if !isStop("C++ and C#, stop", "", []string{"C++", "C#"}) {
+		t.Error(`"C++ and C#, stop" is no stop`)
+	}
+}
+
+// One name may hold another. Who says the whole of the longer one calls that
+// agent, and who says the shorter one calls the other.
+func TestANameInALongerOneThatWasSaidCallsNobody(t *testing.T) {
+	t.Parallel()
+
+	team := bots("", "Review", "Coder")
+	team[0].AgentName = "Code Review"
+	for said, want := range map[string]string{
+		"Code review, look at this":           "Helper", // as who calls the one with no word
+		"Review, look at this":                "Review",
+		"Review and Code Review, look":        "Helper, Review",
+		"Please ask Code Review to look":      "Helper", // it begins among the first three
+		"Would you please ask Review to look": "Helper",
+		"Coder could you review it":           "Coder",
+	} {
+		if got := who(SpokenTo(team, said, nil)); got != want {
+			t.Errorf("%q calls %s, want %s", said, got, want)
+		}
+	}
+	code := "Code" // which the other's name begins with
+	team[1].Bot.TriggerWord = &code
+	for said, want := range map[string]string{"Code Review, look at this": "Helper", "Code, look at this": "Code"} {
+		if got := who(SpokenTo(team, said, nil)); got != want {
+			t.Errorf("%q calls %s, want %s", said, got, want)
+		}
+	}
+	if got := who(SpokenTo(team, "Would you please ask Code Review to look", team[2].Bot.AgentID)); got != "Coder" {
+		t.Errorf("a name too far on calls %s, want whom they talk with", got)
 	}
 }
 

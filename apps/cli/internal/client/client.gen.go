@@ -7067,6 +7067,12 @@ type WatcherID = openapi_types.UUID
 // NotLinked defines model for NotLinked.
 type NotLinked = SignedOutDevice
 
+// AnswerApprovalOnDeviceParams defines parameters for AnswerApprovalOnDevice.
+type AnswerApprovalOnDeviceParams struct {
+	// After Resume after this sequence number, when Last-Event-ID is not sent.
+	After *int64 `form:"after,omitempty" json:"after,omitempty" yaml:"after,omitempty"`
+}
+
 // StreamDeviceEventsParams defines parameters for StreamDeviceEvents.
 type StreamDeviceEventsParams struct {
 	// After Resume after this sequence number, when Last-Event-ID is not sent.
@@ -7984,12 +7990,20 @@ type ClientInterface interface {
 	// The answer is a stream as `sayOnDevice`'s, of what the run does next.
 	// It opens with a `custom` event named `decided`: `approval_id` and
 	// `approved`. It ends at once when the run still waits, for another
-	// request or a question.
+	// request or a question. What comes of an answer to an agent at work in
+	// the background is told by the one it works for, whose run this
+	// follows. Where that one waits for the person itself the stream ends
+	// at once too, and the rest is on `streamDeviceEvents`.
+	//
+	// The same answer again is the one that was given: a client that lost
+	// its connection sends it again with the last event it saw, as
+	// `Last-Event-ID` or `after`, and gets the rest. With neither the
+	// stream starts with the next event, and what came before is not told.
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /device/approvals/{approvalID} (the `AnswerApprovalOnDevice` operationId).
-	AnswerApprovalOnDeviceWithBody(ctx context.Context, approvalID ApprovalID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	AnswerApprovalOnDeviceWithBody(ctx context.Context, approvalID ApprovalID, params *AnswerApprovalOnDeviceParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// AnswerApprovalOnDevice Answer what an agent asks the device's person
 	//
@@ -8001,12 +8015,20 @@ type ClientInterface interface {
 	// The answer is a stream as `sayOnDevice`'s, of what the run does next.
 	// It opens with a `custom` event named `decided`: `approval_id` and
 	// `approved`. It ends at once when the run still waits, for another
-	// request or a question.
+	// request or a question. What comes of an answer to an agent at work in
+	// the background is told by the one it works for, whose run this
+	// follows. Where that one waits for the person itself the stream ends
+	// at once too, and the rest is on `streamDeviceEvents`.
+	//
+	// The same answer again is the one that was given: a client that lost
+	// its connection sends it again with the last event it saw, as
+	// `Last-Event-ID` or `after`, and gets the rest. With neither the
+	// stream starts with the next event, and what came before is not told.
 	//
 	// Takes a body of the `application/json` content type.
 	//
 	// Corresponds with POST /device/approvals/{approvalID} (the `AnswerApprovalOnDevice` operationId).
-	AnswerApprovalOnDevice(ctx context.Context, approvalID ApprovalID, body AnswerApprovalOnDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	AnswerApprovalOnDevice(ctx context.Context, approvalID ApprovalID, params *AnswerApprovalOnDeviceParams, body AnswerApprovalOnDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ClaimDeviceWithBody Take a linked device's key
 	//
@@ -8043,7 +8065,10 @@ type ClientInterface interface {
 	//
 	// A client sends the last event it saw as `Last-Event-ID`, or `after`,
 	// and gets everything since. With neither it starts with the next event,
-	// rather than from the beginning.
+	// rather than from the beginning. The first event is `at_work`, though
+	// nobody may be, and bears the number the stream begins after, 0 where
+	// nothing was said in the chat yet: what a client goes on from that
+	// loses it before anything else comes.
 	//
 	// Corresponds with GET /device/events (the `StreamDeviceEvents` operationId).
 	StreamDeviceEvents(ctx context.Context, params *StreamDeviceEventsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -8056,8 +8081,14 @@ type ClientInterface interface {
 	// ("Coder, …", "Hey Coder, …"); the one with no word goes by its own
 	// name. What calls nobody is for the agent they are talking with (the
 	// one they last said something to, or that last asked them something or
-	// answered, in the last five minutes), else for the one with no word. An
-	// agent at work on something for them reads it there (`steered`).
+	// answered, in the last five minutes), else for one whose question
+	// waits for them, else for the one with no word. An agent at work on
+	// something for them reads it there (`steered`). A name and "stop",
+	// and nothing else, is for what that agent is at work on: the chain of
+	// hand-overs it is in stops, and a run of its own reads the word. With
+	// nothing of its own at work it is for the chain at work in the chat,
+	// and with none it begins nothing, also where an agent that has finished
+	// wrote a question at its end.
 	//
 	// The answer is a server-sent event stream in the catalog of
 	// `streamSessionEvents`. It opens with a `custom` event named
@@ -8067,12 +8098,29 @@ type ClientInterface interface {
 	// `unanswered`, why nothing answers. It ends once each of them has
 	// finished, with any agent it handed the work to, or waits for a person:
 	// for a request to be answered, or a question. Words that answer such a
-	// question are followed as the run that asked goes on. It ends at once
-	// when the device is signed out.
+	// question are followed as the run that asked goes on. Its last event is
+	// then a `custom` one named `over`. A stream that ends without it broke
+	// off, and there may be more. It ends at once when the device is signed
+	// out.
+	//
+	// An agent that works for another in the background asks for a yes in
+	// its own time, in a `custom` event named `approval_prompted`, while the
+	// other goes on. The stream ends when such waits are all that is left,
+	// and the person was asked about each. A call made beside one that waits
+	// may end later: what came of it is told with what follows the answer.
+	//
+	// A stream may begin in the middle of a run, whose first event said
+	// whose it is. So where any run was at work, `custom` named `at_work`
+	// comes next, on each of the device's streams: its `value` holds
+	// `runs`, each with its `run_id`, its `agent` and, for one that does a
+	// part for another, that one's `parent_run_id`. What such a part says
+	// in `text_message_chunk` and `run_finished` is for the run it is done
+	// for, not for the person.
 	//
 	// `key` names what is said. A client that lost the stream says the same
 	// again under the same key: the message is stored once and started once,
-	// and the answer is followed from its start.
+	// and the answer is followed from its start. A "stop" said again is for
+	// what was at work when it was first said, and not for what began since.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -8087,8 +8135,14 @@ type ClientInterface interface {
 	// ("Coder, …", "Hey Coder, …"); the one with no word goes by its own
 	// name. What calls nobody is for the agent they are talking with (the
 	// one they last said something to, or that last asked them something or
-	// answered, in the last five minutes), else for the one with no word. An
-	// agent at work on something for them reads it there (`steered`).
+	// answered, in the last five minutes), else for one whose question
+	// waits for them, else for the one with no word. An agent at work on
+	// something for them reads it there (`steered`). A name and "stop",
+	// and nothing else, is for what that agent is at work on: the chain of
+	// hand-overs it is in stops, and a run of its own reads the word. With
+	// nothing of its own at work it is for the chain at work in the chat,
+	// and with none it begins nothing, also where an agent that has finished
+	// wrote a question at its end.
 	//
 	// The answer is a server-sent event stream in the catalog of
 	// `streamSessionEvents`. It opens with a `custom` event named
@@ -8098,12 +8152,29 @@ type ClientInterface interface {
 	// `unanswered`, why nothing answers. It ends once each of them has
 	// finished, with any agent it handed the work to, or waits for a person:
 	// for a request to be answered, or a question. Words that answer such a
-	// question are followed as the run that asked goes on. It ends at once
-	// when the device is signed out.
+	// question are followed as the run that asked goes on. Its last event is
+	// then a `custom` one named `over`. A stream that ends without it broke
+	// off, and there may be more. It ends at once when the device is signed
+	// out.
+	//
+	// An agent that works for another in the background asks for a yes in
+	// its own time, in a `custom` event named `approval_prompted`, while the
+	// other goes on. The stream ends when such waits are all that is left,
+	// and the person was asked about each. A call made beside one that waits
+	// may end later: what came of it is told with what follows the answer.
+	//
+	// A stream may begin in the middle of a run, whose first event said
+	// whose it is. So where any run was at work, `custom` named `at_work`
+	// comes next, on each of the device's streams: its `value` holds
+	// `runs`, each with its `run_id`, its `agent` and, for one that does a
+	// part for another, that one's `parent_run_id`. What such a part says
+	// in `text_message_chunk` and `run_finished` is for the run it is done
+	// for, not for the person.
 	//
 	// `key` names what is said. A client that lost the stream says the same
 	// again under the same key: the message is stored once and started once,
-	// and the answer is followed from its start.
+	// and the answer is followed from its start. A "stop" said again is for
+	// what was at work when it was first said, and not for what began since.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -11297,13 +11368,21 @@ func (c *Client) GetOwnDevice(ctx context.Context, reqEditors ...RequestEditorFn
 // The answer is a stream as `sayOnDevice`'s, of what the run does next.
 // It opens with a `custom` event named `decided`: `approval_id` and
 // `approved`. It ends at once when the run still waits, for another
-// request or a question.
+// request or a question. What comes of an answer to an agent at work in
+// the background is told by the one it works for, whose run this
+// follows. Where that one waits for the person itself the stream ends
+// at once too, and the rest is on `streamDeviceEvents`.
+//
+// The same answer again is the one that was given: a client that lost
+// its connection sends it again with the last event it saw, as
+// `Last-Event-ID` or `after`, and gets the rest. With neither the
+// stream starts with the next event, and what came before is not told.
 //
 // Takes any type of body and a specified content type.
 //
 // Corresponds with POST /device/approvals/{approvalID} (the `AnswerApprovalOnDevice` operationId).
-func (c *Client) AnswerApprovalOnDeviceWithBody(ctx context.Context, approvalID ApprovalID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewAnswerApprovalOnDeviceRequestWithBody(c.Server, approvalID, contentType, body)
+func (c *Client) AnswerApprovalOnDeviceWithBody(ctx context.Context, approvalID ApprovalID, params *AnswerApprovalOnDeviceParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewAnswerApprovalOnDeviceRequestWithBody(c.Server, approvalID, params, contentType, body)
 	if err != nil {
 		return nil, err
 	}
@@ -11324,13 +11403,21 @@ func (c *Client) AnswerApprovalOnDeviceWithBody(ctx context.Context, approvalID 
 // The answer is a stream as `sayOnDevice`'s, of what the run does next.
 // It opens with a `custom` event named `decided`: `approval_id` and
 // `approved`. It ends at once when the run still waits, for another
-// request or a question.
+// request or a question. What comes of an answer to an agent at work in
+// the background is told by the one it works for, whose run this
+// follows. Where that one waits for the person itself the stream ends
+// at once too, and the rest is on `streamDeviceEvents`.
+//
+// The same answer again is the one that was given: a client that lost
+// its connection sends it again with the last event it saw, as
+// `Last-Event-ID` or `after`, and gets the rest. With neither the
+// stream starts with the next event, and what came before is not told.
 //
 // Takes a body of the `application/json` content type.
 //
 // Corresponds with POST /device/approvals/{approvalID} (the `AnswerApprovalOnDevice` operationId).
-func (c *Client) AnswerApprovalOnDevice(ctx context.Context, approvalID ApprovalID, body AnswerApprovalOnDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewAnswerApprovalOnDeviceRequest(c.Server, approvalID, body)
+func (c *Client) AnswerApprovalOnDevice(ctx context.Context, approvalID ApprovalID, params *AnswerApprovalOnDeviceParams, body AnswerApprovalOnDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewAnswerApprovalOnDeviceRequest(c.Server, approvalID, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -11396,7 +11483,10 @@ func (c *Client) ClaimDevice(ctx context.Context, body ClaimDeviceJSONRequestBod
 //
 // A client sends the last event it saw as `Last-Event-ID`, or `after`,
 // and gets everything since. With neither it starts with the next event,
-// rather than from the beginning.
+// rather than from the beginning. The first event is `at_work`, though
+// nobody may be, and bears the number the stream begins after, 0 where
+// nothing was said in the chat yet: what a client goes on from that
+// loses it before anything else comes.
 //
 // Corresponds with GET /device/events (the `StreamDeviceEvents` operationId).
 func (c *Client) StreamDeviceEvents(ctx context.Context, params *StreamDeviceEventsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -11419,8 +11509,14 @@ func (c *Client) StreamDeviceEvents(ctx context.Context, params *StreamDeviceEve
 // ("Coder, …", "Hey Coder, …"); the one with no word goes by its own
 // name. What calls nobody is for the agent they are talking with (the
 // one they last said something to, or that last asked them something or
-// answered, in the last five minutes), else for the one with no word. An
-// agent at work on something for them reads it there (`steered`).
+// answered, in the last five minutes), else for one whose question
+// waits for them, else for the one with no word. An agent at work on
+// something for them reads it there (`steered`). A name and "stop",
+// and nothing else, is for what that agent is at work on: the chain of
+// hand-overs it is in stops, and a run of its own reads the word. With
+// nothing of its own at work it is for the chain at work in the chat,
+// and with none it begins nothing, also where an agent that has finished
+// wrote a question at its end.
 //
 // The answer is a server-sent event stream in the catalog of
 // `streamSessionEvents`. It opens with a `custom` event named
@@ -11430,12 +11526,29 @@ func (c *Client) StreamDeviceEvents(ctx context.Context, params *StreamDeviceEve
 // `unanswered`, why nothing answers. It ends once each of them has
 // finished, with any agent it handed the work to, or waits for a person:
 // for a request to be answered, or a question. Words that answer such a
-// question are followed as the run that asked goes on. It ends at once
-// when the device is signed out.
+// question are followed as the run that asked goes on. Its last event is
+// then a `custom` one named `over`. A stream that ends without it broke
+// off, and there may be more. It ends at once when the device is signed
+// out.
+//
+// An agent that works for another in the background asks for a yes in
+// its own time, in a `custom` event named `approval_prompted`, while the
+// other goes on. The stream ends when such waits are all that is left,
+// and the person was asked about each. A call made beside one that waits
+// may end later: what came of it is told with what follows the answer.
+//
+// A stream may begin in the middle of a run, whose first event said
+// whose it is. So where any run was at work, `custom` named `at_work`
+// comes next, on each of the device's streams: its `value` holds
+// `runs`, each with its `run_id`, its `agent` and, for one that does a
+// part for another, that one's `parent_run_id`. What such a part says
+// in `text_message_chunk` and `run_finished` is for the run it is done
+// for, not for the person.
 //
 // `key` names what is said. A client that lost the stream says the same
 // again under the same key: the message is stored once and started once,
-// and the answer is followed from its start.
+// and the answer is followed from its start. A "stop" said again is for
+// what was at work when it was first said, and not for what began since.
 //
 // Takes any type of body and a specified content type.
 //
@@ -11460,8 +11573,14 @@ func (c *Client) SayOnDeviceWithBody(ctx context.Context, contentType string, bo
 // ("Coder, …", "Hey Coder, …"); the one with no word goes by its own
 // name. What calls nobody is for the agent they are talking with (the
 // one they last said something to, or that last asked them something or
-// answered, in the last five minutes), else for the one with no word. An
-// agent at work on something for them reads it there (`steered`).
+// answered, in the last five minutes), else for one whose question
+// waits for them, else for the one with no word. An agent at work on
+// something for them reads it there (`steered`). A name and "stop",
+// and nothing else, is for what that agent is at work on: the chain of
+// hand-overs it is in stops, and a run of its own reads the word. With
+// nothing of its own at work it is for the chain at work in the chat,
+// and with none it begins nothing, also where an agent that has finished
+// wrote a question at its end.
 //
 // The answer is a server-sent event stream in the catalog of
 // `streamSessionEvents`. It opens with a `custom` event named
@@ -11471,12 +11590,29 @@ func (c *Client) SayOnDeviceWithBody(ctx context.Context, contentType string, bo
 // `unanswered`, why nothing answers. It ends once each of them has
 // finished, with any agent it handed the work to, or waits for a person:
 // for a request to be answered, or a question. Words that answer such a
-// question are followed as the run that asked goes on. It ends at once
-// when the device is signed out.
+// question are followed as the run that asked goes on. Its last event is
+// then a `custom` one named `over`. A stream that ends without it broke
+// off, and there may be more. It ends at once when the device is signed
+// out.
+//
+// An agent that works for another in the background asks for a yes in
+// its own time, in a `custom` event named `approval_prompted`, while the
+// other goes on. The stream ends when such waits are all that is left,
+// and the person was asked about each. A call made beside one that waits
+// may end later: what came of it is told with what follows the answer.
+//
+// A stream may begin in the middle of a run, whose first event said
+// whose it is. So where any run was at work, `custom` named `at_work`
+// comes next, on each of the device's streams: its `value` holds
+// `runs`, each with its `run_id`, its `agent` and, for one that does a
+// part for another, that one's `parent_run_id`. What such a part says
+// in `text_message_chunk` and `run_finished` is for the run it is done
+// for, not for the person.
 //
 // `key` names what is said. A client that lost the stream says the same
 // again under the same key: the message is stored once and started once,
-// and the answer is followed from its start.
+// and the answer is followed from its start. A "stop" said again is for
+// what was at work when it was first said, and not for what began since.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -16606,18 +16742,18 @@ func NewGetOwnDeviceRequest(server string) (*http.Request, error) {
 }
 
 // NewAnswerApprovalOnDeviceRequest calls the generic AnswerApprovalOnDevice builder with application/json body
-func NewAnswerApprovalOnDeviceRequest(server string, approvalID ApprovalID, body AnswerApprovalOnDeviceJSONRequestBody) (*http.Request, error) {
+func NewAnswerApprovalOnDeviceRequest(server string, approvalID ApprovalID, params *AnswerApprovalOnDeviceParams, body AnswerApprovalOnDeviceJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
 	buf, err := json.Marshal(body)
 	if err != nil {
 		return nil, err
 	}
 	bodyReader = bytes.NewReader(buf)
-	return NewAnswerApprovalOnDeviceRequestWithBody(server, approvalID, "application/json", bodyReader)
+	return NewAnswerApprovalOnDeviceRequestWithBody(server, approvalID, params, "application/json", bodyReader)
 }
 
 // NewAnswerApprovalOnDeviceRequestWithBody constructs an http.Request for the AnswerApprovalOnDevice method, with any body, and a specified content type
-func NewAnswerApprovalOnDeviceRequestWithBody(server string, approvalID ApprovalID, contentType string, body io.Reader) (*http.Request, error) {
+func NewAnswerApprovalOnDeviceRequestWithBody(server string, approvalID ApprovalID, params *AnswerApprovalOnDeviceParams, contentType string, body io.Reader) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -16640,6 +16776,33 @@ func NewAnswerApprovalOnDeviceRequestWithBody(server string, approvalID Approval
 	queryURL, err := serverURL.Parse(operationPath)
 	if err != nil {
 		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.After != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "after", *params.After, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: "int64"}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
 	}
 
 	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
@@ -24904,12 +25067,20 @@ type ClientWithResponsesInterface interface {
 	// The answer is a stream as `sayOnDevice`'s, of what the run does next.
 	// It opens with a `custom` event named `decided`: `approval_id` and
 	// `approved`. It ends at once when the run still waits, for another
-	// request or a question.
+	// request or a question. What comes of an answer to an agent at work in
+	// the background is told by the one it works for, whose run this
+	// follows. Where that one waits for the person itself the stream ends
+	// at once too, and the rest is on `streamDeviceEvents`.
+	//
+	// The same answer again is the one that was given: a client that lost
+	// its connection sends it again with the last event it saw, as
+	// `Last-Event-ID` or `after`, and gets the rest. With neither the
+	// stream starts with the next event, and what came before is not told.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /device/approvals/{approvalID} (the `AnswerApprovalOnDevice` operationId).
-	AnswerApprovalOnDeviceWithBodyWithResponse(ctx context.Context, approvalID ApprovalID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AnswerApprovalOnDeviceResponse, error)
+	AnswerApprovalOnDeviceWithBodyWithResponse(ctx context.Context, approvalID ApprovalID, params *AnswerApprovalOnDeviceParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AnswerApprovalOnDeviceResponse, error)
 
 	// AnswerApprovalOnDeviceWithResponse Answer what an agent asks the device's person
 	//
@@ -24921,12 +25092,20 @@ type ClientWithResponsesInterface interface {
 	// The answer is a stream as `sayOnDevice`'s, of what the run does next.
 	// It opens with a `custom` event named `decided`: `approval_id` and
 	// `approved`. It ends at once when the run still waits, for another
-	// request or a question.
+	// request or a question. What comes of an answer to an agent at work in
+	// the background is told by the one it works for, whose run this
+	// follows. Where that one waits for the person itself the stream ends
+	// at once too, and the rest is on `streamDeviceEvents`.
+	//
+	// The same answer again is the one that was given: a client that lost
+	// its connection sends it again with the last event it saw, as
+	// `Last-Event-ID` or `after`, and gets the rest. With neither the
+	// stream starts with the next event, and what came before is not told.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /device/approvals/{approvalID} (the `AnswerApprovalOnDevice` operationId).
-	AnswerApprovalOnDeviceWithResponse(ctx context.Context, approvalID ApprovalID, body AnswerApprovalOnDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*AnswerApprovalOnDeviceResponse, error)
+	AnswerApprovalOnDeviceWithResponse(ctx context.Context, approvalID ApprovalID, params *AnswerApprovalOnDeviceParams, body AnswerApprovalOnDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*AnswerApprovalOnDeviceResponse, error)
 
 	// ClaimDeviceWithBodyWithResponse Take a linked device's key
 	//
@@ -24963,7 +25142,10 @@ type ClientWithResponsesInterface interface {
 	//
 	// A client sends the last event it saw as `Last-Event-ID`, or `after`,
 	// and gets everything since. With neither it starts with the next event,
-	// rather than from the beginning.
+	// rather than from the beginning. The first event is `at_work`, though
+	// nobody may be, and bears the number the stream begins after, 0 where
+	// nothing was said in the chat yet: what a client goes on from that
+	// loses it before anything else comes.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -24978,8 +25160,14 @@ type ClientWithResponsesInterface interface {
 	// ("Coder, …", "Hey Coder, …"); the one with no word goes by its own
 	// name. What calls nobody is for the agent they are talking with (the
 	// one they last said something to, or that last asked them something or
-	// answered, in the last five minutes), else for the one with no word. An
-	// agent at work on something for them reads it there (`steered`).
+	// answered, in the last five minutes), else for one whose question
+	// waits for them, else for the one with no word. An agent at work on
+	// something for them reads it there (`steered`). A name and "stop",
+	// and nothing else, is for what that agent is at work on: the chain of
+	// hand-overs it is in stops, and a run of its own reads the word. With
+	// nothing of its own at work it is for the chain at work in the chat,
+	// and with none it begins nothing, also where an agent that has finished
+	// wrote a question at its end.
 	//
 	// The answer is a server-sent event stream in the catalog of
 	// `streamSessionEvents`. It opens with a `custom` event named
@@ -24989,12 +25177,29 @@ type ClientWithResponsesInterface interface {
 	// `unanswered`, why nothing answers. It ends once each of them has
 	// finished, with any agent it handed the work to, or waits for a person:
 	// for a request to be answered, or a question. Words that answer such a
-	// question are followed as the run that asked goes on. It ends at once
-	// when the device is signed out.
+	// question are followed as the run that asked goes on. Its last event is
+	// then a `custom` one named `over`. A stream that ends without it broke
+	// off, and there may be more. It ends at once when the device is signed
+	// out.
+	//
+	// An agent that works for another in the background asks for a yes in
+	// its own time, in a `custom` event named `approval_prompted`, while the
+	// other goes on. The stream ends when such waits are all that is left,
+	// and the person was asked about each. A call made beside one that waits
+	// may end later: what came of it is told with what follows the answer.
+	//
+	// A stream may begin in the middle of a run, whose first event said
+	// whose it is. So where any run was at work, `custom` named `at_work`
+	// comes next, on each of the device's streams: its `value` holds
+	// `runs`, each with its `run_id`, its `agent` and, for one that does a
+	// part for another, that one's `parent_run_id`. What such a part says
+	// in `text_message_chunk` and `run_finished` is for the run it is done
+	// for, not for the person.
 	//
 	// `key` names what is said. A client that lost the stream says the same
 	// again under the same key: the message is stored once and started once,
-	// and the answer is followed from its start.
+	// and the answer is followed from its start. A "stop" said again is for
+	// what was at work when it was first said, and not for what began since.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -25009,8 +25214,14 @@ type ClientWithResponsesInterface interface {
 	// ("Coder, …", "Hey Coder, …"); the one with no word goes by its own
 	// name. What calls nobody is for the agent they are talking with (the
 	// one they last said something to, or that last asked them something or
-	// answered, in the last five minutes), else for the one with no word. An
-	// agent at work on something for them reads it there (`steered`).
+	// answered, in the last five minutes), else for one whose question
+	// waits for them, else for the one with no word. An agent at work on
+	// something for them reads it there (`steered`). A name and "stop",
+	// and nothing else, is for what that agent is at work on: the chain of
+	// hand-overs it is in stops, and a run of its own reads the word. With
+	// nothing of its own at work it is for the chain at work in the chat,
+	// and with none it begins nothing, also where an agent that has finished
+	// wrote a question at its end.
 	//
 	// The answer is a server-sent event stream in the catalog of
 	// `streamSessionEvents`. It opens with a `custom` event named
@@ -25020,12 +25231,29 @@ type ClientWithResponsesInterface interface {
 	// `unanswered`, why nothing answers. It ends once each of them has
 	// finished, with any agent it handed the work to, or waits for a person:
 	// for a request to be answered, or a question. Words that answer such a
-	// question are followed as the run that asked goes on. It ends at once
-	// when the device is signed out.
+	// question are followed as the run that asked goes on. Its last event is
+	// then a `custom` one named `over`. A stream that ends without it broke
+	// off, and there may be more. It ends at once when the device is signed
+	// out.
+	//
+	// An agent that works for another in the background asks for a yes in
+	// its own time, in a `custom` event named `approval_prompted`, while the
+	// other goes on. The stream ends when such waits are all that is left,
+	// and the person was asked about each. A call made beside one that waits
+	// may end later: what came of it is told with what follows the answer.
+	//
+	// A stream may begin in the middle of a run, whose first event said
+	// whose it is. So where any run was at work, `custom` named `at_work`
+	// comes next, on each of the device's streams: its `value` holds
+	// `runs`, each with its `run_id`, its `agent` and, for one that does a
+	// part for another, that one's `parent_run_id`. What such a part says
+	// in `text_message_chunk` and `run_finished` is for the run it is done
+	// for, not for the person.
 	//
 	// `key` names what is said. A client that lost the stream says the same
 	// again under the same key: the message is stored once and started once,
-	// and the answer is followed from its start.
+	// and the answer is followed from its start. A "stop" said again is for
+	// what was at work when it was first said, and not for what began since.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -35721,13 +35949,21 @@ func (c *ClientWithResponses) GetOwnDeviceWithResponse(ctx context.Context, reqE
 // The answer is a stream as `sayOnDevice`'s, of what the run does next.
 // It opens with a `custom` event named `decided`: `approval_id` and
 // `approved`. It ends at once when the run still waits, for another
-// request or a question.
+// request or a question. What comes of an answer to an agent at work in
+// the background is told by the one it works for, whose run this
+// follows. Where that one waits for the person itself the stream ends
+// at once too, and the rest is on `streamDeviceEvents`.
+//
+// The same answer again is the one that was given: a client that lost
+// its connection sends it again with the last event it saw, as
+// `Last-Event-ID` or `after`, and gets the rest. With neither the
+// stream starts with the next event, and what came before is not told.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with POST /device/approvals/{approvalID} (the `AnswerApprovalOnDevice` operationId).
-func (c *ClientWithResponses) AnswerApprovalOnDeviceWithBodyWithResponse(ctx context.Context, approvalID ApprovalID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AnswerApprovalOnDeviceResponse, error) {
-	rsp, err := c.AnswerApprovalOnDeviceWithBody(ctx, approvalID, contentType, body, reqEditors...)
+func (c *ClientWithResponses) AnswerApprovalOnDeviceWithBodyWithResponse(ctx context.Context, approvalID ApprovalID, params *AnswerApprovalOnDeviceParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AnswerApprovalOnDeviceResponse, error) {
+	rsp, err := c.AnswerApprovalOnDeviceWithBody(ctx, approvalID, params, contentType, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -35744,13 +35980,21 @@ func (c *ClientWithResponses) AnswerApprovalOnDeviceWithBodyWithResponse(ctx con
 // The answer is a stream as `sayOnDevice`'s, of what the run does next.
 // It opens with a `custom` event named `decided`: `approval_id` and
 // `approved`. It ends at once when the run still waits, for another
-// request or a question.
+// request or a question. What comes of an answer to an agent at work in
+// the background is told by the one it works for, whose run this
+// follows. Where that one waits for the person itself the stream ends
+// at once too, and the rest is on `streamDeviceEvents`.
+//
+// The same answer again is the one that was given: a client that lost
+// its connection sends it again with the last event it saw, as
+// `Last-Event-ID` or `after`, and gets the rest. With neither the
+// stream starts with the next event, and what came before is not told.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with POST /device/approvals/{approvalID} (the `AnswerApprovalOnDevice` operationId).
-func (c *ClientWithResponses) AnswerApprovalOnDeviceWithResponse(ctx context.Context, approvalID ApprovalID, body AnswerApprovalOnDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*AnswerApprovalOnDeviceResponse, error) {
-	rsp, err := c.AnswerApprovalOnDevice(ctx, approvalID, body, reqEditors...)
+func (c *ClientWithResponses) AnswerApprovalOnDeviceWithResponse(ctx context.Context, approvalID ApprovalID, params *AnswerApprovalOnDeviceParams, body AnswerApprovalOnDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*AnswerApprovalOnDeviceResponse, error) {
+	rsp, err := c.AnswerApprovalOnDevice(ctx, approvalID, params, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -35804,7 +36048,10 @@ func (c *ClientWithResponses) ClaimDeviceWithResponse(ctx context.Context, body 
 //
 // A client sends the last event it saw as `Last-Event-ID`, or `after`,
 // and gets everything since. With neither it starts with the next event,
-// rather than from the beginning.
+// rather than from the beginning. The first event is `at_work`, though
+// nobody may be, and bears the number the stream begins after, 0 where
+// nothing was said in the chat yet: what a client goes on from that
+// loses it before anything else comes.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -35825,8 +36072,14 @@ func (c *ClientWithResponses) StreamDeviceEventsWithResponse(ctx context.Context
 // ("Coder, …", "Hey Coder, …"); the one with no word goes by its own
 // name. What calls nobody is for the agent they are talking with (the
 // one they last said something to, or that last asked them something or
-// answered, in the last five minutes), else for the one with no word. An
-// agent at work on something for them reads it there (`steered`).
+// answered, in the last five minutes), else for one whose question
+// waits for them, else for the one with no word. An agent at work on
+// something for them reads it there (`steered`). A name and "stop",
+// and nothing else, is for what that agent is at work on: the chain of
+// hand-overs it is in stops, and a run of its own reads the word. With
+// nothing of its own at work it is for the chain at work in the chat,
+// and with none it begins nothing, also where an agent that has finished
+// wrote a question at its end.
 //
 // The answer is a server-sent event stream in the catalog of
 // `streamSessionEvents`. It opens with a `custom` event named
@@ -35836,12 +36089,29 @@ func (c *ClientWithResponses) StreamDeviceEventsWithResponse(ctx context.Context
 // `unanswered`, why nothing answers. It ends once each of them has
 // finished, with any agent it handed the work to, or waits for a person:
 // for a request to be answered, or a question. Words that answer such a
-// question are followed as the run that asked goes on. It ends at once
-// when the device is signed out.
+// question are followed as the run that asked goes on. Its last event is
+// then a `custom` one named `over`. A stream that ends without it broke
+// off, and there may be more. It ends at once when the device is signed
+// out.
+//
+// An agent that works for another in the background asks for a yes in
+// its own time, in a `custom` event named `approval_prompted`, while the
+// other goes on. The stream ends when such waits are all that is left,
+// and the person was asked about each. A call made beside one that waits
+// may end later: what came of it is told with what follows the answer.
+//
+// A stream may begin in the middle of a run, whose first event said
+// whose it is. So where any run was at work, `custom` named `at_work`
+// comes next, on each of the device's streams: its `value` holds
+// `runs`, each with its `run_id`, its `agent` and, for one that does a
+// part for another, that one's `parent_run_id`. What such a part says
+// in `text_message_chunk` and `run_finished` is for the run it is done
+// for, not for the person.
 //
 // `key` names what is said. A client that lost the stream says the same
 // again under the same key: the message is stored once and started once,
-// and the answer is followed from its start.
+// and the answer is followed from its start. A "stop" said again is for
+// what was at work when it was first said, and not for what began since.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -35862,8 +36132,14 @@ func (c *ClientWithResponses) SayOnDeviceWithBodyWithResponse(ctx context.Contex
 // ("Coder, …", "Hey Coder, …"); the one with no word goes by its own
 // name. What calls nobody is for the agent they are talking with (the
 // one they last said something to, or that last asked them something or
-// answered, in the last five minutes), else for the one with no word. An
-// agent at work on something for them reads it there (`steered`).
+// answered, in the last five minutes), else for one whose question
+// waits for them, else for the one with no word. An agent at work on
+// something for them reads it there (`steered`). A name and "stop",
+// and nothing else, is for what that agent is at work on: the chain of
+// hand-overs it is in stops, and a run of its own reads the word. With
+// nothing of its own at work it is for the chain at work in the chat,
+// and with none it begins nothing, also where an agent that has finished
+// wrote a question at its end.
 //
 // The answer is a server-sent event stream in the catalog of
 // `streamSessionEvents`. It opens with a `custom` event named
@@ -35873,12 +36149,29 @@ func (c *ClientWithResponses) SayOnDeviceWithBodyWithResponse(ctx context.Contex
 // `unanswered`, why nothing answers. It ends once each of them has
 // finished, with any agent it handed the work to, or waits for a person:
 // for a request to be answered, or a question. Words that answer such a
-// question are followed as the run that asked goes on. It ends at once
-// when the device is signed out.
+// question are followed as the run that asked goes on. Its last event is
+// then a `custom` one named `over`. A stream that ends without it broke
+// off, and there may be more. It ends at once when the device is signed
+// out.
+//
+// An agent that works for another in the background asks for a yes in
+// its own time, in a `custom` event named `approval_prompted`, while the
+// other goes on. The stream ends when such waits are all that is left,
+// and the person was asked about each. A call made beside one that waits
+// may end later: what came of it is told with what follows the answer.
+//
+// A stream may begin in the middle of a run, whose first event said
+// whose it is. So where any run was at work, `custom` named `at_work`
+// comes next, on each of the device's streams: its `value` holds
+// `runs`, each with its `run_id`, its `agent` and, for one that does a
+// part for another, that one's `parent_run_id`. What such a part says
+// in `text_message_chunk` and `run_finished` is for the run it is done
+// for, not for the person.
 //
 // `key` names what is said. A client that lost the stream says the same
 // again under the same key: the message is stored once and started once,
-// and the answer is followed from its start.
+// and the answer is followed from its start. A "stop" said again is for
+// what was at work when it was first said, and not for what began since.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
