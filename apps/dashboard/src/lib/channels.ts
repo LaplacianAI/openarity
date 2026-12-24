@@ -166,9 +166,20 @@ export function hasWords(provider: string): boolean {
   return info(provider)?.words ?? false;
 }
 
+/** Whether a bot's word is said aloud there, and not typed: it is then what people call the bot. */
+export function saidAloud(provider: string): boolean {
+  return provider === DEVICE;
+}
+
 /** The longest trigger word the brain takes, in characters. */
 export const TRIGGER_WORD_MAX = 32;
-export const TRIGGER_WORD_RULE = `A trigger word is one word of at most ${TRIGGER_WORD_MAX} characters, with a letter or digit in it, such as @Fduv.`;
+
+function wordRule(provider: string): string {
+  const [what, such] = saidAloud(provider)
+    ? ["What people call it", "Coder"]
+    : ["A trigger word", "@Fduv"];
+  return `${what} is one word of at most ${TRIGGER_WORD_MAX} characters, with a letter or digit in it, such as ${such}.`;
+}
 
 /**
  * Whether the brain takes w as a trigger word: one word, with no space,
@@ -218,23 +229,28 @@ export function wordsOverlap(a: string, b: string): boolean {
   return a !== "" && b !== "" && (hasWord(a, b) || hasWord(b, a));
 }
 
-/** Another bot on the same WhatsApp number, as the word check needs it. */
+/** Another bot on the same WhatsApp number, or in the team's app, as the word check needs it. */
 export type WordHolder = { id: string; name: string; trigger_word: string | null };
 
 /**
- * Why a WhatsApp bot can't have this word on its number, or null when it can:
- * the rule for a word, then a word another bot's could be called with, then a
+ * Why a bot can't have this word beside the others, or null when it can: the
+ * rule for a word, then a word another bot's could be called with, then a
  * second bot with no word, which would answer what the first one does.
  */
-export function wordProblem(word: string, others: WordHolder[]): string | null {
-  if (word !== "" && !triggerWordOK(word)) return TRIGGER_WORD_RULE;
+export function wordProblem(provider: string, word: string, others: WordHolder[]): string | null {
+  if (word !== "" && !triggerWordOK(word)) return wordRule(provider);
+  const aloud = saidAloud(provider);
   for (const o of others) {
     const theirs = o.trigger_word ?? "";
     if (word === "" && theirs === "") {
-      return `${o.name} already answers every message without a word: give this bot one.`;
+      return aloud
+        ? `${o.name} already hears what is for nobody else: say what people call this one.`
+        : `${o.name} already answers every message without a word: give this bot one.`;
     }
     if (wordsOverlap(word, theirs)) {
-      return `${word} could call ${o.name} too, whose word is ${theirs}: words match whatever their capitals, so pick another.`;
+      return aloud
+        ? `${word} would call ${o.name} too, whom people call ${theirs}: pick another.`
+        : `${word} could call ${o.name} too, whose word is ${theirs}: words match whatever their capitals, so pick another.`;
     }
   }
   return null;
@@ -339,7 +355,7 @@ export function channelRequest(d: ChannelDraft): CreateChannelRequest | string {
     // Without a word, the agent on someone's own number answers every
     // direct chat and every tag of them, as them.
     if (d.mine && word === "") return "Pick the word that calls the agent, such as @Fduv.";
-    if (word !== "" && !triggerWordOK(word)) return TRIGGER_WORD_RULE;
+    if (word !== "" && !triggerWordOK(word)) return wordRule(provider);
     return { name, provider, ...settings };
   }
   const creds = credentialsOf(provider, d.botToken, d.secret);
@@ -413,7 +429,7 @@ export function botRequest(
   if (d.answersIn !== "everywhere") out.answers_in = d.answersIn;
   if (hasWords(provider)) {
     const word = d.triggerWord.trim();
-    const problem = wordProblem(word, others);
+    const problem = wordProblem(provider, word, others);
     if (problem) return problem;
     if (word !== "") out.trigger_word = word;
     return out;
@@ -445,7 +461,7 @@ export function botChanges(
   if (hasWords(provider)) {
     const word = d.triggerWord.trim();
     if (word !== (bot.trigger_word ?? "")) {
-      const problem = wordProblem(word, others);
+      const problem = wordProblem(provider, word, others);
       if (problem) return problem;
       out.trigger_word = word;
     }

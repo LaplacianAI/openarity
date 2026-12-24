@@ -46,12 +46,13 @@ apps/dashboard/
       client.ts         request(): the only place the app does HTTP
       types.ts          the wire types, transcribed from apps/brain/api/openapi.yaml
       permissions.ts    usePermissions(team).can("agent:write")
-      session.ts        the current team, the token, renewal
+      session.ts        the current team, the teams they are in, the token, renewal
       sse.ts            server-sent events read off a fetch body
     components/         shared pieces: states, status, ui-bits, facts, run-table,
                         run-detail, command-palette, ask-team, unsaved,
                         filter-chip, waiting-queue, debounced-search
       channels/         a channel's tabs and sheets; channel-chip, rename-channel
+      link/             ui.link.tsx's flows: choosing a team, turning the app on
       ui/               vendored shadcn primitives; not linted, not covered
     lib/                pure logic, each with its .test.ts beside it
     gallery/            every shared component in every state; dev builds only
@@ -91,6 +92,11 @@ nothing about the brain, and `dist` is never committed.
   to load, everything is, and the brain's refusal names itself.
 - **A screen says what it takes rather than hiding it.** A write the caller
   cannot make is shown with the permission it needs.
+- **A list of teams is not the teams they are in.** A super admin's holds every
+  team (`useCurrentTeam`). What only a member can do goes by `useMemberTeams`.
+- **What a press leads to is told to the press,** `mutate(x, { onSuccess })`,
+  where they can still cancel or pick something else. Told to the mutation, it
+  happens all the same.
 - **No automatic retries.** Queries and mutations are set not to retry; a failure
   is something the operator should see.
 - **The token lives in `sessionStorage`,** under `openarity.session`, and

@@ -49,6 +49,8 @@ const appOf = (team: string, name: string, over: object = {}) => ({
   ...over,
 });
 const apps = (...items: object[]): Reply => ({ body: { items } });
+const memberOf = (id: string, name: string) => ({ id, name, role: "member" });
+const GARDEN = memberOf("33333333-6d2a-4d1e-9a1e-2b8f4e6d2a4d", "Garden Club");
 const pass: Reply = {
   status: 201,
   body: { id: "d1", pass: "oap_secret", expires_at: "2026-12-24T12:00:00Z" },
@@ -123,16 +125,7 @@ it("says to press Connect again to someone who comes back", async () => {
 
 it("asks which team where several have the app, and opens on one they may link to", async () => {
   const seen = brain({
-    ...signedIn([]),
-    "GET /teams": {
-      body: {
-        items: [
-          { id: OTHER, name: "Acme" },
-          { id: TEAM, name: "platform" },
-          { id: "t3", name: "Garden Club" },
-        ],
-      },
-    },
+    ...signedIn([], [memberOf(OTHER, "Acme"), memberOf(TEAM, "platform"), GARDEN]),
     "GET /me/device-channels": apps(
       appOf(OTHER, "Acme", { may_link: false }),
       appOf(TEAM, "platform"),
@@ -170,6 +163,60 @@ it("links nothing when they cancel, and says what to do later", async () => {
   expect(seen.some((s) => s.method === "POST")).toBe(false);
   expect(assign).not.toHaveBeenCalled();
 });
+
+// The brain is slow, and they think better of it after the press: whatever it
+// answers then, the app is handed nothing.
+it.each([
+  ["cancel", "Nothing was linked"],
+  ["leave as someone else", "Sign in to link this Mac"],
+  ["pick another team", "Link this Mac to a team?"],
+])("hands the app nothing when they %s while it links", async (what, then) => {
+  let answer = (_: Reply) => {};
+  const seen = brain({
+    ...signedIn([]),
+    "GET /auth/config": { body: { dev_token_accepted: true } },
+    "GET /me/device-channels": apps(appOf(TEAM, "platform"), appOf(OTHER, "Acme")),
+    "POST /teams/{id}/channels/{channel}/devices": () =>
+      new Promise<Reply>((r) => {
+        answer = r;
+      }),
+  });
+  open();
+  await userEvent.click(await screen.findByRole("button", { name: "Link this Mac" }));
+  await waitFor(() => expect(seen.some((s) => s.method === "POST")).toBe(true));
+  if (what === "cancel") await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  else if (what === "pick another team")
+    await choose(screen.getByRole("combobox", { name: "Team" }), "Acme");
+  else await userEvent.click(screen.getByRole("button", { name: "Not you?" }));
+  await title(then);
+
+  await act(async () => {
+    answer(pass);
+    await new Promise((r) => setTimeout(r, 50));
+  });
+  expect(assign).not.toHaveBeenCalled();
+  expect(screen.getByRole("heading", { level: 1, name: then })).toBeInTheDocument();
+});
+
+// A Mac may be called "1.50", or "true", which the router would read as a
+// number or a yes, and lose how it was written.
+it.each(["1.50", "true", "null", "[1]"])(
+  "links a Mac called %s by that very name",
+  async (name) => {
+    const seen = brain({
+      ...signedIn([]),
+      "GET /me/device-channels": apps(appOf(TEAM, "platform")),
+      "POST /teams/{id}/channels/{channel}/devices": pass,
+    });
+    open(
+      `/ui/link?${new URLSearchParams({ name, platform: "macos", port: "53211", challenge: CHALLENGE, state: "12345678901234567890" })}`,
+    );
+    await userEvent.click(await screen.findByRole("button", { name: "Link this Mac" }));
+    await waitFor(() => expect(assign).toHaveBeenCalledTimes(1));
+    expect(JSON.parse(String(seen.find((s) => s.method === "POST")?.body)).name).toBe(name);
+    expect(assign.mock.calls[0]?.[0]).toContain("state=12345678901234567890");
+  },
+);
 
 it("says why the brain would not link it, and can be pressed again", async () => {
   let tries = 0;
@@ -215,6 +262,7 @@ it("gives a member a link for their admin when no team has the app", async () =>
   vi.spyOn(navigator.clipboard, "writeText").mockImplementation(writeText);
   await user.click(await screen.findByRole("button", { name: "Copy a link for your admin" }));
   expect(await screen.findByRole("button", { name: "Copied" })).toBeInTheDocument();
+  expect(screen.getByRole("status")).toHaveTextContent("Copied");
   expect(writeText).toHaveBeenCalledWith(`https://dash.example/ui/link?team=${TEAM}`);
   expect(screen.queryByRole("button", { name: "Turn it on" })).not.toBeInTheDocument();
 
@@ -283,6 +331,134 @@ it("turns it on for the team a member's link names, with no computer to link", a
   );
 });
 
+// An admin of two teams, with the other one open: what the page leads to is
+// about the team the link names.
+it("opens the team it was turned on for before it leads to the team's channel", async () => {
+  const two = [memberOf(OTHER, "Acme"), memberOf(TEAM, "platform")];
+  brain({
+    ...signedIn(["channel:write"], two),
+    "GET /teams": { body: { items: two } },
+    "GET /me/device-channels": apps(appOf(TEAM, "platform", { id: "c9" })),
+    "GET /teams/{id}/channels": (s) => ({
+      body: {
+        items: s.path.includes(TEAM)
+          ? [{ id: "c9", name: "Openarity app", provider: "device", bot_agents: [] }]
+          : [],
+      },
+    }),
+    "GET /teams/{id}/channels/{channel}/bots": { body: { items: [] } },
+  });
+  window.sessionStorage.setItem("openarity.team", OTHER);
+  open(`/ui/link?team=${TEAM}`);
+  await userEvent.click(await screen.findByRole("link", { name: "Give it more agents to call" }));
+  expect(await title("Openarity app")).toBeInTheDocument();
+  expect(screen.queryByText("This channel isn't in the team")).not.toBeInTheDocument();
+});
+
+it("says what adding agents takes to someone who may not", async () => {
+  brain({
+    ...signedIn([]),
+    "GET /me/device-channels": apps(appOf(TEAM, "platform", { id: "c9" })),
+  });
+  open(`/ui/link?team=${TEAM}`);
+  expect(await title("The app is on for platform")).toBeInTheDocument();
+  expect(screen.getByRole("note")).toHaveTextContent(/needs channel:write: ask an admin/);
+  expect(screen.queryByRole("link")).not.toBeInTheDocument();
+});
+
+// A super admin sees every team, and is a member of some, or of none. Only a
+// member links a computer, so their own teams' channels are not where to look.
+it("tells a super admin of a team they are not in, and turns its app on once", async () => {
+  let on = false;
+  const seen = brain({
+    ...signedIn([], [memberOf(OTHER, "Acme")]),
+    "GET /teams": {
+      body: {
+        items: [
+          { id: OTHER, name: "Acme" },
+          { id: TEAM, name: "platform" },
+        ],
+      },
+    },
+    "GET /teams/{id}/permissions": { body: { actions: [], super_admin: true } },
+    "GET /me/device-channels": apps(),
+    "GET /teams/{id}/agents": agents,
+    "GET /teams/{id}/channels": () => ({
+      body: { items: on ? [{ id: "c9", name: "Openarity app", provider: "device" }] : [] },
+    }),
+    "POST /teams/{id}/channels": () => {
+      on = true;
+      return made;
+    },
+  });
+  open(`/ui/link?team=${TEAM}`);
+  expect(await title("Turn the app on for platform")).toBeInTheDocument();
+  await pickHelper();
+  await userEvent.click(screen.getByRole("button", { name: "Turn it on" }));
+  expect(await title("The app is on for platform")).toHaveFocus();
+  expect(screen.getByText(/You aren't one of them/)).toBeInTheDocument();
+  expect(seen.filter((s) => s.method === "POST")).toHaveLength(1);
+
+  // Opened again it is on already, and offers no form that the brain refuses.
+  cleanup();
+  open(`/ui/link?team=${TEAM}`);
+  expect(await title("The app is on for platform")).toBeInTheDocument();
+});
+
+it("offers a super admin with a computer to link the teams they are in alone", async () => {
+  const everyTeam = { body: { items: [{ id: TEAM, name: "platform" }, GARDEN] } };
+  brain({
+    ...signedIn(["channel:write"], [GARDEN]),
+    "GET /teams": everyTeam,
+    "GET /me/device-channels": apps(),
+    "GET /teams/{id}/agents": agents,
+  });
+  open();
+  expect(await title("Garden Club hasn't turned the app on yet")).toBeInTheDocument();
+  expect(screen.queryByRole("combobox", { name: "Team" })).not.toBeInTheDocument();
+
+  cleanup();
+  brain({ ...signedIn([], []), "GET /teams": everyTeam, "GET /me/device-channels": apps() });
+  open();
+  expect(await title("You are in no team yet")).toBeInTheDocument();
+
+  // Nor is a team they are not in one of theirs that has no app.
+  cleanup();
+  brain({
+    ...signedIn([]),
+    "GET /teams": everyTeam,
+    "GET /me/device-channels": apps(appOf(TEAM, "platform")),
+  });
+  open();
+  await title("Link this Mac to platform?");
+  await screen.findByText("me"); // who they are is read, and with it their teams
+  expect(screen.queryByText(/hasn't turned the app on/)).not.toBeInTheDocument();
+});
+
+// A page that says "turn it on", or "isn't one of yours", because a read failed
+// sends an admin to do what is done already, or to nobody.
+it.each(["GET /me/device-channels", "GET /whoami", "GET /teams"])(
+  "asks again on an admin's page when %s failed",
+  async (route) => {
+    let down = true;
+    const routes: Record<string, Reply> = {
+      ...signedIn(["channel:write"]),
+      "GET /me/device-channels": apps(appOf(TEAM, "platform", { id: "c9" })),
+    };
+    brain({
+      ...routes,
+      [route]: () => (down ? { status: 500, text: "down" } : (routes[route] as Reply)),
+    });
+    open(`/ui/link?team=${TEAM}`);
+    const again = await screen.findByRole("button", { name: /try again|retry/i });
+    expect(await title("Turn the app on")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Turn it on" })).not.toBeInTheDocument();
+    down = false;
+    await userEvent.click(again);
+    expect(await title("The app is on for platform")).toBeInTheDocument();
+  },
+);
+
 it("says so when the team a link names isn't theirs", async () => {
   brain({
     ...signedIn(["channel:write"]),
@@ -294,12 +470,20 @@ it("says so when the team a link names isn't theirs", async () => {
 });
 
 it("says so when they are in no team", async () => {
+  let down = true;
   brain({
     ...signedIn([]),
     "GET /teams": { body: { items: [] } },
+    "GET /whoami": () =>
+      down ? { status: 500, text: "down" } : { body: { id: "u-me", subject: "me", teams: [] } },
     "GET /me/device-channels": apps(),
   });
   open();
+  // Not that they are in none, while it is not known.
+  const again = await screen.findByRole("button", { name: /try again|retry/i });
+  expect(await title("Link this Mac")).toBeInTheDocument();
+  down = false;
+  await userEvent.click(again);
   expect(await title("You are in no team yet")).toBeInTheDocument();
 });
 

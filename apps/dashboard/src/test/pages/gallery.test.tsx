@@ -31,6 +31,7 @@ describe("the states gallery", () => {
       "Buttons",
       "Fields",
       "Page header",
+      "Entry page",
       "Block states",
       "Load more",
       "Marks",

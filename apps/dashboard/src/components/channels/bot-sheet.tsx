@@ -38,7 +38,6 @@ import {
   type BotDraft,
   botChanges,
   botRequest,
-  DEVICE,
   draftOf,
   EMPTY_BOT,
   hasGroups,
@@ -49,6 +48,7 @@ import {
   othersThan,
   providerName,
   SLACK,
+  saidAloud,
   TELEGRAM,
   TRIGGER_WORD_MAX,
   wordProblem,
@@ -89,7 +89,7 @@ function BotFields({
   const word = draft.triggerWord.trim();
   const wordIssue =
     hasWords(provider) && (bot === null || word !== (bot.trigger_word ?? ""))
-      ? wordProblem(word, othersThan(bots, bot?.id))
+      ? wordProblem(provider, word, othersThan(bots, bot?.id))
       : null;
   const appName = draft.name.trim() || draft.agent?.name || "";
   return (
@@ -126,10 +126,10 @@ function BotFields({
       </Field>
       {hasWords(provider) ? (
         <Field
-          label={provider === DEVICE ? "What people call it" : "Trigger word"}
+          label={saidAloud(provider) ? "What people call it" : "Trigger word"}
           htmlFor="bot-word"
           hint={
-            provider === DEVICE
+            saidAloud(provider)
               ? "Said among the first three words: “Coder, why is the build red?” One bot may go without: it goes by its agent's name, and hears what is for nobody else."
               : "A message must hold it to ask this bot. One bot of the number may go without one and answers every other message."
           }
@@ -137,7 +137,7 @@ function BotFields({
         >
           <Input
             id="bot-word"
-            placeholder={provider === DEVICE ? "Coder" : "@bill"}
+            placeholder={saidAloud(provider) ? "Coder" : "@bill"}
             autoComplete="off"
             spellCheck={false}
             maxLength={TRIGGER_WORD_MAX}

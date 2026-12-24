@@ -6,6 +6,7 @@ import {
   pkceAvailable,
   redirectUri,
   refreshSession,
+  whereLoginBegan,
 } from "./oidc";
 
 const ISSUER = "http://127.0.0.1:5556";
@@ -106,6 +107,43 @@ describe("beginLogin", () => {
     await beginLogin(ISSUER, "openarity", "/ui/link", true);
     const url = new URL(assign.mock.calls[0]?.[0] as string);
     expect(url.searchParams.get("prompt")).toBe("login");
+  });
+
+  // They come back with Back, or it failed: the page has forgotten that someone
+  // else was to come in, and the tab has not, until somebody is in.
+  it("keeps asking afresh until somebody is in", async () => {
+    const assign = vi.fn();
+    vi.stubGlobal("location", { ...window.location, origin: "http://127.0.0.1:21120", assign });
+    const prompt = async (afresh: boolean) => {
+      respondJson({ body: discovery() });
+      await beginLogin(ISSUER, "openarity", "/ui/link", afresh);
+      return new URL(assign.mock.calls.at(-1)?.[0] as string).searchParams.get("prompt");
+    };
+    const back = async (token: object, status = 200) => {
+      respondJson({ body: discovery() }, { body: token, status });
+      const state = sessionStorage.getItem("openarity.pkce.state") as string;
+      return completeLogin(ISSUER, "openarity", new URLSearchParams({ code: "c0de", state }));
+    };
+    expect(await prompt(true)).toBe("login");
+    expect(await prompt(false)).toBe("login");
+    await expect(back({ error: "invalid_grant" }, 400)).rejects.toThrow();
+    expect(await prompt(false)).toBe("login");
+    await back({ access_token: "at_1" });
+    expect(await prompt(false)).toBeNull();
+  });
+});
+
+describe("whereLoginBegan", () => {
+  // It sits in this tab's storage, and nothing outside the dashboard is a place
+  // to send someone who has just signed in.
+  it.each([
+    [null, "/ui"],
+    ["/ui/sessions?channel=c1", "/ui/sessions?channel=c1"],
+    ["//elsewhere.example/ui", "/ui"],
+    ["https://elsewhere.example/ui", "/ui"],
+  ])("from %j is %s", (kept, page) => {
+    if (kept !== null) sessionStorage.setItem("openarity.pkce.return", kept);
+    expect(whereLoginBegan()).toBe(page);
   });
 });
 

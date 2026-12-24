@@ -30,6 +30,14 @@ export type Team = {
   purge_at?: string;
 };
 
+/** GET /whoami, as far as the dashboard reads it: who is signed in, and the teams they are a member of. */
+export type Whoami = {
+  id: string;
+  subject: string;
+  email?: string;
+  teams: { id: string; name: string; role: string }[];
+};
+
 /** GET /teams/{id}/members. There is no nested user object and no join date. */
 export type Member = {
   user_id: string;

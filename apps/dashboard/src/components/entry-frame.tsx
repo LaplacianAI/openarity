@@ -3,29 +3,35 @@ import { type ReactNode, useEffect, useRef } from "react";
 import { Mark } from "@/components/mark";
 import { LANDING } from "@/lib/focus";
 
-/**
- * A page outside the shell, with one thing to do on it: signing in, or
- * linking the computer a person is at. The product's name, what this is in a
- * sentence, and room for the one thing.
- */
-export function EntryFrame({
-  title,
-  why,
-  arrived = false,
-  children,
-}: {
+type Entry = {
   title: string;
   why: ReactNode;
   /** Whether it stands in place of what was just pressed: focus goes to its title, which says what came of that. */
   arrived?: boolean;
   children?: ReactNode;
-}) {
+};
+
+/**
+ * A page outside the shell, with one thing to do on it: signing in, or
+ * linking the computer a person is at. The product's name, what this is in a
+ * sentence, and room for the one thing.
+ */
+export function EntryFrame(entry: Entry) {
+  return (
+    <main className="mx-auto flex min-h-dvh w-full max-w-sm flex-col justify-center px-4 py-10">
+      <EntryWords {...entry} />
+    </main>
+  );
+}
+
+/** What stands on such a page. */
+export function EntryWords({ title, why, arrived = false, children }: Entry) {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     if (arrived) heading.current?.focus();
   }, [arrived]);
   return (
-    <main className="mx-auto flex min-h-dvh w-full max-w-sm flex-col justify-center gap-6 px-4 py-10">
+    <div className="space-y-6">
       <div className="space-y-4">
         <div className="flex items-center gap-2.5">
           <Mark className="size-8" />
@@ -44,6 +50,6 @@ export function EntryFrame({
         </div>
       </div>
       {children}
-    </main>
+    </div>
   );
 }

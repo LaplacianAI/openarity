@@ -421,7 +421,8 @@ describe("the app's agents", () => {
       within(table)
         .getAllByRole("columnheader")
         .map((h) => h.textContent),
-    ).toEqual(["Bot", "Speaks for", "Word", "Added", "Actions"]);
+    ).toEqual(["Bot", "Speaks for", "Called", "Added", "Actions"]);
+    expect(within(table).getByText("Its agent's name. Hears the rest")).toBeInTheDocument();
 
     await userEvent.click(screen.getByRole("button", { name: /add a bot/i }));
     const sheet = await screen.findByRole("dialog", { name: "Add a bot to Openarity app" });

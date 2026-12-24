@@ -103,6 +103,7 @@ import type {
   WatcherCheck,
   WatcherSecret,
   WatcherStatus,
+  Whoami,
 } from "./types";
 
 /* ------------------------------------------------------------------- auth */
@@ -113,8 +114,8 @@ export function fetchAuthConfig(signal?: AbortSignal): Promise<AuthConfig> {
 }
 
 /** The current principal — the cheapest call that proves a token works. */
-export function fetchWhoami(signal?: AbortSignal): Promise<unknown> {
-  return request<unknown>("/whoami", signal ? { signal } : {});
+export function fetchWhoami(signal?: AbortSignal): Promise<Whoami> {
+  return request<Whoami>("/whoami", signal ? { signal } : {});
 }
 
 /* ------------------------------------------------------------------ teams */

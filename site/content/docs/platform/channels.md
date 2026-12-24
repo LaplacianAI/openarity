@@ -253,7 +253,10 @@ The page signs them in, says what linking means and, when they press, goes to
 `http://127.0.0.1:53211/linked?pass=…&state=…`. It takes a port and never an
 address, so a pass goes to no other computer. `state` is 16 to 128 letters,
 digits, `-` or `_` that the app made up: an answer without it is to something
-the app never asked. By hand, the two steps are:
+the app never asked. The port is 1024 or above, and `platform` is `macos`,
+`windows`, `linux`, `ios` or `android`. With one of the five missing, or not
+what it should be, the page links nothing and says to start from the app. By
+hand, the two steps are:
 
 ```sh
 VERIFIER=$(openssl rand -hex 32)

@@ -32,12 +32,9 @@ export function deviceWord(platform: DevicePlatform): string {
   return DEVICE_WORDS[platform];
 }
 
-/**
- * A search value as text. The router reads "53211" as a number, and a Mac may
- * well be called "2024".
- */
-function text(v: unknown): string {
-  return typeof v === "string" || typeof v === "number" ? String(v).trim() : "";
+/** Whether an app can listen there: below 1024 is the system's own. */
+function isAppPort(port: number): boolean {
+  return Number.isInteger(port) && port >= 1024 && port <= 65_535;
 }
 
 /**
@@ -45,15 +42,15 @@ function text(v: unknown): string {
  * sends: the page was opened by hand, or with half an address, and must not
  * link anything.
  */
-export function linkAsk(search: Record<string, unknown>): LinkAsk | null {
-  const name = text(search.name);
-  const platform = text(search.platform);
-  const port = Number(text(search.port));
-  const challenge = text(search.challenge);
-  const state = text(search.state);
+export function linkAsk(search: URLSearchParams): LinkAsk | null {
+  const text = (key: string) => search.get(key)?.trim() ?? "";
+  const name = text("name");
+  const platform = text("platform");
+  const port = Number(text("port"));
+  const challenge = text("challenge");
+  const state = text("state");
   if (name === "" || notAName(name) || !Object.hasOwn(DEVICE_WORDS, platform)) return null;
-  // Below 1024 is the system's own, which no app listens on.
-  if (!Number.isInteger(port) || port < 1024 || port > 65_535) return null;
+  if (!isAppPort(port)) return null;
   if (!/^[\w-]{43}$/.test(challenge) || !/^[\w-]{16,128}$/.test(state)) return null;
   return { name, platform: platform as DevicePlatform, port, challenge, state };
 }
@@ -64,7 +61,7 @@ export function linkAsk(search: Record<string, unknown>): LinkAsk | null {
  * computer but the one it is opened on.
  */
 export function appAddress(port: number, pass: string, state: string): string {
-  if (!Number.isInteger(port) || port < 1024 || port > 65_535) {
+  if (!isAppPort(port)) {
     throw new Error(`${port} is no port an app listens on`);
   }
   return `http://127.0.0.1:${port}/linked?${new URLSearchParams({ pass, state })}`;
