@@ -34,6 +34,30 @@ func Safe(s string) string {
 	return s
 }
 
+// SafeName is Safe for a person's name, which may hold the two joiners the
+// brain keeps in one: they are part of how some words and emoji are written (a
+// Persian name, a joined emoji), and a terminal prints them. One is left alone
+// only between two characters that show and are not ASCII. Anywhere else it
+// joins nothing and only hides that two names differ, so the name is quoted.
+func SafeName(s string) string {
+	if !utf8.ValidString(s) {
+		return strconv.QuoteToGraphic(s)
+	}
+	joined := func(r rune) bool {
+		return r > unicode.MaxASCII && strconv.IsGraphic(r) && !unicode.IsSpace(r)
+	}
+	runes := []rune(s)
+	for i, r := range runes {
+		if (r == '\u200c' || r == '\u200d') && i > 0 && i+1 < len(runes) && joined(runes[i-1]) && joined(runes[i+1]) {
+			continue
+		}
+		if !strconv.IsGraphic(r) {
+			return strconv.QuoteToGraphic(s)
+		}
+	}
+	return s
+}
+
 // ErrUnsafeForTerminal is a file that would act on the terminal it is printed
 // to rather than be read on it.
 var ErrUnsafeForTerminal = errors.New("the file holds control characters a terminal would act on — " +

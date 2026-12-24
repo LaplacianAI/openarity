@@ -109,7 +109,7 @@ func newListCmd(opts *cli.Options) *cobra.Command {
 						spoke = opts.Styles.Muted.Render(p.LastSpokeAt.UTC().Format(spokeLayout))
 					}
 					table.Row(
-						cli.Safe(name),
+						cli.SafeName(name),
 						opts.Styles.Value.Render(p.Role),
 						opts.Styles.Muted.Render(string(way)),
 						accounts(opts, p.Accounts),

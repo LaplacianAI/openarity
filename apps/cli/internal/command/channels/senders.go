@@ -159,7 +159,7 @@ func newSendersListCmd(opts *cli.Options) *cobra.Command {
 				Row: func(table *printer.Table, s client.ChannelSender) {
 					table.Row(
 						opts.Styles.Value.Render(strconv.QuoteToGraphic(s.SenderRef)),
-						cli.Safe(deref(s.Name)),
+						cli.SafeName(deref(s.Name)),
 						opts.Styles.Value.Render(deref(s.Role)),
 						opts.Styles.Muted.Render(s.UserID.String()),
 						opts.Styles.Muted.Render(s.CreatedAt.Format(seenLayout)),

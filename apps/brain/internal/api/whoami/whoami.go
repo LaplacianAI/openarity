@@ -147,7 +147,7 @@ func chosenName(raw, subject string) (name, why string) {
 	case utf8.RuneCountInString(whole) > names.PersonMax:
 		return "", fmt.Sprintf("a name is at most %d characters", names.PersonMax)
 	case names.CleanName(raw) == "":
-		return "", "write a name, or send null to go back to the one your sign-in gives"
+		return "", "write a name, or send null (`oa whoami name --clear`) to go back to the one your sign-in gives"
 	}
 	if name = names.AccountName(raw, subject); name == "" {
 		return "", "that is a number or a sign-in id, and agents never call anyone by one: write a name"

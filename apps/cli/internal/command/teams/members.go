@@ -89,11 +89,11 @@ func whoIs(opts *cli.Options, m client.Member) string {
 	muted := opts.Styles.Muted.Render
 	switch {
 	case m.Name != nil && m.ChannelUser != nil && *m.ChannelUser:
-		return cli.Safe(*m.Name) + muted(" (channel)")
+		return cli.SafeName(*m.Name) + muted(" (channel)")
 	case m.Name != nil && m.Email != nil:
-		return cli.Safe(*m.Name) + muted(" ("+string(*m.Email)+")")
+		return cli.SafeName(*m.Name) + muted(" ("+string(*m.Email)+")")
 	case m.Name != nil:
-		return cli.Safe(*m.Name) + muted(" (no email)")
+		return cli.SafeName(*m.Name) + muted(" (no email)")
 	case m.Email != nil:
 		return string(*m.Email)
 	}

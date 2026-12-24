@@ -265,12 +265,14 @@ The four that matter:
   a provider without them drops them silently: people have no name, so an agent
   may call them "someone", no email, and a session that cannot renew itself.
 
-  `offline_access` is a refresh token: a login renews its hour-long access
-  token for the provider's `refresh_token_validity`, 30 days unless you set it.
-  Deleting the person's token (`DELETE /api/v3/oauth2/refresh_tokens/<id>/`)
-  ends that; the access token they hold lasts out its hour. To do without, take
-  the scope off the provider: everyone then signs in again every hour. Running
-  `make start-docker` puts it back, and says so.
+  `offline_access` is a refresh token, which renews a login's hour-long access
+  token. It lasts the provider's `refresh_token_validity`, 30 days unless you set
+  it, **and each renewal starts that again**: a login ends after 30 days unused,
+  and one in use never ends by itself. Deleting the person's live token
+  (`DELETE /api/v3/oauth2/refresh_tokens/<id>/`; the ones already spent are
+  `revoked`) ends it, and the access token they hold lasts out its hour. To do
+  without, take the scope off the provider: everyone then signs in again every
+  hour. Running `make start-docker` puts it back, and says so.
 
 A **public** client means no secret to distribute, which is what a CLI and a
 browser both want. Authentik then requires PKCE, so a hand-built authorize URL

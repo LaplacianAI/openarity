@@ -6521,9 +6521,10 @@ type UpdateWatcherRequest struct {
 
 // UpdateWhoamiRequest defines model for UpdateWhoamiRequest.
 type UpdateWhoamiRequest struct {
-	// Name Your name, or null to go back to the one your sign-in gives. When
-	// the token you send leaves it out, you have none until you use one
-	// that has it.
+	// Name Your name, or null to go back to the one your sign-in gives.
+	// Clearing a name you chose, with a token that leaves the sign-in's
+	// out, leaves you none until you use one that has it. When you chose
+	// none, null changes nothing.
 	//
 	//
 	// Examples: Priya Nair

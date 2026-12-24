@@ -170,6 +170,9 @@ func TestMembersAreShownByNameAndEmail(t *testing.T) {
 		`, "name": "Priya Nair"`:                             "Priya Nair (no email)",
 		`, "email": "priya@acme.test"`:                       "priya@acme.test",
 		`, "name": "Asha", "channel_user": true`:             "Asha (channel)",
+		`, "name": "نیم\u200cرخ"`:                            "نیم\u200cرخ (no email)",
+		`, "name": "نیم\u200cرخ", "email": "n@acme.test"`:    "نیم\u200cرخ (n@acme.test)",
+		`, "name": "نیم\u200cرخ", "channel_user": true`:      "نیم\u200cرخ (channel)",
 	} {
 		clitest.BrainStub(t, http.StatusOK, member(rest))
 		out, err := clitest.Execute(t, commands, "teams", "members", "list", teamID)

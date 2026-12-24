@@ -54,9 +54,11 @@ func newNameCmd(opts *cli.Options) *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			var body client.UpdateWhoamiJSONRequestBody
 			switch {
+			case clearName && len(args) > 0:
+				return errors.New("give a name or --clear, not both: --clear goes back to the one from your sign-in")
 			case len(args) > 1:
-				return fmt.Errorf("a name with a space goes in quotes: oa whoami name %q", strings.Join(args, " "))
-			case clearName == (len(args) == 1):
+				return fmt.Errorf("a name with a space goes in quotes: oa whoami name %s", cli.ShellWord(strings.Join(args, " ")))
+			case !clearName && len(args) == 0:
 				return errors.New("give a name, in quotes when it has a space, or --clear to go back to the one from your sign-in")
 			case !clearName:
 				body.Name = &args[0]
@@ -82,9 +84,9 @@ func printName(o *cli.Options, me client.Whoami) error {
 	said := "You have no name now: the token you are signed in with gives none. Agents may call you \"someone\" until you set one, or use one that has it."
 	switch {
 	case me.Name != nil && me.NameChosen:
-		said = fmt.Sprintf("You are %s now.", cli.Safe(*me.Name))
+		said = fmt.Sprintf("You are %s now.", cli.SafeName(*me.Name))
 	case me.Name != nil:
-		said = fmt.Sprintf("You are %s, the name your sign-in gives.", cli.Safe(*me.Name))
+		said = fmt.Sprintf("You are %s, the name your sign-in gives.", cli.SafeName(*me.Name))
 	}
 	return o.Out.Print(viewOf(me), printer.Options{Table: func(table *printer.Table) { table.Row(said) }})
 }
@@ -126,7 +128,7 @@ func printWhoami(o *cli.Options, me client.Whoami) error {
 		Table: func(table *printer.Table) {
 			table.Row(o.Styles.Label.Render("kind"), o.Styles.Value.Render(view.Kind))
 			if view.Name != "" {
-				table.Row(o.Styles.Label.Render("name"), o.Styles.Value.Render(cli.Safe(view.Name)))
+				table.Row(o.Styles.Label.Render("name"), o.Styles.Value.Render(cli.SafeName(view.Name)))
 			} else {
 				table.Row(o.Styles.Label.Render("name"), o.Styles.Warn.Render("none: agents may call you \"someone\""))
 				table.Row("", o.Styles.Muted.Render("set it with: oa whoami name \"Your Name\""))

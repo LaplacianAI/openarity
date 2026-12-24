@@ -28,7 +28,7 @@ const twoPending = `{
 
 const oneApproved = `{
   "items": [
-    {"sender_ref":"U01ABC","user_id":"` + userID + `","created_at":"2026-08-22T12:00:00Z"}
+    {"sender_ref":"U01ABC","name":"نیم\u200cرخ","user_id":"` + userID + `","created_at":"2026-08-22T12:00:00Z"}
   ]
 }`
 
@@ -125,7 +125,7 @@ func TestSendersListRendersATable(t *testing.T) {
 	if err != nil {
 		t.Fatalf("senders list: %v\n%s", err, out)
 	}
-	for _, want := range []string{"U01ABC", userID} {
+	for _, want := range []string{"U01ABC", "نیم\u200cرخ", userID} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the table is missing %q:\n%s", want, out)
 		}
