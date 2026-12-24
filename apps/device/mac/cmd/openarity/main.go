@@ -100,10 +100,8 @@ func (t terminal) run(ctx context.Context, args []string) error {
 	if len(args) > 0 {
 		what, rest = args[0], strings.TrimSpace(strings.Join(args[1:], " "))
 	}
-	for _, a := range args {
-		if a == "-h" || a == "--help" {
-			what = "help"
-		}
+	if first := strings.Join(args[min(len(args), 1):min(len(args), 2)], ""); isHelp(what) || isHelp(first) {
+		what = "help"
 	}
 	switch {
 	case what == "link" && rest != "":
@@ -120,6 +118,10 @@ func (t terminal) run(ctx context.Context, args []string) error {
 	}
 	return errors.New(strings.TrimSpace(usage))
 }
+
+// isHelp is whether a word asks for help. Further on in what they say it is a
+// word like any other: "what does ls -h do".
+func isHelp(word string) bool { return word == "-h" || word == "--help" }
 
 func (t terminal) link(ctx context.Context, address string) error {
 	server, err := agents.Server(address)
@@ -204,11 +206,8 @@ func (t terminal) say(ctx context.Context, words string) error {
 	if err != nil {
 		return err
 	}
-	s := t.screen()
-	c.Lost = s.lost
-	if err = s.hear(c.Say(ctx, words), false); err == nil {
-		err = s.settle(ctx, c)
-	}
+	s, key := t.screen(c), agents.NewKey()
+	err = s.follow(ctx, func(after int64) agents.Heard { return c.Say(ctx, key, words, after) })
 	switch {
 	case ctx.Err() != nil:
 		return errors.New(`the answer goes on without you. To hear the rest: openarity listen. To stop it: openarity say "stop"`)
@@ -225,17 +224,12 @@ func (t terminal) listen(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	s := t.screen()
-	c.Lost = s.lost
-	for ctx.Err() == nil { // until they press ctrl+C
-		if err = s.hear(c.Listen(ctx, s.last), true); err == nil {
-			err = s.settle(ctx, c)
-		}
-		if err != nil && ctx.Err() == nil {
-			return ended(l, err)
-		}
+	// It has no end but theirs: ctrl+C.
+	err = t.screen(c).follow(ctx, func(after int64) agents.Heard { return c.Listen(ctx, after) })
+	if ctx.Err() != nil {
+		return nil //nolint:nilerr // they stopped it, which is no error
 	}
-	return nil
+	return ended(l, err)
 }
 
 // lost says that the server is not there for now.

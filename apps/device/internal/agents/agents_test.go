@@ -183,8 +183,8 @@ func TestAnothersSignInIsNoSignOut(t *testing.T) {
 		http.Error(w, "sign in to the office network", http.StatusUnauthorized)
 	})
 	_, err := b.client().Self(t.Context())
-	if no := new(RefusedError); !errors.As(err, &no) || no.Status != 401 || no.Error() != "sign in to the office network" {
-		t.Errorf("self: %v, want the proxy's own words", err)
+	if no := new(RefusedError); !errors.As(err, &no) || no.Status != 401 || no.Error() != "something on the way to the server wants a sign-in of its own: sign in to the office network" {
+		t.Errorf("self: %v, want the proxy's own words, and that they are", err)
 	}
 	if err := b.client().SignOut(t.Context()); err == nil {
 		t.Error("signed out, though the server was never asked")

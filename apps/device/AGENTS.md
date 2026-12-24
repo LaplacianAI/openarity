@@ -69,15 +69,21 @@ compiler, and `depguard` refuses the import.
   or a stream ends: another agent may still be at work, or have been handed it.
   A stream that ends without it broke off, and is joined again
   (`TestAnAnswerIsOverWhenTheServerSaysSo`).
-- **A yes is to what they have read.** Nothing typed before the question counts
+- **A yes is to what they have read.** Nothing typed before the question counts,
+  a line that was not ended included
   (`TestWhatWasTypedBeforeAQuestionIsNoAnswer`), and each part of what an agent
   asks leave for has a line of its own, set in, since a value may look like
   another part or like the question.
+- **They are asked while an agent stands still for it,** and not when all else is
+  done: it says so with `run_waiting`, or, from the background, with
+  `approval_prompted` (`TestAnAgentInTheBackgroundAsksThemAtOnce`). A request
+  goes with its run.
 - **What one agent writes for another is not for the person** (`Event.Part`).
   The one that asked says what comes of it.
-- **A pretend server in a test begins and ends a stream as the real one does.**
-  Each begins with `at_work`, and `/device/events` never ends: a test whose
-  server ended it hid an app that listened for ever.
+- **A pretend server in a test has one chat, as the real one does.** Every
+  stream gives all of it from where it was heard, begins with `at_work`, and
+  ends with `over` or never: a server that gave each call a script of its own
+  hid an app that listened for ever, and one that asked too late.
 - **Every number an agent is given has its line,** no two lines say the same,
   and a number goes through `List.Pick`, with the name the agent takes it for.
   What does not fit on a list is left out whole and said to be there.

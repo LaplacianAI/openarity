@@ -6,8 +6,10 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"iter"
+	"math"
 	"net/http"
 	"net/url"
 	"time"
@@ -29,33 +31,37 @@ type Event struct {
 // ended it, if one did.
 type Heard = iter.Seq2[Event, error]
 
+// NewKey is a key to say something under.
+func NewKey() string { return rand.Text() }
+
 // Say says something to the team's agents, and gives what comes of it until
-// everyone who was asked has answered or waits for the person. When the
-// connection is lost it says the same under the same key, which the server
-// takes for the same, and goes on from what was heard.
-func (c *Client) Say(ctx context.Context, text string) Heard {
-	body := map[string]string{"key": rand.Text(), "text": text}
-	return c.joined(ctx, true, func(ctx context.Context, _ int64) (*http.Response, error) {
-		return c.open(ctx, http.MethodPost, "/device/say", body, 0)
+// everyone who was asked has answered or waits for the person. Under one key it
+// is said once: said again, as when the connection is lost, it gives what came
+// after the event after, or all of it where that is stream.Start.
+func (c *Client) Say(ctx context.Context, key, text string, after int64) Heard {
+	body := map[string]string{"key": key, "text": text}
+	return c.joined(ctx, after, giveUp, func(ctx context.Context, _ int64) (*http.Response, error) {
+		return c.open(ctx, http.MethodPost, "/device/say", body, stream.Start)
 	})
 }
 
-// Decide answers what an agent asked leave for, and gives what it does next.
-// after is the last event heard. When the connection is lost it answers the
-// same again, which the server takes for the same.
+// Decide answers what an agent asked leave for, and gives what comes in the
+// chat after the event after until that agent is done, or waits for the person
+// again. The same answer again is the same, so it can be given again for the
+// rest.
 func (c *Client) Decide(ctx context.Context, approval string, after int64, yes bool, reason string) Heard {
 	body := map[string]any{"approve": yes, "reason": reason}
-	return c.joined(ctx, true, func(ctx context.Context, last int64) (*http.Response, error) {
-		return c.open(ctx, http.MethodPost, "/device/approvals/"+url.PathEscape(approval), body, max(after, last))
+	return c.joined(ctx, after, giveUp, func(ctx context.Context, last int64) (*http.Response, error) {
+		return c.open(ctx, http.MethodPost, "/device/approvals/"+url.PathEscape(approval), body, last)
 	})
 }
 
 // Listen gives what comes with nothing asked, such as a schedule's answer or a
-// late one: all since the event after, or what is new when that is 0. It ends
-// with its context, or with the key.
+// late one: all since the event after, or what is new when that is
+// stream.Start. It ends with its context, or with the key.
 func (c *Client) Listen(ctx context.Context, after int64) Heard {
-	return c.joined(ctx, false, func(ctx context.Context, last int64) (*http.Response, error) {
-		return c.open(ctx, http.MethodGet, "/device/events", nil, max(after, last))
+	return c.joined(ctx, after, never, func(ctx context.Context, last int64) (*http.Response, error) {
+		return c.open(ctx, http.MethodGet, "/device/events", nil, last)
 	})
 }
 
@@ -125,21 +131,23 @@ func (c cast) of(env stream.Envelope) Event {
 	return Event{Envelope: env, Agent: whose.agent, Part: whose.part}
 }
 
-// giveUp is how many times in a row an answer's stream is opened with nothing
-// new to hear before it is given up.
-const giveUp = 8
+// giveUp is how many times in a row an answer's stream is opened for nothing
+// before it is given up. What is no answer is over at no time, and never is.
+const (
+	giveUp = 8
+	never  = math.MaxInt
+)
 
-// joined gives the streams that open opens, one after the other, as one:
-// without what was heard before, and opened again where it broke off. answers is
-// whether it is an answer, which is over at some time; what is not goes on for
-// as long as it is listened to.
-func (c *Client) joined(ctx context.Context, answers bool, open func(ctx context.Context, after int64) (*http.Response, error)) Heard {
+// joined gives the streams that open opens, one after the other, as one: from
+// after the event after, and opened again where it broke off, most times in a
+// row at most.
+func (c *Client) joined(ctx context.Context, after int64, most int, open func(ctx context.Context, after int64) (*http.Response, error)) Heard {
 	return func(yield func(Event, error) bool) {
-		var last int64
+		last := after
 		whose, begun := cast{}, false
 		for try := 0; ; {
 			first, news, whole, more := !begun, false, false, true
-			err := c.hear(ctx, last, open, func(env stream.Envelope) bool {
+			alive, err := c.hear(ctx, last, open, func(env stream.Envelope) bool {
 				e := whose.of(env) // whatever it is: the last stream may have been cut before it
 				is, servers := env.Event.(stream.Custom)
 				if servers && is.Name == over {
@@ -164,12 +172,12 @@ func (c *Client) joined(ctx context.Context, answers bool, open func(ctx context
 				yield(Event{}, err)
 				return
 			}
-			if news {
+			if news || alive > c.steady {
 				try = 0
 			}
 			switch try++; {
-			case answers && try > giveUp:
-				yield(Event{}, cutErr(err))
+			case try > most:
+				yield(Event{}, fmt.Errorf("given up: %w", cutErr(err)))
 				return
 			case try == 2 && c.Lost != nil: // once may be a server that restarts
 				c.Lost(cutErr(err))
@@ -207,28 +215,33 @@ func passes(err error) bool {
 
 // hear opens one stream and gives each of its events until it ends, which is
 // no error, or breaks. One that says nothing for too long is broken: a computer
-// that slept, or changed its network, is never told.
-func (c *Client) hear(ctx context.Context, after int64, open func(context.Context, int64) (*http.Response, error), each func(stream.Envelope) bool) error {
+// that slept, or changed its network, is never told. alive is for how long it
+// gave signs of life.
+func (c *Client) hear(ctx context.Context, after int64, open func(context.Context, int64) (*http.Response, error), each func(stream.Envelope) bool) (alive time.Duration, err error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	resp, err := open(ctx, after)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer func() { _ = resp.Body.Close() }()
+	opened := time.Now()
 	silent := time.AfterFunc(c.quiet, cancel)
 	defer silent.Stop()
-	r := stream.NewReader(awake{resp.Body, func() { silent.Reset(c.quiet) }})
+	r := stream.NewReader(awake{resp.Body, func() {
+		silent.Reset(c.quiet)
+		alive = time.Since(opened)
+	}})
 	for {
 		env, err := r.Next()
 		if errors.Is(err, io.EOF) {
-			return nil
+			return alive, nil
 		}
 		if err != nil {
-			return err
+			return alive, err
 		}
 		if !each(env) {
-			return nil
+			return alive, nil
 		}
 	}
 }

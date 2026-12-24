@@ -16,6 +16,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/LaplacianAI/openarity/sdk/stream"
 )
 
 // Client is this computer, linked to one team on one server.
@@ -29,6 +31,9 @@ type Client struct {
 	// quiet is how long a stream may say nothing before it is taken for cut:
 	// the brain sends a sign of life every 15 seconds.
 	quiet time.Duration
+	// steady is how long one has to give signs of life to count as one that was
+	// there: a server that restarts now and then is not lost.
+	steady time.Duration
 	// again is how long to wait before a cut stream is opened again, longer
 	// each time.
 	again func(try int) time.Duration
@@ -37,7 +42,7 @@ type Client struct {
 // New is a client with the key this computer was given when it was linked.
 func New(server, key string) *Client {
 	return &Client{
-		server: server, key: key, http: client(), quiet: 45 * time.Second,
+		server: server, key: key, http: client(), quiet: 45 * time.Second, steady: time.Minute,
 		again: func(try int) time.Duration { return min(time.Second<<min(try, 5)/2, 15*time.Second) },
 	}
 }
@@ -181,7 +186,7 @@ const callIn = 30 * time.Second
 func (c *Client) call(ctx context.Context, method, path string, body, out any) error {
 	ctx, cancel := context.WithTimeout(ctx, callIn)
 	defer cancel()
-	resp, err := c.open(ctx, method, path, body, 0)
+	resp, err := c.open(ctx, method, path, body, stream.Start)
 	if err != nil {
 		return err
 	}
@@ -202,7 +207,7 @@ const (
 
 // open makes one request. Its response is good, and its body open; any other
 // answer is an error. after is the last event heard, for a stream that goes on
-// from there; 0 for none.
+// from there; stream.Start is none.
 func (c *Client) open(ctx context.Context, method, path string, body any, after int64) (*http.Response, error) {
 	var send io.Reader
 	if body != nil {
@@ -222,7 +227,7 @@ func (c *Client) open(ctx context.Context, method, path string, body any, after 
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	if after > 0 {
+	if after != stream.Start {
 		req.Header.Set("Last-Event-ID", fmt.Sprint(after))
 	}
 	resp, err := c.http.Do(req)
@@ -263,6 +268,9 @@ func refused(resp *http.Response, keyed bool) error {
 	why := strings.TrimSpace(string(b))
 	if why == "" || strings.HasPrefix(why, "<") || resp.StatusCode >= 500 {
 		why = fmt.Sprintf("the server answered %d %s", resp.StatusCode, http.StatusText(resp.StatusCode))
+	}
+	if resp.StatusCode == http.StatusUnauthorized && keyed {
+		why = "something on the way to the server wants a sign-in of its own: " + why
 	}
 	return &RefusedError{Status: resp.StatusCode, Why: why}
 }
