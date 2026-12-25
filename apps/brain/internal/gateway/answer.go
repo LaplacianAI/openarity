@@ -18,6 +18,7 @@ import (
 type outcome struct {
 	run        uuid.UUID // a run started for this message, to hand to the workers
 	steered    uuid.UUID // the run already working, which this message was sent to
+	answers    bool      // whether that run asked, and this is its answer
 	unanswered string    // why a message that asked for an answer gets none
 	// resumed is the steered run, queued again because the message gave up
 	// what it was waiting for its sender to approve.

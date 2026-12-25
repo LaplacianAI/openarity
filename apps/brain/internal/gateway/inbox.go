@@ -146,7 +146,8 @@ func (i *Inbox) KickingNotices(kick func(ctx context.Context, messageID uuid.UUI
 }
 
 // Delivered is what became of one message: the conversation it is in, and
-// the run it started or was sent to, or why it got no answer. Message is
+// the run it started or was sent to, whose question it may be the answer to
+// (Answers), or why it got no answer. Message is
 // uuid.Nil when nothing was stored: a message already stored under the same
 // ExternalID, dropped as the retry it is, or an answer or a choice refused
 // before it was stored (Unanswered says why). Only a channel's message
@@ -156,6 +157,7 @@ type Delivered struct {
 	Message    uuid.UUID
 	Run        uuid.UUID
 	Steered    uuid.UUID
+	Answers    bool
 	Unanswered string
 }
 
@@ -472,7 +474,7 @@ func deliverOne(ctx context.Context, q Queries, ch Channel, m Delivery, from via
 		}
 		out.notice = told.notice
 	}
-	d.Run, d.Steered, d.Unanswered = out.run, out.steered, out.unanswered
+	d.Run, d.Steered, d.Answers, d.Unanswered = out.run, out.steered, out.answers, out.unanswered
 	return d, out, nil
 }
 

@@ -26,13 +26,20 @@ const maxSaid = 100 << 10
 var keyPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 // say delivers what a device's person said to each agent it calls, then
-// answers with their chat from there, as it is written, until each of them
-// has finished or asks something. Said again under its key it is the same
-// message: nothing is stored or begun twice, and the answer is followed from
-// its start, which is how an app that lost its connection reads the rest.
+// answers with their chat, as it is written, until each of them has finished or
+// asks something. Said again under its key it is the same message: nothing is
+// stored or begun twice, which is how an app that lost its connection reads the
+// rest. The chat is followed from after the last event the app saw, where it
+// says which, and else from the message. An app that hears the chat on two
+// streams misses nothing between them so.
 func (h *handler) say(w http.ResponseWriter, r *http.Request, s speaker) {
 	req, ok := readSay(w, r)
 	if !ok {
+		return
+	}
+	after, err := stream.Resume(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 
@@ -99,8 +106,11 @@ func (h *handler) say(w http.ResponseWriter, r *http.Request, s speaker) {
 		return
 	}
 	open.MessageID = m.ID
+	if after == stream.Start {
+		after = seqOf(m)
+	}
 	h.follow(w, r, s, chatFrom{
-		session: m.SessionID, after: seqOf(m), opening: custom("delivered", open),
+		session: m.SessionID, after: after, opening: custom("delivered", open),
 		until: &db.StillAnsweringParams{MessageID: &m.ID},
 	})
 }
@@ -195,7 +205,7 @@ func takenBy(b db.ListDeviceBotsRow, got gateway.Delivered) taken {
 	case got.Run != uuid.Nil:
 		out.RunID = &got.Run
 	case got.Steered != uuid.Nil:
-		out.RunID, out.Steered = &got.Steered, true
+		out.RunID, out.Steered, out.Answers = &got.Steered, true, got.Answers
 	}
 	return out
 }

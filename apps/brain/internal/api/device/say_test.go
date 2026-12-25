@@ -313,6 +313,59 @@ func TestTheOpeningSaysWhatEachAgentDoesWithTheWords(t *testing.T) {
 	}
 }
 
+// Words that answer what a run asked are told as an answer: they do not interrupt
+// it.
+func TestTheOpeningSaysWhatAnswersAQuestion(t *testing.T) {
+	t.Parallel()
+
+	for _, answers := range []bool{true, false} {
+		f := chatting()
+		f.deliver = func(_ int, d *gateway.Delivered) error {
+			d.Steered, d.Answers = uuid.New(), answers
+			return nil
+		}
+		_, _, first := frames(t, f.call(t, "POST", "/device/say", `{"key":"k","text":"Dana"}`).body)
+		var open struct {
+			To []map[string]any `json:"to"`
+		}
+		if err := json.Unmarshal(first, &open); err != nil || len(open.To) != 1 {
+			t.Fatalf("%s: %v", first, err)
+		}
+		if got, said := open.To[0]["answers"]; said != answers || said && got != true {
+			t.Errorf("answers is %v (%v), want %v", got, said, answers)
+		}
+	}
+}
+
+// An app hears the chat on more than one stream. Each begins where it is in the
+// chat, before the words or after them, so that nothing falls between two. A place
+// that is none is refused before anything is said.
+func TestAnAnswerBeginsWhereItsAppIsInTheChat(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		query, kinds string
+		from         int64
+	}{
+		"before the words": {"?after=39", "delivered run_finished message run_started text_message_chunk run_finished over", 39},
+		"after them":       {"?after=42", "delivered text_message_chunk run_finished over", 42},
+		"at the end of it": {"?after=44", "delivered over", 44},
+		"nowhere yet":      {"", "delivered run_started text_message_chunk run_finished over", 41},
+	} {
+		f := chatting()
+		got := f.call(t, "POST", "/device/say"+c.query, `{"key":"k","text":"What is on today?"}`)
+		seqs, kinds, _ := frames(t, got.body)
+		if strings.Join(kinds, " ") != c.kinds || len(seqs) == 0 || seqs[0] != c.from {
+			t.Errorf("%s: %v from %v, want %q from %d", name, kinds, seqs, c.kinds, c.from)
+		}
+	}
+
+	f := chatting()
+	if got := f.call(t, "POST", "/device/say?after=soon", `{"key":"k","text":"What is on today?"}`); got.status != 400 || len(f.said) != 0 {
+		t.Errorf("a place that is none: %d, %d delivered; want 400 and nothing said", got.status, len(f.said))
+	}
+}
+
 // An app that lost its connection says it again: one message, and the answer
 // from its start.
 func TestTheSameWordsUnderTheSameKeyAreOneMessage(t *testing.T) {

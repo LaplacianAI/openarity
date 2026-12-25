@@ -119,13 +119,15 @@ type delivered struct {
 }
 
 // taken is one agent's side of it: the run it starts, or the one at work it
-// was sent to (Steered). Both are empty for words sent before, which the
-// stream shows taken, and when Unanswered says why nothing answers.
+// was sent to (Steered), whose question it may answer (Answers). All are empty
+// for words sent before, which the stream shows taken, and when Unanswered says
+// why nothing answers.
 type taken struct {
 	BotID      uuid.UUID  `json:"bot_id"`
 	Agent      string     `json:"agent"`
 	RunID      *uuid.UUID `json:"run_id,omitempty"`
 	Steered    bool       `json:"steered,omitempty"`
+	Answers    bool       `json:"answers,omitempty"`
 	Unanswered string     `json:"unanswered,omitempty"`
 }
 

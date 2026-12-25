@@ -3189,6 +3189,14 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   - *The look waits inside the run,* and reads its answer every 50 ms. To park
     the run, as `ask` does, takes a turn in the queue and a resume for each
     look, about a second.
+  - *A stream begins where its app is* (`after`), also when it is for new words.
+    An app hears one chat on several streams, and one may have lost its
+    connection with nobody told, while the next brings what came after: a step
+    would be done before the one it counts on. Begun after the last event heard
+    on any of them, what has a higher number than all before is new, with nothing
+    before it still to come.
+  - *Words that answer a question say so* (`answers`). For any others the app does
+    nothing more until the run has read them, as they may be a "no, wait".
   - *What a window says is in one place,* `looks`, and a trigger on `runs`
     deletes it as the run ends, whoever ends it. A transcript and an event hold
     a reference (`screen:`). The newest is filled in for each request, between

@@ -561,6 +561,68 @@ func TestAMessageAnswersTheQuestionARunAsked(t *testing.T) {
 	}
 }
 
+// What answers a run's question is told as an answer, so that nobody takes it for
+// words that interrupt the run. It says what changed on the run's computer as any
+// words to a run at work do, and nothing to one that works none.
+func TestAnAnswerToAQuestionSaysWhatChangedOnTheComputer(t *testing.T) {
+	t.Parallel()
+
+	mac, book := uuid.New(), uuid.New()
+	for name, c := range map[string]struct {
+		first    *Computer
+		device   *uuid.UUID
+		computer *Computer
+		answer   string
+	}{
+		"as before":         {&Computer{}, &mac, &Computer{}, "Dana"},
+		"no leave any more": {&Computer{}, &mac, nil, "Dana\n[They do not let agents work this computer any more: write no more steps, and say what is not done.]"},
+		"from another":      {&Computer{}, &book, &Computer{}, "Dana\n[Said on another computer than the one you work. You cannot see that one: say so if this is about its screen.]"},
+		"it works none":     {nil, &mac, nil, "Dana"},
+	} {
+		a := newAnswering()
+		d := delivery("m-1", "answer the mail")
+		d.Device, d.Computer = &mac, c.first
+		if err := a.deliver(t, d); err != nil {
+			t.Fatalf("Deliver: %v", err)
+		}
+		run := a.store.created[0].ID
+		a.store.sessionQuestion = &db.Question{ID: uuid.New(), RunID: run, RootRunID: run, Question: "Whose?", Status: "pending"}
+		if name != "as before" { // nothing else is waited for, and it goes on at once
+			a.store.requeued = &db.RequeueAnsweredRow{ID: run, Attempt: 1}
+		}
+		d = delivery("m-2", "Dana")
+		d.Device, d.Computer = c.device, c.computer
+		got, err := a.inbox.DeliverOne(t.Context(), a.ch, d)
+		if err != nil || got.Steered != run || !got.Answers {
+			t.Errorf("%s: %+v, %v; want the run at work, and that this answers it", name, got, err)
+		}
+		if said := a.store.answered; len(said) != 1 || said[0].Answer != c.answer {
+			t.Errorf("%s: answered %+v, want %q", name, said, c.answer)
+		}
+
+		// Any other words to it are no answer.
+		a.store.sessionQuestion = nil
+		d.ExternalID, d.Text = "m-3", "make it short"
+		if got, err := a.inbox.DeliverOne(t.Context(), a.ch, d); err != nil || got.Steered != run || got.Answers {
+			t.Errorf("%s: %+v, %v; want a run steered, and nothing answered", name, got, err)
+		}
+	}
+
+	a := newAnswering()
+	d := delivery("m-1", "answer the mail")
+	d.Device, d.Computer = &mac, &Computer{}
+	if err := a.deliver(t, d); err != nil {
+		t.Fatalf("Deliver: %v", err)
+	}
+	run := a.store.created[0].ID
+	a.store.sessionQuestion = &db.Question{ID: uuid.New(), RunID: run, RootRunID: run, Status: "pending"}
+	a.store.windowErr = errors.New("connection reset")
+	d.ExternalID, d.Text = "m-2", "Dana"
+	if err := a.deliver(t, d); err == nil || len(a.store.answered) != 0 {
+		t.Errorf("which computer it works could not be read: %v, and it was answered all the same", err)
+	}
+}
+
 // In a person's own chat with no question of its own, their message answers
 // a question their schedule or watcher asks there; one ended since it was
 // read leaves the message what it would have been.
