@@ -1212,6 +1212,11 @@ func TestAStepForTheirComputerStandsUnderItsAnswer(t *testing.T) {
 	if want := "step 1\n\n› on the person's computer: press 4\n\nstep 2\n\n› on the person's computer: press 5\n"; !strings.Contains(out, want) {
 		t.Errorf("out = %q, want %q in it", out, want)
 	}
+	// Without the numbers they stand right under one another.
+	out, _ = clitest.Execute(t, commands, "runs", "events", "platform", runID)
+	if want := "› on the person's computer: press 4\n› on the person's computer: press 5\n"; !strings.Contains(out, want) {
+		t.Errorf("out = %q, want %q in it", out, want)
+	}
 }
 
 // A question the run asked is a line saying so with the question under it,

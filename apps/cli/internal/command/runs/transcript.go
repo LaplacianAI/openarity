@@ -170,7 +170,8 @@ func (t *transcript) event(f frame, p payload) error {
 		t.line(t.paint.muted("↻ resumed after " + strconv.Itoa(p.Messages) + " messages"))
 	case "step":
 		t.showStep()
-		t.step, t.stepShown, t.working = p.Step, false, false
+		t.step, t.stepShown = p.Step, false
+		t.working = t.working && !t.verbose // under --verbose the step has a line of its own
 		t.steps = max(t.steps, p.Step)
 	case "usage":
 		t.tokens += p.InputTokens + p.OutputTokens

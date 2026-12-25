@@ -8262,17 +8262,19 @@ type ClientInterface interface {
 	// `streamSessionEvents`. It begins after the last event the app saw, as
 	// `Last-Event-ID` or `after`, also where that is before the words. An
 	// app that hears the chat on more streams than one begins each where it
-	// is, and takes what has a higher number than all before: so it gets
-	// every event once, and in order. With neither, the stream begins with
-	// what follows the message.
+	// is, and takes an event of the chat when its number is higher than all
+	// before: so it gets each once, and in order. What a stream says of
+	// itself (`delivered`, `decided`, `at_work` and `over`) is none of them,
+	// and bears the number of what came before it. With neither, the stream
+	// begins with what follows the message.
 	//
 	// It opens with a `custom` event named `delivered`, which bears the
 	// number the stream begins after. Its `value` is the message's
 	// `message_id` and, in `to`, for each agent asked: `bot_id`, `agent`,
 	// and `run_id`, or `unanswered`, why nothing answers. A run at work
 	// already has `steered`, and `answers` too where the words answer what
-	// it asked. It has read those, while its `message_consumed` says when
-	// it reads any others. Words said again under their `key` come with no
+	// it asked. Those it has been given, while its `message_consumed` says
+	// when it reads any others. Words said again under their `key` come with no
 	// `run_id`. The stream ends once each of them has
 	// finished, with any agent it handed the work to, or waits for a person:
 	// for a request to be answered, or a question. Words that answer such a
@@ -8372,17 +8374,19 @@ type ClientInterface interface {
 	// `streamSessionEvents`. It begins after the last event the app saw, as
 	// `Last-Event-ID` or `after`, also where that is before the words. An
 	// app that hears the chat on more streams than one begins each where it
-	// is, and takes what has a higher number than all before: so it gets
-	// every event once, and in order. With neither, the stream begins with
-	// what follows the message.
+	// is, and takes an event of the chat when its number is higher than all
+	// before: so it gets each once, and in order. What a stream says of
+	// itself (`delivered`, `decided`, `at_work` and `over`) is none of them,
+	// and bears the number of what came before it. With neither, the stream
+	// begins with what follows the message.
 	//
 	// It opens with a `custom` event named `delivered`, which bears the
 	// number the stream begins after. Its `value` is the message's
 	// `message_id` and, in `to`, for each agent asked: `bot_id`, `agent`,
 	// and `run_id`, or `unanswered`, why nothing answers. A run at work
 	// already has `steered`, and `answers` too where the words answer what
-	// it asked. It has read those, while its `message_consumed` says when
-	// it reads any others. Words said again under their `key` come with no
+	// it asked. Those it has been given, while its `message_consumed` says
+	// when it reads any others. Words said again under their `key` come with no
 	// `run_id`. The stream ends once each of them has
 	// finished, with any agent it handed the work to, or waits for a person:
 	// for a request to be answered, or a question. Words that answer such a
@@ -11888,17 +11892,19 @@ func (c *Client) AnswerLookOnDevice(ctx context.Context, look string, body Answe
 // `streamSessionEvents`. It begins after the last event the app saw, as
 // `Last-Event-ID` or `after`, also where that is before the words. An
 // app that hears the chat on more streams than one begins each where it
-// is, and takes what has a higher number than all before: so it gets
-// every event once, and in order. With neither, the stream begins with
-// what follows the message.
+// is, and takes an event of the chat when its number is higher than all
+// before: so it gets each once, and in order. What a stream says of
+// itself (`delivered`, `decided`, `at_work` and `over`) is none of them,
+// and bears the number of what came before it. With neither, the stream
+// begins with what follows the message.
 //
 // It opens with a `custom` event named `delivered`, which bears the
 // number the stream begins after. Its `value` is the message's
 // `message_id` and, in `to`, for each agent asked: `bot_id`, `agent`,
 // and `run_id`, or `unanswered`, why nothing answers. A run at work
 // already has `steered`, and `answers` too where the words answer what
-// it asked. It has read those, while its `message_consumed` says when
-// it reads any others. Words said again under their `key` come with no
+// it asked. Those it has been given, while its `message_consumed` says
+// when it reads any others. Words said again under their `key` come with no
 // `run_id`. The stream ends once each of them has
 // finished, with any agent it handed the work to, or waits for a person:
 // for a request to be answered, or a question. Words that answer such a
@@ -12008,17 +12014,19 @@ func (c *Client) SayOnDeviceWithBody(ctx context.Context, params *SayOnDevicePar
 // `streamSessionEvents`. It begins after the last event the app saw, as
 // `Last-Event-ID` or `after`, also where that is before the words. An
 // app that hears the chat on more streams than one begins each where it
-// is, and takes what has a higher number than all before: so it gets
-// every event once, and in order. With neither, the stream begins with
-// what follows the message.
+// is, and takes an event of the chat when its number is higher than all
+// before: so it gets each once, and in order. What a stream says of
+// itself (`delivered`, `decided`, `at_work` and `over`) is none of them,
+// and bears the number of what came before it. With neither, the stream
+// begins with what follows the message.
 //
 // It opens with a `custom` event named `delivered`, which bears the
 // number the stream begins after. Its `value` is the message's
 // `message_id` and, in `to`, for each agent asked: `bot_id`, `agent`,
 // and `run_id`, or `unanswered`, why nothing answers. A run at work
 // already has `steered`, and `answers` too where the words answer what
-// it asked. It has read those, while its `message_consumed` says when
-// it reads any others. Words said again under their `key` come with no
+// it asked. Those it has been given, while its `message_consumed` says
+// when it reads any others. Words said again under their `key` come with no
 // `run_id`. The stream ends once each of them has
 // finished, with any agent it handed the work to, or waits for a person:
 // for a request to be answered, or a question. Words that answer such a
@@ -25910,17 +25918,19 @@ type ClientWithResponsesInterface interface {
 	// `streamSessionEvents`. It begins after the last event the app saw, as
 	// `Last-Event-ID` or `after`, also where that is before the words. An
 	// app that hears the chat on more streams than one begins each where it
-	// is, and takes what has a higher number than all before: so it gets
-	// every event once, and in order. With neither, the stream begins with
-	// what follows the message.
+	// is, and takes an event of the chat when its number is higher than all
+	// before: so it gets each once, and in order. What a stream says of
+	// itself (`delivered`, `decided`, `at_work` and `over`) is none of them,
+	// and bears the number of what came before it. With neither, the stream
+	// begins with what follows the message.
 	//
 	// It opens with a `custom` event named `delivered`, which bears the
 	// number the stream begins after. Its `value` is the message's
 	// `message_id` and, in `to`, for each agent asked: `bot_id`, `agent`,
 	// and `run_id`, or `unanswered`, why nothing answers. A run at work
 	// already has `steered`, and `answers` too where the words answer what
-	// it asked. It has read those, while its `message_consumed` says when
-	// it reads any others. Words said again under their `key` come with no
+	// it asked. Those it has been given, while its `message_consumed` says
+	// when it reads any others. Words said again under their `key` come with no
 	// `run_id`. The stream ends once each of them has
 	// finished, with any agent it handed the work to, or waits for a person:
 	// for a request to be answered, or a question. Words that answer such a
@@ -26020,17 +26030,19 @@ type ClientWithResponsesInterface interface {
 	// `streamSessionEvents`. It begins after the last event the app saw, as
 	// `Last-Event-ID` or `after`, also where that is before the words. An
 	// app that hears the chat on more streams than one begins each where it
-	// is, and takes what has a higher number than all before: so it gets
-	// every event once, and in order. With neither, the stream begins with
-	// what follows the message.
+	// is, and takes an event of the chat when its number is higher than all
+	// before: so it gets each once, and in order. What a stream says of
+	// itself (`delivered`, `decided`, `at_work` and `over`) is none of them,
+	// and bears the number of what came before it. With neither, the stream
+	// begins with what follows the message.
 	//
 	// It opens with a `custom` event named `delivered`, which bears the
 	// number the stream begins after. Its `value` is the message's
 	// `message_id` and, in `to`, for each agent asked: `bot_id`, `agent`,
 	// and `run_id`, or `unanswered`, why nothing answers. A run at work
 	// already has `steered`, and `answers` too where the words answer what
-	// it asked. It has read those, while its `message_consumed` says when
-	// it reads any others. Words said again under their `key` come with no
+	// it asked. Those it has been given, while its `message_consumed` says
+	// when it reads any others. Words said again under their `key` come with no
 	// `run_id`. The stream ends once each of them has
 	// finished, with any agent it handed the work to, or waits for a person:
 	// for a request to be answered, or a question. Words that answer such a
@@ -37110,17 +37122,19 @@ func (c *ClientWithResponses) AnswerLookOnDeviceWithResponse(ctx context.Context
 // `streamSessionEvents`. It begins after the last event the app saw, as
 // `Last-Event-ID` or `after`, also where that is before the words. An
 // app that hears the chat on more streams than one begins each where it
-// is, and takes what has a higher number than all before: so it gets
-// every event once, and in order. With neither, the stream begins with
-// what follows the message.
+// is, and takes an event of the chat when its number is higher than all
+// before: so it gets each once, and in order. What a stream says of
+// itself (`delivered`, `decided`, `at_work` and `over`) is none of them,
+// and bears the number of what came before it. With neither, the stream
+// begins with what follows the message.
 //
 // It opens with a `custom` event named `delivered`, which bears the
 // number the stream begins after. Its `value` is the message's
 // `message_id` and, in `to`, for each agent asked: `bot_id`, `agent`,
 // and `run_id`, or `unanswered`, why nothing answers. A run at work
 // already has `steered`, and `answers` too where the words answer what
-// it asked. It has read those, while its `message_consumed` says when
-// it reads any others. Words said again under their `key` come with no
+// it asked. Those it has been given, while its `message_consumed` says
+// when it reads any others. Words said again under their `key` come with no
 // `run_id`. The stream ends once each of them has
 // finished, with any agent it handed the work to, or waits for a person:
 // for a request to be answered, or a question. Words that answer such a
@@ -37226,17 +37240,19 @@ func (c *ClientWithResponses) SayOnDeviceWithBodyWithResponse(ctx context.Contex
 // `streamSessionEvents`. It begins after the last event the app saw, as
 // `Last-Event-ID` or `after`, also where that is before the words. An
 // app that hears the chat on more streams than one begins each where it
-// is, and takes what has a higher number than all before: so it gets
-// every event once, and in order. With neither, the stream begins with
-// what follows the message.
+// is, and takes an event of the chat when its number is higher than all
+// before: so it gets each once, and in order. What a stream says of
+// itself (`delivered`, `decided`, `at_work` and `over`) is none of them,
+// and bears the number of what came before it. With neither, the stream
+// begins with what follows the message.
 //
 // It opens with a `custom` event named `delivered`, which bears the
 // number the stream begins after. Its `value` is the message's
 // `message_id` and, in `to`, for each agent asked: `bot_id`, `agent`,
 // and `run_id`, or `unanswered`, why nothing answers. A run at work
 // already has `steered`, and `answers` too where the words answer what
-// it asked. It has read those, while its `message_consumed` says when
-// it reads any others. Words said again under their `key` come with no
+// it asked. Those it has been given, while its `message_consumed` says
+// when it reads any others. Words said again under their `key` come with no
 // `run_id`. The stream ends once each of them has
 // finished, with any agent it handed the work to, or waits for a person:
 // for a request to be answered, or a question. Words that answer such a
