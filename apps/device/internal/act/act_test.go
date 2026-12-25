@@ -351,6 +351,35 @@ func TestARequestCanBeStoppedAnywhere(t *testing.T) {
 	}
 }
 
+// A number is of the window an agent was shown. Once the work went to another, no
+// number holds any more, also for what the agent writes later. So it is when the
+// person goes on elsewhere.
+func TestNumbersEndWithTheirWindow(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		mail, notes := inbox(), &pretend.Program{App: act.App{Name: "Notes"}, Draw: func() []screen.Item {
+			return []screen.Item{{Kind: screen.Window, Name: "Notes", Parent: -1, Enabled: true, W: 900, H: 600}, {Kind: screen.Button, Name: "New", Enabled: true, X: 10, Y: 30, W: 90, H: 20}}
+		}}
+		on := pretend.New(&mail.Program, notes)
+		w := act.New(on, &person{}, nil, mail.App, "Open Notes")
+		sight, _ := w.Look(t.Context())
+		if got := w.Run(t.Context(), sight.List, steps(`press 1`), nil); got.List.Text != sight.List.Text {
+			t.Errorf("after a press the numbers are of %q, want the same window", got.List.Text)
+		}
+		got := w.Run(t.Context(), sight.List, steps(`open "Notes"`), nil)
+		if got.Next != act.More || got.List.Text != "" || w.App().Name != "Notes" {
+			t.Fatalf("%+v in %s, want no list, in Notes", got, w.App().Name)
+		}
+		if got := w.Run(t.Context(), got.List, steps(`press 1`), nil); got.Next != act.Failed || got.Text != "there is no item 1 on the list: look again" {
+			t.Errorf("%+v, want that there is no such number", got)
+		}
+		w.At(mail.App)
+		if now, err := w.Look(t.Context()); err != nil || now.App.Name != "Mail" {
+			t.Errorf("the work is in %s (%v), want where they went on", now.App.Name, err)
+		}
+	})
+}
+
 // An agent's talk is passed over and kept. A step nobody can read stops the
 // job, since the next may count on it.
 func TestTalkIsKeptAndAnUnclearStepStops(t *testing.T) {

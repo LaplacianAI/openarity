@@ -23,7 +23,8 @@ apps/device/
   internal/      what every system shares, in Go. It knows none of them
     agents/      the team's agents, over the brain's /device calls
       agents.go    the calls that answer at once, and what a refusal means
-      chat.go      what is said and heard until it is over: streams, joined where they were cut, each event with whose it is
+      chat.go      what is said and heard until it is over: streams, joined where they were cut, each event with whose it is and how late
+      looks.go     what an agent asks of a computer, the answer to its look, and stopping a run
     link/        linking this computer: the browser is opened on the team's page, and brings a pass back to 127.0.0.1
     keys/        this computer's key, in the system's own safe place (the Keychain on a Mac)
     words/       what was said against what is on the screen: folded, by stems, by letters apart, in any script
@@ -46,6 +47,9 @@ apps/device/
       write.go     type, add, Return; what of a text is the person's own
       places.go    another app, a web address
       pretend/     a computer that is not there, with a mail app: what thinks is tried on it whole. Only tests import it
+    session/     a person at their computer with their agents
+      session.go   Session: what they say goes out with the window, one chat out of all its streams, whom words reach, whose turn it is
+      job.go       job, what one run does here: its steps in order, why they stopped, the answer to its look, the time a question has
   mac/           what only a Mac has
     cmd/openarity/  the app without its window: link, say, listen and unlink, in a terminal
   Makefile       build and code quality targets
@@ -134,6 +138,25 @@ compiler, and `depguard` refuses the import.
   is done once. When nothing shows that it worked, or the hands failed on the
   way, it is said so (`Unknown`), and never tried again: a mail may have gone.
   Of all errors only `ErrChanged` says that nothing was done.
+- **One chat, however many streams.** Each begins after what was heard so far on
+  any of them, and what has a higher number than all before is new. So a step is
+  done once and in order, whatever the network does (`TestTwoStreamsAreOneChat`).
+- **What an agent writes counts on what it wrote before.** Where a step was not
+  done, whatever the reason, none after it is, until the agent was told: by its
+  look or, if it ends with none, by a line of this computer's in the chat. One
+  step at a time is done, in the order of the chat, whichever agent wrote it, and
+  a number is of the window that one was shown.
+- **What they say may be a "no, wait".** Nothing is done while it is on its way,
+  a question it reaches the agent of is taken back, and what that agent wrote
+  before it read it is not done. Words that got lost count as that too.
+- **What this computer writes in the chat stands there as said by the person,**
+  so nothing that a window says is in it (`noYes`, `notDone`): a page could speak
+  for them. An agent hears that in the answer to its look.
+- **Nothing is done for an agent that has given up:** it waits 30 seconds for a
+  sign of life, and 5 minutes for the person. What is heard later, or was slept
+  through, is not done, and a question is taken back in time. That goes by the
+  clock on the wall: Go's own stands still while a Mac or a Linux computer
+  sleeps, and on Windows it does not, which is to be seen to there.
 - **A window is read through `read` alone,** and a private one is given to
   nobody, also when it became one a moment ago.
 - **The person's own words are never written over,** in a document or a note.
@@ -164,13 +187,17 @@ compiler, and `depguard` refuses the import.
   them and how it is set.
 - **A file in a row above the fields of its page is not shown.** There stand the
   page's lists, and a chat is full of files that go nowhere.
-- **Whom something is from and when it goes are known by words in English,** or
-  by an address, or a date that stands alone. A price that changes in the moment
-  of the yes is seen only beside the button.
+- **Whom something is from and when it goes are known by words in English,** by
+  an address, or by a date alone on a button. A text that says so counts only
+  under the fields of its part, or beside a name for it, as "Send at". A price
+  that changes in the moment of the yes is seen only beside the button.
 - **A button that is dated and speaks of doing something is asked about,** also
   where it is a chat that only opens: "Kim, pay now, today". A row is not.
 - **When the person goes to another app in the moment a press is waited for,**
   the work goes there with them.
+- **An agent may go on here long after they spoke,** as when a yes it waited for
+  comes from the dashboard an hour later. Whatever sends, deletes or pays is asked
+  about as ever, but its window comes up.
 - **The mouse and pictures cannot be used yet.**
 
 The conventions of the other Go apps hold here too: `apps/brain/AGENTS.md`,

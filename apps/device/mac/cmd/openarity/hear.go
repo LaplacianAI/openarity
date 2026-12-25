@@ -157,7 +157,7 @@ func (s *screen) show(e agents.Event) {
 		if is.Name != agents.Delivered {
 			return
 		}
-		for _, to := range agents.To(is) {
+		for _, to := range agents.ReachOf(is).To {
 			if to.Unanswered != "" {
 				s.short = true
 				s.line(to.Agent, "does not answer: "+to.Unanswered)

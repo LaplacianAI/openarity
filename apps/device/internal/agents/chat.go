@@ -25,6 +25,11 @@ type Event struct {
 	// Part is that the run does a part for another agent. What it writes is for
 	// that one, and not for the person.
 	Part bool
+	// Own is that the server says it of this stream, and it is no part of the
+	// chat: it bears the number of what came before it.
+	Own bool
+	// Late is how long ago it was as it was heard, by the server's clock.
+	Late time.Duration
 }
 
 // Heard is what comes of a chat, one event after the other, and the error that
@@ -34,14 +39,22 @@ type Heard = iter.Seq2[Event, error]
 // NewKey is a key to say something under.
 func NewKey() string { return rand.Text() }
 
+// Words are what a person says, under the key it goes by. Computer is leave for
+// the agent to work this computer for it; none is no leave.
+type Words struct {
+	Key      string    `json:"key"`
+	Text     string    `json:"text"`
+	Computer *Computer `json:"computer,omitempty"`
+}
+
 // Say says something to the team's agents, and gives what comes of it until
-// everyone who was asked has answered or waits for the person. Under one key it
-// is said once: said again, as when the connection is lost, it gives what came
-// after the event after, or all of it where that is stream.Start.
-func (c *Client) Say(ctx context.Context, key, text string, after int64) Heard {
-	body := map[string]string{"key": key, "text": text}
-	return c.joined(ctx, after, giveUp, func(ctx context.Context, _ int64) (*http.Response, error) {
-		return c.open(ctx, http.MethodPost, "/device/say", body, stream.Start)
+// everyone who was asked has answered or waits for the person: from after the
+// event after, also where that is before the words, or from the words on where it
+// is stream.Start. Under one key it is said once: said again, as when the
+// connection is lost, it only gives the rest.
+func (c *Client) Say(ctx context.Context, w Words, after int64) Heard {
+	return c.joined(ctx, after, giveUp, func(ctx context.Context, last int64) (*http.Response, error) {
+		return c.open(ctx, http.MethodPost, "/device/say", w, last)
 	})
 }
 
@@ -65,31 +78,41 @@ func (c *Client) Listen(ctx context.Context, after int64) Heard {
 	})
 }
 
-// The names of the server's own events: who has what was said, who was at work
-// when a stream began, and that an answer is over. Two agents may have been
+// The names of the server's own events: who has what was said, what became of an
+// answer to a request, who was at work when a stream began, and that an answer is
+// over. Two agents may have been
 // asked, or one may have handed the work on, so nothing else tells: a stream
 // that ends without it broke off.
 const (
 	Delivered = "delivered"
+	decided   = "decided"
 	atWork    = "at_work"
 	over      = "over"
 )
 
-// Taken is what one agent does with what was said. Unanswered is why it does
-// nothing.
+// Reach is whom something said went to, and its message's id in the chat.
+type Reach struct {
+	MessageID string  `json:"message_id"`
+	To        []Taken `json:"to"`
+}
+
+// Taken is what one agent does with what was said. Steered is that it was at work
+// already, in this run, and reads it there, or has, where it Answers what the run
+// asked. Unanswered is why it does nothing. With neither that nor a run, this was
+// said before, and what came of it is in the chat alone.
 type Taken struct {
 	Agent      string `json:"agent"`
 	RunID      string `json:"run_id"`
+	Steered    bool   `json:"steered"`
+	Answers    bool   `json:"answers"`
 	Unanswered string `json:"unanswered"`
 }
 
-// To is who has what was said, from the event that says so.
-func To(e stream.Custom) []Taken {
-	var out struct {
-		To []Taken `json:"to"`
-	}
+// ReachOf is that, from the event that says it, which is named Delivered.
+func ReachOf(e stream.Custom) Reach {
+	var out Reach
 	_ = json.Unmarshal(e.Value, &out) // one that makes no sense names nobody
-	return out.To
+	return out
 }
 
 // cast is whose each run of a chat is, as far as it was said.
@@ -108,7 +131,7 @@ func (c cast) of(env stream.Envelope) Event {
 	case stream.Custom:
 		switch e.Name {
 		case Delivered:
-			for _, t := range To(e) {
+			for _, t := range ReachOf(e).To {
 				if t.RunID != "" {
 					c[t.RunID] = run{agent: t.Agent}
 				}
@@ -127,8 +150,12 @@ func (c cast) of(env stream.Envelope) Event {
 			}
 		}
 	}
-	whose := c[env.RunID]
-	return Event{Envelope: env, Agent: whose.agent, Part: whose.part}
+	whose, out := c[env.RunID], Event{Envelope: env}
+	out.Agent, out.Part = whose.agent, whose.part
+	if e, ok := env.Event.(stream.Custom); ok && env.RunID == "" {
+		out.Own = e.Name == Delivered || e.Name == decided || e.Name == atWork
+	}
+	return out
 }
 
 // giveUp is how many times in a row an answer's stream is opened for nothing
@@ -147,8 +174,13 @@ func (c *Client) joined(ctx context.Context, after int64, most int, open func(ct
 		whose, begun := cast{}, false
 		for try := 0; ; {
 			first, news, whole, more := !begun, false, false, true
+			opened, ahead := false, time.Duration(0) // how far the server's clock is
 			alive, err := c.hear(ctx, last, open, func(env stream.Envelope) bool {
 				e := whose.of(env) // whatever it is: the last stream may have been cut before it
+				if !opened {
+					opened, ahead = true, time.Until(env.At) // what a stream begins with is of now
+				}
+				e.Late = ahead - time.Until(env.At)
 				is, servers := env.Event.(stream.Custom)
 				if servers && is.Name == over {
 					whole = true

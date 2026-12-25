@@ -207,7 +207,7 @@ func (t terminal) say(ctx context.Context, words string) error {
 		return err
 	}
 	s, key := t.screen(c), agents.NewKey()
-	err = s.follow(ctx, func(after int64) agents.Heard { return c.Say(ctx, key, words, after) })
+	err = s.follow(ctx, func(after int64) agents.Heard { return c.Say(ctx, agents.Words{Key: key, Text: words}, after) })
 	switch {
 	case ctx.Err() != nil:
 		return errors.New(`the answer goes on without you. To hear the rest: openarity listen. To stop it: openarity say "stop"`)

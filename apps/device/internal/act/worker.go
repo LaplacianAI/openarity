@@ -50,6 +50,9 @@ type Report struct {
 	Done []string
 	// Words is what the agent wrote that is no step.
 	Words string
+	// List is what its numbers are of from here on: of nothing, once the work went
+	// to another window.
+	List screen.List
 }
 
 // Worker does the steps of one request, in the app it began in and wherever it
@@ -86,6 +89,10 @@ func (w *Worker) Hears(said string) { w.said = append(w.said, said) }
 
 func (w *Worker) allSaid() string { return strings.Join(w.said, " ") }
 
+// At is that the person speaks of what is in front of them in another app by now,
+// where the work goes on then.
+func (w *Worker) At(app App) { w.app = app }
+
 // App is where the work is now.
 func (w *Worker) App() App { return w.app }
 
@@ -97,7 +104,7 @@ func (w *Worker) Run(ctx context.Context, list screen.List, lines, heard <-chan 
 	w.done = nil
 	var talk []string
 	end := func(n Next, text string) Report {
-		return Report{Next: n, Text: text, Done: w.done, Words: strings.Join(talk, "\n")}
+		return Report{Next: n, Text: text, Done: w.done, Words: strings.Join(talk, "\n"), List: list}
 	}
 	for {
 		line, more, said := next(ctx, lines, heard)
@@ -123,11 +130,11 @@ func (w *Worker) Run(ctx context.Context, list screen.List, lines, heard <-chan 
 			return end(n, s.Text)
 		}
 		moved, err := w.do(ctx, list, s)
-		if err != nil {
-			return end(means(ctx, err))
-		}
 		if moved {
 			list = screen.List{} // the numbers were of another window
+		}
+		if err != nil {
+			return end(means(ctx, err))
 		}
 	}
 }

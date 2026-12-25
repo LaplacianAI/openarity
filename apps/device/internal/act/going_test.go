@@ -93,9 +93,12 @@ func TestAYesCountsForHowItIsSet(t *testing.T) {
 		"the weekday it goes": {func(changed bool) []screen.Item {
 			return []screen.Item{item(0, screen.Button, either(changed, "Send on Monday", "Send on Friday"))}
 		}, []string{"Send on Monday", "Send on Friday"}},
-		"a date that stands alone": {func(changed bool) []screen.Item {
-			return []screen.Item{item(0, screen.Text, either(changed, "Dec 25, 9:00", "Dec 31, 9:00"))}
-		}, []string{"Dec 25, 9:00", "Dec 31, 9:00"}},
+		"a date in figures": {func(changed bool) []screen.Item {
+			return []screen.Item{item(0, screen.Button, either(changed, "2026-12-25 09:00", "2026-12-31 09:00"))}
+		}, []string{"2026-12-25 09:00", "2026-12-31 09:00"}},
+		"the how manieth": {func(changed bool) []screen.Item {
+			return []screen.Item{item(0, screen.Button, either(changed, "Dec 25th, 9:00 AM", "Dec 31st, 9:00 AM"))}
+		}, []string{"Dec 25th, 9:00 AM", "Dec 31st, 9:00 AM"}},
 		"when it goes, beside its name": {func(changed bool) []screen.Item {
 			return []screen.Item{item(0, screen.Text, "Send at:"), item(0, screen.Text, either(changed, "Dec 25, 9:00", "Dec 31, 9:00"))}
 		}, []string{"Send at: Dec 25, 9:00", "Send at: Dec 31, 9:00"}},
@@ -112,8 +115,9 @@ func TestAYesCountsForHowItIsSet(t *testing.T) {
 		}, nil},
 		"what counts on a button": {func(changed bool) []screen.Item {
 			return []screen.Item{
-				shows("👍", either(changed, "1", "2")), shows("Inbox", either(changed, "3", "4")), shows("Chats", either(changed, "3 new", "4 new")),
-				shows("Saved", either(changed, "2 min ago", "3 min ago")), item(0, screen.Button, either(changed, "Today", "Yesterday")),
+				shows("👍", either(changed, "1", "2")), shows("❤️", either(changed, "1", "2")), shows("Inbox", either(changed, "3", "4")),
+				shows("Files", either(changed, "3 new", "4 new")), shows("Chats", either(changed, "3", "4")), shows("Updated", either(changed, "5 min", "6 min")),
+				shows("Cloud", either(changed, "2 min ago", "3 min ago")), item(0, screen.Button, either(changed, "Today", "Yesterday")),
 			}
 		}, nil},
 		"another row": {func(changed bool) []screen.Item {
@@ -151,6 +155,88 @@ func TestAYesCountsForHowItIsSet(t *testing.T) {
 			})
 		})
 	}
+}
+
+// Above the fields stands what was written before, each with its sender and its
+// time, under a search perhaps. It says nothing of the letter below it, whatever it
+// speaks of, and new ones may come. What says when this one goes stands under them,
+// or on a button.
+func TestWhatWasWrittenBeforeSaysNothingOfThisOne(t *testing.T) {
+	t.Parallel()
+	before := []screen.Item{
+		item(0, screen.Field, "Search mail"), item(0, screen.Text, "Dana Kim <dana@example.com>"), item(0, screen.Text, "Dec 24, 9:00 AM"),
+		item(0, screen.Text, "Is the review still scheduled for Friday?"), item(0, screen.Text, "From: everyone@example.com"),
+	}
+	for name, c := range map[string]struct {
+		now, then []screen.Item // under the fields, and once it changed
+		asked     []string
+		sent      int
+		day       []string // on a button above them, and once it changed
+	}{
+		"nothing": {nil, nil, []string{"“Hi”. Send it to lee@example.com?"}, 1, nil},
+		"on a button": {nil, nil, []string{
+			"“Hi”. The window says “Thu, Dec 31, 9:00 AM”. Send it to lee@example.com?",
+			"“Hi”. The window says “Fri, Jan 1, 9:00 AM”. Send it to lee@example.com?",
+		}, 0, []string{"Thu, Dec 31, 9:00 AM", "Fri, Jan 1, 9:00 AM"}},
+		"when it goes": {
+			[]screen.Item{item(0, screen.Text, "Message scheduled for Dec 24")},
+			[]screen.Item{item(0, screen.Text, "Message scheduled for Dec 31")},
+			[]string{
+				"“Hi”. The window says “Message scheduled for Dec 24”. Send it to lee@example.com?",
+				"“Hi”. The window says “Message scheduled for Dec 31”. Send it to lee@example.com?",
+			},
+			0, nil,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				changed := false
+				app, _, sent := compose(func() []screen.Item {
+					above, below, at := slices.Clone(before), c.now, 0
+					if changed {
+						above, below, at = append(above, item(0, screen.Text, "Dec 25, 10:00 AM"), item(0, screen.Text, "Will be sent on Monday")), c.then, 1
+					}
+					if c.day != nil {
+						above = append(above, item(0, screen.Button, c.day[at]))
+					}
+					return append(append(above, letter("lee@example.com")...), below...)
+				})
+				on := pretend.New(app)
+				who := changes(on, func() { changed = true })
+				run(t, on, who, nil, app.App, "tell Lee", `type "Message" "Hi"`, `press "Send"`)
+				equal(t, "asked", who.asked, c.asked)
+				if *sent != c.sent {
+					t.Errorf("sent %d times, want %d", *sent, c.sent)
+				}
+			})
+		})
+	}
+}
+
+// A question is read out, so it says three times at most when something goes. All
+// of it is kept with it.
+func TestAQuestionSaysOnlySoOftenWhenItGoes(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		app, _, _ := compose(func() []screen.Item {
+			var around []screen.Item
+			for _, day := range []string{"Monday", "Tuesday", "Wednesday", "Thursday"} {
+				around = append(around, item(0, screen.Button, "Send on "+day))
+			}
+			return letter("lee@example.com", around...)
+		})
+		who := &person{answers: []func(act.Question, <-chan act.Question) act.Answer{func(q act.Question, ch <-chan act.Question) act.Answer {
+			if n := strings.Count(q.Text, "The window says"); n != 3 || len(q.Set) != 4 {
+				t.Errorf("%q says it %d times, and %q is kept; want three, and all four", q.Text, n, q.Set)
+			}
+			return no(q, ch)
+		}}}
+		run(t, pretend.New(app), who, nil, app.App, "tell Lee", `type "Message" "Hi"`, `press "Send"`)
+		if len(who.asked) != 1 {
+			t.Errorf("asked %q, want one question", who.asked)
+		}
+	})
 }
 
 // The last look is at who gets it and at what is ticked as well, at the press
@@ -247,6 +333,11 @@ func TestAFormIsAskedAboutWithWhoItIsForAndItsFiles(t *testing.T) {
 		"transferred": {[]screen.Item{to("DE89 3704 0044"), amount, note, item(0, screen.Button, "Transfer")}, `press "Transfer"`, "To DE89 3704 0044, Amount “100”. Press “Transfer”?", "DE89 3704 0044"},
 		"invited": {
 			[]screen.Item{item(0, screen.Text, "lee@example.com"), to(""), item(0, screen.Button, "Invite")},
+			`press "Invite"`,
+			"To lee@example.com. Press “Invite”, after “lee@example.com”?", "lee@example.com",
+		},
+		"invited, under its field": {
+			[]screen.Item{to(""), item(0, screen.Text, "lee@example.com"), item(0, screen.Button, "Invite")},
 			`press "Invite"`,
 			"To lee@example.com. Press “Invite”, after “lee@example.com”?", "lee@example.com",
 		},
@@ -372,6 +463,28 @@ func TestEveryoneIsNamedPastTheButtonsThatTakeThemOut(t *testing.T) {
 				who := &person{answers: []func(act.Question, <-chan act.Question) act.Answer{no}}
 				run(t, pretend.New(app), who, nil, app.App, "tell them", `type "Message" "Hi"`, `press "Send"`)
 				equal(t, "asked", who.asked, []string{"“Hi”. Send it to bob@example.com, alice@example.com?"})
+			})
+		})
+	}
+}
+
+// Whom a letter is from stands right above who gets it, in most programs. They do
+// not get it.
+func TestWhoItIsFromDoesNotGetIt(t *testing.T) {
+	t.Parallel()
+	for name, from := range map[string][]screen.Item{
+		"in one":       {item(0, screen.Text, "From: me@example.com")},
+		"beside it":    {item(0, screen.Text, "From"), item(0, screen.Text, "me@example.com")},
+		"with a colon": {item(0, screen.Text, "From:"), item(0, screen.Button, "me@example.com")},
+		"chosen":       {shows("From", "me@example.com")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				app, _, _ := compose(func() []screen.Item { return append(slices.Clone(from), letter("lee@example.com")...) })
+				who := &person{answers: []func(act.Question, <-chan act.Question) act.Answer{no}}
+				run(t, pretend.New(app), who, nil, app.App, "tell Lee", `type "Message" "Hi"`, `press "Send"`)
+				equal(t, "asked", who.asked, []string{"“Hi”. Send it to lee@example.com?"})
 			})
 		})
 	}
