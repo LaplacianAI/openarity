@@ -2,6 +2,7 @@ package local
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"os"
 	"strings"
@@ -52,7 +53,10 @@ func TestTheModelItself(t *testing.T) {
 			continue
 		}
 		asked++
-		switch about := (understand.Window{Model: m}).About(t.Context(), r.Said, act.Sight{App: act.App{Name: r.App}, Title: r.Title, Names: r.Names}); {
+		front := func(context.Context) (act.Sight, error) {
+			return act.Sight{App: act.App{Name: r.App}, Title: r.Title, Names: r.Names}, nil
+		}
+		switch about := (understand.Window{Model: m}).About(t.Context(), r.Said, front); {
 		case about && r.Window:
 			needed++
 		case about:
@@ -81,4 +85,7 @@ func TestTheModelItself(t *testing.T) {
 		}
 	}
 	t.Logf("buttons: %d of %d right; of those that matter %d found, %d missed", right, all, found, missed)
+	if right < 75 || missed > 8 {
+		t.Errorf("%d of %d buttons are right, and %d of those that matter are missed; it was 75 and 8", right, all, missed)
+	}
 }

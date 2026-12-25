@@ -224,8 +224,8 @@ func TestWhatTheMindIsTold(t *testing.T) {
 	})
 }
 
-// Of an app that they let nobody use only the name is told, to nobody but this
-// computer's own mind. Its window is not read.
+// An app that they let nobody use is not looked at, whatever they say, and nothing of
+// it is told: not to the brain, nor to this computer's own mind.
 func TestAnAppThatIsKeptOutIsNotRead(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -237,8 +237,8 @@ func TestAnAppThatIsKeptOutIsNotRead(t *testing.T) {
 		if err := s.tells(t.Context(), "What does this say?", true); err != nil {
 			t.Fatal(err)
 		}
-		if on.Reads("Mail") != 0 || len(m.told) != 1 || m.told[0].App.Name != "Mail" || m.told[0].Title != "" || m.told[0].Names != nil {
-			t.Errorf("read %d times, and told %+v; want its name alone", on.Reads("Mail"), m.told)
+		if on.Reads("Mail") != 0 || len(m.told) != 0 {
+			t.Errorf("read %d times, and told %+v; want nothing of it", on.Reads("Mail"), m.told)
 		}
 		if b.said[0].Computer == nil || *b.said[0].Computer != (agents.Computer{}) {
 			t.Errorf("the brain gets %+v, want leave and no window", b.said[0].Computer)

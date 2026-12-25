@@ -89,8 +89,9 @@ var aboutWindow = Question{
 	},
 }
 
-// About is whether what they said is about the window in front.
-func (w Window) About(ctx context.Context, said string, front act.Sight) bool {
+// About is whether what they said is about the window in front, which is looked at
+// only where the rules cannot tell.
+func (w Window) About(ctx context.Context, said string, front func(context.Context) (act.Sight, error)) bool {
 	switch {
 	case w.Off:
 		return false
@@ -101,8 +102,12 @@ func (w Window) About(ctx context.Context, said string, front act.Sight) bool {
 	}
 	ctx, done := context.WithTimeout(ctx, guessIn)
 	defer done()
+	sight, err := front(ctx)
+	if err != nil {
+		return false
+	}
 	likely, err := w.Model.Ask(ctx, Facts{
-		{"heard", said}, {"window in front", front.App.Name + ": " + front.Title}, {"in it", front.Names},
+		{"heard", said}, {"window in front", sight.App.Name + ": " + sight.Title}, {"in it", sight.Names},
 	}, aboutWindow)
 	return err == nil && likely[inWindow] >= surely
 }
@@ -113,7 +118,14 @@ const things = `(?:mails?|e-?mails?|messages?|page|tabs?|window|screen|form|fiel
 var (
 	// pointing is a word that points at what is in front of them, unless it points
 	// at a time.
-	pointing = regexp.MustCompile(`(?i)\b(?:this|these|here|those)\b( (?:(?:last|past|next|coming) )?(?:week|weekend|month|morning|afternoon|evening|night|year|quarter|time)\b)?`)
+	pointing = regexp.MustCompile(`(?i)\b(?:this|these|here|those)\b( (?:(?:last|past|next|coming) )?(?:week|weekend|month|morning|afternoon|evening|night|year|quarter|time|(?:mon|tues|wednes|thurs|fri|satur|sun)day|january|february|march|april|may|june|july|august|september|october|november|december)s?\b)?`)
+	// there is where they surely point at it: at a thing, with what is to be done to
+	// it, or with "here" for a place. "Make it this Friday", "thanks for this" and
+	// "I'm here" do not.
+	there = regexp.MustCompile(`(?i)\b(?:this|these|those) (?:\w+ )?(?:` + things + `|ones?)\b` +
+		`|\b(?:reply|respond|answer|look|summari[sz]e|translate|explain|fix|read|check|open|close|delete|archive|send|share|forward|copy|save|print|use|add|move|rename|edit|change|update|shorten|rewrite|finish|fill(?: in| out)?|sign|post|describe|compare|convert|find|put|paste|write|show|play|star|mark|select|click|press|what|what.?s|is|does|with|about) (?:to |at |on |in )?(?:this|these|those)(?:$|[^\pL\pM\pN' ]| (?:to|for|as|with|into|in|on|and|out|up|down|over|off|please|now|too|again|here|mean|say|do|enough|right|about|from|by)\b)` +
+		`|\bon (?:the|my) screen\b|\bin front of me\b|\bwhat i.?m looking at\b` +
+		`|(?:^|\b(?:and|click|press|tap|put|paste|type|write|add|drop|use|go on|continue|start|work|look|right|over|down|up|in|from|it|that|this|them|these|those|one|text|name|date|reply|answer|what.?s) )here(?:$|[^\pL\pM\pN' ]| (?:please|now|too|as well|instead|for|with|in)\b)`)
 	// onScreen says where: "on my screen".
 	onScreen = regexp.MustCompile(`(?i)\bon (?:the|my) screen\b|\bin front of me\b|\blooking at\b`)
 	// oneOf is one of the things there: "the second one", "that mail".
@@ -124,18 +136,23 @@ var (
 	byHand = regexp.MustCompile(`(?i)^(?:(?:um+|uh+|er+|hey|hi|ok|okay|so|well|just|now|then|and|also|please|can you|could you|would you|will you|let.?s|i want to|i.?d like to)\b[, ]*)*(?:` +
 		`(?:click|press|tap|scroll|select|tick|untick|highlight|type|paste|copy|cut|undo|redo|zoom|crop|rotate|drag|drop|close|minimi[sz]e|maximi[sz]e|reply|accept|decline|reject|forward|rename|archive|sort|filter|fill|attach|unmute|go back)\b` +
 		`|(?:answer|mark|star|play|skip|mute|go to|next|previous) (?:this|that|it|these|those|them|him|her|the|my|all|as|page|slide|tab|track|song|one)\b)`)
+	// noHand is what only begins so, or is somewhere else: "press release", "in memory".
+	noHand = regexp.MustCompile(`(?i)\bpress (?:release|conference|coverage|kit|office)|\bzoom (?:call|meeting|link|session)|\bin (?:\w+ )?memory\b`)
 	// theThing is one of the things there: "the last paragraph", "his comments".
 	theThing = regexp.MustCompile(`(?i)\b(?:the|my|his|her|their|all|any|each)(?: \w+){0,2} ` + things + `\b`)
 )
 
-// Here is whether they point at the window in front with a word for it: "this",
-// "here", "on my screen". That is surer than Points: an agent at work goes on there.
-func Here(said string) bool {
-	return onScreen.MatchString(said) || slices.ContainsFunc(pointing.FindAllStringSubmatch(said, -1), func(m []string) bool { return m[1] == "" })
-}
+// Here is whether they surely point at the window in front with a word for it: "reply
+// to this", "here", "on my screen". An agent at work goes on there then, so where in
+// doubt they do not.
+func Here(said string) bool { return there.MatchString(strings.TrimSpace(said)) }
 
 // Points is whether what they said points at the window in front, as far as rules
-// can tell.
+// can tell. Where in doubt it does: a window that goes along for nothing costs little.
 func Points(said string) bool {
-	return Here(said) || oneOf.MatchString(said) || byHand.MatchString(strings.TrimSpace(said)) || theThing.MatchString(said)
+	if onScreen.MatchString(said) || oneOf.MatchString(said) ||
+		slices.ContainsFunc(pointing.FindAllStringSubmatch(said, -1), func(m []string) bool { return m[1] == "" }) {
+		return true
+	}
+	return !noHand.MatchString(said) && (byHand.MatchString(strings.TrimSpace(said)) || theThing.MatchString(said))
 }

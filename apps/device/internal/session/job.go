@@ -35,7 +35,7 @@ const (
 	noAnswer  = "They did not answer, so that was not done."
 	asleep    = "This computer was asleep or offline, so your steps were not done."
 	cutOff    = "Your steps were interrupted on this computer, so not all of them were done."
-	halted    = "They stopped all that went on at this computer, and said nothing since."
+	halted    = "They stopped all that went on at this computer, and said nothing to you since."
 )
 
 // What this computer writes in the chat, where it stands as said by its person. So
@@ -238,7 +238,7 @@ func (j *job) fails(why string) { j.failed, j.heard = why, "" }
 func (j *job) hears(ctx context.Context, w *words, message string) {
 	if w.failed != "" {
 		j.done = append(slices.Clone(w.done), j.done...)
-		j.fails(w.failed)
+		j.fails(strings.TrimSpace(j.failed + " " + w.failed))
 	}
 	on := j.worker(ctx)
 	on.Hears(w.theirs)
@@ -249,12 +249,16 @@ func (j *job) hears(ctx context.Context, w *words, message string) {
 	if w.here || w.about {
 		j.list = screen.List{} // it may go by the one that came with these
 	}
-	j.unread = append(j.unread, message)
+	if !slices.Contains(w.read, message) {
+		j.unread = append(j.unread, message)
+	}
 }
 
-// begins is that the run began with what they said. That is known only now, as its
-// first step came before that, and waited.
-func (j *job) begins(w *words) { j.from, j.list = *w, w.list }
+// begins is that the run began with what they said, or with what this computer told
+// its agent. That may be known only after its first step came, which waited.
+func (j *job) begins(w *words) {
+	j.from, j.list, j.done, j.failed = *w, w.list, w.done, w.failed
+}
 
 // answered is that what they said answers what the run asked, and stops nothing:
 // it has read it.
@@ -386,11 +390,21 @@ func (a asker) MayUse(ctx context.Context, app act.App) (may bool, err error) {
 }
 
 // asking has the person asked something by ask. The time they have for it goes by
-// the clock on the wall: a question that slept with its computer is over.
+// the clock on the wall. A question that slept with its computer is over before that:
+// its agent may have heard nothing of it yet, and waits less long then.
 func (j *job) asking(ctx context.Context, ask func(ctx context.Context) error) error {
 	ctx, retract := context.WithCancelCause(ctx)
 	defer retract(nil)
-	until := j.s.wall().Add(answerMost)
+	until, slept := j.s.wall().Add(answerMost), j.s.sleeps()
+	over := func() error {
+		switch {
+		case slept() > lateMost:
+			return act.Held(asleep)
+		case j.s.wall().After(until):
+			return act.Held(noAnswer)
+		}
+		return nil
+	}
 	j.s.asks(j, retract)
 	defer j.s.asks(j, nil)
 	go func() {
@@ -401,18 +415,18 @@ func (j *job) asking(ctx context.Context, ask func(ctx context.Context) error) e
 			case <-ctx.Done():
 				return
 			case <-tick.C:
-				if j.s.wall().After(until) {
-					retract(act.Held(noAnswer))
+				if why := over(); why != nil {
+					retract(why)
 				}
 			}
 		}
 	}()
 	err := ask(ctx)
-	switch {
-	case ctx.Err() != nil:
+	if ctx.Err() != nil {
 		return context.Cause(ctx)
-	case j.s.wall().After(until):
-		return act.Held(noAnswer)
+	}
+	if why := over(); why != nil {
+		return why
 	}
 	return err
 }

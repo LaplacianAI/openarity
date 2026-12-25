@@ -87,10 +87,11 @@ func To(q act.Question, said string) (act.Answer, Quick) {
 	case waits.MatchString(plain):
 		return act.Answer{}, Wait
 	}
-	if now := Quickly(said); now != None {
+	now, yes := Quickly(said), act.Yes(said, q.Yes)
+	switch {
+	case now != None && (now != Mute || !yes): // "hang up" is for the call, where they are asked about that
 		return act.Answer{}, now
-	}
-	if act.Yes(said, q.Yes) {
+	case yes:
 		return act.Answer{Yes: true, Of: q}, None
 	}
 	return act.Answer{Said: strings.TrimSpace(said), Of: q}, None

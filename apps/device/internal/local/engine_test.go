@@ -127,6 +127,10 @@ func TestAnEngineIsKeptRunning(t *testing.T) {
 		}
 	}
 	ask()
+	// The next one is where the first was, in a folder that was this app's all the time.
+	if got := filepath.Dir(e.socket); got != folder {
+		t.Errorf("it is in %s now, want it in %s still", got, folder)
+	}
 
 	last := client(t, e)
 	end()
@@ -148,6 +152,29 @@ func TestAnEngineIsKeptRunning(t *testing.T) {
 	if answered, _ := brief.run(short); answered < 100*time.Millisecond {
 		t.Errorf("one that answered for a while did so for %s", answered)
 	}
+}
+
+// The path of a socket may not be long, and that of the folder for what is temporary is
+// what it is.
+func TestTheSocketHasRoom(t *testing.T) {
+	long := filepath.Join(t.TempDir(), strings.Repeat("long", 20))
+	if err := os.Mkdir(long, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMPDIR", long)
+	folder, err := private()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.RemoveAll(folder) }()
+	if is, err := os.Stat(folder); err != nil || is.Mode().Perm() != 0o700 {
+		t.Errorf("others may open %s: %v, %v", folder, is.Mode(), err)
+	}
+	l, err := (&net.ListenConfig{}).Listen(t.Context(), "unix", filepath.Join(folder, "e.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = l.Close()
 }
 
 // Whoever asks an engine that cannot start hears why, and one that is not ready yet

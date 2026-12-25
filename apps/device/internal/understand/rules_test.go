@@ -99,6 +99,10 @@ func TestTheNameOfAButtonIsNotAlwaysAYes(t *testing.T) {
 		{"Leave group", "leave group", true, None},
 		{"Leave group", "yes, leave group", true, None},
 		{"Forget", "forget", true, None},
+		// What is called as something quick is meant where they are asked about that.
+		{"Hang up", "hang up", true, None},
+		{"Mute", "mute, please", true, None},
+		{"Send", "hang up", false, Mute},
 	} {
 		if got, quick := To(act.Question{Yes: c.button}, c.said); got.Yes != c.yes || quick != c.quick || got.Said != "" {
 			t.Errorf("%q to “%s” gives %+v and %d, want a yes: %v, and %d", c.said, c.button, got, quick, c.yes, c.quick)

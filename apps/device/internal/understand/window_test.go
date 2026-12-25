@@ -73,7 +73,9 @@ func TestTheWindowGoesAlong(t *testing.T) {
 			continue
 		}
 		m := &model{likely: s.Likely}
-		about := Window{Model: m}.About(t.Context(), s.Said, act.Sight{App: act.App{Name: s.App}, Title: s.Title, Names: s.Names})
+		about := Window{Model: m}.About(t.Context(), s.Said, func(context.Context) (act.Sight, error) {
+			return act.Sight{App: act.App{Name: s.App}, Title: s.Title, Names: s.Names}, nil
+		})
 		switch {
 		case about && s.Window:
 			needed++
@@ -124,6 +126,7 @@ func TestWhenTheModelIsAsked(t *testing.T) {
 		said  string
 		model *model
 		off   bool
+		no    error // why the window is not to be looked at
 		want  bool
 		asked int
 		takes time.Duration
@@ -134,6 +137,7 @@ func TestWhenTheModelIsAsked(t *testing.T) {
 		"it cannot be reached":  {said: "what does she want from me", model: &model{likely: .85, err: errors.New("no way")}, asked: 1},
 		"it takes too long":     {said: "what does she want from me", model: &model{likely: .85, takes: time.Second}, asked: 1, takes: guessIn},
 		"there is none":         {said: "what does she want from me"},
+		"an app is kept out":    {said: "what does she want from me", model: &model{likely: 1}, no: errors.New("they do not want it used")},
 		"off, and a rule is":    {said: "reply that Friday works", model: &model{likely: 1}, off: true},
 		"off, and the model is": {said: "what does she want from me", model: &model{likely: 1}, off: true},
 	} {
@@ -144,9 +148,13 @@ func TestWhenTheModelIsAsked(t *testing.T) {
 				if c.model != nil {
 					w.Model = c.model
 				}
-				began := time.Now()
-				if got := w.About(t.Context(), c.said, mail); got != c.want || time.Since(began) != c.takes {
+				began, looked := time.Now(), 0
+				front := func(context.Context) (act.Sight, error) { looked++; return mail, c.no }
+				if got := w.About(t.Context(), c.said, front); got != c.want || time.Since(began) != c.takes {
 					t.Errorf("%v after %s, want %v after %s", got, time.Since(began), c.want, c.takes)
+				}
+				if want := c.asked == 1 || c.no != nil; looked > 0 != want {
+					t.Errorf("the window was looked at %d times, want that for the model alone", looked)
 				}
 				if c.model == nil {
 					return
@@ -178,15 +186,21 @@ func TestWhatPointsAtTheWindow(t *testing.T) {
 		"read the last paragraph": true, "all rows": true, "what did the team do": false, "": false,
 		"Mark said he'd be late": false, "mark it as read": true, "mark all as read": true, "next week is Sam free": false, "next slide": true,
 		"play some jazz": false, "play the third song": true, "what did we say about this last week": false, "answer Priya": false, "answer him": true,
+		"make it this Friday": false, "book it for this Saturday": false, "what is due this December": false, "thanks for this": true, "I'm looking at flights": true,
+		"zoom in": true, "zoom call with Sam tomorrow": false, "press Reply": true, "press release draft for Monday": false, "find all the files about Acme in memory": false,
 	} {
 		if got := Points(said); got != want {
 			t.Errorf("%q: %v, want %v", said, got, want)
 		}
 	}
-	// And whether they do so with a word for it, by which work goes on there.
+	// And whether they surely do so with a word for it, by which work goes on there.
 	for said, want := range map[string]bool{
 		"and here": true, "reply to this one": true, "what is on my screen": true, "the thing in front of me": true, "what is this for this week": true,
-		"reply that Friday works": false, "open the second one": false, "that mail": false, "the last paragraph": false, "on this day last week": true, "this week": false,
+		"summarise this": true, "Translate this, please": true, "send this to Mark": true, "what does this mean?": true, "this long mail": true, "these three files": true,
+		"put it here": true, "click here, please": true, "those here": true, "what's here": true, "answer this": true, "can you fix this now": true,
+		"reply that Friday works": false, "open the second one": false, "that mail": false, "the last paragraph": false, "on this day last week": false, "this week": false,
+		"make it this Friday": false, "book it for this Saturday": false, "check this Friday's numbers": false, "thanks for this": false, "this is Mark, call me": false,
+		"after this, call Priya": false, "I'm here": false, "thanks, I'm here": false, "I'm here with Bob": false, "is Sam here": false, "here is the number": false,
 	} {
 		if got := Here(said); got != want {
 			t.Errorf("%q points there: %v, want %v", said, got, want)

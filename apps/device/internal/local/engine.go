@@ -26,6 +26,7 @@ import (
 type Engine struct {
 	command []string
 	health  string
+	folder  string // of the socket, for as long as the app runs: its path is never anyone else's
 	over    chan struct{}
 
 	mu     sync.Mutex
@@ -52,13 +53,12 @@ func Start(ctx context.Context, guard, command []string, health string) *Engine 
 	e := &Engine{command: append(append([]string{}, guard...), command...), health: health, over: make(chan struct{}), up: make(chan struct{})}
 	go func() {
 		defer close(e.over)
+		defer func() { _ = os.RemoveAll(e.folder) }()
 		for fails := 0; ; {
 			answered, err := e.run(ctx)
-			if ctx.Err() != nil {
-				e.down(ctx.Err())
+			if e.down(err); ctx.Err() != nil {
 				return
 			}
-			e.down(err)
 			if fails++; answered > steady {
 				fails = 1
 			}
@@ -111,16 +111,30 @@ func (e *Engine) down(why error) {
 	}
 }
 
+// socketMost is how long the path of a socket may be on a Mac, in bytes. Elsewhere it
+// may be a little longer.
+const socketMost = 103
+
+// private is a new folder that only this person may open, with room for a socket.
+func private() (string, error) {
+	base := os.TempDir()
+	if len(base)+len("/oa4294967295/e.sock") > socketMost {
+		base = "/tmp"
+	}
+	return os.MkdirTemp(base, "oa")
+}
+
 // run starts it once, and is over when it is. answered is for how long it did.
 func (e *Engine) run(ctx context.Context) (answered time.Duration, err error) {
 	ctx, end := context.WithCancel(ctx)
 	defer end()
-	folder, err := os.MkdirTemp("", "oa") // which only this person may open
-	if err != nil {
-		return 0, err
+	if e.folder == "" {
+		if e.folder, err = private(); err != nil {
+			return 0, err
+		}
 	}
-	defer func() { _ = os.RemoveAll(folder) }()
-	socket := filepath.Join(folder, "e.sock") // a path to one is 103 bytes long at most
+	socket := filepath.Join(e.folder, "e.sock")
+	_ = os.Remove(socket) // that of one that crashed
 	command := make([]string, len(e.command))
 	for i, c := range e.command {
 		command[i] = strings.ReplaceAll(c, Socket, socket)

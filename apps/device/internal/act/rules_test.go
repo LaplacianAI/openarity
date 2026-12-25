@@ -63,6 +63,14 @@ func TestWhatNeedsAYesIsReadFromItsName(t *testing.T) {
 		{screen.Button, "Yes", ask},
 		{screen.Button, "Done", ask},
 		{screen.Button, "Proceed now", ask},
+		{screen.Button, "Go", ask}, // so are those that begin as what is plain does
+		{screen.Button, "Go now", ask},
+		{screen.Button, "Go ahead", ask},
+		{screen.Button, "Go for it", ask},
+		{screen.Button, "Next step", ask},
+		{screen.Button, "Next", free},
+		{screen.Button, "Go to page 2", free},
+		{screen.Link, "Next step", free},
 		{screen.Button, "Continue with my draft", unsure},
 		{screen.Link, "Continue", free},  // which leads on, as a link does
 		{screen.Button, "Print", unsure}, // the one in the box that opens
@@ -309,6 +317,11 @@ func TestAYesIsNothingButAYes(t *testing.T) {
 		{"Forget This Network", "forget it, thanks", false},
 		{"Leave group", "leave it alone", false},
 		{"Leave", "leave that", false},
+		{"Leave group", "leave it okay", false},
+		{"Leave group", "leave this okay", false},
+		{"Leave group", "leave this, yes", false},
+		{"Forget", "forget it yeah", false},
+		{"Forget This Network", "yes, forget this please", false},
 		{"Drop table", "drop it", false},
 		{"Forget This Network", "forget this network", true},
 		{"Leave group", "leave group, please", true},

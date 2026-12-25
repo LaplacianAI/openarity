@@ -50,11 +50,10 @@ type Person interface {
 	NotDone(agent, why string)
 }
 
-// Mind tells whether something they said is about the window in front of them
-// (understand.Window). Of an app that they let no agent use it is told the name
-// alone.
+// Mind tells whether something they said is about the window in front of them, which it
+// may look at for that (understand.Window).
 type Mind interface {
-	About(ctx context.Context, said string, front act.Sight) bool
+	About(ctx context.Context, said string, front func(context.Context) (act.Sight, error)) bool
 }
 
 // Session is one person at one computer. Several goroutines may use it.
@@ -76,7 +75,8 @@ type Session struct {
 	jobs  map[string]*job   // by the run each is of, until that is over
 	hands *job              // the one whose step is done now
 	finds bool              // whether a stream finds out where the chat is
-	halts bool              // whether they stopped everything, and said and decided nothing since
+	halts bool              // whether they stopped everything, and nothing they said or decided since is with anyone
+	since map[string]bool   // the runs that may ask for something since: that is with them, or they began after it. nil is any
 
 	wall func() time.Time // the clock on the wall, which goes on while a computer sleeps
 }
@@ -135,6 +135,8 @@ type words struct {
 	done   []string
 	failed string
 
+	decides bool     // whether it is what they decided, and no words
+	read    []string // the messages that agents read while it was on its way: it may be one
 	stopped bool     // the person stopped everything before it reached anyone
 	lost    bool     // it reached nobody
 	runs    []string // that it reached
@@ -171,16 +173,13 @@ func (s *Session) Say(ctx context.Context, text string) error {
 	return s.sends(ctx, w)
 }
 
-// lifts is that something was said, and whom it is for is not known yet. What is
-// said for a job, nil for none, is not, where that was stopped since. The job is
-// still there as it is, so that a stop finds one of the two.
+// lifts is that something was said or decided, and whom it is for is not known yet.
+// What is said for a job, nil for none, is not, where that was stopped since. The job
+// is still there as it is, so that a stop finds one of the two.
 func (s *Session) lifts(w *words, j *job) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	switch {
-	case j == nil:
-		s.halts = false // and whoever asks for something now may be who they speak to
-	case j.ended:
+	if j != nil && j.ended {
 		return false
 	}
 	s.aloft[w.key] = w
@@ -220,11 +219,11 @@ func (s *Session) shows(ctx context.Context, w *words) string {
 		return ""
 	}
 	looks := act.New(s.on, onlooker{s.who}, s.judge, w.app, w.theirs)
-	sight, err := looks.Glance(ctx) // of an app that they let nobody use, its name alone
-	if !s.mind.About(ctx, w.theirs, sight) || err != nil {
+	if !s.mind.About(ctx, w.theirs, looks.Glance) {
 		return ""
 	}
-	if sight, err = looks.Look(ctx); err != nil {
+	sight, err := looks.Look(ctx)
+	if err != nil {
 		return ""
 	}
 	w.about, w.list = true, sight.List
@@ -247,10 +246,9 @@ func (s *Session) worksIn(app act.App) bool {
 // Decide answers what an agent asked leave for, and does what it asks of this
 // computer next.
 func (s *Session) Decide(ctx context.Context, approval string, yes bool, reason string) error {
-	s.mu.Lock()
-	s.halts = false
-	s.mu.Unlock()
-	return s.follow(ctx, nil, func(after int64) agents.Heard { return s.brain.Decide(ctx, approval, after, yes, reason) })
+	w := &words{key: approval, decides: true}
+	s.lifts(w, nil)
+	return s.follow(ctx, w, func(after int64) agents.Heard { return s.brain.Decide(ctx, approval, after, yes, reason) })
 }
 
 // Listen hears what comes with nothing said here, until ctx ends or the computer
@@ -273,18 +271,24 @@ func (s *Session) ends() (runs []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for run, j := range s.jobs {
-		if j.end(); j.last {
-			delete(s.jobs, run)
-			continue
+		if s.quits(j) {
+			runs = append(runs, run)
 		}
-		runs = append(runs, run)
 	}
 	for _, w := range s.aloft {
 		w.stopped = true
 	}
-	s.halts = true
+	s.halts, s.since = true, map[string]bool{}
 	s.turn.Broadcast()
 	return runs
+}
+
+// quits ends a job, and is whether its run still goes on elsewhere.
+func (s *Session) quits(j *job) bool {
+	if j.end(); j.last {
+		delete(s.jobs, j.run)
+	}
+	return !j.last
 }
 
 // follow hears what comes of w, nil where nothing was said, and waits until what
@@ -304,7 +308,7 @@ func (s *Session) follow(ctx context.Context, w *words, open func(after int64) a
 		}
 		s.hear(ctx, e, w, did)
 	}
-	s.lost(w)
+	s.lost(ctx, w, did)
 	s.mu.Lock()
 	s.finds = false
 	s.wake(ctx, did)
@@ -395,6 +399,10 @@ func (s *Session) takes(ctx context.Context, e agents.Event, w *words, did *doin
 
 	j := s.jobs[e.RunID]
 	switch is := e.Event.(type) {
+	case stream.RunStarted: // for another, or by itself once they began anew
+		if s.since != nil && (s.since[is.ParentRunID] || is.ParentRunID == "" && !s.halts) {
+			s.since[e.RunID] = true
+		}
 	case stream.Custom:
 		if a, ok := agents.AskedIn(e); ok {
 			if a.DeviceID != s.id {
@@ -406,18 +414,23 @@ func (s *Session) takes(ctx context.Context, e agents.Event, w *words, did *doin
 				if w != nil {
 					from = words{theirs: w.theirs, ours: w.ours, app: w.app}
 				}
-				if j = s.begin(e.RunID, e.Agent, from); s.halts { // by one that was stopped
-					s.stops(ctx, j, did)
-					did.goes(func() error { s.who.NotDone(e.Agent, halted); return nil })
-				}
+				j = s.begin(e.RunID, e.Agent, from)
+				s.settles(ctx, did)
 			}
 			j.asked(a, e)
 			return false
 		}
-		if e.Own && is.Name == agents.Delivered && w != nil {
+		switch {
+		case !e.Own || w == nil:
+		case w.decides:
+			s.decided(ctx, w, did)
+		case is.Name == agents.Delivered:
 			s.reached(ctx, w, agents.ReachOf(is), did)
 		}
 	case stream.MessageConsumed:
+		for _, w := range s.aloft {
+			w.read = append(w.read, is.MessageIDs...)
+		}
 		if j != nil {
 			j.give(ask{do: func(context.Context) { j.reads(is.MessageIDs) }})
 		}
@@ -436,15 +449,50 @@ func (s *Session) takes(ctx context.Context, e agents.Event, w *words, did *doin
 }
 
 func (s *Session) begin(run, agent string, from words) *job {
-	j := &job{s: s, run: run, agent: agent, app: from.app, from: from, list: from.list, done: from.done, failed: from.failed}
+	j := &job{s: s, run: run, agent: agent, app: from.app}
+	j.begins(&from)
 	s.jobs[run] = j
 	return j
 }
 
+// stopIn is how long a run is asked to end: also as what they said is given up, and
+// so nobody waits for that long.
+const stopIn = 5 * time.Second
+
 // stops ends a job, and asks its run to end.
 func (s *Session) stops(ctx context.Context, j *job, did *doing) {
-	j.end()
-	did.goes(func() error { return s.brain.Stop(ctx, j.run) })
+	if !s.quits(j) {
+		return
+	}
+	did.goes(func() error {
+		ctx, done := context.WithTimeout(context.WithoutCancel(ctx), stopIn)
+		defer done()
+		return s.brain.Stop(ctx, j.run)
+	})
+}
+
+// settles stops what asks for something here though they stopped everything, and
+// nothing they said or decided since is with it. While something is on its way that
+// is not known, and no step is done.
+func (s *Session) settles(ctx context.Context, did *doing) {
+	if s.since == nil || len(s.aloft) > 0 {
+		return
+	}
+	for run, j := range s.jobs {
+		if !s.since[run] && !j.ended {
+			s.stops(ctx, j, did)
+			did.goes(func() error { s.who.NotDone(j.agent, halted); return nil })
+		}
+	}
+}
+
+// decided is that the brain has what they decided. Which runs go on by that is not
+// known, so from here on any may.
+func (s *Session) decided(ctx context.Context, w *words, did *doing) {
+	if delete(s.aloft, w.key); !w.stopped {
+		s.halts, s.since = false, nil
+	}
+	s.settles(ctx, did)
 }
 
 // reached is that something said is with those it is for. An agent at work here
@@ -466,6 +514,9 @@ func (s *Session) reached(ctx context.Context, w *words, to agents.Reach, did *d
 			mine[t.RunID] = t
 		}
 		w.runs = append(w.runs, t.RunID)
+		if s.since != nil && !w.stopped {
+			s.since[t.RunID] = true
+		}
 		j := s.jobs[t.RunID]
 		if w.stopped {
 			if j == nil { // at work since before this program was
@@ -476,6 +527,13 @@ func (s *Session) reached(ctx context.Context, w *words, to agents.Reach, did *d
 		if j != nil {
 			j.bot = t.BotID
 		}
+	}
+	switch {
+	case w.stopped, w.ours:
+	case unclear: // and any may be the one it is with
+		s.halts, s.since = false, nil
+	case len(w.runs) > 0:
+		s.halts = false
 	}
 	// Nobody takes a notice where its agent has no model, say, or no budget left.
 	w.lost = w.ours && !unclear && len(w.runs) == 0
@@ -490,25 +548,27 @@ func (s *Session) reached(ctx context.Context, w *words, to agents.Reach, did *d
 		case t.RunID != "":
 			j.app = w.app
 			j.first(func(context.Context) { j.begins(w) })
-		case unclear: // it may be for this one
+		case unclear && !w.ours: // it may be for this one
 			j.interrupt(func(context.Context) { j.fails(theySpoke) })
 		default:
 			again := whose[j.agent]
 			j.first(func(context.Context) { j.passed(w, again) })
 		}
 	}
+	s.settles(ctx, did)
 }
 
-// lost is that what was said reached nobody, if it did not. Whoever is at work
-// here stops for it all the same, as it may have been a no.
-func (s *Session) lost(w *words) {
+// lost is that what was said or decided reached nobody, if it did not. Whoever is at
+// work here stops for words all the same, as they may have been a no.
+func (s *Session) lost(ctx context.Context, w *words, did *doing) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if w == nil || s.aloft[w.key] == nil {
 		return
 	}
 	delete(s.aloft, w.key)
-	if w.lost = true; w.ours {
+	s.settles(ctx, did)
+	if w.lost = true; w.ours || w.decides {
 		return
 	}
 	for _, j := range s.jobs {
@@ -611,7 +671,7 @@ func (s *Session) next(ctx context.Context, j *job) (func(context.Context), bool
 		}
 		if a := j.asks[0]; ctx.Err() != nil || len(s.aloft) == 0 && (a.step == 0 || s.free(a.step)) {
 			j.asks, j.spoke = j.asks[1:], false
-			if a.step > 0 {
+			if a.step > 0 && ctx.Err() == nil { // else it does nothing, and another may have them
 				s.hands = j
 			}
 			return a.do, true

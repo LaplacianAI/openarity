@@ -128,7 +128,8 @@ compiler, and `depguard` refuses the import.
   with what stands around it, and no judge is: it may be a payment.
 - **A yes is looked for last.** The name of a button is a yes to it, but not where it
   says something else already: "forget it" at “Forget This Network” is a no
-  (`TestTheNameOfAButtonIsNotAlwaysAYes`).
+  (`TestTheNameOfAButtonIsNotAlwaysAYes`). After "leave it" or "forget this" only a
+  word of the button's own name makes it a yes, whatever else follows.
 - **A name is matched whole where a match lets something through, and loosely
   where it only asks more.** "Message #search" is a box to write in, "Sure,
   delete it" deletes, and "github.zip" is not what someone means by GitHub
@@ -156,8 +157,9 @@ compiler, and `depguard` refuses the import.
   "hold on" leaves them time, and "cancel" is a no.
 - **The small model helps, and no rule gives way to it.** It never picks who answers.
   When it is wrong a window goes along for nothing, or an agent looks a second later,
-  and work that goes on stays where it is: that follows only what they point at
-  themselves ("this", "here"; `understand.Here`). When it is away the rules do. Of a
+  and work that goes on stays where it is: that follows only where they surely point
+  at it themselves ("reply to this", "put it here"; `understand.Here`), and "make it
+  this Friday" does not. When it is away the rules do. Of a
   button that no rule knows it halves the needless questions. One in a script it was
   not tried in is always asked about, and one it says nothing of.
 - **What it is told keeps its order** (`understand.Facts`): the same words in
@@ -168,6 +170,7 @@ compiler, and `depguard` refuses the import.
   an engine has a command for that.
 - **An engine listens on a socket that only this person may open,** and on no port.
   Another program could take that first, and say of every button that it is harmless.
+  Its folder is the app's for as long as it runs, so its path is never anyone else's.
 - **What is sent to a model elsewhere goes over https,** and follows no redirect.
 - **One chat, however many streams.** Each begins after what was heard so far on
   any of them, and what has a higher number than all before is new. So a step is
@@ -185,8 +188,10 @@ compiler, and `depguard` refuses the import.
   answer: they may have spoken since, stopped it, or taken their leave back
   (`TestAYesWaitsForWhatTheySaidSince`, `TestAStepThatWaitsIsNotDoneAfterAll`).
 - **A stop is for all of it:** also for words on their way, for what this computer
-  says itself, and for whoever is handed the work after it, until they say or
-  decide something again (`TestNothingGoesOnAfterAStop`).
+  says itself, and for whoever is handed the work after it
+  (`TestNothingGoesOnAfterAStop`). A run from before it does nothing here until
+  something they said or decided since is with it: words that get lost change
+  nothing, nor do those for another (`TestWhatTheyStoppedStaysStopped`).
 - **What this computer writes in the chat stands there as said by the person,**
   so nothing that a window says is in it (`noYes`, `notDone`): a page could speak
   for them. An agent hears that in the answer to its look. It goes as a notice, to
@@ -238,6 +243,8 @@ compiler, and `depguard` refuses the import.
   where it is a chat that only opens: "Kim, pay now, today". A row is not.
 - **When the person goes to another app in the moment a press is waited for,**
   the work goes there with them.
+- **What an agent from before a stop hands to another goes on here** once they said
+  something new to anyone: the brain does not say whose work a hand-over is.
 - **An agent may go on here long after they spoke,** as when a yes it waited for
   comes from the dashboard an hour later. Whatever sends, deletes or pays is asked
   about as ever, but its window comes up.
