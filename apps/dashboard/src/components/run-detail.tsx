@@ -1206,6 +1206,14 @@ function StepView({
             <span className="truncate text-xs text-muted-foreground">{step.models.join(", ")}</span>
           ) : null}
         </div>
+        {step.computer.length > 0 ? (
+          <div data-event="device" className="break-words text-xs text-muted-foreground">
+            <span className="font-medium text-foreground">On the person's computer</span>
+            <span className="mt-0.5 block whitespace-pre-wrap font-mono">
+              {step.computer.join("\n")}
+            </span>
+          </div>
+        ) : null}
         {step.calls.length > 0 ? (
           <ul className="divide-y divide-rule rounded-lg bg-card">
             {step.calls.map((c, i) =>
@@ -1227,7 +1235,7 @@ function StepView({
               ),
             )}
           </ul>
-        ) : step.other.length === 0 ? (
+        ) : step.other.length === 0 && (step.computer.length === 0 || (live && last)) ? (
           <p className="text-xs text-muted-foreground">
             {live && last ? "Thinking…" : "No tools called."}
           </p>

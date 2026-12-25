@@ -174,15 +174,16 @@ WHERE run_id = sqlc.arg('from_run')::uuid AND done_at = ANY (sqlc.arg('unread'):
 -- its bot (null where replies carry the agent), in the chain one hop on, its
 -- budget what the chain has left. The tagging run's person is its person,
 -- and it answers where the tagging run's tree answers: on the channel, or
--- on the conversation's stream alone.
+-- on the conversation's stream alone. The computer that run works is its to
+-- work as well.
 -- name: CreateHandoverRun :one
 INSERT INTO runs (id, team_id, session_id, root_run_id, agent_id, agent_name, user_id, input,
-                  token_budget, hub, builder, reply_to_channel, transcript, bot_id, chain_id, chain_hop)
+                  token_budget, hub, builder, reply_to_channel, transcript, bot_id, chain_id, chain_hop, device_id)
 SELECT sqlc.arg('id')::uuid, s.team_id, s.id, sqlc.arg('id')::uuid, a.id, a.name, from_run.user_id,
        sqlc.arg('input')::text, sqlc.arg('token_budget')::bigint, false, false,
        coalesce(from_root.reply_to_channel, false),
        agent_transcript(s.id, a.id, false, false),
-       sqlc.narg('bot_id')::uuid, sqlc.arg('chain_id')::uuid, sqlc.arg('hop')::integer
+       sqlc.narg('bot_id')::uuid, sqlc.arg('chain_id')::uuid, sqlc.arg('hop')::integer, from_run.device_id
 FROM sessions s
 JOIN agents a ON a.id = sqlc.arg('agent_id')::uuid AND a.team_id = s.team_id
 LEFT JOIN runs from_run ON from_run.id = sqlc.narg('from_run_id')::uuid

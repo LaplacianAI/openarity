@@ -113,7 +113,11 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 		if err != nil {
 			return outcome{}, fmt.Errorf("who wrote message %s: %w", messageID, err)
 		}
-		if err := SteerTree(ctx, q, active, steer(who, m)); err != nil {
+		screen, err := aboutScreen(ctx, q, active, m)
+		if err != nil {
+			return outcome{}, err
+		}
+		if err := SteerTree(ctx, q, active, steer(who, m)+screen); err != nil {
 			return outcome{}, err
 		}
 		resumed, err := Supersede(ctx, q, active, m.UserID, from.name)
@@ -134,9 +138,13 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 	}
 
 	id := uuid.New()
+	var works *uuid.UUID // the computer it may work
+	if m.Computer != nil {
+		works = m.Device
+	}
 	_, err := q.CreateChannelRun(ctx, db.CreateChannelRunParams{
 		ID: id, TeamID: ch.TeamID, SessionID: s.ID, UserID: &m.UserID,
-		Input: inputOf(m), MessageID: &messageID, BotID: ch.BotID,
+		Input: inputOf(m), MessageID: &messageID, BotID: ch.BotID, DeviceID: works,
 	})
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
@@ -146,6 +154,11 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 		return outcome{unanswered: "no run could start for it: its bot or the agent that answers it was removed since it arrived"}, nil
 	case err != nil:
 		return outcome{}, fmt.Errorf("start a run for %q: %w", m.ExternalID, err)
+	}
+	if works != nil && m.Computer.Screen != "" {
+		if err := q.ShowComputer(ctx, db.ShowComputerParams{RunID: id, Screen: m.Computer.Screen}); err != nil {
+			return outcome{}, fmt.Errorf("keep the window run %s was shown: %w", id, err)
+		}
 	}
 	if err := q.MarkMessageAsks(ctx, db.MarkMessageAsksParams{MessageID: messageID, RunID: id}); err != nil {
 		return outcome{}, fmt.Errorf("mark message %s as asking: %w", messageID, err)
@@ -412,6 +425,31 @@ func steer(from db.MessageSpeakerRow, m Delivery) string {
 		}
 	}
 	return said + "\n[sent with " + strings.Join(names, ", ") + "]"
+}
+
+// aboutScreen is what words said to a run at work are told with, where it works a
+// computer: the run keeps the one its first words were said on. A window that
+// came with these was never shown to it, those said on another computer are
+// about a screen it cannot see, and with no leave given it does no more there.
+// That last is the app's to hold to, which does the steps.
+func aboutScreen(ctx context.Context, q Queries, run uuid.UUID, m Delivery) (string, error) {
+	if m.Device == nil {
+		return "", nil
+	}
+	works, err := q.RunComputer(ctx, run)
+	switch {
+	case err != nil:
+		return "", fmt.Errorf("the computer that run %s works: %w", run, err)
+	case works == nil:
+		return "", nil
+	case *works != *m.Device:
+		return "\n[Said on another computer than the one you work. You cannot see that one: say so if this is about its screen.]", nil
+	case m.Computer == nil:
+		return "\n[They do not let agents work this computer any more: write no more steps, and say what is not done.]", nil
+	case m.Computer.Screen != "":
+		return "\n[This may be about what is in front of them now: look before you go on.]", nil
+	}
+	return "", nil
 }
 
 // inputOf is what a message asks a run. A run's first message names the files

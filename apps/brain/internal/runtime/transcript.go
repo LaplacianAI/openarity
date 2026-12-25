@@ -37,33 +37,33 @@ func transcriptOf(row db.Run) string {
 // its message; when the earlier runs' results are cleared, the mark is saved
 // first and the place is after it. A run from before shared transcripts
 // resumes when its own has anything in it, as it always did.
-func (e *Executor) begin(ctx context.Context, row db.Run, takers takerSource, msgs []agent.Message) (bool, []agent.Message, error) {
+func (e *Executor) begin(ctx context.Context, row db.Run, built Built, msgs []agent.Message) (bool, []agent.Message, error) {
 	if row.Transcript == nil { // a delegate, or a run from before shared transcripts
 		if len(msgs) > 0 {
-			closed, err := e.closeCalls(ctx, row, msgs)
+			closed, err := e.closeCalls(ctx, row, built.works, msgs)
 			return true, closed, err
 		}
-		first, err := e.firstMessage(ctx, row, takers, nil)
+		first, err := e.firstMessage(ctx, row, built, nil)
 		return false, []agent.Message{first}, err
 	}
 
 	if row.TranscriptFrom != nil {
 		from := int(*row.TranscriptFrom)
-		closed, err := e.closeCalls(ctx, row, msgs)
+		closed, err := e.closeCalls(ctx, row, built.works, msgs)
 		if err != nil || len(msgs) > from {
 			return true, closed, err
 		}
-		first, err := e.firstMessage(ctx, row, takers, closed)
+		first, err := e.firstMessage(ctx, row, built, closed)
 		return true, append(closed, first), err
 	}
 
-	first, err := e.firstMessage(ctx, row, takers, msgs)
+	first, err := e.firstMessage(ctx, row, built, msgs)
 	if err != nil {
 		return false, nil, err
 	}
 	// What an earlier run left open is closed: its requests are its own.
 	stored := len(msgs)
-	if msgs, err = e.closeCalls(ctx, row, msgs); err != nil {
+	if msgs, err = e.closeCalls(ctx, row, built.works, msgs); err != nil {
 		return false, nil, err
 	}
 	// The earlier runs' tool results are theirs too: sent as handles, which
@@ -105,8 +105,8 @@ func (e *Executor) saveFrom(ctx context.Context, session string, from int, msgs 
 // cacheable: a block that changes daily would end the cached prefix there,
 // and everything after it, the conversation included, would miss. Each turn
 // keeps the date it was asked on, which is also the truth.
-func (e *Executor) firstMessage(ctx context.Context, row db.Run, takers takerSource, earlier []agent.Message) (agent.Message, error) {
-	input, err := e.conversation(ctx, row, takers, earlier)
+func (e *Executor) firstMessage(ctx context.Context, row db.Run, built Built, earlier []agent.Message) (agent.Message, error) {
+	input, err := e.conversation(ctx, row, built.takers, earlier)
 	if err != nil {
 		return agent.Message{}, err
 	}
@@ -123,18 +123,32 @@ func (e *Executor) firstMessage(ctx context.Context, row db.Run, takers takerSou
 		}
 		msg.Content = append(msg.Content, filesOf(files)...)
 	}
+	if built.works != nil {
+		window, err := built.works.withWords(ctx)
+		if err != nil {
+			return agent.Message{}, err
+		}
+		msg.Content = append(msg.Content, window...)
+	}
 	return msg, nil
 }
 
-// closeCalls closes the transcript's open calls, a script's with what the
-// record of the run that called it says it did. A read that fails fails the
-// close: telling the model nothing is known of a script that sent half its
-// emails is worse than a run that starts again.
-func (e *Executor) closeCalls(ctx context.Context, row db.Run, msgs []agent.Message) ([]agent.Message, error) {
+// closeCalls closes the transcript's open calls: a script's with what the
+// record of the run that called it says it did, and this run's look with what
+// the computer answered. A read that fails fails the close: telling the model
+// nothing is known of a script that sent half its emails is worse than a run
+// that starts again.
+func (e *Executor) closeCalls(ctx context.Context, row db.Run, works *computer, msgs []agent.Message) ([]agent.Message, error) {
 	return closeCallsWith(msgs, func(call agent.ToolCall, at int) (string, error) {
-		return scriptAccount(ctx, e.store, call, func() (uuid.UUID, bool, error) {
-			return e.callerRun(ctx, row, at)
-		})
+		caller := func() (uuid.UUID, bool, error) { return e.callerRun(ctx, row, at) }
+		if works != nil && call.Name == LookToolName {
+			// An earlier run's went with what it was shown.
+			if run, found, err := caller(); err != nil || !found || run != row.ID {
+				return "", err
+			}
+			return works.lookAccount(ctx, call)
+		}
+		return scriptAccount(ctx, e.store, call, caller)
 	})
 }
 

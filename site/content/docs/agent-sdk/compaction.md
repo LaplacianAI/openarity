@@ -183,6 +183,10 @@ The summary call's tokens are the run's: they arrive as a `UsageEvent` with
 `Summary` set, so a budget counts them, and a caller reading the next call's
 size from usage knows to skip this one.
 
+What a summary says is kept with the conversation. A `ModelClient` of your own
+that puts something in a request which is not to be kept, such as a file read
+for that request alone, leaves it out where `agent.IsSummaryCall(ctx)` is true.
+
 ## Resuming
 
 Nothing to keep beside the transcript. Hand a run its messages again, from a

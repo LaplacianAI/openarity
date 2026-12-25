@@ -270,7 +270,7 @@ WITH pick AS (
             WHERE m.id = sqlc.narg('message_id')::uuid AND m.session_id = sqlc.arg('session_id')::uuid))
 )
 INSERT INTO runs (id, team_id, session_id, root_run_id, agent_id, agent_name, user_id, input,
-                  token_budget, hub, builder, message_id, reply_to_channel, transcript, bot_id)
+                  token_budget, hub, builder, message_id, reply_to_channel, transcript, bot_id, device_id)
 SELECT sqlc.arg('id')::uuid, p.team_id, sqlc.arg('session_id')::uuid, sqlc.arg('id')::uuid,
        CASE WHEN p.builder THEN NULL ELSE a.id END,
        CASE WHEN p.builder THEN 'builder' ELSE a.name END,
@@ -283,7 +283,7 @@ SELECT sqlc.arg('id')::uuid, p.team_id, sqlc.arg('session_id')::uuid, sqlc.arg('
        NOT read_live(p.provider),
        agent_transcript(sqlc.arg('session_id')::uuid,
                         CASE WHEN p.builder THEN NULL ELSE a.id END, false, p.builder),
-       p.bot_id
+       p.bot_id, sqlc.narg('device_id')::uuid
 FROM pick p
 LEFT JOIN agents a ON a.id = p.named AND a.team_id = p.team_id
 -- No agent named (a dashboard conversation started before its pick was
@@ -495,10 +495,10 @@ SELECT text, created_at FROM gone ORDER BY id;
 -- runs_one_writer to refuse it over.
 -- name: CreateFollowUpRun :one
 INSERT INTO runs (id, team_id, session_id, root_run_id, agent_id, agent_name, user_id, input,
-                  token_budget, hub, builder, transcript, reply_to_channel, bot_id)
+                  token_budget, hub, builder, transcript, reply_to_channel, bot_id, device_id)
 SELECT sqlc.arg('id')::uuid, p.team_id, p.session_id, sqlc.arg('id')::uuid, p.agent_id, p.agent_name,
        p.user_id, sqlc.arg('input')::text, p.token_budget, p.hub, p.builder, p.transcript,
-       p.reply_to_channel, p.bot_id
+       p.reply_to_channel, p.bot_id, p.device_id
 FROM runs p
 WHERE p.id = sqlc.arg('after')::uuid
 RETURNING *;

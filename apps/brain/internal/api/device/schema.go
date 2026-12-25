@@ -6,6 +6,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/api"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
@@ -77,6 +78,37 @@ type sayRequest struct {
 	Text string `json:"text"`
 	// BotID is who it is for; left out, whoever the first words call.
 	BotID *uuid.UUID `json:"bot_id"`
+	// Computer is that the agent may work this computer for it, as its person
+	// allows; left out, it may not.
+	Computer *computer `json:"computer"`
+}
+
+type computer struct {
+	// Screen is the window in front, as the list the agent's steps go by. Left
+	// out where the words are not about it: the agent looks if they are.
+	Screen string `json:"screen"`
+}
+
+// shown is it as the gateway takes it.
+func (c *computer) shown() *gateway.Computer {
+	if c == nil {
+		return nil
+	}
+	return &gateway.Computer{Screen: c.Screen}
+}
+
+// lookAnswer is what the computer says to an agent's look.
+type lookAnswer struct {
+	RunID uuid.UUID `json:"run_id"`
+	// Still is why the answer is yet to come: the steps go on, or the person is
+	// asked something here first. It comes alone.
+	Still string `json:"still"`
+	// Done is what was done since the last look, a line for each step, and
+	// Problem why the steps stopped before the last of them.
+	Done    []string `json:"done"`
+	Problem string   `json:"problem"`
+	// Screen is the window as it is now; null when there is none to show.
+	Screen *string `json:"screen"`
 }
 
 // delivered opens the answer to what was said: the message as it is stored,

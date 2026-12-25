@@ -247,6 +247,37 @@ func TestTheSummaryRequestStartsWithWhatTheModelLastSaw(t *testing.T) {
 	}
 }
 
+// telling notes of each request whether it said that it is a summary's.
+type telling struct {
+	ModelClient
+	said []bool
+}
+
+func (c *telling) Complete(ctx context.Context, req Request) (Response, error) {
+	c.said = append(c.said, IsSummaryCall(ctx))
+	return c.ModelClient.Complete(ctx, req)
+}
+
+// What a client puts in a request for that one alone is kept for good once a
+// summary has said it, so a client is told which request is a summary's.
+func TestAClientCanTellASummarysRequestFromTheRuns(t *testing.T) {
+	model := &scripted{}
+	told := &telling{ModelClient: model}
+	client := newCompactingClient(told, Compaction{AfterMessages: 10, KeepTokens: 10}, &compactHandle{}, func(Usage) {}, func(Event) {})
+	if _, err := client.Complete(t.Context(), Request{Messages: conversation(20, func(int) string { return "x" })}); err != nil {
+		t.Fatal(err)
+	}
+	reqs := model.requests()
+	if len(reqs) != 2 || len(told.said) != 2 {
+		t.Fatalf("%d requests, want a summary's and the run's", len(reqs))
+	}
+	for i, req := range reqs {
+		if told.said[i] != isSummaryRequest(req) {
+			t.Errorf("request %d said that it is a summary's: %v", i, told.said[i])
+		}
+	}
+}
+
 // Small messages never reach KeepTokens, so the message count alone has to
 // bound what is kept, or the count triggers a compaction that folds nothing.
 func TestManySmallMessagesFoldWithTheDefaultKeep(t *testing.T) {

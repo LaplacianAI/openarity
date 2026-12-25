@@ -91,6 +91,9 @@ type payload struct {
 	// A question the run asked its person.
 	Question string `json:"question"`
 
+	// A step the run wrote for its person's computer (device).
+	Do string `json:"do"`
+
 	// A report read (reported): the delegate's run, and the call that
 	// started it.
 	RunID  string `json:"run_id"`
