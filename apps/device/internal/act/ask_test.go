@@ -395,22 +395,24 @@ func TestAYesCountsForAllThatGoesAlong(t *testing.T) {
 }
 
 // What a form holds goes along with what pays or signs up: the agent may have
-// typed a nought too many. What throws something away takes nothing along.
+// typed a nought too many. What throws something away takes nothing along. And a
+// button whose name says nothing may do either, whatever a judge makes of it.
 func TestWhatAFormHoldsIsShownBeforeItIsPaid(t *testing.T) {
 	t.Parallel()
 	for step, want := range map[string]string{
-		`press "Pay now"`: "Name “Sam Lee”, Amount “10000”. Press “Pay now”, after “In all: 100 euros”?",
-		`press "Delete"`:  "Press “Delete”, after “In all: 100 euros”?",
-		`enter "Amount"`:  "Name “Sam Lee”, Amount “10000”. Press return?",
+		`press "Pay now"`:  "Name “Sam Lee”, Amount “10000”. Press “Pay now”, after “In all: 100 euros”?",
+		`press "Delete"`:   "Press “Delete”, after “In all: 100 euros”?",
+		`press "Continue"`: "Name “Sam Lee”, Amount “10000”. Press “Continue”, after “In all: 100 euros”?",
+		`enter "Amount"`:   "Name “Sam Lee”, Amount “10000”. Press return?",
 	} {
 		t.Run(step, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				app, _, sent := compose(func() []screen.Item {
-					return []screen.Item{field(screen.Field, "Name", "Sam Lee"), field(screen.Field, "Amount", ""), item(0, screen.Text, "In all: 100 euros"), item(0, screen.Button, "Pay now"), item(0, screen.Button, "Delete")}
+					return []screen.Item{field(screen.Field, "Name", "Sam Lee"), field(screen.Field, "Amount", ""), item(0, screen.Text, "In all: 100 euros"), item(0, screen.Button, "Pay now"), item(0, screen.Button, "Delete"), item(0, screen.Button, "Continue")}
 				})
 				who := &person{answers: []func(act.Question, <-chan act.Question) act.Answer{no}}
-				got := run(t, pretend.New(app), who, nil, app.App, "pay the 100 euros", `type "Amount" "10000"`, step)
+				got := run(t, pretend.New(app), who, &judge{}, app.App, "pay the 100 euros", `type "Amount" "10000"`, step)
 				equal(t, "asked", who.asked, []string{want})
 				if got.Next != act.Refused || *sent != 0 {
 					t.Errorf("%+v, pressed %d times", got, *sent)

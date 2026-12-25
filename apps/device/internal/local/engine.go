@@ -11,51 +11,55 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"os/signal"
+	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
 // Engine is a server on this computer that runs a model. It is the app's alone:
-// started by it, on a port nobody knew before, and started again when it stops.
-// Whatever else answers on this computer is never taken for it, as its answer may
-// let a press through.
+// started by it, and again when it stops. It listens on a socket in a folder that
+// nobody but this person may open, and on no port: whoever took that first would be
+// taken for it, and its answer may let a press through.
 type Engine struct {
 	command []string
 	health  string
 	over    chan struct{}
 
-	mu      sync.Mutex
-	address string        // while it answers
-	up      chan struct{} // closed while it does
-	why     error         // what went wrong the last time, until it answers again
+	mu     sync.Mutex
+	socket string        // where it is, while it answers
+	by     *http.Client  // who goes there
+	up     chan struct{} // closed while it answers
+	why    error         // what went wrong the last time, until it answers again
 }
 
-// Port stands for the engine's port in its command.
-const Port = "{port}"
+// Socket stands for the path of the engine's socket in its command. It ends in
+// ".sock", by which llama.cpp and whisper.cpp tell it from a host.
+const Socket = "{socket}"
 
 const (
 	readyIn = 90 * time.Second // the very first start of one takes half a minute
 	endsIn  = 3 * time.Second  // after that it is killed
-	steady  = time.Minute      // one that ran for as long did not fail to start
+	steady  = time.Minute      // one that answered for as long did not fail to start
 )
 
 // Start keeps an engine running until ctx ends. guard is how this program is
-// started as the guard of another (Guard), command the engine's own, and health the
-// path that answers 200 once it can be used.
+// started as the guard of another (Guard), command the engine's own, with Socket in
+// it, and health the path that answers 200 once it can be used.
 func Start(ctx context.Context, guard, command []string, health string) *Engine {
 	e := &Engine{command: append(append([]string{}, guard...), command...), health: health, over: make(chan struct{}), up: make(chan struct{})}
 	go func() {
 		defer close(e.over)
 		for fails := 0; ; {
-			began := time.Now()
-			err := e.run(ctx)
+			answered, err := e.run(ctx)
 			if ctx.Err() != nil {
 				e.down(ctx.Err())
 				return
 			}
 			e.down(err)
-			if fails++; time.Since(began) > steady {
+			if fails++; answered > steady {
 				fails = 1
 			}
 			select {
@@ -68,30 +72,31 @@ func Start(ctx context.Context, guard, command []string, health string) *Engine 
 	return e
 }
 
-// Address is where it is asked. One that is on its way up is waited for.
-func (e *Engine) Address(ctx context.Context) (string, error) {
+// Client is who goes to the engine, at any host. One that is on its way up is waited
+// for.
+func (e *Engine) Client(ctx context.Context) (*http.Client, error) {
 	for {
-		address, up, _ := e.now()
-		if address != "" {
-			return address, nil
+		by, up, _ := e.now()
+		if by != nil {
+			return by, nil
 		}
 		select {
 		case <-up:
 		case <-e.over:
-			return "", errors.New("the small model was ended")
+			return nil, errors.New("the small model was ended")
 		case <-ctx.Done():
 			if _, _, why := e.now(); why != nil {
-				return "", fmt.Errorf("the small model does not run: %w", why)
+				return nil, fmt.Errorf("the small model does not run: %w", why)
 			}
-			return "", ctx.Err()
+			return nil, ctx.Err()
 		}
 	}
 }
 
-func (e *Engine) now() (address string, up <-chan struct{}, why error) {
+func (e *Engine) now() (by *http.Client, up <-chan struct{}, why error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return e.address, e.up, e.why
+	return e.by, e.up, e.why
 }
 
 // Over is closed once the engine is gone, after its context ended.
@@ -100,78 +105,80 @@ func (e *Engine) Over() <-chan struct{} { return e.over }
 func (e *Engine) down(why error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.why = why; e.address != "" {
-		e.address, e.up = "", make(chan struct{})
+	if e.why = why; e.by != nil {
+		e.by.CloseIdleConnections()
+		e.socket, e.by, e.up = "", nil, make(chan struct{})
 	}
 }
 
-// run starts it once, and is over when it is.
-func (e *Engine) run(ctx context.Context) error {
+// run starts it once, and is over when it is. answered is for how long it did.
+func (e *Engine) run(ctx context.Context) (answered time.Duration, err error) {
 	ctx, end := context.WithCancel(ctx)
 	defer end()
-	port, err := freePort(ctx)
+	folder, err := os.MkdirTemp("", "oa") // which only this person may open
 	if err != nil {
-		return err
+		return 0, err
 	}
+	defer func() { _ = os.RemoveAll(folder) }()
+	socket := filepath.Join(folder, "e.sock") // a path to one is 103 bytes long at most
 	command := make([]string, len(e.command))
 	for i, c := range e.command {
-		command[i] = strings.ReplaceAll(c, Port, port)
+		command[i] = strings.ReplaceAll(c, Socket, socket)
 	}
 	cmd, said := exec.CommandContext(ctx, command[0], command[1:]...), &lastWords{} //nolint:gosec // the app's own engine
 	in, err := cmd.StdinPipe()
 	if err != nil {
-		return err
+		return 0, err
 	}
 	cmd.Stdout, cmd.Stderr = said, said
 	cmd.Cancel, cmd.WaitDelay = in.Close, endsIn
 	if err := cmd.Start(); err != nil {
-		return err
+		return 0, err
 	}
 	gone := make(chan struct{})
 	go func() {
 		defer close(gone)
 		err = cmp.Or(cmd.Wait(), errEnded)
 	}()
-	address := "http://127.0.0.1:" + port
-	for began := time.Now(); !answers(ctx, address+e.health); {
+	by := through(socket)
+	for began := time.Now(); !answers(ctx, by, e.health); {
 		select {
 		case <-gone:
-			return fmt.Errorf("it did not start (%w): %s", err, said)
+			return 0, fmt.Errorf("it did not start (%w): %s", err, said)
 		case <-time.After(50 * time.Millisecond):
 		}
 		if time.Since(began) > readyIn {
 			end()
 			<-gone
-			return fmt.Errorf("it was not ready after %s: %s", readyIn, said)
+			return 0, fmt.Errorf("it was not ready after %s: %s", readyIn, said)
 		}
 	}
 	e.mu.Lock()
-	e.address, e.why = address, nil
+	e.socket, e.by, e.why = socket, by, nil
 	close(e.up)
 	e.mu.Unlock()
+	began := time.Now()
 	<-gone
-	return fmt.Errorf("it stopped (%w): %s", err, said)
+	return time.Since(began), fmt.Errorf("it stopped (%w): %s", err, said)
 }
 
 var errEnded = errors.New("it ended by itself")
 
-func freePort(ctx context.Context) (string, error) {
-	l, err := (&net.ListenConfig{}).Listen(ctx, "tcp", "127.0.0.1:0")
-	if err != nil {
-		return "", err
-	}
-	_, port, _ := net.SplitHostPort(l.Addr().String())
-	return port, l.Close()
+// through goes to a socket, whatever host is asked for.
+func through(socket string) *http.Client {
+	return &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "unix", socket)
+	}}}
 }
 
-func answers(ctx context.Context, address string) bool {
+func answers(ctx context.Context, by *http.Client, path string) bool {
 	ctx, done := context.WithTimeout(ctx, time.Second)
 	defer done()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://engine"+path, nil)
 	if err != nil {
 		return false
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := by.Do(req)
 	if err != nil {
 		return false
 	}
@@ -179,15 +186,15 @@ func answers(ctx context.Context, address string) bool {
 	return resp.StatusCode == http.StatusOK
 }
 
-// Guard runs a command until it ends, or until in does, and gives its exit code. An
-// app that crashes ends nothing itself, and its engine would stay, with all its
-// memory. So an engine has this program as its guard, whose in the app holds: that
-// ends with the app, however it ends.
+// Guard runs a command until it ends, until in does, or until this program is asked
+// to end, and gives its exit code. An app that crashes ends nothing itself, and its
+// engine would stay, with all its memory. So an engine has this program as its
+// guard, whose in the app holds: that ends with the app, however it ends.
 func Guard(command []string, in io.Reader) int {
 	if len(command) == 0 {
 		return 2
 	}
-	ctx, end := context.WithCancel(context.Background())
+	ctx, end := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer end()
 	go func() {
 		_, _ = io.Copy(io.Discard, in)

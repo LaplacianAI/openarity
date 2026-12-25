@@ -31,7 +31,8 @@ type App struct {
 
 // Computer is one system's hands. They read the window in front of an app, or
 // do one thing to it; they decide nothing and ask nobody. An item they are
-// handed is one they read.
+// handed is one they read. Several goroutines may use them: they do one thing at a
+// time.
 type Computer interface {
 	// Front is the app in front of the person.
 	Front(ctx context.Context) (App, error)
@@ -96,3 +97,8 @@ var (
 type Held string
 
 func (h Held) Error() string { return string(h) }
+
+func isHeld(err error) bool {
+	var h Held
+	return errors.As(err, &h)
+}

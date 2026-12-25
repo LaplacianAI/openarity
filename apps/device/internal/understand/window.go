@@ -13,16 +13,25 @@ import (
 
 // Model is a small model that decides, wherever it runs.
 type Model interface {
-	// Ask is how likely each answer to a question is, as things stand.
+	// Ask is how likely each answer to a question is, as things stand: from 0 to 1,
+	// for every one of them. Where one is missing it is an error, as a press may go
+	// by it.
 	Ask(ctx context.Context, state Facts, q Question) (map[string]float64, error)
 }
 
 // Question is what such a model is asked: the answers there are, and what each of
-// them means.
+// them means. YesOrNo is that they are Yes and No.
 type Question struct {
 	Text    string
 	Answers Facts
+	YesOrNo bool
 }
+
+// The answers to a yes or a no, as such models name them.
+const (
+	Yes = "true"
+	No  = "false"
+)
 
 // Facts are names and what each stands for, in the order they are told. A small
 // model minds it: with the same ones in another order 48 windows of 60 went along
@@ -104,19 +113,29 @@ const things = `(?:mails?|e-?mails?|messages?|page|tabs?|window|screen|form|fiel
 var (
 	// pointing is a word that points at what is in front of them, unless it points
 	// at a time.
-	pointing = regexp.MustCompile(`(?i)\b(?:this|these|here|those)\b( (?:week|weekend|month|morning|afternoon|evening|year|quarter|time)\b)?`)
-	// there is more of that: "the second one", "on my screen".
-	there = regexp.MustCompile(`(?i)\bon (?:the|my) screen\b|\bthe (?:\w+ ){1,2}ones?\b|\bthe other\b|\bthat (?:` + things + `|one)\b|\bin front of me\b|\blooking at\b`)
-	// byHand begins with what hands do to a window, after what people say first.
-	byHand = regexp.MustCompile(`(?i)^(?:(?:um+|uh+|er+|hey|hi|ok|okay|so|well|just|now|then|and|also|please|can you|could you|would you|will you|let.?s|i want to|i.?d like to)\b[, ]*)*` +
-		`(?:click|press|tap|scroll|select|tick|untick|highlight|type|paste|copy|cut|undo|redo|zoom|crop|rotate|drag|drop|close|minimi[sz]e|maximi[sz]e|reply|answer|accept|decline|reject|forward|rename|mark|star|archive|sort|filter|fill|attach|play|skip|mute|unmute|go to|go back|next|previous)\b`)
+	pointing = regexp.MustCompile(`(?i)\b(?:this|these|here|those)\b( (?:(?:last|past|next|coming) )?(?:week|weekend|month|morning|afternoon|evening|night|year|quarter|time)\b)?`)
+	// onScreen says where: "on my screen".
+	onScreen = regexp.MustCompile(`(?i)\bon (?:the|my) screen\b|\bin front of me\b|\blooking at\b`)
+	// oneOf is one of the things there: "the second one", "that mail".
+	oneOf = regexp.MustCompile(`(?i)\bthe (?:\w+ ){1,2}ones?\b|\bthe other\b|\bthat (?:` + things + `|one)\b`)
+	// byHand begins with what hands do to a window, after what people say first. Some
+	// of these words are names as well, or begin something else: "Mark said", "next
+	// week", "play some jazz".
+	byHand = regexp.MustCompile(`(?i)^(?:(?:um+|uh+|er+|hey|hi|ok|okay|so|well|just|now|then|and|also|please|can you|could you|would you|will you|let.?s|i want to|i.?d like to)\b[, ]*)*(?:` +
+		`(?:click|press|tap|scroll|select|tick|untick|highlight|type|paste|copy|cut|undo|redo|zoom|crop|rotate|drag|drop|close|minimi[sz]e|maximi[sz]e|reply|accept|decline|reject|forward|rename|archive|sort|filter|fill|attach|unmute|go back)\b` +
+		`|(?:answer|mark|star|play|skip|mute|go to|next|previous) (?:this|that|it|these|those|them|him|her|the|my|all|as|page|slide|tab|track|song|one)\b)`)
 	// theThing is one of the things there: "the last paragraph", "his comments".
 	theThing = regexp.MustCompile(`(?i)\b(?:the|my|his|her|their|all|any|each)(?: \w+){0,2} ` + things + `\b`)
 )
 
+// Here is whether they point at the window in front with a word for it: "this",
+// "here", "on my screen". That is surer than Points: an agent at work goes on there.
+func Here(said string) bool {
+	return onScreen.MatchString(said) || slices.ContainsFunc(pointing.FindAllStringSubmatch(said, -1), func(m []string) bool { return m[1] == "" })
+}
+
 // Points is whether what they said points at the window in front, as far as rules
 // can tell.
 func Points(said string) bool {
-	return there.MatchString(said) || byHand.MatchString(strings.TrimSpace(said)) || theThing.MatchString(said) ||
-		slices.ContainsFunc(pointing.FindAllStringSubmatch(said, -1), func(m []string) bool { return m[1] == "" })
+	return Here(said) || oneOf.MatchString(said) || byHand.MatchString(strings.TrimSpace(said)) || theThing.MatchString(said)
 }

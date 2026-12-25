@@ -13,7 +13,7 @@ import (
 )
 
 // With a real engine and its model, how well both are told: DEVICE_TEST_ENGINE is
-// its command, with {port} for its port. For a new model, or a new way to ask one.
+// its command, with {socket} for its socket. For a new model, or a new way to ask one.
 func TestTheModelItself(t *testing.T) {
 	command := strings.Fields(os.Getenv("DEVICE_TEST_ENGINE"))
 	if len(command) == 0 {
@@ -22,7 +22,7 @@ func TestTheModelItself(t *testing.T) {
 	self, _ := os.Executable()
 	m := &Model{Engine: Start(t.Context(), []string{self, "guard"}, command, "/health"), Name: "small"}
 	began := time.Now()
-	address(t, m.Engine)
+	client(t, m.Engine)
 	t.Logf("ready after %s", time.Since(began).Round(time.Millisecond))
 
 	type row struct {

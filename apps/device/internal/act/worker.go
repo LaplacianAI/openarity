@@ -557,15 +557,30 @@ const (
 	namesMost    = 8
 )
 
-// Look is the window the work is in, for the agent to go on from. An app that
-// is open with no window has its menus alone.
-func (w *Worker) Look(ctx context.Context) (Sight, error) {
+// Glance is the window the work is in, without what takes a while to read: its menus
+// and the words of a web page.
+func (w *Worker) Glance(ctx context.Context) (Sight, error) {
+	out, _, err := w.glance(ctx)
+	return out, err
+}
+
+func (w *Worker) glance(ctx context.Context) (Sight, screen.View, error) {
 	out := Sight{App: w.app}
 	v, err := w.look(ctx)
 	if err != nil && !errors.Is(err, ErrNoWindow) {
-		return out, err
+		return out, nil, err
 	}
 	out.Title, out.List, out.Names = v.Title(), v.List(), v.Names(namesMost)
+	return out, v, nil
+}
+
+// Look is the window the work is in, for the agent to go on from. An app that
+// is open with no window has its menus alone.
+func (w *Worker) Look(ctx context.Context) (Sight, error) {
+	out, v, err := w.glance(ctx)
+	if err != nil {
+		return out, err
+	}
 	if m, err := w.on.Menus(ctx, w.app); err == nil {
 		out.Menus = m.String()
 	}

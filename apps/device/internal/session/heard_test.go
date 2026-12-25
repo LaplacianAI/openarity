@@ -1,10 +1,12 @@
 package session
 
 import (
+	"context"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/LaplacianAI/openarity/apps/device/internal/act"
 	"github.com/LaplacianAI/openarity/apps/device/internal/act/pretend"
 	"github.com/LaplacianAI/openarity/apps/device/internal/agents"
 	"github.com/LaplacianAI/openarity/apps/device/internal/understand"
@@ -41,6 +43,41 @@ func TestWhatIsQuickIsDoneHere(t *testing.T) {
 			t.Errorf("%d, %v, and an agent hears %+v; want the words", got, err, b.said)
 		}
 	})
+}
+
+// An app that is never touched is not touched by a word of theirs either.
+func TestWhatIsQuickTouchesNoLockedApp(t *testing.T) {
+	t.Parallel()
+	for _, app := range []act.App{{Name: "1Password"}, {Name: "System Settings", Kind: act.Locked}} {
+		on := pretend.New(&pretend.Program{App: app, Draw: board("", "one").Draw})
+		s := New(newBrain(nil), mac, on, &person{}, nil, nil)
+		for _, text := range []string{"scroll down", "go back"} {
+			if _, err := s.Heard(t.Context(), text); err == nil || len(on.Did()) != 0 {
+				t.Errorf("%q in %s: %v, and did %q", text, app.Name, err, on.Did())
+			}
+		}
+	}
+}
+
+// A page takes a while to read. It is read once it is known to go along.
+func TestAPageIsReadOnlyWhereItGoesAlong(t *testing.T) {
+	t.Parallel()
+	for _, about := range []bool{true, false} {
+		synctest.Test(t, func(t *testing.T) {
+			app, read := browser(), 0
+			was := app.Page
+			app.Page = func() act.Page { read++; return was() }
+			b := newBrain(func(*run) {})
+			s := New(b, mac, pretend.New(app), &person{}, nil, &minds{})
+			s.Allow(true)
+			if err := s.tells(t.Context(), "What does it say?", about); err != nil {
+				t.Fatal(err)
+			}
+			if (read > 0) != about || (b.said[0].Computer.Screen != "") != about {
+				t.Errorf("the page was read %d times, and the brain gets %q; want that it goes along: %v", read, b.said[0].Computer.Screen, about)
+			}
+		})
+	}
 }
 
 // With no mind of its own the app sends no window, and an agent that needs it looks.
@@ -87,8 +124,8 @@ func TestStopIsHeard(t *testing.T) {
 func TestAWindowThatIsWorkedInStaysHere(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
-		steps                  []string
-		elsewhere, over, along bool
+		steps                                  []string
+		elsewhere, over, stopped, early, along bool
 	}{
 		"in the same app":         {steps: []string{`press 2`}},
 		"in another":              {steps: []string{`press 2`}, elsewhere: true, along: true},
@@ -96,6 +133,9 @@ func TestAWindowThatIsWorkedInStaysHere(t *testing.T) {
 		"before the first step":   {},
 		"where the work went":     {steps: []string{`open "Board"`}},
 		"where the work was once": {steps: []string{`open "Board"`}, elsewhere: true, along: true},
+		"once it was stopped":     {steps: []string{`press 2`}, stopped: true, along: true},
+		// And that step came before it was known whose it is, on another stream.
+		"while a first step waits for a yes": {steps: []string{`menu "Message > Send"`}, early: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -113,14 +153,26 @@ func TestAWindowThatIsWorkedInStaysHere(t *testing.T) {
 						time.Sleep(10 * time.Second)
 					}
 				})
-				s := New(b, mac, on, &person{}, nil, &minds{})
+				b.deaf = c.stopped
+				sam := &person{}
+				s := New(b, mac, on, sam, nil, &minds{})
 				s.Allow(true)
+				ctx, quit := context.WithCancel(t.Context())
+				heard := func() {}
+				if c.early {
+					b.slow["Open Priya's mail"] = 2 * time.Second
+					sam.answers = append(sam.answers, after(10*time.Second, act.Answer{Yes: true}))
+					heard = later(0, func() { _ = s.Listen(ctx) })
+					synctest.Wait()
+				}
 				wait := later(5*time.Second, func() {
 					switch front, _ := on.Front(t.Context()); {
 					case c.elsewhere && front == app.App:
 						on.Switch(&mail.Program)
 					case c.elsewhere:
 						on.Switch(app)
+					case c.stopped: // and its run takes a while to end
+						_ = s.Stop(t.Context())
 					}
 					if err := s.tells(t.Context(), "Coder, what does this say?", true); err != nil {
 						t.Error(err)
@@ -130,6 +182,11 @@ func TestAWindowThatIsWorkedInStaysHere(t *testing.T) {
 					t.Fatal(err)
 				}
 				wait()
+				quit()
+				heard()
+				if c.early && len(sam.asked) != 1 {
+					t.Errorf("asked %q, want one question, open as they spoke", sam.asked)
+				}
 				if got := b.said[1].Computer; got == nil || (got.Screen != "") != c.along {
 					t.Errorf("the brain gets %+v with the words, want a window: %v", got, c.along)
 				}

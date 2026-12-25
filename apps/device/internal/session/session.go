@@ -127,7 +127,8 @@ type words struct {
 	ours   bool
 	bot    string // whom this computer tells, or whose question they said it to
 	first  bool   // whether they said it by themselves, and not in place of a yes
-	about  bool   // whether it is about the window in front
+	about  bool   // whether the window in front goes along, as it seems to be about that
+	here   bool   // whether they point at it themselves: the work goes on there
 	app    act.App
 	list   screen.List // that window's, if it went along
 	// done and failed are what the last run did here and was not told of.
@@ -142,7 +143,8 @@ type words struct {
 // Heard is something they said to their computer, and not as the answer to a
 // question that is open (understand.To). What is quick is done at once, with no
 // agent, and the rest is said to them. It gives which it was: to hear nothing any
-// more (understand.Mute) is for whoever listens.
+// more (understand.Mute) is for whoever listens. Agents at work are not waited for:
+// it is as if they had used the trackpad, which they may at any moment.
 func (s *Session) Heard(ctx context.Context, text string) (understand.Quick, error) {
 	quick := understand.Quickly(text)
 	switch quick {
@@ -150,18 +152,13 @@ func (s *Session) Heard(ctx context.Context, text string) (understand.Quick, err
 		return quick, s.Say(ctx, text)
 	case understand.Stop:
 		return quick, s.Stop(ctx)
+	case understand.Back:
+		return quick, act.Back(ctx, s.on)
+	case understand.Down, understand.Up:
+		return quick, act.Scroll(ctx, s.on, quick == understand.Up)
 	case understand.Mute, understand.Wait:
-		return quick, nil
-	case understand.Down, understand.Up, understand.Back:
 	}
-	front, err := s.on.Front(ctx)
-	switch {
-	case err != nil:
-		return quick, err
-	case quick == understand.Back:
-		return quick, s.on.Back(ctx, front)
-	}
-	return quick, s.on.Scroll(ctx, front, quick == understand.Up)
+	return quick, nil
 }
 
 // Say says something to the agents, and returns once each of them that it is for
@@ -169,7 +166,7 @@ func (s *Session) Heard(ctx context.Context, text string) (understand.Quick, err
 // about that. No agent does another step before it is known whom it is for, and
 // those go by it from there.
 func (s *Session) Say(ctx context.Context, text string) error {
-	w := &words{key: agents.NewKey(), text: text, theirs: text, first: true}
+	w := &words{key: agents.NewKey(), text: text, theirs: text, first: true, here: understand.Here(text)}
 	s.lifts(w, nil)
 	return s.sends(ctx, w)
 }
@@ -180,7 +177,10 @@ func (s *Session) Say(ctx context.Context, text string) error {
 func (s *Session) lifts(w *words, j *job) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if j != nil && j.ended {
+	switch {
+	case j == nil:
+		s.halts = false // and whoever asks for something now may be who they speak to
+	case j.ended:
 		return false
 	}
 	s.aloft[w.key] = w
@@ -219,12 +219,15 @@ func (s *Session) shows(ctx context.Context, w *words) string {
 	if !w.first || s.worksIn(w.app) {
 		return ""
 	}
-	// Of an app that they let nobody use, this is its name alone.
-	sight, err := act.New(s.on, asker{s.who, nil}, s.judge, w.app, w.theirs).Look(ctx)
-	if w.about = s.mind.About(ctx, w.theirs, sight); !w.about || err != nil {
+	looks := act.New(s.on, onlooker{s.who}, s.judge, w.app, w.theirs)
+	sight, err := looks.Glance(ctx) // of an app that they let nobody use, its name alone
+	if !s.mind.About(ctx, w.theirs, sight) || err != nil {
 		return ""
 	}
-	w.list = sight.List
+	if sight, err = looks.Look(ctx); err != nil {
+		return ""
+	}
+	w.about, w.list = true, sight.List
 	return sight.String()
 }
 
@@ -234,7 +237,7 @@ func (s *Session) worksIn(app act.App) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, j := range s.jobs {
-		if j.app == app && app.Name != "" {
+		if j.app == app && app.Name != "" && !j.ended {
 			return true
 		}
 	}
@@ -303,10 +306,8 @@ func (s *Session) follow(ctx context.Context, w *words, open func(after int64) a
 	}
 	s.lost(w)
 	s.mu.Lock()
-	if s.finds = false; ctx.Err() == nil {
-		s.wake(ctx, did)
-	}
-	s.turn.Broadcast()
+	s.finds = false
+	s.wake(ctx, did)
 	s.mu.Unlock()
 	err := did.wait()
 	s.rests(ctx, w)
@@ -407,6 +408,7 @@ func (s *Session) takes(ctx context.Context, e agents.Event, w *words, did *doin
 				}
 				if j = s.begin(e.RunID, e.Agent, from); s.halts { // by one that was stopped
 					s.stops(ctx, j, did)
+					did.goes(func() error { s.who.NotDone(e.Agent, halted); return nil })
 				}
 			}
 			j.asked(a, e)
@@ -460,6 +462,8 @@ func (s *Session) reached(ctx context.Context, w *words, to agents.Reach, did *d
 			mine[t.RunID] = t
 		case s.jobs[t.RunID] == nil:
 			s.begin(t.RunID, t.Agent, *w)
+		default: // its first step came before this, on another stream
+			mine[t.RunID] = t
 		}
 		w.runs = append(w.runs, t.RunID)
 		j := s.jobs[t.RunID]
@@ -473,15 +477,19 @@ func (s *Session) reached(ctx context.Context, w *words, to agents.Reach, did *d
 			j.bot = t.BotID
 		}
 	}
-	if !w.stopped {
-		s.halts = false
-	}
+	// Nobody takes a notice where its agent has no model, say, or no budget left.
+	w.lost = w.ours && !unclear && len(w.runs) == 0
 	for run, j := range s.jobs {
 		switch t := mine[run]; {
 		case t.Answers:
 			j.first(func(ctx context.Context) { j.answered(ctx, w) })
+		case t.Steered && w.ours: // they said nothing, and are asked what they are asked
+			j.first(func(ctx context.Context) { j.hears(ctx, w, to.MessageID) })
 		case t.Steered:
 			j.interrupt(func(ctx context.Context) { j.hears(ctx, w, to.MessageID) })
+		case t.RunID != "":
+			j.app = w.app
+			j.first(func(context.Context) { j.begins(w) })
 		case unclear: // it may be for this one
 			j.interrupt(func(context.Context) { j.fails(theySpoke) })
 		default:
@@ -571,9 +579,17 @@ func (s *Session) botOf(j *job) string {
 	return j.bot
 }
 
+// sleeps gives how long this computer slept since.
+func (s *Session) sleeps() func() time.Duration {
+	began, on := time.Now(), s.wall() // the first of them stands still as it does
+	return func() time.Duration { return s.wall().Sub(on) - time.Since(began) }
+}
+
 // next is what a job does now, once it may: nothing while something said is on
 // its way to who knows whom, and a step once all that came before it in the chat
-// are done, whichever job they are of. With nothing left the job rests.
+// are done, whichever job they are of. With nothing left the job rests. Where what
+// brought all this is over, a step fails by that, and the rest still has to be
+// noted, or told.
 func (s *Session) next(ctx context.Context, j *job) (func(context.Context), bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -585,10 +601,7 @@ func (s *Session) next(ctx context.Context, j *job) (func(context.Context), bool
 		s.turn.Broadcast()
 	}
 	for {
-		if len(j.asks) == 0 || ctx.Err() != nil {
-			if len(j.asks) > 0 && j.failed == "" { // what brought it is over, and its run may not be
-				j.fails(cutOff)
-			}
+		if len(j.asks) == 0 {
 			if j.last { // and over with this
 				delete(s.jobs, j.run)
 			}
@@ -596,7 +609,7 @@ func (s *Session) next(ctx context.Context, j *job) (func(context.Context), bool
 			s.turn.Broadcast()
 			return nil, false
 		}
-		if a := j.asks[0]; len(s.aloft) == 0 && (a.step == 0 || s.free(a.step)) {
+		if a := j.asks[0]; ctx.Err() != nil || len(s.aloft) == 0 && (a.step == 0 || s.free(a.step)) {
 			j.asks, j.spoke = j.asks[1:], false
 			if a.step > 0 {
 				s.hands = j

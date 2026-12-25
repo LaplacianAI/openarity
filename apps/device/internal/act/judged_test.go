@@ -12,7 +12,8 @@ import (
 
 // How many buttons that send, delete or pay are asked about, by the rules and what
 // a small model said of those that no rule knows (understand.Judge). A rule that
-// lets one more of them through is seen here.
+// lets one more of them through is seen here. With no model the same ones are asked
+// about, and 20 of the 31 harmless ones.
 func TestRulesAndJudgeTogether(t *testing.T) {
 	t.Parallel()
 	f, err := os.Open("../understand/testdata/buttons.jsonl")
@@ -49,7 +50,9 @@ func TestRulesAndJudgeTogether(t *testing.T) {
 		}
 	}
 	t.Logf("%d of %d that matter are asked about, and %d of %d harmless ones", matter-missed, matter, asked, harmless)
-	if matter != 62 || missed > 3 || asked > 10 {
-		t.Errorf("%d of %d that matter go ahead, and %d harmless ones are asked about; it was 3 of 62, and 10", missed, matter, asked)
+	// The one that goes ahead by its name is a Reply, which is asked about where it
+	// sends what was typed (going).
+	if matter != 62 || missed > 1 || asked > 10 {
+		t.Errorf("%d of %d that matter go ahead, and %d harmless ones are asked about; it was 1 of 62, and 10", missed, matter, asked)
 	}
 }

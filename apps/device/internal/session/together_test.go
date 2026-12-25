@@ -822,10 +822,25 @@ func TestWordsThatAreLostStopWhatGoesOn(t *testing.T) {
 }
 
 // What they say may be about another window than the one an agent works in. It goes
-// on there, by a list of that window alone.
+// on there where they point at it themselves, by a list of that window alone. That it
+// seems to be about that window is a guess, which may be wrong: the window goes along,
+// and the work stays where it is.
 func TestTheWorkGoesWhereTheirWordsAre(t *testing.T) {
 	t.Parallel()
-	for name, about := range map[string]bool{"about the window": true, "about nothing on the screen": false} {
+	for name, c := range map[string]struct {
+		said    string
+		guess   bool
+		keepOut []string // the app they are in is not allowed yet
+		app     string   // where the work goes on
+		numbers bool     // whether those of its window still hold
+		window  bool     // whether theirs goes along
+	}{
+		"they point at it":            {"and here", true, nil, "Board", false, true},
+		"though nobody guesses it":    {"and here", false, nil, "Board", false, false},
+		"in an app they did not let":  {"and here", true, []string{"Board"}, "Board", false, false},
+		"it seems to be about that":   {"what about the invoice", true, nil, "Mail", false, true},
+		"about nothing on the screen": {"what about the invoice", false, nil, "Mail", true, false},
+	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
@@ -836,19 +851,19 @@ func TestTheWorkGoesWhereTheirWordsAre(t *testing.T) {
 					r.awaits()
 					r.does(`press 1`)
 					got := r.told(t)
-					if about && (!strings.Contains(got.Problem, "there is no item 1 on the list") || !strings.Contains(*got.Screen, "App: Board")) {
-						t.Errorf("the agent is told %+v, want that its number is of another window, and the one in front", got)
+					if c.numbers != (got.Problem == "") || !c.numbers && !strings.Contains(got.Problem, "there is no item 1 on the list") {
+						t.Errorf("the agent is told %+v, want that its number holds: %v", got, c.numbers)
 					}
-					if !about && (got.Problem != "" || !strings.Contains(*got.Screen, "App: Mail")) {
-						t.Errorf("the agent is told %+v, want its step, and its own window", got)
+					if got.Screen == nil || !strings.Contains(*got.Screen, "App: "+c.app+".") {
+						t.Errorf("the agent is told %+v, want the window of %s", got, c.app)
 					}
 				})
 				b.steers()
-				s := New(b, mac, on, &person{}, nil, &minds{})
+				s := New(b, mac, on, &person{keepOut: c.keepOut}, nil, &minds{})
 				s.Allow(true)
 				wait := later(5*time.Second, func() {
 					on.Switch(app)
-					if err := s.tells(t.Context(), "and here", about); err != nil {
+					if err := s.tells(t.Context(), c.said, c.guess); err != nil {
 						t.Error(err)
 					}
 				})
@@ -856,8 +871,8 @@ func TestTheWorkGoesWhereTheirWordsAre(t *testing.T) {
 					t.Fatal(err)
 				}
 				wait()
-				if got := b.said[1].Computer.Screen; (got != "") != about {
-					t.Errorf("the brain gets %q with the words, want a window: %v", got, about)
+				if got := b.said[1].Computer.Screen; (got != "") != c.window {
+					t.Errorf("the brain gets %q with the words, want a window: %v", got, c.window)
 				}
 			})
 		})

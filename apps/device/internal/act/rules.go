@@ -51,6 +51,9 @@ var (
 	plainly = regexp.MustCompile(`(?i)^(?:(?:new|open|show|hide|view|zoom|copy|cut|paste|find|select|go|as|sort|group|(?:enter|exit) full ?screen|minimi[sz]e|back|forward|reload|undo|redo|bold|italic|underline|next|previous|expand|collapse|clean up|get info|duplicate tab)\b|print ?(?:…|\.\.\.))`)
 	// harmless are whole names of buttons that are as plain.
 	harmless = regexp.MustCompile(`(?i)^(?:back|reply|reply all|cancel|close|not now|no,? thanks|later|skip|dismiss|inbox|sent|drafts|outbox|starred|all mail|search|next|previous|menu|more|\d|add|equals|percent)$`)
+	// vague are whole names that say nothing of what the button does. What stands
+	// around it does, so they are asked, and no model is: it may be a payment.
+	vague = regexp.MustCompile(`(?i)^(?:ok|okay|yes|sure|agree|i agree|got it|continue|proceed|done|finish|finished|complete|go|start|next step|apply)(?: now)?$`)
 	// dated is when something was, as a list has it beside what it is.
 	dated = regexp.MustCompile(`(?i)^(?:(?:today|yesterday|tomorrow|(?:mon|tue|tues|wed|wednes|thu|thur|thurs|fri|sat|satur|sun)(?:day)?)(?:,? at| |$))?(?: ?\d{1,2}[:.]\d{2}(?: ?[ap]\.?m\.?)?)?$|^\d{1,2}[/.-]\d{1,2}(?:[/.-]\d{2,4})?$|^\d{1,2} (?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*(?: \d{4})?$|^(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]* \d{1,2}$|^\d{1,3} ?(?:m|min|minutes?|h|hours?|d|days?|w|weeks?)(?: ago)?$`)
 	// carries puts what was copied somewhere, which may be private.
@@ -200,6 +203,8 @@ func pressing(t screen.Item, said string) rule {
 		return ask
 	case t.Kind != screen.Button, harmless.MatchString(name), few && plainly.MatchString(t.Label()):
 		return free
+	case vague.MatchString(name):
+		return ask
 	}
 	return unsure
 }
@@ -515,12 +520,19 @@ func private(v screen.View) bool { return hidden.MatchString(v.Title()) }
 
 var denying = regexp.MustCompile(`(?i)^(?:no|nope|not|don.?t|do not|never|stop|cancel|wait|abort|later|skip|decline|deny|reject)\b`)
 
+// leaves is a no, whatever a button is called: "forget it" at “Forget This Network”,
+// "leave it" at “Leave group”. "Forget this network" is none.
+var leaves = regexp.MustCompile(`(?i)\b(?:forget|leave|drop)(?: about)? (?:it|that|this|them)(?:$|[^\pL\pN' ]| (?:please|now|then|alone|be)\b)`)
+
 const yesses = `yes|yeah|yep|yup|ok|okay|sure|sure thing|alright|all right|go ahead|go for it|do it|do that|please do|of course|correct|that.?s right|that.?s fine|fine|you can|you may|absolutely|definitely|go on`
 
 // Yes is whether what the person said is a yes to a button and nothing more:
 // one of the usual words, or the button's name. "Open the Downloads folder" is
 // no yes to a button called Open, and "yes, but make it Saturday" is a change.
 func Yes(said, button string) bool {
+	if leaves.MatchString(words.Fold(said)) {
+		return false
+	}
 	ways := yesses
 	// "No", "Stop" and "Cancel" are no yes to a button of that name.
 	if name := words.Plain(button); name != "" && !denying.MatchString(name) {

@@ -28,28 +28,37 @@ const (
 // quick is how each of them is said. In English first, and nothing more than that
 // may be said with it: "stop the recording" and "scroll down to the total" are for
 // an agent.
-var quick = map[Quick]*regexp.Regexp{
-	Stop: saying(`(?:stop|cancel|abort|halt)(?: (?:it|that|this|everything|all of it))?|never ?mind|forget (?:it|that|about it)`),
-	Mute: saying(`mute(?: yourself| the mic(?:rophone)?)?|stop listening|go to sleep|hang up|(?:good)?bye(?: bye)?`),
-	Down: saying(`(?:scroll|page) down` + howFar),
-	Up:   saying(`(?:scroll|page) up` + howFar),
-	Back: saying(`(?:go|take me) back(?: one)?`),
+var quick = []struct {
+	is   Quick
+	said *regexp.Regexp
+}{
+	{Stop, saying(`(?:stop|cancel|abort|halt)(?: (?:it|that|this|everything|all of it))?|never ?mind|forget (?:it|that|about it)`)},
+	{Mute, saying(`mute(?: yourself| the mic(?:rophone)?)?|stop listening|go to sleep|hang up|(?:good)?bye(?: bye)?`)},
+	{Down, saying(`(?:scroll|page) down` + howFar)},
+	{Up, saying(`(?:scroll|page) up` + howFar)},
+	{Back, saying(`(?:go|take me) back(?: one)?`)},
 }
 
-const howFar = `(?: (?:a )?(?:bit|little|little bit|more|further|again))*`
+const (
+	howFar = `(?: (?:a )?(?:bit|little|lot|little bit|some|more|further|again))*`
+	// first is what people say before such a thing, and apart what stands between.
+	first = `(?:please|hey|oh|ok|okay|no|now|just|well|wait|hold on|hang on|um+|uh+|can you|could you|would you|will you)`
+	apart = `[ ,.!…-]+`
+)
 
 // saying is one of some ways to say a thing, with what people say around it and
-// nothing else.
+// nothing else. Who is in a hurry says it more than once: "stop, no, stop!"
 func saying(ways string) *regexp.Regexp {
-	return regexp.MustCompile(`(?i)^(?:(?:please|hey|ok|okay|no|now|just|well|um+|uh+|can you|could you|would you|will you)[ ,.!]+)*(?:` + ways + `)(?:[ ,.!]+(?:please|now|for me|thanks|thank you))*$`)
+	once := `(?:` + first + apart + `)*(?:` + ways + `)`
+	return regexp.MustCompile(`(?i)^` + once + `(?:` + apart + once + `)*(?:` + apart + `(?:please|now|for me|thanks|thank you))*$`)
 }
 
 // Quickly is the quick thing that was said, or None.
 func Quickly(said string) Quick {
 	said = words.Plain(said)
-	for q, ways := range quick {
-		if ways.MatchString(said) {
-			return q
+	for _, q := range quick {
+		if q.said.MatchString(said) {
+			return q.is
 		}
 	}
 	return None
@@ -57,7 +66,7 @@ func Quickly(said string) Quick {
 
 var (
 	// noes are what is a no to a question and nothing more.
-	noes = saying(`no|nope|nah|no (?:thanks|thank you|way)|not (?:now|yet|that|this)|(?:do not|don.?t)(?: (?:do (?:it|that)|send(?: (?:it|that))?|press (?:it|that)|delete (?:it|that)))?(?: yet)?|cancel(?: (?:it|that))?|never ?mind|forget (?:it|that)|leave it`)
+	noes = saying(`no|nope|nah|no (?:thanks|thank you|way)|not (?:now|yet|that|this)|(?:do not|don.?t)(?: (?:do (?:it|that)|send(?: (?:it|that))?|press (?:it|that)|delete (?:it|that)))?(?: yet)?|cancel(?: (?:it|that))?|never ?mind|(?:forget|leave|drop)(?: about)? (?:it|that)`)
 	// waits are what gives them time for one.
 	waits = saying(`wait|hold on|hang on|(?:(?:wait|give me|hold on|hang on)[ ,]+)?(?:a|one) (?:moment|minute|min|second|sec)|let me (?:see|look|check|think|read(?: (?:it|that))?)`)
 )
@@ -67,11 +76,12 @@ var (
 // Saturday" is no no. What is quick is no answer, and the question stands: that is
 // to be done as ever (session.Heard), and to Wait is nothing to do. "Cancel" is a
 // no here, and "stop" is for all that goes on.
+//
+// A yes is looked for last, as the name of the button is one: "cancel it" and "go
+// back" are none, whatever the button is called.
 func To(q act.Question, said string) (act.Answer, Quick) {
 	plain := words.Plain(said)
 	switch {
-	case act.Yes(said, q.Yes):
-		return act.Answer{Yes: true, Of: q}, None
 	case noes.MatchString(plain):
 		return act.Answer{Of: q}, None
 	case waits.MatchString(plain):
@@ -79,6 +89,9 @@ func To(q act.Question, said string) (act.Answer, Quick) {
 	}
 	if now := Quickly(said); now != None {
 		return act.Answer{}, now
+	}
+	if act.Yes(said, q.Yes) {
+		return act.Answer{Yes: true, Of: q}, None
 	}
 	return act.Answer{Said: strings.TrimSpace(said), Of: q}, None
 }

@@ -46,6 +46,7 @@ apps/device/
       ask.go       the question written from that; agree, the one way something is done after a yes
       write.go     type, add, Return; what of a text is the person's own
       places.go    another app, a web address
+      themselves.go what they have done to the app in front by a word of their own: scroll, back
       pretend/     a computer that is not there, with a mail app: what thinks is tried on it whole. Only tests import it
     understand/  what the app makes by itself of something said, while they still talk
       rules.go     what is quick, and done with no agent: stop, mute, scroll, back; what they say to a question
@@ -120,8 +121,14 @@ compiler, and `depguard` refuses the import.
 - **What the person said goes ahead; what only the screen or an agent came up
   with waits for their yes,** as does all that sends, deletes or pays, whoever
   thought of it. An app they did not name comes up once they let agents use it.
-  Every rule about it is in `act/rules.go` and nowhere else. A judge (the small
-  model) may add a question, never take one away.
+  Every rule about it is in `act/rules.go` and nowhere else. Of a button that no
+  rule knows a judge (the small model) says whether to ask. With none, or one that
+  cannot tell, they are asked.
+- **A button whose name says nothing is asked about** ("OK", "Continue", "Yes"),
+  with what stands around it, and no judge is: it may be a payment.
+- **A yes is looked for last.** The name of a button is a yes to it, but not where it
+  says something else already: "forget it" at “Forget This Network” is a no
+  (`TestTheNameOfAButtonIsNotAlwaysAYes`).
 - **A name is matched whole where a match lets something through, and loosely
   where it only asks more.** "Message #search" is a box to write in, "Sure,
   delete it" deletes, and "github.zip" is not what someone means by GitHub
@@ -147,16 +154,21 @@ compiler, and `depguard` refuses the import.
   was said with it: "stop the recording" is for an agent. At a question (`To`) it is
   no answer: "stop" ends all of it, "scroll down" scrolls and the question stands,
   "hold on" leaves them time, and "cancel" is a no.
-- **The small model helps and decides nothing that matters.** It never picks who
-  answers. When it is wrong a window goes along for nothing, or an agent looks a
-  second later; when it is away the rules do. Of a button it can only add a
-  question, and one in a script it was not tried in is always asked about.
+- **The small model helps, and no rule gives way to it.** It never picks who answers.
+  When it is wrong a window goes along for nothing, or an agent looks a second later,
+  and work that goes on stays where it is: that follows only what they point at
+  themselves ("this", "here"; `understand.Here`). When it is away the rules do. Of a
+  button that no rule knows it halves the needless questions. One in a script it was
+  not tried in is always asked about, and one it says nothing of.
 - **What it is told keeps its order** (`understand.Facts`): the same words in
   another order made 48 right of 55. Before another model, or another way to ask
   one, measure it: `TestTheModelItself` runs the real one.
 - **An engine ends with the app, however that ends.** It is started with this
   program as its guard (`local.Guard`), which sees the app go. So whatever starts
   an engine has a command for that.
+- **An engine listens on a socket that only this person may open,** and on no port.
+  Another program could take that first, and say of every button that it is harmless.
+- **What is sent to a model elsewhere goes over https,** and follows no redirect.
 - **One chat, however many streams.** Each begins after what was heard so far on
   any of them, and what has a higher number than all before is new. So a step is
   done once and in order, whatever the network does (`TestTwoStreamsAreOneChat`).
@@ -240,7 +252,7 @@ The conventions of the other Go apps hold here too: `apps/brain/AGENTS.md`,
 make          # list targets
 make check    # everything CI runs; needs nothing running
 make systems  # build the shared part for every system
-DEVICE_TEST_ENGINE="llama-server -m qev-0.8b-Q8_0.gguf --port {port}" go test ./internal/local -run TestTheModelItself -v   # the real small model
+DEVICE_TEST_ENGINE="llama-server -m qev-0.8b-Q8_0.gguf --host {socket}" go test ./internal/local -run TestTheModelItself -v   # the real small model
 go test ./internal/act/ -run TestAWholeJob -v   # a mail answered on the pretend computer
 make fmt      # apply gofumpt and fix import order
 ```

@@ -60,7 +60,7 @@ func (m *model) Ask(ctx context.Context, state Facts, q Question) (map[string]fl
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
-	return map[string]float64{inWindow: m.likely, "the team's agents": 1 - m.likely, yes: m.likely}, m.err
+	return map[string]float64{inWindow: m.likely, "the team's agents": 1 - m.likely, Yes: m.likely, No: 1 - m.likely}, m.err
 }
 
 // How well it is told, as it was measured. A change that makes it worse is seen
@@ -176,9 +176,20 @@ func TestWhatPointsAtTheWindow(t *testing.T) {
 		"the second one": true, "open the other": true, "what is that error": true, "what is that about": false,
 		"um can you click Buy": true, "please, reply yes": true, "I'd like to undo": true, "the agent should reply": false,
 		"read the last paragraph": true, "all rows": true, "what did the team do": false, "": false,
+		"Mark said he'd be late": false, "mark it as read": true, "mark all as read": true, "next week is Sam free": false, "next slide": true,
+		"play some jazz": false, "play the third song": true, "what did we say about this last week": false, "answer Priya": false, "answer him": true,
 	} {
 		if got := Points(said); got != want {
 			t.Errorf("%q: %v, want %v", said, got, want)
+		}
+	}
+	// And whether they do so with a word for it, by which work goes on there.
+	for said, want := range map[string]bool{
+		"and here": true, "reply to this one": true, "what is on my screen": true, "the thing in front of me": true, "what is this for this week": true,
+		"reply that Friday works": false, "open the second one": false, "that mail": false, "the last paragraph": false, "on this day last week": true, "this week": false,
+	} {
+		if got := Here(said); got != want {
+			t.Errorf("%q points there: %v, want %v", said, got, want)
 		}
 	}
 }

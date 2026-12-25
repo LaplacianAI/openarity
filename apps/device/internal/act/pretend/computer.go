@@ -118,7 +118,10 @@ func (c *Computer) program(ctx context.Context, app act.App) (*Program, error) {
 func (c *Computer) Front(ctx context.Context) (act.App, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.front.App, ctx.Err()
+	if err := ctx.Err(); err != nil {
+		return act.App{}, err
+	}
+	return c.front.App, nil
 }
 
 func (c *Computer) Read(ctx context.Context, app act.App) (screen.View, error) {

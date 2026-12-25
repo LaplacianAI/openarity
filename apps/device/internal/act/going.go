@@ -237,8 +237,11 @@ func (g going) notes() string {
 			}
 		}
 	}
-	if more := whens - whensMost; more > 0 {
-		out += fmt.Sprintf(" It says %d more of when it goes.", more)
+	switch more := whens - whensMost; {
+	case more == 1:
+		out += " It says one more thing about when it goes."
+	case more > 1:
+		out += fmt.Sprintf(" It says %d more things about when it goes.", more)
 	}
 	if g.does.someone && (g.does.always || len(g.boxes) > 0) && len(g.to) == 0 {
 		out += " I cannot see who gets it."

@@ -218,25 +218,31 @@ func TestWhatWasWrittenBeforeSaysNothingOfThisOne(t *testing.T) {
 // of it is kept with it.
 func TestAQuestionSaysOnlySoOftenWhenItGoes(t *testing.T) {
 	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		app, _, _ := compose(func() []screen.Item {
-			var around []screen.Item
-			for _, day := range []string{"Monday", "Tuesday", "Wednesday", "Thursday"} {
-				around = append(around, item(0, screen.Button, "Send on "+day))
+	for want, days := range map[string][]string{
+		"It says one more thing about when it goes. ": {"Monday", "Tuesday", "Wednesday", "Thursday"},
+		"It says 2 more things about when it goes. ":  {"Monday", "Tuesday", "Wednesday", "Thursday", "Friday"},
+		"The window says “Send on Wednesday”. ":       {"Monday", "Tuesday", "Wednesday"},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			app, _, _ := compose(func() []screen.Item {
+				var around []screen.Item
+				for _, day := range days {
+					around = append(around, item(0, screen.Button, "Send on "+day))
+				}
+				return letter("lee@example.com", around...)
+			})
+			who := &person{answers: []func(act.Question, <-chan act.Question) act.Answer{func(q act.Question, ch <-chan act.Question) act.Answer {
+				if n := strings.Count(q.Text, "The window says"); n != 3 || len(q.Set) != len(days) || !strings.Contains(q.Text, want+"Send it") {
+					t.Errorf("%q says it %d times, and %q is kept; want three, then %q, and all %d", q.Text, n, q.Set, want, len(days))
+				}
+				return no(q, ch)
+			}}}
+			run(t, pretend.New(app), who, nil, app.App, "tell Lee", `type "Message" "Hi"`, `press "Send"`)
+			if len(who.asked) != 1 {
+				t.Errorf("asked %q, want one question", who.asked)
 			}
-			return letter("lee@example.com", around...)
 		})
-		who := &person{answers: []func(act.Question, <-chan act.Question) act.Answer{func(q act.Question, ch <-chan act.Question) act.Answer {
-			if n := strings.Count(q.Text, "The window says"); n != 3 || len(q.Set) != 4 || !strings.Contains(q.Text, "It says 1 more of when it goes.") {
-				t.Errorf("%q says it %d times, and %q is kept; want three, that there is one more, and all four", q.Text, n, q.Set)
-			}
-			return no(q, ch)
-		}}}
-		run(t, pretend.New(app), who, nil, app.App, "tell Lee", `type "Message" "Hi"`, `press "Send"`)
-		if len(who.asked) != 1 {
-			t.Errorf("asked %q, want one question", who.asked)
-		}
-	})
+	}
 }
 
 // The last look is at who gets it and at what is ticked as well, at the press

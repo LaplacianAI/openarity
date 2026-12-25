@@ -119,9 +119,9 @@ func (j *judge) Risky(_ context.Context, _ act.App, button string) (bool, error)
 	return j.risky, j.err
 }
 
-// The rules come first. The judge is asked about what they do not know, and
-// can only add a question; when it cannot be reached, the person is asked.
-func TestTheJudgeOnlyAddsQuestions(t *testing.T) {
+// The rules come first. The judge is asked about what they do not know. When it
+// cannot be reached, the person is.
+func TestAJudgeIsAskedWhatNoRuleKnows(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
 		button string

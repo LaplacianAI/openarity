@@ -50,7 +50,8 @@ type Answer struct {
 }
 
 // Judge is asked about a button no rule knows: whether pressing it sends,
-// deletes or pays. It can only add a question, never take one away.
+// deletes or pays. With no judge, or one that cannot tell, the person is asked. What
+// a rule asks about is asked whatever a judge says.
 type Judge interface {
 	Risky(ctx context.Context, app App, button string) (bool, error)
 }
