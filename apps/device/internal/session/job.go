@@ -34,7 +34,8 @@ const (
 	noLeave   = "They do not let agents use this computer."
 	noAnswer  = "They did not answer, so that was not done."
 	asleep    = "This computer was asleep or offline, so your steps were not done."
-	cutOff    = "This computer broke your steps off, so not all of them were done."
+	cutOff    = "Your steps were interrupted on this computer, so not all of them were done."
+	halted    = "They stopped all that went on at this computer, and said nothing since."
 )
 
 // What this computer writes in the chat, where it stands as said by its person. So
@@ -78,7 +79,8 @@ type job struct {
 	unread []string
 }
 
-// ask is one thing for a job to do. A step has its number in the chat.
+// ask is one thing for a job to do. A step has its number in the chat. The others
+// change nothing at the computer.
 type ask struct {
 	step int64
 	do   func(ctx context.Context)
@@ -130,11 +132,8 @@ func (j *job) asked(a agents.Asked, e agents.Event) {
 	if a.Do == "" {
 		return
 	}
-	heard, on := time.Now(), j.s.wall() // the first of them stands still as the computer sleeps
-	j.give(ask{step: e.Seq, do: func(ctx context.Context) {
-		slept := j.s.wall().Sub(on) - time.Since(heard)
-		j.step(ctx, a.Do, e.Late+slept > lateMost)
-	}})
+	slept := j.s.sleeps()
+	j.give(ask{step: e.Seq, do: func(ctx context.Context) { j.step(ctx, a.Do, e.Late+slept() > lateMost) }})
 }
 
 // work does what is asked of the job until nothing is left.
@@ -184,7 +183,7 @@ func (j *job) waits() ([]string, agents.Still) {
 func (j *job) worker(ctx context.Context) *act.Worker {
 	if j.w == nil {
 		if j.from.app.Name == "" {
-			j.from.app, _ = j.s.on.Front(ctx)
+			j.from.app, _ = j.s.on.Front(context.WithoutCancel(ctx)) // for what is done later as well
 		}
 		j.w = act.New(j.s.on, asker{j.s.who, j}, j.s.judge, j.from.app, j.from.theirs)
 	}
@@ -249,6 +248,10 @@ func (j *job) hears(ctx context.Context, w *words, message string) {
 	}
 	j.unread = append(j.unread, message)
 }
+
+// begins is that the run began with what they said. That is known only now, as its
+// first step came before that, and waited.
+func (j *job) begins(w *words) { j.from, j.list = *w, w.list }
 
 // answered is that what they said answers what the run asked, and stops nothing:
 // it has read it.
@@ -322,9 +325,15 @@ func (j *job) over(ctx context.Context) {
 	}
 }
 
+// onlooker is the person where a window is only looked at, in an app that they let
+// agents use, and nothing is done.
+type onlooker struct{ Person }
+
+func (o onlooker) MayUse(_ context.Context, app act.App) (bool, error) { return o.Uses(app), nil }
+func (onlooker) Still(context.Context) error                           { return act.Held(noLeave) }
+
 // asker is the person, as a job asks them: for as long as its agent waits, and
-// until something takes the question back. With no job a window is only looked at,
-// in an app that they let agents use.
+// until something takes the question back.
 type asker struct {
 	Person
 	j *job
@@ -342,17 +351,21 @@ func (a asker) Ask(ctx context.Context, q act.Question, changed <-chan act.Quest
 }
 
 // Still is where all that came before a step is seen at the last moment. While
-// something they say is on its way it waits: that may be a "no, wait".
+// something they say is on its way it waits: that may be a "no, wait". Its agent
+// gives up on a computer that falls asleep over that, whatever they said yes to.
 func (a asker) Still(ctx context.Context) error {
 	s := a.j.s
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	slept := s.sleeps()
 	for len(s.aloft) > 0 && ctx.Err() == nil {
 		s.turn.Wait()
 	}
 	switch {
 	case ctx.Err() != nil:
 		return act.Held(cutOff)
+	case slept() > lateMost:
+		return act.Held(asleep)
 	case a.j.spoke:
 		return act.Held(theySpoke)
 	case !s.leave:
@@ -362,9 +375,6 @@ func (a asker) Still(ctx context.Context) error {
 }
 
 func (a asker) MayUse(ctx context.Context, app act.App) (may bool, err error) {
-	if a.j == nil {
-		return a.Uses(app), nil
-	}
 	err = a.j.asking(ctx, func(ctx context.Context) error {
 		may, err = a.Person.MayUse(ctx, app)
 		return err

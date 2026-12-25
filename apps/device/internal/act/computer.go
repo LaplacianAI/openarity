@@ -94,3 +94,8 @@ var (
 type Held string
 
 func (h Held) Error() string { return string(h) }
+
+func isHeld(err error) bool {
+	var h Held
+	return errors.As(err, &h)
+}

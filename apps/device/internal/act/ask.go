@@ -173,7 +173,7 @@ func (w *Worker) agree(ctx context.Context, d deed) error {
 		if errors.Is(err, ErrChanged) {
 			continue
 		}
-		if held := Held(""); errors.As(err, &held) {
+		if isHeld(err) {
 			return err
 		}
 		w.did(d.what + g.went(got, d) + got.unseen())

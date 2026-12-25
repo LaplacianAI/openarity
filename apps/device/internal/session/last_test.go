@@ -3,6 +3,8 @@ package session
 import (
 	"context"
 	"errors"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -72,6 +74,125 @@ type calm struct{}
 
 func (calm) Risky(context.Context, act.App, string) (bool, error) { return false, nil }
 
+// A yes may wait for words that are on their way as the lid is closed. As it opens
+// their agent has long given up, and the words do not matter any more.
+func TestAYesDoesNotOutliveTheNight(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		sam := &person{answers: []func(context.Context, act.Question) act.Answer{after(2*time.Second, act.Answer{Yes: true})}}
+		s, b, mail, _ := atWork(t, sam, func(r *run) {
+			if r.id == "run1" {
+				r.does(answersPriya("Friday works.")...)
+				if got := r.told(t); got.Problem != asleep {
+					t.Errorf("the agent is told %+v, want that the computer was asleep", got)
+				}
+			}
+		})
+		var slept atomic.Int64
+		s.wall = func() time.Time { return time.Now().Add(time.Duration(slept.Load())) }
+		wait := later(time.Second, func() {
+			b.mu.Lock()
+			b.trip = 4 * time.Second // they say yes at 2, and it gets there at 5
+			b.mu.Unlock()
+			if err := s.Say(t.Context(), "Coder, what is the time?", false); err != nil {
+				t.Error(err)
+			}
+		})
+		night := later(4*time.Second, func() { slept.Store(int64(8 * time.Hour)) })
+		if err := s.Say(t.Context(), "Tell Priya Friday works", true); err != nil {
+			t.Fatal(err)
+		}
+		wait()
+		night()
+		unsent(t, mail)
+	})
+}
+
+// A notice may reach another run of its agent, which is asking them something. They
+// said nothing, so the question stands, and their yes counts. That run is told with
+// its next look.
+func TestANoticeTakesNoQuestionBack(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		sam := &person{answers: []func(context.Context, act.Question) act.Answer{after(15*time.Second, act.Answer{Yes: true})}}
+		s, b, mail, _ := atWork(t, sam, func(r *run) {
+			if r.id == "run1" {
+				r.does(`press "No such thing"`)
+				time.Sleep(10 * time.Second)
+				return
+			}
+			r.does(answersPriya("Friday works.")...)
+			if got := r.told(t); !strings.Contains(got.Problem, "“No such thing” is not on the screen") || len(got.Done) != 4 {
+				t.Errorf("the agent is told %+v, want its four steps, and what the other did not do", got)
+			}
+		})
+		b.to = func(w agents.Words) []agents.Taken {
+			return []agents.Taken{{Agent: "Max", RunID: map[string]string{"first": "run1", "second": "run2", notDone: "run2"}[w.Text], Steered: w.Text == notDone}}
+		}
+		wait := later(3*time.Second, func() {
+			if err := s.Say(t.Context(), "second", true); err != nil {
+				t.Error(err)
+			}
+		})
+		if err := s.Say(t.Context(), "first", true); err != nil {
+			t.Fatal(err)
+		}
+		wait()
+		if len(mail.Sent) != 1 || len(sam.asked) != 1 {
+			t.Errorf("sent %+v after the questions %q, want one of each", mail.Sent, sam.asked)
+		}
+	})
+}
+
+// An agent may have no model any more, or no budget, as this computer tells it
+// something. Then they are told, and once. Where the brain had it before, as after a
+// lost connection, its agent has it.
+func TestANoticeThatNobodyTakes(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		to   agents.Taken
+		told []string
+	}{
+		"no model":      {agents.Taken{Agent: "Max", Unanswered: "the team has no model set"}, []string{"Max: “No such thing” is not on the screen, or not as it was: look again"}},
+		"had it before": {agents.Taken{Agent: "Max"}, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				sam := &person{}
+				s, b, _, _ := atWork(t, sam, func(r *run) { r.does(`press "No such thing"`) })
+				b.to = func(w agents.Words) []agents.Taken {
+					if w.Notice {
+						return []agents.Taken{c.to}
+					}
+					return []agents.Taken{{Agent: "Max", RunID: "run1"}}
+				}
+				if err := s.Say(t.Context(), "Press it", true); err != nil {
+					t.Fatal(err)
+				}
+				equal(t, "they are told", sam.untold, c.told)
+			})
+		})
+	}
+}
+
+// Leave that is given again holds for what they say then.
+func TestLeaveMayBeGivenAgain(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		on := pretend.New(board("Board", "one"))
+		b := newBrain(func(r *run) { r.does(`press "one"`) })
+		s := New(b, mac, on, &person{}, nil)
+		s.Allow(true)
+		s.Allow(false)
+		s.Allow(true)
+		if err := s.Say(t.Context(), "Press it", true); err != nil {
+			t.Fatal(err)
+		}
+		equal(t, "pressed", pressed(on), []string{"one"})
+	})
+}
+
 // A step that nobody is asked about waits for its button. What comes meanwhile
 // counts for it all the same.
 func TestAStepThatWaitsIsNotDoneAfterAll(t *testing.T) {
@@ -134,6 +255,24 @@ func TestAStepOfWhatIsOverIsNotDone(t *testing.T) {
 	s.lifts(&words{key: "k"}, nil)
 	if err := still(ctx); !errors.Is(err, act.Held(cutOff)) {
 		t.Errorf("a step of what is over is held by %v, want that it was broken off", err)
+	}
+	// And where a window is only looked at nothing is ever done.
+	if err := (onlooker{s.who}).Still(t.Context()); err == nil {
+		t.Error("something may be done where a window is only looked at")
+	}
+}
+
+// What they say while an app is not known to be in front is not lost with the
+// stream: the work is where they were.
+func TestTheWorkIsWhereTheyWere(t *testing.T) {
+	t.Parallel()
+	s := New(newBrain(nil), mac, pretend.New(board("Board", "one")), &person{}, nil)
+	ctx, quit := context.WithCancel(t.Context())
+	quit()
+	j := s.begin("run1", "Max", words{})
+	j.hears(ctx, &words{theirs: "wait"}, "m1")
+	if got := j.worker(t.Context()).App().Name; got != "Board" {
+		t.Errorf("the work is in %q, want the app they were in", got)
 	}
 }
 
@@ -260,6 +399,70 @@ func TestWhatIsGivenUpIsNotForgotten(t *testing.T) {
 				}
 				end()
 				heard()
+			})
+		})
+	}
+}
+
+// A run may be over as what brought its steps is given up. Nobody can tell its agent
+// any more what was not done, so they are told, and once.
+func TestWhatIsGivenUpAtTheEndIsTold(t *testing.T) {
+	t.Parallel()
+	missing := "“No such thing” is not on the screen, or not as it was: look again"
+	for name, c := range map[string]struct {
+		steps       []string
+		words, quit time.Duration // as other words are on their way for a while, and as it is given up
+		why         string
+		done        []string
+	}{
+		"as its step waits":       {[]string{`press 1`}, 0, time.Second, cutOff, nil},
+		"in the middle of it":     {[]string{`press "No such thing"`}, time.Minute, time.Second, cutOff, nil},
+		"as it is about to say":   {[]string{`press "No such thing"`}, 2 * time.Second, 4 * time.Second, missing, nil},
+		"with one more to do":     {[]string{`press "No such thing"`, `press 1`}, 2 * time.Second, 4 * time.Second, missing, nil},
+		"after it was said":       {[]string{`press "No such thing"`}, time.Minute, 30 * time.Second, "", nil},
+		"as nothing is left over": {[]string{`press "Dana Kim"`}, 500 * time.Millisecond, 3 * time.Second, "", []string{"Dana Kim, Lunch?, 11:10"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				sam := &person{}
+				s, b, _, on := atWork(t, sam, func(r *run) {
+					switch r.text {
+					case "Press it":
+						r.does(c.steps...)
+					case notDone:
+						r.told(t)
+					}
+				})
+				b.lag[""] = time.Hour // it knows where the chat is, and brings nothing
+				listening, end := context.WithCancel(t.Context())
+				heard := later(0, func() { _ = s.Listen(listening) })
+				synctest.Wait()
+				ctx, quit := context.WithCancel(t.Context())
+				speak := func(text string, trip time.Duration, ctx context.Context) error {
+					b.mu.Lock()
+					b.trip = trip
+					b.mu.Unlock()
+					return s.Say(ctx, text, false)
+				}
+				others := later(c.words, func() { _ = speak("Coder, what is the time?", 5*time.Second, t.Context()) })
+				time.Sleep(100 * time.Millisecond)
+				given := later(c.quit, quit)
+				_ = speak("Press it", 0, ctx)
+				given()
+				others()
+				time.Sleep(10 * time.Second)
+				want := []string{"Max: " + c.why}
+				if c.why == "" {
+					want = nil // its agent was, or there is nothing to tell
+				}
+				equal(t, "they are told", sam.untold, want)
+				equal(t, "pressed", pressed(on), c.done)
+				end()
+				heard()
+				if len(s.jobs) != 0 {
+					t.Errorf("%d jobs are left", len(s.jobs))
+				}
 			})
 		})
 	}
@@ -393,7 +596,8 @@ func TestNothingGoesOnAfterAStop(t *testing.T) {
 				}
 			})
 			b.deaf = true
-			s := New(b, mac, on, &person{}, nil)
+			sam := &person{}
+			s := New(b, mac, on, sam, nil)
 			s.Allow(true)
 			ctx, quit := context.WithCancel(t.Context())
 			heard := later(0, func() { _ = s.Listen(ctx) })
@@ -406,6 +610,9 @@ func TestNothingGoesOnAfterAStop(t *testing.T) {
 			time.Sleep(5 * time.Second)
 			equal(t, "pressed", pressed(on), nil)
 			equal(t, "asked to stop", b.stopped(), []string{"run1", "handed"})
+			sam.mu.Lock()
+			equal(t, "they are told", sam.untold, []string{": " + halted})
+			sam.mu.Unlock()
 			if err := s.Say(t.Context(), "Press the second", false); err != nil {
 				t.Fatal(err)
 			}
@@ -472,6 +679,40 @@ func TestNothingGoesOnAfterAStop(t *testing.T) {
 			equal(t, "pressed", pressed(on), nil)
 			equal(t, "asked to stop", stops, []string{"old"})
 		})
+	})
+}
+
+// What they say after a stop begins anew at once. The first step of that may come on
+// another stream, before it is known who has their words. It is done all the same,
+// by what they said.
+func TestAStepMayComeBeforeItIsKnownWhoseItIs(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		mail, app, sam := inbox(), browser(), &person{}
+		b := newBrain(func(r *run) {
+			r.does(`web "https://linear.app"`)
+			r.told(t)
+		})
+		b.slow["Go to linear.app"] = 2 * time.Second
+		on := pretend.New(&mail.Program, app)
+		s := New(b, mac, on, sam, nil)
+		s.Allow(true)
+		ctx, quit := context.WithCancel(t.Context())
+		heard := later(0, func() { _ = s.Listen(ctx) })
+		synctest.Wait()
+		if err := s.Stop(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Say(t.Context(), "Go to linear.app", false); err != nil {
+			t.Fatal(err)
+		}
+		equal(t, "asked to stop", b.stopped(), nil)
+		equal(t, "asked", sam.asked, nil) // they named the site
+		if did := on.Did(); len(did) != 1 || !strings.Contains(did[0], "linear.app") {
+			t.Errorf("did %q, want the site opened", did)
+		}
+		quit()
+		heard()
 	})
 }
 

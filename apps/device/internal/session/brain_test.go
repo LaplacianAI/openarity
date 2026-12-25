@@ -105,7 +105,10 @@ func reads(news <-chan struct{}) {
 
 func (b *brain) Say(ctx context.Context, w agents.Words, after int64) agents.Heard {
 	return func(yield func(agents.Event, error) bool) {
-		time.Sleep(b.trip)
+		b.mu.Lock()
+		trip := b.trip
+		b.mu.Unlock()
+		time.Sleep(trip)
 		if ctx.Err() != nil {
 			yield(agents.Event{}, ctx.Err())
 			return
