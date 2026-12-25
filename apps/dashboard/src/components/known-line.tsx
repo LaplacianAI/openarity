@@ -42,23 +42,22 @@ export function Line({
     void qc.invalidateQueries({ queryKey: peopleKey(teamId) });
     void qc.invalidateQueries({ queryKey: knownKey(teamId) });
   };
+  // The answer may come once another line is being written, which goes on.
+  const stop = () => {
+    if (doing === "forget") onDoing(null);
+  };
   const forget = useMutation({
     mutationFn: () => (mine ? deleteKnownOfMe(teamId, line.id) : dropKnown(teamId, line.id)),
     onSuccess: () => {
-      // Only what asked first is being done here: another line may be being written.
-      if (asks) onDoing(null);
-      if (mine) {
-        read();
-        return;
-      }
-      onForgotten(true);
-      void qc.invalidateQueries({ queryKey: peopleKey(teamId) });
+      stop();
+      if (!mine) onForgotten(true);
+      read();
     },
     onError: (e) => {
       // Changed, or forgotten, by someone else since it was read.
       if (!(e instanceof ApiError) || (e.status !== 404 && e.status !== 409)) return;
       forget.reset();
-      if (asks) onDoing(null);
+      stop();
       read();
       toast.info("That line has changed or gone since. This is what agents know now.");
     },

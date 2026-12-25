@@ -233,9 +233,17 @@ describe("what agents know of someone", () => {
   });
 
   it("forgets a line where it stands, with a way back", async () => {
+    let now = lines;
     const seen = open(ALL, {
-      "DELETE /teams/{id}/memories/{mid}": { status: 204 },
-      "POST /teams/{id}/memories/{mid}/restore": { body: {} },
+      "GET /teams/{id}/memories": () => ({ body: { items: now } }),
+      "DELETE /teams/{id}/memories/{mid}": () => {
+        now = lines.slice(1);
+        return { status: 204 };
+      },
+      "POST /teams/{id}/memories/{mid}/restore": () => {
+        now = lines;
+        return { body: {} };
+      },
     });
     const sheet = await about("Raj");
     const forget = { name: "Forget: Approves payouts" };
@@ -251,7 +259,14 @@ describe("what agents know of someone", () => {
   });
 
   it("asks before forgetting a line that ended, which has no way back", async () => {
-    const seen = open(ALL, { "DELETE /teams/{id}/memories/{mid}": { status: 204 } });
+    let now = lines;
+    const seen = open(ALL, {
+      "GET /teams/{id}/memories": () => ({ body: { items: now } }),
+      "DELETE /teams/{id}/memories/{mid}": () => {
+        now = lines.slice(0, 2);
+        return { status: 204 };
+      },
+    });
     const sheet = await about("Raj");
     await userEvent.click(await within(sheet).findByRole("button", { name: "Forget: Away" }));
     expect(sent(seen, "DELETE")).toHaveLength(0);
@@ -331,6 +346,53 @@ describe("what agents know of someone", () => {
     expect(within(sheet).getByText("Approves payouts")).toBeInTheDocument();
   });
 
+  it("shows a line again that someone else brought back", async () => {
+    let now = lines;
+    open(ALL, {
+      "GET /teams/{id}/memories": () => ({ body: { items: now } }),
+      "DELETE /teams/{id}/memories/{mid}": () => {
+        now = lines.slice(1);
+        return { status: 204 };
+      },
+      "PATCH /teams/{id}/memories/{mid}": () => {
+        now = lines;
+        return { body: {} };
+      },
+    });
+    const sheet = await about("Raj");
+    await userEvent.click(
+      await within(sheet).findByRole("button", { name: "Forget: Approves payouts" }),
+    );
+    await within(sheet).findByRole("button", { name: "Undo" });
+    // Restored elsewhere, and the list read again for a change to another line.
+    await userEvent.click(within(sheet).getByRole("button", { name: "Edit: One message a day" }));
+    await userEvent.type(within(sheet).getByRole("textbox"), ", two");
+    await userEvent.click(within(sheet).getByRole("button", { name: "Save" }));
+    expect(await within(sheet).findByText("Approves payouts")).toBeInTheDocument();
+    expect(within(sheet).queryByText(/Forgotten/)).toBeNull();
+  });
+
+  it("keeps what is being written when a line asked about is forgotten late", async () => {
+    let go = () => {};
+    let now = lines;
+    open(ALL, {
+      "GET /teams/{id}/memories": () => ({ body: { items: now } }),
+      "DELETE /teams/{id}/memories/{mid}": async () => {
+        await new Promise<void>((done) => (go = done));
+        now = lines.slice(0, 2);
+        return { status: 204 };
+      },
+    });
+    const sheet = await about("Raj");
+    await userEvent.click(await within(sheet).findByRole("button", { name: "Forget: Away" }));
+    await userEvent.click(within(sheet).getByRole("button", { name: "Forget" }));
+    await userEvent.click(within(sheet).getByRole("button", { name: "Edit: Approves payouts" }));
+    await userEvent.type(within(sheet).getByRole("textbox"), " daily");
+    go();
+    expect(await within(sheet).findByText("Forgotten.")).toBeInTheDocument();
+    expect(within(sheet).getByRole("textbox")).toHaveValue("Approves payouts daily");
+  });
+
   it("does not show a line forgotten before when opened again", async () => {
     let answer: () => Promise<void> = async () => {};
     let reads = 0;
@@ -338,8 +400,9 @@ describe("what agents know of someone", () => {
       "DELETE /teams/{id}/memories/{mid}": { status: 204 },
       "GET /teams/{id}/memories": async () => {
         reads += 1;
-        if (reads > 1) await answer();
-        return { body: { items: reads > 1 ? lines.slice(1) : lines } };
+        const items = reads > 1 ? lines.slice(1) : lines;
+        await answer();
+        return { body: { items } };
       },
     });
     let sheet = await about("Raj");
@@ -347,12 +410,13 @@ describe("what agents know of someone", () => {
       await within(sheet).findByRole("button", { name: "Forget: Approves payouts" }),
     );
     await within(sheet).findByRole("button", { name: "Undo" });
+    await waitFor(() => expect(reads).toBe(2));
     let go = () => {};
     answer = () => new Promise((done) => (go = done));
     await userEvent.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     sheet = await about("Raj");
-    await waitFor(() => expect(reads).toBe(2));
+    await waitFor(() => expect(reads).toBe(3));
     expect(within(sheet).queryByText("Approves payouts")).toBeNull();
     go();
     expect(await within(sheet).findByText("One message a day")).toBeInTheDocument();

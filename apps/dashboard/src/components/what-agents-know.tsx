@@ -33,8 +33,8 @@ export type Whom = { personId: string; name: string } | "me";
 /** What the reader is doing in the sheet, one thing at a time. */
 type Doing = { what: "add" } | { what: "edit" | "forget"; line: string } | null;
 
-/** A line forgotten in the sheet, and whether it was brought back since. */
-type Kept = { line: KnownLine; back: boolean };
+/** A line forgotten in the sheet, when, and whether it was brought back in it since. */
+type Kept = { line: KnownLine; back: boolean; at: number };
 
 export function WhatAgentsKnow({
   teamId,
@@ -184,13 +184,12 @@ function Lines({
   onDoing: (d: Doing) => void;
 }) {
   // Lines forgotten here stay where they were, each with its way back, though
-  // another change has the list read again without them.
-  // One brought back stays too, until the list has it again.
+  // another change has the list read again without them. One the list has again
+  // was brought back, here or by someone else, and is a line like any other.
   const [kept, setKept] = useState<Kept[]>([]);
   const listed = new Set(lines.data?.pages.flatMap((p) => p.items.map((l) => l.id)));
-  if (kept.some((k) => k.back && listed.has(k.line.id))) {
-    setKept(kept.filter((k) => !k.back || !listed.has(k.line.id)));
-  }
+  const again = (k: Kept) => listed.has(k.line.id) && (k.back || lines.dataUpdatedAt > k.at);
+  if (kept.some(again)) setKept(kept.filter((k) => !again(k)));
   return (
     <Settled
       query={lines}
@@ -229,7 +228,7 @@ function Lines({
                     onForgotten={(is) =>
                       setKept((was) => [
                         ...was.filter((k) => k.line.id !== line.id),
-                        { line, back: !is },
+                        { line, back: !is, at: Date.now() },
                       ])
                     }
                     doing={doing && "line" in doing && doing.line === line.id ? doing.what : null}
