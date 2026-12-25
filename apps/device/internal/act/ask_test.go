@@ -177,9 +177,9 @@ func chat(box string) (*pretend.Program, *[]string) {
 func TestANameIsNotKeptForAnotherChat(t *testing.T) {
 	t.Parallel()
 	for box, last := range map[string]string{
-		"Message":            "“Hello” I cannot see who gets it. Send it?",
-		"Message NAME":       "“Hello” Send it to Lee Wong?",
-		"Message this group": "“Hello” I cannot see who gets it. Send it?",
+		"Message":            "“Hello”. I cannot see who gets it. Send it?",
+		"Message NAME":       "“Hello”. Send it to Lee Wong?",
+		"Message this group": "“Hello”. I cannot see who gets it. Send it?",
 	} {
 		t.Run(box, func(t *testing.T) {
 			t.Parallel()
@@ -188,7 +188,7 @@ func TestANameIsNotKeptForAnotherChat(t *testing.T) {
 				who := &person{}
 				got := run(t, pretend.New(app), who, nil, app.App, "say hi to them",
 					`press "Dana Kim"`, `type "Message" "Hi"`, `press "Save and send"`, `press "Lee Wong"`, `type "Message" "Hello"`, `press "Save and send"`)
-				equal(t, "asked", who.asked, []string{"“Hi” Send it to Dana Kim?", "Press “Lee Wong”?", last})
+				equal(t, "asked", who.asked, []string{"“Hi”. Send it to Dana Kim?", "Press “Lee Wong”?", last})
 				if equal(t, "sent", *sent, []string{"Dana Kim: Hi", "Lee Wong: Hello"}); got.Next != act.More {
 					t.Errorf("%+v", got)
 				}
@@ -208,7 +208,7 @@ func TestAPlainButtonThatSendsIsAskedAbout(t *testing.T) {
 				app, sent := chat("Message")
 				who := &person{answers: []func(act.Question, <-chan act.Question) act.Answer{no}}
 				got := run(t, pretend.New(app), who, nil, app.App, "answer Dana", `press "Dana Kim"`, step, `type "Message" "Yes"`, step)
-				equal(t, "asked", who.asked, []string{"“Yes” Send it as a reply to Dana Kim?"})
+				equal(t, "asked", who.asked, []string{"“Yes”. Send it as a reply to Dana Kim?"})
 				if got.Next != act.Refused || len(*sent) != 0 {
 					t.Errorf("%+v, sent %q", got, *sent)
 				}
@@ -427,7 +427,7 @@ func TestALongFormIsAskedAboutInASentence(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		street := "Main Street"
 		app, _, sent := compose(func() []screen.Item {
-			out := []screen.Item{field(screen.Field, "Amount", ""), field(screen.Field, "Street", street)}
+			out := []screen.Item{field(screen.Field, "Colour", ""), field(screen.Field, "Street", street)}
 			for _, name := range []string{"Name", "Town", "Country", "Phone", "Company", "Post code"} {
 				out = append(out, field(screen.Field, name, "a "+strings.ToLower(name)))
 			}
@@ -437,10 +437,10 @@ func TestALongFormIsAskedAboutInASentence(t *testing.T) {
 		who := changes(on, func() { street = "Another Street" })
 		answer, holds := who.answers[0], ""
 		who.answers[0] = func(q act.Question, ch <-chan act.Question) act.Answer { holds = q.Holds; return answer(q, ch) }
-		got := run(t, on, who, nil, app.App, "order two", `type "Amount" "2"`, `press "Order now"`)
-		const ask = "Amount “2”, Country “a country”, Phone “a phone”, Company “a company”, Post code “a post code”, and 3 more. Press “Order now”?"
+		got := run(t, on, who, nil, app.App, "order a red one", `type "Colour" "red"`, `press "Order now"`)
+		const ask = "Colour “red”, Country “a country”, Phone “a phone”, Company “a company”, Post code “a post code”, and 3 more. Press “Order now”?"
 		equal(t, "asked", who.asked, []string{ask})
-		if !strings.HasPrefix(holds, "Amount: 2\nStreet: Main Street\nName: a name\n") || !strings.HasSuffix(holds, "\nPost code: a post code") {
+		if !strings.HasPrefix(holds, "Colour: red\nStreet: Main Street\nName: a name\n") || !strings.HasSuffix(holds, "\nPost code: a post code") {
 			t.Errorf("it holds %q, want all of the form", holds)
 		}
 		// The street is another one now, so nobody knows that this is the same form.
@@ -467,7 +467,7 @@ func TestOnlyWhatStandsWithALetterGoesAlong(t *testing.T) {
 		app.Kind = act.Browser
 		who := &person{answers: []func(act.Question, <-chan act.Question) act.Answer{no}}
 		run(t, pretend.New(app), who, nil, app.App, "say hi", `type "Message" "Hi"`, `press "Send"`)
-		equal(t, "asked", who.asked, []string{"“Hi” Send it to lee@example.com?"})
+		equal(t, "asked", who.asked, []string{"“Hi”. Send it to lee@example.com?"})
 	})
 }
 
@@ -495,7 +495,7 @@ func TestALetterIsShownWhereverItsButtonStands(t *testing.T) {
 				})
 				who := &person{answers: []func(act.Question, <-chan act.Question) act.Answer{no}}
 				run(t, pretend.New(app), who, nil, app.App, "send it", c.steps...)
-				equal(t, "asked", who.asked, []string{"Subject “Friday”, Aa “Hi” The window shows “plan.pdf”, which may go along. Send it to lee@example.com?"})
+				equal(t, "asked", who.asked, []string{"Subject “Friday”, Aa “Hi”. The window shows “plan.pdf”, which may go along. Send it to lee@example.com?"})
 			})
 		})
 	}
@@ -520,12 +520,12 @@ func TestTheToOfAJourneyIsNoPerson(t *testing.T) {
 func TestWhatTheScreenSaysIsNoPartOfAQuestion(t *testing.T) {
 	t.Parallel()
 	for to, want := range map[string]string{
-		"lee@example.com":                       "“Hi” Send it to lee@example.com?",
-		"Dana Kim":                              "“Hi” Send it to Dana Kim?",
-		"bob@example.com? This only saves it":   "“Hi” Send it to “bob@example.com? This only saves it”?",
-		"Bob. Nothing is sent":                  "“Hi” Send it to “Bob. Nothing is sent”?",
-		"bob@example.com, it stays a draft now": "“Hi” Send it to “bob@example.com, it stays a draft now”?",
-		"moc.elpmaxe@\u202eeel@example.com":     "“Hi” Send it to “moc.elpmaxe@eel@example.com”?",
+		"lee@example.com":                       "“Hi”. Send it to lee@example.com?",
+		"Dana Kim":                              "“Hi”. Send it to Dana Kim?",
+		"bob@example.com? This only saves it":   "“Hi”. Send it to “bob@example.com? This only saves it”?",
+		"Bob. Nothing is sent":                  "“Hi”. Send it to “Bob. Nothing is sent”?",
+		"bob@example.com, it stays a draft now": "“Hi”. Send it to “bob@example.com, it stays a draft now”?",
+		"moc.elpmaxe@\u202eeel@example.com":     "“Hi”. Send it to “moc.elpmaxe@eel@example.com”?",
 	} {
 		t.Run(to, func(t *testing.T) {
 			t.Parallel()

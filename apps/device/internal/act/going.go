@@ -43,10 +43,12 @@ type box struct {
 	written bool
 }
 
-// setting is a thing of the window that says so, and in which words.
+// setting is a thing of the window that says so, and in which words. when is that
+// they say when it goes.
 type setting struct {
 	screen.Item
 	says string
+	when bool
 }
 
 // sends is whether it sends words that were written. A Reply opens a box for
@@ -139,8 +141,8 @@ const boxesMost = 5
 
 // said is the words that go along, for a sentence: the text alone where there
 // is one, and it is no subject, else each with the name of its box. Of too many it has those that were
-// written now, and how many more there are. Who is paid or invited is a part of
-// what a form holds.
+// written now or that matter, and how many more there are. Who is paid or invited
+// is a part of what a form holds.
 func (g going) said() string {
 	if len(g.boxes) == 1 && g.does != none && (message(g.boxes[0].Item) || !ofMail.MatchString(g.boxes[0].Label())) {
 		return screen.Quote(text(g.boxes[0].Item), wordsMost)
@@ -152,7 +154,7 @@ func (g going) said() string {
 	named := len(out)
 	more := len(g.boxes) - boxesMost
 	for _, b := range g.boxes {
-		if more > 0 && !b.written {
+		if more > 0 && !b.written && !matters.MatchString(b.Label()) {
 			more--
 			continue
 		}
@@ -225,8 +227,11 @@ func (g going) notes() string {
 		out += " The window shows " + strings.Join(names, ", ") + ", which may go along."
 	}
 	for _, s := range g.set {
-		if s.State == screen.On && opensUp.MatchString(s.Label()) {
+		switch {
+		case s.State == screen.On && opensUp.MatchString(s.Label()):
 			out += " " + quote(s.Label()) + " is on."
+		case s.when:
+			out += " The window says " + quote(s.says) + "."
 		}
 	}
 	if g.does.someone && (g.does.always || len(g.boxes) > 0) && len(g.to) == 0 {
@@ -252,7 +257,7 @@ func (w *Worker) getsIt(v screen.View, parts map[int]bool, g going) []recipient 
 			continue
 		}
 		fields = true
-		who := chips(v, i)
+		who, _ := chips(v, i)
 		if t.Value != "" {
 			who = append(who, t.Value)
 		}
@@ -285,7 +290,7 @@ func addressed(v screen.View, i int) bool {
 	if !v[i].Kind.TakesText() || !addressee.MatchString(v[i].Label()) {
 		return false
 	}
-	if anAddress.MatchString(v[i].Value) || len(chips(v, i)) > 0 {
+	if who, _ := chips(v, i); len(who) > 0 || anAddress.MatchString(v[i].Value) {
 		return true
 	}
 	for j, t := range v {
@@ -296,36 +301,40 @@ func addressed(v screen.View, i int) bool {
 	return false
 }
 
-// addressees are the fields of a window that say who gets it.
+// addressees are what says in a window who gets it: the fields, and those who
+// stand beside them.
 func addressees(v screen.View) []screen.Item {
 	var out []screen.Item
 	for i, t := range v {
 		if addressed(v, i) {
-			out = append(out, t)
+			_, beside := chips(v, i)
+			out = append(append(out, t), beside...)
 		}
 	}
 	return out
 }
 
 // chips are the addresses that stand right beside a field for them as things of
-// their own, as most mail programs show who was entered already: with a picture
-// perhaps, and a button that takes each out.
-func chips(v screen.View, field int) []string {
-	var out []string
+// their own, and those things: as most mail programs show who was entered
+// already, with a picture perhaps, and a button that takes each out.
+func chips(v screen.View, field int) (who []string, on []screen.Item) {
 	for _, step := range []int{-1, 1} {
 		for i := field + step; i > 0 && i < len(v) && !v[i].Kind.TakesText() && v.Part(i) == v.Part(field); i += step {
 			found := anAddress.FindAllString(v[i].Label()+" "+v[i].Value, -1)
 			if name := named(v[i].Label()); len(found) == 0 && v[i].Kind != screen.Image && (v[i].Kind != screen.Button || name != "" && !removes.MatchString(name)) {
 				break
 			}
-			for _, who := range found {
-				if !slices.Contains(out, who) {
-					out = append(out, who)
+			if len(found) > 0 {
+				on = append(on, v[i])
+			}
+			for _, one := range found {
+				if !slices.Contains(who, one) {
+					who = append(who, one)
 				}
 			}
 		}
 	}
-	return out
+	return who, on
 }
 
 // holds are the kinds whose name speaks for all that is in them.
@@ -368,33 +377,52 @@ func settings(v screen.View, parts map[int]bool, at int, to string) []setting {
 		if i == at || !parts[v.Part(i)] || t.Kind.TakesText() || holds[t.Kind] || t.Of != "" && (at < 0 || t.Of != v[at].Of) {
 			continue
 		}
-		says, chosen := t.Label(), t.Kind.Usable() && t.Value != "" && t.Value != t.Label()
-		if chosen {
-			says += ": " + t.Value
+		s, named := setting{Item: t, says: t.Label()}, false
+		if t.Value != "" && t.Value != s.says {
+			s.says += ": " + t.Value
 		}
-		if i > 0 && v[i-1].Kind == screen.Text && strings.HasSuffix(v[i-1].Says(), ":") {
-			says = v[i-1].Says() + " " + says // "Send at:", beside it
+		if i > 0 && v[i-1].Kind == screen.Text { // "From" or "Send at:", beside it
+			before := strings.TrimRight(v[i-1].Says(), ": ")
+			if named = setsHow.MatchString(before); named || before != v[i-1].Says() {
+				s.says = before + ": " + s.says
+			}
 		}
-		whose := anAddress.FindString(says)
+		s.when = s.tellsWhen()
 		switch {
 		case t.State == screen.On:
-			says += ": on"
+			s.says += ": on"
 		case t.State == screen.Off:
-			says += ": off"
-		case chosen, whose != "" && !strings.Contains(to, whose),
-			aTime.MatchString(says) && (later.MatchString(says) || t.Kind == screen.Button && onlyWhen(says)):
+			s.says += ": off"
+		case named, s.when, s.chosen(), s.tellsFrom(to):
 		default:
 			continue
 		}
-		out = append(out, setting{t, says})
+		out = append(out, s)
 	}
 	return out
 }
 
-// onlyWhen is whether a text is a day with a time of it and nothing else, as the
-// button is that shows what was chosen: "Thu, Dec 31, 9:00 AM".
-func onlyWhen(s string) bool {
-	return aDay.MatchString(s) && !strings.ContainsFunc(besideTime.ReplaceAllString(aDay.ReplaceAllString(s, ""), ""), unicode.IsLetter)
+// chosen is whether a button shows what was chosen in it, as a pop-up does. What
+// counts by itself was not: how many there are, or how long ago it was.
+func (s setting) chosen() bool {
+	return s.Kind == screen.Button && s.Value != "" && s.Value != s.Name && !aWhile.MatchString(s.Value) &&
+		(!aCount.MatchString(s.Value) || named(s.Label()) != "" && !badge.MatchString(s.Label()))
+}
+
+// tellsFrom is whether it says whom something is from: in words for it, or by the
+// address of someone who does not get it.
+func (s setting) tellsFrom(to string) bool {
+	whose := anAddress.FindString(s.says)
+	return fromWhom.MatchString(s.says) || whose != "" && !strings.Contains(to, whose)
+}
+
+// tellsWhen is whether it says when something goes: in words for it, or as a day
+// and nothing else, "Thu, Dec 31, 9:00 AM". A text with that alone needs the
+// time as well, and a button a date or a time: "Today" stands above every chat.
+func (s setting) tellsWhen() bool {
+	day, date, time := aDay.MatchString(s.says), aDate.MatchString(s.says), aTime.MatchString(s.says)
+	alone := day && !strings.ContainsFunc(besideTime.ReplaceAllString(aDay.ReplaceAllString(s.says, ""), ""), unicode.IsLetter)
+	return later.MatchString(s.says) && (day || time) || alone && (s.Kind == screen.Button && (date || time) || s.Kind == screen.Text && date && time)
 }
 
 // went is what is said of the words that went along with a deed. An item of a
@@ -409,7 +437,7 @@ func (g going) went(got brought, d deed) string {
 	}
 	s := ": " + g.said()
 	if got.changed && (d.byKeys() || d.it.Label() == head(d.it.Label())) {
-		s += " has gone out"
+		s += " " + cmp.Or(g.does.went, "has gone out")
 	} else {
 		s += " may have gone out"
 	}

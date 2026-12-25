@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/screen"
 )
@@ -74,18 +75,18 @@ func (w *Worker) question(ctx context.Context, v screen.View, d deed) Question {
 	}
 	switch {
 	case g.does != none && said != "":
-		q.Text = said + g.notes() + " " + g.does.says + g.toward() + "?"
+		q.Text = ended(said) + g.notes() + " " + g.does.says + g.toward() + "?"
 	case g.does.always && all != "":
-		q.Text = g.notes() + " Send" + g.toward() + ", with no message?"
+		q.Text = g.notes() + " " + strings.Replace(g.does.says, " it", "", 1) + g.toward() + ", with no message?"
 	case said != "" && d.byKeys():
-		q.Text = said + "." + g.notes() + " Press " + d.keys.String() + "?"
+		q.Text = ended(said) + g.notes() + " Press " + d.keys.String() + "?"
 	case said != "":
 		near := where(v, d.it)
 		if slices.ContainsFunc(g.boxes, func(b box) bool { return strings.Contains(near, screen.Quote(text(b.Item), besideMost)) }) ||
 			slices.ContainsFunc(g.files, func(f string) bool { return strings.Contains(near, screen.Quote(f, besideMost)) }) {
 			near = "" // it is in the question already
 		}
-		q.Text = said + "." + g.notes() + " Press " + called(d.it) + near + "?"
+		q.Text = ended(said) + g.notes() + " Press " + called(d.it) + near + "?"
 	case d.byKeys() && !d.inWindow():
 		q.Text, q.Yes = g.notes()+" Press "+d.keys.String()+" in "+w.app.Name+"?", "Press"
 	case d.byKeys() && looksUp(d.it) && text(d.it) != "":
@@ -111,6 +112,15 @@ func (w *Worker) question(ctx context.Context, v screen.View, d deed) Question {
 	}
 	q.Holds, q.To, q.about = screen.Seen(holds), screen.Seen(all), strings.Join(about, "\x00")
 	return q
+}
+
+// ended is a part of a question with a full stop, where what it quotes last has no
+// end of its own.
+func ended(s string) string {
+	if last, _ := utf8.DecodeLastRuneInString(strings.TrimRight(s, "”")); strings.ContainsRune(".!?…।。！？؟", last) {
+		return s
+	}
+	return s + "."
 }
 
 // lookingUp is the question before words that the person did not say are looked

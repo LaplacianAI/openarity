@@ -69,6 +69,33 @@ func TestAYesCountsForHowItIsSet(t *testing.T) {
 		"when it goes, in a text": {func(changed bool) []screen.Item {
 			return []screen.Item{item(0, screen.Text, either(changed, "Scheduled for 8:00", "Scheduled for 23:00"))}
 		}, []string{"Scheduled for 8:00", "Scheduled for 23:00"}},
+		"whom it is from, beside its name": {func(changed bool) []screen.Item {
+			return []screen.Item{item(0, screen.Text, "From"), item(0, screen.Text, either(changed, "Personal", "Company"))}
+		}, []string{"From: Personal", "From: Company"}},
+		"whom it is from, who gets it too": {func(changed bool) []screen.Item {
+			return []screen.Item{item(0, screen.Text, either(changed, "From: lee@example.com", "From: eve@example.com"))}
+		}, []string{"From: lee@example.com", "From: eve@example.com"}},
+		"who hears the answer": {func(changed bool) []screen.Item {
+			return []screen.Item{item(0, screen.Text, "Reply to"), item(0, screen.Text, either(changed, "Me", "The whole team"))}
+		}, []string{"Reply to: Me", "Reply to: The whole team"}},
+		"a choice with no name": {func(changed bool) []screen.Item {
+			return []screen.Item{shows("", either(changed, "Personal", "Company"))}
+		}, []string{"Personal", "Company"}},
+		"a number that was chosen": {func(changed bool) []screen.Item {
+			return []screen.Item{shows("Copies", either(changed, "10", "100"))}
+		}, []string{"Copies: 10", "Copies: 100"}},
+		"the day it goes": {func(changed bool) []screen.Item {
+			return []screen.Item{item(0, screen.Text, either(changed, "Scheduled for Dec 25", "Scheduled for Dec 31"))}
+		}, []string{"Scheduled for Dec 25", "Scheduled for Dec 31"}},
+		"the day it goes, on a button": {func(changed bool) []screen.Item {
+			return []screen.Item{item(0, screen.Button, either(changed, "Friday, Dec 25", "Thursday, Dec 31"))}
+		}, []string{"Friday, Dec 25", "Thursday, Dec 31"}},
+		"the weekday it goes": {func(changed bool) []screen.Item {
+			return []screen.Item{item(0, screen.Button, either(changed, "Send on Monday", "Send on Friday"))}
+		}, []string{"Send on Monday", "Send on Friday"}},
+		"a date that stands alone": {func(changed bool) []screen.Item {
+			return []screen.Item{item(0, screen.Text, either(changed, "Dec 25, 9:00", "Dec 31, 9:00"))}
+		}, []string{"Dec 25, 9:00", "Dec 31, 9:00"}},
 		"when it goes, beside its name": {func(changed bool) []screen.Item {
 			return []screen.Item{item(0, screen.Text, "Send at:"), item(0, screen.Text, either(changed, "Dec 25, 9:00", "Dec 31, 9:00"))}
 		}, []string{"Send at: Dec 25, 9:00", "Send at: Dec 31, 9:00"}},
@@ -81,6 +108,12 @@ func TestAYesCountsForHowItIsSet(t *testing.T) {
 			return []screen.Item{
 				item(0, screen.Text, either(changed, "Lee is online", "Lee is typing…")), item(0, screen.Text, either(changed, "Offer ends in 30s", "Offer ends in 29s")),
 				item(0, screen.Button, either(changed, "3 replies", "4 replies")), item(0, screen.Button, either(changed, "Kim, see you Friday, 10:20", "Kim, or tomorrow?, 10:21")),
+			}
+		}, nil},
+		"what counts on a button": {func(changed bool) []screen.Item {
+			return []screen.Item{
+				shows("👍", either(changed, "1", "2")), shows("Inbox", either(changed, "3", "4")), shows("Chats", either(changed, "3 new", "4 new")),
+				shows("Saved", either(changed, "2 min ago", "3 min ago")), item(0, screen.Button, either(changed, "Today", "Yesterday")),
 			}
 		}, nil},
 		"another row": {func(changed bool) []screen.Item {
@@ -138,6 +171,19 @@ func TestTheLastLookIsAtAllThatIsSet(t *testing.T) {
 		"what is ticked": {func(changed bool) []screen.Item {
 			return letter("lee@example.com", ticked(screen.Checkbox, "Everyone in the company", changed))
 		}, "“Here it is.” “Everyone in the company” is on. Send it to lee@example.com?"},
+		"who stands beside the field": {func(changed bool) []screen.Item {
+			chip := item(0, screen.Text, "lee@example.com")
+			if changed {
+				chip = item(0, screen.Text, "eve@example.com")
+			}
+			return append([]screen.Item{chip}, letter("")...)
+		}, "“Here it is.” Send it to eve@example.com?"},
+		"when it goes": {func(changed bool) []screen.Item {
+			if !changed {
+				return letter("lee@example.com")
+			}
+			return letter("lee@example.com", item(0, screen.Text, "Scheduled for 8:00"))
+		}, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -156,6 +202,10 @@ func TestTheLastLookIsAtAllThatIsSet(t *testing.T) {
 					return act.Answer{Yes: true, Of: q}
 				}, no}}
 				got := run(t, pretend.New(app), who, nil, app.App, "tell Lee", `type "Message" "Here it is."`, `press "Send"`)
+				if c.asked == "" { // what comes new in that moment is not seen, a known limit
+					equal(t, "asked", who.asked, []string{"“Here it is.” Send it to lee@example.com?"})
+					return
+				}
 				equal(t, "asked", who.asked, []string{"“Here it is.” Send it to lee@example.com?", c.asked})
 				if got.Next != act.Refused || *sent != 0 {
 					t.Errorf("%+v, sent %d times, want nothing sent", got, *sent)
@@ -203,7 +253,7 @@ func TestAFormIsAskedAboutWithWhoItIsForAndItsFiles(t *testing.T) {
 		"a long one": {[]screen.Item{
 			to("lee@example.com"), amount, field(screen.Field, "Name", "a"), field(screen.Field, "Street", "b"), field(screen.Field, "Town", "c"),
 			field(screen.Field, "Country", "d"), field(screen.Field, "Phone", "e"), field(screen.Field, "Company", "f"), item(0, screen.Button, "Pay"),
-		}, `press "Pay"`, "To lee@example.com, Street “b”, Town “c”, Country “d”, Phone “e”, Company “f”, and 2 more. Press “Pay”?", "lee@example.com"},
+		}, `press "Pay"`, "To lee@example.com, Amount “100”, Town “c”, Country “d”, Phone “e”, Company “f”, and 2 more. Press “Pay”?", "lee@example.com"},
 		"a file": {
 			[]screen.Item{field(screen.Field, "Name", "Sam Lee"), item(0, screen.Text, "cv.pdf"), item(0, screen.Button, "Apply now")},
 			`press "Apply now"`,
@@ -286,11 +336,11 @@ func TestAFileBesideALetterIsShownWhateverItIs(t *testing.T) {
 					}
 				})
 				run(t, on, who, nil, app.App, "tell Lee", `type "Message" "Hi"`, `press "Send"`)
-				want, times := []string{"“Hi” Send it to lee@example.com?"}, 1
+				want, times := []string{"“Hi”. Send it to lee@example.com?"}, 1
 				if c.files != nil {
 					want, times = nil, 0
 					for _, f := range c.files {
-						want = append(want, "“Hi” The window shows “"+f+"”, which may go along. Send it to lee@example.com?")
+						want = append(want, "“Hi”. The window shows “"+f+"”, which may go along. Send it to lee@example.com?")
 					}
 				}
 				equal(t, "asked", who.asked, want)
@@ -321,7 +371,7 @@ func TestEveryoneIsNamedPastTheButtonsThatTakeThemOut(t *testing.T) {
 				})
 				who := &person{answers: []func(act.Question, <-chan act.Question) act.Answer{no}}
 				run(t, pretend.New(app), who, nil, app.App, "tell them", `type "Message" "Hi"`, `press "Send"`)
-				equal(t, "asked", who.asked, []string{"“Hi” Send it to bob@example.com, alice@example.com?"})
+				equal(t, "asked", who.asked, []string{"“Hi”. Send it to bob@example.com, alice@example.com?"})
 			})
 		})
 	}
@@ -343,16 +393,24 @@ func TestAQuestionIsReadAsItIsMeant(t *testing.T) {
 		"a name that asks": {[]screen.Item{field(screen.Field, "OK. Nothing is paid", "100"), item(0, screen.Button, "Pay now")}, `press "Pay now"`, "“OK. Nothing is paid” “100”. Press “Pay now”?"},
 		"a subject alone": {
 			[]screen.Item{field(screen.Field, "To", "lee@example.com"), field(screen.Field, "Subject", "Friday"), field(screen.Document, "Message", ""), item(0, screen.Button, "Send")},
-			`press "Send"`, "Subject “Friday” Send it to lee@example.com?",
+			`press "Send"`, "Subject “Friday”. Send it to lee@example.com?",
 		},
 		"a copy alone": {
 			[]screen.Item{field(screen.Field, "To", ""), field(screen.Field, "Cc", "lee@example.com"), field(screen.Document, "Message", "Hi"), item(0, screen.Button, "Send")},
-			`press "Send"`, "“Hi” Send it, Cc lee@example.com?",
+			`press "Send"`, "“Hi”. Send it, Cc lee@example.com?",
+		},
+		"later": {
+			[]screen.Item{field(screen.Field, "To", "lee@example.com"), field(screen.Document, "Message", "Hi"), item(0, screen.Text, "Send at:"), item(0, screen.Text, "Dec 31, 9:00"), item(0, screen.Button, "Schedule send")},
+			`press "Schedule send"`, "“Hi”. The window says “Send at: Dec 31, 9:00”. Send it later to lee@example.com?",
+		},
+		"later, with no words": {
+			[]screen.Item{field(screen.Field, "To", "lee@example.com"), field(screen.Document, "Message", ""), item(0, screen.Button, "Schedule send")},
+			`press "Schedule send"`, "Send later to lee@example.com, with no message?",
 		},
 		"a password": {[]screen.Item{field(screen.Field, "Name", "Sam"), password, item(0, screen.Button, "Sign up")}, `press "Sign up"`, "Name “Sam”. Press “Sign up”?"},
 		"turned round": {
 			[]screen.Item{field(screen.Field, "To", "moc.elpmaxe@\u202eeel@example.com"), field(screen.Document, "Message", "\u202eHi"), item(0, screen.Button, "Send")},
-			`press "Send"`, "“Hi” Send it to “moc.elpmaxe@eel@example.com”?",
+			`press "Send"`, "“Hi”. Send it to “moc.elpmaxe@eel@example.com”?",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -383,10 +441,12 @@ func TestAnItemThatSpeaksOfSendingMayOnlyOpen(t *testing.T) {
 		did   string
 	}{
 		"a row":           {item(0, screen.Row, "Lee, send me the file, 10:20"), 0, "Pressed “Lee, send me the file, 10:20”"},
+		"a row, by day":   {item(0, screen.Row, "Lee, send me the file, 24/12"), 0, "Pressed “Lee, send me the file, 24/12”"},
 		"a button":        {item(0, screen.Button, "Lee, send me the file, 10:20"), 1, " may have gone out"},
 		"a dated command": {item(0, screen.Button, "Looks good, send it, today"), 1, " may have gone out"},
 		"with a weekday":  {item(0, screen.Button, "Lee, send me the file, Tue"), 1, " may have gone out"},
 		"Send":            {item(0, screen.Button, "Send"), 1, " has gone out"},
+		"Schedule send":   {item(0, screen.Button, "Schedule send"), 1, " is to go out later"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

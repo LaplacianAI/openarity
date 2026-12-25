@@ -331,7 +331,7 @@ func TestWhatIsLikelyTheSameIsUsedOnlyWhereNothingIsLost(t *testing.T) {
 		if got.Next != act.Failed || got.Text != "“Delete” is not on the screen, or not as it was: look again" || strings.TrimSpace(sent) != "Send Back" {
 			t.Errorf("%+v, pressed %q; want all but Delete done", got, sent)
 		}
-		equal(t, "asked", who.asked, []string{"“Yes” I cannot see who gets it. Send it?"})
+		equal(t, "asked", who.asked, []string{"“Yes”. I cannot see who gets it. Send it?"})
 	})
 }
 
@@ -687,7 +687,7 @@ func TestAFieldOfAnotherAppIsNotTheOneTypedIn(t *testing.T) {
 		if got.Next != act.More || sent != "Comment" {
 			t.Errorf("%+v, sent from %q; want it from Comment", got, sent)
 		}
-		equal(t, "asked", who.asked, []string{"Name “Ann”, Comment “Hi Dana” Post it as a comment?"})
+		equal(t, "asked", who.asked, []string{"Name “Ann”, Comment “Hi Dana”. Post it as a comment?"})
 	})
 }
 

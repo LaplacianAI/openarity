@@ -56,7 +56,7 @@ func TestAQuestionAboutReturnFollowsWhatTheyType(t *testing.T) {
 		kind       screen.Kind
 		name, then string // what is asked once they typed on
 	}{
-		{screen.Field, "Comment", "“well done” Post it as a comment?"},
+		{screen.Field, "Comment", "“well done”. Post it as a comment?"},
 		{screen.Search, "Search", "Search the web for “well done”?"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -211,7 +211,7 @@ func TestOnlyWhatIsWrittenGoesOutAndNotWhatIsLookedFor(t *testing.T) {
 		if got.Next != act.More {
 			t.Errorf("%+v", got)
 		}
-		ask := "“Yes” I cannot see who gets it. Send it?"
+		ask := "“Yes”. I cannot see who gets it. Send it?"
 		equal(t, "asked", who.asked, []string{ask, ask})
 	})
 }
@@ -230,8 +230,8 @@ func TestReturnIsAskedAboutWhereItSends(t *testing.T) {
 		"in a chat":            {screen.Document, "Message Lee", "tell Lee hi", []string{`type "Message Lee" "Hi!"`, `enter "Message Lee"`}, "“Hi!” Send it to Lee?", ""},
 		"as a key":             {screen.Document, "Message Lee", "tell Lee hi", []string{`type "Message Lee" "Hi!"`, `key return`}, "“Hi!” Send it to Lee?", ""},
 		"in an app's search":   {screen.Search, "Search", "find the bill", []string{`type "Search" "invoice March"`, `enter "Search"`}, "", ""},
-		"in a box named so":    {screen.Document, "Search or write", "find the bill", []string{`type "Search or write" "the bill"`, `enter "Search or write"`}, "“the bill” I cannot see who gets it. Send it?", ""},
-		"what they had typed":  {screen.Field, "Comment", "press return", []string{`enter "Comment"`}, "“well done” Post it as a comment?", ""},
+		"in a box named so":    {screen.Document, "Search or write", "find the bill", []string{`type "Search or write" "the bill"`, `enter "Search or write"`}, "“the bill”. I cannot see who gets it. Send it?", ""},
+		"what they had typed":  {screen.Field, "Comment", "press return", []string{`enter "Comment"`}, "“well done”. Post it as a comment?", ""},
 		"an address of theirs": {screen.Field, "Email address", "sign Sam up", []string{`type "Email address" "sam"`, `key return`}, "Email address “sam”. Press return?", ""},
 	} {
 		t.Run(name, func(t *testing.T) {

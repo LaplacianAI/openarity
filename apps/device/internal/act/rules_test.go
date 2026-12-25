@@ -28,6 +28,13 @@ func TestWhatNeedsAYesIsReadFromItsName(t *testing.T) {
 		{screen.Button, "Save, then send", ask},
 		{screen.Button, "Got it, pay now", ask},
 		{screen.Button, "Got it, pay now, today", ask},
+		{screen.Button, "Looks good, pay now, today", ask}, // whatever it begins with
+		{screen.Button, "Lee, confirm, 24/12", ask},
+		{screen.Button, "Turn off alerts, today", ask},
+		{screen.Button, "Sign me out, 10:00", ask},
+		{screen.Button, "End subscription, today", ask},
+		{screen.Button, "Reset all settings on this device, today", ask},
+		{screen.Button, "Priya Nair, Can you send the deck?, Tue", free}, // it speaks of it, and does not begin with it
 		{screen.Link, "Sure, delete it, today", ask},
 		{screen.Button, "Charge my saved card for this now", ask},
 		{screen.Button, "Use my saved card for all of this now", unsure}, // however long
@@ -175,6 +182,8 @@ func TestWhatRunsIsAskedAboutBeforeItOpens(t *testing.T) {
 		{"Dana <dana@example.app>, Lunch?, 11:10", "open the latest mail", false, free},
 		{"Booking.com, Your stay, 9:14", "open the latest mail", false, free},
 		{"dana@example.com, setup.exe, 11:10", "open the latest mail", false, ask},
+		{"dana@example.com, Lunch?, Tue", "open the latest mail", false, free},
+		{"payload@example.sh, 10:20", "open what she sent", false, ask}, // no more than a file has beside it
 		{"setup.sh, 2 KB, today", "open what she sent", false, ask},
 		{"dana@example.sh", "open what she sent", false, ask}, // nothing says that it is no file
 		{"dana@example.com", "open the newest file", true, ask},

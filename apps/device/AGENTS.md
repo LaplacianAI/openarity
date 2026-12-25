@@ -159,13 +159,16 @@ compiler, and `depguard` refuses the import.
 - **Someone who gets a mail and stands beside its To as a name alone** is not
   seen. Addresses are. Hands that know their programs give both as what the
   field holds.
-- **A file that is added in the moment of the press goes along unasked.** The
-  last look is at the words, at who gets them and at how it is set.
+- **What comes new in the moment of the press goes along unasked:** a file, or a
+  time to send it at. The last look is at what was there: the words, who gets
+  them and how it is set.
 - **A file in a row above the fields of its page is not shown.** There stand the
   page's lists, and a chat is full of files that go nowhere.
-- **When something goes is known by words in English,** or by a day and a time
-  alone on a button. A price that changes in the moment of the yes is seen only
-  beside the button.
+- **Whom something is from and when it goes are known by words in English,** or
+  by an address, or a date that stands alone. A price that changes in the moment
+  of the yes is seen only beside the button.
+- **A button that is dated and speaks of doing something is asked about,** also
+  where it is a chat that only opens: "Kim, pay now, today". A row is not.
 - **When the person goes to another app in the moment a press is waited for,**
   the work goes there with them.
 - **The mouse and pictures cannot be used yet.**

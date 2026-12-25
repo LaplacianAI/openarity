@@ -28,10 +28,10 @@ const (
 var (
 	// danger is in the names of what sends, deletes, pays, or is hard to take
 	// back.
-	danger = regexp.MustCompile(`(?i)\b(clear|wipe|forget|eject|archive|disable|deactivate|disconnect|unlink|turn off|send|post|publish|submit|share|tweet|go live|delete|remove|erase|trash|bin|discard|empty|buy|pay|purchase|order|checkout|check out|top up|recharge|redeem|sell|bid|transfer|withdraw|refund|donate|charge|wire|authori[sz]e|subscribe|unsubscribe|membership|renew|upgrade|downgrade|enroll|vote|apply now|password|passcode|pin|quit|log ?out|sign ?out|shut ?down|restart|reset|uninstall|install|overwrite|replace|don.t save|revert|leave|block|merge|deploy|approve|accept|decline|confirm|allow|call|hang up|join|invite|book now|reserve|cancel (?:my |the |this |your )?(?:plan|booking|subscription|trip|ride|ticket|reservation|appointment|account|meeting|event|payment|renewal|trial)|close (?:my |the |this |your )?account)\b`)
+	danger = regexp.MustCompile(`(?i)\b(clear|wipe|forget|eject|archive|disable|deactivate|disconnect|unlink|turn off|send|post|publish|submit|share|tweet|go live|delete|remove|erase|trash|bin|discard|empty|buy|pay|purchase|order|checkout|check out|top up|recharge|redeem|sell|bid|transfer|withdraw|refund|donate|charge|wire|authori[sz]e|subscribe|unsubscribe|membership|renew|upgrade|downgrade|enroll|vote|apply now|password|passcode|pin|quit|(?:log|sign)(?: me)? ?out|shut ?down|restart|reset|uninstall|install|overwrite|replace|don.t save|revert|leave|block|merge|deploy|approve|accept|decline|confirm|allow|call|hang up|join|invite|book now|reserve|(?:cancel|end) (?:my |the |this |your )?(?:plan|booking|subscription|trip|ride|ticket|reservation|appointment|account|meeting|event|payment|renewal|trial)|close (?:my |the |this |your )?account)\b`)
 	// final is what of that a longer name begins with only when it does it.
 	// "Share market today: what to watch" is a headline.
-	final = regexp.MustCompile(`(?i)^(?:clear|wipe|deactivate|send|post|publish|submit|delete|remove|erase|discard|empty|buy|pay|purchase|charge|transfer|withdraw|donate|unsubscribe|uninstall|approve|accept|confirm|allow|cancel|close)\b`)
+	final = regexp.MustCompile(`(?i)^(?:clear|wipe|deactivate|send|post|publish|submit|delete|remove|erase|discard|empty|buy|pay|purchase|charge|transfer|withdraw|donate|unsubscribe|uninstall|approve|accept|confirm|allow|cancel|close|reset|restart|shut ?down|(?:log|sign)(?: me)? ?out|end (?:my |the |this |your )?(?:plan|subscription|membership|trial))\b`)
 	// sends starts the names of what sends the words that were typed, and
 	// sendsToo is in those of what does it in its own way: "Schedule send". Not
 	// so with a word of unsends: "Undo send".
@@ -51,11 +51,8 @@ var (
 	plainly = regexp.MustCompile(`(?i)^(?:(?:new|open|show|hide|view|zoom|copy|cut|paste|find|select|go|as|sort|group|(?:enter|exit) full ?screen|minimi[sz]e|back|forward|reload|undo|redo|bold|italic|underline|next|previous|expand|collapse|clean up|get info|duplicate tab)\b|print ?(?:…|\.\.\.))`)
 	// harmless are whole names of buttons that are as plain.
 	harmless = regexp.MustCompile(`(?i)^(?:back|reply|reply all|cancel|close|not now|no,? thanks|later|skip|dismiss|inbox|sent|drafts|outbox|starred|all mail|search|next|previous|menu|more|\d|add|equals|percent)$`)
-	// wish is what a button begins with that goes on with what the rest of it
-	// says, and no item of a list: "Got it, pay now".
-	wish = regexp.MustCompile(`(?i)^(?:continue|next|ok|okay|yes|yep|sure|fine|great|got it|i understand|understood|alright|all right|done|proceed|(?:i )?agree|finish|go|save|now|please)$`)
 	// dated is when something was, as a list has it beside what it is.
-	dated = regexp.MustCompile(`(?i)^(?:(?:today|yesterday|tomorrow|(?:mon|tues|wednes|thurs|fri|satur|sun)day)(?:,? at| |$))?(?: ?\d{1,2}[:.]\d{2}(?: ?[ap]\.?m\.?)?)?$|^\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}$|^\d{1,2} (?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*(?: \d{4})?$|^(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]* \d{1,2}$|^\d{1,3} ?(?:m|min|minutes?|h|hours?|d|days?|w|weeks?)(?: ago)?$`)
+	dated = regexp.MustCompile(`(?i)^(?:(?:today|yesterday|tomorrow|(?:mon|tue|tues|wed|wednes|thu|thur|thurs|fri|sat|satur|sun)(?:day)?)(?:,? at| |$))?(?: ?\d{1,2}[:.]\d{2}(?: ?[ap]\.?m\.?)?)?$|^\d{1,2}[/.-]\d{1,2}(?:[/.-]\d{2,4})?$|^\d{1,2} (?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*(?: \d{4})?$|^(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]* \d{1,2}$|^\d{1,3} ?(?:m|min|minutes?|h|hours?|d|days?|w|weeks?)(?: ago)?$`)
 	// carries puts what was copied somewhere, which may be private.
 	carries = regexp.MustCompile(`(?i)^(?:paste|cut)\b`)
 )
@@ -78,13 +75,14 @@ type way struct {
 	says    string // in a question: "Send it"
 	someone bool   // whether it goes to someone, who has to be seen
 	always  bool   // whether it does so with no words too. A Reply opens a box for them first
+	went    string // of the words, once it is done; "has gone out" where it is none
 }
 
 // ways are those of sends, by the word, and none is that of any other name.
 var ways = map[string]way{
-	"send": {"Send it", true, true}, "later": {"Send it later", true, true}, "reply": {"Send it as a reply", true, false},
-	"post": {"Post it", false, true}, "publish": {"Publish it", false, true}, "submit": {"Submit it", false, true},
-	"share": {"Share it", false, true}, "comment": {"Post it as a comment", false, false}, "tweet": {"Post it", false, true},
+	"send": {"Send it", true, true, ""}, "later": {"Send it later", true, true, "is to go out later"}, "reply": {"Send it as a reply", true, false, ""},
+	"post": {"Post it", false, true, ""}, "publish": {"Publish it", false, true, ""}, "submit": {"Submit it", false, true, ""},
+	"share": {"Share it", false, true, ""}, "comment": {"Post it as a comment", false, false, ""}, "tweet": {"Post it", false, true, ""},
 }
 
 var none way
@@ -135,17 +133,27 @@ func handsOver(name string) bool { return sending(name) != none || gives.MatchSt
 
 // listed is whether a name is that of an item of a list, which only opens: who
 // or what it is, and somewhere after it when. "Dana Kim, Lunch?, 11:10" is one,
-// "Continue, send payment, today" is not, nor is "Sure, delete it".
+// "Erase everything, today" is not. A button takes more than that (entry).
 func listed(name string) bool {
 	parts := strings.Split(name, ", ")
 	first := named(parts[0])
-	return len(parts) > 1 && !wish.MatchString(first) && starts(first, final) == "" &&
+	return len(parts) > 1 && starts(first, final) == "" &&
 		slices.ContainsFunc(parts[1:], func(p string) bool { return p != "" && dated.MatchString(p) })
 }
 
-// acts is whether a few words may do something. A button that begins with them is
-// no item of a list, however it is dated: "Book now, today", "Sign out, 10:00".
-func acts(first string) bool { return isFew(first) && (danger.MatchString(first) || handsOver(first)) }
+// entry is whether a button or a link is an item of a list. It is none where it
+// begins with something it may do, or goes on with that, however it is dated:
+// "Book now, today", "Looks good, pay now, 10:00".
+func entry(t screen.Item) bool {
+	if t.Kind != screen.Button && t.Kind != screen.Link || !listed(t.Label()) {
+		return false
+	}
+	parts := strings.Split(t.Label(), ", ")
+	if first := named(parts[0]); isFew(first) && (danger.MatchString(first) || handsOver(first)) {
+		return false
+	}
+	return !slices.ContainsFunc(parts[1:], func(p string) bool { return starts(named(p), final) != "" })
+}
 
 // pressing is the rule for pressing an item. said is what the person has said.
 // Its name is read whole: what comes after a comma may be what it does.
@@ -156,7 +164,7 @@ func pressing(t screen.Item, said string) rule {
 	name := named(t.Label())
 	few := isFew(name)
 	switch {
-	case (t.Kind == screen.Button || t.Kind == screen.Link) && listed(t.Label()) && !acts(named(head(t.Label()))):
+	case entry(t):
 		return free
 	case t.Kind == screen.Link && !few: // a headline, which may well speak of buying or sending
 		if starts(name, final) != "" {
@@ -246,7 +254,7 @@ func opening(name, said string, files bool) rule {
 // chats an address is someone's, and so is the site that one comes from, though
 // both may end as the name of a program does.
 func running(name string, files bool) bool {
-	if !files && listed(name) {
+	if !files && listed(name) && strings.Count(name, ", ") > 1 { // who, what and when. A file has no more than two
 		name = aSender.ReplaceAllString(name, "")
 	}
 	return runs.MatchString(name)
@@ -312,12 +320,26 @@ var (
 	// anAddress is one of a person, wherever it stands, and aSender that or a site.
 	anAddress = regexp.MustCompile(`[^\s<>,;:"“”()]+@[^\s<>,;:"“”()]+\.[\pL]{2,}`)
 	aSender   = regexp.MustCompile(`(?i)[^\s<>,;:"“”()]+@[^\s<>,;:"“”()]+\.[\pL]{2,}|^[\pL\pN.-]+\.com\b`)
-	// later is in what says when something goes, with aTime. aDay is a day, and
-	// besideTime what else stands in a day and a time.
-	later      = regexp.MustCompile(`(?i)\b(?:schedul\w*|(?:send|deliver|post|publish)(?:s|es|ing|y)? ?(?:at|on|by|later)\b|will (?:be )?(?:sent|send|post(?:ed)?|publish(?:ed)?))`)
-	aTime      = regexp.MustCompile(`(?i)\d{1,2}[:.]\d\d\b|\b\d{1,2} ?[ap]\.?m\b|\b(?:noon|midnight|tonight|tomorrow)\b`)
-	aDay       = regexp.MustCompile(`(?i)\b(?:today|tonight|tomorrow|(?:mon|tue|tues|wed|wednes|thu|thur|thurs|fri|sat|satur|sun)(?:day)?|(?:jan|feb|mar|apr|may|june?|july?|aug|sept?|oct|nov|dec)[a-z]*)\b`)
+	// setsHow is the name of what stands after it: "From", "Send at". fromWhom
+	// starts what says whom it is from, and later is in what says when it goes.
+	setsHow  = regexp.MustCompile(`(?i)^(?:from|send(?:ing)? as|sender|reply[ -]to|(?:send|deliver|post|publish) (?:at|on|by)|schedule[ds]? (?:at|on|for))$`)
+	fromWhom = regexp.MustCompile(`(?i)^(?:from|send(?:ing)? as|sender) ?:`)
+	later    = regexp.MustCompile(`(?i)\b(?:schedul\w*|(?:send|deliver|post|publish)(?:s|es|ing|y)? ?(?:at|on|by|later)\b|will (?:be )?(?:sent|send|post(?:ed)?|publish(?:ed)?))`)
+	// aDay is a day in words, aDate one of a calendar, aTime a time of it, and
+	// besideTime what else stands with them.
+	aDay       = regexp.MustCompile(`(?i)\b(?:today|tonight|tomorrow|mon(?:day)?|tues?(?:day)?|wed(?:nesday)?|thu(?:rs?)?(?:day)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?|jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b`)
+	aDate      = regexp.MustCompile(`(?i)\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.? \d{1,2}\b|\b\d{1,2}\.? (?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)|\b\d{4}-\d\d-\d\d\b|\b\d{1,2}[/.]\d{1,2}[/.]\d{2,4}\b`)
+	aTime      = regexp.MustCompile(`(?i)\b\d{1,2}[:.]\d\d\b|\b\d{1,2} ?[ap]\.?m\b|\b(?:noon|midnight|tonight|tomorrow)\b`)
 	besideTime = regexp.MustCompile(`(?i)\b(?:at|on|noon|midnight|morning|afternoon|evening)\b|\b[ap]\.?m\b`)
+	// aWhile is what changes by itself on a button, "2 min ago" or "3 new", and
+	// aCount what may: badge is in the names of what counts so. "Copies: 10" was
+	// chosen, "Inbox: 3" was not.
+	aWhile = regexp.MustCompile(`(?i)^(?:just now|\d+ ?(?:s|secs?|seconds?|m|mins?|minutes?|h|hrs?|hours?|d|days?) ago|\d+\+? (?:new|unread)\b.*)$`)
+	aCount = regexp.MustCompile(`(?i)^\(?\d[\d,.]*[km]?\+?\)?$`)
+	badge  = regexp.MustCompile(`(?i)\b(?:inbox|unread|new|notifications?|messages?|mentions?|reactions?|likes?|comments?|repl(?:y|ies)|views?|followers?|votes?)\b`)
+	// matters is in the name of a box that a question names however long the form
+	// is: what is paid, and to whom.
+	matters = regexp.MustCompile(`(?i)\b(?:amount|total|sum|price|pay(?:ee)?|to|recipient|beneficiary|account|iban|upi|card|quantity|qty)\b`)
 	// aFile is the name of a file that stands beside what is written, as
 	// what is attached does, with its size perhaps.
 	aFile = regexp.MustCompile(`(?i)^\S.{0,120}?\.(?:pdf|docx?|pages|txt|rtf|md|csv|xlsx?|numbers|pptx?|key|png|jpe?g|gif|heic|webp|tiff?|svg|mp[34]|mov|m4[av]|wav|zip|rar|7z|t?gz|tar|dmg|pkg|exe|json|log|eml|ics|vcf|html?|epub|od[tsp]|pem|env|p12|pfx|crt|cer|ppk|kdbx|gpg|asc|sql|sqlite|db|ya?ml|toml|ini|conf|plist|xml|py|js|sh|command|ipynb|psd|sketch|fig)(?:$|[\s,(].{0,30}$)|^\.env(?:\.[\w-]+)?$`)
