@@ -77,6 +77,46 @@ func (q *Queries) DeleteMemoryEmbedding(ctx context.Context, arg DeleteMemoryEmb
 	return err
 }
 
+const deleteOwnAboutMemory = `-- name: DeleteOwnAboutMemory :execrows
+WITH RECURSIVE up AS (
+    SELECT m.id, m.replaces, m.person_id FROM memories m
+    JOIN chat_people p ON p.id = m.person_id
+    JOIN chats c ON c.id = p.chat_id
+    JOIN channel_senders cs ON cs.channel_id = c.channel_id AND cs.sender_ref = p.sender_ref
+    WHERE m.team_id = $1 AND m.id = $2 AND m.scope = 'about' AND m.status = 'active'
+      AND cs.user_id = $3::uuid
+    UNION
+    SELECT m.id, m.replaces, m.person_id FROM memories m JOIN up u ON m.id = u.replaces
+), gone AS (
+    SELECT up.id FROM up WHERE up.replaces IS NULL
+    UNION
+    SELECT m.id FROM memories m JOIN gone g ON m.replaces = g.id
+), asked AS (
+    DELETE FROM memory_requests r
+    WHERE r.person_id IN (SELECT up.person_id FROM up) AND r.status <> 'queued'
+      AND (r.memory_id IN (SELECT gone.id FROM gone) OR r.duplicate_of IN (SELECT gone.id FROM gone))
+)
+DELETE FROM memories WHERE memories.team_id = $1 AND memories.id IN (SELECT gone.id FROM gone)
+`
+
+type DeleteOwnAboutMemoryParams struct {
+	TeamID uuid.UUID
+	ID     uuid.UUID
+	UserID uuid.UUID
+}
+
+// What is known of someone in a chat, deleted by the user their account is let
+// in as, with every version of it (its whole chain, as ActiveInChain walks it)
+// and what agents asked to be kept that became one: 0 rows for a line that is
+// not of them, or no longer in use.
+func (q *Queries) DeleteOwnAboutMemory(ctx context.Context, arg DeleteOwnAboutMemoryParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteOwnAboutMemory, arg.TeamID, arg.ID, arg.UserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteUserMemory = `-- name: DeleteUserMemory :execrows
 DELETE FROM memories WHERE team_id = $1 AND id = $2 AND scope = 'user' AND user_id = $3
 `
@@ -340,17 +380,19 @@ CROSS JOIN LATERAL (SELECT chat_name(p.name, p.sender_ref, u.name, u.issuer, u.s
 WHERE m.team_id = $1 AND m.scope = 'about'
   AND ($2::uuid IS NULL OR (c.channel_id, p.sender_ref) IN (
        SELECT s.channel_id, s.sender_ref FROM same_person s WHERE s.person_id = $2::uuid AND s.team_id = $1::uuid))
-  AND m.status = ANY($3::text[])
-  AND ($4::text IS NULL OR strpos(lower(m.text), lower($4::text)) > 0)
-  AND (NOT $5::bool
-       OR (m.created_at, m.id) < ($6::timestamptz, $7::uuid))
+  AND ($3::uuid IS NULL OR cs.user_id = $3::uuid)
+  AND m.status = ANY($4::text[])
+  AND ($5::text IS NULL OR strpos(lower(m.text), lower($5::text)) > 0)
+  AND (NOT $6::bool
+       OR (m.created_at, m.id) < ($7::timestamptz, $8::uuid))
 ORDER BY m.created_at DESC, m.id DESC
-LIMIT $8
+LIMIT $9
 `
 
 type ListAboutMemoriesParams struct {
 	TeamID         uuid.UUID
 	PersonID       *uuid.UUID
+	UserID         *uuid.UUID
 	Statuses       []string
 	Q              *string
 	UseCursor      bool
@@ -374,12 +416,14 @@ type ListAboutMemoriesRow struct {
 }
 
 // What is known of people in the team's chats, newest first: of everyone, or
-// of the one person someone in a chat is (same_person). With where it is
+// of the one person someone in a chat is (same_person), or of the accounts let
+// in as one user (user_id), for what they may read of themselves. With where it is
 // known, who said or wrote it, and the agent and conversation it was learned in.
 func (q *Queries) ListAboutMemories(ctx context.Context, arg ListAboutMemoriesParams) ([]ListAboutMemoriesRow, error) {
 	rows, err := q.db.Query(ctx, listAboutMemories,
 		arg.TeamID,
 		arg.PersonID,
+		arg.UserID,
 		arg.Statuses,
 		arg.Q,
 		arg.UseCursor,

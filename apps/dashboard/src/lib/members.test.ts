@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { memberAccount, memberAuthor, memberInFull, memberName, ownNameProblem } from "./members";
+import {
+  memberAccount,
+  memberAuthor,
+  memberInFull,
+  memberName,
+  ownNameProblem,
+  sharesName,
+} from "./members";
 
 const priya = { name: "Priya Nair", email: "priya@acme.test", subject: "7f3a" };
 
@@ -29,5 +36,23 @@ describe("one's own name", () => {
   });
   it.each(["Priya", "@priya", "Priya @ Acme.io", ""])("%s holds none", (name) => {
     expect(ownNameProblem(name)).toBeNull();
+  });
+});
+
+describe("two let in under one name", () => {
+  const sam = (id: string, more: object = {}) => ({
+    user_id: id,
+    name: "Sam",
+    subject: `s:${id}`,
+    role: "member",
+    channel_user: true,
+    ...more,
+  });
+  it("are told apart, and nobody else is", () => {
+    const [a, b, signsIn] = [sam("1"), sam("2"), sam("3", { channel_user: false })];
+    expect(sharesName(a, [a, b, signsIn])).toBe(true);
+    // One who signs in has an email or a sign-in id under the name.
+    expect(sharesName(signsIn, [a, b, signsIn])).toBe(false);
+    expect(sharesName(a, [a, signsIn, sam("4", { name: "Ana" })])).toBe(false);
   });
 });

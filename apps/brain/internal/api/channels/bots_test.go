@@ -181,7 +181,7 @@ func (f *fakeStore) ListChannelBots(_ context.Context, arg db.ListChannelBotsPar
 	var out []db.ListChannelBotsRow
 	for _, b := range f.botsOf(arg.ChannelID) {
 		if b.TeamID == arg.TeamID {
-			out = append(out, db.ListChannelBotsRow{Bot: *b, AgentName: "agent"})
+			out = append(out, db.ListChannelBotsRow{Bot: *b, AgentName: "agent", MissingScopes: f.missingScopes})
 		}
 	}
 	return out[:min(len(out), int(arg.PageSize))], nil
@@ -596,6 +596,27 @@ func TestABotNamesAnAgentOfItsTeam(t *testing.T) {
 		rec := botCall(t, tg, s, newFakeSecrets(), admin(ch), http.MethodPost, botsPath(ch), body)
 		if rec.Code != http.StatusBadRequest || len(s.added) != 0 || len(tg.methodsAsked()) != 0 {
 			t.Errorf("POST %s = %d %s, asked %v; want 400 before Telegram is asked", body, rec.Code, rec.Body, tg.methodsAsked())
+		}
+	}
+}
+
+// What a bot's app lacks is told to those who can change the channel, and to
+// nobody else.
+func TestWhatABotsAppLacksIsToldToWhoCanFixIt(t *testing.T) {
+	t.Parallel()
+
+	ch := channelOf("slack")
+	s := &fakeStore{channels: []db.Channel{ch}, missingScopes: []string{"groups:read", "users:read"}}
+	s.bot(ch.ID)
+	for _, may := range []bool{true, false} {
+		mux, a := http.NewServeMux(), &fakeAuthz{allowed: may}
+		New(discardLogger(), s, a, newFakeSecrets(), allPlatforms(), "https://hooks.example.com", publicOnly, offline(t), s, pairingOf(s)).
+			Register(mux, api.NewGuard(channelRoutes(t), a, liveTeams{}, discardLogger()))
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, botsPath(ch), http.NoBody)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req.WithContext(auth.WithUser(req.Context(), memberOf(ch.TeamID, "member"))))
+		if told := strings.Contains(rec.Body.String(), `"missing_scopes":["groups:read","users:read"]`); rec.Code != http.StatusOK || told != may || strings.Contains(rec.Body.String(), "missing_scopes") != may {
+			t.Errorf("may change it %t: GET = %d %s", may, rec.Code, rec.Body)
 		}
 	}
 }
