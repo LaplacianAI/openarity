@@ -66,6 +66,9 @@ type owner struct {
 	conversation string
 	about        string
 	mine         bool
+	// aboutMe is what is known of the caller in chats: listed alone, as they
+	// may delete a line of it (rm --mine) and nothing else.
+	aboutMe bool
 }
 
 func (o *owner) bind(cmd *cobra.Command) {
@@ -183,6 +186,9 @@ func newListCmd(opts *cli.Options) *cobra.Command {
 			if dropped && o.mine {
 				return errors.New("--dropped has nothing to show with --mine: your own memory is deleted, never kept")
 			}
+			if dropped && o.aboutMe {
+				return errors.New("--dropped is not shown with --about-me: those lines are kept for who may restore them")
+			}
 			api, err := opts.API(cmd.Context())
 			if err != nil {
 				return err
@@ -198,9 +204,13 @@ func newListCmd(opts *cli.Options) *cobra.Command {
 			}
 			var page *client.MemoryPage
 			var r resolved
-			if o.mine {
+			if o.mine || o.aboutMe {
+				scope := client.ListMyMemoriesParamsScopeUser
+				if o.aboutMe {
+					scope = client.ListMyMemoriesParamsScopeAbout
+				}
 				page, err = cli.Result(api.ListMyMemoriesWithResponse(cmd.Context(), team,
-					&client.ListMyMemoriesParams{Limit: limit, Cursor: cursor, Q: q}))
+					&client.ListMyMemoriesParams{Limit: limit, Cursor: cursor, Q: q, Scope: &scope}))
 			} else {
 				if r, err = o.resolve(cmd.Context(), api, team); err != nil {
 					return err
@@ -227,7 +237,7 @@ func newListCmd(opts *cli.Options) *cobra.Command {
 				Empty:      "no memories",
 				More:       "oa memory list " + cli.ShellWord(args[0]) + o.flags() + listFlags(dropped, query, limit),
 				Row: func(table *printer.Table, m client.Memory) {
-					if r.who != nil {
+					if r.who != nil || o.aboutMe {
 						aboutRow(table, opts, m)
 						return
 					}
@@ -238,6 +248,8 @@ func newListCmd(opts *cli.Options) *cobra.Command {
 	}
 	o.bind(cmd)
 	cmd.Flags().Lookup("mine").Usage = "your own memory; each is cut to a line, and -o json shows it whole"
+	cmd.Flags().BoolVar(&o.aboutMe, "about-me", false, "what agents know of you in the team's chats, which takes no permission; delete a line with `rm --mine`")
+	cmd.MarkFlagsMutuallyExclusive("agent", "conversation", "about", "mine", "about-me")
 	paging.Flags(cmd)
 	cmd.Flags().BoolVar(&dropped, "dropped", false, "the dropped and replaced ones too")
 	cmd.Flags().StringVar(&query, "query", "", "only those whose text holds this, ignoring case")
@@ -255,6 +267,8 @@ func (o owner) flags() string {
 		return " --about " + cli.ShellWord(o.about)
 	case o.mine:
 		return " --mine"
+	case o.aboutMe:
+		return " --about-me"
 	default:
 		return ""
 	}
@@ -306,7 +320,7 @@ func mineHint(err error, mine, takesMine bool) error {
 	}
 	switch {
 	case mine:
-		return fmt.Errorf("%w; --mine reaches only your own memory", err)
+		return fmt.Errorf("%w; --mine reaches only your own memory, and what is known of you (`oa memory list <team> --about-me`)", err)
 	case takesMine:
 		return fmt.Errorf("%w; your own memory is reached with --mine", err)
 	default:
@@ -540,13 +554,14 @@ func newRemoveCmd(opts *cli.Options) *cobra.Command {
 			}
 			did := "dropped"
 			if mine {
+				// Whoever is in the team may, so there is no permission to name.
 				did = "deleted"
 				err = cli.NoContent(api.DeleteMyMemoryWithResponse(cmd.Context(), team, id))
 			} else {
-				err = cli.NoContent(api.DropMemoryWithResponse(cmd.Context(), team, id))
+				err = cli.Needs(cli.NoContent(api.DropMemoryWithResponse(cmd.Context(), team, id)), writeByID)
 			}
 			if err != nil {
-				return mineHint(cli.Needs(err, ownWrite(mine)), mine, true)
+				return mineHint(err, mine, true)
 			}
 			return opts.Out.Print(map[string]string{"id": id.String(), "status": did}, printer.Options{
 				Table: func(table *printer.Table) {
@@ -555,7 +570,7 @@ func newRemoveCmd(opts *cli.Options) *cobra.Command {
 			})
 		},
 	}
-	cmd.Flags().BoolVar(&mine, "mine", false, "it is your own memory, which is deleted for good")
+	cmd.Flags().BoolVar(&mine, "mine", false, "it is your own memory, or a line known of you in a chat, and is deleted for good")
 	return cmd
 }
 
@@ -611,7 +626,10 @@ func newForgetCmd(opts *cli.Options) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "forget <team> --mine",
 		Short: "Delete every memory of yours in a team, for good",
-		Args:  cobra.ExactArgs(1),
+		Long: "What agents know of you in the team's chats is not among them:\n" +
+			"`oa memory list <team> --about-me` lists it, and `oa memory rm --mine`\n" +
+			"deletes a line of it.",
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if !mine {
 				return errors.New("forget deletes only your own memory; say so with --mine")
@@ -657,7 +675,7 @@ func newForgetCmd(opts *cli.Options) *cobra.Command {
 // only the team's name as it was typed: a y is too easy to type by habit.
 func confirm(cmd *cobra.Command, opts *cli.Options, team string) error {
 	fmt.Fprintf(opts.Stderr,
-		"Delete every memory of yours in %q? This cannot be undone. Type the team's name to confirm: ", team)
+		"Delete every memory of yours in %q? This cannot be undone. What agents know of you in its chats stays. Type the team's name to confirm: ", team)
 	line, err := bufio.NewReader(cmd.InOrStdin()).ReadString('\n')
 	if err != nil && line == "" {
 		return errors.New("no name was typed, so nothing was deleted")

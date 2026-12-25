@@ -2133,6 +2133,24 @@ func (e ListDevicesParamsStatus) Valid() bool {
 	}
 }
 
+// Defines values for ListMyMemoriesParamsScope.
+const (
+	ListMyMemoriesParamsScopeAbout ListMyMemoriesParamsScope = "about"
+	ListMyMemoriesParamsScopeUser  ListMyMemoriesParamsScope = "user"
+)
+
+// Valid indicates whether the value is a known member of the ListMyMemoriesParamsScope enum.
+func (e ListMyMemoriesParamsScope) Valid() bool {
+	switch e {
+	case ListMyMemoriesParamsScopeAbout:
+		return true
+	case ListMyMemoriesParamsScopeUser:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ListMemoriesParamsScope.
 const (
 	ListMemoriesParamsScopeAbout        ListMemoriesParamsScope = "about"
@@ -2159,6 +2177,7 @@ func (e ListMemoriesParamsScope) Valid() bool {
 
 // Defines values for ListTeamPeopleParamsKind.
 const (
+	ListTeamPeopleParamsKindBot     ListTeamPeopleParamsKind = "bot"
 	ListTeamPeopleParamsKindChannel ListTeamPeopleParamsKind = "channel"
 	ListTeamPeopleParamsKindSignin  ListTeamPeopleParamsKind = "signin"
 )
@@ -2166,6 +2185,8 @@ const (
 // Valid indicates whether the value is a known member of the ListTeamPeopleParamsKind enum.
 func (e ListTeamPeopleParamsKind) Valid() bool {
 	switch e {
+	case ListTeamPeopleParamsKindBot:
+		return true
 	case ListTeamPeopleParamsKindChannel:
 		return true
 	case ListTeamPeopleParamsKindSignin:
@@ -2363,7 +2384,12 @@ type AddedBot struct {
 	// HookURL Where the platform posts to it; absent with no public webhook address
 	HookURL *string            `json:"hook_url,omitempty" yaml:"hook_url,omitempty"`
 	ID      openapi_types.UUID `json:"id" yaml:"id"`
-	Name    string             `json:"name" yaml:"name"`
+
+	// MissingScopes What its app lacks on the platform to say who is in the chats it
+	// was asked of, such as `users:read`, as its last read found. Only in
+	// the list, for a caller with `channel:write`; absent for nothing.
+	MissingScopes *[]string `json:"missing_scopes,omitempty" yaml:"missing_scopes,omitempty"`
+	Name          string    `json:"name" yaml:"name"`
 
 	// Provider Its channel's provider, the platform it is a bot on: `slack`,
 	// `telegram`, `whatsapp`, or `device` for the team's app. A plain
@@ -3076,7 +3102,12 @@ type Bot struct {
 	// HookURL Where the platform posts to it; absent with no public webhook address
 	HookURL *string            `json:"hook_url,omitempty" yaml:"hook_url,omitempty"`
 	ID      openapi_types.UUID `json:"id" yaml:"id"`
-	Name    string             `json:"name" yaml:"name"`
+
+	// MissingScopes What its app lacks on the platform to say who is in the chats it
+	// was asked of, such as `users:read`, as its last read found. Only in
+	// the list, for a caller with `channel:write`; absent for nothing.
+	MissingScopes *[]string `json:"missing_scopes,omitempty" yaml:"missing_scopes,omitempty"`
+	Name          string    `json:"name" yaml:"name"`
 
 	// Provider Its channel's provider, the platform it is a bot on: `slack`,
 	// `telegram`, `whatsapp`, or `device` for the team's app. A plain
@@ -3381,6 +3412,9 @@ type ChannelSender struct {
 	// CreatedAt When they were approved
 	CreatedAt time.Time `json:"created_at" yaml:"created_at"`
 
+	// Email The user's email; null for one who has none, or who does not sign in
+	Email *string `json:"email,omitempty" yaml:"email,omitempty"`
+
 	// LastSpokeAt When the user last said something on this channel; null when they have not. A tap or a vote is no saying
 	LastSpokeAt *time.Time `json:"last_spoke_at,omitempty" yaml:"last_spoke_at,omitempty"`
 
@@ -3390,6 +3424,9 @@ type ChannelSender struct {
 	// Role The user's role in this team; empty once they have left it
 	Role      *string `json:"role,omitempty" yaml:"role,omitempty"`
 	SenderRef string  `json:"sender_ref" yaml:"sender_ref"`
+
+	// Subject The user's sign-in id; null for one who does not sign in
+	Subject *string `json:"subject,omitempty" yaml:"subject,omitempty"`
 
 	// UserID The user this sender speaks as
 	UserID openapi_types.UUID `json:"user_id" yaml:"user_id"`
@@ -5175,21 +5212,35 @@ type Person struct {
 	// Accounts Who they are on each of the team's channels, by channel name
 	Accounts []PersonAccount `json:"accounts" yaml:"accounts"`
 
+	// Bot Another company's bot, rather than a person
+	Bot bool `json:"bot" yaml:"bot"`
+
 	// ChannelUser Whether a channel let them in, rather than their own sign-in
 	ChannelUser bool `json:"channel_user" yaml:"channel_user"`
 
 	// Email Null for one who has none, as people a channel let in mostly are
 	Email *string `json:"email,omitempty" yaml:"email,omitempty"`
 
-	// LastSpokeAt When they last said something on one of the team's channels, or on the `channel` asked about; null when they have not. A tap or a vote is no saying
+	// Known What agents know of someone, across the team's chats; null for one in no chat, or without `session:read_all` and `memory:read`.
+	Known *PersonKnown `json:"known,omitempty" yaml:"known,omitempty"`
+
+	// LastSpokeAt When they last said something on one of the team's channels, or on the `channel` asked about; null when they have not. A tap or a vote is no saying. To the hour for someone not let in
 	LastSpokeAt *time.Time `json:"last_spoke_at,omitempty" yaml:"last_spoke_at,omitempty"`
 
 	// Name The name they go by, else their email; empty when they have neither
 	Name string `json:"name" yaml:"name"`
 
-	// Role Their role in this team
-	Role   string             `json:"role" yaml:"role"`
-	UserID openapi_types.UUID `json:"user_id" yaml:"user_id"`
+	// PersonID One of their entries in the team's chats, which `/chats/people` and `/memories?about=` take; null for one in no chat
+	PersonID *openapi_types.UUID `json:"person_id,omitempty" yaml:"person_id,omitempty"`
+
+	// Role Their role in this team; null for someone not let in
+	Role *string `json:"role,omitempty" yaml:"role,omitempty"`
+
+	// Subject Their sign-in id, which tells apart two of one name; null for one who does not sign in
+	Subject *string `json:"subject,omitempty" yaml:"subject,omitempty"`
+
+	// UserID Null for someone in the team's chats who is not let in
+	UserID *openapi_types.UUID `json:"user_id,omitempty" yaml:"user_id,omitempty"`
 }
 
 // PersonAccount defines model for PersonAccount.
@@ -5198,8 +5249,17 @@ type PersonAccount struct {
 	ChannelName string             `json:"channel_name" yaml:"channel_name"`
 	Provider    string             `json:"provider" yaml:"provider"`
 
-	// SenderRef Who they are on the platform, such as a Slack user id or a phone number
-	SenderRef string `json:"sender_ref" yaml:"sender_ref"`
+	// SenderRef Null for someone not let in. Who they are on the platform, such as a Slack user id or a phone number
+	SenderRef *string `json:"sender_ref,omitempty" yaml:"sender_ref,omitempty"`
+}
+
+// PersonKnown What agents know of someone, across the team's chats; null for one in no chat, or without `session:read_all` and `memory:read`.
+type PersonKnown struct {
+	// Latest The newest of them; empty for none
+	Latest string `json:"latest" yaml:"latest"`
+
+	// Total How many lines hold today
+	Total int64 `json:"total" yaml:"total"`
 }
 
 // PersonPage defines model for PersonPage.
@@ -6933,6 +6993,9 @@ type User struct {
 	// Examples: https://auth.example.com/application/o/openarity/
 	Issuer string `json:"issuer" yaml:"issuer"`
 
+	// Name What they go by; absent for one who has no name
+	Name *string `json:"name,omitempty" yaml:"name,omitempty"`
+
 	// Subject The identifier at their provider
 	//
 	// Examples: akadmin
@@ -7426,6 +7489,9 @@ type SetMCPServerTrustHintsJSONBody struct {
 
 // ListMyMemoriesParams defines parameters for ListMyMemories.
 type ListMyMemoriesParams struct {
+	// Scope Your own memory (`user`, the default), or what is known of you in the team's chats (`about`).
+	Scope *ListMyMemoriesParamsScope `form:"scope,omitempty" json:"scope,omitempty" yaml:"scope,omitempty"`
+
 	// Limit Rows per page. A value above the maximum is clamped rather than
 	// refused; zero, a negative and anything unparseable are 400.
 	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty" yaml:"limit,omitempty"`
@@ -7441,6 +7507,9 @@ type ListMyMemoriesParams struct {
 	// search goes on within the same search.
 	Q *Query `form:"q,omitempty" json:"q,omitempty" yaml:"q,omitempty"`
 }
+
+// ListMyMemoriesParamsScope defines parameters for ListMyMemories.
+type ListMyMemoriesParamsScope string
 
 // ListTeamMembersParams defines parameters for ListTeamMembers.
 type ListTeamMembersParams struct {
@@ -7498,7 +7567,7 @@ type ListTeamPeopleParams struct {
 	// Channel Only the people with an account on this channel
 	Channel *openapi_types.UUID `form:"channel,omitempty" json:"channel,omitempty" yaml:"channel,omitempty"`
 
-	// Kind Only those who sign in of their own (`signin`), or only those a channel let in (`channel`)
+	// Kind Only those who sign in of their own (`signin`), only those a channel let in (`channel`), or only other companies' bots, let in or not (`bot`)
 	Kind *ListTeamPeopleParamsKind `form:"kind,omitempty" json:"kind,omitempty" yaml:"kind,omitempty"`
 
 	// Limit Rows per page. A value above the maximum is clamped rather than
@@ -9356,6 +9425,11 @@ type ClientInterface interface {
 	// member or an approver, never as an admin, and may not take an admin's
 	// binding. Otherwise 403.
 	//
+	// Letting an account in as yourself takes `session:read_all` too, unless
+	// it is yours already: what agents know of it is then yours to read and
+	// delete (`/teams/{id}/me/memories?scope=about`), and nobody but you says
+	// the account is yours. Otherwise 403.
+	//
 	// A `sender_ref` that was never pending is accepted: an admin who
 	// already knows a provider id may link it before its owner has spoken.
 	//
@@ -9412,6 +9486,11 @@ type ClientInterface interface {
 	// that is somebody else: an approver may let a stranger speak as a
 	// member or an approver, never as an admin, and may not take an admin's
 	// binding. Otherwise 403.
+	//
+	// Letting an account in as yourself takes `session:read_all` too, unless
+	// it is yours already: what agents know of it is then yours to read and
+	// delete (`/teams/{id}/me/memories?scope=about`), and nobody but you says
+	// the account is yours. Otherwise 403.
 	//
 	// A `sender_ref` that was never pending is accepted: an admin who
 	// already knows a provider id may link it before its owner has spoken.
@@ -9888,7 +9967,9 @@ type ClientInterface interface {
 
 	// ForgetMyMemories Forget everything the team's agents remember about you
 	//
-	// Deletes every one of the caller's memories in the team. Nothing is kept.
+	// Deletes every one of the caller's own memories in the team. Nothing is
+	// kept. What is known of them in chats is not one of these: it is
+	// deleted a line at a time.
 	//
 	// Corresponds with DELETE /teams/{id}/me/memories (the `ForgetMyMemories` operationId).
 	ForgetMyMemories(ctx context.Context, id TeamID, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -9897,6 +9978,11 @@ type ClientInterface interface {
 	//
 	// Any member. Only the caller's own: nobody else reads them, an admin
 	// included. They are used only in runs for the caller alone.
+	//
+	// `scope=about` lists instead what agents know of the caller in the
+	// team's chats, on every account let in as them. It takes no other
+	// permission, and tells nothing of anyone else but who said each line.
+	// Each carries `about`, with `learned_in` null.
 	//
 	// Corresponds with GET /teams/{id}/me/memories (the `ListMyMemories` operationId).
 	ListMyMemories(ctx context.Context, id TeamID, params *ListMyMemoriesParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -9921,7 +10007,13 @@ type ClientInterface interface {
 
 	// DeleteMyMemory Delete a memory about yourself
 	//
-	// Another person's memory is not found. Nothing is kept.
+	// One of your own memories, or a line agents know of you in one of the
+	// team's chats, with every other version of it and what agents asked to
+	// be kept that became it. It takes no permission but being in the team.
+	// Another person's is not found, nor is a line that has been changed or
+	// dropped since. No version of it is kept. What an agent asked to be
+	// kept and was refused is deleted 30 days after, and one still being
+	// sorted may keep the same thing again.
 	//
 	// Corresponds with DELETE /teams/{id}/me/memories/{memoryID} (the `DeleteMyMemory` operationId).
 	DeleteMyMemory(ctx context.Context, id TeamID, memoryID openapi_types.UUID, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -10140,7 +10232,16 @@ type ClientInterface interface {
 	// `channel` keeps those with an account on that channel, one of this
 	// team's (404 otherwise); `last_spoke_at` is then when each last spoke
 	// on that channel, and `accounts` still lists all of theirs. `kind` is
-	// `signin` or `channel`.
+	// `signin`, `channel` or `bot`.
+	//
+	// With `session:read_all` too, whoever else is in the team's chats is
+	// listed, once for each account: not let in, so with no `user_id` and no
+	// `role`, and with `sender_ref` null, as it can be the phone number of
+	// someone who never wrote. Each entry then has `person_id`, `bot` and
+	// `known`, what agents know of them, which takes `memory:read` as well.
+	// Without `session:read_all` only the members are
+	// listed, those three are null, false and null, and `kind=bot` is
+	// refused.
 	//
 	// Corresponds with GET /teams/{id}/people (the `ListTeamPeople` operationId).
 	ListTeamPeople(ctx context.Context, id TeamID, params *ListTeamPeopleParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -13540,6 +13641,11 @@ func (c *Client) ListChannelSenders(ctx context.Context, id TeamID, channelID Ch
 // member or an approver, never as an admin, and may not take an admin's
 // binding. Otherwise 403.
 //
+// Letting an account in as yourself takes `session:read_all` too, unless
+// it is yours already: what agents know of it is then yours to read and
+// delete (`/teams/{id}/me/memories?scope=about`), and nobody but you says
+// the account is yours. Otherwise 403.
+//
 // A `sender_ref` that was never pending is accepted: an admin who
 // already knows a provider id may link it before its owner has spoken.
 //
@@ -13606,6 +13712,11 @@ func (c *Client) ApproveChannelSenderWithBody(ctx context.Context, id TeamID, ch
 // that is somebody else: an approver may let a stranger speak as a
 // member or an approver, never as an admin, and may not take an admin's
 // binding. Otherwise 403.
+//
+// Letting an account in as yourself takes `session:read_all` too, unless
+// it is yours already: what agents know of it is then yours to read and
+// delete (`/teams/{id}/me/memories?scope=about`), and nobody but you says
+// the account is yours. Otherwise 403.
 //
 // A `sender_ref` that was never pending is accepted: an admin who
 // already knows a provider id may link it before its owner has spoken.
@@ -14382,7 +14493,9 @@ func (c *Client) SetMCPServerTrustHints(ctx context.Context, id TeamID, serverID
 
 // ForgetMyMemories Forget everything the team's agents remember about you
 //
-// Deletes every one of the caller's memories in the team. Nothing is kept.
+// Deletes every one of the caller's own memories in the team. Nothing is
+// kept. What is known of them in chats is not one of these: it is
+// deleted a line at a time.
 //
 // Corresponds with DELETE /teams/{id}/me/memories (the `ForgetMyMemories` operationId).
 func (c *Client) ForgetMyMemories(ctx context.Context, id TeamID, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -14401,6 +14514,11 @@ func (c *Client) ForgetMyMemories(ctx context.Context, id TeamID, reqEditors ...
 //
 // Any member. Only the caller's own: nobody else reads them, an admin
 // included. They are used only in runs for the caller alone.
+//
+// `scope=about` lists instead what agents know of the caller in the
+// team's chats, on every account let in as them. It takes no other
+// permission, and tells nothing of anyone else but who said each line.
+// Each carries `about`, with `learned_in` null.
 //
 // Corresponds with GET /teams/{id}/me/memories (the `ListMyMemories` operationId).
 func (c *Client) ListMyMemories(ctx context.Context, id TeamID, params *ListMyMemoriesParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -14455,7 +14573,13 @@ func (c *Client) AddMyMemory(ctx context.Context, id TeamID, body AddMyMemoryJSO
 
 // DeleteMyMemory Delete a memory about yourself
 //
-// Another person's memory is not found. Nothing is kept.
+// One of your own memories, or a line agents know of you in one of the
+// team's chats, with every other version of it and what agents asked to
+// be kept that became it. It takes no permission but being in the team.
+// Another person's is not found, nor is a line that has been changed or
+// dropped since. No version of it is kept. What an agent asked to be
+// kept and was refused is deleted 30 days after, and one still being
+// sorted may keep the same thing again.
 //
 // Corresponds with DELETE /teams/{id}/me/memories/{memoryID} (the `DeleteMyMemory` operationId).
 func (c *Client) DeleteMyMemory(ctx context.Context, id TeamID, memoryID openapi_types.UUID, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -14854,7 +14978,16 @@ func (c *Client) RestoreMemory(ctx context.Context, id TeamID, memoryID openapi_
 // `channel` keeps those with an account on that channel, one of this
 // team's (404 otherwise); `last_spoke_at` is then when each last spoke
 // on that channel, and `accounts` still lists all of theirs. `kind` is
-// `signin` or `channel`.
+// `signin`, `channel` or `bot`.
+//
+// With `session:read_all` too, whoever else is in the team's chats is
+// listed, once for each account: not let in, so with no `user_id` and no
+// `role`, and with `sender_ref` null, as it can be the phone number of
+// someone who never wrote. Each entry then has `person_id`, `bot` and
+// `known`, what agents know of them, which takes `memory:read` as well.
+// Without `session:read_all` only the members are
+// listed, those three are null, false and null, and `kind=bot` is
+// refused.
 //
 // Corresponds with GET /teams/{id}/people (the `ListTeamPeople` operationId).
 func (c *Client) ListTeamPeople(ctx context.Context, id TeamID, params *ListTeamPeopleParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -21093,6 +21226,18 @@ func NewListMyMemoriesRequest(server string, id TeamID, params *ListMyMemoriesPa
 		// per the OpenAPI spec (e.g. "color=blue,black,brown").
 		var rawQueryFragments []string
 
+		if params.Scope != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "scope", *params.Scope, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
 		if params.Limit != nil {
 
 			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "limit", *params.Limit, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: "int32"}); err != nil {
@@ -26985,6 +27130,11 @@ type ClientWithResponsesInterface interface {
 	// member or an approver, never as an admin, and may not take an admin's
 	// binding. Otherwise 403.
 	//
+	// Letting an account in as yourself takes `session:read_all` too, unless
+	// it is yours already: what agents know of it is then yours to read and
+	// delete (`/teams/{id}/me/memories?scope=about`), and nobody but you says
+	// the account is yours. Otherwise 403.
+	//
 	// A `sender_ref` that was never pending is accepted: an admin who
 	// already knows a provider id may link it before its owner has spoken.
 	//
@@ -27041,6 +27191,11 @@ type ClientWithResponsesInterface interface {
 	// that is somebody else: an approver may let a stranger speak as a
 	// member or an approver, never as an admin, and may not take an admin's
 	// binding. Otherwise 403.
+	//
+	// Letting an account in as yourself takes `session:read_all` too, unless
+	// it is yours already: what agents know of it is then yours to read and
+	// delete (`/teams/{id}/me/memories?scope=about`), and nobody but you says
+	// the account is yours. Otherwise 403.
 	//
 	// A `sender_ref` that was never pending is accepted: an admin who
 	// already knows a provider id may link it before its owner has spoken.
@@ -27551,7 +27706,9 @@ type ClientWithResponsesInterface interface {
 
 	// ForgetMyMemoriesWithResponse Forget everything the team's agents remember about you
 	//
-	// Deletes every one of the caller's memories in the team. Nothing is kept.
+	// Deletes every one of the caller's own memories in the team. Nothing is
+	// kept. What is known of them in chats is not one of these: it is
+	// deleted a line at a time.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -27562,6 +27719,11 @@ type ClientWithResponsesInterface interface {
 	//
 	// Any member. Only the caller's own: nobody else reads them, an admin
 	// included. They are used only in runs for the caller alone.
+	//
+	// `scope=about` lists instead what agents know of the caller in the
+	// team's chats, on every account let in as them. It takes no other
+	// permission, and tells nothing of anyone else but who said each line.
+	// Each carries `about`, with `learned_in` null.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -27588,7 +27750,13 @@ type ClientWithResponsesInterface interface {
 
 	// DeleteMyMemoryWithResponse Delete a memory about yourself
 	//
-	// Another person's memory is not found. Nothing is kept.
+	// One of your own memories, or a line agents know of you in one of the
+	// team's chats, with every other version of it and what agents asked to
+	// be kept that became it. It takes no permission but being in the team.
+	// Another person's is not found, nor is a line that has been changed or
+	// dropped since. No version of it is kept. What an agent asked to be
+	// kept and was refused is deleted 30 days after, and one still being
+	// sorted may keep the same thing again.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -27823,7 +27991,16 @@ type ClientWithResponsesInterface interface {
 	// `channel` keeps those with an account on that channel, one of this
 	// team's (404 otherwise); `last_spoke_at` is then when each last spoke
 	// on that channel, and `accounts` still lists all of theirs. `kind` is
-	// `signin` or `channel`.
+	// `signin`, `channel` or `bot`.
+	//
+	// With `session:read_all` too, whoever else is in the team's chats is
+	// listed, once for each account: not let in, so with no `user_id` and no
+	// `role`, and with `sender_ref` null, as it can be the phone number of
+	// someone who never wrote. Each entry then has `person_id`, `bot` and
+	// `known`, what agents know of them, which takes `memory:read` as well.
+	// Without `session:read_all` only the members are
+	// listed, those three are null, false and null, and `kind=bot` is
+	// refused.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -38511,6 +38688,11 @@ func (c *ClientWithResponses) ListChannelSendersWithResponse(ctx context.Context
 // member or an approver, never as an admin, and may not take an admin's
 // binding. Otherwise 403.
 //
+// Letting an account in as yourself takes `session:read_all` too, unless
+// it is yours already: what agents know of it is then yours to read and
+// delete (`/teams/{id}/me/memories?scope=about`), and nobody but you says
+// the account is yours. Otherwise 403.
+//
 // A `sender_ref` that was never pending is accepted: an admin who
 // already knows a provider id may link it before its owner has spoken.
 //
@@ -38573,6 +38755,11 @@ func (c *ClientWithResponses) ApproveChannelSenderWithBodyWithResponse(ctx conte
 // that is somebody else: an approver may let a stranger speak as a
 // member or an approver, never as an admin, and may not take an admin's
 // binding. Otherwise 403.
+//
+// Letting an account in as yourself takes `session:read_all` too, unless
+// it is yours already: what agents know of it is then yours to read and
+// delete (`/teams/{id}/me/memories?scope=about`), and nobody but you says
+// the account is yours. Otherwise 403.
 //
 // A `sender_ref` that was never pending is accepted: an admin who
 // already knows a provider id may link it before its owner has spoken.
@@ -39263,7 +39450,9 @@ func (c *ClientWithResponses) SetMCPServerTrustHintsWithResponse(ctx context.Con
 
 // ForgetMyMemoriesWithResponse Forget everything the team's agents remember about you
 //
-// Deletes every one of the caller's memories in the team. Nothing is kept.
+// Deletes every one of the caller's own memories in the team. Nothing is
+// kept. What is known of them in chats is not one of these: it is
+// deleted a line at a time.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -39280,6 +39469,11 @@ func (c *ClientWithResponses) ForgetMyMemoriesWithResponse(ctx context.Context, 
 //
 // Any member. Only the caller's own: nobody else reads them, an admin
 // included. They are used only in runs for the caller alone.
+//
+// `scope=about` lists instead what agents know of the caller in the
+// team's chats, on every account let in as them. It takes no other
+// permission, and tells nothing of anyone else but who said each line.
+// Each carries `about`, with `learned_in` null.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -39324,7 +39518,13 @@ func (c *ClientWithResponses) AddMyMemoryWithResponse(ctx context.Context, id Te
 
 // DeleteMyMemoryWithResponse Delete a memory about yourself
 //
-// Another person's memory is not found. Nothing is kept.
+// One of your own memories, or a line agents know of you in one of the
+// team's chats, with every other version of it and what agents asked to
+// be kept that became it. It takes no permission but being in the team.
+// Another person's is not found, nor is a line that has been changed or
+// dropped since. No version of it is kept. What an agent asked to be
+// kept and was refused is deleted 30 days after, and one still being
+// sorted may keep the same thing again.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -39667,7 +39867,16 @@ func (c *ClientWithResponses) RestoreMemoryWithResponse(ctx context.Context, id 
 // `channel` keeps those with an account on that channel, one of this
 // team's (404 otherwise); `last_spoke_at` is then when each last spoke
 // on that channel, and `accounts` still lists all of theirs. `kind` is
-// `signin` or `channel`.
+// `signin`, `channel` or `bot`.
+//
+// With `session:read_all` too, whoever else is in the team's chats is
+// listed, once for each account: not let in, so with no `user_id` and no
+// `role`, and with `sender_ref` null, as it can be the phone number of
+// someone who never wrote. Each entry then has `person_id`, `bot` and
+// `known`, what agents know of them, which takes `memory:read` as well.
+// Without `session:read_all` only the members are
+// listed, those three are null, false and null, and `kind=bot` is
+// refused.
 //
 // Returns a wrapper object for the known response body format(s).
 //

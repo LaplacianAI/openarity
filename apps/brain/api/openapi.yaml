@@ -1663,7 +1663,16 @@ paths:
         `channel` keeps those with an account on that channel, one of this
         team's (404 otherwise); `last_spoke_at` is then when each last spoke
         on that channel, and `accounts` still lists all of theirs. `kind` is
-        `signin` or `channel`.
+        `signin`, `channel` or `bot`.
+
+        With `session:read_all` too, whoever else is in the team's chats is
+        listed, once for each account: not let in, so with no `user_id` and no
+        `role`, and with `sender_ref` null, as it can be the phone number of
+        someone who never wrote. Each entry then has `person_id`, `bot` and
+        `known`, what agents know of them, which takes `memory:read` as well.
+        Without `session:read_all` only the members are
+        listed, those three are null, false and null, and `kind=bot` is
+        refused.
       parameters:
         - $ref: "#/components/parameters/Query"
         - name: channel
@@ -1676,8 +1685,8 @@ paths:
           in: query
           schema:
             type: string
-            enum: [signin, channel]
-          description: Only those who sign in of their own (`signin`), or only those a channel let in (`channel`)
+            enum: [signin, channel, bot]
+          description: Only those who sign in of their own (`signin`), only those a channel let in (`channel`), or only other companies' bots, let in or not (`bot`)
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Cursor"
       responses:
@@ -1954,6 +1963,11 @@ paths:
         that is somebody else: an approver may let a stranger speak as a
         member or an approver, never as an admin, and may not take an admin's
         binding. Otherwise 403.
+
+        Letting an account in as yourself takes `session:read_all` too, unless
+        it is yours already: what agents know of it is then yours to read and
+        delete (`/teams/{id}/me/memories?scope=about`), and nobody but you says
+        the account is yours. Otherwise 403.
 
         A `sender_ref` that was never pending is accepted: an admin who
         already knows a provider id may link it before its owner has spoken.
@@ -4762,7 +4776,18 @@ paths:
       description: |
         Any member. Only the caller's own: nobody else reads them, an admin
         included. They are used only in runs for the caller alone.
+
+        `scope=about` lists instead what agents know of the caller in the
+        team's chats, on every account let in as them. It takes no other
+        permission, and tells nothing of anyone else but who said each line.
+        Each carries `about`, with `learned_in` null.
       parameters:
+        - name: scope
+          in: query
+          description: Your own memory (`user`, the default), or what is known of you in the team's chats (`about`).
+          schema:
+            type: string
+            enum: [user, about]
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Cursor"
         - $ref: "#/components/parameters/Query"
@@ -4821,7 +4846,10 @@ paths:
       operationId: forgetMyMemories
       tags: [memories]
       summary: Forget everything the team's agents remember about you
-      description: Deletes every one of the caller's memories in the team. Nothing is kept.
+      description: |
+        Deletes every one of the caller's own memories in the team. Nothing is
+        kept. What is known of them in chats is not one of these: it is
+        deleted a line at a time.
       responses:
         "200":
           description: How many were deleted
@@ -4888,7 +4916,14 @@ paths:
       operationId: deleteMyMemory
       tags: [memories]
       summary: Delete a memory about yourself
-      description: Another person's memory is not found. Nothing is kept.
+      description: |
+        One of your own memories, or a line agents know of you in one of the
+        team's chats, with every other version of it and what agents asked to
+        be kept that became it. It takes no permission but being in the team.
+        Another person's is not found, nor is a line that has been changed or
+        dropped since. No version of it is kept. What an agent asked to be
+        kept and was refused is deleted 30 days after, and one still being
+        sorted may keep the same thing again.
       responses:
         "204":
           description: Deleted
@@ -7958,6 +7993,14 @@ components:
         created_at:
           type: string
           format: date-time
+        missing_scopes:
+          type: array
+          items:
+            type: string
+          description: |
+            What its app lacks on the platform to say who is in the chats it
+            was asked of, such as `users:read`, as its last read found. Only in
+            the list, for a caller with `channel:write`; absent for nothing.
 
     AddedBot:
       allOf:
@@ -8429,6 +8472,14 @@ components:
         role:
           type: string
           description: The user's role in this team; empty once they have left it
+        email:
+          type: string
+          nullable: true
+          description: The user's email; null for one who has none, or who does not sign in
+        subject:
+          type: string
+          nullable: true
+          description: The user's sign-in id; null for one who does not sign in
         channel_user:
           type: boolean
           description: Whether the sender has a user of their own, let in as someone new
@@ -8440,11 +8491,13 @@ components:
 
     Person:
       type: object
-      required: [user_id, name, role, channel_user, accounts]
+      required: [name, channel_user, accounts, bot]
       properties:
         user_id:
           type: string
           format: uuid
+          nullable: true
+          description: Null for someone in the team's chats who is not let in
         name:
           type: string
           description: The name they go by, else their email; empty when they have neither
@@ -8452,9 +8505,14 @@ components:
           type: string
           nullable: true
           description: Null for one who has none, as people a channel let in mostly are
+        subject:
+          type: string
+          nullable: true
+          description: Their sign-in id, which tells apart two of one name; null for one who does not sign in
         role:
           type: string
-          description: Their role in this team
+          nullable: true
+          description: Their role in this team; null for someone not let in
         channel_user:
           type: boolean
           description: Whether a channel let them in, rather than their own sign-in
@@ -8467,11 +8525,35 @@ components:
           type: string
           nullable: true
           format: date-time
-          description: When they last said something on one of the team's channels, or on the `channel` asked about; null when they have not. A tap or a vote is no saying
+          description: When they last said something on one of the team's channels, or on the `channel` asked about; null when they have not. A tap or a vote is no saying. To the hour for someone not let in
+        person_id:
+          type: string
+          format: uuid
+          nullable: true
+          description: One of their entries in the team's chats, which `/chats/people` and `/memories?about=` take; null for one in no chat
+        bot:
+          type: boolean
+          description: Another company's bot, rather than a person
+        known:
+          $ref: "#/components/schemas/PersonKnown"
+
+    PersonKnown:
+      type: object
+      nullable: true
+      description: What agents know of someone, across the team's chats; null for one in no chat, or without `session:read_all` and `memory:read`.
+      required: [total, latest]
+      properties:
+        total:
+          type: integer
+          format: int64
+          description: How many lines hold today
+        latest:
+          type: string
+          description: The newest of them; empty for none
 
     PersonAccount:
       type: object
-      required: [channel_id, channel_name, provider, sender_ref]
+      required: [channel_id, channel_name, provider]
       properties:
         channel_id:
           type: string
@@ -8482,7 +8564,8 @@ components:
           type: string
         sender_ref:
           type: string
-          description: Who they are on the platform, such as a Slack user id or a phone number
+          nullable: true
+          description: Null for someone not let in. Who they are on the platform, such as a Slack user id or a phone number
 
     PersonPage:
       type: object
@@ -9493,6 +9576,9 @@ components:
           type: string
           format: email
           description: Absent when the provider released none
+        name:
+          type: string
+          description: What they go by; absent for one who has no name
 
     UserPage:
       type: object

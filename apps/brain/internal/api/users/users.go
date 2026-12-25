@@ -54,6 +54,7 @@ func (h *handler) list(w http.ResponseWriter, r *http.Request) {
 				Issuer:  row.Issuer,
 				Subject: row.Subject,
 				Email:   row.Email,
+				Name:    row.Name,
 			}
 		},
 	)
