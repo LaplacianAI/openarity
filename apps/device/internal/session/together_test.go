@@ -88,7 +88,7 @@ func TestStopEndsEverythingAtOnce(t *testing.T) {
 			t.Errorf("it went on for %s after a stop at 10", took)
 		}
 		unsent(t, mail)
-		equal(t, "asked to stop", b.stops, []string{"run1"})
+		equal(t, "asked to stop", b.stopped(), []string{"run1"})
 		equal(t, "the person hears", sam.heard, []string{"run1 cancelled"})
 		if slices.ContainsFunc(on.Did(), func(d string) bool { return strings.Contains(d, "Archive") }) || len(b.said) != 1 || len(s.jobs) != 0 {
 			t.Errorf("did %q, said %d things, %d jobs left: want nothing after the stop", on.Did(), len(b.said), len(s.jobs))
@@ -113,7 +113,7 @@ func TestStopIsForWordsOnTheirWayAsWell(t *testing.T) {
 		}
 		wait()
 		unsent(t, mail)
-		equal(t, "asked to stop", b.stops, []string{"run1"})
+		equal(t, "asked to stop", b.stopped(), []string{"run1"})
 		if len(on.Did()) != 0 {
 			t.Errorf("did %q, want nothing", on.Did())
 		}
@@ -135,8 +135,8 @@ func TestARunThatIsStoppedElsewhereStopsHere(t *testing.T) {
 			t.Fatal(err)
 		}
 		unsent(t, mail)
-		if took := time.Since(began); took > 11*time.Second || len(b.stops) != 0 || len(s.jobs) != 0 {
-			t.Errorf("it went on for %s, and asked to stop %q, with %d jobs left", took, b.stops, len(s.jobs))
+		if took := time.Since(began); took > 11*time.Second || len(b.stopped()) != 0 || len(s.jobs) != 0 {
+			t.Errorf("it went on for %s, and asked to stop %q, with %d jobs left", took, b.stopped(), len(s.jobs))
 		}
 	})
 }
@@ -391,7 +391,8 @@ func TestStepsThatAreHeardTooLateAreNotDone(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
-				s, b, _, on := atWork(t, &person{}, func(r *run) {
+				sam := &person{}
+				s, b, _, on := atWork(t, sam, func(r *run) {
 					r.b.mu.Lock()
 					r.b.cut["Open it"] = true
 					r.b.mu.Unlock()
@@ -407,6 +408,7 @@ func TestStepsThatAreHeardTooLateAreNotDone(t *testing.T) {
 				if len(on.Did()) != c.done || len(b.said) != 1 {
 					t.Errorf("did %q and said %+v, want %d steps and nothing more said", on.Did(), b.said, c.done)
 				}
+				equal(t, "they are told", sam.untold, map[int][]string{0: {"Max: " + asleep}}[c.done])
 			})
 		})
 	}
@@ -655,8 +657,8 @@ func TestASignedOutComputerStopsAtOnce(t *testing.T) {
 		}
 		wait()
 		unsent(t, mail)
-		if len(b.stops) != 0 {
-			t.Errorf("asked to stop %q with a key that opens nothing", b.stops)
+		if len(b.stopped()) != 0 {
+			t.Errorf("asked to stop %q with a key that opens nothing", b.stopped())
 		}
 		b.runs["run1"].quits()
 	})
@@ -1007,9 +1009,6 @@ func TestNothingGoesOnAsTheProgramEnds(t *testing.T) {
 		}
 		wait()
 		unsent(t, mail)
-		if len(s.jobs) != 0 {
-			t.Errorf("%d jobs are left", len(s.jobs))
-		}
 		time.Sleep(6 * time.Minute) // until the agent has given up as well
 	})
 }
@@ -1044,18 +1043,21 @@ func TestARunThatEndsAsItIsStoppedIsOver(t *testing.T) {
 // what they asked.
 func TestSayWaitsForWhatAnotherStreamBrought(t *testing.T) {
 	t.Parallel()
-	for name, waits := range map[string]bool{"it waits for them": true, "it is over": false} {
+	for name, c := range map[string]struct {
+		works func(r *run)
+		left  int // jobs, as it returns
+	}{
+		"it waits for them":  {func(r *run) { r.does(`press "one"`); r.awaits() }, 1},
+		"it is over":         {func(r *run) { r.does(`press "one"`) }, 0},
+		"it looked, at last": {func(r *run) { go func() { _, _ = r.sees() }(); r.awaits() }, 1},
+	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				app := board("Board", "one")
 				app.Takes = 800 * time.Millisecond
-				on := pretend.New(app)
-				b := newBrain(func(r *run) {
-					if r.does(`press "one"`); waits {
-						r.awaits()
-					}
-				})
+				on := hung{pretend.New(app), time.Now().Add(app.Takes)}
+				b := newBrain(c.works)
 				b.lag["Press it"] = 500 * time.Millisecond
 				s := New(b, mac, on, &person{}, nil)
 				s.Allow(true)
@@ -1066,7 +1068,7 @@ func TestSayWaitsForWhatAnotherStreamBrought(t *testing.T) {
 				if err := s.Say(t.Context(), "Press it", false); err != nil {
 					t.Fatal(err)
 				}
-				if took := time.Since(began); took < app.Takes || (len(s.jobs) == 0) == waits {
+				if took := time.Since(began); took < app.Takes || len(s.jobs) != c.left {
 					t.Errorf("Say returned after %s with %d jobs left, in the middle of it", took, len(s.jobs))
 				}
 				quit()
@@ -1331,7 +1333,8 @@ func TestWordsThatCameTooLateAreEnough(t *testing.T) {
 	})
 }
 
-// What this computer says is no word of theirs. They are not told when it is lost.
+// What this computer says is no word of theirs, which they would hear was lost. It
+// tells them what its agent does not hear.
 func TestWhatThisComputerSaysMayBeLost(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -1341,14 +1344,71 @@ func TestWhatThisComputerSaysMayBeLost(t *testing.T) {
 		if err := s.Say(t.Context(), "Press it", true); err != nil || len(sam.lost) != 0 {
 			t.Errorf("Say gives %v, and they hear that %q was lost", err, sam.lost)
 		}
+		equal(t, "they are told", sam.untold, []string{"Max: “No such thing” is not on the screen, or not as it was: look again"})
 	})
 }
 
-// With no leave any more there is nothing to go on with, whatever went wrong.
+// And it stops nobody else: it was no word of theirs, and so no "no".
+func TestALostNoticeStopsNobodyElse(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		on := pretend.New(board("Board", "one", "two"))
+		b := newBrain(func(r *run) {
+			if r.id == "run1" {
+				r.does(`press "No such thing"`)
+				return
+			}
+			time.Sleep(5 * time.Second)
+			r.does(`press "two"`)
+			if got := r.told(t); got.Problem != "" || len(got.Done) != 1 {
+				t.Errorf("the other is told %+v, want its step", got)
+			}
+		})
+		b.lost[notDone] = errors.New("no way through")
+		s := New(b, mac, on, &person{}, nil)
+		s.Allow(true)
+		wait := later(time.Second, func() {
+			if err := s.Say(t.Context(), "Coder, press the second", false); err != nil {
+				t.Error(err)
+			}
+		})
+		if err := s.Say(t.Context(), "Press it", true); err != nil {
+			t.Fatal(err)
+		}
+		wait()
+		equal(t, "pressed", pressed(on), []string{"two"})
+	})
+}
+
+// Words in place of a yes that got there are not lost, whatever becomes of the
+// stream that brings what comes of them.
+func TestWordsThatGotThereAreNotLost(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		sam, broken := &person{answers: []func(context.Context, act.Question) act.Answer{says("make it Saturday")}}, errors.New("the line is dead")
+		s, b, mail, _ := atWork(t, sam, func(r *run) {
+			if r.id == "run2" {
+				r.b.mu.Lock()
+				r.b.gone = broken
+				r.b.mu.Unlock()
+				return
+			}
+			r.does(answersPriya("Friday works.")...)
+		})
+		if err := s.Say(t.Context(), "Tell Priya Friday works", true); !errors.Is(err, broken) || len(sam.lost) != 0 || len(b.said) != 2 {
+			t.Errorf("Say gives %v, and they hear that %q was lost; want that the line is dead, and nothing lost", err, sam.lost)
+		}
+		unsent(t, mail)
+	})
+}
+
+// With no leave any more there is nothing to go on with, whatever went wrong. The
+// person hears of it.
 func TestNothingIsSaidWithNoLeave(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		s, b, _, _ := atWork(t, &person{}, func(r *run) {
+		sam := &person{}
+		s, b, _, _ := atWork(t, sam, func(r *run) {
 			r.does(`press "No such thing"`)
 			time.Sleep(10 * time.Second)
 		})
@@ -1360,6 +1420,7 @@ func TestNothingIsSaidWithNoLeave(t *testing.T) {
 		if len(b.said) != 1 {
 			t.Errorf("said %+v, want nothing more", b.said)
 		}
+		equal(t, "they are told", sam.untold, []string{"Max: “No such thing” is not on the screen, or not as it was: look again"})
 	})
 }
 

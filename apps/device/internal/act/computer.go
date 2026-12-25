@@ -88,3 +88,9 @@ var (
 	// so nothing was done. Any other error of a press or of keys leaves that open.
 	ErrChanged = errors.New("the words changed at the last moment")
 )
+
+// Held is why nothing was done: something came before it at the last moment
+// (Person.Still), or nobody has to answer the question about it any more.
+type Held string
+
+func (h Held) Error() string { return string(h) }

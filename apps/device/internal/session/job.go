@@ -34,6 +34,7 @@ const (
 	noLeave   = "They do not let agents use this computer."
 	noAnswer  = "They did not answer, so that was not done."
 	asleep    = "This computer was asleep or offline, so your steps were not done."
+	cutOff    = "This computer broke your steps off, so not all of them were done."
 )
 
 // What this computer writes in the chat, where it stands as said by its person. So
@@ -48,6 +49,7 @@ type job struct {
 	s     *Session
 	run   string
 	agent string // whose run it is, by name
+	bot   string // and by its bot, if that is known; under the session's lock
 	from  words  // what it began with
 
 	// These are under the session's lock.
@@ -55,6 +57,7 @@ type job struct {
 	busy    bool                    // whether it is being done
 	halt    context.CancelFunc      // ends that
 	ended   bool                    // whether nothing more is done for it
+	last    bool                    // whether its run is over, and this is the rest of it
 	looks   []string                // the looks its agent waits for, or did since this began
 	spoke   bool                    // whether something they said comes before all in asks
 	retract context.CancelCauseFunc // takes back what the person is asked for it, while they are
@@ -114,14 +117,9 @@ func (j *job) end() {
 // takeBack takes back what the person is asked for the job, if they are.
 func (j *job) takeBack(why string) {
 	if j.retract != nil {
-		j.retract(takenBack(why))
+		j.retract(act.Held(why))
 	}
 }
-
-// takenBack is a question that nobody has to answer any more, and why.
-type takenBack string
-
-func (t takenBack) Error() string { return string(t) }
 
 // asked is what an event asks of this computer.
 func (j *job) asked(a agents.Asked, e agents.Event) {
@@ -215,7 +213,7 @@ func (j *job) step(ctx context.Context, do string, late bool) {
 	j.list, j.done = r.List, append(j.done, r.Done...)
 	switch r.Next {
 	case act.Heard:
-		w := j.s.lift(&words{key: agents.NewKey(), text: r.Text + noYes, theirs: r.Text, app: j.w.App()})
+		w := &words{key: agents.NewKey(), text: r.Text + noYes, theirs: r.Text, app: j.w.App(), bot: j.s.botOf(j)}
 		j.failed, j.heard = saidElse, w.key
 		j.say(w)
 	case act.Refused:
@@ -227,6 +225,7 @@ func (j *job) step(ctx context.Context, do string, late bool) {
 			j.failed = screen.Quote(do, lineMost/2) + " is no step."
 		}
 	case act.Stopped:
+		j.fails(cutOff)
 	}
 }
 
@@ -286,39 +285,46 @@ func (j *job) look(ctx context.Context, look string) {
 		a.Done = append(a.Done, cut(did, lineMost))
 	}
 	j.list = screen.List{}
-	var list screen.List
-	if !j.s.allowed() {
-		a.Problem = noLeave
-	} else if sight, err := j.worker(ctx).Look(ctx); err != nil {
+	var sight act.Sight
+	var err error
+	if j.s.allowed() {
+		sight, err = j.worker(ctx).Look(ctx)
+	}
+	switch window := sight.String(); {
+	case !j.s.allowed(): // or no more, by the time it was read
+		a.Problem, sight = noLeave, act.Sight{}
+	case err != nil:
 		a.Problem = strings.TrimSpace(a.Problem + " " + err.Error())
-	} else {
-		window := sight.String()
-		a.Screen, list = &window, sight.List
+	default:
+		a.Screen = &window
 	}
 	a.Problem = cut(a.Problem, lineMost)
 	if j.s.brain.Answer(ctx, look, a) != nil {
 		return // it is told with its next look
 	}
-	j.list, j.done, j.failed, j.heard, j.unread = list, nil, "", "", nil
+	j.list, j.done, j.failed, j.heard, j.unread = sight.List, nil, "", "", nil
 }
 
 // over is that the run ended as its agent meant it to. It may have promised what
-// was not done. So it is told, once, where the person reads it too, unless it has
-// given up on this computer or may not use it.
+// was not done. So it is told, once, where the person reads it too. The person is
+// told of one that was handed the work, has given up on this computer, or may not
+// use it any more: with a word to it the work would go on, out of nowhere.
 func (j *job) over(ctx context.Context) {
-	j.s.forget(j)
-	switch {
-	case j.failed == "", j.heard != "", j.failed == asleep, j.from.ours, !j.s.allowed():
-		return
+	switch bot := j.s.botOf(j); {
+	case j.failed == "", j.heard != "":
+	case bot == "", j.from.ours, j.failed == asleep, !j.s.allowed():
+		j.s.who.NotDone(j.agent, j.failed)
+	default:
+		j.say(&words{
+			key: agents.NewKey(), text: notDone, theirs: j.from.theirs, ours: true, bot: bot,
+			app: j.worker(ctx).App(), done: j.done, failed: j.failed,
+		})
 	}
-	j.say(&words{
-		key: agents.NewKey(), text: notDone, theirs: j.from.theirs, ours: true,
-		app: j.worker(ctx).App(), done: j.done, failed: j.failed,
-	})
 }
 
 // asker is the person, as a job asks them: for as long as its agent waits, and
-// until something takes the question back.
+// until something takes the question back. With no job a window is only looked at,
+// in an app that they let agents use.
 type asker struct {
 	Person
 	j *job
@@ -335,7 +341,30 @@ func (a asker) Ask(ctx context.Context, q act.Question, changed <-chan act.Quest
 	return out, nil
 }
 
+// Still is where all that came before a step is seen at the last moment. While
+// something they say is on its way it waits: that may be a "no, wait".
+func (a asker) Still(ctx context.Context) error {
+	s := a.j.s
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for len(s.aloft) > 0 && ctx.Err() == nil {
+		s.turn.Wait()
+	}
+	switch {
+	case ctx.Err() != nil:
+		return act.Held(cutOff)
+	case a.j.spoke:
+		return act.Held(theySpoke)
+	case !s.leave:
+		return act.Held(noLeave)
+	}
+	return nil
+}
+
 func (a asker) MayUse(ctx context.Context, app act.App) (may bool, err error) {
+	if a.j == nil {
+		return a.Uses(app), nil
+	}
 	err = a.j.asking(ctx, func(ctx context.Context) error {
 		may, err = a.Person.MayUse(ctx, app)
 		return err
@@ -360,7 +389,7 @@ func (j *job) asking(ctx context.Context, ask func(ctx context.Context) error) e
 				return
 			case <-tick.C:
 				if j.s.wall().After(until) {
-					retract(takenBack(noAnswer))
+					retract(act.Held(noAnswer))
 				}
 			}
 		}
@@ -370,7 +399,7 @@ func (j *job) asking(ctx context.Context, ask func(ctx context.Context) error) e
 	case ctx.Err() != nil:
 		return context.Cause(ctx)
 	case j.s.wall().After(until):
-		return takenBack(noAnswer)
+		return act.Held(noAnswer)
 	}
 	return err
 }

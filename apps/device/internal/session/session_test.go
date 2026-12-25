@@ -215,7 +215,7 @@ func TestAQuestionNobodyAnswersIsTakenBack(t *testing.T) {
 // An agent may end without a look, and promise what was not done. This computer
 // tells it, where the person reads it too, and does nothing more before it has
 // looked. What the window said is in the look alone: in the chat it would stand as
-// said by the person.
+// said by the person. One that does it again is not told again, but they are.
 func TestAnAgentThatLooksNoMoreIsTold(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
@@ -259,6 +259,8 @@ func TestAnAgentThatLooksNoMoreIsTold(t *testing.T) {
 				case c.why != "" && (len(b.said) != 2 || b.said[1].Text != notDone || b.said[1].Computer == nil):
 					t.Errorf("the brain got %+v, want one thing said by this computer, with leave to use it", b.said)
 				}
+				again := map[bool][]string{true: {"Max: “No such thing” is not on the screen, or not as it was: look again"}}
+				equal(t, "they are told", sam.untold, again[c.why != ""])
 				if slices.ContainsFunc(on.Did(), func(d string) bool { return strings.Contains(d, "Archive") }) {
 					t.Errorf("did %q, which was written before the agent looked", on.Did())
 				}

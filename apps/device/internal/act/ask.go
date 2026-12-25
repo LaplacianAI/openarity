@@ -173,6 +173,9 @@ func (w *Worker) agree(ctx context.Context, d deed) error {
 		if errors.Is(err, ErrChanged) {
 			continue
 		}
+		if held := Held(""); errors.As(err, &held) {
+			return err
+		}
 		w.did(d.what + g.went(got, d) + got.unseen())
 		switch {
 		case err != nil: // hands that fail do not say how far they came
@@ -249,5 +252,5 @@ func (w *Worker) yes(ctx context.Context, q Question, changed <-chan Question) (
 	case !a.Yes:
 		return a, errRefused
 	}
-	return a, nil
+	return a, w.still(ctx) // they may have said something else since
 }

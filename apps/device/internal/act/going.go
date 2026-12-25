@@ -231,10 +231,14 @@ func (g going) notes() string {
 		switch {
 		case s.State == screen.On && opensUp.MatchString(s.Label()):
 			out += " " + quote(s.Label()) + " is on."
-		case s.when && whens < whensMost:
-			whens++
-			out += " The window says " + quote(s.says) + "."
+		case s.when:
+			if whens++; whens <= whensMost {
+				out += " The window says " + quote(s.says) + "."
+			}
 		}
+	}
+	if more := whens - whensMost; more > 0 {
+		out += fmt.Sprintf(" It says %d more of when it goes.", more)
 	}
 	if g.does.someone && (g.does.always || len(g.boxes) > 0) && len(g.to) == 0 {
 		out += " I cannot see who gets it."

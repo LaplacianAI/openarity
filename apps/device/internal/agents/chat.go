@@ -42,8 +42,15 @@ func NewKey() string { return rand.Text() }
 // Words are what a person says, under the key it goes by. Computer is leave for
 // the agent to work this computer for it; none is no leave.
 type Words struct {
-	Key      string    `json:"key"`
-	Text     string    `json:"text"`
+	Key  string `json:"key"`
+	Text string `json:"text"`
+	// BotID is the bot they are for, whoever they call. With is the one they are
+	// said to where they call nobody, as in answer to what it asked.
+	BotID string `json:"bot_id,omitempty"`
+	With  string `json:"with,omitempty"`
+	// Notice is that no person says them: this computer tells BotID something. They
+	// answer nothing that it asked, and give up nothing that it waits for.
+	Notice   bool      `json:"notice,omitempty"`
 	Computer *Computer `json:"computer,omitempty"`
 }
 
@@ -101,6 +108,7 @@ type Reach struct {
 // asked. Unanswered is why it does nothing. With neither that nor a run, this was
 // said before, and what came of it is in the chat alone.
 type Taken struct {
+	BotID      string `json:"bot_id"`
 	Agent      string `json:"agent"`
 	RunID      string `json:"run_id"`
 	Steered    bool   `json:"steered"`

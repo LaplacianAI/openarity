@@ -39,8 +39,9 @@ type brain struct {
 	deaf  bool // whether runs go on that were asked to stop
 	// deafTo is how many answers to a look are lost on their way.
 	deafTo int
-	// lag is how long after its words a stream brings the first of the chat.
-	lag map[string]time.Duration
+	// lag is how long after its words a stream brings the first of the chat, and
+	// slow how long the words themselves go unanswered, which got there.
+	lag, slow map[string]time.Duration
 	// cut is the streams that bring nothing while it holds, by the words they are
 	// of: their connection is gone, and nobody was told.
 	cut map[string]bool
@@ -75,7 +76,7 @@ type message struct{ id, text string }
 func newBrain(works func(r *run)) *brain {
 	return &brain{
 		works: works, news: make(chan struct{}), runs: map[string]*run{}, looks: map[string]*waited{},
-		cut: map[string]bool{}, lost: map[string]error{}, lag: map[string]time.Duration{},
+		cut: map[string]bool{}, lost: map[string]error{}, lag: map[string]time.Duration{}, slow: map[string]time.Duration{},
 	}
 }
 
@@ -126,10 +127,14 @@ func (b *brain) Say(ctx context.Context, w agents.Words, after int64) agents.Hea
 		if b.to != nil {
 			to = b.to(w)
 		}
-		for _, t := range to {
+		for i, t := range to {
+			if t.RunID != "" {
+				to[i].BotID = "bot of " + t.Agent
+			}
 			b.asks(ctx, t, m)
 		}
 		b.mu.Unlock()
+		time.Sleep(b.slow[w.Text])
 		if after == stream.Start {
 			after = at
 		}
@@ -212,16 +217,27 @@ func (b *brain) follow(ctx context.Context, of string, after int64, over func() 
 func (b *brain) Decide(ctx context.Context, approval string, after int64, yes bool, reason string) agents.Heard {
 	return func(yield func(agents.Event, error) bool) {
 		b.mu.Lock()
+		if after == stream.Start { // it was asked last
+			after = int64(len(b.chat))
+		}
 		r := b.runs[approval] // a test names it by its run
 		r.waits = false
 		r.unread = append(r.unread, message{"", fmt.Sprint(yes, " ", reason)})
 		b.mu.Unlock()
-		b.follow(ctx, approval, after, func() bool { return !b.atWork(approval) }, yield)
+		if yield(agents.Event{Envelope: stream.Envelope{Seq: after, Event: stream.Custom{Name: "decided"}}, Own: true}, nil) {
+			b.follow(ctx, approval, after, func() bool { return !b.atWork(approval) }, yield)
+		}
 	}
 }
 
 func (b *brain) Listen(ctx context.Context, after int64) agents.Heard {
 	return func(yield func(agents.Event, error) bool) {
+		select {
+		case <-time.After(b.slow[""]):
+		case <-ctx.Done():
+			yield(agents.Event{}, ctx.Err())
+			return
+		}
 		b.mu.Lock()
 		if after == stream.Start {
 			after = int64(len(b.chat))
@@ -268,6 +284,13 @@ func (b *brain) Stop(_ context.Context, id string) error {
 		b.runs[id].stop()
 	}
 	return nil
+}
+
+// stopped is the runs that were asked to stop.
+func (b *brain) stopped() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return slices.Clone(b.stops)
 }
 
 // writes is some of the agent's words.
@@ -371,6 +394,14 @@ type person struct {
 	heard []string // what agents said, and that they are done
 	seqs  []int64
 	lost  []string
+	// untold is what no agent was told of, that was not done.
+	untold []string
+}
+
+func (p *person) NotDone(agent, why string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.untold = append(p.untold, agent+": "+why)
 }
 
 func (p *person) Lost(said string, err error) {

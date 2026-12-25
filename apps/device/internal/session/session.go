@@ -27,9 +27,12 @@ type Brain interface {
 	Stop(ctx context.Context, run string) error
 }
 
-// Person is who the agents work for.
+// Person is who the agents work for. Several goroutines may ask them at once.
 type Person interface {
-	act.Person
+	// MayUse, Ask and Did are as in act.Person.
+	MayUse(ctx context.Context, app act.App) (bool, error)
+	Ask(ctx context.Context, q act.Question, changed <-chan act.Question) (act.Answer, error)
+	Did(what string)
 	// Uses is whether they let agents work in an app already, and so are not
 	// asked.
 	Uses(app act.App) bool
@@ -40,6 +43,10 @@ type Person interface {
 	// Lost is that something they said in place of a yes reached nobody. Nothing
 	// was done.
 	Lost(said string, err error)
+	// NotDone is that not all of an agent's last steps were done, and that it will
+	// not hear of it, as its run is over. It may have promised otherwise. why is in
+	// the words an agent is told.
+	NotDone(agent, why string)
 }
 
 // Session is one person at one computer. Several goroutines may use it.
@@ -59,6 +66,8 @@ type Session struct {
 	aloft map[string]*words // what was said and has not reached anyone yet, by its key
 	jobs  map[string]*job   // by the run each is of, until that is over
 	hands *job              // the one whose step is done now
+	finds bool              // whether a stream finds out where the chat is
+	halts bool              // whether they stopped everything, and said and decided nothing since
 
 	wall func() time.Time // the clock on the wall, which goes on while a computer sleeps
 }
@@ -103,7 +112,8 @@ type words struct {
 	// computer tells an agent what went wrong in words of its own.
 	theirs string
 	ours   bool
-	about  bool // whether it is about the window in front
+	bot    string // whom this computer tells, or whose question they said it to
+	about  bool   // whether it is about the window in front
 	app    act.App
 	list   screen.List // that window's, if it went along
 	// done and failed are what the last run did here and was not told of.
@@ -111,6 +121,7 @@ type words struct {
 	failed string
 
 	stopped bool     // the person stopped everything before it reached anyone
+	lost    bool     // it reached nobody
 	runs    []string // that it reached
 }
 
@@ -119,21 +130,34 @@ type words struct {
 // window in front, which goes along then. No agent does another step before it is
 // known whom it is for, and those go by it from there.
 func (s *Session) Say(ctx context.Context, text string, about bool) error {
-	return s.say(ctx, s.lift(&words{key: agents.NewKey(), text: text, theirs: text, about: about}))
+	w := &words{key: agents.NewKey(), text: text, theirs: text, about: about}
+	s.lifts(w, nil)
+	return s.sends(ctx, w)
 }
 
-// lift is that the person said something, which may be for an agent at work.
-func (s *Session) lift(w *words) *words {
+// lifts is that something was said, and whom it is for is not known yet. What is
+// said for a job, nil for none, is not, where that was stopped since. The job is
+// still there as it is, so that a stop finds one of the two.
+func (s *Session) lifts(w *words, j *job) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if j != nil && j.ended {
+		return false
+	}
 	s.aloft[w.key] = w
-	return w
+	return true
 }
 
-func (s *Session) say(ctx context.Context, w *words) error {
+// sends has what was lifted reach its agents, and follows what comes of it.
+func (s *Session) sends(ctx context.Context, w *words) error {
 	out := agents.Words{Key: w.key, Text: w.text}
-	if s.allowed() {
-		out.Computer = &agents.Computer{Screen: s.shows(ctx, w)}
+	if out.Notice = w.ours; w.ours {
+		out.BotID = w.bot
+	} else {
+		out.With = w.bot
+	}
+	if window := s.shows(ctx, w); s.allowed() {
+		out.Computer = &agents.Computer{Screen: window}
 	}
 	return s.follow(ctx, w, func(after int64) agents.Heard { return s.brain.Say(ctx, out, after) })
 }
@@ -145,15 +169,18 @@ const showsIn = time.Second
 // wait for the person to let an app be used, nor for an app that hangs, and go out
 // also where a window is not to be shown: the agent hears why as it looks.
 func (s *Session) shows(ctx context.Context, w *words) string {
+	if !s.allowed() {
+		return ""
+	}
 	ctx, done := context.WithTimeout(ctx, showsIn)
 	defer done()
 	if w.app.Name == "" {
 		w.app, _ = s.on.Front(ctx) // with none, a step says what is wrong
 	}
-	if !w.about || !s.who.Uses(w.app) {
+	if !w.about {
 		return ""
 	}
-	sight, err := act.New(s.on, s.who, s.judge, w.app, w.theirs).Look(ctx)
+	sight, err := act.New(s.on, asker{s.who, nil}, s.judge, w.app, w.theirs).Look(ctx)
 	if err != nil {
 		return ""
 	}
@@ -164,6 +191,9 @@ func (s *Session) shows(ctx context.Context, w *words) string {
 // Decide answers what an agent asked leave for, and does what it asks of this
 // computer next.
 func (s *Session) Decide(ctx context.Context, approval string, yes bool, reason string) error {
+	s.mu.Lock()
+	s.halts = false
+	s.mu.Unlock()
 	return s.follow(ctx, nil, func(after int64) agents.Heard { return s.brain.Decide(ctx, approval, after, yes, reason) })
 }
 
@@ -182,17 +212,22 @@ func (s *Session) Stop(ctx context.Context) error {
 	return errors.Join(all...)
 }
 
-// ends ends all that goes on here, and gives the runs that it was of.
+// ends ends all that goes on here, and gives the runs that still go on elsewhere.
 func (s *Session) ends() (runs []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for run, j := range s.jobs {
+		if j.end(); j.last {
+			delete(s.jobs, run)
+			continue
+		}
 		runs = append(runs, run)
-		j.end()
 	}
 	for _, w := range s.aloft {
 		w.stopped = true
 	}
+	s.halts = true
+	s.turn.Broadcast()
 	return runs
 }
 
@@ -203,10 +238,7 @@ func (s *Session) ends() (runs []string) {
 // order.
 func (s *Session) follow(ctx context.Context, w *words, open func(after int64) agents.Heard) error {
 	did := &doing{}
-	s.mu.Lock()
-	after := s.last
-	s.mu.Unlock()
-	for e, err := range open(after) {
+	for e, err := range open(s.where(ctx)) {
 		if err != nil {
 			if out := new(agents.SignedOutError); errors.As(err, &out) {
 				s.ends() // the brain ended its runs already
@@ -216,10 +248,35 @@ func (s *Session) follow(ctx context.Context, w *words, open func(after int64) a
 		}
 		s.hear(ctx, e, w, did)
 	}
-	s.lost(ctx, w, did)
+	s.lost(w)
+	s.mu.Lock()
+	if s.finds = false; ctx.Err() == nil {
+		s.wake(ctx, did)
+	}
+	s.turn.Broadcast()
+	s.mu.Unlock()
 	err := did.wait()
 	s.rests(ctx, w)
 	return err
+}
+
+// findsIn is how long a stream waits for another to find out where the chat is.
+const findsIn = 2 * time.Second
+
+// where is up to where the chat was heard, and so where a stream begins. The first
+// of all finds that out: two that began at a guess would each miss what the other
+// takes for heard.
+func (s *Session) where(ctx context.Context) int64 {
+	ctx, done := context.WithTimeout(ctx, findsIn)
+	defer done()
+	defer context.AfterFunc(ctx, s.stir)()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for s.last == stream.Start && s.finds && ctx.Err() == nil {
+		s.turn.Wait()
+	}
+	s.finds = s.last == stream.Start
+	return s.last
 }
 
 // rests waits until the runs that w reached have nothing left to do here. Another
@@ -295,7 +352,9 @@ func (s *Session) takes(ctx context.Context, e agents.Event, w *words, did *doin
 				if w != nil {
 					from = words{theirs: w.theirs, ours: w.ours, app: w.app}
 				}
-				j = s.begin(e.RunID, e.Agent, from)
+				if j = s.begin(e.RunID, e.Agent, from); s.halts { // by one that was stopped
+					s.stops(ctx, j, did)
+				}
 			}
 			j.asked(a, e)
 			return false
@@ -314,6 +373,7 @@ func (s *Session) takes(ctx context.Context, e agents.Event, w *words, did *doin
 			j.end()
 			delete(s.jobs, e.RunID)
 		default: // what it wrote last may still be under way
+			j.last = true
 			j.give(ask{do: j.over})
 		}
 	}
@@ -324,6 +384,12 @@ func (s *Session) begin(run, agent string, from words) *job {
 	j := &job{s: s, run: run, agent: agent, from: from, list: from.list, done: from.done, failed: from.failed}
 	s.jobs[run] = j
 	return j
+}
+
+// stops ends a job, and asks its run to end.
+func (s *Session) stops(ctx context.Context, j *job, did *doing) {
+	j.end()
+	did.goes(func() error { return s.brain.Stop(ctx, j.run) })
 }
 
 // reached is that something said is with those it is for. An agent at work here
@@ -343,10 +409,19 @@ func (s *Session) reached(ctx context.Context, w *words, to agents.Reach, did *d
 			s.begin(t.RunID, t.Agent, *w)
 		}
 		w.runs = append(w.runs, t.RunID)
-		if j := s.jobs[t.RunID]; w.stopped && j != nil {
-			j.end()
-			did.goes(func() error { return s.brain.Stop(ctx, t.RunID) })
+		j := s.jobs[t.RunID]
+		if w.stopped {
+			if j == nil { // at work since before this program was
+				j = s.begin(t.RunID, t.Agent, words{})
+			}
+			s.stops(ctx, j, did)
 		}
+		if j != nil {
+			j.bot = t.BotID
+		}
+	}
+	if !w.stopped {
+		s.halts = false
 	}
 	for run, j := range s.jobs {
 		switch t := mine[run]; {
@@ -365,19 +440,21 @@ func (s *Session) reached(ctx context.Context, w *words, to agents.Reach, did *d
 
 // lost is that what was said reached nobody, if it did not. Whoever is at work
 // here stops for it all the same, as it may have been a no.
-func (s *Session) lost(ctx context.Context, w *words, did *doing) {
+func (s *Session) lost(w *words) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if w == nil || s.aloft[w.key] == nil {
 		return
 	}
 	delete(s.aloft, w.key)
+	if w.lost = true; w.ours {
+		return
+	}
 	for _, j := range s.jobs {
 		j.interrupt(func(context.Context) {
 			j.fails("They said " + screen.Quote(w.theirs, lineMost/2) + " meanwhile, which did not reach you.")
 		})
 	}
-	s.wake(ctx, did)
 }
 
 // wake has every job go on that has something to do.
@@ -391,8 +468,17 @@ func (s *Session) wake(ctx context.Context, did *doing) {
 		did.goes(func() error {
 			defer halt()
 			j.say = func(w *words) {
+				if !s.lifts(w, j) {
+					return
+				}
 				did.goes(func() error {
-					if err := s.say(ctx, w); err != nil && !w.ours {
+					err := s.sends(ctx, w)
+					switch {
+					case !w.lost:
+						return err
+					case w.ours:
+						s.who.NotDone(j.agent, w.failed)
+					default:
 						s.who.Lost(w.theirs, err)
 					}
 					return nil
@@ -426,10 +512,10 @@ func (s *Session) asks(j *job, retract context.CancelCauseFunc) {
 	}
 }
 
-func (s *Session) forget(j *job) {
+func (s *Session) botOf(j *job) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	delete(s.jobs, j.run)
+	return j.bot
 }
 
 // next is what a job does now, once it may: nothing while something said is on
@@ -444,7 +530,10 @@ func (s *Session) next(ctx context.Context, j *job) (func(context.Context), bool
 	}
 	for {
 		if len(j.asks) == 0 || ctx.Err() != nil {
-			if ctx.Err() != nil && !j.ended {
+			if len(j.asks) > 0 && j.failed == "" { // what brought it is over, and its run may not be
+				j.fails(cutOff)
+			}
+			if j.last { // and over with this
 				delete(s.jobs, j.run)
 			}
 			j.asks, j.looks, j.busy = nil, nil, false

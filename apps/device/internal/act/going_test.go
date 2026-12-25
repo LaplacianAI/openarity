@@ -227,8 +227,8 @@ func TestAQuestionSaysOnlySoOftenWhenItGoes(t *testing.T) {
 			return letter("lee@example.com", around...)
 		})
 		who := &person{answers: []func(act.Question, <-chan act.Question) act.Answer{func(q act.Question, ch <-chan act.Question) act.Answer {
-			if n := strings.Count(q.Text, "The window says"); n != 3 || len(q.Set) != 4 {
-				t.Errorf("%q says it %d times, and %q is kept; want three, and all four", q.Text, n, q.Set)
+			if n := strings.Count(q.Text, "The window says"); n != 3 || len(q.Set) != 4 || !strings.Contains(q.Text, "It says 1 more of when it goes.") {
+				t.Errorf("%q says it %d times, and %q is kept; want three, that there is one more, and all four", q.Text, n, q.Set)
 			}
 			return no(q, ch)
 		}}}

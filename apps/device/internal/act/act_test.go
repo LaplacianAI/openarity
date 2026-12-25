@@ -2,6 +2,7 @@ package act_test
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -21,6 +22,17 @@ type person struct {
 	asked []string
 	may   []string
 	did   []string
+
+	still []func() error // what is said right before each thing is done, nothing once they run out
+}
+
+func (p *person) Still(context.Context) error {
+	if len(p.still) == 0 {
+		return nil
+	}
+	now := p.still[0]
+	p.still = p.still[1:]
+	return now()
 }
 
 func (p *person) MayUse(_ context.Context, app act.App) (bool, error) {
@@ -378,6 +390,58 @@ func TestNumbersEndWithTheirWindow(t *testing.T) {
 			t.Errorf("the work is in %s (%v), want where they went on", now.App.Name, err)
 		}
 	})
+}
+
+// Right before anything is done it is asked whether it still may be, after a yes as
+// well as with none needed. Where not, it is not done, and nobody is told that it
+// was: what kept it is told.
+func TestNothingIsDoneOnceItMayNotBe(t *testing.T) {
+	t.Parallel()
+	nothing := func() error { return nil }
+	held := func() error { return errors.New("they spoke") }
+	begin := func(steps ...string) []string { return append([]string{`press 2`, `press "Reply"`}, steps...) }
+	for name, c := range map[string]struct {
+		steps []string
+		still []func() error // for each thing that is done, and after each yes
+		did   int            // how many were done before
+		asked int
+	}{
+		"a press":             {[]string{`press 2`}, []func() error{held}, 0, 0},
+		"what is typed":       {begin(`type "Message" "Hi"`), []func() error{nothing, nothing, held}, 2, 0},
+		"after a yes":         {begin(`type "Message" "Hi"`, `press "Send"`), []func() error{nothing, nothing, nothing, held}, 3, 1},
+		"right before it":     {begin(`type "Message" "Hi"`, `press "Send"`), []func() error{nothing, nothing, nothing, nothing, held}, 3, 1},
+		"a key":               {begin(`type "Message" "Hi"`, `key cmd+return`), []func() error{nothing, nothing, nothing, nothing, held}, 3, 1},
+		"a command":           {begin(`type "Message" "Hi"`, `menu "Message > Send"`), []func() error{nothing, nothing, nothing, nothing, held}, 3, 1},
+		"scrolling":           {[]string{`scroll down`}, []func() error{held}, 0, 0},
+		"another app":         {[]string{`open "Files"`}, []func() error{held}, 0, 0},
+		"an address":          {[]string{`web "https://openarity.dev"`}, []func() error{held}, 0, 0},
+		"an address, asked":   {[]string{`web "https://openarity.dev/?q=secret"`}, []func() error{held}, 0, 1},
+		"a file that runs":    {[]string{`open "Files"`, `open "setup.pkg"`}, []func() error{nothing, nothing, held}, 1, 1},
+		"a file, after a yes": {[]string{`open "Files"`, `open "setup.pkg"`}, []func() error{nothing, held}, 1, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				mail := inbox()
+				files := &pretend.Program{App: act.App{Name: "Files", Kind: act.Files}, Draw: func() []screen.Item {
+					return []screen.Item{
+						{Kind: screen.Window, Name: "Downloads", Parent: -1, Enabled: true, W: 900, H: 600},
+						{Kind: screen.Row, Name: "setup.pkg", Enabled: true, X: 10, Y: 30, W: 200, H: 20},
+					}
+				}}
+				on, sam := pretend.New(&mail.Program, files), &person{still: c.still}
+				w := act.New(on, sam, nil, mail.App, "Open Files, and go to openarity.dev")
+				sight, _ := w.Look(t.Context())
+				got := w.Run(t.Context(), sight.List, steps(c.steps...), nil)
+				if got.Next != act.Failed || got.Text != "they spoke" || len(got.Done) != c.did || len(sam.did) != c.did || len(on.Did()) != c.did || len(sam.asked) != c.asked {
+					t.Errorf("%+v, did %q, told %q, asked %q; want %d done, and what kept the next", got, on.Did(), sam.did, sam.asked, c.did)
+				}
+				if len(mail.Sent) != 0 {
+					t.Errorf("sent %+v", mail.Sent)
+				}
+			})
+		})
+	}
 }
 
 // An agent's talk is passed over and kept. A step nobody can read stops the

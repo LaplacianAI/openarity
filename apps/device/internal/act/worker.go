@@ -455,11 +455,14 @@ func (b brought) unseen() string {
 // act does something to the app and waits for what that brings: a window that
 // shows something else than before and then holds still, or another app that
 // came in front. An error is of the deed itself, and says that it was not done
-// only where it is ErrChanged.
+// only where it is ErrChanged or Held.
 //
 // Only an app that was in front can give way to another. One the person left,
 // to do something else meanwhile, is worked on behind them.
 func (w *Worker) act(ctx context.Context, before screen.View, until wait, do func() error) (brought, error) {
+	if err := w.still(ctx); err != nil {
+		return brought{}, err
+	}
 	front, err := w.on.Front(ctx)
 	leads := until.leads && err == nil && front == w.app
 	if err := do(); err != nil {
@@ -499,6 +502,14 @@ func (w *Worker) act(ctx context.Context, before screen.View, until wait, do fun
 		}
 	}
 	return out, nil
+}
+
+// still is nil where the next thing may be done, else why not (Held).
+func (w *Worker) still(ctx context.Context) error {
+	if err := w.who.Still(ctx); err != nil {
+		return Held(err.Error())
+	}
+	return nil
 }
 
 func pause(ctx context.Context, d time.Duration) error {

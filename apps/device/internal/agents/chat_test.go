@@ -139,7 +139,7 @@ func again(seq int) string {
 func TestWordsAreHeardFromWhereTheAppIs(t *testing.T) {
 	t.Parallel()
 
-	from := frame(2, "", stream.Custom{Name: Delivered, Value: []byte(`{"message_id":"m4","to":[{"agent":"coder","run_id":"r1","steered":true,"answers":true},{"agent":"ops","unanswered":"it was deleted"}]}`)})
+	from := frame(2, "", stream.Custom{Name: Delivered, Value: []byte(`{"message_id":"m4","to":[{"bot_id":"b1","agent":"coder","run_id":"r1","steered":true,"answers":true},{"bot_id":"b2","agent":"ops","unanswered":"it was deleted"}]}`)})
 	b := newBrain(t, streams(false, from, frame(3, "r1", stream.TextMessageChunk{Delta: "One"}), frame(4, "", stream.Message{ID: "m4"}), started, one, two, finished, ends(8)))
 	var first []Event
 	got, err := heard(func(yield func(Event, error) bool) {
@@ -162,8 +162,29 @@ func TestWordsAreHeardFromWhereTheAppIs(t *testing.T) {
 	}
 	said, _ := first[0].Event.(stream.Custom)
 	reach := ReachOf(said)
-	if want := (Reach{"m4", []Taken{{"coder", "r1", true, true, ""}, {"ops", "", false, false, "it was deleted"}}}); fmt.Sprint(reach) != fmt.Sprint(want) {
+	if want := (Reach{"m4", []Taken{{"b1", "coder", "r1", true, true, ""}, {"b2", "ops", "", false, false, "it was deleted"}}}); fmt.Sprint(reach) != fmt.Sprint(want) {
 		t.Errorf("it reached %+v, want %+v", reach, want)
+	}
+}
+
+// Whom words are for goes along, and that nobody said them: read as a person's,
+// a notice could answer a question that waits for them.
+func TestWhomWordsAreFor(t *testing.T) {
+	t.Parallel()
+
+	for want, w := range map[string]Words{
+		"map[key:k text:hi]":                       {Key: "k", Text: "hi"},
+		"map[bot_id:b1 key:k text:hi]":             {Key: "k", Text: "hi", BotID: "b1"},
+		"map[key:k text:hi with:b1]":               {Key: "k", Text: "hi", With: "b1"},
+		"map[bot_id:b1 key:k notice:true text:hi]": {Key: "k", Text: "hi", BotID: "b1", Notice: true},
+	} {
+		b := newBrain(t, streams(false, ends(0)))
+		if _, err := heard(b.client().Say(t.Context(), w, stream.Start)); err != nil {
+			t.Fatal(err)
+		}
+		if seen := b.seen(); len(seen) != 1 || fmt.Sprint(seen[0].body) != want {
+			t.Errorf("%+v is sent as %+v, want %s", w, seen, want)
+		}
 	}
 }
 

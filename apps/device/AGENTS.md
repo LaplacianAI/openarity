@@ -137,7 +137,7 @@ compiler, and `depguard` refuses the import.
 - **What was done is noted, whatever comes after it,** and what was agreed to
   is done once. When nothing shows that it worked, or the hands failed on the
   way, it is said so (`Unknown`), and never tried again: a mail may have gone.
-  Of all errors only `ErrChanged` says that nothing was done.
+  Of all errors only `ErrChanged` and `Held` say that nothing was done.
 - **One chat, however many streams.** Each begins after what was heard so far on
   any of them, and what has a higher number than all before is new. So a step is
   done once and in order, whatever the network does (`TestTwoStreamsAreOneChat`).
@@ -149,9 +149,21 @@ compiler, and `depguard` refuses the import.
 - **What they say may be a "no, wait".** Nothing is done while it is on its way,
   a question it reaches the agent of is taken back, and what that agent wrote
   before it read it is not done. Words that got lost count as that too.
+- **The last look is right before each press and each key** (`Person.Still`), and
+  after every yes. A step may wait seconds for its button, and a yes for its
+  answer: they may have spoken since, stopped it, or taken their leave back
+  (`TestAYesWaitsForWhatTheySaidSince`, `TestAStepThatWaitsIsNotDoneAfterAll`).
+- **A stop is for all of it:** also for words on their way, for what this computer
+  says itself, and for whoever is handed the work after it, until they say or
+  decide something again (`TestNothingGoesOnAfterAStop`).
 - **What this computer writes in the chat stands there as said by the person,**
   so nothing that a window says is in it (`noYes`, `notDone`): a page could speak
-  for them. An agent hears that in the answer to its look.
+  for them. An agent hears that in the answer to its look. It goes as a notice, to
+  the agent whose steps they were, and answers and stops nothing.
+- **What was not done is told, always,** as an agent may have promised it: to the
+  agent by its look, or by one notice once its run is over. Where that cannot be,
+  or the work would go on out of nowhere by it, as after a night's sleep, the
+  person is told (`Person.NotDone`).
 - **Nothing is done for an agent that has given up:** it waits 30 seconds for a
   sign of life, and 5 minutes for the person. What is heard later, or was slept
   through, is not done, and a question is taken back in time. That goes by the
