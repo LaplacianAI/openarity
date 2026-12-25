@@ -1,0 +1,184 @@
+package understand
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/LaplacianAI/openarity/apps/device/internal/act"
+)
+
+// sentence is one that was said, whether the window has to go along, and, for those
+// written by an agent that did not know the rules, the window in front and what
+// qev-0.8b said of the two.
+type sentence struct {
+	Said       string
+	Window     bool
+	App, Title string
+	Names      []string
+	Likely     float64
+}
+
+func sentences(t *testing.T) (all []sentence) {
+	t.Helper()
+	f, err := os.Open("testdata/window.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	for lines := bufio.NewScanner(f); lines.Scan(); {
+		var s sentence
+		if err := json.Unmarshal(lines.Bytes(), &s); err != nil {
+			t.Fatal(err)
+		}
+		all = append(all, s)
+	}
+	if len(all) != 240 {
+		t.Fatalf("%d sentences, want 240", len(all))
+	}
+	return all
+}
+
+// model says of each window what it is told to.
+type model struct {
+	likely float64
+	err    error
+	takes  time.Duration
+	asked  []Facts
+	q      Question
+}
+
+func (m *model) Ask(ctx context.Context, state Facts, q Question) (map[string]float64, error) {
+	m.asked, m.q = append(m.asked, state), q
+	select {
+	case <-time.After(m.takes):
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	return map[string]float64{inWindow: m.likely, "the team's agents": 1 - m.likely, yes: m.likely}, m.err
+}
+
+// How well it is told, as it was measured. A change that makes it worse is seen
+// here: more windows that were needed and stay, or more that go along for nothing.
+func TestTheWindowGoesAlong(t *testing.T) {
+	t.Parallel()
+	var needed, forNothing, byRules, byRulesForNothing int
+	for _, s := range sentences(t) {
+		if s.App == "" { // the rules were written with these in sight
+			continue
+		}
+		m := &model{likely: s.Likely}
+		about := Window{Model: m}.About(t.Context(), s.Said, act.Sight{App: act.App{Name: s.App}, Title: s.Title, Names: s.Names})
+		switch {
+		case about && s.Window:
+			needed++
+		case about:
+			forNothing++
+		}
+		switch ruled := Points(s.Said); {
+		case ruled && s.Window:
+			byRules++
+		case ruled:
+			byRulesForNothing++
+		}
+	}
+	t.Logf("both: %d of 60 needed, %d of 60 for nothing; rules alone: %d and %d", needed, forNothing, byRules, byRulesForNothing)
+	if needed < 55 || forNothing > 19 {
+		t.Errorf("%d of 60 that were needed went along, and %d of 60 for nothing; it was 55 and 19", needed, forNothing)
+	}
+	if byRules < 26 || byRulesForNothing > 4 {
+		t.Errorf("by rules alone %d of 60 that were needed went along, and %d of 60 for nothing; it was 26 and 4", byRules, byRulesForNothing)
+	}
+}
+
+// The rules were written with these in sight, so they say less. They keep what was
+// right from getting lost.
+func TestTheRulesStillKnowWhatTheyKnew(t *testing.T) {
+	t.Parallel()
+	var right, all int
+	for _, s := range sentences(t) {
+		if s.App == "" {
+			if all++; Points(s.Said) == s.Window {
+				right++
+			}
+		}
+	}
+	t.Logf("%d of %d", right, all)
+	if right < 107 {
+		t.Errorf("%d of %d are right, it was 107", right, all)
+	}
+}
+
+// What a rule is sure of waits for no model. The rest is asked, with the window's
+// title and some names in it, and a model that says nothing in time, or cannot be
+// reached, is a no: the agent looks for itself then.
+func TestWhenTheModelIsAsked(t *testing.T) {
+	t.Parallel()
+	mail := act.Sight{App: act.App{Name: "Mail"}, Title: "Friday? - Dana Kim", Names: []string{"Reply", "Archive"}}
+	for name, c := range map[string]struct {
+		said  string
+		model *model
+		off   bool
+		want  bool
+		asked int
+		takes time.Duration
+	}{
+		"a rule is sure":        {said: "reply that Friday works", model: &model{takes: time.Minute}, want: true},
+		"the model is":          {said: "what does she want from me", model: &model{likely: .85}, want: true, asked: 1},
+		"it is not":             {said: "why is the build red", model: &model{likely: .79}, asked: 1},
+		"it cannot be reached":  {said: "what does she want from me", model: &model{likely: .85, err: errors.New("no way")}, asked: 1},
+		"it takes too long":     {said: "what does she want from me", model: &model{likely: .85, takes: time.Second}, asked: 1, takes: guessIn},
+		"there is none":         {said: "what does she want from me"},
+		"off, and a rule is":    {said: "reply that Friday works", model: &model{likely: 1}, off: true},
+		"off, and the model is": {said: "what does she want from me", model: &model{likely: 1}, off: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				w := Window{Off: c.off}
+				if c.model != nil {
+					w.Model = c.model
+				}
+				began := time.Now()
+				if got := w.About(t.Context(), c.said, mail); got != c.want || time.Since(began) != c.takes {
+					t.Errorf("%v after %s, want %v after %s", got, time.Since(began), c.want, c.takes)
+				}
+				if c.model == nil {
+					return
+				}
+				if len(c.model.asked) != c.asked {
+					t.Fatalf("asked %d times, want %d", len(c.model.asked), c.asked)
+				}
+				if c.asked == 1 {
+					if got, _ := json.Marshal(c.model.asked[0]); string(got) != `{"heard":"`+c.said+`","window in front":"Mail: Friday? - Dana Kim","in it":["Reply","Archive"]}` {
+						t.Errorf("asked with %s", got)
+					}
+					// In the order it was measured in.
+					if got := c.model.q.Answers; len(got) != 2 || got[0].Name != "the window in front" || got[1].Name != "the team's agents" {
+						t.Errorf("asked for %+v", got)
+					}
+				}
+			})
+		})
+	}
+}
+
+// Words that point at a time point at no window.
+func TestWhatPointsAtTheWindow(t *testing.T) {
+	t.Parallel()
+	for said, want := range map[string]bool{
+		"what is this": true, "what is on this week": false, "is this for this week": true, "for this week, is this enough": true, "those here": true, "who works this evening": false,
+		"the second one": true, "open the other": true, "what is that error": true, "what is that about": false,
+		"um can you click Buy": true, "please, reply yes": true, "I'd like to undo": true, "the agent should reply": false,
+		"read the last paragraph": true, "all rows": true, "what did the team do": false, "": false,
+	} {
+		if got := Points(said); got != want {
+			t.Errorf("%q: %v, want %v", said, got, want)
+		}
+	}
+}

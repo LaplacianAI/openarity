@@ -64,6 +64,8 @@ type Computer interface {
 	// Shortcut is the command of the app's menus that keys stand for.
 	Shortcut(ctx context.Context, app App, k steps.Keys) (screen.Item, bool)
 	Scroll(ctx context.Context, app App, up bool) error
+	// Back goes back to what the app showed before, as its own way to do that does.
+	Back(ctx context.Context, app App) error
 
 	// Installed is an app by the name a person gives it, as the system names it.
 	Installed(name string) (string, bool)

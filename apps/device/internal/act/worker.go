@@ -544,13 +544,18 @@ type Sight struct {
 	App   App
 	Title string
 	List  screen.List
+	// Names are the first few names in it.
+	Names []string
 	Menus string
 	// Fits is what of a web page fits the request, wherever on it that is.
 	Fits string
 }
 
-// passagesMost is how much of a page is given beside the list.
-const passagesMost = 3200
+const (
+	// passagesMost is how much of a page is given beside the list.
+	passagesMost = 3200
+	namesMost    = 8
+)
 
 // Look is the window the work is in, for the agent to go on from. An app that
 // is open with no window has its menus alone.
@@ -560,7 +565,7 @@ func (w *Worker) Look(ctx context.Context) (Sight, error) {
 	if err != nil && !errors.Is(err, ErrNoWindow) {
 		return out, err
 	}
-	out.Title, out.List = v.Title(), v.List()
+	out.Title, out.List, out.Names = v.Title(), v.List(), v.Names(namesMost)
 	if m, err := w.on.Menus(ctx, w.app); err == nil {
 		out.Menus = m.String()
 	}

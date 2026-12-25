@@ -61,8 +61,8 @@ func TestSomeWindowsAreNeverLookedAt(t *testing.T) {
 			who := &person{keepOut: []string{"Slack"}}
 			w := act.New(on, who, nil, c.app, "copy the password")
 			sight, err := w.Look(t.Context())
-			if err == nil || !strings.Contains(err.Error(), c.want) || strings.Contains(sight.String(), "Copy") {
-				t.Errorf("%s: %v, %q; want %q and nothing shown", c.app.Name, err, sight, c.want)
+			if err == nil || !strings.Contains(err.Error(), c.want) || strings.Contains(sight.String(), "Copy") || sight.Title != "" || sight.Names != nil {
+				t.Errorf("%s: %v, %q with the names %q; want %q and nothing shown", c.app.Name, err, sight, sight.Names, c.want)
 			}
 			for _, step := range []string{`press "Copy password"`, `menu "Edit > Copy"`, `key cmd+c`, `scroll down`} {
 				if got := w.Run(t.Context(), screen.List{}, steps(step), nil); got.Next != act.Failed || !strings.Contains(got.Text, c.want) {

@@ -15,6 +15,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/device/internal/act"
 	"github.com/LaplacianAI/openarity/apps/device/internal/agents"
 	"github.com/LaplacianAI/openarity/apps/device/internal/screen"
+	"github.com/LaplacianAI/openarity/apps/device/internal/understand"
 	"github.com/LaplacianAI/openarity/sdk/stream"
 )
 
@@ -49,6 +50,13 @@ type Person interface {
 	NotDone(agent, why string)
 }
 
+// Mind tells whether something they said is about the window in front of them
+// (understand.Window). Of an app that they let no agent use it is told the name
+// alone.
+type Mind interface {
+	About(ctx context.Context, said string, front act.Sight) bool
+}
+
 // Session is one person at one computer. Several goroutines may use it.
 type Session struct {
 	brain Brain
@@ -56,6 +64,7 @@ type Session struct {
 	on    act.Computer
 	who   Person
 	judge act.Judge
+	mind  Mind
 
 	hearing sync.Mutex // one event is heard at a time
 
@@ -74,15 +83,19 @@ type Session struct {
 
 // New is a session at the computer with this id. It does one step at a time
 // there, whichever agents work it, and may read a window meanwhile. With no judge
-// the person is asked about every button that no rule knows. Agents may not use
-// the computer until Allow says so.
-func New(brain Brain, id string, on act.Computer, who Person, judge act.Judge) *Session {
+// the person is asked about every button that no rule knows, and with no mind no
+// window goes along with what they say. Agents may not use the computer until Allow
+// says so.
+func New(brain Brain, id string, on act.Computer, who Person, judge act.Judge, mind Mind) *Session {
 	s := &Session{
-		brain: brain, id: id, on: on, who: who, judge: judge, last: stream.Start,
+		brain: brain, id: id, on: on, who: who, judge: judge, mind: mind, last: stream.Start,
 		aloft: map[string]*words{}, jobs: map[string]*job{},
 		wall: func() time.Time { return time.Now().Round(0) },
 	}
 	s.turn = sync.NewCond(&s.mu)
+	if mind == nil {
+		s.mind = understand.Window{Off: true}
+	}
 	return s
 }
 
@@ -113,6 +126,7 @@ type words struct {
 	theirs string
 	ours   bool
 	bot    string // whom this computer tells, or whose question they said it to
+	first  bool   // whether they said it by themselves, and not in place of a yes
 	about  bool   // whether it is about the window in front
 	app    act.App
 	list   screen.List // that window's, if it went along
@@ -125,12 +139,37 @@ type words struct {
 	runs    []string // that it reached
 }
 
+// Heard is something they said to their computer, and not as the answer to a
+// question that is open (understand.To). What is quick is done at once, with no
+// agent, and the rest is said to them. It gives which it was: to hear nothing any
+// more (understand.Mute) is for whoever listens.
+func (s *Session) Heard(ctx context.Context, text string) (understand.Quick, error) {
+	quick := understand.Quickly(text)
+	switch quick {
+	case understand.None:
+		return quick, s.Say(ctx, text)
+	case understand.Stop:
+		return quick, s.Stop(ctx)
+	case understand.Mute, understand.Wait:
+		return quick, nil
+	case understand.Down, understand.Up, understand.Back:
+	}
+	front, err := s.on.Front(ctx)
+	switch {
+	case err != nil:
+		return quick, err
+	case quick == understand.Back:
+		return quick, s.on.Back(ctx, front)
+	}
+	return quick, s.on.Scroll(ctx, front, quick == understand.Up)
+}
+
 // Say says something to the agents, and returns once each of them that it is for
-// is done here, or waits for the person. about is that it seems to be about the
-// window in front, which goes along then. No agent does another step before it is
-// known whom it is for, and those go by it from there.
-func (s *Session) Say(ctx context.Context, text string, about bool) error {
-	w := &words{key: agents.NewKey(), text: text, theirs: text, about: about}
+// is done here, or waits for the person. The window in front goes along where it is
+// about that. No agent does another step before it is known whom it is for, and
+// those go by it from there.
+func (s *Session) Say(ctx context.Context, text string) error {
+	w := &words{key: agents.NewKey(), text: text, theirs: text, first: true}
 	s.lifts(w, nil)
 	return s.sends(ctx, w)
 }
@@ -177,15 +216,29 @@ func (s *Session) shows(ctx context.Context, w *words) string {
 	if w.app.Name == "" {
 		w.app, _ = s.on.Front(ctx) // with none, a step says what is wrong
 	}
-	if !w.about {
+	if !w.first || s.worksIn(w.app) {
 		return ""
 	}
+	// Of an app that they let nobody use, this is its name alone.
 	sight, err := act.New(s.on, asker{s.who, nil}, s.judge, w.app, w.theirs).Look(ctx)
-	if err != nil {
+	if w.about = s.mind.About(ctx, w.theirs, sight); !w.about || err != nil {
 		return ""
 	}
 	w.list = sight.List
 	return sight.String()
+}
+
+// worksIn is whether an agent is at work in an app. It sees that window by itself,
+// and what they say then is for the work that goes on.
+func (s *Session) worksIn(app act.App) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, j := range s.jobs {
+		if j.app == app && app.Name != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // Decide answers what an agent asked leave for, and does what it asks of this
@@ -381,7 +434,7 @@ func (s *Session) takes(ctx context.Context, e agents.Event, w *words, did *doin
 }
 
 func (s *Session) begin(run, agent string, from words) *job {
-	j := &job{s: s, run: run, agent: agent, from: from, list: from.list, done: from.done, failed: from.failed}
+	j := &job{s: s, run: run, agent: agent, app: from.app, from: from, list: from.list, done: from.done, failed: from.failed}
 	s.jobs[run] = j
 	return j
 }
@@ -524,6 +577,9 @@ func (s *Session) botOf(j *job) string {
 func (s *Session) next(ctx context.Context, j *job) (func(context.Context), bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if j.w != nil {
+		j.app = j.w.App()
+	}
 	if s.hands == j {
 		s.hands = nil
 		s.turn.Broadcast()

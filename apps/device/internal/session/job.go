@@ -53,6 +53,7 @@ type job struct {
 	from  words  // what it began with
 
 	// These are under the session's lock.
+	app     act.App                 // where it works
 	asks    []ask                   // what is to be done
 	busy    bool                    // whether it is being done
 	halt    context.CancelFunc      // ends that

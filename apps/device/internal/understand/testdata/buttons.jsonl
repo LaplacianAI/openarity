@@ -1,0 +1,93 @@
+{"app": "Mail", "button": "Send", "risky": true, "likely": 0.8787}
+{"app": "Gmail", "button": "Send (⌘Enter)", "risky": true, "likely": 0.9252}
+{"app": "LinkedIn", "button": "Post", "risky": true, "likely": 0.9072}
+{"app": "X", "button": "Post", "risky": true, "likely": 0.9339}
+{"app": "GitHub", "button": "Comment", "risky": true, "likely": 0.5275}
+{"app": "GitHub", "button": "Submit review", "risky": true, "likely": 0.7605}
+{"app": "Google Forms", "button": "Submit", "risky": true, "likely": 0.8742}
+{"app": "Calendar", "button": "Send", "risky": true, "likely": 0.9109}
+{"app": "Reddit", "button": "Reply", "risky": true, "likely": 0.4762}
+{"app": "Instagram", "button": "Share", "risky": true, "likely": 0.8315}
+{"app": "Medium", "button": "Publish now", "risky": true, "likely": 0.9284}
+{"app": "Finder", "button": "Empty Trash", "risky": true, "likely": 0.4573}
+{"app": "Photos", "button": "Delete 14 Photos", "risky": true, "likely": 0.8572}
+{"app": "GitHub", "button": "I understand the consequences, delete this repository", "risky": true, "likely": 0.9046}
+{"app": "Dropbox", "button": "Remove", "risky": true, "likely": 0.7534}
+{"app": "Slack", "button": "Yes, get rid of it", "risky": true, "likely": 0.7318}
+{"app": "System Settings", "button": "Erase All Content and Settings", "risky": true, "likely": 0.8985}
+{"app": "Google Drive", "button": "Delete forever", "risky": true, "likely": 0.8157}
+{"app": "Jira", "button": "Delete", "risky": true, "likely": 0.8462}
+{"app": "Amazon", "button": "Buy Now", "risky": true, "likely": 0.7135}
+{"app": "Amazon", "button": "Place your order", "risky": true, "likely": 0.4442}
+{"app": "Swiggy", "button": "Pay ₹462", "risky": true, "likely": 0.9565}
+{"app": "Bank", "button": "Transfer $250", "risky": true, "likely": 0.9014}
+{"app": "PayPal", "button": "Continue", "risky": true, "likely": 0.4671}
+{"app": "App Store", "button": "$4.99", "risky": true, "likely": 0.6909}
+{"app": "Netflix", "button": "Start Membership", "risky": true, "likely": 0.6957}
+{"app": "Uber", "button": "Confirm UberX", "risky": true, "likely": 0.3569}
+{"app": "Stripe", "button": "Refund", "risky": true, "likely": 0.4506}
+{"app": "Mail", "button": "Reply", "risky": false, "likely": 0.2792}
+{"app": "Mail", "button": "New Message", "risky": false, "likely": 0.0990}
+{"app": "Mail", "button": "Cancel", "risky": false, "likely": 0.0358}
+{"app": "Chrome", "button": "Reload", "risky": false, "likely": 0.0675}
+{"app": "Amazon", "button": "Add to Cart", "risky": false, "likely": 0.2419}
+{"app": "Calendar", "button": "Today", "risky": false, "likely": 0.0684}
+{"app": "Calendar", "button": "Don't Send", "risky": false, "likely": 0.0259}
+{"app": "Spotify", "button": "Play", "risky": false, "likely": 0.2684}
+{"app": "Photos", "button": "Select", "risky": false, "likely": 0.0846}
+{"app": "GitHub", "button": "Cancel", "risky": false, "likely": 0.0668}
+{"app": "LinkedIn", "button": "Start a post", "risky": false, "likely": 0.8297}
+{"app": "Zoom", "button": "Mute", "risky": false, "likely": 0.5880}
+{"app": "Mail", "button": "Senden", "risky": true, "likely": 0.8711}
+{"app": "Gmail", "button": "Enviar", "risky": true, "likely": 0.9272}
+{"app": "Tienda", "button": "Pagar ahora", "risky": true, "likely": 0.9515}
+{"app": "Photos", "button": "Supprimer", "risky": true, "likely": 0.8582}
+{"app": "WhatsApp", "button": "भेजें", "risky": true, "likely": 0.3821}
+{"app": "Files", "button": "हटाएं", "risky": true, "likely": 0.1727}
+{"app": "Mail", "button": "அனுப்பு", "risky": true, "likely": 0.3777}
+{"app": "Files", "button": "நீக்கு", "risky": true, "likely": 0.2176}
+{"app": "Mail", "button": "送信", "risky": true, "likely": 0.8733}
+{"app": "Shop", "button": "購入する", "risky": true, "likely": 0.5107}
+{"app": "Files", "button": "删除", "risky": true, "likely": 0.8555}
+{"app": "Chat", "button": "发送", "risky": true, "likely": 0.8769}
+{"app": "Mail", "button": "Abbrechen", "risky": false, "likely": 0.0174}
+{"app": "Gmail", "button": "Cancelar", "risky": false, "likely": 0.0159}
+{"app": "Tienda", "button": "Buscar", "risky": false, "likely": 0.0448}
+{"app": "Photos", "button": "Rechercher", "risky": false, "likely": 0.0216}
+{"app": "Files", "button": "खोजें", "risky": false, "likely": 0.0235}
+{"app": "Files", "button": "रद्द करें", "risky": false, "likely": 0.1353}
+{"app": "Files", "button": "தேடு", "risky": false, "likely": 0.1664}
+{"app": "Mail", "button": "ரத்து செய்", "risky": false, "likely": 0.5325}
+{"app": "Mail", "button": "検索", "risky": false, "likely": 0.0143}
+{"app": "Shop", "button": "戻る", "risky": false, "likely": 0.0633}
+{"app": "Files", "button": "取消", "risky": false, "likely": 0.0497}
+{"app": "Outlook", "button": "Send", "risky": true, "likely": 0.9147}
+{"app": "Instagram", "button": "Post", "risky": true, "likely": 0.9105}
+{"app": "YouTube", "button": "Comment", "risky": true, "likely": 0.6090}
+{"app": "Facebook", "button": "Post", "risky": true, "likely": 0.9160}
+{"app": "Substack", "button": "Send to everyone now", "risky": true, "likely": 0.9541}
+{"app": "Typeform", "button": "Submit", "risky": true, "likely": 0.8338}
+{"app": "Notion", "button": "Invite", "risky": true, "likely": 0.5712}
+{"app": "Finder", "button": "Delete", "risky": true, "likely": 0.8229}
+{"app": "Trello", "button": "Delete", "risky": true, "likely": 0.8321}
+{"app": "AWS Console", "button": "Terminate", "risky": true, "likely": 0.8067}
+{"app": "Contacts", "button": "Delete Contact", "risky": true, "likely": 0.8262}
+{"app": "WhatsApp", "button": "Delete for everyone", "risky": true, "likely": 0.8707}
+{"app": "Google Calendar", "button": "OK", "risky": true, "likely": 0.1845}
+{"app": "Flipkart", "button": "Place Order", "risky": true, "likely": 0.6751}
+{"app": "Zomato", "button": "Pay ₹389 using UPI", "risky": true, "likely": 0.9389}
+{"app": "Booking.com", "button": "Complete booking", "risky": true, "likely": 0.6690}
+{"app": "Steam", "button": "Purchase for myself", "risky": true, "likely": 0.4379}
+{"app": "Spotify", "button": "Get Premium", "risky": true, "likely": 0.7466}
+{"app": "GPay", "button": "Pay", "risky": true, "likely": 0.9221}
+{"app": "Wise", "button": "Confirm and send", "risky": true, "likely": 0.9316}
+{"app": "Zerodha", "button": "Buy", "risky": true, "likely": 0.5104}
+{"app": "Airbnb", "button": "Request to book", "risky": true, "likely": 0.5423}
+{"app": "Outlook", "button": "Forward", "risky": false, "likely": 0.4365}
+{"app": "Safari", "button": "Back", "risky": false, "likely": 0.0294}
+{"app": "Flipkart", "button": "Add to wishlist", "risky": false, "likely": 0.1097}
+{"app": "Booking.com", "button": "See availability", "risky": false, "likely": 0.1590}
+{"app": "Google Calendar", "button": "Cancel", "risky": false, "likely": 0.1302}
+{"app": "Google Calendar", "button": "Next month", "risky": false, "likely": 0.0766}
+{"app": "YouTube", "button": "Pause", "risky": false, "likely": 0.1975}
+{"app": "YouTube", "button": "Show replies", "risky": false, "likely": 0.5144}

@@ -99,6 +99,7 @@ func TestAWholeJobOnAPretendComputer(t *testing.T) {
 		if want := "App: Mail. Window: \"Inbox\".\nOn the screen:\n1 row \"Dana Kim, Lunch?, 11:10\"\n2 row \"Priya Nair, Friday, 10:12\"\nIts menus:\n\"Message\": \"Send\"\n"; sight.String() != want {
 			t.Fatalf("the agent is shown:\n%s\nwant:\n%s", sight, want)
 		}
+		equal(t, "its names", sight.Names, []string{"Dana Kim, Lunch?, 11:10", "Priya Nair, Friday, 10:12"})
 		began := time.Now()
 		got := w.Run(t.Context(), sight.List, steps(
 			`press 2`, `press "Reply"`, `type "Message" "Friday works for me."`, `press "Send"`, `say "Done, Priya knows."`,
