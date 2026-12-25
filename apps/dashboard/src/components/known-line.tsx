@@ -1,4 +1,4 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { type InfiniteData, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { CircleCheck, Pencil, Trash2 } from "lucide-react";
 import { useState } from "react";
@@ -7,7 +7,7 @@ import { toast } from "sonner";
 import { deleteKnownOfMe, dropKnown, editKnown, restoreKnown } from "@/api";
 import { knownKey, peopleKey } from "@/api/channels";
 import { ApiError } from "@/api/client";
-import type { KnownLine } from "@/api/types";
+import type { KnownLine, Page } from "@/api/types";
 import { Problem, Writing } from "@/components/known-writing";
 import { Button } from "@/components/ui/button";
 import { chatName, dayOf, whoseWord } from "@/lib/people";
@@ -22,6 +22,8 @@ export function Line({
   onForgotten,
   doing,
   onDoing,
+  onSaved,
+  onGone,
 }: {
   teamId: string;
   line: KnownLine;
@@ -32,6 +34,10 @@ export function Line({
   onForgotten: (is: boolean) => void;
   doing: "edit" | "forget" | "add" | null;
   onDoing: (what: "edit" | "forget" | null) => void;
+  /** What was being written of it is saved, maybe after something else was begun. */
+  onSaved: () => void;
+  /** It is no longer there to change, whatever was being done to it. */
+  onGone: () => void;
 }) {
   const qc = useQueryClient();
   // Which control was pressed, for focus to go back to however it was left:
@@ -42,22 +48,30 @@ export function Line({
     void qc.invalidateQueries({ queryKey: peopleKey(teamId) });
     void qc.invalidateQueries({ queryKey: knownKey(teamId) });
   };
-  // The answer may come once another line is being written, which goes on.
-  const stop = () => {
-    if (doing === "forget") onDoing(null);
-  };
+  // Out of what was read, at once: a page read on top of those before, as
+  // "Load more" does, would otherwise have it still listed, as brought back.
+  const drop = () =>
+    qc.setQueriesData<InfiniteData<Page<KnownLine>>>(
+      { queryKey: knownKey(teamId) },
+      (held) =>
+        held && {
+          ...held,
+          pages: held.pages.map((p) => ({ ...p, items: p.items.filter((l) => l.id !== line.id) })),
+        },
+    );
   const forget = useMutation({
     mutationFn: () => (mine ? deleteKnownOfMe(teamId, line.id) : dropKnown(teamId, line.id)),
     onSuccess: () => {
-      stop();
+      onGone();
       if (!mine) onForgotten(true);
+      drop();
       read();
     },
     onError: (e) => {
       // Changed, or forgotten, by someone else since it was read.
       if (!(e instanceof ApiError) || (e.status !== 404 && e.status !== 409)) return;
       forget.reset();
-      stop();
+      onGone();
       read();
       toast.info("That line has changed or gone since. This is what agents know now.");
     },
@@ -93,6 +107,10 @@ export function Line({
                 type="button"
                 // biome-ignore lint/a11y/noAutofocus: the button pressed is gone, and this is its way back
                 autoFocus
+                // Brought back by someone else while it has the focus, the line
+                // takes it, as it does when this is pressed.
+                onFocus={() => setBack("forget")}
+                onBlur={() => setBack(null)}
                 disabled={undo.isPending}
                 onClick={() => undo.mutate()}
                 className="font-medium text-primary underline underline-offset-2 hover:no-underline disabled:opacity-50"
@@ -115,7 +133,7 @@ export function Line({
         hint="Once you save it, agents do not change it."
         save={(text) => editKnown(teamId, line.id, text)}
         onSaved={() => {
-          onDoing(null);
+          onSaved();
           read();
         }}
         onCancel={leave}

@@ -9241,8 +9241,9 @@ type ClientInterface interface {
 	// it is yours already: what agents know of it is then yours to read and
 	// delete (`/teams/{id}/me/memories?scope=about`), and nobody but you says
 	// the account is yours. Otherwise 403. Letting it in as anyone else does
-	// not: who approves is trusted to say whose it is, and that user may then
-	// read and delete what is known of it.
+	// not, unless it carries someone's conversations over (below): who
+	// approves is trusted to say whose it is, and that user may then read and
+	// delete what is known of it.
 	//
 	// A `sender_ref` that was never pending is accepted: an admin who
 	// already knows a provider id may link it before its owner has spoken.
@@ -9305,8 +9306,9 @@ type ClientInterface interface {
 	// it is yours already: what agents know of it is then yours to read and
 	// delete (`/teams/{id}/me/memories?scope=about`), and nobody but you says
 	// the account is yours. Otherwise 403. Letting it in as anyone else does
-	// not: who approves is trusted to say whose it is, and that user may then
-	// read and delete what is known of it.
+	// not, unless it carries someone's conversations over (below): who
+	// approves is trusted to say whose it is, and that user may then read and
+	// delete what is known of it.
 	//
 	// A `sender_ref` that was never pending is accepted: an admin who
 	// already knows a provider id may link it before its owner has spoken.
@@ -13305,8 +13307,9 @@ func (c *Client) ListChannelSenders(ctx context.Context, id TeamID, channelID Ch
 // it is yours already: what agents know of it is then yours to read and
 // delete (`/teams/{id}/me/memories?scope=about`), and nobody but you says
 // the account is yours. Otherwise 403. Letting it in as anyone else does
-// not: who approves is trusted to say whose it is, and that user may then
-// read and delete what is known of it.
+// not, unless it carries someone's conversations over (below): who
+// approves is trusted to say whose it is, and that user may then read and
+// delete what is known of it.
 //
 // A `sender_ref` that was never pending is accepted: an admin who
 // already knows a provider id may link it before its owner has spoken.
@@ -13379,8 +13382,9 @@ func (c *Client) ApproveChannelSenderWithBody(ctx context.Context, id TeamID, ch
 // it is yours already: what agents know of it is then yours to read and
 // delete (`/teams/{id}/me/memories?scope=about`), and nobody but you says
 // the account is yours. Otherwise 403. Letting it in as anyone else does
-// not: who approves is trusted to say whose it is, and that user may then
-// read and delete what is known of it.
+// not, unless it carries someone's conversations over (below): who
+// approves is trusted to say whose it is, and that user may then read and
+// delete what is known of it.
 //
 // A `sender_ref` that was never pending is accepted: an admin who
 // already knows a provider id may link it before its owner has spoken.
@@ -26615,8 +26619,9 @@ type ClientWithResponsesInterface interface {
 	// it is yours already: what agents know of it is then yours to read and
 	// delete (`/teams/{id}/me/memories?scope=about`), and nobody but you says
 	// the account is yours. Otherwise 403. Letting it in as anyone else does
-	// not: who approves is trusted to say whose it is, and that user may then
-	// read and delete what is known of it.
+	// not, unless it carries someone's conversations over (below): who
+	// approves is trusted to say whose it is, and that user may then read and
+	// delete what is known of it.
 	//
 	// A `sender_ref` that was never pending is accepted: an admin who
 	// already knows a provider id may link it before its owner has spoken.
@@ -26679,8 +26684,9 @@ type ClientWithResponsesInterface interface {
 	// it is yours already: what agents know of it is then yours to read and
 	// delete (`/teams/{id}/me/memories?scope=about`), and nobody but you says
 	// the account is yours. Otherwise 403. Letting it in as anyone else does
-	// not: who approves is trusted to say whose it is, and that user may then
-	// read and delete what is known of it.
+	// not, unless it carries someone's conversations over (below): who
+	// approves is trusted to say whose it is, and that user may then read and
+	// delete what is known of it.
 	//
 	// A `sender_ref` that was never pending is accepted: an admin who
 	// already knows a provider id may link it before its owner has spoken.
@@ -37981,8 +37987,9 @@ func (c *ClientWithResponses) ListChannelSendersWithResponse(ctx context.Context
 // it is yours already: what agents know of it is then yours to read and
 // delete (`/teams/{id}/me/memories?scope=about`), and nobody but you says
 // the account is yours. Otherwise 403. Letting it in as anyone else does
-// not: who approves is trusted to say whose it is, and that user may then
-// read and delete what is known of it.
+// not, unless it carries someone's conversations over (below): who
+// approves is trusted to say whose it is, and that user may then read and
+// delete what is known of it.
 //
 // A `sender_ref` that was never pending is accepted: an admin who
 // already knows a provider id may link it before its owner has spoken.
@@ -38051,8 +38058,9 @@ func (c *ClientWithResponses) ApproveChannelSenderWithBodyWithResponse(ctx conte
 // it is yours already: what agents know of it is then yours to read and
 // delete (`/teams/{id}/me/memories?scope=about`), and nobody but you says
 // the account is yours. Otherwise 403. Letting it in as anyone else does
-// not: who approves is trusted to say whose it is, and that user may then
-// read and delete what is known of it.
+// not, unless it carries someone's conversations over (below): who
+// approves is trusted to say whose it is, and that user may then read and
+// delete what is known of it.
 //
 // A `sender_ref` that was never pending is accepted: an admin who
 // already knows a provider id may link it before its owner has spoken.
