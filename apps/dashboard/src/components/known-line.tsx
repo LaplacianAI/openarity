@@ -12,6 +12,9 @@ import { Problem, Writing } from "@/components/known-writing";
 import { Button } from "@/components/ui/button";
 import { chatName, dayOf, whoseWord } from "@/lib/people";
 
+/** Said when a line was changed or forgotten by someone else while the reader was at it. */
+export const LINE_GONE = "That line has changed or gone since. This is what agents know now.";
+
 /** One line of what agents know: read, being changed, being forgotten for good, or forgotten with a way back. */
 export function Line({
   teamId,
@@ -21,6 +24,7 @@ export function Line({
   forgotten,
   onForgotten,
   doing,
+  elsewhere,
   onDoing,
   onSaved,
   onGone,
@@ -33,9 +37,11 @@ export function Line({
   forgotten: boolean;
   onForgotten: (is: boolean) => void;
   doing: "edit" | "forget" | "add" | null;
+  /** Something is being done elsewhere in the sheet: the focus is there, and is left there. */
+  elsewhere: boolean;
   onDoing: (what: "edit" | "forget" | null) => void;
-  /** What was being written of it is saved, maybe after something else was begun. */
-  onSaved: () => void;
+  /** What was being written of it is saved, as a new line in its place, maybe after something else was begun. */
+  onSaved: (as: string) => void;
   /** It is no longer there to change, whatever was being done to it. */
   onGone: () => void;
 }) {
@@ -73,7 +79,7 @@ export function Line({
       forget.reset();
       onGone();
       read();
-      toast.info("That line has changed or gone since. This is what agents know now.");
+      toast.info(LINE_GONE);
     },
   });
   const undo = useMutation({
@@ -106,7 +112,7 @@ export function Line({
               <button
                 type="button"
                 // biome-ignore lint/a11y/noAutofocus: the button pressed is gone, and this is its way back
-                autoFocus
+                autoFocus={!elsewhere}
                 // Brought back by someone else while it has the focus, the line
                 // takes it, as it does when this is pressed.
                 onFocus={() => setBack("forget")}
@@ -132,8 +138,8 @@ export function Line({
         initial={line.text}
         hint="Once you save it, agents do not change it."
         save={(text) => editKnown(teamId, line.id, text)}
-        onSaved={() => {
-          onSaved();
+        onSaved={({ id }) => {
+          onSaved(id);
           read();
         }}
         onCancel={leave}
@@ -187,7 +193,7 @@ export function Line({
               className="max-sm:size-11"
               aria-label={`Edit: ${line.text}`}
               // Focus goes back to what was pressed.
-              autoFocus={back === "edit"}
+              autoFocus={back === "edit" && !elsewhere}
               onClick={() => onDoing("edit")}
             >
               <Pencil aria-hidden />
@@ -201,7 +207,7 @@ export function Line({
             aria-label={`Forget: ${line.text}`}
             loading={!asks && forget.isPending}
             // Focus goes back to what was pressed.
-            autoFocus={back === "forget"}
+            autoFocus={back === "forget" && !elsewhere}
             onClick={() => (asks ? onDoing("forget") : forget.mutate())}
           >
             <Trash2 aria-hidden />

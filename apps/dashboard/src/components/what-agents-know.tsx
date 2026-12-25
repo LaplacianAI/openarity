@@ -5,13 +5,14 @@
  */
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
-import { type Dispatch, type RefObject, type SetStateAction, useState } from "react";
+import { type Dispatch, type RefObject, type SetStateAction, useEffect, useState } from "react";
+import { toast } from "sonner";
 
 import { listKnown, listKnownOfMe } from "@/api";
 import { knownKey } from "@/api/channels";
 import { nextCursorOf } from "@/api/client";
 import type { KnownLine } from "@/api/types";
-import { Line } from "@/components/known-line";
+import { LINE_GONE, Line } from "@/components/known-line";
 import { AddLine } from "@/components/known-writing";
 import { Settled } from "@/components/query-state";
 import { EmptyState } from "@/components/states";
@@ -30,7 +31,7 @@ import { count } from "@/lib/runs";
 /** Whom the sheet is about: someone, by one of their entries in the team's chats, or the reader. */
 export type Whom = { personId: string; name: string } | "me";
 
-/** What the reader is doing in the sheet, one thing at a time. */
+/** What the reader is doing in the sheet, one thing at a time; a line by the id it was first read with. */
 type Doing = { what: "add" } | { what: "edit" | "forget"; line: string } | null;
 
 /** A line forgotten in the sheet, and whether it was brought back in it since. */
@@ -143,7 +144,7 @@ function Known({
             type="button"
             variant="outline"
             className="max-sm:h-11"
-            autoFocus={added}
+            autoFocus={added && !doing}
             onClick={() => onDoing({ what: "add" })}
           >
             <Plus aria-hidden />
@@ -193,6 +194,23 @@ function Lines({
     const others = again.filter((k) => !k.back).map((k) => k.line.text);
     if (others.length > 0) setSaid(`Brought back since: ${others.join("; ")}`);
   }
+  // Saving a line puts a new one in its place. It goes by the id it was first
+  // read with, so what is begun on it before the list is read again stays.
+  const [first, setFirst] = useState<Record<string, string>>({});
+  const idOf = (line: KnownLine) => first[line.id] ?? line.id;
+  const at = doing && "line" in doing ? doing.line : null;
+  const gone =
+    at !== null &&
+    lines.data !== undefined &&
+    !withKept(
+      lines.data.pages.flatMap((p) => p.items),
+      kept,
+    ).some((l) => idOf(l) === at);
+  useEffect(() => {
+    if (!gone) return;
+    onDoing(null);
+    toast.info(LINE_GONE);
+  }, [gone, onDoing]);
   return (
     <Settled
       query={lines}
@@ -205,7 +223,8 @@ function Lines({
           data.pages.flatMap((p) => p.items),
           kept,
         );
-        if (all.length === 0) {
+        // With more to load, the way to it stays though those read are all forgotten.
+        if (all.length === 0 && !lines.hasNextPage) {
           return doing?.what === "add" ? null : (
             <EmptyState
               title="Nothing yet"
@@ -224,7 +243,7 @@ function Lines({
             </p>
             <ul aria-label={`What agents know about ${name}`} className="divide-y divide-rule">
               {all.map((line) => (
-                <li key={line.id} className="py-3 first:pt-0">
+                <li key={idOf(line)} className="py-3 first:pt-0">
                   <Line
                     teamId={teamId}
                     line={line}
@@ -237,13 +256,19 @@ function Lines({
                         { line, back: !is },
                       ])
                     }
-                    doing={doing && "line" in doing && doing.line === line.id ? doing.what : null}
-                    onDoing={(what) => onDoing(what ? { what, line: line.id } : null)}
+                    doing={at === idOf(line) && doing ? doing.what : null}
+                    elsewhere={doing !== null && at !== idOf(line)}
+                    onDoing={(what) => onDoing(what ? { what, line: idOf(line) } : null)}
                     // Only what was saved, or was of this line: another may be
                     // being written by the time the brain answers.
-                    onSaved={() => onDoing((was) => (was === doing ? null : was))}
+                    onSaved={(as) => {
+                      setFirst((was) => ({ ...was, [as]: idOf(line) }));
+                      onDoing((was) => (was === doing ? null : was));
+                    }}
                     onGone={() =>
-                      onDoing((was) => (was && "line" in was && was.line === line.id ? null : was))
+                      onDoing((was) =>
+                        was && "line" in was && was.line === idOf(line) ? null : was,
+                      )
                     }
                   />
                 </li>

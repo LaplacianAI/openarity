@@ -125,7 +125,7 @@ export function AddLine({
 }
 
 /** A line being written, new or changed, with what the brain refused in it. */
-export function Writing({
+export function Writing<T>({
   label,
   labelHidden = false,
   initial,
@@ -142,14 +142,17 @@ export function Writing({
   hint: string;
   /** Whether the rest of it, in children, is chosen. */
   ready?: boolean;
-  save: (text: string) => Promise<void>;
-  onSaved: () => void;
+  save: (text: string) => Promise<T>;
+  onSaved: (saved: T) => void;
   onCancel: () => void;
   children?: React.ReactNode;
 }) {
-  const [text, setText] = useState(initial);
+  // Until something is typed it is what the line says now, which a change
+  // saved before this was opened may still be on its way to.
+  const [changed, setText] = useState<string | null>(null);
+  const text = changed ?? initial;
   const id = useId();
-  const saving = useMutation({ mutationFn: save, onSuccess: onSaved });
+  const saving = useMutation({ mutationFn: save, onSuccess: (saved) => onSaved(saved) });
   const typed = text.trim();
   const long = [...typed].length;
   const canSave = ready && typed !== "" && typed !== initial && long <= KNOWN_MAX;
