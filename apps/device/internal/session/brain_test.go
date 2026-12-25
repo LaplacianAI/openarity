@@ -29,6 +29,7 @@ type brain struct {
 	trip time.Duration
 
 	mu    sync.Mutex
+	news  chan struct{} // closed as something is written or answered
 	chat  []stream.Envelope
 	said  []agents.Words
 	runs  map[string]*run
@@ -73,7 +74,7 @@ type message struct{ id, text string }
 
 func newBrain(works func(r *run)) *brain {
 	return &brain{
-		works: works, runs: map[string]*run{}, looks: map[string]*waited{},
+		works: works, news: make(chan struct{}), runs: map[string]*run{}, looks: map[string]*waited{},
 		cut: map[string]bool{}, lost: map[string]error{}, lag: map[string]time.Duration{},
 	}
 }
@@ -81,7 +82,24 @@ func newBrain(works func(r *run)) *brain {
 // put adds an event to the chat, with the lock held.
 func (b *brain) put(run string, e stream.Event) int64 {
 	b.chat = append(b.chat, stream.Envelope{Seq: int64(len(b.chat) + 1), At: time.Now(), RunID: run, Event: e})
+	b.tells()
 	return int64(len(b.chat))
+}
+
+// tells has all who wait for something look again. The lock is held.
+func (b *brain) tells() {
+	close(b.news)
+	b.news = make(chan struct{})
+}
+
+// reads waits for news, and then as long as the real one takes to read it. What a
+// test changes by itself is seen in a quarter of a second.
+func reads(news <-chan struct{}) {
+	select {
+	case <-news:
+		time.Sleep(50 * time.Millisecond)
+	case <-time.After(250 * time.Millisecond):
+	}
 }
 
 func (b *brain) Say(ctx context.Context, w agents.Words, after int64) agents.Heard {
@@ -158,18 +176,19 @@ func (b *brain) atWork(id string) bool {
 	return r != nil && r.state == "" && !r.waits
 }
 
-// follow gives the chat after an event until over says that it is, reading it as
-// often as the real one does.
+// follow gives the chat after an event until over says that it is.
 func (b *brain) follow(ctx context.Context, of string, after int64, over func() bool, yield func(agents.Event, error) bool) {
 	time.Sleep(b.lag[of])
-	for ; ; time.Sleep(50 * time.Millisecond) {
+	var news chan struct{}
+	for ; ; reads(news) {
 		if ctx.Err() != nil {
 			yield(agents.Event{}, ctx.Err())
 			return
 		}
 		b.mu.Lock()
 		done, cut, gone := over(), b.cut[of], b.gone
-		news := slices.Clone(b.chat[after:])
+		chat := slices.Clone(b.chat[after:])
+		news = b.news
 		b.mu.Unlock()
 		if gone != nil {
 			yield(agents.Event{}, gone)
@@ -178,7 +197,7 @@ func (b *brain) follow(ctx context.Context, of string, after int64, over func() 
 		if cut {
 			continue
 		}
-		for _, env := range news {
+		for _, env := range chat {
 			after = env.Seq
 			if !yield(agents.Event{Envelope: env, Late: time.Since(env.At)}, nil) {
 				return
@@ -237,6 +256,7 @@ func (b *brain) Answer(ctx context.Context, look string, a agents.Answer) error 
 		return errors.New("the server cannot be reached")
 	default:
 		w.answer = &a
+		b.tells()
 	}
 	return nil
 }
@@ -284,12 +304,14 @@ func (r *run) sees() (agents.Answer, error) {
 	r.b.looks[look] = w
 	r.b.mu.Unlock()
 	r.device(agents.Asked{DeviceID: mac, Look: look})
-	for ; ; time.Sleep(50 * time.Millisecond) {
+	var news chan struct{}
+	for ; ; reads(news) {
 		r.b.mu.Lock()
 		a, silent, most := w.answer, time.Since(w.at), 30*time.Second
 		if w.still == agents.Asking {
 			most = 5 * time.Minute
 		}
+		news = r.b.news
 		r.b.mu.Unlock()
 		switch {
 		case a != nil:

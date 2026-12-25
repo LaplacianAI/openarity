@@ -216,7 +216,7 @@ func TestAnotherComputersStepsAreLeftToIt(t *testing.T) {
 func TestNothingIsShownOrDoneWithNoLeave(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		s, b, _, on := atWork(t, &person{}, func(r *run) { r.does(`press 1`) })
+		s, b, _, on := atWork(t, &person{}, func(r *run) { r.does(`press "Dana Kim"`) })
 		s.Allow(false)
 		if err := s.Say(t.Context(), "What does she want?", true); err != nil {
 			t.Fatal(err)
@@ -241,7 +241,7 @@ func TestLeaveIsTakenBackAtOnce(t *testing.T) {
 			if got := r.told(t); got.Problem != noLeave || got.Screen != nil || len(got.Done) != 3 {
 				t.Errorf("the agent is told %+v, want its three steps, that it has no leave, and no window", got)
 			}
-			r.does(`press "Archive"`)
+			r.does(`press "Dana Kim"`) // which nobody is asked about
 			if got := r.told(t); got.Problem != noLeave || got.Screen != nil || len(got.Done) != 0 {
 				t.Errorf("then it is told %+v, want the same and nothing done", got)
 			}
@@ -360,7 +360,7 @@ func TestWhatWasSleptThroughIsNotDone(t *testing.T) {
 	t.Run("the steps after it", func(t *testing.T) {
 		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
-			sam := &person{}
+			sam, began := &person{}, time.Now()
 			s, _, _, on := atWork(t, sam, func(r *run) {
 				r.does(`press 2`, `press "Reply"`, `press "Archive"`)
 				if got := r.told(t); got.Problem != asleep || len(got.Done) != 1 {
@@ -368,10 +368,10 @@ func TestWhatWasSleptThroughIsNotDone(t *testing.T) {
 				}
 			})
 			s.wall = func() time.Time {
-				if len(on.Did()) == 0 {
+				if time.Since(began) < 60*time.Millisecond {
 					return time.Now()
 				}
-				return time.Now().Add(time.Minute) // the lid was closed at the first step
+				return time.Now().Add(time.Minute) // the lid was closed in the first step, with all of them heard
 			}
 			if err := s.Say(t.Context(), "Archive Priya's mail", true); err != nil {
 				t.Fatal(err)
