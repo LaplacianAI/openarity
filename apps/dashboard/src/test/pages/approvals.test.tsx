@@ -163,9 +163,7 @@ it.each([
   await userEvent.keyboard("{ArrowDown}");
   const mine = async () => screen.findByRole("option", { name: /^chen/ });
   const says = barred ? "chen (you: ask an admin)" : "chen";
-  await waitFor(async () =>
-    expect(await mine()).toHaveTextContent(new RegExp(`${says.replace(/[()]/g, "\\$&")}$`)),
-  );
+  await waitFor(async () => expect((await mine()).textContent).toBe(says));
   expect((await mine()).hasAttribute("data-disabled")).toBe(barred);
   await userEvent.keyboard("{Escape}");
 
