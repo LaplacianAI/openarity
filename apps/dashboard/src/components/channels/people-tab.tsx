@@ -95,6 +95,9 @@ function ScopesNote({ teamId, channelId }: { teamId: string; channelId: string }
             </li>
           ))}
         </ul>
+        <p className="max-w-[70ch] text-muted-foreground">
+          Done already? This goes away within about an hour of an agent next being used in Slack.
+        </p>
         <Button asChild variant="outline" size="sm" className="mt-1">
           <a href="https://api.slack.com/apps" target="_blank" rel="noopener noreferrer">
             Open your Slack apps

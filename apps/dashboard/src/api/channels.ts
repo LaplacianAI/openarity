@@ -38,6 +38,14 @@ export function peopleKey(teamId: string | null) {
 }
 
 /**
+ * Where what agents know of a team's people is kept, everyone's: a change to a
+ * line is read again wherever it shows.
+ */
+export function knownKey(teamId: string) {
+  return ["known", teamId] as const;
+}
+
+/**
  * Where who waits to be let in is kept: every queue of the team under
  * ["pending", teamId], each read (one channel's, the team's, Home's count)
  * under its own scope. Letting someone in, or renaming a channel the rows

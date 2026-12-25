@@ -91,15 +91,18 @@ function PeopleBody({ teamId }: { teamId: string }) {
   if (!perms.can(CHANNEL_READ)) {
     return <ForbiddenState what="the team's people" permission={CHANNEL_READ} />;
   }
+  // A link to the bots, opened by someone who is not told of them, is one to everyone.
+  const inChats = perms.can(READ_ALL);
+  const shown = search.kind === "bot" && !inChats ? { ...search, kind: undefined } : search;
   return (
     <div className="space-y-8">
       <WaitingQueue teamId={teamId} canApprove={perms.can(APPROVE)} />
       <Everyone
         teamId={teamId}
-        search={search}
+        search={shown}
         onSearch={set}
-        inChats={perms.can(READ_ALL)}
-        onKnown={perms.can(READ_ALL) && perms.can(MEMORY_READ) ? setWhom : null}
+        inChats={inChats}
+        onKnown={inChats && perms.can(MEMORY_READ) ? setWhom : null}
       />
       <WhatAgentsKnow
         teamId={teamId}

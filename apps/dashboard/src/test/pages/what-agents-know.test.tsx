@@ -81,7 +81,7 @@ const chat = (id: string, name: string, wrote: string | null, more: object = {})
   ...more,
 });
 
-function open(actions = ALL, more: object = {}, shell = false) {
+function open(actions = ALL, more: object = {}, shell = false, search = "") {
   const seen = brain({
     ...signedIn(actions),
     "GET /teams/{id}/senders/pending": { body: { items: [] } },
@@ -102,7 +102,7 @@ function open(actions = ALL, more: object = {}, shell = false) {
     ...more,
   });
   if (shell) showAt("/ui", [["/ui", UiRoute]]);
-  else showAt("/ui/people", [["/ui/people", Route]]);
+  else showAt(`/ui/people${search}`, [["/ui/people", Route]]);
   return seen;
 }
 
@@ -139,6 +139,17 @@ describe("the People page, for a reader of every conversation", () => {
     const seen = open();
     await userEvent.click(await screen.findByRole("button", { name: "Bots" }));
     await waitFor(() => expect(seen.some((s) => s.path.includes("kind=bot"))).toBe(true));
+  });
+
+  it("opens a link to the bots as everyone for someone not told of them", async () => {
+    const seen = open(["channel:read"], {}, false, "?kind=bot");
+    await screen.findByRole("table", { name: "The team's people" });
+    expect(seen.some((s) => s.path.includes("/people"))).toBe(true);
+    expect(seen.some((s) => s.path.includes("kind="))).toBe(false);
+    expect(screen.getByRole("button", { name: "Everyone" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
   });
 
   it.each([
@@ -237,6 +248,59 @@ describe("what agents know of someone", () => {
     await waitFor(() => expect(within(sheet).getByRole("button", forget)).toHaveFocus());
     expect(sent(seen, "DELETE")[0]?.path).toBe(`/teams/${TEAM}/memories/m1`);
     expect(sent(seen, "POST")[0]?.path).toBe(`/teams/${TEAM}/memories/m1/restore`);
+  });
+
+  it("asks before forgetting a line that ended, which has no way back", async () => {
+    const seen = open(ALL, { "DELETE /teams/{id}/memories/{mid}": { status: 204 } });
+    const sheet = await about("Raj");
+    await userEvent.click(await within(sheet).findByRole("button", { name: "Forget: Away" }));
+    expect(sent(seen, "DELETE")).toHaveLength(0);
+    expect(within(sheet).getByText(/It cannot be brought back/)).toBeInTheDocument();
+    await userEvent.click(within(sheet).getByRole("button", { name: "Forget" }));
+    await waitFor(() => expect(sent(seen, "DELETE")[0]?.path).toBe(`/teams/${TEAM}/memories/m3`));
+    expect(within(sheet).queryByRole("button", { name: "Undo" })).toBeNull();
+  });
+
+  it("does not show a line forgotten before when opened again", async () => {
+    let answer: () => Promise<void> = async () => {};
+    let reads = 0;
+    open(ALL, {
+      "DELETE /teams/{id}/memories/{mid}": { status: 204 },
+      "GET /teams/{id}/memories": async () => {
+        reads += 1;
+        if (reads > 1) await answer();
+        return { body: { items: reads > 1 ? lines.slice(1) : lines } };
+      },
+    });
+    let sheet = await about("Raj");
+    await userEvent.click(
+      await within(sheet).findByRole("button", { name: "Forget: Approves payouts" }),
+    );
+    await within(sheet).findByRole("button", { name: "Undo" });
+    let go = () => {};
+    answer = () => new Promise((done) => (go = done));
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    sheet = await about("Raj");
+    await waitFor(() => expect(reads).toBe(2));
+    expect(within(sheet).queryByText("Approves payouts")).toBeNull();
+    go();
+    expect(await within(sheet).findByText("One message a day")).toBeInTheDocument();
+  });
+
+  it("keeps what is being written when the page beside it is pressed", async () => {
+    open();
+    const sheet = await about("Raj");
+    await userEvent.click(
+      await within(sheet).findByRole("button", { name: "Edit: Approves payouts" }),
+    );
+    await userEvent.type(within(sheet).getByRole("textbox"), " daily");
+    const overlay = document.querySelector('[data-slot="sheet-overlay"]') as HTMLElement;
+    await userEvent.click(overlay);
+    expect(within(sheet).getByRole("textbox")).toHaveValue("Approves payouts daily");
+    await userEvent.click(within(sheet).getByRole("button", { name: "Cancel" }));
+    await userEvent.click(overlay);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
   it("offers no change without memory:write", async () => {

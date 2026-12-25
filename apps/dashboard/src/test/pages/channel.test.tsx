@@ -1709,6 +1709,7 @@ describe("what Slack does not tell the channel's bots", () => {
       "Slack does not let Scout's app see who is in a channel. Under OAuth & Permissions, add channels:read and users:read to its bot token scopes, then install it again.",
     );
     expect(ledger).toHaveTextContent("Ledger's app see what people are called");
+    expect(note).toHaveTextContent("This goes away within about an hour");
     expect(within(note).getByRole("link", { name: /Open your Slack apps/ })).toHaveAttribute(
       "href",
       "https://api.slack.com/apps",
