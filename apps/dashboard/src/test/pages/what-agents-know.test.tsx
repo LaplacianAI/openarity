@@ -1,6 +1,7 @@
 /** What agents know of someone: the column, the drawer, and what is known of oneself. */
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { toast } from "sonner";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { setToken } from "@/api/token";
@@ -12,7 +13,10 @@ const { Route: UiRoute } = await import("@/routes/ui");
 await pageOf(Route);
 await pageOf(UiRoute);
 
+const told = vi.spyOn(toast, "info");
+
 afterEach(() => {
+  told.mockClear();
   vi.unstubAllGlobals();
   setToken(null);
 });
@@ -233,9 +237,17 @@ describe("what agents know of someone", () => {
   });
 
   it("forgets a line where it stands, with a way back", async () => {
+    let now = lines;
     const seen = open(ALL, {
-      "DELETE /teams/{id}/memories/{mid}": { status: 204 },
-      "POST /teams/{id}/memories/{mid}/restore": { body: {} },
+      "GET /teams/{id}/memories": () => ({ body: { items: now } }),
+      "DELETE /teams/{id}/memories/{mid}": () => {
+        now = lines.slice(1);
+        return { status: 204 };
+      },
+      "POST /teams/{id}/memories/{mid}/restore": () => {
+        now = lines;
+        return { body: {} };
+      },
     });
     const sheet = await about("Raj");
     const forget = { name: "Forget: Approves payouts" };
@@ -251,7 +263,14 @@ describe("what agents know of someone", () => {
   });
 
   it("asks before forgetting a line that ended, which has no way back", async () => {
-    const seen = open(ALL, { "DELETE /teams/{id}/memories/{mid}": { status: 204 } });
+    let now = lines;
+    const seen = open(ALL, {
+      "GET /teams/{id}/memories": () => ({ body: { items: now } }),
+      "DELETE /teams/{id}/memories/{mid}": () => {
+        now = lines.slice(0, 2);
+        return { status: 204 };
+      },
+    });
     const sheet = await about("Raj");
     await userEvent.click(await within(sheet).findByRole("button", { name: "Forget: Away" }));
     expect(sent(seen, "DELETE")).toHaveLength(0);
@@ -331,6 +350,316 @@ describe("what agents know of someone", () => {
     expect(within(sheet).getByText("Approves payouts")).toBeInTheDocument();
   });
 
+  it("shows a line again that someone else brought back", async () => {
+    let now = lines;
+    open(ALL, {
+      "GET /teams/{id}/memories": () => ({ body: { items: now } }),
+      "DELETE /teams/{id}/memories/{mid}": () => {
+        now = lines.slice(1);
+        return { status: 204 };
+      },
+      "PATCH /teams/{id}/memories/{mid}": () => {
+        now = lines;
+        return { body: {} };
+      },
+    });
+    const sheet = await about("Raj");
+    await userEvent.click(
+      await within(sheet).findByRole("button", { name: "Forget: Approves payouts" }),
+    );
+    await within(sheet).findByRole("button", { name: "Undo" });
+    // Restored elsewhere, and the list read again for a change to another line.
+    await userEvent.click(within(sheet).getByRole("button", { name: "Edit: One message a day" }));
+    await userEvent.type(within(sheet).getByRole("textbox"), ", two");
+    await userEvent.click(within(sheet).getByRole("button", { name: "Save" }));
+    expect(await within(sheet).findByText("Approves payouts")).toBeInTheDocument();
+    expect(within(sheet).queryByText(/Forgotten/)).toBeNull();
+    // It changed unasked, so it is said; the writing just saved keeps its focus.
+    expect(within(sheet).getByText("Brought back since: Approves payouts")).toBeInTheDocument();
+    expect(
+      within(sheet).getByRole("button", { name: "Forget: Approves payouts" }),
+    ).not.toHaveFocus();
+  });
+
+  it.each([
+    ["has the focus", false],
+    ["has lost it to something being written", true],
+  ])("shows a line brought back while its Undo %s", async (_, writing) => {
+    let go = () => {};
+    let gone = false;
+    open(ALL, {
+      "GET /teams/{id}/memories": async () => {
+        if (gone) await new Promise<void>((done) => (go = done));
+        return { body: { items: lines } };
+      },
+      "DELETE /teams/{id}/memories/{mid}": () => {
+        gone = true;
+        return { status: 204 };
+      },
+    });
+    const sheet = await about("Raj");
+    const forget = { name: "Forget: Approves payouts" };
+    await userEvent.click(await within(sheet).findByRole("button", forget));
+    expect(await within(sheet).findByRole("button", { name: "Undo" })).toHaveFocus();
+    if (writing) {
+      await userEvent.click(within(sheet).getByRole("button", { name: "Edit: One message a day" }));
+    }
+    go();
+    const back = await within(sheet).findByRole("button", forget);
+    // The line takes over the focus of an Undo no longer there, and no other's.
+    expect(writing ? within(sheet).getByRole("textbox") : back).toHaveFocus();
+  });
+
+  describe("with more to load", () => {
+    const more = { body: { items: [line("m9", "From page two")] } };
+
+    /** Forgets the first line of a first page whose next read is the test's. */
+    async function forgetFirst(reread: () => Promise<{ status?: number; body?: unknown }>) {
+      let gone = false;
+      open(ALL, {
+        "GET /teams/{id}/memories": (s: Seen) => {
+          if (s.path.includes("cursor=")) return more;
+          return gone ? reread() : { body: { items: lines, next_cursor: "two" } };
+        },
+        "DELETE /teams/{id}/memories/{mid}": () => {
+          gone = true;
+          return { status: 204 };
+        },
+      });
+      const sheet = await about("Raj");
+      await userEvent.click(
+        await within(sheet).findByRole("button", { name: "Forget: Approves payouts" }),
+      );
+      await within(sheet).findByRole("button", { name: "Undo" });
+      return sheet;
+    }
+
+    it.each([
+      ["is still being read again", () => new Promise<never>(() => {})],
+      ["could not be read again", async () => ({ status: 500, body: "down" })],
+    ])("does not show a forgotten line as back while the list %s", async (_, reread) => {
+      const sheet = await forgetFirst(reread);
+      await userEvent.click(within(sheet).getByRole("button", { name: /Load more/ }));
+      expect(await within(sheet).findByText("From page two")).toBeInTheDocument();
+      expect(within(sheet).getByRole("button", { name: "Undo" })).toBeInTheDocument();
+      expect(within(sheet).queryByText("Approves payouts")).toBeNull();
+      // Nor does it move: these were all written at once, so the order is by id.
+      const rows = within(sheet).getAllByRole("listitem");
+      expect(
+        rows.map((r) => /Forgotten|page two|a day|Away/.exec(r.textContent ?? "")?.[0]),
+      ).toEqual(["page two", "Away", "a day", "Forgotten"]);
+    });
+  });
+
+  describe("when an answer comes after something else was begun", () => {
+    /** Holds every request of one kind until it is let go. */
+    function held(route: string, reply: object) {
+      let go = () => {};
+      let asked = 0;
+      let now = lines;
+      open(ALL, {
+        "GET /teams/{id}/memories": () => ({ body: { items: now } }),
+        "GET /teams/{id}/chats/people": { body: { items: [chat("in-f", "#finance", null)] } },
+        [route]: async (s: Seen) => {
+          asked += 1;
+          await new Promise<void>((done) => (go = done));
+          if (s.method === "DELETE") now = now.filter((l) => !s.path.endsWith(l.id));
+          return reply;
+        },
+      });
+      return { go: () => go(), asked: () => asked };
+    }
+    const press = async (sheet: HTMLElement, name: string) =>
+      userEvent.click(await within(sheet).findByRole("button", { name }));
+    const box = (sheet: HTMLElement) => within(sheet).findByRole("textbox");
+
+    it("keeps another line's draft, though forgetting was left with Keep it", async () => {
+      const d = held("DELETE /teams/{id}/memories/{mid}", { status: 204 });
+      const sheet = await about("Raj");
+      await press(sheet, "Forget: Away");
+      await press(sheet, "Forget");
+      await press(sheet, "Keep it");
+      await press(sheet, "Edit: Approves payouts");
+      await userEvent.type(await box(sheet), " daily");
+      d.go();
+      await waitFor(() => expect(within(sheet).queryByText("Away")).toBeNull());
+      expect(await box(sheet)).toHaveValue("Approves payouts daily");
+    });
+
+    it("leaves off editing the line that is forgotten", async () => {
+      const d = held("DELETE /teams/{id}/memories/{mid}", { status: 204 });
+      const sheet = await about("Raj");
+      await press(sheet, "Forget: Approves payouts");
+      await press(sheet, "Edit: Approves payouts");
+      await box(sheet);
+      d.go();
+      await within(sheet).findByRole("button", { name: "Undo" });
+      expect(told).not.toHaveBeenCalled();
+      // Nothing is being written any more: Escape closes the drawer at once.
+      await userEvent.keyboard("{Escape}");
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    });
+
+    /** Saves a line with the answer held; the brain lists what was saved under a new id. */
+    async function saveLate() {
+      let go = () => {};
+      let now = lines;
+      const seen = open(ALL, {
+        "GET /teams/{id}/memories": () => ({ body: { items: now } }),
+        "PATCH /teams/{id}/memories/{mid}": async (s: Seen) => {
+          if (s.path.endsWith("m1")) await new Promise<void>((done) => (go = done));
+          const { text } = JSON.parse(s.body as string);
+          now = [line("m1b", text), ...lines.slice(1)];
+          return { body: now[0] };
+        },
+      });
+      const sheet = await about("Raj");
+      await press(sheet, "Edit: Approves payouts");
+      await userEvent.type(await box(sheet), " daily");
+      await press(sheet, "Save");
+      await waitFor(() => expect(sent(seen, "PATCH")).toHaveLength(1));
+      await press(sheet, "Cancel");
+      await press(sheet, "Edit: Approves payouts");
+      const reads = () => sent(seen, "GET").filter((r) => r.path.includes("about=p-Raj")).length;
+      const before = reads();
+      const land = async () => {
+        go();
+        await waitFor(() => expect(reads()).toBeGreaterThan(before));
+        await new Promise((done) => setTimeout(done, 50));
+      };
+      return { sheet, seen, land };
+    }
+
+    it("keeps a draft of the same line begun after the one saved, and saves it", async () => {
+      const { sheet, seen, land } = await saveLate();
+      await userEvent.type(await box(sheet), " weekly");
+      await land();
+      expect(await box(sheet)).toHaveValue("Approves payouts weekly");
+      expect(await box(sheet)).toHaveFocus();
+      await press(sheet, "Save");
+      // Of the line as it is now: the one first opened has been replaced.
+      expect(await within(sheet).findByText("Approves payouts weekly")).toBeInTheDocument();
+      expect(sent(seen, "PATCH")[1]?.path).toMatch(/m1b$/);
+      await userEvent.keyboard("{Escape}");
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    });
+
+    it("shows what was saved in the same line opened again and not yet changed", async () => {
+      const { sheet, land } = await saveLate();
+      await land();
+      expect(await box(sheet)).toHaveValue("Approves payouts daily");
+      expect(within(sheet).getByRole("button", { name: "Save" })).toBeDisabled();
+    });
+
+    it("says so when the line being changed is gone, and lets the drawer close", async () => {
+      let now = lines;
+      open(ALL, {
+        "GET /teams/{id}/memories": () => ({ body: { items: now } }),
+        "DELETE /teams/{id}/memories/{mid}": () => {
+          // Someone else changed the first line by now.
+          now = [line("m1b", "Approves nothing"), ...lines.slice(2)];
+          return { status: 204 };
+        },
+      });
+      const sheet = await about("Raj");
+      await press(sheet, "Edit: Approves payouts");
+      await press(sheet, "Forget: One message a day");
+      expect(await within(sheet).findByText("Approves nothing")).toBeInTheDocument();
+      expect(told).toHaveBeenCalledWith(expect.stringMatching(/changed or gone/));
+      await userEvent.keyboard("{Escape}");
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    });
+
+    it("leaves the focus where someone is writing when a line is forgotten late", async () => {
+      const d = held("DELETE /teams/{id}/memories/{mid}", { status: 204 });
+      const sheet = await about("Raj");
+      await press(sheet, "Forget: Approves payouts");
+      await press(sheet, "Edit: One message a day");
+      await userEvent.type(await box(sheet), ", two");
+      d.go();
+      await within(sheet).findByRole("button", { name: "Undo" });
+      expect(await box(sheet)).toHaveFocus();
+    });
+
+    it("leaves the focus where someone is writing when a line is brought back late", async () => {
+      let go = () => {};
+      let now = lines;
+      open(ALL, {
+        "GET /teams/{id}/memories": () => ({ body: { items: now } }),
+        "DELETE /teams/{id}/memories/{mid}": () => {
+          now = lines.filter((l) => l.id !== "m2");
+          return { status: 204 };
+        },
+        "POST /teams/{id}/memories/{mid}/restore": async () => {
+          await new Promise<void>((done) => (go = done));
+          now = lines;
+          return { body: {} };
+        },
+      });
+      const sheet = await about("Raj");
+      await press(sheet, "Forget: One message a day");
+      await press(sheet, "Undo");
+      await press(sheet, "Edit: Away");
+      await userEvent.type(await box(sheet), ", again");
+      go();
+      await within(sheet).findByRole("button", { name: "Forget: One message a day" });
+      expect(await box(sheet)).toHaveFocus();
+    });
+
+    it("gives the focus to the line opened while one below it was being changed", async () => {
+      open();
+      const sheet = await about("Raj");
+      await press(sheet, "Edit: Away");
+      await press(sheet, "Edit: Approves payouts");
+      expect(await box(sheet)).toHaveFocus();
+    });
+
+    it("gives the focus to the line opened while something was being added", async () => {
+      open();
+      const sheet = await about("Raj");
+      await press(sheet, "Add something");
+      await box(sheet);
+      await press(sheet, "Edit: Approves payouts");
+      expect(await box(sheet)).toHaveFocus();
+    });
+
+    it("keeps something new begun after the one added", async () => {
+      const d = held("POST /teams/{id}/memories", { status: 201, body: {} });
+      const sheet = await about("Raj");
+      await press(sheet, "Add something");
+      await userEvent.type(await box(sheet), "Back in May");
+      await press(sheet, "Save");
+      await waitFor(() => expect(d.asked()).toBe(1));
+      await press(sheet, "Cancel");
+      await press(sheet, "Add something");
+      await userEvent.type(await box(sheet), "Runs payroll");
+      d.go();
+      await new Promise((done) => setTimeout(done, 50));
+      expect(await box(sheet)).toHaveValue("Runs payroll");
+    });
+  });
+
+  it("keeps what is being written when a line asked about is forgotten late", async () => {
+    let go = () => {};
+    let now = lines;
+    open(ALL, {
+      "GET /teams/{id}/memories": () => ({ body: { items: now } }),
+      "DELETE /teams/{id}/memories/{mid}": async () => {
+        await new Promise<void>((done) => (go = done));
+        now = lines.slice(0, 2);
+        return { status: 204 };
+      },
+    });
+    const sheet = await about("Raj");
+    await userEvent.click(await within(sheet).findByRole("button", { name: "Forget: Away" }));
+    await userEvent.click(within(sheet).getByRole("button", { name: "Forget" }));
+    await userEvent.click(within(sheet).getByRole("button", { name: "Edit: Approves payouts" }));
+    await userEvent.type(within(sheet).getByRole("textbox"), " daily");
+    go();
+    expect(await within(sheet).findByText("Forgotten.")).toBeInTheDocument();
+    expect(within(sheet).getByRole("textbox")).toHaveValue("Approves payouts daily");
+  });
+
   it("does not show a line forgotten before when opened again", async () => {
     let answer: () => Promise<void> = async () => {};
     let reads = 0;
@@ -338,8 +667,9 @@ describe("what agents know of someone", () => {
       "DELETE /teams/{id}/memories/{mid}": { status: 204 },
       "GET /teams/{id}/memories": async () => {
         reads += 1;
-        if (reads > 1) await answer();
-        return { body: { items: reads > 1 ? lines.slice(1) : lines } };
+        const items = reads > 1 ? lines.slice(1) : lines;
+        await answer();
+        return { body: { items } };
       },
     });
     let sheet = await about("Raj");
@@ -347,12 +677,13 @@ describe("what agents know of someone", () => {
       await within(sheet).findByRole("button", { name: "Forget: Approves payouts" }),
     );
     await within(sheet).findByRole("button", { name: "Undo" });
+    await waitFor(() => expect(reads).toBe(2));
     let go = () => {};
     answer = () => new Promise((done) => (go = done));
     await userEvent.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     sheet = await about("Raj");
-    await waitFor(() => expect(reads).toBe(2));
+    await waitFor(() => expect(reads).toBe(3));
     expect(within(sheet).queryByText("Approves payouts")).toBeNull();
     go();
     expect(await within(sheet).findByText("One message a day")).toBeInTheDocument();
@@ -494,5 +825,39 @@ describe("what agents know of you", () => {
     expect(seen.some((s) => s.path.startsWith(`/teams/${TEAM}/memories`))).toBe(false);
     await userEvent.keyboard("{Escape}");
     await waitFor(() => expect(opener).toHaveFocus());
+  });
+
+  it("keeps the way to more when those loaded are all forgotten", async () => {
+    let left = lines.slice(0, 1);
+    open(
+      [],
+      {
+        "GET /teams/{id}/me/memories": (s: Seen) => {
+          if (s.path.includes("cursor=")) return { body: { items: [line("m9", "From page two")] } };
+          return left.length > 0
+            ? { body: { items: left, next_cursor: "two" } }
+            : { status: 500, text: "down" };
+        },
+        "DELETE /teams/{id}/me/memories/{mid}": () => {
+          left = [];
+          return { status: 204 };
+        },
+      },
+      true,
+    );
+    await userEvent.click(await screen.findByRole("button", { name: "More" }));
+    await userEvent.click(
+      await screen.findByRole("button", { name: "What agents know about you" }),
+    );
+    const sheet = await screen.findByRole("dialog", { name: "What agents know about you" });
+    await userEvent.click(
+      await within(sheet).findByRole("button", { name: "Forget: Approves payouts" }),
+    );
+    await userEvent.click(within(sheet).getByRole("button", { name: "Forget" }));
+    await waitFor(() => expect(within(sheet).queryByText("Approves payouts")).toBeNull());
+    expect(within(sheet).queryByText("Nothing yet")).toBeNull();
+    await userEvent.click(within(sheet).getByRole("button", { name: /Load more/ }));
+    expect(await within(sheet).findByText("From page two")).toBeInTheDocument();
+    expect(told).not.toHaveBeenCalled();
   });
 });
