@@ -37,6 +37,7 @@ type brain struct {
 	beats []string // what the computer said to looks before it answered
 	stops []string
 	deaf  bool // whether runs go on that were asked to stop
+	hangs bool // whether a stop is never answered
 	// deafTo is how many answers to a look are lost on their way.
 	deafTo int
 	// lag is how long after its words a stream brings the first of the chat, and
@@ -161,11 +162,12 @@ func (b *brain) asks(ctx context.Context, t agents.Taken, m message) {
 	}
 }
 
-func (b *brain) begins(ctx context.Context, id string, m message) {
+// begins is a run that begins with a message, as a part of another if one is given.
+func (b *brain) begins(ctx context.Context, id string, m message, of ...string) {
 	r := &run{b: b, id: id, text: m.text}
 	r.ctx, r.stop = context.WithCancel(context.WithoutCancel(ctx))
 	b.runs[id] = r
-	b.put(id, stream.RunStarted{Agent: "Max"})
+	b.put(id, stream.RunStarted{Agent: "Max", ParentRunID: strings.Join(of, "")})
 	b.put(id, stream.MessageConsumed{MessageIDs: []string{m.id}})
 	go func() {
 		defer r.stop()
@@ -220,6 +222,13 @@ func (b *brain) follow(ctx context.Context, of string, after int64, over func() 
 func (b *brain) Decide(ctx context.Context, approval string, after int64, yes bool, reason string) agents.Heard {
 	return func(yield func(agents.Event, error) bool) {
 		b.mu.Lock()
+		trip, err := b.trip, b.lost[approval]
+		b.mu.Unlock()
+		if time.Sleep(trip); err != nil {
+			yield(agents.Event{}, err)
+			return
+		}
+		b.mu.Lock()
 		if after == stream.Start { // it was asked last
 			after = int64(len(b.chat))
 		}
@@ -227,6 +236,7 @@ func (b *brain) Decide(ctx context.Context, approval string, after int64, yes bo
 		r.waits = false
 		r.unread = append(r.unread, message{"", fmt.Sprint(yes, " ", reason)})
 		b.mu.Unlock()
+		time.Sleep(b.slow[approval])
 		if yield(agents.Event{Envelope: stream.Envelope{Seq: after, Event: stream.Custom{Name: "decided"}}, Own: true}, nil) {
 			b.follow(ctx, approval, after, func() bool { return !b.atWork(approval) }, yield)
 		}
@@ -280,9 +290,18 @@ func (b *brain) Answer(ctx context.Context, look string, a agents.Answer) error 
 	return nil
 }
 
-func (b *brain) Stop(_ context.Context, id string) error {
+func (b *brain) Stop(ctx context.Context, id string) error {
+	b.mu.Lock()
+	hangs := b.hangs
+	b.mu.Unlock()
+	if hangs {
+		<-ctx.Done()
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 	if b.stops = append(b.stops, id); !b.deaf {
 		b.runs[id].stop()
 	}

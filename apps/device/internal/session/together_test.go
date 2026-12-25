@@ -311,28 +311,32 @@ func TestTwoAgentsAtOneComputer(t *testing.T) {
 // on it long ago, and to a person who does something else by now.
 func TestWhatWasSleptThroughIsNotDone(t *testing.T) {
 	t.Parallel()
-	t.Run("a question is over", func(t *testing.T) {
-		t.Parallel()
-		synctest.Test(t, func(t *testing.T) {
-			sam := &person{}
-			s, _, mail, _ := atWork(t, sam, func(r *run) {
-				r.does(answersPriya("Friday works.")...)
-				if got := r.told(t); got.Problem != noAnswer {
-					t.Errorf("the agent is told %+v, want that they did not answer", got)
+	// Its agent may not have heard yet that they are asked, and then waits for half a
+	// minute only.
+	for _, long := range []time.Duration{8 * time.Hour, 40 * time.Second} {
+		t.Run(fmt.Sprint("a question is over after ", long), func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				sam := &person{}
+				s, _, mail, _ := atWork(t, sam, func(r *run) {
+					r.does(answersPriya("Friday works.")...)
+					if got := r.told(t); got.Problem != asleep {
+						t.Errorf("the agent is told %+v, want that the computer was asleep", got)
+					}
+				})
+				var slept atomic.Int64
+				s.wall = func() time.Time { return time.Now().Add(time.Duration(slept.Load())) }
+				sam.answers = []func(context.Context, act.Question) act.Answer{func(_ context.Context, q act.Question) act.Answer {
+					slept.Store(int64(long))
+					return act.Answer{Yes: true, Of: q} // as the lid opens
+				}}
+				if err := s.Say(t.Context(), "Tell Priya Friday works", true); err != nil {
+					t.Fatal(err)
 				}
+				unsent(t, mail)
 			})
-			var slept atomic.Int64
-			s.wall = func() time.Time { return time.Now().Add(time.Duration(slept.Load())) }
-			sam.answers = []func(context.Context, act.Question) act.Answer{func(_ context.Context, q act.Question) act.Answer {
-				slept.Store(int64(8 * time.Hour))
-				return act.Answer{Yes: true, Of: q} // as the lid opens
-			}}
-			if err := s.Say(t.Context(), "Tell Priya Friday works", true); err != nil {
-				t.Fatal(err)
-			}
-			unsent(t, mail)
 		})
-	})
+	}
 	t.Run("a question is taken down", func(t *testing.T) {
 		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
@@ -1348,7 +1352,8 @@ func TestWhatThisComputerSaysMayBeLost(t *testing.T) {
 	})
 }
 
-// And it stops nobody else: it was no word of theirs, and so no "no".
+// And it stops nobody else: it was no word of theirs, and so no "no". Nor does what
+// they decided for another.
 func TestALostNoticeStopsNobodyElse(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -1364,7 +1369,8 @@ func TestALostNoticeStopsNobodyElse(t *testing.T) {
 				t.Errorf("the other is told %+v, want its step", got)
 			}
 		})
-		b.lost[notDone] = errors.New("no way through")
+		lost := errors.New("no way through")
+		b.lost[notDone], b.lost["another's"] = lost, lost
 		s := New(b, mac, on, &person{}, nil)
 		s.Allow(true)
 		wait := later(time.Second, func() {
@@ -1372,10 +1378,16 @@ func TestALostNoticeStopsNobodyElse(t *testing.T) {
 				t.Error(err)
 			}
 		})
+		decided := later(2*time.Second, func() {
+			if err := s.Decide(t.Context(), "another's", true, ""); !errors.Is(err, lost) {
+				t.Error(err)
+			}
+		})
 		if err := s.Say(t.Context(), "Press it", true); err != nil {
 			t.Fatal(err)
 		}
 		wait()
+		decided()
 		equal(t, "pressed", pressed(on), []string{"two"})
 	})
 }

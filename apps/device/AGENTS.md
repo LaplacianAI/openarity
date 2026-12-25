@@ -154,8 +154,10 @@ compiler, and `depguard` refuses the import.
   answer: they may have spoken since, stopped it, or taken their leave back
   (`TestAYesWaitsForWhatTheySaidSince`, `TestAStepThatWaitsIsNotDoneAfterAll`).
 - **A stop is for all of it:** also for words on their way, for what this computer
-  says itself, and for whoever is handed the work after it, until they say or
-  decide something again (`TestNothingGoesOnAfterAStop`).
+  says itself, and for whoever is handed the work after it
+  (`TestNothingGoesOnAfterAStop`). A run from before it does nothing here until
+  something they said or decided since is with it: words that get lost change
+  nothing, nor do those for another (`TestWhatTheyStoppedStaysStopped`).
 - **What this computer writes in the chat stands there as said by the person,**
   so nothing that a window says is in it (`noYes`, `notDone`): a page could speak
   for them. An agent hears that in the answer to its look. It goes as a notice, to
@@ -207,6 +209,8 @@ compiler, and `depguard` refuses the import.
   where it is a chat that only opens: "Kim, pay now, today". A row is not.
 - **When the person goes to another app in the moment a press is waited for,**
   the work goes there with them.
+- **What an agent from before a stop hands to another goes on here** once they said
+  something new to anyone: the brain does not say whose work a hand-over is.
 - **An agent may go on here long after they spoke,** as when a yes it waited for
   comes from the dashboard an hour later. Whatever sends, deletes or pays is asked
   about as ever, but its window comes up.
