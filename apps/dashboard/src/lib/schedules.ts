@@ -112,14 +112,20 @@ export function newsSays(item: ScheduledNewsItem): Outcome {
   return item.watcher_id ? checkSays(item.outcome) : fireSays(item.outcome);
 }
 
-/** Why a place cannot be picked. */
-export function placeReason(p: SchedulePlace): string | null {
+/** Why a place cannot be picked, for the agent that is to answer there when one is. */
+export function placeReason(p: SchedulePlace, agent?: string): string | null {
   if (p.available) return null;
   switch (p.reason) {
     case "needs_channel_write":
       return "Posting at a channel's top level needs channel:write";
     case "not_in_channel":
-      return "The app is not in it: invite it first";
+      return `${agent ? `${agent}'s bot` : "The app"} is not in it: invite it first`;
+    case "agent_no_bot":
+      return `${agent ?? "The agent"} has no bot on ${p.channel.name}: give it one there first`;
+    case "agent_not_in_chat":
+      return `${agent ?? "The agent"}'s bot is not known to be in it: invite it and mention it there once`;
+    case "agent_not_in_direct":
+      return `These direct messages are with another bot: message ${agent ?? "the agent"}'s bot first`;
     default:
       return "Not available";
   }

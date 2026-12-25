@@ -151,7 +151,7 @@ func (s *Service) CreateSchedule(ctx context.Context, who Who, origin Origin, in
 	}
 	// Where it answers is checked, and looked up on its platform, before the
 	// transaction: a direct conversation is opened by asking Slack.
-	at, err := s.place(ctx, who, in.Target)
+	at, err := s.place(ctx, who, in.Target, in.AgentID)
 	if err != nil {
 		return ScheduleView{}, err
 	}
@@ -188,8 +188,12 @@ func (s *Service) CreateSchedule(ctx context.Context, who Who, origin Origin, in
 		if _, err := q.CreateSchedule(ctx, row); err != nil {
 			return nameTaken(err, name)
 		}
-		if _, err := q.CreateTriggerSession(ctx, session); err != nil {
+		own, err := q.CreateTriggerSession(ctx, session)
+		if err != nil {
 			return fmt.Errorf("start the schedule's conversation: %w", err)
+		}
+		if at != nil {
+			return stay{own: own.ID, bot: at.bot}.keep(ctx, q)
 		}
 		return nil
 	})
@@ -263,6 +267,10 @@ func (s *Service) UpdateSchedule(ctx context.Context, who Who, ref Ref, p Schedu
 	if err != nil {
 		return ScheduleView{}, err
 	}
+	bot, err := s.scheduleAgentChange(ctx, who, ref, p)
+	if err != nil {
+		return ScheduleView{}, err
+	}
 	now := s.now()
 	id, err := s.change(ctx, who, ref, func(q *db.Queries, row *db.Schedule) error {
 		if p.changesWhatItDoes() {
@@ -273,6 +281,9 @@ func (s *Service) UpdateSchedule(ctx context.Context, who Who, ref Ref, p Schedu
 			waitingOnSchedule(row).drop()
 		}
 		if err := applyPatch(ctx, q, row, p, l, now); err != nil {
+			return err
+		}
+		if err := bot.keep(ctx, q); err != nil {
 			return err
 		}
 		switch {
@@ -288,6 +299,22 @@ func (s *Service) UpdateSchedule(ctx context.Context, who Who, ref Ref, p Schedu
 		return ScheduleView{}, err
 	}
 	return s.view(ctx, who, id)
+}
+
+// scheduleAgentChange is checkAgentChange for one of the caller's own
+// schedules. Another's is left for the change itself to refuse.
+func (s *Service) scheduleAgentChange(ctx context.Context, who Who, ref Ref, p SchedulePatch) (stay, error) {
+	if p.AgentID == nil && !p.Hub {
+		return stay{}, nil
+	}
+	v, err := s.Schedule(ctx, who, ref)
+	if err != nil {
+		return stay{}, err
+	}
+	if !made(who, v.Schedule) {
+		return stay{}, nil
+	}
+	return s.checkAgentChange(ctx, scheduleOf(&v.Schedule), p.AgentID, p.Hub)
 }
 
 // applyPatch sets what the patch names on row, checked as a create checks it.

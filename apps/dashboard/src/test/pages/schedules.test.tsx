@@ -370,6 +370,149 @@ describe("making a schedule", () => {
       }),
     );
   });
+
+  describe("for the agent that is to answer", () => {
+    const place = (label: string, ref: string, reason?: string) => ({
+      kind: "channel",
+      label,
+      detail: "Public",
+      channel: { id: "c1", name: "Acme Slack", provider: "slack" },
+      available: !reason,
+      ...(reason ? { reason } : {}),
+      target: { kind: "channel", channel_id: "c1", ref },
+    });
+
+    /** scout can answer in #releases; ledger's list is what the test gives. */
+    function twoAgents(ledger: { items: unknown[]; next_cursor?: string; problems?: unknown[] }) {
+      stubScroll();
+      return maker({
+        "GET /teams/{id}/agents": {
+          body: {
+            items: [
+              { id: "a-scout", name: "scout" },
+              { id: "a-ledger", name: "ledger" },
+            ],
+          },
+        },
+        "GET /teams/{id}/schedule-targets": (s) => ({
+          body: {
+            problems: [],
+            ...(s.path.includes("agent_id=a-ledger")
+              ? ledger
+              : {
+                  items: [
+                    place("#releases", "C01"),
+                    place("#ops", "C02", "not_in_channel"),
+                    place("#desk", "C03", "agent_no_bot"),
+                    place("#night", "C04", "agent_not_in_chat"),
+                    place("Someone's", "C05", "agent_not_in_direct"),
+                  ],
+                }),
+          },
+        }),
+        "POST /teams/{id}/schedules": { status: 201, body: schedule({ id: "s9" }) },
+      });
+    }
+
+    const choose = async (name: string) => {
+      await userEvent.click(await screen.findByRole("button", { name: /^Agent / }));
+      await userEvent.click(await screen.findByRole("option", { name }));
+    };
+    const answers = (name: RegExp) => screen.findByRole("button", { name });
+
+    async function scoutInReleases() {
+      at("/ui/schedules/new");
+      await choose("scout");
+      await userEvent.click(await answers(/^Where it answers/));
+      const list = await screen.findByRole("listbox", { name: "Places" });
+      await within(list).findByRole("option", { name: /#releases/ });
+      return list;
+    }
+
+    it("lists where that one can, and says what its bot lacks elsewhere", async () => {
+      const seen = twoAgents({ items: [] });
+      const list = await scoutInReleases();
+      expect(
+        within(list).getByText("scout's bot is not in it: invite it first"),
+      ).toBeInTheDocument();
+      expect(
+        within(list).getByText("scout has no bot on Acme Slack: give it one there first"),
+      ).toBeInTheDocument();
+      expect(
+        within(list).getByText(
+          "scout's bot is not known to be in it: invite it and mention it there once",
+        ),
+      ).toBeInTheDocument();
+      expect(
+        within(list).getByText(
+          "These direct messages are with another bot: message scout's bot first",
+        ),
+      ).toBeInTheDocument();
+      expect(screen.getByText(/scout's bot posts the answer/)).toBeInTheDocument();
+      const asked = seen.filter((s) => s.path.includes("/schedule-targets"));
+      expect(asked.length).toBeGreaterThan(0);
+      expect(asked.every((s) => s.path.includes("agent_id=a-scout"))).toBe(true);
+    });
+
+    it("goes back to its own conversation when another agent cannot answer there", async () => {
+      const seen = twoAgents({ items: [place("#releases", "C01", "agent_no_bot")] });
+      const list = await scoutInReleases();
+      await userEvent.click(within(list).getByRole("option", { name: /#releases/ }));
+      // The region is there, empty, before it says anything: one that appears
+      // with its words may not be read out.
+      const said = screen
+        .getAllByRole("status")
+        .find((s) => s.nextSibling?.textContent?.startsWith("Its own"));
+      expect(said).toBeEmptyDOMElement();
+      await choose("ledger");
+      await waitFor(() =>
+        expect(said).toHaveTextContent(
+          /^Not in #releases any more\. ledger has no bot on Acme Slack: give it one there first\. It answers in its own/,
+        ),
+      );
+      expect(await answers(/^Where it answers Its own conversation$/)).toBeInTheDocument();
+
+      await userEvent.type(screen.getByLabelText("Name"), "x");
+      await userEvent.type(screen.getByLabelText("What each run does"), "y");
+      await userEvent.click(screen.getByRole("button", { name: "Make schedule" }));
+      await waitFor(() =>
+        expect(bodyOf(seen, "POST", `/teams/${TEAM}/schedules`)).toMatchObject({
+          agent_id: "a-ledger",
+        }),
+      );
+      expect(bodyOf(seen, "POST", `/teams/${TEAM}/schedules`)).not.toHaveProperty("target");
+    });
+
+    it("says it cannot where the place is not one of the other agent's at all", async () => {
+      twoAgents({ items: [] });
+      const list = await scoutInReleases();
+      await userEvent.click(within(list).getByRole("option", { name: /#releases/ }));
+      await choose("ledger");
+      expect(await screen.findByText(/^ledger cannot answer in #releases\./)).toBeInTheDocument();
+      // The line is of ledger: it goes once another is chosen.
+      await choose("scout");
+      expect(screen.queryByText(/^ledger cannot answer/)).not.toBeInTheDocument();
+    });
+
+    it.each([
+      ["can answer there", { items: [place("#releases", "C01")] }],
+      ["may, further down a list not all read", { items: [], next_cursor: "more" }],
+      [
+        "may, on a channel that could not be listed just now",
+        { items: [], problems: [{ channel_id: "c1", provider: "slack", message: "try again" }] },
+      ],
+    ])("keeps the place when the other agent %s", async (_, ledger) => {
+      const seen = twoAgents(ledger);
+      const list = await scoutInReleases();
+      await userEvent.click(within(list).getByRole("option", { name: /#releases/ }));
+      await choose("ledger");
+      await waitFor(() =>
+        expect(seen.some((s) => s.path.includes("agent_id=a-ledger"))).toBe(true),
+      );
+      expect(await screen.findByText(/ledger's bot posts the answer/)).toBeInTheDocument();
+      expect(await answers(/^Where it answers #releases$/)).toBeInTheDocument();
+    });
+  });
 });
 
 describe("a schedule's page", () => {

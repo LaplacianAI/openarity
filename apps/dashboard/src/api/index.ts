@@ -1485,16 +1485,20 @@ export function listWatcherChecks(
   );
 }
 
-/** Where the caller may have one answer: chats, channels and their direct messages. */
+/**
+ * Where the caller may have one answer: chats, channels and their direct
+ * messages. With an agent, where that one can: it speaks through its own bot.
+ */
 export function listScheduleTargets(
   teamId: string,
-  filter: { q?: string; kind?: "chat" | "channel" | "direct" } = {},
+  filter: { q?: string; kind?: "chat" | "channel" | "direct"; agentId?: string } = {},
   cursor?: string | null,
   signal?: AbortSignal,
 ): Promise<SchedulePlacePage> {
   const params = new URLSearchParams();
   if (filter.q?.trim()) params.set("q", filter.q.trim());
   if (filter.kind) params.set("kind", filter.kind);
+  if (filter.agentId) params.set("agent_id", filter.agentId);
   if (cursor) params.set("cursor", cursor);
   const query = params.toString();
   return request<SchedulePlacePage>(

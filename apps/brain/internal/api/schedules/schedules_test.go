@@ -501,6 +501,8 @@ func TestThePlacesToAnswerAndPickingOne(t *testing.T) {
 	if page := decode[placePage](t, w.serve(t, w.maker, "GET", "/schedule-targets?q=nothing+here", nil)); len(page.Items) != 0 {
 		t.Errorf("a search for other words found %d", len(page.Items))
 	}
+	want(t, w.serve(t, w.maker, "GET", "/schedule-targets?agent_id=scout", nil), http.StatusBadRequest, "must be a UUID")
+	want(t, w.serve(t, w.maker, "GET", "/schedule-targets?agent_id="+uuid.NewString(), nil), http.StatusBadRequest, "no such agent in this team")
 	want(t, w.serve(t, w.maker, "GET", "/schedule-targets?kind=elsewhere", nil), http.StatusBadRequest, "chat, channel or direct")
 	if page := decode[placePage](t, w.serve(t, w.other, "GET", "/schedule-targets", nil)); len(page.Items) != 0 {
 		t.Errorf("another member sees %d of the maker's chats", len(page.Items))

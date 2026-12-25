@@ -107,15 +107,15 @@ func TestChannelsAreListedOnceAndKept(t *testing.T) {
 	c.now = func() time.Time { return clock }
 	team, ch := uuid.New(), uuid.New()
 
-	got, err := c.ListChannels(t.Context(), team, ch, "lister")
+	got, err := c.ListChannels(t.Context(), ChannelBot{Team: team, Channel: ch, Bot: ch, Provider: "lister"})
 	if err != nil || len(got.Channels) != 2 || !got.Complete || e.asked != 2 {
 		t.Fatalf("ListChannels = %v, %v after %d asks; want both pages", got, err, e.asked)
 	}
-	if _, err := c.ListChannels(t.Context(), team, ch, "lister"); err != nil || e.asked != 2 {
+	if _, err := c.ListChannels(t.Context(), ChannelBot{Team: team, Channel: ch, Bot: ch, Provider: "lister"}); err != nil || e.asked != 2 {
 		t.Errorf("asked %d times within the minutes it is kept, want 2", e.asked)
 	}
 	clock = clock.Add(listFor)
-	if _, err := c.ListChannels(t.Context(), team, ch, "lister"); err != nil || e.asked != 4 {
+	if _, err := c.ListChannels(t.Context(), ChannelBot{Team: team, Channel: ch, Bot: ch, Provider: "lister"}); err != nil || e.asked != 4 {
 		t.Errorf("asked %d times once it went stale, want 4", e.asked)
 	}
 	if got := c.Listers(); len(got) != 1 || got[0] != "lister" {
@@ -133,20 +133,20 @@ func TestARefusalToListIsKeptBriefly(t *testing.T) {
 	clock := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
 	c.now = func() time.Time { return clock }
 	team, ch := uuid.New(), uuid.New()
-	_, err := c.ListChannels(t.Context(), team, ch, "lister")
+	_, err := c.ListChannels(t.Context(), ChannelBot{Team: team, Channel: ch, Bot: ch, Provider: "lister"})
 	var refused *Refusal
 	if !errors.As(err, &refused) || refused.Msg != "the app needs channels:read" {
 		t.Fatalf("ListChannels = %v, want the platform's no", err)
 	}
-	if _, err := c.ListChannels(t.Context(), team, ch, "lister"); !errors.As(err, &refused) || e.asked != 1 {
+	if _, err := c.ListChannels(t.Context(), ChannelBot{Team: team, Channel: ch, Bot: ch, Provider: "lister"}); !errors.As(err, &refused) || e.asked != 1 {
 		t.Errorf("asked %d times, want the refusal kept", e.asked)
 	}
 	clock = clock.Add(refusedFor)
 	l.err, l.pages = nil, [][]PlatformChannel{{{Ref: "C1", Name: "a"}}}
-	if got, err := c.ListChannels(t.Context(), team, ch, "lister"); err != nil || len(got.Channels) != 1 || e.asked != 2 {
+	if got, err := c.ListChannels(t.Context(), ChannelBot{Team: team, Channel: ch, Bot: ch, Provider: "lister"}); err != nil || len(got.Channels) != 1 || e.asked != 2 {
 		t.Errorf("after %s ListChannels = %v, %v after %d asks; want it asked again", refusedFor, got, err, e.asked)
 	}
-	if _, err := c.ListChannels(t.Context(), team, ch, "nobody"); !errors.Is(err, ErrCannot) {
+	if _, err := c.ListChannels(t.Context(), ChannelBot{Team: team, Channel: ch, Bot: ch, Provider: "nobody"}); !errors.Is(err, ErrCannot) {
 		t.Errorf("a provider that lists nothing = %v, want ErrCannot", err)
 	}
 }
@@ -161,12 +161,12 @@ func TestAListTooLongIsKeptAndSaidIncomplete(t *testing.T) {
 	}
 	c, e := newChats(t, &lister{pages: pages})
 	team, ch := uuid.New(), uuid.New()
-	got, err := c.ListChannels(t.Context(), team, ch, "lister")
+	got, err := c.ListChannels(t.Context(), ChannelBot{Team: team, Channel: ch, Bot: ch, Provider: "lister"})
 	if err != nil || got.Complete || len(got.Channels) != maxListPages || e.asked != maxListPages {
 		t.Fatalf("ListChannels = %d channels, complete %v, %v after %d asks; want %d, incomplete",
 			len(got.Channels), got.Complete, err, e.asked, maxListPages)
 	}
-	if _, err := c.ListChannels(t.Context(), team, ch, "lister"); err != nil || e.asked != maxListPages {
+	if _, err := c.ListChannels(t.Context(), ChannelBot{Team: team, Channel: ch, Bot: ch, Provider: "lister"}); err != nil || e.asked != maxListPages {
 		t.Errorf("asked %d times, want the incomplete list kept", e.asked)
 	}
 }
@@ -187,7 +187,7 @@ func TestACancelledLeaderDoesNotFailItsWaiters(t *testing.T) {
 	leader, cancel := context.WithCancel(t.Context())
 	led := make(chan error, 1)
 	go func() {
-		_, err := c.ListChannels(leader, team, ch, "lister")
+		_, err := c.ListChannels(leader, ChannelBot{Team: team, Channel: ch, Bot: ch, Provider: "lister"})
 		led <- err
 	}()
 	<-g.waiting // the listing is asking the platform
@@ -195,7 +195,7 @@ func TestACancelledLeaderDoesNotFailItsWaiters(t *testing.T) {
 	var got ChannelList
 	go func() {
 		var err error
-		got, err = c.ListChannels(t.Context(), team, ch, "lister")
+		got, err = c.ListChannels(t.Context(), ChannelBot{Team: team, Channel: ch, Bot: ch, Provider: "lister"})
 		waited <- err
 	}()
 	cancel()
@@ -219,11 +219,11 @@ func TestAnExpiredListingIsLetGo(t *testing.T) {
 	clock := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
 	c.now = func() time.Time { return clock }
 	team, old, fresh := uuid.New(), uuid.New(), uuid.New()
-	if _, err := c.ListChannels(t.Context(), team, old, "lister"); err != nil {
+	if _, err := c.ListChannels(t.Context(), ChannelBot{Team: team, Channel: old, Bot: old, Provider: "lister"}); err != nil {
 		t.Fatal(err)
 	}
 	clock = clock.Add(listFor)
-	if _, err := c.ListChannels(t.Context(), team, fresh, "lister"); err != nil {
+	if _, err := c.ListChannels(t.Context(), ChannelBot{Team: team, Channel: fresh, Bot: fresh, Provider: "lister"}); err != nil {
 		t.Fatal(err)
 	}
 	c.mu.Lock()
@@ -233,19 +233,34 @@ func TestAnExpiredListingIsLetGo(t *testing.T) {
 	}
 }
 
+// Two bots on one channel see their own channels: each is asked for itself.
+func TestEachBotHasAListingOfItsOwn(t *testing.T) {
+	t.Parallel()
+	l := &lister{pages: [][]PlatformChannel{{{Ref: "C1", Name: "a"}}, {{Ref: "C2", Name: "b"}}}}
+	c, e := newChats(t, l)
+	team, ch := uuid.New(), uuid.New()
+	for n, bot := range []uuid.UUID{ch, uuid.New()} {
+		for range 2 {
+			if _, err := c.ListChannels(t.Context(), ChannelBot{Team: team, Channel: ch, Bot: bot, Provider: "lister"}); err != nil || e.asked != 2*(n+1) {
+				t.Errorf("bot %d: %v after %d asks, want %d: its own two pages, once", n, err, e.asked, 2*(n+1))
+			}
+		}
+	}
+}
+
 func TestADirectConversationIsOpenedOrRefusedForAPerson(t *testing.T) {
 	t.Parallel()
 	c, _ := newChats(t, &lister{})
-	ref, err := c.OpenDirect(t.Context(), uuid.New(), uuid.New(), "lister", "U1")
+	ref, err := c.OpenDirect(t.Context(), ChannelBot{Team: uuid.New(), Channel: uuid.New(), Bot: uuid.New(), Provider: "lister"}, "U1")
 	if err != nil || ref != "D-U1" {
 		t.Errorf("OpenDirect = %q, %v", ref, err)
 	}
-	_, err = c.OpenDirect(t.Context(), uuid.New(), uuid.New(), "lister", "U-refused")
+	_, err = c.OpenDirect(t.Context(), ChannelBot{Team: uuid.New(), Channel: uuid.New(), Bot: uuid.New(), Provider: "lister"}, "U-refused")
 	var refused *Refusal
 	if !errors.As(err, &refused) {
 		t.Errorf("a refusal = %v, want it said for a person", err)
 	}
-	if name, err := c.ChannelName(t.Context(), uuid.New(), uuid.New(), "lister", "C9"); err != nil || name != "name-of-C9" {
+	if name, err := c.ChannelName(t.Context(), ChannelBot{Team: uuid.New(), Channel: uuid.New(), Bot: uuid.New(), Provider: "lister"}, "C9"); err != nil || name != "name-of-C9" {
 		t.Errorf("ChannelName = %q, %v", name, err)
 	}
 	if !c.OpensDirect("lister") || c.OpensDirect("nobody") || !c.ListsChannels("lister") {

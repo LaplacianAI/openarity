@@ -393,6 +393,38 @@ func TestPlacesGiveTheirTargetOrWhyNot(t *testing.T) {
 	}
 }
 
+// The places one agent can answer in are asked for by its id, and one it
+// cannot says what its bot lacks.
+func TestPlacesForAnAgentSayWhereItsBotIsMissing(t *testing.T) {
+	place := func(label, reason string) string {
+		return `{"kind":"channel","label":"` + label + `","detail":"","channel":{"id":"` + channelID + `","name":"acme","provider":"slack"},
+		   "available":false,"reason":"` + reason + `","target":{"kind":"channel","channel_id":"` + channelID + `","ref":"C9"}}`
+	}
+	calls := clitest.Routes(t, routes(map[string]clitest.Reply{
+		"GET /teams/{id}/schedule-targets": {Status: http.StatusOK, Body: `{"problems":[],"items":[` +
+			place("#ops", "not_in_channel") + `,` + place("#desk", "agent_no_bot") + `,` + place("A thread", "agent_not_in_chat") + `,` + place("Your direct messages", "agent_not_in_direct") + `]}`},
+	}))
+	out, err := clitest.Execute(t, commands, "schedules", "places", "acme", "--agent", agentID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range []string{
+		"the agent's bot is not in it: invite it first", "the agent has no bot on this channel: give it one there first",
+		"the agent's bot is not known to be in it: invite it and mention it there once", "these direct messages are with another bot: message the agent's bot first",
+	} {
+		if !strings.Contains(out, w) {
+			t.Errorf("no %q in:\n%s", w, out)
+		}
+	}
+	asked := false
+	for _, e := range calls.All() {
+		asked = asked || strings.Contains(e.Query, "agent_id="+agentID)
+	}
+	if !asked {
+		t.Error("the places were not asked for the agent")
+	}
+}
+
 // A ref is the platform's, so it cannot drive the terminal either.
 func TestAPlacesRefIsMadeSafe(t *testing.T) {
 	clitest.Routes(t, routes(map[string]clitest.Reply{

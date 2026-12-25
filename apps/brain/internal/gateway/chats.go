@@ -29,8 +29,15 @@ type Refusal struct{ Msg string }
 
 func (r *Refusal) Error() string { return r.Msg }
 
-// Chats looks things up on a channel's platform, with the channel's own
-// credentials, when a schedule is made: the maker's direct conversation with
+// A ChannelBot is one of a channel's bots, which its platform is asked as. A
+// channel's own bot has the channel's id.
+type ChannelBot struct {
+	Team, Channel, Bot uuid.UUID
+	Provider           string
+}
+
+// Chats looks things up on a channel's platform, with the credentials of one
+// of its bots, when a schedule is made: the maker's direct conversation with
 // the bot, or a channel the schedule will post in.
 type Chats struct {
 	secrets Secrets
@@ -91,31 +98,32 @@ func (c *Chats) ListsChannels(provider string) bool {
 	return ok
 }
 
-// ListChannels is the channel's workspace's channels, kept for listFor. A
+// ListChannels is the channel's workspace's channels as the bot sees them, which
+// says whether it is in each, kept for listFor. A
 // *Refusal is the platform's no, kept for refusedFor. A failure to ask is not
-// kept. Callers asking at once for one workspace share one listing, which
+// kept. Callers asking at once for one bot share one listing, which
 // runs apart from any one of them: one who goes away leaves it to the rest.
-func (c *Chats) ListChannels(ctx context.Context, team, channel uuid.UUID, provider string) (ChannelList, error) {
-	l, ok := c.reg.ChannelLister(provider)
+func (c *Chats) ListChannels(ctx context.Context, as ChannelBot) (ChannelList, error) {
+	l, ok := c.reg.ChannelLister(as.Provider)
 	if !ok {
 		return ChannelList{}, ErrCannot
 	}
-	if kept, ok := c.fresh(channel); ok {
+	if kept, ok := c.fresh(as.Bot); ok {
 		return kept.list, kept.err
 	}
-	flight := c.flights.DoChan(channel.String(), func() (v any, err error) {
+	flight := c.flights.DoChan(as.Bot.String(), func() (v any, err error) {
 		defer func() {
 			// DoChan panics on a goroutine of its own, which nothing recovers.
 			if r := recover(); r != nil {
 				err = fmt.Errorf("listing the channels: %v", r)
 			}
 		}()
-		if kept, ok := c.fresh(channel); ok { // a listing just ended kept it
+		if kept, ok := c.fresh(as.Bot); ok { // a listing just ended kept it
 			return kept.list, kept.err
 		}
 		lctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), listTimeout)
 		defer cancel()
-		return c.list(lctx, team, channel, provider, l)
+		return c.list(lctx, as, l)
 	})
 	select {
 	case <-ctx.Done():
@@ -132,16 +140,16 @@ func (c *Chats) ListChannels(ctx context.Context, team, channel uuid.UUID, provi
 	}
 }
 
-// fresh is a workspace's listing while it is kept.
-func (c *Chats) fresh(channel uuid.UUID) (listing, bool) {
+// fresh is a bot's listing of its workspace while it is kept.
+func (c *Chats) fresh(bot uuid.UUID) (listing, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	kept, ok := c.listed[channel]
+	kept, ok := c.listed[bot]
 	return kept, ok && c.now().Before(kept.until)
 }
 
-func (c *Chats) list(ctx context.Context, team, channel uuid.UUID, provider string, l ChannelLister) (ChannelList, error) {
-	creds, err := c.credentials(ctx, team, channel, provider)
+func (c *Chats) list(ctx context.Context, as ChannelBot, l ChannelLister) (ChannelList, error) {
+	creds, err := c.credentials(ctx, as.Team, as.Bot, as.Provider)
 	if err != nil {
 		return ChannelList{}, err
 	}
@@ -152,14 +160,14 @@ func (c *Chats) list(ctx context.Context, team, channel uuid.UUID, provider stri
 		if err != nil {
 			return ChannelList{}, &Refusal{Msg: err.Error()}
 		}
-		body, err := c.ask(ctx, channel, req)
+		body, err := c.ask(ctx, as.Channel, req)
 		if err != nil {
 			return ChannelList{}, err
 		}
 		page, next, err := l.ListPage(body)
 		if err != nil {
 			refused := &Refusal{Msg: err.Error()}
-			c.keep(channel, listing{until: c.now().Add(refusedFor), err: refused})
+			c.keep(as.Bot, listing{until: c.now().Add(refusedFor), err: refused})
 			return ChannelList{}, refused
 		}
 		all.Channels = append(all.Channels, page...)
@@ -169,18 +177,18 @@ func (c *Chats) list(ctx context.Context, team, channel uuid.UUID, provider stri
 		}
 		cursor = next
 	}
-	c.keep(channel, listing{until: c.now().Add(listFor), list: all})
+	c.keep(as.Bot, listing{until: c.now().Add(listFor), list: all})
 	return all, nil
 }
 
-// keep keeps a listing, and lets go of those past their time, so a channel
+// keep keeps a listing, and lets go of those past their time, so a bot
 // deleted is not kept for ever.
-func (c *Chats) keep(channel uuid.UUID, l listing) {
+func (c *Chats) keep(bot uuid.UUID, l listing) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	now := c.now()
 	maps.DeleteFunc(c.listed, func(_ uuid.UUID, k listing) bool { return !now.Before(k.until) })
-	c.listed[channel] = l
+	c.listed[bot] = l
 }
 
 // OpensDirect is whether a provider opens a direct conversation by itself.
@@ -189,14 +197,13 @@ func (c *Chats) OpensDirect(provider string) bool {
 	return ok
 }
 
-// OpenDirect is the session ref of the bot's direct conversation with user
-// on the channel. A *Refusal is the platform's no, said for a person.
-func (c *Chats) OpenDirect(ctx context.Context, team, channel uuid.UUID, provider, user string) (string, error) {
-	d, ok := c.reg.DirectOpener(provider)
+// OpenDirect is the session ref of the bot's direct conversation with user. A *Refusal is the platform's no, said for a person.
+func (c *Chats) OpenDirect(ctx context.Context, as ChannelBot, user string) (string, error) {
+	d, ok := c.reg.DirectOpener(as.Provider)
 	if !ok {
 		return "", ErrCannot
 	}
-	creds, err := c.credentials(ctx, team, channel, provider)
+	creds, err := c.credentials(ctx, as.Team, as.Bot, as.Provider)
 	if err != nil {
 		return "", err
 	}
@@ -204,7 +211,7 @@ func (c *Chats) OpenDirect(ctx context.Context, team, channel uuid.UUID, provide
 	if err != nil {
 		return "", &Refusal{Msg: err.Error()}
 	}
-	body, err := c.ask(ctx, channel, req)
+	body, err := c.ask(ctx, as.Channel, req)
 	if err != nil {
 		return "", err
 	}
@@ -217,12 +224,12 @@ func (c *Chats) OpenDirect(ctx context.Context, team, channel uuid.UUID, provide
 
 // ChannelName is the name of a channel the bot can post in, by its id. A
 // *Refusal is the platform's no, said for a person.
-func (c *Chats) ChannelName(ctx context.Context, team, channel uuid.UUID, provider, ref string) (string, error) {
-	f, ok := c.reg.ChannelFinder(provider)
+func (c *Chats) ChannelName(ctx context.Context, as ChannelBot, ref string) (string, error) {
+	f, ok := c.reg.ChannelFinder(as.Provider)
 	if !ok {
 		return "", ErrCannot
 	}
-	creds, err := c.credentials(ctx, team, channel, provider)
+	creds, err := c.credentials(ctx, as.Team, as.Bot, as.Provider)
 	if err != nil {
 		return "", err
 	}
@@ -230,7 +237,7 @@ func (c *Chats) ChannelName(ctx context.Context, team, channel uuid.UUID, provid
 	if err != nil {
 		return "", &Refusal{Msg: err.Error()}
 	}
-	body, err := c.ask(ctx, channel, req)
+	body, err := c.ask(ctx, as.Channel, req)
 	if err != nil {
 		return "", err
 	}
@@ -241,14 +248,14 @@ func (c *Chats) ChannelName(ctx context.Context, team, channel uuid.UUID, provid
 	return name, nil
 }
 
-// InChat is whether bot is in a conversation of the channel, as the platform
+// InChat is whether the bot is in a conversation of the channel, as the platform
 // tells that bot. An error is not knowing.
-func (c *Chats) InChat(ctx context.Context, team, channel, bot uuid.UUID, provider, conversation string) (bool, error) {
-	a, ok := c.reg.PresenceAsker(provider)
+func (c *Chats) InChat(ctx context.Context, as ChannelBot, conversation string) (bool, error) {
+	a, ok := c.reg.PresenceAsker(as.Provider)
 	if !ok {
 		return false, ErrCannot
 	}
-	creds, err := c.credentials(ctx, team, bot, provider)
+	creds, err := c.credentials(ctx, as.Team, as.Bot, as.Provider)
 	if err != nil {
 		return false, err
 	}
@@ -256,7 +263,7 @@ func (c *Chats) InChat(ctx context.Context, team, channel, bot uuid.UUID, provid
 	if err != nil {
 		return false, err
 	}
-	body, err := c.ask(ctx, channel, req)
+	body, err := c.ask(ctx, as.Channel, req)
 	if err != nil {
 		return false, err
 	}
@@ -362,8 +369,7 @@ func (c *Chats) ask(ctx context.Context, channel uuid.UUID, req OutboundRequest)
 	return answer, nil
 }
 
-// credentials are bot's. A channel's own bot has the channel's id: a list of
-// chats and a reply to one are the channel's, made with that bot.
+// credentials are bot's. A channel's own bot has the channel's id.
 func (c *Chats) credentials(ctx context.Context, team, bot uuid.UUID, provider string) (Credentials, error) {
 	p, ok := c.reg.Get(provider)
 	if !ok {

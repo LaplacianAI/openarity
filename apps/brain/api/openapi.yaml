@@ -5141,6 +5141,11 @@ paths:
               schema:
                 type: string
                 examples: ["you already have 5 schedules and watchers, which is this team's limit per person; delete one first"]
+        "503":
+          description: Whether the agent's bot can answer there could not be checked just now; nothing was saved
+          headers:
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
 
   /teams/{id}/schedules/preview:
     parameters:
@@ -5238,6 +5243,11 @@ paths:
               schema:
                 type: string
                 examples: ["only a paused schedule can be resumed; this one is active"]
+        "503":
+          description: Whether the agent's bot can answer there could not be checked just now; nothing was saved
+          headers:
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
     delete:
       operationId: deleteSchedule
       tags: [schedules]
@@ -5512,7 +5522,7 @@ paths:
                 type: string
                 examples: ["you already have 5 schedules and watchers, which is this team's limit per person; delete one first"]
         "503":
-          description: The secret store did not answer; a webhook watcher was not made
+          description: The secret store, or the platform asked whether the agent's bot can answer there, did not answer; the watcher was not made
           headers:
             Retry-After:
               $ref: "#/components/headers/RetryAfter"
@@ -5585,6 +5595,11 @@ paths:
               schema:
                 type: string
                 examples: ["only a paused watcher can be resumed; this one is active"]
+        "503":
+          description: Whether the agent's bot can answer there could not be checked just now; nothing was saved
+          headers:
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
     delete:
       operationId: deleteWatcher
       tags: [watchers]
@@ -5888,7 +5903,20 @@ paths:
         Slack's lists are kept for about five minutes, a refusal for about
         thirty seconds. Each kind reads the caller's 200 most recent places
         before the search narrows them.
+
+        With `agent_id`, the places are those that agent can answer in: it
+        speaks through its own bot, so a channel it has no bot on, or a chat
+        its bot is not known to be in, is listed with why, and a channel's
+        own list is read as its bot sees it. A schedule that names an agent
+        is held to the same when it is made.
       parameters:
+        - name: agent_id
+          in: query
+          required: false
+          description: The agent that is to answer. Not one of this team is a 400.
+          schema:
+            type: string
+            format: uuid
         - name: q
           in: query
           required: false
@@ -12375,11 +12403,14 @@ components:
           description: Whether the caller may pick it. One they may not is listed with why.
         reason:
           type: string
-          enum: [needs_channel_write, not_in_channel]
+          enum: [needs_channel_write, not_in_channel, agent_no_bot, agent_not_in_chat, agent_not_in_direct]
           description: |
             Why it cannot be picked: posting at a channel's top level, or in a
-            group's chat, takes `channel:write`; or the app is not in the
-            channel.
+            group's chat, takes `channel:write`; the app is not in the
+            channel; or, with `agent_id`, the agent has no bot on this
+            channel, its bot is not known to be in this chat, which a message
+            naming it there makes known, or these direct messages are with
+            another bot.
         target:
           $ref: "#/components/schemas/ScheduleTargetPick"
 
@@ -12716,7 +12747,9 @@ components:
         agent_id:
           type: string
           format: uuid
-          description: Absent is the team's hub.
+          description: |
+            Absent is the team's hub. One named must be able to answer in
+            `target`: it speaks through its own bot, which must be there.
         target:
           $ref: "#/components/schemas/ScheduleTargetPick"
 
@@ -12739,6 +12772,7 @@ components:
         agent_id:
           type: string
           format: uuid
+          description: Refused when its bot cannot answer where this one does, which never moves.
         hub:
           type: boolean
           description: Answer by the team's hub again. Not with `agent_id`.
@@ -12980,7 +13014,7 @@ components:
         agent_id:
           type: string
           format: uuid
-          description: Absent is the hub.
+          description: Absent is the hub. One named must be able to answer in `target`, as a schedule's must.
         target:
           $ref: "#/components/schemas/ScheduleTargetPick"
 
@@ -13010,6 +13044,7 @@ components:
         agent_id:
           type: string
           format: uuid
+          description: Refused when its bot cannot answer where this one does, which never moves.
         hub:
           type: boolean
           description: Back to the hub.
