@@ -34,6 +34,7 @@ import type {
   ChainStopped,
   Channel,
   ChannelPairing,
+  ChatPerson,
   CreateChannelRequest,
   CreatedChannel,
   CreateScheduleRequest,
@@ -45,6 +46,7 @@ import type {
   ImprovementFilter,
   ImprovementReplayTrace,
   ImproverPass,
+  KnownLine,
   LinkDeviceRequest,
   ListedAgent,
   ListedChannel,
@@ -358,6 +360,64 @@ export function listPeople(
   if (filter.kind) q.set("kind", filter.kind);
   if (filter.channel) q.set("channel", filter.channel);
   return request<Page<Person>>(`/teams/${teamId}/people${queryOf(q)}`);
+}
+
+/** Each chat someone is in, by one of their entries; needs session:read_all. */
+export function listChatsOf(
+  teamId: string,
+  personId: string,
+  cursor?: string | null,
+): Promise<Page<ChatPerson>> {
+  const q = new URLSearchParams(pageQuery(cursor, 100));
+  q.set("person", personId);
+  return request<Page<ChatPerson>>(`/teams/${teamId}/chats/people${queryOf(q)}`);
+}
+
+/* ------------------------------------------------- what agents know of someone */
+
+/** What agents know of someone, across the chats they are in; needs memory:read and session:read_all. */
+export function listKnown(
+  teamId: string,
+  personId: string,
+  cursor?: string | null,
+): Promise<Page<KnownLine>> {
+  const q = new URLSearchParams(pageQuery(cursor));
+  q.set("about", personId);
+  return request<Page<KnownLine>>(`/teams/${teamId}/memories${queryOf(q)}`);
+}
+
+/** What agents know of the reader; any member. */
+export function listKnownOfMe(teamId: string, cursor?: string | null): Promise<Page<KnownLine>> {
+  const q = new URLSearchParams(pageQuery(cursor));
+  q.set("scope", "about");
+  return request<Page<KnownLine>>(`/teams/${teamId}/me/memories${queryOf(q)}`);
+}
+
+/** Writes a line about someone, for the one chat the entry is in. */
+export function addKnown(teamId: string, personId: string, text: string): Promise<void> {
+  return request<void>(`/teams/${teamId}/memories`, {
+    method: "POST",
+    body: { scope: "about", person_id: personId, text },
+  });
+}
+
+/** Changes a line, which is replaced by a new one agents do not change. */
+export function editKnown(teamId: string, lineId: string, text: string): Promise<void> {
+  return request<void>(`/teams/${teamId}/memories/${lineId}`, { method: "PATCH", body: { text } });
+}
+
+/** Takes a line out of use; restoreKnown brings it back. */
+export function dropKnown(teamId: string, lineId: string): Promise<void> {
+  return request<void>(`/teams/${teamId}/memories/${lineId}`, { method: "DELETE" });
+}
+
+export function restoreKnown(teamId: string, lineId: string): Promise<void> {
+  return request<void>(`/teams/${teamId}/memories/${lineId}/restore`, { method: "POST" });
+}
+
+/** Deletes a line agents know of the reader, for good; any member. */
+export function deleteKnownOfMe(teamId: string, lineId: string): Promise<void> {
+  return request<void>(`/teams/${teamId}/me/memories/${lineId}`, { method: "DELETE" });
 }
 
 function queryOf(q: URLSearchParams): string {

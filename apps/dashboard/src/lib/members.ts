@@ -25,6 +25,18 @@ export function memberInFull(m: Named): string {
   return m.name && m.email ? `${m.name} (${m.email})` : memberAccount(m);
 }
 
+/**
+ * Whether a channel let in someone else by the same name. Neither has an email
+ * or a sign-in id to tell them apart by, so the start of their id is shown.
+ */
+export function sharesName(m: Member, all: Member[]): boolean {
+  const name = memberName(m);
+  return Boolean(
+    m.channel_user &&
+      all.some((o) => o.user_id !== m.user_id && o.channel_user && memberName(o) === name),
+  );
+}
+
 /** Who wrote a message, where nothing is given or taken: an id only when there is no more. */
 export function memberAuthor(m: Named): string {
   return m.email || memberName(m);

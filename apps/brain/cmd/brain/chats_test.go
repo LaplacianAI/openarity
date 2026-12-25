@@ -600,6 +600,40 @@ func TestAChatsReadIsTakenOnceAndKept(t *testing.T) {
 			t.Errorf("after %v, %v the chat is %q, want %q", step.name, step.missing, kept(), step.want)
 		}
 	}
+	// What one read finds the app lacks is so of its bot's other chats that
+	// were refused, and of no other bot's.
+	w.exec(t, `INSERT INTO chats (team_id, channel_id, provider_ref, bot_id, missing_scopes)
+		SELECT $1, $2, 'other-' || n, CASE WHEN n < 3 THEN $3::uuid END, CASE WHEN n > 1 THEN '{groups:read,users:read}'::text[] ELSE '{}' END FROM generate_series(1, 3) n`, w.team, w.channel.ID, w.scoutBot)
+	lacks := func(scopes []string, want string) {
+		t.Helper()
+		if err := q.ScopesMissing(t.Context(), db.ScopesMissingParams{BotID: w.scoutBot, MissingScopes: scopes}); err != nil {
+			t.Fatal(err)
+		}
+		var got string
+		if err := w.raw.QueryRow(t.Context(), `SELECT string_agg(missing_scopes::text, ' ' ORDER BY provider_ref) FROM chats WHERE provider_ref LIKE 'other-%'`).Scan(&got); err != nil || got != want {
+			t.Errorf("after %v the others lack %s, %v; want %s", scopes, got, err, want)
+		}
+	}
+	lacks([]string{"groups:read"}, "{} {groups:read} {groups:read,users:read}")
+	bots, err := q.ListChannelBots(t.Context(), db.ListChannelBotsParams{ChannelID: w.channel.ID, TeamID: w.team, PageSize: 9})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range bots {
+		if want := map[bool][]string{true: {"groups:read"}, false: {}}[b.Bot.ID == w.scoutBot]; !slices.Equal(b.MissingScopes, want) {
+			t.Errorf("%s lacks %v, want %v", b.Bot.Name, b.MissingScopes, want)
+		}
+	}
+	// One it could read is no word on them: its own that were refused are read
+	// again, and say so themselves.
+	if err := q.WantRefusedChats(t.Context(), w.scoutBot); err != nil {
+		t.Fatal(err)
+	}
+	var again string
+	if err := w.raw.QueryRow(t.Context(), `SELECT string_agg(provider_ref || missing_scopes::text, ' ') FROM chats WHERE wanted AND provider_ref LIKE 'other-%'`).Scan(&again); err != nil || again != "other-2{groups:read}" {
+		t.Errorf("read again: %q, %v; want the bot's one refused chat, still lacking", again, err)
+	}
+	w.exec(t, `DELETE FROM chats WHERE provider_ref LIKE 'other-%'`)
 	if w.number(t, `SELECT count(*) FROM chats WHERE name_read_at IS NOT NULL`) != 1 {
 		t.Error("when the name was read is not kept")
 	}

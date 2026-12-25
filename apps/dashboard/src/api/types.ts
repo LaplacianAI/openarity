@@ -63,6 +63,8 @@ export type User = {
   issuer: string;
   subject: string;
   email?: string;
+  /** What they go by; absent for one who has no name. */
+  name?: string;
 };
 
 /**
@@ -282,6 +284,11 @@ export type Bot = {
   hook_url?: string;
   first: boolean;
   created_at: string;
+  /**
+   * What its app lacks on the platform to say who is in the chats it was asked
+   * of. Only in the list, for someone with channel:write; absent for nothing.
+   */
+  missing_scopes?: string[];
 };
 
 /**
@@ -346,6 +353,10 @@ export type ApprovedSender = {
   created_at: string;
   /** The user's name, or their email; empty when they have neither. */
   name?: string;
+  /** Null for one who has none, or whom a channel let in as themselves. */
+  email?: string | null;
+  /** The user's sign-in id; null for one whom a channel let in as themselves. */
+  subject?: string | null;
   /** The user's role in the team; empty once they have left it. */
   role?: string;
   /** Whether the sender has a user of their own, let in as someone new. */
@@ -359,18 +370,24 @@ export type PersonAccount = {
   channel_id: string;
   channel_name: string;
   provider: string;
-  /** A Slack user id, a Telegram id, a phone number. */
-  sender_ref: string;
+  /** A Slack user id, a Telegram id, a phone number; null for someone not let in. */
+  sender_ref: string | null;
 };
 
-/** GET /teams/{id}/people: one of the team's members, with their accounts on its channels. */
+/**
+ * GET /teams/{id}/people: one of the team's members, with their accounts on its
+ * channels; or, for a reader with session:read_all, someone in its chats who
+ * is not let in, with no user_id and no role.
+ */
 export type Person = {
-  user_id: string;
+  user_id: string | null;
   /** The name they go by, else their email; empty when they have neither. */
   name: string;
   /** Null for one who has none, as people a channel let in mostly are. */
   email?: string | null;
-  role: string;
+  /** Their sign-in id; null for one who does not sign in. */
+  subject?: string | null;
+  role: string | null;
   /** Whether a channel let them in, rather than their own sign-in. */
   channel_user: boolean;
   accounts: PersonAccount[];
@@ -379,10 +396,54 @@ export type Person = {
    * channel the list is narrowed to; null when they have not.
    */
   last_spoke_at: string | null;
+  /** One of their entries in the team's chats; null for one in no chat. */
+  person_id: string | null;
+  /** Another company's bot, rather than a person. */
+  bot: boolean;
+  /** What agents know of them; null for one in no chat, or when it is not the reader's to know. */
+  known: { total: number; latest: string } | null;
 };
 
-/** How someone came into the team: their own sign-in, or let in from a channel. */
-export type PersonKind = "signin" | "channel";
+/** How someone came into the team, by their own sign-in or let in from a channel; or a bot, let in or not. */
+export type PersonKind = "signin" | "channel" | "bot";
+
+/** GET /teams/{id}/chats/people: someone in one of the team's chats, once for each they are in. */
+export type ChatPerson = {
+  /** Them in this chat, which a memory about them names. */
+  person_id: string;
+  name: string;
+  bot: boolean;
+  /** To the hour; null when they have not written there. */
+  last_wrote_at: string | null;
+  left: boolean;
+  /** What the platform calls the chat; null until it is read. */
+  chat: string | null;
+  channel_id: string;
+  channel: string;
+  provider: string;
+};
+
+/** GET /teams/{id}/memories?about= and /me/memories?scope=about: a line agents know of someone. */
+export type KnownLine = {
+  id: string;
+  text: string;
+  /** The last day it holds, YYYY-MM-DD; null for no end. */
+  valid_until?: string | null;
+  /** Past that day: kept, and no longer used. */
+  ended: boolean;
+  created_at: string;
+  about: {
+    person: string;
+    chat: string | null;
+    channel: string;
+    /** Who said it to an agent, or wrote it by hand; empty when not known. */
+    said_by: string;
+    /** The agent that asked to keep it; null for one written by hand. */
+    learned_by: string | null;
+    /** The conversation it was said in; null for one written by hand, and for the reader's own. */
+    learned_in: string | null;
+  };
+};
 
 /** What the team's people are narrowed to. */
 export type PeopleFilter = { q?: string; kind?: PersonKind; channel?: string };

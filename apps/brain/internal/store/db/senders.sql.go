@@ -314,7 +314,7 @@ func (q *Queries) LinkChannelSender(ctx context.Context, arg LinkChannelSenderPa
 }
 
 const listChannelSenders = `-- name: ListChannelSenders :many
-SELECT cs.channel_id, cs.sender_ref, cs.user_id, cs.created_at, u.name AS user_name, u.email AS user_email,
+SELECT cs.channel_id, cs.sender_ref, cs.user_id, cs.created_at, u.name AS user_name, u.email AS user_email, u.subject AS user_subject,
        (u.issuer = 'openarity:channel')::bool AS channel_user, tm.role AS role,
        last.received_at AS last_spoke_at
 FROM channel_senders cs
@@ -345,6 +345,7 @@ type ListChannelSendersRow struct {
 	ChannelSender ChannelSender
 	UserName      *string
 	UserEmail     *string
+	UserSubject   string
 	ChannelUser   bool
 	Role          *string
 	LastSpokeAt   *time.Time
@@ -378,6 +379,7 @@ func (q *Queries) ListChannelSenders(ctx context.Context, arg ListChannelSenders
 			&i.ChannelSender.CreatedAt,
 			&i.UserName,
 			&i.UserEmail,
+			&i.UserSubject,
 			&i.ChannelUser,
 			&i.Role,
 			&i.LastSpokeAt,

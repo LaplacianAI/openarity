@@ -10,7 +10,9 @@ export const MAX_PAGES = 20;
 export type Every<T> = { items: T[]; more: boolean };
 
 /** Reads a list page by page, up to the limit, saying whether any was left. */
-async function readEvery<T>(page: (cursor: string | null) => Promise<Page<T>>): Promise<Every<T>> {
+export async function readEvery<T>(
+  page: (cursor: string | null) => Promise<Page<T>>,
+): Promise<Every<T>> {
   const items: T[] = [];
   let cursor: string | null = null;
   for (let i = 0; i < MAX_PAGES; i++) {
@@ -33,6 +35,14 @@ export function teamChannelsKey(teamId: string | null) {
  */
 export function peopleKey(teamId: string | null) {
   return ["people", teamId] as const;
+}
+
+/**
+ * Where what agents know of a team's people is kept, everyone's: a change to a
+ * line is read again wherever it shows.
+ */
+export function knownKey(teamId: string) {
+  return ["known", teamId] as const;
 }
 
 /**
