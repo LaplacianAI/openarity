@@ -80,7 +80,7 @@ func TestStopEndsEverythingAtOnce(t *testing.T) {
 			}
 		})
 		began := time.Now()
-		if err := s.Say(t.Context(), "Tell Priya Friday works", true); err != nil {
+		if err := s.tells(t.Context(), "Tell Priya Friday works", true); err != nil {
 			t.Fatal(err)
 		}
 		wait()
@@ -108,7 +108,7 @@ func TestStopIsForWordsOnTheirWayAsWell(t *testing.T) {
 		wait := later(time.Second, func() {
 			_ = s.Stop(t.Context())
 		})
-		if err := s.Say(t.Context(), "Tell Priya Friday works", true); err != nil {
+		if err := s.tells(t.Context(), "Tell Priya Friday works", true); err != nil {
 			t.Fatal(err)
 		}
 		wait()
@@ -131,7 +131,7 @@ func TestARunThatIsStoppedElsewhereStopsHere(t *testing.T) {
 			r.stop()
 		})
 		began := time.Now()
-		if err := s.Say(t.Context(), "Tell Priya Friday works", true); err != nil {
+		if err := s.tells(t.Context(), "Tell Priya Friday works", true); err != nil {
 			t.Fatal(err)
 		}
 		unsent(t, mail)
@@ -175,14 +175,14 @@ func TestTwoStreamsAreOneChat(t *testing.T) {
 			r.does(`press "six"`)
 		})
 		on := pretend.New(app, &mail.Program)
-		s := New(b, mac, on, sam, nil)
+		s := New(b, mac, on, sam, nil, &minds{})
 		s.Allow(true)
 		wait := later(5*time.Second, func() {
-			if err := s.Say(t.Context(), "Coder, what is the time?", false); err != nil {
+			if err := s.tells(t.Context(), "Coder, what is the time?", false); err != nil {
 				t.Error(err)
 			}
 		})
-		if err := s.Say(t.Context(), "count", false); err != nil {
+		if err := s.tells(t.Context(), "count", false); err != nil {
 			t.Fatal(err)
 		}
 		wait()
@@ -204,7 +204,7 @@ func TestAnotherComputersStepsAreLeftToIt(t *testing.T) {
 			r.device(agents.Asked{DeviceID: "another", Look: "theirs"})
 			r.told(t)
 		})
-		if err := s.Say(t.Context(), "Open Priya's mail", true); err != nil {
+		if err := s.tells(t.Context(), "Open Priya's mail", true); err != nil {
 			t.Fatal(err)
 		}
 		equal(t, "pressed", pressed(on), []string{"Priya Nair, Friday, 10:12"})
@@ -218,7 +218,7 @@ func TestNothingIsShownOrDoneWithNoLeave(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s, b, _, on := atWork(t, &person{}, func(r *run) { r.does(`press "Dana Kim"`) })
 		s.Allow(false)
-		if err := s.Say(t.Context(), "What does she want?", true); err != nil {
+		if err := s.tells(t.Context(), "What does she want?", true); err != nil {
 			t.Fatal(err)
 		}
 		if b.said[0].Computer != nil || on.Reads("Mail") != 0 || len(on.Did()) != 0 {
@@ -253,7 +253,7 @@ func TestLeaveIsTakenBackAtOnce(t *testing.T) {
 			reads = on.Reads("Mail")
 		})
 		began := time.Now()
-		if err := s.Say(t.Context(), "Tell Priya Friday works", true); err != nil {
+		if err := s.tells(t.Context(), "Tell Priya Friday works", true); err != nil {
 			t.Fatal(err)
 		}
 		wait()
@@ -288,15 +288,15 @@ func TestTwoAgentsAtOneComputer(t *testing.T) {
 			}
 		})
 		on := pretend.New(&mail.Program, app)
-		s := New(b, mac, on, sam, nil)
+		s := New(b, mac, on, sam, nil, &minds{})
 		s.Allow(true)
 		wait := later(5*time.Second, func() {
 			on.Switch(app)
-			if err := s.Say(t.Context(), "Press them all", true); err != nil {
+			if err := s.tells(t.Context(), "Press them all", true); err != nil {
 				t.Error(err)
 			}
 		})
-		if err := s.Say(t.Context(), "Tell Priya Friday works", true); err != nil {
+		if err := s.tells(t.Context(), "Tell Priya Friday works", true); err != nil {
 			t.Fatal(err)
 		}
 		wait()
@@ -330,7 +330,7 @@ func TestWhatWasSleptThroughIsNotDone(t *testing.T) {
 					slept.Store(int64(long))
 					return act.Answer{Yes: true, Of: q} // as the lid opens
 				}}
-				if err := s.Say(t.Context(), "Tell Priya Friday works", true); err != nil {
+				if err := s.tells(t.Context(), "Tell Priya Friday works", true); err != nil {
 					t.Fatal(err)
 				}
 				unsent(t, mail)
@@ -352,7 +352,7 @@ func TestWhatWasSleptThroughIsNotDone(t *testing.T) {
 				return never(ctx, q)
 			}}
 			began := time.Now()
-			if err := s.Say(t.Context(), "Tell Priya Friday works", true); err != nil {
+			if err := s.tells(t.Context(), "Tell Priya Friday works", true); err != nil {
 				t.Fatal(err)
 			}
 			unsent(t, mail)
@@ -377,7 +377,7 @@ func TestWhatWasSleptThroughIsNotDone(t *testing.T) {
 				}
 				return time.Now().Add(time.Minute) // the lid was closed in the first step, with all of them heard
 			}
-			if err := s.Say(t.Context(), "Archive Priya's mail", true); err != nil {
+			if err := s.tells(t.Context(), "Archive Priya's mail", true); err != nil {
 				t.Fatal(err)
 			}
 			equal(t, "pressed", pressed(on), []string{"Priya Nair, Friday, 10:12"})
@@ -406,7 +406,7 @@ func TestStepsThatAreHeardTooLateAreNotDone(t *testing.T) {
 					r.b.cut["Open it"] = false
 					r.b.mu.Unlock()
 				})
-				if err := s.Say(t.Context(), "Open it", true); err != nil {
+				if err := s.tells(t.Context(), "Open it", true); err != nil {
 					t.Fatal(err)
 				}
 				if len(on.Did()) != c.done || len(b.said) != 1 {
@@ -461,17 +461,17 @@ func TestNothingIsDoneWhileWordsAreOnTheirWay(t *testing.T) {
 					return []agents.Taken{{RunID: "run1"}}
 				}
 				on = pretend.New(app)
-				s := New(b, mac, on, &person{}, nil)
+				s := New(b, mac, on, &person{}, nil, &minds{})
 				s.Allow(true)
 				wait := later(time.Second, func() {
 					b.mu.Lock()
 					b.trip = 2 * time.Second
 					b.mu.Unlock()
-					if err := s.Say(t.Context(), "wait", false); err != nil {
+					if err := s.tells(t.Context(), "wait", false); err != nil {
 						t.Error(err)
 					}
 				})
-				if err := s.Say(t.Context(), "Press them", true); err != nil {
+				if err := s.tells(t.Context(), "Press them", true); err != nil {
 					t.Fatal(err)
 				}
 				wait()
@@ -497,11 +497,11 @@ func TestAQuestionIsTakenBackAsTheirWordsReachItsAgent(t *testing.T) {
 		})
 		b.steers()
 		wait := later(10*time.Second, func() {
-			if err := s.Say(t.Context(), "make it Saturday", false); err != nil {
+			if err := s.tells(t.Context(), "make it Saturday", false); err != nil {
 				t.Error(err)
 			}
 		})
-		if err := s.Say(t.Context(), "Tell Priya Friday works", true); err != nil {
+		if err := s.tells(t.Context(), "Tell Priya Friday works", true); err != nil {
 			t.Fatal(err)
 		}
 		wait()
@@ -530,14 +530,14 @@ func TestAnAnswerToTheAgentStopsNothing(t *testing.T) {
 		b.to = func(agents.Words) []agents.Taken {
 			return []agents.Taken{{Agent: "Max", RunID: "run1", Steered: len(b.runs) > 0, Answers: len(b.runs) > 0}}
 		}
-		s := New(b, mac, on, &person{}, nil)
+		s := New(b, mac, on, &person{}, nil, &minds{})
 		s.Allow(true)
 		wait := later(300*time.Millisecond, func() {
-			if err := s.Say(t.Context(), "Priya Nair", false); err != nil {
+			if err := s.tells(t.Context(), "Priya Nair", false); err != nil {
 				t.Error(err)
 			}
 		})
-		if err := s.Say(t.Context(), "Press them", true); err != nil {
+		if err := s.tells(t.Context(), "Press them", true); err != nil {
 			t.Fatal(err)
 		}
 		wait()
@@ -576,14 +576,14 @@ func TestWordsForNobodyKnowsWhomStopWhatGoesOn(t *testing.T) {
 					}
 					return []agents.Taken{{RunID: "run1"}}
 				}
-				s := New(b, mac, on, &person{}, nil)
+				s := New(b, mac, on, &person{}, nil, &minds{})
 				s.Allow(true)
 				wait := later(time.Second, func() {
-					if err := s.Say(t.Context(), "wait", false); err != nil {
+					if err := s.tells(t.Context(), "wait", false); err != nil {
 						t.Error(err)
 					}
 				})
-				if err := s.Say(t.Context(), "Press them", true); err != nil {
+				if err := s.tells(t.Context(), "Press them", true); err != nil {
 					t.Fatal(err)
 				}
 				wait()
@@ -601,7 +601,7 @@ func TestAQuestionThatComesTooLateIsNotAsked(t *testing.T) {
 		why  string
 	}{
 		"they spoke": {func(t *testing.T, s *Session) {
-			if err := s.Say(t.Context(), "wait", false); err != nil {
+			if err := s.tells(t.Context(), "wait", false); err != nil {
 				t.Error(err)
 			}
 		}, theySpoke},
@@ -627,10 +627,10 @@ func TestAQuestionThatComesTooLateIsNotAsked(t *testing.T) {
 					}
 				})
 				b.steers()
-				s := New(b, mac, on, sam, nil)
+				s := New(b, mac, on, sam, nil, &minds{})
 				s.Allow(true)
 				wait := later(time.Second, func() { c.then(t, s) })
-				if err := s.Say(t.Context(), "Delete it", true); err != nil {
+				if err := s.tells(t.Context(), "Delete it", true); err != nil {
 					t.Fatal(err)
 				}
 				wait()
@@ -655,7 +655,7 @@ func TestASignedOutComputerStopsAtOnce(t *testing.T) {
 			b.mu.Unlock()
 		})
 		began := time.Now()
-		err := s.Say(t.Context(), "Tell Priya Friday works", true)
+		err := s.tells(t.Context(), "Tell Priya Friday works", true)
 		if out := new(agents.SignedOutError); !errors.As(err, &out) || time.Since(began) > 11*time.Second {
 			t.Errorf("after %s Say gives %v, want at once that it is signed out", time.Since(began), err)
 		}
@@ -696,9 +696,9 @@ func TestWordsDoNotWaitForAnAppThatHangs(t *testing.T) {
 				t.Errorf("the agent is told %+v, want the window once it can be read", got)
 			}
 		})
-		s := New(b, mac, hung{pretend.New(&mail.Program), began.Add(10 * time.Second)}, &person{}, nil)
+		s := New(b, mac, hung{pretend.New(&mail.Program), began.Add(10 * time.Second)}, &person{}, nil, &minds{})
 		s.Allow(true)
-		if err := s.Say(t.Context(), "What does she want?", true); err != nil {
+		if err := s.tells(t.Context(), "What does she want?", true); err != nil {
 			t.Fatal(err)
 		}
 		if b.said[0].Computer == nil || b.said[0].Computer.Screen != "" {
@@ -736,9 +736,9 @@ func TestAnAgentIsToldOfTheAppItWorkedIn(t *testing.T) {
 					}
 					return act.Answer{Yes: true, Of: q}
 				}}
-				s := New(b, mac, on, sam, nil)
+				s := New(b, mac, on, sam, nil, &minds{})
 				s.Allow(true)
-				if err := s.Say(t.Context(), "Tell Priya Friday works", true); err != nil {
+				if err := s.tells(t.Context(), "Tell Priya Friday works", true); err != nil {
 					t.Fatal(err)
 				}
 				if len(b.said) != 2 {
@@ -770,7 +770,7 @@ func TestWordsForAnotherAreNoYes(t *testing.T) {
 			}
 			return []agents.Taken{{Agent: "Max", RunID: "run1"}}
 		}
-		if err := s.Say(t.Context(), "Tell Priya Friday works", true); err != nil {
+		if err := s.tells(t.Context(), "Tell Priya Friday works", true); err != nil {
 			t.Fatal(err)
 		}
 		unsent(t, mail)
@@ -809,12 +809,12 @@ func TestWordsThatAreLostStopWhatGoesOn(t *testing.T) {
 				wait := func() {}
 				if !asked {
 					wait = later(time.Second, func() {
-						if err := s.Say(t.Context(), "not that one", false); err == nil {
+						if err := s.tells(t.Context(), "not that one", false); err == nil {
 							t.Error("nobody was told that the words were lost")
 						}
 					})
 				}
-				err := s.Say(t.Context(), "Tell Priya Friday works", true)
+				err := s.tells(t.Context(), "Tell Priya Friday works", true)
 				wait()
 				if want := map[bool][]string{true: {"not that one: no way through"}}[asked]; err != nil || !slices.Equal(sam.lost, want) {
 					t.Errorf("Say gives %v, and they hear that %q was lost, want %q", err, sam.lost, want)
@@ -826,10 +826,25 @@ func TestWordsThatAreLostStopWhatGoesOn(t *testing.T) {
 }
 
 // What they say may be about another window than the one an agent works in. It goes
-// on there, by a list of that window alone.
+// on there where they point at it themselves, by a list of that window alone. That it
+// seems to be about that window is a guess, which may be wrong: the window goes along,
+// and the work stays where it is.
 func TestTheWorkGoesWhereTheirWordsAre(t *testing.T) {
 	t.Parallel()
-	for name, about := range map[string]bool{"about the window": true, "about nothing on the screen": false} {
+	for name, c := range map[string]struct {
+		said    string
+		guess   bool
+		keepOut []string // the app they are in is not allowed yet
+		app     string   // where the work goes on
+		numbers bool     // whether those of its window still hold
+		window  bool     // whether theirs goes along
+	}{
+		"they point at it":            {"and here", true, nil, "Board", false, true},
+		"though nobody guesses it":    {"and here", false, nil, "Board", false, false},
+		"in an app they did not let":  {"and here", true, []string{"Board"}, "Board", false, false},
+		"it seems to be about that":   {"what about the invoice", true, nil, "Mail", false, true},
+		"about nothing on the screen": {"what about the invoice", false, nil, "Mail", true, false},
+	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
@@ -840,28 +855,28 @@ func TestTheWorkGoesWhereTheirWordsAre(t *testing.T) {
 					r.awaits()
 					r.does(`press 1`)
 					got := r.told(t)
-					if about && (!strings.Contains(got.Problem, "there is no item 1 on the list") || !strings.Contains(*got.Screen, "App: Board")) {
-						t.Errorf("the agent is told %+v, want that its number is of another window, and the one in front", got)
+					if c.numbers != (got.Problem == "") || !c.numbers && !strings.Contains(got.Problem, "there is no item 1 on the list") {
+						t.Errorf("the agent is told %+v, want that its number holds: %v", got, c.numbers)
 					}
-					if !about && (got.Problem != "" || !strings.Contains(*got.Screen, "App: Mail")) {
-						t.Errorf("the agent is told %+v, want its step, and its own window", got)
+					if got.Screen == nil || !strings.Contains(*got.Screen, "App: "+c.app+".") {
+						t.Errorf("the agent is told %+v, want the window of %s", got, c.app)
 					}
 				})
 				b.steers()
-				s := New(b, mac, on, &person{}, nil)
+				s := New(b, mac, on, &person{keepOut: c.keepOut}, nil, &minds{})
 				s.Allow(true)
 				wait := later(5*time.Second, func() {
 					on.Switch(app)
-					if err := s.Say(t.Context(), "and here", about); err != nil {
+					if err := s.tells(t.Context(), c.said, c.guess); err != nil {
 						t.Error(err)
 					}
 				})
-				if err := s.Say(t.Context(), "Open Priya's mail", true); err != nil {
+				if err := s.tells(t.Context(), "Open Priya's mail", true); err != nil {
 					t.Fatal(err)
 				}
 				wait()
-				if got := b.said[1].Computer.Screen; (got != "") != about {
-					t.Errorf("the brain gets %q with the words, want a window: %v", got, about)
+				if got := b.said[1].Computer.Screen; (got != "") != c.window {
+					t.Errorf("the brain gets %q with the words, want a window: %v", got, c.window)
 				}
 			})
 		})
@@ -882,7 +897,7 @@ func TestWordsDoNotWaitForAnAppToBeAllowed(t *testing.T) {
 				t.Errorf("the agent is told %+v, want the window once they were asked", got)
 			}
 		})
-		if err := s.Say(t.Context(), "What does she want?", true); err != nil {
+		if err := s.tells(t.Context(), "What does she want?", true); err != nil {
 			t.Fatal(err)
 		}
 		if b.said[0].Computer == nil || b.said[0].Computer.Screen != "" {
@@ -917,9 +932,9 @@ func TestTheBrainTakesAnyWindow(t *testing.T) {
 				t.Errorf("the agent is told %+v, want the window", got)
 			}
 		})
-		s := New(b, mac, pretend.New(app), &person{}, nil)
+		s := New(b, mac, pretend.New(app), &person{}, nil, &minds{})
 		s.Allow(true)
-		if err := s.Say(t.Context(), "Read it", true); err != nil {
+		if err := s.tells(t.Context(), "Read it", true); err != nil {
 			t.Fatal(err)
 		}
 		if got := b.said[0].Computer.Screen; !strings.Contains(got, "Parts of the whole page") || !strings.Contains(got, "Its menus") {
@@ -960,7 +975,7 @@ func TestStepsComeOnEveryStream(t *testing.T) {
 			r.b.mu.Unlock()
 		})
 		sam := &person{}
-		s := New(b, mac, on, sam, nil)
+		s := New(b, mac, on, sam, nil, &minds{})
 		s.Allow(true)
 		ctx, quit := context.WithCancel(t.Context())
 		listening := later(0, func() {
@@ -969,7 +984,7 @@ func TestStepsComeOnEveryStream(t *testing.T) {
 			}
 		})
 		synctest.Wait()
-		if err := s.Say(t.Context(), "Press them", false); err != nil {
+		if err := s.tells(t.Context(), "Press them", false); err != nil {
 			t.Fatal(err)
 		}
 		equal(t, "pressed as the words are answered", pressed(on), []string{"one"})
@@ -1008,7 +1023,7 @@ func TestNothingGoesOnAsTheProgramEnds(t *testing.T) {
 		})
 		ctx, quit := context.WithCancel(t.Context())
 		wait := later(10*time.Second, quit)
-		if err := s.Say(ctx, "Tell Priya Friday works", true); !errors.Is(err, context.Canceled) {
+		if err := s.tells(ctx, "Tell Priya Friday works", true); !errors.Is(err, context.Canceled) {
 			t.Errorf("Say ends with %v, want that it was ended", err)
 		}
 		wait()
@@ -1031,7 +1046,7 @@ func TestARunThatEndsAsItIsStoppedIsOver(t *testing.T) {
 		})
 		b.deaf = true
 		wait := later(5*time.Second, func() { _ = s.Stop(t.Context()) })
-		if err := s.Say(t.Context(), "Tell Priya Friday works", true); err != nil {
+		if err := s.tells(t.Context(), "Tell Priya Friday works", true); err != nil {
 			t.Fatal(err)
 		}
 		wait()
@@ -1060,16 +1075,16 @@ func TestSayWaitsForWhatAnotherStreamBrought(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				app := board("Board", "one")
 				app.Takes = 800 * time.Millisecond
-				on := hung{pretend.New(app), time.Now().Add(app.Takes)}
+				on := slowly{pretend.New(app)}
 				b := newBrain(c.works)
-				b.lag["Press it"] = 500 * time.Millisecond
-				s := New(b, mac, on, &person{}, nil)
+				b.lag["Press it"] = 200 * time.Millisecond
+				s := New(b, mac, on, &person{}, nil, &minds{})
 				s.Allow(true)
 				ctx, quit := context.WithCancel(t.Context())
 				listening := later(0, func() { _ = s.Listen(ctx) })
 				synctest.Wait()
 				began := time.Now()
-				if err := s.Say(t.Context(), "Press it", false); err != nil {
+				if err := s.tells(t.Context(), "Press it", false); err != nil {
 					t.Fatal(err)
 				}
 				if took := time.Since(began); took < app.Takes || len(s.jobs) != c.left {
@@ -1096,7 +1111,7 @@ func TestWhatAStreamBroughtEndsWithIt(t *testing.T) {
 			}
 		})
 		b.lag["Press it"] = 500 * time.Millisecond
-		s := New(b, mac, on, &person{}, nil)
+		s := New(b, mac, on, &person{}, nil, &minds{})
 		s.Allow(true)
 		ctx, quit := context.WithCancel(t.Context())
 		listening := later(0, func() { _ = s.Listen(ctx) })
@@ -1104,13 +1119,13 @@ func TestWhatAStreamBroughtEndsWithIt(t *testing.T) {
 			b.mu.Lock()
 			b.trip = 5 * time.Second
 			b.mu.Unlock()
-			if err := s.Say(t.Context(), "Coder, what is the time?", false); err != nil {
+			if err := s.tells(t.Context(), "Coder, what is the time?", false); err != nil {
 				t.Error(err)
 			}
 		})
 		ends := later(time.Second, quit)
 		began := time.Now()
-		if err := s.Say(t.Context(), "Press it", false); err != nil {
+		if err := s.tells(t.Context(), "Press it", false); err != nil {
 			t.Fatal(err)
 		}
 		if took := time.Since(began); took < time.Second || took > 2*time.Second {
@@ -1160,9 +1175,9 @@ func TestARunThatWasHandedTheWork(t *testing.T) {
 				t.Errorf("then it is told %+v, want a mail opened, then the page, by a list of its own", got)
 			}
 		})
-		s := New(b, mac, pretend.New(&mail.Program, app), sam, nil)
+		s := New(b, mac, pretend.New(&mail.Program, app), sam, nil, &minds{})
 		s.Allow(true)
-		if err := s.Say(t.Context(), "Go to linear.app", true); err != nil {
+		if err := s.tells(t.Context(), "Go to linear.app", true); err != nil {
 			t.Fatal(err)
 		}
 		time.Sleep(2 * time.Second)
@@ -1192,14 +1207,14 @@ func TestLaterWordsAreTheirsAsWell(t *testing.T) {
 			}
 			return []agents.Taken{{Agent: "Max", RunID: "run1", Steered: len(b.runs) > 0}}
 		}
-		s := New(b, mac, pretend.New(&mail.Program, app), sam, nil)
+		s := New(b, mac, pretend.New(&mail.Program, app), sam, nil, &minds{})
 		s.Allow(true)
 		wait := later(time.Second, func() {
-			if err := s.Say(t.Context(), "and then go to linear.app", false); err != nil {
+			if err := s.tells(t.Context(), "and then go to linear.app", false); err != nil {
 				t.Error(err)
 			}
 		})
-		if err := s.Say(t.Context(), "Read my Mail", true); err != nil {
+		if err := s.tells(t.Context(), "Read my Mail", true); err != nil {
 			t.Fatal(err)
 		}
 		wait()
@@ -1231,14 +1246,14 @@ func TestARunAtWorkIsToldWhatAnotherDidNotDo(t *testing.T) {
 		b.to = func(w agents.Words) []agents.Taken {
 			return []agents.Taken{{Agent: "Max", RunID: map[string]string{"first": "run1", "second": "run2", notDone: "run2"}[w.Text], Steered: w.Text == notDone}}
 		}
-		s := New(b, mac, on, &person{}, nil)
+		s := New(b, mac, on, &person{}, nil, &minds{})
 		s.Allow(true)
 		wait := later(time.Second, func() {
-			if err := s.Say(t.Context(), "second", false); err != nil {
+			if err := s.tells(t.Context(), "second", false); err != nil {
 				t.Error(err)
 			}
 		})
-		if err := s.Say(t.Context(), "first", true); err != nil {
+		if err := s.tells(t.Context(), "first", true); err != nil {
 			t.Fatal(err)
 		}
 		wait()
@@ -1270,7 +1285,7 @@ func TestALostAnswerIsToldWithTheNext(t *testing.T) {
 			}
 		})
 		b.deafTo = 1
-		if err := s.Say(t.Context(), "Open Priya's mail", true); err != nil {
+		if err := s.tells(t.Context(), "Open Priya's mail", true); err != nil {
 			t.Fatal(err)
 		}
 		equal(t, "pressed", pressed(on), []string{"Priya Nair, Friday, 10:12", "Dana Kim, Lunch?, 11:10"})
@@ -1296,15 +1311,15 @@ func TestAllTheySaidIsReadFirst(t *testing.T) {
 			}
 		})
 		b.steers()
-		s := New(b, mac, on, &person{}, nil)
+		s := New(b, mac, on, &person{}, nil, &minds{})
 		s.Allow(true)
 		wait := later(time.Second, func() {
 			for _, text := range []string{"not the first", "and not the second"} {
-				go func() { _ = s.Say(t.Context(), text, false) }()
+				go func() { _ = s.tells(t.Context(), text, false) }()
 				time.Sleep(100 * time.Millisecond)
 			}
 		})
-		if err := s.Say(t.Context(), "Press them", true); err != nil {
+		if err := s.tells(t.Context(), "Press them", true); err != nil {
 			t.Fatal(err)
 		}
 		wait()
@@ -1327,7 +1342,7 @@ func TestWordsThatCameTooLateAreEnough(t *testing.T) {
 			time.Sleep(4 * time.Second)
 		})
 		b.steers()
-		if err := s.Say(t.Context(), "Tell Priya Friday works", true); err != nil {
+		if err := s.tells(t.Context(), "Tell Priya Friday works", true); err != nil {
 			t.Fatal(err)
 		}
 		unsent(t, mail)
@@ -1345,7 +1360,7 @@ func TestWhatThisComputerSaysMayBeLost(t *testing.T) {
 		sam := &person{}
 		s, b, _, _ := atWork(t, sam, func(r *run) { r.does(`press "No such thing"`) })
 		b.lost[notDone] = errors.New("no way through")
-		if err := s.Say(t.Context(), "Press it", true); err != nil || len(sam.lost) != 0 {
+		if err := s.tells(t.Context(), "Press it", true); err != nil || len(sam.lost) != 0 {
 			t.Errorf("Say gives %v, and they hear that %q was lost", err, sam.lost)
 		}
 		equal(t, "they are told", sam.untold, []string{"Max: “No such thing” is not on the screen, or not as it was: look again"})
@@ -1371,10 +1386,10 @@ func TestALostNoticeStopsNobodyElse(t *testing.T) {
 		})
 		lost := errors.New("no way through")
 		b.lost[notDone], b.lost["another's"] = lost, lost
-		s := New(b, mac, on, &person{}, nil)
+		s := New(b, mac, on, &person{}, nil, &minds{})
 		s.Allow(true)
 		wait := later(time.Second, func() {
-			if err := s.Say(t.Context(), "Coder, press the second", false); err != nil {
+			if err := s.tells(t.Context(), "Coder, press the second", false); err != nil {
 				t.Error(err)
 			}
 		})
@@ -1383,7 +1398,7 @@ func TestALostNoticeStopsNobodyElse(t *testing.T) {
 				t.Error(err)
 			}
 		})
-		if err := s.Say(t.Context(), "Press it", true); err != nil {
+		if err := s.tells(t.Context(), "Press it", true); err != nil {
 			t.Fatal(err)
 		}
 		wait()
@@ -1407,7 +1422,7 @@ func TestWordsThatGotThereAreNotLost(t *testing.T) {
 			}
 			r.does(answersPriya("Friday works.")...)
 		})
-		if err := s.Say(t.Context(), "Tell Priya Friday works", true); !errors.Is(err, broken) || len(sam.lost) != 0 || len(b.said) != 2 {
+		if err := s.tells(t.Context(), "Tell Priya Friday works", true); !errors.Is(err, broken) || len(sam.lost) != 0 || len(b.said) != 2 {
 			t.Errorf("Say gives %v, and they hear that %q was lost; want that the line is dead, and nothing lost", err, sam.lost)
 		}
 		unsent(t, mail)
@@ -1425,7 +1440,7 @@ func TestNothingIsSaidWithNoLeave(t *testing.T) {
 			time.Sleep(10 * time.Second)
 		})
 		wait := later(5*time.Second, func() { s.Allow(false) })
-		if err := s.Say(t.Context(), "Press it", true); err != nil {
+		if err := s.tells(t.Context(), "Press it", true); err != nil {
 			t.Fatal(err)
 		}
 		wait()
@@ -1442,7 +1457,7 @@ func TestALookTellsNoMoreThanTheBrainTakes(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		b := newBrain(func(r *run) { r.awaits() })
-		s := New(b, mac, pretend.New(board("Board", "one")), &person{}, nil)
+		s := New(b, mac, pretend.New(board("Board", "one")), &person{}, nil, &minds{})
 		s.Allow(true)
 		b.mu.Lock()
 		b.begins(t.Context(), "run1", message{"m0", "go"})

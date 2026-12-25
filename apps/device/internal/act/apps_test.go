@@ -61,8 +61,8 @@ func TestSomeWindowsAreNeverLookedAt(t *testing.T) {
 			who := &person{keepOut: []string{"Slack"}}
 			w := act.New(on, who, nil, c.app, "copy the password")
 			sight, err := w.Look(t.Context())
-			if err == nil || !strings.Contains(err.Error(), c.want) || strings.Contains(sight.String(), "Copy") {
-				t.Errorf("%s: %v, %q; want %q and nothing shown", c.app.Name, err, sight, c.want)
+			if err == nil || !strings.Contains(err.Error(), c.want) || strings.Contains(sight.String(), "Copy") || sight.Title != "" || sight.Names != nil {
+				t.Errorf("%s: %v, %q with the names %q; want %q and nothing shown", c.app.Name, err, sight, sight.Names, c.want)
 			}
 			for _, step := range []string{`press "Copy password"`, `menu "Edit > Copy"`, `key cmd+c`, `scroll down`} {
 				if got := w.Run(t.Context(), screen.List{}, steps(step), nil); got.Next != act.Failed || !strings.Contains(got.Text, c.want) {
@@ -119,9 +119,9 @@ func (j *judge) Risky(_ context.Context, _ act.App, button string) (bool, error)
 	return j.risky, j.err
 }
 
-// The rules come first. The judge is asked about what they do not know, and
-// can only add a question; when it cannot be reached, the person is asked.
-func TestTheJudgeOnlyAddsQuestions(t *testing.T) {
+// The rules come first. The judge is asked about what they do not know. When it
+// cannot be reached, the person is.
+func TestAJudgeIsAskedWhatNoRuleKnows(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
 		button string

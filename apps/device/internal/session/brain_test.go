@@ -404,6 +404,33 @@ func (r *run) quits() {
 	time.Sleep(time.Second)
 }
 
+// minds knows of what a test says whether it is about the window.
+type minds struct {
+	sync.Map
+	mu   sync.Mutex
+	told []act.Sight // of what windows
+}
+
+func (m *minds) About(ctx context.Context, said string, front func(context.Context) (act.Sight, error)) bool {
+	sight, err := front(ctx)
+	if err != nil {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.told = append(m.told, sight)
+	about, _ := m.Load(said)
+	return about == true
+}
+
+// tells says something that is about the window in front, or not.
+func (s *Session) tells(ctx context.Context, text string, about bool) error {
+	if m, ok := s.mind.(*minds); ok {
+		m.Store(text, about)
+	}
+	return s.Say(ctx, text)
+}
+
 // person answers each question in turn, and says yes once they run out.
 type person struct {
 	keepOut []string // the apps they have not let agents work in yet
