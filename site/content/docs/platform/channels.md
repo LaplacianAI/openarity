@@ -459,9 +459,10 @@ spoke there, as that channel's **People** tab shows it. The page is in the
 navigation for those with `channel:read`.
 
 With `session:read_all` it also lists whoever else is in the team's chats:
-people not let in, whose account it does not show, and other companies' bots,
-which **Bots** narrows it to. With `memory:read` too, each has the newest line
-[agents know of them](memory.md#what-an-agent-learns-of-the-people-in-a-chat).
+people not let in (one who left the team among them), whose account it does not
+show, and other companies' bots, which **Bots** narrows it to. With
+`memory:read` too, each has the newest line [agents know of
+them](memory.md#what-an-agent-learns-of-the-people-in-a-chat).
 From a terminal:
 
 ```sh
@@ -487,6 +488,12 @@ The person approving must also hold every permission of the member they bind
 the sender to, or of the role they give someone new, and of whoever the sender
 is bound to now. An approver can let a stranger speak as a member or as another
 approver, or in as a guest or a member, never as an admin.
+
+Letting an account in as **yourself** also takes `session:read_all`, so an
+approver asks an admin to do it: what agents know of that account, now and
+later, is then yours to [see and
+delete](memory.md#what-an-agent-learns-of-the-people-in-a-chat), on your word
+alone that it is you.
 
 ## When a message is answered
 

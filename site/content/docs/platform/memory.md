@@ -218,7 +218,9 @@ forget it or add one. It shows to who holds `session:read_all` and `memory:read`
 **Of yourself you may see and delete what is known, whatever your role:** with
 "What agents know about you" in the dashboard's account menu, or with `oa`. Only your own lines
 are shown, on every account you are let in as, and one you delete is gone for
-good, with the lines it replaced.
+good, with every other version of it. A line someone else dropped is no longer
+used and is not shown to you; should an admin restore it, it is yours to delete
+again.
 
 ```sh
 oa memory list acme --about-me

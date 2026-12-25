@@ -53,6 +53,7 @@ type ChatReadStore interface {
 	LeaveChatPersonUnnamed(ctx context.Context, arg db.LeaveChatPersonUnnamedParams) error
 	FinishChatRead(ctx context.Context, arg db.FinishChatReadParams) error
 	ScopesMissing(ctx context.Context, arg db.ScopesMissingParams) error
+	WantRefusedChats(ctx context.Context, botID uuid.UUID) error
 	ForgetLeftPeople(ctx context.Context) (int64, error)
 	ForgetAsks(ctx context.Context) (int64, error)
 }
@@ -119,12 +120,22 @@ func (r *ChatReader) ReadDue(ctx context.Context) (int, error) {
 			return len(done), fmt.Errorf("finish reading chat %s: %w", chat.ID, err)
 		}
 		if chat.BotID != nil && end.MissingScopes != nil {
-			if err := r.store.ScopesMissing(ctx, db.ScopesMissingParams{BotID: *chat.BotID, MissingScopes: end.MissingScopes}); err != nil {
+			if err := r.tellOthers(ctx, *chat.BotID, end.MissingScopes); err != nil {
 				return len(done), fmt.Errorf("keep what the app of bot %s lacks: %w", *chat.BotID, err)
 			}
 		}
 	}
 	return len(done), nil
+}
+
+// tellOthers is what one chat's read says of the bot's others that were
+// refused: what its app lacks it lacks in each, and once it reads one they are
+// worth asking again.
+func (r *ChatReader) tellOthers(ctx context.Context, bot uuid.UUID, missing []string) error {
+	if len(missing) == 0 {
+		return r.store.WantRefusedChats(ctx, bot)
+	}
+	return r.store.ScopesMissing(ctx, db.ScopesMissingParams{BotID: bot, MissingScopes: missing})
 }
 
 // Every reads what is due each time d passes, until ctx ends: for the process

@@ -480,6 +480,66 @@ func TestWhatIsKnownOfYouIsYoursToSeeAndDelete(t *testing.T) {
 	}
 }
 
+// Deleting what is known of you leaves no version of it to be restored: none
+// from before it, none beside it, and none of the asks that became one. Other
+// lines, and what else was asked, stay.
+func TestDeletingWhatIsKnownOfYouLeavesNoVersionOfIt(t *testing.T) {
+	w := newWorld(t)
+	w.holds["session:read_all"] = true
+	var channel uuid.UUID
+	w.scan(t, &channel, `SELECT id FROM channels WHERE team_id = $1 AND provider = 'slack'`, w.team)
+	me := w.joins(t, channel, "C1", "U1", "Raj")
+	w.scan(t, &channel, `INSERT INTO channel_senders (channel_id, sender_ref, user_id) VALUES ($1, 'U1', $2) RETURNING channel_id`, channel, w.other)
+	add := func(text string) uuid.UUID {
+		return w.add(t, map[string]any{"scope": "about", "person_id": me, "text": text}).ID
+	}
+	edit := func(id uuid.UUID, text string) uuid.UUID {
+		t.Helper()
+		return decode[view](t, w.serve(t, w.person, "PATCH", "/memories/"+id.String(), map[string]any{"text": text})).ID
+	}
+	restore := func(id uuid.UUID) {
+		t.Helper()
+		want(t, w.serve(t, w.person, "POST", "/memories/"+id.String()+"/restore", nil), http.StatusOK, "")
+	}
+	left := func() (out string) {
+		t.Helper()
+		w.scan(t, &out, `SELECT coalesce((SELECT string_agg(text, ', ' ORDER BY text) FROM memories WHERE scope = 'about'), '') || ' | ' ||
+			coalesce((SELECT string_agg(text, ', ' ORDER BY text) FROM memory_requests), '')`)
+		return out
+	}
+
+	first := add("approves payouts")
+	second := edit(first, "approves payouts over 5,000")
+	restore(first)
+	third := edit(first, "approves nothing")
+	add("from Lisbon")
+	var run uuid.UUID
+	w.scan(t, &run, `INSERT INTO runs (id, team_id, session_id, root_run_id, agent_id, agent_name, input)
+		SELECT i, $1, $2, i, $3, 'scout', 'x' FROM gen_random_uuid() i RETURNING id`, w.team, w.group, w.agent)
+	asked := func(text, status string, memoryID, duplicate *uuid.UUID) {
+		var id uuid.UUID
+		w.scan(t, &id, `INSERT INTO memory_requests (team_id, run_id, session_id, agent_id, person_id, scope, text, always, correction, outsider, status, finished_at, memory_id, duplicate_of)
+			VALUES ($1, $2, $3, $4, $5, 'about', $6, false, false, false, $7, CASE WHEN $7 <> 'queued' THEN now() END, $8, $9) RETURNING id`, w.team, run, w.group, w.agent, me, text, status, memoryID, duplicate)
+	}
+	asked("asked: payouts", "kept", &second, nil)
+	asked("asked: payouts again", "duplicate", nil, &first)
+	asked("asked: something else", "queued", nil, nil)
+
+	want(t, w.serve(t, w.other, "DELETE", "/me/memories/"+third.String(), nil), http.StatusNoContent, "")
+	if got := left(); got != "from Lisbon | asked: something else" {
+		t.Errorf("left: %s", got)
+	}
+
+	// One restored, with the newer version still behind it.
+	first = add("keeps the books")
+	edit(first, "keeps no books")
+	restore(first)
+	want(t, w.serve(t, w.other, "DELETE", "/me/memories/"+first.String(), nil), http.StatusNoContent, "")
+	if got := left(); got != "from Lisbon | asked: something else" {
+		t.Errorf("after deleting one restored, left: %s", got)
+	}
+}
+
 func TestWhatIsKnownOfPeopleIsRefused(t *testing.T) {
 	w := newWorld(t)
 	var channel uuid.UUID

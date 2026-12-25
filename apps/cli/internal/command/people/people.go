@@ -55,7 +55,9 @@ func newListCmd(opts *cli.Options) *cobra.Command {
 			"--channel keeps those with an account on that channel, by name or\n" +
 			"id. --kind signin or --kind channel keeps one way in, and --kind bot\n" +
 			"other companies' bots, let in or not. --query keeps\n" +
-			"those whose name or email holds it, ignoring case.",
+			"those whose name or email holds it, ignoring case.\n\n" +
+			"The last column is the user's id or, for someone not let in, the id\n" +
+			"of who they are in a chat, which --about takes.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			params := client.ListTeamPeopleParams{}

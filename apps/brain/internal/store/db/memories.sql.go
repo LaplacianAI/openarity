@@ -78,17 +78,25 @@ func (q *Queries) DeleteMemoryEmbedding(ctx context.Context, arg DeleteMemoryEmb
 }
 
 const deleteOwnAboutMemory = `-- name: DeleteOwnAboutMemory :execrows
-WITH RECURSIVE gone AS (
-    SELECT m.id, m.replaces FROM memories m
+WITH RECURSIVE up AS (
+    SELECT m.id, m.replaces, m.person_id FROM memories m
     JOIN chat_people p ON p.id = m.person_id
     JOIN chats c ON c.id = p.chat_id
     JOIN channel_senders cs ON cs.channel_id = c.channel_id AND cs.sender_ref = p.sender_ref
     WHERE m.team_id = $1 AND m.id = $2 AND m.scope = 'about' AND m.status = 'active'
       AND cs.user_id = $3::uuid
     UNION
-    SELECT m.id, m.replaces FROM memories m JOIN gone g ON m.id = g.replaces
+    SELECT m.id, m.replaces, m.person_id FROM memories m JOIN up u ON m.id = u.replaces
+), gone AS (
+    SELECT up.id FROM up WHERE up.replaces IS NULL
+    UNION
+    SELECT m.id FROM memories m JOIN gone g ON m.replaces = g.id
+), asked AS (
+    DELETE FROM memory_requests r
+    WHERE r.person_id IN (SELECT up.person_id FROM up) AND r.status <> 'queued'
+      AND (r.memory_id IN (SELECT gone.id FROM gone) OR r.duplicate_of IN (SELECT gone.id FROM gone))
 )
-DELETE FROM memories WHERE memories.id IN (SELECT gone.id FROM gone)
+DELETE FROM memories WHERE memories.team_id = $1 AND memories.id IN (SELECT gone.id FROM gone)
 `
 
 type DeleteOwnAboutMemoryParams struct {
@@ -98,8 +106,9 @@ type DeleteOwnAboutMemoryParams struct {
 }
 
 // What is known of someone in a chat, deleted by the user their account is let
-// in as, with every line it replaced: 0 rows for a line that is not of them,
-// or no longer in use.
+// in as, with every version of it (its whole chain, as ActiveInChain walks it)
+// and what agents asked to be kept that became one: 0 rows for a line that is
+// not of them, or no longer in use.
 func (q *Queries) DeleteOwnAboutMemory(ctx context.Context, arg DeleteOwnAboutMemoryParams) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteOwnAboutMemory, arg.TeamID, arg.ID, arg.UserID)
 	if err != nil {

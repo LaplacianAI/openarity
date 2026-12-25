@@ -554,13 +554,14 @@ func newRemoveCmd(opts *cli.Options) *cobra.Command {
 			}
 			did := "dropped"
 			if mine {
+				// Whoever is in the team may, so there is no permission to name.
 				did = "deleted"
 				err = cli.NoContent(api.DeleteMyMemoryWithResponse(cmd.Context(), team, id))
 			} else {
-				err = cli.NoContent(api.DropMemoryWithResponse(cmd.Context(), team, id))
+				err = cli.Needs(cli.NoContent(api.DropMemoryWithResponse(cmd.Context(), team, id)), writeByID)
 			}
 			if err != nil {
-				return mineHint(cli.Needs(err, ownWrite(mine)), mine, true)
+				return mineHint(err, mine, true)
 			}
 			return opts.Out.Print(map[string]string{"id": id.String(), "status": did}, printer.Options{
 				Table: func(table *printer.Table) {
@@ -625,7 +626,10 @@ func newForgetCmd(opts *cli.Options) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "forget <team> --mine",
 		Short: "Delete every memory of yours in a team, for good",
-		Args:  cobra.ExactArgs(1),
+		Long: "What agents know of you in the team's chats is not among them:\n" +
+			"`oa memory list <team> --about-me` lists it, and `oa memory rm --mine`\n" +
+			"deletes a line of it.",
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if !mine {
 				return errors.New("forget deletes only your own memory; say so with --mine")
@@ -671,7 +675,7 @@ func newForgetCmd(opts *cli.Options) *cobra.Command {
 // only the team's name as it was typed: a y is too easy to type by habit.
 func confirm(cmd *cobra.Command, opts *cli.Options, team string) error {
 	fmt.Fprintf(opts.Stderr,
-		"Delete every memory of yours in %q? This cannot be undone. Type the team's name to confirm: ", team)
+		"Delete every memory of yours in %q? This cannot be undone. What agents know of you in its chats stays. Type the team's name to confirm: ", team)
 	line, err := bufio.NewReader(cmd.InOrStdin()).ReadString('\n')
 	if err != nil && line == "" {
 		return errors.New("no name was typed, so nothing was deleted")

@@ -308,6 +308,22 @@ func TestEditAndRemoveMineUseYourOwnRoutes(t *testing.T) {
 	}
 }
 
+// Whoever is in the team may delete their own, so a refusal names no
+// permission to ask for; and forgetting everything says what it leaves.
+func TestWhatIsYoursTakesNoPermissionAndSaysWhatStays(t *testing.T) {
+	clitest.Routes(t, routes(map[string]clitest.Reply{
+		"DELETE /teams/{id}/me/memories/{mid}": {Status: http.StatusForbidden, Body: `{"error":"forbidden"}`},
+	}))
+	_, err := clitest.Execute(t, commands, "memory", "rm", "acme", memoryID, "--mine")
+	if err == nil || strings.Contains(err.Error(), "memory:write") {
+		t.Errorf("err = %v, want a refusal that names no permission", err)
+	}
+	out, err := clitest.ExecuteWithStdin(t, commands, "no\n", "memory", "forget", "acme", "--mine")
+	if err == nil || !strings.Contains(out, "in its chats stays") {
+		t.Errorf("forget asked %q, %v; want it to say what stays", out, err)
+	}
+}
+
 func TestRemoveDropsAndOnlyA204Counts(t *testing.T) {
 	script := clitest.Routes(t, routes(nil))
 	out, err := clitest.Execute(t, commands, "memory", "rm", "acme", memoryID)
@@ -338,6 +354,7 @@ func TestARefusalNamesWhatEachOwnerNeeds(t *testing.T) {
 		"a conversation add":  {[]string{"add", "acme", "--conversation", sessionID, "Release 3.2."}, "memory:write and session:read_all"},
 		"a conversation read": {[]string{"list", "acme", "--conversation", sessionID}, "memory:read and session:read_all"},
 		"an edit by id":       {[]string{"edit", "acme", memoryID, "x"}, "agent:write as well for an agent's"},
+		"a drop by id":        {[]string{"rm", "acme", memoryID}, "agent:write as well for an agent's"},
 		"your own edit":       {[]string{"edit", "acme", memoryID, "--mine", "x"}, "memory:write in that team"},
 		"a get by id":         {[]string{"get", "acme", memoryID}, "session:read_all for a conversation's"},
 	} {
@@ -347,6 +364,7 @@ func TestARefusalNamesWhatEachOwnerNeeds(t *testing.T) {
 				"GET /teams/{id}/memories":            forbidden,
 				"PATCH /teams/{id}/memories/{mid}":    forbidden,
 				"PATCH /teams/{id}/me/memories/{mid}": forbidden,
+				"DELETE /teams/{id}/memories/{mid}":   forbidden,
 				"GET /teams/{id}/memories/{mid}":      forbidden,
 			}))
 			_, err := clitest.Execute(t, commands, append([]string{"memory"}, c.args...)...)

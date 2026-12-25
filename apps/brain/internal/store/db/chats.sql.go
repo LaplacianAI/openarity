@@ -755,3 +755,17 @@ func (q *Queries) WantChatRead(ctx context.Context, arg WantChatReadParams) erro
 	)
 	return err
 }
+
+const wantRefusedChats = `-- name: WantRefusedChats :exec
+UPDATE chats SET wanted = true
+WHERE id IN (SELECT c.id FROM chats c
+             WHERE c.bot_id = $1::uuid AND c.missing_scopes <> '{}' AND NOT c.wanted
+             ORDER BY c.id FOR UPDATE)
+`
+
+// One chat a bot could read says only that its app has what that one takes, so
+// those that were refused are read again, each for itself: an hour after it was.
+func (q *Queries) WantRefusedChats(ctx context.Context, botID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, wantRefusedChats, botID)
+	return err
+}

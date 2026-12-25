@@ -9237,6 +9237,11 @@ type ClientInterface interface {
 	// member or an approver, never as an admin, and may not take an admin's
 	// binding. Otherwise 403.
 	//
+	// Letting an account in as yourself takes `session:read_all` too, unless
+	// it is yours already: what agents know of it is then yours to read and
+	// delete (`/teams/{id}/me/memories?scope=about`), and nobody but you says
+	// the account is yours. Otherwise 403.
+	//
 	// A `sender_ref` that was never pending is accepted: an admin who
 	// already knows a provider id may link it before its owner has spoken.
 	//
@@ -9293,6 +9298,11 @@ type ClientInterface interface {
 	// that is somebody else: an approver may let a stranger speak as a
 	// member or an approver, never as an admin, and may not take an admin's
 	// binding. Otherwise 403.
+	//
+	// Letting an account in as yourself takes `session:read_all` too, unless
+	// it is yours already: what agents know of it is then yours to read and
+	// delete (`/teams/{id}/me/memories?scope=about`), and nobody but you says
+	// the account is yours. Otherwise 403.
 	//
 	// A `sender_ref` that was never pending is accepted: an admin who
 	// already knows a provider id may link it before its owner has spoken.
@@ -9810,8 +9820,10 @@ type ClientInterface interface {
 	// DeleteMyMemory Delete a memory about yourself
 	//
 	// One of your own memories, or a line agents know of you in one of the
-	// team's chats, with every line it replaced. It takes no permission but
-	// being in the team. Another person's is not found. Nothing is kept.
+	// team's chats, with every other version of it and what agents asked to
+	// be kept that became it. It takes no permission but being in the team.
+	// Another person's is not found, nor is a line that has been changed or
+	// dropped since. Nothing is kept.
 	//
 	// Corresponds with DELETE /teams/{id}/me/memories/{memoryID} (the `DeleteMyMemory` operationId).
 	DeleteMyMemory(ctx context.Context, id TeamID, memoryID openapi_types.UUID, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -13283,6 +13295,11 @@ func (c *Client) ListChannelSenders(ctx context.Context, id TeamID, channelID Ch
 // member or an approver, never as an admin, and may not take an admin's
 // binding. Otherwise 403.
 //
+// Letting an account in as yourself takes `session:read_all` too, unless
+// it is yours already: what agents know of it is then yours to read and
+// delete (`/teams/{id}/me/memories?scope=about`), and nobody but you says
+// the account is yours. Otherwise 403.
+//
 // A `sender_ref` that was never pending is accepted: an admin who
 // already knows a provider id may link it before its owner has spoken.
 //
@@ -13349,6 +13366,11 @@ func (c *Client) ApproveChannelSenderWithBody(ctx context.Context, id TeamID, ch
 // that is somebody else: an approver may let a stranger speak as a
 // member or an approver, never as an admin, and may not take an admin's
 // binding. Otherwise 403.
+//
+// Letting an account in as yourself takes `session:read_all` too, unless
+// it is yours already: what agents know of it is then yours to read and
+// delete (`/teams/{id}/me/memories?scope=about`), and nobody but you says
+// the account is yours. Otherwise 403.
 //
 // A `sender_ref` that was never pending is accepted: an admin who
 // already knows a provider id may link it before its owner has spoken.
@@ -14206,8 +14228,10 @@ func (c *Client) AddMyMemory(ctx context.Context, id TeamID, body AddMyMemoryJSO
 // DeleteMyMemory Delete a memory about yourself
 //
 // One of your own memories, or a line agents know of you in one of the
-// team's chats, with every line it replaced. It takes no permission but
-// being in the team. Another person's is not found. Nothing is kept.
+// team's chats, with every other version of it and what agents asked to
+// be kept that became it. It takes no permission but being in the team.
+// Another person's is not found, nor is a line that has been changed or
+// dropped since. Nothing is kept.
 //
 // Corresponds with DELETE /teams/{id}/me/memories/{memoryID} (the `DeleteMyMemory` operationId).
 func (c *Client) DeleteMyMemory(ctx context.Context, id TeamID, memoryID openapi_types.UUID, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -26575,6 +26599,11 @@ type ClientWithResponsesInterface interface {
 	// member or an approver, never as an admin, and may not take an admin's
 	// binding. Otherwise 403.
 	//
+	// Letting an account in as yourself takes `session:read_all` too, unless
+	// it is yours already: what agents know of it is then yours to read and
+	// delete (`/teams/{id}/me/memories?scope=about`), and nobody but you says
+	// the account is yours. Otherwise 403.
+	//
 	// A `sender_ref` that was never pending is accepted: an admin who
 	// already knows a provider id may link it before its owner has spoken.
 	//
@@ -26631,6 +26660,11 @@ type ClientWithResponsesInterface interface {
 	// that is somebody else: an approver may let a stranger speak as a
 	// member or an approver, never as an admin, and may not take an admin's
 	// binding. Otherwise 403.
+	//
+	// Letting an account in as yourself takes `session:read_all` too, unless
+	// it is yours already: what agents know of it is then yours to read and
+	// delete (`/teams/{id}/me/memories?scope=about`), and nobody but you says
+	// the account is yours. Otherwise 403.
 	//
 	// A `sender_ref` that was never pending is accepted: an admin who
 	// already knows a provider id may link it before its owner has spoken.
@@ -27186,8 +27220,10 @@ type ClientWithResponsesInterface interface {
 	// DeleteMyMemoryWithResponse Delete a memory about yourself
 	//
 	// One of your own memories, or a line agents know of you in one of the
-	// team's chats, with every line it replaced. It takes no permission but
-	// being in the team. Another person's is not found. Nothing is kept.
+	// team's chats, with every other version of it and what agents asked to
+	// be kept that became it. It takes no permission but being in the team.
+	// Another person's is not found, nor is a line that has been changed or
+	// dropped since. Nothing is kept.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -37923,6 +37959,11 @@ func (c *ClientWithResponses) ListChannelSendersWithResponse(ctx context.Context
 // member or an approver, never as an admin, and may not take an admin's
 // binding. Otherwise 403.
 //
+// Letting an account in as yourself takes `session:read_all` too, unless
+// it is yours already: what agents know of it is then yours to read and
+// delete (`/teams/{id}/me/memories?scope=about`), and nobody but you says
+// the account is yours. Otherwise 403.
+//
 // A `sender_ref` that was never pending is accepted: an admin who
 // already knows a provider id may link it before its owner has spoken.
 //
@@ -37985,6 +38026,11 @@ func (c *ClientWithResponses) ApproveChannelSenderWithBodyWithResponse(ctx conte
 // that is somebody else: an approver may let a stranger speak as a
 // member or an approver, never as an admin, and may not take an admin's
 // binding. Otherwise 403.
+//
+// Letting an account in as yourself takes `session:read_all` too, unless
+// it is yours already: what agents know of it is then yours to read and
+// delete (`/teams/{id}/me/memories?scope=about`), and nobody but you says
+// the account is yours. Otherwise 403.
 //
 // A `sender_ref` that was never pending is accepted: an admin who
 // already knows a provider id may link it before its owner has spoken.
@@ -38744,8 +38790,10 @@ func (c *ClientWithResponses) AddMyMemoryWithResponse(ctx context.Context, id Te
 // DeleteMyMemoryWithResponse Delete a memory about yourself
 //
 // One of your own memories, or a line agents know of you in one of the
-// team's chats, with every line it replaced. It takes no permission but
-// being in the team. Another person's is not found. Nothing is kept.
+// team's chats, with every other version of it and what agents asked to
+// be kept that became it. It takes no permission but being in the team.
+// Another person's is not found, nor is a line that has been changed or
+// dropped since. Nothing is kept.
 //
 // Returns a wrapper object for the known response body format(s).
 //

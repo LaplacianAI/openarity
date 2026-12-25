@@ -123,6 +123,26 @@ func TestPeopleAreWhoeverIsInTheChatsToo(t *testing.T) {
 	}
 }
 
+// Someone who has left the team is still in its chats, let in or not, and so
+// still listed: as one not let in, their account not given.
+func TestOneWhoLeftTheTeamIsStillInItsChats(t *testing.T) {
+	w := newChatWorld(t)
+	left := w.id(t, `INSERT INTO users (issuer, subject, name) VALUES ('https://auth.example.com/', 'raj-1', 'Raj') RETURNING id`)
+	raj := w.joins(t, w.slack, "C1", "#finance", "U1", "Raj K")
+	w.letIn(t, left, w.slack, "U1")
+	w.knows(t, raj, "approves payouts", "created_at=now()")
+	const want = "Raj K not in 1 approves payouts"
+	if page, got := w.everyone(t, true, ""); strings.Join(got, " ") != want || page.Items[0].UserID != nil || page.Items[0].Accounts[0].SenderRef != nil {
+		t.Errorf("people are %v, %+v; want %q with no account", got, page.Items, want)
+	}
+	// A member of another team is no member of this one.
+	other := w.id(t, `INSERT INTO teams (name) VALUES ('sales') RETURNING id`)
+	w.id(t, `INSERT INTO team_members (team_id, user_id, role) VALUES ($1, $2, 'member') RETURNING user_id`, other, left)
+	if _, got := w.everyone(t, true, ""); strings.Join(got, " ") != want {
+		t.Errorf("in another team, they are %v, want %q", got, want)
+	}
+}
+
 // Who else is in the chats, and what is known of anyone, is what
 // conversations say: without reading every one, the list is the members alone.
 func TestPeopleInChatsTakeReadingEveryConversation(t *testing.T) {

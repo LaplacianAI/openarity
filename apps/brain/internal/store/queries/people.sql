@@ -12,15 +12,19 @@
 -- anywhere in either, in any case. channel_users, when given, keeps only the
 -- people a channel let in (true) or only those who sign in (false).
 --
--- chats adds whoever else is in the team's chats: an account not let in, once
+-- chats adds whoever else is in the team's chats: an account not let in, or let
+-- in as someone who has left the team, once
 -- however many chats of its channel it is in, with user_id null, its id the
 -- first of its entries there, and wrote_at when it last wrote, to the hour
 -- (the epoch for never, and for every member). Only one with a name, still in a chat, and never the channel's own
 -- bots; and none when channel_users is given, as nobody let them in. bots
 -- keeps other companies' bots alone, let in or not.
 --
--- The page is cut first and only its rows look up when they last spoke, so a
--- page costs one sort of the team's people and at most page_size lookups.
+-- The page is cut first and only its rows look up when they last spoke. Without
+-- chats a page costs one sort of the team's people and at most page_size
+-- lookups. With it, every page also reads everyone in the team's chats and
+-- works out what each account goes by, once: they are sorted by a name that no
+-- column keeps.
 -- name: ListTeamPeople :many
 WITH entries AS (
     -- An account goes by one name in most of its chats, so it is read once here
@@ -43,7 +47,9 @@ WITH entries AS (
     FROM (
         SELECT e.id, e.channel_id, e.sender_ref, e.wrote_at, chat_name(e.name, e.sender_ref, NULL, NULL, NULL) AS name
         FROM entries e
-        WHERE NOT EXISTS (SELECT 1 FROM channel_senders cs WHERE cs.channel_id = e.channel_id AND cs.sender_ref = e.sender_ref)
+        WHERE NOT EXISTS (SELECT 1 FROM channel_senders cs
+                          JOIN team_members tm ON tm.team_id = sqlc.arg('team_id') AND tm.user_id = cs.user_id
+                          WHERE cs.channel_id = e.channel_id AND cs.sender_ref = e.sender_ref)
     ) n
     GROUP BY n.channel_id, n.sender_ref
 ), page AS (

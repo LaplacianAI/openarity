@@ -1019,9 +1019,11 @@ func TestASenderMaySpeakOnlyAsSomeoneTheCallerCovers(t *testing.T) {
 	}{
 		"an approver, as a member":    {"approver", func(m, _, _, _ uuid.UUID) uuid.UUID { return m }, http.StatusNoContent},
 		"an approver, as an approver": {"approver", func(_, ap, _, _ uuid.UUID) uuid.UUID { return ap }, http.StatusNoContent},
-		"an approver, as themselves":  {"approver", func(_, _, _, s uuid.UUID) uuid.UUID { return s }, http.StatusNoContent},
-		"an approver, as an admin":    {"approver", func(_, _, ad, _ uuid.UUID) uuid.UUID { return ad }, http.StatusForbidden},
-		"an admin, as an admin":       {"admin", func(_, _, ad, _ uuid.UUID) uuid.UUID { return ad }, http.StatusNoContent},
+		// On their word alone, it would be theirs to read what is known of it.
+		"an approver, as themselves": {"approver", func(_, _, _, s uuid.UUID) uuid.UUID { return s }, http.StatusForbidden},
+		"an admin, as themselves":    {"admin", func(_, _, _, s uuid.UUID) uuid.UUID { return s }, http.StatusNoContent},
+		"an approver, as an admin":   {"approver", func(_, _, ad, _ uuid.UUID) uuid.UUID { return ad }, http.StatusForbidden},
+		"an admin, as an admin":      {"admin", func(_, _, ad, _ uuid.UUID) uuid.UUID { return ad }, http.StatusNoContent},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -1040,6 +1042,48 @@ func TestASenderMaySpeakOnlyAsSomeoneTheCallerCovers(t *testing.T) {
 			}
 		})
 	}
+}
+
+// What agents know of an account is its user's to read and delete, so nobody
+// makes one their own who may not read every conversation: said so, with who
+// may. One that is theirs already stays so.
+func TestAnAccountIsNotMadeYourOwnOnYourWordAlone(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		holder func(member, self uuid.UUID) uuid.UUID
+		want   int
+	}{
+		"nobody's":       {func(_, _ uuid.UUID) uuid.UUID { return uuid.Nil }, http.StatusForbidden},
+		"a member's":     {func(m, _ uuid.UUID) uuid.UUID { return m }, http.StatusForbidden},
+		"already theirs": {func(_, s uuid.UUID) uuid.UUID { return s }, http.StatusNoContent},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newSenderFixture(t)
+			member, _, _ := f.asRole("approver")
+			if h := tc.holder(member, f.caller.ID); h != uuid.Nil {
+				f.store.senders.bound = map[string]uuid.UUID{"U01ABC": h}
+			}
+			rec := f.approveUser(t, "U01ABC", f.caller.ID)
+			if rec.Code != tc.want || (tc.want == http.StatusForbidden) != (len(f.store.senders.approvals) == 0) {
+				t.Errorf("approve = %d %s with %d written, want %d", rec.Code, rec.Body, len(f.store.senders.approvals), tc.want)
+			}
+			if tc.want == http.StatusForbidden && (!strings.Contains(rec.Body.String(), "as yourself") || !strings.Contains(rec.Body.String(), "session:read_all")) {
+				t.Errorf("the refusal says %q; want why, and who may", rec.Body)
+			}
+		})
+	}
+	t.Run("whether they may cannot be read", func(t *testing.T) {
+		t.Parallel()
+		f := newSenderFixture(t)
+		f.asRole("admin")
+		// The guard's question and the role's own come first.
+		f.authz.err, f.authz.failFrom = errors.New("connection reset"), len(shippedRoles["admin"])+2
+		rec := f.approveUser(t, "U01ABC", f.caller.ID)
+		if last := f.authz.asked[len(f.authz.asked)-1]; rec.Code != http.StatusInternalServerError || len(f.store.senders.approvals) != 0 || last != "session:read_all" {
+			t.Errorf("approve = %d with %d written, last asked %q; want 500 and nothing written", rec.Code, len(f.store.senders.approvals), last)
+		}
+	})
 }
 
 // Approving a ref already bound to somebody takes it from them, and removing
@@ -1402,7 +1446,7 @@ func TestAMoveCarriesOwnConversationsOnlyForWhoMayReadThem(t *testing.T) {
 			if written := len(f.store.senders.approvals); (tc.want == http.StatusNoContent) != (written == 1) {
 				t.Errorf("%d approvals written; want one only when allowed", written)
 			}
-			if tc.want == http.StatusForbidden && (!strings.Contains(rec.Body.String(), "own conversations") ||
+			if tc.want == http.StatusForbidden && (!strings.Contains(rec.Body.String(), map[bool]string{false: "own conversations", true: "as yourself"}[tc.self]) ||
 				!strings.Contains(rec.Body.String(), "session:read_all")) {
 				t.Errorf("the refusal says %q; want why, and who may", rec.Body)
 			}
