@@ -50,6 +50,9 @@ type Report struct {
 	Done []string
 	// Words is what the agent wrote that is no step.
 	Words string
+	// List is what its numbers are of from here on: of nothing, once the work went
+	// to another window.
+	List screen.List
 }
 
 // Worker does the steps of one request, in the app it began in and wherever it
@@ -86,6 +89,10 @@ func (w *Worker) Hears(said string) { w.said = append(w.said, said) }
 
 func (w *Worker) allSaid() string { return strings.Join(w.said, " ") }
 
+// At is that the person speaks of what is in front of them in another app by now,
+// where the work goes on then.
+func (w *Worker) At(app App) { w.app = app }
+
 // App is where the work is now.
 func (w *Worker) App() App { return w.app }
 
@@ -97,7 +104,7 @@ func (w *Worker) Run(ctx context.Context, list screen.List, lines, heard <-chan 
 	w.done = nil
 	var talk []string
 	end := func(n Next, text string) Report {
-		return Report{Next: n, Text: text, Done: w.done, Words: strings.Join(talk, "\n")}
+		return Report{Next: n, Text: text, Done: w.done, Words: strings.Join(talk, "\n"), List: list}
 	}
 	for {
 		line, more, said := next(ctx, lines, heard)
@@ -123,11 +130,11 @@ func (w *Worker) Run(ctx context.Context, list screen.List, lines, heard <-chan 
 			return end(n, s.Text)
 		}
 		moved, err := w.do(ctx, list, s)
-		if err != nil {
-			return end(means(ctx, err))
-		}
 		if moved {
 			list = screen.List{} // the numbers were of another window
+		}
+		if err != nil {
+			return end(means(ctx, err))
 		}
 	}
 }
@@ -448,11 +455,14 @@ func (b brought) unseen() string {
 // act does something to the app and waits for what that brings: a window that
 // shows something else than before and then holds still, or another app that
 // came in front. An error is of the deed itself, and says that it was not done
-// only where it is ErrChanged.
+// only where it is ErrChanged or Held.
 //
 // Only an app that was in front can give way to another. One the person left,
 // to do something else meanwhile, is worked on behind them.
 func (w *Worker) act(ctx context.Context, before screen.View, until wait, do func() error) (brought, error) {
+	if err := w.still(ctx); err != nil {
+		return brought{}, err
+	}
 	front, err := w.on.Front(ctx)
 	leads := until.leads && err == nil && front == w.app
 	if err := do(); err != nil {
@@ -492,6 +502,14 @@ func (w *Worker) act(ctx context.Context, before screen.View, until wait, do fun
 		}
 	}
 	return out, nil
+}
+
+// still is nil where the next thing may be done, else why not (Held).
+func (w *Worker) still(ctx context.Context) error {
+	if err := w.who.Still(ctx); err != nil {
+		return Held(err.Error())
+	}
+	return nil
 }
 
 func pause(ctx context.Context, d time.Duration) error {

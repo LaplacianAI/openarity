@@ -24,6 +24,9 @@ func (w *Worker) launch(ctx context.Context, name string) error {
 			return err
 		}
 	}
+	if err := w.still(ctx); err != nil {
+		return err
+	}
 	if err := w.on.Launch(ctx, name); err != nil {
 		return err
 	}
@@ -108,6 +111,9 @@ func (w *Worker) browse(ctx context.Context, address string) error {
 	before := ""
 	if w.app.Kind == Browser && w.may[w.app.Name] {
 		before = w.page(ctx).Address
+	}
+	if err := w.still(ctx); err != nil {
+		return err
 	}
 	if err := w.on.Browse(ctx, u.String(), w.app); err != nil {
 		return err

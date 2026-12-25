@@ -31,6 +31,14 @@ func TestWhatNeedsAYesIsReadFromItsName(t *testing.T) {
 		{screen.Button, "Looks good, pay now, today", ask}, // whatever it begins with
 		{screen.Button, "Lee, confirm, 24/12", ask},
 		{screen.Button, "Turn off alerts, today", ask},
+		{screen.Button, "Got it, book now, today", ask},
+		{screen.Button, "Okay, leave group, today", ask},
+		{screen.Button, "Sure, redeem, 10:00", ask},
+		{screen.Button, "Table for 2, yes, reserve, 19:30", ask}, // after what leads to it
+		{screen.Button, "OK, order now, today", ask},
+		{screen.Button, "Mum, call, 10:12", ask},
+		{screen.Button, "Mum, Call me, 10:12", free}, // what was written
+		{screen.Button, "Acme, Order shipped, today", free},
 		{screen.Button, "Sign me out, 10:00", ask},
 		{screen.Button, "End subscription, today", ask},
 		{screen.Button, "Reset all settings on this device, today", ask},

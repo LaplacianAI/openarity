@@ -83,7 +83,7 @@ func TestWhatIsSaidIsAnsweredToItsEnd(t *testing.T) {
 	t.Parallel()
 
 	b := newBrain(t, streams(false, delivered, started, one, two, finished, ends(8)))
-	if got, err := heard(b.client().Say(t.Context(), NewKey(), "Coder, why is the build red?", stream.Start)); err != nil || got != whole {
+	if got, err := heard(b.client().Say(t.Context(), Words{Key: NewKey(), Text: "Coder, why is the build red?"}, stream.Start)); err != nil || got != whole {
 		t.Errorf("heard %s (%v), want %s", got, err, whole)
 	}
 	seen := b.seen()
@@ -98,28 +98,141 @@ func TestWhatIsSaidIsAnsweredToItsEnd(t *testing.T) {
 func TestAnAnswerThatIsCutGoesOnFromThere(t *testing.T) {
 	t.Parallel()
 
-	for what, answers := range map[string][]http.HandlerFunc{
-		"broken off":                 {streams(true, delivered, started, one), streams(false, delivered, started, one, two, finished, ends(8))},
-		"broken off twice":           {streams(true, delivered), streams(true, delivered, started, one), streams(false, delivered, started, one, two, finished, ends(8))},
-		"ended by a restart":         {streams(false, delivered, started, one), says(503, "starting"), streams(false, delivered, started, one, two, finished, ends(8))},
-		"broken off at its last":     {streams(true, delivered, started, one, two, finished), streams(false, delivered, started, one, two, finished, ends(8))},
-		"ended before it was over":   {streams(false, delivered, started, one, two, finished), streams(false, delivered, started, one, two, finished, ends(8))},
-		"before anything was heard":  {streams(true), says(502, "<html>"), streams(false, delivered, started, one, two, finished, ends(8))},
-		"asked too often for a time": {says(429, "too many streams"), streams(false, delivered, started, one, two, finished, ends(8))},
+	all := streams(false, delivered, started, one, two, finished, ends(8))
+	for what, c := range map[string]struct {
+		answers []http.HandlerFunc
+		after   string // each time
+	}{
+		"broken off":                   {[]http.HandlerFunc{streams(true, delivered, started, one), streams(false, again(6), two, finished, ends(8))}, ",6"},
+		"broken off twice":             {[]http.HandlerFunc{streams(true, delivered), streams(true, again(4), started, one), streams(false, again(6), two, finished, ends(8))}, ",4,6"},
+		"ended by a restart":           {[]http.HandlerFunc{streams(false, delivered, started, one), says(503, "starting"), streams(false, again(6), two, finished, ends(8))}, ",6,6"},
+		"broken off at its last":       {[]http.HandlerFunc{streams(true, delivered, started, one, two, finished), streams(false, again(8), ends(8))}, ",8"},
+		"ended before it was over":     {[]http.HandlerFunc{streams(false, delivered, started, one, two, finished), streams(false, again(8), ends(8))}, ",8"},
+		"before anything was heard":    {[]http.HandlerFunc{streams(true), says(502, "<html>"), all}, ",,"},
+		"asked too often for a time":   {[]http.HandlerFunc{says(429, "too many streams"), all}, ","},
+		"by a server that begins anew": {[]http.HandlerFunc{streams(true, delivered, started, one), all}, ",6"},
 	} {
-		b := newBrain(t, answers...)
-		if got, err := heard(b.client().Say(t.Context(), NewKey(), "why?", stream.Start)); err != nil || got != whole {
+		b := newBrain(t, c.answers...)
+		if got, err := heard(b.client().Say(t.Context(), Words{Key: NewKey(), Text: "why?"}, stream.Start)); err != nil || got != whole {
 			t.Errorf("%s: heard %s (%v), want %s", what, got, err, whole)
 		}
-		seen := b.seen()
-		if len(seen) != len(answers) {
-			t.Errorf("%s: asked %d times, want %d", what, len(seen), len(answers))
-		}
+		seen, after := b.seen(), []string{}
 		for _, a := range seen {
-			if a.body["key"] != seen[0].body["key"] || a.what != "POST /device/say" {
+			if after = append(after, a.after); a.body["key"] != seen[0].body["key"] || a.what != "POST /device/say" {
 				t.Errorf("%s: said as something new: %+v", what, a)
 			}
 		}
+		if strings.Join(after, ",") != c.after {
+			t.Errorf("%s: asked after %q, want %q", what, after, c.after)
+		}
+	}
+}
+
+// again is what the server says first when the same is said again, with the number
+// the rest follows.
+func again(seq int) string {
+	return frame(seq, "", stream.Custom{Name: Delivered, Value: []byte(`{"to":[{"agent":"coder"}]}`)})
+}
+
+// Words may be heard from before they were said, where the app is in the chat, so
+// that nothing falls between two streams of it.
+func TestWordsAreHeardFromWhereTheAppIs(t *testing.T) {
+	t.Parallel()
+
+	from := frame(2, "", stream.Custom{Name: Delivered, Value: []byte(`{"message_id":"m4","to":[{"bot_id":"b1","agent":"coder","run_id":"r1","steered":true,"answers":true},{"bot_id":"b2","agent":"ops","unanswered":"it was deleted"}]}`)})
+	b := newBrain(t, streams(false, from, frame(3, "r1", stream.TextMessageChunk{Delta: "One"}), frame(4, "", stream.Message{ID: "m4"}), started, one, two, finished, ends(8)))
+	var first []Event
+	got, err := heard(func(yield func(Event, error) bool) {
+		b.client().Say(t.Context(), Words{Key: "k", Text: "why?", Computer: &Computer{Screen: "App: Mail."}}, 2)(func(e Event, err error) bool {
+			first = append(first, e)
+			return yield(e, err)
+		})
+	})
+	if want := "2 delivered, 3 text_message_chunk coder, 4 message, " + strings.TrimPrefix(whole, "4 delivered, "); err != nil || got != want {
+		t.Errorf("heard %s (%v), want %s", got, err, want)
+	}
+	seen := b.seen()
+	if len(seen) != 1 || seen[0].after != "2" || fmt.Sprint(seen[0].body) != "map[computer:map[screen:App: Mail.] key:k text:why?]" {
+		t.Errorf("asked with %+v, want the words with the window, after 2", seen)
+	}
+	for i, e := range first {
+		if e.Own != (i == 0) {
+			t.Errorf("%d %s is of the stream's own: %v", e.Seq, e.Event.Kind(), e.Own)
+		}
+	}
+	said, _ := first[0].Event.(stream.Custom)
+	reach := ReachOf(said)
+	if want := (Reach{"m4", []Taken{{"b1", "coder", "r1", true, true, ""}, {"b2", "ops", "", false, false, "it was deleted"}}}); fmt.Sprint(reach) != fmt.Sprint(want) {
+		t.Errorf("it reached %+v, want %+v", reach, want)
+	}
+}
+
+// Whom words are for goes along, and that nobody said them: read as a person's,
+// a notice could answer a question that waits for them.
+func TestWhomWordsAreFor(t *testing.T) {
+	t.Parallel()
+
+	for want, w := range map[string]Words{
+		"map[key:k text:hi]":                       {Key: "k", Text: "hi"},
+		"map[bot_id:b1 key:k text:hi]":             {Key: "k", Text: "hi", BotID: "b1"},
+		"map[key:k text:hi with:b1]":               {Key: "k", Text: "hi", With: "b1"},
+		"map[bot_id:b1 key:k notice:true text:hi]": {Key: "k", Text: "hi", BotID: "b1", Notice: true},
+	} {
+		b := newBrain(t, streams(false, ends(0)))
+		if _, err := heard(b.client().Say(t.Context(), w, stream.Start)); err != nil {
+			t.Fatal(err)
+		}
+		if seen := b.seen(); len(seen) != 1 || fmt.Sprint(seen[0].body) != want {
+			t.Errorf("%+v is sent as %+v, want %s", w, seen, want)
+		}
+	}
+}
+
+// What a stream says of itself is no part of the chat, whatever it bears, and what
+// a run did is, whatever it is called.
+func TestWhatAStreamSaysOfItself(t *testing.T) {
+	t.Parallel()
+
+	b := newBrain(t, streams(false,
+		frame(4, "", stream.Custom{Name: "decided"}), frame(4, "", stream.Custom{Name: atWork}), frame(5, "r1", stream.Custom{Name: atWork}),
+		frame(6, "", stream.Custom{Name: "other"}), frame(7, "", stream.Message{ID: "m"}), ends(7)))
+	var own []bool
+	for e, err := range b.client().Decide(t.Context(), "a", 4, true, "") {
+		if err != nil {
+			t.Fatal(err)
+		}
+		own = append(own, e.Own)
+	}
+	if want := []bool{true, true, false, false, false}; !slices.Equal(own, want) {
+		t.Errorf("of its own: %v, want %v", own, want)
+	}
+}
+
+// How long ago something was goes by the server's clock, which every stream begins
+// with: this computer's may be hours off.
+func TestAnEventSaysHowLateItIs(t *testing.T) {
+	t.Parallel()
+
+	at := func(seq int, ago time.Duration, e stream.Event) string {
+		kind, data, err := stream.Encode(stream.Envelope{At: time.Now().Add(3*time.Hour - ago), Event: e})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fmt.Sprintf("id: %d\nevent: %s\ndata: %s\n\n", seq, kind, data)
+	}
+	word := stream.TextMessageChunk{Delta: "a"}
+	b := newBrain(t,
+		streams(true, at(4, 0, stream.Custom{Name: Delivered}), at(5, 0, word)),
+		streams(false, at(5, 0, stream.Custom{Name: Delivered}), at(6, 40*time.Second, word), at(7, 0, word), ends(7)))
+	var late []time.Duration
+	for e, err := range b.client().Say(t.Context(), Words{Key: "k", Text: "why?"}, stream.Start) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		late = append(late, e.Late.Round(10*time.Second))
+	}
+	if want := []time.Duration{0, 0, 40 * time.Second, 0}; !slices.Equal(late, want) {
+		t.Errorf("late by %v, want %v", late, want)
 	}
 }
 
@@ -149,7 +262,7 @@ func TestAnAnswerIsOverWhenTheServerSaysSo(t *testing.T) {
 			answers = append(answers, streams(false, c.then...))
 		}
 		b := newBrain(t, answers...)
-		if got, err := heard(b.client().Say(t.Context(), NewKey(), "why?", stream.Start)); err != nil || got != c.want || len(b.seen()) != len(answers) {
+		if got, err := heard(b.client().Say(t.Context(), Words{Key: NewKey(), Text: "why?"}, stream.Start)); err != nil || got != c.want || len(b.seen()) != len(answers) {
 			t.Errorf("%s: heard %s (%v) of %d, want %s of %d", what, got, err, len(b.seen()), c.want, len(answers))
 		}
 	}
@@ -159,7 +272,7 @@ func TestWhatCannotBeSaidIsSaidOnce(t *testing.T) {
 	t.Parallel()
 
 	b := newBrain(t, says(422, "nobody is called Codr here\n"))
-	if got, err := heard(b.client().Say(t.Context(), NewKey(), "Codr, why?", stream.Start)); got != "" || err == nil || err.Error() != "nobody is called Codr here" || len(b.seen()) != 1 {
+	if got, err := heard(b.client().Say(t.Context(), Words{Key: NewKey(), Text: "Codr, why?"}, stream.Start)); got != "" || err == nil || err.Error() != "nobody is called Codr here" || len(b.seen()) != 1 {
 		t.Errorf("heard %q (%v) of %d", got, err, len(b.seen()))
 	}
 }
@@ -173,7 +286,7 @@ func TestAnAnswerIsGivenUpWhenNoServerIsThere(t *testing.T) {
 	c := b.client()
 	var lost []string
 	c.Lost = func(err error) { lost = append(lost, fmt.Sprintf("%d: %v", len(b.seen()), err)) }
-	got, err := heard(c.Say(t.Context(), NewKey(), "why?", stream.Start))
+	got, err := heard(c.Say(t.Context(), Words{Key: NewKey(), Text: "why?"}, stream.Start))
 	if no := new(RefusedError); !errors.As(err, &no) || no.Status != 503 || !strings.HasPrefix(err.Error(), "given up: ") || got != "4 delivered, 5 run_started coder" || len(b.seen()) != 1+giveUp {
 		t.Errorf("heard %q (%v) of %d", got, err, len(b.seen()))
 	}
@@ -202,7 +315,7 @@ func TestAServerThatWasThereForAWhileIsNotLost(t *testing.T) {
 	c.steady = 40 * time.Millisecond
 	var lost []int
 	c.Lost = func(error) { lost = append(lost, len(b.seen())) }
-	if got, err := heard(c.Say(t.Context(), NewKey(), "why?", stream.Start)); err != nil || !strings.HasSuffix(got, "8 run_finished coder") {
+	if got, err := heard(c.Say(t.Context(), Words{Key: NewKey(), Text: "why?"}, stream.Start)); err != nil || !strings.HasSuffix(got, "8 run_finished coder") {
 		t.Errorf("heard %q (%v) of %d", got, err, len(b.seen()))
 	}
 	if want := []int{giveUp + 3, giveUp + 7}; !slices.Equal(lost, want) {
@@ -217,7 +330,7 @@ func TestTheRestOfAnAnswerIsHeardAfterAnEvent(t *testing.T) {
 
 	b := newBrain(t, streams(false, delivered, started, one, two, finished, ends(8)))
 	c, key := b.client(), NewKey()
-	if got, err := heard(c.Say(t.Context(), key, "why?", 6)); err != nil || got != "7 text_message_chunk coder, 8 run_finished coder" {
+	if got, err := heard(c.Say(t.Context(), Words{Key: key, Text: "why?"}, 6)); err != nil || got != "7 text_message_chunk coder, 8 run_finished coder" {
 		t.Errorf("heard %q (%v)", got, err)
 	}
 	if seen := b.seen(); len(seen) != 1 || seen[0].body["key"] != key {
@@ -238,7 +351,7 @@ func TestAnAnswerThatComesInPiecesIsHeardToItsEnd(t *testing.T) {
 		pieces = append(pieces, streams(true, frame(5+i, "r1", stream.TextMessageChunk{MessageID: "m", Delta: "a word "})))
 	}
 	b := newBrain(t, append(pieces, streams(false, ends(4+2*giveUp)))...)
-	if got, err := heard(b.client().Say(t.Context(), NewKey(), "why?", stream.Start)); err != nil || strings.Count(got, "chunk") != 2*giveUp {
+	if got, err := heard(b.client().Say(t.Context(), Words{Key: NewKey(), Text: "why?"}, stream.Start)); err != nil || strings.Count(got, "chunk") != 2*giveUp {
 		t.Errorf("heard %q (%v)", got, err)
 	}
 }
@@ -259,7 +372,7 @@ func TestAServerThatIsNotWhoItSaysIsAskedOnce(t *testing.T) {
 		}
 		return 0
 	}
-	if got, err := heard(c.Say(t.Context(), NewKey(), "why?", stream.Start)); err == nil || got != "" || asked != 0 || !strings.Contains(err.Error(), "certificate") {
+	if got, err := heard(c.Say(t.Context(), Words{Key: NewKey(), Text: "why?"}, stream.Start)); err == nil || got != "" || asked != 0 || !strings.Contains(err.Error(), "certificate") {
 		t.Errorf("heard %q (%v), it was asked %d times", got, err, asked)
 	}
 }
@@ -291,7 +404,7 @@ func TestAnAnswerEndsWithItsKey(t *testing.T) {
 	t.Parallel()
 
 	b := newBrain(t, streams(false, delivered, started, one), says(401, `{"signed_out_at":"2026-12-24T08:35:00Z","signed_out_by":"Asha"}`))
-	_, err := heard(b.client().Say(t.Context(), NewKey(), "why?", stream.Start))
+	_, err := heard(b.client().Say(t.Context(), Words{Key: NewKey(), Text: "why?"}, stream.Start))
 	if out := new(SignedOutError); !errors.As(err, &out) || out.By != "Asha" || len(b.seen()) != 2 {
 		t.Errorf("%v of %d", err, len(b.seen()))
 	}
@@ -347,14 +460,14 @@ func TestEachEventSaysWhoseItIs(t *testing.T) {
 		"ended by a restart": {streams(false, delivered, atWork, started, part, theirs, report), streams(false, delivered, atWork, started, part, theirs, report, last, ends(9))},
 	} {
 		b := newBrain(t, answers...)
-		if got, err := heard(b.client().Say(t.Context(), NewKey(), "why?", stream.Start)); err != nil || got != want || len(b.seen()) != len(answers) {
+		if got, err := heard(b.client().Say(t.Context(), Words{Key: NewKey(), Text: "why?"}, stream.Start)); err != nil || got != want || len(b.seen()) != len(answers) {
 			t.Errorf("%s: heard %s (%v) of %d, want %s", what, got, err, len(b.seen()), want)
 		}
 	}
 
 	// Cut before it was said, it is known from the next stream.
 	b := newBrain(t, streams(true, delivered), streams(false, delivered, atWork, started, theirs, last, ends(9)))
-	if got, err := heard(b.client().Say(t.Context(), NewKey(), "why?", stream.Start)); err != nil || !strings.Contains(got, "7 text_message_chunk search (a part)") {
+	if got, err := heard(b.client().Say(t.Context(), Words{Key: NewKey(), Text: "why?"}, stream.Start)); err != nil || !strings.Contains(got, "7 text_message_chunk search (a part)") {
 		t.Errorf("heard %s (%v), want search's words told to be a part", got, err)
 	}
 }
@@ -446,7 +559,7 @@ func TestAStreamThatFallsSilentIsOpenedAgain(t *testing.T) {
 		b := newBrain(t, c.first, streams(false, delivered, started, one, two, finished, ends(8)))
 		cl := b.client()
 		cl.quiet = 200 * time.Millisecond
-		if got, err := heard(cl.Say(t.Context(), NewKey(), "why?", stream.Start)); err != nil || got != whole || len(b.seen()) != c.asked {
+		if got, err := heard(cl.Say(t.Context(), Words{Key: NewKey(), Text: "why?"}, stream.Start)); err != nil || got != whole || len(b.seen()) != c.asked {
 			t.Errorf("%s: heard %s (%v) of %d, want %s of %d", what, got, err, len(b.seen()), whole, c.asked)
 		}
 	}
@@ -465,7 +578,7 @@ func TestAStreamThatFallsSilentIsOpenedAgain(t *testing.T) {
 	b := newBrain(t, silent, streams(false, delivered, started, one, two, finished, ends(8)))
 	c := b.client()
 	c.quiet = 200 * time.Millisecond
-	if got, err := heard(c.Say(t.Context(), NewKey(), "why?", stream.Start)); err != nil || got != whole || len(b.seen()) != 2 {
+	if got, err := heard(c.Say(t.Context(), Words{Key: NewKey(), Text: "why?"}, stream.Start)); err != nil || got != whole || len(b.seen()) != 2 {
 		t.Errorf("heard %s (%v) of %d, want %s of 2", got, err, len(b.seen()), whole)
 	}
 }

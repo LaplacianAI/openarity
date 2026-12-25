@@ -226,13 +226,22 @@ func (g going) notes() string {
 		}
 		out += " The window shows " + strings.Join(names, ", ") + ", which may go along."
 	}
+	whens := 0
 	for _, s := range g.set {
 		switch {
 		case s.State == screen.On && opensUp.MatchString(s.Label()):
 			out += " " + quote(s.Label()) + " is on."
 		case s.when:
-			out += " The window says " + quote(s.says) + "."
+			if whens++; whens <= whensMost {
+				out += " The window says " + quote(s.says) + "."
+			}
 		}
+	}
+	switch more := whens - whensMost; {
+	case more == 1:
+		out += " It says one more thing about when it goes."
+	case more > 1:
+		out += fmt.Sprintf(" It says %d more things about when it goes.", more)
 	}
 	if g.does.someone && (g.does.always || len(g.boxes) > 0) && len(g.to) == 0 {
 		out += " I cannot see who gets it."
@@ -240,8 +249,12 @@ func (g going) notes() string {
 	return out
 }
 
-// filesMost is how many files a question names. It holds them all.
-const filesMost = 3
+// filesMost is how many files a question names, and whensMost how often it says
+// when something goes. It holds them all.
+const (
+	filesMost = 3
+	whensMost = 3
+)
 
 // getsIt is who gets what goes along, as the window has it: what its own To, Cc
 // and Bcc hold, and the addresses beside them. That is all a form has, which
@@ -316,10 +329,11 @@ func addressees(v screen.View) []screen.Item {
 
 // chips are the addresses that stand right beside a field for them as things of
 // their own, and those things: as most mail programs show who was entered
-// already, with a picture perhaps, and a button that takes each out.
+// already, with a picture perhaps, and a button that takes each out. Whom it is
+// from stands there as well, and gets nothing.
 func chips(v screen.View, field int) (who []string, on []screen.Item) {
 	for _, step := range []int{-1, 1} {
-		for i := field + step; i > 0 && i < len(v) && !v[i].Kind.TakesText() && v.Part(i) == v.Part(field); i += step {
+		for i := field + step; i > 0 && i < len(v) && !v[i].Kind.TakesText() && v.Part(i) == v.Part(field) && !ofSender(v, i); i += step {
 			found := anAddress.FindAllString(v[i].Label()+" "+v[i].Value, -1)
 			if name := named(v[i].Label()); len(found) == 0 && v[i].Kind != screen.Image && (v[i].Kind != screen.Button || name != "" && !removes.MatchString(name)) {
 				break
@@ -335,6 +349,12 @@ func chips(v screen.View, field int) (who []string, on []screen.Item) {
 		}
 	}
 	return who, on
+}
+
+// ofSender is whether an item says whom something is from, by itself or beside
+// the name for it.
+func ofSender(v screen.View, i int) bool {
+	return fromWhom.MatchString(v[i].Label()) || isSender.MatchString(v[i].Label()) || v[i-1].Kind == screen.Text && isSender.MatchString(v[i-1].Says())
 }
 
 // holds are the kinds whose name speaks for all that is in them.
@@ -370,11 +390,19 @@ func files(v screen.View, parts map[int]bool) []string {
 // settings are what says how it is set, in the parts of a window that a deed is
 // about: what is ticked, what a button shows as chosen, whom it is from, and when
 // it goes. to is who gets it, who is no setting. Other texts are not in it, as
-// most change by themselves: who is typing, what costs how much elsewhere.
+// most change by themselves: who is typing, what costs how much elsewhere. One
+// that says whom or when is, but only where it stands under a field that is
+// written in, or beside a name for it: above that stands what was written before,
+// each with its sender and its time.
 func settings(v screen.View, parts map[int]bool, at int, to string) []setting {
 	var out []setting
+	begun := map[int]bool{} // the parts that had such a field already
 	for i, t := range v {
-		if i == at || !parts[v.Part(i)] || t.Kind.TakesText() || holds[t.Kind] || t.Of != "" && (at < 0 || t.Of != v[at].Of) {
+		if t.Kind.TakesText() {
+			begun[v.Part(i)] = begun[v.Part(i)] || !mayLookUp(t)
+			continue
+		}
+		if i == at || !parts[v.Part(i)] || holds[t.Kind] || t.Of != "" && (at < 0 || t.Of != v[at].Of) {
 			continue
 		}
 		s, named := setting{Item: t, says: t.Label()}, false
@@ -393,7 +421,8 @@ func settings(v screen.View, parts map[int]bool, at int, to string) []setting {
 			s.says += ": on"
 		case t.State == screen.Off:
 			s.says += ": off"
-		case named, s.when, s.chosen(), s.tellsFrom(to):
+		case named, s.chosen():
+		case (s.when || s.tellsFrom(to)) && (t.Kind == screen.Button || begun[v.Part(i)]):
 		default:
 			continue
 		}
@@ -405,8 +434,10 @@ func settings(v screen.View, parts map[int]bool, at int, to string) []setting {
 // chosen is whether a button shows what was chosen in it, as a pop-up does. What
 // counts by itself was not: how many there are, or how long ago it was.
 func (s setting) chosen() bool {
-	return s.Kind == screen.Button && s.Value != "" && s.Value != s.Name && !aWhile.MatchString(s.Value) &&
-		(!aCount.MatchString(s.Value) || named(s.Label()) != "" && !badge.MatchString(s.Label()))
+	if s.Kind != screen.Button || s.Value == "" || s.Value == s.Name || aWhile.MatchString(s.Value) {
+		return false
+	}
+	return !aCount.MatchString(s.Value) || strings.ContainsFunc(s.Label(), unicode.IsLetter) && !badge.MatchString(s.Label())
 }
 
 // tellsFrom is whether it says whom something is from: in words for it, or by the
@@ -416,13 +447,16 @@ func (s setting) tellsFrom(to string) bool {
 	return fromWhom.MatchString(s.says) || whose != "" && !strings.Contains(to, whose)
 }
 
-// tellsWhen is whether it says when something goes: in words for it, or as a day
-// and nothing else, "Thu, Dec 31, 9:00 AM". A text with that alone needs the
-// time as well, and a button a date or a time: "Today" stands above every chat.
+// tellsWhen is whether it says when something goes: in words for it, or, on a
+// button, as a day and nothing else, "Thu, Dec 31, 9:00 AM". That needs a date or
+// a time: "Today" stands above every chat.
 func (s setting) tellsWhen() bool {
 	day, date, time := aDay.MatchString(s.says), aDate.MatchString(s.says), aTime.MatchString(s.says)
-	alone := day && !strings.ContainsFunc(besideTime.ReplaceAllString(aDay.ReplaceAllString(s.says, ""), ""), unicode.IsLetter)
-	return later.MatchString(s.says) && (day || time) || alone && (s.Kind == screen.Button && (date || time) || s.Kind == screen.Text && date && time)
+	if later.MatchString(s.says) {
+		return day || date || time
+	}
+	alone := !strings.ContainsFunc(besideTime.ReplaceAllString(aDay.ReplaceAllString(s.says, ""), ""), unicode.IsLetter)
+	return s.Kind == screen.Button && alone && (date || day && time)
 }
 
 // went is what is said of the words that went along with a deed. An item of a
