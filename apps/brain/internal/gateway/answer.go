@@ -65,15 +65,17 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 	// A tap's words are what was chosen, never a typed yes; and
 	// acceptChoice asked a tap whether it may start before it was stored.
 	if m.Choice == nil {
-		if out, handled, err := typedAnswer(ctx, c, true); handled || err != nil {
-			return out, err
+		if !m.Notice {
+			if out, handled, err := typedAnswer(ctx, c, true); handled || err != nil {
+				return out, err
+			}
 		}
 		if why, err := mayStart(ctx, q, ch.TeamID, m.UserID); err != nil || why != "" {
 			return outcome{unanswered: why}, err
 		}
 		// "stop" to a bot of a chat whose chain is at work stops the chain,
 		// from someone who may start runs; with no chain it is a message.
-		if stop = isStop(m.Text, ch.TriggerWord, m.Called); stop {
+		if stop = !m.Notice && isStop(m.Text, ch.TriggerWord, m.Called); stop {
 			switch chain, err := toStop(ctx, c); {
 			case err != nil && !errors.Is(err, pgx.ErrNoRows):
 				return outcome{}, err
@@ -101,8 +103,10 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 
 	// A run that asked its person something is waiting on this: the
 	// message is their answer, never a steer that would give it up.
-	if out, answered, err := answerQuestion(ctx, q, ch, s, m, messageID, root); answered || err != nil {
-		return out, err
+	if !m.Notice {
+		if out, answered, err := answerQuestion(ctx, q, ch, s, m, messageID, root); answered || err != nil {
+			return out, err
+		}
 	}
 
 	if root != nil {
@@ -120,6 +124,9 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 		}
 		if err := SteerTree(ctx, q, active, steer(who, m)+screen); err != nil {
 			return outcome{}, err
+		}
+		if m.Notice {
+			return outcome{steered: active}, nil
 		}
 		resumed, err := Supersede(ctx, q, active, m.UserID, from.name)
 		if err != nil {
@@ -406,8 +413,12 @@ func answersHere(a Answering, kind SessionKind, in Inbound) bool {
 
 // steer is a message as the run it steers reads it, with who sent it: by the
 // name a run it began would be told, or as someone in the chat, never by
-// their address, which on some platforms is their phone number.
+// their address, which on some platforms is their phone number. A notice says
+// itself that nobody did.
 func steer(from db.MessageSpeakerRow, m Delivery) string {
+	if m.Notice {
+		return m.Text
+	}
 	who := "Someone in the chat"
 	if from.Name != "" {
 		who = from.Speaker()

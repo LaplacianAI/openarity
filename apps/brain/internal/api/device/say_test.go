@@ -171,6 +171,9 @@ func TestWhatCallsNobodyGoesToWhomTheyTalkWith(t *testing.T) {
 	f.had, f.with = map[uuid.UUID]uuid.UUID{m.ID: *coder.AgentID}, *helper.AgentID
 	say(`{"key":"k-1","text":"to staging"}`, "coder, who had it", coder.ID)
 	say(`{"key":"k-2","text":"thanks"}`, "helper", helper.ID)
+	// The app knows whose question they said it to.
+	say(`{"key":"k-6","text":"make it Saturday","with":"`+coder.ID.String()+`"}`, "coder, whose question it was", coder.ID)
+	say(`{"key":"k-7","text":"make it Saturday","with":"`+uuid.NewString()+`"}`, "helper, as that bot is gone", helper.ID)
 	f.with = uuid.Nil
 	say(`{"key":"k-3","text":"What is on today?"}`, "whoever hears the rest", helper.ID)
 	chat := f.chat
@@ -363,6 +366,25 @@ func TestAnAnswerBeginsWhereItsAppIsInTheChat(t *testing.T) {
 	f := chatting()
 	if got := f.call(t, "POST", "/device/say?after=soon", `{"key":"k","text":"What is on today?"}`); got.status != 400 || len(f.said) != 0 {
 		t.Errorf("a place that is none: %d, %d delivered; want 400 and nothing said", got.status, len(f.said))
+	}
+}
+
+// What the app tells an agent by itself says so to the inbox, and whom it is for: it
+// is never left to whom somebody talks with.
+func TestTheAppTellsAnAgentSomething(t *testing.T) {
+	t.Parallel()
+
+	f := chatting()
+	coder := f.bots[1].Bot
+	if got := f.call(t, "POST", "/device/say", `{"key":"k-1","text":"[From this computer] No.","notice":true,"bot_id":"`+coder.ID.String()+`"}`); got.status != 200 ||
+		len(f.said) != 1 || !f.said[0].m.Notice || *f.said[0].ch.BotID != coder.ID {
+		t.Errorf("%d %s: %+v, want a notice to coder", got.status, got.body, f.said)
+	}
+	if got := f.call(t, "POST", "/device/say", `{"key":"k-2","text":"Hello."}`); got.status != 200 || f.said[1].m.Notice {
+		t.Errorf("%d: %+v, want their own words", got.status, f.said[1])
+	}
+	if got := f.call(t, "POST", "/device/say", `{"key":"k-3","text":"[From this computer] No.","notice":true}`); got.status != 400 || !strings.Contains(got.body, "bot_id") || len(f.said) != 2 {
+		t.Errorf("for nobody in particular: %d %s, %d said", got.status, got.body, len(f.said))
 	}
 }
 

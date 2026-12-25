@@ -561,6 +561,45 @@ func TestAMessageAnswersTheQuestionARunAsked(t *testing.T) {
 	}
 }
 
+// A notice of the app's is nobody's words. It answers no question and no request,
+// stops nothing, and gives up nothing that the run waits for its person for: it is
+// read as it is, when the run goes on. With nothing at work it begins a run.
+func TestANoticeIsNobodysWords(t *testing.T) {
+	t.Parallel()
+
+	for _, text := range []string{"[From this computer] Not all of your last steps were done.", "stop", "yes"} {
+		a := newAnswering()
+		if err := a.deliver(t, delivery("m-1", "answer the mail")); err != nil {
+			t.Fatalf("Deliver: %v", err)
+		}
+		run := a.store.created[0].ID
+		a.store.sessionQuestion = &db.Question{ID: uuid.New(), RunID: run, RootRunID: run, Question: "Whose?", Status: "pending"}
+		d := delivery("m-2", text)
+		d.Notice = true
+		a.store.asking = []db.Approval{{ID: uuid.New(), RootRunID: run, Code: "7K2F", Tool: "send_mail", Status: "pending", RequestedFor: &d.UserID}}
+		a.store.pending = a.store.asking
+		chat := a.store.created[0].SessionID
+		a.store.chains = map[uuid.UUID]db.Chain{chat: {ID: run, SessionID: chat}}
+		got, err := a.inbox.DeliverOne(t.Context(), a.ch, d)
+		if err != nil || got.Steered != run || got.Answers || got.Unanswered != "" {
+			t.Errorf("%q: %+v, %v; want it read by the run at work", text, got, err)
+		}
+		if len(a.store.answered) != 0 || len(a.store.decided) != 0 || len(a.store.superseded) != 0 || len(a.store.roomEnded) != 0 || len(a.runs.resumed) != 0 {
+			t.Errorf("%q: answered %+v, decided %v, gave up %v and %v; want nothing touched", text, a.store.answered, a.store.decided, a.store.superseded, a.store.roomEnded)
+		}
+		if told := a.store.steers[run]; len(told) != 1 || told[0] != text {
+			t.Errorf("%q: the run reads %q, want that and nobody's name", text, told)
+		}
+	}
+
+	a := newAnswering()
+	d := delivery("m-1", "[From this computer] Not all of your last steps were done.")
+	d.Notice = true
+	if got, err := a.inbox.DeliverOne(t.Context(), a.ch, d); err != nil || got.Run == uuid.Nil {
+		t.Errorf("with nothing at work: %+v, %v; want a run", got, err)
+	}
+}
+
 // What answers a run's question is told as an answer, so that nobody takes it for
 // words that interrupt the run. It says what changed on the run's computer as any
 // words to a run at work do, and nothing to one that works none.

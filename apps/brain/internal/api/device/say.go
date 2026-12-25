@@ -75,7 +75,7 @@ func (h *handler) say(w http.ResponseWriter, r *http.Request, s speaker) {
 				Session:    gateway.Session{Ref: s.Device.UserID.String(), Kind: gateway.SessionDirect},
 				Text:       req.Text,
 			},
-			UserID: s.Device.UserID, Device: &s.Device.ID, Called: names, Computer: req.Computer.shown(),
+			UserID: s.Device.UserID, Device: &s.Device.ID, Called: names, Notice: req.Notice, Computer: req.Computer.shown(),
 		})
 		if err != nil {
 			// What an agent before this one began is stopped all the same.
@@ -139,6 +139,8 @@ func readSay(w http.ResponseWriter, r *http.Request) (sayRequest, bool) {
 		problem = "key must be 1 to 64 letters, digits, - or _"
 	case req.Computer != nil && badScreen(&req.Computer.Screen):
 		problem = screenRule
+	case req.Notice && req.BotID == nil:
+		problem = "a notice is for one bot: bot_id must say which"
 	default:
 		return req, true
 	}
@@ -147,8 +149,9 @@ func readSay(w http.ResponseWriter, r *http.Request) (sayRequest, bool) {
 }
 
 // called is who the words are for: the bot the app names, else whoever they
-// call (gateway.SpokenTo). before is the message, where the words were said
-// already.
+// call (gateway.SpokenTo), or, where they call nobody, whom the app says they are
+// said to, or whom their person is talking with. before is the message, where the
+// words were said already.
 func (h *handler) called(w http.ResponseWriter, r *http.Request, s speaker, req sayRequest, before uuid.UUID) ([]db.ListDeviceBotsRow, bool) {
 	rows, err := h.store.ListDeviceBots(r.Context(), []uuid.UUID{s.Device.ChannelID})
 	if err != nil {
@@ -163,6 +166,11 @@ func (h *handler) called(w http.ResponseWriter, r *http.Request, s speaker, req 
 		if err != nil {
 			h.fail(w, r, "failed to read whom a person talks with on a device", err)
 			return nil, false
+		}
+		for _, b := range rows {
+			if req.With != nil && b.Bot.ID == *req.With {
+				with = b.Bot.AgentID
+			}
 		}
 		wanted = gateway.SpokenTo(rows, req.Text, with)
 	}

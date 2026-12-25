@@ -5740,8 +5740,22 @@ type SayOnDeviceRequest struct {
 	// Key Names what is said, so the same sent again is one message
 	Key string `json:"key" yaml:"key"`
 
+	// Notice Nobody says it: the app tells the agent of `bot_id`, which it has to
+	// give, something it could not know, as that a step was not done. It
+	// begins a run, or is read by the one at work, as other words are. It is
+	// no answer to a question or a request, and gives up nothing that waits
+	// for its person. In the chat it stands as their message, so its text
+	// says that it is not theirs.
+	Notice *bool `json:"notice,omitempty" yaml:"notice,omitempty"`
+
 	// Text At most 100 KiB
 	Text string `json:"text" yaml:"text"`
+
+	// With The bot it is said to, where it calls nobody. The app knows whose
+	// question stands on its screen as its person says something else.
+	// Without it that is the agent they are talking with. One that does not
+	// answer there any more is passed over.
+	With *openapi_types.UUID `json:"with,omitempty" yaml:"with,omitempty"`
 }
 
 // SayRequest Text, or a `choice` alone; one with neither, or with text beside a
