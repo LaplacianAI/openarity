@@ -71,6 +71,9 @@ type Delivery struct {
 	// go to, which stand in them with no mark, as an @ is. None where names are
 	// written.
 	Called []string
+	// Notice is that nobody wrote it: the app on Device tells an agent something.
+	// It answers nothing, stops nothing, and gives up nothing that a run waits for.
+	Notice bool
 	// Computer is that the run it starts may work Device, as its person allows;
 	// nil where they do not, and on any other way in.
 	Computer *Computer

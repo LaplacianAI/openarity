@@ -77,8 +77,16 @@ func answerQuestion(ctx context.Context, q Queries, ch Channel, s db.Session, m 
 	if _, err := q.LockRunSession(ctx, asked.RootRunID); err != nil {
 		return outcome{}, false, fmt.Errorf("lock the session of run %s: %w", asked.RootRunID, err)
 	}
+	// A helper that asks works no computer, and is told nothing of one. The run it
+	// works for hears at its next look that the leave was taken back. That an answer
+	// came from another computer nobody hears: it is to the helper's question, and
+	// about no screen.
+	screen, err := aboutScreen(ctx, q, asked.RunID, m)
+	if err != nil {
+		return outcome{}, false, err
+	}
 	answered, err := q.AnswerQuestion(ctx, db.AnswerQuestionParams{
-		ID: asked.ID, Answer: inputOf(m), AnsweredBy: &m.UserID, MessageID: &messageID,
+		ID: asked.ID, Answer: inputOf(m) + screen, AnsweredBy: &m.UserID, MessageID: &messageID,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Ended or past its time since it was read: the message is what
@@ -99,9 +107,9 @@ func answerQuestion(ctx context.Context, q Queries, ch Channel, s db.Session, m 
 	case errors.Is(err, pgx.ErrNoRows):
 		// Still running or parking, or waiting on something else: its park,
 		// or the last answer, queues it.
-		return outcome{steered: answered.RootRunID}, true, nil
+		return outcome{steered: answered.RootRunID, answers: true}, true, nil
 	case err != nil:
 		return outcome{}, false, fmt.Errorf("queue run %s again: %w", answered.RootRunID, err)
 	}
-	return outcome{steered: answered.RootRunID, resumed: &row}, true, nil
+	return outcome{steered: answered.RootRunID, answers: true, resumed: &row}, true, nil
 }

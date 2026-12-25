@@ -282,16 +282,29 @@ curl -N -X POST "$BRAIN/device/say" -H "Authorization: Bearer $KEY" \
   -d '{"text": "Coder, why is the build red?", "key": "k-1"}'
 ```
 
-The answer is [the conversation's stream](#following-a-conversation), from what
-was said on, each line or sentence of it as it ends. It is over when each agent
-asked has finished, and any it handed the work to, or waits for the person: its
-last event is then a `custom` one named `over`, and a stream that ends without
-it broke off. An agent that works for another in the background asks for a yes
-in its own time, while the other goes on: the event is a `custom` one named
-`approval_prompted`. An answer with nothing left but such waits is over, and
-what comes of the yes is told by the agent the work is for. What a person says
-next answers a question an agent asked them, and the stream follows that agent
-on.
+The answer is [the conversation's stream](#following-a-conversation), each line
+or sentence of it as it ends. It begins after the last event you saw
+(`Last-Event-ID`, or `?after=`), and with neither from what was said on. An app
+that hears the chat on more streams than one begins each where it is, so that
+nothing falls between two. It is over when each agent asked has finished, and
+any it handed the work to, or waits for the person: its last event is then a
+`custom` one named `over`, and a stream that ends without it broke off. An agent
+that works for another in the background asks for a yes in its own time, while
+the other goes on: the event is a `custom` one named `approval_prompted`. An
+answer with nothing left but such waits is over, and what comes of the yes is
+told by the agent the work is for. What a person says next answers a question an
+agent asked them, and the stream follows that agent on.
+
+Its first event is a `custom` one named `delivered`, which says in `to` which
+agents have the words, each with its run. `answers` there is that they answer what
+that run asked, so it has them. Any others it still has to read, and
+`message_consumed` says when it did.
+
+An app may say two more things with the words. `with` is the bot whose question on
+the computer they were said to: "make it Saturday" calls nobody, and two agents may
+be at work there. `notice` is that nobody says them: the app tells the bot in
+`bot_id` something it cannot know, such as that its last step was not done. The
+agent reads it, or begins with it, and it answers, stops and gives up nothing.
 
 A name and "stop", and nothing else, is for what that agent is at work on. The
 chain of hand-overs it is in stops, and an agent at work alone reads the word.
@@ -300,9 +313,9 @@ none it begins nothing, also where an agent that has finished wrote "shall I
 stop?" at its end.
 
 Said again under the same `key`, after a lost connection, it is the same
-message, and the answer comes again from its start. A `key` is for one thing said: other words under it
-are refused with 409. A computer reads at most eight streams at once. One more
-is 429, and nothing is said or decided by it.
+message, and the rest of the answer comes. A `key` is for one thing said: other
+words under it are refused with 409. A computer reads at most eight streams at
+once. One more is 429, and nothing is said or decided by it.
 
 Each stream here may begin while agents are at work. It then opens with a
 `custom` event named `at_work`, which says whose each run is, and which of them

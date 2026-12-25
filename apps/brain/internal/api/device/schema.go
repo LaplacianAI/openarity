@@ -78,6 +78,11 @@ type sayRequest struct {
 	Text string `json:"text"`
 	// BotID is who it is for; left out, whoever the first words call.
 	BotID *uuid.UUID `json:"bot_id"`
+	// With is the bot it is said to where it calls nobody, as in answer to what
+	// that one's agent wanted a yes for on this computer.
+	With *uuid.UUID `json:"with"`
+	// Notice is that nobody says it: the app tells BotID something.
+	Notice bool `json:"notice"`
 	// Computer is that the agent may work this computer for it, as its person
 	// allows; left out, it may not.
 	Computer *computer `json:"computer"`
@@ -119,13 +124,15 @@ type delivered struct {
 }
 
 // taken is one agent's side of it: the run it starts, or the one at work it
-// was sent to (Steered). Both are empty for words sent before, which the
-// stream shows taken, and when Unanswered says why nothing answers.
+// was sent to (Steered), whose question it may answer (Answers). All are empty
+// for words sent before, which the stream shows taken, and when Unanswered says
+// why nothing answers.
 type taken struct {
 	BotID      uuid.UUID  `json:"bot_id"`
 	Agent      string     `json:"agent"`
 	RunID      *uuid.UUID `json:"run_id,omitempty"`
 	Steered    bool       `json:"steered,omitempty"`
+	Answers    bool       `json:"answers,omitempty"`
 	Unanswered string     `json:"unanswered,omitempty"`
 }
 
