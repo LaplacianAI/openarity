@@ -11,8 +11,8 @@ import {
 } from "@/api";
 import { pendingKey, peopleKey } from "@/api/channels";
 import { nextCursorOf } from "@/api/client";
-import { type Members, useTeamMembers } from "@/api/members";
-import type { ApprovedSender, ListedChannel } from "@/api/types";
+import { type Members, useBarredSelf, useTeamMembers } from "@/api/members";
+import type { ApprovedSender, ListedChannel, Member } from "@/api/types";
 import { Time } from "@/components/facts";
 import { RefreshFailed, Settled } from "@/components/query-state";
 import { Field } from "@/components/registry-bits";
@@ -100,22 +100,12 @@ export function LetIn({
 
 /**
  * Whom a sender speaks as: what the list and the edit dialog both say. A member
- * by their account, as their name is theirs to choose; someone let in as
- * themselves by the name an admin gave them.
+ * by their account, as their name is theirs to choose, in the team still or
+ * not; someone let in as themselves by the name an admin gave them.
  */
-function speaksAs(s: ApprovedSender, members: Members): string {
-  if (s.channel_user && s.name) return s.name;
-  // Until the members are read, nobody is called gone; if they can't be,
-  // whom a sender speaks as is not known, which the page says above.
-  if (members.known === "unread" || members.known === "off") return unmatched(s, "Not known");
-  if (members.known === "reading") return "…";
-  const m = members.items.find((x) => x.user_id === s.user_id);
-  return m ? memberAccount(m) : unmatched(s, "Someone no longer in the team");
-}
-
-/** A member whose account is not at hand: the name alone could be anyone's, so it says so. */
-function unmatched(s: ApprovedSender, nameless: string): string {
-  return s.name ? `${s.name} (account not shown)` : nameless;
+function speaksAs(s: ApprovedSender): string {
+  if (!s.subject) return s.name || "No name given";
+  return memberAccount({ name: s.name, email: s.email ?? undefined, subject: s.subject });
 }
 
 /** Who is let in on one channel, as whom, with the way to change that or stop it. */
@@ -185,7 +175,7 @@ export function OnChannel({
                         <Mono className="block truncate">{s.sender_ref}</Mono>
                       </TableCell>
                       <TableCell label="Speaks as">
-                        {speaksAs(s, members)}
+                        {speaksAs(s)}
                         {s.channel_user ? (
                           <span className="ml-1.5 text-xs text-muted-foreground">their own</span>
                         ) : null}
@@ -352,6 +342,7 @@ function EditSender({
   const [role, setRole] = useState(sender?.role ?? "");
   const [name, setName] = useState(sender?.name ?? "");
   const moving = speaksAsNow !== current;
+  const self = useBarredSelf(teamId);
   const people = members.known === "read" ? members.items.filter((m) => !m.channel_user) : [];
   // Whom they speak as now is always offered, by name, even when the list
   // doesn't hold them (not read, or gone), so the choice is never blank.
@@ -411,17 +402,20 @@ function EditSender({
               >
                 <SelectValue />
               </SelectTrigger>
-              <SelectContent>
+              <SelectContent className="max-w-(--radix-select-content-available-width)">
                 {sender?.channel_user ? (
                   <SelectItem value={THEIR_OWN}>Their own: {sender.name}</SelectItem>
                 ) : null}
                 {sender && !sender.channel_user && !listedNow ? (
-                  <SelectItem value={current}>{speaksAs(sender, members)}</SelectItem>
+                  <SelectItem value={current}>{speaksAs(sender)}</SelectItem>
                 ) : null}
                 {people.map((m) => (
-                  <SelectItem key={m.user_id} value={m.user_id}>
-                    {memberAccount(m)}
-                  </SelectItem>
+                  <MemberOption
+                    key={m.user_id}
+                    member={m}
+                    // Already theirs stays a choice.
+                    barred={m.user_id === self && m.user_id !== current}
+                  />
                 ))}
               </SelectContent>
             </Select>
@@ -484,5 +478,30 @@ function EditSender({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/**
+ * A member a sender can be let in as. barred is the reader, when that is not
+ * theirs to do: it stays listed, saying who can, rather than fail when saved.
+ */
+export function MemberOption({
+  member,
+  barred,
+  matches = false,
+}: {
+  member: Member;
+  barred: boolean;
+  /** The sender goes by their name. */
+  matches?: boolean;
+}) {
+  return (
+    <SelectItem value={member.user_id} disabled={barred}>
+      <span className="min-w-0 wrap-anywhere">
+        {memberAccount(member)}
+        {matches ? " (matches their name)" : ""}
+        {barred ? " (you: ask an admin)" : ""}
+      </span>
+    </SelectItem>
   );
 }

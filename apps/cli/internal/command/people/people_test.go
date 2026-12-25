@@ -36,6 +36,18 @@ const twoPeople = `{
   "next_cursor": "eyJuIjoib21hciJ9"
 }`
 
+// inChats is who may read every conversation is shown: a member with what is
+// known of them, a bot let in, and two not let in.
+const inChats = `{"items": [
+    {"user_id": "` + priyaID + `", "name": "Priya", "role": "admin", "channel_user": false, "bot": false, "accounts": [],
+     "person_id": "11111111-1111-4111-8111-111111111111", "known": {"total": 3, "latest": "Runs finance\nand \u001b[31mpayroll"}},
+    {"user_id": "` + omarID + `", "name": "Auditor", "role": "guest", "channel_user": true, "bot": true, "accounts": [],
+     "person_id": "22222222-2222-4222-8222-222222222222", "known": {"total": 1, "latest": "Checks the books"}},
+    {"user_id": null, "name": "Tom", "role": null, "channel_user": false, "bot": false,
+     "accounts": [{"channel_id": "` + channelID + `", "channel_name": "Acme Slack", "provider": "slack", "sender_ref": null}],
+     "person_id": "33333333-3333-4333-8333-333333333333", "known": {"total": 0, "latest": ""}}
+]}`
+
 func routes(people clitest.Reply) map[string]clitest.Reply {
 	return map[string]clitest.Reply{
 		"GET /teams":               {Status: http.StatusOK, Body: oneTeam},
@@ -146,7 +158,7 @@ func TestPeopleListRefusesAnUnknownKind(t *testing.T) {
 	script := clitest.Routes(t, routes(clitest.Reply{Status: http.StatusOK, Body: twoPeople}))
 
 	_, err := clitest.Execute(t, commands, "people", "list", "acme", "--kind", "guest")
-	if err == nil || !strings.Contains(err.Error(), "--kind is signin or channel") {
+	if err == nil || !strings.Contains(err.Error(), "--kind is signin, channel or bot") {
 		t.Fatalf("err = %v, want the kind refused", err)
 	}
 	if n := len(script.All()); n != 0 {
@@ -161,6 +173,52 @@ func TestPeopleListWithoutChannelReadSaysSo(t *testing.T) {
 	_, err := clitest.Execute(t, commands, "people", "list", "acme")
 	if err == nil || !strings.Contains(err.Error(), "channel:read") {
 		t.Errorf("err = %v, want it to name channel:read", err)
+	}
+}
+
+// Whoever may read every conversation sees who else is in the chats, and the
+// newest line known of each with how many more there are. One not let in has
+// no account shown, and the id that names them to oa memory.
+func TestPeopleListShowsWhoIsInChatsAndWhatIsKnown(t *testing.T) {
+	script := clitest.Routes(t, routes(clitest.Reply{Status: http.StatusOK, Body: inChats}))
+
+	out, err := clitest.Execute(t, commands, "people", "list", "acme")
+	if err != nil {
+		t.Fatalf("people list: %v\n%s", err, out)
+	}
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if len(lines) != 3 {
+		t.Fatalf("%d lines, want one a person:\n%s", len(lines), out)
+	}
+	for i, wants := range [][]string{
+		{"Priya", "admin", "signin", "Runs finance and", "(+2)", priyaID},
+		{"Auditor", "guest", "bot", "Checks the books", omarID},
+		{"Tom", "none", "not let in", "Acme Slack", "nothing known", "33333333-3333-4333-8333-333333333333"},
+	} {
+		for _, want := range wants {
+			if !strings.Contains(lines[i], want) {
+				t.Errorf("line %d is missing %q: %s", i, want, lines[i])
+			}
+		}
+	}
+	if strings.Contains(out, "\x1b[31m") || strings.Contains(lines[1], "(+") || strings.Contains(lines[2], "null") {
+		t.Errorf("a line known is printed as it came, or counted wrong:\n%s", out)
+	}
+	if peopleQuery(t, script).Has("kind") {
+		t.Error("a kind was asked for that nobody gave")
+	}
+}
+
+// Other companies' bots take reading every conversation, and the refusal says so.
+func TestPeopleListOfBotsSaysWhatItTakes(t *testing.T) {
+	script := clitest.Routes(t, routes(clitest.Reply{Status: http.StatusForbidden, Body: "forbidden", ContentType: "text/plain"}))
+
+	_, err := clitest.Execute(t, commands, "people", "list", "acme", "--kind", "bot")
+	if err == nil || !strings.Contains(err.Error(), "session:read_all") {
+		t.Errorf("err = %v, want it to name session:read_all", err)
+	}
+	if got := peopleQuery(t, script).Get("kind"); got != "bot" {
+		t.Errorf("asked for kind %q, want bot", got)
 	}
 }
 

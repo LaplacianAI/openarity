@@ -121,7 +121,11 @@ func (h *handler) list(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if about {
-		h.listAbout(w, r, team, person)
+		if !h.mayRead(r, team, memory.About) {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		h.listAbout(w, r, db.ListAboutMemoriesParams{TeamID: team, PersonID: person}, false)
 		return
 	}
 	o, ok := ownerFromQuery(w, r)
@@ -158,21 +162,21 @@ func aboutFromQuery(w http.ResponseWriter, r *http.Request) (person *uuid.UUID, 
 	return &id, true, true
 }
 
-// listAbout is what is known of people in the team's chats: of everyone, or
-// of the one person that person is, in each chat they are in.
-func (h *handler) listAbout(w http.ResponseWriter, r *http.Request, team uuid.UUID, person *uuid.UUID) {
-	if !h.mayRead(r, team, memory.About) {
-		http.Error(w, "forbidden", http.StatusForbidden)
-		return
-	}
+// listAbout is what is known of people in the team's chats: of whom arg names,
+// in each chat they are in. own is the caller reading of themselves, with no
+// other right: only what is in use, and not the conversation it was learned in.
+func (h *handler) listAbout(w http.ResponseWriter, r *http.Request, arg db.ListAboutMemoriesParams, own bool) {
 	a, ok := asks(w, r)
 	if !ok {
 		return
 	}
-	rows, err := h.reads.ListAboutMemories(r.Context(), db.ListAboutMemoriesParams{
-		TeamID: team, PersonID: person, Statuses: a.statuses, Q: a.q, PageSize: a.limit + 1,
-		UseCursor: a.after != nil, AfterCreatedAt: a.after.at(), AfterID: a.after.id(),
-	})
+	arg.Statuses, arg.Q, arg.PageSize = a.statuses, a.q, a.limit+1
+	arg.UseCursor, arg.AfterCreatedAt, arg.AfterID = a.after != nil, a.after.at(), a.after.id()
+	if own {
+		// A line replaced or dropped is kept for who may restore it.
+		arg.Statuses = []string{memory.Active}
+	}
+	rows, err := h.reads.ListAboutMemories(r.Context(), arg)
 	if err != nil {
 		api.Fail(w, h.logger, api.Caller(r), "failed to list what is known of people", err)
 		return
@@ -180,7 +184,14 @@ func (h *handler) listAbout(w http.ResponseWriter, r *http.Request, team uuid.UU
 	today := memory.Today(h.now())
 	out, err := api.MapPage(rows, a.limit,
 		func(m db.ListAboutMemoriesRow) any { return cursor{CreatedAt: m.Memory.CreatedAt, ID: m.Memory.ID} },
-		func(m db.ListAboutMemoriesRow) view { return aboutView(m, today.Time) })
+		func(m db.ListAboutMemoriesRow) view {
+			v := aboutView(m, today.Time)
+			if own {
+				// A conversation they may not be able to read.
+				v.About.LearnedIn = nil
+			}
+			return v
+		})
 	if err != nil {
 		api.Fail(w, h.logger, api.Caller(r), "failed to page what is known of people", err)
 		return
@@ -188,12 +199,25 @@ func (h *handler) listAbout(w http.ResponseWriter, r *http.Request, team uuid.UU
 	api.WriteJSON(w, h.logger, http.StatusOK, out)
 }
 
+// listMine is the caller's own memory, or, with scope=about, what is known of
+// them in the team's chats: anyone may see that of themselves, with no other
+// right, and of nobody else.
 func (h *handler) listMine(w http.ResponseWriter, r *http.Request) {
 	team, ok := api.RequireTeam(w, r, h.logger)
 	if !ok {
 		return
 	}
-	h.page(w, r, team, memory.Owner{Scope: memory.User, UserID: api.Caller(r).ID})
+	u := api.Caller(r)
+	switch memory.Scope(r.URL.Query().Get("scope")) {
+	case "", memory.User:
+		h.page(w, r, team, memory.Owner{Scope: memory.User, UserID: u.ID})
+	case memory.About:
+		h.listAbout(w, r, db.ListAboutMemoriesParams{TeamID: team, UserID: &u.ID}, true)
+	case memory.Team, memory.Agent, memory.Conversation:
+		fallthrough
+	default:
+		http.Error(w, `scope is "user", your own memory, or "about", what is known of you in chats`, http.StatusBadRequest)
+	}
 }
 
 func (h *handler) page(w http.ResponseWriter, r *http.Request, team uuid.UUID, o memory.Owner) {
@@ -487,12 +511,18 @@ func (h *handler) restore(w http.ResponseWriter, r *http.Request) {
 	api.WriteJSON(w, h.logger, http.StatusOK, viewOf(out, memory.Today(h.now()).Time))
 }
 
+// deleteMine deletes one of the caller's own memories, or a line known of them
+// in a chat. Another person's is not found, never forbidden.
 func (h *handler) deleteMine(w http.ResponseWriter, r *http.Request) {
-	team, m, ok := h.mine(w, r)
+	team, ok := api.RequireTeam(w, r, h.logger)
 	if !ok {
 		return
 	}
-	if err := h.service.Delete(r.Context(), team, m.ID, api.Caller(r).ID); err != nil {
+	id, ok := memoryID(w, r)
+	if !ok {
+		return
+	}
+	if err := h.service.Delete(r.Context(), team, id, api.Caller(r).ID); err != nil {
 		h.answer(w, r, "failed to delete a memory", err)
 		return
 	}

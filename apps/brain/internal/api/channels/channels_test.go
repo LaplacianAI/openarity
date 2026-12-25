@@ -39,6 +39,8 @@ func discardLogger() *slog.Logger {
 type fakeStore struct {
 	// foreign are agents the team does not have; every other is its own.
 	foreign map[uuid.UUID]bool
+	// missingScopes is what every bot's app lacks.
+	missingScopes []string
 	// updateErr fails UpdateChannelAndBot alone.
 	updateErr error
 	channels  []db.Channel

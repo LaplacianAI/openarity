@@ -55,6 +55,9 @@ const (
 // none, so keeps no memory of their own.
 const WriteAction = "memory:write"
 
+// ReadAction is the permission reading any of them takes, but one's own.
+const ReadAction = "memory:read"
+
 // MayNotKeep is why someone without WriteAction keeps no memory of their own
 // when an agent asks for one.
 const MayNotKeep = "this person may not keep memories of their own (" + WriteAction + ")"
@@ -448,13 +451,22 @@ func (s *Service) RestoreIn(ctx context.Context, q *db.Queries, team, id, by uui
 	return q.GetMemory(ctx, db.GetMemoryParams{TeamID: team, ID: m.ID})
 }
 
-// Delete deletes one of a person's own memories. It answers NotFound for one
-// that is not theirs.
+// Delete deletes one of a person's own memories, or what is known of them in a
+// chat with every version of it. It answers NotFound for one that is neither.
 func (s *Service) Delete(ctx context.Context, team, id, user uuid.UUID) error {
 	n, err := s.storeQueries(ctx, func(q *db.Queries) (int64, error) {
+		// Held as an edit holds it: one going on ends first, and what it wrote
+		// is not left behind by a delete that says all is gone.
+		m, err := lock(ctx, q, team, id)
+		if err != nil {
+			return 0, err
+		}
+		if m.Scope == string(About) {
+			return q.DeleteOwnAboutMemory(ctx, db.DeleteOwnAboutMemoryParams{TeamID: team, ID: id, UserID: user})
+		}
 		return q.DeleteUserMemory(ctx, db.DeleteUserMemoryParams{TeamID: team, ID: id, UserID: &user})
 	})
-	if err != nil {
+	if err != nil && KindOf(err) != NotFound {
 		return fmt.Errorf("deleting the memory: %w", err)
 	}
 	if n == 0 {

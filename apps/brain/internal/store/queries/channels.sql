@@ -159,9 +159,12 @@ VALUES (sqlc.arg('team_id'), sqlc.arg('channel_id'), sqlc.arg('agent_id'), sqlc.
 RETURNING *;
 
 -- A channel's bots, oldest first (its first bot, the one with its id, is
--- the oldest), each with its agent's name.
+-- the oldest), each with its agent's name and the scopes its app lacks to say
+-- who is in the chats it was asked of.
 -- name: ListChannelBots :many
-SELECT sqlc.embed(b), a.name AS agent_name
+SELECT sqlc.embed(b), a.name AS agent_name,
+       ARRAY(SELECT DISTINCT s.scope FROM chats c, unnest(c.missing_scopes) AS s(scope)
+             WHERE c.bot_id = b.id AND c.channel_id = b.channel_id ORDER BY s.scope)::text[] AS missing_scopes
 FROM bots b
 JOIN agents a ON a.id = b.agent_id
 WHERE b.channel_id = sqlc.arg('channel_id') AND b.team_id = sqlc.arg('team_id')

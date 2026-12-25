@@ -215,7 +215,9 @@ answers and, on WhatsApp, its word; **Add a bot** adds one, and a row's menu
 edits it, gives it a new token or removes it. **People** shows who waits on the
 channel and who is let in, **Chats** the conversations on it that you may open,
 and **Settings** its webhook address, **Replies to**, what strangers are told
-and **Disconnect**. The tab is in the address too (`?tab=people`). A custom
+and **Disconnect**. When a Slack app lacks a scope it needs to say who is in a
+channel, **People** says which bot's and which scope, to those with
+`channel:write`. The tab is in the address too (`?tab=people`). A custom
 webhook has no bots, so its page opens on **Settings**, which holds the agent
 that answers it, then **Chats** and **People**; the dashboard's own channel has
 only **Settings** and **Chats**, as everyone who writes there signed in. A list
@@ -226,10 +228,9 @@ again. Each says why: what the brain said, or that it couldn't be reached.
 These are said politely to a screen reader, not as alerts, and a retry that
 works leaves focus on the list it read. While connecting a channel or
 adding a bot, the sheet stays open until the brain answers, so a secret it
-shows once is never lost. When the team's members can't be read, whom a
-sender speaks as is *Not known*, and editing them can't move them to someone
-else until the members are read; the edit says so, as it does while they are
-still being read.
+shows once is never lost. When the team's members can't be read, editing a
+sender can't move them to someone else until they are; the edit says so, as it
+does while they are still being read.
 
 What the list and the page show depends on what you may do. Who waits, and
 **People**, need `channel:read`; without it the count is a dash. On **People**,

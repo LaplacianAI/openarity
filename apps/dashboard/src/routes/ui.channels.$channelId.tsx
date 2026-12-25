@@ -210,6 +210,7 @@ function ChannelPage() {
                 canRead={perms.can(CHANNEL_READ)}
                 canApprove={perms.can("sender:approve")}
                 canManage={perms.can("membership:write")}
+                canChange={canWrite}
               />
             </TabsContent>
             <TabsContent value="chats">
