@@ -33,6 +33,9 @@ export type Whom = { personId: string; name: string } | "me";
 /** What the reader is doing in the sheet, one thing at a time. */
 type Doing = { what: "add" } | { what: "edit" | "forget"; line: string } | null;
 
+/** A line forgotten in the sheet, and whether it was brought back since. */
+type Kept = { line: KnownLine; back: boolean };
+
 export function WhatAgentsKnow({
   teamId,
   whom,
@@ -180,6 +183,14 @@ function Lines({
   doing: Doing;
   onDoing: (d: Doing) => void;
 }) {
+  // Lines forgotten here stay where they were, each with its way back, though
+  // another change has the list read again without them.
+  // One brought back stays too, until the list has it again.
+  const [kept, setKept] = useState<Kept[]>([]);
+  const listed = new Set(lines.data?.pages.flatMap((p) => p.items.map((l) => l.id)));
+  if (kept.some((k) => k.back && listed.has(k.line.id))) {
+    setKept(kept.filter((k) => !k.back || !listed.has(k.line.id)));
+  }
   return (
     <Settled
       query={lines}
@@ -188,7 +199,10 @@ function Lines({
       rows={2}
     >
       {(data) => {
-        const all = data.pages.flatMap((p) => p.items);
+        const all = withKept(
+          data.pages.flatMap((p) => p.items),
+          kept,
+        );
         if (all.length === 0) {
           return doing?.what === "add" ? null : (
             <EmptyState
@@ -211,6 +225,13 @@ function Lines({
                     line={line}
                     mine={mine}
                     canWrite={canWrite}
+                    forgotten={kept.some((k) => k.line.id === line.id && !k.back)}
+                    onForgotten={(is) =>
+                      setKept((was) => [
+                        ...was.filter((k) => k.line.id !== line.id),
+                        { line, back: !is },
+                      ])
+                    }
                     doing={doing && "line" in doing && doing.line === line.id ? doing.what : null}
                     onDoing={(what) => onDoing(what ? { what, line: line.id } : null)}
                   />
@@ -230,4 +251,11 @@ function Lines({
       }}
     </Settled>
   );
+}
+
+/** The lines read, newest first as they are, with those kept that a later read left out. */
+function withKept(read: KnownLine[], kept: Kept[]): KnownLine[] {
+  const out = kept.map((k) => k.line).filter((k) => !read.some((l) => l.id === k.id));
+  if (out.length === 0) return read;
+  return [...read, ...out].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
 }

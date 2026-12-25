@@ -255,10 +255,80 @@ describe("what agents know of someone", () => {
     const sheet = await about("Raj");
     await userEvent.click(await within(sheet).findByRole("button", { name: "Forget: Away" }));
     expect(sent(seen, "DELETE")).toHaveLength(0);
-    expect(within(sheet).getByText(/It cannot be brought back/)).toBeInTheDocument();
+    expect(within(sheet).getByText(/It has ended, so there is no Undo/)).toBeInTheDocument();
     await userEvent.click(within(sheet).getByRole("button", { name: "Forget" }));
-    await waitFor(() => expect(sent(seen, "DELETE")[0]?.path).toBe(`/teams/${TEAM}/memories/m3`));
+    expect(await within(sheet).findByText("Forgotten.")).toBeInTheDocument();
+    expect(sent(seen, "DELETE")[0]?.path).toBe(`/teams/${TEAM}/memories/m3`);
     expect(within(sheet).queryByRole("button", { name: "Undo" })).toBeNull();
+  });
+
+  // Any change to one has them all read again, without those forgotten.
+  it("keeps a forgotten line and its way back while others change", async () => {
+    let now = lines;
+    const seen = open(ALL, {
+      "GET /teams/{id}/memories": () => ({ body: { items: now } }),
+      "PATCH /teams/{id}/memories/{mid}": () => {
+        now = [line("m4", "Two a day"), ...now.filter((l) => l.id !== "m2")];
+        return { body: {} };
+      },
+      "DELETE /teams/{id}/memories/{mid}": (s: Seen) => {
+        now = now.filter((l) => !s.path.endsWith(l.id));
+        return { status: 204 };
+      },
+      "POST /teams/{id}/memories/{mid}/restore": () => {
+        now = [...now, line("m1", "Approves payouts")];
+        return { body: {} };
+      },
+    });
+    const sheet = await about("Raj");
+    // Forgotten while another is being written, which goes on.
+    await userEvent.click(
+      await within(sheet).findByRole("button", { name: "Edit: One message a day" }),
+    );
+    await userEvent.type(within(sheet).getByRole("textbox"), ", two");
+    await userEvent.click(within(sheet).getByRole("button", { name: "Forget: Approves payouts" }));
+    await within(sheet).findByRole("button", { name: "Undo" });
+    expect(within(sheet).getByRole("textbox")).toHaveValue("One message a day, two");
+    await userEvent.click(within(sheet).getByRole("button", { name: "Save" }));
+    await within(sheet).findByText("Two a day");
+    await userEvent.click(within(sheet).getByRole("button", { name: "Forget: Away" }));
+    await userEvent.click(within(sheet).getByRole("button", { name: "Forget" }));
+    await within(sheet).findByText("Forgotten.");
+
+    await userEvent.click(within(sheet).getByRole("button", { name: "Undo" }));
+    await waitFor(() =>
+      expect(within(sheet).getByRole("button", { name: "Forget: Approves payouts" })).toHaveFocus(),
+    );
+    expect(sent(seen, "POST")[0]?.path).toBe(`/teams/${TEAM}/memories/m1/restore`);
+    expect(within(sheet).getAllByText("Approves payouts")).toHaveLength(1);
+  });
+
+  it.each([404, 409])("reads them again when the line is gone already (%i)", async (status) => {
+    let now = lines;
+    open(ALL, {
+      "GET /teams/{id}/memories": () => ({ body: { items: now } }),
+      "DELETE /teams/{id}/memories/{mid}": () => {
+        now = [line("m9", "Approves nothing"), ...lines.slice(1)];
+        return { status, text: "memory not found" };
+      },
+    });
+    const sheet = await about("Raj");
+    await userEvent.click(
+      await within(sheet).findByRole("button", { name: "Forget: Approves payouts" }),
+    );
+    expect(await within(sheet).findByText("Approves nothing")).toBeInTheDocument();
+    expect(within(sheet).queryByText("Approves payouts")).toBeNull();
+    expect(within(sheet).queryByRole("alert")).toBeNull();
+  });
+
+  it("says why any other failure left the line there", async () => {
+    open(ALL, { "DELETE /teams/{id}/memories/{mid}": { status: 500, text: "try again" } });
+    const sheet = await about("Raj");
+    await userEvent.click(
+      await within(sheet).findByRole("button", { name: "Forget: Approves payouts" }),
+    );
+    expect(await within(sheet).findByRole("alert")).toHaveTextContent("Try again.");
+    expect(within(sheet).getByText("Approves payouts")).toBeInTheDocument();
   });
 
   it("does not show a line forgotten before when opened again", async () => {

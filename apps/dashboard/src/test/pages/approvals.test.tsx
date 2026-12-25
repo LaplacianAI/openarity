@@ -139,6 +139,48 @@ it("offers the team's members to bind a sender to, without the directory", async
   expect(seen.some((s) => s.path === "/users" || s.path.startsWith("/users?"))).toBe(false);
 });
 
+// What agents know of an account is then theirs, so only a reader of every
+// conversation lets one in as themselves: the rest see who can, not a refusal.
+it.each([
+  ["an approver", ["channel:read", "sender:approve"], true],
+  ["an admin", ["channel:read", "sender:approve", "session:read_all"], false],
+])("offers %s themselves only when it is theirs to do", async (_, actions, barred) => {
+  stubScroll();
+  brain({
+    ...team(actions),
+    ...queue,
+    ...guestLetIn,
+    "GET /whoami": { body: { id: "u-chen", subject: "chen", teams: [] } },
+  });
+  at();
+  await screen.findByText("Asha");
+  await waitFor(() =>
+    expect(
+      within(rowOf("Asha")).getByRole("combobox", { name: "Bind this sender to" }),
+    ).toBeEnabled(),
+  );
+  within(rowOf("Asha")).getByRole("combobox", { name: "Bind this sender to" }).focus();
+  await userEvent.keyboard("{ArrowDown}");
+  const mine = async () => screen.findByRole("option", { name: /^chen/ });
+  const says = barred ? "chen (you: ask an admin)" : "chen";
+  await waitFor(async () =>
+    expect(await mine()).toHaveTextContent(new RegExp(`${says.replace(/[()]/g, "\\$&")}$`)),
+  );
+  expect((await mine()).hasAttribute("data-disabled")).toBe(barred);
+  await userEvent.keyboard("{Escape}");
+
+  await userEvent.click(screen.getByRole("tab", { name: "Let in" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Edit 919800000001" }));
+  within(await screen.findByRole("dialog"))
+    .getByRole("combobox", { name: "Speaks as" })
+    .focus();
+  await userEvent.keyboard("{ArrowDown}");
+  expect((await mine()).hasAttribute("data-disabled")).toBe(barred);
+  expect(screen.getByRole("option", { name: "bala@team.test" })).not.toHaveAttribute(
+    "data-disabled",
+  );
+});
+
 // Approving happens on the channel the sender wrote in on, so a queue of
 // many channels must send each approval to that row's own channel, and the
 // queue and the count are read again afterwards.

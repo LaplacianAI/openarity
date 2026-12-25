@@ -9823,7 +9823,9 @@ type ClientInterface interface {
 	// team's chats, with every other version of it and what agents asked to
 	// be kept that became it. It takes no permission but being in the team.
 	// Another person's is not found, nor is a line that has been changed or
-	// dropped since. Nothing is kept.
+	// dropped since. No version of it is kept. What an agent asked to be
+	// kept and was refused is deleted 30 days after, and one still being
+	// sorted may keep the same thing again.
 	//
 	// Corresponds with DELETE /teams/{id}/me/memories/{memoryID} (the `DeleteMyMemory` operationId).
 	DeleteMyMemory(ctx context.Context, id TeamID, memoryID openapi_types.UUID, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -14231,7 +14233,9 @@ func (c *Client) AddMyMemory(ctx context.Context, id TeamID, body AddMyMemoryJSO
 // team's chats, with every other version of it and what agents asked to
 // be kept that became it. It takes no permission but being in the team.
 // Another person's is not found, nor is a line that has been changed or
-// dropped since. Nothing is kept.
+// dropped since. No version of it is kept. What an agent asked to be
+// kept and was refused is deleted 30 days after, and one still being
+// sorted may keep the same thing again.
 //
 // Corresponds with DELETE /teams/{id}/me/memories/{memoryID} (the `DeleteMyMemory` operationId).
 func (c *Client) DeleteMyMemory(ctx context.Context, id TeamID, memoryID openapi_types.UUID, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -27223,7 +27227,9 @@ type ClientWithResponsesInterface interface {
 	// team's chats, with every other version of it and what agents asked to
 	// be kept that became it. It takes no permission but being in the team.
 	// Another person's is not found, nor is a line that has been changed or
-	// dropped since. Nothing is kept.
+	// dropped since. No version of it is kept. What an agent asked to be
+	// kept and was refused is deleted 30 days after, and one still being
+	// sorted may keep the same thing again.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -38793,7 +38799,9 @@ func (c *ClientWithResponses) AddMyMemoryWithResponse(ctx context.Context, id Te
 // team's chats, with every other version of it and what agents asked to
 // be kept that became it. It takes no permission but being in the team.
 // Another person's is not found, nor is a line that has been changed or
-// dropped since. Nothing is kept.
+// dropped since. No version of it is kept. What an agent asked to be
+// kept and was refused is deleted 30 days after, and one still being
+// sorted may keep the same thing again.
 //
 // Returns a wrapper object for the known response body format(s).
 //

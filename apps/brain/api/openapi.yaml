@@ -4826,7 +4826,9 @@ paths:
         team's chats, with every other version of it and what agents asked to
         be kept that became it. It takes no permission but being in the team.
         Another person's is not found, nor is a line that has been changed or
-        dropped since. Nothing is kept.
+        dropped since. No version of it is kept. What an agent asked to be
+        kept and was refused is deleted 30 days after, and one still being
+        sorted may keep the same thing again.
       responses:
         "204":
           description: Deleted
