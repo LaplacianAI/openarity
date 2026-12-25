@@ -586,8 +586,17 @@ func (h *handler) targets(w http.ResponseWriter, r *http.Request) {
 	if raw := r.URL.Query().Get("cursor"); raw != "" && !api.DecodeCursor(w, raw, &offset) {
 		return
 	}
+	var agent *uuid.UUID
+	if raw := r.URL.Query().Get("agent_id"); raw != "" {
+		id, err := uuid.Parse(raw)
+		if err != nil {
+			http.Error(w, "agent_id must be a UUID", http.StatusBadRequest)
+			return
+		}
+		agent = &id
+	}
 	page, err := h.service.Targets(r.Context(), who, triggers.TargetQuery{
-		Q: q, Kind: r.URL.Query().Get("kind"), Offset: max(offset, 0), Limit: int(limit),
+		Agent: agent, Q: q, Kind: r.URL.Query().Get("kind"), Offset: max(offset, 0), Limit: int(limit),
 	})
 	if err != nil {
 		h.answer(w, r, "failed to list where a schedule may answer", err)

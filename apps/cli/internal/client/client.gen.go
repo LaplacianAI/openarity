@@ -1820,6 +1820,8 @@ func (e SchedulePlaceKind) Valid() bool {
 
 // Defines values for SchedulePlaceReason.
 const (
+	AgentNoBot        SchedulePlaceReason = "agent_no_bot"
+	AgentNotInChat    SchedulePlaceReason = "agent_not_in_chat"
 	NeedsChannelWrite SchedulePlaceReason = "needs_channel_write"
 	NotInChannel      SchedulePlaceReason = "not_in_channel"
 )
@@ -1827,6 +1829,10 @@ const (
 // Valid indicates whether the value is a known member of the SchedulePlaceReason enum.
 func (e SchedulePlaceReason) Valid() bool {
 	switch e {
+	case AgentNoBot:
+		return true
+	case AgentNotInChat:
+		return true
 	case NeedsChannelWrite:
 		return true
 	case NotInChannel:
@@ -3573,7 +3579,8 @@ type CreateChannelRequest struct {
 
 // CreateScheduleRequest defines model for CreateScheduleRequest.
 type CreateScheduleRequest struct {
-	// AgentID Absent is the team's hub.
+	// AgentID Absent is the team's hub. One named must be able to answer in
+	// `target`: it speaks through its own bot, which must be there.
 	AgentID *openapi_types.UUID `json:"agent_id,omitempty" yaml:"agent_id,omitempty"`
 
 	// Name Yours once; it is how you pick it later.
@@ -3603,7 +3610,7 @@ type CreateTeamRequest struct {
 
 // CreateWatcherRequest defines model for CreateWatcherRequest.
 type CreateWatcherRequest struct {
-	// AgentID Absent is the hub.
+	// AgentID Absent is the hub. One named must be able to answer in `target`, as a schedule's must.
 	AgentID *openapi_types.UUID `json:"agent_id,omitempty" yaml:"agent_id,omitempty"`
 
 	// CooldownSeconds How long after a run a change is held rather than run; an hour unless given.
@@ -5947,8 +5954,9 @@ type SchedulePlace struct {
 	Label string `json:"label" yaml:"label"`
 
 	// Reason Why it cannot be picked: posting at a channel's top level, or in a
-	// group's chat, takes `channel:write`; or the app is not in the
-	// channel.
+	// group's chat, takes `channel:write`; the app is not in the
+	// channel; or, with `agent_id`, the agent has no bot on this
+	// channel, or its bot is not known to be in this chat.
 	Reason *SchedulePlaceReason `json:"reason,omitempty" yaml:"reason,omitempty"`
 
 	// Target A place as `listScheduleTargets` lists it, in its `target`, sent back
@@ -5962,8 +5970,9 @@ type SchedulePlace struct {
 type SchedulePlaceKind string
 
 // SchedulePlaceReason Why it cannot be picked: posting at a channel's top level, or in a
-// group's chat, takes `channel:write`; or the app is not in the
-// channel.
+// group's chat, takes `channel:write`; the app is not in the
+// channel; or, with `agent_id`, the agent has no bot on this
+// channel, or its bot is not known to be in this chat.
 type SchedulePlaceReason string
 
 // SchedulePlacePage defines model for SchedulePlacePage.
@@ -6881,6 +6890,7 @@ type UpdateMemberRequest struct {
 
 // UpdateScheduleRequest Changes only what it names.
 type UpdateScheduleRequest struct {
+	// AgentID Refused when its bot cannot answer where this one does, which never moves.
 	AgentID *openapi_types.UUID `json:"agent_id,omitempty" yaml:"agent_id,omitempty"`
 
 	// Hub Answer by the team's hub again. Not with `agent_id`.
@@ -6901,6 +6911,7 @@ type UpdateScheduleRequestStatus string
 
 // UpdateWatcherRequest defines model for UpdateWatcherRequest.
 type UpdateWatcherRequest struct {
+	// AgentID Refused when its bot cannot answer where this one does, which never moves.
 	AgentID         *openapi_types.UUID `json:"agent_id,omitempty" yaml:"agent_id,omitempty"`
 	CooldownSeconds *int64              `json:"cooldown_seconds,omitempty" yaml:"cooldown_seconds,omitempty"`
 	EverySeconds    *int64              `json:"every_seconds,omitempty" yaml:"every_seconds,omitempty"`
@@ -7598,6 +7609,9 @@ type StreamRunEventsParams struct {
 
 // ListScheduleTargetsParams defines parameters for ListScheduleTargets.
 type ListScheduleTargetsParams struct {
+	// AgentID The agent that is to answer. Not one of this team is a 400.
+	AgentID *openapi_types.UUID `form:"agent_id,omitempty" json:"agent_id,omitempty" yaml:"agent_id,omitempty"`
+
 	// Q Only the places whose label, detail or channel name holds this,
 	// ignoring case. At most 200 bytes.
 	Q    *string                        `form:"q,omitempty" json:"q,omitempty" yaml:"q,omitempty"`
@@ -10387,6 +10401,12 @@ type ClientInterface interface {
 	// Slack's lists are kept for about five minutes, a refusal for about
 	// thirty seconds. Each kind reads the caller's 200 most recent places
 	// before the search narrows them.
+	//
+	// With `agent_id`, the places are those that agent can answer in: it
+	// speaks through its own bot, so a channel it has no bot on, or a chat
+	// its bot is not known to be in, is listed with why, and a channel's
+	// own list is read as its bot sees it. A schedule that names an agent
+	// is held to the same when it is made.
 	//
 	// Corresponds with GET /teams/{id}/schedule-targets (the `ListScheduleTargets` operationId).
 	ListScheduleTargets(ctx context.Context, id TeamID, params *ListScheduleTargetsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -15168,6 +15188,12 @@ func (c *Client) SaveScheduleSettings(ctx context.Context, id TeamID, body SaveS
 // Slack's lists are kept for about five minutes, a refusal for about
 // thirty seconds. Each kind reads the caller's 200 most recent places
 // before the search narrows them.
+//
+// With `agent_id`, the places are those that agent can answer in: it
+// speaks through its own bot, so a channel it has no bot on, or a chat
+// its bot is not known to be in, is listed with why, and a channel's
+// own list is read as its bot sees it. A schedule that names an agent
+// is held to the same when it is made.
 //
 // Corresponds with GET /teams/{id}/schedule-targets (the `ListScheduleTargets` operationId).
 func (c *Client) ListScheduleTargets(ctx context.Context, id TeamID, params *ListScheduleTargetsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -22592,6 +22618,18 @@ func NewListScheduleTargetsRequest(server string, id TeamID, params *ListSchedul
 		// per the OpenAPI spec (e.g. "color=blue,black,brown").
 		var rawQueryFragments []string
 
+		if params.AgentID != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "agent_id", *params.AgentID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: "uuid"}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
 		if params.Q != nil {
 
 			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "q", *params.Q, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
@@ -27829,6 +27867,12 @@ type ClientWithResponsesInterface interface {
 	// Slack's lists are kept for about five minutes, a refusal for about
 	// thirty seconds. Each kind reads the caller's 200 most recent places
 	// before the search narrows them.
+	//
+	// With `agent_id`, the places are those that agent can answer in: it
+	// speaks through its own bot, so a channel it has no bot on, or a chat
+	// its bot is not known to be in, is listed with why, and a channel's
+	// own list is read as its bot sees it. A schedule that names an agent
+	// is held to the same when it is made.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -39624,6 +39668,12 @@ func (c *ClientWithResponses) SaveScheduleSettingsWithResponse(ctx context.Conte
 // Slack's lists are kept for about five minutes, a refusal for about
 // thirty seconds. Each kind reads the caller's 200 most recent places
 // before the search narrows them.
+//
+// With `agent_id`, the places are those that agent can answer in: it
+// speaks through its own bot, so a channel it has no bot on, or a chat
+// its bot is not known to be in, is listed with why, and a channel's
+// own list is read as its bot sees it. A schedule that names an agent
+// is held to the same when it is made.
 //
 // Returns a wrapper object for the known response body format(s).
 //

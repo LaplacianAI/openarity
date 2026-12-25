@@ -112,7 +112,7 @@ func (s *Service) CreateWatcher(ctx context.Context, who Who, origin Origin, in 
 			return WatcherView{}, err
 		}
 	}
-	at, err := s.place(ctx, who, in.Target)
+	at, err := s.place(ctx, who, in.Target, in.AgentID)
 	if err != nil {
 		return WatcherView{}, err
 	}
@@ -168,8 +168,14 @@ func (s *Service) CreateWatcher(ctx context.Context, who Who, origin Origin, in 
 			return watcherNameTaken(err, name)
 		}
 		session.WatcherID = &id
-		if _, err := q.CreateTriggerSession(ctx, session); err != nil {
+		own, err := q.CreateTriggerSession(ctx, session)
+		if err != nil {
 			return fmt.Errorf("start the watcher's conversation: %w", err)
+		}
+		if at != nil {
+			if err := keepSpeaker(ctx, q, own.ID, at.bot); err != nil {
+				return err
+			}
 		}
 		if secret == "" {
 			return nil
@@ -331,6 +337,9 @@ func (s *Service) UpdateWatcher(ctx context.Context, who Who, ref Ref, p Watcher
 	if err != nil {
 		return WatcherView{}, err
 	}
+	if err := s.watcherSpeaker(ctx, who, ref, p.AgentID); err != nil {
+		return WatcherView{}, err
+	}
 	now := s.now()
 	id, err := s.changeWatcher(ctx, who, ref, func(q *db.Queries, row *db.Watcher) error {
 		if p.changesWhatItDoes() {
@@ -356,6 +365,22 @@ func (s *Service) UpdateWatcher(ctx context.Context, who Who, ref Ref, p Watcher
 		return WatcherView{}, err
 	}
 	return s.watcherView(ctx, who, id)
+}
+
+// watcherSpeaker is newSpeaker for one of the caller's own watchers. Another's
+// is left for the change itself to refuse.
+func (s *Service) watcherSpeaker(ctx context.Context, who Who, ref Ref, agent *uuid.UUID) error {
+	if agent == nil {
+		return nil
+	}
+	v, err := s.Watcher(ctx, who, ref)
+	if err != nil {
+		return err
+	}
+	if !madeBy(who, v.CreatedBy) {
+		return nil
+	}
+	return s.newSpeaker(ctx, who.Team, v.ID, v.Target, v.AgentID, agent)
 }
 
 func patchWatcher(ctx context.Context, q *db.Queries, row *db.Watcher, p WatcherPatch, l Limits) error {

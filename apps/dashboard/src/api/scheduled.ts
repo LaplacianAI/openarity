@@ -31,8 +31,12 @@ export const triggerKeys = {
   news: (teamId: Team) => ["scheduled-news", teamId] as const,
   /** The next times a rule says, as typed. */
   preview: (teamId: Team, rule: string) => ["schedule-preview", teamId, rule] as const,
-  /** Where one may answer, for a search. */
-  places: (teamId: Team, q: string) => ["schedule-targets", teamId, q] as const,
+  /** Where one may answer, for its agent and a search. */
+  places: (teamId: Team, agentId: string | null, q: string) =>
+    ["schedule-targets", teamId, agentId, q] as const,
+  /** Whether an agent can answer in a place already picked. */
+  place: (teamId: Team, agentId: string | null, place: string) =>
+    ["schedule-targets", teamId, agentId, "picked", place] as const,
   settings: (teamId: Team) => ["schedule-settings", teamId] as const,
 };
 

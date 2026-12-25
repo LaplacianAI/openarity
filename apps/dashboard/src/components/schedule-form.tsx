@@ -141,6 +141,7 @@ export function ScheduleForm({
         >
           <PlacePicker
             teamId={teamId}
+            agent={draft.agent}
             value={draft.target}
             label={draft.targetLabel}
             onChange={(target, targetLabel) => set({ target, targetLabel })}
@@ -269,6 +270,7 @@ export function WatcherForm({
         <FormSection title="Where it answers" about="Fixed once it is made.">
           <PlacePicker
             teamId={teamId}
+            agent={draft.agent}
             value={draft.target}
             label={draft.targetLabel}
             onChange={(target, targetLabel) => set({ target, targetLabel })}

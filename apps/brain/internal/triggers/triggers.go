@@ -128,6 +128,11 @@ type Store interface {
 	ListTargetGroups(ctx context.Context, arg db.ListTargetGroupsParams) ([]db.ListTargetGroupsRow, error)
 	ListSenderChannels(ctx context.Context, arg db.ListSenderChannelsParams) ([]db.ListSenderChannelsRow, error)
 	ListChannelsOn(ctx context.Context, arg db.ListChannelsOnParams) ([]db.ListChannelsOnRow, error)
+	GetAgent(ctx context.Context, id uuid.UUID) (db.Agent, error)
+	ListAgentVoices(ctx context.Context, arg db.ListAgentVoicesParams) ([]db.ListAgentVoicesRow, error)
+	ListSessionsWithAgent(ctx context.Context, arg db.ListSessionsWithAgentParams) ([]uuid.UUID, error)
+	GetTriggerPlace(ctx context.Context, arg db.GetTriggerPlaceParams) (db.GetTriggerPlaceRow, error)
+	SeeSessionBot(ctx context.Context, arg db.SeeSessionBotParams) error
 	GetWatcherView(ctx context.Context, arg db.GetWatcherViewParams) (db.GetWatcherViewRow, error)
 	ListWatcherViews(ctx context.Context, arg db.ListWatcherViewsParams) ([]db.ListWatcherViewsRow, error)
 	ListWatcherChecks(ctx context.Context, arg db.ListWatcherChecksParams) ([]db.WatcherCheck, error)

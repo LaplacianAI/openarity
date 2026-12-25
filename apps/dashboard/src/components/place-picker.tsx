@@ -1,17 +1,19 @@
 /**
  * Where a schedule or watcher answers: one searchable list over its own
  * conversation, the chats the person talked in, channels, and their direct
- * messages.
+ * messages. An agent answers through its own bot, so the list is of where the
+ * chosen one can.
  */
-import { useInfiniteQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Check, ChevronDown, Hash, Lock, MessageSquare, Search, User } from "lucide-react";
 import { Popover } from "radix-ui";
-import { type KeyboardEvent, useId, useRef, useState } from "react";
+import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
 
 import { listScheduleTargets } from "@/api";
 import { nextCursorOf } from "@/api/client";
 import { triggerKeys } from "@/api/scheduled";
 import type { SchedulePlace, ScheduleTargetPick } from "@/api/types";
+import type { AgentPick } from "@/lib/schedule-draft";
 import { placeReason } from "@/lib/schedules";
 import { SEARCH_PAUSE_MS, useSettled } from "@/lib/settle";
 import { cn } from "@/lib/utils";
@@ -50,17 +52,57 @@ function PlaceIcon({ p }: { p: SchedulePlace }) {
 }
 
 /**
+ * Why a place picked before is not one `agent` can answer in, or null while
+ * it is, or is not known not to be: the brain says so again when it is saved.
+ */
+function usePlaceLost(
+  teamId: string,
+  agent: AgentPick,
+  value: ScheduleTargetPick | null,
+  label: string,
+): string | null {
+  const asked = agent !== null && value !== null;
+  const found = useQuery({
+    queryKey: triggerKeys.place(teamId, agent?.id ?? null, value ? placeKey(value) : ""),
+    queryFn: ({ signal }) =>
+      listScheduleTargets(
+        teamId,
+        {
+          q: label,
+          agentId: agent?.id ?? "",
+          ...(value && value.kind !== "own" ? { kind: value.kind } : {}),
+        },
+        null,
+        signal,
+      ),
+    enabled: asked,
+    staleTime: 60_000,
+  });
+  if (!asked || !found.data) return null;
+  const here = found.data.items.find((p) => placeKey(p.target) === placeKey(value));
+  const unread = found.data.problems.some((p) => p.channel_id === value.channel_id);
+  if (here ? here.available : found.data.next_cursor || unread) return null;
+  const why = here ? placeReason(here, agent.name) : `${agent.name} cannot answer in ${label}`;
+  return `${why}. It answers in its own conversation until you choose another place.`;
+}
+
+/**
  * Where it answers: one searchable list over its own conversation, the chats
  * the person talked in, channels, and their direct messages. A place they
  * cannot use is shown with why, never left out; there is no box for an id.
+ * Choosing another agent after the place keeps it where that agent can answer
+ * there, and otherwise goes back to its own conversation, saying so.
  */
 export function PlacePicker({
   teamId,
+  agent,
   value,
   label,
   onChange,
 }: {
   teamId: string;
+  /** Who answers there, or null for the hub, of which nothing is checked. */
+  agent: AgentPick;
   value: ScheduleTargetPick | null;
   label: string;
   onChange: (pick: ScheduleTargetPick | null, label: string) => void;
@@ -73,9 +115,21 @@ export function PlacePicker({
   const labelId = useId();
   const input = useRef<HTMLInputElement>(null);
 
+  const agentId = agent?.id ?? null;
+  // Who the place was picked for: that it can answer there is known.
+  const [pickedFor, setPickedFor] = useState(agentId);
+  const lost = usePlaceLost(teamId, agentId === pickedFor ? null : agent, value, label);
+  const [note, setNote] = useState<{ of: string | null; text: string } | null>(null);
+  useEffect(() => {
+    if (lost === null) return;
+    setNote({ of: agentId, text: lost });
+    onChange(null, "");
+  }, [lost, agentId, onChange]);
+
   const places = useInfiniteQuery({
-    queryKey: triggerKeys.places(teamId, q),
-    queryFn: ({ pageParam, signal }) => listScheduleTargets(teamId, { q }, pageParam, signal),
+    queryKey: triggerKeys.places(teamId, agentId, q),
+    queryFn: ({ pageParam, signal }) =>
+      listScheduleTargets(teamId, { q, ...(agentId ? { agentId } : {}) }, pageParam, signal),
     initialPageParam: null as string | null,
     getNextPageParam: nextCursorOf,
     enabled: open,
@@ -102,6 +156,8 @@ export function PlacePicker({
 
   const pick = (p: SchedulePlace) => {
     if (!p.available) return;
+    setNote(null);
+    setPickedFor(agentId);
     onChange(p.target.kind === "own" ? null : p.target, p.target.kind === "own" ? "" : p.label);
     setOpen(false);
   };
@@ -208,7 +264,7 @@ export function PlacePicker({
                     </div>
                   ) : null}
                   {sec.rows.map(({ p, i }) => {
-                    const why = placeReason(p);
+                    const why = placeReason(p, agent?.name);
                     const selected = placeKey(p.target) === current;
                     return (
                       // biome-ignore lint/a11y/useKeyWithClickEvents: the search field takes the keys, pointing at this option with aria-activedescendant
@@ -280,9 +336,16 @@ export function PlacePicker({
           </Popover.Content>
         </Popover.Portal>
       </Popover.Root>
+      {note && note.of === agentId ? (
+        <p role="status" className="text-xs text-foreground">
+          {note.text}
+        </p>
+      ) : null}
       <p className="text-xs text-muted-foreground">
-        Its own conversation is on the dashboard. A chat or channel gets its answer where people
-        read it.
+        Its own conversation is on the dashboard.{" "}
+        {agent
+          ? `In a chat or channel, ${agent.name}'s bot posts the answer.`
+          : "A chat or channel gets its answer where people read it."}
       </p>
     </div>
   );

@@ -12,6 +12,92 @@ import (
 	"github.com/google/uuid"
 )
 
+const getTriggerPlace = `-- name: GetTriggerPlace :one
+SELECT ss.id AS own, ss.channel_id::uuid AS channel_id, ss.kind, ss.provider_ref::text AS provider_ref,
+       ch.name AS channel_name, ch.provider, coalesce(trigger_chat(ss.id, $1::text), ss.id)::uuid AS chat
+FROM sessions ss
+JOIN channels ch ON ch.id = ss.channel_id
+WHERE ss.team_id = $2::uuid
+  AND (ss.schedule_id = $3::uuid OR ss.watcher_id = $3::uuid)
+`
+
+type GetTriggerPlaceParams struct {
+	Target    string
+	TeamID    uuid.UUID
+	TriggerID uuid.UUID
+}
+
+type GetTriggerPlaceRow struct {
+	Own         uuid.UUID
+	ChannelID   uuid.UUID
+	Kind        string
+	ProviderRef string
+	ChannelName string
+	Provider    string
+	Chat        uuid.UUID
+}
+
+// Where a schedule or a watcher answers: its own conversation, which keeps
+// the place's channel and ref, and the chat open there now, or its own when
+// none is.
+func (q *Queries) GetTriggerPlace(ctx context.Context, arg GetTriggerPlaceParams) (GetTriggerPlaceRow, error) {
+	row := q.db.QueryRow(ctx, getTriggerPlace, arg.Target, arg.TeamID, arg.TriggerID)
+	var i GetTriggerPlaceRow
+	err := row.Scan(
+		&i.Own,
+		&i.ChannelID,
+		&i.Kind,
+		&i.ProviderRef,
+		&i.ChannelName,
+		&i.Provider,
+		&i.Chat,
+	)
+	return i, err
+}
+
+const listAgentVoices = `-- name: ListAgentVoices :many
+SELECT c.id AS channel_id, b.id AS bot_id
+FROM channels c
+LEFT JOIN bots b ON b.channel_id = c.id AND b.agent_id = $1::uuid
+WHERE c.team_id = $2::uuid
+  AND ($3::uuid IS NULL OR c.id = $3::uuid)
+  AND EXISTS (SELECT 1 FROM bots x WHERE x.channel_id = c.id)
+`
+
+type ListAgentVoicesParams struct {
+	AgentID   uuid.UUID
+	TeamID    uuid.UUID
+	ChannelID *uuid.UUID
+}
+
+type ListAgentVoicesRow struct {
+	ChannelID uuid.UUID
+	BotID     *uuid.UUID
+}
+
+// The bot an agent answers through on each of its team's channels, NULL on
+// one where it has none. A channel with no bots at all (a custom one, whose
+// receiver is told the agent's name) has no row: any agent answers there.
+func (q *Queries) ListAgentVoices(ctx context.Context, arg ListAgentVoicesParams) ([]ListAgentVoicesRow, error) {
+	rows, err := q.db.Query(ctx, listAgentVoices, arg.AgentID, arg.TeamID, arg.ChannelID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAgentVoicesRow
+	for rows.Next() {
+		var i ListAgentVoicesRow
+		if err := rows.Scan(&i.ChannelID, &i.BotID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listChannelsOn = `-- name: ListChannelsOn :many
 SELECT id, name, provider FROM channels
 WHERE team_id = $1 AND provider = ANY($2::text[])
@@ -96,6 +182,45 @@ func (q *Queries) ListSenderChannels(ctx context.Context, arg ListSenderChannels
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSessionsWithAgent = `-- name: ListSessionsWithAgent :many
+SELECT ss.id
+FROM sessions ss
+JOIN bots b ON b.channel_id = ss.channel_id AND b.agent_id = $1::uuid
+WHERE ss.id = ANY ($2::uuid[]) AND ss.team_id = $3::uuid
+  AND (EXISTS (SELECT 1 FROM session_bots sb WHERE sb.session_id = ss.id AND sb.bot_id = b.id)
+    OR (b.id = ss.channel_id AND NOT EXISTS (SELECT 1 FROM session_bots sb WHERE sb.session_id = ss.id)))
+`
+
+type ListSessionsWithAgentParams struct {
+	AgentID    uuid.UUID
+	SessionIds []uuid.UUID
+	TeamID     uuid.UUID
+}
+
+// Of these conversations, those an agent's bot is known to be in: one a
+// message came through it in, or a schedule's own that was checked to be a
+// place of its (session_bots). One with no bot on record is from before they
+// were kept, when a channel had only its own, the bot with the channel's id.
+func (q *Queries) ListSessionsWithAgent(ctx context.Context, arg ListSessionsWithAgentParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listSessionsWithAgent, arg.AgentID, arg.SessionIds, arg.TeamID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

@@ -3,6 +3,7 @@ package triggers
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -25,15 +26,21 @@ type platform struct {
 	opened     []string
 	openErr    error
 	nameErr    error
+	// bots is every bot a platform was asked as; in the chats, by ref, one
+	// is in; inErr is the platform not saying.
+	bots  []uuid.UUID
+	in    map[uuid.UUID][]string
+	inErr error
 }
 
 func (*platform) OpensDirect(p string) bool   { return p == "slack" }
 func (*platform) ListsChannels(p string) bool { return p == "slack" }
 func (*platform) Listers() []string           { return []string{"slack"} }
 
-func (f *platform) OpenDirect(_ context.Context, _, _ uuid.UUID, _, user string) (string, error) {
+func (f *platform) OpenDirect(_ context.Context, _, _, bot uuid.UUID, _, user string) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.bots = append(f.bots, bot)
 	f.opened = append(f.opened, user)
 	if f.openErr != nil {
 		return "", f.openErr
@@ -41,14 +48,16 @@ func (f *platform) OpenDirect(_ context.Context, _, _ uuid.UUID, _, user string)
 	return "D0" + user[1:], nil
 }
 
-func (f *platform) ChannelName(_ context.Context, _, _ uuid.UUID, _, ref string) (string, error) {
+func (f *platform) ChannelName(_ context.Context, _, _, bot uuid.UUID, _, ref string) (string, error) {
+	f.bots = append(f.bots, bot)
 	if f.nameErr != nil {
 		return "", f.nameErr
 	}
 	return "chan-" + strings.ToLower(ref), nil
 }
 
-func (f *platform) ListChannels(_ context.Context, _, ch uuid.UUID, _ string) (gateway.ChannelList, error) {
+func (f *platform) ListChannels(_ context.Context, _, ch, bot uuid.UUID, _ string) (gateway.ChannelList, error) {
+	f.bots = append(f.bots, bot)
 	if msg, ok := f.refused[ch]; ok {
 		return gateway.ChannelList{}, &gateway.Refusal{Msg: msg}
 	}
@@ -56,6 +65,14 @@ func (f *platform) ListChannels(_ context.Context, _, ch uuid.UUID, _ string) (g
 		return gateway.ChannelList{}, err
 	}
 	return gateway.ChannelList{Channels: f.channels[ch], Complete: !f.incomplete[ch]}, nil
+}
+
+func (f *platform) InChat(_ context.Context, _, _, bot uuid.UUID, provider, ref string) (bool, error) {
+	f.bots = append(f.bots, bot)
+	if provider != "slack" {
+		return false, gateway.ErrCannot
+	}
+	return slices.Contains(f.in[bot], ref), f.inErr
 }
 
 // chats is a world with a Slack and a Telegram channel and the fake platform.

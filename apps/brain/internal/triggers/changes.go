@@ -169,6 +169,9 @@ func (s *Service) ProposeScheduleChange(ctx context.Context, who Who, origin Ori
 	if err != nil {
 		return ScheduleView{}, err
 	}
+	if err := s.scheduleSpeaker(ctx, who, ref, p.AgentID); err != nil {
+		return ScheduleView{}, err
+	}
 	now := s.now()
 	return s.askOfSchedule(ctx, who, origin, ref, func(q *db.Queries, row *db.Schedule) (*ask, error) {
 		if row.Status == Proposed {
@@ -255,6 +258,9 @@ func (s *Service) ProposeWatcherChange(ctx context.Context, who Who, origin Orig
 	}
 	l, err := s.limits(ctx, who.Team)
 	if err != nil {
+		return WatcherView{}, err
+	}
+	if err := s.watcherSpeaker(ctx, who, ref, p.AgentID); err != nil {
 		return WatcherView{}, err
 	}
 	now := s.now()

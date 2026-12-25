@@ -60,3 +60,37 @@ SELECT id, name, provider FROM channels
 WHERE team_id = sqlc.arg('team_id') AND provider = ANY(sqlc.arg('providers')::text[])
   AND (sqlc.narg('channel_id')::uuid IS NULL OR id = sqlc.narg('channel_id')::uuid)
 ORDER BY name, id;
+
+-- The bot an agent answers through on each of its team's channels, NULL on
+-- one where it has none. A channel with no bots at all (a custom one, whose
+-- receiver is told the agent's name) has no row: any agent answers there.
+-- name: ListAgentVoices :many
+SELECT c.id AS channel_id, b.id AS bot_id
+FROM channels c
+LEFT JOIN bots b ON b.channel_id = c.id AND b.agent_id = sqlc.arg('agent_id')::uuid
+WHERE c.team_id = sqlc.arg('team_id')::uuid
+  AND (sqlc.narg('channel_id')::uuid IS NULL OR c.id = sqlc.narg('channel_id')::uuid)
+  AND EXISTS (SELECT 1 FROM bots x WHERE x.channel_id = c.id);
+
+-- Of these conversations, those an agent's bot is known to be in: one a
+-- message came through it in, or a schedule's own that was checked to be a
+-- place of its (session_bots). One with no bot on record is from before they
+-- were kept, when a channel had only its own, the bot with the channel's id.
+-- name: ListSessionsWithAgent :many
+SELECT ss.id
+FROM sessions ss
+JOIN bots b ON b.channel_id = ss.channel_id AND b.agent_id = sqlc.arg('agent_id')::uuid
+WHERE ss.id = ANY (sqlc.arg('session_ids')::uuid[]) AND ss.team_id = sqlc.arg('team_id')::uuid
+  AND (EXISTS (SELECT 1 FROM session_bots sb WHERE sb.session_id = ss.id AND sb.bot_id = b.id)
+    OR (b.id = ss.channel_id AND NOT EXISTS (SELECT 1 FROM session_bots sb WHERE sb.session_id = ss.id)));
+
+-- Where a schedule or a watcher answers: its own conversation, which keeps
+-- the place's channel and ref, and the chat open there now, or its own when
+-- none is.
+-- name: GetTriggerPlace :one
+SELECT ss.id AS own, ss.channel_id::uuid AS channel_id, ss.kind, ss.provider_ref::text AS provider_ref,
+       ch.name AS channel_name, ch.provider, coalesce(trigger_chat(ss.id, sqlc.arg('target')::text), ss.id)::uuid AS chat
+FROM sessions ss
+JOIN channels ch ON ch.id = ss.channel_id
+WHERE ss.team_id = sqlc.arg('team_id')::uuid
+  AND (ss.schedule_id = sqlc.arg('trigger_id')::uuid OR ss.watcher_id = sqlc.arg('trigger_id')::uuid);
