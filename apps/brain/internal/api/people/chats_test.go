@@ -83,13 +83,14 @@ func (w *chatWorld) letIn(t *testing.T, user, channel uuid.UUID, ref string) {
 	w.id(t, `INSERT INTO channel_senders (channel_id, sender_ref, user_id) VALUES ($1, $2, $3) RETURNING user_id`, channel, ref, user)
 }
 
+// chatRights holds all but what it lacks.
 type chatRights struct {
 	fakeAuthz
-	reads bool
+	lacks authz.Action
 }
 
 func (c *chatRights) Can(_ context.Context, _ *auth.User, a authz.Action, _ authz.Resource) (bool, error) {
-	return c.reads || a != api.ReadEveryConversation, nil
+	return a != c.lacks, nil
 }
 
 func (w *chatWorld) get(t *testing.T, reads bool, query string) *httptest.ResponseRecorder {
@@ -99,9 +100,18 @@ func (w *chatWorld) get(t *testing.T, reads bool, query string) *httptest.Respon
 
 func (w *chatWorld) getPath(t *testing.T, reads bool, path, query string) *httptest.ResponseRecorder {
 	t.Helper()
+	lacks := api.ReadEveryConversation
+	if reads {
+		lacks = ""
+	}
+	return w.getLacking(t, lacks, path, query)
+}
+
+func (w *chatWorld) getLacking(t *testing.T, lacks authz.Action, path, query string) *httptest.ResponseRecorder {
+	t.Helper()
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	mux := http.NewServeMux()
-	rights := &chatRights{reads: reads}
+	rights := &chatRights{lacks: lacks}
 	New(logger, w.store, rights).Register(mux, api.NewGuard(theRoutes(t), rights, liveTeams{}, logger))
 	req := httptest.NewRequestWithContext(auth.WithUser(t.Context(), &auth.User{ID: uuid.New(), Teams: []auth.Membership{{TeamID: w.team, Name: "ops", Role: "member"}}}), http.MethodGet,
 		strings.Replace(path, "{id}", w.team.String(), 1)+"?"+query, http.NoBody)

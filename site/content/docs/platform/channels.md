@@ -104,7 +104,8 @@ is in a channel an agent works in), and `users:read` (to know those people's
 names and job titles; without it an agent may know by name only those who have
 written there and are let in). An app made
 before a scope was needed takes it under **OAuth & Permissions**, then
-**Reinstall to Workspace**; until then a file the agent sends is given up with
+**Reinstall to Workspace** (the channel's **People** tab says which it lacks to
+say who is in a channel); until then a file the agent sends is given up with
 `missing_scope`, and making a schedule that needs the scope is refused with
 the scope named. Then connect the channel with the app's
 **Signing Secret** (Basic Information) and its **Bot User OAuth Token**
@@ -455,17 +456,26 @@ id, a phone number), and every bot of the team answers them. The dashboard's
 **People** page lists them by name, with their accounts and when each last
 said something on a channel; narrowed to one channel, it is when they last
 spoke there, as that channel's **People** tab shows it. The page is in the
-navigation for those with `channel:read`. From a terminal:
+navigation for those with `channel:read`.
+
+With `session:read_all` it also lists whoever else is in the team's chats:
+people not let in, whose account it does not show, and other companies' bots,
+which **Bots** narrows it to. With `memory:read` too, each has the newest line
+[agents know of them](memory.md#what-an-agent-learns-of-the-people-in-a-chat).
+From a terminal:
 
 ```sh
 oa people list platform
 oa people list platform --channel support --kind channel   # let in on support
 oa people list platform --query erik
+oa people list platform --kind bot                         # other companies' bots
 ```
 
 Who may do what:
 
 - **See the queue, the approved list and the team's people**: `channel:read`.
+- **See who else is in its chats**: `session:read_all` as well. Only `admin`
+  holds it.
 - **Approve, move or remove a sender**: `sender:approve`. The `admin` and
   `approver` roles hold it; `member` and `guest` do not.
 - **Change a role, or a name**: `membership:write`. Only `admin` holds it.

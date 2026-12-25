@@ -95,6 +95,8 @@ your own.
   whole of someone's name, or an id where two share one.
 - **Yours** is yours alone. Writing and editing it takes `memory:write`, so a
   guest keeps none; any member may read and delete their own.
+- **What is known of you** in the team's chats is yours to see and delete, with no
+  permission at all: see [below](#what-an-agent-learns-of-the-people-in-a-chat).
 
 A memory is refused, never quietly cleaned, when it holds a control character
 or an invisible one (a zero-width space, a direction override), so what a
@@ -193,8 +195,8 @@ know whom to ask.
   them are refused.** An email address and a phone number the brain refuses itself.
   Ten digits or more with only signs and spaces between them, or eight after a plus,
   are taken for a phone number. A date with its year, a UTC offset, an id, a time
-  written 9:15 (written 9.15, only a range of quarter hours, as 9.15-10.00), and an IP address
-  that is a network, has a port or starts with 192.168 are not counted.
+  written 9:15 (written 9.15, only a range of quarter hours, as 9.15-10.00), and an IP
+  address that is a network, has a port or starts with 192.168 are not counted.
   What passes is a number in groups of three by commas, an amount in groups of three
   (or lakhs and crores) beside its currency, and a ticket's or an invoice's number in
   one unbroken run; after a plus, only the first two, in whole thousands. Write a list
@@ -208,6 +210,22 @@ know whom to ask.
   leave, the chat's list no longer has them, nothing more is written of them, and 90
   days later what was known of them is deleted; coming back sooner
   brings it back.
+
+On the dashboard, the People page has a line of it beside each person and bot,
+which opens the rest: who said each line, in which chat, and a way to change it,
+forget it or add one. It shows to who holds `session:read_all` and `memory:read`.
+
+**Of yourself you may see and delete what is known, whatever your role:** with
+"What agents know about you" in the dashboard's account menu, or with `oa`. Only your own lines
+are shown, on every account you are let in as, and one you delete is gone for
+good, with the lines it replaced.
+
+```sh
+oa memory list acme --about-me
+oa memory rm acme <memory> --mine
+```
+
+`oa memory forget --mine` deletes your own memory, and leaves these lines.
 
 ## Settings
 

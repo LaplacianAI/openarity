@@ -100,22 +100,12 @@ export function LetIn({
 
 /**
  * Whom a sender speaks as: what the list and the edit dialog both say. A member
- * by their account, as their name is theirs to choose; someone let in as
- * themselves by the name an admin gave them.
+ * by their account, as their name is theirs to choose, in the team still or
+ * not; someone let in as themselves by the name an admin gave them.
  */
-function speaksAs(s: ApprovedSender, members: Members): string {
-  if (s.channel_user && s.name) return s.name;
-  // Until the members are read, nobody is called gone; if they can't be,
-  // whom a sender speaks as is not known, which the page says above.
-  if (members.known === "unread" || members.known === "off") return unmatched(s, "Not known");
-  if (members.known === "reading") return "…";
-  const m = members.items.find((x) => x.user_id === s.user_id);
-  return m ? memberAccount(m) : unmatched(s, "Someone no longer in the team");
-}
-
-/** A member whose account is not at hand: the name alone could be anyone's, so it says so. */
-function unmatched(s: ApprovedSender, nameless: string): string {
-  return s.name ? `${s.name} (account not shown)` : nameless;
+function speaksAs(s: ApprovedSender): string {
+  if (!s.subject) return s.name || "No name given";
+  return memberAccount({ name: s.name, email: s.email ?? undefined, subject: s.subject });
 }
 
 /** Who is let in on one channel, as whom, with the way to change that or stop it. */
@@ -185,7 +175,7 @@ export function OnChannel({
                         <Mono className="block truncate">{s.sender_ref}</Mono>
                       </TableCell>
                       <TableCell label="Speaks as">
-                        {speaksAs(s, members)}
+                        {speaksAs(s)}
                         {s.channel_user ? (
                           <span className="ml-1.5 text-xs text-muted-foreground">their own</span>
                         ) : null}
@@ -416,7 +406,7 @@ function EditSender({
                   <SelectItem value={THEIR_OWN}>Their own: {sender.name}</SelectItem>
                 ) : null}
                 {sender && !sender.channel_user && !listedNow ? (
-                  <SelectItem value={current}>{speaksAs(sender, members)}</SelectItem>
+                  <SelectItem value={current}>{speaksAs(sender)}</SelectItem>
                 ) : null}
                 {people.map((m) => (
                   <SelectItem key={m.user_id} value={m.user_id}>

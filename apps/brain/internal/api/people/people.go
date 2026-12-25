@@ -130,6 +130,8 @@ func (h *handler) list(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	learned := map[uuid.UUID]db.KnownOfTeamPeopleRow{}
+	// What is known of someone is a memory, and takes reading those as well.
+	mayKnow := params.Chats && api.Can(r, h.logger, h.authz, u, teamID, memory.ReadAction)
 	if params.Chats {
 		if learned, err = h.learned(r.Context(), teamID, shown); err != nil {
 			api.Fail(w, h.logger, u, "failed to read what is known of people", err)
@@ -142,7 +144,10 @@ func (h *handler) list(w http.ResponseWriter, r *http.Request) {
 		func(row db.ListTeamPeopleRow) person {
 			p := personOf(row, accounts[row.ID])
 			if k, ok := learned[row.ID]; ok {
-				p.PersonID, p.Bot, p.Known = &k.PersonID, k.IsBot, &known{Total: k.Total, Latest: k.Latest}
+				p.PersonID, p.Bot = &k.PersonID, k.IsBot
+				if mayKnow {
+					p.Known = &known{Total: k.Total, Latest: k.Latest}
+				}
 			}
 			return p
 		},

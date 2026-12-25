@@ -81,11 +81,11 @@ it finds the shared token already in your shell. Anywhere else, `oa login`.
 | `oa schedules delete <team> <schedule>` | Delete it; its conversation and runs are kept |
 | `oa schedules places <team>`   | Where a schedule or watcher of yours may answer, each with the `--target` to pass, or why it cannot be picked; `--search`, `--kind` |
 | `oa schedules settings show\|set <team>` | The team's limits and whether agents may propose schedules: `--agents-may-schedule`, `--no-agents-may-schedule`, `--tz`, `--min-interval` (5m to 7d), `--per-member` (1 to 100), `--per-team` (1 to 1000, no fewer than per member), `--fires-per-hour` (1 to 1000) (`team:settings`) |
-| `oa memory list <team>`        | The team's memories; `--agent`, `--conversation`, `--about` (someone in the team's chats, by name or id: each line with the chat it is used in and whose word it is) or `--mine` for another owner's, `--dropped` for the dropped and replaced ones too (not with `--mine`: yours are deleted, never kept), `--query` to search, `--limit` and `--cursor` to page. Each is cut to a line; `-o json` shows it whole |
+| `oa memory list <team>`        | The team's memories; `--agent`, `--conversation`, `--about` (someone in the team's chats, by name or id: each line with the chat it is used in and whose word it is) or `--mine` for another owner's, `--about-me` for what agents know of you in the team's chats, which takes no permission, `--dropped` for the dropped and replaced ones too (not with `--mine`: yours are deleted, never kept), `--query` to search, `--limit` and `--cursor` to page. Each is cut to a line; `-o json` shows it whole |
 | `oa memory add <team> <text>`  | Keep a memory: the team's, or with `--agent`, `--conversation`, `--about` or `--mine`; `--chat` says which chat a line about someone in several is used in; `--always`, not with `--about`, puts it in every prompt it reaches (`--always=false` with `=`: a true or false word of its own beside it is refused, so quote a text that holds one), `--until YYYY-MM-DD` ends it |
 | `oa memory get\|history <team> <memory>` | Show one memory, or every version of it, newest first |
 | `oa memory edit <team> <memory> [text]` | Change its text, `--always=true\|false` (with `=`: `--always false` is refused, since `false` would become the text), `--until` or `--no-until`; the old one is kept as replaced. `--mine` for your own, whose old text is deleted |
-| `oa memory rm <team> <memory>` | Drop it (alias `drop`), kept so `restore` can bring it back; with `--mine`, delete your own |
+| `oa memory rm <team> <memory>` | Drop it (alias `drop`), kept so `restore` can bring it back; with `--mine`, delete your own, or a line known of you (`--about-me` lists them) |
 | `oa memory restore <team> <memory>` | Make a dropped or replaced memory active again |
 | `oa memory forget <team> --mine` | Delete every memory of yours in the team, after you type its name; `--yes` skips asking, and is required with `--non-interactive` |
 | `oa watchers list\|get\|update\|pause\|resume\|delete\|confirm\|take-over <team> …` | As for schedules |
@@ -120,7 +120,7 @@ it finds the shared token already in your shell. Anywhere else, `oa login`.
 | `oa build <team> <ask>`       | Ask the team's [builder](../platform/blueprints.md#the-builder) for agents, servers or skills; it proposes and writes nothing. `--session` answers it |
 | `oa proposals list\|get\|apply <team>` | The builder's proposals; `apply` plans one again as you, shows it and asks |
 | `oa setup skills`             | Install oa's [agent skills](../platform/blueprints.md#building-with-a-coding-agent) for Claude Code, Codex, Cursor, Copilot, Gemini CLI and others; `--project`, `--dir` |
-| `oa people list <team>` (alias `ls`) | List a team's people by name: each one's role, how they came in, their accounts on its channels and when they last spoke; `--channel`, `--kind signin\|channel`, `--query` |
+| `oa people list <team>` (alias `ls`) | List a team's people by name: each one's role, how they came in, their accounts on its channels and when they last spoke. With `session:read_all`, also bots and people in its chats who are not let in, and with `memory:read` the newest line agents know of each; `--channel`, `--kind signin\|channel\|bot`, `--query` |
 | `oa users list [subject]`      | List users, or find one by subject                       |
 
 `list` accepts `ls`, `delete` and `remove` accept `rm`, and `mcp-servers` accepts `mcp`. `oa memory rm` is a verb of its own, which drops, with `drop` as its alias.

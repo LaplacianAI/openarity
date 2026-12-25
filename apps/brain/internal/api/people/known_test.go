@@ -141,6 +141,11 @@ func TestPeopleInChatsTakeReadingEveryConversation(t *testing.T) {
 	if _, got := w.everyone(t, false, ""); strings.Join(got, " ") != "Raj" {
 		t.Errorf("people are %v, want Raj", got)
 	}
+	// What is known of someone is a memory, so it takes reading those too.
+	rec = w.getLacking(t, "memory:read", "/teams/{id}/people", "")
+	if body := rec.Body.String(); rec.Code != http.StatusOK || strings.Contains(body, "payouts") || !strings.Contains(body, "Tom") || !strings.Contains(body, `"known":null`) {
+		t.Errorf("without memory:read GET = %d %s, want everyone, with nothing known", rec.Code, body)
+	}
 	if rec := w.getPath(t, false, "/teams/{id}/people", "kind=bot"); rec.Code != http.StatusForbidden {
 		t.Errorf("the bots = %d, want 403", rec.Code)
 	}

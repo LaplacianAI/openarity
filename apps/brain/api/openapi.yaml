@@ -1574,7 +1574,8 @@ paths:
         listed, once for each account: not let in, so with no `user_id` and no
         `role`, and with `sender_ref` null, as it can be the phone number of
         someone who never wrote. Each entry then has `person_id`, `bot` and
-        `known`, what agents know of them. Without it only the members are
+        `known`, what agents know of them, which takes `memory:read` as well.
+        Without `session:read_all` only the members are
         listed, those three are null, false and null, and `kind=bot` is
         refused.
       parameters:
@@ -8395,7 +8396,7 @@ components:
     PersonKnown:
       type: object
       nullable: true
-      description: What agents know of someone, across the team's chats; null for one in no chat, or without `session:read_all`.
+      description: What agents know of someone, across the team's chats; null for one in no chat, or without `session:read_all` and `memory:read`.
       required: [total, latest]
       properties:
         total:

@@ -320,8 +320,20 @@ const letIn = {
       ? {
           body: {
             items: [
-              { sender_ref: "U09XYZ", user_id: "u-bala", created_at: ago(2 * HOUR) },
-              { sender_ref: "U08OLD", user_id: "u-gone", created_at: ago(9 * HOUR) },
+              {
+                sender_ref: "U09XYZ",
+                user_id: "u-bala",
+                email: "bala@team.test",
+                subject: "bala-1",
+                created_at: ago(2 * HOUR),
+              },
+              {
+                sender_ref: "U08OLD",
+                user_id: "u-gone",
+                subject: "gone-1",
+                role: "",
+                created_at: ago(9 * HOUR),
+              },
             ],
           },
         }
@@ -339,9 +351,10 @@ it("opens on who is let in when the URL says so, channel by channel", async () =
   const sales = await screen.findByRole("region", { name: "sales" });
   const bala = (await within(sales).findByText("U09XYZ")).closest("tr") as HTMLElement;
   expect(await within(bala).findByText("bala@team.test")).toBeInTheDocument();
-  // Someone bound to a person since removed from the team says so.
+  // Someone bound to a person since removed from the team is still named, and said to be out.
   const old = within(sales).getByText("U08OLD").closest("tr") as HTMLElement;
-  expect(within(old).getByText("Someone no longer in the team")).toBeInTheDocument();
+  expect(within(old).getByText("gone-1")).toBeInTheDocument();
+  expect(within(old).getByText("not in the team")).toBeInTheDocument();
   const ops = screen.getByRole("region", { name: "ops" });
   expect(
     await within(ops).findByText("No one has been let in on this channel."),
@@ -364,6 +377,7 @@ it.each([
             user_id: "u-bala",
             name: "Priya Nair",
             channel_user: channelUser,
+            ...(channelUser ? {} : { email: "bala@team.test", subject: "bala-1" }),
             created_at: ago(HOUR),
           },
         ],
@@ -381,9 +395,8 @@ it.each([
   expect(within(dialog).getByRole("combobox", { name: "Speaks as" })).toHaveTextContent(shown);
 });
 
-// The members are read a page at a time, so one may be missing from what is
-// known: their name alone could be anyone's.
-it("says when a member's account is not at hand", async () => {
+// A name alone could be anyone's: with no email, the sign-in id stands beside it.
+it("says whose account a sender speaks as when it has no email", async () => {
   brain({
     ...team(["channel:read", "sender:approve"]),
     ...queue,
@@ -391,14 +404,20 @@ it("says when a member's account is not at hand", async () => {
     "GET /teams/{id}/channels/{cid}/senders": {
       body: {
         items: [
-          { sender_ref: "U09XYZ", user_id: "u-far", name: "Priya Nair", created_at: ago(HOUR) },
+          {
+            sender_ref: "U09XYZ",
+            user_id: "u-far",
+            name: "Priya Nair",
+            subject: "7f3a",
+            created_at: ago(HOUR),
+          },
         ],
       },
     },
   });
   at("/ui/approvals?show=let-in");
   const sales = await screen.findByRole("region", { name: "sales" });
-  expect(await within(sales).findByText("Priya Nair (account not shown)")).toBeInTheDocument();
+  expect(await within(sales).findByText("Priya Nair (7f3a)")).toBeInTheDocument();
 });
 
 it("keeps the chosen list in the URL", async () => {
@@ -844,14 +863,13 @@ it("says a failed refresh above no channels, under Let in", async () => {
 describe("the team's members, unread", () => {
   const down = { "GET /teams/{id}/members": { status: 500, text: "the directory is down" } };
 
-  // Who is let in as someone unnamed is not known; nobody is called gone.
-  it("calls whom each sender speaks as not known, under Let in", async () => {
+  // The list says whose account each sender speaks as, so it needs no members read.
+  it("still says whom each sender speaks as, under Let in", async () => {
     brain({ ...team(["channel:read"]), ...queue, ...letIn, ...down });
     at("/ui/approvals?show=let-in");
     const sales = await screen.findByRole("region", { name: "sales" });
     const bala = (await within(sales).findByText("U09XYZ")).closest("tr") as HTMLElement;
-    expect(within(bala).getByText("Not known")).toBeInTheDocument();
-    expect(within(sales).queryByText("Someone no longer in the team")).toBeNull();
+    expect(within(bala).getByText("bala@team.test")).toBeInTheDocument();
   });
 
   // The picker can only offer someone new: the page says why there is no one else.
@@ -876,7 +894,7 @@ describe("the team's members, unread", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Edit U09XYZ" }));
     const dialog = await screen.findByRole("dialog", { name: "Edit U09XYZ on sales" });
     const choice = within(dialog).getByRole("combobox", { name: "Speaks as" });
-    expect(choice).toHaveTextContent("Not known");
+    expect(choice).toHaveTextContent("bala@team.test");
     expect(choice).toBeDisabled();
     expect(choice).toHaveAccessibleDescription(
       "The team's members couldn't be read, so they can't be moved to someone else here.",
@@ -892,9 +910,7 @@ it("names in Edit whom a sender speaks as when they have left the team", async (
   at("/ui/approvals?show=let-in");
   await userEvent.click(await screen.findByRole("button", { name: "Edit U08OLD" }));
   const dialog = await screen.findByRole("dialog", { name: "Edit U08OLD on sales" });
-  expect(within(dialog).getByRole("combobox", { name: "Speaks as" })).toHaveTextContent(
-    "Someone no longer in the team",
-  );
+  expect(within(dialog).getByRole("combobox", { name: "Speaks as" })).toHaveTextContent("gone-1");
 });
 
 // Opened while the members are still read: whom they speak as can't be

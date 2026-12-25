@@ -426,10 +426,13 @@ func TestWhatIsKnownOfYouIsYoursToSeeAndDelete(t *testing.T) {
 	var channel, theirs, wrote uuid.UUID
 	w.scan(t, &channel, `SELECT id FROM channels WHERE team_id = $1 AND provider = 'slack'`, w.team)
 	me, tom := w.joins(t, channel, "C1", "U1", "Raj"), w.joins(t, channel, "C1", "U2", "Tom")
-	w.scan(t, &wrote, `INSERT INTO channel_senders (channel_id, sender_ref, user_id) VALUES ($1, 'U1', $2) RETURNING user_id`, channel, w.other)
+	w.scan(t, &wrote, `INSERT INTO channel_senders (channel_id, sender_ref, user_id) VALUES ($1, 'U1', $2), ($1, 'U2', $3) RETURNING user_id`, channel, w.other, w.person)
+	var run uuid.UUID
+	w.scan(t, &run, `INSERT INTO runs (id, team_id, session_id, root_run_id, agent_id, agent_name, input)
+		SELECT i, $1, $2, i, $3, 'scout', 'x' FROM gen_random_uuid() i RETURNING id`, w.team, w.group, w.agent)
 	line := func(person uuid.UUID, text, status string, replaces *uuid.UUID) (id uuid.UUID) {
-		w.scan(t, &id, `INSERT INTO memories (team_id, scope, person_id, text, source, status, replaces, created_by, created_at)
-			VALUES ($1, 'about', $2, $3, 'run', $4, $5, $6, now() - make_interval(secs => 100 - length($3))) RETURNING id`, w.team, person, text, status, replaces, w.person)
+		w.scan(t, &id, `INSERT INTO memories (team_id, scope, person_id, text, source, status, replaces, created_by, from_run_id, created_at)
+			VALUES ($1, 'about', $2, $3, 'run', $4, $5, $6, $7, now() - make_interval(secs => 100 - length($3))) RETURNING id`, w.team, person, text, status, replaces, w.person, run)
 		return id
 	}
 	old := line(me, "approved payouts", memory.Replaced, nil)
@@ -444,7 +447,7 @@ func TestWhatIsKnownOfYouIsYoursToSeeAndDelete(t *testing.T) {
 		want(t, rec, http.StatusOK, "")
 		var out []string
 		for _, m := range decode[api.Page[view]](t, rec).Items {
-			if out = append(out, m.Text); m.Scope == "about" && (m.About == nil || m.About.LearnedIn != nil) {
+			if out = append(out, m.Text); m.Scope == "about" && (m.About == nil || m.About.LearnedBy == nil || m.About.LearnedIn != nil) {
 				t.Errorf("%q says %+v, want where it is known, and no conversation to open", m.Text, m.About)
 			}
 		}
@@ -459,8 +462,8 @@ func TestWhatIsKnownOfYouIsYoursToSeeAndDelete(t *testing.T) {
 		}
 	}
 	want(t, w.serve(t, w.other, "GET", "/me/memories?scope=team", nil), http.StatusBadRequest, "scope is")
-	if got := decode[api.Page[view]](t, w.serve(t, w.person, "GET", "/me/memories?scope=about", nil)); len(got.Items) != 0 {
-		t.Errorf("someone nothing is known of sees %+v", got.Items)
+	if got := decode[api.Page[view]](t, w.serve(t, w.person, "GET", "/me/memories?scope=about", nil)); len(got.Items) != 1 || got.Items[0].ID != theirs {
+		t.Errorf("Tom sees %+v, want the line known of them alone", got.Items)
 	}
 
 	for _, id := range []uuid.UUID{theirs, dropped, old, uuid.New()} {

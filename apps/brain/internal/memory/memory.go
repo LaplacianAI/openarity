@@ -55,6 +55,9 @@ const (
 // none, so keeps no memory of their own.
 const WriteAction = "memory:write"
 
+// ReadAction is the permission reading any of them takes, but one's own.
+const ReadAction = "memory:read"
+
 // MayNotKeep is why someone without WriteAction keeps no memory of their own
 // when an agent asks for one.
 const MayNotKeep = "this person may not keep memories of their own (" + WriteAction + ")"

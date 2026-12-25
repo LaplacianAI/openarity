@@ -5175,7 +5175,7 @@ type Person struct {
 	// Email Null for one who has none, as people a channel let in mostly are
 	Email *string `json:"email,omitempty" yaml:"email,omitempty"`
 
-	// Known What agents know of someone, across the team's chats; null for one in no chat, or without `session:read_all`.
+	// Known What agents know of someone, across the team's chats; null for one in no chat, or without `session:read_all` and `memory:read`.
 	Known *PersonKnown `json:"known,omitempty" yaml:"known,omitempty"`
 
 	// LastSpokeAt When they last said something on one of the team's channels, or on the `channel` asked about; null when they have not. A tap or a vote is no saying. To the hour for someone not let in
@@ -5207,7 +5207,7 @@ type PersonAccount struct {
 	SenderRef *string `json:"sender_ref,omitempty" yaml:"sender_ref,omitempty"`
 }
 
-// PersonKnown What agents know of someone, across the team's chats; null for one in no chat, or without `session:read_all`.
+// PersonKnown What agents know of someone, across the team's chats; null for one in no chat, or without `session:read_all` and `memory:read`.
 type PersonKnown struct {
 	// Latest The newest of them; empty for none
 	Latest string `json:"latest" yaml:"latest"`
@@ -10036,7 +10036,8 @@ type ClientInterface interface {
 	// listed, once for each account: not let in, so with no `user_id` and no
 	// `role`, and with `sender_ref` null, as it can be the phone number of
 	// someone who never wrote. Each entry then has `person_id`, `bot` and
-	// `known`, what agents know of them. Without it only the members are
+	// `known`, what agents know of them, which takes `memory:read` as well.
+	// Without `session:read_all` only the members are
 	// listed, those three are null, false and null, and `kind=bot` is
 	// refused.
 	//
@@ -14611,7 +14612,8 @@ func (c *Client) RestoreMemory(ctx context.Context, id TeamID, memoryID openapi_
 // listed, once for each account: not let in, so with no `user_id` and no
 // `role`, and with `sender_ref` null, as it can be the phone number of
 // someone who never wrote. Each entry then has `person_id`, `bot` and
-// `known`, what agents know of them. Without it only the members are
+// `known`, what agents know of them, which takes `memory:read` as well.
+// Without `session:read_all` only the members are
 // listed, those three are null, false and null, and `kind=bot` is
 // refused.
 //
@@ -27426,7 +27428,8 @@ type ClientWithResponsesInterface interface {
 	// listed, once for each account: not let in, so with no `user_id` and no
 	// `role`, and with `sender_ref` null, as it can be the phone number of
 	// someone who never wrote. Each entry then has `person_id`, `bot` and
-	// `known`, what agents know of them. Without it only the members are
+	// `known`, what agents know of them, which takes `memory:read` as well.
+	// Without `session:read_all` only the members are
 	// listed, those three are null, false and null, and `kind=bot` is
 	// refused.
 	//
@@ -39091,7 +39094,8 @@ func (c *ClientWithResponses) RestoreMemoryWithResponse(ctx context.Context, id 
 // listed, once for each account: not let in, so with no `user_id` and no
 // `role`, and with `sender_ref` null, as it can be the phone number of
 // someone who never wrote. Each entry then has `person_id`, `bot` and
-// `known`, what agents know of them. Without it only the members are
+// `known`, what agents know of them, which takes `memory:read` as well.
+// Without `session:read_all` only the members are
 // listed, those three are null, false and null, and `kind=bot` is
 // refused.
 //

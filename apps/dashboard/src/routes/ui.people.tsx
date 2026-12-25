@@ -1,14 +1,23 @@
 /**
  * The team's people: who waits to be let in, then everyone, each with their
- * accounts on the team's channels and when they last spoke on one.
+ * accounts on the team's channels and when they last spoke on one. For a
+ * reader of every conversation, also who else is in the team's chats, and what
+ * agents know of each.
  */
 import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
+import { useState } from "react";
 
 import { listPeople } from "@/api";
 import { peopleKey, useTeamChannels } from "@/api/channels";
 import { nextCursorOf } from "@/api/client";
-import { CHANNEL_READ, usePermissions } from "@/api/permissions";
+import {
+  CHANNEL_READ,
+  MEMORY_READ,
+  MEMORY_WRITE,
+  READ_ALL,
+  usePermissions,
+} from "@/api/permissions";
 import { useCurrentTeam } from "@/api/session";
 import type { PeopleFilter, Person, PersonKind } from "@/api/types";
 import { ChannelChip } from "@/components/channels/channel-chip";
@@ -35,6 +44,7 @@ import {
 } from "@/components/ui/table";
 import { EmptyState, LoadMore, Mono, PageHeader } from "@/components/ui-bits";
 import { WaitingQueue } from "@/components/waiting-queue";
+import { WhatAgentsKnow, type Whom } from "@/components/what-agents-know";
 import { onlyMembers } from "@/lib/channels";
 import { NEVER_SPOKE, type PeopleSearch, peopleSearch } from "@/lib/people";
 import { count } from "@/lib/runs";
@@ -58,10 +68,10 @@ function People() {
     <div className="space-y-5">
       <PageHeader
         title="People"
-        description="Everyone in the team: those who sign in, and those a channel let in. A person's accounts are who they are on the team's channels; every bot of the team answers them, and may write to them."
+        description="Everyone in the team, those who sign in and those a channel let in, and whoever else is in its chats. A person's accounts are who they are on the team's channels. Agents learn what each does from what is said in a chat, and use it in that chat alone."
       />
       {teamId ? (
-        <PeopleBody teamId={teamId} />
+        <PeopleBody key={teamId} teamId={teamId} />
       ) : (
         <EmptyState title="No team" body="Join or create a team to see its people." />
       )}
@@ -71,6 +81,7 @@ function People() {
 
 /** The team's queue and its people, once the permissions say they may be read. */
 function PeopleBody({ teamId }: { teamId: string }) {
+  const [whom, setWhom] = useState<Whom | null>(null);
   const perms = usePermissions(teamId);
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
@@ -83,7 +94,19 @@ function PeopleBody({ teamId }: { teamId: string }) {
   return (
     <div className="space-y-8">
       <WaitingQueue teamId={teamId} canApprove={perms.can(APPROVE)} />
-      <Everyone teamId={teamId} search={search} onSearch={set} />
+      <Everyone
+        teamId={teamId}
+        search={search}
+        onSearch={set}
+        inChats={perms.can(READ_ALL)}
+        onKnown={perms.can(READ_ALL) && perms.can(MEMORY_READ) ? setWhom : null}
+      />
+      <WhatAgentsKnow
+        teamId={teamId}
+        whom={whom}
+        canWrite={perms.can(MEMORY_WRITE)}
+        onClose={() => setWhom(null)}
+      />
     </div>
   );
 }
@@ -92,10 +115,16 @@ function Everyone({
   teamId,
   search,
   onSearch,
+  inChats,
+  onKnown,
 }: {
   teamId: string;
   search: PeopleSearch;
   onSearch: (next: PeopleSearch) => void;
+  /** Whether the reader is told who else is in the team's chats. */
+  inChats: boolean;
+  /** Opens what agents know of someone; null for a reader who is not told. */
+  onKnown: ((w: Whom) => void) | null;
 }) {
   const filter: PeopleFilter = { q: search.q, kind: search.kind, channel: search.channel };
   const people = useInfiniteQuery({
@@ -117,7 +146,7 @@ function Everyone({
       <h2 id="everyone" className="text-base font-medium">
         Everyone
       </h2>
-      <Filters teamId={teamId} search={search} onSearch={onSearch} />
+      <Filters teamId={teamId} search={search} onSearch={onSearch} bots={inChats} />
       <Settled query={people} what="the team's people" loading="Loading the team's people">
         {(data) => {
           const all = data.pages.flatMap((p) => p.items);
@@ -125,7 +154,7 @@ function Everyone({
             return filtered ? (
               <EmptyState
                 title="Nobody matches"
-                body="No one in the team has that name or email, comes in that way, or has an account on that channel."
+                body="No one here has that name or email, comes in that way, or is on that channel."
                 action={
                   <Button size="sm" variant="outline" onClick={clear}>
                     Show everyone
@@ -153,12 +182,18 @@ function Everyone({
                       <TableHead>Person</TableHead>
                       <TableHead>Role</TableHead>
                       <TableHead>Accounts</TableHead>
+                      {onKnown ? <TableHead>What agents know</TableHead> : null}
                       <TableHead>{spokeLabel}</TableHead>
                     </tr>
                   </TableHeader>
                   <TableBody>
                     {all.map((p) => (
-                      <PersonRow key={p.user_id} person={p} spokeLabel={spokeLabel} />
+                      <PersonRow
+                        key={p.user_id ?? p.person_id}
+                        person={p}
+                        spokeLabel={spokeLabel}
+                        onKnown={onKnown}
+                      />
                     ))}
                   </TableBody>
                 </Table>
@@ -182,15 +217,26 @@ function Everyone({
   );
 }
 
-function PersonRow({ person: p, spokeLabel }: { person: Person; spokeLabel: string }) {
+function PersonRow({
+  person: p,
+  spokeLabel,
+  onKnown,
+}: {
+  person: Person;
+  spokeLabel: string;
+  onKnown: ((w: Whom) => void) | null;
+}) {
   return (
     <TableRow>
       <TableCell className="md:max-w-0 md:w-1/4 stacked:w-auto stacked:max-w-none">
-        <span className="block truncate font-medium">{p.name || "No name"}</span>
+        <span className="flex items-center gap-1.5">
+          <span className="truncate font-medium">{p.name || "No name"}</span>
+          {p.bot ? <BotMark /> : null}
+        </span>
         <span className="block truncate text-xs text-muted-foreground">{underName(p)}</span>
       </TableCell>
       <TableCell label="Role" className="whitespace-nowrap">
-        {p.role}
+        {p.role ?? <span className="text-muted-foreground">none</span>}
       </TableCell>
       <TableCell label="Accounts">
         {p.accounts.length === 0 ? (
@@ -200,13 +246,18 @@ function PersonRow({ person: p, spokeLabel }: { person: Person; spokeLabel: stri
             {p.accounts.map((a) => (
               <li key={`${a.channel_id}:${a.sender_ref}`} className="max-w-full">
                 <ChannelChip id={a.channel_id} name={a.channel_name} provider={a.provider}>
-                  <Mono className="truncate">{a.sender_ref}</Mono>
+                  {a.sender_ref ? <Mono className="truncate">{a.sender_ref}</Mono> : null}
                 </ChannelChip>
               </li>
             ))}
           </ul>
         )}
       </TableCell>
+      {onKnown ? (
+        <TableCell label="What agents know" className="md:max-w-0 md:w-1/3 stacked:max-w-none">
+          <KnownOf person={p} onOpen={onKnown} />
+        </TableCell>
+      ) : null}
       <TableCell label={spokeLabel} className="whitespace-nowrap text-muted-foreground">
         {p.last_spoke_at ? <Time iso={p.last_spoke_at} /> : NEVER_SPOKE}
       </TableCell>
@@ -214,11 +265,56 @@ function PersonRow({ person: p, spokeLabel }: { person: Person; spokeLabel: stri
   );
 }
 
-/** The line under a person's name: their email when it is not the name shown, else how they came in. */
+/**
+ * The line under a person's name: their email when it is not the name shown,
+ * else how they came in. A name with no email is its owner's to choose, so
+ * their sign-in id stands under it.
+ */
 function underName(p: Person): string | null {
-  if (p.email && p.email !== p.name) return p.email;
-  if (p.channel_user) return "Let in from a channel";
-  return null;
+  if (!p.user_id) return "Not let in";
+  if (p.email) return p.email === p.name ? null : p.email;
+  return p.channel_user ? "Let in from a channel" : (p.subject ?? null);
+}
+
+/** Another company's bot, told from a person of the same name. */
+function BotMark() {
+  return (
+    <span className="shrink-0 rounded-sm border border-border-strong px-1 text-xs leading-4 text-muted-foreground">
+      bot
+    </span>
+  );
+}
+
+/** The newest line agents know of someone, which opens them all. */
+function KnownOf({ person: p, onOpen }: { person: Person; onOpen: (w: Whom) => void }) {
+  if (!p.known || !p.person_id) {
+    return <span className="text-xs text-muted-foreground">In no chat</span>;
+  }
+  const { total, latest } = p.known;
+  const personId = p.person_id;
+  return (
+    <div className="min-w-0 stacked:text-right">
+      <button
+        type="button"
+        aria-label={`What agents know about ${p.name || "someone with no name"}: ${total > 0 ? latest : "nothing yet"}`}
+        onClick={() => onOpen({ personId, name: p.name || "someone with no name" })}
+        // The line is thin: on a touch screen the press reaches past it.
+        className="group relative rounded-sm text-left focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none pointer-coarse:after:absolute pointer-coarse:after:-inset-3 stacked:text-right"
+      >
+        <span
+          className={cn(
+            "line-clamp-2 break-words underline decoration-border-strong underline-offset-4 transition-colors duration-150 group-hover:decoration-current",
+            total === 0 && "text-muted-foreground",
+          )}
+        >
+          {total > 0 ? latest : "Nothing yet"}
+        </span>
+      </button>
+      {total > 1 ? (
+        <span className="block text-xs text-muted-foreground">and {total - 1} more</span>
+      ) : null}
+    </div>
+  );
 }
 
 /** Search by name or email, how someone came in, and a channel they have an account on. */
@@ -226,10 +322,13 @@ function Filters({
   teamId,
   search,
   onSearch,
+  bots,
 }: {
   teamId: string;
   search: PeopleSearch;
   onSearch: (next: PeopleSearch) => void;
+  /** Whether the reader is told which bots are in the team's chats. */
+  bots: boolean;
 }) {
   const channels = useTeamChannels(teamId);
   // The dashboard's channel has no accounts: whoever writes there signs in.
@@ -238,6 +337,7 @@ function Filters({
     { label: "Everyone", kind: undefined },
     { label: "Sign in", kind: "signin" },
     { label: "From a channel", kind: "channel" },
+    ...(bots ? [{ label: "Bots", kind: "bot" as const }] : []),
   ];
 
   return (
