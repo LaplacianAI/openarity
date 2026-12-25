@@ -170,6 +170,7 @@ func TestWhatCallsNobodyGoesToWhomTheyTalkWith(t *testing.T) {
 	}
 	f.had, f.with = map[uuid.UUID]uuid.UUID{m.ID: *coder.AgentID}, *helper.AgentID
 	say(`{"key":"k-1","text":"to staging"}`, "coder, who had it", coder.ID)
+	say(`{"key":"k-1","text":"to staging","with":"`+helper.ID.String()+`"}`, "coder, who had it, whoever is named now", coder.ID)
 	say(`{"key":"k-2","text":"thanks"}`, "helper", helper.ID)
 	// The app knows whose question they said it to.
 	say(`{"key":"k-6","text":"make it Saturday","with":"`+coder.ID.String()+`"}`, "coder, whose question it was", coder.ID)

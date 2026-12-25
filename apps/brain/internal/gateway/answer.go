@@ -75,7 +75,7 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 		}
 		// "stop" to a bot of a chat whose chain is at work stops the chain,
 		// from someone who may start runs; with no chain it is a message.
-		if stop = !m.Notice && isStop(m.Text, ch.TriggerWord, m.Called); stop {
+		if stop = saysStop(ch, m); stop {
 			switch chain, err := toStop(ctx, c); {
 			case err != nil && !errors.Is(err, pgx.ErrNoRows):
 				return outcome{}, err
@@ -577,6 +577,12 @@ func typedAnswer(ctx context.Context, c chat, addressed bool) (outcome, bool, er
 		}
 	}
 	return out, true, nil
+}
+
+// saysStop is whether somebody says "stop" with a message. A notice is nobody's
+// words.
+func saysStop(ch Channel, m Delivery) bool {
+	return !m.Notice && isStop(m.Text, ch.TriggerWord, m.Called)
 }
 
 // isStop is whether a message says "stop" and nothing else, past the mentions

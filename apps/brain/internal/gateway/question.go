@@ -78,7 +78,9 @@ func answerQuestion(ctx context.Context, q Queries, ch Channel, s db.Session, m 
 		return outcome{}, false, fmt.Errorf("lock the session of run %s: %w", asked.RootRunID, err)
 	}
 	// A helper that asks works no computer, and is told nothing of one. The run it
-	// works for hears of it from the computer, at its next look.
+	// works for hears at its next look that the leave was taken back. That an answer
+	// came from another computer nobody hears: it is to the helper's question, and
+	// about no screen.
 	screen, err := aboutScreen(ctx, q, asked.RunID, m)
 	if err != nil {
 		return outcome{}, false, err

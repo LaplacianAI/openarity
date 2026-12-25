@@ -295,6 +295,17 @@ answer with nothing left but such waits is over, and what comes of the yes is
 told by the agent the work is for. What a person says next answers a question an
 agent asked them, and the stream follows that agent on.
 
+Its first event is a `custom` one named `delivered`, which says in `to` which
+agents have the words, each with its run. `answers` there is that they answer what
+that run asked, so it has them. Any others it still has to read, and
+`message_consumed` says when it did.
+
+An app may say two more things with the words. `with` is the bot whose question on
+the computer they were said to: "make it Saturday" calls nobody, and two agents may
+be at work there. `notice` is that nobody says them: the app tells the bot in
+`bot_id` something it cannot know, such as that its last step was not done. The
+agent reads it, or begins with it, and it answers, stops and gives up nothing.
+
 A name and "stop", and nothing else, is for what that agent is at work on. The
 chain of hand-overs it is in stops, and an agent at work alone reads the word.
 With nothing of its own at work it stops the chain at work in the chat, and with

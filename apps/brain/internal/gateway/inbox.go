@@ -552,7 +552,7 @@ func claimRepeat(ctx context.Context, c chat) (message uuid.UUID, why string, er
 		if again, err := stopAgain(ctx, c, stored.ID); err != nil || !again {
 			return uuid.Nil, "", err
 		}
-	case len(m.Called) > 0 && isStop(m.Text, ch.TriggerWord, m.Called):
+	case len(m.Called) > 0 && saysStop(ch, m):
 		switch _, err := atWorkWhenSaid(ctx, c, stored.ID); {
 		case errors.Is(err, pgx.ErrNoRows):
 			return uuid.Nil, nothingToStop, nil
@@ -571,7 +571,7 @@ func claimRepeat(ctx context.Context, c chat) (message uuid.UUID, why string, er
 // to stop (follow), so a brain that ends between the two leaves it to the
 // platform, or the app, that sends it again.
 func stopAgain(ctx context.Context, c chat, message uuid.UUID) (bool, error) {
-	if !isStop(c.m.Text, c.ch.TriggerWord, c.m.Called) {
+	if !saysStop(c.ch, c.m) {
 		return false, nil
 	}
 	_, err := chainAtWork(ctx, c, &message)

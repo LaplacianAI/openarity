@@ -600,6 +600,38 @@ func TestANoticeIsNobodysWords(t *testing.T) {
 	}
 }
 
+// A notice that is sent again is read once, whatever it says. One that was read is
+// noted as a "stop" is that was taken, and is none.
+func TestANoticeIsReadOnce(t *testing.T) {
+	t.Parallel()
+
+	a, bot := newAnswering(), uuid.New()
+	a.ch.BotID, a.store.botAgent = &bot, map[uuid.UUID]uuid.UUID{bot: *a.ch.AgentID}
+	deliver := func(d Delivery) {
+		t.Helper()
+		if _, err := a.inbox.DeliverOne(t.Context(), a.ch, d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	deliver(delivery("m-1", "answer the mail"))
+	run := a.store.created[0]
+	a.store.chains = map[uuid.UUID]db.Chain{run.SessionID: {ID: run.ID, SessionID: run.SessionID}}
+	d := delivery("m-2", "stop")
+	d.Notice = true
+	deliver(d)
+	stored, err := a.store.GetStoredMessage(t.Context(), db.GetStoredMessageParams{ChannelID: a.ch.ID, ExternalID: "m-2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.store.RecordTaken(t.Context(), db.RecordTakenParams{MessageID: stored.ID, SessionID: run.SessionID, AgentID: a.ch.AgentID, RunID: run.ID}); err != nil {
+		t.Fatal(err)
+	}
+	deliver(d)
+	if told := a.store.steers[run.ID]; len(told) != 1 {
+		t.Errorf("the run reads %q, want it once", told)
+	}
+}
+
 // What answers a run's question is told as an answer, so that nobody takes it for
 // words that interrupt the run. It says what changed on the run's computer as any
 // words to a run at work do, and nothing to one that works none.

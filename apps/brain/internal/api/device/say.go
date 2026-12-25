@@ -162,15 +162,16 @@ func (h *handler) called(w http.ResponseWriter, r *http.Request, s speaker, req 
 	if req.BotID != nil {
 		wanted = slices.DeleteFunc(rows, func(b db.ListDeviceBotsRow) bool { return b.Bot.ID != *req.BotID })
 	} else {
-		with, err := h.talksWith(r.Context(), s, before)
+		var said *uuid.UUID
+		for _, b := range rows {
+			if req.With != nil && b.Bot.ID == *req.With {
+				said = b.Bot.AgentID
+			}
+		}
+		with, err := h.talksWith(r.Context(), s, before, said)
 		if err != nil {
 			h.fail(w, r, "failed to read whom a person talks with on a device", err)
 			return nil, false
-		}
-		for _, b := range rows {
-			if req.With != nil && b.Bot.ID == *req.With {
-				with = b.Bot.AgentID
-			}
 		}
 		wanted = gateway.SpokenTo(rows, req.Text, with)
 	}
@@ -190,12 +191,16 @@ func (h *handler) called(w http.ResponseWriter, r *http.Request, s speaker, req 
 	return out, true
 }
 
-// talksWith is the agent a person is talking with, nil for none. Words said
-// before went to someone then, and whom they talk with by now does not matter:
-// it would hear them as something new.
-func (h *handler) talksWith(ctx context.Context, s speaker, before uuid.UUID) (*uuid.UUID, error) {
+// talksWith is the agent that words which call nobody are for, nil for none: with,
+// where the app says so, else whom their person is talking with. Words said before
+// went to someone then, and by now neither matters: it would hear them as
+// something new.
+func (h *handler) talksWith(ctx context.Context, s speaker, before uuid.UUID, with *uuid.UUID) (*uuid.UUID, error) {
 	agent, err := h.store.DeviceMessageAsked(ctx, before)
 	if errors.Is(err, pgx.ErrNoRows) { // it asked nobody, or was never said
+		if with != nil {
+			return with, nil
+		}
 		var chat db.DeviceChatRow
 		if chat, err = h.store.DeviceChat(ctx, db.DeviceChatParams{ChannelID: s.Device.ChannelID, UserID: s.Device.UserID}); err == nil {
 			agent, err = h.store.DeviceTalksWith(ctx, chat.ID)
