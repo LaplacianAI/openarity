@@ -1,0 +1,52 @@
+package act
+
+import (
+	"context"
+
+	"github.com/LaplacianAI/openarity/apps/device/internal/screen"
+)
+
+// Person is who the work is for, reached through what they see and hear.
+type Person interface {
+	// MayUse is whether they let the agent work in an app: its words then go to
+	// their team's agents. They are asked once for each app. One that is not
+	// open yet is known by its name alone.
+	MayUse(ctx context.Context, app App) (bool, error)
+	// Ask puts a question and waits for what they say to it. changed brings the
+	// question anew when what it is about changes while they think.
+	Ask(ctx context.Context, q Question, changed <-chan Question) (Answer, error)
+	// Did tells them what was just done.
+	Did(what string)
+}
+
+// Question is what the person is asked before something is done.
+type Question struct {
+	Text string // "“Friday works.” Send it to Dana?"
+	Yes  string // what a yes does, as a button says it: "Send"
+	// Item is what would be pressed, to show where it is. It may be none.
+	Item screen.Item
+	// Holds is all the text that would go along, To everyone who gets it, Files
+	// the files that the window shows with it, and Set how it is set, where it
+	// tells: "Everyone in the company: on". Text has as much of them as fits a
+	// sentence, so whoever puts the question shows these beside it.
+	Holds, To  string
+	Files, Set []string
+
+	about string // all that a yes to it is given to
+}
+
+// Answer is what the person said to a question.
+type Answer struct {
+	Yes bool
+	// Said is something other than a yes or a no: a change, or another wish.
+	Said string
+	// Of is the question as it stood when they began to answer. They can only
+	// have meant what they saw by then.
+	Of Question
+}
+
+// Judge is asked about a button no rule knows: whether pressing it sends,
+// deletes or pays. It can only add a question, never take one away.
+type Judge interface {
+	Risky(ctx context.Context, app App, button string) (bool, error)
+}

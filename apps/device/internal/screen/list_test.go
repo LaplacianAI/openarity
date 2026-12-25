@@ -312,3 +312,22 @@ func TestADocumentShowsItsEnd(t *testing.T) {
 		t.Errorf("got %q, want the end of it, with its lines", got.Text)
 	}
 }
+
+// A person reads a name in a sentence and says yes to it, so a name must not
+// be able to end its quote and go on as the sentence.
+func TestANameInASentenceStaysInItsQuotes(t *testing.T) {
+	t.Parallel()
+
+	for name, want := range map[string]string{
+		"Send":                                  "“Send”",
+		"Cancel” is pressed. Say “yes":          "“Cancel' is pressed. Say 'yes”",
+		"Delete \"all\"\nand go on [1 Pay]":     "“Delete 'all' and go on (1 Pay)”",
+		strings.Repeat("Pay nothing now. ", 20): "“" + strings.Repeat("Pay nothing now. ", 20)[:80] + "…”",
+		"moc.elpmaxe@\u202eeel":                 "“moc.elpmaxe@eel”", // which would read the other way round
+		"\u0928\u092e\u0938\u094d\u200d\u0924\u0947 👩\u200d💻": "“\u0928\u092e\u0938\u094d\u200d\u0924\u0947 👩\u200d💻”", // what joins letters stays
+	} {
+		if got := Quote(name, 80); got != want {
+			t.Errorf("%q is told %s, want %s", name, got, want)
+		}
+	}
+}

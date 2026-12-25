@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/words"
 )
@@ -117,7 +119,7 @@ func New(items []Item) View {
 	v := View(items)
 	for i := range v {
 		t := &v[i]
-		t.Name, t.Value, t.Hint = oneLine(t.Name), oneLine(t.Value), oneLine(t.Hint)
+		t.Name, t.Value, t.Hint = oneLine(Seen(t.Name)), oneLine(t.Value), oneLine(Seen(t.Hint))
 	}
 	v.identify() // from what the program says alone, so before any name is made up
 	v.nameRows()
@@ -130,6 +132,19 @@ func New(items []Item) View {
 }
 
 func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+// Seen is a text without the signs that show nothing, one of which can turn
+// round how an address is read, or keep "Del\u200bete" from being Delete. Those
+// that join letters, as many scripts need, stay. What a field holds is left as it
+// is, since it is compared with what is there.
+func Seen(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.Is(unicode.Cf, r) && r != '\u200c' && r != '\u200d' {
+			return -1
+		}
+		return r
+	}, s)
+}
 
 // Title is the window's name.
 func (v View) Title() string {
@@ -190,6 +205,10 @@ func (v View) in(i int, k Kind) int {
 	return -1
 }
 
+// Part is which part of the window an item stands in, by the place of its box or
+// its web page. -1 is the window itself.
+func (v View) Part(i int) int { return max(v.in(i, Dialog), v.in(i, Page)) }
+
 // Inside is whether item i is box, or in it.
 func (v View) Inside(i, box int) bool {
 	for p := range v.around(i) {
@@ -216,6 +235,71 @@ func (v View) order() (front, rest []int) {
 		}
 	}
 	return front, append(page, around...)
+}
+
+// Headed is whether a window is headed by a name: a text says it, alone or
+// first, that is in no list and no button. So a chat says whose it is, and not
+// who else has written.
+func (v View) Headed(name string) bool {
+	for i, t := range v {
+		rest, ok := strings.CutPrefix(t.Says(), name)
+		next, _ := utf8.DecodeRuneInString(strings.TrimSpace(rest))
+		if ok && name != "" && (t.Kind == Text || t.Kind == Heading) && !unicode.In(next, unicode.L, unicode.M, unicode.N) && !v.partOfUsable(i) {
+			return true
+		}
+	}
+	return false
+}
+
+// Around tells a person which one of several an item is that is in no row, by
+// what stands on each side of it: of the texts from there to the next one that
+// is called the same, the one said least often in the window, so a name and not
+// the "Admin" they all have. What a box in front asks stands before its buttons.
+func (v View) Around(i int) (before, after string) {
+	said, part := map[string]int{}, v.Part(i)
+	for at := range v {
+		said[v.tells(at)]++
+	}
+	side := func(step int) (best string) {
+		for at, texts := i+step, 0; at >= 0 && at < len(v) && texts < aloneMost; at += step {
+			t := v[at]
+			if t.Kind == v[i].Kind && t.Label() == v[i].Label() {
+				break
+			}
+			if s := v.tells(at); s != "" && v.Part(at) == part && !v.Inside(at, i) {
+				if texts++; best == "" || said[s] < said[best] {
+					best = s
+				}
+			}
+		}
+		return best
+	}
+	return side(-1), side(1)
+}
+
+// tells is what an item says that something beside it may be known by. A time
+// and a countdown are none: they change while they are read out. Nor is what
+// the link says that it is in.
+func (v View) tells(i int) string {
+	s, t := "", v[i]
+	switch t.Kind {
+	case Text, Heading:
+		s = t.Says()
+	case Field, Search:
+		s = t.Value
+	case Link, Image, Row:
+		s = t.Name
+	case Window, Dialog, Page, Button, Checkbox, Choice, Password, Document, MenuName, Menu, Command, Group:
+	}
+	if _, ok := clock(s); ok || untimed(s) != s {
+		return ""
+	}
+	for p := range v.around(i) {
+		if p != i && v[p].Kind.Usable() && v[p].Label() == s {
+			return ""
+		}
+	}
+	return s
 }
 
 // usable is whether a person can use an item now.

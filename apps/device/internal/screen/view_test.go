@@ -106,6 +106,18 @@ func TestHowSurelyANameFits(t *testing.T) {
 		{"Do not disturb", "Do not disturb", Whole},
 		{"Don't", "Don't delete", Start},
 		{"Dana Kim", "unread, Dana Kim, 10:12", Within},
+		// What denies in one sentence says nothing of the next.
+		{"Sign up", "Don't have an account? Sign up", Within},
+		{"Retry", "Can't connect. Tap to Retry", Within},
+		{"Delete account", "No longer need it? Delete account", Within},
+		{"Reload", "No connection – Reload", Within},
+		{"फिर से", "कनेक्ट नहीं हुआ। फिर से कोशिश करें", Within},
+		{"Antwoord", "Antwoord. Niet nu", Start},
+		// Nor does a picture of what the name itself says.
+		{"Block", "🚫 Block", Whole},
+		{"Block user", "🚫\ufe0f Block user", Whole},
+		{"Stop", "⛔ Stop", Whole},
+		{"Don't allow", "🚫 Don’t Allow", Whole},
 
 		{"Zoom +", "Zoom -", None},
 		{"Zoom +", "Zoom", None},
@@ -123,8 +135,11 @@ func TestHowSurelyANameFits(t *testing.T) {
 		{"Verwijder", "Verwijder niet", None},
 		{"Delete", "Do not automatically delete", None},
 		{"Delete", "Never ask me to delete", None},
+		{"Delete", "Are you sure? Do not delete", None},
+		{"Delete", "Never let v2.0 delete", None}, // its dot ends no sentence
 		{"Delete", "🚫 Delete", None},
 		{"Delete", "⛔️ 🗑 Delete", None},
+		{"Stop", "🚫 Don't stop", None},
 		{"🚫 Delete", "🚫 Delete", Whole},
 		{"Password", "Sign in without a password", None},
 		{"Vote 👎", "Vote 👍", None},
@@ -552,6 +567,15 @@ func TestAButtonBesideATextIsFoundWhileItIsWritten(t *testing.T) {
 		{in: Document, was: "Hello Dana", now: "Hello Bob"},
 		{in: Document, was: "Room 1", now: "Room 12"},
 		{in: Document, was: "Pay Bob 10", now: "Pay Bob 10.50"},
+		{in: Document, was: "Pay Bob 10", now: "Pay Bob 10%"},
+		{in: Document, was: "Pay Bob 10", now: "Pay Bob 10 000"},
+		{in: Document, was: "Pay Bob 10", now: "Pay Bob 10, and Dana 5", found: true},
+		{in: Document, was: "Pay Bob", now: "Pay Bob 10", found: true},
+		{in: Document, was: "We write C", now: "We write C#"},
+		{in: Document, was: "Hello", typed: `She said "hallo"`, now: "She said „hallo“", found: true},
+		{in: Document, was: "Hello", typed: `Ha detto "sì"`, now: "Ha detto «sì»", found: true},
+		{in: Document, was: "Hello", typed: `Elle dit "oui" !`, now: "Elle dit «\u00a0oui\u00a0»\u00a0!", found: true},
+		{in: Document, was: "Hello", typed: "It is **done**, see `a.go`", now: "It is done, see a.go", found: true},
 		{in: Document, was: "Pay -5", now: "Pay 5"},
 		{in: Document, was: "- Milk\n- Eggs", now: "• Milk • Eggs • Rice", found: true},
 		{in: Document, was: "Hello", typed: "It is done", now: "Is it done?"},
@@ -822,5 +846,73 @@ func TestAWindowWithoutNamesNeedsAPicture(t *testing.T) {
 	}
 	if New(browser).Nameless() {
 		t.Error("a page with links counts as nameless")
+	}
+}
+
+// A chat says whose it is at its head. Who else has written there, or stands in
+// a list or on a button, does not count.
+func TestAWindowIsHeadedByAName(t *testing.T) {
+	t.Parallel()
+
+	for _, c := range []struct {
+		name string
+		at   []Item
+		want bool
+	}{
+		{"Dana Kim", []Item{says(0, "Dana Kim")}, true},
+		{"Dana Kim", []Item{it(0, Heading, "Dana Kim, online")}, true},
+		{"Dana", []Item{says(0, "Dana Kim")}, false},
+		{"Dana", []Item{says(0, "Danai")}, false},
+		{"Dana Kim", []Item{says(0, "From Dana Kim")}, false},
+		{"Dana Kim", []Item{it(0, Row, ""), says(1, "Dana Kim")}, false},
+		{"Dana Kim", []Item{it(0, Button, "Dana Kim")}, false},
+		{"", []Item{says(0, "Dana Kim")}, false},
+	} {
+		if got := New(append([]Item{it(-1, Window, "Chat")}, c.at...)).Headed(c.name); got != c.want {
+			t.Errorf("headed by %q with %+v: %v, want %v", c.name, c.at, got, c.want)
+		}
+	}
+}
+
+// Of several buttons with one name a person has to know which is meant, by what
+// stands around it: names, and not a word that every entry has or a clock.
+func TestAnItemIsToldByWhatStandsAroundIt(t *testing.T) {
+	t.Parallel()
+
+	del := it(0, Button, "Delete")
+	for what, c := range map[string]struct {
+		at            []Item
+		item          int
+		before, after string
+	}{
+		"a name before it":        {[]Item{says(0, "Alice"), says(0, "Admin"), del, says(0, "Bob"), says(0, "Admin"), del}, 3, "Alice", "Bob"},
+		"the last one":            {[]Item{says(0, "Alice"), says(0, "Admin"), del, says(0, "Bob"), says(0, "Admin"), del}, 6, "Bob", ""},
+		"a name after it":         {[]Item{del, says(0, "Alice"), says(0, "Admin"), del, says(0, "Bob"), says(0, "Admin")}, 1, "", "Alice"},
+		"the only one":            {[]Item{says(0, "This cannot be undone."), del, it(0, Button, "Cancel")}, 2, "This cannot be undone.", ""},
+		"a link and its text":     {[]Item{it(0, Link, "Alice"), says(1, "Alice"), says(0, "Admin"), del, it(0, Link, "Bob"), says(5, "Bob"), says(0, "Admin"), del}, 4, "Alice", "Bob"},
+		"what a field holds":      {[]Item{with(it(0, Field, "Email"), func(f *Item) { f.Value = "a@x.io" }), del}, 2, "a@x.io", ""},
+		"a password is not told":  {[]Item{with(it(0, Password, "Password"), func(f *Item) { f.Value = "secret" }), del}, 2, "", ""},
+		"what changes by itself":  {[]Item{says(0, "Alice"), says(0, "10:41"), says(0, "Resend in 30s"), del}, 4, "Alice", ""},
+		"what a box asks":         {[]Item{says(0, "Alice"), it(0, Dialog, ""), says(2, "Delete a.pdf?"), it(2, Button, "Cancel"), it(2, Button, "Delete"), says(0, "Bob")}, 5, "Delete a.pdf?", ""},
+		"what is far from it":     {append(slices.Repeat([]Item{says(0, "Admin")}, 1), append([]Item{says(0, "Alice")}, append(slices.Repeat([]Item{says(0, "x")}, 8), del)...)...), 11, "x", ""},
+		"nothing says anything":   {[]Item{it(0, Button, "Edit"), del}, 2, "", ""},
+		"its own text is no news": {[]Item{del, says(1, "for ever")}, 1, "", ""},
+	} {
+		v := New(append([]Item{it(-1, Window, "Team")}, c.at...))
+		if before, after := v.Around(c.item); before != c.before || after != c.after {
+			t.Errorf("%s: %q and %q, want %q and %q", what, before, after, c.before, c.after)
+		}
+	}
+}
+
+// A page can write a name so that it reads as Delete and compares as something
+// else. What shows nothing is taken out of names, and left in what a field holds:
+// that is compared with the field itself.
+func TestANameHasNoSignsThatShowNothing(t *testing.T) {
+	t.Parallel()
+
+	v := New([]Item{it(-1, Window, "Mail"), it(0, Button, "Del\u200bete"), with(it(0, Field, "\u2066Name\u2069"), func(i *Item) { i.Value = "a\u200eb" })})
+	if v[1].Label() != "Delete" || v[2].Label() != "Name" || v[2].Value != "a\u200eb" {
+		t.Errorf("read %q and %q holding %q", v[1].Label(), v[2].Label(), v[2].Value)
 	}
 }

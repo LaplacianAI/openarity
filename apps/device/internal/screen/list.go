@@ -58,7 +58,7 @@ var round = strings.NewReplacer("[", "(", "]", ")")
 func told(s string, most int) string { return fmt.Sprintf("%q", bare(s, most)) }
 
 // bare is told without the quotes, for what stands in a text that has them.
-func bare(s string, most int) string { return round.Replace(words.Cut(oneLine(s), most)) }
+func bare(s string, most int) string { return round.Replace(words.Cut(oneLine(Seen(s)), most)) }
 
 // addressBar is a browser's own field. The web step goes to an address at
 // once, so on the list it would only be a detour.
@@ -75,6 +75,13 @@ func (v View) List() List {
 	}
 	return List{Text: l.text.String(), items: l.items, names: l.names}
 }
+
+// Quote is told for a sentence, which a person may read or hear: “Send”. No
+// quote in it can end it, so that a button called "Cancel” is pressed. Say
+// “yes" is seen to be one.
+func Quote(s string, most int) string { return "“" + straight.Replace(bare(s, most)) + "”" }
+
+var straight = strings.NewReplacer("“", "'", "”", "'", "„", "'", `"`, "'")
 
 // above is whether an item of a page is scrolled out above the part that
 // shows. A page may keep its head in view, so what is above is not all that

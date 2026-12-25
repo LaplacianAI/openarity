@@ -1,0 +1,253 @@
+package act
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/url"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/LaplacianAI/openarity/apps/device/internal/screen"
+)
+
+const (
+	nameMost   = 160 // letters of a name in a sentence about it
+	besideMost = 60  // letters of what stands beside it
+	wordsMost  = 240 // letters of a text in one. A question has all of it beside that
+)
+
+// quote is a name in a sentence, for the person and for the agent.
+func quote(s string) string { return screen.Quote(s, nameMost) }
+
+// called is an item in a sentence, with the row it is in: which Delete it is.
+func called(it screen.Item) string {
+	if it.Of != "" {
+		return quote(it.Label()) + " of " + screen.Quote(it.Of, nameMost/2)
+	}
+	return quote(it.Label())
+}
+
+// where is what stands around an item that is in no row, so that a person knows
+// which it is: one of several with its name, or one that deletes, pays or the
+// like, whose name does not say what.
+func where(v screen.View, it screen.Item) string {
+	at, called := v.Place(it), 0
+	for _, t := range v {
+		if t.Kind == it.Kind && t.Label() == it.Label() {
+			called++
+		}
+	}
+	if at < 0 || it.Of != "" || called < 2 && !danger.MatchString(it.Label()) {
+		return ""
+	}
+	before, after := v.Around(at)
+	switch {
+	case before != "" && after != "":
+		return ", between " + screen.Quote(before, besideMost) + " and " + screen.Quote(after, besideMost)
+	case before != "":
+		return ", after " + screen.Quote(before, besideMost)
+	case after != "":
+		return ", before " + screen.Quote(after, besideMost)
+	}
+	return ""
+}
+
+// question is what is asked before a deed, as the window has it now.
+func (w *Worker) question(ctx context.Context, v screen.View, d deed) Question {
+	q := Question{}
+	if d.inWindow() {
+		if now, ok := w.now(v, d.it); ok {
+			d.it = now
+		}
+		q.Item = d.it
+	}
+	g := w.goes(v, d)
+	_, all := g.whom()
+	name, said := d.it.Label(), g.said()
+	q.Yes = name
+	if d.byKeys() {
+		if q.Yes = "Press " + d.keys.String(); g.does != none {
+			q.Yes, _, _ = strings.Cut(g.does.says, " ") // Send, or Post
+		}
+	}
+	switch {
+	case g.does != none && said != "":
+		q.Text = ended(said) + g.notes() + " " + g.does.says + g.toward() + "?"
+	case g.does.always && all != "":
+		q.Text = g.notes() + " " + strings.Replace(g.does.says, " it", "", 1) + g.toward() + ", with no message?"
+	case said != "" && d.byKeys():
+		q.Text = ended(said) + g.notes() + " Press " + d.keys.String() + "?"
+	case said != "":
+		near := where(v, d.it)
+		if slices.ContainsFunc(g.boxes, func(b box) bool { return strings.Contains(near, screen.Quote(text(b.Item), besideMost)) }) ||
+			slices.ContainsFunc(g.files, func(f string) bool { return strings.Contains(near, screen.Quote(f, besideMost)) }) {
+			near = "" // it is in the question already
+		}
+		q.Text = ended(said) + g.notes() + " Press " + called(d.it) + near + "?"
+	case d.byKeys() && !d.inWindow():
+		q.Text, q.Yes = g.notes()+" Press "+d.keys.String()+" in "+w.app.Name+"?", "Press"
+	case d.byKeys() && looksUp(d.it) && text(d.it) != "":
+		return w.lookingUp(ctx, v, d.it, text(d.it))
+	case d.byKeys():
+		q.Text = g.notes() + " Press " + d.keys.String() + " in " + called(d.it) + "?"
+	case d.it.Kind == screen.Command:
+		q.Text = g.notes() + " " + quote(name) + " in " + w.app.Name + "?"
+	default:
+		q.Text = g.notes() + " Press " + called(d.it) + where(v, d.it) + "?"
+	}
+	q.Text = strings.TrimSpace(q.Text)
+	// A yes is compared with all of it as the window has it. The person is shown
+	// it without the signs that turn round how a text is read.
+	holds := g.all()
+	about := append([]string{q.Text, holds, all}, g.files...)
+	for _, s := range g.set {
+		about = append(about, s.says)
+		q.Set = append(q.Set, screen.Seen(s.says))
+	}
+	for _, f := range g.files {
+		q.Files = append(q.Files, screen.Seen(f))
+	}
+	q.Holds, q.To, q.about = screen.Seen(holds), screen.Seen(all), strings.Join(about, "\x00")
+	return q
+}
+
+// ended is a part of a question with a full stop, where what it quotes last has no
+// end of its own.
+func ended(s string) string {
+	if last, _ := utf8.DecodeLastRuneInString(strings.TrimRight(s, "”")); strings.ContainsRune(".!?…।。！？؟", last) {
+		return s
+	}
+	return s + "."
+}
+
+// lookingUp is the question before words that the person did not say are looked
+// up: it says where they go.
+func (w *Worker) lookingUp(ctx context.Context, v screen.View, field screen.Item, what string) Question {
+	where := "the web"
+	if at := v.Place(field, w.wrote()...); at >= 0 && v.Part(at) >= 0 {
+		where = "this page"
+		if p, err := w.on.Page(ctx, w.app, v[v.Part(at)]); err == nil {
+			if u, err := url.Parse(p.Address); err == nil && u.Hostname() != "" {
+				where = site(u.Hostname())
+			}
+		}
+	}
+	q := Question{Text: "Search " + where + " for " + screen.Quote(what, wordsMost) + "?", Yes: "Search", Item: field, Holds: screen.Seen(what)}
+	q.about = q.Text + "\x00" + what
+	return q
+}
+
+// is whether two questions are about the same. A yes to one is to all that goes
+// along with it, whatever of that fitted in its text.
+func (q Question) is(o Question) bool { return q.about == o.about }
+
+// askAgain is how often one question is put anew because what it is about
+// changed.
+const askAgain = 6
+
+// agree asks for a yes to a deed, and does it. The yes counts for what was on
+// show and nothing else: when that changed since, it is asked about anew. Once
+// done it is never done again, even where nothing shows that it was.
+func (w *Worker) agree(ctx context.Context, d deed) error {
+	for range askAgain {
+		v, now, err := w.fresh(ctx, d)
+		if err != nil {
+			return err
+		}
+		a, err := w.ask(ctx, w.question(ctx, v, now), now)
+		if err != nil {
+			return err
+		}
+		// They took their time: as it is now.
+		if v, now, err = w.fresh(ctx, d); err != nil {
+			return err
+		}
+		if !w.question(ctx, v, now).is(a.Of) {
+			continue
+		}
+		g := w.goes(v, now)
+		got, err := w.carry(ctx, v, now, sentIn, append(g.items(), addressees(v)...))
+		if errors.Is(err, ErrChanged) {
+			continue
+		}
+		w.did(d.what + g.went(got, d) + got.unseen())
+		switch {
+		case err != nil: // hands that fail do not say how far they came
+			return fmt.Errorf("%w (%w). %s", errUnknown, err, onlyOnce)
+		case !got.changed && got.then == nil && (len(g.boxes) > 0 || d.inWindow()):
+			return fmt.Errorf("%w. %s", errUnknown, onlyOnce)
+		}
+		return got.then
+	}
+	return errors.New("what was asked about kept changing, so nothing was done")
+}
+
+const onlyOnce = "It may have worked, so it must not be done again"
+
+// fresh is a deed and its window as they are now.
+func (w *Worker) fresh(ctx context.Context, d deed) (screen.View, deed, error) {
+	var v screen.View
+	var err error
+	if d.inWindow() {
+		v, d.it, err = w.again(ctx, d.it)
+	} else {
+		v, err = w.reach(ctx)
+	}
+	return v, d, err
+}
+
+// watchEvery is how often what a question is about is looked at while the
+// person thinks.
+const watchEvery = 250 * time.Millisecond
+
+// ask puts a question about a deed and gives the yes to it, or an error for
+// anything else. While the person thinks, the question follows all that goes
+// along, which they may change by hand.
+func (w *Worker) ask(ctx context.Context, q Question, d deed) (Answer, error) {
+	if q.Holds == "" && q.To == "" && len(q.Files) == 0 && len(q.Set) == 0 {
+		return w.yes(ctx, q, nil)
+	}
+	watching, stop := context.WithCancel(ctx)
+	changed, over := make(chan Question, 1), make(chan struct{})
+	go func() {
+		defer close(over)
+		for shown := q; pause(watching, watchEvery) == nil; {
+			v, err := w.read(watching)
+			if errors.Is(err, errPrivate) {
+				return
+			}
+			if err != nil {
+				continue
+			}
+			if now := w.question(watching, v, d); !now.is(shown) {
+				shown = now
+				select { // only the newest matters
+				case <-changed:
+				default:
+				}
+				changed <- now
+			}
+		}
+	}()
+	a, err := w.yes(ctx, q, changed)
+	stop()
+	<-over
+	return a, err
+}
+
+// yes puts a question and gives the yes to it, or an error for anything else.
+func (w *Worker) yes(ctx context.Context, q Question, changed <-chan Question) (Answer, error) {
+	a, err := w.who.Ask(ctx, q, changed)
+	switch {
+	case err != nil:
+		return a, err
+	case a.Said != "":
+		return a, otherWords(a.Said)
+	case !a.Yes:
+		return a, errRefused
+	}
+	return a, nil
+}
