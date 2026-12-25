@@ -92,8 +92,8 @@ func (r *reads) PeopleNamed(context.Context, db.PeopleNamedParams) ([]db.PeopleN
 
 type askerFunc func(ctx context.Context, bot uuid.UUID) (bool, error)
 
-func (f askerFunc) InChat(ctx context.Context, _, _, bot uuid.UUID, _, _ string) (bool, error) {
-	return f(ctx, bot)
+func (f askerFunc) InChat(ctx context.Context, as gateway.ChannelBot, _ string) (bool, error) {
+	return f(ctx, as.Bot)
 }
 
 func presence(t *testing.T, r *reads, log *bytes.Buffer, ask askerFunc, names ...string) gateway.Presence {
@@ -211,7 +211,7 @@ func TestARefusalIsReadWhereItIsAnAnswer(t *testing.T) {
 		t.Fatal(err)
 	}
 	in, err := gateway.NewChats(anySecret{}, reg, refusing{}).
-		InChat(t.Context(), uuid.New(), uuid.New(), uuid.New(), "telegram", "-100123")
+		InChat(t.Context(), gateway.ChannelBot{Team: uuid.New(), Channel: uuid.New(), Bot: uuid.New(), Provider: "telegram"}, "-100123")
 	if in || err != nil {
 		t.Errorf("InChat = %v, %v; want a clear no", in, err)
 	}

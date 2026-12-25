@@ -39,7 +39,7 @@ func (s *Service) place(ctx context.Context, who Who, t Target, agent *uuid.UUID
 	if err != nil {
 		return nil, err
 	}
-	at.bot = sp.checked(at.channel)
+	at.bot = sp.on(at.channel).own()
 	return at, nil
 }
 
@@ -128,11 +128,11 @@ func (s *Service) placeListed(ctx context.Context, who Who, t Target, sp *speake
 		return nil, refuse(Invalid, "no such channel in this team")
 	}
 	ch := chans[0]
-	bot, mute := sp.on(ch.ID)
-	if mute {
-		return nil, sp.noBot(ch.Name)
+	as := sp.on(ch.ID)
+	if as.is == noBot {
+		return nil, sp.noBotOn(ch.Name)
 	}
-	name, err := s.chats.ChannelName(ctx, who.Team, ch.ID, bot, ch.Provider, t.Ref)
+	name, err := s.chats.ChannelName(ctx, as.asked(who.Team, ch.ID, ch.Provider), t.Ref)
 	if err := platformRefusal(err); err != nil {
 		return nil, err
 	}
@@ -153,11 +153,11 @@ func (s *Service) placeDirect(ctx context.Context, who Who, t Target, sp *speake
 		return nil, refuse(Invalid, "the bot cannot open a direct conversation with you on that channel")
 	}
 	r := rows[0]
-	bot, mute := sp.on(r.ID)
-	if mute {
-		return nil, sp.noBot(r.Name)
+	as := sp.on(r.ID)
+	if as.is == noBot {
+		return nil, sp.noBotOn(r.Name)
 	}
-	ref, err := s.chats.OpenDirect(ctx, who.Team, r.ID, bot, r.Provider, r.SenderRef)
+	ref, err := s.chats.OpenDirect(ctx, as.asked(who.Team, r.ID, r.Provider), r.SenderRef)
 	if err := platformRefusal(err); err != nil {
 		return nil, err
 	}

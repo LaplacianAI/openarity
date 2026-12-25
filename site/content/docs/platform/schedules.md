@@ -68,12 +68,16 @@ dashboard, where each run can be read. It can answer instead:
 
 It answers as its agent's own bot, so the agent must have a bot on that
 channel, and the bot must be in the chat. The picker lists every place you may
-choose for the agent you picked, and shows one you cannot, with why: invite the
-bot, or give the agent one there. Changing the agent later keeps the place, so
-the new agent is held to the same, and cannot take over direct messages, which
-are with one bot. One the hub runs is not checked, and answers as the channel's
-first bot unless the hub's agent has a bot known to be there; so does one made
-before this was checked, and one whose bot was since removed.
+choose for the agent you picked, and shows one you cannot, with why. Outside
+Slack's list of channels, a bot is known to be in a chat once a message there
+has reached it: invite it, and mention it there once.
+
+Changing the agent later keeps the place, so the new agent is held to the same,
+and cannot take over direct messages, which are with one bot. Nor can the hub,
+unless they are with its agent's bot or the channel's first. Anywhere else one
+the hub runs is not checked, and answers as the channel's first bot unless the
+hub's agent has a bot known to be there; so does one made before this was
+checked, and one whose bot was since removed.
 
 Where it answers is fixed once it is made: to move it, delete it and make
 another. Deleting keeps its conversation and its runs.

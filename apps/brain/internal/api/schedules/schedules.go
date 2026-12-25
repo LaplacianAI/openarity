@@ -139,7 +139,7 @@ func statusOf(k triggers.Kind) (int, bool) {
 }
 
 // refused sets what a refusal's status asks for: when to try again, for a
-// secret store that did not answer.
+// secret store or a platform that did not answer.
 func refused(w http.ResponseWriter, status int) {
 	if status == http.StatusServiceUnavailable {
 		w.Header().Set("Retry-After", "30")

@@ -92,7 +92,7 @@ func newHandWorld(t *testing.T, kind string, ledgerInChat bool, opts ...store.Op
 // notThere is a platform that says no bot asked about is in the chat.
 type notThere struct{}
 
-func (notThere) InChat(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, string, string) (bool, error) {
+func (notThere) InChat(context.Context, gateway.ChannelBot, string) (bool, error) {
 	return false, nil
 }
 

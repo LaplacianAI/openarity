@@ -5141,6 +5141,11 @@ paths:
               schema:
                 type: string
                 examples: ["you already have 5 schedules and watchers, which is this team's limit per person; delete one first"]
+        "503":
+          description: Whether the agent's bot can answer there could not be checked just now; nothing was saved
+          headers:
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
 
   /teams/{id}/schedules/preview:
     parameters:
@@ -5238,6 +5243,11 @@ paths:
               schema:
                 type: string
                 examples: ["only a paused schedule can be resumed; this one is active"]
+        "503":
+          description: Whether the agent's bot can answer there could not be checked just now; nothing was saved
+          headers:
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
     delete:
       operationId: deleteSchedule
       tags: [schedules]
@@ -5512,7 +5522,7 @@ paths:
                 type: string
                 examples: ["you already have 5 schedules and watchers, which is this team's limit per person; delete one first"]
         "503":
-          description: The secret store did not answer; a webhook watcher was not made
+          description: The secret store, or the platform asked whether the agent's bot can answer there, did not answer; the watcher was not made
           headers:
             Retry-After:
               $ref: "#/components/headers/RetryAfter"
@@ -5585,6 +5595,11 @@ paths:
               schema:
                 type: string
                 examples: ["only a paused watcher can be resumed; this one is active"]
+        "503":
+          description: Whether the agent's bot can answer there could not be checked just now; nothing was saved
+          headers:
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
     delete:
       operationId: deleteWatcher
       tags: [watchers]
@@ -12388,12 +12403,14 @@ components:
           description: Whether the caller may pick it. One they may not is listed with why.
         reason:
           type: string
-          enum: [needs_channel_write, not_in_channel, agent_no_bot, agent_not_in_chat]
+          enum: [needs_channel_write, not_in_channel, agent_no_bot, agent_not_in_chat, agent_not_in_direct]
           description: |
             Why it cannot be picked: posting at a channel's top level, or in a
             group's chat, takes `channel:write`; the app is not in the
             channel; or, with `agent_id`, the agent has no bot on this
-            channel, or its bot is not known to be in this chat.
+            channel, its bot is not known to be in this chat, which a message
+            naming it there makes known, or these direct messages are with
+            another bot.
         target:
           $ref: "#/components/schemas/ScheduleTargetPick"
 

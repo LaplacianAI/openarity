@@ -173,7 +173,7 @@ func (s *Service) CreateWatcher(ctx context.Context, who Who, origin Origin, in 
 			return fmt.Errorf("start the watcher's conversation: %w", err)
 		}
 		if at != nil {
-			if err := keepSpeaker(ctx, q, own.ID, at.bot); err != nil {
+			if err := (stay{own: own.ID, bot: at.bot}).keep(ctx, q); err != nil {
 				return err
 			}
 		}
@@ -337,7 +337,8 @@ func (s *Service) UpdateWatcher(ctx context.Context, who Who, ref Ref, p Watcher
 	if err != nil {
 		return WatcherView{}, err
 	}
-	if err := s.watcherSpeaker(ctx, who, ref, p.AgentID); err != nil {
+	bot, err := s.watcherAgentChange(ctx, who, ref, p)
+	if err != nil {
 		return WatcherView{}, err
 	}
 	now := s.now()
@@ -350,6 +351,9 @@ func (s *Service) UpdateWatcher(ctx context.Context, who Who, ref Ref, p Watcher
 			waitingOnWatcher(row).drop()
 		}
 		if err := patchWatcher(ctx, q, row, p, l); err != nil {
+			return err
+		}
+		if err := bot.keep(ctx, q); err != nil {
 			return err
 		}
 		switch {
@@ -367,20 +371,20 @@ func (s *Service) UpdateWatcher(ctx context.Context, who Who, ref Ref, p Watcher
 	return s.watcherView(ctx, who, id)
 }
 
-// watcherSpeaker is newSpeaker for one of the caller's own watchers. Another's
-// is left for the change itself to refuse.
-func (s *Service) watcherSpeaker(ctx context.Context, who Who, ref Ref, agent *uuid.UUID) error {
-	if agent == nil {
-		return nil
+// watcherAgentChange is checkAgentChange for one of the caller's own watchers.
+// Another's is left for the change itself to refuse.
+func (s *Service) watcherAgentChange(ctx context.Context, who Who, ref Ref, p WatcherPatch) (stay, error) {
+	if p.AgentID == nil && !p.Hub {
+		return stay{}, nil
 	}
 	v, err := s.Watcher(ctx, who, ref)
 	if err != nil {
-		return err
+		return stay{}, err
 	}
 	if !madeBy(who, v.CreatedBy) {
-		return nil
+		return stay{}, nil
 	}
-	return s.newSpeaker(ctx, who.Team, v.ID, v.Target, v.AgentID, agent)
+	return s.checkAgentChange(ctx, watcherOf(&v.Watcher), p.AgentID, p.Hub)
 }
 
 func patchWatcher(ctx context.Context, q *db.Queries, row *db.Watcher, p WatcherPatch, l Limits) error {

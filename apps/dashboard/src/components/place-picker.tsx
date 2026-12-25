@@ -37,7 +37,7 @@ function placeKey(t: ScheduleTargetPick): string {
   return [t.kind, t.session_id ?? "", t.channel_id ?? "", t.ref ?? ""].join(":");
 }
 
-function PlaceIcon({ p }: { p: SchedulePlace }) {
+function PlaceIcon({ p, dim }: { p: SchedulePlace; dim: boolean }) {
   const Icon =
     p.target.kind === "own"
       ? MessageSquare
@@ -48,7 +48,12 @@ function PlaceIcon({ p }: { p: SchedulePlace }) {
             ? Lock
             : Hash
           : MessageSquare;
-  return <Icon aria-hidden className="size-4 shrink-0 text-muted-foreground" />;
+  return (
+    <Icon
+      aria-hidden
+      className={cn("size-4 shrink-0 text-muted-foreground", dim && "opacity-60")}
+    />
+  );
 }
 
 /**
@@ -82,7 +87,10 @@ function usePlaceLost(
   const here = found.data.items.find((p) => placeKey(p.target) === placeKey(value));
   const unread = found.data.problems.some((p) => p.channel_id === value.channel_id);
   if (here ? here.available : found.data.next_cursor || unread) return null;
-  const why = here ? placeReason(here, agent.name) : `${agent.name} cannot answer in ${label}`;
+  // The place is no longer shown once it is let go, so it is named here.
+  const why = here
+    ? `Not in ${label} any more. ${placeReason(here, agent.name)}`
+    : `${agent.name} cannot answer in ${label}`;
   return `${why}. It answers in its own conversation until you choose another place.`;
 }
 
@@ -281,13 +289,21 @@ export function PlacePicker({
                         className={cn(
                           "flex cursor-default items-start gap-2 rounded-md px-2 py-1.5 text-sm",
                           i === active && p.available && "bg-accent-wash",
-                          !p.available && "opacity-60",
                         )}
                       >
-                        <PlaceIcon p={p} />
+                        {/* Dimmed but for why, which is there to be read. */}
+                        <PlaceIcon p={p} dim={!p.available} />
                         <span className="min-w-0 flex-1">
-                          <span className="block truncate">{p.label}</span>
-                          <span className="block truncate text-xs text-muted-foreground">
+                          <span className={cn("block truncate", !p.available && "opacity-60")}>
+                            {p.label}
+                          </span>
+                          <span
+                            className={cn(
+                              "block text-xs text-muted-foreground",
+                              // Why it cannot be picked says what to do last.
+                              why ? "text-pretty" : "truncate",
+                            )}
+                          >
                             {why ?? [p.channel.name, p.detail].filter(Boolean).join(" · ")}
                           </span>
                         </span>
@@ -336,17 +352,21 @@ export function PlacePicker({
           </Popover.Content>
         </Popover.Portal>
       </Popover.Root>
-      {note && note.of === agentId ? (
-        <p role="status" className="text-xs text-foreground">
-          {note.text}
+      <div className="text-xs">
+        {/* Here before there is anything in it: a screen reader says what
+            changes in a region it knows, not one that appears with its words. */}
+        <div role="status">
+          {note && note.of === agentId ? (
+            <p className="pb-1.5 text-pretty text-foreground">{note.text}</p>
+          ) : null}
+        </div>
+        <p className="text-muted-foreground">
+          Its own conversation is on the dashboard.{" "}
+          {agent
+            ? `In a chat or channel, ${agent.name}'s bot posts the answer.`
+            : "A chat or channel gets its answer where people read it."}
         </p>
-      ) : null}
-      <p className="text-xs text-muted-foreground">
-        Its own conversation is on the dashboard.{" "}
-        {agent
-          ? `In a chat or channel, ${agent.name}'s bot posts the answer.`
-          : "A chat or channel gets its answer where people read it."}
-      </p>
+      </div>
     </div>
   );
 }

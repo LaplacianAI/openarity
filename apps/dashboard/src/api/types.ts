@@ -2081,7 +2081,12 @@ export type SchedulePlace = {
   at?: string;
   available: boolean;
   /** The last two are of the agent the places were listed for. */
-  reason?: "needs_channel_write" | "not_in_channel" | "agent_no_bot" | "agent_not_in_chat";
+  reason?:
+    | "needs_channel_write"
+    | "not_in_channel"
+    | "agent_no_bot"
+    | "agent_not_in_chat"
+    | "agent_not_in_direct";
   target: ScheduleTargetPick;
 };
 

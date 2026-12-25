@@ -405,6 +405,7 @@ describe("making a schedule", () => {
                     place("#ops", "C02", "not_in_channel"),
                     place("#desk", "C03", "agent_no_bot"),
                     place("#night", "C04", "agent_not_in_chat"),
+                    place("Someone's", "C05", "agent_not_in_direct"),
                   ],
                 }),
           },
@@ -434,9 +435,18 @@ describe("making a schedule", () => {
       expect(
         within(list).getByText("scout's bot is not in it: invite it first"),
       ).toBeInTheDocument();
-      expect(within(list).getByText("scout has no bot on Acme Slack")).toBeInTheDocument();
       expect(
-        within(list).getByText("scout's bot is not in it: add it there first"),
+        within(list).getByText("scout has no bot on Acme Slack: give it one there first"),
+      ).toBeInTheDocument();
+      expect(
+        within(list).getByText(
+          "scout's bot is not known to be in it: invite it and mention it there once",
+        ),
+      ).toBeInTheDocument();
+      expect(
+        within(list).getByText(
+          "These direct messages are with another bot: message scout's bot first",
+        ),
       ).toBeInTheDocument();
       expect(screen.getByText(/scout's bot posts the answer/)).toBeInTheDocument();
       const asked = seen.filter((s) => s.path.includes("/schedule-targets"));
@@ -448,10 +458,18 @@ describe("making a schedule", () => {
       const seen = twoAgents({ items: [place("#releases", "C01", "agent_no_bot")] });
       const list = await scoutInReleases();
       await userEvent.click(within(list).getByRole("option", { name: /#releases/ }));
+      // The region is there, empty, before it says anything: one that appears
+      // with its words may not be read out.
+      const said = screen
+        .getAllByRole("status")
+        .find((s) => s.nextSibling?.textContent?.startsWith("Its own"));
+      expect(said).toBeEmptyDOMElement();
       await choose("ledger");
-      expect(
-        await screen.findByText(/^ledger has no bot on Acme Slack\. It answers in its own/),
-      ).toBeInTheDocument();
+      await waitFor(() =>
+        expect(said).toHaveTextContent(
+          /^Not in #releases any more\. ledger has no bot on Acme Slack: give it one there first\. It answers in its own/,
+        ),
+      );
       expect(await answers(/^Where it answers Its own conversation$/)).toBeInTheDocument();
 
       await userEvent.type(screen.getByLabelText("Name"), "x");

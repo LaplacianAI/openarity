@@ -84,6 +84,18 @@ WHERE ss.id = ANY (sqlc.arg('session_ids')::uuid[]) AND ss.team_id = sqlc.arg('t
   AND (EXISTS (SELECT 1 FROM session_bots sb WHERE sb.session_id = ss.id AND sb.bot_id = b.id)
     OR (b.id = ss.channel_id AND NOT EXISTS (SELECT 1 FROM session_bots sb WHERE sb.session_id = ss.id)));
 
+-- The bots known to be in a place, whose conversations these are together:
+-- of_hub is the one of the team's hub agent. No row is a place none is on
+-- record in (see ListSessionsWithAgent).
+-- name: ListPlaceBots :many
+SELECT DISTINCT b.id, coalesce(b.agent_id = ts.hub_agent_id, false)::bool AS of_hub
+FROM session_bots sb
+JOIN sessions ss ON ss.id = sb.session_id
+JOIN bots b ON b.id = sb.bot_id AND b.channel_id = ss.channel_id
+LEFT JOIN team_settings ts ON ts.team_id = ss.team_id
+WHERE sb.session_id = ANY (sqlc.arg('session_ids')::uuid[]) AND ss.team_id = sqlc.arg('team_id')::uuid
+ORDER BY b.id;
+
 -- Where a schedule or a watcher answers: its own conversation, which keeps
 -- the place's channel and ref, and the chat open there now, or its own when
 -- none is.

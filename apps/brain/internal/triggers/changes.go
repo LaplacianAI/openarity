@@ -169,14 +169,18 @@ func (s *Service) ProposeScheduleChange(ctx context.Context, who Who, origin Ori
 	if err != nil {
 		return ScheduleView{}, err
 	}
-	if err := s.scheduleSpeaker(ctx, who, ref, p.AgentID); err != nil {
+	bot, err := s.scheduleAgentChange(ctx, who, ref, p)
+	if err != nil {
 		return ScheduleView{}, err
 	}
 	now := s.now()
 	return s.askOfSchedule(ctx, who, origin, ref, func(q *db.Queries, row *db.Schedule) (*ask, error) {
 		if row.Status == Proposed {
 			row.ProposedRun, row.ProposedIn, row.ProposedAt, row.YesCode = &origin.Run, &origin.Session, &now, newYesCode()
-			return nil, applyPatch(ctx, q, row, p, l, now)
+			if err := applyPatch(ctx, q, row, p, l, now); err != nil {
+				return nil, err
+			}
+			return nil, bot.keep(ctx, q)
 		}
 		// Checked now as it will be applied, on a copy: the schedule itself
 		// runs on as it was until the change is confirmed.
@@ -184,7 +188,7 @@ func (s *Service) ProposeScheduleChange(ctx context.Context, who Who, origin Ori
 		if err := applyPatch(ctx, q, &tried, p, l, now); err != nil {
 			return nil, err
 		}
-		return &ask{Action: askChange, Schedule: &p}, nil
+		return &ask{Action: askChange, Schedule: &p}, bot.keep(ctx, q)
 	})
 }
 
@@ -260,7 +264,8 @@ func (s *Service) ProposeWatcherChange(ctx context.Context, who Who, origin Orig
 	if err != nil {
 		return WatcherView{}, err
 	}
-	if err := s.watcherSpeaker(ctx, who, ref, p.AgentID); err != nil {
+	bot, err := s.watcherAgentChange(ctx, who, ref, p)
+	if err != nil {
 		return WatcherView{}, err
 	}
 	now := s.now()
@@ -272,13 +277,16 @@ func (s *Service) ProposeWatcherChange(ctx context.Context, who Who, origin Orig
 			if row.Status == Proposed {
 				row.YesCode = newYesCode()
 			}
-			return nil, patchWatcher(ctx, q, row, p, l)
+			if err := patchWatcher(ctx, q, row, p, l); err != nil {
+				return nil, err
+			}
+			return nil, bot.keep(ctx, q)
 		}
 		tried := *row
 		if err := patchWatcher(ctx, q, &tried, p, l); err != nil {
 			return nil, err
 		}
-		return &ask{Action: askChange, Watcher: &p}, nil
+		return &ask{Action: askChange, Watcher: &p}, bot.keep(ctx, q)
 	})
 }
 

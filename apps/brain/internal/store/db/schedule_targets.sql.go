@@ -139,6 +139,49 @@ func (q *Queries) ListChannelsOn(ctx context.Context, arg ListChannelsOnParams) 
 	return items, nil
 }
 
+const listPlaceBots = `-- name: ListPlaceBots :many
+SELECT DISTINCT b.id, coalesce(b.agent_id = ts.hub_agent_id, false)::bool AS of_hub
+FROM session_bots sb
+JOIN sessions ss ON ss.id = sb.session_id
+JOIN bots b ON b.id = sb.bot_id AND b.channel_id = ss.channel_id
+LEFT JOIN team_settings ts ON ts.team_id = ss.team_id
+WHERE sb.session_id = ANY ($1::uuid[]) AND ss.team_id = $2::uuid
+ORDER BY b.id
+`
+
+type ListPlaceBotsParams struct {
+	SessionIds []uuid.UUID
+	TeamID     uuid.UUID
+}
+
+type ListPlaceBotsRow struct {
+	ID    uuid.UUID
+	OfHub bool
+}
+
+// The bots known to be in a place, whose conversations these are together:
+// of_hub is the one of the team's hub agent. No row is a place none is on
+// record in (see ListSessionsWithAgent).
+func (q *Queries) ListPlaceBots(ctx context.Context, arg ListPlaceBotsParams) ([]ListPlaceBotsRow, error) {
+	rows, err := q.db.Query(ctx, listPlaceBots, arg.SessionIds, arg.TeamID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListPlaceBotsRow
+	for rows.Next() {
+		var i ListPlaceBotsRow
+		if err := rows.Scan(&i.ID, &i.OfHub); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSenderChannels = `-- name: ListSenderChannels :many
 SELECT DISTINCT ON (c.id) c.id, c.name, c.provider, cs.sender_ref
 FROM channel_senders cs

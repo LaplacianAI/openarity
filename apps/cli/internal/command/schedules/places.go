@@ -114,9 +114,11 @@ func reasonSays(r *client.SchedulePlaceReason, forAgent bool) string {
 		}
 		return "the app is not in it"
 	case client.AgentNoBot:
-		return "the agent has no bot on this channel"
+		return "the agent has no bot on this channel: give it one there first"
 	case client.AgentNotInChat:
-		return "the agent's bot is not in it: add it there first"
+		return "the agent's bot is not known to be in it: invite it and mention it there once"
+	case client.AgentNotInDirect:
+		return "these direct messages are with another bot: message the agent's bot first"
 	}
 	return cli.Safe(string(*r))
 }

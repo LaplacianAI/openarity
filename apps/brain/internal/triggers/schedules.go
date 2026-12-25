@@ -193,7 +193,7 @@ func (s *Service) CreateSchedule(ctx context.Context, who Who, origin Origin, in
 			return fmt.Errorf("start the schedule's conversation: %w", err)
 		}
 		if at != nil {
-			return keepSpeaker(ctx, q, own.ID, at.bot)
+			return stay{own: own.ID, bot: at.bot}.keep(ctx, q)
 		}
 		return nil
 	})
@@ -267,7 +267,8 @@ func (s *Service) UpdateSchedule(ctx context.Context, who Who, ref Ref, p Schedu
 	if err != nil {
 		return ScheduleView{}, err
 	}
-	if err := s.scheduleSpeaker(ctx, who, ref, p.AgentID); err != nil {
+	bot, err := s.scheduleAgentChange(ctx, who, ref, p)
+	if err != nil {
 		return ScheduleView{}, err
 	}
 	now := s.now()
@@ -280,6 +281,9 @@ func (s *Service) UpdateSchedule(ctx context.Context, who Who, ref Ref, p Schedu
 			waitingOnSchedule(row).drop()
 		}
 		if err := applyPatch(ctx, q, row, p, l, now); err != nil {
+			return err
+		}
+		if err := bot.keep(ctx, q); err != nil {
 			return err
 		}
 		switch {
@@ -297,20 +301,20 @@ func (s *Service) UpdateSchedule(ctx context.Context, who Who, ref Ref, p Schedu
 	return s.view(ctx, who, id)
 }
 
-// scheduleSpeaker is newSpeaker for one of the caller's own schedules. Another's
-// is left for the change itself to refuse.
-func (s *Service) scheduleSpeaker(ctx context.Context, who Who, ref Ref, agent *uuid.UUID) error {
-	if agent == nil {
-		return nil
+// scheduleAgentChange is checkAgentChange for one of the caller's own
+// schedules. Another's is left for the change itself to refuse.
+func (s *Service) scheduleAgentChange(ctx context.Context, who Who, ref Ref, p SchedulePatch) (stay, error) {
+	if p.AgentID == nil && !p.Hub {
+		return stay{}, nil
 	}
 	v, err := s.Schedule(ctx, who, ref)
 	if err != nil {
-		return err
+		return stay{}, err
 	}
 	if !made(who, v.Schedule) {
-		return nil
+		return stay{}, nil
 	}
-	return s.newSpeaker(ctx, who.Team, v.ID, v.Target, v.AgentID, agent)
+	return s.checkAgentChange(ctx, scheduleOf(&v.Schedule), p.AgentID, p.Hub)
 }
 
 // applyPatch sets what the patch names on row, checked as a create checks it.
