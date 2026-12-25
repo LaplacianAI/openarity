@@ -328,6 +328,55 @@ func TestARunIsGivenTheComputerItsPersonLetsItWork(t *testing.T) {
 	}
 }
 
+// Words said to an agent at work on a computer are told with what it cannot know:
+// that there is a window in front of the person it has not seen, that they speak
+// on another computer, or that they do not let it work this one any more.
+func TestWordsToAnAgentAtWorkSayWhatChangedOnTheComputer(t *testing.T) {
+	t.Parallel()
+
+	mac, book := uuid.New(), uuid.New()
+	for name, c := range map[string]struct {
+		first    *Computer // the leave its first words came with
+		device   *uuid.UUID
+		computer *Computer
+		told     string
+	}{
+		"a new window":        {&Computer{}, &mac, &Computer{Screen: "App: Notes."}, "\n[This may be about what is in front of them now: look before you go on.]"},
+		"the same as before":  {&Computer{}, &mac, &Computer{}, ""},
+		"from another":        {&Computer{}, &book, &Computer{Screen: "App: Notes."}, "\n[Said on another computer than the one you work. You cannot see that one: say so if this is about its screen.]"},
+		"no leave any more":   {&Computer{}, &mac, nil, "\n[They do not let agents work this computer any more: write no more steps, and say what is not done.]"},
+		"it works none":       {nil, &mac, &Computer{Screen: "App: Notes."}, ""},
+		"not from a computer": {&Computer{}, nil, nil, ""},
+	} {
+		a := newAnswering()
+		d := delivery("m-1", "answer Dana")
+		d.Device, d.Computer = &mac, c.first
+		if err := a.deliver(t, d); err != nil {
+			t.Fatalf("Deliver: %v", err)
+		}
+		d = delivery("m-2", "make it Saturday")
+		d.Device, d.Computer = c.device, c.computer
+		if err := a.deliver(t, d); err != nil {
+			t.Fatalf("%s: Deliver: %v", name, err)
+		}
+		if got := a.store.steers[a.store.created[0].ID]; len(got) != 1 || got[0] != "Asha: make it Saturday"+c.told {
+			t.Errorf("%s: steers = %q, want %q after the words", name, got, c.told)
+		}
+	}
+
+	a := newAnswering()
+	d := delivery("m-1", "answer Dana")
+	d.Device, d.Computer = &mac, &Computer{}
+	if err := a.deliver(t, d); err != nil {
+		t.Fatalf("Deliver: %v", err)
+	}
+	a.store.windowErr = errors.New("connection reset")
+	d.ExternalID, d.Text = "m-2", "make it Saturday"
+	if err := a.deliver(t, d); err == nil || len(a.store.steers[a.store.created[0].ID]) != 0 {
+		t.Errorf("which computer it works could not be read: %v, and it was steered all the same", err)
+	}
+}
+
 // A message while the run has a delegate at work goes to the delegate, which
 // reads it at its next step, not to the root that waits for it to return.
 func TestAMessageMidRunGoesToTheDelegateAtWork(t *testing.T) {

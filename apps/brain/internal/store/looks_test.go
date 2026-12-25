@@ -30,18 +30,23 @@ func (a app) works(t *testing.T, who, device uuid.UUID) db.Run {
 	return r
 }
 
-// looks is a run asking its computer for a look.
-func (a app) looks(t *testing.T, run uuid.UUID, call string) {
+// looks is a run asking its computer for a look, by a call of the same name.
+func (a app) looks(t *testing.T, run uuid.UUID, look string) {
+	t.Helper()
+	a.looksBy(t, run, look, look)
+}
+
+func (a app) looksBy(t *testing.T, run uuid.UUID, look, call string) {
 	t.Helper()
 	exec(t, a.s, `INSERT INTO run_events (run_id, seq, kind, payload)
-		SELECT $1, coalesce(max(seq), 0) + 1, 'device', jsonb_build_object('look', $2::text) FROM run_events WHERE run_id = $1`, run, call)
+		SELECT $1, coalesce(max(seq), 0) + 1, 'device', jsonb_build_object('look', $2::text, 'call', $3::text) FROM run_events WHERE run_id = $1`, run, look, call)
 }
 
 // answers is what device says to a look, and whether it was taken.
 func (a app) answers(t *testing.T, run, device uuid.UUID, call, state string, done ...string) bool {
 	t.Helper()
 	screen := "App: Mail. " + call
-	arg := db.AnswerLookParams{RunID: run, DeviceID: device, CallID: call, State: state, Done: append([]string{}, done...)}
+	arg := db.AnswerLookParams{RunID: run, DeviceID: device, Look: call, State: state, Done: append([]string{}, done...)}
 	if state == db.LookAnswered {
 		arg.Screen = &screen
 	}
@@ -70,7 +75,7 @@ func TestALookIsAnsweredOnceAndByItsOwnComputerAlone(t *testing.T) {
 	if a.answers(t, run.ID, other, "c1", db.LookAnswered) {
 		t.Error("their other computer answered")
 	}
-	if _, err := a.s.LookState(t.Context(), db.LookStateParams{RunID: run.ID, CallID: "c1"}); err == nil {
+	if _, err := a.s.LookState(t.Context(), db.LookStateParams{RunID: run.ID, Look: "c1"}); err == nil {
 		t.Error("something was said to the look already")
 	}
 
@@ -79,7 +84,7 @@ func TestALookIsAnsweredOnceAndByItsOwnComputerAlone(t *testing.T) {
 		if !a.answers(t, run.ID, mac, "c1", state) {
 			t.Fatalf("%s was not taken", state)
 		}
-		now, err := a.s.LookState(t.Context(), db.LookStateParams{RunID: run.ID, CallID: "c1"})
+		now, err := a.s.LookState(t.Context(), db.LookStateParams{RunID: run.ID, Look: "c1"})
 		if err != nil || now.State != state {
 			t.Fatalf("LookState = %+v, %v; want %s", now, err, state)
 		}
@@ -92,7 +97,7 @@ func TestALookIsAnsweredOnceAndByItsOwnComputerAlone(t *testing.T) {
 		t.Error("a look was answered twice")
 	}
 	for device, want := range map[uuid.UUID]bool{mac: true, other: false} {
-		if got, err := a.s.LookAnswered(t.Context(), db.LookAnsweredParams{RunID: run.ID, CallID: "c1", DeviceID: device}); err != nil || got != want {
+		if got, err := a.s.LookAnswered(t.Context(), db.LookAnsweredParams{RunID: run.ID, Look: "c1", DeviceID: device}); err != nil || got != want {
 			t.Errorf("LookAnswered = %v, %v; want %v", got, err, want)
 		}
 	}
@@ -123,7 +128,7 @@ func TestAnAnswerIsReadOnce(t *testing.T) {
 			if !r.Shows || len(r.Done) != 1 {
 				t.Errorf("%+v, want what was done and that there is a window", r)
 			}
-			calls = append(calls, r.CallID)
+			calls = append(calls, r.Look)
 		}
 		slices.Sort(calls)
 		return calls
@@ -147,17 +152,17 @@ func TestAnAnswerIsReadOnce(t *testing.T) {
 	// A run taken up again asks for the answer to the look it stopped in, and
 	// the next look does not tell it again.
 	a.answers(t, run.ID, mac, "c3", db.LookAnswered, "Closed the window")
-	got, err := a.s.AnswerOfLook(t.Context(), db.AnswerOfLookParams{RunID: run.ID, CallID: "c3"})
+	got, err := a.s.AnswerOfLook(t.Context(), db.AnswerOfLookParams{RunID: run.ID, Call: "c3"})
 	if err != nil || !slices.Equal(got.Done, []string{"Closed the window"}) {
 		t.Fatalf("AnswerOfLook = %+v, %v", got, err)
 	}
 	if got := take(); got != nil {
 		t.Errorf("read %v again after a run that was taken up", got)
 	}
-	if _, err := a.s.AnswerOfLook(t.Context(), db.AnswerOfLookParams{RunID: run.ID, CallID: "c1"}); err != nil {
+	if _, err := a.s.AnswerOfLook(t.Context(), db.AnswerOfLookParams{RunID: run.ID, Call: "c1"}); err != nil {
 		t.Errorf("an answer read before the worker stopped, and not in the transcript: %v", err)
 	}
-	_, err = a.s.AnswerOfLook(t.Context(), db.AnswerOfLookParams{RunID: run.ID, CallID: "c4"})
+	_, err = a.s.AnswerOfLook(t.Context(), db.AnswerOfLookParams{RunID: run.ID, Call: "c4"})
 	wantNoRow(t, err, "a look with no answer")
 }
 
@@ -179,19 +184,137 @@ func TestAWindowIsReadInItsOwnChatAlone(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LookWithWords: %v", err)
 	}
-	if got, err := a.s.ScreenOfLook(t.Context(), db.ScreenOfLookParams{ID: id, SessionID: run.SessionID}); err != nil || got == nil || *got != "App: Mail." {
-		t.Errorf("ScreenOfLook = %v, %v", got, err)
+	if got, err := a.s.ScreenOfLook(t.Context(), db.ScreenOfLookParams{ID: id, SessionID: run.SessionID}); err != nil || got.Screen == nil || *got.Screen != "App: Mail." || !got.Newest {
+		t.Errorf("ScreenOfLook = %+v, %v; want the newest window there is", got, err)
 	}
 	_, err = a.s.ScreenOfLook(t.Context(), db.ScreenOfLookParams{ID: id, SessionID: a.chat(t, a.member(t, "member")).ID})
 	wantNoRow(t, err, "a window read from another person's chat")
 
 	a.looks(t, run.ID, "c1")
-	if _, err := a.s.AnswerLook(t.Context(), db.AnswerLookParams{RunID: run.ID, DeviceID: mac, CallID: "c1", State: db.LookAnswered, Done: []string{}}); err != nil {
+	if _, err := a.s.AnswerLook(t.Context(), db.AnswerLookParams{RunID: run.ID, DeviceID: mac, Look: "c1", State: db.LookAnswered, Done: []string{}}); err != nil {
 		t.Fatalf("AnswerLook: %v", err)
 	}
-	none := scalar[uuid.UUID](t, a.s, `SELECT id FROM looks WHERE run_id = $1 AND call_id = 'c1'`, run.ID)
-	if got, err := a.s.ScreenOfLook(t.Context(), db.ScreenOfLookParams{ID: none, SessionID: run.SessionID}); err != nil || got != nil {
-		t.Errorf("a look with no window to show: %v, %v", got, err)
+	none := scalar[uuid.UUID](t, a.s, `SELECT id FROM looks WHERE run_id = $1 AND look = 'c1'`, run.ID)
+	if got, err := a.s.ScreenOfLook(t.Context(), db.ScreenOfLookParams{ID: none, SessionID: run.SessionID}); err != nil || got.Screen != nil {
+		t.Errorf("a look with no window to show: %+v, %v", got, err)
+	}
+}
+
+// Which window is the newest is for the store to say. A transcript may have lost
+// the last look as it was compacted, and one with no window to show leaves the
+// window before it no truer. An answer the run was not told of changes nothing
+// yet.
+func TestAWindowIsTheNewestUntilTheRunIsToldOfALaterOne(t *testing.T) {
+	t.Parallel()
+
+	a := newApp(t, queryStore(t), "newest")
+	mac, _ := a.link(t, a.person, "Mac")
+	run := a.works(t, a.person, mac)
+	if err := a.s.ShowComputer(t.Context(), db.ShowComputerParams{RunID: run.ID, Screen: "App: Mail."}); err != nil {
+		t.Fatalf("ShowComputer: %v", err)
+	}
+	id, err := a.s.LookWithWords(t.Context(), run.ID)
+	if err != nil {
+		t.Fatalf("LookWithWords: %v", err)
+	}
+	newest := func() bool {
+		t.Helper()
+		got, err := a.s.ScreenOfLook(t.Context(), db.ScreenOfLookParams{ID: id, SessionID: run.SessionID})
+		if err != nil {
+			t.Fatalf("ScreenOfLook: %v", err)
+		}
+		return got.Newest
+	}
+	a.looks(t, run.ID, "l1")
+	a.answers(t, run.ID, mac, "l1", db.LookWorking)
+	if !newest() {
+		t.Error("a computer still at work made the window an old one")
+	}
+	if _, err := a.s.AnswerLook(t.Context(), db.AnswerLookParams{RunID: run.ID, DeviceID: mac, Look: "l1", State: db.LookAnswered, Done: []string{"Closed the window"}}); err != nil {
+		t.Fatalf("AnswerLook: %v", err)
+	}
+	if !newest() {
+		t.Error("an answer the run was not told of made the window an old one")
+	}
+	if _, err := a.s.TakeLooks(t.Context(), run.ID); err != nil {
+		t.Fatalf("TakeLooks: %v", err)
+	}
+	if newest() {
+		t.Error("the window is the newest still, after a look that found none")
+	}
+}
+
+// A provider may give each call the same id. The look a run stopped in is the
+// one that its last call made.
+func TestTheAnswerToALookIsThatOfItsLastCall(t *testing.T) {
+	t.Parallel()
+
+	a := newApp(t, queryStore(t), "one-id")
+	mac, _ := a.link(t, a.person, "Mac")
+	run := a.works(t, a.person, mac)
+	for _, look := range []string{"l1", "l2"} {
+		a.looksBy(t, run.ID, look, "call_0")
+	}
+	if !a.answers(t, run.ID, mac, "l1", db.LookAnswered, "Pressed “Reply”") {
+		t.Fatal("the first look was not answered")
+	}
+	_, err := a.s.AnswerOfLook(t.Context(), db.AnswerOfLookParams{RunID: run.ID, Call: "call_0"})
+	wantNoRow(t, err, "the first look's answer, taken for the second's")
+	if !a.answers(t, run.ID, mac, "l2", db.LookAnswered, "Pressed “Send”") {
+		t.Fatal("the second look was not answered, though it has a name of its own")
+	}
+	got, err := a.s.AnswerOfLook(t.Context(), db.AnswerOfLookParams{RunID: run.ID, Call: "call_0"})
+	if err != nil || !slices.Equal(got.Done, []string{"Pressed “Send”"}) {
+		t.Errorf("AnswerOfLook = %+v, %v; want the second's", got, err)
+	}
+}
+
+// A run is told of the steps in an answer that its worker stopped in, and of no
+// others. One that finished its answer and waits, for a person or for its
+// delegates, was not cut off, though no call and no next step follows.
+func TestStepsAreCutOffOnlyInAnAnswerThatWasNotFinished(t *testing.T) {
+	t.Parallel()
+
+	a := newApp(t, queryStore(t), "cut-off")
+	mac, _ := a.link(t, a.person, "Mac")
+	run := a.works(t, a.person, mac)
+	seq := 0
+	then := func(kind, payload string) {
+		t.Helper()
+		seq++
+		exec(t, a.s, `INSERT INTO run_events (run_id, seq, kind, payload) VALUES ($1, $2, $3, $4)`, run.ID, seq, kind, payload)
+	}
+	cut := func(when string, want ...string) {
+		t.Helper()
+		if got, err := a.s.StepsCutOff(t.Context(), run.ID); err != nil || !slices.Equal(got, want) {
+			t.Errorf("%s: %q, %v; want %q", when, got, err, want)
+		}
+	}
+	then("step", `{"step":1}`)
+	then("device", `{"do":"press 1"}`)
+	then("text", `{"text":"On it."}`)
+	then("device", `{"do":"press \"Send\""}`)
+	cut("in the middle of an answer", "press 1", `press "Send"`)
+	then("tool_call", `{"id":"c1","name":"look"}`)
+	then("device", `{"look":"l1","call":"c1"}`)
+	cut("at its look")
+	then("step", `{"step":2}`)
+	then("device", `{"do":"press \"Close\""}`)
+	then("waiting", `{"reason":"delegates","said":"It is sent."}`)
+	cut("as it waits")
+}
+
+func TestTheComputerOfARunIsSaid(t *testing.T) {
+	t.Parallel()
+
+	a := newApp(t, queryStore(t), "computer")
+	mac, _ := a.link(t, a.person, "Mac")
+	if got, err := a.s.RunComputer(t.Context(), a.works(t, a.person, mac).ID); err != nil || got == nil || *got != mac {
+		t.Errorf("RunComputer = %v, %v; want %s", got, err, mac)
+	}
+	_, other := a.asks(t, a.member(t, "member"), nil, "hello")
+	if got, err := a.s.RunComputer(t.Context(), other.ID); err != nil || got != nil {
+		t.Errorf("RunComputer = %v, %v; want none", got, err)
 	}
 }
 
@@ -261,7 +384,7 @@ func TestAnAnswerThatMeetsTheEndOfItsRunLeavesNothing(t *testing.T) {
 	answered := make(chan error, 1)
 	go func() {
 		screen := "the gate code is 5521"
-		_, err := a.s.AnswerLook(t.Context(), db.AnswerLookParams{RunID: run.ID, DeviceID: mac, CallID: "c1", State: db.LookAnswered, Done: []string{}, Screen: &screen})
+		_, err := a.s.AnswerLook(t.Context(), db.AnswerLookParams{RunID: run.ID, DeviceID: mac, Look: "c1", State: db.LookAnswered, Done: []string{}, Screen: &screen})
 		answered <- err
 	}()
 	for by := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {

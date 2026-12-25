@@ -485,7 +485,7 @@ type ImproverPass struct {
 type Look struct {
 	ID      uuid.UUID
 	RunID   uuid.UUID
-	CallID  string
+	Look    string
 	State   string
 	At      time.Time
 	Done    []string

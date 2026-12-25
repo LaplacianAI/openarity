@@ -262,7 +262,7 @@ describe("groupTrace", () => {
       at({ do: "press 4" }),
       at({ do: 'type "Message" "Hi"' }),
       e("tool_call", { id: "c1", name: "look", arguments: "{}" }),
-      at({ look: "c1" }),
+      at({ look: "l1", call: "c1" }),
       e("step", { step: 2 }),
       at({ do: 'press "Close"' }),
     ]);

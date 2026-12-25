@@ -10,12 +10,12 @@ ALTER TABLE runs
         REFERENCES devices (id) ON DELETE SET NULL NOT VALID;
 
 -- What a run was shown of the computer it works, for as long as it goes on: the
--- window that came with its message, whose call is '', and the answers to its
+-- window that came with its message, whose look is '', and the answers to its
 -- looks. The words of a window are here and nowhere else.
 CREATE TABLE looks (
     id      uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     run_id  uuid NOT NULL REFERENCES runs (id) ON DELETE CASCADE,
-    call_id text NOT NULL,
+    look    text NOT NULL,
     -- Whether it is answered, or why not yet: its steps go on, or its person is
     -- asked something there first. at is when that was last said.
     state   text NOT NULL,
@@ -27,9 +27,9 @@ CREATE TABLE looks (
     screen  text,
     -- An answer that came too late for its own look is read with the next.
     read    boolean NOT NULL DEFAULT false,
-    CONSTRAINT looks_one_answer UNIQUE (run_id, call_id),
+    CONSTRAINT looks_one_answer UNIQUE (run_id, look),
     CONSTRAINT looks_state_known CHECK (state IN ('working', 'asking', 'answered')),
-    CONSTRAINT looks_call_length CHECK (char_length(call_id) <= 255)
+    CONSTRAINT looks_look_length CHECK (char_length(look) <= 64)
 );
 
 -- They go as the run ends, however it does and whoever ends it: its worker, a

@@ -314,7 +314,7 @@ work, to say where the stream begins.
 | --- | --- |
 | `GET /device` | whose computer this is, and whom it may call |
 | `POST /device/approvals/{id}` | the person's yes or no to what an agent asked them; what the run does next is streamed. After a lost connection, the same answer with the last event seen as `Last-Event-ID` gives the rest |
-| `POST /device/looks/{call}` | [what became of an agent's steps](#letting-agents-work-it) on this computer, and the window as it is now |
+| `POST /device/looks/{look}` | [what became of an agent's steps](#letting-agents-work-it) on this computer, and the window as it is now |
 | `POST /device/stop` | stopping a run in their chat, in about a second. One that a schedule or a watcher began may take 15 |
 | `GET /device/events` | their chat as it goes on, for what comes with nothing asked: a schedule's answer, or a late one |
 | `DELETE /device` | the computer signing itself out |
@@ -348,19 +348,24 @@ curl -X POST "$BRAIN/device/looks/$LOOK" -H "Authorization: Bearer $KEY" \
   -d '{"run_id": "'"$RUN"'", "done": ["Pressed “Reply”"], "screen": "App: Mail. …"}'
 ```
 
-- **The person decides, on their computer.** What sends, deletes or pays waits
-  for their yes there. The app asks for it, whatever an agent writes, and
-  neither the brain nor an agent can give it for them.
+- **The person decides, on their computer.** What may send, delete, pay, share,
+  install or run something waits for their yes there, and so does opening an
+  address with words in it that are not theirs. The app asks for it, whatever an
+  agent writes. The brain checks no step, and neither it nor an agent can say yes
+  for them. They take the leave back there at any moment.
 - **An agent waits for its answer** for 30 seconds, and anew each time the
   computer says that it is still at work (`"still": "working"`). Where the
   person is asked something there first (`"still": "asking"`) it waits 5 minutes.
   With no answer it is told so, and says it.
-- **What a window says is deleted as the run ends.** Until then it is in one
-  table, and is given to the model for each request. The steps stay with the
-  run, with the text they typed, and so does what was done: whoever may read the
-  conversation sees them.
-- **One computer for a run:** the one its words were said on. An agent that is
-  handed the work has it too. A delegate, a schedule and a watcher have none.
+- **The window is deleted as the run ends.** Until then it is in one table, and
+  is given to the model for each request, but for one that writes a summary. What
+  the agent writes about it stays, as anything it writes does. So do the steps,
+  with the text they typed, and what was done: whoever may read the conversation
+  sees them.
+- **One computer for a run:** the one its first words were said on. Said something
+  on another one, the agent is told that it cannot see that screen. An agent that
+  is handed the work has the same computer. A delegate, a schedule and a watcher
+  have none.
 - **Every agent of the channel** may be let work it. It then goes by the plain
   loop, whatever its `pattern` is: an answer that is written twice would be done
   twice.

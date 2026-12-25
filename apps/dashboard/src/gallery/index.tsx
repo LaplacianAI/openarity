@@ -289,7 +289,7 @@ function computerRun(): { run: Run; events: RunEvent[] } {
     }),
     at({ do: 'press "Send"' }),
     e("tool_call", { id: "c1", name: "look", arguments: "{}" }),
-    at({ look: "c1" }),
+    at({ look: "gallery-look", call: "c1" }),
     e("tool_result", {
       id: "c1",
       name: "look",

@@ -355,6 +355,12 @@ paths:
 
         With `computer` the agent may work the computer the words are said on.
         The app says so with each thing said, once its person allows it there.
+        It holds for the run that the words begin, and for whoever that hands
+        its work to. A run at work keeps the computer its first words were said
+        on, and is told when later ones come from another, or with no leave.
+        The app takes the leave back at any moment by doing no more steps, and
+        says so as the `problem` of the next look.
+
         The agent then writes steps between its words, and a `custom` event
         named `device` brings each as its line ends, in order with the words:
         `device_id`, the one computer it is for, and `do`, the step.
@@ -372,15 +378,24 @@ paths:
         | `open "Safari"` | opens an app, or goes to it |
         | `web "https://example.com"` | opens a web address |
 
-        A number is an item's in the newest window shown to the run. Text is
-        quoted as in JSON. An agent wrote these, so any may be nonsense, and
-        none is leave to do it: what sends, deletes or pays waits for the
-        person's yes, which the app asks for on that computer.
+        A number is an item's in the newest window shown to that run. Text is
+        quoted as in JSON.
+
+        **The brain checks none of these.** An agent wrote them, after reading
+        what others wrote, so any may be nonsense or worse. The app asks its
+        person, on that computer, before a step that may send, delete, pay,
+        share, install or run something, whatever its verb: `press`, `open`,
+        `enter`, `key` and `menu` can each do that. It asks before `web` opens
+        an address, or `type` and `enter` look something up, with words in it
+        that are not the person's own, as those would go out with it. Where it
+        cannot tell, it asks. A yes is for the one step asked about.
 
         With `look` in place of `do` the agent waits to be told what became
-        of the steps before it: `answerLookOnDevice`, with this as `callID`.
-        Every device of the person gets these events, and each does only its
-        own. Each is done once: a client that follows an answer again passes
+        of the steps before it: `answerLookOnDevice`, by this name. `call` is
+        the tool call that made it. Every device of the person gets these
+        events, and each does only its own. Two runs may work one computer: the
+        app does the steps of each in their order, by the window that run was
+        shown. Each is done once: a client that follows an answer again passes
         over those it did, by the events' numbers.
       security:
         - deviceKey: []
@@ -485,9 +500,9 @@ paths:
         "429":
           $ref: "#/components/responses/TooManyStreams"
 
-  /device/looks/{callID}:
+  /device/looks/{look}:
     parameters:
-      - name: callID
+      - name: look
         in: path
         required: true
         description: The `look` of a `device` event.
@@ -504,12 +519,14 @@ paths:
         seconds without a word. So while its steps go on the app says
         `still: working` before that, as often as it takes, and `still: asking`
         when its person is asked something there first, which gives them 5
-        minutes.
+        minutes. What ends a look that never ends is the run's own time.
 
         A look is answered once. The same answer sent again after a lost
-        connection is taken for given. One that comes too late for its look is
-        read with the run's next. What the window says is kept until the run
-        ends, and is then deleted; what was done stays with the run.
+        connection is taken for given while the run is at work. A 404 is final:
+        the run is over, or waits for something else. An answer that comes too
+        late for its look is read with the run's next. The window is kept until
+        the run ends, and is then deleted; what was done stays with the run, and
+        so does what the agent wrote about the window itself.
       security:
         - deviceKey: []
       requestBody:
@@ -8291,12 +8308,12 @@ components:
         done:
           type: array
           maxItems: 200
-          description: What was done since the last look, a line for each step, each at most 4 KiB
+          description: What was done since the last look, a line for each step, each at most 2 KiB
           items:
             type: string
         problem:
           type: string
-          description: Why the steps stopped before the last of them, if they did, at most 4 KiB
+          description: Why the steps stopped before the last of them, if they did, at most 2 KiB
         screen:
           type: [string, "null"]
           description: The window as it is now, as in `computer`; left out when there is none to show
@@ -9385,7 +9402,7 @@ components:
     SessionEventCustom:
       type: object
       description: |
-        The data of a `custom` frame on a session's stream. An event the catalog has no kind for, named by the kind the run recorded: `delegated`, `plan`, `wrap_up` and the like. A delegate started in the background is a `delegated` whose value has `background: true`; a reply that handed work to other agents is `handed` (`tool_call_id`, the reply's; `handed`, one for each name, with `to`, `state` (`pending` for handed over; `notified` for a person, or a bot that is no agent of the team's, whom the platform tells of the mention; `mentioned` for neither), `person` (true for one called on as a person or such a bot), `reason` (why it was only mentioned, or what may keep the answer of one notified from coming), `hop`, `limit` and `handover_id`); a parent reading its report is `reported` (`run_id`, `agent`, `call_id`); and a request a run in the background put to the person is `approval_prompted` on the top-level run (`approval_id`, `run`, `agent`, `tool`, `code`); and what a run asks of its person's computer is `device` (`device_id`, and `do`, a step, or `look`, the call whose answer it waits for: `sayOnDevice`).
+        The data of a `custom` frame on a session's stream. An event the catalog has no kind for, named by the kind the run recorded: `delegated`, `plan`, `wrap_up` and the like. A delegate started in the background is a `delegated` whose value has `background: true`; a reply that handed work to other agents is `handed` (`tool_call_id`, the reply's; `handed`, one for each name, with `to`, `state` (`pending` for handed over; `notified` for a person, or a bot that is no agent of the team's, whom the platform tells of the mention; `mentioned` for neither), `person` (true for one called on as a person or such a bot), `reason` (why it was only mentioned, or what may keep the answer of one notified from coming), `hop`, `limit` and `handover_id`); a parent reading its report is `reported` (`run_id`, `agent`, `call_id`); and a request a run in the background put to the person is `approval_prompted` on the top-level run (`approval_id`, `run`, `agent`, `tool`, `code`); and what a run asks of its person's computer is `device` (`device_id`, and `do`, a step, or `look`, one it waits for, with the `call` that made it: `sayOnDevice`).
       required: [name]
       properties:
         at:

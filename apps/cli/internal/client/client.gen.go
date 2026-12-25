@@ -4626,10 +4626,10 @@ type ListedSkillSource string
 
 // LookAnswerRequest defines model for LookAnswerRequest.
 type LookAnswerRequest struct {
-	// Done What was done since the last look, a line for each step, each at most 4 KiB
+	// Done What was done since the last look, a line for each step, each at most 2 KiB
 	Done *[]string `json:"done,omitempty" yaml:"done,omitempty"`
 
-	// Problem Why the steps stopped before the last of them, if they did, at most 4 KiB
+	// Problem Why the steps stopped before the last of them, if they did, at most 2 KiB
 	Problem *string            `json:"problem,omitempty" yaml:"problem,omitempty"`
 	RunID   openapi_types.UUID `json:"run_id" yaml:"run_id"`
 
@@ -8199,17 +8199,19 @@ type ClientInterface interface {
 	// seconds without a word. So while its steps go on the app says
 	// `still: working` before that, as often as it takes, and `still: asking`
 	// when its person is asked something there first, which gives them 5
-	// minutes.
+	// minutes. What ends a look that never ends is the run's own time.
 	//
 	// A look is answered once. The same answer sent again after a lost
-	// connection is taken for given. One that comes too late for its look is
-	// read with the run's next. What the window says is kept until the run
-	// ends, and is then deleted; what was done stays with the run.
+	// connection is taken for given while the run is at work. A 404 is final:
+	// the run is over, or waits for something else. An answer that comes too
+	// late for its look is read with the run's next. The window is kept until
+	// the run ends, and is then deleted; what was done stays with the run, and
+	// so does what the agent wrote about the window itself.
 	//
 	// Takes any type of body and a specified content type.
 	//
-	// Corresponds with POST /device/looks/{callID} (the `AnswerLookOnDevice` operationId).
-	AnswerLookOnDeviceWithBody(ctx context.Context, callID string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	// Corresponds with POST /device/looks/{look} (the `AnswerLookOnDevice` operationId).
+	AnswerLookOnDeviceWithBody(ctx context.Context, look string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// AnswerLookOnDevice Tell an agent what became of its steps, and show it the window
 	//
@@ -8219,17 +8221,19 @@ type ClientInterface interface {
 	// seconds without a word. So while its steps go on the app says
 	// `still: working` before that, as often as it takes, and `still: asking`
 	// when its person is asked something there first, which gives them 5
-	// minutes.
+	// minutes. What ends a look that never ends is the run's own time.
 	//
 	// A look is answered once. The same answer sent again after a lost
-	// connection is taken for given. One that comes too late for its look is
-	// read with the run's next. What the window says is kept until the run
-	// ends, and is then deleted; what was done stays with the run.
+	// connection is taken for given while the run is at work. A 404 is final:
+	// the run is over, or waits for something else. An answer that comes too
+	// late for its look is read with the run's next. The window is kept until
+	// the run ends, and is then deleted; what was done stays with the run, and
+	// so does what the agent wrote about the window itself.
 	//
 	// Takes a body of the `application/json` content type.
 	//
-	// Corresponds with POST /device/looks/{callID} (the `AnswerLookOnDevice` operationId).
-	AnswerLookOnDevice(ctx context.Context, callID string, body AnswerLookOnDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	// Corresponds with POST /device/looks/{look} (the `AnswerLookOnDevice` operationId).
+	AnswerLookOnDevice(ctx context.Context, look string, body AnswerLookOnDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// SayOnDeviceWithBody Say something, and read the answer as it is written
 	//
@@ -8282,6 +8286,12 @@ type ClientInterface interface {
 	//
 	// With `computer` the agent may work the computer the words are said on.
 	// The app says so with each thing said, once its person allows it there.
+	// It holds for the run that the words begin, and for whoever that hands
+	// its work to. A run at work keeps the computer its first words were said
+	// on, and is told when later ones come from another, or with no leave.
+	// The app takes the leave back at any moment by doing no more steps, and
+	// says so as the `problem` of the next look.
+	//
 	// The agent then writes steps between its words, and a `custom` event
 	// named `device` brings each as its line ends, in order with the words:
 	// `device_id`, the one computer it is for, and `do`, the step.
@@ -8299,15 +8309,24 @@ type ClientInterface interface {
 	// | `open "Safari"` | opens an app, or goes to it |
 	// | `web "https://example.com"` | opens a web address |
 	//
-	// A number is an item's in the newest window shown to the run. Text is
-	// quoted as in JSON. An agent wrote these, so any may be nonsense, and
-	// none is leave to do it: what sends, deletes or pays waits for the
-	// person's yes, which the app asks for on that computer.
+	// A number is an item's in the newest window shown to that run. Text is
+	// quoted as in JSON.
+	//
+	// **The brain checks none of these.** An agent wrote them, after reading
+	// what others wrote, so any may be nonsense or worse. The app asks its
+	// person, on that computer, before a step that may send, delete, pay,
+	// share, install or run something, whatever its verb: `press`, `open`,
+	// `enter`, `key` and `menu` can each do that. It asks before `web` opens
+	// an address, or `type` and `enter` look something up, with words in it
+	// that are not the person's own, as those would go out with it. Where it
+	// cannot tell, it asks. A yes is for the one step asked about.
 	//
 	// With `look` in place of `do` the agent waits to be told what became
-	// of the steps before it: `answerLookOnDevice`, with this as `callID`.
-	// Every device of the person gets these events, and each does only its
-	// own. Each is done once: a client that follows an answer again passes
+	// of the steps before it: `answerLookOnDevice`, by this name. `call` is
+	// the tool call that made it. Every device of the person gets these
+	// events, and each does only its own. Two runs may work one computer: the
+	// app does the steps of each in their order, by the window that run was
+	// shown. Each is done once: a client that follows an answer again passes
 	// over those it did, by the events' numbers.
 	//
 	// Takes any type of body and a specified content type.
@@ -8366,6 +8385,12 @@ type ClientInterface interface {
 	//
 	// With `computer` the agent may work the computer the words are said on.
 	// The app says so with each thing said, once its person allows it there.
+	// It holds for the run that the words begin, and for whoever that hands
+	// its work to. A run at work keeps the computer its first words were said
+	// on, and is told when later ones come from another, or with no leave.
+	// The app takes the leave back at any moment by doing no more steps, and
+	// says so as the `problem` of the next look.
+	//
 	// The agent then writes steps between its words, and a `custom` event
 	// named `device` brings each as its line ends, in order with the words:
 	// `device_id`, the one computer it is for, and `do`, the step.
@@ -8383,15 +8408,24 @@ type ClientInterface interface {
 	// | `open "Safari"` | opens an app, or goes to it |
 	// | `web "https://example.com"` | opens a web address |
 	//
-	// A number is an item's in the newest window shown to the run. Text is
-	// quoted as in JSON. An agent wrote these, so any may be nonsense, and
-	// none is leave to do it: what sends, deletes or pays waits for the
-	// person's yes, which the app asks for on that computer.
+	// A number is an item's in the newest window shown to that run. Text is
+	// quoted as in JSON.
+	//
+	// **The brain checks none of these.** An agent wrote them, after reading
+	// what others wrote, so any may be nonsense or worse. The app asks its
+	// person, on that computer, before a step that may send, delete, pay,
+	// share, install or run something, whatever its verb: `press`, `open`,
+	// `enter`, `key` and `menu` can each do that. It asks before `web` opens
+	// an address, or `type` and `enter` look something up, with words in it
+	// that are not the person's own, as those would go out with it. Where it
+	// cannot tell, it asks. A yes is for the one step asked about.
 	//
 	// With `look` in place of `do` the agent waits to be told what became
-	// of the steps before it: `answerLookOnDevice`, with this as `callID`.
-	// Every device of the person gets these events, and each does only its
-	// own. Each is done once: a client that follows an answer again passes
+	// of the steps before it: `answerLookOnDevice`, by this name. `call` is
+	// the tool call that made it. Every device of the person gets these
+	// events, and each does only its own. Two runs may work one computer: the
+	// app does the steps of each in their order, by the window that run was
+	// shown. Each is done once: a client that follows an answer again passes
 	// over those it did, by the events' numbers.
 	//
 	// Takes a body of the `application/json` content type.
@@ -11749,18 +11783,20 @@ func (c *Client) StreamDeviceEvents(ctx context.Context, params *StreamDeviceEve
 // seconds without a word. So while its steps go on the app says
 // `still: working` before that, as often as it takes, and `still: asking`
 // when its person is asked something there first, which gives them 5
-// minutes.
+// minutes. What ends a look that never ends is the run's own time.
 //
 // A look is answered once. The same answer sent again after a lost
-// connection is taken for given. One that comes too late for its look is
-// read with the run's next. What the window says is kept until the run
-// ends, and is then deleted; what was done stays with the run.
+// connection is taken for given while the run is at work. A 404 is final:
+// the run is over, or waits for something else. An answer that comes too
+// late for its look is read with the run's next. The window is kept until
+// the run ends, and is then deleted; what was done stays with the run, and
+// so does what the agent wrote about the window itself.
 //
 // Takes any type of body and a specified content type.
 //
-// Corresponds with POST /device/looks/{callID} (the `AnswerLookOnDevice` operationId).
-func (c *Client) AnswerLookOnDeviceWithBody(ctx context.Context, callID string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewAnswerLookOnDeviceRequestWithBody(c.Server, callID, contentType, body)
+// Corresponds with POST /device/looks/{look} (the `AnswerLookOnDevice` operationId).
+func (c *Client) AnswerLookOnDeviceWithBody(ctx context.Context, look string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewAnswerLookOnDeviceRequestWithBody(c.Server, look, contentType, body)
 	if err != nil {
 		return nil, err
 	}
@@ -11779,18 +11815,20 @@ func (c *Client) AnswerLookOnDeviceWithBody(ctx context.Context, callID string, 
 // seconds without a word. So while its steps go on the app says
 // `still: working` before that, as often as it takes, and `still: asking`
 // when its person is asked something there first, which gives them 5
-// minutes.
+// minutes. What ends a look that never ends is the run's own time.
 //
 // A look is answered once. The same answer sent again after a lost
-// connection is taken for given. One that comes too late for its look is
-// read with the run's next. What the window says is kept until the run
-// ends, and is then deleted; what was done stays with the run.
+// connection is taken for given while the run is at work. A 404 is final:
+// the run is over, or waits for something else. An answer that comes too
+// late for its look is read with the run's next. The window is kept until
+// the run ends, and is then deleted; what was done stays with the run, and
+// so does what the agent wrote about the window itself.
 //
 // Takes a body of the `application/json` content type.
 //
-// Corresponds with POST /device/looks/{callID} (the `AnswerLookOnDevice` operationId).
-func (c *Client) AnswerLookOnDevice(ctx context.Context, callID string, body AnswerLookOnDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewAnswerLookOnDeviceRequest(c.Server, callID, body)
+// Corresponds with POST /device/looks/{look} (the `AnswerLookOnDevice` operationId).
+func (c *Client) AnswerLookOnDevice(ctx context.Context, look string, body AnswerLookOnDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewAnswerLookOnDeviceRequest(c.Server, look, body)
 	if err != nil {
 		return nil, err
 	}
@@ -11852,6 +11890,12 @@ func (c *Client) AnswerLookOnDevice(ctx context.Context, callID string, body Ans
 //
 // With `computer` the agent may work the computer the words are said on.
 // The app says so with each thing said, once its person allows it there.
+// It holds for the run that the words begin, and for whoever that hands
+// its work to. A run at work keeps the computer its first words were said
+// on, and is told when later ones come from another, or with no leave.
+// The app takes the leave back at any moment by doing no more steps, and
+// says so as the `problem` of the next look.
+//
 // The agent then writes steps between its words, and a `custom` event
 // named `device` brings each as its line ends, in order with the words:
 // `device_id`, the one computer it is for, and `do`, the step.
@@ -11869,15 +11913,24 @@ func (c *Client) AnswerLookOnDevice(ctx context.Context, callID string, body Ans
 // | `open "Safari"` | opens an app, or goes to it |
 // | `web "https://example.com"` | opens a web address |
 //
-// A number is an item's in the newest window shown to the run. Text is
-// quoted as in JSON. An agent wrote these, so any may be nonsense, and
-// none is leave to do it: what sends, deletes or pays waits for the
-// person's yes, which the app asks for on that computer.
+// A number is an item's in the newest window shown to that run. Text is
+// quoted as in JSON.
+//
+// **The brain checks none of these.** An agent wrote them, after reading
+// what others wrote, so any may be nonsense or worse. The app asks its
+// person, on that computer, before a step that may send, delete, pay,
+// share, install or run something, whatever its verb: `press`, `open`,
+// `enter`, `key` and `menu` can each do that. It asks before `web` opens
+// an address, or `type` and `enter` look something up, with words in it
+// that are not the person's own, as those would go out with it. Where it
+// cannot tell, it asks. A yes is for the one step asked about.
 //
 // With `look` in place of `do` the agent waits to be told what became
-// of the steps before it: `answerLookOnDevice`, with this as `callID`.
-// Every device of the person gets these events, and each does only its
-// own. Each is done once: a client that follows an answer again passes
+// of the steps before it: `answerLookOnDevice`, by this name. `call` is
+// the tool call that made it. Every device of the person gets these
+// events, and each does only its own. Two runs may work one computer: the
+// app does the steps of each in their order, by the window that run was
+// shown. Each is done once: a client that follows an answer again passes
 // over those it did, by the events' numbers.
 //
 // Takes any type of body and a specified content type.
@@ -11946,6 +11999,12 @@ func (c *Client) SayOnDeviceWithBody(ctx context.Context, contentType string, bo
 //
 // With `computer` the agent may work the computer the words are said on.
 // The app says so with each thing said, once its person allows it there.
+// It holds for the run that the words begin, and for whoever that hands
+// its work to. A run at work keeps the computer its first words were said
+// on, and is told when later ones come from another, or with no leave.
+// The app takes the leave back at any moment by doing no more steps, and
+// says so as the `problem` of the next look.
+//
 // The agent then writes steps between its words, and a `custom` event
 // named `device` brings each as its line ends, in order with the words:
 // `device_id`, the one computer it is for, and `do`, the step.
@@ -11963,15 +12022,24 @@ func (c *Client) SayOnDeviceWithBody(ctx context.Context, contentType string, bo
 // | `open "Safari"` | opens an app, or goes to it |
 // | `web "https://example.com"` | opens a web address |
 //
-// A number is an item's in the newest window shown to the run. Text is
-// quoted as in JSON. An agent wrote these, so any may be nonsense, and
-// none is leave to do it: what sends, deletes or pays waits for the
-// person's yes, which the app asks for on that computer.
+// A number is an item's in the newest window shown to that run. Text is
+// quoted as in JSON.
+//
+// **The brain checks none of these.** An agent wrote them, after reading
+// what others wrote, so any may be nonsense or worse. The app asks its
+// person, on that computer, before a step that may send, delete, pay,
+// share, install or run something, whatever its verb: `press`, `open`,
+// `enter`, `key` and `menu` can each do that. It asks before `web` opens
+// an address, or `type` and `enter` look something up, with words in it
+// that are not the person's own, as those would go out with it. Where it
+// cannot tell, it asks. A yes is for the one step asked about.
 //
 // With `look` in place of `do` the agent waits to be told what became
-// of the steps before it: `answerLookOnDevice`, with this as `callID`.
-// Every device of the person gets these events, and each does only its
-// own. Each is done once: a client that follows an answer again passes
+// of the steps before it: `answerLookOnDevice`, by this name. `call` is
+// the tool call that made it. Every device of the person gets these
+// events, and each does only its own. Two runs may work one computer: the
+// app does the steps of each in their order, by the window that run was
+// shown. Each is done once: a client that follows an answer again passes
 // over those it did, by the events' numbers.
 //
 // Takes a body of the `application/json` content type.
@@ -17302,23 +17370,23 @@ func NewStreamDeviceEventsRequest(server string, params *StreamDeviceEventsParam
 }
 
 // NewAnswerLookOnDeviceRequest calls the generic AnswerLookOnDevice builder with application/json body
-func NewAnswerLookOnDeviceRequest(server string, callID string, body AnswerLookOnDeviceJSONRequestBody) (*http.Request, error) {
+func NewAnswerLookOnDeviceRequest(server string, look string, body AnswerLookOnDeviceJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
 	buf, err := json.Marshal(body)
 	if err != nil {
 		return nil, err
 	}
 	bodyReader = bytes.NewReader(buf)
-	return NewAnswerLookOnDeviceRequestWithBody(server, callID, "application/json", bodyReader)
+	return NewAnswerLookOnDeviceRequestWithBody(server, look, "application/json", bodyReader)
 }
 
 // NewAnswerLookOnDeviceRequestWithBody constructs an http.Request for the AnswerLookOnDevice method, with any body, and a specified content type
-func NewAnswerLookOnDeviceRequestWithBody(server string, callID string, contentType string, body io.Reader) (*http.Request, error) {
+func NewAnswerLookOnDeviceRequestWithBody(server string, look string, contentType string, body io.Reader) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
 
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "callID", callID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "look", look, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
 	if err != nil {
 		return nil, err
 	}
@@ -25708,17 +25776,19 @@ type ClientWithResponsesInterface interface {
 	// seconds without a word. So while its steps go on the app says
 	// `still: working` before that, as often as it takes, and `still: asking`
 	// when its person is asked something there first, which gives them 5
-	// minutes.
+	// minutes. What ends a look that never ends is the run's own time.
 	//
 	// A look is answered once. The same answer sent again after a lost
-	// connection is taken for given. One that comes too late for its look is
-	// read with the run's next. What the window says is kept until the run
-	// ends, and is then deleted; what was done stays with the run.
+	// connection is taken for given while the run is at work. A 404 is final:
+	// the run is over, or waits for something else. An answer that comes too
+	// late for its look is read with the run's next. The window is kept until
+	// the run ends, and is then deleted; what was done stays with the run, and
+	// so does what the agent wrote about the window itself.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
-	// Corresponds with POST /device/looks/{callID} (the `AnswerLookOnDevice` operationId).
-	AnswerLookOnDeviceWithBodyWithResponse(ctx context.Context, callID string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AnswerLookOnDeviceResponse, error)
+	// Corresponds with POST /device/looks/{look} (the `AnswerLookOnDevice` operationId).
+	AnswerLookOnDeviceWithBodyWithResponse(ctx context.Context, look string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AnswerLookOnDeviceResponse, error)
 
 	// AnswerLookOnDeviceWithResponse Tell an agent what became of its steps, and show it the window
 	//
@@ -25728,17 +25798,19 @@ type ClientWithResponsesInterface interface {
 	// seconds without a word. So while its steps go on the app says
 	// `still: working` before that, as often as it takes, and `still: asking`
 	// when its person is asked something there first, which gives them 5
-	// minutes.
+	// minutes. What ends a look that never ends is the run's own time.
 	//
 	// A look is answered once. The same answer sent again after a lost
-	// connection is taken for given. One that comes too late for its look is
-	// read with the run's next. What the window says is kept until the run
-	// ends, and is then deleted; what was done stays with the run.
+	// connection is taken for given while the run is at work. A 404 is final:
+	// the run is over, or waits for something else. An answer that comes too
+	// late for its look is read with the run's next. The window is kept until
+	// the run ends, and is then deleted; what was done stays with the run, and
+	// so does what the agent wrote about the window itself.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
-	// Corresponds with POST /device/looks/{callID} (the `AnswerLookOnDevice` operationId).
-	AnswerLookOnDeviceWithResponse(ctx context.Context, callID string, body AnswerLookOnDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*AnswerLookOnDeviceResponse, error)
+	// Corresponds with POST /device/looks/{look} (the `AnswerLookOnDevice` operationId).
+	AnswerLookOnDeviceWithResponse(ctx context.Context, look string, body AnswerLookOnDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*AnswerLookOnDeviceResponse, error)
 
 	// SayOnDeviceWithBodyWithResponse Say something, and read the answer as it is written
 	//
@@ -25791,6 +25863,12 @@ type ClientWithResponsesInterface interface {
 	//
 	// With `computer` the agent may work the computer the words are said on.
 	// The app says so with each thing said, once its person allows it there.
+	// It holds for the run that the words begin, and for whoever that hands
+	// its work to. A run at work keeps the computer its first words were said
+	// on, and is told when later ones come from another, or with no leave.
+	// The app takes the leave back at any moment by doing no more steps, and
+	// says so as the `problem` of the next look.
+	//
 	// The agent then writes steps between its words, and a `custom` event
 	// named `device` brings each as its line ends, in order with the words:
 	// `device_id`, the one computer it is for, and `do`, the step.
@@ -25808,15 +25886,24 @@ type ClientWithResponsesInterface interface {
 	// | `open "Safari"` | opens an app, or goes to it |
 	// | `web "https://example.com"` | opens a web address |
 	//
-	// A number is an item's in the newest window shown to the run. Text is
-	// quoted as in JSON. An agent wrote these, so any may be nonsense, and
-	// none is leave to do it: what sends, deletes or pays waits for the
-	// person's yes, which the app asks for on that computer.
+	// A number is an item's in the newest window shown to that run. Text is
+	// quoted as in JSON.
+	//
+	// **The brain checks none of these.** An agent wrote them, after reading
+	// what others wrote, so any may be nonsense or worse. The app asks its
+	// person, on that computer, before a step that may send, delete, pay,
+	// share, install or run something, whatever its verb: `press`, `open`,
+	// `enter`, `key` and `menu` can each do that. It asks before `web` opens
+	// an address, or `type` and `enter` look something up, with words in it
+	// that are not the person's own, as those would go out with it. Where it
+	// cannot tell, it asks. A yes is for the one step asked about.
 	//
 	// With `look` in place of `do` the agent waits to be told what became
-	// of the steps before it: `answerLookOnDevice`, with this as `callID`.
-	// Every device of the person gets these events, and each does only its
-	// own. Each is done once: a client that follows an answer again passes
+	// of the steps before it: `answerLookOnDevice`, by this name. `call` is
+	// the tool call that made it. Every device of the person gets these
+	// events, and each does only its own. Two runs may work one computer: the
+	// app does the steps of each in their order, by the window that run was
+	// shown. Each is done once: a client that follows an answer again passes
 	// over those it did, by the events' numbers.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
@@ -25875,6 +25962,12 @@ type ClientWithResponsesInterface interface {
 	//
 	// With `computer` the agent may work the computer the words are said on.
 	// The app says so with each thing said, once its person allows it there.
+	// It holds for the run that the words begin, and for whoever that hands
+	// its work to. A run at work keeps the computer its first words were said
+	// on, and is told when later ones come from another, or with no leave.
+	// The app takes the leave back at any moment by doing no more steps, and
+	// says so as the `problem` of the next look.
+	//
 	// The agent then writes steps between its words, and a `custom` event
 	// named `device` brings each as its line ends, in order with the words:
 	// `device_id`, the one computer it is for, and `do`, the step.
@@ -25892,15 +25985,24 @@ type ClientWithResponsesInterface interface {
 	// | `open "Safari"` | opens an app, or goes to it |
 	// | `web "https://example.com"` | opens a web address |
 	//
-	// A number is an item's in the newest window shown to the run. Text is
-	// quoted as in JSON. An agent wrote these, so any may be nonsense, and
-	// none is leave to do it: what sends, deletes or pays waits for the
-	// person's yes, which the app asks for on that computer.
+	// A number is an item's in the newest window shown to that run. Text is
+	// quoted as in JSON.
+	//
+	// **The brain checks none of these.** An agent wrote them, after reading
+	// what others wrote, so any may be nonsense or worse. The app asks its
+	// person, on that computer, before a step that may send, delete, pay,
+	// share, install or run something, whatever its verb: `press`, `open`,
+	// `enter`, `key` and `menu` can each do that. It asks before `web` opens
+	// an address, or `type` and `enter` look something up, with words in it
+	// that are not the person's own, as those would go out with it. Where it
+	// cannot tell, it asks. A yes is for the one step asked about.
 	//
 	// With `look` in place of `do` the agent waits to be told what became
-	// of the steps before it: `answerLookOnDevice`, with this as `callID`.
-	// Every device of the person gets these events, and each does only its
-	// own. Each is done once: a client that follows an answer again passes
+	// of the steps before it: `answerLookOnDevice`, by this name. `call` is
+	// the tool call that made it. Every device of the person gets these
+	// events, and each does only its own. Two runs may work one computer: the
+	// app does the steps of each in their order, by the window that run was
+	// shown. Each is done once: a client that follows an answer again passes
 	// over those it did, by the events' numbers.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
@@ -36840,18 +36942,20 @@ func (c *ClientWithResponses) StreamDeviceEventsWithResponse(ctx context.Context
 // seconds without a word. So while its steps go on the app says
 // `still: working` before that, as often as it takes, and `still: asking`
 // when its person is asked something there first, which gives them 5
-// minutes.
+// minutes. What ends a look that never ends is the run's own time.
 //
 // A look is answered once. The same answer sent again after a lost
-// connection is taken for given. One that comes too late for its look is
-// read with the run's next. What the window says is kept until the run
-// ends, and is then deleted; what was done stays with the run.
+// connection is taken for given while the run is at work. A 404 is final:
+// the run is over, or waits for something else. An answer that comes too
+// late for its look is read with the run's next. The window is kept until
+// the run ends, and is then deleted; what was done stays with the run, and
+// so does what the agent wrote about the window itself.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
-// Corresponds with POST /device/looks/{callID} (the `AnswerLookOnDevice` operationId).
-func (c *ClientWithResponses) AnswerLookOnDeviceWithBodyWithResponse(ctx context.Context, callID string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AnswerLookOnDeviceResponse, error) {
-	rsp, err := c.AnswerLookOnDeviceWithBody(ctx, callID, contentType, body, reqEditors...)
+// Corresponds with POST /device/looks/{look} (the `AnswerLookOnDevice` operationId).
+func (c *ClientWithResponses) AnswerLookOnDeviceWithBodyWithResponse(ctx context.Context, look string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AnswerLookOnDeviceResponse, error) {
+	rsp, err := c.AnswerLookOnDeviceWithBody(ctx, look, contentType, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -36866,18 +36970,20 @@ func (c *ClientWithResponses) AnswerLookOnDeviceWithBodyWithResponse(ctx context
 // seconds without a word. So while its steps go on the app says
 // `still: working` before that, as often as it takes, and `still: asking`
 // when its person is asked something there first, which gives them 5
-// minutes.
+// minutes. What ends a look that never ends is the run's own time.
 //
 // A look is answered once. The same answer sent again after a lost
-// connection is taken for given. One that comes too late for its look is
-// read with the run's next. What the window says is kept until the run
-// ends, and is then deleted; what was done stays with the run.
+// connection is taken for given while the run is at work. A 404 is final:
+// the run is over, or waits for something else. An answer that comes too
+// late for its look is read with the run's next. The window is kept until
+// the run ends, and is then deleted; what was done stays with the run, and
+// so does what the agent wrote about the window itself.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
-// Corresponds with POST /device/looks/{callID} (the `AnswerLookOnDevice` operationId).
-func (c *ClientWithResponses) AnswerLookOnDeviceWithResponse(ctx context.Context, callID string, body AnswerLookOnDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*AnswerLookOnDeviceResponse, error) {
-	rsp, err := c.AnswerLookOnDevice(ctx, callID, body, reqEditors...)
+// Corresponds with POST /device/looks/{look} (the `AnswerLookOnDevice` operationId).
+func (c *ClientWithResponses) AnswerLookOnDeviceWithResponse(ctx context.Context, look string, body AnswerLookOnDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*AnswerLookOnDeviceResponse, error) {
+	rsp, err := c.AnswerLookOnDevice(ctx, look, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -36935,6 +37041,12 @@ func (c *ClientWithResponses) AnswerLookOnDeviceWithResponse(ctx context.Context
 //
 // With `computer` the agent may work the computer the words are said on.
 // The app says so with each thing said, once its person allows it there.
+// It holds for the run that the words begin, and for whoever that hands
+// its work to. A run at work keeps the computer its first words were said
+// on, and is told when later ones come from another, or with no leave.
+// The app takes the leave back at any moment by doing no more steps, and
+// says so as the `problem` of the next look.
+//
 // The agent then writes steps between its words, and a `custom` event
 // named `device` brings each as its line ends, in order with the words:
 // `device_id`, the one computer it is for, and `do`, the step.
@@ -36952,15 +37064,24 @@ func (c *ClientWithResponses) AnswerLookOnDeviceWithResponse(ctx context.Context
 // | `open "Safari"` | opens an app, or goes to it |
 // | `web "https://example.com"` | opens a web address |
 //
-// A number is an item's in the newest window shown to the run. Text is
-// quoted as in JSON. An agent wrote these, so any may be nonsense, and
-// none is leave to do it: what sends, deletes or pays waits for the
-// person's yes, which the app asks for on that computer.
+// A number is an item's in the newest window shown to that run. Text is
+// quoted as in JSON.
+//
+// **The brain checks none of these.** An agent wrote them, after reading
+// what others wrote, so any may be nonsense or worse. The app asks its
+// person, on that computer, before a step that may send, delete, pay,
+// share, install or run something, whatever its verb: `press`, `open`,
+// `enter`, `key` and `menu` can each do that. It asks before `web` opens
+// an address, or `type` and `enter` look something up, with words in it
+// that are not the person's own, as those would go out with it. Where it
+// cannot tell, it asks. A yes is for the one step asked about.
 //
 // With `look` in place of `do` the agent waits to be told what became
-// of the steps before it: `answerLookOnDevice`, with this as `callID`.
-// Every device of the person gets these events, and each does only its
-// own. Each is done once: a client that follows an answer again passes
+// of the steps before it: `answerLookOnDevice`, by this name. `call` is
+// the tool call that made it. Every device of the person gets these
+// events, and each does only its own. Two runs may work one computer: the
+// app does the steps of each in their order, by the window that run was
+// shown. Each is done once: a client that follows an answer again passes
 // over those it did, by the events' numbers.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
@@ -37025,6 +37146,12 @@ func (c *ClientWithResponses) SayOnDeviceWithBodyWithResponse(ctx context.Contex
 //
 // With `computer` the agent may work the computer the words are said on.
 // The app says so with each thing said, once its person allows it there.
+// It holds for the run that the words begin, and for whoever that hands
+// its work to. A run at work keeps the computer its first words were said
+// on, and is told when later ones come from another, or with no leave.
+// The app takes the leave back at any moment by doing no more steps, and
+// says so as the `problem` of the next look.
+//
 // The agent then writes steps between its words, and a `custom` event
 // named `device` brings each as its line ends, in order with the words:
 // `device_id`, the one computer it is for, and `do`, the step.
@@ -37042,15 +37169,24 @@ func (c *ClientWithResponses) SayOnDeviceWithBodyWithResponse(ctx context.Contex
 // | `open "Safari"` | opens an app, or goes to it |
 // | `web "https://example.com"` | opens a web address |
 //
-// A number is an item's in the newest window shown to the run. Text is
-// quoted as in JSON. An agent wrote these, so any may be nonsense, and
-// none is leave to do it: what sends, deletes or pays waits for the
-// person's yes, which the app asks for on that computer.
+// A number is an item's in the newest window shown to that run. Text is
+// quoted as in JSON.
+//
+// **The brain checks none of these.** An agent wrote them, after reading
+// what others wrote, so any may be nonsense or worse. The app asks its
+// person, on that computer, before a step that may send, delete, pay,
+// share, install or run something, whatever its verb: `press`, `open`,
+// `enter`, `key` and `menu` can each do that. It asks before `web` opens
+// an address, or `type` and `enter` look something up, with words in it
+// that are not the person's own, as those would go out with it. Where it
+// cannot tell, it asks. A yes is for the one step asked about.
 //
 // With `look` in place of `do` the agent waits to be told what became
-// of the steps before it: `answerLookOnDevice`, with this as `callID`.
-// Every device of the person gets these events, and each does only its
-// own. Each is done once: a client that follows an answer again passes
+// of the steps before it: `answerLookOnDevice`, by this name. `call` is
+// the tool call that made it. Every device of the person gets these
+// events, and each does only its own. Two runs may work one computer: the
+// app does the steps of each in their order, by the window that run was
+// shown. Each is done once: a client that follows an answer again passes
 // over those it did, by the events' numbers.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).

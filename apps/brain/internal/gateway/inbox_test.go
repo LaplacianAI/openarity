@@ -318,6 +318,16 @@ func (f *inboxStore) BuilderCanRun(context.Context, uuid.UUID) (bool, error) {
 	return !f.noModel, nil
 }
 
+// RunComputer is the computer a run was given as it was made.
+func (f *inboxStore) RunComputer(_ context.Context, id uuid.UUID) (*uuid.UUID, error) {
+	for _, r := range f.created {
+		if r.ID == id {
+			return r.DeviceID, f.windowErr
+		}
+	}
+	return nil, pgx.ErrNoRows
+}
+
 // ShowComputer keeps the window a run was shown with its words.
 func (f *inboxStore) ShowComputer(_ context.Context, arg db.ShowComputerParams) error {
 	if f.windowErr != nil {

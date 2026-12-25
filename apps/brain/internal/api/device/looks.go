@@ -2,6 +2,7 @@ package device
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -17,10 +18,14 @@ const (
 	// list. The app shows what fits, and says that there is more.
 	maxScreen = 64 << 10
 	// maxDone and maxLine are the most steps an answer may tell of, and the
-	// most each line of it may be, in bytes.
-	maxDone, maxLine = 200, 4 << 10
+	// most each line of it may be, in bytes. With them an answer fits in a
+	// request, whatever of it has to be escaped there.
+	maxDone, maxLine = 200, 2 << 10
+)
 
-	screenRule = "screen must be at most 64 KiB, with no NUL character"
+var (
+	screenRule = fmt.Sprintf("screen must be at most %d KiB, with no NUL character", maxScreen>>10)
+	doneRule   = fmt.Sprintf("done must be at most %d lines, and each of them and problem at most %d KiB, with no NUL character", maxDone, maxLine>>10)
 )
 
 func badScreen(s *string) bool {
@@ -38,7 +43,7 @@ func lookProblem(a lookAnswer) string {
 	case badScreen(a.Screen):
 		return screenRule
 	case len(a.Done) > maxDone || slices.ContainsFunc(a.Done, bad) || bad(a.Problem):
-		return "done must be at most 200 lines, and each of them and problem at most 4 KiB, with no NUL character"
+		return doneRule
 	}
 	return ""
 }
@@ -57,17 +62,17 @@ func (h *handler) look(w http.ResponseWriter, r *http.Request, s speaker) {
 		http.Error(w, problem, http.StatusBadRequest)
 		return
 	}
-	state, call := req.Still, r.PathValue("callID")
+	state, look := req.Still, r.PathValue("look")
 	if state == "" {
 		state = db.LookAnswered
 	}
 	_, err := h.store.AnswerLook(r.Context(), db.AnswerLookParams{
-		RunID: req.RunID, DeviceID: s.Device.ID, CallID: call, State: state,
+		RunID: req.RunID, DeviceID: s.Device.ID, Look: look, State: state,
 		Done: append([]string{}, req.Done...), Problem: req.Problem, Screen: req.Screen,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		var answered bool
-		if answered, err = h.store.LookAnswered(r.Context(), db.LookAnsweredParams{RunID: req.RunID, CallID: call, DeviceID: s.Device.ID}); err == nil && !answered {
+		if answered, err = h.store.LookAnswered(r.Context(), db.LookAnsweredParams{RunID: req.RunID, Look: look, DeviceID: s.Device.ID}); err == nil && !answered {
 			http.Error(w, "no run at work on this computer waits for that look", http.StatusNotFound)
 			return
 		}

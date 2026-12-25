@@ -563,7 +563,7 @@ func (e *Executor) run(ctx context.Context, row db.Run, l Lineage,
 	defer leave()
 	built.Spec = withOpeningLine(built.Spec, nudger)
 
-	resuming, msgs, err := e.begin(ctx, row, built.takers, msgs)
+	resuming, msgs, err := e.begin(ctx, row, built, msgs)
 	if err != nil {
 		return "", "", err
 	}
@@ -650,7 +650,7 @@ func (e *Executor) run(ctx context.Context, row db.Run, l Lineage,
 	rec.end()
 	rec.lines.ended()
 
-	works := computerOf(e.store, row)
+	works := built.works
 	if works == nil {
 		return result.Output, run.Summary(), err
 	}
@@ -708,7 +708,7 @@ func (e *Executor) startRecording(ctx context.Context, row db.Run, l Lineage, bu
 	calls := newBusyCalls(time.Now)
 	e.busy.Store(row.ID, calls)
 	recorded := record(context.WithoutCancel(ctx), e.store, row.ID, l, lines,
-		streams, tell, events, notes, stop, calls, computerOf(e.store, row))
+		streams, tell, events, notes, stop, calls, built.works)
 	side := e.startAside(withSession(ctx, row.SessionID), row, built, lines)
 	return &recording{events: events, lines: lines, calls: calls, beside: side, end: sync.OnceFunc(func() {
 		side.end()
@@ -739,8 +739,8 @@ func (e *Executor) resume(ctx context.Context, row db.Run, built Built, l Lineag
 		return nil, false, err
 	}
 	msgs, told = got.msgs, got.inCalls
-	if works := computerOf(e.store, row); works != nil {
-		cut, err := works.cutOff(ctx)
+	if built.works != nil {
+		cut, err := built.works.cutOff(ctx)
 		if err != nil {
 			return nil, false, err
 		}

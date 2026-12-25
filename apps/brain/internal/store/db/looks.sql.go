@@ -13,7 +13,7 @@ import (
 )
 
 const answerLook = `-- name: AnswerLook :one
-INSERT INTO looks (run_id, call_id, state, done, problem, screen)
+INSERT INTO looks (run_id, look, state, done, problem, screen)
 SELECT r.id, $1::text, $2::text, $3::text[],
        $4::text, $5::text
 FROM runs r
@@ -21,14 +21,14 @@ WHERE r.id = $6::uuid AND r.device_id = $7::uuid AND r.status = 'running'
   AND EXISTS (SELECT 1 FROM run_events e
               WHERE e.run_id = r.id AND e.kind = 'device' AND e.payload->>'look' = $1::text)
 FOR SHARE OF r
-ON CONFLICT (run_id, call_id) DO UPDATE
+ON CONFLICT (run_id, look) DO UPDATE
     SET state = EXCLUDED.state, at = now(), done = EXCLUDED.done, problem = EXCLUDED.problem, screen = EXCLUDED.screen
     WHERE looks.state <> 'answered'
 RETURNING id
 `
 
 type AnswerLookParams struct {
-	CallID   string
+	Look     string
 	State    string
 	Done     []string
 	Problem  string
@@ -44,7 +44,7 @@ type AnswerLookParams struct {
 // (runs_forget_looks).
 func (q *Queries) AnswerLook(ctx context.Context, arg AnswerLookParams) (uuid.UUID, error) {
 	row := q.db.QueryRow(ctx, answerLook,
-		arg.CallID,
+		arg.Look,
 		arg.State,
 		arg.Done,
 		arg.Problem,
@@ -59,13 +59,16 @@ func (q *Queries) AnswerLook(ctx context.Context, arg AnswerLookParams) (uuid.UU
 
 const answerOfLook = `-- name: AnswerOfLook :one
 UPDATE looks SET read = true
-WHERE run_id = $1::uuid AND call_id = $2::text AND state = 'answered'
+WHERE run_id = $1::uuid AND state = 'answered' AND look = (
+    SELECT e.payload->>'look' FROM run_events e
+    WHERE e.run_id = $1::uuid AND e.kind = 'device' AND e.payload->>'call' = $2::text
+    ORDER BY e.seq DESC LIMIT 1)
 RETURNING done, problem
 `
 
 type AnswerOfLookParams struct {
-	RunID  uuid.UUID
-	CallID string
+	RunID uuid.UUID
+	Call  string
 }
 
 type AnswerOfLookRow struct {
@@ -73,10 +76,11 @@ type AnswerOfLookRow struct {
 	Problem string
 }
 
-// The answer to one look, read before or not, for a run taken up again in the
-// middle of it. It is read with this.
+// The answer to the look that a call made, read before or not, for a run taken
+// up again in the middle of it. It is read with this. A provider may give two
+// calls one id: the later one is meant.
 func (q *Queries) AnswerOfLook(ctx context.Context, arg AnswerOfLookParams) (AnswerOfLookRow, error) {
-	row := q.db.QueryRow(ctx, answerOfLook, arg.RunID, arg.CallID)
+	row := q.db.QueryRow(ctx, answerOfLook, arg.RunID, arg.Call)
 	var i AnswerOfLookRow
 	err := row.Scan(&i.Done, &i.Problem)
 	return i, err
@@ -85,20 +89,20 @@ func (q *Queries) AnswerOfLook(ctx context.Context, arg AnswerOfLookParams) (Ans
 const lookAnswered = `-- name: LookAnswered :one
 SELECT EXISTS (
     SELECT 1 FROM looks l JOIN runs r ON r.id = l.run_id
-    WHERE l.run_id = $1::uuid AND l.call_id = $2::text
+    WHERE l.run_id = $1::uuid AND l.look = $2::text
       AND l.state = 'answered' AND r.device_id = $3::uuid)
 `
 
 type LookAnsweredParams struct {
 	RunID    uuid.UUID
-	CallID   string
+	Look     string
 	DeviceID uuid.UUID
 }
 
 // Whether a look of this computer's has its answer, so that the same one sent
 // again after a lost connection is not refused.
 func (q *Queries) LookAnswered(ctx context.Context, arg LookAnsweredParams) (bool, error) {
-	row := q.db.QueryRow(ctx, lookAnswered, arg.RunID, arg.CallID, arg.DeviceID)
+	row := q.db.QueryRow(ctx, lookAnswered, arg.RunID, arg.Look, arg.DeviceID)
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
@@ -106,12 +110,12 @@ func (q *Queries) LookAnswered(ctx context.Context, arg LookAnsweredParams) (boo
 
 const lookState = `-- name: LookState :one
 SELECT state, at FROM looks
-WHERE run_id = $1::uuid AND call_id = $2::text
+WHERE run_id = $1::uuid AND look = $2::text
 `
 
 type LookStateParams struct {
-	RunID  uuid.UUID
-	CallID string
+	RunID uuid.UUID
+	Look  string
 }
 
 type LookStateRow struct {
@@ -122,14 +126,14 @@ type LookStateRow struct {
 // How a look stands, for the run that waits for it. No row: nothing was said
 // to it yet.
 func (q *Queries) LookState(ctx context.Context, arg LookStateParams) (LookStateRow, error) {
-	row := q.db.QueryRow(ctx, lookState, arg.RunID, arg.CallID)
+	row := q.db.QueryRow(ctx, lookState, arg.RunID, arg.Look)
 	var i LookStateRow
 	err := row.Scan(&i.State, &i.At)
 	return i, err
 }
 
 const lookWithWords = `-- name: LookWithWords :one
-SELECT id FROM looks WHERE run_id = $1::uuid AND call_id = ''
+SELECT id FROM looks WHERE run_id = $1::uuid AND look = ''
 `
 
 // The window that came with a run's words, if one did.
@@ -140,8 +144,23 @@ func (q *Queries) LookWithWords(ctx context.Context, runID uuid.UUID) (uuid.UUID
 	return id, err
 }
 
+const runComputer = `-- name: RunComputer :one
+SELECT device_id FROM runs WHERE id = $1::uuid
+`
+
+// The computer a run may work, NULL where it has none.
+func (q *Queries) RunComputer(ctx context.Context, id uuid.UUID) (*uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, runComputer, id)
+	var device_id *uuid.UUID
+	err := row.Scan(&device_id)
+	return device_id, err
+}
+
 const screenOfLook = `-- name: ScreenOfLook :one
-SELECT l.screen FROM looks l JOIN runs r ON r.id = l.run_id
+SELECT l.screen, NOT EXISTS (
+    SELECT 1 FROM looks later WHERE later.run_id = l.run_id AND later.read AND later.state = 'answered' AND later.at > l.at
+) AS newest
+FROM looks l JOIN runs r ON r.id = l.run_id
 WHERE l.id = $1::uuid AND r.session_id = $2::uuid
 `
 
@@ -150,17 +169,24 @@ type ScreenOfLookParams struct {
 	SessionID uuid.UUID
 }
 
-// What a window said, for a run of the same conversation. No row once that is
-// forgotten, NULL where there was none.
-func (q *Queries) ScreenOfLook(ctx context.Context, arg ScreenOfLookParams) (*string, error) {
+type ScreenOfLookRow struct {
+	Screen *string
+	Newest bool
+}
+
+// What a window said, for a run of the same conversation, and whether it is the
+// last the run was told of its computer: a later look may have left the
+// transcript, or have had no window to show. No row once it is forgotten, NULL
+// where there was none.
+func (q *Queries) ScreenOfLook(ctx context.Context, arg ScreenOfLookParams) (ScreenOfLookRow, error) {
 	row := q.db.QueryRow(ctx, screenOfLook, arg.ID, arg.SessionID)
-	var screen *string
-	err := row.Scan(&screen)
-	return screen, err
+	var i ScreenOfLookRow
+	err := row.Scan(&i.Screen, &i.Newest)
+	return i, err
 }
 
 const showComputer = `-- name: ShowComputer :exec
-INSERT INTO looks (run_id, call_id, state, screen, read)
+INSERT INTO looks (run_id, look, state, screen, read)
 VALUES ($1::uuid, '', 'answered', $2::text, true)
 `
 
@@ -180,13 +206,13 @@ const stepsCutOff = `-- name: StepsCutOff :many
 SELECT (e.payload->>'do')::text AS step FROM run_events e
 WHERE e.run_id = $1::uuid AND e.kind = 'device' AND e.payload->>'do' IS NOT NULL
   AND e.seq > coalesce((SELECT max(p.seq) FROM run_events p
-                        WHERE p.run_id = e.run_id AND p.kind IN ('step', 'tool_call')), 0)
+                        WHERE p.run_id = e.run_id AND p.kind IN ('step', 'tool_call', 'waiting')), 0)
 ORDER BY e.seq
 `
 
 // The steps a run gave its person's computer in an answer that was cut off as
 // its worker stopped, which its transcript does not have. One that came to its
-// end has its calls after them, or the next step.
+// end has its calls after them, the next step, or what the run waits for.
 func (q *Queries) StepsCutOff(ctx context.Context, runID uuid.UUID) ([]string, error) {
 	rows, err := q.db.Query(ctx, stepsCutOff, runID)
 	if err != nil {
@@ -210,12 +236,12 @@ func (q *Queries) StepsCutOff(ctx context.Context, runID uuid.UUID) ([]string, e
 const takeLooks = `-- name: TakeLooks :many
 UPDATE looks SET read = true
 WHERE run_id = $1::uuid AND state = 'answered' AND NOT read
-RETURNING id, call_id, at, done, problem, (screen IS NOT NULL)::bool AS shows
+RETURNING id, look, at, done, problem, (screen IS NOT NULL)::bool AS shows
 `
 
 type TakeLooksRow struct {
 	ID      uuid.UUID
-	CallID  string
+	Look    string
 	At      time.Time
 	Done    []string
 	Problem string
@@ -235,7 +261,7 @@ func (q *Queries) TakeLooks(ctx context.Context, runID uuid.UUID) ([]TakeLooksRo
 		var i TakeLooksRow
 		if err := rows.Scan(
 			&i.ID,
-			&i.CallID,
+			&i.Look,
 			&i.At,
 			&i.Done,
 			&i.Problem,

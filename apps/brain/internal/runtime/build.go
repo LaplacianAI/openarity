@@ -209,6 +209,8 @@ type Built struct {
 	saying *replying
 	// takers is who can take work handed over from the run.
 	takers takerSource
+	// works is the computer the run may work, nil where it has none.
+	works *computer
 	// memories is every memory the prompt carries.
 	memories []uuid.UUID
 }
@@ -466,13 +468,13 @@ func (b *Builder) Build(ctx context.Context, run db.Run, session agent.Session, 
 
 	// Not gated: it reads what its person let agents see, and what is done
 	// there waits for their yes on that computer.
-	if works := computerOf(b.looks, run); works != nil {
-		built.Spec.Tools = append(built.Spec.Tools, works.tool(func(ctx context.Context, p devicePayload) error {
+	if built.works = computerOf(b.looks, run); built.works != nil {
+		built.Spec.Tools = append(built.Spec.Tools, built.works.tool(func(ctx context.Context, p devicePayload) error {
 			return b.note(ctx, run.ID, l.Worker, kindDevice, p)
 		}))
 		// Not a breakpoint of its own (withOpeningLine). It names this one chat's
 		// mark, so it comes after what every chat of the agent shares.
-		built.Spec.System = append(slices.Clip(built.Spec.System), works.rules())
+		built.Spec.System = append(slices.Clip(built.Spec.System), built.works.rules())
 	}
 
 	// The conversation is the top-level run's: a delegated agent is sent a

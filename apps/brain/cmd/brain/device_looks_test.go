@@ -27,6 +27,7 @@ type asked struct {
 	Device uuid.UUID `json:"device_id"`
 	Do     string    `json:"do"`
 	Look   string    `json:"look"`
+	Call   string    `json:"call"`
 }
 
 // works says something at the computer that an agent may work it for, and gives
@@ -113,7 +114,7 @@ func (b *brain) holding(t *testing.T, text string) []string {
 	return found
 }
 
-var markIs = regexp.MustCompile(`starts with ([a-z][a-z0-9]{2})(?:>|\\u003e) and a space`)
+var markIs = regexp.MustCompile(`starts with ([a-z][0-9][a-z][0-9])(?:>|\\u003e) and a space`)
 
 // The whole of it, through the binary as it ships. An agent is shown the window
 // with the words, works it, waits for the computer, and answers from the window

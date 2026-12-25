@@ -1235,7 +1235,7 @@ function StepView({
               ),
             )}
           </ul>
-        ) : step.other.length + step.computer.length === 0 ? (
+        ) : step.other.length === 0 && (step.computer.length === 0 || (live && last)) ? (
           <p className="text-xs text-muted-foreground">
             {live && last ? "Thinking…" : "No tools called."}
           </p>

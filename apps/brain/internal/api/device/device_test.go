@@ -275,7 +275,7 @@ func (f *fake) AnswerLook(_ context.Context, arg db.AnswerLookParams) (uuid.UUID
 	if f.lookErr != nil {
 		return uuid.Nil, f.lookErr
 	}
-	at := db.LookAnsweredParams{RunID: arg.RunID, CallID: arg.CallID, DeviceID: arg.DeviceID}
+	at := db.LookAnsweredParams{RunID: arg.RunID, Look: arg.Look, DeviceID: arg.DeviceID}
 	if answered, waits := f.looks[at]; !waits || answered {
 		return uuid.Nil, pgx.ErrNoRows
 	}
@@ -415,7 +415,7 @@ var keyed = map[string]string{
 	"POST /device/say": `{"key":"k","text":"hello"}`,
 	"POST /device/approvals/6f1c1d2e-0000-4000-8000-000000000001": `{"approve":true}`,
 	"POST /device/stop":     `{"run_id":"6f1c1d2e-0000-4000-8000-000000000001"}`,
-	"POST /device/looks/c1": `{"run_id":"6f1c1d2e-0000-4000-8000-000000000001","done":["Pressed “Reply”"]}`,
+	"POST /device/looks/l1": `{"run_id":"6f1c1d2e-0000-4000-8000-000000000001","done":["Pressed “Reply”"]}`,
 	"GET /device/events":    "",
 }
 

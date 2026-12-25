@@ -102,7 +102,7 @@ func (h *handler) routes() *api.Router {
 	r.Post("/say", h.linked(h.streaming(h.say)))
 	r.Post("/approvals/{approvalID}", h.linked(h.streaming(h.decide)))
 	r.Post("/stop", h.linked(h.stop))
-	r.Post("/looks/{callID}", h.linked(h.look))
+	r.Post("/looks/{look}", h.linked(h.look))
 	r.Get("/events", h.linked(h.streaming(h.events)))
 	return r
 }

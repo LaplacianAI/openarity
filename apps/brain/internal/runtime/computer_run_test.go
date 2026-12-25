@@ -63,7 +63,7 @@ func (f *execFixture) theirComputer(t *testing.T, device uuid.UUID, says ...db.A
 				seen[id] = true
 				a := says[0]
 				says = says[1:]
-				a.RunID, a.DeviceID, a.CallID, a.State = f.run, device, id, db.LookWorking
+				a.RunID, a.DeviceID, a.Look, a.State = f.run, device, id, db.LookWorking
 				working := a
 				working.Done, working.Screen = []string{}, nil
 				if _, err := f.store.AnswerLook(ctx, working); err != nil {
@@ -125,8 +125,8 @@ func TestARunWorksTheComputerItsPersonSpeaksFrom(t *testing.T) {
 			words.WriteString(payload[textPayload](t, e).Text)
 		case kindDevice:
 			p := payload[devicePayload](t, e)
-			if asked = append(asked, p.Do+p.Look); p.DeviceID != device {
-				t.Errorf("%s names the computer %s, want theirs", e.Payload, p.DeviceID)
+			if asked = append(asked, p.Do+p.Call); p.DeviceID != device || (p.Look == "") != (p.Call == "") {
+				t.Errorf("%s: want it to name %s, and a look with its call", e.Payload, device)
 			}
 		}
 		for _, window := range []string{"5521", "Message sent"} {
@@ -206,7 +206,7 @@ func TestStepsOfAnAnswerThatWasCutOffAreNotAskedForAgain(t *testing.T) {
 		{"step", `{"step":1}`},
 		{"device", `{"do":"press 1"}`},
 		{"tool_call", `{"id":"c0","name":"look"}`},
-		{"device", `{"look":"c0"}`},
+		{"device", `{"look":"l0","call":"c0"}`},
 		{"step", `{"step":2}`},
 		{"text", `{"text":"On it."}`},
 		{"device", `{"do":"press \"Reply\""}`},
@@ -245,14 +245,14 @@ func TestALookThatWasCutOffIsAccountedFor(t *testing.T) {
 			}
 			f.mustExec(t, `UPDATE runs SET transcript_from = 0, attempt = 1 WHERE id = $1`, f.run)
 			for seq, e := range []struct{ kind, payload string }{
-				{"started", `{}`}, {"step", `{"step":1}`}, {"device", `{"do":"press \"Send\""}`}, {"tool_call", `{"id":"c1","name":"look"}`}, {"device", `{"look":"c1"}`},
+				{"started", `{}`}, {"step", `{"step":1}`}, {"device", `{"do":"press \"Send\""}`}, {"tool_call", `{"id":"c1","name":"look"}`}, {"device", `{"look":"l1","call":"c1"}`},
 			} {
 				f.mustExec(t, `INSERT INTO run_events (run_id, seq, kind, payload) VALUES ($1, $2, $3, $4)`, f.run, seq+1, e.kind, e.payload)
 			}
 			if c.answered {
 				f.mustExec(t, `UPDATE runs SET status = 'running', worker = $2, started_at = now(), heartbeat_at = now() WHERE id = $1`, f.run, worker)
 				if _, err := f.store.AnswerLook(t.Context(), db.AnswerLookParams{
-					RunID: f.run, DeviceID: device, CallID: "c1", State: db.LookAnswered, Done: []string{"Pressed “Send”"}, Screen: ptr("App: Mail."),
+					RunID: f.run, DeviceID: device, Look: "l1", State: db.LookAnswered, Done: []string{"Pressed “Send”"}, Screen: ptr("App: Mail."),
 				}); err != nil {
 					t.Fatalf("AnswerLook: %v", err)
 				}
@@ -340,6 +340,31 @@ func TestTheLastWordsAreGivenThoughTheyMayBeginAStep(t *testing.T) {
 	<-done
 	if got := strings.Join(texts(t, h), ""); got != said {
 		t.Errorf("%q was said, want %q", got, said)
+	}
+}
+
+// A reply that is still cut off at its token limit after all it was asked to go
+// on fails its run. Its last line is half a step, and is not passed on.
+func TestAReplyThatStaysCutOffDoesNoHalfStep(t *testing.T) {
+	model := streaming{newScripted()}
+	f := newExecFixture(t, model.scripted)
+	_, mark := f.worksAComputer(t, model, "")
+	for _, text := range []string{"On it.\n" + mark + " press 3\n" + mark, " pre", "ss", " 1"} {
+		cut := answer(text, 1, 1)
+		cut.resp.Finish = agent.FinishLength
+		model.turns = append(model.turns, cut)
+	}
+
+	f.mustExecute(t)
+	wantStatus(t, f.row(t), "failed", "truncated")
+	var did []string
+	for _, e := range f.events(t) {
+		if e.Kind == kindDevice {
+			did = append(did, payload[devicePayload](t, e).Do)
+		}
+	}
+	if !slices.Equal(did, []string{"press 3"}) {
+		t.Errorf("their computer was given %q, want the whole step alone", did)
 	}
 }
 

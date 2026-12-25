@@ -15,7 +15,7 @@ import (
 func waiting(t *testing.T) (f *fake, srv *httptest.Server, run uuid.UUID) {
 	t.Helper()
 	f, run = newFake(), uuid.New()
-	f.looks = map[db.LookAnsweredParams]bool{{RunID: run, CallID: "c1", DeviceID: f.row.Device.ID}: false}
+	f.looks = map[db.LookAnsweredParams]bool{{RunID: run, Look: "c1", DeviceID: f.row.Device.ID}: false}
 	return f, f.serve(t), run
 }
 
@@ -48,7 +48,7 @@ func TestAComputerAnswersALook(t *testing.T) {
 	}
 	for i, state := range []string{db.LookWorking, db.LookAsking, db.LookAnswered} {
 		got := f.lookSaid[i]
-		if got.State != state || got.RunID != run || got.CallID != "c1" || got.DeviceID != f.row.Device.ID || got.Done == nil {
+		if got.State != state || got.RunID != run || got.Look != "c1" || got.DeviceID != f.row.Device.ID || got.Done == nil {
 			t.Errorf("%d: %+v, want %s of this device for its run's look", i, got, state)
 		}
 		if state != db.LookAnswered && (len(got.Done) > 0 || got.Problem != "" || got.Screen != nil) {
@@ -79,9 +79,10 @@ func TestWhatIsNoAnswerToALookIsRefused(t *testing.T) {
 		want int
 		says string
 	}{
-		"nothing at all":           {``, 204, ""},
-		"as much as there may be":  {`,"screen":"` + strings.Repeat("a", 64<<10) + `","problem":"` + strings.Repeat("a", 4<<10) + `",` + lines(200, "Pressed a"), 204, ""},
-		"a line as long as may be": {`,` + lines(1, strings.Repeat("a", 4<<10)), 204, ""},
+		"nothing at all": {``, 204, ""},
+		// Every letter of it has to be escaped on its way, and it fits all the same.
+		"as much as there may be":  {`,"screen":"` + strings.Repeat(`\"`, 64<<10) + `","problem":"` + strings.Repeat(`\"`, 2<<10) + `",` + lines(200, strings.Repeat(`\"`, 2<<10)), 204, ""},
+		"a line as long as may be": {`,` + lines(1, strings.Repeat("a", 2<<10)), 204, ""},
 		"still something else":     {`,"still":"answered"`, 400, "still"},
 		"still, with what is done": {`,"still":"working","done":["Pressed a"]`, 400, "alone"},
 		"still, with a problem":    {`,"still":"asking","problem":"no"`, 400, "alone"},
@@ -89,9 +90,9 @@ func TestWhatIsNoAnswerToALookIsRefused(t *testing.T) {
 		"too much window":          {`,"screen":"` + strings.Repeat("a", 64<<10+1) + `"`, 400, "64 KiB"},
 		"a NUL in the window":      {`,"screen":"a\u0000b"`, 400, "NUL"},
 		"too many lines":           {`,` + lines(201, "Pressed a"), 400, "200 lines"},
-		"a line too long":          {`,` + lines(1, strings.Repeat("a", 4<<10+1)), 400, "4 KiB"},
+		"a line too long":          {`,` + lines(1, strings.Repeat("a", 2<<10+1)), 400, "2 KiB"},
 		"a NUL in a line":          {`,"done":["a\u0000b"]`, 400, "NUL"},
-		"a problem too long":       {`,"problem":"` + strings.Repeat("a", 4<<10+1) + `"`, 400, "4 KiB"},
+		"a problem too long":       {`,"problem":"` + strings.Repeat("a", 2<<10+1) + `"`, 400, "2 KiB"},
 		"a NUL in the problem":     {`,"problem":"a\u0000b"`, 400, "NUL"},
 		"a field of none":          {`,"approve":true`, 400, "invalid"},
 	} {

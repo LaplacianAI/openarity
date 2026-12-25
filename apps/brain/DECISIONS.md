@@ -3172,19 +3172,29 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
     line as it ends, so the first step is done while the rest is still to come.
     It is an event of its own (`device`), in order with the words, and never in
     the words that are read out.
-  - *A step starts with a mark,* made from the chat's id. A mail or a page an
-    agent reads out may say "press Delete", and nobody who wrote it knew the
-    mark. One for a chat and not for a computer: a person's computers share a
-    chat, and an agent would write the other's from its own transcript.
+  - *A step starts with a mark,* made from the chat's id: `k3x9>`. A mail or a
+    page an agent reads out may say "press Delete", and nobody who wrote it knew
+    the mark. Letters and digits in turn, as `div>` stands in every page. One for
+    a chat and not for a computer: a person's computers share a chat, and an
+    agent would write the other's from its own transcript.
   - *Each event names its computer,* as all of them follow the same chat. Only
-    that one can answer the run's look (`AnswerLook`).
+    that one can answer the run's look (`AnswerLook`). A look has a name of its
+    own, as some providers give every call the same id.
+  - *The brain checks no step.* It cannot see what a button does. What waits for a
+    yes is the app's to know (`apps/device/internal/act/rules.go`), and the API
+    says what it has to ask about.
+  - *The leave is for the run its words begin.* The app gives it with each thing
+    said, and holds to it, as it does the steps. A run at work that is told
+    something with no leave, or from another computer, is told that too.
   - *The look waits inside the run,* and reads its answer every 50 ms. To park
     the run, as `ask` does, takes a turn in the queue and a resume for each
     look, about a second.
   - *What a window says is in one place,* `looks`, and a trigger on `runs`
     deletes it as the run ends, whoever ends it. A transcript and an event hold
-    a reference (`screen:`). The newest is filled in for each request, and an
-    older one reads "an earlier look": an agent would press by its numbers.
+    a reference (`screen:`). The newest is filled in for each request, between
+    two lines with a name that nobody who wrote on it knows, and an older one
+    reads "an earlier look": an agent would press by its numbers. A compaction's
+    summary is kept, so its request has none (`agent.IsSummaryCall`).
   - *A worker that stops* leaves steps its transcript does not have, in the
     answer it was writing. The run taken up again is told of them, and to look:
     written once more they would be done twice.
