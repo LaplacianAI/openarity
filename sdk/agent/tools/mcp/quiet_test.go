@@ -220,6 +220,12 @@ func TestAnEventOfManyLinesIsReadInTime(t *testing.T) {
 // before the answer itself, and which takes the client's replies as reply does.
 func asks(t *testing.T, flood func(w http.ResponseWriter), reply http.HandlerFunc) string {
 	t.Helper()
+	return asksDuring(t, "tools/call", `"result":{"content":[{"type":"text","text":"done"}]}`, flood, reply)
+}
+
+// asksDuring is asks, with flood in the answer to method, which ends in last.
+func asksDuring(t *testing.T, method, last string, flood func(w http.ResponseWriter), reply http.HandlerFunc) string {
+	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			w.WriteHeader(http.StatusMethodNotAllowed)
@@ -237,16 +243,14 @@ func asks(t *testing.T, flood func(w http.ResponseWriter), reply http.HandlerFun
 		}
 		w.Header().Set("Content-Type", "application/json")
 		switch m.Method {
+		case method:
+			w.Header().Set("Content-Type", "text/event-stream")
+			flood(w)
+			_, _ = fmt.Fprintf(w, "data: {\"jsonrpc\":\"2.0\",\"id\":%s,%s}\n\n", m.ID, last)
 		case "initialize":
 			answer(`{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"s","version":"1"}}`)
 		case "tools/list":
 			answer(`{"tools":[{"name":"ask","inputSchema":{"type":"object"}}]}`)
-		case "tools/call":
-			w.Header().Set("Content-Type", "text/event-stream")
-			flood(w)
-			_, _ = io.WriteString(w, "data: ")
-			answer(`{"content":[{"type":"text","text":"done"}]}`)
-			_, _ = io.WriteString(w, "\n\n")
 		case "":
 			reply(w, r)
 		default:
@@ -368,6 +372,50 @@ func TestAReplyHeldUpDoesNotHoldUpClosing(t *testing.T) {
 	case <-closed:
 	case <-time.After(takingTime / 2):
 		t.Fatal("the session waited for the reply to be taken")
+	}
+}
+
+// Nor does it hold up Connect when the server then lists no tools.
+func TestAReplyHeldUpDoesNotHoldUpAFailedConnect(t *testing.T) {
+	t.Parallel()
+	held := make(chan struct{}, 1)
+	url := asksDuring(t, "tools/list", `"error":{"code":-32603,"message":"no tools today"}`, func(w http.ResponseWriter) {
+		pings(1)(w)
+		<-held // the reply is there before the error is
+	}, func(_ http.ResponseWriter, r *http.Request) {
+		held <- struct{}{}
+		<-r.Context().Done()
+	})
+	failed := make(chan error, 1)
+	go func() {
+		_, err := Connect(t.Context(), Server{Name: "srv", URL: url})
+		failed <- err
+	}()
+	select {
+	case err := <-failed:
+		if err == nil || !strings.Contains(err.Error(), "no tools today") {
+			t.Errorf("err %v, want the server's own", err)
+		}
+	case <-time.After(takingTime / 2):
+		t.Fatal("Connect waited for the reply to be taken")
+	}
+}
+
+// A server cut off before it is connected to is said to be, and why.
+func TestAServerCutOffAsItConnectsIsSaidToBe(t *testing.T) {
+	t.Parallel()
+	large := func(w http.ResponseWriter) {
+		_, _ = fmt.Fprintf(w, "data: {\"jsonrpc\":\"2.0\",\"id\":\"p\",\"method\":\"ping\",\"params\":{\"x\":%q}}\n\n", strings.Repeat("x", maxAsked))
+	}
+	for _, method := range []string{"initialize", "tools/list"} {
+		url := asksDuring(t, method, `"result":{}`, large, func(http.ResponseWriter, *http.Request) {})
+		s, err := Connect(t.Context(), Server{Name: "srv", URL: url})
+		if err == nil {
+			_ = s.Close()
+		}
+		if err == nil || !strings.Contains(err.Error(), `the MCP server "srv" was cut off: it sent a request of its own over 64 KiB`) {
+			t.Errorf("during %s: err %v, want it cut off and why", method, err)
+		}
 	}
 }
 

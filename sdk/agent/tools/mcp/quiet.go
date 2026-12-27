@@ -48,7 +48,10 @@ const (
 // Make one for each connection: what is open is that server's. It is not for
 // a client that gives the SDK a notification handler, which would never be
 // called, nor for one that subscribes to a resource, whose cached contents the
-// SDK drops when it is told of a change.
+// SDK drops when it is told of a change. One that answers the server's requests
+// with handlers of its own needs them quick: takingTime runs from when a request
+// is let in, so a reply made late may be given up on as it is sent, and a handler
+// that runs past it is no longer counted among the maxUntaken.
 type Quiet struct {
 	client http.Client
 	next   http.RoundTripper

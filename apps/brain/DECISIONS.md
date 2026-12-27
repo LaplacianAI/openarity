@@ -2175,7 +2175,7 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   `application/octet-stream`, served as a download under `nosniff`.
 - **An MCP answer is capped at 40 MiB, and a worker reads one large answer
   at a time.** An answer decodes at about nine times its size (measured: a
-  100 MiB file peaked a client at 870 MiB to 1 GiB), and up to twelve in a
+  100 MiB file peaked a client at 870 MiB to 1 GiB), and up to about thirteen in a
   stream, whose messages are looked at first (39 MiB peaked at 360 to 490), so files larger than
   25 MiB are F4's: written in the room, read through its file API. An answer
   past 40 MiB, such as two 25 MiB files, fails its call with the cap named.
