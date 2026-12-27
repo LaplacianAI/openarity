@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -237,10 +236,6 @@ func beside(text, in string) string { return strings.ReplaceAll(tame(text), "\n"
 func tame(s string) string  { return shell.Tame(s) }
 func clean(s string) string { return shell.Clean(s) }
 
-// shortened is what the server writes where it says what a value is like, and
-// not what it is.
-var shortened = regexp.MustCompile(`…|\b\d+ characters\b|\{\d+ fields?\}|\[\d+ items?\]|, not an object\b`)
-
 // leave asks the person whether an agent may do something. answered is false
 // where they cannot be asked here, or say nothing that is a yes or a no.
 //
@@ -255,8 +250,8 @@ func (t terminal) leave(ctx context.Context, a request) (yes, answered bool) {
 			fmt.Fprintln(t.out, in+"  "+part)
 		}
 	}
-	if shortened.MatchString(a.Summary) {
-		fmt.Fprintln(t.out, in+"Some of it is shortened. All of it is on the dashboard.")
+	if shell.Shortened(a.Summary) {
+		fmt.Fprintln(t.out, in+shell.ShortenedNote)
 	}
 	if t.typed == nil {
 		fmt.Fprintln(t.out, in+"It waits for a yes on the dashboard.")

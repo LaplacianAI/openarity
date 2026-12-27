@@ -2,6 +2,7 @@ package shell
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 
@@ -9,7 +10,8 @@ import (
 )
 
 // besides is a computer without the app they talk to it by: what they are at is the one
-// they came from.
+// they came from. Before that is known it is none, and never this one: an agent that worked
+// here could say yes to itself.
 type besides struct {
 	act.Computer
 	own func(act.App) bool
@@ -19,6 +21,8 @@ type besides struct {
 }
 
 const looksEvery = 200 * time.Millisecond
+
+var errNowhere = errors.New("no app is in front but this one: go to the one you mean first")
 
 // follow notes where they are until ctx ends, also while nobody asks.
 func (b *besides) follow(ctx context.Context) {
@@ -42,8 +46,9 @@ func (b *besides) Front(ctx context.Context) (act.App, error) {
 	defer b.mu.Unlock()
 	if !b.own(app) {
 		b.was = app
-	} else if b.was.PID != 0 {
-		return b.was, nil
 	}
-	return app, nil
+	if b.was.PID == 0 {
+		return act.App{}, errNowhere
+	}
+	return b.was, nil
 }

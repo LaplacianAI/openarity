@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -17,6 +18,7 @@ import (
 // person answers each question in turn, and says yes once they run out.
 type person struct {
 	answers []func(q act.Question, changed <-chan act.Question) act.Answer
+	mu      sync.Mutex
 	keepOut []string // the apps they do not want used
 
 	asked []string
@@ -37,7 +39,20 @@ func (p *person) Still(context.Context) error {
 
 func (p *person) MayUse(_ context.Context, app act.App) (bool, error) {
 	p.may = append(p.may, app.Name)
-	return !slices.Contains(p.keepOut, app.Name), nil
+	return p.Uses(app), nil
+}
+
+func (p *person) Uses(app act.App) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return !slices.Contains(p.keepOut, app.Name)
+}
+
+// off is that they let agents use an app no more.
+func (p *person) off(app string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.keepOut = append(p.keepOut, app)
 }
 
 func (p *person) Ask(ctx context.Context, q act.Question, changed <-chan act.Question) (act.Answer, error) {
@@ -464,4 +479,74 @@ func TestTalkIsKeptAndAnUnclearStepStops(t *testing.T) {
 			}
 		}
 	})
+}
+
+// They switch an app off while an agent works in it. From then on nothing of it is read,
+// and nothing is done there, also not what they said yes to.
+func TestAYesForAnAppIsTakenBack(t *testing.T) {
+	t.Parallel()
+	const row, reply, typed = "Pressed “Priya Nair, Friday, 10:12”", "Pressed “Reply”", "Typed “Friday works.”"
+	for name, c := range map[string]struct {
+		before int // which of the times that it is looked whether the next thing may be done
+		asked  bool
+		done   []string
+	}{
+		"before the first press":  {before: 1},
+		"before another":          {before: 2, done: []string{row}},
+		"before something typed":  {before: 3, done: []string{row, reply}},
+		"after their yes to Send": {before: 4, done: []string{row, reply, typed}},
+		"as Send is pressed":      {before: 5, done: []string{row, reply, typed}},
+		"while they are asked":    {asked: true, done: []string{row, reply, typed}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				mail, sam := inbox(), &person{}
+				on, reads := pretend.New(&mail.Program), 0
+				off := func() { sam.off("Mail"); reads = on.Reads("Mail") }
+				for i := 1; i <= c.before; i++ {
+					sam.still = append(sam.still, func() error {
+						if i == c.before {
+							off()
+						}
+						return nil
+					})
+				}
+				if c.asked {
+					sam.answers = append(sam.answers, func(q act.Question, _ <-chan act.Question) act.Answer {
+						off()
+						time.Sleep(time.Second) // while they think it is looked what changed
+						return act.Answer{Yes: true, Of: q}
+					})
+				}
+				w := act.New(on, sam, nil, mail.App, "Answer Priya that Friday works")
+				sight, err := w.Look(t.Context())
+				if err != nil {
+					t.Fatal(err)
+				}
+				got := w.Run(t.Context(), sight.List, steps(`press 2`, `press "Reply"`, `type "Message" "Friday works."`, `press "Send"`), nil)
+				if want := "the person does not want Mail used"; got.Next != act.Failed || got.Text != want {
+					t.Errorf("it ended %d with %q, want %q", got.Next, got.Text, want)
+				}
+				equal(t, "done", got.Done, c.done)
+				if len(mail.Sent) != 0 || on.Reads("Mail") != reads {
+					t.Errorf("sent %v, and it was read %d times since", mail.Sent, on.Reads("Mail")-reads)
+				}
+			})
+		})
+	}
+}
+
+// It is known of no app that they are in it.
+func TestWithNoAppInFrontNobodyIsAsked(t *testing.T) {
+	t.Parallel()
+	mail, sam := inbox(), &person{}
+	w := act.New(pretend.New(&mail.Program), sam, nil, act.App{}, "Answer Priya")
+	if got := w.Run(t.Context(), screen.List{}, steps(`press "Reply"`), nil); got.Next != act.Failed || !strings.Contains(got.Text, "no app is in front") {
+		t.Errorf("it ended %d with %q", got.Next, got.Text)
+	}
+	if got := w.Run(t.Context(), screen.List{}, steps(`open "Mail"`), nil); got.Next != act.More {
+		t.Errorf("an app is not opened from there: %d with %q", got.Next, got.Text)
+	}
+	equal(t, "asked for", sam.may, []string{"Mail"})
 }

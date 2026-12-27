@@ -75,7 +75,7 @@ func TestStopEndsEverythingAtOnce(t *testing.T) {
 		})
 		wait := later(10*time.Second, func() {
 			before := time.Now()
-			if err := s.Stop(t.Context()); err != nil || time.Since(before) > 0 {
+			if err := s.Stop(t.Context(), "run1", "run9"); err != nil || time.Since(before) > 0 {
 				t.Errorf("Stop took %s: %v", time.Since(before), err)
 			}
 		})
@@ -88,7 +88,7 @@ func TestStopEndsEverythingAtOnce(t *testing.T) {
 			t.Errorf("it went on for %s after a stop at 10", took)
 		}
 		unsent(t, mail)
-		equal(t, "asked to stop", b.stopped(), []string{"run1"})
+		equal(t, "asked to stop", b.stopped(), []string{"run1", "run9"}) // the second does nothing here
 		equal(t, "the person hears", sam.heard, []string{"run1 cancelled"})
 		if slices.ContainsFunc(on.Did(), func(d string) bool { return strings.Contains(d, "Archive") }) || len(b.said) != 1 || len(s.jobs) != 0 {
 			t.Errorf("did %q, said %d things, %d jobs left: want nothing after the stop", on.Did(), len(b.said), len(s.jobs))

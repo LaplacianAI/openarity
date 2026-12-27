@@ -99,6 +99,11 @@ func unversioned(all []string) []string {
 	return all
 }
 
+// SameApp is whether two names are of one app, but for its version.
+func SameApp(a, b string) bool {
+	return slices.Equal(unversioned(Of(parted(a))), unversioned(Of(parted(b))))
+}
+
 // Meant is which of some names someone means by what they call it: the one it fits best,
 // the newest of several versions, and the shortest. Where several others fit as well it is
 // none, and these are they.
@@ -141,9 +146,11 @@ func version(name string) (out []int) {
 
 var (
 	// opens are words that want an app in front, and leads those that one is spoken of
-	// with. between may stand after the first.
+	// with. between may stand after the first. "To" is one of them only after goes: else it
+	// begins what they do, as in "I have to drive home".
 	opens   = strings.Fields("open reopen launch start run")
-	leads   = strings.Fields("in into inside on onto to with from via use using")
+	leads   = strings.Fields("in into inside on onto with from via use using")
+	goes    = strings.Fields("switch go change move jump back over it this that them these those")
 	between = strings.Fields("up the my our")
 )
 
@@ -166,7 +173,7 @@ func CallsAny(name, said string) bool {
 
 // led is whether the name of an app would come after some words.
 func led(said []string) bool {
-	if n := len(said); n > 0 && slices.Contains(leads, said[n-1]) {
+	if n := len(said); n > 0 && (slices.Contains(leads, said[n-1]) || n > 1 && said[n-1] == "to" && slices.Contains(goes, said[n-2])) {
 		return true
 	}
 	for len(said) > 0 && slices.Contains(between, said[len(said)-1]) {

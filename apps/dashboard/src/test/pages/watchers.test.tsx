@@ -353,7 +353,7 @@ describe("a watcher's page", () => {
 
   it("offers a manager pause and delete on another's webhook, never its secret", async () => {
     brain({
-      ...signedIn([...ALL, "schedule:manage"]),
+      ...signedIn([...ALL, "schedule:manage", "run:write"]),
       "GET /teams/{id}/watchers/{wid}": {
         body: watcher({
           source: "webhook",
@@ -373,7 +373,7 @@ describe("a watcher's page", () => {
 
     cleanup();
     brain({
-      ...signedIn([...ALL, "schedule:manage"]),
+      ...signedIn([...ALL, "schedule:manage", "run:write"]),
       "GET /teams/{id}/watchers/{wid}": {
         body: watcher({
           source: "webhook",
@@ -393,7 +393,7 @@ describe("a watcher's page", () => {
 
     cleanup();
     brain({
-      ...signedIn([...ALL, "schedule:manage"]),
+      ...signedIn([...ALL, "schedule:manage", "run:write"]),
       "GET /teams/{id}/watchers/{wid}": { body: watcher({ created_by: "someone-else" }) },
       ...DETAIL,
     });
@@ -442,10 +442,12 @@ describe("a watcher's page", () => {
       hook_url: HOOK,
       status: "paused",
       paused_reason: "maker_gone",
+      maker_cannot_resume: true,
+      can_take_over: true,
       created_by: "someone-else",
     });
     brain({
-      ...signedIn(["schedule:read", "schedule:manage"]),
+      ...signedIn(["schedule:read", "schedule:manage", "run:write"]),
       "GET /teams/{id}/watchers/{wid}": { body: gone },
       "POST /teams/{id}/watchers/{wid}/take-over": {
         body: { ...gone, created_by: ME, secret: SECRET },
@@ -516,12 +518,16 @@ describe("a watcher's page", () => {
     const gone = watcher({
       status: "paused",
       paused_reason: "maker_gone",
+      maker_cannot_resume: true,
+      can_take_over: true,
       created_by: "someone-else",
     });
     brain({
-      ...signedIn([...ALL, "schedule:manage"]),
+      ...signedIn([...ALL, "schedule:manage", "run:write"]),
       "GET /teams/{id}/watchers/{wid}": { body: gone },
-      "POST /teams/{id}/watchers/{wid}/take-over": { body: { ...gone, created_by: ME } },
+      "POST /teams/{id}/watchers/{wid}/take-over": {
+        body: { ...gone, created_by: ME, maker_cannot_resume: undefined, can_take_over: undefined },
+      },
       ...DETAIL,
     });
     at("/ui/schedules/watchers/w1");
@@ -541,13 +547,15 @@ describe("a watcher's page", () => {
         body: watcher({
           status: "paused",
           paused_reason: "maker_gone",
+          maker_cannot_resume: true,
+          can_take_over: true,
           created_by: "someone-else",
         }),
       },
       ...DETAIL,
     });
     at("/ui/schedules/watchers/w1");
-    expect(await screen.findByRole("button", { name: "Resume" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Delete" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Take over" })).not.toBeInTheDocument();
   });
 

@@ -32,17 +32,23 @@ type shown struct {
 }
 
 // settles is how long a question has to be on show before a press on a button counts for
-// it. Before that they aimed at what was there until then.
+// it, or a line that they begin to type. Before that they meant what was there until then.
 const settles = 400 * time.Millisecond
+
+// meant is which of the times it was shown they pressed or typed for, or -1.
+func (o *asked) meant(d Does) int {
+	i := o.at(d.Ask)
+	if i >= 0 && time.Duration(d.MS)*time.Millisecond < settles {
+		i-- // the one before, or none
+	}
+	return i
+}
 
 // presses is a button of the question that they pressed.
 func (s *Shell) presses(d Does) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	i := s.open.at(d.Ask)
-	if i >= 0 && time.Duration(d.MS)*time.Millisecond < settles {
-		i-- // the one before, or none
-	}
+	i := s.open.meant(d)
 	if i < 0 {
 		return
 	}
@@ -60,10 +66,10 @@ func (o *asked) at(id int) int {
 
 // answers is whether something they said is the answer to the question that was on show
 // as they began. What is quick is done as ever, and the question stands.
-func (s *Shell) answers(said string, id int) bool {
+func (s *Shell) answers(said string, d Does) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	i := s.open.at(id)
+	i := s.open.meant(d)
 	if i < 0 {
 		return false
 	}
@@ -152,10 +158,10 @@ func (s *Shell) moves(o *asked, next *Ask) (same bool) {
 }
 
 func (p person) MayUse(ctx context.Context, agent string, app act.App) (bool, error) {
-	name := clean(app.Name)
+	name := Clean(app.Name)
 	known := func() (may, asked bool) {
 		if may, asked = p.choices.of(name); asked && !may {
-			p.note(Entry{Who: clean(agent), Title: "Agents may not use " + name, Text: "You said not now.", Do: DoApp, Of: name})
+			p.note(Entry{Who: Clean(agent), Title: "Agents may not use " + name, Text: "You said not now.", Do: DoApp, Of: name})
 		}
 		return may, asked
 	}
@@ -170,7 +176,7 @@ func (p person) MayUse(ctx context.Context, agent string, app act.App) (bool, er
 	if may, asked := known(); asked { // for another agent, a moment ago
 		return may, nil
 	}
-	who := cmp.Or(clean(agent), "An agent")
+	who := cmp.Or(Clean(agent), "An agent")
 	q := act.Question{Text: "Let agents use " + name + "?", Yes: "Allow"}
 	a, err := p.puts(ctx, &Ask{
 		Title: q.Text, Yes: "Allow " + name, No: "Not now", App: name,
@@ -181,7 +187,9 @@ func (p person) MayUse(ctx context.Context, agent string, app act.App) (bool, er
 		return false, err
 	}
 	if a.Said != "" { // another wish, which is neither
-		go p.says(context.WithoutCancel(ctx), a.Said)
+		if _, team, _ := p.session(); team != nil {
+			go p.says(team, a.Said)
+		}
 		return false, nil
 	}
 	p.lends(name, a.Yes)
@@ -189,7 +197,7 @@ func (p person) MayUse(ctx context.Context, agent string, app act.App) (bool, er
 }
 
 func (p person) Uses(app act.App) bool {
-	may, _ := p.choices.of(clean(app.Name))
+	may, _ := p.choices.of(Clean(app.Name))
 	return may
 }
 
@@ -197,7 +205,7 @@ func (p person) Does(st session.Step) {
 	p.change(func() {
 		p.now.Talk = slices.DeleteFunc(p.now.Talk, func(e Entry) bool { return e.Kind == Now })
 		if st.What != "" {
-			p.enter(Entry{Kind: Now, Who: clean(st.Agent), In: clean(st.App), Text: clean(st.What)})
+			p.enter(Entry{Kind: Now, Who: Clean(st.Agent), In: Clean(st.App), Text: Clean(st.What)})
 		}
 	})
 }
@@ -205,20 +213,20 @@ func (p person) Does(st session.Step) {
 func (p person) Did(st session.Step) {
 	p.change(func() {
 		p.now.Talk = slices.DeleteFunc(p.now.Talk, func(e Entry) bool { return e.Kind == Now })
-		p.enter(Entry{Kind: Step, Who: clean(st.Agent), In: clean(st.App), Text: clean(st.What), MS: st.Took.Milliseconds()})
+		p.enter(Entry{Kind: Step, Who: Clean(st.Agent), In: Clean(st.App), Text: Clean(st.What), MS: st.Took.Milliseconds()})
 	})
 }
 
 func (p person) Lost(said string, err error) {
 	why := "" // it may not be known
 	if err != nil {
-		why = " " + clean(err.Error())
+		why = " " + Clean(err.Error())
 	}
-	p.note(Entry{Title: "That reached nobody", Text: "“" + clean(said) + "” was not told to anyone, and nothing was done." + why})
+	p.note(Entry{Title: "That reached nobody", Text: "“" + Clean(said) + "” was not told to anyone, and nothing was done." + why})
 }
 
 func (p person) NotDone(agent, why string) {
-	p.note(Entry{Who: clean(agent), Title: "Not all of it was done", Text: clean(session.ForThem(why))})
+	p.note(Entry{Who: Clean(agent), Title: "Not all of it was done", Text: Clean(session.ForThem(why))})
 }
 
 // Hears shows what comes of the chat. What an agent writes for another is not for them:
@@ -237,21 +245,21 @@ func (p person) Hears(e agents.Event) {
 func (s *Shell) goesOn(e agents.Event) {
 	switch e.Event.(type) {
 	case stream.RunFinished:
-		s.runs[e.RunID] = false
+		s.runs[e.RunID] = going{}
 	case stream.RunWaiting:
-		if s.runs[e.RunID] {
+		if s.runs[e.RunID].on {
 			delete(s.runs, e.RunID) // until something more comes of it
 		}
 	default:
 		if _, known := s.runs[e.RunID]; !known {
-			s.runs[e.RunID] = true
+			s.runs[e.RunID] = going{on: true, part: e.Whole != e.RunID}
 		}
 	}
 	s.now.Busy = s.busy()
 }
 
 func (s *Shell) hears(e agents.Event) {
-	who, theirs := clean(e.Agent), e.Whole == e.RunID
+	who, theirs := Clean(e.Agent), e.Whole == e.RunID
 	switch is := e.Event.(type) {
 	case stream.TextMessageChunk:
 		if theirs {
@@ -263,11 +271,11 @@ func (s *Shell) hears(e agents.Event) {
 			s.finished(who, is)
 		}
 	case stream.Said:
-		s.enter(Entry{Kind: Agent, Who: clean(is.Agent), Text: strings.TrimSpace(tame(is.Text))})
+		s.enter(Entry{Kind: Agent, Who: Clean(is.Agent), Text: strings.TrimSpace(Tame(is.Text))})
 	case stream.Asked:
-		s.enter(Entry{Kind: Agent, Who: clean(is.Agent), Text: strings.TrimSpace(tame(is.Question))})
+		s.enter(Entry{Kind: Agent, Who: Clean(is.Agent), Text: strings.TrimSpace(Tame(is.Question))})
 	case stream.FileSent:
-		s.notes(Entry{Who: who, Title: "Here is " + clean(is.File.Filename), Text: strings.TrimSpace(tame(is.Caption) + "\nOpen it on the dashboard.")})
+		s.notes(Entry{Who: who, Title: "Here is " + Clean(is.File.Filename), Text: strings.TrimSpace(Tame(is.Caption) + "\nOpen it on the dashboard.")})
 	case stream.ApprovalRequested:
 		s.wants(who, e.RunID, is)
 	case stream.ApprovalDecided:
@@ -278,9 +286,9 @@ func (s *Shell) hears(e agents.Event) {
 		}
 		for _, to := range agents.ReachOf(is).To {
 			if to.Unanswered != "" {
-				s.notes(Entry{Who: clean(to.Agent), Title: clean(to.Agent) + " does not answer", Text: clean(to.Unanswered)})
+				s.notes(Entry{Who: Clean(to.Agent), Title: Clean(to.Agent) + " does not answer", Text: Clean(to.Unanswered)})
 			} else if _, known := s.runs[to.RunID]; to.RunID != "" && !known {
-				s.runs[to.RunID] = true
+				s.runs[to.RunID] = going{on: true}
 			}
 		}
 		s.now.Busy = s.busy()
@@ -290,7 +298,7 @@ func (s *Shell) hears(e agents.Event) {
 // writes adds to what an agent writes, or begins it. The lock is held.
 func (s *Shell) writes(message, who, text string) {
 	at := slices.IndexFunc(s.now.Talk, func(e Entry) bool { return e.Kind == Agent && e.ID == s.begun[message] })
-	if text = tame(text); at >= 0 {
+	if text = Tame(text); at >= 0 {
 		s.now.Talk[at].Text += text
 		return
 	}
@@ -306,58 +314,12 @@ func (s *Shell) finished(who string, is stream.RunFinished) {
 	case stream.StatusCancelled:
 		s.notes(Entry{Who: who, Title: who + " stopped"})
 	case stream.StatusFailed:
-		s.notes(Entry{Who: who, Title: who + " could not finish", Text: clean(is.Error)})
+		s.notes(Entry{Who: who, Title: who + " could not finish", Text: Clean(is.Error)})
 	case stream.StatusSucceeded:
-		out := strings.TrimSpace(tame(is.Output))
+		out := strings.TrimSpace(Tame(is.Output))
 		if out == "" || slices.ContainsFunc(s.now.Talk, func(e Entry) bool { return e.Kind == Agent && strings.TrimSpace(e.Text) == out }) {
 			return
 		}
 		s.enter(Entry{Kind: Agent, Who: who, Text: out})
 	}
-}
-
-// leave is what an agent may not do in the team without them, until that is answered,
-// here or elsewhere.
-type leave struct {
-	id, run string
-	end     context.CancelFunc
-}
-
-// wants asks them for leave. The lock is held.
-func (s *Shell) wants(who, run string, is stream.ApprovalRequested) {
-	ctx, end := context.WithCancel(context.Background())
-	if !is.ExpiresAt.IsZero() {
-		ctx, end = context.WithDeadline(context.Background(), is.ExpiresAt)
-	}
-	s.leaves = append(s.leaves, leave{is.ApprovalID, run, end})
-	go func() {
-		defer s.change(func() { s.over(func(l leave) bool { return l.id == is.ApprovalID }) })
-		s.asksLeave(ctx, who, is)
-	}()
-}
-
-func (s *Shell) asksLeave(ctx context.Context, who string, is stream.ApprovalRequested) {
-	over, err := s.turns(ctx)
-	if err != nil {
-		return
-	}
-	q := act.Question{Text: cmp.Or(who, "An agent") + " asks: may I? " + clean(is.Tool), Yes: "Yes", Holds: is.Summary}
-	a, err := s.puts(ctx, asks(q), q, nil)
-	over()
-	on := s.session()
-	if err != nil || on == nil {
-		return
-	}
-	s.wentWrong(ctx, on.Decide(ctx, is.ApprovalID, a.Yes, a.Said))
-}
-
-// over is that nobody waits for some of what they were asked leave for. The lock is held.
-func (s *Shell) over(which func(leave) bool) {
-	s.leaves = slices.DeleteFunc(s.leaves, func(l leave) bool {
-		if which(l) {
-			l.end()
-			return true
-		}
-		return false
-	})
 }

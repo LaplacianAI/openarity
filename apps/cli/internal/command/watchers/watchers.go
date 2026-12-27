@@ -459,7 +459,7 @@ func newConfirmCmd(opts *cli.Options) *cobra.Command {
 func newTakeOverCmd(opts *cli.Options) *cobra.Command {
 	return &cobra.Command{
 		Use:   "take-over <team> <watcher>",
-		Short: "Take a paused watcher whose maker left or may no longer run it",
+		Short: "Take a paused watcher whose maker " + trigger.MakerLost,
 		Long: "It becomes yours and stays paused until you resume it; a webhook one\n" +
 			"gets a new secret, shown once. Takes " + managePermission + ".",
 		Args: cobra.ExactArgs(2),
@@ -536,8 +536,9 @@ func printWatcher(opts *cli.Options, team string, w *client.Watcher, did string)
 				}
 				table.Row(label, line, "")
 			}
-			trigger.AgentRow(table, opts, w.AgentID, w.AgentName, w.Status,
-				"oa watchers update "+team+" "+trigger.Typed(w.Name, w.ID))
+			command := trigger.Command("watchers", team, w.Name, w.ID)
+			trigger.MakerRow(table, opts, w.CreatedBy, w.MakerCannotResume, w.CanTakeOver, command)
+			trigger.AgentRow(table, opts, w.AgentID, w.AgentName, w.Status, w.CreatedBy, w.MakerCannotResume, w.CanTakeOver, command)
 			trigger.AnswersRows(table, opts, w.Target, w.SessionID, w.EarlierSessionID)
 			if w.LastOutcome != nil {
 				table.Row("last", cli.Safe(*w.LastOutcome), "")

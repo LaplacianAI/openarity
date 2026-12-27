@@ -433,7 +433,7 @@ func newConfirmCmd(opts *cli.Options) *cobra.Command {
 func newTakeOverCmd(opts *cli.Options) *cobra.Command {
 	return &cobra.Command{
 		Use:   "take-over <team> <schedule>",
-		Short: "Take a paused schedule whose maker left or may no longer run it",
+		Short: "Take a paused schedule whose maker " + trigger.MakerLost,
 		Long: "It becomes yours and stays paused until you resume it. Takes\n" +
 			managePermission + "; the schedule is found among everyone's.",
 		Args: cobra.ExactArgs(2),
@@ -476,8 +476,9 @@ func printSchedule(opts *cli.Options, team string, s *client.Schedule, did strin
 				}
 				table.Row(label, line, "")
 			}
-			trigger.AgentRow(table, opts, s.AgentID, s.AgentName, string(s.Status),
-				"oa schedules update "+team+" "+trigger.Typed(s.Name, s.ID))
+			command := trigger.Command("schedules", team, s.Name, s.ID)
+			trigger.MakerRow(table, opts, s.CreatedBy, s.MakerCannotResume, s.CanTakeOver, command)
+			trigger.AgentRow(table, opts, s.AgentID, s.AgentName, string(s.Status), s.CreatedBy, s.MakerCannotResume, s.CanTakeOver, command)
 			trigger.AnswersRows(table, opts, s.Target, s.SessionID, s.EarlierSessionID)
 			if s.LastOutcome != nil {
 				at := ""

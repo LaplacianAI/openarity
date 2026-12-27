@@ -130,7 +130,7 @@ type lies struct{ name, path string }
 // installed is each app once by its name, with where it lies. Those in the usual folders
 // come first, and are all where every is false: that is quicker. One that lies elsewhere,
 // as among what was fetched, never takes the place of one of those: a "Photoshop" there
-// is none where Adobe Photoshop is installed.
+// is none where Adobe Photoshop is installed, and no newer version of it is either.
 func installed(ctx context.Context, every bool) (all []lies) {
 	seen := map[string]bool{}
 	add := func(path string) {
@@ -155,7 +155,9 @@ func installed(ctx context.Context, every bool) (all []lies) {
 	}
 	usual := all
 	for _, p := range elsewhere(ctx) {
-		if name := nameOf(p); !slices.ContainsFunc(usual, func(app lies) bool { return words.Calls(app.name, name) >= words.Ending }) {
+		if name := nameOf(p); !slices.ContainsFunc(usual, func(app lies) bool {
+			return words.SameApp(app.name, name) || words.Calls(app.name, name) >= words.Ending
+		}) {
 			add(p)
 		}
 	}

@@ -61,9 +61,12 @@ apps/device/
       shell.go     Shell: linked or not, the session, what they switch on and off; Options, with System, the port that each system implements
       wire.go      Shows, all that is on show, and Does, what they did, as a window gets and sends them
       person.go    the session's Person: a question each time it changed, what agents say and do, which app they may use
+      leave.go     what an agent may do in the team only with their leave, asked here as on the dashboard
+      link.go      linking this computer to a team
       pipe.go      Serve, for a window that is another program
       choices.go   what they chose, in a file of this app's folder
-      besides.go   what they are at is the app they came from, and not this one
+      besides.go   what they are at is the app they came from, and never this one
+      words.go     what others wrote, tamed; who answers them
   mac/           what only a Mac has
     cmd/openarity/  the program beneath the app's window (run.go), and what it does in a terminal: link, say, listen, work (work.go) and unlink
     hands/          its hands: other apps are read and worked by Accessibility

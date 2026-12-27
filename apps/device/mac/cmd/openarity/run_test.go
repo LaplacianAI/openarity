@@ -33,3 +33,10 @@ func TestItRunsBeneathItsWindow(t *testing.T) {
 		t.Errorf("it ends with %v", err)
 	}
 }
+
+func TestItSaysSoWhereItHasNoHands(t *testing.T) {
+	t.Parallel()
+	if err := runs(t.Context(), atMac{dana{t}, nil}, nil, io.Discard); err == nil {
+		t.Error("it runs with no hands")
+	}
+}

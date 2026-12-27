@@ -622,6 +622,7 @@ type sam struct {
 }
 
 func (s *sam) MayUse(context.Context, act.App) (bool, error) { return true, nil }
+func (s *sam) Uses(act.App) bool                             { return true }
 func (s *sam) Still(ctx context.Context) error               { return ctx.Err() }
 func (s *sam) Did(string)                                    {}
 func (s *sam) Ask(ctx context.Context, q act.Question, changed <-chan act.Question) (act.Answer, error) {

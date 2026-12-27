@@ -186,8 +186,9 @@ func PNG(ctx context.Context, c surface.Chart) ([]byte, error) {
 }
 
 // drawn is nil for a chart this package can draw: a category or more, a
-// series to four, each with a value for every category. surface's checks
-// hold every chart to that; this is the picture not trusting it.
+// series to four, each with a value for every category, a number no further
+// from zero than surface.MaxMagnitude. surface's checks hold every chart to
+// that; this is the picture not trusting it.
 func drawn(c surface.Chart) error {
 	if len(c.Categories) == 0 || len(c.Series) == 0 || len(c.Series) > len(series) {
 		return fmt.Errorf("chartpng: %d categories and %d series; a chart is drawn with a category or more and 1 to %d series",
@@ -196,6 +197,12 @@ func drawn(c surface.Chart) error {
 	for _, s := range c.Series {
 		if len(s.Values) != len(c.Categories) {
 			return fmt.Errorf("chartpng: series %q has %d values for %d categories", s.Name, len(s.Values), len(c.Categories))
+		}
+		for _, v := range s.Values {
+			// Written this way round so that NaN, which compares false, is refused.
+			if !(math.Abs(v) <= surface.MaxMagnitude) {
+				return fmt.Errorf("chartpng: series %q has the value %g, which cannot be drawn", s.Name, v)
+			}
 		}
 	}
 	return nil

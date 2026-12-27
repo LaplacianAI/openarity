@@ -20,6 +20,7 @@ type choices struct {
 	path string // none where nothing is kept
 
 	Apps map[string]choice `json:"apps"` // by name, those they were asked about
+	For  string            `json:"for"`  // the team whose agents may use them
 	Off  bool              `json:"off"`  // agents may not use this computer
 }
 
@@ -47,6 +48,17 @@ func loadChoices(folder string) *choices {
 		c.Apps, c.Off = map[string]choice{}, true
 	}
 	return c
+}
+
+// goFor is that this computer is linked to a team. What another one's agents may use is
+// for them alone.
+func (c *choices) goFor(team string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.For != "" && c.For != team {
+		c.Apps = map[string]choice{}
+	}
+	c.For = team // kept with the next choice
 }
 
 // of is what they said about an app, and whether they did.

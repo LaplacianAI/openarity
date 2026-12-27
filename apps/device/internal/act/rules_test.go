@@ -285,6 +285,7 @@ func TestAYesIsNothingButAYes(t *testing.T) {
 		want         bool
 	}{
 		{"Send", "yes", true},
+		{"Send", "y", true},
 		{"Send", "Yes, send it.", true},
 		{"Send", "send it", true},
 		{"Send", "ok go ahead", true},
@@ -309,6 +310,8 @@ func TestAYesIsNothingButAYes(t *testing.T) {
 		{"the", "the build is red", false},
 		{"Delete", "delete the other one", false},
 		{"Send", "no", false},
+		{"Send", "why", false},
+		{"Send", "x and y", false},
 		{"No", "no", false}, // a button may be called anything
 		{"Stop", "stop", false},
 		{"Cancel", "cancel it", false},

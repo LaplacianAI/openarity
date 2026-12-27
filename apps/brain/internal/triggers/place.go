@@ -130,7 +130,7 @@ func (s *Service) placeListed(ctx context.Context, who Who, t Target, sp *speake
 		return nil, sp.noBotOn(ch.Name)
 	}
 	name, err := s.chats.ChannelName(ctx, as.asked(who.Team, ch.ID, ch.Provider), t.Ref)
-	if err := platformRefusal(err); err != nil {
+	if err := s.platformSaid(ctx, err, ch.ID, as.bot); err != nil {
 		return nil, err
 	}
 	return &placed{
@@ -155,7 +155,7 @@ func (s *Service) placeDirect(ctx context.Context, who Who, t Target, sp *speake
 		return nil, sp.noBotOn(r.Name)
 	}
 	ref, err := s.chats.OpenDirect(ctx, as.asked(who.Team, r.ID, r.Provider), r.SenderRef)
-	if err := platformRefusal(err); err != nil {
+	if err := s.platformSaid(ctx, err, r.ID, as.bot); err != nil {
 		return nil, err
 	}
 	return &placed{
@@ -164,14 +164,19 @@ func (s *Service) placeDirect(ctx context.Context, who Who, t Target, sp *speake
 	}, nil
 }
 
-// platformRefusal passes the platform's no on as a refusal said for a person,
-// and anything else as a failure.
-func platformRefusal(err error) error {
+// platformSaid passes the platform's no on as a refusal said for a person, and
+// anything else as one to try again.
+func (s *Service) platformSaid(ctx context.Context, err error, channel, bot uuid.UUID) error {
+	if err == nil {
+		return nil
+	}
 	var refused *gateway.Refusal
 	if errors.As(err, &refused) {
 		return refuse(Invalid, "%s", refused.Msg)
 	}
-	return err
+	s.logger.WarnContext(ctx, "Where a trigger is to answer could not be looked up",
+		"channel_id", channel, "bot_id", bot, "error", err)
+	return refuse(Unavailable, "that place could not be looked up just now; try again in a moment")
 }
 
 func placeLabel(channel, place string) string {

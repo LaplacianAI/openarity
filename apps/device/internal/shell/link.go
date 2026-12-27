@@ -29,6 +29,7 @@ func Link(ctx context.Context, on System, server, version string, opened func(pa
 // link waits until they say which server their team is on, and links this computer to it.
 // Another server, or the same again as when they closed the page, comes in place of it.
 func (s *Shell) link(ctx context.Context) {
+	s.change(func() {})
 	var address string
 	select {
 	case <-ctx.Done():
@@ -38,7 +39,7 @@ func (s *Shell) link(ctx context.Context) {
 	for ctx.Err() == nil {
 		server, err := agents.Server(address)
 		if err != nil {
-			s.change(func() { s.now.Why = s.named(clean(err.Error())) })
+			s.change(func() { s.now.Why = s.named(Clean(err.Error())) })
 			return
 		}
 		s.change(func() { s.now.Browser, s.now.Page, s.now.Why = true, "", "" })
@@ -64,7 +65,7 @@ func (s *Shell) link(ctx context.Context) {
 			s.change(func() {
 				s.now.Browser, s.now.Page = false, ""
 				if err != nil && ctx.Err() == nil {
-					s.now.Why = s.named(clean(err.Error()))
+					s.now.Why = s.named(Clean(err.Error()))
 				}
 			})
 			return
