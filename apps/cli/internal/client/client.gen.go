@@ -5810,8 +5810,22 @@ type SayOnDeviceRequest struct {
 	// Key Names what is said, so the same sent again is one message
 	Key string `json:"key" yaml:"key"`
 
+	// Notice Nobody says it: the app tells the agent of `bot_id`, which it has to
+	// give, something it could not know, as that a step was not done. It
+	// begins a run, or is read by the one at work, as other words are. It is
+	// no answer to a question or a request, and gives up nothing that waits
+	// for its person. In the chat it stands as their message, so its text
+	// says that it is not theirs.
+	Notice *bool `json:"notice,omitempty" yaml:"notice,omitempty"`
+
 	// Text At most 100 KiB
 	Text string `json:"text" yaml:"text"`
+
+	// With The bot it is said to, where it calls nobody. The app knows whose
+	// question stands on its screen as its person says something else.
+	// Without it that is the agent they are talking with. One that does not
+	// answer there any more is passed over.
+	With *openapi_types.UUID `json:"with,omitempty" yaml:"with,omitempty"`
 }
 
 // SayRequest Text, or a `choice` alone; one with neither, or with text beside a
@@ -7251,6 +7265,12 @@ type StreamDeviceEventsParams struct {
 	After *int64 `form:"after,omitempty" json:"after,omitempty" yaml:"after,omitempty"`
 }
 
+// SayOnDeviceParams defines parameters for SayOnDevice.
+type SayOnDeviceParams struct {
+	// After Begin after this sequence number, when Last-Event-ID is not sent.
+	After *int64 `form:"after,omitempty" json:"after,omitempty" yaml:"after,omitempty"`
+}
+
 // McpOAuthCallbackParams defines parameters for McpOAuthCallback.
 type McpOAuthCallbackParams struct {
 	State *string `form:"state,omitempty" json:"state,omitempty" yaml:"state,omitempty"`
@@ -8328,8 +8348,8 @@ type ClientInterface interface {
 	// SayOnDeviceWithBody Say something, and read the answer as it is written
 	//
 	// Says `text` in the device's person's own chat, which all their
-	// devices share, and follows it from there. It is for `bot_id`, or left
-	// out, for each agent whose word is among the first three words said
+	// devices share, and follows it. It is for `bot_id`, or, left out,
+	// for each agent whose word is among the first three words said
 	// ("Coder, …", "Hey Coder, …"); the one with no word goes by its own
 	// name. What calls nobody is for the agent they are talking with (the
 	// one they last said something to, or that last asked them something or
@@ -8343,11 +8363,23 @@ type ClientInterface interface {
 	// wrote a question at its end.
 	//
 	// The answer is a server-sent event stream in the catalog of
-	// `streamSessionEvents`. It opens with a `custom` event named
-	// `delivered`, numbered as the message, its `value` the message's
+	// `streamSessionEvents`. It begins after the last event the app saw, as
+	// `Last-Event-ID` or `after`, also where that is before the words. An
+	// app that hears the chat on more streams than one begins each where it
+	// is, and takes an event of the chat when its number is higher than all
+	// before: so it gets each once, and in order. What a stream says of
+	// itself (`delivered`, `decided`, `at_work` and `over`) is none of them,
+	// and bears the number of what came before it. With neither, the stream
+	// begins with what follows the message.
+	//
+	// It opens with a `custom` event named `delivered`, which bears the
+	// number the stream begins after. Its `value` is the message's
 	// `message_id` and, in `to`, for each agent asked: `bot_id`, `agent`,
-	// and `run_id` (with `steered` for a run at work already), or
-	// `unanswered`, why nothing answers. It ends once each of them has
+	// and `run_id`, or `unanswered`, why nothing answers. A run at work
+	// already has `steered`, and `answers` too where the words answer what
+	// it asked. Those it has been given, while its `message_consumed` says
+	// when it reads any others. Words said again under their `key` come with no
+	// `run_id`. The stream ends once each of them has
 	// finished, with any agent it handed the work to, or waits for a person:
 	// for a request to be answered, or a question. Words that answer such a
 	// question are followed as the run that asked goes on. Its last event is
@@ -8370,9 +8402,10 @@ type ClientInterface interface {
 	// for, not for the person.
 	//
 	// `key` names what is said. A client that lost the stream says the same
-	// again under the same key: the message is stored once and started once,
-	// and the answer is followed from its start. A "stop" said again is for
-	// what was at work when it was first said, and not for what began since.
+	// again under the same key, with the last event it saw: the message is
+	// stored once and started once, and the rest follows. A "stop" said
+	// again is for what was at work when it was first said, and not for what
+	// began since.
 	//
 	// With `computer` the agent may work the computer the words are said on.
 	// The app says so with each thing said, once its person allows it there.
@@ -8422,13 +8455,13 @@ type ClientInterface interface {
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /device/say (the `SayOnDevice` operationId).
-	SayOnDeviceWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	SayOnDeviceWithBody(ctx context.Context, params *SayOnDeviceParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// SayOnDevice Say something, and read the answer as it is written
 	//
 	// Says `text` in the device's person's own chat, which all their
-	// devices share, and follows it from there. It is for `bot_id`, or left
-	// out, for each agent whose word is among the first three words said
+	// devices share, and follows it. It is for `bot_id`, or, left out,
+	// for each agent whose word is among the first three words said
 	// ("Coder, …", "Hey Coder, …"); the one with no word goes by its own
 	// name. What calls nobody is for the agent they are talking with (the
 	// one they last said something to, or that last asked them something or
@@ -8442,11 +8475,23 @@ type ClientInterface interface {
 	// wrote a question at its end.
 	//
 	// The answer is a server-sent event stream in the catalog of
-	// `streamSessionEvents`. It opens with a `custom` event named
-	// `delivered`, numbered as the message, its `value` the message's
+	// `streamSessionEvents`. It begins after the last event the app saw, as
+	// `Last-Event-ID` or `after`, also where that is before the words. An
+	// app that hears the chat on more streams than one begins each where it
+	// is, and takes an event of the chat when its number is higher than all
+	// before: so it gets each once, and in order. What a stream says of
+	// itself (`delivered`, `decided`, `at_work` and `over`) is none of them,
+	// and bears the number of what came before it. With neither, the stream
+	// begins with what follows the message.
+	//
+	// It opens with a `custom` event named `delivered`, which bears the
+	// number the stream begins after. Its `value` is the message's
 	// `message_id` and, in `to`, for each agent asked: `bot_id`, `agent`,
-	// and `run_id` (with `steered` for a run at work already), or
-	// `unanswered`, why nothing answers. It ends once each of them has
+	// and `run_id`, or `unanswered`, why nothing answers. A run at work
+	// already has `steered`, and `answers` too where the words answer what
+	// it asked. Those it has been given, while its `message_consumed` says
+	// when it reads any others. Words said again under their `key` come with no
+	// `run_id`. The stream ends once each of them has
 	// finished, with any agent it handed the work to, or waits for a person:
 	// for a request to be answered, or a question. Words that answer such a
 	// question are followed as the run that asked goes on. Its last event is
@@ -8469,9 +8514,10 @@ type ClientInterface interface {
 	// for, not for the person.
 	//
 	// `key` names what is said. A client that lost the stream says the same
-	// again under the same key: the message is stored once and started once,
-	// and the answer is followed from its start. A "stop" said again is for
-	// what was at work when it was first said, and not for what began since.
+	// again under the same key, with the last event it saw: the message is
+	// stored once and started once, and the rest follows. A "stop" said
+	// again is for what was at work when it was first said, and not for what
+	// began since.
 	//
 	// With `computer` the agent may work the computer the words are said on.
 	// The app says so with each thing said, once its person allows it there.
@@ -8521,7 +8567,7 @@ type ClientInterface interface {
 	// Takes a body of the `application/json` content type.
 	//
 	// Corresponds with POST /device/say (the `SayOnDevice` operationId).
-	SayOnDevice(ctx context.Context, body SayOnDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	SayOnDevice(ctx context.Context, params *SayOnDeviceParams, body SayOnDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// StopRunOnDeviceWithBody Stop a run in the device's person's chat
 	//
@@ -11976,8 +12022,8 @@ func (c *Client) AnswerLookOnDevice(ctx context.Context, look string, body Answe
 // SayOnDeviceWithBody Say something, and read the answer as it is written
 //
 // Says `text` in the device's person's own chat, which all their
-// devices share, and follows it from there. It is for `bot_id`, or left
-// out, for each agent whose word is among the first three words said
+// devices share, and follows it. It is for `bot_id`, or, left out,
+// for each agent whose word is among the first three words said
 // ("Coder, …", "Hey Coder, …"); the one with no word goes by its own
 // name. What calls nobody is for the agent they are talking with (the
 // one they last said something to, or that last asked them something or
@@ -11991,11 +12037,23 @@ func (c *Client) AnswerLookOnDevice(ctx context.Context, look string, body Answe
 // wrote a question at its end.
 //
 // The answer is a server-sent event stream in the catalog of
-// `streamSessionEvents`. It opens with a `custom` event named
-// `delivered`, numbered as the message, its `value` the message's
+// `streamSessionEvents`. It begins after the last event the app saw, as
+// `Last-Event-ID` or `after`, also where that is before the words. An
+// app that hears the chat on more streams than one begins each where it
+// is, and takes an event of the chat when its number is higher than all
+// before: so it gets each once, and in order. What a stream says of
+// itself (`delivered`, `decided`, `at_work` and `over`) is none of them,
+// and bears the number of what came before it. With neither, the stream
+// begins with what follows the message.
+//
+// It opens with a `custom` event named `delivered`, which bears the
+// number the stream begins after. Its `value` is the message's
 // `message_id` and, in `to`, for each agent asked: `bot_id`, `agent`,
-// and `run_id` (with `steered` for a run at work already), or
-// `unanswered`, why nothing answers. It ends once each of them has
+// and `run_id`, or `unanswered`, why nothing answers. A run at work
+// already has `steered`, and `answers` too where the words answer what
+// it asked. Those it has been given, while its `message_consumed` says
+// when it reads any others. Words said again under their `key` come with no
+// `run_id`. The stream ends once each of them has
 // finished, with any agent it handed the work to, or waits for a person:
 // for a request to be answered, or a question. Words that answer such a
 // question are followed as the run that asked goes on. Its last event is
@@ -12018,9 +12076,10 @@ func (c *Client) AnswerLookOnDevice(ctx context.Context, look string, body Answe
 // for, not for the person.
 //
 // `key` names what is said. A client that lost the stream says the same
-// again under the same key: the message is stored once and started once,
-// and the answer is followed from its start. A "stop" said again is for
-// what was at work when it was first said, and not for what began since.
+// again under the same key, with the last event it saw: the message is
+// stored once and started once, and the rest follows. A "stop" said
+// again is for what was at work when it was first said, and not for what
+// began since.
 //
 // With `computer` the agent may work the computer the words are said on.
 // The app says so with each thing said, once its person allows it there.
@@ -12070,8 +12129,8 @@ func (c *Client) AnswerLookOnDevice(ctx context.Context, look string, body Answe
 // Takes any type of body and a specified content type.
 //
 // Corresponds with POST /device/say (the `SayOnDevice` operationId).
-func (c *Client) SayOnDeviceWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewSayOnDeviceRequestWithBody(c.Server, contentType, body)
+func (c *Client) SayOnDeviceWithBody(ctx context.Context, params *SayOnDeviceParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSayOnDeviceRequestWithBody(c.Server, params, contentType, body)
 	if err != nil {
 		return nil, err
 	}
@@ -12085,8 +12144,8 @@ func (c *Client) SayOnDeviceWithBody(ctx context.Context, contentType string, bo
 // SayOnDevice Say something, and read the answer as it is written
 //
 // Says `text` in the device's person's own chat, which all their
-// devices share, and follows it from there. It is for `bot_id`, or left
-// out, for each agent whose word is among the first three words said
+// devices share, and follows it. It is for `bot_id`, or, left out,
+// for each agent whose word is among the first three words said
 // ("Coder, …", "Hey Coder, …"); the one with no word goes by its own
 // name. What calls nobody is for the agent they are talking with (the
 // one they last said something to, or that last asked them something or
@@ -12100,11 +12159,23 @@ func (c *Client) SayOnDeviceWithBody(ctx context.Context, contentType string, bo
 // wrote a question at its end.
 //
 // The answer is a server-sent event stream in the catalog of
-// `streamSessionEvents`. It opens with a `custom` event named
-// `delivered`, numbered as the message, its `value` the message's
+// `streamSessionEvents`. It begins after the last event the app saw, as
+// `Last-Event-ID` or `after`, also where that is before the words. An
+// app that hears the chat on more streams than one begins each where it
+// is, and takes an event of the chat when its number is higher than all
+// before: so it gets each once, and in order. What a stream says of
+// itself (`delivered`, `decided`, `at_work` and `over`) is none of them,
+// and bears the number of what came before it. With neither, the stream
+// begins with what follows the message.
+//
+// It opens with a `custom` event named `delivered`, which bears the
+// number the stream begins after. Its `value` is the message's
 // `message_id` and, in `to`, for each agent asked: `bot_id`, `agent`,
-// and `run_id` (with `steered` for a run at work already), or
-// `unanswered`, why nothing answers. It ends once each of them has
+// and `run_id`, or `unanswered`, why nothing answers. A run at work
+// already has `steered`, and `answers` too where the words answer what
+// it asked. Those it has been given, while its `message_consumed` says
+// when it reads any others. Words said again under their `key` come with no
+// `run_id`. The stream ends once each of them has
 // finished, with any agent it handed the work to, or waits for a person:
 // for a request to be answered, or a question. Words that answer such a
 // question are followed as the run that asked goes on. Its last event is
@@ -12127,9 +12198,10 @@ func (c *Client) SayOnDeviceWithBody(ctx context.Context, contentType string, bo
 // for, not for the person.
 //
 // `key` names what is said. A client that lost the stream says the same
-// again under the same key: the message is stored once and started once,
-// and the answer is followed from its start. A "stop" said again is for
-// what was at work when it was first said, and not for what began since.
+// again under the same key, with the last event it saw: the message is
+// stored once and started once, and the rest follows. A "stop" said
+// again is for what was at work when it was first said, and not for what
+// began since.
 //
 // With `computer` the agent may work the computer the words are said on.
 // The app says so with each thing said, once its person allows it there.
@@ -12179,8 +12251,8 @@ func (c *Client) SayOnDeviceWithBody(ctx context.Context, contentType string, bo
 // Takes a body of the `application/json` content type.
 //
 // Corresponds with POST /device/say (the `SayOnDevice` operationId).
-func (c *Client) SayOnDevice(ctx context.Context, body SayOnDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewSayOnDeviceRequest(c.Server, body)
+func (c *Client) SayOnDevice(ctx context.Context, params *SayOnDeviceParams, body SayOnDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSayOnDeviceRequest(c.Server, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -17595,18 +17667,18 @@ func NewAnswerLookOnDeviceRequestWithBody(server string, look string, contentTyp
 }
 
 // NewSayOnDeviceRequest calls the generic SayOnDevice builder with application/json body
-func NewSayOnDeviceRequest(server string, body SayOnDeviceJSONRequestBody) (*http.Request, error) {
+func NewSayOnDeviceRequest(server string, params *SayOnDeviceParams, body SayOnDeviceJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
 	buf, err := json.Marshal(body)
 	if err != nil {
 		return nil, err
 	}
 	bodyReader = bytes.NewReader(buf)
-	return NewSayOnDeviceRequestWithBody(server, "application/json", bodyReader)
+	return NewSayOnDeviceRequestWithBody(server, params, "application/json", bodyReader)
 }
 
 // NewSayOnDeviceRequestWithBody constructs an http.Request for the SayOnDevice method, with any body, and a specified content type
-func NewSayOnDeviceRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+func NewSayOnDeviceRequestWithBody(server string, params *SayOnDeviceParams, contentType string, body io.Reader) (*http.Request, error) {
 	var err error
 
 	serverURL, err := url.Parse(server)
@@ -17622,6 +17694,33 @@ func NewSayOnDeviceRequestWithBody(server string, contentType string, body io.Re
 	queryURL, err := serverURL.Parse(operationPath)
 	if err != nil {
 		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.After != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "after", *params.After, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: "int64"}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
 	}
 
 	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
@@ -26017,8 +26116,8 @@ type ClientWithResponsesInterface interface {
 	// SayOnDeviceWithBodyWithResponse Say something, and read the answer as it is written
 	//
 	// Says `text` in the device's person's own chat, which all their
-	// devices share, and follows it from there. It is for `bot_id`, or left
-	// out, for each agent whose word is among the first three words said
+	// devices share, and follows it. It is for `bot_id`, or, left out,
+	// for each agent whose word is among the first three words said
 	// ("Coder, …", "Hey Coder, …"); the one with no word goes by its own
 	// name. What calls nobody is for the agent they are talking with (the
 	// one they last said something to, or that last asked them something or
@@ -26032,11 +26131,23 @@ type ClientWithResponsesInterface interface {
 	// wrote a question at its end.
 	//
 	// The answer is a server-sent event stream in the catalog of
-	// `streamSessionEvents`. It opens with a `custom` event named
-	// `delivered`, numbered as the message, its `value` the message's
+	// `streamSessionEvents`. It begins after the last event the app saw, as
+	// `Last-Event-ID` or `after`, also where that is before the words. An
+	// app that hears the chat on more streams than one begins each where it
+	// is, and takes an event of the chat when its number is higher than all
+	// before: so it gets each once, and in order. What a stream says of
+	// itself (`delivered`, `decided`, `at_work` and `over`) is none of them,
+	// and bears the number of what came before it. With neither, the stream
+	// begins with what follows the message.
+	//
+	// It opens with a `custom` event named `delivered`, which bears the
+	// number the stream begins after. Its `value` is the message's
 	// `message_id` and, in `to`, for each agent asked: `bot_id`, `agent`,
-	// and `run_id` (with `steered` for a run at work already), or
-	// `unanswered`, why nothing answers. It ends once each of them has
+	// and `run_id`, or `unanswered`, why nothing answers. A run at work
+	// already has `steered`, and `answers` too where the words answer what
+	// it asked. Those it has been given, while its `message_consumed` says
+	// when it reads any others. Words said again under their `key` come with no
+	// `run_id`. The stream ends once each of them has
 	// finished, with any agent it handed the work to, or waits for a person:
 	// for a request to be answered, or a question. Words that answer such a
 	// question are followed as the run that asked goes on. Its last event is
@@ -26059,9 +26170,10 @@ type ClientWithResponsesInterface interface {
 	// for, not for the person.
 	//
 	// `key` names what is said. A client that lost the stream says the same
-	// again under the same key: the message is stored once and started once,
-	// and the answer is followed from its start. A "stop" said again is for
-	// what was at work when it was first said, and not for what began since.
+	// again under the same key, with the last event it saw: the message is
+	// stored once and started once, and the rest follows. A "stop" said
+	// again is for what was at work when it was first said, and not for what
+	// began since.
 	//
 	// With `computer` the agent may work the computer the words are said on.
 	// The app says so with each thing said, once its person allows it there.
@@ -26111,13 +26223,13 @@ type ClientWithResponsesInterface interface {
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /device/say (the `SayOnDevice` operationId).
-	SayOnDeviceWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SayOnDeviceResponse, error)
+	SayOnDeviceWithBodyWithResponse(ctx context.Context, params *SayOnDeviceParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SayOnDeviceResponse, error)
 
 	// SayOnDeviceWithResponse Say something, and read the answer as it is written
 	//
 	// Says `text` in the device's person's own chat, which all their
-	// devices share, and follows it from there. It is for `bot_id`, or left
-	// out, for each agent whose word is among the first three words said
+	// devices share, and follows it. It is for `bot_id`, or, left out,
+	// for each agent whose word is among the first three words said
 	// ("Coder, …", "Hey Coder, …"); the one with no word goes by its own
 	// name. What calls nobody is for the agent they are talking with (the
 	// one they last said something to, or that last asked them something or
@@ -26131,11 +26243,23 @@ type ClientWithResponsesInterface interface {
 	// wrote a question at its end.
 	//
 	// The answer is a server-sent event stream in the catalog of
-	// `streamSessionEvents`. It opens with a `custom` event named
-	// `delivered`, numbered as the message, its `value` the message's
+	// `streamSessionEvents`. It begins after the last event the app saw, as
+	// `Last-Event-ID` or `after`, also where that is before the words. An
+	// app that hears the chat on more streams than one begins each where it
+	// is, and takes an event of the chat when its number is higher than all
+	// before: so it gets each once, and in order. What a stream says of
+	// itself (`delivered`, `decided`, `at_work` and `over`) is none of them,
+	// and bears the number of what came before it. With neither, the stream
+	// begins with what follows the message.
+	//
+	// It opens with a `custom` event named `delivered`, which bears the
+	// number the stream begins after. Its `value` is the message's
 	// `message_id` and, in `to`, for each agent asked: `bot_id`, `agent`,
-	// and `run_id` (with `steered` for a run at work already), or
-	// `unanswered`, why nothing answers. It ends once each of them has
+	// and `run_id`, or `unanswered`, why nothing answers. A run at work
+	// already has `steered`, and `answers` too where the words answer what
+	// it asked. Those it has been given, while its `message_consumed` says
+	// when it reads any others. Words said again under their `key` come with no
+	// `run_id`. The stream ends once each of them has
 	// finished, with any agent it handed the work to, or waits for a person:
 	// for a request to be answered, or a question. Words that answer such a
 	// question are followed as the run that asked goes on. Its last event is
@@ -26158,9 +26282,10 @@ type ClientWithResponsesInterface interface {
 	// for, not for the person.
 	//
 	// `key` names what is said. A client that lost the stream says the same
-	// again under the same key: the message is stored once and started once,
-	// and the answer is followed from its start. A "stop" said again is for
-	// what was at work when it was first said, and not for what began since.
+	// again under the same key, with the last event it saw: the message is
+	// stored once and started once, and the rest follows. A "stop" said
+	// again is for what was at work when it was first said, and not for what
+	// began since.
 	//
 	// With `computer` the agent may work the computer the words are said on.
 	// The app says so with each thing said, once its person allows it there.
@@ -26210,7 +26335,7 @@ type ClientWithResponsesInterface interface {
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /device/say (the `SayOnDevice` operationId).
-	SayOnDeviceWithResponse(ctx context.Context, body SayOnDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*SayOnDeviceResponse, error)
+	SayOnDeviceWithResponse(ctx context.Context, params *SayOnDeviceParams, body SayOnDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*SayOnDeviceResponse, error)
 
 	// StopRunOnDeviceWithBodyWithResponse Stop a run in the device's person's chat
 	//
@@ -37260,8 +37385,8 @@ func (c *ClientWithResponses) AnswerLookOnDeviceWithResponse(ctx context.Context
 // SayOnDeviceWithBodyWithResponse Say something, and read the answer as it is written
 //
 // Says `text` in the device's person's own chat, which all their
-// devices share, and follows it from there. It is for `bot_id`, or left
-// out, for each agent whose word is among the first three words said
+// devices share, and follows it. It is for `bot_id`, or, left out,
+// for each agent whose word is among the first three words said
 // ("Coder, …", "Hey Coder, …"); the one with no word goes by its own
 // name. What calls nobody is for the agent they are talking with (the
 // one they last said something to, or that last asked them something or
@@ -37275,11 +37400,23 @@ func (c *ClientWithResponses) AnswerLookOnDeviceWithResponse(ctx context.Context
 // wrote a question at its end.
 //
 // The answer is a server-sent event stream in the catalog of
-// `streamSessionEvents`. It opens with a `custom` event named
-// `delivered`, numbered as the message, its `value` the message's
+// `streamSessionEvents`. It begins after the last event the app saw, as
+// `Last-Event-ID` or `after`, also where that is before the words. An
+// app that hears the chat on more streams than one begins each where it
+// is, and takes an event of the chat when its number is higher than all
+// before: so it gets each once, and in order. What a stream says of
+// itself (`delivered`, `decided`, `at_work` and `over`) is none of them,
+// and bears the number of what came before it. With neither, the stream
+// begins with what follows the message.
+//
+// It opens with a `custom` event named `delivered`, which bears the
+// number the stream begins after. Its `value` is the message's
 // `message_id` and, in `to`, for each agent asked: `bot_id`, `agent`,
-// and `run_id` (with `steered` for a run at work already), or
-// `unanswered`, why nothing answers. It ends once each of them has
+// and `run_id`, or `unanswered`, why nothing answers. A run at work
+// already has `steered`, and `answers` too where the words answer what
+// it asked. Those it has been given, while its `message_consumed` says
+// when it reads any others. Words said again under their `key` come with no
+// `run_id`. The stream ends once each of them has
 // finished, with any agent it handed the work to, or waits for a person:
 // for a request to be answered, or a question. Words that answer such a
 // question are followed as the run that asked goes on. Its last event is
@@ -37302,9 +37439,10 @@ func (c *ClientWithResponses) AnswerLookOnDeviceWithResponse(ctx context.Context
 // for, not for the person.
 //
 // `key` names what is said. A client that lost the stream says the same
-// again under the same key: the message is stored once and started once,
-// and the answer is followed from its start. A "stop" said again is for
-// what was at work when it was first said, and not for what began since.
+// again under the same key, with the last event it saw: the message is
+// stored once and started once, and the rest follows. A "stop" said
+// again is for what was at work when it was first said, and not for what
+// began since.
 //
 // With `computer` the agent may work the computer the words are said on.
 // The app says so with each thing said, once its person allows it there.
@@ -37354,8 +37492,8 @@ func (c *ClientWithResponses) AnswerLookOnDeviceWithResponse(ctx context.Context
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with POST /device/say (the `SayOnDevice` operationId).
-func (c *ClientWithResponses) SayOnDeviceWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SayOnDeviceResponse, error) {
-	rsp, err := c.SayOnDeviceWithBody(ctx, contentType, body, reqEditors...)
+func (c *ClientWithResponses) SayOnDeviceWithBodyWithResponse(ctx context.Context, params *SayOnDeviceParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SayOnDeviceResponse, error) {
+	rsp, err := c.SayOnDeviceWithBody(ctx, params, contentType, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -37365,8 +37503,8 @@ func (c *ClientWithResponses) SayOnDeviceWithBodyWithResponse(ctx context.Contex
 // SayOnDeviceWithResponse Say something, and read the answer as it is written
 //
 // Says `text` in the device's person's own chat, which all their
-// devices share, and follows it from there. It is for `bot_id`, or left
-// out, for each agent whose word is among the first three words said
+// devices share, and follows it. It is for `bot_id`, or, left out,
+// for each agent whose word is among the first three words said
 // ("Coder, …", "Hey Coder, …"); the one with no word goes by its own
 // name. What calls nobody is for the agent they are talking with (the
 // one they last said something to, or that last asked them something or
@@ -37380,11 +37518,23 @@ func (c *ClientWithResponses) SayOnDeviceWithBodyWithResponse(ctx context.Contex
 // wrote a question at its end.
 //
 // The answer is a server-sent event stream in the catalog of
-// `streamSessionEvents`. It opens with a `custom` event named
-// `delivered`, numbered as the message, its `value` the message's
+// `streamSessionEvents`. It begins after the last event the app saw, as
+// `Last-Event-ID` or `after`, also where that is before the words. An
+// app that hears the chat on more streams than one begins each where it
+// is, and takes an event of the chat when its number is higher than all
+// before: so it gets each once, and in order. What a stream says of
+// itself (`delivered`, `decided`, `at_work` and `over`) is none of them,
+// and bears the number of what came before it. With neither, the stream
+// begins with what follows the message.
+//
+// It opens with a `custom` event named `delivered`, which bears the
+// number the stream begins after. Its `value` is the message's
 // `message_id` and, in `to`, for each agent asked: `bot_id`, `agent`,
-// and `run_id` (with `steered` for a run at work already), or
-// `unanswered`, why nothing answers. It ends once each of them has
+// and `run_id`, or `unanswered`, why nothing answers. A run at work
+// already has `steered`, and `answers` too where the words answer what
+// it asked. Those it has been given, while its `message_consumed` says
+// when it reads any others. Words said again under their `key` come with no
+// `run_id`. The stream ends once each of them has
 // finished, with any agent it handed the work to, or waits for a person:
 // for a request to be answered, or a question. Words that answer such a
 // question are followed as the run that asked goes on. Its last event is
@@ -37407,9 +37557,10 @@ func (c *ClientWithResponses) SayOnDeviceWithBodyWithResponse(ctx context.Contex
 // for, not for the person.
 //
 // `key` names what is said. A client that lost the stream says the same
-// again under the same key: the message is stored once and started once,
-// and the answer is followed from its start. A "stop" said again is for
-// what was at work when it was first said, and not for what began since.
+// again under the same key, with the last event it saw: the message is
+// stored once and started once, and the rest follows. A "stop" said
+// again is for what was at work when it was first said, and not for what
+// began since.
 //
 // With `computer` the agent may work the computer the words are said on.
 // The app says so with each thing said, once its person allows it there.
@@ -37459,8 +37610,8 @@ func (c *ClientWithResponses) SayOnDeviceWithBodyWithResponse(ctx context.Contex
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with POST /device/say (the `SayOnDevice` operationId).
-func (c *ClientWithResponses) SayOnDeviceWithResponse(ctx context.Context, body SayOnDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*SayOnDeviceResponse, error) {
-	rsp, err := c.SayOnDevice(ctx, body, reqEditors...)
+func (c *ClientWithResponses) SayOnDeviceWithResponse(ctx context.Context, params *SayOnDeviceParams, body SayOnDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*SayOnDeviceResponse, error) {
+	rsp, err := c.SayOnDevice(ctx, params, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}

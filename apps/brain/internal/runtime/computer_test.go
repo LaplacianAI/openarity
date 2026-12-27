@@ -194,7 +194,7 @@ func TestALookWaitsAsLongAsTheComputerIsThere(t *testing.T) {
 				if err != nil {
 					said = err.Error()
 				}
-				if (err != nil) != c.fails || !strings.Contains(strings.ToLower(said), strings.ToLower(c.want)) || took < c.takes || took > c.takes+2*askEvery {
+				if (err != nil) != c.fails || !strings.Contains(strings.ToLower(said), strings.ToLower(c.want)) || took < c.takes || took > c.takes+10*lookEvery {
 					t.Errorf("%q after %s (%v), want %q after %s", said, took, err, c.want, c.takes)
 				}
 				if s.asked[0] != "c1" {

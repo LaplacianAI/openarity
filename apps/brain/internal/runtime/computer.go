@@ -31,12 +31,11 @@ const (
 	// lookWithin is how long a computer may say nothing to a look, and askWithin
 	// how long once it said that its person is asked something there first. Both
 	// begin anew with whatever it says, so what ends a look that never ends is
-	// the run's own clock. lookEvery is how often its answer is read, and
-	// askEvery how often while a person thinks.
+	// the run's own clock. lookEvery is how often its answer is read: a fifth as
+	// often while a person thinks.
 	lookWithin = 30 * time.Second
 	askWithin  = 5 * time.Minute
 	lookEvery  = 50 * time.Millisecond
-	askEvery   = 250 * time.Millisecond
 
 	// screenRef starts a Blob's Ref that names a look. Its window is filled in
 	// for each request (resolving), and is in no transcript and no event.
@@ -141,9 +140,11 @@ func (c *computer) look(ctx context.Context, look string) (agent.ToolResult, err
 			return c.answered(ctx)
 		case !now.At.Equal(said):
 			said, heard, asking, unread = now.At, time.Now(), now.State == db.LookAsking, nil
-			if tick.Reset(c.every); asking {
-				tick.Reset(askEvery)
+			every := c.every
+			if asking {
+				every *= 5
 			}
+			tick.Reset(every)
 		default:
 			unread = nil
 		}
