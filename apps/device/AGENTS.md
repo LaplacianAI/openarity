@@ -50,6 +50,7 @@ apps/device/
     session/     a person at their computer with their agents
       session.go   Session: what they say goes out with the window, one chat out of all its streams, whom words reach, whose turn it is
       job.go       job, what one run does here: its steps in order, why they stopped, the answer to its look, the time a question has
+      stop.go      stop, which runs may ask for something here after they stopped everything
   mac/           what only a Mac has
     cmd/openarity/  the app without its window: link, say, listen and unlink, in a terminal
   Makefile       build and code quality targets
@@ -148,7 +149,13 @@ compiler, and `depguard` refuses the import.
   a number is of the window that one was shown.
 - **What they say may be a "no, wait".** Nothing is done while it is on its way,
   a question it reaches the agent of is taken back, and what that agent wrote
-  before it read it is not done. Words that got lost count as that too.
+  before it read it is not done. Words that got lost count as that too, for whoever is
+  at work here and for whoever gets what they said before that.
+- **Every press of a random day is checked** (`TestARandomDay`): agents at work at once,
+  words that are slow, lost, or for another, stops, decisions, leave taken back. None may
+  be made that breaks a rule here, and what is not done is told to somebody. Reviews
+  and small tests missed four faults that it found. Whoever changes who comes before
+  whom in here runs some thousand days first: set `days` higher.
 - **The last look is right before each press and each key** (`Person.Still`), and
   after every yes. A step may wait seconds for its button, and a yes for its
   answer: they may have spoken since, stopped it, or taken their leave back
@@ -156,8 +163,9 @@ compiler, and `depguard` refuses the import.
 - **A stop is for all of it:** also for words on their way, for what this computer
   says itself, and for whoever is handed the work after it
   (`TestNothingGoesOnAfterAStop`). A run from before it does nothing here until
-  something they said or decided since is with it: words that get lost change
-  nothing, nor do those for another (`TestWhatTheyStoppedStaysStopped`).
+  something new is with it, words or an answer to its request that they gave here
+  (`stop`): what gets lost changes nothing, nor does what is for another
+  (`TestWhatTheyStoppedStaysStopped`). Only where nobody can tell whose it is may any.
 - **What this computer writes in the chat stands there as said by the person,**
   so nothing that a window says is in it (`noYes`, `notDone`): a page could speak
   for them. An agent hears that in the answer to its look. It goes as a notice, to

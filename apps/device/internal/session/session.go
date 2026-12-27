@@ -67,8 +67,8 @@ type Session struct {
 	jobs  map[string]*job   // by the run each is of, until that is over
 	hands *job              // the one whose step is done now
 	finds bool              // whether a stream finds out where the chat is
-	halts bool              // whether they stopped everything, and nothing they said or decided since is with anyone
-	since map[string]bool   // the runs that may ask for something since: that is with them, or they began after it. nil is any
+	stop  *stop             // that they stopped everything, and what goes on since. None is that all may
+	early map[string]early  // what was heard of runs that are not known here, while words are on their way: they may have them
 
 	wall func() time.Time // the clock on the wall, which goes on while a computer sleeps
 }
@@ -121,8 +121,7 @@ type words struct {
 	done   []string
 	failed string
 
-	decides bool     // whether it is what they decided, and no words
-	read    []string // the messages that agents read while it was on its way: it may be one
+	before  []*words // what was on its way already as they said it
 	stopped bool     // the person stopped everything before it reached anyone
 	lost    bool     // it reached nobody
 	runs    []string // that it reached
@@ -138,14 +137,23 @@ func (s *Session) Say(ctx context.Context, text string, about bool) error {
 	return s.sends(ctx, w)
 }
 
-// lifts is that something was said or decided, and whom it is for is not known yet.
-// What is said for a job, nil for none, is not, where that was stopped since. The job
-// is still there as it is, so that a stop finds one of the two.
+// early is what was heard of a run before it was known that it has their words.
+type early struct {
+	read []string // the messages it read: they may be one
+	over bool
+}
+
+// lifts is that something was said, and whom it is for is not known yet. What is said
+// for a job, nil for none, is not, where that was stopped since. The job is still there
+// as it is, so that a stop finds one of the two.
 func (s *Session) lifts(w *words, j *job) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if j != nil && j.ended {
 		return false
+	}
+	for _, b := range s.aloft {
+		w.before = append(w.before, b)
 	}
 	s.aloft[w.key] = w
 	return true
@@ -194,9 +202,10 @@ func (s *Session) shows(ctx context.Context, w *words) string {
 // Decide answers what an agent asked leave for, and does what it asks of this
 // computer next.
 func (s *Session) Decide(ctx context.Context, approval string, yes bool, reason string) error {
-	w := &words{key: approval, decides: true}
-	s.lifts(w, nil)
-	return s.follow(ctx, w, func(after int64) agents.Heard { return s.brain.Decide(ctx, approval, after, yes, reason) })
+	s.mu.Lock()
+	s.stop.decides(approval)
+	s.mu.Unlock()
+	return s.follow(ctx, nil, func(after int64) agents.Heard { return s.brain.Decide(ctx, approval, after, yes, reason) })
 }
 
 // Listen hears what comes with nothing said here, until ctx ends or the computer
@@ -226,7 +235,7 @@ func (s *Session) ends() (runs []string) {
 	for _, w := range s.aloft {
 		w.stopped = true
 	}
-	s.halts, s.since = true, map[string]bool{}
+	s.stop = newStop()
 	s.turn.Broadcast()
 	return runs
 }
@@ -347,10 +356,10 @@ func (s *Session) takes(ctx context.Context, e agents.Event, w *words, did *doin
 
 	j := s.jobs[e.RunID]
 	switch is := e.Event.(type) {
-	case stream.RunStarted: // for another, or by itself once they began anew
-		if s.since != nil && (s.since[is.ParentRunID] || is.ParentRunID == "" && !s.halts) {
-			s.since[e.RunID] = true
-		}
+	case stream.RunStarted:
+		s.stop.begins(e.RunID, is.ParentRunID)
+	case stream.ApprovalDecided: // which comes before anything its run does by that
+		s.decided(is, e)
 	case stream.Custom:
 		if a, ok := agents.AskedIn(e); ok {
 			if a.DeviceID != s.id {
@@ -368,23 +377,19 @@ func (s *Session) takes(ctx context.Context, e agents.Event, w *words, did *doin
 			j.asked(a, e)
 			return false
 		}
-		switch {
-		case !e.Own || w == nil:
-		case w.decides:
-			s.decided(ctx, w, did)
-		case is.Name == agents.Delivered:
+		if e.Own && is.Name == agents.Delivered && w != nil {
 			s.reached(ctx, w, agents.ReachOf(is), did)
 		}
 	case stream.MessageConsumed:
-		for _, w := range s.aloft {
-			w.read = append(w.read, is.MessageIDs...)
+		if j == nil {
+			s.hearsOf(e.RunID, early{read: is.MessageIDs})
+			break
 		}
-		if j != nil {
-			j.give(ask{do: func(context.Context) { j.reads(is.MessageIDs) }})
-		}
+		j.give(ask{do: func(context.Context) { j.reads(is.MessageIDs) }})
 	case stream.RunFinished:
 		switch {
 		case j == nil:
+			s.hearsOf(e.RunID, early{over: true})
 		case j.ended || is.Status != stream.StatusSucceeded:
 			j.end()
 			delete(s.jobs, e.RunID)
@@ -394,6 +399,19 @@ func (s *Session) takes(ctx context.Context, e agents.Event, w *words, did *doin
 		}
 	}
 	return true
+}
+
+// hearsOf notes what is heard of a run that is not known here, while words are on
+// their way that it may have.
+func (s *Session) hearsOf(run string, now early) {
+	if len(s.aloft) == 0 {
+		return
+	}
+	if s.early == nil {
+		s.early = map[string]early{}
+	}
+	before := s.early[run]
+	s.early[run] = early{append(before.read, now.read...), before.over || now.over}
 }
 
 func (s *Session) begin(run, agent string, from words) *job {
@@ -419,28 +437,32 @@ func (s *Session) stops(ctx context.Context, j *job, did *doing) {
 	})
 }
 
-// settles stops what asks for something here though they stopped everything, and
-// nothing they said or decided since is with it. While something is on its way that
-// is not known, and no step is done.
+// settles stops what asks for something here and may not since they stopped everything.
+// While something they say is on its way that is not known, and no step is done.
 func (s *Session) settles(ctx context.Context, did *doing) {
-	if s.since == nil || len(s.aloft) > 0 {
+	if len(s.aloft) > 0 {
 		return
 	}
+	s.early = nil
 	for run, j := range s.jobs {
-		if !s.since[run] && !j.ended {
+		if s.stop.holds(run) && !j.ended {
 			s.stops(ctx, j, did)
 			did.goes(func() error { s.who.NotDone(j.agent, halted); return nil })
 		}
 	}
 }
 
-// decided is that the brain has what they decided. Which runs go on by that is not
-// known, so from here on any may.
-func (s *Session) decided(ctx context.Context, w *words, did *doing) {
-	if delete(s.aloft, w.key); !w.stopped {
-		s.halts, s.since = false, nil
+// decided is that a request was answered, and its run goes on. Where they did that
+// here since a stop, it goes by something new. So does the one that a part asked for,
+// whichever that is.
+func (s *Session) decided(is stream.ApprovalDecided, e agents.Event) {
+	switch {
+	case s.stop == nil, !s.stop.decided[is.ApprovalID], is.Decision != "approved" && is.Decision != "denied":
+	case e.Part:
+		s.stop = nil
+	default:
+		s.stop.reaches(e.RunID)
 	}
-	s.settles(ctx, did)
 }
 
 // reached is that something said is with those it is for. An agent at work here
@@ -449,52 +471,53 @@ func (s *Session) reached(ctx context.Context, w *words, to agents.Reach, did *d
 	delete(s.aloft, w.key)
 	mine, whose, unclear := map[string]agents.Taken{}, map[string]bool{}, false
 	for _, t := range to.To {
-		whose[t.Agent] = t.RunID != ""
-		switch {
-		case t.RunID == "":
+		if whose[t.Agent] = t.RunID != ""; t.RunID == "" {
 			unclear = unclear || t.Unanswered == ""
 			continue
-		case t.Steered:
-			mine[t.RunID] = t
-		case s.jobs[t.RunID] == nil:
-			s.begin(t.RunID, t.Agent, *w)
-		default: // its first step came before this, on another stream
-			mine[t.RunID] = t
 		}
-		w.runs = append(w.runs, t.RunID)
-		if s.since != nil && !w.stopped {
-			s.since[t.RunID] = true
+		if w.runs = append(w.runs, t.RunID); !w.stopped {
+			s.stop.reaches(t.RunID)
+		}
+		if s.early[t.RunID].over { // before it was known that it has them
+			continue
 		}
 		j := s.jobs[t.RunID]
-		if w.stopped {
-			if j == nil { // at work since before this program was
-				j = s.begin(t.RunID, t.Agent, words{})
-			}
-			s.stops(ctx, j, did)
+		switch {
+		case j == nil && !t.Steered:
+			j = s.begin(t.RunID, t.Agent, *w)
+		case j == nil: // at work since before this program was, or since words that are on their way still
+			j = s.begin(t.RunID, t.Agent, words{})
+			fallthrough
+		default: // or its first step came before this, on another stream
+			mine[t.RunID] = t
 		}
-		if j != nil {
-			j.bot = t.BotID
+		if j.bot = t.BotID; w.stopped {
+			s.stops(ctx, j, did)
 		}
 	}
 	switch {
-	case w.stopped, w.ours:
+	case w.stopped, w.ours, s.stop == nil:
 	case unclear: // and any may be the one it is with
-		s.halts, s.since = false, nil
+		s.stop = nil
 	case len(w.runs) > 0:
-		s.halts = false
+		s.stop.anew = true
 	}
 	// Nobody takes a notice where its agent has no model, say, or no budget left.
 	w.lost = w.ours && !unclear && len(w.runs) == 0
 	for run, j := range s.jobs {
+		message := to.MessageID
+		if slices.Contains(s.early[run].read, message) {
+			message = ""
+		}
 		switch t := mine[run]; {
 		case t.Answers:
 			j.first(func(ctx context.Context) { j.answered(ctx, w) })
 		case t.Steered && w.ours: // they said nothing, and are asked what they are asked
-			j.first(func(ctx context.Context) { j.hears(ctx, w, to.MessageID) })
+			j.first(func(ctx context.Context) { j.hears(ctx, w, message) })
 		case t.Steered:
-			j.interrupt(func(ctx context.Context) { j.hears(ctx, w, to.MessageID) })
+			j.interrupt(func(ctx context.Context) { j.hears(ctx, w, message) })
 		case t.RunID != "":
-			j.first(func(context.Context) { j.begins(w) })
+			j.news = slices.Insert(j.news, 0, func(context.Context) { j.begins(w) }) // whatever else is known by now came after it
 		case unclear && !w.ours: // it may be for this one
 			j.interrupt(func(context.Context) { j.fails(theySpoke) })
 		default:
@@ -505,8 +528,9 @@ func (s *Session) reached(ctx context.Context, w *words, to agents.Reach, did *d
 	s.settles(ctx, did)
 }
 
-// lost is that what was said or decided reached nobody, if it did not. Whoever is at
-// work here stops for words all the same, as they may have been a no.
+// lost is that what was said reached nobody, if it did not. Whoever is at work here
+// stops for it all the same, as it may have been a no, and so does whoever gets what
+// they said before that.
 func (s *Session) lost(ctx context.Context, w *words, did *doing) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -515,13 +539,17 @@ func (s *Session) lost(ctx context.Context, w *words, did *doing) {
 	}
 	delete(s.aloft, w.key)
 	s.settles(ctx, did)
-	if w.lost = true; w.ours || w.decides {
+	if w.lost = true; w.ours {
 		return
 	}
+	why := "They said " + screen.Quote(w.theirs, lineMost/2) + " meanwhile, which did not reach you."
+	for _, b := range w.before {
+		if s.aloft[b.key] != nil {
+			b.failed = strings.TrimSpace(b.failed + " " + why)
+		}
+	}
 	for _, j := range s.jobs {
-		j.interrupt(func(context.Context) {
-			j.fails("They said " + screen.Quote(w.theirs, lineMost/2) + " meanwhile, which did not reach you.")
-		})
+		j.interrupt(func(context.Context) { j.fails(why) })
 	}
 }
 
@@ -605,17 +633,23 @@ func (s *Session) next(ctx context.Context, j *job) (func(context.Context), bool
 		s.turn.Broadcast()
 	}
 	for {
-		if len(j.asks) == 0 {
+		over := ctx.Err() != nil
+		switch {
+		case len(j.asks) == 0:
 			if j.last { // and over with this
 				delete(s.jobs, j.run)
 			}
-			j.asks, j.looks, j.busy = nil, nil, false
+			j.looks, j.busy = nil, false
 			s.turn.Broadcast()
 			return nil, false
-		}
-		if a := j.asks[0]; ctx.Err() != nil || len(s.aloft) == 0 && (a.step == 0 || s.free(a.step)) {
-			j.asks, j.spoke = j.asks[1:], false
-			if a.step > 0 && ctx.Err() == nil { // else it does nothing, and another may have them
+		case !over && len(s.aloft) > 0:
+		case len(j.news) > 0:
+			do := j.news[0]
+			j.news, j.spoke = j.news[1:], false
+			return do, true
+		case over || j.asks[0].step == 0 || s.free(j.asks[0].step):
+			a := j.asks[0]
+			if j.asks = j.asks[1:]; a.step > 0 && !over { // else it does nothing, and another may have them
 				s.hands = j
 			}
 			return a.do, true

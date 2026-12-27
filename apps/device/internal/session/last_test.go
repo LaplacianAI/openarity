@@ -15,6 +15,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/device/internal/act/pretend"
 	"github.com/LaplacianAI/openarity/apps/device/internal/agents"
 	"github.com/LaplacianAI/openarity/apps/device/internal/screen"
+	"github.com/LaplacianAI/openarity/sdk/stream"
 )
 
 // These are all ways for something to be done after they said stop, or no, or took
@@ -743,7 +744,10 @@ func TestWhatTheyStoppedStaysStopped(t *testing.T) {
 	say := func(text string) func(ctx context.Context, s *Session) error {
 		return func(ctx context.Context, s *Session) error { return s.Say(ctx, text, false) }
 	}
-	decide := func(ctx context.Context, s *Session) error { return s.Decide(ctx, "old", true, "") }
+	answer := func(request string) func(ctx context.Context, s *Session) error {
+		return func(ctx context.Context, s *Session) error { return s.Decide(ctx, request, true, "") }
+	}
+	decide := answer("old")
 	const sec = time.Second
 	for name, c := range map[string]struct {
 		before, then func(ctx context.Context, s *Session) error // the stop, which comes at 2 s
@@ -752,6 +756,7 @@ func TestWhatTheyStoppedStaysStopped(t *testing.T) {
 		lost         bool
 		begins, asks time.Duration // when the run does, and when it asks for its step
 		of           string        // whose part it is
+		answered     string        // what the chat says of its request at 3 s, with nothing decided here
 		pressed      bool
 	}{
 		"nothing they said":                   {asks: 4 * sec},
@@ -769,12 +774,17 @@ func TestWhatTheyStoppedStaysStopped(t *testing.T) {
 		"what they decided":                   {then: decide, asks: 4 * sec, pressed: true},
 		"while that is on its way":            {then: decide, slow: 2 * sec, asks: 3 * sec, pressed: true},
 		"what they decided before they stop":  {before: decide, trip: 3 * sec, asks: 5 * sec},
+		"what they decided for another":       {then: answer("other"), asks: 4 * sec},
+		"what they decided for a part of it":  {then: answer("part"), asks: 4 * sec, pressed: true},
+		"what they decided too late":          {then: decide, lost: true, answered: "expired", asks: 4 * sec},
+		"what was decided elsewhere":          {answered: "approved", asks: 4 * sec},
 		"begun since, by nobody":              {begins: 3 * sec, asks: 4 * sec},
 		"begun since nobody took their words": {then: say("nobody?"), begins: 3 * sec, asks: 4 * sec},
 		"begun after their words":             {then: say("another thing"), begins: 3 * sec, asks: 4 * sec, pressed: true},
 		"a part of what they stopped":         {then: say("another thing"), begins: 3 * sec, asks: 4 * sec, of: "gone"},
 		"a part of what goes on":              {then: say("another thing"), begins: 3 * sec, asks: 4 * sec, of: "new", pressed: true},
 		"a part of words from before it":      {before: say("another thing"), trip: 3 * sec, begins: 5 * sec, asks: 6 * sec, of: "new"},
+		"a part of what is not known yet":     {then: say("another thing"), slow: 2 * sec, begins: 3 * sec, asks: 5 * sec, of: "new", pressed: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -803,7 +813,7 @@ func TestWhatTheyStoppedStaysStopped(t *testing.T) {
 					return []agents.Taken{{Agent: "Rita", RunID: "new"}}
 				}
 				b.trip, b.deaf = c.trip, true
-				b.slow["go on"], b.slow["old"] = c.slow, c.slow
+				b.slow["go on"], b.slow["old"], b.slow["another thing"] = c.slow, c.slow, c.slow
 				if c.lost {
 					b.lost["go on"], b.lost["old"] = lost, lost
 				}
@@ -816,6 +826,18 @@ func TestWhatTheyStoppedStaysStopped(t *testing.T) {
 					b.mu.Lock()
 					defer b.mu.Unlock()
 					b.begins(t.Context(), "old", message{"m0", "Press it, once you know"}, c.of)
+				})
+				b.mu.Lock()
+				b.begins(t.Context(), "other", message{"m1", "Do that, once you know"})
+				b.begins(t.Context(), "part", message{"m2", "ask them"}, "old")
+				b.mu.Unlock()
+				answered := later(3*time.Second, func() {
+					if c.answered == "" {
+						return
+					}
+					b.mu.Lock()
+					defer b.mu.Unlock()
+					b.put("old", stream.ApprovalDecided{ApprovalID: "old", Decision: c.answered})
 				})
 				say := func(what func(ctx context.Context, s *Session) error) {
 					if what == nil {
@@ -839,6 +861,7 @@ func TestWhatTheyStoppedStaysStopped(t *testing.T) {
 				say(c.then)
 				said()
 				begun()
+				answered()
 				time.Sleep(10 * time.Second)
 				quit()
 				heard()
@@ -853,6 +876,388 @@ func TestWhatTheyStoppedStaysStopped(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+// What an agent wrote before it read their words is not done, though it has read them
+// by the time this computer hears that they are there: they may be a "no, wait". That
+// another agent has read them changes nothing.
+func TestAReadThatOvertakesTheirWords(t *testing.T) {
+	t.Parallel()
+	for name, reads := range map[string]bool{"it reads them after its step": true, "another reads them": false} {
+		// The other is at work since before this program, and did nothing here yet.
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				on := pretend.New(board("Board", "one", "two"))
+				b := newBrain(func(r *run) {
+					time.Sleep(2200 * time.Millisecond) // the words came to the brain at 2
+					if r.id == "run2" {
+						r.reads()
+						time.Sleep(3 * time.Second)
+						return
+					}
+					r.does(`press "one"`)
+					if reads {
+						time.Sleep(300 * time.Millisecond)
+						r.reads()
+						r.does(`press "two"`) // which counts on the other
+					}
+					if got := r.told(t); got.Problem != theySpoke || len(got.Done) != 0 {
+						t.Errorf("the agent is told %+v, want that they spoke before that", got)
+					}
+				})
+				b.to = func(w agents.Words) []agents.Taken {
+					if w.Text == "no, wait" {
+						return []agents.Taken{{Agent: "Max", RunID: "run1", Steered: true}, {Agent: "Rita", RunID: "run2", Steered: true}}
+					}
+					return []agents.Taken{{Agent: "Max", RunID: "run1"}}
+				}
+				b.slow["no, wait"] = 2 * time.Second
+				s := New(b, mac, on, &person{}, nil)
+				s.Allow(true)
+				b.mu.Lock()
+				b.begins(t.Context(), "run2", message{"m0", "look into it"})
+				b.mu.Unlock()
+				wait := later(2*time.Second, func() {
+					if err := s.Say(t.Context(), "no, wait", false); err != nil {
+						t.Error(err)
+					}
+				})
+				if err := s.Say(t.Context(), "Press them", true); err != nil {
+					t.Fatal(err)
+				}
+				wait()
+				equal(t, "pressed", pressed(on), nil)
+			})
+		})
+	}
+}
+
+// An agent may be done as they answer its question with other words, which its next run
+// gets. That step is not done then, and neither is the rest that it wrote.
+func TestTheRestIsNotDoneWhereItsNextRunHasTheirWords(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		on := pretend.New(board("Board", "Delete", "next"))
+		b := newBrain(func(r *run) {
+			if r.id == "run1" {
+				r.does(`press "Delete"`, `press "next"`)
+			}
+		})
+		b.to = func(w agents.Words) []agents.Taken {
+			return []agents.Taken{{Agent: "Max", RunID: map[bool]string{true: "run2", false: "run1"}[w.With != ""]}}
+		}
+		sam := &person{answers: []func(context.Context, act.Question) act.Answer{after(2*time.Second, act.Answer{Said: "the other one"})}}
+		s := New(b, mac, on, sam, calm{})
+		s.Allow(true)
+		if err := s.Say(t.Context(), "Clean it up", true); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(5 * time.Second)
+		equal(t, "pressed", pressed(on), nil)
+		equal(t, "they are told", sam.untold, nil) // the next run reads it
+		if len(b.said) != 2 || b.said[1].Text != "the other one"+noYes {
+			t.Errorf("said %+v, want what they said and nothing more", b.said)
+		}
+	})
+}
+
+// Whom they speak to may be at work since before this program, and have done nothing
+// here yet. What it wrote before it read their words is not done either.
+func TestWordsForARunThatIsNotKnownHere(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		on := pretend.New(board("Board", "one", "two"))
+		b := newBrain(func(r *run) {
+			time.Sleep(2 * time.Second)
+			r.does(`press "one"`)
+			if got := r.told(t); got.Problem != theySpoke {
+				t.Errorf("the agent is told %+v, want that they spoke before that", got)
+			}
+			r.reads()
+			r.does(`press "two"`)
+			r.told(t)
+		})
+		b.to = func(agents.Words) []agents.Taken { return []agents.Taken{{Agent: "Max", RunID: "old", Steered: true}} }
+		s := New(b, mac, on, &person{}, nil)
+		s.Allow(true)
+		b.mu.Lock()
+		b.begins(t.Context(), "old", message{"m0", "Press them, once you know"})
+		b.mu.Unlock()
+		time.Sleep(time.Second)
+		if err := s.Say(t.Context(), "no, wait", false); err != nil {
+			t.Fatal(err)
+		}
+		equal(t, "pressed", pressed(on), []string{"two"})
+	})
+}
+
+// What they said in place of a yes tells an agent of that step. What was not done after
+// it, for another reason, is told as well.
+func TestALaterReasonIsToldAsWell(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		on, told := pretend.New(board("Board", "Delete", "one")), ""
+		b := newBrain(func(r *run) {
+			if r.id != "run1" {
+				told = r.told(t).Problem
+				return
+			}
+			r.does(`press "Delete"`)
+			time.Sleep(3 * time.Second)
+			r.reads() // what they said to the question at 1
+			r.does(`press "one"`)
+			time.Sleep(time.Second)
+		})
+		b.to = func(w agents.Words) []agents.Taken {
+			if w.Notice {
+				return []agents.Taken{{Agent: "Max", RunID: "run2"}}
+			}
+			return []agents.Taken{{Agent: "Max", RunID: "run1", Steered: w.Text != "Clean it up"}}
+		}
+		b.late["wait"] = time.Second
+		sam := &person{answers: []func(context.Context, act.Question) act.Answer{after(time.Second, act.Answer{Said: "the other one"})}}
+		s := New(b, mac, on, sam, calm{})
+		s.Allow(true)
+		wait := later(2500*time.Millisecond, func() { _ = s.Say(t.Context(), "wait", false) }) // which it never reads
+		if err := s.Say(t.Context(), "Clean it up", true); err != nil {
+			t.Fatal(err)
+		}
+		wait()
+		time.Sleep(5 * time.Second)
+		equal(t, "pressed", pressed(on), nil)
+		if told != theySpoke {
+			t.Errorf("the next run is told %q, want that they spoke before that", told)
+		}
+	})
+}
+
+// Words that got lost may have been a "no". They count for a run whose first words are
+// still on their way as well, whichever of the two is known first, and whether or not it
+// did something by then.
+func TestLostWordsCountForARunThatIsNotKnownYet(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct{ lost, step time.Duration }{{time.Second, 0}, {3 * time.Second, 0}, {time.Second, 1500 * time.Millisecond}} {
+		lostAt := c.lost
+		synctest.Test(t, func(t *testing.T) {
+			on := pretend.New(board("Board", "one"))
+			b := newBrain(func(r *run) {
+				time.Sleep(c.step)
+				r.does(`press "one"`)
+				if got := r.told(t); strings.Count(got.Problem, "“no, do not”") != 1 || len(got.Done) != 0 {
+					t.Errorf("the agent is told %+v, want what they said and that it was lost, once", got)
+				}
+			})
+			b.slow["Press it"] = 2 * time.Second
+			s := New(b, mac, on, &person{}, nil)
+			s.Allow(true)
+			ctx, quit := context.WithCancel(t.Context())
+			heard := later(0, func() { _ = s.Listen(ctx) })
+			synctest.Wait()
+			lost := later(500*time.Millisecond, func() {
+				b.mu.Lock()
+				b.trip = lostAt - 500*time.Millisecond
+				b.lost["no, do not"] = errors.New("the server cannot be reached")
+				b.mu.Unlock()
+				_ = s.Say(t.Context(), "no, do not", false)
+			})
+			if err := s.Say(t.Context(), "Press it", true); err != nil {
+				t.Fatal(err)
+			}
+			lost()
+			equal(t, "pressed", pressed(on), nil)
+			quit()
+			heard()
+		})
+	}
+}
+
+// Where the ones before them reach a run at work here, its agent is told of the lost
+// ones once.
+func TestLostWordsAreToldOnce(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		b := newBrain(func(r *run) {
+			time.Sleep(5 * time.Second)
+			if got := r.told(t); strings.Count(got.Problem, "“no, do not”") != 1 {
+				t.Errorf("the agent is told %q, want that once", got.Problem)
+			}
+		})
+		b.steers()
+		b.slow["go on"] = 2 * time.Second
+		b.lost["no, do not"] = errors.New("the server cannot be reached")
+		s := New(b, mac, pretend.New(board("Board", "one")), &person{}, nil)
+		s.Allow(true)
+		before := later(time.Second, func() { _ = s.Say(t.Context(), "go on", false) })
+		lost := later(2*time.Second, func() { _ = s.Say(t.Context(), "no, do not", false) })
+		if err := s.Say(t.Context(), "Press it", true); err != nil {
+			t.Fatal(err)
+		}
+		before()
+		lost()
+	})
+}
+
+// A step that came early may be given up with its stream before it is known what the run
+// began with. That news does not make it done: nothing after it is, until its agent
+// knows.
+func TestWhatFailedOutlivesTheNewsOfHowItBegan(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		on := pretend.New(board("Board", "one", "two"))
+		b := newBrain(func(r *run) {
+			r.does(`press "one"`)
+			time.Sleep(2 * time.Second)
+			r.does(`press "two"`)
+			if got := r.told(t); got.Problem != cutOff || len(got.Done) != 0 {
+				t.Errorf("the agent is told %+v, want that it was cut off", got)
+			}
+		})
+		b.slow["Press them"] = 3 * time.Second
+		s := New(b, mac, on, &person{}, nil)
+		s.Allow(true)
+		ctx, quit := context.WithCancel(t.Context())
+		heard := later(0, func() { _ = s.Listen(ctx) })
+		synctest.Wait()
+		given := later(time.Second, quit)
+		if err := s.Say(t.Context(), "Press them", true); err != nil {
+			t.Fatal(err)
+		}
+		given()
+		heard()
+		equal(t, "pressed", pressed(on), nil)
+	})
+}
+
+// The words that a run began with come first, though this computer may hear of those
+// said to it later before. What they named in them is theirs all the same.
+func TestWhatARunBeganWithComesFirst(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		mail, app, sam := inbox(), browser(), &person{}
+		b := newBrain(func(r *run) {
+			time.Sleep(2500 * time.Millisecond)
+			r.reads()
+			r.does(`web "https://linear.app"`)
+			r.told(t)
+		})
+		b.steers()
+		b.slow["Go to linear.app"] = 3 * time.Second
+		on := pretend.New(&mail.Program, app)
+		s := New(b, mac, on, sam, nil)
+		s.Allow(true)
+		ctx, quit := context.WithCancel(t.Context())
+		heard := later(0, func() { _ = s.Listen(ctx) })
+		synctest.Wait()
+		wait := later(time.Second, func() {
+			if err := s.Say(t.Context(), "quickly, please", false); err != nil {
+				t.Error(err)
+			}
+		})
+		if err := s.Say(t.Context(), "Go to linear.app", false); err != nil {
+			t.Fatal(err)
+		}
+		wait()
+		quit()
+		heard()
+		equal(t, "asked", sam.asked, nil)
+		if did := on.Did(); len(did) != 1 || !strings.Contains(did[0], "linear.app") {
+			t.Errorf("did %q, want the site opened", did)
+		}
+	})
+}
+
+// Two things said quickly count in the order they were said: the work is where they
+// were with the last.
+func TestWordsAreHeardInTheirOrder(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		first, then, last := board("First", "one"), board("Then", "one"), board("Last", "one")
+		on := pretend.New(first, then, last)
+		b := newBrain(func(r *run) {
+			time.Sleep(5 * time.Second)
+			r.reads()
+			r.does(`press "one"`)
+			r.told(t)
+		})
+		b.steers()
+		b.slow["here"], b.slow["no, here"] = time.Second, time.Second
+		s := New(b, mac, on, &person{}, nil)
+		s.Allow(true)
+		var waits []func()
+		for i, c := range []struct {
+			app  *pretend.Program
+			said string
+		}{{then, "here"}, {last, "no, here"}} {
+			waits = append(waits, later(time.Second+time.Duration(i)*500*time.Millisecond, func() {
+				on.Switch(c.app)
+				if err := s.Say(t.Context(), c.said, true); err != nil {
+					t.Error(err)
+				}
+			}))
+		}
+		if err := s.Say(t.Context(), "Press it", true); err != nil {
+			t.Fatal(err)
+		}
+		for _, wait := range waits {
+			wait()
+		}
+		equal(t, "did", on.Did(), []string{`Last: press "one"`})
+	})
+}
+
+// A run may be over before this computer hears that it has their words. Nothing of it is
+// left here then, to be stopped or waited for.
+func TestARunThatIsOverBeforeItIsKnown(t *testing.T) {
+	t.Parallel()
+	for name, stops := range map[string]bool{"and nothing else": false, "and they stopped it": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				b := newBrain(func(r *run) { r.writes("It is noon.") })
+				b.slow["what is the time?"] = 3 * time.Second
+				s := New(b, mac, pretend.New(board("Board", "one")), &person{}, nil)
+				s.Allow(true)
+				ctx, quit := context.WithCancel(t.Context())
+				heard := later(0, func() { _ = s.Listen(ctx) })
+				synctest.Wait()
+				stop := later(2*time.Second, func() {
+					if stops {
+						_ = s.Stop(t.Context())
+					}
+				})
+				if err := s.Say(t.Context(), "what is the time?", false); err != nil {
+					t.Fatal(err)
+				}
+				stop()
+				_ = s.Stop(t.Context())
+				equal(t, "asked to stop", b.stopped(), nil)
+				if len(s.jobs) != 0 || s.early != nil {
+					t.Errorf("%d runs are at work here still, and %v is kept", len(s.jobs), s.early)
+				}
+				quit()
+				heard()
+			})
+		})
+	}
+}
+
+// However runs are said to be parts of each other, it is found out whether one may go
+// on, and they may not.
+func TestPartsOfEachOtherGoByNothing(t *testing.T) {
+	t.Parallel()
+	s := newStop()
+	s.begins("one", "other")
+	s.begins("other", "one")
+	s.begins("alone", "alone")
+	for _, run := range []string{"one", "other", "alone", "unknown"} {
+		if !s.holds(run) {
+			t.Errorf("%s may go on", run)
+		}
+	}
+	if s.reaches("one"); s.holds("one") || s.holds("other") {
+		t.Error("something new is with one, and neither may go on")
 	}
 }
 
