@@ -66,23 +66,20 @@ func (h *Hands) Write(ctx context.Context, app act.App, field screen.Item, keep 
 	return work(ctx, field, func(el C.AXUIElementRef) error { return typeIn(app, el, from, count, s) })
 }
 
-// ways are how a field may take a text at once, the first of them first: in place of
-// what is marked, or with all of it given anew, where that loses nothing of how the
-// text that stays is set.
+// ways are how a field may take a text at once: in place of what is marked, or with all
+// of it given anew, where that loses nothing of how the text that stays is set.
 func ways(app act.App, field screen.Item, was string, keep, from, count int, s string) []func(C.AXUIElementRef) error {
 	h, _ := field.Ref.(hold)
 	web := h.in != nil && h.in.items()[h.at].web != 0
-	swap := func(el C.AXUIElementRef) error { return replace(app, el, from, count, s, web) }
-	whole := func(el C.AXUIElementRef) error {
-		if from > 0 && (!web || C.ax_styled(el) != 0) {
-			return errCannot
-		}
-		return put(el, string([]rune(was)[:keep])+s)
+	return []func(C.AXUIElementRef) error{
+		func(el C.AXUIElementRef) error { return replace(app, el, from, count, s, web) },
+		func(el C.AXUIElementRef) error {
+			if from > 0 && (!web || C.ax_styled(el) != 0) {
+				return errCannot
+			}
+			return put(el, string([]rune(was)[:keep])+s)
+		},
 	}
-	if web && from == 0 { // a page is told of that as of any other change
-		return []func(C.AXUIElementRef) error{whole, swap}
-	}
-	return []func(C.AXUIElementRef) error{swap, whole}
 }
 
 // end is the part of a field behind the letters that stay, in macOS's counting.

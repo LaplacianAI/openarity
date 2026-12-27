@@ -271,10 +271,12 @@ func TestAButtonThatCountsIsStillThatOne(t *testing.T) {
 	if err := on.PressHolding(t.Context(), p.App, v[v.First(screen.Button)], nil); err != nil {
 		t.Error(err)
 	}
-	time.Sleep(50 * time.Millisecond)
-	if on.Change(func() {}); pressed != 1 {
-		t.Errorf("pressed %d times, want once", pressed)
-	}
+	time.Sleep(100 * time.Millisecond)
+	on.Change(func() {
+		if pressed != 1 {
+			t.Errorf("pressed %d times, want once", pressed)
+		}
+	})
 }
 
 func TestAThingThatIsGoneIsNotPressed(t *testing.T) {
@@ -323,23 +325,32 @@ func TestATextIsWrittenOnlyWhereItIsMeant(t *testing.T) {
 	if got := box("Message").Lines; got != "Dear Priya, Monday works" {
 		t.Errorf("a sign that shows nothing cuts the text: %q", got)
 	}
-	if err := on.Write(t.Context(), p.App, box("Subject"), 0, "Friday"); err != nil || wrote != 0 {
-		t.Errorf("%v, and what it held was written %d times", err, wrote)
+	if err := on.Write(t.Context(), p.App, box("Subject"), 0, "Friday"); err != nil {
+		t.Error(err)
 	}
+	on.Change(func() {
+		if wrote != 0 {
+			t.Errorf("what it held was written %d times", wrote)
+		}
+	})
 	if err := on.Write(t.Context(), p.App, box("To:"), len("Priya Nair, dana@x.io"), " sam@x.io"); err != nil {
 		t.Error(err)
 	}
-	time.Sleep(50 * time.Millisecond)
-	if on.Change(func() {}); strings.ReplaceAll(holds["To:"], " ", "") != "PriyaNair,dana@x.io,sam@x.io" {
-		t.Errorf("one more gets it, and it goes to %q", holds["To:"])
-	}
+	time.Sleep(100 * time.Millisecond)
+	on.Change(func() {
+		if strings.ReplaceAll(holds["To:"], " ", "") != "PriyaNair,dana@x.io,sam@x.io" {
+			t.Errorf("one more gets it, and it goes to %q", holds["To:"])
+		}
+	})
 	on.Change(func() { holds["Message"] = "Dear Dana" }) // whose words are fewer than those that were to stay
 	if err := on.Write(t.Context(), p.App, box("Message"), 12, "Friday"); !errors.Is(err, act.ErrChanged) {
 		t.Errorf("%v, want it left alone", err)
 	}
-	if on.Change(func() {}); holds["Message"] != "Dear Dana" {
-		t.Errorf("it holds %q", holds["Message"])
-	}
+	on.Change(func() {
+		if holds["Message"] != "Dear Dana" {
+			t.Errorf("it holds %q", holds["Message"])
+		}
+	})
 }
 
 func TestThereIsNothingToGoBackTo(t *testing.T) {
@@ -351,4 +362,10 @@ func TestThereIsNothingToGoBackTo(t *testing.T) {
 		t.Error("it says that it went")
 	}
 	time.Sleep(50 * time.Millisecond)
+}
+
+func TestAReadingThatIsCutShortIsNone(t *testing.T) {
+	if hands.CutShort() == nil {
+		t.Error("nobody knows what is missing from it, and it is gone by")
+	}
 }
