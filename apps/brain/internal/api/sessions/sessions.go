@@ -32,6 +32,8 @@ type Store interface {
 	GetAppPage(ctx context.Context, arg db.GetAppPageParams) (string, error)
 	TouchAppPage(ctx context.Context, arg db.TouchAppPageParams) (bool, error)
 	GetMCPServer(ctx context.Context, id uuid.UUID) (db.McpServer, error)
+	ListSessionChains(ctx context.Context, arg db.ListSessionChainsParams) ([]db.ListSessionChainsRow, error)
+	ListChainHandovers(ctx context.Context, chainIDs []uuid.UUID) ([]db.ListChainHandoversRow, error)
 }
 
 type listed struct {
@@ -74,6 +76,7 @@ func New(logger *slog.Logger, s Store, a api.Authorizer, o Objects, inbox Delive
 	r.Get("/{id}/sessions/{sessionID}/messages", h.listMessages)
 	r.Post("/{id}/sessions/{sessionID}/messages", h.sendMessage)
 	r.Get("/{id}/sessions/{sessionID}/events", h.events)
+	r.Get("/{id}/sessions/{sessionID}/chains", h.listChains)
 	r.Get("/{id}/sessions/{sessionID}/apps/{ref}/page", h.appPage)
 	r.Post("/{id}/sessions/{sessionID}/apps/{ref}/calls", h.appCall)
 

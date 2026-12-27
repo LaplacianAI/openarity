@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
@@ -275,14 +274,6 @@ func marksCell(marks []string) string {
 	return strings.Join(words, ",")
 }
 
-func oneLine(s string, limit int) string {
-	s = strings.Join(strings.Fields(s), " ")
-	if utf8.RuneCountInString(s) <= limit {
-		return s
-	}
-	return string([]rune(s)[:limit-1]) + "…"
-}
-
 func age(d time.Duration) string {
 	switch {
 	case d < time.Minute:
@@ -409,7 +400,7 @@ func newListCmd(opts *cli.Options) *cobra.Command {
 						deref(v.Scope),
 						marksCell(v.Marks),
 						opts.Styles.Muted.Render(age(now.Sub(v.CreatedAt))),
-						cli.Safe(oneLine(v.Why, maxWhy)),
+						cli.Safe(cli.OneLine(v.Why, maxWhy)),
 						opts.Styles.Muted.Render(v.ID),
 					)
 				},
@@ -531,7 +522,7 @@ func printOne(opts *cli.Options, v view, did string) error {
 				table.Row("memory", reach, "")
 				speaker := "someone no longer in the team"
 				if v.Speaker != nil {
-					speaker = cli.Safe(v.Speaker.Name)
+					speaker = cli.SafeName(v.Speaker.Name)
 				}
 				table.Row("said by", speaker, "")
 				if c := v.Conversation; c != nil {

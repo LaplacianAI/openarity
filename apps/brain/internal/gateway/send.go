@@ -327,6 +327,7 @@ func (s *Sender) reply(row db.ClaimDueRepliesRow) outgoing {
 			Kind:      row.Kind,
 			Text:      row.Text,
 			File:      file,
+			Agent:     row.AgentName, HandedOverBy: row.HandedOverBy,
 		}
 		return out, withDetail(&out, row.Detail, now)
 	}

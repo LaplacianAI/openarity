@@ -13,7 +13,6 @@ import {
   checkWatcherNow,
   getSchedule,
   getWatcher,
-  markScheduledNewsSeen,
   runSchedule,
   updateSchedule,
   updateWatcher,
@@ -30,8 +29,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useMediaQuery } from "@/lib/media";
-import { statusWord } from "@/lib/schedules";
-import { useTriggerRights } from "@/lib/trigger-actions";
+import { needsAgent, statusWord } from "@/lib/schedules";
+import { useMarkSeen, useTriggerRights, whoseOf } from "@/lib/trigger-actions";
 import { timeBoth } from "@/lib/when";
 
 export function TriggerStrip({ teamId, session }: { teamId: string; session: Session }) {
@@ -53,15 +52,10 @@ export function TriggerStrip({ teamId, session }: { teamId: string; session: Ses
   const may = useTriggerRights(teamId, item.data);
 
   // What it did is seen once its conversation is open.
-  const seen = useMutation({
-    mutationFn: () =>
-      markScheduledNewsSeen(teamId, kind === "schedule" ? { schedule_id: id } : { watcher_id: id }),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: triggerKeys.news(teamId) }),
-  });
-  const mark = seen.mutate;
+  const mark = useMarkSeen(teamId).mutate;
   useEffect(() => {
-    if (kind && item.isSuccess) mark();
-  }, [kind, item.isSuccess, mark]);
+    if (kind && item.isSuccess) mark(whoseOf(kind, id));
+  }, [kind, id, item.isSuccess, mark]);
 
   const toggle = useMutation<Schedule | Watcher, Error, "active" | "paused">({
     mutationFn: (status) =>
@@ -118,9 +112,11 @@ export function TriggerStrip({ teamId, session }: { teamId: string; session: Ses
         : statusWord(x.status);
   const paused = x.status === "paused";
   // Pausing is for anyone who may write it; running is its maker's, as the run is theirs.
-  const canToggle = may.write && (x.status === "active" || paused);
+  // With no agent neither starts it: its own page, a link away, is where one is chosen.
+  const canToggle = may.write && (x.status === "active" || (paused && Boolean(x.agent_id)));
   const canRun =
     may.drive &&
+    Boolean(x.agent_id) &&
     x.status === "active" &&
     !(kind === "watcher" && "source" in x && x.source === "webhook");
 
@@ -139,7 +135,11 @@ export function TriggerStrip({ teamId, session }: { teamId: string; session: Ses
         >
           {x.name}
         </Link>
-        <span className="text-muted-foreground"> · {next}</span>
+        <span className="text-muted-foreground">
+          {" "}
+          · {next}
+          {needsAgent(x) ? " · needs an agent" : ""}
+        </span>
       </p>
       {canToggle || canRun ? (
         wide ? (

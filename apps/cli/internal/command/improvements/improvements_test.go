@@ -504,7 +504,7 @@ func memoryProposal(conversation string) string {
     {"field":"always","type":"value","before":"off","after":"on"}],
   "runs":[],"outsider":false,"created_at":"2026-10-21T09:00:00Z",
   "memory":{"scope":"team","owner":null,"always":true,"valid_until":"2027-01-31"},
-  "speaker":{"id":"` + runA + `","name":"Priya"},"conversation":` + conversation + `}`
+  "speaker":{"id":"` + runA + `","name":"نیم\u200cرخ"},"conversation":` + conversation + `}`
 }
 
 // A memory proposal has no agent and no scope: the list names whose memory
@@ -526,7 +526,7 @@ func TestAMemoryProposalNamesItsOwnerAndWhoAsked(t *testing.T) {
 	if err != nil {
 		t.Fatalf("show: %v", err)
 	}
-	contains(t, out, "owner", "team memory", "in every prompt, until 2027-01-31", "said by", "Priya",
+	contains(t, out, "owner", "team memory", "in every prompt, until 2027-01-31", "said by", "نیم\u200cرخ",
 		"said in", "group on #release", runB, "Prod runs on GKE.")
 	if strings.Contains(out, "scope") {
 		t.Errorf("show printed a scope for a memory:\n%s", out)
@@ -549,7 +549,7 @@ func TestAMemoryProposalNamesItsOwnerAndWhoAsked(t *testing.T) {
 // speaker who has left is said to be gone.
 func TestAMemoryFromAClosedConversationSaysOnlyItsKind(t *testing.T) {
 	closed := `{"id":null,"kind":"direct","channel":null,"readable":false}`
-	body := strings.Replace(memoryProposal(closed), `"speaker":{"id":"`+runA+`","name":"Priya"}`, `"speaker":null`, 1)
+	body := strings.Replace(memoryProposal(closed), `"speaker":{"id":"`+runA+`","name":"نیم\u200cرخ"}`, `"speaker":null`, 1)
 	clitest.Routes(t, routes(map[string]clitest.Reply{
 		"GET /teams/{id}/improvements/{proposalID}": {Status: http.StatusOK, Body: body},
 	}))

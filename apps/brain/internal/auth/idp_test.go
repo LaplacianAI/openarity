@@ -183,6 +183,7 @@ func (s *idp) claims(overrides map[string]any) map[string]any {
 		"exp":   time.Now().Add(time.Hour).Unix(),
 		"iat":   time.Now().Add(-time.Minute).Unix(),
 		"email": "someone@example.com",
+		"name":  "Someone Nair",
 	}
 	for k, v := range overrides {
 		if v == nil {

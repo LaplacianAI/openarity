@@ -112,16 +112,6 @@ func timeOrNil(t time.Time) *time.Time {
 	return &t
 }
 
-// oneLine is text as a single cell: a summary is the model's words and may
-// run across lines, so it is cut before cli.Safe sees it.
-func oneLine(s string, limit int) string {
-	s = strings.Join(strings.Fields(s), " ")
-	if utf8.RuneCountInString(s) <= limit {
-		return s
-	}
-	return string([]rune(s)[:limit-1]) + "…"
-}
-
 // when is what a person wants to know of a request's time: how long a
 // pending one has left, and how long ago any other was asked.
 func when(now time.Time, v view) string {
@@ -236,7 +226,7 @@ func newListCmd(opts *cli.Options) *cobra.Command {
 					table.Row(
 						opts.Styles.Value.Render(cli.Safe(v.Code)),
 						cli.Safe(v.Tool),
-						cli.Safe(oneLine(v.Summary, maxSummary)),
+						cli.Safe(cli.OneLine(v.Summary, maxSummary)),
 						statusCell(opts, v.Status),
 						opts.Styles.Muted.Render(when(now, v)),
 						opts.Styles.Muted.Render(v.RunID),
@@ -307,7 +297,7 @@ func printOne(opts *cli.Options, v view, did string) error {
 			table.Row("code", cli.Safe(v.Code), "")
 			table.Row("class", cli.Safe(v.Class), "")
 			table.Row("status", statusCell(opts, v.Status), "")
-			table.Row("summary", cli.Safe(oneLine(v.Summary, 200)), "")
+			table.Row("summary", cli.Safe(cli.OneLine(v.Summary, 200)), "")
 			table.Row("run", v.RunID, "")
 			if v.RootRunID != v.RunID {
 				table.Row("root run", v.RootRunID, "")
@@ -332,7 +322,7 @@ func printOne(opts *cli.Options, v view, did string) error {
 				table.Row("scope", cli.Safe(*v.Scope), "")
 			}
 			if v.Reason != nil {
-				table.Row("reason", cli.Safe(oneLine(*v.Reason, maxReason)), "")
+				table.Row("reason", cli.Safe(cli.OneLine(*v.Reason, maxReason)), "")
 			}
 			if v.UsedAt != nil {
 				table.Row("made", v.UsedAt.Format(stampLayout), "")

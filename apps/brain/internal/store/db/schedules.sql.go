@@ -228,15 +228,15 @@ func (q *Queries) CountTriggerRunsInHour(ctx context.Context, arg CountTriggerRu
 const createSchedule = `-- name: CreateSchedule :one
 
 INSERT INTO schedules (
-    id, team_id, created_by, agent_id, hub, name, objective, kind, rule, anchor, timezone,
+    id, team_id, created_by, agent_id, name, objective, kind, rule, anchor, timezone,
     status, next_fire_at, proposed_run, proposed_in, proposed_at, yes_code, target, target_label
 ) VALUES (
-    $1, $2, $3::uuid, $4, $5,
-    $6, $7, $8, $9, $10,
-    $11, $12, $13,
-    $14, $15,
-    CASE WHEN $15::uuid IS NULL THEN NULL ELSE now() END, $16,
-    $17, $18
+    $1, $2, $3::uuid, $4::uuid,
+    $5, $6, $7, $8, $9,
+    $10, $11, $12,
+    $13, $14,
+    CASE WHEN $14::uuid IS NULL THEN NULL ELSE now() END, $15,
+    $16, $17
 )
 RETURNING id, team_id, created_by, agent_id, hub, name, objective, kind, rule, anchor, timezone, status, paused_reason, deleted_at, next_fire_at, retry_at, last_fired_at, last_local, consecutive_failures, proposed_run, proposed_in, created_at, updated_at, target, target_label, proposed_at, pending, pending_run, pending_in, pending_at, yes_code
 `
@@ -245,8 +245,7 @@ type CreateScheduleParams struct {
 	ID          uuid.UUID
 	TeamID      uuid.UUID
 	CreatedBy   uuid.UUID
-	AgentID     *uuid.UUID
-	Hub         bool
+	AgentID     uuid.UUID
 	Name        string
 	Objective   string
 	Kind        string
@@ -269,7 +268,6 @@ func (q *Queries) CreateSchedule(ctx context.Context, arg CreateScheduleParams) 
 		arg.TeamID,
 		arg.CreatedBy,
 		arg.AgentID,
-		arg.Hub,
 		arg.Name,
 		arg.Objective,
 		arg.Kind,
@@ -375,51 +373,59 @@ func (q *Queries) CreateTriggerSession(ctx context.Context, arg CreateTriggerSes
 
 const createTriggeredRun = `-- name: CreateTriggeredRun :one
 INSERT INTO runs (id, team_id, session_id, root_run_id, agent_id, agent_name, user_id, input,
-                  token_budget, hub, builder, reply_to_channel, transcript)
+                  token_budget, hub, builder, reply_to_channel, transcript, bot_id)
 SELECT $1::uuid, ss.team_id, ss.id, $1::uuid,
-       a.id, coalesce(a.name, 'orchestrator'), $2::uuid, $3::text,
-       a.token_budget, $4::bool, false,
-       -- The dashboard's answer is its stream: there is nothing to post it to.
-       ch.provider <> 'dashboard',
-       agent_transcript(ss.id, a.id, $4::bool, false)
+       a.id, a.name, $2::uuid, $3::text,
+       a.token_budget, false, false,
+       -- A chat read on its stream has its answer there: nothing to post it to.
+       NOT read_live(ch.provider),
+       agent_transcript(ss.id, a.id, false, false),
+       (SELECT b.id FROM bots b
+        WHERE b.channel_id = ss.channel_id AND b.agent_id = a.id
+          AND (b.id = ss.channel_id
+               OR EXISTS (SELECT 1 FROM session_bots sb
+                          WHERE sb.bot_id = b.id AND sb.session_id IN (ss.id, $4::uuid))))
 FROM sessions ss
 JOIN channels ch ON ch.id = ss.channel_id
-LEFT JOIN team_settings ts ON ts.team_id = ss.team_id
-LEFT JOIN agents a ON a.team_id = ss.team_id
-                  AND a.id = CASE WHEN $4::bool THEN ts.hub_agent_id
-                                  ELSE $5::uuid END
+JOIN agents a ON a.team_id = ss.team_id AND a.id = $5::uuid
 WHERE ss.id = $6 AND ss.team_id = $7
-  AND (ss.schedule_id IS NOT NULL OR ss.watcher_id IS NOT NULL)
-  AND ($4::bool OR a.id IS NOT NULL)
-RETURNING id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for, background, told_at, bot_id
+  AND (ss.id = $4::uuid
+       OR ss.id = trigger_chat($4::uuid, $8::text))
+RETURNING id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for, background, told_at, bot_id, chain_id, chain_hop, device_id
 `
 
 type CreateTriggeredRunParams struct {
 	ID        uuid.UUID
 	UserID    uuid.UUID
 	Input     string
-	Hub       bool
-	AgentID   *uuid.UUID
+	Own       uuid.UUID
+	AgentID   uuid.UUID
 	SessionID uuid.UUID
 	TeamID    uuid.UUID
+	Target    string
 }
 
-// A run a schedule or a watcher starts: in its own conversation, as its maker,
-// by its agent or the hub. Nothing is asked of it by a message, so it names
-// none. A session that is no trigger's, or an agent that is not the team's,
-// inserts nothing. The firer asks ActiveSessionRun first, holding the
-// trigger, and fires only when no run works there. Nothing else starts a run
-// in a trigger's conversation but a follow-up of one working there, which
-// that check sees, so runs_one_writer never refuses this.
+// A run a schedule or a watcher starts: in its own conversation (own) or the
+// chat it answers in (trigger_chat), as gateOf gave it, and nowhere else;
+// as its maker, by its agent. Nothing is asked of it by a message, so it
+// names none. Any other session, or an agent that is not the team's, inserts
+// nothing. gateOf found its agent idle there under the
+// conversation's lock, or the trigger's own (see gateOf), so runs_one_writer
+// never refuses this.
+//
+// It speaks through its agent's bot on the channel, where that bot is known
+// to be in the conversation (session_bots), or is the channel's own. With
+// none, NULL: the reply goes out as the channel's own bot.
 func (q *Queries) CreateTriggeredRun(ctx context.Context, arg CreateTriggeredRunParams) (Run, error) {
 	row := q.db.QueryRow(ctx, createTriggeredRun,
 		arg.ID,
 		arg.UserID,
 		arg.Input,
-		arg.Hub,
+		arg.Own,
 		arg.AgentID,
 		arg.SessionID,
 		arg.TeamID,
+		arg.Target,
 	)
 	var i Run
 	err := row.Scan(
@@ -461,8 +467,28 @@ func (q *Queries) CreateTriggeredRun(ctx context.Context, arg CreateTriggeredRun
 		&i.Background,
 		&i.ToldAt,
 		&i.BotID,
+		&i.ChainID,
+		&i.ChainHop,
+		&i.DeviceID,
 	)
 	return i, err
+}
+
+const deferBusyFire = `-- name: DeferBusyFire :exec
+UPDATE schedules SET retry_at = $1::timestamptz, updated_at = now()
+WHERE id = $2 AND status = 'active'
+`
+
+type DeferBusyFireParams struct {
+	RetryAt time.Time
+	ID      uuid.UUID
+}
+
+// A fire put off because the chat it answers in is busy: tried again at
+// retry_at for the same time, counted as nothing, within its grace.
+func (q *Queries) DeferBusyFire(ctx context.Context, arg DeferBusyFireParams) error {
+	_, err := q.db.Exec(ctx, deferBusyFire, arg.RetryAt, arg.ID)
+	return err
 }
 
 const deferFailedFire = `-- name: DeferFailedFire :one
@@ -549,11 +575,18 @@ func (q *Queries) ExpireProposedSchedules(ctx context.Context, before time.Time)
 }
 
 const getScheduleView = `-- name: GetScheduleView :one
-SELECT s.id, s.team_id, s.created_by, s.agent_id, s.hub, s.name, s.objective, s.kind, s.rule, s.anchor, s.timezone, s.status, s.paused_reason, s.deleted_at, s.next_fire_at, s.retry_at, s.last_fired_at, s.last_local, s.consecutive_failures, s.proposed_run, s.proposed_in, s.created_at, s.updated_at, s.target, s.target_label, s.proposed_at, s.pending, s.pending_run, s.pending_in, s.pending_at, s.yes_code, ss.id AS session_id, ss.channel_id AS session_channel_id,
+SELECT s.id, s.team_id, s.created_by, s.agent_id, s.hub, s.name, s.objective, s.kind, s.rule, s.anchor, s.timezone, s.status, s.paused_reason, s.deleted_at, s.next_fire_at, s.retry_at, s.last_fired_at, s.last_local, s.consecutive_failures, s.proposed_run, s.proposed_in, s.created_at, s.updated_at, s.target, s.target_label, s.proposed_at, s.pending, s.pending_run, s.pending_in, s.pending_at, s.yes_code, coalesce((SELECT a.name FROM agents a WHERE a.id = s.agent_id), '')::text AS agent_name,
+       coalesce(trigger_chat(ss.id, s.target), ss.id)::uuid AS session_id,
+       ss.channel_id AS session_channel_id,
+       -- Its own conversation, while it holds runs from before its runs moved
+       -- to the chat it answers in.
+       es.id AS earlier_session_id,
        coalesce((SELECT f.outcome FROM schedule_fires f WHERE f.schedule_id = s.id
                  ORDER BY f.scheduled_for DESC LIMIT 1), '')::text AS last_outcome
 FROM schedules s
 JOIN sessions ss ON ss.schedule_id = s.id
+LEFT JOIN sessions es ON es.id = ss.id AND trigger_chat(ss.id, s.target) IS NOT NULL
+                     AND EXISTS (SELECT 1 FROM runs er WHERE er.session_id = ss.id)
 WHERE s.id = $1 AND s.team_id = $2
 `
 
@@ -564,8 +597,10 @@ type GetScheduleViewParams struct {
 
 type GetScheduleViewRow struct {
 	Schedule         Schedule
+	AgentName        string
 	SessionID        uuid.UUID
 	SessionChannelID *uuid.UUID
+	EarlierSessionID *uuid.UUID
 	LastOutcome      string
 }
 
@@ -605,9 +640,44 @@ func (q *Queries) GetScheduleView(ctx context.Context, arg GetScheduleViewParams
 		&i.Schedule.PendingIn,
 		&i.Schedule.PendingAt,
 		&i.Schedule.YesCode,
+		&i.AgentName,
 		&i.SessionID,
 		&i.SessionChannelID,
+		&i.EarlierSessionID,
 		&i.LastOutcome,
+	)
+	return i, err
+}
+
+const getTriggerChat = `-- name: GetTriggerChat :one
+SELECT id, team_id, channel_id, provider_ref, kind, status, started_at, last_message_at, user_id, event_seq, builder, schedule_id, watcher_id, agent_id FROM sessions WHERE id = trigger_chat($1::uuid, $2::text)
+`
+
+type GetTriggerChatParams struct {
+	Own    uuid.UUID
+	Target string
+}
+
+// The open conversation of the chat a trigger answers in (trigger_chat), or
+// no row: its own conversation is where it runs.
+func (q *Queries) GetTriggerChat(ctx context.Context, arg GetTriggerChatParams) (Session, error) {
+	row := q.db.QueryRow(ctx, getTriggerChat, arg.Own, arg.Target)
+	var i Session
+	err := row.Scan(
+		&i.ID,
+		&i.TeamID,
+		&i.ChannelID,
+		&i.ProviderRef,
+		&i.Kind,
+		&i.Status,
+		&i.StartedAt,
+		&i.LastMessageAt,
+		&i.UserID,
+		&i.EventSeq,
+		&i.Builder,
+		&i.ScheduleID,
+		&i.WatcherID,
+		&i.AgentID,
 	)
 	return i, err
 }
@@ -738,7 +808,7 @@ func (q *Queries) ListScheduleFires(ctx context.Context, arg ListScheduleFiresPa
 }
 
 const listScheduleNews = `-- name: ListScheduleNews :many
-SELECT f.schedule_id, s.name, ss.id AS session_id, f.scheduled_for, f.fired_at, f.outcome, f.run_id
+SELECT f.schedule_id, s.name, coalesce(trigger_chat(ss.id, s.target), ss.id)::uuid AS session_id, f.scheduled_for, f.fired_at, f.outcome, f.run_id
 FROM schedule_fires f
 JOIN schedules s ON s.id = f.schedule_id
 JOIN sessions ss ON ss.schedule_id = s.id
@@ -799,11 +869,18 @@ func (q *Queries) ListScheduleNews(ctx context.Context, arg ListScheduleNewsPara
 }
 
 const listScheduleViews = `-- name: ListScheduleViews :many
-SELECT s.id, s.team_id, s.created_by, s.agent_id, s.hub, s.name, s.objective, s.kind, s.rule, s.anchor, s.timezone, s.status, s.paused_reason, s.deleted_at, s.next_fire_at, s.retry_at, s.last_fired_at, s.last_local, s.consecutive_failures, s.proposed_run, s.proposed_in, s.created_at, s.updated_at, s.target, s.target_label, s.proposed_at, s.pending, s.pending_run, s.pending_in, s.pending_at, s.yes_code, ss.id AS session_id, ss.channel_id AS session_channel_id,
+SELECT s.id, s.team_id, s.created_by, s.agent_id, s.hub, s.name, s.objective, s.kind, s.rule, s.anchor, s.timezone, s.status, s.paused_reason, s.deleted_at, s.next_fire_at, s.retry_at, s.last_fired_at, s.last_local, s.consecutive_failures, s.proposed_run, s.proposed_in, s.created_at, s.updated_at, s.target, s.target_label, s.proposed_at, s.pending, s.pending_run, s.pending_in, s.pending_at, s.yes_code, coalesce((SELECT a.name FROM agents a WHERE a.id = s.agent_id), '')::text AS agent_name,
+       coalesce(trigger_chat(ss.id, s.target), ss.id)::uuid AS session_id,
+       ss.channel_id AS session_channel_id,
+       -- Its own conversation, while it holds runs from before its runs moved
+       -- to the chat it answers in.
+       es.id AS earlier_session_id,
        coalesce((SELECT f.outcome FROM schedule_fires f WHERE f.schedule_id = s.id
                  ORDER BY f.scheduled_for DESC LIMIT 1), '')::text AS last_outcome
 FROM schedules s
 JOIN sessions ss ON ss.schedule_id = s.id
+LEFT JOIN sessions es ON es.id = ss.id AND trigger_chat(ss.id, s.target) IS NOT NULL
+                     AND EXISTS (SELECT 1 FROM runs er WHERE er.session_id = ss.id)
 WHERE s.team_id = $1
   AND ($2::bool OR s.created_by = $3::uuid)
   AND (CASE WHEN cardinality($4::text[]) = 0 THEN s.status <> 'deleted'
@@ -826,8 +903,10 @@ type ListScheduleViewsParams struct {
 
 type ListScheduleViewsRow struct {
 	Schedule         Schedule
+	AgentName        string
 	SessionID        uuid.UUID
 	SessionChannelID *uuid.UUID
+	EarlierSessionID *uuid.UUID
 	LastOutcome      string
 }
 
@@ -883,8 +962,10 @@ func (q *Queries) ListScheduleViews(ctx context.Context, arg ListScheduleViewsPa
 			&i.Schedule.PendingIn,
 			&i.Schedule.PendingAt,
 			&i.Schedule.YesCode,
+			&i.AgentName,
 			&i.SessionID,
 			&i.SessionChannelID,
+			&i.EarlierSessionID,
 			&i.LastOutcome,
 		); err != nil {
 			return nil, err
@@ -981,6 +1062,56 @@ func (q *Queries) MarkScheduleSeen(ctx context.Context, arg MarkScheduleSeenPara
 	return result.RowsAffected(), nil
 }
 
+const openChat = `-- name: OpenChat :one
+INSERT INTO sessions (team_id, channel_id, provider_ref, kind, user_id)
+VALUES ($1::uuid, $2::uuid, $3::text,
+        $4::text, $5::uuid)
+ON CONFLICT (channel_id, provider_ref) WHERE status = 'open' AND schedule_id IS NULL AND watcher_id IS NULL
+DO NOTHING
+RETURNING id, team_id, channel_id, provider_ref, kind, status, started_at, last_message_at, user_id, event_seq, builder, schedule_id, watcher_id, agent_id
+`
+
+type OpenChatParams struct {
+	TeamID      uuid.UUID
+	ChannelID   uuid.UUID
+	ProviderRef string
+	Kind        string
+	UserID      *uuid.UUID
+}
+
+// A chat's open conversation, opened for a schedule or a watcher about to
+// answer in it, as a message arriving there would open it (EnsureSession):
+// the chat's kind and person, and no agent, so whoever the chat's bot speaks
+// for answers the person's reply. No row is one opened meanwhile by another
+// transaction, which GetTriggerChat then finds.
+func (q *Queries) OpenChat(ctx context.Context, arg OpenChatParams) (Session, error) {
+	row := q.db.QueryRow(ctx, openChat,
+		arg.TeamID,
+		arg.ChannelID,
+		arg.ProviderRef,
+		arg.Kind,
+		arg.UserID,
+	)
+	var i Session
+	err := row.Scan(
+		&i.ID,
+		&i.TeamID,
+		&i.ChannelID,
+		&i.ProviderRef,
+		&i.Kind,
+		&i.Status,
+		&i.StartedAt,
+		&i.LastMessageAt,
+		&i.UserID,
+		&i.EventSeq,
+		&i.Builder,
+		&i.ScheduleID,
+		&i.WatcherID,
+		&i.AgentID,
+	)
+	return i, err
+}
+
 const pruneScheduleFires = `-- name: PruneScheduleFires :execrows
 DELETE FROM schedule_fires f
 USING (
@@ -1009,43 +1140,97 @@ func (q *Queries) PruneScheduleFires(ctx context.Context, arg PruneScheduleFires
 	return result.RowsAffected(), nil
 }
 
+const runFired = `-- name: RunFired :one
+SELECT run_fired($1::uuid)::bool AS fired
+`
+
+// Whether a schedule or a watcher started this run: its follow-up, which
+// answers what a person wrote meanwhile, is the person's.
+func (q *Queries) RunFired(ctx context.Context, runID uuid.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, runFired, runID)
+	var fired bool
+	err := row.Scan(&fired)
+	return fired, err
+}
+
+const runTriggers = `-- name: RunTriggers :many
+SELECT f.run_id::uuid AS run_id, 'schedule'::text AS kind, s.id, s.name
+FROM schedule_fires f JOIN schedules s ON s.id = f.schedule_id
+WHERE f.run_id = ANY($1::uuid[])
+UNION ALL
+SELECT c.run_id::uuid, 'watcher', w.id, w.name
+FROM watcher_checks c JOIN watchers w ON w.id = c.watcher_id
+WHERE c.run_id = ANY($1::uuid[])
+`
+
+type RunTriggersRow struct {
+	RunID uuid.UUID
+	Kind  string
+	ID    uuid.UUID
+	Name  string
+}
+
+// What started each of these runs, for those a schedule or a watcher did.
+func (q *Queries) RunTriggers(ctx context.Context, runIds []uuid.UUID) ([]RunTriggersRow, error) {
+	rows, err := q.db.Query(ctx, runTriggers, runIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []RunTriggersRow
+	for rows.Next() {
+		var i RunTriggersRow
+		if err := rows.Scan(
+			&i.RunID,
+			&i.Kind,
+			&i.ID,
+			&i.Name,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const saveSchedule = `-- name: SaveSchedule :one
 UPDATE schedules SET
     created_by    = $1,
     agent_id      = $2,
-    hub           = $3,
-    name          = $4,
-    objective     = $5,
-    kind          = $6,
-    rule          = $7,
-    anchor        = $8,
-    timezone      = $9,
-    status        = $10,
-    paused_reason = $11,
-    deleted_at    = $12,
-    next_fire_at  = $13,
+    name          = $3,
+    objective     = $4,
+    kind          = $5,
+    rule          = $6,
+    anchor        = $7,
+    timezone      = $8,
+    status        = $9,
+    paused_reason = $10,
+    deleted_at    = $11,
+    next_fire_at  = $12,
     -- A fire that went through, and any change, ends a wait to retry.
     retry_at      = NULL,
-    last_fired_at = $14,
-    last_local    = $15,
-    consecutive_failures = $16,
-    proposed_run  = $17,
-    proposed_in   = $18,
-    proposed_at   = $19,
-    pending       = $20,
-    pending_run   = $21,
-    pending_in    = $22,
-    pending_at    = $23,
-    yes_code      = $24,
+    last_fired_at = $13,
+    last_local    = $14,
+    consecutive_failures = $15,
+    proposed_run  = $16,
+    proposed_in   = $17,
+    proposed_at   = $18,
+    pending       = $19,
+    pending_run   = $20,
+    pending_in    = $21,
+    pending_at    = $22,
+    yes_code      = $23,
     updated_at    = now()
-WHERE id = $25
+WHERE id = $24
 RETURNING id, team_id, created_by, agent_id, hub, name, objective, kind, rule, anchor, timezone, status, paused_reason, deleted_at, next_fire_at, retry_at, last_fired_at, last_local, consecutive_failures, proposed_run, proposed_in, created_at, updated_at, target, target_label, proposed_at, pending, pending_run, pending_in, pending_at, yes_code
 `
 
 type SaveScheduleParams struct {
 	CreatedBy           *uuid.UUID
 	AgentID             *uuid.UUID
-	Hub                 bool
 	Name                string
 	Objective           string
 	Kind                string
@@ -1076,7 +1261,6 @@ func (q *Queries) SaveSchedule(ctx context.Context, arg SaveScheduleParams) (Sch
 	row := q.db.QueryRow(ctx, saveSchedule,
 		arg.CreatedBy,
 		arg.AgentID,
-		arg.Hub,
 		arg.Name,
 		arg.Objective,
 		arg.Kind,
@@ -1247,4 +1431,19 @@ type SetTriggerSessionUserParams struct {
 func (q *Queries) SetTriggerSessionUser(ctx context.Context, arg SetTriggerSessionUserParams) error {
 	_, err := q.db.Exec(ctx, setTriggerSessionUser, arg.UserID, arg.ScheduleID)
 	return err
+}
+
+const tryLockSession = `-- name: TryLockSession :one
+SELECT id FROM sessions WHERE id = $1 FOR UPDATE SKIP LOCKED
+`
+
+// A conversation taken for the rest of the transaction, without waiting: no
+// row is one another transaction holds (a message being delivered, a run
+// finishing), or one gone. For a schedule's fire, which holds the schedule's
+// row and so must never wait on anything a delivery holds.
+func (q *Queries) TryLockSession(ctx context.Context, id uuid.UUID) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, tryLockSession, id)
+	var id_2 uuid.UUID
+	err := row.Scan(&id_2)
+	return id_2, err
 }

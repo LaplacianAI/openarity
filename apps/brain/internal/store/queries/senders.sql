@@ -17,7 +17,7 @@ DELETE FROM channel_senders WHERE channel_id = $1 AND sender_ref = $2;
 -- saying), found down messages_user_spoke_idx: the user's newest messages first,
 -- read until one is on this channel.
 -- name: ListChannelSenders :many
-SELECT sqlc.embed(cs), u.name AS user_name, u.email AS user_email,
+SELECT sqlc.embed(cs), u.name AS user_name, u.email AS user_email, u.subject AS user_subject,
        (u.issuer = 'openarity:channel')::bool AS channel_user, tm.role AS role,
        last.received_at AS last_spoke_at
 FROM channel_senders cs

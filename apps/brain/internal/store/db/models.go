@@ -129,6 +129,16 @@ type ApprovalRule struct {
 	CreatedAt    time.Time
 }
 
+type AskedPerson struct {
+	SessionID  uuid.UUID
+	BotID      uuid.UUID
+	SenderRef  string
+	RunID      uuid.UUID
+	EventSeq   int32
+	AskedAt    time.Time
+	AnsweredBy *string
+}
+
 type Attachment struct {
 	ID         uuid.UUID
 	MessageID  *uuid.UUID
@@ -158,6 +168,19 @@ type Bot struct {
 	UpdatedAt   time.Time
 }
 
+type Chain struct {
+	ID           uuid.UUID
+	TeamID       uuid.UUID
+	SessionID    uuid.UUID
+	StartedByRun *uuid.UUID
+	MaxHandovers int32
+	TokenBudget  int32
+	StoppedAt    *time.Time
+	StoppedBy    *uuid.UUID
+	LimitSaidAt  *time.Time
+	CreatedAt    time.Time
+}
+
 type Channel struct {
 	ID              uuid.UUID
 	TeamID          uuid.UUID
@@ -177,6 +200,38 @@ type ChannelSender struct {
 	SenderRef string
 	UserID    uuid.UUID
 	CreatedAt time.Time
+}
+
+type Chat struct {
+	ID            uuid.UUID
+	TeamID        uuid.UUID
+	ChannelID     uuid.UUID
+	ProviderRef   string
+	BotID         *uuid.UUID
+	Wanted        bool
+	NextRead      time.Time
+	ReadAt        *time.Time
+	ReadAll       bool
+	CreatedAt     time.Time
+	Name          string
+	NameReadAt    *time.Time
+	MissingScopes []string
+}
+
+type ChatPerson struct {
+	ID         uuid.UUID
+	ChatID     uuid.UUID
+	SenderRef  string
+	MentionRef *string
+	Name       string
+	Title      string
+	IsBot      bool
+	WroteAt    *time.Time
+	NamedAt    *time.Time
+	UnnamedAt  *time.Time
+	LeftAt     *time.Time
+	Gone       bool
+	CreatedAt  time.Time
 }
 
 type CodeCall struct {
@@ -238,6 +293,26 @@ type DeletedSecret struct {
 	LastAttemptAt *time.Time
 }
 
+type Device struct {
+	ID            uuid.UUID
+	TeamID        uuid.UUID
+	ChannelID     uuid.UUID
+	UserID        uuid.UUID
+	Name          string
+	Platform      string
+	AppVersion    string
+	PassHash      []byte
+	Challenge     []byte
+	PassExpiresAt *time.Time
+	KeyHash       []byte
+	SpentKeyHash  []byte
+	CreatedAt     time.Time
+	LinkedAt      *time.Time
+	LastSeenAt    *time.Time
+	SignedOutAt   *time.Time
+	SignedOutBy   *uuid.UUID
+}
+
 type E2BTemplate struct {
 	ID              uuid.UUID
 	TeamID          uuid.UUID
@@ -261,6 +336,26 @@ type GraphOutbox struct {
 	CreatedAt     time.Time
 	Attempts      int32
 	LastAttemptAt *time.Time
+}
+
+type Handover struct {
+	ID        uuid.UUID
+	ChainID   uuid.UUID
+	TeamID    uuid.UUID
+	SessionID uuid.UUID
+	FromRunID *uuid.UUID
+	EventSeq  int32
+	FromAgent string
+	ToAgentID uuid.UUID
+	ToBotID   *uuid.UUID
+	Hop       int32
+	Text      string
+	State     string
+	RunID     *uuid.UUID
+	Reason    *string
+	Attempts  int32
+	CreatedAt time.Time
+	DoneAt    *time.Time
 }
 
 type ImprovementProposal struct {
@@ -387,6 +482,18 @@ type ImproverPass struct {
 	RunsSeen     *int32
 }
 
+type Look struct {
+	ID      uuid.UUID
+	RunID   uuid.UUID
+	Look    string
+	State   string
+	At      time.Time
+	Done    []string
+	Problem string
+	Screen  *string
+	Read    bool
+}
+
 type McpOauthClient struct {
 	ServerID        uuid.UUID
 	TeamID          uuid.UUID
@@ -484,6 +591,8 @@ type Memory struct {
 	ChangedBy  *uuid.UUID
 	ChangedAt  time.Time
 	UsedAt     *time.Time
+	PersonID   *uuid.UUID
+	SaidOfSelf bool
 }
 
 type MemoryEmbedding struct {
@@ -494,24 +603,26 @@ type MemoryEmbedding struct {
 }
 
 type MemoryRequest struct {
-	ID          uuid.UUID
-	TeamID      uuid.UUID
-	RunID       *uuid.UUID
-	SessionID   *uuid.UUID
-	AgentID     *uuid.UUID
-	UserID      *uuid.UUID
-	Scope       string
-	Text        string
-	Always      bool
-	Correction  bool
-	Outsider    bool
-	Status      string
-	MemoryID    *uuid.UUID
-	ProposalID  *uuid.UUID
-	DuplicateOf *uuid.UUID
-	Reason      *string
-	CreatedAt   time.Time
-	FinishedAt  *time.Time
+	ID           uuid.UUID
+	TeamID       uuid.UUID
+	RunID        *uuid.UUID
+	SessionID    *uuid.UUID
+	AgentID      *uuid.UUID
+	UserID       *uuid.UUID
+	Scope        string
+	Text         string
+	Always       bool
+	Correction   bool
+	Outsider     bool
+	Status       string
+	MemoryID     *uuid.UUID
+	ProposalID   *uuid.UUID
+	DuplicateOf  *uuid.UUID
+	Reason       *string
+	CreatedAt    time.Time
+	FinishedAt   *time.Time
+	PersonID     *uuid.UUID
+	PersonUserID *uuid.UUID
 }
 
 type Message struct {
@@ -531,6 +642,7 @@ type Message struct {
 	Answer   bool
 	Mentions []byte
 	Choice   []byte
+	DeviceID *uuid.UUID
 }
 
 type MessageAsk struct {
@@ -716,6 +828,9 @@ type Run struct {
 	Background        bool
 	ToldAt            *time.Time
 	BotID             *uuid.UUID
+	ChainID           *uuid.UUID
+	ChainHop          *int32
+	DeviceID          *uuid.UUID
 }
 
 type RunDigest struct {
@@ -772,6 +887,13 @@ type RunOutcome struct {
 	Digest       string
 	DigestRound  int32
 	CreatedAt    time.Time
+}
+
+type SamePerson struct {
+	PersonID  uuid.UUID
+	TeamID    uuid.UUID
+	ChannelID uuid.UUID
+	SenderRef string
 }
 
 type SandboxRoom struct {
@@ -848,6 +970,13 @@ type Session struct {
 	ScheduleID    *uuid.UUID
 	WatcherID     *uuid.UUID
 	AgentID       *uuid.UUID
+}
+
+type SessionBot struct {
+	SessionID uuid.UUID
+	BotID     uuid.UUID
+	FirstSeen time.Time
+	LastSeen  time.Time
 }
 
 type Skill struct {
@@ -955,6 +1084,15 @@ type TeamSetting struct {
 	MemoryAlwaysBytes             int32
 	MemoryMaxPerOwner             int32
 	SandboxOwnImage               *string
+	Handovers                     bool
+	MaxHandovers                  int32
+}
+
+type TriggerMove struct {
+	Kind        string
+	ID          uuid.UUID
+	FromSession uuid.UUID
+	ToSession   uuid.UUID
 }
 
 type User struct {
@@ -966,6 +1104,7 @@ type User struct {
 	UpdatedAt    time.Time
 	IsSuperAdmin bool
 	Name         *string
+	NameChosen   bool
 }
 
 type WatchHost struct {

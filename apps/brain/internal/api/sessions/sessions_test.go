@@ -36,6 +36,8 @@ var errAny = errors.New("connection reset by peer")
 // --- fakes ---
 
 type fakeStore struct {
+	chainStore
+
 	agents   []db.Agent
 	channels []db.Channel
 	sessions []db.Session
@@ -528,6 +530,7 @@ func routes(t *testing.T) authz.Routes {
 		"/teams/{id}/sessions/{sessionID}/attachments",
 		"/teams/{id}/sessions/{sessionID}/attachments/{attachmentID}",
 		"/teams/{id}/sessions/{sessionID}/events",
+		"/teams/{id}/sessions/{sessionID}/chains",
 		"/teams/{id}/sessions/{sessionID}/apps/{ref}/page",
 	} {
 		if err := rs.Add("GET", path, "member", nil); err != nil {

@@ -28,6 +28,11 @@ internal/gateway/
   approve.go        an answer given in the chat (typed, a tap, a vote): matched to its request and decided
   choice.go         a tap on a surface a run showed: matched to its reply and options, stored as the words chosen, the first tap settling it
   send.go           the outbox's replies and notices: claim, build through the provider, post, mark
+  handover.go       Handover, the one thing a channel says about hand-overs (can this agent answer here, how a mention is written), and the @Name parser
+  decidehandovers.go a reply's hand_to decided the same for every channel: a pending hand-over, or a mention and why; the chain and its limit
+  handoverpresence.go before that: a platform asked whether a named agent's bot, not on record here, is in the chat (PresenceAsker), with no transaction open
+  chatpeople.go, chatpeoplejob.go   who is in a chat: read from the platform in the background (PeopleLister, PersonAsker), a chat a channel a minute; receive.go keeps whoever writes
+  deliverhandover.go, handoverjob.go   the hand-over outbox drained: the agent steered, woken or started in its conversation
   job.go            the reply queue, the kick a finished run sends, the sweep
   providertest/     the conformance suite every adapter runs
   custom/           the generic adapter, and the reference implementation
@@ -35,6 +40,7 @@ internal/gateway/
   slack/            a Slack app: v0 signatures in, markdown_text out in threads, auth.test at setup
   telegram/         a Telegram bot: secret_token in, rich messages out (a surface's choice of one on a keyboard), getMe at setup, files by getFile
   whatsapp/         a number linked as a device: pure Map and Reply (a surface's choice of one as a poll, a run's status edited); the connection is internal/whatsapp's
+  device/           the team's app: read live and called by name, with no webhook, no secret and nothing to post
   <provider>/       one package per platform
 ```
 
@@ -165,6 +171,15 @@ Things that are easy to get wrong:
 - **`IsBot` covers two situations.** Another bot is useful context; *our own*
   bot is the assistant's prior turn and also the infinite loop. The runtime
   tells them apart by comparing `Author.Ref` to our bot id.
+- **Hand-overs are one optional interface, `Handover`.** A channel whose
+  agents answer through bots uses `HandsOverInChats`; one whose replies name
+  their agent uses `HandsOverAnywhere`. A refusal must say why (the tagging
+  agent is told it) and a mention is never empty. Without it, the channel's
+  agents are only mentioned. The conformance suite checks both.
+- **Whose conversations are in shared chats is a `ChatNamer`.** `ChatOf` is
+  the chat a thread or topic is in, and whoever writes there is kept as in it.
+  A `PeopleLister` also asks its platform who is there, and a `PersonAsker`
+  who one account is; `Ref` must be what `Author.Ref` is on their messages.
 - **`DisplayName` is attacker-controlled** on every platform adapter — it is
   typed by the person speaking. Clipping and control-character stripping happen
   once, where senders are recorded, because the gateway cannot know which
@@ -202,6 +217,30 @@ A dashboard conversation is answered by the agent it was started with
 (`Session.AgentID`), or by the builder when it started as the builder's
 (`Session.Builder`), on the team's model. Both are set only when it begins.
 The hub answers no conversation on any channel.
+
+## The team's app
+
+One channel a team, provider `device`, for the computers its people linked. It
+is a `Live` provider: what is said reaches the inbox from the API
+(`internal/api/device`), through `Inbox.DeliverOne` as the dashboard's does,
+and is answered on the chat's stream, so it has no route, no key, no `Replier`
+and no connection (`checkLive` refuses a provider with any). Unlike the
+dashboard's channel it has bots. They are `Worded`, as WhatsApp's are, and
+`SpokenTo` is who a spoken sentence calls: a word counts among its first three
+words, the bot with none goes by its agent's name, and what calls nobody goes
+to whom they are talking with, else to that bot. `Delivery.Device` is which
+computer it was said on.
+
+A name and "stop" (`spokenStop`) is for what whoever it goes to is at work on,
+else for the chain at work in the chat (`toStop`). With nothing at work it
+begins nothing. Sent again it is for the chain it was taken for
+(`ActiveSessionChain`, given the message), else for what was at work when it was
+said (`AtWorkWhenSaid`), and never for what began since.
+
+Whether a chat is posted to or read is one rule, `read_live` in SQL and
+`db.ReadLive` in Go. A query that asks whether a provider is `'dashboard'`
+means the dashboard's own channel; one that means "nothing is posted here"
+asks `read_live`.
 
 ## Not here
 
@@ -413,7 +452,8 @@ neither side), in a direct chat and a group alike; mentions no longer count.
 WhatsApp's adapter also keeps the owner's own message that holds the word, by
 the owner's number, in the chat it was typed in: a direct chat's is the other
 person's conversation, by `RecipientAlt` where the chat is a LID. Only a
-provider that holds a connection takes a word (`can_trigger_word`).
+`Worded` provider takes a word (`can_trigger_word`): WhatsApp, and the team's
+app, where `SpokenTo` reads it.
 
 `custom` signs a reply under `reply:v1:` rather than the `v1:` of an incoming
 message, so a captured reply posted to the webhook does not verify as a
@@ -422,4 +462,4 @@ message — the team would be answering itself.
 ## Decisions
 
 The decisions worth not relitigating, each with its reason, are in [DECISIONS.md](DECISIONS.md). Read it before changing a design, a boundary, or anything a convention above protects.
-Topics: the result of a delivery (`Result{}`), `Validate` on `Inbound`, sessions and messages, attachments fetched later, who may read a direct session, why a reply is built here and sent there, Telegram, Slack, WhatsApp.
+Topics: the result of a delivery (`Result{}`), `Validate` on `Inbound`, sessions and messages, attachments fetched later, who may read a direct session, why a reply is built here and sent there, Telegram, Slack, WhatsApp, the team's app.

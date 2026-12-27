@@ -39,6 +39,8 @@ func discardLogger() *slog.Logger {
 type fakeStore struct {
 	// foreign are agents the team does not have; every other is its own.
 	foreign map[uuid.UUID]bool
+	// missingScopes is what every bot's app lacks.
+	missingScopes []string
 	// updateErr fails UpdateChannelAndBot alone.
 	updateErr error
 	channels  []db.Channel
@@ -81,6 +83,7 @@ type fakeStore struct {
 	updates     []db.UpdateChannelParams
 
 	senders senderState
+	devices deviceState
 
 	// The store is the test's kicker too: what approving asked to be sent now.
 	kicked  []int64
@@ -399,6 +402,11 @@ func channelRoutes(t *testing.T) authz.Routes {
 	add("GET", bots+"/{botID}", "member", nil)
 	add("PATCH", bots+"/{botID}", "team", &write)
 	add("DELETE", bots+"/{botID}", "team", &write)
+	talk := "run:write"
+	devices := "/teams/{id}/channels/{channelID}/devices"
+	add("POST", devices, "team", &talk)
+	add("GET", devices, "member", nil)
+	add("DELETE", devices+"/{deviceID}", "member", nil)
 
 	read, approve := "channel:read", "sender:approve"
 	senders := "/teams/{id}/channels/{channelID}/senders"
@@ -1088,6 +1096,16 @@ func (p providers) TakesReplyURL(name string) bool {
 
 func (p providers) HoldsConnection(name string) bool {
 	_, ok := p[name].(gateway.Socket)
+	return ok
+}
+
+func (p providers) CalledByWord(name string) bool {
+	_, ok := p[name].(gateway.Worded)
+	return ok
+}
+
+func (p providers) ReadLive(name string) bool {
+	_, ok := p[name].(gateway.Live)
 	return ok
 }
 

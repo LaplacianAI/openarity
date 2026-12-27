@@ -22,6 +22,11 @@ type Store struct {
 	// somebody is a question only the caller can answer, and combining it here
 	// would mean the store knowing what an environment variable is.
 	firstUserBootstrap bool
+	// stopFinishWithin bounds what a committed chain stop does after it:
+	// asking its runs and telling the chat (StopChainRuns), as the option
+	// gave it. Read it through stopTimeout, which gives the default for zero
+	// or less.
+	stopFinishWithin time.Duration
 }
 
 type Option func(*Store)
@@ -32,6 +37,13 @@ type Option func(*Store)
 // configuration, because a deployment that names its admins already has one.
 func WithFirstUserBootstrap(enabled bool) Option {
 	return func(s *Store) { s.firstUserBootstrap = enabled }
+}
+
+// WithStopFinishWithin bounds what a committed chain stop does after it,
+// defaultStopFinishWithin when not given, or given zero or less: a bound
+// already over would leave every stop part-way and untold.
+func WithStopFinishWithin(d time.Duration) Option {
+	return func(s *Store) { s.stopFinishWithin = d }
 }
 
 const (

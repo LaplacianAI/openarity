@@ -51,6 +51,7 @@ type fakeStore struct {
 
 	asked        []db.ListTeamPeopleParams
 	accountsRead [][]uuid.UUID
+	learned      []db.KnownOfTeamPeopleParams
 }
 
 func (f *fakeStore) ListTeamPeople(_ context.Context, arg db.ListTeamPeopleParams) ([]db.ListTeamPeopleRow, error) {
@@ -80,6 +81,15 @@ func (f *fakeStore) ListTeamPeople(_ context.Context, arg db.ListTeamPeopleParam
 	return rows, nil
 }
 
+func (f *fakeStore) KnownOfTeamPeople(_ context.Context, arg db.KnownOfTeamPeopleParams) ([]db.KnownOfTeamPeopleRow, error) {
+	f.learned = append(f.learned, arg)
+	return nil, nil
+}
+
+func (*fakeStore) ListChatPeople(context.Context, db.ListChatPeopleParams) ([]db.ListChatPeopleRow, error) {
+	return nil, nil
+}
+
 func (f *fakeStore) ListPeopleAccounts(_ context.Context, arg db.ListPeopleAccountsParams) ([]db.ListPeopleAccountsRow, error) {
 	f.accountsRead = append(f.accountsRead, arg.UserIds)
 	var out []db.ListPeopleAccountsRow
@@ -105,18 +115,30 @@ func get(t *testing.T, s *fakeStore, team uuid.UUID, query string) *httptest.Res
 	return getAs(t, s, &fakeAuthz{reads: true}, team, query)
 }
 
+// theRoutes is the package's routes, each with its permission in rbac.json.
+func theRoutes(t *testing.T) authz.Routes {
+	t.Helper()
+	routes := authz.NewRoutes()
+	for path, action := range map[string]authz.Action{
+		"/teams/{id}/people":       api.ReadChannels,
+		"/teams/{id}/chats/people": api.ReadEveryConversation,
+	} {
+		needs := string(action)
+		if err := routes.Add(http.MethodGet, path, "team", &needs); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return routes
+}
+
 // getAs is get by a caller holding what a grants, through the guard with the
 // route's own scope and permission.
 func getAs(t *testing.T, s *fakeStore, a *fakeAuthz, team uuid.UUID, query string) *httptest.ResponseRecorder {
 	t.Helper()
-	routes := authz.NewRoutes()
-	read := string(api.ReadChannels)
-	if err := routes.Add(http.MethodGet, "/teams/{id}/people", "team", &read); err != nil {
-		t.Fatal(err)
-	}
+	routes := theRoutes(t)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	mux := http.NewServeMux()
-	New(logger, s).Register(mux, api.NewGuard(routes, a, liveTeams{}, logger))
+	New(logger, s, a).Register(mux, api.NewGuard(routes, a, liveTeams{}, logger))
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/teams/"+team.String()+"/people?"+query, nil)
 	u := &auth.User{
 		ID: uuid.New(), Issuer: "dev", Subject: "admin",
@@ -132,7 +154,8 @@ type page struct {
 		UserID      uuid.UUID  `json:"user_id"`
 		Name        string     `json:"name"`
 		Email       *string    `json:"email"`
-		Role        string     `json:"role"`
+		Subject     *string    `json:"subject"`
+		Role        *string    `json:"role"`
 		ChannelUser bool       `json:"channel_user"`
 		Accounts    []account  `json:"accounts"`
 		LastSpokeAt *time.Time `json:"last_spoke_at"`
@@ -170,9 +193,9 @@ func newFixture() fixture {
 	}
 	f.store = &fakeStore{
 		people: []db.ListTeamPeopleRow{
-			{ID: f.zed, Name: "zed@example.com", Email: ptr("zed@example.com"), Role: "member", SortName: "zed@example.com"},
-			{ID: f.priya, Name: "Priya", Email: ptr("priya@example.com"), Role: "admin", SortName: "priya", LastSpokeAt: &f.spoke},
-			{ID: f.ravi, Name: "Ravi", Email: ptr(""), Role: "guest", ChannelUser: true, SortName: "ravi"},
+			{ID: f.zed, UserID: &f.zed, Subject: ptr("zed-1"), Name: "zed@example.com", Email: ptr("zed@example.com"), Role: ptr("member"), SortName: "zed@example.com"},
+			{ID: f.priya, UserID: &f.priya, Subject: ptr("priya-1"), Name: "Priya", Email: ptr("priya@example.com"), Role: ptr("admin"), SortName: "priya", LastSpokeAt: &f.spoke},
+			{ID: f.ravi, UserID: &f.ravi, Subject: ptr("91980@s.whatsapp.net"), Name: "Ravi", Email: ptr(""), Role: ptr("guest"), ChannelUser: true, SortName: "ravi"},
 		},
 		accounts: []db.ListPeopleAccountsRow{
 			{UserID: f.priya, ChannelID: f.slack, ChannelName: "Acme Slack", Provider: "slack", SenderRef: "U0PRIYA"},
@@ -197,11 +220,14 @@ func TestPeopleAreListedWithTheirAccounts(t *testing.T) {
 		t.Fatalf("items %+v, cursor %v; want three people on one page", p.Items, p.NextCursor)
 	}
 	priya, ravi, zed := p.Items[0], p.Items[1], p.Items[2]
-	if priya.UserID != f.priya || priya.Name != "Priya" || priya.Role != "admin" || priya.LastSpokeAt == nil || !priya.LastSpokeAt.Equal(f.spoke) {
+	if priya.UserID != f.priya || priya.Name != "Priya" || *priya.Role != "admin" || priya.LastSpokeAt == nil || !priya.LastSpokeAt.Equal(f.spoke) {
 		t.Errorf("Priya = %+v", priya)
 	}
-	if len(priya.Accounts) != 2 || priya.Accounts[0].SenderRef != "U0PRIYA" || priya.Accounts[1].ChannelName != "Support line" {
+	if len(priya.Accounts) != 2 || priya.Accounts[0].SenderRef == nil || *priya.Accounts[0].SenderRef != "U0PRIYA" || priya.Accounts[1].ChannelName != "Support line" {
 		t.Errorf("Priya's accounts = %+v", priya.Accounts)
+	}
+	if priya.Subject == nil || *priya.Subject != "priya-1" || ravi.Subject != nil {
+		t.Errorf("sign-in ids %v, %v; want Priya's, and none for one a channel let in", priya.Subject, ravi.Subject)
 	}
 	if !ravi.ChannelUser || ravi.Email != nil || ravi.LastSpokeAt != nil || len(ravi.Accounts) != 1 {
 		t.Errorf("Ravi = %+v", ravi)
@@ -263,7 +289,8 @@ func TestPeopleRefuseWhatTheyCannotRead(t *testing.T) {
 		code  int
 		want  string
 	}{
-		{"kind=guest", http.StatusBadRequest, `kind is "signin" or "channel"`},
+		{"kind=guest", http.StatusBadRequest, `kind is "signin", "channel" or "bot"`},
+		{"kind=bot", http.StatusForbidden, "session:read_all"},
 		{"channel=slack", http.StatusBadRequest, "channel must be a channel's id"},
 		{"channel=" + theirs.String(), http.StatusNotFound, "no such channel in this team"},
 		{"channel=" + uuid.NewString(), http.StatusNotFound, "no such channel in this team"},

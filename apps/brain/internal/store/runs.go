@@ -138,14 +138,17 @@ func carryOn(ctx context.Context, q *db.Queries, run db.Run) (uuid.UUID, error) 
 // a copy of run, the same agent in the same transcript, answering where it
 // answered and through the same bot.
 func startFollowUp(ctx context.Context, q *db.Queries, run db.Run, left []db.TakeLeftoverSteersRow) (uuid.UUID, error) {
-	texts := make([]string, len(left))
+	texts, written := make([]string, len(left)), make([]time.Time, len(left))
 	for i, l := range left {
-		texts[i] = l.Text
+		texts[i], written[i] = l.Text, l.CreatedAt
 	}
 	input := strings.Join(texts, "\n")
 	id := uuid.New()
 	if _, err := q.CreateFollowUpRun(ctx, db.CreateFollowUpRunParams{ID: id, After: run.ID, Input: input}); err != nil {
 		return uuid.Nil, fmt.Errorf("start a run for what came after run %s: %w", run.ID, err)
+	}
+	if err := q.PassHandoversOn(ctx, db.PassHandoversOnParams{ToRun: id, FromRun: run.ID, Unread: written}); err != nil {
+		return uuid.Nil, fmt.Errorf("pass on what run %s was handed: %w", run.ID, err)
 	}
 	return id, nil
 }

@@ -856,6 +856,60 @@ func TestCancellingAParkedRootEndsItsBackgroundDelegates(t *testing.T) {
 	}
 }
 
+// "Stop" is for all that was begun for someone at their computer. A delegate in
+// the background ends with its root, and does not go on until a heartbeat finds
+// that out: neither where its root had nothing left but to wait for it, nor
+// where that was at work itself.
+func TestADelegateOfALiveRunStopsWithItBetweenTwoHeartbeats(t *testing.T) {
+	for name, c := range map[string]struct {
+		then         turn
+		status, says string
+	}{
+		"its root waits for it": {answer("Billing is on it.", 10, 5), "cancelled", ""},
+		"its root is at work":   {blocked(), "failed", endedReason},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := newScripted(callTool("call_1", "delegate", toBackground), c.then)
+			child := newScripted(blocked())
+			f := newExecFixture(t, root)
+			f.teamLead(t)
+			f.channelRun(t)
+			f.answersAtAComputer(t)
+			f.routed(t, root, child)
+			f.exec.every, f.exec.stopEvery = time.Hour, 10*time.Millisecond
+			ended := make(chan error, 1)
+			go func() {
+				err := f.exec.Execute(t.Context(), f.run, worker)
+				f.exec.WaitBackground()
+				ended <- err
+			}()
+			if !child.waitForACall(t.Context()) {
+				t.Fatal("billing never asked its model")
+			}
+			at := map[bool]string{true: "running", false: "waiting"}[c.then.block]
+			for by := time.Now().Add(10 * time.Second); f.row(t).Status != at || len(root.requests()) < 2; time.Sleep(5 * time.Millisecond) {
+				if time.Now().After(by) {
+					t.Fatalf("the root is %s, never %s", f.row(t).Status, at)
+				}
+			}
+
+			if _, err := f.store.RequestRunCancel(t.Context(), f.run); err != nil {
+				t.Fatalf("RequestRunCancel: %v", err)
+			}
+			select {
+			case err := <-ended:
+				if err != nil {
+					t.Fatalf("Execute: %v", err)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("billing goes on though its root was stopped")
+			}
+			wantStatus(t, f.row(t), "cancelled", "")
+			wantStatus(t, f.onlyChild(t), c.status, c.says)
+		})
+	}
+}
+
 // A run in the background asks no questions: it has no ask tool, and says
 // why, as Claude Code's background agents have none.
 func TestARunInTheBackgroundIsNotGivenAsk(t *testing.T) {

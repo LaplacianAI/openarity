@@ -234,7 +234,7 @@ func Target(
 	v = strings.TrimSpace(v)
 	kind, rest, _ := strings.Cut(v, ":")
 	bad := fmt.Errorf("--target is own, chat:<session>, channel:<channel>:<ref> or direct:<channel>, not %q; "+
-		"`oa schedules places` lists them", v)
+		"`oa schedules places --agent NAME` lists them", v)
 	switch kind {
 	case "", "own":
 		if rest != "" {
@@ -295,21 +295,34 @@ func PickSays(p client.ScheduleTargetPick) string {
 	return ""
 }
 
-// AgentFlags are --agent and --hub: which agent runs it.
-type AgentFlags struct {
-	Agent string
-	Hub   bool
+// AgentFlag is --agent: which agent runs it.
+type AgentFlag struct{ Agent string }
+
+// Bind adds --agent to cmd.
+func (a *AgentFlag) Bind(cmd *cobra.Command) {
+	cmd.Flags().StringVar(&a.Agent, "agent", "", "the agent that runs it, by name or id; it answers through its own bot")
 }
 
-// Bind adds --agent and --hub to cmd, as mutually exclusive.
-func (a *AgentFlags) Bind(cmd *cobra.Command) {
-	cmd.Flags().StringVar(&a.Agent, "agent", "", "the agent that runs it, by name or id; the hub unless given")
-	cmd.Flags().BoolVar(&a.Hub, "hub", false, "the hub runs it")
-	cmd.MarkFlagsMutuallyExclusive("agent", "hub")
+// Needed refuses a new one that names no agent, before anything is asked of
+// the brain. team is as the person gave it.
+func (a AgentFlag) Needed(team string) error {
+	if strings.TrimSpace(a.Agent) == "" {
+		return fmt.Errorf("say which agent runs it, with --agent; `oa agents list %s` lists them", team)
+	}
+	return nil
 }
 
-// ID is the agent named, nil for the hub or when neither flag was given.
-func (a AgentFlags) ID(ctx context.Context, api *client.ClientWithResponses, team uuid.UUID) (*uuid.UUID, error) {
+// Given refuses a change that gives an empty agent: every one has one, so
+// there is none to clear.
+func (a AgentFlag) Given(cmd *cobra.Command) error {
+	if cmd.Flags().Changed("agent") && strings.TrimSpace(a.Agent) == "" {
+		return errors.New("--agent is empty")
+	}
+	return nil
+}
+
+// ID is the agent named, nil when none was.
+func (a AgentFlag) ID(ctx context.Context, api *client.ClientWithResponses, team uuid.UUID) (*uuid.UUID, error) {
 	if strings.TrimSpace(a.Agent) == "" {
 		return nil, nil
 	}

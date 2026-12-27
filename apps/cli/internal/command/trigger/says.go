@@ -1,11 +1,16 @@
 package trigger
 
 import (
+	"context"
+	"regexp"
 	"strconv"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/LaplacianAI/openarity/apps/cli/internal/cli"
 	"github.com/LaplacianAI/openarity/apps/cli/internal/client"
+	"github.com/LaplacianAI/openarity/apps/cli/internal/output/printer"
 )
 
 // ShownTime is how a time reads in a table.
@@ -34,6 +39,130 @@ func LengthSays(sec int64) string {
 		return strconv.FormatInt(int64(d/time.Minute), 10) + "m"
 	}
 	return d.String()
+}
+
+// Failed is why the brain paused a schedule that kept failing.
+const Failed = "5 failed runs in a row"
+
+// PausedSays is why one is paused, as a person says it. failing is what its
+// failing means.
+func PausedSays(reason, failing string) string {
+	switch client.SchedulePausedReason(reason) {
+	case client.ByPerson:
+		return "by a person"
+	case client.Failing:
+		return "after " + failing
+	case client.MakerCannotRun:
+		return "its maker may no longer run it, or post where it answers"
+	case client.MakerGone:
+		return "its maker left the team"
+	case client.NoAgent:
+		return "it has no agent to run it"
+	}
+	return cli.Safe(reason)
+}
+
+// StatusSays is a status for a list, saying when what still would run has no
+// agent to run it.
+func StatusSays(opts *cli.Options, status string, agent *uuid.UUID) string {
+	says := cli.Safe(status)
+	if agent == nil && !ended(status) {
+		says += opts.Styles.Muted.Render(" · needs an agent")
+	}
+	return says
+}
+
+// ended is a status nothing starts again from.
+func ended(status string) bool {
+	return status == string(client.ScheduleStatusDone) || status == string(client.ScheduleStatusDeleted)
+}
+
+// Command is the command that does verb to one, for a person to copy, such as
+// `oa schedules update acme digest`. noun is "schedules" or "watchers", and
+// team is as the person gave it.
+func Command(noun, team, name string, id uuid.UUID) func(verb string) string {
+	return func(verb string) string { return "oa " + noun + " " + verb + " " + team + " " + Typed(name, id) }
+}
+
+// MakerLost is what a maker who cannot start one again did, or lost.
+const MakerLost = "left, or may no longer run it or post where it answers"
+
+// MakerRow says that one's maker cannot start it again, and what is left to
+// do then, when the brain says so (stuck): an admin takes it over, if it can
+// be handed on (can).
+func MakerRow(table *printer.Table, opts *cli.Options, stuck, can *bool, command func(verb string) string) {
+	if !is(stuck) {
+		return
+	}
+	then := "it answers them alone, so it cannot be taken over: " + command("delete")
+	if is(can) {
+		then = "an admin takes it over: " + command("take-over")
+	}
+	table.Row("maker", MakerLost, opts.Styles.Muted.Render(then))
+}
+
+func is(b *bool) bool { return b != nil && *b }
+
+// AgentRow is the agent one runs, or how its maker, who alone may, gives it
+// one: whoever takes it over, when its maker cannot start it again (stuck),
+// and nobody when it cannot be handed on either (can).
+func AgentRow(table *printer.Table, opts *cli.Options, id *uuid.UUID, name *string, status string, stuck, can *bool, command func(verb string) string) {
+	if id == nil {
+		if ended(status) || (is(stuck) && !is(can)) {
+			table.Row("agent", "none", "")
+			return
+		}
+		who := "its maker chooses one: "
+		if is(stuck) {
+			who = "whoever takes it over chooses one: "
+		}
+		how := who + command("update") + " --agent NAME"
+		if status == string(client.ScheduleStatusPaused) {
+			how += ", then resume it"
+		}
+		table.Row("agent", "none yet", opts.Styles.Muted.Render(how))
+		return
+	}
+	if name == nil {
+		table.Row("agent", id.String(), "")
+		return
+	}
+	table.Row("agent", cli.Safe(*name), opts.Styles.Muted.Render(id.String()))
+}
+
+// Typed is how one is named in a command a person may copy: by its name when
+// that is one plain word, else by its id.
+func Typed(name string, id uuid.UUID) string {
+	if plainWord.MatchString(name) {
+		return name
+	}
+	return id.String()
+}
+
+var plainWord = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+
+// InChat is whether its runs are in a chat's conversation rather than its
+// own. The conversation itself says so: a channel's top level is a chat on
+// some platforms, and a chat that was closed is one no longer. Where that
+// cannot be read, it is whether it answers in a chat.
+func InChat(ctx context.Context, api *client.ClientWithResponses, team client.TeamID, t client.ScheduleTarget, session uuid.UUID) bool {
+	if t.Kind == client.ScheduleTargetKindOwn {
+		return false
+	}
+	s, err := cli.Result(api.GetSessionWithResponse(ctx, team, session))
+	if err != nil {
+		return t.Kind != client.ScheduleTargetKindChannel
+	}
+	return s.ScheduleID == nil && s.WatcherID == nil
+}
+
+// AnswersRows are where one answers, with the conversation its runs are in,
+// and its own while runs from before it ran in its chat are still there.
+func AnswersRows(table *printer.Table, opts *cli.Options, t client.ScheduleTarget, session uuid.UUID, earlier *uuid.UUID) {
+	table.Row("answers", WhereSays(t), opts.Styles.Muted.Render("session "+session.String()))
+	if earlier != nil {
+		table.Row("earlier runs", "some are still in its own conversation", opts.Styles.Muted.Render("session "+earlier.String()))
+	}
 }
 
 // WhereSays is where one answers.

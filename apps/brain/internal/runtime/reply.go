@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -13,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/surface"
 	"github.com/LaplacianAI/openarity/sdk/agent"
@@ -77,6 +80,12 @@ type replying struct {
 	// model's next reply meets it (opening.go). Set and read under the
 	// tree's saying lock, with the count and the event's write.
 	opened atomic.Pointer[openedLine]
+	// hand decides a reply's hand_to and its mentions (handover.go); nil
+	// where nothing is handed over, as in a replay. kickHandovers has the
+	// hand-over job deliver what a reply handed now.
+	hand          HandoverDecider
+	logger        *slog.Logger
+	kickHandovers func(seq int32)
 }
 
 // openedLine is an opening the model has not yet been told of: the step it
@@ -100,18 +109,27 @@ func (r *replying) tool() agent.Tool {
 			"you work.",
 			repliesPerTree, keepReplies),
 		Schema: json.RawMessage(fmt.Sprintf(`{"type":"object","properties":{`+
-			`"text":{"type":"string","maxLength":%d,"description":"what to tell them, in a line or a few"}},`+
-			`"required":["text"],"additionalProperties":false}`, maxReply)),
+			`"text":{"type":"string","maxLength":%d,"description":"what to tell them, in a line or a few"},`+
+			`"hand_to":{"type":"array","maxItems":%d,"items":{"type":"string","maxLength":200},`+
+			`"description":"who in this chat to call on, by name. An agent of your team is handed this work: `+
+			`it takes it up here, after you, as itself. Use it when another agent should own this and `+
+			`answer the person here itself; when you need what it finds for your own answer, or it is `+
+			`private, use delegate if you have it. A person, or a bot that is not your team's, is notified `+
+			`with a real @mention: use it to ask them something, and do not wait for the answer. Write `+
+			`each as @Name in text too. You are told what became of each name. Leave it out to only name `+
+			`someone."}},`+
+			`"required":["text"],"additionalProperties":false}`, maxReply, gateway.MaxHandTo)),
 		Invoke: r.invoke,
 	}
 }
 
 func (r *replying) invoke(ctx context.Context, raw json.RawMessage) (string, error) {
 	var a struct {
-		Text string `json:"text"`
+		Text   string   `json:"text"`
+		HandTo []string `json:"hand_to"`
 	}
 	if err := json.Unmarshal(raw, &a); err != nil {
-		return "", fmt.Errorf("the arguments are not what %s takes, a text: %w", ReplyToolName, err)
+		return "", fmt.Errorf("the arguments are not what %s takes, a text and who to call on: %w", ReplyToolName, err)
 	}
 	if r.store == nil {
 		return "", errors.New("nothing was sent: this run has no conversation to tell")
@@ -126,12 +144,13 @@ func (r *replying) invoke(ctx context.Context, raw json.RawMessage) (string, err
 	}
 	// The model opening as its system prompt asks, after the brain opened
 	// for it and before it read so: not sent, and not counted. Once only,
-	// so a second reply, something new, is sent. Checked with the count,
+	// so a second reply, something new, is sent; and never one that calls on
+	// someone, which the opening did not. Checked with the count,
 	// so the opening and this reply are never both said.
 	var opened *openedLine
 	seq, err := r.recordIf(ctx, "said", stream.Said{ToolCallID: call, Agent: r.run.AgentName, Text: text},
 		func(int64) error {
-			if o := r.opened.Swap(nil); o != nil && o.now() <= o.step {
+			if o := r.opened.Swap(nil); o != nil && o.now() <= o.step && !callsOn(a.HandTo) {
 				opened = o
 				return errOpened
 			}
@@ -143,10 +162,25 @@ func (r *replying) invoke(ctx context.Context, raw json.RawMessage) (string, err
 	if err != nil {
 		return "", err
 	}
-	if err := r.told(ctx, seq, text, nil); err != nil {
+	// Said is sent: a hand-over that fails is told beside "Sent.", never as
+	// the reply not going out, which it did.
+	decided, handNote := r.decideHandovers(ctx, seq, call, text, a.HandTo)
+	if err := r.told(ctx, seq, decided.Text, nil); err != nil {
 		return "", err
 	}
-	return "Sent. Carry on; your answer still comes at the end, without repeating this.", nil
+	if r.kickHandovers != nil && anyHandedOver(decided.Outcomes) {
+		r.kickHandovers(seq)
+	}
+	note := ""
+	if handNote != "" {
+		note = " Note: " + handNote + "."
+	}
+	return "Sent." + handoverLines(decided.Outcomes) + note + " Carry on; your answer still comes at the end, without repeating this.", nil
+}
+
+// callsOn is whether hand_to names anyone.
+func callsOn(names []string) bool {
+	return slices.ContainsFunc(names, func(n string) bool { return strings.TrimSpace(n) != "" })
 }
 
 // errOpened is a reply the opening already said, and errSaidAlready an
@@ -428,13 +462,16 @@ func (b *Builder) replyFor(run db.Run, l Lineage, reach db.GetReplyReachRow) (t 
 		return agent.Tool{}, false, nil
 	}
 	r := &replying{
-		store: b.replies, run: run, toChannel: !reach.Streamed, noChannel: reach.NoChannel,
+		store: b.replies, run: run, toChannel: !reach.Streamed, noChannel: reach.NoChannel, hand: b.handovers, logger: b.handoverLog,
 		note: func(ctx context.Context, kind string, p any) (int32, error) {
 			return b.noteSeq(ctx, run.ID, l.Worker, kind, p)
 		},
 	}
 	if b.kickEvent != nil {
 		r.kick = func(seq int32) { b.kickEvent(run.ID, seq) }
+	}
+	if b.kickHandovers != nil {
+		r.kickHandovers = func(seq int32) { b.kickHandovers(run.ID, seq) }
 	}
 	if b.quiet != nil {
 		r.heard = func() { b.quiet.markHeard(run.RootRunID) }

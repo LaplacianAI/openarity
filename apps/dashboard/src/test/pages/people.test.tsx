@@ -22,6 +22,7 @@ const C3 = "33333333-3333-4333-8333-333333333333";
 const slack = { id: C1, team_id: TEAM, provider: "slack", name: "Acme Slack" };
 const whatsapp = { id: C2, team_id: TEAM, provider: "whatsapp", name: "Support line" };
 const dashboard = { id: C3, team_id: TEAM, provider: "dashboard", name: "Dashboard" };
+const app = { id: "c-app", team_id: TEAM, provider: "device", name: "Openarity app" };
 
 const priya = {
   user_id: "u1",
@@ -81,7 +82,7 @@ const waiting = {
 function routes(people: (seen: Seen) => object = () => ({ items: [priya, ravi, dana] })) {
   return {
     "GET /teams/{id}/senders/pending": { body: { items: [waiting] } },
-    "GET /teams/{id}/channels": { body: { items: [slack, whatsapp, dashboard] } },
+    "GET /teams/{id}/channels": { body: { items: [slack, whatsapp, dashboard, app] } },
     "GET /teams/{id}/people": (seen: Seen) => ({ body: people(seen) }),
   };
 }

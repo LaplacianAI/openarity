@@ -2,6 +2,7 @@ package schedules
 
 import (
 	"strings"
+	"time"
 
 	"github.com/LaplacianAI/openarity/apps/cli/internal/cli"
 	"github.com/LaplacianAI/openarity/apps/cli/internal/client"
@@ -34,6 +35,22 @@ func nextSays(s client.Schedule) string {
 		return "once confirmed"
 	}
 	return "-"
+}
+
+// lateFrom is how long after it was due a fire is worth saying so: under it,
+// it is the wait for the next tick.
+const lateFrom = 2 * time.Minute
+
+// fireNote is what a fire's outcome does not say: how late its run started,
+// and that its chat was what was busy.
+func fireNote(f client.ScheduleFire, inChat func() bool) string {
+	if f.Outcome == client.ScheduleFireOutcomeSkippedBusy && inChat() {
+		return "the chat stayed busy"
+	}
+	if late := f.FiredAt.Sub(f.ScheduledFor); f.RunID != nil && late >= lateFrom {
+		return trigger.LengthSays(int64(late.Round(time.Minute)/time.Second)) + " late"
+	}
+	return ""
 }
 
 func upcomingSays(s client.Schedule) string {

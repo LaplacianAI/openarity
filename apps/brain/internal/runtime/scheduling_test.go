@@ -59,8 +59,9 @@ func scheduleToolsIn(built Built) []string {
 	return names
 }
 
-// The hub holds the tools and its schedules run the hub; an agent holds them
-// only by its own grant, and its schedules run it.
+// The hub holds the tools; an agent holds them only by its own grant. What
+// either makes runs itself, but for the built-in orchestrator, which is no
+// agent and has none to run.
 func TestTheHubAndAnAgentGrantedItHoldTheScheduleTools(t *testing.T) {
 	f, s := newSchedulingFixture()
 	f.asOrchestrator()
@@ -68,7 +69,16 @@ func TestTheHubAndAnAgentGrantedItHoldTheScheduleTools(t *testing.T) {
 		t.Fatalf("the hub holds %v, want %v", got, ScheduleToolNames)
 	}
 	if r := s.asked[0]; r.Self != nil || r.User != *f.run.UserID || r.Session != f.run.SessionID || r.Run != f.run.ID {
-		t.Errorf("asked for %+v: the hub's schedule runs the hub, as the run's person", r)
+		t.Errorf("asked for %+v: the orchestrator is no agent, and asks as the run's person", r)
+	}
+
+	f, s = newSchedulingFixture()
+	f.run.Hub = true
+	if got := scheduleToolsIn(f.build(t)); !slices.Equal(got, ScheduleToolNames) {
+		t.Fatalf("an agent that is the hub holds %v, want %v", got, ScheduleToolNames)
+	}
+	if r := s.asked[0]; r.Self == nil || *r.Self != f.agent.ID {
+		t.Errorf("a hub agent's schedule runs %v, want itself", r.Self)
 	}
 
 	f, s = newSchedulingFixture()

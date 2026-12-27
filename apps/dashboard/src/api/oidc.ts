@@ -12,6 +12,8 @@ import type { Session } from "./token";
 const VERIFIER_KEY = "openarity.pkce.verifier";
 const STATE_KEY = "openarity.pkce.state";
 const RETURN_KEY = "openarity.pkce.return";
+const AFRESH_KEY = "openarity.pkce.afresh";
+const AUTO_KEY = "openarity.signin.auto";
 
 /** The scopes the CLI asks for, so a token from either behaves the same. */
 const SCOPE = "openid profile email offline_access";
@@ -73,6 +75,47 @@ async function challengeFor(verifier: string): Promise<string> {
   return base64url(digest);
 }
 
+/** The page a sign-in began on, while it has not come back: where to try again from. */
+export function whereLoginBegan(): string {
+  return dashboardOnly(sessionStorage.getItem(RETURN_KEY));
+}
+
+/** What sits in the tab's storage is not to be trusted: only the dashboard's own pages are returned to. */
+function dashboardOnly(at: string | null): string {
+  return at?.startsWith("/ui") ? at : "/ui";
+}
+
+/**
+ * Whether sign-in may start by itself at this address: once in a tab. A
+ * session the brain refuses, or a person who comes back with Back, would
+ * otherwise be sent to the provider again and again.
+ */
+export function firstTimeHere(): boolean {
+  const here = window.location.pathname + window.location.search;
+  try {
+    if (sessionStorage.getItem(AUTO_KEY) === here) return false;
+    sessionStorage.setItem(AUTO_KEY, here);
+    return true;
+  } catch {
+    return false; // nothing to remember it by, so it waits for a press
+  }
+}
+
+/**
+ * Has the next sign-in be someone else's: the provider knows who was here, and
+ * would let the same person in without a word. The tab remembers it until
+ * somebody is in, through a reload, Back, or a sign-in that failed. It may
+ * start by itself once more.
+ */
+export function letSomeoneElseIn() {
+  try {
+    sessionStorage.removeItem(AUTO_KEY);
+    sessionStorage.setItem(AFRESH_KEY, "yes");
+  } catch {
+    // Nobody can sign in here without it, but who was in must still get out.
+  }
+}
+
 /** Where the provider sends the browser back. Same origin as this page. */
 export function redirectUri(): string {
   return `${window.location.origin}/ui/callback`;
@@ -102,6 +145,7 @@ export async function beginLogin(issuer: string, clientId: string, returnTo: str
     code_challenge: await challengeFor(verifier),
     code_challenge_method: "S256",
   });
+  if (sessionStorage.getItem(AFRESH_KEY)) params.set("prompt", "login");
 
   window.location.assign(`${doc.authorization_endpoint}?${params}`);
 }
@@ -150,7 +194,7 @@ export async function completeLogin(
   const returnedState = query.get("state");
   const verifier = sessionStorage.getItem(VERIFIER_KEY);
   const expectedState = sessionStorage.getItem(STATE_KEY);
-  const returnTo = sessionStorage.getItem(RETURN_KEY) ?? "/ui";
+  const returnTo = whereLoginBegan();
 
   sessionStorage.removeItem(VERIFIER_KEY);
   sessionStorage.removeItem(STATE_KEY);
@@ -189,6 +233,8 @@ export async function completeLogin(
   if (!body.access_token) {
     throw new Error("the token endpoint returned no access token");
   }
+
+  sessionStorage.removeItem(AFRESH_KEY);
 
   // The access token, not the id token — this is what `oa` sends, and the pair
   // has to agree or a session that works in one fails in the other.

@@ -3,9 +3,12 @@ import {
   beginLogin,
   completeLogin,
   fetchDiscovery,
+  firstTimeHere,
+  letSomeoneElseIn,
   pkceAvailable,
   redirectUri,
   refreshSession,
+  whereLoginBegan,
 } from "./oidc";
 
 const ISSUER = "http://127.0.0.1:5556";
@@ -93,6 +96,77 @@ describe("beginLogin", () => {
     expect(assign.mock.calls[0]?.[0]).not.toContain(verifier as string);
 
     expect(sessionStorage.getItem("openarity.pkce.return")).toBe("/ui/teams");
+    // Whoever the provider knows here already comes straight back.
+    expect(url.searchParams.has("prompt")).toBe(false);
+  });
+
+  // "Not you?" on a computer someone else signed in on: the provider still
+  // knows them, and would let the same person in again without asking.
+  it("asks for a sign-in afresh, for someone else to come in", async () => {
+    respondJson({ body: discovery() });
+    const assign = vi.fn();
+    vi.stubGlobal("location", { ...window.location, origin: "http://127.0.0.1:21120", assign });
+    letSomeoneElseIn();
+    await beginLogin(ISSUER, "openarity", "/ui/link");
+    const url = new URL(assign.mock.calls[0]?.[0] as string);
+    expect(url.searchParams.get("prompt")).toBe("login");
+  });
+
+  // They come back with Back, or it failed: the page has forgotten that someone
+  // else was to come in, and the tab has not, until somebody is in.
+  it("keeps asking afresh until somebody is in", async () => {
+    const assign = vi.fn();
+    vi.stubGlobal("location", { ...window.location, origin: "http://127.0.0.1:21120", assign });
+    const prompt = async () => {
+      respondJson({ body: discovery() });
+      await beginLogin(ISSUER, "openarity", "/ui/link");
+      return new URL(assign.mock.calls.at(-1)?.[0] as string).searchParams.get("prompt");
+    };
+    const back = async (token: object, status = 200) => {
+      respondJson({ body: discovery() }, { body: token, status });
+      const state = sessionStorage.getItem("openarity.pkce.state") as string;
+      return completeLogin(ISSUER, "openarity", new URLSearchParams({ code: "c0de", state }));
+    };
+    expect(await prompt()).toBeNull();
+    letSomeoneElseIn();
+    expect(await prompt()).toBe("login");
+    expect(await prompt()).toBe("login");
+    await expect(back({ error: "invalid_grant" }, 400)).rejects.toThrow();
+    expect(await prompt()).toBe("login");
+    const refused = new URLSearchParams({ error: "access_denied" });
+    await expect(completeLogin(ISSUER, "openarity", refused)).rejects.toThrow();
+    expect(await prompt()).toBe("login");
+    await back({ access_token: "at_1" });
+    expect(await prompt()).toBeNull();
+  });
+
+  // Back from the provider lands on the page that sent them there.
+  it("starts by itself once in a tab, and once more for someone else", () => {
+    expect([firstTimeHere(), firstTimeHere()]).toEqual([true, false]);
+    letSomeoneElseIn();
+    expect([firstTimeHere(), firstTimeHere()]).toEqual([true, false]);
+  });
+
+  it("waits for a press where the browser keeps nothing for the tab", () => {
+    vi.spyOn(window, "sessionStorage", "get").mockImplementation(() => {
+      throw new DOMException("blocked", "SecurityError");
+    });
+    expect(firstTimeHere()).toBe(false);
+    expect(letSomeoneElseIn).not.toThrow();
+  });
+});
+
+describe("whereLoginBegan", () => {
+  // It sits in this tab's storage, and nothing outside the dashboard is a place
+  // to send someone who has just signed in.
+  it.each([
+    [null, "/ui"],
+    ["/ui/sessions?channel=c1", "/ui/sessions?channel=c1"],
+    ["//elsewhere.example/ui", "/ui"],
+    ["https://elsewhere.example/ui", "/ui"],
+  ])("from %j is %s", (kept, page) => {
+    if (kept !== null) sessionStorage.setItem("openarity.pkce.return", kept);
+    expect(whereLoginBegan()).toBe(page);
   });
 });
 

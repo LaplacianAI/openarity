@@ -249,6 +249,27 @@ func TestSendingInYourOwnDashboardConversation(t *testing.T) {
 	}
 }
 
+// What you write is from your name, and from nobody's while you have none:
+// never your email or your sign-in id.
+func TestWhatYouWriteIsFromYourName(t *testing.T) {
+	name, email := "Priya Nair", "priya@acme.test"
+	for _, c := range []struct {
+		name *string
+		want string
+	}{{&name, name}, {nil, ""}} {
+		f := newFixture(t)
+		f.dashboardSession()
+		f.caller.Name, f.caller.Email = c.name, &email
+		f.inbox.out = gateway.Delivered{Session: f.sessionID, Message: uuid.New()}
+		if rec := f.do(t, http.MethodPost, f.sessionMessages(), sayRequest{Text: "hi", Key: "k"}); rec.Code != http.StatusAccepted {
+			t.Fatalf("status %d: %s", rec.Code, rec.Body)
+		}
+		if got := f.inbox.got[0].Author.DisplayName; got != c.want {
+			t.Errorf("from %q, want %q", got, c.want)
+		}
+	}
+}
+
 // aSurface names a surface as its ui event's surface does.
 const aSurface = "0b1c2d3e-0000-4000-8000-000000000001:9"
 

@@ -12,6 +12,7 @@
  * live and the same trace read after the fact group the same way.
  */
 import type { RunEvent, RunWaitingFor } from "@/api/types";
+import { type HandedPost, handedPost } from "@/lib/handovers";
 import { record } from "@/lib/json";
 import { waitReason } from "@/lib/waiting";
 
@@ -45,6 +46,8 @@ export type ToolCall = {
    * whether it works in the background; absent until it arrives.
    */
   delegated?: { agent: string; runId: string; background: boolean };
+  /** The agents a `reply` call handed work to, or only mentioned, from the `handed` event. */
+  handed?: HandedPost;
   /** The calls a code-mode script made, for a `run_code` call; empty for any other. */
   children: ToolCall[];
   /** The person this call asked before it could be made, and their answer once given. */
@@ -59,6 +62,8 @@ export type TraceAsk = { request: TraceRequest; decision: TraceDecision | null }
 export type Step = {
   /** The step's number as the agent counted it; null for events that came before any step. */
   number: number | null;
+  /** What it wrote for the person's computer to do, before it made its calls. */
+  computer: string[];
   calls: ToolCall[];
   usage: Tokens;
   /** The model each usage event named, in order, without repeats. */
@@ -98,6 +103,8 @@ export type TraceItem =
   | { type: "prompted"; prompt: TracePrompt }
   | { type: "sent"; filename: string; mediaType: string; size: number; caption: string }
   | { type: "told"; text: string }
+  /** A reply that named agents, whose call this trace has not seen. */
+  | { type: "handed"; post: HandedPost }
   | { type: "asked"; text: string }
   | { type: "answered"; status: string }
   | { type: "other"; event: RunEvent };
@@ -199,7 +206,14 @@ export function groupTrace(events: readonly RunEvent[], runId?: string): Trace {
   // Usage and tool calls that arrive before any step still need a home.
   const step = (): Step => {
     if (current) return current;
-    current = { number: null, calls: [], usage: emptyTokens(), models: [], other: [] };
+    current = {
+      number: null,
+      computer: [],
+      calls: [],
+      usage: emptyTokens(),
+      models: [],
+      other: [],
+    };
     trace.items.push({ type: "step", step: current });
     return current;
   };
@@ -254,6 +268,7 @@ export function groupTrace(events: readonly RunEvent[], runId?: string): Trace {
         const n = d.step;
         current = {
           number: typeof n === "number" ? n : null,
+          computer: [],
           calls: [],
           usage: emptyTokens(),
           models: [],
@@ -398,12 +413,25 @@ export function groupTrace(events: readonly RunEvent[], runId?: string): Trace {
       case "said":
         trace.items.push({ type: "told", text: text(d.text) });
         break;
+      case "handed": {
+        const post = handedPost(e.data);
+        const call = post ? latest(calls, post.toolCallId ?? "") : undefined;
+        if (call && post) call.handed = post;
+        else if (post) trace.items.push({ type: "handed", post });
+        break;
+      }
       case "asked":
         trace.items.push({ type: "asked", text: text(d.question) });
         break;
       case "answered":
         trace.items.push({ type: "answered", status: text(d.status) });
         break;
+      case "device": {
+        // A look is a call as well, which is shown as one.
+        const does = text(d.do);
+        if (does !== "") step().computer.push(does);
+        break;
+      }
       case "plan": {
         // Each plan replaces the last; each stays where it was kept.
         const items = planItems(d.items);

@@ -54,6 +54,7 @@ const LOOKS: Record<string, Look> = {
   // A schedule's or watcher's state, and what a fire or a look did.
   proposed: { tone: "text-waiting", icon: Clock },
   "needs your yes": { tone: "text-waiting", icon: Clock },
+  "needs an agent": { tone: "text-waiting", icon: Clock },
   "needs its secret": { tone: "text-waiting", icon: Clock },
   done: { tone: "text-cancelled", icon: CheckCircle2 },
   deleted: { tone: "text-cancelled", icon: Ban },
@@ -70,6 +71,11 @@ const LOOKS: Record<string, Look> = {
 };
 
 const UNKNOWN: Look = { tone: "text-muted-foreground", icon: CircleDashed };
+
+/** A status's colour, for its word where there is no room for its icon. */
+export function toneOf(status: string): string {
+  return (LOOKS[status] ?? UNKNOWN).tone;
+}
 
 export function isLive(status: string): boolean {
   return status === "queued" || status === "running" || status === "waiting";

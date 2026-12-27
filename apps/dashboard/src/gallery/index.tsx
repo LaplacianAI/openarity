@@ -26,6 +26,7 @@ import { CodeBlock, JsonView } from "@/components/code";
 import { Composer } from "@/components/composer";
 import { ConversationView } from "@/components/conversation-view";
 import { DebouncedSearch } from "@/components/debounced-search";
+import { EntryWords } from "@/components/entry-frame";
 import { CopyId, KeyValue, KeyValues, Time } from "@/components/facts";
 import { AttachedChip } from "@/components/file-chip";
 import { FilterChip } from "@/components/filter-chip";
@@ -37,9 +38,11 @@ import { RunSwitcher } from "@/components/run-switcher";
 import { RunTable } from "@/components/run-table";
 import { AskStrip } from "@/components/schedule-page";
 import { SecretReveal } from "@/components/secret-reveal";
+import { StartedByView } from "@/components/started-by";
 import { ErrorState, ForbiddenState } from "@/components/states";
 import { Count, LiveBadge, StatusPill } from "@/components/status";
 import { type Answering, SurfaceView } from "@/components/surface-view";
+import { TriggerAnswers } from "@/components/trigger-answers";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -71,6 +74,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Avatar, EmptyState, LoadMore, Mono, PageHeader, StatusDot } from "@/components/ui-bits";
+import { HandoversDemo } from "@/gallery/handovers";
 import { empty, fold } from "@/lib/session-stream";
 import { appReaderText, parseSurface } from "@/lib/surface";
 import { MAX_QUERY_BYTES } from "@/lib/text";
@@ -262,6 +266,57 @@ function workInTheBackgroundRun(): { run: Run; events: RunEvent[] } {
 }
 
 /**
+ * A run that worked the app in front of its person: two steps, a look at what
+ * came of them, and one more, each group of steps read as one note.
+ */
+function computerRun(): { run: Run; events: RunEvent[] } {
+  const { run } = runningRun();
+  let seq = 0;
+  const e = (kind: string, data: unknown): RunEvent => ({ seq: ++seq, kind, data });
+  const at = (rest: Record<string, unknown>) => e("device", { device_id: "gallery-mac", ...rest });
+  const events = [
+    e("started", {
+      agent: "front-desk",
+      model: "gemini-3.8-flash",
+      pattern: "react",
+      tools: ["look"],
+      skills: [],
+    }),
+    e("step", { step: 1 }),
+    at({ do: "press 4" }),
+    at({
+      do: 'type "Message" "Friday at ten works for me. I will bring the signed copy of the lease and both sets of keys."',
+    }),
+    at({ do: 'press "Send"' }),
+    e("tool_call", { id: "c1", name: "look", arguments: "{}" }),
+    at({ look: "gallery-look", call: "c1" }),
+    e("tool_result", {
+      id: "c1",
+      name: "look",
+      output:
+        "Done on their computer:\n- Pressed “Dana Kim”\n- They said yes. Pressed “Send”\nThe window as it is now follows.",
+      duration_ms: 6_200,
+    }),
+    e("step", { step: 2 }),
+    at({ do: 'press "Close"' }),
+    e("finished", { status: "succeeded" }),
+  ];
+  return {
+    run: {
+      ...run,
+      id: "gallery-computer-run",
+      agent: "front-desk",
+      hub: false,
+      status: "succeeded",
+      input: "Tell Dana Friday works.",
+      output: "Dana has your reply.",
+      finished_at: new Date().toISOString(),
+    },
+    events,
+  };
+}
+
+/**
  * A session's runs while its root waits on delegates: one works in the
  * background, one waits on a person, so each says what it waits for.
  */
@@ -289,7 +344,12 @@ function backgroundRuns(): Run[] {
       depth: 1,
       background: false,
     },
-    { ...run, status: "waiting", waiting_for: "delegates" },
+    {
+      ...run,
+      status: "waiting",
+      waiting_for: "delegates",
+      trigger: { kind: "schedule", id: "gallery-schedule", name: "Morning receivables digest" },
+    },
   ];
 }
 
@@ -313,6 +373,22 @@ function BackgroundRunsDemo() {
 
 function BackgroundRunDemo() {
   const [{ run, events }] = useState(workInTheBackgroundRun);
+  return (
+    <div className="max-w-3xl">
+      <RunView
+        teamId="gallery-team"
+        run={run}
+        canCancel
+        onChanged={() => {}}
+        events={events}
+        failed={null}
+      />
+    </div>
+  );
+}
+
+function ComputerRunDemo() {
+  const [{ run, events }] = useState(computerRun);
   return (
     <div className="max-w-3xl">
       <RunView
@@ -741,6 +817,7 @@ const backgroundTalk = conversationOf(
 
 const people = {
   nameOf: (id: string) => (id === "user-ann" ? "ann@team.test" : null),
+  accountOf: (id: string) => (id === "user-ann" ? "ann@team.test" : null),
   me: ME,
 };
 
@@ -1628,6 +1705,31 @@ export default function Gallery() {
         </State>
       </Section>
 
+      <Section title="Entry page">
+        <Grid>
+          <State label="one thing to press">
+            <EntryWords title="Link this Mac to platform?" why="Dana's MacBook Air">
+              <div className="flex gap-2">
+                <Button className="flex-1">Link this Mac</Button>
+                <Button variant="outline">Cancel</Button>
+              </div>
+            </EntryWords>
+          </State>
+          <State label="nothing to press, and long">
+            <EntryWords title="None of your teams has turned the app on yet" why={LONG} />
+          </State>
+          <State label="its read failed">
+            <EntryWords title="Link this Mac" why="Dana's MacBook Air">
+              <ErrorState
+                what="your teams"
+                error={new Error("The brain took too long to answer.")}
+                onRetry={() => {}}
+              />
+            </EntryWords>
+          </State>
+        </Grid>
+      </Section>
+
       <Section title="Block states">
         <Grid>
           <State label="body only">
@@ -1775,6 +1877,7 @@ export default function Gallery() {
               <StatusPill key={s} status={s} />
             ))}
             <StatusPill status="needs your yes" pill />
+            <StatusPill status="needs an agent" pill />
           </div>
         </div>
       </Section>
@@ -1887,8 +1990,63 @@ export default function Gallery() {
         <BackgroundRunDemo />
       </Section>
 
+      <Section title="Run on a person's computer">
+        <ComputerRunDemo />
+      </Section>
+
       <Section title="Runs waiting on delegates">
         <BackgroundRunsDemo />
+      </Section>
+
+      <Section title="Started by a schedule or watcher">
+        <Grid>
+          {(["schedule", "watcher"] as const).flatMap((kind) =>
+            [true, false].map((opens) => (
+              <State
+                key={`${kind}-${opens}`}
+                label={`${kind}, ${opens ? "" : "not "}the reader's to open`}
+              >
+                <StartedByView
+                  trigger={{ kind, id: "gallery", name: "Morning receivables digest" }}
+                  opens={opens}
+                />
+              </State>
+            )),
+          )}
+          <State label="a long name">
+            <StartedByView trigger={{ kind: "schedule", id: "gallery", name: LONG }} opens />
+          </State>
+        </Grid>
+        <Grid>
+          <State label="answers in a chat">
+            <KeyValues>
+              <TriggerAnswers
+                item={{ target: { kind: "chat", label: "platform-ops" }, session_id: "gallery" }}
+                inChat
+              />
+            </KeyValues>
+          </State>
+          <State label="in a chat, with earlier runs left behind">
+            <KeyValues>
+              <TriggerAnswers
+                item={{
+                  target: { kind: "chat", label: "platform-ops" },
+                  session_id: "gallery",
+                  earlier_session_id: "gallery-own",
+                }}
+                inChat
+              />
+            </KeyValues>
+          </State>
+          <State label="in its own conversation">
+            <KeyValues>
+              <TriggerAnswers
+                item={{ target: { kind: "own" }, session_id: "gallery" }}
+                inChat={false}
+              />
+            </KeyValues>
+          </State>
+        </Grid>
       </Section>
 
       <Section title="Script">
@@ -1897,6 +2055,10 @@ export default function Gallery() {
 
       <Section title="Conversation">
         <ConversationDemo />
+      </Section>
+
+      <Section title="Hand-overs">
+        <HandoversDemo />
       </Section>
 
       <Section title="Surface">

@@ -58,7 +58,8 @@ export function focusFell(): boolean {
  * Puts focus on `el` without scrolling it to its top. A control takes it as
  * it is. Anything else takes focus only while it holds it, marked LANDING
  * (where reading goes on, not something to press); if it can't take focus
- * (hidden, gone), it is left as it was.
+ * (hidden, gone), it is left as it was. Leaving the window blurs it too, but
+ * it still holds the page's focus, and has it on coming back: it stays marked.
  */
 export function moveFocusTo(el: HTMLElement) {
   if (el.tabIndex >= 0 || el.hasAttribute("tabindex")) {
@@ -68,12 +69,14 @@ export function moveFocusTo(el: HTMLElement) {
   el.setAttribute("tabindex", "-1");
   el.setAttribute(LANDING, "");
   const unmark = () => {
+    if (document.activeElement === el) return;
+    el.removeEventListener("blur", unmark);
     el.removeAttribute("tabindex");
     el.removeAttribute(LANDING);
   };
+  el.addEventListener("blur", unmark);
   el.focus({ preventScroll: true });
-  if (document.activeElement === el) el.addEventListener("blur", unmark, { once: true });
-  else unmark();
+  unmark();
 }
 
 /**

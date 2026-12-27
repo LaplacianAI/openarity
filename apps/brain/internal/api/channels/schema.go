@@ -143,6 +143,10 @@ type channelSender struct {
 	Name        string `json:"name"`
 	Role        string `json:"role"`
 	ChannelUser bool   `json:"channel_user"`
+	// Email and Subject are whose account it is, as a name is its owner's to
+	// choose; null for a channel user, who has neither.
+	Email   *string `json:"email"`
+	Subject *string `json:"subject"`
 	// LastSpokeAt is when the user last said something on this channel;
 	// null when they have not.
 	LastSpokeAt *time.Time `json:"last_spoke_at"`

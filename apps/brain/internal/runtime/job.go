@@ -19,6 +19,13 @@ const (
 	RunQueue      = "openarity-runs"
 	runsPerWorker = 4
 
+	// LiveQueue is for the runs that answer someone at their computer. They
+	// wait for each line of it, so it is read ten times a second rather than
+	// once, and nothing else holds its slots.
+	LiveQueue         = "openarity-live-runs"
+	liveRunsPerWorker = 16
+	liveQueueEvery    = 100 * time.Millisecond
+
 	sweepWorkflow  = "openarity.runtime.sweep"
 	sweepSchedule  = "runtime-sweep"
 	sweepCron      = "0 * * * * *"
@@ -67,6 +74,8 @@ type Job struct {
 	// would leave the answer's kick a repeat of a finished workflow.
 	kickQueued func(dbos.Client, uuid.UUID) error
 	kickFile   func(dbos.Client, uuid.UUID, string) error
+	// kickHandovers has what a reply handed over delivered now.
+	kickHandovers func(dbos.Client, uuid.UUID, int32) error
 	// kickMemory has a run's memory request sorted now (RemembersWith).
 	kickMemory func(dbos.Client, uuid.UUID) error
 	// wakeBudget is how long a sweep starts tries for room: roomWakeBudget.
@@ -96,12 +105,15 @@ type ReplyKicks struct {
 	File func(dbos.Client, uuid.UUID, string) error
 	// Queued, the run's queued line, as it is written.
 	Queued func(dbos.Client, uuid.UUID) error
+	// Handovers, what a reply hands to other agents, as it hands it.
+	Handovers func(dbos.Client, uuid.UUID, int32) error
 }
 
 // SendsReplies has a channel run's replies sent through k as they are
 // written. Without it replies wait for their sweep.
 func (j *Job) SendsReplies(k ReplyKicks) *Job {
 	j.kick, j.kickEvent, j.kickFile, j.kickQueued = k.Answer, k.Event, k.File, k.Queued
+	j.kickHandovers = k.Handovers
 	return j
 }
 
@@ -124,6 +136,10 @@ func (j *Job) Register(d dbos.Context) ([]dbos.ScheduleSpec, error) {
 	if _, err := dbos.RegisterQueue(d, RunQueue, dbos.WithWorkerConcurrency(runsPerWorker), dbos.WithPriorityEnabled()); err != nil {
 		return nil, fmt.Errorf("registering the run queue: %w", err)
 	}
+	if _, err := dbos.RegisterQueue(d, LiveQueue, dbos.WithWorkerConcurrency(liveRunsPerWorker), dbos.WithPriorityEnabled(),
+		dbos.WithQueueBasePollingInterval(liveQueueEvery)); err != nil {
+		return nil, fmt.Errorf("registering the live run queue: %w", err)
+	}
 	if _, err := dbos.RegisterQueue(d, queuedQueue, dbos.WithWorkerConcurrency(queuedPerWorker)); err != nil {
 		return nil, fmt.Errorf("registering the queued-line queue: %w", err)
 	}
@@ -145,6 +161,9 @@ func (j *Job) Register(d dbos.Context) ([]dbos.ScheduleSpec, error) {
 	}
 	if j.kickFile != nil {
 		j.executor.kickFile = func(id uuid.UUID, call string) error { return j.kickFile(d, id, call) }
+	}
+	if j.kickHandovers != nil {
+		j.executor.kickHandovers = func(id uuid.UUID, seq int32) error { return j.kickHandovers(d, id, seq) }
 	}
 	if j.kickMemory != nil {
 		j.executor.kickMemory = func(id uuid.UUID) error { return j.kickMemory(d, id) }
@@ -323,10 +342,11 @@ func (j *Job) expireQuestions(ctx context.Context) []error {
 }
 
 func (j *Job) restartRun(id uuid.UUID, attempt int32) error {
-	if err := j.queue.put(j.dbos, j.dbos, id, attempt); err != nil {
+	at := j.queue.place(j.dbos, id, attempt)
+	if err := j.queue.putAt(j.dbos, j.dbos, id, attempt, at); err != nil {
 		return err
 	}
-	if _, err := dbos.ResumeWorkflow[string](j.dbos, workflowID(id, attempt), dbos.WithResumeQueue(RunQueue)); err != nil {
+	if _, err := dbos.ResumeWorkflow[string](j.dbos, workflowID(id, attempt), dbos.WithResumeQueue(at.queue)); err != nil {
 		return fmt.Errorf("resuming run %s: %w", id, err)
 	}
 	return nil

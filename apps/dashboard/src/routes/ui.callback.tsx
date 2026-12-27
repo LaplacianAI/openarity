@@ -1,7 +1,7 @@
-import { createFileRoute, useNavigate, useRouter } from "@tanstack/react-router";
+import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 
-import { completeLogin } from "@/api/oidc";
+import { completeLogin, whereLoginBegan } from "@/api/oidc";
 import { useAuthConfig } from "@/api/session";
 import { setSession, setToken } from "@/api/token";
 import { SignInFrame } from "@/components/sign-in";
@@ -59,9 +59,10 @@ export function whatToTry(query: URLSearchParams, message: string): Refusal {
  */
 function Callback() {
   const config = useAuthConfig();
-  const navigate = useNavigate();
   const router = useRouter();
   const [error, setError] = useState<{ message: string; refusal: Refusal } | null>(null);
+  // Read before the sign-in is completed, which forgets it.
+  const [from] = useState(whereLoginBegan);
   const ran = useRef(false);
 
   useEffect(() => {
@@ -79,9 +80,8 @@ function Callback() {
       .then(({ session, returnTo }) => {
         setSession(session);
         // Through the router's own history, so it moves with the address,
-        // query and all: a page that is not the dashboard's is not one to
-        // return to.
-        router.history.replace(returnTo.startsWith("/ui") ? returnTo : "/ui");
+        // query and all.
+        router.history.replace(returnTo);
       })
       .catch((err: unknown) => {
         const message = err instanceof Error ? err.message : String(err);
@@ -101,7 +101,7 @@ function Callback() {
             className="w-full"
             onClick={() => {
               setToken(null);
-              void navigate({ to: "/ui", replace: true });
+              router.history.replace(from);
             }}
           >
             Start again

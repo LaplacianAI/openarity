@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 // A 401 is the one failure with an action attached. Everything else the user
@@ -340,5 +341,68 @@ func TestAcceptedUnwrapsOnly202(t *testing.T) {
 	boom := errors.New("dial tcp: connection refused")
 	if _, err := Accepted[string](&fakeResponse{}, boom); !errors.Is(err, boom) {
 		t.Errorf("Accepted rewrote the transport error: %v", err)
+	}
+}
+
+// A body in an error is one line, cut on a character, and quoted when it
+// holds anything a terminal would act on.
+func TestErrorBodyCutsOnACharacterAndQuotesControls(t *testing.T) {
+	// One byte first, so a cut counted in bytes would land inside an é.
+	long := "a" + strings.Repeat("é", maxBodyInAnError)
+	got := ErrorBody([]byte(long))
+	if !utf8.ValidString(got) || !strings.HasSuffix(got, "…") || utf8.RuneCountInString(got) != maxBodyInAnError+1 {
+		t.Errorf("cut = %q, want %d characters, then …", got, maxBodyInAnError)
+	}
+	if got := ErrorBody([]byte("a\x1b[2Jb")); strings.ContainsRune(got, 0x1b) {
+		t.Errorf("an escape left bare: %q", got)
+	}
+	// Quoting comes after the cut and writes ESC as \x1b: four bytes for each
+	// escape kept, then the two quotes and the three-byte ellipsis. Other
+	// characters quote longer (U+202E as \u202e, six), so this bound is
+	// ESC's alone.
+	const quotedBound = 4*maxBodyInAnError + len(`""`) + len("…")
+	if got := ErrorBody([]byte(strings.Repeat("\x1b", 300))); strings.ContainsRune(got, 0x1b) ||
+		len(got) > quotedBound || !strings.Contains(got, "…") {
+		t.Errorf("300 escapes = %d bytes %q, want quoted, cut and at most %d bytes", len(got), got, quotedBound)
+	}
+	// A bidirectional override quotes as \u202e, six bytes each, and is
+	// still cut on a character and never left bare.
+	const overrideBound = 6*maxBodyInAnError + len(`""`) + len("…")
+	if got := ErrorBody([]byte(strings.Repeat("\u202e", 300))); strings.ContainsRune(got, 0x202e) ||
+		len(got) > overrideBound || !strings.HasSuffix(got, `…"`) {
+		t.Errorf("300 overrides = %d bytes %q, want quoted, cut and at most %d bytes", len(got), got, overrideBound)
+	}
+	// Bytes that are not UTF-8 count one character each and stay bytes for
+	// Safe to quote, those before the cut and those at it.
+	bad := "\xff" + strings.Repeat("a", maxBodyInAnError-2) + "\xfe\xfd"
+	if got, want := ErrorBody([]byte(bad)), `"\xff`+strings.Repeat("a", maxBodyInAnError-2)+`\xfe…"`; got != want {
+		t.Errorf("invalid bytes = %q, want %q", got, want)
+	}
+	// Exactly the limit is kept whole, with no ellipsis.
+	if got, want := ErrorBody([]byte(strings.Repeat("é", maxBodyInAnError))), strings.Repeat("é", maxBodyInAnError); got != want {
+		t.Errorf("a body of exactly %d characters = %q, want it whole", maxBodyInAnError, got)
+	}
+}
+
+// OneLine keeps a cell to one line and its limit, ellipsis included, an
+// invalid byte counted as one character.
+func TestOneLineKeepsACellToItsLimit(t *testing.T) {
+	for _, c := range []struct {
+		in    string
+		limit int
+		want  string
+	}{
+		{"short", 10, "short"},
+		{"a\nb  c", 10, "a b c"},
+		{"abcdefghij", 5, "abcd…"},
+		{"ééééé", 3, "éé…"},
+		{"ééééé", 5, "ééééé"},
+		{"abc", 1, "…"},
+		{"a", 1, "a"},
+		{"\xff\xfeabc", 3, "\xff\xfe…"},
+	} {
+		if got := OneLine(c.in, c.limit); got != c.want {
+			t.Errorf("OneLine(%q, %d) = %q, want %q", c.in, c.limit, got, c.want)
+		}
 	}
 }

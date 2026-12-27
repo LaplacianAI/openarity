@@ -24,9 +24,10 @@ type runQueue struct {
 	logger *slog.Logger
 }
 
-// queuePlace is where a run's attempt goes in the run queue, and whether
-// its queued check is worth queuing.
+// queuePlace is where a run's attempt goes, in which queue, and whether its
+// queued check is worth queuing.
 type queuePlace struct {
+	queue    string
 	priority uint
 	check    bool
 }
@@ -41,37 +42,47 @@ type queuePlace struct {
 // has it: its enqueue is ON CONFLICT and never changes a priority. A place
 // that cannot be read puts the run at 1, behind resumes only, and queues its
 // check, which decides for itself: fairness is not a reason to hold it back.
+//
+// A run that answers someone at their computer has a queue of its own
+// (LiveQueue), at every attempt.
 func (q runQueue) place(ctx context.Context, id uuid.UUID, attempt int32) queuePlace {
+	at := queuePlace{queue: RunQueue, priority: 1, check: true}
+	if q.places != nil {
+		p, err := q.places.QueuePlace(ctx, id)
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+			at.check = false
+		case err != nil:
+			q.warn(ctx, "run queued at 1, and among all others: its team's runs could not be counted, nor who waits for it read", id, err)
+		default:
+			at.check = p.Says && !p.Live // the check looks in the run queue alone
+			if p.Load > 0 {
+				at.priority += uint(min(p.Load, maxTeamLoad)) //nolint:gosec // between 1 and maxTeamLoad
+			}
+			if p.Live {
+				at.queue = LiveQueue
+			}
+		}
+	}
 	if attempt > 0 {
-		return queuePlace{priority: 0}
+		at.priority, at.check = 0, false
 	}
-	if q.places == nil {
-		return queuePlace{priority: 1, check: true}
-	}
-	p, err := q.places.QueuePlace(ctx, id)
-	switch {
-	case errors.Is(err, pgx.ErrNoRows):
-		return queuePlace{priority: 1}
-	case err != nil:
-		q.warn(ctx, "run queued at 1: its team's runs could not be counted", id, err)
-		return queuePlace{priority: 1, check: true}
-	}
-	load := uint(0)
-	if p.Load > 0 {
-		load = uint(min(p.Load, maxTeamLoad)) //nolint:gosec // between 1 and maxTeamLoad
-	}
-	return queuePlace{priority: load + 1, check: p.Says}
+	return at
 }
 
-// put hands a run's attempt to the workers through c, in its place, and
+// put hands a run's attempt to the workers through c, in its place.
+func (q runQueue) put(ctx context.Context, c dbos.Client, id uuid.UUID, attempt int32) error {
+	return q.putAt(ctx, c, id, attempt, q.place(ctx, id, attempt))
+}
+
+// putAt hands a run's attempt to the workers through c, in a place, and
 // queues its queued check to run after queuedAfter: the check waits in the
 // database and holds no slot meanwhile. Both are keyed by the run, so
 // putting it again, as the sweep does, queues neither twice. Only the run's
 // own enqueue can fail the call: a check not queued loses its line, nothing
 // more, and the caller would take it for the run lost.
-func (q runQueue) put(ctx context.Context, c dbos.Client, id uuid.UUID, attempt int32) error {
-	at := q.place(ctx, id, attempt)
-	if _, err := dbos.Enqueue[string](c, RunQueue, RunWorkflow, id.String(),
+func (q runQueue) putAt(ctx context.Context, c dbos.Client, id uuid.UUID, attempt int32, at queuePlace) error {
+	if _, err := dbos.Enqueue[string](c, at.queue, RunWorkflow, id.String(),
 		dbos.WithEnqueueWorkflowID(workflowID(id, attempt)),
 		dbos.WithEnqueuePriority(at.priority)); err != nil {
 		return fmt.Errorf("enqueuing run %s: %w", id, err)

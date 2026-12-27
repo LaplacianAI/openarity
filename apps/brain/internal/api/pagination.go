@@ -98,14 +98,17 @@ const MaxQuery = 200
 // Query is a list's q: what a person typed into a search, trimmed, and empty
 // when there is none. Postgres text holds no NUL and no broken UTF-8, so
 // either is the caller's 400 rather than the query's 500.
-func Query(w http.ResponseWriter, r *http.Request) (string, bool) {
-	q := strings.TrimSpace(r.URL.Query().Get("q"))
+func Query(w http.ResponseWriter, r *http.Request) (string, bool) { return QueryText(w, r, "q") }
+
+// QueryText is Query for the parameter called name.
+func QueryText(w http.ResponseWriter, r *http.Request, name string) (string, bool) {
+	q := strings.TrimSpace(r.URL.Query().Get(name))
 	switch {
 	case len(q) > MaxQuery:
-		http.Error(w, "q is at most 200 bytes", http.StatusBadRequest)
+		http.Error(w, name+" is at most 200 bytes", http.StatusBadRequest)
 		return "", false
 	case !utf8.ValidString(q) || strings.ContainsRune(q, 0):
-		http.Error(w, "q must be text", http.StatusBadRequest)
+		http.Error(w, name+" must be text", http.StatusBadRequest)
 		return "", false
 	}
 	return q, true

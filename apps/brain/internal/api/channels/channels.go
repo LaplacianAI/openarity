@@ -61,6 +61,7 @@ type Store interface {
 	ListChannelsByTeam(ctx context.Context, arg db.ListChannelsByTeamParams) ([]db.ListChannelsByTeamRow, error)
 	DeleteChannel(ctx context.Context, id uuid.UUID) error
 	BotStore
+	DeviceStore
 
 	ListPendingSenders(ctx context.Context, arg db.ListPendingSendersParams) ([]db.PendingSender, error)
 	ListTeamPendingSenders(ctx context.Context, arg db.ListTeamPendingSendersParams) ([]db.ListTeamPendingSendersRow, error)
@@ -90,6 +91,8 @@ type Providers interface {
 	RepliesWithEvents(name string) bool
 	IssuesSigningSecret(name string) bool
 	HoldsConnection(name string) bool
+	CalledByWord(name string) bool
+	ReadLive(name string) bool
 }
 
 // Kicker has a notice sent now; a failed kick is only late, since the sweep
@@ -150,6 +153,7 @@ func (h *handler) routes() *api.Router {
 	r.Get(senders, h.listSenders)
 	r.Get("/{id}/senders/pending", h.listTeamPending)
 	h.routeBots(r)
+	h.routeDevices(r)
 	r.Post(senders, h.approve)
 	r.Delete(senders, h.removeSender)
 
@@ -198,6 +202,13 @@ func (h *handler) create(w http.ResponseWriter, r *http.Request) {
 	row, bot, err := h.store.CreateChannelWithBot(r.Context(), rows.channel, rows.bot)
 	if err != nil {
 		h.createFailed(w, u, err)
+		return
+	}
+
+	// Nothing calls a chat read on its stream, so it keeps no secret, and
+	// there is no platform to point at it.
+	if h.providers.ReadLive(row.Provider) {
+		api.WriteJSON(w, h.logger, http.StatusCreated, created{channel: h.view(row, bot), Connected: true})
 		return
 	}
 
@@ -290,6 +301,10 @@ func (h *handler) createRows(w http.ResponseWriter, r *http.Request, teamID uuid
 // createFailed answers a channel the database would not make.
 func (h *handler) createFailed(w http.ResponseWriter, u *auth.User, err error) {
 	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.ConstraintName == oneDeviceChannel {
+		http.Error(w, "this team has its app channel already: a team has one, for everyone's devices", http.StatusConflict)
+		return
+	}
 	if errors.As(err, &pgErr) && pgErr.Code == codeUniqueViolation {
 		http.Error(w, channelNameTaken, http.StatusConflict)
 		return
@@ -448,8 +463,13 @@ func (h *handler) disconnectWith(ctx context.Context, t botTarget, creds gateway
 
 // signingSecretSent refuses, for a platform that issues its own signing
 // secret (Slack), a request that sends none: one the brain made would refuse
-// every delivery. what is what is being connected, a channel or a bot.
+// every delivery. It refuses one sent for a provider that keeps none. what is
+// what is being connected, a channel or a bot.
 func (h *handler) signingSecretSent(w http.ResponseWriter, provider string, given *string, what string) bool {
+	if given != nil && h.providers.ReadLive(provider) {
+		http.Error(w, "the "+provider+" provider keeps no secret, so it takes no signing_secret", http.StatusBadRequest)
+		return false
+	}
 	if given != nil || !h.providers.IssuesSigningSecret(provider) {
 		return true
 	}
@@ -895,8 +915,8 @@ func answersInOK(w http.ResponseWriter, provider string, v *string) bool {
 		return true
 	}
 	// A channel with no bot answers everything it is sent: there is nothing
-	// to keep the setting on.
-	if !db.HasBots(provider) {
+	// to keep the setting on. So does the app's, where every chat is direct.
+	if !db.HasBots(provider) || db.ReadLive(provider) {
 		http.Error(w, "the "+provider+" provider answers everything it is sent, so it takes no answers_in",
 			http.StatusBadRequest)
 		return false
@@ -915,7 +935,7 @@ func (h *handler) triggerOK(w http.ResponseWriter, provider string, v *string) (
 	if v == nil {
 		return nil, true
 	}
-	if !h.providers.HoldsConnection(provider) {
+	if !h.providers.CalledByWord(provider) {
 		http.Error(w, "the "+provider+" provider is not called by a word, so it takes no trigger_word", http.StatusBadRequest)
 		return nil, false
 	}
@@ -956,9 +976,7 @@ func (h *handler) view(row db.Channel, bot *db.Bot) channel {
 	c.CanPair = h.providers.HoldsConnection(row.Provider)
 	a := gateway.AnsweringOf(bot)
 	c.AnswersIn = string(a.Where)
-	// A word calls a number that is someone's own, which only a linked
-	// device is: the adapter that holds its connection sees the owner's own.
-	c.CanTriggerWord = c.CanPair
+	c.CanTriggerWord = h.providers.CalledByWord(row.Provider)
 	c.AgentID = row.DefaultAgentID
 	if bot != nil {
 		c.TriggerWord, c.AgentID = bot.TriggerWord, bot.AgentID

@@ -1,6 +1,10 @@
 package db
 
-import "github.com/google/uuid"
+import (
+	"github.com/google/uuid"
+
+	"github.com/LaplacianAI/openarity/apps/brain/internal/names"
+)
 
 // What an agent's post is, as posts.kind stores it and its CHECK names them.
 // Written by hand beside the generated code, which sqlc leaves alone, so
@@ -25,7 +29,7 @@ func (r ListSessionHistoryRow) Speaker(self uuid.UUID) string {
 	case r.Agent != "" && r.AgentID != nil && *r.AgentID == self && self != uuid.Nil:
 		return "you"
 	case r.Agent != "":
-		return AgentName(r.Agent) + " (agent)"
+		return names.AgentName(r.Agent) + " (agent)"
 	}
-	return PersonName(r.Who)
+	return names.PersonName(r.Who)
 }

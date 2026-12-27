@@ -455,6 +455,30 @@ func (q *Queries) WhatsAppPollPart(ctx context.Context, arg WhatsAppPollPartPara
 	return part_id, err
 }
 
+const whatsAppSentOnNumber = `-- name: WhatsAppSentOnNumber :one
+SELECT EXISTS (
+    SELECT 1 FROM whatsapp_sent s
+    JOIN whatsapp_accounts a ON a.channel_id = s.channel_id
+    WHERE s.message_id = $1::text
+      AND split_part(split_part(a.jid, '@', 1), ':', 1) = $2::text
+)::bool
+`
+
+type WhatsAppSentOnNumberParams struct {
+	MessageID string
+	Number    string
+}
+
+// Whether any channel on this number sent the message: its echo, come back
+// through another channel's connection on a shared number, which never saw
+// the send. Kept a day, as a part is, longer than any echo takes.
+func (q *Queries) WhatsAppSentOnNumber(ctx context.Context, arg WhatsAppSentOnNumberParams) (bool, error) {
+	row := q.db.QueryRow(ctx, whatsAppSentOnNumber, arg.MessageID, arg.Number)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const whatsAppSharedWords = `-- name: WhatsAppSharedWords :many
 SELECT coalesce(ob.trigger_word, '')::text
 FROM whatsapp_accounts a

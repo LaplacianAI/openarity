@@ -1,9 +1,13 @@
 package gateway
 
 import (
+	"errors"
+	"slices"
 	"testing"
 
 	"github.com/google/uuid"
+
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
 // botsOf is one channel seen through two of its bots, each speaking for an
@@ -241,6 +245,144 @@ func TestARepeatIsGatedAsTheFirstDeliveryWas(t *testing.T) {
 	}
 	if len(store.stored) != 1 || len(store.created) != 0 || len(store.asked) != 0 {
 		t.Errorf("%d messages, %d runs, %d asks; want one message asking no one", len(store.stored), len(store.created), len(store.asked))
+	}
+}
+
+// A "stop" said aloud with nothing at work asks no one, so its repeat looks as
+// one whose first delivery failed. It goes on only for whom was at work when it
+// was said: anything else at work by now began since, and says why it stops
+// nothing again.
+func TestAStopSaidAgainIsForWhatWasAtWorkWhenItWasSaid(t *testing.T) {
+	t.Parallel()
+
+	for _, c := range []struct {
+		name          string
+		atWork        bool
+		steers, asked int
+		why           string
+	}{
+		{"nothing then", false, 0, 0, nothingToStop},
+		{"at work then", true, 1, 1, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			store := newInboxStore()
+			a, _ := botsOf(store)
+			inbox := inboxFor(store)
+			stop := delivery("m-1", "Coder, stop")
+			stop.Called = []string{"Coder"}
+			if first, err := inbox.DeliverOne(t.Context(), a, stop); err != nil || first.Unanswered != nothingToStop {
+				t.Fatalf("first: %+v (%v)", first, err)
+			}
+			if _, err := inbox.DeliverOne(t.Context(), a, delivery("m-2", "Coder, find the invoices")); err != nil {
+				t.Fatal(err)
+			}
+			steered, asked := len(store.steers), len(store.asked)
+
+			store.atWork = c.atWork
+			stop.Files = []Stored{{ObjectKey: "k-again", MediaType: "application/pdf", SizeBytes: 3, Filename: "inv.pdf"}}
+			again, err := inbox.DeliverOne(t.Context(), a, stop)
+			if err != nil || again.Unanswered != c.why || len(store.steers)-steered != c.steers || len(store.asked)-asked != c.asked || len(store.created) != 1 {
+				t.Errorf("again: %+v (%v), %d steers, %d asks, %d runs; want %q, %d, %d, the one run", again, err,
+					len(store.steers)-steered, len(store.asked)-asked, len(store.created), c.why, c.steers, c.asked)
+			}
+			for _, asked := range store.whenSaid {
+				if asked.MessageID != store.ids[a.ID.String()+"/m-1"] || *asked.AgentID != *a.AgentID || asked.Builder {
+					t.Errorf("asked %+v, want of the first message and this agent", asked)
+				}
+			}
+		})
+	}
+
+	store := newInboxStore()
+	a, _ := botsOf(store)
+	stop := delivery("m-1", "Coder, stop")
+	stop.Called = []string{"Coder"}
+	if _, err := inboxFor(store).DeliverOne(t.Context(), a, stop); err != nil {
+		t.Fatal(err)
+	}
+	store.whenSaidErr = errors.New("the database went away")
+	for _, id := range []string{"m-1", "m-2"} { // said again, and for the first time
+		stop.ExternalID = id
+		if _, err := inboxFor(store).DeliverOne(t.Context(), a, stop); !errors.Is(err, store.whenSaidErr) {
+			t.Errorf("%s, with a store that fails: %v, want it told", id, err)
+		}
+	}
+	store.whenSaidErr = nil
+	stop.ExternalID = "m-3"
+	store.chains = map[uuid.UUID]db.Chain{store.calls[0].SessionID: {ID: uuid.New()}}
+	if _, err := inboxFor(store).DeliverOne(t.Context(), a, stop); err != nil {
+		t.Fatal(err)
+	}
+	store.takenErr = errors.New("the database went away again")
+	for _, id := range []string{"m-3", "m-4"} {
+		stop.ExternalID = id
+		if _, err := inboxFor(store).DeliverOne(t.Context(), a, stop); !errors.Is(err, store.takenErr) {
+			t.Errorf("%s, with a store that fails: %v, want it told", id, err)
+		}
+	}
+}
+
+// A "stop" that did not get through is sent again. It is for the chain it was
+// taken for, though another agent has begun a newer one since, and for none
+// once that one is over. Another bot that gets the same typed message has a
+// stop of its own.
+func TestAStopSentAgainIsForTheChainItWasTakenFor(t *testing.T) {
+	t.Parallel()
+
+	first, newer := uuid.New(), uuid.New()
+	for name, called := range map[string][]string{"said to one": {"Coder"}, "typed": nil} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			store, st := newInboxStore(), &stopper{err: errors.New("the brain ended")}
+			a, b := botsOf(store)
+			inbox := inboxFor(store).StoppingChains(st)
+			told := func(bot Channel, want ...uuid.UUID) {
+				t.Helper()
+				stop := delivery("m-2", "stop")
+				stop.Called = called
+				if err := inbox.Deliver(t.Context(), bot, []Delivery{stop}); err != nil {
+					t.Fatal(err)
+				}
+				if !slices.Equal(st.ids, want) {
+					t.Errorf("it stopped %v, want %v", st.ids, want)
+				}
+			}
+			if err := inbox.Deliver(t.Context(), a, []Delivery{delivery("m-1", "find the unpaid invoices")}); err != nil {
+				t.Fatal(err)
+			}
+			session := store.created[0].SessionID
+			store.chains = map[uuid.UUID]db.Chain{session: {ID: first, SessionID: session}}
+			store.atWork, store.theirs = called != nil, &first
+			told(a, first)
+
+			store.chains[session], store.older = db.Chain{ID: newer, SessionID: session}, []uuid.UUID{first}
+			told(a, first, first)
+			store.older, store.atWork = nil, false
+			told(a, first, first)
+			if called == nil {
+				told(b, first, first, newer)
+			}
+		})
+	}
+}
+
+// A typed one is a message like any where nothing is at work, so its repeat is
+// what any is: here from someone who may not start runs, and is told so again.
+func TestATypedStopSaidAgainIsDecidedAsAnyMessage(t *testing.T) {
+	t.Parallel()
+
+	store := newInboxStore()
+	store.mayNot = true
+	a, _ := botsOf(store)
+	for range 2 {
+		got, err := inboxFor(store).DeliverOne(t.Context(), a, delivery("m-1", "stop"))
+		if err != nil || got.Unanswered != mayNotStart {
+			t.Errorf("%+v (%v), want why it is not answered", got, err)
+		}
+	}
+	if len(store.whenSaid) != 0 {
+		t.Error("asked what was at work for a stop nobody said aloud")
 	}
 }
 

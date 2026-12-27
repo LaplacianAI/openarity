@@ -209,6 +209,8 @@ const (
 	// enough that a reply is tens of rows, not thousands.
 	textFlushBytes = 512
 	textFlushEvery = 250 * time.Millisecond
+	// lineEnds are what ends a line or a sentence, in more scripts than ours.
+	lineEnds = "\n.?!…।॥。！？؟۔։።"
 )
 
 // textPayload is a piece of the model's text or reasoning, in the order it
@@ -231,15 +233,20 @@ const (
 // and before the other kind, so the two never share a row and each stays in
 // order with the call it led to. When tell is set, the steps a person would
 // follow are told to the run's conversation, each after the event it comes
-// from is written. calls, when set, is told of each call and its result.
-func record(ctx context.Context, s EventStore, runID uuid.UUID, worker string, lines *softLines, streams bool,
+// from is written. calls, when set, is told of each call and its result. A live
+// run's text is written as it begins, and as each line or sentence of it ends;
+// a step in it for the computer it works is an event of its own.
+func record(ctx context.Context, s EventStore, runID uuid.UUID, l Lineage, lines *softLines, streams bool,
 	tell func(seq int32, text string), events <-chan agent.Event, notes <-chan note, stop context.CancelCauseFunc,
-	calls *busyCalls,
+	calls *busyCalls, works *computer,
 ) <-chan struct{} {
-	done := make(chan struct{})
+	done, worker := make(chan struct{}), l.Worker
 	go func() {
 		defer close(done)
-		r := &recorder{ctx: ctx, s: s, runID: runID, worker: worker, stop: stop, tell: tell}
+		r := &recorder{ctx: ctx, s: s, runID: runID, worker: worker, live: l.Live, first: true, stop: stop, tell: tell}
+		if works != nil {
+			r.works, r.steps = works, &stepping{mark: works.mark}
+		}
 		var tick <-chan time.Time
 		if streams {
 			t := time.NewTicker(textFlushEvery)
@@ -250,7 +257,7 @@ func record(ctx context.Context, s EventStore, runID uuid.UUID, worker string, l
 			select {
 			case e, ok := <-events:
 				if !ok {
-					r.flush()
+					r.over()
 					return
 				}
 				if kind, delta, writing := writingOf(e); writing {
@@ -259,11 +266,18 @@ func record(ctx context.Context, s EventStore, runID uuid.UUID, worker string, l
 					}
 					continue
 				}
+				switch e.(type) {
+				case agent.ToolCallEvent, agent.StepEvent:
+					// The reply before it was finished, and its last line with it.
+					// Usage says nothing of that: a reply cut off at its token
+					// limit has it too, and goes on where it stopped.
+					r.lineEnded()
+				}
 				r.flush()
 				e = lines.numbered(e)
 				calls.track(e)
 				if s, isStep := e.(agent.StepEvent); isStep {
-					r.step = s.Step
+					r.step, r.first = s.Step, true
 				}
 				if !r.lost {
 					seq, err := recordOne(ctx, s, runID, worker, lines, e)
@@ -301,6 +315,10 @@ type recorder struct {
 	s      EventStore
 	runID  uuid.UUID
 	worker string
+	live   bool      // whether someone hears it as it is written
+	first  bool      // whether the step has written no word yet
+	works  *computer // the computer it works, nil for none
+	steps  *stepping // tells steps for that from words
 	stop   context.CancelCauseFunc
 	text   strings.Builder
 	kind   string // what text holds: kindText or kindReasoning
@@ -336,13 +354,52 @@ func writingOf(e agent.Event) (kind, delta string, ok bool) {
 }
 
 func (r *recorder) gather(kind, delta string) {
+	if r.steps != nil && kind == kindText {
+		r.steps.add(delta, r.words, r.deviceStep)
+		return
+	}
+	r.hold(kind, delta)
+}
+
+func (r *recorder) words(w string) { r.hold(kindText, w) }
+
+// deviceStep writes a step for their computer, after the words before it.
+func (r *recorder) deviceStep(step string) {
+	r.flush()
+	if !r.lost {
+		r.failed(appendEvent(r.ctx, r.s, r.runID, r.worker, kindDevice, r.works.step(step)))
+	}
+}
+
+// lineEnded is that the line being written has ended, though with no break.
+func (r *recorder) lineEnded() {
+	if r.steps != nil {
+		r.steps.end(r.words, r.deviceStep)
+	}
+}
+
+// over writes what is left once the loop is over. A step whose line never
+// ended is not passed on: "press 1" may have been to become "press 12". That
+// of an answer which came to its end is written by run, which knows.
+func (r *recorder) over() {
+	if r.steps != nil && !r.steps.step {
+		r.lineEnded()
+	}
+	r.flush()
+}
+
+func (r *recorder) hold(kind, delta string) {
 	if kind != r.kind {
 		r.flush()
 		r.kind = kind
 	}
 	r.text.WriteString(delta)
-	if r.text.Len() >= textFlushBytes {
+	// It is what is held that has to say something, and not the piece: a line may
+	// end in one of its own.
+	said := r.live && kind == kindText && (r.first || strings.ContainsAny(delta, lineEnds)) && strings.TrimSpace(r.text.String()) != ""
+	if said || r.text.Len() >= textFlushBytes {
 		r.flush()
+		r.first = r.first && kind != kindText // long thoughts are no word yet
 	}
 }
 

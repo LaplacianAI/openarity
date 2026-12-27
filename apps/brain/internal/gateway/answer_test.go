@@ -286,6 +286,97 @@ func TestAMessageMidRunIsSteeredIntoIt(t *testing.T) {
 	}
 }
 
+// A run may work the computer its words were said on where the person lets it,
+// and is shown the window that came with them. Which computer sent the words is
+// no leave to work it.
+func TestARunIsGivenTheComputerItsPersonLetsItWork(t *testing.T) {
+	t.Parallel()
+
+	mac := uuid.New()
+	for name, c := range map[string]struct {
+		computer *Computer
+		works    bool
+		windows  int
+	}{
+		"not allowed":        {nil, false, 0},
+		"allowed":            {&Computer{}, true, 0},
+		"allowed, and shown": {&Computer{Screen: "App: Mail."}, true, 1},
+	} {
+		a := newAnswering()
+		d := delivery("m-1", "answer Dana")
+		d.Device, d.Computer = &mac, c.computer
+		if err := a.deliver(t, d); err != nil {
+			t.Fatalf("Deliver: %v", err)
+		}
+		run := a.store.created[0]
+		if works := run.DeviceID != nil && *run.DeviceID == mac; works != c.works || !works && run.DeviceID != nil {
+			t.Errorf("%s: the run may work %v", name, run.DeviceID)
+		}
+		if len(a.store.windows) != c.windows || c.windows == 1 && a.store.windows[0] != (db.ShowComputerParams{RunID: run.ID, Screen: "App: Mail."}) {
+			t.Errorf("%s: it was shown %+v, want %d windows", name, a.store.windows, c.windows)
+		}
+	}
+
+	// A run that cannot be shown the window is not started: it would answer
+	// words about something it never saw.
+	a := newAnswering()
+	a.store.windowErr = errors.New("connection reset")
+	d := delivery("m-1", "answer Dana")
+	d.Device, d.Computer = &mac, &Computer{Screen: "App: Mail."}
+	if err := a.deliver(t, d); err == nil || len(a.runs.runs) != 0 {
+		t.Errorf("the window was not kept: %v, and %d runs started", err, len(a.runs.runs))
+	}
+}
+
+// Words said to an agent at work on a computer are told with what it cannot know:
+// that there is a window in front of the person it has not seen, that they speak
+// on another computer, or that they do not let it work this one any more.
+func TestWordsToAnAgentAtWorkSayWhatChangedOnTheComputer(t *testing.T) {
+	t.Parallel()
+
+	mac, book := uuid.New(), uuid.New()
+	for name, c := range map[string]struct {
+		first    *Computer // the leave its first words came with
+		device   *uuid.UUID
+		computer *Computer
+		told     string
+	}{
+		"a new window":        {&Computer{}, &mac, &Computer{Screen: "App: Notes."}, "\n[This may be about what is in front of them now: look before you go on.]"},
+		"the same as before":  {&Computer{}, &mac, &Computer{}, ""},
+		"from another":        {&Computer{}, &book, &Computer{Screen: "App: Notes."}, "\n[Said on another computer than the one you work. You cannot see that one: say so if this is about its screen.]"},
+		"no leave any more":   {&Computer{}, &mac, nil, "\n[They do not let agents work this computer any more: write no more steps, and say what is not done.]"},
+		"it works none":       {nil, &mac, &Computer{Screen: "App: Notes."}, ""},
+		"not from a computer": {&Computer{}, nil, nil, ""},
+	} {
+		a := newAnswering()
+		d := delivery("m-1", "answer Dana")
+		d.Device, d.Computer = &mac, c.first
+		if err := a.deliver(t, d); err != nil {
+			t.Fatalf("Deliver: %v", err)
+		}
+		d = delivery("m-2", "make it Saturday")
+		d.Device, d.Computer = c.device, c.computer
+		if err := a.deliver(t, d); err != nil {
+			t.Fatalf("%s: Deliver: %v", name, err)
+		}
+		if got := a.store.steers[a.store.created[0].ID]; len(got) != 1 || got[0] != "Asha: make it Saturday"+c.told {
+			t.Errorf("%s: steers = %q, want %q after the words", name, got, c.told)
+		}
+	}
+
+	a := newAnswering()
+	d := delivery("m-1", "answer Dana")
+	d.Device, d.Computer = &mac, &Computer{}
+	if err := a.deliver(t, d); err != nil {
+		t.Fatalf("Deliver: %v", err)
+	}
+	a.store.windowErr = errors.New("connection reset")
+	d.ExternalID, d.Text = "m-2", "make it Saturday"
+	if err := a.deliver(t, d); err == nil || len(a.store.steers[a.store.created[0].ID]) != 0 {
+		t.Errorf("which computer it works could not be read: %v, and it was steered all the same", err)
+	}
+}
+
 // A message while the run has a delegate at work goes to the delegate, which
 // reads it at its next step, not to the root that waits for it to return.
 func TestAMessageMidRunGoesToTheDelegateAtWork(t *testing.T) {
@@ -307,6 +398,33 @@ func TestAMessageMidRunGoesToTheDelegateAtWork(t *testing.T) {
 	}
 	if got := a.store.steers[root]; len(got) != 0 {
 		t.Errorf("the root was steered %q as well", got)
+	}
+}
+
+// Words from the app come over the API, as the dashboard's do, but they are
+// not the dashboard's: a request they give up is recorded as given up in a
+// chat.
+func TestWordsFromTheAppAreRecordedAsAChatsWords(t *testing.T) {
+	t.Parallel()
+
+	for via, device := range map[string]*uuid.UUID{"dashboard": nil, "channel": new(uuid.UUID)} {
+		a := newAnswering()
+		first := delivery("m-1", "email the invoice to Alice")
+		if err := a.deliver(t, first); err != nil {
+			t.Fatalf("Deliver: %v", err)
+		}
+		waiting := a.store.created[0].ID
+		a.store.asking = []db.Approval{{ID: uuid.New(), RootRunID: waiting, RequestedFor: &first.UserID}}
+		a.store.requeued = &db.RequeueAnsweredRow{ID: waiting, Attempt: 1}
+
+		again := delivery("m-2", "wait, send it to Bob instead")
+		again.UserID, again.Device = first.UserID, device
+		if _, err := a.inbox.DeliverOne(t.Context(), a.ch, again); err != nil {
+			t.Fatalf("DeliverOne: %v", err)
+		}
+		if got := a.store.superseded; len(got) != 1 || got[0].Via != via {
+			t.Errorf("from a device %v: superseded %+v, want via the %s", device != nil, got, via)
+		}
 	}
 }
 
@@ -443,6 +561,139 @@ func TestAMessageAnswersTheQuestionARunAsked(t *testing.T) {
 	}
 }
 
+// A notice of the app's is nobody's words. It answers no question and no request,
+// stops nothing, and gives up nothing that the run waits for its person for: it is
+// read as it is, when the run goes on. With nothing at work it begins a run.
+func TestANoticeIsNobodysWords(t *testing.T) {
+	t.Parallel()
+
+	for _, text := range []string{"[From this computer] Not all of your last steps were done.", "stop", "yes"} {
+		a := newAnswering()
+		if err := a.deliver(t, delivery("m-1", "answer the mail")); err != nil {
+			t.Fatalf("Deliver: %v", err)
+		}
+		run := a.store.created[0].ID
+		a.store.sessionQuestion = &db.Question{ID: uuid.New(), RunID: run, RootRunID: run, Question: "Whose?", Status: "pending"}
+		d := delivery("m-2", text)
+		d.Notice = true
+		a.store.asking = []db.Approval{{ID: uuid.New(), RootRunID: run, Code: "7K2F", Tool: "send_mail", Status: "pending", RequestedFor: &d.UserID}}
+		a.store.pending = a.store.asking
+		chat := a.store.created[0].SessionID
+		a.store.chains = map[uuid.UUID]db.Chain{chat: {ID: run, SessionID: chat}}
+		got, err := a.inbox.DeliverOne(t.Context(), a.ch, d)
+		if err != nil || got.Steered != run || got.Answers || got.Unanswered != "" {
+			t.Errorf("%q: %+v, %v; want it read by the run at work", text, got, err)
+		}
+		if len(a.store.answered) != 0 || len(a.store.decided) != 0 || len(a.store.superseded) != 0 || len(a.store.roomEnded) != 0 || len(a.runs.resumed) != 0 {
+			t.Errorf("%q: answered %+v, decided %v, gave up %v and %v; want nothing touched", text, a.store.answered, a.store.decided, a.store.superseded, a.store.roomEnded)
+		}
+		if told := a.store.steers[run]; len(told) != 1 || told[0] != text {
+			t.Errorf("%q: the run reads %q, want that and nobody's name", text, told)
+		}
+	}
+
+	a := newAnswering()
+	d := delivery("m-1", "[From this computer] Not all of your last steps were done.")
+	d.Notice = true
+	if got, err := a.inbox.DeliverOne(t.Context(), a.ch, d); err != nil || got.Run == uuid.Nil {
+		t.Errorf("with nothing at work: %+v, %v; want a run", got, err)
+	}
+}
+
+// A notice that is sent again is read once, whatever it says. One that was read is
+// noted as a "stop" is that was taken, and is none.
+func TestANoticeIsReadOnce(t *testing.T) {
+	t.Parallel()
+
+	a, bot := newAnswering(), uuid.New()
+	a.ch.BotID, a.store.botAgent = &bot, map[uuid.UUID]uuid.UUID{bot: *a.ch.AgentID}
+	deliver := func(d Delivery) {
+		t.Helper()
+		if _, err := a.inbox.DeliverOne(t.Context(), a.ch, d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	deliver(delivery("m-1", "answer the mail"))
+	run := a.store.created[0]
+	a.store.chains = map[uuid.UUID]db.Chain{run.SessionID: {ID: run.ID, SessionID: run.SessionID}}
+	d := delivery("m-2", "stop")
+	d.Notice = true
+	deliver(d)
+	stored, err := a.store.GetStoredMessage(t.Context(), db.GetStoredMessageParams{ChannelID: a.ch.ID, ExternalID: "m-2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.store.RecordTaken(t.Context(), db.RecordTakenParams{MessageID: stored.ID, SessionID: run.SessionID, AgentID: a.ch.AgentID, RunID: run.ID}); err != nil {
+		t.Fatal(err)
+	}
+	deliver(d)
+	if told := a.store.steers[run.ID]; len(told) != 1 {
+		t.Errorf("the run reads %q, want it once", told)
+	}
+}
+
+// What answers a run's question is told as an answer, so that nobody takes it for
+// words that interrupt the run. It says what changed on the run's computer as any
+// words to a run at work do, and nothing to one that works none.
+func TestAnAnswerToAQuestionSaysWhatChangedOnTheComputer(t *testing.T) {
+	t.Parallel()
+
+	mac, book := uuid.New(), uuid.New()
+	for name, c := range map[string]struct {
+		first    *Computer
+		device   *uuid.UUID
+		computer *Computer
+		answer   string
+	}{
+		"as before":         {&Computer{}, &mac, &Computer{}, "Dana"},
+		"no leave any more": {&Computer{}, &mac, nil, "Dana\n[They do not let agents work this computer any more: write no more steps, and say what is not done.]"},
+		"from another":      {&Computer{}, &book, &Computer{}, "Dana\n[Said on another computer than the one you work. You cannot see that one: say so if this is about its screen.]"},
+		"it works none":     {nil, &mac, nil, "Dana"},
+	} {
+		a := newAnswering()
+		d := delivery("m-1", "answer the mail")
+		d.Device, d.Computer = &mac, c.first
+		if err := a.deliver(t, d); err != nil {
+			t.Fatalf("Deliver: %v", err)
+		}
+		run := a.store.created[0].ID
+		a.store.sessionQuestion = &db.Question{ID: uuid.New(), RunID: run, RootRunID: run, Question: "Whose?", Status: "pending"}
+		if name != "as before" { // nothing else is waited for, and it goes on at once
+			a.store.requeued = &db.RequeueAnsweredRow{ID: run, Attempt: 1}
+		}
+		d = delivery("m-2", "Dana")
+		d.Device, d.Computer = c.device, c.computer
+		got, err := a.inbox.DeliverOne(t.Context(), a.ch, d)
+		if err != nil || got.Steered != run || !got.Answers {
+			t.Errorf("%s: %+v, %v; want the run at work, and that this answers it", name, got, err)
+		}
+		if said := a.store.answered; len(said) != 1 || said[0].Answer != c.answer {
+			t.Errorf("%s: answered %+v, want %q", name, said, c.answer)
+		}
+
+		// Any other words to it are no answer.
+		a.store.sessionQuestion = nil
+		d.ExternalID, d.Text = "m-3", "make it short"
+		if got, err := a.inbox.DeliverOne(t.Context(), a.ch, d); err != nil || got.Steered != run || got.Answers {
+			t.Errorf("%s: %+v, %v; want a run steered, and nothing answered", name, got, err)
+		}
+	}
+
+	a := newAnswering()
+	d := delivery("m-1", "answer the mail")
+	d.Device, d.Computer = &mac, &Computer{}
+	if err := a.deliver(t, d); err != nil {
+		t.Fatalf("Deliver: %v", err)
+	}
+	run := a.store.created[0].ID
+	a.store.sessionQuestion = &db.Question{ID: uuid.New(), RunID: run, RootRunID: run, Status: "pending"}
+	a.store.windowErr = errors.New("connection reset")
+	d.ExternalID, d.Text = "m-2", "Dana"
+	if err := a.deliver(t, d); err == nil || len(a.store.answered) != 0 {
+		t.Errorf("which computer it works could not be read: %v, and it was answered all the same", err)
+	}
+}
+
 // In a person's own chat with no question of its own, their message answers
 // a question their schedule or watcher asks there; one ended since it was
 // read leaves the message what it would have been.
@@ -474,6 +725,23 @@ func TestAMessageAnswersAnAutomationsQuestionInTheChat(t *testing.T) {
 	}
 	if len(gone.store.created) != 1 {
 		t.Errorf("started %d runs, want the message to start one as it would with no question", len(gone.store.created))
+	}
+}
+
+// A steer names its sender as a run it began would be told them, so one who
+// has an agent's name is told apart from it.
+func TestASteerTellsAPersonFromAnAgentOfTheirName(t *testing.T) {
+	t.Parallel()
+
+	a := newAnswering()
+	a.store.agents = []string{"ledger", "a\u200bsha"}
+	for _, id := range []string{"m-1", "m-2"} {
+		if err := a.deliver(t, delivery(id, "yes")); err != nil {
+			t.Fatalf("Deliver: %v", err)
+		}
+	}
+	if got := a.store.steers[a.store.created[0].ID]; len(got) != 1 || got[0] != "Asha (person): yes" {
+		t.Errorf("steers = %q, want the name marked as a person's", got)
 	}
 }
 

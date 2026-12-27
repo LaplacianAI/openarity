@@ -4,6 +4,7 @@ import {
   CircleDashed,
   Clock,
   Hash,
+  Laptop,
   LayoutDashboard,
   type LucideIcon,
   MessageCircle,
@@ -16,6 +17,7 @@ import {
   type ChannelState,
   channelState,
   DASHBOARD,
+  DEVICE,
   SLACK,
   TELEGRAM,
   WHATSAPP,
@@ -26,6 +28,7 @@ const ICONS: Record<string, LucideIcon> = {
   [SLACK]: Hash,
   [TELEGRAM]: Send,
   [WHATSAPP]: MessageCircle,
+  [DEVICE]: Laptop,
   [DASHBOARD]: LayoutDashboard,
 };
 

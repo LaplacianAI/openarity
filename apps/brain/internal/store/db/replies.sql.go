@@ -42,11 +42,16 @@ SELECT c.id, c.run_id, c.team_id, c.channel_id, c.kind, c.text, c.attempts, c.pa
        ch.provider, ch.reply_url,
        s.provider_ref AS session_ref, s.kind AS session_kind,
        m.external_id AS in_reply_to,
-       sb.id AS bot_id
+       sb.id AS bot_id,
+       -- Who wrote it, and who handed that run over, for a receiver that
+       -- names the agent (custom): its root's, as a delegate speaks under it.
+       root.agent_name AS agent_name,
+       coalesce((SELECT h.from_agent FROM handovers h WHERE h.run_id = root.id AND h.state = 'started'), '')::text AS handed_over_by
 FROM claimed c
 JOIN channels ch ON ch.id = c.channel_id
 JOIN sessions s ON s.id = c.session_id
 JOIN runs r ON r.id = c.run_id
+JOIN runs root ON root.id = r.root_run_id
 LEFT JOIN bots sb ON sb.id = (
     -- Of this channel's bots, the one named, else the channel's own: the
     -- order puts false (not the channel's own) first. The same pick as
@@ -68,22 +73,24 @@ type ClaimDueRepliesParams struct {
 }
 
 type ClaimDueRepliesRow struct {
-	ID          int64
-	RunID       uuid.UUID
-	TeamID      uuid.UUID
-	ChannelID   uuid.UUID
-	Kind        string
-	Text        string
-	Attempts    int32
-	PartsSent   int32
-	EventSeq    *int32
-	Detail      []byte
-	Provider    string
-	ReplyUrl    *string
-	SessionRef  *string
-	SessionKind string
-	InReplyTo   *string
-	BotID       *uuid.UUID
+	ID           int64
+	RunID        uuid.UUID
+	TeamID       uuid.UUID
+	ChannelID    uuid.UUID
+	Kind         string
+	Text         string
+	Attempts     int32
+	PartsSent    int32
+	EventSeq     *int32
+	Detail       []byte
+	Provider     string
+	ReplyUrl     *string
+	SessionRef   *string
+	SessionKind  string
+	InReplyTo    *string
+	BotID        *uuid.UUID
+	AgentName    string
+	HandedOverBy string
 }
 
 // The replies due now, at most one per conversation: the oldest still pending.
@@ -136,6 +143,8 @@ func (q *Queries) ClaimDueReplies(ctx context.Context, arg ClaimDueRepliesParams
 			&i.SessionKind,
 			&i.InReplyTo,
 			&i.BotID,
+			&i.AgentName,
+			&i.HandedOverBy,
 		); err != nil {
 			return nil, err
 		}
@@ -189,7 +198,7 @@ SELECT greatest(0,
      WHERE r.root_run_id = $1::uuid AND e.kind IN ('said', 'ui'))
   - (SELECT count(*) FROM runs root
      JOIN messages m ON m.session_id = root.session_id AND m.received_at >= root.created_at
-     WHERE root.id = $1::uuid AND m.id IS DISTINCT FROM root.message_id
+     WHERE root.id = $1::uuid AND m.id IS DISTINCT FROM root.message_id AND NOT m.answer
        -- legacy-asks: messages.consumed_by, for a message from before.
        AND (m.consumed_by IN (SELECT r.id FROM runs r WHERE r.root_run_id = root.id)
          OR EXISTS (SELECT 1 FROM message_asks a JOIN runs r ON r.id = a.consumed_by
@@ -202,7 +211,8 @@ SELECT greatest(0,
 // fifty. What it showed (show) is told too, so words and surfaces share the
 // one limit. Each message the tree read while it worked, beyond the one that
 // started it, gives the tree one more say: room for its answer, however
-// much it said before. A message with no row (a direct session steered
+// much it said before; a yes or no to a request is a decision and nothing the
+// tree read. A message with no row (a direct session steered
 // through the API) gives none, and the count never falls below zero.
 func (q *Queries) CountSaidInTree(ctx context.Context, rootID uuid.UUID) (int64, error) {
 	row := q.db.QueryRow(ctx, countSaidInTree, rootID)
@@ -348,12 +358,12 @@ func (q *Queries) GetReplyFile(ctx context.Context, id int64) (GetReplyFileRow, 
 }
 
 const getReplyReach = `-- name: GetReplyReach :one
-SELECT (s.schedule_id IS NULL AND s.watcher_id IS NULL
-        AND (s.channel_id IS NULL OR ch.provider = 'dashboard'
+SELECT (s.schedule_id IS NULL AND s.watcher_id IS NULL AND NOT run_fired(root.id)
+        AND (s.channel_id IS NULL OR read_live(ch.provider)
              OR (root.reply_to_channel AND (ch.provider <> 'custom' OR ch.reply_url IS NOT NULL))))::bool AS answers,
-       (s.channel_id IS NULL OR ch.provider = 'dashboard')::bool AS streamed,
+       (s.channel_id IS NULL OR read_live(ch.provider))::bool AS streamed,
        (s.channel_id IS NULL)::bool AS no_channel,
-       ((s.channel_id IS NULL OR ch.provider = 'dashboard'
+       ((s.channel_id IS NULL OR read_live(ch.provider)
          OR (root.reply_to_channel AND (ch.provider <> 'custom' OR ch.reply_url IS NOT NULL)))
         AND s.provider_ref IS DISTINCT FROM 'trigger:' || coalesce(s.schedule_id, s.watcher_id)::text)::bool AS asks
 FROM runs r
@@ -371,15 +381,16 @@ type GetReplyReachRow struct {
 }
 
 // Whether a run can tell its person something while it works (reply), and
-// how: its tree answers a person's message, on the dashboard or the API's
-// stream, or on a channel it can post to. A schedule's or a watcher's
-// conversation answers nobody who is waiting, so it says no; a delegate
-// answers as its root does. streamed is a conversation read on its stream,
+// how: its tree answers a person's message, on a stream (the dashboard's, the
+// app's or the API's), or on a channel it can post to. A schedule's or a watcher's run
+// answers nobody who is waiting, in its own conversation or in the chat it
+// shares, so it says no; a delegate answers as its root does. streamed is a conversation read on its stream,
 // whose event is the delivery. asks is whether it can ask its person
-// something and wait (ask): the same, a schedule's or a watcher's included,
-// whose owner is asked in the chat it posts to; but not one in its own
-// conversation on the dashboard (triggers names it 'trigger:<id>'), where
-// nobody writes and no chat of theirs is, so nothing could answer it.
+// something and wait (ask): the same, a schedule's or a watcher's
+// included, whose owner is asked in the chat it posts to; but not one in
+// its own conversation on the dashboard (triggers names it
+// 'trigger:<id>'), where nobody writes and no chat of theirs is, so
+// nothing could answer it.
 // no_channel is a conversation the API or the CLI began: read on its stream,
 // with no chat to tap a choice in.
 func (q *Queries) GetReplyReach(ctx context.Context, runID uuid.UUID) (GetReplyReachRow, error) {
@@ -395,7 +406,7 @@ func (q *Queries) GetReplyReach(ctx context.Context, runID uuid.UUID) (GetReplyR
 }
 
 const getSessionFileReach = `-- name: GetSessionFileReach :one
-SELECT (s.channel_id IS NULL OR ch.provider = 'dashboard')::bool AS streamed,
+SELECT (s.channel_id IS NULL OR read_live(ch.provider))::bool AS streamed,
        COALESCE(ch.provider, '')::text AS provider,
        (ch.provider IS NOT NULL AND (ch.provider <> 'custom' OR ch.reply_url IS NOT NULL))::bool AS postable
 FROM sessions s
@@ -410,8 +421,8 @@ type GetSessionFileReachRow struct {
 }
 
 // Where a conversation's files can reach. One read on its stream, the
-// dashboard's or the API's, takes them there: it has no channel, or the
-// team's dashboard channel, which nothing posts to. Any other is its
+// dashboard's, the app's or the API's, takes them there: it has no channel,
+// or one nothing posts to (read_live). Any other is its
 // channel's provider, and whether that channel can be posted back to.
 func (q *Queries) GetSessionFileReach(ctx context.Context, sessionID uuid.UUID) (GetSessionFileReachRow, error) {
 	row := q.db.QueryRow(ctx, getSessionFileReach, sessionID)
@@ -493,7 +504,7 @@ func (q *Queries) GiveUpReply(ctx context.Context, arg GiveUpReplyParams) (int64
 const insertApprovalPrompt = `-- name: InsertApprovalPrompt :execrows
 INSERT INTO replies (team_id, run_id, session_id, channel_id, in_reply_to, kind, text, event_seq, detail)
 SELECT r.team_id, r.id, r.session_id, s.channel_id,
-       (SELECT m.id FROM messages m WHERE m.session_id = r.session_id
+       (SELECT m.id FROM messages m WHERE m.session_id = r.session_id AND NOT run_fired(r.root_run_id)
         ORDER BY m.received_at DESC, m.id DESC LIMIT 1),
        'approval', $1::text, $2::integer, $3::jsonb
 FROM runs r
@@ -517,7 +528,8 @@ type InsertApprovalPromptParams struct {
 // later asks again, and a park written twice is one prompt. Only a top-level
 // run answers a channel; one whose session came from none, or a custom
 // channel with no reply URL (nowhere to post), inserts nothing.
-// It answers the newest message the run read, as its answer will.
+// It answers the newest message the run read, as its answer will; a fired
+// run's root read none (InsertReply).
 func (q *Queries) InsertApprovalPrompt(ctx context.Context, arg InsertApprovalPromptParams) (int64, error) {
 	result, err := q.db.Exec(ctx, insertApprovalPrompt,
 		arg.Text,
@@ -608,6 +620,7 @@ SELECT $1::uuid, $2::uuid, $3::uuid,
        $6::jsonb
 FROM channels ch
 WHERE ch.id = $7::uuid
+  AND NOT read_live(ch.provider)
   AND (ch.provider <> 'custom' OR ch.reply_url IS NOT NULL)
 ON CONFLICT (in_reply_to) WHERE kind = 'notice' DO NOTHING
 `
@@ -626,6 +639,7 @@ type InsertNoticeParams struct {
 // asked, answering the message (or the tap) it is about: one at most for
 // each, so a delivery the platform repeats is told once. A custom channel
 // with no reply URL is told nothing, as InsertReply: it has nowhere to post.
+// Nor is a chat read on its stream, which shows the answer itself.
 func (q *Queries) InsertNotice(ctx context.Context, arg InsertNoticeParams) (int64, error) {
 	result, err := q.db.Exec(ctx, insertNotice,
 		arg.TeamID,
@@ -677,7 +691,7 @@ func (q *Queries) InsertQueuedReply(ctx context.Context, arg InsertQueuedReplyPa
 const insertReply = `-- name: InsertReply :one
 INSERT INTO replies (team_id, run_id, session_id, channel_id, in_reply_to, kind, text)
 SELECT r.team_id, r.id, r.session_id, s.channel_id,
-       (SELECT m.id FROM messages m WHERE m.session_id = r.session_id AND NOT m.answer
+       (SELECT m.id FROM messages m WHERE m.session_id = r.session_id AND NOT m.answer AND NOT run_fired(r.root_run_id)
           AND ($1::timestamptz IS NULL OR m.received_at < $1::timestamptz)
         ORDER BY m.received_at DESC, m.id DESC LIMIT 1),
        $2::text, $3::text
@@ -705,7 +719,9 @@ type InsertReplyParams struct {
 // answer a channel, or whose session came from none, inserts nothing and the
 // caller gets pgx.ErrNoRows. So does a custom channel with no reply URL: it
 // takes messages in and has nowhere to post back to, and a reply written for
-// it could only be given up.
+// it could only be given up. A run a schedule or a watcher started (its
+// root, as for InsertApprovalPrompt; a channel run is its own) read no
+// message, though it shares its chat's conversation: it quotes none.
 func (q *Queries) InsertReply(ctx context.Context, arg InsertReplyParams) (Reply, error) {
 	row := q.db.QueryRow(ctx, insertReply,
 		arg.UnreadSince,
@@ -874,7 +890,7 @@ JOIN sessions s ON s.id = root.session_id
 LEFT JOIN channels ch ON ch.id = s.channel_id
 LEFT JOIN replies rp ON rp.run_id = e.run_id AND rp.event_seq = e.seq
 WHERE e.run_id = $1::uuid AND e.kind IN ('said', 'ui')
-  AND (rp.id IS NOT NULL OR s.channel_id IS NULL OR ch.provider = 'dashboard')
+  AND (rp.id IS NOT NULL OR s.channel_id IS NULL OR read_live(ch.provider))
 ORDER BY e.seq
 `
 

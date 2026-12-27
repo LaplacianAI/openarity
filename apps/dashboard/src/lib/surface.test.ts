@@ -33,6 +33,7 @@ const runWith = (shown: Shown[]): RunTurn => ({
   requests: [],
   files: [],
   told: [],
+  handed: [],
   questions: [],
   shown,
   apps: [],

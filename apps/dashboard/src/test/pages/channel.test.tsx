@@ -207,6 +207,25 @@ describe("settings", () => {
     expect(screen.queryByText(/Webhook (URL|path)/)).toBeNull();
   });
 
+  // The team's app has no webhook, no secret and no senders to tell anything:
+  // what goes with it is the computers people linked.
+  it("gives the app's channel no webhook, and says whose computers go with it", async () => {
+    brain({
+      ...team(["channel:write"]),
+      ...listed({ ...support, provider: "device", name: "Openarity app", bot_count: 1 }),
+      ...BOTS,
+    });
+    at("c1", "settings");
+    expect(
+      await screen.findByText(
+        "Signs out every computer linked to it, for good. Its chats stay readable.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Webhook|secret|token|platform/i)).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Disconnect" }));
+    expect(await screen.findByRole("dialog")).toHaveTextContent(/everyone links theirs again/);
+  });
+
   // Every team has the dashboard's channel, made with the team: there is
   // nothing to disconnect, and no webhook reaches it.
   it("shows the dashboard's channel as built in, with no disconnect and no webhook", async () => {
@@ -645,6 +664,7 @@ describe("people", () => {
             user_id: "u1",
             created_at: STAMP,
             name: "Asha Menon",
+            channel_user: true,
             role: "admin",
             last_spoke_at: STAMP,
           },
@@ -653,6 +673,7 @@ describe("people", () => {
             user_id: "u2",
             created_at: STAMP,
             name: "Rahul Iyer",
+            channel_user: true,
             role: "member",
             last_spoke_at: null,
           },
@@ -734,6 +755,7 @@ describe("a channel's tabs", () => {
     }
     expect(tabsOf("custom")).toEqual(["settings", "chats", "people"]);
     expect(tabsOf("dashboard")).toEqual(["settings", "chats"]);
+    expect(tabsOf("device")).toEqual(["bots", "chats", "settings"]);
   });
 
   it("show no count on Bots when the brain did not count them", async () => {
@@ -830,7 +852,15 @@ describe("people, a page at a time", () => {
         failing ? { status: 500, text: "the queue is down" } : { body: { items: [waiter(1)] } },
       "GET /teams/{id}/channels/{channelID}/senders": {
         body: {
-          items: [{ sender_ref: "U01AA", user_id: "u1", created_at: STAMP, name: "Asha Menon" }],
+          items: [
+            {
+              sender_ref: "U01AA",
+              user_id: "u1",
+              created_at: STAMP,
+              name: "Asha Menon",
+              channel_user: true,
+            },
+          ],
         },
       },
     });
@@ -853,6 +883,7 @@ describe("who is let in, a page at a time", () => {
     user_id: `u${n}`,
     created_at: STAMP,
     name: `Let in ${n}`,
+    channel_user: true,
   });
   const quiet = {
     "GET /teams/{id}/members": { body: { items: [] } },
@@ -1131,7 +1162,15 @@ describe("a channel's page, read again", () => {
         ],
       },
       "GET /teams/{id}/channels/{channelID}/senders": {
-        items: [{ sender_ref: "U01AA", user_id: "u1", created_at: STAMP, name: "Asha Menon" }],
+        items: [
+          {
+            sender_ref: "U01AA",
+            user_id: "u1",
+            created_at: STAMP,
+            name: "Asha Menon",
+            channel_user: true,
+          },
+        ],
       },
     };
     let reads = 0;
@@ -1241,18 +1280,20 @@ describe("a refresh that failed, tried again", () => {
 });
 
 describe("people, when the team's members can't be read", () => {
-  it("says so, and calls whom an unnamed sender speaks as not known", async () => {
+  it("says so, and still says whom each sender speaks as", async () => {
     brain({
       ...team(["channel:read"]),
       ...listed(support),
       "GET /teams/{id}/members": { status: 500, text: "the directory is down" },
       "GET /teams/{id}/channels/{channelID}/senders/pending": { body: { items: [] } },
       "GET /teams/{id}/channels/{channelID}/senders": {
-        body: { items: [{ sender_ref: "U01AA", user_id: "u1", created_at: STAMP }] },
+        body: {
+          items: [{ sender_ref: "U01AA", user_id: "u1", subject: "asha-1", created_at: STAMP }],
+        },
       },
     });
     at("c1", "people");
-    expect(await screen.findByText("Not known")).toBeInTheDocument();
+    expect(await screen.findByText("asha-1")).toBeInTheDocument();
     expect(failedLines()).toEqual([
       expect.stringContaining("Couldn't read the team's members, who senders speak as."),
     ]);
@@ -1371,8 +1412,20 @@ describe("more of a channel's people, when they can't be read", () => {
     [
       "who is let in",
       "GET /teams/{id}/channels/{channelID}/senders",
-      { sender_ref: "L1", user_id: "u1", created_at: STAMP, name: "Let in one" },
-      { sender_ref: "L2", user_id: "u2", created_at: STAMP, name: "Let in two" },
+      {
+        sender_ref: "L1",
+        user_id: "u1",
+        created_at: STAMP,
+        name: "Let in one",
+        channel_user: true,
+      },
+      {
+        sender_ref: "L2",
+        user_id: "u2",
+        created_at: STAMP,
+        name: "Let in two",
+        channel_user: true,
+      },
       "Let in one",
       "Let in two",
     ],
@@ -1617,5 +1670,59 @@ describe("renaming a channel", () => {
     at("c1", "settings");
     await screen.findByRole("heading", { name: "Dashboard" });
     expect(screen.queryByRole("button", { name: "Rename" })).toBeNull();
+  });
+});
+
+describe("what Slack does not tell the channel's bots", () => {
+  const bot = (name: string, missing?: string[]) => ({
+    id: `b-${name}`,
+    channel_id: "c1",
+    provider: "slack",
+    name,
+    agent_id: "a1",
+    agent_name: name,
+    answers_in: "everywhere",
+    first: true,
+    created_at: STAMP,
+    missing_scopes: missing,
+  });
+  const people = (actions: string[], bots: object[]) =>
+    brain({
+      ...team(actions),
+      ...listed({ ...support, provider: "slack" }),
+      "GET /teams/{id}/members": { body: { items: [] } },
+      "GET /teams/{id}/channels/{channelID}/bots": { body: { items: bots } },
+      "GET /teams/{id}/channels/{channelID}/senders/pending": { body: { items: [] } },
+      "GET /teams/{id}/channels/{channelID}/senders": { body: { items: [] } },
+    });
+
+  it("says which app lacks what, to someone who can change the channel", async () => {
+    people(
+      ["channel:read", "channel:write"],
+      [bot("Scout", ["channels:read", "users:read"]), bot("Ledger", ["users:read"]), bot("Ops")],
+    );
+    at("c1", "people");
+    const note = await screen.findByRole("region", { name: "What Slack does not tell" });
+    const [scout, ledger, ...rest] = within(note).getAllByRole("listitem");
+    expect(rest).toHaveLength(0);
+    expect(scout).toHaveTextContent(
+      "Slack does not let Scout's app see who is in a channel. Under OAuth & Permissions, add channels:read and users:read to its bot token scopes, then install it again.",
+    );
+    expect(ledger).toHaveTextContent("Ledger's app see what people are called");
+    expect(note).toHaveTextContent("This goes away within about an hour");
+    expect(within(note).getByRole("link", { name: /Open your Slack apps/ })).toHaveAttribute(
+      "href",
+      "https://api.slack.com/apps",
+    );
+  });
+
+  it.each([
+    ["nothing is missing", ["channel:read", "channel:write"], [bot("Scout")]],
+    ["the reader cannot fix it", ["channel:read"], [bot("Scout", ["users:read"])]],
+  ])("says nothing when %s", async (_, actions, bots) => {
+    people(actions, bots);
+    at("c1", "people");
+    await screen.findByText("Nobody is waiting on this channel.");
+    expect(screen.queryByRole("region", { name: "What Slack does not tell" })).toBeNull();
   });
 });

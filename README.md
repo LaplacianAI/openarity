@@ -611,6 +611,7 @@ Everything except the probes requires `Authorization: Bearer <token>`.
 | `GET /healthz`, `GET /readyz`         | anyone, unauthenticated             |
 | `GET /auth/config`                    | anyone, unauthenticated             |
 | `GET /whoami`                         | any authenticated caller            |
+| `PATCH /whoami`                       | the caller, for their own name      |
 | `GET /users`                          | `user:read` in **some** team        |
 | `POST /teams`                         | super admins                        |
 | `GET /teams`                          | every team, or your own             |
@@ -861,6 +862,8 @@ apps/cli/       oa, the command-line client
   cmd/oa/       the commands
   internal/     config, contexts, credentials, output formats
   internal/client/  generated from the brain's spec by oapi-codegen
+apps/device/    the app for people's own computers — not released yet
+  internal/     what every system shares; each system's own part gets a folder beside it
 apps/dashboard/ the web dashboard, embedded into the brain's binary
   src/api/      the only place it performs HTTP, typed from the brain's schemas
   src/routes/   one file per screen, TanStack Router

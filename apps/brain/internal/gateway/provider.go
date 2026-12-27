@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -197,6 +198,22 @@ type Socket interface {
 	HoldsConnection()
 }
 
+// Live is a provider whose chats are read on their stream as they are
+// written: the team's app. What is said reaches the inbox through the API,
+// and nothing is posted, so it declares no routes, keeps no secret and is no
+// Replier. db.ReadLive says the same of a channel's row.
+type Live interface {
+	Provider
+	ReadLive()
+}
+
+// Worded is a provider whose bots are words in a message: a linked number's
+// on WhatsApp, and in the team's app the names people say.
+type Worded interface {
+	Provider
+	CalledByWord()
+}
+
 // Notifier tells a sender nobody has let in where they stand, in the
 // conversation they wrote in: that they are waiting, and later that they are
 // in. Optional, like Replier. Notice is pure.
@@ -207,8 +224,8 @@ type Notifier interface {
 // DirectOpener opens a direct conversation between the bot and one person
 // on the platform, for a schedule that answers its maker there: Slack's
 // conversations.open. Pure like Reply: DirectRequest builds the request and
-// DirectRef reads the answer into the session ref replies go to. A refusal
-// is said for a person, naming what the app lacks.
+// DirectRef reads the answer into the session ref replies go to. A no it would
+// give again is a *Refusal, said for a person and naming what the app lacks.
 type DirectOpener interface {
 	DirectRequest(creds Credentials, user string) (OutboundRequest, error)
 	DirectRef(body []byte) (string, error)
@@ -216,11 +233,105 @@ type DirectOpener interface {
 
 // ChannelFinder looks up a channel on the platform as the bot sees it, for a
 // schedule that posts at a channel's top level: Slack's conversations.info.
-// ChannelName reads the answer: the channel's name, or a refusal said for a
-// person (the bot is not in it, or there is no such channel).
+// ChannelName reads the answer: the channel's name, or, for a no it would give
+// again, a *Refusal said for a person (the bot is not in it, or there is no
+// such channel).
 type ChannelFinder interface {
 	ChannelRequest(creds Credentials, ref string) (OutboundRequest, error)
 	ChannelName(body []byte) (string, error)
+}
+
+// PresenceAsker asks the platform whether a bot is in a conversation, for a
+// hand-over to an agent whose bot has been sent nothing of it yet: Slack's
+// conversations.info, Telegram's getChatMember. Pure like Reply, and asked
+// with the credentials of the bot it is about. InChat reads the answer: an
+// error is an answer that does not say.
+type PresenceAsker interface {
+	InChatRequest(creds Credentials, conversation string) (OutboundRequest, error)
+	InChat(body []byte) (bool, error)
+}
+
+// ChatNamer is a provider whose conversations are in chats people share, so
+// the brain keeps who is in each: a Slack thread is in its channel, a
+// Telegram topic in its group. ChatOf is the chat a group's or a thread's
+// conversation is in.
+type ChatNamer interface {
+	ChatOf(conversation string) string
+}
+
+// ChatPerson is one person or bot in a chat, as its platform says. Ref is
+// their account, the same as Author.Ref on what they write; MentionRef what a
+// mention names them by where that is not Ref. Named is whether the answer
+// said who they are, and not only that they are there. Gone is an account no
+// longer in use.
+type ChatPerson struct {
+	Ref        string
+	MentionRef string
+	Name       string
+	Title      string
+	Bot        bool
+	Named      bool
+	Gone       bool
+}
+
+// PeopleLister asks the platform who is in a chat, as a bot in it: Slack's
+// conversations.members, Telegram's getChatAdministrators. Pure like Reply.
+// People reads the answer: everyone is whether it listed all of them.
+type PeopleLister interface {
+	ChatNamer
+	PeopleRequest(creds Credentials, chat string) (OutboundRequest, error)
+	People(body []byte) (people []ChatPerson, everyone bool, err error)
+}
+
+// ChatListing is who is in a chat, as its platform says. Everyone is whether
+// that is all of them. Name is what the chat is called, where the list says it.
+type ChatListing struct {
+	People   []ChatPerson
+	Everyone bool
+	Name     string
+}
+
+// PersonAsker asks the platform who one account is, for a PeopleLister whose
+// list gives accounts alone: Slack's users.info. Pure like Reply.
+type PersonAsker interface {
+	PersonRequest(creds Credentials, ref string) (OutboundRequest, error)
+	Person(body []byte) (ChatPerson, error)
+}
+
+// ChatNameAsker asks the platform what a chat is called, for a PeopleLister
+// whose list does not say: Slack's conversations.info, Telegram's getChat.
+// Pure like Reply. ChatName is the name as a person there sees it, with
+// whatever the platform writes before one ("#finance"), or GroupMessage.
+type ChatNameAsker interface {
+	ChatNameRequest(creds Credentials, chat string) (OutboundRequest, error)
+	ChatName(body []byte) (string, error)
+}
+
+// GroupMessage is what a chat between a few people that has no name of its own
+// is called: Slack's group message.
+const GroupMessage = "a group message"
+
+// ErrGroupMessage is a platform that will not say who is in a group message,
+// which the app is not meant to be let read.
+var ErrGroupMessage = errors.New("the platform does not say who is in " + GroupMessage)
+
+// MissingScopes is a platform that will not say who is in a chat until the
+// channel's app is given Scopes. Said is its refusal.
+type MissingScopes struct {
+	Scopes []string
+	Said   error
+}
+
+func (m *MissingScopes) Error() string { return m.Said.Error() }
+func (m *MissingScopes) Unwrap() error { return m.Said }
+
+// AnswersUnnamed is a provider where someone an agent asked in a thread
+// answers it with their next message there, naming nobody (Receiver.wasAsked): Slack.
+// Not one where a reply to the agent's message reaches it already, or whose
+// group is one long conversation, where the next message may be about
+// anything.
+type AnswersUnnamed interface {
+	AnswersUnnamed()
 }
 
 // A PlatformChannel is a channel as its platform lists it.
@@ -333,6 +444,12 @@ type Outbound struct {
 	// InReplyTo is the provider's id for the message it answers. Empty when it
 	// answers several that came in while the team was working.
 	InReplyTo string
+	// Agent is the agent that wrote it, and HandedOverBy the agent whose
+	// post handed that agent the work; empty when nobody handed it over.
+	// A platform that shows who wrote each message itself (custom) sends
+	// them; one whose bots are the agents' needs neither.
+	Agent        string
+	HandedOverBy string
 	// Kind is "answer", "apology" when the run failed, "event": one step
 	// of a run still working, sent before its answer and quoting nothing,
 	// "approval": a run asking its person, "notice": the brain's short
@@ -449,8 +566,17 @@ type Registry struct {
 	issuers   map[string]bool
 	directs   map[string]DirectOpener
 	finders   map[string]ChannelFinder
+	presences map[string]PresenceAsker
 	listers   map[string]ChannelLister
 	editors   map[string]StatusEditor
+	handovers map[string]Handover
+	chats     map[string]ChatNamer
+	people    map[string]PeopleLister
+	persons   map[string]PersonAsker
+	chatNames map[string]ChatNameAsker
+	unnamed   map[string]bool
+	worded    map[string]bool
+	live      map[string]bool
 }
 
 func NewRegistry(providers ...Provider) (Registry, error) {
@@ -458,8 +584,10 @@ func NewRegistry(providers ...Provider) (Registry, error) {
 		providers: map[string]Provider{}, repliers: map[string]Replier{}, setups: map[string]Setup{},
 		toURL: map[string]bool{}, events: map[string]bool{}, files: map[string]fileCaps{}, uploaders: map[string]FileUploader{}, connects: map[string]Connector{}, notifiers: map[string]Notifier{},
 		sockets: map[string]bool{}, issuers: map[string]bool{},
-		directs: map[string]DirectOpener{}, finders: map[string]ChannelFinder{}, listers: map[string]ChannelLister{},
-		editors: map[string]StatusEditor{},
+		directs: map[string]DirectOpener{}, finders: map[string]ChannelFinder{}, presences: map[string]PresenceAsker{}, listers: map[string]ChannelLister{},
+		editors: map[string]StatusEditor{}, handovers: map[string]Handover{DashboardProvider: DashboardHandover{}},
+		chats: map[string]ChatNamer{}, people: map[string]PeopleLister{}, persons: map[string]PersonAsker{}, chatNames: map[string]ChatNameAsker{}, unnamed: map[string]bool{},
+		worded: map[string]bool{}, live: map[string]bool{},
 	}
 	for _, p := range providers {
 		name := p.Name()
@@ -469,7 +597,15 @@ func NewRegistry(providers ...Provider) (Registry, error) {
 		if _, dup := reg.providers[name]; dup {
 			return Registry{}, fmt.Errorf("gateway: two providers named %q", name)
 		}
-		if _, ok := p.(Socket); ok {
+		if _, ok := p.(Worded); ok {
+			reg.worded[name] = true
+		}
+		if _, ok := p.(Live); ok {
+			if err := checkLive(p); err != nil {
+				return Registry{}, err
+			}
+			reg.live[name] = true
+		} else if _, ok := p.(Socket); ok {
 			// Mounted, a route would be a webhook nothing verifies.
 			if len(p.Routes()) > 0 {
 				return Registry{}, fmt.Errorf("gateway: provider %q holds a connection and declares routes", name)
@@ -530,11 +666,32 @@ func NewRegistry(providers ...Provider) (Registry, error) {
 		if f, ok := p.(ChannelFinder); ok {
 			reg.finders[name] = f
 		}
+		if a, ok := p.(PresenceAsker); ok {
+			reg.presences[name] = a
+		}
 		if l, ok := p.(ChannelLister); ok {
 			reg.listers[name] = l
 		}
 		if e, ok := p.(StatusEditor); ok {
 			reg.editors[name] = e
+		}
+		if h, ok := p.(Handover); ok {
+			reg.handovers[name] = h
+		}
+		if c, ok := p.(ChatNamer); ok {
+			reg.chats[name] = c
+		}
+		if l, ok := p.(PeopleLister); ok {
+			reg.people[name] = l
+		}
+		if a, ok := p.(PersonAsker); ok {
+			reg.persons[name] = a
+		}
+		if a, ok := p.(ChatNameAsker); ok {
+			reg.chatNames[name] = a
+		}
+		if _, ok := p.(AnswersUnnamed); ok {
+			reg.unnamed[name] = true
 		}
 		if s, ok := p.(Setup); ok {
 			for _, k := range s.Supplied() {
@@ -551,6 +708,15 @@ func NewRegistry(providers ...Provider) (Registry, error) {
 func (r Registry) Get(name string) (Provider, bool) {
 	p, ok := r.providers[name]
 	return p, ok
+}
+
+// Handover is what a channel of provider name says about hand-overs: the
+// provider's own, or the dashboard's for the dashboard, which has no adapter
+// and is registered with every registry. A provider that says nothing hands
+// over nowhere.
+func (r Registry) Handover(name string) (Handover, bool) {
+	h, ok := r.handovers[name]
+	return h, ok
 }
 
 // Replier is how the named provider sends replies, if it sends them at all.
@@ -597,11 +763,37 @@ func (r Registry) ChannelFinder(name string) (ChannelFinder, bool) {
 	return f, ok
 }
 
+// PresenceAsker is how the named provider asks whether a bot is in a
+// conversation, if it can.
+func (r Registry) PresenceAsker(name string) (PresenceAsker, bool) {
+	a, ok := r.presences[name]
+	return a, ok
+}
+
 // ChannelLister is how the named provider lists its channels, if it can.
 func (r Registry) ChannelLister(name string) (ChannelLister, bool) {
 	l, ok := r.listers[name]
 	return l, ok
 }
+
+// ChatOf is the chat people share that a conversation of kind kind is in, or
+// "" for none: a direct chat, or a provider whose conversations are in none.
+func (r Registry) ChatOf(name string, kind SessionKind, conversation string) string {
+	c, ok := r.chats[name]
+	if !ok || kind == SessionDirect {
+		return ""
+	}
+	return c.ChatOf(conversation)
+}
+
+// PeopleListers is every provider that lists who is in a chat, sorted.
+func (r Registry) PeopleListers() []string {
+	return slices.Sorted(maps.Keys(r.people))
+}
+
+// AnswersUnnamed is whether someone asked in a thread of the named
+// provider's answers with their next message there.
+func (r Registry) AnswersUnnamed(name string) bool { return r.unnamed[name] }
 
 // TakesReplyURL is whether the named provider's channels say where replies go.
 func (r Registry) TakesReplyURL(name string) bool { return r.toURL[name] }
@@ -636,6 +828,12 @@ func (r Registry) IssuesSigningSecret(name string) bool { return r.issuers[name]
 // sent by the process that holds it.
 func (r Registry) HoldsConnection(name string) bool { return r.sockets[name] }
 
+// CalledByWord is whether the named provider's bots are words in a message.
+func (r Registry) CalledByWord(name string) bool { return r.worded[name] }
+
+// ReadLive is whether the named provider's chats are read on their stream.
+func (r Registry) ReadLive(name string) bool { return r.live[name] }
+
 // Sockets is every provider that holds a connection, sorted.
 func (r Registry) Sockets() []string {
 	return slices.Sorted(maps.Keys(r.sockets))
@@ -644,6 +842,18 @@ func (r Registry) Sockets() []string {
 // Names is every registered provider, sorted.
 func (r Registry) Names() []string {
 	return slices.Sorted(maps.Keys(r.providers))
+}
+
+// checkLive refuses a provider read on its stream that also has a way in or
+// out of its own: a route would be a webhook nothing verifies, a secret or a
+// connection one nothing uses, and a reply would tell the answer twice.
+func checkLive(p Provider) error {
+	_, posts := p.(Replier)
+	_, holds := p.(Socket)
+	if len(p.Routes()) > 0 || len(p.Keys()) > 0 || posts || holds {
+		return fmt.Errorf("gateway: provider %q is read live, so it takes no routes, keys, replies or connection", p.Name())
+	}
+	return nil
 }
 
 func checkRoutes(name string, routes []Route) error {

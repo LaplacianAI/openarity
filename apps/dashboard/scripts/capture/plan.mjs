@@ -88,6 +88,12 @@ export const SCREENS = [
   { name: "settings-improvement", path: "/ui/settings/improvement" },
   { name: "settings-schedules", path: "/ui/settings/schedules" },
   { name: "sign-in", path: "/ui/", signedOut: true },
+  // Opened by hand, and as the app opens it: the port is nobody's, and nothing is pressed.
+  { name: "link", path: "/ui/link" },
+  {
+    name: "link-this-mac",
+    path: `/ui/link?name=Sam's MacBook&platform=macos&port=59999&challenge=${"c".repeat(43)}&state=${"s".repeat(22)}`,
+  },
   { name: "gallery", path: "/ui/_gallery", devOnly: true },
 ];
 

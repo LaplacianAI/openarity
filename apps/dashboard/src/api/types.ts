@@ -36,10 +36,25 @@ export type Member = {
   subject: string;
   email?: string;
   role: string;
-  /** A channel user's name: they have no email. */
+  /** What they go by: the name they chose, their sign-in's, or a channel user's. */
   name?: string;
   /** A sender let in as someone new, who never logs in. */
   channel_user?: boolean;
+};
+
+/** GET /whoami, and what PATCH /whoami answers. Every team the caller is in, never a page. */
+export type Whoami = {
+  id: string;
+  /** How they signed in: "user", "service" or "dev". */
+  kind: string;
+  issuer?: string;
+  subject: string;
+  email?: string;
+  /** The name they chose, else their sign-in's; absent, agents may read "someone". */
+  name?: string;
+  /** They set the name themselves, rather than their sign-in. */
+  name_chosen: boolean;
+  teams: { id: string; name: string; role: string }[];
 };
 
 /** GET /users */
@@ -48,6 +63,8 @@ export type User = {
   issuer: string;
   subject: string;
   email?: string;
+  /** What they go by; absent for one who has no name. */
+  name?: string;
 };
 
 /**
@@ -167,6 +184,28 @@ export type UpdateChannelRequest = {
   agent_id?: string;
 };
 
+/** The system a linked device runs. */
+export type DevicePlatform = "macos" | "windows" | "linux" | "ios" | "android";
+
+/** An agent to call on the team's app: its word, or null for the one that goes by its own name and hears what is for nobody else. */
+export type DeviceBot = { id: string; agent: string; word: string | null };
+
+/** The app's channel of one of the caller's teams, from GET /me/device-channels. */
+export type DeviceChannel = {
+  id: string;
+  name: string;
+  team: { id: string; name: string };
+  /** Whether the caller's role in the team lets them link a device to it. */
+  may_link: boolean;
+  bots: DeviceBot[];
+};
+
+/** Linking the device the caller is at. challenge is the SHA-256 of a secret the app keeps. */
+export type LinkDeviceRequest = { name: string; platform: DevicePlatform; challenge: string };
+
+/** What the app trades for its key, once and within a minute. */
+export type DevicePass = { id: string; pass: string; expires_at: string };
+
 /**
  * POST /teams/{id}/channels. Leave `signing_secret` out and the brain
  * generates one; send it only when the provider issued its own.
@@ -245,6 +284,11 @@ export type Bot = {
   hook_url?: string;
   first: boolean;
   created_at: string;
+  /**
+   * What its app lacks on the platform to say who is in the chats it was asked
+   * of. Only in the list, for someone with channel:write; absent for nothing.
+   */
+  missing_scopes?: string[];
 };
 
 /**
@@ -309,6 +353,10 @@ export type ApprovedSender = {
   created_at: string;
   /** The user's name, or their email; empty when they have neither. */
   name?: string;
+  /** Null for one who has none, or whom a channel let in as themselves. */
+  email?: string | null;
+  /** The user's sign-in id; null for one whom a channel let in as themselves. */
+  subject?: string | null;
   /** The user's role in the team; empty once they have left it. */
   role?: string;
   /** Whether the sender has a user of their own, let in as someone new. */
@@ -322,18 +370,24 @@ export type PersonAccount = {
   channel_id: string;
   channel_name: string;
   provider: string;
-  /** A Slack user id, a Telegram id, a phone number. */
-  sender_ref: string;
+  /** A Slack user id, a Telegram id, a phone number; null for someone not let in. */
+  sender_ref: string | null;
 };
 
-/** GET /teams/{id}/people: one of the team's members, with their accounts on its channels. */
+/**
+ * GET /teams/{id}/people: one of the team's members, with their accounts on its
+ * channels; or, for a reader with session:read_all, someone in its chats who
+ * is not let in, with no user_id and no role.
+ */
 export type Person = {
-  user_id: string;
+  user_id: string | null;
   /** The name they go by, else their email; empty when they have neither. */
   name: string;
   /** Null for one who has none, as people a channel let in mostly are. */
   email?: string | null;
-  role: string;
+  /** Their sign-in id; null for one who does not sign in. */
+  subject?: string | null;
+  role: string | null;
   /** Whether a channel let them in, rather than their own sign-in. */
   channel_user: boolean;
   accounts: PersonAccount[];
@@ -342,10 +396,54 @@ export type Person = {
    * channel the list is narrowed to; null when they have not.
    */
   last_spoke_at: string | null;
+  /** One of their entries in the team's chats; null for one in no chat. */
+  person_id: string | null;
+  /** Another company's bot, rather than a person. */
+  bot: boolean;
+  /** What agents know of them; null for one in no chat, or when it is not the reader's to know. */
+  known: { total: number; latest: string } | null;
 };
 
-/** How someone came into the team: their own sign-in, or let in from a channel. */
-export type PersonKind = "signin" | "channel";
+/** How someone came into the team, by their own sign-in or let in from a channel; or a bot, let in or not. */
+export type PersonKind = "signin" | "channel" | "bot";
+
+/** GET /teams/{id}/chats/people: someone in one of the team's chats, once for each they are in. */
+export type ChatPerson = {
+  /** Them in this chat, which a memory about them names. */
+  person_id: string;
+  name: string;
+  bot: boolean;
+  /** To the hour; null when they have not written there. */
+  last_wrote_at: string | null;
+  left: boolean;
+  /** What the platform calls the chat; null until it is read. */
+  chat: string | null;
+  channel_id: string;
+  channel: string;
+  provider: string;
+};
+
+/** GET /teams/{id}/memories?about= and /me/memories?scope=about: a line agents know of someone. */
+export type KnownLine = {
+  id: string;
+  text: string;
+  /** The last day it holds, YYYY-MM-DD; null for no end. */
+  valid_until?: string | null;
+  /** Past that day: kept, and no longer used. */
+  ended: boolean;
+  created_at: string;
+  about: {
+    person: string;
+    chat: string | null;
+    channel: string;
+    /** Who said it to an agent, or wrote it by hand; empty when not known. */
+    said_by: string;
+    /** The agent that asked to keep it; null for one written by hand. */
+    learned_by: string | null;
+    /** The conversation it was said in; null for one written by hand, and for the reader's own. */
+    learned_in: string | null;
+  };
+};
 
 /** What the team's people are narrowed to. */
 export type PeopleFilter = { q?: string; kind?: PersonKind; channel?: string };
@@ -362,9 +460,14 @@ export type Session = {
   channel_id: string | null;
   /** A dashboard conversation the team's builder answers, rather than an agent of the team. */
   builder?: boolean;
-  /** The schedule whose own conversation this is; absent on any other. */
+  /**
+   * The schedule whose own conversation this is: where it runs on the
+   * dashboard or at a Slack channel's top level, and where its runs from
+   * before it ran in its chat may stay. Absent on any other, the chat a
+   * schedule answers in included.
+   */
   schedule_id?: string;
-  /** The watcher whose own conversation this is; absent on any other. */
+  /** The watcher whose own conversation this is, as schedule_id is a schedule's. */
   watcher_id?: string;
   provider_ref: string;
   kind: string;
@@ -425,6 +528,9 @@ export type RunStatus = "queued" | "running" | "waiting" | "succeeded" | "failed
 /** What a waiting run waits for: a person's approval or answer, room in the sandbox, or its delegates. */
 export type RunWaitingFor = "approval" | "question" | "sandbox" | "delegates";
 
+/** What started a run nobody asked for, by its name as it is now. */
+export type RunTrigger = { kind: "schedule" | "watcher"; id: string; name: string };
+
 /** GET /teams/{id}/runs and GET /teams/{id}/sessions/{sessionID}/runs, newest first. */
 export type Run = {
   id: string;
@@ -452,6 +558,11 @@ export type Run = {
   /** 0 for a run a person started, one more for each delegation beneath it. */
   depth: number;
   /**
+   * The schedule or watcher that started it; absent for a run a person or an
+   * agent started, and for one whose fire or check was pruned.
+   */
+  trigger?: RunTrigger;
+  /**
    * A delegate whose parent's call was answered at once, which works on
    * alone. Optional: a brain from before the field sends none.
    */
@@ -477,10 +588,85 @@ export type Run = {
    * answers none. Optional: a brain from before the field sends none.
    */
   reply?: Reply | null;
+  /** The chain of hand-overs it is in, on a single run's read only; absent when it is in none. */
+  chain?: RunChain;
+  /** The run whose reply handed it the work, on a single run's read only; absent when none did. */
+  handed_over_by?: HandedOverBy;
   /** How the run was judged, on a single run's read only; absent before, and for a team that never had improvement on. */
   outcome?: RunOutcome;
   /** The caller's 👍/👎 on a single run's read; absent when none. */
   my_feedback?: RunFeedback;
+};
+
+/** A chain of hand-overs as a run in it reads it. */
+export type RunChain = {
+  id: string;
+  /** The run's place in the chain; 0 is the run it began with. */
+  hop: number;
+  max_handovers: number;
+  /** The agents the chain went through, in order. */
+  path: string[];
+  spent: number;
+  budget: number;
+  stopped_at?: string | null;
+};
+
+export type HandedOverBy = {
+  /** Null once that run was deleted. */
+  run_id?: string | null;
+  agent: string;
+};
+
+/** A chain of hand-overs as a reader of its conversation sees it. */
+export type SessionChain = {
+  id: string;
+  max_handovers: number;
+  path: string[];
+  spent: number;
+  budget: number;
+  /** A run of it is still going, or a hand-over is still on its way. */
+  at_work: boolean;
+  /** Whether a person has anything left to stop; false for a chain winding down. */
+  stoppable: boolean;
+  /** Its newest run, which a stop names it by; null once its runs were deleted. */
+  run_id: string | null;
+  stopped_at: string | null;
+  /** A user id; null when not stopped, or not known. */
+  stopped_by: string | null;
+  /** The hand-overs on their way its stop called off. */
+  called_off: number;
+  /** Oldest first. */
+  handovers: Handover[];
+};
+
+export type HandoverState = "pending" | "started" | "steered" | "woken" | "refused";
+
+export type Handover = {
+  /** The `handover_id` its `handed` event carries. */
+  id: string;
+  from_run_id: string | null;
+  from_agent: string;
+  to_agent: string;
+  hop: number;
+  state: HandoverState;
+  /** Why it was refused. */
+  reason: string | null;
+  /** The run it started or joined. */
+  run_id: string | null;
+  run_status: RunStatus | null;
+};
+
+/** What a stop of a chain did. */
+export type ChainStopped = {
+  chain: string;
+  /** The runs asked to stop. */
+  ended: string[];
+  /** The hand-overs on their way it called off. */
+  called_off: number;
+  /** A run could not be asked; the stop sent again asks it. */
+  part_way: boolean;
+  /** The chain is stopped, but its chat could not be told. */
+  untold: boolean;
 };
 
 export type RunVerdict = "done" | "partly" | "not_done" | "wrong" | "cant_tell";
@@ -1237,6 +1423,10 @@ export type TeamSettings = {
   /** A run compacts at a tenth of its budget, held between these two. */
   compaction_tokens_min: number;
   compaction_tokens_max: number;
+  /** Whether agents may hand work to each other in a conversation. A brain from before it sends none. */
+  handovers?: boolean;
+  /** How many hand-overs one chain takes; 1 to 20. */
+  max_handovers?: number;
   /** The agent a run that names none goes to; null for the built-in orchestrator. */
   hub: { id: string; name: string } | null;
   updated_at: string | null;
@@ -1296,6 +1486,9 @@ export type TeamSettingsRequest = {
   /** 1 to 25. Left out, the stored value stays. */
   improvement_pass_minutes?: number;
   improvement_daily_runs?: number;
+  /** Each left out keeps the stored value; a chain takes 1 to 20 hand-overs. */
+  handovers?: boolean;
+  max_handovers?: number;
   /** Each left out keeps the stored value. */
   improvement_efficiency?: boolean;
   improvement_efficiency_runs?: number;
@@ -1728,12 +1921,7 @@ export type ScheduleTargetPick = {
 export type WaitingChange = { says: string; since: string };
 
 export type ScheduleStatus = "proposed" | "active" | "paused" | "done" | "deleted";
-export type PausedReason =
-  | "by_person"
-  | "failing"
-  | "maker_cannot_run"
-  | "maker_gone"
-  | "target_gone";
+export type PausedReason = "by_person" | "failing" | "maker_cannot_run" | "maker_gone" | "no_agent";
 
 /** GET /teams/{id}/schedules/{scheduleID} */
 export type Schedule = {
@@ -1742,12 +1930,20 @@ export type Schedule = {
   objective: string;
   when: ScheduleWhen;
   timezone: string;
+  /** The agent it runs, with its name; neither once that was deleted, or was never chosen. */
   agent_id?: string;
-  hub: boolean;
+  agent_name?: string;
   target: ScheduleTarget;
+  /** The conversation its runs run in: the chat it answers in, or its own. */
   session_id: string;
+  /** Its own conversation, while runs from before it ran in its chat are still there. */
+  earlier_session_id?: string;
   status: ScheduleStatus;
   paused_reason?: PausedReason;
+  /** Paused, and its maker left, or may no longer run it or post where it answers. Not said in a list. */
+  maker_cannot_resume?: boolean;
+  /** Then, that an admin may take it over: its answers do not go to its maker alone. */
+  can_take_over?: boolean;
   next_fire_at?: string;
   /** The next three times, or none once it will not fire again. */
   upcoming: string[];
@@ -1764,7 +1960,7 @@ export type CreateScheduleRequest = {
   objective: string;
   when: ScheduleWhen;
   timezone?: string;
-  agent_id?: string;
+  agent_id: string;
   target?: ScheduleTargetPick;
 };
 
@@ -1774,7 +1970,6 @@ export type UpdateScheduleRequest = {
   when?: ScheduleWhen;
   timezone?: string;
   agent_id?: string;
-  hub?: boolean;
   status?: "active" | "paused";
 };
 
@@ -1818,12 +2013,20 @@ export type Watcher = {
   selector?: string;
   every_seconds?: number;
   cooldown_seconds: number;
+  /** As a schedule's. */
   agent_id?: string;
-  hub: boolean;
+  agent_name?: string;
   target: ScheduleTarget;
+  /** As a schedule's. */
   session_id: string;
+  /** As a schedule's. */
+  earlier_session_id?: string;
   status: WatcherStatus;
   paused_reason?: PausedReason;
+  /** As a schedule's. */
+  maker_cannot_resume?: boolean;
+  /** As a schedule's. */
+  can_take_over?: boolean;
   next_check_at?: string;
   last_check_at?: string;
   last_run_at?: string;
@@ -1847,7 +2050,7 @@ export type CreateWatcherRequest = {
   every_seconds?: number;
   /** 0 to 604,800: none to 7 days; an hour when left out. */
   cooldown_seconds?: number;
-  agent_id?: string;
+  agent_id: string;
   target?: ScheduleTargetPick;
 };
 
@@ -1859,7 +2062,6 @@ export type UpdateWatcherRequest = {
   every_seconds?: number;
   cooldown_seconds?: number;
   agent_id?: string;
-  hub?: boolean;
   status?: "active" | "paused";
 };
 
@@ -1881,7 +2083,13 @@ export type SchedulePlace = {
   channel: { id: string; name: string; provider: string };
   at?: string;
   available: boolean;
-  reason?: "needs_channel_write" | "not_in_channel";
+  /** The last two are of the agent the places were listed for. */
+  reason?:
+    | "needs_channel_write"
+    | "not_in_channel"
+    | "agent_no_bot"
+    | "agent_not_in_chat"
+    | "agent_not_in_direct";
   target: ScheduleTargetPick;
 };
 

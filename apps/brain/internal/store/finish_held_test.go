@@ -233,8 +233,8 @@ func TestASteerTakenWaitsForABindHoldingItsUser(t *testing.T) {
 // that started run.
 func firedSchedule(t *testing.T, s *Store, c conversation, run uuid.UUID) uuid.UUID {
 	t.Helper()
-	schedule := scalar[uuid.UUID](t, s, `INSERT INTO schedules (id, team_id, created_by, hub, name, objective, kind, rule, anchor, timezone, status, next_fire_at)
-		VALUES (gen_random_uuid(), $1, $2, true, 'Walk', 'o', 'every', '86400', now(), 'UTC', 'active', now() + interval '1 day') RETURNING id`,
+	schedule := scalar[uuid.UUID](t, s, `INSERT INTO schedules (id, team_id, created_by, name, objective, kind, rule, anchor, timezone, status, next_fire_at)
+		VALUES (gen_random_uuid(), $1, $2, 'Walk', 'o', 'every', '86400', now(), 'UTC', 'active', now() + interval '1 day') RETURNING id`,
 		c.team, c.user)
 	exec(t, s, `INSERT INTO schedule_fires (schedule_id, team_id, scheduled_for, outcome, run_id) VALUES ($1, $2, now(), 'started', $3)`,
 		schedule, c.team, run)
@@ -426,5 +426,46 @@ func TestAHoldLetsGoOfAUserItHeldForNothing(t *testing.T) {
 	}
 	if !locked(to) {
 		t.Error("the run's user is not held")
+	}
+}
+
+// RunsUsers holds the person of every run it is given, once each, and
+// leaves out a run that is gone.
+func TestRunsUsersHoldsEachRunsPerson(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	c := newConversation(t, s, "runs-users")
+	other := insertUser(t, s, "dev", "runs-users-other")
+	a, err := c.startRun(t, s.Queries, nil, "one")
+	if err != nil {
+		t.Fatalf("starting a run: %v", err)
+	}
+	// One run writes a conversation at a time: the first is done.
+	exec(t, s, `UPDATE runs SET status = 'succeeded', finished_at = now() WHERE id = $1`, a.ID)
+	b, err := c.startRun(t, s.Queries, nil, "two")
+	if err != nil {
+		t.Fatalf("starting a run: %v", err)
+	}
+	exec(t, s, `UPDATE runs SET user_id = $1 WHERE id = $2`, other, b.ID)
+
+	tx, err := s.pool.Begin(t.Context())
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer func() { _ = tx.Rollback(t.Context()) }()
+	if err := holds.RunsUsers(t.Context(), db.New(tx), b.ID, a.ID, uuid.New(), a.ID); err != nil {
+		t.Fatalf("RunsUsers: %v", err)
+	}
+	for _, user := range []uuid.UUID{c.user, other} {
+		probe, err := s.pool.Begin(t.Context())
+		if err != nil {
+			t.Fatalf("begin the probe: %v", err)
+		}
+		_, err = probe.Exec(t.Context(), `SELECT 1 FROM users WHERE id = $1 FOR UPDATE NOWAIT`, user)
+		_ = probe.Rollback(t.Context())
+		if err == nil {
+			t.Errorf("user %s is not held", user)
+		}
 	}
 }

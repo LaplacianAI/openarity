@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/mention"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/names"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 	"github.com/LaplacianAI/openarity/sdk/agent"
 )
@@ -215,10 +216,10 @@ func rowAt(rows []db.ListSessionHistoryRow, n int64) time.Time {
 	return time.Time{}
 }
 
-// cutAt cuts text at n characters, by db.Cut, saying it was cut.
+// cutAt cuts text at n characters, by names.Cut, saying it was cut.
 func cutAt(text string, n int) string {
 	if utf8.RuneCountInString(text) <= n {
 		return text
 	}
-	return db.Cut(text, n) + "…"
+	return names.Cut(text, n) + "…"
 }

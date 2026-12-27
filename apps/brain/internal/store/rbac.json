@@ -90,7 +90,7 @@
     },
     {
       "name": "schedule:manage",
-      "description": "See everyone's schedules and watchers in a team; with schedule:write, pause, resume or delete them; and take over one whose maker is gone or may no longer run it"
+      "description": "See everyone's schedules and watchers in a team; with schedule:write, pause, resume or delete them; and take over one whose maker is gone, or may no longer run it or post where it answers"
     },
     {
       "name": "memory:read",
@@ -476,6 +476,22 @@
       "permission": "channel:write"
     },
     {
+      "method": "POST",
+      "path": "/teams/{id}/channels/{channelID}/devices",
+      "scope": "team",
+      "permission": "run:write"
+    },
+    {
+      "method": "GET",
+      "path": "/teams/{id}/channels/{channelID}/devices",
+      "scope": "member"
+    },
+    {
+      "method": "DELETE",
+      "path": "/teams/{id}/channels/{channelID}/devices/{deviceID}",
+      "scope": "member"
+    },
+    {
       "method": "GET",
       "path": "/teams/{id}/channels/{channelID}/senders/pending",
       "scope": "team",
@@ -513,6 +529,12 @@
     },
     {
       "method": "GET",
+      "path": "/teams/{id}/chats/people",
+      "scope": "team",
+      "permission": "session:read_all"
+    },
+    {
+      "method": "GET",
       "path": "/teams/{id}/channels/{channelID}/sessions",
       "scope": "member"
     },
@@ -541,6 +563,11 @@
     {
       "method": "GET",
       "path": "/teams/{id}/sessions/{sessionID}/events",
+      "scope": "member"
+    },
+    {
+      "method": "GET",
+      "path": "/teams/{id}/sessions/{sessionID}/chains",
       "scope": "member"
     },
     {
@@ -723,6 +750,16 @@
     {
       "method": "GET",
       "path": "/whoami",
+      "scope": "authenticated"
+    },
+    {
+      "method": "PATCH",
+      "path": "/whoami",
+      "scope": "authenticated"
+    },
+    {
+      "method": "GET",
+      "path": "/me/device-channels",
       "scope": "authenticated"
     },
     {

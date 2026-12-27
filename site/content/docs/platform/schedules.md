@@ -28,8 +28,12 @@ on the dashboard, a once in an hour the clocks pass twice is the first time it
 comes round. The dashboard shows the next three times as a
 rule is typed, in your own zone and in the schedule's.
 
-The hub runs it and hands work on, unless it names one agent. Each run is
-given the objective, whole, as its instruction.
+It names the agent that runs it, and so does a watcher: each needs one. A new
+form has none chosen, unless the team has only one agent. The agent runs as
+itself, with its own tools, and hands work on only if its own settings let it.
+An agent proposing one in a chat runs it itself unless it names another; the
+team's built-in [orchestrator](hub.md) is no agent, so it must name one. Each
+run is given the objective, whole, as its instruction.
 
 ### What a fire does
 
@@ -39,24 +43,34 @@ Each time is fired once. A fire can be:
 | --- | --- |
 | Answered | It ran and said something |
 | Ran, with nothing to say | It ran; nobody is told |
-| Started late | The brain was down or busy at its time, and it ran soon after: within half its period, and within a day for a once |
+| Started late | The brain was down or busy at its time, and it ran soon after: within its grace, which is half its period but at least 2 minutes and at most 2 hours, and a day for a once |
 | Caught up | Several of its times came and went while the brain was down; one run stands for them all |
 | Missed | One of those times: the catch-up ran for it |
-| Skipped | Its conversation was still busy with its last run, the team's runs an hour were used, its maker may not run it now, or where it answers could not be reached |
+| Skipped | Its agent was still at work in the chat it answers in until its grace had gone, or its last run was still working in its own conversation; or the team's runs an hour were used, its maker may not run it now, or it had no agent to run it |
 | Failed | The run failed |
 
 Five failed runs in a row pause it. So does its maker leaving the team or
-losing the right to run its agent, and where it answers, or the agent that runs
-it, going away. A paused schedule says why on its page; Resume starts it again.
+losing the right to run its agent, and its agent being deleted. A paused
+schedule says why on its page; Resume starts it again. One with no agent is
+started again by choosing one: **Choose an agent** on its page, or
+`oa schedules update … --agent NAME` and then `oa schedules resume`. One
+already paused for something else stays paused with its new agent, until you
+resume it. One from before each named its agent was given its team's hub
+agent, which had run it until then; in a team that had chosen none, one that
+was running paused the same way.
+
 Only its maker may run it now, change what it does, or confirm what an agent
 asked; anyone else who may see it can pause, resume or delete it. An admin with
-`schedule:manage` can **take over** one whose maker is gone: it becomes theirs
-and stays paused until they resume it.
+`schedule:manage` can **take over** a paused one whose maker left, or may no
+longer start runs or post where it answers, whatever paused it: it becomes
+theirs and stays paused until they resume it. It runs as them from then, so
+they need `run:write` too, and `channel:write` where a group reads it. One that
+answers in its maker's direct messages or their own thread is not handed on.
 
 ## Where it answers
 
-Every schedule and watcher has a conversation of its own on the dashboard,
-where each run can be read. By default it answers there. It can answer instead:
+By default a schedule or watcher answers in a conversation of its own on the
+dashboard, where each run can be read. It can answer instead:
 
 - **in a chat you talked in**, on Slack, Telegram or WhatsApp, in the last 90
   days;
@@ -66,9 +80,39 @@ where each run can be read. By default it answers there. It can answer instead:
 - **in your direct messages** with the bot. Slack opens them; on Telegram and
   WhatsApp, a chat you already have with the bot.
 
-The picker lists every place you may choose, and shows one you cannot, with
-why. Where it answers is fixed once it is made: to move it, delete it and make
+It answers as its agent's own bot, so the agent must have a bot on that
+channel, and the bot must be in the chat. So the agent is chosen first, and the
+picker then lists every place you may choose for it, and shows one you cannot, with why. Outside
+Slack's list of channels, a bot is known to be in a chat once a message there
+has reached it: invite it, and mention it there once.
+
+Changing the agent later keeps the place, so the new agent is held to the same,
+and cannot take over direct messages, which are with one bot. One made before
+this was checked, whose agent's bot is not known to be there, answers as the
+channel's first bot; so does one whose bot was since removed.
+
+Where it answers is fixed once it is made: to move it, delete it and make
 another. Deleting keeps its conversation and its runs.
+
+In a chat or your direct messages, its runs are part of that chat's
+conversation, so when you reply to what it posted, the agent answering you has
+read it. If its agent is still at work in the chat when it is due, it waits:
+it starts late, once the agent is done, within its grace, and is skipped after
+that; a catch-up already past its grace is skipped at once. A watcher keeps
+the change until the agent is done. Another agent at work in the chat does not
+hold it up. In the API, a run a schedule or watcher started says which one, by
+name, to anyone who can read the run; a run it handed work to does not. A
+Slack channel's top level has no conversation of its own (each post starts a
+thread), so a schedule posting there keeps its own.
+
+Runs from before a schedule answered in its chat's conversation were moved
+into the chat, after its newest messages, each keeping its time. Some could
+not move then and stay in the schedule's own conversation, which its page and
+`oa schedules get` point to as earlier runs: a run was still at work, a
+message was waiting for an agent, the chat was closed, changed or busy, or
+moving them would have left something behind. While the chat is closed and no
+new one is open there, the schedule points to its own conversation, and to no
+earlier runs.
 
 ## A watcher
 
@@ -122,8 +166,12 @@ for every agent in its settings.
 **Needs you › Scheduled** counts what your schedules and watchers did that you
 have not seen: a fire that failed, was skipped or was missed; a page that
 could not be read; and an answer kept in a schedule's own conversation.
-Opening one marks it seen. With notifications on, the dashboard tells you of
-each as it happens, naming the schedule and never what it said.
+Opening one marks it seen, and so does opening the schedule's or watcher's page
+once each of them is listed there, unless an answer you have not read is
+waiting in its own conversation or you have more news than the dashboard reads
+at once. With
+notifications on, the dashboard tells you of each as it happens, naming the
+schedule and never what it said.
 
 ## The team's limits
 

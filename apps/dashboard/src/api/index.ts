@@ -31,17 +31,23 @@ import type {
   Bot,
   BuiltinSkillList,
   CallToolResult,
+  ChainStopped,
   Channel,
   ChannelPairing,
+  ChatPerson,
   CreateChannelRequest,
   CreatedChannel,
   CreateScheduleRequest,
   CreateWatcherRequest,
+  DeviceChannel,
+  DevicePass,
   Improvement,
   ImprovementDecision,
   ImprovementFilter,
   ImprovementReplayTrace,
   ImproverPass,
+  KnownLine,
+  LinkDeviceRequest,
   ListedAgent,
   ListedChannel,
   ListedSession,
@@ -77,6 +83,7 @@ import type {
   ScheduleStatus,
   ScheduleWhen,
   Session,
+  SessionChain,
   SessionEnvelope,
   SessionFeedback,
   SessionStatus,
@@ -98,6 +105,7 @@ import type {
   WatcherCheck,
   WatcherSecret,
   WatcherStatus,
+  Whoami,
 } from "./types";
 
 /* ------------------------------------------------------------------- auth */
@@ -108,8 +116,13 @@ export function fetchAuthConfig(signal?: AbortSignal): Promise<AuthConfig> {
 }
 
 /** The current principal — the cheapest call that proves a token works. */
-export function fetchWhoami(signal?: AbortSignal): Promise<unknown> {
-  return request<unknown>("/whoami", signal ? { signal } : {});
+export function fetchWhoami(signal?: AbortSignal): Promise<Whoami> {
+  return request<Whoami>("/whoami", signal ? { signal } : {});
+}
+
+/** Your own name; null goes back to the one your sign-in gives. */
+export function updateWhoami(name: string | null): Promise<Whoami> {
+  return request<Whoami>("/whoami", { method: "PATCH", body: { name } });
 }
 
 /* ------------------------------------------------------------------ teams */
@@ -216,6 +229,25 @@ export function getChannelPairing(teamId: string, channelId: string): Promise<Ch
 
 export function deleteChannel(teamId: string, channelId: string): Promise<void> {
   return request<void>(`/teams/${teamId}/channels/${channelId}`, { method: "DELETE" });
+}
+
+/* ---------------------------------------------------------------- devices */
+
+/** Which of the caller's teams have the app, and whom they may call on each. One page. */
+export function listMyDeviceChannels(signal?: AbortSignal): Promise<Page<DeviceChannel>> {
+  return request<Page<DeviceChannel>>("/me/device-channels", signal ? { signal } : {});
+}
+
+/** Links the device the caller is at: its pass, for its app to trade for a key. */
+export function linkDevice(
+  teamId: string,
+  channelId: string,
+  device: LinkDeviceRequest,
+): Promise<DevicePass> {
+  return request<DevicePass>(`/teams/${teamId}/channels/${channelId}/devices`, {
+    method: "POST",
+    body: device,
+  });
 }
 
 /* ------------------------------------------------------------------- bots */
@@ -330,6 +362,67 @@ export function listPeople(
   return request<Page<Person>>(`/teams/${teamId}/people${queryOf(q)}`);
 }
 
+/** Each chat someone is in, by one of their entries; needs session:read_all. */
+export function listChatsOf(
+  teamId: string,
+  personId: string,
+  cursor?: string | null,
+): Promise<Page<ChatPerson>> {
+  const q = new URLSearchParams(pageQuery(cursor, 100));
+  q.set("person", personId);
+  return request<Page<ChatPerson>>(`/teams/${teamId}/chats/people${queryOf(q)}`);
+}
+
+/* ------------------------------------------------- what agents know of someone */
+
+/** What agents know of someone, across the chats they are in; needs memory:read and session:read_all. */
+export function listKnown(
+  teamId: string,
+  personId: string,
+  cursor?: string | null,
+): Promise<Page<KnownLine>> {
+  const q = new URLSearchParams(pageQuery(cursor));
+  q.set("about", personId);
+  return request<Page<KnownLine>>(`/teams/${teamId}/memories${queryOf(q)}`);
+}
+
+/** What agents know of the reader; any member. */
+export function listKnownOfMe(teamId: string, cursor?: string | null): Promise<Page<KnownLine>> {
+  const q = new URLSearchParams(pageQuery(cursor));
+  q.set("scope", "about");
+  return request<Page<KnownLine>>(`/teams/${teamId}/me/memories${queryOf(q)}`);
+}
+
+/** Writes a line about someone, for the one chat the entry is in. */
+export function addKnown(teamId: string, personId: string, text: string): Promise<void> {
+  return request<void>(`/teams/${teamId}/memories`, {
+    method: "POST",
+    body: { scope: "about", person_id: personId, text },
+  });
+}
+
+/** Changes a line, which is replaced by a new one agents do not change. */
+export function editKnown(teamId: string, lineId: string, text: string): Promise<{ id: string }> {
+  return request<{ id: string }>(`/teams/${teamId}/memories/${lineId}`, {
+    method: "PATCH",
+    body: { text },
+  });
+}
+
+/** Takes a line out of use; restoreKnown brings it back. */
+export function dropKnown(teamId: string, lineId: string): Promise<void> {
+  return request<void>(`/teams/${teamId}/memories/${lineId}`, { method: "DELETE" });
+}
+
+export function restoreKnown(teamId: string, lineId: string): Promise<void> {
+  return request<void>(`/teams/${teamId}/memories/${lineId}/restore`, { method: "POST" });
+}
+
+/** Deletes a line agents know of the reader, for good; any member. */
+export function deleteKnownOfMe(teamId: string, lineId: string): Promise<void> {
+  return request<void>(`/teams/${teamId}/me/memories/${lineId}`, { method: "DELETE" });
+}
+
 function queryOf(q: URLSearchParams): string {
   const text = q.toString();
   return text ? `?${text}` : "";
@@ -403,6 +496,11 @@ export function listSessionRuns(
   cursor?: string | null,
 ): Promise<Page<Run>> {
   return request<Page<Run>>(`/teams/${teamId}/sessions/${sessionId}/runs${pageQuery(cursor)}`);
+}
+
+/** The conversation's newest 50 chains of hand-overs and any older one at work, newest first, in one page. */
+export function listSessionChains(teamId: string, sessionId: string): Promise<Page<SessionChain>> {
+  return request<Page<SessionChain>>(`/teams/${teamId}/sessions/${sessionId}/chains`);
 }
 
 /** What the team's runs may be narrowed to. */
@@ -620,6 +718,16 @@ export function getRun(teamId: string, runId: string): Promise<Run> {
 
 export function cancelRun(teamId: string, runId: string): Promise<void> {
   return request<void>(`/teams/${teamId}/runs/${runId}/cancel`, { method: "POST" });
+}
+
+/**
+ * Stops the whole chain of hand-overs a run is in, not the run alone. Needs
+ * run:write; 409 when nothing of it is left to stop.
+ */
+export function stopChain(teamId: string, runId: string): Promise<ChainStopped> {
+  return request<ChainStopped>(`/teams/${teamId}/runs/${runId}/cancel?chain=true`, {
+    method: "POST",
+  });
 }
 
 /**
@@ -1380,20 +1488,23 @@ export function listWatcherChecks(
   );
 }
 
-/** Where the caller may have one answer: chats, channels and their direct messages. */
+/**
+ * Where the caller may have one answer: chats, channels and their direct
+ * messages. With an agent, where that one can: it speaks through its own bot.
+ */
 export function listScheduleTargets(
   teamId: string,
-  filter: { q?: string; kind?: "chat" | "channel" | "direct" } = {},
+  /** `agentId` is the agent that is to answer. */
+  filter: { agentId: string; q?: string; kind?: "chat" | "channel" | "direct" },
   cursor?: string | null,
   signal?: AbortSignal,
 ): Promise<SchedulePlacePage> {
-  const params = new URLSearchParams();
+  const params = new URLSearchParams({ agent_id: filter.agentId });
   if (filter.q?.trim()) params.set("q", filter.q.trim());
   if (filter.kind) params.set("kind", filter.kind);
   if (cursor) params.set("cursor", cursor);
-  const query = params.toString();
   return request<SchedulePlacePage>(
-    `/teams/${teamId}/schedule-targets${query ? `?${query}` : ""}`,
+    `/teams/${teamId}/schedule-targets?${params}`,
     signal ? { signal } : {},
   );
 }

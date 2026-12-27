@@ -1,7 +1,7 @@
-import { useQuery } from "@tanstack/react-query";
+import { type InfiniteData, type QueryClient, useQuery } from "@tanstack/react-query";
 
-import { listBots, listChannels, listTeamPendingSenders } from "@/api";
-import type { Bot, ListedChannel, Page } from "@/api/types";
+import { listBots, listChannels, listMyDeviceChannels, listTeamPendingSenders } from "@/api";
+import type { Bot, KnownLine, ListedChannel, Page } from "@/api/types";
 
 /** The most pages read for one whole list: far past any team's channels or a channel's bots. */
 export const MAX_PAGES = 20;
@@ -10,7 +10,9 @@ export const MAX_PAGES = 20;
 export type Every<T> = { items: T[]; more: boolean };
 
 /** Reads a list page by page, up to the limit, saying whether any was left. */
-async function readEvery<T>(page: (cursor: string | null) => Promise<Page<T>>): Promise<Every<T>> {
+export async function readEvery<T>(
+  page: (cursor: string | null) => Promise<Page<T>>,
+): Promise<Every<T>> {
   const items: T[] = [];
   let cursor: string | null = null;
   for (let i = 0; i < MAX_PAGES; i++) {
@@ -33,6 +35,35 @@ export function teamChannelsKey(teamId: string | null) {
  */
 export function peopleKey(teamId: string | null) {
   return ["people", teamId] as const;
+}
+
+/**
+ * Where what agents know of a team's people is kept, everyone's: a change to a
+ * line is read again wherever it shows.
+ */
+export function knownKey(teamId: string) {
+  return ["known", teamId] as const;
+}
+
+/** Where a save of one line is told of while it is on its way, by the id the line was first read with. */
+export function savingKey(teamId: string, line: string | null) {
+  return ["known-save", teamId, line] as const;
+}
+
+/**
+ * Takes a line out of every list of them read, at once: a page read on top of
+ * those before, as "Load more" does, would otherwise have it still listed, as
+ * brought back.
+ */
+export function dropKnownLine(qc: QueryClient, teamId: string, id: string) {
+  qc.setQueriesData<InfiniteData<Page<KnownLine>>>(
+    { queryKey: knownKey(teamId) },
+    (held) =>
+      held && {
+        ...held,
+        pages: held.pages.map((p) => ({ ...p, items: p.items.filter((l) => l.id !== id) })),
+      },
+  );
 }
 
 /**
@@ -63,6 +94,17 @@ export function useTeamChannels(teamId: string | null, enabled = true) {
     queryKey: teamChannelsKey(teamId),
     queryFn: () => readEvery<ListedChannel>((c) => listChannels(teamId as string, c)),
     enabled: Boolean(teamId) && enabled,
+  });
+}
+
+/** Where the app's channels of the reader's own teams are kept. */
+export const MY_DEVICE_CHANNELS = ["device-channels"] as const;
+
+/** Which of the teams the reader is a member of have the app, and whom they may call on each. */
+export function useMyDeviceChannels() {
+  return useQuery({
+    queryKey: MY_DEVICE_CHANNELS,
+    queryFn: ({ signal }) => listMyDeviceChannels(signal),
   });
 }
 

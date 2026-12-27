@@ -59,6 +59,11 @@ export class ApiError extends Error {
   }
 }
 
+/** Whether the brain said no, or that there is nothing here for them: asking again says the same. */
+export function isRefusal(e: unknown): boolean {
+  return e instanceof ApiError && (e.status === 403 || e.status === 404);
+}
+
 type RequestOptions = {
   method?: string;
   body?: unknown;

@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 var (
@@ -173,10 +175,40 @@ func TestInTextFindsOnlyAWholeToken(t *testing.T) {
 	}
 }
 
+// What a message calls a bot is how a model reads its mention of that bot,
+// and of no other: two of a channel's bots read one stored message.
+func TestAMessageCallsABotByTheNameItIsReadBy(t *testing.T) {
+	t.Parallel()
+
+	dev, eu, off := uuid.New(), uuid.New(), uuid.New()
+	text := "<@U0> <@U1> <@U1|dev> <@U2> <@U3> <@U4>"
+	stored := Encode(Keep(text, []Named{
+		{Token: "<@U0>", Name: "devops", At: true, Bot: uuid.New()},
+		{Token: "<@U1>", Name: "dev", At: true, Bot: dev},
+		{Token: "<@U1|dev>", Name: "dev", At: true, Bot: dev},
+		{Token: "<@U2>", Name: "Reviewer (EU)", At: true, Bot: eu},
+		{Token: "<@U3>", Name: "+91 98765 43210", At: true, Bot: off},
+		{Token: "<@U4>", Name: "dev", At: true, Person: true},
+	}))
+	if got := Render(text, stored); got != "@devops @dev @dev @Reviewer EU someone @dev (person)" {
+		t.Fatalf("read as %q", got)
+	}
+	for bot, want := range map[uuid.UUID]string{dev: "@dev", eu: "@Reviewer EU", off: "", uuid.New(): "", uuid.Nil: ""} {
+		if got := Called(stored, bot); got != want {
+			t.Errorf("bot %s is called %q, want %q", bot, got, want)
+		}
+	}
+	for _, none := range [][]byte{nil, []byte(`[]`), []byte(`{`), []byte(`[{"token":"<@U1>","name":"dev","at":true}]`)} { // the last from before bots were kept
+		if got := Called(none, dev); got != "" {
+			t.Errorf("Called(%s) = %q, want none", none, got)
+		}
+	}
+}
+
 // Kept mentions read back as they were written; none encodes as nil, which
 // the row keeps as [].
 func TestWhatAMessageKeepsReadsBack(t *testing.T) {
-	named := []Named{dharshini, byNumber}
+	named := []Named{dharshini, byNumber, {Token: "<@U1>", Name: "scout", At: true, Bot: uuid.New()}}
 	if got := decode(Encode(Mentions(named))); !slices.Equal(got, Mentions(named)) {
 		t.Errorf("read back %+v; want %+v", got, named)
 	}
@@ -234,7 +266,7 @@ func TestANameKeptAsWrittenStillCannotHoldANumberOrPoseAsYou(t *testing.T) {
 	}
 }
 
-// A mention is shown by its name as db.Name has it, whenever it was kept:
+// A mention is shown by its name as names.Name has it, whenever it was kept:
 // nothing in it that hides text, and by its handle when nothing of it shows.
 func TestAMentionsNameIsShownWithNothingHidden(t *testing.T) {
 	kept := Mentions{
@@ -283,5 +315,30 @@ func TestShowIsLinearInTheText(t *testing.T) {
 	}
 	if strings.Count(shown, "someone") != 20000 {
 		t.Errorf("hid %d; want every number hidden", strings.Count(shown, "someone"))
+	}
+}
+
+// A token in brackets of its own, as Slack writes one, is shown as @ and the
+// name whatever touches it, and never as the account in it.
+func TestABracketedTokenIsShownByName(t *testing.T) {
+	t.Parallel()
+	named := []Named{{Token: "<@U1>", Name: "Priya", At: true}, {Token: "<@U12|raj>", At: true}, {Token: "<@U2>", Name: "scout", At: true}, {Token: "<@U3>", Name: "scout", At: true, Person: true}, {Token: "<@U4>", At: true, Person: true}, {Token: "<@U5>", Name: "raj@acme.test", At: true}, {Token: "<@U6>", Name: "Raj (raj@acme.test)", At: true}}
+	for in, want := range map[string]string{
+		"<@U1> ok?":             "@Priya ok?",
+		"ask<@U1>now":           "ask@Priyanow",
+		"<@U2> or <@U3>, <@U4>": "@scout or @scout (person), someone",
+		"<@U5> <@U6>":           "someone someone",
+		"<@U2><@U1>":            "@scout@Priya",
+		"<@U12|raj> can":        "someone can",
+		"a < b, <@U9> left":     "a < b, someone left",
+		"<@W9|" + strings.Repeat("l", 2*TokenMax) + ">, <@U9|x<@U1>": "someone, <@U9|x@Priya",
+		"<@u9> <@U> <@U9 <#C1>": "<@u9> <@U> <@U9 <#C1>",
+	} {
+		if got := Show(in, Keep(in, named)); got != want {
+			t.Errorf("Show(%q) = %q, want %q", in, got, want)
+		}
+		if got := Render(in, Encode(Keep(in, named))); got != want {
+			t.Errorf("Render(%q) = %q, want %q", in, got, want)
+		}
 	}
 }

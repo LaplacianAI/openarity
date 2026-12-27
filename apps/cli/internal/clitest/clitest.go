@@ -12,6 +12,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -171,6 +172,9 @@ type Reply struct {
 	// such as one starting a sandbox room. A caller that gives up first
 	// ends it.
 	Delay time.Duration
+	// ByQuery, when set, is the body for a request's query, in place of Body:
+	// a list the brain searches.
+	ByQuery func(url.Values) string
 }
 
 // Exchange is one request a routed stub received.
@@ -261,7 +265,11 @@ func Routes(t *testing.T, replies map[string]Reply) *Transcript {
 			}
 			w.Header().Set("Content-Type", ct)
 			w.WriteHeader(reply.Status)
-			_, _ = w.Write([]byte(reply.Body))
+			body := reply.Body
+			if reply.ByQuery != nil {
+				body = reply.ByQuery(r.URL.Query())
+			}
+			_, _ = w.Write([]byte(body))
 		})
 	}
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {

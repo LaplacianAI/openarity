@@ -118,6 +118,8 @@ func (f *fakeStore) UpsertTeamSettings(_ context.Context, p db.UpsertTeamSetting
 		MemoryMaxChars:                kept(p.MemoryMaxChars, f.row, func(s db.TeamSetting) int16 { return s.MemoryMaxChars }, 500),
 		MemoryAlwaysBytes:             kept(p.MemoryAlwaysBytes, f.row, func(s db.TeamSetting) int32 { return s.MemoryAlwaysBytes }, 2048),
 		MemoryMaxPerOwner:             kept(p.MemoryMaxPerOwner, f.row, func(s db.TeamSetting) int32 { return s.MemoryMaxPerOwner }, 200),
+		Handovers:                     keptBoolOr(p.Handovers, f.row, func(s db.TeamSetting) bool { return s.Handovers }, true),
+		MaxHandovers:                  kept(p.MaxHandovers, f.row, func(s db.TeamSetting) int32 { return s.MaxHandovers }, 5),
 		UpdatedAt:                     time.Date(2026, 10, 21, 9, 0, 0, 0, time.UTC),
 
 		SandboxIdleMinutes:       p.SandboxIdleMinutes,
@@ -1311,6 +1313,8 @@ type improveWire struct {
 	MemoryMaxChars    int16 `json:"memory_max_chars"`
 	MemoryAlwaysBytes int32 `json:"memory_always_bytes"`
 	MemoryMaxPerOwner int32 `json:"memory_max_per_owner"`
+	Handovers         bool  `json:"handovers"`
+	MaxHandovers      int32 `json:"max_handovers"`
 }
 
 func decodeImprove(t *testing.T, rec *httptest.ResponseRecorder) improveWire {
@@ -1636,5 +1640,31 @@ func TestTheMemorySettings(t *testing.T) {
 	}
 	if len(e.store.upserts) != saved {
 		t.Error("refused memory settings were saved")
+	}
+}
+
+// Hand-overs start on, five per chain; each is saved and kept when left out,
+// and the limit is refused outside 1 to 20 with its name, saving nothing.
+func TestTheHandoverSettings(t *testing.T) {
+	e := newEnv()
+	got := decodeImprove(t, e.save(t, `{`+improveBase+`}`))
+	if !got.Handovers || got.MaxHandovers != 5 {
+		t.Fatalf("a first save's hand-over settings = %v, %d; want on, 5", got.Handovers, got.MaxHandovers)
+	}
+	got = decodeImprove(t, e.save(t, `{`+improveBase+`,"handovers":false,"max_handovers":8}`))
+	if got.Handovers || got.MaxHandovers != 8 {
+		t.Fatalf("saved hand-over settings = %v, %d; want off, 8", got.Handovers, got.MaxHandovers)
+	}
+	if got = decodeImprove(t, e.save(t, `{`+improveBase+`}`)); got.Handovers || got.MaxHandovers != 8 {
+		t.Fatalf("left out, the hand-over settings became %v, %d", got.Handovers, got.MaxHandovers)
+	}
+	saved := len(e.store.upserts)
+	for _, bad := range []string{`"max_handovers":0`, `"max_handovers":21`} {
+		if rec := e.save(t, `{`+improveBase+`,`+bad+`}`); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "max_handovers") {
+			t.Errorf("%s = %d %q, want 400 naming max_handovers", bad, rec.Code, rec.Body)
+		}
+	}
+	if len(e.store.upserts) != saved {
+		t.Error("refused hand-over settings were saved")
 	}
 }

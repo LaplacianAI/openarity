@@ -11,23 +11,32 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/mention"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/names"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
 type outcome struct {
 	run        uuid.UUID // a run started for this message, to hand to the workers
 	steered    uuid.UUID // the run already working, which this message was sent to
+	answers    bool      // whether that run asked, and this is its answer
 	unanswered string    // why a message that asked for an answer gets none
 	// resumed is the steered run, queued again because the message gave up
 	// what it was waiting for its sender to approve.
 	resumed *db.RequeueAnsweredRow
+	// decided is the run whose request the message decided.
+	decided uuid.UUID
 	// notice is the message the brain queued a notice about, to send now.
 	notice uuid.UUID
+	// stopChain is the chain a person's "stop" stops, once the message
+	// commits; who is how the chat is told who stopped it.
+	stopChain *uuid.UUID
+	stopBy    uuid.UUID
+	stopWho   string
 }
 
 // answer is what a stored message does: answers a request its sender was
-// asked, starts a run, or steers the one already working. via is where it was
-// written, dashboard or channel, as a request it gives up records it.
+// asked, starts a run, or steers the one already working. from is where it was
+// written, as a request it gives up records it.
 //
 // An answer comes first: a tap on the brain's own prompt asks it whatever the
 // channel's word or where it answers, as does a typed code, and a typed
@@ -52,14 +61,33 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 	if strings.TrimSpace(m.Text) == "" && len(m.Files) == 0 && len(m.Missed) == 0 {
 		return outcome{unanswered: "the message has no text"}, nil
 	}
+	stop := false
 	// A tap's words are what was chosen, never a typed yes; and
 	// acceptChoice asked a tap whether it may start before it was stored.
 	if m.Choice == nil {
-		if out, handled, err := typedAnswer(ctx, c, true); handled || err != nil {
-			return out, err
+		if !m.Notice {
+			if out, handled, err := typedAnswer(ctx, c, true); handled || err != nil {
+				return out, err
+			}
 		}
 		if why, err := mayStart(ctx, q, ch.TeamID, m.UserID); err != nil || why != "" {
 			return outcome{unanswered: why}, err
+		}
+		// "stop" to a bot of a chat whose chain is at work stops the chain,
+		// from someone who may start runs; with no chain it is a message.
+		if stop = saysStop(ch, m); stop {
+			switch chain, err := toStop(ctx, c); {
+			case err != nil && !errors.Is(err, pgx.ErrNoRows):
+				return outcome{}, err
+			case chain != nil:
+				if err := stopTaken(ctx, q, ch, s, messageID, *chain); err != nil {
+					return outcome{}, err
+				}
+				return outcome{
+					stopChain: chain, stopBy: m.UserID, stopWho: names.CleanName(m.Author.DisplayName),
+					unanswered: "it asked the chain at work in this chat to stop",
+				}, nil
+			}
 		}
 	}
 
@@ -75,8 +103,10 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 
 	// A run that asked its person something is waiting on this: the
 	// message is their answer, never a steer that would give it up.
-	if out, answered, err := answerQuestion(ctx, q, ch, s, m, messageID, root); answered || err != nil {
-		return out, err
+	if !m.Notice {
+		if out, answered, err := answerQuestion(ctx, q, ch, s, m, messageID, root); answered || err != nil {
+			return out, err
+		}
 	}
 
 	if root != nil {
@@ -84,14 +114,31 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 		if err := q.MarkMessageAsks(ctx, db.MarkMessageAsksParams{MessageID: messageID, RunID: active}); err != nil {
 			return outcome{}, fmt.Errorf("mark message %s as asking: %w", messageID, err)
 		}
-		if err := SteerTree(ctx, q, active, steer(m)); err != nil {
+		who, err := q.MessageSpeaker(ctx, messageID)
+		if err != nil {
+			return outcome{}, fmt.Errorf("who wrote message %s: %w", messageID, err)
+		}
+		screen, err := aboutScreen(ctx, q, active, m)
+		if err != nil {
 			return outcome{}, err
 		}
-		resumed, err := Supersede(ctx, q, active, m.UserID, string(from))
+		if err := SteerTree(ctx, q, active, steer(who, m)+screen); err != nil {
+			return outcome{}, err
+		}
+		if m.Notice {
+			return outcome{steered: active}, nil
+		}
+		resumed, err := Supersede(ctx, q, active, m.UserID, from.name)
 		if err != nil {
 			return outcome{}, err
 		}
 		return outcome{steered: active, resumed: resumed}, nil
+	}
+
+	// Said aloud to an agent with nothing at work it begins nothing: of two that
+	// were told to stop, the first may have been all there was to stop.
+	if stop && len(m.Called) > 0 {
+		return outcome{unanswered: nothingToStop}, nil
 	}
 
 	if why, err := cannotRun(ctx, q, ch.TeamID, answererOf(ch, s)); err != nil || why != "" {
@@ -99,9 +146,13 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 	}
 
 	id := uuid.New()
+	var works *uuid.UUID // the computer it may work
+	if m.Computer != nil {
+		works = m.Device
+	}
 	_, err := q.CreateChannelRun(ctx, db.CreateChannelRunParams{
 		ID: id, TeamID: ch.TeamID, SessionID: s.ID, UserID: &m.UserID,
-		Input: inputOf(m), MessageID: &messageID, BotID: ch.BotID,
+		Input: inputOf(m), MessageID: &messageID, BotID: ch.BotID, DeviceID: works,
 	})
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
@@ -112,6 +163,11 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 	case err != nil:
 		return outcome{}, fmt.Errorf("start a run for %q: %w", m.ExternalID, err)
 	}
+	if works != nil && m.Computer.Screen != "" {
+		if err := q.ShowComputer(ctx, db.ShowComputerParams{RunID: id, Screen: m.Computer.Screen}); err != nil {
+			return outcome{}, fmt.Errorf("keep the window run %s was shown: %w", id, err)
+		}
+	}
 	if err := q.MarkMessageAsks(ctx, db.MarkMessageAsksParams{MessageID: messageID, RunID: id}); err != nil {
 		return outcome{}, fmt.Errorf("mark message %s as asking: %w", messageID, err)
 	}
@@ -119,6 +175,79 @@ func answer(ctx context.Context, q Queries, ch Channel, s db.Session, m Delivery
 		return outcome{}, fmt.Errorf("hand run %s the message it answers: %w", id, err)
 	}
 	return outcome{run: id}, nil
+}
+
+// taken notes that a message went to a run for what it is, an answer or a
+// stop, and not as its input (store query RecordTaken): the same message
+// delivered again does nothing again, and a stream of what comes of it can
+// follow that run. A conversation nobody answers has no one to note.
+func taken(ctx context.Context, q Queries, ch Channel, s db.Session, messageID, run uuid.UUID) error {
+	a := answererOf(ch, s)
+	if a.nobody() {
+		return nil
+	}
+	if err := q.RecordTaken(ctx, db.RecordTakenParams{
+		MessageID: messageID, SessionID: s.ID, AgentID: a.agent, Builder: a.builder, RunID: run,
+	}); err != nil {
+		return fmt.Errorf("note that run %s has message %s: %w", run, messageID, err)
+	}
+	return nil
+}
+
+// toStop is the chain a "stop" stops: nil is none, and its answerer's run, if
+// one is at work, reads the word. Sent again it is for the chain it was taken
+// for. Said aloud it is for what whoever it goes to is at work on, as another
+// agent's chain may be at work beside them; with nothing of theirs, and typed,
+// it is for the chain at work in the chat.
+func toStop(ctx context.Context, c chat) (*uuid.UUID, error) {
+	if chain, err := chainAtWork(ctx, c, &c.message); !errors.Is(err, pgx.ErrNoRows) {
+		return chain, err
+	}
+	if len(c.m.Called) > 0 {
+		if chain, err := atWorkWhenSaid(ctx, c, c.message); !errors.Is(err, pgx.ErrNoRows) {
+			return chain, err
+		}
+	}
+	return chainAtWork(ctx, c, nil)
+}
+
+// chainAtWork is the chain a chat has at work (store query ActiveSessionChain),
+// and of a "stop" that was taken only the one it was taken for, by whoever
+// answers it here. pgx.ErrNoRows is none.
+func chainAtWork(ctx context.Context, c chat, taken *uuid.UUID) (*uuid.UUID, error) {
+	a := answererOf(c.ch, c.s)
+	chain, err := c.q.ActiveSessionChain(ctx, db.ActiveSessionChainParams{
+		SessionID: c.s.ID, Taken: taken, AgentID: a.agent, Builder: a.builder,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("the chain at work in session %s: %w", c.s.ID, err)
+	}
+	return &chain.ID, nil
+}
+
+// atWorkWhenSaid is what a chat's answerer was at work on when a message was
+// said (store query AtWorkWhenSaid): a chain, nil for a run with none, or
+// pgx.ErrNoRows for nothing.
+func atWorkWhenSaid(ctx context.Context, c chat, message uuid.UUID) (*uuid.UUID, error) {
+	a := answererOf(c.ch, c.s)
+	chain, err := c.q.AtWorkWhenSaid(ctx, db.AtWorkWhenSaidParams{MessageID: message, AgentID: a.agent, Builder: a.builder})
+	if err != nil {
+		return nil, fmt.Errorf("what was at work when message %s was said: %w", message, err)
+	}
+	return chain, nil
+}
+
+// stopTaken notes a "stop" as taken, by the run its chain is at. Sent again
+// once the chain has stopped, it would else be read as something to work on.
+func stopTaken(ctx context.Context, q Queries, ch Channel, s db.Session, messageID, chain uuid.UUID) error {
+	run, err := q.ChainLastRun(ctx, chain)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("the run chain %s is at: %w", chain, err)
+	}
+	return taken(ctx, q, ch, s, messageID, run)
 }
 
 // Steering is what steering a tree needs.
@@ -145,6 +274,7 @@ const (
 	mayNotStart    = "the sender's member may not start runs"
 	noAgentAnswers = "no agent answers this conversation: start one with an agent"
 	noBuilderModel = "the team has no model set, so its builder cannot run"
+	nothingToStop  = "it has nothing at work to stop"
 )
 
 // mayStart is why the sender may not start runs, or "" when they may: the
@@ -244,11 +374,15 @@ func asksUs(ch Channel, s db.Session, m Delivery) bool {
 // outside where the channel answers. Inside it, a channel with a
 // trigger word is asked by a message holding the word, in a direct chat or a
 // group alike; one without is asked by every direct message and a group
-// message that mentions us. The one rule for starting a run, steering one,
-// queueing a stranger and telling them so.
+// message that mentions us, or answers what our agent asked its author. The
+// one rule for starting a run, steering one, queueing a stranger and telling
+// them so.
 func addressed(a Answering, kind SessionKind, in Inbound) bool {
 	if !answersHere(a, kind, in) {
 		return false
+	}
+	if in.Asked {
+		return true
 	}
 	if in.ToSelf {
 		// A word, once set, applies, so notes to self stay notes.
@@ -277,13 +411,17 @@ func answersHere(a Answering, kind SessionKind, in Inbound) bool {
 	return a.Where != AnswersInDirect
 }
 
-// steer is a message as the run it steers reads it, with who sent it: by
-// their name, or as someone in the chat, never by their address, which on
-// some platforms is their phone number.
-func steer(m Delivery) string {
-	who := CleanName(m.Author.DisplayName)
-	if who == "" {
-		who = "Someone in the chat"
+// steer is a message as the run it steers reads it, with who sent it: by the
+// name a run it began would be told, or as someone in the chat, never by
+// their address, which on some platforms is their phone number. A notice says
+// itself that nobody did.
+func steer(from db.MessageSpeakerRow, m Delivery) string {
+	if m.Notice {
+		return m.Text
+	}
+	who := "Someone in the chat"
+	if from.Name != "" {
+		who = from.Speaker()
 	}
 	said := who + ": " + inputOf(m)
 	if len(m.Files) == 0 {
@@ -299,6 +437,31 @@ func steer(m Delivery) string {
 		}
 	}
 	return said + "\n[sent with " + strings.Join(names, ", ") + "]"
+}
+
+// aboutScreen is what words said to a run at work are told with, where it works a
+// computer: the run keeps the one its first words were said on. A window that
+// came with these was never shown to it, those said on another computer are
+// about a screen it cannot see, and with no leave given it does no more there.
+// That last is the app's to hold to, which does the steps.
+func aboutScreen(ctx context.Context, q Queries, run uuid.UUID, m Delivery) (string, error) {
+	if m.Device == nil {
+		return "", nil
+	}
+	works, err := q.RunComputer(ctx, run)
+	switch {
+	case err != nil:
+		return "", fmt.Errorf("the computer that run %s works: %w", run, err)
+	case works == nil:
+		return "", nil
+	case *works != *m.Device:
+		return "\n[Said on another computer than the one you work. You cannot see that one: say so if this is about its screen.]", nil
+	case m.Computer == nil:
+		return "\n[They do not let agents work this computer any more: write no more steps, and say what is not done.]", nil
+	case m.Computer.Screen != "":
+		return "\n[This may be about what is in front of them now: look before you go on.]", nil
+	}
+	return "", nil
 }
 
 // inputOf is what a message asks a run. A run's first message names the files
@@ -408,5 +571,34 @@ func typedAnswer(ctx context.Context, c chat, addressed bool) (outcome, bool, er
 	if err := c.q.MarkMessageAnswer(ctx, c.message); err != nil {
 		return outcome{}, true, fmt.Errorf("mark message %s as an answer: %w", c.message, err)
 	}
+	if out.decided != uuid.Nil {
+		if err := taken(ctx, c.q, c.ch, c.s, c.message, out.decided); err != nil {
+			return outcome{}, true, err
+		}
+	}
 	return out, true, nil
+}
+
+// saysStop is whether somebody says "stop" with a message. A notice is nobody's
+// words.
+func saysStop(ch Channel, m Delivery) bool {
+	return !m.Notice && isStop(m.Text, ch.TriggerWord, m.Called)
+}
+
+// isStop is whether a message says "stop" and nothing else, past the mentions
+// and the trigger word that address it, in any case: the same rule on every
+// channel, whatever form its mentions take. Said aloud a name has no mark on
+// it, so there the names it goes to are given (spokenStop).
+func isStop(text, trigger string, called []string) bool {
+	if len(called) > 0 {
+		return spokenStop(text, called)
+	}
+	var left []string
+	for _, w := range strings.Fields(text) {
+		if strings.ContainsAny(w, "@<") || (trigger != "" && strings.EqualFold(w, trigger)) {
+			continue
+		}
+		left = append(left, strings.ToLower(strings.Trim(w, ".!,;:")))
+	}
+	return len(left) == 1 && left[0] == "stop"
 }

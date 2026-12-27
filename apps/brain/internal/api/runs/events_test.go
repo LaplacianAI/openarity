@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/api"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/auth"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
@@ -188,6 +189,52 @@ func TestTheStreamStopsWhenTheClientGoesAway(t *testing.T) {
 	case <-done:
 	case <-time.After(3 * time.Second):
 		t.Fatal("the handler was still streaming 3s after its client left")
+	}
+}
+
+// A run may go on for an hour with someone watching. A server told to end must
+// not wait for that, and its client connects again where it was. A read it cuts
+// short is no fault, and is not logged as one.
+func TestTheStreamEndsWhenItsServerShutsDown(t *testing.T) {
+	for what, atRead := range map[string]int{"while it waits": 1, "while it reads": 2} {
+		t.Run(what, func(t *testing.T) {
+			w := newWorld(t)
+			r := w.run(w.session("group", nil), "running")
+			w.events(r.ID, "started")
+
+			down, shutDown := context.WithCancel(t.Context())
+			defer shutDown()
+			reads := 0
+			w.store.reading = func(ctx context.Context) error {
+				if reads++; reads == atRead {
+					shutDown()
+					if atRead > 1 {
+						<-ctx.Done()
+						return ctx.Err()
+					}
+				}
+				return nil
+			}
+			done := make(chan *httptest.ResponseRecorder)
+			go func() {
+				rec := httptest.NewRecorder()
+				ctx := api.WithShutdown(auth.WithUser(t.Context(), w.me), down)
+				w.mux.ServeHTTP(rec, httptest.NewRequestWithContext(ctx, http.MethodGet, w.one(r.ID)+"/events", http.NoBody))
+				done <- rec
+			}()
+
+			select {
+			case rec := <-done:
+				if got := frames(rec.Body.String()); len(got) != 1 || got[0].event != "started" {
+					t.Errorf("frames %+v, want what there was, and no end", got)
+				}
+				if w.log.Len() != 0 {
+					t.Errorf("logged %s, want nothing: nothing went wrong", w.log.String())
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("the handler was still streaming 3s after its server began to shut down")
+			}
+		})
 	}
 }
 

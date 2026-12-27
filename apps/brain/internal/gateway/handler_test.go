@@ -132,6 +132,7 @@ type fakeStore struct {
 	// assert the order the handler did things in.
 	bodyDrained  *bool
 	drainedOnGet bool
+	ours         map[string]bool
 }
 
 func (s *fakeStore) GetBot(_ context.Context, id uuid.UUID) (db.Bot, error) {
@@ -176,6 +177,10 @@ func (s *fakeStore) RecordPendingSender(_ context.Context, arg db.RecordPendingS
 	return 1, nil
 }
 
+func (s *fakeStore) IsChannelBot(_ context.Context, arg db.IsChannelBotParams) (bool, error) {
+	return s.ours[arg.Ref], nil
+}
+
 func (s *fakeStore) NoteWaitingSender(_ context.Context, arg db.NoteWaitingSenderParams) (int64, error) {
 	if s.noteErr != nil {
 		return 0, s.noteErr
@@ -189,6 +194,20 @@ func (s *fakeStore) NoteWaitingSender(_ context.Context, arg db.NoteWaitingSende
 	s.toldBefore[arg.SenderRef] = true
 	s.told = append(s.told, arg)
 	return int64(len(s.told)), nil
+}
+
+func (s *fakeStore) SeeChatPerson(context.Context, db.SeeChatPersonParams) error { return nil }
+
+func (s *fakeStore) NamesInChat(context.Context, db.NamesInChatParams) ([]db.NamesInChatRow, error) {
+	return nil, nil
+}
+
+func (s *fakeStore) AgentsAndBots(context.Context, db.AgentsAndBotsParams) (db.AgentsAndBotsRow, error) {
+	return db.AgentsAndBotsRow{}, nil
+}
+
+func (s *fakeStore) SpendAsk(context.Context, db.SpendAskParams) (int64, error) {
+	return 0, nil
 }
 
 func (s *fakeStore) KickNotice(_ context.Context, id int64) error {

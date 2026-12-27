@@ -9,6 +9,7 @@ import {
   compareTimes,
   empty,
   fold,
+  handoverSignal,
   questionsIn,
   type RunTurn,
   readerOf,
@@ -860,5 +861,83 @@ describe("fold: apps", () => {
     const c = all(frames(started("r1"), appCalled("r1:3", "done", "r1"), app("r1", 3)));
     expect(c.appCalls["r1:3"]?.map((x) => x.status)).toEqual(["done"]);
     expect(c.runs.r1?.apps.map((a) => a.ref)).toEqual(["r1:3"]);
+  });
+});
+
+describe("what a reply handed over", () => {
+  const told = (run: string, call: string): SessionEvent => ({
+    kind: "said",
+    data: { at, run_id: run, tool_call_id: call, agent: "scout", text: "over to you" },
+  });
+  const handed = (run: string, call: string | undefined, id?: string): SessionEvent => ({
+    kind: "other",
+    name: "custom",
+    data: {
+      run_id: run,
+      name: "handed",
+      value: {
+        tool_call_id: call,
+        handed: [
+          id ? { to: "l", state: "pending", handover_id: id } : { to: "l", state: "mentioned" },
+        ],
+      },
+    },
+  });
+
+  it("is kept with its reply, the newest word of one written again", () => {
+    const c = all(
+      frames(
+        started("r1"),
+        told("r1", "c1"),
+        told("r1", "c2"),
+        handed("r1", "c1", "h1"),
+        handed("r1", "c2", "h2"),
+        handed("r1", "c1"),
+      ),
+    );
+    const posts = c.runs.r1?.handed ?? [];
+    expect(posts.map((p) => [p.toolCallId, p.names[0]?.handoverId])).toEqual([
+      ["c2", "h2"],
+      ["c1", null],
+    ]);
+  });
+
+  it("is its last reply's when the event names none, and nobody's for a run not shown", () => {
+    const c = all(
+      frames(
+        started("r1"),
+        told("r1", "c1"),
+        handed("r1", undefined, "h1"),
+        handed("r9", "c1", "h2"),
+      ),
+    );
+    expect(c.runs.r1?.handed.map((p) => p.toolCallId)).toEqual(["c1"]);
+    expect(c.runs.r9).toBeUndefined();
+  });
+
+  it("keeps both of two an older brain sent for one reply", () => {
+    const c = all(
+      frames(
+        started("r1"),
+        told("r1", "c1"),
+        handed("r1", undefined, "h1"),
+        handed("r1", undefined, "h2"),
+      ),
+    );
+    expect(c.runs.r1?.handed.map((p) => p.names.map((n) => n.handoverId))).toEqual([["h1", "h2"]]);
+    const again = all(frames(handed("r1", undefined, "h1")), c);
+    expect(again.runs.r1?.handed[0]?.names.map((n) => n.handoverId)).toEqual(["h2", "h1"]);
+  });
+
+  it("signals each hand-over and each top-level run's change, and nothing for mentions alone", () => {
+    const talk = all(frames(started("r1"), told("r1", "c1"), handed("r1", "c1")));
+    expect(handoverSignal(talk)).toBe("");
+    const over = all(frames(handed("r1", "c1", "h1")), talk);
+    const begun = all(frames(started("r2")), over);
+    const ended = all(frames(finished("r2", "done")), begun);
+    const child = all(frames(started("r3", "x", "r2")), ended);
+    const signals = [over, begun, ended].map(handoverSignal);
+    expect(new Set(["", ...signals]).size).toBe(4);
+    expect(handoverSignal(child)).toBe(signals[2]);
   });
 });

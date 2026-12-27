@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -136,6 +137,49 @@ func TestCosineScoresAsTheGraphDoes(t *testing.T) {
 		got, ok := cosine(c.a, c.b)
 		if ok != c.ok || (ok && (got < c.want-1e-9 || got > c.want+1e-9)) {
 			t.Errorf("cosine(%v, %v) = %v, %v; want %v, %v", c.a, c.b, got, ok, c.want, c.ok)
+		}
+	}
+}
+
+// What is known of someone is found in their chat alone: in no other chat, not
+// once they left, and never by a run in no chat.
+func TestWhatIsKnownOfSomeoneIsFoundInTheirChatAlone(t *testing.T) {
+	w := newWorld(t)
+	var channel, there uuid.UUID
+	w.scan(t, &channel, `INSERT INTO channels (team_id, provider, name) VALUES ($1, 'slack', 'Acme people') RETURNING id`, w.team)
+	person := func(chat, ref, name string) (id uuid.UUID) {
+		w.scan(t, &there, `INSERT INTO chats (team_id, channel_id, provider_ref) VALUES ($1, $2, $3)
+			ON CONFLICT (channel_id, provider_ref) DO UPDATE SET wanted = false RETURNING id`, w.team, channel, chat)
+		w.scan(t, &id, `INSERT INTO chat_people (chat_id, sender_ref, name) VALUES ($1, $2, $3) RETURNING id`, there, ref, name)
+		return id
+	}
+	raj, elsewhere, left := person("C1", "U1", "Raj"), person("C2", "U1", "Raj"), person("C1", "U2", "Tom")
+	w.keep(t, "about", "person_id", &raj, "approves payouts", []float32{1, 0})
+	w.keep(t, "about", "person_id", &raj, "not embedded yet", nil)
+	w.keep(t, "about", "person_id", &elsewhere, "is new here", []float32{1, 0})
+	w.keep(t, "about", "person_id", &left, "left us", []float32{1, 0})
+	ended := w.keep(t, "about", "person_id", &raj, "was on leave", []float32{1, 0})
+	w.exec(t, `UPDATE memories SET valid_until = '2020-01-01' WHERE id = $1`, ended)
+	w.exec(t, `UPDATE chat_people SET left_at = now() WHERE id = $1`, left)
+
+	search := func(team uuid.UUID, chat string, limit int) []Found {
+		t.Helper()
+		found, err := SearchChat(t.Context(), w.store, db.ListChatSearchMemoriesParams{
+			TeamID: team, ChannelID: channel, Chat: chat, Today: Today(time.Now()), Model: "embed-model",
+		}, []float32{1, 0}, limit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return found
+	}
+	if got := search(w.team, "C1", 10); len(got) != 1 || got[0].Text != "approves payouts" || got[0].Person != "Raj" || got[0].Scope != About {
+		t.Errorf("found %+v, want what is known of Raj in this chat", got)
+	}
+	for name, got := range map[string][]Found{
+		"no chat": search(w.team, "", 10), "another team": search(uuid.New(), "C1", 10), "a limit of 0": search(w.team, "C1", 0),
+	} {
+		if len(got) != 0 {
+			t.Errorf("%s: found %+v, want none", name, got)
 		}
 	}
 }

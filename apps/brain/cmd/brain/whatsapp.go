@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"sync"
+	"time"
 
 	"github.com/dbos-inc/dbos-transact-golang/dbos"
 	"github.com/google/uuid"
@@ -50,7 +52,7 @@ func runWhatsApp(ctx context.Context, cfg *config.Config, logger *slog.Logger, d
 	}
 	defer func() { _ = dbos.Shutdown(runQueue, runQueueShutdown) }()
 
-	sink := gateway.NewInbox(inbox{dbStore}, runtime.NewEnqueuer(runQueue, dbStore, logger), logger)
+	sink := gateway.NewInbox(inbox{dbStore}, runtime.NewEnqueuer(runQueue, dbStore, logger), logger).StoppingChains(dbStore)
 	// Files are read from the connection, never downloaded by URL, so the
 	// ingest has no client. A notice is not kicked: this role sends its own
 	// channels' notices, every two seconds.
@@ -74,6 +76,13 @@ func runWhatsApp(ctx context.Context, cfg *config.Config, logger *slog.Logger, d
 	})
 	sender := gateway.NewSender(dbStore, secretStore, registry, accounts, gateway.Scope{Held: accounts.Held}, logger).
 		WithFiles(attachments)
+	// Who is in the groups agents work in is read through the connection too.
+	people := gateway.NewChatReader(dbStore, accounts, []string{gwa.Name}, accounts.Held, logger)
+	var reading sync.WaitGroup
+	defer reading.Wait()
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+	reading.Go(func() { people.Every(ctx, time.Minute) })
 	return accounts.Run(ctx, sender.Drain)
 }
 

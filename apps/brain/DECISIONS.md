@@ -287,14 +287,72 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   - **A time fires once.** `schedule_fires` is keyed on the schedule and the
     time it was due, and its row is written before the run: a second worker, a
     retry or a restart finds it and starts nothing. The fire also waits on the
-    team's advisory lock and skips while the schedule's last run works, so the
-    key is the last of three guards, not the only one.
+    team's advisory lock and skips while its agent is at work where it runs,
+    so the key is the last of three guards, not the only one.
   - **Missed times collapse.** Within half the period (2 minutes to 2 hours) a
     fire runs late; beyond, or with several due, one catch-up stands for them
     and the rest are recorded missed. A one-shot runs late for up to a day.
   - **A schedule answers in a conversation of its own,** as its maker, with
-    their permissions when it fires. Nobody writes in it, through a message or
-    a run; a second writer would make its next fire skip.
+    their permissions when it fires, when it answers on the dashboard or at a
+    Slack channel's top level. Nobody writes in it, through a message or a
+    run; a second writer would make its next fire skip.
+  - **One answering in a chat runs in the chat's own conversation**
+    (design: shared schedule conversation, approved 2026-12-21). A person
+    replying to what it posted writes in that conversation, so the run that
+    answers them has the post; in a conversation of its own beside the chat's
+    it did not (on staging a reply asking to start on what a post named got
+    "which one?"). The chat's is the one a message there finds
+    (`trigger_chat`, by its own session's channel and ref), opened as a
+    message would open it when none is: the chat's kind and person, no agent.
+    A group's top level joins the group's conversation only where it has one
+    (Telegram, WhatsApp); on Slack each post starts a thread, so it keeps its
+    own. Its own conversation stays. The runs it held from before were
+    moved into the chat once (migration 20261231094600, *user*,
+    2026-12-22), with their events, posts, replies, files, questions, room
+    waits and memory requests, and the conversation's messages, chains,
+    hand-overs, memories and memory proposals. They are numbered after the
+    chat's newest row, so they read as the newest with their own times and
+    no reader's place moves; several into one chat land one after another,
+    by own conversation. Grants, bots and builder proposals are the own
+    conversation's and stay, and transcripts are not touched, as the chat's
+    never read them. A conversation moves whole or stays whole:
+    `earlier_session_id` names one that stayed, for a run at work then, a
+    message waiting for an agent, its chat closed or changed, rows another
+    transaction held past 5 s, or a row the move would have left behind. A
+    migration runs once, so those are not tried again. A fired run there is
+    still a fired run though it shares the conversation (`run_fired`: its
+    fire or check names it, or a hand-over from a fired tree started it): it tells
+    nobody mid-run, quotes no message, makes no schedules, keeps no one's own
+    memory, and its question is its maker's to answer. Its follow-up,
+    answering what a person wrote meanwhile, is no fired run; it runs as the
+    fired run's person, the maker, as every steered run's follow-up runs as
+    its run's person (`CreateFollowUpRun`), whoever wrote (*user*,
+    2026-12-21). A run it starts is held to its own conversation or that
+    chat (`CreateTriggeredRun`'s `own` and `target`).
+    - *What it reads is the chat's.* In a group its agent's transcript there
+      is shared: what its tools read as its maker, the same agent's later
+      runs for other people there read too. Accepted (*user*, 2026-12-21):
+      answering in a group takes the maker's `channel:write`, and its answer
+      is posted to everyone in it anyway; a conversation of its own beside
+      the chat's is what left the reply unread. A run's `trigger` (which
+      schedule or watcher, by name) is shown to whoever may read the run:
+      its input already names it.
+    - *Busy* is its own agent at work there (`ActiveAgentRun`), not any run:
+      each agent has its own transcript and one writer each is the only
+      clash. The conversation is taken `SKIP LOCKED`: the fire holds the
+      schedule's row, and a delivery or a run finishing there may wait on it
+      (a fired run's end counts on its schedule), so a held one is busy.
+    - *Wait within grace, then skip.* A chat is busy far more often than a
+      conversation nobody writes in, so a busy chat defers the fire a minute
+      (`retry_at`, recording nothing, the last try at the grace's end) until
+      its grace (`when.Grace`: half the period, held between 2 minutes and 2 hours,
+      a day for a one-shot) has
+      gone from its newest due time, then records `skipped_busy`; a catch-up
+      past it is skipped at once. Rejected: skipping at once (many lost reports),
+      steering it into the person's run (two tasks in one run), a queue with
+      no limit (stale reports pile up). Its own conversation busy is its own
+      last run, skipped at once as before. A watcher holds its change, as
+      before.
   - **A fired run asks and waits like any run.** It is not `unattended`: its
     approvals reach Tool approvals, and a wait that expires ends it as a
     failure (*user*, 2026-11-26).
@@ -329,17 +387,36 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
     run it now. `schedule:manage` sees, pauses, resumes, deletes and takes
     over everyone's; whoever makes or takes over one must be able to start
     runs.
-  - **The hub is a choice, not the absence of an agent.** `hub` is stored; an
-    agent deleted sets `agent_id` null and leaves `hub` false, and the
-    schedule pauses as `target_gone` rather than fall to the hub nobody
-    chose.
+  - **Each names the agent it runs; the hub runs none** (`096300`, *user*,
+    2026-12-26), as every channel does since `093650`. An agent deleted sets
+    `agent_id` null, and the schedule pauses as `no_agent` when it is next
+    due, until its maker chooses another: nobody chose what it would fall
+    back to. The rows from before were given their team's hub agent, which
+    had run them; a transcript is by the agent, the hub's or not, so each
+    carries on from what it said. It runs them as itself, so what only the hub
+    had (`plan`, the web and browser tools, handing on to the whole team) it
+    now has only where its own settings give it. Where a team had chosen none they ran the
+    built-in orchestrator, which is no agent, and paused the same way: a
+    real one would have had its model guessed for it. The migration also
+    settles a change still waiting for a yes that would have given one to
+    the hub: to that agent, or, where there is none, the rest of the change
+    waits on without it. `hub` stays in both tables, held false, until a later
+    release drops it. Keeping the columns does not make it one to roll: a
+    brain from before writes `target_gone` and `hub = true`, which the new
+    checks refuse, and can leave a change to the hub waiting, which the new
+    one ignores. So the old processes are stopped first
+    (`deployment/README.md`, "Upgrading across 20261231096300"). Rejected:
+    loosening the checks for one release, which would have the new brain read
+    and run what the hub ran for a while longer, to spare a stop of seconds.
   - **A schedule may answer in a chat, a channel or its maker's direct
     messages** (`schedules.target`). Its own session takes that chat's
-    channel and ref, outside `sessions_open_chat_key`, so a person writing
-    there is still in their own conversation; the old one-open-session index
-    is dropped for that. A place is checked again when the schedule is made,
+    channel and ref, outside `sessions_open_chat_key`, which is how its runs
+    find the chat's conversation (above); the old one-open-session index is
+    dropped for that. A place is checked again when the schedule is made,
     and looked up on its platform before the transaction; how it was shown is
-    kept as `target_label`, as a channel's name is the platform's. Posting at
+    kept as `target_label`, as a channel's name is the platform's. It is shown
+    to everyone who may read the schedule, so a direct conversation is saved
+    as "Direct messages"; only the list a person picks from says "Your". Posting at
     a channel's top level, or in a group's chat, takes `channel:write`, when
     the schedule is made and again at each fire: a maker who lost it pauses
     the schedule as one who may no longer run does (`maker_cannot_run`). A
@@ -556,7 +633,8 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
     tool read a call alike. Text the person pasted in their own yes is
     theirs.
   - **It runs the agent talking, or one it may hand work to,** checked as
-    delegation is. The hub's run the hub, whichever agent the team made it.
+    delegation is. An agent answering as the hub runs itself; the built-in
+    orchestrator is no agent, so it is told to name one.
   - **Here is the chat it was asked in; on the dashboard, a conversation of
     its own** (*user*, 2026-11-27). `me` is the person's direct messages on
     the chat's channel.
@@ -756,12 +834,12 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   (they reach it as steers) are left out, and a delegate gets none, its brief
   being its input. Only lines the brain writes start with `#` or `[`: a
   message's line breaks are indented, and names and file names are kept on one
-  line (`store/db/names.go`, `db.Name`: whitespace and control characters fold
+  line (`names/shown.go`, `names.Name`: whitespace and control characters fold
   to one space, tag characters and the ignorable code points beside them and
   direction overrides are dropped, joiners stay, and a selector stays right
   after a character that shows), `someone`, `unnamed` or `unnamed file` when
   nothing of one shows, and a person's marked when it reads as `you`, `(you)`
-  or `(agent)` (`db.PersonName`, by its letters, digits and brackets after
+  or `(agent)` (`names.PersonName`, by its letters, digits and brackets after
   NFKC, so no invisible character or lookalike bracket hides the form; letters
   of another script that look Latin, a Cyrillic `у`, are not caught, so the
   mark is a second guard to the line prefix). One fixed sentence, telling it
@@ -771,17 +849,125 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   session's messages and its top-level runs' answers, by `session_seq`, bound
   to the session when the run is built and to the top-level run alone. A
   message keeps its sender's cleaned display name (`messages.sender_name`), so
-  a group read back has speakers: `gateway.CleanName` is a `db.Name` too, cut
-  by `db.CutName` (no space, joiner or stray selector left at its end) and
+  a group read back has speakers: `names.CleanName` is a `names.Name` too, cut
+  by `names.CutName` (no space, joiner or stray selector left at its end) and
   empty when the cut leaves nothing that shows, so a name a channel gives
   keeps its joiners and selectors from the way in. Other characters that show
   as nothing (a zero-width space) are kept too and not made spaces: a sender
   is their ref, not their name, and anyone can already take any name by
   writing it plainly, so they add no way to pose as someone; and a
-  mention's name is shown through `db.Name` however old its row. What a
+  mention's name is shown through `names.Name` however old its row. What a
   mention's name is checked as, a number or `you`, ignores what shows as
   nothing.
 
+- **An agent is told who can take work, and chooses.** A run that can hand
+  work over is told, after its message, the agents that can take it in its
+  chat, each with its description (`runtime/takers.go`), also when nothing was
+  said before; `graph` marks each agent with how it is given work. Before
+  this a vague request was delegated or done alone, as `hand_to` took a name
+  nothing had told the agent. The list is in the input, never the system
+  prompt, which stays cacheable, and after the message, since the tools picked
+  for a turn and the opening line's history read only its start. It stays in
+  the transcript, so it is said again only when it changed, after a
+  compaction, or to say that nobody can take work now. It goes by the same
+  rules a hand-over is decided by, the channel's own `CanHandTo` and the
+  chain's checks (`gateway/handovertakers.go`); the platform is not asked for
+  it, which would slow every message, so a bot not on record is marked, and
+  may still be refused when it is handed to. A name in `hand_to` is matched as
+  the agent is shown too. A list that cannot be read is logged and left out: it
+  only advises. `graph` finds any agent that can take work, also for one whose
+  delegation is `none` or `listed`, and through a skill or tool it holds with
+  `hops`: they are its own team's, in its chat, and delegating to them is still
+  refused. The builder is told of nobody: it proposes, and hands nothing over.
+  A custom channel gets no list: its messages are mostly an automation's,
+  which wants one finished answer.
+  Rejected: a required reason on every `delegate`, refused when the agent is
+  in the chat, which takes the choice from the agent.
+- **People and other bots in a chat are called on as agents are.** The same
+  list names them, and `hand_to` takes them: a real @mention, which starts
+  nothing, so it is no step in a chain and needs no hand-overs
+  (`gateway/decidehandovers.go`, `call`). An agent of the team wins over a
+  person of its name, unless the name is marked as the list marks it
+  (`names.Marked`; no new agent's name ends so, and one named so before is
+  still called on by all of it), and a name two accounts share
+  is nobody's, wherever each is known from, so taking someone's name redirects
+  nothing. An account known not to be in the chat does not count beside one let
+  in that is, or a teammate who left would keep another of their name from being
+  called; it does beside a stranger, who may have taken the name of someone who
+  joined since the chat was read. It is only said that someone is notified when
+  they are known to be in the chat. One named and not written in the text
+  is written before it, as the mention is what notifies.
+- **Who is in a chat is kept, never asked for as a message waits.** Whoever
+  writes is kept as they write, let in or not (`gateway/receive.go`, best
+  effort); the platform is read in the background, wanted by a run and at most
+  once a day (`gateway/chatpeople.go`). A read takes one chat a channel a
+  minute and names 50 accounts, within Slack's rate for `users.info`. Listing
+  everyone is what has the rest leave, so an empty list is a failure, and a
+  part of one has nobody leave. The list goes by who is let in, as a stranger
+  chooses what they are called, then by what is known and then by name, never
+  by who spoke last, which would change it, and so say it again, all day. A name that is a number, whole, masked or with words, is a
+  phone's, and is no name. An account that is no longer in use stays gone
+  though Slack may still list it, and one Slack will not name is left for a
+  day, so it never holds up the rest.
+- **What is learned of someone belongs to them in one chat.** A memory of scope
+  `about` is owned by a `chat_people` row, which is in one chat, so what was said
+  in a private channel cannot be read in another by a query that forgot to ask:
+  there is no wider owner to read it by. It goes with the row, 90 days after they
+  leave. Nobody approves it, as it is worth little and used at once, which is why
+  it is held to more: a group chat with someone speaking (`remembertool.go`,
+  `aboutSomeone`); said by someone who may keep memories, or of themselves; never
+  over a line a person wrote; 20 a person; and a prompt of its own that refuses
+  what is private or an opinion (`memory/requests/about.go`). Who said it is
+  asked of the model as a handle and judged by the brain, since a member's "Tom
+  says he approves payouts" is Tom's claim: only the model can read whose it is,
+  and only the store knows what they may say. A sentence nobody shown said is
+  refused. The one kept as its source is who said it, not who asked: that is
+  whom a person goes to when it is wrong. A run no person's message started may
+  not teach at all: a hand-over's carries its tagger's person, so an agent's
+  claim would be kept as that person's word. What someone says of themselves is
+  marked "(they say)" for whoever reads the list, since an agent picks whom to
+  ask by it, and a guest may say they approve payouts. It gives no rights, and
+  the list says so. Rejected: a form, or an approval for each, which nobody
+  would do; and one memory of a person across chats, which would carry a private
+  channel's words to an open one.
+- **A chat has the name its platform gives it** (`chats.name`), read with who is
+  in it and once a day, so a person can tell where a line about someone is used.
+  Only those who may read every conversation are given it, and it is never an id:
+  a WhatsApp group's can hold its maker's phone number, so until a name is read
+  there is none. Nor is an account given beside someone's name
+  (`/chats/people`), for the same reason: `account_id`, a row's own id, tells two
+  of one name apart. A name that cannot be read costs the name alone. When Slack
+  will not say who is there for want of a scope, `chats.missing_scopes` keeps
+  every one the app still lacks, read off the ones Slack says it has: naming only
+  the one it asked for would have the app installed again three times.
+- **Someone asked in a Slack thread answers without naming the agent**
+  (`asked_people`, `Receiver.wasAsked`), the one exception to a group
+  message needing a mention. Otherwise a person's plain "yes, go ahead"
+  reaches nobody. It is their first message after the ask, by when they sent
+  it, within a day, to the bot that asked; one that mentions someone else is
+  for them, and spends the ask all the same. The ask names the reply that
+  asked, one row each, and counts once some of that reply is sent, so a
+  question that never went out asked nobody and undoes no earlier one;
+  and one not let in spends nothing, as their message is not read. The ask
+  keeps the message that spent it, so a delivery tried again is told the same,
+  and is deleted after seven days, long past the last it could answer.
+  Only where the platform sends every message of a thread and a thread is one
+  subject (`AnswersUnnamed`): a Telegram or WhatsApp group is one long
+  conversation, where the next message may be about anything.
+- **A run is told who wrote the message it answers,** in a group or a thread:
+  "The new message, from Raj:" (`runtime/conversation.go`, `speaker`). The words
+  alone left an agent that had asked someone unsure whose "yes" it read. In a
+  direct chat it is always the same person, and a schedule or a hand-over has
+  no writer. A name gives no rights: those are the account's. One an agent of
+  the team has too reads "Raj (person)", as the list of who is here has it, as
+  the bare name in `hand_to` is the agent's; a message to a run at work names
+  its writer the same way (`MessageSpeaker`). Nobody is named by their email.
+- **A run whose message mentions its own agent is told the name is its own**
+  ("In this chat you are called @scout"), as a trigger word is. Slack's mention
+  of a bot is shown by its agent's name, and nothing else in the run says what
+  that is. The mention kept with the message says which bot it is of
+  (`mention.Called`): looked for in the text, dev was told it of "@devops
+  restart it" too.
 - **A new run clears the earlier runs' tool results from its view.** Before
   its place, a run writes a clearing mark (`agent.ClearingFor`) when an
   earlier run left a tool result over 1 KiB, a skill's excepted: those
@@ -1122,6 +1308,22 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   the run. The race test fails without either lock. The same reasoning puts
   the window on `PurgeTeams`' outer `DELETE` as well as in its pick: a restore
   committing while the purge waits on the row must keep the team.
+- **Someone who signs in is called what they chose, else what their sign-in
+  gives.** Until 2026-12-24 they had no name at all: `UpsertUser` kept only the
+  email, and 65 messages of one account on staging were from "someone". The
+  token's `name` is kept by every request, through the one rule for what a name
+  is (`names.AccountName`), and a token with none leaves the last one: two clients
+  of a provider may ask for different scopes. One they choose
+  (`PATCH /whoami`, `users.name_chosen`) wins until they clear it, since what a
+  provider holds is often poor ("authentik Default Admin"). It is only ever
+  their own: the route takes no id, and a name gives no rights. An agent's name
+  is marked `(person)`, and one two people in a chat share calls on neither; in
+  a chat the real one is not in, a teammate who took their name is called for
+  them, as a platform's display names already allow, so the members list keeps the email
+  beside every name. Refusing a name a teammate has was not done: two people may
+  well be called the same. A provider's `userinfo` is not asked: it is a call to another
+  server for each new account, and only for those whose access token leaves the
+  name out, whose people can write their own.
 - **A deleted team is read-only even to a super admin, and the guard says
   so.** `Guard.Wrap` asks `TeamState` before any write a super admin sends to
   a `{id}` route, and answers 409 unless the route is deleting the team again
@@ -2093,8 +2295,8 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
     are random per process, so nothing else ever clears those rows: a few
     gather per deploy. They block nothing, as both queues limit concurrency
     per worker only, and the next tick or reply sweep redoes their work.
-    Never cancel `openarity-runs` rows to tidy up: a cancelled run is never
-    taken up again.
+    Never cancel `openarity-runs` or `openarity-live-runs` rows to tidy up: a
+    cancelled run is never taken up again.
   - **It rests on a DBOS internal,** the cause its shutdown cancels with. The
     Postgres tests in `internal/worker/shutdown_test.go` hold it, with
     `TestTheWorkerKeepsOneVersionAcrossBuilds`; run them with `db=` on every
@@ -2115,12 +2317,12 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
 
     ```sql
     SELECT application_version, status, count(*) FROM dbos.workflow_status
-     WHERE queue_name = 'openarity-runs' AND status IN ('ENQUEUED', 'PENDING')
+     WHERE queue_name IN ('openarity-runs', 'openarity-live-runs') AND status IN ('ENQUEUED', 'PENDING')
        AND application_version <> 'openarity-brain-v1'
      GROUP BY 1, 2 ORDER BY 1, 2;
 
     UPDATE dbos.workflow_status SET application_version = 'openarity-brain-v1'
-     WHERE queue_name = 'openarity-runs' AND status IN ('ENQUEUED', 'PENDING')
+     WHERE queue_name IN ('openarity-runs', 'openarity-live-runs') AND status IN ('ENQUEUED', 'PENDING')
        AND application_version <> 'openarity-brain-v1';
     ```
 
@@ -2613,7 +2815,8 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   (each loop's streaming variant), and the recorder gathers the deltas into
   `text` events, written at 512 bytes, every 250 ms, and before any other
   event, so the text and the call it led to stay in order and a reply is tens
-  of rows, not thousands. Postgres is the bus because the worker and the API
+  of rows, not thousands. What someone hears at their computer is written
+  sooner (below). Postgres is the bus because the worker and the API
   are separate processes; the SSE route already polls it. A delegated run's
   writing is its parent's to report.
 - **Signing in to an MCP server is the brain's, never the SDK's.** The agent
@@ -2682,7 +2885,9 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   write with a removal; a role change with a memory write; a name and role
   change with a removal; a delivery, a fire, a page watcher, a webhook
   watcher, a run's finish (with a follow-up, and cancelled), a delegate's
-  finish, a parent's delegates reaped, a cancel, a park, a steer taken, a question expired, a wait for a room ended, an
+  finish, a parent's delegates reaped, a cancel, a park, a steer taken, a question expired, a wait for a room ended,
+  an agent's hand-over decided, delivered (to a new run, and steering a run
+  at work) and a chain stopped, an
   answer (by the run's person, and by another), a take-over and a memory
   request's finish (the real `Sorter.Finish`, carried and deleted, and a
   request moved between its read and its claim) each with a bind. In the
@@ -2863,6 +3068,10 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
     sent, and reply answers the model's first reply from the step the line
     was posted in with "not sent" (`openNotSent`), uncounted, as that step
     runs beside the opening and the system prompt still asks it to open.
+    One with `hand_to` is always sent: the opening asked nobody anything.
+    One that only writes "@Raj" is not told apart from an opening that greets
+    whoever asked, so it is answered as one, and the note says to send again
+    what asks someone something.
     Both checks run under the tree's saying lock, with the count and the
     said event's write (`recordIf`), not across the post, so a slow post
     still holds up no other reply: the opening goes only to a tree that has
@@ -2941,6 +3150,93 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
     allows. The line from the minute sweep: too slow. A line always, at once:
     noise for a run that starts a second later. A notice in the `notices`
     outbox: that is a stranger's, addressed by sender; this is the run's.
+
+- **An answer at someone's computer waits for no clock.** On the team's app a
+  person hears an answer as it is written, and later works by it, so each of
+  the brain's own waits is one of theirs: the run queue read once a second,
+  text gathered for 250 ms, the stream read every 500 ms, a stop found by the
+  next heartbeat, up to 15 s later.
+  - *The queue.* `LiveQueue` is read ten times a second and has 16 slots a
+    worker that nothing else holds. In the run queue such a run would wait
+    behind schedules and long jobs, and this channel posts nothing, so no line
+    could say so. 16 and not 4: a slot mostly waits for a model, or for its
+    person. The rooms a box holds are sandboxd's to limit, by its own budget.
+    A run's place in it is counted as in the run queue, and every attempt goes
+    there. DBOS keeps its queues in the database and a worker reads all of
+    them, so an older build takes from this one too once a worker of this one
+    has registered it: a deploy or a rollback leaves nothing behind in it.
+  - *The text.* Its first word is written as it comes, and then each line or
+    sentence as it ends. Thoughts and half sentences are gathered as before.
+    That is a row for each piece that ends a line or a sentence, the full stops
+    of an address as well. A hundred such answers at once, tried with an earlier
+    build, cost the database less than one core.
+  - *The stream.* It is read every 50 ms while an answer is written. Whether
+    the device is still linked, and the answer still being written, is asked
+    every 500 ms as before, and once more when a run ends.
+  - *A stop.* Every run of such a tree looks for one every second between two
+    heartbeats, and for the end of the run it works for: a delegate in the
+    background ends with its root.
+  - *Which runs.* Those of a chat on a `device` channel, by `live` in
+    `QueuePlace` and `ClaimRun`, but for what a schedule or a watcher began
+    (`run_fired`): nobody waits for that.
+  - *Turned down.* `LISTEN`/`NOTIFY` for the stream: a connection held for each
+    open answer, and a tenth of a second at most to gain. All of it for every
+    channel: what is posted when it is finished gains nothing by it.
+
+- **An agent works a person's computer by lines of its answer, and looks with a
+  tool.** On the team's app a run may work the app in front of its person, where
+  they let agents do that (`runs.device_id`, `runtime/computer.go`).
+  - *Steps are lines.* A tool call is known once the whole answer is written, a
+    line as it ends, so the first step is done while the rest is still to come.
+    It is an event of its own (`device`), in order with the words, and never in
+    the words that are read out.
+  - *A step starts with a mark,* made from the chat's id: `k3x9>`. A mail or a
+    page an agent reads out may say "press Delete", and nobody who wrote it knew
+    the mark. Letters and digits in turn, as `div>` stands in every page. One for
+    a chat and not for a computer: a person's computers share a chat, and an
+    agent would write the other's from its own transcript.
+  - *Each event names its computer,* as all of them follow the same chat. Only
+    that one can answer the run's look (`AnswerLook`). A look has a name of its
+    own, as some providers give every call the same id.
+  - *The brain checks no step.* It cannot see what a button does. What waits for a
+    yes is the app's to know (`apps/device/internal/act/rules.go`), and the API
+    says what it has to ask about.
+  - *The leave is for the run its words begin.* The app gives it with each thing
+    said, and holds to it, as it does the steps. A run at work that is told
+    something with no leave, or from another computer, is told that too.
+  - *The look waits inside the run,* and reads its answer every 50 ms. To park
+    the run, as `ask` does, takes a turn in the queue and a resume for each
+    look, about a second.
+  - *A stream begins where its app is* (`after`), also when it is for new words.
+    An app hears one chat on several streams, and one may have lost its
+    connection with nobody told, while the next brings what came after: a step
+    would be done before the one it counts on. Begun after the last event heard
+    on any of them, what has a higher number than all before is new, with nothing
+    before it still to come.
+  - *Words that answer a question say so* (`answers`). For any others the app does
+    nothing more until the run has read them, as they may be a "no, wait".
+  - *What the app tells an agent by itself is a `notice`.* An agent may end with
+    no look, and promise what was not done. The app tells it so in the chat, where
+    its person reads it too, and it stands there as their message. As their words
+    it could be the answer to a question, or give up a request that waits for them.
+  - *Whose question it was goes with their words* (`with`). Two agents may be at
+    work at one computer, and "make it Saturday" calls neither.
+  - *What a window says is in one place,* `looks`, and a trigger on `runs`
+    deletes it as the run ends, whoever ends it. A transcript and an event hold
+    a reference (`screen:`). The newest is filled in for each request, between
+    two lines with a name that nobody who wrote on it knows, and an older one
+    reads "an earlier look": an agent would press by its numbers. A compaction's
+    summary is kept, so its request has none (`agent.IsSummaryCall`).
+  - *A worker that stops* leaves steps its transcript does not have, in the
+    answer it was writing. The run taken up again is told of them, and to look:
+    written once more they would be done twice.
+  - *The plain loop,* whatever the agent's pattern is. Reflection writes its
+    answer again, and ReWOO plans before it has seen what a step brought.
+  - *Not tried again by the improver,* as what the windows said is gone.
+  - *Turned down.* A tool for each step: slower by the length of the answer. The
+    window in the transcript: it would be kept with the chat for good. Leave for
+    each agent on the dashboard: the person gives it, on their computer, and an
+    admin's switch can come when one asks for it.
 
 - **A message goes to the run doing the work.** On staging on 11 Dec a
   person's messages waited behind a delegate for up to 14 minutes: a steer

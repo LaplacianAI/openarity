@@ -16,8 +16,10 @@ import (
 type Found struct {
 	ID    uuid.UUID
 	Scope Scope
-	Text  string
-	Score float64
+	// Person is who in the chat it is about, for About alone.
+	Person string
+	Text   string
+	Score  float64
 }
 
 type OwnSearcher interface {
@@ -43,13 +45,41 @@ func SearchOwn(ctx context.Context, q OwnSearcher, p db.ListOwnSearchMemoriesPar
 			found = append(found, Found{ID: r.ID, Scope: Scope(r.Scope), Text: r.Text, Score: score})
 		}
 	}
+	return best(found, limit), nil
+}
+
+type ChatSearcher interface {
+	ListChatSearchMemories(ctx context.Context, arg db.ListChatSearchMemoriesParams) ([]db.ListChatSearchMemoriesRow, error)
+}
+
+// SearchChat ranks what is known of those in one chat, as SearchOwn does: it
+// is in no graph either, being that chat's alone.
+func SearchChat(ctx context.Context, q ChatSearcher, p db.ListChatSearchMemoriesParams, query []float32, limit int) ([]Found, error) {
+	if limit < 1 || p.Chat == "" {
+		return nil, nil
+	}
+	rows, err := q.ListChatSearchMemories(ctx, p)
+	if err != nil {
+		return nil, fmt.Errorf("reading what is known of who is in the chat: %w", err)
+	}
+	found := make([]Found, 0, len(rows))
+	for _, r := range rows {
+		if score, ok := cosine(query, r.Embedding); ok {
+			found = append(found, Found{ID: r.ID, Scope: About, Person: r.Name, Text: r.Text, Score: score})
+		}
+	}
+	return best(found, limit), nil
+}
+
+// best is the closest of found, at most limit.
+func best(found []Found, limit int) []Found {
 	slices.SortFunc(found, func(a, b Found) int {
 		if c := cmp.Compare(b.Score, a.Score); c != 0 {
 			return c
 		}
 		return cmp.Compare(a.Text, b.Text)
 	})
-	return found[:min(len(found), limit)], nil
+	return found[:min(len(found), limit)]
 }
 
 // cosine is the graph's score, 1 less the cosine distance; false for vectors

@@ -443,3 +443,62 @@ func TestAFileReplierNamesWhatItTakes(t *testing.T) {
 		t.Error("WholeFiles does not follow the marker")
 	}
 }
+
+// liveProvider is read on its stream: nothing in, nothing out of its own.
+type liveProvider struct{ stubProvider }
+
+func (liveProvider) ReadLive()     {}
+func (liveProvider) CalledByWord() {}
+
+func live(name string) liveProvider {
+	return liveProvider{stubProvider{name: name, routes: []Route{}, keys: []string{}}}
+}
+
+func TestTheRegistryKnowsWhichProvidersAreReadLiveAndCalledByWord(t *testing.T) {
+	t.Parallel()
+
+	socket := socketProvider{stubProvider{name: "whatsapp", routes: []Route{}, keys: []string{}}}
+	reg, err := NewRegistry(live("app"), socket, stubProvider{name: "slack"})
+	if err != nil {
+		t.Fatalf("NewRegistry: %v", err)
+	}
+	for name, want := range map[string]bool{"app": true, "whatsapp": false, "slack": false, "nobody": false} {
+		if reg.ReadLive(name) != want || reg.CalledByWord(name) != want {
+			t.Errorf("%s: read live %v, called by word %v; want %v for both", name, reg.ReadLive(name), reg.CalledByWord(name), want)
+		}
+	}
+	// No process holds a connection for it: were it listed, one would wait to.
+	if got := reg.Sockets(); len(got) != 1 || got[0] != "whatsapp" {
+		t.Errorf("Sockets = %v; want whatsapp alone", got)
+	}
+}
+
+// liveRelay is read on its stream and posts its answers too.
+type liveRelay struct{ relay }
+
+func (*liveRelay) Name() string    { return "both" }
+func (*liveRelay) Routes() []Route { return nil }
+func (*liveRelay) Keys() []string  { return nil }
+func (*liveRelay) ReadLive()       {}
+
+// liveSocket is read on its stream and holds a connection.
+type liveSocket struct{ liveProvider }
+
+func (liveSocket) HoldsConnection() {}
+
+// A chat read live has no other way in or out: a route would be a webhook
+// nothing verifies, and a reply would tell every answer twice.
+func TestAProviderReadLiveHasNoOtherWayInOrOut(t *testing.T) {
+	t.Parallel()
+
+	for what, p := range map[string]Provider{
+		"a route":      liveProvider{stubProvider{name: "app", keys: []string{}}},
+		"a key":        liveProvider{stubProvider{name: "app", routes: []Route{}}},
+		"replies":      &liveRelay{},
+		"a connection": liveSocket{live("app")},
+	} {
+		if _, err := NewRegistry(p); err == nil || !strings.Contains(err.Error(), p.Name()) {
+			t.Errorf("one with %s: NewRegistry = %v; want it refused, by name", what, err)
+		}
+	}
+}

@@ -24,14 +24,17 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { EmptyState, LoadMore, PageHeader } from "@/components/ui-bits";
 import {
+  answersInChat,
   checkSays,
   fireSays,
+  needsAgent,
   newsSays,
   SCHEDULE_STATUSES,
   statusWord,
   WATCHER_STATUSES,
   watchesSays,
 } from "@/lib/schedules";
+import { whoseOf } from "@/lib/trigger-actions";
 import { cn } from "@/lib/utils";
 import { timeBoth, whenSays } from "@/lib/when";
 
@@ -170,8 +173,8 @@ function News({ teamId }: { teamId: string }) {
       markScheduledNewsSeen(
         teamId,
         item.watcher_id
-          ? { watcher_id: item.watcher_id }
-          : { schedule_id: item.schedule_id as string },
+          ? whoseOf("watcher", item.watcher_id)
+          : whoseOf("schedule", item.schedule_id as string),
       ),
     // The conversation opens either way; a mark that failed is said, as the item stays new.
     onError: (err: Error) => toast.error(`Could not mark it seen: ${err.message}`),
@@ -318,12 +321,13 @@ function ScheduleList({ teamId, all }: { teamId: string; all: boolean }) {
 
 function ScheduleRow({ s }: { s: Schedule }) {
   const next = s.next_fire_at ? timeBoth(s.next_fire_at, s.timezone) : null;
-  const last = s.last_outcome ? fireSays(s.last_outcome) : null;
+  const last = s.last_outcome ? fireSays(s.last_outcome, answersInChat(s.target)) : null;
   return (
     <Link to="/ui/schedules/$scheduleId" params={{ scheduleId: s.id }} className={ROW}>
       <span className="flex min-w-0 items-center gap-2">
         <span className="truncate font-medium">{s.name}</span>
         {s.waiting_change ? <StatusPill status="needs your yes" pill className="shrink-0" /> : null}
+        {needsAgent(s) ? <StatusPill status="needs an agent" pill className="shrink-0" /> : null}
       </span>
       <span className="truncate text-muted-foreground">{whenSays(s.when, s.timezone)}</span>
       <span
@@ -370,6 +374,7 @@ function WatcherRow({ w }: { w: Watcher }) {
       <span className="flex min-w-0 items-center gap-2">
         <span className="truncate font-medium">{w.name}</span>
         {w.waiting_change ? <StatusPill status="needs your yes" pill className="shrink-0" /> : null}
+        {needsAgent(w) ? <StatusPill status="needs an agent" pill className="shrink-0" /> : null}
       </span>
       <span className="truncate text-muted-foreground md:col-span-2">{watchesSays(w)}</span>
       <span className="truncate text-muted-foreground">

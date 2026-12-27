@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"net/http"
 	"net/url"
@@ -61,6 +62,7 @@ type MCPClients interface {
 
 type Builder struct {
 	store      BuildStore
+	looks      LookStore // what comes back from the computers its runs work
 	objects    Objects
 	mcp        MCPClients
 	graph      *GraphDeps
@@ -103,6 +105,12 @@ type Builder struct {
 	questions QuestionStore
 	noteSeq   func(ctx context.Context, runID uuid.UUID, worker, kind string, payload any) (int32, error)
 	kickEvent func(runID uuid.UUID, seq int32)
+	// handovers decides a reply's hand_to (handover.go); without it a
+	// reply hands nothing over. kickHandovers has what one handed
+	// delivered now, rather than at the hand-over job's sweep.
+	handovers     HandoverDecider
+	handoverLog   *slog.Logger
+	kickHandovers func(runID uuid.UUID, seq int32)
 	// scheduling hands a top-level run the schedule and watch tools
 	// (scheduling.go); without it no run is given them.
 	scheduling Scheduling
@@ -199,6 +207,10 @@ type Built struct {
 	// nudge counts by (nudge.go). Nil for a replay and a run that answers
 	// nobody.
 	saying *replying
+	// takers is who can take work handed over from the run.
+	takers takerSource
+	// works is the computer the run may work, nil where it has none.
+	works *computer
 	// memories is every memory the prompt carries.
 	memories []uuid.UUID
 }
@@ -268,6 +280,12 @@ func (b *Builder) Build(ctx context.Context, run db.Run, session agent.Session, 
 	// stopped worker left open (closeCalls closes them, carryOn takes up the
 	// children they started) rather than asking again.
 	built.Spec.SaveCalls = true
+	if run.DeviceID != nil {
+		// What it writes for a computer is done as it is written, so it is
+		// written once: Reflection would write its answer again, and ReWOO plans
+		// all its calls before it has seen what a step brought.
+		built.Spec.Pattern = agent.PatternReAct
+	}
 	waits, err := b.backgroundOf(ctx, run)
 	if err != nil {
 		return Built{}, err
@@ -307,6 +325,7 @@ func (b *Builder) Build(ctx context.Context, run db.Run, session agent.Session, 
 	}
 	say, says, saying := b.replyFor(run, l, reach)
 	built.saying = saying
+	built.takers = b.takersFor(run, saying)
 	built.servers.apps = b.appsFor(run, saying)
 	files := b.fileReachFor(ctx, run)
 	show, shows := b.showFor(ctx, run, saying, files)
@@ -317,7 +336,7 @@ func (b *Builder) Build(ctx context.Context, run db.Run, session agent.Session, 
 	var held catalogue
 	if a.ID != uuid.Nil {
 		held, err = b.tools(ctx, a.ID, l.Narrow,
-			reservedFor{hub: run.Hub, web: web, browse: browse, work: work, reply: says, ask: asks, show: shows, remember: b.remembers(run, settings)}, gates, &built)
+			reservedFor{hub: run.Hub, web: web, browse: browse, work: work, reply: says, ask: asks, show: shows, remember: b.remembers(run, settings), look: run.DeviceID != nil}, gates, &built)
 		if err != nil {
 			built.Close()
 			return Built{}, err
@@ -340,7 +359,7 @@ func (b *Builder) Build(ctx context.Context, run db.Run, session agent.Session, 
 	} else {
 		reach := b.reach(run, a)
 		built.reads[GraphToolName] = true
-		built.Spec.Tools = append(built.Spec.Tools, GraphTool(*b.graph, run.TeamID, reach, owners, held))
+		built.Spec.Tools = append(built.Spec.Tools, GraphTool(*b.graph, run.TeamID, reach, owners, held, built.takers))
 		if len(held.tools) > 0 {
 			built.Spec.Discovery = &agent.Discovery{
 				Search: GraphToolName, Tools: held.tools, Groups: held.groups,
@@ -383,9 +402,10 @@ func (b *Builder) Build(ctx context.Context, run db.Run, session agent.Session, 
 		return Built{}, err
 	}
 	// Not gated: what it asks for is sorted by the memory job, and only a
-	// person's own memory, asked for in their own chat, is kept without a
-	// person approving it.
-	if t, ok := b.rememberFor(run, a, sess, settings); ok {
+	// person's own memory, asked for in their own chat, and what is said of
+	// someone in a group chat, for that chat, are kept without a person
+	// approving them.
+	if t, ok := b.rememberFor(run, a, sess, settings, built.takers); ok {
 		built.Spec.Tools = append(built.Spec.Tools, t)
 	}
 
@@ -444,6 +464,17 @@ func (b *Builder) Build(ctx context.Context, run db.Run, session agent.Session, 
 		} else {
 			built.Spec.Tools = append(built.Spec.Tools, gated)
 		}
+	}
+
+	// Not gated: it reads what its person let agents see, and what is done
+	// there waits for their yes on that computer.
+	if built.works = computerOf(b.looks, run); built.works != nil {
+		built.Spec.Tools = append(built.Spec.Tools, built.works.tool(func(ctx context.Context, p devicePayload) error {
+			return b.note(ctx, run.ID, l.Worker, kindDevice, p)
+		}))
+		// Not a breakpoint of its own (withOpeningLine). It names this one chat's
+		// mark, so it comes after what every chat of the agent shares.
+		built.Spec.System = append(slices.Clip(built.Spec.System), built.works.rules())
 	}
 
 	// The conversation is the top-level run's: a delegated agent is sent a
@@ -794,7 +825,7 @@ var toolNameShape = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
 
 // reservedFor is which of the brain's own tools a run holds, whose names an
 // MCP server's tool may not take.
-type reservedFor struct{ hub, web, browse, work, reply, ask, show, remember bool }
+type reservedFor struct{ hub, web, browse, work, reply, ask, show, remember, look bool }
 
 func reserved(name string, r reservedFor) bool {
 	switch name {
@@ -820,6 +851,8 @@ func reserved(name string, r reservedFor) bool {
 		return r.show
 	case RememberToolName:
 		return r.remember
+	case LookToolName:
+		return r.look
 	}
 	if slices.Contains(BrowserToolNames, name) {
 		return r.browse

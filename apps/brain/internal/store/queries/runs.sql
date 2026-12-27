@@ -46,12 +46,21 @@ UPDATE runs SET
     worker       = sqlc.arg('worker')::text,
     heartbeat_at = now(),
     started_at   = coalesce(started_at, now())
-WHERE id = sqlc.arg('id')
+WHERE runs.id = sqlc.arg('id')
   AND (status = 'queued' OR (status = 'running' AND worker = sqlc.arg('worker')::text))
 RETURNING *,
     extract(epoch FROM started_at
         + make_interval(secs => sqlc.arg('wall_clock_seconds')::float8 + waited_seconds) - now())::float8
-        AS remaining_seconds;
+        AS remaining_seconds,
+    -- As QueuePlace has it; a test holds the two together.
+    EXISTS (SELECT 1 FROM sessions s JOIN channels ch ON ch.id = s.channel_id
+            WHERE s.id = runs.session_id AND ch.provider = 'device' AND NOT run_fired(runs.id)) AS live;
+
+-- Whether a run goes on, between two of its heartbeats: someone may have asked
+-- for it to stop, and a delegate ends with its parent (ReapChildren).
+-- name: RunStopAsked :one
+SELECT (cancel_requested_at IS NOT NULL)::bool AS asked, (status <> 'running')::bool AS ended
+FROM runs WHERE id = sqlc.arg('id')::uuid;
 
 -- No row means this worker no longer holds the run.
 -- name: HeartbeatRun :one
@@ -261,7 +270,7 @@ WITH pick AS (
             WHERE m.id = sqlc.narg('message_id')::uuid AND m.session_id = sqlc.arg('session_id')::uuid))
 )
 INSERT INTO runs (id, team_id, session_id, root_run_id, agent_id, agent_name, user_id, input,
-                  token_budget, hub, builder, message_id, reply_to_channel, transcript, bot_id)
+                  token_budget, hub, builder, message_id, reply_to_channel, transcript, bot_id, device_id)
 SELECT sqlc.arg('id')::uuid, p.team_id, sqlc.arg('session_id')::uuid, sqlc.arg('id')::uuid,
        CASE WHEN p.builder THEN NULL ELSE a.id END,
        CASE WHEN p.builder THEN 'builder' ELSE a.name END,
@@ -270,11 +279,11 @@ SELECT sqlc.arg('id')::uuid, p.team_id, sqlc.arg('session_id')::uuid, sqlc.arg('
        -- Never the hub's: the hub answers no channel (20261231093650).
        false, p.builder,
        sqlc.narg('message_id')::uuid,
-       -- The dashboard's answer is its stream: there is nothing to post it to.
-       p.provider <> 'dashboard',
+       -- A chat read on its stream has its answer there: nothing to post it to.
+       NOT read_live(p.provider),
        agent_transcript(sqlc.arg('session_id')::uuid,
                         CASE WHEN p.builder THEN NULL ELSE a.id END, false, p.builder),
-       p.bot_id
+       p.bot_id, sqlc.narg('device_id')::uuid
 FROM pick p
 LEFT JOIN agents a ON a.id = p.named AND a.team_id = p.team_id
 -- No agent named (a dashboard conversation started before its pick was
@@ -481,15 +490,17 @@ SELECT text, created_at FROM gone ORDER BY id;
 -- same kind of run, the same agent and budget, in the same transcript,
 -- answering where it answered and through the same bot. Copied, not chosen
 -- again, so the steers sent to one agent are that agent's even if its bot
--- was given to another since. It is made as the run before it finishes, in
--- that transaction, so the transcript has no other working run for
--- runs_one_writer to refuse it over.
+-- was given to another since. So is the computer it may work: words said on
+-- another, or with no leave for it, say so themselves, and the app does no step
+-- it has no leave for. It is made as the run before it finishes, in that
+-- transaction, so the transcript has no other working run for runs_one_writer
+-- to refuse it over.
 -- name: CreateFollowUpRun :one
 INSERT INTO runs (id, team_id, session_id, root_run_id, agent_id, agent_name, user_id, input,
-                  token_budget, hub, builder, transcript, reply_to_channel, bot_id)
+                  token_budget, hub, builder, transcript, reply_to_channel, bot_id, device_id)
 SELECT sqlc.arg('id')::uuid, p.team_id, p.session_id, sqlc.arg('id')::uuid, p.agent_id, p.agent_name,
        p.user_id, sqlc.arg('input')::text, p.token_budget, p.hub, p.builder, p.transcript,
-       p.reply_to_channel, p.bot_id
+       p.reply_to_channel, p.bot_id, p.device_id
 FROM runs p
 WHERE p.id = sqlc.arg('after')::uuid
 RETURNING *;
@@ -749,7 +760,10 @@ SELECT (SELECT count(*) FROM runs o
        -- InsertQueuedReply's own rule, so a check is queued only where its
        -- line could be written: a custom channel needs a reply URL.
        coalesce(r.reply_to_channel AND r.message_id IS NOT NULL
-                AND (ch.provider <> 'custom' OR ch.reply_url IS NOT NULL), false)::bool AS says
+                AND (ch.provider <> 'custom' OR ch.reply_url IS NOT NULL), false)::bool AS says,
+       -- It answers someone at their computer, who hears it as it is written.
+       -- For what a schedule or a watcher began there nobody waits.
+       (coalesce(ch.provider = 'device', false) AND NOT run_fired(r.id))::bool AS live
 FROM runs r
 JOIN sessions s ON s.id = r.session_id
 LEFT JOIN channels ch ON ch.id = s.channel_id

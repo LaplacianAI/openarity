@@ -1,6 +1,8 @@
 package schedules
 
 import (
+	"encoding/json"
+	"net/http"
 	"strconv"
 	"time"
 
@@ -100,24 +102,31 @@ func placeOf(it triggers.TargetItem) place {
 }
 
 type schedule struct {
-	ID           uuid.UUID   `json:"id"`
-	Name         string      `json:"name"`
-	Objective    string      `json:"objective"`
-	When         whenBody    `json:"when"`
-	Timezone     string      `json:"timezone"`
-	AgentID      *uuid.UUID  `json:"agent_id,omitempty"`
-	Hub          bool        `json:"hub"`
-	Target       target      `json:"target"`
-	SessionID    uuid.UUID   `json:"session_id"`
-	Status       string      `json:"status"`
-	PausedReason *string     `json:"paused_reason,omitempty"`
-	NextFireAt   *time.Time  `json:"next_fire_at,omitempty"`
-	Upcoming     []time.Time `json:"upcoming"`
-	LastFiredAt  *time.Time  `json:"last_fired_at,omitempty"`
-	LastOutcome  *string     `json:"last_outcome,omitempty"`
-	CreatedBy    *uuid.UUID  `json:"created_by,omitempty"`
-	CreatedAt    time.Time   `json:"created_at"`
-	UpdatedAt    time.Time   `json:"updated_at"`
+	ID        uuid.UUID `json:"id"`
+	Name      string    `json:"name"`
+	Objective string    `json:"objective"`
+	When      whenBody  `json:"when"`
+	Timezone  string    `json:"timezone"`
+	// AgentID and AgentName are the agent it runs, absent for none: one
+	// deleted, or never chosen.
+	AgentID   *uuid.UUID `json:"agent_id,omitempty"`
+	AgentName string     `json:"agent_name,omitempty"`
+	Target    target     `json:"target"`
+	SessionID uuid.UUID  `json:"session_id"`
+	// EarlierSessionID is its own conversation, while it still holds runs
+	// from before they ran in its chat (those not moved into it).
+	EarlierSessionID  *uuid.UUID  `json:"earlier_session_id,omitempty"`
+	Status            string      `json:"status"`
+	PausedReason      *string     `json:"paused_reason,omitempty"`
+	MakerCannotResume bool        `json:"maker_cannot_resume,omitempty"`
+	CanTakeOver       bool        `json:"can_take_over,omitempty"`
+	NextFireAt        *time.Time  `json:"next_fire_at,omitempty"`
+	Upcoming          []time.Time `json:"upcoming"`
+	LastFiredAt       *time.Time  `json:"last_fired_at,omitempty"`
+	LastOutcome       *string     `json:"last_outcome,omitempty"`
+	CreatedBy         *uuid.UUID  `json:"created_by,omitempty"`
+	CreatedAt         time.Time   `json:"created_at"`
+	UpdatedAt         time.Time   `json:"updated_at"`
 	// WaitingChange is an agent's change waiting for its maker's yes.
 	WaitingChange *waitingChange `json:"waiting_change,omitempty"`
 }
@@ -139,8 +148,9 @@ func waitingOf(says string, since *time.Time) *waitingChange {
 func view(v triggers.ScheduleView) schedule {
 	out := schedule{
 		ID: v.ID, Name: v.Name, Objective: v.Objective, When: whenOf(v.Schedule), Timezone: v.Timezone,
-		AgentID: v.AgentID, Hub: v.Hub, Target: targetOf(v), SessionID: v.SessionID, Status: v.Status,
-		PausedReason: v.PausedReason, NextFireAt: v.NextFireAt, Upcoming: v.Upcoming,
+		AgentID: v.AgentID, AgentName: v.AgentName, Target: targetOf(v), SessionID: v.SessionID, EarlierSessionID: v.EarlierSessionID,
+		Status:       v.Status,
+		PausedReason: v.PausedReason, MakerCannotResume: v.MakerCannotResume, CanTakeOver: v.CanTakeOver, NextFireAt: v.NextFireAt, Upcoming: v.Upcoming,
 		LastFiredAt: v.LastFiredAt, CreatedBy: v.CreatedBy, CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt,
 	}
 	if out.Upcoming == nil {
@@ -170,24 +180,39 @@ func whenOf(s db.Schedule) whenBody {
 	return w
 }
 
-type createRequest struct {
-	Name      string     `json:"name"`
-	Objective string     `json:"objective"`
-	When      whenBody   `json:"when"`
-	Timezone  string     `json:"timezone"`
-	AgentID   *uuid.UUID `json:"agent_id"`
-	Target    *pick      `json:"target"`
+// goneHub is hub, which said the team's hub ran one until each named its
+// agent. A client from before still sends it, and is told what to send.
+type goneHub struct {
+	Hub json.RawMessage `json:"hub"`
 }
 
-// updateRequest changes what it names. hub sets the agent back to the hub;
-// status pauses or resumes.
+// sent is whether hub was, having refused it.
+func (g goneHub) sent(w http.ResponseWriter) bool {
+	if g.Hub == nil {
+		return false
+	}
+	http.Error(w, "hub is no longer taken: name the agent that runs it, with agent_id", http.StatusBadRequest)
+	return true
+}
+
+type createRequest struct {
+	goneHub
+	Name      string    `json:"name"`
+	Objective string    `json:"objective"`
+	When      whenBody  `json:"when"`
+	Timezone  string    `json:"timezone"`
+	AgentID   uuid.UUID `json:"agent_id"`
+	Target    *pick     `json:"target"`
+}
+
+// updateRequest changes what it names. status pauses or resumes.
 type updateRequest struct {
+	goneHub
 	Name      *string    `json:"name"`
 	Objective *string    `json:"objective"`
 	When      *whenBody  `json:"when"`
 	Timezone  *string    `json:"timezone"`
 	AgentID   *uuid.UUID `json:"agent_id"`
-	Hub       bool       `json:"hub"`
 	Status    *string    `json:"status"`
 }
 

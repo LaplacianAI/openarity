@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 
@@ -284,6 +285,48 @@ func ResolveBot(
 		func(b client.Bot) uuid.UUID { return b.ID })
 }
 
+// ResolveDevice is a computer linked to a team's app channel, by its name; or
+// by its id, and then nothing else of it is known. A Mac names itself "Lee’s
+// MacBook Pro" with a quote nobody types, so a curly quote is a straight one,
+// and the case does not count. Two people's computers may have one name; then
+// it asks for the id.
+func ResolveDevice(
+	ctx context.Context, api *client.ClientWithResponses, team, channel uuid.UUID, ref, hint string,
+) (client.Device, error) {
+	ref = strings.TrimSpace(ref)
+	if id, err := uuid.Parse(ref); err == nil {
+		return client.Device{ID: id}, nil
+	}
+	name := straightQuotes.Replace(ref)
+	// The brain finds a name by a part of it: the longest that has no quote.
+	part := ""
+	for _, p := range strings.FieldsFunc(name, func(r rune) bool { return r == '\'' || r == '"' }) {
+		if p = strings.TrimSpace(p); len(p) > len(part) {
+			part = p
+		}
+	}
+	for len(part) > searchMost {
+		_, last := utf8.DecodeLastRuneInString(part)
+		part = part[:len(part)-last]
+	}
+	linked := []client.ListDevicesParamsStatus{client.ListDevicesParamsStatusLinked}
+	return only(ctx, ref, "computer", hint, "linked there",
+		func(ctx context.Context, limit int32, cursor *string) ([]client.Device, *string, error) {
+			page, err := Result(api.ListDevicesWithResponse(ctx, team, channel,
+				&client.ListDevicesParams{Q: &part, Status: &linked, Limit: &limit, Cursor: cursor}))
+			if err != nil {
+				return nil, nil, err
+			}
+			return page.Items, page.NextCursor, nil
+		},
+		func(d client.Device) bool { return strings.EqualFold(straightQuotes.Replace(d.Name), name) })
+}
+
+// searchMost is the most the brain looks for a name by, in bytes.
+const searchMost = 200
+
+var straightQuotes = strings.NewReplacer("‘", "'", "’", "'", "“", `"`, "”", `"`)
+
 func ResolveMCPServer(
 	ctx context.Context, api *client.ClientWithResponses, team uuid.UUID, ref string,
 ) (uuid.UUID, error) {
@@ -351,47 +394,60 @@ func whose(everyone bool) string {
 	return "among yours"
 }
 
-// onlyNamed is byName for a list that may hold one name twice: it reads every
-// page, and two matches are an error rather than the first.
+// onlyNamed is byName for a list that may hold one name twice (only).
 func onlyNamed[T any](
 	ctx context.Context, ref, kind, hint, where string,
 	list func(ctx context.Context, limit int32, cursor *string) ([]T, *string, error),
 	name func(T) string, id func(T) uuid.UUID,
 ) (uuid.UUID, error) {
 	ref = strings.TrimSpace(ref)
-	if ref == "" {
-		return uuid.Nil, fmt.Errorf("name a %s by name or id", kind)
-	}
 	if parsed, err := uuid.Parse(ref); err == nil {
 		return parsed, nil
 	}
+	item, err := only(ctx, ref, kind, hint, where, list, func(item T) bool { return name(item) == ref })
+	if err != nil {
+		return uuid.Nil, err
+	}
+	return id(item), nil
+}
 
-	var found []uuid.UUID
+// only is the one item of a list that goes by a name: it reads every page, and
+// two are an error rather than the first.
+func only[T any](
+	ctx context.Context, ref, kind, hint, where string,
+	list func(ctx context.Context, limit int32, cursor *string) ([]T, *string, error),
+	named func(T) bool,
+) (none T, _ error) {
+	if ref == "" {
+		return none, fmt.Errorf("name a %s by name or id", kind)
+	}
+
+	var found []T
 	var cursor *string
 	for range maxLookupPages {
 		items, next, err := list(ctx, lookupPageSize, cursor)
 		if err != nil {
-			return uuid.Nil, fmt.Errorf("look up the %s %q: %w", kind, ref, err)
+			return none, fmt.Errorf("look up the %s %q: %w", kind, ref, err)
 		}
 		for _, item := range items {
-			if name(item) == ref {
-				found = append(found, id(item))
+			if named(item) {
+				found = append(found, item)
 			}
 		}
 		if next == nil {
 			switch len(found) {
 			case 0:
-				return uuid.Nil, fmt.Errorf("no %s named %q %s — `%s` shows them", kind, ref, where, hint)
+				return none, fmt.Errorf("no %s named %q %s — `%s` shows them", kind, ref, where, hint)
 			case 1:
 				return found[0], nil
 			}
-			return uuid.Nil, fmt.Errorf("%d %ss are named %q — pass the id of the one you mean; `%s` shows them",
+			return none, fmt.Errorf("%d %ss are named %q — pass the id of the one you mean; `%s` shows them",
 				len(found), kind, ref, hint)
 		}
 		cursor = next
 	}
 
-	return uuid.Nil, fmt.Errorf(
+	return none, fmt.Errorf(
 		"gave up looking for a %s named %q after %d pages — pass its id instead",
 		kind, ref, maxLookupPages)
 }

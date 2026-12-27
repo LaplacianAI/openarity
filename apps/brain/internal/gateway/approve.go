@@ -401,6 +401,7 @@ func (c chat) decide(ctx context.Context, a db.Approval, d Decision, reason stri
 	if err != nil {
 		return outcome{}, err
 	}
+	out.decided = decided.RootRunID
 	row, err := c.q.RequeueAnswered(ctx, decided.RootRunID)
 	switch {
 	case err == nil:

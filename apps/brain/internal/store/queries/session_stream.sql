@@ -74,6 +74,18 @@ WITH asked AS (
     -- legacy-asks: messages.asks, written for the reads that knew only it.
 UPDATE messages SET asks = true WHERE id = sqlc.arg('message_id')::uuid;
 
+-- A message taken for what it is and not as a run's input: the answer to a
+-- question, a decision on a request, a stop. Its answerer is noted as asked
+-- and as having it, by the run it went to, so the same message delivered again
+-- does nothing again, and whoever waits for what comes of it can follow that
+-- run. messages.asks stays as it is: no run takes the message.
+-- name: RecordTaken :exec
+INSERT INTO message_asks (message_id, transcript, consumed_by)
+VALUES (sqlc.arg('message_id')::uuid,
+        agent_transcript(sqlc.arg('session_id')::uuid, sqlc.narg('agent_id')::uuid, false, sqlc.arg('builder')::bool),
+        sqlc.arg('run_id')::uuid)
+ON CONFLICT (message_id, transcript) DO NOTHING;
+
 -- Whether a message already asks whoever answers it on this delivery (the
 -- builder, else the agent: the gateway's answererOf), in the transcript that
 -- answerer keeps in the session: a second delivery of the message is then
@@ -96,6 +108,29 @@ SELECT (
           AND NOT EXISTS (SELECT 1 FROM message_asks a WHERE a.message_id = m.id)
     )
 )::bool AS asked;
+
+-- What whoever a message is to was at work on when it was said, and that goes
+-- on still, for a "stop": the chain their run is in, or NULL for a run with
+-- none; where they are done, a chain they did a part of. The newest of these,
+-- which is the run they have at work, if any. What began since is not what a
+-- stop sent again was about. No row: nothing.
+-- name: AtWorkWhenSaid :one
+WITH said AS (
+    SELECT session_id, received_at,
+           agent_transcript(session_id, sqlc.narg('agent_id')::uuid, false, sqlc.arg('builder')::bool) AS transcript
+    FROM messages WHERE id = sqlc.arg('message_id')::uuid
+), work AS (
+    SELECT r.id, r.chain_id FROM said JOIN runs r ON r.session_id = said.session_id
+    WHERE r.parent_run_id IS NULL AND r.status IN ('queued', 'running', 'waiting')
+    UNION ALL
+    SELECT NULL, h.chain_id FROM said JOIN handovers h ON h.session_id = said.session_id
+    WHERE h.state = 'pending'
+)
+SELECT work.chain_id FROM said CROSS JOIN work
+JOIN runs r ON (r.id = work.id OR r.chain_id = work.chain_id) AND r.parent_run_id IS NULL
+WHERE r.transcript = said.transcript AND r.created_at <= said.received_at
+ORDER BY r.created_at DESC
+LIMIT 1;
 
 -- A typed message the brain read as an answer to a request: kept, so a
 -- notice can answer it, and out of the conversation as a tap is.
@@ -226,16 +261,29 @@ WITH ordered AS (
 SELECT (SELECT count(*) FROM messages_done)::bigint AS messages,
        (SELECT count(*) FROM events_done)::bigint AS events;
 
+-- Who wrote a message, as the conversation view names them, '' for nobody
+-- known; the team's agents, one of whom may have that name too and so wins it
+-- in a hand_to (Speaker); whom it mentions; and whether the conversation is
+-- one several people are in.
+-- name: MessageSpeaker :one
+SELECT who.name, (s.kind IN ('group', 'thread'))::bool AS shared, m.mentions,
+       ARRAY(SELECT a.name FROM agents a WHERE a.team_id = s.team_id)::text[] AS agents
+FROM messages m
+JOIN sessions s ON s.id = m.session_id
+LEFT JOIN users u ON u.id = m.user_id
+CROSS JOIN LATERAL (SELECT speaker_name(m.sender_name, u.name, u.issuer, u.subject)::text AS name) who
+WHERE m.id = sqlc.arg('message_id')::uuid;
+
 -- A conversation read back: what people wrote and what agents posted,
 -- before a sequence number, newest first. A run's steps, a delegate's answer
 -- and the brain's own notices are not part of it. Rows the stream never
 -- numbered are not read. agent is the posting agent's name, empty for a
--- person; who is a person's name, else their email, else empty, and the
+-- person; user_id is a person's account, all zeros for a post; who is a person's name, else their account's, else empty, and the
 -- agent's name for a post; mentions are how a message's mentions are shown,
 -- none for a post.
 -- name: ListSessionHistory :many
 SELECT coalesce(c.session_seq, 0)::bigint AS seq, c.at::timestamptz AS at,
-       c.agent_id, c.agent::text AS agent, c.who::text AS who, c.text::text AS text,
+       c.agent_id, c.agent::text AS agent, coalesce(c.user_id, '00000000-0000-0000-0000-000000000000')::uuid AS user_id, c.who::text AS who, c.text::text AS text,
        (SELECT coalesce(array_agg(a.filename ORDER BY a.created_at, a.id), '{}')
           FROM attachments a WHERE a.message_id = c.message_id)::text[] AS files,
        c.mentions::jsonb AS mentions

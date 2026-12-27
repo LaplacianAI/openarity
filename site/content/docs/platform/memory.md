@@ -4,19 +4,21 @@ title: Memory
 
 An agent forgets everything between conversations unless it is told. **Memory**
 is what a team's agents are told every time: short facts about the team, about
-one agent's work, about one group conversation, or about one person, kept by
+one agent's work, about one group conversation, about someone in a group
+chat, or about you, kept by
 the brain and put into the prompts of the runs they belong to.
 
 Memory holds **facts**. A procedure an agent should follow belongs in a
 [skill](skills.md).
 
-## The four kinds
+## The five kinds
 
 | Memory | What it holds | Who it reaches |
 | --- | --- | --- |
 | **The team's** | Facts every agent should know: "prod runs on GCP", "the on-call rota is in #oncall" | every run of every agent in the team |
 | **An agent's** | What one agent has learned doing its job: "the deploy repo is `infra-live`" | that agent's runs, and its runs as a delegate |
 | **A conversation's** | What one group chat or thread settled: "this thread is about release 3.2" | runs answering in that group conversation |
+| **About someone** | What a person, or another company's bot, does in one group chat: "approves payouts over 5,000 €" | the team's agents answering in that chat, and no other |
 | **Yours** | Facts and preferences about you: "prefers short answers", "works in IST" | only runs for you alone |
 
 **Yours is read only in runs for you alone**: your chats on the dashboard,
@@ -43,7 +45,13 @@ one conversation at a time. When yours and the
 team's disagree, yours win; a conversation's win over the agent's and the
 team's.
 
-Memory not marked always is kept, but agents do not search it yet.
+Memory not marked always is found when an agent searches for it, with `graph`
+and kind `memories`.
+
+**What is known of someone** in a chat is neither: it is beside their name in the
+list of who is there that an agent is given ([calling on a
+person](channels.md#calling-on-a-person)), as many whole facts as fit in 200
+characters; how many are left is said, and `graph` finds them.
 
 ## A date it ends
 
@@ -55,11 +63,13 @@ prompt, and lists show it as ended.
 
 Memory is written by hand, with `oa memory`. With no owner flag a memory is
 the team's; `--agent` makes it one agent's, `--conversation` a group
-conversation's, and `--mine` yours.
+conversation's, `--about` what is known of someone in a chat, and `--mine`
+yours.
 
 ```sh
 oa memory add acme "Prod runs on GCP." --always
 oa memory add acme --agent deployer "The deploy repo is infra-live."
+oa memory add acme --about Raj --chat "#finance" "back from leave on 4 January" --until 2027-01-04
 oa memory add acme --mine "I work in IST." --always --until 2026-12-31
 oa memory list acme
 oa memory edit acme <memory> "Prod runs on GKE."
@@ -68,8 +78,9 @@ oa memory history acme <memory>
 oa memory forget acme --mine        # every memory of yours, for good
 ```
 
-The API is `/teams/{id}/memories` for the team's, an agent's and a
-conversation's, and `/teams/{id}/me/memories` for your own.
+The API is `/teams/{id}/memories` for the team's, an agent's, a
+conversation's and what is known of people, and `/teams/{id}/me/memories` for
+your own.
 
 - **The team's** takes `memory:write`, which admins, approvers and members
   hold; guests do not.
@@ -77,8 +88,15 @@ conversation's, and `/teams/{id}/me/memories` for your own.
 - **A conversation's** takes `memory:write` and `session:read_all`, which only
   admins hold, since it says what a group conversation settled; reading it
   takes `session:read_all` too.
+- **About someone** takes `memory:write` and `session:read_all`, to read it
+  `session:read_all`, as it says what was said in a chat. A line is used in one
+  chat alone, so for someone in several `--chat` names which, by the name the
+  platform gives it or an id; `oa` asks rather than picks. `--about` takes the
+  whole of someone's name, or an id where two share one.
 - **Yours** is yours alone. Writing and editing it takes `memory:write`, so a
   guest keeps none; any member may read and delete their own.
+- **What is known of you** in the team's chats is yours to see and delete, with no
+  permission at all: see [below](#what-an-agent-learns-of-the-people-in-a-chat).
 
 A memory is refused, never quietly cleaned, when it holds a control character
 or an invisible one (a zero-width space, a direction override), so what a
@@ -120,6 +138,8 @@ within a minute, and may still be refused.
   reason is the sorting model's, written not to repeat the conversation, but
   a fact asked for in a private chat is still that chat's to some degree:
   the approver reads it.
+- **What someone in a group chat does** is kept without anyone approving it, for
+  that chat alone (below).
 
 Each request is sorted in the background by one call to the team's judge
 model, or its model if it has none:
@@ -145,6 +165,71 @@ a request was refused. A refused or duplicate request is deleted 30 days
 after it was sorted. One that was kept or proposed is kept as the record of
 who asked: a request for your own memory until you forget everything or leave
 the team, and any other until its team is deleted or the person who asked is.
+
+### What an agent learns of the people in a chat
+
+```text
+priya  @scout pay Globex. Raj approves anything over 5,000 €.
+```
+
+Scout may keep "approves payouts over 5,000 €" of Raj, with no form to fill and
+nobody to approve it. From then on the team's agents see it beside Raj's name in
+that Slack channel, Telegram group or WhatsApp group, threads included, and so
+know whom to ask.
+
+- **It stays where it was said.** It is used in no other chat, no direct message
+  and by no other team. To know it elsewhere, an agent asks for its own or the
+  team's memory, which a person approves.
+- **It comes only from what someone says there**, never from a schedule's run, an
+  agent's guess, or what one agent told another in a hand-over. A run another
+  agent handed work to, or that follows up on messages sent while its agent was
+  busy, keeps nothing: say it again and it is heard. Someone who holds
+  `memory:write` may say what anyone does. A guest is heard of themselves alone,
+  also when a member repeats what they said: the sorting model names who said it,
+  and the brain checks what that person may say. A guest changes only what they
+  said themselves.
+- **Who said it is kept with it**, not who asked the agent. What someone said of
+  themselves reads "(they say)" in the list, as nobody else stands by it.
+- **It gives no rights.** "Raj approves payouts" lets Raj approve nothing.
+- **What happened once, health, family, pay, opinions of someone and ways to reach
+  them are refused.** An email address and a phone number the brain refuses itself.
+  Ten digits or more with only signs and spaces between them, or eight after a plus,
+  are taken for a phone number. A date with its year, a UTC offset, an id, a time
+  written 9:15 (written 9.15, only a range of quarter hours, as 9.15-10.00), and an IP
+  address that is a network, has a port or starts with 192.168 are not counted.
+  What passes is a number in groups of three by commas, an amount in groups of three
+  (or lakhs and crores) beside its currency, and a ticket's or an invoice's number in
+  one unbroken run; after a plus, only the first two, in whole thousands. Write a list
+  with commas: "2024, 2025, 2026" passes and "2024 2025 2026" does not. The rest is
+  the sorting model's judgement, which can be wrong, so look at what is kept:
+  `oa memory list <team> --about Raj` lists it with who said it and where, and
+  `GET /teams/{id}/memories?scope=about` everyone's.
+- **What a person wrote stays:** an agent never changes or drops it. An agent's own
+  lines it may update, or drop when told they are wrong.
+- At most 20 are kept of one person in one chat, of 200 characters each. When they
+  leave, the chat's list no longer has them, nothing more is written of them, and 90
+  days later what was known of them is deleted; coming back sooner
+  brings it back.
+
+On the dashboard, the People page has a line of it beside each person and bot,
+which opens the rest: who said each line, in which chat, and a way to change it,
+forget it or add one. It shows to who holds `session:read_all` and `memory:read`.
+
+**Of yourself you may see and delete what is known, whatever your role:** with
+"What agents know about you" in the dashboard's account menu, or with `oa`. Only your own lines
+are shown, on every account you are let in as, and one you delete is gone for
+good, with every other version of it. If an agent has just asked to keep the
+same thing, that may still add it again: most often within a minute, and up to
+a day later when the model is not answering. A line someone else dropped is no
+longer used and is not shown to you; should an admin restore it, it is yours to
+delete again.
+
+```sh
+oa memory list acme --about-me
+oa memory rm acme <memory> --mine
+```
+
+`oa memory forget --mine` deletes your own memory, and leaves these lines.
 
 ## Settings
 

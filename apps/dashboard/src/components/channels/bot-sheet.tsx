@@ -40,6 +40,7 @@ import {
   botRequest,
   draftOf,
   EMPTY_BOT,
+  hasGroups,
   hasTokens,
   hasWords,
   hookAddress,
@@ -47,6 +48,7 @@ import {
   othersThan,
   providerName,
   SLACK,
+  saidAloud,
   TELEGRAM,
   TRIGGER_WORD_MAX,
   wordProblem,
@@ -87,7 +89,7 @@ function BotFields({
   const word = draft.triggerWord.trim();
   const wordIssue =
     hasWords(provider) && (bot === null || word !== (bot.trigger_word ?? ""))
-      ? wordProblem(word, othersThan(bots, bot?.id))
+      ? wordProblem(provider, word, othersThan(bots, bot?.id))
       : null;
   const appName = draft.name.trim() || draft.agent?.name || "";
   return (
@@ -124,14 +126,18 @@ function BotFields({
       </Field>
       {hasWords(provider) ? (
         <Field
-          label="Trigger word"
+          label={saidAloud(provider) ? "What people call it" : "Trigger word"}
           htmlFor="bot-word"
-          hint="A message must hold it to ask this bot. One bot of the number may go without one and answers every other message."
+          hint={
+            saidAloud(provider)
+              ? "Said among the first three words: “Coder, why is the build red?” One bot may go without: it goes by its agent's name, and hears what is for nobody else."
+              : "A message must hold it to ask this bot. One bot of the number may go without one and answers every other message."
+          }
           error={wordIssue}
         >
           <Input
             id="bot-word"
-            placeholder="@bill"
+            placeholder={saidAloud(provider) ? "Coder" : "@bill"}
             autoComplete="off"
             spellCheck={false}
             maxLength={TRIGGER_WORD_MAX}
@@ -204,11 +210,13 @@ function BotFields({
           </div>
         </details>
       ) : null}
-      <AnswersInChoice
-        name="bot-answers-in"
-        value={draft.answersIn}
-        onChange={(answersIn) => set({ answersIn })}
-      />
+      {hasGroups(provider) ? (
+        <AnswersInChoice
+          name="bot-answers-in"
+          value={draft.answersIn}
+          onChange={(answersIn) => set({ answersIn })}
+        />
+      ) : null}
     </>
   );
 }
@@ -316,7 +324,9 @@ export function BotSheet({
     close("done");
   };
 
-  const where = `${providerName(provider)} · ${channel.name}`;
+  const platform = providerName(provider);
+  // The app's channel goes by the app's own name, unless someone renamed it.
+  const where = platform === channel.name ? platform : `${platform} · ${channel.name}`;
   const warning = <CloseWarning text={sheet.warning} />;
   return (
     <Sheet open={open} onOpenChange={(o) => (o ? null : close("dismiss"))}>

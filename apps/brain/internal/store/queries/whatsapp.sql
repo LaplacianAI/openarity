@@ -89,6 +89,17 @@ ON CONFLICT (channel_id, part_id) DO NOTHING;
 -- name: WhatsAppPollPart :one
 SELECT part_id FROM whatsapp_sent WHERE channel_id = $1 AND message_id = $2 AND poll;
 
+-- Whether any channel on this number sent the message: its echo, come back
+-- through another channel's connection on a shared number, which never saw
+-- the send. Kept a day, as a part is, longer than any echo takes.
+-- name: WhatsAppSentOnNumber :one
+SELECT EXISTS (
+    SELECT 1 FROM whatsapp_sent s
+    JOIN whatsapp_accounts a ON a.channel_id = s.channel_id
+    WHERE s.message_id = sqlc.arg('message_id')::text
+      AND split_part(split_part(a.jid, '@', 1), ':', 1) = sqlc.arg('number')::text
+)::bool;
+
 -- A part is kept a day, a poll 30: votes come long after a reply is sent.
 -- name: PruneWhatsAppSent :exec
 DELETE FROM whatsapp_sent

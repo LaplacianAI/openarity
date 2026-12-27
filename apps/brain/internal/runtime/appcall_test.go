@@ -470,13 +470,15 @@ func TestAnAppsSlowStartAndSlowToolEndAtTheWindow(t *testing.T) {
 	f := newAppFixture(t, srv.url)
 	f.exec(t, `INSERT INTO mcp_tools (mcp_server_id, team_id, name) VALUES ($1, $2, 'slow')`, f.server, f.team)
 	f.caller.dial.mcp = slowClients{next: f.caller.dial.mcp, delay: 100 * time.Millisecond}
-	f.caller.window = 400 * time.Millisecond
+	// Wide enough that a busy machine reaches the tool within it.
+	const window = 2 * time.Second
+	f.caller.window = window
 	began := time.Now()
 	_, err := f.call(t, "slow", ConsentOnce)
 	if !errors.Is(err, ErrAppCallFailed) || !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("%v, want a failed call past its window", err)
 	}
-	if took := time.Since(began); took < 400*time.Millisecond || took > 5*time.Second {
+	if took := time.Since(began); took < window || took > 3*window {
 		t.Errorf("took %v, want about the window", took)
 	}
 	if got := f.called(t); len(got) != 1 || got[0].Status != stream.AppFailed {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -319,4 +320,314 @@ func TestAFullAlwaysBlockIsAConflict(t *testing.T) {
 	w.add(t, map[string]any{"scope": "team", "text": strings.Repeat("a", 400), "always": true})
 	want(t, w.serve(t, w.person, "POST", "/memories", map[string]any{"scope": "team", "text": strings.Repeat("b", 200), "always": true}),
 		http.StatusConflict, "always block")
+}
+
+// joins puts someone in a chat of a channel, and answers who they are there.
+func (w *world) joins(t *testing.T, channel uuid.UUID, chat, ref, name string) uuid.UUID {
+	t.Helper()
+	var there, id uuid.UUID
+	w.scan(t, &there, `INSERT INTO chats (team_id, channel_id, provider_ref) VALUES ($1, $2, $3)
+		ON CONFLICT (channel_id, provider_ref) DO UPDATE SET wanted = false RETURNING id`, w.team, channel, chat)
+	w.scan(t, &id, `INSERT INTO chat_people (chat_id, sender_ref, name) VALUES ($1, $2, $3) RETURNING id`, there, ref, name)
+	return id
+}
+
+// What is known of someone is listed with who they are, where, and who said
+// it: everyone's, or one account's in each of its chats. It is written and
+// undone as any memory is, and takes reading every conversation.
+func TestWhatIsKnownOfPeopleIsListedAndUndone(t *testing.T) {
+	w := newWorld(t)
+	w.holds["session:read_all"] = true
+	var channel, run uuid.UUID
+	w.scan(t, &channel, `SELECT id FROM channels WHERE team_id = $1 AND provider = 'slack'`, w.team)
+	raj, there, tom := w.joins(t, channel, "C1", "U1", "Raj"), w.joins(t, channel, "C2", "U1", "Raj"), w.joins(t, channel, "C1", "U2", "Tom")
+	if _, err := w.raw.Exec(t.Context(), `UPDATE users SET name = 'Priya' WHERE id = $1`, w.person); err != nil {
+		t.Fatal(err)
+	}
+	// Raj is let in on WhatsApp too, where the group's name is not read yet.
+	var phone uuid.UUID
+	w.scan(t, &phone, `INSERT INTO channels (team_id, provider, name) VALUES ($1, 'whatsapp', 'Phone') RETURNING id`, w.team)
+	family := w.joins(t, phone, "9198-1@g.us", "9198@s.whatsapp.net", "Raju")
+	if _, err := w.raw.Exec(t.Context(), `INSERT INTO channel_senders (channel_id, sender_ref, user_id) VALUES ($1, 'U1', $3), ($2, '9198@s.whatsapp.net', $3)`,
+		channel, phone, w.other); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.raw.Exec(t.Context(), `UPDATE chats SET name = '#finance' WHERE provider_ref = 'C1'`); err != nil {
+		t.Fatal(err)
+	}
+	w.scan(t, &run, `INSERT INTO runs (id, team_id, session_id, root_run_id, agent_id, agent_name, input)
+		SELECT i, $1, $2, i, $3, 'scout', 'x' FROM gen_random_uuid() i RETURNING id`, w.team, w.group, w.agent)
+	var learned uuid.UUID
+	w.scan(t, &learned, `INSERT INTO memories (team_id, scope, person_id, text, source, from_run_id, created_by, created_at)
+		VALUES ($1, 'about', $2, 'approves payouts', 'run', $3, $4, now() - interval '1 hour') RETURNING id`, w.team, raj, run, w.person)
+	written := w.add(t, map[string]any{"scope": "about", "person_id": there, "text": "back on 4 January"})
+	w.add(t, map[string]any{"scope": "about", "person_id": tom, "text": "keeps the books"})
+	if written.PersonID == nil || *written.PersonID != there || written.Scope != "about" || written.About != nil {
+		t.Errorf("added %+v", written)
+	}
+
+	texts := func(query string) (out []string) {
+		t.Helper()
+		rec := w.serve(t, w.person, "GET", "/memories"+query, nil)
+		want(t, rec, http.StatusOK, "")
+		for _, m := range decode[api.Page[view]](t, rec).Items {
+			out = append(out, m.Text)
+		}
+		return out
+	}
+	for query, of := range map[string]string{
+		"?scope=about":                         "[keeps the books back on 4 January approves payouts]",
+		"?about=" + raj.String():               "[back on 4 January approves payouts]",
+		"?scope=about&about=" + there.String(): "[back on 4 January approves payouts]",
+		"?about=" + tom.String():               "[keeps the books]",
+		"?about=" + uuid.NewString():           "[]",
+		"?scope=about&q=PAYOUTS":               "[approves payouts]",
+		"?scope=about&status=dropped":          "[]",
+		"":                                     "[]",
+	} {
+		if got := fmt.Sprint(texts(query)); got != of {
+			t.Errorf("%q lists %s, want %s", query, got, of)
+		}
+	}
+
+	page := decode[api.Page[view]](t, w.serve(t, w.person, "GET", "/memories?scope=about&limit=2", nil))
+	if len(page.Items) != 2 || page.NextCursor == nil {
+		t.Fatalf("a page of 2 = %+v", page)
+	}
+	next := decode[api.Page[view]](t, w.serve(t, w.person, "GET", "/memories?scope=about&limit=2&cursor="+*page.NextCursor, nil))
+	if len(next.Items) != 1 || next.Items[0].ID != learned {
+		t.Fatalf("the next page = %+v, want the oldest", next)
+	}
+	a := next.Items[0].About
+	if a == nil || a.Person != "Raj" || a.Bot || a.Chat == nil || *a.Chat != "#finance" || a.Channel != "Acme" || a.Provider != "slack" || a.ChannelID != channel ||
+		a.SaidBy != "Priya" || a.LearnedBy == nil || *a.LearnedBy != "scout" || a.LearnedIn == nil || *a.LearnedIn != w.group {
+		t.Errorf("about = %+v", a)
+	}
+
+	w.add(t, map[string]any{"scope": "about", "person_id": family, "text": "cooks on Sundays"})
+	if got := fmt.Sprint(texts("?about=" + raj.String())); got != "[cooks on Sundays back on 4 January approves payouts]" {
+		t.Errorf("Raj's lines are %s, want those of his other account too", got)
+	}
+	rec := w.serve(t, w.person, "GET", "/memories?about="+family.String()+"&q=cooks", nil)
+	if m := decode[api.Page[view]](t, rec); len(m.Items) != 1 || m.Items[0].About.Chat != nil || strings.Contains(rec.Body.String(), "@") {
+		t.Errorf("a chat with no name read is %s, want none, and no number", rec.Body)
+	}
+
+	edited := decode[view](t, w.serve(t, w.person, "PATCH", "/memories/"+learned.String(), map[string]any{"text": "approves nothing"}))
+	want(t, w.serve(t, w.person, "DELETE", "/memories/"+edited.ID.String(), nil), http.StatusNoContent, "")
+	want(t, w.serve(t, w.person, "POST", "/memories/"+edited.ID.String()+"/restore", nil), http.StatusOK, "approves nothing")
+}
+
+// Anyone may see and delete what is known of themselves, on every account
+// let in as them, with no right but being in the team: their lines alone, and
+// gone for good, with what each replaced.
+func TestWhatIsKnownOfYouIsYoursToSeeAndDelete(t *testing.T) {
+	w := newWorld(t)
+	var channel, theirs, wrote uuid.UUID
+	w.scan(t, &channel, `SELECT id FROM channels WHERE team_id = $1 AND provider = 'slack'`, w.team)
+	me, tom := w.joins(t, channel, "C1", "U1", "Raj"), w.joins(t, channel, "C1", "U2", "Tom")
+	w.scan(t, &wrote, `INSERT INTO channel_senders (channel_id, sender_ref, user_id) VALUES ($1, 'U1', $2), ($1, 'U2', $3) RETURNING user_id`, channel, w.other, w.person)
+	var run uuid.UUID
+	w.scan(t, &run, `INSERT INTO runs (id, team_id, session_id, root_run_id, agent_id, agent_name, input)
+		SELECT i, $1, $2, i, $3, 'scout', 'x' FROM gen_random_uuid() i RETURNING id`, w.team, w.group, w.agent)
+	line := func(person uuid.UUID, text, status string, replaces *uuid.UUID) (id uuid.UUID) {
+		w.scan(t, &id, `INSERT INTO memories (team_id, scope, person_id, text, source, status, replaces, created_by, from_run_id, created_at)
+			VALUES ($1, 'about', $2, $3, 'run', $4, $5, $6, $7, now() - make_interval(secs => 100 - length($3))) RETURNING id`, w.team, person, text, status, replaces, w.person, run)
+		return id
+	}
+	old := line(me, "approved payouts", memory.Replaced, nil)
+	now := line(me, "approves payouts, all", memory.Active, &old)
+	kept := line(me, "from Lisbon", memory.Active, nil)
+	dropped := line(me, "x", memory.Dropped, nil)
+	theirs = line(tom, "keeps the books", memory.Active, nil)
+
+	mine := func(query string) string {
+		t.Helper()
+		rec := w.serve(t, w.other, "GET", "/me/memories"+query, nil)
+		want(t, rec, http.StatusOK, "")
+		var out []string
+		for _, m := range decode[api.Page[view]](t, rec).Items {
+			if out = append(out, m.Text); m.Scope == "about" && (m.About == nil || m.About.LearnedBy == nil || m.About.LearnedIn != nil) {
+				t.Errorf("%q says %+v, want where it is known, and no conversation to open", m.Text, m.About)
+			}
+		}
+		return strings.Join(out, " | ")
+	}
+	const both = "approves payouts, all | from Lisbon"
+	for query, of := range map[string]string{
+		"?scope=about": both, "?scope=about&q=LISBON": "from Lisbon", "?scope=about&status=dropped": both, "": "", "?scope=user": "",
+	} {
+		if got := mine(query); got != of {
+			t.Errorf("%q lists %q, want %q", query, got, of)
+		}
+	}
+	want(t, w.serve(t, w.other, "GET", "/me/memories?scope=team", nil), http.StatusBadRequest, "scope is")
+	if got := decode[api.Page[view]](t, w.serve(t, w.person, "GET", "/me/memories?scope=about", nil)); len(got.Items) != 1 || got.Items[0].ID != theirs {
+		t.Errorf("Tom sees %+v, want the line known of them alone", got.Items)
+	}
+
+	for _, id := range []uuid.UUID{theirs, dropped, old, uuid.New()} {
+		want(t, w.serve(t, w.other, "DELETE", "/me/memories/"+id.String(), nil), http.StatusNotFound, "memory not found")
+	}
+	want(t, w.serve(t, w.other, "PATCH", "/me/memories/"+now.String(), map[string]any{"text": "approves everything"}), http.StatusNotFound, "memory not found")
+	want(t, w.serve(t, w.other, "DELETE", "/me/memories/"+now.String(), nil), http.StatusNoContent, "")
+	var left int
+	if err := w.raw.QueryRow(t.Context(), `SELECT count(*) FROM memories WHERE id = ANY($1)`, []uuid.UUID{old, now, kept, dropped, theirs}).Scan(&left); err != nil || left != 3 {
+		t.Errorf("%d lines are left, %v; want the one deleted gone with the one it replaced", left, err)
+	}
+	if got := mine("?scope=about"); got != "from Lisbon" {
+		t.Errorf("after deleting one they see %q", got)
+	}
+}
+
+// Deleting what is known of you leaves no version of it to be restored: none
+// from before it, none beside it, and none of the asks that became one. Other
+// lines, and what else was asked, stay.
+func TestDeletingWhatIsKnownOfYouLeavesNoVersionOfIt(t *testing.T) {
+	w := newWorld(t)
+	w.holds["session:read_all"] = true
+	var channel uuid.UUID
+	w.scan(t, &channel, `SELECT id FROM channels WHERE team_id = $1 AND provider = 'slack'`, w.team)
+	me := w.joins(t, channel, "C1", "U1", "Raj")
+	w.scan(t, &channel, `INSERT INTO channel_senders (channel_id, sender_ref, user_id) VALUES ($1, 'U1', $2) RETURNING channel_id`, channel, w.other)
+	add := func(text string) uuid.UUID {
+		return w.add(t, map[string]any{"scope": "about", "person_id": me, "text": text}).ID
+	}
+	edit := func(id uuid.UUID, text string) uuid.UUID {
+		t.Helper()
+		return decode[view](t, w.serve(t, w.person, "PATCH", "/memories/"+id.String(), map[string]any{"text": text})).ID
+	}
+	restore := func(id uuid.UUID) {
+		t.Helper()
+		want(t, w.serve(t, w.person, "POST", "/memories/"+id.String()+"/restore", nil), http.StatusOK, "")
+	}
+	left := func() (out string) {
+		t.Helper()
+		w.scan(t, &out, `SELECT coalesce((SELECT string_agg(text, ', ' ORDER BY text) FROM memories WHERE scope = 'about'), '') || ' | ' ||
+			coalesce((SELECT string_agg(text, ', ' ORDER BY text) FROM memory_requests), '')`)
+		return out
+	}
+
+	first := add("approves payouts")
+	second := edit(first, "approves payouts over 5,000")
+	restore(first)
+	third := edit(first, "approves nothing")
+	add("from Lisbon")
+	var run uuid.UUID
+	w.scan(t, &run, `INSERT INTO runs (id, team_id, session_id, root_run_id, agent_id, agent_name, input)
+		SELECT i, $1, $2, i, $3, 'scout', 'x' FROM gen_random_uuid() i RETURNING id`, w.team, w.group, w.agent)
+	asked := func(text, status string, memoryID, duplicate *uuid.UUID) {
+		var id uuid.UUID
+		w.scan(t, &id, `INSERT INTO memory_requests (team_id, run_id, session_id, agent_id, person_id, scope, text, always, correction, outsider, status, finished_at, memory_id, duplicate_of)
+			VALUES ($1, $2, $3, $4, $5, 'about', $6, false, false, false, $7, CASE WHEN $7 <> 'queued' THEN now() END, $8, $9) RETURNING id`, w.team, run, w.group, w.agent, me, text, status, memoryID, duplicate)
+	}
+	asked("asked: payouts", "kept", &second, nil)
+	asked("asked: payouts again", "duplicate", nil, &first)
+	asked("asked: something else", "queued", nil, nil)
+
+	want(t, w.serve(t, w.other, "DELETE", "/me/memories/"+third.String(), nil), http.StatusNoContent, "")
+	if got := left(); got != "from Lisbon | asked: something else" {
+		t.Errorf("left: %s", got)
+	}
+
+	// One restored, with the newer version still behind it.
+	first = add("keeps the books")
+	edit(first, "keeps no books")
+	restore(first)
+	want(t, w.serve(t, w.other, "DELETE", "/me/memories/"+first.String(), nil), http.StatusNoContent, "")
+	if got := left(); got != "from Lisbon | asked: something else" {
+		t.Errorf("after deleting one restored, left: %s", got)
+	}
+}
+
+func TestWhatIsKnownOfPeopleIsRefused(t *testing.T) {
+	w := newWorld(t)
+	var channel uuid.UUID
+	w.scan(t, &channel, `SELECT id FROM channels WHERE team_id = $1 AND provider = 'slack'`, w.team)
+	raj := w.joins(t, channel, "C1", "U1", "Raj")
+	var id uuid.UUID
+	w.scan(t, &id, `INSERT INTO memories (team_id, scope, person_id, text, source) VALUES ($1, 'about', $2, 'approves payouts', 'run') RETURNING id`, w.team, raj)
+
+	// Not for one who may not read every conversation, by any route.
+	for _, c := range []struct {
+		method, path string
+		body         any
+	}{
+		{"GET", "/memories?scope=about", nil},
+		{"GET", "/memories?about=" + raj.String(), nil},
+		{"GET", "/memories/" + id.String(), nil},
+		{"GET", "/memories/" + id.String() + "/history", nil},
+		{"POST", "/memories", map[string]any{"scope": "about", "person_id": raj, "text": "x"}},
+		{"PATCH", "/memories/" + id.String(), map[string]any{"text": "x"}},
+		{"DELETE", "/memories/" + id.String(), nil},
+	} {
+		rec := w.serve(t, w.person, c.method, c.path, c.body)
+		if rec.Code != http.StatusForbidden || strings.Contains(rec.Body.String(), "payouts") {
+			t.Errorf("%s %s = %d %q, want forbidden", c.method, c.path, rec.Code, rec.Body.String())
+		}
+	}
+
+	w.holds["session:read_all"] = true
+	for query, says := range map[string]string{
+		"?about=raj": "about must be a uuid", "?about=" + raj.String() + "&scope=team": "takes no agent",
+		"?scope=about&agent=" + w.agent.String(): "takes no agent", "?scope=about&session=" + w.group.String(): "takes no agent",
+	} {
+		want(t, w.serve(t, w.person, "GET", "/memories"+query, nil), http.StatusBadRequest, says)
+	}
+	for says, body := range map[string]map[string]any{
+		"names person_id":      {"scope": "about", "text": "x"},
+		"no other memory does": {"scope": "team", "person_id": raj, "text": "x"},
+		"no agent_id or":       {"scope": "about", "person_id": raj, "agent_id": w.agent, "text": "x"},
+		"never always":         {"scope": "about", "person_id": raj, "always": true, "text": "x"},
+	} {
+		want(t, w.serve(t, w.person, "POST", "/memories", body), http.StatusBadRequest, says)
+	}
+	want(t, w.serve(t, w.person, "POST", "/memories", map[string]any{"scope": "about", "person_id": uuid.New(), "text": "x"}), http.StatusNotFound, "no one in the team's chats")
+}
+
+// What someone says of themselves stays theirs when their account is let go,
+// and is not another's for being let in as them later.
+func TestWhatSomeoneSaysOfThemselvesStaysTheirs(t *testing.T) {
+	w := newWorld(t)
+	w.holds["session:read_all"] = true
+	var channel uuid.UUID
+	w.scan(t, &channel, `SELECT id FROM channels WHERE team_id = $1 AND provider = 'slack'`, w.team)
+	raj := w.joins(t, channel, "C1", "U1", "Raj")
+	letIn := func(user uuid.UUID) {
+		t.Helper()
+		if _, err := w.raw.Exec(t.Context(), `INSERT INTO channel_senders (channel_id, sender_ref, user_id) VALUES ($1, 'U1', $2)
+			ON CONFLICT (channel_id, sender_ref) DO UPDATE SET user_id = excluded.user_id`, channel, user); err != nil {
+			t.Fatal(err)
+		}
+	}
+	letIn(w.other)
+	for user, text := range map[uuid.UUID]string{w.other: "works mornings", w.person: "approves payouts"} {
+		want(t, w.serve(t, user, "POST", "/memories", map[string]any{"scope": "about", "person_id": raj, "text": text}), http.StatusCreated, "")
+	}
+	own := func() map[string]bool {
+		t.Helper()
+		rows, err := w.store.KnownOfPeople(t.Context(), []uuid.UUID{raj})
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]bool{}
+		for _, r := range rows {
+			out[r.Text] = r.Own
+		}
+		return out
+	}
+	for name, then := range map[string]func(){
+		"at first":          func() {},
+		"let in as another": func() { letIn(w.person) },
+		"no longer let in": func() {
+			w.scan(t, new(string), `DELETE FROM channel_senders WHERE sender_ref = 'U1' RETURNING sender_ref`)
+		},
+	} {
+		if name != "no longer let in" {
+			letIn(w.other)
+		}
+		if then(); len(own()) != 2 || !own()["works mornings"] || own()["approves payouts"] {
+			t.Errorf("%s, their own = %v, want only what they said themselves", name, own())
+		}
+	}
 }

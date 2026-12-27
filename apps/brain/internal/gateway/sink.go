@@ -65,6 +65,25 @@ type Delivery struct {
 	// Missed says, a sentence each, which files were sent and not kept, and
 	// why, so the run can tell the person rather than the file vanishing.
 	Missed []string
+	// Device is the linked device it was said on; nil for any other way in.
+	Device *uuid.UUID
+	// Called are the names a person speaking calls the bots by that their words
+	// go to, which stand in them with no mark, as an @ is. None where names are
+	// written.
+	Called []string
+	// Notice is that nobody wrote it: the app on Device tells an agent something.
+	// It answers nothing, stops nothing, and gives up nothing that a run waits for.
+	Notice bool
+	// Computer is that the run it starts may work Device, as its person allows;
+	// nil where they do not, and on any other way in.
+	Computer *Computer
+}
+
+// Computer is what an agent is shown of a computer it may work.
+type Computer struct {
+	// Screen is what the window in front says, as the list its steps go by.
+	// Empty where the words did not seem to be about it.
+	Screen string
 }
 
 type Sink interface {

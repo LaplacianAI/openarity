@@ -272,11 +272,12 @@ func sessionOf(e *event, mentions []gateway.Mention) (gateway.Session, bool) {
 }
 
 // mentionsOf is who a message names: Slack writes a mention as <@U123> or
-// <@U123|name> in the text.
+// <@U123|name> in the text, which says who only as an account: the gateway
+// names it.
 func mentionsOf(text, bot string) []gateway.Mention {
 	var out []gateway.Mention
 	for _, m := range mentioned.FindAllStringSubmatch(text, -1) {
-		out = append(out, gateway.Mention{SenderRef: m[1], DisplayName: "@" + m[1], IsUs: bot != "" && m[1] == bot})
+		out = append(out, gateway.Mention{SenderRef: m[1], IsUs: bot != "" && m[1] == bot, Token: m[0], At: true})
 	}
 	return out
 }

@@ -117,7 +117,7 @@ func TestATeamsPeopleAreItsMembersByName(t *testing.T) {
 		t.Fatalf("people %v, want Priya, Ravi, then the one known by email", got)
 	}
 	priya, ravi, nameless := rows[0], rows[1], rows[2]
-	if priya.Role != "admin" || priya.ChannelUser || ravi.Role != "guest" || !ravi.ChannelUser || nameless.ChannelUser {
+	if *priya.Role != "admin" || priya.ChannelUser || *ravi.Role != "guest" || !ravi.ChannelUser || nameless.ChannelUser {
 		t.Errorf("roles and kinds = %+v %+v %+v", priya, ravi, nameless)
 	}
 	if priya.LastSpokeAt == nil || !priya.LastSpokeAt.Equal(f.priyaSpoke) {
@@ -356,7 +356,7 @@ func explain(t *testing.T, s *Store, query string, args ...any) string {
 		if _, err := tx.Exec(t.Context(), `SET LOCAL enable_seqscan = off`); err != nil {
 			return err
 		}
-		rows, err := tx.Query(t.Context(), "EXPLAIN "+query, args...)
+		rows, err := tx.Query(t.Context(), "EXPLAIN (VERBOSE) "+query, args...)
 		if err != nil {
 			return err
 		}

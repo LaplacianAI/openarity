@@ -35,3 +35,20 @@ func TestRuleStatesTheLimit(t *testing.T) {
 		t.Errorf("Rule %q does not say %d characters", Rule, Max)
 	}
 }
+
+func TestAMarkIsReadOffAName(t *testing.T) {
+	t.Parallel()
+	for in, want := range map[string][2]string{
+		"Ledger (person)":  {"Ledger", PersonMark},
+		"Ledger  (Person)": {"Ledger", PersonMark},
+		"Auditor (bot)":    {"Auditor", BotMark},
+		"Ledger":           {"Ledger", ""},
+		"Raj (Finance)":    {"Raj (Finance)", ""},
+		" (person)":        {" (person)", ""},
+		"":                 {"", ""},
+	} {
+		if plain, mark := Marked(in); plain != want[0] || mark != want[1] {
+			t.Errorf("Marked(%q) = %q, %q; want %q", in, plain, mark, want)
+		}
+	}
+}

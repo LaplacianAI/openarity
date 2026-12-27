@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/mention"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/names"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
@@ -22,6 +23,9 @@ type Messages interface {
 
 type Sessions interface {
 	EnsureSession(ctx context.Context, arg db.EnsureSessionParams) (db.Session, error)
+	// SeeSessionBot records that a message of the conversation came in
+	// through a bot: the bot is in the chat, so it can be handed work there.
+	SeeSessionBot(ctx context.Context, arg db.SeeSessionBotParams) error
 }
 
 type AttachmentRows interface {
@@ -44,12 +48,20 @@ type Runs interface {
 	ActiveAgentRun(ctx context.Context, arg db.ActiveAgentRunParams) (uuid.UUID, error)
 	SteerTree(ctx context.Context, arg db.SteerTreeParams) (string, error)
 	CreateChannelRun(ctx context.Context, arg db.CreateChannelRunParams) (db.Run, error)
+	ShowComputer(ctx context.Context, arg db.ShowComputerParams) error
+	RunComputer(ctx context.Context, id uuid.UUID) (*uuid.UUID, error)
 	BuilderCanRun(ctx context.Context, teamID uuid.UUID) (bool, error)
 	MarkMessageAsks(ctx context.Context, arg db.MarkMessageAsksParams) error
+	// MessageSpeaker is who wrote a stored message, as a run is told it.
+	MessageSpeaker(ctx context.Context, messageID uuid.UUID) (db.MessageSpeakerRow, error)
 	GetStoredMessage(ctx context.Context, arg db.GetStoredMessageParams) (db.GetStoredMessageRow, error)
 	MessageAsksAnswerer(ctx context.Context, arg db.MessageAsksAnswererParams) (bool, error)
 	MarkMessageAnswer(ctx context.Context, id uuid.UUID) error
+	RecordTaken(ctx context.Context, arg db.RecordTakenParams) error
 	ConsumeMessages(ctx context.Context, arg db.ConsumeMessagesParams) (int64, error)
+	ActiveSessionChain(ctx context.Context, arg db.ActiveSessionChainParams) (db.Chain, error)
+	ChainLastRun(ctx context.Context, chainID uuid.UUID) (uuid.UUID, error)
+	AtWorkWhenSaid(ctx context.Context, arg db.AtWorkWhenSaidParams) (*uuid.UUID, error)
 	Superseding
 	Approvals
 	Questions
@@ -105,6 +117,21 @@ type Inbox struct {
 	// notices sends a notice queued about a message now; nil leaves it to
 	// the reply sweep, a minute at most.
 	notices func(ctx context.Context, messageID uuid.UUID) error
+	// chains stops a chain a person's "stop" names; nil leaves it running.
+	chains ChainStopper
+}
+
+// ChainStopper stops a chain and cancels its runs at work, telling the chat
+// who stopped it (store.StopChainRuns).
+type ChainStopper interface {
+	StopChainRuns(ctx context.Context, id uuid.UUID, by *uuid.UUID, who string) (db.ChainStop, error)
+}
+
+// StoppingChains has a person's "stop" in a chat stop the chain at work
+// there, through c.
+func (i *Inbox) StoppingChains(c ChainStopper) *Inbox {
+	i.chains = c
+	return i
 }
 
 func NewInbox(s InboxStore, runs Enqueuer, logger *slog.Logger) *Inbox {
@@ -119,7 +146,8 @@ func (i *Inbox) KickingNotices(kick func(ctx context.Context, messageID uuid.UUI
 }
 
 // Delivered is what became of one message: the conversation it is in, and
-// the run it started or was sent to, or why it got no answer. Message is
+// the run it started or was sent to, whose question it may be the answer to
+// (Answers), or why it got no answer. Message is
 // uuid.Nil when nothing was stored: a message already stored under the same
 // ExternalID, dropped as the retry it is, or an answer or a choice refused
 // before it was stored (Unanswered says why). Only a channel's message
@@ -129,11 +157,12 @@ type Delivered struct {
 	Message    uuid.UUID
 	Run        uuid.UUID
 	Steered    uuid.UUID
+	Answers    bool
 	Unanswered string
 }
 
 // DeliverOne writes one message as Deliver does, and says what became of it,
-// for a caller that answers the sender itself: the dashboard.
+// for a caller whose chat is read live: the dashboard, or the team's app.
 func (i *Inbox) DeliverOne(ctx context.Context, ch Channel, m Delivery) (Delivered, error) {
 	var out outcome
 	var d Delivered
@@ -148,7 +177,11 @@ func (i *Inbox) DeliverOne(ctx context.Context, ch Channel, m Delivery) (Deliver
 			refused = true
 			return tombstone(ctx, q, ch.TeamID, []Delivery{m})
 		}
-		d, out, err = deliverOne(ctx, q, ch, m, viaDashboard)
+		from := viaDashboard
+		if m.Device != nil {
+			from = viaDevice
+		}
+		d, out, err = deliverOne(ctx, q, ch, m, from)
 		return err
 	}); err != nil {
 		return Delivered{}, err
@@ -224,6 +257,29 @@ func (i *Inbox) follow(ctx context.Context, ch Channel, m Delivery, out outcome)
 			i.logger.WarnContext(ctx, "notice not kicked; the sweep will send it", "message", out.notice, "err", err)
 		}
 	}
+	if out.stopChain != nil && i.chains != nil {
+		by := out.stopBy
+		// After the message commits: the stop holds the stopper and the
+		// conversation, which the delivery held. A stop tells the chat in
+		// its own line, a part-way one too (a run it could not ask), which
+		// a stop sent again finishes. A chain found idle meanwhile (its last
+		// run ended between the message and the stop) had nothing to stop,
+		// and is told nothing. A stop that failed before its line, or whose
+		// line failed, is logged as an error: part-way, a stop sent again
+		// finishes it; only its line failing, the chain is stopped and the
+		// chat was not told, which a stop sent again cannot tell it.
+		switch _, err := i.chains.StopChainRuns(ctx, *out.stopChain, &by, out.stopWho); {
+		case err == nil, errors.Is(err, db.ErrChainIdle):
+			// Stopped and told; or nothing to stop, nothing to say.
+		case errors.Is(err, db.ErrStopPartWay):
+			// Untold too, maybe: the stop sent again writes the line.
+			i.logger.ErrorContext(ctx, "chain stop incomplete; a stop sent again finishes it", "chain", *out.stopChain, "err", err)
+		case errors.Is(err, db.ErrStopUntold):
+			i.logger.ErrorContext(ctx, "chain stopped, chat not told", "chain", *out.stopChain, "err", err)
+		default:
+			i.logger.ErrorContext(ctx, "chain not stopped; a stop sent again tries again", "chain", *out.stopChain, "err", err)
+		}
+	}
 	switch {
 	case out.run != uuid.Nil:
 		if err := i.runs.Enqueue(ctx, out.run); err != nil {
@@ -285,13 +341,19 @@ func tombstone(ctx context.Context, q Queries, teamID uuid.UUID, msgs []Delivery
 	return nil
 }
 
-// via is where a message came in: the dashboard, which reads the
-// conversation on its stream, or a channel, which is posted to.
-type via string
+// via is where a message came in, as a request it answers or gives up
+// records it, and whether its chat is read there as it is written, so that
+// nothing is posted to it.
+type via struct {
+	name string
+	live bool
+}
 
-const (
-	viaDashboard via = "dashboard"
-	viaChannel   via = "channel"
+var (
+	viaDashboard = via{name: "dashboard", live: true}
+	viaChannel   = via{name: "channel"}
+	// viaDevice is the team's app: a channel whose chats are read live.
+	viaDevice = via{name: "channel", live: true}
 )
 
 func deliverOne(ctx context.Context, q Queries, ch Channel, m Delivery, from via) (Delivered, outcome, error) {
@@ -308,6 +370,13 @@ func deliverOne(ctx context.Context, q Queries, ch Channel, m Delivery, from via
 		return Delivered{}, outcome{}, fmt.Errorf("resolve session %q: %w", m.Session.Ref, err)
 	}
 	d := Delivered{Session: session.ID}
+	// Every delivery, a repeat too: the second bot in a thread is seen by
+	// the copy it was sent.
+	if ch.BotID != nil {
+		if err := q.SeeSessionBot(ctx, db.SeeSessionBotParams{SessionID: session.ID, BotID: *ch.BotID}); err != nil {
+			return Delivered{}, outcome{}, fmt.Errorf("note bot %s in session %s: %w", *ch.BotID, session.ID, err)
+		}
+	}
 
 	// An answer given with a control is matched before it is stored: one
 	// naming nothing it may act on (a poll vote changed after it decided) is
@@ -332,7 +401,7 @@ func deliverOne(ctx context.Context, q Queries, ch Channel, m Delivery, from via
 	var p picked
 	if m.Choice != nil {
 		var why string
-		if p, why, err = acceptChoice(ctx, q, ch, session, m, from == viaDashboard); err != nil {
+		if p, why, err = acceptChoice(ctx, q, ch, session, m, from.live); err != nil {
 			return Delivered{}, outcome{}, err
 		}
 		if why != "" {
@@ -355,20 +424,20 @@ func deliverOne(ctx context.Context, q Queries, ch Channel, m Delivery, from via
 		ExternalID: m.ExternalID,
 		Text:       m.Text,
 		SentAt:     sentAt,
-		SenderName: CleanName(m.Author.DisplayName),
+		SenderName: names.CleanName(m.Author.DisplayName),
 		// A later tap on an answered surface is kept as the record of it,
 		// out of the conversation's reads, as a spent approval tap is.
 		Answer:   m.Answer != nil || p.taken != "",
 		Mentions: mention.Encode(kept(m)),
 		Choice:   choiceRecord(m, p),
+		DeviceID: m.Device,
 	})
 	c := chat{q: q, ch: ch, s: session, m: m}
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		// Stored already: a repeat, answered only when claimRepeat says so,
 		// as the stored message. Its files were kept on the first delivery.
-		var ok bool
-		if messageID, ok, err = claimRepeat(ctx, c); err != nil || !ok {
+		if messageID, d.Unanswered, err = claimRepeat(ctx, c); err != nil || messageID == uuid.Nil {
 			return d, outcome{}, err
 		}
 	case err != nil:
@@ -382,10 +451,10 @@ func deliverOne(ctx context.Context, q Queries, ch Channel, m Delivery, from via
 	d.Message = messageID
 	c.message = messageID
 	if p.taken != "" {
-		// The dashboard's tap is told by what it answers and by the stream,
-		// which shows the surface settled; nothing is posted there.
+		// A tap in a chat read live is told by what it answers and by the
+		// stream, which shows the surface settled; nothing is posted there.
 		var out outcome
-		if from != viaDashboard {
+		if !from.live {
 			if out, err = settle(ctx, c, p); err != nil {
 				return Delivered{}, outcome{}, err
 			}
@@ -405,7 +474,7 @@ func deliverOne(ctx context.Context, q Queries, ch Channel, m Delivery, from via
 		}
 		out.notice = told.notice
 	}
-	d.Run, d.Steered, d.Unanswered = out.run, out.steered, out.unanswered
+	d.Run, d.Steered, d.Answers, d.Unanswered = out.run, out.steered, out.answers, out.unanswered
 	return d, out, nil
 }
 
@@ -445,41 +514,69 @@ func participant(m Delivery) *uuid.UUID {
 	return &m.UserID
 }
 
-// claimRepeat is the stored message a delivery repeats, and whether to
-// answer it; claiming one tombstones the files fetched again with it, kept
-// already on the first delivery, as no row will name them. It claims only a
-// bot's delivery of a plain message, in the same chat, while whoever
-// answers it here (answererOf: the builder, the conversation's agent, else
-// the bot's) is not asked of it yet. A retry, an answer or a tap (one bot's
-// own control), a message no one here answers, and what its answerer was
-// asked already, are false, and their files are left to the hold that
-// reserved them. A retry whose first delivery asked no one (it addressed no
-// one, or could not run) goes on, and is decided again as the first was,
-// asking no one again.
-func claimRepeat(ctx context.Context, c chat) (uuid.UUID, bool, error) {
+// claimRepeat is the stored message a delivery repeats, to be answered, or
+// uuid.Nil where it is not, with why where that is worth telling; claiming one
+// tombstones the files fetched again with it, kept already on the first
+// delivery, as no row will name them. It claims only a bot's delivery of a
+// plain message, in the same chat, while whoever answers it here (answererOf:
+// the builder, the conversation's agent, else the bot's) is not asked of it
+// yet. A retry, an answer or a tap (one bot's own control), a message no one
+// here answers, and what its answerer was asked already, are not answered, and
+// their files are left to the hold that reserved them. A retry whose first
+// delivery asked no one (it addressed no one, or could not run) goes on, and is
+// decided again as the first was, asking no one again; so does a "stop" that
+// did not get through (stopAgain). One said aloud goes on only for what was at
+// work when it was said: it asked no one where there was nothing to stop, and
+// would stop now what began since.
+func claimRepeat(ctx context.Context, c chat) (message uuid.UUID, why string, err error) {
 	q, ch, s, m := c.q, c.ch, c.s, c.m
 	a := answererOf(ch, s)
 	if ch.BotID == nil || m.Answer != nil || m.Choice != nil || a.nobody() {
-		return uuid.Nil, false, nil
+		return uuid.Nil, "", nil
 	}
 	stored, err := q.GetStoredMessage(ctx, db.GetStoredMessageParams{ChannelID: ch.ID, ExternalID: m.ExternalID})
 	if err != nil {
-		return uuid.Nil, false, fmt.Errorf("read the stored message %q: %w", m.ExternalID, err)
+		return uuid.Nil, "", fmt.Errorf("read the stored message %q: %w", m.ExternalID, err)
 	}
 	if stored.Answer || stored.Chose || stored.SessionID != s.ID {
-		return uuid.Nil, false, nil
+		return uuid.Nil, "", nil
 	}
 	asked, err := q.MessageAsksAnswerer(ctx, db.MessageAsksAnswererParams{
 		MessageID: stored.ID, SessionID: s.ID, AgentID: a.agent, Builder: a.builder,
 	})
 	if err != nil {
-		return uuid.Nil, false, fmt.Errorf("whom message %s asks: %w", stored.ID, err)
+		return uuid.Nil, "", fmt.Errorf("whom message %s asks: %w", stored.ID, err)
 	}
-	if asked {
-		return uuid.Nil, false, nil
+	switch {
+	case asked:
+		if again, err := stopAgain(ctx, c, stored.ID); err != nil || !again {
+			return uuid.Nil, "", err
+		}
+	case len(m.Called) > 0 && saysStop(ch, m):
+		switch _, err := atWorkWhenSaid(ctx, c, stored.ID); {
+		case errors.Is(err, pgx.ErrNoRows):
+			return uuid.Nil, nothingToStop, nil
+		case err != nil:
+			return uuid.Nil, "", err
+		}
 	}
 	if err := tombstone(ctx, q, ch.TeamID, []Delivery{m}); err != nil {
-		return uuid.Nil, false, err
+		return uuid.Nil, "", err
 	}
-	return stored.ID, true, nil
+	return stored.ID, "", nil
+}
+
+// stopAgain is whether a repeat is a "stop" whose chain, the one it was taken
+// for, is at work all the same. It is noted as taken before the chain is asked
+// to stop (follow), so a brain that ends between the two leaves it to the
+// platform, or the app, that sends it again.
+func stopAgain(ctx context.Context, c chat, message uuid.UUID) (bool, error) {
+	if !saysStop(c.ch, c.m) {
+		return false, nil
+	}
+	_, err := chainAtWork(ctx, c, &message)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
 }

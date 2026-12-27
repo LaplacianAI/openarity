@@ -51,6 +51,7 @@ present at the time, and breaks with a version-mismatch error until reinstalled.
 ```text
 apps/brain/        the Go backend
 apps/cli/          oa, the command-line client
+apps/device/       the app for people's own computers; not released yet
 apps/dashboard/    the web dashboard, built into the brain and served at /ui
 sdk/agent/         the agent loop, as a library
   examples/        runnable agents; `make example` runs every one of them
@@ -77,6 +78,7 @@ Run the gate in every module you touched.
 ```sh
 cd apps/brain && make check db=postgres
 cd apps/cli   && make check
+cd apps/device && make check
 cd apps/dashboard && make deps && make check
 cd sdk/agent  && make check
 cd sdk/stream && make check
@@ -85,7 +87,7 @@ cd site       && make check
 
 That is `tidy-check`, `generate-check`, `fmt-check`, `vet`, `lint`, `build` and
 the tests — the same steps `.github/workflows/ci.yml` runs, in the same order,
-as jobs named `brain`, `cli`, `dashboard` and `sdk`. CI adds `cover` and `vuln`
+as jobs named `brain`, `cli`, `device`, `dashboard` and `sdk`. CI adds `cover` and `vuln`
 on top for the Go modules. If it passes locally it passes there.
 
 The dashboard's `make check` is its formatting, lint, types, tests with
@@ -404,7 +406,7 @@ There is no CLA and no sign-off requirement.
 ## Coding agents
 
 Instructions are in `AGENTS.md` at the repo root and in `apps/brain`,
-`apps/brain/internal/gateway`, `apps/cli` and `apps/dashboard`; each has a
+`apps/brain/internal/gateway`, `apps/cli`, `apps/device` and `apps/dashboard`; each has a
 one-line `CLAUDE.md` beside it that imports it with `@AGENTS.md`. Skills are in
 `.agents/skills/<name>/SKILL.md` at the root and in `apps/brain`, `apps/cli`,
 `apps/dashboard` and `sdk/agent`. The `.claude/skills/<name>` entries beside

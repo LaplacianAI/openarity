@@ -48,6 +48,10 @@ type scriptedLLM struct {
 	holdAnswer chan struct{}
 	held       chan struct{}
 	heldOnce   sync.Once
+
+	// script, when set, is its answer to a request with this many tool
+	// results in it, in place of its own: words, or a tool and its arguments.
+	script func(request string, results int) (content, tool, args string)
 }
 
 func newScriptedLLM(t *testing.T) *scriptedLLM {
@@ -90,6 +94,12 @@ func (m *scriptedLLM) serve(w http.ResponseWriter, r *http.Request) {
 		if msg.Role == "tool" {
 			results++
 		}
+	}
+
+	if m.script != nil {
+		content, tool, args := m.script(string(raw), results)
+		writeCompletion(w, req.Stream, content, tool, args)
+		return
 	}
 
 	switch results {

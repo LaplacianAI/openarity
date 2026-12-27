@@ -486,7 +486,7 @@ func printTools(opts *cli.Options, list *client.MCPToolList) error {
 				// A tool's name and description are the server's words, not the
 				// team's, so they are quoted before they reach a terminal.
 				table.Row(opts.Styles.Value.Render(strconv.QuoteToGraphic(tool.Name)),
-					strconv.QuoteToGraphic(oneLine(tool.Description)))
+					strconv.QuoteToGraphic(cli.OneLine(tool.Description, 80)))
 			}
 		},
 	})
@@ -554,15 +554,4 @@ func discovered(s client.MCPServer) string {
 		return "never"
 	}
 	return s.DiscoveredAt.UTC().Format("2006-01-02 15:04")
-}
-
-// oneLine keeps a description to one row: a tool's description is the
-// server's text, and some run to paragraphs.
-func oneLine(s string) string {
-	s = strings.Join(strings.Fields(s), " ")
-	const width = 80
-	if r := []rune(s); len(r) > width {
-		return string(r[:width-1]) + "…"
-	}
-	return s
 }

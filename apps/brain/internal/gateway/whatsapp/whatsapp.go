@@ -24,6 +24,7 @@ func (provider) Name() string            { return Name }
 func (provider) Routes() []gateway.Route { return nil }
 func (provider) Keys() []string          { return nil }
 func (provider) HoldsConnection()        {}
+func (provider) CalledByWord()           {}
 func (provider) RepliesWithEvents()      {}
 
 var errNoWebhook = errors.New("whatsapp: messages arrive on the linked device's connection, never by webhook")

@@ -49,6 +49,9 @@ func CheckName(name, kept string) error {
 	case !agentName(name):
 		return errNameRefused
 	}
+	if _, mark := names.Marked(name); mark != "" {
+		return fmt.Errorf("name must not end in%s: that is how an agent is told of a person or a bot in its chat", mark)
+	}
 	return nil
 }
 

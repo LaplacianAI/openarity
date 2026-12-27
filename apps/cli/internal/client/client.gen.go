@@ -20,6 +20,7 @@ import (
 
 // Defines values for AddMemoryRequestScope.
 const (
+	AddMemoryRequestScopeAbout        AddMemoryRequestScope = "about"
 	AddMemoryRequestScopeAgent        AddMemoryRequestScope = "agent"
 	AddMemoryRequestScopeConversation AddMemoryRequestScope = "conversation"
 	AddMemoryRequestScopeTeam         AddMemoryRequestScope = "team"
@@ -28,6 +29,8 @@ const (
 // Valid indicates whether the value is a known member of the AddMemoryRequestScope enum.
 func (e AddMemoryRequestScope) Valid() bool {
 	switch e {
+	case AddMemoryRequestScopeAbout:
+		return true
 	case AddMemoryRequestScopeAgent:
 		return true
 	case AddMemoryRequestScopeConversation:
@@ -555,6 +558,51 @@ func (e Delegation) Valid() bool {
 	}
 }
 
+// Defines values for DeviceStatus.
+const (
+	DeviceStatusLinked    DeviceStatus = "linked"
+	DeviceStatusSignedOut DeviceStatus = "signed_out"
+)
+
+// Valid indicates whether the value is a known member of the DeviceStatus enum.
+func (e DeviceStatus) Valid() bool {
+	switch e {
+	case DeviceStatusLinked:
+		return true
+	case DeviceStatusSignedOut:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DevicePlatform.
+const (
+	Android DevicePlatform = "android"
+	Ios     DevicePlatform = "ios"
+	Linux   DevicePlatform = "linux"
+	Macos   DevicePlatform = "macos"
+	Windows DevicePlatform = "windows"
+)
+
+// Valid indicates whether the value is a known member of the DevicePlatform enum.
+func (e DevicePlatform) Valid() bool {
+	switch e {
+	case Android:
+		return true
+	case Ios:
+		return true
+	case Linux:
+		return true
+	case Macos:
+		return true
+	case Windows:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for GraphEdgeType.
 const (
 	CONTAINS GraphEdgeType = "CONTAINS"
@@ -600,6 +648,33 @@ func (e GraphNodeLabel) Valid() bool {
 	case GraphNodeLabelTool:
 		return true
 	case GraphNodeLabelToolkit:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for HandoverState.
+const (
+	HandoverStatePending HandoverState = "pending"
+	HandoverStateRefused HandoverState = "refused"
+	HandoverStateStarted HandoverState = "started"
+	HandoverStateSteered HandoverState = "steered"
+	HandoverStateWoken   HandoverState = "woken"
+)
+
+// Valid indicates whether the value is a known member of the HandoverState enum.
+func (e HandoverState) Valid() bool {
+	switch e {
+	case HandoverStatePending:
+		return true
+	case HandoverStateRefused:
+		return true
+	case HandoverStateStarted:
+		return true
+	case HandoverStateSteered:
+		return true
+	case HandoverStateWoken:
 		return true
 	default:
 		return false
@@ -1185,6 +1260,24 @@ func (e ListedSkillSource) Valid() bool {
 	}
 }
 
+// Defines values for LookAnswerRequestStill.
+const (
+	Asking  LookAnswerRequestStill = "asking"
+	Working LookAnswerRequestStill = "working"
+)
+
+// Valid indicates whether the value is a known member of the LookAnswerRequestStill enum.
+func (e LookAnswerRequestStill) Valid() bool {
+	switch e {
+	case Asking:
+		return true
+	case Working:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for MCPServerAuthKind.
 const (
 	MCPServerAuthKindOauth  MCPServerAuthKind = "oauth"
@@ -1241,6 +1334,7 @@ func (e MCPServerRequestAuthKind) Valid() bool {
 
 // Defines values for MemoryScope.
 const (
+	MemoryScopeAbout        MemoryScope = "about"
 	MemoryScopeAgent        MemoryScope = "agent"
 	MemoryScopeConversation MemoryScope = "conversation"
 	MemoryScopeTeam         MemoryScope = "team"
@@ -1250,6 +1344,8 @@ const (
 // Valid indicates whether the value is a known member of the MemoryScope enum.
 func (e MemoryScope) Valid() bool {
 	switch e {
+	case MemoryScopeAbout:
+		return true
 	case MemoryScopeAgent:
 		return true
 	case MemoryScopeConversation:
@@ -1554,6 +1650,24 @@ func (e RunStatus) Valid() bool {
 	}
 }
 
+// Defines values for RunTriggerKind.
+const (
+	RunTriggerKindSchedule RunTriggerKind = "schedule"
+	RunTriggerKindWatcher  RunTriggerKind = "watcher"
+)
+
+// Valid indicates whether the value is a known member of the RunTriggerKind enum.
+func (e RunTriggerKind) Valid() bool {
+	switch e {
+	case RunTriggerKindSchedule:
+		return true
+	case RunTriggerKindWatcher:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SandboxProvider.
 const (
 	SandboxProviderDaytona  SandboxProvider = "daytona"
@@ -1605,7 +1719,7 @@ const (
 	Failing        SchedulePausedReason = "failing"
 	MakerCannotRun SchedulePausedReason = "maker_cannot_run"
 	MakerGone      SchedulePausedReason = "maker_gone"
-	TargetGone     SchedulePausedReason = "target_gone"
+	NoAgent        SchedulePausedReason = "no_agent"
 )
 
 // Valid indicates whether the value is a known member of the SchedulePausedReason enum.
@@ -1619,7 +1733,7 @@ func (e SchedulePausedReason) Valid() bool {
 		return true
 	case MakerGone:
 		return true
-	case TargetGone:
+	case NoAgent:
 		return true
 	default:
 		return false
@@ -1724,6 +1838,9 @@ func (e SchedulePlaceKind) Valid() bool {
 
 // Defines values for SchedulePlaceReason.
 const (
+	AgentNoBot        SchedulePlaceReason = "agent_no_bot"
+	AgentNotInChat    SchedulePlaceReason = "agent_not_in_chat"
+	AgentNotInDirect  SchedulePlaceReason = "agent_not_in_direct"
 	NeedsChannelWrite SchedulePlaceReason = "needs_channel_write"
 	NotInChannel      SchedulePlaceReason = "not_in_channel"
 )
@@ -1731,6 +1848,12 @@ const (
 // Valid indicates whether the value is a known member of the SchedulePlaceReason enum.
 func (e SchedulePlaceReason) Valid() bool {
 	switch e {
+	case AgentNoBot:
+		return true
+	case AgentNotInChat:
+		return true
+	case AgentNotInDirect:
+		return true
 	case NeedsChannelWrite:
 		return true
 	case NotInChannel:
@@ -2001,8 +2124,45 @@ func (e WhoamiKind) Valid() bool {
 	}
 }
 
+// Defines values for ListDevicesParamsStatus.
+const (
+	ListDevicesParamsStatusLinked    ListDevicesParamsStatus = "linked"
+	ListDevicesParamsStatusSignedOut ListDevicesParamsStatus = "signed_out"
+)
+
+// Valid indicates whether the value is a known member of the ListDevicesParamsStatus enum.
+func (e ListDevicesParamsStatus) Valid() bool {
+	switch e {
+	case ListDevicesParamsStatusLinked:
+		return true
+	case ListDevicesParamsStatusSignedOut:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ListMyMemoriesParamsScope.
+const (
+	ListMyMemoriesParamsScopeAbout ListMyMemoriesParamsScope = "about"
+	ListMyMemoriesParamsScopeUser  ListMyMemoriesParamsScope = "user"
+)
+
+// Valid indicates whether the value is a known member of the ListMyMemoriesParamsScope enum.
+func (e ListMyMemoriesParamsScope) Valid() bool {
+	switch e {
+	case ListMyMemoriesParamsScopeAbout:
+		return true
+	case ListMyMemoriesParamsScopeUser:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ListMemoriesParamsScope.
 const (
+	ListMemoriesParamsScopeAbout        ListMemoriesParamsScope = "about"
 	ListMemoriesParamsScopeAgent        ListMemoriesParamsScope = "agent"
 	ListMemoriesParamsScopeConversation ListMemoriesParamsScope = "conversation"
 	ListMemoriesParamsScopeTeam         ListMemoriesParamsScope = "team"
@@ -2011,6 +2171,8 @@ const (
 // Valid indicates whether the value is a known member of the ListMemoriesParamsScope enum.
 func (e ListMemoriesParamsScope) Valid() bool {
 	switch e {
+	case ListMemoriesParamsScopeAbout:
+		return true
 	case ListMemoriesParamsScopeAgent:
 		return true
 	case ListMemoriesParamsScopeConversation:
@@ -2024,6 +2186,7 @@ func (e ListMemoriesParamsScope) Valid() bool {
 
 // Defines values for ListTeamPeopleParamsKind.
 const (
+	ListTeamPeopleParamsKindBot     ListTeamPeopleParamsKind = "bot"
 	ListTeamPeopleParamsKindChannel ListTeamPeopleParamsKind = "channel"
 	ListTeamPeopleParamsKindSignin  ListTeamPeopleParamsKind = "signin"
 )
@@ -2031,6 +2194,8 @@ const (
 // Valid indicates whether the value is a known member of the ListTeamPeopleParamsKind enum.
 func (e ListTeamPeopleParamsKind) Valid() bool {
 	switch e {
+	case ListTeamPeopleParamsKindBot:
+		return true
 	case ListTeamPeopleParamsKindChannel:
 		return true
 	case ListTeamPeopleParamsKindSignin:
@@ -2138,7 +2303,7 @@ type AddBotRequest struct {
 	// SigningSecret The platform's own signing secret (`slack`); left out elsewhere, one is generated
 	SigningSecret *string `json:"signing_secret,omitempty" yaml:"signing_secret,omitempty"`
 
-	// TriggerWord The word a message must hold to ask it (`whatsapp`)
+	// TriggerWord The word a message must hold to ask it (`whatsapp`, `device`)
 	TriggerWord *string `json:"trigger_word,omitempty" yaml:"trigger_word,omitempty"`
 }
 
@@ -2180,9 +2345,12 @@ type AddMemberRequest struct {
 // AddMemoryRequest defines model for AddMemoryRequest.
 type AddMemoryRequest struct {
 	// AgentID For an agent's memory, and only then.
-	AgentID *openapi_types.UUID   `json:"agent_id,omitempty" yaml:"agent_id,omitempty"`
-	Always  *bool                 `json:"always,omitempty" yaml:"always,omitempty"`
-	Scope   AddMemoryRequestScope `json:"scope" yaml:"scope"`
+	AgentID *openapi_types.UUID `json:"agent_id,omitempty" yaml:"agent_id,omitempty"`
+	Always  *bool               `json:"always,omitempty" yaml:"always,omitempty"`
+
+	// PersonID For a memory about someone in a chat, and only then.
+	PersonID *openapi_types.UUID   `json:"person_id,omitempty" yaml:"person_id,omitempty"`
+	Scope    AddMemoryRequestScope `json:"scope" yaml:"scope"`
 
 	// SessionID For a group conversation's memory, and only then.
 	SessionID  *openapi_types.UUID `json:"session_id,omitempty" yaml:"session_id,omitempty"`
@@ -2225,10 +2393,16 @@ type AddedBot struct {
 	// HookURL Where the platform posts to it; absent with no public webhook address
 	HookURL *string            `json:"hook_url,omitempty" yaml:"hook_url,omitempty"`
 	ID      openapi_types.UUID `json:"id" yaml:"id"`
-	Name    string             `json:"name" yaml:"name"`
+
+	// MissingScopes What its app lacks on the platform to say who is in the chats it
+	// was asked of, such as `users:read`, as its last read found. Only in
+	// the list, for a caller with `channel:write`; absent for nothing.
+	MissingScopes *[]string `json:"missing_scopes,omitempty" yaml:"missing_scopes,omitempty"`
+	Name          string    `json:"name" yaml:"name"`
 
 	// Provider Its channel's provider, the platform it is a bot on: `slack`,
-	// `telegram` or `whatsapp`. A plain string, as a channel's is.
+	// `telegram`, `whatsapp`, or `device` for the team's app. A plain
+	// string, as a channel's is.
 	//
 	//
 	// Examples: slack
@@ -2240,7 +2414,7 @@ type AddedBot struct {
 	SigningSecret *string            `json:"signing_secret,omitempty" yaml:"signing_secret,omitempty"`
 	TeamID        openapi_types.UUID `json:"team_id" yaml:"team_id"`
 
-	// TriggerWord The word a message must hold to ask it (`whatsapp`); null is none
+	// TriggerWord The word a message must hold to ask it (`whatsapp`, `device`); null is none
 	TriggerWord string `json:"trigger_word" yaml:"trigger_word"`
 
 	// Warnings What to know about how the platform's account is set up; absent when nothing
@@ -2370,7 +2544,7 @@ type AgentRequest struct {
 	McpServers *[]MCPServerGrant `json:"mcp_servers,omitempty" yaml:"mcp_servers,omitempty"`
 	Model      ModelRef          `json:"model" yaml:"model"`
 
-	// Name Unique within the team, case-insensitively. 200 characters at most (not bytes), with no control characters or line breaks and no space at either end
+	// Name Unique within the team, case-insensitively. 200 characters at most (not bytes), with no control characters or line breaks and no space at either end. Not one ending in "(person)" or "(bot)", which is how an agent is told of the people and bots in its chat
 	//
 	// Examples: triage
 	Name         string        `json:"name" yaml:"name"`
@@ -2447,6 +2621,15 @@ type AgentSummary struct {
 	Pattern   string             `json:"pattern" yaml:"pattern"`
 	TeamID    openapi_types.UUID `json:"team_id" yaml:"team_id"`
 	UpdatedAt time.Time          `json:"updated_at" yaml:"updated_at"`
+}
+
+// AllowedComputer The computer something is said on, which the agent may work for it. Left out, it may not.
+type AllowedComputer struct {
+	// Screen The window in front, as a list with a number for each item, at
+	// most 64 KiB. Left out where the words are not about it: the agent
+	// looks if they are. What it says is kept until the run ends, and is
+	// then deleted.
+	Screen *string `json:"screen,omitempty" yaml:"screen,omitempty"`
 }
 
 // AnswersIn Where the channel answers. `everywhere`, the default: direct chats,
@@ -2928,17 +3111,23 @@ type Bot struct {
 	// HookURL Where the platform posts to it; absent with no public webhook address
 	HookURL *string            `json:"hook_url,omitempty" yaml:"hook_url,omitempty"`
 	ID      openapi_types.UUID `json:"id" yaml:"id"`
-	Name    string             `json:"name" yaml:"name"`
+
+	// MissingScopes What its app lacks on the platform to say who is in the chats it
+	// was asked of, such as `users:read`, as its last read found. Only in
+	// the list, for a caller with `channel:write`; absent for nothing.
+	MissingScopes *[]string `json:"missing_scopes,omitempty" yaml:"missing_scopes,omitempty"`
+	Name          string    `json:"name" yaml:"name"`
 
 	// Provider Its channel's provider, the platform it is a bot on: `slack`,
-	// `telegram` or `whatsapp`. A plain string, as a channel's is.
+	// `telegram`, `whatsapp`, or `device` for the team's app. A plain
+	// string, as a channel's is.
 	//
 	//
 	// Examples: slack
 	Provider string             `json:"provider" yaml:"provider"`
 	TeamID   openapi_types.UUID `json:"team_id" yaml:"team_id"`
 
-	// TriggerWord The word a message must hold to ask it (`whatsapp`); null is none
+	// TriggerWord The word a message must hold to ask it (`whatsapp`, `device`); null is none
 	TriggerWord string `json:"trigger_word" yaml:"trigger_word"`
 }
 
@@ -3036,6 +3225,22 @@ type BuiltinSkillList struct {
 	Skills []BuiltinSkill `json:"skills" yaml:"skills"`
 }
 
+// ChainStopped defines model for ChainStopped.
+type ChainStopped struct {
+	// CalledOff The hand-overs on their way the stop called off
+	CalledOff int64              `json:"called_off" yaml:"called_off"`
+	Chain     openapi_types.UUID `json:"chain" yaml:"chain"`
+
+	// Ended The runs the stop asked to stop; one at work stops at its next heartbeat, within 15 seconds
+	Ended []openapi_types.UUID `json:"ended" yaml:"ended"`
+
+	// PartWay A run of the chain could not be asked to stop; the chain is stopped, and the stop sent again asks the rest
+	PartWay bool `json:"part_way" yaml:"part_way"`
+
+	// Untold The chain is stopped, but its chat could not be told so; with part_way unset, a stop sent again has nothing left to stop (409) and tells it nothing
+	Untold bool `json:"untold" yaml:"untold"`
+}
+
 // Channel defines model for Channel.
 type Channel struct {
 	// AgentID The agent that answers it: its bot's, or a `custom` channel's
@@ -3073,8 +3278,9 @@ type Channel struct {
 	// `reply_mode` only when this is true; it is refused otherwise.
 	CanShowEvents bool `json:"can_show_events" yaml:"can_show_events"`
 
-	// CanTriggerWord Whether the channel can be called by a word, as a `whatsapp`
-	// channel can, so a client offers `trigger_word` only there.
+	// CanTriggerWord Whether the channel can be called by a word, as a `whatsapp` or
+	// `device` channel can, so a client offers `trigger_word` only
+	// there.
 	CanTriggerWord bool `json:"can_trigger_word" yaml:"can_trigger_word"`
 
 	// HookURL The full address to give the provider: the brain's public
@@ -3105,8 +3311,9 @@ type Channel struct {
 	// waiting. Nothing they wrote is stored.
 	NotifyStrangers bool `json:"notify_strangers" yaml:"notify_strangers"`
 
-	// Provider The adapter that parses this channel's webhooks, lower case and
-	// matched exactly: `custom`, `slack` or `telegram`.
+	// Provider The adapter that serves this channel, lower case and matched
+	// exactly: `custom`, `slack`, `telegram`, `whatsapp`, or `device`
+	// for the team's app, of which a team has one.
 	//
 	//
 	// Examples: custom
@@ -3214,6 +3421,9 @@ type ChannelSender struct {
 	// CreatedAt When they were approved
 	CreatedAt time.Time `json:"created_at" yaml:"created_at"`
 
+	// Email The user's email; null for one who has none, or who does not sign in
+	Email *string `json:"email,omitempty" yaml:"email,omitempty"`
+
 	// LastSpokeAt When the user last said something on this channel; null when they have not. A tap or a vote is no saying
 	LastSpokeAt *time.Time `json:"last_spoke_at,omitempty" yaml:"last_spoke_at,omitempty"`
 
@@ -3223,6 +3433,9 @@ type ChannelSender struct {
 	// Role The user's role in this team; empty once they have left it
 	Role      *string `json:"role,omitempty" yaml:"role,omitempty"`
 	SenderRef string  `json:"sender_ref" yaml:"sender_ref"`
+
+	// Subject The user's sign-in id; null for one who does not sign in
+	Subject *string `json:"subject,omitempty" yaml:"subject,omitempty"`
 
 	// UserID The user this sender speaks as
 	UserID openapi_types.UUID `json:"user_id" yaml:"user_id"`
@@ -3247,6 +3460,71 @@ type ChannelSharer struct {
 
 	// TriggerWord Its word; "" when it has none
 	TriggerWord string `json:"trigger_word" yaml:"trigger_word"`
+}
+
+// ChatPerson defines model for ChatPerson.
+type ChatPerson struct {
+	// AccountID The same in every chat one account is in, and not the account itself
+	AccountID openapi_types.UUID `json:"account_id" yaml:"account_id"`
+
+	// Bot Another company's bot, rather than a person
+	Bot       bool               `json:"bot" yaml:"bot"`
+	Channel   string             `json:"channel" yaml:"channel"`
+	ChannelID openapi_types.UUID `json:"channel_id" yaml:"channel_id"`
+
+	// Chat What the platform calls the chat, such as "#finance"; null until it is read, which is within a day of an agent working there
+	Chat   *string            `json:"chat,omitempty" yaml:"chat,omitempty"`
+	ChatID openapi_types.UUID `json:"chat_id" yaml:"chat_id"`
+
+	// LastWroteAt When they last wrote there, to the hour; null when they have not
+	LastWroteAt *time.Time `json:"last_wrote_at,omitempty" yaml:"last_wrote_at,omitempty"`
+
+	// Left They are no longer in the chat, so nothing more is written of them there
+	Left bool `json:"left" yaml:"left"`
+
+	// Name The name they go by in the chat, else their account's
+	Name string `json:"name" yaml:"name"`
+
+	// PersonID This person in this chat, which a memory about them names
+	PersonID openapi_types.UUID `json:"person_id" yaml:"person_id"`
+	Provider string             `json:"provider" yaml:"provider"`
+
+	// Title Their job title, as the platform says; empty for none
+	Title string `json:"title" yaml:"title"`
+
+	// UserID Who they were let in as; null for someone not let in
+	UserID *openapi_types.UUID `json:"user_id,omitempty" yaml:"user_id,omitempty"`
+}
+
+// ChatPersonPage defines model for ChatPersonPage.
+type ChatPersonPage struct {
+	Items []ChatPerson `json:"items" yaml:"items"`
+
+	// NextCursor Absent on the last page
+	NextCursor *string `json:"next_cursor,omitempty" yaml:"next_cursor,omitempty"`
+}
+
+// ClaimDeviceRequest defines model for ClaimDeviceRequest.
+type ClaimDeviceRequest struct {
+	AppVersion *string `json:"app_version,omitempty" yaml:"app_version,omitempty"`
+	Pass       string  `json:"pass" yaml:"pass"`
+
+	// Verifier The secret behind the challenge the device was linked with
+	Verifier string `json:"verifier" yaml:"verifier"`
+}
+
+// ClaimedDevice defines model for ClaimedDevice.
+type ClaimedDevice struct {
+	ID openapi_types.UUID `json:"id" yaml:"id"`
+
+	// Key Shown this once, and stored only as a hash
+	//
+	// Examples: oad_…
+	Key  string `json:"key" yaml:"key"`
+	Name string `json:"name" yaml:"name"`
+
+	// Team The team it is linked to, by name
+	Team string `json:"team" yaml:"team"`
 }
 
 // CreateChannelRequest defines model for CreateChannelRequest.
@@ -3319,6 +3597,11 @@ type CreateChannelRequest struct {
 	// Still only within `answers_in`. One word of at most 32 characters,
 	// with a letter or digit in it; only where `can_trigger_word`.
 	//
+	// In the team's app (`device`) it is the name people say. It calls the
+	// agent only among the first three words said (`Coder, …`). The bot with
+	// no word, of which there is one, goes by its agent's name, and hears
+	// what is for nobody else.
+	//
 	//
 	// Examples: @Fduv
 	TriggerWord *TriggerWord `json:"trigger_word,omitempty" yaml:"trigger_word,omitempty"`
@@ -3326,8 +3609,9 @@ type CreateChannelRequest struct {
 
 // CreateScheduleRequest defines model for CreateScheduleRequest.
 type CreateScheduleRequest struct {
-	// AgentID Absent is the team's hub.
-	AgentID *openapi_types.UUID `json:"agent_id,omitempty" yaml:"agent_id,omitempty"`
+	// AgentID The agent it runs. It must be able to answer in `target`: it
+	// speaks through its own bot, which must be there.
+	AgentID openapi_types.UUID `json:"agent_id" yaml:"agent_id"`
 
 	// Name Yours once; it is how you pick it later.
 	Name      string `json:"name" yaml:"name"`
@@ -3356,8 +3640,8 @@ type CreateTeamRequest struct {
 
 // CreateWatcherRequest defines model for CreateWatcherRequest.
 type CreateWatcherRequest struct {
-	// AgentID Absent is the hub.
-	AgentID *openapi_types.UUID `json:"agent_id,omitempty" yaml:"agent_id,omitempty"`
+	// AgentID The agent it runs. It must be able to answer in `target`, as a schedule's must.
+	AgentID openapi_types.UUID `json:"agent_id" yaml:"agent_id"`
 
 	// CooldownSeconds How long after a run a change is held rather than run; an hour unless given.
 	CooldownSeconds *int64 `json:"cooldown_seconds,omitempty" yaml:"cooldown_seconds,omitempty"`
@@ -3423,8 +3707,9 @@ type CreatedChannel struct {
 	// `reply_mode` only when this is true; it is refused otherwise.
 	CanShowEvents bool `json:"can_show_events" yaml:"can_show_events"`
 
-	// CanTriggerWord Whether the channel can be called by a word, as a `whatsapp`
-	// channel can, so a client offers `trigger_word` only there.
+	// CanTriggerWord Whether the channel can be called by a word, as a `whatsapp` or
+	// `device` channel can, so a client offers `trigger_word` only
+	// there.
 	CanTriggerWord bool `json:"can_trigger_word" yaml:"can_trigger_word"`
 
 	// Connected Whether the brain pointed the provider at this channel itself,
@@ -3462,8 +3747,9 @@ type CreatedChannel struct {
 	// waiting. Nothing they wrote is stored.
 	NotifyStrangers bool `json:"notify_strangers" yaml:"notify_strangers"`
 
-	// Provider The adapter that parses this channel's webhooks, lower case and
-	// matched exactly: `custom`, `slack` or `telegram`.
+	// Provider The adapter that serves this channel, lower case and matched
+	// exactly: `custom`, `slack`, `telegram`, `whatsapp`, or `device`
+	// for the team's app, of which a team has one.
 	//
 	//
 	// Examples: custom
@@ -3533,6 +3819,104 @@ type CreatedChannelReplyMode string
 // agent works alone, and a PUT replaces the whole agent.
 type Delegation string
 
+// Device defines model for Device.
+type Device struct {
+	// AppVersion What the app said it was when it was linked; may be empty
+	AppVersion string             `json:"app_version" yaml:"app_version"`
+	ID         openapi_types.UUID `json:"id" yaml:"id"`
+
+	// LastSeenAt When it last called, to the minute
+	LastSeenAt time.Time `json:"last_seen_at" yaml:"last_seen_at"`
+	LinkedAt   time.Time `json:"linked_at" yaml:"linked_at"`
+	Name       string    `json:"name" yaml:"name"`
+	Owner      struct {
+		Email string `json:"email" yaml:"email"`
+
+		// Name The name they go by, else their email
+		Name   string             `json:"name" yaml:"name"`
+		UserID openapi_types.UUID `json:"user_id" yaml:"user_id"`
+	} `json:"owner" yaml:"owner"`
+	Platform DevicePlatform `json:"platform" yaml:"platform"`
+
+	// SignedOutAt Null while it is linked
+	SignedOutAt time.Time `json:"signed_out_at" yaml:"signed_out_at"`
+
+	// SignedOutBy Who signed it out, by name. Null while it is linked, and when it
+	// was signed out because its owner left the team.
+	SignedOutBy string       `json:"signed_out_by" yaml:"signed_out_by"`
+	Status      DeviceStatus `json:"status" yaml:"status"`
+}
+
+// DeviceStatus defines model for Device.Status.
+type DeviceStatus string
+
+// DeviceBot defines model for DeviceBot.
+type DeviceBot struct {
+	// Agent The agent that answers
+	Agent string             `json:"agent" yaml:"agent"`
+	ID    openapi_types.UUID `json:"id" yaml:"id"`
+
+	// Word What people call it by; null is the one that goes by `agent`, and hears what is for nobody else
+	Word string `json:"word" yaml:"word"`
+}
+
+// DeviceChannel defines model for DeviceChannel.
+type DeviceChannel struct {
+	Bots []DeviceBot        `json:"bots" yaml:"bots"`
+	ID   openapi_types.UUID `json:"id" yaml:"id"`
+
+	// MayLink Whether the caller's role in the team lets them link a device to it
+	MayLink bool       `json:"may_link" yaml:"may_link"`
+	Name    string     `json:"name" yaml:"name"`
+	Team    DeviceTeam `json:"team" yaml:"team"`
+}
+
+// DeviceChannelPage defines model for DeviceChannelPage.
+type DeviceChannelPage struct {
+	Items []DeviceChannel `json:"items" yaml:"items"`
+
+	// NextCursor Never sent; it is one page
+	NextCursor *string `json:"next_cursor,omitempty" yaml:"next_cursor,omitempty"`
+}
+
+// DeviceDecisionRequest defines model for DeviceDecisionRequest.
+type DeviceDecisionRequest struct {
+	Approve bool `json:"approve" yaml:"approve"`
+
+	// Reason Told to the agent; cut to 1000 characters
+	Reason *string `json:"reason,omitempty" yaml:"reason,omitempty"`
+}
+
+// DevicePage defines model for DevicePage.
+type DevicePage struct {
+	Items []Device `json:"items" yaml:"items"`
+
+	// NextCursor Absent on the last page
+	NextCursor *string `json:"next_cursor,omitempty" yaml:"next_cursor,omitempty"`
+}
+
+// DevicePass defines model for DevicePass.
+type DevicePass struct {
+	ExpiresAt time.Time `json:"expires_at" yaml:"expires_at"`
+
+	// ID The device it links
+	ID openapi_types.UUID `json:"id" yaml:"id"`
+
+	// Pass Shown this once, and stored only as a hash
+	//
+	// Examples: oap_…
+	Pass string `json:"pass" yaml:"pass"`
+}
+
+// DevicePlatform defines model for DevicePlatform.
+type DevicePlatform string
+
+// DeviceTeam defines model for DeviceTeam.
+type DeviceTeam struct {
+	ID   openapi_types.UUID `json:"id" yaml:"id"`
+	Name string             `json:"name" yaml:"name"`
+}
+
 // EditMemoryRequest defines model for EditMemoryRequest.
 type EditMemoryRequest struct {
 	Always *bool   `json:"always,omitempty" yaml:"always,omitempty"`
@@ -3591,6 +3975,46 @@ type GraphNode struct {
 
 // GraphNodeLabel A Toolkit is an MCP server
 type GraphNodeLabel string
+
+// HandedOverBy defines model for HandedOverBy.
+type HandedOverBy struct {
+	Agent string `json:"agent" yaml:"agent"`
+
+	// RunID The run whose reply handed this one over; null once it was deleted
+	RunID *openapi_types.UUID `json:"run_id,omitempty" yaml:"run_id,omitempty"`
+}
+
+// Handover defines model for Handover.
+type Handover struct {
+	FromAgent string `json:"from_agent" yaml:"from_agent"`
+
+	// FromRunID The run whose reply handed the work over; null once it was deleted
+	FromRunID openapi_types.UUID `json:"from_run_id" yaml:"from_run_id"`
+
+	// Hop Its place in the chain, 1 to the limit; a refused one's is given back and may be taken again
+	Hop int32 `json:"hop" yaml:"hop"`
+
+	// ID The `handover_id` its `handed` event carries
+	ID     openapi_types.UUID `json:"id" yaml:"id"`
+	Reason string             `json:"reason" yaml:"reason"`
+
+	// RunID The run it started or joined
+	RunID openapi_types.UUID `json:"run_id" yaml:"run_id"`
+
+	// RunStatus How that run stands, as a run's `status` says it
+	RunStatus string `json:"run_status" yaml:"run_status"`
+
+	// State `pending` is on its way; `started` began a run; `steered` and
+	// `woken` joined a run the agent had at work, or parked, in the
+	// conversation; `refused` was not taken up, and `reason` says why.
+	State   HandoverState `json:"state" yaml:"state"`
+	ToAgent string        `json:"to_agent" yaml:"to_agent"`
+}
+
+// HandoverState `pending` is on its way; `started` began a run; `steered` and
+// `woken` joined a run the agent had at work, or parked, in the
+// conversation; `refused` was not taken up, and `reason` says why.
+type HandoverState string
 
 // HubRef defines model for HubRef.
 type HubRef struct {
@@ -4023,6 +4447,18 @@ type ImproverPassPage struct {
 	NextCursor *string `json:"next_cursor,omitempty" yaml:"next_cursor,omitempty"`
 }
 
+// LinkDeviceRequest defines model for LinkDeviceRequest.
+type LinkDeviceRequest struct {
+	// Challenge The SHA-256 of a secret the app keeps, in base64url with no padding
+	Challenge string `json:"challenge" yaml:"challenge"`
+
+	// Name The computer's name, as its owner knows it
+	//
+	// Examples: Sam's MacBook Pro
+	Name     string         `json:"name" yaml:"name"`
+	Platform DevicePlatform `json:"platform" yaml:"platform"`
+}
+
 // ListedAgent A row of the agents list: the summary, how the agent works with the
 // web and with other agents, and what it is granted, as counts. The
 // grants themselves are read from the agent.
@@ -4116,8 +4552,9 @@ type ListedChannel struct {
 	// `reply_mode` only when this is true; it is refused otherwise.
 	CanShowEvents bool `json:"can_show_events" yaml:"can_show_events"`
 
-	// CanTriggerWord Whether the channel can be called by a word, as a `whatsapp`
-	// channel can, so a client offers `trigger_word` only there.
+	// CanTriggerWord Whether the channel can be called by a word, as a `whatsapp` or
+	// `device` channel can, so a client offers `trigger_word` only
+	// there.
 	CanTriggerWord bool `json:"can_trigger_word" yaml:"can_trigger_word"`
 
 	// HookURL The full address to give the provider: the brain's public
@@ -4151,8 +4588,9 @@ type ListedChannel struct {
 	// waiting. Nothing they wrote is stored.
 	NotifyStrangers bool `json:"notify_strangers" yaml:"notify_strangers"`
 
-	// Provider The adapter that parses this channel's webhooks, lower case and
-	// matched exactly: `custom`, `slack` or `telegram`.
+	// Provider The adapter that serves this channel, lower case and matched
+	// exactly: `custom`, `slack`, `telegram`, `whatsapp`, or `device`
+	// for the team's app, of which a team has one.
 	//
 	//
 	// Examples: custom
@@ -4232,6 +4670,25 @@ type ListedSkill struct {
 
 // ListedSkillSource Where the directory came from; `builtin` is a skill the brain ships
 type ListedSkillSource string
+
+// LookAnswerRequest defines model for LookAnswerRequest.
+type LookAnswerRequest struct {
+	// Done What was done since the last look, a line for each step, each at most 2 KiB
+	Done *[]string `json:"done,omitempty" yaml:"done,omitempty"`
+
+	// Problem Why the steps stopped before the last of them, if they did, at most 2 KiB
+	Problem *string            `json:"problem,omitempty" yaml:"problem,omitempty"`
+	RunID   openapi_types.UUID `json:"run_id" yaml:"run_id"`
+
+	// Screen The window as it is now, as in `computer`; left out when there is none to show
+	Screen *string `json:"screen,omitempty" yaml:"screen,omitempty"`
+
+	// Still Why the answer is yet to come. It is sent alone, and left out with the answer.
+	Still *LookAnswerRequestStill `json:"still,omitempty" yaml:"still,omitempty"`
+}
+
+// LookAnswerRequestStill Why the answer is yet to come. It is sent alone, and left out with the answer.
+type LookAnswerRequestStill string
 
 // Loop defines model for Loop.
 type Loop struct {
@@ -4489,7 +4946,8 @@ type Member struct {
 	// Email Absent when the provider released none
 	Email *openapi_types.Email `json:"email,omitempty" yaml:"email,omitempty"`
 
-	// Name A channel user's name, who has no email
+	// Name What they go by: the name they chose, their sign-in's, or the one a
+	// channel user was let in with. Absent when there is none.
 	Name *string `json:"name,omitempty" yaml:"name,omitempty"`
 
 	// Role Examples: member
@@ -4519,6 +4977,9 @@ type Membership struct {
 
 // Memory defines model for Memory.
 type Memory struct {
+	// About Who a memory is about, and where. Only in a list of memories about
+	// people.
+	About   *MemoryAbout        `json:"about,omitempty" yaml:"about,omitempty"`
 	AgentID *openapi_types.UUID `json:"agent_id,omitempty" yaml:"agent_id,omitempty"`
 
 	// Always In every prompt of its owner's runs, rather than only found by search.
@@ -4531,6 +4992,9 @@ type Memory struct {
 	// Ended Past its valid_until.
 	Ended bool               `json:"ended" yaml:"ended"`
 	ID    openapi_types.UUID `json:"id" yaml:"id"`
+
+	// PersonID Who it is about, in one chat, for a memory about someone.
+	PersonID *openapi_types.UUID `json:"person_id,omitempty" yaml:"person_id,omitempty"`
 
 	// Replaces The memory this one replaced.
 	Replaces *openapi_types.UUID `json:"replaces,omitempty" yaml:"replaces,omitempty"`
@@ -4554,6 +5018,33 @@ type MemoryScope string
 
 // MemorySource defines model for Memory.Source.
 type MemorySource string
+
+// MemoryAbout Who a memory is about, and where. Only in a list of memories about
+// people.
+type MemoryAbout struct {
+	// Bot Another company's bot, rather than a person
+	Bot       bool               `json:"bot" yaml:"bot"`
+	Channel   string             `json:"channel" yaml:"channel"`
+	ChannelID openapi_types.UUID `json:"channel_id" yaml:"channel_id"`
+
+	// Chat What the platform calls the chat, such as "#finance"; null until it is read.
+	Chat   *string            `json:"chat,omitempty" yaml:"chat,omitempty"`
+	ChatID openapi_types.UUID `json:"chat_id" yaml:"chat_id"`
+
+	// LearnedBy The agent that asked to keep it; null for one written by hand.
+	LearnedBy *string `json:"learned_by,omitempty" yaml:"learned_by,omitempty"`
+
+	// LearnedIn The conversation it was said in.
+	LearnedIn *openapi_types.UUID `json:"learned_in,omitempty" yaml:"learned_in,omitempty"`
+
+	// Person The name they go by in the chat; empty for none.
+	Person   string `json:"person" yaml:"person"`
+	Provider string `json:"provider" yaml:"provider"`
+
+	// SaidBy Who said it to an agent, or wrote it by hand: their name, else
+	// their email; empty when neither is known.
+	SaidBy string `json:"said_by" yaml:"said_by"`
+}
 
 // MemoryPage defines model for MemoryPage.
 type MemoryPage struct {
@@ -4664,6 +5155,18 @@ type OutputSchema struct {
 	Strict *bool  `json:"strict,omitempty" yaml:"strict,omitempty"`
 }
 
+// OwnDevice defines model for OwnDevice.
+type OwnDevice struct {
+	// Bots Who answers, the one with no word first
+	Bots []DeviceBot        `json:"bots" yaml:"bots"`
+	ID   openapi_types.UUID `json:"id" yaml:"id"`
+	Name string             `json:"name" yaml:"name"`
+
+	// Person Whose it is, and as whom it speaks
+	Person string     `json:"person" yaml:"person"`
+	Team   DeviceTeam `json:"team" yaml:"team"`
+}
+
 // PairChannelRequest defines model for PairChannelRequest.
 type PairChannelRequest struct {
 	Method PairChannelRequestMethod `json:"method" yaml:"method"`
@@ -4719,21 +5222,35 @@ type Person struct {
 	// Accounts Who they are on each of the team's channels, by channel name
 	Accounts []PersonAccount `json:"accounts" yaml:"accounts"`
 
+	// Bot Another company's bot, rather than a person
+	Bot bool `json:"bot" yaml:"bot"`
+
 	// ChannelUser Whether a channel let them in, rather than their own sign-in
 	ChannelUser bool `json:"channel_user" yaml:"channel_user"`
 
 	// Email Null for one who has none, as people a channel let in mostly are
 	Email *string `json:"email,omitempty" yaml:"email,omitempty"`
 
-	// LastSpokeAt When they last said something on one of the team's channels, or on the `channel` asked about; null when they have not. A tap or a vote is no saying
+	// Known What agents know of someone, across the team's chats; null for one in no chat, or without `session:read_all` and `memory:read`.
+	Known *PersonKnown `json:"known,omitempty" yaml:"known,omitempty"`
+
+	// LastSpokeAt When they last said something on one of the team's channels, or on the `channel` asked about; null when they have not. A tap or a vote is no saying. To the hour for someone not let in
 	LastSpokeAt *time.Time `json:"last_spoke_at,omitempty" yaml:"last_spoke_at,omitempty"`
 
 	// Name The name they go by, else their email; empty when they have neither
 	Name string `json:"name" yaml:"name"`
 
-	// Role Their role in this team
-	Role   string             `json:"role" yaml:"role"`
-	UserID openapi_types.UUID `json:"user_id" yaml:"user_id"`
+	// PersonID One of their entries in the team's chats, which `/chats/people` and `/memories?about=` take; null for one in no chat
+	PersonID *openapi_types.UUID `json:"person_id,omitempty" yaml:"person_id,omitempty"`
+
+	// Role Their role in this team; null for someone not let in
+	Role *string `json:"role,omitempty" yaml:"role,omitempty"`
+
+	// Subject Their sign-in id, which tells apart two of one name; null for one who does not sign in
+	Subject *string `json:"subject,omitempty" yaml:"subject,omitempty"`
+
+	// UserID Null for someone in the team's chats who is not let in
+	UserID *openapi_types.UUID `json:"user_id,omitempty" yaml:"user_id,omitempty"`
 }
 
 // PersonAccount defines model for PersonAccount.
@@ -4742,8 +5259,17 @@ type PersonAccount struct {
 	ChannelName string             `json:"channel_name" yaml:"channel_name"`
 	Provider    string             `json:"provider" yaml:"provider"`
 
-	// SenderRef Who they are on the platform, such as a Slack user id or a phone number
-	SenderRef string `json:"sender_ref" yaml:"sender_ref"`
+	// SenderRef Null for someone not let in. Who they are on the platform, such as a Slack user id or a phone number
+	SenderRef *string `json:"sender_ref,omitempty" yaml:"sender_ref,omitempty"`
+}
+
+// PersonKnown What agents know of someone, across the team's chats; null for one in no chat, or without `session:read_all` and `memory:read`.
+type PersonKnown struct {
+	// Latest The newest of them; empty for none
+	Latest string `json:"latest" yaml:"latest"`
+
+	// Total How many lines hold today
+	Total int64 `json:"total" yaml:"total"`
 }
 
 // PersonPage defines model for PersonPage.
@@ -4866,7 +5392,10 @@ type Run struct {
 	Background bool `json:"background" yaml:"background"`
 
 	// Builder Whether the run is the team's builder, which proposes and writes nothing.
-	Builder   bool      `json:"builder" yaml:"builder"`
+	Builder bool `json:"builder" yaml:"builder"`
+
+	// Chain The chain of hand-overs the run is in, on a single run's read only; absent when it is in none.
+	Chain     *RunChain `json:"chain,omitempty" yaml:"chain,omitempty"`
 	CreatedAt time.Time `json:"created_at" yaml:"created_at"`
 
 	// Delegates The agents a top-level run handed work to directly, by name, each
@@ -4884,6 +5413,9 @@ type Run struct {
 	// Error Why it failed, null unless it did
 	Error      *string    `json:"error,omitempty" yaml:"error,omitempty"`
 	FinishedAt *time.Time `json:"finished_at,omitempty" yaml:"finished_at,omitempty"`
+
+	// HandedOverBy The run whose reply handed this one the work, on a single run's read only; absent when none did.
+	HandedOverBy *HandedOverBy `json:"handed_over_by,omitempty" yaml:"handed_over_by,omitempty"`
 
 	// Hub Whether the run was started for the team rather than for an
 	// agent. Its `agent` is the hub's name: the chosen agent's, or
@@ -4945,6 +5477,13 @@ type Run struct {
 	// Examples: 2000000
 	TokenBudget int64 `json:"token_budget" yaml:"token_budget"`
 
+	// Trigger The schedule or watcher that started the run, shown to whoever may
+	// read the run; absent for a run a person or an agent started, and
+	// for one whose fire or check was pruned (each schedule keeps its
+	// newest 200 fires, each watcher its newest 200 checks), and for a run
+	// one handed work to.
+	Trigger *RunTrigger `json:"trigger,omitempty" yaml:"trigger,omitempty"`
+
 	// WaitingFor What a `waiting` run waits for: a person's approval, the person's
 	// answer to a question, room in the sandbox, or its delegates
 	// working in the background. Null for a run that is not waiting.
@@ -4955,6 +5494,26 @@ type Run struct {
 // answer to a question, room in the sandbox, or its delegates
 // working in the background. Null for a run that is not waiting.
 type RunWaitingFor string
+
+// RunChain defines model for RunChain.
+type RunChain struct {
+	// Budget The chain's budget; a run handed over starts with what is left of it
+	Budget int64 `json:"budget" yaml:"budget"`
+
+	// Hop The run's place in the chain; 0 is the run it began with
+	Hop int32              `json:"hop" yaml:"hop"`
+	ID  openapi_types.UUID `json:"id" yaml:"id"`
+
+	// MaxHandovers The chain's most hand-overs, the team's limit when it began
+	MaxHandovers int32 `json:"max_handovers" yaml:"max_handovers"`
+
+	// Path The agents the chain went through, in order
+	Path []string `json:"path" yaml:"path"`
+
+	// Spent What the chain's runs have spent, counted as a run's budget counts
+	Spent     int64      `json:"spent" yaml:"spent"`
+	StoppedAt *time.Time `json:"stopped_at,omitempty" yaml:"stopped_at,omitempty"`
+}
 
 // RunCounts Top-level runs created in the last 24 hours, on the brain's clock, by
 // status. A delegate's run is part of its parent's and is not counted.
@@ -5066,6 +5625,18 @@ type RunRequest struct {
 // nothing, and carries on when that comes (`waiting_for` says which);
 // the other three are final.
 type RunStatus string
+
+// RunTrigger defines model for RunTrigger.
+type RunTrigger struct {
+	ID   openapi_types.UUID `json:"id" yaml:"id"`
+	Kind RunTriggerKind     `json:"kind" yaml:"kind"`
+
+	// Name The schedule's or watcher's name as it was when read.
+	Name string `json:"name" yaml:"name"`
+}
+
+// RunTriggerKind defines model for RunTrigger.Kind.
+type RunTriggerKind string
 
 // Said defines model for Said.
 type Said struct {
@@ -5228,6 +5799,35 @@ type SandboxTemplateBuild struct {
 // SandboxTemplateBuildStatus defines model for SandboxTemplateBuild.Status.
 type SandboxTemplateBuildStatus string
 
+// SayOnDeviceRequest defines model for SayOnDeviceRequest.
+type SayOnDeviceRequest struct {
+	// BotID Who it is for; left out, whoever the first words call
+	BotID *openapi_types.UUID `json:"bot_id,omitempty" yaml:"bot_id,omitempty"`
+
+	// Computer The computer something is said on, which the agent may work for it. Left out, it may not.
+	Computer *AllowedComputer `json:"computer,omitempty" yaml:"computer,omitempty"`
+
+	// Key Names what is said, so the same sent again is one message
+	Key string `json:"key" yaml:"key"`
+
+	// Notice Nobody says it: the app tells the agent of `bot_id`, which it has to
+	// give, something it could not know, as that a step was not done. It
+	// begins a run, or is read by the one at work, as other words are. It is
+	// no answer to a question or a request, and gives up nothing that waits
+	// for its person. In the chat it stands as their message, so its text
+	// says that it is not theirs.
+	Notice *bool `json:"notice,omitempty" yaml:"notice,omitempty"`
+
+	// Text At most 100 KiB
+	Text string `json:"text" yaml:"text"`
+
+	// With The bot it is said to, where it calls nobody. The app knows whose
+	// question stands on its screen as its person says something else.
+	// Without it that is the agent they are talking with. One that does not
+	// answer there any more is passed over.
+	With *openapi_types.UUID `json:"with,omitempty" yaml:"with,omitempty"`
+}
+
 // SayRequest Text, or a `choice` alone; one with neither, or with text beside a
 // choice, is refused with a 400.
 type SayRequest struct {
@@ -5286,22 +5886,42 @@ type SayUpload struct {
 
 // Schedule defines model for Schedule.
 type Schedule struct {
-	// AgentID The agent that answers. Absent with `hub` false is an agent since deleted, and the schedule is paused as `target_gone`.
-	AgentID   *openapi_types.UUID `json:"agent_id,omitempty" yaml:"agent_id,omitempty"`
-	CreatedAt time.Time           `json:"created_at" yaml:"created_at"`
+	// AgentID The agent it runs. Absent when it has none: its agent was deleted,
+	// or it is from before each named one. It pauses as `no_agent` when
+	// it is next due, if it has not already.
+	AgentID *openapi_types.UUID `json:"agent_id,omitempty" yaml:"agent_id,omitempty"`
+
+	// AgentName The name of the agent it runs. Absent with `agent_id`.
+	AgentName *string `json:"agent_name,omitempty" yaml:"agent_name,omitempty"`
+
+	// CanTakeOver True when `maker_cannot_resume` is and it can be handed on: one
+	// that answers in its maker's direct messages or their own thread is
+	// not. It is the same whoever asks. Taking it over needs
+	// `schedule:manage`, and, as it runs as the caller from then,
+	// `run:write`, and `channel:write` for one posting where a group
+	// reads it. Absent otherwise, and always in a list.
+	CanTakeOver *bool     `json:"can_take_over,omitempty" yaml:"can_take_over,omitempty"`
+	CreatedAt   time.Time `json:"created_at" yaml:"created_at"`
 
 	// CreatedBy Whom it runs as. Absent once they have left.
 	CreatedBy *openapi_types.UUID `json:"created_by,omitempty" yaml:"created_by,omitempty"`
 
-	// Hub Whether the team's hub answers, rather than an agent.
-	Hub         bool               `json:"hub" yaml:"hub"`
-	ID          openapi_types.UUID `json:"id" yaml:"id"`
-	LastFiredAt *time.Time         `json:"last_fired_at,omitempty" yaml:"last_fired_at,omitempty"`
+	// EarlierSessionID Its own conversation, while it still holds runs from before they ran
+	// in the chat it answers in (those were moved into the chat, unless one
+	// was at work or the chat was closed then); absent when there are none.
+	EarlierSessionID *openapi_types.UUID `json:"earlier_session_id,omitempty" yaml:"earlier_session_id,omitempty"`
+	ID               openapi_types.UUID  `json:"id" yaml:"id"`
+	LastFiredAt      *time.Time          `json:"last_fired_at,omitempty" yaml:"last_fired_at,omitempty"`
 
 	// LastOutcome What its newest fire did; see ScheduleFire.
-	LastOutcome *string    `json:"last_outcome,omitempty" yaml:"last_outcome,omitempty"`
-	Name        string     `json:"name" yaml:"name"`
-	NextFireAt  *time.Time `json:"next_fire_at,omitempty" yaml:"next_fire_at,omitempty"`
+	LastOutcome *string `json:"last_outcome,omitempty" yaml:"last_outcome,omitempty"`
+
+	// MakerCannotResume True when it is paused and its maker left, or may no longer start
+	// runs or post where it answers, whatever paused it. Absent
+	// otherwise, and always in a list.
+	MakerCannotResume *bool      `json:"maker_cannot_resume,omitempty" yaml:"maker_cannot_resume,omitempty"`
+	Name              string     `json:"name" yaml:"name"`
+	NextFireAt        *time.Time `json:"next_fire_at,omitempty" yaml:"next_fire_at,omitempty"`
 
 	// Objective What to do each time it runs.
 	Objective string `json:"objective" yaml:"objective"`
@@ -5309,11 +5929,13 @@ type Schedule struct {
 	// PausedReason Why it is paused. `failing` is five failed runs, or fires that
 	// could not be tried, in a row; `maker_cannot_run` is its maker no
 	// longer allowed to start runs, or, for one posting where a group
-	// reads it, to write to channels; `target_gone` is its agent
-	// deleted, until another or the hub is chosen.
+	// reads it, to write to channels; `no_agent` is no agent to run,
+	// until one is chosen.
 	PausedReason *SchedulePausedReason `json:"paused_reason,omitempty" yaml:"paused_reason,omitempty"`
 
-	// SessionID The conversation its runs answer in.
+	// SessionID The conversation its runs run in: the chat it answers in, so a
+	// person's reply to what it posts is in the same conversation, or
+	// its own (on the dashboard, or at a Slack channel's top level).
 	SessionID openapi_types.UUID `json:"session_id" yaml:"session_id"`
 
 	// Status `proposed` waits for its maker to confirm what an agent proposed;
@@ -5345,8 +5967,8 @@ type Schedule struct {
 // SchedulePausedReason Why it is paused. `failing` is five failed runs, or fires that
 // could not be tried, in a row; `maker_cannot_run` is its maker no
 // longer allowed to start runs, or, for one posting where a group
-// reads it, to write to channels; `target_gone` is its agent
-// deleted, until another or the hub is chosen.
+// reads it, to write to channels; `no_agent` is no agent to run,
+// until one is chosen.
 type SchedulePausedReason string
 
 // ScheduleStatus `proposed` waits for its maker to confirm what an agent proposed;
@@ -5413,8 +6035,11 @@ type SchedulePlace struct {
 	Label string `json:"label" yaml:"label"`
 
 	// Reason Why it cannot be picked: posting at a channel's top level, or in a
-	// group's chat, takes `channel:write`; or the app is not in the
-	// channel.
+	// group's chat, takes `channel:write`; the app is not in the
+	// channel; or the agent has no bot on this
+	// channel, its bot is not known to be in this chat, which a message
+	// naming it there makes known, or these direct messages are with
+	// another bot.
 	Reason *SchedulePlaceReason `json:"reason,omitempty" yaml:"reason,omitempty"`
 
 	// Target A place as `listScheduleTargets` lists it, in its `target`, sent back
@@ -5428,8 +6053,11 @@ type SchedulePlace struct {
 type SchedulePlaceKind string
 
 // SchedulePlaceReason Why it cannot be picked: posting at a channel's top level, or in a
-// group's chat, takes `channel:write`; or the app is not in the
-// channel.
+// group's chat, takes `channel:write`; the app is not in the
+// channel; or the agent has no bot on this
+// channel, its bot is not known to be in this chat, which a message
+// naming it there makes known, or these direct messages are with
+// another bot.
 type SchedulePlaceReason string
 
 // SchedulePlacePage defines model for SchedulePlacePage.
@@ -5667,10 +6295,11 @@ type Session struct {
 	// its own service calls an episode.
 	ProviderRef *string `json:"provider_ref,omitempty" yaml:"provider_ref,omitempty"`
 
-	// ScheduleID The schedule whose own conversation this is. Each schedule runs in
-	// its own conversation, and answers there unless it was told to answer
-	// in a chat or channel. Absent on every other conversation, including a
-	// chat or channel a schedule answers in.
+	// ScheduleID The schedule whose own conversation this is: where it runs on the
+	// dashboard or at a Slack channel's top level, and where its runs
+	// from before it ran in its chat stay. A schedule answering in a chat
+	// runs in that chat's conversation, which names no schedule (a run
+	// there says what started it in its `trigger`).
 	ScheduleID *openapi_types.UUID `json:"schedule_id,omitempty" yaml:"schedule_id,omitempty"`
 	StartedAt  time.Time           `json:"started_at" yaml:"started_at"`
 
@@ -5699,6 +6328,44 @@ type Session struct {
 // team's, a `direct` is one person's.
 type SessionKind string
 
+// SessionChain defines model for SessionChain.
+type SessionChain struct {
+	// AtWork A run of the chain is still going, or a hand-over is still on its way
+	AtWork bool  `json:"at_work" yaml:"at_work"`
+	Budget int64 `json:"budget" yaml:"budget"`
+
+	// CalledOff The hand-overs on their way its stop called off
+	CalledOff int64 `json:"called_off" yaml:"called_off"`
+
+	// Handovers Oldest first
+	Handovers []Handover         `json:"handovers" yaml:"handovers"`
+	ID        openapi_types.UUID `json:"id" yaml:"id"`
+
+	// MaxHandovers The chain's most hand-overs, the team's limit when it began
+	MaxHandovers int32 `json:"max_handovers" yaml:"max_handovers"`
+
+	// Path The agents the chain went through, in order
+	Path []string `json:"path" yaml:"path"`
+
+	// RunID The chain's newest run, which a stop names it by; null once its runs were deleted
+	RunID openapi_types.UUID `json:"run_id" yaml:"run_id"`
+
+	// Spent What the chain's runs have spent, counted as a run's budget counts
+	Spent int64 `json:"spent" yaml:"spent"`
+
+	// Stoppable Whether a person has anything left to stop; false for a chain at work whose runs were all asked to stop already, which is winding down
+	Stoppable bool      `json:"stoppable" yaml:"stoppable"`
+	StoppedAt time.Time `json:"stopped_at" yaml:"stopped_at"`
+
+	// StoppedBy The person who stopped it, by user id; null when not stopped, or not known
+	StoppedBy openapi_types.UUID `json:"stopped_by" yaml:"stopped_by"`
+}
+
+// SessionChainPage defines model for SessionChainPage.
+type SessionChainPage struct {
+	Items []SessionChain `json:"items" yaml:"items"`
+}
+
 // SessionFeedback defines model for SessionFeedback.
 type SessionFeedback struct {
 	Items []struct {
@@ -5723,6 +6390,14 @@ type SessionPage struct {
 
 // SessionStatus defines model for SessionStatus.
 type SessionStatus string
+
+// SignedOutDevice defines model for SignedOutDevice.
+type SignedOutDevice struct {
+	SignedOutAt time.Time `json:"signed_out_at" yaml:"signed_out_at"`
+
+	// SignedOutBy Who did it, by name; absent when its person left the team
+	SignedOutBy *string `json:"signed_out_by,omitempty" yaml:"signed_out_by,omitempty"`
+}
 
 // Skill defines model for Skill.
 type Skill struct {
@@ -5852,6 +6527,11 @@ type SkillUpload struct {
 	Files []openapi_types.File `json:"files" yaml:"files"`
 }
 
+// StopOnDeviceRequest defines model for StopOnDeviceRequest.
+type StopOnDeviceRequest struct {
+	RunID openapi_types.UUID `json:"run_id" yaml:"run_id"`
+}
+
 // Team defines model for Team.
 type Team struct {
 	// DeletedAt When the team was deleted. Absent for a live team. Only a super
@@ -5958,6 +6638,9 @@ type TeamSettings struct {
 	// compaction_tokens_max. 50,000 until saved.
 	CompactionTokensMin int32 `json:"compaction_tokens_min" yaml:"compaction_tokens_min"`
 
+	// Handovers Whether the team's agents may hand work to each other in a conversation: an agent's reply naming another in hand_to, which then takes it up there, caught up. Off, every such name is only a mention. On until set.
+	Handovers *bool `json:"handovers,omitempty" yaml:"handovers,omitempty"`
+
 	// Hub The agent that answers a run started for the team rather than
 	// for an agent. Null for the built-in orchestrator, which it is
 	// again when the chosen agent is deleted.
@@ -6025,6 +6708,9 @@ type TeamSettings struct {
 	// JudgeModel The model that judges and digests runs; null means the team's model.
 	JudgeModel *ModelRef `json:"judge_model,omitempty" yaml:"judge_model,omitempty"`
 
+	// MaxHandovers How many hand-overs one chain takes, a chain being what is handed on from one person's message. Past it a tag is a mention, and the chat is told why. A chain keeps the limit it began with. 5 until set.
+	MaxHandovers *int32 `json:"max_handovers,omitempty" yaml:"max_handovers,omitempty"`
+
 	// Memory Whether the team's agents remember: memories written by hand go
 	// into their prompts. Off, memories are kept but none is used, and
 	// none may be added or changed; a person may still delete their own.
@@ -6070,6 +6756,9 @@ type TeamSettingsRequest struct {
 	// cannot reset it. Must not be above compaction_tokens_max once the
 	// stored values fill in what is left out.
 	CompactionTokensMin *int32 `json:"compaction_tokens_min,omitempty" yaml:"compaction_tokens_min,omitempty"`
+
+	// Handovers Left out, the stored value stays.
+	Handovers *bool `json:"handovers,omitempty" yaml:"handovers,omitempty"`
 
 	// Hub The name of an agent in this team, ignoring case. Null or absent
 	// for the built-in orchestrator.
@@ -6130,6 +6819,9 @@ type TeamSettingsRequest struct {
 	// JudgeModel Left out, the stored judge model stays; null clears it, so runs are
 	// judged on the team's model.
 	JudgeModel *ModelRef `json:"judge_model,omitempty" yaml:"judge_model,omitempty"`
+
+	// MaxHandovers Left out, the stored value stays.
+	MaxHandovers *int32 `json:"max_handovers,omitempty" yaml:"max_handovers,omitempty"`
 
 	// Memory Left out, the stored value stays.
 	Memory *bool `json:"memory,omitempty" yaml:"memory,omitempty"`
@@ -6192,6 +6884,11 @@ type ToolNote struct {
 // answered in that chat, from their number; their others are not kept.
 // Still only within `answers_in`. One word of at most 32 characters,
 // with a letter or digit in it; only where `can_trigger_word`.
+//
+// In the team's app (`device`) it is the name people say. It calls the
+// agent only among the first three words said (`Coder, …`). The bot with
+// no word, of which there is one, goes by its agent's name, and hears
+// what is for nobody else.
 //
 // Examples: @Fduv
 type TriggerWord = string
@@ -6278,12 +6975,10 @@ type UpdateMemberRequest struct {
 
 // UpdateScheduleRequest Changes only what it names.
 type UpdateScheduleRequest struct {
-	AgentID *openapi_types.UUID `json:"agent_id,omitempty" yaml:"agent_id,omitempty"`
-
-	// Hub Answer by the team's hub again. Not with `agent_id`.
-	Hub       *bool   `json:"hub,omitempty" yaml:"hub,omitempty"`
-	Name      *string `json:"name,omitempty" yaml:"name,omitempty"`
-	Objective *string `json:"objective,omitempty" yaml:"objective,omitempty"`
+	// AgentID Refused when its bot cannot answer where this one does, which never moves.
+	AgentID   *openapi_types.UUID `json:"agent_id,omitempty" yaml:"agent_id,omitempty"`
+	Name      *string             `json:"name,omitempty" yaml:"name,omitempty"`
+	Objective *string             `json:"objective,omitempty" yaml:"objective,omitempty"`
 
 	// Status Pause, or resume, it.
 	Status   *UpdateScheduleRequestStatus `json:"status,omitempty" yaml:"status,omitempty"`
@@ -6298,20 +6993,30 @@ type UpdateScheduleRequestStatus string
 
 // UpdateWatcherRequest defines model for UpdateWatcherRequest.
 type UpdateWatcherRequest struct {
+	// AgentID Refused when its bot cannot answer where this one does, which never moves.
 	AgentID         *openapi_types.UUID `json:"agent_id,omitempty" yaml:"agent_id,omitempty"`
 	CooldownSeconds *int64              `json:"cooldown_seconds,omitempty" yaml:"cooldown_seconds,omitempty"`
 	EverySeconds    *int64              `json:"every_seconds,omitempty" yaml:"every_seconds,omitempty"`
-
-	// Hub Back to the hub.
-	Hub       *bool   `json:"hub,omitempty" yaml:"hub,omitempty"`
-	Name      *string `json:"name,omitempty" yaml:"name,omitempty"`
-	Objective *string `json:"objective,omitempty" yaml:"objective,omitempty"`
+	Name            *string             `json:"name,omitempty" yaml:"name,omitempty"`
+	Objective       *string             `json:"objective,omitempty" yaml:"objective,omitempty"`
 
 	// Selector An empty string clears it.
 	Selector *string `json:"selector,omitempty" yaml:"selector,omitempty"`
 
 	// Status `active` or `paused`.
 	Status *string `json:"status,omitempty" yaml:"status,omitempty"`
+}
+
+// UpdateWhoamiRequest defines model for UpdateWhoamiRequest.
+type UpdateWhoamiRequest struct {
+	// Name Your name, or null to go back to the one your sign-in gives.
+	// Clearing a name you chose, with a token that leaves the sign-in's
+	// out, leaves you none until you use one that has it. When you chose
+	// none, null changes nothing.
+	//
+	//
+	// Examples: Priya Nair
+	Name *string `json:"name" yaml:"name"`
 }
 
 // User defines model for User.
@@ -6328,6 +7033,9 @@ type User struct {
 	//
 	// Examples: https://auth.example.com/application/o/openarity/
 	Issuer string `json:"issuer" yaml:"issuer"`
+
+	// Name What they go by; absent for one who has no name
+	Name *string `json:"name,omitempty" yaml:"name,omitempty"`
 
 	// Subject The identifier at their provider
 	//
@@ -6359,26 +7067,45 @@ type WaitingChange struct {
 
 // Watcher defines model for Watcher.
 type Watcher struct {
-	AgentID         *openapi_types.UUID `json:"agent_id,omitempty" yaml:"agent_id,omitempty"`
+	// AgentID The agent it runs; absent when it has none, as a schedule's.
+	AgentID *openapi_types.UUID `json:"agent_id,omitempty" yaml:"agent_id,omitempty"`
+
+	// AgentName The name of the agent it runs. Absent with `agent_id`.
+	AgentName *string `json:"agent_name,omitempty" yaml:"agent_name,omitempty"`
+
+	// CanTakeOver True when `maker_cannot_resume` is and it can be handed on: one
+	// that answers in its maker's direct messages or their own thread is
+	// not. It is the same whoever asks. Taking it over needs
+	// `schedule:manage`, and, as it runs as the caller from then,
+	// `run:write`, and `channel:write` for one posting where a group
+	// reads it. Absent otherwise, and always in a list.
+	CanTakeOver     *bool               `json:"can_take_over,omitempty" yaml:"can_take_over,omitempty"`
 	CooldownSeconds int32               `json:"cooldown_seconds" yaml:"cooldown_seconds"`
 	CreatedAt       time.Time           `json:"created_at" yaml:"created_at"`
 	CreatedBy       *openapi_types.UUID `json:"created_by,omitempty" yaml:"created_by,omitempty"`
-	EverySeconds    *int32              `json:"every_seconds,omitempty" yaml:"every_seconds,omitempty"`
+
+	// EarlierSessionID Its own conversation, as a schedule's `earlier_session_id`.
+	EarlierSessionID *openapi_types.UUID `json:"earlier_session_id,omitempty" yaml:"earlier_session_id,omitempty"`
+	EverySeconds     *int32              `json:"every_seconds,omitempty" yaml:"every_seconds,omitempty"`
 
 	// HookURL A webhook watcher's URL, on the webhook listener's public
 	// address; absent when the brain has none.
 	HookURL     *string            `json:"hook_url,omitempty" yaml:"hook_url,omitempty"`
-	Hub         bool               `json:"hub" yaml:"hub"`
 	ID          openapi_types.UUID `json:"id" yaml:"id"`
 	LastCheckAt *time.Time         `json:"last_check_at,omitempty" yaml:"last_check_at,omitempty"`
 	LastOutcome *string            `json:"last_outcome,omitempty" yaml:"last_outcome,omitempty"`
 	LastRunAt   *time.Time         `json:"last_run_at,omitempty" yaml:"last_run_at,omitempty"`
-	Name        string             `json:"name" yaml:"name"`
-	NextCheckAt *time.Time         `json:"next_check_at,omitempty" yaml:"next_check_at,omitempty"`
-	Objective   string             `json:"objective" yaml:"objective"`
+
+	// MakerCannotResume True when it is paused and its maker left, or may no longer start
+	// runs or post where it answers, whatever paused it. Absent
+	// otherwise, and always in a list.
+	MakerCannotResume *bool      `json:"maker_cannot_resume,omitempty" yaml:"maker_cannot_resume,omitempty"`
+	Name              string     `json:"name" yaml:"name"`
+	NextCheckAt       *time.Time `json:"next_check_at,omitempty" yaml:"next_check_at,omitempty"`
+	Objective         string     `json:"objective" yaml:"objective"`
 
 	// PausedReason Why it is paused: one of `by_person`, `failing`,
-	// `maker_cannot_run`, `maker_gone` or `target_gone`, as for a
+	// `maker_cannot_run`, `maker_gone` or `no_agent`, as for a
 	// schedule. `failing` is five failed runs in a row, or what
 	// it looks at failing for a day.
 	PausedReason *string `json:"paused_reason,omitempty" yaml:"paused_reason,omitempty"`
@@ -6389,7 +7116,9 @@ type Watcher struct {
 	Secret *string `json:"secret,omitempty" yaml:"secret,omitempty"`
 
 	// Selector The CSS selector whose text a web_page watcher compares; absent is the page's whole text.
-	Selector  *string            `json:"selector,omitempty" yaml:"selector,omitempty"`
+	Selector *string `json:"selector,omitempty" yaml:"selector,omitempty"`
+
+	// SessionID The conversation its runs run in, as a schedule's `session_id`.
 	SessionID openapi_types.UUID `json:"session_id" yaml:"session_id"`
 
 	// Source One of `web_page`, `feed` or `webhook`.
@@ -6471,6 +7200,14 @@ type Whoami struct {
 	// Kind How the caller authenticated
 	Kind WhoamiKind `json:"kind" yaml:"kind"`
 
+	// Name What agents and teams call you: the name you chose, else the one
+	// your sign-in gives. Absent when there is neither, and an agent may
+	// then read "someone".
+	Name *string `json:"name,omitempty" yaml:"name,omitempty"`
+
+	// NameChosen Whether you set the name yourself, rather than your sign-in
+	NameChosen bool `json:"name_chosen" yaml:"name_chosen"`
+
 	// Subject The caller's stable identifier at that issuer. This is what
 	// OPENARITY_SUPER_ADMINS matches on.
 	Subject string `json:"subject" yaml:"subject"`
@@ -6537,6 +7274,27 @@ type TeamID = openapi_types.UUID
 
 // WatcherID defines model for WatcherID.
 type WatcherID = openapi_types.UUID
+
+// NotLinked defines model for NotLinked.
+type NotLinked = SignedOutDevice
+
+// AnswerApprovalOnDeviceParams defines parameters for AnswerApprovalOnDevice.
+type AnswerApprovalOnDeviceParams struct {
+	// After Resume after this sequence number, when Last-Event-ID is not sent.
+	After *int64 `form:"after,omitempty" json:"after,omitempty" yaml:"after,omitempty"`
+}
+
+// StreamDeviceEventsParams defines parameters for StreamDeviceEvents.
+type StreamDeviceEventsParams struct {
+	// After Resume after this sequence number, when Last-Event-ID is not sent.
+	After *int64 `form:"after,omitempty" json:"after,omitempty" yaml:"after,omitempty"`
+}
+
+// SayOnDeviceParams defines parameters for SayOnDevice.
+type SayOnDeviceParams struct {
+	// After Begin after this sequence number, when Last-Event-ID is not sent.
+	After *int64 `form:"after,omitempty" json:"after,omitempty" yaml:"after,omitempty"`
+}
 
 // McpOAuthCallbackParams defines parameters for McpOAuthCallback.
 type McpOAuthCallbackParams struct {
@@ -6630,6 +7388,30 @@ type ListBotsParams struct {
 	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty" yaml:"cursor,omitempty"`
 }
 
+// ListDevicesParams defines parameters for ListDevices.
+type ListDevicesParams struct {
+	// Q Only the rows whose name contains this, ignoring case. It is taken
+	// literally, so `%` and `_` are characters, not wildcards. Spaces around
+	// it are dropped, and an empty one lists everything. A cursor from a
+	// search goes on within the same search.
+	Q *Query `form:"q,omitempty" json:"q,omitempty" yaml:"q,omitempty"`
+
+	// Status Only devices in this state. Repeat it for either.
+	Status *[]ListDevicesParamsStatus `form:"status,omitempty" json:"status,omitempty" yaml:"status,omitempty"`
+
+	// Limit Rows per page. A value above the maximum is clamped rather than
+	// refused; zero, a negative and anything unparseable are 400.
+	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty" yaml:"limit,omitempty"`
+
+	// Cursor An opaque position, taken verbatim from the `next_cursor` of the
+	// previous page. It is not constructible by a client, and one that has
+	// been altered is a 400 rather than a silent restart.
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty" yaml:"cursor,omitempty"`
+}
+
+// ListDevicesParamsStatus defines parameters for ListDevices.
+type ListDevicesParamsStatus string
+
 // RemoveChannelSenderParams defines parameters for RemoveChannelSender.
 type RemoveChannelSenderParams struct {
 	// Ref The provider-side sender id, exactly as it was recorded
@@ -6662,6 +7444,30 @@ type ListPendingSendersParams struct {
 
 // ListChannelSessionsParams defines parameters for ListChannelSessions.
 type ListChannelSessionsParams struct {
+	// Limit Rows per page. A value above the maximum is clamped rather than
+	// refused; zero, a negative and anything unparseable are 400.
+	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty" yaml:"limit,omitempty"`
+
+	// Cursor An opaque position, taken verbatim from the `next_cursor` of the
+	// previous page. It is not constructible by a client, and one that has
+	// been altered is a 400 rather than a silent restart.
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty" yaml:"cursor,omitempty"`
+}
+
+// ListChatPeopleParams defines parameters for ListChatPeople.
+type ListChatPeopleParams struct {
+	// Q Only the rows whose name contains this, ignoring case. It is taken
+	// literally, so `%` and `_` are characters, not wildcards. Spaces around
+	// it are dropped, and an empty one lists everything. A cursor from a
+	// search goes on within the same search.
+	Q *Query `form:"q,omitempty" json:"q,omitempty" yaml:"q,omitempty"`
+
+	// Person Only this person, by the `person_id` of any of their entries
+	Person *openapi_types.UUID `form:"person,omitempty" json:"person,omitempty" yaml:"person,omitempty"`
+
+	// Name Only those called exactly this, in any case
+	Name *string `form:"name,omitempty" json:"name,omitempty" yaml:"name,omitempty"`
+
 	// Limit Rows per page. A value above the maximum is clamped rather than
 	// refused; zero, a negative and anything unparseable are 400.
 	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty" yaml:"limit,omitempty"`
@@ -6746,6 +7552,9 @@ type SetMCPServerTrustHintsJSONBody struct {
 
 // ListMyMemoriesParams defines parameters for ListMyMemories.
 type ListMyMemoriesParams struct {
+	// Scope Your own memory (`user`, the default), or what is known of you in the team's chats (`about`).
+	Scope *ListMyMemoriesParamsScope `form:"scope,omitempty" json:"scope,omitempty" yaml:"scope,omitempty"`
+
 	// Limit Rows per page. A value above the maximum is clamped rather than
 	// refused; zero, a negative and anything unparseable are 400.
 	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty" yaml:"limit,omitempty"`
@@ -6761,6 +7570,9 @@ type ListMyMemoriesParams struct {
 	// search goes on within the same search.
 	Q *Query `form:"q,omitempty" json:"q,omitempty" yaml:"q,omitempty"`
 }
+
+// ListMyMemoriesParamsScope defines parameters for ListMyMemories.
+type ListMyMemoriesParamsScope string
 
 // ListTeamMembersParams defines parameters for ListTeamMembers.
 type ListTeamMembersParams struct {
@@ -6791,13 +7603,17 @@ type ListMemoriesParams struct {
 	// search goes on within the same search.
 	Q *Query `form:"q,omitempty" json:"q,omitempty" yaml:"q,omitempty"`
 
-	// Scope team, agent or conversation; inferred from `agent` or `session` when left out.
+	// Scope team, agent, conversation or about; inferred from `agent`, `session` or `about` when left out.
 	Scope *ListMemoriesParamsScope `form:"scope,omitempty" json:"scope,omitempty" yaml:"scope,omitempty"`
 	Agent *openapi_types.UUID      `form:"agent,omitempty" json:"agent,omitempty" yaml:"agent,omitempty"`
 
 	// Session The group conversation.
 	Session *openapi_types.UUID `form:"session,omitempty" json:"session,omitempty" yaml:"session,omitempty"`
-	Status  *[]MemoryStatus     `form:"status,omitempty" json:"status,omitempty" yaml:"status,omitempty"`
+
+	// About Someone in one of the team's chats: a `person_id`, from
+	// `/chats/people` or a memory about them. Not with `agent` or `session`.
+	About  *openapi_types.UUID `form:"about,omitempty" json:"about,omitempty" yaml:"about,omitempty"`
+	Status *[]MemoryStatus     `form:"status,omitempty" json:"status,omitempty" yaml:"status,omitempty"`
 }
 
 // ListMemoriesParamsScope defines parameters for ListMemories.
@@ -6814,7 +7630,7 @@ type ListTeamPeopleParams struct {
 	// Channel Only the people with an account on this channel
 	Channel *openapi_types.UUID `form:"channel,omitempty" json:"channel,omitempty" yaml:"channel,omitempty"`
 
-	// Kind Only those who sign in of their own (`signin`), or only those a channel let in (`channel`)
+	// Kind Only those who sign in of their own (`signin`), only those a channel let in (`channel`), or only other companies' bots, let in or not (`bot`)
 	Kind *ListTeamPeopleParamsKind `form:"kind,omitempty" json:"kind,omitempty" yaml:"kind,omitempty"`
 
 	// Limit Rows per page. A value above the maximum is clamped rather than
@@ -6872,6 +7688,17 @@ type ListTeamRunsParams struct {
 	Builder *bool `form:"builder,omitempty" json:"builder,omitempty" yaml:"builder,omitempty"`
 }
 
+// CancelRunParams defines parameters for CancelRun.
+type CancelRunParams struct {
+	// Chain Stop the run's whole chain of hand-overs, not the run alone
+	Chain *bool `form:"chain,omitempty" json:"chain,omitempty" yaml:"chain,omitempty"`
+}
+
+// CancelRun202JSONResponseBody defines parameters for CancelRun.
+type CancelRun202JSONResponseBody struct {
+	union json.RawMessage
+}
+
 // StreamRunEventsParams defines parameters for StreamRunEvents.
 type StreamRunEventsParams struct {
 	// After Resume after this sequence number, for a client that cannot set a header.
@@ -6883,6 +7710,9 @@ type StreamRunEventsParams struct {
 
 // ListScheduleTargetsParams defines parameters for ListScheduleTargets.
 type ListScheduleTargetsParams struct {
+	// AgentID The agent that is to answer. Not one of this team is a 400.
+	AgentID openapi_types.UUID `form:"agent_id" json:"agent_id" yaml:"agent_id"`
+
 	// Q Only the places whose label, detail or channel name holds this,
 	// ignoring case. At most 200 bytes.
 	Q    *string                        `form:"q,omitempty" json:"q,omitempty" yaml:"q,omitempty"`
@@ -7085,6 +7915,21 @@ type ListUsersParams struct {
 	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty" yaml:"cursor,omitempty"`
 }
 
+// AnswerApprovalOnDeviceJSONRequestBody defines body for AnswerApprovalOnDevice for application/json ContentType.
+type AnswerApprovalOnDeviceJSONRequestBody = DeviceDecisionRequest
+
+// ClaimDeviceJSONRequestBody defines body for ClaimDevice for application/json ContentType.
+type ClaimDeviceJSONRequestBody = ClaimDeviceRequest
+
+// AnswerLookOnDeviceJSONRequestBody defines body for AnswerLookOnDevice for application/json ContentType.
+type AnswerLookOnDeviceJSONRequestBody = LookAnswerRequest
+
+// SayOnDeviceJSONRequestBody defines body for SayOnDevice for application/json ContentType.
+type SayOnDeviceJSONRequestBody = SayOnDeviceRequest
+
+// StopRunOnDeviceJSONRequestBody defines body for StopRunOnDevice for application/json ContentType.
+type StopRunOnDeviceJSONRequestBody = StopOnDeviceRequest
+
 // CreateTeamJSONRequestBody defines body for CreateTeam for application/json ContentType.
 type CreateTeamJSONRequestBody = CreateTeamRequest
 
@@ -7120,6 +7965,9 @@ type AddBotJSONRequestBody = AddBotRequest
 
 // UpdateBotJSONRequestBody defines body for UpdateBot for application/json ContentType.
 type UpdateBotJSONRequestBody = UpdateBotRequest
+
+// LinkDeviceJSONRequestBody defines body for LinkDevice for application/json ContentType.
+type LinkDeviceJSONRequestBody = LinkDeviceRequest
 
 // PairChannelJSONRequestBody defines body for PairChannel for application/json ContentType.
 type PairChannelJSONRequestBody = PairChannelRequest
@@ -7220,6 +8068,71 @@ type CreateWatcherJSONRequestBody = CreateWatcherRequest
 // UpdateWatcherJSONRequestBody defines body for UpdateWatcher for application/json ContentType.
 type UpdateWatcherJSONRequestBody = UpdateWatcherRequest
 
+// UpdateWhoamiJSONRequestBody defines body for UpdateWhoami for application/json ContentType.
+type UpdateWhoamiJSONRequestBody = UpdateWhoamiRequest
+
+// AsRun returns the union data inside the CancelRun202JSONResponseBody as a Run
+func (t CancelRun202JSONResponseBody) AsRun() (Run, error) {
+	var body Run
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromRun overwrites any union data inside the CancelRun202JSONResponseBody as the provided Run
+func (t *CancelRun202JSONResponseBody) FromRun(v Run) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeRun performs a merge with any union data inside the CancelRun202JSONResponseBody, using the provided Run
+func (t *CancelRun202JSONResponseBody) MergeRun(v Run) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsChainStopped returns the union data inside the CancelRun202JSONResponseBody as a ChainStopped
+func (t CancelRun202JSONResponseBody) AsChainStopped() (ChainStopped, error) {
+	var body ChainStopped
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromChainStopped overwrites any union data inside the CancelRun202JSONResponseBody as the provided ChainStopped
+func (t *CancelRun202JSONResponseBody) FromChainStopped(v ChainStopped) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeChainStopped performs a merge with any union data inside the CancelRun202JSONResponseBody, using the provided ChainStopped
+func (t *CancelRun202JSONResponseBody) MergeChainStopped(v ChainStopped) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+func (t CancelRun202JSONResponseBody) MarshalJSON() ([]byte, error) {
+	b, err := t.union.MarshalJSON()
+	return b, err
+}
+
+func (t *CancelRun202JSONResponseBody) UnmarshalJSON(b []byte) error {
+	err := t.union.UnmarshalJSON(b)
+	return err
+}
+
 // RequestEditorFn is the function signature for the RequestEditor callback function
 type RequestEditorFn func(ctx context.Context, req *http.Request) error
 
@@ -7308,6 +8221,401 @@ type ClientInterface interface {
 	// Corresponds with GET /auth/config (the `GetAuthConfig` operationId).
 	GetAuthConfig(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// SignOutOwnDevice Sign the device that asks out
+	//
+	// As `signOutDevice` does, by its owner.
+	//
+	// Corresponds with DELETE /device (the `SignOutOwnDevice` operationId).
+	SignOutOwnDevice(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetOwnDevice The device that asks, and whom it may call
+	//
+	// Corresponds with GET /device (the `GetOwnDevice` operationId).
+	GetOwnDevice(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// AnswerApprovalOnDeviceWithBody Answer what an agent asks the device's person
+	//
+	// Only a request made of them, in their own chat on the app, and only
+	// while their role lets them approve their own (`approval:self`).
+	// Anything else waits for an approver on the dashboard. A yes is for
+	// the one call asked about.
+	//
+	// The answer is a stream as `sayOnDevice`'s, of what the run does next.
+	// It opens with a `custom` event named `decided`: `approval_id` and
+	// `approved`. It ends at once when the run still waits, for another
+	// request or a question. What comes of an answer to an agent at work in
+	// the background is told by the one it works for, whose run this
+	// follows. Where that one waits for the person itself the stream ends
+	// at once too, and the rest is on `streamDeviceEvents`.
+	//
+	// The same answer again is the one that was given: a client that lost
+	// its connection sends it again with the last event it saw, as
+	// `Last-Event-ID` or `after`, and gets the rest. With neither the
+	// stream starts with the next event, and what came before is not told.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /device/approvals/{approvalID} (the `AnswerApprovalOnDevice` operationId).
+	AnswerApprovalOnDeviceWithBody(ctx context.Context, approvalID ApprovalID, params *AnswerApprovalOnDeviceParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// AnswerApprovalOnDevice Answer what an agent asks the device's person
+	//
+	// Only a request made of them, in their own chat on the app, and only
+	// while their role lets them approve their own (`approval:self`).
+	// Anything else waits for an approver on the dashboard. A yes is for
+	// the one call asked about.
+	//
+	// The answer is a stream as `sayOnDevice`'s, of what the run does next.
+	// It opens with a `custom` event named `decided`: `approval_id` and
+	// `approved`. It ends at once when the run still waits, for another
+	// request or a question. What comes of an answer to an agent at work in
+	// the background is told by the one it works for, whose run this
+	// follows. Where that one waits for the person itself the stream ends
+	// at once too, and the rest is on `streamDeviceEvents`.
+	//
+	// The same answer again is the one that was given: a client that lost
+	// its connection sends it again with the last event it saw, as
+	// `Last-Event-ID` or `after`, and gets the rest. With neither the
+	// stream starts with the next event, and what came before is not told.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /device/approvals/{approvalID} (the `AnswerApprovalOnDevice` operationId).
+	AnswerApprovalOnDevice(ctx context.Context, approvalID ApprovalID, params *AnswerApprovalOnDeviceParams, body AnswerApprovalOnDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ClaimDeviceWithBody Take a linked device's key
+	//
+	// For the app, with the pass its person's browser handed it and the
+	// secret behind the challenge the device was linked with. It answers
+	// with the device's own **key**, shown this once: the only thing the
+	// `/device` routes take, and good for nothing else. Every refusal is
+	// the same, whichever part was wrong or late.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /device/claim (the `ClaimDevice` operationId).
+	ClaimDeviceWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ClaimDevice Take a linked device's key
+	//
+	// For the app, with the pass its person's browser handed it and the
+	// secret behind the challenge the device was linked with. It answers
+	// with the device's own **key**, shown this once: the only thing the
+	// `/device` routes take, and good for nothing else. Every refusal is
+	// the same, whichever part was wrong or late.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /device/claim (the `ClaimDevice` operationId).
+	ClaimDevice(ctx context.Context, body ClaimDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// StreamDeviceEvents Follow the device's person's chat
+	//
+	// A stream as `streamSessionEvents`' of the chat they have on the app,
+	// for what comes with nothing asked from here: a schedule's answer, one
+	// that comes late, or what they say on another device. It is read every
+	// 5 seconds, and ends when the device is signed out.
+	//
+	// A client sends the last event it saw as `Last-Event-ID`, or `after`,
+	// and gets everything since. With neither it starts with the next event,
+	// rather than from the beginning. The first event is `at_work`, though
+	// nobody may be, and bears the number the stream begins after, 0 where
+	// nothing was said in the chat yet: what a client goes on from that
+	// loses it before anything else comes.
+	//
+	// Corresponds with GET /device/events (the `StreamDeviceEvents` operationId).
+	StreamDeviceEvents(ctx context.Context, params *StreamDeviceEventsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// AnswerLookOnDeviceWithBody Tell an agent what became of its steps, and show it the window
+	//
+	// Answers a look (`sayOnDevice`) of a run at work on this computer: what
+	// was done since the last one, why the steps stopped if they did, and the
+	// window as it is now. The agent is told that nothing came after 30
+	// seconds without a word. So while its steps go on the app says
+	// `still: working` before that, as often as it takes, and `still: asking`
+	// when its person is asked something there first, which gives them 5
+	// minutes. What ends a look that never ends is the run's own time.
+	//
+	// A look is answered once. The same answer sent again after a lost
+	// connection is taken for given while the run is at work. A 404 is final:
+	// the run is over, or waits for something else. An answer that comes too
+	// late for its look is read with the run's next. The window is kept until
+	// the run ends, and is then deleted; what was done stays with the run, and
+	// so does what the agent wrote about the window itself.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /device/looks/{look} (the `AnswerLookOnDevice` operationId).
+	AnswerLookOnDeviceWithBody(ctx context.Context, look string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// AnswerLookOnDevice Tell an agent what became of its steps, and show it the window
+	//
+	// Answers a look (`sayOnDevice`) of a run at work on this computer: what
+	// was done since the last one, why the steps stopped if they did, and the
+	// window as it is now. The agent is told that nothing came after 30
+	// seconds without a word. So while its steps go on the app says
+	// `still: working` before that, as often as it takes, and `still: asking`
+	// when its person is asked something there first, which gives them 5
+	// minutes. What ends a look that never ends is the run's own time.
+	//
+	// A look is answered once. The same answer sent again after a lost
+	// connection is taken for given while the run is at work. A 404 is final:
+	// the run is over, or waits for something else. An answer that comes too
+	// late for its look is read with the run's next. The window is kept until
+	// the run ends, and is then deleted; what was done stays with the run, and
+	// so does what the agent wrote about the window itself.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /device/looks/{look} (the `AnswerLookOnDevice` operationId).
+	AnswerLookOnDevice(ctx context.Context, look string, body AnswerLookOnDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SayOnDeviceWithBody Say something, and read the answer as it is written
+	//
+	// Says `text` in the device's person's own chat, which all their
+	// devices share, and follows it. It is for `bot_id`, or, left out,
+	// for each agent whose word is among the first three words said
+	// ("Coder, …", "Hey Coder, …"); the one with no word goes by its own
+	// name. What calls nobody is for the agent they are talking with (the
+	// one they last said something to, or that last asked them something or
+	// answered, in the last five minutes), else for one whose question
+	// waits for them, else for the one with no word. An agent at work on
+	// something for them reads it there (`steered`). A name and "stop",
+	// and nothing else, is for what that agent is at work on: the chain of
+	// hand-overs it is in stops, and a run of its own reads the word. With
+	// nothing of its own at work it is for the chain at work in the chat,
+	// and with none it begins nothing, also where an agent that has finished
+	// wrote a question at its end.
+	//
+	// The answer is a server-sent event stream in the catalog of
+	// `streamSessionEvents`. It begins after the last event the app saw, as
+	// `Last-Event-ID` or `after`, also where that is before the words. An
+	// app that hears the chat on more streams than one begins each where it
+	// is, and takes an event of the chat when its number is higher than all
+	// before: so it gets each once, and in order. What a stream says of
+	// itself (`delivered`, `decided`, `at_work` and `over`) is none of them,
+	// and bears the number of what came before it. With neither, the stream
+	// begins with what follows the message.
+	//
+	// It opens with a `custom` event named `delivered`, which bears the
+	// number the stream begins after. Its `value` is the message's
+	// `message_id` and, in `to`, for each agent asked: `bot_id`, `agent`,
+	// and `run_id`, or `unanswered`, why nothing answers. A run at work
+	// already has `steered`, and `answers` too where the words answer what
+	// it asked. Those it has been given, while its `message_consumed` says
+	// when it reads any others. Words said again under their `key` come with no
+	// `run_id`. The stream ends once each of them has
+	// finished, with any agent it handed the work to, or waits for a person:
+	// for a request to be answered, or a question. Words that answer such a
+	// question are followed as the run that asked goes on. Its last event is
+	// then a `custom` one named `over`. A stream that ends without it broke
+	// off, and there may be more. It ends at once when the device is signed
+	// out.
+	//
+	// An agent that works for another in the background asks for a yes in
+	// its own time, in a `custom` event named `approval_prompted`, while the
+	// other goes on. The stream ends when such waits are all that is left,
+	// and the person was asked about each. A call made beside one that waits
+	// may end later: what came of it is told with what follows the answer.
+	//
+	// A stream may begin in the middle of a run, whose first event said
+	// whose it is. So where any run was at work, `custom` named `at_work`
+	// comes next, on each of the device's streams: its `value` holds
+	// `runs`, each with its `run_id`, its `agent` and, for one that does a
+	// part for another, that one's `parent_run_id`. What such a part says
+	// in `text_message_chunk` and `run_finished` is for the run it is done
+	// for, not for the person.
+	//
+	// `key` names what is said. A client that lost the stream says the same
+	// again under the same key, with the last event it saw: the message is
+	// stored once and started once, and the rest follows. A "stop" said
+	// again is for what was at work when it was first said, and not for what
+	// began since.
+	//
+	// With `computer` the agent may work the computer the words are said on.
+	// The app says so with each thing said, once its person allows it there.
+	// It holds for the run that the words begin, and for whoever that hands
+	// its work to. A run at work keeps the computer its first words were said
+	// on, and is told when later ones come from another, or with no leave.
+	// The app takes the leave back at any moment by doing no more steps, and
+	// says so as the `problem` of the next look.
+	//
+	// The agent then writes steps between its words, and a `custom` event
+	// named `device` brings each as its line ends, in order with the words:
+	// `device_id`, the one computer it is for, and `do`, the step.
+	//
+	// | `do` | What it does |
+	// | --- | --- |
+	// | `press 12`, `press "Reply"` | presses an item, by its number or its name |
+	// | `open 12` | opens an item, such as a mail in a list |
+	// | `type 14 "text"`, `type "Message" "text"` | puts text in a field, in place of what is there |
+	// | `add 14 "text"` | adds text at the end of what is there |
+	// | `enter 14` | presses Return in a field |
+	// | `menu "View > Zoom In"` | takes a command of the app's menus |
+	// | `key "cmd+f"` | presses keys |
+	// | `scroll down`, `scroll up` | scrolls the window |
+	// | `open "Safari"` | opens an app, or goes to it |
+	// | `web "https://example.com"` | opens a web address |
+	//
+	// A number is an item's in the newest window shown to that run. Text is
+	// quoted as in JSON.
+	//
+	// **The brain checks none of these.** An agent wrote them, after reading
+	// what others wrote, so any may be nonsense or worse. The app asks its
+	// person, on that computer, before a step that may send, delete, pay,
+	// share, install or run something, whatever its verb: `press`, `open`,
+	// `enter`, `key` and `menu` can each do that. It asks before `web` opens
+	// an address, or `type` and `enter` look something up, with words in it
+	// that are not the person's own, as those would go out with it. Where it
+	// cannot tell, it asks. A yes is for the one step asked about.
+	//
+	// With `look` in place of `do` the agent waits to be told what became
+	// of the steps before it: `answerLookOnDevice`, by this name. `call` is
+	// the tool call that made it. Every device of the person gets these
+	// events, and each does only its own. Two runs may work one computer: the
+	// app does the steps of each in their order, by the window that run was
+	// shown. Each is done once: a client that follows an answer again passes
+	// over those it did, by the events' numbers.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /device/say (the `SayOnDevice` operationId).
+	SayOnDeviceWithBody(ctx context.Context, params *SayOnDeviceParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SayOnDevice Say something, and read the answer as it is written
+	//
+	// Says `text` in the device's person's own chat, which all their
+	// devices share, and follows it. It is for `bot_id`, or, left out,
+	// for each agent whose word is among the first three words said
+	// ("Coder, …", "Hey Coder, …"); the one with no word goes by its own
+	// name. What calls nobody is for the agent they are talking with (the
+	// one they last said something to, or that last asked them something or
+	// answered, in the last five minutes), else for one whose question
+	// waits for them, else for the one with no word. An agent at work on
+	// something for them reads it there (`steered`). A name and "stop",
+	// and nothing else, is for what that agent is at work on: the chain of
+	// hand-overs it is in stops, and a run of its own reads the word. With
+	// nothing of its own at work it is for the chain at work in the chat,
+	// and with none it begins nothing, also where an agent that has finished
+	// wrote a question at its end.
+	//
+	// The answer is a server-sent event stream in the catalog of
+	// `streamSessionEvents`. It begins after the last event the app saw, as
+	// `Last-Event-ID` or `after`, also where that is before the words. An
+	// app that hears the chat on more streams than one begins each where it
+	// is, and takes an event of the chat when its number is higher than all
+	// before: so it gets each once, and in order. What a stream says of
+	// itself (`delivered`, `decided`, `at_work` and `over`) is none of them,
+	// and bears the number of what came before it. With neither, the stream
+	// begins with what follows the message.
+	//
+	// It opens with a `custom` event named `delivered`, which bears the
+	// number the stream begins after. Its `value` is the message's
+	// `message_id` and, in `to`, for each agent asked: `bot_id`, `agent`,
+	// and `run_id`, or `unanswered`, why nothing answers. A run at work
+	// already has `steered`, and `answers` too where the words answer what
+	// it asked. Those it has been given, while its `message_consumed` says
+	// when it reads any others. Words said again under their `key` come with no
+	// `run_id`. The stream ends once each of them has
+	// finished, with any agent it handed the work to, or waits for a person:
+	// for a request to be answered, or a question. Words that answer such a
+	// question are followed as the run that asked goes on. Its last event is
+	// then a `custom` one named `over`. A stream that ends without it broke
+	// off, and there may be more. It ends at once when the device is signed
+	// out.
+	//
+	// An agent that works for another in the background asks for a yes in
+	// its own time, in a `custom` event named `approval_prompted`, while the
+	// other goes on. The stream ends when such waits are all that is left,
+	// and the person was asked about each. A call made beside one that waits
+	// may end later: what came of it is told with what follows the answer.
+	//
+	// A stream may begin in the middle of a run, whose first event said
+	// whose it is. So where any run was at work, `custom` named `at_work`
+	// comes next, on each of the device's streams: its `value` holds
+	// `runs`, each with its `run_id`, its `agent` and, for one that does a
+	// part for another, that one's `parent_run_id`. What such a part says
+	// in `text_message_chunk` and `run_finished` is for the run it is done
+	// for, not for the person.
+	//
+	// `key` names what is said. A client that lost the stream says the same
+	// again under the same key, with the last event it saw: the message is
+	// stored once and started once, and the rest follows. A "stop" said
+	// again is for what was at work when it was first said, and not for what
+	// began since.
+	//
+	// With `computer` the agent may work the computer the words are said on.
+	// The app says so with each thing said, once its person allows it there.
+	// It holds for the run that the words begin, and for whoever that hands
+	// its work to. A run at work keeps the computer its first words were said
+	// on, and is told when later ones come from another, or with no leave.
+	// The app takes the leave back at any moment by doing no more steps, and
+	// says so as the `problem` of the next look.
+	//
+	// The agent then writes steps between its words, and a `custom` event
+	// named `device` brings each as its line ends, in order with the words:
+	// `device_id`, the one computer it is for, and `do`, the step.
+	//
+	// | `do` | What it does |
+	// | --- | --- |
+	// | `press 12`, `press "Reply"` | presses an item, by its number or its name |
+	// | `open 12` | opens an item, such as a mail in a list |
+	// | `type 14 "text"`, `type "Message" "text"` | puts text in a field, in place of what is there |
+	// | `add 14 "text"` | adds text at the end of what is there |
+	// | `enter 14` | presses Return in a field |
+	// | `menu "View > Zoom In"` | takes a command of the app's menus |
+	// | `key "cmd+f"` | presses keys |
+	// | `scroll down`, `scroll up` | scrolls the window |
+	// | `open "Safari"` | opens an app, or goes to it |
+	// | `web "https://example.com"` | opens a web address |
+	//
+	// A number is an item's in the newest window shown to that run. Text is
+	// quoted as in JSON.
+	//
+	// **The brain checks none of these.** An agent wrote them, after reading
+	// what others wrote, so any may be nonsense or worse. The app asks its
+	// person, on that computer, before a step that may send, delete, pay,
+	// share, install or run something, whatever its verb: `press`, `open`,
+	// `enter`, `key` and `menu` can each do that. It asks before `web` opens
+	// an address, or `type` and `enter` look something up, with words in it
+	// that are not the person's own, as those would go out with it. Where it
+	// cannot tell, it asks. A yes is for the one step asked about.
+	//
+	// With `look` in place of `do` the agent waits to be told what became
+	// of the steps before it: `answerLookOnDevice`, by this name. `call` is
+	// the tool call that made it. Every device of the person gets these
+	// events, and each does only its own. Two runs may work one computer: the
+	// app does the steps of each in their order, by the window that run was
+	// shown. Each is done once: a client that follows an answer again passes
+	// over those it did, by the events' numbers.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /device/say (the `SayOnDevice` operationId).
+	SayOnDevice(ctx context.Context, params *SayOnDeviceParams, body SayOnDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// StopRunOnDeviceWithBody Stop a run in the device's person's chat
+	//
+	// Whichever of their devices began it. A queued or waiting run is over
+	// at once; one at work is asked to stop, and ends in about a second, or
+	// within 15 where a schedule or a watcher began it.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /device/stop (the `StopRunOnDevice` operationId).
+	StopRunOnDeviceWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// StopRunOnDevice Stop a run in the device's person's chat
+	//
+	// Whichever of their devices began it. A queued or waiting run is over
+	// at once; one at work is asked to stop, and ends in about a second, or
+	// within 15 where a schedule or a watcher began it.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /device/stop (the `StopRunOnDevice` operationId).
+	StopRunOnDevice(ctx context.Context, body StopRunOnDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// GetHealth Liveness
 	//
 	// Answers as long as the process is running. It never touches the
@@ -7315,6 +8623,15 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /healthz (the `GetHealth` operationId).
 	GetHealth(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListMyDeviceChannels The app channels of the caller's teams
+	//
+	// Which of the caller's teams have the app, and whom they may call on
+	// each, for the page that links a device. A team has one, so it is one
+	// page. A team without it is not listed.
+	//
+	// Corresponds with GET /me/device-channels (the `ListMyDeviceChannels` operationId).
+	ListMyDeviceChannels(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// McpOAuthCallback Where an MCP server's sign-in comes back
 	//
@@ -8024,6 +9341,63 @@ type ClientInterface interface {
 	// Corresponds with PATCH /teams/{id}/channels/{channelID}/bots/{botID} (the `UpdateBot` operationId).
 	UpdateBot(ctx context.Context, id TeamID, channelID openapi_types.UUID, botID openapi_types.UUID, body UpdateBotJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// ListDevices List the devices linked to the team's app channel
+	//
+	// Linked or signed out, the newest first. A caller with
+	// `channel:write` in this team sees everyone's; anyone else sees their
+	// own. A device that was never claimed is not listed.
+	//
+	// `q` matches the device's name, or its owner's name or email,
+	// anywhere in either, in any case. A cursor is only meaningful with the
+	// filters it was issued under.
+	//
+	// Corresponds with GET /teams/{id}/channels/{channelID}/devices (the `ListDevices` operationId).
+	ListDevices(ctx context.Context, id TeamID, channelID ChannelID, params *ListDevicesParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// LinkDeviceWithBody Link the computer the caller is at
+	//
+	// Requires `run:write` in this team: a linked device talks to its
+	// agents as its owner. It makes a device that waits, and answers with
+	// its **pass**, shown this once. The pass is good once and for a
+	// minute, and only for whoever holds the secret behind `challenge`
+	// (`POST /device/claim`), so it can go through a browser. A second call
+	// makes a new pass, and the first is dead.
+	//
+	// The dashboard's page for this calls it with what the app sent there,
+	// and hands the pass to the app on the same computer.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /teams/{id}/channels/{channelID}/devices (the `LinkDevice` operationId).
+	LinkDeviceWithBody(ctx context.Context, id TeamID, channelID ChannelID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// LinkDevice Link the computer the caller is at
+	//
+	// Requires `run:write` in this team: a linked device talks to its
+	// agents as its owner. It makes a device that waits, and answers with
+	// its **pass**, shown this once. The pass is good once and for a
+	// minute, and only for whoever holds the secret behind `challenge`
+	// (`POST /device/claim`), so it can go through a browser. A second call
+	// makes a new pass, and the first is dead.
+	//
+	// The dashboard's page for this calls it with what the app sent there,
+	// and hands the pass to the app on the same computer.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /teams/{id}/channels/{channelID}/devices (the `LinkDevice` operationId).
+	LinkDevice(ctx context.Context, id TeamID, channelID ChannelID, body LinkDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SignOutDevice Sign a device out
+	//
+	// Its owner may, and whoever has `channel:write` in this team; to
+	// anyone else it is not there. Its key opens nothing from its next call
+	// on, an answer it is reading ends there, and what was begun on it is
+	// asked to stop. The device can be told when and by whom.
+	//
+	// Corresponds with DELETE /teams/{id}/channels/{channelID}/devices/{deviceID} (the `SignOutDevice` operationId).
+	SignOutDevice(ctx context.Context, id TeamID, channelID ChannelID, deviceID openapi_types.UUID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// GetChannelPairing What linking the channel's number shows
 	//
 	// Requires `channel:write` in this team, not `channel:read`: the QR or
@@ -8143,6 +9517,14 @@ type ClientInterface interface {
 	// member or an approver, never as an admin, and may not take an admin's
 	// binding. Otherwise 403.
 	//
+	// Letting an account in as yourself takes `session:read_all` too, unless
+	// it is yours already: what agents know of it is then yours to read and
+	// delete (`/teams/{id}/me/memories?scope=about`), and nobody but you says
+	// the account is yours. Otherwise 403. Letting it in as anyone else does
+	// not, unless it carries someone's conversations over (below): who
+	// approves is trusted to say whose it is, and that user may then read and
+	// delete what is known of it.
+	//
 	// A `sender_ref` that was never pending is accepted: an admin who
 	// already knows a provider id may link it before its owner has spoken.
 	//
@@ -8199,6 +9581,14 @@ type ClientInterface interface {
 	// that is somebody else: an approver may let a stranger speak as a
 	// member or an approver, never as an admin, and may not take an admin's
 	// binding. Otherwise 403.
+	//
+	// Letting an account in as yourself takes `session:read_all` too, unless
+	// it is yours already: what agents know of it is then yours to read and
+	// delete (`/teams/{id}/me/memories?scope=about`), and nobody but you says
+	// the account is yours. Otherwise 403. Letting it in as anyone else does
+	// not, unless it carries someone's conversations over (below): who
+	// approves is trusted to say whose it is, and that user may then read and
+	// delete what is known of it.
 	//
 	// A `sender_ref` that was never pending is accepted: an admin who
 	// already knows a provider id may link it before its owner has spoken.
@@ -8275,6 +9665,26 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /teams/{id}/channels/{channelID}/sessions (the `ListChannelSessions` operationId).
 	ListChannelSessions(ctx context.Context, id TeamID, channelID ChannelID, params *ListChannelSessionsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListChatPeople List who is in the team's chats
+	//
+	// Requires `session:read_all` in this team: which chats there are, and
+	// who is in them, is what their conversations say. Everyone known to be,
+	// or to have been, in a Slack channel or group message, a Telegram group
+	// or a WhatsApp group an agent works in, let in or not, other bots
+	// included and the channel's own left out. By name, one entry for each
+	// chat someone is in.
+	//
+	// `q` matches the name anywhere in it, in any case, and `name` the whole
+	// of it. `person` keeps one person: the account that `person_id` is, in each chat of its channel,
+	// and the other accounts let in as the same user.
+	//
+	// A `person_id` is what a memory about someone takes, and is in one chat.
+	// No account is given, as on WhatsApp it can be a phone number:
+	// `account_id` tells two people of one name apart.
+	//
+	// Corresponds with GET /teams/{id}/chats/people (the `ListChatPeople` operationId).
+	ListChatPeople(ctx context.Context, id TeamID, params *ListChatPeopleParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetTeamGraph The team's graph
 	//
@@ -8655,7 +10065,9 @@ type ClientInterface interface {
 
 	// ForgetMyMemories Forget everything the team's agents remember about you
 	//
-	// Deletes every one of the caller's memories in the team. Nothing is kept.
+	// Deletes every one of the caller's own memories in the team. Nothing is
+	// kept. What is known of them in chats is not one of these: it is
+	// deleted a line at a time.
 	//
 	// Corresponds with DELETE /teams/{id}/me/memories (the `ForgetMyMemories` operationId).
 	ForgetMyMemories(ctx context.Context, id TeamID, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -8664,6 +10076,11 @@ type ClientInterface interface {
 	//
 	// Any member. Only the caller's own: nobody else reads them, an admin
 	// included. They are used only in runs for the caller alone.
+	//
+	// `scope=about` lists instead what agents know of the caller in the
+	// team's chats, on every account let in as them. It takes no other
+	// permission, and tells nothing of anyone else but who said each line.
+	// Each carries `about`, with `learned_in` null.
 	//
 	// Corresponds with GET /teams/{id}/me/memories (the `ListMyMemories` operationId).
 	ListMyMemories(ctx context.Context, id TeamID, params *ListMyMemoriesParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -8688,7 +10105,13 @@ type ClientInterface interface {
 
 	// DeleteMyMemory Delete a memory about yourself
 	//
-	// Another person's memory is not found. Nothing is kept.
+	// One of your own memories, or a line agents know of you in one of the
+	// team's chats, with every other version of it and what agents asked to
+	// be kept that became it. It takes no permission but being in the team.
+	// Another person's is not found, nor is a line that has been changed or
+	// dropped since. No version of it is kept. What an agent asked to be
+	// kept and was refused is deleted 30 days after, and one still being
+	// sorted may keep the same thing again.
 	//
 	// Corresponds with DELETE /teams/{id}/me/memories/{memoryID} (the `DeleteMyMemory` operationId).
 	DeleteMyMemory(ctx context.Context, id TeamID, memoryID openapi_types.UUID, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -8794,7 +10217,14 @@ type ClientInterface interface {
 	// Requires `memory:read` in this team. The team's memories, or an
 	// agent's (`agent`), or a group conversation's (`session`), which also
 	// requires `session:read_all`. Newest first; active only unless
-	// `status` asks for others. A person's own memory is never listed
+	// `status` asks for others.
+	//
+	// `scope=about` is what agents learned of people and other bots in the
+	// team's chats, everyone's; `about` narrows it to one person, in every
+	// chat they are in. Each carries `about`: who, where, and who said
+	// it. It requires `session:read_all`, as it says what was said there.
+	//
+	// A person's own memory is never listed
 	// here, for anyone: it is under `/me/memories`.
 	//
 	// Corresponds with GET /teams/{id}/memories (the `ListMemories` operationId).
@@ -8803,7 +10233,11 @@ type ClientInterface interface {
 	// AddMemoryWithBody Add a memory
 	//
 	// Every scope requires `memory:write`; an agent's also `agent:write`,
-	// and a group conversation's also `session:read_all`. The text is at most the
+	// and a group conversation's, or one about someone in a chat, also
+	// `session:read_all`. One about someone is used in that chat alone, is
+	// never `always`, and at most 20 of 200 characters are kept of one person
+	// there; what a person writes, no agent changes. Nothing is written of
+	// someone who left the chat. The text is at most the
 	// team's `memory_max_chars`, and any control or invisible character
 	// refuses it. Marked `always`, it goes in every prompt of its owner's
 	// runs, within the team's `memory_always_bytes`.
@@ -8816,7 +10250,11 @@ type ClientInterface interface {
 	// AddMemory Add a memory
 	//
 	// Every scope requires `memory:write`; an agent's also `agent:write`,
-	// and a group conversation's also `session:read_all`. The text is at most the
+	// and a group conversation's, or one about someone in a chat, also
+	// `session:read_all`. One about someone is used in that chat alone, is
+	// never `always`, and at most 20 of 200 characters are kept of one person
+	// there; what a person writes, no agent changes. Nothing is written of
+	// someone who left the chat. The text is at most the
 	// team's `memory_max_chars`, and any control or invisible character
 	// refuses it. Marked `always`, it goes in every prompt of its owner's
 	// runs, within the team's `memory_always_bytes`.
@@ -8835,7 +10273,7 @@ type ClientInterface interface {
 
 	// GetMemory Read a memory
 	//
-	// Requires `memory:read`, and `session:read_all` for a conversation's. A person's own is not found here.
+	// Requires `memory:read`, and `session:read_all` for a conversation's or one about someone. A person's own is not found here.
 	//
 	// Corresponds with GET /teams/{id}/memories/{memoryID} (the `GetMemory` operationId).
 	GetMemory(ctx context.Context, id TeamID, memoryID openapi_types.UUID, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -8892,7 +10330,16 @@ type ClientInterface interface {
 	// `channel` keeps those with an account on that channel, one of this
 	// team's (404 otherwise); `last_spoke_at` is then when each last spoke
 	// on that channel, and `accounts` still lists all of theirs. `kind` is
-	// `signin` or `channel`.
+	// `signin`, `channel` or `bot`.
+	//
+	// With `session:read_all` too, whoever else is in the team's chats is
+	// listed, once for each account: not let in, so with no `user_id` and no
+	// `role`, and with `sender_ref` null, as it can be the phone number of
+	// someone who never wrote. Each entry then has `person_id`, `bot` and
+	// `known`, what agents know of them, which takes `memory:read` as well.
+	// Without `session:read_all` only the members are
+	// listed, those three are null, false and null, and `kind=bot` is
+	// refused.
 	//
 	// Corresponds with GET /teams/{id}/people (the `ListTeamPeople` operationId).
 	ListTeamPeople(ctx context.Context, id TeamID, params *ListTeamPeopleParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -9073,8 +10520,22 @@ type ClientInterface interface {
 	// worker stops it at its next heartbeat, within 15 seconds; read the
 	// run, or its events, to see it finish.
 	//
+	// With `chain=true`, the chain of hand-overs the run is in is stopped
+	// instead: nothing more is handed over in it, what it still had to
+	// hand over is called off, every run of it at work is asked to stop as
+	// above, and the chat is told it was stopped, naming the caller by the
+	// name they go by (never their email). The answer is the chain, the
+	// runs asked to stop (`ended`) and the hand-overs called off
+	// (`called_off`). A stop left part-way (a run it could not ask) is
+	// still a 202, with `part_way` set, and is finished by sending it
+	// again; one whose chat line could not be written is a 202 with
+	// `untold` set. 400 for a run in no chain, or a `chain` that is not a
+	// boolean; 409 for a chain with nothing left to stop: every run of it
+	// ended or already asked to stop by a stop, and nothing left to hand
+	// over.
+	//
 	// Corresponds with POST /teams/{id}/runs/{runID}/cancel (the `CancelRun` operationId).
-	CancelRun(ctx context.Context, id TeamID, runID RunID, reqEditors ...RequestEditorFn) (*http.Response, error)
+	CancelRun(ctx context.Context, id TeamID, runID RunID, params *CancelRunParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// StreamRunEvents Follow what a run does
 	//
@@ -9200,7 +10661,7 @@ type ClientInterface interface {
 	// ListScheduleTargets List where a schedule may answer
 	//
 	// Requires `schedule:write` in this team. The places the caller may have
-	// a schedule answer, besides its own conversation: chats they talked in
+	// a schedule that runs `agent_id` answer, besides its own conversation: chats they talked in
 	// within 90 days, newest first; then channels and groups (a platform's
 	// own list where it gives one, as Slack does, else the groups the bot
 	// has heard from); then their direct messages, where the platform opens
@@ -9212,6 +10673,11 @@ type ClientInterface interface {
 	// Slack's lists are kept for about five minutes, a refusal for about
 	// thirty seconds. Each kind reads the caller's 200 most recent places
 	// before the search narrows them.
+	//
+	// An agent speaks through its own bot, so a channel it has no bot on, or
+	// a chat its bot is not known to be in, is listed with why, and a
+	// channel's own list is read as its bot sees it. A schedule is held to
+	// the same when it is made.
 	//
 	// Corresponds with GET /teams/{id}/schedule-targets (the `ListScheduleTargets` operationId).
 	ListScheduleTargets(ctx context.Context, id TeamID, params *ListScheduleTargetsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -9257,11 +10723,16 @@ type ClientInterface interface {
 	// CreateScheduleWithBody Make a schedule
 	//
 	// Requires `schedule:write` in this team. The schedule is active at
-	// once, and runs in a conversation of its own as the caller, with
-	// their permissions when it fires. Its rule is held to the team's
+	// once, and runs as the caller, with their permissions when it fires:
+	// in the conversation of the chat it answers in, or in a conversation
+	// of its own on the dashboard or at a Slack channel's top level. Its rule is held to the team's
 	// minimum interval, and the team's limits on schedules per person and
 	// per team apply. A caller who may not start runs in the team is
 	// refused with 403, as the schedule would only pause at its first fire.
+	// It names the agent it runs, one of this team's. An agent answers
+	// through its own bot, so on a channel that has bots it is refused (400)
+	// where it has none or its bot is not, and in direct messages that are
+	// with another agent's.
 	// `target` is where it answers, a place `listScheduleTargets` listed,
 	// sent back as it is; absent is a conversation of its own. It is
 	// checked again: a channel's top level, or a group's chat, takes
@@ -9277,11 +10748,16 @@ type ClientInterface interface {
 	// CreateSchedule Make a schedule
 	//
 	// Requires `schedule:write` in this team. The schedule is active at
-	// once, and runs in a conversation of its own as the caller, with
-	// their permissions when it fires. Its rule is held to the team's
+	// once, and runs as the caller, with their permissions when it fires:
+	// in the conversation of the chat it answers in, or in a conversation
+	// of its own on the dashboard or at a Slack channel's top level. Its rule is held to the team's
 	// minimum interval, and the team's limits on schedules per person and
 	// per team apply. A caller who may not start runs in the team is
 	// refused with 403, as the schedule would only pause at its first fire.
+	// It names the agent it runs, one of this team's. An agent answers
+	// through its own bot, so on a channel that has bots it is refused (400)
+	// where it has none or its bot is not, and in direct messages that are
+	// with another agent's.
 	// `target` is where it answers, a place `listScheduleTargets` listed,
 	// sent back as it is; absent is a conversation of its own. It is
 	// checked again: a channel's top level, or a group's chat, takes
@@ -9339,7 +10815,9 @@ type ClientInterface interface {
 	// resumes it, by its maker or one who holds `schedule:manage`; a
 	// resumed schedule fires from now, and what it missed while paused is
 	// not caught up. Everything named is changed together, or nothing is.
-	// A new rule or zone moves its next fire.
+	// A new rule or zone moves its next fire. One paused as `no_agent` is
+	// resumed once it names an agent, which one request may do with
+	// `agent_id` and `status`.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -9354,7 +10832,9 @@ type ClientInterface interface {
 	// resumes it, by its maker or one who holds `schedule:manage`; a
 	// resumed schedule fires from now, and what it missed while paused is
 	// not caught up. Everything named is changed together, or nothing is.
-	// A new rule or zone moves its next fire.
+	// A new rule or zone moves its next fire. One paused as `no_agent` is
+	// resumed once it names an agent, which one request may do with
+	// `agent_id` and `status`.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -9401,7 +10881,8 @@ type ClientInterface interface {
 	// then, so a caller who may not start runs in the team is refused with
 	// 403, as is one without `channel:write` for a schedule posting where a
 	// group reads it. A schedule answering in its maker's direct messages
-	// or their own thread cannot be handed on: 409.
+	// or their own thread cannot be handed on: 409. One paused for its
+	// maker reads `by_person` from then, or `no_agent` with no agent.
 	//
 	// Corresponds with POST /teams/{id}/schedules/{scheduleID}/take-over (the `TakeOverSchedule` operationId).
 	TakeOverSchedule(ctx context.Context, id TeamID, scheduleID ScheduleID, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -9669,6 +11150,23 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /teams/{id}/sessions/{sessionID}/attachments/{attachmentID} (the `GetSessionAttachment` operationId).
 	GetSessionAttachment(ctx context.Context, id TeamID, sessionID openapi_types.UUID, attachmentID openapi_types.UUID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListSessionChains List the chains of hand-overs in a conversation
+	//
+	// The conversation's newest 50 chains, and any older one still at work,
+	// newest first: a chain is what agents handed on to one another from one run. Each has its hand-overs
+	// and what became of them, which the `handed` event on the stream
+	// cannot say: it is written as the work is handed over, before anything
+	// has taken it up.
+	//
+	// To stop a chain, cancel its `run_id` with `chain=true`.
+	//
+	// Visible exactly where the session is: a session in another team, or
+	// somebody else's `direct` session without `session:read_all`, answers
+	// 404 with the same body as a session that does not exist.
+	//
+	// Corresponds with GET /teams/{id}/sessions/{sessionID}/chains (the `ListSessionChains` operationId).
+	ListSessionChains(ctx context.Context, id TeamID, sessionID openapi_types.UUID, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// StreamSessionEvents Follow a conversation
 	//
@@ -10078,7 +11576,8 @@ type ClientInterface interface {
 	// its last run (an hour unless given) is held and given to the next run.
 	// The team's limits on schedules and watchers per person and per team
 	// apply, and a caller who may not start runs is refused with 403.
-	// `target` is where it answers, as for a schedule.
+	// It names the agent it runs, and `target` is where it answers, both as
+	// for a schedule.
 	//
 	// A `webhook` watcher has no `url`, `selector` or `every_seconds`: it
 	// runs when its `hook_url` is called with a delivery signed by its
@@ -10105,7 +11604,8 @@ type ClientInterface interface {
 	// its last run (an hour unless given) is held and given to the next run.
 	// The team's limits on schedules and watchers per person and per team
 	// apply, and a caller who may not start runs is refused with 403.
-	// `target` is where it answers, as for a schedule.
+	// It names the agent it runs, and `target` is where it answers, both as
+	// for a schedule.
 	//
 	// A `webhook` watcher has no `url`, `selector` or `every_seconds`: it
 	// runs when its `hook_url` is called with a delivery signed by its
@@ -10222,7 +11722,8 @@ type ClientInterface interface {
 	// posting where a group reads it. One answering in its maker's direct
 	// messages or their own thread cannot be handed on: 409. A webhook
 	// watcher gets a new secret, in this answer only as `secret`, so the
-	// one its old maker held stops working.
+	// one its old maker held stops working. One paused for its maker reads
+	// `by_person` from then, or `no_agent` with no agent.
 	//
 	// Corresponds with POST /teams/{id}/watchers/{watcherID}/take-over (the `TakeOverWatcher` operationId).
 	TakeOverWatcher(ctx context.Context, id TeamID, watcherID WatcherID, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -10259,6 +11760,40 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /whoami (the `GetWhoami` operationId).
 	GetWhoami(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateWhoamiWithBody Set your own name
+	//
+	// What agents call you where a chat's platform does not give your name,
+	// and what your teams see beside your email. It wins over the name your
+	// sign-in gives, and stays through every sign-in, until you send null.
+	//
+	// Only your own: no id is taken. A name gives no rights.
+	//
+	// Refused with a 400 and the reason: a name nothing of which shows, one
+	// over 64 characters, one that holds an email address, and one that is
+	// only a number, a phone's worth of digits or your sign-in id.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PATCH /whoami (the `UpdateWhoami` operationId).
+	UpdateWhoamiWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateWhoami Set your own name
+	//
+	// What agents call you where a chat's platform does not give your name,
+	// and what your teams see beside your email. It wins over the name your
+	// sign-in gives, and stays through every sign-in, until you send null.
+	//
+	// Only your own: no id is taken. A name gives no rights.
+	//
+	// Refused with a 400 and the reason: a name nothing of which shows, one
+	// over 64 characters, one that holds an email address, and one that is
+	// only a number, a phone's worth of digits or your sign-in id.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PATCH /whoami (the `UpdateWhoami` operationId).
+	UpdateWhoami(ctx context.Context, body UpdateWhoamiJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 }
 
 // GetAuthConfig How to obtain a token
@@ -10285,6 +11820,531 @@ func (c *Client) GetAuthConfig(ctx context.Context, reqEditors ...RequestEditorF
 	return c.Client.Do(req)
 }
 
+// SignOutOwnDevice Sign the device that asks out
+//
+// As `signOutDevice` does, by its owner.
+//
+// Corresponds with DELETE /device (the `SignOutOwnDevice` operationId).
+func (c *Client) SignOutOwnDevice(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSignOutOwnDeviceRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetOwnDevice The device that asks, and whom it may call
+//
+// Corresponds with GET /device (the `GetOwnDevice` operationId).
+func (c *Client) GetOwnDevice(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetOwnDeviceRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// AnswerApprovalOnDeviceWithBody Answer what an agent asks the device's person
+//
+// Only a request made of them, in their own chat on the app, and only
+// while their role lets them approve their own (`approval:self`).
+// Anything else waits for an approver on the dashboard. A yes is for
+// the one call asked about.
+//
+// The answer is a stream as `sayOnDevice`'s, of what the run does next.
+// It opens with a `custom` event named `decided`: `approval_id` and
+// `approved`. It ends at once when the run still waits, for another
+// request or a question. What comes of an answer to an agent at work in
+// the background is told by the one it works for, whose run this
+// follows. Where that one waits for the person itself the stream ends
+// at once too, and the rest is on `streamDeviceEvents`.
+//
+// The same answer again is the one that was given: a client that lost
+// its connection sends it again with the last event it saw, as
+// `Last-Event-ID` or `after`, and gets the rest. With neither the
+// stream starts with the next event, and what came before is not told.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /device/approvals/{approvalID} (the `AnswerApprovalOnDevice` operationId).
+func (c *Client) AnswerApprovalOnDeviceWithBody(ctx context.Context, approvalID ApprovalID, params *AnswerApprovalOnDeviceParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewAnswerApprovalOnDeviceRequestWithBody(c.Server, approvalID, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// AnswerApprovalOnDevice Answer what an agent asks the device's person
+//
+// Only a request made of them, in their own chat on the app, and only
+// while their role lets them approve their own (`approval:self`).
+// Anything else waits for an approver on the dashboard. A yes is for
+// the one call asked about.
+//
+// The answer is a stream as `sayOnDevice`'s, of what the run does next.
+// It opens with a `custom` event named `decided`: `approval_id` and
+// `approved`. It ends at once when the run still waits, for another
+// request or a question. What comes of an answer to an agent at work in
+// the background is told by the one it works for, whose run this
+// follows. Where that one waits for the person itself the stream ends
+// at once too, and the rest is on `streamDeviceEvents`.
+//
+// The same answer again is the one that was given: a client that lost
+// its connection sends it again with the last event it saw, as
+// `Last-Event-ID` or `after`, and gets the rest. With neither the
+// stream starts with the next event, and what came before is not told.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /device/approvals/{approvalID} (the `AnswerApprovalOnDevice` operationId).
+func (c *Client) AnswerApprovalOnDevice(ctx context.Context, approvalID ApprovalID, params *AnswerApprovalOnDeviceParams, body AnswerApprovalOnDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewAnswerApprovalOnDeviceRequest(c.Server, approvalID, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ClaimDeviceWithBody Take a linked device's key
+//
+// For the app, with the pass its person's browser handed it and the
+// secret behind the challenge the device was linked with. It answers
+// with the device's own **key**, shown this once: the only thing the
+// `/device` routes take, and good for nothing else. Every refusal is
+// the same, whichever part was wrong or late.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /device/claim (the `ClaimDevice` operationId).
+func (c *Client) ClaimDeviceWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewClaimDeviceRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ClaimDevice Take a linked device's key
+//
+// For the app, with the pass its person's browser handed it and the
+// secret behind the challenge the device was linked with. It answers
+// with the device's own **key**, shown this once: the only thing the
+// `/device` routes take, and good for nothing else. Every refusal is
+// the same, whichever part was wrong or late.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /device/claim (the `ClaimDevice` operationId).
+func (c *Client) ClaimDevice(ctx context.Context, body ClaimDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewClaimDeviceRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// StreamDeviceEvents Follow the device's person's chat
+//
+// A stream as `streamSessionEvents`' of the chat they have on the app,
+// for what comes with nothing asked from here: a schedule's answer, one
+// that comes late, or what they say on another device. It is read every
+// 5 seconds, and ends when the device is signed out.
+//
+// A client sends the last event it saw as `Last-Event-ID`, or `after`,
+// and gets everything since. With neither it starts with the next event,
+// rather than from the beginning. The first event is `at_work`, though
+// nobody may be, and bears the number the stream begins after, 0 where
+// nothing was said in the chat yet: what a client goes on from that
+// loses it before anything else comes.
+//
+// Corresponds with GET /device/events (the `StreamDeviceEvents` operationId).
+func (c *Client) StreamDeviceEvents(ctx context.Context, params *StreamDeviceEventsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewStreamDeviceEventsRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// AnswerLookOnDeviceWithBody Tell an agent what became of its steps, and show it the window
+//
+// Answers a look (`sayOnDevice`) of a run at work on this computer: what
+// was done since the last one, why the steps stopped if they did, and the
+// window as it is now. The agent is told that nothing came after 30
+// seconds without a word. So while its steps go on the app says
+// `still: working` before that, as often as it takes, and `still: asking`
+// when its person is asked something there first, which gives them 5
+// minutes. What ends a look that never ends is the run's own time.
+//
+// A look is answered once. The same answer sent again after a lost
+// connection is taken for given while the run is at work. A 404 is final:
+// the run is over, or waits for something else. An answer that comes too
+// late for its look is read with the run's next. The window is kept until
+// the run ends, and is then deleted; what was done stays with the run, and
+// so does what the agent wrote about the window itself.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /device/looks/{look} (the `AnswerLookOnDevice` operationId).
+func (c *Client) AnswerLookOnDeviceWithBody(ctx context.Context, look string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewAnswerLookOnDeviceRequestWithBody(c.Server, look, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// AnswerLookOnDevice Tell an agent what became of its steps, and show it the window
+//
+// Answers a look (`sayOnDevice`) of a run at work on this computer: what
+// was done since the last one, why the steps stopped if they did, and the
+// window as it is now. The agent is told that nothing came after 30
+// seconds without a word. So while its steps go on the app says
+// `still: working` before that, as often as it takes, and `still: asking`
+// when its person is asked something there first, which gives them 5
+// minutes. What ends a look that never ends is the run's own time.
+//
+// A look is answered once. The same answer sent again after a lost
+// connection is taken for given while the run is at work. A 404 is final:
+// the run is over, or waits for something else. An answer that comes too
+// late for its look is read with the run's next. The window is kept until
+// the run ends, and is then deleted; what was done stays with the run, and
+// so does what the agent wrote about the window itself.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /device/looks/{look} (the `AnswerLookOnDevice` operationId).
+func (c *Client) AnswerLookOnDevice(ctx context.Context, look string, body AnswerLookOnDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewAnswerLookOnDeviceRequest(c.Server, look, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SayOnDeviceWithBody Say something, and read the answer as it is written
+//
+// Says `text` in the device's person's own chat, which all their
+// devices share, and follows it. It is for `bot_id`, or, left out,
+// for each agent whose word is among the first three words said
+// ("Coder, …", "Hey Coder, …"); the one with no word goes by its own
+// name. What calls nobody is for the agent they are talking with (the
+// one they last said something to, or that last asked them something or
+// answered, in the last five minutes), else for one whose question
+// waits for them, else for the one with no word. An agent at work on
+// something for them reads it there (`steered`). A name and "stop",
+// and nothing else, is for what that agent is at work on: the chain of
+// hand-overs it is in stops, and a run of its own reads the word. With
+// nothing of its own at work it is for the chain at work in the chat,
+// and with none it begins nothing, also where an agent that has finished
+// wrote a question at its end.
+//
+// The answer is a server-sent event stream in the catalog of
+// `streamSessionEvents`. It begins after the last event the app saw, as
+// `Last-Event-ID` or `after`, also where that is before the words. An
+// app that hears the chat on more streams than one begins each where it
+// is, and takes an event of the chat when its number is higher than all
+// before: so it gets each once, and in order. What a stream says of
+// itself (`delivered`, `decided`, `at_work` and `over`) is none of them,
+// and bears the number of what came before it. With neither, the stream
+// begins with what follows the message.
+//
+// It opens with a `custom` event named `delivered`, which bears the
+// number the stream begins after. Its `value` is the message's
+// `message_id` and, in `to`, for each agent asked: `bot_id`, `agent`,
+// and `run_id`, or `unanswered`, why nothing answers. A run at work
+// already has `steered`, and `answers` too where the words answer what
+// it asked. Those it has been given, while its `message_consumed` says
+// when it reads any others. Words said again under their `key` come with no
+// `run_id`. The stream ends once each of them has
+// finished, with any agent it handed the work to, or waits for a person:
+// for a request to be answered, or a question. Words that answer such a
+// question are followed as the run that asked goes on. Its last event is
+// then a `custom` one named `over`. A stream that ends without it broke
+// off, and there may be more. It ends at once when the device is signed
+// out.
+//
+// An agent that works for another in the background asks for a yes in
+// its own time, in a `custom` event named `approval_prompted`, while the
+// other goes on. The stream ends when such waits are all that is left,
+// and the person was asked about each. A call made beside one that waits
+// may end later: what came of it is told with what follows the answer.
+//
+// A stream may begin in the middle of a run, whose first event said
+// whose it is. So where any run was at work, `custom` named `at_work`
+// comes next, on each of the device's streams: its `value` holds
+// `runs`, each with its `run_id`, its `agent` and, for one that does a
+// part for another, that one's `parent_run_id`. What such a part says
+// in `text_message_chunk` and `run_finished` is for the run it is done
+// for, not for the person.
+//
+// `key` names what is said. A client that lost the stream says the same
+// again under the same key, with the last event it saw: the message is
+// stored once and started once, and the rest follows. A "stop" said
+// again is for what was at work when it was first said, and not for what
+// began since.
+//
+// With `computer` the agent may work the computer the words are said on.
+// The app says so with each thing said, once its person allows it there.
+// It holds for the run that the words begin, and for whoever that hands
+// its work to. A run at work keeps the computer its first words were said
+// on, and is told when later ones come from another, or with no leave.
+// The app takes the leave back at any moment by doing no more steps, and
+// says so as the `problem` of the next look.
+//
+// The agent then writes steps between its words, and a `custom` event
+// named `device` brings each as its line ends, in order with the words:
+// `device_id`, the one computer it is for, and `do`, the step.
+//
+// | `do` | What it does |
+// | --- | --- |
+// | `press 12`, `press "Reply"` | presses an item, by its number or its name |
+// | `open 12` | opens an item, such as a mail in a list |
+// | `type 14 "text"`, `type "Message" "text"` | puts text in a field, in place of what is there |
+// | `add 14 "text"` | adds text at the end of what is there |
+// | `enter 14` | presses Return in a field |
+// | `menu "View > Zoom In"` | takes a command of the app's menus |
+// | `key "cmd+f"` | presses keys |
+// | `scroll down`, `scroll up` | scrolls the window |
+// | `open "Safari"` | opens an app, or goes to it |
+// | `web "https://example.com"` | opens a web address |
+//
+// A number is an item's in the newest window shown to that run. Text is
+// quoted as in JSON.
+//
+// **The brain checks none of these.** An agent wrote them, after reading
+// what others wrote, so any may be nonsense or worse. The app asks its
+// person, on that computer, before a step that may send, delete, pay,
+// share, install or run something, whatever its verb: `press`, `open`,
+// `enter`, `key` and `menu` can each do that. It asks before `web` opens
+// an address, or `type` and `enter` look something up, with words in it
+// that are not the person's own, as those would go out with it. Where it
+// cannot tell, it asks. A yes is for the one step asked about.
+//
+// With `look` in place of `do` the agent waits to be told what became
+// of the steps before it: `answerLookOnDevice`, by this name. `call` is
+// the tool call that made it. Every device of the person gets these
+// events, and each does only its own. Two runs may work one computer: the
+// app does the steps of each in their order, by the window that run was
+// shown. Each is done once: a client that follows an answer again passes
+// over those it did, by the events' numbers.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /device/say (the `SayOnDevice` operationId).
+func (c *Client) SayOnDeviceWithBody(ctx context.Context, params *SayOnDeviceParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSayOnDeviceRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SayOnDevice Say something, and read the answer as it is written
+//
+// Says `text` in the device's person's own chat, which all their
+// devices share, and follows it. It is for `bot_id`, or, left out,
+// for each agent whose word is among the first three words said
+// ("Coder, …", "Hey Coder, …"); the one with no word goes by its own
+// name. What calls nobody is for the agent they are talking with (the
+// one they last said something to, or that last asked them something or
+// answered, in the last five minutes), else for one whose question
+// waits for them, else for the one with no word. An agent at work on
+// something for them reads it there (`steered`). A name and "stop",
+// and nothing else, is for what that agent is at work on: the chain of
+// hand-overs it is in stops, and a run of its own reads the word. With
+// nothing of its own at work it is for the chain at work in the chat,
+// and with none it begins nothing, also where an agent that has finished
+// wrote a question at its end.
+//
+// The answer is a server-sent event stream in the catalog of
+// `streamSessionEvents`. It begins after the last event the app saw, as
+// `Last-Event-ID` or `after`, also where that is before the words. An
+// app that hears the chat on more streams than one begins each where it
+// is, and takes an event of the chat when its number is higher than all
+// before: so it gets each once, and in order. What a stream says of
+// itself (`delivered`, `decided`, `at_work` and `over`) is none of them,
+// and bears the number of what came before it. With neither, the stream
+// begins with what follows the message.
+//
+// It opens with a `custom` event named `delivered`, which bears the
+// number the stream begins after. Its `value` is the message's
+// `message_id` and, in `to`, for each agent asked: `bot_id`, `agent`,
+// and `run_id`, or `unanswered`, why nothing answers. A run at work
+// already has `steered`, and `answers` too where the words answer what
+// it asked. Those it has been given, while its `message_consumed` says
+// when it reads any others. Words said again under their `key` come with no
+// `run_id`. The stream ends once each of them has
+// finished, with any agent it handed the work to, or waits for a person:
+// for a request to be answered, or a question. Words that answer such a
+// question are followed as the run that asked goes on. Its last event is
+// then a `custom` one named `over`. A stream that ends without it broke
+// off, and there may be more. It ends at once when the device is signed
+// out.
+//
+// An agent that works for another in the background asks for a yes in
+// its own time, in a `custom` event named `approval_prompted`, while the
+// other goes on. The stream ends when such waits are all that is left,
+// and the person was asked about each. A call made beside one that waits
+// may end later: what came of it is told with what follows the answer.
+//
+// A stream may begin in the middle of a run, whose first event said
+// whose it is. So where any run was at work, `custom` named `at_work`
+// comes next, on each of the device's streams: its `value` holds
+// `runs`, each with its `run_id`, its `agent` and, for one that does a
+// part for another, that one's `parent_run_id`. What such a part says
+// in `text_message_chunk` and `run_finished` is for the run it is done
+// for, not for the person.
+//
+// `key` names what is said. A client that lost the stream says the same
+// again under the same key, with the last event it saw: the message is
+// stored once and started once, and the rest follows. A "stop" said
+// again is for what was at work when it was first said, and not for what
+// began since.
+//
+// With `computer` the agent may work the computer the words are said on.
+// The app says so with each thing said, once its person allows it there.
+// It holds for the run that the words begin, and for whoever that hands
+// its work to. A run at work keeps the computer its first words were said
+// on, and is told when later ones come from another, or with no leave.
+// The app takes the leave back at any moment by doing no more steps, and
+// says so as the `problem` of the next look.
+//
+// The agent then writes steps between its words, and a `custom` event
+// named `device` brings each as its line ends, in order with the words:
+// `device_id`, the one computer it is for, and `do`, the step.
+//
+// | `do` | What it does |
+// | --- | --- |
+// | `press 12`, `press "Reply"` | presses an item, by its number or its name |
+// | `open 12` | opens an item, such as a mail in a list |
+// | `type 14 "text"`, `type "Message" "text"` | puts text in a field, in place of what is there |
+// | `add 14 "text"` | adds text at the end of what is there |
+// | `enter 14` | presses Return in a field |
+// | `menu "View > Zoom In"` | takes a command of the app's menus |
+// | `key "cmd+f"` | presses keys |
+// | `scroll down`, `scroll up` | scrolls the window |
+// | `open "Safari"` | opens an app, or goes to it |
+// | `web "https://example.com"` | opens a web address |
+//
+// A number is an item's in the newest window shown to that run. Text is
+// quoted as in JSON.
+//
+// **The brain checks none of these.** An agent wrote them, after reading
+// what others wrote, so any may be nonsense or worse. The app asks its
+// person, on that computer, before a step that may send, delete, pay,
+// share, install or run something, whatever its verb: `press`, `open`,
+// `enter`, `key` and `menu` can each do that. It asks before `web` opens
+// an address, or `type` and `enter` look something up, with words in it
+// that are not the person's own, as those would go out with it. Where it
+// cannot tell, it asks. A yes is for the one step asked about.
+//
+// With `look` in place of `do` the agent waits to be told what became
+// of the steps before it: `answerLookOnDevice`, by this name. `call` is
+// the tool call that made it. Every device of the person gets these
+// events, and each does only its own. Two runs may work one computer: the
+// app does the steps of each in their order, by the window that run was
+// shown. Each is done once: a client that follows an answer again passes
+// over those it did, by the events' numbers.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /device/say (the `SayOnDevice` operationId).
+func (c *Client) SayOnDevice(ctx context.Context, params *SayOnDeviceParams, body SayOnDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSayOnDeviceRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// StopRunOnDeviceWithBody Stop a run in the device's person's chat
+//
+// Whichever of their devices began it. A queued or waiting run is over
+// at once; one at work is asked to stop, and ends in about a second, or
+// within 15 where a schedule or a watcher began it.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /device/stop (the `StopRunOnDevice` operationId).
+func (c *Client) StopRunOnDeviceWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewStopRunOnDeviceRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// StopRunOnDevice Stop a run in the device's person's chat
+//
+// Whichever of their devices began it. A queued or waiting run is over
+// at once; one at work is asked to stop, and ends in about a second, or
+// within 15 where a schedule or a watcher began it.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /device/stop (the `StopRunOnDevice` operationId).
+func (c *Client) StopRunOnDevice(ctx context.Context, body StopRunOnDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewStopRunOnDeviceRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // GetHealth Liveness
 //
 // Answers as long as the process is running. It never touches the
@@ -10293,6 +12353,25 @@ func (c *Client) GetAuthConfig(ctx context.Context, reqEditors ...RequestEditorF
 // Corresponds with GET /healthz (the `GetHealth` operationId).
 func (c *Client) GetHealth(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetHealthRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListMyDeviceChannels The app channels of the caller's teams
+//
+// Which of the caller's teams have the app, and whom they may call on
+// each, for the page that links a device. A team has one, so it is one
+// page. A team without it is not listed.
+//
+// Corresponds with GET /me/device-channels (the `ListMyDeviceChannels` operationId).
+func (c *Client) ListMyDeviceChannels(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListMyDeviceChannelsRequest(c.Server)
 	if err != nil {
 		return nil, err
 	}
@@ -11441,6 +13520,103 @@ func (c *Client) UpdateBot(ctx context.Context, id TeamID, channelID openapi_typ
 	return c.Client.Do(req)
 }
 
+// ListDevices List the devices linked to the team's app channel
+//
+// Linked or signed out, the newest first. A caller with
+// `channel:write` in this team sees everyone's; anyone else sees their
+// own. A device that was never claimed is not listed.
+//
+// `q` matches the device's name, or its owner's name or email,
+// anywhere in either, in any case. A cursor is only meaningful with the
+// filters it was issued under.
+//
+// Corresponds with GET /teams/{id}/channels/{channelID}/devices (the `ListDevices` operationId).
+func (c *Client) ListDevices(ctx context.Context, id TeamID, channelID ChannelID, params *ListDevicesParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListDevicesRequest(c.Server, id, channelID, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// LinkDeviceWithBody Link the computer the caller is at
+//
+// Requires `run:write` in this team: a linked device talks to its
+// agents as its owner. It makes a device that waits, and answers with
+// its **pass**, shown this once. The pass is good once and for a
+// minute, and only for whoever holds the secret behind `challenge`
+// (`POST /device/claim`), so it can go through a browser. A second call
+// makes a new pass, and the first is dead.
+//
+// The dashboard's page for this calls it with what the app sent there,
+// and hands the pass to the app on the same computer.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /teams/{id}/channels/{channelID}/devices (the `LinkDevice` operationId).
+func (c *Client) LinkDeviceWithBody(ctx context.Context, id TeamID, channelID ChannelID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewLinkDeviceRequestWithBody(c.Server, id, channelID, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// LinkDevice Link the computer the caller is at
+//
+// Requires `run:write` in this team: a linked device talks to its
+// agents as its owner. It makes a device that waits, and answers with
+// its **pass**, shown this once. The pass is good once and for a
+// minute, and only for whoever holds the secret behind `challenge`
+// (`POST /device/claim`), so it can go through a browser. A second call
+// makes a new pass, and the first is dead.
+//
+// The dashboard's page for this calls it with what the app sent there,
+// and hands the pass to the app on the same computer.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /teams/{id}/channels/{channelID}/devices (the `LinkDevice` operationId).
+func (c *Client) LinkDevice(ctx context.Context, id TeamID, channelID ChannelID, body LinkDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewLinkDeviceRequest(c.Server, id, channelID, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SignOutDevice Sign a device out
+//
+// Its owner may, and whoever has `channel:write` in this team; to
+// anyone else it is not there. Its key opens nothing from its next call
+// on, an answer it is reading ends there, and what was begun on it is
+// asked to stop. The device can be told when and by whom.
+//
+// Corresponds with DELETE /teams/{id}/channels/{channelID}/devices/{deviceID} (the `SignOutDevice` operationId).
+func (c *Client) SignOutDevice(ctx context.Context, id TeamID, channelID ChannelID, deviceID openapi_types.UUID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSignOutDeviceRequest(c.Server, id, channelID, deviceID)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // GetChannelPairing What linking the channel's number shows
 //
 // Requires `channel:write` in this team, not `channel:read`: the QR or
@@ -11610,6 +13786,14 @@ func (c *Client) ListChannelSenders(ctx context.Context, id TeamID, channelID Ch
 // member or an approver, never as an admin, and may not take an admin's
 // binding. Otherwise 403.
 //
+// Letting an account in as yourself takes `session:read_all` too, unless
+// it is yours already: what agents know of it is then yours to read and
+// delete (`/teams/{id}/me/memories?scope=about`), and nobody but you says
+// the account is yours. Otherwise 403. Letting it in as anyone else does
+// not, unless it carries someone's conversations over (below): who
+// approves is trusted to say whose it is, and that user may then read and
+// delete what is known of it.
+//
 // A `sender_ref` that was never pending is accepted: an admin who
 // already knows a provider id may link it before its owner has spoken.
 //
@@ -11676,6 +13860,14 @@ func (c *Client) ApproveChannelSenderWithBody(ctx context.Context, id TeamID, ch
 // that is somebody else: an approver may let a stranger speak as a
 // member or an approver, never as an admin, and may not take an admin's
 // binding. Otherwise 403.
+//
+// Letting an account in as yourself takes `session:read_all` too, unless
+// it is yours already: what agents know of it is then yours to read and
+// delete (`/teams/{id}/me/memories?scope=about`), and nobody but you says
+// the account is yours. Otherwise 403. Letting it in as anyone else does
+// not, unless it carries someone's conversations over (below): who
+// approves is trusted to say whose it is, and that user may then read and
+// delete what is known of it.
 //
 // A `sender_ref` that was never pending is accepted: an admin who
 // already knows a provider id may link it before its owner has spoken.
@@ -11773,6 +13965,36 @@ func (c *Client) ListPendingSenders(ctx context.Context, id TeamID, channelID Ch
 // Corresponds with GET /teams/{id}/channels/{channelID}/sessions (the `ListChannelSessions` operationId).
 func (c *Client) ListChannelSessions(ctx context.Context, id TeamID, channelID ChannelID, params *ListChannelSessionsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewListChannelSessionsRequest(c.Server, id, channelID, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListChatPeople List who is in the team's chats
+//
+// Requires `session:read_all` in this team: which chats there are, and
+// who is in them, is what their conversations say. Everyone known to be,
+// or to have been, in a Slack channel or group message, a Telegram group
+// or a WhatsApp group an agent works in, let in or not, other bots
+// included and the channel's own left out. By name, one entry for each
+// chat someone is in.
+//
+// `q` matches the name anywhere in it, in any case, and `name` the whole
+// of it. `person` keeps one person: the account that `person_id` is, in each chat of its channel,
+// and the other accounts let in as the same user.
+//
+// A `person_id` is what a memory about someone takes, and is in one chat.
+// No account is given, as on WhatsApp it can be a phone number:
+// `account_id` tells two people of one name apart.
+//
+// Corresponds with GET /teams/{id}/chats/people (the `ListChatPeople` operationId).
+func (c *Client) ListChatPeople(ctx context.Context, id TeamID, params *ListChatPeopleParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListChatPeopleRequest(c.Server, id, params)
 	if err != nil {
 		return nil, err
 	}
@@ -12422,7 +14644,9 @@ func (c *Client) SetMCPServerTrustHints(ctx context.Context, id TeamID, serverID
 
 // ForgetMyMemories Forget everything the team's agents remember about you
 //
-// Deletes every one of the caller's memories in the team. Nothing is kept.
+// Deletes every one of the caller's own memories in the team. Nothing is
+// kept. What is known of them in chats is not one of these: it is
+// deleted a line at a time.
 //
 // Corresponds with DELETE /teams/{id}/me/memories (the `ForgetMyMemories` operationId).
 func (c *Client) ForgetMyMemories(ctx context.Context, id TeamID, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -12441,6 +14665,11 @@ func (c *Client) ForgetMyMemories(ctx context.Context, id TeamID, reqEditors ...
 //
 // Any member. Only the caller's own: nobody else reads them, an admin
 // included. They are used only in runs for the caller alone.
+//
+// `scope=about` lists instead what agents know of the caller in the
+// team's chats, on every account let in as them. It takes no other
+// permission, and tells nothing of anyone else but who said each line.
+// Each carries `about`, with `learned_in` null.
 //
 // Corresponds with GET /teams/{id}/me/memories (the `ListMyMemories` operationId).
 func (c *Client) ListMyMemories(ctx context.Context, id TeamID, params *ListMyMemoriesParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -12495,7 +14724,13 @@ func (c *Client) AddMyMemory(ctx context.Context, id TeamID, body AddMyMemoryJSO
 
 // DeleteMyMemory Delete a memory about yourself
 //
-// Another person's memory is not found. Nothing is kept.
+// One of your own memories, or a line agents know of you in one of the
+// team's chats, with every other version of it and what agents asked to
+// be kept that became it. It takes no permission but being in the team.
+// Another person's is not found, nor is a line that has been changed or
+// dropped since. No version of it is kept. What an agent asked to be
+// kept and was refused is deleted 30 days after, and one still being
+// sorted may keep the same thing again.
 //
 // Corresponds with DELETE /teams/{id}/me/memories/{memoryID} (the `DeleteMyMemory` operationId).
 func (c *Client) DeleteMyMemory(ctx context.Context, id TeamID, memoryID openapi_types.UUID, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -12691,7 +14926,14 @@ func (c *Client) UpdateTeamMember(ctx context.Context, id TeamID, userID openapi
 // Requires `memory:read` in this team. The team's memories, or an
 // agent's (`agent`), or a group conversation's (`session`), which also
 // requires `session:read_all`. Newest first; active only unless
-// `status` asks for others. A person's own memory is never listed
+// `status` asks for others.
+//
+// `scope=about` is what agents learned of people and other bots in the
+// team's chats, everyone's; `about` narrows it to one person, in every
+// chat they are in. Each carries `about`: who, where, and who said
+// it. It requires `session:read_all`, as it says what was said there.
+//
+// A person's own memory is never listed
 // here, for anyone: it is under `/me/memories`.
 //
 // Corresponds with GET /teams/{id}/memories (the `ListMemories` operationId).
@@ -12710,7 +14952,11 @@ func (c *Client) ListMemories(ctx context.Context, id TeamID, params *ListMemori
 // AddMemoryWithBody Add a memory
 //
 // Every scope requires `memory:write`; an agent's also `agent:write`,
-// and a group conversation's also `session:read_all`. The text is at most the
+// and a group conversation's, or one about someone in a chat, also
+// `session:read_all`. One about someone is used in that chat alone, is
+// never `always`, and at most 20 of 200 characters are kept of one person
+// there; what a person writes, no agent changes. Nothing is written of
+// someone who left the chat. The text is at most the
 // team's `memory_max_chars`, and any control or invisible character
 // refuses it. Marked `always`, it goes in every prompt of its owner's
 // runs, within the team's `memory_always_bytes`.
@@ -12733,7 +14979,11 @@ func (c *Client) AddMemoryWithBody(ctx context.Context, id TeamID, contentType s
 // AddMemory Add a memory
 //
 // Every scope requires `memory:write`; an agent's also `agent:write`,
-// and a group conversation's also `session:read_all`. The text is at most the
+// and a group conversation's, or one about someone in a chat, also
+// `session:read_all`. One about someone is used in that chat alone, is
+// never `always`, and at most 20 of 200 characters are kept of one person
+// there; what a person writes, no agent changes. Nothing is written of
+// someone who left the chat. The text is at most the
 // team's `memory_max_chars`, and any control or invisible character
 // refuses it. Marked `always`, it goes in every prompt of its owner's
 // runs, within the team's `memory_always_bytes`.
@@ -12772,7 +15022,7 @@ func (c *Client) DropMemory(ctx context.Context, id TeamID, memoryID openapi_typ
 
 // GetMemory Read a memory
 //
-// Requires `memory:read`, and `session:read_all` for a conversation's. A person's own is not found here.
+// Requires `memory:read`, and `session:read_all` for a conversation's or one about someone. A person's own is not found here.
 //
 // Corresponds with GET /teams/{id}/memories/{memoryID} (the `GetMemory` operationId).
 func (c *Client) GetMemory(ctx context.Context, id TeamID, memoryID openapi_types.UUID, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -12879,7 +15129,16 @@ func (c *Client) RestoreMemory(ctx context.Context, id TeamID, memoryID openapi_
 // `channel` keeps those with an account on that channel, one of this
 // team's (404 otherwise); `last_spoke_at` is then when each last spoke
 // on that channel, and `accounts` still lists all of theirs. `kind` is
-// `signin` or `channel`.
+// `signin`, `channel` or `bot`.
+//
+// With `session:read_all` too, whoever else is in the team's chats is
+// listed, once for each account: not let in, so with no `user_id` and no
+// `role`, and with `sender_ref` null, as it can be the phone number of
+// someone who never wrote. Each entry then has `person_id`, `bot` and
+// `known`, what agents know of them, which takes `memory:read` as well.
+// Without `session:read_all` only the members are
+// listed, those three are null, false and null, and `kind=bot` is
+// refused.
 //
 // Corresponds with GET /teams/{id}/people (the `ListTeamPeople` operationId).
 func (c *Client) ListTeamPeople(ctx context.Context, id TeamID, params *ListTeamPeopleParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -13170,9 +15429,23 @@ func (c *Client) GetRun(ctx context.Context, id TeamID, runID RunID, reqEditors 
 // worker stops it at its next heartbeat, within 15 seconds; read the
 // run, or its events, to see it finish.
 //
+// With `chain=true`, the chain of hand-overs the run is in is stopped
+// instead: nothing more is handed over in it, what it still had to
+// hand over is called off, every run of it at work is asked to stop as
+// above, and the chat is told it was stopped, naming the caller by the
+// name they go by (never their email). The answer is the chain, the
+// runs asked to stop (`ended`) and the hand-overs called off
+// (`called_off`). A stop left part-way (a run it could not ask) is
+// still a 202, with `part_way` set, and is finished by sending it
+// again; one whose chat line could not be written is a 202 with
+// `untold` set. 400 for a run in no chain, or a `chain` that is not a
+// boolean; 409 for a chain with nothing left to stop: every run of it
+// ended or already asked to stop by a stop, and nothing left to hand
+// over.
+//
 // Corresponds with POST /teams/{id}/runs/{runID}/cancel (the `CancelRun` operationId).
-func (c *Client) CancelRun(ctx context.Context, id TeamID, runID RunID, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewCancelRunRequest(c.Server, id, runID)
+func (c *Client) CancelRun(ctx context.Context, id TeamID, runID RunID, params *CancelRunParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCancelRunRequest(c.Server, id, runID, params)
 	if err != nil {
 		return nil, err
 	}
@@ -13378,7 +15651,7 @@ func (c *Client) SaveScheduleSettings(ctx context.Context, id TeamID, body SaveS
 // ListScheduleTargets List where a schedule may answer
 //
 // Requires `schedule:write` in this team. The places the caller may have
-// a schedule answer, besides its own conversation: chats they talked in
+// a schedule that runs `agent_id` answer, besides its own conversation: chats they talked in
 // within 90 days, newest first; then channels and groups (a platform's
 // own list where it gives one, as Slack does, else the groups the bot
 // has heard from); then their direct messages, where the platform opens
@@ -13390,6 +15663,11 @@ func (c *Client) SaveScheduleSettings(ctx context.Context, id TeamID, body SaveS
 // Slack's lists are kept for about five minutes, a refusal for about
 // thirty seconds. Each kind reads the caller's 200 most recent places
 // before the search narrows them.
+//
+// An agent speaks through its own bot, so a channel it has no bot on, or
+// a chat its bot is not known to be in, is listed with why, and a
+// channel's own list is read as its bot sees it. A schedule is held to
+// the same when it is made.
 //
 // Corresponds with GET /teams/{id}/schedule-targets (the `ListScheduleTargets` operationId).
 func (c *Client) ListScheduleTargets(ctx context.Context, id TeamID, params *ListScheduleTargetsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -13485,11 +15763,16 @@ func (c *Client) ListSchedules(ctx context.Context, id TeamID, params *ListSched
 // CreateScheduleWithBody Make a schedule
 //
 // Requires `schedule:write` in this team. The schedule is active at
-// once, and runs in a conversation of its own as the caller, with
-// their permissions when it fires. Its rule is held to the team's
+// once, and runs as the caller, with their permissions when it fires:
+// in the conversation of the chat it answers in, or in a conversation
+// of its own on the dashboard or at a Slack channel's top level. Its rule is held to the team's
 // minimum interval, and the team's limits on schedules per person and
 // per team apply. A caller who may not start runs in the team is
 // refused with 403, as the schedule would only pause at its first fire.
+// It names the agent it runs, one of this team's. An agent answers
+// through its own bot, so on a channel that has bots it is refused (400)
+// where it has none or its bot is not, and in direct messages that are
+// with another agent's.
 // `target` is where it answers, a place `listScheduleTargets` listed,
 // sent back as it is; absent is a conversation of its own. It is
 // checked again: a channel's top level, or a group's chat, takes
@@ -13515,11 +15798,16 @@ func (c *Client) CreateScheduleWithBody(ctx context.Context, id TeamID, contentT
 // CreateSchedule Make a schedule
 //
 // Requires `schedule:write` in this team. The schedule is active at
-// once, and runs in a conversation of its own as the caller, with
-// their permissions when it fires. Its rule is held to the team's
+// once, and runs as the caller, with their permissions when it fires:
+// in the conversation of the chat it answers in, or in a conversation
+// of its own on the dashboard or at a Slack channel's top level. Its rule is held to the team's
 // minimum interval, and the team's limits on schedules per person and
 // per team apply. A caller who may not start runs in the team is
 // refused with 403, as the schedule would only pause at its first fire.
+// It names the agent it runs, one of this team's. An agent answers
+// through its own bot, so on a channel that has bots it is refused (400)
+// where it has none or its bot is not, and in direct messages that are
+// with another agent's.
 // `target` is where it answers, a place `listScheduleTargets` listed,
 // sent back as it is; absent is a conversation of its own. It is
 // checked again: a channel's top level, or a group's chat, takes
@@ -13627,7 +15915,9 @@ func (c *Client) GetSchedule(ctx context.Context, id TeamID, scheduleID Schedule
 // resumes it, by its maker or one who holds `schedule:manage`; a
 // resumed schedule fires from now, and what it missed while paused is
 // not caught up. Everything named is changed together, or nothing is.
-// A new rule or zone moves its next fire.
+// A new rule or zone moves its next fire. One paused as `no_agent` is
+// resumed once it names an agent, which one request may do with
+// `agent_id` and `status`.
 //
 // Takes any type of body and a specified content type.
 //
@@ -13652,7 +15942,9 @@ func (c *Client) UpdateScheduleWithBody(ctx context.Context, id TeamID, schedule
 // resumes it, by its maker or one who holds `schedule:manage`; a
 // resumed schedule fires from now, and what it missed while paused is
 // not caught up. Everything named is changed together, or nothing is.
-// A new rule or zone moves its next fire.
+// A new rule or zone moves its next fire. One paused as `no_agent` is
+// resumed once it names an agent, which one request may do with
+// `agent_id` and `status`.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -13739,7 +16031,8 @@ func (c *Client) RunSchedule(ctx context.Context, id TeamID, scheduleID Schedule
 // then, so a caller who may not start runs in the team is refused with
 // 403, as is one without `channel:write` for a schedule posting where a
 // group reads it. A schedule answering in its maker's direct messages
-// or their own thread cannot be handed on: 409.
+// or their own thread cannot be handed on: 409. One paused for its
+// maker reads `by_person` from then, or `no_agent` with no agent.
 //
 // Corresponds with POST /teams/{id}/schedules/{scheduleID}/take-over (the `TakeOverSchedule` operationId).
 func (c *Client) TakeOverSchedule(ctx context.Context, id TeamID, scheduleID ScheduleID, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -14108,6 +16401,33 @@ func (c *Client) ListSessionAttachments(ctx context.Context, id TeamID, sessionI
 // Corresponds with GET /teams/{id}/sessions/{sessionID}/attachments/{attachmentID} (the `GetSessionAttachment` operationId).
 func (c *Client) GetSessionAttachment(ctx context.Context, id TeamID, sessionID openapi_types.UUID, attachmentID openapi_types.UUID, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetSessionAttachmentRequest(c.Server, id, sessionID, attachmentID)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListSessionChains List the chains of hand-overs in a conversation
+//
+// The conversation's newest 50 chains, and any older one still at work,
+// newest first: a chain is what agents handed on to one another from one run. Each has its hand-overs
+// and what became of them, which the `handed` event on the stream
+// cannot say: it is written as the work is handed over, before anything
+// has taken it up.
+//
+// To stop a chain, cancel its `run_id` with `chain=true`.
+//
+// Visible exactly where the session is: a session in another team, or
+// somebody else's `direct` session without `session:read_all`, answers
+// 404 with the same body as a session that does not exist.
+//
+// Corresponds with GET /teams/{id}/sessions/{sessionID}/chains (the `ListSessionChains` operationId).
+func (c *Client) ListSessionChains(ctx context.Context, id TeamID, sessionID openapi_types.UUID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListSessionChainsRequest(c.Server, id, sessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -14736,7 +17056,8 @@ func (c *Client) ListWatchers(ctx context.Context, id TeamID, params *ListWatche
 // its last run (an hour unless given) is held and given to the next run.
 // The team's limits on schedules and watchers per person and per team
 // apply, and a caller who may not start runs is refused with 403.
-// `target` is where it answers, as for a schedule.
+// It names the agent it runs, and `target` is where it answers, both as
+// for a schedule.
 //
 // A `webhook` watcher has no `url`, `selector` or `every_seconds`: it
 // runs when its `hook_url` is called with a delivery signed by its
@@ -14773,7 +17094,8 @@ func (c *Client) CreateWatcherWithBody(ctx context.Context, id TeamID, contentTy
 // its last run (an hour unless given) is held and given to the next run.
 // The team's limits on schedules and watchers per person and per team
 // apply, and a caller who may not start runs is refused with 403.
-// `target` is where it answers, as for a schedule.
+// It names the agent it runs, and `target` is where it answers, both as
+// for a schedule.
 //
 // A `webhook` watcher has no `url`, `selector` or `every_seconds`: it
 // runs when its `hook_url` is called with a delivery signed by its
@@ -14980,7 +17302,8 @@ func (c *Client) RollWatcherSecret(ctx context.Context, id TeamID, watcherID Wat
 // posting where a group reads it. One answering in its maker's direct
 // messages or their own thread cannot be handed on: 409. A webhook
 // watcher gets a new secret, in this answer only as `secret`, so the
-// one its old maker held stops working.
+// one its old maker held stops working. One paused for its maker reads
+// `by_person` from then, or `no_agent` with no agent.
 //
 // Corresponds with POST /teams/{id}/watchers/{watcherID}/take-over (the `TakeOverWatcher` operationId).
 func (c *Client) TakeOverWatcher(ctx context.Context, id TeamID, watcherID WatcherID, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -15048,6 +17371,60 @@ func (c *Client) GetWhoami(ctx context.Context, reqEditors ...RequestEditorFn) (
 	return c.Client.Do(req)
 }
 
+// UpdateWhoamiWithBody Set your own name
+//
+// What agents call you where a chat's platform does not give your name,
+// and what your teams see beside your email. It wins over the name your
+// sign-in gives, and stays through every sign-in, until you send null.
+//
+// Only your own: no id is taken. A name gives no rights.
+//
+// Refused with a 400 and the reason: a name nothing of which shows, one
+// over 64 characters, one that holds an email address, and one that is
+// only a number, a phone's worth of digits or your sign-in id.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PATCH /whoami (the `UpdateWhoami` operationId).
+func (c *Client) UpdateWhoamiWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateWhoamiRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateWhoami Set your own name
+//
+// What agents call you where a chat's platform does not give your name,
+// and what your teams see beside your email. It wins over the name your
+// sign-in gives, and stays through every sign-in, until you send null.
+//
+// Only your own: no id is taken. A name gives no rights.
+//
+// Refused with a 400 and the reason: a name nothing of which shows, one
+// over 64 characters, one that holds an email address, and one that is
+// only a number, a phone's worth of digits or your sign-in id.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PATCH /whoami (the `UpdateWhoami` operationId).
+func (c *Client) UpdateWhoami(ctx context.Context, body UpdateWhoamiJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateWhoamiRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // NewGetAuthConfigRequest constructs an http.Request for the GetAuthConfig method
 func NewGetAuthConfigRequest(server string) (*http.Request, error) {
 	var err error
@@ -15075,6 +17452,382 @@ func NewGetAuthConfigRequest(server string) (*http.Request, error) {
 	return req, nil
 }
 
+// NewSignOutOwnDeviceRequest constructs an http.Request for the SignOutOwnDevice method
+func NewSignOutOwnDeviceRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/device")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGetOwnDeviceRequest constructs an http.Request for the GetOwnDevice method
+func NewGetOwnDeviceRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/device")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewAnswerApprovalOnDeviceRequest calls the generic AnswerApprovalOnDevice builder with application/json body
+func NewAnswerApprovalOnDeviceRequest(server string, approvalID ApprovalID, params *AnswerApprovalOnDeviceParams, body AnswerApprovalOnDeviceJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewAnswerApprovalOnDeviceRequestWithBody(server, approvalID, params, "application/json", bodyReader)
+}
+
+// NewAnswerApprovalOnDeviceRequestWithBody constructs an http.Request for the AnswerApprovalOnDevice method, with any body, and a specified content type
+func NewAnswerApprovalOnDeviceRequestWithBody(server string, approvalID ApprovalID, params *AnswerApprovalOnDeviceParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "approvalID", approvalID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/device/approvals/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.After != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "after", *params.After, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: "int64"}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewClaimDeviceRequest calls the generic ClaimDevice builder with application/json body
+func NewClaimDeviceRequest(server string, body ClaimDeviceJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewClaimDeviceRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewClaimDeviceRequestWithBody constructs an http.Request for the ClaimDevice method, with any body, and a specified content type
+func NewClaimDeviceRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/device/claim")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewStreamDeviceEventsRequest constructs an http.Request for the StreamDeviceEvents method
+func NewStreamDeviceEventsRequest(server string, params *StreamDeviceEventsParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/device/events")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.After != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "after", *params.After, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: "int64"}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewAnswerLookOnDeviceRequest calls the generic AnswerLookOnDevice builder with application/json body
+func NewAnswerLookOnDeviceRequest(server string, look string, body AnswerLookOnDeviceJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewAnswerLookOnDeviceRequestWithBody(server, look, "application/json", bodyReader)
+}
+
+// NewAnswerLookOnDeviceRequestWithBody constructs an http.Request for the AnswerLookOnDevice method, with any body, and a specified content type
+func NewAnswerLookOnDeviceRequestWithBody(server string, look string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "look", look, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/device/looks/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewSayOnDeviceRequest calls the generic SayOnDevice builder with application/json body
+func NewSayOnDeviceRequest(server string, params *SayOnDeviceParams, body SayOnDeviceJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSayOnDeviceRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewSayOnDeviceRequestWithBody constructs an http.Request for the SayOnDevice method, with any body, and a specified content type
+func NewSayOnDeviceRequestWithBody(server string, params *SayOnDeviceParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/device/say")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.After != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "after", *params.After, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: "int64"}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewStopRunOnDeviceRequest calls the generic StopRunOnDevice builder with application/json body
+func NewStopRunOnDeviceRequest(server string, body StopRunOnDeviceJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewStopRunOnDeviceRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewStopRunOnDeviceRequestWithBody constructs an http.Request for the StopRunOnDevice method, with any body, and a specified content type
+func NewStopRunOnDeviceRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/device/stop")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewGetHealthRequest constructs an http.Request for the GetHealth method
 func NewGetHealthRequest(server string) (*http.Request, error) {
 	var err error
@@ -15085,6 +17838,33 @@ func NewGetHealthRequest(server string) (*http.Request, error) {
 	}
 
 	operationPath := fmt.Sprintf("/healthz")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewListMyDeviceChannelsRequest constructs an http.Request for the ListMyDeviceChannels method
+func NewListMyDeviceChannelsRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/me/device-channels")
 	if operationPath[0] == '/' {
 		operationPath = "." + operationPath
 	}
@@ -16741,6 +19521,212 @@ func NewUpdateBotRequestWithBody(server string, id TeamID, channelID openapi_typ
 	return req, nil
 }
 
+// NewListDevicesRequest constructs an http.Request for the ListDevices method
+func NewListDevicesRequest(server string, id TeamID, channelID ChannelID, params *ListDevicesParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "channelID", channelID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/teams/%s/channels/%s/devices", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Q != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "q", *params.Q, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Status != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "status", *params.Status, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "array", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Limit != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "limit", *params.Limit, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: "int32"}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Cursor != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "cursor", *params.Cursor, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewLinkDeviceRequest calls the generic LinkDevice builder with application/json body
+func NewLinkDeviceRequest(server string, id TeamID, channelID ChannelID, body LinkDeviceJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewLinkDeviceRequestWithBody(server, id, channelID, "application/json", bodyReader)
+}
+
+// NewLinkDeviceRequestWithBody constructs an http.Request for the LinkDevice method, with any body, and a specified content type
+func NewLinkDeviceRequestWithBody(server string, id TeamID, channelID ChannelID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "channelID", channelID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/teams/%s/channels/%s/devices", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewSignOutDeviceRequest constructs an http.Request for the SignOutDevice method
+func NewSignOutDeviceRequest(server string, id TeamID, channelID ChannelID, deviceID openapi_types.UUID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "channelID", channelID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam2 string
+
+	pathParam2, err = runtime.StyleParamWithOptions("simple", false, "deviceID", deviceID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/teams/%s/channels/%s/devices/%s", pathParam0, pathParam1, pathParam2)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewGetChannelPairingRequest constructs an http.Request for the GetChannelPairing method
 func NewGetChannelPairingRequest(server string, id TeamID, channelID openapi_types.UUID) (*http.Request, error) {
 	var err error
@@ -17155,6 +20141,115 @@ func NewListChannelSessionsRequest(server string, id TeamID, channelID ChannelID
 		// styled parameters, preserving literal commas as delimiters
 		// per the OpenAPI spec (e.g. "color=blue,black,brown").
 		var rawQueryFragments []string
+
+		if params.Limit != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "limit", *params.Limit, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: "int32"}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Cursor != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "cursor", *params.Cursor, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewListChatPeopleRequest constructs an http.Request for the ListChatPeople method
+func NewListChatPeopleRequest(server string, id TeamID, params *ListChatPeopleParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/teams/%s/chats/people", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Q != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "q", *params.Q, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Person != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "person", *params.Person, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: "uuid"}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Name != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "name", *params.Name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
 
 		if params.Limit != nil {
 
@@ -18330,6 +21425,18 @@ func NewListMyMemoriesRequest(server string, id TeamID, params *ListMyMemoriesPa
 		// per the OpenAPI spec (e.g. "color=blue,black,brown").
 		var rawQueryFragments []string
 
+		if params.Scope != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "scope", *params.Scope, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
 		if params.Limit != nil {
 
 			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "limit", *params.Limit, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: "int32"}); err != nil {
@@ -18835,6 +21942,18 @@ func NewListMemoriesRequest(server string, id TeamID, params *ListMemoriesParams
 		if params.Session != nil {
 
 			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "session", *params.Session, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: "uuid"}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.About != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "about", *params.About, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: "uuid"}); err != nil {
 				return nil, err
 			} else {
 				for _, qp := range strings.Split(queryFrag, "&") {
@@ -19702,7 +22821,7 @@ func NewGetRunRequest(server string, id TeamID, runID RunID) (*http.Request, err
 }
 
 // NewCancelRunRequest constructs an http.Request for the CancelRun method
-func NewCancelRunRequest(server string, id TeamID, runID RunID) (*http.Request, error) {
+func NewCancelRunRequest(server string, id TeamID, runID RunID, params *CancelRunParams) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -19732,6 +22851,33 @@ func NewCancelRunRequest(server string, id TeamID, runID RunID) (*http.Request, 
 	queryURL, err := serverURL.Parse(operationPath)
 	if err != nil {
 		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Chain != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "chain", *params.Chain, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
 	}
 
 	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
@@ -20035,6 +23181,14 @@ func NewListScheduleTargetsRequest(server string, id TeamID, params *ListSchedul
 		// styled parameters, preserving literal commas as delimiters
 		// per the OpenAPI spec (e.g. "color=blue,black,brown").
 		var rawQueryFragments []string
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "agent_id", params.AgentID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: "uuid"}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
 
 		if params.Q != nil {
 
@@ -21214,6 +24368,47 @@ func NewGetSessionAttachmentRequest(server string, id TeamID, sessionID openapi_
 	}
 
 	operationPath := fmt.Sprintf("/teams/%s/sessions/%s/attachments/%s", pathParam0, pathParam1, pathParam2)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewListSessionChainsRequest constructs an http.Request for the ListSessionChains method
+func NewListSessionChainsRequest(server string, id TeamID, sessionID openapi_types.UUID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "sessionID", sessionID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/teams/%s/sessions/%s/chains", pathParam0, pathParam1)
 	if operationPath[0] == '/' {
 		operationPath = "." + operationPath
 	}
@@ -22714,6 +25909,46 @@ func NewGetWhoamiRequest(server string) (*http.Request, error) {
 	return req, nil
 }
 
+// NewUpdateWhoamiRequest calls the generic UpdateWhoami builder with application/json body
+func NewUpdateWhoamiRequest(server string, body UpdateWhoamiJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewUpdateWhoamiRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewUpdateWhoamiRequestWithBody constructs an http.Request for the UpdateWhoami method, with any body, and a specified content type
+func NewUpdateWhoamiRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/whoami")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPatch, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 func (c *Client) applyEditors(ctx context.Context, req *http.Request, additionalEditors []RequestEditorFn) error {
 	for _, r := range c.RequestEditors {
 		if err := r(ctx, req); err != nil {
@@ -22774,6 +26009,407 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /auth/config (the `GetAuthConfig` operationId).
 	GetAuthConfigWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetAuthConfigResponse, error)
 
+	// SignOutOwnDeviceWithResponse Sign the device that asks out
+	//
+	// As `signOutDevice` does, by its owner.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /device (the `SignOutOwnDevice` operationId).
+	SignOutOwnDeviceWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*SignOutOwnDeviceResponse, error)
+
+	// GetOwnDeviceWithResponse The device that asks, and whom it may call
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /device (the `GetOwnDevice` operationId).
+	GetOwnDeviceWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetOwnDeviceResponse, error)
+
+	// AnswerApprovalOnDeviceWithBodyWithResponse Answer what an agent asks the device's person
+	//
+	// Only a request made of them, in their own chat on the app, and only
+	// while their role lets them approve their own (`approval:self`).
+	// Anything else waits for an approver on the dashboard. A yes is for
+	// the one call asked about.
+	//
+	// The answer is a stream as `sayOnDevice`'s, of what the run does next.
+	// It opens with a `custom` event named `decided`: `approval_id` and
+	// `approved`. It ends at once when the run still waits, for another
+	// request or a question. What comes of an answer to an agent at work in
+	// the background is told by the one it works for, whose run this
+	// follows. Where that one waits for the person itself the stream ends
+	// at once too, and the rest is on `streamDeviceEvents`.
+	//
+	// The same answer again is the one that was given: a client that lost
+	// its connection sends it again with the last event it saw, as
+	// `Last-Event-ID` or `after`, and gets the rest. With neither the
+	// stream starts with the next event, and what came before is not told.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /device/approvals/{approvalID} (the `AnswerApprovalOnDevice` operationId).
+	AnswerApprovalOnDeviceWithBodyWithResponse(ctx context.Context, approvalID ApprovalID, params *AnswerApprovalOnDeviceParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AnswerApprovalOnDeviceResponse, error)
+
+	// AnswerApprovalOnDeviceWithResponse Answer what an agent asks the device's person
+	//
+	// Only a request made of them, in their own chat on the app, and only
+	// while their role lets them approve their own (`approval:self`).
+	// Anything else waits for an approver on the dashboard. A yes is for
+	// the one call asked about.
+	//
+	// The answer is a stream as `sayOnDevice`'s, of what the run does next.
+	// It opens with a `custom` event named `decided`: `approval_id` and
+	// `approved`. It ends at once when the run still waits, for another
+	// request or a question. What comes of an answer to an agent at work in
+	// the background is told by the one it works for, whose run this
+	// follows. Where that one waits for the person itself the stream ends
+	// at once too, and the rest is on `streamDeviceEvents`.
+	//
+	// The same answer again is the one that was given: a client that lost
+	// its connection sends it again with the last event it saw, as
+	// `Last-Event-ID` or `after`, and gets the rest. With neither the
+	// stream starts with the next event, and what came before is not told.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /device/approvals/{approvalID} (the `AnswerApprovalOnDevice` operationId).
+	AnswerApprovalOnDeviceWithResponse(ctx context.Context, approvalID ApprovalID, params *AnswerApprovalOnDeviceParams, body AnswerApprovalOnDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*AnswerApprovalOnDeviceResponse, error)
+
+	// ClaimDeviceWithBodyWithResponse Take a linked device's key
+	//
+	// For the app, with the pass its person's browser handed it and the
+	// secret behind the challenge the device was linked with. It answers
+	// with the device's own **key**, shown this once: the only thing the
+	// `/device` routes take, and good for nothing else. Every refusal is
+	// the same, whichever part was wrong or late.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /device/claim (the `ClaimDevice` operationId).
+	ClaimDeviceWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ClaimDeviceResponse, error)
+
+	// ClaimDeviceWithResponse Take a linked device's key
+	//
+	// For the app, with the pass its person's browser handed it and the
+	// secret behind the challenge the device was linked with. It answers
+	// with the device's own **key**, shown this once: the only thing the
+	// `/device` routes take, and good for nothing else. Every refusal is
+	// the same, whichever part was wrong or late.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /device/claim (the `ClaimDevice` operationId).
+	ClaimDeviceWithResponse(ctx context.Context, body ClaimDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*ClaimDeviceResponse, error)
+
+	// StreamDeviceEventsWithResponse Follow the device's person's chat
+	//
+	// A stream as `streamSessionEvents`' of the chat they have on the app,
+	// for what comes with nothing asked from here: a schedule's answer, one
+	// that comes late, or what they say on another device. It is read every
+	// 5 seconds, and ends when the device is signed out.
+	//
+	// A client sends the last event it saw as `Last-Event-ID`, or `after`,
+	// and gets everything since. With neither it starts with the next event,
+	// rather than from the beginning. The first event is `at_work`, though
+	// nobody may be, and bears the number the stream begins after, 0 where
+	// nothing was said in the chat yet: what a client goes on from that
+	// loses it before anything else comes.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /device/events (the `StreamDeviceEvents` operationId).
+	StreamDeviceEventsWithResponse(ctx context.Context, params *StreamDeviceEventsParams, reqEditors ...RequestEditorFn) (*StreamDeviceEventsResponse, error)
+
+	// AnswerLookOnDeviceWithBodyWithResponse Tell an agent what became of its steps, and show it the window
+	//
+	// Answers a look (`sayOnDevice`) of a run at work on this computer: what
+	// was done since the last one, why the steps stopped if they did, and the
+	// window as it is now. The agent is told that nothing came after 30
+	// seconds without a word. So while its steps go on the app says
+	// `still: working` before that, as often as it takes, and `still: asking`
+	// when its person is asked something there first, which gives them 5
+	// minutes. What ends a look that never ends is the run's own time.
+	//
+	// A look is answered once. The same answer sent again after a lost
+	// connection is taken for given while the run is at work. A 404 is final:
+	// the run is over, or waits for something else. An answer that comes too
+	// late for its look is read with the run's next. The window is kept until
+	// the run ends, and is then deleted; what was done stays with the run, and
+	// so does what the agent wrote about the window itself.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /device/looks/{look} (the `AnswerLookOnDevice` operationId).
+	AnswerLookOnDeviceWithBodyWithResponse(ctx context.Context, look string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AnswerLookOnDeviceResponse, error)
+
+	// AnswerLookOnDeviceWithResponse Tell an agent what became of its steps, and show it the window
+	//
+	// Answers a look (`sayOnDevice`) of a run at work on this computer: what
+	// was done since the last one, why the steps stopped if they did, and the
+	// window as it is now. The agent is told that nothing came after 30
+	// seconds without a word. So while its steps go on the app says
+	// `still: working` before that, as often as it takes, and `still: asking`
+	// when its person is asked something there first, which gives them 5
+	// minutes. What ends a look that never ends is the run's own time.
+	//
+	// A look is answered once. The same answer sent again after a lost
+	// connection is taken for given while the run is at work. A 404 is final:
+	// the run is over, or waits for something else. An answer that comes too
+	// late for its look is read with the run's next. The window is kept until
+	// the run ends, and is then deleted; what was done stays with the run, and
+	// so does what the agent wrote about the window itself.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /device/looks/{look} (the `AnswerLookOnDevice` operationId).
+	AnswerLookOnDeviceWithResponse(ctx context.Context, look string, body AnswerLookOnDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*AnswerLookOnDeviceResponse, error)
+
+	// SayOnDeviceWithBodyWithResponse Say something, and read the answer as it is written
+	//
+	// Says `text` in the device's person's own chat, which all their
+	// devices share, and follows it. It is for `bot_id`, or, left out,
+	// for each agent whose word is among the first three words said
+	// ("Coder, …", "Hey Coder, …"); the one with no word goes by its own
+	// name. What calls nobody is for the agent they are talking with (the
+	// one they last said something to, or that last asked them something or
+	// answered, in the last five minutes), else for one whose question
+	// waits for them, else for the one with no word. An agent at work on
+	// something for them reads it there (`steered`). A name and "stop",
+	// and nothing else, is for what that agent is at work on: the chain of
+	// hand-overs it is in stops, and a run of its own reads the word. With
+	// nothing of its own at work it is for the chain at work in the chat,
+	// and with none it begins nothing, also where an agent that has finished
+	// wrote a question at its end.
+	//
+	// The answer is a server-sent event stream in the catalog of
+	// `streamSessionEvents`. It begins after the last event the app saw, as
+	// `Last-Event-ID` or `after`, also where that is before the words. An
+	// app that hears the chat on more streams than one begins each where it
+	// is, and takes an event of the chat when its number is higher than all
+	// before: so it gets each once, and in order. What a stream says of
+	// itself (`delivered`, `decided`, `at_work` and `over`) is none of them,
+	// and bears the number of what came before it. With neither, the stream
+	// begins with what follows the message.
+	//
+	// It opens with a `custom` event named `delivered`, which bears the
+	// number the stream begins after. Its `value` is the message's
+	// `message_id` and, in `to`, for each agent asked: `bot_id`, `agent`,
+	// and `run_id`, or `unanswered`, why nothing answers. A run at work
+	// already has `steered`, and `answers` too where the words answer what
+	// it asked. Those it has been given, while its `message_consumed` says
+	// when it reads any others. Words said again under their `key` come with no
+	// `run_id`. The stream ends once each of them has
+	// finished, with any agent it handed the work to, or waits for a person:
+	// for a request to be answered, or a question. Words that answer such a
+	// question are followed as the run that asked goes on. Its last event is
+	// then a `custom` one named `over`. A stream that ends without it broke
+	// off, and there may be more. It ends at once when the device is signed
+	// out.
+	//
+	// An agent that works for another in the background asks for a yes in
+	// its own time, in a `custom` event named `approval_prompted`, while the
+	// other goes on. The stream ends when such waits are all that is left,
+	// and the person was asked about each. A call made beside one that waits
+	// may end later: what came of it is told with what follows the answer.
+	//
+	// A stream may begin in the middle of a run, whose first event said
+	// whose it is. So where any run was at work, `custom` named `at_work`
+	// comes next, on each of the device's streams: its `value` holds
+	// `runs`, each with its `run_id`, its `agent` and, for one that does a
+	// part for another, that one's `parent_run_id`. What such a part says
+	// in `text_message_chunk` and `run_finished` is for the run it is done
+	// for, not for the person.
+	//
+	// `key` names what is said. A client that lost the stream says the same
+	// again under the same key, with the last event it saw: the message is
+	// stored once and started once, and the rest follows. A "stop" said
+	// again is for what was at work when it was first said, and not for what
+	// began since.
+	//
+	// With `computer` the agent may work the computer the words are said on.
+	// The app says so with each thing said, once its person allows it there.
+	// It holds for the run that the words begin, and for whoever that hands
+	// its work to. A run at work keeps the computer its first words were said
+	// on, and is told when later ones come from another, or with no leave.
+	// The app takes the leave back at any moment by doing no more steps, and
+	// says so as the `problem` of the next look.
+	//
+	// The agent then writes steps between its words, and a `custom` event
+	// named `device` brings each as its line ends, in order with the words:
+	// `device_id`, the one computer it is for, and `do`, the step.
+	//
+	// | `do` | What it does |
+	// | --- | --- |
+	// | `press 12`, `press "Reply"` | presses an item, by its number or its name |
+	// | `open 12` | opens an item, such as a mail in a list |
+	// | `type 14 "text"`, `type "Message" "text"` | puts text in a field, in place of what is there |
+	// | `add 14 "text"` | adds text at the end of what is there |
+	// | `enter 14` | presses Return in a field |
+	// | `menu "View > Zoom In"` | takes a command of the app's menus |
+	// | `key "cmd+f"` | presses keys |
+	// | `scroll down`, `scroll up` | scrolls the window |
+	// | `open "Safari"` | opens an app, or goes to it |
+	// | `web "https://example.com"` | opens a web address |
+	//
+	// A number is an item's in the newest window shown to that run. Text is
+	// quoted as in JSON.
+	//
+	// **The brain checks none of these.** An agent wrote them, after reading
+	// what others wrote, so any may be nonsense or worse. The app asks its
+	// person, on that computer, before a step that may send, delete, pay,
+	// share, install or run something, whatever its verb: `press`, `open`,
+	// `enter`, `key` and `menu` can each do that. It asks before `web` opens
+	// an address, or `type` and `enter` look something up, with words in it
+	// that are not the person's own, as those would go out with it. Where it
+	// cannot tell, it asks. A yes is for the one step asked about.
+	//
+	// With `look` in place of `do` the agent waits to be told what became
+	// of the steps before it: `answerLookOnDevice`, by this name. `call` is
+	// the tool call that made it. Every device of the person gets these
+	// events, and each does only its own. Two runs may work one computer: the
+	// app does the steps of each in their order, by the window that run was
+	// shown. Each is done once: a client that follows an answer again passes
+	// over those it did, by the events' numbers.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /device/say (the `SayOnDevice` operationId).
+	SayOnDeviceWithBodyWithResponse(ctx context.Context, params *SayOnDeviceParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SayOnDeviceResponse, error)
+
+	// SayOnDeviceWithResponse Say something, and read the answer as it is written
+	//
+	// Says `text` in the device's person's own chat, which all their
+	// devices share, and follows it. It is for `bot_id`, or, left out,
+	// for each agent whose word is among the first three words said
+	// ("Coder, …", "Hey Coder, …"); the one with no word goes by its own
+	// name. What calls nobody is for the agent they are talking with (the
+	// one they last said something to, or that last asked them something or
+	// answered, in the last five minutes), else for one whose question
+	// waits for them, else for the one with no word. An agent at work on
+	// something for them reads it there (`steered`). A name and "stop",
+	// and nothing else, is for what that agent is at work on: the chain of
+	// hand-overs it is in stops, and a run of its own reads the word. With
+	// nothing of its own at work it is for the chain at work in the chat,
+	// and with none it begins nothing, also where an agent that has finished
+	// wrote a question at its end.
+	//
+	// The answer is a server-sent event stream in the catalog of
+	// `streamSessionEvents`. It begins after the last event the app saw, as
+	// `Last-Event-ID` or `after`, also where that is before the words. An
+	// app that hears the chat on more streams than one begins each where it
+	// is, and takes an event of the chat when its number is higher than all
+	// before: so it gets each once, and in order. What a stream says of
+	// itself (`delivered`, `decided`, `at_work` and `over`) is none of them,
+	// and bears the number of what came before it. With neither, the stream
+	// begins with what follows the message.
+	//
+	// It opens with a `custom` event named `delivered`, which bears the
+	// number the stream begins after. Its `value` is the message's
+	// `message_id` and, in `to`, for each agent asked: `bot_id`, `agent`,
+	// and `run_id`, or `unanswered`, why nothing answers. A run at work
+	// already has `steered`, and `answers` too where the words answer what
+	// it asked. Those it has been given, while its `message_consumed` says
+	// when it reads any others. Words said again under their `key` come with no
+	// `run_id`. The stream ends once each of them has
+	// finished, with any agent it handed the work to, or waits for a person:
+	// for a request to be answered, or a question. Words that answer such a
+	// question are followed as the run that asked goes on. Its last event is
+	// then a `custom` one named `over`. A stream that ends without it broke
+	// off, and there may be more. It ends at once when the device is signed
+	// out.
+	//
+	// An agent that works for another in the background asks for a yes in
+	// its own time, in a `custom` event named `approval_prompted`, while the
+	// other goes on. The stream ends when such waits are all that is left,
+	// and the person was asked about each. A call made beside one that waits
+	// may end later: what came of it is told with what follows the answer.
+	//
+	// A stream may begin in the middle of a run, whose first event said
+	// whose it is. So where any run was at work, `custom` named `at_work`
+	// comes next, on each of the device's streams: its `value` holds
+	// `runs`, each with its `run_id`, its `agent` and, for one that does a
+	// part for another, that one's `parent_run_id`. What such a part says
+	// in `text_message_chunk` and `run_finished` is for the run it is done
+	// for, not for the person.
+	//
+	// `key` names what is said. A client that lost the stream says the same
+	// again under the same key, with the last event it saw: the message is
+	// stored once and started once, and the rest follows. A "stop" said
+	// again is for what was at work when it was first said, and not for what
+	// began since.
+	//
+	// With `computer` the agent may work the computer the words are said on.
+	// The app says so with each thing said, once its person allows it there.
+	// It holds for the run that the words begin, and for whoever that hands
+	// its work to. A run at work keeps the computer its first words were said
+	// on, and is told when later ones come from another, or with no leave.
+	// The app takes the leave back at any moment by doing no more steps, and
+	// says so as the `problem` of the next look.
+	//
+	// The agent then writes steps between its words, and a `custom` event
+	// named `device` brings each as its line ends, in order with the words:
+	// `device_id`, the one computer it is for, and `do`, the step.
+	//
+	// | `do` | What it does |
+	// | --- | --- |
+	// | `press 12`, `press "Reply"` | presses an item, by its number or its name |
+	// | `open 12` | opens an item, such as a mail in a list |
+	// | `type 14 "text"`, `type "Message" "text"` | puts text in a field, in place of what is there |
+	// | `add 14 "text"` | adds text at the end of what is there |
+	// | `enter 14` | presses Return in a field |
+	// | `menu "View > Zoom In"` | takes a command of the app's menus |
+	// | `key "cmd+f"` | presses keys |
+	// | `scroll down`, `scroll up` | scrolls the window |
+	// | `open "Safari"` | opens an app, or goes to it |
+	// | `web "https://example.com"` | opens a web address |
+	//
+	// A number is an item's in the newest window shown to that run. Text is
+	// quoted as in JSON.
+	//
+	// **The brain checks none of these.** An agent wrote them, after reading
+	// what others wrote, so any may be nonsense or worse. The app asks its
+	// person, on that computer, before a step that may send, delete, pay,
+	// share, install or run something, whatever its verb: `press`, `open`,
+	// `enter`, `key` and `menu` can each do that. It asks before `web` opens
+	// an address, or `type` and `enter` look something up, with words in it
+	// that are not the person's own, as those would go out with it. Where it
+	// cannot tell, it asks. A yes is for the one step asked about.
+	//
+	// With `look` in place of `do` the agent waits to be told what became
+	// of the steps before it: `answerLookOnDevice`, by this name. `call` is
+	// the tool call that made it. Every device of the person gets these
+	// events, and each does only its own. Two runs may work one computer: the
+	// app does the steps of each in their order, by the window that run was
+	// shown. Each is done once: a client that follows an answer again passes
+	// over those it did, by the events' numbers.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /device/say (the `SayOnDevice` operationId).
+	SayOnDeviceWithResponse(ctx context.Context, params *SayOnDeviceParams, body SayOnDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*SayOnDeviceResponse, error)
+
+	// StopRunOnDeviceWithBodyWithResponse Stop a run in the device's person's chat
+	//
+	// Whichever of their devices began it. A queued or waiting run is over
+	// at once; one at work is asked to stop, and ends in about a second, or
+	// within 15 where a schedule or a watcher began it.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /device/stop (the `StopRunOnDevice` operationId).
+	StopRunOnDeviceWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*StopRunOnDeviceResponse, error)
+
+	// StopRunOnDeviceWithResponse Stop a run in the device's person's chat
+	//
+	// Whichever of their devices began it. A queued or waiting run is over
+	// at once; one at work is asked to stop, and ends in about a second, or
+	// within 15 where a schedule or a watcher began it.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /device/stop (the `StopRunOnDevice` operationId).
+	StopRunOnDeviceWithResponse(ctx context.Context, body StopRunOnDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*StopRunOnDeviceResponse, error)
+
 	// GetHealthWithResponse Liveness
 	//
 	// Answers as long as the process is running. It never touches the
@@ -22783,6 +26419,17 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /healthz (the `GetHealth` operationId).
 	GetHealthWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetHealthResponse, error)
+
+	// ListMyDeviceChannelsWithResponse The app channels of the caller's teams
+	//
+	// Which of the caller's teams have the app, and whom they may call on
+	// each, for the page that links a device. A team has one, so it is one
+	// page. A team without it is not listed.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /me/device-channels (the `ListMyDeviceChannels` operationId).
+	ListMyDeviceChannelsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListMyDeviceChannelsResponse, error)
 
 	// McpOAuthCallbackWithResponse Where an MCP server's sign-in comes back
 	//
@@ -23530,6 +27177,67 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with PATCH /teams/{id}/channels/{channelID}/bots/{botID} (the `UpdateBot` operationId).
 	UpdateBotWithResponse(ctx context.Context, id TeamID, channelID openapi_types.UUID, botID openapi_types.UUID, body UpdateBotJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateBotResponse, error)
 
+	// ListDevicesWithResponse List the devices linked to the team's app channel
+	//
+	// Linked or signed out, the newest first. A caller with
+	// `channel:write` in this team sees everyone's; anyone else sees their
+	// own. A device that was never claimed is not listed.
+	//
+	// `q` matches the device's name, or its owner's name or email,
+	// anywhere in either, in any case. A cursor is only meaningful with the
+	// filters it was issued under.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /teams/{id}/channels/{channelID}/devices (the `ListDevices` operationId).
+	ListDevicesWithResponse(ctx context.Context, id TeamID, channelID ChannelID, params *ListDevicesParams, reqEditors ...RequestEditorFn) (*ListDevicesResponse, error)
+
+	// LinkDeviceWithBodyWithResponse Link the computer the caller is at
+	//
+	// Requires `run:write` in this team: a linked device talks to its
+	// agents as its owner. It makes a device that waits, and answers with
+	// its **pass**, shown this once. The pass is good once and for a
+	// minute, and only for whoever holds the secret behind `challenge`
+	// (`POST /device/claim`), so it can go through a browser. A second call
+	// makes a new pass, and the first is dead.
+	//
+	// The dashboard's page for this calls it with what the app sent there,
+	// and hands the pass to the app on the same computer.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /teams/{id}/channels/{channelID}/devices (the `LinkDevice` operationId).
+	LinkDeviceWithBodyWithResponse(ctx context.Context, id TeamID, channelID ChannelID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*LinkDeviceResponse, error)
+
+	// LinkDeviceWithResponse Link the computer the caller is at
+	//
+	// Requires `run:write` in this team: a linked device talks to its
+	// agents as its owner. It makes a device that waits, and answers with
+	// its **pass**, shown this once. The pass is good once and for a
+	// minute, and only for whoever holds the secret behind `challenge`
+	// (`POST /device/claim`), so it can go through a browser. A second call
+	// makes a new pass, and the first is dead.
+	//
+	// The dashboard's page for this calls it with what the app sent there,
+	// and hands the pass to the app on the same computer.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /teams/{id}/channels/{channelID}/devices (the `LinkDevice` operationId).
+	LinkDeviceWithResponse(ctx context.Context, id TeamID, channelID ChannelID, body LinkDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*LinkDeviceResponse, error)
+
+	// SignOutDeviceWithResponse Sign a device out
+	//
+	// Its owner may, and whoever has `channel:write` in this team; to
+	// anyone else it is not there. Its key opens nothing from its next call
+	// on, an answer it is reading ends there, and what was begun on it is
+	// asked to stop. The device can be told when and by whom.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /teams/{id}/channels/{channelID}/devices/{deviceID} (the `SignOutDevice` operationId).
+	SignOutDeviceWithResponse(ctx context.Context, id TeamID, channelID ChannelID, deviceID openapi_types.UUID, reqEditors ...RequestEditorFn) (*SignOutDeviceResponse, error)
+
 	// GetChannelPairingWithResponse What linking the channel's number shows
 	//
 	// Requires `channel:write` in this team, not `channel:read`: the QR or
@@ -23655,6 +27363,14 @@ type ClientWithResponsesInterface interface {
 	// member or an approver, never as an admin, and may not take an admin's
 	// binding. Otherwise 403.
 	//
+	// Letting an account in as yourself takes `session:read_all` too, unless
+	// it is yours already: what agents know of it is then yours to read and
+	// delete (`/teams/{id}/me/memories?scope=about`), and nobody but you says
+	// the account is yours. Otherwise 403. Letting it in as anyone else does
+	// not, unless it carries someone's conversations over (below): who
+	// approves is trusted to say whose it is, and that user may then read and
+	// delete what is known of it.
+	//
 	// A `sender_ref` that was never pending is accepted: an admin who
 	// already knows a provider id may link it before its owner has spoken.
 	//
@@ -23711,6 +27427,14 @@ type ClientWithResponsesInterface interface {
 	// that is somebody else: an approver may let a stranger speak as a
 	// member or an approver, never as an admin, and may not take an admin's
 	// binding. Otherwise 403.
+	//
+	// Letting an account in as yourself takes `session:read_all` too, unless
+	// it is yours already: what agents know of it is then yours to read and
+	// delete (`/teams/{id}/me/memories?scope=about`), and nobody but you says
+	// the account is yours. Otherwise 403. Letting it in as anyone else does
+	// not, unless it carries someone's conversations over (below): who
+	// approves is trusted to say whose it is, and that user may then read and
+	// delete what is known of it.
 	//
 	// A `sender_ref` that was never pending is accepted: an admin who
 	// already knows a provider id may link it before its owner has spoken.
@@ -23791,6 +27515,28 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /teams/{id}/channels/{channelID}/sessions (the `ListChannelSessions` operationId).
 	ListChannelSessionsWithResponse(ctx context.Context, id TeamID, channelID ChannelID, params *ListChannelSessionsParams, reqEditors ...RequestEditorFn) (*ListChannelSessionsResponse, error)
+
+	// ListChatPeopleWithResponse List who is in the team's chats
+	//
+	// Requires `session:read_all` in this team: which chats there are, and
+	// who is in them, is what their conversations say. Everyone known to be,
+	// or to have been, in a Slack channel or group message, a Telegram group
+	// or a WhatsApp group an agent works in, let in or not, other bots
+	// included and the channel's own left out. By name, one entry for each
+	// chat someone is in.
+	//
+	// `q` matches the name anywhere in it, in any case, and `name` the whole
+	// of it. `person` keeps one person: the account that `person_id` is, in each chat of its channel,
+	// and the other accounts let in as the same user.
+	//
+	// A `person_id` is what a memory about someone takes, and is in one chat.
+	// No account is given, as on WhatsApp it can be a phone number:
+	// `account_id` tells two people of one name apart.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /teams/{id}/chats/people (the `ListChatPeople` operationId).
+	ListChatPeopleWithResponse(ctx context.Context, id TeamID, params *ListChatPeopleParams, reqEditors ...RequestEditorFn) (*ListChatPeopleResponse, error)
 
 	// GetTeamGraphWithResponse The team's graph
 	//
@@ -24199,7 +27945,9 @@ type ClientWithResponsesInterface interface {
 
 	// ForgetMyMemoriesWithResponse Forget everything the team's agents remember about you
 	//
-	// Deletes every one of the caller's memories in the team. Nothing is kept.
+	// Deletes every one of the caller's own memories in the team. Nothing is
+	// kept. What is known of them in chats is not one of these: it is
+	// deleted a line at a time.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -24210,6 +27958,11 @@ type ClientWithResponsesInterface interface {
 	//
 	// Any member. Only the caller's own: nobody else reads them, an admin
 	// included. They are used only in runs for the caller alone.
+	//
+	// `scope=about` lists instead what agents know of the caller in the
+	// team's chats, on every account let in as them. It takes no other
+	// permission, and tells nothing of anyone else but who said each line.
+	// Each carries `about`, with `learned_in` null.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -24236,7 +27989,13 @@ type ClientWithResponsesInterface interface {
 
 	// DeleteMyMemoryWithResponse Delete a memory about yourself
 	//
-	// Another person's memory is not found. Nothing is kept.
+	// One of your own memories, or a line agents know of you in one of the
+	// team's chats, with every other version of it and what agents asked to
+	// be kept that became it. It takes no permission but being in the team.
+	// Another person's is not found, nor is a line that has been changed or
+	// dropped since. No version of it is kept. What an agent asked to be
+	// kept and was refused is deleted 30 days after, and one still being
+	// sorted may keep the same thing again.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -24348,7 +28107,14 @@ type ClientWithResponsesInterface interface {
 	// Requires `memory:read` in this team. The team's memories, or an
 	// agent's (`agent`), or a group conversation's (`session`), which also
 	// requires `session:read_all`. Newest first; active only unless
-	// `status` asks for others. A person's own memory is never listed
+	// `status` asks for others.
+	//
+	// `scope=about` is what agents learned of people and other bots in the
+	// team's chats, everyone's; `about` narrows it to one person, in every
+	// chat they are in. Each carries `about`: who, where, and who said
+	// it. It requires `session:read_all`, as it says what was said there.
+	//
+	// A person's own memory is never listed
 	// here, for anyone: it is under `/me/memories`.
 	//
 	// Returns a wrapper object for the known response body format(s).
@@ -24359,7 +28125,11 @@ type ClientWithResponsesInterface interface {
 	// AddMemoryWithBodyWithResponse Add a memory
 	//
 	// Every scope requires `memory:write`; an agent's also `agent:write`,
-	// and a group conversation's also `session:read_all`. The text is at most the
+	// and a group conversation's, or one about someone in a chat, also
+	// `session:read_all`. One about someone is used in that chat alone, is
+	// never `always`, and at most 20 of 200 characters are kept of one person
+	// there; what a person writes, no agent changes. Nothing is written of
+	// someone who left the chat. The text is at most the
 	// team's `memory_max_chars`, and any control or invisible character
 	// refuses it. Marked `always`, it goes in every prompt of its owner's
 	// runs, within the team's `memory_always_bytes`.
@@ -24372,7 +28142,11 @@ type ClientWithResponsesInterface interface {
 	// AddMemoryWithResponse Add a memory
 	//
 	// Every scope requires `memory:write`; an agent's also `agent:write`,
-	// and a group conversation's also `session:read_all`. The text is at most the
+	// and a group conversation's, or one about someone in a chat, also
+	// `session:read_all`. One about someone is used in that chat alone, is
+	// never `always`, and at most 20 of 200 characters are kept of one person
+	// there; what a person writes, no agent changes. Nothing is written of
+	// someone who left the chat. The text is at most the
 	// team's `memory_max_chars`, and any control or invisible character
 	// refuses it. Marked `always`, it goes in every prompt of its owner's
 	// runs, within the team's `memory_always_bytes`.
@@ -24393,7 +28167,7 @@ type ClientWithResponsesInterface interface {
 
 	// GetMemoryWithResponse Read a memory
 	//
-	// Requires `memory:read`, and `session:read_all` for a conversation's. A person's own is not found here.
+	// Requires `memory:read`, and `session:read_all` for a conversation's or one about someone. A person's own is not found here.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -24456,7 +28230,16 @@ type ClientWithResponsesInterface interface {
 	// `channel` keeps those with an account on that channel, one of this
 	// team's (404 otherwise); `last_spoke_at` is then when each last spoke
 	// on that channel, and `accounts` still lists all of theirs. `kind` is
-	// `signin` or `channel`.
+	// `signin`, `channel` or `bot`.
+	//
+	// With `session:read_all` too, whoever else is in the team's chats is
+	// listed, once for each account: not let in, so with no `user_id` and no
+	// `role`, and with `sender_ref` null, as it can be the phone number of
+	// someone who never wrote. Each entry then has `person_id`, `bot` and
+	// `known`, what agents know of them, which takes `memory:read` as well.
+	// Without `session:read_all` only the members are
+	// listed, those three are null, false and null, and `kind=bot` is
+	// refused.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -24651,10 +28434,24 @@ type ClientWithResponsesInterface interface {
 	// worker stops it at its next heartbeat, within 15 seconds; read the
 	// run, or its events, to see it finish.
 	//
+	// With `chain=true`, the chain of hand-overs the run is in is stopped
+	// instead: nothing more is handed over in it, what it still had to
+	// hand over is called off, every run of it at work is asked to stop as
+	// above, and the chat is told it was stopped, naming the caller by the
+	// name they go by (never their email). The answer is the chain, the
+	// runs asked to stop (`ended`) and the hand-overs called off
+	// (`called_off`). A stop left part-way (a run it could not ask) is
+	// still a 202, with `part_way` set, and is finished by sending it
+	// again; one whose chat line could not be written is a 202 with
+	// `untold` set. 400 for a run in no chain, or a `chain` that is not a
+	// boolean; 409 for a chain with nothing left to stop: every run of it
+	// ended or already asked to stop by a stop, and nothing left to hand
+	// over.
+	//
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /teams/{id}/runs/{runID}/cancel (the `CancelRun` operationId).
-	CancelRunWithResponse(ctx context.Context, id TeamID, runID RunID, reqEditors ...RequestEditorFn) (*CancelRunResponse, error)
+	CancelRunWithResponse(ctx context.Context, id TeamID, runID RunID, params *CancelRunParams, reqEditors ...RequestEditorFn) (*CancelRunResponse, error)
 
 	// StreamRunEventsWithResponse Follow what a run does
 	//
@@ -24786,7 +28583,7 @@ type ClientWithResponsesInterface interface {
 	// ListScheduleTargetsWithResponse List where a schedule may answer
 	//
 	// Requires `schedule:write` in this team. The places the caller may have
-	// a schedule answer, besides its own conversation: chats they talked in
+	// a schedule that runs `agent_id` answer, besides its own conversation: chats they talked in
 	// within 90 days, newest first; then channels and groups (a platform's
 	// own list where it gives one, as Slack does, else the groups the bot
 	// has heard from); then their direct messages, where the platform opens
@@ -24798,6 +28595,11 @@ type ClientWithResponsesInterface interface {
 	// Slack's lists are kept for about five minutes, a refusal for about
 	// thirty seconds. Each kind reads the caller's 200 most recent places
 	// before the search narrows them.
+	//
+	// An agent speaks through its own bot, so a channel it has no bot on, or
+	// a chat its bot is not known to be in, is listed with why, and a
+	// channel's own list is read as its bot sees it. A schedule is held to
+	// the same when it is made.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -24849,11 +28651,16 @@ type ClientWithResponsesInterface interface {
 	// CreateScheduleWithBodyWithResponse Make a schedule
 	//
 	// Requires `schedule:write` in this team. The schedule is active at
-	// once, and runs in a conversation of its own as the caller, with
-	// their permissions when it fires. Its rule is held to the team's
+	// once, and runs as the caller, with their permissions when it fires:
+	// in the conversation of the chat it answers in, or in a conversation
+	// of its own on the dashboard or at a Slack channel's top level. Its rule is held to the team's
 	// minimum interval, and the team's limits on schedules per person and
 	// per team apply. A caller who may not start runs in the team is
 	// refused with 403, as the schedule would only pause at its first fire.
+	// It names the agent it runs, one of this team's. An agent answers
+	// through its own bot, so on a channel that has bots it is refused (400)
+	// where it has none or its bot is not, and in direct messages that are
+	// with another agent's.
 	// `target` is where it answers, a place `listScheduleTargets` listed,
 	// sent back as it is; absent is a conversation of its own. It is
 	// checked again: a channel's top level, or a group's chat, takes
@@ -24869,11 +28676,16 @@ type ClientWithResponsesInterface interface {
 	// CreateScheduleWithResponse Make a schedule
 	//
 	// Requires `schedule:write` in this team. The schedule is active at
-	// once, and runs in a conversation of its own as the caller, with
-	// their permissions when it fires. Its rule is held to the team's
+	// once, and runs as the caller, with their permissions when it fires:
+	// in the conversation of the chat it answers in, or in a conversation
+	// of its own on the dashboard or at a Slack channel's top level. Its rule is held to the team's
 	// minimum interval, and the team's limits on schedules per person and
 	// per team apply. A caller who may not start runs in the team is
 	// refused with 403, as the schedule would only pause at its first fire.
+	// It names the agent it runs, one of this team's. An agent answers
+	// through its own bot, so on a channel that has bots it is refused (400)
+	// where it has none or its bot is not, and in direct messages that are
+	// with another agent's.
 	// `target` is where it answers, a place `listScheduleTargets` listed,
 	// sent back as it is; absent is a conversation of its own. It is
 	// checked again: a channel's top level, or a group's chat, takes
@@ -24935,7 +28747,9 @@ type ClientWithResponsesInterface interface {
 	// resumes it, by its maker or one who holds `schedule:manage`; a
 	// resumed schedule fires from now, and what it missed while paused is
 	// not caught up. Everything named is changed together, or nothing is.
-	// A new rule or zone moves its next fire.
+	// A new rule or zone moves its next fire. One paused as `no_agent` is
+	// resumed once it names an agent, which one request may do with
+	// `agent_id` and `status`.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -24950,7 +28764,9 @@ type ClientWithResponsesInterface interface {
 	// resumes it, by its maker or one who holds `schedule:manage`; a
 	// resumed schedule fires from now, and what it missed while paused is
 	// not caught up. Everything named is changed together, or nothing is.
-	// A new rule or zone moves its next fire.
+	// A new rule or zone moves its next fire. One paused as `no_agent` is
+	// resumed once it names an agent, which one request may do with
+	// `agent_id` and `status`.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -25003,7 +28819,8 @@ type ClientWithResponsesInterface interface {
 	// then, so a caller who may not start runs in the team is refused with
 	// 403, as is one without `channel:write` for a schedule posting where a
 	// group reads it. A schedule answering in its maker's direct messages
-	// or their own thread cannot be handed on: 409.
+	// or their own thread cannot be handed on: 409. One paused for its
+	// maker reads `by_person` from then, or `no_agent` with no agent.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -25285,6 +29102,25 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /teams/{id}/sessions/{sessionID}/attachments/{attachmentID} (the `GetSessionAttachment` operationId).
 	GetSessionAttachmentWithResponse(ctx context.Context, id TeamID, sessionID openapi_types.UUID, attachmentID openapi_types.UUID, reqEditors ...RequestEditorFn) (*GetSessionAttachmentResponse, error)
+
+	// ListSessionChainsWithResponse List the chains of hand-overs in a conversation
+	//
+	// The conversation's newest 50 chains, and any older one still at work,
+	// newest first: a chain is what agents handed on to one another from one run. Each has its hand-overs
+	// and what became of them, which the `handed` event on the stream
+	// cannot say: it is written as the work is handed over, before anything
+	// has taken it up.
+	//
+	// To stop a chain, cancel its `run_id` with `chain=true`.
+	//
+	// Visible exactly where the session is: a session in another team, or
+	// somebody else's `direct` session without `session:read_all`, answers
+	// 404 with the same body as a session that does not exist.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /teams/{id}/sessions/{sessionID}/chains (the `ListSessionChains` operationId).
+	ListSessionChainsWithResponse(ctx context.Context, id TeamID, sessionID openapi_types.UUID, reqEditors ...RequestEditorFn) (*ListSessionChainsResponse, error)
 
 	// StreamSessionEventsWithResponse Follow a conversation
 	//
@@ -25720,7 +29556,8 @@ type ClientWithResponsesInterface interface {
 	// its last run (an hour unless given) is held and given to the next run.
 	// The team's limits on schedules and watchers per person and per team
 	// apply, and a caller who may not start runs is refused with 403.
-	// `target` is where it answers, as for a schedule.
+	// It names the agent it runs, and `target` is where it answers, both as
+	// for a schedule.
 	//
 	// A `webhook` watcher has no `url`, `selector` or `every_seconds`: it
 	// runs when its `hook_url` is called with a delivery signed by its
@@ -25747,7 +29584,8 @@ type ClientWithResponsesInterface interface {
 	// its last run (an hour unless given) is held and given to the next run.
 	// The team's limits on schedules and watchers per person and per team
 	// apply, and a caller who may not start runs is refused with 403.
-	// `target` is where it answers, as for a schedule.
+	// It names the agent it runs, and `target` is where it answers, both as
+	// for a schedule.
 	//
 	// A `webhook` watcher has no `url`, `selector` or `every_seconds`: it
 	// runs when its `hook_url` is called with a delivery signed by its
@@ -25876,7 +29714,8 @@ type ClientWithResponsesInterface interface {
 	// posting where a group reads it. One answering in its maker's direct
 	// messages or their own thread cannot be handed on: 409. A webhook
 	// watcher gets a new secret, in this answer only as `secret`, so the
-	// one its old maker held stops working.
+	// one its old maker held stops working. One paused for its maker reads
+	// `by_person` from then, or `no_agent` with no agent.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -25919,6 +29758,40 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /whoami (the `GetWhoami` operationId).
 	GetWhoamiWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetWhoamiResponse, error)
+
+	// UpdateWhoamiWithBodyWithResponse Set your own name
+	//
+	// What agents call you where a chat's platform does not give your name,
+	// and what your teams see beside your email. It wins over the name your
+	// sign-in gives, and stays through every sign-in, until you send null.
+	//
+	// Only your own: no id is taken. A name gives no rights.
+	//
+	// Refused with a 400 and the reason: a name nothing of which shows, one
+	// over 64 characters, one that holds an email address, and one that is
+	// only a number, a phone's worth of digits or your sign-in id.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PATCH /whoami (the `UpdateWhoami` operationId).
+	UpdateWhoamiWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateWhoamiResponse, error)
+
+	// UpdateWhoamiWithResponse Set your own name
+	//
+	// What agents call you where a chat's platform does not give your name,
+	// and what your teams see beside your email. It wins over the name your
+	// sign-in gives, and stays through every sign-in, until you send null.
+	//
+	// Only your own: no id is taken. A name gives no rights.
+	//
+	// Refused with a 400 and the reason: a name nothing of which shows, one
+	// over 64 characters, one that holds an email address, and one that is
+	// only a number, a phone's worth of digits or your sign-in id.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PATCH /whoami (the `UpdateWhoami` operationId).
+	UpdateWhoamiWithResponse(ctx context.Context, body UpdateWhoamiJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateWhoamiResponse, error)
 }
 
 type GetAuthConfigResponse struct {
@@ -25962,6 +29835,390 @@ func (r GetAuthConfigResponse) ContentType() string {
 	return ""
 }
 
+// SignOutOwnDeviceResponse401Headers the declared response headers of an HTTP 401 response for SignOutOwnDevice
+type SignOutOwnDeviceResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type SignOutOwnDeviceResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *NotLinked
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *SignOutOwnDeviceResponse401Headers
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r SignOutOwnDeviceResponse) GetJSON401() *NotLinked {
+	return r.JSON401
+}
+
+// GetBody returns the raw response body bytes
+func (r SignOutOwnDeviceResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SignOutOwnDeviceResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SignOutOwnDeviceResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SignOutOwnDeviceResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// GetOwnDeviceResponse401Headers the declared response headers of an HTTP 401 response for GetOwnDevice
+type GetOwnDeviceResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type GetOwnDeviceResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *OwnDevice
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *NotLinked
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *GetOwnDeviceResponse401Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetOwnDeviceResponse) GetJSON200() *OwnDevice {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetOwnDeviceResponse) GetJSON401() *NotLinked {
+	return r.JSON401
+}
+
+// GetBody returns the raw response body bytes
+func (r GetOwnDeviceResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetOwnDeviceResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetOwnDeviceResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetOwnDeviceResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// AnswerApprovalOnDeviceResponse401Headers the declared response headers of an HTTP 401 response for AnswerApprovalOnDevice
+type AnswerApprovalOnDeviceResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type AnswerApprovalOnDeviceResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *NotLinked
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *AnswerApprovalOnDeviceResponse401Headers
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r AnswerApprovalOnDeviceResponse) GetJSON401() *NotLinked {
+	return r.JSON401
+}
+
+// GetBody returns the raw response body bytes
+func (r AnswerApprovalOnDeviceResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r AnswerApprovalOnDeviceResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r AnswerApprovalOnDeviceResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r AnswerApprovalOnDeviceResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ClaimDeviceResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ClaimedDevice
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ClaimDeviceResponse) GetJSON200() *ClaimedDevice {
+	return r.JSON200
+}
+
+// GetBody returns the raw response body bytes
+func (r ClaimDeviceResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ClaimDeviceResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ClaimDeviceResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ClaimDeviceResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// StreamDeviceEventsResponse401Headers the declared response headers of an HTTP 401 response for StreamDeviceEvents
+type StreamDeviceEventsResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type StreamDeviceEventsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *NotLinked
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *StreamDeviceEventsResponse401Headers
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r StreamDeviceEventsResponse) GetJSON401() *NotLinked {
+	return r.JSON401
+}
+
+// GetBody returns the raw response body bytes
+func (r StreamDeviceEventsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r StreamDeviceEventsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r StreamDeviceEventsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r StreamDeviceEventsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// AnswerLookOnDeviceResponse401Headers the declared response headers of an HTTP 401 response for AnswerLookOnDevice
+type AnswerLookOnDeviceResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type AnswerLookOnDeviceResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *NotLinked
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *AnswerLookOnDeviceResponse401Headers
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r AnswerLookOnDeviceResponse) GetJSON401() *NotLinked {
+	return r.JSON401
+}
+
+// GetBody returns the raw response body bytes
+func (r AnswerLookOnDeviceResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r AnswerLookOnDeviceResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r AnswerLookOnDeviceResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r AnswerLookOnDeviceResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// SayOnDeviceResponse401Headers the declared response headers of an HTTP 401 response for SayOnDevice
+type SayOnDeviceResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type SayOnDeviceResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *NotLinked
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *SayOnDeviceResponse401Headers
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r SayOnDeviceResponse) GetJSON401() *NotLinked {
+	return r.JSON401
+}
+
+// GetBody returns the raw response body bytes
+func (r SayOnDeviceResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SayOnDeviceResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SayOnDeviceResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SayOnDeviceResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// StopRunOnDeviceResponse401Headers the declared response headers of an HTTP 401 response for StopRunOnDevice
+type StopRunOnDeviceResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type StopRunOnDeviceResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *NotLinked
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *StopRunOnDeviceResponse401Headers
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r StopRunOnDeviceResponse) GetJSON401() *NotLinked {
+	return r.JSON401
+}
+
+// GetBody returns the raw response body bytes
+func (r StopRunOnDeviceResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r StopRunOnDeviceResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r StopRunOnDeviceResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r StopRunOnDeviceResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type GetHealthResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -25990,6 +30247,54 @@ func (r GetHealthResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r GetHealthResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// ListMyDeviceChannelsResponse401Headers the declared response headers of an HTTP 401 response for ListMyDeviceChannels
+type ListMyDeviceChannelsResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type ListMyDeviceChannelsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *DeviceChannelPage
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *ListMyDeviceChannelsResponse401Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListMyDeviceChannelsResponse) GetJSON200() *DeviceChannelPage {
+	return r.JSON200
+}
+
+// GetBody returns the raw response body bytes
+func (r ListMyDeviceChannelsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListMyDeviceChannelsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListMyDeviceChannelsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListMyDeviceChannelsResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -27442,6 +31747,143 @@ func (r UpdateBotResponse) ContentType() string {
 	return ""
 }
 
+// ListDevicesResponse401Headers the declared response headers of an HTTP 401 response for ListDevices
+type ListDevicesResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type ListDevicesResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *DevicePage
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *ListDevicesResponse401Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListDevicesResponse) GetJSON200() *DevicePage {
+	return r.JSON200
+}
+
+// GetBody returns the raw response body bytes
+func (r ListDevicesResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListDevicesResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListDevicesResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListDevicesResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// LinkDeviceResponse401Headers the declared response headers of an HTTP 401 response for LinkDevice
+type LinkDeviceResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type LinkDeviceResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *DevicePass
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *LinkDeviceResponse401Headers
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r LinkDeviceResponse) GetJSON201() *DevicePass {
+	return r.JSON201
+}
+
+// GetBody returns the raw response body bytes
+func (r LinkDeviceResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r LinkDeviceResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r LinkDeviceResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r LinkDeviceResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// SignOutDeviceResponse401Headers the declared response headers of an HTTP 401 response for SignOutDevice
+type SignOutDeviceResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type SignOutDeviceResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *SignOutDeviceResponse401Headers
+}
+
+// GetBody returns the raw response body bytes
+func (r SignOutDeviceResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SignOutDeviceResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SignOutDeviceResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SignOutDeviceResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 // GetChannelPairingResponse401Headers the declared response headers of an HTTP 401 response for GetChannelPairing
 type GetChannelPairingResponse401Headers struct {
 	WWWAuthenticate *string
@@ -27758,6 +32200,54 @@ func (r ListChannelSessionsResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r ListChannelSessionsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// ListChatPeopleResponse401Headers the declared response headers of an HTTP 401 response for ListChatPeople
+type ListChatPeopleResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type ListChatPeopleResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ChatPersonPage
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *ListChatPeopleResponse401Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListChatPeopleResponse) GetJSON200() *ChatPersonPage {
+	return r.JSON200
+}
+
+// GetBody returns the raw response body bytes
+func (r ListChatPeopleResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListChatPeopleResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListChatPeopleResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListChatPeopleResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -29897,13 +34387,13 @@ type CancelRunResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
 	// JSON202 the response for an HTTP 202 `application/json` response
-	JSON202 *Run
+	JSON202 *CancelRun202JSONResponseBody
 	// Headers401 the parsed response headers for an HTTP 401 response
 	Headers401 *CancelRunResponse401Headers
 }
 
 // GetJSON202 returns the response for an HTTP 202 `application/json` response
-func (r CancelRunResponse) GetJSON202() *Run {
+func (r CancelRunResponse) GetJSON202() *CancelRun202JSONResponseBody {
 	return r.JSON202
 }
 
@@ -30352,6 +34842,11 @@ type CreateScheduleResponse401Headers struct {
 	WWWAuthenticate *string
 }
 
+// CreateScheduleResponse503Headers the declared response headers of an HTTP 503 response for CreateSchedule
+type CreateScheduleResponse503Headers struct {
+	RetryAfter *int
+}
+
 type CreateScheduleResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -30359,6 +34854,8 @@ type CreateScheduleResponse struct {
 	JSON201 *Schedule
 	// Headers401 the parsed response headers for an HTTP 401 response
 	Headers401 *CreateScheduleResponse401Headers
+	// Headers503 the parsed response headers for an HTTP 503 response
+	Headers503 *CreateScheduleResponse503Headers
 }
 
 // GetJSON201 returns the response for an HTTP 201 `application/json` response
@@ -30537,6 +35034,11 @@ type UpdateScheduleResponse401Headers struct {
 	WWWAuthenticate *string
 }
 
+// UpdateScheduleResponse503Headers the declared response headers of an HTTP 503 response for UpdateSchedule
+type UpdateScheduleResponse503Headers struct {
+	RetryAfter *int
+}
+
 type UpdateScheduleResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -30544,6 +35046,8 @@ type UpdateScheduleResponse struct {
 	JSON200 *Schedule
 	// Headers401 the parsed response headers for an HTTP 401 response
 	Headers401 *UpdateScheduleResponse401Headers
+	// Headers503 the parsed response headers for an HTTP 503 response
+	Headers503 *UpdateScheduleResponse503Headers
 }
 
 // GetJSON200 returns the response for an HTTP 200 `application/json` response
@@ -31182,6 +35686,54 @@ func (r GetSessionAttachmentResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r GetSessionAttachmentResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// ListSessionChainsResponse401Headers the declared response headers of an HTTP 401 response for ListSessionChains
+type ListSessionChainsResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type ListSessionChainsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *SessionChainPage
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *ListSessionChainsResponse401Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListSessionChainsResponse) GetJSON200() *SessionChainPage {
+	return r.JSON200
+}
+
+// GetBody returns the raw response body bytes
+func (r ListSessionChainsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListSessionChainsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListSessionChainsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListSessionChainsResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -32203,6 +36755,11 @@ type UpdateWatcherResponse401Headers struct {
 	WWWAuthenticate *string
 }
 
+// UpdateWatcherResponse503Headers the declared response headers of an HTTP 503 response for UpdateWatcher
+type UpdateWatcherResponse503Headers struct {
+	RetryAfter *int
+}
+
 type UpdateWatcherResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -32210,6 +36767,8 @@ type UpdateWatcherResponse struct {
 	JSON200 *Watcher
 	// Headers401 the parsed response headers for an HTTP 401 response
 	Headers401 *UpdateWatcherResponse401Headers
+	// Headers503 the parsed response headers for an HTTP 503 response
+	Headers503 *UpdateWatcherResponse503Headers
 }
 
 // GetJSON200 returns the response for an HTTP 200 `application/json` response
@@ -32610,6 +37169,54 @@ func (r GetWhoamiResponse) ContentType() string {
 	return ""
 }
 
+// UpdateWhoamiResponse401Headers the declared response headers of an HTTP 401 response for UpdateWhoami
+type UpdateWhoamiResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type UpdateWhoamiResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Whoami
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *UpdateWhoamiResponse401Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r UpdateWhoamiResponse) GetJSON200() *Whoami {
+	return r.JSON200
+}
+
+// GetBody returns the raw response body bytes
+func (r UpdateWhoamiResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r UpdateWhoamiResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r UpdateWhoamiResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r UpdateWhoamiResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 // GetAuthConfigWithResponse How to obtain a token
 //
 // Unauthenticated, because a client holding no credential has to start
@@ -32632,6 +37239,485 @@ func (c *ClientWithResponses) GetAuthConfigWithResponse(ctx context.Context, req
 	return ParseGetAuthConfigResponse(rsp)
 }
 
+// SignOutOwnDeviceWithResponse Sign the device that asks out
+//
+// As `signOutDevice` does, by its owner.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /device (the `SignOutOwnDevice` operationId).
+func (c *ClientWithResponses) SignOutOwnDeviceWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*SignOutOwnDeviceResponse, error) {
+	rsp, err := c.SignOutOwnDevice(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSignOutOwnDeviceResponse(rsp)
+}
+
+// GetOwnDeviceWithResponse The device that asks, and whom it may call
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /device (the `GetOwnDevice` operationId).
+func (c *ClientWithResponses) GetOwnDeviceWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetOwnDeviceResponse, error) {
+	rsp, err := c.GetOwnDevice(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetOwnDeviceResponse(rsp)
+}
+
+// AnswerApprovalOnDeviceWithBodyWithResponse Answer what an agent asks the device's person
+//
+// Only a request made of them, in their own chat on the app, and only
+// while their role lets them approve their own (`approval:self`).
+// Anything else waits for an approver on the dashboard. A yes is for
+// the one call asked about.
+//
+// The answer is a stream as `sayOnDevice`'s, of what the run does next.
+// It opens with a `custom` event named `decided`: `approval_id` and
+// `approved`. It ends at once when the run still waits, for another
+// request or a question. What comes of an answer to an agent at work in
+// the background is told by the one it works for, whose run this
+// follows. Where that one waits for the person itself the stream ends
+// at once too, and the rest is on `streamDeviceEvents`.
+//
+// The same answer again is the one that was given: a client that lost
+// its connection sends it again with the last event it saw, as
+// `Last-Event-ID` or `after`, and gets the rest. With neither the
+// stream starts with the next event, and what came before is not told.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /device/approvals/{approvalID} (the `AnswerApprovalOnDevice` operationId).
+func (c *ClientWithResponses) AnswerApprovalOnDeviceWithBodyWithResponse(ctx context.Context, approvalID ApprovalID, params *AnswerApprovalOnDeviceParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AnswerApprovalOnDeviceResponse, error) {
+	rsp, err := c.AnswerApprovalOnDeviceWithBody(ctx, approvalID, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseAnswerApprovalOnDeviceResponse(rsp)
+}
+
+// AnswerApprovalOnDeviceWithResponse Answer what an agent asks the device's person
+//
+// Only a request made of them, in their own chat on the app, and only
+// while their role lets them approve their own (`approval:self`).
+// Anything else waits for an approver on the dashboard. A yes is for
+// the one call asked about.
+//
+// The answer is a stream as `sayOnDevice`'s, of what the run does next.
+// It opens with a `custom` event named `decided`: `approval_id` and
+// `approved`. It ends at once when the run still waits, for another
+// request or a question. What comes of an answer to an agent at work in
+// the background is told by the one it works for, whose run this
+// follows. Where that one waits for the person itself the stream ends
+// at once too, and the rest is on `streamDeviceEvents`.
+//
+// The same answer again is the one that was given: a client that lost
+// its connection sends it again with the last event it saw, as
+// `Last-Event-ID` or `after`, and gets the rest. With neither the
+// stream starts with the next event, and what came before is not told.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /device/approvals/{approvalID} (the `AnswerApprovalOnDevice` operationId).
+func (c *ClientWithResponses) AnswerApprovalOnDeviceWithResponse(ctx context.Context, approvalID ApprovalID, params *AnswerApprovalOnDeviceParams, body AnswerApprovalOnDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*AnswerApprovalOnDeviceResponse, error) {
+	rsp, err := c.AnswerApprovalOnDevice(ctx, approvalID, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseAnswerApprovalOnDeviceResponse(rsp)
+}
+
+// ClaimDeviceWithBodyWithResponse Take a linked device's key
+//
+// For the app, with the pass its person's browser handed it and the
+// secret behind the challenge the device was linked with. It answers
+// with the device's own **key**, shown this once: the only thing the
+// `/device` routes take, and good for nothing else. Every refusal is
+// the same, whichever part was wrong or late.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /device/claim (the `ClaimDevice` operationId).
+func (c *ClientWithResponses) ClaimDeviceWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ClaimDeviceResponse, error) {
+	rsp, err := c.ClaimDeviceWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseClaimDeviceResponse(rsp)
+}
+
+// ClaimDeviceWithResponse Take a linked device's key
+//
+// For the app, with the pass its person's browser handed it and the
+// secret behind the challenge the device was linked with. It answers
+// with the device's own **key**, shown this once: the only thing the
+// `/device` routes take, and good for nothing else. Every refusal is
+// the same, whichever part was wrong or late.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /device/claim (the `ClaimDevice` operationId).
+func (c *ClientWithResponses) ClaimDeviceWithResponse(ctx context.Context, body ClaimDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*ClaimDeviceResponse, error) {
+	rsp, err := c.ClaimDevice(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseClaimDeviceResponse(rsp)
+}
+
+// StreamDeviceEventsWithResponse Follow the device's person's chat
+//
+// A stream as `streamSessionEvents`' of the chat they have on the app,
+// for what comes with nothing asked from here: a schedule's answer, one
+// that comes late, or what they say on another device. It is read every
+// 5 seconds, and ends when the device is signed out.
+//
+// A client sends the last event it saw as `Last-Event-ID`, or `after`,
+// and gets everything since. With neither it starts with the next event,
+// rather than from the beginning. The first event is `at_work`, though
+// nobody may be, and bears the number the stream begins after, 0 where
+// nothing was said in the chat yet: what a client goes on from that
+// loses it before anything else comes.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /device/events (the `StreamDeviceEvents` operationId).
+func (c *ClientWithResponses) StreamDeviceEventsWithResponse(ctx context.Context, params *StreamDeviceEventsParams, reqEditors ...RequestEditorFn) (*StreamDeviceEventsResponse, error) {
+	rsp, err := c.StreamDeviceEvents(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseStreamDeviceEventsResponse(rsp)
+}
+
+// AnswerLookOnDeviceWithBodyWithResponse Tell an agent what became of its steps, and show it the window
+//
+// Answers a look (`sayOnDevice`) of a run at work on this computer: what
+// was done since the last one, why the steps stopped if they did, and the
+// window as it is now. The agent is told that nothing came after 30
+// seconds without a word. So while its steps go on the app says
+// `still: working` before that, as often as it takes, and `still: asking`
+// when its person is asked something there first, which gives them 5
+// minutes. What ends a look that never ends is the run's own time.
+//
+// A look is answered once. The same answer sent again after a lost
+// connection is taken for given while the run is at work. A 404 is final:
+// the run is over, or waits for something else. An answer that comes too
+// late for its look is read with the run's next. The window is kept until
+// the run ends, and is then deleted; what was done stays with the run, and
+// so does what the agent wrote about the window itself.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /device/looks/{look} (the `AnswerLookOnDevice` operationId).
+func (c *ClientWithResponses) AnswerLookOnDeviceWithBodyWithResponse(ctx context.Context, look string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AnswerLookOnDeviceResponse, error) {
+	rsp, err := c.AnswerLookOnDeviceWithBody(ctx, look, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseAnswerLookOnDeviceResponse(rsp)
+}
+
+// AnswerLookOnDeviceWithResponse Tell an agent what became of its steps, and show it the window
+//
+// Answers a look (`sayOnDevice`) of a run at work on this computer: what
+// was done since the last one, why the steps stopped if they did, and the
+// window as it is now. The agent is told that nothing came after 30
+// seconds without a word. So while its steps go on the app says
+// `still: working` before that, as often as it takes, and `still: asking`
+// when its person is asked something there first, which gives them 5
+// minutes. What ends a look that never ends is the run's own time.
+//
+// A look is answered once. The same answer sent again after a lost
+// connection is taken for given while the run is at work. A 404 is final:
+// the run is over, or waits for something else. An answer that comes too
+// late for its look is read with the run's next. The window is kept until
+// the run ends, and is then deleted; what was done stays with the run, and
+// so does what the agent wrote about the window itself.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /device/looks/{look} (the `AnswerLookOnDevice` operationId).
+func (c *ClientWithResponses) AnswerLookOnDeviceWithResponse(ctx context.Context, look string, body AnswerLookOnDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*AnswerLookOnDeviceResponse, error) {
+	rsp, err := c.AnswerLookOnDevice(ctx, look, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseAnswerLookOnDeviceResponse(rsp)
+}
+
+// SayOnDeviceWithBodyWithResponse Say something, and read the answer as it is written
+//
+// Says `text` in the device's person's own chat, which all their
+// devices share, and follows it. It is for `bot_id`, or, left out,
+// for each agent whose word is among the first three words said
+// ("Coder, …", "Hey Coder, …"); the one with no word goes by its own
+// name. What calls nobody is for the agent they are talking with (the
+// one they last said something to, or that last asked them something or
+// answered, in the last five minutes), else for one whose question
+// waits for them, else for the one with no word. An agent at work on
+// something for them reads it there (`steered`). A name and "stop",
+// and nothing else, is for what that agent is at work on: the chain of
+// hand-overs it is in stops, and a run of its own reads the word. With
+// nothing of its own at work it is for the chain at work in the chat,
+// and with none it begins nothing, also where an agent that has finished
+// wrote a question at its end.
+//
+// The answer is a server-sent event stream in the catalog of
+// `streamSessionEvents`. It begins after the last event the app saw, as
+// `Last-Event-ID` or `after`, also where that is before the words. An
+// app that hears the chat on more streams than one begins each where it
+// is, and takes an event of the chat when its number is higher than all
+// before: so it gets each once, and in order. What a stream says of
+// itself (`delivered`, `decided`, `at_work` and `over`) is none of them,
+// and bears the number of what came before it. With neither, the stream
+// begins with what follows the message.
+//
+// It opens with a `custom` event named `delivered`, which bears the
+// number the stream begins after. Its `value` is the message's
+// `message_id` and, in `to`, for each agent asked: `bot_id`, `agent`,
+// and `run_id`, or `unanswered`, why nothing answers. A run at work
+// already has `steered`, and `answers` too where the words answer what
+// it asked. Those it has been given, while its `message_consumed` says
+// when it reads any others. Words said again under their `key` come with no
+// `run_id`. The stream ends once each of them has
+// finished, with any agent it handed the work to, or waits for a person:
+// for a request to be answered, or a question. Words that answer such a
+// question are followed as the run that asked goes on. Its last event is
+// then a `custom` one named `over`. A stream that ends without it broke
+// off, and there may be more. It ends at once when the device is signed
+// out.
+//
+// An agent that works for another in the background asks for a yes in
+// its own time, in a `custom` event named `approval_prompted`, while the
+// other goes on. The stream ends when such waits are all that is left,
+// and the person was asked about each. A call made beside one that waits
+// may end later: what came of it is told with what follows the answer.
+//
+// A stream may begin in the middle of a run, whose first event said
+// whose it is. So where any run was at work, `custom` named `at_work`
+// comes next, on each of the device's streams: its `value` holds
+// `runs`, each with its `run_id`, its `agent` and, for one that does a
+// part for another, that one's `parent_run_id`. What such a part says
+// in `text_message_chunk` and `run_finished` is for the run it is done
+// for, not for the person.
+//
+// `key` names what is said. A client that lost the stream says the same
+// again under the same key, with the last event it saw: the message is
+// stored once and started once, and the rest follows. A "stop" said
+// again is for what was at work when it was first said, and not for what
+// began since.
+//
+// With `computer` the agent may work the computer the words are said on.
+// The app says so with each thing said, once its person allows it there.
+// It holds for the run that the words begin, and for whoever that hands
+// its work to. A run at work keeps the computer its first words were said
+// on, and is told when later ones come from another, or with no leave.
+// The app takes the leave back at any moment by doing no more steps, and
+// says so as the `problem` of the next look.
+//
+// The agent then writes steps between its words, and a `custom` event
+// named `device` brings each as its line ends, in order with the words:
+// `device_id`, the one computer it is for, and `do`, the step.
+//
+// | `do` | What it does |
+// | --- | --- |
+// | `press 12`, `press "Reply"` | presses an item, by its number or its name |
+// | `open 12` | opens an item, such as a mail in a list |
+// | `type 14 "text"`, `type "Message" "text"` | puts text in a field, in place of what is there |
+// | `add 14 "text"` | adds text at the end of what is there |
+// | `enter 14` | presses Return in a field |
+// | `menu "View > Zoom In"` | takes a command of the app's menus |
+// | `key "cmd+f"` | presses keys |
+// | `scroll down`, `scroll up` | scrolls the window |
+// | `open "Safari"` | opens an app, or goes to it |
+// | `web "https://example.com"` | opens a web address |
+//
+// A number is an item's in the newest window shown to that run. Text is
+// quoted as in JSON.
+//
+// **The brain checks none of these.** An agent wrote them, after reading
+// what others wrote, so any may be nonsense or worse. The app asks its
+// person, on that computer, before a step that may send, delete, pay,
+// share, install or run something, whatever its verb: `press`, `open`,
+// `enter`, `key` and `menu` can each do that. It asks before `web` opens
+// an address, or `type` and `enter` look something up, with words in it
+// that are not the person's own, as those would go out with it. Where it
+// cannot tell, it asks. A yes is for the one step asked about.
+//
+// With `look` in place of `do` the agent waits to be told what became
+// of the steps before it: `answerLookOnDevice`, by this name. `call` is
+// the tool call that made it. Every device of the person gets these
+// events, and each does only its own. Two runs may work one computer: the
+// app does the steps of each in their order, by the window that run was
+// shown. Each is done once: a client that follows an answer again passes
+// over those it did, by the events' numbers.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /device/say (the `SayOnDevice` operationId).
+func (c *ClientWithResponses) SayOnDeviceWithBodyWithResponse(ctx context.Context, params *SayOnDeviceParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SayOnDeviceResponse, error) {
+	rsp, err := c.SayOnDeviceWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSayOnDeviceResponse(rsp)
+}
+
+// SayOnDeviceWithResponse Say something, and read the answer as it is written
+//
+// Says `text` in the device's person's own chat, which all their
+// devices share, and follows it. It is for `bot_id`, or, left out,
+// for each agent whose word is among the first three words said
+// ("Coder, …", "Hey Coder, …"); the one with no word goes by its own
+// name. What calls nobody is for the agent they are talking with (the
+// one they last said something to, or that last asked them something or
+// answered, in the last five minutes), else for one whose question
+// waits for them, else for the one with no word. An agent at work on
+// something for them reads it there (`steered`). A name and "stop",
+// and nothing else, is for what that agent is at work on: the chain of
+// hand-overs it is in stops, and a run of its own reads the word. With
+// nothing of its own at work it is for the chain at work in the chat,
+// and with none it begins nothing, also where an agent that has finished
+// wrote a question at its end.
+//
+// The answer is a server-sent event stream in the catalog of
+// `streamSessionEvents`. It begins after the last event the app saw, as
+// `Last-Event-ID` or `after`, also where that is before the words. An
+// app that hears the chat on more streams than one begins each where it
+// is, and takes an event of the chat when its number is higher than all
+// before: so it gets each once, and in order. What a stream says of
+// itself (`delivered`, `decided`, `at_work` and `over`) is none of them,
+// and bears the number of what came before it. With neither, the stream
+// begins with what follows the message.
+//
+// It opens with a `custom` event named `delivered`, which bears the
+// number the stream begins after. Its `value` is the message's
+// `message_id` and, in `to`, for each agent asked: `bot_id`, `agent`,
+// and `run_id`, or `unanswered`, why nothing answers. A run at work
+// already has `steered`, and `answers` too where the words answer what
+// it asked. Those it has been given, while its `message_consumed` says
+// when it reads any others. Words said again under their `key` come with no
+// `run_id`. The stream ends once each of them has
+// finished, with any agent it handed the work to, or waits for a person:
+// for a request to be answered, or a question. Words that answer such a
+// question are followed as the run that asked goes on. Its last event is
+// then a `custom` one named `over`. A stream that ends without it broke
+// off, and there may be more. It ends at once when the device is signed
+// out.
+//
+// An agent that works for another in the background asks for a yes in
+// its own time, in a `custom` event named `approval_prompted`, while the
+// other goes on. The stream ends when such waits are all that is left,
+// and the person was asked about each. A call made beside one that waits
+// may end later: what came of it is told with what follows the answer.
+//
+// A stream may begin in the middle of a run, whose first event said
+// whose it is. So where any run was at work, `custom` named `at_work`
+// comes next, on each of the device's streams: its `value` holds
+// `runs`, each with its `run_id`, its `agent` and, for one that does a
+// part for another, that one's `parent_run_id`. What such a part says
+// in `text_message_chunk` and `run_finished` is for the run it is done
+// for, not for the person.
+//
+// `key` names what is said. A client that lost the stream says the same
+// again under the same key, with the last event it saw: the message is
+// stored once and started once, and the rest follows. A "stop" said
+// again is for what was at work when it was first said, and not for what
+// began since.
+//
+// With `computer` the agent may work the computer the words are said on.
+// The app says so with each thing said, once its person allows it there.
+// It holds for the run that the words begin, and for whoever that hands
+// its work to. A run at work keeps the computer its first words were said
+// on, and is told when later ones come from another, or with no leave.
+// The app takes the leave back at any moment by doing no more steps, and
+// says so as the `problem` of the next look.
+//
+// The agent then writes steps between its words, and a `custom` event
+// named `device` brings each as its line ends, in order with the words:
+// `device_id`, the one computer it is for, and `do`, the step.
+//
+// | `do` | What it does |
+// | --- | --- |
+// | `press 12`, `press "Reply"` | presses an item, by its number or its name |
+// | `open 12` | opens an item, such as a mail in a list |
+// | `type 14 "text"`, `type "Message" "text"` | puts text in a field, in place of what is there |
+// | `add 14 "text"` | adds text at the end of what is there |
+// | `enter 14` | presses Return in a field |
+// | `menu "View > Zoom In"` | takes a command of the app's menus |
+// | `key "cmd+f"` | presses keys |
+// | `scroll down`, `scroll up` | scrolls the window |
+// | `open "Safari"` | opens an app, or goes to it |
+// | `web "https://example.com"` | opens a web address |
+//
+// A number is an item's in the newest window shown to that run. Text is
+// quoted as in JSON.
+//
+// **The brain checks none of these.** An agent wrote them, after reading
+// what others wrote, so any may be nonsense or worse. The app asks its
+// person, on that computer, before a step that may send, delete, pay,
+// share, install or run something, whatever its verb: `press`, `open`,
+// `enter`, `key` and `menu` can each do that. It asks before `web` opens
+// an address, or `type` and `enter` look something up, with words in it
+// that are not the person's own, as those would go out with it. Where it
+// cannot tell, it asks. A yes is for the one step asked about.
+//
+// With `look` in place of `do` the agent waits to be told what became
+// of the steps before it: `answerLookOnDevice`, by this name. `call` is
+// the tool call that made it. Every device of the person gets these
+// events, and each does only its own. Two runs may work one computer: the
+// app does the steps of each in their order, by the window that run was
+// shown. Each is done once: a client that follows an answer again passes
+// over those it did, by the events' numbers.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /device/say (the `SayOnDevice` operationId).
+func (c *ClientWithResponses) SayOnDeviceWithResponse(ctx context.Context, params *SayOnDeviceParams, body SayOnDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*SayOnDeviceResponse, error) {
+	rsp, err := c.SayOnDevice(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSayOnDeviceResponse(rsp)
+}
+
+// StopRunOnDeviceWithBodyWithResponse Stop a run in the device's person's chat
+//
+// Whichever of their devices began it. A queued or waiting run is over
+// at once; one at work is asked to stop, and ends in about a second, or
+// within 15 where a schedule or a watcher began it.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /device/stop (the `StopRunOnDevice` operationId).
+func (c *ClientWithResponses) StopRunOnDeviceWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*StopRunOnDeviceResponse, error) {
+	rsp, err := c.StopRunOnDeviceWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseStopRunOnDeviceResponse(rsp)
+}
+
+// StopRunOnDeviceWithResponse Stop a run in the device's person's chat
+//
+// Whichever of their devices began it. A queued or waiting run is over
+// at once; one at work is asked to stop, and ends in about a second, or
+// within 15 where a schedule or a watcher began it.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /device/stop (the `StopRunOnDevice` operationId).
+func (c *ClientWithResponses) StopRunOnDeviceWithResponse(ctx context.Context, body StopRunOnDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*StopRunOnDeviceResponse, error) {
+	rsp, err := c.StopRunOnDevice(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseStopRunOnDeviceResponse(rsp)
+}
+
 // GetHealthWithResponse Liveness
 //
 // Answers as long as the process is running. It never touches the
@@ -32646,6 +37732,23 @@ func (c *ClientWithResponses) GetHealthWithResponse(ctx context.Context, reqEdit
 		return nil, err
 	}
 	return ParseGetHealthResponse(rsp)
+}
+
+// ListMyDeviceChannelsWithResponse The app channels of the caller's teams
+//
+// Which of the caller's teams have the app, and whom they may call on
+// each, for the page that links a device. A team has one, so it is one
+// page. A team without it is not listed.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /me/device-channels (the `ListMyDeviceChannels` operationId).
+func (c *ClientWithResponses) ListMyDeviceChannelsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListMyDeviceChannelsResponse, error) {
+	rsp, err := c.ListMyDeviceChannels(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListMyDeviceChannelsResponse(rsp)
 }
 
 // McpOAuthCallbackWithResponse Where an MCP server's sign-in comes back
@@ -33652,6 +38755,91 @@ func (c *ClientWithResponses) UpdateBotWithResponse(ctx context.Context, id Team
 	return ParseUpdateBotResponse(rsp)
 }
 
+// ListDevicesWithResponse List the devices linked to the team's app channel
+//
+// Linked or signed out, the newest first. A caller with
+// `channel:write` in this team sees everyone's; anyone else sees their
+// own. A device that was never claimed is not listed.
+//
+// `q` matches the device's name, or its owner's name or email,
+// anywhere in either, in any case. A cursor is only meaningful with the
+// filters it was issued under.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /teams/{id}/channels/{channelID}/devices (the `ListDevices` operationId).
+func (c *ClientWithResponses) ListDevicesWithResponse(ctx context.Context, id TeamID, channelID ChannelID, params *ListDevicesParams, reqEditors ...RequestEditorFn) (*ListDevicesResponse, error) {
+	rsp, err := c.ListDevices(ctx, id, channelID, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListDevicesResponse(rsp)
+}
+
+// LinkDeviceWithBodyWithResponse Link the computer the caller is at
+//
+// Requires `run:write` in this team: a linked device talks to its
+// agents as its owner. It makes a device that waits, and answers with
+// its **pass**, shown this once. The pass is good once and for a
+// minute, and only for whoever holds the secret behind `challenge`
+// (`POST /device/claim`), so it can go through a browser. A second call
+// makes a new pass, and the first is dead.
+//
+// The dashboard's page for this calls it with what the app sent there,
+// and hands the pass to the app on the same computer.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /teams/{id}/channels/{channelID}/devices (the `LinkDevice` operationId).
+func (c *ClientWithResponses) LinkDeviceWithBodyWithResponse(ctx context.Context, id TeamID, channelID ChannelID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*LinkDeviceResponse, error) {
+	rsp, err := c.LinkDeviceWithBody(ctx, id, channelID, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseLinkDeviceResponse(rsp)
+}
+
+// LinkDeviceWithResponse Link the computer the caller is at
+//
+// Requires `run:write` in this team: a linked device talks to its
+// agents as its owner. It makes a device that waits, and answers with
+// its **pass**, shown this once. The pass is good once and for a
+// minute, and only for whoever holds the secret behind `challenge`
+// (`POST /device/claim`), so it can go through a browser. A second call
+// makes a new pass, and the first is dead.
+//
+// The dashboard's page for this calls it with what the app sent there,
+// and hands the pass to the app on the same computer.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /teams/{id}/channels/{channelID}/devices (the `LinkDevice` operationId).
+func (c *ClientWithResponses) LinkDeviceWithResponse(ctx context.Context, id TeamID, channelID ChannelID, body LinkDeviceJSONRequestBody, reqEditors ...RequestEditorFn) (*LinkDeviceResponse, error) {
+	rsp, err := c.LinkDevice(ctx, id, channelID, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseLinkDeviceResponse(rsp)
+}
+
+// SignOutDeviceWithResponse Sign a device out
+//
+// Its owner may, and whoever has `channel:write` in this team; to
+// anyone else it is not there. Its key opens nothing from its next call
+// on, an answer it is reading ends there, and what was begun on it is
+// asked to stop. The device can be told when and by whom.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /teams/{id}/channels/{channelID}/devices/{deviceID} (the `SignOutDevice` operationId).
+func (c *ClientWithResponses) SignOutDeviceWithResponse(ctx context.Context, id TeamID, channelID ChannelID, deviceID openapi_types.UUID, reqEditors ...RequestEditorFn) (*SignOutDeviceResponse, error) {
+	rsp, err := c.SignOutDevice(ctx, id, channelID, deviceID, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSignOutDeviceResponse(rsp)
+}
+
 // GetChannelPairingWithResponse What linking the channel's number shows
 //
 // Requires `channel:write` in this team, not `channel:read`: the QR or
@@ -33807,6 +38995,14 @@ func (c *ClientWithResponses) ListChannelSendersWithResponse(ctx context.Context
 // member or an approver, never as an admin, and may not take an admin's
 // binding. Otherwise 403.
 //
+// Letting an account in as yourself takes `session:read_all` too, unless
+// it is yours already: what agents know of it is then yours to read and
+// delete (`/teams/{id}/me/memories?scope=about`), and nobody but you says
+// the account is yours. Otherwise 403. Letting it in as anyone else does
+// not, unless it carries someone's conversations over (below): who
+// approves is trusted to say whose it is, and that user may then read and
+// delete what is known of it.
+//
 // A `sender_ref` that was never pending is accepted: an admin who
 // already knows a provider id may link it before its owner has spoken.
 //
@@ -33869,6 +39065,14 @@ func (c *ClientWithResponses) ApproveChannelSenderWithBodyWithResponse(ctx conte
 // that is somebody else: an approver may let a stranger speak as a
 // member or an approver, never as an admin, and may not take an admin's
 // binding. Otherwise 403.
+//
+// Letting an account in as yourself takes `session:read_all` too, unless
+// it is yours already: what agents know of it is then yours to read and
+// delete (`/teams/{id}/me/memories?scope=about`), and nobody but you says
+// the account is yours. Otherwise 403. Letting it in as anyone else does
+// not, unless it carries someone's conversations over (below): who
+// approves is trusted to say whose it is, and that user may then read and
+// delete what is known of it.
 //
 // A `sender_ref` that was never pending is accepted: an admin who
 // already knows a provider id may link it before its owner has spoken.
@@ -33966,6 +39170,34 @@ func (c *ClientWithResponses) ListChannelSessionsWithResponse(ctx context.Contex
 		return nil, err
 	}
 	return ParseListChannelSessionsResponse(rsp)
+}
+
+// ListChatPeopleWithResponse List who is in the team's chats
+//
+// Requires `session:read_all` in this team: which chats there are, and
+// who is in them, is what their conversations say. Everyone known to be,
+// or to have been, in a Slack channel or group message, a Telegram group
+// or a WhatsApp group an agent works in, let in or not, other bots
+// included and the channel's own left out. By name, one entry for each
+// chat someone is in.
+//
+// `q` matches the name anywhere in it, in any case, and `name` the whole
+// of it. `person` keeps one person: the account that `person_id` is, in each chat of its channel,
+// and the other accounts let in as the same user.
+//
+// A `person_id` is what a memory about someone takes, and is in one chat.
+// No account is given, as on WhatsApp it can be a phone number:
+// `account_id` tells two people of one name apart.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /teams/{id}/chats/people (the `ListChatPeople` operationId).
+func (c *ClientWithResponses) ListChatPeopleWithResponse(ctx context.Context, id TeamID, params *ListChatPeopleParams, reqEditors ...RequestEditorFn) (*ListChatPeopleResponse, error) {
+	rsp, err := c.ListChatPeople(ctx, id, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListChatPeopleResponse(rsp)
 }
 
 // GetTeamGraphWithResponse The team's graph
@@ -34531,7 +39763,9 @@ func (c *ClientWithResponses) SetMCPServerTrustHintsWithResponse(ctx context.Con
 
 // ForgetMyMemoriesWithResponse Forget everything the team's agents remember about you
 //
-// Deletes every one of the caller's memories in the team. Nothing is kept.
+// Deletes every one of the caller's own memories in the team. Nothing is
+// kept. What is known of them in chats is not one of these: it is
+// deleted a line at a time.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -34548,6 +39782,11 @@ func (c *ClientWithResponses) ForgetMyMemoriesWithResponse(ctx context.Context, 
 //
 // Any member. Only the caller's own: nobody else reads them, an admin
 // included. They are used only in runs for the caller alone.
+//
+// `scope=about` lists instead what agents know of the caller in the
+// team's chats, on every account let in as them. It takes no other
+// permission, and tells nothing of anyone else but who said each line.
+// Each carries `about`, with `learned_in` null.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -34592,7 +39831,13 @@ func (c *ClientWithResponses) AddMyMemoryWithResponse(ctx context.Context, id Te
 
 // DeleteMyMemoryWithResponse Delete a memory about yourself
 //
-// Another person's memory is not found. Nothing is kept.
+// One of your own memories, or a line agents know of you in one of the
+// team's chats, with every other version of it and what agents asked to
+// be kept that became it. It takes no permission but being in the team.
+// Another person's is not found, nor is a line that has been changed or
+// dropped since. No version of it is kept. What an agent asked to be
+// kept and was refused is deleted 30 days after, and one still being
+// sorted may keep the same thing again.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -34758,7 +40003,14 @@ func (c *ClientWithResponses) UpdateTeamMemberWithResponse(ctx context.Context, 
 // Requires `memory:read` in this team. The team's memories, or an
 // agent's (`agent`), or a group conversation's (`session`), which also
 // requires `session:read_all`. Newest first; active only unless
-// `status` asks for others. A person's own memory is never listed
+// `status` asks for others.
+//
+// `scope=about` is what agents learned of people and other bots in the
+// team's chats, everyone's; `about` narrows it to one person, in every
+// chat they are in. Each carries `about`: who, where, and who said
+// it. It requires `session:read_all`, as it says what was said there.
+//
+// A person's own memory is never listed
 // here, for anyone: it is under `/me/memories`.
 //
 // Returns a wrapper object for the known response body format(s).
@@ -34775,7 +40027,11 @@ func (c *ClientWithResponses) ListMemoriesWithResponse(ctx context.Context, id T
 // AddMemoryWithBodyWithResponse Add a memory
 //
 // Every scope requires `memory:write`; an agent's also `agent:write`,
-// and a group conversation's also `session:read_all`. The text is at most the
+// and a group conversation's, or one about someone in a chat, also
+// `session:read_all`. One about someone is used in that chat alone, is
+// never `always`, and at most 20 of 200 characters are kept of one person
+// there; what a person writes, no agent changes. Nothing is written of
+// someone who left the chat. The text is at most the
 // team's `memory_max_chars`, and any control or invisible character
 // refuses it. Marked `always`, it goes in every prompt of its owner's
 // runs, within the team's `memory_always_bytes`.
@@ -34794,7 +40050,11 @@ func (c *ClientWithResponses) AddMemoryWithBodyWithResponse(ctx context.Context,
 // AddMemoryWithResponse Add a memory
 //
 // Every scope requires `memory:write`; an agent's also `agent:write`,
-// and a group conversation's also `session:read_all`. The text is at most the
+// and a group conversation's, or one about someone in a chat, also
+// `session:read_all`. One about someone is used in that chat alone, is
+// never `always`, and at most 20 of 200 characters are kept of one person
+// there; what a person writes, no agent changes. Nothing is written of
+// someone who left the chat. The text is at most the
 // team's `memory_max_chars`, and any control or invisible character
 // refuses it. Marked `always`, it goes in every prompt of its owner's
 // runs, within the team's `memory_always_bytes`.
@@ -34827,7 +40087,7 @@ func (c *ClientWithResponses) DropMemoryWithResponse(ctx context.Context, id Tea
 
 // GetMemoryWithResponse Read a memory
 //
-// Requires `memory:read`, and `session:read_all` for a conversation's. A person's own is not found here.
+// Requires `memory:read`, and `session:read_all` for a conversation's or one about someone. A person's own is not found here.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -34920,7 +40180,16 @@ func (c *ClientWithResponses) RestoreMemoryWithResponse(ctx context.Context, id 
 // `channel` keeps those with an account on that channel, one of this
 // team's (404 otherwise); `last_spoke_at` is then when each last spoke
 // on that channel, and `accounts` still lists all of theirs. `kind` is
-// `signin` or `channel`.
+// `signin`, `channel` or `bot`.
+//
+// With `session:read_all` too, whoever else is in the team's chats is
+// listed, once for each account: not let in, so with no `user_id` and no
+// `role`, and with `sender_ref` null, as it can be the phone number of
+// someone who never wrote. Each entry then has `person_id`, `bot` and
+// `known`, what agents know of them, which takes `memory:read` as well.
+// Without `session:read_all` only the members are
+// listed, those three are null, false and null, and `kind=bot` is
+// refused.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -35181,11 +40450,25 @@ func (c *ClientWithResponses) GetRunWithResponse(ctx context.Context, id TeamID,
 // worker stops it at its next heartbeat, within 15 seconds; read the
 // run, or its events, to see it finish.
 //
+// With `chain=true`, the chain of hand-overs the run is in is stopped
+// instead: nothing more is handed over in it, what it still had to
+// hand over is called off, every run of it at work is asked to stop as
+// above, and the chat is told it was stopped, naming the caller by the
+// name they go by (never their email). The answer is the chain, the
+// runs asked to stop (`ended`) and the hand-overs called off
+// (`called_off`). A stop left part-way (a run it could not ask) is
+// still a 202, with `part_way` set, and is finished by sending it
+// again; one whose chat line could not be written is a 202 with
+// `untold` set. 400 for a run in no chain, or a `chain` that is not a
+// boolean; 409 for a chain with nothing left to stop: every run of it
+// ended or already asked to stop by a stop, and nothing left to hand
+// over.
+//
 // Returns a wrapper object for the known response body format(s).
 //
 // Corresponds with POST /teams/{id}/runs/{runID}/cancel (the `CancelRun` operationId).
-func (c *ClientWithResponses) CancelRunWithResponse(ctx context.Context, id TeamID, runID RunID, reqEditors ...RequestEditorFn) (*CancelRunResponse, error) {
-	rsp, err := c.CancelRun(ctx, id, runID, reqEditors...)
+func (c *ClientWithResponses) CancelRunWithResponse(ctx context.Context, id TeamID, runID RunID, params *CancelRunParams, reqEditors ...RequestEditorFn) (*CancelRunResponse, error) {
+	rsp, err := c.CancelRun(ctx, id, runID, params, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -35365,7 +40648,7 @@ func (c *ClientWithResponses) SaveScheduleSettingsWithResponse(ctx context.Conte
 // ListScheduleTargetsWithResponse List where a schedule may answer
 //
 // Requires `schedule:write` in this team. The places the caller may have
-// a schedule answer, besides its own conversation: chats they talked in
+// a schedule that runs `agent_id` answer, besides its own conversation: chats they talked in
 // within 90 days, newest first; then channels and groups (a platform's
 // own list where it gives one, as Slack does, else the groups the bot
 // has heard from); then their direct messages, where the platform opens
@@ -35377,6 +40660,11 @@ func (c *ClientWithResponses) SaveScheduleSettingsWithResponse(ctx context.Conte
 // Slack's lists are kept for about five minutes, a refusal for about
 // thirty seconds. Each kind reads the caller's 200 most recent places
 // before the search narrows them.
+//
+// An agent speaks through its own bot, so a channel it has no bot on, or
+// a chat its bot is not known to be in, is listed with why, and a
+// channel's own list is read as its bot sees it. A schedule is held to
+// the same when it is made.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -35458,11 +40746,16 @@ func (c *ClientWithResponses) ListSchedulesWithResponse(ctx context.Context, id 
 // CreateScheduleWithBodyWithResponse Make a schedule
 //
 // Requires `schedule:write` in this team. The schedule is active at
-// once, and runs in a conversation of its own as the caller, with
-// their permissions when it fires. Its rule is held to the team's
+// once, and runs as the caller, with their permissions when it fires:
+// in the conversation of the chat it answers in, or in a conversation
+// of its own on the dashboard or at a Slack channel's top level. Its rule is held to the team's
 // minimum interval, and the team's limits on schedules per person and
 // per team apply. A caller who may not start runs in the team is
 // refused with 403, as the schedule would only pause at its first fire.
+// It names the agent it runs, one of this team's. An agent answers
+// through its own bot, so on a channel that has bots it is refused (400)
+// where it has none or its bot is not, and in direct messages that are
+// with another agent's.
 // `target` is where it answers, a place `listScheduleTargets` listed,
 // sent back as it is; absent is a conversation of its own. It is
 // checked again: a channel's top level, or a group's chat, takes
@@ -35484,11 +40777,16 @@ func (c *ClientWithResponses) CreateScheduleWithBodyWithResponse(ctx context.Con
 // CreateScheduleWithResponse Make a schedule
 //
 // Requires `schedule:write` in this team. The schedule is active at
-// once, and runs in a conversation of its own as the caller, with
-// their permissions when it fires. Its rule is held to the team's
+// once, and runs as the caller, with their permissions when it fires:
+// in the conversation of the chat it answers in, or in a conversation
+// of its own on the dashboard or at a Slack channel's top level. Its rule is held to the team's
 // minimum interval, and the team's limits on schedules per person and
 // per team apply. A caller who may not start runs in the team is
 // refused with 403, as the schedule would only pause at its first fire.
+// It names the agent it runs, one of this team's. An agent answers
+// through its own bot, so on a channel that has bots it is refused (400)
+// where it has none or its bot is not, and in direct messages that are
+// with another agent's.
 // `target` is where it answers, a place `listScheduleTargets` listed,
 // sent back as it is; absent is a conversation of its own. It is
 // checked again: a channel's top level, or a group's chat, takes
@@ -35580,7 +40878,9 @@ func (c *ClientWithResponses) GetScheduleWithResponse(ctx context.Context, id Te
 // resumes it, by its maker or one who holds `schedule:manage`; a
 // resumed schedule fires from now, and what it missed while paused is
 // not caught up. Everything named is changed together, or nothing is.
-// A new rule or zone moves its next fire.
+// A new rule or zone moves its next fire. One paused as `no_agent` is
+// resumed once it names an agent, which one request may do with
+// `agent_id` and `status`.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -35601,7 +40901,9 @@ func (c *ClientWithResponses) UpdateScheduleWithBodyWithResponse(ctx context.Con
 // resumes it, by its maker or one who holds `schedule:manage`; a
 // resumed schedule fires from now, and what it missed while paused is
 // not caught up. Everything named is changed together, or nothing is.
-// A new rule or zone moves its next fire.
+// A new rule or zone moves its next fire. One paused as `no_agent` is
+// resumed once it names an agent, which one request may do with
+// `agent_id` and `status`.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -35678,7 +40980,8 @@ func (c *ClientWithResponses) RunScheduleWithResponse(ctx context.Context, id Te
 // then, so a caller who may not start runs in the team is refused with
 // 403, as is one without `channel:write` for a schedule posting where a
 // group reads it. A schedule answering in its maker's direct messages
-// or their own thread cannot be handed on: 409.
+// or their own thread cannot be handed on: 409. One paused for its
+// maker reads `by_person` from then, or `no_agent` with no agent.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -36025,6 +41328,31 @@ func (c *ClientWithResponses) GetSessionAttachmentWithResponse(ctx context.Conte
 		return nil, err
 	}
 	return ParseGetSessionAttachmentResponse(rsp)
+}
+
+// ListSessionChainsWithResponse List the chains of hand-overs in a conversation
+//
+// The conversation's newest 50 chains, and any older one still at work,
+// newest first: a chain is what agents handed on to one another from one run. Each has its hand-overs
+// and what became of them, which the `handed` event on the stream
+// cannot say: it is written as the work is handed over, before anything
+// has taken it up.
+//
+// To stop a chain, cancel its `run_id` with `chain=true`.
+//
+// Visible exactly where the session is: a session in another team, or
+// somebody else's `direct` session without `session:read_all`, answers
+// 404 with the same body as a session that does not exist.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /teams/{id}/sessions/{sessionID}/chains (the `ListSessionChains` operationId).
+func (c *ClientWithResponses) ListSessionChainsWithResponse(ctx context.Context, id TeamID, sessionID openapi_types.UUID, reqEditors ...RequestEditorFn) (*ListSessionChainsResponse, error) {
+	rsp, err := c.ListSessionChains(ctx, id, sessionID, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListSessionChainsResponse(rsp)
 }
 
 // StreamSessionEventsWithResponse Follow a conversation
@@ -36587,7 +41915,8 @@ func (c *ClientWithResponses) ListWatchersWithResponse(ctx context.Context, id T
 // its last run (an hour unless given) is held and given to the next run.
 // The team's limits on schedules and watchers per person and per team
 // apply, and a caller who may not start runs is refused with 403.
-// `target` is where it answers, as for a schedule.
+// It names the agent it runs, and `target` is where it answers, both as
+// for a schedule.
 //
 // A `webhook` watcher has no `url`, `selector` or `every_seconds`: it
 // runs when its `hook_url` is called with a delivery signed by its
@@ -36620,7 +41949,8 @@ func (c *ClientWithResponses) CreateWatcherWithBodyWithResponse(ctx context.Cont
 // its last run (an hour unless given) is held and given to the next run.
 // The team's limits on schedules and watchers per person and per team
 // apply, and a caller who may not start runs is refused with 403.
-// `target` is where it answers, as for a schedule.
+// It names the agent it runs, and `target` is where it answers, both as
+// for a schedule.
 //
 // A `webhook` watcher has no `url`, `selector` or `every_seconds`: it
 // runs when its `hook_url` is called with a delivery signed by its
@@ -36803,7 +42133,8 @@ func (c *ClientWithResponses) RollWatcherSecretWithResponse(ctx context.Context,
 // posting where a group reads it. One answering in its maker's direct
 // messages or their own thread cannot be handed on: 409. A webhook
 // watcher gets a new secret, in this answer only as `secret`, so the
-// one its old maker held stops working.
+// one its old maker held stops working. One paused for its maker reads
+// `by_person` from then, or `no_agent` with no agent.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -36865,6 +42196,52 @@ func (c *ClientWithResponses) GetWhoamiWithResponse(ctx context.Context, reqEdit
 	return ParseGetWhoamiResponse(rsp)
 }
 
+// UpdateWhoamiWithBodyWithResponse Set your own name
+//
+// What agents call you where a chat's platform does not give your name,
+// and what your teams see beside your email. It wins over the name your
+// sign-in gives, and stays through every sign-in, until you send null.
+//
+// Only your own: no id is taken. A name gives no rights.
+//
+// Refused with a 400 and the reason: a name nothing of which shows, one
+// over 64 characters, one that holds an email address, and one that is
+// only a number, a phone's worth of digits or your sign-in id.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PATCH /whoami (the `UpdateWhoami` operationId).
+func (c *ClientWithResponses) UpdateWhoamiWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateWhoamiResponse, error) {
+	rsp, err := c.UpdateWhoamiWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateWhoamiResponse(rsp)
+}
+
+// UpdateWhoamiWithResponse Set your own name
+//
+// What agents call you where a chat's platform does not give your name,
+// and what your teams see beside your email. It wins over the name your
+// sign-in gives, and stays through every sign-in, until you send null.
+//
+// Only your own: no id is taken. A name gives no rights.
+//
+// Refused with a 400 and the reason: a name nothing of which shows, one
+// over 64 characters, one that holds an email address, and one that is
+// only a number, a phone's worth of digits or your sign-in id.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PATCH /whoami (the `UpdateWhoami` operationId).
+func (c *ClientWithResponses) UpdateWhoamiWithResponse(ctx context.Context, body UpdateWhoamiJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateWhoamiResponse, error) {
+	rsp, err := c.UpdateWhoami(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateWhoamiResponse(rsp)
+}
+
 // ParseGetAuthConfigResponse parses an HTTP response from a GetAuthConfigWithResponse call
 func ParseGetAuthConfigResponse(rsp *http.Response) (*GetAuthConfigResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -36891,6 +42268,342 @@ func ParseGetAuthConfigResponse(rsp *http.Response) (*GetAuthConfigResponse, err
 	return response, nil
 }
 
+// ParseSignOutOwnDeviceResponse parses an HTTP response from a SignOutOwnDeviceWithResponse call
+func ParseSignOutOwnDeviceResponse(rsp *http.Response) (*SignOutOwnDeviceResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SignOutOwnDeviceResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest NotLinked
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case rsp.StatusCode == 401:
+		// Content-type (text/plain) unsupported
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers SignOutOwnDeviceResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseGetOwnDeviceResponse parses an HTTP response from a GetOwnDeviceWithResponse call
+func ParseGetOwnDeviceResponse(rsp *http.Response) (*GetOwnDeviceResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetOwnDeviceResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest OwnDevice
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest NotLinked
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case rsp.StatusCode == 401:
+		// Content-type (text/plain) unsupported
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers GetOwnDeviceResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseAnswerApprovalOnDeviceResponse parses an HTTP response from a AnswerApprovalOnDeviceWithResponse call
+func ParseAnswerApprovalOnDeviceResponse(rsp *http.Response) (*AnswerApprovalOnDeviceResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &AnswerApprovalOnDeviceResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest NotLinked
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case rsp.StatusCode == 401:
+		// Content-type (text/plain) unsupported
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers AnswerApprovalOnDeviceResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseClaimDeviceResponse parses an HTTP response from a ClaimDeviceWithResponse call
+func ParseClaimDeviceResponse(rsp *http.Response) (*ClaimDeviceResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ClaimDeviceResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ClaimedDevice
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseStreamDeviceEventsResponse parses an HTTP response from a StreamDeviceEventsWithResponse call
+func ParseStreamDeviceEventsResponse(rsp *http.Response) (*StreamDeviceEventsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &StreamDeviceEventsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest NotLinked
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case rsp.StatusCode == 401:
+		// Content-type (text/plain) unsupported
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers StreamDeviceEventsResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseAnswerLookOnDeviceResponse parses an HTTP response from a AnswerLookOnDeviceWithResponse call
+func ParseAnswerLookOnDeviceResponse(rsp *http.Response) (*AnswerLookOnDeviceResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &AnswerLookOnDeviceResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest NotLinked
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case rsp.StatusCode == 401:
+		// Content-type (text/plain) unsupported
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers AnswerLookOnDeviceResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseSayOnDeviceResponse parses an HTTP response from a SayOnDeviceWithResponse call
+func ParseSayOnDeviceResponse(rsp *http.Response) (*SayOnDeviceResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SayOnDeviceResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest NotLinked
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case rsp.StatusCode == 401:
+		// Content-type (text/plain) unsupported
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers SayOnDeviceResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseStopRunOnDeviceResponse parses an HTTP response from a StopRunOnDeviceWithResponse call
+func ParseStopRunOnDeviceResponse(rsp *http.Response) (*StopRunOnDeviceResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &StopRunOnDeviceResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 202:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest NotLinked
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case rsp.StatusCode == 401:
+		// Content-type (text/plain) unsupported
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers StopRunOnDeviceResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
 // ParseGetHealthResponse parses an HTTP response from a GetHealthWithResponse call
 func ParseGetHealthResponse(rsp *http.Response) (*GetHealthResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -36902,6 +42615,45 @@ func ParseGetHealthResponse(rsp *http.Response) (*GetHealthResponse, error) {
 	response := &GetHealthResponse{
 		Body:         bodyBytes,
 		HTTPResponse: rsp,
+	}
+
+	return response, nil
+}
+
+// ParseListMyDeviceChannelsResponse parses an HTTP response from a ListMyDeviceChannelsWithResponse call
+func ParseListMyDeviceChannelsResponse(rsp *http.Response) (*ListMyDeviceChannelsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListMyDeviceChannelsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest DeviceChannelPage
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers ListMyDeviceChannelsResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
 	}
 
 	return response, nil
@@ -38044,6 +43796,113 @@ func ParseUpdateBotResponse(rsp *http.Response) (*UpdateBotResponse, error) {
 	return response, nil
 }
 
+// ParseListDevicesResponse parses an HTTP response from a ListDevicesWithResponse call
+func ParseListDevicesResponse(rsp *http.Response) (*ListDevicesResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListDevicesResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest DevicePage
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers ListDevicesResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseLinkDeviceResponse parses an HTTP response from a LinkDeviceWithResponse call
+func ParseLinkDeviceResponse(rsp *http.Response) (*LinkDeviceResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &LinkDeviceResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest DevicePass
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers LinkDeviceResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseSignOutDeviceResponse parses an HTTP response from a SignOutDeviceWithResponse call
+func ParseSignOutDeviceResponse(rsp *http.Response) (*SignOutDeviceResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SignOutDeviceResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers SignOutDeviceResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
 // ParseGetChannelPairingResponse parses an HTTP response from a GetChannelPairingWithResponse call
 func ParseGetChannelPairingResponse(rsp *http.Response) (*GetChannelPairingResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -38284,6 +44143,45 @@ func ParseListChannelSessionsResponse(rsp *http.Response) (*ListChannelSessionsR
 	switch {
 	case rsp.StatusCode == 401:
 		var headers ListChannelSessionsResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseListChatPeopleResponse parses an HTTP response from a ListChatPeopleWithResponse call
+func ParseListChatPeopleResponse(rsp *http.Response) (*ListChatPeopleResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListChatPeopleResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ChatPersonPage
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers ListChatPeopleResponse401Headers
 		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
 			var value string
 			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
@@ -40010,7 +45908,7 @@ func ParseCancelRunResponse(rsp *http.Response) (*CancelRunResponse, error) {
 
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 202:
-		var dest Run
+		var dest CancelRun202JSONResponseBody
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -40376,6 +46274,9 @@ func ParseCreateScheduleResponse(rsp *http.Response) (*CreateScheduleResponse, e
 		}
 		response.JSON201 = &dest
 
+	case rsp.StatusCode == 503:
+		break // No content-type
+
 	}
 
 	switch {
@@ -40389,6 +46290,16 @@ func ParseCreateScheduleResponse(rsp *http.Response) (*CreateScheduleResponse, e
 			headers.WWWAuthenticate = &value
 		}
 		response.Headers401 = &headers
+	case rsp.StatusCode == 503:
+		var headers CreateScheduleResponse503Headers
+		if values := rsp.Header.Values("Retry-After"); len(values) > 0 {
+			var value int
+			if err := runtime.BindStyledParameterWithOptions("simple", "Retry-After", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.RetryAfter = &value
+		}
+		response.Headers503 = &headers
 	}
 
 	return response, nil
@@ -40522,6 +46433,9 @@ func ParseUpdateScheduleResponse(rsp *http.Response) (*UpdateScheduleResponse, e
 		}
 		response.JSON200 = &dest
 
+	case rsp.StatusCode == 503:
+		break // No content-type
+
 	}
 
 	switch {
@@ -40535,6 +46449,16 @@ func ParseUpdateScheduleResponse(rsp *http.Response) (*UpdateScheduleResponse, e
 			headers.WWWAuthenticate = &value
 		}
 		response.Headers401 = &headers
+	case rsp.StatusCode == 503:
+		var headers UpdateScheduleResponse503Headers
+		if values := rsp.Header.Values("Retry-After"); len(values) > 0 {
+			var value int
+			if err := runtime.BindStyledParameterWithOptions("simple", "Retry-After", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.RetryAfter = &value
+		}
+		response.Headers503 = &headers
 	}
 
 	return response, nil
@@ -41063,6 +46987,45 @@ func ParseGetSessionAttachmentResponse(rsp *http.Response) (*GetSessionAttachmen
 		response.Headers200 = &headers
 	case rsp.StatusCode == 401:
 		var headers GetSessionAttachmentResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseListSessionChainsResponse parses an HTTP response from a ListSessionChainsWithResponse call
+func ParseListSessionChainsResponse(rsp *http.Response) (*ListSessionChainsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListSessionChainsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest SessionChainPage
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers ListSessionChainsResponse401Headers
 		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
 			var value string
 			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
@@ -41927,6 +47890,9 @@ func ParseUpdateWatcherResponse(rsp *http.Response) (*UpdateWatcherResponse, err
 		}
 		response.JSON200 = &dest
 
+	case rsp.StatusCode == 503:
+		break // No content-type
+
 	}
 
 	switch {
@@ -41940,6 +47906,16 @@ func ParseUpdateWatcherResponse(rsp *http.Response) (*UpdateWatcherResponse, err
 			headers.WWWAuthenticate = &value
 		}
 		response.Headers401 = &headers
+	case rsp.StatusCode == 503:
+		var headers UpdateWatcherResponse503Headers
+		if values := rsp.Header.Values("Retry-After"); len(values) > 0 {
+			var value int
+			if err := runtime.BindStyledParameterWithOptions("simple", "Retry-After", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.RetryAfter = &value
+		}
+		response.Headers503 = &headers
 	}
 
 	return response, nil
@@ -42245,6 +48221,48 @@ func ParseGetWhoamiResponse(rsp *http.Response) (*GetWhoamiResponse, error) {
 	switch {
 	case rsp.StatusCode == 401:
 		var headers GetWhoamiResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseUpdateWhoamiResponse parses an HTTP response from a UpdateWhoamiWithResponse call
+func ParseUpdateWhoamiResponse(rsp *http.Response) (*UpdateWhoamiResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &UpdateWhoamiResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Whoami
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case rsp.StatusCode == 404:
+		break // No content-type
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers UpdateWhoamiResponse401Headers
 		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
 			var value string
 			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {

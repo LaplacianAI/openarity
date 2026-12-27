@@ -7,6 +7,7 @@ import { Link, useNavigate } from "@tanstack/react-router";
 
 import type { Run } from "@/api/types";
 import { Time } from "@/components/facts";
+import { StartedByLine } from "@/components/started-by";
 import { InBackground, StatusPill } from "@/components/status";
 import {
   Table,
@@ -74,19 +75,23 @@ export function RunTable({ runs, label }: { runs: Run[]; label: string }) {
         {runs.map((run) => (
           <TableRow key={run.id} data-run={run.id} onOpen={() => void navigate(runLink(run))}>
             <TableCell>
-              <span className="flex min-w-0 items-center gap-2">
-                {/* The row is the keyboard's stop; the link is for the pointer and the reader. */}
-                <Link
-                  {...runLink(run)}
-                  tabIndex={-1}
-                  className="truncate font-medium hover:underline"
-                >
-                  {run.agent}
-                </Link>
-                {run.hub ? <HubTag /> : null}
-              </span>
-              <HandedTo run={run} className="mt-0.5" />
-              {run.background === true ? <InBackground className="mt-0.5 block" /> : null}
+              {/* One block: stacked on a phone, a cell lays its children side by side. */}
+              <div className="min-w-0">
+                <span className="flex min-w-0 items-center gap-2">
+                  {/* The row is the keyboard's stop; the link is for the pointer and the reader. */}
+                  <Link
+                    {...runLink(run)}
+                    tabIndex={-1}
+                    className="truncate font-medium hover:underline"
+                  >
+                    {run.agent}
+                  </Link>
+                  {run.hub ? <HubTag /> : null}
+                </span>
+                <StartedByLine trigger={run.trigger} className="mt-0.5 sm:max-w-64" />
+                <HandedTo run={run} className="mt-0.5" />
+                {run.background === true ? <InBackground className="mt-0.5 block" /> : null}
+              </div>
             </TableCell>
             <TableCell label="Status">
               <StatusPill status={run.status} word={runStatusWord(run.status, run.waiting_for)} />

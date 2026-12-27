@@ -165,15 +165,25 @@ func (s *Service) RollSecret(ctx context.Context, who Who, ref Ref) (WatcherView
 	default:
 		return WatcherView{}, refuse(Conflict, "this watcher is %s; it has no secret to make", v.Status)
 	}
+	if v.Status == WaitingSecret {
+		if err := hasAgent(watcherOf(&v.Watcher)); err != nil {
+			return WatcherView{}, err
+		}
+	}
 	secret := newSecret()
 	if err := s.putSecret(ctx, &v.Watcher, secret); err != nil {
 		return WatcherView{}, err
 	}
 	if v.Status == WaitingSecret {
 		if _, err := s.changeWatcher(ctx, who, Ref{ID: v.ID}, func(_ *db.Queries, row *db.Watcher) error {
-			if row.Status == WaitingSecret {
-				row.Status = Active
+			if row.Status != WaitingSecret {
+				return nil
 			}
+			// Its agent may have gone since it was read above.
+			if err := hasAgent(watcherOf(row)); err != nil {
+				return err
+			}
+			row.Status = Active
 			return nil
 		}); err != nil {
 			return WatcherView{}, err
@@ -401,8 +411,8 @@ func deliver(ctx context.Context, q *db.Queries, row *db.Watcher, fresh *pending
 	input, kept := hookInput(*row, all, waiting)
 	id := uuid.New()
 	if _, err := q.CreateTriggeredRun(ctx, db.CreateTriggeredRunParams{
-		ID: id, TeamID: row.TeamID, SessionID: g.session.ID, UserID: *row.CreatedBy,
-		AgentID: row.AgentID, Hub: row.Hub, Input: input,
+		ID: id, TeamID: row.TeamID, SessionID: g.session.ID, Own: g.own, Target: row.Target, UserID: *row.CreatedBy,
+		AgentID: *row.AgentID, Input: input,
 	}); err != nil {
 		return delivered{}, fmt.Errorf("start the watcher's run: %w", err)
 	}

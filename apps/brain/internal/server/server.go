@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"time"
 
@@ -78,6 +79,9 @@ func New(cfg *config.Config, logger *slog.Logger, deps Deps, routers ...Router) 
 	}
 	logRequests := middleware.LogRequests(logger)
 	s.api = newHTTPServer(cfg.APIBind, logRequests(s.apiHandler()))
+	down, shut := context.WithCancel(context.Background())
+	s.api.BaseContext = func(net.Listener) context.Context { return api.WithShutdown(context.Background(), down) }
+	s.api.RegisterOnShutdown(shut)
 	s.webhook = newHTTPServer(cfg.WebhookBind, logRequests(s.webhookHandler()))
 	return s
 }

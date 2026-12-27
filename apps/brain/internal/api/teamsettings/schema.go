@@ -100,11 +100,15 @@ type settings struct {
 	// What the team's agents remember: the switch, people's own memory's
 	// switch, a memory's most characters, an always block's most bytes, and
 	// the most memories one owner keeps.
-	Memory              bool       `json:"memory"`
-	MemoryUser          bool       `json:"memory_user"`
-	MemoryMaxChars      int16      `json:"memory_max_chars"`
-	MemoryAlwaysBytes   int32      `json:"memory_always_bytes"`
-	MemoryMaxPerOwner   int32      `json:"memory_max_per_owner"`
+	Memory            bool  `json:"memory"`
+	MemoryUser        bool  `json:"memory_user"`
+	MemoryMaxChars    int16 `json:"memory_max_chars"`
+	MemoryAlwaysBytes int32 `json:"memory_always_bytes"`
+	MemoryMaxPerOwner int32 `json:"memory_max_per_owner"`
+	// Whether the team's agents may hand work to each other in a
+	// conversation, and how many hand-overs one chain takes.
+	Handovers           bool       `json:"handovers"`
+	MaxHandovers        int32      `json:"max_handovers"`
 	CompactionMessages  int32      `json:"compaction_messages"`
 	CompactionTokensMin int32      `json:"compaction_tokens_min"`
 	CompactionTokensMax int32      `json:"compaction_tokens_max"`
@@ -200,11 +204,15 @@ type settingsRequest struct {
 	ImprovementReplayDaily   *int32 `json:"improvement_replay_daily"`
 	// Memory's switches and numbers; each left out keeps what is stored.
 	// Read wider than kept, so a number too large is refused with its range.
-	Memory             *bool  `json:"memory"`
-	MemoryUser         *bool  `json:"memory_user"`
-	MemoryMaxChars     *int32 `json:"memory_max_chars"`
-	MemoryAlwaysBytes  *int32 `json:"memory_always_bytes"`
-	MemoryMaxPerOwner  *int32 `json:"memory_max_per_owner"`
+	Memory            *bool  `json:"memory"`
+	MemoryUser        *bool  `json:"memory_user"`
+	MemoryMaxChars    *int32 `json:"memory_max_chars"`
+	MemoryAlwaysBytes *int32 `json:"memory_always_bytes"`
+	MemoryMaxPerOwner *int32 `json:"memory_max_per_owner"`
+	// Hand-overs' switch and the most per chain; each left out keeps what
+	// is stored.
+	Handovers          *bool  `json:"handovers"`
+	MaxHandovers       *int32 `json:"max_handovers"`
 	CompactionMessages int32  `json:"compaction_messages"`
 	// Left out, the stored value stays, as a sandbox does.
 	CompactionTokensMin *int32  `json:"compaction_tokens_min"`

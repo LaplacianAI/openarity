@@ -196,7 +196,8 @@ func TestDelegateToolIsNamedAndDescribed(t *testing.T) {
 	// A root's says it may also hand the task to the background, and the rest
 	// is the same.
 	rootWant := strings.Replace(want, "wait for its report.", "wait for its report, or, with background, "+
-		"carry on while it works and read its report when it comes.", 1)
+		"carry on while it works and read its report when it comes. When the agent should answer the person itself, "+
+		"and your input or graph says it can take work in this chat, hand it over with reply's hand_to instead.", 1)
 	if root.Description != rootWant {
 		t.Errorf("a root's description =\n%s\nwant\n%s", root.Description, rootWant)
 	}

@@ -38,6 +38,7 @@ var retained = []string{triggers.FireWorkflow, triggers.CheckWorkflow, runtime.Q
 // replyKicks sends each kind of a channel run's reply through its own kick.
 var replyKicks = runtime.ReplyKicks{
 	Answer: gateway.KickReplies, Event: gateway.KickEvent, File: gateway.KickFile, Queued: gateway.KickQueued,
+	Handovers: gateway.KickHandovers,
 }
 
 func runWorker(ctx context.Context, cfg *config.Config, logger *slog.Logger, dbStore *store.Store) error {
@@ -135,9 +136,28 @@ func newJobs(
 		deps.close()
 		return nil, nil, err
 	}
-	jobs := append([]worker.Job{sweep, teamPurge, replies}, running...)
+	handovers := newHandoverJob(logger, dbStore)
+	people, err := newChatPeopleJob(cfg, logger, dbStore, secretStore)
+	if err != nil {
+		closeGraph()
+		deps.close()
+		return nil, nil, err
+	}
+	jobs := append([]worker.Job{sweep, teamPurge, replies, handovers, people}, running...)
 	jobs = append(append(append(jobs, judging, remembering), improving...), watching, scheduling, retaining, templates, pages)
 	return jobs, func() { closeGraph(); deps.close() }, nil
+}
+
+// newChatPeopleJob reads who is in the chats agents work in, from the
+// platforms that say. WhatsApp's are read by the process holding its
+// connections (runWhatsApp).
+func newChatPeopleJob(cfg *config.Config, logger *slog.Logger, dbStore *store.Store, secretStore secrets.Store) (worker.Job, error) {
+	registry, err := newRegistry()
+	if err != nil {
+		return nil, err
+	}
+	chats := gateway.NewChats(secretStore, registry, gateway.HTTPPoster(replyClient(reachable(cfg.MCPPrivateNetworks))))
+	return gateway.ChatPeopleJob(gateway.NewChatReader(dbStore, chats, registry.PeopleListers(), nil, logger)), nil
 }
 
 // runJobs are the jobs that run agents: the runs and the graph's drain when

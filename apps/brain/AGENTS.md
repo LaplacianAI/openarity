@@ -80,7 +80,7 @@ apps/brain/
   internal/config/     configuration: load, validate, redact
   internal/server/     the two listeners: build, run, shut down; mounts Routers
   internal/middleware/ request logging, authentication, user resolution
-  internal/auth/       token in, Principal out — no database
+  internal/auth/       token in, Principal out — no database; devicekey.go makes and hashes a linked device's pass and key
   internal/authz/      Can, CanInAnyTeam, the five scopes, the route table
   internal/api/        Router, WriteJSON, DecodeJSON, Page
     authorize.go       the Guard: one check per route, chosen by its scope
@@ -89,6 +89,7 @@ apps/brain/
       schema.go        request and response structs — the wire contract (an agent's request shape is harness.Request)
     runs/              start, read, cancel and follow a run; list a team's runs; events.go is the stream; feedback.go a member's 👍/👎 and a run's judged outcome
     sessions/          read a conversation; start one and write in it on the dashboard; follow its stream; an MCP App's page, and its calls for the conversation's person (apps.go)
+    device/            the team's app: what a linked device's key opens (claim, say, approvals, looks, stop, events), mounted beside the guard; and a person's app channels. Linking, listing and signing out are channels/devices.go
     people/            a team's people: its members, their accounts on the team's channels, when each last spoke
     loops/             the loops an agent may choose, which are the runner's
     blueprints/        a team's servers, skills, agents and approval rules (ask or deny, only ever stricter) in one document: export, plan (pure), apply in one tx; the builder's proposals
@@ -97,7 +98,7 @@ apps/brain/
     improvements/      the routes for changes a team's agents propose to their own harness: list, read, approve, reject, revert, and the improver's passes
     teamsummary/       the Home counts: one statement, one snapshot
     appsproxy/         the apps host (APPS_ORIGIN, a name of its own): the MCP Apps proxy page at /proxy, under the CSP the app's page declared and framed by the dashboard alone; nothing else, the API least of all, is served on it. Every app shares that origin (the spec keeps allow-same-origin), so nothing secret ever lives there, apps are not isolated from one another, and the dashboard treats everything an apps frame sends as the app's, the proxy's sandbox-* notifications included; see the package's trust model
-    memories/          what a team's agents remember, by hand: the team's, an agent's and a group conversation's; and each person's own under /me, which nobody else reads
+    memories/          what a team's agents remember, by hand: the team's, an agent's, a group conversation's and what is known of someone in a chat; and each person's own under /me, which nobody else reads
   internal/gateway/    a provider's webhook in, normalised messages out; replies back out; a message to a root parked for its delegates in the background wakes it (Supersede)
     providertest/      the conformance suite every adapter runs
     <provider>/        one package per platform; custom is the reference
@@ -132,12 +133,12 @@ apps/brain/
     rooms.go           the room effect: idle rooms expired, rooms deleted with the key that made them
   internal/improve/    with improvement on: each finished run judged in the background, the ones worth learning from digested into signatures; and the improver: patterns over the bar, a pass per agent that proposes changes, each screened before it is stored; a pass is one workflow, begun once, one running an agent, held to the team's tokens a pass and minutes a try, and failed when its worker goes silent; and the watch: each applied change's next ten judged runs against the ones before, flagged when worse than the agent's own noise or costlier; a model that asks to be left (a 429 or 503 that is not about quota) is waited out by a pass, as it asks (5 s to 10 min a wait, 2 min if it says nothing) with a durable sleep, up to 30 minutes, and leaves a check or digest for the next hour without spending its retries
   internal/memory/     what a team's agents remember: the rules every write is held to in one transaction, its own or an approval's (the owner's lock, its count and always block, an edit a new row replacing the old, a person's own deleted rather than kept), and the blocks a run's prompt carries
-    requests/          what runs ask to remember, sorted off a queue and a sweep: screened, made clear and compared with the owner's memories by one model call, then a person's own kept and the rest proposed
+    requests/          what runs ask to remember, sorted off a queue and a sweep: screened, made clear and compared with the owner's memories by one model call, then a person's own, and what was said of someone in a chat (about.go: who said it is checked), kept, and the rest proposed
   internal/mention/    a message's mentions as a model is shown them: by name, with a handle to name them back by, and never a phone number
   internal/surface/    what show takes: an A2UI 1.0 surface checked against a closed catalogue (no HTML, script or address), its text for any channel, the blocks a chat draws, and the createSurface message a client draws and FromMessage reads back
     chartpng/          a Chart drawn as a PNG for a chat, in IBM Plex Sans (embedded, OFL); refused for a script the font lacks; raster.go its shapes and text, axis.go its numbers
   internal/purge/      erasing deleted teams once TEAM_PURGE_AFTER has passed
-  internal/triggers/   runs nobody asked for just then: a person's schedules, their rules (limits, the minimum interval, confirming an agent's proposal), fired on a minute tick in a conversation of their own
+  internal/triggers/   runs nobody asked for just then: a person's schedules, their rules (limits, the minimum interval, confirming an agent's proposal), fired on a minute tick in the chat they answer in (its agent busy there: waited for within the grace, then skipped), or a conversation of their own
     when/              a schedule's time rules, with no database: the next fire, what is due after a gap, the grace, the hour the clocks repeat
   internal/retention/  deletes DBOS's record of finished scheduled work, and of the batches a job names, after a week
   internal/whatsapp/   WhatsApp numbers linked as devices: leases, connections, pairing, paced sending, a reply's handles tagged as the group's members
@@ -156,6 +157,8 @@ apps/brain/
     appcall.go         an app's call for its conversation's person: the app's own server, a tool offered to pages, the team's approval rules, the person's yes (once, or kept for the conversation), 20 at once then one a second and 4 in progress, checked first, a connection of its own (capped as a run's), the whole call held to its window (5 min 30 s, the API holds its answer that long), an app_called event; answered even when not recorded. Modelled again in api/sessions, which cannot import runtime: cmd/brain/apps.go maps the two, and its test pins what they share
     ask.go             ask(question): a question kept and the run parked until the person's next message answers it, or the team's approval time passes
     aside.go           a side answer: a root busy in a long call answers what its person writes meanwhile, with one request of its own (no tools, up to its agent's max_tokens, 30 s)
+    computer.go        a person's computer, worked by a run where they let it: what its agent is told of it, and look(), which waits for that computer's answer
+    stepping.go        the steps for that computer told from the words of an answer, as it comes and once it is whole
     keepfile.go        keep_file(path, server?): a file a tool wrote in the workspace or a command server's room, kept as F2 keeps a returned one
     putfile.go         put_file(id, path?): a file of the conversation, streamed from the store into the workspace (PUT /file)
     capped.go          an MCP client's answers capped at 40 MiB, one large answer read at a time per worker
@@ -171,16 +174,17 @@ apps/brain/
     roomwait.go        a workspace call the sandbox had no room for: the run's wait kept, the sweep making the room and queuing the root, or giving up after an hour
     delegate.go        delegate(agent, objective, output, boundaries, background?): the checks, then a child run (started under the lock, at most 4 in the background); one that waits reported as waiting; background a root's only, its schema derived from the delegate's
     background.go      a root's delegate in the background: run in a goroutine on the worker's life (refused without one), its end waking a root parked for it (Queries.WakeParked), its report read as a note and given back if it cannot be recorded
-    events.go          what a run does, as run_events, within its token budget; its text and reasoning, gathered
+    events.go          what a run does, as run_events, within its token budget; its text and reasoning, gathered, or written as each line ends where someone hears it (Lineage.Live)
     execute.go         one run: claim, heartbeat, run to the end, finish; a root woken with nothing new parks again quietly
     cancel_steers.go   the session store a run reads between steps: its steers, unless it is being cancelled, and a root's reports as notes (TakeNotes)
     transcript.go      where a run starts in its agent's transcript in the session, or resumes, and its open calls closed, a script's with its record
+    takers.go          who is in the chat, after a message: the agents that can take work, the people and other bots with what is known of each; said again only when it changed
     graphtool.go       graph(query, kinds, hops, server), bound to every run; how the run finds its MCP tools
-    remembertool.go    remember(text, scope, always?, correction?): who may ask for whose memory, at most 10 a run, queued for the memory job and kicked
+    remembertool.go    remember(text, scope or about, always?, correction?): who may ask for whose memory, or say what someone in the chat does, at most 10 a run, queued for the memory job and kicked
     remember.go        a run's always memories in its system prompt, built every turn and never kept: its agent's and the team's, one cacheable block, then the person's (a run for them alone) or the conversation's, not cached
     hub.go             the hub: the built-in orchestrator, or the team's chosen agent, reaching every agent and its own tools
     builder.go         the builder: team(), find_mcp_servers(), list_mcp_tools() and propose(), nothing that writes; its prompt and its turns
-    job.go             the run queue, the sweep that takes over stale runs, expires unanswered requests and wakes a root whose background delegates were lost, the Enqueuer; Drain, the background delegates stopped and waited for as the worker stops
+    job.go             the run queue and the one for answers at someone's computer (LiveQueue), the sweep that takes over stale runs, expires unanswered requests and wakes a root whose background delegates were lost, the Enqueuer; Drain, the background delegates stopped and waited for as the worker stops
     narrow.go          a child built with fewer than its grants, for the outfitter
     plan.go            plan(items), the hub's checklist, each change a run event
     report.go          a child's answer, wrapped as data for the parent to read

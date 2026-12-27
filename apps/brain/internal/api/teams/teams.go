@@ -471,7 +471,12 @@ func (h *handler) removeMember(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := h.store.RemoveMember(r.Context(), id, userID); err != nil {
+	switch err := h.store.RemoveMember(r.Context(), id, userID); {
+	case errors.Is(err, db.ErrStopPartWay):
+		// They are out, and so are their devices.
+		h.logger.ErrorContext(r.Context(), "a member was removed, and not all that went on for their devices was stopped",
+			"team_id", id, "user_id", userID, "error", err)
+	case err != nil:
 		api.Fail(w, h.logger, u, "failed to remove member", err)
 		return
 	}

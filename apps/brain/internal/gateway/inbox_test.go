@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -22,6 +23,9 @@ import (
 // (channel_id, external_id) absorbing a replay, and EnsureSession returning
 // the session that already exists for a ref.
 type inboxStore struct {
+	// windows is each window kept for a run, with windowErr in place of keeping it.
+	windows   []db.ShowComputerParams
+	windowErr error
 	// asking is what the active run waits for people to approve; requeued is
 	// what queuing it again returns once nothing is left pending, nil for a
 	// run that is not waiting.
@@ -79,8 +83,10 @@ type inboxStore struct {
 	// rivals is how many choice inserts in a row lose the race outright.
 	rivals int
 
-	stored   map[string]db.InsertMessageParams
-	ids      map[string]uuid.UUID
+	stored map[string]db.InsertMessageParams
+	ids    map[string]uuid.UUID
+	// agents is the team's agents' names.
+	agents   []string
 	sessions map[string]db.Session
 
 	attachments   []db.CreateAttachmentParams
@@ -105,6 +111,13 @@ type inboxStore struct {
 	userGone bool
 	trail    []string
 
+	// atWork is that whoever a stop is to was at work when it was said, and
+	// theirs the chain they were in; whenSaid, each time it is asked.
+	atWork      bool
+	theirs      *uuid.UUID
+	whenSaid    []db.AtWorkWhenSaidParams
+	whenSaidErr error
+
 	// Runs, as answering a message sees them. active is the channel run
 	// answering each session; steers are what was added to a run; created is
 	// every run started. mayNot makes the sender unable to start one, and
@@ -121,6 +134,7 @@ type inboxStore struct {
 	// agents each message asks.
 	runBot    map[uuid.UUID]uuid.UUID
 	askedBots map[uuid.UUID]map[uuid.UUID]bool
+	taken     []db.RecordTakenParams
 	// fromBefore are the messages asked before message_asks: no ask rows,
 	// asking whoever answers them, as the query's legacy-asks branch says.
 	fromBefore map[uuid.UUID]bool
@@ -131,6 +145,10 @@ type inboxStore struct {
 	noModel  bool
 	runErr   error
 	inTx     bool
+	seenBots []db.SeeSessionBotParams
+	chains   map[uuid.UUID]db.Chain
+	older    []uuid.UUID // chains at work beside the newest
+	takenErr error       // of reading what a message was taken for
 }
 
 func newInboxStore() *inboxStore {
@@ -300,6 +318,25 @@ func (f *inboxStore) BuilderCanRun(context.Context, uuid.UUID) (bool, error) {
 	return !f.noModel, nil
 }
 
+// RunComputer is the computer a run was given as it was made.
+func (f *inboxStore) RunComputer(_ context.Context, id uuid.UUID) (*uuid.UUID, error) {
+	for _, r := range f.created {
+		if r.ID == id {
+			return r.DeviceID, f.windowErr
+		}
+	}
+	return nil, pgx.ErrNoRows
+}
+
+// ShowComputer keeps the window a run was shown with its words.
+func (f *inboxStore) ShowComputer(_ context.Context, arg db.ShowComputerParams) error {
+	if f.windowErr != nil {
+		return f.windowErr
+	}
+	f.windows = append(f.windows, arg)
+	return nil
+}
+
 func (f *inboxStore) CreateChannelRun(_ context.Context, arg db.CreateChannelRunParams) (db.Run, error) {
 	if f.runErr != nil {
 		return db.Run{}, f.runErr
@@ -313,6 +350,16 @@ func (f *inboxStore) CreateChannelRun(_ context.Context, arg db.CreateChannelRun
 		f.runBot[arg.ID] = *arg.BotID
 	}
 	return db.Run{ID: arg.ID, SessionID: arg.SessionID, MessageID: arg.MessageID, Hub: true, ReplyToChannel: true}, nil
+}
+
+// MessageSpeaker is the name a message was stored with, and the team's agents.
+func (f *inboxStore) MessageSpeaker(_ context.Context, id uuid.UUID) (db.MessageSpeakerRow, error) {
+	for i, m := range f.stored {
+		if f.ids[i] == id {
+			return db.MessageSpeakerRow{Name: m.SenderName, Shared: true, Agents: f.agents}, nil
+		}
+	}
+	return db.MessageSpeakerRow{}, pgx.ErrNoRows
 }
 
 // MarkMessageAsks records the message as asking the agent of the run's
@@ -360,6 +407,40 @@ func (f *inboxStore) MessageAsksAnswerer(_ context.Context, arg db.MessageAsksAn
 // MarkMessageAnswer is a typed answer marked: the fake answers no typed
 // message, so it records nothing.
 func (f *inboxStore) MarkMessageAnswer(context.Context, uuid.UUID) error { return nil }
+
+// RecordTaken is a message taken by its answerer as MarkMessageAsks has it
+// asked: a repeat finds it so.
+func (f *inboxStore) RecordTaken(_ context.Context, arg db.RecordTakenParams) error {
+	f.taken = append(f.taken, arg)
+	for bot, agent := range f.botAgent {
+		if arg.AgentID != nil && agent == *arg.AgentID {
+			if f.askedBots == nil {
+				f.askedBots = map[uuid.UUID]map[uuid.UUID]bool{}
+			}
+			if f.askedBots[arg.MessageID] == nil {
+				f.askedBots[arg.MessageID] = map[uuid.UUID]bool{}
+			}
+			f.askedBots[arg.MessageID][bot] = true
+		}
+	}
+	return nil
+}
+
+func (f *inboxStore) ChainLastRun(_ context.Context, id uuid.UUID) (uuid.UUID, error) {
+	return id, nil // named as its chain, for a test to know it by
+}
+
+// AtWorkWhenSaid is set by a test: the SQL is tried in cmd/brain.
+func (f *inboxStore) AtWorkWhenSaid(_ context.Context, arg db.AtWorkWhenSaidParams) (*uuid.UUID, error) {
+	f.whenSaid = append(f.whenSaid, arg)
+	switch {
+	case f.whenSaidErr != nil:
+		return nil, f.whenSaidErr
+	case !f.atWork:
+		return nil, pgx.ErrNoRows
+	}
+	return f.theirs, nil
+}
 
 func (f *inboxStore) ConsumeMessages(_ context.Context, arg db.ConsumeMessagesParams) (int64, error) {
 	f.consumed = append(f.consumed, arg)
@@ -423,6 +504,34 @@ func (f *inboxStore) LockLiveTeam(_ context.Context, id uuid.UUID) (uuid.UUID, e
 
 func (f *inboxStore) ReserveObjects(_ context.Context, arg db.ReserveObjectsParams) error {
 	f.reserved = append(f.reserved, arg)
+	return nil
+}
+
+// ActiveSessionChain is the chain at work in a session, set by a test: its
+// newest (chains), or of a message that was taken the one it was taken for by
+// the same answerer, while that goes on. The SQL is tried in cmd/brain.
+func (f *inboxStore) ActiveSessionChain(_ context.Context, arg db.ActiveSessionChainParams) (db.Chain, error) {
+	newest, ok := f.chains[arg.SessionID]
+	if arg.Taken == nil {
+		if !ok {
+			return db.Chain{}, pgx.ErrNoRows
+		}
+		return newest, nil
+	}
+	if f.takenErr != nil {
+		return db.Chain{}, f.takenErr
+	}
+	for _, t := range f.taken {
+		if t.MessageID == *arg.Taken && t.Builder == arg.Builder && reflect.DeepEqual(t.AgentID, arg.AgentID) &&
+			(ok && t.RunID == newest.ID || slices.Contains(f.older, t.RunID)) {
+			return db.Chain{ID: t.RunID, SessionID: arg.SessionID}, nil
+		}
+	}
+	return db.Chain{}, pgx.ErrNoRows
+}
+
+func (f *inboxStore) SeeSessionBot(_ context.Context, arg db.SeeSessionBotParams) error {
+	f.seenBots = append(f.seenBots, arg)
 	return nil
 }
 

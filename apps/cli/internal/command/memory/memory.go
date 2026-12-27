@@ -1,5 +1,6 @@
 // Package memory is oa memory: what a team's agents remember about the team,
-// one agent's work, a group conversation, and, with --mine, about you.
+// one agent's work, a group conversation, someone in a chat, and, with --mine,
+// about you.
 package memory
 
 import (
@@ -28,8 +29,8 @@ const (
 	writePermission = "memory:write"
 	// byID are what a command on a memory named by its id may need: it does
 	// not know whose memory it is until the brain answers.
-	readByID  = readPermission + " (session:read_all for a conversation's)"
-	writeByID = writePermission + " (agent:write as well for an agent's, session:read_all for a conversation's)"
+	readByID  = readPermission + " (session:read_all for a conversation's, or one about someone)"
+	writeByID = writePermission + " (agent:write as well for an agent's, session:read_all for a conversation's or one about someone)"
 	// shownChars is how much of a memory a list shows before cutting it.
 	shownChars = 72
 )
@@ -40,10 +41,11 @@ func New(opts *cli.Options) *cobra.Command {
 		Short: "What a team's agents remember, written by hand",
 		Long: "A memory is one short fact. With no owner flag it is the team's;\n" +
 			"--agent makes it one agent's, --conversation a group conversation's,\n" +
-			"and --mine yours, which nobody else reads. One marked --always goes in\n" +
-			"the prompt of every run it reaches.\n\n" +
+			"and --mine yours, which nobody else reads. --about is what is known of\n" +
+			"someone in a chat, which agents use in that chat alone. One marked\n" +
+			"--always goes in the prompt of every run it reaches.\n\n" +
 			"The team's needs memory:write, an agent's agent:write as well, and a\n" +
-			"conversation's session:read_all, to read it too.",
+			"conversation's, or one about someone, session:read_all, to read it too.",
 	}
 	cmd.AddCommand(
 		newListCmd(opts),
@@ -62,14 +64,27 @@ func New(opts *cli.Options) *cobra.Command {
 type owner struct {
 	agent        string
 	conversation string
+	about        string
 	mine         bool
+	// aboutMe is what is known of the caller in chats: listed alone, as they
+	// may delete a line of it (rm --mine) and nothing else.
+	aboutMe bool
 }
 
 func (o *owner) bind(cmd *cobra.Command) {
 	cmd.Flags().StringVar(&o.agent, "agent", "", "an agent's memory, by name or id")
 	cmd.Flags().StringVar(&o.conversation, "conversation", "", "a group conversation's memory, by id")
+	cmd.Flags().StringVar(&o.about, "about", "", "what is known of someone in the team's chats, by name or id")
 	cmd.Flags().BoolVar(&o.mine, "mine", false, "your own memory")
-	cmd.MarkFlagsMutuallyExclusive("agent", "conversation", "mine")
+	cmd.MarkFlagsMutuallyExclusive("agent", "conversation", "about", "mine")
+}
+
+// names refuses an --about that names no one, which would read as the team's.
+func (o *owner) names(cmd *cobra.Command) error {
+	if cmd.Flags().Changed("about") && strings.TrimSpace(o.about) == "" {
+		return errNoOne
+	}
+	return nil
 }
 
 // resolved is an owner as the API names it.
@@ -77,6 +92,8 @@ type resolved struct {
 	scope   client.AddMemoryRequestScope
 	agent   *uuid.UUID
 	session *uuid.UUID
+	// who is whom it is about, for what is known of someone.
+	who someone
 }
 
 func (o owner) resolve(ctx context.Context, api *client.ClientWithResponses, team uuid.UUID) (resolved, error) {
@@ -93,6 +110,11 @@ func (o owner) resolve(ctx context.Context, api *client.ClientWithResponses, tea
 			return resolved{}, fmt.Errorf("--conversation takes the conversation's id; %q is not one", o.conversation)
 		}
 		return resolved{scope: client.AddMemoryRequestScopeConversation, session: &id}, nil
+	case o.about != "":
+		r := resolved{scope: client.AddMemoryRequestScopeAbout}
+		var err error
+		r.who, err = whoIs(ctx, api, team, o.about)
+		return r, err
 	default:
 		return resolved{scope: client.AddMemoryRequestScopeTeam}, nil
 	}
@@ -105,7 +127,7 @@ func (r resolved) needs(write bool) string {
 		if write {
 			return writePermission + " and agent:write"
 		}
-	case client.AddMemoryRequestScopeConversation:
+	case client.AddMemoryRequestScopeConversation, client.AddMemoryRequestScopeAbout:
 		if write {
 			return writePermission + " and session:read_all"
 		}
@@ -155,11 +177,17 @@ func newListCmd(opts *cli.Options) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "list <team>",
 		Aliases: []string{"ls"},
-		Short:   "List the team's memories, an agent's, a conversation's or yours",
+		Short:   "List the team's memories, an agent's, a conversation's, those about someone or yours",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := o.names(cmd); err != nil {
+				return err
+			}
 			if dropped && o.mine {
 				return errors.New("--dropped has nothing to show with --mine: your own memory is deleted, never kept")
+			}
+			if dropped && o.aboutMe {
+				return errors.New("--dropped is not shown with --about-me: those lines are kept for who may restore them")
 			}
 			api, err := opts.API(cmd.Context())
 			if err != nil {
@@ -176,9 +204,13 @@ func newListCmd(opts *cli.Options) *cobra.Command {
 			}
 			var page *client.MemoryPage
 			var r resolved
-			if o.mine {
+			if o.mine || o.aboutMe {
+				scope := client.ListMyMemoriesParamsScopeUser
+				if o.aboutMe {
+					scope = client.ListMyMemoriesParamsScopeAbout
+				}
 				page, err = cli.Result(api.ListMyMemoriesWithResponse(cmd.Context(), team,
-					&client.ListMyMemoriesParams{Limit: limit, Cursor: cursor, Q: q}))
+					&client.ListMyMemoriesParams{Limit: limit, Cursor: cursor, Q: q, Scope: &scope}))
 			} else {
 				if r, err = o.resolve(cmd.Context(), api, team); err != nil {
 					return err
@@ -188,8 +220,12 @@ func newListCmd(opts *cli.Options) *cobra.Command {
 					statuses = append(statuses, client.MemoryStatusDropped, client.MemoryStatusReplaced)
 				}
 				scope := client.ListMemoriesParamsScope(r.scope)
+				var about *uuid.UUID
+				if r.who != nil {
+					about = &r.who[0].PersonID
+				}
 				page, err = cli.Result(api.ListMemoriesWithResponse(cmd.Context(), team, &client.ListMemoriesParams{
-					Limit: limit, Cursor: cursor, Q: q, Scope: &scope, Agent: r.agent, Session: r.session, Status: &statuses,
+					Limit: limit, Cursor: cursor, Q: q, Scope: &scope, Agent: r.agent, Session: r.session, About: about, Status: &statuses,
 				}))
 			}
 			if err != nil {
@@ -201,6 +237,10 @@ func newListCmd(opts *cli.Options) *cobra.Command {
 				Empty:      "no memories",
 				More:       "oa memory list " + cli.ShellWord(args[0]) + o.flags() + listFlags(dropped, query, limit),
 				Row: func(table *printer.Table, m client.Memory) {
+					if r.who != nil || o.aboutMe {
+						aboutRow(table, opts, m)
+						return
+					}
 					row(table, opts, m)
 				},
 			})
@@ -208,6 +248,8 @@ func newListCmd(opts *cli.Options) *cobra.Command {
 	}
 	o.bind(cmd)
 	cmd.Flags().Lookup("mine").Usage = "your own memory; each is cut to a line, and -o json shows it whole"
+	cmd.Flags().BoolVar(&o.aboutMe, "about-me", false, "what agents know of you in the team's chats, which takes no permission; delete a line with `rm --mine`")
+	cmd.MarkFlagsMutuallyExclusive("agent", "conversation", "about", "mine", "about-me")
 	paging.Flags(cmd)
 	cmd.Flags().BoolVar(&dropped, "dropped", false, "the dropped and replaced ones too")
 	cmd.Flags().StringVar(&query, "query", "", "only those whose text holds this, ignoring case")
@@ -221,8 +263,12 @@ func (o owner) flags() string {
 		return " --agent " + cli.ShellWord(o.agent)
 	case o.conversation != "":
 		return " --conversation " + cli.ShellWord(o.conversation)
+	case o.about != "":
+		return " --about " + cli.ShellWord(o.about)
 	case o.mine:
 		return " --mine"
+	case o.aboutMe:
+		return " --about-me"
 	default:
 		return ""
 	}
@@ -274,7 +320,7 @@ func mineHint(err error, mine, takesMine bool) error {
 	}
 	switch {
 	case mine:
-		return fmt.Errorf("%w; --mine reaches only your own memory", err)
+		return fmt.Errorf("%w; --mine reaches only your own memory, and what is known of you (`oa memory list <team> --about-me`)", err)
 	case takesMine:
 		return fmt.Errorf("%w; your own memory is reached with --mine", err)
 	default:
@@ -318,17 +364,30 @@ func cut(s string) string {
 func newAddCmd(opts *cli.Options) *cobra.Command {
 	var (
 		o      owner
+		chat   string
 		always bool
 		date   string
 	)
 	cmd := &cobra.Command{
 		Use:   "add <team> <text>",
-		Short: "Keep a memory: the team's, an agent's, a conversation's or yours",
+		Short: "Keep a memory: the team's, an agent's, a conversation's, about someone or yours",
 		Example: "  oa memory add acme \"Prod runs on GCP.\" --always\n" +
 			"  oa memory add acme --agent deployer \"The deploy repo is infra-live.\"\n" +
+			"  oa memory add acme --about Raj --chat \"#finance\" \"approves payouts over 5,000 €\"\n" +
 			"  oa memory add acme --mine \"I work in IST.\" --always --until 2026-12-31",
 		Args: cobra.MinimumNArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := o.names(cmd); err != nil {
+				return err
+			}
+			switch {
+			case cmd.Flags().Changed("chat") && o.about == "":
+				return errors.New("--chat says where a line about someone is used, so it goes with --about")
+			case cmd.Flags().Changed("chat") && strings.TrimSpace(chat) == "":
+				return errors.New("--chat names one of the chats they are in, by name or id")
+			case always && o.about != "":
+				return errors.New("what is known of someone is beside their name in the list of who is in the chat, so it takes no --always")
+			}
 			if err := alwaysWord(cmd, args[1:]); err != nil {
 				return err
 			}
@@ -353,6 +412,7 @@ func newAddCmd(opts *cli.Options) *cobra.Command {
 			}
 			var m *client.Memory
 			r := resolved{scope: client.AddMemoryRequestScopeTeam}
+			whose := ""
 			if o.mine {
 				m, err = cli.Created(api.AddMyMemoryWithResponse(cmd.Context(), team,
 					client.MyMemoryRequest{Text: text, Always: &always, ValidUntil: valid}))
@@ -360,17 +420,27 @@ func newAddCmd(opts *cli.Options) *cobra.Command {
 				if r, err = o.resolve(cmd.Context(), api, team); err != nil {
 					return err
 				}
+				var person *uuid.UUID
+				if r.who != nil {
+					there, err := r.who.in(chat)
+					if err != nil {
+						return err
+					}
+					person = &there.PersonID
+					whose = cli.Line(r.who[0].Name) + ", for " + chatName(there) + " alone; agents do not change it"
+				}
 				m, err = cli.Created(api.AddMemoryWithResponse(cmd.Context(), team, client.AddMemoryRequest{
-					Scope: r.scope, AgentID: r.agent, SessionID: r.session, Text: text, Always: &always, ValidUntil: valid,
+					Scope: r.scope, AgentID: r.agent, SessionID: r.session, PersonID: person, Text: text, Always: &always, ValidUntil: valid,
 				}))
 			}
 			if err != nil {
 				return cli.Needs(err, r.needs(true))
 			}
-			return printMemory(opts, m, "kept")
+			return printMemoryOf(opts, m, "kept", whose)
 		},
 	}
 	o.bind(cmd)
+	cmd.Flags().StringVar(&chat, "chat", "", "with --about, the chat it is used in, by name or id; needed for someone in several")
 	cmd.Flags().BoolVar(&always, "always", false, "put it in the prompt of every run it reaches")
 	cmd.Flags().StringVar(&date, "until", "", "the last day it holds, YYYY-MM-DD; after it, it is in no prompt")
 	return cmd
@@ -484,13 +554,14 @@ func newRemoveCmd(opts *cli.Options) *cobra.Command {
 			}
 			did := "dropped"
 			if mine {
+				// Whoever is in the team may, so there is no permission to name.
 				did = "deleted"
 				err = cli.NoContent(api.DeleteMyMemoryWithResponse(cmd.Context(), team, id))
 			} else {
-				err = cli.NoContent(api.DropMemoryWithResponse(cmd.Context(), team, id))
+				err = cli.Needs(cli.NoContent(api.DropMemoryWithResponse(cmd.Context(), team, id)), writeByID)
 			}
 			if err != nil {
-				return mineHint(cli.Needs(err, ownWrite(mine)), mine, true)
+				return mineHint(err, mine, true)
 			}
 			return opts.Out.Print(map[string]string{"id": id.String(), "status": did}, printer.Options{
 				Table: func(table *printer.Table) {
@@ -499,7 +570,7 @@ func newRemoveCmd(opts *cli.Options) *cobra.Command {
 			})
 		},
 	}
-	cmd.Flags().BoolVar(&mine, "mine", false, "it is your own memory, which is deleted for good")
+	cmd.Flags().BoolVar(&mine, "mine", false, "it is your own memory, or a line known of you in a chat, and is deleted for good")
 	return cmd
 }
 
@@ -555,7 +626,10 @@ func newForgetCmd(opts *cli.Options) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "forget <team> --mine",
 		Short: "Delete every memory of yours in a team, for good",
-		Args:  cobra.ExactArgs(1),
+		Long: "What agents know of you in the team's chats is not among them:\n" +
+			"`oa memory list <team> --about-me` lists it, and `oa memory rm --mine`\n" +
+			"deletes a line of it.",
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if !mine {
 				return errors.New("forget deletes only your own memory; say so with --mine")
@@ -601,7 +675,7 @@ func newForgetCmd(opts *cli.Options) *cobra.Command {
 // only the team's name as it was typed: a y is too easy to type by habit.
 func confirm(cmd *cobra.Command, opts *cli.Options, team string) error {
 	fmt.Fprintf(opts.Stderr,
-		"Delete every memory of yours in %q? This cannot be undone. Type the team's name to confirm: ", team)
+		"Delete every memory of yours in %q? This cannot be undone. What agents know of you in its chats stays. Type the team's name to confirm: ", team)
 	line, err := bufio.NewReader(cmd.InOrStdin()).ReadString('\n')
 	if err != nil && line == "" {
 		return errors.New("no name was typed, so nothing was deleted")
@@ -613,6 +687,12 @@ func confirm(cmd *cobra.Command, opts *cli.Options, team string) error {
 }
 
 func printMemory(opts *cli.Options, m *client.Memory, did string) error {
+	return printMemoryOf(opts, m, did, "")
+}
+
+// printMemoryOf is printMemory with whose it is in words, where that is known;
+// "" says it by id.
+func printMemoryOf(opts *cli.Options, m *client.Memory, did, by string) error {
 	return opts.Out.Print(m, printer.Options{
 		Table: func(table *printer.Table) {
 			label := opts.Styles.Label.Render
@@ -630,15 +710,22 @@ func printMemory(opts *cli.Options, m *client.Memory, did string) error {
 			}
 			whose := string(m.Scope)
 			switch {
+			case by != "":
+				whose = by
 			case m.AgentID != nil:
 				whose += " " + m.AgentID.String()
 			case m.SessionID != nil:
 				whose += " " + m.SessionID.String()
+			case m.PersonID != nil:
+				whose = "about someone in a chat, " + m.PersonID.String()
 			}
 			table.Row(label("owner"), whose)
 			always := "no, found by search"
-			if m.Always {
+			switch {
+			case m.Always:
 				always = "yes, in every prompt it reaches"
+			case m.PersonID != nil:
+				always = "no, beside their name in the list of who is in that chat"
 			}
 			table.Row(label("always"), always)
 			switch {

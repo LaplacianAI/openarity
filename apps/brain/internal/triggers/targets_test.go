@@ -3,6 +3,7 @@ package triggers
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -25,15 +26,21 @@ type platform struct {
 	opened     []string
 	openErr    error
 	nameErr    error
+	// bots is every bot a platform was asked as; in the chats, by ref, one
+	// is in; inErr is the platform not saying.
+	bots  []uuid.UUID
+	in    map[uuid.UUID][]string
+	inErr error
 }
 
 func (*platform) OpensDirect(p string) bool   { return p == "slack" }
 func (*platform) ListsChannels(p string) bool { return p == "slack" }
 func (*platform) Listers() []string           { return []string{"slack"} }
 
-func (f *platform) OpenDirect(_ context.Context, _, _ uuid.UUID, _, user string) (string, error) {
+func (f *platform) OpenDirect(_ context.Context, as gateway.ChannelBot, user string) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.bots = append(f.bots, as.Bot)
 	f.opened = append(f.opened, user)
 	if f.openErr != nil {
 		return "", f.openErr
@@ -41,21 +48,31 @@ func (f *platform) OpenDirect(_ context.Context, _, _ uuid.UUID, _, user string)
 	return "D0" + user[1:], nil
 }
 
-func (f *platform) ChannelName(_ context.Context, _, _ uuid.UUID, _, ref string) (string, error) {
+func (f *platform) ChannelName(_ context.Context, as gateway.ChannelBot, ref string) (string, error) {
+	f.bots = append(f.bots, as.Bot)
 	if f.nameErr != nil {
 		return "", f.nameErr
 	}
 	return "chan-" + strings.ToLower(ref), nil
 }
 
-func (f *platform) ListChannels(_ context.Context, _, ch uuid.UUID, _ string) (gateway.ChannelList, error) {
-	if msg, ok := f.refused[ch]; ok {
+func (f *platform) ListChannels(_ context.Context, as gateway.ChannelBot) (gateway.ChannelList, error) {
+	f.bots = append(f.bots, as.Bot)
+	if msg, ok := f.refused[as.Channel]; ok {
 		return gateway.ChannelList{}, &gateway.Refusal{Msg: msg}
 	}
-	if err, ok := f.failed[ch]; ok {
+	if err, ok := f.failed[as.Channel]; ok {
 		return gateway.ChannelList{}, err
 	}
-	return gateway.ChannelList{Channels: f.channels[ch], Complete: !f.incomplete[ch]}, nil
+	return gateway.ChannelList{Channels: f.channels[as.Channel], Complete: !f.incomplete[as.Channel]}, nil
+}
+
+func (f *platform) InChat(_ context.Context, as gateway.ChannelBot, ref string) (bool, error) {
+	f.bots = append(f.bots, as.Bot)
+	if as.Provider != "slack" {
+		return false, gateway.ErrCannot
+	}
+	return slices.Contains(f.in[as.Bot], ref), f.inErr
 }
 
 // chats is a world with a Slack and a Telegram channel and the fake platform.
@@ -127,7 +144,7 @@ func TestTheChatsAPersonTalkedInLatelyArePickable(t *testing.T) {
 	c.session(t, c.slack, "D0OLD", "direct", &c.maker, now.Add(-100*24*time.Hour))
 	c.make(t, hourly("own")) // its own conversation on the dashboard is not a chat
 
-	page, err := c.service.Targets(t.Context(), c.who(), TargetQuery{Kind: TargetChat, Limit: 50})
+	page, err := c.service.Targets(t.Context(), c.who(), TargetQuery{Agent: quill, Kind: TargetChat, Limit: 50})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,11 +155,16 @@ func TestTheChatsAPersonTalkedInLatelyArePickable(t *testing.T) {
 	if it.Label != "A thread" || !strings.HasPrefix(it.Detail, "You: summarise") || it.ChannelName != "Acme Slack" || !it.Available {
 		t.Errorf("item = %+v", it)
 	}
-	if page, _ := c.service.Targets(t.Context(), c.who(), TargetQuery{Q: "RELEASE NOTES", Limit: 50}); len(page.Items) != 1 {
+	if page, _ := c.service.Targets(t.Context(), c.who(), TargetQuery{Agent: quill, Q: "RELEASE NOTES", Limit: 50}); len(page.Items) != 1 {
 		t.Errorf("a search for its words found %d, want 1", len(page.Items))
 	}
-	if page, _ := c.service.Targets(t.Context(), c.who(), TargetQuery{Q: "nothing like it", Limit: 50}); len(page.Items) != 0 {
+	if page, _ := c.service.Targets(t.Context(), c.who(), TargetQuery{Agent: quill, Q: "nothing like it", Limit: 50}); len(page.Items) != 0 {
 		t.Errorf("a search for other words found %d, want none", len(page.Items))
+	}
+
+	c.session(t, c.slack, "D0MINE", "direct", &c.maker, now)
+	if page, _ := c.service.Targets(t.Context(), c.who(), TargetQuery{Agent: quill, Kind: TargetChat, Q: "your direct", Limit: 50}); len(page.Items) != 1 || page.Items[0].Label != "Your direct messages" {
+		t.Errorf("the caller's own direct chat = %+v, want it called theirs", page.Items)
 	}
 }
 
@@ -161,7 +183,7 @@ func TestChannelsAreListedAndSayWhyOneCannotBePicked(t *testing.T) {
 	group := c.session(t, c.telegram, "-100123", "group", nil, time.Now())
 	c.session(t, c.slack, "C0SLACKGROUP", "group", nil, time.Now()) // a lister's group comes from its list
 
-	page, err := c.service.Targets(t.Context(), c.who(), TargetQuery{Kind: TargetChannel, Limit: 50})
+	page, err := c.service.Targets(t.Context(), c.who(), TargetQuery{Agent: quill, Kind: TargetChannel, Limit: 50})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +199,7 @@ func TestChannelsAreListedAndSayWhyOneCannotBePicked(t *testing.T) {
 		t.Errorf("problems = %+v, want the refusing workspace", page.Problems)
 	}
 
-	page, _ = c.service.Targets(t.Context(), c.writer(t), TargetQuery{Kind: TargetChannel, Limit: 50})
+	page, _ = c.service.Targets(t.Context(), c.writer(t), TargetQuery{Agent: quill, Kind: TargetChannel, Limit: 50})
 	byLabel := map[string]TargetItem{}
 	for _, it := range page.Items {
 		byLabel[it.Label] = it
@@ -208,7 +230,7 @@ func TestAWorkspaceThatCannotBeAskedIsAProblemNotAFailure(t *testing.T) {
 	c.plat.incomplete[c.slack] = true
 	c.session(t, c.slack, "D0MINE", "direct", &c.maker, time.Now())
 
-	page, err := c.service.Targets(t.Context(), c.writer(t), TargetQuery{Limit: 50})
+	page, err := c.service.Targets(t.Context(), c.writer(t), TargetQuery{Agent: quill, Limit: 50})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -235,7 +257,7 @@ func TestAGroupsChatTakesChannelWrite(t *testing.T) {
 	c.clock = now
 	group := c.session(t, c.telegram, "-100777", "group", &c.maker, now.Add(-time.Hour))
 
-	page, err := c.service.Targets(t.Context(), c.who(), TargetQuery{Kind: TargetChat, Limit: 50})
+	page, err := c.service.Targets(t.Context(), c.who(), TargetQuery{Agent: quill, Kind: TargetChat, Limit: 50})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -251,7 +273,7 @@ func TestAGroupsChatTakesChannelWrite(t *testing.T) {
 	}
 
 	w := c.writer(t)
-	if page, _ := c.service.Targets(t.Context(), w, TargetQuery{Kind: TargetChat, Limit: 50}); len(page.Items) != 1 || !page.Items[0].Available {
+	if page, _ := c.service.Targets(t.Context(), w, TargetQuery{Agent: quill, Kind: TargetChat, Limit: 50}); len(page.Items) != 1 || !page.Items[0].Available {
 		t.Errorf("with channel:write = %+v, want it pickable", page.Items)
 	}
 	if _, err := c.service.CreateSchedule(t.Context(), w, Origin{}, in); err != nil {
@@ -267,12 +289,13 @@ func TestADirectConversationIsOfferedWhereThePlatformOpensIt(t *testing.T) {
 	c.letIn(t, c.telegram, "424242", c.maker)
 	c.letIn(t, c.slack, "U0OTHER12", c.other)
 
-	page, err := c.service.Targets(t.Context(), c.who(), TargetQuery{Kind: TargetDirect, Limit: 50})
+	page, err := c.service.Targets(t.Context(), c.who(), TargetQuery{Agent: quill, Kind: TargetDirect, Limit: 50})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(page.Items) != 1 || page.Items[0].ChannelID != c.slack || page.Items[0].Target.Kind != TargetDirect {
-		t.Errorf("direct = %+v, want only Slack's", page.Items)
+	if len(page.Items) != 1 || page.Items[0].ChannelID != c.slack || page.Items[0].Target.Kind != TargetDirect ||
+		page.Items[0].Label != "Your direct messages" {
+		t.Errorf("direct = %+v, want only Slack's, as the caller's own", page.Items)
 	}
 }
 
@@ -283,22 +306,23 @@ func TestPlacesComeAPageAtATime(t *testing.T) {
 	for i := range 3 {
 		c.session(t, c.slack, "D0PAGE"+string(rune('A'+i)), "direct", &c.maker, now.Add(-time.Duration(i)*time.Hour))
 	}
-	first, err := c.service.Targets(t.Context(), c.who(), TargetQuery{Kind: TargetChat, Limit: 2})
+	first, err := c.service.Targets(t.Context(), c.who(), TargetQuery{Agent: quill, Kind: TargetChat, Limit: 2})
 	if err != nil || len(first.Items) != 2 || !first.More {
 		t.Fatalf("first page = %d items, more %v, %v", len(first.Items), first.More, err)
 	}
-	rest, _ := c.service.Targets(t.Context(), c.who(), TargetQuery{Kind: TargetChat, Offset: 2, Limit: 2})
+	rest, _ := c.service.Targets(t.Context(), c.who(), TargetQuery{Agent: quill, Kind: TargetChat, Offset: 2, Limit: 2})
 	if len(rest.Items) != 1 || rest.More || rest.Items[0].Target == first.Items[0].Target {
 		t.Errorf("second page = %+v", rest)
 	}
-	if _, err := c.service.Targets(t.Context(), c.who(), TargetQuery{Kind: "elsewhere", Limit: 2}); KindOf(err) != Invalid {
+	if _, err := c.service.Targets(t.Context(), c.who(), TargetQuery{Agent: quill, Kind: "elsewhere", Limit: 2}); KindOf(err) != Invalid {
 		t.Errorf("an unknown kind = %v, want refused", err)
 	}
 }
 
-// A schedule answering in a chat shares the chat's channel and ref, and a
-// person writing there is still in their own conversation.
-func TestAScheduleInAChatSharesItAndAMessageStillFindsThePersons(t *testing.T) {
+// A schedule answering in a chat runs in the chat's own conversation, where
+// a person writing there is too, so a reply to what it posts is answered by
+// a run that has read it. Its own conversation holds nothing.
+func TestAScheduleInAChatRunsInTheChatsConversation(t *testing.T) {
 	c := newChats(t)
 	now := time.Now()
 	c.clock = now
@@ -306,16 +330,10 @@ func TestAScheduleInAChatSharesItAndAMessageStillFindsThePersons(t *testing.T) {
 	in := hourly("in my DM")
 	in.Target = Target{Kind: TargetChat, SessionID: mine}
 	v := c.make(t, in)
-
-	var channel uuid.UUID
-	var ref, kind string
-	c.scan(t, &channel, `SELECT channel_id FROM sessions WHERE id = $1`, v.SessionID)
-	c.scan(t, &ref, `SELECT provider_ref FROM sessions WHERE id = $1`, v.SessionID)
-	c.scan(t, &kind, `SELECT kind FROM sessions WHERE id = $1`, v.SessionID)
-	if v.SessionID == mine || channel != c.slack || ref != "D0MAKERDM" || kind != "direct" {
-		t.Errorf("its conversation is %s on %s %q %s, want its own row in the maker's DM", v.SessionID, channel, ref, kind)
+	if v.SessionID != mine || v.EarlierSessionID != nil {
+		t.Errorf("its conversation is %s, earlier %v; want the maker's DM (%s) and none earlier", v.SessionID, v.EarlierSessionID, mine)
 	}
-	if v.Target != TargetChat || v.TargetLabel != "Acme Slack · Your direct messages" {
+	if v.Target != TargetChat || v.TargetLabel != "Acme Slack · Direct messages" {
 		t.Errorf("target %q label %q", v.Target, v.TargetLabel)
 	}
 	found, err := c.store.EnsureSession(t.Context(), db.EnsureSessionParams{
@@ -325,46 +343,38 @@ func TestAScheduleInAChatSharesItAndAMessageStillFindsThePersons(t *testing.T) {
 		t.Errorf("a message in the DM found %v, %v; want the person's own conversation", found.ID, err)
 	}
 
-	// Its runs answer in the chat.
+	// Its runs answer in the chat, in the chat's conversation, quoting no
+	// message of the person's: they read none.
 	c.clock = *v.NextFireAt
 	if _, err := c.firer.FireDue(t.Context(), 100, time.Minute); err != nil {
 		t.Fatal(err)
 	}
 	run := c.onlyRun(t, v.ID)
+	var session uuid.UUID
 	var reply bool
+	c.scan(t, &session, `SELECT session_id FROM runs WHERE id = $1`, run)
 	c.scan(t, &reply, `SELECT reply_to_channel FROM runs WHERE id = $1`, run)
+	if session != mine || !reply {
+		t.Errorf("the run is in %s, reply_to_channel %v; want the DM's conversation, answered there", session, reply)
+	}
+	if reach, err := c.store.GetReplyReach(t.Context(), run); err != nil || reach.Answers {
+		t.Errorf("a schedule's run in a chat answers a person mid-run: %+v, %v", reach, err)
+	}
 	c.finish(t, run, "succeeded", "The release went out at nine.")
-	if !reply || c.count(t, `SELECT count(*) FROM replies WHERE run_id = $1 AND kind = 'answer'`, run) != 1 {
-		t.Errorf("reply_to_channel %v and %d answers queued, want the answer sent to the chat",
-			reply, c.count(t, `SELECT count(*) FROM replies WHERE run_id = $1`, run))
+	if n := c.count(t, `SELECT count(*) FROM replies WHERE run_id = $1 AND kind = 'answer' AND in_reply_to IS NULL`, run); n != 1 {
+		t.Errorf("%d answers queued quoting nothing, want the one", n)
 	}
-	// The person's conversation reads what it said once it reached them.
-	read := func() []db.ListPostedTriggerAnswersRow {
-		t.Helper()
-		posted, err := c.store.ListPostedTriggerAnswers(t.Context(), db.ListPostedTriggerAnswersParams{
-			SessionID: mine, After: time.Time{}, Before: time.Now().Add(time.Minute), PageSize: 10,
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return posted
-	}
-	if posted := read(); len(posted) != 0 {
-		t.Errorf("posted before it was sent = %+v, want nothing", posted)
-	}
-	c.sent(t, run, "")
-	if posted := read(); len(posted) != 1 || posted[0].Name != "in my DM" || posted[0].Text != "The release went out at nine." {
-		t.Errorf("posted = %+v", posted)
-	}
-	// Its own conversation has the answer already; it is not posted into itself.
-	if own, err := c.store.ListPostedTriggerAnswers(t.Context(), db.ListPostedTriggerAnswersParams{
-		SessionID: v.SessionID, After: time.Time{}, Before: time.Now().Add(time.Minute), PageSize: 10,
-	}); err != nil || len(own) != 0 {
-		t.Errorf("its own conversation reads %+v, %v; want nothing posted into it", own, err)
+	var own uuid.UUID
+	c.scan(t, &own, `SELECT id FROM sessions WHERE schedule_id = $1`, v.ID)
+	if n := c.count(t, `SELECT count(*) FROM runs WHERE session_id = $1`, own); n != 0 {
+		t.Errorf("%d runs in its own conversation, want none", n)
 	}
 
-	// Its maker's DM is theirs alone: it is not handed on.
-	c.exec(t, `UPDATE schedules SET status = 'paused', paused_reason = 'maker_gone', next_fire_at = NULL WHERE id = $1`, v.ID)
+	// Its maker's DM is theirs alone: it is not handed on, and is not said to be.
+	c.exec(t, `UPDATE schedules SET created_by = NULL, status = 'paused', paused_reason = 'maker_gone', next_fire_at = NULL WHERE id = $1`, v.ID)
+	if v, err := c.service.Schedule(t.Context(), Who{Team: c.team, User: c.other, Manage: true}, Ref{ID: v.ID}); err != nil || v.CanTakeOver || !v.MakerCannotResume {
+		t.Errorf("one in its maker's direct messages says %+v, %v; want only that its maker cannot resume it", v.hold, err)
+	}
 	_, err = c.service.TakeOver(t.Context(), Who{Team: c.team, User: c.other, Manage: true}, Ref{ID: v.ID})
 	kindIs(t, err, Conflict, "direct messages")
 
@@ -373,7 +383,7 @@ func TestAScheduleInAChatSharesItAndAMessageStillFindsThePersons(t *testing.T) {
 	in = hourly("in my thread")
 	in.Target = Target{Kind: TargetChat, SessionID: thread}
 	th := c.make(t, in)
-	c.exec(t, `UPDATE schedules SET status = 'paused', paused_reason = 'maker_gone', next_fire_at = NULL WHERE id = $1`, th.ID)
+	c.exec(t, `UPDATE schedules SET created_by = NULL, status = 'paused', paused_reason = 'maker_gone', next_fire_at = NULL WHERE id = $1`, th.ID)
 	_, err = c.service.TakeOver(t.Context(), Who{Team: c.team, User: c.other, Manage: true, ChannelWrite: true}, Ref{ID: th.ID})
 	kindIs(t, err, Conflict, "own thread")
 }
@@ -391,6 +401,9 @@ func TestAChannelPostIsCheckedAgainAndItsThreadReadsIt(t *testing.T) {
 	c.plat.nameErr = &gateway.Refusal{Msg: "the app is not in that channel: invite it first, with /invite"}
 	_, err = c.service.CreateSchedule(t.Context(), writer, Origin{}, in)
 	kindIs(t, err, Invalid, "/invite")
+	c.plat.nameErr = errors.New("slack said internal_error")
+	_, err = c.service.CreateSchedule(t.Context(), writer, Origin{}, in)
+	kindIs(t, err, Unavailable, "try again in a moment")
 
 	c.plat.nameErr = nil
 	v, err := c.service.CreateSchedule(t.Context(), writer, Origin{}, in)
@@ -423,7 +436,7 @@ func TestAChannelPostIsCheckedAgainAndItsThreadReadsIt(t *testing.T) {
 	}
 
 	// It can be handed on, to one who may write to channels.
-	c.exec(t, `UPDATE schedules SET status = 'paused', paused_reason = 'maker_gone', next_fire_at = NULL WHERE id = $1`, v.ID)
+	c.exec(t, `UPDATE schedules SET created_by = NULL, status = 'paused', paused_reason = 'maker_gone', next_fire_at = NULL WHERE id = $1`, v.ID)
 	_, err = c.service.TakeOver(t.Context(), Who{Team: c.team, User: c.other, Manage: true}, Ref{ID: v.ID})
 	kindIs(t, err, Forbidden, "channel:write")
 	if _, err := c.service.TakeOver(t.Context(), Who{Team: c.team, User: c.other, Manage: true, ChannelWrite: true}, Ref{ID: v.ID}); err != nil {
@@ -531,6 +544,9 @@ func TestADirectScheduleOpensTheMakersConversation(t *testing.T) {
 	c.plat.openErr = &gateway.Refusal{Msg: "the Slack app needs the im:write scope to message you directly"}
 	_, err := c.service.CreateSchedule(t.Context(), c.who(), Origin{}, in)
 	kindIs(t, err, Invalid, "im:write")
+	c.plat.openErr = errors.New("slack said internal_error")
+	_, err = c.service.CreateSchedule(t.Context(), c.who(), Origin{}, in)
+	kindIs(t, err, Unavailable, "try again in a moment")
 	if n := c.count(t, `SELECT count(*) FROM schedules`); n != 0 {
 		t.Errorf("%d schedules after a refusal, want none", n)
 	}
@@ -543,6 +559,9 @@ func TestADirectScheduleOpensTheMakersConversation(t *testing.T) {
 	c.scan(t, &user, `SELECT user_id FROM sessions WHERE id = $1`, v.SessionID)
 	if ref != "D00MAKER12" || user != c.maker || c.plat.opened[len(c.plat.opened)-1] != "U0MAKER12" {
 		t.Errorf("session %q with %s after opening %v", ref, user, c.plat.opened)
+	}
+	if v.TargetLabel != "Acme Slack · Direct messages" {
+		t.Errorf("label %q, want one true for whoever reads it", v.TargetLabel)
 	}
 	in.Target.ChannelID = c.telegram
 	_, err = c.service.CreateSchedule(t.Context(), c.who(), Origin{}, in)

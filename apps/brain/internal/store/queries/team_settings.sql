@@ -23,7 +23,8 @@ INSERT INTO team_settings (
     sandbox_keep_hours, sandbox_idle_minutes,
     sandbox_workspace_memory_mb, sandbox_workspace_cpus, sandbox_workspace_disk_mb,
     sandbox_room_image, sandbox_own_image,
-    memory, memory_user, memory_max_chars, memory_always_bytes, memory_max_per_owner
+    memory, memory_user, memory_max_chars, memory_always_bytes, memory_max_per_owner,
+    handovers, max_handovers
 ) VALUES (
     sqlc.arg(team_id),
     sqlc.narg(model_name), sqlc.narg(model_max_tokens), sqlc.narg(model_temperature),
@@ -69,7 +70,11 @@ INSERT INTO team_settings (
     COALESCE(sqlc.narg(memory)::bool, true), COALESCE(sqlc.narg(memory_user)::bool, true),
     COALESCE(sqlc.narg(memory_max_chars)::smallint, 500),
     COALESCE(sqlc.narg(memory_always_bytes)::integer, 2048),
-    COALESCE(sqlc.narg(memory_max_per_owner)::integer, 200)
+    COALESCE(sqlc.narg(memory_max_per_owner)::integer, 200),
+    -- Null keeps what is stored, or the default on a first save: on, five
+    -- per chain (db.DefaultMaxHandovers, which a test holds this to).
+    COALESCE(sqlc.narg(handovers)::bool, true),
+    COALESCE(sqlc.narg(max_handovers)::integer, 5)
 )
 ON CONFLICT (team_id) DO UPDATE SET
     model_name          = EXCLUDED.model_name,
@@ -127,6 +132,8 @@ ON CONFLICT (team_id) DO UPDATE SET
     memory_max_chars     = COALESCE(sqlc.narg(memory_max_chars)::smallint, team_settings.memory_max_chars),
     memory_always_bytes  = COALESCE(sqlc.narg(memory_always_bytes)::integer, team_settings.memory_always_bytes),
     memory_max_per_owner = COALESCE(sqlc.narg(memory_max_per_owner)::integer, team_settings.memory_max_per_owner),
+    handovers            = COALESCE(sqlc.narg(handovers)::bool, team_settings.handovers),
+    max_handovers        = COALESCE(sqlc.narg(max_handovers)::integer, team_settings.max_handovers),
     -- Set each time the switch goes on, kept while it stays on: runs from
     -- before it went on are never judged.
     improvement_since   = CASE

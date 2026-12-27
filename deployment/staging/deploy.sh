@@ -26,7 +26,9 @@
 # channels made on staging are there whatever is deployed. A pull request's
 # migrations therefore land in it. That is safe to swap back from: goose
 # skips a migration it has no file for, so main's brain runs over a schema a
-# step ahead, and applies its own newer ones regardless. What stays is the
+# step ahead, and applies its own newer ones regardless. Not across one that
+# deployment/README.md lists under "Upgrade notes": an older brain writes what
+# that schema refuses, so main must hold it too. What stays is the
 # tables of a pull request that was never merged, which on staging is a fair
 # price for not losing its data.
 #

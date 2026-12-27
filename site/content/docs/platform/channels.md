@@ -9,10 +9,12 @@ answers it: the agent of the bot it was sent to, or a custom channel's
 default. Every channel names one; the team's [hub](hub.md) answers no
 channel. The agent's answer is posted back to the channel.
 
-Each channel belongs to one team and one provider. There are four:
+Each channel belongs to one team and one provider. There are five:
 [`slack`](#slack), a Slack app; [`telegram`](#telegram), a Telegram bot;
-[`whatsapp`](whatsapp.md), a WhatsApp number linked as a device; and `custom`,
-a generic signed webhook for anything else. A Discord adapter is not written.
+[`whatsapp`](whatsapp.md), a WhatsApp number linked as a device;
+[`device`](#the-teams-app), the team's own app on its people's computers; and
+`custom`, a generic signed webhook for anything else. A Discord adapter is not
+written.
 
 ## Connecting a channel
 
@@ -44,9 +46,10 @@ breaks. An agent's name keeps the same rule.
 
 A channel is the account (a Slack workspace, a WhatsApp number); a bot is
 one identity in it that speaks for one agent: a Slack app, a Telegram bot,
-a WhatsApp trigger word. Connecting a channel makes its first bot, which has
-the channel's own id. More are added with `oa channels bots add`, each with
-an id, a hook URL and a secret of its own:
+a WhatsApp trigger word, a name people say in the team's app. Connecting a
+channel makes its first bot, which has the channel's own id. More are added
+with `oa channels bots add`, each with an id, a hook URL and a secret of its
+own (a bot of the team's app has no URL and no secret):
 
 ```sh
 printf %s "$BOT_TOKEN" | oa channels bots add platform support \
@@ -94,10 +97,15 @@ Create a Slack app, give its bot the scopes it needs to read and post in the
 places it is added, and install it. The bot scopes are `channels:history`,
 `groups:history`, `im:history`, `mpim:history`, `chat:write`, `files:read`
 (to read a file a person sends), `files:write` (to send one back), `im:write`
-(for a schedule to message its maker directly), and `channels:read` and
-`groups:read` (to list the channels a schedule may post in). An app made
+(for a schedule to message its maker directly), `channels:read` and
+`groups:read` (to list the channels a schedule may post in, to tell whether
+an agent's app is in the channel when work is handed to it, and to know who
+is in a channel an agent works in), and `users:read` (to know those people's
+names and job titles; without it an agent may know by name only those who have
+written there and are let in). An app made
 before a scope was needed takes it under **OAuth & Permissions**, then
-**Reinstall to Workspace**; until then a file the agent sends is given up with
+**Reinstall to Workspace** (the channel's **People** tab says which it lacks to
+say who is in a channel); until then a file the agent sends is given up with
 `missing_scope`, and making a schedule that needs the scope is refused with
 the scope named. Then connect the channel with the app's
 **Signing Secret** (Basic Information) and its **Bot User OAuth Token**
@@ -194,6 +202,207 @@ answer longer than one message holds (32768 characters or 500 blocks) is split
 between blocks into several; only the first quotes. Images in an answer are
 sent as links and raw HTML is shown as text, so an answer cannot make Telegram
 fetch an address on its own. A Telegram channel takes no reply URL.
+
+## The team's app
+
+The `device` channel is for an app of Openarity's own on people's computers. It
+is one channel for the whole team. An admin turns it on once and picks the
+agents; everyone links their own computer, talks to the agents by name, and
+reads each answer as it is written.
+
+The app itself is not released yet. What follows is the brain's side of it,
+which any client can use.
+
+```sh
+oa channels create platform "Openarity app" --provider device --agent helper
+oa channels bots add platform "Openarity app" --agent coder --trigger-word Coder
+```
+
+Both need `channel:write`. The dashboard's page for
+[linking](#linking-a-computer) turns it on too, and the channel's **Bots** tab
+adds the others. A bot's trigger word is the name people say. It calls the agent
+among the first three words ("Coder, why is the build red?", "Hey Coder, …",
+"Ask Coder to …") and is a word like any other further on. The one bot without a
+word is called by its agent's name. The channel has no hook URL, keeps no secret
+and posts nothing.
+
+What calls nobody goes to the agent the person is talking with: the one they
+last said something to, or that last asked them something or answered, if that
+was in the last five minutes. "To staging" answers the agent that asked where
+to deploy. After that it goes to one whose question still waits for the person.
+With neither, the bot without a word hears it. "Coder, stop" and nothing else
+stops what Coder is at work on, with the whole chain of hand-overs it is in.
+Where Coder is at work on nothing, it stops the chain at work in the chat,
+whoever has it.
+
+### Linking a computer
+
+A computer is linked in two steps, so that nothing secret stays in a browser:
+
+1. A signed-in person who may start runs in the team (`run:write`) asks for a
+   **pass**, with the SHA-256 of a secret the app made up and keeps:
+   `POST /teams/{id}/channels/{channelID}/devices`. The pass is good once, and
+   for a minute. `GET /me/device-channels` says which of their teams have the
+   app.
+2. The app trades the pass and its secret for the computer's own **key**:
+   `POST /device/claim`. The pass alone opens nothing.
+
+The dashboard has a page for the first step. The app listens on a port of
+127.0.0.1 and opens it in the person's browser:
+
+```text
+/ui/link?name=Sam's Mac&platform=macos&port=53211&challenge=…&state=…
+```
+
+The page signs them in, says what linking means and, when they press, goes to
+`http://127.0.0.1:53211/linked?pass=…&state=…`. It takes a port and never an
+address, so a pass goes to no other computer. `state` is 16 to 128 letters,
+digits, `-` or `_` that the app made up: an answer without it is to something
+the app never asked. The port is 1024 or above, and `platform` is `macos`,
+`windows`, `linux`, `ios` or `android`. With one of the five missing, or not
+what it should be, the page links nothing and says to start from the app. By
+hand, the two steps are:
+
+```sh
+VERIFIER=$(openssl rand -hex 32)
+CHALLENGE=$(printf %s "$VERIFIER" | openssl dgst -sha256 -binary | openssl base64 -A | tr '+/' '-_' | tr -d =)
+curl -X POST "$BRAIN/teams/$TEAM/channels/$CHANNEL/devices" -H "Authorization: Bearer $TOKEN" \
+  -d '{"name": "Sam'"'"'s Mac", "platform": "macos", "challenge": "'"$CHALLENGE"'"}'
+curl -X POST "$BRAIN/device/claim" -d '{"pass": "oap_…", "verifier": "'"$VERIFIER"'"}'
+KEY=oad_…   # the "key" that answers
+```
+
+The key speaks as its person, in their own chat with the team's agents. It
+opens the `/device` routes and nothing else, and it is shown once: the brain
+keeps only its hash. One person links at most 20.
+
+### Talking from it
+
+```sh
+curl -N -X POST "$BRAIN/device/say" -H "Authorization: Bearer $KEY" \
+  -d '{"text": "Coder, why is the build red?", "key": "k-1"}'
+```
+
+The answer is [the conversation's stream](#following-a-conversation), each line
+or sentence of it as it ends. It begins after the last event you saw
+(`Last-Event-ID`, or `?after=`), and with neither from what was said on. An app
+that hears the chat on more streams than one begins each where it is, so that
+nothing falls between two. It is over when each agent asked has finished, and
+any it handed the work to, or waits for the person: its last event is then a
+`custom` one named `over`, and a stream that ends without it broke off. An agent
+that works for another in the background asks for a yes in its own time, while
+the other goes on: the event is a `custom` one named `approval_prompted`. An
+answer with nothing left but such waits is over, and what comes of the yes is
+told by the agent the work is for. What a person says next answers a question an
+agent asked them, and the stream follows that agent on.
+
+Its first event is a `custom` one named `delivered`, which says in `to` which
+agents have the words, each with its run. `answers` there is that they answer what
+that run asked, so it has them. Any others it still has to read, and
+`message_consumed` says when it did.
+
+An app may say two more things with the words. `with` is the bot whose question on
+the computer they were said to: "make it Saturday" calls nobody, and two agents may
+be at work there. `notice` is that nobody says them: the app tells the bot in
+`bot_id` something it cannot know, such as that its last step was not done. The
+agent reads it, or begins with it, and it answers, stops and gives up nothing.
+
+A name and "stop", and nothing else, is for what that agent is at work on. The
+chain of hand-overs it is in stops, and an agent at work alone reads the word.
+With nothing of its own at work it stops the chain at work in the chat, and with
+none it begins nothing, also where an agent that has finished wrote "shall I
+stop?" at its end.
+
+Said again under the same `key`, after a lost connection, it is the same
+message, and the rest of the answer comes. A `key` is for one thing said: other
+words under it are refused with 409. A computer reads at most eight streams at
+once. One more is 429, and nothing is said or decided by it.
+
+Each stream here may begin while agents are at work. It then opens with a
+`custom` event named `at_work`, which says whose each run is, and which of them
+does a part for another. What such a part writes is for the agent it works for,
+and not for the person. `GET /device/events` opens with it though nobody is at
+work, to say where the stream begins.
+
+| Call | For |
+| --- | --- |
+| `GET /device` | whose computer this is, and whom it may call |
+| `POST /device/approvals/{id}` | the person's yes or no to what an agent asked them; what the run does next is streamed. After a lost connection, the same answer with the last event seen as `Last-Event-ID` gives the rest |
+| `POST /device/looks/{look}` | [what became of an agent's steps](#letting-agents-work-it) on this computer, and the window as it is now |
+| `POST /device/stop` | stopping a run in their chat, in about a second. One that a schedule or a watcher began may take 15 |
+| `GET /device/events` | their chat as it goes on, for what comes with nothing asked: a schedule's answer, or a late one |
+| `DELETE /device` | the computer signing itself out |
+
+A person answers from their computer only what was asked of them, and only while
+their role lets them approve their own (`approval:self`). Anything else waits
+for an approver on the dashboard.
+
+### Letting agents work it
+
+An agent can work the app in front of its person, and not only talk to them.
+The computer's own app says so with each thing said, once the person allows it
+there, and sends the window along where the words are about it:
+
+```sh
+curl -N -X POST "$BRAIN/device/say" -H "Authorization: Bearer $KEY" \
+  -d '{"text": "Tell Dana Friday works.", "key": "k-2",
+       "computer": {"screen": "App: Mail. 1 row \"Dana Kim, Lunch?\" 2 button \"Reply\""}}'
+```
+
+The agent writes steps between its words, a line each. They come on the stream
+in order with the words, each as its line ends, in a `custom` event named
+`device`: `device_id` is the one computer it is for, and `do` the step, such as
+`press 1` or `type "Message" "Friday works."`. `sayOnDevice` in the API
+reference lists them all. To see what came of them the agent looks. That event
+has a `look` in place of the `do`, and the computer answers it once the steps
+before it are done:
+
+```sh
+curl -X POST "$BRAIN/device/looks/$LOOK" -H "Authorization: Bearer $KEY" \
+  -d '{"run_id": "'"$RUN"'", "done": ["Pressed “Reply”"], "screen": "App: Mail. …"}'
+```
+
+- **The person decides, on their computer.** What may send, delete, pay, share,
+  install or run something waits for their yes there, and so does opening an
+  address with words in it that are not theirs. The app asks for it, whatever an
+  agent writes. The brain checks no step, and neither it nor an agent can say yes
+  for them. They take the leave back there at any moment.
+- **An agent waits for its answer** for 30 seconds, and anew each time the
+  computer says that it is still at work (`"still": "working"`). Where the
+  person is asked something there first (`"still": "asking"`) it waits 5 minutes.
+  With no answer it is told so, and says it.
+- **The window is deleted as the run ends.** Until then it is in one table, and
+  is given to the model for each request, but for one that writes a summary. What
+  the agent writes about it stays, as anything it writes does. So do the steps,
+  with the text they typed, and what was done: whoever may read the conversation
+  sees them.
+- **One computer for a run:** the one its first words were said on. Said something
+  on another one, the agent is told that it cannot see that screen. An agent that
+  is handed the work has the same computer. A delegate, a schedule and a watcher
+  have none.
+- **Every agent of the channel** may be let work it. It then goes by the plain
+  loop, whatever its `pattern` is: an answer that is written twice would be done
+  twice.
+
+### Signing a computer out
+
+```sh
+oa channels devices list platform "Openarity app" --search lee
+oa channels devices remove platform "Openarity app" "Lee's MacBook Pro"
+```
+
+Its owner can, and anyone with `channel:write`
+(`DELETE /teams/{id}/channels/{channelID}/devices/{deviceID}`). Its key stops
+working at once and an answer it is reading ends. Every run that took words said
+on it is asked to stop, with every agent it handed the work on to; one that also
+had words from elsewhere is among them. A yes given with
+`POST /device/approvals/{id}` stays given: the run it let go on was asked for
+elsewhere, and goes on. The computer is told when it was signed out, and by
+whom. Someone taken out of the team has all of theirs signed out for good, the
+same way: let back in, they link again.
+
+The list says whose each computer is and when it was last seen: everyone's for
+who has `channel:write`, and to anyone else their own.
 
 ## Sending a message in
 
@@ -308,17 +517,27 @@ id, a phone number), and every bot of the team answers them. The dashboard's
 **People** page lists them by name, with their accounts and when each last
 said something on a channel; narrowed to one channel, it is when they last
 spoke there, as that channel's **People** tab shows it. The page is in the
-navigation for those with `channel:read`. From a terminal:
+navigation for those with `channel:read`.
+
+With `session:read_all` it also lists whoever else is in the team's chats:
+people not let in (one who left the team among them), whose account it does not
+show, and other companies' bots, which **Bots** narrows it to. With
+`memory:read` too, each has the newest line [agents know of
+them](memory.md#what-an-agent-learns-of-the-people-in-a-chat).
+From a terminal:
 
 ```sh
 oa people list platform
 oa people list platform --channel support --kind channel   # let in on support
 oa people list platform --query erik
+oa people list platform --kind bot                         # other companies' bots
 ```
 
 Who may do what:
 
 - **See the queue, the approved list and the team's people**: `channel:read`.
+- **See who else is in its chats**: `session:read_all` as well. Only `admin`
+  holds it.
 - **Approve, move or remove a sender**: `sender:approve`. The `admin` and
   `approver` roles hold it; `member` and `guest` do not.
 - **Change a role, or a name**: `membership:write`. Only `admin` holds it.
@@ -330,6 +549,18 @@ The person approving must also hold every permission of the member they bind
 the sender to, or of the role they give someone new, and of whoever the sender
 is bound to now. An approver can let a stranger speak as a member or as another
 approver, or in as a guest or a member, never as an admin.
+
+Letting an account in as **yourself** also takes `session:read_all`, so an
+approver asks an admin to do it: what agents know of that account, now and
+later, is then yours to [see and
+delete](memory.md#what-an-agent-learns-of-the-people-in-a-chat), on your word
+alone that it is you.
+
+An approver is trusted to say who anyone else is. Whoever they let an account in
+as has its direct conversations with the agents from then on, and may see and
+delete what agents know of it: let in as the wrong member, someone's lines are
+that member's. Give `approver` to people you trust with that, and look under
+**Let in** at who each account speaks as.
 
 ## When a message is answered
 
@@ -380,6 +611,9 @@ oa channels update <team> <channel> --trigger-word ""   # take it away
 
 On the dashboard, choosing **Mine** when you connect a WhatsApp number asks
 for the word.
+
+In [the team's app](#the-teams-app) the word is the name people say, and it
+calls an agent only at the start of a sentence.
 
 A message from a bot, ours or anyone's, is never answered. A message with no
 text is not answered. Neither is one from a sender whose member may not start
@@ -655,6 +889,203 @@ dropped. A run makes five side requests at most, answered or not, across all
 the times it works, and only while its token budget has room for one beside
 its own answer; each is counted in the budget and among the ten things it
 says.
+
+### Handing work to another agent
+
+In a chat where several of the team's agents can answer, one can hand work to
+another: its `reply` names the other agent in `hand_to`, and writes
+`@Ledger` in its words. Ledger takes it up in the same conversation, as its
+own bot, having caught up on what was said, and its answer follows. Scout is
+not kept waiting: a hand-over is not a delegation, and Scout carries on or
+ends.
+
+```text
+priya  @scout find the unpaid Globex invoices from November
+scout  Found 4, 18,400 € in all. @Ledger please send each a reminder.
+ledger Sent reminders for all 4 Globex invoices.
+```
+
+An agent is told who is in the chat after the first message it
+reads there, and again when that changes or the conversation is compacted;
+when there is nobody to call on any more, it is told that once, and again after
+each compaction. The list is the people in the chat ([below](#calling-on-a-person)) and the agents with
+a bot on the channel, or any of the team's on the dashboard, each with its
+description. So say in an agent's description what it does, as that is what
+the others choose by. Ten are named at most, a description up to 200
+characters; the rest are found with `graph`, which says of each agent found
+whether it can be delegated to, handed to, or both. `graph` finds them
+whatever the agent's delegation setting is, which still decides whom it may
+delegate to. On the dashboard, an agent that has `graph` in a team with more
+than ten others is told to look there, and none are named. One whose bot has
+not been heard from in the chat is marked so, and checked when it is handed
+to: it is refused if its bot is not there. Which to do is the agent's own
+choice: hand over when another agent should own the work and answer you
+itself, delegate when it needs the result for its own answer.
+
+No agent is named where nothing could be handed over (a direct chat on Slack,
+Telegram or WhatsApp, hand-overs off, a chain that was stopped, is at its limit
+or has spent its budget), nor on a custom webhook, where an automation usually
+wants one finished answer. An agent there still hands over to a name it was
+given.
+
+Whether a name is handed over is the same rule on every channel. Each channel
+says only whether the agent can answer in this conversation:
+
+| Channel | Handed over when |
+| --- | --- |
+| Slack | a thread or group chat with the agent's app in it |
+| Telegram | a group or topic with the agent's bot in it |
+| WhatsApp | a group, the agent having a word on the channel's number |
+| The team's app | any chat, the agent having a name on the app |
+| Custom webhook | always: each reply names the agent that wrote it (`agent`, and `handed_over_by` on the run handed the work) |
+| Dashboard | always: any agent of the team can answer there |
+
+An agent's bot is in a chat once the platform has sent it a message of that
+chat. Until then, as in a Slack thread's first message or a new Telegram
+topic, the brain asks the platform, as that bot: Slack with
+`conversations.info`, which takes the app's `channels:read` and `groups:read`,
+and Telegram with `getChatMember`. The reply waits for the answer, 3 seconds at
+most. Slack answers about a group chat that is no channel only when the app
+also has `mpim:read`; without it, a hand-over there works from the thread's
+second message. Anything else is a mention: the words go out as written,
+nothing starts, and the agent is told why ("ledger: its bot is not in this
+chat", or "ledger: could not check that its bot is in this chat", the cause
+then in the brain's log as `whether a bot is in the chat could not be
+checked`), so it can delegate instead. One post calls on 3 at most, agents and
+people together; any more it names are mentioned, and the agent is told so. An
+`@Name` of an agent, or of the one person or other bot with that name, in the
+chat or with an account on the channel, is written as the platform's own
+mention.
+A post by one of the channel's own bots, which the platform sends back through
+the others, is dropped before it is stored.
+
+### Calling on a person
+
+An agent calls on a person in the chat, or on a bot that is not the team's,
+the way it calls on an agent: by name in `hand_to`. The platform then tells
+them, with a real @mention:
+
+```text
+priya  @scout pay Globex for November.
+scout  @Raj 7,200 € to Globex, ok?
+raj    yes, go ahead
+scout  Paid.
+```
+
+It starts nothing and is no hand-over, so it needs no hand-overs switched on
+and counts in no chain. The agent does not wait: an answer comes as a message.
+It is told when one may not come:
+
+- the person is not let in yet, so an admin must let them in, and then they
+  answer again;
+- outside a Slack thread, a message in a group reaches the agent only as a
+  reply to it, or with its @mention or word;
+- the person has an account on the channel but is not known to be in this
+  chat, so they are mentioned and may not be told;
+- it is another company's bot, whose answers are not read yet.
+
+Beside each name the agent reads their job title, where the platform gives one,
+and what agents [learned of them](memory.md#what-an-agent-learns-of-the-people-in-a-chat)
+in this chat.
+
+A name that two accounts go by calls on neither, so nobody in the chat loses
+their questions to someone who takes their name. An account known not to be in
+the chat does not count when someone let in who is there has its name: that one
+is called. A stranger there under its name is not. A name that more than one
+agent is shown as hands over to none of them, and the agent is told to have one
+renamed. An agent of the team wins over a person of its name, unless the
+agent writes the name as the list has it, `Ledger (person)`. `@channel`, `@here`
+and `@everyone` never notify anyone.
+
+In a group or a thread the agent is told who wrote each message, by the name the
+platform sends, else the one this chat has for them, else their account's, and a
+Slack mention reads as `@Priya` rather than an id. Someone with none of these is
+"someone": an email address (`raj@acme.test`), a number or a Slack id is never
+used as a name, even when it is what the platform or their account gives for one. So it knows whether it
+was Raj who answered. A person who has an agent's name is `Ledger (person)` here
+too.
+
+An account's name is the one its owner chose, with **Set your name** in the
+dashboard's account menu or `oa whoami name`, else the one their sign-in gives.
+A provider set up without the `profile` scope gives none: see
+[When the sign-in fails](../get-started/docker.md#when-the-sign-in-fails).
+
+In a Slack thread, the person asked need not name the agent back: their next
+message there, within a day, is taken as the answer, once, unless it mentions
+someone else. On Telegram, replying to the agent's message does the same.
+Anywhere else a message in a group needs the agent's mention or word, as ever.
+
+The list an agent is given names 15 people at most, those let in on the
+channel first, then those with a job title, then by name, and says how many
+more there are. Who is in the chat is learned from those who write there, and
+from the platform, which is asked in the background when an agent works there,
+once a day:
+
+| Channel | Who is known without having written |
+| --- | --- |
+| Slack | the first 200 people and apps in the channel, with `users:read` |
+| Telegram | the group's administrators, bots included |
+| WhatsApp | the group's members the linked phone knows by name; never shown by number |
+
+What the platform calls the chat ("#finance") is read with them, so that a
+person can tell one from another in `oa memory list <team> --about <name>`; only
+those who may read every conversation are shown it.
+
+So the first message in a new chat may know only its writer, and one a few
+minutes later everyone. A group message on Slack also needs `mpim:read` to be
+read. A read that fails is logged as `who is in a chat could not be read`, and
+tried an hour later at the soonest. What is kept is an account, a name, a job
+title and whether it is a bot, for that chat alone. In a Slack channel of up to
+200 and in a WhatsApp group, someone who leaves is no longer named after the
+next read, and is forgotten 90 days later; in a larger channel and in a Telegram
+group nobody is seen to leave, so they stay in
+the list. No list of people is given in a
+direct chat, on a custom webhook or on the dashboard.
+
+**Chains.** What is handed on from one person's message is a chain. It takes
+5 hand-overs, a tag back included; the next is a mention, and the chat is
+told once "Stopped after 5 hand-overs, so Ledger was not asked. Reply here to
+carry on.". The chain shares its first run's token budget: a run handed over
+starts with what is left, and a hand-over with nothing left is refused. Only
+the agent answering the chat hands over; a delegate's tag is a mention.
+
+**Stopping.** Someone who may start runs stops a chain by sending `stop` to
+any of the chat's bots while the chain is at work, or with
+`oa runs cancel <team> <run> --chain` (`POST
+/teams/{id}/runs/{runID}/cancel?chain=true`). Every run of the chain at work
+is asked to stop (one at work stops within 15 seconds, or in about one on
+[the team's app](#the-teams-app)), a hand-over not yet taken up is called off, and the chat is told who stopped it, by the name they
+go by ("Stopped by Priya: 2 runs in this chain were asked to stop; nothing
+more will be handed over."; "someone in the team" when there is no name that
+can be shown, never their email). A chain whose agent has finished but
+whose hand-over is still on its way can be stopped too. A stop that could
+not ask every run says so ("1 run in this chain could not be asked to stop
+(say stop again to retry)"), and `stop` sent again asks only the runs left.
+With no chain at work, `stop` is an ordinary message.
+
+`oa runs cancel --chain` prints what the stop did ("2 runs asked to stop, 1
+hand-over called off"); the API answers 202 with the chain, `ended` (the runs
+asked to stop), `called_off` (the hand-overs called off), `part_way` (a
+run it could not ask, which the same command sent again finishes; `oa` exits
+non-zero) and `untold` (the chain stopped, but its chat could not be told;
+with `part_way` unset, sending it again gets "nothing left to stop", and the
+chat is not told).
+
+A hand-over can still be refused once it is on its way: its chain stopped,
+its budget spent by then, or its delivery failing 5 times
+(it holds up no other). The chat is told ("scout's hand-over was not taken
+up: the chain's budget is spent. Reply here to carry on."); a stop says so in
+its own line. A refused hand-over gives its place in the chain back: the
+limit counts the hand-overs that were taken up.
+
+`oa runs cancel <team> <run> --chain` takes `chain=true` (also `1`, `t`,
+`TRUE`); `chain=false` cancels the run alone, and anything else is a 400.
+
+**The setting.** A team turns hand-overs off, or changes how many a chain
+takes (1 to 20), with `oa teams settings set <team> --handovers off` or
+`--max-handovers 8`, or under **Hand-overs** in the dashboard's General
+settings. Off, every tag is a mention. A chain keeps the limit it
+began with.
 
 ### Asking you something
 

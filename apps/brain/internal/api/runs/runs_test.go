@@ -54,7 +54,17 @@ type fakeStore struct {
 
 	delegatesErr   error
 	delegatesAsked [][]uuid.UUID
+	triggers       map[uuid.UUID]db.RunTriggersRow
+	triggersErr    error
+	triggersAsked  [][]uuid.UUID
 	replies        map[uuid.UUID]db.ListRunRepliesRow
+	chainPath      []string
+	handedBy       map[uuid.UUID]db.HandoverOfRunRow
+	stoppedBy      *uuid.UUID
+	stoppedWho     *string
+	stopErr        error
+	stopAskedNone  bool
+	stopRefused    int64
 	repliesErr     error
 	repliesAsked   [][]uuid.UUID
 	listed         []db.ListRunsBySessionParams
@@ -63,6 +73,7 @@ type fakeStore struct {
 	cancelled      []uuid.UUID
 	visible        []db.GetRunVisibleParams
 	calls          int
+	reading        func(context.Context) error // a read of events, held or cut short by a test
 
 	fakeFeedback
 }
@@ -135,6 +146,57 @@ func (s *fakeStore) GetRunVisible(_ context.Context, arg db.GetRunVisibleParams)
 	return r, nil
 }
 
+// StopRunChain stops the run's chain: its live runs, in chainRuns, are
+// cancelled; a run in no chain, or one whose chain has none left, refuses.
+func (s *fakeStore) StopRunChain(ctx context.Context, run uuid.UUID, by *uuid.UUID, who string) (db.ChainStop, error) {
+	s.stoppedWho = &who
+	if errors.Is(s.stopErr, db.ErrStopPartWay) || errors.Is(s.stopErr, db.ErrStopUntold) {
+		stop := db.ChainStop{Chain: db.Chain{ID: uuid.New()}, Asked: []uuid.UUID{run}}
+		if s.stopAskedNone {
+			stop.Asked = nil
+		}
+		return stop, s.stopErr
+	}
+	if s.stopErr != nil {
+		return db.ChainStop{}, s.stopErr
+	}
+	s.mu.Lock()
+	r := s.runs[run]
+	s.mu.Unlock()
+	if r.ChainID == nil {
+		return db.ChainStop{}, db.ErrNoChain
+	}
+	var live []uuid.UUID
+	s.mu.Lock()
+	for id, x := range s.runs {
+		if x.ChainID != nil && *x.ChainID == *r.ChainID && x.ParentRunID == nil && x.FinishedAt == nil {
+			live = append(live, id)
+		}
+	}
+	s.mu.Unlock()
+	if len(live) == 0 {
+		return db.ChainStop{}, db.ErrChainIdle
+	}
+	s.stoppedBy = by
+	for _, id := range live {
+		if _, err := s.RequestRunCancel(ctx, id); err != nil {
+			return db.ChainStop{}, err
+		}
+	}
+	return db.ChainStop{Chain: db.Chain{ID: *r.ChainID}, Asked: live, Refused: s.stopRefused}, nil
+}
+
+func (s *fakeStore) GetChainView(_ context.Context, id uuid.UUID) (db.GetChainViewRow, error) {
+	return db.GetChainViewRow{ID: id, MaxHandovers: 5, TokenBudget: 1000000, Path: s.chainPath}, nil
+}
+
+func (s *fakeStore) HandoverOfRun(_ context.Context, runID uuid.UUID) (db.HandoverOfRunRow, error) {
+	if h, ok := s.handedBy[runID]; ok {
+		return h, nil
+	}
+	return db.HandoverOfRunRow{}, pgx.ErrNoRows
+}
+
 func (s *fakeStore) RequestRunCancel(_ context.Context, id uuid.UUID) (db.Run, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -153,7 +215,12 @@ func (s *fakeStore) RequestRunCancel(_ context.Context, id uuid.UUID) (db.Run, e
 	return r, nil
 }
 
-func (s *fakeStore) ListRunEvents(_ context.Context, arg db.ListRunEventsParams) ([]db.RunEvent, error) {
+func (s *fakeStore) ListRunEvents(ctx context.Context, arg db.ListRunEventsParams) ([]db.RunEvent, error) {
+	if s.reading != nil {
+		if err := s.reading(ctx); err != nil {
+			return nil, err
+		}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var out []db.RunEvent
@@ -257,6 +324,23 @@ func (s *fakeStore) ListRunDelegates(_ context.Context, ids []uuid.UUID) ([]db.L
 		row := db.ListRunDelegatesRow{RootRunID: c.RootRunID, AgentName: c.AgentName}
 		if !slices.Contains(out, row) {
 			out = append(out, row)
+		}
+	}
+	return out, nil
+}
+
+// RunTriggers answers from triggers, for the runs asked about.
+func (s *fakeStore) RunTriggers(_ context.Context, ids []uuid.UUID) ([]db.RunTriggersRow, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.triggersAsked = append(s.triggersAsked, slices.Clone(ids))
+	if s.triggersErr != nil {
+		return nil, s.triggersErr
+	}
+	var out []db.RunTriggersRow
+	for _, id := range ids {
+		if t, ok := s.triggers[id]; ok {
+			out = append(out, t)
 		}
 	}
 	return out, nil
@@ -393,6 +477,7 @@ func runRoutes(t *testing.T) authz.Routes {
 }
 
 type world struct {
+	log     bytes.Buffer
 	store   *fakeStore
 	starter *fakeStarter
 	authz   *fakeAuthz
@@ -412,7 +497,7 @@ func newWorld(t *testing.T) *world {
 	w.store.agents["triage"] = w.agent
 
 	w.mux = http.NewServeMux()
-	New(discardLogger(), w.store, w.authz, w.starter).Register(w.mux, api.NewGuard(runRoutes(t), w.authz, liveTeams{}, discardLogger()))
+	New(slog.New(slog.NewTextHandler(&w.log, nil)), w.store, w.authz, w.starter).Register(w.mux, api.NewGuard(runRoutes(t), w.authz, liveTeams{}, discardLogger()))
 	return w
 }
 
@@ -1864,6 +1949,279 @@ func TestARunNamesTheMessageItAnswers(t *testing.T) {
 		got := decodeRun(t, rec).MessageID
 		if (got == nil) != (want == nil) || (got != nil && *got != *want) {
 			t.Errorf("run %s names message %v, want %v", id, got, want)
+		}
+	}
+}
+
+// chained puts runs in one chain, the first its start.
+func (w *world) chained(runs ...db.Run) uuid.UUID {
+	chain := uuid.New()
+	for i, r := range runs {
+		hop := int32(i)
+		r.ChainID, r.ChainHop = &chain, &hop
+		w.store.runs[r.ID] = r
+	}
+	return chain
+}
+
+// ?chain= is a boolean as Go reads one: true in any spelling stops the
+// chain, false cancels the run alone, anything else is a 400 that changes
+// nothing.
+func TestCancelReadsChainAsABoolean(t *testing.T) {
+	for _, c := range []struct {
+		value string
+		code  int
+		chain bool
+	}{
+		{"true", http.StatusAccepted, true},
+		{"1", http.StatusAccepted, true},
+		{"TRUE", http.StatusAccepted, true},
+		{"false", http.StatusAccepted, false},
+		{"maybe", http.StatusBadRequest, false},
+	} {
+		t.Run(c.value, func(t *testing.T) {
+			w := newWorld(t)
+			r := w.run(w.session("group", nil), "queued")
+			chain := w.chained(r)
+			rec := w.call(t, w.me, http.MethodPost, w.one(r.ID)+"/cancel?chain="+c.value, nil)
+			if rec.Code != c.code {
+				t.Fatalf("status %d (%s), want %d", rec.Code, rec.Body, c.code)
+			}
+			stopped := w.store.stoppedBy != nil
+			if stopped != c.chain {
+				t.Errorf("chain stopped = %v, want %v", stopped, c.chain)
+			}
+			if c.code == http.StatusBadRequest && len(w.store.cancelled) != 0 {
+				t.Errorf("a malformed chain cancelled %v", w.store.cancelled)
+			}
+			if c.chain && !strings.Contains(rec.Body.String(), `"chain":"`+chain.String()+`"`) {
+				t.Errorf("body %s, want the chain stopped", rec.Body)
+			}
+		})
+	}
+}
+
+// A chain stop is the caller's, by their id: the API passes no email for
+// the chat to be told, leaving the store to name them as they go by.
+func TestAChainStopNamesTheCallerByIDNotEmail(t *testing.T) {
+	w := newWorld(t)
+	email := "priya@acme.example"
+	w.me.Email = &email
+	r := w.run(w.session("group", nil), "queued")
+	w.chained(r)
+	if rec := w.call(t, w.me, http.MethodPost, w.one(r.ID)+"/cancel?chain=true", nil); rec.Code != http.StatusAccepted {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body)
+	}
+	if w.store.stoppedBy == nil || *w.store.stoppedBy != w.me.ID {
+		t.Errorf("stopped by %v, want the caller", w.store.stoppedBy)
+	}
+	if w.store.stoppedWho == nil || *w.store.stoppedWho != "" {
+		t.Errorf("the chat would be told %v, want nothing from the API (never the email)", w.store.stoppedWho)
+	}
+}
+
+// A run in no chain cannot have one stopped; a chain with nothing at work
+// says so. Neither cancels anything.
+func TestAChainStopSaysWhyItCannot(t *testing.T) {
+	w := newWorld(t)
+	alone := w.run(w.session("group", nil), "queued")
+	if rec := w.call(t, w.me, http.MethodPost, w.one(alone.ID)+"/cancel?chain=true", nil); rec.Code != http.StatusBadRequest ||
+		!strings.Contains(rec.Body.String(), "in no chain") {
+		t.Errorf("a run in no chain = %d %s, want 400", rec.Code, rec.Body)
+	}
+	done := w.run(w.session("group", nil), "succeeded")
+	w.chained(done)
+	if rec := w.call(t, w.me, http.MethodPost, w.one(done.ID)+"/cancel?chain=true", nil); rec.Code != http.StatusConflict ||
+		!strings.Contains(rec.Body.String(), "nothing left to stop") {
+		t.Errorf("an idle chain = %d %s, want 409", rec.Code, rec.Body)
+	}
+	if len(w.store.cancelled) != 0 {
+		t.Errorf("cancelled %v", w.store.cancelled)
+	}
+}
+
+// A run handed over says its chain and who handed it the work; one in no
+// chain says neither.
+func TestARunSaysItsChainAndWhoHandedItOver(t *testing.T) {
+	w := newWorld(t)
+	session := w.session("group", nil)
+	first, handed := w.root(session, "succeeded", time.Now()), w.root(session, "running", time.Now())
+	w.chained(first, handed)
+	w.store.chainPath = []string{"scout", "triage"}
+	w.store.handedBy = map[uuid.UUID]db.HandoverOfRunRow{handed.ID: {FromRunID: &first.ID, FromAgent: "scout"}}
+	alone := w.root(session, "running", time.Now())
+
+	got := decodeRun(t, w.call(t, w.me, http.MethodGet, w.one(handed.ID), nil))
+	if got.Chain == nil || got.Chain.Hop != 1 || !slices.Equal(got.Chain.Path, []string{"scout", "triage"}) {
+		t.Errorf("chain = %+v, want hop 1 of scout → triage", got.Chain)
+	}
+	if got.HandedOverBy == nil || got.HandedOverBy.Agent != "scout" {
+		t.Errorf("handed over by %+v, want scout", got.HandedOverBy)
+	}
+	if rec := w.call(t, w.me, http.MethodGet, w.one(alone.ID), nil); strings.Contains(rec.Body.String(), `"chain"`) ||
+		strings.Contains(rec.Body.String(), "handed_over_by") {
+		t.Errorf("a run in no chain says %s", rec.Body)
+	}
+}
+
+// A run or its chain deleted between the read and the stop is not there: a
+// 404, never "nothing running".
+func TestAChainStopOfARunGoneIsNotFound(t *testing.T) {
+	w := newWorld(t)
+	r := w.run(w.session("group", nil), "queued")
+	w.chained(r)
+	w.store.stopErr = pgx.ErrNoRows
+	if rec := w.call(t, w.me, http.MethodPost, w.one(r.ID)+"/cancel?chain=true", nil); rec.Code != http.StatusNotFound {
+		t.Errorf("status %d (%s), want 404", rec.Code, rec.Body)
+	}
+}
+
+// A chain's stop says what it called off as well as what it asked to stop.
+func TestAChainStopSaysWhatItCalledOff(t *testing.T) {
+	w := newWorld(t)
+	r := w.run(w.session("group", nil), "queued")
+	w.chained(r)
+	w.store.stopRefused = 2
+	rec := w.call(t, w.me, http.MethodPost, w.one(r.ID)+"/cancel?chain=true", nil)
+	if rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), `"called_off":2`) {
+		t.Errorf("status %d, body %s; want 202 with called_off 2", rec.Code, rec.Body)
+	}
+}
+
+// A stop that could not ask one of its runs still answers what it did,
+// part_way set, never a bare 500.
+func TestAChainStopLeftPartWaySaysSo(t *testing.T) {
+	w := newWorld(t)
+	r := w.run(w.session("group", nil), "queued")
+	w.chained(r)
+	w.store.stopErr = fmt.Errorf("ask run: %w", db.ErrStopPartWay)
+	rec := w.call(t, w.me, http.MethodPost, w.one(r.ID)+"/cancel?chain=true", nil)
+	if rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), `"part_way":true`) ||
+		!strings.Contains(rec.Body.String(), r.ID.String()) {
+		t.Errorf("status %d, body %s; want 202 naming what was asked, part_way true", rec.Code, rec.Body)
+	}
+}
+
+// A stop whose chat line failed is still a stop: 202, untold set.
+func TestAChainStopNotToldSaysSo(t *testing.T) {
+	w := newWorld(t)
+	r := w.run(w.session("group", nil), "queued")
+	w.chained(r)
+	w.store.stopErr = fmt.Errorf("tell the chat: %w", db.ErrStopUntold)
+	rec := w.call(t, w.me, http.MethodPost, w.one(r.ID)+"/cancel?chain=true", nil)
+	if rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), `"untold":true`) || !strings.Contains(rec.Body.String(), `"part_way":false`) {
+		t.Errorf("status %d, body %s; want 202, untold, not part-way", rec.Code, rec.Body)
+	}
+}
+
+// Any other failure is a 500 that says nothing of the error.
+func TestAChainStopThatFailedIsAServerError(t *testing.T) {
+	w := newWorld(t)
+	r := w.run(w.session("group", nil), "queued")
+	w.chained(r)
+	w.store.stopErr = errors.New("connection to 10.0.0.7 refused")
+	rec := w.call(t, w.me, http.MethodPost, w.one(r.ID)+"/cancel?chain=true", nil)
+	if rec.Code != http.StatusInternalServerError || strings.Contains(rec.Body.String(), "10.0.0.7") {
+		t.Errorf("status %d, body %s; want a 500 that leaks nothing", rec.Code, rec.Body)
+	}
+}
+
+// A stop part-way and untold says both; one whose untold error carries a
+// missing row is still a stop, not a 404.
+func TestAChainStopSaysEachWayItFellShort(t *testing.T) {
+	for name, c := range map[string]struct {
+		err  error
+		want []string
+	}{
+		"both":        {errors.Join(fmt.Errorf("a: %w", db.ErrStopPartWay), fmt.Errorf("b: %w", db.ErrStopUntold)), []string{`"part_way":true`, `"untold":true`}},
+		"untold, row": {fmt.Errorf("line: %w: %w", db.ErrStopUntold, pgx.ErrNoRows), []string{`"untold":true`}},
+	} {
+		w := newWorld(t)
+		r := w.run(w.session("group", nil), "queued")
+		w.chained(r)
+		w.store.stopErr = c.err
+		rec := w.call(t, w.me, http.MethodPost, w.one(r.ID)+"/cancel?chain=true", nil)
+		if rec.Code != http.StatusAccepted {
+			t.Errorf("%s: status %d, want 202", name, rec.Code)
+		}
+		for _, want := range c.want {
+			if !strings.Contains(rec.Body.String(), want) {
+				t.Errorf("%s: body %s, want %s", name, rec.Body, want)
+			}
+		}
+	}
+}
+
+// A part-way stop that asked no run says so with an empty list, never null.
+func TestAChainStopThatAskedNoRunListsNone(t *testing.T) {
+	w := newWorld(t)
+	r := w.run(w.session("group", nil), "queued")
+	w.chained(r)
+	w.store.stopErr, w.store.stopAskedNone = fmt.Errorf("x: %w", db.ErrStopPartWay), true
+	rec := w.call(t, w.me, http.MethodPost, w.one(r.ID)+"/cancel?chain=true", nil)
+	if rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), `"ended":[]`) || !strings.Contains(rec.Body.String(), `"part_way":true`) {
+		t.Errorf("status %d, body %s; want 202, ended [], part_way", rec.Code, rec.Body)
+	}
+}
+
+// Stopping a chain needs run:write, and one refused reaches no store.
+func TestAChainStopNeedsRunWrite(t *testing.T) {
+	w := newWorld(t)
+	w.authz.grants = map[authz.Action]bool{}
+	r := w.run(w.session("group", nil), "queued")
+	w.chained(r)
+	rec := w.call(t, w.me, http.MethodPost, w.one(r.ID)+"/cancel?chain=true", nil)
+	if rec.Code != http.StatusForbidden || w.store.stoppedWho != nil {
+		t.Errorf("status %d, stopped %v; want 403 and the store untouched", rec.Code, w.store.stoppedWho)
+	}
+}
+
+// A run a schedule started names it, in a list and on its own read; a run a
+// person started names nothing, and only top-level runs are asked about.
+func TestARunNamesTheScheduleThatStartedIt(t *testing.T) {
+	w := newWorld(t)
+	group := w.session("group", nil)
+	fired := w.run(group, "succeeded")
+	person := w.run(group, "succeeded")
+	person.CreatedAt = fired.CreatedAt.Add(-time.Minute)
+	w.store.runs[person.ID] = person
+	schedule := uuid.New()
+	w.store.triggers = map[uuid.UUID]db.RunTriggersRow{
+		fired.ID: {RunID: fired.ID, Kind: "schedule", ID: schedule, Name: "Morning report"},
+	}
+
+	rec := w.call(t, w.me, http.MethodGet, w.ofSession(group), nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d (%s)", rec.Code, rec.Body)
+	}
+	page := decodeRuns(t, rec)
+	if len(page.Items) != 2 || page.Items[0].Trigger == nil || *page.Items[0].Trigger != (runTrigger{Kind: "schedule", ID: schedule, Name: "Morning report"}) ||
+		page.Items[1].Trigger != nil {
+		t.Errorf("listed %+v, want the fired run naming its schedule and the person's naming nothing", page.Items)
+	}
+
+	rec = w.call(t, w.me, http.MethodGet, w.one(fired.ID), nil)
+	if got := decodeRun(t, rec); rec.Code != http.StatusOK || got.Trigger == nil || got.Trigger.Name != "Morning report" {
+		t.Errorf("read %d %+v, want it naming its schedule", rec.Code, got.Trigger)
+	}
+	rec = w.call(t, w.me, http.MethodGet, w.one(person.ID), nil)
+	if strings.Contains(rec.Body.String(), `"trigger"`) {
+		t.Errorf("a person's run says %s, want no trigger", rec.Body)
+	}
+}
+
+// What started the runs failing to read fails the list and a single read,
+// leaking nothing.
+func TestAFailedTriggerReadFailsTheList(t *testing.T) {
+	w := newWorld(t)
+	group := w.session("group", nil)
+	run := w.run(group, "succeeded")
+	w.store.triggersErr = errors.New("connection reset by 10.0.0.7")
+
+	for _, path := range []string{w.ofSession(group), w.one(run.ID)} {
+		rec := w.call(t, w.me, http.MethodGet, path, nil)
+		if rec.Code != http.StatusInternalServerError || strings.Contains(rec.Body.String(), "10.0.0.7") {
+			t.Errorf("%s: status %d %q, want a 500 that says nothing of the cause", path, rec.Code, rec.Body)
 		}
 	}
 }

@@ -42,6 +42,8 @@ type fakeClient struct {
 	ids       int
 	presences []types.ChatPresence
 	sendErr   error
+	// onSend, when set, is called with each message's id as it is sent.
+	onSend    func(id types.MessageID)
 	qr        chan whatsmeow.QRChannelItem
 	pairPhone string
 	pairCode  string
@@ -162,6 +164,9 @@ func (f *fakeClient) SendMessage(ctx context.Context, to types.JID, msg *waE2E.M
 	var id types.MessageID
 	if len(extra) > 0 {
 		id = extra[0].ID
+	}
+	if f.onSend != nil {
+		f.onSend(id)
 	}
 	f.sent = append(f.sent, sentMessage{to: to, msg: msg, id: id})
 	return whatsmeow.SendResponse{ID: id}, nil
@@ -370,6 +375,19 @@ func (s *fakeStore) ListWhatsAppJIDs(context.Context) ([]string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return append([]string(nil), s.jids...), nil
+}
+
+// WhatsAppSentOnNumber is whether any channel's sent parts hold id: one
+// fake store is the one number every fixture's channels share.
+func (s *fakeStore) WhatsAppSentOnNumber(_ context.Context, arg db.WhatsAppSentOnNumberParams) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, id := range s.sent {
+		if id == arg.MessageID {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func (s *fakeStore) WhatsAppPartSent(_ context.Context, arg db.WhatsAppPartSentParams) (string, error) {

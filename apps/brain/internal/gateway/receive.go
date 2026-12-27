@@ -4,6 +4,11 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
+
+	"github.com/LaplacianAI/openarity/apps/brain/internal/mention"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/names"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
 
 // Files keeps the files a message named, saying each one not kept.
@@ -80,6 +85,27 @@ func (r *Receiver) resolve(ctx context.Context, p Provider, t Target, msgs []Inb
 			continue
 		}
 
+		// One of this channel's own bots: a post the brain made, come back
+		// through another bot's hook. Its words are already in the
+		// conversation, as the post; stored again, they would be read twice,
+		// and a hand-over is the brain's to route, never a platform echo's.
+		var err error
+		if in.Author.IsBot {
+			ours, err := r.store.IsChannelBot(ctx, db.IsChannelBotParams{ChannelID: ch.ID, Ref: in.Author.Ref})
+			if err != nil {
+				return nil, err
+			}
+			if ours {
+				continue
+			}
+		}
+
+		r.seeWriter(ctx, p, ch, in)
+		in = r.named(ctx, p, ch, in)
+		if in.Asked, err = r.wasAsked(ctx, p, t, in); err != nil {
+			return nil, err
+		}
+
 		userID, linked, err := ResolveSender(ctx, r.store, ch.ID, AnsweringOf(t.Bot), in)
 		if err != nil {
 			return nil, err
@@ -93,6 +119,132 @@ func (r *Receiver) resolve(ctx context.Context, p Provider, t Target, msgs []Inb
 		deliveries = append(deliveries, Delivery{Inbound: in, UserID: userID})
 	}
 	return deliveries, nil
+}
+
+// seeWriter keeps that a message's author is in its chat, whoever they are:
+// a stranger or another company's bot too. Best effort: not knowing them
+// costs a name in a list, never the message.
+func (r *Receiver) seeWriter(ctx context.Context, p Provider, ch db.Channel, in Inbound) {
+	chat := r.reg.ChatOf(p.Name(), in.Session.Kind, in.Session.Ref)
+	if chat == "" || in.Historical {
+		return
+	}
+	if err := r.store.SeeChatPerson(ctx, db.SeeChatPersonParams{
+		TeamID: ch.TeamID, ChannelID: ch.ID, Chat: chat, SenderRef: in.Author.Ref,
+		Name: nameOrNone(in.Author.DisplayName, in.Author.Ref), IsBot: in.Author.IsBot, MaxPeople: chatPeopleCap,
+	}); err != nil {
+		r.logger.WarnContext(ctx, "gateway: who wrote in a chat could not be kept", "channel_id", ch.ID, "error", err)
+	}
+}
+
+// named is in with a name for its author and those it mentions, where the
+// platform gave only their accounts, or what is no name for one: the one the list
+// of who is in the chat has (ChatPeople), so an agent told who spoke can call
+// on them by it. One mentioned who has an agent's name is marked a person,
+// whoever named them. Best effort, as seeWriter: without a name they are
+// someone.
+func (r *Receiver) named(ctx context.Context, p Provider, ch db.Channel, in Inbound) Inbound {
+	var refs []string
+	if in.Author.DisplayName = nameOrNone(in.Author.DisplayName, in.Author.Ref); in.Author.DisplayName == "" {
+		refs = append(refs, in.Author.Ref)
+	}
+	// The message is each of its bots' to take: what is written here is its own.
+	in.Mentions = slices.Clone(in.Mentions)
+	for i := range in.Mentions {
+		m := &in.Mentions[i]
+		m.DisplayName = nameOrNone(m.DisplayName, m.SenderRef)
+		// The bot itself is "you" where the platform names it.
+		if m.Token == "" || m.IsUs && m.DisplayName != "" {
+			continue
+		}
+		if len(refs) <= mention.KeptMax && !slices.Contains(refs, m.SenderRef) {
+			refs = append(refs, m.SenderRef)
+		}
+	}
+	if len(refs) == 0 {
+		return in
+	}
+	rows, err := r.store.NamesInChat(ctx, db.NamesInChatParams{
+		ChannelID: ch.ID, Chat: r.reg.ChatOf(p.Name(), in.Session.Kind, in.Session.Ref), Refs: refs,
+	})
+	if err != nil {
+		// Those the platform names are still marked, below.
+		r.logger.WarnContext(ctx, "gateway: who a message is from could not be read", "channel_id", ch.ID, "error", err)
+		rows = nil
+	}
+	who := make(map[string]db.NamesInChatRow, len(rows))
+	for _, row := range rows {
+		who[row.Ref] = row
+	}
+	if in.Author.DisplayName == "" {
+		in.Author.DisplayName = who[in.Author.Ref].Name
+	}
+	var people []*Mention
+	for i := range in.Mentions {
+		m := &in.Mentions[i]
+		if m.Token == "" {
+			continue
+		}
+		known := who[m.SenderRef]
+		if m.DisplayName == "" {
+			m.DisplayName, m.Agent = known.Name, known.Agent
+			if known.BotID != nil {
+				m.Bot = *known.BotID
+			}
+		}
+		if !m.IsUs && m.DisplayName != "" {
+			people = append(people, m)
+		}
+	}
+	r.markPeople(ctx, ch, people)
+	return in
+}
+
+// markPeople marks those of people who have an agent's name, by the rule a
+// name in hand_to is read by, of the name as it is shown (mention.Plain). The
+// channel's own bots are not marked: who they are is read with the names, so
+// either failing marks nobody, and never a bot as a person.
+func (r *Receiver) markPeople(ctx context.Context, ch db.Channel, people []*Mention) {
+	if len(people) == 0 {
+		return
+	}
+	team, err := r.store.AgentsAndBots(ctx, db.AgentsAndBotsParams{TeamID: ch.TeamID, ChannelID: ch.ID})
+	if err != nil {
+		r.logger.WarnContext(ctx, "gateway: the team's agents could not be read", "channel_id", ch.ID, "error", err)
+		return
+	}
+	agents := make([]string, 0, 2*len(team.Agents))
+	for _, name := range team.Agents {
+		agents = append(agents, name, mention.Plain(name))
+	}
+	for _, m := range people {
+		m.Person = !slices.Contains(team.Bots, m.SenderRef) && names.IsAgents(mention.Plain(m.DisplayName), agents)
+	}
+}
+
+// nameOrNone is a name as CleanName has it, "" for one nobody can be called
+// by (names.NameOf): what a platform gives for some is their number, their email
+// or their account, ref.
+func nameOrNone(raw, ref string) string {
+	return names.NameOf(names.CleanName(raw), names.CleanName(ref))
+}
+
+// wasAsked is whether a message in a thread is the answer of someone the
+// bot's agent asked there: the first they write after it, within a day,
+// unless it mentions someone else, whom it is then for. That message spends
+// the ask either way, and a retry of it is told the same. One not let in yet
+// spends nothing, as their message is not read: they may answer once they are.
+func (r *Receiver) wasAsked(ctx context.Context, p Provider, t Target, in Inbound) (bool, error) {
+	if t.Bot == nil || in.Session.Kind != SessionThread || !r.reg.AnswersUnnamed(p.Name()) ||
+		in.Author.IsBot || in.Answer != nil || in.Choice != nil {
+		return false, nil
+	}
+	asked, err := r.store.SpendAsk(ctx, db.SpendAskParams{
+		ChannelID: t.Channel.ID, Conversation: in.Session.Ref, BotID: t.Bot.ID, SenderRef: in.Author.Ref,
+		Message: in.ExternalID, SentAt: in.SentAt,
+	})
+	another := slices.ContainsFunc(in.Mentions, func(m Mention) bool { return !m.IsUs })
+	return asked > 0 && !another, err
 }
 
 // tellWaiting is best effort: a notice that could not be written is logged,

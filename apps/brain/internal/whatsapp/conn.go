@@ -293,7 +293,7 @@ func (c *conn) handle(ctx context.Context, evt any) {
 			c.vote(ctx, e)
 			return
 		}
-		if e.Info.IsFromMe && c.sentHere(e.Info.ID) {
+		if e.Info.IsFromMe && (c.sentHere(e.Info.ID) || c.sentOnNumber(ctx, e.Info.ID)) {
 			return
 		}
 		// Each bot the message's words call gets it, the device's one
@@ -436,6 +436,9 @@ func (c *conn) remember(e *events.Message) {
 // sending names a message before it goes, so its echo is known whenever it
 // arrives.
 func (c *conn) sending(id types.MessageID) {
+	if dev := c.device(); dev != nil && dev.ID != nil {
+		c.a.sent.add(dev.ID.User, id)
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if _, ok := c.own[id]; ok {
@@ -447,6 +450,30 @@ func (c *conn) sending(id types.MessageID) {
 		delete(c.own, c.ownFIF[0])
 		c.ownFIF = c.ownFIF[1:]
 	}
+}
+
+// sentOnNumber is whether another channel on this number sent the message:
+// on a shared number each channel's connection sees every message the
+// device sends, and only the one that sent it knows it as its own. Its
+// echo, carrying the words it wrote (a hand-over's trigger word among
+// them), must not start a run here. A send in this process is known from
+// the moment it is named, before it goes (Accounts.sent); one in another
+// process from the database once it has landed. A read that fails keeps
+// the message, as before this was asked.
+func (c *conn) sentOnNumber(ctx context.Context, id types.MessageID) bool {
+	dev := c.device()
+	if dev == nil || dev.ID == nil {
+		return false
+	}
+	if c.a.sent.has(dev.ID.User, id) {
+		return true
+	}
+	sent, err := c.a.store.WhatsAppSentOnNumber(ctx, db.WhatsAppSentOnNumberParams{MessageID: id, Number: dev.ID.User})
+	if err != nil {
+		c.a.logger.WarnContext(ctx, "whatsapp: could not tell whether another channel sent a message", "channel_id", c.channel.ID, "error", err)
+		return false
+	}
+	return sent
 }
 
 func (c *conn) sentHere(id types.MessageID) bool {

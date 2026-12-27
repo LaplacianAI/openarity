@@ -30,10 +30,12 @@ type Store interface {
 	LastStep(ctx context.Context, runID uuid.UUID) (int32, error)
 	ClaimRun(ctx context.Context, arg db.ClaimRunParams) (db.ClaimRunRow, error)
 	HeartbeatRun(ctx context.Context, arg db.HeartbeatRunParams) (*time.Time, error)
+	RunStopAsked(ctx context.Context, id uuid.UUID) (db.RunStopAskedRow, error)
 	FinishRun(ctx context.Context, arg db.FinishRunParams) (int64, error)
 	FinishRunWithEvent(ctx context.Context, finish db.FinishRunParams, event db.AppendRunEventParams) (int64, uuid.UUID, error)
 	catchUpStore
 	ListAttachmentsByMessage(ctx context.Context, messageID uuid.UUID) ([]db.Attachment, error)
+	LookStore
 	SetTranscriptFrom(ctx context.Context, arg db.SetTranscriptFromParams) error
 	StartChild(ctx context.Context, arg db.StartChildRunParams, root uuid.UUID, most int64) (db.Run, bool, error)
 	StartBackgroundChild(ctx context.Context, arg db.StartChildRunParams, root uuid.UUID, most, mostBackground int64) (db.Run, bool, bool, error)
@@ -48,6 +50,7 @@ type Store interface {
 	GetRun(ctx context.Context, id uuid.UUID) (db.Run, error)
 	RunShowsEvents(ctx context.Context, runID uuid.UUID) (bool, error)
 	RunTriggerWord(ctx context.Context, runID uuid.UUID) (string, error)
+	MessageSpeaker(ctx context.Context, messageID uuid.UUID) (db.MessageSpeakerRow, error)
 	InsertEventReply(ctx context.Context, arg db.InsertEventReplyParams) (int64, error)
 	IdleSessionOf(ctx context.Context, runID uuid.UUID) (db.IdleSessionOfRow, error)
 	SessionIsIdle(ctx context.Context, sessionID uuid.UUID) (bool, error)
@@ -70,7 +73,10 @@ type Store interface {
 }
 
 const (
-	heartbeatEvery     = 15 * time.Second
+	heartbeatEvery = 15 * time.Second
+	// stopEvery is how often a run of a live tree looks for a stop between two
+	// heartbeats: who says "stop" aloud goes on hearing it until then.
+	stopEvery          = time.Second
 	heartbeatLostAfter = 60 * time.Second
 	maxWallClock       = 6 * time.Hour
 	finishTimeout      = 10 * time.Second
@@ -90,6 +96,9 @@ type Lineage struct {
 	Worker string
 	Chain  []uuid.UUID
 	Narrow *Narrowing
+	// Live is that its tree answers someone at their computer. They hear the
+	// root as it is written, and "stop" is for every run beneath it as well.
+	Live bool
 }
 
 type Delegation struct {
@@ -116,6 +125,7 @@ type Executor struct {
 	sessions  agent.Store
 	logger    *slog.Logger
 	every     time.Duration
+	stopEvery time.Duration
 	lostAfter time.Duration
 	// now is what a run is told today is.
 	now func() time.Time
@@ -132,6 +142,9 @@ type Executor struct {
 	kickEvent func(uuid.UUID, int32) error
 	// kickFile has a file a channel run sent go out now, named by its call.
 	kickFile func(uuid.UUID, string) error
+	// kickHandovers has what a reply handed over delivered now, named by
+	// the reply's event.
+	kickHandovers func(uuid.UUID, int32) error
 	// kickMemory has a run's memory request sorted now; nil until the job
 	// registers, and outside a worker.
 	kickMemory func(uuid.UUID) error
@@ -173,7 +186,7 @@ func NewExecutor(s Store, b *Builder, r *agent.Runner, endpoint agent.Endpoint,
 ) *Executor {
 	e := &Executor{
 		store: s, builder: b, runner: r, endpoint: endpoint,
-		sessions: sessions, logger: logger, every: heartbeatEvery,
+		sessions: sessions, logger: logger, every: heartbeatEvery, stopEvery: stopEvery,
 		lostAfter: heartbeatLostAfter, now: time.Now,
 		asideEvery: asideEvery, asideAfter: asideAfter, asideModelWaitAfter: asideModelWaitAfter,
 	}
@@ -181,6 +194,7 @@ func NewExecutor(s Store, b *Builder, r *agent.Runner, endpoint agent.Endpoint,
 	e.quiet = newQuietBook(func() time.Time { return e.now() })
 	b.delegates = &DelegateDeps{Store: s, Run: e}
 	b.inPlace = &inPlace{store: s, prompt: e.promptInPlace, logger: logger}
+	b.looks = s
 	b.quiet = e.quiet
 	b.note = e.note
 	b.noteSeq = e.noteSeq
@@ -201,6 +215,16 @@ func NewExecutor(s Store, b *Builder, r *agent.Runner, endpoint agent.Endpoint,
 		}
 		if err := e.kickMemory(id); err != nil {
 			e.logger.Warn("memory request not kicked; the sweep will sort it", "request", id, "err", err)
+		}
+	}
+	// Read when a reply hands over, as the kicks are set once the job
+	// registers.
+	b.kickHandovers = func(id uuid.UUID, seq int32) {
+		if e.kickHandovers == nil {
+			return
+		}
+		if err := e.kickHandovers(id, seq); err != nil {
+			e.logger.Warn("hand-over not kicked; the sweep will deliver it", "run", id, "seq", seq, "err", err)
 		}
 	}
 	// Read when the file is sent, as the kicks are set once the job registers.
@@ -284,7 +308,7 @@ func (e *Executor) Execute(ctx context.Context, runID uuid.UUID, worker string) 
 	bounded, cancelClock := context.WithTimeoutCause(ctx, remaining, errWallClock)
 	defer cancelClock()
 
-	return e.hold(bounded, runOf(row), Lineage{Worker: worker, Chain: chainOf(row.AgentID)})
+	return e.hold(bounded, runOf(row), Lineage{Worker: worker, Chain: chainOf(row.AgentID), Live: row.Live})
 }
 
 // adopt takes up a child that waited, as its parent resumes: what it did
@@ -336,7 +360,7 @@ func (e *Executor) Delegate(ctx context.Context, d Delegation) (db.Run, error) {
 // child is started, under its session's lock: delegates asked for in one
 // turn start at once, and an earlier count lets them all pass the limit.
 func (e *Executor) startDelegate(ctx context.Context, d Delegation) (db.Run, Lineage, error) {
-	l := Lineage{Worker: d.Lineage.Worker, Chain: append(slices.Clone(d.Lineage.Chain), d.Agent.ID)}
+	l := Lineage{Worker: d.Lineage.Worker, Chain: append(slices.Clone(d.Lineage.Chain), d.Agent.ID), Live: d.Lineage.Live}
 
 	id := uuid.New()
 	arg := db.StartChildRunParams{
@@ -395,7 +419,7 @@ func (e *Executor) hold(ctx context.Context, row db.Run, l Lineage) error {
 	beating := make(chan struct{})
 	go func() {
 		defer close(beating)
-		e.heartbeat(beatCtx, row.ID, l.Worker, stop)
+		e.heartbeat(beatCtx, row.ID, l, stop)
 	}()
 
 	var model string
@@ -539,7 +563,7 @@ func (e *Executor) run(ctx context.Context, row db.Run, l Lineage,
 	defer leave()
 	built.Spec = withOpeningLine(built.Spec, nudger)
 
-	resuming, msgs, err := e.begin(ctx, row, msgs)
+	resuming, msgs, err := e.begin(ctx, row, built, msgs)
 	if err != nil {
 		return "", "", err
 	}
@@ -626,7 +650,18 @@ func (e *Executor) run(ctx context.Context, row db.Run, l Lineage,
 	rec.end()
 	rec.lines.ended()
 
-	return result.Output, run.Summary(), err
+	works := built.works
+	if works == nil {
+		return result.Output, run.Summary(), err
+	}
+	// Its steps were for their computer, and are no answer.
+	words, last := wordsOf(result.Output, works.mark)
+	if err == nil && last != "" {
+		// The answer came to its end, so the step it ends with is whole.
+		err = e.note(ctx, row.ID, l.Worker, kindDevice, works.step(last))
+	}
+	summary, _ = wordsOf(run.Summary(), works.mark)
+	return words, summary, err
 }
 
 // remainingSteps is what is left of an agent's step limit after the steps a
@@ -672,8 +707,8 @@ func (e *Executor) startRecording(ctx context.Context, row db.Run, l Lineage, bu
 	lines.nudger = nudger
 	calls := newBusyCalls(time.Now)
 	e.busy.Store(row.ID, calls)
-	recorded := record(context.WithoutCancel(ctx), e.store, row.ID, l.Worker, lines,
-		streams, tell, events, notes, stop, calls)
+	recorded := record(context.WithoutCancel(ctx), e.store, row.ID, l, lines,
+		streams, tell, events, notes, stop, calls, built.works)
 	side := e.startAside(withSession(ctx, row.SessionID), row, built, lines)
 	return &recording{events: events, lines: lines, calls: calls, beside: side, end: sync.OnceFunc(func() {
 		side.end()
@@ -704,6 +739,15 @@ func (e *Executor) resume(ctx context.Context, row db.Run, built Built, l Lineag
 		return nil, false, err
 	}
 	msgs, told = got.msgs, got.inCalls
+	if built.works != nil {
+		cut, err := built.works.cutOff(ctx)
+		if err != nil {
+			return nil, false, err
+		}
+		if cut != "" {
+			c.parts = append(c.parts, cut)
+		}
+	}
 	if said := caughtUp(append(c.parts, got.reports...), c.files); len(said) > 0 {
 		told = true
 		msgs = append(msgs, agent.Message{Role: agent.RoleUser, Content: said})
@@ -770,7 +814,7 @@ func (e *Executor) nudgerFor(row db.Run, built Built, stepsShown, modeKnown bool
 	} else if _, ok := e.quiet.of(row.RootRunID); !ok {
 		return nil, leave
 	}
-	return &nudging{book: e.quiet, root: row.RootRunID, said: built.saying.store, isRoot: isTopLevel(row)}, leave
+	return &nudging{book: e.quiet, root: row.RootRunID, said: built.saying.store, isRoot: isTopLevel(row) && row.DeviceID == nil}, leave
 }
 
 // note writes one of the brain's own events through the run's recorder, its
@@ -904,19 +948,37 @@ func linesFor(row db.Run, maxOut int64) *softLines {
 		harness.Spent(row.InputTokens, row.CachedInputTokens, row.OutputTokens), maxOut)
 }
 
-func (e *Executor) heartbeat(ctx context.Context, runID uuid.UUID, worker string, stop context.CancelCauseFunc) {
+func (e *Executor) heartbeat(ctx context.Context, runID uuid.UUID, l Lineage, stop context.CancelCauseFunc) {
 	tick := time.NewTicker(e.every)
 	defer tick.Stop()
+	var stops <-chan time.Time
+	if l.Live {
+		t := time.NewTicker(e.stopEvery)
+		defer t.Stop()
+		stops = t.C
+	}
 	beaten := time.Now()
 
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-stops:
+			now, err := e.store.RunStopAsked(ctx, runID)
+			switch {
+			case err != nil: // the next heartbeat finds what this could not read
+			case now.Ended:
+				stop(ErrLostRun)
+				return
+			case now.Asked:
+				stop(ErrCancelled)
+				return
+			}
+			continue
 		case <-tick.C:
 		}
 
-		cancelled, err := e.store.HeartbeatRun(ctx, db.HeartbeatRunParams{ID: runID, Worker: worker})
+		cancelled, err := e.store.HeartbeatRun(ctx, db.HeartbeatRunParams{ID: runID, Worker: l.Worker})
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
 			stop(ErrLostRun)
@@ -1075,7 +1137,8 @@ func runOf(r db.ClaimRunRow) db.Run {
 		Transcript: r.Transcript, TranscriptFrom: r.TranscriptFrom,
 		Attempt: r.Attempt, Unattended: r.Unattended, WaitedSeconds: r.WaitedSeconds,
 		WaitingSince: r.WaitingSince, WaitingFor: r.WaitingFor,
-		Background: r.Background, ToldAt: r.ToldAt, BotID: r.BotID,
+		Background: r.Background, ToldAt: r.ToldAt, BotID: r.BotID, ChainID: r.ChainID, ChainHop: r.ChainHop,
+		DeviceID: r.DeviceID,
 	}
 }
 

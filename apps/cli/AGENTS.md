@@ -73,7 +73,7 @@ apps/cli/
     response.go        Result, Created, Accepted, Started, NoContent, Needs, APIError: a call becomes a value
     page.go            Paging and PrintPage: a page becomes a table
     lookup.go          ResolveTeam, ResolveDeletedTeam, ResolveMember, ResolveChannel,
-                       ResolveBot, ResolveSkill, ResolveAgent, ResolveMCPServer,
+                       ResolveBot, ResolveDevice, ResolveSkill, ResolveAgent, ResolveMCPServer,
                        ResolveSchedule, ResolveWatcher: a name becomes an id
     safe.go            Safe, WriteRaw, ErrUnsafeForTerminal: untrusted text becomes a
                        safe cell or file output
@@ -91,17 +91,19 @@ apps/cli/
                        --name, --reply-url, --no-reply-url, --notify-strangers, --no-notify-strangers,
                        --reply-mode, --answers-in and --trigger-word), oa channels senders …,
                        oa channels bots list|add|update|remove (a bot by name or id; a bot's
-                       secret comes only from --secret-file, with --credential-stdin)
+                       secret comes only from --secret-file, with --credential-stdin),
+                       oa channels devices list|remove (the computers linked to the team's app; remove signs one out,
+                       by its name as a person types it, or its id)
     sessions/          oa sessions list|get|read|feedback — the conversations, their messages, and your 👍/👎 on a run (up|down [--note], or --clear)
     runs/              oa runs start|list|get|events|cancel — events is an SSE stream; get shows the judge's outcome and your feedback
     memory/            oa memory list|add|get|edit|rm|restore|history|forget — --agent, --conversation or --mine for the owner,
                        the team's without; edit's --no-until sends a null the generated request cannot; forget asks for the team's name
     schedules/         oa schedules list|get|create|update|pause|resume|delete|run|fires|confirm|take-over|places|settings show|set —
-                       --at/--every/--cron, --tz, --agent or --hub, --target own|chat:<session>|channel:<channel>:<ref>|direct:<channel>;
+                       --at/--every/--cron, --tz, --agent, --target own|chat:<session>|channel:<channel>:<ref>|direct:<channel>;
     watchers/          oa watchers list|get|create|update|pause|resume|delete|run|checks|confirm|take-over|secret — --source
                        web_page|feed|webhook; a webhook's secret reaches stdout once, at create or from secret
     trigger/           not a command: what schedules and watchers share — their permissions, finding the one named, and
-                       reading --at/--every/--cron, lengths, --target, --agent/--hub and the objective from flags
+                       reading --at/--every/--cron, lengths, --target, --agent and the objective from flags
     people/            oa people list — a team's people, their accounts and when they last spoke
     users/             oa users list — who has logged in, and their id
     skills/            oa skills list|get|upload|replace|import|sync|cat|delete

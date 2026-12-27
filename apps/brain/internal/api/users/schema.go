@@ -7,6 +7,8 @@ type user struct {
 	Issuer  string    `json:"issuer"`
 	Subject string    `json:"subject"`
 	Email   *string   `json:"email,omitempty"`
+	// Name is what they go by; absent for one who has none.
+	Name *string `json:"name,omitempty"`
 }
 
 type userCursor struct {

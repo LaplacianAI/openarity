@@ -6,6 +6,10 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+
+	"golang.org/x/text/unicode/norm"
+
+	"github.com/LaplacianAI/openarity/apps/brain/internal/names"
 )
 
 // secretShapes are what a key, a token or a password looks like. A memory is
@@ -117,6 +121,150 @@ func tokenLike(part string) bool {
 // a symbol other than a hyphen or the punctuation that ends a clause.
 func unlikeAWord(r rune) bool {
 	return !unicode.IsLetter(r) && !strings.ContainsRune("-.,;:!?)", r)
+}
+
+// A phone number is ten digits or more, or eight after a plus, however they are
+// set apart: a line is read as its runs of digits, each as long as nothing but
+// signs and spaces is between two of them. A letter, a currency, a "#", and what
+// separates the items of a list (", " or ";") end a run. A word that is a date,
+// a time or the like is left out first (named), so the digits on each side of
+// one are still counted together. A run that long is let through only when all
+// of it says what else it is (notPhone): a line refused can be put another way,
+// one kept tells everyone in the chat.
+var (
+	digitRun = regexp.MustCompile(`(?:\+[^\p{L}\d\p{Sc}]{0,3})?\d(?:(?:,|[^\p{L}\d,;#\p{Sc}]+)?\d)*`)
+	// increment is the pluses of "C++" and "G++", which start no number.
+	increment = regexp.MustCompile(`(?i)\b([cg])\+{2,}([^\d+]|$)`)
+	// id is a UUID, which says nothing of what it is joined to.
+	id = regexp.MustCompile(`(?i)(^|[^0-9a-z])[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b`)
+	// spaced is hours with a dot set apart, which plain writes as one word.
+	spaced = regexp.MustCompile(`\b(` + dotted + `) - (` + dotted + `)\b`)
+
+	// named is what a word can be as a whole that is no part of a number.
+	named = []*regexp.Regexp{
+		// A date, two of them, or days up to one.
+		regexp.MustCompile(`^\D*(?:` + day + `(?:\.(?:` + month + `\.?)?|/` + month + `)?-)?` + date + `(?:[-/]` + date + `)?\D*$`),
+		// Times.
+		regexp.MustCompile(`^\D*` + clock + `(?:[-,/]` + clock + `)*\D*$`),
+		regexp.MustCompile(`^\D*` + dotted + `-` + dotted + `\D*$`),
+		// A time zone's offset.
+		regexp.MustCompile(`(?i)^\(?(?:UTC|GMT)[+-](?:0?\d|1[0-4])\D*$`),
+		// An IP address no phone number is written as: a network, one with its
+		// port, or a private one. Any other can be the end of "+41 79.123.45.67".
+		regexp.MustCompile(`^[^\d+]*(?:` + octet + `(?:\.` + octet + `){3}(?:/\d{1,2}|:\d{1,5})|192\.168\.` + octet + `\.` + octet + `)\D*$`),
+	}
+
+	// amount is in groups of three, or of two and a last three as lakhs are, or
+	// a range of those; count is in groups of three by commas.
+	amount = regexp.MustCompile(`^` + grouped + `(?: ?- ?` + grouped + `)?$`)
+	count  = regexp.MustCompile(`^[1-9]\d{0,2}(?:,\d{3})+$`)
+	whole  = regexp.MustCompile(`^\d+$`)
+
+	moneyBefore = regexp.MustCompile(`(?i)(?:\p{Sc}|\b` + currency + `) ?$`)
+	moneyAfter  = regexp.MustCompile(`(?i)^ ?(?:\p{Sc}|` + currency + `\b)`)
+	numbers     = regexp.MustCompile(`(?i)\b(?:ticket|invoice)s? (?:no\.? |number |id )?#?$`)
+)
+
+const (
+	currency = `(?:EUR|USD|GBP|INR|JPY|CHF|AUD|CAD|SGD|AED|euros?|dollars?|pounds?|rupees?)`
+	grouped  = `(?:[1-9]\d{0,2}(?:(?: \d{3})+(?:[.,]\d{1,2})?|(?:\.\d{3})+(?:,\d{1,2})?|(?:,\d{3})+(?:\.\d{1,2})?)|[1-9]\d?(?:,\d{2})+,\d{3}(?:\.\d{1,2})?)`
+
+	// A time with a dot is only taken for one on the quarter hour, as two
+	// digits, a dot and two more are part of many a phone number.
+	hour   = `(?:[01]?\d|2[0-3])`
+	clock  = hour + `:[0-5]\d`
+	dotted = hour + `\.(?:00|15|30|45)`
+	octet  = `(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)`
+
+	// The first two parts of a date are in either order, a day or a month.
+	year  = `(?:19|20)\d\d`
+	month = `(?:0?[1-9]|1[0-2])`
+	day   = `(?:0?[1-9]|[12]\d|3[01])`
+	date  = `(?:` + year + `(?:-` + day + `-|\.` + day + `\.|/` + day + `/)` + day + `|` +
+		day + `(?:-` + day + `-|\.` + day + `\.|/` + day + `/)` + year + `)`
+)
+
+// holdsPhone is whether a text has a phone number in it.
+func holdsPhone(text string) bool {
+	words := slices.DeleteFunc(plain(text), func(w string) bool {
+		return slices.ContainsFunc(named, func(r *regexp.Regexp) bool { return r.MatchString(w) })
+	})
+	text = increment.ReplaceAllString(strings.Join(words, " "), "$1$2")
+	for _, at := range digitRun.FindAllStringIndex(text, -1) {
+		run := text[at[0]:at[1]]
+		plus := strings.Index(run, "+")
+		if digitsIn(run) < 10 && (plus < 0 || digitsIn(run[plus:]) < 8) {
+			continue
+		}
+		if !notPhone(text[:at[0]], run, text[at[1]:]) {
+			return true
+		}
+	}
+	return false
+}
+
+// notPhone is whether a run of digits is, as a whole, a count, an amount beside
+// its currency, or a ticket's or an invoice's number. After a plus it is only so
+// many thousand more, as "+12,000,000" is.
+func notPhone(before, run, after string) bool {
+	number, more := strings.CutPrefix(run, "+")
+	if count.MatchString(number) || amount.MatchString(number) && (moneyBefore.MatchString(before) || moneyAfter.MatchString(after)) {
+		return !more || strings.HasSuffix(number, "000")
+	}
+	return !more && whole.MatchString(number) && numbers.MatchString(before)
+}
+
+// plain is a text's words, with one way to write a digit and a dash, and
+// without what shows as nothing or is an id.
+func plain(text string) []string {
+	text = strings.Map(func(r rune) rune {
+		switch {
+		case unicode.In(r, unicode.Cf, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point):
+			return -1
+		case unicode.Is(unicode.Pd, r), r == '\u2212':
+			return '-'
+		case r > unicode.MaxASCII && unicode.IsDigit(r):
+			return digitOf(r)
+		}
+		return r
+	}, norm.NFKC.String(text))
+	text = spaced.ReplaceAllString(strings.Join(strings.Fields(text), " "), "$1-$2")
+	return strings.Fields(id.ReplaceAllString(text, "$1"))
+}
+
+// digitOf is a digit of another script as ours: each script has its ten in a
+// row, from nought.
+func digitOf(r rune) rune {
+	value := rune(0)
+	for unicode.IsDigit(r - value - 1) {
+		value++
+	}
+	return '0' + value%10
+}
+
+func digitsIn(s string) (n int) {
+	for _, r := range s {
+		if unicode.IsDigit(r) {
+			n++
+		}
+	}
+	return n
+}
+
+// ScreenAbout is Screen for what is said of someone in a chat, which also
+// holds no way to reach them: nobody approves it, so this is not left to the
+// model alone.
+func ScreenAbout(text string, maxChars int, correction bool) error {
+	if err := Screen(text, LongestOf(About, maxChars), correction); err != nil {
+		return err
+	}
+	if names.HoldsEmail(text) {
+		return refuse(Invalid, "it holds an email address, and what is known of someone holds no way to reach them")
+	}
+	if holdsPhone(text) {
+		return refuse(Invalid, "it holds what looks like a phone number, and what is known of someone holds no way to reach them")
+	}
+	return nil
 }
 
 // Screen holds what a run asks to remember to the rules every memory meets,

@@ -65,6 +65,49 @@ func Run(t *testing.T, p gateway.Provider, f Fixtures) {
 	t.Run("survives junk", func(t *testing.T) { survivesJunk(t, p, f) })
 	t.Run("produces usable messages", func(t *testing.T) { produces(t, p, f) })
 	t.Run("names its attachments", func(t *testing.T) { attachments(t, p, f) })
+	if h, ok := p.(gateway.Handover); ok {
+		t.Run("hands over sensibly", func(t *testing.T) { Handover(t, h) })
+	}
+	if a, ok := p.(gateway.PresenceAsker); ok {
+		t.Run("knows an answer about a bot from junk", func(t *testing.T) { presence(t, a) })
+	}
+	if l, ok := p.(gateway.PeopleLister); ok {
+		t.Run("knows who is in a chat from junk", func(t *testing.T) { people(t, l) })
+	}
+}
+
+// Handover is what the gateway assumes of a provider's hand-over rule: a
+// refusal says why, since the tagging agent is told; which bot it is does not
+// decide it, since it is asked once for all of them; and a mention is never
+// empty, since it replaces the agent's own words. Run calls it for every
+// provider that hands over; an adapter with no webhook calls it itself.
+func Handover(t *testing.T, h gateway.Handover) {
+	t.Helper()
+	bots := []*gateway.HandoverBot{nil, {}, {Ref: "B1", Trigger: "@word"}, {Ref: "B1", Trigger: "@word", InChat: true}}
+	for _, kind := range []gateway.SessionKind{gateway.SessionDirect, gateway.SessionGroup, gateway.SessionThread} {
+		for _, bot := range bots {
+			if ok, why := h.CanHandTo(kind, bot); !ok && strings.TrimSpace(why) == "" {
+				t.Errorf("CanHandTo(%s, %+v) refused without saying why", kind, bot)
+			}
+		}
+		for _, in := range []bool{false, true} {
+			unknown, _ := h.CanHandTo(kind, &gateway.HandoverBot{InChat: in})
+			known, _ := h.CanHandTo(kind, &gateway.HandoverBot{Ref: "B1", Trigger: "@word", InChat: in})
+			if unknown != known {
+				t.Errorf("CanHandTo(%s) depends on which bot it is (in the chat: %t); it is asked once for all of them", kind, in)
+			}
+		}
+	}
+	for _, m := range []gateway.OutMention{
+		{Kind: gateway.MentionBot, Name: "Ledger"},
+		{Kind: gateway.MentionBot, Ref: "B1", Trigger: "@word", Name: "Ledger"},
+		{Kind: gateway.MentionPerson, Name: "Priya"},
+		{Kind: gateway.MentionPerson, Ref: "4915112345678", Name: "Priya"},
+	} {
+		if got := h.Mention(m); strings.TrimSpace(got) == "" {
+			t.Errorf("Mention(%+v) is empty; it replaces the agent's own @%s", m, m.Name)
+		}
+	}
 }
 
 func declares(t *testing.T, p gateway.Provider, f Fixtures) {
@@ -196,10 +239,9 @@ func refusesForgery(t *testing.T, p gateway.Provider, f Fixtures) {
 // survivesJunk runs Parse on bytes a stranger chose. It may return an error
 // for any of these, but it may not panic: a panic on the webhook path is a
 // request that takes the process with it, and the sender controls the input.
-func survivesJunk(t *testing.T, p gateway.Provider, f Fixtures) {
-	t.Helper()
-
-	for name, body := range map[string][]byte{
+// junk is bodies no platform sends.
+func junk() map[string][]byte {
+	return map[string][]byte{
 		"nil":              nil,
 		"empty":            {},
 		"not json":         []byte("not json at all"),
@@ -215,7 +257,62 @@ func survivesJunk(t *testing.T, p gateway.Provider, f Fixtures) {
 		"nul bytes":        {0, 0, 0, 0},
 		"invalid utf-8":    {'{', '"', 'a', '"', ':', '"', 0xff, 0xfe, '"', '}'},
 		"unicode overflow": []byte(`{"text":"\ud800"}`),
-	} {
+	}
+}
+
+// presence is what the gateway assumes of a provider that says whether a bot
+// is in a chat: junk is never an answer, and never a panic.
+func presence(t *testing.T, a gateway.PresenceAsker) {
+	t.Helper()
+	for name, body := range junk() {
+		t.Run(name, func(t *testing.T) {
+			defer func() {
+				if r := recover(); r != nil {
+					t.Fatalf("InChat panicked on %s input: %v", name, r)
+				}
+			}()
+			if in, err := a.InChat(body); err == nil {
+				t.Errorf("InChat took %s input for an answer: %v", name, in)
+			}
+		})
+	}
+}
+
+// people is what the gateway assumes of a provider that lists a chat's people:
+// junk is never a list, which would have everyone leave, nor a person, nor
+// what the chat is called, and never a panic.
+func people(t *testing.T, l gateway.PeopleLister) {
+	t.Helper()
+	who, asks := l.(gateway.PersonAsker)
+	called, names := l.(gateway.ChatNameAsker)
+	for name, body := range junk() {
+		t.Run(name, func(t *testing.T) {
+			defer func() {
+				if r := recover(); r != nil {
+					t.Fatalf("reading who is there panicked on %s input: %v", name, r)
+				}
+			}()
+			if got, _, err := l.People(body); err == nil {
+				t.Errorf("People took %s input for a list: %v", name, got)
+			}
+			if asks {
+				if got, err := who.Person(body); err == nil {
+					t.Errorf("Person took %s input for one: %+v", name, got)
+				}
+			}
+			if names {
+				if got, err := called.ChatName(body); err == nil {
+					t.Errorf("ChatName took %s input for a chat's name: %q", name, got)
+				}
+			}
+		})
+	}
+}
+
+func survivesJunk(t *testing.T, p gateway.Provider, f Fixtures) {
+	t.Helper()
+
+	for name, body := range junk() {
 		t.Run(name, func(t *testing.T) {
 			req := gateway.WebhookRequest{
 				Method: "POST",

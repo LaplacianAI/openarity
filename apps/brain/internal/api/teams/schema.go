@@ -23,8 +23,9 @@ type member struct {
 	Subject string    `json:"subject"`
 	Email   *string   `json:"email,omitempty"`
 	Role    string    `json:"role"`
-	// Name is a channel user's, who has no email; ChannelUser marks a sender
-	// let in as someone new, who never logs in.
+	// Name is the one they chose, else their sign-in's; a channel user's is the
+	// one they were let in by. ChannelUser marks a sender let in as someone
+	// new, who never logs in and has no email.
 	Name        *string `json:"name,omitempty"`
 	ChannelUser bool    `json:"channel_user"`
 }

@@ -5,30 +5,20 @@
  */
 
 import { useMutation } from "@tanstack/react-query";
-import { type ReactNode, useId, useState } from "react";
+import { useState } from "react";
 import { toast } from "sonner";
 import { updateChannel } from "@/api";
 import { useAgent } from "@/api/agents";
 import type { ListedChannel } from "@/api/types";
-import { AgentPicker, agentsBlockedNotice, useAgentsKnown } from "@/components/agent-picker";
+import { AgentField } from "@/components/agent-picker";
 import type { Picked } from "@/components/picker";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 
-/**
- * The agent, as a field of a form: its label, the search and what it means.
- * While the team's agents are read, a placeholder the picker's size; with
- * none, the way to make one; when they could not be read, the way to try
- * again.
- */
+/** The agent that answers a channel, as a field of a form. */
 export function ChannelAgentField({
-  teamId,
-  value,
-  onChange,
-  hint,
   label = "Answered by",
-  exclude,
-  unavailable,
+  ...field
 }: {
   teamId: string;
   value: Picked | null;
@@ -38,43 +28,12 @@ export function ChannelAgentField({
   exclude?: string[];
   unavailable?: Record<string, string>;
 }) {
-  const id = useId();
-  const known = useAgentsKnown(teamId);
-  const blocked = agentsBlockedNotice(
-    known,
-    "This team has no agent yet, and a channel needs one to answer it.",
-  );
-  let body: ReactNode;
-  if (blocked) {
-    body = (
-      <p className="rounded-md border border-dashed border-border-strong px-3 py-2 text-sm text-muted-foreground">
-        {blocked}
-      </p>
-    );
-  } else if (known.state === "loading") {
-    body = <Skeleton aria-hidden className="h-9 w-full" />;
-  } else {
-    body = (
-      <>
-        <AgentPicker
-          teamId={teamId}
-          value={value}
-          onChange={onChange}
-          exclude={exclude}
-          unavailable={unavailable}
-          field={{ id, labelId: `${id}-label` }}
-        />
-        <p className="text-xs text-muted-foreground">{hint}</p>
-      </>
-    );
-  }
   return (
-    <div className="space-y-1.5">
-      <span id={`${id}-label`} className="block text-sm font-medium">
-        {label}
-      </span>
-      {body}
-    </div>
+    <AgentField
+      {...field}
+      label={label}
+      none="This team has no agent yet, and a channel needs one to answer it."
+    />
   );
 }
 

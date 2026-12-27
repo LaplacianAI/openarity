@@ -191,6 +191,26 @@ func TestAMessageReadSecondGivesTheTreeASay(t *testing.T) {
 	}
 }
 
+// A yes to a request is a decision, noted with the run that asked. It read
+// nothing, so it has no more to say for it.
+func TestADecisionGivesTheTreeNoSay(t *testing.T) {
+	t.Parallel()
+	s := queryStore(t)
+	f := newStreamFixture(t, s)
+	r := createRun(t, s, f.runFixture)
+	running(t, s, r.ID)
+	saysOnRun(t, s, r.ID, "progress")
+	m := f.say(t, s, "yes 7K2F", false)
+	askOf(t, s, m, r.ID)
+	consume(t, s, r.ID, &m)
+	if err := s.MarkMessageAnswer(t.Context(), m); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.CountSaidInTree(t.Context(), r.ID); err != nil || n != 1 {
+		t.Errorf("CountSaidInTree = %d, %v; want the 1 said", n, err)
+	}
+}
+
 // first_only takes the oldest message that asks the run's agent, and up_to
 // leaves out what came after it, among messages that ask by row.
 func TestFirstOnlyAndUpToReadTheAgentsOwnAsks(t *testing.T) {

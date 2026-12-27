@@ -28,7 +28,7 @@ const twoPending = `{
 
 const oneApproved = `{
   "items": [
-    {"sender_ref":"U01ABC","user_id":"` + userID + `","created_at":"2026-08-22T12:00:00Z"}
+    {"sender_ref":"U01ABC","name":"نیم\u200cرخ","user_id":"` + userID + `","created_at":"2026-08-22T12:00:00Z"}
   ]
 }`
 
@@ -71,6 +71,29 @@ func TestSendersPendingShowsHowOftenTheyHaveBeenSeen(t *testing.T) {
 	}
 	if !strings.Contains(out, "3") {
 		t.Errorf("seen_count is not shown:\n%s", out)
+	}
+}
+
+// A stranger's name is always in quotes, with the joiners it is written with
+// and nothing else that shows as nothing.
+func TestAPendingNameIsQuotedAsItIsWritten(t *testing.T) {
+	for name, want := range map[string]string{
+		`Asha Menon`:  `"Asha Menon"`,
+		`نیم\u200cرخ`: "\"نیم\u200cرخ\"",
+		`Ash\u200ca`:  `"Ash\u200ca"`,
+		`a\" 9 \"b`:   `"a\" 9 \"b"`,
+		`a\\b`:        `"a\\b"`,
+		`a\u001b[2J`:  `"a\x1b[2J"`,
+	} {
+		routes := senderRoutes()
+		routes["GET /teams/{id}/channels/{channelID}/senders/pending"] = clitest.Reply{Status: http.StatusOK, Body: `{"items":[
+		  {"sender_ref":"U01ABC","sender_name":"` + name + `","seen_count":3,
+		   "first_seen":"2026-08-20T09:15:00Z","last_seen":"2026-08-22T11:02:00Z"}]}`}
+		clitest.Routes(t, routes)
+		out, err := clitest.Execute(t, commands, "channels", "senders", "pending", "platform", "support")
+		if err != nil || !strings.Contains(out, " "+want+" ") {
+			t.Errorf("%s: %v, want %s in:\n%s", name, err, want, out)
+		}
 	}
 }
 
@@ -125,7 +148,7 @@ func TestSendersListRendersATable(t *testing.T) {
 	if err != nil {
 		t.Fatalf("senders list: %v\n%s", err, out)
 	}
-	for _, want := range []string{"U01ABC", userID} {
+	for _, want := range []string{"U01ABC", "نیم\u200cرخ", userID} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the table is missing %q:\n%s", want, out)
 		}

@@ -89,6 +89,10 @@ func (h *handler) toDashboard(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) serve(w http.ResponseWriter, r *http.Request) {
+	// No page may show these inside it: under a picture of something else, a
+	// person would press what they cannot see, such as Link this Mac.
+	w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
+
 	if !h.built {
 		h.notBuilt(w)
 		return

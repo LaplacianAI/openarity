@@ -81,6 +81,19 @@ describe("moving focus", () => {
     expect(section).not.toHaveAttribute(LANDING);
   });
 
+  it("stays marked while the window is left, and goes on holding focus", () => {
+    document.body.innerHTML = `<section aria-label="Bots"><p>rows</p></section><button>x</button>`;
+    const section = document.querySelector("section") as HTMLElement;
+    moveFocusTo(section);
+    // Leaving the window blurs the element, which is still the page's active one.
+    fireEvent.blur(section);
+    expect(section).toHaveAttribute("tabindex", "-1");
+    expect(section).toHaveFocus();
+    (document.querySelector("button") as HTMLElement).focus();
+    expect(section).not.toHaveAttribute("tabindex");
+    expect(section).not.toHaveAttribute(LANDING);
+  });
+
   // It can't take focus: nothing is left marked on it.
   it("leaves nothing on a part that can't take focus", () => {
     document.body.innerHTML = "";

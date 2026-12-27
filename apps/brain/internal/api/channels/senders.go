@@ -17,6 +17,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/auth"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/authz"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/names"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 )
@@ -201,7 +202,12 @@ func (h *handler) listSenders(w http.ResponseWriter, r *http.Request) {
 		},
 		func(row db.ListChannelSendersRow) channelSender {
 			cs := row.ChannelSender
+			var email, subject *string
+			if !row.ChannelUser {
+				email, subject = row.UserEmail, &row.UserSubject
+			}
 			return channelSender{
+				Email: email, Subject: subject,
 				SenderRef:   cs.SenderRef,
 				UserID:      cs.UserID,
 				CreatedAt:   cs.CreatedAt,
@@ -225,6 +231,12 @@ func (h *handler) approve(w http.ResponseWriter, r *http.Request) {
 
 	channel, ok := h.channelInTeam(w, r)
 	if !ok {
+		return
+	}
+	if db.ReadLive(channel.Provider) {
+		// Who writes there is someone of the team, known by their sign-in or
+		// by their device's key.
+		http.Error(w, "nobody writes to this channel from outside, so there is no sender to let in", http.StatusConflict)
 		return
 	}
 
@@ -270,15 +282,29 @@ func (h *handler) approve(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	// A move may carry the holder's own conversations to the new user: the
-	// store asks, in the transaction and only then, whether the caller may
-	// read every conversation in the team.
+	// An account is let in as the caller on the caller's word alone, and what
+	// agents know of it, now or later, is then theirs to read and delete
+	// (/me/memories): so only for one who may read it anyway. One already
+	// theirs is let in again as it is.
 	mayReadAll := func(ctx context.Context) (bool, error) {
 		return h.authz.Can(ctx, u, api.ReadEveryConversation, authz.Resource{TeamID: channel.TeamID})
 	}
+	if req.UserID == u.ID && (holder == nil || *holder != u.ID) {
+		may, err := mayReadAll(r.Context())
+		if err != nil {
+			api.Fail(w, h.logger, u, "failed to check the caller's permissions", err)
+			return
+		}
+		if !may {
+			http.Error(w, errOwnWord, http.StatusForbidden)
+			return
+		}
+	}
 
 	// The write names the holder that was checked, so a binding moved since
-	// is refused rather than taken from somebody nobody checked.
+	// is refused rather than taken from somebody nobody checked. A move may
+	// carry the holder's own conversations to the new user: the store asks
+	// mayReadAll in the transaction, and only then.
 	approved, err := h.store.BindSender(r.Context(), db.ApproveSenderParams{
 		ChannelID: channel.ID, SenderRef: ref, UserID: req.UserID, ExpectedHolder: holder,
 	}, mayReadAll)
@@ -375,7 +401,7 @@ func (h *handler) approveNew(w http.ResponseWriter, r *http.Request, u *auth.Use
 func (h *handler) newSenderName(
 	w http.ResponseWriter, r *http.Request, u *auth.User, channel db.Channel, ref, asked string,
 ) (string, bool) {
-	if name := gateway.CleanName(asked); name != "" {
+	if name := names.CleanName(asked); name != "" {
 		return name, true
 	}
 	waiting, err := h.store.FindPendingSenderName(r.Context(), db.FindPendingSenderNameParams{ChannelID: channel.ID, SenderRef: ref})
@@ -383,10 +409,10 @@ func (h *handler) newSenderName(
 		api.Fail(w, h.logger, u, "failed to read the waiting sender's name", err)
 		return "", false
 	}
-	if name := gateway.CleanName(waiting); name != "" {
+	if name := names.CleanName(waiting); name != "" {
 		return name, true
 	}
-	return gateway.CleanName(ref), true
+	return names.CleanName(ref), true
 }
 
 func first(values ...*string) string {
@@ -435,6 +461,9 @@ func (h *handler) grants(ctx context.Context, u *auth.User, team uuid.UUID, role
 }
 
 const errMoreAccess = "you may not let someone speak as a user with more access than yours"
+
+const errOwnWord = "letting an account in as yourself shows you what agents know of it; ask someone who may read " +
+	"every conversation in the team (session:read_all), such as an admin, to do it"
 
 // refusal is how to answer a move the store refused: one that would carry
 // someone's own conversations to a user the caller could not read them for,

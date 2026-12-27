@@ -47,7 +47,7 @@ oa runs start platform triage 'Sort the issues opened today.' --follow
 | `token_budget`  | What one run may spend, input and output together, a token the provider read from its cache counting as a tenth of one. With a tenth left the run compacts its context; when one more call would not fit it is asked to answer with what it has. Past it the run fails, naming the budget, and keeps its latest summary as its output. A run's page and `oa runs get` show what it spent of it, counted this way, so it reads less than the run's tokens whenever the cache was read |
 | `output_schema` | A JSON Schema the answer has to fit; `parser: true` has a second model fit it — see [Structured output](../agent-sdk/structured-output.md) |
 | `steer_continuations` | How many times a run may carry on for a message that arrived as it finished |
-| `delegation`    | Whom it may hand work to: `none`, any agent in the `team`, or the `listed` `delegates` |
+| `delegation`    | Whom it may delegate to: `none`, any agent in the `team`, or the `listed` `delegates` |
 | `web`           | Gives it `web_search` and `web_fetch` — see [Web tools](web.md)  |
 | `browser`       | Lets it drive the team's browser — see [A browser](web.md#a-browser) |
 | `workspace`     | Gives it `Bash`, `Read`, `Write`, `Edit`, `Glob` and `Grep` in a sandbox room of the conversation's — see [Workspaces](workspaces.md) |

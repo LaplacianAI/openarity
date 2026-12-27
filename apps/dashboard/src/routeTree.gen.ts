@@ -20,6 +20,7 @@ import { Route as UiCallbackRouteImport } from './routes/ui.callback'
 import { Route as UiComposeRouteImport } from './routes/ui.compose'
 import { Route as UiGraphRouteImport } from './routes/ui.graph'
 import { Route as UiImprovementsRouteImport } from './routes/ui.improvements'
+import { Route as UiLinkRouteImport } from './routes/ui.link'
 import { Route as UiPeopleRouteImport } from './routes/ui.people'
 import { Route as UiRequestsRouteImport } from './routes/ui.requests'
 import { Route as UiAgentsIndexRouteImport } from './routes/ui.agents.index'
@@ -100,6 +101,11 @@ const UiGraphRoute = UiGraphRouteImport.update({
 const UiImprovementsRoute = UiImprovementsRouteImport.update({
   id: '/improvements',
   path: '/improvements',
+  getParentRoute: () => UiRoute,
+} as any)
+const UiLinkRoute = UiLinkRouteImport.update({
+  id: '/link',
+  path: '/link',
   getParentRoute: () => UiRoute,
 } as any)
 const UiPeopleRoute = UiPeopleRouteImport.update({
@@ -245,6 +251,7 @@ export interface FileRoutesByFullPath {
   '/ui/compose': typeof UiComposeRoute
   '/ui/graph': typeof UiGraphRoute
   '/ui/improvements': typeof UiImprovementsRoute
+  '/ui/link': typeof UiLinkRoute
   '/ui/people': typeof UiPeopleRoute
   '/ui/requests': typeof UiRequestsRoute
   '/ui/': typeof UiIndexRoute
@@ -283,6 +290,7 @@ export interface FileRoutesByTo {
   '/ui/compose': typeof UiComposeRoute
   '/ui/graph': typeof UiGraphRoute
   '/ui/improvements': typeof UiImprovementsRoute
+  '/ui/link': typeof UiLinkRoute
   '/ui/people': typeof UiPeopleRoute
   '/ui/requests': typeof UiRequestsRoute
   '/ui': typeof UiIndexRoute
@@ -323,6 +331,7 @@ export interface FileRoutesById {
   '/ui/compose': typeof UiComposeRoute
   '/ui/graph': typeof UiGraphRoute
   '/ui/improvements': typeof UiImprovementsRoute
+  '/ui/link': typeof UiLinkRoute
   '/ui/people': typeof UiPeopleRoute
   '/ui/requests': typeof UiRequestsRoute
   '/ui/': typeof UiIndexRoute
@@ -364,6 +373,7 @@ export interface FileRouteTypes {
     | '/ui/compose'
     | '/ui/graph'
     | '/ui/improvements'
+    | '/ui/link'
     | '/ui/people'
     | '/ui/requests'
     | '/ui/'
@@ -402,6 +412,7 @@ export interface FileRouteTypes {
     | '/ui/compose'
     | '/ui/graph'
     | '/ui/improvements'
+    | '/ui/link'
     | '/ui/people'
     | '/ui/requests'
     | '/ui'
@@ -441,6 +452,7 @@ export interface FileRouteTypes {
     | '/ui/compose'
     | '/ui/graph'
     | '/ui/improvements'
+    | '/ui/link'
     | '/ui/people'
     | '/ui/requests'
     | '/ui/'
@@ -552,6 +564,13 @@ declare module '@tanstack/react-router' {
       path: '/improvements'
       fullPath: '/ui/improvements'
       preLoaderRoute: typeof UiImprovementsRouteImport
+      parentRoute: typeof UiRoute
+    }
+    '/ui/link': {
+      id: '/ui/link'
+      path: '/link'
+      fullPath: '/ui/link'
+      preLoaderRoute: typeof UiLinkRouteImport
       parentRoute: typeof UiRoute
     }
     '/ui/people': {
@@ -748,6 +767,7 @@ interface UiRouteChildren {
   UiComposeRoute: typeof UiComposeRoute
   UiGraphRoute: typeof UiGraphRoute
   UiImprovementsRoute: typeof UiImprovementsRoute
+  UiLinkRoute: typeof UiLinkRoute
   UiPeopleRoute: typeof UiPeopleRoute
   UiRequestsRoute: typeof UiRequestsRoute
   UiIndexRoute: typeof UiIndexRoute
@@ -786,6 +806,7 @@ const UiRouteChildren: UiRouteChildren = {
   UiComposeRoute: UiComposeRoute,
   UiGraphRoute: UiGraphRoute,
   UiImprovementsRoute: UiImprovementsRoute,
+  UiLinkRoute: UiLinkRoute,
   UiPeopleRoute: UiPeopleRoute,
   UiRequestsRoute: UiRequestsRoute,
   UiIndexRoute: UiIndexRoute,

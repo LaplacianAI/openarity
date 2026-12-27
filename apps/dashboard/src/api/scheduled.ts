@@ -31,18 +31,28 @@ export const triggerKeys = {
   news: (teamId: Team) => ["scheduled-news", teamId] as const,
   /** The next times a rule says, as typed. */
   preview: (teamId: Team, rule: string) => ["schedule-preview", teamId, rule] as const,
-  /** Where one may answer, for a search. */
-  places: (teamId: Team, q: string) => ["schedule-targets", teamId, q] as const,
+  /** Where one may answer, for its agent and a search. */
+  places: (teamId: Team, agentId: string | null, q: string) =>
+    ["schedule-targets", teamId, agentId, q] as const,
+  /** Whether an agent can answer in a place already picked. */
+  place: (teamId: Team, agentId: string | null, place: string) =>
+    ["schedule-targets", teamId, agentId, "picked", place] as const,
   settings: (teamId: Team) => ["schedule-settings", teamId] as const,
 };
 
-export function useScheduledNews(teamId: string | null, every = 60_000, background = false) {
+export function useScheduledNews(
+  teamId: string | null,
+  every = 60_000,
+  background = false,
+  /** 0 reads it again for this reader, whatever another holds. */
+  staleTime = Math.min(every, 30_000),
+) {
   const perms = usePermissions(teamId);
   return useQuery({
     queryKey: triggerKeys.news(teamId),
     queryFn: ({ signal }) => getScheduledNews(teamId as string, signal),
     enabled: Boolean(teamId) && !perms.isPending && perms.can(READ_SCHEDULES),
-    staleTime: Math.min(every, 30_000),
+    staleTime,
     refetchInterval: every,
     refetchIntervalInBackground: background,
   });

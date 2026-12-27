@@ -195,15 +195,15 @@ func (q *Queries) CountWatcherRun(ctx context.Context, arg CountWatcherRunParams
 const createWatcher = `-- name: CreateWatcher :one
 
 INSERT INTO watchers (
-    id, team_id, created_by, agent_id, hub, name, objective, source, target_id, selector, hook_id,
+    id, team_id, created_by, agent_id, name, objective, source, target_id, selector, hook_id,
     every_seconds, cooldown_seconds, status, next_check_at, proposed_run, proposed_in, proposed_at, yes_code, target, target_label
 ) VALUES (
-    $1, $2, $3::uuid, $4, $5,
-    $6, $7, $8, $9, $10,
-    $11, $12, $13, $14,
-    $15, $16, $17,
-    CASE WHEN $17::uuid IS NULL THEN NULL ELSE now() END, $18,
-    $19, $20
+    $1, $2, $3::uuid, $4::uuid,
+    $5, $6, $7, $8, $9,
+    $10, $11, $12, $13,
+    $14, $15, $16,
+    CASE WHEN $16::uuid IS NULL THEN NULL ELSE now() END, $17,
+    $18, $19
 )
 RETURNING id, team_id, created_by, agent_id, hub, name, objective, source, target_id, selector, hook_id, every_seconds, cooldown_seconds, state, status, paused_reason, deleted_at, next_check_at, last_run_at, consecutive_failures, proposed_run, proposed_in, created_at, updated_at, target, target_label, proposed_at, pending, pending_run, pending_in, pending_at, yes_code
 `
@@ -212,8 +212,7 @@ type CreateWatcherParams struct {
 	ID              uuid.UUID
 	TeamID          uuid.UUID
 	CreatedBy       uuid.UUID
-	AgentID         *uuid.UUID
-	Hub             bool
+	AgentID         uuid.UUID
 	Name            string
 	Objective       string
 	Source          string
@@ -239,7 +238,6 @@ func (q *Queries) CreateWatcher(ctx context.Context, arg CreateWatcherParams) (W
 		arg.TeamID,
 		arg.CreatedBy,
 		arg.AgentID,
-		arg.Hub,
 		arg.Name,
 		arg.Objective,
 		arg.Source,
@@ -436,11 +434,18 @@ func (q *Queries) GetWatchTarget(ctx context.Context, id uuid.UUID) (WatchTarget
 }
 
 const getWatcherView = `-- name: GetWatcherView :one
-SELECT w.id, w.team_id, w.created_by, w.agent_id, w.hub, w.name, w.objective, w.source, w.target_id, w.selector, w.hook_id, w.every_seconds, w.cooldown_seconds, w.state, w.status, w.paused_reason, w.deleted_at, w.next_check_at, w.last_run_at, w.consecutive_failures, w.proposed_run, w.proposed_in, w.created_at, w.updated_at, w.target, w.target_label, w.proposed_at, w.pending, w.pending_run, w.pending_in, w.pending_at, w.yes_code, ss.id AS session_id, ss.channel_id AS session_channel_id,
+SELECT w.id, w.team_id, w.created_by, w.agent_id, w.hub, w.name, w.objective, w.source, w.target_id, w.selector, w.hook_id, w.every_seconds, w.cooldown_seconds, w.state, w.status, w.paused_reason, w.deleted_at, w.next_check_at, w.last_run_at, w.consecutive_failures, w.proposed_run, w.proposed_in, w.created_at, w.updated_at, w.target, w.target_label, w.proposed_at, w.pending, w.pending_run, w.pending_in, w.pending_at, w.yes_code, coalesce((SELECT a.name FROM agents a WHERE a.id = w.agent_id), '')::text AS agent_name,
+       coalesce(trigger_chat(ss.id, w.target), ss.id)::uuid AS session_id,
+       ss.channel_id AS session_channel_id,
+       -- Its own conversation, while it holds runs from before its runs moved
+       -- to the chat it answers in.
+       es.id AS earlier_session_id,
        coalesce(t.url, '')::text AS url,
        coalesce(lc.outcome, '')::text AS last_outcome, lc.checked_at AS last_checked_at
 FROM watchers w
 JOIN sessions ss ON ss.watcher_id = w.id
+LEFT JOIN sessions es ON es.id = ss.id AND trigger_chat(ss.id, w.target) IS NOT NULL
+                     AND EXISTS (SELECT 1 FROM runs er WHERE er.session_id = ss.id)
 LEFT JOIN watch_targets t ON t.id = w.target_id
 LEFT JOIN watcher_checks lc ON lc.id = (
     SELECT c.id FROM watcher_checks c WHERE c.watcher_id = w.id ORDER BY c.checked_at DESC, c.id DESC LIMIT 1)
@@ -454,8 +459,10 @@ type GetWatcherViewParams struct {
 
 type GetWatcherViewRow struct {
 	Watcher          Watcher
+	AgentName        string
 	SessionID        uuid.UUID
 	SessionChannelID *uuid.UUID
+	EarlierSessionID *uuid.UUID
 	Url              string
 	LastOutcome      string
 	LastCheckedAt    *time.Time
@@ -499,8 +506,10 @@ func (q *Queries) GetWatcherView(ctx context.Context, arg GetWatcherViewParams) 
 		&i.Watcher.PendingIn,
 		&i.Watcher.PendingAt,
 		&i.Watcher.YesCode,
+		&i.AgentName,
 		&i.SessionID,
 		&i.SessionChannelID,
+		&i.EarlierSessionID,
 		&i.Url,
 		&i.LastOutcome,
 		&i.LastCheckedAt,
@@ -706,7 +715,7 @@ func (q *Queries) ListWatcherChecks(ctx context.Context, arg ListWatcherChecksPa
 }
 
 const listWatcherNews = `-- name: ListWatcherNews :many
-SELECT c.watcher_id, w.name, ss.id AS session_id, c.checked_at, c.outcome, c.run_id
+SELECT c.watcher_id, w.name, coalesce(trigger_chat(ss.id, w.target), ss.id)::uuid AS session_id, c.checked_at, c.outcome, c.run_id
 FROM watcher_checks c
 JOIN watchers w ON w.id = c.watcher_id
 JOIN sessions ss ON ss.watcher_id = w.id
@@ -765,11 +774,18 @@ func (q *Queries) ListWatcherNews(ctx context.Context, arg ListWatcherNewsParams
 }
 
 const listWatcherViews = `-- name: ListWatcherViews :many
-SELECT w.id, w.team_id, w.created_by, w.agent_id, w.hub, w.name, w.objective, w.source, w.target_id, w.selector, w.hook_id, w.every_seconds, w.cooldown_seconds, w.state, w.status, w.paused_reason, w.deleted_at, w.next_check_at, w.last_run_at, w.consecutive_failures, w.proposed_run, w.proposed_in, w.created_at, w.updated_at, w.target, w.target_label, w.proposed_at, w.pending, w.pending_run, w.pending_in, w.pending_at, w.yes_code, ss.id AS session_id, ss.channel_id AS session_channel_id,
+SELECT w.id, w.team_id, w.created_by, w.agent_id, w.hub, w.name, w.objective, w.source, w.target_id, w.selector, w.hook_id, w.every_seconds, w.cooldown_seconds, w.state, w.status, w.paused_reason, w.deleted_at, w.next_check_at, w.last_run_at, w.consecutive_failures, w.proposed_run, w.proposed_in, w.created_at, w.updated_at, w.target, w.target_label, w.proposed_at, w.pending, w.pending_run, w.pending_in, w.pending_at, w.yes_code, coalesce((SELECT a.name FROM agents a WHERE a.id = w.agent_id), '')::text AS agent_name,
+       coalesce(trigger_chat(ss.id, w.target), ss.id)::uuid AS session_id,
+       ss.channel_id AS session_channel_id,
+       -- Its own conversation, while it holds runs from before its runs moved
+       -- to the chat it answers in.
+       es.id AS earlier_session_id,
        coalesce(t.url, '')::text AS url,
        coalesce(lc.outcome, '')::text AS last_outcome, lc.checked_at AS last_checked_at
 FROM watchers w
 JOIN sessions ss ON ss.watcher_id = w.id
+LEFT JOIN sessions es ON es.id = ss.id AND trigger_chat(ss.id, w.target) IS NOT NULL
+                     AND EXISTS (SELECT 1 FROM runs er WHERE er.session_id = ss.id)
 LEFT JOIN watch_targets t ON t.id = w.target_id
 LEFT JOIN watcher_checks lc ON lc.id = (
     SELECT c.id FROM watcher_checks c WHERE c.watcher_id = w.id ORDER BY c.checked_at DESC, c.id DESC LIMIT 1)
@@ -795,8 +811,10 @@ type ListWatcherViewsParams struct {
 
 type ListWatcherViewsRow struct {
 	Watcher          Watcher
+	AgentName        string
 	SessionID        uuid.UUID
 	SessionChannelID *uuid.UUID
+	EarlierSessionID *uuid.UUID
 	Url              string
 	LastOutcome      string
 	LastCheckedAt    *time.Time
@@ -855,8 +873,10 @@ func (q *Queries) ListWatcherViews(ctx context.Context, arg ListWatcherViewsPara
 			&i.Watcher.PendingIn,
 			&i.Watcher.PendingAt,
 			&i.Watcher.YesCode,
+			&i.AgentName,
 			&i.SessionID,
 			&i.SessionChannelID,
+			&i.EarlierSessionID,
 			&i.Url,
 			&i.LastOutcome,
 			&i.LastCheckedAt,
@@ -1083,37 +1103,35 @@ const saveWatcher = `-- name: SaveWatcher :one
 UPDATE watchers SET
     created_by       = $1,
     agent_id         = $2,
-    hub              = $3,
-    name             = $4,
-    objective        = $5,
-    target_id        = $6,
-    selector         = $7,
-    every_seconds    = $8,
-    cooldown_seconds = $9,
-    state            = $10,
-    status           = $11,
-    paused_reason    = $12,
-    deleted_at       = $13,
-    next_check_at    = $14,
-    last_run_at      = $15,
-    consecutive_failures = $16,
-    proposed_run  = $17,
-    proposed_in   = $18,
-    proposed_at   = $19,
-    pending       = $20,
-    pending_run   = $21,
-    pending_in    = $22,
-    pending_at    = $23,
-    yes_code      = $24,
+    name             = $3,
+    objective        = $4,
+    target_id        = $5,
+    selector         = $6,
+    every_seconds    = $7,
+    cooldown_seconds = $8,
+    state            = $9,
+    status           = $10,
+    paused_reason    = $11,
+    deleted_at       = $12,
+    next_check_at    = $13,
+    last_run_at      = $14,
+    consecutive_failures = $15,
+    proposed_run  = $16,
+    proposed_in   = $17,
+    proposed_at   = $18,
+    pending       = $19,
+    pending_run   = $20,
+    pending_in    = $21,
+    pending_at    = $22,
+    yes_code      = $23,
     updated_at       = now()
-WHERE id = $25
+WHERE id = $24
 RETURNING id, team_id, created_by, agent_id, hub, name, objective, source, target_id, selector, hook_id, every_seconds, cooldown_seconds, state, status, paused_reason, deleted_at, next_check_at, last_run_at, consecutive_failures, proposed_run, proposed_in, created_at, updated_at, target, target_label, proposed_at, pending, pending_run, pending_in, pending_at, yes_code
 `
 
 type SaveWatcherParams struct {
 	CreatedBy           *uuid.UUID
 	AgentID             *uuid.UUID
-	Hub                 bool
 	Name                string
 	Objective           string
 	TargetID            *uuid.UUID
@@ -1144,7 +1162,6 @@ func (q *Queries) SaveWatcher(ctx context.Context, arg SaveWatcherParams) (Watch
 	row := q.db.QueryRow(ctx, saveWatcher,
 		arg.CreatedBy,
 		arg.AgentID,
-		arg.Hub,
 		arg.Name,
 		arg.Objective,
 		arg.TargetID,

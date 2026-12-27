@@ -132,6 +132,9 @@ func TestTheColumnDefaultsAreTheSpecsDefaults(t *testing.T) {
 		t.Fatalf("GetTeamSettings: %v", err)
 	}
 
+	if !got.Handovers || got.MaxHandovers != db.DefaultMaxHandovers {
+		t.Errorf("hand-over defaults = %v, %d; want on, %d, as a first save gives", got.Handovers, got.MaxHandovers, db.DefaultMaxHandovers)
+	}
 	if got.CompactionTokensMin != 50_000 || got.CompactionTokensMax != 60_000 {
 		t.Errorf("token defaults = %d to %d, want 50,000 to 60,000, the spec's",
 			got.CompactionTokensMin, got.CompactionTokensMax)
@@ -767,5 +770,27 @@ func TestASaveThatPairsBadlyIsRefusedOrLite(t *testing.T) {
 				t.Fatalf("with no row: saved %q %v, want lite and no reference", got.SandboxRoomImage, got.SandboxOwnImage)
 			}
 		})
+	}
+}
+
+// A first save that leaves the hand-over limit out takes the default, which
+// the range check holds a row to: the query's literal is the Go constant.
+func TestAFirstSaveTakesTheDefaultHandoverLimit(t *testing.T) {
+	t.Parallel()
+
+	s := queryStore(t)
+	team := bareTeam(t, s, "handover-default")
+	got := mustUpsertSettings(t, s, settings(team))
+	if !got.Handovers || got.MaxHandovers != db.DefaultMaxHandovers {
+		t.Errorf("a first save's hand-overs = %v, %d; want on, %d", got.Handovers, got.MaxHandovers, db.DefaultMaxHandovers)
+	}
+	eight := int32(8)
+	p := settings(team)
+	p.MaxHandovers = &eight
+	if got = mustUpsertSettings(t, s, p); got.MaxHandovers != 8 {
+		t.Errorf("a save of 8 kept %d", got.MaxHandovers)
+	}
+	if got = mustUpsertSettings(t, s, settings(team)); got.MaxHandovers != 8 {
+		t.Errorf("a save that left it out made it %d, want 8 kept", got.MaxHandovers)
 	}
 }

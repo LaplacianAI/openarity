@@ -4,18 +4,19 @@
  * answers is the place picker's.
  */
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { useId, useMemo } from "react";
+import { type RefObject, useEffect, useId, useMemo, useRef } from "react";
 
 import { previewSchedule } from "@/api";
 import { triggerKeys } from "@/api/scheduled";
 import type { ScheduleWhen } from "@/api/types";
-import { AgentPicker } from "@/components/agent-picker";
+import { AgentField, useAgentsKnown } from "@/components/agent-picker";
 import { Choice, Segments } from "@/components/choices";
 import { Field } from "@/components/registry-bits";
 import { Input } from "@/components/ui/input";
 import {
   type AgentPick,
   type Unit as LengthUnit,
+  NEEDS_AGENT,
   type ScheduleDraft,
   whenOf,
 } from "@/lib/schedule-draft";
@@ -245,42 +246,63 @@ export function ZoneField({
   );
 }
 
-/** Who runs a schedule: the hub unless one agent is picked. */
+/** The agent field of a form, held by the page that sends it. */
+export type AgentFieldRef = RefObject<HTMLButtonElement | null>;
+
+/** Puts the reader on the agent field, clear of the bar the save is on. */
+export function focusAgentField(field: AgentFieldRef) {
+  field.current?.focus({ preventScroll: true });
+  field.current?.scrollIntoView?.({ block: "center" });
+}
+
+/**
+ * The agent that runs a schedule or a watcher. None is chosen for the reader,
+ * as a wrong one could run unnoticed for weeks, but for a team's only agent.
+ */
 export function ScheduleAgentField({
   teamId,
+  noun,
   value,
   onChange,
+  fieldRef,
+  missing = false,
+  first = false,
 }: {
   teamId: string;
+  noun: "schedule" | "watcher";
   value: AgentPick;
   onChange: (next: AgentPick) => void;
+  fieldRef: AgentFieldRef;
+  /** The form was sent without one. */
+  missing?: boolean;
+  /** It is why the form is open: the focus starts on it. */
+  first?: boolean;
 }) {
-  const id = useId();
+  const known = useAgentsKnown(teamId);
+  const only = known.state === "some" ? known.only : null;
+  const offered = useRef(false);
+  useEffect(() => {
+    if (!only || offered.current) return;
+    offered.current = true;
+    if (!value) onChange(only);
+  }, [only, value, onChange]);
+
+  const ready = known.state === "some";
+  useEffect(() => {
+    if (first && ready) focusAgentField(fieldRef);
+  }, [first, ready, fieldRef]);
+
   return (
-    <div className="space-y-1.5">
-      <span id={`${id}-label`} className="text-sm font-medium">
-        Agent
-      </span>
-      <AgentPicker
-        teamId={teamId}
-        value={value}
-        onChange={onChange}
-        field={{ id: `${id}-field`, labelId: `${id}-label` }}
-        placeholder="The hub"
-        label="Agent"
-      />
-      <p className="text-xs text-muted-foreground">
-        The hub runs it, and hands work on, unless you pick one agent.{" "}
-        {value ? (
-          <button
-            type="button"
-            className="font-medium text-foreground underline underline-offset-4"
-            onClick={() => onChange(null)}
-          >
-            Use the hub
-          </button>
-        ) : null}
-      </p>
-    </div>
+    <AgentField
+      fieldRef={fieldRef}
+      teamId={teamId}
+      value={value}
+      onChange={onChange}
+      label="Agent"
+      searchLabel="Agent"
+      hint="It runs as you, with this agent's tools, and answers as its bot."
+      none={`A ${noun} needs an agent to run it.`}
+      problem={missing && !value ? NEEDS_AGENT : null}
+    />
   );
 }

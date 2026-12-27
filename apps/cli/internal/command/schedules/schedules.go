@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
@@ -104,7 +105,7 @@ func newListCmd(opts *cli.Options) *cobra.Command {
 					if s.WaitingChange != nil {
 						where += opts.Styles.Muted.Render(" · waits: " + cli.Safe(s.WaitingChange.Says))
 					}
-					table.Row(opts.Styles.Value.Render(cli.Safe(s.Name)), cli.Safe(string(s.Status)),
+					table.Row(opts.Styles.Value.Render(cli.Safe(s.Name)), trigger.StatusSays(opts, string(s.Status), s.AgentID),
 						whenSays(s.When, s.Timezone), nextSays(s), last, where)
 				},
 			})
@@ -137,7 +138,7 @@ func newGetCmd(opts *cli.Options) *cobra.Command {
 			if err != nil {
 				return cli.Needs(err, readPermission)
 			}
-			return printSchedule(opts, s, "")
+			return printSchedule(opts, args[0], s, "")
 		},
 	}
 }
@@ -148,14 +149,14 @@ func newCreateCmd(opts *cli.Options) *cobra.Command {
 		objective trigger.ObjectiveFlags
 		when      trigger.WhenFlags
 		zone      string
-		agent     trigger.AgentFlags
+		agent     trigger.AgentFlag
 		target    string
 	)
 	cmd := &cobra.Command{
 		Use:   "create <team>",
 		Short: "Make a schedule; it prints its next three times",
 		Example: "  oa schedules create acme --name standup --objective-file brief.md \\\n" +
-			"    --cron '0 9 * * 1-5' --tz Asia/Kolkata --target channel:slack:C0123ABCD",
+			"    --cron '0 9 * * 1-5' --tz Asia/Kolkata --agent scout --target channel:slack:C0123ABCD",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			text, ok, err := objective.Read(cmd)
@@ -174,6 +175,9 @@ func newCreateCmd(opts *cli.Options) *cobra.Command {
 			if err := when.Check(); err != nil {
 				return err
 			}
+			if err := agent.Needed(args[0]); err != nil {
+				return err
+			}
 			api, err := opts.API(cmd.Context())
 			if err != nil {
 				return err
@@ -186,12 +190,13 @@ func newCreateCmd(opts *cli.Options) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			body := client.CreateScheduleRequest{Name: strings.TrimSpace(name), Objective: text, When: *w}
+			runs, err := cli.ResolveAgent(cmd.Context(), api, team, agent.Agent)
+			if err != nil {
+				return err
+			}
+			body := client.CreateScheduleRequest{Name: strings.TrimSpace(name), Objective: text, When: *w, AgentID: runs}
 			if zone != "" {
 				body.Timezone = &zone
-			}
-			if body.AgentID, err = agent.ID(cmd.Context(), api, team); err != nil {
-				return err
 			}
 			if body.Target, err = trigger.Target(cmd.Context(), api, team, target); err != nil {
 				return err
@@ -200,7 +205,7 @@ func newCreateCmd(opts *cli.Options) *cobra.Command {
 			if err != nil {
 				return cli.Needs(err, writePermission)
 			}
-			return printSchedule(opts, s, "created")
+			return printSchedule(opts, args[0], s, "created")
 		},
 	}
 	cmd.Flags().StringVar(&name, "name", "", "a short name, unique among your own")
@@ -219,7 +224,7 @@ func newUpdateCmd(opts *cli.Options) *cobra.Command {
 		objective trigger.ObjectiveFlags
 		when      trigger.WhenFlags
 		zone      string
-		agent     trigger.AgentFlags
+		agent     trigger.AgentFlag
 	)
 	cmd := &cobra.Command{
 		Use:   "update <team> <schedule>",
@@ -228,8 +233,8 @@ func newUpdateCmd(opts *cli.Options) *cobra.Command {
 		Args:  cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			// What the flags say is read before anything is asked of the brain.
-			if !trigger.Changed(cmd, "name", "objective", "objective-file", "at", "every", "cron", "tz", "agent", "hub") {
-				return errors.New("say what to change: --name, --objective, --at, --every, --cron, --tz, --agent or --hub")
+			if !trigger.Changed(cmd, "name", "objective", "objective-file", "at", "every", "cron", "tz", "agent") {
+				return errors.New("say what to change: --name, --objective, --at, --every, --cron, --tz or --agent")
 			}
 			var body client.UpdateScheduleRequest
 			if cmd.Flags().Changed("name") {
@@ -249,12 +254,11 @@ func newUpdateCmd(opts *cli.Options) *cobra.Command {
 			if err := when.Check(); err != nil {
 				return err
 			}
+			if err := agent.Given(cmd); err != nil {
+				return err
+			}
 			if zone != "" {
 				body.Timezone = &zone
-			}
-			if agent.Hub {
-				hub := true
-				body.Hub = &hub
 			}
 
 			api, team, id, err := one(cmd.Context(), opts, args, false)
@@ -280,7 +284,7 @@ func newUpdateCmd(opts *cli.Options) *cobra.Command {
 			if err != nil {
 				return cli.Needs(err, writePermission)
 			}
-			return printSchedule(opts, s, "updated")
+			return printSchedule(opts, args[0], s, "updated")
 		},
 	}
 	cmd.Flags().StringVar(&name, "name", "", "a new name")
@@ -306,7 +310,7 @@ func newStatusCmd(opts *cli.Options, verb, did, short string, status client.Upda
 			if err != nil {
 				return cli.Needs(err, writePermission)
 			}
-			return printSchedule(opts, s, did)
+			return printSchedule(opts, args[0], s, did)
 		},
 	}
 }
@@ -380,6 +384,11 @@ func newFiresCmd(opts *cli.Options) *cobra.Command {
 			if err != nil {
 				return cli.Needs(err, readPermission)
 			}
+			// Asked once, and only for a table with a fire skipped as busy.
+			inChat := sync.OnceValue(func() bool {
+				s, err := cli.Result(api.GetScheduleWithResponse(cmd.Context(), team, id))
+				return err == nil && trigger.InChat(cmd.Context(), api, team, s.Target, s.SessionID)
+			})
 			return cli.PrintPage(opts, cli.Page[client.ScheduleFire]{
 				Items:      page.Items,
 				NextCursor: page.NextCursor,
@@ -390,7 +399,7 @@ func newFiresCmd(opts *cli.Options) *cobra.Command {
 					if f.RunID != nil {
 						run = f.RunID.String()
 					}
-					table.Row(f.ScheduledFor.UTC().Format(trigger.ShownTime+" UTC"), cli.Safe(string(f.Outcome)), opts.Styles.Muted.Render(run))
+					table.Row(f.ScheduledFor.UTC().Format(trigger.ShownTime+" UTC"), cli.Safe(string(f.Outcome)), fireNote(f, inChat), opts.Styles.Muted.Render(run))
 				},
 			})
 		},
@@ -416,7 +425,7 @@ func newConfirmCmd(opts *cli.Options) *cobra.Command {
 			if err != nil {
 				return cli.Needs(err, writePermission)
 			}
-			return printSchedule(opts, s, "confirmed")
+			return printSchedule(opts, args[0], s, "confirmed")
 		},
 	}
 }
@@ -424,7 +433,7 @@ func newConfirmCmd(opts *cli.Options) *cobra.Command {
 func newTakeOverCmd(opts *cli.Options) *cobra.Command {
 	return &cobra.Command{
 		Use:   "take-over <team> <schedule>",
-		Short: "Take a paused schedule whose maker left or may no longer run it",
+		Short: "Take a paused schedule whose maker " + trigger.MakerLost,
 		Long: "It becomes yours and stays paused until you resume it. Takes\n" +
 			managePermission + "; the schedule is found among everyone's.",
 		Args: cobra.ExactArgs(2),
@@ -437,12 +446,13 @@ func newTakeOverCmd(opts *cli.Options) *cobra.Command {
 			if err != nil {
 				return cli.Needs(err, managePermission)
 			}
-			return printSchedule(opts, s, "taken over")
+			return printSchedule(opts, args[0], s, "taken over")
 		},
 	}
 }
 
-func printSchedule(opts *cli.Options, s *client.Schedule, did string) error {
+// printSchedule shows one of team's, named as the person gave it.
+func printSchedule(opts *cli.Options, team string, s *client.Schedule, did string) error {
 	return opts.Out.Print(s, printer.Options{
 		Table: func(table *printer.Table) {
 			head := "schedule"
@@ -452,7 +462,7 @@ func printSchedule(opts *cli.Options, s *client.Schedule, did string) error {
 			table.Row(head, opts.Styles.Value.Render(cli.Safe(s.Name)), opts.Styles.Muted.Render(s.ID.String()))
 			why := ""
 			if s.PausedReason != nil {
-				why = cli.Safe(string(*s.PausedReason))
+				why = trigger.PausedSays(string(*s.PausedReason), trigger.Failed)
 			}
 			table.Row("status", cli.Safe(string(s.Status)), why)
 			table.Row("when", whenSays(s.When, s.Timezone), "in "+cli.Safe(s.Timezone))
@@ -466,13 +476,10 @@ func printSchedule(opts *cli.Options, s *client.Schedule, did string) error {
 				}
 				table.Row(label, line, "")
 			}
-			switch {
-			case s.Hub:
-				table.Row("agent", "the hub", "")
-			case s.AgentID != nil:
-				table.Row("agent", s.AgentID.String(), "")
-			}
-			table.Row("answers", trigger.WhereSays(s.Target), "")
+			command := trigger.Command("schedules", team, s.Name, s.ID)
+			trigger.MakerRow(table, opts, s.MakerCannotResume, s.CanTakeOver, command)
+			trigger.AgentRow(table, opts, s.AgentID, s.AgentName, string(s.Status), s.MakerCannotResume, s.CanTakeOver, command)
+			trigger.AnswersRows(table, opts, s.Target, s.SessionID, s.EarlierSessionID)
 			if s.LastOutcome != nil {
 				at := ""
 				if s.LastFiredAt != nil {

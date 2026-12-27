@@ -1,6 +1,7 @@
 import type { ModelRef, TeamSettings, TeamSettingsRequest } from "@/api/types";
 import { checkCompaction, firstProblem, parsedCompaction, parseWhole } from "@/lib/compaction";
 import { efficiencyRequest } from "@/lib/efficiency-settings";
+import { HANDOVERS } from "@/lib/handovers";
 import { replayRequest } from "@/lib/replay-settings";
 import { BROWSER_URL, KEY_REQUIRED, SELF_HOSTED } from "@/lib/team-settings/catalogue";
 import {
@@ -102,6 +103,8 @@ export function settingsRequest(
   // writes over them.
   const improvement = improvementRequest(d, stored);
   if (typeof improvement === "string") return improvement;
+  const handovers = handoversRequest(d, stored);
+  if (typeof handovers === "string") return handovers;
 
   return {
     model,
@@ -110,6 +113,7 @@ export function settingsRequest(
     browser,
     improvement: d.improvement,
     ...improvement,
+    ...handovers,
     compaction_messages: compaction.messages,
     compaction_tokens_min: compaction.least,
     compaction_tokens_max: compaction.most,
@@ -117,6 +121,24 @@ export function settingsRequest(
     hub: d.hub?.name ?? null,
   };
 }
+
+/** Whether agents hand work over, and how far, each only when it differs from what the brain holds. */
+function handoversRequest(
+  d: SettingsDraft,
+  stored: TeamSettings,
+): Pick<TeamSettingsRequest, "handovers" | "max_handovers"> | string {
+  const base = draftOf(stored);
+  const out: Pick<TeamSettingsRequest, "handovers" | "max_handovers"> = {};
+  if (d.handovers !== base.handovers) out.handovers = d.handovers;
+  if (d.handovers && parseWhole(d.maxHandovers) !== parseWhole(base.maxHandovers)) {
+    const most = wholeNumber(d.maxHandovers);
+    if (most === null || most < HANDOVERS.min || most > HANDOVERS.max) return HANDOVERS_RANGE;
+    out.max_handovers = most;
+  }
+  return out;
+}
+
+const HANDOVERS_RANGE = `Hand-overs per chain must be a whole number from ${HANDOVERS.min} to ${HANDOVERS.max}.`;
 
 /** A model as the brain takes it, or the sentence saying why it cannot. */
 function modelRef(

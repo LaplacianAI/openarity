@@ -15,12 +15,14 @@ import { chooseTheAgent } from "@/lib/ask";
 import { NAME_RULE, notAName } from "@/lib/text";
 
 /** A channel's platform, as the brain names its adapter. */
-export type Provider = "slack" | "telegram" | "whatsapp" | "custom" | "dashboard";
+export type Provider = "slack" | "telegram" | "whatsapp" | "device" | "custom" | "dashboard";
 
 export const CUSTOM = "custom" satisfies Provider;
 export const SLACK = "slack" satisfies Provider;
 export const TELEGRAM = "telegram" satisfies Provider;
 export const WHATSAPP = "whatsapp" satisfies Provider;
+/** The team's app on people's own computers: linked, never connected, and read there as it is written. */
+export const DEVICE = "device" satisfies Provider;
 /** The dashboard's own channel: made with the team, written to from the dashboard, never deleted. */
 export const DASHBOARD = "dashboard" satisfies Provider;
 
@@ -38,8 +40,8 @@ type Credentials =
  * line under it on the connect sheet, whether its channel holds bots, what a
  * bot is checked with, and whether its bots are words on one account. The
  * platforms with bots are the ones that can tell a sender nobody has let in
- * that they wait, so one flag says both. The dashboard is not connected:
- * every team has it.
+ * that they wait, so one flag says both, but for the app, where nobody waits
+ * (onlyMembers). The dashboard is not connected: every team has it.
  */
 export const PROVIDER_INFO: Record<
   Provider,
@@ -81,6 +83,14 @@ export const PROVIDER_INFO: Record<
     words: true,
     byPlatform: true,
   },
+  device: {
+    name: "Openarity app",
+    hint: "Everyone's own computer, linked. Its bots are names people say.",
+    bots: true,
+    credentials: null,
+    words: true,
+    byPlatform: true,
+  },
   custom: {
     name: "Custom webhook",
     hint: "Your own system posts messages. No bots: one agent answers.",
@@ -107,8 +117,8 @@ export const CONNECTABLE = [
   CUSTOM,
 ] as const satisfies readonly Provider[];
 
-/** The platforms the list may be filtered to. */
-export const PLATFORMS = [...CONNECTABLE, DASHBOARD] as const satisfies readonly Provider[];
+/** The platforms the list may be filtered to. The app is turned on where it is linked (ui.link.tsx). */
+export const PLATFORMS = [...CONNECTABLE, DEVICE, DASHBOARD] as const satisfies readonly Provider[];
 
 function info(provider: string) {
   return Object.hasOwn(PROVIDER_INFO, provider) ? PROVIDER_INFO[provider as Provider] : null;
@@ -138,14 +148,38 @@ export function hasTokens(provider: string): boolean {
   return Boolean(info(provider)?.credentials);
 }
 
+/**
+ * Whether who writes there is always someone of the team, known by their
+ * sign-in: nobody waits to be let in, and nobody is told that they wait.
+ */
+export function onlyMembers(provider: string): boolean {
+  return provider === DASHBOARD || provider === DEVICE;
+}
+
+/** Whether a chat there may hold several people, so that where a bot answers is a choice. */
+export function hasGroups(provider: string): boolean {
+  return !onlyMembers(provider);
+}
+
 /** Whether this platform's bots share one account and are told apart by a word. */
 export function hasWords(provider: string): boolean {
   return info(provider)?.words ?? false;
 }
 
+/** Whether a bot's word is said aloud there, and not typed: it is then what people call the bot. */
+export function saidAloud(provider: string): boolean {
+  return provider === DEVICE;
+}
+
 /** The longest trigger word the brain takes, in characters. */
 export const TRIGGER_WORD_MAX = 32;
-export const TRIGGER_WORD_RULE = `A trigger word is one word of at most ${TRIGGER_WORD_MAX} characters, with a letter or digit in it, such as @Fduv.`;
+
+function wordRule(provider: string): string {
+  const [what, such] = saidAloud(provider)
+    ? ["What people call it", "Coder"]
+    : ["A trigger word", "@Fduv"];
+  return `${what} is one word of at most ${TRIGGER_WORD_MAX} characters, with a letter or digit in it, such as ${such}.`;
+}
 
 /**
  * Whether the brain takes w as a trigger word: one word, with no space,
@@ -195,23 +229,28 @@ export function wordsOverlap(a: string, b: string): boolean {
   return a !== "" && b !== "" && (hasWord(a, b) || hasWord(b, a));
 }
 
-/** Another bot on the same WhatsApp number, as the word check needs it. */
+/** Another bot on the same WhatsApp number, or in the team's app, as the word check needs it. */
 export type WordHolder = { id: string; name: string; trigger_word: string | null };
 
 /**
- * Why a WhatsApp bot can't have this word on its number, or null when it can:
- * the rule for a word, then a word another bot's could be called with, then a
+ * Why a bot can't have this word beside the others, or null when it can: the
+ * rule for a word, then a word another bot's could be called with, then a
  * second bot with no word, which would answer what the first one does.
  */
-export function wordProblem(word: string, others: WordHolder[]): string | null {
-  if (word !== "" && !triggerWordOK(word)) return TRIGGER_WORD_RULE;
+export function wordProblem(provider: string, word: string, others: WordHolder[]): string | null {
+  if (word !== "" && !triggerWordOK(word)) return wordRule(provider);
+  const aloud = saidAloud(provider);
   for (const o of others) {
     const theirs = o.trigger_word ?? "";
     if (word === "" && theirs === "") {
-      return `${o.name} already answers every message without a word: give this bot one.`;
+      return aloud
+        ? `${o.name} already hears what is for nobody else: say what people call this one.`
+        : `${o.name} already answers every message without a word: give this bot one.`;
     }
     if (wordsOverlap(word, theirs)) {
-      return `${word} could call ${o.name} too, whose word is ${theirs}: words match whatever their capitals, so pick another.`;
+      return aloud
+        ? `${word} would call ${o.name} too, whom people call ${theirs}: pick another.`
+        : `${word} could call ${o.name} too, whose word is ${theirs}: words match whatever their capitals, so pick another.`;
     }
   }
   return null;
@@ -316,7 +355,7 @@ export function channelRequest(d: ChannelDraft): CreateChannelRequest | string {
     // Without a word, the agent on someone's own number answers every
     // direct chat and every tag of them, as them.
     if (d.mine && word === "") return "Pick the word that calls the agent, such as @Fduv.";
-    if (word !== "" && !triggerWordOK(word)) return TRIGGER_WORD_RULE;
+    if (word !== "" && !triggerWordOK(word)) return wordRule(provider);
     return { name, provider, ...settings };
   }
   const creds = credentialsOf(provider, d.botToken, d.secret);
@@ -390,7 +429,7 @@ export function botRequest(
   if (d.answersIn !== "everywhere") out.answers_in = d.answersIn;
   if (hasWords(provider)) {
     const word = d.triggerWord.trim();
-    const problem = wordProblem(word, others);
+    const problem = wordProblem(provider, word, others);
     if (problem) return problem;
     if (word !== "") out.trigger_word = word;
     return out;
@@ -422,7 +461,7 @@ export function botChanges(
   if (hasWords(provider)) {
     const word = d.triggerWord.trim();
     if (word !== (bot.trigger_word ?? "")) {
-      const problem = wordProblem(word, others);
+      const problem = wordProblem(provider, word, others);
       if (problem) return problem;
       out.trigger_word = word;
     }
@@ -451,7 +490,10 @@ export const INTERACTIVITY = "/interactivity";
  * reads the messages it is sent and the channels it is in, answers, and
  * reads the files people share, with Interactivity on for the buttons under
  * an approval. It may also message a person directly and list the channels,
- * for a schedule that answers its maker or posts in a channel. Slack will not
+ * for a schedule that answers its maker or posts in a channel, and read the
+ * names of the people in a channel. mpim:read is left out: it is needed only
+ * in group messages, where an agent then knows those who have written, and a
+ * team that wants more there adds it to its app (the docs say so). Slack will not
  * take events without a Request URL, and the real ones exist only once the
  * bot does, so the manifest holds placeholders the person replaces as the
  * last step.
@@ -486,6 +528,7 @@ export function slackManifestURL(appName: string): string {
           "im:write",
           "channels:read",
           "groups:read",
+          "users:read",
         ],
       },
     },

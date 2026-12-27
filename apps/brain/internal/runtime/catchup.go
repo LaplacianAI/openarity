@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/mention"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/names"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
 	"github.com/LaplacianAI/openarity/sdk/agent"
 )
@@ -141,37 +142,37 @@ func indented(text string) string {
 }
 
 // fileNames names a message's files after it, at most catchUpFiles, each a
-// db.Name, cut, and "unnamed file" when nothing of it shows.
+// names.Name, cut, and "unnamed file" when nothing of it shows.
 func fileNames(files []string) string {
 	if len(files) == 0 {
 		return ""
 	}
-	var names []string
+	var shown []string
 	for _, f := range files[:min(len(files), catchUpFiles)] {
-		name := db.Shown(f)
+		name := names.Shown(f)
 		if name == "" {
 			name = "unnamed file"
 		}
-		names = append(names, cutAt(name, catchUpFileName))
+		shown = append(shown, cutAt(name, catchUpFileName))
 	}
-	list := strings.Join(names, ", ")
-	if more := len(files) - len(names); more > 0 {
+	list := strings.Join(shown, ", ")
+	if more := len(files) - len(shown); more > 0 {
 		list += " and " + strconv.Itoa(more) + " more"
 	}
 	return " [files: " + list + "]"
 }
 
 // catchUpSpeaker is who wrote a line: this agent's own posts "(you)", another
-// agent's "(agent)", and a person by db.PersonName, which marks a name that
+// agent's "(agent)", and a person by names.PersonName, which marks a name that
 // reads as either.
 func catchUpSpeaker(r db.CatchUpRow) string {
 	switch {
 	case r.Agent != "" && r.Mine:
-		return db.AgentName(r.Agent) + " (you)"
+		return names.AgentName(r.Agent) + " (you)"
 	case r.Agent != "":
-		return db.AgentName(r.Agent) + " (agent)"
+		return names.AgentName(r.Agent) + " (agent)"
 	}
-	return db.PersonName(r.Who)
+	return names.PersonName(r.Who)
 }
 
 // participantsText names who is here: people, then agents, each at most
@@ -203,18 +204,18 @@ func participantsText(who []db.ParticipantsRow) string {
 }
 
 // participantName is how one participant is named: a person by
-// db.PersonName, an agent by db.AgentName, this run's own "(you)". Another
+// names.PersonName, an agent by names.AgentName, this run's own "(you)". Another
 // agent whose name reads as this one's forms, "you" or "... (you)", is
 // marked "(agent)", as its lines are, so it never reads as this run's agent.
 func participantName(w db.ParticipantsRow) string {
-	name := db.AgentName(w.Name)
+	name := names.AgentName(w.Name)
 	switch {
 	case w.Kind == participantPerson:
-		return db.PersonName(w.Name)
+		return names.PersonName(w.Name)
 	case w.Mine:
 		return name + " (you)"
 	}
-	if reads := db.ReadsAs(name); reads == "you" || strings.HasSuffix(reads, "(you)") {
+	if reads := names.ReadsAs(name); reads == "you" || strings.HasSuffix(reads, "(you)") {
 		return name + " (agent)"
 	}
 	return name

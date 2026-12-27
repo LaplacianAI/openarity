@@ -1,0 +1,229 @@
+package triggers
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
+	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+)
+
+// A schedule speaks through its agent's own bot, as an agent handed work does:
+// posted by another's, a person tagging whoever posted would reach an agent
+// that never wrote it. So a place is one agent's to answer in, checked when a
+// schedule is made and when its agent changes. A bot found to be in a place is
+// kept with the schedule's own conversation (session_bots), which is what each
+// run reads (CreateTriggeredRun): firing asks no platform.
+
+// A speaker is an agent and the bot it answers through on each channel.
+type speaker struct {
+	id   uuid.UUID
+	name string
+	// bots is by channel, nil on one where it has no bot. A channel not in it
+	// has no bots at all: any agent answers there.
+	bots map[uuid.UUID]*uuid.UUID
+}
+
+// speakerOf is agent's bots in the team, on one channel when it is set.
+func (s *Service) speakerOf(ctx context.Context, team, agent uuid.UUID, channel *uuid.UUID) (*speaker, error) {
+	a, err := s.store.GetAgent(ctx, agent)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && a.TeamID != team) {
+		return nil, errNoSuchAgent()
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read the agent: %w", err)
+	}
+	rows, err := s.store.ListAgentVoices(ctx, db.ListAgentVoicesParams{AgentID: a.ID, TeamID: team, ChannelID: channel})
+	if err != nil {
+		return nil, fmt.Errorf("read the agent's bots: %w", err)
+	}
+	sp := &speaker{id: a.ID, name: a.Name, bots: make(map[uuid.UUID]*uuid.UUID, len(rows))}
+	for _, r := range rows {
+		sp.bots[r.ChannelID] = r.BotID
+	}
+	return sp, nil
+}
+
+// A voice is how a speaker is heard on one channel.
+type voice struct {
+	is voiceKind
+	// bot is the one the channel's platform is asked as: the speaker's, or the
+	// channel's own, which has the channel's id.
+	bot uuid.UUID
+}
+
+type voiceKind int
+
+const (
+	// anyBot is a voice nothing is checked for: the channel has no bots.
+	anyBot voiceKind = iota
+	// noBot is an agent with no bot on a channel that has some.
+	noBot
+	// ownBot is an agent's own bot.
+	ownBot
+)
+
+func (sp *speaker) on(channel uuid.UUID) voice {
+	b, has := sp.bots[channel]
+	switch {
+	case !has:
+		return voice{is: anyBot, bot: channel}
+	case b == nil:
+		return voice{is: noBot, bot: channel}
+	}
+	return voice{is: ownBot, bot: *b}
+}
+
+// own is the bot to keep as one checked to be in a place, nil when none was.
+func (v voice) own() *uuid.UUID {
+	if v.is != ownBot {
+		return nil
+	}
+	return &v.bot
+}
+
+func (v voice) asked(team, channel uuid.UUID, provider string) gateway.ChannelBot {
+	return gateway.ChannelBot{Team: team, Channel: channel, Bot: v.bot, Provider: provider}
+}
+
+// whyNotIn is why a chat on a channel cannot be picked for the speaker, "" for
+// one it can. in is whether its bot is on record there.
+func (sp *speaker) whyNotIn(channel uuid.UUID, kind string, in bool) string {
+	switch v := sp.on(channel); {
+	case v.is == noBot:
+		return ReasonAgentNoBot
+	case v.is == anyBot || in:
+		return ""
+	case kind == string(gateway.SessionDirect):
+		return ReasonAgentNotInDirect
+	}
+	return ReasonAgentNotInChat
+}
+
+func (sp *speaker) noBotOn(channelName string) error {
+	return refuse(Invalid, "%s has no bot on %s; give it one there, or choose an agent that has one", sp.name, channelName)
+}
+
+// heard is which of these conversations the speaker's bot is known to be in.
+func (s *Service) heard(ctx context.Context, team uuid.UUID, sp *speaker, sessions []uuid.UUID) (map[uuid.UUID]bool, error) {
+	in := make(map[uuid.UUID]bool, len(sessions))
+	if len(sessions) == 0 {
+		return in, nil
+	}
+	rows, err := s.store.ListSessionsWithAgent(ctx, db.ListSessionsWithAgentParams{AgentID: sp.id, SessionIds: sessions, TeamID: team})
+	if err != nil {
+		return nil, fmt.Errorf("read which chats the agent's bot is in: %w", err)
+	}
+	for _, id := range rows {
+		in[id] = true
+	}
+	return in, nil
+}
+
+// A spot is a conversation a schedule answers in, or a channel's top level.
+type spot struct {
+	channel               uuid.UUID
+	channelName, provider string
+	kind, ref             string
+	// sessions are the conversations of this one place, which together say
+	// whose bots are there.
+	sessions []uuid.UUID
+}
+
+// speaksIn refuses a speaker that cannot answer in a place, and is the bot to
+// keep as the one it answers through there: nil on a channel that has none.
+//
+// Its bot is in a place it is on record in; elsewhere the platform is asked,
+// where it can say. A direct conversation is with one bot, so there the record
+// alone decides. The place's conversations are read as one: a chat a
+// schedule's own post opened has no record until someone writes there, and the
+// schedule's own has. A place with none at all is from before they were kept,
+// when a channel had only its own bot, or is on a channel that has no bots.
+func (s *Service) speaksIn(ctx context.Context, team uuid.UUID, sp *speaker, at spot) (*uuid.UUID, error) {
+	as := sp.on(at.channel)
+	switch as.is {
+	case noBot:
+		return nil, sp.noBotOn(at.channelName)
+	case anyBot:
+		return nil, nil
+	case ownBot:
+	}
+	bots, err := s.store.ListPlaceBots(ctx, db.ListPlaceBotsParams{SessionIds: at.sessions, TeamID: team})
+	if err != nil {
+		return nil, fmt.Errorf("read which bots are there: %w", err)
+	}
+	if slices.Contains(bots, as.bot) || (len(bots) == 0 && as.bot == at.channel) {
+		return as.own(), nil
+	}
+	if at.kind == string(gateway.SessionDirect) {
+		return nil, refuse(Invalid, "these direct messages are with another agent's bot, so %s's cannot answer in them", sp.name)
+	}
+	there, err := s.chats.InChat(ctx, as.asked(team, at.channel, at.provider), at.ref)
+	var refused *gateway.Refusal
+	switch {
+	case errors.Is(err, gateway.ErrCannot):
+		return nil, refuse(Invalid, "%s's bot is not known to be in that chat; invite it and mention it there once, or choose an agent whose bot is", sp.name)
+	case errors.As(err, &refused):
+		s.logger.WarnContext(ctx, "A platform would not say whether an agent's bot is in a chat",
+			"channel_id", at.channel, "bot_id", as.bot, "why", refused.Msg)
+		return nil, refuse(Invalid, "whether %s's bot is in that chat could not be checked: %s", sp.name, refused.Msg)
+	case err != nil:
+		s.logger.WarnContext(ctx, "Whether an agent's bot is in a chat could not be checked",
+			"channel_id", at.channel, "bot_id", as.bot, "error", err)
+		return nil, refuse(Unavailable, "whether %s's bot is in that chat could not be checked just now; try again in a moment", sp.name)
+	case !there:
+		return nil, refuse(Invalid, "%s's bot is not in that chat; invite it there first, or choose an agent whose bot is", sp.name)
+	}
+	return as.own(), nil
+}
+
+// A stay is a bot found to be where a trigger answers, to keep with the
+// trigger's own conversation. No bot is nothing to keep.
+type stay struct {
+	own uuid.UUID
+	bot *uuid.UUID
+}
+
+// checkAgentChange checks that the agent a schedule or a watcher is given to
+// can answer where it was made to, and is the bot to keep with it. The
+// platform may be asked, so it runs before the transaction that changes the
+// row.
+func (s *Service) checkAgentChange(ctx context.Context, t trigger, agent uuid.UUID) (stay, error) {
+	if (t.agent != nil && *t.agent == agent) || t.target == TargetOwn {
+		return stay{}, nil
+	}
+	p, err := s.store.GetTriggerPlace(ctx, db.GetTriggerPlaceParams{Target: t.target, TeamID: t.team, TriggerID: t.id})
+	if err != nil {
+		return stay{}, fmt.Errorf("read where it answers: %w", err)
+	}
+	sp, err := s.speakerOf(ctx, t.team, agent, &p.ChannelID)
+	if err != nil {
+		return stay{}, err
+	}
+	bot, err := s.speaksIn(ctx, t.team, sp, spot{
+		channel: p.ChannelID, channelName: p.ChannelName, provider: p.Provider,
+		kind: p.Kind, ref: p.ProviderRef, sessions: []uuid.UUID{p.Own, p.Chat},
+	})
+	return stay{own: p.Own, bot: bot}, err
+}
+
+type botKeeper interface {
+	SeeSessionBot(ctx context.Context, arg db.SeeSessionBotParams) error
+}
+
+// keep records the bot with the trigger's own conversation, which is what each
+// run reads.
+func (st stay) keep(ctx context.Context, q botKeeper) error {
+	if st.bot == nil {
+		return nil
+	}
+	if err := q.SeeSessionBot(ctx, db.SeeSessionBotParams{SessionID: st.own, BotID: *st.bot}); err != nil {
+		return fmt.Errorf("keep the bot it answers through: %w", err)
+	}
+	return nil
+}

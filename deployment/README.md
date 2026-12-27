@@ -209,8 +209,8 @@ again — `docker volume rm openarity_authentik-database`.
 
 ### Step 3 — create the provider and application
 
-The UI works, but three fields decide whether login succeeds and two of them
-are easy to miss. Doing it over the API makes them explicit:
+The UI works, but four fields decide whether login works well and they are easy
+to miss. Doing it over the API makes them explicit:
 
 ```sh
 TOKEN=$(sed -n 's/^AUTHENTIK_BOOTSTRAP_TOKEN=//p' .env | tail -1)
@@ -224,6 +224,11 @@ curl -s -H "Authorization: Bearer $TOKEN" \
 curl -s -H "Authorization: Bearer $TOKEN" \
   "$HOST/api/v3/crypto/certificatekeypairs/"
 
+# The scopes a token may carry, by the names authentik ships them under.
+SCOPES=$(curl -s -H "Authorization: Bearer $TOKEN" \
+  "$HOST/api/v3/propertymappings/provider/scope/?page_size=100" | jq -c '[.results[]
+    | select(.managed // "" | test("oauth2/scope-(openid|profile|email|offline_access)$")) | .pk]')
+
 curl -s -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   "$HOST/api/v3/providers/oauth2/" -d '{
     "name": "openarity",
@@ -233,7 +238,8 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/
     "grant_types": ["authorization_code", "refresh_token"],
     "signing_key": "<the self-signed certificate pk>",
     "sub_mode": "user_username",
-    "redirect_uris": [{"matching_mode": "strict", "url": "http://localhost:8080/callback"}]
+    "redirect_uris": [{"matching_mode": "strict", "url": "http://localhost:8080/callback"}],
+    "property_mappings": '"$SCOPES"'
   }'
 
 # The application, for the pk the provider call printed.
@@ -243,7 +249,7 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/
   -d '{"name": "Openarity", "slug": "openarity", "provider": '"$PROVIDER"'}'
 ```
 
-The three that matter:
+The four that matter:
 
 - **`grant_types` defaults to `[]`**, and an empty list refuses every login with
   `invalid_request` / "The request is otherwise malformed". The log line that
@@ -254,6 +260,19 @@ The three that matter:
   gives an opaque hash, so `OPENARITY_SUPER_ADMINS=akadmin` will never match and
   every privileged call returns 403. `user_username` puts the username there.
   Either is fine — just know which you chose before setting super admins.
+- **`property_mappings` defaults to `[]`** over the API, though the UI fills some
+  in. The dashboard and `oa` ask for `profile`, `email` and `offline_access`, and
+  a provider without them drops them silently: people have no name, so an agent
+  may call them "someone", no email, and a session that cannot renew itself.
+
+  `offline_access` is a refresh token, which renews a login's hour-long access
+  token. It lasts the provider's `refresh_token_validity`, 30 days unless you set
+  it, **and each renewal starts that again**: a login ends after 30 days unused,
+  and one in use never ends by itself. Deleting the person's live token
+  (`DELETE /api/v3/oauth2/refresh_tokens/<id>/`; the ones already spent are
+  `revoked`) ends it, and the access token they hold lasts out its hour. To do
+  without, take the scope off the provider: everyone then signs in again every
+  hour. Running `make start-docker` puts it back, and says so.
 
 A **public** client means no secret to distribute, which is what a CLI and a
 browser both want. Authentik then requires PKCE, so a hand-built authorize URL
@@ -841,6 +860,59 @@ The brain's side is the same three settings as above, in `configmap.yaml`.
 Most releases need nothing beyond deploying the new image: a migration adds
 before it takes away, so a new brain can roll beside an old one. A release
 that cannot is listed here, newest first, with what to do.
+
+### Upgrading across 20261231096300
+
+`20261231096300` makes every schedule and watcher name the agent it runs, in
+the release that stops using `hub`. A brain from before it still writes on the
+new schema, and fails when it pauses one as `target_gone` or saves one run by
+the hub; a change to the hub that it leaves waiting for a yes is ignored by the
+new one. Stop every process running the old image (`brain`, `worker`, and
+`whatsapp` where it runs), migrate, then start the new image. Do not roll it.
+
+Each schedule and watcher the hub ran is given its team's hub agent. In a team
+with none, the active ones pause as `no_agent` until their maker chooses an
+agent. Before the upgrade, on the schema as it is, this lists those teams; give
+each a hub agent first (`team_settings.hub_agent_id`) to keep theirs running:
+
+```sql
+SELECT x.team_id, count(*) AS would_pause FROM (
+  SELECT team_id FROM schedules WHERE hub AND status = 'active'
+  UNION ALL
+  SELECT team_id FROM watchers WHERE hub AND status = 'active'
+) x
+LEFT JOIN team_settings s ON s.team_id = x.team_id
+WHERE s.hub_agent_id IS NULL
+GROUP BY x.team_id;
+```
+
+From then on that agent runs them as itself, not as the hub: `delegate` to the
+whole team, `plan`, and the web and browser tools come only from its own
+settings (`delegation: team`, `web`, `browser`). One whose objective needs
+those stays active and does less without them, so give them to the agent before
+the upgrade. This lists each hub agent that would run some, with how many:
+
+```sql
+SELECT a.team_id, a.name, count(*) AS runs FROM (
+  SELECT team_id FROM schedules WHERE hub AND status NOT IN ('done', 'deleted')
+  UNION ALL
+  SELECT team_id FROM watchers WHERE hub AND status <> 'deleted'
+) x
+JOIN team_settings s ON s.team_id = x.team_id
+JOIN agents a ON a.id = s.hub_agent_id
+GROUP BY a.team_id, a.name;
+```
+
+The API and `oa` change too. A request that sends `hub` is refused and `--hub`
+is gone, and creating a schedule or watcher needs an agent, so an older `oa`
+creates one only with `--agent`. Upgrade `oa`, and change scripts that relied
+on either.
+
+The commands to stop, migrate and start are those of `20261231093300` below,
+with this release's image: with compose, from the published image, and on
+Kubernetes. With `deployment/staging/deploy.sh`, which stops nothing first, the
+old image serves on the new schema from the migration until the recreate, with
+the failures above; stop those processes before running it to have none.
 
 ### Upgrading across 20261231093300
 

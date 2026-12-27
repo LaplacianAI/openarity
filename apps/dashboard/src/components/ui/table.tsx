@@ -13,7 +13,7 @@ import { cn } from "cn";
 import type * as React from "react";
 import { useLayoutEffect, useRef } from "react";
 
-const ROW = "[data-openable]";
+export const ROW = "[data-openable]";
 
 /** Below which width the rows stack, as Tailwind's sm, md and lg. */
 type Stack = "sm" | "md" | "lg";

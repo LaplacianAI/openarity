@@ -4,7 +4,7 @@ import { Plus } from "lucide-react";
 import { useState } from "react";
 
 import { type Every, teamChannelsKey, useTeamChannels } from "@/api/channels";
-import { CHANNEL_READ, usePermissions } from "@/api/permissions";
+import { CHANNEL_READ, CHANNEL_WRITE, usePermissions } from "@/api/permissions";
 import { useCurrentTeam } from "@/api/session";
 import type { Bot, ListedChannel } from "@/api/types";
 import { BotSheet } from "@/components/channels/bot-sheet";
@@ -19,7 +19,7 @@ import { ReadOnlyNote } from "@/components/registry-bits";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { EmptyState } from "@/components/ui-bits";
-import { DASHBOARD, hasBots, providerName } from "@/lib/channels";
+import { hasBots, onlyMembers, providerName } from "@/lib/channels";
 import { count } from "@/lib/runs";
 
 const TABS = ["bots", "people", "chats", "settings"] as const;
@@ -38,18 +38,17 @@ export const Route = createFileRoute("/ui/channels/$channelId")({
   component: ChannelPage,
 });
 
-const WRITE = "channel:write";
-
 /**
  * The tabs a channel has, in order: bots first where it has them. A channel
  * without bots opens on its settings, which hold what answers it. The
- * dashboard's has no People: who writes there is a member who signed in,
- * never a sender someone lets in.
+ * dashboard's and the app's have no People: who writes there is a member who
+ * signed in, never a sender someone lets in.
  */
 export function tabsOf(provider: string): Tab[] {
-  if (hasBots(provider)) return ["bots", "people", "chats", "settings"];
-  if (provider === DASHBOARD) return ["settings", "chats"];
-  return ["settings", "chats", "people"];
+  const tabs: Tab[] = hasBots(provider)
+    ? ["bots", "people", "chats", "settings"]
+    : ["settings", "chats", "people"];
+  return onlyMembers(provider) ? tabs.filter((t) => t !== "people") : tabs;
 }
 
 const TAB_WORDS: Record<Tab, string> = {
@@ -72,7 +71,7 @@ function ChannelPage() {
   const navigate = Route.useNavigate();
   const { teamId } = useCurrentTeam();
   const perms = usePermissions(teamId);
-  const canWrite = perms.can(WRITE);
+  const canWrite = perms.can(CHANNEL_WRITE);
   const qc = useQueryClient();
   const channels = useTeamChannels(teamId);
   const [editing, setEditing] = useState<Editing | null>(null);
@@ -166,7 +165,7 @@ function ChannelPage() {
       ) : (
         <>
           {!perms.isPending && !canWrite ? (
-            <ReadOnlyNote permission={WRITE} what="channels" />
+            <ReadOnlyNote permission={CHANNEL_WRITE} what="channels" />
           ) : null}
           <ChannelsStale channels={channels} />
 
@@ -211,6 +210,7 @@ function ChannelPage() {
                 canRead={perms.can(CHANNEL_READ)}
                 canApprove={perms.can("sender:approve")}
                 canManage={perms.can("membership:write")}
+                canChange={canWrite}
               />
             </TabsContent>
             <TabsContent value="chats">

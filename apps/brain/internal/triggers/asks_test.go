@@ -17,7 +17,8 @@ import (
 func TestWhatActsOnAWatcherThatRunsWaitsForTheYes(t *testing.T) {
 	w := newWorld(t)
 	v, err := w.service.CreateWatcher(t.Context(), w.who(), Origin{}, WatcherInput{
-		Name: "prices", Objective: "Tell me what moved.", Source: SourceWebPage, URL: "https://example.com/prices", Every: 2 * time.Hour,
+		AgentID: quill,
+		Name:    "prices", Objective: "Tell me what moved.", Source: SourceWebPage, URL: "https://example.com/prices", Every: 2 * time.Hour,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -93,7 +94,8 @@ func TestWhatActsOnAWatcherThatRunsWaitsForTheYes(t *testing.T) {
 func TestDeletingAWatcherDropsWhatWaits(t *testing.T) {
 	w := newWorld(t)
 	v, err := w.service.CreateWatcher(t.Context(), w.who(), Origin{}, WatcherInput{
-		Name: "prices", Objective: "Tell me what moved.", Source: SourceWebPage, URL: "https://example.com/prices", Every: 2 * time.Hour,
+		AgentID: quill,
+		Name:    "prices", Objective: "Tell me what moved.", Source: SourceWebPage, URL: "https://example.com/prices", Every: 2 * time.Hour,
 	})
 	if err != nil {
 		t.Fatal(err)

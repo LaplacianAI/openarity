@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/LaplacianAI/openarity/apps/brain/internal/api"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/testhttp"
 )
 
@@ -99,6 +100,53 @@ func TestRunServesBothThenStopsCleanly(t *testing.T) {
 	cancel()
 	if err := waitFor(t, done); err != nil {
 		t.Errorf("Run after a clean shutdown = %v, want nil", err)
+	}
+}
+
+// endless is a stream that goes on until its client leaves.
+type endless struct{ began chan struct{} }
+
+func (e endless) Public() bool { return true }
+func (e endless) Register(mux *http.ServeMux, _ api.RouteGuard) {
+	mux.HandleFunc("GET /endless", func(w http.ResponseWriter, r *http.Request) {
+		ctx, end := api.UntilShutdown(r.Context())
+		defer end()
+		w.WriteHeader(http.StatusOK)
+		_ = http.NewResponseController(w).Flush()
+		close(e.began)
+		<-ctx.Done()
+	})
+}
+
+// A linked computer listens all day. Were its stream to hold a shutdown until
+// that gives up, every deploy would wait and end in an error.
+func TestAnOpenStreamDoesNotHoldAShutdown(t *testing.T) {
+	t.Parallel()
+
+	cfg := testConfig()
+	cfg.APIBind = freeAddr(t)
+	cfg.WebhookBind = freeAddr(t)
+	stream := endless{began: make(chan struct{})}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- New(cfg, discardLogger(), deps(healthyDB()), stream).Run(ctx) }()
+	waitForHealthz(t, cfg.APIBind)
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+cfg.APIBind+"/endless", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := testhttp.IsolatedClient(t).Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	<-stream.began
+
+	began := time.Now()
+	cancel()
+	if err := waitFor(t, done); err != nil || time.Since(began) > shutdownTimeout/2 {
+		t.Errorf("Run = %v after %s, want a clean end at once", err, time.Since(began))
 	}
 }
 
