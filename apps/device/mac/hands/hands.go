@@ -87,18 +87,38 @@ func Allowed() bool { return C.AXIsProcessTrusted() != 0 }
 // what was begun is waited for, so that it is known what came of it.
 func first(ctx context.Context, do func()) error {
 	begun, over := false, make(chan struct{})
-	C.apps_first(C.uintptr_t(cgo.NewHandle(func() {
+	enter(func() {
 		defer close(over)
 		if begun = ctx.Err() == nil; begun {
 			do()
 		}
-	})))
+	})
 	<-over
 	if !begun {
 		return ctx.Err()
 	}
 	return nil
 }
+
+// look has something found out there. It changes nothing, so nobody has to wait
+// for it once ctx ends: an app that hangs may take seconds.
+func look[T any](ctx context.Context, find func() T) (T, error) {
+	found := make(chan T, 1)
+	enter(func() {
+		if ctx.Err() == nil {
+			found <- find()
+		}
+	})
+	select {
+	case t := <-found:
+		return t, nil
+	case <-ctx.Done():
+		var none T
+		return none, ctx.Err()
+	}
+}
+
+func enter(do func()) { C.apps_first(C.uintptr_t(cgo.NewHandle(do))) }
 
 //export handsFirst
 func handsFirst(what C.uintptr_t) {

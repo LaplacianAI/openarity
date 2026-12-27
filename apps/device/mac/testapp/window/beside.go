@@ -97,8 +97,15 @@ func Beside(p *pretend.Program, c *exec.Cmd) (*Window, error) {
 		hang: func(d time.Duration) { ask(asks{Hang: d}) },
 		quit: sync.OnceFunc(func() { _ = c.Process.Kill(); <-over; _ = c.Wait() }),
 	}
+	news := make(chan says, 1000) // what was done, in its order: to draw it waits for a line as well
+	go func() {
+		for s := range news {
+			w.did(s.What, s.Item, s.Text)
+		}
+	}()
 	go func() {
 		defer close(over)
+		defer close(news)
 		for lines := bufio.NewScanner(out); lines.Scan(); {
 			var s says
 			if err := json.Unmarshal(lines.Bytes(), &s); err != nil {
@@ -106,7 +113,7 @@ func Beside(p *pretend.Program, c *exec.Cmd) (*Window, error) {
 			} else if s.Did {
 				did <- struct{}{}
 			} else {
-				go w.did(s.What, s.Item, s.Text) // it may draw, which waits for the next line
+				news <- s
 			}
 		}
 	}()

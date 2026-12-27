@@ -67,7 +67,7 @@ func (h *Hands) Read(ctx context.Context, app act.App) (screen.View, error) {
 // awake.
 func (h *Hands) window(ctx context.Context, app act.App) (r *reading, err error) {
 	for range 2 {
-		if err := first(ctx, func() { r = newReading(C.ax_window(C.int(app.PID), C.double(readsIn.Seconds()))) }); err != nil {
+		if r, err = look(ctx, func() *reading { return newReading(C.ax_window(C.int(app.PID), C.double(readsIn.Seconds()))) }); err != nil {
 			return nil, err
 		}
 		if err = r.whole(); !errors.Is(err, errStuck) {
@@ -134,8 +134,10 @@ func (h *Hands) Menus(ctx context.Context, app act.App) (screen.Menus, error) {
 }
 
 func menus(ctx context.Context, app act.App, every bool) (screen.Menus, error) {
-	var r *reading
-	if err := first(ctx, func() { r = newReading(C.ax_menus(C.int(app.PID), C.double(readsIn.Seconds()), flag(every))) }); err != nil {
+	r, err := look(ctx, func() *reading {
+		return newReading(C.ax_menus(C.int(app.PID), C.double(readsIn.Seconds()), flag(every)))
+	})
+	if err != nil {
 		return nil, err
 	}
 	if err := why(r.of.error); err != nil {

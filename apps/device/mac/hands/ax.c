@@ -328,15 +328,21 @@ int ax_wake(int pid, int on) {
 
 // took is what an app's answer is worth to something it offers to do. That the thing
 // has gone, or that we may not, is that nothing was done. Whatever else it says may be
-// said of what was done: a plain button of macOS says that it failed, each time it is
-// pressed, and one that brings up a box says nothing until that is answered. What came
-// of it shows in the window.
+// said of what was done: that it failed, where the window changed with it, or nothing
+// yet. What came of it shows in the window.
 static int took(int e) { return e == kAXErrorInvalidUIElement || e == kAXErrorAPIDisabled ? e : kAXErrorSuccess; }
 
 // act has a thing do what it offers to. Only what does not offer it is given
-// kAXErrorActionUnsupported, for that alone may be tried in another way.
+// kAXErrorActionUnsupported, for that alone may be tried in another way. The answer is
+// not waited for: a button of macOS shows for a tenth of a second that it is pressed
+// before it gives one, and one that brings up a box may give none until that is
+// answered.
 static int act(AXUIElementRef el, CFStringRef action) {
-	return offers(el, action) ? took(AXUIElementPerformAction(el, action)) : kAXErrorActionUnsupported;
+	if (!offers(el, action)) return kAXErrorActionUnsupported;
+	AXUIElementSetMessagingTimeout(el, 0.03);
+	int e = AXUIElementPerformAction(el, action);
+	AXUIElementSetMessagingTimeout(el, 0); // as for all others
+	return took(e);
 }
 
 int ax_press(AXUIElementRef el) { return act(el, kAXPressAction); }

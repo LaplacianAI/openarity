@@ -17,11 +17,11 @@ jobs:
         with:
           go-version-file: apps/device/go.mod
           cache-dependency-path: apps/device/go.sum
-      - name: A plain press
-        run: clang -fobjc-arc -Wno-deprecated-declarations -framework Cocoa -framework ApplicationServices ../../try/press.m -o /tmp/press && /tmp/press
+      - name: Text in a page
+        run: clang -fobjc-arc -Wno-deprecated-declarations -framework Cocoa -framework WebKit -framework ApplicationServices ../../try/web.m -o /tmp/web && /tmp/web
       - name: On a window of the test itself
         if: always()
-        run: go test -race -v -count=1 -timeout 120s ./mac/hands 2>&1 | grep -v '^=== RUN' | tail -80
+        run: set -o pipefail; go test -race -v -count=1 -timeout 120s ./mac/hands 2>&1 | grep -v '^=== RUN' | tail -80
       - name: On a window of another program
         if: always()
-        run: DEVICE_TEST_SCREEN=1 go test -v -count=1 -timeout 240s ./mac/hands 2>&1 | grep -v '^=== RUN' | tail -150
+        run: set -o pipefail; DEVICE_TEST_SCREEN=1 go test -v -count=1 -timeout 240s ./mac/hands 2>&1 | grep -v '^=== RUN' | tail -150

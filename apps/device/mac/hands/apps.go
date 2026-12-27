@@ -43,9 +43,7 @@ type traits struct {
 
 // Front is the app in front of the person.
 func (h *Hands) Front(ctx context.Context) (act.App, error) {
-	var app act.App
-	err := first(ctx, func() { app, _ = h.app(C.apps_front()) })
-	return app, err
+	return look(ctx, func() act.App { app, _ := h.app(C.apps_front()); return app })
 }
 
 // app is an app in the shared words, and where it lies.

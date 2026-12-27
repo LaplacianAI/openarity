@@ -147,7 +147,11 @@ func (w *Window) did(what, item int, text string) {
 }
 
 func (w *Window) later(f func(screen.Item), it screen.Item) {
-	if f != nil {
+	switch {
+	case f == nil:
+	case w.p.Takes == 0:
+		w.change(func() { f(it) }) // in the midst of it, as many a program does
+	default:
 		time.AfterFunc(w.p.Takes, func() { w.Change(func() { f(it) }) })
 	}
 }
