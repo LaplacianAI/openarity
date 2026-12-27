@@ -35,39 +35,41 @@ var errSecret = errors.New("that is a password box")
 // still holds what it did, or it would have the text twice.
 func (h *Hands) Write(ctx context.Context, app act.App, field screen.Item, keep int, s string) error {
 	var was string
-	var from, count int
-	if err := work(ctx, field, func(el C.AXUIElementRef) (err error) {
-		now, ok := again(field)
-		switch {
-		case !ok:
-			return gone{}
-		case now.Kind == screen.Password: // it may have become one since it was read
-			return errSecret
-		}
-		was = now.Lines
-		from, count, err = end(el, was, keep)
-		return err
-	}); err != nil {
-		return err
-	}
-	if words.Same(string([]rune(was)[:keep])+s, was) {
-		return nil
-	}
-	last := func(el C.AXUIElementRef) error { return typeIn(app, el, pageOf(field), from, count, s) }
-	for _, way := range append(ways(app, field, was, keep, from, count, s), last) {
-		there := false
-		switch err := work(ctx, field, func(el C.AXUIElementRef) error {
-			if now, ok := again(field); !ok || !words.Same(now.Lines, was) {
-				there = true // the way before was taken, or they typed there themselves
+	var all []func(C.AXUIElementRef) error
+	tried, there := false, false
+	for n := 0; n == 0 || n < len(all); n++ {
+		err := work(ctx, field, func(el C.AXUIElementRef) error {
+			now, ok := again(field)
+			switch {
+			case !ok || n > 0 && !words.Same(now.Lines, was):
+				if !tried {
+					return act.ErrChanged // they typed there themselves
+				}
+				there = true // the way before was taken
 				return nil
+			case now.Kind == screen.Password: // it may have become one since it was read
+				return errSecret
+			case n == 0:
+				from, count, err := end(el, now.Lines, keep)
+				if err != nil {
+					return err
+				}
+				was = now.Lines
+				if there = words.Same(string([]rune(was)[:keep])+s, was); there {
+					return nil
+				}
+				last := func(el C.AXUIElementRef) error { return typeIn(app, el, pageOf(field), from, count, s) }
+				all = append(ways(app, field, was, keep, from, count, s), last)
 			}
-			return way(el)
-		}); {
-		case errors.Is(err, errCannot):
+			return all[n](el)
+		})
+		switch {
+		case errors.Is(err, errCannot) && all != nil: // this way alone
 			continue
 		case err != nil || there:
 			return err
 		}
+		tried = true
 		if err := h.arrives(ctx, field, was); err != nil {
 			return err
 		}

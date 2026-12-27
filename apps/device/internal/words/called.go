@@ -120,7 +120,7 @@ func Meant(names []string, said string) (name string, several []string) {
 		return cmp.Or(cmp.Compare(len(unversioned(Of(parted(a)))), len(unversioned(Of(parted(b))))), -slices.Compare(version(a), version(b)))
 	})
 	first := unversioned(Of(parted(several[0])))
-	if best < Ending && slices.ContainsFunc(several, func(n string) bool {
+	if slices.ContainsFunc(several, func(n string) bool {
 		all := Of(parted(n)) // "Visual Studio Code - Insiders" is one more of the first
 		return len(all) < len(first) || !slices.Equal(all[:len(first)], first)
 	}) {
@@ -139,16 +139,38 @@ func version(name string) (out []int) {
 	return out
 }
 
-// CallsAny is whether someone called an app by its name anywhere in what they said.
+var (
+	// opens are words that want an app in front, and leads those that one is spoken of
+	// with. between may stand after the first.
+	opens   = strings.Fields("open reopen launch start run")
+	leads   = strings.Fields("in into inside on onto to with from via use using")
+	between = strings.Fields("up the my our")
+)
+
+// CallsAny is whether someone called an app by its name anywhere in what they said. A part
+// of a name may be any word, as "time" is of Time Machine. So that counts only where the
+// name of an app would stand: "open photoshop", "put it in word".
 func CallsAny(name, said string) bool {
 	const most = 5 // words of a name
 	all := Of(said)
 	for i := range all {
 		for j := i + 1; j <= min(len(all), i+most); j++ {
-			if Calls(name, strings.Join(all[i:j], " ")) != NotCalled {
+			switch fit := Calls(name, strings.Join(all[i:j], " ")); {
+			case fit == Whole, fit == Initials, fit != NotCalled && led(all[:i]):
 				return true
 			}
 		}
 	}
 	return false
+}
+
+// led is whether the name of an app would come after some words.
+func led(said []string) bool {
+	if n := len(said); n > 0 && slices.Contains(leads, said[n-1]) {
+		return true
+	}
+	for len(said) > 0 && slices.Contains(between, said[len(said)-1]) {
+		said = said[:len(said)-1]
+	}
+	return len(said) > 0 && slices.Contains(opens, said[len(said)-1])
 }

@@ -275,9 +275,9 @@ compiler, and `depguard` refuses the import.
 - **Someone who gets a mail and stands beside its To as a name alone** is not
   seen. Addresses are. Hands that know their programs give both as what the
   field holds.
-- **What comes new in the moment of the press goes along unasked:** a file, or a
-  time to send it at. The last look is at what was there: the words, who gets
-  them and how it is set.
+- **What comes new in the moment of the press goes along unasked:** someone more
+  who gets it, a file, or a time to send it at. The last look is at what was
+  there: the words, who gets them and how it is set.
 - **A file in a row above the fields of its page is not shown.** There stand the
   page's lists, and a chat is full of files that go nowhere.
 - **Whom something is from and when it goes are known by words in English,** by
