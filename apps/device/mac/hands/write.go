@@ -53,7 +53,8 @@ func (h *Hands) Write(ctx context.Context, app act.App, field screen.Item, keep 
 		return nil
 	}
 	last := func(el C.AXUIElementRef) error { return typeIn(app, el, from, count, s) }
-	for _, way := range append(ways(app, field, was, keep, from, count, s), last) {
+	// Keys may get lost, as where a page has yet to notice that it has the cursor.
+	for _, way := range append(ways(app, field, was, keep, from, count, s), last, last) {
 		there := false
 		switch err := work(ctx, field, func(el C.AXUIElementRef) error {
 			if now, ok := again(field); !ok || !words.Same(now.Lines, was) {

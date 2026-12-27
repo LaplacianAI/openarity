@@ -1,0 +1,24 @@
+name: try-keys
+on:
+  push:
+    branches: [try/device-mac-keys]
+permissions:
+  contents: read
+jobs:
+  keys:
+    strategy:
+      fail-fast: false
+      matrix:
+        on: [macos-15-intel, macos-26, macos-26-intel]
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: apps/device
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: apps/device/go.mod
+          cache-dependency-path: apps/device/go.sum
+      - run: sw_vers; "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --version; go build -o /tmp/zzkeys ./mac/cmd/zzkeys && /tmp/zzkeys
