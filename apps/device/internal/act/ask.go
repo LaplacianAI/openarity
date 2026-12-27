@@ -208,11 +208,13 @@ const watchEvery = 250 * time.Millisecond
 
 // ask puts a question about a deed and gives the yes to it, or an error for
 // anything else. While the person thinks, the question follows all that goes
-// along, which they may change by hand.
+// along, which they may change by hand, and where the button is.
 func (w *Worker) ask(ctx context.Context, q Question, d deed) (Answer, error) {
-	if q.Holds == "" && q.To == "" && len(q.Files) == 0 && len(q.Set) == 0 {
+	along := q.Holds != "" || q.To != "" || len(q.Files) > 0 || len(q.Set) > 0
+	if !along && q.Item.Kind == "" {
 		return w.yes(ctx, q, nil)
 	}
+	q = w.placed(ctx, q)
 	watching, stop := context.WithCancel(ctx)
 	changed, over := make(chan Question, 1), make(chan struct{})
 	go func() {
@@ -225,7 +227,13 @@ func (w *Worker) ask(ctx context.Context, q Question, d deed) (Answer, error) {
 			if err != nil {
 				continue
 			}
-			if now := w.question(watching, v, d); !now.is(shown) {
+			now := w.placed(watching, w.question(watching, v, d))
+			if !along { // it is about the button alone, whatever comes and goes around that
+				at := now.Item
+				now = shown
+				now.Item.X, now.Item.Y, now.Item.W, now.Item.H = at.X, at.Y, at.W, at.H
+			}
+			if !now.is(shown) || !now.isWhere(shown) {
 				shown = now
 				select { // only the newest matters
 				case <-changed:
@@ -239,6 +247,21 @@ func (w *Worker) ask(ctx context.Context, q Question, d deed) (Answer, error) {
 	stop()
 	<-over
 	return a, err
+}
+
+// placed is a question whose item has no size where nobody sees it, as its app is behind
+// another.
+func (w *Worker) placed(ctx context.Context, q Question) Question {
+	if front, err := w.on.Front(ctx); err != nil || front != w.app {
+		q.Item.W, q.Item.H = 0, 0
+	}
+	return q
+}
+
+// isWhere is whether the items of two questions are at the same place.
+func (q Question) isWhere(o Question) bool {
+	a, b := q.Item, o.Item
+	return a.X == b.X && a.Y == b.Y && a.W == b.W && a.H == b.H
 }
 
 // yes puts a question and gives the yes to it, or an error for anything else.

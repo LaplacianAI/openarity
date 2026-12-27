@@ -39,6 +39,7 @@ int ax_answers(AXUIElementRef el);  // the same
 
 // Those that give a number give an AXError, 0 for none.
 void ax_patience(float seconds);
+void ax_ask(void);
 int ax_wake(int pid, int on);
 
 int ax_press(AXUIElementRef el);

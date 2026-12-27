@@ -512,6 +512,7 @@ type person struct {
 	asked []string
 	may   []string
 	did   []string
+	steps []Step   // each as it was begun, then as it was done, then that it is over
 	heard []string // what agents said, and that they are done
 	seqs  []int64
 	lost  []string
@@ -533,7 +534,7 @@ func (p *person) Lost(said string, err error) {
 
 func (p *person) Uses(app act.App) bool { return !slices.Contains(p.keepOut, app.Name) }
 
-func (p *person) MayUse(_ context.Context, app act.App) (bool, error) {
+func (p *person) MayUse(_ context.Context, _ string, app act.App) (bool, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.may = append(p.may, app.Name)
@@ -551,10 +552,16 @@ func (p *person) Ask(ctx context.Context, q act.Question, _ <-chan act.Question)
 	return answer(ctx, q), ctx.Err()
 }
 
-func (p *person) Did(what string) {
+func (p *person) Does(s Step) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.did = append(p.did, what)
+	p.steps = append(p.steps, s)
+}
+
+func (p *person) Did(s Step) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.did, p.steps = append(p.did, s.What), append(p.steps, s)
 }
 
 func (p *person) Hears(e agents.Event) {

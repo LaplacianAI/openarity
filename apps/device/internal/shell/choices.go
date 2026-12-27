@@ -1,0 +1,113 @@
+package shell
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+)
+
+// choices are what they chose, kept in a file of this app's folder.
+type choices struct {
+	mu   sync.Mutex
+	path string // none where nothing is kept
+
+	Apps map[string]choice `json:"apps"` // by name, those they were asked about
+	Off  bool              `json:"off"`  // agents may not use this computer
+}
+
+type choice struct {
+	May   bool   `json:"may"`
+	Since string `json:"since"`
+}
+
+// loadChoices is what was chosen before. Where that cannot be read nobody knows what they
+// said no to, so agents use nothing until they switch that on again.
+func loadChoices(folder string) *choices {
+	c := &choices{Apps: map[string]choice{}}
+	if folder == "" {
+		return c
+	}
+	c.path = filepath.Join(folder, "choices.json")
+	b, err := os.ReadFile(c.path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return c
+	}
+	if err == nil {
+		err = json.Unmarshal(b, c)
+	}
+	if err != nil || c.Apps == nil {
+		c.Apps, c.Off = map[string]choice{}, true
+	}
+	return c
+}
+
+// of is what they said about an app, and whether they did.
+func (c *choices) of(app string) (may, asked bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	a, asked := c.Apps[app]
+	return a.May, asked
+}
+
+func (c *choices) set(app string, may bool) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if was, asked := c.Apps[app]; !asked || was.May != may {
+		c.Apps[app] = choice{may, time.Now().Format(time.DateOnly)}
+	}
+	return c.keep()
+}
+
+func (c *choices) setOff(off bool) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.Off = off
+	return c.keep()
+}
+
+// apps are those they were asked about, by name.
+func (c *choices) apps() []App {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := []App{}
+	for _, name := range slices.SortedFunc(maps.Keys(c.Apps), func(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) }) {
+		out = append(out, App{name, c.Apps[name].May, c.Apps[name].Since})
+	}
+	return out
+}
+
+// keep writes the file, all of it or nothing. The lock is held.
+func (c *choices) keep() error {
+	if c.path == "" {
+		return nil
+	}
+	b, err := json.MarshalIndent(c, "", "  ")
+	if err != nil {
+		return err
+	}
+	folder := filepath.Dir(c.path)
+	if err := os.MkdirAll(folder, 0o700); err != nil {
+		return fmt.Errorf("keeping what you chose: %w", err)
+	}
+	f, err := os.CreateTemp(folder, ".choices-*") // for this person alone
+	if err != nil {
+		return fmt.Errorf("keeping what you chose: %w", err)
+	}
+	_, err = f.Write(append(b, '\n'))
+	if err = errors.Join(err, f.Close()); err == nil {
+		err = os.Rename(f.Name(), c.path)
+	}
+	if err != nil {
+		_ = os.Remove(f.Name())
+		return fmt.Errorf("keeping what you chose: %w", err)
+	}
+	return nil
+}

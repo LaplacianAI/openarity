@@ -1,0 +1,147 @@
+package shell
+
+import (
+	"github.com/LaplacianAI/openarity/apps/device/internal/act"
+	"github.com/LaplacianAI/openarity/apps/device/internal/screen"
+)
+
+// Shows is all that is on show, each time whole: whoever draws it needs nothing that was
+// before.
+type Shows struct {
+	// Linked is the team this computer is linked to; none where it is to nobody. Then
+	// Browser is that they are to say yes in their browser, Page the page for that where
+	// none opened, and Why what went wrong.
+	Linked  *Linked `json:"linked,omitempty"`
+	Browser bool    `json:"browser,omitempty"`
+	Page    string  `json:"page,omitempty"`
+	Why     string  `json:"why,omitempty"`
+
+	Lost    bool `json:"lost,omitempty"` // the team's server is not there for now
+	Allowed bool `json:"allowed"`        // the system lets this app work others
+	May     bool `json:"may"`            // and they let agents use this computer
+	Busy    bool `json:"busy,omitempty"` // an agent is at work
+
+	// Talk is what was said and done since they spoke last, the oldest first.
+	Talk []Entry `json:"talk"`
+	// Ask is what they are asked, and Kept what they said that reached nobody.
+	Ask  *Ask   `json:"ask,omitempty"`
+	Kept string `json:"kept,omitempty"`
+	Apps []App  `json:"apps"` // those they were asked about, by name
+}
+
+// Linked is a team, and who is known there.
+type Linked struct {
+	Server  string `json:"server"`
+	Team    string `json:"team"`
+	Person  string `json:"person,omitempty"`
+	Answers string `json:"answers,omitempty"` // who answers them, and how they turn to others
+}
+
+// Kind is what an Entry is.
+type Kind string
+
+const (
+	Said  Kind = "said"  // by them
+	Agent Kind = "agent" // by an agent, who may write on
+	Now   Kind = "now"   // a step that an agent does this moment
+	Step  Kind = "step"  // one that is done
+	Note  Kind = "note"  // from this app itself
+)
+
+// Entry is one thing that was said or done. It goes by its number, which stays, and a
+// later one has a higher one.
+type Entry struct {
+	ID    int    `json:"id"`
+	Kind  Kind   `json:"kind"`
+	Who   string `json:"who,omitempty"` // the agent
+	In    string `json:"in,omitempty"`  // the app a step is in
+	Title string `json:"title,omitempty"`
+	Text  string `json:"text"`
+	MS    int64  `json:"ms,omitempty"` // how long a step took
+	// Do is what a note offers to do (Does.Do), and Of the app that is for.
+	Do string `json:"do,omitempty"`
+	Of string `json:"of,omitempty"`
+}
+
+// Ask is a question. Its number is another one each time that something in it changes.
+type Ask struct {
+	ID    int    `json:"id"`
+	Title string `json:"title"`
+	// Body is all that goes along with a yes, a part each, where the title has not all of
+	// it, and Small what else there is to say.
+	Body  []Part `json:"body,omitempty"`
+	Small string `json:"small,omitempty"`
+	Yes   string `json:"yes"`
+	No    string `json:"no"`
+	App   string `json:"app,omitempty"`   // the app that it asks leave for
+	Again bool   `json:"again,omitempty"` // it changed while they thought
+	// Ring is where on the screen the button is that it is about, from the top left.
+	Ring *Box `json:"ring,omitempty"`
+}
+
+// Part is some of what goes along.
+type Part struct {
+	What string `json:"what,omitempty"` // "to", "files"
+	Text string `json:"text"`
+}
+
+// Box is a place on the screen, in points from its top left.
+type Box struct {
+	X float64 `json:"x"`
+	Y float64 `json:"y"`
+	W float64 `json:"w"`
+	H float64 `json:"h"`
+}
+
+func ringOf(it screen.Item) *Box {
+	if it.W < 1 || it.H < 1 {
+		return nil
+	}
+	return &Box{it.X, it.Y, it.W, it.H}
+}
+
+// App is an app that they were asked about.
+type App struct {
+	Name  string `json:"name"`
+	May   bool   `json:"may"`
+	Since string `json:"since"` // the day they said so: "2026-12-24"
+}
+
+// Does is something they did.
+type Does struct {
+	Do   string `json:"do"`
+	Text string `json:"text,omitempty"`
+	Yes  bool   `json:"yes,omitempty"`
+	// Ask is the question that was on show as they began, by its number, and MS how long
+	// it had been by then.
+	Ask int   `json:"ask,omitempty"`
+	MS  int64 `json:"ms,omitempty"`
+}
+
+// What they can do.
+const (
+	DoSay    = "say"    // Text, which may be the answer to Ask
+	DoAnswer = "answer" // Yes or no to Ask, by a button
+	DoAgain  = "again"  // what is Kept is said again
+	DoStop   = "stop"   // all that agents do here is over
+	DoLink   = "link"   // this computer, to the server Text
+	DoUnlink = "unlink"
+	DoForget = "forget" // the link, though the server cannot be told
+	DoAllow  = "allow"  // they are shown where the system lets this app work others
+	DoMay    = "may"    // agents may use this computer, or not
+	DoApp    = "app"    // agents may use the app Text, or not
+)
+
+// asks is a question as it is shown.
+func asks(q act.Question) *Ask {
+	a := &Ask{Title: tame(q.Text), Yes: clean(q.Yes), No: "No", Ring: ringOf(q.Item)}
+	a.with("", q.Holds)
+	a.with("to", q.To)
+	for _, f := range q.Files {
+		a.with("file", f)
+	}
+	for _, set := range q.Set {
+		a.with("", set)
+	}
+	return a
+}
