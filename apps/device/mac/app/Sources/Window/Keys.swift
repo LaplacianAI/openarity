@@ -21,7 +21,8 @@ public final class Keys {
 			MainActor.assumeIsolated { Keys.types() }
 			return noErr
 		}, 1, &kind, nil, nil)
-		model.shortcut = RegisterEventHotKey(UInt32(kVK_Space), UInt32(optionKey), EventHotKeyID(signature: 0x4F41_5254, id: 1), GetApplicationEventTarget(), 0, &hot) == noErr
+		// Another app may have the same. macOS says nothing of that, and tells both.
+		RegisterEventHotKey(UInt32(kVK_Space), UInt32(optionKey), EventHotKeyID(signature: 0x4F41_5254, id: 1), GetApplicationEventTarget(), 0, &hot)
 		follow()
 	}
 

@@ -11,7 +11,7 @@ public struct BubbleView: View {
 	public var body: some View {
 		Group {
 			switch model.card {
-			case .rest: Pill(model: model, says: "Openarity", small: model.shortcut ? "⌥ space" : "type", icon: "keyboard")
+			case .rest: Pill(model: model, says: "Openarity", small: "⌥ space", icon: "keyboard")
 			case .unlinked: Pill(model: model, says: "Link this Mac", icon: "link")
 			case .down: Told(model: model, icon: "exclamationmark.triangle", title: "Openarity stopped", text: "Something keeps going wrong. What it was is in the log.", button: "Start again") { model.core.start() }
 			case let .lost(kept):
@@ -104,7 +104,7 @@ struct TypeButton: View {
 		Button { model.type() } label: { Image(systemName: "keyboard") }
 			.buttonStyle(RoundButton(on: model.typing))
 			.accessibilityLabel(model.typing ? "Stop typing" : "Type")
-			.help(model.shortcut ? "Type (⌥ space)" : "Type")
+			.help("Type (⌥ space)")
 	}
 }
 

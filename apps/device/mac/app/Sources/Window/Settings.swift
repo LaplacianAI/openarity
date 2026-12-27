@@ -117,10 +117,17 @@ struct You: View {
 		if let linked = now.linked {
 			Rows {
 				Row(icon: "person.2", title: linked.team, text: linked.person.map { "as \($0), at \(host(linked.server))" } ?? host(linked.server)) {
-					Button("Sign out…") { asks = true }.buttonStyle(WindowButton())
-						.confirmationDialog("Sign this Mac out of \(linked.team)?", isPresented: $asks) {
-							Button("Sign out", role: .destructive) { model.core.does(Does(.unlink)) }
-						} message: { Text("Agents can’t use it any more. Your chat stays where it is.") }
+					if !asks { Button("Sign out…") { asks = true }.buttonStyle(WindowButton()) }
+				}
+				if asks { // here, and in no dialog of macOS: that needs its icons, and hangs where they do not come
+					Hair()
+					Row(title: "Sign this Mac out of \(linked.team)?", text: "Agents can’t use it any more. Your chat stays where it is.") {
+						Button("Cancel") { asks = false }.buttonStyle(WindowButton())
+						Button("Sign out") {
+							asks = false
+							model.core.does(Does(.unlink))
+						}.buttonStyle(WindowButton(main: true))
+					}
 				}
 			}
 			if let answers = linked.answers { Text(answers).foregroundStyle(Look.dim).fixedSize(horizontal: false, vertical: true) }

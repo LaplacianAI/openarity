@@ -146,12 +146,7 @@ final class Panel: NSPanel {
 			}
 			let to = convertPoint(toScreen: at)
 			return setFrameOrigin(CGPoint(x: to.x - held.x, y: to.y - held.y))
-		case .leftMouseUp:
-			held = nil
-			if drags {
-				drags = false
-				return
-			}
+		case .leftMouseUp: held = nil
 		default: break
 		}
 		super.sendEvent(e)

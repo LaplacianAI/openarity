@@ -36,7 +36,7 @@ public final class Menu: NSObject, NSMenuDelegate {
 		out.append(entry("Stop everything", "square", #selector(stops), "\u{1B}", [], enabled: now.busy))
 		out.append(may)
 		out.append(.separator())
-		out.append(entry("Type to them", "keyboard", #selector(types), model.shortcut ? " " : "", .option, enabled: now.linked != nil))
+		out.append(entry("Type to them", "keyboard", #selector(types), " ", .option, enabled: now.linked != nil))
 		if now.linked == nil { out.append(entry("Link this Mac…", "link", #selector(starts))) } else { out.append(entry("The chat on the dashboard", "arrow.up.forward.square", #selector(dashboard))) }
 		out.append(entry("Settings…", "gearshape", #selector(settings), ",", .command))
 		out.append(entry("Quit Openarity", "xmark", #selector(quits), "q", .command))

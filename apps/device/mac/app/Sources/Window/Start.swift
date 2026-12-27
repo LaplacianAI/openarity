@@ -81,7 +81,7 @@ public struct Start: View {
 
 	private var say: some View {
 		Once(number: 3, done: false, title: "Say what you want") {
-			Small((model.shortcut ? "Press ⌥ space in any app, and type." : "Click the bubble, and type. Another app has ⌥ space already.") + " Your own voice comes with a later version.")
+			Small("Press ⌥ space in any app, and type. Your own voice comes with a later version.")
 			Button { done(); model.type() } label: { Label("Type something", systemImage: "keyboard") }
 				.buttonStyle(WindowButton(main: now.linked != nil && now.allowed)).disabled(now.linked == nil).padding(.top, 4)
 		}

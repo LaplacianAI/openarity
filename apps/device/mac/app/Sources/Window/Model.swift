@@ -14,8 +14,6 @@ public final class Model {
 	private(set) var wanted = 0
 	/// The last entry of the talk they had time to read.
 	public private(set) var seen = 0
-	/// Whether ⌥ space is this app's. Another may have it already.
-	public internal(set) var shortcut = true
 	/// Opens the window that links this Mac, and the one with the settings.
 	@ObservationIgnored public var opensStart: () -> Void = {}
 	@ObservationIgnored public var opensSettings: () -> Void = {}

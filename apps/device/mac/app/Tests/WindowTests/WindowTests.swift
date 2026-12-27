@@ -282,42 +282,30 @@ import Testing
 		#expect(all.named == [to, also] && all.text == [text])
 	}
 
-	/// They drag it by whatever is in it, and press what they do not drag. The window is far
-	/// off every screen, and nobody sees it.
+	/// They drag it by whatever is in it, and press what they do not drag.
 	@Test func itIsDraggedByWhatIsInIt() async throws {
-		let m = model(), panel = Panel(), view = Hosted(rootView: BubbleView(model: m).fixedSize())
-		panel.alphaValue = 0
-		panel.contentView = view
-		panel.setContentSize(view.fittingSize)
-		panel.setFrameOrigin(CGPoint(x: -20000, y: -20000))
-		panel.orderFrontRegardless()
+		let m = model(), panel = Panel(), u = Unseen(BubbleView(model: m).fixedSize(), in: panel)
 		defer { panel.orderOut(nil) }
 		try await Task.sleep(for: .milliseconds(200))
-		let send = { (kind: NSEvent.EventType, x: CGFloat, y: CGFloat) in
-			panel.sendEvent(NSEvent.mouseEvent(with: kind, location: CGPoint(x: x, y: y), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!)
-			try? await Task.sleep(for: .milliseconds(40))
-		}
-		await send(.leftMouseDown, 60, 20)
-		await send(.leftMouseDragged, 62, 21) // a hand is never still
+		await u.send(.leftMouseDown, 60, 20)
+		await u.send(.leftMouseDragged, 62, 21) // a hand is never still
 		#expect(panel.frame.origin == CGPoint(x: -20000, y: -20000))
-		await send(.leftMouseUp, 62, 21)
+		await u.send(.leftMouseUp, 62, 21)
 		#expect(m.typing)
 		m.stopTyping()
 		try await Task.sleep(for: .milliseconds(100))
-		await send(.leftMouseDown, 60, 20)
-		await send(.leftMouseDragged, 90, 50)
+		await u.send(.leftMouseDown, 60, 20)
+		await u.send(.leftMouseDragged, 90, 50)
 		#expect(panel.frame.origin == CGPoint(x: -19970, y: -19970))
-		await send(.leftMouseDragged, 70, 30) // seen from where it is now
+		await u.send(.leftMouseDragged, 70, 30) // seen from where it is now
 		#expect(panel.frame.origin == CGPoint(x: -19960, y: -19960))
-		await send(.leftMouseUp, 60, 20)
+		await u.send(.leftMouseUp, 60, 20)
 		#expect(!m.typing)
-		await send(.leftMouseDown, 60, 20)
-		await send(.leftMouseUp, 60, 20)
+		await u.click(60, 20)
 		#expect(m.typing)
 		// In the line they type in, a drag is for its text.
-		panel.setContentSize(view.fittingSize)
-		view.layoutSubtreeIfNeeded()
-		let held = stride(from: CGFloat(2), to: view.bounds.height, by: 2).map { panel.holds(CGPoint(x: 60, y: $0)) }
+		u.fits()
+		let held = stride(from: CGFloat(2), to: u.view.bounds.height, by: 2).map { panel.holds(CGPoint(x: 60, y: $0)) }
 		#expect(held.contains(false) && held.first == true && held.last == true)
 	}
 
@@ -374,48 +362,66 @@ import Testing
 	}
 
 	@Test func aDayIsTheSameEverywhere() {
-		let here = NSTimeZone.default
-		defer { NSTimeZone.default = here }
+		defer {
+			unsetenv("TZ")
+			NSTimeZone.resetSystemTimeZone()
+		}
 		for zone in ["Pacific/Honolulu", "Asia/Kolkata", "Pacific/Kiritimati"] {
-			NSTimeZone.default = TimeZone(identifier: zone)!
+			setenv("TZ", zone, 1)
+			NSTimeZone.resetSystemTimeZone()
+			#expect(TimeZone.current.identifier == zone)
 			#expect(Apps.day("2026-12-24").contains("24"), "in \(zone)")
 		}
 		#expect(Apps.day("long ago") == "long ago")
 	}
 
-	/// It shows a window, so not beside someone's work.
-	@Test(.enabled(if: ProcessInfo.processInfo.environment["CI"] != nil)) func signingOutIsAskedFirst() async throws {
-		var now = Shows()
-		now.linked = Linked(server: "https://o.example.com", team: "Acme", person: "Sam")
-		let w = NSWindow(contentViewController: NSHostingController(rootView: Settings(model: Model(core: Core(shows: now)), page: .you)))
-		w.isReleasedWhenClosed = false
-		w.setContentSize(CGSize(width: 690, height: 470))
-		w.center()
-		w.orderFrontRegardless()
-		defer { w.orderOut(nil) }
-		let pressed = await Task.detached { Self.press("Sign out…") }.value
-		#expect(pressed)
-		for _ in 0 ..< 100 where w.attachedSheet == nil { try await Task.sleep(for: .milliseconds(20)) }
-		#expect(w.attachedSheet != nil)
-		if let sheet = w.attachedSheet { w.endSheet(sheet) }
+	/// One click asks, and another does it.
+	@Test func signingOutIsAskedFirst() async throws {
+		let b = try Beneath(#"echo '{"linked":{"server":"https://o.example.com","team":"Acme"},"allowed":true,"may":true,"talk":[],"apps":[]}'; cat > told"#)
+		b.core.start()
+		await b.until("it is linked") { b.core.shows.linked != nil }
+		let u = Unseen(You(model: Model(core: b.core)).frame(width: 480), in: NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false))
+		defer { u.panel.orderOut(nil) }
+		try await Task.sleep(for: .milliseconds(200))
+		let high = u.view.fittingSize.height
+		await u.click(430, high - 24) // “Sign out…”, at the right of the first row
+		#expect(b.file("told").isEmpty)
+		u.fits()
+		#expect(u.view.fittingSize.height > high + 40)
+		await u.click(430, 24) // “Sign out”, at the right of the row that came
+		await b.until("it is told") { b.file("told").contains("unlink") }
+		b.core.stop()
+	}
+}
+
+/// A view in a window that nobody sees: far off every screen, and clear.
+@MainActor final class Unseen<Content: View> {
+	let panel: NSPanel
+	let view: Hosted<Content>
+
+	init(_ content: Content, in panel: NSPanel) {
+		self.panel = panel
+		view = Hosted(rootView: content)
+		panel.isReleasedWhenClosed = false
+		panel.alphaValue = 0
+		panel.contentView = view
+		fits()
+		panel.setFrameOrigin(CGPoint(x: -20000, y: -20000))
+		panel.orderFrontRegardless()
 	}
 
-	/// Presses a button of this program itself, for which nobody has to allow it anything.
-	private nonisolated static func press(_ name: String) -> Bool {
-		func ask(_ of: AXUIElement, _ what: String) -> AnyObject? {
-			var out: AnyObject?
-			return AXUIElementCopyAttributeValue(of, what as CFString, &out) == .success ? out : nil
-		}
-		func find(_ e: AXUIElement, _ depth: Int) -> AXUIElement? {
-			if ask(e, kAXRoleAttribute) as? String == kAXButtonRole, [kAXTitleAttribute, kAXDescriptionAttribute].contains(where: { ask(e, $0) as? String == name }) { return e }
-			guard depth < 30, let all = ask(e, kAXChildrenAttribute) as? [AXUIElement] else { return nil }
-			return all.lazy.compactMap { find($0, depth + 1) }.first
-		}
-		let app = AXUIElementCreateApplication(getpid())
-		for _ in 0 ..< 100 {
-			if let b = find(app, 0) { return AXUIElementPerformAction(b, kAXPressAction as CFString) == .success }
-			usleep(50000)
-		}
-		return false
+	func fits() {
+		panel.setContentSize(view.fittingSize)
+		view.layoutSubtreeIfNeeded()
+	}
+
+	func send(_ kind: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat) async {
+		panel.sendEvent(NSEvent.mouseEvent(with: kind, location: CGPoint(x: x, y: y), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!)
+		try? await Task.sleep(for: .milliseconds(40))
+	}
+
+	func click(_ x: CGFloat, _ y: CGFloat) async {
+		await send(.leftMouseDown, x, y)
+		await send(.leftMouseUp, x, y)
 	}
 }
