@@ -18,6 +18,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/device/internal/act/pretend"
 	"github.com/LaplacianAI/openarity/apps/device/internal/screen"
 	"github.com/LaplacianAI/openarity/apps/device/internal/steps"
+	"github.com/LaplacianAI/openarity/apps/device/internal/words"
 	"github.com/LaplacianAI/openarity/apps/device/mac/hands"
 	"github.com/LaplacianAI/openarity/apps/device/mac/testapp/window"
 )
@@ -269,19 +270,21 @@ func TestAppsAndAddressesAreOpened(t *testing.T) {
 		return func() bool { app, err := on.Front(t.Context()); return err == nil && is(app) }
 	}
 	soon(t, "our window is in front", front(func(a act.App) bool { return a.PID == p.PID && a.Kind == act.Plain }))
-	name, ok := on.Installed("calculator")
-	if !ok {
-		t.Fatal("there is no Calculator")
+	all, err := on.Apps(t.Context())
+	name, _ := words.Meant(all, "calculator")
+	if err != nil || name == "" {
+		t.Fatalf("there is no Calculator among %q (%v)", all, err)
 	}
-	if err := on.Launch(t.Context(), name); err != nil {
-		t.Fatal(err)
+	app, err := on.Launch(t.Context(), name)
+	if err != nil || app.Name != name || app.PID == 0 {
+		t.Fatalf("%+v (%v)", app, err)
 	}
-	soon(t, "the Calculator is in front", front(func(a act.App) bool { return a.Name == "Calculator" && a.Kind == act.Plain }))
+	soon(t, "the Calculator is in front", front(func(a act.App) bool { return a == app && a.Kind == act.Plain }))
 	if err := on.Browse(t.Context(), "https://example.com/", act.App{}); err != nil {
 		t.Fatal(err)
 	}
 	soon(t, "the browser is in front", front(func(a act.App) bool { return a.Kind == act.Browser }))
-	if err := on.Launch(t.Context(), "Finder"); err != nil {
+	if _, err := on.Launch(t.Context(), "Finder"); err != nil {
 		t.Fatal(err)
 	}
 	soon(t, "the Finder is in front", front(func(a act.App) bool { return a.Kind == act.Files }))

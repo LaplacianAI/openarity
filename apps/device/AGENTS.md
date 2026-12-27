@@ -27,7 +27,7 @@ apps/device/
       looks.go     what an agent asks of a computer, the answer to its look, and stopping a run
     link/        linking this computer: the browser is opened on the team's page, and brings a pass back to 127.0.0.1
     keys/        this computer's key, in the system's own safe place (the Keychain on a Mac)
-    words/       what was said against what is on the screen: folded, by stems, by letters apart, in any script
+    words/       what was said against what is on the screen: folded, by stems, by letters apart, in any script; which app is meant by what someone calls it (called.go)
     screen/      a window as items of the same kinds on every system
       view.go      Item, View: what can be used, and what a row is called
       identity.go  what an item is known by, so that it is found again after it moved: its row, or the names of its entry
@@ -230,6 +230,10 @@ compiler, and `depguard` refuses the import.
   through, is not done, and a question is taken back in time. That goes by the
   clock on the wall: Go's own stands still while a Mac or a Linux computer
   sleeps, and on Windows it does not, which is to be seen to there.
+- **Any installed app opens, by whatever they call it** (`words.Meant`): "photoshop" is
+  Adobe Photoshop 2026, and "vs code" Visual Studio Code. What fits several is not
+  guessed, nor is what only says a kind ("editor"): the agent is given the names of
+  the apps there are, and says which. What is off limits is not even opened.
 - **A window is read through `read` alone,** and a private one is given to
   nobody, also when it became one a moment ago.
 - **The person's own words are never written over,** in a document or a note.

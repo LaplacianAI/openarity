@@ -13,6 +13,45 @@ import (
 	"github.com/LaplacianAI/openarity/apps/device/internal/words"
 )
 
+// meant is the installed app that an agent wants opened, by whatever it calls it, or none.
+// What is in the window by just that name comes before an app that is only called like it.
+func (w *Worker) meant(ctx context.Context, called string) (string, error) {
+	all, err := w.on.Apps(ctx)
+	if err != nil {
+		return "", err
+	}
+	name, several := words.Meant(all, called)
+	if name != "" && words.Calls(name, called) >= words.Ending {
+		return name, nil
+	}
+	if (name != "" || len(several) > 0) && w.may[w.app.Name] {
+		if v, err := w.read(ctx); err == nil {
+			if _, there, _ := w.goesBy(v, called, false); there {
+				return "", nil
+			}
+		}
+	}
+	if len(several) > 0 {
+		few := several[:min(len(several), severalMost)]
+		return "", fmt.Errorf("several apps are called like %s: %s. Say which", quote(called), strings.Join(few, ", "))
+	}
+	return name, nil
+}
+
+const (
+	severalMost   = 8  // apps that are named where one of them may be meant
+	installedMost = 60 // and where none is, so that an agent can tell which is "the editor"
+)
+
+// installed is the apps that there are, in a sentence for an agent that knows none by name.
+func (w *Worker) installed(ctx context.Context) string {
+	all, _ := w.on.Apps(ctx)
+	if len(all) == 0 {
+		return ""
+	}
+	return "Installed are: " + strings.Join(all[:min(len(all), installedMost)], ", ")
+}
+
 // launch opens an app, or brings it to the front, and the work goes on there.
 func (w *Worker) launch(ctx context.Context, name string) error {
 	if untouchable(App{Name: name}) {
@@ -26,11 +65,15 @@ func (w *Worker) launch(ctx context.Context, name string) error {
 	if err := w.still(ctx); err != nil {
 		return err
 	}
-	if err := w.on.Launch(ctx, name); err != nil {
+	app, err := w.on.Launch(ctx, name)
+	if err != nil {
 		return err
 	}
-	// An app may go by the end of its full name.
-	if err := w.goTo(ctx, func(a App) bool { return words.Ends(name, a.Name) }, name); err != nil {
+	if untouchable(app) {
+		return errNever(name)
+	}
+	// One that only starts another gives way to that, which goes by a name like it.
+	if err := w.goTo(ctx, func(a App) bool { return a.PID == app.PID || words.Calls(name, a.Name) >= words.Ending }, name); err != nil {
 		return err
 	}
 	w.did("Opened " + name)

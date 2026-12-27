@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -273,19 +272,19 @@ func (c *Computer) Back(ctx context.Context, app act.App) error {
 	})
 }
 
-func (c *Computer) Installed(name string) (string, bool) {
+func (c *Computer) Apps(ctx context.Context) ([]string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	var all []string
 	for _, p := range c.programs {
-		if name != "" && strings.EqualFold(p.Name, name) {
-			return p.Name, true
-		}
+		all = append(all, p.Name)
 	}
-	return "", false
+	return all, ctx.Err()
 }
 
-func (c *Computer) Launch(ctx context.Context, name string) error {
-	return c.toFront(ctx, "launch "+name, func(p *Program) bool { return p.Name == name }, func(*Program) {})
+func (c *Computer) Launch(ctx context.Context, name string) (app act.App, err error) {
+	err = c.toFront(ctx, "launch "+name, func(p *Program) bool { return p.Name == name }, func(p *Program) { app = p.App })
+	return app, err
 }
 
 // Browse opens an address in app when that is a browser, else in the first.

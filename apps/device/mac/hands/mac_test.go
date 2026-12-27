@@ -240,30 +240,55 @@ func TestOnlyWebAddressesAreOpened(t *testing.T) {
 	}
 }
 
-// Someone says "open Code" or "open mail". An app of just that name comes before one
-// that ends in it, wherever each lies.
-func TestAnAppIsFoundByItsName(t *testing.T) {
+// All that can be opened is found: in the usual folders, one folder further down, and
+// wherever else macOS's search knows of one. Of two with one name it is the first.
+func TestAllInstalledAppsAreFound(t *testing.T) {
 	apps, more := t.TempDir(), t.TempDir()
 	for _, p := range []string{
-		filepath.Join(apps, "Visual Studio Code.app"), filepath.Join(apps, "Mailspring.app"), filepath.Join(apps, "Proton Mail.app"),
-		filepath.Join(apps, "Tools", "Activity Monitor.app"), filepath.Join(apps, "Code.txt"), filepath.Join(more, "Mail.app"),
+		filepath.Join(apps, "Blender.app"), filepath.Join(apps, "Adobe Photoshop 2026", "Adobe Photoshop 2026.app"), filepath.Join(apps, "Notes.txt"),
+		filepath.Join(more, "Mail.app"), filepath.Join(more, "Unity", "Hub", "Editor", "6000.1", "Unity.app"), filepath.Join(more, "Blender.app"),
 	} {
 		if err := os.MkdirAll(p, 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
-	defer hands.Places(apps, more, filepath.Join(more, "Mail.app"))()
+	defer hands.Places([]string{apps, filepath.Join(more, "Mail.app")}, []string{filepath.Join(more, "Unity", "Hub", "Editor", "6000.1", "Unity.app"), filepath.Join(more, "Blender.app")})()
 	h := hands.New()
-	for said, want := range map[string]string{
-		"Code": "Visual Studio Code", "visual studio code": "Visual Studio Code", "mail": "Mail", "Proton Mail": "Proton Mail",
-		"activity monitor": "Activity Monitor", "Monitor": "Activity Monitor", "spring": "", "Studio": "", "": "", "..": "", filepath.Base(apps): "",
+	if got, err := h.Apps(t.Context()); err != nil || !slices.Equal(got, []string{"Blender", "Adobe Photoshop 2026", "Mail", "Unity"}) {
+		t.Errorf("%q (%v)", got, err)
+	}
+	if _, err := h.Launch(t.Context(), "Nothing of that name"); err == nil {
+		t.Error("an app that is not there was opened")
+	}
+}
+
+// Of what macOS's search finds, many are parts of another app or kept by one for itself.
+func TestAPartOfAnAppIsNone(t *testing.T) {
+	for path, want := range map[string]bool{
+		"/Applications/Blender.app": false, "/Users/sam/Downloads/Blender.app": false, "/Applications/Unity/Hub/Editor/6000.1/Unity.app": false, "/Volumes/Work/Tools/OBS.app": false,
+		"/Applications/Slack.app/Contents/Frameworks/Slack Helper.app": true, "/Users/sam/Library/Application Support/zoom.us/Plugins/ZoomClips.app": true,
+		"/Users/sam/code/site/node_modules/electron/dist/Electron.app": true, "/Users/sam/.Trash/Old.app": true, "/System/Library/CoreServices/Dock.app": true,
 	} {
-		if got, ok := h.Installed(said); got != want || ok != (want != "") {
-			t.Errorf("%q is %q, %v; want %q", said, got, ok, want)
+		if got := hands.Inner(path); got != want {
+			t.Errorf("%s is a part of another: %v, want %v", path, got, want)
 		}
 	}
-	if err := h.Launch(t.Context(), "Nothing of that name"); err == nil {
-		t.Error("an app that is not there was opened")
+}
+
+// What is off limits is not even opened, whoever wants it.
+func TestWhatIsOffLimitsIsNotOpened(t *testing.T) {
+	h := hands.New()
+	for _, name := range []string{"Passwords", "System Settings"} {
+		path := "/System/Applications/" + name + ".app"
+		undo := hands.Places([]string{path}, nil)
+		all, err := h.Apps(t.Context())
+		if err != nil || len(all) != 1 {
+			t.Fatalf("%q (%v)", all, err)
+		}
+		if app, err := h.Launch(t.Context(), all[0]); err != nil || app.Kind != act.Locked || app.PID != 0 {
+			t.Errorf("%s: %+v (%v), want it left alone", name, app, err)
+		}
+		undo()
 	}
 }
 

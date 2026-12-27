@@ -23,8 +23,10 @@ apps_app apps_of(int pid);
 
 int apps_browses(const char *path); // whether it opens web addresses
 char *apps_browser(void);           // the one the person uses
+char *apps_name(const char *path);  // as macOS shows it
+char *apps_id(const char *path);
 
-// Each has handsOpened(what, why) called when it is over. why is NULL when it went well.
+// Each has handsOpened(what, pid, why) called when it is over. why is NULL when it went well.
 void apps_open(const char *path, uintptr_t what);
 void apps_browse(const char *address, const char *path, uintptr_t what);
 

@@ -10,19 +10,21 @@ package hands
 import "C"
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime/cgo"
+	"slices"
 	"strings"
 	"time"
 	"unsafe"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/act"
-	"github.com/LaplacianAI/openarity/apps/device/internal/words"
 )
 
 // wakesIn is how long it may take until an app that was asked to tells what is on
@@ -37,8 +39,9 @@ const finder = "com.apple.finder"
 
 // traits are what is known of an app by where it lies.
 type traits struct {
-	browses bool // it opens web addresses
-	silent  bool // it tells what is on its pages only once it is asked to
+	name    string // as macOS shows it
+	browses bool   // it opens web addresses
+	silent  bool   // it tells what is on its pages only once it is asked to
 }
 
 // Front is the app in front of the person.
@@ -49,6 +52,9 @@ func (h *Hands) Front(ctx context.Context) (act.App, error) {
 // app is an app in the shared words, and where it lies.
 func (h *Hands) app(a C.apps_app) (act.App, string) {
 	name, id, path := text(a.name), text(a.id), text(a.path)
+	if path != "" { // the name it is installed under, and not the short one it may give itself
+		name = cmp.Or(h.traits(path).name, name)
+	}
 	return act.App{PID: int(a.pid), Name: name, Kind: h.kind(id, path)}, path
 }
 
@@ -72,7 +78,7 @@ func (h *Hands) traits(path string) traits {
 		defer C.free(unsafe.Pointer(c))
 		// Whatever is built from Chrome carries this file.
 		engine, _ := filepath.Glob(filepath.Join(path, "Contents/Frameworks/*.framework/Versions/*/Resources/icudtl.dat"))
-		t = traits{browses: C.apps_browses(c) != 0, silent: len(engine) > 0}
+		t = traits{name: nameOf(path), browses: C.apps_browses(c) != 0, silent: len(engine) > 0}
 		h.kinds[path] = t
 	}
 	return t
@@ -94,51 +100,105 @@ func (h *Hands) wake(ctx context.Context, app act.App) (asked bool) {
 	return asked
 }
 
-// places are where apps lie. Those in a folder of one of them are found too.
+// places are where apps lie, one of a name before another further down. Those in a folder
+// of one of them are found too, and macOS's search finds the rest (elsewhere).
 var places = func() []string {
 	home, _ := os.UserHomeDir()
 	return []string{"/Applications", filepath.Join(home, "Applications"), "/System/Applications", "/System/Library/CoreServices/Finder.app"}
 }
 
-// Installed is an app by its name, or by the end of it: "Code" is Visual Studio
-// Code. One that has just that name comes first.
-func (h *Hands) Installed(name string) (string, bool) {
-	path, ok := find(name)
-	if !ok {
-		return "", false
+// Apps are all that can be opened, by the names that macOS shows for them.
+func (h *Hands) Apps(ctx context.Context) ([]string, error) {
+	var names []string
+	for _, app := range installed(ctx) {
+		names = append(names, app.name)
 	}
-	return called(path), true
+	return names, ctx.Err()
 }
 
-func called(path string) string { return strings.TrimSuffix(filepath.Base(path), ".app") }
+type lies struct{ name, path string }
 
-func find(name string) (path string, ok bool) {
+// installed is each app once by its name, with where it lies.
+func installed(ctx context.Context) (all []lies) {
+	seen := map[string]bool{}
+	add := func(path string) {
+		if filepath.Ext(path) != ".app" {
+			return
+		}
+		if name := nameOf(path); name != "" && !seen[name] {
+			seen[name] = true
+			all = append(all, lies{name, path})
+		}
+	}
 	for _, place := range places() {
 		for _, under := range []string{"", "*.app", "*/*.app"} {
-			all, _ := filepath.Glob(filepath.Join(place, under))
-			for _, p := range all {
-				switch {
-				case filepath.Ext(p) != ".app":
-				case words.Fold(called(p)) == words.Fold(name):
-					return p, true
-				case path == "" && words.Ends(called(p), name):
-					path = p
-				}
+			some, _ := filepath.Glob(filepath.Join(place, under))
+			for _, p := range some {
+				add(p)
 			}
 		}
 	}
-	return path, path != ""
+	for _, p := range elsewhere(ctx) {
+		add(p)
+	}
+	return all
+}
+
+const (
+	bundles = "kMDItemContentType == 'com.apple.application-bundle'"
+	// searchIn is how long macOS's search may take. It takes a tenth of a second.
+	searchIn = 2 * time.Second
+)
+
+// inner is in the path of what nobody installed as an app: a part of another, or what one
+// keeps for itself.
+var inner = regexp.MustCompile(`\.(?:app|framework|bundle|plugin|xpc|appex)/|/(?:Library|node_modules|DerivedData|\.[^/]+)/`)
+
+// elsewhere is what macOS's search knows of apps in other folders. With no search, as
+// where someone switched it off, it is nothing.
+var elsewhere = func(ctx context.Context) (all []string) {
+	ctx, late := context.WithTimeout(ctx, searchIn)
+	defer late()
+	out, _ := exec.CommandContext(ctx, "/usr/bin/mdfind", "-0", bundles).Output()
+	for p := range strings.SplitSeq(string(out), "\x00") {
+		if p != "" && !inner.MatchString(p) {
+			all = append(all, p)
+		}
+	}
+	slices.Sort(all)
+	return all
+}
+
+// nameOf is an app's name as macOS shows it, in the person's language.
+func nameOf(path string) string {
+	c := C.CString(path)
+	defer C.free(unsafe.Pointer(c))
+	return text(C.apps_name(c))
 }
 
 // Launch opens an app, or brings it to the front with a window.
-func (h *Hands) Launch(ctx context.Context, name string) error {
-	path, ok := find(name)
-	if !ok {
-		return fmt.Errorf("there is no app called %s", name)
+func (h *Hands) Launch(ctx context.Context, name string) (act.App, error) {
+	all := installed(ctx)
+	at := slices.IndexFunc(all, func(app lies) bool { return app.name == name })
+	if at < 0 {
+		return act.App{}, fmt.Errorf("there is no app called %s", name)
 	}
-	c := C.CString(path)
+	c := C.CString(all[at].path)
 	defer C.free(unsafe.Pointer(c))
-	return opens(ctx, func(what C.uintptr_t) { C.apps_open(c, what) })
+	app := act.App{Name: name, Kind: act.Locked}
+	if never.MatchString(text(C.apps_id(c))) {
+		return app, nil
+	}
+	pid, err := opens(ctx, func(what C.uintptr_t) { C.apps_open(c, what) })
+	if err != nil {
+		return act.App{}, err
+	}
+	return look(ctx, func() act.App {
+		if now, _ := h.app(C.apps_of(C.int(pid))); now.PID != 0 {
+			return now
+		}
+		return act.App{PID: pid, Name: name} // it only started another, and is gone
+	})
 }
 
 // Browse opens an address in app when that is a browser, else in the one the
@@ -149,7 +209,7 @@ func (h *Hands) Browse(ctx context.Context, address string, app act.App) error {
 	}
 	a := C.CString(address)
 	defer C.free(unsafe.Pointer(a))
-	return opens(ctx, func(what C.uintptr_t) {
+	_, err := opens(ctx, func(what C.uintptr_t) {
 		path := ""
 		if app.Kind == act.Browser {
 			_, path = h.app(C.apps_of(C.int(app.PID)))
@@ -161,32 +221,38 @@ func (h *Hands) Browse(ctx context.Context, address string, app act.App) error {
 		defer C.free(unsafe.Pointer(p))
 		C.apps_browse(a, p, what)
 	})
+	return err
+}
+
+// came is what macOS says of something it was to open: the app that has it now, or why not.
+type came struct {
+	pid int
+	err error
 }
 
 // opens has macOS open something, and waits until it says how that went.
-func opens(ctx context.Context, open func(what C.uintptr_t)) error {
-	over := make(chan error, 1)
+func opens(ctx context.Context, open func(what C.uintptr_t)) (pid int, err error) {
+	over := make(chan came, 1)
 	if err := first(ctx, func() { open(C.uintptr_t(cgo.NewHandle(over))) }); err != nil {
-		return err
+		return 0, err
 	}
 	select {
-	case err := <-over:
-		return err
+	case is := <-over:
+		return is.pid, is.err
 	case <-ctx.Done():
-		return ctx.Err()
+		return 0, ctx.Err()
 	}
 }
 
 //export handsOpened
-func handsOpened(what C.uintptr_t, why *C.char) {
+func handsOpened(what C.uintptr_t, pid C.int, why *C.char) {
 	h := cgo.Handle(what)
 	defer h.Delete()
-	over, ok := h.Value().(chan error)
-	switch {
-	case !ok:
-	case why == nil:
-		over <- nil
-	default:
-		over <- errors.New(C.GoString(why))
+	is := came{pid: int(pid)}
+	if why != nil {
+		is.err = errors.New(C.GoString(why))
+	}
+	if over, ok := h.Value().(chan came); ok {
+		over <- is
 	}
 }

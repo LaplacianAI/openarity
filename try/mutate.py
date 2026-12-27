@@ -1,7 +1,7 @@
 """Break each guard of the Mac's hands once, and see a test fail. Those that take another program are marked and left to GitHub's Mac."""
 import sys,os
 S=''
-C='mac/hands/ax.c'; H='mac/hands/hands.go'; R='mac/hands/read.go'; P='mac/hands/press.go'; W='mac/hands/write.go'; K='mac/hands/keys.go'; A='mac/hands/apps.go'; CO='internal/act/computer.go'; ID='internal/screen/identity.go'; PR='internal/act/press.go'
+C='mac/hands/ax.c'; H='mac/hands/hands.go'; R='mac/hands/read.go'; P='mac/hands/press.go'; W='mac/hands/write.go'; K='mac/hands/keys.go'; A='mac/hands/apps.go'; CO='internal/act/computer.go'; ID='internal/screen/identity.go'; PR='internal/act/press.go'; CA='internal/words/called.go'; PL='internal/act/places.go'; RU='internal/act/rules.go'; WK='internal/act/worker.go'
 M=[
  # reading
  ('what a password box holds is asked',C,'	else if (!same(it->subrole, "AXSecureTextField")) {','	else {'),
@@ -79,9 +79,20 @@ M=[
  ('a look goes on though it was stopped',H,'	case <-ctx.Done():\n		var none T\n		return none, ctx.Err()\n','	case <-context.Background().Done():\n		var none T\n		return none, ctx.Err()\n'),
  # apps
  ('any address is opened',A,'	if !strings.HasPrefix(address, "https://") && !strings.HasPrefix(address, "http://") {','	if false {'),
- ('the first that ends in it',A,'				case words.Fold(called(p)) == words.Fold(name):\n					return p, true\n',''),
- ('an app that is no app',A,'				case filepath.Ext(p) != ".app":\n',''),
+ ('an app that is no app',A,'		if filepath.Ext(path) != ".app" {\n			return\n		}\n',''),
  ('no app in a folder',A,'[]string{"", "*.app", "*/*.app"}','[]string{"", "*.app"}'),
+ ('only the usual folders',A,'	for _, p := range elsewhere(ctx) {\n		add(p)\n	}\n',''),
+ ('two of one name',A,'name != "" && !seen[name] {','name != "" {'),
+ ('a part of an app is one',A,'node_modules|DerivedData|','DerivedData|'),
+ ('a version is a part of the name',CA,'		all = all[:len(all)-1]\n	}\n	return all\n','		return all\n	}\n	return all\n'),
+ ('a kind is a name',CA,'!slices.ContainsFunc(Telling(said), func(w string) bool { return !kinds[w] })','len(Telling(said)) == 0'),
+ ('one of several is guessed',CA,'		return "", several\n','		return several[0], nil\n'),
+ ('the oldest is meant',CA,'-slices.Compare(version(a), version(b))','slices.Compare(version(a), version(b))'),
+ ('two words are not one',CA,'	case strings.Join(all, "") == strings.Join(some, ""):','	case slices.Equal(all, some):'),
+ ('no short names',CA,'			return Initials\n','			return NotCalled\n'),
+ ('an app comes before what is there',PL,'			if _, there, _ := w.goesBy(v, called, false); there {','			if _, there, _ := w.goesBy(v, called, false); there && false {'),
+ ('a short name is not theirs',RU,'	if names(said, name) || words.CallsAny(name, said) {','	if names(said, name) {'),
+ ('an agent is not told which there are',WK,'quote(s.Text), err, w.installed(ctx))','quote(s.Text), err, "")'),
  ('nothing is out of bounds',A,'	case never.MatchString(id):\n		return act.Locked\n',''),
  ('whatever ends so is out of bounds',A,'`(?i)^(?:com','`(?i)(?:com'),
 ]
@@ -105,7 +116,8 @@ if os.environ.get('SCREEN'):
  ('an app that hangs is waited for',H,'	C.ax_patience(C.float(answersIn.Seconds()))\n','	C.ax_patience(C.float(20))\n	_ = answersIn\n'),
  ('keys have nothing held',K,'		if k.Mods&mod != 0 {\n','		if k.Mods&mod != 0 && false {\n'),
  ('any keyboard is an American one',K,'		if code = C.apps_key(sign); code < 0 {','		if code = 0; code < 0 {'),
+ ('what is off limits is opened',A,'	if never.MatchString(text(C.apps_id(c))) {\n		return app, nil\n	}\n','	_ = app\n'),
  ('what is in front is not known',A,'	return look(ctx, func() act.App { app, _ := h.app(C.apps_front()); return app })','	return look(ctx, func() act.App { return act.App{} })'),
  ]
 import mut
-mut.run(os.environ['TREE'], M, set(sys.argv[1:]), {'internal/act':['./internal/act/pretend/','./mac/hands/'],'internal/screen':['./internal/act/pretend/']})
+mut.run(os.environ['TREE'], M, set(sys.argv[1:]), {'internal/act':['./internal/act/pretend/','./mac/hands/'],'internal/screen':['./internal/act/pretend/'],'internal/words':['./internal/act/']})
