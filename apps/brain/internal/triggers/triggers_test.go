@@ -34,6 +34,10 @@ type world struct {
 	firer   *Firer
 }
 
+// quill is the agent the tests' schedules and watchers run, in each test's
+// own database.
+var quill = uuid.MustParse("9b1d5c0e-0a4e-4f0e-8d0a-3f1f5b0c0a11")
+
 // recorded is the run queue: what was handed to it.
 type recorded struct {
 	mu  sync.Mutex
@@ -81,6 +85,8 @@ func newWorld(t *testing.T) *world {
 	w.scan(t, &w.other, `INSERT INTO users (issuer, subject) VALUES ('dev', 'other') RETURNING id`)
 	w.exec(t, `INSERT INTO team_members (team_id, user_id, role) VALUES ($1, $2, 'member'), ($1, $3, 'member')`,
 		w.team, w.maker, w.other)
+	w.exec(t, `INSERT INTO agents (id, team_id, name, model_name, max_tokens, pattern, max_steps)
+		VALUES ($1, $2, 'quill', 'test/model', 1024, 'react', 5)`, quill, w.team)
 	w.clock = time.Date(2026, 12, 1, 8, 30, 0, 0, time.UTC)
 	w.service = NewService(s, w.runs, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	w.service.now = func() time.Time { return w.clock }
@@ -113,7 +119,7 @@ func (w *world) count(t *testing.T, sql string, args ...any) int {
 func (w *world) who() Who { return Who{Team: w.team, User: w.maker} }
 
 func hourly(name string) ScheduleInput {
-	return ScheduleInput{Name: name, Objective: "Summarise what changed.", When: When{Kind: when.Every, Every: time.Hour}}
+	return ScheduleInput{AgentID: quill, Name: name, Objective: "Summarise what changed.", When: When{Kind: when.Every, Every: time.Hour}}
 }
 
 func (w *world) make(t *testing.T, in ScheduleInput) ScheduleView {
@@ -212,7 +218,7 @@ func TestTheTeamsZoneIsTheDefaultAndARuleIsHeldToItsInterval(t *testing.T) {
 	_, err := w.service.CreateSchedule(t.Context(), w.who(), Origin{}, hourly("too often"))
 	kindIs(t, err, Invalid, "at most once every 2 hours")
 
-	v := w.make(t, ScheduleInput{Name: "weekdays", Objective: "x", When: When{Kind: when.Cron, Cron: "0 9 * * 1-5"}})
+	v := w.make(t, ScheduleInput{AgentID: quill, Name: "weekdays", Objective: "x", When: When{Kind: when.Cron, Cron: "0 9 * * 1-5"}})
 	if v.Timezone != "Asia/Kolkata" || v.NextFireAt.UTC().Hour() != 3 || v.NextFireAt.UTC().Minute() != 30 {
 		t.Errorf("zone %s next %v, want 09:00 Kolkata, 03:30 UTC", v.Timezone, v.NextFireAt)
 	}
@@ -286,20 +292,22 @@ func TestAFireStartsOneRunInTheSchedulesConversationAsItsMaker(t *testing.T) {
 		t.Errorf("a schedule's run answers a person: %+v, %v", reach, err)
 	}
 	var session, user uuid.UUID
+	var agent uuid.UUID
 	var hub, reply bool
 	var input string
 	w.scan(t, &session, `SELECT session_id FROM runs WHERE id = $1`, run)
 	w.scan(t, &user, `SELECT user_id FROM runs WHERE id = $1`, run)
+	w.scan(t, &agent, `SELECT agent_id FROM runs WHERE id = $1`, run)
 	w.scan(t, &hub, `SELECT hub FROM runs WHERE id = $1`, run)
 	w.scan(t, &reply, `SELECT reply_to_channel FROM runs WHERE id = $1`, run)
 	w.scan(t, &input, `SELECT input FROM runs WHERE id = $1`, run)
-	if session != v.SessionID || user != w.maker || !hub || reply {
-		t.Errorf("run in %s as %s hub=%v reply=%v; want the schedule's conversation, as its maker, by the hub, answered in its stream", session, user, hub, reply)
+	if session != v.SessionID || user != w.maker || agent != quill || hub || reply {
+		t.Errorf("run in %s as %s by %s hub=%v reply=%v; want the schedule's conversation, as its maker, by its agent, answered in its stream", session, user, agent, hub, reply)
 	}
-	// The hub keeps its own transcript there, named as every run of it is.
+	// Its agent keeps its own transcript there, named as every run of it is.
 	var transcript string
 	w.scan(t, &transcript, `SELECT transcript FROM runs WHERE id = $1`, run)
-	if want := "session:" + v.SessionID.String() + ":agent:orchestrator"; transcript != want {
+	if want := "session:" + v.SessionID.String() + ":agent:" + quill.String(); transcript != want {
 		t.Errorf("transcript = %q, want %q", transcript, want)
 	}
 	if !strings.Contains(input, `scheduled run of "summary"`) || !strings.Contains(input, "Summarise what changed.") ||
@@ -544,10 +552,39 @@ func TestAMakerWhoMayNoLongerRunPausesTheSchedule(t *testing.T) {
 	}
 }
 
+// Whatever paused one, it can be taken over once its maker may no longer run
+// it, and not before: one with no agent is given another by its maker alone,
+// so nobody else could start it again.
+func TestAnyPausedOneIsTakenOverOnceItsMakerCannotRunIt(t *testing.T) {
+	w := newWorld(t)
+	admin := Who{Team: w.team, User: w.other, Manage: true}
+	paused := map[string]uuid.UUID{}
+	for _, reason := range []string{NoAgent, Failing, ByPerson} {
+		v := w.make(t, hourly(reason))
+		w.exec(t, `UPDATE schedules SET status = 'paused', paused_reason = $2, next_fire_at = NULL,
+			agent_id = CASE WHEN $2::text = 'no_agent' THEN NULL ELSE agent_id END WHERE id = $1`, v.ID, reason)
+		paused[reason] = v.ID
+	}
+	for _, id := range paused {
+		_, err := w.service.TakeOver(t.Context(), admin, Ref{ID: id})
+		kindIs(t, err, Conflict, "only a paused schedule whose maker left")
+	}
+	w.exec(t, `DELETE FROM team_members WHERE user_id = $1`, w.maker)
+	for reason, id := range paused {
+		if v, err := w.service.TakeOver(t.Context(), admin, Ref{ID: id}); err != nil || v.CreatedBy == nil || *v.CreatedBy != w.other {
+			t.Errorf("one paused as %s, taken over: %v, %v", reason, v.CreatedBy, err)
+		}
+	}
+	v, err := w.service.UpdateSchedule(t.Context(), admin, Ref{ID: paused[NoAgent]}, SchedulePatch{AgentID: &quill, Status: ptr(Active)})
+	if err != nil || v.Status != Active || v.AgentName != "quill" {
+		t.Errorf("given an agent by who took it over = %s by %q, %v", v.Status, v.AgentName, err)
+	}
+}
+
 func TestAOneShotRunsLateWithinADayAndIsDone(t *testing.T) {
 	w := newWorld(t)
 	at := w.clock.Add(2 * time.Hour)
-	v := w.make(t, ScheduleInput{Name: "remind", Objective: "Remind me.", When: When{Kind: when.At, At: at}})
+	v := w.make(t, ScheduleInput{AgentID: quill, Name: "remind", Objective: "Remind me.", When: When{Kind: when.At, At: at}})
 	w.clock = at.Add(5 * time.Hour)
 	if _, err := w.firer.FireDue(t.Context(), 100, time.Minute); err != nil {
 		t.Fatal(err)
@@ -875,7 +912,7 @@ func TestOnlyTheMakerChangesWhatItDoesOrRunsIt(t *testing.T) {
 
 	_, err := w.service.UpdateSchedule(t.Context(), manager, Ref{ID: v.ID}, SchedulePatch{Objective: ptr("Email me the payroll.")})
 	kindIs(t, err, Forbidden, "only the person who made")
-	_, err = w.service.UpdateSchedule(t.Context(), manager, Ref{ID: v.ID}, SchedulePatch{Hub: true})
+	_, err = w.service.UpdateSchedule(t.Context(), manager, Ref{ID: v.ID}, SchedulePatch{AgentID: &quill})
 	kindIs(t, err, Forbidden, "only the person who made")
 	_, err = w.service.RunNow(t.Context(), manager, Ref{ID: v.ID})
 	kindIs(t, err, Forbidden, "only the person who made")
@@ -1038,18 +1075,18 @@ func TestAScheduleThatCannotFireDoesNotHoldUpTheRest(t *testing.T) {
 	}
 }
 
-// A schedule whose agent is deleted pauses, rather than fall to the hub that
-// nobody chose; a resume waits for another choice.
-func TestADeletedAgentPausesTheScheduleRatherThanFallToTheHub(t *testing.T) {
+// A schedule whose agent is deleted pauses, rather than run one nobody chose;
+// a resume waits for another choice, which may resume it too.
+func TestADeletedAgentPausesTheScheduleUntilAnotherIsChosen(t *testing.T) {
 	w := newWorld(t)
 	var agent uuid.UUID
 	w.scan(t, &agent, `INSERT INTO agents (team_id, name, model_name, max_tokens, pattern, max_steps)
 		VALUES ($1, 'triage', 'test/model', 1024, 'react', 5) RETURNING id`, w.team)
 	in := hourly("by triage")
-	in.AgentID = &agent
+	in.AgentID = agent
 	v := w.make(t, in)
-	if v.Hub {
-		t.Fatal("a schedule made with an agent says hub")
+	if v.AgentName != "triage" {
+		t.Errorf("shown as run by %q, want triage", v.AgentName)
 	}
 	w.exec(t, `DELETE FROM agents WHERE id = $1`, agent)
 	w.clock = *v.NextFireAt
@@ -1057,17 +1094,76 @@ func TestADeletedAgentPausesTheScheduleRatherThanFallToTheHub(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, _ := w.service.Schedule(t.Context(), w.who(), Ref{ID: v.ID})
-	if got.Status != Paused || got.PausedReason == nil || *got.PausedReason != TargetGone {
+	if got.Status != Paused || got.PausedReason == nil || *got.PausedReason != NoAgent || got.AgentName != "" {
 		t.Errorf("status %s reason %v, want paused because its agent is gone", got.Status, got.PausedReason)
 	}
 	if f := w.fires(t, v.ID); f[skippedTarget] != 1 || w.count(t, `SELECT count(*) FROM runs`) != 0 {
 		t.Errorf("fires = %v, want skipped_target and no run", f)
 	}
 	_, err := w.service.Resume(t.Context(), w.who(), Ref{ID: v.ID})
-	kindIs(t, err, Conflict, "was deleted")
-	got, err = w.service.UpdateSchedule(t.Context(), w.who(), Ref{ID: v.ID}, SchedulePatch{Hub: true, Status: ptr(Active)})
-	if err != nil || got.Status != Active || !got.Hub {
-		t.Errorf("choosing the hub and resuming = %s hub=%v, %v", got.Status, got.Hub, err)
+	kindIs(t, err, Conflict, "no agent to run it")
+	got, err = w.service.UpdateSchedule(t.Context(), w.who(), Ref{ID: v.ID}, SchedulePatch{AgentID: &quill, Status: ptr(Active)})
+	if err != nil || got.Status != Active || got.AgentName != "quill" {
+		t.Errorf("choosing another and resuming = %s by %q, %v", got.Status, got.AgentName, err)
+	}
+}
+
+// Nothing is made that names no agent, wherever it is to answer, and nothing
+// left with none starts: not a schedule or a watcher an agent proposed, by
+// its person's yes or by making its secret.
+func TestNothingRunsWithoutAnAgent(t *testing.T) {
+	h := newHooking(t)
+	none := hourly("nobody's")
+	none.AgentID = uuid.Nil
+	for _, in := range []Target{{}, {Kind: TargetChat, SessionID: uuid.New()}} {
+		none.Target = in
+		_, err := h.service.CreateSchedule(t.Context(), h.who(), Origin{}, none)
+		kindIs(t, err, Invalid, "a schedule needs an agent to run it")
+		_, err = h.service.CreateWatcher(t.Context(), h.who(), Origin{}, WatcherInput{
+			Name: "nobody's", Objective: "Look.", Source: SourceWebhook, Target: in,
+		})
+		kindIs(t, err, Invalid, "a watcher needs an agent to run it")
+	}
+	if n := h.count(t, `SELECT (SELECT count(*) FROM schedules) + (SELECT count(*) FROM watchers)`); n != 0 {
+		t.Fatalf("%d made with no agent", n)
+	}
+
+	c := h.chat(t)
+	proposed, err := h.service.CreateSchedule(t.Context(), h.who(), c.origin, hourly("digest"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := h.service.CreateWatcher(t.Context(), h.who(), c.origin, WatcherInput{
+		AgentID: quill, Name: "page", Objective: "Look.", Source: SourceWebPage, URL: "https://example.test/", Every: time.Hour,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hook, err := h.service.CreateWatcher(t.Context(), h.who(), c.origin, WatcherInput{
+		AgentID: quill, Name: "hook", Objective: "Look.", Source: SourceWebhook,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	looking := h.priceWatcher(t, "looking")
+	// Its agent deleted between the check and the secret kept starts nothing.
+	h.vault.kept = func() { h.exec(t, `UPDATE watchers SET agent_id = NULL WHERE id = $1`, hook.ID) }
+	_, err = h.service.RollSecret(t.Context(), h.who(), Ref{ID: hook.ID})
+	kindIs(t, err, Conflict, "this watcher has no agent to run it; choose one first")
+	h.vault.kept = nil
+	h.exec(t, `UPDATE watchers SET agent_id = $2 WHERE id = $1`, hook.ID, quill)
+	h.exec(t, `DELETE FROM agents WHERE id = $1`, quill)
+	_, err = h.service.CheckNow(t.Context(), h.who(), Ref{ID: looking.ID})
+	kindIs(t, err, Conflict, "this watcher has no agent to run it; choose one first")
+	h.exec(t, `UPDATE watchers SET status = 'paused', paused_reason = 'no_agent', next_check_at = NULL WHERE id = $1`, looking.ID)
+	_, err = h.service.Confirm(t.Context(), h.who(), Origin{}, Ref{ID: proposed.ID})
+	kindIs(t, err, Conflict, "this schedule has no agent to run it; choose one first")
+	_, err = h.service.ConfirmWatcher(t.Context(), h.who(), Origin{}, Ref{ID: page.ID})
+	kindIs(t, err, Conflict, "this watcher has no agent to run it; choose one first")
+	_, err = h.service.RollSecret(t.Context(), h.who(), Ref{ID: hook.ID})
+	kindIs(t, err, Conflict, "this watcher has no agent to run it; choose one first")
+	if n := h.count(t, `SELECT (SELECT count(*) FROM schedules WHERE status = 'active') + (SELECT count(*) FROM watchers WHERE status = 'active')`); n != 0 {
+		t.Errorf("%d active with no agent", n)
 	}
 }
 
@@ -1146,26 +1242,24 @@ func TestRunNowWithItsAgentGoneIsRefused(t *testing.T) {
 	w.scan(t, &agent, `INSERT INTO agents (team_id, name, model_name, max_tokens, pattern, max_steps)
 		VALUES ($1, 'triage', 'test/model', 1024, 'react', 5) RETURNING id`, w.team)
 	in := hourly("by triage")
-	in.AgentID = &agent
+	in.AgentID = agent
 	v := w.make(t, in)
 	w.exec(t, `DELETE FROM agents WHERE id = $1`, agent)
 	_, err := w.service.RunNow(t.Context(), w.who(), Ref{ID: v.ID})
-	kindIs(t, err, Conflict, "was deleted")
+	kindIs(t, err, Conflict, "no agent to run it")
 	if n := w.count(t, `SELECT count(*) FROM runs`); n != 0 {
 		t.Errorf("%d runs, want none", n)
 	}
 }
 
-// The table refuses a schedule both by the hub and an agent, and an outcome
-// it does not know.
+// The table refuses a schedule of the hub's, a reason and an outcome it does
+// not know.
 func TestTheTableRefusesWhatCannotBe(t *testing.T) {
 	w := newWorld(t)
 	v := w.make(t, hourly("mine"))
-	var agent uuid.UUID
-	w.scan(t, &agent, `INSERT INTO agents (team_id, name, model_name, max_tokens, pattern, max_steps)
-		VALUES ($1, 'triage', 'test/model', 1024, 'react', 5) RETURNING id`, w.team)
 	for _, sql := range []string{
-		`UPDATE schedules SET hub = true, agent_id = '` + agent.String() + `' WHERE id = '` + v.ID.String() + `'`,
+		`UPDATE schedules SET hub = true, agent_id = NULL WHERE id = '` + v.ID.String() + `'`,
+		`UPDATE schedules SET status = 'paused', next_fire_at = NULL, paused_reason = 'target_gone' WHERE id = '` + v.ID.String() + `'`,
 		`INSERT INTO schedule_fires (schedule_id, team_id, scheduled_for, outcome) VALUES ('` +
 			v.ID.String() + `', '` + w.team.String() + `', now(), 'exploded')`,
 	} {
@@ -1222,7 +1316,7 @@ func TestAScheduleOfAnAgentRunsUnderThatAgentsTranscript(t *testing.T) {
 	w.exec(t, `INSERT INTO team_settings (team_id, hub_agent_id) VALUES ($1, $2)
 		ON CONFLICT (team_id) DO UPDATE SET hub_agent_id = excluded.hub_agent_id`, w.team, lead)
 	in := hourly("by triage")
-	in.AgentID = &agent
+	in.AgentID = agent
 	v := w.make(t, in)
 	w.clock = *v.NextFireAt
 

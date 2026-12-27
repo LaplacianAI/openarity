@@ -330,7 +330,7 @@ func start(ctx context.Context, q *db.Queries, row db.Schedule, l Limits, slot w
 	id := uuid.New()
 	if _, err := q.CreateTriggeredRun(ctx, db.CreateTriggeredRunParams{
 		ID: id, TeamID: row.TeamID, SessionID: g.session.ID, Own: g.own, Target: row.Target, UserID: *row.CreatedBy,
-		AgentID: row.AgentID, Hub: row.Hub, Input: Input(row, slot),
+		AgentID: *row.AgentID, Input: Input(row, slot),
 	}); err != nil {
 		return started{}, fmt.Errorf("start the schedule's run: %w", err)
 	}

@@ -27,6 +27,7 @@ import {
   answersInChat,
   checkSays,
   fireSays,
+  needsAgent,
   newsSays,
   SCHEDULE_STATUSES,
   statusWord,
@@ -326,6 +327,7 @@ function ScheduleRow({ s }: { s: Schedule }) {
       <span className="flex min-w-0 items-center gap-2">
         <span className="truncate font-medium">{s.name}</span>
         {s.waiting_change ? <StatusPill status="needs your yes" pill className="shrink-0" /> : null}
+        {needsAgent(s) ? <StatusPill status="needs an agent" pill className="shrink-0" /> : null}
       </span>
       <span className="truncate text-muted-foreground">{whenSays(s.when, s.timezone)}</span>
       <span
@@ -372,6 +374,7 @@ function WatcherRow({ w }: { w: Watcher }) {
       <span className="flex min-w-0 items-center gap-2">
         <span className="truncate font-medium">{w.name}</span>
         {w.waiting_change ? <StatusPill status="needs your yes" pill className="shrink-0" /> : null}
+        {needsAgent(w) ? <StatusPill status="needs an agent" pill className="shrink-0" /> : null}
       </span>
       <span className="truncate text-muted-foreground md:col-span-2">{watchesSays(w)}</span>
       <span className="truncate text-muted-foreground">

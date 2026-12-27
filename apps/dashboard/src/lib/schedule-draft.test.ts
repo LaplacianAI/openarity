@@ -5,9 +5,11 @@ import type { Schedule, Watcher } from "@/api/types";
 import {
   emptyScheduleDraft,
   emptyWatcherDraft,
+  NEEDS_AGENT,
   scheduleDraftOf,
   scheduleRequest,
   scheduleUpdate,
+  stillWrong,
   watcherDraftOf,
   watcherRequest,
   watcherUpdate,
@@ -17,6 +19,7 @@ const draft = (over: Partial<ReturnType<typeof emptyScheduleDraft>> = {}) => ({
   ...emptyScheduleDraft("Asia/Kolkata"),
   name: " standup ",
   objective: " Summarise yesterday. ",
+  agent: { id: "a1", name: "triage" },
   ...over,
 });
 
@@ -27,6 +30,7 @@ describe("a schedule's request", () => {
       objective: "Summarise yesterday.",
       when: { kind: "cron", cron: "0 9 * * 1-5" },
       timezone: "Asia/Kolkata",
+      agent_id: "a1",
     });
     expect(
       scheduleRequest(
@@ -34,13 +38,11 @@ describe("a schedule's request", () => {
           mode: "repeat",
           every: "2",
           unit: "h",
-          agent: { id: "a1", name: "triage" },
           target: { kind: "own" },
         }),
       ),
     ).toMatchObject({
       when: { kind: "every", every_seconds: 7200 },
-      agent_id: "a1",
       target: { kind: "own" },
     });
     expect(
@@ -65,6 +67,7 @@ describe("a schedule's request", () => {
         { mode: "once", date: "2026-03-29", time: "01:30", zone: "Europe/London" },
         "the clocks skip it",
       ],
+      [{ agent: null }, NEEDS_AGENT],
     ];
     for (const [over, want] of cases) {
       const got = scheduleRequest(draft(over));
@@ -83,8 +86,8 @@ const schedule: Schedule = {
   objective: "Summarise yesterday.",
   when: { kind: "every", every_seconds: 7200 },
   timezone: "Asia/Kolkata",
-  hub: false,
   agent_id: "a1",
+  agent_name: "triage",
   target: { kind: "own" },
   session_id: "x",
   status: "active",
@@ -95,7 +98,7 @@ const schedule: Schedule = {
 
 describe("a schedule's edit", () => {
   it("reads back into the form, and sends nothing when nothing changed", () => {
-    const d = scheduleDraftOf(schedule, "triage");
+    const d = scheduleDraftOf(schedule);
     expect(d).toMatchObject({
       mode: "repeat",
       every: "2",
@@ -111,8 +114,41 @@ describe("a schedule's edit", () => {
       name: "daily",
       when: { kind: "every", every_seconds: 10_800 },
     });
-    expect(scheduleUpdate(schedule, { ...d, agent: null })).toEqual({ hub: true });
+    expect(scheduleUpdate(schedule, { ...d, agent: { id: "a2", name: "ledger" } })).toEqual({
+      agent_id: "a2",
+    });
+    expect(scheduleUpdate(schedule, { ...d, agent: null })).toBe(NEEDS_AGENT);
     expect(scheduleUpdate(schedule, { ...d, zone: "UTC" })).toEqual({ timezone: "UTC" });
+  });
+
+  // One left with no agent is edited to give it one, which starts it again
+  // where that is what stopped it. Nothing else said of it is sent without.
+  it("gives one its first agent, and resumes it only when the want of one paused it", () => {
+    const none = { ...schedule, agent_id: undefined, agent_name: undefined };
+    const paused = { ...none, status: "paused" as const, paused_reason: "no_agent" as const };
+    const agent = { id: "a2", name: "ledger" };
+    const d = scheduleDraftOf(paused);
+    expect(d.agent).toBeNull();
+    expect(scheduleUpdate(paused, { ...d, name: "daily" })).toBe(NEEDS_AGENT);
+    expect(scheduleUpdate(paused, { ...d, name: "daily", agent })).toEqual({
+      name: "daily",
+      agent_id: "a2",
+      status: "active",
+    });
+    expect(scheduleUpdate(none, { ...d, agent })).toEqual({ agent_id: "a2" });
+    for (const paused_reason of ["by_person", "failing", "maker_gone"] as const)
+      expect(scheduleUpdate({ ...paused, paused_reason }, { ...d, agent }), paused_reason).toEqual({
+        agent_id: "a2",
+      });
+    const kept = { ...schedule, status: "paused" as const, paused_reason: "by_person" as const };
+    expect(scheduleUpdate(kept, { ...scheduleDraftOf(kept), agent })).toEqual({ agent_id: "a2" });
+  });
+
+  it("stops saying an agent is missing once one is chosen, and nothing else", () => {
+    const agent = { id: "a1", name: "triage" };
+    expect(stillWrong(NEEDS_AGENT, null)).toBe(NEEDS_AGENT);
+    expect(stillWrong(NEEDS_AGENT, agent)).toBeNull();
+    expect(stillWrong("Name it.", agent)).toBe("Name it.");
   });
 
   it("reads a once back as its day and time, and sends a change of either", () => {
@@ -182,6 +218,7 @@ const wdraft = (over: Partial<ReturnType<typeof emptyWatcherDraft>> = {}) => ({
   name: "prices",
   objective: "Tell me what moved.",
   url: "https://example.com/prices",
+  agent: { id: "a1", name: "triage" },
   ...over,
 });
 
@@ -195,12 +232,18 @@ describe("a watcher's request", () => {
       selector: "#table",
       every_seconds: 7200,
       cooldown_seconds: 0,
+      agent_id: "a1",
     });
     expect(watcherRequest(wdraft({ source: "feed", selector: "#x" }))).not.toHaveProperty(
       "selector",
     );
     const hook = watcherRequest(wdraft({ source: "webhook", url: "", every: "2" }));
-    expect(hook).toEqual({ name: "prices", objective: "Tell me what moved.", source: "webhook" });
+    expect(hook).toEqual({
+      name: "prices",
+      objective: "Tell me what moved.",
+      source: "webhook",
+      agent_id: "a1",
+    });
   });
 
   it("says why it sends nothing", () => {
@@ -209,6 +252,7 @@ describe("a watcher's request", () => {
     expect(watcherRequest(wdraft({ cooldown: "8", cooldownUnit: "d" }))).toContain(
       "at most 7 days",
     );
+    expect(watcherRequest(wdraft({ agent: null }))).toBe(NEEDS_AGENT);
     expect(watcherRequest(wdraft({ every: "30", everyUnit: "m" }))).not.toBeTypeOf("string");
   });
 });
@@ -223,7 +267,8 @@ describe("a watcher's edit", () => {
     selector: "#t",
     every_seconds: 7200,
     cooldown_seconds: 3600,
-    hub: true,
+    agent_id: "a1",
+    agent_name: "triage",
     target: { kind: "own" },
     session_id: "x",
     status: "active",
@@ -236,5 +281,16 @@ describe("a watcher's edit", () => {
     expect(watcherUpdate(w, { ...d, selector: "" })).toEqual({ selector: "" });
     expect(watcherUpdate(w, { ...d, cooldown: "0" })).toEqual({ cooldown_seconds: 0 });
     expect(watcherUpdate(w, { ...d, agent: { id: "a2", name: "x" } })).toEqual({ agent_id: "a2" });
+    expect(watcherUpdate(w, { ...d, agent: null })).toBe(NEEDS_AGENT);
+    const paused = {
+      ...w,
+      agent_id: undefined,
+      status: "paused" as const,
+      paused_reason: "no_agent" as const,
+    };
+    expect(watcherUpdate(paused, { ...d, agent: { id: "a2", name: "x" } })).toEqual({
+      agent_id: "a2",
+      status: "active",
+    });
   });
 });

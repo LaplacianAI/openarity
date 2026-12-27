@@ -1,12 +1,11 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { toast } from "sonner";
 
 import {
   confirmSchedule,
   deleteSchedule,
-  getAgent,
   getSchedule,
   listScheduleFires,
   runSchedule,
@@ -18,8 +17,15 @@ import { triggerKeys } from "@/api/scheduled";
 import { useCurrentTeam } from "@/api/session";
 import type { Schedule } from "@/api/types";
 import { KeyValue, KeyValues, Time } from "@/components/facts";
+import { focusAgentField } from "@/components/schedule-fields";
 import { ScheduleForm } from "@/components/schedule-form";
-import { AskStrip, RightsNote, TriggerActions, TriggerHeader } from "@/components/schedule-page";
+import {
+  AskStrip,
+  ChooseAgent,
+  RightsNote,
+  TriggerActions,
+  TriggerHeader,
+} from "@/components/schedule-page";
 import { ErrorState } from "@/components/states";
 import { StatusPill } from "@/components/status";
 import { TriggerAnswers } from "@/components/trigger-answers";
@@ -27,8 +33,15 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { LoadMore } from "@/components/ui-bits";
 import { SaveBar } from "@/components/unsaved";
-import { type ScheduleDraft, scheduleDraftOf, scheduleUpdate } from "@/lib/schedule-draft";
-import { fireSays, lateSays, scheduleFinding, statusWord } from "@/lib/schedules";
+import {
+  NEEDS_AGENT,
+  resumesWithAgent,
+  type ScheduleDraft,
+  scheduleDraftOf,
+  scheduleUpdate,
+  stillWrong,
+} from "@/lib/schedule-draft";
+import { fireSays, lateSays, needsAgent, scheduleFinding, statusWord } from "@/lib/schedules";
 import { useInChat, useSeenHere, useTriggerActions, useTriggerRights } from "@/lib/trigger-actions";
 import { timeBoth, whenSays } from "@/lib/when";
 
@@ -77,12 +90,7 @@ function Detail({ teamId, s }: { teamId: string; s: Schedule }) {
   const may = useTriggerRights(teamId, s);
   const inChat = useInChat(teamId, s);
   const [editing, setEditing] = useState<ScheduleDraft | null>(null);
-  const agent = useQuery({
-    queryKey: ["agents", teamId, s.agent_id],
-    queryFn: () => getAgent(teamId, s.agent_id as string),
-    enabled: Boolean(s.agent_id) && !s.hub,
-    staleTime: 60_000,
-  });
+  const agentField = useRef<HTMLButtonElement>(null);
   const { fail, problem, setProblem, patch, confirm, acts } = useTriggerActions({
     kind: "schedule",
     teamId,
@@ -111,31 +119,33 @@ function Detail({ teamId, s }: { teamId: string; s: Schedule }) {
     onError: fail,
   });
 
+  // Without an agent nothing starts it, so what would is not offered, but the way to choose one.
+  const runnable = Boolean(s.agent_id);
+  const edit = () => setEditing(scheduleDraftOf(s));
   const actions = (
     <TriggerActions
       rights={may}
       status={s.status}
+      runnable={runnable}
       first={
-        s.status === "proposed" && may.drive ? (
+        needsAgent(s) && may.drive && !editing ? (
+          <ChooseAgent onClick={edit} />
+        ) : runnable && s.status === "proposed" && may.drive ? (
           <Button size="sm" loading={confirm.isPending} onClick={() => confirm.mutate()}>
             Confirm
           </Button>
         ) : null
       }
       whileActive={
-        may.drive ? (
+        may.drive && runnable ? (
           <Button size="sm" variant="outline" loading={run.isPending} onClick={() => run.mutate()}>
             Run now
           </Button>
         ) : null
       }
       edit={
-        may.drive && !editing && s.status !== "done" ? (
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => setEditing(scheduleDraftOf(s, agent.data?.name))}
-          >
+        may.drive && runnable && !editing && s.status !== "done" ? (
+          <Button size="sm" variant="ghost" onClick={edit}>
             Edit
           </Button>
         ) : null
@@ -148,7 +158,7 @@ function Detail({ teamId, s }: { teamId: string; s: Schedule }) {
     />
   );
 
-  const finding = scheduleFinding(s, may.mine);
+  const finding = scheduleFinding(s, may.mine, may.makerLeft);
   return (
     <div className="space-y-6">
       <TriggerHeader
@@ -182,7 +192,11 @@ function Detail({ teamId, s }: { teamId: string; s: Schedule }) {
           onSubmit={(e) => {
             e.preventDefault();
             const body = scheduleUpdate(s, editing);
-            if (typeof body === "string") return setProblem(body);
+            if (typeof body === "string") {
+              setProblem(body);
+              if (body === NEEDS_AGENT) focusAgentField(agentField);
+              return;
+            }
             if (Object.keys(body).length === 0) return setEditing(null);
             patch.mutate(body);
           }}
@@ -192,8 +206,15 @@ function Detail({ teamId, s }: { teamId: string; s: Schedule }) {
             draft={editing}
             set={(p) => setEditing((d) => (d ? { ...d, ...p } : d))}
             editing
+            agentField={agentField}
+            noAgent={problem === NEEDS_AGENT}
           />
-          <SaveBar status="Only what you changed is sent." problem={problem}>
+          <SaveBar
+            status={
+              resumesWithAgent(s) ? "Saving it starts it again." : "Only what you changed is sent."
+            }
+            problem={stillWrong(problem, editing.agent)}
+          >
             <Button
               type="button"
               variant="ghost"
@@ -205,7 +226,7 @@ function Detail({ teamId, s }: { teamId: string; s: Schedule }) {
               Cancel
             </Button>
             <Button type="submit" loading={patch.isPending}>
-              Save
+              {resumesWithAgent(s) ? "Save and resume" : "Save"}
             </Button>
           </SaveBar>
         </form>
@@ -215,7 +236,7 @@ function Detail({ teamId, s }: { teamId: string; s: Schedule }) {
             <p className="max-w-[75ch] text-sm whitespace-pre-wrap">{s.objective}</p>
             <KeyValues>
               <KeyValue label="Runs">
-                {s.hub || !s.agent_id ? "the hub" : (agent.data?.name ?? "an agent")}
+                {s.agent_id ? (s.agent_name ?? "an agent") : "No agent"}
               </KeyValue>
               <TriggerAnswers item={s} inChat={inChat} />
               {s.upcoming.length > 0 ? (

@@ -5226,6 +5226,10 @@ paths:
         minimum interval, and the team's limits on schedules per person and
         per team apply. A caller who may not start runs in the team is
         refused with 403, as the schedule would only pause at its first fire.
+        It names the agent it runs, one of this team's. An agent answers
+        through its own bot, so on a channel that has bots it is refused (400)
+        where it has none or its bot is not, and in direct messages that are
+        with another agent's.
         `target` is where it answers, a place `listScheduleTargets` listed,
         sent back as it is; absent is a conversation of its own. It is
         checked again: a channel's top level, or a group's chat, takes
@@ -5333,7 +5337,9 @@ paths:
         resumes it, by its maker or one who holds `schedule:manage`; a
         resumed schedule fires from now, and what it missed while paused is
         not caught up. Everything named is changed together, or nothing is.
-        A new rule or zone moves its next fire.
+        A new rule or zone moves its next fire. One paused as `no_agent` is
+        resumed once it names an agent, which one request may do with
+        `agent_id` and `status`.
       requestBody:
         required: true
         content:
@@ -5598,7 +5604,8 @@ paths:
         its last run (an hour unless given) is held and given to the next run.
         The team's limits on schedules and watchers per person and per team
         apply, and a caller who may not start runs is refused with 403.
-        `target` is where it answers, as for a schedule.
+        It names the agent it runs, and `target` is where it answers, both as
+        for a schedule.
 
         A `webhook` watcher has no `url`, `selector` or `every_seconds`: it
         runs when its `hook_url` is called with a delivery signed by its
@@ -5804,7 +5811,7 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
-          description: It is not active
+          description: It is not active, or has no agent to run it
           content:
             text/plain:
               schema:
@@ -6010,7 +6017,7 @@ paths:
       summary: List where a schedule may answer
       description: |
         Requires `schedule:write` in this team. The places the caller may have
-        a schedule answer, besides its own conversation: chats they talked in
+        a schedule that runs `agent_id` answer, besides its own conversation: chats they talked in
         within 90 days, newest first; then channels and groups (a platform's
         own list where it gives one, as Slack does, else the groups the bot
         has heard from); then their direct messages, where the platform opens
@@ -6023,15 +6030,14 @@ paths:
         thirty seconds. Each kind reads the caller's 200 most recent places
         before the search narrows them.
 
-        With `agent_id`, the places are those that agent can answer in: it
-        speaks through its own bot, so a channel it has no bot on, or a chat
-        its bot is not known to be in, is listed with why, and a channel's
-        own list is read as its bot sees it. A schedule that names an agent
-        is held to the same when it is made.
+        An agent speaks through its own bot, so a channel it has no bot on, or
+        a chat its bot is not known to be in, is listed with why, and a
+        channel's own list is read as its bot sees it. A schedule is held to
+        the same when it is made.
       parameters:
         - name: agent_id
           in: query
-          required: false
+          required: true
           description: The agent that is to answer. Not one of this team is a 400.
           schema:
             type: string
@@ -12583,7 +12589,7 @@ components:
           description: |
             Why it cannot be picked: posting at a channel's top level, or in a
             group's chat, takes `channel:write`; the app is not in the
-            channel; or, with `agent_id`, the agent has no bot on this
+            channel; or the agent has no bot on this
             channel, its bot is not known to be in this chat, which a message
             naming it there makes known, or these direct messages are with
             another bot.
@@ -12618,7 +12624,7 @@ components:
 
     Schedule:
       type: object
-      required: [id, name, objective, when, timezone, hub, target, session_id, status, upcoming, created_at, updated_at]
+      required: [id, name, objective, when, timezone, target, session_id, status, upcoming, created_at, updated_at]
       properties:
         id:
           type: string
@@ -12639,10 +12645,13 @@ components:
         agent_id:
           type: string
           format: uuid
-          description: The agent that answers. Absent with `hub` false is an agent since deleted, and the schedule is paused as `target_gone`.
-        hub:
-          type: boolean
-          description: Whether the team's hub answers, rather than an agent.
+          description: |
+            The agent it runs. Absent when it has none: its agent was deleted,
+            or it is from before each named one. It pauses as `no_agent` when
+            it is next due, if it has not already.
+        agent_name:
+          type: string
+          description: The name of the agent it runs. Absent with `agent_id`.
         target:
           $ref: "#/components/schemas/ScheduleTarget"
         session_id:
@@ -12667,13 +12676,13 @@ components:
             `done` is a one-shot that has run or was missed.
         paused_reason:
           type: string
-          enum: [by_person, failing, maker_cannot_run, maker_gone, target_gone]
+          enum: [by_person, failing, maker_cannot_run, maker_gone, no_agent]
           description: |
             Why it is paused. `failing` is five failed runs, or fires that
             could not be tried, in a row; `maker_cannot_run` is its maker no
             longer allowed to start runs, or, for one posting where a group
-            reads it, to write to channels; `target_gone` is its agent
-            deleted, until another or the hub is chosen.
+            reads it, to write to channels; `no_agent` is no agent to run,
+            until one is chosen.
         next_fire_at:
           type: string
           format: date-time
@@ -12904,7 +12913,7 @@ components:
 
     CreateScheduleRequest:
       type: object
-      required: [name, objective, when]
+      required: [name, objective, when, agent_id]
       properties:
         name:
           type: string
@@ -12924,8 +12933,8 @@ components:
           type: string
           format: uuid
           description: |
-            Absent is the team's hub. One named must be able to answer in
-            `target`: it speaks through its own bot, which must be there.
+            The agent it runs. It must be able to answer in `target`: it
+            speaks through its own bot, which must be there.
         target:
           $ref: "#/components/schemas/ScheduleTargetPick"
 
@@ -12949,9 +12958,6 @@ components:
           type: string
           format: uuid
           description: Refused when its bot cannot answer where this one does, which never moves.
-        hub:
-          type: boolean
-          description: Answer by the team's hub again. Not with `agent_id`.
         status:
           type: string
           enum: [active, paused]
@@ -13025,7 +13031,7 @@ components:
 
     Watcher:
       type: object
-      required: [id, name, objective, source, cooldown_seconds, hub, target, session_id, status, created_at, updated_at]
+      required: [id, name, objective, source, cooldown_seconds, target, session_id, status, created_at, updated_at]
       properties:
         id:
           type: string
@@ -13052,8 +13058,10 @@ components:
         agent_id:
           type: string
           format: uuid
-        hub:
-          type: boolean
+          description: The agent it runs; absent when it has none, as a schedule's.
+        agent_name:
+          type: string
+          description: The name of the agent it runs. Absent with `agent_id`.
         target:
           $ref: "#/components/schemas/ScheduleTarget"
         session_id:
@@ -13071,7 +13079,7 @@ components:
           type: string
           description: |
             Why it is paused: one of `by_person`, `failing`,
-            `maker_cannot_run`, `maker_gone` or `target_gone`, as for a
+            `maker_cannot_run`, `maker_gone` or `no_agent`, as for a
             schedule. `failing` is five failed runs in a row, or what
             it looks at failing for a day.
         next_check_at:
@@ -13152,7 +13160,7 @@ components:
 
     CreateWatcherRequest:
       type: object
-      required: [name, objective, source]
+      required: [name, objective, source, agent_id]
       properties:
         name:
           type: string
@@ -13190,7 +13198,7 @@ components:
         agent_id:
           type: string
           format: uuid
-          description: Absent is the hub. One named must be able to answer in `target`, as a schedule's must.
+          description: The agent it runs. It must be able to answer in `target`, as a schedule's must.
         target:
           $ref: "#/components/schemas/ScheduleTargetPick"
 
@@ -13221,9 +13229,6 @@ components:
           type: string
           format: uuid
           description: Refused when its bot cannot answer where this one does, which never moves.
-        hub:
-          type: boolean
-          description: Back to the hub.
         status:
           type: string
           description: "`active` or `paused`."

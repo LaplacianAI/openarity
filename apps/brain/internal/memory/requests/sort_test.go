@@ -120,8 +120,8 @@ func TestTheModelsTextIsScreenedToo(t *testing.T) {
 func TestAScheduledConversationIsAutomated(t *testing.T) {
 	w := newWorld(t)
 	var sched, session uuid.UUID
-	w.scan(t, &sched, `INSERT INTO schedules (id, team_id, created_by, hub, name, objective, kind, rule, anchor, timezone, status, next_fire_at)
-		VALUES (gen_random_uuid(), $1, $2, true, 'daily', 'o', 'every', '3600', now(), 'UTC', 'active', now() + interval '1 hour') RETURNING id`, w.team, w.user)
+	w.scan(t, &sched, `INSERT INTO schedules (id, team_id, created_by, name, objective, kind, rule, anchor, timezone, status, next_fire_at)
+		VALUES (gen_random_uuid(), $1, $2, 'daily', 'o', 'every', '3600', now(), 'UTC', 'active', now() + interval '1 hour') RETURNING id`, w.team, w.user)
 	w.scan(t, &session, `INSERT INTO sessions (team_id, kind, user_id, schedule_id) VALUES ($1, 'direct', $2, $3) RETURNING id`, w.team, w.user, sched)
 	for id, want := range map[uuid.UUID]bool{session: true, w.session: false} {
 		got, err := w.store.GetMemorySession(t.Context(), db.GetMemorySessionParams{TeamID: w.team, ID: id})

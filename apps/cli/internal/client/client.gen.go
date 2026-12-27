@@ -1719,7 +1719,7 @@ const (
 	Failing        SchedulePausedReason = "failing"
 	MakerCannotRun SchedulePausedReason = "maker_cannot_run"
 	MakerGone      SchedulePausedReason = "maker_gone"
-	TargetGone     SchedulePausedReason = "target_gone"
+	NoAgent        SchedulePausedReason = "no_agent"
 )
 
 // Valid indicates whether the value is a known member of the SchedulePausedReason enum.
@@ -1733,7 +1733,7 @@ func (e SchedulePausedReason) Valid() bool {
 		return true
 	case MakerGone:
 		return true
-	case TargetGone:
+	case NoAgent:
 		return true
 	default:
 		return false
@@ -3609,9 +3609,9 @@ type CreateChannelRequest struct {
 
 // CreateScheduleRequest defines model for CreateScheduleRequest.
 type CreateScheduleRequest struct {
-	// AgentID Absent is the team's hub. One named must be able to answer in
-	// `target`: it speaks through its own bot, which must be there.
-	AgentID *openapi_types.UUID `json:"agent_id,omitempty" yaml:"agent_id,omitempty"`
+	// AgentID The agent it runs. It must be able to answer in `target`: it
+	// speaks through its own bot, which must be there.
+	AgentID openapi_types.UUID `json:"agent_id" yaml:"agent_id"`
 
 	// Name Yours once; it is how you pick it later.
 	Name      string `json:"name" yaml:"name"`
@@ -3640,8 +3640,8 @@ type CreateTeamRequest struct {
 
 // CreateWatcherRequest defines model for CreateWatcherRequest.
 type CreateWatcherRequest struct {
-	// AgentID Absent is the hub. One named must be able to answer in `target`, as a schedule's must.
-	AgentID *openapi_types.UUID `json:"agent_id,omitempty" yaml:"agent_id,omitempty"`
+	// AgentID The agent it runs. It must be able to answer in `target`, as a schedule's must.
+	AgentID openapi_types.UUID `json:"agent_id" yaml:"agent_id"`
 
 	// CooldownSeconds How long after a run a change is held rather than run; an hour unless given.
 	CooldownSeconds *int64 `json:"cooldown_seconds,omitempty" yaml:"cooldown_seconds,omitempty"`
@@ -5886,9 +5886,14 @@ type SayUpload struct {
 
 // Schedule defines model for Schedule.
 type Schedule struct {
-	// AgentID The agent that answers. Absent with `hub` false is an agent since deleted, and the schedule is paused as `target_gone`.
-	AgentID   *openapi_types.UUID `json:"agent_id,omitempty" yaml:"agent_id,omitempty"`
-	CreatedAt time.Time           `json:"created_at" yaml:"created_at"`
+	// AgentID The agent it runs. Absent when it has none: its agent was deleted,
+	// or it is from before each named one. It pauses as `no_agent` when
+	// it is next due, if it has not already.
+	AgentID *openapi_types.UUID `json:"agent_id,omitempty" yaml:"agent_id,omitempty"`
+
+	// AgentName The name of the agent it runs. Absent with `agent_id`.
+	AgentName *string   `json:"agent_name,omitempty" yaml:"agent_name,omitempty"`
+	CreatedAt time.Time `json:"created_at" yaml:"created_at"`
 
 	// CreatedBy Whom it runs as. Absent once they have left.
 	CreatedBy *openapi_types.UUID `json:"created_by,omitempty" yaml:"created_by,omitempty"`
@@ -5897,11 +5902,8 @@ type Schedule struct {
 	// in the chat it answers in (those were moved into the chat, unless one
 	// was at work or the chat was closed then); absent when there are none.
 	EarlierSessionID *openapi_types.UUID `json:"earlier_session_id,omitempty" yaml:"earlier_session_id,omitempty"`
-
-	// Hub Whether the team's hub answers, rather than an agent.
-	Hub         bool               `json:"hub" yaml:"hub"`
-	ID          openapi_types.UUID `json:"id" yaml:"id"`
-	LastFiredAt *time.Time         `json:"last_fired_at,omitempty" yaml:"last_fired_at,omitempty"`
+	ID               openapi_types.UUID  `json:"id" yaml:"id"`
+	LastFiredAt      *time.Time          `json:"last_fired_at,omitempty" yaml:"last_fired_at,omitempty"`
 
 	// LastOutcome What its newest fire did; see ScheduleFire.
 	LastOutcome *string    `json:"last_outcome,omitempty" yaml:"last_outcome,omitempty"`
@@ -5914,8 +5916,8 @@ type Schedule struct {
 	// PausedReason Why it is paused. `failing` is five failed runs, or fires that
 	// could not be tried, in a row; `maker_cannot_run` is its maker no
 	// longer allowed to start runs, or, for one posting where a group
-	// reads it, to write to channels; `target_gone` is its agent
-	// deleted, until another or the hub is chosen.
+	// reads it, to write to channels; `no_agent` is no agent to run,
+	// until one is chosen.
 	PausedReason *SchedulePausedReason `json:"paused_reason,omitempty" yaml:"paused_reason,omitempty"`
 
 	// SessionID The conversation its runs run in: the chat it answers in, so a
@@ -5952,8 +5954,8 @@ type Schedule struct {
 // SchedulePausedReason Why it is paused. `failing` is five failed runs, or fires that
 // could not be tried, in a row; `maker_cannot_run` is its maker no
 // longer allowed to start runs, or, for one posting where a group
-// reads it, to write to channels; `target_gone` is its agent
-// deleted, until another or the hub is chosen.
+// reads it, to write to channels; `no_agent` is no agent to run,
+// until one is chosen.
 type SchedulePausedReason string
 
 // ScheduleStatus `proposed` waits for its maker to confirm what an agent proposed;
@@ -6021,7 +6023,7 @@ type SchedulePlace struct {
 
 	// Reason Why it cannot be picked: posting at a channel's top level, or in a
 	// group's chat, takes `channel:write`; the app is not in the
-	// channel; or, with `agent_id`, the agent has no bot on this
+	// channel; or the agent has no bot on this
 	// channel, its bot is not known to be in this chat, which a message
 	// naming it there makes known, or these direct messages are with
 	// another bot.
@@ -6039,7 +6041,7 @@ type SchedulePlaceKind string
 
 // SchedulePlaceReason Why it cannot be picked: posting at a channel's top level, or in a
 // group's chat, takes `channel:write`; the app is not in the
-// channel; or, with `agent_id`, the agent has no bot on this
+// channel; or the agent has no bot on this
 // channel, its bot is not known to be in this chat, which a message
 // naming it there makes known, or these direct messages are with
 // another bot.
@@ -6961,12 +6963,9 @@ type UpdateMemberRequest struct {
 // UpdateScheduleRequest Changes only what it names.
 type UpdateScheduleRequest struct {
 	// AgentID Refused when its bot cannot answer where this one does, which never moves.
-	AgentID *openapi_types.UUID `json:"agent_id,omitempty" yaml:"agent_id,omitempty"`
-
-	// Hub Answer by the team's hub again. Not with `agent_id`.
-	Hub       *bool   `json:"hub,omitempty" yaml:"hub,omitempty"`
-	Name      *string `json:"name,omitempty" yaml:"name,omitempty"`
-	Objective *string `json:"objective,omitempty" yaml:"objective,omitempty"`
+	AgentID   *openapi_types.UUID `json:"agent_id,omitempty" yaml:"agent_id,omitempty"`
+	Name      *string             `json:"name,omitempty" yaml:"name,omitempty"`
+	Objective *string             `json:"objective,omitempty" yaml:"objective,omitempty"`
 
 	// Status Pause, or resume, it.
 	Status   *UpdateScheduleRequestStatus `json:"status,omitempty" yaml:"status,omitempty"`
@@ -6985,11 +6984,8 @@ type UpdateWatcherRequest struct {
 	AgentID         *openapi_types.UUID `json:"agent_id,omitempty" yaml:"agent_id,omitempty"`
 	CooldownSeconds *int64              `json:"cooldown_seconds,omitempty" yaml:"cooldown_seconds,omitempty"`
 	EverySeconds    *int64              `json:"every_seconds,omitempty" yaml:"every_seconds,omitempty"`
-
-	// Hub Back to the hub.
-	Hub       *bool   `json:"hub,omitempty" yaml:"hub,omitempty"`
-	Name      *string `json:"name,omitempty" yaml:"name,omitempty"`
-	Objective *string `json:"objective,omitempty" yaml:"objective,omitempty"`
+	Name            *string             `json:"name,omitempty" yaml:"name,omitempty"`
+	Objective       *string             `json:"objective,omitempty" yaml:"objective,omitempty"`
 
 	// Selector An empty string clears it.
 	Selector *string `json:"selector,omitempty" yaml:"selector,omitempty"`
@@ -7058,7 +7054,11 @@ type WaitingChange struct {
 
 // Watcher defines model for Watcher.
 type Watcher struct {
-	AgentID         *openapi_types.UUID `json:"agent_id,omitempty" yaml:"agent_id,omitempty"`
+	// AgentID The agent it runs; absent when it has none, as a schedule's.
+	AgentID *openapi_types.UUID `json:"agent_id,omitempty" yaml:"agent_id,omitempty"`
+
+	// AgentName The name of the agent it runs. Absent with `agent_id`.
+	AgentName       *string             `json:"agent_name,omitempty" yaml:"agent_name,omitempty"`
 	CooldownSeconds int32               `json:"cooldown_seconds" yaml:"cooldown_seconds"`
 	CreatedAt       time.Time           `json:"created_at" yaml:"created_at"`
 	CreatedBy       *openapi_types.UUID `json:"created_by,omitempty" yaml:"created_by,omitempty"`
@@ -7070,7 +7070,6 @@ type Watcher struct {
 	// HookURL A webhook watcher's URL, on the webhook listener's public
 	// address; absent when the brain has none.
 	HookURL     *string            `json:"hook_url,omitempty" yaml:"hook_url,omitempty"`
-	Hub         bool               `json:"hub" yaml:"hub"`
 	ID          openapi_types.UUID `json:"id" yaml:"id"`
 	LastCheckAt *time.Time         `json:"last_check_at,omitempty" yaml:"last_check_at,omitempty"`
 	LastOutcome *string            `json:"last_outcome,omitempty" yaml:"last_outcome,omitempty"`
@@ -7080,7 +7079,7 @@ type Watcher struct {
 	Objective   string             `json:"objective" yaml:"objective"`
 
 	// PausedReason Why it is paused: one of `by_person`, `failing`,
-	// `maker_cannot_run`, `maker_gone` or `target_gone`, as for a
+	// `maker_cannot_run`, `maker_gone` or `no_agent`, as for a
 	// schedule. `failing` is five failed runs in a row, or what
 	// it looks at failing for a day.
 	PausedReason *string `json:"paused_reason,omitempty" yaml:"paused_reason,omitempty"`
@@ -7686,7 +7685,7 @@ type StreamRunEventsParams struct {
 // ListScheduleTargetsParams defines parameters for ListScheduleTargets.
 type ListScheduleTargetsParams struct {
 	// AgentID The agent that is to answer. Not one of this team is a 400.
-	AgentID *openapi_types.UUID `form:"agent_id,omitempty" json:"agent_id,omitempty" yaml:"agent_id,omitempty"`
+	AgentID openapi_types.UUID `form:"agent_id" json:"agent_id" yaml:"agent_id"`
 
 	// Q Only the places whose label, detail or channel name holds this,
 	// ignoring case. At most 200 bytes.
@@ -10636,7 +10635,7 @@ type ClientInterface interface {
 	// ListScheduleTargets List where a schedule may answer
 	//
 	// Requires `schedule:write` in this team. The places the caller may have
-	// a schedule answer, besides its own conversation: chats they talked in
+	// a schedule that runs `agent_id` answer, besides its own conversation: chats they talked in
 	// within 90 days, newest first; then channels and groups (a platform's
 	// own list where it gives one, as Slack does, else the groups the bot
 	// has heard from); then their direct messages, where the platform opens
@@ -10649,11 +10648,10 @@ type ClientInterface interface {
 	// thirty seconds. Each kind reads the caller's 200 most recent places
 	// before the search narrows them.
 	//
-	// With `agent_id`, the places are those that agent can answer in: it
-	// speaks through its own bot, so a channel it has no bot on, or a chat
-	// its bot is not known to be in, is listed with why, and a channel's
-	// own list is read as its bot sees it. A schedule that names an agent
-	// is held to the same when it is made.
+	// An agent speaks through its own bot, so a channel it has no bot on, or
+	// a chat its bot is not known to be in, is listed with why, and a
+	// channel's own list is read as its bot sees it. A schedule is held to
+	// the same when it is made.
 	//
 	// Corresponds with GET /teams/{id}/schedule-targets (the `ListScheduleTargets` operationId).
 	ListScheduleTargets(ctx context.Context, id TeamID, params *ListScheduleTargetsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -10705,6 +10703,10 @@ type ClientInterface interface {
 	// minimum interval, and the team's limits on schedules per person and
 	// per team apply. A caller who may not start runs in the team is
 	// refused with 403, as the schedule would only pause at its first fire.
+	// It names the agent it runs, one of this team's. An agent answers
+	// through its own bot, so on a channel that has bots it is refused (400)
+	// where it has none or its bot is not, and in direct messages that are
+	// with another agent's.
 	// `target` is where it answers, a place `listScheduleTargets` listed,
 	// sent back as it is; absent is a conversation of its own. It is
 	// checked again: a channel's top level, or a group's chat, takes
@@ -10726,6 +10728,10 @@ type ClientInterface interface {
 	// minimum interval, and the team's limits on schedules per person and
 	// per team apply. A caller who may not start runs in the team is
 	// refused with 403, as the schedule would only pause at its first fire.
+	// It names the agent it runs, one of this team's. An agent answers
+	// through its own bot, so on a channel that has bots it is refused (400)
+	// where it has none or its bot is not, and in direct messages that are
+	// with another agent's.
 	// `target` is where it answers, a place `listScheduleTargets` listed,
 	// sent back as it is; absent is a conversation of its own. It is
 	// checked again: a channel's top level, or a group's chat, takes
@@ -10783,7 +10789,9 @@ type ClientInterface interface {
 	// resumes it, by its maker or one who holds `schedule:manage`; a
 	// resumed schedule fires from now, and what it missed while paused is
 	// not caught up. Everything named is changed together, or nothing is.
-	// A new rule or zone moves its next fire.
+	// A new rule or zone moves its next fire. One paused as `no_agent` is
+	// resumed once it names an agent, which one request may do with
+	// `agent_id` and `status`.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -10798,7 +10806,9 @@ type ClientInterface interface {
 	// resumes it, by its maker or one who holds `schedule:manage`; a
 	// resumed schedule fires from now, and what it missed while paused is
 	// not caught up. Everything named is changed together, or nothing is.
-	// A new rule or zone moves its next fire.
+	// A new rule or zone moves its next fire. One paused as `no_agent` is
+	// resumed once it names an agent, which one request may do with
+	// `agent_id` and `status`.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -11539,7 +11549,8 @@ type ClientInterface interface {
 	// its last run (an hour unless given) is held and given to the next run.
 	// The team's limits on schedules and watchers per person and per team
 	// apply, and a caller who may not start runs is refused with 403.
-	// `target` is where it answers, as for a schedule.
+	// It names the agent it runs, and `target` is where it answers, both as
+	// for a schedule.
 	//
 	// A `webhook` watcher has no `url`, `selector` or `every_seconds`: it
 	// runs when its `hook_url` is called with a delivery signed by its
@@ -11566,7 +11577,8 @@ type ClientInterface interface {
 	// its last run (an hour unless given) is held and given to the next run.
 	// The team's limits on schedules and watchers per person and per team
 	// apply, and a caller who may not start runs is refused with 403.
-	// `target` is where it answers, as for a schedule.
+	// It names the agent it runs, and `target` is where it answers, both as
+	// for a schedule.
 	//
 	// A `webhook` watcher has no `url`, `selector` or `every_seconds`: it
 	// runs when its `hook_url` is called with a delivery signed by its
@@ -15611,7 +15623,7 @@ func (c *Client) SaveScheduleSettings(ctx context.Context, id TeamID, body SaveS
 // ListScheduleTargets List where a schedule may answer
 //
 // Requires `schedule:write` in this team. The places the caller may have
-// a schedule answer, besides its own conversation: chats they talked in
+// a schedule that runs `agent_id` answer, besides its own conversation: chats they talked in
 // within 90 days, newest first; then channels and groups (a platform's
 // own list where it gives one, as Slack does, else the groups the bot
 // has heard from); then their direct messages, where the platform opens
@@ -15624,11 +15636,10 @@ func (c *Client) SaveScheduleSettings(ctx context.Context, id TeamID, body SaveS
 // thirty seconds. Each kind reads the caller's 200 most recent places
 // before the search narrows them.
 //
-// With `agent_id`, the places are those that agent can answer in: it
-// speaks through its own bot, so a channel it has no bot on, or a chat
-// its bot is not known to be in, is listed with why, and a channel's
-// own list is read as its bot sees it. A schedule that names an agent
-// is held to the same when it is made.
+// An agent speaks through its own bot, so a channel it has no bot on, or
+// a chat its bot is not known to be in, is listed with why, and a
+// channel's own list is read as its bot sees it. A schedule is held to
+// the same when it is made.
 //
 // Corresponds with GET /teams/{id}/schedule-targets (the `ListScheduleTargets` operationId).
 func (c *Client) ListScheduleTargets(ctx context.Context, id TeamID, params *ListScheduleTargetsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -15730,6 +15741,10 @@ func (c *Client) ListSchedules(ctx context.Context, id TeamID, params *ListSched
 // minimum interval, and the team's limits on schedules per person and
 // per team apply. A caller who may not start runs in the team is
 // refused with 403, as the schedule would only pause at its first fire.
+// It names the agent it runs, one of this team's. An agent answers
+// through its own bot, so on a channel that has bots it is refused (400)
+// where it has none or its bot is not, and in direct messages that are
+// with another agent's.
 // `target` is where it answers, a place `listScheduleTargets` listed,
 // sent back as it is; absent is a conversation of its own. It is
 // checked again: a channel's top level, or a group's chat, takes
@@ -15761,6 +15776,10 @@ func (c *Client) CreateScheduleWithBody(ctx context.Context, id TeamID, contentT
 // minimum interval, and the team's limits on schedules per person and
 // per team apply. A caller who may not start runs in the team is
 // refused with 403, as the schedule would only pause at its first fire.
+// It names the agent it runs, one of this team's. An agent answers
+// through its own bot, so on a channel that has bots it is refused (400)
+// where it has none or its bot is not, and in direct messages that are
+// with another agent's.
 // `target` is where it answers, a place `listScheduleTargets` listed,
 // sent back as it is; absent is a conversation of its own. It is
 // checked again: a channel's top level, or a group's chat, takes
@@ -15868,7 +15887,9 @@ func (c *Client) GetSchedule(ctx context.Context, id TeamID, scheduleID Schedule
 // resumes it, by its maker or one who holds `schedule:manage`; a
 // resumed schedule fires from now, and what it missed while paused is
 // not caught up. Everything named is changed together, or nothing is.
-// A new rule or zone moves its next fire.
+// A new rule or zone moves its next fire. One paused as `no_agent` is
+// resumed once it names an agent, which one request may do with
+// `agent_id` and `status`.
 //
 // Takes any type of body and a specified content type.
 //
@@ -15893,7 +15914,9 @@ func (c *Client) UpdateScheduleWithBody(ctx context.Context, id TeamID, schedule
 // resumes it, by its maker or one who holds `schedule:manage`; a
 // resumed schedule fires from now, and what it missed while paused is
 // not caught up. Everything named is changed together, or nothing is.
-// A new rule or zone moves its next fire.
+// A new rule or zone moves its next fire. One paused as `no_agent` is
+// resumed once it names an agent, which one request may do with
+// `agent_id` and `status`.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -17004,7 +17027,8 @@ func (c *Client) ListWatchers(ctx context.Context, id TeamID, params *ListWatche
 // its last run (an hour unless given) is held and given to the next run.
 // The team's limits on schedules and watchers per person and per team
 // apply, and a caller who may not start runs is refused with 403.
-// `target` is where it answers, as for a schedule.
+// It names the agent it runs, and `target` is where it answers, both as
+// for a schedule.
 //
 // A `webhook` watcher has no `url`, `selector` or `every_seconds`: it
 // runs when its `hook_url` is called with a delivery signed by its
@@ -17041,7 +17065,8 @@ func (c *Client) CreateWatcherWithBody(ctx context.Context, id TeamID, contentTy
 // its last run (an hour unless given) is held and given to the next run.
 // The team's limits on schedules and watchers per person and per team
 // apply, and a caller who may not start runs is refused with 403.
-// `target` is where it answers, as for a schedule.
+// It names the agent it runs, and `target` is where it answers, both as
+// for a schedule.
 //
 // A `webhook` watcher has no `url`, `selector` or `every_seconds`: it
 // runs when its `hook_url` is called with a delivery signed by its
@@ -23127,16 +23152,12 @@ func NewListScheduleTargetsRequest(server string, id TeamID, params *ListSchedul
 		// per the OpenAPI spec (e.g. "color=blue,black,brown").
 		var rawQueryFragments []string
 
-		if params.AgentID != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "agent_id", *params.AgentID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: "uuid"}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "agent_id", params.AgentID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: "uuid"}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
 			}
-
 		}
 
 		if params.Q != nil {
@@ -28532,7 +28553,7 @@ type ClientWithResponsesInterface interface {
 	// ListScheduleTargetsWithResponse List where a schedule may answer
 	//
 	// Requires `schedule:write` in this team. The places the caller may have
-	// a schedule answer, besides its own conversation: chats they talked in
+	// a schedule that runs `agent_id` answer, besides its own conversation: chats they talked in
 	// within 90 days, newest first; then channels and groups (a platform's
 	// own list where it gives one, as Slack does, else the groups the bot
 	// has heard from); then their direct messages, where the platform opens
@@ -28545,11 +28566,10 @@ type ClientWithResponsesInterface interface {
 	// thirty seconds. Each kind reads the caller's 200 most recent places
 	// before the search narrows them.
 	//
-	// With `agent_id`, the places are those that agent can answer in: it
-	// speaks through its own bot, so a channel it has no bot on, or a chat
-	// its bot is not known to be in, is listed with why, and a channel's
-	// own list is read as its bot sees it. A schedule that names an agent
-	// is held to the same when it is made.
+	// An agent speaks through its own bot, so a channel it has no bot on, or
+	// a chat its bot is not known to be in, is listed with why, and a
+	// channel's own list is read as its bot sees it. A schedule is held to
+	// the same when it is made.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -28607,6 +28627,10 @@ type ClientWithResponsesInterface interface {
 	// minimum interval, and the team's limits on schedules per person and
 	// per team apply. A caller who may not start runs in the team is
 	// refused with 403, as the schedule would only pause at its first fire.
+	// It names the agent it runs, one of this team's. An agent answers
+	// through its own bot, so on a channel that has bots it is refused (400)
+	// where it has none or its bot is not, and in direct messages that are
+	// with another agent's.
 	// `target` is where it answers, a place `listScheduleTargets` listed,
 	// sent back as it is; absent is a conversation of its own. It is
 	// checked again: a channel's top level, or a group's chat, takes
@@ -28628,6 +28652,10 @@ type ClientWithResponsesInterface interface {
 	// minimum interval, and the team's limits on schedules per person and
 	// per team apply. A caller who may not start runs in the team is
 	// refused with 403, as the schedule would only pause at its first fire.
+	// It names the agent it runs, one of this team's. An agent answers
+	// through its own bot, so on a channel that has bots it is refused (400)
+	// where it has none or its bot is not, and in direct messages that are
+	// with another agent's.
 	// `target` is where it answers, a place `listScheduleTargets` listed,
 	// sent back as it is; absent is a conversation of its own. It is
 	// checked again: a channel's top level, or a group's chat, takes
@@ -28689,7 +28717,9 @@ type ClientWithResponsesInterface interface {
 	// resumes it, by its maker or one who holds `schedule:manage`; a
 	// resumed schedule fires from now, and what it missed while paused is
 	// not caught up. Everything named is changed together, or nothing is.
-	// A new rule or zone moves its next fire.
+	// A new rule or zone moves its next fire. One paused as `no_agent` is
+	// resumed once it names an agent, which one request may do with
+	// `agent_id` and `status`.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -28704,7 +28734,9 @@ type ClientWithResponsesInterface interface {
 	// resumes it, by its maker or one who holds `schedule:manage`; a
 	// resumed schedule fires from now, and what it missed while paused is
 	// not caught up. Everything named is changed together, or nothing is.
-	// A new rule or zone moves its next fire.
+	// A new rule or zone moves its next fire. One paused as `no_agent` is
+	// resumed once it names an agent, which one request may do with
+	// `agent_id` and `status`.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -29493,7 +29525,8 @@ type ClientWithResponsesInterface interface {
 	// its last run (an hour unless given) is held and given to the next run.
 	// The team's limits on schedules and watchers per person and per team
 	// apply, and a caller who may not start runs is refused with 403.
-	// `target` is where it answers, as for a schedule.
+	// It names the agent it runs, and `target` is where it answers, both as
+	// for a schedule.
 	//
 	// A `webhook` watcher has no `url`, `selector` or `every_seconds`: it
 	// runs when its `hook_url` is called with a delivery signed by its
@@ -29520,7 +29553,8 @@ type ClientWithResponsesInterface interface {
 	// its last run (an hour unless given) is held and given to the next run.
 	// The team's limits on schedules and watchers per person and per team
 	// apply, and a caller who may not start runs is refused with 403.
-	// `target` is where it answers, as for a schedule.
+	// It names the agent it runs, and `target` is where it answers, both as
+	// for a schedule.
 	//
 	// A `webhook` watcher has no `url`, `selector` or `every_seconds`: it
 	// runs when its `hook_url` is called with a delivery signed by its
@@ -40582,7 +40616,7 @@ func (c *ClientWithResponses) SaveScheduleSettingsWithResponse(ctx context.Conte
 // ListScheduleTargetsWithResponse List where a schedule may answer
 //
 // Requires `schedule:write` in this team. The places the caller may have
-// a schedule answer, besides its own conversation: chats they talked in
+// a schedule that runs `agent_id` answer, besides its own conversation: chats they talked in
 // within 90 days, newest first; then channels and groups (a platform's
 // own list where it gives one, as Slack does, else the groups the bot
 // has heard from); then their direct messages, where the platform opens
@@ -40595,11 +40629,10 @@ func (c *ClientWithResponses) SaveScheduleSettingsWithResponse(ctx context.Conte
 // thirty seconds. Each kind reads the caller's 200 most recent places
 // before the search narrows them.
 //
-// With `agent_id`, the places are those that agent can answer in: it
-// speaks through its own bot, so a channel it has no bot on, or a chat
-// its bot is not known to be in, is listed with why, and a channel's
-// own list is read as its bot sees it. A schedule that names an agent
-// is held to the same when it is made.
+// An agent speaks through its own bot, so a channel it has no bot on, or
+// a chat its bot is not known to be in, is listed with why, and a
+// channel's own list is read as its bot sees it. A schedule is held to
+// the same when it is made.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -40687,6 +40720,10 @@ func (c *ClientWithResponses) ListSchedulesWithResponse(ctx context.Context, id 
 // minimum interval, and the team's limits on schedules per person and
 // per team apply. A caller who may not start runs in the team is
 // refused with 403, as the schedule would only pause at its first fire.
+// It names the agent it runs, one of this team's. An agent answers
+// through its own bot, so on a channel that has bots it is refused (400)
+// where it has none or its bot is not, and in direct messages that are
+// with another agent's.
 // `target` is where it answers, a place `listScheduleTargets` listed,
 // sent back as it is; absent is a conversation of its own. It is
 // checked again: a channel's top level, or a group's chat, takes
@@ -40714,6 +40751,10 @@ func (c *ClientWithResponses) CreateScheduleWithBodyWithResponse(ctx context.Con
 // minimum interval, and the team's limits on schedules per person and
 // per team apply. A caller who may not start runs in the team is
 // refused with 403, as the schedule would only pause at its first fire.
+// It names the agent it runs, one of this team's. An agent answers
+// through its own bot, so on a channel that has bots it is refused (400)
+// where it has none or its bot is not, and in direct messages that are
+// with another agent's.
 // `target` is where it answers, a place `listScheduleTargets` listed,
 // sent back as it is; absent is a conversation of its own. It is
 // checked again: a channel's top level, or a group's chat, takes
@@ -40805,7 +40846,9 @@ func (c *ClientWithResponses) GetScheduleWithResponse(ctx context.Context, id Te
 // resumes it, by its maker or one who holds `schedule:manage`; a
 // resumed schedule fires from now, and what it missed while paused is
 // not caught up. Everything named is changed together, or nothing is.
-// A new rule or zone moves its next fire.
+// A new rule or zone moves its next fire. One paused as `no_agent` is
+// resumed once it names an agent, which one request may do with
+// `agent_id` and `status`.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -40826,7 +40869,9 @@ func (c *ClientWithResponses) UpdateScheduleWithBodyWithResponse(ctx context.Con
 // resumes it, by its maker or one who holds `schedule:manage`; a
 // resumed schedule fires from now, and what it missed while paused is
 // not caught up. Everything named is changed together, or nothing is.
-// A new rule or zone moves its next fire.
+// A new rule or zone moves its next fire. One paused as `no_agent` is
+// resumed once it names an agent, which one request may do with
+// `agent_id` and `status`.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -41837,7 +41882,8 @@ func (c *ClientWithResponses) ListWatchersWithResponse(ctx context.Context, id T
 // its last run (an hour unless given) is held and given to the next run.
 // The team's limits on schedules and watchers per person and per team
 // apply, and a caller who may not start runs is refused with 403.
-// `target` is where it answers, as for a schedule.
+// It names the agent it runs, and `target` is where it answers, both as
+// for a schedule.
 //
 // A `webhook` watcher has no `url`, `selector` or `every_seconds`: it
 // runs when its `hook_url` is called with a delivery signed by its
@@ -41870,7 +41916,8 @@ func (c *ClientWithResponses) CreateWatcherWithBodyWithResponse(ctx context.Cont
 // its last run (an hour unless given) is held and given to the next run.
 // The team's limits on schedules and watchers per person and per team
 // apply, and a caller who may not start runs is refused with 403.
-// `target` is where it answers, as for a schedule.
+// It names the agent it runs, and `target` is where it answers, both as
+// for a schedule.
 //
 // A `webhook` watcher has no `url`, `selector` or `every_seconds`: it
 // runs when its `hook_url` is called with a delivery signed by its

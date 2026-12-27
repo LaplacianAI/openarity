@@ -233,8 +233,8 @@ func TestASteerTakenWaitsForABindHoldingItsUser(t *testing.T) {
 // that started run.
 func firedSchedule(t *testing.T, s *Store, c conversation, run uuid.UUID) uuid.UUID {
 	t.Helper()
-	schedule := scalar[uuid.UUID](t, s, `INSERT INTO schedules (id, team_id, created_by, hub, name, objective, kind, rule, anchor, timezone, status, next_fire_at)
-		VALUES (gen_random_uuid(), $1, $2, true, 'Walk', 'o', 'every', '86400', now(), 'UTC', 'active', now() + interval '1 day') RETURNING id`,
+	schedule := scalar[uuid.UUID](t, s, `INSERT INTO schedules (id, team_id, created_by, name, objective, kind, rule, anchor, timezone, status, next_fire_at)
+		VALUES (gen_random_uuid(), $1, $2, 'Walk', 'o', 'every', '86400', now(), 'UTC', 'active', now() + interval '1 day') RETURNING id`,
 		c.team, c.user)
 	exec(t, s, `INSERT INTO schedule_fires (schedule_id, team_id, scheduled_for, outcome, run_id) VALUES ($1, $2, now(), 'started', $3)`,
 		schedule, c.team, run)

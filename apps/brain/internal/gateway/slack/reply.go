@@ -209,26 +209,38 @@ var final = []string{
 // missing scope also names the scope the call needed, so whoever reads the
 // error knows what to grant the app.
 func accepted(_ int, body []byte) error {
+	said, same, err := refused(body)
+	switch {
+	case err != nil:
+		return err
+	case said == "":
+		return nil
+	case same:
+		return fmt.Errorf("%w: %s", gateway.ErrUnsendable, said)
+	}
+	return errors.New(said)
+}
+
+// refused is what Slack said when it said no, "" when it did not, and whether
+// asking again would get the same.
+func refused(body []byte) (said string, same bool, err error) {
 	var a struct {
 		OK     bool   `json:"ok"`
 		Error  string `json:"error"`
 		Needed string `json:"needed"`
 	}
 	if err := json.Unmarshal(body, &a); err != nil {
-		return errors.New("slack's answer could not be read")
+		return "", false, errors.New("slack's answer could not be read")
 	}
 	if a.OK {
-		return nil
+		return "", false, nil
 	}
 	code := clip(a.Error)
-	said := code
+	said = "slack said " + code
 	if code == "missing_scope" && a.Needed != "" {
 		said += " (the app needs " + clipScopes(a.Needed) + ")"
 	}
-	if slices.Contains(final, code) {
-		return fmt.Errorf("%w: slack said %s", gateway.ErrUnsendable, said)
-	}
-	return fmt.Errorf("slack said %s", said)
+	return said, slices.Contains(final, code), nil
 }
 
 // clip keeps an error code to what a code is made of, so an answer cannot

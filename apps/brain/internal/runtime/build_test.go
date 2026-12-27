@@ -339,9 +339,13 @@ type mcpServer struct {
 var offered sync.Map
 
 // offer records tools for an address no test server answers, such as one
-// that has gone away since discovery.
-func offer(url string, tools ...string) string {
+// that has gone away since discovery. They are forgotten when the test ends,
+// before its port is free: another test's server may be given the same one.
+func offer(t *testing.T, url string, tools ...string) string {
+	t.Helper()
+
 	offered.Store(url, tools)
+	t.Cleanup(func() { offered.Delete(url) })
 	return url
 }
 
@@ -405,7 +409,7 @@ func serveAnswering(t *testing.T, answers map[string][]sdk.Content) *mcpServer {
 		httpServer.Close()
 	})
 	s.url = httpServer.URL
-	offer(s.url, tools...)
+	offer(t, s.url, tools...)
 	return s
 }
 
@@ -824,7 +828,7 @@ func TestACommandServerIsBoundAndReachedOnItsFirstCall(t *testing.T) {
 // else: the run builds, and the other servers' tools work.
 func TestAServerThatIsDownFailsOnlyTheCallsThatNeedIt(t *testing.T) {
 	f := newFixture()
-	gone := offer(unreachable(t)+"/mcp?key=sekrit", "search")
+	gone := offer(t, unreachable(t)+"/mcp?key=sekrit", "search")
 	f.store.grants = []db.ListGrantedMCPServersRow{
 		urlServer("search-engine", gone, false),
 		urlServer("web", serve(t, "fetch").url, true),
@@ -855,7 +859,7 @@ func TestWhatDiscoveryRefusesFailsTheCall(t *testing.T) {
 	f := newFixture()
 	refused := errors.New("the address is link-local")
 	f.clients.err = refused
-	f.store.grants = []db.ListGrantedMCPServersRow{urlServer("metadata", offer("http://169.254.169.254", "read"), false)}
+	f.store.grants = []db.ListGrantedMCPServersRow{urlServer("metadata", offer(t, "http://169.254.169.254", "read"), false)}
 	built := f.build(t)
 
 	_, err := tool(t, built, "metadata__read").Invoke(t.Context(), json.RawMessage(`{}`))
@@ -870,7 +874,7 @@ func TestBuildingReachesNoServer(t *testing.T) {
 	web := serve(t, "fetch")
 	f.store.grants = []db.ListGrantedMCPServersRow{
 		urlServer("web", web.url, true),
-		urlServer("gone", offer(unreachable(t), "search"), true),
+		urlServer("gone", offer(t, unreachable(t), "search"), true),
 	}
 
 	built := f.build(t)
@@ -1128,7 +1132,7 @@ func TestACallAfterTheRunClosedLeavesNoSession(t *testing.T) {
 func TestConnectingGivesUpWhenTheCallsContextEnds(t *testing.T) {
 	silent, held := silentServer(t)
 	f := newFixture()
-	f.store.grants = []db.ListGrantedMCPServersRow{urlServer("silent", offer(silent, "wait"), true)}
+	f.store.grants = []db.ListGrantedMCPServersRow{urlServer("silent", offer(t, silent, "wait"), true)}
 	wait := tool(t, f.build(t), "wait")
 
 	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
@@ -1158,7 +1162,7 @@ func TestConnectingGivesUpAtItsTimeout(t *testing.T) {
 	silent, held := silentServer(t)
 	f := newFixture()
 	f.builder.connectTimeout = 200 * time.Millisecond
-	f.store.grants = []db.ListGrantedMCPServersRow{urlServer("silent", offer(silent, "wait"), true)}
+	f.store.grants = []db.ListGrantedMCPServersRow{urlServer("silent", offer(t, silent, "wait"), true)}
 	wait := tool(t, f.build(t), "wait")
 
 	done := make(chan error, 1)

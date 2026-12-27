@@ -156,8 +156,8 @@ func TestWhichQuestionAMessageAnswers(t *testing.T) {
 	// A schedule of the person's, in a conversation of its own on the same
 	// chat.
 	other := newConversation(t, s, "ask-which-2")
-	sched := scalar[uuid.UUID](t, s, `INSERT INTO schedules (id, team_id, created_by, hub, name, objective, kind, rule, anchor, timezone, status, next_fire_at)
-		VALUES (gen_random_uuid(), $1, $2, true, 'daily', 'o', 'every', '3600', now(), 'UTC', 'active', now() + interval '1 hour') RETURNING id`, other.team, other.user)
+	sched := scalar[uuid.UUID](t, s, `INSERT INTO schedules (id, team_id, created_by, name, objective, kind, rule, anchor, timezone, status, next_fire_at)
+		VALUES (gen_random_uuid(), $1, $2, 'daily', 'o', 'every', '3600', now(), 'UTC', 'active', now() + interval '1 hour') RETURNING id`, other.team, other.user)
 	ref := *other.session.ProviderRef
 	trigger, err := s.CreateTriggerSession(t.Context(), db.CreateTriggerSessionParams{
 		TeamID: other.team, ChannelID: other.channel.ID, ProviderRef: ref, Kind: "direct", UserID: &other.user, ScheduleID: &sched,
@@ -269,8 +269,8 @@ func TestWhatATreeAsksAndWhereItCanAsk(t *testing.T) {
 		t.Errorf("a chat run: %+v, want it to ask and answer", r)
 	}
 
-	sched := scalar[uuid.UUID](t, s, `INSERT INTO schedules (id, team_id, created_by, hub, name, objective, kind, rule, anchor, timezone, status, next_fire_at)
-		VALUES (gen_random_uuid(), $1, $2, true, 'daily', 'o', 'every', '3600', now(), 'UTC', 'active', now() + interval '1 hour') RETURNING id`, c.team, c.user)
+	sched := scalar[uuid.UUID](t, s, `INSERT INTO schedules (id, team_id, created_by, name, objective, kind, rule, anchor, timezone, status, next_fire_at)
+		VALUES (gen_random_uuid(), $1, $2, 'daily', 'o', 'every', '3600', now(), 'UTC', 'active', now() + interval '1 hour') RETURNING id`, c.team, c.user)
 	trigger, err := s.CreateTriggerSession(t.Context(), db.CreateTriggerSessionParams{
 		TeamID: c.team, ChannelID: c.channel.ID, ProviderRef: *c.session.ProviderRef, Kind: "direct", UserID: &c.user, ScheduleID: &sched,
 	})
@@ -284,8 +284,8 @@ func TestWhatATreeAsksAndWhereItCanAsk(t *testing.T) {
 	}
 
 	// In a conversation of its own, where nobody writes, it asks nothing.
-	own := scalar[uuid.UUID](t, s, `INSERT INTO schedules (id, team_id, created_by, hub, name, objective, kind, rule, anchor, timezone, status, next_fire_at)
-		VALUES (gen_random_uuid(), $1, $2, true, 'own', 'o', 'every', '3600', now(), 'UTC', 'active', now() + interval '1 hour') RETURNING id`, c.team, c.user)
+	own := scalar[uuid.UUID](t, s, `INSERT INTO schedules (id, team_id, created_by, name, objective, kind, rule, anchor, timezone, status, next_fire_at)
+		VALUES (gen_random_uuid(), $1, $2, 'own', 'o', 'every', '3600', now(), 'UTC', 'active', now() + interval '1 hour') RETURNING id`, c.team, c.user)
 	ownSession, err := s.CreateTriggerSession(t.Context(), db.CreateTriggerSessionParams{
 		TeamID: c.team, ChannelID: c.channel.ID, ProviderRef: "trigger:" + own.String(), Kind: "direct", UserID: &c.user, ScheduleID: &own,
 	})

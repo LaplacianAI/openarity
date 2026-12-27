@@ -32,9 +32,10 @@ const (
 	Failing        = "failing"
 	MakerCannotRun = "maker_cannot_run"
 	MakerGone      = "maker_gone"
-	// TargetGone is a schedule whose agent was deleted: it pauses rather than
-	// fall to the hub, which nobody chose.
-	TargetGone = "target_gone"
+	// NoAgent is a schedule with no agent to run: its agent was deleted, or it
+	// is from before each named one and its team had none to give it. It waits
+	// for a person to choose one rather than have one chosen for it.
+	NoAgent = "no_agent"
 )
 
 const (
@@ -51,32 +52,31 @@ type When struct {
 	Cron  string
 }
 
-// ScheduleInput is a new schedule. An empty Timezone is the team's; a nil
-// AgentID is the hub; a zero Target is its own conversation.
+// ScheduleInput is a new schedule. AgentID is needed; an empty Timezone is the
+// team's; a zero Target is its own conversation.
 type ScheduleInput struct {
 	Name, Objective string
 	When            When
 	Timezone        string
-	AgentID         *uuid.UUID
+	AgentID         uuid.UUID
 	Target          Target
 }
 
-// SchedulePatch changes what it sets, all at once or none of it. Hub sets the
-// agent back to the hub; Status pauses or resumes. What it does (name,
-// objective, rule, agent) is the maker's alone to change, as it runs as them;
-// one who manages everyone's may pause and resume it.
+// SchedulePatch changes what it sets, all at once or none of it. Status pauses
+// or resumes. What it does (name, objective, rule, agent) is the maker's alone
+// to change, as it runs as them; one who manages everyone's may pause and
+// resume it.
 type SchedulePatch struct {
 	Name, Objective *string
 	When            *When
 	Timezone        *string
 	AgentID         *uuid.UUID
-	Hub             bool
 	Status          *string
 }
 
 // changesWhatItDoes is a patch that sets more than the status.
 func (p SchedulePatch) changesWhatItDoes() bool {
-	return p.Name != nil || p.Objective != nil || p.When != nil || p.Timezone != nil || p.AgentID != nil || p.Hub
+	return p.Name != nil || p.Objective != nil || p.When != nil || p.Timezone != nil || p.AgentID != nil
 }
 
 // Ref picks a schedule by id, or by name among the caller's own.
@@ -88,6 +88,8 @@ type Ref struct {
 // A ScheduleView is a schedule as it is shown.
 type ScheduleView struct {
 	db.Schedule
+	// AgentName is the agent it runs, "" for none.
+	AgentName string
 	// SessionID is where its runs run: the chat it answers in, or its own
 	// conversation. EarlierSessionID is its own, while that still holds
 	// runs from before they ran in the chat (those not moved into it).
@@ -145,7 +147,7 @@ func (s *Service) CreateSchedule(ctx context.Context, who Who, origin Origin, in
 	// What needs only the database is checked before a platform is asked;
 	// it is all checked again in the transaction that saves it.
 	if in.Target.Kind != "" && in.Target.Kind != TargetOwn {
-		if err := s.store.InTx(ctx, func(q *db.Queries) error { return mayMake(ctx, q, who, in.AgentID, l) }); err != nil {
+		if err := s.store.InTx(ctx, func(q *db.Queries) error { return mayMake(ctx, q, who, "schedule", in.AgentID, l) }); err != nil {
 			return ScheduleView{}, err
 		}
 	}
@@ -158,7 +160,7 @@ func (s *Service) CreateSchedule(ctx context.Context, who Who, origin Origin, in
 
 	id := uuid.New()
 	err = s.store.InTx(ctx, func(q *db.Queries) error {
-		if err := mayMake(ctx, q, who, in.AgentID, l); err != nil {
+		if err := mayMake(ctx, q, who, "schedule", in.AgentID, l); err != nil {
 			return err
 		}
 		session := db.CreateTriggerSessionParams{
@@ -176,7 +178,7 @@ func (s *Service) CreateSchedule(ctx context.Context, who Who, origin Origin, in
 			session.ChannelID = ch.ID
 		}
 		row := db.CreateScheduleParams{
-			ID: id, TeamID: who.Team, CreatedBy: who.User, AgentID: in.AgentID, Hub: in.AgentID == nil,
+			ID: id, TeamID: who.Team, CreatedBy: who.User, AgentID: in.AgentID,
 			Name: name, Objective: objective, Kind: string(rule.Kind), Rule: rule.Stored(),
 			Anchor: rule.Anchor, Timezone: zone, Status: Active, NextFireAt: &first,
 			Target: target, TargetLabel: label,
@@ -304,7 +306,7 @@ func (s *Service) UpdateSchedule(ctx context.Context, who Who, ref Ref, p Schedu
 // scheduleAgentChange is checkAgentChange for one of the caller's own
 // schedules. Another's is left for the change itself to refuse.
 func (s *Service) scheduleAgentChange(ctx context.Context, who Who, ref Ref, p SchedulePatch) (stay, error) {
-	if p.AgentID == nil && !p.Hub {
+	if p.AgentID == nil {
 		return stay{}, nil
 	}
 	v, err := s.Schedule(ctx, who, ref)
@@ -314,7 +316,7 @@ func (s *Service) scheduleAgentChange(ctx context.Context, who Who, ref Ref, p S
 	if !made(who, v.Schedule) {
 		return stay{}, nil
 	}
-	return s.checkAgentChange(ctx, scheduleOf(&v.Schedule), p.AgentID, p.Hub)
+	return s.checkAgentChange(ctx, scheduleOf(&v.Schedule), *p.AgentID)
 }
 
 // applyPatch sets what the patch names on row, checked as a create checks it.
@@ -332,14 +334,11 @@ func applyPatch(ctx context.Context, q *db.Queries, row *db.Schedule, p Schedule
 			return err
 		}
 	}
-	switch {
-	case p.Hub:
-		row.AgentID, row.Hub = nil, true
-	case p.AgentID != nil:
-		if err := agentInTeam(ctx, q, row.TeamID, p.AgentID); err != nil {
+	if p.AgentID != nil {
+		if err := agentInTeam(ctx, q, row.TeamID, "schedule", *p.AgentID); err != nil {
 			return err
 		}
-		row.AgentID, row.Hub = p.AgentID, false
+		row.AgentID = p.AgentID
 	}
 	if p.When == nil && p.Timezone == nil {
 		return nil
@@ -406,10 +405,11 @@ func pauseRow(row *db.Schedule) error {
 	return nil
 }
 
-// mayMake is whether the caller may make a schedule running agent: it is in
-// the team, they may start runs, and they are under the limits.
-func mayMake(ctx context.Context, q *db.Queries, who Who, agent *uuid.UUID, l Limits) error {
-	if err := agentInTeam(ctx, q, who.Team, agent); err != nil {
+// mayMake is whether the caller may make one, a schedule or a watcher, that
+// runs agent: it is in the team, they may start runs, and they are under the
+// limits.
+func mayMake(ctx context.Context, q *db.Queries, who Who, noun string, agent uuid.UUID, l Limits) error {
+	if err := agentInTeam(ctx, q, who.Team, noun, agent); err != nil {
 		return err
 	}
 	if err := mayRun(ctx, q, who.Team, who.User, Forbidden,
@@ -436,8 +436,8 @@ func resumeRow(ctx context.Context, q *db.Queries, row *db.Schedule, now time.Ti
 		return refuse(Conflict, "the person who made this schedule may no longer post where a group reads it "+
 			"(channel:write); an admin can take it over first")
 	}
-	if !row.Hub && row.AgentID == nil {
-		return refuse(Conflict, "the agent this schedule ran was deleted; choose another, or the hub, first")
+	if err := hasAgent(scheduleOf(row)); err != nil {
+		return err
 	}
 	rule, err := when.Parse(row.Kind, row.Rule, row.Timezone, row.Anchor)
 	if err != nil {
@@ -475,6 +475,9 @@ func (s *Service) Confirm(ctx context.Context, who Who, origin Origin, ref Ref) 
 		}
 		if now.Sub(proposalOf(row).at) > proposalLife {
 			return refuse(Conflict, "the proposal waited more than an hour and lapsed; ask for it again")
+		}
+		if err := hasAgent(scheduleOf(row)); err != nil {
+			return err
 		}
 		if origin.viaTool() {
 			if err := laterMessage(ctx, q, proposalOf(row), origin); err != nil {
@@ -679,7 +682,7 @@ func (s *Service) RunNow(ctx context.Context, who Who, ref Ref) (uuid.UUID, erro
 			return refuse(Conflict, "the person who made this schedule may no longer start runs in this team, "+
 				"or post where it answers")
 		case st.outcome == skippedTarget:
-			return refuse(Conflict, "the agent this schedule ran was deleted; choose another, or the hub, first")
+			return noAgent("schedule")
 		case st.outcome == skippedCap:
 			return refuse(Limit, "this team's schedules and watchers have started %d runs in the last hour, which is its limit", l.FiresPerHour)
 		case st.outcome == skippedBusy && st.inChat:
@@ -780,7 +783,7 @@ func (s *Service) view(ctx context.Context, who Who, id uuid.UUID) (ScheduleView
 // upcoming fires.
 func scheduleRow(r db.ListScheduleViewsRow) ScheduleView {
 	return ScheduleView{
-		Schedule: r.Schedule, SessionID: r.SessionID, EarlierSessionID: r.EarlierSessionID,
+		Schedule: r.Schedule, AgentName: r.AgentName, SessionID: r.SessionID, EarlierSessionID: r.EarlierSessionID,
 		SessionChannelID: r.SessionChannelID, LastOutcome: r.LastOutcome,
 	}
 }
@@ -875,19 +878,23 @@ func named(noun, name, objective string) (string, string, error) {
 	return name, objective, nil
 }
 
-func agentInTeam(ctx context.Context, q *db.Queries, team uuid.UUID, agent *uuid.UUID) error {
-	if agent == nil {
-		return nil
+// agentInTeam refuses an agent not the team's for one, a schedule or a
+// watcher, to run, and none at all.
+func agentInTeam(ctx context.Context, q *db.Queries, team uuid.UUID, noun string, agent uuid.UUID) error {
+	if agent == uuid.Nil {
+		return refuse(Invalid, "a %s needs an agent to run it: say which", noun)
 	}
-	a, err := q.GetAgent(ctx, *agent)
+	a, err := q.GetAgent(ctx, agent)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && a.TeamID != team) {
-		return refuse(Invalid, "no such agent in this team")
+		return errNoSuchAgent()
 	}
 	if err != nil {
 		return fmt.Errorf("read the agent: %w", err)
 	}
 	return nil
 }
+
+func errNoSuchAgent() error { return refuse(Invalid, "no such agent in this team") }
 
 func nameTaken(err error, name string) error {
 	var pg *pgconn.PgError
@@ -899,7 +906,7 @@ func nameTaken(err error, name string) error {
 
 func saveOf(r db.Schedule) db.SaveScheduleParams {
 	return db.SaveScheduleParams{
-		ID: r.ID, CreatedBy: r.CreatedBy, AgentID: r.AgentID, Hub: r.Hub, Name: r.Name, Objective: r.Objective,
+		ID: r.ID, CreatedBy: r.CreatedBy, AgentID: r.AgentID, Name: r.Name, Objective: r.Objective,
 		Kind: r.Kind, Rule: r.Rule, Anchor: r.Anchor, Timezone: r.Timezone, Status: r.Status,
 		PausedReason: r.PausedReason, DeletedAt: r.DeletedAt, NextFireAt: r.NextFireAt,
 		LastFiredAt: r.LastFiredAt, LastLocal: r.LastLocal, ConsecutiveFailures: r.ConsecutiveFailures,

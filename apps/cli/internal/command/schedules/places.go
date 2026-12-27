@@ -36,11 +36,14 @@ func newPlacesCmd(opts *cli.Options) *cobra.Command {
 		Use:   "places <team>",
 		Short: "List where a schedule or watcher of yours may answer, and its --target",
 		Long: "Chats you talked in, channels and groups, and your direct messages with\n" +
-			"the bot, each with the --target to pass to create. One you cannot pick\n" +
-			"is listed with why. An agent answers through its own bot, so --agent lists\n" +
-			"where that one can. A platform that could not be read says so on stderr.",
+			"the bot, each with the --target to pass to create. An agent answers\n" +
+			"through its own bot, so say which with --agent. One you cannot choose is\n" +
+			"listed with why. A platform that could not be read says so on stderr.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if strings.TrimSpace(agent) == "" {
+				return fmt.Errorf("say which agent is to answer, with --agent; `oa agents list %s` lists them", args[0])
+			}
 			api, err := opts.API(cmd.Context())
 			if err != nil {
 				return err
@@ -62,12 +65,8 @@ func newPlacesCmd(opts *cli.Options) *cobra.Command {
 			default:
 				return fmt.Errorf("--kind is chat, channel or direct, not %q", kind)
 			}
-			if strings.TrimSpace(agent) != "" {
-				id, err := cli.ResolveAgent(cmd.Context(), api, team, agent)
-				if err != nil {
-					return err
-				}
-				params.AgentID = &id
+			if params.AgentID, err = cli.ResolveAgent(cmd.Context(), api, team, agent); err != nil {
+				return err
 			}
 			page, err := cli.Result(api.ListScheduleTargetsWithResponse(cmd.Context(), team, params))
 			if err != nil {
@@ -80,11 +79,11 @@ func newPlacesCmd(opts *cli.Options) *cobra.Command {
 				Items:      page.Items,
 				NextCursor: page.NextCursor,
 				Empty:      "nowhere but a conversation of its own (--target own)",
-				More:       "oa schedules places " + args[0],
+				More:       "oa schedules places " + args[0] + " --agent " + trigger.Typed(agent, params.AgentID),
 				Row: func(table *printer.Table, p client.SchedulePlace) {
 					pick := opts.Styles.Value.Render(trigger.PickSays(p.Target))
 					if !p.Available {
-						pick = opts.Styles.Muted.Render(reasonSays(p.Reason, params.AgentID != nil))
+						pick = opts.Styles.Muted.Render(reasonSays(p.Reason))
 					}
 					table.Row(cli.Safe(string(p.Kind)), cli.Safe(p.Label), cli.Line(p.Detail),
 						cli.Safe(p.Channel.Name)+" ("+cli.Safe(p.Channel.Provider)+")", pick)
@@ -95,13 +94,12 @@ func newPlacesCmd(opts *cli.Options) *cobra.Command {
 	paging.Flags(cmd)
 	cmd.Flags().StringVar(&search, "search", "", "only places whose name has this in it")
 	cmd.Flags().StringVar(&kind, "kind", "", "only chat, channel or direct")
-	cmd.Flags().StringVar(&agent, "agent", "", "where this agent can answer, by name or id")
+	cmd.Flags().StringVar(&agent, "agent", "", "the agent that is to answer, by name or id")
 	return cmd
 }
 
-// reasonSays is why a place cannot be picked. forAgent is a list read for one
-// agent, whose own bot is then the app that is not in a channel.
-func reasonSays(r *client.SchedulePlaceReason, forAgent bool) string {
+// reasonSays is why a place cannot be chosen.
+func reasonSays(r *client.SchedulePlaceReason) string {
 	if r == nil {
 		return "not available"
 	}
@@ -109,16 +107,13 @@ func reasonSays(r *client.SchedulePlaceReason, forAgent bool) string {
 	case client.NeedsChannelWrite:
 		return "needs channel:write"
 	case client.NotInChannel:
-		if forAgent {
-			return "the agent's bot is not in it: invite it first"
-		}
-		return "the app is not in it"
+		return "the agent's bot is not in it: invite it first"
 	case client.AgentNoBot:
 		return "the agent has no bot on this channel: give it one there first"
 	case client.AgentNotInChat:
 		return "the agent's bot is not known to be in it: invite it and mention it there once"
 	case client.AgentNotInDirect:
-		return "these direct messages are with another bot: message the agent's bot and pick those instead"
+		return "these direct messages are with another bot: message the agent's bot and choose those instead"
 	}
 	return cli.Safe(string(*r))
 }

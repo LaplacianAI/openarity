@@ -112,10 +112,10 @@ type TargetPage struct {
 	Problems []TargetProblem
 }
 
-// TargetQuery narrows the places listed: a search, one kind, a page. Agent is
-// the one that is to answer there; nil says nothing of whose bot can.
+// TargetQuery is whose places are listed, Agent being the one that is to
+// answer there, and what narrows them: a search, one kind, a page.
 type TargetQuery struct {
-	Agent  *uuid.UUID
+	Agent  uuid.UUID
 	Q      string
 	Kind   string
 	Offset int
@@ -355,14 +355,12 @@ func (s *Service) directItems(ctx context.Context, who Who, sp *speaker) ([]Targ
 			continue
 		}
 		it := TargetItem{
-			Kind: TargetDirect, Label: pickedDirect, Detail: "Sent by the bot to you alone",
+			Kind: TargetDirect, Label: pickedDirect, Detail: "Sent by " + sp.name + " to you alone",
 			ChannelID: r.ID, ChannelName: r.Name, Provider: r.Provider, Available: true,
 			Target: Target{Kind: TargetDirect, ChannelID: r.ID},
 		}
 		if sp.on(r.ID).is == noBot {
 			it.Available, it.Reason = false, ReasonAgentNoBot
-		} else if sp != nil {
-			it.Detail = "Sent by " + sp.name + " to you alone"
 		}
 		out = append(out, it)
 	}

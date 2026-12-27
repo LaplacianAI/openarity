@@ -68,7 +68,7 @@ func (w *world) codes(t *testing.T) string {
 	return codes
 }
 
-// tools are the run's tools, as the maker's run of the hub holds them.
+// tools are the run's tools, as the maker's run of quill holds them.
 func (w *world) tools(t *testing.T, o Origin) map[string]agent.Tool {
 	t.Helper()
 	tools, why, err := w.service.Tools(t.Context(), w.runOf(o))
@@ -84,7 +84,7 @@ func (w *world) tools(t *testing.T, o Origin) map[string]agent.Tool {
 
 func (w *world) runOf(o Origin) ToolRun {
 	return ToolRun{
-		Team: w.team, User: w.maker, Run: o.Run, Session: o.Session, Dashboard: "https://openarity.example",
+		Self: &quill, Team: w.team, User: w.maker, Run: o.Run, Session: o.Session, Dashboard: "https://openarity.example",
 		Agent: func(context.Context, string) (uuid.UUID, error) { return uuid.Nil, errors.New("no such agent") },
 	}
 }
@@ -295,7 +295,8 @@ func TestARevisedProposalIsNotConfirmedByTheRunThatRevisedIt(t *testing.T) {
 func TestAnAgentsChangeToAWatcherWaitsForTheYes(t *testing.T) {
 	w := newWorld(t)
 	v, err := w.service.CreateWatcher(t.Context(), w.who(), Origin{}, WatcherInput{
-		Name: "prices", Objective: "Tell me what moved.", Source: SourceWebPage, URL: "https://example.com/prices", Every: 2 * time.Hour,
+		AgentID: quill,
+		Name:    "prices", Objective: "Tell me what moved.", Source: SourceWebPage, URL: "https://example.com/prices", Every: 2 * time.Hour,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -333,7 +334,8 @@ func TestOnTheDashboardHereIsAConversationOfItsOwn(t *testing.T) {
 func TestAWatchersWaitingChangeIsReplacedOrDropped(t *testing.T) {
 	w := newWorld(t)
 	v, err := w.service.CreateWatcher(t.Context(), w.who(), Origin{}, WatcherInput{
-		Name: "prices", Objective: "Tell me what moved.", Source: SourceWebPage, URL: "https://example.com/prices", Every: 2 * time.Hour,
+		AgentID: quill,
+		Name:    "prices", Objective: "Tell me what moved.", Source: SourceWebPage, URL: "https://example.com/prices", Every: 2 * time.Hour,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -922,5 +924,50 @@ func TestAConfirmsLookupSaysAFailure(t *testing.T) {
 	ref, err = confirmRef(t.Context(), Who{}, o(notFound, nil, nil), Ref{Name: "summary"})
 	if err != nil || ref.Name != "summary" {
 		t.Errorf("a ref of no code's shape gives %+v, %v; want it as it was", ref, err)
+	}
+}
+
+// What an agent makes without naming one runs that agent. The built-in
+// orchestrator is none, so it is told to name one, before and when it asks.
+func TestTheAgentTalkingRunsWhatItMakesAndTheOrchestratorNamesOne(t *testing.T) {
+	w := newWorld(t)
+	c := w.chat(t)
+	args := map[string]any{"action": "create", "name": "summary", "objective": "Summarise.", "every": "1d"}
+	says(t, w.call(t, c.origin, ScheduleToolName, args), `Proposed "summary"`)
+	if n := w.count(t, `SELECT count(*) FROM schedules WHERE agent_id = $1`, quill); n != 1 {
+		t.Error("what quill made does not run quill")
+	}
+
+	r := w.runOf(c.origin)
+	r.Self, r.Agent = nil, func(_ context.Context, name string) (uuid.UUID, error) {
+		if name != "quill" {
+			t.Errorf("asked for the agent %q", name)
+		}
+		return quill, nil
+	}
+	tools, why, err := w.service.Tools(t.Context(), r)
+	if err != nil || why != "" {
+		t.Fatalf("Tools = %q, %v", why, err)
+	}
+	watch := map[string]any{"action": "create", "name": "page", "objective": "Look.", "source": "web_page", "url": "https://example.test/"}
+	for i, a := range []map[string]any{args, watch} {
+		if schema := string(tools[i].Schema); !strings.Contains(schema, "needed to create one, as you cannot run it yourself") || !json.Valid(tools[i].Schema) {
+			t.Errorf("%s does not say one is needed: %s", tools[i].Name, schema)
+		}
+		a["name"] = "named by it"
+		ask := func() string {
+			raw, err := json.Marshal(a)
+			if err != nil {
+				t.Fatal(err)
+			}
+			out, err := tools[i].Invoke(t.Context(), raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return out
+		}
+		says(t, ask(), "Refused: say which agent runs it, by its name, as agent")
+		a["agent"] = "quill"
+		says(t, ask(), `Proposed "named by it"`)
 	}
 }

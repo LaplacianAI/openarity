@@ -9,6 +9,7 @@ import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { markScheduledNewsSeen } from "@/api";
+import { useTeamMembers } from "@/api/members";
 import { usePermissions } from "@/api/permissions";
 import {
   MANAGE_SCHEDULES,
@@ -40,6 +41,8 @@ export type TriggerRights = {
   drive: boolean;
   /** Take over one whose maker is gone or may no longer run it: schedule:manage, as the brain asks. */
   takeOver: boolean;
+  /** Its maker left the team since it paused, which its own reason does not say. Asked only for a manager. */
+  makerLeft: boolean;
 };
 
 export function useTriggerRights(teamId: string, item: Item | undefined): TriggerRights {
@@ -47,14 +50,25 @@ export function useTriggerRights(teamId: string, item: Item | undefined): Trigge
   const me = useWhoami();
   const write = !perms.isPending && perms.can(WRITE_SCHEDULES);
   const mine = me.id === null || item === undefined ? null : item.created_by === me.id;
+  const manage = !perms.isPending && perms.can(MANAGE_SCHEDULES);
+  const paused = item !== undefined && item.status === "paused";
+  const { read } = useTeamMembers(teamId, { when: manage && paused && mine === false });
+  // Not while there are more members than were read: the maker may be one of them.
+  const makerLeft =
+    manage &&
+    paused &&
+    mine === false &&
+    read.data !== undefined &&
+    !read.data.next_cursor &&
+    !read.data.items.some((m) => m.user_id === item.created_by);
   return {
     pending: perms.isPending,
     mine,
     unknown: me.failed && me.id === null,
     write,
     drive: write && mine === true,
-    takeOver:
-      !perms.isPending && perms.can(MANAGE_SCHEDULES) && item !== undefined && isOrphaned(item),
+    takeOver: manage && item !== undefined && (isOrphaned(item) || makerLeft),
+    makerLeft,
   };
 }
 
@@ -133,6 +147,14 @@ const DID: Record<Status | "edited", string> = {
   edited: "Saved",
 };
 
+/**
+ * Whether a patch came from the form, which says why it was refused: Pause
+ * and Resume send the status alone, and one given its first agent sends both.
+ */
+function isEdit(body: object): boolean {
+  return Object.keys(body).some((k) => k !== "status");
+}
+
 /** One write a page offers: whether it is on its way, and what starts it. */
 export type Act = { pending: boolean; run: () => void };
 
@@ -188,13 +210,13 @@ export function useTriggerActions<T extends Item, U extends { status?: Status }>
     mutationFn: (body: U | StatusBody) => api.update(teamId, item.id, body),
     gcTime: 0,
     onSuccess: (next, body) => {
-      if (!body.status) {
+      if (isEdit(body)) {
         onEdited();
         setProblem(null);
       }
       saved(next, `${DID[body.status ?? "edited"]} ${next.name}`);
     },
-    onError: (err: Error, body) => (body.status ? fail(err) : setProblem(err.message)),
+    onError: (err: Error, body) => (isEdit(body) ? setProblem(err.message) : fail(err)),
   });
   const confirm = useMutation({
     mutationFn: () => api.confirm(teamId, item.id),
@@ -209,7 +231,7 @@ export function useTriggerActions<T extends Item, U extends { status?: Status }>
       saved(
         next,
         rights.write
-          ? `${next.name} is yours; it stays paused until you resume it`
+          ? `${next.name} is yours; it stays paused until you ${next.agent_id ? "resume it" : "choose its agent"}`
           : `${next.name} is yours; it stays paused, and resuming it needs ${WRITE_SCHEDULES}`,
       ),
     onError: fail,
