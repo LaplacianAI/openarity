@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        on: [macos-15, macos-26]
+        on: [macos-15-intel, macos-26]
     runs-on: ${{ matrix.on }}
     timeout-minutes: 12
     defaults:
@@ -29,7 +29,7 @@ jobs:
         timeout-minutes: 4
         run: set -o pipefail; go test -v -count=1 -timeout 120s ./mac/hands 2>&1 | grep -v '^=== RUN' | tail -80
   guards:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 55
     steps:
       - uses: actions/checkout@v7

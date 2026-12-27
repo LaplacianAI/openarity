@@ -341,6 +341,7 @@ func TestABoxInFrontTakesNoClickMeantForAnother(t *testing.T) {
 	it := item(t, on, p.App, "Draw")
 	on.Change(func() { asks = true })
 	item(t, on, p.App, "Delete")
+	time.Sleep(time.Second) // it slides down
 	for what, err := range map[string]error{"press": on.Press(t.Context(), p.App, it), "open": on.Open(t.Context(), p.App, it)} {
 		if err == nil {
 			t.Errorf("%s: it says that it did", what)
