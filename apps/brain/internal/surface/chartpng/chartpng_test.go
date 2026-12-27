@@ -9,6 +9,7 @@ import (
 	"image"
 	"image/draw"
 	"image/png"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -129,6 +130,21 @@ func TestAPictureIsAPNGOfItsSizeAtEveryCap(t *testing.T) {
 		// What drawing holds is the pixels: 4 bytes each, under 40 MB.
 		if px := img.Bounds().Dx() * img.Bounds().Dy(); px*4 > 40<<20 {
 			t.Errorf("%s: %d by %d pixels, %d MB while drawn", kind, img.Bounds().Dx(), img.Bounds().Dy(), px*4>>20)
+		}
+	}
+}
+
+func TestAValueNoChartCanDrawIsRefused(t *testing.T) {
+	for _, v := range []float64{math.NaN(), math.Inf(1), math.Inf(-1), 2e15, -2e15} {
+		c := surface.Chart{Kind: "bar", Categories: []string{"a"}, Series: []surface.Series{{Name: "s", Values: []float64{v}}}}
+		if _, err := PNG(t.Context(), c); err == nil {
+			t.Errorf("a chart of %v was drawn", v)
+		}
+	}
+	for _, v := range []float64{1e15, -1e15} {
+		c := surface.Chart{Kind: "bar", Categories: []string{"a"}, Series: []surface.Series{{Name: "s", Values: []float64{v}}}}
+		if err := drawn(c); err != nil {
+			t.Errorf("a chart of %v was refused: %v", v, err)
 		}
 	}
 }

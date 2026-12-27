@@ -1,7 +1,7 @@
-import { useQuery } from "@tanstack/react-query";
+import { type InfiniteData, type QueryClient, useQuery } from "@tanstack/react-query";
 
 import { listBots, listChannels, listMyDeviceChannels, listTeamPendingSenders } from "@/api";
-import type { Bot, ListedChannel, Page } from "@/api/types";
+import type { Bot, KnownLine, ListedChannel, Page } from "@/api/types";
 
 /** The most pages read for one whole list: far past any team's channels or a channel's bots. */
 export const MAX_PAGES = 20;
@@ -43,6 +43,27 @@ export function peopleKey(teamId: string | null) {
  */
 export function knownKey(teamId: string) {
   return ["known", teamId] as const;
+}
+
+/** Where a save of one line is told of while it is on its way, by the id the line was first read with. */
+export function savingKey(teamId: string, line: string | null) {
+  return ["known-save", teamId, line] as const;
+}
+
+/**
+ * Takes a line out of every list of them read, at once: a page read on top of
+ * those before, as "Load more" does, would otherwise have it still listed, as
+ * brought back.
+ */
+export function dropKnownLine(qc: QueryClient, teamId: string, id: string) {
+  qc.setQueriesData<InfiniteData<Page<KnownLine>>>(
+    { queryKey: knownKey(teamId) },
+    (held) =>
+      held && {
+        ...held,
+        pages: held.pages.map((p) => ({ ...p, items: p.items.filter((l) => l.id !== id) })),
+      },
+  );
 }
 
 /**

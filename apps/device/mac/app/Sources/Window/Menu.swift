@@ -28,7 +28,7 @@ public final class Menu: NSObject, NSMenuDelegate {
 
 	func items() -> [NSMenuItem] {
 		let now = model.core.shows
-		let state = view(MenuState(now: now))
+		let state = view(MenuState(now: now, broken: model.core.broken))
 		let may = view(MenuSwitch(on: now.may && now.allowed) { [weak self] in
 			self?.model.core.does(now.allowed ? Does(.may, yes: $0) : Does(.allow))
 		})
@@ -73,6 +73,7 @@ public final class Menu: NSObject, NSMenuDelegate {
 /// How things stand, in two lines.
 struct MenuState: View {
 	let now: Shows
+	let broken: Bool
 
 	var body: some View {
 		VStack(alignment: .leading, spacing: 1) {
@@ -83,7 +84,8 @@ struct MenuState: View {
 		.padding(.vertical, 5)
 	}
 
-	private var title: String {
+	var title: String {
+		if broken { return "Openarity stopped" }
 		if now.linked == nil { return "Not linked yet" }
 		if now.lost { return "Your team can’t be reached" }
 		if now.busy { return "An agent is at work" }

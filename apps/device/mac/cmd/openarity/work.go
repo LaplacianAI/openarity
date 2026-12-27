@@ -34,6 +34,9 @@ func (t terminal) work(ctx context.Context) error {
 	defer done()
 	ctx, quit := context.WithCancel(ctx)
 	defer quit()
+	paper := newPaper(t.out)
+	defer paper.close()
+	t.out = paper
 	here, _ := on.Front(ctx)
 	f := &face{t: t, quit: quit, wrote: map[int]int{}}
 	s := shell.New(shell.Options{
@@ -70,7 +73,7 @@ type face struct {
 	in    string      // how far its lines are set in, to stand beside the name
 	puts  []put       // each time that the question which is open was written
 	reply int         // the one they typed something to last
-	allow []string    // the apps they were told they may still allow
+	allow []string    // the apps they were told they may still allow, and "" for this computer
 	why   error       // why it is over, if they did not end it
 }
 
@@ -99,7 +102,7 @@ func (f *face) show(now shell.Shows) {
 	for _, e := range now.Talk {
 		f.entry(e)
 	}
-	if now.Kept != "" && was.Kept == "" {
+	if now.Kept != "" && was.Kept != now.Kept {
 		f.line("(“" + shell.Clean(now.Kept) + "” reached nobody. To send it again: again)")
 	}
 	switch {
@@ -142,11 +145,15 @@ func (f *face) entry(e shell.Entry) {
 		if e.Title == "" {
 			says = e.Text
 		}
-		if e.Do == shell.DoApp {
+		switch e.Do {
+		case shell.DoApp:
 			says += " To let them: allow " + e.Of
 			f.allow = append(f.allow, e.Of)
+		case shell.DoMay:
+			says += " To let them: allow"
+			f.allow = append(f.allow, "")
 		}
-		f.line("(" + says + ")")
+		f.line("(" + strings.ReplaceAll(says, "\n", "\n ") + ")") // set in, as an agent may have written it
 	case shell.Said, shell.Now:
 	}
 }
@@ -173,11 +180,11 @@ func (f *face) ask(q shell.Ask) {
 	}
 	b.WriteString(shell.Clean(q.Title) + "\n")
 	for _, p := range q.Body {
-		what := ""
-		if p.What != "" {
-			what = p.What + ": "
+		first, more := p.What+": ", strings.Repeat(" ", len(p.What)+2)
+		if p.What == "" { // no text of a mail looks like who gets it
+			first, more = "| ", "| "
 		}
-		b.WriteString("    " + what + strings.ReplaceAll(p.Text, "\n", "\n    "+strings.Repeat(" ", len(what))) + "\n")
+		b.WriteString("    " + first + strings.ReplaceAll(p.Text, "\n", "\n    "+more) + "\n")
 	}
 	if q.Small != "" {
 		b.WriteString("    " + q.Small + "\n")
@@ -189,15 +196,15 @@ func (f *face) ask(q shell.Ask) {
 // not what they answered to.
 const begunIn = 1500 * time.Millisecond
 
-// saw is the question they had read as they began a line that ended at a time, or 0.
-func (f *face) saw(ended time.Time) int {
-	saw := 0
+// saw is the question they had read as they began a line that ended at a time, or 0, and
+// how long it was there by the end of it.
+func (f *face) saw(ended time.Time) (ask int, forMS int64) {
 	for i, p := range f.puts {
 		if i == 0 && !p.at.After(ended) || i > 0 && ended.Sub(p.at) >= begunIn {
-			saw = p.ask
+			ask, forMS = p.ask, ended.Sub(p.at).Milliseconds()
 		}
 	}
-	return saw
+	return ask, forMS
 }
 
 // hears gives what they type to the app, until ctx ends or they type no more.
@@ -214,16 +221,19 @@ func (f *face) hears(ctx context.Context, s *shell.Shell) {
 
 func (f *face) does(ctx context.Context, s *shell.Shell, text string, ended time.Time) {
 	f.mu.Lock()
-	ask, kept := f.saw(ended), f.was.Kept != ""
+	ask, forMS := f.saw(ended)
+	kept := f.was.Kept != ""
 	if ask != 0 {
 		f.reply = ask
 	}
-	app := slices.IndexFunc(f.allow, func(app string) bool { return strings.EqualFold(text, "allow "+app) })
-	d := shell.Does{Do: shell.DoSay, Text: text, Ask: ask}
+	app := slices.IndexFunc(f.allow, func(app string) bool { return strings.EqualFold(text, strings.TrimSpace("allow "+app)) })
+	d := shell.Does{Do: shell.DoSay, Text: text, Ask: ask, MS: forMS}
 	switch {
 	case ask != 0 || text == "":
 	case kept && strings.EqualFold(text, "again"):
 		d = shell.Does{Do: shell.DoAgain}
+	case app >= 0 && f.allow[app] == "":
+		d = shell.Does{Do: shell.DoMay, Yes: true}
 	case app >= 0:
 		d = shell.Does{Do: shell.DoApp, Text: f.allow[app], Yes: true}
 	}

@@ -56,9 +56,11 @@ public final class Core {
 		input = stdin.fileHandleForWriting
 		Task {
 			for await line in Self.lines(of: stdout.fileHandleForReading) {
-				if let now = try? JSONDecoder().decode(Shows.self, from: line) {
-					shows = now
+				do {
+					shows = try JSONDecoder().decode(Shows.self, from: line)
 					begun = true
+				} catch { // what it holds is theirs, and is written nowhere
+					try? Self.log().write(contentsOf: Data("the window does not understand what it is told: \(type(of: error))\n".utf8))
 				}
 			}
 			await ended()
@@ -83,9 +85,10 @@ public final class Core {
 		try? input?.close()
 	}
 
-	public func does(_ d: Does) {
-		guard let line = try? JSONEncoder().encode(d) else { return }
-		try? input?.write(contentsOf: line + [10])
+	/// Whether somebody was there to hear it.
+	@discardableResult public func does(_ d: Does) -> Bool {
+		guard let input, let line = try? JSONEncoder().encode(d) else { return false }
+		return (try? input.write(contentsOf: line + [10])) != nil
 	}
 
 	/// What a program writes, a line at a time, until it ends.

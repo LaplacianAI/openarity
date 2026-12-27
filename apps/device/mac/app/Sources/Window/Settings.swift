@@ -61,7 +61,7 @@ struct Apps: View {
 
 	var body: some View {
 		Rows {
-			Row(title: "Agents may use this Mac", text: now.allowed ? "Off, they read, press and type nothing here." : "The system does not let them yet.") {
+			Row(title: "Agents may use this Mac", text: now.allowed ? "When this is off, they read, press and type nothing here." : "The system does not let them yet.") {
 				if now.allowed { Switch(on: now.may, label: "Agents may use this Mac") { model.core.does(Does(.may, yes: $0)) } } else { Button("Open System Settings") { model.core.does(Does(.allow)) }.buttonStyle(WindowButton()) }
 			}
 		}
@@ -83,9 +83,10 @@ struct Apps: View {
 		.opacity(now.may && now.allowed ? 1 : 0.55)
 	}
 
+	/// A day has no hour, so it is the same one in each part of the world.
 	static func day(_ since: String) -> String {
 		guard let at = try? Date(since, strategy: .iso8601.year().month().day()) else { return since }
-		return at.formatted(.dateTime.day().month(.wide))
+		return at.formatted(Date.FormatStyle(timeZone: .gmt).day().month(.wide))
 	}
 
 	private func add() {
@@ -96,7 +97,13 @@ struct Apps: View {
 		open.prompt = "Allow"
 		open.message = "Agents of your team may use:"
 		guard open.runModal() == .OK else { return }
-		for url in open.urls { model.core.does(Does(.app, text: url.deletingPathExtension().lastPathComponent, yes: true)) }
+		for url in open.urls { model.core.does(Does(.app, text: Self.name(of: url), yes: true)) }
+	}
+
+	/// The name that macOS shows for an app, by which the hands know it too (mac/hands).
+	static func name(of app: URL) -> String {
+		let shown = FileManager.default.displayName(atPath: app.path)
+		return shown.lowercased().hasSuffix(".app") ? String(shown.dropLast(4)) : shown
 	}
 }
 
@@ -110,7 +117,17 @@ struct You: View {
 		if let linked = now.linked {
 			Rows {
 				Row(icon: "person.2", title: linked.team, text: linked.person.map { "as \($0), at \(host(linked.server))" } ?? host(linked.server)) {
-					Button("Sign out…") { asks = true }.buttonStyle(WindowButton())
+					if !asks { Button("Sign out…") { asks = true }.buttonStyle(WindowButton()) }
+				}
+				if asks { // here, and in no dialog of macOS: that needs its icons, and hangs where they do not come
+					Hair()
+					Row(title: "Sign this Mac out of \(linked.team)?", text: "Agents can’t use it any more. Your chat stays where it is.") {
+						Button("Cancel") { asks = false }.buttonStyle(WindowButton())
+						Button("Sign out") {
+							asks = false
+							model.core.does(Does(.unlink))
+						}.buttonStyle(WindowButton(main: true))
+					}
 				}
 			}
 			if let answers = linked.answers { Text(answers).foregroundStyle(Look.dim).fixedSize(horizontal: false, vertical: true) }
@@ -118,9 +135,6 @@ struct You: View {
 				Text(e.text).foregroundStyle(Look.wrong).fixedSize(horizontal: false, vertical: true)
 				Button("Forget it here") { model.core.does(Does(.forget)) }.buttonStyle(WindowButton())
 			}
-			EmptyView().confirmationDialog("Sign this Mac out of \(linked.team)?", isPresented: $asks) {
-				Button("Sign out", role: .destructive) { model.core.does(Does(.unlink)) }
-			} message: { Text("Agents can’t use it any more. Your chat stays where it is.") }
 		} else {
 			Rows { Row(icon: "person.2", title: "This Mac is linked to nobody", text: now.why.isEmpty ? "Link it with your team to begin." : now.why) { Button("Link it") { model.opensStart() }.buttonStyle(WindowButton(main: true)) } }
 		}

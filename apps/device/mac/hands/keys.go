@@ -74,7 +74,7 @@ func (h *Hands) Back(ctx context.Context, app act.App) error {
 	k := steps.Keys{Key: "[", Mods: steps.Main}
 	switch it, ok, err := h.Shortcut(ctx, app, k); {
 	case err != nil:
-		return err
+		return fmt.Errorf("its menus could not be read, and so nobody knows how it goes back: %w", err)
 	case ok && !it.Enabled:
 		return errors.New("there is nothing to go back to")
 	case ok:

@@ -99,6 +99,8 @@ type ScheduleView struct {
 	SessionChannelID *uuid.UUID
 	LastOutcome      string
 	Upcoming         []time.Time
+	// Read for one alone, not in a list.
+	hold
 }
 
 // Preview is the next fires of a rule and the zone it reads them in, before
@@ -423,20 +425,7 @@ func resumeRow(ctx context.Context, q *db.Queries, row *db.Schedule, now time.Ti
 	if row.Status != Paused {
 		return refuse(Conflict, "only a paused schedule can be resumed; this one is %s", row.Status)
 	}
-	if row.CreatedBy == nil {
-		return refuse(Conflict, "the person who made this schedule has left; an admin can take it over first")
-	}
-	if err := mayRun(ctx, q, row.TeamID, *row.CreatedBy, Conflict,
-		"the person who made this schedule may no longer start runs in this team; an admin can take it over first"); err != nil {
-		return err
-	}
-	if may, err := makerMayPost(ctx, q, scheduleOf(row)); err != nil {
-		return err
-	} else if !may {
-		return refuse(Conflict, "the person who made this schedule may no longer post where a group reads it "+
-			"(channel:write); an admin can take it over first")
-	}
-	if err := hasAgent(scheduleOf(row)); err != nil {
+	if err := mayResume(ctx, q, scheduleOf(row)); err != nil {
 		return err
 	}
 	rule, err := when.Parse(row.Kind, row.Rule, row.Timezone, row.Anchor)
@@ -600,44 +589,19 @@ func deleteRow(ctx context.Context, q *db.Queries, row *db.Schedule, now time.Ti
 	return nil
 }
 
-// TakeOver gives a schedule whose maker left, or may no longer start runs, to
-// the admin asking. It stays paused until they resume it.
+// TakeOver gives a schedule whose maker left, or may no longer start runs or
+// post where it answers, to the admin asking. It stays paused until they
+// resume it.
 func (s *Service) TakeOver(ctx context.Context, who Who, ref Ref) (ScheduleView, error) {
 	if !who.Manage {
 		return ScheduleView{}, refuse(Forbidden, "taking over a schedule takes schedule:manage")
 	}
 	id, err := s.change(ctx, who, ref, func(q *db.Queries, row *db.Schedule) error {
-		stuck, err := makerStuck(ctx, q, scheduleOf(row))
-		if err != nil {
+		if err := takeOver(ctx, q, who, scheduleOf(row)); err != nil {
 			return err
-		}
-		if !stuck {
-			return refuse(Conflict, "only a paused schedule whose maker left, or may no longer run or post where it "+
-				"answers, can be taken over")
-		}
-		group, err := postsInGroup(ctx, q, scheduleOf(row))
-		if err != nil {
-			return err
-		}
-		// Its answers would still reach the person who left, in their own
-		// direct messages or their own thread.
-		if row.Target == TargetDirect || (row.Target == TargetChat && !group) {
-			return refuse(Conflict, "this schedule answers in its maker's direct messages or their own thread, "+
-				"so it cannot be handed on; delete it and make another")
-		}
-		// It runs as whoever takes it, so they must be able to run, and to
-		// post where a group reads it.
-		if err := holdTaker(ctx, q, who.User); err != nil {
-			return err
-		}
-		if err := mayRun(ctx, q, row.TeamID, who.User, Forbidden,
-			"you may not start runs in this team, so a schedule taken over by you could not run"); err != nil {
-			return err
-		}
-		if group && !who.ChannelWrite {
-			return refuse(Forbidden, "this schedule posts where a group reads it, which takes channel:write")
 		}
 		row.CreatedBy = &who.User
+		row.PausedReason = takenReason(row.PausedReason, row.AgentID)
 		// What an agent asked of the old maker is not the new one's to confirm.
 		waitingOnSchedule(row).drop()
 		if err := q.SetTriggerSessionUser(ctx, db.SetTriggerSessionUserParams{UserID: who.User, ScheduleID: row.ID}); err != nil {
@@ -776,7 +740,11 @@ func (s *Service) view(ctx context.Context, who Who, id uuid.UUID) (ScheduleView
 	if !mine(who, row.Schedule) {
 		return ScheduleView{}, refuse(NotFound, "no such schedule")
 	}
-	return viewOf(scheduleRow(db.ListScheduleViewsRow(row)), s.now()), nil
+	v := viewOf(scheduleRow(db.ListScheduleViewsRow(row)), s.now())
+	if v.hold, err = s.holdOf(ctx, scheduleOf(&v.Schedule)); err != nil {
+		return ScheduleView{}, err
+	}
+	return v, nil
 }
 
 // scheduleRow is a schedule as its view query reads it, without its

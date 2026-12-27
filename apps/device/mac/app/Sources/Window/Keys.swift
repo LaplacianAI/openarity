@@ -8,7 +8,7 @@ import Carbon.HIToolbox
 public final class Keys {
 	private let model: Model
 	private var hot: EventHotKeyRef?
-	private var watching: Any?
+	private var watching: [Any] = []
 	private var last = Date.distantPast
 
 	private static var types: () -> Void = {}
@@ -21,6 +21,7 @@ public final class Keys {
 			MainActor.assumeIsolated { Keys.types() }
 			return noErr
 		}, 1, &kind, nil, nil)
+		// Another app may have the same. macOS says nothing of that, and tells both.
 		RegisterEventHotKey(UInt32(kVK_Space), UInt32(optionKey), EventHotKeyID(signature: 0x4F41_5254, id: 1), GetApplicationEventTarget(), 0, &hot)
 		follow()
 	}
@@ -32,14 +33,19 @@ public final class Keys {
 	}
 
 	private func watch(_ busy: Bool) {
-		if busy, watching == nil {
-			watching = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] e in
+		if busy, watching.isEmpty {
+			let hears = { [weak self] (e: NSEvent) in
 				guard e.keyCode == kVK_Escape, !e.isARepeat else { return }
 				MainActor.assumeIsolated { self?.escaped() }
 			}
-		} else if !busy, let old = watching {
-			NSEvent.removeMonitor(old)
-			watching = nil
+			// Those in other apps, and those in the line they type in, which the first one closes.
+			watching = [
+				NSEvent.addGlobalMonitorForEvents(matching: .keyDown, handler: hears),
+				NSEvent.addLocalMonitorForEvents(matching: .keyDown) { hears($0); return $0 },
+			].compactMap(\.self)
+		} else if !busy {
+			watching.forEach(NSEvent.removeMonitor)
+			watching = []
 		}
 	}
 

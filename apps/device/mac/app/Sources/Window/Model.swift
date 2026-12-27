@@ -19,8 +19,8 @@ public final class Model {
 	@ObservationIgnored public var opensSettings: () -> Void = {}
 
 	@ObservationIgnored private var shown: (ask: Int, since: ContinuousClock.Instant)?
-	/// The question they had read as they began to type.
-	@ObservationIgnored private(set) var reads: Int?
+	/// The question that was on show as they began to type, and for how long by then.
+	@ObservationIgnored private(set) var reads: (ask: Int, ms: Int)?
 
 	public init(core: Core) { self.core = core }
 
@@ -58,13 +58,13 @@ public final class Model {
 	}
 
 	/// The first letter of a line: what they read until then is what it may answer.
-	public func began() { reads = core.shows.ask?.id }
+	public func began() { reads = core.shows.ask.map { ($0.id, stood($0.id)) } }
 
 	public func says() {
 		let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
 		guard !text.isEmpty else { return } // Return alone says nothing, and least of all yes
-		core.does(Does(.say, text: text, ask: reads))
-		stopTyping()
+		// With nobody there to hear it, as while the program beneath starts again, it stays.
+		if core.does(Does(.say, text: text, ask: reads?.ask, ms: reads?.ms)) { stopTyping() }
 	}
 
 	/// A question is on show from now on.
@@ -72,10 +72,13 @@ public final class Model {
 		if shown?.ask != ask { shown = (ask, .now) }
 	}
 
-	public func answers(_ ask: Ask, yes: Bool) {
-		let since = shown?.ask == ask.id ? shown!.since : .now
-		core.does(Does(.answer, yes: yes, ask: ask.id, ms: Int((ContinuousClock.now - since) / .milliseconds(1))))
+	/// How long a question has been on show, in milliseconds.
+	private func stood(_ ask: Int) -> Int {
+		guard let shown, shown.ask == ask else { return 0 }
+		return Int((ContinuousClock.now - shown.since) / .milliseconds(1))
 	}
+
+	public func answers(_ ask: Ask, yes: Bool) { core.does(Does(.answer, yes: yes, ask: ask.id, ms: stood(ask.id))) }
 
 	/// They had time to read all of it, or put it away.
 	public func puts(away last: Int) { seen = max(seen, last) }

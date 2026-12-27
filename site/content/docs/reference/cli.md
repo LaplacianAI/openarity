@@ -77,7 +77,7 @@ it finds the shared token already in your shell. Anywhere else, `oa login`.
 | `oa schedules run <team> <schedule>` | Run it now, once, without moving its next time |
 | `oa schedules fires <team> <schedule>` | What each time it fired did, how late its run started when that was 2 minutes or more, and whether the chat it answers in stayed busy |
 | `oa schedules confirm <team> <schedule>` | Confirm what an agent proposed or asked of it; in a chat you reply with its code instead |
-| `oa schedules take-over <team> <schedule>` | Take a paused one whose maker left or may no longer run it (`schedule:manage`) |
+| `oa schedules take-over <team> <schedule>` | Take a paused one whose maker left, or may no longer run it or post where it answers (`schedule:manage`) |
 | `oa schedules delete <team> <schedule>` | Delete it; its conversation and runs are kept |
 | `oa schedules places <team>`   | Where a schedule or watcher of yours run by `--agent` may answer, each with the `--target` to pass, or why it cannot be chosen; `--search`, `--kind` |
 | `oa schedules settings show\|set <team>` | The team's limits and whether agents may propose schedules: `--agents-may-schedule`, `--no-agents-may-schedule`, `--tz`, `--min-interval` (5m to 7d), `--per-member` (1 to 100), `--per-team` (1 to 1000, no fewer than per member), `--fires-per-hour` (1 to 1000) (`team:settings`) |

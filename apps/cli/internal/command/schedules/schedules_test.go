@@ -724,6 +724,7 @@ func TestGetSaysWhichAgentRunsIt(t *testing.T) {
 		"none, due":   {strings.Replace(schedule(scheduleID, "standup"), named, "", 1), "its maker chooses one: oa schedules update acme standup --agent NAME\n"},
 		"none, stops": {strings.NewReplacer(named, "", `"active"`, `"paused","paused_reason":"no_agent"`).Replace(schedule(scheduleID, "standup")), "oa schedules update acme standup --agent NAME, then resume it"},
 		"none, says":  {strings.NewReplacer(named, "", `"active"`, `"paused","paused_reason":"no_agent"`).Replace(schedule(scheduleID, "standup")), "it has no agent to run it"},
+		"none, stuck": {strings.NewReplacer(named, "", `"active"`, `"paused","maker_cannot_resume":true,"can_take_over":true`).Replace(schedule(scheduleID, "standup")), "whoever takes it over chooses one: oa schedules update acme standup --agent NAME"},
 		"two words":   {strings.Replace(schedule(scheduleID, "daily news"), named, "", 1), "oa schedules update acme " + scheduleID + " --agent NAME"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -736,6 +737,47 @@ func TestGetSaysWhichAgentRunsIt(t *testing.T) {
 				t.Errorf("no %q in:\n%s", tc.want, out)
 			}
 		})
+	}
+}
+
+// One whose maker cannot start it again says who can, or that nobody can, and
+// nobody else's does.
+func TestGetSaysWhatIsLeftWhenItsMakerCannotResumeIt(t *testing.T) {
+	const (
+		lost    = "left, or may no longer run it or post where it answers"
+		how     = "an admin takes it over: oa schedules take-over acme standup"
+		alone   = "it answers them alone, so only they can resume it, once they may again; or oa schedules delete acme standup"
+		nobody  = "it answered them alone, so nobody can take it over: oa schedules delete acme standup"
+		chooses = "chooses one"
+	)
+	unnamed := strings.Replace(schedule(scheduleID, "standup"), `"agent_id":"`+agentID+`","agent_name":"triage",`, "", 1)
+	for name, tc := range map[string]struct {
+		more string
+		want []string
+		not  []string
+	}{
+		"stuck":  {`"paused","maker_cannot_resume":true,"can_take_over":true`, []string{lost, how, chooses}, []string{alone, nobody}},
+		"theirs": {`"paused","maker_cannot_resume":true,"created_by":"` + agentID + `"`, []string{lost, alone, "its maker chooses one: "}, []string{how, nobody}},
+		"gone":   {`"paused","maker_cannot_resume":true`, []string{lost, nobody}, []string{how, alone, chooses}},
+		"not":    {`"paused","paused_reason":"by_person"`, []string{chooses}, []string{lost, how, alone, nobody}},
+	} {
+		clitest.Routes(t, routes(map[string]clitest.Reply{"GET /teams/{id}/schedules/{sid}": {
+			Status: http.StatusOK, Body: strings.Replace(unnamed, `"active"`, tc.more, 1),
+		}}))
+		out, err := clitest.Execute(t, commands, "schedules", "get", "acme", scheduleID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range tc.want {
+			if !strings.Contains(out, want) {
+				t.Errorf("%s: no %q in:\n%s", name, want, out)
+			}
+		}
+		for _, not := range tc.not {
+			if strings.Contains(out, not) {
+				t.Errorf("%s: %q in:\n%s", name, not, out)
+			}
+		}
 	}
 }
 

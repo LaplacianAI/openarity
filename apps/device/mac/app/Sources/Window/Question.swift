@@ -13,7 +13,7 @@ struct Question: View {
 				if ask.again == true { Text("It changed while you looked.").font(.small12).foregroundStyle(Look.glow) }
 				Text(ask.title).font(.title15).fixedSize(horizontal: false, vertical: true)
 			}
-			if let body = ask.body, !body.isEmpty { Along(parts: body) }
+			if let body = ask.body, !body.isEmpty { Along(parts: body).id(ask.id) } // each from its top
 			HStack(spacing: 9) {
 				Button(ask.yes) { model.answers(ask, yes: true) }.buttonStyle(BubbleButton(yes: true))
 				Button(ask.no) { model.answers(ask, yes: false) }.buttonStyle(BubbleButton())
@@ -26,21 +26,60 @@ struct Question: View {
 	}
 }
 
-/// All that goes along with a yes, where the question has not all of it.
-private struct Along: View {
-	let parts: [Ask.Part]
-	@State private var height: CGFloat = 0
-	private static let most: CGFloat = 160
+/// All that goes along with a yes, where the question has not all of it. What has a name,
+/// as who gets it, stands first and apart from the text: so no text pushes it out of sight,
+/// or passes for it.
+struct Along: View {
+	let named, text: [Ask.Part]
+
+	init(parts: [Ask.Part]) {
+		named = parts.filter { $0.what != nil }
+		text = parts.filter { $0.what == nil }
+	}
 
 	var body: some View {
-		let all = VStack(alignment: .leading, spacing: 4) {
-			ForEach(parts.indices, id: \.self) { i in
-				(Text(parts[i].what.map { "\($0) " } ?? "").foregroundStyle(Look.faint) + Text(parts[i].text).foregroundStyle(Look.soft)).fixedSize(horizontal: false, vertical: true)
+		if !named.isEmpty {
+			Bounded(most: 110) {
+				ForEach(named.indices, id: \.self) { i in
+					HStack(alignment: .firstTextBaseline, spacing: 8) {
+						Text(named[i].what!).foregroundStyle(Look.faint).frame(width: 28, alignment: .leading)
+						Text(named[i].text).foregroundStyle(Look.bright).fixedSize(horizontal: false, vertical: true)
+					}
+					.accessibilityElement(children: .combine)
+				}
 			}
 		}
-		.frame(maxWidth: .infinity, alignment: .leading)
-		.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
-		if height > Self.most { ScrollView { all }.frame(height: Self.most) } else { all }
+		if !text.isEmpty {
+			Bounded(most: 130) {
+				ForEach(text.indices, id: \.self) { Text(text[$0].text).foregroundStyle(Look.soft).fixedSize(horizontal: false, vertical: true) }
+			}
+			.padding(.leading, 10)
+			.overlay(alignment: .leading) { Capsule().fill(Look.lift).frame(width: 3) } // as what is quoted
+		}
+	}
+}
+
+/// Bounded is as high as what is in it, and no higher than most: then it scrolls, and says
+/// that there is more.
+private struct Bounded<Content: View>: View {
+	let most: CGFloat
+	@ViewBuilder let content: Content
+	@State private var height: CGFloat = 0
+	@State private var more = true
+
+	var body: some View {
+		let all = VStack(alignment: .leading, spacing: 4) { content }
+			.frame(maxWidth: .infinity, alignment: .leading)
+			.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+		if height > most {
+			VStack(alignment: .leading, spacing: 3) {
+				ScrollView { all.onGeometryChange(for: Bool.self) { $0.frame(in: .scrollView).maxY > most + 1 } action: { more = $0 } }
+					.frame(height: most)
+				Label("There is more", systemImage: "arrow.down").font(.small12).foregroundStyle(Look.glow).opacity(more ? 1 : 0)
+			}
+		} else {
+			all
+		}
 	}
 }
 
@@ -80,7 +119,7 @@ struct AppQuestion: View {
 /// screen.
 @MainActor private func asked(_ model: Model, _ ask: Ask) {
 	model.shows(ask.id)
-	NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [.announcement: ask.title, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+	tell(ask.title)
 }
 
 /// The icon of an app, by its name.

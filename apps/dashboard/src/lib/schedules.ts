@@ -32,7 +32,7 @@ export function pausedSays(
     case "failing":
       return `Paused after ${failing}.`;
     case "maker_cannot_run":
-      return "Paused: its maker may no longer run this agent.";
+      return "Paused: its maker may no longer run it, or post where it answers.";
     case "maker_gone":
       return "Paused: its maker left the team.";
     case "no_agent":
@@ -140,14 +140,6 @@ export function watchesSays(w: Pick<Watcher, "source" | "url" | "every_seconds">
   return `${what}${at}${every}`;
 }
 
-/** Paused because its maker is gone or may no longer run it: what a manager may take over. */
-export function isOrphaned(x: Pick<Schedule | Watcher, "status" | "paused_reason">): boolean {
-  return (
-    x.status === "paused" &&
-    (x.paused_reason === "maker_gone" || x.paused_reason === "maker_cannot_run")
-  );
-}
-
 /**
  * Whose yes an agent's proposal or ask waits for: the reader's, its maker's,
  * or, while who the reader is is not known, a yes.
@@ -165,20 +157,49 @@ export function needsAgent(x: Pick<Schedule | Watcher, "agent_id" | "status">): 
 }
 
 /**
- * What one with no agent opens with, before anything else it might say: it
- * starts nothing until it has one, which its maker alone may choose. Not
- * while its maker is gone or may no longer run it, which comes first. `left`
- * is that its maker left since it paused, so who takes it over chooses.
+ * Whether resuming one could start it: not once its maker left, or may no
+ * longer run it or post where it answers, which is refused whoever asks.
  */
-function noAgentSays(x: Schedule | Watcher, mine: boolean | null, left: boolean): string | null {
-  if (!needsAgent(x) || (isOrphaned(x) && !mine)) return null;
+export function canResume(x: Pick<Schedule | Watcher, "maker_cannot_resume">): boolean {
+  return x.maker_cannot_resume !== true;
+}
+
+/**
+ * What one paused opens with when its maker cannot start it again, whatever
+ * paused it: what is left to do comes first, as anything else would not start
+ * it. Its maker is told what they lack; others, whether an admin can help. One
+ * that answers its maker alone is not handed on.
+ */
+function lostSays(x: Schedule | Watcher, mine: boolean | null, failing?: string): string | null {
+  if (canResume(x)) return null;
+  const agent = needsAgent(x);
+  const resume = `${agent ? "choose its agent and " : ""}resume it`;
+  if (mine) {
+    const or = x.can_take_over ? "or an admin can take it over" : "or delete it";
+    return `Paused: you may no longer run it, or post where it answers. Once you may again, ${resume}, ${or}.`;
+  }
+  const why = x.paused_reason;
+  const said =
+    why === "maker_gone" || why === "maker_cannot_run"
+      ? pausedSays(why)
+      : `${pausedSays(agent ? "no_agent" : why, failing)} Its maker left, or may no longer run it or post where it answers.`;
+  if (x.can_take_over)
+    return `${said} An admin can take it over${agent ? " and choose its agent" : ""}.`;
+  return x.created_by
+    ? `${said} It answers them alone, so only they can ${resume}, once they may again. Or delete it and make another.`
+    : `${said} It answered them alone: delete it and make another.`;
+}
+
+/**
+ * What one with no agent opens with, before anything else it might say: it
+ * starts nothing until it has one, which its maker alone may choose.
+ */
+function noAgentSays(x: Schedule | Watcher, mine: boolean | null): string | null {
+  if (!needsAgent(x)) return null;
   const paused = x.status === "paused";
   const says = paused ? pausedSays("no_agent") : "It has no agent to run it.";
   if (mine === null) return says;
-  if (!mine)
-    return left
-      ? `${says} Its maker left the team: take it over to choose one.`
-      : `${says} Its maker can choose one.`;
+  if (!mine) return `${says} Its maker can choose one.`;
   if (!paused) return `${says} Choose one.`;
   return x.paused_reason === "no_agent"
     ? `${says} Choose one to start it again.`
@@ -188,17 +209,15 @@ function noAgentSays(x: Schedule | Watcher, mine: boolean | null, left: boolean)
 /**
  * The one line a schedule's page opens with: what is next, or what needs the
  * reader. `mine` is whether the reader made it; only its maker can confirm.
- * `left` is that its maker is known to have left the team.
  */
 export function scheduleFinding(
   s: Schedule,
   mine: boolean | null = true,
-  left = false,
   reader?: string,
 ): string | null {
   const y = yes(mine);
-  const none = noAgentSays(s, mine, left);
-  if (none) return none;
+  const before = lostSays(s, mine) ?? noAgentSays(s, mine);
+  if (before) return before;
   if (s.status === "proposed") return `Waiting for ${y.whose}: an agent proposed it.`;
   if (s.waiting_change)
     return `An agent asked ${s.waiting_change.says}. It runs as it is until ${y.until}.`;
@@ -212,15 +231,14 @@ export function scheduleFinding(
     : `Next fires ${a}.`;
 }
 
+/** What paused a watcher that kept failing. */
+const WATCHER_FAILING = "5 failed runs in a row, or a day of failing to read";
+
 /** The same for a watcher. */
-export function watcherFinding(
-  w: Watcher,
-  mine: boolean | null = true,
-  left = false,
-): string | null {
+export function watcherFinding(w: Watcher, mine: boolean | null = true): string | null {
   const y = yes(mine);
-  const none = noAgentSays(w, mine, left);
-  if (none) return none;
+  const before = lostSays(w, mine, WATCHER_FAILING) ?? noAgentSays(w, mine);
+  if (before) return before;
   if (w.status === "proposed") return `Waiting for ${y.whose}: an agent proposed it.`;
   if (w.status === "waiting_secret") {
     if (mine === null) return "It starts once it has a secret.";
@@ -230,8 +248,7 @@ export function watcherFinding(
   }
   if (w.waiting_change)
     return `An agent asked ${w.waiting_change.says}. It runs as it is until ${y.until}.`;
-  if (w.status === "paused")
-    return pausedSays(w.paused_reason, "5 failed runs in a row, or a day of failing to read");
+  if (w.status === "paused") return pausedSays(w.paused_reason, WATCHER_FAILING);
   return null;
 }
 

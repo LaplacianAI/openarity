@@ -70,6 +70,9 @@ func TestAnAppIsCalledInWhatTheySay(t *testing.T) {
 		"open up my photoshop":                      {"Adobe Photoshop 2026": true},
 		"put it into word":                          {"Microsoft Word": true},
 		"switch to chrome":                          {"Google Chrome": true},
+		"paste it to photoshop":                     {"Adobe Photoshop 2026": true},
+		"I have to drive home":                      {"Google Drive": false},
+		"remember to code the parser":               {"Visual Studio Code": false},
 		"Photoshop is slow today":                   {"Adobe Photoshop 2026": false},
 		"tell us what is new":                       {"zoom.us": false, "Notes": false},
 		"what time is the meeting":                  {"Time Machine": false},
@@ -83,6 +86,21 @@ func TestAnAppIsCalledInWhatTheySay(t *testing.T) {
 			if got := CallsAny(app, said); got != is {
 				t.Errorf("%q calls %s: %v, want %v", said, app, got, is)
 			}
+		}
+	}
+}
+
+func TestTwoVersionsAreOneApp(t *testing.T) {
+	t.Parallel()
+	for pair, want := range map[[2]string]bool{
+		{"Adobe Photoshop 2026", "Adobe Photoshop 2099"}: true,
+		{"Blender", "Blender 4.3"}:                       true,
+		{"VoiceMemos", "Voice Memos"}:                    true,
+		{"Adobe Photoshop 2026", "Photoshop"}:            false,
+		{"Claude Code", "Code"}:                          false,
+	} {
+		if got := SameApp(pair[0], pair[1]); got != want {
+			t.Errorf("%q are one app: %v, want %v", pair, got, want)
 		}
 	}
 }

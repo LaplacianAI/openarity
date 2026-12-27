@@ -3,13 +3,13 @@
  * the chat it is used in, changed, forgotten and added to in place. Of
  * themselves anyone may see and forget it, and nothing else.
  */
-import { useInfiniteQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useIsMutating } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
 import { type Dispatch, type RefObject, type SetStateAction, useEffect, useState } from "react";
 import { toast } from "sonner";
 
 import { listKnown, listKnownOfMe } from "@/api";
-import { knownKey } from "@/api/channels";
+import { knownKey, savingKey } from "@/api/channels";
 import { nextCursorOf } from "@/api/client";
 import type { KnownLine } from "@/api/types";
 import { LINE_GONE, Line } from "@/components/known-line";
@@ -198,14 +198,28 @@ function Lines({
   // read with, so what is begun on it before the list is read again stays.
   const [first, setFirst] = useState<Record<string, string>>({});
   const idOf = (line: KnownLine) => first[line.id] ?? line.id;
+  // What each line saved is called now, until the list shows it.
+  const [next, setNext] = useState<Record<string, string>>({});
   const at = doing && "line" in doing ? doing.line : null;
-  const gone =
-    at !== null &&
-    lines.data !== undefined &&
-    !withKept(
-      lines.data.pages.flatMap((p) => p.items),
-      kept,
-    ).some((l) => idOf(l) === at);
+  const found =
+    at !== null && lines.data !== undefined
+      ? withKept(
+          lines.data.pages.flatMap((p) => p.items),
+          kept.map((k) => k.line),
+        ).find((l) => idOf(l) === at)
+      : undefined;
+  // The list may show what a save made before the save itself has answered:
+  // until it has, the line is not gone, and stays with what is being written.
+  const saving = useIsMutating({ mutationKey: savingKey(teamId, at) }) > 0;
+  // The last list that had the line, to tell what that save has added since.
+  const [last, setLast] = useState<{ line: KnownLine; of: unknown; with: Set<string> } | null>(
+    null,
+  );
+  if (found && (found !== last?.line || lines.data !== last.of))
+    setLast({ line: found, of: lines.data, with: listed });
+  const missing = at !== null && lines.data !== undefined && !found;
+  const held = missing && saving && last && idOf(last.line) === at ? last : null;
+  const gone = missing && !saving;
   useEffect(() => {
     if (!gone) return;
     onDoing(null);
@@ -220,8 +234,9 @@ function Lines({
     >
       {(data) => {
         const all = withKept(
-          data.pages.flatMap((p) => p.items),
-          kept,
+          // What was saved is not shown twice: it is this line until the save answers.
+          data.pages.flatMap((p) => p.items).filter((l) => !held || held.with.has(l.id)),
+          [...kept.map((k) => k.line), ...(held ? [held.line] : [])],
         );
         // With more to load, the way to it stays though those read are all forgotten.
         if (all.length === 0 && !lines.hasNextPage) {
@@ -247,6 +262,8 @@ function Lines({
                   <Line
                     teamId={teamId}
                     line={line}
+                    now={next[line.id] ?? line.id}
+                    saving={savingKey(teamId, idOf(line))}
                     mine={mine}
                     canWrite={canWrite}
                     forgotten={kept.some((k) => k.line.id === line.id && !k.back)}
@@ -263,6 +280,7 @@ function Lines({
                     // being written by the time the brain answers.
                     onSaved={(as) => {
                       setFirst((was) => ({ ...was, [as]: idOf(line) }));
+                      setNext((was) => ({ ...was, [line.id]: as }));
                       onDoing((was) => (was === doing ? null : was));
                     }}
                     onGone={() =>
@@ -290,8 +308,8 @@ function Lines({
 }
 
 /** The lines read, newest first as the brain orders them, with those kept that a later read left out. */
-function withKept(read: KnownLine[], kept: Kept[]): KnownLine[] {
-  const out = kept.map((k) => k.line).filter((k) => !read.some((l) => l.id === k.id));
+function withKept(read: KnownLine[], kept: KnownLine[]): KnownLine[] {
+  const out = kept.filter((k) => !read.some((l) => l.id === k.id));
   if (out.length === 0) return read;
   return [...read, ...out].sort(
     (a, b) => Date.parse(b.created_at) - Date.parse(a.created_at) || (a.id < b.id ? 1 : -1),

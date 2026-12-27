@@ -105,9 +105,12 @@ public final class Bubble {
 	}
 }
 
-/// Panel is a window that floats, and is no app's front window.
+/// Panel is a window that floats, and is no app's front window. They drag it by whatever is
+/// in it: a button is pressed only where the pointer stayed.
 final class Panel: NSPanel {
 	var types = false
+	private var held: CGPoint? // where in it the button of the mouse went down
+	private var drags = false
 
 	init() {
 		super.init(contentRect: NSRect(x: 0, y: 0, width: 10, height: 10), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -117,7 +120,6 @@ final class Panel: NSPanel {
 		backgroundColor = .clear
 		hasShadow = true
 		hidesOnDeactivate = false
-		isMovableByWindowBackground = true
 		isReleasedWhenClosed = false
 		animationBehavior = .none
 		title = "Openarity"
@@ -125,6 +127,40 @@ final class Panel: NSPanel {
 
 	override var canBecomeKey: Bool { types }
 	override var canBecomeMain: Bool { false }
+
+	/// How far the pointer may go in a click.
+	static let slack: CGFloat = 4
+
+	override func sendEvent(_ e: NSEvent) {
+		let at = e.locationInWindow
+		switch e.type {
+		case .leftMouseDown:
+			drags = false
+			held = holds(at) ? at : nil
+		case .leftMouseDragged:
+			guard let held else { break }
+			if !drags {
+				guard hypot(at.x - held.x, at.y - held.y) > Self.slack else { break }
+				drags = true
+				letsGo(e)
+			}
+			let to = convertPoint(toScreen: at)
+			return setFrameOrigin(CGPoint(x: to.x - held.x, y: to.y - held.y))
+		case .leftMouseUp: held = nil
+		default: break
+		}
+		super.sendEvent(e)
+	}
+
+	/// Whether it can be dragged by what is at a place. A text they write or may select from
+	/// has a view of its own, and a drag there is for that.
+	func holds(_ at: CGPoint) -> Bool { contentView?.hitTest(at) === contentView }
+
+	/// What is beneath the pointer is told that it went away, and so is not pressed.
+	private func letsGo(_ e: NSEvent) {
+		let away = CGPoint(x: -10000, y: -10000)
+		if let up = NSEvent.mouseEvent(with: .leftMouseUp, location: away, modifierFlags: [], timestamp: e.timestamp, windowNumber: e.windowNumber, context: nil, eventNumber: e.eventNumber, clickCount: 0, pressure: 0) { super.sendEvent(up) }
+	}
 }
 
 /// Hosted takes the first click as well: nobody brings a bubble to the front first.

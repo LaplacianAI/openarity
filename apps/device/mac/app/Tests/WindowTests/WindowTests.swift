@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SwiftUI
 import Testing
 @testable import Window
 
@@ -156,7 +157,7 @@ import Testing
 		m.answers(b.core.shows.ask!, yes: true)
 		await b.until("both are told") { b.file("told").split(separator: "\n").count == 2 }
 		let told = b.file("told").split(separator: "\n").compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
-		#expect(told[0]["do"] as? String == "say" && told[0]["text"] as? String == "make it Saturday" && told[0]["ask"] as? Int == 7)
+		#expect(told[0]["do"] as? String == "say" && told[0]["text"] as? String == "make it Saturday" && told[0]["ask"] as? Int == 7 && told[0]["ms"] as? Int == 0) // it was on show nowhere yet
 		#expect(told[1]["do"] as? String == "answer" && told[1]["yes"] as? Bool == true && (told[1]["ms"] as? Int ?? 0) >= 120)
 		b.core.stop()
 	}
@@ -175,6 +176,43 @@ import Testing
 		m.says()
 		await b.until("it is told") { !b.file("told").isEmpty }
 		#expect(b.file("told").contains("call Dana") && !b.file("told").contains("ask"))
+		b.core.stop()
+	}
+
+	/// How long they had read a question as they began to type is told with what they type.
+	@Test func aLineTellsWhatTheyHadRead() async throws {
+		let b = try Beneath(#"echo '{"linked":{"server":"s","team":"t"},"allowed":true,"may":true,"talk":[],"apps":[],"ask":{"id":7,"title":"Send it?","yes":"Send","no":"No"}}'; cat > told"#)
+		b.core.start()
+		await b.until("it asks") { b.core.shows.ask != nil }
+		let m = Model(core: b.core)
+		m.shows(7)
+		try await Task.sleep(for: .milliseconds(120))
+		m.type()
+		m.draft = "yes"
+		m.began()
+		try await Task.sleep(for: .milliseconds(500)) // which they take to type it
+		m.says()
+		await b.until("it is told") { !b.file("told").isEmpty }
+		let told = try JSONSerialization.jsonObject(with: Data(b.file("told").utf8)) as? [String: Any]
+		#expect(told?["ask"] as? Int == 7 && (120 ..< 500).contains(told?["ms"] as? Int ?? 0))
+		b.core.stop()
+	}
+
+	/// The program beneath is down for a moment. What they type then is not gone.
+	@Test func aLineWaitsForSomebodyToHearIt() async throws {
+		let b = try Beneath(#"[ -f was ] && { echo '{"linked":{"server":"s","team":"t"},"allowed":true,"may":true,"talk":[],"apps":[]}'; cat > told; exit; }; touch was; exit 1"#)
+		let m = Model(core: b.core)
+		m.draft = "Reply to Priya"
+		m.says() // before it runs at all
+		b.core.start()
+		await b.until("it is down") { b.file("starts") == "x\n" && !b.core.begun }
+		try await Task.sleep(for: .milliseconds(200))
+		m.says()
+		#expect(m.draft == "Reply to Priya")
+		await b.until("another goes on") { b.core.begun }
+		m.says()
+		#expect(m.draft.isEmpty)
+		await b.until("it is told") { b.file("told").contains("Reply to Priya") }
 		b.core.stop()
 	}
 
@@ -222,6 +260,55 @@ import Testing
 		#expect(runs.runs.compactMap(\.link) == [URL(string: "mailto:sam@example.com")])
 	}
 
+	/// What is between fences is a program or the like, and no mark in it is one.
+	@Test func whatIsFencedStandsAsItIs() {
+		let set = Answer.set("Run:\n\n```sh\n# all\n- *x* [a](https://example.com)\n\n```\nThen *wait*.")
+		#expect(String(set.characters) == "Run:\n\n# all\n- *x* [a](https://example.com)\n\nThen wait.")
+		#expect(set.runs.compactMap(\.link).isEmpty)
+	}
+
+	/// A link that is written as one address and leads to another shows where it leads.
+	@Test func aLinkSaysWhereItLeads() {
+		let set = { String(Answer.set($0).characters) }
+		#expect(set("see [https://bank.example.com](https://evil.example/x), ok") == "see https://evil.example/x, ok")
+		#expect(set("[www.bank.example](https://evil.example)") == "https://evil.example")
+		#expect(set("[https://example.com/long](https://example.com/a?b=c) and [the plan](https://evil.example)") == "https://example.com/long and the plan")
+	}
+
+	/// Who gets it, and what goes along, stands apart from a text that may say anything.
+	@Test func whoGetsItStandsApart() {
+		let text = Ask.Part(text: "Hi,\nto boss@example.com"), to = Ask.Part(what: "to", text: "eve@example.com"), also = Ask.Part(what: "also", text: "Everyone: on")
+		let all = Along(parts: [text, to, also])
+		#expect(all.named == [to, also] && all.text == [text])
+	}
+
+	/// They drag it by whatever is in it, and press what they do not drag.
+	@Test func itIsDraggedByWhatIsInIt() async throws {
+		let m = model(), panel = Panel(), u = Unseen(BubbleView(model: m).fixedSize(), in: panel)
+		defer { panel.orderOut(nil) }
+		try await Task.sleep(for: .milliseconds(200))
+		await u.send(.leftMouseDown, 60, 20)
+		await u.send(.leftMouseDragged, 62, 21) // a hand is never still
+		#expect(panel.frame.origin == CGPoint(x: -20000, y: -20000))
+		await u.send(.leftMouseUp, 62, 21)
+		#expect(m.typing)
+		m.stopTyping()
+		try await Task.sleep(for: .milliseconds(100))
+		await u.send(.leftMouseDown, 60, 20)
+		await u.send(.leftMouseDragged, 90, 50)
+		#expect(panel.frame.origin == CGPoint(x: -19970, y: -19970))
+		await u.send(.leftMouseDragged, 70, 30) // seen from where it is now
+		#expect(panel.frame.origin == CGPoint(x: -19960, y: -19960))
+		await u.send(.leftMouseUp, 60, 20)
+		#expect(!m.typing)
+		await u.click(60, 20)
+		#expect(m.typing)
+		// In the line they type in, a drag is for its text.
+		u.fits()
+		let held = stride(from: CGFloat(2), to: u.view.bounds.height, by: 2).map { panel.holds(CGPoint(x: 60, y: $0)) }
+		#expect(held.contains(false) && held.first == true && held.last == true)
+	}
+
 	/// The bubble grows away from the edge it is near, and never off the screen.
 	@Test func itKeepsItsCorner() throws {
 		UserDefaults.standard.removeObject(forKey: "BubblePlace")
@@ -247,5 +334,94 @@ import Testing
 		#expect(!room.contains(there) && room.contains(now))
 		#expect(!b.panel.canBecomeKey) // it takes no keyboard as long as they do not type
 		UserDefaults.standard.removeObject(forKey: "BubblePlace")
+	}
+
+	@Test func theMenuSaysHowThingsStand() {
+		let title = { (broken: Bool, change: (inout Shows) -> Void) in
+			var now = Shows()
+			(now.linked, now.allowed, now.may) = (Linked(server: "s", team: "Acme"), true, true)
+			change(&now)
+			return MenuState(now: now, broken: broken).title
+		}
+		#expect(title(false) { _ in } == "Ready")
+		#expect(title(true) { _ in } == "Openarity stopped")
+		#expect(title(false) { $0.busy = true } == "An agent is at work")
+		#expect(title(false) { $0.may = false } == "Agents can’t use this Mac")
+		#expect(title(false) { $0.linked = nil } == "Not linked yet")
+	}
+}
+
+@MainActor @Suite struct TheSettings {
+	/// The hands know an app by the name macOS shows, which is not always that of its file.
+	@Test func anAppHasTheNameThatIsShown() throws {
+		#expect(Apps.name(of: URL(filePath: "/System/Applications/Mail.app")) == FileManager.default.displayName(atPath: "/System/Applications/Mail.app"))
+		let folder = FileManager.default.temporaryDirectory.appending(path: "Two.words-\(UUID().uuidString.prefix(4)).app")
+		try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+		defer { try? FileManager.default.removeItem(at: folder) }
+		#expect(Apps.name(of: folder) == String(folder.lastPathComponent.dropLast(4)))
+	}
+
+	@Test func aDayIsTheSameEverywhere() {
+		defer {
+			unsetenv("TZ")
+			NSTimeZone.resetSystemTimeZone()
+		}
+		for zone in ["Pacific/Honolulu", "Asia/Kolkata", "Pacific/Kiritimati"] {
+			setenv("TZ", zone, 1)
+			NSTimeZone.resetSystemTimeZone()
+			#expect(TimeZone.current.identifier == zone)
+			#expect(Apps.day("2026-12-24").contains("24"), "in \(zone)")
+		}
+		#expect(Apps.day("long ago") == "long ago")
+	}
+
+	/// One click asks, and another does it.
+	@Test func signingOutIsAskedFirst() async throws {
+		let b = try Beneath(#"echo '{"linked":{"server":"https://o.example.com","team":"Acme"},"allowed":true,"may":true,"talk":[],"apps":[]}'; cat > told"#)
+		b.core.start()
+		await b.until("it is linked") { b.core.shows.linked != nil }
+		let u = Unseen(You(model: Model(core: b.core)).frame(width: 480), in: NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false))
+		defer { u.panel.orderOut(nil) }
+		try await Task.sleep(for: .milliseconds(200))
+		let high = u.view.fittingSize.height
+		await u.click(430, high - 24) // “Sign out…”, at the right of the first row
+		#expect(b.file("told").isEmpty)
+		u.fits()
+		#expect(u.view.fittingSize.height > high + 40)
+		await u.click(430, 24) // “Sign out”, at the right of the row that came
+		await b.until("it is told") { b.file("told").contains("unlink") }
+		b.core.stop()
+	}
+}
+
+/// A view in a window that nobody sees: far off every screen, and clear.
+@MainActor final class Unseen<Content: View> {
+	let panel: NSPanel
+	let view: Hosted<Content>
+
+	init(_ content: Content, in panel: NSPanel) {
+		self.panel = panel
+		view = Hosted(rootView: content)
+		panel.isReleasedWhenClosed = false
+		panel.alphaValue = 0
+		panel.contentView = view
+		fits()
+		panel.setFrameOrigin(CGPoint(x: -20000, y: -20000))
+		panel.orderFrontRegardless()
+	}
+
+	func fits() {
+		panel.setContentSize(view.fittingSize)
+		view.layoutSubtreeIfNeeded()
+	}
+
+	func send(_ kind: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat) async {
+		panel.sendEvent(NSEvent.mouseEvent(with: kind, location: CGPoint(x: x, y: y), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!)
+		try? await Task.sleep(for: .milliseconds(40))
+	}
+
+	func click(_ x: CGFloat, _ y: CGFloat) async {
+		await send(.leftMouseDown, x, y)
+		await send(.leftMouseUp, x, y)
 	}
 }
