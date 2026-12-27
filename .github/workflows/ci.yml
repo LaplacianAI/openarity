@@ -660,7 +660,10 @@ jobs:
   device-mac:
     needs: changes
     if: needs.changes.outputs.device == 'true'
-    runs-on: macos-15
+    # The app is for Apple chips, and this one has Intel's. GitHub has few of the
+    # others, and gives a job up that finds none in 15 minutes. What is tested is
+    # the same on both.
+    runs-on: macos-15-intel
     timeout-minutes: 20
     defaults:
       run:
