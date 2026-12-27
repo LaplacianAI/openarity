@@ -63,10 +63,10 @@ const (
 	maxSeries     = 4
 	maxCategories = 50
 	maxUnit       = 20
-	// maxMagnitude is the largest value a Chart takes, either side of zero:
+	// MaxMagnitude is the largest value a Chart takes, either side of zero:
 	// past it a number reads as digits nobody can take in, and an axis's
 	// arithmetic loses its precision.
-	maxMagnitude = 1e15
+	MaxMagnitude = 1e15
 	// minMagnitude is the smallest value other than zero a Chart takes:
 	// below it a number in words is a run of zeros, and an axis has no step
 	// to draw it with.
@@ -778,7 +778,7 @@ func (s Surface) checkValues(sr series, n int) error {
 		return fmt.Errorf("series %q has %d values and the Chart %d categories; one value each", sr.Name, len(vs), n)
 	}
 	for _, v := range vs {
-		if a := math.Abs(v); a > maxMagnitude || (a != 0 && a < minMagnitude) {
+		if a := math.Abs(v); a > MaxMagnitude || (a != 0 && a < minMagnitude) {
 			return fmt.Errorf("series %q has the value %g; a Chart's values are 0, or 1e-9 to 1e15 either side of zero", sr.Name, v)
 		}
 	}

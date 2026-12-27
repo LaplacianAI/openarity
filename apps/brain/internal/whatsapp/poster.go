@@ -100,8 +100,8 @@ func (a *Accounts) Post(ctx context.Context, channel uuid.UUID, req gateway.Outb
 
 // message is a part as WhatsApp sends it: a poll, a document or an image,
 // or extended text with the people it mentions (tagged already, tags) and
-// the message it quotes when this connection still remembers it. A quote it cannot
-// draw is left out rather than shown empty. An edit's text quotes nothing:
+// the message it quotes when this connection still remembers it. A quote it
+// cannot draw is left out rather than shown empty. An edit's text quotes nothing:
 // the message it edits keeps the quote it was posted with.
 func (a *Accounts) message(ctx context.Context, c *conn, cli Client, p gwa.Part, file *gateway.Stream) (*waE2E.Message, error) {
 	switch {

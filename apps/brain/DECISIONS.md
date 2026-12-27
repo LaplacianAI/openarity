@@ -25,8 +25,9 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   from the `@ibm/plex-sans@1.3.6` release (`fonts/complete/ttf`; SHA-256
   b47ebd72… Regular, a494d5a6… Medium) under the OFL
   (`chartpng/fonts/OFL.txt`). Its colours are BRAND.md's, and its numbers
-  read as the dashboard's: both apps' tests read BRAND.md's tables; a chart whose words hold a script it lacks gets
-  no picture rather than empty boxes, as a CJK font is about 10 MB a face. A
+  read as the dashboard's: both apps' tests read BRAND.md's tables; a chart
+  whose words hold a script it lacks gets no picture rather than empty boxes,
+  as a CJK font is about 10 MB a face. A
   picture is never a file the run handed over: it does not count toward
   send_file's ten. Only a surface's first Chart is drawn; any after it are
   words. A provider is sent pictures only as a `PictureReplier` (Slack,
