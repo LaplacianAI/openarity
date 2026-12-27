@@ -45,7 +45,7 @@ static NSString *str(const char *s) { return s ? [@(s) stringByReplacingOccurren
 // A button takes a click, and a box takes keys.
 @interface Bare : NSView
 @property NSMutableString *text;
-@property BOOL writes;
+@property BOOL writes, lost; // where it is lost, only its window is known to be there
 @end
 
 @interface Desk : NSObject <NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate, NSTextViewDelegate, WKScriptMessageHandler>
@@ -70,6 +70,7 @@ static void did(int what, Thing *t, NSString *text) {
 - (BOOL)isAccessibilitySelectorAllowed:(SEL)s { // no press, and nothing that is set but the cursor
 	return s != @selector(accessibilityPerformPress) && s != @selector(setAccessibilityValue:) && s != @selector(setAccessibilitySelectedText:) && s != @selector(setAccessibilitySelectedTextRange:) && [super isAccessibilitySelectorAllowed:s];
 }
+- (id)accessibilityHitTest:(NSPoint)p { return self.lost ? self.window : [super accessibilityHitTest:p]; }
 - (BOOL)isAccessibilityFocused { return self.window.firstResponder == self; }
 - (void)setAccessibilityFocused:(BOOL)on { if (on) [self.window makeFirstResponder:self]; }
 - (BOOL)acceptsFirstResponder { return self.writes; }
@@ -123,8 +124,9 @@ static void did(int what, Thing *t, NSString *text) {
 
 - (NSView *)make:(Thing *)t {
 	NSString *k = t.kind;
-	if ([t.hint isEqual:@"bare"]) {
+	if ([t.hint hasPrefix:@"bare"]) {
 		Bare *b = [Bare new];
+		b.lost = [t.hint isEqual:@"bare, lost"];
 		b.writes = ![k isEqual:@"button"];
 		b.text = [t.value mutableCopy];
 		return b;

@@ -25,6 +25,7 @@ import (
 	"unsafe"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/act"
+	"github.com/LaplacianAI/openarity/apps/device/internal/words"
 )
 
 // wakesIn is how long it may take until an app that was asked to tells what is on
@@ -33,7 +34,7 @@ const wakesIn = 4 * time.Second
 
 // never are the apps that are not touched, by the name macOS has for them, which
 // no language changes: what holds passwords, and the system's own settings.
-var never = regexp.MustCompile(`(?i)^(?:com\.apple\.(?:passwords|keychainaccess|systempreferences|systemsettings.*|securityagent|authenticationservices.*|loginwindow)|com\.(?:1password|agilebits)\..*|com\.bitwarden\..*|com\.lastpass\..*|com\.dashlane\..*|org\.keepassxc\..*|me\.proton\.pass.*|in\.sinew\.enpass.*|com\.callpod\.keeper.*|com\.nordpass\..*|com\.markmcguill\.strongbox.*)$`)
+var never = regexp.MustCompile(`(?i)^(?:com\.apple\.(?:passwords|keychainaccess|systempreferences|systemsettings.*|securityagent|authenticationservices.*|loginwindow)|com\.(?:1password|agilebits)\..*|com\.bitwarden\..*|com\.lastpass\..*|com\.dashlane\..*|org\.keepassxc\..*|me\.proton\.pass.*|in\.sinew\.enpass.*|com\.callpod\.keeper.*|com\.nordpass\..*|com\.markmcguill\.strongbox.*|com\.hicknhacksoftware\.macpass|net\.antelle\.keeweb|com\.outercorner\..*|com\.siber\.roboform.*|pw\.buttercup\..*)$`)
 
 const finder = "com.apple.finder"
 
@@ -118,7 +119,7 @@ var places = func() []string {
 // Apps are all that can be opened, by the names that macOS shows for them.
 func (h *Hands) Apps(ctx context.Context) ([]string, error) {
 	var names []string
-	for _, app := range installed(ctx) {
+	for _, app := range installed(ctx, true) {
 		names = append(names, app.name)
 	}
 	return names, ctx.Err()
@@ -126,8 +127,11 @@ func (h *Hands) Apps(ctx context.Context) ([]string, error) {
 
 type lies struct{ name, path string }
 
-// installed is each app once by its name, with where it lies.
-func installed(ctx context.Context) (all []lies) {
+// installed is each app once by its name, with where it lies. Those in the usual folders
+// come first, and are all where every is false: that is quicker. One that lies elsewhere,
+// as among what was fetched, never takes the place of one of those: a "Photoshop" there
+// is none where Adobe Photoshop is installed.
+func installed(ctx context.Context, every bool) (all []lies) {
 	seen := map[string]bool{}
 	add := func(path string) {
 		if filepath.Ext(path) != ".app" {
@@ -146,8 +150,14 @@ func installed(ctx context.Context) (all []lies) {
 			}
 		}
 	}
+	if !every {
+		return all
+	}
+	usual := all
 	for _, p := range elsewhere(ctx) {
-		add(p)
+		if name := nameOf(p); !slices.ContainsFunc(usual, func(app lies) bool { return words.Calls(app.name, name) >= words.Ending }) {
+			add(p)
+		}
 	}
 	return all
 }
@@ -186,12 +196,18 @@ func nameOf(path string) string {
 
 // Launch opens an app, or brings it to the front with a window.
 func (h *Hands) Launch(ctx context.Context, name string) (act.App, error) {
-	all := installed(ctx)
-	at := slices.IndexFunc(all, func(app lies) bool { return app.name == name })
-	if at < 0 {
+	path := ""
+	for _, every := range []bool{false, true} {
+		all := installed(ctx, every)
+		if at := slices.IndexFunc(all, func(app lies) bool { return app.name == name }); at >= 0 {
+			path = all[at].path
+			break
+		}
+	}
+	if path == "" {
 		return act.App{}, fmt.Errorf("there is no app called %s", name)
 	}
-	c := C.CString(all[at].path)
+	c := C.CString(path)
 	defer C.free(unsafe.Pointer(c))
 	app := act.App{Name: name, Kind: act.Locked}
 	if never.MatchString(text(C.apps_id(c))) {
@@ -253,12 +269,12 @@ func opens(ctx context.Context, open func(what C.uintptr_t)) (pid int, err error
 }
 
 //export handsOpened
-func handsOpened(what C.uintptr_t, pid C.int, why *C.char) {
+func handsOpened(what C.uintptr_t, pid C.int, not *C.char) {
 	h := cgo.Handle(what)
 	defer h.Delete()
 	is := came{pid: int(pid)}
-	if why != nil {
-		is.err = errors.New(C.GoString(why))
+	if not != nil {
+		is.err = errors.New(C.GoString(not))
 	}
 	if over, ok := h.Value().(chan came); ok {
 		over <- is

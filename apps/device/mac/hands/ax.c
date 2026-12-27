@@ -630,12 +630,20 @@ static int within(AXUIElementRef el, AXUIElementRef other) {
 }
 
 // What lies there may be a part of what is meant, or what holds it where an app tells no
-// more. A box in front, another window or another app is neither.
+// more. A box in front, another window or another app is neither, and where only the
+// window is known there may be anything.
+static int holds(AXUIElementRef el, AXUIElementRef what) {
+	CFTypeRef role = ask(el, kAXRoleAttribute);
+	int all = !role || CFEqual(role, kAXWindowRole) || CFEqual(role, kAXApplicationRole);
+	if (role) CFRelease(role);
+	return !all && within(what, el);
+}
+
 int ax_click(int pid, AXUIElementRef what, double x, double y, int times) {
 	AXUIElementRef every = AXUIElementCreateSystemWide(), there = NULL;
 	pid_t whose = 0;
 	if (AXUIElementCopyElementAtPosition(every, x, y, &there) == kAXErrorSuccess && there) AXUIElementGetPid(there, &whose);
-	int on = there && whose == pid && (within(there, what) || within(what, there));
+	int on = there && whose == pid && (within(there, what) || holds(there, what));
 	if (there) CFRelease(there);
 	CFRelease(every);
 	if (!on) return 1;

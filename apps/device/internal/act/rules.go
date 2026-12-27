@@ -509,7 +509,7 @@ func head(label string) string {
 var (
 	// never are apps that are not touched whatever the person says, by the name
 	// they go by everywhere. A system's hands add their own (Locked).
-	never = regexp.MustCompile(`(?i)^(?:passwords|keychain access|1password.*|bitwarden|lastpass.*|dashlane|keepass.*|proton pass|enpass|keeper.*|nordpass|roboform|strongbox|secrets)$`)
+	never = regexp.MustCompile(`(?i)^(?:passwords|keychain access|1password.*|bitwarden|lastpass.*|dashlane|keepass.*|proton pass|enpass|keeper.*|nordpass|roboform|strongbox|secrets(?: \d+)?|macpass|keeweb|buttercup)$`)
 	// hidden is in the title of a window the person does not want looked at.
 	hidden = regexp.MustCompile(`(?i)[(\[—–-] ?(?:incognito|inprivate|private browsing|private)[)\]]?\s*$|^(?:new )?(?:incognito|private)(?: browsing| tab| window)\b|[—–-] \[?inprivate\]?(?: |$)`)
 )
