@@ -2181,8 +2181,11 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   (`runtime/capped.go`), within its call's five minutes, and gives it back
   when it is read to its end or closed; the files it decoded live on while
   the keeper stores them, so a worker holds a little more than one large
-  answer. The cap counts a GET stream's whole life too, which carries a
-  resumed answer; a per-event cap for long streams is a follow-up.
+  answer. An event stream is capped per event, so a standing one is not cut
+  off for what it adds up to; an error is capped whole whatever type it says
+  it is, as the client reads it in one piece. An event ends where the client
+  ends one, at `\n` and never a lone `\r`. The notifications a client has
+  decoded wait in its queue without limit, which the cap never bounded.
 - **What Postgres cannot include in a transaction gets a tombstone, not a
   best-effort call.** A cascade does not reach a bucket or a secret store, and
   the two writes can never both be atomic. What is atomic is recording the

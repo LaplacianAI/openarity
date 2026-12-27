@@ -2,7 +2,10 @@ package runtime
 
 import (
 	"bytes"
+	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +13,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -26,8 +30,15 @@ func eventsOf(n, size int, sep string) []byte {
 // the end: how much was read, and why reading stopped.
 func readAnswer(t *testing.T, ct string, body []byte) (int64, error) {
 	t.Helper()
+	return readStatus(t, http.StatusOK, ct, body)
+}
+
+// readStatus is readAnswer of one with a status.
+func readStatus(t *testing.T, status int, ct string, body []byte) (int64, error) {
+	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", ct)
+		w.WriteHeader(status)
 		_, _ = w.Write(body)
 	}))
 	t.Cleanup(srv.Close)
@@ -71,6 +82,18 @@ func TestLinesWithNoBlankLineAreOneEvent(t *testing.T) {
 	body := bytes.Repeat([]byte("data: "+strings.Repeat("x", 1<<20)+"\n"), 41)
 	if _, err := readAnswer(t, "text/event-stream", body); err == nil || !strings.Contains(err.Error(), "over 40 MiB") {
 		t.Errorf("err %v, want the cap named", err)
+	}
+}
+
+// An error is capped whole though it says it is an event stream: the MCP
+// client reads all of it at once, so no blank line ends anything.
+func TestAnErrorSaidToBeAnEventStreamIsCappedWhole(t *testing.T) {
+	t.Parallel()
+	body := eventsOf(50, 1<<20, "\n\n")
+	for _, status := range []int{http.StatusFound, http.StatusBadRequest, http.StatusInternalServerError} {
+		if _, err := readStatus(t, status, "text/event-stream", body); err == nil || !strings.Contains(err.Error(), "over 40 MiB") {
+			t.Errorf("%d: err %v, want the cap named", status, err)
+		}
 	}
 }
 
@@ -159,5 +182,67 @@ func TestAServerThatEndsNoLineIsCutOffAtTheCap(t *testing.T) {
 	srv.Close() // waits for what is still being sent
 	if err == nil || asked.Load() == 0 || whole.Load() != 0 {
 		t.Errorf("%d of %d answers were read whole, err %.200v; want each cut off", whole.Load(), asked.Load(), err)
+	}
+}
+
+// A standing stream that adds up past the cap goes on, read by the MCP client
+// itself: it is asked for once, and the session still answers after it.
+func TestAStandingStreamPastTheCapKeepsItsSession(t *testing.T) {
+	t.Parallel()
+	const notes = 50 // of about 1 MiB
+	note := `data: {"jsonrpc":"2.0","method":"notifications/progress","params":{"progressToken":"t","progress":1,"message":"` +
+		strings.Repeat("x", 1<<20) + "\"}}\n\n"
+	var streams atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			streams.Add(1)
+			w.Header().Set("Content-Type", "text/event-stream")
+			for range notes {
+				_, _ = io.WriteString(w, note)
+			}
+			_ = http.NewResponseController(w).Flush()
+			<-r.Context().Done()
+			return
+		}
+		var ask struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&ask)
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Mcp-Session-Id", "s")
+		switch ask.Method {
+		case "initialize": // of a version that has a standing stream
+			_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-06-18","capabilities":{},"serverInfo":{"name":"s","version":"1"}}}`, ask.ID)
+		case "ping":
+			_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{}}`, ask.ID)
+		case "notifications/initialized":
+			w.WriteHeader(http.StatusAccepted)
+		default:
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	heard := make(chan struct{}, 2*notes)
+	client := mcp.NewClient(&mcp.Implementation{Name: "t", Version: "1"}, &mcp.ClientOptions{
+		ProgressNotificationHandler: func(context.Context, *mcp.ProgressNotificationClientRequest) { heard <- struct{}{} },
+	})
+	s, err := client.Connect(t.Context(), &mcp.StreamableClientTransport{
+		Endpoint: srv.URL, HTTPClient: cappedClient(testhttp.IsolatedClient(t), make(chan struct{}, 1)),
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	for i := range notes {
+		select {
+		case <-heard:
+		case <-time.After(20 * time.Second):
+			t.Fatalf("%d of %d notifications were heard", i, notes)
+		}
+	}
+	if err := s.Ping(t.Context(), nil); err != nil || streams.Load() != 1 {
+		t.Errorf("the stream was asked for %d times, and a ping after it: %v; want once, and an answer", streams.Load(), err)
 	}
 }

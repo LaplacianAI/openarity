@@ -161,7 +161,7 @@ apps/brain/
     stepping.go        the steps for that computer told from the words of an answer, as it comes and once it is whole
     keepfile.go        keep_file(path, server?): a file a tool wrote in the workspace or a command server's room, kept as F2 keeps a returned one
     putfile.go         put_file(id, path?): a file of the conversation, streamed from the store into the workspace (PUT /file)
-    capped.go          an MCP client's answers capped at 40 MiB, one large answer read at a time per worker
+    capped.go          an MCP client's answers capped at 40 MiB (an event stream's, each event), one large answer read at a time per worker
     history.go         history(before, limit): the conversation read back, its people and the top-level runs' answers
     catchup.go         the catch-up every top-level run starts with: who is here, what was said since its agent last worked here, newest kept, the rest named for history; the fixed sentence that says to read it
     compaction.go      when a run compacts, and the budget's soft lines (compact, then wrap up)

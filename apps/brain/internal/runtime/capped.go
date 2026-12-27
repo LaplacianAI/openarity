@@ -13,8 +13,8 @@ const (
 	// maxAnswerBytes is the most of one answer an MCP server may send: a
 	// file kept at mcp.MaxKeptBytes, in base64, with room for its JSON and
 	// text. Decoding one costs about nine times its size, measured, so the
-	// cap is what bounds a call's memory. An answer sent as an event stream
-	// is capped per event, not per answer: see cappedBody.
+	// cap is what bounds a call's memory. An event stream is capped per
+	// event, not per answer: see capped.
 	maxAnswerBytes = 40 << 20
 	// largeAnswer is where an answer takes the worker's one slot for large
 	// answers before it is read on.
@@ -24,15 +24,17 @@ const (
 // capped is an MCP client's transport, bounded: an answer past
 // maxAnswerBytes fails its read, and a POST's answer past largeAnswer waits
 // for large, the worker's one slot, so a worker reads one large answer at a
-// time. The cap bounds what is held to decode at once: a JSON answer is one
-// piece, so it is capped whole; an event stream is decoded one event at a
-// time, so each event is capped and the stream is not, which lets a standing
-// stream of notifications run for as long as the server keeps it. The slot
-// is given back when the answer is read to its end or closed, so it bounds
-// the read and the decode; the decoded files live on while the keeper stores
-// them, so a worker holds a little more than one answer's worth. A GET's
-// answer is a server's standing stream of notifications, so it never takes
-// the slot.
+// time. The cap bounds what is read to be decoded at once. An event stream is
+// decoded one event at a time, so each event is capped and the stream is not,
+// which lets a standing stream of notifications run for as long as the server
+// keeps it. Any other answer is one piece and is capped whole, an error's too
+// whatever type it says it is, as the client reads that to its end. What the
+// client keeps of the notifications it has decoded is not bounded here: it
+// queues them without limit. The slot is given back when the answer is read to
+// its end or closed, so it bounds the read and the decode; the decoded files
+// live on while the keeper stores them, so a worker holds a little more than
+// one answer's worth. A GET's answer is a server's standing stream of
+// notifications, so it never takes the slot.
 type capped struct {
 	next  http.RoundTripper
 	large chan struct{}
@@ -59,7 +61,7 @@ func (c *capped) RoundTrip(req *http.Request) (*http.Response, error) {
 		// No slot (a Builder not made by NewBuilder) is no wait, not a
 		// read that blocks for ever.
 		post: req.Method == http.MethodPost && c.large != nil,
-		sse:  isEventStream(resp.Header.Get("Content-Type")),
+		sse:  isEventStream(resp),
 	}
 	return resp, nil
 }
@@ -154,9 +156,14 @@ func (b *cappedBody) countEvent(p []byte) {
 	}
 }
 
-// isEventStream is whether a Content-Type names a server-sent event stream.
-func isEventStream(contentType string) bool {
-	mt, _, err := mime.ParseMediaType(contentType)
+// isEventStream is whether the MCP client reads an answer an event at a time:
+// a success that says it is server-sent events. It reads all of an error at
+// once (go-sdk's checkResponse), whatever that says it is.
+func isEventStream(resp *http.Response) bool {
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		return false
+	}
+	mt, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	return err == nil && mt == "text/event-stream"
 }
 
