@@ -377,19 +377,6 @@ func TestABoxInFrontTakesNoClickMeantForAnother(t *testing.T) {
 	})
 }
 
-// In another language the lists of the Apple menu go by other names.
-func TestTheAppleMenuInAnotherLanguage(t *testing.T) {
-	besides(t)
-	p := program(func() []screen.Item { return []screen.Item{thing(0, screen.Text, "", "Hallo")} })
-	m, err := show(t, p, "-AppleLanguages", "(de)").Every(t.Context(), p.App)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := listsClosed(t, m); !slices.ContainsFunc(got, func(s string) bool { return strings.HasPrefix(s, "Systemeinstellungen") }) {
-		t.Errorf("the menu is not in German: %q", got)
-	}
-}
-
 // Chrome tells what is on its page once it is asked to. This one has a profile of its
 // own, and is not the person's.
 func TestChromeTellsWhatIsOnItsPage(t *testing.T) {

@@ -182,34 +182,30 @@ func TestNoListOfTheirFilesIsOpened(t *testing.T) {
 		{Kind: screen.Command, Name: "salary.pdf", Parent: 1, Enabled: true},
 		{Kind: screen.Command, Name: "Quit", Hint: "cmd+q", Parent: 0, Enabled: true},
 	}
-	m, err := show(t, p).Every(t.Context(), p.App)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if slices.ContainsFunc(m, func(it screen.Item) bool { return it.Name == "salary.pdf" }) {
-		t.Error("the files they had open are read")
-	}
-	listsClosed(t, m)
-}
-
-// listsClosed fails where the Apple menu was read further than its own commands, which
-// are what it gives.
-func listsClosed(t *testing.T, m screen.Menus) (commands []string) {
-	t.Helper()
-	deep := 0
-	for _, it := range m {
-		above, top := 0, it
-		for top.Parent > 0 { // the bar itself is the first
-			above, top = above+1, m[top.Parent]
+	on := show(t, p)
+	commands, deep := 0, 0 // of the Apple menu, which is there a moment after the rest
+	soon(t, "the Apple menu is there", func() bool {
+		m, err := on.Every(t.Context(), p.App)
+		if err != nil {
+			t.Fatal(err)
 		}
-		if top.Name == "Apple" {
-			commands, deep = append(commands, it.Name), max(deep, above)
+		if slices.ContainsFunc(m, func(it screen.Item) bool { return it.Name == "salary.pdf" }) {
+			t.Fatal("the files they had open are read")
 		}
+		for _, it := range m {
+			above, top := 0, it
+			for top.Parent > 0 { // the bar itself is the first
+				above, top = above+1, m[top.Parent]
+			}
+			if top.Name == "Apple" {
+				commands, deep = commands+1, max(deep, above)
+			}
+		}
+		return commands > 5
+	})
+	if deep > 2 {
+		t.Errorf("the lists of the Apple menu are read, %d deep", deep)
 	}
-	if len(commands) < 5 || deep > 2 {
-		t.Errorf("%d things of the Apple menu are read, %d deep", len(commands), deep)
-	}
-	return commands
 }
 
 // Also not in a box that only became one since it was read, as pages do that hide what

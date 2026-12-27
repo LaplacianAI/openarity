@@ -25,8 +25,8 @@ M=[
  ('a text loses its end at a sign of none',C,'	for (CFIndex i = 0; i < used; i++) if (!s[i]) s[i] = \' \';\n',''),
  ('half a window is a window',R,'	if r.of.cut != 0 {\n		return errStuck\n	}\n',''),
  # menus
- ('their pages are told',C,'(every || !own || depth == 1 || key)','(1 || key)'),
- ('their files are told',C,'((every && depth == 1) || !leftOut(name, depth))','(1 || leftOut(name, depth))'),
+ ('their pages are told',C,'(!name || every || !own || depth == 1 || key)','(1 || key)'),
+ ('their files are told',C,'	int out = name && (depth == 1 ? !every : own != apples) && leftOut(name, depth);','	int out = name && depth == 1 && !every && leftOut(name, depth);'),
  ('keys are looked for in what is told',R,'	all, err := menus(ctx, app, true)','	all, err := menus(ctx, app, false)'),
  ('no command has keys',R,'		if k, ok := keysOf(it); ok {','		if k, ok := keysOf(it); ok && false {'),
  ('⌘ is held with each',K,'	if it.mods&8 == 0 {','	if true {'),
@@ -67,8 +67,8 @@ M=[
  ('return is a key alone',K,'		byName := k == (steps.Keys{Key: "return"}) &&','		byName := false && k == (steps.Keys{Key: "return"}) &&'),
  ('it goes back where there is nothing',K,'		if !it.Enabled {\n','		if !it.Enabled && false {\n'),
  ('back is forward',K,'Key: "[", Mods: steps.Main}','Key: "]", Mods: steps.Main}'),
- ('the files they had open are read for a key',C,'((every && depth == 1) || !leftOut(name, depth))','(every || !leftOut(name, depth))'),
- ('no key of the Apple menu is known',C,'((every && depth == 1) || !leftOut(name, depth))','(!leftOut(name, depth))'),
+ ('the files they had open are read for a key',C,'(depth == 1 ? !every : own != apples)','(!every)'),
+ ('no key of the Apple menu is known',C,'(depth == 1 ? !every : own != apples)','(depth == 1 || own != apples)'),
  # what was closed
  ('what was closed is still there',C,'	int e = kAXErrorSuccess;\n	for (; !e && at >= 0; at','	int e = kAXErrorSuccess;\n	at = -1;\n	for (; !e && at >= 0; at'),
  ('a box that was closed is still there',C,'!is(it.role, apart)) continue;','1) continue;'),

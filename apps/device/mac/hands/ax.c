@@ -327,7 +327,8 @@ static void walkMenu(ax_items *all, AXUIElementRef el, int parent, int depth, in
 	char *sign = text(say[SIGN]);
 	int code = number(say[CODE], -1), key = sign || code > 0;
 	if (name && depth == 1) own = CFEqual(name, CFSTR("Apple")) ? apples : theirs(name);
-	if (!name || ((every && depth == 1) || !leftOut(name, depth)) && (every || !own || depth == 1 || key)) {
+	int out = name && (depth == 1 ? !every : own != apples) && leftOut(name, depth);
+	if (!out && (!name || every || !own || depth == 1 || key)) {
 		int me = all->n;
 		ax_item *it = more(all);
 		it->el = (AXUIElementRef)CFRetain(el);
