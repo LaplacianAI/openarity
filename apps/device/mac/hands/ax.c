@@ -22,8 +22,10 @@ static char *text(CFTypeRef v) {
 	return s;
 }
 
+static int same(const char *a, const char *b) { return a && b && !strcmp(a, b); }
+
 static int is(const char *s, const char *const *of) {
-	for (; s && *of; of++) if (!strcmp(s, *of)) return 1;
+	for (; *of; of++) if (same(s, *of)) return 1;
 	return 0;
 }
 
@@ -162,11 +164,11 @@ static CFArrayRef fill(ax_items *all, AXUIElementRef el, int parent, CFTypeRef *
 	if (!(it->name = text(say[TITLE]))) it->name = text(say[SAYS]);
 	if (!it->name && is(it->role, named)) nameless(it);
 	if (is(it->role, ticks)) it->on = number(say[VALUE], -1);
-	else if (!it->subrole || strcmp(it->subrole, "AXSecureTextField")) { // what a password box holds is not looked at
+	else if (!same(it->subrole, "AXSecureTextField")) { // what a password box holds is not looked at
 		if (is(it->role, boxes)) it->value = spelled(say[VALUE], say[KIDS]);
 		if (!it->value) it->value = text(say[VALUE]);
 	}
-	if (it->role && !strcmp(it->role, "AXLink")) it->to = text(say[WHERE]);
+	if (same(it->role, "AXLink")) it->to = text(say[WHERE]);
 	if (say[PLACE] && CFGetTypeID(say[PLACE]) == AXValueGetTypeID()) { CGPoint p = {0}; AXValueGetValue(say[PLACE], kAXValueTypeCGPoint, &p); it->x = p.x; it->y = p.y; }
 	if (say[SIZE] && CFGetTypeID(say[SIZE]) == AXValueGetTypeID()) { CGSize z = {0}; AXValueGetValue(say[SIZE], kAXValueTypeCGSize, &z); it->w = z.width; it->h = z.height; }
 	it->enabled = isYes(say[ENABLED], 1);
@@ -205,15 +207,15 @@ static void walk(ax_items *all, AXUIElementRef el, int parent, CGRect seen, int 
 	ax_item it = all->list[me];
 	CGRect at = CGRectMake(it.x, it.y, it.w, it.h);
 	int out = depth > 0 && it.w > 1 && it.h > 1 && !is(it.role, apart) && !CGRectIntersectsRect(seen, at);
-	int title = depth == 1 && it.value && all->list[0].name && !strcmp(it.value, all->list[0].name) && !strcmp(it.role, "AXStaticText");
+	int title = depth == 1 && same(it.role, "AXStaticText") && same(it.value, all->list[0].name);
 	if (out || title || is(it.role, trim) || is(it.subrole, frame)) { drop(all); CFRelease(got); return; }
 	if (depth == 0 || is(it.role, apart)) seen = at;
-	else if (it.role && !strcmp(it.role, "AXScrollArea") && it.w > 1 && it.h > 1) seen = CGRectIntersection(seen, at);
-	page = page || (it.role && !strcmp(it.role, "AXWebArea"));
+	else if (same(it.role, "AXScrollArea") && it.w > 1 && it.h > 1) seen = CGRectIntersection(seen, at);
+	page = page || same(it.role, "AXWebArea");
 	all->list[me].web = page;
-	if (page && it.role && !strcmp(it.role, "AXRow")) all->list[me].idle = offers(el, kAXPressAction) && takes(el, kAXSelectedAttribute);
+	if (page && same(it.role, "AXRow")) all->list[me].idle = offers(el, kAXPressAction) && takes(el, kAXSelectedAttribute);
 	CFTypeRef rows = NULL;
-	if (is(it.role, boxes) || (it.name && is(it.role, whole)) || (it.role && !strcmp(it.role, "AXStaticText"))) ;
+	if (is(it.role, boxes) || (it.name && is(it.role, whole)) || same(it.role, "AXStaticText")) ;
 	else if (!page && is(it.role, lists) && (rows = ask(el, kAXVisibleRowsAttribute))) { // a mailbox has thousands that do not show
 		CFTypeRef head = ask(el, kAXHeaderAttribute);
 		if (head && CFGetTypeID(head) == AXUIElementGetTypeID()) walk(all, (AXUIElementRef)head, me, seen, page, depth + 1);

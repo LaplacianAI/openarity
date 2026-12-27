@@ -115,7 +115,7 @@ func TestAWebPageIsReadAndWorked(t *testing.T) {
 	}{
 		"Name": {0, "Sam", "Sam"}, "Message": {11, "\nFriday works.", "Dear Priya,\nFriday works."},
 		"Note": {9, "the friday after. ok", "It is on the friday after. ok"}, // and not The Friday, as Monday had a capital
-		"Mail": {15, "\nFriday works.", styled + "<div>Friday works.</div>"},
+		"Mail": {14, "\nFriday works.", styled + "<div>Friday works.</div>"},
 	} {
 		if err := on.Write(t.Context(), p.App, item(t, on, p.App, name), w.keep, w.put); err != nil {
 			t.Errorf("%s: %v", name, err)
