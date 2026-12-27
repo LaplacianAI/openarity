@@ -28,6 +28,7 @@ static NSString *str(const char *s) { return s ? [@(s) stringByReplacingOccurren
 
 @interface Cell : Down // knows how to open what it stands for, as those of the Finder do
 @property (copy) void (^open)(void);
+@property NSArray<NSString *> *kinds;
 @end
 @implementation Cell
 - (BOOL)isAccessibilityElement { return YES; }
@@ -101,17 +102,23 @@ static void did(int what, Thing *t, NSString *text) {
 - (NSInteger)numberOfRowsInTableView:(NSTableView *)t { return [self.lists objectForKey:t].count; }
 - (NSView *)tableView:(NSTableView *)t viewForTableColumn:(NSTableColumn *)c row:(NSInteger)r {
 	Cell *cell = [[Cell alloc] initWithFrame:NSMakeRect(0, 0, 500, 22)];
-	Thing *row = [self.lists objectForKey:t][r];
-	cell.open = ^{ did(WINDOW_OPENED, row, nil); };
-	CGFloat x = 0;
-	for (Thing *in in [self.lists objectForKey:t][r].inside) {
-		NSView *v = [self make:in];
-		[self fill:v with:in];
-		v.frame = NSMakeRect(x, 0, 150, 22);
-		[cell addSubview:v];
-		x += 152;
-	}
+	[self row:[self.lists objectForKey:t][r] in:cell];
 	return cell;
+}
+
+// row puts one in a cell, which may have shown another until now.
+- (void)row:(Thing *)row in:(Cell *)cell {
+	cell.open = ^{ did(WINDOW_OPENED, row, nil); };
+	NSArray<NSString *> *kinds = [row.inside valueForKey:@"kind"];
+	if (![cell.kinds isEqual:kinds]) {
+		cell.subviews = @[];
+		for (Thing *in in row.inside) [cell addSubview:[self make:in]];
+		cell.kinds = kinds;
+	}
+	for (NSUInteger i = 0; i < kinds.count; i++) {
+		[self fill:cell.subviews[i] with:row.inside[i]];
+		cell.subviews[i].frame = NSMakeRect(152 * i, 0, 150, 22);
+	}
 }
 
 - (NSView *)make:(Thing *)t {
@@ -257,6 +264,14 @@ static void did(int what, Thing *t, NSString *text) {
 	[self.lists setObject:rows forKey:l];
 	if (same) return;
 	NSInteger was = l.selectedRow;
+	if (l.numberOfRows == (NSInteger)rows.count) { // those that show are used again, as many lists do
+		NSRange shown = [l rowsInRect:l.visibleRect];
+		for (NSUInteger r = shown.location; r < NSMaxRange(shown); r++) {
+			Cell *cell = [l viewAtColumn:0 row:(NSInteger)r makeIfNecessary:NO];
+			if (cell) [self row:rows[r] in:cell];
+		}
+		return;
+	}
 	[l reloadData];
 	if (was >= 0 && was < (NSInteger)rows.count) [l selectRowIndexes:[NSIndexSet indexSetWithIndex:was] byExtendingSelection:NO];
 }

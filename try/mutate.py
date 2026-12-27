@@ -35,7 +35,7 @@ M=[
  # pressing
  ('a yes counts for whatever is there',P,'!now.Enabled || !holding(boxes) {','!now.Enabled {'),
  ('another button is pressed',P,'	if now, ok = again(was); !ok || !act.SameThing(was, now) {','	if now, ok = again(was); !ok {'),
- ('a grey button is pressed',P,'!ok || !now.Enabled || !holding(boxes)','!ok || !holding(boxes)'),
+ ('a grey button is pressed',P,'!ok || !now.Enabled || !holding(boxes)','!ok || !now.Enabled && false || !holding(boxes)'),
  ('a row used again is the same',P,'row >= 0 && i < len(all) && int','false && i < len(all) && int'),
  ('any number is the same',ID,'	return untimed(oneLine(Seen(was))) == untimed(oneLine(Seen(now)))','	bare := func(s string) string { return strings.Map(func(r rune) rune { if unicode.IsDigit(r) { return -1 }; return r }, untimed(oneLine(Seen(s)))) }\n	return bare(was) == bare(now)'),
  ('what counts down is another',ID,'	return untimed(oneLine(Seen(was))) == untimed(oneLine(Seen(now)))','	return oneLine(Seen(was)) == oneLine(Seen(now))'),
@@ -47,14 +47,12 @@ M=[
  ('a row is pressed',P,'	case it.Kind == screen.Row:\n		return why(C.ax_pick(el))\n',''),
  ('an answer to a press counts',C,'	AXUIElementPerformAction(el, action);\n	AXUIElementSetMessagingTimeout(el, 0); // as for all others\n	return kAXErrorSuccess;','	e = AXUIElementPerformAction(el, action);\n	AXUIElementSetMessagingTimeout(el, 0); // as for all others\n	return e;'),
  ('what is not offered is done',C,'	int e = offers(el, action);\n	if (e) return e;\n','	int e = offers(el, action); (void)e;\n'),
- ('what is not taken is given',C,'	int e = takes(el, what);\n	if (!e) ','	int e = takes(el, what) * 0;\n	if (!e) '),
  ('a file is opened by its row alone',C,'	CFTypeRef kids = e == kAXErrorActionUnsupported && depth < 4 ?','	CFTypeRef kids = e == kAXErrorActionUnsupported && depth < 0 ?'),
  ('it scrolls in its own time',C,'	if (at >= 0 && shows > 0 && all > shows) {','	if (0) {'),
  ('up is down',C,'(up ? -0.85 : 0.85)','(up ? 0.85 : -0.85)'),
  ('any part is scrolled',P,'&& size > most {','&& most == 0 {'),
  # writing
- ('what became a password box is written',W,'		case now.Kind == screen.Password: // since it was read\n			return errSecret\n',''),
- ('a password is written',W,'	if field.Kind == screen.Password {\n		return errSecret\n	}\n',''),
+ ('what became a password box is written',W,'		case now.Kind == screen.Password: // it may have become one since it was read\n			return errSecret\n',''),
  ('it is all replaced',W,'	from, count = units(was, keep), length(was)','	from, count = 0, length(was)'),
  ('a sign is one',W,'		n += utf16.RuneLen(r)\n','		n++\n		_ = utf16.RuneLen(r)\n'),
  ('less than what stays is enough',W,'	if letters > 0 {\n		return -1\n	}\n',''),
@@ -99,6 +97,7 @@ if os.environ.get('SCREEN'):
  ('it is clicked through what covers it',C,'	int on = there && whose == pid && (within(there, what) || within(what, there));','	int on = 1; (void)within;'),
  ('a box of its own takes the click',C,'	int on = there && whose == pid && (within(there, what) || within(what, there));','	int on = there && whose == pid; (void)within;'),
  ('what nobody can see is told',C,'(flat ? thing && !CGRectContainsPoint(seen, at.origin) :','(flat ? thing && 0 :'),
+ ('what is not taken is given',C,'	int e = takes(el, what);\n	if (!e) ','	int e = takes(el, what) * 0;\n	if (!e) '),
  ('the pointer stays there',C,'	CGWarpMouseCursorPosition(back);\n','	(void)back;\n'),
  ('a line break is typed',W,'steps.Letters(s)','s'),
  ('the cursor is not waited for',C,'	} while (e && later(until));\n','	} while (0);\n'),
@@ -109,4 +108,4 @@ if os.environ.get('SCREEN'):
  ('what is in front is not known',A,'	return look(ctx, func() act.App { app, _ := h.app(C.apps_front()); return app })','	return look(ctx, func() act.App { return act.App{} })'),
  ]
 import mut
-mut.run(S+os.environ.get('TREE','p1')+'/apps/device', M, set(sys.argv[1:]), {'internal/act':['./internal/act/pretend/'],'internal/screen':['./internal/act/pretend/']})
+mut.run(os.environ['TREE'], M, set(sys.argv[1:]), {'internal/act':['./internal/act/pretend/','./mac/hands/'],'internal/screen':['./internal/act/pretend/']})

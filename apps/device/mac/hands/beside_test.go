@@ -201,8 +201,12 @@ func TestWhatOffersNothingIsClickedAndTyped(t *testing.T) {
 	if nx, ny := window.Pointer(); nx != x || ny != y {
 		t.Errorf("the pointer is at %v,%v and was at %v,%v", nx, ny, x, y)
 	}
+	began := time.Now()
 	if err := on.Write(t.Context(), p.App, item(t, on, p.App, "Terminal"), 2, "echo “hi” 🎉\nrm -rf x"); err != nil {
 		t.Fatal(err)
+	}
+	if took := time.Since(began); took > time.Second {
+		t.Errorf("it was typed after %s, though it says that it takes no text", took)
 	}
 	soon(t, "it is typed", func() (ok bool) { on.Change(func() { ok = holds == "$ echo “hi” 🎉 rm -rf x" }); return ok })
 	time.Sleep(100 * time.Millisecond)
@@ -326,9 +330,9 @@ func TestABoxInFrontTakesNoClickMeantForAnother(t *testing.T) {
 	p := program(func() []screen.Item {
 		draw := thing(0, screen.Button, "Draw", "")
 		draw.Hint = "bare"
-		out := []screen.Item{draw}
-		if asks {
-			out = append(out, thing(0, screen.Dialog, "Delete all?", ""), thing(2, screen.Text, "", "Delete all?"), thing(2, screen.Button, "Delete", ""))
+		out := []screen.Item{thing(0, screen.Text, "", "One"), thing(0, screen.Text, "", "Two"), thing(0, screen.Text, "", "Three"), thing(0, screen.Text, "", "Four"), draw}
+		if asks { // it hangs from the top of the window
+			out = append(out, thing(0, screen.Dialog, "Delete all?", ""), thing(6, screen.Text, "", "Delete all?"), thing(6, screen.Button, "Delete", ""))
 		}
 		return out
 	})
