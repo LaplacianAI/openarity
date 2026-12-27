@@ -15,7 +15,6 @@ import (
 	"github.com/LaplacianAI/openarity/apps/device/internal/act"
 	"github.com/LaplacianAI/openarity/apps/device/internal/screen"
 	"github.com/LaplacianAI/openarity/apps/device/internal/steps"
-	"github.com/LaplacianAI/openarity/apps/device/internal/words"
 )
 
 // Program is an app: what its window shows, and what comes of working it. One
@@ -185,7 +184,7 @@ func (c *Computer) holding(ctx context.Context, app act.App, boxes []screen.Item
 	}
 	for _, box := range boxes {
 		at := v.Place(box)
-		if at < 0 || !words.Same(v[at].Lines, box.Lines) || !words.Same(v[at].Value, box.Value) || v[at].State != box.State {
+		if at < 0 || !act.Held(box, v[at]) {
 			return act.ErrChanged
 		}
 	}

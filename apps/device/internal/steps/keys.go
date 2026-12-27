@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 )
 
 // Mods are the keys held down with another.
@@ -102,3 +103,22 @@ func (k Keys) Moves() bool {
 	}
 	return false
 }
+
+// Letters is a text as it may be typed with real keys. There a line break is a
+// press of Return, which sends a message in a chat and runs a command in a
+// terminal, and a tab leaves the field: each becomes a space. All hands that
+// type go by it.
+func Letters(s string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r == '\n', r == '\t', r == '\v', r == '\f', r == '\u0085', r == '\u2028', r == '\u2029':
+			return ' '
+		case unicode.IsControl(r):
+			return -1
+		}
+		return r
+	}, breaks.Replace(s))
+}
+
+// breaks are the ways to end a line that are more than one sign, or an old one.
+var breaks = strings.NewReplacer("\r\n", "\n", "\r", "\n")

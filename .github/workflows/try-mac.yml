@@ -1,0 +1,35 @@
+name: try-mac
+on:
+  push:
+    branches: [try/device-mac-hands]
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: apps/device
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: apps/device/go.mod
+          cache-dependency-path: apps/device/go.sum
+      - name: What this Mac allows
+        run: |
+          sw_vers; sysctl -n machdep.cpu.brand_string
+          cat > /tmp/t.c <<'C'
+          #include <ApplicationServices/ApplicationServices.h>
+          #include <stdio.h>
+          int main(void) { printf("Accessibility %d, posting events %d\n", AXIsProcessTrusted(), CGPreflightPostEventAccess()); return 0; }
+          C
+          clang -framework ApplicationServices /tmp/t.c -o /tmp/t && /tmp/t
+          system_profiler SPDisplaysDataType | grep -i resolution || true
+      - name: On a window of the test itself
+        if: always()
+        run: go test -race -v -count=1 -timeout 120s ./mac/hands 2>&1 | grep -v '^=== RUN' | tail -80
+      - name: On a window of another program
+        if: always()
+        run: DEVICE_TEST_SCREEN=1 go test -v -count=1 -timeout 240s ./mac/hands 2>&1 | grep -v '^=== RUN' | tail -150

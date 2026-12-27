@@ -54,6 +54,13 @@ func Of(s string) []string {
 	return strings.FieldsFunc(Fold(s), func(r rune) bool { return !ofWord(r) })
 }
 
+// Ends is whether a name is the end of a longer one, in whole words: Code is
+// Visual Studio Code, and Mail is not Mailspring.
+func Ends(full, end string) bool {
+	all, some := Of(full), Of(end)
+	return len(some) > 0 && len(some) <= len(all) && slices.Equal(some, all[len(all)-len(some):])
+}
+
 // Plain is a text without the signs and spaces around it.
 func Plain(s string) string { return strings.Trim(strings.TrimSpace(s), " .!?,…") }
 

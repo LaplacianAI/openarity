@@ -1,0 +1,311 @@
+//go:build darwin
+
+#import <AppKit/AppKit.h>
+#include <malloc/malloc.h>
+#include "window.h"
+
+extern void windowFirst(uintptr_t what);
+extern void windowDid(int what, int item, char *text);
+
+static NSString *str(const char *s) { return s ? @(s) : @""; }
+
+// Thing is an item, and the control it is drawn as.
+@interface Thing : NSObject
+@property NSString *kind, *name, *value, *hint;
+@property NSInteger at, parent;
+@property int state;
+@property BOOL enabled;
+@property NSMutableArray<Thing *> *inside;
+@end
+@implementation Thing @end
+
+@interface Down : NSView @end // counts from its top, as a page does
+@implementation Down
+- (BOOL)isFlipped { return YES; }
+@end
+
+@interface Cell : Down // knows how to open what it stands for, as those of the Finder do
+@property (copy) void (^open)(void);
+@end
+@implementation Cell
+- (BOOL)isAccessibilityElement { return YES; }
+- (NSAccessibilityRole)accessibilityRole { return NSAccessibilityCellRole; }
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-implementations"
+- (NSArray *)accessibilityActionNames { return @[@"AXOpen"]; }
+- (NSString *)accessibilityActionDescription:(NSAccessibilityActionName)action { return @"open"; }
+- (void)accessibilityPerformAction:(NSAccessibilityActionName)action { if ([action isEqual:@"AXOpen"]) self.open(); }
+#pragma clang diagnostic pop
+@end
+
+@interface Desk : NSObject <NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate, NSTextViewDelegate>
+@property NSWindow *window, *sheet;
+@property NSMutableDictionary<NSString *, NSView *> *views;    // by what they are drawn for
+@property NSMapTable<NSView *, Thing *> *drawn;               // what each control shows now
+@property NSMapTable<NSView *, NSArray<Thing *> *> *lists;    // the rows of each table
+@property BOOL seen, drawing;
+@end
+
+static Desk *desk;
+
+static void did(int what, Thing *t, NSString *text) {
+	if (t && !desk.drawing) windowDid(what, (int)t.at, (char *)(text ?: @"").UTF8String);
+}
+
+@implementation Desk
+
+- (void)pressed:(NSView *)sender { did(WINDOW_PRESSED, [self.drawn objectForKey:sender], nil); }
+- (void)entered:(NSTextField *)sender { did(WINDOW_ENTERED, [self.drawn objectForKey:sender], nil); }
+- (void)chose:(NSMenuItem *)sender { windowDid(WINDOW_CHOSE, (int)sender.tag, ""); }
+- (void)opened:(NSTableView *)sender { if (sender.clickedRow >= 0) did(WINDOW_OPENED, [self.lists objectForKey:sender][sender.clickedRow], nil); }
+- (void)controlTextDidChange:(NSNotification *)n { did(WINDOW_WROTE, [self.drawn objectForKey:n.object], [n.object stringValue]); }
+- (void)textDidChange:(NSNotification *)n { did(WINDOW_WROTE, [self.drawn objectForKey:n.object], [n.object string]); }
+- (void)tableViewSelectionDidChange:(NSNotification *)n {
+	NSTableView *t = n.object;
+	if (t.selectedRow >= 0) did(WINDOW_PRESSED, [self.lists objectForKey:t][t.selectedRow], nil);
+}
+- (NSInteger)numberOfRowsInTableView:(NSTableView *)t { return [self.lists objectForKey:t].count; }
+- (NSView *)tableView:(NSTableView *)t viewForTableColumn:(NSTableColumn *)c row:(NSInteger)r {
+	Cell *cell = [[Cell alloc] initWithFrame:NSMakeRect(0, 0, 500, 22)];
+	Thing *row = [self.lists objectForKey:t][r];
+	cell.open = ^{ did(WINDOW_OPENED, row, nil); };
+	CGFloat x = 0;
+	for (Thing *in in [self.lists objectForKey:t][r].inside) {
+		NSView *v = [self make:in];
+		[self fill:v with:in];
+		v.frame = NSMakeRect(x, 0, 150, 22);
+		[cell addSubview:v];
+		x += 152;
+	}
+	return cell;
+}
+
+- (NSView *)make:(Thing *)t {
+	NSString *k = t.kind;
+	if ([k isEqual:@"button"]) return [NSButton buttonWithTitle:@"" target:self action:@selector(pressed:)];
+	if ([k isEqual:@"checkbox"]) return [NSButton checkboxWithTitle:@"" target:self action:@selector(pressed:)];
+	if ([k isEqual:@"choice"]) return [NSButton radioButtonWithTitle:@"" target:self action:@selector(pressed:)];
+	if ([k isEqual:@"link"]) {
+		NSButton *b = [NSButton buttonWithTitle:@"" target:self action:@selector(pressed:)];
+		b.accessibilityRole = NSAccessibilityLinkRole;
+		return b;
+	}
+	if ([k isEqual:@"text field"] || [k isEqual:@"search field"] || [k isEqual:@"password field"]) {
+		Class c = [k isEqual:@"text field"] ? NSTextField.class : [k isEqual:@"search field"] ? NSSearchField.class : NSSecureTextField.class;
+		NSTextField *f = [[c alloc] initWithFrame:NSZeroRect];
+		f.delegate = self;
+		f.target = self;
+		f.action = @selector(entered:);
+		return f;
+	}
+	if ([k isEqual:@"document"]) {
+		NSScrollView *s = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 500, 70)];
+		NSTextView *d = [[NSTextView alloc] initWithFrame:s.bounds];
+		d.delegate = self;
+		s.hasVerticalScroller = YES;
+		s.documentView = d;
+		return s;
+	}
+	if ([k isEqual:@"row"]) { // a list, for all the rows that follow each other
+		NSScrollView *s = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 500, 130)];
+		NSTableView *l = [[NSTableView alloc] initWithFrame:s.bounds];
+		[l addTableColumn:[[NSTableColumn alloc] initWithIdentifier:@"all"]];
+		l.tableColumns[0].width = 480;
+		l.headerView = nil;
+		l.rowHeight = 22;
+		l.delegate = self;
+		l.dataSource = self;
+		l.target = self;
+		l.doubleAction = @selector(opened:);
+		s.hasVerticalScroller = YES;
+		s.documentView = l;
+		return s;
+	}
+	if ([k isEqual:@"group"]) {
+		Down *g = [[Down alloc] initWithFrame:NSZeroRect];
+		g.accessibilityElement = YES;
+		g.accessibilityRole = NSAccessibilityGroupRole;
+		return g;
+	}
+	NSTextField *l = [NSTextField labelWithString:@""];
+	if ([k isEqual:@"heading"]) l.accessibilityRole = @"AXHeading";
+	if ([k isEqual:@"image"]) l.accessibilityRole = NSAccessibilityImageRole;
+	return l;
+}
+
+- (void)fill:(NSView *)v with:(Thing *)t {
+	if ([v isKindOfClass:NSScrollView.class]) v = ((NSScrollView *)v).documentView;
+	[self.drawn setObject:t forKey:v];
+	if ([v isKindOfClass:NSButton.class]) {
+		NSButton *b = (NSButton *)v;
+		b.title = t.name;
+		b.toolTip = t.hint.length ? t.hint : nil;
+		b.state = t.state == 2 ? NSControlStateValueOn : NSControlStateValueOff;
+		b.enabled = t.enabled;
+	} else if ([v isKindOfClass:NSTextView.class]) {
+		NSTextView *d = (NSTextView *)v;
+		if (![d.string isEqual:t.value]) d.string = t.value;
+		d.accessibilityLabel = t.name;
+	} else if ([v isKindOfClass:NSTextField.class]) {
+		NSTextField *f = (NSTextField *)v;
+		NSString *says = t.value.length || f.editable ? t.value : t.name;
+		if (![f.stringValue isEqual:says]) f.stringValue = says;
+		if (f.editable) { f.placeholderString = t.hint; f.enabled = t.enabled; }
+		if (f.editable || [t.kind isEqual:@"image"]) f.accessibilityLabel = t.name;
+	} else if (![v isKindOfClass:NSTableView.class]) v.accessibilityLabel = t.name;
+}
+
+// draw puts things under each other in a view, and gives the height of all. A
+// control that was there stays the same one.
+- (CGFloat)draw:(NSArray<Thing *> *)things in:(NSView *)box as:(NSString *)path used:(NSMutableSet<NSString *> *)used {
+	CGFloat y = 4;
+	NSMutableDictionary<NSString *, NSNumber *> *nth = [NSMutableDictionary new];
+	for (NSUInteger i = 0; i < things.count; i++) {
+		Thing *t = things[i];
+		NSMutableArray<Thing *> *rows = nil;
+		if ([t.kind isEqual:@"row"]) {
+			rows = [NSMutableArray arrayWithObject:t];
+			while (i + 1 < things.count && [things[i + 1].kind isEqual:@"row"]) [rows addObject:things[++i]];
+		}
+		NSString *is = [NSString stringWithFormat:@"%@/%@ %@", path, t.kind, rows ? @"" : t.name];
+		nth[is] = @(nth[is].intValue + 1);
+		is = [NSString stringWithFormat:@"%@ %@", is, nth[is]];
+		[used addObject:is];
+		NSView *v = self.views[is];
+		if (!v) [box addSubview:self.views[is] = v = [self make:t]];
+		[self fill:v with:t];
+		CGFloat high = [v isKindOfClass:NSScrollView.class] ? v.frame.size.height : 24;
+		if (rows) [self list:((NSScrollView *)v).documentView of:rows];
+		if ([t.kind isEqual:@"group"]) high = [self draw:t.inside in:v as:is used:used];
+		v.frame = NSMakeRect(8, y, 520, high);
+		y += high + 4;
+	}
+	return y;
+}
+
+- (void)list:(NSTableView *)l of:(NSArray<Thing *> *)rows {
+	NSString *(^says)(NSArray<Thing *> *) = ^(NSArray<Thing *> *all) {
+		NSMutableString *s = [NSMutableString new];
+		for (Thing *r in all) { for (Thing *in in r.inside) [s appendFormat:@"%@|%@|%@|", in.kind, in.name, in.value]; [s appendString:@"\n"]; }
+		return s;
+	};
+	BOOL same = [says([self.lists objectForKey:l] ?: @[]) isEqual:says(rows)];
+	[self.lists setObject:rows forKey:l];
+	if (same) return;
+	NSInteger was = l.selectedRow;
+	[l reloadData];
+	if (was >= 0 && was < (NSInteger)rows.count) [l selectRowIndexes:[NSIndexSet indexSetWithIndex:was] byExtendingSelection:NO];
+}
+
+- (NSWindow *)windowOf:(CGFloat)high {
+	NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(80, 80, 540, high) styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskResizable backing:NSBackingStoreBuffered defer:NO];
+	w.releasedWhenClosed = NO;
+	w.contentView = [[Down alloc] initWithFrame:NSMakeRect(0, 0, 540, high)];
+	w.animationBehavior = NSWindowAnimationBehaviorNone;
+	if (!self.seen) { // there for Accessibility, and for nobody's eyes or pointer
+		w.alphaValue = 0;
+		w.ignoresMouseEvents = YES;
+		w.collectionBehavior = NSWindowCollectionBehaviorTransient;
+	}
+	return w;
+}
+
+- (void)show:(NSArray<Thing *> *)all {
+	self.drawing = YES;
+	if (!all.count) {
+		if (self.sheet) [self.window endSheet:self.sheet];
+		[self.window close];
+		self.window = self.sheet = nil;
+		[self.views removeAllObjects];
+	} else {
+		if (!self.window) {
+			self.window = [self windowOf:760];
+			if (self.seen) [NSApp activateIgnoringOtherApps:YES];
+			else [self.window orderBack:nil];
+			self.seen ? [self.window makeKeyAndOrderFront:nil] : [self.window makeKeyWindow]; // in its app alone, which is not the one in front
+		}
+		self.window.title = all[0].name;
+		NSMutableSet<NSString *> *used = [NSMutableSet new];
+		NSMutableArray<Thing *> *plain = [NSMutableArray new];
+		Thing *box = nil;
+		for (Thing *t in all[0].inside) if ([t.kind isEqual:@"dialog"]) box = t; else [plain addObject:t];
+		[self draw:plain in:self.window.contentView as:@"" used:used];
+		if (box && !self.sheet) { self.sheet = [self windowOf:200]; [self.window beginSheet:self.sheet completionHandler:nil]; }
+		if (!box && self.sheet) { [self.window endSheet:self.sheet]; self.sheet = nil; }
+		if (box) { self.sheet.title = box.name; [self draw:box.inside in:self.sheet.contentView as:@"box" used:used]; }
+		for (NSString *is in self.views.allKeys) if (![used containsObject:is]) { [self.views[is] removeFromSuperview]; [self.views removeObjectForKey:is]; }
+	}
+	self.drawing = NO;
+}
+
+@end
+
+static NSArray<Thing *> *things(const window_item *items, int n) {
+	NSMutableArray<Thing *> *all = [NSMutableArray new];
+	for (int i = 0; i < n; i++) {
+		Thing *t = [Thing new];
+		t.kind = str(items[i].kind); t.name = str(items[i].name); t.value = str(items[i].value); t.hint = str(items[i].hint);
+		t.at = i; t.parent = items[i].parent; t.state = items[i].state; t.enabled = items[i].enabled; t.inside = [NSMutableArray new];
+		if (t.parent >= 0) [all[t.parent].inside addObject:t];
+		[all addObject:t];
+	}
+	return all;
+}
+
+void window_show(const window_item *items, int n) { [desk show:things(items, n)]; }
+
+static NSMenu *menuOf(Thing *t) {
+	NSMenu *m = [[NSMenu alloc] initWithTitle:t.name];
+	m.autoenablesItems = NO;
+	for (Thing *in in t.inside) {
+		if ([in.kind isEqual:@"menu"]) return menuOf(in);
+		NSMenuItem *c = [m addItemWithTitle:in.name action:@selector(chose:) keyEquivalent:@""];
+		c.tag = in.at;
+		c.target = desk;
+		c.enabled = in.enabled;
+		c.keyEquivalentModifierMask = 0;
+		for (NSString *part in [in.hint componentsSeparatedByString:@"+"]) {
+			NSDictionary *held = @{@"cmd": @(NSEventModifierFlagCommand), @"shift": @(NSEventModifierFlagShift), @"ctrl": @(NSEventModifierFlagControl), @"opt": @(NSEventModifierFlagOption)};
+			NSDictionary *named = @{@"return": @"\r", @"delete": @"\b", @"left": @"\uF702", @"right": @"\uF703", @"up": @"\uF700", @"down": @"\uF701", @"space": @" ", @"esc": @"\e", @"tab": @"\t"};
+			if (held[part]) c.keyEquivalentModifierMask |= [held[part] unsignedIntegerValue];
+			else c.keyEquivalent = named[part] ?: part;
+		}
+		if (in.inside.count) c.submenu = menuOf(in);
+	}
+	return m;
+}
+
+void window_menus(const window_item *items, int n) {
+	NSMenu *bar = [NSMenu new];
+	[bar addItemWithTitle:@"" action:nil keyEquivalent:@""].submenu = [[NSMenu alloc] initWithTitle:@"Test"]; // the app's own, that macOS names
+	for (Thing *t in things(items, n)) if (t.parent < 0) [bar addItemWithTitle:t.name action:nil keyEquivalent:@""].submenu = menuOf(t);
+	NSApp.mainMenu = bar;
+}
+
+void window_loop(int seen) {
+	@autoreleasepool {
+		[NSApplication sharedApplication];
+		[NSApp setActivationPolicy:seen ? NSApplicationActivationPolicyRegular : NSApplicationActivationPolicyAccessory];
+		desk = [Desk new];
+		desk.seen = seen;
+		desk.views = [NSMutableDictionary new];
+		desk.drawn = [NSMapTable strongToStrongObjectsMapTable];
+		desk.lists = [NSMapTable strongToStrongObjectsMapTable];
+	}
+	[NSApp run];
+}
+
+void window_end(void) {
+	dispatch_async(dispatch_get_main_queue(), ^{
+		[NSApp stop:nil]; // which it does once the next event comes
+		[NSApp postEvent:[NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:0 context:nil subtype:0 data1:0 data2:0] atStart:YES];
+	});
+}
+
+void window_first(uintptr_t what) { dispatch_async(dispatch_get_main_queue(), ^{ @autoreleasepool { windowFirst(what); } }); }
+
+long window_held(void) {
+	malloc_statistics_t all;
+	malloc_zone_statistics(NULL, &all);
+	return all.blocks_in_use;
+}
