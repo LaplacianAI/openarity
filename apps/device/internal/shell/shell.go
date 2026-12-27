@@ -75,9 +75,12 @@ type Shell struct {
 	off    bool // whether they were told that agents may not use this computer
 }
 
-// going is whether a run is at work, and else it is over, and whether it does a part of
-// the work of another.
-type going struct{ on, part bool }
+// going is whether a run goes on, and else it is over, whether it does a part of the work
+// of another, and since which event it waits: for them, or for those that do its parts.
+type going struct {
+	on, part bool
+	waits    int64
+}
 
 // New is an app that is not running yet.
 func New(o Options) *Shell {
@@ -175,6 +178,7 @@ func (s *Shell) talks(ctx context.Context, l keys.Link) error {
 		case <-ctx.Done():
 			return nil //nolint:nilerr // they end it, which is no error
 		case <-done:
+			over() // and with it what they said over this link
 			return s.signedOut(l, err)
 		case force := <-s.toUnlink:
 			if err := c.SignOut(ctx); err != nil && !force { // a key that is only forgotten here still opens the chat
@@ -195,7 +199,7 @@ func (s *Shell) hearsAll(ctx context.Context, c *agents.Client, l keys.Link) err
 	if err != nil {
 		return err
 	}
-	on := session.New(c, self.ID, s.on, person{s}, s.o.Judge, s.o.Mind)
+	on := session.New(c, self.ID, s.on, person{s, ctx}, s.o.Judge, s.o.Mind)
 	s.change(func() {
 		s.now.Linked = &Linked{Server: l.Server, Team: Clean(self.Team.Name), Person: Clean(self.Person), Answers: WhoAnswers(self.Bots)}
 		s.now.Lost, s.s, s.team = false, on, ctx
@@ -278,13 +282,13 @@ func (s *Shell) session() (on *session.Session, team context.Context, linked boo
 func (s *Shell) Do(ctx context.Context, d Does) {
 	switch d.Do {
 	case DoSay:
-		if text := strings.TrimSpace(d.Text); text != "" && !s.answers(text, d) {
+		if text := strings.TrimSpace(d.Text); text != "" && !s.tooSoon(text, d) && !s.answers(text, d) {
 			go s.says(ctx, text)
 		}
 	case DoAnswer:
 		s.presses(d)
 	case DoAgain:
-		go s.again(ctx)
+		go s.again()
 	case DoStop:
 		go s.stops(ctx)
 	case DoLink:
@@ -318,7 +322,7 @@ var errUnreached = errors.New("your team was not reached yet")
 // says is something they said, until all of it is done here.
 func (s *Shell) says(ctx context.Context, text string) {
 	quick := understand.Quickly(text)
-	switch on, _, linked := s.session(); {
+	switch on, team, linked := s.session(); {
 	case !linked:
 		s.note(Entry{Text: "Link this computer to your team first."})
 	case quick == understand.Stop:
@@ -329,8 +333,8 @@ func (s *Shell) says(ctx context.Context, text string) {
 		if quick == understand.None {
 			s.change(func() { s.begins(text) })
 		}
-		_, err := on.Heard(ctx, text)
-		s.wentWrong(ctx, err)
+		_, err := on.Heard(team, text)
+		s.wentWrong(team, err)
 	}
 }
 
@@ -367,9 +371,9 @@ func (s *Shell) wentWrong(ctx context.Context, err error) {
 	}
 }
 
-func (s *Shell) again(ctx context.Context) {
+func (s *Shell) again() {
 	s.mu.Lock()
-	unsaid, on := s.unsaid, s.s
+	unsaid, on, team := s.unsaid, s.s, s.team
 	if on != nil { // else it is kept still
 		s.unsaid = nil
 	}
@@ -378,7 +382,7 @@ func (s *Shell) again(ctx context.Context) {
 		return
 	}
 	s.change(func() { s.now.Kept = "" })
-	s.wentWrong(ctx, on.Again(ctx, unsaid))
+	s.wentWrong(team, on.Again(team, unsaid))
 }
 
 // stops ends all that is on show as going on: what agents do here, and what they do in
@@ -462,7 +466,7 @@ func (s *Shell) enter(e Entry) int {
 // busy is whether an agent is at work. The lock is held.
 func (s *Shell) busy() bool {
 	for r := range maps.Values(s.runs) {
-		if r.on {
+		if r.on && r.waits == 0 {
 			return true
 		}
 	}
