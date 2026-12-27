@@ -459,20 +459,7 @@ func resumeWatcher(ctx context.Context, q *db.Queries, row *db.Watcher, now time
 	if row.Status != Paused {
 		return refuse(Conflict, "only a paused watcher can be resumed; this one is %s", row.Status)
 	}
-	if row.CreatedBy == nil {
-		return refuse(Conflict, "the person who made this watcher has left; an admin can take it over first")
-	}
-	if err := mayRun(ctx, q, row.TeamID, *row.CreatedBy, Conflict,
-		"the person who made this watcher may no longer start runs in this team; an admin can take it over first"); err != nil {
-		return err
-	}
-	if may, err := makerMayPost(ctx, q, watcherOf(row)); err != nil {
-		return err
-	} else if !may {
-		return refuse(Conflict, "the person who made this watcher may no longer post where a group reads it "+
-			"(channel:write); an admin can take it over first")
-	}
-	if err := hasAgent(watcherOf(row)); err != nil {
+	if err := mayResume(ctx, q, watcherOf(row)); err != nil {
 		return err
 	}
 	row.Status, row.PausedReason, row.NextCheckAt, row.ConsecutiveFailures = Active, nil, &now, 0
