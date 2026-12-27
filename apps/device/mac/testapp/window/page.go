@@ -37,7 +37,7 @@ const hold = all => all.forEach(([i, v]) => { const e = document.getElementById(
 		case screen.Button:
 			style := ""
 			if t.Hint == "hidden" { // from their eyes, and not from those that read by name
-				style = ` style="position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden"`
+				style = ` style="position:absolute;left:-9999px;width:1px;height:1px;padding:0;border:0;overflow:hidden"`
 			}
 			fmt.Fprintf(&b, `<button%s onclick="did(%d,%d)">%s</button>`, style, pressed, at, name)
 		case screen.Link:
