@@ -23,22 +23,39 @@ static void find(AXUIElementRef el, int depth, NSMutableArray *out) {
 	CFTypeRef r = ask(el, kAXRoleAttribute); if (r && (CFEqual(r, kAXTextFieldRole) || CFEqual(r, kAXTextAreaRole))) [out addObject:NS(el)];
 	CFTypeRef k = depth < 14 ? ask(el, kAXChildrenAttribute) : NULL; if (k) for (id x in (NSArray *)NS(k)) find((__bridge AXUIElementRef)x, depth + 1, out);
 }
-int main(int n, char **v) { @autoreleasepool {
-	setvbuf(stdout, NULL, _IONBF, 0);
-	if (n > 1) return serve();
-	NSTask *t = [NSTask new]; t.launchPath = @(v[0]); t.arguments = @[@"serve"]; [t launch]; usleep(3500000);
-	AXUIElementRef a = AXUIElementCreateApplication(t.processIdentifier); NSMutableArray *all = [NSMutableArray new]; CFTypeRef ws = ask(a, kAXWindowsAttribute);
-	if (ws) find(CFArrayGetValueAtIndex(ws, 0), 0, all);
-	for (id x in all) { AXUIElementRef el = (__bridge AXUIElementRef)x;
-		CFTypeRef d = ask(el, kAXDescriptionAttribute), ti = ask(el, kAXTitleAttribute); printf("\n%s/%s %s “%s”\n", [NS(ask(el, kAXRoleAttribute)) UTF8String], flat(ask(el, kAXSubroleAttribute)).UTF8String, flat(d ?: ti).UTF8String, flat(ask(el, kAXValueAttribute)).UTF8String);
-		CFArrayRef p = NULL; AXUIElementCopyParameterizedAttributeNames(el, &p); printf("  takes %s\n", p ? [[(NSArray *)NS(p) componentsJoinedByString:@" "] UTF8String] : "-");
-		printf("  settable: value %d range %d text %d focus %d\n", can(el, kAXValueAttribute), can(el, kAXSelectedTextRangeAttribute), can(el, kAXSelectedTextAttribute), can(el, kAXFocusedAttribute));
-		AXUIElementSetAttributeValue(el, kAXFocusedAttribute, kCFBooleanTrue); usleep(100000);
+static CFTypeRef param(AXUIElementRef el, CFStringRef a, CFTypeRef p, int *e) { CFTypeRef v = NULL; int x = AXUIElementCopyParameterizedAttributeValue(el, a, p, &v); if (e) *e = x; return v; }
+static void operate(AXUIElementRef el, AXUIElementRef page, int whole, NSString *add) {
+	int e = 0; CFTypeRef r = param(el, CFSTR("AXTextMarkerRangeForUIElement"), el, &e); if (!r) r = param(page, CFSTR("AXTextMarkerRangeForUIElement"), el, &e);
+	if (!r) { printf("  no range of it: %d\n", e); return; }
+	CFTypeRef end = param(page, CFSTR("AXEndTextMarkerForTextMarkerRange"), r, &e), prev = end ? param(page, CFSTR("AXPreviousTextMarkerForTextMarker"), end, &e) : NULL;
+	if (!end || !prev) { printf("  no end of it: %d\n", e); return; }
+	CFTypeRef last = param(page, CFSTR("AXTextMarkerRangeForUnorderedTextMarkers"), (__bridge CFTypeRef)@[NS(whole ? prev : end), NS(end)], &e);
+	CFTypeRef s = last ? param(page, CFSTR("AXStringForTextMarkerRange"), last, &e) : NULL; if (!last) { printf("  no last sign: %d\n", e); return; }
+	NSString *text = whole ? [(s ? (NSString *)NS(s) : @"") stringByAppendingString:add] : add;
+	NSDictionary *op = @{@"AXTextOperationType": @"TextOperationReplace", @"AXTextOperationMarkerRanges": @[NS(last)], @"AXTextOperationReplacementString": text, @"AXTextOperationSmartReplace": @NO};
+	CFTypeRef got = param(page, CFSTR("AXTextOperation"), (__bridge CFTypeRef)op, &e); usleep(400000);
+	printf("  operation on %s: %d gives %s, holds “%s”\n", whole ? "the last sign" : "its end", e, flat(got).UTF8String, flat(ask(el, kAXValueAttribute)).UTF8String);
+}
+static AXUIElementRef pageOf(AXUIElementRef el) { for (CFTypeRef p = CFRetain(el); p; p = ask(p, kAXParentAttribute)) { CFTypeRef r = ask(p, kAXRoleAttribute); if (r && CFEqual(r, CFSTR("AXWebArea"))) return p; } return NULL; }
+static void trial(int pid) {
+	AXUIElementRef a = AXUIElementCreateApplication(pid); AXUIElementSetAttributeValue(a, CFSTR("AXManualAccessibility"), kCFBooleanTrue); AXUIElementSetAttributeValue(a, CFSTR("AXEnhancedUserInterface"), kCFBooleanTrue);
+	NSMutableArray *all = [NSMutableArray new]; for (int i = 0; i < 40 && all.count < 3; i++) { [all removeAllObjects]; CFTypeRef w = ask(a, kAXFocusedWindowAttribute); if (!w) { CFTypeRef ws = ask(a, kAXWindowsAttribute); if (ws && CFArrayGetCount(ws)) w = CFArrayGetValueAtIndex(ws, 0); } if (w) find(w, 0, all); usleep(250000); }
+	printf("%lu boxes\n", all.count);
+	for (id x in all) { AXUIElementRef el = (__bridge AXUIElementRef)x, page = pageOf(el); if (!page) continue;
+		CFTypeRef d = ask(el, kAXDescriptionAttribute), ti = ask(el, kAXTitleAttribute); printf("\n%s “%s” “%s”\n", [NS(ask(el, kAXRoleAttribute)) UTF8String], flat(d ?: ti).UTF8String, flat(ask(el, kAXValueAttribute)).UTF8String);
+		CFArrayRef pn = NULL; AXUIElementCopyParameterizedAttributeNames(page, &pn); printf("  the page takes operations: %d\n", pn && [(NSArray *)NS(pn) containsObject:@"AXTextOperation"]);
+		AXUIElementSetAttributeValue(el, kAXFocusedAttribute, kCFBooleanTrue); usleep(150000);
 		CFIndex len = 0; CFTypeRef nn = ask(el, kAXNumberOfCharactersAttribute); if (nn) CFNumberGetValue(nn, kCFNumberCFIndexType, &len);
 		range(el, len, 0); int e = AXUIElementSetAttributeValue(el, kAXSelectedTextAttribute, CFSTR("\nFirst way.")); usleep(400000); printf("  selected text: %d, holds “%s”\n", e, flat(ask(el, kAXValueAttribute)).UTF8String);
-		nn = ask(el, kAXNumberOfCharactersAttribute); if (nn) CFNumberGetValue(nn, kCFNumberCFIndexType, &len);
-		CFRange r = {len, 0}; AXValueRef rv = AXValueCreate(kAXValueTypeCFRange, &r); CFTypeRef got = NULL; e = AXUIElementCopyParameterizedAttributeValue(el, CFSTR("AXReplaceRangeWithText"), (__bridge CFTypeRef)@[NS(rv), @"\nSecond way."], &got); usleep(400000); printf("  replace range: %d gives %s, holds “%s”\n", e, flat(got).UTF8String, flat(ask(el, kAXValueAttribute)).UTF8String);
-		NSString *was = flat(ask(el, kAXValueAttribute)); e = AXUIElementSetAttributeValue(el, kAXValueAttribute, (__bridge CFStringRef)[[(NSString *)NS(ask(el, kAXValueAttribute)) description] stringByAppendingString:@"\nThird way."]); usleep(400000); printf("  value: %d, holds “%s” (was “%s”)\n", e, flat(ask(el, kAXValueAttribute)).UTF8String, was.UTF8String);
+		operate(el, page, 0, @"\nSecond way."); operate(el, page, 1, @"\nThird way.");
+		CFTypeRef kids = ask(el, kAXChildrenAttribute); printf("  in it are %ld things: ", kids ? CFArrayGetCount(kids) : -1); if (kids) for (id k in (NSArray *)NS(kids)) printf("[%s “%s”] ", flat(ask((__bridge AXUIElementRef)k, kAXRoleAttribute)).UTF8String, flat(ask((__bridge AXUIElementRef)k, kAXValueAttribute)).UTF8String); printf("\n");
+		e = AXUIElementSetAttributeValue(el, kAXValueAttribute, CFSTR("All new.\nTwo lines.")); usleep(400000); printf("  value: %d, holds “%s”\n", e, flat(ask(el, kAXValueAttribute)).UTF8String);
 	}
-	[t terminate];
+}
+int main(int n, char **v) { @autoreleasepool {
+	setvbuf(stdout, NULL, _IONBF, 0);
+	if (n > 1 && !strcmp(v[1], "serve")) return serve();
+	if (n > 1) { printf("== process %s\n", v[1]); trial(atoi(v[1])); return 0; }
+	NSTask *t = [NSTask new]; t.launchPath = @(v[0]); t.arguments = @[@"serve"]; [t launch]; usleep(3000000);
+	printf("== WebKit\n"); trial(t.processIdentifier); [t terminate];
 } }

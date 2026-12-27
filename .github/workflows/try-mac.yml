@@ -18,7 +18,14 @@ jobs:
           go-version-file: apps/device/go.mod
           cache-dependency-path: apps/device/go.sum
       - name: Text in a page
-        run: clang -fobjc-arc -Wno-deprecated-declarations -framework Cocoa -framework WebKit -framework ApplicationServices ../../try/web.m -o /tmp/web && /tmp/web
+        run: |
+          clang -fobjc-arc -Wno-deprecated-declarations -framework Cocoa -framework WebKit -framework ApplicationServices ../../try/web.m -o /tmp/web && /tmp/web
+          cat > /tmp/page.html <<'H'
+          <title>Boxes</title><input aria-label=line value=one><br><textarea aria-label=area rows=6 cols=40>Dear Priya,</textarea><div contenteditable aria-label=rich role=textbox aria-multiline=true style="border:1px solid;min-height:80px">Dear <b>Priya</b>,</div>
+          H
+          ls -d /Applications/Google*Chrome*.app /Applications/Firefox.app 2>/dev/null; defaults read /Applications/Google\ Chrome.app/Contents/Info CFBundleShortVersionString
+          open -na "Google Chrome" --args --user-data-dir=/tmp/chrome --no-first-run --no-default-browser-check --disable-sync file:///tmp/page.html; sleep 6
+          /tmp/web $(pgrep -f 'Google Chrome.app/Contents/MacOS/Google Chrome --user-data-dir' | head -1); pkill -f 'Google Chrome' || true
       - name: On a window of the test itself
         if: always()
         run: set -o pipefail; go test -race -v -count=1 -timeout 120s ./mac/hands 2>&1 | grep -v '^=== RUN' | tail -80
