@@ -13,7 +13,6 @@ import (
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/act"
 	"github.com/LaplacianAI/openarity/apps/device/internal/shell"
-	"github.com/LaplacianAI/openarity/apps/device/internal/understand"
 )
 
 // work lets the team's agents work at this Mac as they are asked to. It is the app with
@@ -39,10 +38,11 @@ func (t terminal) work(ctx context.Context) error {
 	t.out = paper
 	here, _ := on.Front(ctx)
 	f := &face{t: t, quit: quit, wrote: map[int]int{}}
-	s := shell.New(shell.Options{
-		System: t.system, Hands: on, Own: func(app act.App) bool { return app == here }, Mind: understand.Window{},
+	self, _ := os.Executable()
+	s := shell.New(helped(shell.Options{
+		System: t.system, Hands: on, Own: func(app act.App) bool { return app == here },
 		Called: "Mac", Folder: folder(), Version: version(), Show: f.show,
-	})
+	}, self))
 	go f.hears(ctx, s)
 	if err := s.Run(ctx); err != nil {
 		return err

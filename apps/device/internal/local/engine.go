@@ -44,6 +44,8 @@ const (
 	readyIn = 90 * time.Second // the very first start of one takes half a minute
 	endsIn  = 3 * time.Second  // after that it is killed
 	steady  = time.Minute      // one that answered for as long did not fail to start
+
+	toldMost = 3 // times in a row that it is written down why it stopped
 )
 
 // Start keeps an engine running until ctx ends. guard is how this program is
@@ -61,6 +63,9 @@ func Start(ctx context.Context, guard, command []string, health string) *Engine 
 			}
 			if fails++; answered > steady {
 				fails = 1
+			}
+			if fails <= toldMost {
+				fmt.Fprintln(os.Stderr, "the small model:", err)
 			}
 			select {
 			case <-ctx.Done():

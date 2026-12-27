@@ -52,7 +52,8 @@ apps/device/
       rules.go     what is quick, and done with no agent: stop, mute, scroll, back; what they say to a question
       window.go    does the window go along? Rules, then the small model. testdata has the sentences it is measured on
       judge.go     Judge: a button no rule knows, as the small model sees it
-    local/       the small model: how it is asked, here or elsewhere (model.go), and its engine, kept running here (engine.go)
+    local/       the small model: how it is asked, here or elsewhere (model.go), its engine, kept running here (engine.go), and the one of this app, which it gets and runs by itself (small.go)
+    hub/         a file from Hugging Face, got once: it goes on where it stopped, and has its name only once its sum was right
     session/     a person at their computer with their agents
       session.go   Session: what they say goes out with the window, one chat out of all its streams, whom words reach, whose turn it is
       job.go       job, what one run does here: its steps in order, why they stopped, the answer to its look, the time a question has
@@ -88,7 +89,7 @@ apps/device/
       Look.swift      colours, sizes and the sign
       Keys.swift      ⌥ space, and esc twice while an agent is at work
       Drawn           every screen as a picture, with no window: for a look at it, and for the icon
-    scripts/build.sh  the app out of all this: build/Openarity.app
+    scripts/build.sh  the app out of all this, and llama.cpp's server for the small model: build/Openarity.app
   Makefile       build and code quality targets
   .golangci.yml  linters and formatters
 ```
@@ -345,7 +346,7 @@ make systems  # build the shared part for every system
 make window   # on a Mac: test the window
 make app      # on a Mac: put the app together, in mac/build
 swift run --package-path mac/app Drawn pictures   # every screen as a picture, in mac/app
-DEVICE_TEST_ENGINE="llama-server -m qev-0.8b-Q8_0.gguf --host {socket}" go test ./internal/local -run TestTheModelItself -v   # the real small model
+DEVICE_TEST_ENGINE=…/llama-server DEVICE_TEST_MODEL=…/qev-0.8b-Q8_0.gguf go test ./internal/local -run TestTheModelItself -v   # the real small model, on a Mac that does nothing else
 make mac      # test the Mac's part on a Mac; no window is seen
 make mac-screen   # and its hands on another program's window. CI does: it shows windows and clicks
 go test ./internal/act/ -run TestAWholeJob -v   # a mail answered on the pretend computer

@@ -27,6 +27,12 @@ func TestMain(m *testing.M) {
 			os.Exit(Guard(os.Args[2:], os.Stdin))
 		case "engine":
 			engine(os.Args[2], os.Args[3])
+		case "-m": // as llama.cpp's server is started (serves)
+			if _, err := os.Stat(os.Args[2]); err != nil || os.Args[3] != "--host" {
+				fmt.Println("no such model", os.Args)
+				os.Exit(3)
+			}
+			engine(os.Args[4], "ready")
 		case "app":
 			e := start(context.Background(), "ready")
 			_, err := e.Client(context.Background())

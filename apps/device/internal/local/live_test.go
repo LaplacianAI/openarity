@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"os"
-	"strings"
 	"testing"
 	"time"
 
@@ -13,15 +12,16 @@ import (
 	"github.com/LaplacianAI/openarity/apps/device/internal/understand"
 )
 
-// With a real engine and its model, how well both are told: DEVICE_TEST_ENGINE is
-// its command, with {socket} for its socket. For a new model, or a new way to ask one.
+// With a real engine and its model, how well both are told: DEVICE_TEST_ENGINE is where
+// llama.cpp's server lies, and DEVICE_TEST_MODEL the model. For a new one of either, or a
+// new way to ask.
 func TestTheModelItself(t *testing.T) {
-	command := strings.Fields(os.Getenv("DEVICE_TEST_ENGINE"))
-	if len(command) == 0 {
-		t.Skip("DEVICE_TEST_ENGINE is not set")
+	engine, model := os.Getenv("DEVICE_TEST_ENGINE"), os.Getenv("DEVICE_TEST_MODEL")
+	if engine == "" || model == "" {
+		t.Skip("DEVICE_TEST_ENGINE and DEVICE_TEST_MODEL are not set")
 	}
 	self, _ := os.Executable()
-	m := &Model{Engine: Start(t.Context(), []string{self, "guard"}, command, "/health"), Name: "small"}
+	m := &Model{Engine: Start(t.Context(), []string{self, "guard"}, serves(engine, model), "/health")}
 	began := time.Now()
 	client(t, m.Engine)
 	t.Logf("ready after %s", time.Since(began).Round(time.Millisecond))

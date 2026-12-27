@@ -1,0 +1,32 @@
+name: try-model
+on:
+  push:
+    branches: [try/device-small-model]
+permissions:
+  contents: read
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with: { go-version-file: apps/device/go.mod, cache-dependency-path: apps/device/go.sum }
+      - name: Get it, end it, go on
+        run: cd apps/device && go run ./zzfetch /tmp/models && ls -la /tmp/models && sha256sum /tmp/models/*
+  mac:
+    strategy:
+      fail-fast: false
+      matrix: { on: [macos-15, macos-26] }
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with: { go-version-file: apps/device/go.mod, cache-dependency-path: apps/device/go.sum }
+      - name: The app, with the engine as it is fetched
+        run: cd apps/device && make app 2>&1 | grep -vE '^\[|replacing' | tail; ls -la mac/build/Openarity.app/Contents/Helpers/engine; codesign --verify --strict --deep --verbose=1 mac/build/Openarity.app
+      - name: The model, and what it decides
+        run: |
+          cd apps/device && sysctl -n machdep.cpu.brand_string hw.memsize && go run ./zzfetch /tmp/models | tail -3
+          DEVICE_TEST_ENGINE=$PWD/mac/build/Openarity.app/Contents/Helpers/engine/llama-server DEVICE_TEST_MODEL=$(ls /tmp/models/*.gguf) go test ./internal/local -run TestTheModelItself -v -count=1 -timeout 15m 2>&1 | tail -30

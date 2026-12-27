@@ -924,3 +924,47 @@ func TestEndingItIsNoError(t *testing.T) {
 		}
 	}
 }
+
+// A small model comes while they do other things. It begins once this computer is linked,
+// and comes once, whatever becomes of the link.
+//
+//nolint:paralleltest // the key store is the process's
+func TestASmallModelComes(t *testing.T) {
+	type tells = func(at, of int64, waits error)
+	began, next := make(chan tells), make(chan error)
+	small := func(o *Options) {
+		o.Small = func(_ context.Context, told func(at, of int64, waits error)) error {
+			began <- told
+			return <-next
+		}
+	}
+	keyring.MockInit()
+	a := starts(t, nil, small) // linked to nobody
+	a.until("it waits to be linked", func(now Shows) bool { return now.Talk != nil })
+	select {
+	case <-began:
+		t.Error("it comes to a computer that is linked to nobody")
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	s := newTeam(t, func(*run) {})
+	a = starts(t, s, small)
+	told := <-began
+	is := func(want *Coming) func(Shows) bool {
+		return func(now Shows) bool {
+			return now.Coming == want || now.Coming != nil && want != nil && *now.Coming == *want
+		}
+	}
+	told(412_300_000, 811_846_944, nil)
+	a.until("they see how much of it is there", is(&Coming{Got: 412, Of: 811}))
+	told(412_300_000, 811_846_944, errors.New("no such host"))
+	a.until("they see that it waits", is(&Coming{Got: 412, Of: 811, Waits: true}))
+	a.does(Does{Do: DoUnlink})
+	a.until("it comes though this computer was signed out", func(now Shows) bool {
+		return now.Linked == nil && is(&Coming{Got: 412, Of: 811, Waits: true})(now)
+	})
+	told(811_846_944, 811_846_944, nil)
+	a.until("it is there", is(nil))
+	next <- errors.New("there is not\nenough room")
+	a.until("they see why it does not come", is(&Coming{Got: 811, Of: 811, Why: "there is not enough room"}))
+}
