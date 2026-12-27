@@ -45,11 +45,15 @@ jobs:
             # services, lint and full suite.
             brain:
               - 'apps/brain/**'
+              # Its tests read BRAND.md's tables.
+              - 'BRAND.md'
               - 'go.work'
               - 'go.work.sum'
               - '.github/workflows/ci.yml'
             dashboard:
               - 'apps/dashboard/**'
+              # Its tests read BRAND.md's tables.
+              - 'BRAND.md'
               - '.github/workflows/ci.yml'
             sdk:
               - 'sdk/**'

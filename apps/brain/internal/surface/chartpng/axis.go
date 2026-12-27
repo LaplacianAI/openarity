@@ -142,7 +142,7 @@ var units = []struct {
 
 // compact is v as 25K, 1.5M, 2B or 3T, digits decimals at most. What rounds
 // up to a thousand of one unit is one of the next: 999,999 is 1M, not
-// 1000K.
+// 1000K. Past T nothing is grouped: drawn refuses values that would need it.
 func compact(v float64, digits int) string {
 	u := 0
 	for u+1 < len(units) && math.Abs(v) >= math.Pow10(units[u+1].exp) {
