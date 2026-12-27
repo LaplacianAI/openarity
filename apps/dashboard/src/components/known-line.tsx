@@ -1,13 +1,13 @@
-import { type InfiniteData, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { CircleCheck, Pencil, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { deleteKnownOfMe, dropKnown, editKnown, restoreKnown } from "@/api";
-import { knownKey, peopleKey } from "@/api/channels";
+import { dropKnownLine, knownKey, peopleKey } from "@/api/channels";
 import { ApiError } from "@/api/client";
-import type { KnownLine, Page } from "@/api/types";
+import type { KnownLine } from "@/api/types";
 import { Problem, Writing } from "@/components/known-writing";
 import { Button } from "@/components/ui/button";
 import { chatName, dayOf, whoseWord } from "@/lib/people";
@@ -19,6 +19,8 @@ export const LINE_GONE = "That line has changed or gone since. This is what agen
 export function Line({
   teamId,
   line,
+  now,
+  saving,
   mine,
   canWrite,
   forgotten,
@@ -31,6 +33,10 @@ export function Line({
 }: {
   teamId: string;
   line: KnownLine;
+  /** The id it goes by now, which a save the list does not show yet has changed. */
+  now: string;
+  /** Where its saves are told of (savingKey). */
+  saving: readonly unknown[];
   mine: boolean;
   canWrite: boolean;
   /** Forgotten here, and kept in its place for as long as the sheet is open. */
@@ -54,23 +60,18 @@ export function Line({
     void qc.invalidateQueries({ queryKey: peopleKey(teamId) });
     void qc.invalidateQueries({ queryKey: knownKey(teamId) });
   };
-  // Out of what was read, at once: a page read on top of those before, as
-  // "Load more" does, would otherwise have it still listed, as brought back.
-  const drop = () =>
-    qc.setQueriesData<InfiniteData<Page<KnownLine>>>(
-      { queryKey: knownKey(teamId) },
-      (held) =>
-        held && {
-          ...held,
-          pages: held.pages.map((p) => ({ ...p, items: p.items.filter((l) => l.id !== line.id) })),
-        },
-    );
+  // Undo takes the focus of the button pressed, which is gone with the line,
+  // unless the reader has moved it elsewhere by the time the brain answers.
+  const at = useRef<HTMLDivElement>(null);
+  const [follows, setFollows] = useState(false);
   const forget = useMutation({
     mutationFn: () => (mine ? deleteKnownOfMe(teamId, line.id) : dropKnown(teamId, line.id)),
     onSuccess: () => {
+      const has = document.activeElement;
+      setFollows(!has || !at.current || at.current.contains(has) || has.contains(at.current));
       onGone();
       if (!mine) onForgotten(true);
-      drop();
+      dropKnownLine(qc, teamId, line.id);
       read();
     },
     onError: (e) => {
@@ -112,7 +113,7 @@ export function Line({
               <button
                 type="button"
                 // biome-ignore lint/a11y/noAutofocus: the button pressed is gone, and this is its way back
-                autoFocus={!elsewhere}
+                autoFocus={follows && !elsewhere}
                 // Brought back by someone else while it has the focus, the line
                 // takes it, as it does when this is pressed.
                 onFocus={() => setBack("forget")}
@@ -137,7 +138,8 @@ export function Line({
         labelHidden
         initial={line.text}
         hint="Once you save it, agents do not change it."
-        save={(text) => editKnown(teamId, line.id, text)}
+        saving={saving}
+        save={(text) => editKnown(teamId, now, text)}
         onSaved={({ id }) => {
           onSaved(id);
           read();
@@ -147,7 +149,7 @@ export function Line({
     );
   }
   return (
-    <div className="flex items-start gap-3">
+    <div ref={at} className="flex items-start gap-3">
       <div className="min-w-0 flex-1 space-y-0.5">
         <p className="text-sm break-words">{line.text}</p>
         <Source line={line} />
