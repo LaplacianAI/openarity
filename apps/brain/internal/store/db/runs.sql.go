@@ -598,9 +598,11 @@ type CreateFollowUpRunParams struct {
 // same kind of run, the same agent and budget, in the same transcript,
 // answering where it answered and through the same bot. Copied, not chosen
 // again, so the steers sent to one agent are that agent's even if its bot
-// was given to another since. It is made as the run before it finishes, in
-// that transaction, so the transcript has no other working run for
-// runs_one_writer to refuse it over.
+// was given to another since. So is the computer it may work: words said on
+// another, or with no leave for it, say so themselves, and the app does no step
+// it has no leave for. It is made as the run before it finishes, in that
+// transaction, so the transcript has no other working run for runs_one_writer
+// to refuse it over.
 func (q *Queries) CreateFollowUpRun(ctx context.Context, arg CreateFollowUpRunParams) (Run, error) {
 	row := q.db.QueryRow(ctx, createFollowUpRun, arg.ID, arg.Input, arg.After)
 	var i Run

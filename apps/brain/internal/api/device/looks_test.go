@@ -80,8 +80,9 @@ func TestWhatIsNoAnswerToALookIsRefused(t *testing.T) {
 		says string
 	}{
 		"nothing at all": {``, 204, ""},
-		// Every letter of it has to be escaped on its way, and it fits all the same.
-		"as much as there may be":  {`,"screen":"` + strings.Repeat(`\"`, 64<<10) + `","problem":"` + strings.Repeat(`\"`, 2<<10) + `",` + lines(200, strings.Repeat(`\"`, 2<<10)), 204, ""},
+		// Every letter of it takes six on its way, and it fits all the same.
+		"as much as there may be":  {`,"screen":"` + strings.Repeat(`\u003c`, 64<<10) + `","problem":"` + strings.Repeat(`\u003c`, 2<<10) + `",` + lines(200, strings.Repeat(`\u003c`, 2<<10)), 204, ""},
+		"more than anything needs": {strings.Repeat(" ", maxAnswer), 400, "invalid"},
 		"a line as long as may be": {`,` + lines(1, strings.Repeat("a", 2<<10)), 204, ""},
 		"still something else":     {`,"still":"answered"`, 400, "still"},
 		"still, with what is done": {`,"still":"working","done":["Pressed a"]`, 400, "alone"},

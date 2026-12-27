@@ -18,9 +18,11 @@ const (
 	// list. The app shows what fits, and says that there is more.
 	maxScreen = 64 << 10
 	// maxDone and maxLine are the most steps an answer may tell of, and the
-	// most each line of it may be, in bytes. With them an answer fits in a
-	// request, whatever of it has to be escaped there.
+	// most each line of it may be, in bytes.
 	maxDone, maxLine = 200, 2 << 10
+	// maxAnswer is the most an answer takes in a request, where a byte of it may
+	// be escaped as six, and what stands around it.
+	maxAnswer = 6*(maxScreen+(maxDone+1)*maxLine) + 16<<10
 )
 
 var (
@@ -55,7 +57,7 @@ func lookProblem(a lookAnswer) string {
 // connection is taken for given.
 func (h *handler) look(w http.ResponseWriter, r *http.Request, s speaker) {
 	var req lookAnswer
-	if !api.DecodeJSON(w, r, &req) {
+	if !api.DecodeJSONWithin(w, r, &req, maxAnswer) {
 		return
 	}
 	if problem := lookProblem(req); problem != "" {

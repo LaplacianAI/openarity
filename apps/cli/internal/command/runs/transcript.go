@@ -171,6 +171,7 @@ func (t *transcript) event(f frame, p payload) error {
 	case "step":
 		t.showStep()
 		t.step, t.stepShown = p.Step, false
+		t.working = t.working && !t.verbose // under --verbose the step has a line of its own
 		t.steps = max(t.steps, p.Step)
 	case "usage":
 		t.tokens += p.InputTokens + p.OutputTokens

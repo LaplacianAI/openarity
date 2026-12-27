@@ -26,13 +26,20 @@ const maxSaid = 100 << 10
 var keyPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 // say delivers what a device's person said to each agent it calls, then
-// answers with their chat from there, as it is written, until each of them
-// has finished or asks something. Said again under its key it is the same
-// message: nothing is stored or begun twice, and the answer is followed from
-// its start, which is how an app that lost its connection reads the rest.
+// answers with their chat, as it is written, until each of them has finished or
+// asks something. Said again under its key it is the same message: nothing is
+// stored or begun twice, which is how an app that lost its connection reads the
+// rest. The chat is followed from after the last event the app saw, where it
+// says which, and else from the message. An app that hears the chat on two
+// streams misses nothing between them so.
 func (h *handler) say(w http.ResponseWriter, r *http.Request, s speaker) {
 	req, ok := readSay(w, r)
 	if !ok {
+		return
+	}
+	after, err := stream.Resume(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 
@@ -68,7 +75,7 @@ func (h *handler) say(w http.ResponseWriter, r *http.Request, s speaker) {
 				Session:    gateway.Session{Ref: s.Device.UserID.String(), Kind: gateway.SessionDirect},
 				Text:       req.Text,
 			},
-			UserID: s.Device.UserID, Device: &s.Device.ID, Called: names, Computer: req.Computer.shown(),
+			UserID: s.Device.UserID, Device: &s.Device.ID, Called: names, Notice: req.Notice, Computer: req.Computer.shown(),
 		})
 		if err != nil {
 			// What an agent before this one began is stopped all the same.
@@ -99,8 +106,11 @@ func (h *handler) say(w http.ResponseWriter, r *http.Request, s speaker) {
 		return
 	}
 	open.MessageID = m.ID
+	if after == stream.Start {
+		after = seqOf(m)
+	}
 	h.follow(w, r, s, chatFrom{
-		session: m.SessionID, after: seqOf(m), opening: custom("delivered", open),
+		session: m.SessionID, after: after, opening: custom("delivered", open),
 		until: &db.StillAnsweringParams{MessageID: &m.ID},
 	})
 }
@@ -129,6 +139,8 @@ func readSay(w http.ResponseWriter, r *http.Request) (sayRequest, bool) {
 		problem = "key must be 1 to 64 letters, digits, - or _"
 	case req.Computer != nil && badScreen(&req.Computer.Screen):
 		problem = screenRule
+	case req.Notice && req.BotID == nil:
+		problem = "a notice is for one bot: bot_id must say which"
 	default:
 		return req, true
 	}
@@ -137,8 +149,9 @@ func readSay(w http.ResponseWriter, r *http.Request) (sayRequest, bool) {
 }
 
 // called is who the words are for: the bot the app names, else whoever they
-// call (gateway.SpokenTo). before is the message, where the words were said
-// already.
+// call (gateway.SpokenTo), or, where they call nobody, whom the app says they are
+// said to, or whom their person is talking with. before is the message, where the
+// words were said already.
 func (h *handler) called(w http.ResponseWriter, r *http.Request, s speaker, req sayRequest, before uuid.UUID) ([]db.ListDeviceBotsRow, bool) {
 	rows, err := h.store.ListDeviceBots(r.Context(), []uuid.UUID{s.Device.ChannelID})
 	if err != nil {
@@ -149,7 +162,13 @@ func (h *handler) called(w http.ResponseWriter, r *http.Request, s speaker, req 
 	if req.BotID != nil {
 		wanted = slices.DeleteFunc(rows, func(b db.ListDeviceBotsRow) bool { return b.Bot.ID != *req.BotID })
 	} else {
-		with, err := h.talksWith(r.Context(), s, before)
+		var said *uuid.UUID
+		for _, b := range rows {
+			if req.With != nil && b.Bot.ID == *req.With {
+				said = b.Bot.AgentID
+			}
+		}
+		with, err := h.talksWith(r.Context(), s, before, said)
 		if err != nil {
 			h.fail(w, r, "failed to read whom a person talks with on a device", err)
 			return nil, false
@@ -172,12 +191,16 @@ func (h *handler) called(w http.ResponseWriter, r *http.Request, s speaker, req 
 	return out, true
 }
 
-// talksWith is the agent a person is talking with, nil for none. Words said
-// before went to someone then, and whom they talk with by now does not matter:
-// it would hear them as something new.
-func (h *handler) talksWith(ctx context.Context, s speaker, before uuid.UUID) (*uuid.UUID, error) {
+// talksWith is the agent that words which call nobody are for, nil for none: with,
+// where the app says so, else whom their person is talking with. Words said before
+// went to someone then, and by now neither matters: it would hear them as
+// something new.
+func (h *handler) talksWith(ctx context.Context, s speaker, before uuid.UUID, with *uuid.UUID) (*uuid.UUID, error) {
 	agent, err := h.store.DeviceMessageAsked(ctx, before)
 	if errors.Is(err, pgx.ErrNoRows) { // it asked nobody, or was never said
+		if with != nil {
+			return with, nil
+		}
 		var chat db.DeviceChatRow
 		if chat, err = h.store.DeviceChat(ctx, db.DeviceChatParams{ChannelID: s.Device.ChannelID, UserID: s.Device.UserID}); err == nil {
 			agent, err = h.store.DeviceTalksWith(ctx, chat.ID)
@@ -195,7 +218,7 @@ func takenBy(b db.ListDeviceBotsRow, got gateway.Delivered) taken {
 	case got.Run != uuid.Nil:
 		out.RunID = &got.Run
 	case got.Steered != uuid.Nil:
-		out.RunID, out.Steered = &got.Steered, true
+		out.RunID, out.Steered, out.Answers = &got.Steered, true, got.Answers
 	}
 	return out
 }

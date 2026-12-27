@@ -170,7 +170,11 @@ func TestWhatCallsNobodyGoesToWhomTheyTalkWith(t *testing.T) {
 	}
 	f.had, f.with = map[uuid.UUID]uuid.UUID{m.ID: *coder.AgentID}, *helper.AgentID
 	say(`{"key":"k-1","text":"to staging"}`, "coder, who had it", coder.ID)
+	say(`{"key":"k-1","text":"to staging","with":"`+helper.ID.String()+`"}`, "coder, who had it, whoever is named now", coder.ID)
 	say(`{"key":"k-2","text":"thanks"}`, "helper", helper.ID)
+	// The app knows whose question they said it to.
+	say(`{"key":"k-6","text":"make it Saturday","with":"`+coder.ID.String()+`"}`, "coder, whose question it was", coder.ID)
+	say(`{"key":"k-7","text":"make it Saturday","with":"`+uuid.NewString()+`"}`, "helper, as that bot is gone", helper.ID)
 	f.with = uuid.Nil
 	say(`{"key":"k-3","text":"What is on today?"}`, "whoever hears the rest", helper.ID)
 	chat := f.chat
@@ -310,6 +314,78 @@ func TestTheOpeningSaysWhatEachAgentDoesWithTheWords(t *testing.T) {
 	}
 	if _, has := open.To[1]["run_id"]; has || open.To[1]["unanswered"] == nil {
 		t.Errorf("the second = %v, want no run, and why", open.To[1])
+	}
+}
+
+// Words that answer what a run asked are told as an answer: they do not interrupt
+// it.
+func TestTheOpeningSaysWhatAnswersAQuestion(t *testing.T) {
+	t.Parallel()
+
+	for _, answers := range []bool{true, false} {
+		f := chatting()
+		f.deliver = func(_ int, d *gateway.Delivered) error {
+			d.Steered, d.Answers = uuid.New(), answers
+			return nil
+		}
+		_, _, first := frames(t, f.call(t, "POST", "/device/say", `{"key":"k","text":"Dana"}`).body)
+		var open struct {
+			To []map[string]any `json:"to"`
+		}
+		if err := json.Unmarshal(first, &open); err != nil || len(open.To) != 1 {
+			t.Fatalf("%s: %v", first, err)
+		}
+		if got, said := open.To[0]["answers"]; said != answers || said && got != true {
+			t.Errorf("answers is %v (%v), want %v", got, said, answers)
+		}
+	}
+}
+
+// An app hears the chat on more than one stream. Each begins where it is in the
+// chat, before the words or after them, so that nothing falls between two. A place
+// that is none is refused before anything is said.
+func TestAnAnswerBeginsWhereItsAppIsInTheChat(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		query, kinds string
+		from         int64
+	}{
+		"before the words": {"?after=39", "delivered run_finished message run_started text_message_chunk run_finished over", 39},
+		"after them":       {"?after=42", "delivered text_message_chunk run_finished over", 42},
+		"at the end of it": {"?after=44", "delivered over", 44},
+		"nowhere yet":      {"", "delivered run_started text_message_chunk run_finished over", 41},
+	} {
+		f := chatting()
+		got := f.call(t, "POST", "/device/say"+c.query, `{"key":"k","text":"What is on today?"}`)
+		seqs, kinds, _ := frames(t, got.body)
+		if strings.Join(kinds, " ") != c.kinds || len(seqs) == 0 || seqs[0] != c.from {
+			t.Errorf("%s: %v from %v, want %q from %d", name, kinds, seqs, c.kinds, c.from)
+		}
+	}
+
+	f := chatting()
+	if got := f.call(t, "POST", "/device/say?after=soon", `{"key":"k","text":"What is on today?"}`); got.status != 400 || len(f.said) != 0 {
+		t.Errorf("a place that is none: %d, %d delivered; want 400 and nothing said", got.status, len(f.said))
+	}
+}
+
+// What the app tells an agent by itself says so to the inbox, and whom it is for: it
+// is never left to whom somebody talks with.
+func TestTheAppTellsAnAgentSomething(t *testing.T) {
+	t.Parallel()
+
+	f := chatting()
+	coder := f.bots[1].Bot
+	if got := f.call(t, "POST", "/device/say", `{"key":"k-1","text":"[From this computer] No.","notice":true,"bot_id":"`+coder.ID.String()+`"}`); got.status != 200 ||
+		len(f.said) != 1 || !f.said[0].m.Notice || *f.said[0].ch.BotID != coder.ID {
+		t.Errorf("%d %s: %+v, want a notice to coder", got.status, got.body, f.said)
+	}
+	if got := f.call(t, "POST", "/device/say", `{"key":"k-2","text":"Hello."}`); got.status != 200 || f.said[1].m.Notice {
+		t.Errorf("%d: %+v, want their own words", got.status, f.said[1])
+	}
+	if got := f.call(t, "POST", "/device/say", `{"key":"k-3","text":"[From this computer] No.","notice":true}`); got.status != 400 || !strings.Contains(got.body, "bot_id") || len(f.said) != 2 {
+		t.Errorf("for nobody in particular: %d %s, %d said", got.status, got.body, len(f.said))
 	}
 }
 
