@@ -158,7 +158,7 @@ function Detail({ teamId, s }: { teamId: string; s: Schedule }) {
     />
   );
 
-  const finding = scheduleFinding(s, may.mine, may.makerLeft);
+  const finding = scheduleFinding(s, may.mine);
   return (
     <div className="space-y-6">
       <TriggerHeader

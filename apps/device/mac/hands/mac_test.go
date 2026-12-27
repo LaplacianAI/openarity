@@ -57,27 +57,39 @@ func rows(t *testing.T, on act.Computer, app act.App) (names []string) {
 // others once they are scrolled to.
 func TestOfALongListWhatShowsIsRead(t *testing.T) {
 	// The smaller part above it scrolls as well, and is not what they mean.
-	p := program(func() []screen.Item {
-		all := []screen.Item{thing(0, screen.Document, "Note", strings.Repeat("A line.\n", 40))}
-		for i, it := range letters(3000) {
-			if i%2 == 1 {
-				it.Parent++
+	mailbox := func(n int) *pretend.Program {
+		return program(func() []screen.Item {
+			all := []screen.Item{thing(0, screen.Document, "Note", strings.Repeat("A line.\n", 40))}
+			for i, it := range letters(n) {
+				if i%2 == 1 {
+					it.Parent++
+				}
+				all = append(all, it)
 			}
-			all = append(all, it)
+			return all
+		})
+	}
+	fastest := func(on desk, app act.App) time.Duration {
+		least := time.Minute
+		for range 20 {
+			began := time.Now()
+			rows(t, on, app)
+			least = min(least, time.Since(began))
 		}
-		return all
-	})
+		return least
+	}
+	few := mailbox(12)
+	small := show(t, few)
+	one := fastest(small, few.App)
+	small.Close()
+	p := mailbox(3000)
 	on := show(t, p)
 	first := rows(t, on, p.App)
 	if len(first) < 3 || len(first) > 12 || first[0] != "letter 0" {
 		t.Fatalf("read %q, want the few that show", first)
 	}
-	began := time.Now()
-	for range 50 {
-		rows(t, on, p.App)
-	}
-	if took := time.Since(began) / 50; took > 100*time.Millisecond { // all of them would take a second
-		t.Errorf("a reading takes %s, though nearly all of it does not show", took)
+	if all := fastest(on, p.App); all > 15*one { // three times as long, and fifty when each is asked for
+		t.Errorf("a reading takes %s, and %s of a short list", all, one)
 	}
 	for _, up := range []bool{false, true} {
 		if err := on.Scroll(t.Context(), p.App, up); err != nil {
@@ -282,14 +294,14 @@ func TestAllInstalledAppsAreFound(t *testing.T) {
 	apps, more := t.TempDir(), t.TempDir()
 	for _, p := range []string{
 		filepath.Join(apps, "Blender.app"), filepath.Join(apps, "Adobe Photoshop 2026", "Adobe Photoshop 2026.app"), filepath.Join(apps, "Notes.txt"), filepath.Join(apps, "Unity Hub.app"),
-		filepath.Join(more, "Mail.app"), filepath.Join(more, "Unity", "Hub", "Editor", "6000.1", "Unity.app"), filepath.Join(more, "Blender.app"), filepath.Join(more, "Photoshop.app"),
+		filepath.Join(more, "Mail.app"), filepath.Join(more, "Unity", "Hub", "Editor", "6000.1", "Unity.app"), filepath.Join(more, "Blender.app"), filepath.Join(more, "Photoshop.app"), filepath.Join(more, "Adobe Photoshop 2099.app"),
 		filepath.Join(more, "own", "Blender.app"),
 	} {
 		if err := os.MkdirAll(p, 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
-	defer hands.Places([]string{apps, filepath.Join(more, "own"), filepath.Join(more, "Mail.app")}, []string{filepath.Join(more, "Unity", "Hub", "Editor", "6000.1", "Unity.app"), filepath.Join(more, "Blender.app"), filepath.Join(more, "Photoshop.app")})()
+	defer hands.Places([]string{apps, filepath.Join(more, "own"), filepath.Join(more, "Mail.app")}, []string{filepath.Join(more, "Unity", "Hub", "Editor", "6000.1", "Unity.app"), filepath.Join(more, "Blender.app"), filepath.Join(more, "Photoshop.app"), filepath.Join(more, "Adobe Photoshop 2099.app")})()
 	h := hands.New()
 	if got, err := h.Apps(t.Context()); err != nil || !slices.Equal(got, []string{"Blender", "Unity Hub", "Adobe Photoshop 2026", "Mail", "Unity"}) {
 		t.Errorf("%q (%v)", got, err) // the Photoshop that lies somewhere is not the one they mean

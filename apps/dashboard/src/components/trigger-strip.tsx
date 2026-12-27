@@ -113,7 +113,8 @@ export function TriggerStrip({ teamId, session }: { teamId: string; session: Ses
   const paused = x.status === "paused";
   // Pausing is for anyone who may write it; running is its maker's, as the run is theirs.
   // With no agent neither starts it: its own page, a link away, is where one is chosen.
-  const canToggle = may.write && (x.status === "active" || (paused && Boolean(x.agent_id)));
+  const canToggle =
+    (may.write && x.status === "active") || (may.resume && paused && Boolean(x.agent_id));
   const canRun =
     may.drive &&
     Boolean(x.agent_id) &&
