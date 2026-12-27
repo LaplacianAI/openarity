@@ -97,6 +97,7 @@ static void did(int what, Thing *t, NSString *text) {
 		f.delegate = self;
 		f.target = self;
 		f.action = @selector(entered:);
+		[f.cell setSendsActionOnEndEditing:NO]; // only a press of Return is one
 		return f;
 	}
 	if ([k isEqual:@"document"]) {

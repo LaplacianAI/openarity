@@ -326,13 +326,17 @@ int ax_wake(int pid, int on) {
 	return e;
 }
 
+// took is what an app's answer is worth to something it offers to do. That the thing
+// has gone, or that we may not, is that nothing was done. Whatever else it says may be
+// said of what was done: a plain button of macOS says that it failed, each time it is
+// pressed, and one that brings up a box says nothing until that is answered. What came
+// of it shows in the window.
+static int took(int e) { return e == kAXErrorInvalidUIElement || e == kAXErrorAPIDisabled ? e : kAXErrorSuccess; }
+
 // act has a thing do what it offers to. Only what does not offer it is given
-// kAXErrorActionUnsupported, for that alone may be tried in another way: an app may
-// say so of what it did, and it would be done twice.
+// kAXErrorActionUnsupported, for that alone may be tried in another way.
 static int act(AXUIElementRef el, CFStringRef action) {
-	if (!offers(el, action)) return kAXErrorActionUnsupported;
-	int e = AXUIElementPerformAction(el, action);
-	return e == kAXErrorActionUnsupported || e == kAXErrorAttributeUnsupported ? kAXErrorSuccess : e;
+	return offers(el, action) ? took(AXUIElementPerformAction(el, action)) : kAXErrorActionUnsupported;
 }
 
 int ax_press(AXUIElementRef el) { return act(el, kAXPressAction); }
@@ -341,13 +345,15 @@ int ax_confirm(AXUIElementRef field) { return act(field, kAXConfirmAction); }
 
 // ax_pick picks a row by itself, or through the list it is in.
 int ax_pick(AXUIElementRef row) {
-	if (settable(row, kAXSelectedAttribute)) return AXUIElementSetAttributeValue(row, kAXSelectedAttribute, kCFBooleanTrue);
+	if (settable(row, kAXSelectedAttribute)) return took(AXUIElementSetAttributeValue(row, kAXSelectedAttribute, kCFBooleanTrue));
 	CFTypeRef list = ask(row, kAXParentAttribute);
-	if (!list) return kAXErrorAttributeUnsupported;
-	CFArrayRef one = CFArrayCreate(NULL, (const void *[]){row}, 1, &kCFTypeArrayCallBacks);
-	int e = AXUIElementSetAttributeValue((AXUIElementRef)list, kAXSelectedRowsAttribute, one);
-	CFRelease(one);
-	CFRelease(list);
+	int e = kAXErrorAttributeUnsupported;
+	if (list && settable((AXUIElementRef)list, kAXSelectedRowsAttribute)) {
+		CFArrayRef one = CFArrayCreate(NULL, (const void *[]){row}, 1, &kCFTypeArrayCallBacks);
+		e = took(AXUIElementSetAttributeValue((AXUIElementRef)list, kAXSelectedRowsAttribute, one));
+		CFRelease(one);
+	}
+	if (list) CFRelease(list);
 	return e;
 }
 
@@ -366,11 +372,12 @@ int ax_open(AXUIElementRef el) { return openIn(el, 0); }
 // ax_cursor puts the cursor in a field, and says whether it is there now: what is
 // typed goes where the app has it, whatever the field says.
 int ax_cursor(int pid, AXUIElementRef field) {
-	int e = AXUIElementSetAttributeValue(field, kAXFocusedAttribute, kCFBooleanTrue);
+	if (!settable(field, kAXFocusedAttribute)) return kAXErrorAttributeUnsupported;
+	int e = took(AXUIElementSetAttributeValue(field, kAXFocusedAttribute, kCFBooleanTrue));
 	if (e) return e;
 	AXUIElementRef app = AXUIElementCreateApplication(pid);
 	CFTypeRef now = ask(app, kAXFocusedUIElementAttribute), own = now ? NULL : ask(field, kAXFocusedAttribute);
-	e = (now ? CFEqual(now, field) : isYes(own, 0)) ? 0 : kAXErrorFailure;
+	e = (now ? CFEqual(now, field) : isYes(own, 0)) ? 0 : kAXErrorAttributeUnsupported;
 	if (now) CFRelease(now);
 	if (own) CFRelease(own);
 	CFRelease(app);
@@ -378,9 +385,10 @@ int ax_cursor(int pid, AXUIElementRef field) {
 }
 
 static int set(AXUIElementRef el, CFStringRef what, const char *s) {
+	if (!settable(el, what)) return kAXErrorAttributeUnsupported;
 	CFStringRef t = CFStringCreateWithCString(NULL, s, kCFStringEncodingUTF8);
-	if (!t) return kAXErrorIllegalArgument;
-	int e = AXUIElementSetAttributeValue(el, what, t);
+	if (!t) return kAXErrorAttributeUnsupported;
+	int e = took(AXUIElementSetAttributeValue(el, what, t));
 	CFRelease(t);
 	return e;
 }
@@ -397,12 +405,23 @@ long ax_length(AXUIElementRef field) {
 	return n;
 }
 
+// ax_mark marks a part of a field, and says so only once the field does: what comes
+// next replaces what is marked, or stands where the cursor is. A web page takes a
+// moment.
 int ax_mark(AXUIElementRef field, long from, long count) {
-	CFRange r = {from, count};
+	if (!settable(field, kAXSelectedTextRangeAttribute)) return kAXErrorAttributeUnsupported;
+	CFRange r = {from, count}, now = {-1, -1};
 	AXValueRef v = AXValueCreate(kAXValueTypeCFRange, &r);
-	int e = AXUIElementSetAttributeValue(field, kAXSelectedTextRangeAttribute, v);
+	int e = took(AXUIElementSetAttributeValue(field, kAXSelectedTextRangeAttribute, v));
 	CFRelease(v);
-	return e;
+	for (int i = 0; !e && i < 25; i++) {
+		CFTypeRef is = ask(field, kAXSelectedTextRangeAttribute);
+		if (is && CFGetTypeID(is) == AXValueGetTypeID()) AXValueGetValue(is, kAXValueTypeCFRange, &now);
+		if (is) CFRelease(is);
+		if (now.location == from && now.length == count) return kAXErrorSuccess;
+		usleep(4000);
+	}
+	return e ? e : kAXErrorAttributeUnsupported;
 }
 
 static CGSize size(AXUIElementRef el) {

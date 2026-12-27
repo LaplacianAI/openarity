@@ -24,13 +24,14 @@ import (
 
 // arrivesIn is how long a field may take to hold what was put in it. A web page
 // tells of it a moment later.
-const arrivesIn = 250 * time.Millisecond
+const arrivesIn = 400 * time.Millisecond
 
 var errSecret = errors.New("that is a password box")
 
 // Write has the text in the field as if it had been typed there, but all at once:
-// the end that is to go is marked and replaced. What takes no such thing is given
-// all it is to hold, and if that is refused too, or does not show, it is typed.
+// the end that is to go is marked and replaced. What does not offer that is given all
+// it is to hold, and else it is typed. The next way is taken only where the field
+// still holds what it did, or it would have the text twice.
 func (h *Hands) Write(ctx context.Context, app act.App, field screen.Item, keep int, s string) error {
 	if field.Kind == screen.Password {
 		return errSecret
@@ -55,12 +56,11 @@ func (h *Hands) Write(ctx context.Context, app act.App, field screen.Item, keep 
 		func(el C.AXUIElementRef) error { return replace(app, el, from, count, s) },
 		func(el C.AXUIElementRef) error { return put(el, from, s) },
 	} {
-		err := work(ctx, field, way)
-		if errors.Is(err, errStuck) || errors.Is(err, context.Canceled) {
-			return err // it may have it all the same, and would have it twice
-		}
-		if err != nil {
+		switch err := work(ctx, field, way); {
+		case errors.Is(err, errCannot):
 			continue
+		case err != nil:
+			return err
 		}
 		if there, err := h.arrives(ctx, field, was); there || err != nil {
 			return err

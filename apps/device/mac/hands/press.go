@@ -89,14 +89,9 @@ func (h *Hands) Open(ctx context.Context, app act.App, it screen.Item) error {
 	return work(ctx, it, func(el C.AXUIElementRef) error { return orClick(app, it, why(C.ax_open(el)), 2) })
 }
 
-// orClick clicks with the mouse on what takes nothing by its name. An app that did
-// not answer in time took it all the same, and is busy with what came of it: a box
-// it shows, or a file it opens. What came of it shows in its window.
+// orClick clicks with the mouse on what offers nothing by its name.
 func orClick(app act.App, it screen.Item, err error, times int) error {
-	switch {
-	case errors.Is(err, errStuck):
-		return nil
-	case !errors.Is(err, errCannot):
+	if !errors.Is(err, errCannot) {
 		return err
 	}
 	now, ok := again(it) // it may have moved

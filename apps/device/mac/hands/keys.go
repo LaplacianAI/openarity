@@ -74,10 +74,7 @@ func (h *Hands) KeysIn(ctx context.Context, app act.App, k steps.Keys, field scr
 			return act.ErrChanged
 		}
 		if k == (steps.Keys{Key: "return"}) && field.Kind != screen.Document {
-			switch err := why(C.ax_confirm(el)); {
-			case errors.Is(err, errStuck):
-				return nil // it took it, and is busy with what came of it
-			case !errors.Is(err, errCannot):
+			if err := why(C.ax_confirm(el)); !errors.Is(err, errCannot) {
 				return err
 			}
 		}
