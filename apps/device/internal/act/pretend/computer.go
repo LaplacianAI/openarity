@@ -1,0 +1,292 @@
+// Package pretend is a computer that is not there. Its apps are drawn from
+// what they hold, and change as real ones do when they are worked: a moment
+// later. What thinks is tried on it whole, on any system, with nothing to
+// break and nobody's mail to send. Only tests import it.
+package pretend
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/LaplacianAI/openarity/apps/device/internal/act"
+	"github.com/LaplacianAI/openarity/apps/device/internal/screen"
+	"github.com/LaplacianAI/openarity/apps/device/internal/steps"
+	"github.com/LaplacianAI/openarity/apps/device/internal/words"
+)
+
+// Program is an app: what its window shows, and what comes of working it. One
+// that does not say what comes of something changes nothing.
+type Program struct {
+	act.App
+	// Takes is how long it is until the window shows what was done.
+	Takes time.Duration
+	// Draw is the window as it is now; nil is none.
+	Draw  func() []screen.Item
+	Menus screen.Menus
+
+	Press  func(it screen.Item)
+	Open   func(it screen.Item)
+	Write  func(field screen.Item, text string)
+	Return func(field screen.Item, k steps.Keys) // Return in a field, alone or with others held down
+	Keys   func(k steps.Keys)
+	Scroll func(up bool)
+	Go     func(address string)
+	Page   func() act.Page
+}
+
+// Computer is a computer with some programs, the first of them in front.
+type Computer struct {
+	mu       sync.Mutex
+	programs []*Program
+	front    *Program
+	did      []string
+	read     map[string]int
+}
+
+var _ act.Computer = (*Computer)(nil)
+
+// New is a computer with these programs. Each gets a process id of its own.
+func New(programs ...*Program) *Computer {
+	for i, p := range programs {
+		p.PID = i + 1
+	}
+	return &Computer{programs: programs, front: programs[0], read: map[string]int{}}
+}
+
+// Switch puts a program in front, as the person does.
+func (c *Computer) Switch(p *Program) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.front = p
+}
+
+// Change is something that happens by itself, or that the person does by hand.
+func (c *Computer) Change(f func()) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	f()
+}
+
+// Did is every key and press there was, in order.
+func (c *Computer) Did() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]string(nil), c.did...)
+}
+
+// Reads is how often a program's window was read.
+func (c *Computer) Reads(name string) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.read[name]
+}
+
+// work notes something done to a program and lets it come about in its time.
+func (c *Computer) work(ctx context.Context, app act.App, what string, f func(*Program)) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	p, err := c.program(ctx, app)
+	if err != nil {
+		return err
+	}
+	c.did = append(c.did, app.Name+": "+what)
+	if p.Takes == 0 {
+		f(p)
+		return nil
+	}
+	time.AfterFunc(p.Takes, func() { c.Change(func() { f(p) }) })
+	return nil
+}
+
+func (c *Computer) program(ctx context.Context, app act.App) (*Program, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	for _, p := range c.programs {
+		if p.App == app {
+			return p, nil
+		}
+	}
+	return nil, fmt.Errorf("no app %+v", app)
+}
+
+func (c *Computer) Front(ctx context.Context) (act.App, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.front.App, ctx.Err()
+}
+
+func (c *Computer) Read(ctx context.Context, app act.App) (screen.View, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	p, err := c.program(ctx, app)
+	if err != nil {
+		return nil, err
+	}
+	c.read[app.Name]++
+	return p.view()
+}
+
+func (p *Program) view() (screen.View, error) {
+	if p.Draw == nil {
+		return nil, act.ErrNoWindow
+	}
+	items := p.Draw()
+	if len(items) == 0 {
+		return nil, act.ErrNoWindow
+	}
+	return screen.New(items), nil
+}
+
+func (c *Computer) Menus(ctx context.Context, app act.App) (screen.Menus, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	p, err := c.program(ctx, app)
+	if err != nil {
+		return nil, err
+	}
+	return p.Menus, nil
+}
+
+func (c *Computer) Page(ctx context.Context, app act.App, _ screen.Item) (act.Page, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	p, err := c.program(ctx, app)
+	if err != nil || p.Page == nil {
+		return act.Page{}, errors.Join(err, errors.New("no page"))
+	}
+	return p.Page(), nil
+}
+
+func (c *Computer) Press(ctx context.Context, app act.App, it screen.Item) error {
+	return c.work(ctx, app, fmt.Sprintf("press %q", it.Label()), func(p *Program) {
+		if p.Press != nil {
+			p.Press(it)
+		}
+	})
+}
+
+// PressHolding compares what the boxes hold this moment, as real hands do.
+func (c *Computer) PressHolding(ctx context.Context, app act.App, it screen.Item, boxes []screen.Item) error {
+	if err := c.holding(ctx, app, boxes); err != nil {
+		return err
+	}
+	return c.Press(ctx, app, it)
+}
+
+func (c *Computer) holding(ctx context.Context, app act.App, boxes []screen.Item) error {
+	v, err := c.Read(ctx, app)
+	if err != nil {
+		return err
+	}
+	for _, box := range boxes {
+		at := v.Place(box)
+		if at < 0 || !words.Same(v[at].Lines, box.Lines) || !words.Same(v[at].Value, box.Value) || v[at].State != box.State {
+			return act.ErrChanged
+		}
+	}
+	return nil
+}
+
+func (c *Computer) Open(ctx context.Context, app act.App, it screen.Item) error {
+	return c.work(ctx, app, fmt.Sprintf("open %q", it.Label()), func(p *Program) {
+		if p.Open != nil {
+			p.Open(it)
+		}
+	})
+}
+
+func (c *Computer) Write(ctx context.Context, app act.App, field screen.Item, keep int, text string) error {
+	return c.work(ctx, app, fmt.Sprintf("write %q in %q after %d", text, field.Label(), keep), func(p *Program) {
+		if p.Write != nil {
+			p.Write(field, string([]rune(field.Lines)[:keep])+text)
+		}
+	})
+}
+
+func (c *Computer) KeysIn(ctx context.Context, app act.App, k steps.Keys, field screen.Item, boxes []screen.Item) error {
+	if err := c.holding(ctx, app, boxes); err != nil {
+		return err
+	}
+	return c.work(ctx, app, fmt.Sprintf("%s in %q", k, field.Label()), func(p *Program) {
+		if p.Return != nil {
+			p.Return(field, k)
+		}
+	})
+}
+
+func (c *Computer) Keys(ctx context.Context, app act.App, k steps.Keys) error {
+	return c.work(ctx, app, "keys "+k.String(), func(p *Program) {
+		if p.Keys != nil {
+			p.Keys(k)
+		}
+	})
+}
+
+// Shortcut is the command whose Hint is the keys.
+func (c *Computer) Shortcut(ctx context.Context, app act.App, k steps.Keys) (screen.Item, bool) {
+	m, err := c.Menus(ctx, app)
+	if err != nil {
+		return screen.Item{}, false
+	}
+	for _, it := range m {
+		if it.Hint == k.String() {
+			return it, true
+		}
+	}
+	return screen.Item{}, false
+}
+
+func (c *Computer) Scroll(ctx context.Context, app act.App, up bool) error {
+	return c.work(ctx, app, fmt.Sprintf("scroll up %v", up), func(p *Program) {
+		if p.Scroll != nil {
+			p.Scroll(up)
+		}
+	})
+}
+
+func (c *Computer) Installed(name string) (string, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, p := range c.programs {
+		if name != "" && strings.EqualFold(p.Name, name) {
+			return p.Name, true
+		}
+	}
+	return "", false
+}
+
+func (c *Computer) Launch(ctx context.Context, name string) error {
+	return c.toFront(ctx, "launch "+name, func(p *Program) bool { return p.Name == name }, func(*Program) {})
+}
+
+// Browse opens an address in app when that is a browser, else in the first.
+func (c *Computer) Browse(ctx context.Context, address string, app act.App) error {
+	return c.toFront(ctx, "browse "+address, func(p *Program) bool {
+		return p.App == app && app.Kind == act.Browser || app.Kind != act.Browser && p.Kind == act.Browser
+	}, func(p *Program) {
+		if p.Go != nil {
+			p.Go(address)
+		}
+	})
+}
+
+func (c *Computer) toFront(ctx context.Context, what string, is func(*Program) bool, f func(*Program)) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	for _, p := range c.programs {
+		if is(p) {
+			c.did = append(c.did, what)
+			time.AfterFunc(p.Takes, func() { c.Change(func() { c.front = p; f(p) }) })
+			return nil
+		}
+	}
+	return errors.New("there is no such app")
+}
