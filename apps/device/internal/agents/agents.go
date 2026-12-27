@@ -70,6 +70,9 @@ func Server(address string) (string, error) {
 		}
 	}
 	u, err := url.Parse(address)
+	if err == nil && strings.HasPrefix(u.Path+"/", "/ui/") { // any page of the dashboard, as it stands in their browser
+		u.Path, u.RawQuery, u.Fragment = "", "", ""
+	}
 	switch {
 	case err != nil || u.Hostname() == "" || u.User != nil || strings.Trim(u.Path, "/") != "" || u.RawQuery != "" || u.Fragment != "":
 		return "", fmt.Errorf("%q is no address of a server alone, such as openarity.example.com", address)
