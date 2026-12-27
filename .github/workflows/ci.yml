@@ -653,6 +653,48 @@ jobs:
       - name: Known vulnerabilities
         run: make vuln
 
+  # What only a Mac has, on a Mac. The app's hands are tried on a window of the
+  # test itself, and on one of another program, as all are that they work. That
+  # takes the leave to use Accessibility, which GitHub's Macs give to what a job
+  # starts.
+  device-mac:
+    needs: changes
+    if: needs.changes.outputs.device == 'true'
+    runs-on: macos-15
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: apps/device
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: apps/device/go.mod
+          cache-dependency-path: apps/device/go.sum
+
+      - name: Install tools
+        run: |
+          make tools
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: Vet
+        run: make vet
+
+      - name: Lint
+        run: make lint
+
+      - name: Test
+        run: make mac
+
+      - name: The hands on another program's window
+        run: make mac-screen
+
+      # What only a Mac builds is not in the other job's.
+      - name: Known vulnerabilities
+        run: make vuln
+
   # Both room images, built as publish-image.yml builds them but not pushed:
   # the standard image's last step is its smoke test, which runs each vendored
   # skill's scripts and opens Chromium, so a library missing on amd64 fails

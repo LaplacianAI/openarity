@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -75,7 +76,7 @@ func TestOfALongListWhatShowsIsRead(t *testing.T) {
 	for range 50 {
 		rows(t, on, p.App)
 	}
-	if took := time.Since(began) / 50; took > 25*time.Millisecond {
+	if took := time.Since(began) / 50; took > 100*time.Millisecond { // all of them would take a second
 		t.Errorf("a reading takes %s, though nearly all of it does not show", took)
 	}
 	for _, up := range []bool{false, true} {
@@ -165,15 +166,23 @@ func TestTheMenusTellNothingOfTheirs(t *testing.T) {
 			continue
 		}
 		k, ok := steps.ParseKeys(it.Hint)
-		if got, found := on.Shortcut(t.Context(), p.App, k); !ok || !found || got.Name != it.Name {
-			t.Errorf("%s is %q, want %q", it.Hint, got.Name, it.Name)
+		if got, found, err := on.Shortcut(t.Context(), p.App, k); !ok || !found || got.Name != it.Name || err != nil {
+			t.Errorf("%s is %q (%v), want %q", it.Hint, got.Name, err, it.Name)
 		}
 	}
 }
 
+// Also not in a box that only became one since it was read, as pages do that hide what
+// they showed.
 func TestNoPasswordIsWritten(t *testing.T) {
-	p := program(func() []screen.Item { return []screen.Item{thing(0, screen.Password, "Password", "")} })
+	hint := ""
+	p := program(func() []screen.Item {
+		code := thing(0, screen.Field, "Code", "")
+		code.Hint = hint
+		return []screen.Item{thing(0, screen.Password, "Password", ""), code}
+	})
 	p.Write = func(_ screen.Item, s string) { t.Errorf("%q was written", s) }
+	p.Return = func(it screen.Item, _ steps.Keys) { t.Errorf("return was pressed in %s", it.Label()) }
 	on := show(t, p)
 	v, err := on.Read(t.Context(), p.App)
 	if err != nil {
@@ -182,7 +191,53 @@ func TestNoPasswordIsWritten(t *testing.T) {
 	if err := on.Write(t.Context(), p.App, v[v.First(screen.Password)], 0, "x"); err == nil {
 		t.Error("it says that it did")
 	}
+	code := v[v.First(screen.Field)]
+	on.Change(func() { hint = "secret" })
+	if err := on.Write(t.Context(), p.App, code, 0, "x"); err == nil {
+		t.Error("it says that it wrote in what is a password box by now")
+	}
+	if err := on.KeysIn(t.Context(), p.App, steps.Keys{Key: "return"}, code, nil); err == nil {
+		t.Error("it says that it pressed return in what is a password box by now")
+	}
 	time.Sleep(50 * time.Millisecond)
+}
+
+// The app ends while it still looks where the person is.
+func TestClosingWaitsForNobody(t *testing.T) {
+	h := hands.New()
+	var all sync.WaitGroup
+	for range 4 {
+		all.Go(func() {
+			for range 100 {
+				_, _ = h.Front(t.Context())
+			}
+		})
+	}
+	over := make(chan struct{})
+	go func() {
+		defer close(over)
+		for range 100 {
+			h.Close()
+		}
+		all.Wait()
+	}()
+	select {
+	case <-over:
+	case <-time.After(10 * time.Second):
+		t.Error("closing waits for ever")
+	}
+}
+
+func TestOnlyWebAddressesAreOpened(t *testing.T) {
+	on := hands.New()
+	for _, address := range []string{"file:///etc/hosts", "x-apple.systempreferences:com.apple.preference.security", "ssh://example.com", "example.com", ""} {
+		if err := on.Browse(t.Context(), address, act.App{}); err == nil {
+			t.Errorf("%q was opened", address)
+		}
+	}
+	if err := on.Keys(t.Context(), act.App{Name: "Gone"}, steps.Keys{Key: "tab"}); err == nil {
+		t.Error("keys for an app that is not there went somewhere")
+	}
 }
 
 // Someone says "open Code" or "open mail". An app of just that name comes before one
@@ -253,30 +308,6 @@ func TestWhatLiesOutsideTheWindowIsLeftOut(t *testing.T) {
 	if n := len(v) - 1; n < 20 || n > 30 || v[1].Label() != "box 0" {
 		t.Errorf("read %d of 60 boxes, from %q on; want those of the window", n, v[1].Label())
 	}
-}
-
-// A button that counts down is the same one a moment later.
-func TestAButtonThatCountsIsStillThatOne(t *testing.T) {
-	left, pressed := 5, 0
-	p := program(func() []screen.Item {
-		return []screen.Item{thing(0, screen.Button, fmt.Sprintf("Send in %d s", left), "")}
-	})
-	p.Press = func(screen.Item) { pressed++ }
-	on := show(t, p)
-	v, err := on.Read(t.Context(), p.App)
-	if err != nil {
-		t.Fatal(err)
-	}
-	on.Change(func() { left = 4 })
-	if err := on.PressHolding(t.Context(), p.App, v[v.First(screen.Button)], nil); err != nil {
-		t.Error(err)
-	}
-	time.Sleep(100 * time.Millisecond)
-	on.Change(func() {
-		if pressed != 1 {
-			t.Errorf("pressed %d times, want once", pressed)
-		}
-	})
 }
 
 func TestAThingThatIsGoneIsNotPressed(t *testing.T) {

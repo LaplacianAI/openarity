@@ -50,9 +50,9 @@ type Computer interface {
 	// there. A row it only picks, and never clicks: what some lists do at a
 	// click is asked about when it is opened.
 	Press(ctx context.Context, app App, it screen.Item) error
-	// PressHolding presses it only while each of these is there as it was read:
-	// a box with what it held, spaces aside, a checkbox on or off. It looks at the
-	// last moment, and gives ErrChanged where one is not.
+	// PressHolding presses it only while it is still the same thing (SameThing), in the
+	// same entry where it stands in a list, and each of these is there as it was read
+	// (AsRead). It looks at the last moment, and gives ErrChanged where one is not.
 	PressHolding(ctx context.Context, app App, it screen.Item, boxes []screen.Item) error
 	// Open does what a double click on the item does.
 	Open(ctx context.Context, app App, it screen.Item) error
@@ -63,8 +63,9 @@ type Computer interface {
 	// KeysIn presses keys in a field, by the same rule.
 	KeysIn(ctx context.Context, app App, k steps.Keys, field screen.Item, boxes []screen.Item) error
 	Keys(ctx context.Context, app App, k steps.Keys) error
-	// Shortcut is the command of the app's menus that keys stand for.
-	Shortcut(ctx context.Context, app App, k steps.Keys) (screen.Item, bool)
+	// Shortcut is the command of the app's menus that keys stand for, if there is one.
+	// With an error nobody knows, as not all of the menus could be read.
+	Shortcut(ctx context.Context, app App, k steps.Keys) (command screen.Item, is bool, err error)
 	Scroll(ctx context.Context, app App, up bool) error
 	// Back goes back to what the app showed before, as its own way to do that does.
 	Back(ctx context.Context, app App) error
@@ -78,10 +79,25 @@ type Computer interface {
 	Browse(ctx context.Context, address string, app App) error
 }
 
-// AsRead is whether a box is as it was read: its text, spaces aside, and whether it
-// is ticked. All hands go by it (Computer.PressHolding).
+// SameThing is whether something still goes by what it was called. A row and a box in
+// front are called after what is in them, and a command's Hint is its keys. All hands go
+// by it before they press (Computer.PressHolding).
+func SameThing(was, now screen.Item) bool {
+	switch {
+	case was.Kind != now.Kind:
+		return false
+	case was.Kind == screen.Row || was.Kind == screen.Dialog:
+		return true
+	case was.Kind == screen.Command:
+		return screen.SameName(was.Name, now.Name)
+	}
+	return screen.SameName(was.Name, now.Name) && screen.SameName(was.Hint, now.Hint)
+}
+
+// AsRead is whether a box is as it was read: the same one, with the same text, spaces
+// aside, and ticked or not as it was. All hands go by it (Computer.PressHolding).
 func AsRead(was, now screen.Item) bool {
-	return words.Same(was.Lines, now.Lines) && words.Same(was.Value, now.Value) && was.State == now.State
+	return SameThing(was, now) && words.Same(was.Lines, now.Lines) && words.Same(was.Value, now.Value) && was.State == now.State
 }
 
 // Page is a web page, as its browser tells of it.

@@ -1,7 +1,7 @@
 """Break each guard of the Mac's hands once, and see a test fail. Those that take another program are marked and left to GitHub's Mac."""
 import sys,os
 S=''
-C='mac/hands/ax.c'; H='mac/hands/hands.go'; R='mac/hands/read.go'; P='mac/hands/press.go'; W='mac/hands/write.go'; K='mac/hands/keys.go'; A='mac/hands/apps.go'
+C='mac/hands/ax.c'; H='mac/hands/hands.go'; R='mac/hands/read.go'; P='mac/hands/press.go'; W='mac/hands/write.go'; K='mac/hands/keys.go'; A='mac/hands/apps.go'; CO='internal/act/computer.go'; ID='internal/screen/identity.go'; PR='internal/act/press.go'
 M=[
  # reading
  ('what a password box holds is asked',C,'	else if (!same(it->subrole, "AXSecureTextField")) {','	else {'),
@@ -12,7 +12,7 @@ M=[
  ('the box in front is the window',C,'		int box = CFEqual(role, kAXSheetRole);','		int box = 0;'),
  ('a box has no name',R,'					items[p].Name = t.Value\n','					_ = t.Value\n'),
  ('a box is named after its last words',R,'	for i := len(items) - 1; i > 0; i-- {','	for i := 1; i < len(items); i++ {'),
- ('who gets it is not told',C,'		if (is(it->role, boxes)) it->value = spelled(say[VALUE], say[KIDS]);\n',''),
+ ('who gets it is not told',C,'		if (is(it->role, oneLine)) it->value = spelled(say[VALUE], say[KIDS]);\n',''),
  ('names run together',C,'CFStringAppend(s, CFSTR(", "));','CFStringAppend(s, CFSTR(" "));'),
  ('nothing has the cursor',C,'	it->focused = all->cursor && CFEqual(all->cursor, el);','	it->focused = 0;'),
  ('a tick is not told',C,'	if (is(it->role, ticks)) it->on = number(say[VALUE], -1);','	if (is(it->role, ticks)) it->on = -1;'),
@@ -33,10 +33,16 @@ M=[
  ('shift is option',K,'{1: steps.Shift, 2: steps.Option, 4: steps.Control}','{1: steps.Option, 2: steps.Shift, 4: steps.Control}'),
  ('signs have no name',K,'	if name, ok := signs[k.Key]; ok {\n		k.Key = name\n	}\n',''),
  # pressing
- ('a yes counts for whatever is there',P,'		if !holding(boxes) {\n			return act.ErrChanged\n		}\n',''),
- ('another button is pressed',P,'!ok || !now.Enabled || !samelyCalled(it, now)','!ok || !now.Enabled'),
- ('a grey button is pressed',P,'!ok || !now.Enabled || !samelyCalled(it, now)','!ok || !samelyCalled(it, now)'),
- ('numbers make it another',P,'			if unicode.IsDigit(r) {\n','			if unicode.IsDigit(r) && false {\n'),
+ ('a yes counts for whatever is there',P,'!now.Enabled || !holding(boxes) {','!now.Enabled {'),
+ ('another button is pressed',P,'	if now, ok = again(was); !ok || !act.SameThing(was, now) {','	if now, ok = again(was); !ok {'),
+ ('a grey button is pressed',P,'!ok || !now.Enabled || !holding(boxes)','!ok || !holding(boxes)'),
+ ('a row used again is the same',P,'row >= 0 && i < len(all) && int','false && i < len(all) && int'),
+ ('any number is the same',ID,'	return untimed(oneLine(Seen(was))) == untimed(oneLine(Seen(now)))','	bare := func(s string) string { return strings.Map(func(r rune) rune { if unicode.IsDigit(r) { return -1 }; return r }, untimed(oneLine(Seen(s)))) }\n	return bare(was) == bare(now)'),
+ ('what counts down is another',ID,'	return untimed(oneLine(Seen(was))) == untimed(oneLine(Seen(now)))','	return oneLine(Seen(was)) == oneLine(Seen(now))'),
+ ('who gets it may be another',CO,'	return SameThing(was, now) && words.Same(was.Lines','	return words.Same(was.Lines'),
+ ('a command goes by its keys',CO,'	case was.Kind == screen.Command:\n		return screen.SameName(was.Name, now.Name)\n',''),
+ ('keys nobody can tell are pressed',PR,'	case err != nil && !k.Moves():','	case err != nil && false:'),
+ ('no key is pressed where the menus are slow',PR,'	case err != nil && !k.Moves():','	case err != nil:'),
  ('a field is pressed',P,'	case it.Kind.TakesText():\n		return why(C.ax_cursor(C.int(app.PID), el))\n',''),
  ('a row is pressed',P,'	case it.Kind == screen.Row:\n		return why(C.ax_pick(el))\n',''),
  ('an answer to a press counts',C,'	AXUIElementPerformAction(el, action);\n	AXUIElementSetMessagingTimeout(el, 0); // as for all others\n	return kAXErrorSuccess;','	e = AXUIElementPerformAction(el, action);\n	AXUIElementSetMessagingTimeout(el, 0); // as for all others\n	return e;'),
@@ -47,6 +53,7 @@ M=[
  ('up is down',C,'(up ? -0.85 : 0.85)','(up ? 0.85 : -0.85)'),
  ('any part is scrolled',P,'&& size > most {','&& most == 0 {'),
  # writing
+ ('what became a password box is written',W,'		case now.Kind == screen.Password: // since it was read\n			return errSecret\n',''),
  ('a password is written',W,'	if field.Kind == screen.Password {\n		return errSecret\n	}\n',''),
  ('it is all replaced',W,'	from, count = units(was, keep), length(was)','	from, count = 0, length(was)'),
  ('a sign is one',W,'		n += utf16.RuneLen(r)\n','		n++\n		_ = utf16.RuneLen(r)\n'),
@@ -57,9 +64,11 @@ M=[
  ('it is written twice',W,'		if there, err := h.arrives(ctx, field, was); there || err != nil {\n			return err\n		}\n','		if _, err := h.arrives(ctx, field, was); err != nil {\n			return err\n		}\n'),
  ('it is written where the cursor was',W,'	if err := why(C.ax_mark(el, C.long(from), C.long(count))); err != nil {\n		return err\n	}\n	c := C.CString(s)','	c := C.CString(s)'),
  # keys
- ('return does not look first',K,'		if !holding(boxes) { // now, as the cursor may take a moment to get there\n			return act.ErrChanged\n		}\n',''),
+ ('return does not look first',K,'!ok || !holding(boxes) { // now','!ok { // now'),
+ ('return is pressed in what became a password box',K,'		if _, ok := still(field); !ok || !holding(boxes) {','		if !holding(boxes) {'),
+ ('keys go to whatever is in front',K,'	if app.PID <= 0 {\n		return gone{} // they would go to whatever is in front\n	}\n',''),
  ('return is a key alone',K,'		byName := k == (steps.Keys{Key: "return"}) &&','		byName := false && k == (steps.Keys{Key: "return"}) &&'),
- ('it goes back where there is nothing',K,'		if !it.Enabled {\n			return errors.New("there is nothing to go back to")\n		}\n',''),
+ ('it goes back where there is nothing',K,'		if !it.Enabled {\n','		if !it.Enabled && false {\n'),
  ('back is forward',K,'Key: "[", Mods: steps.Main}','Key: "]", Mods: steps.Main}'),
  # what was closed
  ('what was closed is still there',C,'	int e = kAXErrorSuccess;\n	for (; !e && at >= 0; at','	int e = kAXErrorSuccess;\n	at = -1;\n	for (; !e && at >= 0; at'),
@@ -71,6 +80,7 @@ M=[
  ('it is done though it was stopped',H,'		if begun = ctx.Err() == nil; begun {','		if begun = true; begun {'),
  ('a look goes on though it was stopped',H,'	case <-ctx.Done():\n		var none T\n		return none, ctx.Err()\n','	case <-context.Background().Done():\n		var none T\n		return none, ctx.Err()\n'),
  # apps
+ ('any address is opened',A,'	if !strings.HasPrefix(address, "https://") && !strings.HasPrefix(address, "http://") {','	if false {'),
  ('the first that ends in it',A,'				case words.Fold(called(p)) == words.Fold(name):\n					return p, true\n',''),
  ('an app that is no app',A,'				case filepath.Ext(p) != ".app":\n',''),
  ('no app in a folder',A,'[]string{"", "*.app", "*/*.app"}','[]string{"", "*.app"}'),
@@ -86,7 +96,9 @@ if os.environ.get('SCREEN'):
  ('how it was set is lost',W,'C.ax_parts(el, flag(from > 0)) != 0','C.ax_parts(el, 0) != 0'),
  ('what is in it besides is lost',W,'page != 0 && C.ax_parts(el, flag(from > 0)) != 0','page != 0 && from > 0 && C.ax_parts(el, 1) != 0'),
  ('a link in it is lost',C,'yes = !empty && (adds || !text);','yes = !empty && adds && text;'),
- ('it is clicked through what covers it',C,'	if (whose != pid) return 1;\n','	(void)whose; (void)pid;\n'),
+ ('it is clicked through what covers it',C,'	int on = there && whose == pid && (within(there, what) || within(what, there));','	int on = 1; (void)within;'),
+ ('a box of its own takes the click',C,'	int on = there && whose == pid && (within(there, what) || within(what, there));','	int on = there && whose == pid; (void)within;'),
+ ('what nobody can see is told',C,'(flat ? thing && !CGRectContainsPoint(seen, at.origin) :','(flat ? thing && 0 :'),
  ('the pointer stays there',C,'	CGWarpMouseCursorPosition(back);\n','	(void)back;\n'),
  ('a line break is typed',W,'steps.Letters(s)','s'),
  ('the cursor is not waited for',C,'	} while (e && later(until));\n','	} while (0);\n'),
@@ -97,4 +109,4 @@ if os.environ.get('SCREEN'):
  ('what is in front is not known',A,'	return look(ctx, func() act.App { app, _ := h.app(C.apps_front()); return app })','	return look(ctx, func() act.App { return act.App{} })'),
  ]
 import mut
-mut.run(S+os.environ.get('TREE','p1')+'/apps/device', M, set(sys.argv[1:]))
+mut.run(S+os.environ.get('TREE','p1')+'/apps/device', M, set(sys.argv[1:]), {'internal/act':['./internal/act/pretend/'],'internal/screen':['./internal/act/pretend/']})

@@ -1,7 +1,7 @@
 # device — the team's app on a person's own computer.
 #
 #   make          list targets
-#   make check    everything CI runs
+#   make check    everything CI runs, but for what takes a Mac: make mac mac-screen
 
 GO            ?= go
 COVER_PROFILE := coverage.out
@@ -91,7 +91,7 @@ cover-html: cover
 vuln:
 	govulncheck ./...
 
-## check: everything CI runs
+## check: everything CI runs that needs no Mac
 check: tidy-check fmt-check vet lint systems cover vuln
 
 ## clean: remove build artefacts

@@ -28,7 +28,8 @@ func (h *Hands) Page(ctx context.Context, _ act.App, page screen.Item) (act.Page
 		if err != nil {
 			return told{err: err}
 		}
-		return told{page: act.Page{Address: text(C.ax_address(el)), Loaded: C.ax_loaded(el) != 0, Words: text(C.ax_words(el))}}
+		p := act.Page{Address: text(C.ax_address(el)), Loaded: C.ax_loaded(el) != 0, Words: text(C.ax_words(el))}
+		return told{page: p, err: why(C.ax_answers(el))} // one that is gone, or hangs, tells nothing either
 	})
 	if err != nil {
 		return act.Page{}, err

@@ -23,7 +23,6 @@ import (
 	"fmt"
 	"runtime"
 	"runtime/cgo"
-	"sync"
 	"time"
 	"unsafe"
 
@@ -42,8 +41,9 @@ const (
 // Hands are the hands of the Mac this runs on. All they do is done on the first
 // thread, one thing after the other, in the order it is asked for: macOS wants
 // some of it there, and what is in front is known there.
+//
+// What they keep is used there alone as well, so it needs no lock.
 type Hands struct {
-	mu    sync.Mutex
 	woken map[int]bool      // the apps that were asked to tell what is on their pages
 	kinds map[string]traits // what is known of an app, by where it is
 }
@@ -71,12 +71,12 @@ func New() *Hands {
 
 // Close lets the apps be as they were.
 func (h *Hands) Close() {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	for pid := range h.woken {
-		_ = first(context.Background(), func() { C.ax_wake(C.int(pid), 0) })
-		delete(h.woken, pid)
-	}
+	_ = first(context.Background(), func() {
+		for pid := range h.woken {
+			C.ax_wake(C.int(pid), 0)
+		}
+		clear(h.woken)
+	})
 }
 
 // Allowed is whether the person lets this app use Accessibility.

@@ -30,7 +30,7 @@ jobs:
         run: set -o pipefail; go test -v -count=1 -timeout 120s ./mac/hands 2>&1 | grep -v '^=== RUN' | tail -80
   guards:
     runs-on: macos-15
-    timeout-minutes: 40
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -38,4 +38,4 @@ jobs:
           go-version-file: apps/device/go.mod
           cache-dependency-path: apps/device/go.sum
       - name: Each is broken once
-        run: cd try && SCREEN=1 DEVICE_TEST_SCREEN=1 TREE=../apps/device MUT_TIMEOUT=150s MUT_RUN='Web|Keys|Offers|Hangs|Covered|Chrome|Opened' python3 mutate.py 'the cursor is not waited for' 'how it was set is lost' 'what is in it besides is lost' 'a link in it is lost' 'a page does no operations' 'it is written twice' 'an app that hangs is waited for'
+        run: cd try && SCREEN=1 DEVICE_TEST_SCREEN=1 TREE=../apps/device MUT_TIMEOUT=150s python3 mutate.py

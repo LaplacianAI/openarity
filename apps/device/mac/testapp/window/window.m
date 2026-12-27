@@ -213,6 +213,7 @@ static void did(int what, Thing *t, NSString *text) {
 			if (![[f.stringValue componentsSeparatedByString:@","] isEqual:names]) f.objectValue = names;
 		} else if (![f.stringValue isEqual:says]) f.stringValue = says;
 		if (f.editable) { f.placeholderString = t.hint; f.enabled = t.enabled; }
+		if ([t.hint isEqual:@"secret"]) f.accessibilitySubrole = NSAccessibilitySecureTextFieldSubrole; // as a page does that hides what was shown
 		if (f.editable || [t.kind isEqual:@"image"]) f.accessibilityLabel = t.name;
 	} else if (![v isKindOfClass:NSTableView.class]) v.accessibilityLabel = t.name;
 }

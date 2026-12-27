@@ -35,7 +35,11 @@ const hold = all => all.forEach(([i, v]) => { const e = document.getElementById(
 		case screen.Text:
 			fmt.Fprintf(&b, "<p>%s</p>", holds)
 		case screen.Button:
-			fmt.Fprintf(&b, `<button onclick="did(%d,%d)">%s</button>`, pressed, at, name)
+			style := ""
+			if t.Hint == "hidden" { // from their eyes, and not from those that read by name
+				style = ` style="position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden"`
+			}
+			fmt.Fprintf(&b, `<button%s onclick="did(%d,%d)">%s</button>`, style, pressed, at, name)
 		case screen.Link:
 			fmt.Fprintf(&b, `<p><a href="%s" onclick="did(%d,%d);return false">%s</a></p>`, html.EscapeString(t.To), pressed, at, name)
 		case screen.Checkbox:

@@ -170,7 +170,11 @@ func (w *Worker) keys(ctx context.Context, s string) error {
 	if err != nil {
 		return err
 	}
-	if command, ok := w.on.Shortcut(ctx, w.app, k); ok {
+	command, ok, err := w.on.Shortcut(ctx, w.app, k)
+	switch {
+	case err != nil && !k.Moves():
+		return fmt.Errorf("nobody can tell what %s does there, so it was not pressed: %w", k, err)
+	case ok:
 		r := pressingKeys(k, command.Name, w.allSaid())
 		return w.either(ctx, v, r, deed{it: command, what: "Pressed " + k.String() + ", " + quote(command.Name)})
 	}

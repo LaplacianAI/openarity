@@ -58,8 +58,10 @@ func keysOf(it C.ax_item) (steps.Keys, bool) {
 }
 
 // Keys presses keys in one app alone, wherever its cursor is.
-func (h *Hands) Keys(ctx context.Context, app act.App, k steps.Keys) error {
-	err := error(nil)
+func (h *Hands) Keys(ctx context.Context, app act.App, k steps.Keys) (err error) {
+	if app.PID <= 0 {
+		return gone{} // they would go to whatever is in front
+	}
 	if not := first(ctx, func() { err = key(app, k) }); not != nil {
 		return not
 	}
@@ -70,7 +72,7 @@ func (h *Hands) Keys(ctx context.Context, app act.App, k steps.Keys) error {
 // have, or its keys.
 func (h *Hands) Back(ctx context.Context, app act.App) error {
 	k := steps.Keys{Key: "[", Mods: steps.Main}
-	if it, ok := h.Shortcut(ctx, app, k); ok {
+	if it, ok, _ := h.Shortcut(ctx, app, k); ok { // else its keys, which do no harm anywhere
 		if !it.Enabled {
 			return errors.New("there is nothing to go back to")
 		}
@@ -89,7 +91,7 @@ func (h *Hands) KeysIn(ctx context.Context, app act.App, k steps.Keys, field scr
 				return err
 			}
 		}
-		if !holding(boxes) { // now, as the cursor may take a moment to get there
+		if _, ok := still(field); !ok || !holding(boxes) { // now, as the cursor may take a moment to get there
 			return act.ErrChanged
 		}
 		if byName {

@@ -36,6 +36,8 @@ func Run(t *testing.T, show func(t *testing.T, p *pretend.Program) Desk) {
 		"a box in front goes by what it says":           box,
 		"a press does what a click does":                press,
 		"nothing is pressed once a word has changed":    holding,
+		"a name that counts down is the same":           counts,
+		"a row used again for another is another":       again,
 		"what was there before stays as it was":         write,
 		"return in a box is one press of it":            enter,
 		"a shortcut is a command with a name":           shortcut,
@@ -315,6 +317,74 @@ func holding(t *testing.T, show func(*testing.T, *pretend.Program) Desk) {
 	}
 }
 
+// "Send in 5 s" is that button still a moment later. Another number is another thing, and
+// so is whoever a mail goes to.
+func counts(t *testing.T, show func(*testing.T, *pretend.Program) Desk) {
+	for _, c := range []struct {
+		was, now, to string
+		want         error
+	}{
+		{"Send in 5 s", "Send in 4 s", "Priya Nair", nil},
+		{"Send", "Send", "Priya Nair", nil},
+		{"Pay £10", "Pay £500", "Priya Nair", act.ErrChanged},
+		{"Send", "Send", "Dana Kim", act.ErrChanged},
+	} {
+		t.Run(c.was+" "+c.now+" "+c.to, func(t *testing.T) {
+			name, to, pressed := c.was, "Priya Nair", 0
+			p := program(func() []screen.Item {
+				return []screen.Item{thing(0, screen.Button, name, ""), thing(0, screen.Link, to, "")}
+			})
+			p.Press = func(screen.Item) { pressed++ }
+			on := show(t, p)
+			it, boxes := find(t, on, p.App, c.was), []screen.Item(nil)
+			if c.was == c.now {
+				boxes = append(boxes, find(t, on, p.App, "Priya Nair"))
+			}
+			on.Change(func() { name, to = c.now, c.to })
+			if err := on.PressHolding(t.Context(), p.App, it, boxes); !errors.Is(err, c.want) {
+				t.Errorf("%v, want %v", err, c.want)
+			}
+			if c.want == nil {
+				until(t, on, "it is pressed", func() bool { return pressed == 1 })
+			}
+			time.Sleep(20 * time.Millisecond)
+			on.Change(func() {
+				if want := map[bool]int{true: 1}[c.want == nil]; pressed != want {
+					t.Errorf("pressed %d times, want %d", pressed, want)
+				}
+			})
+		})
+	}
+}
+
+// A new mail comes in as they say yes, and the list puts it where the old one stood.
+func again(t *testing.T, show func(*testing.T, *pretend.Program) Desk) {
+	who, pressed := "Dana Kim", 0
+	p := program(func() []screen.Item {
+		return []screen.Item{
+			thing(0, screen.Row, "", ""), thing(1, screen.Text, "", who), thing(1, screen.Text, "", "Lunch?"), thing(1, screen.Button, "Delete", ""),
+			thing(0, screen.Row, "", ""), thing(5, screen.Text, "", "Shop"), thing(5, screen.Button, "Archive", ""),
+		}
+	})
+	p.Press = func(screen.Item) { pressed++ }
+	on := show(t, p)
+	it := find(t, on, p.App, "Delete")
+	if err := on.PressHolding(t.Context(), p.App, it, nil); err != nil {
+		t.Error(err)
+	}
+	until(t, on, "it is pressed", func() bool { return pressed == 1 })
+	on.Change(func() { who = "Priya Nair" })
+	if err := on.PressHolding(t.Context(), p.App, it, nil); !errors.Is(err, act.ErrChanged) {
+		t.Errorf("the Delete of another: %v, want %v", err, act.ErrChanged)
+	}
+	time.Sleep(20 * time.Millisecond)
+	on.Change(func() {
+		if pressed != 1 {
+			t.Errorf("pressed %d times", pressed)
+		}
+	})
+}
+
 func write(t *testing.T, show func(*testing.T, *pretend.Program) Desk) {
 	for name, c := range map[string]struct {
 		kind     screen.Kind
@@ -404,18 +474,18 @@ func shortcut(t *testing.T, show func(*testing.T, *pretend.Program) Desk) {
 	}
 	for keys, name := range map[string]string{"cmd+shift+d": "Send", "cmd+return": "Send now"} {
 		k, _ := steps.ParseKeys(keys)
-		it, ok := on.Shortcut(t.Context(), p.App, k)
-		if !ok || it.Name != name || it.Kind != screen.Command {
-			t.Errorf("%s is %+v, want %s", keys, it, name)
+		it, ok, err := on.Shortcut(t.Context(), p.App, k)
+		if !ok || it.Name != name || it.Kind != screen.Command || err != nil {
+			t.Errorf("%s is %+v (%v), want %s", keys, it, err, name)
 			continue
 		}
-		if err := on.Press(t.Context(), p.App, it); err != nil {
+		if err := on.PressHolding(t.Context(), p.App, it, nil); err != nil { // as after a yes
 			t.Error(err)
 		}
 		until(t, on, name+" is chosen", func() bool { return chosen == name })
 	}
-	if it, ok := on.Shortcut(t.Context(), p.App, steps.Keys{Key: "d", Mods: steps.Main}); ok {
-		t.Errorf("cmd+d is %+v, want none", it)
+	if it, ok, err := on.Shortcut(t.Context(), p.App, steps.Keys{Key: "d", Mods: steps.Main}); ok || err != nil {
+		t.Errorf("cmd+d is %+v (%v), want none", it, err)
 	}
 }
 

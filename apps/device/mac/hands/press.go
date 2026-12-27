@@ -10,33 +10,63 @@ import "C"
 import (
 	"context"
 	"errors"
-	"strings"
-	"unicode"
+	"runtime"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/act"
 	"github.com/LaplacianAI/openarity/apps/device/internal/screen"
+	"github.com/LaplacianAI/openarity/apps/device/internal/words"
 )
 
 var errUnder = errors.New("something else lies on top of it")
 
 // Press does by its name what a click on an item does.
 func (h *Hands) Press(ctx context.Context, app act.App, it screen.Item) error {
-	return work(ctx, it, func(el C.AXUIElementRef) error { return press(app, it, el) })
+	return work(ctx, it, func(el C.AXUIElementRef) error {
+		if _, ok := still(it); !ok {
+			return act.ErrChanged
+		}
+		return press(app, it, el)
+	})
 }
 
 // PressHolding looks once more and presses in the same go, so that there are only
 // a few thousandths of a second for anything to change in between.
 func (h *Hands) PressHolding(ctx context.Context, app act.App, it screen.Item, boxes []screen.Item) error {
 	return work(ctx, it, func(el C.AXUIElementRef) error {
-		if now, ok := again(it); !ok || !now.Enabled || !samelyCalled(it, now) {
-			return act.ErrChanged // a list may have put another button in its place
-		}
-		if !holding(boxes) {
+		if now, ok := still(it); !ok || !now.Enabled || !holding(boxes) {
 			return act.ErrChanged
 		}
 		return press(app, it, el)
 	})
 }
+
+// still is something as it is this moment, if it is the same thing yet. A list uses its
+// rows again for other entries, and a Delete looks the same in each: so what the row says
+// is looked at too.
+func still(was screen.Item) (now screen.Item, ok bool) {
+	if now, ok = again(was); !ok || !act.SameThing(was, now) {
+		return now, false
+	}
+	h, _ := was.Ref.(hold)
+	all := h.in.items()
+	row := h.at
+	for row >= 0 && C.GoString(all[row].role) != "AXRow" {
+		row = int(all[row].parent)
+	}
+	for i, looked := row+1, 0; row >= 0 && i < len(all) && int(all[i].parent) >= row && looked < rowMost; i++ {
+		if says := item(all[i]); says.Kind == screen.Text {
+			now, ok := again(screen.Item{Ref: hold{h.in, i}})
+			if looked++; !ok || !words.Same(says.Value, now.Value) {
+				return now, false
+			}
+		}
+	}
+	runtime.KeepAlive(was)
+	return now, true
+}
+
+// rowMost is how many texts of a row are looked at. The first ones say whose it is.
+const rowMost = 12
 
 func holding(boxes []screen.Item) bool {
 	for _, was := range boxes {
@@ -49,29 +79,17 @@ func holding(boxes []screen.Item) bool {
 
 // again is an item as it is this moment, or none.
 func again(was screen.Item) (screen.Item, bool) {
+	defer runtime.KeepAlive(was)
 	el, err := of(was)
 	if err != nil {
 		return was, false
 	}
-	r := newReading(C.ax_again(el))
-	if r.of.n == 0 {
+	one := C.ax_again(el)
+	defer C.ax_free(one)
+	if one.n == 0 {
 		return was, false
 	}
-	return screen.New([]screen.Item{item(r.items()[0])})[0], true
-}
-
-// samelyCalled is whether an item still goes by its name, but for the numbers in
-// it: "Send in 5 s" is the same a moment later. A row's name is none of its own.
-func samelyCalled(was, now screen.Item) bool {
-	name := func(t screen.Item) string {
-		return strings.Map(func(r rune) rune {
-			if unicode.IsDigit(r) {
-				return -1
-			}
-			return r
-		}, t.Name+"\n"+t.Hint)
-	}
-	return was.Kind == screen.Row || name(was) == name(now)
+	return screen.New([]screen.Item{item(*one.list)})[0], true
 }
 
 func press(app act.App, it screen.Item, el C.AXUIElementRef) error {
@@ -81,16 +99,21 @@ func press(app act.App, it screen.Item, el C.AXUIElementRef) error {
 	case it.Kind == screen.Row:
 		return why(C.ax_pick(el))
 	}
-	return orClick(app, it, why(C.ax_press(el)), 1)
+	return orClick(app, it, el, why(C.ax_press(el)), 1)
 }
 
 // Open does what a double click on an item does: a file knows how to open.
 func (h *Hands) Open(ctx context.Context, app act.App, it screen.Item) error {
-	return work(ctx, it, func(el C.AXUIElementRef) error { return orClick(app, it, why(C.ax_open(el)), 2) })
+	return work(ctx, it, func(el C.AXUIElementRef) error {
+		if _, ok := still(it); !ok {
+			return act.ErrChanged
+		}
+		return orClick(app, it, el, why(C.ax_open(el)), 2)
+	})
 }
 
 // orClick clicks with the mouse on what offers nothing by its name.
-func orClick(app act.App, it screen.Item, err error, times int) error {
+func orClick(app act.App, it screen.Item, el C.AXUIElementRef, err error, times int) error {
 	if !errors.Is(err, errCannot) {
 		return err
 	}
@@ -102,7 +125,7 @@ func orClick(app act.App, it screen.Item, err error, times int) error {
 		return errCannot
 	}
 	// Near the start of a wide one, as a row is, where its name stands.
-	if C.ax_click(C.int(app.PID), C.double(now.X+min(now.W/2, 120)), C.double(now.Y+now.H/2), C.int(times)) != 0 {
+	if C.ax_click(C.int(app.PID), el, C.double(now.X+min(now.W/2, 120)), C.double(now.Y+now.H/2), C.int(times)) != 0 {
 		return errUnder
 	}
 	return nil

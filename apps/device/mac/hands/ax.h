@@ -35,6 +35,7 @@ ax_items ax_menus(int pid, double most, int every);
 ax_items ax_again(AXUIElementRef el);
 void ax_free(ax_items all);
 int ax_shown(ax_items all, int at); // 0, or an AXError
+int ax_answers(AXUIElementRef el);  // the same
 
 // Those that give a number give an AXError, 0 for none.
 void ax_patience(float seconds);
@@ -60,8 +61,8 @@ int ax_loaded(AXUIElementRef page); // 1 or 0, or -1 where it does not say
 char *ax_words(AXUIElementRef page);
 
 // As the person's own mouse and keys do, for what takes nothing else. Keys go to
-// one app, and a click only where that app is on top: 1 is that another one is.
-int ax_click(int pid, double x, double y, int times);
+// one app, and a click only where the thing itself is on top: 1 is that it is not.
+int ax_click(int pid, AXUIElementRef what, double x, double y, int times);
 void ax_wheel(int pid, double x, double y, int by);
 void ax_letters(int pid, const UniChar *s, int n);
 void ax_key(int pid, int code, UniChar sign, CGEventFlags held);

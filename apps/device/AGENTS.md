@@ -239,6 +239,13 @@ compiler, and `depguard` refuses the import.
   app may say that a press failed which it did. A second way is tried only for
   what does not offer the first, or where the field still holds what it did: else
   a mail goes out twice.
+- **What is pressed is the thing that was judged.** Right before it hands look once
+  more: it goes by the same name, but for a time that counts down (`act.SameThing`),
+  its row says the same, and its window is open. A list uses its rows again for
+  others, and many an app keeps a window that was closed, with buttons that answer
+  as before. "Pay 500" is not "Pay 10".
+- **A text is never given anew where something would be lost that it does not tell
+  of,** as the links, pictures and the quoted mail in a box of a web page.
 - **A reading that is cut short is none.** Nobody knows what is missing from it:
   a second Delete, or a box in front.
 - **All that hands do on a Mac is done on its first thread,** in order, while
@@ -296,10 +303,11 @@ The conventions of the other Go apps hold here too: `apps/brain/AGENTS.md`,
 
 ```sh
 make          # list targets
-make check    # everything CI runs; needs nothing running
+make check    # everything CI runs that needs no Mac; needs nothing running
 make systems  # build the shared part for every system
 DEVICE_TEST_ENGINE="llama-server -m qev-0.8b-Q8_0.gguf --host {socket}" go test ./internal/local -run TestTheModelItself -v   # the real small model
 make mac      # test the Mac's part on a Mac; no window is seen
+make mac-screen   # and its hands on another program's window. CI does: it shows windows and clicks
 go test ./internal/act/ -run TestAWholeJob -v   # a mail answered on the pretend computer
 make fmt      # apply gofumpt and fix import order
 ```

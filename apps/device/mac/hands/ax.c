@@ -81,6 +81,7 @@ enum { ROLE, SUBROLE, TITLE, SAYS, VALUE, PLACE, SIZE, ENABLED, KIDS, WHERE, EAC
 
 static const char *const ticks[] = {"AXCheckBox", "AXRadioButton", NULL};
 static const char *const boxes[] = {"AXTextField", "AXTextArea", "AXComboBox", NULL};
+static const char *const oneLine[] = {"AXTextField", "AXComboBox", NULL};
 static const char *const named[] = {"AXButton", "AXLink", "AXMenuButton", "AXPopUpButton", "AXCheckBox", "AXRadioButton", "AXTextField", "AXTextArea", "AXComboBox", NULL};
 static const char *const whole[] = {"AXButton", "AXLink", NULL}; // with a name, what is in it only says that again
 static const char *const lists[] = {"AXTable", "AXOutline", NULL};
@@ -124,7 +125,8 @@ static char *spelled(CFTypeRef v, CFTypeRef kids) {
 				if (name && (CFGetTypeID(name) != CFStringGetTypeID() || !CFStringGetLength(name))) { CFRelease(name); name = NULL; }
 			}
 			kid++;
-			if (name) { CFStringAppend(s, name); CFRelease(name); }
+			CFStringAppend(s, name ? name : CFSTR("?")); // someone, and nobody knows who
+			if (name) CFRelease(name);
 		}
 		out = text(s);
 		CFRelease(s);
@@ -165,7 +167,7 @@ static CFArrayRef fill(ax_items *all, AXUIElementRef el, int parent, CFTypeRef *
 	if (!it->name && is(it->role, named)) nameless(it);
 	if (is(it->role, ticks)) it->on = number(say[VALUE], -1);
 	else if (!same(it->subrole, "AXSecureTextField")) { // what a password box holds is not looked at
-		if (is(it->role, boxes)) it->value = spelled(say[VALUE], say[KIDS]);
+		if (is(it->role, oneLine)) it->value = spelled(say[VALUE], say[KIDS]);
 		if (!it->value) it->value = text(say[VALUE]);
 	}
 	if (same(it->role, "AXLink")) it->to = text(say[WHERE]);
@@ -206,7 +208,9 @@ static void walk(ax_items *all, AXUIElementRef el, int parent, CGRect seen, int 
 	int me = all->n - 1;
 	ax_item it = all->list[me];
 	CGRect at = CGRectMake(it.x, it.y, it.w, it.h);
-	int out = depth > 0 && it.w > 1 && it.h > 1 && !is(it.role, apart) && !CGRectIntersectsRect(seen, at);
+	// What has no size may hold something that has. By itself it is nothing they can see.
+	int flat = it.w <= 1 || it.h <= 1, thing = is(it.role, named) || same(it.role, "AXStaticText");
+	int out = depth > 0 && !is(it.role, apart) && (flat ? thing && !CGRectContainsPoint(seen, at.origin) : !CGRectIntersectsRect(seen, at));
 	int title = depth == 1 && same(it.role, "AXStaticText") && same(it.value, all->list[0].name);
 	if (out || title || is(it.role, trim) || is(it.subrole, frame)) { drop(all); CFRelease(got); return; }
 	if (depth == 0 || is(it.role, apart)) seen = at;
@@ -306,12 +310,16 @@ static void walkMenu(ax_items *all, AXUIElementRef el, int parent, int depth, in
 	static CFArrayRef q;
 	if (!q) q = questions((CFStringRef[]){kAXRoleAttribute, kAXTitleAttribute, kAXEnabledAttribute, kAXChildrenAttribute,
 		kAXMenuItemCmdCharAttribute, kAXMenuItemCmdVirtualKeyAttribute, kAXMenuItemCmdModifiersAttribute}, EACH);
-	if (CFAbsoluteTimeGetCurrent() > all->until || depth > 10 || all->n >= longest) all->cut = 1;
-	if (all->cut) return;
+	if (CFAbsoluteTimeGetCurrent() > all->until || all->n >= longest) all->cut = 1;
+	if (all->cut || depth > 10) return;
 	CFTypeRef say[EACH];
 	int error;
 	CFArrayRef got = asked(el, q, say, &error);
-	if (!got) { if (depth == 0) all->error = error; return; }
+	if (!got) {
+		if (depth == 0) all->error = error;
+		else if (error == kAXErrorCannotComplete) all->cut = 1;
+		return;
+	}
 	CFStringRef name = say[TITLE] && CFGetTypeID(say[TITLE]) == CFStringGetTypeID() && CFStringGetLength(say[TITLE]) ? say[TITLE] : NULL;
 	char *sign = text(say[SIGN]);
 	int code = number(say[CODE], -1), key = sign || code > 0;
@@ -558,6 +566,13 @@ int ax_page_by(AXUIElementRef area, int up) {
 	return e;
 }
 
+int ax_answers(AXUIElementRef el) {
+	CFTypeRef role = NULL;
+	int e = AXUIElementCopyAttributeValue(el, kAXRoleAttribute, &role);
+	if (role) CFRelease(role);
+	return e;
+}
+
 char *ax_address(AXUIElementRef page) {
 	CFTypeRef v = ask(page, kAXURLAttribute);
 	char *s = text(v);
@@ -598,13 +613,27 @@ static void post(CGEventRef e, CGEventFlags held, int pid) {
 	CFRelease(e);
 }
 
-int ax_click(int pid, double x, double y, int times) {
+// within is whether a thing is another one, or in it.
+static int within(AXUIElementRef el, AXUIElementRef other) {
+	int is = 0, far = 0;
+	for (CFTypeRef at = CFRetain(el), up; at; at = up) {
+		is = CFEqual(at, other);
+		up = is || ++far > deepest ? NULL : ask((AXUIElementRef)at, kAXParentAttribute);
+		CFRelease(at);
+	}
+	return is;
+}
+
+// What lies there may be a part of what is meant, or what holds it where an app tells no
+// more. A box in front, another window or another app is neither.
+int ax_click(int pid, AXUIElementRef what, double x, double y, int times) {
 	AXUIElementRef every = AXUIElementCreateSystemWide(), there = NULL;
 	pid_t whose = 0;
 	if (AXUIElementCopyElementAtPosition(every, x, y, &there) == kAXErrorSuccess && there) AXUIElementGetPid(there, &whose);
+	int on = there && whose == pid && (within(there, what) || within(what, there));
 	if (there) CFRelease(there);
 	CFRelease(every);
-	if (whose != pid) return 1;
+	if (!on) return 1;
 	CGEventRef now = CGEventCreate(NULL);
 	CGPoint back = CGEventGetLocation(now), p = {x, y};
 	CFRelease(now);

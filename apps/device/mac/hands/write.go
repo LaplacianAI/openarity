@@ -40,8 +40,11 @@ func (h *Hands) Write(ctx context.Context, app act.App, field screen.Item, keep 
 	var from, count int
 	if err := work(ctx, field, func(el C.AXUIElementRef) (err error) {
 		now, ok := again(field)
-		if !ok {
+		switch {
+		case !ok:
 			return gone{}
+		case now.Kind == screen.Password: // since it was read
+			return errSecret
 		}
 		was = now.Lines
 		from, count, err = end(el, was, keep)
@@ -52,18 +55,26 @@ func (h *Hands) Write(ctx context.Context, app act.App, field screen.Item, keep 
 	if words.Same(string([]rune(was)[:keep])+s, was) {
 		return nil
 	}
-	for _, way := range ways(app, field, was, keep, from, count, s) {
-		switch err := work(ctx, field, way); {
+	last := func(el C.AXUIElementRef) error { return typeIn(app, el, from, count, s) }
+	for _, way := range append(ways(app, field, was, keep, from, count, s), last) {
+		there := false
+		switch err := work(ctx, field, func(el C.AXUIElementRef) error {
+			if now, ok := again(field); !ok || !words.Same(now.Lines, was) {
+				there = true // the way before came after all, or they typed there themselves
+				return nil
+			}
+			return way(el)
+		}); {
 		case errors.Is(err, errCannot):
 			continue
-		case err != nil:
+		case err != nil || there:
 			return err
 		}
 		if there, err := h.arrives(ctx, field, was); there || err != nil {
 			return err
 		}
 	}
-	return work(ctx, field, func(el C.AXUIElementRef) error { return typeIn(app, el, from, count, s) })
+	return nil // what comes of it shows in the window
 }
 
 // ways are how a field may take a text at once: in place of what is marked, or with all

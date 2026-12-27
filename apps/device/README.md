@@ -20,7 +20,7 @@ the Keychain.
 
 ```sh
 make tools   # once, and after a Go upgrade
-make check   # everything CI runs; needs nothing running
+make check   # everything CI runs that needs no Mac; needs nothing running
 ```
 
 It shares no code with the brain, only the calls in
