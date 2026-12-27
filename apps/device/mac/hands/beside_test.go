@@ -188,9 +188,9 @@ func TestWhatOffersNothingIsClickedAndTyped(t *testing.T) {
 	var pressed, returns int
 	holds := "$ "
 	p := program(func() []screen.Item {
-		button, box := thing(0, screen.Button, "Draw", ""), thing(0, screen.Document, "Terminal", holds)
-		button.Hint, box.Hint = "bare", "bare"
-		return []screen.Item{button, box}
+		button, lost, box := thing(0, screen.Button, "Draw", ""), thing(0, screen.Button, "Erase", ""), thing(0, screen.Document, "Terminal", holds)
+		button.Hint, lost.Hint, box.Hint = "bare", "bare, lost", "bare"
+		return []screen.Item{button, lost, box}
 	})
 	p.Press = func(screen.Item) { pressed++ }
 	p.Write = func(_ screen.Item, s string) { holds = s }
@@ -204,6 +204,9 @@ func TestWhatOffersNothingIsClickedAndTyped(t *testing.T) {
 	if nx, ny := window.Pointer(); nx != x || ny != y {
 		t.Errorf("the pointer is at %v,%v and was at %v,%v", nx, ny, x, y)
 	}
+	if err := on.Press(t.Context(), p.App, item(t, on, p.App, "Erase")); err == nil {
+		t.Error("it was clicked where nobody can tell what lies there")
+	}
 	began := time.Now()
 	if err := on.Write(t.Context(), p.App, item(t, on, p.App, "Terminal"), 2, "echo “hi” 🎉\nrm -rf x"); err != nil {
 		t.Fatal(err)
@@ -214,8 +217,8 @@ func TestWhatOffersNothingIsClickedAndTyped(t *testing.T) {
 	soon(t, "it is typed", func() (ok bool) { on.Change(func() { ok = holds == "$ echo “hi” 🎉 rm -rf x" }); return ok })
 	time.Sleep(100 * time.Millisecond)
 	on.Change(func() {
-		if holds != "$ echo “hi” 🎉 rm -rf x" || returns != 0 {
-			t.Errorf("it holds %q, and return was pressed %d times", holds, returns)
+		if holds != "$ echo “hi” 🎉 rm -rf x" || returns != 0 || pressed != 1 {
+			t.Errorf("it holds %q, return was pressed %d times, and %d buttons", holds, returns, pressed)
 		}
 	})
 }

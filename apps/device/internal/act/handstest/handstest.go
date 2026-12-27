@@ -359,11 +359,18 @@ func counts(t *testing.T, show func(*testing.T, *pretend.Program) Desk) {
 
 // A new mail comes in as they say yes, and the list puts it where the old one stood.
 func again(t *testing.T, show func(*testing.T, *pretend.Program) Desk) {
+	// A list of files has its names in boxes, as they can be changed there.
+	for name, kind := range map[string]screen.Kind{"by a text": screen.Text, "by a box": screen.Field} {
+		t.Run(name, func(t *testing.T) { rowAgain(t, show, kind) })
+	}
+}
+
+func rowAgain(t *testing.T, show func(*testing.T, *pretend.Program) Desk, kind screen.Kind) {
 	who, pressed := "Dana Kim", 0
 	p := program(func() []screen.Item {
 		return []screen.Item{
-			thing(0, screen.Row, "", ""), thing(1, screen.Text, "", who), thing(1, screen.Text, "", "Lunch?"), thing(1, screen.Button, "Delete", ""),
-			thing(0, screen.Row, "", ""), thing(5, screen.Text, "", "Shop"), thing(5, screen.Text, "", "Your receipt"), thing(5, screen.Button, "Delete", ""),
+			thing(0, screen.Row, "", ""), thing(1, kind, "", who), thing(1, screen.Text, "", "12 KB"), thing(1, screen.Button, "Delete", ""),
+			thing(0, screen.Row, "", ""), thing(5, kind, "", "Shop"), thing(5, screen.Text, "", "Your receipt"), thing(5, screen.Button, "Delete", ""),
 		}
 	})
 	p.Press = func(screen.Item) { pressed++ }

@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 jobs:
-  hang:
+  lists:
     runs-on: macos-26-intel
     timeout-minutes: 12
     defaults:
@@ -17,19 +17,11 @@ jobs:
         with:
           go-version-file: apps/device/go.mod
           cache-dependency-path: apps/device/go.sum
-      - run: sw_vers; sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize; go test -c -o /tmp/hands.test ./mac/hands
-      - name: In its own window
+      - name: As it is
+        run: go test -count=1 -timeout 60s ./mac/hands -run TestNoListOfTheirFilesIsOpened -v 2>&1 | tail -5
+      - name: With the lists of the Apple menu opened
         run: |
-          cd mac/hands
-          for n in 1 2; do
-            /tmp/hands.test -test.v -test.run 'TestTheHandsDoWhatHandsDo/a_shortcut' -test.timeout 100s > /tmp/out$n.txt 2>&1 & p=$!
-            sleep 25; if kill -0 $p 2>/dev/null; then echo "== it hangs"; sample $p 2 -mayDie 2>/dev/null | sed -n '1,120p'; kill -9 $p; else echo "== it ended"; fi
-            tail -5 /tmp/out$n.txt
-          done
-      - name: On another program's window
-        if: always()
-        run: |
-          cd mac/hands
-          DEVICE_TEST_SCREEN=1 /tmp/hands.test -test.v -test.run 'TestTheHandsDoWhatHandsDo/a_shortcut' -test.timeout 100s > /tmp/out3.txt 2>&1 & p=$!
-          sleep 30; if kill -0 $p 2>/dev/null; then echo "== it hangs"; for q in $p $(pgrep -P $p); do echo "== process $q"; sample $q 2 -mayDie 2>/dev/null | sed -n '1,110p'; done; kill -9 $p; else echo "== it ended"; fi
-          tail -5 /tmp/out3.txt
+          python3 - <<'P'
+          p='mac/hands/ax.c'; s=open(p).read(); a=' && (own != apples || depth < 3))'; assert s.count(a)==1; open(p,'w').write(s.replace(a,')'))
+          P
+          if go test -count=1 -timeout 60s ./mac/hands -run TestNoListOfTheirFilesIsOpened -v > /tmp/out.txt 2>&1; then echo "MISSED"; else echo "caught"; fi; grep -E 'mac_test.go|panic|FAIL|PASS' /tmp/out.txt | head -8

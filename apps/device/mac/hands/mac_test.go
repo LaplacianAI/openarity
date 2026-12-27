@@ -172,6 +172,42 @@ func TestTheMenusTellNothingOfTheirs(t *testing.T) {
 	}
 }
 
+// macOS fills a list of files as someone reads it, with an icon for each. That took one
+// Mac for ever, and it is the person's own. So it is not opened for any keys either.
+func TestNoListOfTheirFilesIsOpened(t *testing.T) {
+	p := program(func() []screen.Item { return []screen.Item{thing(0, screen.Text, "", "Hello")} })
+	p.Menus = screen.Menus{
+		{Kind: screen.MenuName, Name: "File", Parent: -1, Enabled: true},
+		{Kind: screen.Command, Name: "Open Recent", Parent: 0, Enabled: true},
+		{Kind: screen.Command, Name: "salary.pdf", Parent: 1, Enabled: true},
+		{Kind: screen.Command, Name: "Quit", Hint: "cmd+q", Parent: 0, Enabled: true},
+	}
+	on := show(t, p)
+	commands, deep := 0, 0 // of the Apple menu, which is there a moment after the rest
+	soon(t, "the Apple menu is there", func() bool {
+		m, err := on.Every(t.Context(), p.App)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if slices.ContainsFunc(m, func(it screen.Item) bool { return it.Name == "salary.pdf" }) {
+			t.Fatal("the files they had open are read")
+		}
+		for _, it := range m {
+			above, top := 0, it
+			for top.Parent > 0 { // the bar itself is the first
+				above, top = above+1, m[top.Parent]
+			}
+			if top.Name == "Apple" {
+				commands, deep = commands+1, max(deep, above)
+			}
+		}
+		return commands > 5
+	})
+	if deep > 2 {
+		t.Errorf("the lists of the Apple menu are read, %d deep", deep)
+	}
+}
+
 // Also not in a box that only became one since it was read, as pages do that hide what
 // they showed.
 func TestNoPasswordIsWritten(t *testing.T) {
@@ -245,17 +281,17 @@ func TestOnlyWebAddressesAreOpened(t *testing.T) {
 func TestAllInstalledAppsAreFound(t *testing.T) {
 	apps, more := t.TempDir(), t.TempDir()
 	for _, p := range []string{
-		filepath.Join(apps, "Blender.app"), filepath.Join(apps, "Adobe Photoshop 2026", "Adobe Photoshop 2026.app"), filepath.Join(apps, "Notes.txt"),
-		filepath.Join(more, "Mail.app"), filepath.Join(more, "Unity", "Hub", "Editor", "6000.1", "Unity.app"), filepath.Join(more, "Blender.app"),
+		filepath.Join(apps, "Blender.app"), filepath.Join(apps, "Adobe Photoshop 2026", "Adobe Photoshop 2026.app"), filepath.Join(apps, "Notes.txt"), filepath.Join(apps, "Unity Hub.app"),
+		filepath.Join(more, "Mail.app"), filepath.Join(more, "Unity", "Hub", "Editor", "6000.1", "Unity.app"), filepath.Join(more, "Blender.app"), filepath.Join(more, "Photoshop.app"),
 	} {
 		if err := os.MkdirAll(p, 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
-	defer hands.Places([]string{apps, filepath.Join(more, "Mail.app")}, []string{filepath.Join(more, "Unity", "Hub", "Editor", "6000.1", "Unity.app"), filepath.Join(more, "Blender.app")})()
+	defer hands.Places([]string{apps, filepath.Join(more, "Mail.app")}, []string{filepath.Join(more, "Unity", "Hub", "Editor", "6000.1", "Unity.app"), filepath.Join(more, "Blender.app"), filepath.Join(more, "Photoshop.app")})()
 	h := hands.New()
-	if got, err := h.Apps(t.Context()); err != nil || !slices.Equal(got, []string{"Blender", "Adobe Photoshop 2026", "Mail", "Unity"}) {
-		t.Errorf("%q (%v)", got, err)
+	if got, err := h.Apps(t.Context()); err != nil || !slices.Equal(got, []string{"Blender", "Unity Hub", "Adobe Photoshop 2026", "Mail", "Unity"}) {
+		t.Errorf("%q (%v)", got, err) // the Photoshop that lies somewhere is not the one they mean
 	}
 	if _, err := h.Launch(t.Context(), "Nothing of that name"); err == nil {
 		t.Error("an app that is not there was opened")
@@ -319,7 +355,9 @@ func TestWhatKindOfAppItIs(t *testing.T) {
 // What lies below the end of the window is not there for a person either.
 func TestWhatLiesOutsideTheWindowIsLeftOut(t *testing.T) {
 	p := program(func() []screen.Item {
-		var out []screen.Item
+		hidden := thing(0, screen.Button, "Send all", "")
+		hidden.Hint = "hidden"
+		out := []screen.Item{hidden}
 		for i := range 60 {
 			out = append(out, thing(0, screen.Checkbox, fmt.Sprint("box ", i), ""))
 		}
@@ -389,6 +427,9 @@ func TestATextIsWrittenOnlyWhereItIsMeant(t *testing.T) {
 			t.Errorf("what it held was written %d times", wrote)
 		}
 	})
+	if err := on.Write(t.Context(), p.App, box("To:"), len("Priya"), " Kim"); err == nil { // a name is one thing there
+		t.Error("it is said to be written in the middle of a name")
+	}
 	if err := on.Write(t.Context(), p.App, box("To:"), len("Priya Nair, dana@x.io"), " sam@x.io"); err != nil {
 		t.Error(err)
 	}
