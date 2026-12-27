@@ -49,8 +49,7 @@ func Serve(in io.Reader, out io.Writer) {
 			}
 			switch {
 			case a.Hang > 0:
-				tell(says{Did: true})
-				first(func() { time.Sleep(a.Hang) })
+				first(func() { tell(says{Did: true}); time.Sleep(a.Hang) }) // it answers nobody in between
 				continue
 			case a.Menus != nil:
 				first(func() { menus(a.Menus) })
