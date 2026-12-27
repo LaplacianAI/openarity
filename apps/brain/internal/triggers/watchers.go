@@ -112,7 +112,7 @@ func (s *Service) CreateWatcher(ctx context.Context, who Who, origin Origin, in 
 			return WatcherView{}, err
 		}
 	}
-	at, err := s.place(ctx, who, in.Target)
+	at, err := s.place(ctx, who, in.Target, in.AgentID)
 	if err != nil {
 		return WatcherView{}, err
 	}
@@ -168,8 +168,14 @@ func (s *Service) CreateWatcher(ctx context.Context, who Who, origin Origin, in 
 			return watcherNameTaken(err, name)
 		}
 		session.WatcherID = &id
-		if _, err := q.CreateTriggerSession(ctx, session); err != nil {
+		own, err := q.CreateTriggerSession(ctx, session)
+		if err != nil {
 			return fmt.Errorf("start the watcher's conversation: %w", err)
+		}
+		if at != nil {
+			if err := (stay{own: own.ID, bot: at.bot}).keep(ctx, q); err != nil {
+				return err
+			}
 		}
 		if secret == "" {
 			return nil
@@ -331,6 +337,10 @@ func (s *Service) UpdateWatcher(ctx context.Context, who Who, ref Ref, p Watcher
 	if err != nil {
 		return WatcherView{}, err
 	}
+	bot, err := s.watcherAgentChange(ctx, who, ref, p)
+	if err != nil {
+		return WatcherView{}, err
+	}
 	now := s.now()
 	id, err := s.changeWatcher(ctx, who, ref, func(q *db.Queries, row *db.Watcher) error {
 		if p.changesWhatItDoes() {
@@ -341,6 +351,9 @@ func (s *Service) UpdateWatcher(ctx context.Context, who Who, ref Ref, p Watcher
 			waitingOnWatcher(row).drop()
 		}
 		if err := patchWatcher(ctx, q, row, p, l); err != nil {
+			return err
+		}
+		if err := bot.keep(ctx, q); err != nil {
 			return err
 		}
 		switch {
@@ -356,6 +369,22 @@ func (s *Service) UpdateWatcher(ctx context.Context, who Who, ref Ref, p Watcher
 		return WatcherView{}, err
 	}
 	return s.watcherView(ctx, who, id)
+}
+
+// watcherAgentChange is checkAgentChange for one of the caller's own watchers.
+// Another's is left for the change itself to refuse.
+func (s *Service) watcherAgentChange(ctx context.Context, who Who, ref Ref, p WatcherPatch) (stay, error) {
+	if p.AgentID == nil && !p.Hub {
+		return stay{}, nil
+	}
+	v, err := s.Watcher(ctx, who, ref)
+	if err != nil {
+		return stay{}, err
+	}
+	if !madeBy(who, v.CreatedBy) {
+		return stay{}, nil
+	}
+	return s.checkAgentChange(ctx, watcherOf(&v.Watcher), p.AgentID, p.Hub)
 }
 
 func patchWatcher(ctx context.Context, q *db.Queries, row *db.Watcher, p WatcherPatch, l Limits) error {
