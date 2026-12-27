@@ -724,7 +724,7 @@ func TestGetSaysWhichAgentRunsIt(t *testing.T) {
 		"none, due":   {strings.Replace(schedule(scheduleID, "standup"), named, "", 1), "its maker chooses one: oa schedules update acme standup --agent NAME\n"},
 		"none, stops": {strings.NewReplacer(named, "", `"active"`, `"paused","paused_reason":"no_agent"`).Replace(schedule(scheduleID, "standup")), "oa schedules update acme standup --agent NAME, then resume it"},
 		"none, says":  {strings.NewReplacer(named, "", `"active"`, `"paused","paused_reason":"no_agent"`).Replace(schedule(scheduleID, "standup")), "it has no agent to run it"},
-		"none, stuck": {strings.NewReplacer(named, "", `"active"`, `"paused","can_take_over":true`).Replace(schedule(scheduleID, "standup")), "whoever takes it over chooses one: oa schedules update acme standup --agent NAME"},
+		"none, stuck": {strings.NewReplacer(named, "", `"active"`, `"paused","maker_cannot_resume":true,"can_take_over":true`).Replace(schedule(scheduleID, "standup")), "whoever takes it over chooses one: oa schedules update acme standup --agent NAME"},
 		"two words":   {strings.Replace(schedule(scheduleID, "daily news"), named, "", 1), "oa schedules update acme " + scheduleID + " --agent NAME"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -740,22 +740,41 @@ func TestGetSaysWhichAgentRunsIt(t *testing.T) {
 	}
 }
 
-// One whose maker cannot start it again says who can, and nobody else's does.
-func TestGetSaysWhenAnAdminMustTakeItOver(t *testing.T) {
-	const how = "an admin takes it over: oa schedules take-over acme standup"
+// One whose maker cannot start it again says who can, or that nobody can, and
+// nobody else's does.
+func TestGetSaysWhatIsLeftWhenItsMakerCannotResumeIt(t *testing.T) {
+	const (
+		lost    = "left, or may no longer run it or post where it answers"
+		how     = "an admin takes it over: oa schedules take-over acme standup"
+		nobody  = "it answers them alone, so it cannot be taken over: oa schedules delete acme standup"
+		chooses = "chooses one"
+	)
+	unnamed := strings.Replace(schedule(scheduleID, "standup"), `"agent_id":"`+agentID+`","agent_name":"triage",`, "", 1)
 	for name, tc := range map[string]struct {
 		more string
-		want bool
-	}{"stuck": {`"paused","paused_reason":"by_person","can_take_over":true`, true}, "not": {`"paused","paused_reason":"by_person"`, false}} {
+		want []string
+		not  []string
+	}{
+		"stuck":  {`"paused","maker_cannot_resume":true,"can_take_over":true`, []string{lost, how, chooses}, []string{nobody}},
+		"theirs": {`"paused","maker_cannot_resume":true`, []string{lost, nobody}, []string{how, chooses}},
+		"not":    {`"paused","paused_reason":"by_person"`, []string{chooses}, []string{lost, how, nobody}},
+	} {
 		clitest.Routes(t, routes(map[string]clitest.Reply{"GET /teams/{id}/schedules/{sid}": {
-			Status: http.StatusOK, Body: strings.Replace(schedule(scheduleID, "standup"), `"active"`, tc.more, 1),
+			Status: http.StatusOK, Body: strings.Replace(unnamed, `"active"`, tc.more, 1),
 		}}))
 		out, err := clitest.Execute(t, commands, "schedules", "get", "acme", scheduleID)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if strings.Contains(out, how) != tc.want {
-			t.Errorf("%s: %q said = %t in:\n%s", name, how, !tc.want, out)
+		for _, want := range tc.want {
+			if !strings.Contains(out, want) {
+				t.Errorf("%s: no %q in:\n%s", name, want, out)
+			}
+		}
+		for _, not := range tc.not {
+			if strings.Contains(out, not) {
+				t.Errorf("%s: %q in:\n%s", name, not, out)
+			}
 		}
 	}
 }

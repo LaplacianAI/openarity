@@ -13,11 +13,13 @@ import (
 func lookups(t *testing.T) interface {
 	gateway.DirectOpener
 	gateway.ChannelLister
+	gateway.PresenceAsker
 } {
 	t.Helper()
 	p, ok := slack.New().(interface {
 		gateway.DirectOpener
 		gateway.ChannelLister
+		gateway.PresenceAsker
 	})
 	if !ok {
 		t.Fatal("slack opens no direct conversation or lists no channel")
@@ -75,20 +77,27 @@ func TestADirectConversationsRefusalSaysWhatToDo(t *testing.T) {
 	}
 }
 
-// Slack's trouble is not its no: only what it would say again is a Refusal.
+// Slack's trouble is not its no: whatever is not known to pass is a Refusal,
+// said to the person waiting, one Slack adds later too.
 func TestAnErrorThatMayPassIsNoRefusal(t *testing.T) {
 	t.Parallel()
 	p := lookups(t)
 	for body, want := range map[string]bool{
 		`{"ok":false,"error":"missing_scope"}`:  true,
 		`{"ok":false,"error":"token_revoked"}`:  true,
+		`{"ok":false,"error":"user_disabled"}`:  true,
+		`{"ok":false,"error":"no_permission"}`:  true,
+		`{"ok":false,"error":"token_expired"}`:  true,
+		`{"ok":false,"error":"said_next_year"}`: true,
+		`{"ok":false}`:                          false,
 		`{"ok":false,"error":"internal_error"}`: false,
 		`{"ok":false,"error":"ratelimited"}`:    false,
 		`not json`:                              false,
 	} {
 		_, direct := p.DirectRef([]byte(body))
 		_, name := p.ChannelName([]byte(body))
-		for what, err := range map[string]error{"DirectRef": direct, "ChannelName": name} {
+		_, in := p.InChat([]byte(body))
+		for what, err := range map[string]error{"DirectRef": direct, "ChannelName": name, "InChat": in} {
 			var refused *gateway.Refusal
 			if err == nil || errors.As(err, &refused) != want {
 				t.Errorf("%s(%s) = %v, a refusal %t, want %t", what, body, err, !want, want)

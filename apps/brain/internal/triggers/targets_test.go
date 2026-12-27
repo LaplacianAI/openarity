@@ -371,9 +371,9 @@ func TestAScheduleInAChatRunsInTheChatsConversation(t *testing.T) {
 	}
 
 	// Its maker's DM is theirs alone: it is not handed on, and is not said to be.
-	c.exec(t, `UPDATE schedules SET status = 'paused', paused_reason = 'maker_gone', next_fire_at = NULL WHERE id = $1`, v.ID)
-	if v, err := c.service.Schedule(t.Context(), c.who(), Ref{ID: v.ID}); err != nil || v.CanTakeOver {
-		t.Errorf("one in its maker's direct messages says it can be taken over: %t, %v", v.CanTakeOver, err)
+	c.exec(t, `UPDATE schedules SET created_by = NULL, status = 'paused', paused_reason = 'maker_gone', next_fire_at = NULL WHERE id = $1`, v.ID)
+	if v, err := c.service.Schedule(t.Context(), Who{Team: c.team, User: c.other, Manage: true}, Ref{ID: v.ID}); err != nil || v.CanTakeOver || !v.MakerCannotResume {
+		t.Errorf("one in its maker's direct messages says %+v, %v; want only that its maker cannot resume it", v.hold, err)
 	}
 	_, err = c.service.TakeOver(t.Context(), Who{Team: c.team, User: c.other, Manage: true}, Ref{ID: v.ID})
 	kindIs(t, err, Conflict, "direct messages")
@@ -383,7 +383,7 @@ func TestAScheduleInAChatRunsInTheChatsConversation(t *testing.T) {
 	in = hourly("in my thread")
 	in.Target = Target{Kind: TargetChat, SessionID: thread}
 	th := c.make(t, in)
-	c.exec(t, `UPDATE schedules SET status = 'paused', paused_reason = 'maker_gone', next_fire_at = NULL WHERE id = $1`, th.ID)
+	c.exec(t, `UPDATE schedules SET created_by = NULL, status = 'paused', paused_reason = 'maker_gone', next_fire_at = NULL WHERE id = $1`, th.ID)
 	_, err = c.service.TakeOver(t.Context(), Who{Team: c.team, User: c.other, Manage: true, ChannelWrite: true}, Ref{ID: th.ID})
 	kindIs(t, err, Conflict, "own thread")
 }
@@ -436,7 +436,7 @@ func TestAChannelPostIsCheckedAgainAndItsThreadReadsIt(t *testing.T) {
 	}
 
 	// It can be handed on, to one who may write to channels.
-	c.exec(t, `UPDATE schedules SET status = 'paused', paused_reason = 'maker_gone', next_fire_at = NULL WHERE id = $1`, v.ID)
+	c.exec(t, `UPDATE schedules SET created_by = NULL, status = 'paused', paused_reason = 'maker_gone', next_fire_at = NULL WHERE id = $1`, v.ID)
 	_, err = c.service.TakeOver(t.Context(), Who{Team: c.team, User: c.other, Manage: true}, Ref{ID: v.ID})
 	kindIs(t, err, Forbidden, "channel:write")
 	if _, err := c.service.TakeOver(t.Context(), Who{Team: c.team, User: c.other, Manage: true, ChannelWrite: true}, Ref{ID: v.ID}); err != nil {

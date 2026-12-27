@@ -604,8 +604,9 @@ func TestAWatcherIsTakenOverAsAScheduleIs(t *testing.T) {
 	_, err := w.service.TakeOverWatcher(t.Context(), admin, Ref{ID: v.ID})
 	kindIs(t, err, Conflict, "only a paused watcher")
 	w.exec(t, `UPDATE watchers SET status = 'paused', paused_reason = 'maker_gone', next_check_at = NULL WHERE id = $1`, v.ID)
-	if v, err := w.service.Watcher(t.Context(), admin, Ref{ID: v.ID}); err != nil || !v.CanTakeOver {
-		t.Errorf("one its maker left says it can be taken over: %t, %v", v.CanTakeOver, err)
+	w.exec(t, `DELETE FROM team_members WHERE user_id = $1`, w.maker)
+	if v, err := w.service.Watcher(t.Context(), admin, Ref{ID: v.ID}); err != nil || !v.CanTakeOver || !v.MakerCannotResume {
+		t.Errorf("one its maker left says %+v, %v; want both", v.hold, err)
 	}
 	// A bind holding the admin's user: refused rather than waited for, as
 	// the watcher's row is already held; nothing changes.
@@ -626,6 +627,9 @@ func TestAWatcherIsTakenOverAsAScheduleIs(t *testing.T) {
 	got, err := w.service.TakeOverWatcher(t.Context(), admin, Ref{ID: v.ID})
 	if err != nil || got.CreatedBy == nil || *got.CreatedBy != w.other {
 		t.Fatalf("taken over = %v, %v", got.CreatedBy, err)
+	}
+	if got.CanTakeOver || got.MakerCannotResume || got.PausedReason == nil || *got.PausedReason != ByPerson {
+		t.Errorf("taken over, it says %+v, paused as %v", got.hold, got.PausedReason)
 	}
 	var user uuid.UUID
 	w.scan(t, &user, `SELECT user_id FROM sessions WHERE id = $1`, v.SessionID)

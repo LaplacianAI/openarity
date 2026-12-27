@@ -165,6 +165,8 @@ export function Writing<T>({
     onSuccess: (saved) => onSaved(saved),
   });
   const onItsWay = useIsMutating({ mutationKey: key ?? [id] }) > 0 || saving.isPending;
+  // One from before this was opened: Save waits for it, and says why.
+  const earlier = onItsWay && !saving.isPending;
   const typed = text.trim();
   const long = [...typed].length;
   const canSave = ready && typed !== "" && typed !== initial && long <= KNOWN_MAX;
@@ -203,7 +205,9 @@ export function Writing<T>({
           </Field>
         )}
         <div id={`${id}-more`} className="flex items-baseline justify-between gap-3">
-          <p className="text-xs text-muted-foreground">{hint}</p>
+          <p className="text-xs text-muted-foreground">
+            {earlier ? "Your last change is still being saved. Save this one after it." : hint}
+          </p>
           {long > KNOWN_MAX - 40 ? (
             <span
               className={cn(

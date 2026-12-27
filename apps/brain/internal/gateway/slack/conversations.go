@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
 )
@@ -49,7 +50,7 @@ func (provider) DirectRef(body []byte) (string, error) {
 	case !a.OK && a.Error == "user_not_found":
 		return "", &gateway.Refusal{Msg: "slack does not know you on this workspace"}
 	case !a.OK:
-		return "", no(body)
+		return "", no(a.Error, body)
 	case !channelPattern.MatchString(a.Channel.ID):
 		return "", errors.New("slack opened a conversation with no id")
 	}
@@ -107,20 +108,28 @@ func (provider) InChat(body []byte) (bool, error) {
 	case a.Error == "channel_not_found":
 		return false, nil
 	}
-	return false, no(body)
+	return false, no(a.Error, body)
 }
 
-// no is an answer that says no, as an error: a Refusal when asking again would
-// get the same.
-func no(body []byte) error {
-	said, same, err := refused(body)
+// passing is what Slack says of its own trouble, which may be gone a moment
+// later. Only these are listed: a person is waiting for a lookup, and any
+// other no, one Slack adds later too, is better read than tried again for ever.
+var passing = []string{
+	"ratelimited", "rate_limited", "internal_error", "fatal_error", "service_unavailable",
+	"request_timeout", "team_added_to_org", "org_login_required",
+}
+
+// no is a lookup's answer that says no, as an error: a Refusal unless it may
+// pass. A post is held to final instead, as nobody waits for it.
+func no(code string, body []byte) error {
+	said, _, err := refused(body)
 	if err != nil {
 		return err
 	}
-	if same {
-		return &gateway.Refusal{Msg: said}
+	if code == "" || slices.Contains(passing, code) {
+		return errors.New(said)
 	}
-	return errors.New(said)
+	return &gateway.Refusal{Msg: said}
 }
 
 // ChannelName reads conversations.info's answer: a channel the bot is in, by
@@ -138,7 +147,7 @@ func (provider) ChannelName(body []byte) (string, error) {
 		return "", &gateway.Refusal{Msg: "the Slack app may not read that channel: it needs channels:read for a public one, " +
 			"groups:read for a private one"}
 	case !a.OK:
-		return "", no(body)
+		return "", no(a.Error, body)
 	case a.Channel.IsIM, a.Channel.IsMpIM:
 		return "", &gateway.Refusal{Msg: "that is a direct message, not a channel"}
 	case a.Channel.IsArchived:

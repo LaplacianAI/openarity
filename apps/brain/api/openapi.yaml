@@ -5369,7 +5369,7 @@ paths:
                 type: string
                 examples: ["only a paused schedule can be resumed; this one is active"]
         "503":
-          description: Where it is to answer, or whether the agent's bot can answer there, could not be checked just now; nothing was saved
+          description: Whether the new agent's bot can answer where it does could not be checked just now; nothing was saved
           headers:
             Retry-After:
               $ref: "#/components/headers/RetryAfter"
@@ -5488,7 +5488,8 @@ paths:
         then, so a caller who may not start runs in the team is refused with
         403, as is one without `channel:write` for a schedule posting where a
         group reads it. A schedule answering in its maker's direct messages
-        or their own thread cannot be handed on: 409.
+        or their own thread cannot be handed on: 409. One paused for its
+        maker reads `by_person` from then, or `no_agent` with no agent.
       responses:
         "200":
           description: Taken over
@@ -5648,7 +5649,7 @@ paths:
                 type: string
                 examples: ["you already have 5 schedules and watchers, which is this team's limit per person; delete one first"]
         "503":
-          description: The secret store, or the platform asked whether the agent's bot can answer there, did not answer; the watcher was not made
+          description: The secret store did not answer, or where it is to answer, or whether the agent's bot can answer there, could not be checked just now; the watcher was not made
           headers:
             Retry-After:
               $ref: "#/components/headers/RetryAfter"
@@ -5722,7 +5723,7 @@ paths:
                 type: string
                 examples: ["only a paused watcher can be resumed; this one is active"]
         "503":
-          description: Where it is to answer, or whether the agent's bot can answer there, could not be checked just now; nothing was saved
+          description: Whether the new agent's bot can answer where it does could not be checked just now; nothing was saved
           headers:
             Retry-After:
               $ref: "#/components/headers/RetryAfter"
@@ -5834,7 +5835,8 @@ paths:
         posting where a group reads it. One answering in its maker's direct
         messages or their own thread cannot be handed on: 409. A webhook
         watcher gets a new secret, in this answer only as `secret`, so the
-        one its old maker held stops working.
+        one its old maker held stops working. One paused for its maker reads
+        `by_person` from then, or `no_agent` with no agent.
       responses:
         "200":
           description: Taken over
@@ -12683,14 +12685,21 @@ components:
             longer allowed to start runs, or, for one posting where a group
             reads it, to write to channels; `no_agent` is no agent to run,
             until one is chosen.
-        can_take_over:
+        maker_cannot_resume:
           type: boolean
           description: |
             True when it is paused and its maker left, or may no longer start
-            runs or post where it answers, so whoever holds `schedule:manage`
-            may take it over; whatever paused it. Absent otherwise, for one
-            that answers in its maker's direct messages or their own thread,
-            which is not handed on, and always in a list.
+            runs or post where it answers, whatever paused it. Absent
+            otherwise, and always in a list.
+        can_take_over:
+          type: boolean
+          description: |
+            True when `maker_cannot_resume` is and it can be handed on: one
+            that answers in its maker's direct messages or their own thread is
+            not. It is the same whoever asks. Taking it over needs
+            `schedule:manage`, and, as it runs as the caller from then,
+            `run:write`, and `channel:write` for one posting where a group
+            reads it. Absent otherwise, and always in a list.
         next_fire_at:
           type: string
           format: date-time
@@ -13090,14 +13099,21 @@ components:
             `maker_cannot_run`, `maker_gone` or `no_agent`, as for a
             schedule. `failing` is five failed runs in a row, or what
             it looks at failing for a day.
-        can_take_over:
+        maker_cannot_resume:
           type: boolean
           description: |
             True when it is paused and its maker left, or may no longer start
-            runs or post where it answers, so whoever holds `schedule:manage`
-            may take it over; whatever paused it. Absent otherwise, for one
-            that answers in its maker's direct messages or their own thread,
-            which is not handed on, and always in a list.
+            runs or post where it answers, whatever paused it. Absent
+            otherwise, and always in a list.
+        can_take_over:
+          type: boolean
+          description: |
+            True when `maker_cannot_resume` is and it can be handed on: one
+            that answers in its maker's direct messages or their own thread is
+            not. It is the same whoever asks. Taking it over needs
+            `schedule:manage`, and, as it runs as the caller from then,
+            `run:write`, and `channel:write` for one posting where a group
+            reads it. Absent otherwise, and always in a list.
         next_check_at:
           type: string
           format: date-time

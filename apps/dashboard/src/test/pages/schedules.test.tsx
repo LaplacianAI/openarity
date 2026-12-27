@@ -34,7 +34,7 @@ afterEach(() => {
 });
 
 const ALL = ["schedule:read", "schedule:write"];
-const MANAGER = [...ALL, "schedule:manage"];
+const MANAGER = [...ALL, "schedule:manage", "run:write"];
 
 function schedule(over: Partial<Schedule> = {}): Schedule {
   return {
@@ -805,10 +805,11 @@ describe("a schedule's page", () => {
         status: "paused",
         paused_reason: "maker_gone",
         created_by: "someone-else",
+        maker_cannot_resume: true,
         can_take_over: true,
         next_fire_at: undefined,
       }),
-      [...ALL, "schedule:manage"],
+      MANAGER,
     );
     at("/ui/schedules/s1");
     expect(await screen.findByText("Paused: its maker left the team.")).toBeInTheDocument();
@@ -821,6 +822,7 @@ describe("a schedule's page", () => {
         status: "paused",
         paused_reason: "maker_gone",
         created_by: "someone-else",
+        maker_cannot_resume: true,
         can_take_over: true,
         next_fire_at: undefined,
       }),
@@ -832,7 +834,12 @@ describe("a schedule's page", () => {
     // Nor of one's own, which taking over would be refused as resuming is.
     cleanup();
     page(
-      schedule({ status: "paused", paused_reason: "maker_cannot_run", can_take_over: true }),
+      schedule({
+        status: "paused",
+        paused_reason: "maker_cannot_run",
+        maker_cannot_resume: true,
+        can_take_over: true,
+      }),
       MANAGER,
     );
     at("/ui/schedules/s1");
@@ -933,11 +940,14 @@ describe("a schedule's page", () => {
       status: "paused",
       paused_reason: "no_agent",
       agent_id: undefined,
+      maker_cannot_resume: true,
       can_take_over: true,
     });
     const TAKE = "POST /teams/{id}/schedules/{sid}/take-over";
     page(none, MANAGER, {
-      [TAKE]: { body: { ...none, created_by: ME, can_take_over: undefined } },
+      [TAKE]: {
+        body: { ...none, created_by: ME, maker_cannot_resume: undefined, can_take_over: undefined },
+      },
     });
     at("/ui/schedules/s1");
     await userEvent.click(await screen.findByRole("button", { name: "Take over" }));
@@ -1079,16 +1089,50 @@ describe("a schedule's page", () => {
         created_by: "someone-else",
         status: "paused",
         paused_reason: "maker_gone",
+        maker_cannot_resume: true,
         can_take_over: true,
         next_fire_at: undefined,
       }),
-      ["schedule:read", "schedule:manage"],
+      ["schedule:read", "schedule:manage", "run:write"],
     );
     at("/ui/schedules/s1");
     expect(await screen.findByRole("button", { name: "Take over" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Resume" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Delete" })).not.toBeInTheDocument();
   });
+
+  // It would run as them, so the brain refuses one who may not run it or post there.
+  it.each([
+    ["own", ["channel:write"], "Taking it over needs run:write, as it would run as you."],
+    ["channel", ["run:write"], "Taking it over needs channel:write, as it would run as you."],
+    ["chat", [], "Taking it over needs run:write and channel:write, as it would run as you."],
+    ["own", ["run:write"], null],
+    ["channel", ["run:write", "channel:write"], null],
+  ] as const)(
+    "says what a manager lacks to take over one answering in %s with %j",
+    async (kind, has, needs) => {
+      page(
+        schedule({
+          created_by: "someone-else",
+          status: "paused",
+          paused_reason: "maker_gone",
+          target: { kind, label: "Acme" },
+          maker_cannot_resume: true,
+          can_take_over: true,
+        }),
+        [
+          ...ALL.filter((p) => p !== "run:write" && p !== "channel:write"),
+          "schedule:manage",
+          ...has,
+        ],
+      );
+      at("/ui/schedules/s1");
+      if (needs) expect(await screen.findByText(new RegExp(needs))).toBeInTheDocument();
+      else expect(await screen.findByRole("button", { name: "Take over" })).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Take over" }) === null).toBe(needs !== null);
+      expect(screen.queryByText(/Taking it over needs/) !== null).toBe(needs !== null);
+    },
+  );
 
   it("offers nothing to change without schedule:write, and says so", async () => {
     page(schedule(), ["schedule:read"]);

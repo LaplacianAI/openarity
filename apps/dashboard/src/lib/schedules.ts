@@ -156,6 +156,9 @@ export function needsAgent(x: Pick<Schedule | Watcher, "agent_id" | "status">): 
   return !x.agent_id && x.status !== "done" && x.status !== "deleted";
 }
 
+/** What a maker who cannot start one again did, or lost. */
+const MAKER_LOST = "left, or may no longer run it or post where it answers";
+
 /**
  * What one with no agent opens with, before anything else it might say: it
  * starts nothing until it has one, which its maker alone may choose. That its
@@ -171,11 +174,12 @@ function noAgentSays(x: Schedule | Watcher, mine: boolean | null): string | null
   if (mine === null) return says;
   if (!mine)
     return x.can_take_over
-      ? `${says} Its maker left, or may no longer run it: an admin can take it over and choose one.`
-      : `${says} Its maker can choose one.`;
+      ? `${says} Its maker ${MAKER_LOST}: an admin can take it over and choose one.`
+      : x.maker_cannot_resume
+        ? `${says} Its maker ${MAKER_LOST}, and it answers them alone: delete it and make another.`
+        : `${says} Its maker can choose one.`;
   if (!paused) return `${says} Choose one.`;
-  // Whoever left and is back may start it again; one who lost the right may not.
-  if (why === "maker_cannot_run" || (x.can_take_over && why !== "maker_gone"))
+  if (x.maker_cannot_resume)
     return `${pausedSays("maker_cannot_run")} It has no agent either: once you may run it again, choose one and resume it.`;
   return why === "no_agent"
     ? `${says} Choose one to start it again.`

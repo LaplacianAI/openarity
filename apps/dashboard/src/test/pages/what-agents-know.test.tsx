@@ -611,10 +611,20 @@ describe("what agents know of someone", () => {
       await userEvent.type(await box(sheet), " weekly");
       // Another line forgotten has the list read again before the save answers.
       await press(sheet, "Forget: One message a day");
-      expect(await within(sheet).findByText("Approves payouts daily")).toBeInTheDocument();
+      await waitFor(() =>
+        expect(within(sheet).queryByRole("button", { name: "Undo" })).toBeInTheDocument(),
+      );
+      const reads = () => sent(seen, "GET").filter((r) => r.path.includes("about=p-Raj")).length;
+      await waitFor(() => expect(reads()).toBeGreaterThan(1));
+      await new Promise((done) => setTimeout(done, 50));
       expect(await box(sheet)).toHaveValue("Approves payouts weekly");
+      // It is this line that was saved: not shown beside it, to be changed as another.
+      expect(within(sheet).queryByText("Approves payouts daily")).toBeNull();
+      expect(within(sheet).getByText(/last change is still being saved/)).toBeInTheDocument();
       go();
-      await waitFor(() => expect(within(sheet).queryByText("Approves payouts daily")).toBeNull());
+      await waitFor(() =>
+        expect(within(sheet).queryByText(/last change is still being saved/)).toBeNull(),
+      );
       expect(await box(sheet)).toHaveValue("Approves payouts weekly");
       expect(told).not.toHaveBeenCalled();
       await press(sheet, "Save");

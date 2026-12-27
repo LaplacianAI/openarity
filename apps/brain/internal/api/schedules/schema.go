@@ -115,17 +115,18 @@ type schedule struct {
 	SessionID uuid.UUID  `json:"session_id"`
 	// EarlierSessionID is its own conversation, while it still holds runs
 	// from before they ran in its chat (those not moved into it).
-	EarlierSessionID *uuid.UUID  `json:"earlier_session_id,omitempty"`
-	Status           string      `json:"status"`
-	PausedReason     *string     `json:"paused_reason,omitempty"`
-	CanTakeOver      bool        `json:"can_take_over,omitempty"`
-	NextFireAt       *time.Time  `json:"next_fire_at,omitempty"`
-	Upcoming         []time.Time `json:"upcoming"`
-	LastFiredAt      *time.Time  `json:"last_fired_at,omitempty"`
-	LastOutcome      *string     `json:"last_outcome,omitempty"`
-	CreatedBy        *uuid.UUID  `json:"created_by,omitempty"`
-	CreatedAt        time.Time   `json:"created_at"`
-	UpdatedAt        time.Time   `json:"updated_at"`
+	EarlierSessionID  *uuid.UUID  `json:"earlier_session_id,omitempty"`
+	Status            string      `json:"status"`
+	PausedReason      *string     `json:"paused_reason,omitempty"`
+	MakerCannotResume bool        `json:"maker_cannot_resume,omitempty"`
+	CanTakeOver       bool        `json:"can_take_over,omitempty"`
+	NextFireAt        *time.Time  `json:"next_fire_at,omitempty"`
+	Upcoming          []time.Time `json:"upcoming"`
+	LastFiredAt       *time.Time  `json:"last_fired_at,omitempty"`
+	LastOutcome       *string     `json:"last_outcome,omitempty"`
+	CreatedBy         *uuid.UUID  `json:"created_by,omitempty"`
+	CreatedAt         time.Time   `json:"created_at"`
+	UpdatedAt         time.Time   `json:"updated_at"`
 	// WaitingChange is an agent's change waiting for its maker's yes.
 	WaitingChange *waitingChange `json:"waiting_change,omitempty"`
 }
@@ -149,7 +150,7 @@ func view(v triggers.ScheduleView) schedule {
 		ID: v.ID, Name: v.Name, Objective: v.Objective, When: whenOf(v.Schedule), Timezone: v.Timezone,
 		AgentID: v.AgentID, AgentName: v.AgentName, Target: targetOf(v), SessionID: v.SessionID, EarlierSessionID: v.EarlierSessionID,
 		Status:       v.Status,
-		PausedReason: v.PausedReason, CanTakeOver: v.CanTakeOver, NextFireAt: v.NextFireAt, Upcoming: v.Upcoming,
+		PausedReason: v.PausedReason, MakerCannotResume: v.MakerCannotResume, CanTakeOver: v.CanTakeOver, NextFireAt: v.NextFireAt, Upcoming: v.Upcoming,
 		LastFiredAt: v.LastFiredAt, CreatedBy: v.CreatedBy, CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt,
 	}
 	if out.Upcoming == nil {

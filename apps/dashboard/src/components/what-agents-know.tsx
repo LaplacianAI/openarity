@@ -211,10 +211,14 @@ function Lines({
   // The list may show what a save made before the save itself has answered:
   // until it has, the line is not gone, and stays with what is being written.
   const saving = useIsMutating({ mutationKey: savingKey(teamId, at) }) > 0;
-  const [last, setLast] = useState<KnownLine | null>(null);
-  if (found && found !== last) setLast(found);
+  // The last list that had the line, to tell what that save has added since.
+  const [last, setLast] = useState<{ line: KnownLine; of: unknown; with: Set<string> } | null>(
+    null,
+  );
+  if (found && (found !== last?.line || lines.data !== last.of))
+    setLast({ line: found, of: lines.data, with: listed });
   const missing = at !== null && lines.data !== undefined && !found;
-  const held = missing && saving && last && idOf(last) === at ? [last] : [];
+  const held = missing && saving && last && idOf(last.line) === at ? last : null;
   const gone = missing && !saving;
   useEffect(() => {
     if (!gone) return;
@@ -230,8 +234,9 @@ function Lines({
     >
       {(data) => {
         const all = withKept(
-          data.pages.flatMap((p) => p.items),
-          [...kept.map((k) => k.line), ...held],
+          // What was saved is not shown twice: it is this line until the save answers.
+          data.pages.flatMap((p) => p.items).filter((l) => !held || held.with.has(l.id)),
+          [...kept.map((k) => k.line), ...(held ? [held.line] : [])],
         );
         // With more to load, the way to it stays though those read are all forgotten.
         if (all.length === 0 && !lines.hasNextPage) {

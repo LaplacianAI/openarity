@@ -81,16 +81,22 @@ describe("one with no agent to run it", () => {
     for (const [over, mine, want] of cases)
       expect(scheduleFinding({ ...none, ...over }, mine), JSON.stringify([over, mine])).toBe(want);
     // Its maker left or lost the right while it was paused: only who takes it over can.
-    const stuck = { ...none, can_take_over: true };
+    const stuck = { ...none, maker_cannot_resume: true, can_take_over: true };
     expect(scheduleFinding(stuck, false)).toBe(
-      "Paused: it has no agent to run it. Its maker left, or may no longer run it: an admin can take it over and choose one.",
+      "Paused: it has no agent to run it. Its maker left, or may no longer run it or post where it answers: an admin can take it over and choose one.",
+    );
+    // One that answers its maker alone is not handed on, so nobody can.
+    const theirs = { ...none, maker_cannot_resume: true };
+    expect(scheduleFinding(theirs, false)).toBe(
+      "Paused: it has no agent to run it. Its maker left, or may no longer run it or post where it answers, and it answers them alone: delete it and make another.",
     );
     // Its maker is told what they lack, as an agent alone would not start it again.
     const lacks =
       "Paused: its maker may no longer run it, or post where it answers. It has no agent either: once you may run it again, choose one and resume it.";
     expect(scheduleFinding(stuck, true)).toBe(lacks);
-    expect(scheduleFinding({ ...none, paused_reason: "maker_cannot_run" }, true)).toBe(lacks);
-    expect(scheduleFinding({ ...stuck, paused_reason: "maker_gone" }, true)).toBe(
+    expect(scheduleFinding(theirs, true)).toBe(lacks);
+    // Not once they have it back, whatever it was paused for.
+    expect(scheduleFinding({ ...none, paused_reason: "maker_cannot_run" }, true)).toBe(
       "Paused: it has no agent to run it. Choose one, then resume it.",
     );
     expect(watcherFinding({ ...waiting, agent_id: undefined })).toBe(

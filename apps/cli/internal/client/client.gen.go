@@ -5894,11 +5894,12 @@ type Schedule struct {
 	// AgentName The name of the agent it runs. Absent with `agent_id`.
 	AgentName *string `json:"agent_name,omitempty" yaml:"agent_name,omitempty"`
 
-	// CanTakeOver True when it is paused and its maker left, or may no longer start
-	// runs or post where it answers, so whoever holds `schedule:manage`
-	// may take it over; whatever paused it. Absent otherwise, for one
-	// that answers in its maker's direct messages or their own thread,
-	// which is not handed on, and always in a list.
+	// CanTakeOver True when `maker_cannot_resume` is and it can be handed on: one
+	// that answers in its maker's direct messages or their own thread is
+	// not. It is the same whoever asks. Taking it over needs
+	// `schedule:manage`, and, as it runs as the caller from then,
+	// `run:write`, and `channel:write` for one posting where a group
+	// reads it. Absent otherwise, and always in a list.
 	CanTakeOver *bool     `json:"can_take_over,omitempty" yaml:"can_take_over,omitempty"`
 	CreatedAt   time.Time `json:"created_at" yaml:"created_at"`
 
@@ -5913,9 +5914,14 @@ type Schedule struct {
 	LastFiredAt      *time.Time          `json:"last_fired_at,omitempty" yaml:"last_fired_at,omitempty"`
 
 	// LastOutcome What its newest fire did; see ScheduleFire.
-	LastOutcome *string    `json:"last_outcome,omitempty" yaml:"last_outcome,omitempty"`
-	Name        string     `json:"name" yaml:"name"`
-	NextFireAt  *time.Time `json:"next_fire_at,omitempty" yaml:"next_fire_at,omitempty"`
+	LastOutcome *string `json:"last_outcome,omitempty" yaml:"last_outcome,omitempty"`
+
+	// MakerCannotResume True when it is paused and its maker left, or may no longer start
+	// runs or post where it answers, whatever paused it. Absent
+	// otherwise, and always in a list.
+	MakerCannotResume *bool      `json:"maker_cannot_resume,omitempty" yaml:"maker_cannot_resume,omitempty"`
+	Name              string     `json:"name" yaml:"name"`
+	NextFireAt        *time.Time `json:"next_fire_at,omitempty" yaml:"next_fire_at,omitempty"`
 
 	// Objective What to do each time it runs.
 	Objective string `json:"objective" yaml:"objective"`
@@ -7067,11 +7073,12 @@ type Watcher struct {
 	// AgentName The name of the agent it runs. Absent with `agent_id`.
 	AgentName *string `json:"agent_name,omitempty" yaml:"agent_name,omitempty"`
 
-	// CanTakeOver True when it is paused and its maker left, or may no longer start
-	// runs or post where it answers, so whoever holds `schedule:manage`
-	// may take it over; whatever paused it. Absent otherwise, for one
-	// that answers in its maker's direct messages or their own thread,
-	// which is not handed on, and always in a list.
+	// CanTakeOver True when `maker_cannot_resume` is and it can be handed on: one
+	// that answers in its maker's direct messages or their own thread is
+	// not. It is the same whoever asks. Taking it over needs
+	// `schedule:manage`, and, as it runs as the caller from then,
+	// `run:write`, and `channel:write` for one posting where a group
+	// reads it. Absent otherwise, and always in a list.
 	CanTakeOver     *bool               `json:"can_take_over,omitempty" yaml:"can_take_over,omitempty"`
 	CooldownSeconds int32               `json:"cooldown_seconds" yaml:"cooldown_seconds"`
 	CreatedAt       time.Time           `json:"created_at" yaml:"created_at"`
@@ -7088,9 +7095,14 @@ type Watcher struct {
 	LastCheckAt *time.Time         `json:"last_check_at,omitempty" yaml:"last_check_at,omitempty"`
 	LastOutcome *string            `json:"last_outcome,omitempty" yaml:"last_outcome,omitempty"`
 	LastRunAt   *time.Time         `json:"last_run_at,omitempty" yaml:"last_run_at,omitempty"`
-	Name        string             `json:"name" yaml:"name"`
-	NextCheckAt *time.Time         `json:"next_check_at,omitempty" yaml:"next_check_at,omitempty"`
-	Objective   string             `json:"objective" yaml:"objective"`
+
+	// MakerCannotResume True when it is paused and its maker left, or may no longer start
+	// runs or post where it answers, whatever paused it. Absent
+	// otherwise, and always in a list.
+	MakerCannotResume *bool      `json:"maker_cannot_resume,omitempty" yaml:"maker_cannot_resume,omitempty"`
+	Name              string     `json:"name" yaml:"name"`
+	NextCheckAt       *time.Time `json:"next_check_at,omitempty" yaml:"next_check_at,omitempty"`
+	Objective         string     `json:"objective" yaml:"objective"`
 
 	// PausedReason Why it is paused: one of `by_person`, `failing`,
 	// `maker_cannot_run`, `maker_gone` or `no_agent`, as for a
@@ -10869,7 +10881,8 @@ type ClientInterface interface {
 	// then, so a caller who may not start runs in the team is refused with
 	// 403, as is one without `channel:write` for a schedule posting where a
 	// group reads it. A schedule answering in its maker's direct messages
-	// or their own thread cannot be handed on: 409.
+	// or their own thread cannot be handed on: 409. One paused for its
+	// maker reads `by_person` from then, or `no_agent` with no agent.
 	//
 	// Corresponds with POST /teams/{id}/schedules/{scheduleID}/take-over (the `TakeOverSchedule` operationId).
 	TakeOverSchedule(ctx context.Context, id TeamID, scheduleID ScheduleID, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -11709,7 +11722,8 @@ type ClientInterface interface {
 	// posting where a group reads it. One answering in its maker's direct
 	// messages or their own thread cannot be handed on: 409. A webhook
 	// watcher gets a new secret, in this answer only as `secret`, so the
-	// one its old maker held stops working.
+	// one its old maker held stops working. One paused for its maker reads
+	// `by_person` from then, or `no_agent` with no agent.
 	//
 	// Corresponds with POST /teams/{id}/watchers/{watcherID}/take-over (the `TakeOverWatcher` operationId).
 	TakeOverWatcher(ctx context.Context, id TeamID, watcherID WatcherID, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -16017,7 +16031,8 @@ func (c *Client) RunSchedule(ctx context.Context, id TeamID, scheduleID Schedule
 // then, so a caller who may not start runs in the team is refused with
 // 403, as is one without `channel:write` for a schedule posting where a
 // group reads it. A schedule answering in its maker's direct messages
-// or their own thread cannot be handed on: 409.
+// or their own thread cannot be handed on: 409. One paused for its
+// maker reads `by_person` from then, or `no_agent` with no agent.
 //
 // Corresponds with POST /teams/{id}/schedules/{scheduleID}/take-over (the `TakeOverSchedule` operationId).
 func (c *Client) TakeOverSchedule(ctx context.Context, id TeamID, scheduleID ScheduleID, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -17287,7 +17302,8 @@ func (c *Client) RollWatcherSecret(ctx context.Context, id TeamID, watcherID Wat
 // posting where a group reads it. One answering in its maker's direct
 // messages or their own thread cannot be handed on: 409. A webhook
 // watcher gets a new secret, in this answer only as `secret`, so the
-// one its old maker held stops working.
+// one its old maker held stops working. One paused for its maker reads
+// `by_person` from then, or `no_agent` with no agent.
 //
 // Corresponds with POST /teams/{id}/watchers/{watcherID}/take-over (the `TakeOverWatcher` operationId).
 func (c *Client) TakeOverWatcher(ctx context.Context, id TeamID, watcherID WatcherID, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -28803,7 +28819,8 @@ type ClientWithResponsesInterface interface {
 	// then, so a caller who may not start runs in the team is refused with
 	// 403, as is one without `channel:write` for a schedule posting where a
 	// group reads it. A schedule answering in its maker's direct messages
-	// or their own thread cannot be handed on: 409.
+	// or their own thread cannot be handed on: 409. One paused for its
+	// maker reads `by_person` from then, or `no_agent` with no agent.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -29697,7 +29714,8 @@ type ClientWithResponsesInterface interface {
 	// posting where a group reads it. One answering in its maker's direct
 	// messages or their own thread cannot be handed on: 409. A webhook
 	// watcher gets a new secret, in this answer only as `secret`, so the
-	// one its old maker held stops working.
+	// one its old maker held stops working. One paused for its maker reads
+	// `by_person` from then, or `no_agent` with no agent.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -40962,7 +40980,8 @@ func (c *ClientWithResponses) RunScheduleWithResponse(ctx context.Context, id Te
 // then, so a caller who may not start runs in the team is refused with
 // 403, as is one without `channel:write` for a schedule posting where a
 // group reads it. A schedule answering in its maker's direct messages
-// or their own thread cannot be handed on: 409.
+// or their own thread cannot be handed on: 409. One paused for its
+// maker reads `by_person` from then, or `no_agent` with no agent.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -42114,7 +42133,8 @@ func (c *ClientWithResponses) RollWatcherSecretWithResponse(ctx context.Context,
 // posting where a group reads it. One answering in its maker's direct
 // messages or their own thread cannot be handed on: 409. A webhook
 // watcher gets a new secret, in this answer only as `secret`, so the
-// one its old maker held stops working.
+// one its old maker held stops working. One paused for its maker reads
+// `by_person` from then, or `no_agent` with no agent.
 //
 // Returns a wrapper object for the known response body format(s).
 //

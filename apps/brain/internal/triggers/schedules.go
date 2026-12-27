@@ -99,9 +99,8 @@ type ScheduleView struct {
 	SessionChannelID *uuid.UUID
 	LastOutcome      string
 	Upcoming         []time.Time
-	// CanTakeOver is that its maker cannot start it again and an admin may
-	// take it over. Read for one alone, not in a list.
-	CanTakeOver bool
+	// Read for one alone, not in a list.
+	hold
 }
 
 // Preview is the next fires of a rule and the zone it reads them in, before
@@ -610,35 +609,11 @@ func (s *Service) TakeOver(ctx context.Context, who Who, ref Ref) (ScheduleView,
 		return ScheduleView{}, refuse(Forbidden, "taking over a schedule takes schedule:manage")
 	}
 	id, err := s.change(ctx, who, ref, func(q *db.Queries, row *db.Schedule) error {
-		stuck, err := makerStuck(ctx, q, scheduleOf(row))
-		if err != nil {
+		if err := takeOver(ctx, q, who, scheduleOf(row)); err != nil {
 			return err
-		}
-		if !stuck {
-			return refuse(Conflict, "only a paused schedule whose maker left, or may no longer run or post where it "+
-				"answers, can be taken over")
-		}
-		group, err := postsInGroup(ctx, q, scheduleOf(row))
-		if err != nil {
-			return err
-		}
-		if !handsOn(scheduleOf(row), group) {
-			return refuse(Conflict, "this schedule answers in its maker's direct messages or their own thread, "+
-				"so it cannot be handed on; delete it and make another")
-		}
-		// It runs as whoever takes it, so they must be able to run, and to
-		// post where a group reads it.
-		if err := holdTaker(ctx, q, who.User); err != nil {
-			return err
-		}
-		if err := mayRun(ctx, q, row.TeamID, who.User, Forbidden,
-			"you may not start runs in this team, so a schedule taken over by you could not run"); err != nil {
-			return err
-		}
-		if group && !who.ChannelWrite {
-			return refuse(Forbidden, "this schedule posts where a group reads it, which takes channel:write")
 		}
 		row.CreatedBy = &who.User
+		row.PausedReason = takenReason(row.PausedReason, row.AgentID)
 		// What an agent asked of the old maker is not the new one's to confirm.
 		waitingOnSchedule(row).drop()
 		if err := q.SetTriggerSessionUser(ctx, db.SetTriggerSessionUserParams{UserID: who.User, ScheduleID: row.ID}); err != nil {
@@ -778,7 +753,7 @@ func (s *Service) view(ctx context.Context, who Who, id uuid.UUID) (ScheduleView
 		return ScheduleView{}, refuse(NotFound, "no such schedule")
 	}
 	v := viewOf(scheduleRow(db.ListScheduleViewsRow(row)), s.now())
-	if v.CanTakeOver, err = s.canTakeOver(ctx, scheduleOf(&v.Schedule)); err != nil {
+	if v.hold, err = s.holdOf(ctx, scheduleOf(&v.Schedule)); err != nil {
 		return ScheduleView{}, err
 	}
 	return v, nil

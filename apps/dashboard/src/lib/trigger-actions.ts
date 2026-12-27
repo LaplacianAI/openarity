@@ -38,8 +38,10 @@ export type TriggerRights = {
    * alone, as its runs are theirs. A manager reading another's has write only.
    */
   drive: boolean;
-  /** Take over one the brain says its maker cannot start again: schedule:manage. */
+  /** Take over one the brain says can be: schedule:manage, and what running it takes. */
   takeOver: boolean;
+  /** What a manager lacks to take that one over, as it would run as them. */
+  takeOverNeeds: string[];
 };
 
 export function useTriggerRights(teamId: string, item: Item | undefined): TriggerRights {
@@ -47,18 +49,25 @@ export function useTriggerRights(teamId: string, item: Item | undefined): Trigge
   const me = useWhoami();
   const write = !perms.isPending && perms.can(WRITE_SCHEDULES);
   const mine = me.id === null || item === undefined ? null : item.created_by === me.id;
+  // Not of one's own: its maker resumes it, or lost what taking it over takes too.
+  const manages =
+    !perms.isPending &&
+    perms.can(MANAGE_SCHEDULES) &&
+    mine !== true &&
+    item?.can_take_over === true;
+  // One in a chat is a group's: its maker's own thread or messages are not handed on.
+  const posts = item?.target.kind === "channel" || item?.target.kind === "chat";
+  const takeOverNeeds = manages
+    ? ["run:write", ...(posts ? ["channel:write"] : [])].filter((p) => !perms.can(p))
+    : [];
   return {
     pending: perms.isPending,
     mine,
     unknown: me.failed && me.id === null,
     write,
     drive: write && mine === true,
-    // Not of one's own: its maker resumes it, or lost what taking it over takes too.
-    takeOver:
-      !perms.isPending &&
-      perms.can(MANAGE_SCHEDULES) &&
-      mine !== true &&
-      item?.can_take_over === true,
+    takeOver: manages && takeOverNeeds.length === 0,
+    takeOverNeeds,
   };
 }
 

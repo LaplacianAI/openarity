@@ -84,26 +84,36 @@ func Command(noun, team, name string, id uuid.UUID) func(verb string) string {
 	return func(verb string) string { return "oa " + noun + " " + verb + " " + team + " " + Typed(name, id) }
 }
 
-// TakeOverRow says that one's maker cannot start it again, and what an admin
-// does then, when the brain says so.
-func TakeOverRow(table *printer.Table, opts *cli.Options, can *bool, command func(verb string) string) {
-	if can == nil || !*can {
+// MakerLost is what a maker who cannot start one again did, or lost.
+const MakerLost = "left, or may no longer run it or post where it answers"
+
+// MakerRow says that one's maker cannot start it again, and what is left to
+// do then, when the brain says so (stuck): an admin takes it over, if it can
+// be handed on (can).
+func MakerRow(table *printer.Table, opts *cli.Options, stuck, can *bool, command func(verb string) string) {
+	if !is(stuck) {
 		return
 	}
-	table.Row("maker", "left, or may no longer run it",
-		opts.Styles.Muted.Render("an admin takes it over: "+command("take-over")))
+	then := "it answers them alone, so it cannot be taken over: " + command("delete")
+	if is(can) {
+		then = "an admin takes it over: " + command("take-over")
+	}
+	table.Row("maker", MakerLost, opts.Styles.Muted.Render(then))
 }
 
+func is(b *bool) bool { return b != nil && *b }
+
 // AgentRow is the agent one runs, or how its maker, who alone may, gives it
-// one: whoever takes it over, when that is what is left (stuck).
-func AgentRow(table *printer.Table, opts *cli.Options, id *uuid.UUID, name *string, status string, stuck *bool, command func(verb string) string) {
+// one: whoever takes it over, when its maker cannot start it again (stuck),
+// and nobody when it cannot be handed on either (can).
+func AgentRow(table *printer.Table, opts *cli.Options, id *uuid.UUID, name *string, status string, stuck, can *bool, command func(verb string) string) {
 	if id == nil {
-		if ended(status) {
+		if ended(status) || (is(stuck) && !is(can)) {
 			table.Row("agent", "none", "")
 			return
 		}
 		who := "its maker chooses one: "
-		if stuck != nil && *stuck {
+		if is(stuck) {
 			who = "whoever takes it over chooses one: "
 		}
 		how := who + command("update") + " --agent NAME"
