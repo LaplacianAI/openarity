@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -33,16 +34,25 @@ type brain struct {
 	chat  []stream.Envelope
 	said  []agents.Words
 	runs  map[string]*run
+	parts map[string]bool   // of which each does a part for another
+	names map[string]string // whose each is, where a test wants that told
 	looks map[string]*waited
 	beats []string // what the computer said to looks before it answered
 	stops []string
 	deaf  bool // whether runs go on that were asked to stop
 	hangs bool // whether a stop is never answered
+	// follows is whether words that a run never read are the next run's, which begins
+	// with them, as they are with the real one.
+	follows bool
 	// deafTo is how many answers to a look are lost on their way.
 	deafTo int
 	// lag is how long after its words a stream brings the first of the chat, and
 	// slow how long the words themselves go unanswered, which got there.
 	lag, slow map[string]time.Duration
+	// late is how much longer some words are on their way than others.
+	late map[string]time.Duration
+	// heards is all that was said, and what became of it.
+	heards []*heard
 	// cut is the streams that bring nothing while it holds, by the words they are
 	// of: their connection is gone, and nobody was told.
 	cut map[string]bool
@@ -57,6 +67,8 @@ type waited struct {
 	at     time.Time // when the computer last said something
 	still  agents.Still
 	answer *agents.Answer
+	// answered is when that came.
+	answered time.Time
 }
 
 // run is an agent at work, as a test plays it.
@@ -76,8 +88,9 @@ type message struct{ id, text string }
 
 func newBrain(works func(r *run)) *brain {
 	return &brain{
-		works: works, news: make(chan struct{}), runs: map[string]*run{}, looks: map[string]*waited{},
+		works: works, news: make(chan struct{}), runs: map[string]*run{}, parts: map[string]bool{}, looks: map[string]*waited{},
 		cut: map[string]bool{}, lost: map[string]error{}, lag: map[string]time.Duration{}, slow: map[string]time.Duration{},
+		late: map[string]time.Duration{},
 	}
 }
 
@@ -107,10 +120,17 @@ func reads(news <-chan struct{}) {
 func (b *brain) Say(ctx context.Context, w agents.Words, after int64) agents.Heard {
 	return func(yield func(agents.Event, error) bool) {
 		b.mu.Lock()
-		trip := b.trip
+		trip, is := b.trip+b.late[w.Text], &heard{words: w, at: time.Now()}
+		b.heards = append(b.heards, is)
 		b.mu.Unlock()
+		known := func(failed bool) {
+			b.mu.Lock()
+			defer b.mu.Unlock()
+			is.known, is.failed = time.Now(), failed
+		}
 		time.Sleep(trip)
 		if ctx.Err() != nil {
+			known(true)
 			yield(agents.Event{}, ctx.Err())
 			return
 		}
@@ -121,6 +141,7 @@ func (b *brain) Say(ctx context.Context, w agents.Words, after int64) agents.Hea
 		}
 		if err != nil {
 			b.mu.Unlock()
+			known(true)
 			yield(agents.Event{}, err)
 			return
 		}
@@ -137,8 +158,11 @@ func (b *brain) Say(ctx context.Context, w agents.Words, after int64) agents.Hea
 			}
 			b.asks(ctx, t, m)
 		}
+		is.id, is.to = m.id, to
+		slow := b.slow[w.Text]
 		b.mu.Unlock()
-		time.Sleep(b.slow[w.Text])
+		time.Sleep(slow)
+		known(false)
 		if after == stream.Start {
 			after = at
 		}
@@ -168,6 +192,7 @@ func (b *brain) begins(ctx context.Context, id string, m message, of ...string) 
 	r.ctx, r.stop = context.WithCancel(context.WithoutCancel(ctx))
 	b.runs[id] = r
 	b.put(id, stream.RunStarted{Agent: "Max", ParentRunID: strings.Join(of, "")})
+	b.parts[id] = strings.Join(of, "") != ""
 	b.put(id, stream.MessageConsumed{MessageIDs: []string{m.id}})
 	go func() {
 		defer r.stop()
@@ -178,6 +203,12 @@ func (b *brain) begins(ctx context.Context, id string, m message, of ...string) 
 			r.state = stream.StatusCancelled
 		}
 		b.put(id, stream.RunFinished{Status: r.state})
+		if b.follows && r.state == stream.StatusSucceeded && len(r.unread) > 0 {
+			next := fmt.Sprint("run", len(b.runs)+1)
+			b.names[next] = b.names[id]
+			b.begins(ctx, next, r.unread[0])
+			b.runs[next].unread = r.unread[1:]
+		}
 	}()
 }
 
@@ -188,7 +219,10 @@ func (b *brain) atWork(id string) bool {
 
 // follow gives the chat after an event until over says that it is.
 func (b *brain) follow(ctx context.Context, of string, after int64, over func() bool, yield func(agents.Event, error) bool) {
-	time.Sleep(b.lag[of])
+	b.mu.Lock()
+	lag := b.lag[of]
+	b.mu.Unlock()
+	time.Sleep(lag)
 	var news chan struct{}
 	for ; ; reads(news) {
 		if ctx.Err() != nil {
@@ -197,7 +231,7 @@ func (b *brain) follow(ctx context.Context, of string, after int64, over func() 
 		}
 		b.mu.Lock()
 		done, cut, gone := over(), b.cut[of], b.gone
-		chat := slices.Clone(b.chat[after:])
+		chat, parts, names := slices.Clone(b.chat[after:]), maps.Clone(b.parts), maps.Clone(b.names)
 		news = b.news
 		b.mu.Unlock()
 		if gone != nil {
@@ -209,7 +243,7 @@ func (b *brain) follow(ctx context.Context, of string, after int64, over func() 
 		}
 		for _, env := range chat {
 			after = env.Seq
-			if !yield(agents.Event{Envelope: env, Late: time.Since(env.At)}, nil) {
+			if !yield(agents.Event{Envelope: env, Agent: names[env.RunID], Part: parts[env.RunID], Late: time.Since(env.At)}, nil) {
 				return
 			}
 		}
@@ -232,11 +266,13 @@ func (b *brain) Decide(ctx context.Context, approval string, after int64, yes bo
 		if after == stream.Start { // it was asked last
 			after = int64(len(b.chat))
 		}
+		b.put(approval, stream.ApprovalDecided{ApprovalID: approval, Decision: map[bool]string{true: "approved", false: "denied"}[yes]})
 		r := b.runs[approval] // a test names it by its run
 		r.waits = false
 		r.unread = append(r.unread, message{"", fmt.Sprint(yes, " ", reason)})
+		slow := b.slow[approval]
 		b.mu.Unlock()
-		time.Sleep(b.slow[approval])
+		time.Sleep(slow)
 		if yield(agents.Event{Envelope: stream.Envelope{Seq: after, Event: stream.Custom{Name: "decided"}}, Own: true}, nil) {
 			b.follow(ctx, approval, after, func() bool { return !b.atWork(approval) }, yield)
 		}
@@ -245,8 +281,11 @@ func (b *brain) Decide(ctx context.Context, approval string, after int64, yes bo
 
 func (b *brain) Listen(ctx context.Context, after int64) agents.Heard {
 	return func(yield func(agents.Event, error) bool) {
+		b.mu.Lock()
+		slow := b.slow[""]
+		b.mu.Unlock()
 		select {
-		case <-time.After(b.slow[""]):
+		case <-time.After(slow):
 		case <-ctx.Done():
 			yield(agents.Event{}, ctx.Err())
 			return
@@ -284,7 +323,7 @@ func (b *brain) Answer(ctx context.Context, look string, a agents.Answer) error 
 		b.deafTo--
 		return errors.New("the server cannot be reached")
 	default:
-		w.answer = &a
+		w.answer, w.answered = &a, time.Now()
 		b.tells()
 	}
 	return nil

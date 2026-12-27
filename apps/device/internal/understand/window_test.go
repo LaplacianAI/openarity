@@ -126,7 +126,8 @@ func TestWhenTheModelIsAsked(t *testing.T) {
 		said  string
 		model *model
 		off   bool
-		no    error // why the window is not to be looked at
+		no    error         // why the window is not to be looked at
+		reads time.Duration // how long that takes
 		want  bool
 		asked int
 		takes time.Duration
@@ -136,6 +137,7 @@ func TestWhenTheModelIsAsked(t *testing.T) {
 		"it is not":             {said: "why is the build red", model: &model{likely: .79}, asked: 1},
 		"it cannot be reached":  {said: "what does she want from me", model: &model{likely: .85, err: errors.New("no way")}, asked: 1},
 		"it takes too long":     {said: "what does she want from me", model: &model{likely: .85, takes: time.Second}, asked: 1, takes: guessIn},
+		"the window takes long": {said: "what does she want from me", model: &model{likely: .85, takes: 300 * time.Millisecond}, reads: 300 * time.Millisecond, want: true, asked: 1, takes: 600 * time.Millisecond},
 		"there is none":         {said: "what does she want from me"},
 		"an app is kept out":    {said: "what does she want from me", model: &model{likely: 1}, no: errors.New("they do not want it used")},
 		"off, and a rule is":    {said: "reply that Friday works", model: &model{likely: 1}, off: true},
@@ -149,7 +151,11 @@ func TestWhenTheModelIsAsked(t *testing.T) {
 					w.Model = c.model
 				}
 				began, looked := time.Now(), 0
-				front := func(context.Context) (act.Sight, error) { looked++; return mail, c.no }
+				front := func(context.Context) (act.Sight, error) {
+					looked++
+					time.Sleep(c.reads)
+					return mail, c.no
+				}
 				if got := w.About(t.Context(), c.said, front); got != c.want || time.Since(began) != c.takes {
 					t.Errorf("%v after %s, want %v after %s", got, time.Since(began), c.want, c.takes)
 				}
@@ -187,7 +193,7 @@ func TestWhatPointsAtTheWindow(t *testing.T) {
 		"Mark said he'd be late": false, "mark it as read": true, "mark all as read": true, "next week is Sam free": false, "next slide": true,
 		"play some jazz": false, "play the third song": true, "what did we say about this last week": false, "answer Priya": false, "answer him": true,
 		"make it this Friday": false, "book it for this Saturday": false, "what is due this December": false, "thanks for this": true, "I'm looking at flights": true,
-		"zoom in": true, "zoom call with Sam tomorrow": false, "press Reply": true, "press release draft for Monday": false, "find all the files about Acme in memory": false,
+		"zoom in": true, "click the zoom link": true, "close zoom meeting": true, "please, zoom call with Sam": false, "zoom call with Sam tomorrow": false, "press Reply": true, "press release draft for Monday": false, "find all the files about Acme in memory": false,
 	} {
 		if got := Points(said); got != want {
 			t.Errorf("%q: %v, want %v", said, got, want)
@@ -195,11 +201,13 @@ func TestWhatPointsAtTheWindow(t *testing.T) {
 	}
 	// And whether they surely do so with a word for it, by which work goes on there.
 	for said, want := range map[string]bool{
-		"and here": true, "reply to this one": true, "what is on my screen": true, "the thing in front of me": true, "what is this for this week": true,
+		"and here": true, "no, here": true, "reply to this one": true, "what is on my screen": true, "the thing in front of me": true, "what is this for this week": true,
 		"summarise this": true, "Translate this, please": true, "send this to Mark": true, "what does this mean?": true, "this long mail": true, "these three files": true,
 		"put it here": true, "click here, please": true, "those here": true, "what's here": true, "answer this": true, "can you fix this now": true,
 		"reply that Friday works": false, "open the second one": false, "that mail": false, "the last paragraph": false, "on this day last week": false, "this week": false,
 		"make it this Friday": false, "book it for this Saturday": false, "check this Friday's numbers": false, "thanks for this": false, "this is Mark, call me": false,
+		"what about this": true, "is this enough": true, "help me with this": true, "ask Dana about this": true, "reply with this": true,
+		"sorry about this": false, "happy with this": false, "the thing is this": false,
 		"after this, call Priya": false, "I'm here": false, "thanks, I'm here": false, "I'm here with Bob": false, "is Sam here": false, "here is the number": false,
 	} {
 		if got := Here(said); got != want {

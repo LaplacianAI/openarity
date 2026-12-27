@@ -112,27 +112,44 @@ func TestAnEngineIsKeptRunning(t *testing.T) {
 	if is, err := os.Stat(folder); err != nil || is.Mode().Perm() != 0o700 {
 		t.Errorf("it is in %s, which others may open: %v, %v", folder, is.Mode(), err)
 	}
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://engine/crash", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if resp, err := first.Do(req); err == nil {
-		_ = resp.Body.Close()
-		t.Error("it did not crash")
-	}
-	gone(t, "it crashed", first)
-	for began := time.Now(); client(t, e) == first; time.Sleep(10 * time.Millisecond) { // until that is noticed
-		if time.Since(began) > 10*time.Second {
-			t.Fatal("it is taken for one that runs")
+	// crashes has it crash, and next waits until another runs.
+	crashes := func(by *http.Client) {
+		t.Helper()
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://engine/crash", nil)
+		if err != nil {
+			t.Fatal(err)
 		}
+		if resp, err := by.Do(req); err == nil {
+			_ = resp.Body.Close()
+			t.Error("it did not crash")
+		}
+		gone(t, "it crashed", by)
 	}
-	ask()
-	// The next one is where the first was, in a folder that was this app's all the time.
+	next := func(by *http.Client) {
+		t.Helper()
+		for began := time.Now(); client(t, e) == by; time.Sleep(10 * time.Millisecond) { // until that is noticed
+			if time.Since(began) > 10*time.Second {
+				t.Fatal("it is taken for one that runs")
+			}
+		}
+		ask()
+	}
+	crashes(first)
+	next(first)
+	// It is where the first was, in a folder that was this app's all the time.
 	if got := filepath.Dir(e.socket); got != folder {
 		t.Errorf("it is in %s now, want it in %s still", got, folder)
 	}
+	// A system that tidies up may take that. The next one gets another.
+	second := client(t, e)
+	crashes(second)
+	if err := os.RemoveAll(folder); err != nil {
+		t.Fatal(err)
+	}
+	next(second)
 
 	last := client(t, e)
+	folder = filepath.Dir(e.socket)
 	end()
 	select {
 	case <-e.Over():

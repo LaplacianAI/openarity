@@ -56,12 +56,13 @@ type job struct {
 	// These are under the session's lock.
 	app     act.App                 // where it works
 	asks    []ask                   // what is to be done
+	news    []func(context.Context) // what comes before the next of that, as it came
 	busy    bool                    // whether it is being done
 	halt    context.CancelFunc      // ends that
 	ended   bool                    // whether nothing more is done for it
 	last    bool                    // whether its run is over, and this is the rest of it
 	looks   []string                // the looks its agent waits for, or did since this began
-	spoke   bool                    // whether something they said comes before all in asks
+	spoke   bool                    // whether something they said is in news
 	retract context.CancelCauseFunc // takes back what the person is asked for it, while they are
 
 	// And these are its own, as it works.
@@ -72,8 +73,9 @@ type job struct {
 	// failed is why nothing more is done until the agent was told, by a look: what
 	// it wrote after that counted on it.
 	failed string
-	// heard is what the person said in place of a yes, by its key. That is all that
-	// failed, and the agent is told of it as it reads that (noYes).
+	// heard is what the person said in place of a yes, by its key, and by its message
+	// once that is known. That is all that failed, and the agent is told of it as it
+	// reads that (noYes).
 	heard string
 	// unread is what the person said that the agent has not read yet, by the ids of
 	// the messages. Nothing is done before it has.
@@ -94,10 +96,10 @@ func (j *job) give(a ask) {
 	}
 }
 
-// first is that something comes before all that is to be done.
+// first is that something comes before all that is to be done from here on.
 func (j *job) first(do func(ctx context.Context)) {
 	if !j.ended {
-		j.asks = slices.Insert(j.asks, 0, ask{do: do})
+		j.news = append(j.news, do)
 	}
 }
 
@@ -232,14 +234,12 @@ func (j *job) step(ctx context.Context, do string, late bool) {
 // fails is that nothing more is done until the agent was told why.
 func (j *job) fails(why string) { j.failed, j.heard = why, "" }
 
-// hears is that the person said something for this run, which it reads as message.
+// hears is that the person said something for this run, which it has yet to read as
+// message, or has read where that is "".
 // A name or a site in it is theirs, as what they began with is, and the work goes
 // on where they are.
 func (j *job) hears(ctx context.Context, w *words, message string) {
-	if w.failed != "" {
-		j.done = append(slices.Clone(w.done), j.done...)
-		j.fails(strings.TrimSpace(j.failed + " " + w.failed))
-	}
+	j.carries(w)
 	on := j.worker(ctx)
 	on.Hears(w.theirs)
 	j.from.theirs += " " + w.theirs
@@ -249,15 +249,28 @@ func (j *job) hears(ctx context.Context, w *words, message string) {
 	if w.here || w.about {
 		j.list = screen.List{} // it may go by the one that came with these
 	}
-	if !slices.Contains(w.read, message) {
+	if message != "" {
 		j.unread = append(j.unread, message)
+	}
+	if j.heard == w.key {
+		j.heard = message
 	}
 }
 
 // begins is that the run began with what they said, or with what this computer told
 // its agent. That may be known only after its first step came, which waited.
 func (j *job) begins(w *words) {
-	j.from, j.list, j.done, j.failed = *w, w.list, w.done, w.failed
+	j.from, j.list = *w, w.list
+	j.carries(w)
+}
+
+// carries is that what a run before this one did here, and what it did not, is for this
+// one to tell its agent, beside what it has to tell itself.
+func (j *job) carries(w *words) {
+	if w.failed != "" && !strings.Contains(j.failed, w.failed) {
+		j.done = append(slices.Clone(w.done), j.done...)
+		j.fails(strings.TrimSpace(j.failed + " " + w.failed))
+	}
 }
 
 // answered is that what they said answers what the run asked, and stops nothing:
@@ -267,14 +280,11 @@ func (j *job) answered(ctx context.Context, w *words) {
 	j.reads([]string{w.key})
 }
 
-// passed is that what they said is for others, or again is for its agent, whose next
-// run it began and who reads there what was not done (noYes).
+// passed is that what they said is for others. Again is that its agent has it all the
+// same, in its next run. Where they said it in place of a yes that one reads there what
+// was not done (noYes), which holds for the rest that this run wrote.
 func (j *job) passed(w *words, again bool) {
-	switch {
-	case j.heard != w.key:
-	case again:
-		j.failed, j.heard = "", ""
-	default:
+	if j.heard == w.key && !again {
 		j.fails(saidOther)
 	}
 }
@@ -282,7 +292,7 @@ func (j *job) passed(w *words, again bool) {
 // reads is that the run has read some messages, before what it writes next.
 func (j *job) reads(messages []string) {
 	j.unread = slices.DeleteFunc(j.unread, func(m string) bool { return slices.Contains(messages, m) })
-	if j.heard != "" && len(j.unread) == 0 {
+	if j.heard != "" && slices.Contains(messages, j.heard) {
 		j.failed, j.heard = "", ""
 	}
 }

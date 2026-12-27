@@ -520,15 +520,19 @@ func private(v screen.View) bool { return hidden.MatchString(v.Title()) }
 
 var denying = regexp.MustCompile(`(?i)^(?:no|nope|not|don.?t|do not|never|stop|cancel|wait|abort|later|skip|decline|deny|reject)\b`)
 
-// leaving is what leaves something as it is, and the word after that.
-var leaving = regexp.MustCompile(`(?i)\b(?:forget|leave|drop)(?: about)? (?:it|that|this|them)\b[^\pL\pN]*([\pL\pM\pN']*)`)
+// leaving is what leaves something as it is.
+var leaving = regexp.MustCompile(`(?i)\b(?:forget|leave|drop)(?: about)? (?:it|that|this|them)\b`)
 
 // leaves is a no, whatever a button is called: "forget it" at “Forget This Network”,
-// "leave this, okay" at “Leave group”. It is none where a word of the button comes
-// next: "forget this network".
+// "leave this, leave this, okay" at “Leave group”. It is none where the button's own
+// words come next, but for the one that all of these begin with: "forget this network".
 func leaves(said, button string) bool {
-	called := words.Of(button)
-	return slices.ContainsFunc(leaving.FindAllStringSubmatch(words.Fold(said), -1), func(m []string) bool { return !slices.Contains(called, m[1]) })
+	said = words.Fold(said)
+	called := slices.DeleteFunc(words.Of(button), func(w string) bool { return slices.Contains([]string{"forget", "leave", "drop"}, w) })
+	return slices.ContainsFunc(leaving.FindAllStringIndex(said, -1), func(at []int) bool {
+		next := words.Of(said[at[1]:])
+		return len(next) == 0 || !slices.Contains(called, next[0])
+	})
 }
 
 const yesses = `yes|yeah|yep|yup|ok|okay|sure|sure thing|alright|all right|go ahead|go for it|do it|do that|please do|of course|correct|that.?s right|that.?s fine|fine|you can|you may|absolutely|definitely|go on`

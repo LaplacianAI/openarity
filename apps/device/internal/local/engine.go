@@ -128,7 +128,7 @@ func private() (string, error) {
 func (e *Engine) run(ctx context.Context) (answered time.Duration, err error) {
 	ctx, end := context.WithCancel(ctx)
 	defer end()
-	if e.folder == "" {
+	if _, err := os.Stat(e.folder); err != nil { // the first time, or a system that tidies up took it
 		if e.folder, err = private(); err != nil {
 			return 0, err
 		}
