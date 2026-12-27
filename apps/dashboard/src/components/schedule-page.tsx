@@ -264,5 +264,8 @@ export function RightsNote({
   } else if (rights.mine === false) {
     says = `Made by someone else: you may pause, resume or delete it. Only its maker may ${runs}, confirm, or change what it does.`;
   }
+  const needs = rights.takeOverNeeds;
+  if (needs.length > 0)
+    says = `${says ? `${says} ` : ""}Taking it over needs ${needs.join(" and ")}, as it would run as you.`;
   return says ? <p className="text-xs text-muted-foreground">{says}</p> : null;
 }

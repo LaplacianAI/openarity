@@ -224,8 +224,8 @@ type Notifier interface {
 // DirectOpener opens a direct conversation between the bot and one person
 // on the platform, for a schedule that answers its maker there: Slack's
 // conversations.open. Pure like Reply: DirectRequest builds the request and
-// DirectRef reads the answer into the session ref replies go to. A refusal
-// is said for a person, naming what the app lacks.
+// DirectRef reads the answer into the session ref replies go to. A no it would
+// give again is a *Refusal, said for a person and naming what the app lacks.
 type DirectOpener interface {
 	DirectRequest(creds Credentials, user string) (OutboundRequest, error)
 	DirectRef(body []byte) (string, error)
@@ -233,8 +233,9 @@ type DirectOpener interface {
 
 // ChannelFinder looks up a channel on the platform as the bot sees it, for a
 // schedule that posts at a channel's top level: Slack's conversations.info.
-// ChannelName reads the answer: the channel's name, or a refusal said for a
-// person (the bot is not in it, or there is no such channel).
+// ChannelName reads the answer: the channel's name, or, for a no it would give
+// again, a *Refusal said for a person (the bot is not in it, or there is no
+// such channel).
 type ChannelFinder interface {
 	ChannelRequest(creds Credentials, ref string) (OutboundRequest, error)
 	ChannelName(body []byte) (string, error)
