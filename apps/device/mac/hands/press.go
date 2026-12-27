@@ -96,7 +96,7 @@ func orClick(app act.App, it screen.Item, err error, times int) error {
 	}
 	now, ok := again(it) // it may have moved
 	if !ok {
-		return errGone
+		return gone{}
 	}
 	if now.W < 2 || now.H < 2 {
 		return errCannot

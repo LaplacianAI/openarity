@@ -94,6 +94,9 @@ func (h *Hands) KeysIn(ctx context.Context, app act.App, k steps.Keys, field scr
 		if err := why(C.ax_cursor(C.int(app.PID), el)); err != nil {
 			return err
 		}
+		if !holding(boxes) { // the cursor may have taken a moment to get there
+			return act.ErrChanged
+		}
 		return key(app, k)
 	})
 }

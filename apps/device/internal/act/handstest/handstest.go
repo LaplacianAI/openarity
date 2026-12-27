@@ -42,6 +42,7 @@ func Run(t *testing.T, show func(t *testing.T, p *pretend.Program) Desk) {
 		"a file is opened":                              open,
 		"it goes back by the app's own way":             back,
 		"an app with no window is told apart":           closed,
+		"a box that was closed is gone":                 away,
 		"nothing is begun once it was stopped":          stopped,
 		"a mail is answered":                            job,
 		"a mail is forwarded":                           forward,
@@ -453,8 +454,9 @@ func back(t *testing.T, show func(*testing.T, *pretend.Program) Desk) {
 }
 
 func closed(t *testing.T, show func(*testing.T, *pretend.Program) Desk) {
-	there := true
+	there, pressed := true, 0
 	p := program(func() []screen.Item { return []screen.Item{thing(0, screen.Button, "Send", "")} })
+	p.Press = func(screen.Item) { pressed++ }
 	draw := p.Draw
 	p.Draw = func() []screen.Item {
 		if !there {
@@ -471,6 +473,40 @@ func closed(t *testing.T, show func(*testing.T, *pretend.Program) Desk) {
 	if err := on.PressHolding(t.Context(), p.App, it, []screen.Item{it}); err == nil {
 		t.Error("a button of a window that closed can be pressed")
 	}
+	time.Sleep(20 * time.Millisecond)
+	on.Change(func() {
+		if pressed != 0 {
+			t.Errorf("it was pressed %d times", pressed)
+		}
+	})
+}
+
+// The person says no to the app's own question while the agent's is still open.
+func away(t *testing.T, show func(*testing.T, *pretend.Program) Desk) {
+	asks, pressed := true, 0
+	p := program(func() []screen.Item {
+		out := []screen.Item{thing(0, screen.Button, "New note", "")}
+		if asks {
+			out = append(out, thing(0, screen.Dialog, "Delete all?", ""), thing(2, screen.Text, "", "Delete all?"), thing(2, screen.Button, "Delete", ""))
+		}
+		return out
+	})
+	p.Press = func(screen.Item) { pressed++ }
+	on := show(t, p)
+	it := find(t, on, p.App, "Delete")
+	on.Change(func() { asks = false })
+	if v, err := on.Read(t.Context(), p.App); err != nil || v.First(screen.Dialog) >= 0 {
+		t.Errorf("%v, and there is still a box:\n%s", err, v.List().Text)
+	}
+	if err := on.PressHolding(t.Context(), p.App, it, nil); !errors.Is(err, act.ErrChanged) {
+		t.Errorf("a press on a button of a box that was closed: %v, want %v", err, act.ErrChanged)
+	}
+	time.Sleep(20 * time.Millisecond)
+	on.Change(func() {
+		if pressed != 0 {
+			t.Errorf("it was pressed %d times", pressed)
+		}
+	})
 }
 
 func stopped(t *testing.T, show func(*testing.T, *pretend.Program) Desk) {

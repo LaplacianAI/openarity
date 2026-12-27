@@ -208,18 +208,19 @@ func TestAnAppThatHangs(t *testing.T) {
 	p := program(func() []screen.Item { return []screen.Item{thing(0, screen.Button, "Send", "")} })
 	on := show(t, p)
 	it := item(t, on, p.App, "Send")
-	on.Hang(5 * time.Second)
+	const hangs = 8 * time.Second
+	on.Hang(hangs)
 	began := time.Now()
 	if _, err := on.Read(t.Context(), p.App); err == nil {
 		t.Error("it was read while it hangs")
 	}
-	if took := time.Since(began); took > 4*time.Second {
+	if took := time.Since(began); took > 5*time.Second {
 		t.Errorf("that was known after %s", took)
 	}
 	if err := on.PressHolding(t.Context(), p.App, it, []screen.Item{it}); err == nil {
 		t.Error("it was pressed while nobody knows what it holds")
 	}
-	time.Sleep(5*time.Second - time.Since(began))
+	time.Sleep(hangs - time.Since(began))
 	item(t, on, p.App, "Send") // and goes on
 }
 

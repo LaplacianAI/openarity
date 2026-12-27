@@ -16,7 +16,7 @@ typedef struct {
 	int parent;
 	int enabled, focused;
 	int on;         // a tick or a choice: 1 on, 0 off, -1 neither
-	int web;        // it stands in a web page
+	int page;       // which of them is the web page it stands in, or -1
 	int idle;       // a row of one that is only laid out as such
 	int code, mods; // of a command: the key with no sign of its own, and those held with it
 } ax_item;
@@ -34,6 +34,7 @@ ax_items ax_window(int pid, double most);
 ax_items ax_menus(int pid, double most, int every);
 ax_items ax_again(AXUIElementRef el);
 void ax_free(ax_items all);
+int ax_shown(ax_items all, int at); // 0, or an AXError
 
 // Those that give a number give an AXError, 0 for none.
 void ax_patience(float seconds);
@@ -48,7 +49,8 @@ int ax_put(AXUIElementRef field, const char *text);
 long ax_length(AXUIElementRef field); // as macOS counts, or -1
 int ax_mark(AXUIElementRef field, long from, long count);
 int ax_replace(AXUIElementRef field, const char *text);
-int ax_operate(AXUIElementRef field, const char *text, int marked);
+int ax_operates(AXUIElementRef page); // 1 or 0
+int ax_operate(AXUIElementRef page, const char *text, int marked);
 int ax_styled(AXUIElementRef field); // 1 or 0
 int ax_page_by(AXUIElementRef area, int up);
 

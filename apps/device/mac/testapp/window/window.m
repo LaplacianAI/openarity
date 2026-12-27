@@ -49,6 +49,7 @@ static NSString *str(const char *s) { return s ? [@(s) stringByReplacingOccurren
 
 @interface Desk : NSObject <NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate, NSTextViewDelegate, WKScriptMessageHandler>
 @property NSWindow *window, *sheet;
+@property NSMutableArray<NSWindow *> *closed;                 // kept, as many an app does
 @property NSMutableDictionary<NSString *, NSView *> *views;    // by what they are drawn for
 @property NSMapTable<NSView *, Thing *> *drawn;               // what each control shows now
 @property NSMapTable<NSView *, NSArray<Thing *> *> *lists;    // the rows of each table
@@ -272,12 +273,22 @@ static void did(int what, Thing *t, NSString *text) {
 	return w;
 }
 
+// end takes the box in front away. Its buttons stay in it.
+- (void)end {
+	if (!self.sheet) return;
+	[self.window endSheet:self.sheet];
+	[self.closed addObject:self.sheet];
+	self.sheet = nil;
+	for (NSString *is in self.views.allKeys) if ([is hasPrefix:@"box/"]) [self.views removeObjectForKey:is];
+}
+
 - (void)show:(NSArray<Thing *> *)all {
 	self.drawing = YES;
 	if (!all.count) {
-		if (self.sheet) [self.window endSheet:self.sheet];
+		[self end];
 		[self.window close];
-		self.window = self.sheet = nil;
+		if (self.window) [self.closed addObject:self.window];
+		self.window = nil;
 		[self.views removeAllObjects];
 	} else {
 		if (!self.window) {
@@ -293,7 +304,7 @@ static void did(int what, Thing *t, NSString *text) {
 		for (Thing *t in all[0].inside) if ([t.kind isEqual:@"dialog"]) box = t; else [plain addObject:t];
 		[self draw:plain in:self.window.contentView as:@"" used:used];
 		if (box && !self.sheet) { self.sheet = [self windowOf:200]; [self.window beginSheet:self.sheet completionHandler:nil]; }
-		if (!box && self.sheet) { [self.window endSheet:self.sheet]; self.sheet = nil; }
+		if (!box) [self end];
 		if (box) { self.sheet.title = box.name; [self draw:box.inside in:self.sheet.contentView as:@"box" used:used]; }
 		for (NSString *is in self.views.allKeys) if (![used containsObject:is]) { [self.views[is] removeFromSuperview]; [self.views removeObjectForKey:is]; }
 	}
@@ -351,6 +362,7 @@ void window_loop(int seen) {
 		desk = [Desk new];
 		desk.seen = seen;
 		desk.views = [NSMutableDictionary new];
+		desk.closed = [NSMutableArray new];
 		desk.drawn = [NSMapTable strongToStrongObjectsMapTable];
 		desk.lists = [NSMapTable strongToStrongObjectsMapTable];
 		[NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown handler:^(NSEvent *e) { // as steps.Keys writes them
