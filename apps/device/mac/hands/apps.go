@@ -49,16 +49,19 @@ func (h *Hands) Front(ctx context.Context) (act.App, error) {
 // app is an app in the shared words, and where it lies.
 func (h *Hands) app(a C.apps_app) (act.App, string) {
 	name, id, path := text(a.name), text(a.id), text(a.path)
-	app := act.App{PID: int(a.pid), Name: name}
+	return act.App{PID: int(a.pid), Name: name, Kind: h.kind(id, path)}, path
+}
+
+func (h *Hands) kind(id, path string) act.AppKind {
 	switch {
 	case never.MatchString(id):
-		app.Kind = act.Locked
+		return act.Locked
 	case id == finder:
-		app.Kind = act.Files
+		return act.Files
 	case path != "" && h.traits(path).browses:
-		app.Kind = act.Browser
+		return act.Browser
 	}
-	return app, path
+	return act.Plain
 }
 
 // traits looks them up once for each app.
@@ -178,11 +181,13 @@ func opens(ctx context.Context, open func(what C.uintptr_t)) error {
 //export handsOpened
 func handsOpened(what C.uintptr_t, why *C.char) {
 	h := cgo.Handle(what)
-	over := h.Value().(chan error)
-	h.Delete()
-	if why == nil {
+	defer h.Delete()
+	over, ok := h.Value().(chan error)
+	switch {
+	case !ok:
+	case why == nil:
 		over <- nil
-		return
+	default:
+		over <- errors.New(C.GoString(why))
 	}
-	over <- errors.New(C.GoString(why))
 }

@@ -6,7 +6,11 @@ permissions:
   contents: read
 jobs:
   mac:
-    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        on: [macos-15, macos-26]
+    runs-on: ${{ matrix.on }}
     timeout-minutes: 15
     defaults:
       run:

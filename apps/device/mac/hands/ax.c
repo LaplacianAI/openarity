@@ -131,16 +131,20 @@ static char *spelled(CFTypeRef v, CFTypeRef kids) {
 	return out;
 }
 
+// offers is 0 where a thing offers to do something, and takes where it lets something
+// be set. Else each is why not: that it does not, or that the thing has gone.
 static int offers(AXUIElementRef el, CFStringRef action) {
 	CFArrayRef names = NULL;
-	int yes = AXUIElementCopyActionNames(el, &names) == kAXErrorSuccess && names && CFArrayContainsValue(names, CFRangeMake(0, CFArrayGetCount(names)), action);
+	int e = AXUIElementCopyActionNames(el, &names);
+	if (!e && !(names && CFArrayContainsValue(names, CFRangeMake(0, CFArrayGetCount(names)), action))) e = kAXErrorActionUnsupported;
 	if (names) CFRelease(names);
-	return yes;
+	return e;
 }
 
-static int settable(AXUIElementRef el, CFStringRef what) {
+static int takes(AXUIElementRef el, CFStringRef what) {
 	Boolean yes = false;
-	return AXUIElementIsAttributeSettable(el, what, &yes) == kAXErrorSuccess && yes;
+	int e = AXUIElementIsAttributeSettable(el, what, &yes);
+	return e || yes ? e : kAXErrorAttributeUnsupported;
 }
 
 // fill is one thing with all it tells. It gives the answers, for what is in it.
@@ -206,7 +210,7 @@ static void walk(ax_items *all, AXUIElementRef el, int parent, CGRect seen, int 
 	if (depth == 0 || is(it.role, apart)) seen = at;
 	else if (it.role && !strcmp(it.role, "AXScrollArea") && it.w > 1 && it.h > 1) seen = CGRectIntersection(seen, at);
 	page = page || (it.role && !strcmp(it.role, "AXWebArea"));
-	if (page && it.role && !strcmp(it.role, "AXRow")) all->list[me].idle = !offers(el, kAXPressAction) && !settable(el, kAXSelectedAttribute);
+	if (page && it.role && !strcmp(it.role, "AXRow")) all->list[me].idle = offers(el, kAXPressAction) && takes(el, kAXSelectedAttribute);
 	CFTypeRef rows = NULL;
 	if (is(it.role, boxes) || (it.name && is(it.role, whole)) || (it.role && !strcmp(it.role, "AXStaticText"))) ;
 	else if (!page && is(it.role, lists) && (rows = ask(el, kAXVisibleRowsAttribute))) { // a mailbox has thousands that do not show
@@ -326,23 +330,25 @@ int ax_wake(int pid, int on) {
 	return e;
 }
 
-// took is what an app's answer is worth to something it offers to do. That the thing
-// has gone, or that we may not, is that nothing was done. Whatever else it says may be
-// said of what was done: that it failed, where the window changed with it, or nothing
-// yet. What came of it shows in the window.
-static int took(int e) { return e == kAXErrorInvalidUIElement || e == kAXErrorAPIDisabled ? e : kAXErrorSuccess; }
-
-// act has a thing do what it offers to. Only what does not offer it is given
-// kAXErrorActionUnsupported, for that alone may be tried in another way. The answer is
-// not waited for: a button of macOS shows for a tenth of a second that it is pressed
-// before it gives one, and one that brings up a box may give none until that is
-// answered.
+// act has a thing do what it offers to. What an app answers to that is not gone by: it
+// may say that it failed, where its window changed with what it did. Nor is it waited
+// for: a button of macOS shows for a tenth of a second that it is pressed before it
+// answers, and one that brings up a box may do so only once that is answered. What
+// came of it shows in the window.
 static int act(AXUIElementRef el, CFStringRef action) {
-	if (!offers(el, action)) return kAXErrorActionUnsupported;
+	int e = offers(el, action);
+	if (e) return e;
 	AXUIElementSetMessagingTimeout(el, 0.03);
-	int e = AXUIElementPerformAction(el, action);
+	AXUIElementPerformAction(el, action);
 	AXUIElementSetMessagingTimeout(el, 0); // as for all others
-	return took(e);
+	return kAXErrorSuccess;
+}
+
+// give sets something, where a thing takes that. The answer is worth as little.
+static int give(AXUIElementRef el, CFStringRef what, CFTypeRef v) {
+	int e = takes(el, what);
+	if (!e) AXUIElementSetAttributeValue(el, what, v);
+	return e;
 }
 
 int ax_press(AXUIElementRef el) { return act(el, kAXPressAction); }
@@ -351,15 +357,13 @@ int ax_confirm(AXUIElementRef field) { return act(field, kAXConfirmAction); }
 
 // ax_pick picks a row by itself, or through the list it is in.
 int ax_pick(AXUIElementRef row) {
-	if (settable(row, kAXSelectedAttribute)) return took(AXUIElementSetAttributeValue(row, kAXSelectedAttribute, kCFBooleanTrue));
-	CFTypeRef list = ask(row, kAXParentAttribute);
-	int e = kAXErrorAttributeUnsupported;
-	if (list && settable((AXUIElementRef)list, kAXSelectedRowsAttribute)) {
-		CFArrayRef one = CFArrayCreate(NULL, (const void *[]){row}, 1, &kCFTypeArrayCallBacks);
-		e = took(AXUIElementSetAttributeValue((AXUIElementRef)list, kAXSelectedRowsAttribute, one));
-		CFRelease(one);
-	}
-	if (list) CFRelease(list);
+	int e = give(row, kAXSelectedAttribute, kCFBooleanTrue);
+	CFTypeRef list = e == kAXErrorAttributeUnsupported ? ask(row, kAXParentAttribute) : NULL;
+	if (!list) return e;
+	CFArrayRef one = CFArrayCreate(NULL, (const void *[]){row}, 1, &kCFTypeArrayCallBacks);
+	e = give((AXUIElementRef)list, kAXSelectedRowsAttribute, one);
+	CFRelease(one);
+	CFRelease(list);
 	return e;
 }
 
@@ -378,8 +382,7 @@ int ax_open(AXUIElementRef el) { return openIn(el, 0); }
 // ax_cursor puts the cursor in a field, and says whether it is there now: what is
 // typed goes where the app has it, whatever the field says.
 int ax_cursor(int pid, AXUIElementRef field) {
-	if (!settable(field, kAXFocusedAttribute)) return kAXErrorAttributeUnsupported;
-	int e = took(AXUIElementSetAttributeValue(field, kAXFocusedAttribute, kCFBooleanTrue));
+	int e = give(field, kAXFocusedAttribute, kCFBooleanTrue);
 	if (e) return e;
 	AXUIElementRef app = AXUIElementCreateApplication(pid);
 	CFTypeRef now = ask(app, kAXFocusedUIElementAttribute), own = now ? NULL : ask(field, kAXFocusedAttribute);
@@ -391,10 +394,9 @@ int ax_cursor(int pid, AXUIElementRef field) {
 }
 
 static int set(AXUIElementRef el, CFStringRef what, const char *s) {
-	if (!settable(el, what)) return kAXErrorAttributeUnsupported;
 	CFStringRef t = CFStringCreateWithCString(NULL, s, kCFStringEncodingUTF8);
 	if (!t) return kAXErrorAttributeUnsupported;
-	int e = took(AXUIElementSetAttributeValue(el, what, t));
+	int e = give(el, what, t);
 	CFRelease(t);
 	return e;
 }
@@ -415,10 +417,9 @@ long ax_length(AXUIElementRef field) {
 // next replaces what is marked, or stands where the cursor is. A web page takes a
 // moment.
 int ax_mark(AXUIElementRef field, long from, long count) {
-	if (!settable(field, kAXSelectedTextRangeAttribute)) return kAXErrorAttributeUnsupported;
 	CFRange r = {from, count}, now = {-1, -1};
 	AXValueRef v = AXValueCreate(kAXValueTypeCFRange, &r);
-	int e = took(AXUIElementSetAttributeValue(field, kAXSelectedTextRangeAttribute, v));
+	int e = give(field, kAXSelectedTextRangeAttribute, v);
 	CFRelease(v);
 	for (int i = 0; !e && i < 25; i++) {
 		CFTypeRef is = ask(field, kAXSelectedTextRangeAttribute);
@@ -450,7 +451,7 @@ int ax_page_by(AXUIElementRef area, int up) {
 	if (at >= 0 && shows > 0 && all > shows) {
 		double to = fmin(1, fmax(0, at + (up ? -0.85 : 0.85) * shows / (all - shows)));
 		CFNumberRef n = CFNumberCreate(NULL, kCFNumberDoubleType, &to);
-		e = AXUIElementSetAttributeValue((AXUIElementRef)bar, kAXValueAttribute, n);
+		e = give((AXUIElementRef)bar, kAXValueAttribute, n);
 		CFRelease(n);
 	}
 	if (e == kAXErrorAttributeUnsupported) e = act(area, up ? CFSTR("AXScrollUpByPage") : CFSTR("AXScrollDownByPage"));

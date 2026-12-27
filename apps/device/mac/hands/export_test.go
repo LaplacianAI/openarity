@@ -2,6 +2,8 @@
 
 package hands
 
+import "github.com/LaplacianAI/openarity/apps/device/internal/act"
+
 // Places has apps be looked for in some folders, until undo.
 func Places(dirs ...string) (undo func()) {
 	was := places
@@ -16,5 +18,5 @@ func Traits(path string) (browses, silent bool) {
 	return t.browses, t.silent
 }
 
-// Never is whether an app is not touched, by the name macOS has for it.
-func Never(id string) bool { return never.MatchString(id) }
+// Kind is what an app is by the name macOS has for it, and by where it lies.
+func Kind(id, path string) act.AppKind { return New().kind(id, path) }

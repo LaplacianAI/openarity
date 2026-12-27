@@ -115,8 +115,6 @@ func item(it C.ax_item) screen.Item {
 		X: float64(it.x), Y: float64(it.y), W: float64(it.w), H: float64(it.h),
 	}
 	switch {
-	case t.Kind == screen.Password:
-		t.Value = ""
 	case t.Kind.TakesText():
 		t.Lines = t.Value
 	case it.on == 0:

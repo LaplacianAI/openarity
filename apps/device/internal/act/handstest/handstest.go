@@ -32,6 +32,7 @@ func Run(t *testing.T, show func(t *testing.T, p *pretend.Program) Desk) {
 	for name, f := range map[string]func(*testing.T, func(*testing.T, *pretend.Program) Desk){
 		"a window is read as it is":                     read,
 		"what a password box holds is never told":       password,
+		"who gets a mail is told":                       names,
 		"a box in front goes by what it says":           box,
 		"a press does what a click does":                press,
 		"nothing is pressed once a word has changed":    holding,
@@ -42,6 +43,7 @@ func Run(t *testing.T, show func(t *testing.T, p *pretend.Program) Desk) {
 		"an app with no window is told apart":           closed,
 		"nothing is begun once it was stopped":          stopped,
 		"a mail is answered":                            job,
+		"a mail is forwarded":                           forward,
 		"a yes counts for the words that were on show":  yes,
 		"what is typed and what is there are not mixed": mixed,
 	} {
@@ -152,12 +154,17 @@ func read(t *testing.T, show func(*testing.T, *pretend.Program) Desk) {
 }
 
 func password(t *testing.T, show func(*testing.T, *pretend.Program) Desk) {
+	var on Desk
 	p := program(func() []screen.Item {
 		it := thing(0, screen.Password, "Password", "")
+		if _, there := on.(*pretend.Computer); !there {
+			it.Value = "hunter2" // which is in the box, and stays there
+		}
 		it.Hint = "Your secret"
 		return []screen.Item{it, thing(0, screen.Button, "Sign in", "")}
 	})
-	on := show(t, p)
+	on = show(t, p)
+	on.Change(func() {})
 	it := find(t, on, p.App, "Password")
 	if it.Kind != screen.Password || it.Value != "" || it.Lines != "" {
 		t.Errorf("it is told as %+v", it)
@@ -186,7 +193,10 @@ func names(t *testing.T, show func(*testing.T, *pretend.Program) Desk) {
 func box(t *testing.T, show func(*testing.T, *pretend.Program) Desk) {
 	pressed := ""
 	p := program(func() []screen.Item {
-		return []screen.Item{thing(0, screen.Button, "New note", ""), thing(0, screen.Dialog, "Save changes?", ""), thing(2, screen.Text, "", "Save changes?"), thing(2, screen.Button, "Keep", "")}
+		return []screen.Item{
+			thing(0, screen.Button, "New note", ""), thing(0, screen.Dialog, "Save changes?", ""),
+			thing(2, screen.Text, "", "Save changes?"), thing(2, screen.Text, "", "They are lost if you do not."), thing(2, screen.Button, "Keep", ""),
+		}
 	})
 	p.Press = func(it screen.Item) { pressed = it.Label() }
 	on := show(t, p)
@@ -255,23 +265,30 @@ func holding(t *testing.T, show func(*testing.T, *pretend.Program) Desk) {
 		change func(text *string, tick *screen.State, there, send *bool)
 		want   error
 	}{
-		"all as it was":       {func(*string, *screen.State, *bool, *bool) {}, nil},
-		"spaces are no words": {func(s *string, _ *screen.State, _, _ *bool) { *s = "Friday  works.\n" }, nil},
-		"another word":        {func(s *string, _ *screen.State, _, _ *bool) { *s = "Friday works not." }, act.ErrChanged},
-		"another tick":        {func(_ *string, s *screen.State, _, _ *bool) { *s = screen.On }, act.ErrChanged},
-		"the box has gone":    {func(_ *string, _ *screen.State, there, _ *bool) { *there = false }, act.ErrChanged},
-		"the button has gone": {func(_ *string, _ *screen.State, _, send *bool) { *send = false }, act.ErrChanged},
+		"all as it was":        {func(*string, *screen.State, *bool, *bool) {}, nil},
+		"spaces are no words":  {func(s *string, _ *screen.State, _, _ *bool) { *s = "Friday  works.\n" }, nil},
+		"another word":         {func(s *string, _ *screen.State, _, _ *bool) { *s = "Friday works not." }, act.ErrChanged},
+		"another tick":         {func(_ *string, s *screen.State, _, _ *bool) { *s = screen.On }, act.ErrChanged},
+		"the box has gone":     {func(_ *string, _ *screen.State, there, _ *bool) { *there = false }, act.ErrChanged},
+		"the button has gone":  {func(_ *string, _ *screen.State, _, send *bool) { *send = false }, act.ErrChanged},
+		"another in its place": {func(s *string, _ *screen.State, _, _ *bool) { *s = "Friday works.␟Delete" }, act.ErrChanged},
+		"it is greyed out":     {func(s *string, _ *screen.State, _, _ *bool) { *s = "Friday works.␟grey" }, act.ErrChanged},
 	} {
 		t.Run(name, func(t *testing.T) {
 			text, tick, there, send, pressed := "Friday works.", screen.Off, true, true, 0
 			p := program(func() []screen.Item {
 				out := []screen.Item{thing(0, screen.Checkbox, "Everyone", "")}
 				out[0].State = tick
+				holds, button, _ := strings.Cut(text, "␟")
 				if there {
-					out = append(out, thing(0, screen.Document, "Message", text))
+					out = append(out, thing(0, screen.Document, "Message", holds))
 				}
 				if send {
-					out = append(out, thing(0, screen.Button, "Send", ""))
+					it := thing(0, screen.Button, "Send", "")
+					if it.Enabled = button != "grey"; button == "Delete" {
+						it.Name = button
+					}
+					out = append(out, it)
 				}
 				return out
 			})
@@ -280,9 +297,7 @@ func holding(t *testing.T, show func(*testing.T, *pretend.Program) Desk) {
 			it, boxes := find(t, on, p.App, "Send"), []screen.Item{find(t, on, p.App, "Message"), find(t, on, p.App, "Everyone")}
 			on.Change(func() { c.change(&text, &tick, &there, &send) })
 			if err := on.PressHolding(t.Context(), p.App, it, boxes); !errors.Is(err, c.want) {
-				if _, pretends := on.(*pretend.Computer); !pretends || send { // that one presses what is not there
-					t.Errorf("%v, want %v", err, c.want)
-				}
+				t.Errorf("%v, want %v", err, c.want)
 			}
 			if c.want == nil {
 				until(t, on, "Send is pressed", func() bool { return pressed == 1 })
@@ -290,7 +305,7 @@ func holding(t *testing.T, show func(*testing.T, *pretend.Program) Desk) {
 			}
 			time.Sleep(20 * time.Millisecond)
 			on.Change(func() {
-				if pressed != 0 && send {
+				if pressed != 0 {
 					t.Errorf("pressed %d times, want never", pressed)
 				}
 			})
@@ -312,6 +327,7 @@ func write(t *testing.T, show func(*testing.T, *pretend.Program) Desk) {
 		"after their own words":     {screen.Document, "Dear Priya,", "\nFriday works.", 11, "Dear Priya,\nFriday works."},
 		"in place of the end alone": {screen.Document, "Dear Priya, Monday", " Friday", 11, "Dear Priya, Friday"},
 		"after signs of two halves": {screen.Document, "👍🏽 சரி 🎉", " Friday", 8, "👍🏽 சரி 🎉 Friday"},
+		"behind such signs alone":   {screen.Document, "🎉 Monday", "Friday", 2, "🎉 Friday"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			has, returns := c.has, 0

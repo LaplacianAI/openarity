@@ -46,8 +46,19 @@ apps/device/
       write.go     type, add, Return; what of a text is the person's own
       places.go    another app, a web address
       pretend/     a computer that is not there, with a mail app: what thinks is tried on it whole. Only tests import it
+      handstest/   what the hands of every system have to do, and the pretend computer with them. A system has hands once they pass it
   mac/           what only a Mac has
     cmd/openarity/  the app without its window: link, say, listen and unlink, in a terminal
+    hands/          its hands: other apps are read and worked by Accessibility
+      hands.go        Hands, Main, the first thread where all of it is done; a reading, and what it holds of an app
+      read.go         a window and the menus, in the shared words
+      page.go         a web page
+      press.go        press, pick, open, scroll, and the last look before a press
+      write.go        text in a field, as if typed but at once
+      keys.go         keys, and the command of the menus they stand for
+      apps.go         what is in front and what kind of app it is; opening apps and addresses
+      ax.c, apps.m    the calls to macOS. Nothing is decided there
+    testapp/window/ a pretend program in a real window of macOS. Only tests import it
   Makefile       build and code quality targets
   .golangci.yml  linters and formatters
 ```
@@ -139,6 +150,15 @@ compiler, and `depguard` refuses the import.
 - **The person's own words are never written over,** in a document or a note.
 - **Hands decide nothing and ask nobody.** They read a window or do one thing
   to it. What may be done, and whether it worked, is decided in `act`.
+- **Hands go by what the window shows, not by what an app answers.** On a Mac an
+  app may say that a press failed which it did. A second way is tried only for
+  what does not offer the first, or where the field still holds what it did: else
+  a mail goes out twice.
+- **A reading that is cut short is none.** Nobody knows what is missing from it:
+  a second Delete, or a box in front.
+- **All that hands do on a Mac is done on its first thread,** in order, while
+  `hands.Main` runs macOS's loop there. A look can be left as someone says stop;
+  a press that has begun is seen through.
 - **What was said was heard by a machine.** Compare it by stems and letters
   apart (`words`), never as strings.
 - **The lines come from a model and the items from other programs.** Either may
@@ -171,7 +191,10 @@ compiler, and `depguard` refuses the import.
   where it is a chat that only opens: "Kim, pay now, today". A row is not.
 - **When the person goes to another app in the moment a press is waited for,**
   the work goes there with them.
-- **The mouse and pictures cannot be used yet.**
+- **The mouse and pictures cannot be used yet.** On a Mac what offers nothing by
+  its name is clicked, but only where its app is on top.
+- **Which menus are the person's own is known by their English names:** History,
+  Bookmarks, Open Recent. In another language an agent is told what is in them.
 
 The conventions of the other Go apps hold here too: `apps/brain/AGENTS.md`,
 "Conventions".
@@ -182,6 +205,7 @@ The conventions of the other Go apps hold here too: `apps/brain/AGENTS.md`,
 make          # list targets
 make check    # everything CI runs; needs nothing running
 make systems  # build the shared part for every system
+make mac      # test the Mac's part on a Mac; no window is seen
 go test ./internal/act/ -run TestAWholeJob -v   # a mail answered on the pretend computer
 make fmt      # apply gofumpt and fix import order
 ```

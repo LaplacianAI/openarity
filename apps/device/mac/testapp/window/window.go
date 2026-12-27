@@ -226,9 +226,10 @@ func first(do func()) {
 //export windowFirst
 func windowFirst(what C.uintptr_t) {
 	h := cgo.Handle(what)
-	do := h.Value().(func())
-	h.Delete()
-	do()
+	defer h.Delete()
+	if do, ok := h.Value().(func()); ok {
+		do()
+	}
 }
 
 //export windowDid

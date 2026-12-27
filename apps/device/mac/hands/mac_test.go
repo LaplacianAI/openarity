@@ -3,6 +3,7 @@
 package hands_test
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -54,7 +55,17 @@ func rows(t *testing.T, on act.Computer, app act.App) (names []string) {
 // A mailbox has thousands of letters. Only those that show are read, and the
 // others once they are scrolled to.
 func TestOfALongListWhatShowsIsRead(t *testing.T) {
-	p := program(func() []screen.Item { return letters(3000) })
+	// The smaller part above it scrolls as well, and is not what they mean.
+	p := program(func() []screen.Item {
+		all := []screen.Item{thing(0, screen.Document, "Note", strings.Repeat("A line.\n", 40))}
+		for i, it := range letters(3000) {
+			if i%2 == 1 {
+				it.Parent++
+			}
+			all = append(all, it)
+		}
+		return all
+	})
 	on := show(t, p)
 	first := rows(t, on, p.App)
 	if len(first) < 3 || len(first) > 12 || first[0] != "letter 0" {
@@ -190,7 +201,7 @@ func TestAnAppIsFoundByItsName(t *testing.T) {
 	h := hands.New()
 	for said, want := range map[string]string{
 		"Code": "Visual Studio Code", "visual studio code": "Visual Studio Code", "mail": "Mail", "Proton Mail": "Proton Mail",
-		"activity monitor": "Activity Monitor", "Monitor": "Activity Monitor", "spring": "", "Studio": "", "": "", "..": "",
+		"activity monitor": "Activity Monitor", "Monitor": "Activity Monitor", "spring": "", "Studio": "", "": "", "..": "", filepath.Base(apps): "",
 	} {
 		if got, ok := h.Installed(said); got != want || ok != (want != "") {
 			t.Errorf("%q is %q, %v; want %q", said, got, ok, want)
@@ -208,16 +219,125 @@ func TestWhatKindOfAppItIs(t *testing.T) {
 	if browses, _ := hands.Traits("/System/Applications/Calculator.app"); browses {
 		t.Error("the Calculator is taken for a browser")
 	}
-	for id, want := range map[string]bool{
-		"com.apple.Passwords": true, "com.apple.systempreferences": true, "com.apple.keychainaccess": true, "com.1password.1password": true, "com.bitwarden.desktop": true,
-		"com.apple.mail": false, "com.apple.Safari": false, "com.example.passwords": false,
+	for id, want := range map[string]act.AppKind{
+		"com.apple.Passwords": act.Locked, "com.apple.systempreferences": act.Locked, "com.apple.keychainaccess": act.Locked, "com.1password.1password": act.Locked,
+		"com.bitwarden.desktop": act.Locked, "com.apple.mail": act.Plain, "org.example.com.apple.passwords": act.Plain, "com.apple.finder": act.Files, "": act.Plain,
 	} {
-		if hands.Never(id) != want {
-			t.Errorf("%s is never touched: %v, want %v", id, !want, want)
+		if got := hands.Kind(id, ""); got != want {
+			t.Errorf("%s is %d, want %d", id, got, want)
 		}
+	}
+	if got := hands.Kind("com.apple.Safari", "/Applications/Safari.app"); got != act.Browser {
+		t.Errorf("Safari is %d", got)
 	}
 	app, err := hands.New().Front(t.Context())
 	if err != nil || app.PID == 0 || app.Name == "" {
 		t.Errorf("in front is %+v, %v", app, err)
+	}
+}
+
+// What lies below the end of the window is not there for a person either.
+func TestWhatLiesOutsideTheWindowIsLeftOut(t *testing.T) {
+	p := program(func() []screen.Item {
+		var out []screen.Item
+		for i := range 60 {
+			out = append(out, thing(0, screen.Checkbox, fmt.Sprint("box ", i), ""))
+		}
+		return out
+	})
+	on := show(t, p)
+	v, err := on.Read(t.Context(), p.App)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(v) - 1; n < 20 || n > 30 || v[1].Label() != "box 0" {
+		t.Errorf("read %d of 60 boxes, from %q on; want those of the window", n, v[1].Label())
+	}
+}
+
+// A button that counts down is the same one a moment later.
+func TestAButtonThatCountsIsStillThatOne(t *testing.T) {
+	left, pressed := 5, 0
+	p := program(func() []screen.Item {
+		return []screen.Item{thing(0, screen.Button, fmt.Sprintf("Send in %d s", left), "")}
+	})
+	p.Press = func(screen.Item) { pressed++ }
+	on := show(t, p)
+	v, err := on.Read(t.Context(), p.App)
+	if err != nil {
+		t.Fatal(err)
+	}
+	on.Change(func() { left = 4 })
+	if err := on.PressHolding(t.Context(), p.App, v[v.First(screen.Button)], nil); err != nil {
+		t.Error(err)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if on.Change(func() {}); pressed != 1 {
+		t.Errorf("pressed %d times, want once", pressed)
+	}
+}
+
+func TestAThingThatIsGoneIsNotPressed(t *testing.T) {
+	there := true
+	p := program(func() []screen.Item {
+		if !there {
+			return []screen.Item{thing(0, screen.Text, "", "Sent")}
+		}
+		return []screen.Item{thing(0, screen.Button, "Send", ""), thing(0, screen.Field, "To", ""), thing(0, screen.Row, "", ""), thing(3, screen.Text, "", "Dana Kim")}
+	})
+	on := show(t, p)
+	v, err := on.Read(t.Context(), p.App)
+	if err != nil {
+		t.Fatal(err)
+	}
+	on.Change(func() { there = false })
+	time.Sleep(50 * time.Millisecond)
+	for _, it := range v {
+		if !it.Kind.Usable() {
+			continue
+		}
+		if err := on.Press(t.Context(), p.App, it); err == nil {
+			t.Errorf("%s %q was pressed, and is gone", it.Kind, it.Label())
+		}
+	}
+}
+
+func TestATextIsWrittenOnlyWhereItIsMeant(t *testing.T) {
+	holds, wrote := map[string]string{"Message": "Dear Priya, Monday␀works", "To:": "Priya Nair, dana@x.io", "Subject": "Friday"}, 0
+	p := program(func() []screen.Item {
+		return []screen.Item{thing(0, screen.Document, "Message", holds["Message"]), thing(0, screen.Field, "To:", holds["To:"]), thing(0, screen.Field, "Subject", holds["Subject"])}
+	})
+	p.Write = func(it screen.Item, s string) { wrote++; holds[it.Label()] = s }
+	on := show(t, p)
+	v, err := on.Read(t.Context(), p.App)
+	if err != nil {
+		t.Fatal(err)
+	}
+	box := func(name string) screen.Item {
+		all, _ := v.Named(name, true)
+		if len(all) != 1 {
+			t.Fatalf("%d boxes go by %s", len(all), name)
+		}
+		return all[0]
+	}
+	if got := box("Message").Lines; got != "Dear Priya, Monday works" {
+		t.Errorf("a sign that shows nothing cuts the text: %q", got)
+	}
+	if err := on.Write(t.Context(), p.App, box("Subject"), 0, "Friday"); err != nil || wrote != 0 {
+		t.Errorf("%v, and what it held was written %d times", err, wrote)
+	}
+	if err := on.Write(t.Context(), p.App, box("To:"), len("Priya Nair, dana@x.io"), " sam@x.io"); err != nil {
+		t.Error(err)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if on.Change(func() {}); strings.ReplaceAll(holds["To:"], " ", "") != "PriyaNair,dana@x.io,sam@x.io" {
+		t.Errorf("one more gets it, and it goes to %q", holds["To:"])
+	}
+	on.Change(func() { holds["Message"] = "Dear Dana" }) // whose words are fewer than those that were to stay
+	if err := on.Write(t.Context(), p.App, box("Message"), 12, "Friday"); !errors.Is(err, act.ErrChanged) {
+		t.Errorf("%v, want it left alone", err)
+	}
+	if on.Change(func() {}); holds["Message"] != "Dear Dana" {
+		t.Errorf("it holds %q", holds["Message"])
 	}
 }

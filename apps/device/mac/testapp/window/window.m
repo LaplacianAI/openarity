@@ -8,7 +8,8 @@
 extern void windowFirst(uintptr_t what);
 extern void windowDid(int what, int item, char *text);
 
-static NSString *str(const char *s) { return s ? @(s) : @""; }
+// A sign that ends a text in C comes as ␀.
+static NSString *str(const char *s) { return s ? [@(s) stringByReplacingOccurrencesOfString:@"␀" withString:@"\0"] : @""; }
 
 // Thing is an item, and the control it is drawn as.
 @interface Thing : NSObject
@@ -227,7 +228,8 @@ static void did(int what, Thing *t, NSString *text) {
 			rows = [NSMutableArray arrayWithObject:t];
 			while (i + 1 < things.count && [things[i + 1].kind isEqual:@"row"]) [rows addObject:things[++i]];
 		}
-		NSString *is = [NSString stringWithFormat:@"%@/%@ %@", path, t.kind, rows ? @"" : t.name];
+		// A button is whatever stands in its place now, as in a list that uses its buttons again.
+		NSString *is = [NSString stringWithFormat:@"%@/%@ %@", path, t.kind, rows || [t.kind isEqual:@"button"] ? @"" : t.name];
 		nth[is] = @(nth[is].intValue + 1);
 		is = [NSString stringWithFormat:@"%@ %@", is, nth[is]];
 		[used addObject:is];

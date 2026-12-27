@@ -123,9 +123,10 @@ func enter(do func()) { C.apps_first(C.uintptr_t(cgo.NewHandle(do))) }
 //export handsFirst
 func handsFirst(what C.uintptr_t) {
 	h := cgo.Handle(what)
-	do := h.Value().(func())
-	h.Delete()
-	do()
+	defer h.Delete()
+	if do, ok := h.Value().(func()); ok {
+		do()
+	}
 }
 
 // reading is what one look at a window brought. What it holds of the app is let
