@@ -40,6 +40,7 @@ type team struct {
 	away    bool   // it answers nobody
 	hears   bool   // somebody listens, and misses nothing from here on
 	said    []agents.Words
+	posts   int // how often something was sent to be said
 	runs    []*run
 	decided []string
 	stopped []string
@@ -73,6 +74,7 @@ func newTeam(t *testing.T, works func(r *run)) *team {
 		_ = json.NewDecoder(r.Body).Decode(&a)
 		var is *run
 		s.change(func() {
+			s.posts++
 			if at := slices.IndexFunc(s.said, func(w agents.Words) bool { return w.Key == a.Key }); at >= 0 {
 				is = s.runs[at] // said before
 				return

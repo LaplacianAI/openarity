@@ -235,9 +235,20 @@ func TestALineIsForWhatTheyHadRead(t *testing.T) {
 func TestWordsForTheAppItself(t *testing.T) {
 	s := newTeam(t)
 	s.link(t)
-	f, _ := faceOf(t)
+	f, out := faceOf(t)
 	apps := make(chan []shell.App, 100)
 	on := shell.New(shell.Options{System: atMac{dana{t}, nil}, Hands: pretend.New(notes()), Show: func(now shell.Shows) { apps <- now.Apps; f.show(now) }})
+	f.mu.Lock()
+	f.was.Kept = "And Kim"
+	f.mu.Unlock()
+	told := make(chan struct{})
+	out.turn = []then{{"(Link this computer to your team first.)", func() { close(told) }}}
+	f.does(t.Context(), on, "Reply to Lee", time.Now()) // and is no "again", which would say nothing
+	select {
+	case <-told:
+	case <-time.After(5 * time.Second):
+		t.Errorf("their words went nowhere:\n%s", out)
+	}
 	f.does(t.Context(), on, "allow Slack", time.Now())
 	f.mu.Lock()
 	f.allow = []string{"Slack"}

@@ -643,3 +643,39 @@ func TestAWindowThatBecomesPrivateIsLeftAlone(t *testing.T) {
 		}
 	})
 }
+
+// A question about a button follows it, as they move its window, and has no place to show
+// while another app is in front. It is the same question all the while.
+func TestAQuestionFollowsItsButton(t *testing.T) {
+	t.Parallel()
+	at := 100.0
+	list := &pretend.Program{App: act.App{Name: "List"}, Draw: func() []screen.Item {
+		return []screen.Item{
+			{Kind: screen.Window, Name: "List", Parent: -1, Enabled: true, X: at, Y: 50, W: 400, H: 300},
+			{Kind: screen.Button, Name: "Delete", Enabled: true, X: at + 20, Y: 80, W: 60, H: 24},
+		}
+	}}
+	notes := &pretend.Program{App: act.App{Name: "Notes"}}
+	on := pretend.New(list, notes)
+	var places [][3]float64
+	who := &person{answers: []func(act.Question, <-chan act.Question) act.Answer{func(q act.Question, changed <-chan act.Question) act.Answer {
+		places = append(places, [3]float64{q.Item.X, q.Item.W, q.Item.H})
+		for _, does := range []func(){func() { on.Change(func() { at = 300 }) }, func() { on.Switch(notes) }, func() { on.Switch(list) }} {
+			does()
+			select {
+			case now := <-changed:
+				if now.Text != q.Text || now.Yes != q.Yes {
+					t.Errorf("it is another question: %+v", now)
+				}
+				places = append(places, [3]float64{now.Item.X, now.Item.W, now.Item.H})
+			case <-time.After(5 * time.Second):
+				t.Error("it stays where it was")
+			}
+		}
+		return act.Answer{Of: q}
+	}}}
+	act.New(on, who, nil, list.App, "tidy up").Run(t.Context(), screen.List{}, steps(`press "Delete"`), nil)
+	if want := [][3]float64{{120, 60, 24}, {320, 60, 24}, {320, 0, 0}, {320, 60, 24}}; !slices.Equal(places, want) {
+		t.Errorf("it is shown at %v, want %v", places, want)
+	}
+}

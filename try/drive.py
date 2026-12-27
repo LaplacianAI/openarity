@@ -16,8 +16,9 @@ def ours(*a): r = sp.run([os.environ['HANDS'], str(app.pid), *a], capture_output
 def front(): return sp.run(['osascript', '-e', 'tell application "System Events" to get name of first application process whose frontmost is true'], capture_output=True, text=True).stdout.strip()
 
 state(linked=None, allowed=False)
-app = sp.Popen([APP]); time.sleep(4); shot('1-first-start')
-sp.run(['open', '-a', 'TextEdit']); time.sleep(3)
+app = sp.Popen([APP]); time.sleep(4); shot('1-first-start'); app.terminate(); app.wait(5)
+state(); sp.run(['open', '-a', 'TextEdit']); time.sleep(3)
+app = sp.Popen([APP]); time.sleep(3)
 said = {'id': 1, 'kind': 'said', 'text': 'Reply to Priya that Friday works'}
 state(); shot('2-at-rest'); check('the app in front is not ours: ' + front(), front() != 'Openarity')
 ours('read')
@@ -25,7 +26,8 @@ steps = [{'id': 2, 'kind': 'step', 'who': 'Max', 'in': 'Mail', 'text': 'Opened �
 state(talk=[said] + steps, busy=True); shot('3-at-work')
 ask = lambda n, t, **k: {'id': n, 'title': t, 'yes': 'Send', 'no': 'No', 'ring': {'x': 300, 'y': 260, 'w': 90, 'h': 28}, **k}
 state(talk=[said] + steps, busy=True, ask=ask(7, '“Friday works for me.” Send it to Priya Nair?')); shot('4-question')
-ours('press', 'Send'); until('a press on Send is told', lambda: '"answer"' in did()); print(did())
+time.sleep(0.5); ours('press', 'Send'); until('a press on Send is told', lambda: '"answer"' in did()); print(did())
+state(talk=[said] + steps, busy=True, ask=ask(7, '“Friday works for me.” Send it to Priya Nair?', ring={'x': 500, 'y': 400, 'w': 90, 'h': 28})); shot('4b-ring-moved')
 state(talk=[said], busy=True)
 keys('key code 49 using option down'); time.sleep(0.7); shot('5-typing')
 check('⌥ space leaves the app in front: ' + front(), front() != 'Openarity')

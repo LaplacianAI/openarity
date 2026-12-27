@@ -125,10 +125,30 @@ func (s *Shell) puts(ctx context.Context, as *Ask, q act.Question, changed <-cha
 			return a, nil
 		case now := <-changed:
 			next := asks(now)
-			next.Again = true
-			show(next, now)
+			if next.Again = true; !s.moves(o, next) {
+				show(next, now)
+			}
 		}
 	}
+}
+
+// moves shows where the button of a question is by now, if nothing else of it changed. It
+// is the same question then.
+func (s *Shell) moves(o *asked, next *Ask) (same bool) {
+	s.mu.Lock()
+	was := s.now.Ask
+	same = s.open == o && was != nil && was.Title == next.Title && was.Yes == next.Yes && slices.Equal(was.Body, next.Body)
+	s.mu.Unlock()
+	if same {
+		s.change(func() {
+			if s.now.Ask == was {
+				at := *was
+				at.Ring = next.Ring
+				s.now.Ask = &at
+			}
+		})
+	}
+	return same
 }
 
 func (p person) MayUse(ctx context.Context, agent string, app act.App) (bool, error) {

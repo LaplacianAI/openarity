@@ -17,6 +17,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/device/internal/act/pretend"
 	"github.com/LaplacianAI/openarity/apps/device/internal/agents"
 	"github.com/LaplacianAI/openarity/apps/device/internal/keys"
+	"github.com/LaplacianAI/openarity/apps/device/internal/screen"
 	"github.com/LaplacianAI/openarity/sdk/stream"
 )
 
@@ -151,6 +152,29 @@ func TestAPressIsForWhatTheySaw(t *testing.T) {
 	}
 }
 
+// The ring goes where the button does, and is gone behind another app. The question stays
+// the same one, so a press on it counts at once.
+//
+//nolint:paralleltest // the key store is the process's
+func TestARingFollowsItsButton(t *testing.T) {
+	a := starts(t, newTeam(t, func(*run) {}), nil)
+	at := func(x, w float64) act.Question {
+		return act.Question{Text: "Send “Friday”?", Yes: "Send", Item: screen.Item{Kind: screen.Button, X: x, Y: 10, W: w, H: w}}
+	}
+	changes := make(chan act.Question)
+	go func() { _, _ = (person{a.Shell}).Ask(t.Context(), at(100, 20), changes) }()
+	first := a.asked("“Friday”")
+	if first.Ring == nil || *first.Ring != (Box{100, 10, 20, 20}) {
+		t.Errorf("the ring is %+v", first.Ring)
+	}
+	changes <- at(300, 20)
+	now := a.until("it moves", func(now Shows) bool { return now.Ask != nil && now.Ask.Ring != nil && now.Ask.Ring.X == 300 })
+	changes <- at(300, 0)
+	if gone := a.until("it is gone", func(now Shows) bool { return now.Ask != nil && now.Ask.Ring == nil }); gone.Ask.ID != first.ID || now.Ask.ID != first.ID || gone.Ask.Again {
+		t.Errorf("it is another question: %+v", gone.Ask)
+	}
+}
+
 // What they type goes to the question that was there as they began, and else to the
 // agents. What is quick is done, and the question stands.
 //
@@ -229,12 +253,18 @@ func TestAnAppIsAskedForOnce(t *testing.T) {
 func TestTwoWantTheSameApp(t *testing.T) {
 	a := starts(t, newTeam(t, func(*run) {}), nil)
 	got := make(chan bool, 2)
+	over, err := a.turns(t.Context()) // both want it before either is asked
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, who := range []string{"Max", "Kim"} {
 		go func() {
 			may, err := (person{a.Shell}).MayUse(t.Context(), who, act.App{PID: 1, Name: "Mail"})
 			got <- may && err == nil
 		}()
 	}
+	time.Sleep(50 * time.Millisecond)
+	over()
 	a.does(Does{Do: DoAnswer, Ask: a.asked("Let agents use Mail?").ID, Yes: true, MS: 900})
 	for range 2 {
 		if !<-got {
@@ -243,6 +273,44 @@ func TestTwoWantTheSameApp(t *testing.T) {
 	}
 	if n := len(a.asks("Let agents use Mail?")); n != 1 {
 		t.Errorf("asked %d times", n)
+	}
+}
+
+// While they are asked one thing, agents go on in the apps they may use.
+//
+//nolint:paralleltest // the key store is the process's
+func TestAnAppTheyLetNeedsNoTurn(t *testing.T) {
+	a := starts(t, newTeam(t, func(*run) {}), nil)
+	a.does(Does{Do: DoApp, Text: "Mail", Yes: true})
+	a.until("it is allowed", func(now Shows) bool { return len(now.Apps) == 1 })
+	go func() { _, _ = (person{a.Shell}).Ask(t.Context(), act.Question{Text: "Send “Friday”?", Yes: "Send"}, nil) }()
+	a.asked("“Friday”")
+	ctx, late := context.WithTimeout(t.Context(), 2*time.Second)
+	defer late()
+	if may, err := (person{a.Shell}).MayUse(ctx, "Kim", act.App{PID: 1, Name: "Mail"}); !may || err != nil {
+		t.Errorf("may use it: %v (%v)", may, err)
+	}
+}
+
+// They say something else in place of a yes or a no. That is for the agents, and no
+// answer: they are asked again when one wants to work there.
+//
+//nolint:paralleltest // the key store is the process's
+func TestAnotherWishIsNoAnswerAboutAnApp(t *testing.T) {
+	s := newTeam(t, func(*run) {})
+	a := starts(t, s, nil)
+	got := make(chan bool, 1)
+	go func() {
+		may, _ := (person{a.Shell}).MayUse(t.Context(), "Max", act.App{PID: 1, Name: "Mail"})
+		got <- may
+	}()
+	a.does(Does{Do: DoSay, Text: "read me the first one", Ask: a.asked("Let agents use Mail?").ID})
+	if <-got {
+		t.Error("that is a yes")
+	}
+	s.until(t, "it is said", func() bool { return len(s.said) == 1 && s.said[0].Text == "read me the first one" })
+	if now := a.until("it is said", says("read me the first one")); len(now.Apps) != 0 {
+		t.Errorf("the apps are %+v", now.Apps)
 	}
 }
 
@@ -342,8 +410,8 @@ func TestWhatTheySayIsKeptWhileTheServerIsAway(t *testing.T) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if len(s.said) != 1 || s.said[0].Text != "Reply to Priya" {
-		t.Errorf("said %+v", s.said)
+	if len(s.said) != 1 || s.said[0].Text != "Reply to Priya" || s.posts != 1 {
+		t.Errorf("said %+v, sent %d times", s.said, s.posts)
 	}
 }
 
@@ -517,6 +585,7 @@ func TestWhatIsHeardIsShown(t *testing.T) {
 	put("q", stream.RunFinished{Status: stream.StatusFailed, Error: "out of ideas"})
 	put("u", stream.RunStarted{Agent: "Lee"}, stream.RunFinished{Status: stream.StatusSucceeded, Output: "Said at the end."})
 	put("v", stream.RunStarted{Agent: "Lee"}, stream.RunFinished{Status: stream.StatusFailed, Error: "no model"})
+	put("w", stream.RunStarted{Agent: "Lee"}, stream.RunWaiting{Reason: "answer"}) // for them, and so is at no work
 	put("", stream.Custom{Name: agents.Delivered, Value: []byte(`{"to":[{"agent":"Jo","unanswered":"has no budget left"}]}`)})
 	now := a.until("all of it", says("Jo does not answer"))
 	equal(t, "it shows", lines(now), []string{

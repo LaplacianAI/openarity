@@ -28,7 +28,7 @@ jobs:
           app=apps/device/mac/build/Openarity.app
           cp $app/Contents/Helpers/openarity /tmp/real-core
           cp try/core.py $app/Contents/Helpers/openarity && chmod +x $app/Contents/Helpers/openarity
-          system_profiler SPDisplaysDataType | grep Resolution
+          system_profiler SPDisplaysDataType | grep Resolution || true
           python3 try/drive.py $app/Contents/MacOS/Openarity
       - uses: actions/upload-artifact@v7
         if: always()

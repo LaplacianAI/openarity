@@ -42,13 +42,14 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
 	private func open(_ name: String, _ title: String, _ view: some View) {
 		if windows[name] == nil {
-			let w = NSWindow(contentViewController: NSHostingController(rootView: view))
+			let host = NSHostingController(rootView: view), w = NSWindow(contentViewController: host)
 			w.title = title
 			w.styleMask = [.titled, .closable, .miniaturizable]
 			w.titlebarAppearsTransparent = true
 			w.backgroundColor = NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? NSColor(srgbRed: 0.114, green: 0.137, blue: 0.141, alpha: 1) : NSColor(srgbRed: 0.953, green: 0.953, blue: 0.945, alpha: 1) }
 			w.isReleasedWhenClosed = false
 			w.delegate = self
+			w.setContentSize(host.sizeThatFits(in: CGSize(width: 1000, height: 1000)))
 			w.center()
 			windows[name] = w
 		}

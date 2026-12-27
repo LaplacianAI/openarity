@@ -16,7 +16,7 @@ public final class Model {
 
 	@ObservationIgnored private var shown: (ask: Int, since: ContinuousClock.Instant)?
 	/// The question they had read as they began to type.
-	@ObservationIgnored private var read: Int?
+	@ObservationIgnored private(set) var reads: Int?
 
 	public init(core: Core) { self.core = core }
 
@@ -49,16 +49,16 @@ public final class Model {
 	public func stopTyping() {
 		typing = false
 		draft = ""
-		read = nil
+		reads = nil
 	}
 
 	/// The first letter of a line: what they read until then is what it may answer.
-	public func began() { read = core.shows.ask?.id }
+	public func began() { reads = core.shows.ask?.id }
 
 	public func says() {
 		let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
 		guard !text.isEmpty else { return } // Return alone says nothing, and least of all yes
-		core.does(Does(.say, text: text, ask: read))
+		core.does(Does(.say, text: text, ask: reads))
 		stopTyping()
 	}
 

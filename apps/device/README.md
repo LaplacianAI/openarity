@@ -12,11 +12,14 @@ will be a chat only.
 go run ./mac/cmd/openarity link openarity.example.com   # in the browser: press Link
 go run ./mac/cmd/openarity say "Coder, why is the build red?"
 go run ./mac/cmd/openarity listen   # what comes with nothing asked, until ctrl+C
+go run ./mac/cmd/openarity work     # they work in the app you came from, until ctrl+C
 go run ./mac/cmd/openarity unlink
 ```
 
 It needs a team whose admin turned the app on, and keeps this computer's key in
-the Keychain.
+the Keychain. For `work` macOS has to let the terminal use other apps: System
+Settings, Privacy & Security, Accessibility. You are asked as an agent first wants to
+use an app, and each time before something is sent, deleted or paid for.
 
 ```sh
 make tools   # once, and after a Go upgrade

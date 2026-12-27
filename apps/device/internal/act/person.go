@@ -13,7 +13,8 @@ type Person interface {
 	// open yet is known by its name alone.
 	MayUse(ctx context.Context, app App) (bool, error)
 	// Ask puts a question and waits for what they say to it. changed brings the
-	// question anew when what it is about changes while they think.
+	// question anew when what it is about changes while they think, or its Item is
+	// somewhere else.
 	Ask(ctx context.Context, q Question, changed <-chan Question) (Answer, error)
 	// Still is asked after a yes, and right before anything is done to the
 	// computer. It waits for as long as it is not known, as while they say
@@ -27,7 +28,8 @@ type Person interface {
 type Question struct {
 	Text string // "“Friday works.” Send it to Dana?"
 	Yes  string // what a yes does, as a button says it: "Send"
-	// Item is what would be pressed, to show where it is. It may be none.
+	// Item is what would be pressed, to show where it is. It may be none, and has no
+	// size while its app is behind another.
 	Item screen.Item
 	// Holds is all the text that would go along, To everyone who gets it, Files
 	// the files that the window shows with it, and Set how it is set, where it

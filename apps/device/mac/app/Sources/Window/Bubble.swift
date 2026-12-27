@@ -60,7 +60,7 @@ public final class Bubble {
 	}
 
 	/// The size of what is in it. A bubble that grows keeps its corner.
-	private func fit(_ size: CGSize) {
+	func fit(_ size: CGSize) {
 		guard size.width > 0, size.height > 0 else { return }
 		var frame = CGRect(x: right ? home.x - size.width : home.x, y: upper ? home.y - size.height : home.y, width: size.width, height: size.height)
 		let room = area
