@@ -33,6 +33,9 @@ var errSecret = errors.New("that is a password box")
 // it is to hold, and else it is typed. The next way is taken only where the field
 // still holds what it did, or it would have the text twice.
 func (h *Hands) Write(ctx context.Context, app act.App, field screen.Item, keep int, s string) error {
+	if field.Kind == screen.Password {
+		return errSecret
+	}
 	var was string
 	var from, count int
 	if err := work(ctx, field, func(el C.AXUIElementRef) (err error) {
@@ -40,7 +43,7 @@ func (h *Hands) Write(ctx context.Context, app act.App, field screen.Item, keep 
 		switch {
 		case !ok:
 			return gone{}
-		case now.Kind == screen.Password: // it may have become one since it was read
+		case now.Kind == screen.Password: // since it was read
 			return errSecret
 		}
 		was = now.Lines

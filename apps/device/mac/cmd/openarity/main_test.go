@@ -20,6 +20,7 @@ import (
 
 	"github.com/zalando/go-keyring"
 
+	"github.com/LaplacianAI/openarity/apps/device/internal/act"
 	"github.com/LaplacianAI/openarity/apps/device/internal/agents"
 	"github.com/LaplacianAI/openarity/apps/device/internal/keys"
 	"github.com/LaplacianAI/openarity/sdk/stream"
@@ -36,6 +37,7 @@ type team struct {
 	linked func()            // done as one is
 	work   string            // whose each run is that is at work
 	chat   []stream.Envelope // what happened in it
+	brings []stream.Envelope // what happens once something is said
 	// after is what an answer to each request brings, by its id, and no is why
 	// one is refused, with its status.
 	after map[string][]stream.Envelope
@@ -62,13 +64,14 @@ func newTeam(t *testing.T) *team {
 		_ = json.NewEncoder(w).Encode(agents.Linked{ID: "d1", Name: "Dana’s MacBook Air", Team: "Acme", Key: s.key})
 	})
 	mux.HandleFunc("GET /device", func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = io.WriteString(w, `{"name":"Dana’s MacBook Air","person":"dana@acme.dev","team":{"name":"Acme"},"bots":[`+s.bots+`]}`)
+		_, _ = io.WriteString(w, `{"id":"d1","name":"Dana’s MacBook Air","person":"dana@acme.dev","team":{"name":"Acme"},"bots":[`+s.bots+`]}`)
 	})
 	mux.HandleFunc("DELETE /device", func(w http.ResponseWriter, _ *http.Request) { s.key = ""; w.WriteHeader(http.StatusNoContent) })
 	mux.HandleFunc("POST /device/say", func(w http.ResponseWriter, r *http.Request) {
 		var a struct{ Key, Text string }
 		_ = json.NewDecoder(r.Body).Decode(&a)
 		s.said = append(s.said, a.Key+": "+a.Text)
+		s.chat, s.brings = append(s.chat, s.brings...), nil
 		s.stream(t, w, 0, true)
 	})
 	mux.HandleFunc("POST /device/approvals/{id}", func(w http.ResponseWriter, r *http.Request) {
@@ -153,6 +156,11 @@ func (d dana) Browse(ctx context.Context, address string) error {
 	}()
 	return nil
 }
+
+func (dana) Platform() string              { return "macos" }
+func (dana) Allowed() bool                 { return false }
+func (dana) Allow(context.Context) error   { return nil }
+func (dana) Hands() (act.Computer, func()) { return nil, func() {} }
 
 // types runs a command, and gives what it wrote. They type an answer each time
 // they are asked; with none to give there is nobody to ask, as in a script.
@@ -741,43 +749,12 @@ func TestASignedOutMacSaysWhenAndByWhom(t *testing.T) {
 	then := time.Now().Add(-time.Second)
 	s.key, s.out = "", `{"signed_out_at":"`+then.UTC().Format(time.RFC3339)+`","signed_out_by":"Asha"}`
 	_, err := types(t, nil, "say", "good morning")
-	want := "refused  This Mac was signed out of Acme " + on(time.Now(), then) + " by Asha. Link it again: openarity link " + s.URL
+	want := "refused  This Mac was signed out of Acme today at " + then.Format("15:04") + " by Asha. Link it again: openarity link " + s.URL
 	if err == nil || err.Error() != want {
 		t.Errorf("say: %v\nwant %s", err, want)
 	}
 	if _, err := types(t, nil, "listen"); err == nil || err.Error() != "this Mac is not linked yet: openarity link <your server>" {
 		t.Errorf("listen: %v", err)
-	}
-}
-
-func TestWhenIsSaidAsAPersonSaysIt(t *testing.T) {
-	t.Parallel()
-
-	now := time.Date(2026, 12, 24, 15, 0, 0, 0, time.UTC)
-	if got := on(now, now.Add(-55*time.Minute)); got != "today at 14:05" {
-		t.Errorf("got %q", got)
-	}
-	if got := on(now, now.Add(-24*time.Hour)); got != "on 23 December at 15:00" {
-		t.Errorf("got %q", got)
-	}
-}
-
-func TestWhoAnswersIsSaidInASentence(t *testing.T) {
-	t.Parallel()
-
-	bot := func(agent, word string) agents.Bot { return agents.Bot{Agent: agent, Word: word} }
-	for _, c := range []struct {
-		bots []agents.Bot
-		want string
-	}{
-		{nil, "Nobody answers there yet: an admin adds agents to the app's channel."},
-		{[]agents.Bot{bot("Helper", "")}, "Just talk, and Helper answers."},
-		{[]agents.Bot{bot("coder", "Coder")}, "Say “Coder” first to turn to them."},
-		{[]agents.Bot{bot("coder", "Coder"), bot("Helper", ""), bot("r", "Research"), bot("o", "Ops")}, "Just talk, and Helper answers. Say “Coder”, “Research” or “Ops” first to turn to them, and “Helper” to come back."},
-	} {
-		if got := whoAnswers(c.bots); got != c.want {
-			t.Errorf("got %q, want %q", got, c.want)
-		}
 	}
 }
 

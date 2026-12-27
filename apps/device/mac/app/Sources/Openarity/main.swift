@@ -1,0 +1,80 @@
+import AppKit
+import SwiftUI
+import Window
+
+/// The app: a bubble, a sign in the menu bar, and two windows for what is done now and then.
+@MainActor
+final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+	private let core = Core(program: Delegate.beneath)
+	private lazy var model = Model(core: core)
+	private var parts: [Any] = []
+	private var windows: [String: NSWindow] = [:]
+
+	/// The program beneath lies in the app, or beside this one where it was only built.
+	private static var beneath: URL {
+		let helper = Bundle.main.bundleURL.appending(path: "Contents/Helpers/openarity")
+		return FileManager.default.isExecutableFile(atPath: helper.path) ? helper : Bundle.main.executableURL!.deletingLastPathComponent().appending(path: "openarity-core")
+	}
+
+	func applicationDidFinishLaunching(_: Notification) {
+		NSApp.mainMenu = Self.edit()
+		model.opensStart = { [weak self] in self?.start() }
+		model.opensSettings = { [weak self] in self?.settings() }
+		let bubble = Bubble(model: model)
+		parts = [bubble, Ring(model: model), Menu(model: model) { NSApp.terminate(nil) }, Keys(model: model)]
+		core.start()
+		bubble.show()
+		Task { // what is still to be done once is shown first
+			while !core.begun { try? await Task.sleep(for: .milliseconds(50)) }
+			if core.shows.linked == nil || !core.shows.allowed { start() }
+		}
+	}
+
+	func applicationShouldHandleReopen(_: NSApplication, hasVisibleWindows _: Bool) -> Bool {
+		core.shows.linked == nil || !core.shows.allowed ? start() : settings()
+		return false
+	}
+
+	func applicationWillTerminate(_: Notification) { core.stop() }
+
+	private func start() { open("start", "Openarity", Start(model: model) { [weak self] in self?.windows["start"]?.close() }) }
+	private func settings() { open("settings", "Settings", Settings(model: model)) }
+
+	private func open(_ name: String, _ title: String, _ view: some View) {
+		if windows[name] == nil {
+			let w = NSWindow(contentViewController: NSHostingController(rootView: view))
+			w.title = title
+			w.styleMask = [.titled, .closable, .miniaturizable]
+			w.titlebarAppearsTransparent = true
+			w.backgroundColor = NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? NSColor(srgbRed: 0.114, green: 0.137, blue: 0.141, alpha: 1) : NSColor(srgbRed: 0.953, green: 0.953, blue: 0.945, alpha: 1) }
+			w.isReleasedWhenClosed = false
+			w.delegate = self
+			w.center()
+			windows[name] = w
+		}
+		NSApp.activate()
+		windows[name]?.makeKeyAndOrderFront(nil)
+	}
+
+	func windowWillClose(_ note: Notification) { windows = windows.filter { $0.value !== note.object as? NSWindow } }
+
+	/// Without a menu, ⌘V does nothing in an app like this one.
+	private static func edit() -> NSMenu {
+		let bar = NSMenu(), app = NSMenuItem(), edit = NSMenuItem()
+		app.submenu = NSMenu()
+		app.submenu?.addItem(withTitle: "Quit Openarity", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+		edit.submenu = NSMenu(title: "Edit")
+		for (title, action, key) in [("Undo", "undo:", "z"), ("Cut", "cut:", "x"), ("Copy", "copy:", "c"), ("Paste", "paste:", "v"), ("Select All", "selectAll:", "a")] {
+			edit.submenu?.addItem(withTitle: title, action: Selector((action)), keyEquivalent: key)
+		}
+		edit.submenu?.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+		bar.items = [app, edit]
+		return bar
+	}
+}
+
+signal(SIGPIPE, SIG_IGN) // the program beneath may end as it is told something
+let delegate = Delegate()
+NSApplication.shared.delegate = delegate
+NSApplication.shared.setActivationPolicy(.accessory)
+NSApplication.shared.run()

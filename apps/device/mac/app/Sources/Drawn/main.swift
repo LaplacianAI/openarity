@@ -1,0 +1,111 @@
+import AppKit
+import SwiftUI
+import Window
+
+// Each screen as a picture, in the folder that is given: for a look at it, with no window
+// opened. `swift run Drawn pictures`
+
+let acme = Linked(server: "https://openarity.example.com", team: "Acme", person: "Sam", answers: "Just talk, and Max answers. Say “Kim” or “Research” first to turn to them, and “Max” to come back.")
+
+@MainActor func with(_ change: (inout Shows) -> Void) -> Model {
+	var now = Shows()
+	now.linked = acme
+	now.allowed = true
+	now.may = true
+	now.apps = [App(name: "Mail", may: true, since: "2026-12-24"), App(name: "Safari", may: true, since: "2026-12-24"), App(name: "Slack", may: false, since: "2026-12-26")]
+	change(&now)
+	return Model(core: Core(shows: now))
+}
+
+@MainActor func typing(_ m: Model, _ text: String = "") -> Model {
+	m.type()
+	m.draft = text
+	return m
+}
+
+let said = Entry(id: 1, kind: .said, text: "Reply to Priya that Friday works")
+let steps = [
+	Entry(id: 2, kind: .step, who: "Max", in: "Mail", text: "Opened “Priya Nair, Friday”", ms: 310),
+	Entry(id: 3, kind: .step, who: "Max", in: "Mail", text: "Pressed “Reply”", ms: 84),
+	Entry(id: 4, kind: .now, who: "Max", in: "Mail", text: "Writes “Friday works for me.”"),
+]
+let send = Ask(id: 7, title: "“Friday works for me.” Send it to Priya Nair?", yes: "Send", no: "No")
+
+let bubbles: [(String, Model)] = [
+	("At rest", with { _ in }),
+	("Typing", typing(with { _ in }, "Reply to Priya that Friday works")),
+	("Said", with { $0.talk = [said]; $0.busy = true }),
+	("At work", with { $0.talk = [said] + steps; $0.busy = true }),
+	("Said meanwhile", typing(with { $0.talk = [said] + steps; $0.busy = true })),
+	("An answer", with { $0.talk = [said, Entry(id: 5, kind: .agent, who: "Max", text: "Priya asks whether **Friday** still works for you. She needs to know by noon.\n\n## What she asked\n- the room is booked\n- `lunch` is at one, see [the plan](https://example.com)")] }),
+	("Not here", with { $0.may = false; $0.busy = true; $0.talk = [said, Entry(id: 5, kind: .note, title: "Agents can’t use this Mac", text: "You switched it off. They still answer what they can.", do: "may")] }),
+	("No way through", with { $0.lost = true; $0.kept = "Reply to Priya that Friday works" }),
+	("A question", with { $0.ask = send }),
+	("It changed", with { $0.ask = Ask(id: 8, title: "“Dear Priya, Friday works for me. I will bring the…” Send it?", body: [.init(text: "Dear Priya,\nFriday works for me. I will bring the drawings, and Kim comes along if that is fine with you.\nSam"), .init(what: "to", text: "priya@example.com, kim@example.com"), .init(what: "file", text: "drawings.pdf")], yes: "Send", no: "No", again: true) }),
+	("An app", with { $0.ask = Ask(id: 9, title: "Let agents use Mail?", body: [.init(text: "Max wants to work there. Your team’s agents then read its window when you speak about it, and press and type for you.")], small: "Sending, deleting and paying ask you each time. Passwords are never read.", yes: "Allow Mail", no: "Not now", app: "Mail") }),
+	("Not linked", with { $0.linked = nil }),
+]
+
+struct Sheet: View {
+	let dark: Bool
+
+	var body: some View {
+		VStack(alignment: .leading, spacing: 18) {
+			ForEach(bubbles.indices, id: \.self) { i in
+				HStack(alignment: .top, spacing: 16) {
+					Text(bubbles[i].0).font(.system(size: 12)).foregroundStyle(.secondary).frame(width: 110, alignment: .leading).padding(.top, 12)
+					BubbleView(model: bubbles[i].1).fixedSize().shadow(color: .black.opacity(0.25), radius: 14, y: 8)
+				}
+			}
+		}
+		.padding(28)
+		.frame(width: 600, alignment: .leading)
+		.background(dark ? Color(white: 0.1) : Color(white: 0.93))
+	}
+}
+
+@MainActor func draw(_ view: some View, _ name: String, dark: Bool, to folder: URL) throws {
+	let host = NSHostingView(rootView: view)
+	let w = NSWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
+	w.isReleasedWhenClosed = false
+	w.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+	w.contentView = host
+	w.setContentSize(host.fittingSize)
+	for _ in 0 ..< 4 { // sizes that depend on what was drawn settle
+		host.layoutSubtreeIfNeeded()
+		RunLoop.main.run(until: .now + 0.05)
+		w.setContentSize(host.fittingSize)
+	}
+	guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return }
+	host.cacheDisplay(in: host.bounds, to: rep)
+	try rep.representation(using: .png, properties: [:])?.write(to: folder.appending(path: name + (dark ? "-dark" : "") + ".png"))
+}
+
+/// The app's icon, in the sizes that iconutil asks for.
+@MainActor func icons(to folder: URL) throws {
+	for size in [16, 32, 128, 256, 512] {
+		for scale in [1, 2] {
+			guard let image = Mark.icon(CGFloat(size * scale)) else { continue }
+			let name = "icon_\(size)x\(size)" + (scale == 2 ? "@2x" : "") + ".png"
+			try NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: folder.appending(path: name))
+		}
+	}
+}
+
+try MainActor.assumeIsolated {
+	NSApplication.shared.setActivationPolicy(.prohibited)
+	let folder = URL(filePath: CommandLine.arguments.dropFirst().first ?? "pictures")
+	try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+	if folder.pathExtension == "iconset" { return try icons(to: folder) }
+	for dark in [false, true] {
+		try draw(Sheet(dark: dark), "bubble", dark: dark, to: folder)
+		try draw(HStack(alignment: .top, spacing: 20) {
+			Start(model: with { $0.linked = nil; $0.allowed = false; $0.browser = true })
+			Start(model: with { $0.allowed = false })
+			Start(model: with { $0.linked = nil; $0.allowed = false; $0.why = "openarity.example.com has to be https: this computer's key goes to it" })
+		}.padding(20), "start", dark: dark, to: folder)
+		try draw(Settings(model: with { _ in }).frame(width: 690, height: 440), "settings", dark: dark, to: folder)
+		try draw(Settings(model: with { _ in }, page: .you).frame(width: 690, height: 300), "settings-you", dark: dark, to: folder)
+	}
+	print("drawn to \(folder.path)")
+}

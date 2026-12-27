@@ -1,0 +1,37 @@
+name: try-bubble
+on:
+  push:
+    branches: [try/device-mac-bubble]
+permissions:
+  contents: read
+jobs:
+  bubble:
+    strategy:
+      fail-fast: false
+      matrix:
+        on: [macos-15, macos-26]
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: apps/device/go.mod
+          cache-dependency-path: apps/device/go.sum
+      - name: Build
+        run: apps/device/mac/scripts/build.sh 0.1.0 2>&1 | grep -v '^\[' | tail -20; cd apps/device && go build -o /tmp/zzbubble ./mac/cmd/zzbubble
+      - name: The Swift tests
+        run: swift test --package-path apps/device/mac/app 2>&1 | tail -15
+      - name: Drive it
+        run: |
+          mkdir -p /tmp/bubble && export BUBBLE=/tmp/bubble HANDS=/tmp/zzbubble
+          app=apps/device/mac/build/Openarity.app
+          cp $app/Contents/Helpers/openarity /tmp/real-core
+          cp try/core.py $app/Contents/Helpers/openarity && chmod +x $app/Contents/Helpers/openarity
+          system_profiler SPDisplaysDataType | grep Resolution
+          python3 try/drive.py $app/Contents/MacOS/Openarity
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: bubble-${{ matrix.on }}
+          path: /tmp/bubble/*

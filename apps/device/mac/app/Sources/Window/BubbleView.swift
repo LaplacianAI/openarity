@@ -1,0 +1,319 @@
+import SwiftUI
+
+/// BubbleView is what is in the bubble: small while nothing goes on, and else what is said,
+/// done and asked. The line they type in is below that, wherever it is.
+public struct BubbleView: View {
+	let model: Model
+	@Environment(\.accessibilityReduceMotion) private var still
+
+	public init(model: Model) { self.model = model }
+
+	public var body: some View {
+		Group {
+			switch model.card {
+			case .rest: Pill(model: model, says: "Openarity", small: "⌥ space", icon: "keyboard")
+			case .unlinked: Pill(model: model, says: "Link this Mac", icon: "link")
+			case .down: Told(model: model, icon: "exclamationmark.triangle", title: "Openarity stopped", text: "Something keeps going wrong. What it was is in the log.", button: "Start again") { model.core.start() }
+			case let .lost(kept):
+				Told(model: model, icon: "wifi.slash", title: "Your team can’t be reached",
+				     text: kept.isEmpty ? "It is tried again by itself." : "“\(kept)” is kept.", button: kept.isEmpty ? nil : "Try again") { model.core.does(Does(.again)) }
+			case let .talk(talk, busy): Talk(model: model, talk: talk, busy: busy)
+			case let .ask(ask):
+				if let app = ask.app, !app.isEmpty { AppQuestion(model: model, ask: ask, app: app) } else { Question(model: model, ask: ask) }
+			}
+		}
+		.font(.body13)
+		.transition(.opacity)
+		.animation(still ? nil : Look.quick, value: kind)
+	}
+
+	/// What it is, without what it says: a letter more moves nothing.
+	private var kind: Int {
+		switch model.card {
+		case .rest: 0
+		case .unlinked: 1
+		case .down: 2
+		case .lost: 3
+		case .talk: 4
+		case .ask: 5
+		}
+	}
+}
+
+/// A card of the bubble.
+struct Card<Content: View>: View {
+	let model: Model
+	@ViewBuilder let content: Content
+
+	var body: some View {
+		VStack(alignment: .leading, spacing: 9) {
+			content
+			if model.typing { Line(model: model) }
+		}
+		.padding(EdgeInsets(top: 12, leading: 14, bottom: 12, trailing: 12))
+		.frame(width: 322, alignment: .leading)
+		.foregroundStyle(Look.bright)
+		.background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Look.bubble))
+		.overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Look.bubbleEdge))
+		.environment(\.colorScheme, .dark) // so are its parts that macOS draws
+	}
+}
+
+/// The bubble while nothing goes on. It opens the line they type in.
+struct Pill: View {
+	let model: Model
+	let says: String
+	var small = ""
+	let icon: String
+
+	var body: some View {
+		if model.typing {
+			Card(model: model) { EmptyView() }
+		} else {
+			Button { model.type() } label: {
+				HStack(spacing: 10) {
+					Image(nsImage: Mark.image(16)).renderingMode(.template).foregroundStyle(Look.glow).accessibilityHidden(true)
+					Text(says)
+					if !small.isEmpty { Text(small).font(.small12).foregroundStyle(Look.faint) }
+					Image(systemName: icon).font(.system(size: 13, weight: .medium)).frame(width: 30, height: 30).background(Circle().fill(Look.lift)).accessibilityHidden(true)
+				}
+				.padding(EdgeInsets(top: 6, leading: 14, bottom: 6, trailing: 6))
+				.foregroundStyle(Look.bright)
+				.background(RoundedRectangle(cornerRadius: 21, style: .circular).fill(Look.bubble))
+				.overlay(RoundedRectangle(cornerRadius: 21, style: .circular).strokeBorder(Look.bubbleEdge))
+				.contentShape(Capsule())
+			}
+			.buttonStyle(.plain)
+			.accessibilityLabel(small.isEmpty ? says : "Say something to your team's agents")
+		}
+	}
+}
+
+/// The round button that opens the line and closes it.
+struct TypeButton: View {
+	let model: Model
+
+	var body: some View {
+		Button { model.type() } label: { Image(systemName: "keyboard") }
+			.buttonStyle(RoundButton(on: model.typing))
+			.accessibilityLabel(model.typing ? "Stop typing" : "Type")
+			.help("Type (⌥ space)")
+	}
+}
+
+/// The line they type in. Return says it, and esc closes it.
+struct Line: View {
+	@Bindable var model: Model
+	@FocusState private var focused: Bool
+
+	private var asked: Bool { model.core.shows.ask != nil }
+
+	var body: some View {
+		TextField("", text: $model.draft, axis: .vertical)
+			.textFieldStyle(.plain)
+			.lineLimit(1 ... 6)
+			.hint(asked ? "yes, no, or what to change" : "What should they do?", shows: model.draft.isEmpty, color: Look.faint)
+			.font(.system(size: 14))
+			.tint(Look.glow)
+			.focused($focused)
+			.padding(.horizontal, 11)
+			.padding(.vertical, 8)
+			.background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Look.lift))
+			.overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Look.glow.opacity(0.55)))
+			.onSubmit { model.says() }
+			.onExitCommand { model.stopTyping() }
+			.onChange(of: model.draft) { was, now in if was.isEmpty, !now.isEmpty { model.began() } }
+			.onAppear { focused = true }
+			.accessibilityLabel(asked ? "Your answer" : "What should they do?")
+	}
+}
+
+/// Something about the app itself, and what they can do about it.
+struct Told: View {
+	let model: Model
+	var icon: String?
+	let title: String
+	let text: String
+	var button: String?
+	var does: () -> Void = {}
+
+	var body: some View {
+		Card(model: model) {
+			HStack(spacing: 9) {
+				if let icon { Image(systemName: icon).font(.system(size: 14, weight: .medium)).accessibilityHidden(true) }
+				Text(title).font(.name13)
+				Spacer(minLength: 0)
+				TypeButton(model: model)
+			}
+			Text(text).foregroundStyle(Look.soft).fixedSize(horizontal: false, vertical: true)
+			if let button { Button(button, action: does).buttonStyle(BubbleButton(yes: true)) }
+		}
+	}
+}
+
+/// What agents say and do, since they were told something.
+struct Talk: View {
+	let model: Model
+	let talk: [Entry]
+	let busy: Bool
+	@State private var over = false
+	@State private var copied = false
+
+	private var steps: [Entry] { talk.filter { $0.kind == .step || $0.kind == .now } }
+	private var answer: Entry? { talk.last { $0.kind == .agent } }
+	private var said: Entry? { talk.last { $0.kind == .said } }
+	private var notes: [Entry] { talk.filter { $0.kind == .note } }
+	private var latest: Entry? { talk.last { $0.who?.isEmpty == false } }
+	/// While they work it is the steps that count, and once it is done what was said.
+	private var showsSteps: Bool { !steps.isEmpty && (busy || answer == nil) }
+
+	var body: some View {
+		Card(model: model) {
+			HStack(spacing: 9) {
+				if let who = latest?.who {
+					Text(who).font(.name13).lineLimit(1)
+					if busy, let app = steps.last?.in, !app.isEmpty { Text("in \(app)").font(.small12).foregroundStyle(Look.faint).lineLimit(1) }
+				} else {
+					Dots()
+				}
+				Spacer(minLength: 0)
+				if busy {
+					Button { model.core.does(Does(.stop)) } label: { Label("Stop", systemImage: "square") }.buttonStyle(BubbleButton()).help("Stop everything (esc esc)")
+				} else {
+					Button { away() } label: { Image(systemName: "xmark") }.buttonStyle(RoundButton()).opacity(over ? 1 : 0).accessibilityLabel("Put away")
+					if let answer { copy(answer.text) }
+				}
+				TypeButton(model: model)
+			}
+			if let said, answer == nil, steps.isEmpty { Text("“\(said.text)”").foregroundStyle(Look.soft).lineLimit(3).fixedSize(horizontal: false, vertical: true) }
+			if showsSteps {
+				VStack(alignment: .leading, spacing: 5) { ForEach(steps.suffix(4)) { StepRow(step: $0) } }
+			}
+			if let answer { Answer(text: answer.text, dim: showsSteps) }
+			ForEach(notes) { note(told: $0) }
+		}
+		.onHover { over = $0 }
+		.task(id: Stay(last: talk.last?.id ?? 0, length: talk.last?.text.count ?? 0, stays: busy || over || model.typing)) {
+			guard !busy, !over, !model.typing else { return }
+			try? await Task.sleep(for: Model.stays(talk))
+			if !Task.isCancelled { away() }
+		}
+	}
+
+	private struct Stay: Equatable { let last, length: Int, stays: Bool }
+
+	private func away() { model.puts(away: talk.last?.id ?? 0) }
+
+	private func copy(_ text: String) -> some View {
+		Button {
+			NSPasteboard.general.clearContents()
+			NSPasteboard.general.setString(text, forType: .string)
+			copied = true
+			Task { try? await Task.sleep(for: .seconds(1.5)); copied = false }
+		} label: { Image(systemName: copied ? "checkmark" : "square.on.square") }
+			.buttonStyle(BubbleButton())
+			.accessibilityLabel(copied ? "Copied" : "Copy")
+			.help("Copy")
+	}
+
+	private func note(told e: Entry) -> some View {
+		VStack(alignment: .leading, spacing: 7) {
+			if let title = e.title, !title.isEmpty { Text(title).font(.name13).fixedSize(horizontal: false, vertical: true) }
+			if !e.text.isEmpty { Text(e.text).foregroundStyle(Look.soft).fixedSize(horizontal: false, vertical: true) }
+			if let offers = Self.offers(e) {
+				Button(offers.says) { model.core.does(offers.does) }.buttonStyle(BubbleButton(yes: true))
+			}
+		}
+		.accessibilityElement(children: .combine)
+	}
+
+	/// What a note offers to do, as a button says it.
+	static func offers(_ e: Entry) -> (says: String, does: Does)? {
+		switch e.do {
+		case "may": ("Switch it on", Does(.may, yes: true))
+		case "allow": ("Open System Settings", Does(.allow))
+		case "app": ("Allow \(e.of ?? "it")", Does(.app, text: e.of, yes: true))
+		case "forget": ("Forget it here", Does(.forget))
+		default: nil
+		}
+	}
+}
+
+/// A step that is done, with how long it took, or that goes on.
+private struct StepRow: View {
+	let step: Entry
+
+	var body: some View {
+		HStack(alignment: .firstTextBaseline, spacing: 8) {
+			Image(systemName: step.kind == .now ? "circle" : "checkmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(Look.glow).frame(width: 14)
+				.accessibilityLabel(step.kind == .now ? "Now" : "Done")
+			Text(step.text).foregroundStyle(step.kind == .now ? Look.bright : Look.soft).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
+			if let ms = step.ms, step.kind == .step {
+				Text(Self.took(ms)).font(.small12).monospacedDigit().foregroundStyle(Look.faint)
+			}
+		}
+		.accessibilityElement(children: .combine)
+	}
+
+	static func took(_ ms: Int) -> String { ms < 100 ? "< 0.1 s" : (Double(ms) / 1000).formatted(.number.precision(.fractionLength(1))) + " s" }
+}
+
+/// What an agent wrote. It scrolls where there is more than a bubble should hold.
+struct Answer: View {
+	let text: String
+	var dim = false
+
+	private static let most: CGFloat = 260
+	@State private var height: CGFloat = 0
+
+	var body: some View {
+		let words = Text(Self.set(text)).foregroundStyle(dim ? Look.soft : Look.bright).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+			.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+		if height > Self.most {
+			ScrollView { words }.frame(height: Self.most).scrollIndicators(.automatic)
+		} else {
+			words
+		}
+	}
+
+	/// Agents write Markdown. Of that a bubble shows what is bold, italic, code or a link,
+	/// headings as bold lines, and lists with a dot.
+	static func set(_ text: String) -> AttributedString {
+		var out = AttributedString()
+		for (i, line) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
+			if i > 0 { out += AttributedString("\n") }
+			var says = String(line), bold = false
+			if let head = says.prefixMatch(of: #/#{1,6} +/#) {
+				says.removeSubrange(head.range)
+				bold = true
+			} else if let dot = says.prefixMatch(of: #/( *)[-*] +/#) {
+				says.replaceSubrange(dot.range, with: dot.1 + "• ")
+			}
+			var set = (try? AttributedString(markdown: says, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(says)
+			if bold { set.inlinePresentationIntent = .stronglyEmphasized }
+			out += set
+		}
+		for run in out.runs where run.link != nil {
+			out[run.range].underlineStyle = .single
+			out[run.range].foregroundColor = Look.glow
+		}
+		return out
+	}
+}
+
+/// Somebody is at it, and has said nothing yet.
+struct Dots: View {
+	@Environment(\.accessibilityReduceMotion) private var still
+
+	var body: some View {
+		TimelineView(.animation(minimumInterval: 1 / 20, paused: still)) { at in
+			HStack(spacing: 4) {
+				ForEach(0 ..< 3) { i in
+					let t = at.date.timeIntervalSinceReferenceDate * 1.6 - Double(i) * 0.22
+					Circle().fill(Look.glow).frame(width: 5, height: 5).opacity(still ? 0.8 : 0.35 + 0.65 * max(0, sin(t * .pi)))
+				}
+			}
+		}
+		.accessibilityLabel("Your team's agents have it")
+	}
+}

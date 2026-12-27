@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/agents"
+	"github.com/LaplacianAI/openarity/apps/device/internal/shell"
 	"github.com/LaplacianAI/openarity/sdk/stream"
 )
 
@@ -232,19 +233,9 @@ func (s *screen) close() {
 // beside is a text beside the name of who says it, each line set in as far.
 func beside(text, in string) string { return strings.ReplaceAll(tame(text), "\n", "\n"+in) }
 
-// tame leaves out what a terminal would act on: an agent's words, and a
-// server's, may hold what someone else wrote.
-func tame(s string) string {
-	return strings.Map(func(r rune) rune {
-		if r == '\n' || r == '\t' || !unicode.IsControl(r) && !unicode.Is(unicode.Bidi_Control, r) {
-			return r
-		}
-		return -1
-	}, s)
-}
-
-// clean is a name on one line.
-func clean(s string) string { return strings.Join(strings.Fields(tame(s)), " ") }
+// tame and clean are for what others wrote: an agent, a server, or who wrote to them.
+func tame(s string) string  { return shell.Tame(s) }
+func clean(s string) string { return shell.Clean(s) }
 
 // shortened is what the server writes where it says what a value is like, and
 // not what it is.

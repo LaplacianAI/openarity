@@ -1,0 +1,401 @@
+package shell
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/zalando/go-keyring"
+
+	"github.com/LaplacianAI/openarity/apps/device/internal/act"
+	"github.com/LaplacianAI/openarity/apps/device/internal/act/pretend"
+	"github.com/LaplacianAI/openarity/apps/device/internal/agents"
+	"github.com/LaplacianAI/openarity/apps/device/internal/keys"
+	"github.com/LaplacianAI/openarity/sdk/stream"
+)
+
+// team is a server with a team's agent and one chat, which every stream gives from where
+// it was heard, and goes on with as it is written.
+type team struct {
+	*httptest.Server
+	works func(r *run) // what the agent does with something said
+
+	mu      sync.Mutex
+	news    chan struct{} // closed as something changes
+	chat    []stream.Envelope
+	key     string // the one key that opens anything
+	out     string // what a key that opens nothing is told
+	away    bool   // it answers nobody
+	hears   bool   // somebody listens, and misses nothing from here on
+	said    []agents.Words
+	runs    []*run
+	decided []string
+	stopped []string
+	looks   map[string]chan agents.Answer
+}
+
+// run is the agent at work.
+type run struct {
+	t         *team
+	id, asked string
+	over      bool
+}
+
+func newTeam(t *testing.T, works func(r *run)) *team {
+	t.Helper()
+	keyring.MockInit()
+	s := &team{works: works, news: make(chan struct{}), key: "oad_key", looks: map[string]chan agents.Answer{}}
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /device/claim", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(agents.Linked{ID: "d1", Name: "Dana’s MacBook Air", Team: "Acme", Key: "oad_key"})
+	})
+	mux.HandleFunc("GET /device", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"id":"d1","name":"Dana’s MacBook Air","person":"Dana","team":{"name":"Acme"},"bots":[{"agent":"Max","word":null}]}`)
+	})
+	mux.HandleFunc("DELETE /device", func(w http.ResponseWriter, _ *http.Request) {
+		s.change(func() { s.key = "" })
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("POST /device/say", func(w http.ResponseWriter, r *http.Request) {
+		var a agents.Words
+		_ = json.NewDecoder(r.Body).Decode(&a)
+		var is *run
+		s.change(func() {
+			if at := slices.IndexFunc(s.said, func(w agents.Words) bool { return w.Key == a.Key }); at >= 0 {
+				is = s.runs[at] // said before
+				return
+			}
+			s.said = append(s.said, a)
+			is = &run{t: s, id: fmt.Sprintf("r%d", len(s.said)), asked: a.Text}
+			s.runs = append(s.runs, is)
+			s.put("", stream.Custom{Name: agents.Delivered, Value: []byte(`{"message_id":"` + is.id + `m","to":[{"agent":"Max","bot_id":"b1","run_id":"` + is.id + `"}]}`)})
+			s.put(is.id, stream.MessageConsumed{MessageIDs: []string{is.id + "m"}})
+			s.put(is.id, stream.RunStarted{Agent: "Max"})
+			go func() {
+				s.works(is)
+				is.ends(stream.RunFinished{Status: stream.StatusSucceeded})
+			}()
+		})
+		s.stream(w, r, func() bool { return is.over })
+	})
+	mux.HandleFunc("POST /device/approvals/{id}", func(w http.ResponseWriter, r *http.Request) {
+		var a struct {
+			Approve bool
+			Reason  string
+		}
+		_ = json.NewDecoder(r.Body).Decode(&a)
+		s.change(func() {
+			s.decided = append(s.decided, fmt.Sprintf("%s: %v %s", r.PathValue("id"), a.Approve, a.Reason))
+			s.put("r1", stream.ApprovalDecided{ApprovalID: r.PathValue("id"), Decision: "approved"})
+		})
+		s.stream(w, r, func() bool { return true })
+	})
+	mux.HandleFunc("POST /device/looks/{id}", func(_ http.ResponseWriter, r *http.Request) {
+		var a agents.Answer
+		if _ = json.NewDecoder(r.Body).Decode(&a); a.Still == "" {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			s.looks[r.PathValue("id")] <- a
+		}
+	})
+	mux.HandleFunc("POST /device/stop", func(_ http.ResponseWriter, r *http.Request) {
+		var a struct {
+			RunID string `json:"run_id"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&a)
+		s.change(func() { s.stopped = append(s.stopped, a.RunID) })
+	})
+	mux.HandleFunc("GET /device/events", func(w http.ResponseWriter, r *http.Request) { s.stream(w, r, nil) })
+	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.mu.Lock()
+		away, key, out := s.away, s.key, s.out
+		s.mu.Unlock()
+		switch {
+		case away:
+			panic(http.ErrAbortHandler)
+		case r.URL.Path != "/device/claim" && r.Header.Get("Authorization") != "Bearer "+key:
+			w.Header().Set("WWW-Authenticate", `Bearer realm="openarity device"`)
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = io.WriteString(w, out)
+		default:
+			mux.ServeHTTP(w, r)
+		}
+	}))
+	t.Cleanup(func() { s.CloseClientConnections(); s.Close() })
+	return s
+}
+
+func (s *team) change(f func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	f()
+	close(s.news)
+	s.news = make(chan struct{})
+}
+
+// put adds to the chat, with the lock held.
+func (s *team) put(run string, e stream.Event) {
+	s.chat = append(s.chat, stream.Envelope{Seq: int64(len(s.chat) + 1), At: time.Now(), RunID: run, Event: e})
+}
+
+// stream gives the chat from after what was heard on, until it is over, or for as long as
+// someone listens and the key opens it.
+func (s *team) stream(w http.ResponseWriter, r *http.Request, over func() bool) {
+	after, err := strconv.ParseInt(r.Header.Get("Last-Event-ID"), 10, 64)
+	s.mu.Lock()
+	if err != nil {
+		if after = int64(len(s.chat)); over != nil {
+			after = 0
+		}
+	}
+	s.hears = s.hears || over == nil
+	s.mu.Unlock()
+	w.Header().Set("Content-Type", "text/event-stream")
+	write := func(env stream.Envelope) {
+		kind, data, err := stream.Encode(env)
+		if err != nil {
+			panic(err)
+		}
+		_, _ = fmt.Fprintf(w, "id: %d\nevent: %s\ndata: %s\n\n", env.Seq, kind, data)
+		_ = http.NewResponseController(w).Flush()
+	}
+	write(stream.Envelope{Seq: after, At: time.Now(), Event: stream.Custom{Name: "at_work", Value: []byte(`{"runs":[]}`)}})
+	for {
+		s.mu.Lock()
+		news, more, done, gone := s.news, slices.Clone(s.chat[min(after, int64(len(s.chat))):]), over != nil && over(), s.key == "" || s.away
+		s.mu.Unlock()
+		if gone {
+			return
+		}
+		for _, env := range more {
+			write(env)
+			after = env.Seq
+		}
+		if done {
+			write(stream.Envelope{Seq: after, At: time.Now(), Event: stream.Custom{Name: "over"}})
+			return
+		}
+		select {
+		case <-news:
+		case <-r.Context().Done():
+			return
+		}
+	}
+}
+
+func (r *run) put(e stream.Event) { r.t.change(func() { r.t.put(r.id, e) }) }
+
+func (r *run) ends(e stream.RunFinished) {
+	r.t.change(func() {
+		if !r.over {
+			r.t.put(r.id, e)
+			r.over = true
+		}
+	})
+}
+
+func (r *run) writes(message, text string) {
+	r.put(stream.TextMessageChunk{MessageID: message, Delta: text})
+}
+
+func (r *run) does(lines ...string) {
+	for _, line := range lines {
+		is, _ := json.Marshal(agents.Asked{DeviceID: "d1", Do: line})
+		r.put(stream.Custom{Name: "device", Value: is})
+	}
+}
+
+// sees is what the computer answers to a look.
+func (r *run) sees() agents.Answer {
+	got := make(chan agents.Answer, 1)
+	r.t.change(func() {
+		id := fmt.Sprintf("look%d", len(r.t.looks))
+		r.t.looks[id] = got
+		is, _ := json.Marshal(agents.Asked{DeviceID: "d1", Look: id})
+		r.t.put(r.id, stream.Custom{Name: "device", Value: is})
+	})
+	select {
+	case a := <-got:
+		return a
+	case <-time.After(10 * time.Second):
+		return agents.Answer{Problem: "it never came"}
+	}
+}
+
+// dana is a computer whose person is signed in, in their browser: they press Link at
+// once, where one opens.
+type dana struct {
+	not     atomic.Bool // allowed by the system
+	blind   bool        // no browser opens
+	slow    bool        // they press nothing
+	pages   chan string
+	allowed atomic.Int32 // how often they were shown where to allow it
+}
+
+func (*dana) Name(context.Context) string { return "Dana’s MacBook Air" }
+func (*dana) Platform() string            { return "macos" }
+func (d *dana) Allowed() bool             { return !d.not.Load() }
+func (d *dana) Allow(context.Context) error {
+	d.allowed.Add(1)
+	return nil
+}
+
+func (d *dana) Browse(ctx context.Context, address string) error {
+	if d.pages != nil {
+		d.pages <- address
+	}
+	if d.blind {
+		return errors.New("no browser")
+	}
+	if !d.slow {
+		go presses(context.WithoutCancel(ctx), address)
+	}
+	return nil
+}
+
+// presses is Link, on the page where they are asked.
+func presses(ctx context.Context, address string) {
+	u, _ := url.Parse(address)
+	q := u.Query()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://127.0.0.1:"+q.Get("port")+"/linked?pass=oap_x&state="+q.Get("state"), nil)
+	if resp, err := http.DefaultClient.Do(req); err == nil {
+		_ = resp.Body.Close()
+	}
+}
+
+// app is a shell, and what it shows.
+type app struct {
+	*Shell
+	t    *testing.T
+	mail *pretend.Mail
+	on   *pretend.Computer
+
+	seen sync.Mutex
+	now  Shows
+	all  []Shows
+	news chan struct{}
+}
+
+// starts runs an app on a computer with a mail in front, linked to a team where there is
+// one. change changes how it is made.
+func starts(t *testing.T, s *team, change func(o *Options)) *app {
+	t.Helper()
+	if s != nil {
+		if err := keys.Save(keys.Link{Server: s.URL, Team: "Acme", Device: "Dana’s MacBook Air", Key: "oad_key"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mail := pretend.NewMail(pretend.Letter{From: "Priya Nair", Subject: "Friday", At: "10:12", Text: "Does Friday still work for you?"})
+	a := &app{t: t, mail: mail, on: pretend.New(&mail.Program), news: make(chan struct{})}
+	o := Options{System: &dana{}, Hands: a.on, Called: "Mac", Version: "1", Show: func(now Shows) {
+		a.seen.Lock()
+		defer a.seen.Unlock()
+		a.now, a.all = now, append(a.all, now)
+		close(a.news)
+		a.news = make(chan struct{})
+	}}
+	if change != nil {
+		change(&o)
+	}
+	a.Shell = New(o)
+	ctx, stop := context.WithCancel(t.Context())
+	over := make(chan struct{})
+	go func() {
+		defer close(over)
+		if err := a.Run(ctx); err != nil {
+			t.Errorf("it ends with %v", err)
+		}
+	}()
+	t.Cleanup(func() { stop(); <-over })
+	if s != nil {
+		a.until("it is linked", func(now Shows) bool { return now.Linked != nil && now.Linked.Person == "Dana" })
+		s.until(t, "it listens", func() bool { return s.hears })
+	}
+	return a
+}
+
+// until waits for something at the server.
+func (s *team) until(t *testing.T, what string, is func() bool) {
+	t.Helper()
+	for began := time.Now(); time.Since(began) < 10*time.Second; time.Sleep(5 * time.Millisecond) {
+		s.mu.Lock()
+		ok := is()
+		s.mu.Unlock()
+		if ok {
+			return
+		}
+	}
+	t.Fatalf("it never came: %s; said %+v, decided %q, stopped %q", what, s.said, s.decided, s.stopped)
+}
+
+// until waits for something to be on show, and gives all that is with it.
+func (a *app) until(what string, is func(Shows) bool) Shows {
+	a.t.Helper()
+	for late := time.After(10 * time.Second); ; {
+		a.seen.Lock()
+		now, news := a.now, a.news
+		a.seen.Unlock()
+		if is(now) {
+			return now
+		}
+		select {
+		case <-news:
+		case <-late:
+			b, _ := json.MarshalIndent(now, "", " ")
+			a.t.Fatalf("it never came: %s; it shows\n%s", what, b)
+		}
+	}
+}
+
+func (a *app) does(d Does) { a.Do(a.t.Context(), d) }
+
+// asked waits for a question that has something in its title.
+func (a *app) asked(title string) *Ask {
+	a.t.Helper()
+	return a.until("“"+title+"” is asked", func(now Shows) bool { return now.Ask != nil && strings.Contains(now.Ask.Title, title) }).Ask
+}
+
+// says is what is on show with a text in it.
+func says(text string) func(Shows) bool {
+	return func(now Shows) bool {
+		return slices.ContainsFunc(now.Talk, func(e Entry) bool { return strings.Contains(e.Title+"\n"+e.Text, text) })
+	}
+}
+
+// lines is what is on show of the talk, a line each.
+func lines(now Shows) []string {
+	out := []string{}
+	for _, e := range now.Talk {
+		s := string(e.Kind) + " "
+		if e.Who != "" {
+			s += e.Who + ": "
+		}
+		if e.Title != "" {
+			s += e.Title + ". "
+		}
+		out = append(out, strings.TrimSpace(s+e.Text))
+	}
+	return out
+}
+
+// desk is a computer with nothing on it but a note.
+func desk() *pretend.Computer { return pretend.New(&pretend.Program{App: act.App{Name: "Notes"}}) }
+
+func equal[T comparable](t *testing.T, what string, got, want []T) {
+	t.Helper()
+	if !slices.Equal(got, want) {
+		t.Errorf("%s:\n%v\nwant:\n%v", what, got, want)
+	}
+}

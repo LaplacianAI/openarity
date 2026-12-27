@@ -357,6 +357,12 @@ void ax_patience(float seconds) {
 	CFRelease(every);
 }
 
+void ax_ask(void) {
+	CFDictionaryRef how = CFDictionaryCreate(NULL, (const void *[]){kAXTrustedCheckOptionPrompt}, (const void *[]){kCFBooleanTrue}, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+	AXIsProcessTrustedWithOptions(how);
+	CFRelease(how);
+}
+
 // Chrome and what is built from it tell what is on a page only once they are
 // asked to. The first way is the gentle one, and Chrome itself refuses it.
 int ax_wake(int pid, int on) {
