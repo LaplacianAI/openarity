@@ -38,18 +38,24 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 	func applicationWillTerminate(_: Notification) { core.stop() }
 
 	private func start() { open("start", "Openarity", Start(model: model) { [weak self] in self?.windows["start"]?.close() }) }
-	private func settings() { open("settings", "Settings", Settings(model: model)) }
+	private func settings() { open("settings", "Settings", Settings(model: model), size: CGSize(width: 690, height: 470)) }
 
-	private func open(_ name: String, _ title: String, _ view: some View) {
+	/// size is that of a window whose content may have any. Another is as large as what is in it.
+	private func open(_ name: String, _ title: String, _ view: some View, size: CGSize? = nil) {
 		if windows[name] == nil {
 			let host = NSHostingController(rootView: view), w = NSWindow(contentViewController: host)
 			w.title = title
-			w.styleMask = [.titled, .closable, .miniaturizable]
+			w.styleMask = size == nil ? [.titled, .closable, .miniaturizable] : [.titled, .closable, .miniaturizable, .resizable]
 			w.titlebarAppearsTransparent = true
 			w.backgroundColor = NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? NSColor(srgbRed: 0.114, green: 0.137, blue: 0.141, alpha: 1) : NSColor(srgbRed: 0.953, green: 0.953, blue: 0.945, alpha: 1) }
 			w.isReleasedWhenClosed = false
 			w.delegate = self
-			w.setContentSize(host.sizeThatFits(in: CGSize(width: 1000, height: 1000)))
+			if let size {
+				host.sizingOptions = .minSize
+				w.setContentSize(size)
+			} else {
+				w.setContentSize(host.sizeThatFits(in: CGSize(width: 1000, height: 1000)))
+			}
 			w.center()
 			windows[name] = w
 		}

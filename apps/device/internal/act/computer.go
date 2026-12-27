@@ -70,10 +70,12 @@ type Computer interface {
 	// Back goes back to what the app showed before, as its own way to do that does.
 	Back(ctx context.Context, app App) error
 
-	// Installed is an app by the name a person gives it, as the system names it.
-	Installed(name string) (string, bool)
-	// Launch opens an app, or brings it to the front, by the name Installed gave.
-	Launch(ctx context.Context, name string) error
+	// Apps are all apps that are installed, wherever they lie, by the names the system
+	// shows for them. The one in front goes by the same (App.Name).
+	Apps(ctx context.Context) ([]string, error)
+	// Launch opens one of these, or brings it to the front, and gives it as it runs.
+	// One that is never touched (Locked) it leaves alone.
+	Launch(ctx context.Context, name string) (App, error)
 	// Browse opens an address, in app when that is a browser, else in the
 	// browser the person uses.
 	Browse(ctx context.Context, address string, app App) error

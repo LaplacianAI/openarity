@@ -19,7 +19,14 @@ public struct BubbleView: View {
 				     text: kept.isEmpty ? "It is tried again by itself." : "“\(kept)” is kept.", button: kept.isEmpty ? nil : "Try again") { model.core.does(Does(.again)) }
 			case let .talk(talk, busy): Talk(model: model, talk: talk, busy: busy)
 			case let .ask(ask):
-				if let app = ask.app, !app.isEmpty { AppQuestion(model: model, ask: ask, app: app) } else { Question(model: model, ask: ask) }
+				if let app = ask.app, !app.isEmpty {
+					VStack(alignment: .trailing, spacing: 8) {
+						AppQuestion(model: model, ask: ask, app: app)
+						if model.typing { Card(model: model) { EmptyView() } }
+					}
+				} else {
+					Question(model: model, ask: ask)
+				}
 			}
 		}
 		.font(.body13)
@@ -123,7 +130,10 @@ struct Line: View {
 			.onSubmit { model.says() }
 			.onExitCommand { model.stopTyping() }
 			.onChange(of: model.draft) { was, now in if was.isEmpty, !now.isEmpty { model.began() } }
-			.onAppear { focused = true }
+			.onChange(of: model.hasKeyboard, initial: true) { _, has in
+				// A cursor that is put there before the window has the keyboard is not kept.
+				if has { Task { focused = true } }
+			}
 			.accessibilityLabel(asked ? "Your answer" : "What should they do?")
 	}
 }

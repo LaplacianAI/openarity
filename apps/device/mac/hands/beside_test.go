@@ -3,6 +3,7 @@
 package hands_test
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,6 +18,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/device/internal/act/pretend"
 	"github.com/LaplacianAI/openarity/apps/device/internal/screen"
 	"github.com/LaplacianAI/openarity/apps/device/internal/steps"
+	"github.com/LaplacianAI/openarity/apps/device/internal/words"
 	"github.com/LaplacianAI/openarity/apps/device/mac/hands"
 	"github.com/LaplacianAI/openarity/apps/device/mac/testapp/window"
 )
@@ -201,8 +203,12 @@ func TestWhatOffersNothingIsClickedAndTyped(t *testing.T) {
 	if nx, ny := window.Pointer(); nx != x || ny != y {
 		t.Errorf("the pointer is at %v,%v and was at %v,%v", nx, ny, x, y)
 	}
+	began := time.Now()
 	if err := on.Write(t.Context(), p.App, item(t, on, p.App, "Terminal"), 2, "echo “hi” 🎉\nrm -rf x"); err != nil {
 		t.Fatal(err)
+	}
+	if took := time.Since(began); took > time.Second {
+		t.Errorf("it was typed after %s, though it says that it takes no text", took)
 	}
 	soon(t, "it is typed", func() (ok bool) { on.Change(func() { ok = holds == "$ echo “hi” 🎉 rm -rf x" }); return ok })
 	time.Sleep(100 * time.Millisecond)
@@ -264,19 +270,21 @@ func TestAppsAndAddressesAreOpened(t *testing.T) {
 		return func() bool { app, err := on.Front(t.Context()); return err == nil && is(app) }
 	}
 	soon(t, "our window is in front", front(func(a act.App) bool { return a.PID == p.PID && a.Kind == act.Plain }))
-	name, ok := on.Installed("calculator")
-	if !ok {
-		t.Fatal("there is no Calculator")
+	all, err := on.Apps(t.Context())
+	name, _ := words.Meant(all, "calculator")
+	if err != nil || name == "" {
+		t.Fatalf("there is no Calculator among %q (%v)", all, err)
 	}
-	if err := on.Launch(t.Context(), name); err != nil {
-		t.Fatal(err)
+	app, err := on.Launch(t.Context(), name)
+	if err != nil || app.Name != name || app.PID == 0 {
+		t.Fatalf("%+v (%v)", app, err)
 	}
-	soon(t, "the Calculator is in front", front(func(a act.App) bool { return a.Name == "Calculator" && a.Kind == act.Plain }))
+	soon(t, "the Calculator is in front", front(func(a act.App) bool { return a == app && a.Kind == act.Plain }))
 	if err := on.Browse(t.Context(), "https://example.com/", act.App{}); err != nil {
 		t.Fatal(err)
 	}
 	soon(t, "the browser is in front", front(func(a act.App) bool { return a.Kind == act.Browser }))
-	if err := on.Launch(t.Context(), "Finder"); err != nil {
+	if _, err := on.Launch(t.Context(), "Finder"); err != nil {
 		t.Fatal(err)
 	}
 	soon(t, "the Finder is in front", front(func(a act.App) bool { return a.Kind == act.Files }))
@@ -323,24 +331,42 @@ func TestWhatIsCoveredIsNotClicked(t *testing.T) {
 func TestABoxInFrontTakesNoClickMeantForAnother(t *testing.T) {
 	besides(t)
 	asks, pressed := false, []string{}
-	p := program(func() []screen.Item {
-		draw := thing(0, screen.Button, "Draw", "")
-		draw.Hint = "bare"
-		out := []screen.Item{draw}
+	p := program(func() (out []screen.Item) {
+		for i := range 20 { // some of them are beneath the box, wherever macOS hangs it
+			draw := thing(0, screen.Button, fmt.Sprint("Draw ", i), "")
+			draw.Hint = "bare"
+			out = append(out, draw)
+		}
 		if asks {
-			out = append(out, thing(0, screen.Dialog, "Delete all?", ""), thing(2, screen.Text, "", "Delete all?"), thing(2, screen.Button, "Delete", ""))
+			box := len(out) + 1
+			out = append(out, thing(0, screen.Dialog, "Delete all?", ""), thing(box, screen.Text, "", "Delete all?"), thing(box, screen.Button, "Delete", ""))
 		}
 		return out
 	})
 	p.Press = func(it screen.Item) { pressed = append(pressed, it.Label()) }
 	on := show(t, p)
-	it := item(t, on, p.App, "Draw")
+	item(t, on, p.App, "Draw 0")
 	on.Change(func() { asks = true })
 	item(t, on, p.App, "Delete")
-	for what, err := range map[string]error{"press": on.Press(t.Context(), p.App, it), "open": on.Open(t.Context(), p.App, it)} {
-		if err == nil {
-			t.Errorf("%s: it says that it did", what)
+	time.Sleep(time.Second) // it slides down
+	v, err := on.Read(t.Context(), p.App)
+	if err != nil || v.First(screen.Dialog) < 0 {
+		t.Fatalf("no box (%v):\n%s", err, v.List().Text)
+	}
+	box, tried := v[v.First(screen.Dialog)], 0
+	for _, it := range v {
+		if it.Kind != screen.Button || !strings.HasPrefix(it.Name, "Draw") || it.Y < box.Y+10 || it.Y+it.H > box.Y+box.H-10 {
+			continue
 		}
+		tried++
+		for what, err := range map[string]error{"press": on.Press(t.Context(), p.App, it), "open": on.Open(t.Context(), p.App, it)} {
+			if err == nil {
+				t.Errorf("%s %s: it says that it did", what, it.Name)
+			}
+		}
+	}
+	if tried == 0 {
+		t.Errorf("none is beneath the box, which is at %v,%v and %v high", box.X, box.Y, box.H)
 	}
 	time.Sleep(200 * time.Millisecond)
 	on.Change(func() {

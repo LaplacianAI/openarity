@@ -74,9 +74,10 @@ import Testing
 	/// one goes on.
 	@Test func oneThatDiesIsStartedAgain() async throws {
 		let b = try Beneath(#"[ -f was ] && { echo '{"allowed":true,"may":false,"talk":[],"apps":[]}'; cat > told; exit; }"# + "\ntouch was\n" +
-			#"echo '{"allowed":true,"may":true,"busy":true,"talk":[],"apps":[],"ask":{"id":1,"title":"Send it?","yes":"Send","no":"No"}}'; sleep 0.3; exit 1"#)
+			#"echo '{"allowed":true,"may":true,"busy":true,"talk":[],"apps":[],"ask":{"id":1,"title":"Send it?","yes":"Send","no":"No"}}'; read line; exit 1"#)
 		b.core.start()
 		await b.until("it asks") { b.core.shows.ask != nil }
+		b.core.does(Does(.stop)) // at which this one dies
 		await b.until("it asks no more") { b.core.shows.ask == nil && !b.core.shows.busy }
 		await b.until("another goes on") { b.core.begun && !b.core.shows.may }
 		#expect(b.file("starts") == "x\nx\n" && !b.core.broken)
@@ -162,6 +163,22 @@ import Testing
 		m.opensStart = { opened = true }
 		m.type()
 		#expect(opened && !m.typing)
+	}
+
+	/// They went back to their app with a line half written. ⌥ space brings it back, and
+	/// closes it only while they are in it.
+	@Test func aLineTheyLeftIsNotClosed() {
+		let m = model()
+		m.type()
+		m.hasKeyboard = true
+		m.draft = "Reply to"
+		m.hasKeyboard = false
+		let before = m.wanted
+		m.type()
+		#expect(m.typing && m.draft == "Reply to" && m.wanted > before)
+		m.hasKeyboard = true
+		m.type()
+		#expect(!m.typing && m.draft.isEmpty)
 	}
 
 	@Test func itStaysLongEnoughToBeRead() {

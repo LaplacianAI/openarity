@@ -27,6 +27,8 @@ public final class Bubble {
 			center.addObserver(forName: NSWindow.didMoveNotification, object: panel, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.moved() } },
 			// A screen that is gone takes the bubble with it, so it goes to one that is left.
 			center.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.back() } },
+			center.addObserver(forName: NSWindow.didBecomeKeyNotification, object: panel, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.model.hasKeyboard = true } },
+			center.addObserver(forName: NSWindow.didResignKeyNotification, object: panel, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.model.hasKeyboard = false } },
 		]
 		follow()
 	}
@@ -35,7 +37,7 @@ public final class Bubble {
 
 	/// Whether they type decides who has the keyboard.
 	private func follow() {
-		withObservationTracking { _ = model.typing } onChange: { [weak self] in
+		withObservationTracking { _ = (model.typing, model.wanted) } onChange: { [weak self] in
 			Task { @MainActor in
 				self?.keyboard()
 				self?.follow()
@@ -44,7 +46,6 @@ public final class Bubble {
 	}
 
 	private func keyboard() {
-		guard panel.types != model.typing else { return }
 		panel.types = model.typing
 		if model.typing {
 			panel.makeKeyAndOrderFront(nil)

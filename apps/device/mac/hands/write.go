@@ -33,9 +33,6 @@ var errSecret = errors.New("that is a password box")
 // it is to hold, and else it is typed. The next way is taken only where the field
 // still holds what it did, or it would have the text twice.
 func (h *Hands) Write(ctx context.Context, app act.App, field screen.Item, keep int, s string) error {
-	if field.Kind == screen.Password {
-		return errSecret
-	}
 	var was string
 	var from, count int
 	if err := work(ctx, field, func(el C.AXUIElementRef) (err error) {
@@ -43,7 +40,7 @@ func (h *Hands) Write(ctx context.Context, app act.App, field screen.Item, keep 
 		switch {
 		case !ok:
 			return gone{}
-		case now.Kind == screen.Password: // since it was read
+		case now.Kind == screen.Password: // it may have become one since it was read
 			return errSecret
 		}
 		was = now.Lines
@@ -56,7 +53,8 @@ func (h *Hands) Write(ctx context.Context, app act.App, field screen.Item, keep 
 		return nil
 	}
 	last := func(el C.AXUIElementRef) error { return typeIn(app, el, from, count, s) }
-	for _, way := range append(ways(app, field, was, keep, from, count, s), last) {
+	// Keys may get lost, as where a page has yet to notice that it has the cursor.
+	for _, way := range append(ways(app, field, was, keep, from, count, s), last, last) {
 		there := false
 		switch err := work(ctx, field, func(el C.AXUIElementRef) error {
 			if now, ok := again(field); !ok || !words.Same(now.Lines, was) {

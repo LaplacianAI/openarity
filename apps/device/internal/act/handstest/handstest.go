@@ -332,7 +332,7 @@ func counts(t *testing.T, show func(*testing.T, *pretend.Program) Desk) {
 		t.Run(c.was+" "+c.now+" "+c.to, func(t *testing.T) {
 			name, to, pressed := c.was, "Priya Nair", 0
 			p := program(func() []screen.Item {
-				return []screen.Item{thing(0, screen.Button, name, ""), thing(0, screen.Link, to, "")}
+				return []screen.Item{thing(0, screen.Button, name, ""), thing(0, screen.Button, to, "")}
 			})
 			p.Press = func(screen.Item) { pressed++ }
 			on := show(t, p)
@@ -363,7 +363,7 @@ func again(t *testing.T, show func(*testing.T, *pretend.Program) Desk) {
 	p := program(func() []screen.Item {
 		return []screen.Item{
 			thing(0, screen.Row, "", ""), thing(1, screen.Text, "", who), thing(1, screen.Text, "", "Lunch?"), thing(1, screen.Button, "Delete", ""),
-			thing(0, screen.Row, "", ""), thing(5, screen.Text, "", "Shop"), thing(5, screen.Button, "Archive", ""),
+			thing(0, screen.Row, "", ""), thing(5, screen.Text, "", "Shop"), thing(5, screen.Text, "", "Your receipt"), thing(5, screen.Button, "Delete", ""),
 		}
 	})
 	p.Press = func(screen.Item) { pressed++ }

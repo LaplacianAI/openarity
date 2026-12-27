@@ -8,6 +8,10 @@ public final class Model {
 	public let core: Core
 	public private(set) var typing = false
 	public var draft = ""
+	/// Whether what they type goes to the bubble. They may have gone back to their app with a
+	/// line half written: then it is wanted once more, and not closed.
+	var hasKeyboard = false
+	private(set) var wanted = 0
 	/// The last entry of the talk they had time to read.
 	public private(set) var seen = 0
 	/// Opens the window that links this Mac, and the one with the settings.
@@ -41,9 +45,10 @@ public final class Model {
 	}
 
 	public func type() {
-		guard !typing else { return stopTyping() }
+		if typing, hasKeyboard { return stopTyping() }
 		guard core.shows.linked != nil else { return opensStart() }
 		typing = true
+		wanted += 1
 	}
 
 	public func stopTyping() {

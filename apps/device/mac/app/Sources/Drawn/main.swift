@@ -43,6 +43,7 @@ let bubbles: [(String, Model)] = [
 	("A question", with { $0.ask = send }),
 	("It changed", with { $0.ask = Ask(id: 8, title: "“Dear Priya, Friday works for me. I will bring the…” Send it?", body: [.init(text: "Dear Priya,\nFriday works for me. I will bring the drawings, and Kim comes along if that is fine with you.\nSam"), .init(what: "to", text: "priya@example.com, kim@example.com"), .init(what: "file", text: "drawings.pdf")], yes: "Send", no: "No", again: true) }),
 	("An app", with { $0.ask = Ask(id: 9, title: "Let agents use Mail?", body: [.init(text: "Max wants to work there. Your team’s agents then read its window when you speak about it, and press and type for you.")], small: "Sending, deleting and paying ask you each time. Passwords are never read.", yes: "Allow Mail", no: "Not now", app: "Mail") }),
+	("An app, typing", typing(with { $0.ask = Ask(id: 9, title: "Let agents use Slack?", body: [.init(text: "Max wants to work there.")], yes: "Allow Slack", no: "Not now", app: "Slack") })),
 	("Not linked", with { $0.linked = nil }),
 ]
 

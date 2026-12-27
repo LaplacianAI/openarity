@@ -5,7 +5,7 @@
 #include "apps.h"
 
 extern void handsFirst(uintptr_t what);
-extern void handsOpened(uintptr_t what, char *why);
+extern void handsOpened(uintptr_t what, int pid, char *why);
 
 void apps_loop(void) {
 	@autoreleasepool { (void)NSWorkspace.sharedWorkspace; } // it follows what is in front from here on
@@ -43,25 +43,34 @@ int apps_browses(const char *path) {
 
 char *apps_browser(void) { @autoreleasepool { return copy([NSWorkspace.sharedWorkspace URLForApplicationToOpenURL:anyAddress()].path); } }
 
-static void opened(uintptr_t what, NSError *e) {
+char *apps_name(const char *path) {
+	@autoreleasepool {
+		NSString *s = [NSFileManager.defaultManager displayNameAtPath:@(path)];
+		return copy([s.pathExtension.lowercaseString isEqualToString:@"app"] ? s.stringByDeletingPathExtension : s);
+	}
+}
+
+char *apps_id(const char *path) { @autoreleasepool { return copy([NSBundle bundleWithPath:@(path)].bundleIdentifier); } }
+
+static void opened(uintptr_t what, NSRunningApplication *a, NSError *e) {
 	char *why = e ? copy(e.localizedDescription) ?: strdup("macOS did not open it") : NULL;
-	handsOpened(what, why);
+	handsOpened(what, a ? a.processIdentifier : 0, why);
 	free(why);
 }
 
 void apps_open(const char *path, uintptr_t what) {
 	@autoreleasepool {
 		NSWorkspaceOpenConfiguration *c = NSWorkspaceOpenConfiguration.configuration;
-		[NSWorkspace.sharedWorkspace openApplicationAtURL:[NSURL fileURLWithPath:@(path)] configuration:c completionHandler:^(NSRunningApplication *a, NSError *e) { (void)a; opened(what, e); }];
+		[NSWorkspace.sharedWorkspace openApplicationAtURL:[NSURL fileURLWithPath:@(path)] configuration:c completionHandler:^(NSRunningApplication *a, NSError *e) { opened(what, a, e); }];
 	}
 }
 
 void apps_browse(const char *address, const char *path, uintptr_t what) {
 	@autoreleasepool {
 		NSURL *u = [NSURL URLWithString:@(address)];
-		if (!u) { opened(what, [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorBadURL userInfo:@{NSLocalizedDescriptionKey: @"that is no web address"}]); return; }
+		if (!u) { opened(what, nil, [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorBadURL userInfo:@{NSLocalizedDescriptionKey: @"that is no web address"}]); return; }
 		NSWorkspaceOpenConfiguration *c = NSWorkspaceOpenConfiguration.configuration;
-		[NSWorkspace.sharedWorkspace openURLs:@[u] withApplicationAtURL:[NSURL fileURLWithPath:@(path)] configuration:c completionHandler:^(NSRunningApplication *a, NSError *e) { (void)a; opened(what, e); }];
+		[NSWorkspace.sharedWorkspace openURLs:@[u] withApplicationAtURL:[NSURL fileURLWithPath:@(path)] configuration:c completionHandler:^(NSRunningApplication *a, NSError *e) { opened(what, a, e); }];
 	}
 }
 
