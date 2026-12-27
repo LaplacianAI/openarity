@@ -612,7 +612,7 @@ func startWatcher(ctx context.Context, q *db.Queries, row *db.Watcher, l Limits,
 	id := uuid.New()
 	if _, err := q.CreateTriggeredRun(ctx, db.CreateTriggeredRunParams{
 		ID: id, TeamID: row.TeamID, SessionID: g.session.ID, Own: g.own, Target: row.Target, UserID: *row.CreatedBy,
-		AgentID: row.AgentID, Hub: row.Hub, Input: WatchInput(*row, t, change, now),
+		AgentID: *row.AgentID, Input: WatchInput(*row, t, change, now),
 	}); err != nil {
 		return started{}, fmt.Errorf("start the watcher's run: %w", err)
 	}

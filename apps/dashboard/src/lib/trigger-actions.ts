@@ -20,7 +20,7 @@ import {
 import { useWhoami } from "@/api/session";
 import { sessionMeta } from "@/api/session-meta";
 import type { Schedule, Watcher } from "@/api/types";
-import { answersInChat, isOrphaned } from "@/lib/schedules";
+import { answersInChat } from "@/lib/schedules";
 
 type Item = Schedule | Watcher;
 
@@ -38,8 +38,10 @@ export type TriggerRights = {
    * alone, as its runs are theirs. A manager reading another's has write only.
    */
   drive: boolean;
-  /** Take over one whose maker is gone or may no longer run it: schedule:manage, as the brain asks. */
+  /** Take over one the brain says can be: schedule:manage, and what running it takes. */
   takeOver: boolean;
+  /** What a manager lacks to take that one over, as it would run as them. */
+  takeOverNeeds: string[];
 };
 
 export function useTriggerRights(teamId: string, item: Item | undefined): TriggerRights {
@@ -47,14 +49,25 @@ export function useTriggerRights(teamId: string, item: Item | undefined): Trigge
   const me = useWhoami();
   const write = !perms.isPending && perms.can(WRITE_SCHEDULES);
   const mine = me.id === null || item === undefined ? null : item.created_by === me.id;
+  // Not of one's own: its maker resumes it, or lost what taking it over takes too.
+  const manages =
+    !perms.isPending &&
+    perms.can(MANAGE_SCHEDULES) &&
+    mine !== true &&
+    item?.can_take_over === true;
+  // One in a chat is a group's: its maker's own thread or messages are not handed on.
+  const posts = item?.target.kind === "channel" || item?.target.kind === "chat";
+  const takeOverNeeds = manages
+    ? ["run:write", ...(posts ? ["channel:write"] : [])].filter((p) => !perms.can(p))
+    : [];
   return {
     pending: perms.isPending,
     mine,
     unknown: me.failed && me.id === null,
     write,
     drive: write && mine === true,
-    takeOver:
-      !perms.isPending && perms.can(MANAGE_SCHEDULES) && item !== undefined && isOrphaned(item),
+    takeOver: manages && takeOverNeeds.length === 0,
+    takeOverNeeds,
   };
 }
 
@@ -133,6 +146,14 @@ const DID: Record<Status | "edited", string> = {
   edited: "Saved",
 };
 
+/**
+ * Whether a patch came from the form, which says why it was refused: Pause
+ * and Resume send the status alone, and one given its first agent sends both.
+ */
+function isEdit(body: object): boolean {
+  return Object.keys(body).some((k) => k !== "status");
+}
+
 /** One write a page offers: whether it is on its way, and what starts it. */
 export type Act = { pending: boolean; run: () => void };
 
@@ -188,13 +209,13 @@ export function useTriggerActions<T extends Item, U extends { status?: Status }>
     mutationFn: (body: U | StatusBody) => api.update(teamId, item.id, body),
     gcTime: 0,
     onSuccess: (next, body) => {
-      if (!body.status) {
+      if (isEdit(body)) {
         onEdited();
         setProblem(null);
       }
       saved(next, `${DID[body.status ?? "edited"]} ${next.name}`);
     },
-    onError: (err: Error, body) => (body.status ? fail(err) : setProblem(err.message)),
+    onError: (err: Error, body) => (isEdit(body) ? setProblem(err.message) : fail(err)),
   });
   const confirm = useMutation({
     mutationFn: () => api.confirm(teamId, item.id),
@@ -209,7 +230,7 @@ export function useTriggerActions<T extends Item, U extends { status?: Status }>
       saved(
         next,
         rights.write
-          ? `${next.name} is yours; it stays paused until you resume it`
+          ? `${next.name} is yours; it stays paused until you ${next.agent_id ? "resume it" : "choose its agent"}`
           : `${next.name} is yours; it stays paused, and resuming it needs ${WRITE_SCHEDULES}`,
       ),
     onError: fail,

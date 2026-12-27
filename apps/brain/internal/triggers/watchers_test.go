@@ -118,7 +118,8 @@ func (w *watching) watcher(t *testing.T, in WatcherInput) WatcherView {
 func (w *watching) priceWatcher(t *testing.T, name string) WatcherView {
 	t.Helper()
 	return w.watcher(t, WatcherInput{
-		Name: name, Objective: "Tell me when the price moves.", Source: SourceWebPage,
+		AgentID: quill,
+		Name:    name, Objective: "Tell me when the price moves.", Source: SourceWebPage,
 		URL: w.site.url("/price"), Selector: ".price", Every: time.Hour,
 	})
 }
@@ -215,7 +216,8 @@ func TestTwoWatchersOfOneAddressFetchItOnce(t *testing.T) {
 	w.site.set("/price", pricePage("$10"))
 	a := w.priceWatcher(t, "a")
 	b := w.watcher(t, WatcherInput{
-		Name: "b", Objective: "Anything on the page.", Source: SourceWebPage, URL: strings.ToUpper(w.site.url("/price")[:4]) + w.site.url("/price")[4:] + "#top",
+		AgentID: quill,
+		Name:    "b", Objective: "Anything on the page.", Source: SourceWebPage, URL: strings.ToUpper(w.site.url("/price")[:4]) + w.site.url("/price")[4:] + "#top",
 		Every: time.Hour,
 	})
 	if n := w.count(t, `SELECT count(*) FROM watch_targets`); n != 1 {
@@ -252,7 +254,8 @@ func TestAChangeWithinTheCooldownIsHeldThenRun(t *testing.T) {
 	w.site.set("/price", pricePage("$10"))
 	cool := 3 * time.Hour
 	v := w.watcher(t, WatcherInput{
-		Name: "price", Objective: "Price moves.", Source: SourceWebPage, URL: w.site.url("/price"),
+		AgentID: quill,
+		Name:    "price", Objective: "Price moves.", Source: SourceWebPage, URL: w.site.url("/price"),
 		Selector: ".price", Every: time.Hour, Cooldown: &cool,
 	})
 	w.look(t, 0)
@@ -288,7 +291,8 @@ func TestAChangeWhileItsRunWorksIsHeld(t *testing.T) {
 	w.site.set("/price", pricePage("$10"))
 	none := time.Duration(0)
 	v := w.watcher(t, WatcherInput{
-		Name: "price", Objective: "Price moves.", Source: SourceWebPage, URL: w.site.url("/price"),
+		AgentID: quill,
+		Name:    "price", Objective: "Price moves.", Source: SourceWebPage, URL: w.site.url("/price"),
 		Selector: ".price", Every: time.Hour, Cooldown: &none,
 	})
 	w.look(t, 0)
@@ -316,7 +320,8 @@ func TestAChangeWhileABindHoldsTheMakerIsHeld(t *testing.T) {
 	w.site.set("/price", pricePage("$10"))
 	none := time.Duration(0)
 	v := w.watcher(t, WatcherInput{
-		Name: "price", Objective: "Price moves.", Source: SourceWebPage, URL: w.site.url("/price"),
+		AgentID: quill,
+		Name:    "price", Objective: "Price moves.", Source: SourceWebPage, URL: w.site.url("/price"),
 		Selector: ".price", Every: time.Hour, Cooldown: &none,
 	})
 	w.look(t, 0)
@@ -362,7 +367,7 @@ func TestAFeedsNewItemsAreItsChange(t *testing.T) {
 		return page{body: b.String()}
 	}
 	w.site.set("/feed", rss("1.0"))
-	v := w.watcher(t, WatcherInput{Name: "releases", Objective: "New releases.", Source: SourceFeed, URL: w.site.url("/feed"), Every: time.Hour})
+	v := w.watcher(t, WatcherInput{AgentID: quill, Name: "releases", Objective: "New releases.", Source: SourceFeed, URL: w.site.url("/feed"), Every: time.Hour})
 	w.look(t, 0)
 	w.site.set("/feed", rss("1.1", "1.0"))
 	w.look(t, time.Hour)
@@ -452,7 +457,8 @@ func TestAWatchersRunsAreCountedAsASchedulesAre(t *testing.T) {
 	w := newWatching(t)
 	none := time.Duration(0)
 	v := w.watcher(t, WatcherInput{
-		Name: "price", Objective: "Price moves.", Source: SourceWebPage, URL: w.site.url("/price"),
+		AgentID: quill,
+		Name:    "price", Objective: "Price moves.", Source: SourceWebPage, URL: w.site.url("/price"),
 		Selector: ".price", Every: time.Hour, Cooldown: &none,
 	})
 	w.site.set("/price", pricePage("$0"))
@@ -488,7 +494,7 @@ func TestAWatchersRunsAreCountedAsASchedulesAre(t *testing.T) {
 // What a watcher is asked is checked as a person may ask it.
 func TestAWatcherIsCheckedWhenMade(t *testing.T) {
 	w := newWatching(t)
-	base := WatcherInput{Name: "w", Objective: "Look.", Source: SourceWebPage, URL: "https://example.test/", Every: time.Hour}
+	base := WatcherInput{AgentID: quill, Name: "w", Objective: "Look.", Source: SourceWebPage, URL: "https://example.test/", Every: time.Hour}
 	for _, c := range []struct {
 		edit func(*WatcherInput)
 		says string
@@ -598,6 +604,10 @@ func TestAWatcherIsTakenOverAsAScheduleIs(t *testing.T) {
 	_, err := w.service.TakeOverWatcher(t.Context(), admin, Ref{ID: v.ID})
 	kindIs(t, err, Conflict, "only a paused watcher")
 	w.exec(t, `UPDATE watchers SET status = 'paused', paused_reason = 'maker_gone', next_check_at = NULL WHERE id = $1`, v.ID)
+	w.exec(t, `DELETE FROM team_members WHERE user_id = $1`, w.maker)
+	if v, err := w.service.Watcher(t.Context(), admin, Ref{ID: v.ID}); err != nil || !v.CanTakeOver || !v.MakerCannotResume {
+		t.Errorf("one its maker left says %+v, %v; want both", v.hold, err)
+	}
 	// A bind holding the admin's user: refused rather than waited for, as
 	// the watcher's row is already held; nothing changes.
 	bind := w.holdUser(t, w.other)
@@ -618,6 +628,9 @@ func TestAWatcherIsTakenOverAsAScheduleIs(t *testing.T) {
 	if err != nil || got.CreatedBy == nil || *got.CreatedBy != w.other {
 		t.Fatalf("taken over = %v, %v", got.CreatedBy, err)
 	}
+	if got.CanTakeOver || got.MakerCannotResume || got.PausedReason == nil || *got.PausedReason != ByPerson {
+		t.Errorf("taken over, it says %+v, paused as %v", got.hold, got.PausedReason)
+	}
 	var user uuid.UUID
 	w.scan(t, &user, `SELECT user_id FROM sessions WHERE id = $1`, v.SessionID)
 	if user != w.other {
@@ -634,7 +647,8 @@ func TestAProposedWatcherIsConfirmedByItsMaker(t *testing.T) {
 		SELECT $1, id, 'chat-1', 'direct', $2 FROM channels WHERE team_id = $1 AND provider = 'dashboard' RETURNING id`, w.team, w.maker)
 	run = uuid.New()
 	v, err := w.service.CreateWatcher(t.Context(), w.who(), Origin{Run: run, Session: session}, WatcherInput{
-		Name: "p", Objective: "Look.", Source: SourceWebPage, URL: w.site.url("/price"), Every: time.Hour,
+		AgentID: quill,
+		Name:    "p", Objective: "Look.", Source: SourceWebPage, URL: w.site.url("/price"), Every: time.Hour,
 	})
 	if err != nil || v.Status != Proposed || v.NextCheckAt != nil {
 		t.Fatalf("proposed = %s %v, %v", v.Status, v.NextCheckAt, err)
@@ -654,7 +668,8 @@ func TestAChangeOverTheHourlyCapIsKept(t *testing.T) {
 	w.exec(t, `INSERT INTO team_settings (team_id, fires_per_hour) VALUES ($1, 1)`, w.team)
 	none := time.Duration(0)
 	v := w.watcher(t, WatcherInput{
-		Name: "price", Objective: "Price moves.", Source: SourceWebPage, URL: w.site.url("/price"),
+		AgentID: quill,
+		Name:    "price", Objective: "Price moves.", Source: SourceWebPage, URL: w.site.url("/price"),
 		Selector: ".price", Every: time.Hour, Cooldown: &none,
 	})
 	w.site.set("/price", pricePage("$10"))
@@ -686,7 +701,8 @@ func TestAChangeIsSeenByAWatcherNotDueWhenItsAddressIsFetched(t *testing.T) {
 	w.site.set("/price", pricePage("$10"))
 	a := w.priceWatcher(t, "hourly")
 	b := w.watcher(t, WatcherInput{
-		Name: "slow", Objective: "Price moves.", Source: SourceWebPage, URL: w.site.url("/price"),
+		AgentID: quill,
+		Name:    "slow", Objective: "Price moves.", Source: SourceWebPage, URL: w.site.url("/price"),
 		Selector: ".price", Every: 3 * time.Hour,
 	})
 	w.look(t, 0)
@@ -736,7 +752,8 @@ func TestAResumedWatcherReadsItsAddressWhole(t *testing.T) {
 	w.site.set("/price", pricePage("$10"))
 	a := w.priceWatcher(t, "a")
 	b := w.watcher(t, WatcherInput{
-		Name: "b", Objective: "Price moves.", Source: SourceWebPage, URL: w.site.url("/price"), Selector: ".price", Every: time.Hour,
+		AgentID: quill,
+		Name:    "b", Objective: "Price moves.", Source: SourceWebPage, URL: w.site.url("/price"), Selector: ".price", Every: time.Hour,
 	})
 	w.look(t, 0)
 	paused, active := Paused, Active
@@ -764,7 +781,7 @@ func TestAHostHoldLostMidBatchLeavesTheRestToItsHolder(t *testing.T) {
 	w.site.set("/a", pricePage("$1"))
 	w.site.set("/b", pricePage("$2"))
 	for _, p := range []string{"/a", "/b"} {
-		w.watcher(t, WatcherInput{Name: p, Objective: "Look.", Source: SourceWebPage, URL: w.site.url(p), Every: time.Hour})
+		w.watcher(t, WatcherInput{AgentID: quill, Name: p, Objective: "Look.", Source: SourceWebPage, URL: w.site.url(p), Every: time.Hour})
 	}
 	other := w.clock.Add(time.Hour)
 	w.site.onHit = func(string) {
@@ -790,7 +807,7 @@ func TestOneBatchFetchesAtMostAFewTargetsOfAHost(t *testing.T) {
 	for i := range perHost + 2 {
 		p := fmt.Sprintf("/p%d", i)
 		w.site.set(p, pricePage("$1"))
-		w.watcher(t, WatcherInput{Name: p, Objective: "Look.", Source: SourceWebPage, URL: w.site.url(p), Every: time.Hour})
+		w.watcher(t, WatcherInput{AgentID: quill, Name: p, Objective: "Look.", Source: SourceWebPage, URL: w.site.url(p), Every: time.Hour})
 	}
 	w.look(t, 0)
 	fetched := 0
@@ -849,7 +866,8 @@ func TestAWatcherSkipsAsAScheduleDoesAndKeepsTheChange(t *testing.T) {
 	w := newWatching(t)
 	none := time.Duration(0)
 	v := w.watcher(t, WatcherInput{
-		Name: "price", Objective: "Price moves.", Source: SourceWebPage, URL: w.site.url("/price"),
+		AgentID: quill,
+		Name:    "price", Objective: "Price moves.", Source: SourceWebPage, URL: w.site.url("/price"),
 		Selector: ".price", Every: time.Hour, Cooldown: &none,
 	})
 	w.site.set("/price", pricePage("$10"))
@@ -937,7 +955,8 @@ func TestAWatcherNotDueThatCannotReadThePageLeavesTheValidatorsUnkept(t *testing
 	w.site.set("/price", pricePage("$10"))
 	a := w.priceWatcher(t, "a")
 	b := w.watcher(t, WatcherInput{
-		Name: "b", Objective: "Price moves.", Source: SourceWebPage, URL: w.site.url("/price"), Selector: ".price", Every: time.Hour,
+		AgentID: quill,
+		Name:    "b", Objective: "Price moves.", Source: SourceWebPage, URL: w.site.url("/price"), Selector: ".price", Every: time.Hour,
 	})
 	w.look(t, 0)
 	later := w.clock.Add(10 * time.Hour)

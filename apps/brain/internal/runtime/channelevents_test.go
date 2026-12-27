@@ -45,6 +45,7 @@ func TestWhatAToolCallSaysInTheConversation(t *testing.T) {
 		{"searching for tools", call(agent.DescribeToolsName, `{}`), ""},
 		{"opening a skill", call(agent.SkillToolName, `{}`), ""},
 		{"showing a surface", call(ShowToolName, `{}`), ""},
+		{"looking at the person's computer", call(LookToolName, `{}`), ""},
 		{"asking to remember", call(RememberToolName, `{"text":"x"}`), ""},
 		{"remember found by search is still remember", call(agent.CallToolName, `{"name":"remember"}`), ""},
 		{"a script says it once", call(agent.RunCodeToolName, `{"source":"return 1"}`), "Working it out in code…"},
@@ -90,7 +91,7 @@ func feedTelling(t *testing.T, h heldRun, events ...agent.Event) []told {
 	l := &telling{}
 	st := &stops{}
 	ch := make(chan agent.Event)
-	done := record(t.Context(), h.store, h.id, Lineage{Worker: worker}, newSoftLines(maxTokens, 0, 0), true, l.tell, ch, nil, st.stop, nil)
+	done := record(t.Context(), h.store, h.id, Lineage{Worker: worker}, newSoftLines(maxTokens, 0, 0), true, l.tell, ch, nil, st.stop, nil, nil)
 	for _, e := range events {
 		select {
 		case ch <- e:

@@ -1,0 +1,373 @@
+package act_test
+
+import (
+	"context"
+	"slices"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/LaplacianAI/openarity/apps/device/internal/act"
+	"github.com/LaplacianAI/openarity/apps/device/internal/act/pretend"
+	"github.com/LaplacianAI/openarity/apps/device/internal/screen"
+)
+
+// person answers each question in turn, and says yes once they run out.
+type person struct {
+	answers []func(q act.Question, changed <-chan act.Question) act.Answer
+	keepOut []string // the apps they do not want used
+
+	asked []string
+	may   []string
+	did   []string
+}
+
+func (p *person) MayUse(_ context.Context, app act.App) (bool, error) {
+	p.may = append(p.may, app.Name)
+	return !slices.Contains(p.keepOut, app.Name), nil
+}
+
+func (p *person) Ask(ctx context.Context, q act.Question, changed <-chan act.Question) (act.Answer, error) {
+	p.asked = append(p.asked, q.Text)
+	if len(p.answers) == 0 {
+		return act.Answer{Yes: true, Of: q}, ctx.Err()
+	}
+	answer := p.answers[0]
+	p.answers = p.answers[1:]
+	return answer(q, changed), ctx.Err()
+}
+
+func (p *person) Did(what string) { p.did = append(p.did, what) }
+
+func says(words string) func(act.Question, <-chan act.Question) act.Answer {
+	return func(q act.Question, _ <-chan act.Question) act.Answer { return act.Answer{Said: words, Of: q} }
+}
+
+func no(q act.Question, _ <-chan act.Question) act.Answer { return act.Answer{Of: q} }
+
+func inbox() *pretend.Mail {
+	return pretend.NewMail(
+		pretend.Letter{From: "Dana Kim", Subject: "Lunch?", At: "11:10", Text: "Are you free at one?"},
+		pretend.Letter{From: "Priya Nair", Subject: "Friday", At: "10:12", Text: "Does Friday still work for you?"},
+	)
+}
+
+// steps is what an agent wrote, a line each, all of it there.
+func steps(lines ...string) <-chan string {
+	c := make(chan string, len(lines))
+	for _, l := range lines {
+		c <- l
+	}
+	close(c)
+	return c
+}
+
+func equal(t *testing.T, what string, got, want []string) {
+	t.Helper()
+	if !slices.Equal(got, want) {
+		t.Errorf("%s:\n  %s\nwant:\n  %s", what, strings.Join(got, "\n  "), strings.Join(want, "\n  "))
+	}
+}
+
+// A person asks for a mail to be answered. The agent is shown the window,
+// writes the whole job in one go, and the mail goes out once they have said
+// yes to its words and to whom it goes.
+func TestAWholeJobOnAPretendComputer(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		mail, sam := inbox(), &person{}
+		on := pretend.New(&mail.Program)
+		w := act.New(on, sam, nil, mail.App, "Answer Priya that Friday works for me")
+
+		sight, err := w.Look(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := "App: Mail. Window: \"Inbox\".\nOn the screen:\n1 row \"Dana Kim, Lunch?, 11:10\"\n2 row \"Priya Nair, Friday, 10:12\"\nIts menus:\n\"Message\": \"Send\"\n"; sight.String() != want {
+			t.Fatalf("the agent is shown:\n%s\nwant:\n%s", sight, want)
+		}
+		began := time.Now()
+		got := w.Run(t.Context(), sight.List, steps(
+			`press 2`, `press "Reply"`, `type "Message" "Friday works for me."`, `press "Send"`, `say "Done, Priya knows."`,
+		), nil)
+
+		if got.Next != act.Answered || got.Text != "Done, Priya knows." {
+			t.Errorf("it ended %d with %q, want the agent's answer", got.Next, got.Text)
+		}
+		equal(t, "done", got.Done, []string{
+			"Pressed “Priya Nair, Friday, 10:12”", "Pressed “Reply”", "Typed “Friday works for me.”",
+			"Pressed “Send”: “Friday works for me.” has gone out to Priya Nair",
+		})
+		equal(t, "the person saw it done", sam.did, got.Done)
+		equal(t, "asked", sam.asked, []string{"“Friday works for me.” Send it to Priya Nair?"})
+		equal(t, "asked for the app once", sam.may, []string{"Mail"})
+		if want := []pretend.Reply{{To: "Priya Nair", Text: "Friday works for me."}}; !slices.Equal(mail.Sent, want) {
+			t.Errorf("sent %+v, want %+v", mail.Sent, want)
+		}
+		if took := time.Since(began); took > 500*time.Millisecond {
+			t.Errorf("it took %s with an app that needs 80 ms a step: it waits where nothing is to come", took)
+		}
+	})
+}
+
+// "Make it Saturday" is no yes. It goes to the agent, whose new words take the
+// place of the first ones and are asked about in turn.
+func TestAChangeAtTheQuestionIsMadeAndAskedAbout(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		mail := inbox()
+		sam := &person{answers: []func(act.Question, <-chan act.Question) act.Answer{says("make it Saturday")}}
+		w := act.New(pretend.New(&mail.Program), sam, nil, mail.App, "Answer Priya that Friday works")
+		sight, _ := w.Look(t.Context())
+		got := w.Run(t.Context(), sight.List, steps(`press 2`, `press "Reply"`, `type "Message" "Friday works."`, `press "Send"`, `say "Done."`), nil)
+		if got.Next != act.Heard || got.Text != "make it Saturday" || len(mail.Sent) != 0 {
+			t.Fatalf("%+v and %v sent, want what they said and nothing sent", got, mail.Sent)
+		}
+		w.Hears(got.Text)
+		got = w.Run(t.Context(), sight.List, steps(`type "Message" "Saturday works."`, `press "Send"`), nil)
+		if want := []pretend.Reply{{To: "Priya Nair", Text: "Saturday works."}}; got.Next != act.More || !slices.Equal(mail.Sent, want) {
+			t.Errorf("%+v, sent %+v, want %+v", got, mail.Sent, want)
+		}
+		equal(t, "asked", sam.asked, []string{"“Friday works.” Send it to Priya Nair?", "“Saturday works.” Send it to Priya Nair?"})
+	})
+}
+
+// The person may change the words in the window by hand while they are asked.
+// A yes to the words from before does not send the new ones.
+func TestAYesCountsForTheWordsThatWereOnShow(t *testing.T) {
+	t.Parallel()
+	for name, sees := range map[string]bool{"they answer the first question": false, "they answer once they see it change": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				mail := inbox()
+				on := pretend.New(&mail.Program)
+				sam := &person{answers: []func(act.Question, <-chan act.Question) act.Answer{
+					func(q act.Question, changed <-chan act.Question) act.Answer {
+						on.Change(func() { mail.Draft = "Friday works. See you!" })
+						now := <-changed
+						if now.Text != "“Friday works. See you!” Send it to Priya Nair?" || now.Holds != "Friday works. See you!" {
+							t.Errorf("the question became %+v", now)
+						}
+						if sees {
+							q = now
+						}
+						return act.Answer{Yes: true, Of: q}
+					},
+				}}
+				w := act.New(on, sam, nil, mail.App, "Answer Priya that Friday works")
+				sight, _ := w.Look(t.Context())
+				got := w.Run(t.Context(), sight.List, steps(`press 2`, `press "Reply"`, `type "Message" "Friday works."`, `press "Send"`), nil)
+				if want := []pretend.Reply{{To: "Priya Nair", Text: "Friday works. See you!"}}; got.Next != act.More || !slices.Equal(mail.Sent, want) {
+					t.Errorf("%+v, sent %+v, want %+v", got, mail.Sent, want)
+				}
+				if want := map[bool]int{false: 2, true: 1}[sees]; len(sam.asked) != want {
+					t.Errorf("asked %q, want %d times", sam.asked, want)
+				}
+			})
+		})
+	}
+}
+
+func TestANoLeavesEverythingAsItIs(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		mail := inbox()
+		on := pretend.New(&mail.Program)
+		w := act.New(on, &person{answers: []func(act.Question, <-chan act.Question) act.Answer{no}}, nil, mail.App, "Answer Priya")
+		sight, _ := w.Look(t.Context())
+		got := w.Run(t.Context(), sight.List, steps(`press 2`, `press "Reply"`, `type "Message" "Yes."`, `press "Send"`, `press "Discard"`), nil)
+		time.Sleep(time.Minute)
+		if got.Next != act.Refused || len(mail.Sent) != 0 || mail.Draft != "Yes." {
+			t.Errorf("%+v, sent %+v, draft %q; want it to end there", got, mail.Sent, mail.Draft)
+		}
+	})
+}
+
+// A press that shows nothing may have worked all the same. Doing it again
+// could send a mail twice, so it is said and left at that.
+func TestWhatWasAgreedToIsDoneOnceWhateverItShows(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		mail := inbox()
+		press := mail.Press
+		mail.Press = func(it screen.Item) {
+			if it.Label() != "Send" {
+				press(it)
+			}
+		}
+		on := pretend.New(&mail.Program)
+		w := act.New(on, &person{}, nil, mail.App, "Answer Priya")
+		sight, _ := w.Look(t.Context())
+		got := w.Run(t.Context(), sight.List, steps(`press 2`, `press "Reply"`, `type "Message" "Yes."`, `press "Send"`, `press "Send"`), nil)
+		if want := "Pressed “Send”: “Yes.” may have gone out to Priya Nair, and nothing changed that can be seen"; got.Next != act.Unknown || !strings.Contains(got.Text, "must not be done again") || got.Done[len(got.Done)-1] != want {
+			t.Errorf("%+v, want it said that nobody can tell, and noted %q", got, want)
+		}
+		if n := strings.Count(strings.Join(on.Did(), "\n"), `press "Send"`); n != 1 {
+			t.Errorf("Send was pressed %d times, want once", n)
+		}
+	})
+}
+
+// The person takes their time, and the window goes on meanwhile. A yes to a
+// button that is no longer there presses nothing.
+func TestAYesToWhatIsGonePressesNothing(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		buttons := []string{"Delete"}
+		app := window(act.App{Name: "Drive"}, "Drive", func() (out []screen.Item) {
+			for _, b := range buttons {
+				out = append(out, item(0, screen.Button, b))
+			}
+			return out
+		})
+		on := pretend.New(app)
+		who := &person{answers: []func(act.Question, <-chan act.Question) act.Answer{func(q act.Question, _ <-chan act.Question) act.Answer {
+			on.Change(func() { buttons = []string{"Delete all"} })
+			return act.Answer{Yes: true, Of: q}
+		}}}
+		if got := run(t, on, who, nil, app.App, "delete it", `press "Delete"`); got.Next != act.Failed || !strings.HasPrefix(got.Text, "“Delete” is gone") || len(on.Did()) != 0 {
+			t.Errorf("%+v, did %q", got, on.Did())
+		}
+	})
+}
+
+// Words that went out are not asked about again with the next thing.
+func TestWordsAreAskedAboutUntilTheyAreSent(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		app, holds := page(screen.Document, "Comment", "")
+		draw := app.Draw
+		app.Draw = func() []screen.Item {
+			return append(draw(), item(0, screen.Button, "Buy now"), item(0, screen.Button, "Post"), item(0, screen.Button, "Share"))
+		}
+		app.Press = func(it screen.Item) {
+			if *holds += "."; it.Label() == "Post" {
+				*holds = ""
+			}
+		}
+		who := &person{}
+		run(t, pretend.New(app), who, nil, app.App, "comment on it", `type "Comment" "Well done"`, `press "Buy now"`, `press "Post"`, `press "Share"`)
+		equal(t, "asked", who.asked, []string{"Comment “Well done”. Press “Buy now”?", "“Well done.” Post it?", "Press “Share”?"})
+	})
+}
+
+// The whole job is written before any of it is done, so a step may name what
+// an earlier one has yet to bring up.
+func TestAnItemThatIsNotThereYetIsWaitedFor(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		mail := inbox()
+		mail.Takes = 1500 * time.Millisecond
+		w := act.New(pretend.New(&mail.Program), &person{}, nil, mail.App, "Answer Priya")
+		sight, _ := w.Look(t.Context())
+		if got := w.Run(t.Context(), sight.List, steps(`press 2`, `press "Reply"`, `press "Discard"`), nil); got.Next != act.More {
+			t.Errorf("%+v, want each waited for", got)
+		}
+		began := time.Now()
+		got := w.Run(t.Context(), sight.List, steps(`press "Publish"`, `press "Reply"`), nil)
+		if took := time.Since(began); got.Next != act.Failed || !strings.HasPrefix(got.Text, "“Publish” is not on the screen") || took < 2*time.Second || took > 3*time.Second {
+			t.Errorf("%+v after %s, want it said after a while", got, took)
+		}
+	})
+}
+
+func TestWhatThePersonSaysComesBeforeTheNextStep(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		mail := inbox()
+		on := pretend.New(&mail.Program)
+		w := act.New(on, &person{}, nil, mail.App, "Open the mail from Dana")
+		heard := make(chan string, 1)
+		for range 32 { // Go takes either of two that are ready, so once proves nothing
+			heard <- "no, from Priya"
+			got := w.Run(t.Context(), screen.List{}, steps(`press "Dana Kim"`), heard)
+			if got.Next != act.Heard || got.Text != "no, from Priya" || len(on.Did()) != 0 {
+				t.Fatalf("%+v, did %q, want nothing done before they are heard", got, on.Did())
+			}
+		}
+		close(heard) // the microphone is off
+		if got := w.Run(t.Context(), screen.List{}, steps(`press "Priya Nair"`), heard); got.Next != act.More || len(on.Did()) != 1 {
+			t.Errorf("%+v, did %q, want it to go on when nobody listens", got, on.Did())
+		}
+	})
+}
+
+// Lines come as the agent writes them. Each is done as it comes, and what the
+// person says while it waits for the next is heard at once.
+func TestEachStepIsDoneAsItsLineComes(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		mail := inbox()
+		on := pretend.New(&mail.Program)
+		w := act.New(on, &person{}, nil, mail.App, "Answer Priya")
+		sight, _ := w.Look(t.Context())
+		lines, heard, over := make(chan string), make(chan string), make(chan act.Report)
+		go func() { over <- w.Run(t.Context(), sight.List, lines, heard) }()
+		lines <- "press 2"
+		time.Sleep(5 * time.Second) // the agent is slow today
+		equal(t, "did meanwhile", on.Did(), []string{`Mail: press "Priya Nair, Friday, 10:12"`})
+		heard <- "stop there"
+		if got := <-over; got.Next != act.Heard || got.Text != "stop there" || len(got.Done) != 1 {
+			t.Errorf("%+v", got)
+		}
+		ctx, stop := context.WithCancel(t.Context())
+		go func() { over <- w.Run(ctx, sight.List, lines, heard) }()
+		time.Sleep(time.Second)
+		stop()
+		if got := <-over; got.Next != act.Stopped {
+			t.Errorf("stopped while it waited for a line: %+v", got)
+		}
+	})
+}
+
+// Stopped while it waits, while it asks, or between two steps, nothing more is
+// done.
+func TestARequestCanBeStoppedAnywhere(t *testing.T) {
+	t.Parallel()
+	for name, stopAt := range map[string]time.Duration{"at once": 0, "between steps": 85 * time.Millisecond, "at the question": 400 * time.Millisecond} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				mail := inbox()
+				on := pretend.New(&mail.Program)
+				ctx, stop := context.WithCancel(t.Context())
+				sam := &person{answers: []func(act.Question, <-chan act.Question) act.Answer{func(q act.Question, _ <-chan act.Question) act.Answer {
+					<-ctx.Done()
+					return act.Answer{Yes: true, Of: q}
+				}}}
+				w := act.New(on, sam, nil, mail.App, "Answer Priya")
+				sight, _ := w.Look(t.Context())
+				time.AfterFunc(stopAt, stop)
+				got := w.Run(ctx, sight.List, steps(`press 2`, `press "Reply"`, `type "Message" "Yes."`, `press "Send"`), nil)
+				did := len(on.Did())
+				time.Sleep(time.Minute)
+				if got.Next != act.Stopped || len(mail.Sent) != 0 || len(on.Did()) != did {
+					t.Errorf("%+v, sent %v, did %q; want it stopped", got, mail.Sent, on.Did())
+				}
+			})
+		})
+	}
+}
+
+// An agent's talk is passed over and kept. A step nobody can read stops the
+// job, since the next may count on it.
+func TestTalkIsKeptAndAnUnclearStepStops(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		mail := inbox()
+		on := pretend.New(&mail.Program)
+		w := act.New(on, &person{}, nil, mail.App, "Open the mail from Dana")
+		got := w.Run(t.Context(), screen.List{}, steps("I will open it.", "", `press "Dana Kim"`, `type "Message" Yes`, `press "Delete"`), nil)
+		if got.Next != act.Failed || !strings.Contains(got.Text, `type "Message" Yes`) || got.Words != "I will open it." {
+			t.Errorf("%+v, want the step named and the talk kept", got)
+		}
+		equal(t, "did", on.Did(), []string{`Mail: press "Dana Kim, Lunch?, 11:10"`})
+		for line, want := range map[string]act.Next{"look": act.Look, "see": act.See, "press 7": act.Failed, "click 1": act.Failed} {
+			if got := w.Run(t.Context(), screen.List{}, steps(line, `press "Delete"`), nil); got.Next != want {
+				t.Errorf("%q ends with %d %q, want %d", line, got.Next, got.Text, want)
+			}
+		}
+	})
+}

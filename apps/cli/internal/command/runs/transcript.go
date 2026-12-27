@@ -102,6 +102,9 @@ type transcript struct {
 	// text since the last call, which is the answer once the run ends.
 	speaking bool
 	said     strings.Builder
+
+	// working is whether the last line was a step for the person's computer.
+	working bool
 }
 
 // team is the team as it was typed, for the command a delegation's result
@@ -141,6 +144,7 @@ func (t *transcript) settle() {
 // clears cell, headed and awaiting, so a result printed later repeats its
 // call line, and a script's result its own.
 func (t *transcript) block() {
+	t.working = false
 	t.cell, t.headed = "", false
 	t.awaiting = false
 	t.settle()
@@ -167,6 +171,7 @@ func (t *transcript) event(f frame, p payload) error {
 	case "step":
 		t.showStep()
 		t.step, t.stepShown = p.Step, false
+		t.working = t.working && !t.verbose // under --verbose the step has a line of its own
 		t.steps = max(t.steps, p.Step)
 	case "usage":
 		t.tokens += p.InputTokens + p.OutputTokens
@@ -226,6 +231,8 @@ func (t *transcript) event(f frame, p payload) error {
 		t.asked(p)
 	case "answered":
 		t.answered(p)
+	case "device":
+		t.worked(p)
 	case finishedEvent, endEvent:
 	default:
 		t.block()
@@ -335,6 +342,19 @@ func (t *transcript) asked(p payload) {
 	for _, l := range answer(t.paint, p.Question) {
 		t.line(strings.TrimRight("  "+l, " "))
 	}
+}
+
+// worked is a step for the person's computer, as the agent wrote it, right under
+// the one before it. A look there is a call as well, which has its line already.
+func (t *transcript) worked(p payload) {
+	if p.Do == "" {
+		return
+	}
+	if !t.working {
+		t.block()
+	}
+	t.working = true
+	t.line(t.paint.mark("›") + " " + t.clipAfter("› ", "on the person's computer: "+cli.Line(p.Do)))
 }
 
 // answered is how a question ended. The answer itself is the person's

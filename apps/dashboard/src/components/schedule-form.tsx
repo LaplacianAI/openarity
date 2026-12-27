@@ -4,12 +4,18 @@
  * answers and what a watcher watches are fixed once made, so editing leaves
  * them out.
  */
-import { type ReactNode, useId } from "react";
+import { type ReactNode, useId, useState } from "react";
 
 import { Choice, Segments } from "@/components/choices";
 import { PlacePicker } from "@/components/place-picker";
 import { Field, TextArea } from "@/components/registry-bits";
-import { ScheduleAgentField, UNITS, WhenField, ZoneField } from "@/components/schedule-fields";
+import {
+  type AgentFieldRef,
+  ScheduleAgentField,
+  UNITS,
+  WhenField,
+  ZoneField,
+} from "@/components/schedule-fields";
 import { Input } from "@/components/ui/input";
 import { MAX_OBJECTIVE, type ScheduleDraft, type WatcherDraft } from "@/lib/schedule-draft";
 
@@ -90,14 +96,20 @@ export function ScheduleForm({
   teamId,
   draft,
   set,
+  agentField,
   editing = false,
+  noAgent = false,
 }: {
   teamId: string;
   draft: ScheduleDraft;
   set: (patch: Partial<ScheduleDraft>) => void;
+  agentField: AgentFieldRef;
   editing?: boolean;
+  /** It was sent with no agent chosen. */
+  noAgent?: boolean;
 }) {
   const id = useId();
+  const [startedWithNone] = useState(draft.agent === null);
   return (
     <div>
       <FormSection
@@ -126,10 +138,14 @@ export function ScheduleForm({
       </FormSection>
       <FormSection
         title="Who runs it"
-        about="The hub hands work to the agent that fits, or one agent runs it alone."
+        about="One agent. It hands work on only if its own settings let it."
       >
         <ScheduleAgentField
           teamId={teamId}
+          noun="schedule"
+          fieldRef={agentField}
+          missing={noAgent}
+          first={editing && startedWithNone}
           value={draft.agent}
           onChange={(agent) => set({ agent })}
         />
@@ -141,6 +157,7 @@ export function ScheduleForm({
         >
           <PlacePicker
             teamId={teamId}
+            agent={draft.agent}
             value={draft.target}
             label={draft.targetLabel}
             onChange={(target, targetLabel) => set({ target, targetLabel })}
@@ -155,15 +172,21 @@ export function WatcherForm({
   teamId,
   draft,
   set,
+  agentField,
   editing = false,
+  noAgent = false,
 }: {
   teamId: string;
   draft: WatcherDraft;
   set: (patch: Partial<WatcherDraft>) => void;
+  agentField: AgentFieldRef;
   editing?: boolean;
+  /** It was sent with no agent chosen. */
+  noAgent?: boolean;
 }) {
   const id = useId();
   const looks = draft.source !== "webhook";
+  const [startedWithNone] = useState(draft.agent === null);
   return (
     <div>
       <FormSection
@@ -257,10 +280,14 @@ export function WatcherForm({
       </FormSection>
       <FormSection
         title="Who runs it"
-        about="The hub hands work to the agent that fits, or one agent runs it alone."
+        about="One agent. It hands work on only if its own settings let it."
       >
         <ScheduleAgentField
           teamId={teamId}
+          noun="watcher"
+          fieldRef={agentField}
+          missing={noAgent}
+          first={editing && startedWithNone}
           value={draft.agent}
           onChange={(agent) => set({ agent })}
         />
@@ -269,6 +296,7 @@ export function WatcherForm({
         <FormSection title="Where it answers" about="Fixed once it is made.">
           <PlacePicker
             teamId={teamId}
+            agent={draft.agent}
             value={draft.target}
             label={draft.targetLabel}
             onChange={(target, targetLabel) => set({ target, targetLabel })}

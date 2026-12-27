@@ -402,8 +402,11 @@ export function addKnown(teamId: string, personId: string, text: string): Promis
 }
 
 /** Changes a line, which is replaced by a new one agents do not change. */
-export function editKnown(teamId: string, lineId: string, text: string): Promise<void> {
-  return request<void>(`/teams/${teamId}/memories/${lineId}`, { method: "PATCH", body: { text } });
+export function editKnown(teamId: string, lineId: string, text: string): Promise<{ id: string }> {
+  return request<{ id: string }>(`/teams/${teamId}/memories/${lineId}`, {
+    method: "PATCH",
+    body: { text },
+  });
 }
 
 /** Takes a line out of use; restoreKnown brings it back. */
@@ -1485,20 +1488,23 @@ export function listWatcherChecks(
   );
 }
 
-/** Where the caller may have one answer: chats, channels and their direct messages. */
+/**
+ * Where the caller may have one answer: chats, channels and their direct
+ * messages. With an agent, where that one can: it speaks through its own bot.
+ */
 export function listScheduleTargets(
   teamId: string,
-  filter: { q?: string; kind?: "chat" | "channel" | "direct" } = {},
+  /** `agentId` is the agent that is to answer. */
+  filter: { agentId: string; q?: string; kind?: "chat" | "channel" | "direct" },
   cursor?: string | null,
   signal?: AbortSignal,
 ): Promise<SchedulePlacePage> {
-  const params = new URLSearchParams();
+  const params = new URLSearchParams({ agent_id: filter.agentId });
   if (filter.q?.trim()) params.set("q", filter.q.trim());
   if (filter.kind) params.set("kind", filter.kind);
   if (cursor) params.set("cursor", cursor);
-  const query = params.toString();
   return request<SchedulePlacePage>(
-    `/teams/${teamId}/schedule-targets${query ? `?${query}` : ""}`,
+    `/teams/${teamId}/schedule-targets?${params}`,
     signal ? { signal } : {},
   );
 }

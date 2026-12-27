@@ -139,7 +139,7 @@ func statusOf(k triggers.Kind) (int, bool) {
 }
 
 // refused sets what a refusal's status asks for: when to try again, for a
-// secret store that did not answer.
+// secret store or a platform that did not answer.
 func refused(w http.ResponseWriter, status int) {
 	if status == http.StatusServiceUnavailable {
 		w.Header().Set("Retry-After", "30")
@@ -201,7 +201,7 @@ func (h *handler) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req createRequest
-	if !api.DecodeJSONWithin(w, r, &req, maxBody) {
+	if !api.DecodeJSONWithin(w, r, &req, maxBody) || req.sent(w) {
 		return
 	}
 	rule, ok := whenFrom(w, req.When)
@@ -255,16 +255,12 @@ func (h *handler) get(w http.ResponseWriter, r *http.Request) {
 func (h *handler) update(w http.ResponseWriter, r *http.Request) {
 	var req updateRequest
 	h.one(w, r, "failed to change the schedule", func(who triggers.Who, ref triggers.Ref) (triggers.ScheduleView, error) {
-		if !api.DecodeJSONWithin(w, r, &req, maxBody) {
+		if !api.DecodeJSONWithin(w, r, &req, maxBody) || req.sent(w) {
 			return triggers.ScheduleView{}, errAnswered
 		}
 		patch := triggers.SchedulePatch{
-			Name: req.Name, Objective: req.Objective, Timezone: req.Timezone, AgentID: req.AgentID, Hub: req.Hub,
+			Name: req.Name, Objective: req.Objective, Timezone: req.Timezone, AgentID: req.AgentID,
 			Status: req.Status,
-		}
-		if req.Hub && req.AgentID != nil {
-			http.Error(w, "give agent_id or hub, not both", http.StatusBadRequest)
-			return triggers.ScheduleView{}, errAnswered
 		}
 		if req.When != nil {
 			rule, ok := whenFrom(w, *req.When)
@@ -567,8 +563,9 @@ func whenFrom(w http.ResponseWriter, b whenBody) (triggers.When, bool) {
 	}
 }
 
-// targets lists where the caller may have a schedule answer: the picker's
-// places, searched by q, of one kind if asked, a page at a time.
+// targets lists where the caller may have a schedule that runs agent_id
+// answer: the picker's places, searched by q, of one kind if asked, a page at
+// a time.
 func (h *handler) targets(w http.ResponseWriter, r *http.Request) {
 	who, ok := h.begin(w, r)
 	if !ok {
@@ -586,8 +583,18 @@ func (h *handler) targets(w http.ResponseWriter, r *http.Request) {
 	if raw := r.URL.Query().Get("cursor"); raw != "" && !api.DecodeCursor(w, raw, &offset) {
 		return
 	}
+	raw := r.URL.Query().Get("agent_id")
+	if raw == "" {
+		http.Error(w, "agent_id is needed: a schedule answers where its agent can", http.StatusBadRequest)
+		return
+	}
+	agent, err := uuid.Parse(raw)
+	if err != nil {
+		http.Error(w, "agent_id must be a UUID", http.StatusBadRequest)
+		return
+	}
 	page, err := h.service.Targets(r.Context(), who, triggers.TargetQuery{
-		Q: q, Kind: r.URL.Query().Get("kind"), Offset: max(offset, 0), Limit: int(limit),
+		Agent: agent, Q: q, Kind: r.URL.Query().Get("kind"), Offset: max(offset, 0), Limit: int(limit),
 	})
 	if err != nil {
 		h.answer(w, r, "failed to list where a schedule may answer", err)

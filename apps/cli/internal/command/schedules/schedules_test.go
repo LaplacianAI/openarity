@@ -29,7 +29,7 @@ const oneTeam = `{"items":[{"id":"` + teamID + `","name":"acme","role":"admin"}]
 
 func schedule(id, name string) string {
 	return `{"id":"` + id + `","name":"` + name + `","objective":"Summarise the repo.","when":{"kind":"every","every_seconds":3600},
-  "timezone":"Asia/Kolkata","hub":true,"target":{"kind":"own"},"session_id":"` + sessionID + `","status":"active",
+  "timezone":"Asia/Kolkata","agent_id":"` + agentID + `","agent_name":"triage","target":{"kind":"own"},"session_id":"` + sessionID + `","status":"active",
   "next_fire_at":"2026-11-30T03:30:00Z","upcoming":["2026-11-30T03:30:00Z","2026-11-30T04:30:00Z","2026-11-30T05:30:00Z"],
   "created_at":"2026-11-28T00:00:00Z","updated_at":"2026-11-28T00:00:00Z"}`
 }
@@ -129,7 +129,7 @@ func TestAtIsReadInItsZone(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			script := clitest.Routes(t, routes(nil))
-			args := append([]string{"schedules", "create", "acme", "--name", "once", "--objective", "Do it."}, tc.args...)
+			args := append([]string{"schedules", "create", "acme", "--agent", "triage", "--name", "once", "--objective", "Do it."}, tc.args...)
 			if _, err := clitest.Execute(t, commands, args...); err != nil {
 				t.Fatal(err)
 			}
@@ -148,7 +148,7 @@ func TestEveryIsSentInWholeMinutes(t *testing.T) {
 	for in, want := range map[string]float64{"1w": 604800, "2d": 172800, "90m": 5400, "1h30m": 5400} {
 		t.Run(in, func(t *testing.T) {
 			script := clitest.Routes(t, routes(nil))
-			if _, err := clitest.Execute(t, commands, "schedules", "create", "acme", "--name", "s", "--objective", "o", "--every", in); err != nil {
+			if _, err := clitest.Execute(t, commands, "schedules", "create", "acme", "--agent", "triage", "--name", "s", "--objective", "o", "--every", in); err != nil {
 				t.Fatal(err)
 			}
 			if got := when(t, sent(t, script, http.MethodPost, schedulesPath))["every_seconds"]; got != want {
@@ -169,7 +169,8 @@ func TestWhatTheFlagsCannotMeanIsRefusedAndNothingSent(t *testing.T) {
 		"two times":              {[]string{"--every", "1h", "--cron", "@daily"}, "not more"},
 		"no time":                {nil, "say when"},
 		"a bad wall time":        {[]string{"--at", "tomorrow"}, "RFC 3339 or YYYY-MM-DD HH:MM"},
-		"an agent and a hub":     {[]string{"--every", "1h", "--agent", "triage", "--hub"}, "none of the others can be"},
+		"no agent":               {[]string{"--every", "1h", "--agent", " "}, "say which agent runs it, with --agent; `oa agents list acme` lists them"},
+		"the hub":                {[]string{"--every", "1h", "--hub"}, "unknown flag: --hub"},
 		"a bare channel":         {[]string{"--every", "1h", "--target", "channel:slack"}, "--target is own"},
 		"a channel, no ref":      {[]string{"--every", "1h", "--target", "channel:slack:"}, "--target is own"},
 		"a ref, no channel":      {[]string{"--every", "1h", "--target", "channel::C01"}, "--target is own"},
@@ -185,7 +186,7 @@ func TestWhatTheFlagsCannotMeanIsRefusedAndNothingSent(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			script := clitest.Routes(t, routes(nil))
-			args := append([]string{"schedules", "create", "acme", "--name", "s", "--objective", "o"}, tc.args...)
+			args := append([]string{"schedules", "create", "acme", "--agent", "triage", "--name", "s", "--objective", "o"}, tc.args...)
 			_, err := clitest.Execute(t, commands, args...)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("err = %v, want it to say %q", err, tc.want)
@@ -207,7 +208,7 @@ func TestEveryTargetFormIsSentAsItsPick(t *testing.T) {
 	} {
 		t.Run(in, func(t *testing.T) {
 			script := clitest.Routes(t, routes(nil))
-			if _, err := clitest.Execute(t, commands, "schedules", "create", "acme", "--name", "s", "--objective", "o",
+			if _, err := clitest.Execute(t, commands, "schedules", "create", "acme", "--agent", "triage", "--name", "s", "--objective", "o",
 				"--every", "1h", "--target", in); err != nil {
 				t.Fatal(err)
 			}
@@ -218,7 +219,7 @@ func TestEveryTargetFormIsSentAsItsPick(t *testing.T) {
 	}
 	// Left out, it is the brain's default and nothing is sent.
 	script := clitest.Routes(t, routes(nil))
-	clitest.Seed(t, commands, "schedules", "create", "acme", "--name", "s", "--objective", "o", "--every", "1h")
+	clitest.Seed(t, commands, "schedules", "create", "acme", "--agent", "triage", "--name", "s", "--objective", "o", "--every", "1h")
 	if _, ok := sent(t, script, http.MethodPost, schedulesPath)["target"]; ok {
 		t.Error("a target was sent though none was given")
 	}
@@ -226,7 +227,7 @@ func TestEveryTargetFormIsSentAsItsPick(t *testing.T) {
 
 func TestTheObjectiveIsReadFromAFileOrStdin(t *testing.T) {
 	script := clitest.Routes(t, routes(nil))
-	if _, err := clitest.ExecuteWithStdin(t, commands, "  Summarise\nthe repo.\n", "schedules", "create", "acme",
+	if _, err := clitest.ExecuteWithStdin(t, commands, "  Summarise\nthe repo.\n", "schedules", "create", "acme", "--agent", "triage",
 		"--name", "s", "--objective-file", "-", "--every", "1h"); err != nil {
 		t.Fatal(err)
 	}
@@ -239,7 +240,7 @@ func TestTheObjectiveIsReadFromAFileOrStdin(t *testing.T) {
 		t.Fatal(err)
 	}
 	script = clitest.Routes(t, routes(nil))
-	_, err := clitest.Execute(t, commands, "schedules", "create", "acme", "--name", "s", "--objective-file", long, "--every", "1h")
+	_, err := clitest.Execute(t, commands, "schedules", "create", "acme", "--agent", "triage", "--name", "s", "--objective-file", long, "--every", "1h")
 	if err == nil || !strings.Contains(err.Error(), "4000 at most") || script.Calls(http.MethodPost, schedulesPath) != 0 {
 		t.Errorf("a 4001-character objective: %v", err)
 	}
@@ -299,7 +300,6 @@ func TestUpdatePauseAndResumeSendOnlyWhatIsGiven(t *testing.T) {
 		want string
 	}{
 		"a name":   {[]string{"update", "acme", scheduleID, "--name", "daily"}, `{"name":"daily"}`},
-		"the hub":  {[]string{"update", "acme", scheduleID, "--hub"}, `{"hub":true}`},
 		"an agent": {[]string{"update", "acme", scheduleID, "--agent", "triage"}, `{"agent_id":"` + agentID + `"}`},
 		"pause":    {[]string{"pause", "acme", scheduleID}, `{"status":"paused"}`},
 		"resume":   {[]string{"resume", "acme", scheduleID}, `{"status":"active"}`},
@@ -325,6 +325,7 @@ func TestAnUpdateIsReadBeforeAnythingIsAsked(t *testing.T) {
 	}{
 		"nothing":            {nil, "say what to change"},
 		"an empty name":      {[]string{"--name", "  "}, "--name is empty"},
+		"an empty agent":     {[]string{"--agent", " "}, "--agent is empty"},
 		"an empty objective": {[]string{"--name", "daily", "--objective", ""}, "the objective is empty"},
 		"part of a minute":   {[]string{"--every", "90s"}, "whole minutes"},
 		"two times":          {[]string{"--every", "1h", "--cron", "@daily"}, "not more"},
@@ -356,12 +357,12 @@ func TestAnObjectiveFileIsReadNoFurtherThanTheCap(t *testing.T) {
 		t.Fatal(err)
 	}
 	script := clitest.Routes(t, routes(nil))
-	_, err := clitest.Execute(t, commands, "schedules", "create", "acme", "--name", "s", "--every", "1h", "--objective-file", huge)
+	_, err := clitest.Execute(t, commands, "schedules", "create", "acme", "--agent", "triage", "--name", "s", "--every", "1h", "--objective-file", huge)
 	if err == nil || !strings.Contains(err.Error(), "over 4000 characters") || script.Calls(http.MethodPost, schedulesPath) != 0 {
 		t.Errorf("a 1 MiB objective: %v", err)
 	}
 	script = clitest.Routes(t, routes(nil))
-	_, err = clitest.ExecuteWithStdin(t, commands, strings.Repeat("a", 1<<20), "schedules", "create", "acme", "--name", "s",
+	_, err = clitest.ExecuteWithStdin(t, commands, strings.Repeat("a", 1<<20), "schedules", "create", "acme", "--agent", "triage", "--name", "s",
 		"--every", "1h", "--objective-file", "-")
 	if err == nil || !strings.Contains(err.Error(), "over 4000 characters") || script.Calls(http.MethodPost, schedulesPath) != 0 {
 		t.Errorf("a 1 MiB objective on stdin: %v", err)
@@ -379,17 +380,72 @@ func TestPlacesGiveTheirTargetOrWhyNot(t *testing.T) {
 		   "available":false,"reason":"not_in_channel","target":{"kind":"channel","channel_id":"` + channelID + `","ref":"C9"}}],
 		 "problems":[{"channel_id":"` + channelID + `","provider":"slack","message":"missing_scope: channels:read"}]}`},
 	}))
-	out, err := clitest.Execute(t, commands, "schedules", "places", "acme", "--search", "re")
+	out, err := clitest.Execute(t, commands, "schedules", "places", "acme", "--agent", "triage", "--search", "re")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, w := range []string{"#releases", "channel:" + channelID + ":C0123ABCD", "#ops", "the app is not in it", "slack: missing_scope: channels:read"} {
+	for _, w := range []string{"#releases", "channel:" + channelID + ":C0123ABCD", "#ops", "the agent's bot is not in it: invite it first", "slack: missing_scope: channels:read"} {
 		if !strings.Contains(out, w) {
 			t.Errorf("no %q in:\n%s", w, out)
 		}
 	}
 	if strings.Contains(out, ":C9") {
 		t.Errorf("a place that cannot be picked gave a --target:\n%s", out)
+	}
+}
+
+// The way to the next page is one that can be copied: an agent whose name is
+// more than a word is given by its id.
+func TestMorePlacesAreAskedForTheSameAgent(t *testing.T) {
+	for name, want := range map[string]string{"triage": "triage", "Daily News": agentID} {
+		clitest.Routes(t, routes(map[string]clitest.Reply{
+			"GET /teams/{id}/agents":           {Status: http.StatusOK, Body: `{"items":[{"id":"` + agentID + `","name":"` + name + `"}]}`},
+			"GET /teams/{id}/schedule-targets": {Status: http.StatusOK, Body: `{"items":[],"problems":[],"next_cursor":"c2"}`},
+		}))
+		out, err := clitest.Execute(t, commands, "schedules", "places", "acme", "--agent", name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out, "oa schedules places acme --agent "+want+" --cursor c2") {
+			t.Errorf("after %q's places, no way to more of them in:\n%s", name, out)
+		}
+	}
+}
+
+// The places one agent can answer in are asked for by its id, and one it
+// cannot says what its bot lacks.
+func TestPlacesForAnAgentSayWhereItsBotIsMissing(t *testing.T) {
+	place := func(label, reason string) string {
+		return `{"kind":"channel","label":"` + label + `","detail":"","channel":{"id":"` + channelID + `","name":"acme","provider":"slack"},
+		   "available":false,"reason":"` + reason + `","target":{"kind":"channel","channel_id":"` + channelID + `","ref":"C9"}}`
+	}
+	calls := clitest.Routes(t, routes(map[string]clitest.Reply{
+		"GET /teams/{id}/schedule-targets": {Status: http.StatusOK, Body: `{"problems":[],"items":[` +
+			place("#ops", "not_in_channel") + `,` + place("#desk", "agent_no_bot") + `,` + place("A thread", "agent_not_in_chat") + `,` + place("Your direct messages", "agent_not_in_direct") + `]}`},
+	}))
+	out, err := clitest.Execute(t, commands, "schedules", "places", "acme", "--agent", agentID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range []string{
+		"the agent's bot is not in it: invite it first", "the agent has no bot on this channel: give it one there first",
+		"the agent's bot is not known to be in it: invite it and mention it there once", "these direct messages are with another bot: message the agent's bot and choose those instead",
+	} {
+		if !strings.Contains(out, w) {
+			t.Errorf("no %q in:\n%s", w, out)
+		}
+	}
+	asked := false
+	for _, e := range calls.All() {
+		asked = asked || strings.Contains(e.Query, "agent_id="+agentID)
+	}
+	if !asked {
+		t.Error("the places were not asked for the agent")
+	}
+	calls = clitest.Routes(t, routes(nil))
+	if _, err := clitest.Execute(t, commands, "schedules", "places", "acme"); err == nil ||
+		!strings.Contains(err.Error(), "say which agent is to answer, with --agent; `oa agents list acme` lists them") || len(calls.All()) != 0 {
+		t.Errorf("with no agent: %v after %d calls, want it refused before any", err, len(calls.All()))
 	}
 }
 
@@ -400,7 +456,7 @@ func TestAPlacesRefIsMadeSafe(t *testing.T) {
 		  {"kind":"channel","label":"#releases","detail":"","channel":{"id":"` + channelID + `","name":"slack","provider":"slack"},
 		   "available":true,"target":{"kind":"channel","channel_id":"` + channelID + `","ref":"C1\u001b]0;pwned\u0007"}}]}`},
 	}))
-	out, err := clitest.Execute(t, commands, "schedules", "places", "acme")
+	out, err := clitest.Execute(t, commands, "schedules", "places", "acme", "--agent", "triage")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -442,7 +498,7 @@ func TestAnUnknownValueIsMadeSafe(t *testing.T) {
 	}))
 	for _, args := range [][]string{
 		{"schedules", "get", "acme", scheduleID},
-		{"schedules", "places", "acme"},
+		{"schedules", "places", "acme", "--agent", "triage"},
 		{"schedules", "fires", "acme", scheduleID},
 	} {
 		out, err := clitest.Execute(t, commands, args...)
@@ -656,6 +712,94 @@ func TestGetSaysWhereItsRunsAre(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The agent is shown by its name, and one with none says how to give it one,
+// as a command that can be copied.
+func TestGetSaysWhichAgentRunsIt(t *testing.T) {
+	named := `"agent_id":"` + agentID + `","agent_name":"triage",`
+	for name, tc := range map[string]struct{ body, want string }{
+		"named":       {schedule(scheduleID, "standup"), "triage"},
+		"none, due":   {strings.Replace(schedule(scheduleID, "standup"), named, "", 1), "its maker chooses one: oa schedules update acme standup --agent NAME\n"},
+		"none, stops": {strings.NewReplacer(named, "", `"active"`, `"paused","paused_reason":"no_agent"`).Replace(schedule(scheduleID, "standup")), "oa schedules update acme standup --agent NAME, then resume it"},
+		"none, says":  {strings.NewReplacer(named, "", `"active"`, `"paused","paused_reason":"no_agent"`).Replace(schedule(scheduleID, "standup")), "it has no agent to run it"},
+		"none, stuck": {strings.NewReplacer(named, "", `"active"`, `"paused","maker_cannot_resume":true,"can_take_over":true`).Replace(schedule(scheduleID, "standup")), "whoever takes it over chooses one: oa schedules update acme standup --agent NAME"},
+		"two words":   {strings.Replace(schedule(scheduleID, "daily news"), named, "", 1), "oa schedules update acme " + scheduleID + " --agent NAME"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			clitest.Routes(t, routes(map[string]clitest.Reply{"GET /teams/{id}/schedules/{sid}": {Status: http.StatusOK, Body: tc.body}}))
+			out, err := clitest.Execute(t, commands, "schedules", "get", "acme", scheduleID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(out, tc.want) || strings.Contains(out, "none yet") == (name == "named") {
+				t.Errorf("no %q in:\n%s", tc.want, out)
+			}
+		})
+	}
+}
+
+// One whose maker cannot start it again says who can, or that nobody can, and
+// nobody else's does.
+func TestGetSaysWhatIsLeftWhenItsMakerCannotResumeIt(t *testing.T) {
+	const (
+		lost    = "left, or may no longer run it or post where it answers"
+		how     = "an admin takes it over: oa schedules take-over acme standup"
+		nobody  = "it answers them alone, so it cannot be taken over: oa schedules delete acme standup"
+		chooses = "chooses one"
+	)
+	unnamed := strings.Replace(schedule(scheduleID, "standup"), `"agent_id":"`+agentID+`","agent_name":"triage",`, "", 1)
+	for name, tc := range map[string]struct {
+		more string
+		want []string
+		not  []string
+	}{
+		"stuck":  {`"paused","maker_cannot_resume":true,"can_take_over":true`, []string{lost, how, chooses}, []string{nobody}},
+		"theirs": {`"paused","maker_cannot_resume":true`, []string{lost, nobody}, []string{how, chooses}},
+		"not":    {`"paused","paused_reason":"by_person"`, []string{chooses}, []string{lost, how, nobody}},
+	} {
+		clitest.Routes(t, routes(map[string]clitest.Reply{"GET /teams/{id}/schedules/{sid}": {
+			Status: http.StatusOK, Body: strings.Replace(unnamed, `"active"`, tc.more, 1),
+		}}))
+		out, err := clitest.Execute(t, commands, "schedules", "get", "acme", scheduleID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range tc.want {
+			if !strings.Contains(out, want) {
+				t.Errorf("%s: no %q in:\n%s", name, want, out)
+			}
+		}
+		for _, not := range tc.not {
+			if strings.Contains(out, not) {
+				t.Errorf("%s: %q in:\n%s", name, not, out)
+			}
+		}
+	}
+}
+
+// A list marks what still would run but has no agent to, and nothing that is
+// over.
+func TestAListSaysWhichNeedAnAgent(t *testing.T) {
+	named := `"agent_id":"` + agentID + `","agent_name":"triage",`
+	none := strings.Replace(schedule(scheduleID, "orphan"), named, "", 1)
+	clitest.Routes(t, routes(map[string]clitest.Reply{"GET /teams/{id}/schedules": {Status: http.StatusOK, Body: `{"items":[` +
+		schedule(scheduleID, "standup") + `,` + none + `,` + strings.NewReplacer("orphan", "over", `"active"`, `"done"`).Replace(none) + `]}`}}))
+	out, err := clitest.Execute(t, commands, "schedules", "list", "acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	marked := map[string]bool{}
+	for _, line := range strings.Split(out, "\n") {
+		for _, name := range []string{"standup", "orphan", "over"} {
+			if strings.HasPrefix(line, name) {
+				marked[name] = strings.Contains(line, "needs an agent")
+			}
+		}
+	}
+	if len(marked) != 3 || marked["standup"] || !marked["orphan"] || marked["over"] {
+		t.Errorf("marked %v, want the orphan alone:\n%s", marked, out)
 	}
 }
 

@@ -34,7 +34,7 @@ type Scheduling interface {
 // SchedulingRun is a run that may hold the tools.
 type SchedulingRun struct {
 	Team, User, Run, Session uuid.UUID
-	// Self is the agent talking, nil for the hub.
+	// Self is the agent talking, nil for the built-in orchestrator.
 	Self *uuid.UUID
 	// Agent finds an agent the run may hand work to, by name.
 	Agent func(ctx context.Context, name string) (uuid.UUID, error)
@@ -81,8 +81,7 @@ func (b *Builder) schedulingFor(ctx context.Context, run db.Run, a db.Agent, bui
 		ReadOutside: read.Load,
 		NoteRead:    func() { read.Store(true) },
 	}
-	// The hub's schedule runs the hub, whichever agent the team made it.
-	if a.ID != uuid.Nil && !run.Hub {
+	if a.ID != uuid.Nil {
 		r.Self = &a.ID
 	}
 	tools, why, err := b.scheduling.Tools(ctx, r)

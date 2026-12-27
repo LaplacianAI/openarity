@@ -6,12 +6,21 @@ import "github.com/LaplacianAI/openarity/apps/brain/internal/store"
 // relies on are kept by the service, not by these words; the words say them
 // so the model does not waste a turn being refused.
 
-const actionsSchema = `"action": {"type": "string", "enum": ["create", "list", "update", "pause", "resume", "delete", "run_now", "confirm"]},
+// actionsSchema is what both tools take. self is whether an agent is talking,
+// which runs what it makes unless it names another; the built-in orchestrator
+// is none.
+func actionsSchema(self bool) string {
+	agent := "The agent that runs it, by name: needed to create one, as you cannot run it yourself."
+	if self {
+		agent = "The agent that runs it, by name: you unless you name one you may hand work to."
+	}
+	return `"action": {"type": "string", "enum": ["create", "list", "update", "pause", "resume", "delete", "run_now", "confirm"]},
     "ref": {"type": "string", "description": "Which one, by its name or id, for every action but create and list; for confirm, the yes code the person sent works too."},
     "name": {"type": "string", "description": "A short name, unique among the person's own."},
     "objective": {"type": "string", "description": "What the run is to do, in the person's words: it is the run's whole instruction."},
-    "agent": {"type": "string", "description": "The agent that runs it, by name: you unless you name one you may hand work to."},
+    "agent": {"type": "string", "description": "` + agent + `"},
     "target": {"type": "string", "enum": ["here", "me"], "description": "Where it answers: here (the default), this conversation, where a group needs the person's channel:write; or me, the person's direct messages with the bot."}`
+}
 
 // answerRules stops the model searching for a tool that sends: a run's
 // answer is already the message. Shared by both tools, as confirmRules is.
@@ -31,10 +40,11 @@ const scheduleToolDescription = "Make, list and change the person's schedules: r
 	"A time is at (RFC 3339, or YYYY-MM-DD HH:MM in its zone), every (such as 30m, 1h, 1d or 1w) or cron (five fields, or @daily); " +
 	"timezone is an IANA zone, the team's unless the person says; say the zone when you tell them. A run a schedule starts cannot make another."
 
-const scheduleSchema = `{
+func scheduleSchema(self bool) string {
+	return `{
   "type": "object",
   "properties": {
-    ` + actionsSchema + `,
+    ` + actionsSchema(self) + `,
     "at": {"type": "string", "description": "Once, at this time."},
     "every": {"type": "string", "description": "Repeatedly, this often."},
     "cron": {"type": "string", "description": "On this cron rule."},
@@ -43,6 +53,7 @@ const scheduleSchema = `{
   "required": ["action"],
   "additionalProperties": false
 }`
+}
 
 const watchToolDescription = "Make, list and change the person's watchers: runs when a web page or a feed changes, or when a webhook is called. " +
 	answerRules + " " + confirmRules + " " +
@@ -50,10 +61,11 @@ const watchToolDescription = "Make, list and change the person's watchers: runs 
 	"run_now has a page or feed look now. A webhook watcher waits for the person to make its secret on the dashboard, as this tool's " +
 	"answer says: tell them so, and never ask for, accept or repeat a secret here. A run a watcher starts cannot make another."
 
-const watchSchema = `{
+func watchSchema(self bool) string {
+	return `{
   "type": "object",
   "properties": {
-    ` + actionsSchema + `,
+    ` + actionsSchema(self) + `,
     "source": {"type": "string", "enum": ["web_page", "feed", "webhook"]},
     "url": {"type": "string", "description": "The page or feed, for web_page and feed."},
     "selector": {"type": "string", "description": "A CSS selector, for a web_page: only what it matches is compared. Empty clears it."},
@@ -63,3 +75,4 @@ const watchSchema = `{
   "required": ["action"],
   "additionalProperties": false
 }`
+}

@@ -6,10 +6,11 @@
 import { skipToken, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { ArrowRight } from "lucide-react";
-import type { ReactNode } from "react";
+import { type ReactNode, type RefObject, useId } from "react";
 
 import { listAgents } from "@/api";
 import { type Picked, Picker } from "@/components/picker";
+import { Skeleton } from "@/components/ui/skeleton";
 import { PICK_PAGE } from "@/lib/team-settings/catalogue";
 
 /** The team's agents searched by name, a page at a time. */
@@ -30,16 +31,19 @@ export type AgentsKnown =
   | { state: "loading" }
   | { state: "error"; retry: () => void }
   | { state: "none" }
-  | { state: "some" };
+  /** `only` is the team's one agent, when it has no other. */
+  | { state: "some"; only: Picked | null };
 
 export function useAgentsKnown(teamId: string | null): AgentsKnown {
   const any = useQuery({
     queryKey: ["agents", teamId, "any"],
-    queryFn: teamId !== null ? () => listAgents(teamId, null, { limit: 1 }) : skipToken,
+    queryFn: teamId !== null ? () => listAgents(teamId, null, { limit: 2 }) : skipToken,
   });
   if (any.isError) return { state: "error", retry: () => void any.refetch() };
   if (any.data === undefined) return { state: "loading" };
-  return { state: any.data.items.length === 0 ? "none" : "some" };
+  const [first, second] = any.data.items;
+  if (!first) return { state: "none" };
+  return { state: "some", only: second ? null : { id: first.id, name: first.name } };
 }
 
 /** One agent of the team, searched for by name: the single-select picker. */
@@ -57,7 +61,14 @@ export function AgentPicker({
   value: Picked | null;
   onChange: (p: Picked | null) => void;
   /** The field's id, the id of what labels it, and whether it is quiet in a table row. */
-  field: { id: string; labelId: string; quiet?: boolean };
+  field: {
+    id: string;
+    labelId: string;
+    quiet?: boolean;
+    describedBy?: string;
+    wrong?: boolean;
+    ref?: RefObject<HTMLButtonElement | null>;
+  };
   /** Agents not offered, such as the one already chosen. */
   exclude?: string[];
   /** Agents listed but not choosable, each with why. */
@@ -107,6 +118,89 @@ export function agentsBlockedNotice(known: AgentsKnown, none: ReactNode): ReactN
   if (known.state === "none") return <NoAgentLink>{none}</NoAgentLink>;
   if (known.state === "error") return <AgentsUnread retry={known.retry} />;
   return null;
+}
+
+/**
+ * One agent, as a field of a form that needs one: its label, the search, and
+ * what it means, or what is wrong. While the team's agents are read, a
+ * placeholder the picker's size; with none, the way to make one; when they
+ * could not be read, the way to try again.
+ */
+export function AgentField({
+  teamId,
+  value,
+  onChange,
+  label,
+  hint,
+  none,
+  problem,
+  fieldRef,
+  exclude,
+  unavailable,
+  searchLabel,
+}: {
+  teamId: string;
+  value: Picked | null;
+  onChange: (p: Picked | null) => void;
+  label: string;
+  hint: string;
+  /** Said when the team has no agent, before the way to make one. */
+  none: string;
+  /** Why the form was not taken, said in the hint's place. */
+  problem?: string | null;
+  /** The field itself, for a form that moves the focus to it. */
+  fieldRef?: RefObject<HTMLButtonElement | null>;
+  exclude?: string[];
+  unavailable?: Record<string, string>;
+  searchLabel?: string;
+}) {
+  const id = useId();
+  const known = useAgentsKnown(teamId);
+  const blocked = agentsBlockedNotice(known, none);
+  let body: ReactNode;
+  if (blocked) {
+    body = (
+      <p className="rounded-md border border-dashed border-border-strong px-3 py-2 text-sm text-muted-foreground">
+        {blocked}
+      </p>
+    );
+  } else if (known.state === "loading") {
+    body = <Skeleton aria-hidden className="h-9 w-full" />;
+  } else {
+    body = (
+      <>
+        <AgentPicker
+          teamId={teamId}
+          value={value}
+          onChange={onChange}
+          exclude={exclude}
+          unavailable={unavailable}
+          label={searchLabel}
+          field={{
+            id,
+            labelId: `${id}-label`,
+            describedBy: `${id}-says`,
+            wrong: Boolean(problem),
+            ref: fieldRef,
+          }}
+        />
+        <p
+          id={`${id}-says`}
+          className={problem ? "text-xs text-destructive" : "text-xs text-muted-foreground"}
+        >
+          {problem ?? hint}
+        </p>
+      </>
+    );
+  }
+  return (
+    <div className="space-y-1.5">
+      <span id={`${id}-label`} className="block text-sm font-medium">
+        {label}
+      </span>
+      {body}
+    </div>
+  );
 }
 
 /** The brain could not say what agents the team has, and the way to ask again. */

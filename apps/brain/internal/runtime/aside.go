@@ -465,6 +465,12 @@ func workLine(w db.ListTreeEventsTailRow) (string, bool) {
 		line = w.AgentName + " showed the person a table, list, choice or form"
 	case "asked":
 		line = w.AgentName + " asked the person: " + p.Question
+	case kindDevice:
+		var asks devicePayload
+		if json.Unmarshal(w.Payload, &asks) != nil || asks.Do == "" {
+			return "", false // a look, whose call is a line already
+		}
+		line = w.AgentName + " did this on the person's computer: " + asks.Do
 	case "finished":
 		line = w.AgentName + " finished: " + p.Status
 	default:

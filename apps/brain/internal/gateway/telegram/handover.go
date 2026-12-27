@@ -74,7 +74,7 @@ func (provider) InChatRequest(creds gateway.Credentials, conversation string) (g
 
 // InChat reads getChatMember's answer. Telegram refuses a bot that asks of a
 // group it is not in: it was removed (403), or never was in it ("chat not
-// found").
+// found"). A token it no longer takes is a Refusal: it would say no again.
 func (provider) InChat(body []byte) (bool, error) {
 	var a struct {
 		OK          bool   `json:"ok"`
@@ -92,6 +92,8 @@ func (provider) InChat(body []byte) (bool, error) {
 	switch {
 	case !a.OK && (a.Code == http.StatusForbidden || strings.Contains(a.Description, "chat not found")):
 		return false, nil
+	case !a.OK && (a.Code == http.StatusUnauthorized || a.Code == http.StatusNotFound):
+		return false, &gateway.Refusal{Msg: "telegram no longer takes the bot's token; give the bot its new one"}
 	case !a.OK:
 		return false, fmt.Errorf("telegram would not say whether the bot is in the chat (%d)", a.Code)
 	}

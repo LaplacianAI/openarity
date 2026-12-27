@@ -15,7 +15,7 @@ import (
 )
 
 func webhookWatcher(name string) map[string]any {
-	return map[string]any{"name": name, "objective": "Tell me what was released.", "source": "webhook"}
+	return map[string]any{"name": name, "objective": "Tell me what was released.", "agent_id": quill, "source": "webhook"}
 }
 
 // A webhook watcher is made with its URL and its secret, shown once; a new

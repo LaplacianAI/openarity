@@ -107,7 +107,10 @@ func TestWordsAndUnclearStepsAreToldApart(t *testing.T) {
 			``, `I will open the mail now.`, `Pressing it`, `look at item 3`, `See you on Friday`, `pressure is high`, `say`, `say ""`, "```",
 			`Then look at the third one`, `Next I will press Send`, `First the news`, `**Done**`, `3 are left`, `<b>`, `1.`, `"press 3" is what I would do`,
 			`OK, I will open the mail`, `So that is done.`, `"Done."`, `Good news`,
-			`Great, open the settings and look around`, `Okay, open Settings first.`, `Yes, look around first`,
+			`Great, open the settings and look around`, `Great, open the settings and let's look around`, `Okay, open Settings first.`, `Yes, look around first`,
+			// It tells what comes, and the steps come after it.
+			`I'll reply, press Send and tell you`, `If it asks, press OK`, `Let me see, press on it does nothing`, `The mail is open now, press Reply comes next.`, `I will open the mail from Dana, press Reply and type the answer.`,
+			`Got it, open the settings and look around`, `Thanks, see you on Friday`, `Got it.`, `Dear Dana,`,
 		},
 		ErrUnclear: {
 			`press`, `press 0`, `press the button`, `press ""`, `press " "`, `press 640,380`, `press 99999999999999999999`, `press 3, 4`,
@@ -119,7 +122,10 @@ func TestWordsAndUnclearStepsAreToldApart(t *testing.T) {
 			`press 3  # do NOT, wait for them`, `press 4   # open it`, `type 3 "Yes"  # not yet`, `open Safari  # or not`, `look # at the list`, `look (again)`,
 			// To pass over a step and do the next is worse than to stop.
 			`Then press 3`, `Next, press 3`, `Step 2: press 3`, `<b>press</b> 3`, `> press 3`, `- [ ] press 3`, `**press 3** and **press 4**`, `**press 3`, `=> type 3 "x"`, `**type 3 "a ** b"`,
-			`Then press the Send button`, `Okay, press the Send button`, `Sure, press 'Send'`, `Yes, press it`, `Done. Right-click the file`, `Yes, press 3`, `Done. press 3`, `No, press 3`, `Perfect! Okay, press the "Send" button`,
+			`Then press the Send button`, `Then open the settings and look around`, `Next, scroll a bit`, `Okay, press the Send button`, `Sure, press 'Send'`, `Yes, press it`, `Done. Right-click the file`, `Yes, press 3`, `Done. press 3`, `No, press 3`, `Perfect! Okay, press the "Send" button`,
+			`Got it, press Send`, `Absolutely, click the Delete button`, `Of course! Now press 'Send'`, `On it - press the button`, `Sure thing: type "Yes"`, `Got it, "press 3"`, `I see. press 3`,
+			`Sure, open 'System Settings'`, `Sure, open ‘System Settings’`,
+			`OK press 3`, `Okay press 3`, `Sure press 3`, `Yes press 3`, `No press 3`,
 			`OK, press 3`, `So press 3`, `Sure! press "Send"`, `"press 3"`, `“press 3”.`, `Then "press 3"`,
 			// Quotes that are doubled, or one too many. Read as two texts, the second would clear the field.
 			`type 3 "He wrote ""yes"""`, `type 3 "Hello" ""`, `type 3 """yes"" he wrote"`, `type 3 “a”“b”`,

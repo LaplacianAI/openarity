@@ -124,6 +124,18 @@ export function DeleteTrigger({
   );
 }
 
+/**
+ * What stands in the place of starting one that has no agent, which the brain
+ * would only refuse: the way to choose one.
+ */
+export function ChooseAgent({ onClick }: { onClick: () => void }) {
+  return (
+    <Button size="sm" onClick={onClick}>
+      Choose an agent
+    </Button>
+  );
+}
+
 /** What an agent asked of one that runs, waiting for its maker's yes. */
 export function AskStrip({
   says,
@@ -159,12 +171,13 @@ export function AskStrip({
  * Take over needs schedule:manage alone. Its maker's actions are the page's
  * own, already gated on `rights.drive`, and render in this order:
  *
- *   first (Confirm, Generate secret) · Resume · whileActive (Run now, Look
+ *   first (Confirm, Generate secret, Choose an agent) · Resume · whileActive (Run now, Look
  *   now) · Pause · afterPause (New secret) · Take over · edit · Delete
  */
 export function TriggerActions({
   rights,
   status,
+  runnable,
   acts,
   deleting,
   first,
@@ -174,6 +187,8 @@ export function TriggerActions({
 }: {
   rights: TriggerRights;
   status: ScheduleStatus | WatcherStatus;
+  /** It has an agent to run it: Resume could only be refused without one. */
+  runnable: boolean;
   acts: TriggerActs;
   /** What the Delete dialog names, and what it says is kept. */
   deleting: { name: string; kept: string };
@@ -186,7 +201,7 @@ export function TriggerActions({
   return (
     <>
       {first}
-      {write && status === "paused" ? (
+      {write && runnable && status === "paused" ? (
         <Button size="sm" loading={acts.resume.pending} onClick={acts.resume.run}>
           Resume
         </Button>
@@ -249,5 +264,8 @@ export function RightsNote({
   } else if (rights.mine === false) {
     says = `Made by someone else: you may pause, resume or delete it. Only its maker may ${runs}, confirm, or change what it does.`;
   }
+  const needs = rights.takeOverNeeds;
+  if (needs.length > 0)
+    says = `${says ? `${says} ` : ""}Taking it over needs ${needs.join(" and ")}, as it would run as you.`;
   return says ? <p className="text-xs text-muted-foreground">{says}</p> : null;
 }

@@ -9,12 +9,19 @@ import { triggerKeys, WRITE_SCHEDULES } from "@/api/scheduled";
 import { useCurrentTeam } from "@/api/session";
 import type { CreateScheduleRequest } from "@/api/types";
 import { ReadOnlyNote } from "@/components/registry-bits";
+import { focusAgentField } from "@/components/schedule-fields";
 import { ScheduleForm } from "@/components/schedule-form";
 import { FormLoading, TriggerHeader } from "@/components/schedule-page";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui-bits";
 import { LeaveGuard, SaveBar } from "@/components/unsaved";
-import { emptyScheduleDraft, type ScheduleDraft, scheduleRequest } from "@/lib/schedule-draft";
+import {
+  emptyScheduleDraft,
+  NEEDS_AGENT,
+  type ScheduleDraft,
+  scheduleRequest,
+  stillWrong,
+} from "@/lib/schedule-draft";
 import { readerZone, timeBoth } from "@/lib/when";
 
 export const Route = createFileRoute("/ui/schedules/new")({
@@ -62,6 +69,7 @@ function ScheduleMaker({ teamId, zone }: { teamId: string; zone: string }) {
   const navigate = useNavigate();
   const empty = emptyScheduleDraft(zone);
   const [draft, setDraft] = useState<ScheduleDraft>(empty);
+  const agentField = useRef<HTMLButtonElement>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const unsaved = useRef(false);
   unsaved.current = draft.name !== "" || draft.objective !== "";
@@ -86,6 +94,7 @@ function ScheduleMaker({ teamId, zone }: { teamId: string; zone: string }) {
         const body = scheduleRequest(draft);
         if (typeof body === "string") {
           setProblem(body);
+          if (body === NEEDS_AGENT) focusAgentField(agentField);
           return;
         }
         setProblem(null);
@@ -96,8 +105,13 @@ function ScheduleMaker({ teamId, zone }: { teamId: string; zone: string }) {
         teamId={teamId}
         draft={draft}
         set={(patch) => setDraft((d) => ({ ...d, ...patch }))}
+        agentField={agentField}
+        noAgent={problem === NEEDS_AGENT}
       />
-      <SaveBar status="It starts as soon as it is made. Pause it any time." problem={problem}>
+      <SaveBar
+        status="It starts as soon as it is made. Pause it any time."
+        problem={stillWrong(problem, draft.agent)}
+      >
         <Button
           type="button"
           variant="ghost"

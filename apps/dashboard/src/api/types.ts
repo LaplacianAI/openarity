@@ -1921,12 +1921,7 @@ export type ScheduleTargetPick = {
 export type WaitingChange = { says: string; since: string };
 
 export type ScheduleStatus = "proposed" | "active" | "paused" | "done" | "deleted";
-export type PausedReason =
-  | "by_person"
-  | "failing"
-  | "maker_cannot_run"
-  | "maker_gone"
-  | "target_gone";
+export type PausedReason = "by_person" | "failing" | "maker_cannot_run" | "maker_gone" | "no_agent";
 
 /** GET /teams/{id}/schedules/{scheduleID} */
 export type Schedule = {
@@ -1935,8 +1930,9 @@ export type Schedule = {
   objective: string;
   when: ScheduleWhen;
   timezone: string;
+  /** The agent it runs, with its name; neither once that was deleted, or was never chosen. */
   agent_id?: string;
-  hub: boolean;
+  agent_name?: string;
   target: ScheduleTarget;
   /** The conversation its runs run in: the chat it answers in, or its own. */
   session_id: string;
@@ -1944,6 +1940,10 @@ export type Schedule = {
   earlier_session_id?: string;
   status: ScheduleStatus;
   paused_reason?: PausedReason;
+  /** Paused, and its maker left, or may no longer run it or post where it answers. Not said in a list. */
+  maker_cannot_resume?: boolean;
+  /** Then, that an admin may take it over: its answers do not go to its maker alone. */
+  can_take_over?: boolean;
   next_fire_at?: string;
   /** The next three times, or none once it will not fire again. */
   upcoming: string[];
@@ -1960,7 +1960,7 @@ export type CreateScheduleRequest = {
   objective: string;
   when: ScheduleWhen;
   timezone?: string;
-  agent_id?: string;
+  agent_id: string;
   target?: ScheduleTargetPick;
 };
 
@@ -1970,7 +1970,6 @@ export type UpdateScheduleRequest = {
   when?: ScheduleWhen;
   timezone?: string;
   agent_id?: string;
-  hub?: boolean;
   status?: "active" | "paused";
 };
 
@@ -2014,8 +2013,9 @@ export type Watcher = {
   selector?: string;
   every_seconds?: number;
   cooldown_seconds: number;
+  /** As a schedule's. */
   agent_id?: string;
-  hub: boolean;
+  agent_name?: string;
   target: ScheduleTarget;
   /** As a schedule's. */
   session_id: string;
@@ -2023,6 +2023,10 @@ export type Watcher = {
   earlier_session_id?: string;
   status: WatcherStatus;
   paused_reason?: PausedReason;
+  /** As a schedule's. */
+  maker_cannot_resume?: boolean;
+  /** As a schedule's. */
+  can_take_over?: boolean;
   next_check_at?: string;
   last_check_at?: string;
   last_run_at?: string;
@@ -2046,7 +2050,7 @@ export type CreateWatcherRequest = {
   every_seconds?: number;
   /** 0 to 604,800: none to 7 days; an hour when left out. */
   cooldown_seconds?: number;
-  agent_id?: string;
+  agent_id: string;
   target?: ScheduleTargetPick;
 };
 
@@ -2058,7 +2062,6 @@ export type UpdateWatcherRequest = {
   every_seconds?: number;
   cooldown_seconds?: number;
   agent_id?: string;
-  hub?: boolean;
   status?: "active" | "paused";
 };
 
@@ -2080,7 +2083,13 @@ export type SchedulePlace = {
   channel: { id: string; name: string; provider: string };
   at?: string;
   available: boolean;
-  reason?: "needs_channel_write" | "not_in_channel";
+  /** The last two are of the agent the places were listed for. */
+  reason?:
+    | "needs_channel_write"
+    | "not_in_channel"
+    | "agent_no_bot"
+    | "agent_not_in_chat"
+    | "agent_not_in_direct";
   target: ScheduleTargetPick;
 };
 
