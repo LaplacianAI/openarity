@@ -22,9 +22,10 @@ type Event struct {
 	stream.Envelope
 	// Agent is whose run it is; none for what no run did.
 	Agent string
-	// Part is that the run does a part for another agent. What it writes is for
-	// that one, and not for the person.
-	Part bool
+	// Whole is the run that it does a part of the work of, in the end, or itself where
+	// it does its own. What one writes that does a part is for the one that asked for
+	// it, and not for the person.
+	Whole string
 	// Own is that the server says it of this stream, and it is no part of the
 	// chat: it bears the number of what came before it.
 	Own bool
@@ -128,14 +129,14 @@ type cast map[string]run
 
 type run struct {
 	agent string
-	part  bool
+	of    string // the run it does a part for
 }
 
 // of is an event with whose it is, which it may be the one to say.
 func (c cast) of(env stream.Envelope) Event {
 	switch e := env.Event.(type) {
 	case stream.RunStarted:
-		c[env.RunID] = run{e.Agent, e.ParentRunID != ""}
+		c[env.RunID] = run{e.Agent, e.ParentRunID}
 	case stream.Custom:
 		switch e.Name {
 		case Delivered:
@@ -154,12 +155,19 @@ func (c cast) of(env stream.Envelope) Event {
 			}
 			_ = json.Unmarshal(e.Value, &at) // one that makes no sense names nobody
 			for _, r := range at.Runs {
-				c[r.RunID] = run{r.Agent, r.Parent != ""}
+				c[r.RunID] = run{r.Agent, r.Parent}
 			}
 		}
 	}
 	whose, out := c[env.RunID], Event{Envelope: env}
-	out.Agent, out.Part = whose.agent, whose.part
+	out.Agent, out.Whole = whose.agent, env.RunID
+	for range len(c) { // however they are said to be parts of each other
+		of := c[out.Whole].of
+		if of == "" {
+			break
+		}
+		out.Whole = of
+	}
 	if e, ok := env.Event.(stream.Custom); ok && env.RunID == "" {
 		out.Own = e.Name == Delivered || e.Name == decided || e.Name == atWork
 	}

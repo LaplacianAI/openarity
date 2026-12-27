@@ -35,7 +35,7 @@ const (
 	noAnswer  = "They did not answer, so that was not done."
 	asleep    = "This computer was asleep or offline, so your steps were not done."
 	cutOff    = "Your steps were interrupted on this computer, so not all of them were done."
-	halted    = "They stopped all that went on at this computer, and said nothing to you since."
+	halted    = "They stopped all that went on at this computer, so your steps were not done."
 )
 
 // What this computer writes in the chat, where it stands as said by its person. So
@@ -59,7 +59,8 @@ type job struct {
 	news    []func(context.Context) // what comes before the next of that, as it came
 	busy    bool                    // whether it is being done
 	halt    context.CancelFunc      // ends that
-	ended   bool                    // whether nothing more is done for it
+	ended   bool                    // whether nothing more is done for it, as they stopped it
+	skipped bool                    // whether something new was with its run by then, and it was not done
 	last    bool                    // whether its run is over, and this is the rest of it
 	looks   []string                // the looks its agent waits for, or did since this began
 	spoke   bool                    // whether something they said is in news
@@ -91,9 +92,7 @@ type ask struct {
 
 // give adds to what is to be done.
 func (j *job) give(a ask) {
-	if !j.ended {
-		j.asks = append(j.asks, a)
-	}
+	j.asks = append(j.asks, a)
 }
 
 // first is that something comes before all that is to be done from here on.
@@ -267,10 +266,23 @@ func (j *job) begins(w *words) {
 // carries is that what a run before this one did here, and what it did not, is for this
 // one to tell its agent, beside what it has to tell itself.
 func (j *job) carries(w *words) {
-	if w.failed != "" && !strings.Contains(j.failed, w.failed) {
+	if j.also(w.failed) {
 		j.done = append(slices.Clone(w.done), j.done...)
-		j.fails(strings.TrimSpace(j.failed + " " + w.failed))
 	}
+}
+
+// learns is that its agent has to hear first of words that got lost, where it goes by
+// something from before that.
+func (j *job) learns() { j.also(j.s.missed(j.run)) }
+
+// also is one more thing that its agent is to be told first, if there is any and it is
+// not among them.
+func (j *job) also(why string) bool {
+	if why == "" || strings.Contains(j.failed, why) {
+		return false
+	}
+	j.fails(strings.TrimSpace(j.failed + " " + why))
+	return true
 }
 
 // answered is that what they said answers what the run asked, and stops nothing:

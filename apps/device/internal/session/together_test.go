@@ -100,7 +100,8 @@ func TestStopEndsEverythingAtOnce(t *testing.T) {
 func TestStopIsForWordsOnTheirWayAsWell(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		s, b, mail, on := atWork(t, &person{}, func(r *run) {
+		sam := &person{}
+		s, b, mail, on := atWork(t, sam, func(r *run) {
 			r.does(answersPriya("Friday works.")...)
 			time.Sleep(5 * time.Second) // it hears of it late
 		})
@@ -114,8 +115,8 @@ func TestStopIsForWordsOnTheirWayAsWell(t *testing.T) {
 		wait()
 		unsent(t, mail)
 		equal(t, "asked to stop", b.stopped(), []string{"run1"})
-		if len(on.Did()) != 0 {
-			t.Errorf("did %q, want nothing", on.Did())
+		if len(on.Did()) != 0 || len(sam.untold) != 0 { // they know that they stopped it
+			t.Errorf("did %q, and they are told %q, want nothing", on.Did(), sam.untold)
 		}
 	})
 }

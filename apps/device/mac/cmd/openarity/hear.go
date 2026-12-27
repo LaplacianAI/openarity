@@ -133,14 +133,14 @@ func (s *screen) show(e agents.Event) {
 	s.last = max(s.last, e.Seq)
 	switch is := e.Event.(type) {
 	case stream.TextMessageChunk:
-		if !e.Part {
+		if e.Whole == e.RunID {
 			s.write(e.RunID, is.MessageID, e.Agent, is.Delta)
 		}
 	case stream.RunFinished:
 		// Nobody waits any more for what a run asked that is over, as one that
 		// was stopped.
 		s.asks = slices.DeleteFunc(s.asks, func(a request) bool { return a.run == e.RunID })
-		if !e.Part {
+		if e.Whole == e.RunID {
 			s.finished(e.RunID, e.Agent, is)
 		}
 	case stream.Said:

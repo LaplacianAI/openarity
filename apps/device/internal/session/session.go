@@ -75,8 +75,9 @@ type Session struct {
 	jobs  map[string]*job   // by the run each is of, until that is over
 	hands *job              // the one whose step is done now
 	finds bool              // whether a stream finds out where the chat is
-	stop  *stop             // that they stopped everything, and what goes on since. None is that all may
 	early map[string]early  // what was heard of runs that are not known here, while words are on their way: they may have them
+	order *order            // what came after what
+	why   string            // what an agent is told of the last words that got lost
 
 	wall func() time.Time // the clock on the wall, which goes on while a computer sleeps
 }
@@ -89,7 +90,7 @@ type Session struct {
 func New(brain Brain, id string, on act.Computer, who Person, judge act.Judge, mind Mind) *Session {
 	s := &Session{
 		brain: brain, id: id, on: on, who: who, judge: judge, mind: mind, last: stream.Start,
-		aloft: map[string]*words{}, jobs: map[string]*job{},
+		aloft: map[string]*words{}, jobs: map[string]*job{}, order: newOrder(),
 		wall: func() time.Time { return time.Now().Round(0) },
 	}
 	s.turn = sync.NewCond(&s.mu)
@@ -135,10 +136,9 @@ type words struct {
 	done   []string
 	failed string
 
-	before  []*words // what was on its way already as they said it
-	stopped bool     // the person stopped everything before it reached anyone
-	lost    bool     // it reached nobody
-	runs    []string // that it reached
+	number int      // of the time they were said in; of ours, that of what its run went by
+	lost   bool     // it reached nobody
+	runs   []string // that it reached
 }
 
 // Heard is something they said to their computer, and not as the answer to a
@@ -187,8 +187,8 @@ func (s *Session) lifts(w *words, j *job) bool {
 	if j != nil && j.ended {
 		return false
 	}
-	for _, b := range s.aloft {
-		w.before = append(w.before, b)
+	if w.number = s.order.now; w.ours {
+		w.number = s.order.by[j.run]
 	}
 	s.aloft[w.key] = w
 	return true
@@ -255,9 +255,15 @@ func (s *Session) worksIn(app act.App) bool {
 // computer next.
 func (s *Session) Decide(ctx context.Context, approval string, yes bool, reason string) error {
 	s.mu.Lock()
-	s.stop.decides(approval)
+	s.order.answered[approval] = s.order.now
 	s.mu.Unlock()
-	return s.follow(ctx, nil, func(after int64) agents.Heard { return s.brain.Decide(ctx, approval, after, yes, reason) })
+	err := s.follow(ctx, nil, func(after int64) agents.Heard { return s.brain.Decide(ctx, approval, after, yes, reason) })
+	if no := new(agents.RefusedError); errors.As(err, &no) { // so what comes of it is not by them
+		s.mu.Lock()
+		delete(s.order.answered, approval)
+		s.mu.Unlock()
+	}
+	return err
 }
 
 // Listen hears what comes with nothing said here, until ctx ends or the computer
@@ -284,10 +290,7 @@ func (s *Session) ends() (runs []string) {
 			runs = append(runs, run)
 		}
 	}
-	for _, w := range s.aloft {
-		w.stopped = true
-	}
-	s.stop = newStop()
+	s.order.stops()
 	s.turn.Broadcast()
 	return runs
 }
@@ -295,9 +298,15 @@ func (s *Session) ends() (runs []string) {
 // quits ends a job, and is whether its run still goes on elsewhere.
 func (s *Session) quits(j *job) bool {
 	if j.end(); j.last {
-		delete(s.jobs, j.run)
+		s.forgets(j.run)
 	}
 	return !j.last
+}
+
+// forgets is that nothing more comes of a run here.
+func (s *Session) forgets(run string) {
+	delete(s.jobs, run)
+	delete(s.order.by, run)
 }
 
 // follow hears what comes of w, nil where nothing was said, and waits until what
@@ -409,7 +418,9 @@ func (s *Session) takes(ctx context.Context, e agents.Event, w *words, did *doin
 	j := s.jobs[e.RunID]
 	switch is := e.Event.(type) {
 	case stream.RunStarted:
-		s.stop.begins(e.RunID, is.ParentRunID)
+		if is.ParentRunID == "" { // a part is given no computer
+			s.order.reaches(e.RunID, s.order.with)
+		}
 	case stream.ApprovalDecided: // which comes before anything its run does by that
 		s.decided(is, e)
 	case stream.Custom:
@@ -426,7 +437,11 @@ func (s *Session) takes(ctx context.Context, e agents.Event, w *words, did *doin
 				j = s.begin(e.RunID, e.Agent, from)
 				s.settles(ctx, did)
 			}
-			j.asked(a, e)
+			if j.ended {
+				s.refuses(ctx, j, a, did)
+			} else {
+				j.asked(a, e)
+			}
 			return false
 		}
 		if e.Own && is.Name == agents.Delivered && w != nil {
@@ -442,9 +457,13 @@ func (s *Session) takes(ctx context.Context, e agents.Event, w *words, did *doin
 		switch {
 		case j == nil:
 			s.hearsOf(e.RunID, early{over: true})
+			s.forgets(e.RunID)
 		case j.ended || is.Status != stream.StatusSucceeded:
+			if j.skipped && is.Status == stream.StatusSucceeded {
+				did.goes(func() error { s.who.NotDone(j.agent, halted); return nil })
+			}
 			j.end()
-			delete(s.jobs, e.RunID)
+			s.forgets(e.RunID)
 		default: // what it wrote last may still be under way
 			j.last = true
 			j.give(ask{do: j.over})
@@ -469,6 +488,7 @@ func (s *Session) hearsOf(run string, now early) {
 func (s *Session) begin(run, agent string, from words) *job {
 	j := &job{s: s, run: run, agent: agent, app: from.app}
 	j.begins(&from)
+	j.first(func(context.Context) { j.learns() })
 	s.jobs[run] = j
 	return j
 }
@@ -489,6 +509,27 @@ func (s *Session) stops(ctx context.Context, j *job, did *doing) {
 	})
 }
 
+// refuses is that a run asks for something though what it did here was stopped, as the
+// brain may not have heard of that. Nothing is done. Its agent is told so as it looks,
+// and goes on from there where something new is with it.
+func (s *Session) refuses(ctx context.Context, j *job, a agents.Asked, did *doing) {
+	held := s.order.holds(j.run)
+	if j.skipped = !held; a.Look == "" {
+		return
+	}
+	did.goes(func() error {
+		if s.brain.Answer(ctx, a.Look, agents.Answer{Run: j.run, Problem: halted}) != nil || held {
+			return nil // it is told with its next look
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.jobs[j.run] == j { // what it asks for next begins anew
+			delete(s.jobs, j.run)
+		}
+		return nil
+	})
+}
+
 // settles stops what asks for something here and may not since they stopped everything.
 // While something they say is on its way that is not known, and no step is done.
 func (s *Session) settles(ctx context.Context, did *doing) {
@@ -497,39 +538,35 @@ func (s *Session) settles(ctx context.Context, did *doing) {
 	}
 	s.early = nil
 	for run, j := range s.jobs {
-		if s.stop.holds(run) && !j.ended {
+		if !j.ended && s.order.holds(run) {
 			s.stops(ctx, j, did)
 			did.goes(func() error { s.who.NotDone(j.agent, halted); return nil })
 		}
 	}
 }
 
-// decided is that a request was answered, and its run goes on. Where they did that
-// here since a stop, it goes by something new. So does the one that a part asked for,
-// whichever that is.
+// decided is that a request was answered, and its run goes on, or the one that it does a
+// part for. Where they did that here, that one goes by it.
 func (s *Session) decided(is stream.ApprovalDecided, e agents.Event) {
-	switch {
-	case s.stop == nil, !s.stop.decided[is.ApprovalID], is.Decision != "approved" && is.Decision != "denied":
-	case e.Part:
-		s.stop = nil
-	default:
-		s.stop.reaches(e.RunID)
+	if is.Decision == "approved" || is.Decision == "denied" {
+		s.order.reaches(e.Whole, s.order.answered[is.ApprovalID])
 	}
+	delete(s.order.answered, is.ApprovalID)
 }
 
 // reached is that something said is with those it is for. An agent at work here
 // goes by it before anything else is done.
 func (s *Session) reached(ctx context.Context, w *words, to agents.Reach, did *doing) {
 	delete(s.aloft, w.key)
+	stopped := w.number < s.order.stop // everything, before it reached anyone
 	mine, whose, unclear := map[string]agents.Taken{}, map[string]bool{}, false
 	for _, t := range to.To {
 		if whose[t.Agent] = t.RunID != ""; t.RunID == "" {
 			unclear = unclear || t.Unanswered == ""
 			continue
 		}
-		if w.runs = append(w.runs, t.RunID); !w.stopped {
-			s.stop.reaches(t.RunID)
-		}
+		w.runs = append(w.runs, t.RunID)
+		s.order.reaches(t.RunID, w.number)
 		if s.early[t.RunID].over { // before it was known that it has them
 			continue
 		}
@@ -543,16 +580,15 @@ func (s *Session) reached(ctx context.Context, w *words, to agents.Reach, did *d
 		default: // or its first step came before this, on another stream
 			mine[t.RunID] = t
 		}
-		if j.bot = t.BotID; w.stopped {
+		if j.bot = t.BotID; stopped {
 			s.stops(ctx, j, did)
 		}
 	}
-	switch {
-	case w.stopped, w.ours, s.stop == nil:
-	case unclear: // and any may be the one it is with
-		s.stop = nil
-	case len(w.runs) > 0:
-		s.stop.anew = true
+	if !w.ours && (unclear || len(w.runs) > 0) {
+		s.order.with = max(s.order.with, w.number)
+	}
+	if !w.ours && unclear {
+		s.order.any = max(s.order.any, w.number)
 	}
 	// Nobody takes a notice where its agent has no model, say, or no budget left.
 	w.lost = w.ours && !unclear && len(w.runs) == 0
@@ -582,8 +618,8 @@ func (s *Session) reached(ctx context.Context, w *words, to agents.Reach, did *d
 }
 
 // lost is that what was said reached nobody, if it did not. Whoever is at work here
-// stops for it all the same, as it may have been a no, and so does whoever gets what
-// they said before that.
+// stops for it all the same, as it may have been a no, and so does whoever comes later
+// and goes by something from before this was known.
 func (s *Session) lost(ctx context.Context, w *words, did *doing) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -592,15 +628,12 @@ func (s *Session) lost(ctx context.Context, w *words, did *doing) {
 	}
 	delete(s.aloft, w.key)
 	s.settles(ctx, did)
-	if w.lost = true; w.ours {
+	if w.lost = true; w.ours || w.number < s.order.stop { // or they gave it up themselves
 		return
 	}
 	why := "They said " + screen.Quote(w.theirs, lineMost/2) + " meanwhile, which did not reach you."
-	for _, b := range w.before {
-		if s.aloft[b.key] != nil {
-			b.failed = strings.TrimSpace(b.failed + " " + why)
-		}
-	}
+	s.why = why
+	s.order.loses()
 	for _, j := range s.jobs {
 		j.interrupt(func(context.Context) { j.fails(why) })
 	}
@@ -661,6 +694,16 @@ func (s *Session) asks(j *job, retract context.CancelCauseFunc) {
 	}
 }
 
+// missed is what a run has yet to be told of the last words that got lost, or nothing.
+func (s *Session) missed(run string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.order.misses(run) {
+		return ""
+	}
+	return s.why
+}
+
 func (s *Session) botOf(j *job) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -693,7 +736,7 @@ func (s *Session) next(ctx context.Context, j *job) (func(context.Context), bool
 		switch {
 		case len(j.asks) == 0:
 			if j.last { // and over with this
-				delete(s.jobs, j.run)
+				s.forgets(j.run)
 			}
 			j.looks, j.busy = nil, false
 			s.turn.Broadcast()
