@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -661,5 +663,39 @@ func TestAChoiceThatCannotBeKeptIsSaid(t *testing.T) {
 	now := a.until("they are told", says("That holds only until this app ends: "))
 	if len(now.Apps) != 1 || !now.Apps[0].May {
 		t.Errorf("the apps are %+v", now.Apps)
+	}
+}
+
+// They may end it at any moment, also while the server is asked something. What is seen
+// first then is chance, so it is tried often.
+//
+//nolint:paralleltest // the key store is the process's
+func TestEndingItIsNoError(t *testing.T) {
+	keyring.MockInit()
+	asked := make(chan string)
+	s := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		asked <- r.Method
+		<-r.Context().Done()
+	}))
+	defer s.Close()
+	if err := keys.Save(keys.Link{Server: s.URL, Team: "Acme", Device: "Dana’s MacBook Air", Key: "oad_key"}); err != nil {
+		t.Fatal(err)
+	}
+	for range 40 {
+		ctx, quit := context.WithCancel(t.Context())
+		over := make(chan error, 1)
+		a := New(Options{System: &dana{}, Hands: desk(), Show: func(Shows) {}})
+		go func() { over <- a.Run(ctx) }()
+		<-asked
+		go a.Do(ctx, Does{Do: DoUnlink})
+		for m := range asked {
+			if m == http.MethodDelete {
+				break
+			}
+		}
+		quit()
+		if err := <-over; err != nil {
+			t.Fatalf("it ends with %v", err)
+		}
 	}
 }

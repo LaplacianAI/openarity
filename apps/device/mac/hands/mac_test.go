@@ -281,17 +281,17 @@ func TestOnlyWebAddressesAreOpened(t *testing.T) {
 func TestAllInstalledAppsAreFound(t *testing.T) {
 	apps, more := t.TempDir(), t.TempDir()
 	for _, p := range []string{
-		filepath.Join(apps, "Blender.app"), filepath.Join(apps, "Adobe Photoshop 2026", "Adobe Photoshop 2026.app"), filepath.Join(apps, "Notes.txt"),
-		filepath.Join(more, "Mail.app"), filepath.Join(more, "Unity", "Hub", "Editor", "6000.1", "Unity.app"), filepath.Join(more, "Blender.app"),
+		filepath.Join(apps, "Blender.app"), filepath.Join(apps, "Adobe Photoshop 2026", "Adobe Photoshop 2026.app"), filepath.Join(apps, "Notes.txt"), filepath.Join(apps, "Unity Hub.app"),
+		filepath.Join(more, "Mail.app"), filepath.Join(more, "Unity", "Hub", "Editor", "6000.1", "Unity.app"), filepath.Join(more, "Blender.app"), filepath.Join(more, "Photoshop.app"),
 	} {
 		if err := os.MkdirAll(p, 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
-	defer hands.Places([]string{apps, filepath.Join(more, "Mail.app")}, []string{filepath.Join(more, "Unity", "Hub", "Editor", "6000.1", "Unity.app"), filepath.Join(more, "Blender.app")})()
+	defer hands.Places([]string{apps, filepath.Join(more, "Mail.app")}, []string{filepath.Join(more, "Unity", "Hub", "Editor", "6000.1", "Unity.app"), filepath.Join(more, "Blender.app"), filepath.Join(more, "Photoshop.app")})()
 	h := hands.New()
-	if got, err := h.Apps(t.Context()); err != nil || !slices.Equal(got, []string{"Blender", "Adobe Photoshop 2026", "Mail", "Unity"}) {
-		t.Errorf("%q (%v)", got, err)
+	if got, err := h.Apps(t.Context()); err != nil || !slices.Equal(got, []string{"Blender", "Unity Hub", "Adobe Photoshop 2026", "Mail", "Unity"}) {
+		t.Errorf("%q (%v)", got, err) // the Photoshop that lies somewhere is not the one they mean
 	}
 	if _, err := h.Launch(t.Context(), "Nothing of that name"); err == nil {
 		t.Error("an app that is not there was opened")
@@ -355,7 +355,9 @@ func TestWhatKindOfAppItIs(t *testing.T) {
 // What lies below the end of the window is not there for a person either.
 func TestWhatLiesOutsideTheWindowIsLeftOut(t *testing.T) {
 	p := program(func() []screen.Item {
-		var out []screen.Item
+		hidden := thing(0, screen.Button, "Send all", "")
+		hidden.Hint = "bare, hidden"
+		out := []screen.Item{hidden}
 		for i := range 60 {
 			out = append(out, thing(0, screen.Checkbox, fmt.Sprint("box ", i), ""))
 		}
@@ -425,6 +427,9 @@ func TestATextIsWrittenOnlyWhereItIsMeant(t *testing.T) {
 			t.Errorf("what it held was written %d times", wrote)
 		}
 	})
+	if err := on.Write(t.Context(), p.App, box("To:"), len("Priya"), " Kim"); err == nil { // a name is one thing there
+		t.Error("it is said to be written in the middle of a name")
+	}
 	if err := on.Write(t.Context(), p.App, box("To:"), len("Priya Nair, dana@x.io"), " sam@x.io"); err != nil {
 		t.Error(err)
 	}

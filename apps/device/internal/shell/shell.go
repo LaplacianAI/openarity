@@ -116,7 +116,7 @@ func (s *Shell) Run(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		if err := s.talks(ctx, l); err != nil {
+		if err := s.talks(ctx, l); err != nil && ctx.Err() == nil { // they end it, which is no error
 			return err
 		}
 	}

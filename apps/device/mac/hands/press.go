@@ -54,9 +54,9 @@ func still(was screen.Item) (now screen.Item, ok bool) {
 		row = int(all[row].parent)
 	}
 	for i, looked := row+1, 0; row >= 0 && i < len(all) && int(all[i].parent) >= row && looked < rowMost; i++ {
-		if says := item(all[i]); says.Kind == screen.Text {
+		if says := screen.New([]screen.Item{item(all[i])})[0].NamesRow(); says != "" {
 			now, ok := again(screen.Item{Ref: hold{h.in, i}})
-			if looked++; !ok || !words.Same(says.Value, now.Value) {
+			if looked++; !ok || !words.Same(says, now.NamesRow()) {
 				return now, false
 			}
 		}
@@ -65,8 +65,8 @@ func still(was screen.Item) (now screen.Item, ok bool) {
 	return now, true
 }
 
-// rowMost is how many texts of a row are looked at. The first ones say whose it is.
-const rowMost = 12
+// rowMost is how much of what a row goes by is looked at. The first ones say whose it is.
+const rowMost = 16
 
 func holding(boxes []screen.Item) bool {
 	for _, was := range boxes {

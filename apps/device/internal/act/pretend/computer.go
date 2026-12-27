@@ -283,7 +283,12 @@ func (c *Computer) Apps(ctx context.Context) ([]string, error) {
 }
 
 func (c *Computer) Launch(ctx context.Context, name string) (app act.App, err error) {
-	err = c.toFront(ctx, "launch "+name, func(p *Program) bool { return p.Name == name }, func(p *Program) { app = p.App })
+	err = c.toFront(ctx, "launch "+name, func(p *Program) bool {
+		if p.Name == name {
+			app = p.App // it is known at once, and may be in front only later
+		}
+		return p.Name == name
+	}, func(*Program) {})
 	return app, err
 }
 
