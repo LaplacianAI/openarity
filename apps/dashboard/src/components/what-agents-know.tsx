@@ -3,15 +3,16 @@
  * the chat it is used in, changed, forgotten and added to in place. Of
  * themselves anyone may see and forget it, and nothing else.
  */
-import { type UseInfiniteQueryResult, useInfiniteQuery } from "@tanstack/react-query";
+import { useInfiniteQuery } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
-import { type RefObject, useState } from "react";
+import { type Dispatch, type RefObject, type SetStateAction, useEffect, useState } from "react";
+import { toast } from "sonner";
 
 import { listKnown, listKnownOfMe } from "@/api";
 import { knownKey } from "@/api/channels";
 import { nextCursorOf } from "@/api/client";
 import type { KnownLine } from "@/api/types";
-import { Line } from "@/components/known-line";
+import { LINE_GONE, Line } from "@/components/known-line";
 import { AddLine } from "@/components/known-writing";
 import { Settled } from "@/components/query-state";
 import { EmptyState } from "@/components/states";
@@ -30,10 +31,10 @@ import { count } from "@/lib/runs";
 /** Whom the sheet is about: someone, by one of their entries in the team's chats, or the reader. */
 export type Whom = { personId: string; name: string } | "me";
 
-/** What the reader is doing in the sheet, one thing at a time. */
+/** What the reader is doing in the sheet, one thing at a time; a line by the id it was first read with. */
 type Doing = { what: "add" } | { what: "edit" | "forget"; line: string } | null;
 
-/** A line forgotten in the sheet, and whether it was brought back since. */
+/** A line forgotten in the sheet, and whether it was brought back in it since. */
 type Kept = { line: KnownLine; back: boolean };
 
 export function WhatAgentsKnow({
@@ -105,18 +106,9 @@ function Known({
   whom: Whom;
   canWrite: boolean;
   doing: Doing;
-  onDoing: (d: Doing) => void;
+  onDoing: Dispatch<SetStateAction<Doing>>;
 }) {
   const mine = whom === "me";
-  const lines = useInfiniteQuery({
-    queryKey: [...knownKey(teamId), mine ? "me" : whom.personId],
-    queryFn: ({ pageParam }) =>
-      mine ? listKnownOfMe(teamId, pageParam) : listKnown(teamId, whom.personId, pageParam),
-    initialPageParam: null as string | null,
-    getNextPageParam: nextCursorOf,
-    // Opened again, it is read again: a line forgotten here is not shown first.
-    gcTime: 0,
-  });
   const name = mine ? "you" : whom.name;
   const mayAdd = !mine && canWrite;
   // Back from adding, focus goes to what opened it.
@@ -133,9 +125,7 @@ function Known({
       </SheetHeader>
       <Lines
         teamId={teamId}
-        lines={lines}
-        mine={mine}
-        name={name}
+        whom={whom}
         canWrite={mine || canWrite}
         doing={doing}
         onDoing={onDoing}
@@ -145,7 +135,7 @@ function Known({
           teamId={teamId}
           personId={whom.personId}
           name={whom.name}
-          onDone={() => onDoing(null)}
+          onDone={() => onDoing((was) => (was === doing ? null : was))}
         />
       ) : null}
       {mayAdd && doing?.what !== "add" ? (
@@ -154,7 +144,7 @@ function Known({
             type="button"
             variant="outline"
             className="max-sm:h-11"
-            autoFocus={added}
+            autoFocus={added && !doing}
             onClick={() => onDoing({ what: "add" })}
           >
             <Plus aria-hidden />
@@ -168,29 +158,59 @@ function Known({
 
 function Lines({
   teamId,
-  lines,
-  mine,
-  name,
+  whom,
   canWrite,
   doing,
   onDoing,
 }: {
   teamId: string;
-  lines: UseInfiniteQueryResult<{ pages: { items: KnownLine[]; next_cursor?: string }[] }>;
-  mine: boolean;
-  name: string;
+  whom: Whom;
   canWrite: boolean;
   doing: Doing;
-  onDoing: (d: Doing) => void;
+  onDoing: Dispatch<SetStateAction<Doing>>;
 }) {
+  const mine = whom === "me";
+  const name = mine ? "you" : whom.name;
+  const lines = useInfiniteQuery({
+    queryKey: [...knownKey(teamId), mine ? "me" : whom.personId],
+    queryFn: ({ pageParam }) =>
+      mine ? listKnownOfMe(teamId, pageParam) : listKnown(teamId, whom.personId, pageParam),
+    initialPageParam: null as string | null,
+    getNextPageParam: nextCursorOf,
+    // Opened again, it is read again: a line forgotten here is not shown first.
+    gcTime: 0,
+  });
   // Lines forgotten here stay where they were, each with its way back, though
-  // another change has the list read again without them.
-  // One brought back stays too, until the list has it again.
+  // another change has the list read again without them. Forgetting one takes
+  // it off the list, so one the list has again was brought back, here or by
+  // someone else, and is a line like any other.
   const [kept, setKept] = useState<Kept[]>([]);
+  const [said, setSaid] = useState("");
   const listed = new Set(lines.data?.pages.flatMap((p) => p.items.map((l) => l.id)));
-  if (kept.some((k) => k.back && listed.has(k.line.id))) {
-    setKept(kept.filter((k) => !k.back || !listed.has(k.line.id)));
+  const again = kept.filter((k) => listed.has(k.line.id));
+  if (again.length > 0) {
+    setKept(kept.filter((k) => !again.includes(k)));
+    // Pressing Undo is told by the line itself; this one changed unasked.
+    const others = again.filter((k) => !k.back).map((k) => k.line.text);
+    if (others.length > 0) setSaid(`Brought back since: ${others.join("; ")}`);
   }
+  // Saving a line puts a new one in its place. It goes by the id it was first
+  // read with, so what is begun on it before the list is read again stays.
+  const [first, setFirst] = useState<Record<string, string>>({});
+  const idOf = (line: KnownLine) => first[line.id] ?? line.id;
+  const at = doing && "line" in doing ? doing.line : null;
+  const gone =
+    at !== null &&
+    lines.data !== undefined &&
+    !withKept(
+      lines.data.pages.flatMap((p) => p.items),
+      kept,
+    ).some((l) => idOf(l) === at);
+  useEffect(() => {
+    if (!gone) return;
+    onDoing(null);
+    toast.info(LINE_GONE);
+  }, [gone, onDoing]);
   return (
     <Settled
       query={lines}
@@ -203,7 +223,8 @@ function Lines({
           data.pages.flatMap((p) => p.items),
           kept,
         );
-        if (all.length === 0) {
+        // With more to load, the way to it stays though those read are all forgotten.
+        if (all.length === 0 && !lines.hasNextPage) {
           return doing?.what === "add" ? null : (
             <EmptyState
               title="Nothing yet"
@@ -217,9 +238,12 @@ function Lines({
         }
         return (
           <div>
+            <p role="status" className="sr-only">
+              {said}
+            </p>
             <ul aria-label={`What agents know about ${name}`} className="divide-y divide-rule">
               {all.map((line) => (
-                <li key={line.id} className="py-3 first:pt-0">
+                <li key={idOf(line)} className="py-3 first:pt-0">
                   <Line
                     teamId={teamId}
                     line={line}
@@ -232,8 +256,20 @@ function Lines({
                         { line, back: !is },
                       ])
                     }
-                    doing={doing && "line" in doing && doing.line === line.id ? doing.what : null}
-                    onDoing={(what) => onDoing(what ? { what, line: line.id } : null)}
+                    doing={at === idOf(line) && doing ? doing.what : null}
+                    elsewhere={doing !== null && at !== idOf(line)}
+                    onDoing={(what) => onDoing(what ? { what, line: idOf(line) } : null)}
+                    // Only what was saved, or was of this line: another may be
+                    // being written by the time the brain answers.
+                    onSaved={(as) => {
+                      setFirst((was) => ({ ...was, [as]: idOf(line) }));
+                      onDoing((was) => (was === doing ? null : was));
+                    }}
+                    onGone={() =>
+                      onDoing((was) =>
+                        was && "line" in was && was.line === idOf(line) ? null : was,
+                      )
+                    }
                   />
                 </li>
               ))}
@@ -253,9 +289,11 @@ function Lines({
   );
 }
 
-/** The lines read, newest first as they are, with those kept that a later read left out. */
+/** The lines read, newest first as the brain orders them, with those kept that a later read left out. */
 function withKept(read: KnownLine[], kept: Kept[]): KnownLine[] {
   const out = kept.map((k) => k.line).filter((k) => !read.some((l) => l.id === k.id));
   if (out.length === 0) return read;
-  return [...read, ...out].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+  return [...read, ...out].sort(
+    (a, b) => Date.parse(b.created_at) - Date.parse(a.created_at) || (a.id < b.id ? 1 : -1),
+  );
 }
