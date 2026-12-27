@@ -2182,13 +2182,29 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   (`runtime/capped.go`), within its call's five minutes, and gives it back
   when it is read to its end or closed; the files it decoded live on while
   the keeper stores them, so a worker holds a little more than one large
-  answer. An event stream is capped per event, so a standing one is not cut
-  off for what it adds up to; an error is capped whole whatever type it says
-  it is, as the client reads it in one piece. An event ends where the client
-  ends one, at `\n` and never a lone `\r`. The notifications a client has
-  decoded wait in its queue without limit. A whole-stream cap stopped only a
-  server that does not number its events: it is given up on after a few
-  streams, where one that does is asked again each time, counted from zero.
+  answer. An event stream is judged per event for both, so a standing one is
+  not cut off for what it adds up to, and a call that reports its progress
+  does not keep every other server's large answer waiting until it ends. An
+  error is capped whole whatever type it says it is, as the client reads it in
+  one piece. An event ends where the client ends one, at `\n` and never a lone
+  `\r`.
+- **What an MCP server sends unasked is dropped or counted as it is read**
+  (`mcp.Quiet`, in the agent SDK's `tools/mcp`). The MCP SDK queues every
+  notification and starts a reply to every request with no limit on either.
+  Nothing here listens for notifications, so none gets as far as the queue; its
+  event's id does, as a stream cut off is asked for again from the last one. A
+  server's own requests are let in until 100 are open, each until the server
+  is done taking its reply. The client then reads no further until one is
+  taken, so a server that asks fast is slowed down and not cut off; when none
+  is taken for 5 seconds, or one is past 64 KiB, the connection is failed for
+  good: that run's calls to the server say why, and the next run connects
+  again. A reply is given up on after 10 seconds, or as the session closes:
+  the MCP SDK closes one only when every reply is taken, so a single one held
+  up would hold up the end of a run. Showing a tool's progress means letting
+  that notification through here. *Turned down:* closing the standing stream (a call's own
+  answer can carry as much, and a server that checks we are there may drop
+  us); a budget of bytes that reads wait for (an answer waits behind
+  notifications, and small requests never spend it).
 - **What Postgres cannot include in a transaction gets a tombstone, not a
   best-effort call.** A cascade does not reach a bucket or a secret store, and
   the two writes can never both be atomic. What is atomic is recording the

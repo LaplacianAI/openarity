@@ -54,7 +54,9 @@ type Session struct {
 	name    string
 	server  Server
 	session *sdk.ClientSession
-	tools   []agent.Tool
+	// door is what the server's messages come in by, nil for a Command.
+	door  *door
+	tools []agent.Tool
 }
 
 func Connect(ctx context.Context, s Server) (*Session, error) {
@@ -65,7 +67,7 @@ func Connect(ctx context.Context, s Server) (*Session, error) {
 		return nil, fmt.Errorf("server %q needs exactly one of Command or URL", s.Name)
 	}
 
-	transport := transportFor(s)
+	transport, door := transportFor(s)
 	var opts *sdk.ClientOptions
 	if len(s.Extensions) > 0 {
 		// Capabilities of our own replace the SDK's default, roots that say
@@ -87,13 +89,12 @@ func Connect(ctx context.Context, s Server) (*Session, error) {
 		return nil, fmt.Errorf("connecting to %s: %w", s.Name, err)
 	}
 
-	tools, err := list(ctx, s, live)
-	if err != nil {
+	out := &Session{name: s.Name, server: s, session: live, door: door}
+	if out.tools, err = out.list(ctx); err != nil {
 		_ = live.Close()
 		return nil, err
 	}
-
-	return &Session{name: s.Name, server: s, session: live, tools: tools}, nil
+	return out, nil
 }
 
 // deepCopy is settings as JSON reads them back: nothing in it shared with
@@ -115,9 +116,12 @@ func deepCopy(settings map[string]any) (map[string]any, error) {
 	return out, err
 }
 
-func transportFor(s Server) sdk.Transport {
+// transportFor is how s is reached. Its messages come in by a door when it is
+// reached by URL, as Connect sets no notification handler: see Quiet.
+func transportFor(s Server) (sdk.Transport, *door) {
 	if s.URL != "" {
-		return &sdk.StreamableClientTransport{Endpoint: s.URL, HTTPClient: s.HTTPClient}
+		client, door := quieted(s.HTTPClient)
+		return &sdk.StreamableClientTransport{Endpoint: s.URL, HTTPClient: client}, door
 	}
 
 	cmd := exec.Command(s.Command[0], s.Command[1:]...) //nolint:gosec,noctx
@@ -125,10 +129,10 @@ func transportFor(s Server) sdk.Transport {
 	if cmd.Env == nil {
 		cmd.Env = []string{}
 	}
-	return &sdk.CommandTransport{Command: cmd}
+	return &sdk.CommandTransport{Command: cmd}, nil
 }
 
-func list(ctx context.Context, s Server, live *sdk.ClientSession) ([]agent.Tool, error) {
+func (s *Session) list(ctx context.Context) ([]agent.Tool, error) {
 	var (
 		out    []agent.Tool
 		cursor string
@@ -136,18 +140,18 @@ func list(ctx context.Context, s Server, live *sdk.ClientSession) ([]agent.Tool,
 	)
 
 	for {
-		page, err := live.ListTools(ctx, &sdk.ListToolsParams{Cursor: cursor})
+		page, err := s.session.ListTools(ctx, &sdk.ListToolsParams{Cursor: cursor})
 		if err != nil {
-			return nil, fmt.Errorf("listing the tools on %s: %w", s.Name, err)
+			return nil, fmt.Errorf("listing the tools on %s: %w", s.name, s.cutOff(err))
 		}
 
 		for _, t := range page.Tools {
-			tool, err := convert(s, live, t)
+			tool, err := s.convert(t)
 			if err != nil {
 				return nil, err
 			}
 			if seen[tool.Name] {
-				return nil, fmt.Errorf("server %s offers %q twice", s.Name, tool.Name)
+				return nil, fmt.Errorf("server %s offers %q twice", s.name, tool.Name)
 			}
 			seen[tool.Name] = true
 			out = append(out, tool)
@@ -162,11 +166,11 @@ func list(ctx context.Context, s Server, live *sdk.ClientSession) ([]agent.Tool,
 
 var wellFormed = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
 
-func convert(s Server, live *sdk.ClientSession, t *sdk.Tool) (agent.Tool, error) {
-	name := s.toolName(t.Name)
+func (s *Session) convert(t *sdk.Tool) (agent.Tool, error) {
+	name := s.server.toolName(t.Name)
 	if !wellFormed.MatchString(name) {
 		return agent.Tool{}, fmt.Errorf(
-			"server %s offers %q, which is not a usable tool name once prefixed (%q)", s.Name, t.Name, name)
+			"server %s offers %q, which is not a usable tool name once prefixed (%q)", s.name, t.Name, name)
 	}
 
 	remote := t.Name
@@ -175,7 +179,7 @@ func convert(s Server, live *sdk.ClientSession, t *sdk.Tool) (agent.Tool, error)
 		Description: t.Description,
 		Schema:      schemaOf(t),
 		Result: func(ctx context.Context, args json.RawMessage) (agent.ToolResult, error) {
-			return call(ctx, live, s.Keep, name, remote, args)
+			return s.call(ctx, name, remote, args)
 		},
 	}, nil
 }
@@ -190,12 +194,12 @@ func schemaOf(t *sdk.Tool) json.RawMessage {
 
 // call calls remoteName, the server's own name for the tool, for a run that
 // knows it as runName.
-func call(ctx context.Context, live *sdk.ClientSession, keep Keeper, runName, remoteName string, args json.RawMessage) (agent.ToolResult, error) {
-	res, err := invoke(ctx, live, remoteName, args)
+func (s *Session) call(ctx context.Context, runName, remoteName string, args json.RawMessage) (agent.ToolResult, error) {
+	res, err := s.invoke(ctx, remoteName, args)
 	if err != nil {
 		return agent.ToolResult{}, err
 	}
-	return readAnswer(ctx, keep, runName, res)
+	return readAnswer(ctx, s.server.Keep, runName, res)
 }
 
 // MaxRawBytes is the most of a server's answer, as JSON, CallTool hands
@@ -237,7 +241,7 @@ type CallResult struct {
 // Keep is handed the call's files as for a run's call, under the run's name
 // for the tool, with whatever ctx this caller passes, which may hold no run.
 func (s *Session) CallTool(ctx context.Context, name string, args json.RawMessage) (CallResult, error) {
-	res, err := invoke(ctx, s.session, name, args)
+	res, err := s.invoke(ctx, name, args)
 	if err != nil {
 		return CallResult{}, err
 	}
@@ -252,17 +256,26 @@ func (s *Session) CallTool(ctx context.Context, name string, args json.RawMessag
 	return CallResult{Result: out, Raw: raw}, err
 }
 
+// cutOff is err, or that the server was cut off and why when it was (see
+// Quiet): what the SDK says of a call on a connection that failed is not why.
+func (s *Session) cutOff(err error) error {
+	if s.door == nil || s.door.why() == "" {
+		return err
+	}
+	return fmt.Errorf("the MCP server %q was cut off: %s; none of its tools will work again on this connection", s.name, s.door.why())
+}
+
 // invoke calls the server's tool name with args, a JSON object or nothing.
-func invoke(ctx context.Context, live *sdk.ClientSession, name string, args json.RawMessage) (*sdk.CallToolResult, error) {
+func (s *Session) invoke(ctx context.Context, name string, args json.RawMessage) (*sdk.CallToolResult, error) {
 	arguments := map[string]any{}
 	if len(args) > 0 {
 		if err := json.Unmarshal(args, &arguments); err != nil {
 			return nil, fmt.Errorf("the arguments were not a JSON object: %w", err)
 		}
 	}
-	res, err := live.CallTool(ctx, &sdk.CallToolParams{Name: name, Arguments: arguments})
+	res, err := s.session.CallTool(ctx, &sdk.CallToolParams{Name: name, Arguments: arguments})
 	if err != nil {
-		return nil, fmt.Errorf("calling %s: %w", name, err)
+		return nil, fmt.Errorf("calling %s: %w", name, s.cutOff(err))
 	}
 	return res, nil
 }
@@ -310,7 +323,7 @@ type ResourceContents struct {
 func (s *Session) ReadResource(ctx context.Context, uri string) ([]ResourceContents, error) {
 	res, err := s.session.ReadResource(ctx, &sdk.ReadResourceParams{URI: uri})
 	if err != nil {
-		return nil, fmt.Errorf("reading %s on %s: %w", uri, s.name, err)
+		return nil, fmt.Errorf("reading %s on %s: %w", uri, s.name, s.cutOff(err))
 	}
 	out := make([]ResourceContents, 0, len(res.Contents))
 	size := 0
@@ -707,7 +720,14 @@ func (s *Session) Tools() []agent.Tool { return s.tools }
 
 func (s *Session) Name() string { return s.name }
 
-func (s *Session) Close() error { return s.session.Close() }
+// Close ends the session. A reply the server has not taken is given up on, as
+// the SDK would wait for it.
+func (s *Session) Close() error {
+	if s.door != nil {
+		s.door.endReplies()
+	}
+	return s.session.Close()
+}
 
 func Gather(sessions ...*Session) ([]agent.Tool, error) {
 	var (

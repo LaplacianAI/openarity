@@ -19,6 +19,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/brain/internal/sandbox"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/secrets"
 	"github.com/LaplacianAI/openarity/apps/brain/internal/store/db"
+	"github.com/LaplacianAI/openarity/sdk/agent/tools/mcp"
 )
 
 const (
@@ -295,7 +296,7 @@ func (d *Discoverer) Discover(ctx context.Context, s db.McpServer) ([]Tool, erro
 		&sdk.ClientOptions{Capabilities: caps})
 	session, err := client.Connect(ctx, &sdk.StreamableClientTransport{
 		Endpoint:             endpoint,
-		HTTPClient:           httpClient,
+		HTTPClient:           mcp.Quiet(httpClient),
 		MaxRetries:           -1,
 		DisableStandaloneSSE: true,
 	}, nil)

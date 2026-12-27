@@ -409,6 +409,42 @@ func TestDiscoveryHonoursTheTimeout(t *testing.T) {
 	}
 }
 
+// A server that asks on and on, and takes no reply, is given up on at once:
+// each reply it holds up would wait in the brain until the timeout.
+func TestDiscoveryCutsOffAServerThatTakesNoReply(t *testing.T) {
+	t.Parallel()
+	flooding := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var m struct {
+			ID     json.RawMessage
+			Method string
+		}
+		_ = json.NewDecoder(r.Body).Decode(&m)
+		switch m.Method {
+		case "initialize":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"s","version":"1"}}}`, m.ID)
+		case "tools/list":
+			w.Header().Set("Content-Type", "text/event-stream")
+			for i := 0; r.Context().Err() == nil; i++ {
+				_, _ = fmt.Fprintf(w, "data: {\"jsonrpc\":\"2.0\",\"id\":\"p%d\",\"method\":\"ping\"}\n\n", i)
+				_ = http.NewResponseController(w).Flush()
+			}
+		case "": // a reply, held up
+			<-r.Context().Done()
+		case "server/discover": // asked first, by a client of the newest protocol
+			w.WriteHeader(http.StatusNotFound)
+		default:
+			w.WriteHeader(http.StatusAccepted)
+		}
+	}))
+	t.Cleanup(flooding.Close)
+
+	_, err := New(&fakeSecrets{}, Policy{Allow: allowAll}, 30*time.Second).Discover(t.Context(), urlRow(flooding.URL))
+	if err == nil || !strings.Contains(err.Error(), "the client cut the server off") {
+		t.Errorf("err %v, want the server cut off", err)
+	}
+}
+
 // The timeout covers reading the secret too: a secret store that hangs is a
 // discovery that hangs.
 func TestTheTimeoutCoversReadingTheSecret(t *testing.T) {
