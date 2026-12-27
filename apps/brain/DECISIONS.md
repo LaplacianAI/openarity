@@ -2185,7 +2185,9 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   off for what it adds up to; an error is capped whole whatever type it says
   it is, as the client reads it in one piece. An event ends where the client
   ends one, at `\n` and never a lone `\r`. The notifications a client has
-  decoded wait in its queue without limit, which the cap never bounded.
+  decoded wait in its queue without limit. A whole-stream cap stopped only a
+  server that does not number its events: it is given up on after a few
+  streams, where one that does is asked again each time, counted from zero.
 - **What Postgres cannot include in a transaction gets a tombstone, not a
   best-effort call.** A cascade does not reach a bucket or a secret store, and
   the two writes can never both be atomic. What is atomic is recording the
