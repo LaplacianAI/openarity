@@ -188,7 +188,7 @@ func patchSays(p SchedulePatch) string {
 	if p.Timezone != nil {
 		parts = append(parts, "its zone to "+strconv.Quote(*p.Timezone))
 	}
-	if p.AgentID != nil || p.Hub {
+	if p.AgentID != nil {
 		parts = append(parts, "the agent that runs it")
 	}
 	return strings.Join(parts, ", ")
@@ -211,7 +211,7 @@ func watcherPatchSays(p WatcherPatch) string {
 	if p.Selector != nil {
 		parts = append(parts, "what part of the page it watches")
 	}
-	if p.AgentID != nil || p.Hub {
+	if p.AgentID != nil {
 		parts = append(parts, "the agent that runs it")
 	}
 	return strings.Join(parts, ", ")

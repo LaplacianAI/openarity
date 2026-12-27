@@ -387,10 +387,27 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
     run it now. `schedule:manage` sees, pauses, resumes, deletes and takes
     over everyone's; whoever makes or takes over one must be able to start
     runs.
-  - **The hub is a choice, not the absence of an agent.** `hub` is stored; an
-    agent deleted sets `agent_id` null and leaves `hub` false, and the
-    schedule pauses as `target_gone` rather than fall to the hub nobody
-    chose.
+  - **Each names the agent it runs; the hub runs none** (`096300`, *user*,
+    2026-12-26), as every channel does since `093650`. An agent deleted sets
+    `agent_id` null, and the schedule pauses as `no_agent` when it is next
+    due, until its maker chooses another: nobody chose what it would fall
+    back to. The rows from before were given their team's hub agent, which
+    had run them; a transcript is by the agent, the hub's or not, so each
+    carries on from what it said. It runs them as itself, so what only the hub
+    had (`plan`, the web and browser tools, handing on to the whole team) it
+    now has only where its own settings give it. Where a team had chosen none they ran the
+    built-in orchestrator, which is no agent, and paused the same way: a
+    real one would have had its model guessed for it. The migration also
+    settles a change still waiting for a yes that would have given one to
+    the hub: to that agent, or, where there is none, the rest of the change
+    waits on without it. `hub` stays in both tables, held false, until a later
+    release drops it. Keeping the columns does not make it one to roll: a
+    brain from before writes `target_gone` and `hub = true`, which the new
+    checks refuse, and can leave a change to the hub waiting, which the new
+    one ignores. So the old processes are stopped first
+    (`deployment/README.md`, "Upgrading across 20261231096300"). Rejected:
+    loosening the checks for one release, which would have the new brain read
+    and run what the hub ran for a while longer, to spare a stop of seconds.
   - **A schedule may answer in a chat, a channel or its maker's direct
     messages** (`schedules.target`). Its own session takes that chat's
     channel and ref, outside `sessions_open_chat_key`, which is how its runs
@@ -616,7 +633,8 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
     tool read a call alike. Text the person pasted in their own yes is
     theirs.
   - **It runs the agent talking, or one it may hand work to,** checked as
-    delegation is. The hub's run the hub, whichever agent the team made it.
+    delegation is. An agent answering as the hub runs itself; the built-in
+    orchestrator is no agent, so it is told to name one.
   - **Here is the chat it was asked in; on the dashboard, a conversation of
     its own** (*user*, 2026-11-27). `me` is the person's direct messages on
     the chat's channel.

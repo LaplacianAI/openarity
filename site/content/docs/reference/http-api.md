@@ -113,7 +113,7 @@ Every channel, and every conversation, names the agent that answers it. A
 channel is connected with `agent_id`; a dashboard conversation is started
 with `agent_id`, or with `builder: true` for the team's builder, and keeps
 that agent. Neither falls back to the team's hub, which answers only
-schedules, watchers and `POST /teams/{id}/runs` naming no agent.
+`POST /teams/{id}/runs` naming no agent.
 
 ## Two things that surprise people
 

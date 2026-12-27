@@ -1877,6 +1877,7 @@ export default function Gallery() {
               <StatusPill key={s} status={s} />
             ))}
             <StatusPill status="needs your yes" pill />
+            <StatusPill status="needs an agent" pill />
           </div>
         </div>
       </Section>

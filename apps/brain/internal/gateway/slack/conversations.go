@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"net/url"
 
 	"github.com/LaplacianAI/openarity/apps/brain/internal/gateway"
@@ -95,7 +94,7 @@ func (p provider) InChatRequest(creds gateway.Credentials, conversation string) 
 
 // InChat reads conversations.info's answer. Slack tells a bot of a private
 // channel it is not in that there is none; a group chat is shown only to
-// those in it, and needs mpim:read.
+// those in it, and needs mpim:read. A no it would give again is a Refusal.
 func (provider) InChat(body []byte) (bool, error) {
 	var a channelInfo
 	if err := json.Unmarshal(body, &a); err != nil {
@@ -106,9 +105,15 @@ func (provider) InChat(body []byte) (bool, error) {
 		return a.Channel.IsMember || a.Channel.IsMpIM, nil
 	case a.Error == "channel_not_found":
 		return false, nil
-	default:
-		return false, accepted(http.StatusOK, body)
 	}
+	said, same, err := refused(body)
+	if err != nil {
+		return false, err
+	}
+	if same {
+		return false, &gateway.Refusal{Msg: said}
+	}
+	return false, errors.New(said)
 }
 
 // ChannelName reads conversations.info's answer: a channel the bot is in, by

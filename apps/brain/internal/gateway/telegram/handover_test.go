@@ -1,6 +1,7 @@
 package telegram
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -70,5 +71,16 @@ func TestTelegramSaysWhetherTheBotIsInTheGroup(t *testing.T) {
 		if _, err := p.InChat([]byte(body)); err == nil {
 			t.Errorf("%s was taken for an answer", body)
 		}
+	}
+	// A token it no longer takes gets the same no every time, said for a person.
+	for _, body := range []string{`{"ok":false,"error_code":401,"description":"Unauthorized"}`, `{"ok":false,"error_code":404,"description":"Not Found"}`} {
+		var refused *gateway.Refusal
+		if _, err := p.InChat([]byte(body)); !errors.As(err, &refused) || !strings.Contains(refused.Msg, "no longer takes the bot's token") {
+			t.Errorf("%s = %v, want a refusal naming the token", body, err)
+		}
+	}
+	var refused *gateway.Refusal
+	if _, err := p.InChat([]byte(`{"ok":false,"error_code":429}`)); errors.As(err, &refused) {
+		t.Error("asked too often was taken for a no that stays")
 	}
 }

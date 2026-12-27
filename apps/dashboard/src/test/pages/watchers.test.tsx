@@ -37,7 +37,8 @@ function watcher(over: Partial<Watcher> = {}): Watcher {
     url: "https://example.com/prices",
     every_seconds: 7200,
     cooldown_seconds: 3600,
-    hub: true,
+    agent_id: "a-scout",
+    agent_name: "scout",
     target: { kind: "own" },
     session_id: "sess-1",
     status: "active",
@@ -91,9 +92,14 @@ const DETAIL = {
   },
 };
 
+/** The team's one agent, which a new watcher starts with. */
+const AGENTS = {
+  "GET /teams/{id}/agents": { body: { items: [{ id: "a-scout", name: "scout" }] } },
+};
+
 describe("making a watcher", () => {
   it("asks for what each source takes", async () => {
-    brain({ ...signedIn(ALL) });
+    brain({ ...signedIn(ALL), ...AGENTS });
     at("/ui/schedules/watchers/new");
     expect(await screen.findByLabelText("Page address")).toBeInTheDocument();
     expect(screen.getByLabelText("Only this part (optional)")).toBeInTheDocument();
@@ -111,6 +117,7 @@ describe("making a watcher", () => {
   it("sends a page with its selector and a cooldown of none", async () => {
     const seen = brain({
       ...signedIn(ALL),
+      ...AGENTS,
       "POST /teams/{id}/watchers": { status: 201, body: watcher() },
       "GET /teams/{id}/watchers/{wid}": { body: watcher() },
       ...DETAIL,
@@ -121,6 +128,7 @@ describe("making a watcher", () => {
     await userEvent.type(screen.getByLabelText("Page address"), "https://example.com/prices");
     await userEvent.type(screen.getByLabelText("Only this part (optional)"), "#table");
     await userEvent.type(screen.getByLabelText("Cooldown"), "0");
+    await screen.findByRole("button", { name: /^Agent scout$/ });
     await userEvent.click(screen.getByRole("button", { name: "Make watcher" }));
 
     await waitFor(() => expect(router.state.location.pathname).toBe("/ui/schedules/watchers/w1"));
@@ -131,12 +139,14 @@ describe("making a watcher", () => {
       url: "https://example.com/prices",
       selector: "#table",
       cooldown_seconds: 0,
+      agent_id: "a-scout",
     });
   });
 
   it("shows a webhook's address and secret once, keeps the secret out of the cache, and lets it go", async () => {
     brain({
       ...signedIn(ALL),
+      ...AGENTS,
       "POST /teams/{id}/watchers": {
         status: 201,
         body: watcher({
@@ -157,6 +167,7 @@ describe("making a watcher", () => {
     await userEvent.type(await screen.findByLabelText("Name"), "deploys");
     await userEvent.type(screen.getByLabelText("What each run does"), "Summarise the deploy.");
     await userEvent.click(screen.getByRole("radio", { name: "A webhook" }));
+    await screen.findByRole("button", { name: /^Agent scout$/ });
     await userEvent.click(screen.getByRole("button", { name: "Make watcher" }));
 
     const reveal = await screen.findByRole("region", { name: "The watcher's secret" });
@@ -184,13 +195,36 @@ describe("making a watcher", () => {
   });
 
   it("refuses an address that is not one, and sends nothing", async () => {
-    const seen = brain({ ...signedIn(ALL) });
+    const seen = brain({ ...signedIn(ALL), ...AGENTS });
     at("/ui/schedules/watchers/new");
     await userEvent.type(await screen.findByLabelText("Name"), "x");
     await userEvent.type(screen.getByLabelText("What each run does"), "y");
     await userEvent.type(screen.getByLabelText("Page address"), "example.com");
+    await screen.findByRole("button", { name: /^Agent scout$/ });
     await userEvent.click(screen.getByRole("button", { name: "Make watcher" }));
     expect(await screen.findByText(/starting https:\/\//)).toBeInTheDocument();
+    expect(seen.some((s) => s.method === "POST")).toBe(false);
+  });
+
+  it("needs an agent, as a schedule does", async () => {
+    const seen = brain({
+      ...signedIn(ALL),
+      "GET /teams/{id}/agents": {
+        body: {
+          items: [
+            { id: "a-scout", name: "scout" },
+            { id: "a-ledger", name: "ledger" },
+          ],
+        },
+      },
+    });
+    at("/ui/schedules/watchers/new");
+    await userEvent.type(await screen.findByLabelText("Name"), "x");
+    await userEvent.type(screen.getByLabelText("What each run does"), "y");
+    await userEvent.click(screen.getByRole("radio", { name: "A webhook" }));
+    await userEvent.click(screen.getByRole("button", { name: "Make watcher" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Choose the agent that runs it.");
+    expect(screen.getByRole("button", { name: /^Agent / })).toHaveFocus();
     expect(seen.some((s) => s.method === "POST")).toBe(false);
   });
 });
@@ -266,6 +300,25 @@ describe("a watcher's page", () => {
       expect(client.isFetching()).toBe(0);
     });
     expect(seen.filter((s) => s.method === "POST")).toEqual([]);
+  });
+
+  it("asks for an agent before a secret or a look, where it has none", async () => {
+    for (const [status, never] of [
+      ["waiting_secret", "Generate secret"],
+      ["active", "Look now"],
+      ["paused", "Resume"],
+    ] as const) {
+      brain({
+        ...signedIn(ALL),
+        "GET /teams/{id}/watchers/{wid}": { body: watcher({ status, agent_id: undefined }) },
+        ...DETAIL,
+      });
+      at("/ui/schedules/watchers/w1");
+      expect(await screen.findByRole("button", { name: "Choose an agent" })).toBeInTheDocument();
+      expect(screen.getByText("No agent")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: never })).not.toBeInTheDocument();
+      cleanup();
+    }
   });
 
   it("makes a webhook waiting for its secret one, shown here once and dropped on Done", async () => {

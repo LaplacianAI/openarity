@@ -29,16 +29,11 @@ type speaker struct {
 	bots map[uuid.UUID]*uuid.UUID
 }
 
-// speakerOf is agent's bots in the team, on one channel when it is set. nil
-// is no agent named, whose schedule the hub runs: speaksIn has what is checked
-// of it.
-func (s *Service) speakerOf(ctx context.Context, team uuid.UUID, agent, channel *uuid.UUID) (*speaker, error) {
-	if agent == nil {
-		return nil, nil
-	}
-	a, err := s.store.GetAgent(ctx, *agent)
+// speakerOf is agent's bots in the team, on one channel when it is set.
+func (s *Service) speakerOf(ctx context.Context, team, agent uuid.UUID, channel *uuid.UUID) (*speaker, error) {
+	a, err := s.store.GetAgent(ctx, agent)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && a.TeamID != team) {
-		return nil, refuse(Invalid, "no such agent in this team")
+		return nil, errNoSuchAgent()
 	}
 	if err != nil {
 		return nil, fmt.Errorf("read the agent: %w", err)
@@ -65,8 +60,7 @@ type voice struct {
 type voiceKind int
 
 const (
-	// anyBot is a voice nothing is checked for: no agent is named, or the
-	// channel has no bots.
+	// anyBot is a voice nothing is checked for: the channel has no bots.
 	anyBot voiceKind = iota
 	// noBot is an agent with no bot on a channel that has some.
 	noBot
@@ -75,9 +69,6 @@ const (
 )
 
 func (sp *speaker) on(channel uuid.UUID) voice {
-	if sp == nil {
-		return voice{is: anyBot, bot: channel}
-	}
 	b, has := sp.bots[channel]
 	switch {
 	case !has:
@@ -121,7 +112,7 @@ func (sp *speaker) noBotOn(channelName string) error {
 // heard is which of these conversations the speaker's bot is known to be in.
 func (s *Service) heard(ctx context.Context, team uuid.UUID, sp *speaker, sessions []uuid.UUID) (map[uuid.UUID]bool, error) {
 	in := make(map[uuid.UUID]bool, len(sessions))
-	if sp == nil || len(sessions) == 0 {
+	if len(sessions) == 0 {
 		return in, nil
 	}
 	rows, err := s.store.ListSessionsWithAgent(ctx, db.ListSessionsWithAgentParams{AgentID: sp.id, SessionIds: sessions, TeamID: team})
@@ -144,9 +135,8 @@ type spot struct {
 	sessions []uuid.UUID
 }
 
-// speaksIn refuses a speaker, nil for the hub, that cannot answer in a place,
-// and is the bot to keep as the one it answers through there: nil when none
-// was checked, or none is on record.
+// speaksIn refuses a speaker that cannot answer in a place, and is the bot to
+// keep as the one it answers through there: nil on a channel that has none.
 //
 // Its bot is in a place it is on record in; elsewhere the platform is asked,
 // where it can say. A direct conversation is with one bot, so there the record
@@ -156,26 +146,21 @@ type spot struct {
 // when a channel had only its own bot, or is on a channel that has no bots.
 func (s *Service) speaksIn(ctx context.Context, team uuid.UUID, sp *speaker, at spot) (*uuid.UUID, error) {
 	as := sp.on(at.channel)
-	direct := at.kind == string(gateway.SessionDirect)
-	switch {
-	case as.is == noBot:
+	switch as.is {
+	case noBot:
 		return nil, sp.noBotOn(at.channelName)
-	case as.is == anyBot && (sp != nil || !direct):
-		// The hub is held to direct messages alone.
+	case anyBot:
 		return nil, nil
+	case ownBot:
 	}
 	bots, err := s.store.ListPlaceBots(ctx, db.ListPlaceBotsParams{SessionIds: at.sessions, TeamID: team})
 	if err != nil {
 		return nil, fmt.Errorf("read which bots are there: %w", err)
 	}
-	if sp == nil {
-		return hubsOf(bots, at.channel)
-	}
-	if slices.ContainsFunc(bots, func(b db.ListPlaceBotsRow) bool { return b.ID == as.bot }) ||
-		(len(bots) == 0 && as.bot == at.channel) {
+	if slices.Contains(bots, as.bot) || (len(bots) == 0 && as.bot == at.channel) {
 		return as.own(), nil
 	}
-	if direct {
+	if at.kind == string(gateway.SessionDirect) {
 		return nil, refuse(Invalid, "these direct messages are with another agent's bot, so %s's cannot answer in them", sp.name)
 	}
 	there, err := s.chats.InChat(ctx, as.asked(team, at.channel, at.provider), at.ref)
@@ -184,6 +169,8 @@ func (s *Service) speaksIn(ctx context.Context, team uuid.UUID, sp *speaker, at 
 	case errors.Is(err, gateway.ErrCannot):
 		return nil, refuse(Invalid, "%s's bot is not known to be in that chat; invite it and mention it there once, or choose an agent whose bot is", sp.name)
 	case errors.As(err, &refused):
+		s.logger.WarnContext(ctx, "A platform would not say whether an agent's bot is in a chat",
+			"channel_id", at.channel, "bot_id", as.bot, "why", refused.Msg)
 		return nil, refuse(Invalid, "whether %s's bot is in that chat could not be checked: %s", sp.name, refused.Msg)
 	case err != nil:
 		s.logger.WarnContext(ctx, "Whether an agent's bot is in a chat could not be checked",
@@ -195,23 +182,6 @@ func (s *Service) speaksIn(ctx context.Context, team uuid.UUID, sp *speaker, at 
 	return as.own(), nil
 }
 
-// hubsOf is which of the bots direct messages are with is the hub's to answer
-// through, its agent's before the channel's own, refusing any other. None on
-// record is nothing to keep: the channel may have no bot.
-func hubsOf(bots []db.ListPlaceBotsRow, channel uuid.UUID) (*uuid.UUID, error) {
-	if len(bots) == 0 {
-		return nil, nil
-	}
-	i := slices.IndexFunc(bots, func(b db.ListPlaceBotsRow) bool { return b.OfHub })
-	if i < 0 {
-		i = slices.IndexFunc(bots, func(b db.ListPlaceBotsRow) bool { return b.ID == channel })
-	}
-	if i < 0 {
-		return nil, refuse(Invalid, "these direct messages are with another agent's bot, so the hub cannot answer in them")
-	}
-	return &bots[i].ID, nil
-}
-
 // A stay is a bot found to be where a trigger answers, to keep with the
 // trigger's own conversation. No bot is nothing to keep.
 type stay struct {
@@ -219,16 +189,12 @@ type stay struct {
 	bot *uuid.UUID
 }
 
-// checkAgentChange checks that who a schedule or a watcher is given to, agent
-// or the hub, can answer where it was made to, and is the bot to keep with it.
-// The platform may be asked, so it runs before the transaction that changes
-// the row.
-func (s *Service) checkAgentChange(ctx context.Context, t trigger, agent *uuid.UUID, hub bool) (stay, error) {
-	same := agent == nil || (t.agent != nil && *t.agent == *agent)
-	if hub {
-		same, agent = t.hub, nil
-	}
-	if same || t.target == TargetOwn {
+// checkAgentChange checks that the agent a schedule or a watcher is given to
+// can answer where it was made to, and is the bot to keep with it. The
+// platform may be asked, so it runs before the transaction that changes the
+// row.
+func (s *Service) checkAgentChange(ctx context.Context, t trigger, agent uuid.UUID) (stay, error) {
+	if (t.agent != nil && *t.agent == agent) || t.target == TargetOwn {
 		return stay{}, nil
 	}
 	p, err := s.store.GetTriggerPlace(ctx, db.GetTriggerPlaceParams{Target: t.target, TeamID: t.team, TriggerID: t.id})

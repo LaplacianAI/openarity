@@ -1,12 +1,11 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import {
   checkWatcherNow,
   confirmWatcher,
   deleteWatcher,
-  getAgent,
   getWatcher,
   listWatcherChecks,
   rollWatcherSecret,
@@ -18,8 +17,15 @@ import { triggerKeys } from "@/api/scheduled";
 import { useCurrentTeam } from "@/api/session";
 import type { Watcher } from "@/api/types";
 import { CopyId, KeyValue, KeyValues, Time } from "@/components/facts";
+import { focusAgentField } from "@/components/schedule-fields";
 import { WatcherForm } from "@/components/schedule-form";
-import { AskStrip, RightsNote, TriggerActions, TriggerHeader } from "@/components/schedule-page";
+import {
+  AskStrip,
+  ChooseAgent,
+  RightsNote,
+  TriggerActions,
+  TriggerHeader,
+} from "@/components/schedule-page";
 import { SecretReveal } from "@/components/secret-reveal";
 import { ErrorState } from "@/components/states";
 import { StatusPill } from "@/components/status";
@@ -28,8 +34,15 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { LoadMore } from "@/components/ui-bits";
 import { SaveBar } from "@/components/unsaved";
-import { type WatcherDraft, watcherDraftOf, watcherUpdate } from "@/lib/schedule-draft";
-import { checkSays, statusWord, watcherFinding, watchesSays } from "@/lib/schedules";
+import {
+  NEEDS_AGENT,
+  resumesWithAgent,
+  stillWrong,
+  type WatcherDraft,
+  watcherDraftOf,
+  watcherUpdate,
+} from "@/lib/schedule-draft";
+import { checkSays, needsAgent, statusWord, watcherFinding, watchesSays } from "@/lib/schedules";
 import { useInChat, useSeenHere, useTriggerActions, useTriggerRights } from "@/lib/trigger-actions";
 import { lengthSays } from "@/lib/when";
 
@@ -76,12 +89,7 @@ function Detail({ teamId, w }: { teamId: string; w: Watcher }) {
   const may = useTriggerRights(teamId, w);
   const inChat = useInChat(teamId, w);
   const [editing, setEditing] = useState<WatcherDraft | null>(null);
-  const agent = useQuery({
-    queryKey: ["agents", teamId, w.agent_id],
-    queryFn: () => getAgent(teamId, w.agent_id as string),
-    enabled: Boolean(w.agent_id) && !w.hub,
-    staleTime: 60_000,
-  });
+  const agentField = useRef<HTMLButtonElement>(null);
   const { saved, fail, problem, setProblem, patch, confirm, takeOver, acts } = useTriggerActions({
     kind: "watcher",
     teamId,
@@ -120,20 +128,25 @@ function Detail({ teamId, w }: { teamId: string; w: Watcher }) {
     secret.data ??
     (takeOver.data?.secret ? { secret: takeOver.data.secret, url: takeOver.data.hook_url } : null);
 
+  // Without an agent nothing starts it, so what would is not offered, but the way to choose one.
+  const runnable = Boolean(w.agent_id);
+  const edit = () => setEditing(watcherDraftOf(w));
   // An agent's webhook watcher waits for its secret rather than for a yes:
   // making the secret is what starts it.
   const actions = (
     <TriggerActions
       rights={may}
       status={w.status}
+      runnable={runnable}
       first={
         <>
-          {w.status === "proposed" && may.drive ? (
+          {needsAgent(w) && may.drive && !editing ? <ChooseAgent onClick={edit} /> : null}
+          {runnable && w.status === "proposed" && may.drive ? (
             <Button size="sm" loading={confirm.isPending} onClick={() => confirm.mutate()}>
               Confirm
             </Button>
           ) : null}
-          {w.status === "waiting_secret" && may.drive ? (
+          {runnable && w.status === "waiting_secret" && may.drive ? (
             <Button size="sm" loading={secret.isPending} onClick={() => secret.mutate()}>
               Generate secret
             </Button>
@@ -141,7 +154,7 @@ function Detail({ teamId, w }: { teamId: string; w: Watcher }) {
         </>
       }
       whileActive={
-        may.drive && !hook ? (
+        may.drive && runnable && !hook ? (
           <Button
             size="sm"
             variant="outline"
@@ -165,12 +178,8 @@ function Detail({ teamId, w }: { teamId: string; w: Watcher }) {
         ) : null
       }
       edit={
-        may.drive && !editing ? (
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => setEditing(watcherDraftOf(w, agent.data?.name))}
-          >
+        may.drive && runnable && !editing ? (
+          <Button size="sm" variant="ghost" onClick={edit}>
             Edit
           </Button>
         ) : null
@@ -185,7 +194,7 @@ function Detail({ teamId, w }: { teamId: string; w: Watcher }) {
     />
   );
 
-  const finding = watcherFinding(w, may.mine);
+  const finding = watcherFinding(w, may.mine, may.makerLeft);
   return (
     <div className="space-y-6">
       <TriggerHeader
@@ -229,7 +238,11 @@ function Detail({ teamId, w }: { teamId: string; w: Watcher }) {
           onSubmit={(e) => {
             e.preventDefault();
             const body = watcherUpdate(w, editing);
-            if (typeof body === "string") return setProblem(body);
+            if (typeof body === "string") {
+              setProblem(body);
+              if (body === NEEDS_AGENT) focusAgentField(agentField);
+              return;
+            }
             if (Object.keys(body).length === 0) return setEditing(null);
             patch.mutate(body);
           }}
@@ -239,8 +252,15 @@ function Detail({ teamId, w }: { teamId: string; w: Watcher }) {
             draft={editing}
             set={(p) => setEditing((d) => (d ? { ...d, ...p } : d))}
             editing
+            agentField={agentField}
+            noAgent={problem === NEEDS_AGENT}
           />
-          <SaveBar status="Only what you changed is sent." problem={problem}>
+          <SaveBar
+            status={
+              resumesWithAgent(w) ? "Saving it starts it again." : "Only what you changed is sent."
+            }
+            problem={stillWrong(problem, editing.agent)}
+          >
             <Button
               type="button"
               variant="ghost"
@@ -252,7 +272,7 @@ function Detail({ teamId, w }: { teamId: string; w: Watcher }) {
               Cancel
             </Button>
             <Button type="submit" loading={patch.isPending}>
-              Save
+              {resumesWithAgent(w) ? "Save and resume" : "Save"}
             </Button>
           </SaveBar>
         </form>
@@ -274,7 +294,7 @@ function Detail({ teamId, w }: { teamId: string; w: Watcher }) {
               ) : null}
               <KeyValue label="Cooldown">{lengthSays(w.cooldown_seconds)}</KeyValue>
               <KeyValue label="Runs">
-                {w.hub || !w.agent_id ? "the hub" : (agent.data?.name ?? "an agent")}
+                {w.agent_id ? (w.agent_name ?? "an agent") : "No agent"}
               </KeyValue>
               <TriggerAnswers item={w} inChat={inChat} />
               {w.next_check_at ? (

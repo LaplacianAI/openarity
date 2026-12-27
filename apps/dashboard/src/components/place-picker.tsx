@@ -4,7 +4,7 @@
  * messages. An agent answers through its own bot, so the list is of where the
  * chosen one can.
  */
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { skipToken, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Check, ChevronDown, Hash, Lock, MessageSquare, Search, User } from "lucide-react";
 import { Popover } from "radix-ui";
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
@@ -69,18 +69,19 @@ function usePlaceLost(
   const asked = agent !== null && value !== null;
   const found = useQuery({
     queryKey: triggerKeys.place(teamId, agent?.id ?? null, value ? placeKey(value) : ""),
-    queryFn: ({ signal }) =>
-      listScheduleTargets(
-        teamId,
-        {
-          q: label,
-          agentId: agent?.id ?? "",
-          ...(value && value.kind !== "own" ? { kind: value.kind } : {}),
-        },
-        null,
-        signal,
-      ),
-    enabled: asked,
+    queryFn: asked
+      ? ({ signal }) =>
+          listScheduleTargets(
+            teamId,
+            {
+              q: label,
+              agentId: agent.id,
+              ...(value.kind !== "own" ? { kind: value.kind } : {}),
+            },
+            null,
+            signal,
+          )
+      : skipToken,
     staleTime: 60_000,
   });
   if (!asked || !found.data) return null;
@@ -109,7 +110,7 @@ export function PlacePicker({
   onChange,
 }: {
   teamId: string;
-  /** Who answers there, or null for the hub, of which nothing is checked. */
+  /** Who answers there. The place waits for one: where it can answer depends on it. */
   agent: AgentPick;
   value: ScheduleTargetPick | null;
   label: string;
@@ -137,10 +138,10 @@ export function PlacePicker({
   const places = useInfiniteQuery({
     queryKey: triggerKeys.places(teamId, agentId, q),
     queryFn: ({ pageParam, signal }) =>
-      listScheduleTargets(teamId, { q, ...(agentId ? { agentId } : {}) }, pageParam, signal),
+      listScheduleTargets(teamId, { q, agentId: agentId ?? "" }, pageParam, signal),
     initialPageParam: null as string | null,
     getNextPageParam: nextCursorOf,
-    enabled: open,
+    enabled: open && agentId !== null,
     staleTime: 60_000,
   });
   const found = places.data?.pages.flatMap((p) => p.items) ?? [];
@@ -208,8 +209,10 @@ export function PlacePicker({
         <Popover.Trigger asChild>
           <button
             type="button"
+            disabled={agent === null}
             aria-labelledby={`${labelId} ${labelId}-value`}
-            className="flex h-9 w-full max-w-md items-center gap-2 rounded-md border border-input bg-transparent px-3 text-left text-sm outline-none transition-[transform] duration-(--dur-press) ease-out focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 active:scale-[0.99] motion-reduce:active:scale-100"
+            aria-describedby={`${labelId}-says`}
+            className="flex h-9 w-full max-w-md items-center gap-2 rounded-md border border-input bg-transparent px-3 text-left text-sm outline-none transition-[transform] duration-(--dur-press) ease-out focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50 disabled:active:scale-100 motion-reduce:active:scale-100"
           >
             <span id={`${labelId}-value`} className="min-w-0 flex-1 truncate">
               {value ? label || "A place you picked" : "Its own conversation"}
@@ -272,7 +275,7 @@ export function PlacePicker({
                     </div>
                   ) : null}
                   {sec.rows.map(({ p, i }) => {
-                    const why = placeReason(p, agent?.name);
+                    const why = placeReason(p, agent?.name ?? "");
                     const selected = placeKey(p.target) === current;
                     return (
                       // biome-ignore lint/a11y/useKeyWithClickEvents: the search field takes the keys, pointing at this option with aria-activedescendant
@@ -360,11 +363,10 @@ export function PlacePicker({
             <p className="pb-1.5 text-pretty text-foreground">{note.text}</p>
           ) : null}
         </div>
-        <p className="text-muted-foreground">
-          Its own conversation is on the dashboard.{" "}
+        <p id={`${labelId}-says`} className="text-muted-foreground">
           {agent
-            ? `In a chat or channel, ${agent.name}'s bot posts the answer.`
-            : "A chat or channel gets its answer where people read it."}
+            ? `Its own conversation is on the dashboard. In a chat or channel, ${agent.name}'s bot posts the answer.`
+            : "Choose the agent first: it can answer only where it has a bot, or on the dashboard."}
         </p>
       </div>
     </div>

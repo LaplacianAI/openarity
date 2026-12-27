@@ -1921,12 +1921,7 @@ export type ScheduleTargetPick = {
 export type WaitingChange = { says: string; since: string };
 
 export type ScheduleStatus = "proposed" | "active" | "paused" | "done" | "deleted";
-export type PausedReason =
-  | "by_person"
-  | "failing"
-  | "maker_cannot_run"
-  | "maker_gone"
-  | "target_gone";
+export type PausedReason = "by_person" | "failing" | "maker_cannot_run" | "maker_gone" | "no_agent";
 
 /** GET /teams/{id}/schedules/{scheduleID} */
 export type Schedule = {
@@ -1935,8 +1930,9 @@ export type Schedule = {
   objective: string;
   when: ScheduleWhen;
   timezone: string;
+  /** The agent it runs, with its name; neither once that was deleted, or was never chosen. */
   agent_id?: string;
-  hub: boolean;
+  agent_name?: string;
   target: ScheduleTarget;
   /** The conversation its runs run in: the chat it answers in, or its own. */
   session_id: string;
@@ -1960,7 +1956,7 @@ export type CreateScheduleRequest = {
   objective: string;
   when: ScheduleWhen;
   timezone?: string;
-  agent_id?: string;
+  agent_id: string;
   target?: ScheduleTargetPick;
 };
 
@@ -1970,7 +1966,6 @@ export type UpdateScheduleRequest = {
   when?: ScheduleWhen;
   timezone?: string;
   agent_id?: string;
-  hub?: boolean;
   status?: "active" | "paused";
 };
 
@@ -2014,8 +2009,9 @@ export type Watcher = {
   selector?: string;
   every_seconds?: number;
   cooldown_seconds: number;
+  /** As a schedule's. */
   agent_id?: string;
-  hub: boolean;
+  agent_name?: string;
   target: ScheduleTarget;
   /** As a schedule's. */
   session_id: string;
@@ -2046,7 +2042,7 @@ export type CreateWatcherRequest = {
   every_seconds?: number;
   /** 0 to 604,800: none to 7 days; an hour when left out. */
   cooldown_seconds?: number;
-  agent_id?: string;
+  agent_id: string;
   target?: ScheduleTargetPick;
 };
 
@@ -2058,7 +2054,6 @@ export type UpdateWatcherRequest = {
   every_seconds?: number;
   cooldown_seconds?: number;
   agent_id?: string;
-  hub?: boolean;
   status?: "active" | "paused";
 };
 

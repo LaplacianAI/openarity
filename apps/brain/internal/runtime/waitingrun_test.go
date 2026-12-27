@@ -249,8 +249,8 @@ func (a waitingRun) scheduled(t *testing.T) {
 	t.Helper()
 	a.exec(t, `
 		WITH s AS (
-			INSERT INTO schedules (id, team_id, created_by, hub, name, objective, kind, rule, anchor, timezone, status, next_fire_at)
-			VALUES (gen_random_uuid(), $2, $3, true, 'daily', 'check the disk', 'every', '3600', now(), 'UTC', 'active', now() + interval '1 hour')
+			INSERT INTO schedules (id, team_id, created_by, name, objective, kind, rule, anchor, timezone, status, next_fire_at)
+			VALUES (gen_random_uuid(), $2, $3, 'daily', 'check the disk', 'every', '3600', now(), 'UTC', 'active', now() + interval '1 hour')
 			RETURNING id)
 		UPDATE sessions SET schedule_id = (SELECT id FROM s) WHERE id = $1`, a.run.SessionID, a.run.TeamID, a.user)
 }
@@ -261,8 +261,8 @@ func (a waitingRun) watched(t *testing.T) {
 	t.Helper()
 	a.exec(t, `
 		WITH w AS (
-			INSERT INTO watchers (id, team_id, created_by, hub, name, objective, source, hook_id, status)
-			VALUES (gen_random_uuid(), $2, $3, true, 'deploys', 'tell me when a deploy fails', 'webhook', 'hook-0123456789abcdef', 'active')
+			INSERT INTO watchers (id, team_id, created_by, name, objective, source, hook_id, status)
+			VALUES (gen_random_uuid(), $2, $3, 'deploys', 'tell me when a deploy fails', 'webhook', 'hook-0123456789abcdef', 'active')
 			RETURNING id)
 		UPDATE sessions SET watcher_id = (SELECT id FROM w) WHERE id = $1`, a.run.SessionID, a.run.TeamID, a.user)
 }
