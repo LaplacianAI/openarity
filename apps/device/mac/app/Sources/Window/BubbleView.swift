@@ -172,7 +172,7 @@ struct Talk: View {
 	private var steps: [Entry] { talk.filter { $0.kind == .step || $0.kind == .now } }
 	private var answer: Entry? { talk.last { $0.kind == .agent } }
 	private var said: Entry? { talk.last { $0.kind == .said } }
-	private var notes: [Entry] { talk.filter { $0.kind == .note }.suffix(3) } // more of them would not fit a screen
+	private var notes: [Entry] { talk.filter { $0.kind == .note } }
 	private var latest: Entry? { talk.last { $0.who?.isEmpty == false } }
 	/// While they work it is the steps that count, and once it is done what was said.
 	private var showsSteps: Bool { !steps.isEmpty && (busy || answer == nil) }
@@ -190,7 +190,7 @@ struct Talk: View {
 				if busy {
 					Button { model.core.does(Does(.stop)) } label: { Label("Stop", systemImage: "square") }.buttonStyle(BubbleButton()).help("Stop everything (esc esc)")
 				} else {
-					Button { away() } label: { Image(systemName: "xmark") }.buttonStyle(RoundButton()).opacity(over ? 1 : 0).help("Put away")
+					Button { away() } label: { Image(systemName: "xmark") }.buttonStyle(RoundButton()).opacity(over ? 1 : 0).help("Put away").accessibilityLabel("Put away")
 					if let answer { copy(answer.text) }
 				}
 				TypeButton(model: model)
@@ -200,7 +200,7 @@ struct Talk: View {
 				VStack(alignment: .leading, spacing: 5) { ForEach(steps.suffix(4)) { StepRow(step: $0) } }
 			}
 			if let answer { Answer(text: answer.text, dim: showsSteps) }
-			ForEach(notes) { note(told: $0) }
+			if !notes.isEmpty { Bounded(most: 260) { VStack(alignment: .leading, spacing: 9) { ForEach(notes) { note(told: $0) } } } }
 		}
 		.accessibilityAction(named: "Put away") { away() }
 		.onChange(of: busy) { was, now in // whoever cannot see it hears what it says once that is all
@@ -295,7 +295,7 @@ struct Answer: View {
 	static func set(_ text: String) -> AttributedString {
 		var out = AttributedString(), begun = false, fenced = false
 		for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
-			if line.drop(while: { $0 == " " }).hasPrefix("```") {
+			if line.contains(#/^ *```[^`]*$/#) { // what ends on the same line is no fence
 				fenced.toggle()
 				continue
 			}
@@ -316,27 +316,31 @@ struct Answer: View {
 			if bold { set.inlinePresentationIntent = .stronglyEmphasized }
 			out += set
 		}
-		for run in out.runs.reversed() {
-			guard let to = run.link else { continue }
+		for (link, range) in out.runs[\.link].reversed() { // all of a link's words, however they are set
+			guard let to = link else { continue }
 			// Any other address may start something on this Mac.
 			guard ["https", "http", "mailto"].contains(to.scheme?.lowercased()) else {
-				out[run.range].link = nil
+				out[range].link = nil
 				continue
 			}
-			out[run.range].underlineStyle = .single
-			out[run.range].foregroundColor = Look.glow
-			if Self.claims(String(out[run.range].characters), other: to) {
-				out.replaceSubrange(run.range, with: AttributedString(to.absoluteString, attributes: out[run.range].runs.first!.attributes))
+			out[range].underlineStyle = .single
+			out[range].foregroundColor = Look.glow
+			if Self.claims(String(out[range].characters), other: to) {
+				out.replaceSubrange(range, with: AttributedString(to.absoluteString, attributes: out[range].runs.first!.attributes))
 			}
 		}
 		return out
 	}
 
-	/// Whether a link is written as an address, and leads to another site than that.
+	/// Whether a link is written as an address, and leads to another site than that. The
+	/// name of a file looks like one too.
 	private static func claims(_ says: String, other to: URL) -> Bool {
-		guard says.contains("://") || says.lowercased().hasPrefix("www.") else { return false }
-		return URL(string: says.contains("://") ? says : "https://" + says)?.host()?.lowercased() != to.host()?.lowercased()
+		guard let host = says.lowercased().firstMatch(of: #/^\s*(?:\w+://)?((?:[\w-]+\.)+([a-z]{2,}))(?:[:/?#]\S*)?\s*$/#), says.contains("://") || !files.contains(String(host.2)) else { return false }
+		let leads = to.host()?.lowercased() ?? ""
+		return host.1 != leads && "www." + host.1 != leads
 	}
+
+	private static let files: Set = ["pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "csv", "txt", "md", "json", "html", "png", "jpg", "jpeg", "gif", "svg", "mp3", "mp4", "mov", "zip", "log", "go", "py", "js", "ts", "swift", "yaml", "yml"]
 }
 
 /// What is read out to who hears the screen, and does not see what came up.

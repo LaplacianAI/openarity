@@ -16,7 +16,9 @@ make app && open mac/build/Openarity.app
 It lives in a bubble on top of your apps and in the menu bar. The first time it
 asks for three things: your team's address, that macOS lets it use other apps
 (Accessibility), and what you want. ⌥ space opens a line to type that in, from any
-app. macOS asks for its leave again after each build, as nobody has signed it yet.
+app. Esc twice stops everything while an agent works. macOS asks for its leave again
+after each build, as nobody has signed it yet. What went wrong is written to
+`~/Library/Logs/Openarity/openarity.log`.
 
 The same without a window, in a terminal:
 

@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"time"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/act"
+	"github.com/LaplacianAI/openarity/apps/device/internal/steps"
 	"github.com/LaplacianAI/openarity/apps/device/mac/hands"
 )
 
@@ -18,6 +20,13 @@ func main() {
 	hands.Main(func() {
 		pid, _ := strconv.Atoi(os.Args[1])
 		h, app, ctx := hands.New(), act.App{PID: pid, Name: "Openarity"}, context.Background()
+		if len(os.Args) > 2 && os.Args[2] == "esc" { // as an agent would, in another app
+			for range 2 {
+				fmt.Println("esc:", h.Keys(ctx, app, steps.Keys{Key: "esc"}))
+				time.Sleep(100 * time.Millisecond)
+			}
+			return
+		}
 		v, err := h.Read(ctx, app)
 		fmt.Println(v.List().Text, err)
 		if len(os.Args) > 3 && os.Args[2] == "press" {

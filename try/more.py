@@ -34,6 +34,9 @@ keys('key code 49 using option down'); time.sleep(0.7); keys('keystroke "wait"')
 sp.run(['osascript', '-e', 'tell application "System Events"', '-e', 'key code 53', '-e', 'delay 0.1', '-e', 'key code 53', '-e', 'end tell'])
 until('esc twice stops, also from the line', lambda: '"stop"' in did())
 
+(D/'did.txt').unlink(missing_ok=True); there = sp.run(['pgrep', '-x', 'TextEdit'], capture_output=True, text=True).stdout.split()[0]
+print(sp.run([os.environ['HANDS'], there, 'esc'], capture_output=True, text=True).stdout.strip()); time.sleep(0.8)
+check('esc twice by an agent stops nothing', '"stop"' not in did())
 state(); time.sleep(0.5); sp.run(['open', '-a', str(pathlib.Path(APP).parents[2].resolve())]); time.sleep(2); shot('m5-settings')
 ours('press', 'You'); time.sleep(0.6); ours('press', 'Sign out…'); time.sleep(1); shot('m6-sign-out'); said = ours('read')
 check('signing out is asked first', 'unlink' not in did() and 'Agents can’t use it any more' in said)
