@@ -181,6 +181,24 @@ func (v View) First(k Kind) int {
 	return slices.IndexFunc(v, func(t Item) bool { return t.Kind == k })
 }
 
+// Names are the first few names in a view, each once: what is in it, for whoever
+// has to tell what kind of window it is. A web page comes before what its browser
+// has around it.
+func (v View) Names(most int) []string {
+	var out []string
+	page := v.First(Page)
+	for _, inPage := range []bool{true, false} {
+		for i, t := range v {
+			name := bare(t.Label(), labelMost)
+			if len(out) == most || name == "" || !t.Kind.Usable() && t.Kind != Heading || (page >= 0 && v.Inside(i, page)) != inPage || slices.Contains(out, name) {
+				continue
+			}
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
 // around goes from an item outwards, through all it is in. An item comes
 // after what it is in; one that says otherwise is in nothing.
 func (v View) around(i int) iter.Seq[int] {

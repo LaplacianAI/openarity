@@ -280,7 +280,7 @@ func (d *day) lives(ctx context.Context) {
 			}
 			d.b.mu.Unlock()
 			d.note("they say %q", text)
-			all.Go(func() { _ = d.s.Say(ctx, text, false) })
+			all.Go(func() { _ = d.s.tells(ctx, text, false) })
 		}
 	}
 }
@@ -549,7 +549,7 @@ func TestARandomDay(t *testing.T) {
 				}
 				sam.answers = append(sam.answers, after(asked.some(3*time.Second), a))
 			}
-			d.s = New(d.b, mac, pressing{pretend.New(d.board()), d}, watched{sam, d}, judge)
+			d.s = New(d.b, mac, pressing{pretend.New(d.board()), d}, watched{sam, d}, judge, &minds{})
 			d.s.Allow(true)
 			ctx, quit := context.WithCancel(t.Context())
 			listens := later(0, func() { _ = d.s.Listen(ctx) })

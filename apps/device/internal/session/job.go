@@ -54,6 +54,7 @@ type job struct {
 	from  words  // what it began with
 
 	// These are under the session's lock.
+	app     act.App                 // where it works
 	asks    []ask                   // what is to be done
 	news    []func(context.Context) // what comes before the next of that, as it came
 	busy    bool                    // whether it is being done
@@ -241,9 +242,11 @@ func (j *job) hears(ctx context.Context, w *words, message string) {
 	on := j.worker(ctx)
 	on.Hears(w.theirs)
 	j.from.theirs += " " + w.theirs
-	if w.about && w.app.Name != "" {
+	if w.here && w.app.Name != "" {
 		on.At(w.app)
-		j.list = screen.List{}
+	}
+	if w.here || w.about {
+		j.list = screen.List{} // it may go by the one that came with these
 	}
 	if message != "" {
 		j.unread = append(j.unread, message)

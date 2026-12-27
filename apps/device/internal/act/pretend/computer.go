@@ -34,6 +34,7 @@ type Program struct {
 	Return func(field screen.Item, k steps.Keys) // Return in a field, alone or with others held down
 	Keys   func(k steps.Keys)
 	Scroll func(up bool)
+	Back   func()
 	Go     func(address string)
 	Page   func() act.Page
 }
@@ -248,6 +249,14 @@ func (c *Computer) Scroll(ctx context.Context, app act.App, up bool) error {
 	return c.work(ctx, app, fmt.Sprintf("scroll up %v", up), func(p *Program) {
 		if p.Scroll != nil {
 			p.Scroll(up)
+		}
+	})
+}
+
+func (c *Computer) Back(ctx context.Context, app act.App) error {
+	return c.work(ctx, app, "back", func(p *Program) {
+		if p.Back != nil {
+			p.Back()
 		}
 	})
 }

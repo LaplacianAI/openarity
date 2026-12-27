@@ -56,11 +56,11 @@ func TestAYesWaitsForWhatTheySaidSince(t *testing.T) {
 					b.mu.Lock()
 					b.trip = 3 * time.Second // they say yes at 2, and it gets there at 4
 					b.mu.Unlock()
-					if err := s.Say(t.Context(), "no, do not send it", false); err != nil {
+					if err := s.tells(t.Context(), "no, do not send it", false); err != nil {
 						t.Error(err)
 					}
 				})
-				if err := s.Say(t.Context(), "Tell Priya Friday works", true); err != nil {
+				if err := s.tells(t.Context(), "Tell Priya Friday works", true); err != nil {
 					t.Fatal(err)
 				}
 				wait()
@@ -97,12 +97,12 @@ func TestAYesDoesNotOutliveTheNight(t *testing.T) {
 			b.mu.Lock()
 			b.trip = 4 * time.Second // they say yes at 2, and it gets there at 5
 			b.mu.Unlock()
-			if err := s.Say(t.Context(), "Coder, what is the time?", false); err != nil {
+			if err := s.tells(t.Context(), "Coder, what is the time?", false); err != nil {
 				t.Error(err)
 			}
 		})
 		night := later(4*time.Second, func() { slept.Store(int64(8 * time.Hour)) })
-		if err := s.Say(t.Context(), "Tell Priya Friday works", true); err != nil {
+		if err := s.tells(t.Context(), "Tell Priya Friday works", true); err != nil {
 			t.Fatal(err)
 		}
 		wait()
@@ -138,6 +138,7 @@ func TestANoticeTakesNoQuestionBack(t *testing.T) {
 						time.Sleep(10 * time.Second)
 						return
 					}
+					r.told(t) // the first is at work in that window, so it did not come with the words
 					r.does(answersPriya("Friday works.")...)
 					if got := r.told(t); got.Problem != c.wants || len(got.Done) != c.done {
 						t.Errorf("the agent is told %+v, want its %d steps, and %q", got, c.done, c.wants)
@@ -150,11 +151,11 @@ func TestANoticeTakesNoQuestionBack(t *testing.T) {
 					return []agents.Taken{{Agent: "Max", RunID: map[string]string{"first": "run1", "second": "run2"}[w.Text]}}
 				}
 				wait := later(3*time.Second, func() {
-					if err := s.Say(t.Context(), "second", true); err != nil {
+					if err := s.tells(t.Context(), "second", true); err != nil {
 						t.Error(err)
 					}
 				})
-				if err := s.Say(t.Context(), "first", true); err != nil {
+				if err := s.tells(t.Context(), "first", true); err != nil {
 					t.Fatal(err)
 				}
 				wait()
@@ -186,7 +187,7 @@ func TestALookMayComeBeforeItsNotice(t *testing.T) {
 		ctx, quit := context.WithCancel(t.Context())
 		heard := later(0, func() { _ = s.Listen(ctx) })
 		synctest.Wait()
-		if err := s.Say(t.Context(), "Open Priya's mail", true); err != nil {
+		if err := s.tells(t.Context(), "Open Priya's mail", true); err != nil {
 			t.Fatal(err)
 		}
 		time.Sleep(5 * time.Second)
@@ -220,7 +221,7 @@ func TestANoticeThatNobodyTakes(t *testing.T) {
 					}
 					return []agents.Taken{{Agent: "Max", RunID: "run1"}}
 				}
-				if err := s.Say(t.Context(), "Press it", true); err != nil {
+				if err := s.tells(t.Context(), "Press it", true); err != nil {
 					t.Fatal(err)
 				}
 				equal(t, "they are told", sam.untold, c.told)
@@ -235,11 +236,11 @@ func TestLeaveMayBeGivenAgain(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		on := pretend.New(board("Board", "one"))
 		b := newBrain(func(r *run) { r.does(`press "one"`) })
-		s := New(b, mac, on, &person{}, nil)
+		s := New(b, mac, on, &person{}, nil, &minds{})
 		s.Allow(true)
 		s.Allow(false)
 		s.Allow(true)
-		if err := s.Say(t.Context(), "Press it", true); err != nil {
+		if err := s.tells(t.Context(), "Press it", true); err != nil {
 			t.Fatal(err)
 		}
 		equal(t, "pressed", pressed(on), []string{"one"})
@@ -255,7 +256,7 @@ func TestAStepThatWaitsIsNotDoneAfterAll(t *testing.T) {
 		why  string
 	}{
 		"they spoke": {func(t *testing.T, s *Session) {
-			if err := s.Say(t.Context(), "wait", false); err != nil {
+			if err := s.tells(t.Context(), "wait", false); err != nil {
 				t.Error(err)
 			}
 		}, theySpoke},
@@ -280,10 +281,10 @@ func TestAStepThatWaitsIsNotDoneAfterAll(t *testing.T) {
 				})
 				b.steers()
 				sam := &person{}
-				s := New(b, mac, on, sam, calm{})
+				s := New(b, mac, on, sam, calm{}, &minds{})
 				s.Allow(true)
 				wait := later(time.Second, func() { c.then(t, s) })
-				if err := s.Say(t.Context(), "Press the second", true); err != nil {
+				if err := s.tells(t.Context(), "Press the second", true); err != nil {
 					t.Fatal(err)
 				}
 				wait()
@@ -297,7 +298,7 @@ func TestAStepThatWaitsIsNotDoneAfterAll(t *testing.T) {
 // What is over is not done, though all it waited for was words on their way.
 func TestAStepOfWhatIsOverIsNotDone(t *testing.T) {
 	t.Parallel()
-	s := New(newBrain(nil), mac, nil, &person{}, nil)
+	s := New(newBrain(nil), mac, nil, &person{}, nil, nil)
 	s.Allow(true)
 	ctx, quit := context.WithCancel(t.Context())
 	quit()
@@ -319,7 +320,7 @@ func TestAStepOfWhatIsOverIsNotDone(t *testing.T) {
 // stream: the work is where they were.
 func TestTheWorkIsWhereTheyWere(t *testing.T) {
 	t.Parallel()
-	s := New(newBrain(nil), mac, pretend.New(board("Board", "one")), &person{}, nil)
+	s := New(newBrain(nil), mac, pretend.New(board("Board", "one")), &person{}, nil, nil)
 	ctx, quit := context.WithCancel(t.Context())
 	quit()
 	j := s.begin("run1", "Max", words{})
@@ -348,14 +349,14 @@ func TestStopIsForWhatThisComputerSays(t *testing.T) {
 			r.does(`press "two"`)
 			time.Sleep(time.Second)
 		})
-		s := New(b, mac, on, &person{}, nil)
+		s := New(b, mac, on, &person{}, nil, &minds{})
 		s.Allow(true)
 		wait := later(5*time.Second, func() { // the step fails after 2.5 s, and that gets there at 6.5
 			if err := s.Stop(t.Context()); err != nil {
 				t.Error(err)
 			}
 		})
-		if err := s.Say(t.Context(), "Press them", true); err != nil {
+		if err := s.tells(t.Context(), "Press them", true); err != nil {
 			t.Fatal(err)
 		}
 		wait()
@@ -378,7 +379,7 @@ func TestNothingIsSaidForAJobThatWasStopped(t *testing.T) {
 			<-r.ctx.Done()
 		})
 		s = made
-		if err := s.Say(t.Context(), "Tell Priya Friday works", true); err != nil {
+		if err := s.tells(t.Context(), "Tell Priya Friday works", true); err != nil {
 			t.Fatal(err)
 		}
 		unsent(t, mail)
@@ -423,7 +424,7 @@ func TestWhatIsGivenUpIsNotForgotten(t *testing.T) {
 						t.Errorf("the agent is told %+v, want %q", got, cutOff)
 					}
 				})
-				s := New(b, mac, on, &person{}, nil)
+				s := New(b, mac, on, &person{}, nil, &minds{})
 				s.Allow(true)
 				listening, end := context.WithCancel(t.Context())
 				b.lag[""] = 700 * time.Millisecond // so that the steps come with the words
@@ -436,12 +437,12 @@ func TestWhatIsGivenUpIsNotForgotten(t *testing.T) {
 						b.mu.Lock()
 						b.trip = 3 * time.Second
 						b.mu.Unlock()
-						if err := s.Say(t.Context(), "Coder, what is the time?", false); err != nil {
+						if err := s.tells(t.Context(), "Coder, what is the time?", false); err != nil {
 							t.Error(err)
 						}
 					})
 				}
-				_ = s.Say(ctx, "Press them", false)
+				_ = s.tells(ctx, "Press them", false)
 				wait()
 				others()
 				time.Sleep(20 * time.Second)
@@ -496,7 +497,7 @@ func TestWhatIsGivenUpAtTheEndIsTold(t *testing.T) {
 					b.mu.Lock()
 					b.trip = trip
 					b.mu.Unlock()
-					return s.Say(ctx, text, false)
+					return s.tells(ctx, text, false)
 				}
 				others := later(c.words, func() { _ = speak("Coder, what is the time?", 5*time.Second, t.Context()) })
 				time.Sleep(100 * time.Millisecond)
@@ -534,7 +535,7 @@ func TestWordsThatAreGivenUpStopWhatGoesOn(t *testing.T) {
 				t.Errorf("the agent is told %+v, want what they said", got)
 			}
 		})
-		s := New(b, mac, on, &person{}, nil)
+		s := New(b, mac, on, &person{}, nil, &minds{})
 		s.Allow(true)
 		wait := later(time.Second, func() {
 			b.mu.Lock()
@@ -542,11 +543,11 @@ func TestWordsThatAreGivenUpStopWhatGoesOn(t *testing.T) {
 			b.mu.Unlock()
 			ctx, quit := context.WithTimeout(t.Context(), time.Second)
 			defer quit()
-			if err := s.Say(ctx, "not the second", false); err == nil {
+			if err := s.tells(ctx, "not the second", false); err == nil {
 				t.Error("it was given up, and got there")
 			}
 		})
-		if err := s.Say(t.Context(), "Press them", true); err != nil {
+		if err := s.tells(t.Context(), "Press them", true); err != nil {
 			t.Fatal(err)
 		}
 		wait()
@@ -570,7 +571,7 @@ func TestWhoIsTold(t *testing.T) {
 				}
 				r.told(t)
 			})
-			if err := s.Say(t.Context(), "Press it", true); err != nil {
+			if err := s.tells(t.Context(), "Press it", true); err != nil {
 				t.Fatal(err)
 			}
 			if len(b.said) != 2 || !b.said[1].Notice || b.said[1].BotID != "bot of Max" || b.said[1].With != "" || b.said[0].Notice || b.said[0].BotID+b.said[0].With != "" {
@@ -593,7 +594,7 @@ func TestWhoIsTold(t *testing.T) {
 				}
 				r.does(`press "No such thing"`)
 			})
-			if err := s.Say(t.Context(), "Press it", true); err != nil {
+			if err := s.tells(t.Context(), "Press it", true); err != nil {
 				t.Fatal(err)
 			}
 			equal(t, "they are told", sam.untold, []string{": “No such thing” is not on the screen, or not as it was: look again"})
@@ -611,7 +612,7 @@ func TestWhoIsTold(t *testing.T) {
 					r.does(answersPriya("Friday works.")...)
 				}
 			})
-			if err := s.Say(t.Context(), "Tell Priya Friday works", true); err != nil {
+			if err := s.tells(t.Context(), "Tell Priya Friday works", true); err != nil {
 				t.Fatal(err)
 			}
 			if len(b.said) != 2 || b.said[1].With != "bot of Max" || b.said[1].BotID != "" || b.said[1].Notice {
@@ -650,13 +651,13 @@ func TestNothingGoesOnAfterAStop(t *testing.T) {
 			})
 			b.deaf = true
 			sam := &person{}
-			s := New(b, mac, on, sam, nil)
+			s := New(b, mac, on, sam, nil, &minds{})
 			s.Allow(true)
 			ctx, quit := context.WithCancel(t.Context())
 			heard := later(0, func() { _ = s.Listen(ctx) })
 			synctest.Wait()
 			wait := later(time.Second, func() { _ = s.Stop(t.Context()) })
-			if err := s.Say(t.Context(), "Press the first", false); err != nil {
+			if err := s.tells(t.Context(), "Press the first", false); err != nil {
 				t.Fatal(err)
 			}
 			wait()
@@ -666,7 +667,7 @@ func TestNothingGoesOnAfterAStop(t *testing.T) {
 			sam.mu.Lock()
 			equal(t, "they are told", sam.untold, []string{": " + halted})
 			sam.mu.Unlock()
-			if err := s.Say(t.Context(), "Press the second", false); err != nil {
+			if err := s.tells(t.Context(), "Press the second", false); err != nil {
 				t.Fatal(err)
 			}
 			time.Sleep(5 * time.Second)
@@ -691,13 +692,13 @@ func TestNothingGoesOnAfterAStop(t *testing.T) {
 				time.Sleep(time.Second)
 			})
 			b.deaf, b.trip = true, 2*time.Second
-			s := New(b, mac, on, &person{}, nil)
+			s := New(b, mac, on, &person{}, nil, &minds{})
 			s.Allow(true)
 			ctx, quit := context.WithCancel(t.Context())
 			heard := later(0, func() { _ = s.Listen(ctx) })
 			synctest.Wait()
 			wait := later(time.Second, func() { _ = s.Stop(t.Context()) })
-			if err := s.Say(t.Context(), "Press it", false); err != nil {
+			if err := s.tells(t.Context(), "Press it", false); err != nil {
 				t.Fatal(err)
 			}
 			wait()
@@ -725,7 +726,7 @@ func TestNothingGoesOnAfterAStop(t *testing.T) {
 			b.to = func(agents.Words) []agents.Taken { return []agents.Taken{{Agent: "Max", RunID: "old", Steered: true}} }
 			b.trip, b.deaf = 2*time.Second, true
 			wait := later(time.Second, func() { _ = s.Stop(t.Context()) })
-			if err := s.Say(t.Context(), "go on", false); err != nil {
+			if err := s.tells(t.Context(), "go on", false); err != nil {
 				t.Fatal(err)
 			}
 			wait()
@@ -742,7 +743,7 @@ func TestWhatTheyStoppedStaysStopped(t *testing.T) {
 	t.Parallel()
 	lost := errors.New("the server cannot be reached")
 	say := func(text string) func(ctx context.Context, s *Session) error {
-		return func(ctx context.Context, s *Session) error { return s.Say(ctx, text, false) }
+		return func(ctx context.Context, s *Session) error { return s.tells(ctx, text, false) }
 	}
 	answers := func(request string, yes bool) func(ctx context.Context, s *Session) error {
 		return func(ctx context.Context, s *Session) error { return s.Decide(ctx, request, yes, "") }
@@ -822,7 +823,7 @@ func TestWhatTheyStoppedStaysStopped(t *testing.T) {
 					b.lost["old"] = &agents.RefusedError{Status: 403, Why: "you may not answer this"}
 				}
 				sam := &person{}
-				s := New(b, mac, on, sam, nil)
+				s := New(b, mac, on, sam, nil, &minds{})
 				s.Allow(true)
 				ctx, quit := context.WithCancel(t.Context())
 				heard := later(0, func() { _ = s.Listen(ctx) })
@@ -926,15 +927,15 @@ func TestARunThatGoesOnAfterAStop(t *testing.T) {
 				})
 				b.steers()
 				b.deaf, b.deafTo = true, map[bool]int{true: 1}[c.lost]
-				s := New(b, mac, on, sam, nil)
+				s := New(b, mac, on, sam, nil, &minds{})
 				s.Allow(true)
 				wait := later(time.Second, func() {
 					_ = s.Stop(t.Context())
 					if time.Sleep(time.Second); c.says {
-						_ = s.Say(t.Context(), "press three", false)
+						_ = s.tells(t.Context(), "press three", false)
 					}
 				})
-				if err := s.Say(t.Context(), "press one", false); err != nil {
+				if err := s.tells(t.Context(), "press one", false); err != nil {
 					t.Fatal(err)
 				}
 				wait()
@@ -981,17 +982,17 @@ func TestAReadThatOvertakesTheirWords(t *testing.T) {
 					return []agents.Taken{{Agent: "Max", RunID: "run1"}}
 				}
 				b.slow["no, wait"] = 2 * time.Second
-				s := New(b, mac, on, &person{}, nil)
+				s := New(b, mac, on, &person{}, nil, &minds{})
 				s.Allow(true)
 				b.mu.Lock()
 				b.begins(t.Context(), "run2", message{"m0", "look into it"})
 				b.mu.Unlock()
 				wait := later(2*time.Second, func() {
-					if err := s.Say(t.Context(), "no, wait", false); err != nil {
+					if err := s.tells(t.Context(), "no, wait", false); err != nil {
 						t.Error(err)
 					}
 				})
-				if err := s.Say(t.Context(), "Press them", true); err != nil {
+				if err := s.tells(t.Context(), "Press them", true); err != nil {
 					t.Fatal(err)
 				}
 				wait()
@@ -1016,9 +1017,9 @@ func TestTheRestIsNotDoneWhereItsNextRunHasTheirWords(t *testing.T) {
 			return []agents.Taken{{Agent: "Max", RunID: map[bool]string{true: "run2", false: "run1"}[w.With != ""]}}
 		}
 		sam := &person{answers: []func(context.Context, act.Question) act.Answer{after(2*time.Second, act.Answer{Said: "the other one"})}}
-		s := New(b, mac, on, sam, calm{})
+		s := New(b, mac, on, sam, calm{}, &minds{})
 		s.Allow(true)
-		if err := s.Say(t.Context(), "Clean it up", true); err != nil {
+		if err := s.tells(t.Context(), "Clean it up", true); err != nil {
 			t.Fatal(err)
 		}
 		time.Sleep(5 * time.Second)
@@ -1047,13 +1048,13 @@ func TestWordsForARunThatIsNotKnownHere(t *testing.T) {
 			r.told(t)
 		})
 		b.to = func(agents.Words) []agents.Taken { return []agents.Taken{{Agent: "Max", RunID: "old", Steered: true}} }
-		s := New(b, mac, on, &person{}, nil)
+		s := New(b, mac, on, &person{}, nil, &minds{})
 		s.Allow(true)
 		b.mu.Lock()
 		b.begins(t.Context(), "old", message{"m0", "Press them, once you know"})
 		b.mu.Unlock()
 		time.Sleep(time.Second)
-		if err := s.Say(t.Context(), "no, wait", false); err != nil {
+		if err := s.tells(t.Context(), "no, wait", false); err != nil {
 			t.Fatal(err)
 		}
 		equal(t, "pressed", pressed(on), []string{"two"})
@@ -1085,10 +1086,10 @@ func TestALaterReasonIsToldAsWell(t *testing.T) {
 		}
 		b.late["wait"] = time.Second
 		sam := &person{answers: []func(context.Context, act.Question) act.Answer{after(time.Second, act.Answer{Said: "the other one"})}}
-		s := New(b, mac, on, sam, calm{})
+		s := New(b, mac, on, sam, calm{}, &minds{})
 		s.Allow(true)
-		wait := later(2500*time.Millisecond, func() { _ = s.Say(t.Context(), "wait", false) }) // which it never reads
-		if err := s.Say(t.Context(), "Clean it up", true); err != nil {
+		wait := later(2500*time.Millisecond, func() { _ = s.tells(t.Context(), "wait", false) }) // which it never reads
+		if err := s.tells(t.Context(), "Clean it up", true); err != nil {
 			t.Fatal(err)
 		}
 		wait()
@@ -1117,7 +1118,7 @@ func TestLostWordsCountForARunThatIsNotKnownYet(t *testing.T) {
 				}
 			})
 			b.slow["Press it"] = 2 * time.Second
-			s := New(b, mac, on, &person{}, nil)
+			s := New(b, mac, on, &person{}, nil, &minds{})
 			s.Allow(true)
 			ctx, quit := context.WithCancel(t.Context())
 			heard := later(0, func() { _ = s.Listen(ctx) })
@@ -1127,9 +1128,9 @@ func TestLostWordsCountForARunThatIsNotKnownYet(t *testing.T) {
 				b.trip = lostAt - 500*time.Millisecond
 				b.lost["no, do not"] = errors.New("the server cannot be reached")
 				b.mu.Unlock()
-				_ = s.Say(t.Context(), "no, do not", false)
+				_ = s.tells(t.Context(), "no, do not", false)
 			})
-			if err := s.Say(t.Context(), "Press it", true); err != nil {
+			if err := s.tells(t.Context(), "Press it", true); err != nil {
 				t.Fatal(err)
 			}
 			lost()
@@ -1154,11 +1155,11 @@ func TestLostWordsAreToldOnce(t *testing.T) {
 		b.steers()
 		b.slow["go on"] = 2 * time.Second
 		b.lost["no, do not"] = errors.New("the server cannot be reached")
-		s := New(b, mac, pretend.New(board("Board", "one")), &person{}, nil)
+		s := New(b, mac, pretend.New(board("Board", "one")), &person{}, nil, &minds{})
 		s.Allow(true)
-		before := later(time.Second, func() { _ = s.Say(t.Context(), "go on", false) })
-		lost := later(2*time.Second, func() { _ = s.Say(t.Context(), "no, do not", false) })
-		if err := s.Say(t.Context(), "Press it", true); err != nil {
+		before := later(time.Second, func() { _ = s.tells(t.Context(), "go on", false) })
+		lost := later(2*time.Second, func() { _ = s.tells(t.Context(), "no, do not", false) })
+		if err := s.tells(t.Context(), "Press it", true); err != nil {
 			t.Fatal(err)
 		}
 		before()
@@ -1214,13 +1215,13 @@ func TestLostWordsCountForWhoComesLater(t *testing.T) {
 					return []agents.Taken{{Agent: "Max", RunID: "run1", Steered: w.Text == "and that"}}
 				}
 				b.lost["no, wait"] = errors.New("the server cannot be reached")
-				s := New(b, mac, on, &person{}, nil)
+				s := New(b, mac, on, &person{}, nil, &minds{})
 				s.Allow(true)
 				ctx, quit := context.WithCancel(t.Context())
 				waits := []func(){later(0, func() { _ = s.Listen(ctx) })}
 				synctest.Wait()
 				say := func(at time.Duration, text string) {
-					waits = append(waits, later(at, func() { _ = s.Say(t.Context(), text, false) }))
+					waits = append(waits, later(at, func() { _ = s.tells(t.Context(), text, false) }))
 				}
 				if say(0, "look into it"); c.after {
 					say(sec/2, "and that") // which run1 never reads
@@ -1290,13 +1291,13 @@ func TestARunThatWaitedGoesByWhatItTook(t *testing.T) {
 					return []agents.Taken{{Agent: "Max", RunID: "run1", Steered: w.Text == "and that"}}
 				}
 				b.lost["no, wait"], b.slow["and that"] = errors.New("the server cannot be reached"), c.slow
-				s := New(b, mac, on, &person{}, nil)
+				s := New(b, mac, on, &person{}, nil, &minds{})
 				s.Allow(true)
 				ctx, quit := context.WithCancel(t.Context())
 				waits := []func(){later(0, func() { _ = s.Listen(ctx) })}
 				synctest.Wait()
 				say := func(at time.Duration, text string) {
-					waits = append(waits, later(at, func() { _ = s.Say(t.Context(), text, false) }))
+					waits = append(waits, later(at, func() { _ = s.tells(t.Context(), text, false) }))
 				}
 				say(0, "look into it")
 				say(sec/2, "and that") // which run1 never reads
@@ -1339,17 +1340,17 @@ func TestANoticeGoesByWhatItsRunDid(t *testing.T) {
 					time.Sleep(time.Second)
 				})
 				b.lost["no, wait"] = errors.New("the server cannot be reached")
-				s := New(b, mac, on, &person{}, nil)
+				s := New(b, mac, on, &person{}, nil, &minds{})
 				s.Allow(true)
 				if !lost {
 					_ = s.Stop(t.Context())
 				}
 				wait := later(time.Second, func() {
 					if lost {
-						_ = s.Say(t.Context(), "no, wait", false)
+						_ = s.tells(t.Context(), "no, wait", false)
 					}
 				})
-				if err := s.Say(t.Context(), "Press them", false); err != nil {
+				if err := s.tells(t.Context(), "Press them", false); err != nil {
 					t.Fatal(err)
 				}
 				wait()
@@ -1380,15 +1381,15 @@ func TestANoticeIsNothingNewForOthers(t *testing.T) {
 			}
 		})
 		b.lost["no, wait"] = errors.New("the server cannot be reached")
-		s := New(b, mac, on, &person{}, nil)
+		s := New(b, mac, on, &person{}, nil, &minds{})
 		s.Allow(true)
 		ctx, quit := context.WithCancel(t.Context())
 		heard := later(0, func() { _ = s.Listen(ctx) })
 		synctest.Wait()
-		if err := s.Say(t.Context(), "Press them, once I say so", false); err != nil {
+		if err := s.tells(t.Context(), "Press them, once I say so", false); err != nil {
 			t.Fatal(err)
 		}
-		_ = s.Say(t.Context(), "no, wait", false)
+		_ = s.tells(t.Context(), "no, wait", false)
 		if err := s.Decide(t.Context(), "run1", true, ""); err != nil {
 			t.Fatal(err)
 		}
@@ -1426,7 +1427,7 @@ func TestTheNewestCountsUntilARunIsOver(t *testing.T) {
 				r.does(`press "one"`)
 			}
 		})
-		s := New(b, mac, pretend.New(board("Board", "one")), &person{}, nil)
+		s := New(b, mac, pretend.New(board("Board", "one")), &person{}, nil, &minds{})
 		s.Allow(true)
 		ctx, quit := context.WithCancel(t.Context())
 		heard := later(0, func() { _ = s.Listen(ctx) })
@@ -1434,7 +1435,7 @@ func TestTheNewestCountsUntilARunIsOver(t *testing.T) {
 		b.mu.Lock()
 		b.begins(t.Context(), "other", message{"m0", "the news, at nine"})
 		b.mu.Unlock()
-		if err := s.Say(t.Context(), "Press it", false); err != nil {
+		if err := s.tells(t.Context(), "Press it", false); err != nil {
 			t.Fatal(err)
 		}
 		quit()
@@ -1459,14 +1460,14 @@ func TestWhatTheyGaveUpIsNotMissed(t *testing.T) {
 			}
 		})
 		b.lost["no, wait"], b.late["no, wait"] = errors.New("the server cannot be reached"), 2*time.Second
-		s := New(b, mac, on, &person{}, nil)
+		s := New(b, mac, on, &person{}, nil, &minds{})
 		s.Allow(true)
-		lost := later(0, func() { _ = s.Say(t.Context(), "no, wait", false) })
+		lost := later(0, func() { _ = s.tells(t.Context(), "no, wait", false) })
 		time.Sleep(time.Second)
 		if err := s.Stop(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.Say(t.Context(), "press it", false); err != nil {
+		if err := s.tells(t.Context(), "press it", false); err != nil {
 			t.Fatal(err)
 		}
 		lost()
@@ -1490,13 +1491,13 @@ func TestWhatFailedOutlivesTheNewsOfHowItBegan(t *testing.T) {
 			}
 		})
 		b.slow["Press them"] = 3 * time.Second
-		s := New(b, mac, on, &person{}, nil)
+		s := New(b, mac, on, &person{}, nil, &minds{})
 		s.Allow(true)
 		ctx, quit := context.WithCancel(t.Context())
 		heard := later(0, func() { _ = s.Listen(ctx) })
 		synctest.Wait()
 		given := later(time.Second, quit)
-		if err := s.Say(t.Context(), "Press them", true); err != nil {
+		if err := s.tells(t.Context(), "Press them", true); err != nil {
 			t.Fatal(err)
 		}
 		given()
@@ -1520,17 +1521,17 @@ func TestWhatARunBeganWithComesFirst(t *testing.T) {
 		b.steers()
 		b.slow["Go to linear.app"] = 3 * time.Second
 		on := pretend.New(&mail.Program, app)
-		s := New(b, mac, on, sam, nil)
+		s := New(b, mac, on, sam, nil, &minds{})
 		s.Allow(true)
 		ctx, quit := context.WithCancel(t.Context())
 		heard := later(0, func() { _ = s.Listen(ctx) })
 		synctest.Wait()
 		wait := later(time.Second, func() {
-			if err := s.Say(t.Context(), "quickly, please", false); err != nil {
+			if err := s.tells(t.Context(), "quickly, please", false); err != nil {
 				t.Error(err)
 			}
 		})
-		if err := s.Say(t.Context(), "Go to linear.app", false); err != nil {
+		if err := s.tells(t.Context(), "Go to linear.app", false); err != nil {
 			t.Fatal(err)
 		}
 		wait()
@@ -1558,7 +1559,7 @@ func TestWordsAreHeardInTheirOrder(t *testing.T) {
 		})
 		b.steers()
 		b.slow["here"], b.slow["no, here"] = time.Second, time.Second
-		s := New(b, mac, on, &person{}, nil)
+		s := New(b, mac, on, &person{}, nil, &minds{})
 		s.Allow(true)
 		var waits []func()
 		for i, c := range []struct {
@@ -1567,12 +1568,12 @@ func TestWordsAreHeardInTheirOrder(t *testing.T) {
 		}{{then, "here"}, {last, "no, here"}} {
 			waits = append(waits, later(time.Second+time.Duration(i)*500*time.Millisecond, func() {
 				on.Switch(c.app)
-				if err := s.Say(t.Context(), c.said, true); err != nil {
+				if err := s.tells(t.Context(), c.said, true); err != nil {
 					t.Error(err)
 				}
 			}))
 		}
-		if err := s.Say(t.Context(), "Press it", true); err != nil {
+		if err := s.tells(t.Context(), "Press it", true); err != nil {
 			t.Fatal(err)
 		}
 		for _, wait := range waits {
@@ -1592,7 +1593,7 @@ func TestARunThatIsOverBeforeItIsKnown(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				b := newBrain(func(r *run) { r.writes("It is noon.") })
 				b.slow["what is the time?"] = 3 * time.Second
-				s := New(b, mac, pretend.New(board("Board", "one")), &person{}, nil)
+				s := New(b, mac, pretend.New(board("Board", "one")), &person{}, nil, &minds{})
 				s.Allow(true)
 				ctx, quit := context.WithCancel(t.Context())
 				heard := later(0, func() { _ = s.Listen(ctx) })
@@ -1602,7 +1603,7 @@ func TestARunThatIsOverBeforeItIsKnown(t *testing.T) {
 						_ = s.Stop(t.Context())
 					}
 				})
-				if err := s.Say(t.Context(), "what is the time?", false); err != nil {
+				if err := s.tells(t.Context(), "what is the time?", false); err != nil {
 					t.Fatal(err)
 				}
 				stop()
@@ -1645,13 +1646,13 @@ func TestAGivenUpRunTakesNobodysTurn(t *testing.T) {
 			time.Sleep(3 * time.Second)
 		})
 		b.to = func(w agents.Words) []agents.Taken { return []agents.Taken{{Agent: w.Text, RunID: w.Text}} }
-		s := New(b, mac, on, &person{}, nil)
+		s := New(b, mac, on, &person{}, nil, &minds{})
 		s.Allow(true)
 		ctx, giveUp := context.WithCancel(t.Context())
 		var waits []func()
 		for i, run := range []string{"one", "two", "three"} {
 			mine := map[bool]context.Context{true: ctx, false: t.Context()}[run == "two"]
-			waits = append(waits, later(time.Duration(i)*120*time.Millisecond, func() { _ = s.Say(mine, run, false) }))
+			waits = append(waits, later(time.Duration(i)*120*time.Millisecond, func() { _ = s.tells(mine, run, false) }))
 		}
 		time.Sleep(110 * time.Millisecond)
 		for _, heard := range []string{"one", "two"} { // what comes next comes on the next stream
@@ -1689,7 +1690,7 @@ func TestAStepMayComeBeforeItIsKnownWhoseItIs(t *testing.T) {
 		})
 		b.slow["Go to linear.app"] = 2 * time.Second
 		on := pretend.New(&mail.Program, app)
-		s := New(b, mac, on, sam, nil)
+		s := New(b, mac, on, sam, nil, &minds{})
 		s.Allow(true)
 		ctx, quit := context.WithCancel(t.Context())
 		heard := later(0, func() { _ = s.Listen(ctx) })
@@ -1697,7 +1698,7 @@ func TestAStepMayComeBeforeItIsKnownWhoseItIs(t *testing.T) {
 		if err := s.Stop(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.Say(t.Context(), "Go to linear.app", false); err != nil {
+		if err := s.tells(t.Context(), "Go to linear.app", false); err != nil {
 			t.Fatal(err)
 		}
 		equal(t, "asked to stop", b.stopped(), nil)
@@ -1721,7 +1722,7 @@ func TestAnAnswerAfterAStopBeginsAnew(t *testing.T) {
 				r.awaits()
 				r.does(`press "one"`)
 			})
-			s := New(b, mac, on, &person{}, nil)
+			s := New(b, mac, on, &person{}, nil, &minds{})
 			s.Allow(true)
 			b.mu.Lock()
 			b.begins(t.Context(), "waits", message{"m0", "Press it, once I say so"})
@@ -1752,14 +1753,14 @@ func TestTheFirstTwoWordsAtOnce(t *testing.T) {
 			}
 		})
 		b.slow["Press them"] = time.Second
-		s := New(b, mac, on, &person{}, nil)
+		s := New(b, mac, on, &person{}, nil, &minds{})
 		s.Allow(true)
 		wait := later(500*time.Millisecond, func() {
-			if err := s.Say(t.Context(), "Coder, what is the time?", false); err != nil {
+			if err := s.tells(t.Context(), "Coder, what is the time?", false); err != nil {
 				t.Error(err)
 			}
 		})
-		if err := s.Say(t.Context(), "Press them", false); err != nil {
+		if err := s.tells(t.Context(), "Press them", false); err != nil {
 			t.Fatal(err)
 		}
 		wait()
@@ -1773,12 +1774,12 @@ func TestNobodyWaitsForAStreamThatIsOver(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		b := newBrain(func(*run) {})
 		b.lost["Press them"] = errors.New("no way through")
-		s := New(b, mac, pretend.New(board("Board", "one")), &person{}, nil)
-		if err := s.Say(t.Context(), "Press them", false); err == nil {
+		s := New(b, mac, pretend.New(board("Board", "one")), &person{}, nil, &minds{})
+		if err := s.tells(t.Context(), "Press them", false); err == nil {
 			t.Error("the words were lost, and nobody hears of it")
 		}
 		began := time.Now()
-		if err := s.Say(t.Context(), "what is the time?", false); err != nil {
+		if err := s.tells(t.Context(), "what is the time?", false); err != nil {
 			t.Fatal(err)
 		}
 		if took := time.Since(began); took > time.Second {
@@ -1794,12 +1795,12 @@ func TestNobodyWaitsForAStreamThatIsStuck(t *testing.T) {
 		b := newBrain(func(r *run) { r.writes("It is noon.") })
 		b.slow[""] = time.Hour
 		sam := &person{}
-		s := New(b, mac, pretend.New(board("Board", "one")), sam, nil)
+		s := New(b, mac, pretend.New(board("Board", "one")), sam, nil, &minds{})
 		ctx, quit := context.WithCancel(t.Context())
 		stuck := later(0, func() { _ = s.Listen(ctx) })
 		synctest.Wait()
 		began := time.Now()
-		if err := s.Say(t.Context(), "what is the time?", false); err != nil {
+		if err := s.tells(t.Context(), "what is the time?", false); err != nil {
 			t.Fatal(err)
 		}
 		if took := time.Since(began); took > findsIn+time.Second {
@@ -1809,6 +1810,14 @@ func TestNobodyWaitsForAStreamThatIsStuck(t *testing.T) {
 		quit()
 		stuck()
 	})
+}
+
+// slowly is a computer whose windows take a while to read.
+type slowly struct{ *pretend.Computer }
+
+func (s slowly) Read(ctx context.Context, app act.App) (screen.View, error) {
+	time.Sleep(500 * time.Millisecond)
+	return s.Computer.Read(ctx, app)
 }
 
 // A run is asked to end also where nobody follows it any more, but not for long: the
@@ -1823,7 +1832,7 @@ func TestNobodyWaitsForARunToEnd(t *testing.T) {
 		})
 		b.hangs = true
 		on, sam := pretend.New(board("Board", "one")), &person{}
-		s := New(b, mac, on, sam, nil)
+		s := New(b, mac, on, sam, nil, &minds{})
 		s.Allow(true)
 		ctx, quit := context.WithCancel(t.Context())
 		heard := later(0, func() { _ = s.Listen(ctx) })
@@ -1849,24 +1858,27 @@ func TestNobodyWaitsForARunToEnd(t *testing.T) {
 // go along with their words, which go, or an agent looks.
 func TestLeaveIsLookedAtLast(t *testing.T) {
 	t.Parallel()
-	for name, about := range map[string]bool{"with their words": true, "at a look": false} {
+	for name, c := range map[string]struct {
+		at    time.Duration
+		leave bool // whether the words came with leave to use it
+	}{"with their words": {250 * time.Millisecond, false}, "at a look": {800 * time.Millisecond, true}} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
-				b, began := newBrain(func(r *run) {
-					if got := r.told(t); !about && (got.Problem != noLeave || got.Screen != nil) {
+				b := newBrain(func(r *run) {
+					if got := r.told(t); got.Problem != noLeave || got.Screen != nil {
 						t.Errorf("the agent is told %+v, want that it may not, and no window", got)
 					}
-				}), time.Now()
-				s := New(b, mac, hung{pretend.New(board("Board", "one")), began.Add(800 * time.Millisecond)}, &person{}, nil)
+				})
+				s := New(b, mac, slowly{pretend.New(board("Board", "one"))}, &person{}, nil, &minds{})
 				s.Allow(true)
-				wait := later(400*time.Millisecond, func() { s.Allow(false) })
-				if err := s.Say(t.Context(), "What does this say?", about); err != nil {
+				wait := later(c.at, func() { s.Allow(false) })
+				if err := s.tells(t.Context(), "What does this say?", !c.leave); err != nil {
 					t.Fatal(err)
 				}
 				wait()
-				if with := b.said[0].Computer; about != (with == nil) || with != nil && with.Screen != "" {
-					t.Errorf("the brain gets %+v with the words, want no window", with)
+				if with := b.said[0].Computer; c.leave != (with != nil) || with != nil && with.Screen != "" {
+					t.Errorf("the brain gets %+v with the words, want leave: %v, and no window", with, c.leave)
 				}
 			})
 		})

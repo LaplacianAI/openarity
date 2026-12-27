@@ -49,9 +49,9 @@ func TestAMailIsAnsweredWithAnAgent(t *testing.T) {
 			}
 			r.writes("Priya has your reply.")
 		})
-		s := New(b, mac, pretend.New(&mail.Program), sam, nil)
+		s := New(b, mac, pretend.New(&mail.Program), sam, nil, &minds{})
 		s.Allow(true)
-		if err := s.Say(t.Context(), "Tell Priya Friday works for me", true); err != nil {
+		if err := s.tells(t.Context(), "Tell Priya Friday works for me", true); err != nil {
 			t.Fatal(err)
 		}
 
@@ -74,7 +74,7 @@ func atWork(t *testing.T, sam *person, works func(r *run)) (*Session, *brain, *p
 	t.Helper()
 	mail, b := inbox(), newBrain(works)
 	on := pretend.New(&mail.Program)
-	s := New(b, mac, on, sam, nil)
+	s := New(b, mac, on, sam, nil, &minds{})
 	s.Allow(true)
 	return s, b, mail, on
 }
@@ -114,7 +114,7 @@ func TestNothingIsDoneAfterAStepThatWentWrong(t *testing.T) {
 				t.Errorf("then it is told %+v, want its two steps and no problem", got)
 			}
 		})
-		if err := s.Say(t.Context(), "Tell Priya Friday works", true); err != nil {
+		if err := s.tells(t.Context(), "Tell Priya Friday works", true); err != nil {
 			t.Fatal(err)
 		}
 		if len(mail.Sent) != 1 || slices.ContainsFunc(on.Did(), func(d string) bool { return strings.Contains(d, "Discard") }) {
@@ -144,13 +144,13 @@ func TestAnotherWishAtTheQuestionGoesToTheAgent(t *testing.T) {
 		b.to = func(agents.Words) []agents.Taken {
 			return []agents.Taken{{Agent: "Max", RunID: "run1", Steered: len(b.runs) > 0}}
 		}
-		if err := s.Say(t.Context(), "Tell Priya Friday works", true); err != nil {
+		if err := s.tells(t.Context(), "Tell Priya Friday works", true); err != nil {
 			t.Fatal(err)
 		}
 		if want := []pretend.Reply{{To: "Priya Nair", Text: "Saturday works."}}; !slices.Equal(mail.Sent, want) {
 			t.Errorf("sent %+v, want %+v", mail.Sent, want)
 		}
-		if len(b.said) != 2 || b.said[1].Key == b.said[0].Key {
+		if len(b.said) != 2 || b.said[1].Key == b.said[0].Key || b.said[1].Computer == nil || b.said[1].Computer.Screen != "" {
 			t.Errorf("the brain got %+v, want both things said, each under its own key", b.said)
 		}
 		if slices.ContainsFunc(on.Did(), func(d string) bool { return strings.Contains(d, "Archive") }) {
@@ -173,7 +173,7 @@ func TestStepsGoOnOnceTheAgentHasReadTheirWords(t *testing.T) {
 		b.to = func(agents.Words) []agents.Taken {
 			return []agents.Taken{{Agent: "Max", RunID: "run1", Steered: len(b.runs) > 0}}
 		}
-		if err := s.Say(t.Context(), "Tell Priya Friday works", true); err != nil {
+		if err := s.tells(t.Context(), "Tell Priya Friday works", true); err != nil {
 			t.Fatal(err)
 		}
 		if want := []pretend.Reply{{To: "Priya Nair", Text: "Saturday works."}}; !slices.Equal(mail.Sent, want) {
@@ -199,7 +199,7 @@ func TestAQuestionNobodyAnswersIsTakenBack(t *testing.T) {
 			}
 		})
 		began := time.Now()
-		if err := s.Say(t.Context(), "Tell Priya Friday works", true); err != nil {
+		if err := s.tells(t.Context(), "Tell Priya Friday works", true); err != nil {
 			t.Fatal(err)
 		}
 		unsent(t, mail)
@@ -250,7 +250,7 @@ func TestAnAgentThatLooksNoMoreIsTold(t *testing.T) {
 						r.does(`press "No such thing"`)
 					}
 				})
-				if err := s.Say(t.Context(), "Tell Priya Friday works", true); err != nil {
+				if err := s.tells(t.Context(), "Tell Priya Friday works", true); err != nil {
 					t.Fatal(err)
 				}
 				switch {

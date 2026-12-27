@@ -916,3 +916,21 @@ func TestANameHasNoSignsThatShowNothing(t *testing.T) {
 		t.Errorf("read %q and %q holding %q", v[1].Label(), v[2].Label(), v[2].Value)
 	}
 }
+
+// Some names in a window tell what kind it is: what can be used and what heads it,
+// each once, those of a web page before what stands around it.
+func TestAWindowHasNames(t *testing.T) {
+	t.Parallel()
+	shop := New([]Item{
+		it(-1, Window, "Safari"), it(0, Button, "New tab"), it(0, Button, "Share"), it(0, Page, "Shoes"),
+		it(3, Heading, "Trail shoes"), says(3, "Free returns"), it(3, Button, "Size 9"), it(3, Button, "Size 9"), it(3, Button, "Buy\nnow"), it(3, Button, ""),
+	})
+	for most, want := range map[int]string{0: "", 2: "Trail shoes|Size 9", 4: "Trail shoes|Size 9|Buy now|New tab", 9: "Trail shoes|Size 9|Buy now|New tab|Share"} {
+		if got := strings.Join(shop.Names(most), "|"); got != want {
+			t.Errorf("%d names: %q, want %q", most, got, want)
+		}
+	}
+	if got := New([]Item{it(-1, Window, "Mail"), it(0, Button, "Reply"), it(0, Row, "Dana")}).Names(8); strings.Join(got, "|") != "Reply|Dana" {
+		t.Errorf("with no page: %q", got)
+	}
+}

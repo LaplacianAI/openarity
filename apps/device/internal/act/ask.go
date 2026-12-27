@@ -32,7 +32,7 @@ func called(it screen.Item) string {
 
 // where is what stands around an item that is in no row, so that a person knows
 // which it is: one of several with its name, or one that deletes, pays or the
-// like, whose name does not say what.
+// like, or may, whose name does not say what.
 func where(v screen.View, it screen.Item) string {
 	at, called := v.Place(it), 0
 	for _, t := range v {
@@ -40,7 +40,7 @@ func where(v screen.View, it screen.Item) string {
 			called++
 		}
 	}
-	if at < 0 || it.Of != "" || called < 2 && !danger.MatchString(it.Label()) {
+	if at < 0 || it.Of != "" || called < 2 && !danger.MatchString(it.Label()) && !vague.MatchString(it.Label()) {
 		return ""
 	}
 	before, after := v.Around(at)

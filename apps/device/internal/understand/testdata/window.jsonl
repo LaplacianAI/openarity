@@ -1,0 +1,240 @@
+{"said": "what does she want from me", "window": true, "app": "Mail", "title": "Re: Saturday catering - Inbox", "names": ["Reply", "Forward", "From: Farida Nasser", "Archive", "Final headcount?", "menu_v2.pdf", "Flag", "Inbox 14"], "likely": 0.8574}
+{"said": "answer him and say the second one looks better to me", "window": true, "app": "Slack", "title": "#design-crit - Northwind workspace", "names": ["Threads", "Message #design-crit", "Tomasz Wrona", "onboarding-mock.png", "3 replies", "Huddle", "Direct messages"], "likely": 0.8186}
+{"said": "um can you put the grey ones in the bag in a ten", "window": true, "app": "Safari", "title": "Trail running shoes - Summit Outfitters", "names": ["Add to bag", "Size 9", "Size 10", "Colour: moss", "Colour: slate", "Free returns", "Reviews (212)", "Size guide"], "likely": 0.8902}
+{"said": "Coder why are those checks failing", "window": true, "app": "Google Chrome", "title": "Pull request: Retry failed uploads #88", "names": ["Files changed", "uploader.py", "Review changes", "Approve", "Comment", "Checks 2 failing", "Conversation"], "likely": 0.9439}
+{"said": "why is april so much higher than march", "window": true, "app": "Numbers", "title": "Household budget 2026", "names": ["Groceries", "Rent", "Utilities", "Total", "March", "April", "Add Row", "Notes column"], "likely": 0.8977}
+{"said": "move the dentist to friday same time", "window": true, "app": "Calendar", "title": "Week of 12 January", "names": ["Standup", "Dentist", "Design review", "Lunch with Kwame", "Today", "New Event", "Thursday"], "likely": 0.8197}
+{"said": "get rid of the installer", "window": true, "app": "Finder", "title": "Downloads", "names": ["scan_0041.pdf", "IMG_2210.heic", "lease-signed.pdf", "installer.dmg", "Date Added", "Size", "New Folder"], "likely": 0.9424}
+{"said": "the blurry one can go", "window": true, "app": "Photos", "title": "Recents", "names": ["Albums", "Favourites", "beach sunset", "group at table", "blurry dog", "Select", "Share", "Delete"], "likely": 0.926}
+{"said": "skip to the third song", "window": true, "app": "Music", "title": "Late Night Drive playlist", "names": ["Play", "Shuffle", "Harbour Lights", "Slow Orbit", "Paper Kites", "Add to Library", "Up Next"], "likely": 0.9523}
+{"said": "make the text a bit bigger please", "window": true, "app": "System Settings", "title": "Displays", "names": ["Brightness", "Night Shift", "Resolution", "Larger Text", "More Space", "True Tone", "Arrange"], "likely": 0.9905}
+{"said": "Coder, what is wrong with this function", "window": true, "app": "Visual Studio Code", "title": "invoice_parser.py - billing-tools", "names": ["parse_line", "def total_due", "Explorer", "Problems 3", "Run", "tests/", "Terminal"], "likely": 0.9354}
+{"said": "what's it complaining about", "window": true, "app": "Terminal", "title": "zsh - deploy - 120x40", "names": ["npm run build", "error TS2345", "src/cart.ts:41", "Build failed", "exit code 1", "Shell", "Tab 2"], "likely": 0.9594}
+{"said": "how much notice do I have to give according to this", "window": true, "app": "Preview", "title": "Apartment lease.pdf", "names": ["Page 3 of 11", "Deposit", "Notice period", "Pets", "Signature of tenant", "Highlight", "Search"], "likely": 0.9778}
+{"said": "turn my camera off", "window": true, "app": "Zoom", "title": "Weekly sync - Meeting", "names": ["Mute", "Stop Video", "Participants (6)", "Chat", "Share Screen", "Leave", "Raise Hand"], "likely": 0.9398}
+{"said": "which one would get me there before dinner", "window": true, "app": "Google Chrome", "title": "Flights Lisbon to Nairobi - SkyCompare", "names": ["Cheapest", "Fastest", "1 stop", "Select", "07:15 departure", "22:40 departure", "Baggage filter"], "likely": 0.9342}
+{"said": "the second paragraph is too stiff loosen it up a bit", "window": true, "app": "Pages", "title": "Cover letter draft", "names": ["Dear Hiring Team", "opening paragraph", "Experience", "Kind regards", "Format", "Insert", "Word count 412"], "likely": 0.9592}
+{"said": "swap those two bullet points around", "window": true, "app": "Keynote", "title": "Q1 roadmap", "names": ["Slide 4", "Milestones", "Presenter notes", "Add Slide", "Play", "Chart", "Risks"], "likely": 0.8933}
+{"said": "the other one", "window": true, "app": "Maps", "title": "Coffee near Shibuya", "names": ["Blue Door Coffee", "Kissa Mori", "Directions", "Open now", "4.7 stars", "Walk 6 min", "Save"], "likely": 0.9442}
+{"said": "tell her yes but after four", "window": true, "app": "Messages", "title": "Ngozi", "names": ["Are we still on for Sunday?", "Delivered", "iMessage field", "photo of a cake", "FaceTime", "Details"], "likely": 0.8849}
+{"said": "fill in the nationality as Peruvian", "window": true, "app": "Google Chrome", "title": "Visa application - Step 2 of 5", "names": ["Passport number", "Date of issue", "Nationality", "Save and continue", "Back", "Upload photo", "Purpose of travel"], "likely": 0.9411}
+{"said": "give the crash one to Mei and make it urgent", "window": true, "app": "Linear", "title": "Mobile bugs - Active", "names": ["MOB-214 Login loop", "MOB-219 Crash on rotate", "In Progress", "Assignee", "Priority", "New issue", "Filter"], "likely": 0.8125}
+{"said": "reply to Diego's comment saying I've booked it", "window": true, "app": "Google Docs", "title": "Trip plan - Oaxaca", "names": ["Day 1", "Day 2", "Hotel booking", "Comments", "Share", "Suggesting", "Budget table"], "likely": 0.9306}
+{"said": "Ops when did that spike start", "window": true, "app": "Grafana", "title": "API latency dashboard", "names": ["p95 latency", "Error rate", "Last 6 hours", "checkout service", "Refresh", "Add panel", "Alerts"], "likely": 0.633}
+{"said": "did we actually pay this", "window": true, "app": "Mail", "title": "Invoice INV-3391 overdue", "names": ["From: Lakeside Print Co", "Amount 420.00", "Due 2 December", "Reply", "Move to Junk", "Pay online", "invoice.pdf"], "likely": 0.8667}
+{"said": "sum it up for me in a couple of lines", "window": true, "app": "Safari", "title": "City council approves new tram line - Herald", "names": ["Share", "Subscribe", "Route map", "Comments 88", "Reader view", "Related stories", "By Ana Lima"], "likely": 0.8137}
+{"said": "add socks and a toothbrush", "window": true, "app": "Notes", "title": "Packing list", "names": ["passport", "charger", "rain jacket", "sunscreen", "Checklist", "New Note", "medication"], "likely": 0.7759}
+{"said": "who's got nobody next to them on saturday", "window": true, "app": "Excel", "title": "Volunteer rota.xlsx", "names": ["Name", "Saturday AM", "Saturday PM", "Ravi", "Ingrid", "Sheet2", "Sort", "Filter"], "likely": 0.8352}
+{"said": "take one of the oat milks out", "window": true, "app": "Google Chrome", "title": "Your cart - GreenGrocer", "names": ["Oat milk x2", "Bananas", "Remove", "Promo code", "Checkout", "Delivery slot", "Subtotal"], "likely": 0.8657}
+{"said": "put me down for saturday", "window": true, "app": "Discord", "title": "#raid-planning", "names": ["Poll: Friday or Saturday", "Yuki", "Vote", "Pinned messages", "Message #raid-planning", "Members", "Events"], "likely": 0.9599}
+{"said": "hey can you make that button the same green as the header", "window": true, "app": "Figma", "title": "Checkout flow - v3", "names": ["Frame: Payment", "Pay button", "Layers", "Fill", "Comment", "Share", "Prototype"], "likely": 0.7089}
+{"said": "okay so um I need you to read through whatever she sent and tell me if there's anything I have to sign or pay before the end of the week", "window": true, "app": "Mail", "title": "Fwd: School trip permission", "names": ["From: Ms. Haddad", "permission_form.pdf", "Reply All", "Deadline Friday", "Attachments", "Print", "Archive"], "likely": 0.966}
+{"said": "which port is the database on", "window": true, "app": "Visual Studio Code", "title": "docker-compose.yml - shopfront", "names": ["services", "web", "db", "ports", "volumes", "Source Control", "Outline"], "likely": 0.8394}
+{"said": "can't make it say no", "window": true, "app": "Calendar", "title": "Invitation: Budget check-in", "names": ["Accept", "Maybe", "Decline", "Organiser: Olumide", "14:00 - 14:30", "Room Cedar", "Add note"], "likely": 0.9553}
+{"said": "who sings that", "window": true, "app": "Spotify", "title": "Discover Weekly", "names": ["Liked Songs", "Glass River", "Northbound", "Follow", "Queue", "Devices", "Search"], "likely": 0.8315}
+{"said": "Research can you dig up what people say about working at this place", "window": true, "app": "Google Chrome", "title": "Job posting - Data Analyst", "names": ["Apply now", "Requirements", "Salary range", "Remote policy", "Closing date", "About us", "Save job"], "likely": 0.5877}
+{"said": "Ops clear out whatever is eating the space on this box", "window": true, "app": "Terminal", "title": "ssh staging-02", "names": ["df -h", "/dev/sda1 96%", "/var/log", "Filesystem", "Avail", "Mounted on", "staging-02 $"], "likely": 0.9236}
+{"said": "would a two metre sofa fit along the long wall", "window": true, "app": "Preview", "title": "Floor plan.png", "names": ["Kitchen 3.2 x 2.8", "Bedroom", "Balcony", "Living room", "Markup", "Zoom", "Rotate"], "likely": 0.8674}
+{"said": "which numbers is she after", "window": true, "app": "Slack", "title": "Direct message with Siobhan", "names": ["Siobhan Kelly", "Can you send the numbers?", "Message field", "Today", "Canvas", "Files", "Huddle"], "likely": 0.7069}
+{"said": "Helper pull out the three angriest ones", "window": true, "app": "Google Sheets", "title": "Survey responses", "names": ["Timestamp", "Rating", "Comments", "Row 48", "Freeze", "Insert chart", "Form link"], "likely": 0.8231}
+{"said": "how much of everything if there's ten of us", "window": true, "app": "Safari", "title": "Lentil soup recipe - Home Kitchen", "names": ["Serves 4", "Ingredients", "Method", "Print recipe", "1 cup red lentils", "Rate", "Jump to recipe"], "likely": 0.91}
+{"said": "delete the duplicate", "window": true, "app": "Contacts", "title": "All Contacts", "names": ["Arjun Mehta", "Arjun Pillai", "Edit", "mobile", "email", "Add Contact", "Groups"], "likely": 0.8188}
+{"said": "say it arrived broken and send it", "window": true, "app": "Google Chrome", "title": "Returns centre - Order 7782", "names": ["Reason for return", "Too small", "Damaged", "Refund to card", "Drop-off point", "Submit return", "Cancel"], "likely": 0.8978}
+{"said": "tell Chiara the later one works", "window": true, "app": "Mail", "title": "Re: Guest talk - March", "names": ["From: Prof. Chiara Bianchi", "Would the 12th or 19th suit you?", "Reply", "Signature", "Sent", "Drafts"], "likely": 0.7562}
+{"said": "zip those two folders and send them to Mateo", "window": true, "app": "Finder", "title": "Wedding photos", "names": ["ceremony/", "dinner/", "DSC_001.jpg", "DSC_002.jpg", "Kind", "Share", "Tags"], "likely": 0.9246}
+{"said": "shift the orchard one over to done", "window": true, "app": "Notion", "title": "Reading list", "names": ["To read", "Reading", "Done", "The Quiet Orchard", "Salt Roads", "New", "Rating"], "likely": 0.9086}
+{"said": "heading's cut off fix it", "window": true, "app": "Keynote", "title": "Pitch for the library board", "names": ["Slide 7", "photo of reading room", "title box", "Animate", "Document", "Fonts"], "likely": 0.8697}
+{"said": "which day's better for a long walk", "window": true, "app": "Google Chrome", "title": "Weather - Reykjavik 10 day", "names": ["Saturday", "Sunday", "Rain 80%", "Wind 40 km/h", "Hourly", "Radar", "Change city"], "likely": 0.9531}
+{"said": "Helper write something polite back saying we need two more days", "window": true, "app": "Microsoft Teams", "title": "Project Falcon chat", "names": ["Zanele Dlamini", "shared timeline.xlsx", "Reply", "React", "Meet now", "Files tab", "Posts"], "likely": 0.6795}
+{"said": "Coder fix it", "window": true, "app": "Xcode", "title": "ProfileView.swift", "names": ["Build Failed", "Cannot find 'avatarURL' in scope", "Run", "Navigator", "struct ProfileView", "Preview canvas"], "likely": 0.9016}
+{"said": "clear out the junk in here", "window": true, "app": "Mail", "title": "Inbox - 37 unread", "names": ["Parcel on its way", "Team offsite poll", "Your statement is ready", "Newsletter", "Mark as Read", "Delete", "Unsubscribe"], "likely": 0.9253}
+{"said": "is that good or bad", "window": true, "app": "Google Chrome", "title": "Analytics - Bakery website", "names": ["Visitors 1,204", "Bounce rate", "Top pages", "/menu", "/order", "Last 28 days", "Export"], "likely": 0.798}
+{"said": "when does that one flower", "window": true, "app": "Books", "title": "Field Guide to Alpine Plants", "names": ["Chapter 5", "Bookmark", "Gentian", "Edelweiss", "Table of Contents", "Highlight", "Look Up"], "likely": 0.9437}
+{"said": "pick the middle one and pay monthly", "window": true, "app": "Safari", "title": "Compare phone plans", "names": ["Basic 10 GB", "Plus 50 GB", "Unlimited", "Choose plan", "Roaming included", "Monthly", "Yearly"], "likely": 0.9675}
+{"said": "Helper turn the action items into reminders for me", "window": true, "app": "Google Docs", "title": "Meeting minutes - tenants association", "names": ["Attendees", "Apologies", "Lift repairs", "Action items", "Next meeting", "Outline", "Share"], "likely": 0.818}
+{"said": "chop off everything before where I am now", "window": true, "app": "Quicktime Player", "title": "interview_raw.mov", "names": ["Play", "Pause", "00:14:32", "Trim", "Volume", "File", "Share"], "likely": 0.9562}
+{"said": "uh window seat if there's one going", "window": true, "app": "Google Chrome", "title": "Seat selection - Coach 4", "names": ["12A window", "12B aisle", "14C", "Table seat", "Quiet coach", "Confirm", "Skip"], "likely": 0.9717}
+{"said": "say I've got it covered", "window": true, "app": "Messages", "title": "Family group", "names": ["Abuela", "Who is bringing the dessert?", "Liked by Pablo", "iMessage field", "photo", "Info"], "likely": 0.8706}
+{"said": "Coder add a troubleshooting section under usage", "window": true, "app": "Visual Studio Code", "title": "README.md - weather-cli", "names": ["Installation", "Usage", "License", "Preview", "Commit", "Changes 2", "main branch"], "likely": 0.9347}
+{"said": "Research is this a sensible build up or am I doing too much", "window": true, "app": "Numbers", "title": "Marathon training log", "names": ["Week 9", "Distance", "Pace", "Long run 24 km", "Rest", "Chart 1", "Add Sheet"], "likely": 0.9013}
+{"said": "set an alarm two hours before boarding", "window": true, "app": "Preview", "title": "Boarding pass.pdf", "names": ["Gate B14", "Seat 22F", "Boarding 06:40", "QR code", "Passenger", "Print", "Share"], "likely": 0.9639}
+{"said": "how many invoices did we send out in October", "window": false, "app": "Mail", "title": "Re: Invoices for November", "names": ["From: Aiko Tanaka", "Reply", "November summary.xlsx", "Outstanding", "Paid", "Forward", "Archive"], "likely": 0.5777}
+{"said": "Ops is the production server up", "window": false, "app": "Slack", "title": "#deployments", "names": ["deploy succeeded", "staging", "Message #deployments", "Thread", "Pinned", "Huddle", "Bookmarks"], "likely": 0.8286}
+{"said": "what's the weather going to be like in Oslo on friday", "window": false, "app": "Google Chrome", "title": "Weather - Lagos this week", "names": ["Monday", "Humidity", "Rain 60%", "Hourly", "Radar", "Change city", "Feels like"], "likely": 0.8612}
+{"said": "remind me to call the plumber tomorrow at nine", "window": false, "app": "Calendar", "title": "March 2026", "names": ["Team offsite", "Payday", "Holiday", "New Event", "Month view", "Today", "Calendars"], "likely": 0.5839}
+{"said": "Coder what did we decide last week about how long login sessions last", "window": false, "app": "Visual Studio Code", "title": "auth_service.go - gateway", "names": ["func Login", "session token", "Explorer", "Problems", "Debug", "go.mod", "Terminal"], "likely": 0.7597}
+{"said": "order more coffee beans is on my list isn't it remind me on saturday", "window": false, "app": "Safari", "title": "Best espresso machines of the year", "names": ["Our top pick", "Budget choice", "Grinder", "Check price", "Pros", "Cons", "Subscribe"], "likely": 0.3843}
+{"said": "tell Hassan I'm running ten minutes late", "window": false, "app": "Mail", "title": "Lunch on Thursday?", "names": ["From: Lucia Ferrari", "Reply", "Thursday 12:30", "Trattoria", "Archive", "Delete", "Flag"], "likely": 0.81}
+{"said": "how many tickets did we close this sprint", "window": false, "app": "Linear", "title": "MOB-214 Login loop", "names": ["Description", "Steps to reproduce", "In Progress", "Assignee", "Comments", "Priority High", "Link"], "likely": 0.4792}
+{"said": "Research find me some studies on whether music helps people concentrate", "window": false, "app": "Music", "title": "Focus Beats", "names": ["Play", "Shuffle", "Deep Work", "Rainfall", "Library", "Radio", "Up Next"], "likely": 0.8588}
+{"said": "what's fifteen percent of eighty six", "window": false, "app": "Google Sheets", "title": "Expenses - client dinners", "names": ["Date", "Amount", "Receipt link", "Total", "Approved", "Sheet1", "Filter"], "likely": 0.7472}
+{"said": "Ops check whether last night's backup on the database server finished", "window": false, "app": "Terminal", "title": "zsh - backup script", "names": ["rsync -av", "sent 2.1G bytes", "total size", "speedup is", "~/backups", "Shell", "New Tab"], "likely": 0.92}
+{"said": "Helper are you there", "window": false, "app": "Messages", "title": "Mum", "names": ["Did you eat?", "Delivered", "iMessage field", "photo of garden", "FaceTime", "Details"], "likely": 0.8353}
+{"said": "when's my dentist appointment again", "window": false, "app": "Preview", "title": "Car insurance policy.pdf", "names": ["Excess", "Cover summary", "Page 1 of 9", "Claims line", "Renewal date", "Search", "Markup"], "likely": 0.7154}
+{"said": "Helper draft a short note to the new starter welcoming them their name is Amara and they start on Monday", "window": false, "app": "Zoom", "title": "Zoom Meeting - Hiring panel", "names": ["Mute", "Chat", "Participants", "Record", "Leave", "Reactions", "Share Screen"], "likely": 0.6995}
+{"said": "what's the capital of Mongolia", "window": false, "app": "Google Chrome", "title": "Trains Madrid to Seville - RailBook", "names": ["Outbound", "09:00", "11:30", "Return", "Passengers", "Search", "Seat map"], "likely": 0.3869}
+{"said": "Research what were the big trends in our industry reports from last quarter that you summarised for me", "window": false, "app": "Keynote", "title": "Sales kickoff", "names": ["Revenue chart", "Slide 2", "Targets", "Play", "Add Slide", "Presenter notes", "Table"], "likely": 0.7836}
+{"said": "when is the tax return deadline", "window": false, "app": "Finder", "title": "Tax documents", "names": ["2025/", "receipts/", "P60.pdf", "Name", "Date Modified", "New Folder", "Tags"], "likely": 0.7485}
+{"said": "tell me a joke", "window": false, "app": "Slack", "title": "#random", "names": ["cat gif", "Ebony Carter", "Message #random", "React", "Threads", "Channels", "Apps"], "likely": 0.9022}
+{"said": "every weekday at eight send me a summary of open pull requests", "window": false, "app": "Notion", "title": "On-call schedule", "names": ["Primary", "Secondary", "Week 3", "Handover notes", "Calendar view", "New", "Share"], "likely": 0.6434}
+{"said": "Helper write me a haiku about autumn leaves", "window": false, "app": "Google Docs", "title": "Newsletter - spring issue", "names": ["Headline", "From the editor", "Events", "Suggesting", "Share", "Comments", "Outline"], "likely": 0.6621}
+{"said": "did Coder ever finish that export script I asked for", "window": false, "app": "Mail", "title": "Your parcel has been dispatched", "names": ["Track parcel", "Order 5521", "Estimated Tuesday", "Reply", "Unsubscribe", "Archive"], "likely": 0.0742}
+{"said": "cancel the seven o'clock reminder", "window": false, "app": "Photos", "title": "Trip to Hoi An", "names": ["lantern street", "boat", "noodle bowl", "Edit", "Favourite", "Info", "Share"], "likely": 0.5675}
+{"said": "Coder search our repo for anywhere we still use the old date library", "window": false, "app": "Google Chrome", "title": "Pull request: Update payment webhook #102", "names": ["Files changed", "webhook.ts", "Approve", "Checks passing", "Conversation", "Merge", "Reviewers"], "likely": 0.3802}
+{"said": "um what's another word for sustainable I keep wanting a different one for a thing I'm saying to Kofi later", "window": false, "app": "Microsoft Word", "title": "Grant application.docx", "names": ["Project summary", "Budget", "Timeline", "Track Changes", "Review", "Heading 1", "Word count"], "likely": 0.6016}
+{"said": "is our office network provider having an outage today can you look it up", "window": false, "app": "System Settings", "title": "Wi-Fi", "names": ["Known Networks", "Details", "Other Networks", "Ask to join", "Advanced", "Firewall", "Bluetooth"], "likely": 0.0961}
+{"said": "tell Nadia the report is done and she can have a look whenever", "window": false, "app": "Maps", "title": "Directions to Heathrow Terminal 5", "names": ["Drive 48 min", "Transit", "Leave now", "Steps", "Avoid tolls", "Share ETA"], "likely": 0.79}
+{"said": "Ops restart the worker on staging", "window": false, "app": "Visual Studio Code", "title": "test_orders.py - shop-api", "names": ["test_refund", "assert", "Testing", "Run Tests", "Explorer", "Output", "Python 3.12"], "likely": 0.9064}
+{"said": "what's the deadline on the ticket for the search rewrite", "window": false, "app": "Mail", "title": "Re: Project deadline moved", "names": ["From: Sven Lindqvist", "new date 4 April", "Reply All", "Gantt.pdf", "Forward", "Archive"], "likely": 0.838}
+{"said": "Coder write me a little script that renames all files in a folder by the date they were made", "window": false, "app": "Safari", "title": "Python documentation - datetime", "names": ["strftime", "timedelta", "Table of Contents", "Search", "Examples", "Next topic", "Report a bug"], "likely": 0.7559}
+{"said": "what time is it in Auckland right now", "window": false, "app": "Calendar", "title": "Friday 16 January", "names": ["Standup 09:30", "Review with Joon", "Gym", "New Event", "Day view", "Invitees"], "likely": 0.656}
+{"said": "set a timer for twenty five minutes", "window": false, "app": "Google Chrome", "title": "Recipe - Chicken adobo", "names": ["Ingredients", "vinegar", "soy sauce", "bay leaves", "Method", "Print", "Serves 6"], "likely": 0.86}
+{"said": "can you ask Valentina if she's free for a call at three", "window": false, "app": "Slack", "title": "Direct message with Ibrahim", "names": ["Ibrahim Sesay", "see you at the demo", "Message field", "Files", "Huddle", "Canvas"], "likely": 0.6604}
+{"said": "Ops when does the certificate on our main domain expire", "window": false, "app": "Grafana", "title": "Disk usage - all hosts", "names": ["web-01", "db-01", "Usage %", "Last 24 hours", "Refresh", "Alerts", "Explore"], "likely": 0.5243}
+{"said": "find me three vegetarian friendly caterers in Porto", "window": false, "app": "Numbers", "title": "Wedding guest list", "names": ["Name", "RSVP", "Dietary", "Table", "Vegetarian", "Add Row", "Sort"], "likely": 0.3587}
+{"said": "what did I ask you to do yesterday", "window": false, "app": "Spotify", "title": "Podcast: The Long Game", "names": ["Episode 41", "Follow", "Play", "Show notes", "Queue", "Download"], "likely": 0.6141}
+{"said": "Helper remember that my sister's birthday is the third of May", "window": false, "app": "Notes", "title": "Gift ideas", "names": ["scarf for Leila", "puzzle", "plant pot", "New Note", "Checklist", "Pinned"], "likely": 0.4703}
+{"said": "tell Ruta the interview candidate cancelled and we'll reschedule next week", "window": false, "app": "Google Chrome", "title": "Job board - Frontend roles", "names": ["Filter", "Remote", "Senior", "Apply", "Saved jobs", "Posted today", "Salary"], "likely": 0.8452}
+{"said": "Coder who on the team last touched the notifications module", "window": false, "app": "Terminal", "title": "git log - mobile-app", "names": ["commit 9f3a2c", "fix login redirect", "Author: Emeka", "Date", "HEAD -> main", "Merge branch"], "likely": 0.7907}
+{"said": "hey uh could you keep an eye on the price of flights to Tokyo and let me know if it drops below six hundred", "window": false, "app": "Preview", "title": "Museum brochure.pdf", "names": ["Opening hours", "Tickets", "Floor map", "Cafe", "Exhibitions", "Page 2 of 6", "Zoom"], "likely": 0.1132}
+{"said": "Helper what did we agree in the last planning meeting about hiring", "window": false, "app": "Mail", "title": "Meeting notes from Tuesday", "names": ["From: Paolo", "Action items", "Reply", "notes.docx", "Forward", "Flag", "Archive"], "likely": 0.6991}
+{"said": "stop the daily news summary I don't need it anymore", "window": false, "app": "Books", "title": "A History of Clocks", "names": ["Chapter 2", "Water clocks", "Bookmark", "Highlight", "Library", "Aa"], "likely": 0.9212}
+{"said": "thanks that's all for now", "window": false, "app": "Xcode", "title": "NetworkClient.swift", "names": ["fetch()", "URLSession", "Build Succeeded", "Run", "Navigator", "Breakpoints"], "likely": 0.8962}
+{"said": "Ops are any of our servers running hot right now", "window": false, "app": "Google Sheets", "title": "Server costs 2026", "names": ["Provider", "Monthly", "Region", "Total", "Chart", "Sheet2", "Share"], "likely": 0.8458}
+{"said": "let Anya know I won't be in on Monday", "window": false, "app": "Figma", "title": "Logo explorations", "names": ["Version A", "Version B", "Layers", "Export", "Comment", "Colour styles", "Present"], "likely": 0.7101}
+{"said": "how long is a marathon in miles", "window": false, "app": "Safari", "title": "Used bikes for sale - Local Classifieds", "names": ["Road bike 54cm", "Hybrid", "Contact seller", "Price", "Sort by newest", "Save search"], "likely": 0.1098}
+{"said": "Research give me a quick rundown on who won the big literature prizes this year", "window": false, "app": "Discord", "title": "#book-club", "names": ["Next pick vote", "Priyanka", "Message #book-club", "Pinned", "Members", "Events"], "likely": 0.4209}
+{"said": "schedule a standup summary for every Monday morning from our closed tickets", "window": false, "app": "Microsoft Teams", "title": "Standup chat", "names": ["Yesterday", "Today", "Blockers", "Reply", "Meet", "Files", "Activity"], "likely": 0.5333}
+{"said": "tell Marek thanks for covering for me yesterday", "window": false, "app": "Google Chrome", "title": "Cloud billing - December", "names": ["Current charges", "Forecast", "Compute", "Storage", "Download invoice", "Budgets", "Payment method"], "likely": 0.4315}
+{"said": "tell Thandiwe happy birthday from me", "window": false, "app": "Mail", "title": "Dinner reservation confirmed", "names": ["Table for 4", "Friday 20:00", "Modify booking", "Cancel booking", "Reply", "Add to Calendar", "Archive"], "likely": 0.7189}
+{"said": "can you message Rafael and say the keys are with reception", "window": false, "app": "Google Docs", "title": "Holiday rota", "names": ["December", "January", "Cover", "Comments", "Share", "Outline", "Editing"], "likely": 0.6912}
+{"said": "Coder how does our team usually name database migrations", "window": false, "app": "Visual Studio Code", "title": "schema.sql - clinic-app", "names": ["CREATE TABLE patients", "appointments", "Explorer", "Run Query", "Source Control", "Problems"], "likely": 0.8824}
+{"said": "let Jia Hui know the desk for her new room has arrived", "window": false, "app": "Safari", "title": "Standing desks - Office Supply Co", "names": ["Add to cart", "Height range", "Oak top", "White top", "Compare", "Reviews", "Delivery"], "likely": 0.7155}
+{"said": "Helper every Friday afternoon write up what the team got done that week", "window": false, "app": "Google Chrome", "title": "Support inbox - Helpdesk", "names": ["Open 14", "Pending", "Solved", "Assign", "Reply", "Priority", "Tags"], "likely": 0.5783}
+{"said": "Ops is the status page showing any incidents today", "window": false, "app": "Terminal", "title": "ping test", "names": ["64 bytes from", "time=23 ms", "packet loss 0%", "round-trip", "statistics", "zsh"], "likely": 0.9406}
+{"said": "remind me to leave for the airport at five", "window": false, "app": "Music", "title": "Songs for the road", "names": ["Play", "Shuffle", "Long Way Home", "Coastline", "Add", "Lyrics", "Queue"], "likely": 0.5215}
+{"said": "tell Gustavo I can do the school run on Wednesday", "window": false, "app": "Slack", "title": "#marketing", "names": ["Launch date?", "Chidi Okafor", "Message #marketing", "Reply in thread", "Files", "Canvas"], "likely": 0.4915}
+{"said": "how many days are there between the first of June and the twentieth of August", "window": false, "app": "Calendar", "title": "April 2026", "names": ["Conference", "Sprint review", "Birthday", "New Event", "Week", "Month"], "likely": 0.748}
+{"said": "what do you remember about how I like my reports written", "window": false, "app": "Preview", "title": "Router manual.pdf", "names": ["Reset button", "LED indicators", "Admin password", "Page 4 of 20", "Search", "Sidebar"], "likely": 0.3515}
+{"said": "Research put together five questions for a catering supplier meeting", "window": false, "app": "Notes", "title": "Interview questions", "names": ["Tell us about a project", "Why this role", "Salary expectations", "New Note", "Checklist", "Share"], "likely": 0.7516}
+{"said": "please tell Oksana that the meeting with the accountant is now Tuesday at two", "window": false, "app": "Mail", "title": "Your electricity statement", "names": ["View bill", "Account number", "Amount due", "Due date", "Reply", "Unsubscribe", "Archive"], "likely": 0.1696}
+{"said": "fill in this form with my name and work address", "window": true}
+{"said": "reply to this mail and say Friday works", "window": true}
+{"said": "find the cheapest flight on this page and select it", "window": true}
+{"said": "rename these three files to match the invoice numbers", "window": true}
+{"said": "turn on dark mode and set the wallpaper to black", "window": true}
+{"said": "copy this table into a new note", "window": true}
+{"said": "sort this sheet by date and bold the header", "window": true}
+{"said": "export this slide deck as a PDF to my desktop", "window": true}
+{"said": "add Priya to this calendar event and move it to three", "window": true}
+{"said": "drag the budget file into the finance folder", "window": true}
+{"said": "find the settings page here and turn off notifications", "window": true}
+{"said": "highlight every total in this sheet", "window": true}
+{"said": "crop this picture to a square and save it", "window": true}
+{"said": "open the zip in downloads and move the photos out", "window": true}
+{"said": "make a new folder called taxes and put these PDFs in it", "window": true}
+{"said": "ask the research agent to compare these three vendors", "window": false}
+{"said": "what did we decide about pricing last week", "window": false}
+{"said": "every morning at nine send me a summary of new issues", "window": false}
+{"said": "summarise all open pull requests in our repo", "window": false}
+{"said": "run the weekly report", "window": false}
+{"said": "remember that I prefer short answers", "window": false}
+{"said": "find everything we know about Acme and write a brief", "window": false}
+{"said": "which runs failed last night", "window": false}
+{"said": "get the reviewer agent to look at my latest pull request", "window": false}
+{"said": "research the best CRM for a ten person team and send me a report", "window": false}
+{"said": "watch the status page and tell me when it recovers", "window": false}
+{"said": "what did the support agent answer Dana yesterday", "window": false}
+{"said": "draft a launch plan with the marketing agent", "window": false}
+{"said": "check the server logs for errors since midnight", "window": false}
+{"said": "every Friday, collect the team's updates into one post", "window": false}
+{"said": "put these screenshots into a folder called bugs", "window": true}
+{"said": "change the font in this document to Georgia", "window": true}
+{"said": "find the cheapest hotel on this page and open it", "window": true}
+{"said": "answer this message with see you at six", "window": true}
+{"said": "fill the date field with next Monday", "window": true}
+{"said": "turn off bluetooth and lower the brightness", "window": true}
+{"said": "move this window to the left half and open Notes on the right", "window": true}
+{"said": "download all the attachments in this mail", "window": true}
+{"said": "crop the photo and make it black and white", "window": true}
+{"said": "copy the address from this page into my contacts", "window": true}
+{"said": "make the first row of this sheet bold", "window": true}
+{"said": "accept the calendar invite that's open", "window": true}
+{"said": "close all the tabs except this one", "window": true}
+{"said": "save this page as a PDF in documents", "window": true}
+{"said": "open the second search result and scroll to the prices", "window": true}
+{"said": "pick the blue one and choose size medium", "window": true}
+{"said": "rename this file to final version", "window": true}
+{"said": "translate the selected paragraph in this document", "window": true}
+{"said": "play my focus playlist and turn the volume down", "window": true}
+{"said": "start a new note and type the shopping list", "window": true}
+{"said": "ask the support agent to handle this complaint", "window": false}
+{"said": "what did I ask you to do yesterday", "window": false}
+{"said": "every Monday, send me the sales numbers", "window": false}
+{"said": "look through our repo and explain how login works", "window": false}
+{"said": "write a report on our three biggest competitors", "window": false}
+{"said": "remember that Dana is the new finance lead", "window": false}
+{"said": "has the nightly backup finished", "window": false}
+{"said": "get the research agent to check these claims", "window": false}
+{"said": "which customers complained about delivery this month", "window": false}
+{"said": "let me know when the build is green", "window": false}
+{"said": "what do we know about Acme from past calls", "window": false}
+{"said": "open a ticket for the crash we saw this morning", "window": false}
+{"said": "have the writer agent turn my notes into a blog post", "window": false}
+{"said": "how much did we spend on servers last month", "window": false}
+{"said": "stop the daily summary, I don't need it any more", "window": false}
+{"said": "find out why last night's deploy failed", "window": false}
+{"said": "plan a three day trip to Goa with a budget of forty thousand", "window": false}
+{"said": "review the pull request from Lee and tell me if it's safe", "window": false}
+{"said": "collect everyone's updates and draft the weekly post", "window": false}
+{"said": "who changed the pricing page last", "window": false}
+{"said": "say that Friday works for me", "window": true}
+{"said": "make it shorter", "window": true}
+{"said": "what does this error mean", "window": true}
+{"said": "is there anything from Priya here", "window": true}
+{"said": "click the second one", "window": true}
+{"said": "send this to Lee", "window": true}
+{"said": "fix the typo in the last paragraph", "window": true}
+{"said": "who is this mail from", "window": true}
+{"said": "add it to my cart", "window": true}
+{"said": "summarise this page", "window": true}
+{"said": "tick all the boxes", "window": true}
+{"said": "reply that I'm on my way", "window": true}
+{"said": "what's the total on this invoice", "window": true}
+{"said": "go to the pricing tab", "window": true}
+{"said": "mark these as read", "window": true}
+{"said": "accept his changes", "window": true}
+{"said": "put the meeting link in the description", "window": true}
+{"said": "how much is the blue one", "window": true}
+{"said": "delete the last two rows", "window": true}
+{"said": "book the ten o'clock slot", "window": true}
+{"said": "tell her thanks and that I'll look at it tonight", "window": true}
+{"said": "open the file Dana shared", "window": true}
+{"said": "read me the comments", "window": true}
+{"said": "change the title to Quarterly plan", "window": true}
+{"said": "star this repository", "window": true}
+{"said": "Coder, why is the build red", "window": false}
+{"said": "what is our refund limit", "window": false}
+{"said": "who is on call this week", "window": false}
+{"said": "remind me at five to call the bank", "window": false}
+{"said": "how did the launch go", "window": false}
+{"said": "Research, any news on the two papers", "window": false}
+{"said": "what's the status of the payments migration", "window": false}
+{"said": "deploy it to staging", "window": false}
+{"said": "is the staging server up", "window": false}
+{"said": "how many customers signed up yesterday", "window": false}
+{"said": "write a short poem for Asha's birthday", "window": false}
+{"said": "what should I cook tonight", "window": false}
+{"said": "start the nightly tests again", "window": false}
+{"said": "pause the reports until Monday", "window": false}
+{"said": "which of our servers is the slowest", "window": false}
+{"said": "have you finished the analysis", "window": false}
+{"said": "what's the weather in Chennai tomorrow", "window": false}
+{"said": "who wrote the billing service", "window": false}
+{"said": "ask Helper to plan the offsite", "window": false}
+{"said": "how long did the last release take", "window": false}
+{"said": "add a task to fix the login bug", "window": false}
+{"said": "what did the customer from Pune say", "window": false}
+{"said": "thanks, that's all for today", "window": false}
+{"said": "explain what a webhook is", "window": false}
+{"said": "did anyone answer the support ticket from Acme", "window": false}
