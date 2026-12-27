@@ -509,7 +509,7 @@ func TestAnAppIsOpenedAndWorkedIn(t *testing.T) {
 		if got := at.Run(t.Context(), screen.List{}, steps(`open "Mailspring"`), nil); got.Next != act.More || at.App() != spring.App {
 			t.Errorf("%+v in %s, want it in Mailspring", got, at.App().Name)
 		}
-		if got := w.Run(t.Context(), screen.List{}, steps(`open "Photoshop"`), nil); got.Next != act.Failed || !strings.HasPrefix(got.Text, "“Photoshop” is not on the screen") {
+		if got := w.Run(t.Context(), screen.List{}, steps(`open "Photoshop"`), nil); got.Next != act.Failed || !strings.HasPrefix(got.Text, "no app is called “Photoshop”, and “Photoshop” is not on the screen") {
 			t.Errorf("an app that is not there: %+v", got)
 		}
 	})
@@ -718,4 +718,65 @@ func TestKeysReachTheApp(t *testing.T) {
 			t.Errorf("got %+v", got)
 		}
 	})
+}
+
+// Any app opens by whatever they call it, and of several versions the newest. What only
+// sounds like one is not guessed, and what the window has by that name comes first.
+func TestAnyAppOpensByWhatItIsCalled(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		said     string
+		do       []string
+		in, text string // where it ends, and why nothing more was done
+		may      []string
+	}{
+		"by its name":        {"open blender", []string{`open "blender"`}, "Blender", "", []string{"Blender"}},
+		"by a part of it":    {"start photoshop please", []string{`open "Photoshop"`}, "Adobe Photoshop 2026", "", []string{"Adobe Photoshop 2026"}},
+		"in short":           {"go on in vs code", []string{`open "VS Code"`}, "Visual Studio Code", "", []string{"Visual Studio Code"}},
+		"by the agent alone": {"cut that film", []string{`open "Premiere"`}, "Adobe Premiere Pro 2026", "", []string{"Adobe Premiere Pro 2026"}},
+		"as several are":     {"open the adobe one", []string{`open "Adobe"`}, "Notes", "several apps are called like “Adobe”: Adobe Photoshop 2026, Adobe Photoshop 2025, Adobe Premiere Pro 2026. Say which", nil},
+		"as none is":         {"open lightroom", []string{`open "Lightroom"`}, "Notes", "no app is called “Lightroom”, and ", []string{"Notes"}},
+		"by its kind":        {"open my editor", []string{`open "editor"`}, "Notes", "no app is called “editor”, and “editor” is not on the screen, or not as it was: look again. Installed are: Notes, Blender, Adobe Photoshop 2025", []string{"Notes"}},
+		"as something there": {"open the final one", []string{"scroll down", `open "Final"`}, "Notes", "", []string{"Notes"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				app := func(name string) *pretend.Program {
+					return window(act.App{Name: name}, name, func() []screen.Item {
+						return []screen.Item{item(0, screen.Button, "Final"), item(0, screen.Button, "New")}
+					})
+				}
+				pressed, notes := "", app("Notes")
+				notes.Press = func(it screen.Item) { pressed = it.Name }
+				on, who := pretend.New(notes, app("Blender"), app("Adobe Photoshop 2025"), app("Adobe Photoshop 2026"), app("Adobe Premiere Pro 2026"), app("Visual Studio Code"), app("Final Cut Pro")), &person{}
+				w := act.New(on, who, nil, notes.App, c.said)
+				got := w.Run(t.Context(), screen.List{}, steps(c.do...), nil)
+				if w.App().Name != c.in || (got.Next == act.Failed) != (c.text != "") || !strings.HasPrefix(got.Text, c.text) {
+					t.Errorf("it ends in %s with %+v, want %s and %q", w.App().Name, got, c.in, c.text)
+				}
+				equal(t, "asked for", who.may, c.may)
+				if want := map[bool]string{true: "Final"}[name == "as something there"]; pressed != want {
+					t.Errorf("%q was pressed, want %q", pressed, want)
+				}
+			})
+		})
+	}
+}
+
+// One they called by a short name is one they named: it comes up, also where agents may
+// not use it. One that only the agent thought of does not then.
+func TestAShortNameIsTheirsAsWell(t *testing.T) {
+	t.Parallel()
+	for said, want := range map[string][]string{"go on in vs code": {"launch Visual Studio Code"}, "go on": nil} {
+		synctest.Test(t, func(t *testing.T) {
+			app := func(name string) *pretend.Program {
+				return window(act.App{Name: name}, name, func() []screen.Item { return []screen.Item{item(0, screen.Button, "New")} })
+			}
+			on := pretend.New(app("Notes"), app("Visual Studio Code"))
+			front, _ := on.Front(t.Context())
+			act.New(on, &person{keepOut: []string{"Visual Studio Code"}}, nil, front, said).Run(t.Context(), screen.List{}, steps(`open "VS Code"`), nil)
+			equal(t, said, on.Did(), want)
+		})
+	}
 }

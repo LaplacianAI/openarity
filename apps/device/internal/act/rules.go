@@ -241,7 +241,7 @@ var (
 // up only once they let agents use it. One they named comes up at once, and is
 // not read before they do.
 func launching(name, said string) rule {
-	if names(said, name) {
+	if names(said, name) || words.CallsAny(name, said) {
 		return free
 	}
 	return ask
