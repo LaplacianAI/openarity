@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        on: [macos-15-intel, macos-26]
+        on: [macos-15-intel, macos-26, macos-26-intel]
     runs-on: ${{ matrix.on }}
     timeout-minutes: 12
     defaults:
@@ -38,4 +38,4 @@ jobs:
           go-version-file: apps/device/go.mod
           cache-dependency-path: apps/device/go.sum
       - name: Each is broken once
-        run: cd try && SCREEN=1 DEVICE_TEST_SCREEN=1 TREE=../apps/device MUT_TIMEOUT=150s python3 mutate.py 'it is typed behind another app' 'it is written twice' 'what nobody can see is told' 'what is not taken is given' 'the cursor is not waited for'
+        run: cd try && SCREEN=1 DEVICE_TEST_SCREEN=1 TREE=../apps/device MUT_TIMEOUT=150s python3 mutate.py

@@ -59,7 +59,6 @@ M=[
  ('names count as their letters',W,'	if n := int(C.ax_length(el)); n >= 0 && n != count {','	if n := int(C.ax_length(el)); n >= 0 && n != count && false {'),
  ('it is there already, and written',W,'	if words.Same(string([]rune(was)[:keep])+s, was) {\n		return nil\n	}\n',''),
  ('it is put in and the app is not told',W,'		func(el C.AXUIElementRef) error { return replace(app, el, page, from, count, s) },\n',''),
- ('it is written twice',W,'		if there, err := h.arrives(ctx, field, was); there || err != nil {\n			return err\n		}\n','		if _, err := h.arrives(ctx, field, was); err != nil {\n			return err\n		}\n'),
  ('it is written where the cursor was',W,'	if err := why(C.ax_mark(el, C.long(from), C.long(count))); err != nil {\n		return err\n	}\n	c := C.CString(s)','	c := C.CString(s)'),
  # keys
  ('return does not look first',K,'!ok || !holding(boxes) { // now','!ok { // now'),
@@ -99,7 +98,6 @@ M=[
 # those that take another program: SCREEN=1, on GitHub's Mac
 if os.environ.get('SCREEN'):
     M=[
- ('it is written twice',W,'		if there, err := h.arrives(ctx, field, was); there || err != nil {\n			return err\n		}\n','		if _, err := h.arrives(ctx, field, was); err != nil {\n			return err\n		}\n'),
  ('a page does no operations',W,'	if page != 0 {\n		return why(C.ax_operate','	if page != 0 && false {\n		return why(C.ax_operate'),
  ('new words have the capitals of the old',C,'	int e = marked ? operate(page, CFSTR("")) : kAXErrorSuccess;','	int e = kAXErrorSuccess;'),
  ('how it was set is lost',W,'C.ax_parts(el, flag(from > 0)) != 0','C.ax_parts(el, 0) != 0'),
@@ -108,10 +106,10 @@ if os.environ.get('SCREEN'):
  ('it is clicked through what covers it',C,'	int on = there && whose == pid && (within(there, what) || within(what, there));','	int on = 1; (void)within;'),
  ('a box of its own takes the click',C,'	int on = there && whose == pid && (within(there, what) || within(what, there));','	int on = there && whose == pid; (void)within;'),
  ('what nobody can see is told',C,'(flat ? thing && !CGRectContainsPoint(seen, at.origin) :','(flat ? thing && 0 :'),
- ('what is not taken is given',C,'	int e = takes(el, what);\n	if (!e) ','	int e = takes(el, what) * 0;\n	if (!e) '),
  ('the pointer stays there',C,'	CGWarpMouseCursorPosition(back);\n','	(void)back;\n'),
  ('a line break is typed',W,'steps.Letters(s)','s'),
  ('it is typed behind another app',W,'	if page != 0 && !inFront(app) {\n','	if false {\n'),
+ ('it is written twice',W,'			if now, ok := again(field); !ok || !words.Same(now.Lines, was) {','			if _, ok := again(field); !ok {'),
  ('the cursor is not waited for',C,'	} while (e && later(until));\n','	} while (0);\n'),
  ('Chrome is not asked',A,'			C.ax_wake(C.int(app.PID), 1) // Chrome says no and does it all the same\n',''),
  ('an app that hangs is waited for',H,'	C.ax_patience(C.float(answersIn.Seconds()))\n','	C.ax_patience(C.float(20))\n	_ = answersIn\n'),

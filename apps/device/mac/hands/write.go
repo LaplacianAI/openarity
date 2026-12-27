@@ -58,7 +58,7 @@ func (h *Hands) Write(ctx context.Context, app act.App, field screen.Item, keep 
 		there := false
 		switch err := work(ctx, field, func(el C.AXUIElementRef) error {
 			if now, ok := again(field); !ok || !words.Same(now.Lines, was) {
-				there = true // the way before came after all, or they typed there themselves
+				there = true // the way before was taken, or they typed there themselves
 				return nil
 			}
 			return way(el)
@@ -68,7 +68,7 @@ func (h *Hands) Write(ctx context.Context, app act.App, field screen.Item, keep 
 		case err != nil || there:
 			return err
 		}
-		if there, err := h.arrives(ctx, field, was); there || err != nil {
+		if err := h.arrives(ctx, field, was); err != nil {
 			return err
 		}
 	}
@@ -123,17 +123,17 @@ func end(el C.AXUIElementRef, was string, keep int) (from, count int, err error)
 	return from, count - from, nil
 }
 
-// arrives waits until a field holds something else than it did.
-func (h *Hands) arrives(ctx context.Context, field screen.Item, was string) (bool, error) {
+// arrives waits until a field holds something else than it did, as long as one may take.
+func (h *Hands) arrives(ctx context.Context, field screen.Item, was string) error {
 	for began := time.Now(); time.Since(began) < arrivesIn; {
 		if now, err := h.now(ctx, field); err != nil || !words.Same(now, was) {
-			return true, err
+			return err
 		}
 		if err := pause(ctx, 5*time.Millisecond); err != nil {
-			return false, err
+			return err
 		}
 	}
-	return false, nil
+	return nil
 }
 
 // now is what a field holds this moment.
