@@ -442,6 +442,34 @@ func TestTheyGoOnMeanwhile(t *testing.T) {
 	})
 }
 
+// An ear is slower than anyone could know: this computer is busy, or an old one. It is heard
+// what they said all the same, and what they say next without such a wait. Once it is quick
+// again one that is stuck is given up as soon as ever.
+func TestASlowEarIsWaitedFor(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		e, h := &ear{takes: 3 * time.Second}, &Hearing{}
+		for i, most := range []time.Duration{14 * time.Second, 9 * time.Second} {
+			sound := e.Says("|1000 reply to Priya that Friday works |1000")
+			all := heard(t, e, h, append(sound, pretend.Sound(20*time.Second, pretend.Hush)...))
+			last := all[len(all)-1]
+			if !last.Done || last.Words != "reply to Priya that Friday works" || last.Failed != nil {
+				t.Errorf("%d: in the end it is %+v", i, last)
+			}
+			if after := last.at - lasts(len(sound)) + time.Second; after > most {
+				t.Errorf("%d: that is %s after their last word, want %s at most", i, after, most)
+			}
+		}
+		e.takes = 100 * time.Millisecond
+		for range keeps { // it is known by now how quick it is
+			h.passes.add(e.takes)
+		}
+		if heard(t, e, h, e.Says("|1000 next tab |2000")); h.patience != 0 {
+			t.Errorf("it is as patient as before: %d", h.patience)
+		}
+	})
+}
+
 // A second look that fails leaves what was heard at the first.
 func TestASecondLookThatFails(t *testing.T) {
 	t.Parallel()
