@@ -69,8 +69,8 @@ func heard(h Heard) (out string, err error) {
 		if e.Agent != "" {
 			line += " " + e.Agent
 		}
-		if e.Part {
-			line += " (a part)"
+		if e.Whole != e.RunID {
+			line += " for " + e.Whole
 		}
 		all = append(all, line)
 	}
@@ -444,20 +444,24 @@ func TestAnAnswerToARequestThatIsCutIsGivenAgain(t *testing.T) {
 	}
 }
 
-// Whose a run is, and that it does a part for another, is said once, when it
-// begins or when the stream does.
+// Whose a run is, and what it does a part of, is said once, when it begins or when the
+// stream does. However they are said to be parts of each other, that is found out.
 func TestEachEventSaysWhoseItIs(t *testing.T) {
 	t.Parallel()
 
-	atWork := frame(4, "", stream.Custom{Name: "at_work", Value: []byte(`{"runs":[{"run_id":"r0","agent":"ops"},{"run_id":"p0","agent":"search","parent_run_id":"r0"}]}`)})
+	atWork := frame(4, "", stream.Custom{Name: "at_work", Value: []byte(`{"runs":[{"run_id":"r0","agent":"ops"},{"run_id":"p0","agent":"search","parent_run_id":"r0"},` +
+		`{"run_id":"q0","agent":"reader","parent_run_id":"p0"},{"run_id":"x","agent":"x","parent_run_id":"y"},{"run_id":"y","agent":"y","parent_run_id":"x"}]}`)})
 	part := frame(6, "p1", stream.RunStarted{Agent: "research", ParentRunID: "r1"})
 	theirs := frame(7, "p0", stream.TextMessageChunk{MessageID: "x", Delta: "3 found"})
 	report := frame(8, "p1", stream.RunFinished{Status: stream.StatusSucceeded, Output: "a report"})
-	last := frame(9, "r0", stream.RunFinished{Status: stream.StatusSucceeded, Output: "Done."})
-	want := "4 delivered, 4 at_work, 5 run_started coder, 6 run_started research (a part), 7 text_message_chunk search (a part), 8 run_finished research (a part), 9 run_finished ops"
+	deeper := frame(9, "q0", stream.TextMessageChunk{MessageID: "y", Delta: "page 3"})
+	odd := frame(10, "x", stream.TextMessageChunk{MessageID: "z", Delta: "?"})
+	last := frame(11, "r0", stream.RunFinished{Status: stream.StatusSucceeded, Output: "Done."})
+	want := "4 delivered, 4 at_work, 5 run_started coder, 6 run_started research for r1, 7 text_message_chunk search for r0, 8 run_finished research for r1, " +
+		"9 text_message_chunk reader for r0, 10 text_message_chunk x for y, 11 run_finished ops"
 	for what, answers := range map[string][]http.HandlerFunc{
-		"in one":             {streams(false, delivered, atWork, started, part, theirs, report, last, ends(9))},
-		"ended by a restart": {streams(false, delivered, atWork, started, part, theirs, report), streams(false, delivered, atWork, started, part, theirs, report, last, ends(9))},
+		"in one":             {streams(false, delivered, atWork, started, part, theirs, report, deeper, odd, last, ends(11))},
+		"ended by a restart": {streams(false, delivered, atWork, started, part, theirs, report), streams(false, delivered, atWork, started, part, theirs, report, deeper, odd, last, ends(11))},
 	} {
 		b := newBrain(t, answers...)
 		if got, err := heard(b.client().Say(t.Context(), Words{Key: NewKey(), Text: "why?"}, stream.Start)); err != nil || got != want || len(b.seen()) != len(answers) {
@@ -466,9 +470,9 @@ func TestEachEventSaysWhoseItIs(t *testing.T) {
 	}
 
 	// Cut before it was said, it is known from the next stream.
-	b := newBrain(t, streams(true, delivered), streams(false, delivered, atWork, started, theirs, last, ends(9)))
-	if got, err := heard(b.client().Say(t.Context(), Words{Key: NewKey(), Text: "why?"}, stream.Start)); err != nil || !strings.Contains(got, "7 text_message_chunk search (a part)") {
-		t.Errorf("heard %s (%v), want search's words told to be a part", got, err)
+	b := newBrain(t, streams(true, delivered), streams(false, delivered, atWork, started, theirs, last, ends(11)))
+	if got, err := heard(b.client().Say(t.Context(), Words{Key: NewKey(), Text: "why?"}, stream.Start)); err != nil || !strings.Contains(got, "7 text_message_chunk search for r0") {
+		t.Errorf("heard %s (%v), want search's words told to be for r0", got, err)
 	}
 }
 

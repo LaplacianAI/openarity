@@ -50,7 +50,7 @@ apps/device/
     session/     a person at their computer with their agents
       session.go   Session: what they say goes out with the window, one chat out of all its streams, whom words reach, whose turn it is
       job.go       job, what one run does here: its steps in order, why they stopped, the answer to its look, the time a question has
-      stop.go      stop, which runs may ask for something here after they stopped everything
+      order.go     order, what came after what: who goes by something new after a stop, and who has yet to hear of words that got lost
   mac/           what only a Mac has
     cmd/openarity/  the app without its window: link, say, listen and unlink, in a terminal
   Makefile       build and code quality targets
@@ -95,7 +95,7 @@ compiler, and `depguard` refuses the import.
   done: it says so with `run_waiting`, or, from the background, with
   `approval_prompted` (`TestAnAgentInTheBackgroundAsksThemAtOnce`). A request
   goes with its run.
-- **What one agent writes for another is not for the person** (`Event.Part`).
+- **What one agent writes for another is not for the person** (`Event.Whole`).
   The one that asked says what comes of it.
 - **A pretend server in a test has one chat, as the real one does.** Every
   stream gives all of it from where it was heard, begins with `at_work`, and
@@ -149,23 +149,29 @@ compiler, and `depguard` refuses the import.
   a number is of the window that one was shown.
 - **What they say may be a "no, wait".** Nothing is done while it is on its way,
   a question it reaches the agent of is taken back, and what that agent wrote
-  before it read it is not done. Words that got lost count as that too, for whoever is
-  at work here and for whoever gets what they said before that.
+  before it read it is not done. Words that got lost count as that too: for whoever is
+  at work here, and for whoever comes later and goes by something from before that was
+  known, as one that is handed the work (`TestLostWordsCountForWhoComesLater`).
 - **Every press of a random day is checked** (`TestARandomDay`): agents at work at once,
-  words that are slow, lost, or for another, stops, decisions, leave taken back. None may
-  be made that breaks a rule here, and what is not done is told to somebody. Reviews
-  and small tests missed four faults that it found. Whoever changes who comes before
-  whom in here runs some thousand days first: set `days` higher.
+  who hand on their work, words that are slow, lost, or for another, stops that the
+  brain hears or not, decisions, leave taken back. None may be made with no leave, twice,
+  out of its order, while they speak, by what they stopped, or by an agent that has yet to
+  hear what was not done or got lost; and what is not done is told to somebody. Reviews and
+  small tests missed five faults that it found. Whoever changes who comes before whom
+  in here runs some thousand days first: set `days` higher.
 - **The last look is right before each press and each key** (`Person.Still`), and
   after every yes. A step may wait seconds for its button, and a yes for its
   answer: they may have spoken since, stopped it, or taken their leave back
   (`TestAYesWaitsForWhatTheySaidSince`, `TestAStepThatWaitsIsNotDoneAfterAll`).
 - **A stop is for all of it:** also for words on their way, for what this computer
   says itself, and for whoever is handed the work after it
-  (`TestNothingGoesOnAfterAStop`). A run from before it does nothing here until
-  something new is with it, words or an answer to its request that they gave here
-  (`stop`): what gets lost changes nothing, nor does what is for another
-  (`TestWhatTheyStoppedStaysStopped`). Only where nobody can tell whose it is may any.
+  (`TestNothingGoesOnAfterAStop`). A run from before it does nothing here until something
+  new is with it: words, or their answer, given here, to what it or a helper of it asked.
+  One that begins once something new is with someone may go by that (`order`). What gets
+  lost changes nothing, nor does what is for another (`TestWhatTheyStoppedStaysStopped`).
+  Only where nobody can tell whose it is may any. The brain may not hear of a stop: then
+  an agent is told as it looks, and goes on from there only with something new
+  (`TestARunThatGoesOnAfterAStop`). A helper is given no computer by the brain.
 - **What this computer writes in the chat stands there as said by the person,**
   so nothing that a window says is in it (`noYes`, `notDone`): a page could speak
   for them. An agent hears that in the answer to its look. It goes as a notice, to

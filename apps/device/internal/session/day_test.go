@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"math/rand/v2"
 	"slices"
 	"strings"
@@ -20,10 +21,11 @@ import (
 )
 
 // day is one at a computer, made up at random: agents at work, one after the other and
-// at once, and a person who speaks, stops, decides and takes their leave back, on a
-// network that is slow and loses things. Every press has a button of its own.
+// at once, who hand parts of it to others, and a person who speaks, stops, decides and
+// takes their leave back, on a network that is slow and loses things. Every press has a
+// button of its own.
 type day struct {
-	r     *rand.Rand
+	seed  uint64
 	b     *brain
 	s     *Session
 	began time.Time
@@ -33,13 +35,20 @@ type day struct {
 	presses []press
 	leaves  []leave
 	stops   []time.Time
-	decided map[string]time.Time // when they answered each request
+	decided map[string][]time.Time // when they answered what each run asked
+	halts   []press                // the agents they were told of that were held by a stop
+	silent  []silence              // looks that got no answer
 	log     []string
 }
 
 type press struct {
 	button string
 	at     time.Time
+}
+
+type silence struct {
+	run         string
+	at, givenUp time.Time
 }
 
 type leave struct {
@@ -53,17 +62,18 @@ func (d *day) note(format string, a ...any) {
 	d.log = append(d.log, fmt.Sprintf("%7.3f ", time.Since(d.began).Seconds())+fmt.Sprintf(format, a...))
 }
 
-func (d *day) some(most time.Duration) time.Duration {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return time.Duration(d.r.Int64N(int64(most)))
+// chance is that of one who acts in a day, by themselves: so nothing they do hangs on who
+// was first where two do something at once.
+type chance struct{ r *rand.Rand }
+
+func (d *day) of(who string) chance {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(who))
+	return chance{rand.New(rand.NewPCG(d.seed, h.Sum64()))}
 }
 
-func (d *day) one(of int) int {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return d.r.IntN(of)
-}
+func (c chance) some(most time.Duration) time.Duration { return time.Duration(c.r.Int64N(int64(most))) }
+func (c chance) one(of int) int                        { return c.r.IntN(of) }
 
 // board shows the buttons that agents want pressed, and were not.
 func (d *day) board() *pretend.Program {
@@ -95,21 +105,70 @@ func (p pressing) Press(ctx context.Context, app act.App, it screen.Item) error 
 	return p.Computer.Press(ctx, app, it)
 }
 
+// watched is a person who is told when an agent was held by a stop.
+type watched struct {
+	*person
+	d *day
+}
+
+func (w watched) NotDone(agent, why string) {
+	if w.person.NotDone(agent, why); why == halted {
+		w.d.mu.Lock()
+		defer w.d.mu.Unlock()
+		w.d.halts = append(w.d.halts, press{agent, time.Now()})
+	}
+}
+
+// hands has another agent go on with something: with a part of what a run does, or by
+// itself. It gives a wait until that is over. There are only so many agents in a day.
+func (d *day) hands(r *run, part bool) (wait func()) {
+	d.b.mu.Lock()
+	defer d.b.mu.Unlock()
+	if len(d.b.runs) >= 20 {
+		return func() {}
+	}
+	id := fmt.Sprint("run", len(d.b.runs)+1)
+	d.b.names[id] = id
+	d.b.begins(r.ctx, id, message{"for " + id, "go on with this"}, map[bool]string{true: r.id}[part])
+	d.note("%s hands %s something, a part: %v", r.id, id, part)
+	return func() { r.finishes(id) }
+}
+
 // works is an agent: some answers, each with what it has read by then, some steps, and
-// a look at what came of them, or none.
+// a look at what came of them, or none. It may hand something on, and is over once all
+// parts of its work are. One that does a part has no computer, but may ask them for leave.
 func (d *day) works(r *run) {
-	told := strings.HasPrefix(r.text, notDone)
-	for range 1 + d.one(4) {
-		time.Sleep(200*time.Millisecond + d.some(1500*time.Millisecond))
-		if d.one(6) == 0 && !told { // it asks for leave, and goes on once that is given
+	me, told := d.of(r.id), strings.HasPrefix(r.text, notDone)
+	d.b.mu.Lock()
+	helps := d.b.of[r.id] != ""
+	d.b.mu.Unlock()
+	var parts []func()
+	defer func() {
+		for _, wait := range parts {
+			wait()
+		}
+	}()
+	for range 1 + me.one(4) {
+		time.Sleep(200*time.Millisecond + me.some(1500*time.Millisecond))
+		if me.one(6) == 0 && !told && r.ctx.Err() == nil {
+			part := me.one(4) > 0
+			wait := d.hands(r, part)
+			if part {
+				parts = append(parts, wait)
+			}
+			if part && me.one(2) == 0 {
+				wait()
+			}
+		}
+		if me.one(6) == 0 && !told { // it asks for leave, and goes on once that is given
 			r.puts(stream.ApprovalRequested{ApprovalID: r.id})
 			r.awaits()
 		}
 		for _, text := range r.reads() {
 			d.note("%s read %q", r.id, text)
 		}
-		for range d.one(4) {
-			if told { // it has nothing to do any more
+		for range me.one(4) {
+			if told || helps { // it has nothing to do here
 				break
 			}
 			d.mu.Lock()
@@ -118,10 +177,16 @@ func (d *day) works(r *run) {
 			d.mu.Unlock()
 			d.note("%s writes %s", r.id, button)
 			r.does(fmt.Sprintf("press %q", button))
-			time.Sleep(d.some(200 * time.Millisecond))
+			time.Sleep(me.some(200 * time.Millisecond))
 		}
-		if d.one(2) == 0 {
+		if me.one(2) == 0 && !helps {
+			looked := time.Now()
 			a, err := r.sees()
+			if errors.Is(err, errSilent) {
+				d.mu.Lock()
+				d.silent = append(d.silent, silence{r.id, looked, time.Now()})
+				d.mu.Unlock()
+			}
 			d.note("%s is told %v %q %v", r.id, a.Done, a.Problem, err)
 		}
 	}
@@ -136,7 +201,7 @@ func (d *day) to(w agents.Words) []agents.Taken {
 	}
 	var working []string
 	for id, r := range d.b.runs {
-		if r.state == "" {
+		if r.state == "" && d.b.of[id] == "" { // nobody speaks to a part
 			working = append(working, id)
 		}
 	}
@@ -155,7 +220,7 @@ func (d *day) to(w agents.Words) []agents.Taken {
 	case how == "again":
 		return []agents.Taken{{Agent: "somebody"}}
 	case len(working) > 0 && how != "new":
-		id := working[d.one(len(working))]
+		id := working[d.of(w.Text).one(len(working))]
 		out := []agents.Taken{{Agent: d.b.names[id], RunID: id, Steered: true}}
 		if how == "both" {
 			out = append(out, fresh(""))
@@ -169,9 +234,10 @@ func (d *day) to(w agents.Words) []agents.Taken {
 func (d *day) lives(ctx context.Context) {
 	var all sync.WaitGroup
 	defer all.Wait()
+	they := d.of("they")
 	for i := range 12 {
-		time.Sleep(d.some(4 * time.Second))
-		switch what := d.one(14); {
+		time.Sleep(they.some(4 * time.Second))
+		switch what := they.one(14); {
 		case what == 0:
 			d.note("they stop everything")
 			d.mu.Lock()
@@ -185,7 +251,7 @@ func (d *day) lives(ctx context.Context) {
 				d.leaves = append(d.leaves, leave{may, time.Now()})
 				d.mu.Unlock()
 				d.s.Allow(may)
-				time.Sleep(d.some(time.Second))
+				time.Sleep(they.some(time.Second))
 			}
 		case what < 5:
 			d.b.mu.Lock()
@@ -197,18 +263,18 @@ func (d *day) lives(ctx context.Context) {
 			}
 			d.b.mu.Unlock()
 			if slices.Sort(waits); len(waits) > 0 {
-				request := waits[d.one(len(waits))]
+				request, yes := waits[they.one(len(waits))], they.one(4) > 0
 				d.note("they answer %s", request)
 				d.mu.Lock()
-				d.decided[request] = time.Now()
+				d.decided[request] = append(d.decided[request], time.Now())
 				d.mu.Unlock()
-				all.Go(func() { _ = d.s.Decide(ctx, request, d.one(4) > 0, "") })
+				all.Go(func() { _ = d.s.Decide(ctx, request, yes, "") })
 			}
 		default:
-			text := fmt.Sprint([]string{"new", "to", "to", "to", "both", "nobody", "again"}[d.one(7)], " w", i)
+			text := fmt.Sprint([]string{"new", "to", "to", "to", "both", "nobody", "again"}[they.one(7)], " w", i)
 			d.b.mu.Lock()
-			d.b.late[text], d.b.slow[text] = d.some(1500*time.Millisecond), d.some(1500*time.Millisecond)
-			if d.one(5) == 0 {
+			d.b.late[text], d.b.slow[text] = they.some(1500*time.Millisecond), they.some(1500*time.Millisecond)
+			if they.one(5) == 0 {
 				d.b.lost[text] = errors.New("the line is dead")
 			}
 			d.b.mu.Unlock()
@@ -228,6 +294,15 @@ type heard struct {
 	failed bool
 }
 
+// whole is the run that another is a part of in the end, or that itself. The brain's lock
+// is held.
+func (d *day) whole(run string) string {
+	for d.b.of[run] != "" {
+		run = d.b.of[run]
+	}
+	return run
+}
+
 // check looks at every press, whether it may have been made as things stood, and at
 // every step that was not done: whether its agent was told, or else the person.
 func (d *day) check(untold []string) (wrong []string) {
@@ -243,7 +318,8 @@ func (d *day) check(untold []string) (wrong []string) {
 		seq      int64
 		answered time.Time
 	}
-	steps, reads, started, asked, decided := map[string]step{}, map[string]int64{}, map[string]time.Time{}, map[string]time.Time{}, map[string]time.Time{}
+	steps, reads, decided := map[string]step{}, map[string]int64{}, map[string][]time.Time{}
+	started, asked, over := map[string]time.Time{}, map[string]time.Time{}, map[string]time.Time{}
 	var looks []look
 	for _, e := range d.b.chat {
 		switch is := e.Event.(type) {
@@ -253,8 +329,10 @@ func (d *day) check(untold []string) (wrong []string) {
 			for _, m := range is.MessageIDs {
 				reads[e.RunID+" "+m] = e.Seq
 			}
+		case stream.RunFinished:
+			over[e.RunID] = e.At
 		case stream.ApprovalDecided:
-			decided[e.RunID] = e.At
+			decided[e.RunID] = append(decided[e.RunID], e.At)
 		case stream.Custom:
 			a, ok := agents.AskedIn(agents.Event{Envelope: e})
 			if !ok {
@@ -281,9 +359,57 @@ func (d *day) check(untold []string) (wrong []string) {
 			}
 		}
 	}
+	// goes is whether a run goes by something from after a moment, by another: what they said
+	// or decided since is with it, or it began after that was with someone. It counts as well
+	// that it was told of what was, where told says so. That a run began is heard a moment
+	// later: with slack as much, it may go by something, and with as much less it is sure to.
+	const heardIn = 100 * time.Millisecond
+	var goes func(run string, since, by time.Time, slack time.Duration, told bool) bool
+	goes = func(run string, since, by time.Time, slack time.Duration, told bool) bool {
+		for _, w := range d.b.heards {
+			if w.failed || !w.at.After(since) || w.known.IsZero() || w.known.After(by) {
+				continue
+			}
+			if w.words.Notice { // which goes by what the run went by that it is of
+				if slices.ContainsFunc(w.to, func(t agents.Taken) bool { return t.RunID == run }) {
+					for of, name := range d.b.names {
+						if of != run && "bot of "+name == w.words.BotID && started[of].Before(w.at) && goes(of, since, w.at, slack, told) {
+							return true
+						}
+					}
+				}
+				continue
+			}
+			for _, t := range w.to {
+				switch {
+				case t.RunID == run, t.RunID == "" && t.Unanswered == "" && !told:
+					return true
+				case t.RunID == "" && t.Unanswered != "":
+				case !started[run].Add(slack).Before(w.known):
+					return true
+				}
+			}
+		}
+		for request, all := range d.decided { // each of which was in the chat at once
+			if d.whole(request) == run && slices.ContainsFunc(all, func(at time.Time) bool {
+				return !at.Before(since) && !at.After(by) && slices.ContainsFunc(decided[request], at.Equal)
+			}) {
+				return true
+			}
+		}
+		return told && slices.ContainsFunc(looks, func(l look) bool { return l.run == run && !l.answered.Before(since) && !l.answered.After(by) })
+	}
 	pressed := map[string]time.Time{}
 	bad := func(p press, format string, a ...any) {
 		wrong = append(wrong, fmt.Sprintf("%s at %.3f: ", p.button, p.at.Sub(d.began).Seconds())+fmt.Sprintf(format, a...))
+	}
+	stopBy := func(by time.Time) (stop time.Time) { // the last one
+		for _, at := range d.stops {
+			if at.Before(by) {
+				stop = at
+			}
+		}
+		return stop
 	}
 	last := int64(0)
 	for _, p := range d.presses {
@@ -312,6 +438,9 @@ func (d *day) check(untold []string) (wrong []string) {
 			// Whoever did nothing here yet by then is not known here. A step is heard a moment
 			// after it was written.
 			known := asked[x.run].Add(100*time.Millisecond).Before(w.known) && !asked[x.run].IsZero()
+			for _, at := range d.stops { // from there on it is begun anew
+				known = known && (!at.After(started[x.run]) || !at.Before(w.known))
+			}
 			for _, began := range d.b.heards { // what they said after that stands for itself
 				known = known && !(began.at.After(w.at) && slices.ContainsFunc(began.to, func(t agents.Taken) bool { return t.RunID == x.run && !t.Steered }))
 			}
@@ -321,9 +450,10 @@ func (d *day) check(untold []string) (wrong []string) {
 			case w.known.Equal(p.at):
 			case mine && (reads[x.run+" "+w.id] == 0 || reads[x.run+" "+w.id] > x.seq):
 				bad(p, "%s had not read %q as it wrote that", x.run, w.words.Text)
-			case w.failed && known && !slices.ContainsFunc(looks, func(l look) bool {
+			case !w.failed, slices.ContainsFunc(d.stops, func(at time.Time) bool { return !at.Before(w.at) && !at.After(w.known) }): // or they gave it up
+			case known && !slices.ContainsFunc(looks, func(l look) bool {
 				return l.run == x.run && !l.answered.Before(w.known) && !l.answered.After(x.at)
-			}):
+			}), !goes(x.run, w.known, p.at, heardIn, true):
 				bad(p, "%s was not told that %q got lost", x.run, w.words.Text)
 			}
 		}
@@ -337,29 +467,27 @@ func (d *day) check(untold []string) (wrong []string) {
 				bad(p, "%s was not done, and %s did not know", y, x.run)
 			}
 		}
-		var stop time.Time
-		for _, at := range d.stops {
-			if at.Before(p.at) {
-				stop = at
-			}
-		}
-		if stop.IsZero() {
-			continue
-		}
-		anew := decided[x.run].After(stop) && !d.decided[x.run].Before(stop)
-		for _, w := range d.b.heards {
-			if w.words.Notice || w.failed || !w.at.After(stop) || w.known.IsZero() || w.known.After(p.at) {
-				continue
-			}
-			for _, t := range w.to {
-				anew = anew || t.RunID == x.run || t.RunID == "" && t.Unanswered == "" || t.RunID != "" && !started[x.run].Before(w.known)
-			}
-		}
-		if !anew {
+		if stop := stopBy(p.at); !stop.IsZero() && !goes(x.run, stop, p.at, heardIn, false) {
 			bad(p, "they stopped everything at %.3f, and nothing new is with %s", stop.Sub(d.began).Seconds(), x.run)
 		}
 	}
-	for run, began := range started {
+	for _, h := range d.halts { // of whom it is said that they are held by a stop, or were, and are over
+		held := false
+		for run, name := range d.b.names {
+			stop := stopBy(h.at)
+			held = held || name == h.button && !stop.IsZero() &&
+				(!goes(run, stop, h.at.Add(-heardIn), -heardIn, false) || !over[run].IsZero() && !h.at.Before(over[run]))
+		}
+		if !held {
+			wrong = append(wrong, fmt.Sprintf("%s was held at %.3f, and goes by something new", h.button, h.at.Sub(d.began).Seconds()))
+		}
+	}
+	for _, l := range d.silent { // unless they stopped it, by then or while it waited
+		if stop := stopBy(l.givenUp); stop.IsZero() || goes(l.run, stop, l.at.Add(-heardIn), -heardIn, false) {
+			wrong = append(wrong, fmt.Sprintf("%s looked at %.3f, and got no answer", l.run, l.at.Sub(d.began).Seconds()))
+		}
+	}
+	for run := range started {
 		var last step
 		for button, x := range steps {
 			if x.run == run && pressed[button].IsZero() && x.seq > last.seq {
@@ -367,8 +495,9 @@ func (d *day) check(untold []string) (wrong []string) {
 			}
 		}
 		name := d.b.names[run]
-		stopped := slices.ContainsFunc(d.stops, func(at time.Time) bool { // by themselves, or words on their way to it
-			return !at.Before(began) || slices.ContainsFunc(d.b.heards, func(w *heard) bool {
+		stop := stopBy(last.at.Add(heardIn)) // by themselves, or words on their way to it
+		stopped := !stop.IsZero() && !goes(run, stop, last.at, -heardIn, false) || slices.ContainsFunc(d.stops, func(at time.Time) bool {
+			return !at.Before(last.at) || slices.ContainsFunc(d.b.heards, func(w *heard) bool {
 				return !at.Before(w.at) && !at.After(w.known) && slices.ContainsFunc(w.to, func(t agents.Taken) bool { return t.RunID == run })
 			})
 		})
@@ -403,7 +532,7 @@ func TestARandomDay(t *testing.T) {
 	pressed := 0
 	for seed := range uint64(days) {
 		synctest.Test(t, func(t *testing.T) {
-			d := &day{r: rand.New(rand.NewPCG(seed, 7)), began: time.Now(), decided: map[string]time.Time{}}
+			d := &day{seed: seed, began: time.Now(), decided: map[string][]time.Time{}}
 			d.b = newBrain(d.works)
 			d.b.names, d.b.follows = map[string]string{}, true
 			d.b.to, d.b.deaf = d.to, seed%2 == 0
@@ -411,15 +540,15 @@ func TestARandomDay(t *testing.T) {
 			if seed%3 > 0 {
 				judge = calm{}
 			}
-			sam := &person{}
+			sam, asked := &person{}, d.of("asked")
 			for range 40 {
-				a := act.Answer{Yes: d.one(5) > 0}
-				if d.one(6) == 0 {
+				a := act.Answer{Yes: asked.one(5) > 0}
+				if asked.one(6) == 0 {
 					a = act.Answer{Said: "not that one"}
 				}
-				sam.answers = append(sam.answers, after(d.some(3*time.Second), a))
+				sam.answers = append(sam.answers, after(asked.some(3*time.Second), a))
 			}
-			d.s = New(d.b, mac, pressing{pretend.New(d.board()), d}, sam, judge)
+			d.s = New(d.b, mac, pressing{pretend.New(d.board()), d}, watched{sam, d}, judge)
 			d.s.Allow(true)
 			ctx, quit := context.WithCancel(t.Context())
 			listens := later(0, func() { _ = d.s.Listen(ctx) })
@@ -440,7 +569,7 @@ func TestARandomDay(t *testing.T) {
 			return
 		}
 	}
-	if t.Logf("%d presses in %d days", pressed, days); pressed < days {
+	if t.Logf("%d presses in %d days", pressed, days); pressed < 4*days {
 		t.Errorf("only %d presses in %d days: too few to say anything", pressed, days)
 	}
 }

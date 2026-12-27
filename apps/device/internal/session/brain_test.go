@@ -34,7 +34,7 @@ type brain struct {
 	chat  []stream.Envelope
 	said  []agents.Words
 	runs  map[string]*run
-	parts map[string]bool   // of which each does a part for another
+	of    map[string]string // the run that each does a part for, if it does
 	names map[string]string // whose each is, where a test wants that told
 	looks map[string]*waited
 	beats []string // what the computer said to looks before it answered
@@ -81,14 +81,15 @@ type run struct {
 
 	unread []message // guarded by the brain's lock, as all below
 	state  stream.Status
-	waits  bool // for the person
+	waits  bool   // for the person
+	on     string // the run it waits for, as one that does a part for it
 }
 
 type message struct{ id, text string }
 
 func newBrain(works func(r *run)) *brain {
 	return &brain{
-		works: works, news: make(chan struct{}), runs: map[string]*run{}, parts: map[string]bool{}, looks: map[string]*waited{},
+		works: works, news: make(chan struct{}), runs: map[string]*run{}, of: map[string]string{}, looks: map[string]*waited{},
 		cut: map[string]bool{}, lost: map[string]error{}, lag: map[string]time.Duration{}, slow: map[string]time.Duration{},
 		late: map[string]time.Duration{},
 	}
@@ -192,7 +193,7 @@ func (b *brain) begins(ctx context.Context, id string, m message, of ...string) 
 	r.ctx, r.stop = context.WithCancel(context.WithoutCancel(ctx))
 	b.runs[id] = r
 	b.put(id, stream.RunStarted{Agent: "Max", ParentRunID: strings.Join(of, "")})
-	b.parts[id] = strings.Join(of, "") != ""
+	b.of[id] = strings.Join(of, "")
 	b.put(id, stream.MessageConsumed{MessageIDs: []string{m.id}})
 	go func() {
 		defer r.stop()
@@ -212,15 +213,16 @@ func (b *brain) begins(ctx context.Context, id string, m message, of ...string) 
 	}()
 }
 
+// atWork is whether a run goes on by itself, and not only once the person says so.
 func (b *brain) atWork(id string) bool {
 	r := b.runs[id]
-	return r != nil && r.state == "" && !r.waits
+	return r != nil && r.state == "" && !r.waits && (r.on == "" || b.atWork(r.on))
 }
 
 // follow gives the chat after an event until over says that it is.
-func (b *brain) follow(ctx context.Context, of string, after int64, over func() bool, yield func(agents.Event, error) bool) {
+func (b *brain) follow(ctx context.Context, words string, after int64, over func() bool, yield func(agents.Event, error) bool) {
 	b.mu.Lock()
-	lag := b.lag[of]
+	lag := b.lag[words]
 	b.mu.Unlock()
 	time.Sleep(lag)
 	var news chan struct{}
@@ -230,8 +232,8 @@ func (b *brain) follow(ctx context.Context, of string, after int64, over func() 
 			return
 		}
 		b.mu.Lock()
-		done, cut, gone := over(), b.cut[of], b.gone
-		chat, parts, names := slices.Clone(b.chat[after:]), maps.Clone(b.parts), maps.Clone(b.names)
+		done, cut, gone := over(), b.cut[words], b.gone
+		chat, of, names := slices.Clone(b.chat[after:]), maps.Clone(b.of), maps.Clone(b.names)
 		news = b.news
 		b.mu.Unlock()
 		if gone != nil {
@@ -243,7 +245,11 @@ func (b *brain) follow(ctx context.Context, of string, after int64, over func() 
 		}
 		for _, env := range chat {
 			after = env.Seq
-			if !yield(agents.Event{Envelope: env, Agent: names[env.RunID], Part: parts[env.RunID], Late: time.Since(env.At)}, nil) {
+			e := agents.Event{Envelope: env, Agent: names[env.RunID], Whole: env.RunID, Late: time.Since(env.At)}
+			for of[e.Whole] != "" {
+				e.Whole = of[e.Whole]
+			}
+			if !yield(e, nil) {
 				return
 			}
 		}
@@ -341,8 +347,16 @@ func (b *brain) Stop(ctx context.Context, id string) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	if b.stops = append(b.stops, id); !b.deaf {
-		b.runs[id].stop()
+	if b.stops = append(b.stops, id); b.deaf {
+		return nil
+	}
+	b.runs[id].stop()
+	for run, r := range b.runs {
+		for of := b.of[run]; of != ""; of = b.of[of] {
+			if of == id {
+				r.stop()
+			}
+		}
 	}
 	return nil
 }
@@ -367,6 +381,12 @@ func (r *run) does(steps ...string) {
 func (r *run) doesAt(device, step string) { r.device(agents.Asked{DeviceID: device, Do: step}) }
 
 func (r *run) device(a agents.Asked) {
+	r.b.mu.Lock()
+	part := r.b.of[r.id] != ""
+	r.b.mu.Unlock()
+	if part {
+		panic("the brain gives no computer to who does a part")
+	}
 	value, _ := json.Marshal(a)
 	r.puts(stream.Custom{Name: "device", Value: value})
 }
@@ -435,6 +455,19 @@ func (r *run) awaits() []string {
 		time.Sleep(50 * time.Millisecond)
 	}
 	return nil
+}
+
+// finishes waits until another run is over.
+func (r *run) finishes(id string) {
+	for over := false; !over; {
+		r.b.mu.Lock()
+		over = r.b.runs[id].state != ""
+		r.on = map[bool]string{false: id}[over]
+		r.b.mu.Unlock()
+		if !over {
+			time.Sleep(50 * time.Millisecond)
+		}
+	}
 }
 
 // quits ends a run that a test has seen enough of.
