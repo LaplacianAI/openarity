@@ -12,7 +12,7 @@ import (
 const (
 	// maxAnswerBytes is the most of one answer an MCP server may send: a
 	// file kept at mcp.MaxKeptBytes, in base64, with room for its JSON and
-	// text. Decoding one costs about nine times its size, measured, so the
+	// text. Reading one costs nine to twelve times its size, measured, so the
 	// cap is what bounds a call's memory. An event stream is capped per
 	// event, not per answer: see capped.
 	maxAnswerBytes = 40 << 20

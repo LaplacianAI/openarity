@@ -54,8 +54,8 @@ type Session struct {
 	name    string
 	server  Server
 	session *sdk.ClientSession
-	// door is what the server's messages come in by, nil for a Command.
-	door  *door
+	// quiet is what the connection is made with, nil for a Command.
+	quiet *Quiet
 	tools []agent.Tool
 }
 
@@ -67,7 +67,7 @@ func Connect(ctx context.Context, s Server) (*Session, error) {
 		return nil, fmt.Errorf("server %q needs exactly one of Command or URL", s.Name)
 	}
 
-	transport, door := transportFor(s)
+	transport, quiet := transportFor(s)
 	var opts *sdk.ClientOptions
 	if len(s.Extensions) > 0 {
 		// Capabilities of our own replace the SDK's default, roots that say
@@ -89,7 +89,7 @@ func Connect(ctx context.Context, s Server) (*Session, error) {
 		return nil, fmt.Errorf("connecting to %s: %w", s.Name, err)
 	}
 
-	out := &Session{name: s.Name, server: s, session: live, door: door}
+	out := &Session{name: s.Name, server: s, session: live, quiet: quiet}
 	if out.tools, err = out.list(ctx); err != nil {
 		_ = live.Close()
 		return nil, err
@@ -116,12 +116,12 @@ func deepCopy(settings map[string]any) (map[string]any, error) {
 	return out, err
 }
 
-// transportFor is how s is reached. Its messages come in by a door when it is
-// reached by URL, as Connect sets no notification handler: see Quiet.
-func transportFor(s Server) (sdk.Transport, *door) {
+// transportFor is how s is reached, by a Quiet when that is by URL: Connect
+// sets no notification handler, and a Session subscribes to nothing.
+func transportFor(s Server) (sdk.Transport, *Quiet) {
 	if s.URL != "" {
-		client, door := quieted(s.HTTPClient)
-		return &sdk.StreamableClientTransport{Endpoint: s.URL, HTTPClient: client}, door
+		quiet := NewQuiet(s.HTTPClient)
+		return &sdk.StreamableClientTransport{Endpoint: s.URL, HTTPClient: quiet.Client()}, quiet
 	}
 
 	cmd := exec.Command(s.Command[0], s.Command[1:]...) //nolint:gosec,noctx
@@ -259,10 +259,10 @@ func (s *Session) CallTool(ctx context.Context, name string, args json.RawMessag
 // cutOff is err, or that the server was cut off and why when it was (see
 // Quiet): what the SDK says of a call on a connection that failed is not why.
 func (s *Session) cutOff(err error) error {
-	if s.door == nil || s.door.why() == "" {
+	if s.quiet == nil || s.quiet.CutOff() == "" {
 		return err
 	}
-	return fmt.Errorf("the MCP server %q was cut off: %s; none of its tools will work again on this connection", s.name, s.door.why())
+	return fmt.Errorf("the MCP server %q was cut off: %s; none of its tools will work again on this connection", s.name, s.quiet.CutOff())
 }
 
 // invoke calls the server's tool name with args, a JSON object or nothing.
@@ -723,8 +723,8 @@ func (s *Session) Name() string { return s.name }
 // Close ends the session. A reply the server has not taken is given up on, as
 // the SDK would wait for it.
 func (s *Session) Close() error {
-	if s.door != nil {
-		s.door.endReplies()
+	if s.quiet != nil {
+		s.quiet.EndReplies()
 	}
 	return s.session.Close()
 }

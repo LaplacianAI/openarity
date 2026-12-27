@@ -2175,7 +2175,8 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   `application/octet-stream`, served as a download under `nosniff`.
 - **An MCP answer is capped at 40 MiB, and a worker reads one large answer
   at a time.** An answer decodes at about nine times its size (measured: a
-  100 MiB file peaked a client at 870 MiB to 1 GiB), so files larger than
+  100 MiB file peaked a client at 870 MiB to 1 GiB), and up to twelve in a
+  stream, whose messages are looked at first (39 MiB peaked at 360 to 490), so files larger than
   25 MiB are F4's: written in the room, read through its file API. An answer
   past 40 MiB, such as two 25 MiB files, fails its call with the cap named.
   A POST answer past 1 MiB waits for the worker's one slot
@@ -2194,17 +2195,20 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   Nothing here listens for notifications, so none gets as far as the queue; its
   event's id does, as a stream cut off is asked for again from the last one. A
   server's own requests are let in until 100 are open, each until the server
-  is done taking its reply. The client then reads no further until one is
-  taken, so a server that asks fast is slowed down and not cut off; when none
-  is taken for 5 seconds, or one is past 64 KiB, the connection is failed for
-  good: that run's calls to the server say why, and the next run connects
-  again. A reply is given up on after 10 seconds, or as the session closes:
-  the MCP SDK closes one only when every reply is taken, so a single one held
-  up would hold up the end of a run. Showing a tool's progress means letting
-  that notification through here. *Turned down:* closing the standing stream (a call's own
-  answer can carry as much, and a server that checks we are there may drop
-  us); a budget of bytes that reads wait for (an answer waits behind
-  notifications, and small requests never spend it).
+  is done taking its reply, wherever it is redirected to. The client then reads
+  no further until one is taken, so a server that asks fast is slowed down and
+  not cut off; when none is taken for 5 seconds, or one is past 64 KiB, the
+  server is cut off: nothing more is sent on the connection, that run's calls
+  to it say why, and the next run connects again. A request is open for 10
+  seconds at most, and until the session closes: the MCP SDK closes one only
+  when every reply is taken, so a single one held up would hold up the end of
+  a run. Showing a tool's progress, or subscribing to a resource, means
+  letting that notification through here. *Turned down:* closing the standing
+  stream (a call's own answer can carry as much, and a server that checks we
+  are there may drop us); a budget of bytes that reads wait for (an answer
+  waits behind notifications, and small requests never spend it); a plain
+  count of replies (a redirect, or a request the MCP SDK never answers, puts
+  it wrong for good, where each request's own record is over in time).
 - **What Postgres cannot include in a transaction gets a tombstone, not a
   best-effort call.** A cascade does not reach a bucket or a secret store, and
   the two writes can never both be atomic. What is atomic is recording the

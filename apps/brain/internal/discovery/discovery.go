@@ -294,18 +294,32 @@ func (d *Discoverer) Discover(ctx context.Context, s db.McpServer) ([]Tool, erro
 	}
 	client := sdk.NewClient(&sdk.Implementation{Name: "openarity-brain", Version: "v0.1.0"},
 		&sdk.ClientOptions{Capabilities: caps})
+	quiet := mcp.NewQuiet(httpClient)
 	session, err := client.Connect(ctx, &sdk.StreamableClientTransport{
 		Endpoint:             endpoint,
-		HTTPClient:           mcp.Quiet(httpClient),
+		HTTPClient:           quiet.Client(),
 		MaxRetries:           -1,
 		DisableStandaloneSSE: true,
 	}, nil)
 	if err != nil {
-		return nil, fmt.Errorf("connecting: %w", err)
+		return nil, fmt.Errorf("connecting: %w", cutOff(quiet, err))
 	}
-	defer func() { _ = session.Close() }()
+	defer func() {
+		quiet.EndReplies()
+		_ = session.Close()
+	}()
 
-	return collect(session.Tools(ctx, nil))
+	tools, err := collect(session.Tools(ctx, nil))
+	return tools, cutOff(quiet, err)
+}
+
+// cutOff is err, or why the server was cut off when it was: what the MCP SDK
+// says of a connection that was failed is not why.
+func cutOff(quiet *mcp.Quiet, err error) error {
+	if cause := quiet.CutOff(); err != nil && cause != "" {
+		return errors.New("the server was cut off: " + cause)
+	}
+	return err
 }
 
 // ErrNotSignedIn is a server that signs in and has no sign-in: never made,
