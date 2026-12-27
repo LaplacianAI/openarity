@@ -38,7 +38,8 @@ func New(opts *cli.Options) *cobra.Command {
 		Long: "A watcher looks at a web page (or part of it, by a CSS selector) or a\n" +
 			"feed every so often, and runs an agent with an objective when it changes;\n" +
 			"a webhook watcher runs when its URL is called with a signed request. It\n" +
-			"answers where a schedule would: `oa schedules places` lists where.",
+			"answers where a schedule would: `oa schedules places` lists where, and with\n" +
+			"--agent where that agent can.",
 	}
 	cmd.AddCommand(
 		newListCmd(opts),
