@@ -42,7 +42,7 @@ const (
 // InChatAsker is whether a bot is in a conversation, as its platform tells
 // that bot (Chats). ErrCannot is a platform with no way to ask.
 type InChatAsker interface {
-	InChat(ctx context.Context, team, channel, bot uuid.UUID, provider, conversation string) (bool, error)
+	InChat(ctx context.Context, as ChannelBot, conversation string) (bool, error)
 }
 
 // askPresence asks the platform about the bots of the agents a post names in
@@ -114,7 +114,7 @@ func inChat(ctx context.Context, ask InChatAsker, c db.HandoverContextRow, chann
 			in, err = false, fmt.Errorf("asking the platform: %v", r)
 		}
 	}()
-	return ask.InChat(ctx, c.TeamID, channel, bot, deref(c.Provider), deref(c.Conversation))
+	return ask.InChat(ctx, ChannelBot{Team: c.TeamID, Channel: channel, Bot: bot, Provider: deref(c.Provider)}, deref(c.Conversation))
 }
 
 // presenceDecides is whether the agent is refused as things are on record, and

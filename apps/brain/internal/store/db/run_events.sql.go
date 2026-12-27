@@ -164,7 +164,7 @@ CROSS JOIN LATERAL (
     -- surface's spec, of which the line says only that it was shown.
     SELECT ev.kind, (ev.payload - 'arguments'::text - 'spec'::text)::jsonb AS payload, ev.created_at, ev.seq FROM run_events ev
     WHERE ev.run_id = r.id
-      AND ev.kind IN ('delegated', 'tool_call', 'plan', 'said', 'ui', 'asked', 'finished')
+      AND ev.kind IN ('delegated', 'tool_call', 'plan', 'said', 'ui', 'asked', 'device', 'finished')
     ORDER BY ev.seq DESC
     LIMIT $1::int
 ) e

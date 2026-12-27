@@ -48,6 +48,8 @@ type Runs interface {
 	ActiveAgentRun(ctx context.Context, arg db.ActiveAgentRunParams) (uuid.UUID, error)
 	SteerTree(ctx context.Context, arg db.SteerTreeParams) (string, error)
 	CreateChannelRun(ctx context.Context, arg db.CreateChannelRunParams) (db.Run, error)
+	ShowComputer(ctx context.Context, arg db.ShowComputerParams) error
+	RunComputer(ctx context.Context, id uuid.UUID) (*uuid.UUID, error)
 	BuilderCanRun(ctx context.Context, teamID uuid.UUID) (bool, error)
 	MarkMessageAsks(ctx context.Context, arg db.MarkMessageAsksParams) error
 	// MessageSpeaker is who wrote a stored message, as a run is told it.
@@ -144,7 +146,8 @@ func (i *Inbox) KickingNotices(kick func(ctx context.Context, messageID uuid.UUI
 }
 
 // Delivered is what became of one message: the conversation it is in, and
-// the run it started or was sent to, or why it got no answer. Message is
+// the run it started or was sent to, whose question it may be the answer to
+// (Answers), or why it got no answer. Message is
 // uuid.Nil when nothing was stored: a message already stored under the same
 // ExternalID, dropped as the retry it is, or an answer or a choice refused
 // before it was stored (Unanswered says why). Only a channel's message
@@ -154,6 +157,7 @@ type Delivered struct {
 	Message    uuid.UUID
 	Run        uuid.UUID
 	Steered    uuid.UUID
+	Answers    bool
 	Unanswered string
 }
 
@@ -470,7 +474,7 @@ func deliverOne(ctx context.Context, q Queries, ch Channel, m Delivery, from via
 		}
 		out.notice = told.notice
 	}
-	d.Run, d.Steered, d.Unanswered = out.run, out.steered, out.unanswered
+	d.Run, d.Steered, d.Answers, d.Unanswered = out.run, out.steered, out.answers, out.unanswered
 	return d, out, nil
 }
 
@@ -548,7 +552,7 @@ func claimRepeat(ctx context.Context, c chat) (message uuid.UUID, why string, er
 		if again, err := stopAgain(ctx, c, stored.ID); err != nil || !again {
 			return uuid.Nil, "", err
 		}
-	case len(m.Called) > 0 && isStop(m.Text, ch.TriggerWord, m.Called):
+	case len(m.Called) > 0 && saysStop(ch, m):
 		switch _, err := atWorkWhenSaid(ctx, c, stored.ID); {
 		case errors.Is(err, pgx.ErrNoRows):
 			return uuid.Nil, nothingToStop, nil
@@ -567,7 +571,7 @@ func claimRepeat(ctx context.Context, c chat) (message uuid.UUID, why string, er
 // to stop (follow), so a brain that ends between the two leaves it to the
 // platform, or the app, that sends it again.
 func stopAgain(ctx context.Context, c chat, message uuid.UUID) (bool, error) {
-	if !isStop(c.m.Text, c.ch.TriggerWord, c.m.Called) {
+	if !saysStop(c.ch, c.m) {
 		return false, nil
 	}
 	_, err := chainAtWork(ctx, c, &message)

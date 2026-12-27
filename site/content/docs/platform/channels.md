@@ -104,7 +104,8 @@ is in a channel an agent works in), and `users:read` (to know those people's
 names and job titles; without it an agent may know by name only those who have
 written there and are let in). An app made
 before a scope was needed takes it under **OAuth & Permissions**, then
-**Reinstall to Workspace**; until then a file the agent sends is given up with
+**Reinstall to Workspace** (the channel's **People** tab says which it lacks to
+say who is in a channel); until then a file the agent sends is given up with
 `missing_scope`, and making a schedule that needs the scope is refused with
 the scope named. Then connect the channel with the app's
 **Signing Secret** (Basic Information) and its **Bot User OAuth Token**
@@ -282,16 +283,29 @@ curl -N -X POST "$BRAIN/device/say" -H "Authorization: Bearer $KEY" \
   -d '{"text": "Coder, why is the build red?", "key": "k-1"}'
 ```
 
-The answer is [the conversation's stream](#following-a-conversation), from what
-was said on, each line or sentence of it as it ends. It is over when each agent
-asked has finished, and any it handed the work to, or waits for the person: its
-last event is then a `custom` one named `over`, and a stream that ends without
-it broke off. An agent that works for another in the background asks for a yes
-in its own time, while the other goes on: the event is a `custom` one named
-`approval_prompted`. An answer with nothing left but such waits is over, and
-what comes of the yes is told by the agent the work is for. What a person says
-next answers a question an agent asked them, and the stream follows that agent
-on.
+The answer is [the conversation's stream](#following-a-conversation), each line
+or sentence of it as it ends. It begins after the last event you saw
+(`Last-Event-ID`, or `?after=`), and with neither from what was said on. An app
+that hears the chat on more streams than one begins each where it is, so that
+nothing falls between two. It is over when each agent asked has finished, and
+any it handed the work to, or waits for the person: its last event is then a
+`custom` one named `over`, and a stream that ends without it broke off. An agent
+that works for another in the background asks for a yes in its own time, while
+the other goes on: the event is a `custom` one named `approval_prompted`. An
+answer with nothing left but such waits is over, and what comes of the yes is
+told by the agent the work is for. What a person says next answers a question an
+agent asked them, and the stream follows that agent on.
+
+Its first event is a `custom` one named `delivered`, which says in `to` which
+agents have the words, each with its run. `answers` there is that they answer what
+that run asked, so it has them. Any others it still has to read, and
+`message_consumed` says when it did.
+
+An app may say two more things with the words. `with` is the bot whose question on
+the computer they were said to: "make it Saturday" calls nobody, and two agents may
+be at work there. `notice` is that nobody says them: the app tells the bot in
+`bot_id` something it cannot know, such as that its last step was not done. The
+agent reads it, or begins with it, and it answers, stops and gives up nothing.
 
 A name and "stop", and nothing else, is for what that agent is at work on. The
 chain of hand-overs it is in stops, and an agent at work alone reads the word.
@@ -300,9 +314,9 @@ none it begins nothing, also where an agent that has finished wrote "shall I
 stop?" at its end.
 
 Said again under the same `key`, after a lost connection, it is the same
-message, and the answer comes again from its start. A `key` is for one thing said: other words under it
-are refused with 409. A computer reads at most eight streams at once. One more
-is 429, and nothing is said or decided by it.
+message, and the rest of the answer comes. A `key` is for one thing said: other
+words under it are refused with 409. A computer reads at most eight streams at
+once. One more is 429, and nothing is said or decided by it.
 
 Each stream here may begin while agents are at work. It then opens with a
 `custom` event named `at_work`, which says whose each run is, and which of them
@@ -314,13 +328,61 @@ work, to say where the stream begins.
 | --- | --- |
 | `GET /device` | whose computer this is, and whom it may call |
 | `POST /device/approvals/{id}` | the person's yes or no to what an agent asked them; what the run does next is streamed. After a lost connection, the same answer with the last event seen as `Last-Event-ID` gives the rest |
-| `POST /device/stop` | stopping a run in their chat, in about a second |
+| `POST /device/looks/{look}` | [what became of an agent's steps](#letting-agents-work-it) on this computer, and the window as it is now |
+| `POST /device/stop` | stopping a run in their chat, in about a second. One that a schedule or a watcher began may take 15 |
 | `GET /device/events` | their chat as it goes on, for what comes with nothing asked: a schedule's answer, or a late one |
 | `DELETE /device` | the computer signing itself out |
 
 A person answers from their computer only what was asked of them, and only while
 their role lets them approve their own (`approval:self`). Anything else waits
 for an approver on the dashboard.
+
+### Letting agents work it
+
+An agent can work the app in front of its person, and not only talk to them.
+The computer's own app says so with each thing said, once the person allows it
+there, and sends the window along where the words are about it:
+
+```sh
+curl -N -X POST "$BRAIN/device/say" -H "Authorization: Bearer $KEY" \
+  -d '{"text": "Tell Dana Friday works.", "key": "k-2",
+       "computer": {"screen": "App: Mail. 1 row \"Dana Kim, Lunch?\" 2 button \"Reply\""}}'
+```
+
+The agent writes steps between its words, a line each. They come on the stream
+in order with the words, each as its line ends, in a `custom` event named
+`device`: `device_id` is the one computer it is for, and `do` the step, such as
+`press 1` or `type "Message" "Friday works."`. `sayOnDevice` in the API
+reference lists them all. To see what came of them the agent looks. That event
+has a `look` in place of the `do`, and the computer answers it once the steps
+before it are done:
+
+```sh
+curl -X POST "$BRAIN/device/looks/$LOOK" -H "Authorization: Bearer $KEY" \
+  -d '{"run_id": "'"$RUN"'", "done": ["Pressed “Reply”"], "screen": "App: Mail. …"}'
+```
+
+- **The person decides, on their computer.** What may send, delete, pay, share,
+  install or run something waits for their yes there, and so does opening an
+  address with words in it that are not theirs. The app asks for it, whatever an
+  agent writes. The brain checks no step, and neither it nor an agent can say yes
+  for them. They take the leave back there at any moment.
+- **An agent waits for its answer** for 30 seconds, and anew each time the
+  computer says that it is still at work (`"still": "working"`). Where the
+  person is asked something there first (`"still": "asking"`) it waits 5 minutes.
+  With no answer it is told so, and says it.
+- **The window is deleted as the run ends.** Until then it is in one table, and
+  is given to the model for each request, but for one that writes a summary. What
+  the agent writes about it stays, as anything it writes does. So do the steps,
+  with the text they typed, and what was done: whoever may read the conversation
+  sees them.
+- **One computer for a run:** the one its first words were said on. Said something
+  on another one, the agent is told that it cannot see that screen. An agent that
+  is handed the work has the same computer. A delegate, a schedule and a watcher
+  have none.
+- **Every agent of the channel** may be let work it. It then goes by the plain
+  loop, whatever its `pattern` is: an answer that is written twice would be done
+  twice.
 
 ### Signing a computer out
 
@@ -455,17 +517,27 @@ id, a phone number), and every bot of the team answers them. The dashboard's
 **People** page lists them by name, with their accounts and when each last
 said something on a channel; narrowed to one channel, it is when they last
 spoke there, as that channel's **People** tab shows it. The page is in the
-navigation for those with `channel:read`. From a terminal:
+navigation for those with `channel:read`.
+
+With `session:read_all` it also lists whoever else is in the team's chats:
+people not let in (one who left the team among them), whose account it does not
+show, and other companies' bots, which **Bots** narrows it to. With
+`memory:read` too, each has the newest line [agents know of
+them](memory.md#what-an-agent-learns-of-the-people-in-a-chat).
+From a terminal:
 
 ```sh
 oa people list platform
 oa people list platform --channel support --kind channel   # let in on support
 oa people list platform --query erik
+oa people list platform --kind bot                         # other companies' bots
 ```
 
 Who may do what:
 
 - **See the queue, the approved list and the team's people**: `channel:read`.
+- **See who else is in its chats**: `session:read_all` as well. Only `admin`
+  holds it.
 - **Approve, move or remove a sender**: `sender:approve`. The `admin` and
   `approver` roles hold it; `member` and `guest` do not.
 - **Change a role, or a name**: `membership:write`. Only `admin` holds it.
@@ -477,6 +549,18 @@ The person approving must also hold every permission of the member they bind
 the sender to, or of the role they give someone new, and of whoever the sender
 is bound to now. An approver can let a stranger speak as a member or as another
 approver, or in as a guest or a member, never as an admin.
+
+Letting an account in as **yourself** also takes `session:read_all`, so an
+approver asks an admin to do it: what agents know of that account, now and
+later, is then yours to [see and
+delete](memory.md#what-an-agent-learns-of-the-people-in-a-chat), on your word
+alone that it is you.
+
+An approver is trusted to say who anyone else is. Whoever they let an account in
+as has its direct conversations with the agents from then on, and may see and
+delete what agents know of it: let in as the wrong member, someone's lines are
+that member's. Give `approver` to people you trust with that, and look under
+**Let in** at who each account speaks as.
 
 ## When a message is answered
 

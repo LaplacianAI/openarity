@@ -148,7 +148,7 @@ func TestALongListLeavesTheMessageAtTheStartOfItsTurn(t *testing.T) {
 	}
 	takers.Total = takersShown
 	e := &Executor{store: s, logger: quietLogger(), now: time.Now}
-	turn, err := e.firstMessage(t.Context(), row, takerSource{hand: &decider{takers: takers}, run: row.ID}, nil)
+	turn, err := e.firstMessage(t.Context(), row, Built{takers: takerSource{hand: &decider{takers: takers}, run: row.ID}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,7 +225,7 @@ func TestARunIsNotToldAgainWhatItsTranscriptHolds(t *testing.T) {
 	at := int32(len(earlier))
 	lost.TranscriptFrom = &at
 	for name, row := range map[string]db.Run{"a new run": f.row(t), "one that lost its message": lost} {
-		_, msgs, err := f.exec.begin(t.Context(), row, src, slices.Clone(earlier))
+		_, msgs, err := f.exec.begin(t.Context(), row, Built{takers: src}, slices.Clone(earlier))
 		if err != nil {
 			t.Fatal(err)
 		}

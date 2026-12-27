@@ -21,6 +21,9 @@ team`, `web`, `browser`, `schedule`). A team whose hub agent answered its
 channels before channels named their agents should give that agent what it
 needs there.
 
+Nor does the hub run a [schedule or a watcher](schedules.md): each names its
+own agent. What is left to it is a run that names none.
+
 ## The built-in orchestrator
 
 A team with no hub of its own gets the orchestrator. It runs on the team's

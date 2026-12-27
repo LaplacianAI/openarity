@@ -387,10 +387,27 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
     run it now. `schedule:manage` sees, pauses, resumes, deletes and takes
     over everyone's; whoever makes or takes over one must be able to start
     runs.
-  - **The hub is a choice, not the absence of an agent.** `hub` is stored; an
-    agent deleted sets `agent_id` null and leaves `hub` false, and the
-    schedule pauses as `target_gone` rather than fall to the hub nobody
-    chose.
+  - **Each names the agent it runs; the hub runs none** (`096300`, *user*,
+    2026-12-26), as every channel does since `093650`. An agent deleted sets
+    `agent_id` null, and the schedule pauses as `no_agent` when it is next
+    due, until its maker chooses another: nobody chose what it would fall
+    back to. The rows from before were given their team's hub agent, which
+    had run them; a transcript is by the agent, the hub's or not, so each
+    carries on from what it said. It runs them as itself, so what only the hub
+    had (`plan`, the web and browser tools, handing on to the whole team) it
+    now has only where its own settings give it. Where a team had chosen none they ran the
+    built-in orchestrator, which is no agent, and paused the same way: a
+    real one would have had its model guessed for it. The migration also
+    settles a change still waiting for a yes that would have given one to
+    the hub: to that agent, or, where there is none, the rest of the change
+    waits on without it. `hub` stays in both tables, held false, until a later
+    release drops it. Keeping the columns does not make it one to roll: a
+    brain from before writes `target_gone` and `hub = true`, which the new
+    checks refuse, and can leave a change to the hub waiting, which the new
+    one ignores. So the old processes are stopped first
+    (`deployment/README.md`, "Upgrading across 20261231096300"). Rejected:
+    loosening the checks for one release, which would have the new brain read
+    and run what the hub ran for a while longer, to spare a stop of seconds.
   - **A schedule may answer in a chat, a channel or its maker's direct
     messages** (`schedules.target`). Its own session takes that chat's
     channel and ref, outside `sessions_open_chat_key`, which is how its runs
@@ -616,7 +633,8 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
     tool read a call alike. Text the person pasted in their own yes is
     theirs.
   - **It runs the agent talking, or one it may hand work to,** checked as
-    delegation is. The hub's run the hub, whichever agent the team made it.
+    delegation is. An agent answering as the hub runs itself; the built-in
+    orchestrator is no agent, so it is told to name one.
   - **Here is the chat it was asked in; on the dashboard, a conversation of
     its own** (*user*, 2026-11-27). `me` is the person's direct messages on
     the chat's channel.
@@ -3149,8 +3167,9 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
     has registered it: a deploy or a rollback leaves nothing behind in it.
   - *The text.* Its first word is written as it comes, and then each line or
     sentence as it ends. Thoughts and half sentences are gathered as before.
-    That is a row for each full stop at most, in an address as well; a hundred
-    such answers at once cost the database less than one core.
+    That is a row for each piece that ends a line or a sentence, the full stops
+    of an address as well. A hundred such answers at once, tried with an earlier
+    build, cost the database less than one core.
   - *The stream.* It is read every 50 ms while an answer is written. Whether
     the device is still linked, and the answer still being written, is asked
     every 500 ms as before, and once more when a run ends.
@@ -3163,6 +3182,61 @@ Read on demand from [AGENTS.md](AGENTS.md): before changing a design, a boundary
   - *Turned down.* `LISTEN`/`NOTIFY` for the stream: a connection held for each
     open answer, and a tenth of a second at most to gain. All of it for every
     channel: what is posted when it is finished gains nothing by it.
+
+- **An agent works a person's computer by lines of its answer, and looks with a
+  tool.** On the team's app a run may work the app in front of its person, where
+  they let agents do that (`runs.device_id`, `runtime/computer.go`).
+  - *Steps are lines.* A tool call is known once the whole answer is written, a
+    line as it ends, so the first step is done while the rest is still to come.
+    It is an event of its own (`device`), in order with the words, and never in
+    the words that are read out.
+  - *A step starts with a mark,* made from the chat's id: `k3x9>`. A mail or a
+    page an agent reads out may say "press Delete", and nobody who wrote it knew
+    the mark. Letters and digits in turn, as `div>` stands in every page. One for
+    a chat and not for a computer: a person's computers share a chat, and an
+    agent would write the other's from its own transcript.
+  - *Each event names its computer,* as all of them follow the same chat. Only
+    that one can answer the run's look (`AnswerLook`). A look has a name of its
+    own, as some providers give every call the same id.
+  - *The brain checks no step.* It cannot see what a button does. What waits for a
+    yes is the app's to know (`apps/device/internal/act/rules.go`), and the API
+    says what it has to ask about.
+  - *The leave is for the run its words begin.* The app gives it with each thing
+    said, and holds to it, as it does the steps. A run at work that is told
+    something with no leave, or from another computer, is told that too.
+  - *The look waits inside the run,* and reads its answer every 50 ms. To park
+    the run, as `ask` does, takes a turn in the queue and a resume for each
+    look, about a second.
+  - *A stream begins where its app is* (`after`), also when it is for new words.
+    An app hears one chat on several streams, and one may have lost its
+    connection with nobody told, while the next brings what came after: a step
+    would be done before the one it counts on. Begun after the last event heard
+    on any of them, what has a higher number than all before is new, with nothing
+    before it still to come.
+  - *Words that answer a question say so* (`answers`). For any others the app does
+    nothing more until the run has read them, as they may be a "no, wait".
+  - *What the app tells an agent by itself is a `notice`.* An agent may end with
+    no look, and promise what was not done. The app tells it so in the chat, where
+    its person reads it too, and it stands there as their message. As their words
+    it could be the answer to a question, or give up a request that waits for them.
+  - *Whose question it was goes with their words* (`with`). Two agents may be at
+    work at one computer, and "make it Saturday" calls neither.
+  - *What a window says is in one place,* `looks`, and a trigger on `runs`
+    deletes it as the run ends, whoever ends it. A transcript and an event hold
+    a reference (`screen:`). The newest is filled in for each request, between
+    two lines with a name that nobody who wrote on it knows, and an older one
+    reads "an earlier look": an agent would press by its numbers. A compaction's
+    summary is kept, so its request has none (`agent.IsSummaryCall`).
+  - *A worker that stops* leaves steps its transcript does not have, in the
+    answer it was writing. The run taken up again is told of them, and to look:
+    written once more they would be done twice.
+  - *The plain loop,* whatever the agent's pattern is. Reflection writes its
+    answer again, and ReWOO plans before it has seen what a step brought.
+  - *Not tried again by the improver,* as what the windows said is gone.
+  - *Turned down.* A tool for each step: slower by the length of the answer. The
+    window in the transcript: it would be kept with the chat for good. Leave for
+    each agent on the dashboard: the person gives it, on their computer, and an
+    admin's switch can come when one asks for it.
 
 - **A message goes to the run doing the work.** On staging on 11 Dec a
   person's messages waited behind a delegate for up to 14 minutes: a steer

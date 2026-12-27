@@ -2,10 +2,10 @@
 
 -- name: CreateSchedule :one
 INSERT INTO schedules (
-    id, team_id, created_by, agent_id, hub, name, objective, kind, rule, anchor, timezone,
+    id, team_id, created_by, agent_id, name, objective, kind, rule, anchor, timezone,
     status, next_fire_at, proposed_run, proposed_in, proposed_at, yes_code, target, target_label
 ) VALUES (
-    sqlc.arg('id'), sqlc.arg('team_id'), sqlc.arg('created_by')::uuid, sqlc.narg('agent_id'), sqlc.arg('hub'),
+    sqlc.arg('id'), sqlc.arg('team_id'), sqlc.arg('created_by')::uuid, sqlc.arg('agent_id')::uuid,
     sqlc.arg('name'), sqlc.arg('objective'), sqlc.arg('kind'), sqlc.arg('rule'), sqlc.arg('anchor'),
     sqlc.arg('timezone'), sqlc.arg('status'), sqlc.narg('next_fire_at'),
     sqlc.narg('proposed_run'), sqlc.narg('proposed_in'),
@@ -73,7 +73,6 @@ LIMIT 2;
 UPDATE schedules SET
     created_by    = sqlc.narg('created_by'),
     agent_id      = sqlc.narg('agent_id'),
-    hub           = sqlc.arg('hub'),
     name          = sqlc.arg('name'),
     objective     = sqlc.arg('objective'),
     kind          = sqlc.arg('kind'),
@@ -103,7 +102,8 @@ RETURNING *;
 
 -- A schedule as it is shown: with its conversation and what its newest fire did.
 -- name: GetScheduleView :one
-SELECT sqlc.embed(s), coalesce(trigger_chat(ss.id, s.target), ss.id)::uuid AS session_id,
+SELECT sqlc.embed(s), coalesce((SELECT a.name FROM agents a WHERE a.id = s.agent_id), '')::text AS agent_name,
+       coalesce(trigger_chat(ss.id, s.target), ss.id)::uuid AS session_id,
        ss.channel_id AS session_channel_id,
        -- Its own conversation, while it holds runs from before its runs moved
        -- to the chat it answers in.
@@ -120,7 +120,8 @@ WHERE s.id = sqlc.arg('id') AND s.team_id = sqlc.arg('team_id');
 -- unless everyone's is asked for by one who may see them; deleted ones only
 -- when asked for by status.
 -- name: ListScheduleViews :many
-SELECT sqlc.embed(s), coalesce(trigger_chat(ss.id, s.target), ss.id)::uuid AS session_id,
+SELECT sqlc.embed(s), coalesce((SELECT a.name FROM agents a WHERE a.id = s.agent_id), '')::text AS agent_name,
+       coalesce(trigger_chat(ss.id, s.target), ss.id)::uuid AS session_id,
        ss.channel_id AS session_channel_id,
        -- Its own conversation, while it holds runs from before its runs moved
        -- to the chat it answers in.
@@ -196,30 +197,35 @@ SELECT
 
 -- A run a schedule or a watcher starts: in its own conversation (own) or the
 -- chat it answers in (trigger_chat), as gateOf gave it, and nowhere else;
--- as its maker, by its agent or the hub. Nothing is asked of it by a
--- message, so it names none. Any other session, or an agent that is not the
--- team's, inserts nothing. gateOf found its agent idle there under the
+-- as its maker, by its agent. Nothing is asked of it by a message, so it
+-- names none. Any other session, or an agent that is not the team's, inserts
+-- nothing. gateOf found its agent idle there under the
 -- conversation's lock, or the trigger's own (see gateOf), so runs_one_writer
 -- never refuses this.
+--
+-- It speaks through its agent's bot on the channel, where that bot is known
+-- to be in the conversation (session_bots), or is the channel's own. With
+-- none, NULL: the reply goes out as the channel's own bot.
 -- name: CreateTriggeredRun :one
 INSERT INTO runs (id, team_id, session_id, root_run_id, agent_id, agent_name, user_id, input,
-                  token_budget, hub, builder, reply_to_channel, transcript)
+                  token_budget, hub, builder, reply_to_channel, transcript, bot_id)
 SELECT sqlc.arg('id')::uuid, ss.team_id, ss.id, sqlc.arg('id')::uuid,
-       a.id, coalesce(a.name, 'orchestrator'), sqlc.arg('user_id')::uuid, sqlc.arg('input')::text,
-       a.token_budget, sqlc.arg('hub')::bool, false,
+       a.id, a.name, sqlc.arg('user_id')::uuid, sqlc.arg('input')::text,
+       a.token_budget, false, false,
        -- A chat read on its stream has its answer there: nothing to post it to.
        NOT read_live(ch.provider),
-       agent_transcript(ss.id, a.id, sqlc.arg('hub')::bool, false)
+       agent_transcript(ss.id, a.id, false, false),
+       (SELECT b.id FROM bots b
+        WHERE b.channel_id = ss.channel_id AND b.agent_id = a.id
+          AND (b.id = ss.channel_id
+               OR EXISTS (SELECT 1 FROM session_bots sb
+                          WHERE sb.bot_id = b.id AND sb.session_id IN (ss.id, sqlc.arg('own')::uuid))))
 FROM sessions ss
 JOIN channels ch ON ch.id = ss.channel_id
-LEFT JOIN team_settings ts ON ts.team_id = ss.team_id
-LEFT JOIN agents a ON a.team_id = ss.team_id
-                  AND a.id = CASE WHEN sqlc.arg('hub')::bool THEN ts.hub_agent_id
-                                  ELSE sqlc.narg('agent_id')::uuid END
+JOIN agents a ON a.team_id = ss.team_id AND a.id = sqlc.arg('agent_id')::uuid
 WHERE ss.id = sqlc.arg('session_id') AND ss.team_id = sqlc.arg('team_id')
   AND (ss.id = sqlc.arg('own')::uuid
        OR ss.id = trigger_chat(sqlc.arg('own')::uuid, sqlc.arg('target')::text))
-  AND (sqlc.arg('hub')::bool OR a.id IS NOT NULL)
 RETURNING *;
 
 -- The open conversation of the chat a trigger answers in (trigger_chat), or

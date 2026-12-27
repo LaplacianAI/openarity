@@ -58,8 +58,9 @@ var quietActions = []string{"create", "update", "pause", askResume, askDelete, a
 // it may name.
 type ToolRun struct {
 	Team, User, Run, Session uuid.UUID
-	// Self is the agent talking, nil for the hub: what a schedule runs
-	// unless it names another.
+	// Self is the agent talking, what a schedule runs unless it names
+	// another; nil for the built-in orchestrator, which is none, so each it
+	// makes must name one.
 	Self *uuid.UUID
 	// Agent is an agent the run may hand work to, found by its name. An
 	// *Error is said to the model; any other error is a failure.
@@ -163,8 +164,8 @@ func probeRun(ctx context.Context, q *db.Queries, r ToolRun) (heldRun, string, e
 // a run's are. A replay never calls them.
 func (s *Service) StandIns() []agent.Tool {
 	return []agent.Tool{
-		{Name: ScheduleToolName, Description: scheduleToolDescription, Schema: json.RawMessage(scheduleSchema)},
-		{Name: WatchToolName, Description: watchToolDescription, Schema: json.RawMessage(watchSchema)},
+		{Name: ScheduleToolName, Description: scheduleToolDescription, Schema: json.RawMessage(scheduleSchema(true))},
+		{Name: WatchToolName, Description: watchToolDescription, Schema: json.RawMessage(watchSchema(true))},
 	}
 }
 
@@ -203,11 +204,11 @@ func heldOf(name string, code *string, revised, deleted bool, change string) hel
 }
 
 func (s *Service) scheduleTool(t heldRun) agent.Tool {
-	return s.tool(t, ScheduleToolName, scheduleToolDescription, scheduleSchema, s.scheduleOps())
+	return s.tool(t, ScheduleToolName, scheduleToolDescription, scheduleSchema(t.Self != nil), s.scheduleOps())
 }
 
 func (s *Service) watchTool(t heldRun) agent.Tool {
-	return s.tool(t, WatchToolName, watchToolDescription, watchSchema, s.watcherOps())
+	return s.tool(t, WatchToolName, watchToolDescription, watchSchema(t.Self != nil), s.watcherOps())
 }
 
 func (s *Service) tool(t heldRun, name, description, schema string, o ops) agent.Tool {

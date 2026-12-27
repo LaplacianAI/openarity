@@ -304,7 +304,7 @@ func (s *Session) quits(j *job) bool {
 // forgets is that nothing more comes of a run here.
 func (s *Session) forgets(run string) {
 	delete(s.jobs, run)
-	delete(s.order.by, run)
+	s.order.over(run)
 }
 
 // follow hears what comes of w, nil where nothing was said, and waits until what
@@ -417,7 +417,7 @@ func (s *Session) takes(ctx context.Context, e agents.Event, w *words, did *doin
 	switch is := e.Event.(type) {
 	case stream.RunStarted:
 		if is.ParentRunID == "" { // a part is given no computer
-			s.order.reaches(e.RunID, s.order.with)
+			s.order.begins(e.RunID)
 		}
 	case stream.ApprovalDecided: // which comes before anything its run does by that
 		s.decided(is, e)
@@ -446,6 +446,7 @@ func (s *Session) takes(ctx context.Context, e agents.Event, w *words, did *doin
 			s.reached(ctx, w, agents.ReachOf(is), did)
 		}
 	case stream.MessageConsumed:
+		s.order.takes(e.RunID, is.MessageIDs)
 		if j == nil {
 			s.hearsOf(e.RunID, early{read: is.MessageIDs})
 			break
@@ -557,6 +558,7 @@ func (s *Session) decided(is stream.ApprovalDecided, e agents.Event) {
 func (s *Session) reached(ctx context.Context, w *words, to agents.Reach, did *doing) {
 	delete(s.aloft, w.key)
 	stopped := w.number < s.order.stop // everything, before it reached anyone
+	s.order.said[to.MessageID] = w.number
 	mine, whose, unclear := map[string]agents.Taken{}, map[string]bool{}, false
 	for _, t := range to.To {
 		if whose[t.Agent] = t.RunID != ""; t.RunID == "" {

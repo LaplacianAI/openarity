@@ -19,7 +19,7 @@ export function HubSection({
   return (
     <Section
       title="The hub"
-      about="The hub answers what is asked of the team as a whole: a schedule or watcher with no agent of its own, and a run started without one. It answers it or hands the work to the agent best placed to. Channels and conversations are answered by the agent each names. Leave empty for the built-in orchestrator, which does this for you."
+      about="The hub answers what is asked of the team as a whole: a run started without an agent, such as from oa. It answers it or hands the work to the agent best placed to. Channels, conversations, schedules and watchers each name their own agent. Leave empty for the built-in orchestrator, which does this for you."
       {...section}
     >
       {draft.hub === null ? <p className="text-sm">The built-in orchestrator</p> : null}

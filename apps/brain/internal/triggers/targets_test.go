@@ -3,6 +3,7 @@ package triggers
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -25,15 +26,21 @@ type platform struct {
 	opened     []string
 	openErr    error
 	nameErr    error
+	// bots is every bot a platform was asked as; in the chats, by ref, one
+	// is in; inErr is the platform not saying.
+	bots  []uuid.UUID
+	in    map[uuid.UUID][]string
+	inErr error
 }
 
 func (*platform) OpensDirect(p string) bool   { return p == "slack" }
 func (*platform) ListsChannels(p string) bool { return p == "slack" }
 func (*platform) Listers() []string           { return []string{"slack"} }
 
-func (f *platform) OpenDirect(_ context.Context, _, _ uuid.UUID, _, user string) (string, error) {
+func (f *platform) OpenDirect(_ context.Context, as gateway.ChannelBot, user string) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.bots = append(f.bots, as.Bot)
 	f.opened = append(f.opened, user)
 	if f.openErr != nil {
 		return "", f.openErr
@@ -41,21 +48,31 @@ func (f *platform) OpenDirect(_ context.Context, _, _ uuid.UUID, _, user string)
 	return "D0" + user[1:], nil
 }
 
-func (f *platform) ChannelName(_ context.Context, _, _ uuid.UUID, _, ref string) (string, error) {
+func (f *platform) ChannelName(_ context.Context, as gateway.ChannelBot, ref string) (string, error) {
+	f.bots = append(f.bots, as.Bot)
 	if f.nameErr != nil {
 		return "", f.nameErr
 	}
 	return "chan-" + strings.ToLower(ref), nil
 }
 
-func (f *platform) ListChannels(_ context.Context, _, ch uuid.UUID, _ string) (gateway.ChannelList, error) {
-	if msg, ok := f.refused[ch]; ok {
+func (f *platform) ListChannels(_ context.Context, as gateway.ChannelBot) (gateway.ChannelList, error) {
+	f.bots = append(f.bots, as.Bot)
+	if msg, ok := f.refused[as.Channel]; ok {
 		return gateway.ChannelList{}, &gateway.Refusal{Msg: msg}
 	}
-	if err, ok := f.failed[ch]; ok {
+	if err, ok := f.failed[as.Channel]; ok {
 		return gateway.ChannelList{}, err
 	}
-	return gateway.ChannelList{Channels: f.channels[ch], Complete: !f.incomplete[ch]}, nil
+	return gateway.ChannelList{Channels: f.channels[as.Channel], Complete: !f.incomplete[as.Channel]}, nil
+}
+
+func (f *platform) InChat(_ context.Context, as gateway.ChannelBot, ref string) (bool, error) {
+	f.bots = append(f.bots, as.Bot)
+	if as.Provider != "slack" {
+		return false, gateway.ErrCannot
+	}
+	return slices.Contains(f.in[as.Bot], ref), f.inErr
 }
 
 // chats is a world with a Slack and a Telegram channel and the fake platform.
@@ -127,7 +144,7 @@ func TestTheChatsAPersonTalkedInLatelyArePickable(t *testing.T) {
 	c.session(t, c.slack, "D0OLD", "direct", &c.maker, now.Add(-100*24*time.Hour))
 	c.make(t, hourly("own")) // its own conversation on the dashboard is not a chat
 
-	page, err := c.service.Targets(t.Context(), c.who(), TargetQuery{Kind: TargetChat, Limit: 50})
+	page, err := c.service.Targets(t.Context(), c.who(), TargetQuery{Agent: quill, Kind: TargetChat, Limit: 50})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,15 +155,15 @@ func TestTheChatsAPersonTalkedInLatelyArePickable(t *testing.T) {
 	if it.Label != "A thread" || !strings.HasPrefix(it.Detail, "You: summarise") || it.ChannelName != "Acme Slack" || !it.Available {
 		t.Errorf("item = %+v", it)
 	}
-	if page, _ := c.service.Targets(t.Context(), c.who(), TargetQuery{Q: "RELEASE NOTES", Limit: 50}); len(page.Items) != 1 {
+	if page, _ := c.service.Targets(t.Context(), c.who(), TargetQuery{Agent: quill, Q: "RELEASE NOTES", Limit: 50}); len(page.Items) != 1 {
 		t.Errorf("a search for its words found %d, want 1", len(page.Items))
 	}
-	if page, _ := c.service.Targets(t.Context(), c.who(), TargetQuery{Q: "nothing like it", Limit: 50}); len(page.Items) != 0 {
+	if page, _ := c.service.Targets(t.Context(), c.who(), TargetQuery{Agent: quill, Q: "nothing like it", Limit: 50}); len(page.Items) != 0 {
 		t.Errorf("a search for other words found %d, want none", len(page.Items))
 	}
 
 	c.session(t, c.slack, "D0MINE", "direct", &c.maker, now)
-	if page, _ := c.service.Targets(t.Context(), c.who(), TargetQuery{Kind: TargetChat, Q: "your direct", Limit: 50}); len(page.Items) != 1 || page.Items[0].Label != "Your direct messages" {
+	if page, _ := c.service.Targets(t.Context(), c.who(), TargetQuery{Agent: quill, Kind: TargetChat, Q: "your direct", Limit: 50}); len(page.Items) != 1 || page.Items[0].Label != "Your direct messages" {
 		t.Errorf("the caller's own direct chat = %+v, want it called theirs", page.Items)
 	}
 }
@@ -166,7 +183,7 @@ func TestChannelsAreListedAndSayWhyOneCannotBePicked(t *testing.T) {
 	group := c.session(t, c.telegram, "-100123", "group", nil, time.Now())
 	c.session(t, c.slack, "C0SLACKGROUP", "group", nil, time.Now()) // a lister's group comes from its list
 
-	page, err := c.service.Targets(t.Context(), c.who(), TargetQuery{Kind: TargetChannel, Limit: 50})
+	page, err := c.service.Targets(t.Context(), c.who(), TargetQuery{Agent: quill, Kind: TargetChannel, Limit: 50})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,7 +199,7 @@ func TestChannelsAreListedAndSayWhyOneCannotBePicked(t *testing.T) {
 		t.Errorf("problems = %+v, want the refusing workspace", page.Problems)
 	}
 
-	page, _ = c.service.Targets(t.Context(), c.writer(t), TargetQuery{Kind: TargetChannel, Limit: 50})
+	page, _ = c.service.Targets(t.Context(), c.writer(t), TargetQuery{Agent: quill, Kind: TargetChannel, Limit: 50})
 	byLabel := map[string]TargetItem{}
 	for _, it := range page.Items {
 		byLabel[it.Label] = it
@@ -213,7 +230,7 @@ func TestAWorkspaceThatCannotBeAskedIsAProblemNotAFailure(t *testing.T) {
 	c.plat.incomplete[c.slack] = true
 	c.session(t, c.slack, "D0MINE", "direct", &c.maker, time.Now())
 
-	page, err := c.service.Targets(t.Context(), c.writer(t), TargetQuery{Limit: 50})
+	page, err := c.service.Targets(t.Context(), c.writer(t), TargetQuery{Agent: quill, Limit: 50})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -240,7 +257,7 @@ func TestAGroupsChatTakesChannelWrite(t *testing.T) {
 	c.clock = now
 	group := c.session(t, c.telegram, "-100777", "group", &c.maker, now.Add(-time.Hour))
 
-	page, err := c.service.Targets(t.Context(), c.who(), TargetQuery{Kind: TargetChat, Limit: 50})
+	page, err := c.service.Targets(t.Context(), c.who(), TargetQuery{Agent: quill, Kind: TargetChat, Limit: 50})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -256,7 +273,7 @@ func TestAGroupsChatTakesChannelWrite(t *testing.T) {
 	}
 
 	w := c.writer(t)
-	if page, _ := c.service.Targets(t.Context(), w, TargetQuery{Kind: TargetChat, Limit: 50}); len(page.Items) != 1 || !page.Items[0].Available {
+	if page, _ := c.service.Targets(t.Context(), w, TargetQuery{Agent: quill, Kind: TargetChat, Limit: 50}); len(page.Items) != 1 || !page.Items[0].Available {
 		t.Errorf("with channel:write = %+v, want it pickable", page.Items)
 	}
 	if _, err := c.service.CreateSchedule(t.Context(), w, Origin{}, in); err != nil {
@@ -272,7 +289,7 @@ func TestADirectConversationIsOfferedWhereThePlatformOpensIt(t *testing.T) {
 	c.letIn(t, c.telegram, "424242", c.maker)
 	c.letIn(t, c.slack, "U0OTHER12", c.other)
 
-	page, err := c.service.Targets(t.Context(), c.who(), TargetQuery{Kind: TargetDirect, Limit: 50})
+	page, err := c.service.Targets(t.Context(), c.who(), TargetQuery{Agent: quill, Kind: TargetDirect, Limit: 50})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -289,15 +306,15 @@ func TestPlacesComeAPageAtATime(t *testing.T) {
 	for i := range 3 {
 		c.session(t, c.slack, "D0PAGE"+string(rune('A'+i)), "direct", &c.maker, now.Add(-time.Duration(i)*time.Hour))
 	}
-	first, err := c.service.Targets(t.Context(), c.who(), TargetQuery{Kind: TargetChat, Limit: 2})
+	first, err := c.service.Targets(t.Context(), c.who(), TargetQuery{Agent: quill, Kind: TargetChat, Limit: 2})
 	if err != nil || len(first.Items) != 2 || !first.More {
 		t.Fatalf("first page = %d items, more %v, %v", len(first.Items), first.More, err)
 	}
-	rest, _ := c.service.Targets(t.Context(), c.who(), TargetQuery{Kind: TargetChat, Offset: 2, Limit: 2})
+	rest, _ := c.service.Targets(t.Context(), c.who(), TargetQuery{Agent: quill, Kind: TargetChat, Offset: 2, Limit: 2})
 	if len(rest.Items) != 1 || rest.More || rest.Items[0].Target == first.Items[0].Target {
 		t.Errorf("second page = %+v", rest)
 	}
-	if _, err := c.service.Targets(t.Context(), c.who(), TargetQuery{Kind: "elsewhere", Limit: 2}); KindOf(err) != Invalid {
+	if _, err := c.service.Targets(t.Context(), c.who(), TargetQuery{Agent: quill, Kind: "elsewhere", Limit: 2}); KindOf(err) != Invalid {
 		t.Errorf("an unknown kind = %v, want refused", err)
 	}
 }

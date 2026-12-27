@@ -100,12 +100,13 @@ type nudging struct {
 	book *quietBook
 	root uuid.UUID
 	said saidCounter
-	// isRoot is the tree's root, the one run that opens.
+	// isRoot is the tree's root, the one run that opens (nudgerFor).
 	isRoot bool
 }
 
 // opens is whether n is the root of its tree, the one run that opens; a run
-// with no nudge does not.
+// with no nudge does not. Nor does one that works its person's computer: they
+// see it begin, and a line said first would only hold that up.
 func (n *nudging) opens() bool { return n != nil && n.isRoot }
 
 // withOpeningLine is spec told to open, when n is the root that opens: not a

@@ -201,7 +201,8 @@ func (d *day) to(w agents.Words) []agents.Taken {
 	}
 	var working []string
 	for id, r := range d.b.runs {
-		if r.state == "" && d.b.of[id] == "" { // nobody speaks to a part
+		// Nobody speaks to a part, and the real brain gives nothing to a run it was asked to stop.
+		if r.state == "" && d.b.of[id] == "" && r.ctx.Err() == nil {
 			working = append(working, id)
 		}
 	}
@@ -356,8 +357,16 @@ func (d *day) check(untold []string) (wrong []string) {
 			}
 		}
 	}
+	// waited is whether a run began with something they said, and so goes by that, whatever
+	// has reached others since.
+	waited := func(run string) bool {
+		return slices.ContainsFunc(d.b.heards, func(w *heard) bool {
+			seq := reads[run+" "+w.id]
+			return seq > 0 && d.b.chat[seq-1].At.Equal(started[run]) && d.b.of[run] == ""
+		})
+	}
 	// goes is whether a run goes by something from after a moment, by another: what they said
-	// or decided since is with it, or it began after that was with someone. It counts as well
+	// or decided since is with it, or it began by itself after that was with someone. It counts as well
 	// that it was told of what was, where told says so. That a run began is heard a moment
 	// later: with slack as much, it may go by something, and with as much less it is sure to.
 	const heardIn = 100 * time.Millisecond
@@ -377,11 +386,14 @@ func (d *day) check(untold []string) (wrong []string) {
 				}
 				continue
 			}
+			if reads[run+" "+w.id] > 0 {
+				return true
+			}
 			for _, t := range w.to {
 				switch {
 				case t.RunID == run, t.RunID == "" && t.Unanswered == "" && !told:
 					return true
-				case t.RunID == "" && t.Unanswered != "":
+				case t.RunID == "" && t.Unanswered != "", waited(run):
 				case !started[run].Add(slack).Before(w.known):
 					return true
 				}

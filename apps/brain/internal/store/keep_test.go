@@ -31,12 +31,12 @@ var keeps = []struct {
 		keepRun(t, s, team, channel, &user)
 	}},
 	{"schedules.created_by", func(t *testing.T, s *Store, team, _, user uuid.UUID) {
-		exec(t, s, `INSERT INTO schedules (id, team_id, created_by, hub, name, objective, kind, rule, anchor, timezone, status, next_fire_at)
-			VALUES (gen_random_uuid(), $1, $2, true, 'Walk', 'o', 'every', '86400', now(), 'UTC', 'active', now() + interval '1 day')`, team, user)
+		exec(t, s, `INSERT INTO schedules (id, team_id, created_by, name, objective, kind, rule, anchor, timezone, status, next_fire_at)
+			VALUES (gen_random_uuid(), $1, $2, 'Walk', 'o', 'every', '86400', now(), 'UTC', 'active', now() + interval '1 day')`, team, user)
 	}},
 	{"watchers.created_by", func(t *testing.T, s *Store, team, _, user uuid.UUID) {
-		exec(t, s, `INSERT INTO watchers (id, team_id, created_by, hub, name, objective, source, hook_id, status)
-			VALUES (gen_random_uuid(), $1, $2, true, 'Gate', 'o', 'webhook', $3, 'waiting_secret')`, team, user, "hook-"+uuid.NewString()[:16])
+		exec(t, s, `INSERT INTO watchers (id, team_id, created_by, name, objective, source, hook_id, status)
+			VALUES (gen_random_uuid(), $1, $2, 'Gate', 'o', 'webhook', $3, 'waiting_secret')`, team, user, "hook-"+uuid.NewString()[:16])
 	}},
 	{"run_feedback.user_id", func(t *testing.T, s *Store, team, channel, user uuid.UUID) {
 		run := keepRun(t, s, team, channel, nil)

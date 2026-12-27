@@ -73,8 +73,12 @@ func newListCmd(opts *cli.Options) *cobra.Command {
 					if user.Email != nil {
 						email = string(*user.Email)
 					}
+					name := opts.Styles.Muted.Render("no name")
+					if user.Name != nil {
+						name = cli.SafeName(*user.Name)
+					}
 					table.Row(opts.Styles.Value.Render(user.Subject),
-						opts.Styles.Muted.Render(user.Issuer), email,
+						opts.Styles.Muted.Render(user.Issuer), name, email,
 						opts.Styles.Muted.Render(user.ID.String()))
 				},
 			})

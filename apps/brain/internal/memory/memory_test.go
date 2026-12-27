@@ -399,6 +399,50 @@ func TestAnEditOfYourOwnAsYouAreRemovedLeavesNothing(t *testing.T) {
 	}
 }
 
+// One deletes what is known of them as an edit of it goes on: the delete waits,
+// and finds the line replaced. It never says it is gone while the edit's stays.
+func TestADeleteAsALineIsEditedIsNotSaidToBeDone(t *testing.T) {
+	w := newWorld(t)
+	var person uuid.UUID
+	w.scan(t, &person, `WITH c AS (INSERT INTO chats (team_id, channel_id, provider_ref) SELECT team_id, id, 'C1' FROM channels WHERE team_id = $1 RETURNING id, channel_id),
+		s AS (INSERT INTO channel_senders (channel_id, sender_ref, user_id) SELECT channel_id, 'U1', $2 FROM c)
+		INSERT INTO chat_people (chat_id, sender_ref, name) SELECT id, 'U1', 'Raj' FROM c RETURNING id`, w.team, w.other)
+	line := w.add(t, Owner{Scope: About, PersonID: person}, Draft{Text: "approves payouts"})
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+
+	deleted := make(chan error, 1)
+	var edited db.Memory
+	if err := w.store.InTx(ctx, func(q *db.Queries) (err error) {
+		if edited, err = w.service.EditIn(ctx, q, w.team, line.ID, Draft{Text: "approves nothing"}, ByHand(w.person)); err != nil {
+			return err
+		}
+		go func() { deleted <- w.service.Delete(ctx, w.team, line.ID, w.other) }()
+		for w.count(t, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`) == 0 {
+			select {
+			case err := <-deleted:
+				return fmt.Errorf("the delete did not wait: %w", err)
+			case <-time.After(5 * time.Millisecond):
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-deleted; KindOf(err) != NotFound {
+		t.Errorf("the delete of a line replaced meanwhile = %v, want not found", err)
+	}
+	if n := w.count(t, `SELECT count(*) FROM memories WHERE person_id = $1`, person); n != 2 {
+		t.Errorf("%d versions are left, want both", n)
+	}
+	if err := w.service.Delete(ctx, w.team, edited.ID, w.other); err != nil {
+		t.Fatal(err)
+	}
+	if n := w.count(t, `SELECT count(*) FROM memories WHERE person_id = $1`, person); n != 0 {
+		t.Errorf("%d versions are left after deleting it, want none", n)
+	}
+}
+
 // A person's own memory is never kept dropped or replaced, so there is
 // nothing of it to restore.
 func TestAPersonsOwnMemoryIsNotRestored(t *testing.T) {

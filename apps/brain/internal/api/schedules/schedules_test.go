@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -28,6 +29,10 @@ import (
 )
 
 func TestMain(m *testing.M) { os.Exit(storetest.Main(m)) }
+
+// quill is the agent the tests' schedules and watchers run, in each test's
+// own database.
+var quill = uuid.MustParse("9b1d5c0e-0a4e-4f0e-8d0a-3f1f5b0c0a11")
 
 type world struct {
 	store *store.Store
@@ -127,6 +132,10 @@ func newWorld(t *testing.T) *world {
 	}
 	if _, err := raw.Exec(t.Context(), `INSERT INTO team_members (team_id, user_id, role) VALUES ($1, $2, 'member'), ($1, $3, 'member')`,
 		w.team, w.maker, w.other); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw.Exec(t.Context(), `INSERT INTO agents (id, team_id, name, model_name, max_tokens, pattern, max_steps)
+		VALUES ($1, $2, 'quill', 'test/model', 1024, 'react', 5)`, quill, w.team); err != nil {
 		t.Fatal(err)
 	}
 	return w
@@ -229,7 +238,7 @@ func want(t *testing.T, rec *httptest.ResponseRecorder, status int, says string)
 }
 
 func hourly(name string) map[string]any {
-	return map[string]any{"name": name, "objective": "Summarise.", "when": map[string]any{"kind": "every", "every_seconds": 3600}}
+	return map[string]any{"name": name, "objective": "Summarise.", "agent_id": quill, "when": map[string]any{"kind": "every", "every_seconds": 3600}}
 }
 
 func (w *world) make(t *testing.T, name string) schedule {
@@ -256,6 +265,36 @@ func TestMakingOneAndReadingItBack(t *testing.T) {
 	}
 }
 
+// Both name the agent they run, by id and by name; one sent without it, or
+// for the hub, is refused and makes nothing.
+func TestEachNamesItsAgent(t *testing.T) {
+	w := newWorld(t)
+	for path, body := range map[string]map[string]any{"/schedules": hourly("digest"), "/watchers": pageWatcher("price")} {
+		without, hubs := maps.Clone(body), maps.Clone(body)
+		delete(without, "agent_id")
+		hubs["hub"] = true
+		want(t, w.serve(t, w.maker, "POST", path, without), http.StatusBadRequest, "needs an agent to run it")
+		want(t, w.serve(t, w.maker, "POST", path, hubs), http.StatusBadRequest, "hub is no longer taken: name the agent that runs it, with agent_id")
+		if list := w.serve(t, w.maker, "GET", path, nil).Body.String(); !strings.Contains(list, `"items":[]`) {
+			t.Errorf("%s after refusals = %s, want none", path, list)
+		}
+		want(t, w.serve(t, w.maker, "POST", path, body), http.StatusCreated, `"agent_name":"quill"`)
+		list := w.serve(t, w.maker, "GET", path, nil)
+		want(t, list, http.StatusOK, `"agent_id":"`+quill.String()+`","agent_name":"quill"`)
+		if strings.Contains(list.Body.String(), `"hub"`) {
+			t.Errorf("%s still says whether the hub runs one: %s", path, list.Body)
+		}
+	}
+	if _, err := w.raw.Exec(t.Context(), `DELETE FROM agents WHERE id = $1`, quill); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/schedules", "/watchers"} {
+		if list := w.serve(t, w.maker, "GET", path, nil).Body.String(); strings.Contains(list, `"agent_`) {
+			t.Errorf("%s names an agent since deleted: %s", path, list)
+		}
+	}
+}
+
 func TestARuleIsOneOfItsKinds(t *testing.T) {
 	w := newWorld(t)
 	for _, c := range []struct {
@@ -269,19 +308,19 @@ func TestARuleIsOneOfItsKinds(t *testing.T) {
 		{map[string]any{"kind": "at", "at": "2020-01-01T00:00:00Z"}, "already passed"},
 		{map[string]any{"kind": "soon", "cron": "x"}, "must be at, every or cron"},
 	} {
-		body := map[string]any{"name": "x", "objective": "y", "when": c.when}
+		body := map[string]any{"name": "x", "objective": "y", "agent_id": quill, "when": c.when}
 		want(t, w.serve(t, w.maker, "POST", "/schedules", body), http.StatusBadRequest, c.says)
 	}
 	want(t, w.serve(t, w.maker, "POST", "/schedules", map[string]any{
-		"name": "x", "objective": "y", "when": map[string]any{"kind": "cron", "cron": "0 9 * * *"},
+		"name": "x", "objective": "y", "agent_id": quill, "when": map[string]any{"kind": "cron", "cron": "0 9 * * *"},
 		"target": map[string]any{"kind": "channel"},
 	}), http.StatusForbidden, "takes channel:write")
 	want(t, w.serve(t, w.maker, "POST", "/schedules", map[string]any{
-		"name": "x", "objective": "y", "when": map[string]any{"kind": "cron", "cron": "0 9 * * *"},
+		"name": "x", "objective": "y", "agent_id": quill, "when": map[string]any{"kind": "cron", "cron": "0 9 * * *"},
 		"target": map[string]any{"kind": "elsewhere"},
 	}), http.StatusBadRequest, "own, chat, channel or direct")
 	want(t, w.serve(t, w.maker, "POST", "/schedules", map[string]any{
-		"name": "x", "objective": "y", "when": map[string]any{"kind": "cron", "cron": "0 9 * * *"},
+		"name": "x", "objective": "y", "agent_id": quill, "when": map[string]any{"kind": "cron", "cron": "0 9 * * *"},
 		"target": map[string]any{"kind": "chat", "session_id": uuid.New()},
 	}), http.StatusBadRequest, "not a chat you have talked in")
 	want(t, w.serve(t, w.maker, "POST", "/schedules", `{"name":"x","objective":"y","when":{"kind":"cron","cron":"0 9 * * *"},"extra":1}`),
@@ -343,7 +382,7 @@ func TestPauseResumeAndChangeThroughPatch(t *testing.T) {
 	if resumed.Status != "active" || resumed.Name != "daily summary" || resumed.When.Kind != "cron" || resumed.NextFireAt == nil {
 		t.Errorf("resumed %+v", resumed)
 	}
-	want(t, w.serve(t, w.maker, "PATCH", path, map[string]any{"hub": true, "agent_id": uuid.New()}), http.StatusBadRequest, "not both")
+	want(t, w.serve(t, w.maker, "PATCH", path, map[string]any{"hub": true}), http.StatusBadRequest, "hub is no longer taken")
 	want(t, w.serve(t, w.maker, "PATCH", path, map[string]any{"agent_id": uuid.New()}), http.StatusBadRequest, "no such agent")
 }
 
@@ -489,7 +528,7 @@ func TestThePlacesToAnswerAndPickingOne(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	page := decode[placePage](t, w.serve(t, w.maker, "GET", "/schedule-targets?q=release", nil))
+	page := decode[placePage](t, w.serve(t, w.maker, "GET", "/schedule-targets?agent_id="+quill.String()+"&q=release", nil))
 	if len(page.Items) != 1 || page.Problems == nil {
 		t.Fatalf("places = %+v, want the one chat and an empty problems list", page)
 	}
@@ -498,18 +537,21 @@ func TestThePlacesToAnswerAndPickingOne(t *testing.T) {
 		*it.Target.SessionID != session || it.At == nil {
 		t.Errorf("place = %+v", it)
 	}
-	if page := decode[placePage](t, w.serve(t, w.maker, "GET", "/schedule-targets?q=nothing+here", nil)); len(page.Items) != 0 {
+	if page := decode[placePage](t, w.serve(t, w.maker, "GET", "/schedule-targets?agent_id="+quill.String()+"&q=nothing+here", nil)); len(page.Items) != 0 {
 		t.Errorf("a search for other words found %d", len(page.Items))
 	}
-	want(t, w.serve(t, w.maker, "GET", "/schedule-targets?kind=elsewhere", nil), http.StatusBadRequest, "chat, channel or direct")
-	if page := decode[placePage](t, w.serve(t, w.other, "GET", "/schedule-targets", nil)); len(page.Items) != 0 {
+	want(t, w.serve(t, w.maker, "GET", "/schedule-targets", nil), http.StatusBadRequest, "agent_id is needed")
+	want(t, w.serve(t, w.maker, "GET", "/schedule-targets?agent_id=scout", nil), http.StatusBadRequest, "must be a UUID")
+	want(t, w.serve(t, w.maker, "GET", "/schedule-targets?agent_id="+uuid.NewString(), nil), http.StatusBadRequest, "no such agent in this team")
+	want(t, w.serve(t, w.maker, "GET", "/schedule-targets?agent_id="+quill.String()+"&kind=elsewhere", nil), http.StatusBadRequest, "chat, channel or direct")
+	if page := decode[placePage](t, w.serve(t, w.other, "GET", "/schedule-targets?agent_id="+quill.String(), nil)); len(page.Items) != 0 {
 		t.Errorf("another member sees %d of the maker's chats", len(page.Items))
 	}
-	want(t, w.serve(t, w.maker, "GET", "/schedule-targets?q="+strings.Repeat("a", 201), nil), http.StatusBadRequest, "at most 200")
-	want(t, w.serve(t, w.maker, "GET", "/schedule-targets?q=%00", nil), http.StatusBadRequest, "must be text")
-	want(t, w.serve(t, w.maker, "GET", "/schedule-targets?cursor=zzz", nil), http.StatusBadRequest, "invalid cursor")
-	want(t, w.serve(t, w.maker, "GET", "/schedule-targets?limit=0", nil), http.StatusBadRequest, "positive integer")
-	one := decode[placePage](t, w.serve(t, w.maker, "GET", "/schedule-targets?limit=1&kind=chat", nil))
+	want(t, w.serve(t, w.maker, "GET", "/schedule-targets?agent_id="+quill.String()+"&q="+strings.Repeat("a", 201), nil), http.StatusBadRequest, "at most 200")
+	want(t, w.serve(t, w.maker, "GET", "/schedule-targets?agent_id="+quill.String()+"&q=%00", nil), http.StatusBadRequest, "must be text")
+	want(t, w.serve(t, w.maker, "GET", "/schedule-targets?agent_id="+quill.String()+"&cursor=zzz", nil), http.StatusBadRequest, "invalid cursor")
+	want(t, w.serve(t, w.maker, "GET", "/schedule-targets?agent_id="+quill.String()+"&limit=0", nil), http.StatusBadRequest, "positive integer")
+	one := decode[placePage](t, w.serve(t, w.maker, "GET", "/schedule-targets?agent_id="+quill.String()+"&limit=1&kind=chat", nil))
 	if len(one.Items) != 1 || one.NextCursor != "" {
 		t.Errorf("a page of one = %+v, want the chat and no next page", one)
 	}

@@ -184,6 +184,22 @@ SET wanted = sqlc.arg('wanted')::bool, next_read = now() + make_interval(secs =>
     missing_scopes = coalesce(sqlc.narg('missing_scopes')::text[], missing_scopes)
 WHERE id = sqlc.arg('id')::uuid;
 
+-- What an app may read is the same in every chat it is asked of, so what one
+-- read of a bot's found it lacks is so of the others that were refused.
+-- name: ScopesMissing :exec
+UPDATE chats SET missing_scopes = sqlc.arg('missing_scopes')::text[]
+WHERE id IN (SELECT c.id FROM chats c
+             WHERE c.bot_id = sqlc.arg('bot_id')::uuid AND c.missing_scopes <> '{}' AND c.missing_scopes <> sqlc.arg('missing_scopes')::text[]
+             ORDER BY c.id FOR UPDATE);
+
+-- One chat a bot could read says only that its app has what that one takes, so
+-- those that were refused are read again, each for itself: an hour after it was.
+-- name: WantRefusedChats :exec
+UPDATE chats SET wanted = true
+WHERE id IN (SELECT c.id FROM chats c
+             WHERE c.bot_id = sqlc.arg('bot_id')::uuid AND c.missing_scopes <> '{}' AND NOT c.wanted
+             ORDER BY c.id FOR UPDATE);
+
 -- Those in the team's chats, one row a chat they are in, by name: of all, or
 -- of the one person someone in a chat is (same_person), or called one name in
 -- any case. Only those with a name, and never the channel's own bots. first_id

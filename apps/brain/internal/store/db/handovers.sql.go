@@ -232,18 +232,18 @@ func (q *Queries) ClaimPendingHandover(ctx context.Context, skip []uuid.UUID) (H
 
 const createHandoverRun = `-- name: CreateHandoverRun :one
 INSERT INTO runs (id, team_id, session_id, root_run_id, agent_id, agent_name, user_id, input,
-                  token_budget, hub, builder, reply_to_channel, transcript, bot_id, chain_id, chain_hop)
+                  token_budget, hub, builder, reply_to_channel, transcript, bot_id, chain_id, chain_hop, device_id)
 SELECT $1::uuid, s.team_id, s.id, $1::uuid, a.id, a.name, from_run.user_id,
        $2::text, $3::bigint, false, false,
        coalesce(from_root.reply_to_channel, false),
        agent_transcript(s.id, a.id, false, false),
-       $4::uuid, $5::uuid, $6::integer
+       $4::uuid, $5::uuid, $6::integer, from_run.device_id
 FROM sessions s
 JOIN agents a ON a.id = $7::uuid AND a.team_id = s.team_id
 LEFT JOIN runs from_run ON from_run.id = $8::uuid
 LEFT JOIN runs from_root ON from_root.id = from_run.root_run_id
 WHERE s.id = $9::uuid
-RETURNING id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for, background, told_at, bot_id, chain_id, chain_hop
+RETURNING id, team_id, session_id, parent_run_id, root_run_id, parent_tool_call, depth, agent_id, agent_name, user_id, status, input, output, error, input_tokens, output_tokens, worker, heartbeat_at, cancel_requested_at, created_at, started_at, finished_at, token_budget, hub, message_id, reply_to_channel, builder, transcript, transcript_from, attempt, unattended, waited_seconds, waiting_since, cached_input_tokens, waiting_for, background, told_at, bot_id, chain_id, chain_hop, device_id
 `
 
 type CreateHandoverRunParams struct {
@@ -262,7 +262,8 @@ type CreateHandoverRunParams struct {
 // its bot (null where replies carry the agent), in the chain one hop on, its
 // budget what the chain has left. The tagging run's person is its person,
 // and it answers where the tagging run's tree answers: on the channel, or
-// on the conversation's stream alone.
+// on the conversation's stream alone. The computer that run works is its to
+// work as well.
 func (q *Queries) CreateHandoverRun(ctx context.Context, arg CreateHandoverRunParams) (Run, error) {
 	row := q.db.QueryRow(ctx, createHandoverRun,
 		arg.ID,
@@ -317,6 +318,7 @@ func (q *Queries) CreateHandoverRun(ctx context.Context, arg CreateHandoverRunPa
 		&i.BotID,
 		&i.ChainID,
 		&i.ChainHop,
+		&i.DeviceID,
 	)
 	return i, err
 }

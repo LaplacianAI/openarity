@@ -117,7 +117,7 @@ func TestATeamsPeopleAreItsMembersByName(t *testing.T) {
 		t.Fatalf("people %v, want Priya, Ravi, then the one known by email", got)
 	}
 	priya, ravi, nameless := rows[0], rows[1], rows[2]
-	if priya.Role != "admin" || priya.ChannelUser || ravi.Role != "guest" || !ravi.ChannelUser || nameless.ChannelUser {
+	if *priya.Role != "admin" || priya.ChannelUser || *ravi.Role != "guest" || !ravi.ChannelUser || nameless.ChannelUser {
 		t.Errorf("roles and kinds = %+v %+v %+v", priya, ravi, nameless)
 	}
 	if priya.LastSpokeAt == nil || !priya.LastSpokeAt.Equal(f.priyaSpoke) {

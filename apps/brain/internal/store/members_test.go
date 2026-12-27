@@ -296,8 +296,8 @@ func newCarried(t *testing.T, s *Store, f teamWithChannel) carried {
 		VALUES ($1, $2, $3, $4, 'notice', 'you wait', $5) RETURNING id`, f.team.ID, c.run, group.ID, f.channel.ID, c.message)
 	scalar[uuid.UUID](t, s, `INSERT INTO sessions (team_id, channel_id, provider_ref, kind, user_id) VALUES ($1, $2, '919800000001@s.whatsapp.net', 'direct', $3) RETURNING id`,
 		f.team.ID, f.channel.ID, c.guest)
-	c.schedule = scalar[uuid.UUID](t, s, `INSERT INTO schedules (id, team_id, created_by, hub, name, objective, kind, rule, anchor, timezone, status, next_fire_at)
-		VALUES (gen_random_uuid(), $1, $2, true, 'Daily tower walk check-in', 'o', 'every', '86400', now(), 'UTC', 'active', now() + interval '1 day') RETURNING id`,
+	c.schedule = scalar[uuid.UUID](t, s, `INSERT INTO schedules (id, team_id, created_by, name, objective, kind, rule, anchor, timezone, status, next_fire_at)
+		VALUES (gen_random_uuid(), $1, $2, 'Daily tower walk check-in', 'o', 'every', '86400', now(), 'UTC', 'active', now() + interval '1 day') RETURNING id`,
 		f.team.ID, c.guest)
 	scalar[uuid.UUID](t, s, `INSERT INTO memories (team_id, scope, user_id, text, source, created_by, changed_by)
 		VALUES ($1, 'user', $2, 'walks at the tower', 'person', $2, $2) RETURNING id`, f.team.ID, c.guest)
@@ -384,8 +384,8 @@ func TestAMoveThatWouldClashNamesItAndMovesNothing(t *testing.T) {
 	s := queryStore(t)
 	f := newTeamWithChannel(t, s)
 	c := newCarried(t, s, f)
-	scalar[uuid.UUID](t, s, `INSERT INTO schedules (id, team_id, created_by, hub, name, objective, kind, rule, anchor, timezone, status, next_fire_at)
-		VALUES (gen_random_uuid(), $1, $2, true, 'daily TOWER walk check-in', 'o', 'every', '86400', now(), 'UTC', 'active', now() + interval '1 day') RETURNING id`,
+	scalar[uuid.UUID](t, s, `INSERT INTO schedules (id, team_id, created_by, name, objective, kind, rule, anchor, timezone, status, next_fire_at)
+		VALUES (gen_random_uuid(), $1, $2, 'daily TOWER walk check-in', 'o', 'every', '86400', now(), 'UTC', 'active', now() + interval '1 day') RETURNING id`,
 		f.team.ID, c.member)
 
 	err := c.moveTo(t, s, f, c.member)
@@ -578,8 +578,8 @@ func TestAMoveThatWouldClashAWatcherNamesIt(t *testing.T) {
 	f := newTeamWithChannel(t, s)
 	c := newCarried(t, s, f)
 	for _, who := range []uuid.UUID{c.guest, c.member} {
-		scalar[uuid.UUID](t, s, `INSERT INTO watchers (id, team_id, created_by, hub, name, objective, source, hook_id, status)
-			VALUES (gen_random_uuid(), $1, $2, true, 'Tower gate', 'o', 'webhook', $3, 'waiting_secret') RETURNING id`,
+		scalar[uuid.UUID](t, s, `INSERT INTO watchers (id, team_id, created_by, name, objective, source, hook_id, status)
+			VALUES (gen_random_uuid(), $1, $2, 'Tower gate', 'o', 'webhook', $3, 'waiting_secret') RETURNING id`,
 			f.team.ID, who, "hook-"+uuid.NewString()[:16])
 	}
 	var clash *NameClash
@@ -600,8 +600,8 @@ func TestAScheduleMadeDuringAMoveWaitsForIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = tx.Rollback(t.Context()) }()
-	if _, err := tx.Exec(t.Context(), `INSERT INTO schedules (id, team_id, created_by, hub, name, objective, kind, rule, anchor, timezone, status, next_fire_at)
-		VALUES (gen_random_uuid(), $1, $2, true, 'Daily tower walk check-in', 'o', 'every', '86400', now(), 'UTC', 'active', now() + interval '1 day')`,
+	if _, err := tx.Exec(t.Context(), `INSERT INTO schedules (id, team_id, created_by, name, objective, kind, rule, anchor, timezone, status, next_fire_at)
+		VALUES (gen_random_uuid(), $1, $2, 'Daily tower walk check-in', 'o', 'every', '86400', now(), 'UTC', 'active', now() + interval '1 day')`,
 		f.team.ID, c.member); err != nil {
 		t.Fatal(err)
 	}
@@ -1060,16 +1060,16 @@ func TestAWatcherMadeDuringAMoveWaitsForIt(t *testing.T) {
 	s := queryStore(t)
 	f := newTeamWithChannel(t, s)
 	c := newCarried(t, s, f)
-	scalar[uuid.UUID](t, s, `INSERT INTO watchers (id, team_id, created_by, hub, name, objective, source, hook_id, status)
-		VALUES (gen_random_uuid(), $1, $2, true, 'Tower gate', 'o', 'webhook', $3, 'waiting_secret') RETURNING id`,
+	scalar[uuid.UUID](t, s, `INSERT INTO watchers (id, team_id, created_by, name, objective, source, hook_id, status)
+		VALUES (gen_random_uuid(), $1, $2, 'Tower gate', 'o', 'webhook', $3, 'waiting_secret') RETURNING id`,
 		f.team.ID, c.guest, "hook-"+uuid.NewString()[:16])
 	tx, err := s.pool.Begin(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = tx.Rollback(t.Context()) }()
-	if _, err := tx.Exec(t.Context(), `INSERT INTO watchers (id, team_id, created_by, hub, name, objective, source, hook_id, status)
-		VALUES (gen_random_uuid(), $1, $2, true, 'Tower gate', 'o', 'webhook', $3, 'waiting_secret')`,
+	if _, err := tx.Exec(t.Context(), `INSERT INTO watchers (id, team_id, created_by, name, objective, source, hook_id, status)
+		VALUES (gen_random_uuid(), $1, $2, 'Tower gate', 'o', 'webhook', $3, 'waiting_secret')`,
 		f.team.ID, c.member, "hook-"+uuid.NewString()[:16]); err != nil {
 		t.Fatal(err)
 	}
@@ -1096,8 +1096,8 @@ func TestARenameDuringAMoveIsAClash(t *testing.T) {
 	s := queryStore(t)
 	f := newTeamWithChannel(t, s)
 	c := newCarried(t, s, f)
-	theirs := scalar[uuid.UUID](t, s, `INSERT INTO schedules (id, team_id, created_by, hub, name, objective, kind, rule, anchor, timezone, status, next_fire_at)
-		VALUES (gen_random_uuid(), $1, $2, true, 'Evening check-in', 'o', 'every', '86400', now(), 'UTC', 'active', now() + interval '1 day') RETURNING id`,
+	theirs := scalar[uuid.UUID](t, s, `INSERT INTO schedules (id, team_id, created_by, name, objective, kind, rule, anchor, timezone, status, next_fire_at)
+		VALUES (gen_random_uuid(), $1, $2, 'Evening check-in', 'o', 'every', '86400', now(), 'UTC', 'active', now() + interval '1 day') RETURNING id`,
 		f.team.ID, c.member)
 	tx, err := s.pool.Begin(t.Context())
 	if err != nil {

@@ -26,6 +26,8 @@ type vault struct {
 	mu   sync.Mutex
 	m    map[string]map[string]string
 	down bool
+	// kept, when set, runs once a secret was.
+	kept func()
 }
 
 func (v *vault) Get(_ context.Context, path, key string) (string, error) {
@@ -48,6 +50,9 @@ func (v *vault) PutAll(_ context.Context, path string, values map[string]string)
 		return secrets.ErrUnavailable
 	}
 	v.m[path] = values
+	if v.kept != nil {
+		v.kept()
+	}
 	return nil
 }
 
@@ -83,7 +88,8 @@ func newHooking(t *testing.T) *hooking {
 func (h *hooking) hook(t *testing.T, name string, cooldown time.Duration) WatcherView {
 	t.Helper()
 	return h.watcher(t, WatcherInput{
-		Name: name, Objective: "Tell me what was released.", Source: SourceWebhook, Cooldown: &cooldown,
+		AgentID: quill,
+		Name:    name, Objective: "Tell me what was released.", Source: SourceWebhook, Cooldown: &cooldown,
 	})
 }
 
@@ -430,7 +436,7 @@ func TestAWebhookWatcherIsRefusedWhatItCannotHave(t *testing.T) {
 		"every":      {Every: time.Hour},
 		"a selector": {Selector: ".price"},
 	} {
-		in.Name, in.Objective, in.Source = name, "Look.", SourceWebhook
+		in.AgentID, in.Name, in.Objective, in.Source = quill, name, "Look.", SourceWebhook
 		if _, err := h.service.CreateWatcher(t.Context(), h.who(), Origin{}, in); KindOf(err) != Invalid {
 			t.Errorf("%s: %v, want invalid", name, err)
 		}
@@ -445,7 +451,8 @@ func TestAWebhookWatcherIsRefusedWhatItCannotHave(t *testing.T) {
 	}
 	h.vault.down = true
 	if _, err := h.service.CreateWatcher(t.Context(), h.who(), Origin{}, WatcherInput{
-		Name: "lost", Objective: "Look.", Source: SourceWebhook,
+		AgentID: quill,
+		Name:    "lost", Objective: "Look.", Source: SourceWebhook,
 	}); KindOf(err) != Unavailable {
 		t.Errorf("with the secret store down: %v, want unavailable", err)
 	}
@@ -463,7 +470,8 @@ func TestAWebhookProposedByAnAgentWaitsForItsSecret(t *testing.T) {
 	h := newHooking(t)
 	_, origin := h.proposal(t)
 	v, err := h.service.CreateWatcher(t.Context(), h.who(), origin, WatcherInput{
-		Name: "releases", Objective: "Look.", Source: SourceWebhook,
+		AgentID: quill,
+		Name:    "releases", Objective: "Look.", Source: SourceWebhook,
 	})
 	if err != nil {
 		t.Fatal(err)

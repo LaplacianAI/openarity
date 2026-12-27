@@ -192,9 +192,9 @@ func (b *brain) begins(ctx context.Context, id string, m message, of ...string) 
 	r := &run{b: b, id: id, text: m.text}
 	r.ctx, r.stop = context.WithCancel(context.WithoutCancel(ctx))
 	b.runs[id] = r
+	b.put(id, stream.MessageConsumed{MessageIDs: []string{m.id}}) // which the real one says as it is queued
 	b.put(id, stream.RunStarted{Agent: "Max", ParentRunID: strings.Join(of, "")})
 	b.of[id] = strings.Join(of, "")
-	b.put(id, stream.MessageConsumed{MessageIDs: []string{m.id}})
 	go func() {
 		defer r.stop()
 		b.works(r)

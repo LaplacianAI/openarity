@@ -110,11 +110,17 @@ func linkMac(t *testing.T, b *brain) linkedMac {
 		t.Fatalf("the app's channels: %d %s, want this one, with two to call", status, raw)
 	}
 
-	m := linkedMac{brain: b, devices: channels + "/" + ch.ID.String() + "/devices"}
+	return b.link(t, channels+"/"+ch.ID.String()+"/devices", "Ada's Mac")
+}
+
+// link is the admin linking the computer they are at.
+func (b *brain) link(t *testing.T, devices, name string) linkedMac {
+	t.Helper()
+	m := linkedMac{brain: b, devices: devices}
 	verifier := strings.Repeat("s", 43)
 	behind := sha256.Sum256([]byte(verifier))
-	status, raw = b.call(t, http.MethodPost, m.devices, map[string]any{
-		"name": "Ada's Mac", "platform": "macos", "challenge": base64.RawURLEncoding.EncodeToString(behind[:]),
+	status, raw := b.call(t, http.MethodPost, m.devices, map[string]any{
+		"name": name, "platform": "macos", "challenge": base64.RawURLEncoding.EncodeToString(behind[:]),
 	})
 	var waiting struct {
 		Pass string `json:"pass"`
