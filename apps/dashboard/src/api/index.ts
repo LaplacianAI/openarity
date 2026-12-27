@@ -402,8 +402,11 @@ export function addKnown(teamId: string, personId: string, text: string): Promis
 }
 
 /** Changes a line, which is replaced by a new one agents do not change. */
-export function editKnown(teamId: string, lineId: string, text: string): Promise<void> {
-  return request<void>(`/teams/${teamId}/memories/${lineId}`, { method: "PATCH", body: { text } });
+export function editKnown(teamId: string, lineId: string, text: string): Promise<{ id: string }> {
+  return request<{ id: string }>(`/teams/${teamId}/memories/${lineId}`, {
+    method: "PATCH",
+    body: { text },
+  });
 }
 
 /** Takes a line out of use; restoreKnown brings it back. */

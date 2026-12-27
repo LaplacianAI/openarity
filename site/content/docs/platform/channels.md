@@ -495,6 +495,12 @@ later, is then yours to [see and
 delete](memory.md#what-an-agent-learns-of-the-people-in-a-chat), on your word
 alone that it is you.
 
+An approver is trusted to say who anyone else is. Whoever they let an account in
+as has its direct conversations with the agents from then on, and may see and
+delete what agents know of it: let in as the wrong member, someone's lines are
+that member's. Give `approver` to people you trust with that, and look under
+**Let in** at who each account speaks as.
+
 ## When a message is answered
 
 A message starts a run only when it is addressed to the team:
