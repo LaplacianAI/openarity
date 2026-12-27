@@ -7,6 +7,7 @@ public struct Shows: Decodable, Equatable, Sendable {
 	public var browser = false
 	public var page = ""
 	public var why = ""
+	public var coming: Coming?
 	public var lost = false
 	public var allowed = false
 	public var may = false
@@ -18,7 +19,7 @@ public struct Shows: Decodable, Equatable, Sendable {
 
 	public init() {}
 
-	enum CodingKeys: CodingKey { case linked, browser, page, why, lost, allowed, may, busy, talk, ask, kept, apps }
+	enum CodingKeys: CodingKey { case linked, browser, page, why, coming, lost, allowed, may, busy, talk, ask, kept, apps }
 
 	public init(from decoder: Decoder) throws { // what is not told is nothing
 		let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -26,6 +27,7 @@ public struct Shows: Decodable, Equatable, Sendable {
 		browser = try c.decodeIfPresent(Bool.self, forKey: .browser) ?? false
 		page = try c.decodeIfPresent(String.self, forKey: .page) ?? ""
 		why = try c.decodeIfPresent(String.self, forKey: .why) ?? ""
+		coming = try c.decodeIfPresent(Coming.self, forKey: .coming)
 		lost = try c.decodeIfPresent(Bool.self, forKey: .lost) ?? false
 		allowed = try c.decode(Bool.self, forKey: .allowed)
 		may = try c.decode(Bool.self, forKey: .may)
@@ -34,6 +36,21 @@ public struct Shows: Decodable, Equatable, Sendable {
 		ask = try c.decodeIfPresent(Ask.self, forKey: .ask)
 		kept = try c.decodeIfPresent(String.self, forKey: .kept) ?? ""
 		apps = try c.decode([App].self, forKey: .apps)
+	}
+}
+
+/// Coming is the small model on its way to this Mac, in megabytes.
+public struct Coming: Decodable, Equatable, Sendable {
+	public var got: Int
+	public var of: Int
+	public var waits: Bool?
+	public var why: String?
+
+	public init(got: Int, of: Int, waits: Bool? = nil, why: String? = nil) {
+		self.got = got
+		self.of = of
+		self.waits = waits
+		self.why = why
 	}
 }
 

@@ -702,7 +702,17 @@ jobs:
         run: make window
 
       - name: The app is put together
-        run: make app
+        run: |
+          make app
+          ditto -c -k --keepParent mac/build/Openarity.app mac/build/Openarity.zip
+
+      # So that a change can be tried without building it. Nobody has signed it: a
+      # browser marks it, and macOS asks before it opens it.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Openarity
+          path: apps/device/mac/build/Openarity.zip
+          retention-days: 7
 
       # What only a Mac builds is not in the other job's.
       - name: Known vulnerabilities

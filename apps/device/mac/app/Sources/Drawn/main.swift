@@ -103,7 +103,7 @@ try MainActor.assumeIsolated {
 		try draw(Sheet(dark: dark), "bubble", dark: dark, to: folder)
 		try draw(HStack(alignment: .top, spacing: 20) {
 			Start(model: with { $0.linked = nil; $0.allowed = false; $0.browser = true })
-			Start(model: with { $0.allowed = false })
+			Start(model: with { $0.allowed = false; $0.coming = Coming(got: 412, of: 812) })
 			Start(model: with { $0.linked = nil; $0.allowed = false; $0.why = "openarity.example.com has to be https: this computer's key goes to it" })
 		}.padding(20), "start", dark: dark, to: folder)
 		try draw(Settings(model: with { _ in }).frame(width: 690, height: 440), "settings", dark: dark, to: folder)

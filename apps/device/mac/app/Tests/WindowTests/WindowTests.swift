@@ -17,7 +17,7 @@ import Testing
 	@Test func allOfItIsRead() throws {
 		let now = try JSONDecoder().decode(Shows.self, from: Data(contentsOf: Self.shared.appending(path: "shows.json")))
 		#expect(now.linked == Linked(server: "https://openarity.example.com", team: "Acme", person: "Sam", answers: "Just talk, and Max answers."))
-		#expect(now.browser && now.page == "https://openarity.example.com/ui/link" && now.why == "it said no" && now.lost && now.allowed && now.may && now.busy && now.kept == "Hello")
+		#expect(now.browser && now.page == "https://openarity.example.com/ui/link" && now.why == "it said no" && now.coming == Coming(got: 412, of: 812, waits: true, why: "no room") && now.lost && now.allowed && now.may && now.busy && now.kept == "Hello")
 		#expect(now.talk == [
 			Entry(id: 3, kind: .said, text: "Reply to Priya"), Entry(id: 4, kind: .agent, who: "Max", text: "On it."),
 			Entry(id: 5, kind: .step, who: "Max", in: "Mail", text: "Pressed “Reply”", ms: 84), Entry(id: 6, kind: .now, who: "Max", in: "Mail", text: "Presses “Send”"),
@@ -28,6 +28,12 @@ import Testing
 			yes: "Send", no: "No", app: "Mail", again: true, ring: Box(x: 1.5, y: 2, w: 90, h: 28)
 		))
 		#expect(now.apps == [App(name: "Mail", may: true, since: "2026-12-24")])
+	}
+
+	@Test func howTheSmallModelComes() {
+		#expect(Coming(got: 412, of: 812).says == "A small model is on its way: 412 of 812 MB. You can type meanwhile.")
+		#expect(Coming(got: 412, of: 812, waits: true).says == "A small model is on its way: 412 of 812 MB. It goes on by itself once the network is back.")
+		#expect(Coming(got: 0, of: 812, why: "there is not enough room on the disk").says.hasPrefix("The small model did not come: there is not enough room on the disk. Everything works without it"))
 	}
 
 	@Test func whatTheyDoIsWrittenAsItIsHeard() throws {

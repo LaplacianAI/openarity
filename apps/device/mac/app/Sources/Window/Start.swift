@@ -26,6 +26,12 @@ public struct Start: View {
 			}
 			.background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Look.cell))
 			.overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Look.line))
+			if let coming = now.coming {
+				VStack(alignment: .leading, spacing: 9) {
+					Text(coming.says).foregroundStyle(Look.dim).fixedSize(horizontal: false, vertical: true)
+					if coming.why == nil { ProgressView(value: Double(coming.got), total: Double(max(coming.of, coming.got, 1))).progressViewStyle(Bar()) }
+				}
+			}
 		}
 		.font(.body13)
 		.padding(EdgeInsets(top: 6, leading: 18, bottom: 20, trailing: 18))
@@ -95,6 +101,26 @@ public struct Start: View {
 	private func copy(_ text: String) {
 		NSPasteboard.general.clearContents()
 		NSPasteboard.general.setString(text, forType: .string)
+	}
+}
+
+extension Coming {
+	/// Nobody has to wait for it, and nothing breaks where it does not come.
+	var says: String {
+		if let why { return "The small model did not come: \(why). Everything works without it, but you are asked a little more often." }
+		return "A small model is on its way: \(got) of \(of) MB. " + (waits == true ? "It goes on by itself once the network is back." : "You can type meanwhile.")
+	}
+}
+
+private struct Bar: ProgressViewStyle {
+	func makeBody(configuration: Configuration) -> some View {
+		GeometryReader { room in
+			ZStack(alignment: .leading) {
+				Capsule().fill(Look.edge)
+				Capsule().fill(Look.mint).frame(width: max(5, room.size.width * (configuration.fractionCompleted ?? 0)))
+			}
+		}
+		.frame(height: 5)
 	}
 }
 

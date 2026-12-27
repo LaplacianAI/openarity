@@ -43,6 +43,10 @@ type Options struct {
 	// Judge and Mind are as a session has them. There may be none.
 	Judge act.Judge
 	Mind  session.Mind
+	// Small has the small model that both ask come to this computer, and runs it, until
+	// ctx ends. It tells how many bytes of how many are there, and why it waits, if it
+	// does. An error is why it does not come. There may be none.
+	Small func(ctx context.Context, told func(at, of int64, waits error)) error
 	// Called is what people call such a computer: "Mac".
 	Called string
 	// Folder is where this app keeps what they chose, and Version its own.
@@ -112,6 +116,7 @@ func (s *Shell) Run(ctx context.Context) error {
 	defer quit()
 	go s.on.follow(ctx)
 	go s.watch(ctx)
+	small := sync.OnceFunc(func() { go s.helps(ctx) })
 	for ctx.Err() == nil { // nothing is shown before it is known whether it is linked
 		l, err := keys.Load()
 		if errors.Is(err, keys.ErrNone) {
@@ -121,11 +126,34 @@ func (s *Shell) Run(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		small()                                                     // nothing comes to a computer that is linked to nobody
 		if err := s.talks(ctx, l); err != nil && ctx.Err() == nil { // they end it, which is no error
 			return err
 		}
 	}
 	return nil
+}
+
+// helps has the small model come, and run. Nobody waits for that: the rules decide alone
+// until then.
+func (s *Shell) helps(ctx context.Context) {
+	if s.o.Small == nil {
+		return
+	}
+	var now Coming
+	mb := func(bytes int64) int64 { return (bytes + 5e5) / 1e6 }
+	err := s.o.Small(ctx, func(at, of int64, waits error) {
+		now = Coming{Got: mb(at), Of: mb(of), Waits: waits != nil}
+		s.change(func() {
+			if s.now.Coming = nil; at < of {
+				is := now
+				s.now.Coming = &is
+			}
+		})
+	})
+	if err != nil && ctx.Err() == nil {
+		s.change(func() { s.now.Coming = &Coming{Got: now.Got, Of: now.Of, Why: Clean(err.Error())} })
+	}
 }
 
 // allowedEvery is how often it is looked whether the system lets agents work other apps.
@@ -238,7 +266,7 @@ func (s *Shell) forgets(why string) error {
 	s.change(func() {
 		s.s, s.team, s.unsaid = nil, nil, nil
 		s.over(func(leave) bool { return true })
-		s.now = Shows{Why: s.named(why), Allowed: s.now.Allowed, May: s.now.May, Apps: s.now.Apps, Talk: []Entry{}}
+		s.now = Shows{Why: s.named(why), Coming: s.now.Coming, Allowed: s.now.Allowed, May: s.now.May, Apps: s.now.Apps, Talk: []Entry{}}
 		clear(s.runs)
 		clear(s.begun)
 	})

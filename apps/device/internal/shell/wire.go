@@ -16,6 +16,9 @@ type Shows struct {
 	Page    string  `json:"page,omitempty"`
 	Why     string  `json:"why,omitempty"`
 
+	// Coming is the small model on its way to this computer; none once it is there.
+	Coming *Coming `json:"coming,omitempty"`
+
 	Lost    bool `json:"lost,omitempty"` // the team's server is not there for now
 	Allowed bool `json:"allowed"`        // the system lets this app work others
 	May     bool `json:"may"`            // and they let agents use this computer
@@ -27,6 +30,15 @@ type Shows struct {
 	Ask  *Ask   `json:"ask,omitempty"`
 	Kept string `json:"kept,omitempty"`
 	Apps []App  `json:"apps"` // those they were asked about, by name
+}
+
+// Coming is how much of the small model is here, in megabytes. Waits is that the network
+// is away for now, and Why that it does not come.
+type Coming struct {
+	Got   int64  `json:"got"`
+	Of    int64  `json:"of"`
+	Waits bool   `json:"waits,omitempty"`
+	Why   string `json:"why,omitempty"`
 }
 
 // Linked is a team, and who is known there.

@@ -18,6 +18,12 @@ asks for three things: your team's address, that macOS lets it use other apps
 (Accessibility), and what you want. ⌥ space opens a line to type that in, from any
 app. macOS asks for its leave again after each build, as nobody has signed it yet.
 
+Once it is linked, a small model comes in the background: 812 MB from Hugging Face,
+once, into `~/Library/Application Support/Openarity/models`. It runs on your Mac and
+decides two small things, so that you are asked less: whether your window goes along
+with what you say, and whether a button nobody knows does harm. Everything works
+without it.
+
 The same without a window, in a terminal:
 
 ```sh
