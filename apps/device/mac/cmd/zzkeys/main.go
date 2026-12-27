@@ -64,6 +64,27 @@ static void toAll(const UniChar *s, int n) {
 	}
 }
 
+static void dump(AXUIElementRef el, int depth, int *left) {
+	if (depth > 14 || (*left)-- <= 0) return;
+	CFTypeRef role = ask(el, kAXRoleAttribute), d = ask(el, kAXDescriptionAttribute), t = ask(el, kAXTitleAttribute);
+	char *a = role && CFGetTypeID(role) == CFStringGetTypeID() ? text(role) : NULL, *b = d && CFGetTypeID(d) == CFStringGetTypeID() ? text(d) : NULL, *c = t && CFGetTypeID(t) == CFStringGetTypeID() ? text(t) : NULL;
+	printf("   %*s%s | %s | %s\n", depth, "", a ? a : "?", b ? b : "", c ? c : "");
+	free(a); free(b); free(c);
+	if (role) CFRelease(role); if (d) CFRelease(d); if (t) CFRelease(t);
+	CFTypeRef kids = ask(el, kAXChildrenAttribute);
+	if (kids && CFGetTypeID(kids) == CFArrayGetTypeID())
+		for (CFIndex i = 0; i < CFArrayGetCount(kids); i++) dump((AXUIElementRef)CFArrayGetValueAtIndex(kids, i), depth + 1, left);
+	if (kids) CFRelease(kids);
+}
+static void tellAll(int pid) {
+	printf("allowed: %d\n", AXIsProcessTrusted());
+	AXUIElementRef app = AXUIElementCreateApplication(pid);
+	int left = 120;
+	dump(app, 0, &left);
+	CFRelease(app);
+	fflush(stdout);
+}
+
 static void toFront(int pid) { [[NSRunningApplication runningApplicationWithProcessIdentifier:pid] activateWithOptions:NSApplicationActivateIgnoringOtherApps]; }
 static int insert(AXUIElementRef el, const char *s) { return set(el, kAXSelectedTextAttribute, s); }
 */
@@ -131,6 +152,7 @@ func main() {
 			}
 		}
 		fmt.Println("never found", name)
+		C.tellAll(pid)
 		os.Exit(1)
 		return 0
 	}
@@ -163,8 +185,10 @@ func main() {
 		C.state(pid, el)
 	}
 	ms := func(n int) { time.Sleep(time.Duration(n) * time.Millisecond) }
+	fmt.Println("in front as it starts:", front())
 	box("Mail1")
 	ms(1500)
+	fmt.Println("allowed:", C.AXIsProcessTrusted(), "in front:", front())
 	mark := func(el C.AXUIElementRef) { fmt.Println("   cursor", C.ax_cursor(pid, el), "mark", C.ax_mark(el, 11, 0)) }
 	try(1, "as it is: cursor, mark, cmd+down, letters", func(el C.AXUIElementRef) { mark(el); end(); letters(" one", 0) })
 	try(2, "the same again", func(el C.AXUIElementRef) { mark(el); end(); letters(" two", 0) })
