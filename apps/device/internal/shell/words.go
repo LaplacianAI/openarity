@@ -7,9 +7,9 @@ import (
 	"github.com/LaplacianAI/openarity/apps/device/internal/agents"
 )
 
-// tame leaves out what a terminal would act on, and what turns round how a text is read:
+// Tame leaves out what a terminal would act on, and what turns round how a text is read:
 // an agent's words, and a server's, may hold what someone else wrote.
-func tame(s string) string {
+func Tame(s string) string {
 	return strings.Map(func(r rune) rune {
 		if r == '\n' || r == '\t' || !unicode.IsControl(r) && !unicode.Is(unicode.Bidi_Control, r) {
 			return r
@@ -18,16 +18,16 @@ func tame(s string) string {
 	}, s)
 }
 
-// clean is a name on one line.
-func clean(s string) string { return strings.Join(strings.Fields(tame(s)), " ") }
+// Clean is a name on one line.
+func Clean(s string) string { return strings.Join(strings.Fields(Tame(s)), " ") }
 
-// Tame and Clean are for what else draws what others wrote.
-func Tame(s string) string  { return tame(s) }
-func Clean(s string) string { return clean(s) }
-
-// with adds a part to a question, where the title has not all of it.
+// with adds a part to a question, where the title has not all of it. The title quotes the
+// text, which may have any name in it. So who gets it is in the title only where that ends
+// with them: "Send it to Priya?"
 func (a *Ask) with(what, text string) {
-	if text = strings.TrimSpace(tame(text)); text != "" && !strings.Contains(a.Title, text) {
+	text = strings.TrimSpace(Tame(text))
+	there := what == "" && strings.Contains(a.Title, text) || what == "to" && strings.HasSuffix(a.Title, " "+text+"?")
+	if text != "" && !there {
 		a.Body = append(a.Body, Part{what, text})
 	}
 }
@@ -38,9 +38,9 @@ func WhoAnswers(bots []agents.Bot) string {
 	hears, names := "", []string(nil)
 	for _, b := range bots {
 		if b.Word == "" {
-			hears = clean(b.Agent)
+			hears = Clean(b.Agent)
 		} else {
-			names = append(names, "“"+clean(b.Word)+"”")
+			names = append(names, "“"+Clean(b.Word)+"”")
 		}
 	}
 	var out []string

@@ -6,6 +6,7 @@ import (
 	"context"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/act"
+	"github.com/LaplacianAI/openarity/apps/device/internal/screen"
 )
 
 // Places has apps be looked for in some folders and, by macOS's search, at some paths,
@@ -14,6 +15,11 @@ func Places(dirs, others []string) (undo func()) {
 	was, others0 := places, elsewhere
 	places, elsewhere = func() []string { return dirs }, func(context.Context) []string { return others }
 	return func() { places, elsewhere = was, others0 }
+}
+
+// Every is all of an app's menus, as they are read to find what keys stand for.
+func (h *Hands) Every(ctx context.Context, app act.App) (screen.Menus, error) {
+	return menus(ctx, app, true)
 }
 
 // Inner is whether an app at a path is a part of another, or kept by one for itself.

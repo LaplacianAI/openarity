@@ -1,0 +1,22 @@
+// mouse frame <pid>          the frames of its windows on the screen, from the top left
+// mouse click <x> <y>        mouse drag <x> <y> <x2> <y2>
+#import <AppKit/AppKit.h>
+static void put(CGEventType t, CGPoint p) { CGEventRef e = CGEventCreateMouseEvent(NULL, t, p, kCGMouseButtonLeft); CGEventPost(kCGHIDEventTap, e); CFRelease(e); usleep(30000); }
+int main(int n, char **v) { @autoreleasepool {
+	if (!strcmp(v[1], "frame")) {
+		for (NSDictionary *w in CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, kCGNullWindowID))) {
+			if ([w[(id)kCGWindowOwnerPID] intValue] != atoi(v[2])) continue;
+			CGRect r; CGRectMakeWithDictionaryRepresentation((CFDictionaryRef)w[(id)kCGWindowBounds], &r);
+			printf("%s %.0f %.0f %.0f %.0f\n", [w[(id)kCGWindowLayer] stringValue].UTF8String, r.origin.x, r.origin.y, r.size.width, r.size.height);
+		}
+		return 0;
+	}
+	CGPoint a = {atof(v[2]), atof(v[3])};
+	put(kCGEventMouseMoved, a); put(kCGEventLeftMouseDown, a);
+	if (!strcmp(v[1], "drag")) {
+		CGPoint b = {atof(v[4]), atof(v[5])};
+		for (int i = 1; i <= 20; i++) put(kCGEventLeftMouseDragged, (CGPoint){a.x + (b.x - a.x) * i / 20, a.y + (b.y - a.y) * i / 20});
+		a = b;
+	}
+	put(kCGEventLeftMouseUp, a);
+}}

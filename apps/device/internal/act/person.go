@@ -12,6 +12,9 @@ type Person interface {
 	// their team's agents. They are asked once for each app. One that is not
 	// open yet is known by its name alone.
 	MayUse(ctx context.Context, app App) (bool, error)
+	// Uses is whether they let agents use an app as things stand. They are never
+	// asked, and may have taken a yes back.
+	Uses(app App) bool
 	// Ask puts a question and waits for what they say to it. changed brings the
 	// question anew when what it is about changes while they think, or its Item is
 	// somewhere else.

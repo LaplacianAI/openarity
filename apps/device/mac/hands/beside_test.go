@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -187,9 +188,9 @@ func TestWhatOffersNothingIsClickedAndTyped(t *testing.T) {
 	var pressed, returns int
 	holds := "$ "
 	p := program(func() []screen.Item {
-		button, box := thing(0, screen.Button, "Draw", ""), thing(0, screen.Document, "Terminal", holds)
-		button.Hint, box.Hint = "bare", "bare"
-		return []screen.Item{button, box}
+		button, lost, box := thing(0, screen.Button, "Draw", ""), thing(0, screen.Button, "Erase", ""), thing(0, screen.Document, "Terminal", holds)
+		button.Hint, lost.Hint, box.Hint = "bare", "bare, lost", "bare"
+		return []screen.Item{button, lost, box}
 	})
 	p.Press = func(screen.Item) { pressed++ }
 	p.Write = func(_ screen.Item, s string) { holds = s }
@@ -203,6 +204,9 @@ func TestWhatOffersNothingIsClickedAndTyped(t *testing.T) {
 	if nx, ny := window.Pointer(); nx != x || ny != y {
 		t.Errorf("the pointer is at %v,%v and was at %v,%v", nx, ny, x, y)
 	}
+	if err := on.Press(t.Context(), p.App, item(t, on, p.App, "Erase")); err == nil {
+		t.Error("it was clicked where nobody can tell what lies there")
+	}
 	began := time.Now()
 	if err := on.Write(t.Context(), p.App, item(t, on, p.App, "Terminal"), 2, "echo “hi” 🎉\nrm -rf x"); err != nil {
 		t.Fatal(err)
@@ -213,8 +217,8 @@ func TestWhatOffersNothingIsClickedAndTyped(t *testing.T) {
 	soon(t, "it is typed", func() (ok bool) { on.Change(func() { ok = holds == "$ echo “hi” 🎉 rm -rf x" }); return ok })
 	time.Sleep(100 * time.Millisecond)
 	on.Change(func() {
-		if holds != "$ echo “hi” 🎉 rm -rf x" || returns != 0 {
-			t.Errorf("it holds %q, and return was pressed %d times", holds, returns)
+		if holds != "$ echo “hi” 🎉 rm -rf x" || returns != 0 || pressed != 1 {
+			t.Errorf("it holds %q, return was pressed %d times, and %d buttons", holds, returns, pressed)
 		}
 	})
 }
@@ -422,6 +426,7 @@ func TestChromeTellsWhatIsOnItsPage(t *testing.T) {
 		})
 	}
 	title("Tickets")
+	goTo(t, h, app.PID)
 	if err := h.Write(t.Context(), app, item(t, h, app, "Name"), 0, "Sam"); err != nil {
 		t.Error(err)
 	}
@@ -450,4 +455,36 @@ func TestChromeTellsWhatIsOnItsPage(t *testing.T) {
 		t.Error(err)
 	}
 	title("bought")
+
+	// They go to another app. A plain box takes its text there too. What has to be
+	// typed is not, as Chrome drops it.
+	finder, err := exec.CommandContext(t.Context(), "pgrep", "-x", "Finder").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, _ := strconv.Atoi(strings.TrimSpace(string(finder)))
+	goTo(t, h, pid)
+	if err := h.Write(t.Context(), app, item(t, h, app, "Message"), 0, "Dear Sam,"); err != nil {
+		t.Error(err)
+	}
+	soon(t, "the message is there", func() bool { return item(t, h, app, "Message").Lines == "Dear Sam," })
+	mail := item(t, h, app, "Mail")
+	if err := h.Write(t.Context(), app, mail, utf8.RuneCountInString(mail.Lines), " Or Monday."); err == nil || !strings.Contains(err.Error(), "only while it is in front") {
+		t.Errorf("it was typed behind the Finder: %v", err)
+	}
+	if now := item(t, h, app, "Mail").Lines; now != mail.Lines {
+		t.Errorf("it holds %q, and held %q", now, mail.Lines)
+	}
+}
+
+// goTo has an app come to the front, as a person does who goes to it.
+func goTo(t *testing.T, h *hands.Hands, pid int) {
+	t.Helper()
+	if out, err := exec.CommandContext(t.Context(), "osascript", "-e", fmt.Sprintf(`tell application "System Events" to set frontmost of (first process whose unix id is %d) to true`, pid)).CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	soon(t, "it is in front", func() bool {
+		app, err := h.Front(t.Context())
+		return err == nil && app.PID == pid
+	})
 }

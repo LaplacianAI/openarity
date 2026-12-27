@@ -49,7 +49,7 @@ const (
 )
 
 // Entry is one thing that was said or done. It goes by its number, which stays, and a
-// later one has a higher one.
+// later one has a higher one, also where this app was started again in between.
 type Entry struct {
 	ID    int    `json:"id"`
 	Kind  Kind   `json:"kind"`
@@ -68,7 +68,8 @@ type Ask struct {
 	ID    int    `json:"id"`
 	Title string `json:"title"`
 	// Body is all that goes along with a yes, a part each, where the title has not all of
-	// it, and Small what else there is to say.
+	// it. What has a name comes first, so that no text can hide it or pass for it. Small is
+	// what else there is to say.
 	Body  []Part `json:"body,omitempty"`
 	Small string `json:"small,omitempty"`
 	Yes   string `json:"yes"`
@@ -81,7 +82,7 @@ type Ask struct {
 
 // Part is some of what goes along.
 type Part struct {
-	What string `json:"what,omitempty"` // "to", "files"
+	What string `json:"what,omitempty"` // "to", "file", "also"; none for the text itself
 	Text string `json:"text"`
 }
 
@@ -112,8 +113,8 @@ type Does struct {
 	Do   string `json:"do"`
 	Text string `json:"text,omitempty"`
 	Yes  bool   `json:"yes,omitempty"`
-	// Ask is the question that was on show as they began, by its number, and MS how long
-	// it had been by then.
+	// Ask is the question that was on show as they pressed or began to type, by its number,
+	// and MS how long it had been by then.
 	Ask int   `json:"ask,omitempty"`
 	MS  int64 `json:"ms,omitempty"`
 }
@@ -134,14 +135,14 @@ const (
 
 // asks is a question as it is shown.
 func asks(q act.Question) *Ask {
-	a := &Ask{Title: tame(q.Text), Yes: clean(q.Yes), No: "No", Ring: ringOf(q.Item)}
-	a.with("", q.Holds)
+	a := &Ask{Title: Tame(q.Text), Yes: Clean(q.Yes), No: "No", Ring: ringOf(q.Item)}
 	a.with("to", q.To)
 	for _, f := range q.Files {
 		a.with("file", f)
 	}
 	for _, set := range q.Set {
-		a.with("", set)
+		a.with("also", set)
 	}
+	a.with("", q.Holds)
 	return a
 }

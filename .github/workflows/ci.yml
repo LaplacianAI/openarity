@@ -45,11 +45,15 @@ jobs:
             # services, lint and full suite.
             brain:
               - 'apps/brain/**'
+              # Its tests read BRAND.md's tables.
+              - 'BRAND.md'
               - 'go.work'
               - 'go.work.sum'
               - '.github/workflows/ci.yml'
             dashboard:
               - 'apps/dashboard/**'
+              # Its tests read BRAND.md's tables.
+              - 'BRAND.md'
               - '.github/workflows/ci.yml'
             sdk:
               - 'sdk/**'
@@ -660,7 +664,10 @@ jobs:
   device-mac:
     needs: changes
     if: needs.changes.outputs.device == 'true'
-    runs-on: macos-15
+    # The app is for Apple chips, and this one has Intel's. GitHub has few of the
+    # others, and gives a job up that finds none in 15 minutes. What is tested is
+    # the same on both.
+    runs-on: macos-15-intel
     timeout-minutes: 20
     defaults:
       run:
@@ -690,6 +697,12 @@ jobs:
 
       - name: The hands on another program's window
         run: make mac-screen
+
+      - name: The window
+        run: make window
+
+      - name: The app is put together
+        run: make app
 
       # What only a Mac builds is not in the other job's.
       - name: Known vulnerabilities

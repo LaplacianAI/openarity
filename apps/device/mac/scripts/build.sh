@@ -22,7 +22,11 @@ rm -rf build
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Helpers" "$app/Contents/Resources" build/Openarity.iconset
 CGO_ENABLED=1 GOOS=darwin GOARCH=$([ "$arch" = x86_64 ] && echo amd64 || echo "$arch") go build -trimpath -ldflags "-s -w" -o "$app/Contents/Helpers/openarity" ./cmd/openarity
 cp "$made/Openarity" "$app/Contents/MacOS/Openarity"
-"$made/Drawn" build/Openarity.iconset
+if [ "$arch" = "$(uname -m)" ]; then
+	"$made/Drawn" build/Openarity.iconset
+else # that one does not run here
+	swift run --package-path app Drawn build/Openarity.iconset
+fi
 iconutil -c icns build/Openarity.iconset -o "$app/Contents/Resources/Openarity.icns"
 rm -r build/Openarity.iconset
 sed "s/VERSION/$version/" app/Info.plist > "$app/Contents/Info.plist"

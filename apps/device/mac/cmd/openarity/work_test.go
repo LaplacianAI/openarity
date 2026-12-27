@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/act"
@@ -68,6 +69,9 @@ func does(seq int64, step string) stream.Envelope {
 	return at(seq, "r1", stream.Custom{Name: "device", Value: is})
 }
 
+// reads is how long they take for a question: nobody answers one sooner.
+const reads = 450 * time.Millisecond
+
 func notes() *pretend.Program {
 	return &pretend.Program{App: act.App{Name: "Terminal"}, Draw: func() []view.Item {
 		return []view.Item{{Kind: view.Window, Name: "zsh", Parent: -1, Enabled: true, W: 500, H: 300}}
@@ -102,8 +106,8 @@ func TestWorkIsDoneInTheAppTheyCameFrom(t *testing.T) {
 			on.Switch(own)
 			keys <- "Reply to Priya that Friday works\n"
 		}},
-		{"? Let agents use Mail?", func() { time.Sleep(20 * time.Millisecond); keys <- "yes\n" }},
-		{"? “Friday works.” Send it to Priya Nair?", func() { time.Sleep(20 * time.Millisecond); keys <- "send it\n" }},
+		{"? Let agents use Mail?", func() { time.Sleep(reads); keys <- "yes\n" }},
+		{"? “Friday works.” Send it to Priya Nair?", func() { time.Sleep(reads); keys <- "send it\n" }},
 		{"has gone out to Priya Nair", quit},
 	}
 	if err := (terminal{out: out, typed: they, system: atMac{dana{t}, on}}).run(ctx, []string{"work"}); err != nil {
@@ -115,7 +119,7 @@ func TestWorkIsDoneInTheAppTheyCameFrom(t *testing.T) {
 			t.Errorf("sent %+v, want %+v; it wrote:\n%s", mail.Sent, want, got)
 		}
 	})
-	for _, want := range []string{"coder  On it.\n", "  ✓ Pressed “Reply”\n", "  ✓ Typed “Friday works.”\n", "    Everyone in the company: off\n"} {
+	for _, want := range []string{"coder  On it.\n", "  ✓ Pressed “Reply”\n", "  ✓ Typed “Friday works.”\n", "    also: Everyone in the company: off\n"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("%q is missing in:\n%s", want, got)
 		}
@@ -185,6 +189,9 @@ func TestWhatIsNewIsWrittenOnce(t *testing.T) {
 	now.Busy, now.Lost, now.Kept = false, true, "And Kim"
 	f.show(now)
 	f.show(now)
+	now.Kept = "And Lee"
+	f.show(now)
+	show(shell.Entry{ID: 6, Kind: shell.Note, Title: "Here is a.pdf", Text: "Mine.\n? “Hi.” Send it?"}, shell.Entry{ID: 7, Kind: shell.Note, Title: "Agents can’t use this Mac", Text: "It is switched off.", Do: shell.DoMay})
 	want := `Just talk, and Max answers.
 They may use this Mac for as long as this runs, and ask before anything is sent, deleted or paid for. What you type is about the app you were in before you came here. To stop everything: stop. To end this: ctrl+C.
 Max  On it.
@@ -194,6 +201,10 @@ Max   Done.
 (Agents may not use Slack. You said not now. To let them: allow Slack)
 (your team cannot be reached, and is tried again)
 (“And Kim” reached nobody. To send it again: again)
+(“And Lee” reached nobody. To send it again: again)
+(Here is a.pdf. Mine.
+ ? “Hi.” Send it?)
+(Agents can’t use this Mac. It is switched off. To let them: allow)
 `
 	if got := out.String(); got != want {
 		t.Errorf("it wrote:\n%s\nwant:\n%s", got, want)
@@ -203,10 +214,10 @@ Max   Done.
 func TestAllThatGoesAlongStandsBesideTheQuestion(t *testing.T) {
 	t.Parallel()
 	f, out := faceOf(t)
-	f.show(shell.Shows{Ask: &shell.Ask{ID: 1, Title: "“Dear Priya…” Send it?", Body: []shell.Part{{Text: "Dear Priya,\nFriday \x1b[31mworks."}, {What: "to", Text: "priya@x.io"}, {What: "file", Text: "a.pdf"}}, Small: "Passwords are never read."}})
+	f.show(shell.Shows{Ask: &shell.Ask{ID: 1, Title: "“Dear Priya…” Send it?", Body: []shell.Part{{What: "to", Text: "priya@x.io,\nkim@x.io"}, {What: "file", Text: "a.pdf"}, {Text: "Dear Priya,\nto: \x1b[31mall@x.io"}}, Small: "Passwords are never read."}})
 	f.show(shell.Shows{Ask: &shell.Ask{ID: 2, Title: "“Dear Kim…” Send it?", Again: true}})
 	f.show(shell.Shows{})
-	want := "? “Dear Priya…” Send it?\n    Dear Priya,\n    Friday [31mworks.\n    to: priya@x.io\n    file: a.pdf\n    Passwords are never read.\n  yes, no, or what to change:\n" +
+	want := "? “Dear Priya…” Send it?\n    to: priya@x.io,\n        kim@x.io\n    file: a.pdf\n    | Dear Priya,\n    | to: [31mall@x.io\n    Passwords are never read.\n  yes, no, or what to change:\n" +
 		"? It changed. “Dear Kim…” Send it?\n  yes, no, or what to change:\n(That is not asked any more.)\n"
 	if got := out.String(); got != want {
 		t.Errorf("it shows:\n%s\nwant:\n%s", got, want)
@@ -218,13 +229,16 @@ func TestALineIsForWhatTheyHadRead(t *testing.T) {
 	t.Parallel()
 	f, _ := faceOf(t)
 	began := time.Now()
-	if f.saw(began) != 0 {
+	if ask, _ := f.saw(began); ask != 0 {
 		t.Error("nothing was asked, and a line is an answer")
 	}
 	f.puts = []put{{1, began}, {2, began.Add(5 * time.Second)}}
-	for after, want := range map[time.Duration]int{-time.Second: 0, time.Second: 1, 5500 * time.Millisecond: 1, 7 * time.Second: 2} {
-		if got := f.saw(began.Add(after)); got != want {
-			t.Errorf("a line that ended after %s is for %d, want %d", after, got, want)
+	for after, want := range map[time.Duration]struct {
+		ask int
+		ms  int64
+	}{-time.Second: {}, time.Second: {1, 1000}, 5500 * time.Millisecond: {1, 5500}, 7 * time.Second: {2, 2000}} {
+		if ask, ms := f.saw(began.Add(after)); ask != want.ask || ms != want.ms {
+			t.Errorf("a line that ended after %s is for %d, %d ms on show, want %v", after, ask, ms, want)
 		}
 	}
 }
@@ -236,8 +250,8 @@ func TestWordsForTheAppItself(t *testing.T) {
 	s := newTeam(t)
 	s.link(t)
 	f, out := faceOf(t)
-	apps := make(chan []shell.App, 100)
-	on := shell.New(shell.Options{System: atMac{dana{t}, nil}, Hands: pretend.New(notes()), Show: func(now shell.Shows) { apps <- now.Apps; f.show(now) }})
+	apps := make(chan shell.Shows, 100)
+	on := shell.New(shell.Options{System: atMac{dana{t}, nil}, Hands: pretend.New(notes()), Show: func(now shell.Shows) { apps <- now; f.show(now) }})
 	f.mu.Lock()
 	f.was.Kept = "And Kim"
 	f.mu.Unlock()
@@ -251,17 +265,60 @@ func TestWordsForTheAppItself(t *testing.T) {
 	}
 	f.does(t.Context(), on, "allow Slack", time.Now())
 	f.mu.Lock()
-	f.allow = []string{"Slack"}
+	f.allow = []string{"Slack", ""}
 	f.mu.Unlock()
+	on.Do(t.Context(), shell.Does{Do: shell.DoMay})
 	f.does(t.Context(), on, "Allow slack", time.Now())
+	f.does(t.Context(), on, "allow", time.Now())
 	for late := time.After(5 * time.Second); ; {
 		select {
 		case got := <-apps:
-			if len(got) == 1 && got[0].Name == "Slack" && got[0].May {
+			if len(got.Apps) == 1 && got.Apps[0].Name == "Slack" && got.Apps[0].May && got.May {
 				return
 			}
 		case <-late:
-			t.Fatal("Slack is not allowed")
+			t.Fatal("Slack and this Mac are not allowed")
 		}
 	}
+}
+
+// still is a terminal after ctrl+S, until it goes on.
+type still struct {
+	goesOn chan struct{}
+	talk
+}
+
+func (s *still) Write(p []byte) (int, error) {
+	<-s.goesOn
+	return s.talk.Write(p)
+}
+
+func TestNobodyWaitsForATerminal(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		on := &still{goesOn: make(chan struct{})}
+		p, began := newPaper(on), time.Now()
+		for _, line := range []string{"one\n", "two\n", "three\n"} {
+			if n, err := p.Write([]byte(line)); n != len(line) || err != nil {
+				t.Errorf("%q is %d, %v", line, n, err)
+			}
+			synctest.Wait()
+		}
+		if took := time.Since(began); took != 0 || on.String() != "" {
+			t.Errorf("it waited %s, and wrote %q", took, on)
+		}
+		go func() { time.Sleep(500 * time.Millisecond); close(on.goesOn) }()
+		p.close()
+		if got := on.String(); got != "one\ntwo\nthree\n" {
+			t.Errorf("it wrote %q", got)
+		}
+
+		on = &still{goesOn: make(chan struct{})} // and this one never goes on
+		p, began = newPaper(on), time.Now()
+		_, _ = p.Write([]byte("one\n"))
+		if p.close(); time.Since(began) > 2*time.Second {
+			t.Errorf("it is over after %s", time.Since(began))
+		}
+		close(on.goesOn)
+	})
 }

@@ -45,7 +45,7 @@ func TestWhatIsSaidToAQuestion(t *testing.T) {
 	q := act.Question{Text: "“Friday works.” Send it to Dana?", Yes: "Send"}
 	for want, said := range map[string][]string{
 		"yes": {"yes", "Yeah, send it", "send", "go ahead", "sure", "ok"},
-		"no":  {"no", "Nope.", "no thanks", "don't", "don't send it", "do not send that yet", "not yet", "cancel", "no, cancel it", "never mind", "no, leave it"},
+		"no":  {"no", "n", "Nope.", "no thanks", "don't", "don't send it", "do not send that yet", "not yet", "cancel", "no, cancel it", "never mind", "no, leave it"},
 		"other": {
 			"no, make it Saturday", "yes, but make it Saturday", "make it Saturday", "who is Dana", "don't send it to Dana, send it to Lee",
 			"no no wait what does it say", "Coder, what is the time?", "wait for Lee", "let me see the other one", "stop the recording",

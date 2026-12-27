@@ -509,7 +509,7 @@ func head(label string) string {
 var (
 	// never are apps that are not touched whatever the person says, by the name
 	// they go by everywhere. A system's hands add their own (Locked).
-	never = regexp.MustCompile(`(?i)^(?:passwords|keychain access|1password.*|bitwarden|lastpass.*|dashlane|keepass.*|proton pass|enpass|keeper.*|nordpass|roboform|strongbox|secrets)$`)
+	never = regexp.MustCompile(`(?i)^(?:passwords|keychain access|1password.*|bitwarden|lastpass.*|dashlane|keepass.*|proton pass|enpass|keeper.*|nordpass|roboform|strongbox|secrets(?: \d+)?|macpass|keeweb|buttercup)$`)
 	// hidden is in the title of a window the person does not want looked at.
 	hidden = regexp.MustCompile(`(?i)[(\[—–-] ?(?:incognito|inprivate|private browsing|private)[)\]]?\s*$|^(?:new )?(?:incognito|private)(?: browsing| tab| window)\b|[—–-] \[?inprivate\]?(?: |$)`)
 )
@@ -535,7 +535,7 @@ func leaves(said, button string) bool {
 	})
 }
 
-const yesses = `yes|yeah|yep|yup|ok|okay|sure|sure thing|alright|all right|go ahead|go for it|do it|do that|please do|of course|correct|that.?s right|that.?s fine|fine|you can|you may|absolutely|definitely|go on`
+const yesses = `y|yes|yeah|yep|yup|ok|okay|sure|sure thing|alright|all right|go ahead|go for it|do it|do that|please do|of course|correct|that.?s right|that.?s fine|fine|you can|you may|absolutely|definitely|go on`
 
 // Yes is whether what the person said is a yes to a button and nothing more:
 // one of the usual words, or the button's name. "Open the Downloads folder" is

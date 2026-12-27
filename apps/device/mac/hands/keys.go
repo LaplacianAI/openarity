@@ -72,13 +72,15 @@ func (h *Hands) Keys(ctx context.Context, app act.App, k steps.Keys) (err error)
 // have, or its keys.
 func (h *Hands) Back(ctx context.Context, app act.App) error {
 	k := steps.Keys{Key: "[", Mods: steps.Main}
-	if it, ok, _ := h.Shortcut(ctx, app, k); ok { // else its keys, which do no harm anywhere
-		if !it.Enabled {
-			return errors.New("there is nothing to go back to")
-		}
+	switch it, ok, err := h.Shortcut(ctx, app, k); {
+	case err != nil:
+		return fmt.Errorf("its menus could not be read, and so nobody knows how it goes back: %w", err)
+	case ok && !it.Enabled:
+		return errors.New("there is nothing to go back to")
+	case ok:
 		return h.Press(ctx, app, it)
 	}
-	return h.Keys(ctx, app, k)
+	return h.Keys(ctx, app, k) // no command has them, so they do no harm
 }
 
 // KeysIn presses keys in a field while each box is as it was read. Return in a

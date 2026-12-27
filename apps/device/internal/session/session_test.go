@@ -307,13 +307,17 @@ func TestEachStepIsToldOfAsItGoes(t *testing.T) {
 }
 
 // What reached nobody can be said again as it was, and is the same words to the brain:
-// it may have got there, and only the answer was lost.
+// it may have got there, and only the answer was lost. It is about the app they said it
+// in, wherever they are by then.
 func TestWhatReachedNobodyIsSaidAgainAsItWas(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		s, b, mail, _ := atWork(t, &person{}, func(r *run) {
+		mail, notes, b := inbox(), &pretend.Program{App: act.App{Name: "Notes"}}, newBrain(func(r *run) {
 			r.does(append([]string{`press "Priya Nair"`}, answersPriya("Friday works.")[1:]...)...)
 		})
+		on := pretend.New(&mail.Program, notes)
+		s := New(b, mac, on, &person{}, nil, &minds{})
+		s.Allow(true)
 		b.lost["Tell Priya Friday works"] = errors.New("no way through")
 		err := s.Say(t.Context(), "Tell Priya Friday works")
 		unsaid := new(UnsaidError)
@@ -324,6 +328,7 @@ func TestWhatReachedNobodyIsSaidAgainAsItWas(t *testing.T) {
 		b.mu.Lock()
 		delete(b.lost, "Tell Priya Friday works")
 		b.mu.Unlock()
+		on.Switch(notes)
 		if err := s.Again(t.Context(), unsaid); err != nil {
 			t.Fatal(err)
 		}

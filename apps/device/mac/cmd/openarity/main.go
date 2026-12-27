@@ -41,7 +41,7 @@ func main() {
 		t.typed = typing(os.Stdin)
 	}
 	run := func(do func()) { do() }
-	command := strings.Join(os.Args[1:], " ")
+	command := strings.TrimSpace(strings.Join(os.Args[1:], " "))
 	if command == "work" || command == "run" {
 		run = withHands
 	}

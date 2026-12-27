@@ -11,6 +11,7 @@ import "C"
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -34,41 +35,42 @@ var errSecret = errors.New("that is a password box")
 // still holds what it did, or it would have the text twice.
 func (h *Hands) Write(ctx context.Context, app act.App, field screen.Item, keep int, s string) error {
 	var was string
-	var from, count int
-	if err := work(ctx, field, func(el C.AXUIElementRef) (err error) {
-		now, ok := again(field)
-		switch {
-		case !ok:
-			return gone{}
-		case now.Kind == screen.Password: // it may have become one since it was read
-			return errSecret
-		}
-		was = now.Lines
-		from, count, err = end(el, was, keep)
-		return err
-	}); err != nil {
-		return err
-	}
-	if words.Same(string([]rune(was)[:keep])+s, was) {
-		return nil
-	}
-	last := func(el C.AXUIElementRef) error { return typeIn(app, el, from, count, s) }
-	// Keys may get lost, as where a page has yet to notice that it has the cursor.
-	for _, way := range append(ways(app, field, was, keep, from, count, s), last, last) {
-		there := false
-		switch err := work(ctx, field, func(el C.AXUIElementRef) error {
-			if now, ok := again(field); !ok || !words.Same(now.Lines, was) {
-				there = true // the way before came after all, or they typed there themselves
+	var all []func(C.AXUIElementRef) error
+	tried, there := false, false
+	for n := 0; n == 0 || n < len(all); n++ {
+		err := work(ctx, field, func(el C.AXUIElementRef) error {
+			now, ok := again(field)
+			switch {
+			case !ok || n > 0 && !words.Same(now.Lines, was):
+				if !tried {
+					return act.ErrChanged // they typed there themselves
+				}
+				there = true // the way before was taken
 				return nil
+			case now.Kind == screen.Password: // it may have become one since it was read
+				return errSecret
+			case n == 0:
+				from, count, err := end(el, now.Lines, keep)
+				if err != nil {
+					return err
+				}
+				was = now.Lines
+				if there = words.Same(string([]rune(was)[:keep])+s, was); there {
+					return nil
+				}
+				last := func(el C.AXUIElementRef) error { return typeIn(app, el, pageOf(field), from, count, s) }
+				all = append(ways(app, field, was, keep, from, count, s), last)
 			}
-			return way(el)
-		}); {
-		case errors.Is(err, errCannot):
+			return all[n](el)
+		})
+		switch {
+		case errors.Is(err, errCannot) && all != nil: // this way alone
 			continue
 		case err != nil || there:
 			return err
 		}
-		if there, err := h.arrives(ctx, field, was); there || err != nil {
+		tried = true
+		if err := h.arrives(ctx, field, was); err != nil {
 			return err
 		}
 	}
@@ -123,17 +125,17 @@ func end(el C.AXUIElementRef, was string, keep int) (from, count int, err error)
 	return from, count - from, nil
 }
 
-// arrives waits until a field holds something else than it did.
-func (h *Hands) arrives(ctx context.Context, field screen.Item, was string) (bool, error) {
+// arrives waits until a field holds something else than it did, as long as one may take.
+func (h *Hands) arrives(ctx context.Context, field screen.Item, was string) error {
 	for began := time.Now(); time.Since(began) < arrivesIn; {
 		if now, err := h.now(ctx, field); err != nil || !words.Same(now, was) {
-			return true, err
+			return err
 		}
 		if err := pause(ctx, 5*time.Millisecond); err != nil {
-			return false, err
+			return err
 		}
 	}
-	return false, nil
+	return nil
 }
 
 // now is what a field holds this moment.
@@ -192,8 +194,12 @@ func put(el C.AXUIElementRef, s string) error {
 }
 
 // typeIn types a text letter by letter where the cursor was put, and nowhere
-// else.
-func typeIn(app act.App, el C.AXUIElementRef, from, count int, s string) error {
+// else. A browser gives its page the keys behind another app too, but makes no text
+// of them there.
+func typeIn(app act.App, el, page C.AXUIElementRef, from, count int, s string) error {
+	if page != 0 && !inFront(app) {
+		return fmt.Errorf("%s takes typing there only while it is in front: open it first, then type again", app.Name)
+	}
 	if err := why(C.ax_cursor(C.int(app.PID), el)); err != nil {
 		return err
 	}

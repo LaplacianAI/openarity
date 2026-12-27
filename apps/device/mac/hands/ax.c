@@ -292,7 +292,8 @@ int ax_shown(ax_items all, int at) {
 }
 
 // Some menus hold what is the person's own: pages they were on, files they had
-// open. Of those only the commands with a key are read, and some not at all.
+// open. Of those only the commands with a key are read. A list of files, or of what
+// other apps offer, is never opened: macOS fills it as it is read, an icon each.
 static int among(CFStringRef name, CFStringRef *of, int n, int starts) {
 	for (int i = 0; i < n; i++) if (starts ? CFStringHasPrefix(name, of[i]) : CFStringCompare(name, of[i], kCFCompareCaseInsensitive) == kCFCompareEqualTo) return 1;
 	return 0;
@@ -302,6 +303,8 @@ static int leftOut(CFStringRef name, int depth) {
 	return depth == 1 ? among(name, (CFStringRef[]){CFSTR("Apple"), CFSTR("Profiles"), CFSTR("Help"), CFSTR("Services")}, 4, 0)
 		: among(name, (CFStringRef[]){CFSTR("Open Recent"), CFSTR("Recent"), CFSTR("Services"), CFSTR("Share"), CFSTR("Open With")}, 5, 1);
 }
+
+static const int apples = 2; // the menu that every app has, whose lists are left closed in any language
 
 static int theirs(CFStringRef name) { return among(name, (CFStringRef[]){CFSTR("History"), CFSTR("Bookmarks"), CFSTR("Window")}, 3, 0); }
 
@@ -323,8 +326,9 @@ static void walkMenu(ax_items *all, AXUIElementRef el, int parent, int depth, in
 	CFStringRef name = say[TITLE] && CFGetTypeID(say[TITLE]) == CFStringGetTypeID() && CFStringGetLength(say[TITLE]) ? say[TITLE] : NULL;
 	char *sign = text(say[SIGN]);
 	int code = number(say[CODE], -1), key = sign || code > 0;
-	if (name && depth == 1 && theirs(name)) own = 1;
-	if (every || !name || (!leftOut(name, depth) && (!own || depth == 1 || key))) {
+	if (name && depth == 1) own = CFEqual(name, CFSTR("Apple")) ? apples : theirs(name);
+	int out = name && (depth == 1 ? !every : own != apples) && leftOut(name, depth);
+	if (!out && (!name || every || !own || depth == 1 || key)) {
 		int me = all->n;
 		ax_item *it = more(all);
 		it->el = (AXUIElementRef)CFRetain(el);
@@ -335,7 +339,7 @@ static void walkMenu(ax_items *all, AXUIElementRef el, int parent, int depth, in
 		it->value = sign;
 		it->code = code;
 		it->mods = key ? number(say[MODS], 0) : -1;
-		if (say[KIDS] && CFGetTypeID(say[KIDS]) == CFArrayGetTypeID())
+		if (say[KIDS] && CFGetTypeID(say[KIDS]) == CFArrayGetTypeID() && (own != apples || depth < 3))
 			for (CFIndex i = 0; i < CFArrayGetCount(say[KIDS]); i++) walkMenu(all, (AXUIElementRef)CFArrayGetValueAtIndex(say[KIDS], i), me, depth + 1, own, every);
 	} else free(sign);
 	CFRelease(got);
@@ -424,8 +428,9 @@ static int openIn(AXUIElementRef el, int depth) {
 
 int ax_open(AXUIElementRef el) { return openIn(el, 0); }
 
-// A web page does what it is told a moment later. This is how long that is waited for.
-static const double moment = 0.15;
+// A web page does what it is told a moment later, and a busy Mac tells of it later still.
+// This is how long that is waited for.
+static const double moment = 0.4;
 
 static int later(double until) {
 	usleep(4000);
@@ -631,12 +636,20 @@ static int within(AXUIElementRef el, AXUIElementRef other) {
 }
 
 // What lies there may be a part of what is meant, or what holds it where an app tells no
-// more. A box in front, another window or another app is neither.
+// more. A box in front, another window or another app is neither, and where only the
+// window is known there may be anything.
+static int holds(AXUIElementRef el, AXUIElementRef what) {
+	CFTypeRef role = ask(el, kAXRoleAttribute);
+	int all = !role || CFEqual(role, kAXWindowRole) || CFEqual(role, kAXApplicationRole);
+	if (role) CFRelease(role);
+	return !all && within(what, el);
+}
+
 int ax_click(int pid, AXUIElementRef what, double x, double y, int times) {
 	AXUIElementRef every = AXUIElementCreateSystemWide(), there = NULL;
 	pid_t whose = 0;
 	if (AXUIElementCopyElementAtPosition(every, x, y, &there) == kAXErrorSuccess && there) AXUIElementGetPid(there, &whose);
-	int on = there && whose == pid && (within(there, what) || within(what, there));
+	int on = there && whose == pid && (within(there, what) || holds(there, what));
 	if (there) CFRelease(there);
 	CFRelease(every);
 	if (!on) return 1;

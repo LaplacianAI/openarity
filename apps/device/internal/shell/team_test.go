@@ -38,11 +38,14 @@ type team struct {
 	key     string // the one key that opens anything
 	out     string // what a key that opens nothing is told
 	away    bool   // it answers nobody
+	keeps   bool   // it signs nobody out
 	hears   bool   // somebody listens, and misses nothing from here on
 	said    []agents.Words
 	posts   int // how often something was sent to be said
 	runs    []*run
 	decided []string
+	goesOn  chan struct{} // until it is closed, more may come of what they decided
+	cut     bool          // somebody stopped listening to that before
 	stopped []string
 	looks   map[string]chan agents.Answer
 }
@@ -66,8 +69,14 @@ func newTeam(t *testing.T, works func(r *run)) *team {
 		_, _ = io.WriteString(w, `{"id":"d1","name":"Dana’s MacBook Air","person":"Dana","team":{"name":"Acme"},"bots":[{"agent":"Max","word":null}]}`)
 	})
 	mux.HandleFunc("DELETE /device", func(w http.ResponseWriter, _ *http.Request) {
-		s.change(func() { s.key = "" })
-		w.WriteHeader(http.StatusNoContent)
+		s.change(func() {
+			if s.keeps {
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			s.key = ""
+			w.WriteHeader(http.StatusNoContent)
+		})
 	})
 	mux.HandleFunc("POST /device/say", func(w http.ResponseWriter, r *http.Request) {
 		var a agents.Words
@@ -102,7 +111,15 @@ func newTeam(t *testing.T, works func(r *run)) *team {
 			s.decided = append(s.decided, fmt.Sprintf("%s: %v %s", r.PathValue("id"), a.Approve, a.Reason))
 			s.put("r1", stream.ApprovalDecided{ApprovalID: r.PathValue("id"), Decision: "approved"})
 		})
-		s.stream(w, r, func() bool { return true })
+		s.stream(w, r, func() bool {
+			select {
+			case <-s.goesOn:
+				return true
+			default:
+				return s.goesOn == nil
+			}
+		})
+		s.change(func() { s.cut = s.cut || r.Context().Err() != nil })
 	})
 	mux.HandleFunc("POST /device/looks/{id}", func(_ http.ResponseWriter, r *http.Request) {
 		var a agents.Answer
@@ -163,6 +180,7 @@ func (s *team) stream(w http.ResponseWriter, r *http.Request, over func() bool) 
 		}
 	}
 	s.hears = s.hears || over == nil
+	runs := s.atWork(after)
 	s.mu.Unlock()
 	w.Header().Set("Content-Type", "text/event-stream")
 	write := func(env stream.Envelope) {
@@ -173,7 +191,7 @@ func (s *team) stream(w http.ResponseWriter, r *http.Request, over func() bool) 
 		_, _ = fmt.Fprintf(w, "id: %d\nevent: %s\ndata: %s\n\n", env.Seq, kind, data)
 		_ = http.NewResponseController(w).Flush()
 	}
-	write(stream.Envelope{Seq: after, At: time.Now(), Event: stream.Custom{Name: "at_work", Value: []byte(`{"runs":[]}`)}})
+	write(stream.Envelope{Seq: after, At: time.Now(), Event: stream.Custom{Name: "at_work", Value: runs}})
 	for {
 		s.mu.Lock()
 		news, more, done, gone := s.news, slices.Clone(s.chat[min(after, int64(len(s.chat))):]), over != nil && over(), s.key == "" || s.away
@@ -195,6 +213,28 @@ func (s *team) stream(w http.ResponseWriter, r *http.Request, over func() bool) 
 			return
 		}
 	}
+}
+
+// atWork is whose runs go on after an event, which a stream that begins there says first.
+func (s *team) atWork(after int64) []byte {
+	type goes struct {
+		RunID  string `json:"run_id"`
+		Agent  string `json:"agent"`
+		Parent string `json:"parent_run_id,omitempty"`
+	}
+	all := struct {
+		Runs []goes `json:"runs"`
+	}{[]goes{}}
+	for _, env := range s.chat[:min(after, int64(len(s.chat)))] {
+		switch is := env.Event.(type) {
+		case stream.RunStarted:
+			all.Runs = append(all.Runs, goes{env.RunID, is.Agent, is.ParentRunID})
+		case stream.RunFinished:
+			all.Runs = slices.DeleteFunc(all.Runs, func(r goes) bool { return r.RunID == env.RunID })
+		}
+	}
+	b, _ := json.Marshal(all)
+	return b
 }
 
 func (r *run) put(e stream.Event) { r.t.change(func() { r.t.put(r.id, e) }) }

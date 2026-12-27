@@ -39,8 +39,12 @@ func TestWhichAppIsMeant(t *testing.T) {
 // What fits several apps is none of them, and nobody guesses. What fits none is none.
 func TestWhichAppIsMeantIsNotGuessed(t *testing.T) {
 	t.Parallel()
-	for said, want := range map[string][]string{"adobe": {"Adobe Acrobat Reader", "Adobe Illustrator 2026"}, "microsoft": {"Microsoft Word", "Microsoft Teams"}} {
-		got, several := Meant(installed, said)
+	more := append([]string{"Claude Code", "Google Drive", "OneDrive", "Microsoft Remote Desktop", "Chrome Remote Desktop"}, installed...)
+	for said, want := range map[string][]string{
+		"adobe": {"Adobe Acrobat Reader", "Adobe Illustrator 2026"}, "microsoft": {"Microsoft Word", "Microsoft Teams"}, "code": {"Claude Code", "Visual Studio Code"},
+		"office": {"WPS Office", "LibreOffice"}, "drive": {"Google Drive", "OneDrive"}, "remote desktop": {"Microsoft Remote Desktop", "Chrome Remote Desktop"},
+	} {
+		got, several := Meant(more, said)
 		for _, w := range want {
 			if got != "" || !slices.Contains(several, w) {
 				t.Errorf("%q is %q, and may be %q, want %q among them", said, got, several, w)
@@ -62,7 +66,19 @@ func TestAnAppIsCalledInWhatTheySay(t *testing.T) {
 	for said, want := range map[string]map[string]bool{
 		"Open vs code and find the bug":             {"Visual Studio Code": true, "Slack": false, "Adobe Photoshop 2026": false},
 		"put that picture in photoshop, please":     {"Adobe Photoshop 2026": true, "Preview": false},
-		"tell us what is new":                       {"zoom.us": true, "Notes": false}, // it only opens
+		"launch photoshop":                          {"Adobe Photoshop 2026": true},
+		"open up my photoshop":                      {"Adobe Photoshop 2026": true},
+		"put it into word":                          {"Microsoft Word": true},
+		"switch to chrome":                          {"Google Chrome": true},
+		"paste it to photoshop":                     {"Adobe Photoshop 2026": true},
+		"I have to drive home":                      {"Google Drive": false},
+		"remember to code the parser":               {"Visual Studio Code": false},
+		"Photoshop is slow today":                   {"Adobe Photoshop 2026": false},
+		"tell us what is new":                       {"zoom.us": false, "Notes": false},
+		"what time is the meeting":                  {"Time Machine": false},
+		"send Sam the code":                         {"Visual Studio Code": false},
+		"drive to the airport":                      {"Google Drive": false, "AirPort Utility": false},
+		"find a store nearby":                       {"App Store": false},
 		"open it for me":                            {"Mail": false, "Opera": false, "iTerm": false},
 		"render the scene in blender and send that": {"Blender": true, "Mail": false},
 	} {
@@ -70,6 +86,21 @@ func TestAnAppIsCalledInWhatTheySay(t *testing.T) {
 			if got := CallsAny(app, said); got != is {
 				t.Errorf("%q calls %s: %v, want %v", said, app, got, is)
 			}
+		}
+	}
+}
+
+func TestTwoVersionsAreOneApp(t *testing.T) {
+	t.Parallel()
+	for pair, want := range map[[2]string]bool{
+		{"Adobe Photoshop 2026", "Adobe Photoshop 2099"}: true,
+		{"Blender", "Blender 4.3"}:                       true,
+		{"VoiceMemos", "Voice Memos"}:                    true,
+		{"Adobe Photoshop 2026", "Photoshop"}:            false,
+		{"Claude Code", "Code"}:                          false,
+	} {
+		if got := SameApp(pair[0], pair[1]); got != want {
+			t.Errorf("%q are one app: %v, want %v", pair, got, want)
 		}
 	}
 }

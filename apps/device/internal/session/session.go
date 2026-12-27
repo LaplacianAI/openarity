@@ -179,17 +179,18 @@ func (s *Session) Heard(ctx context.Context, text string) (understand.Quick, err
 // about that. No agent does another step before it is known whom it is for, and
 // those go by it from there.
 func (s *Session) Say(ctx context.Context, text string) error {
-	return s.says(ctx, text, agents.NewKey())
+	return s.says(ctx, text, agents.NewKey(), act.App{})
 }
 
-func (s *Session) says(ctx context.Context, text, key string) error {
-	w := &words{key: key, text: text, theirs: text, first: true, here: understand.Here(text)}
+// says is Say under a key, and in an app: the one in front, where it is none.
+func (s *Session) says(ctx context.Context, text, key string, in act.App) error {
+	w := &words{key: key, text: text, theirs: text, first: true, here: understand.Here(text), app: in}
 	s.lifts(w, nil)
 	err := s.sends(ctx, w)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err != nil && w.lost {
-		return &UnsaidError{Text: text, key: key, err: err}
+		return &UnsaidError{Text: text, key: key, in: w.app, err: err}
 	}
 	return err
 }
@@ -198,16 +199,22 @@ func (s *Session) says(ctx context.Context, text, key string) error {
 type UnsaidError struct {
 	Text string
 	key  string
+	in   act.App // where they were as they said it
 	err  error
+}
+
+// Unsaid is that for something that was said to no session, as there was none yet.
+func Unsaid(text string, why error) *UnsaidError {
+	return &UnsaidError{Text: text, key: agents.NewKey(), err: why}
 }
 
 func (e *UnsaidError) Error() string { return e.err.Error() }
 func (e *UnsaidError) Unwrap() error { return e.err }
 
-// Again says what reached nobody once more. Where it did reach someone after all, it is
-// not said twice.
+// Again says what reached nobody once more, of the app they said it in. Where it did
+// reach someone after all, it is not said twice.
 func (s *Session) Again(ctx context.Context, e *UnsaidError) error {
-	return s.says(ctx, e.Text, e.key)
+	return s.says(ctx, e.Text, e.key, e.in)
 }
 
 // early is what was heard of a run before it was known that it has their words.
@@ -308,10 +315,12 @@ func (s *Session) Listen(ctx context.Context) error {
 	return s.follow(ctx, nil, func(after int64) agents.Heard { return s.brain.Listen(ctx, after) })
 }
 
-// Stop ends all that agents do here, at once, and asks each of them to end.
-func (s *Session) Stop(ctx context.Context) error {
+// Stop ends all that agents do here, at once, and asks each of them to end. So it does
+// with these runs, which are at work in the chat and may have nothing to do here.
+func (s *Session) Stop(ctx context.Context, runs ...string) error {
 	var all []error
-	for _, run := range s.ends() {
+	here := s.ends()
+	for _, run := range append(here, slices.DeleteFunc(runs, func(run string) bool { return slices.Contains(here, run) })...) {
 		all = append(all, s.brain.Stop(ctx, run))
 	}
 	return errors.Join(all...)

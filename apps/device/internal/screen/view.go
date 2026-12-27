@@ -394,22 +394,27 @@ const (
 	tellsMost = 60 // letters of the one that tells it from a row of the same name
 )
 
+// NamesRow is what of an item the row goes by that it is in, or "".
+func (t Item) NamesRow() string {
+	switch t.Kind {
+	case Text, Heading:
+		return t.Says()
+	case Field:
+		return t.Value // a file's name, which can be changed there
+	case Image, Link:
+		return t.Name
+	case Window, Dialog, Page, Button, Checkbox, Choice, Row, Search, Password, Document, MenuName, Menu, Command, Group:
+	}
+	return ""
+}
+
 // nameRows names each row that has no name after the first words in it. Rows
 // that would go by one name are given a word more, the first that tells them
 // apart, however far on in the row it stands.
 func (v View) nameRows() {
 	said := map[int][]string{}
 	for i, t := range v {
-		s := ""
-		switch t.Kind {
-		case Text, Heading:
-			s = t.Says()
-		case Field:
-			s = t.Value // a file's name, which can be changed there
-		case Image, Link:
-			s = t.Name
-		case Window, Dialog, Page, Button, Checkbox, Choice, Row, Search, Password, Document, MenuName, Menu, Command, Group:
-		}
+		s := t.NamesRow()
 		if s == "" {
 			continue
 		}

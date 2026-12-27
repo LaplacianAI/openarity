@@ -1,0 +1,11 @@
+{"do":"say","text":"make it Saturday","ask":8,"ms":900}
+{"do":"answer","yes":true,"ask":8,"ms":900}
+{"do":"answer","yes":false,"ask":8,"ms":900}
+{"do":"again"}
+{"do":"stop"}
+{"do":"link","text":"openarity.example.com"}
+{"do":"unlink"}
+{"do":"forget"}
+{"do":"allow"}
+{"do":"may","yes":true}
+{"do":"app","text":"Slack","yes":true}

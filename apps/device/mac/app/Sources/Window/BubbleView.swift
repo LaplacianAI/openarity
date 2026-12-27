@@ -11,7 +11,7 @@ public struct BubbleView: View {
 	public var body: some View {
 		Group {
 			switch model.card {
-			case .rest: Pill(model: model, says: "Openarity", small: "⌥ space", icon: "keyboard")
+			case .rest: Pill(model: model, says: "Openarity", small: model.shortcut ? "⌥ space" : "type", icon: "keyboard")
 			case .unlinked: Pill(model: model, says: "Link this Mac", icon: "link")
 			case .down: Told(model: model, icon: "exclamationmark.triangle", title: "Openarity stopped", text: "Something keeps going wrong. What it was is in the log.", button: "Start again") { model.core.start() }
 			case let .lost(kept):
@@ -104,7 +104,7 @@ struct TypeButton: View {
 		Button { model.type() } label: { Image(systemName: "keyboard") }
 			.buttonStyle(RoundButton(on: model.typing))
 			.accessibilityLabel(model.typing ? "Stop typing" : "Type")
-			.help("Type (⌥ space)")
+			.help(model.shortcut ? "Type (⌥ space)" : "Type")
 	}
 }
 
@@ -172,7 +172,7 @@ struct Talk: View {
 	private var steps: [Entry] { talk.filter { $0.kind == .step || $0.kind == .now } }
 	private var answer: Entry? { talk.last { $0.kind == .agent } }
 	private var said: Entry? { talk.last { $0.kind == .said } }
-	private var notes: [Entry] { talk.filter { $0.kind == .note } }
+	private var notes: [Entry] { talk.filter { $0.kind == .note }.suffix(3) } // more of them would not fit a screen
 	private var latest: Entry? { talk.last { $0.who?.isEmpty == false } }
 	/// While they work it is the steps that count, and once it is done what was said.
 	private var showsSteps: Bool { !steps.isEmpty && (busy || answer == nil) }
@@ -190,7 +190,7 @@ struct Talk: View {
 				if busy {
 					Button { model.core.does(Does(.stop)) } label: { Label("Stop", systemImage: "square") }.buttonStyle(BubbleButton()).help("Stop everything (esc esc)")
 				} else {
-					Button { away() } label: { Image(systemName: "xmark") }.buttonStyle(RoundButton()).opacity(over ? 1 : 0).accessibilityLabel("Put away")
+					Button { away() } label: { Image(systemName: "xmark") }.buttonStyle(RoundButton()).opacity(over ? 1 : 0).help("Put away")
 					if let answer { copy(answer.text) }
 				}
 				TypeButton(model: model)
@@ -201,6 +201,10 @@ struct Talk: View {
 			}
 			if let answer { Answer(text: answer.text, dim: showsSteps) }
 			ForEach(notes) { note(told: $0) }
+		}
+		.accessibilityAction(named: "Put away") { away() }
+		.onChange(of: busy) { was, now in // whoever cannot see it hears what it says once that is all
+			if was, !now, let answer { tell(String(Answer.set(answer.text).characters)) }
 		}
 		.onHover { over = $0 }
 		.task(id: Stay(last: talk.last?.id ?? 0, length: talk.last?.text.count ?? 0, stays: busy || over || model.typing)) {
@@ -239,12 +243,12 @@ struct Talk: View {
 
 	/// What a note offers to do, as a button says it.
 	static func offers(_ e: Entry) -> (says: String, does: Does)? {
-		switch e.do {
-		case "may": ("Switch it on", Does(.may, yes: true))
-		case "allow": ("Open System Settings", Does(.allow))
-		case "app": ("Allow \(e.of ?? "it")", Does(.app, text: e.of, yes: true))
-		case "forget": ("Forget it here", Does(.forget))
-		default: nil
+		switch e.do.flatMap(Does.Deed.init) {
+		case .may: ("Switch it on", Does(.may, yes: true))
+		case .allow: ("Open System Settings", Does(.allow))
+		case .app: ("Allow \(e.of ?? "it")", Does(.app, text: e.of, yes: true))
+		case .forget: ("Forget it here", Does(.forget))
+		case .say, .answer, .again, .stop, .link, .unlink, nil: nil
 		}
 	}
 }
@@ -287,11 +291,20 @@ struct Answer: View {
 	}
 
 	/// Agents write Markdown. Of that a bubble shows what is bold, italic, code or a link,
-	/// headings as bold lines, and lists with a dot.
+	/// headings as bold lines, and lists with a dot. Between fences it stands as it is.
 	static func set(_ text: String) -> AttributedString {
-		var out = AttributedString()
-		for (i, line) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
-			if i > 0 { out += AttributedString("\n") }
+		var out = AttributedString(), begun = false, fenced = false
+		for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
+			if line.drop(while: { $0 == " " }).hasPrefix("```") {
+				fenced.toggle()
+				continue
+			}
+			if begun { out += AttributedString("\n") }
+			begun = true
+			if fenced {
+				out += AttributedString(line, attributes: AttributeContainer().inlinePresentationIntent(.code))
+				continue
+			}
 			var says = String(line), bold = false
 			if let head = says.prefixMatch(of: #/#{1,6} +/#) {
 				says.removeSubrange(head.range)
@@ -303,12 +316,32 @@ struct Answer: View {
 			if bold { set.inlinePresentationIntent = .stronglyEmphasized }
 			out += set
 		}
-		for run in out.runs where run.link != nil {
+		for run in out.runs.reversed() {
+			guard let to = run.link else { continue }
+			// Any other address may start something on this Mac.
+			guard ["https", "http", "mailto"].contains(to.scheme?.lowercased()) else {
+				out[run.range].link = nil
+				continue
+			}
 			out[run.range].underlineStyle = .single
 			out[run.range].foregroundColor = Look.glow
+			if Self.claims(String(out[run.range].characters), other: to) {
+				out.replaceSubrange(run.range, with: AttributedString(to.absoluteString, attributes: out[run.range].runs.first!.attributes))
+			}
 		}
 		return out
 	}
+
+	/// Whether a link is written as an address, and leads to another site than that.
+	private static func claims(_ says: String, other to: URL) -> Bool {
+		guard says.contains("://") || says.lowercased().hasPrefix("www.") else { return false }
+		return URL(string: says.contains("://") ? says : "https://" + says)?.host()?.lowercased() != to.host()?.lowercased()
+	}
+}
+
+/// What is read out to who hears the screen, and does not see what came up.
+@MainActor func tell(_ text: String) {
+	NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
 }
 
 /// Somebody is at it, and has said nothing yet.

@@ -270,10 +270,13 @@ func (w *Worker) look(ctx context.Context) (screen.View, error) {
 
 var errPrivate = errors.New("that is a private window, and those are not looked at")
 
-// read reads the window of the app the work is in, once that may be used. What a
-// private one shows is given to nobody, and it may have become one since it was
-// read last.
+// read reads the window of the app the work is in, once that may be used, and for as
+// long as it may. What a private one shows is given to nobody, and it may have become
+// one since it was read last.
 func (w *Worker) read(ctx context.Context) (screen.View, error) {
+	if err := w.mayUse(ctx, w.app); err != nil {
+		return nil, err
+	}
 	v, err := w.on.Read(ctx, w.app)
 	if err == nil && private(v) {
 		return nil, errPrivate
@@ -281,10 +284,19 @@ func (w *Worker) read(ctx context.Context) (screen.View, error) {
 	return v, err
 }
 
-func errNever(app string) error { return fmt.Errorf("%s is never touched", app) }
+// unusableError is why no work is done in an app.
+type unusableError string
 
-// mayUse asks whether an app may be used, once for a request.
+func (e unusableError) Error() string { return string(e) }
+
+func errNever(app string) error { return unusableError(app + " is never touched") }
+
+// mayUse is whether an app may be used. They are asked once for a request, and may take a
+// yes back at any moment.
 func (w *Worker) mayUse(ctx context.Context, app App) error {
+	if app.Name == "" {
+		return unusableError("no app is in front to work in: open one")
+	}
 	if untouchable(app) {
 		return errNever(app.Name)
 	}
@@ -296,8 +308,8 @@ func (w *Worker) mayUse(ctx context.Context, app App) error {
 		}
 		w.may[app.Name] = may
 	}
-	if !may {
-		return fmt.Errorf("the person does not want %s used", app.Name)
+	if !may || asked && !w.who.Uses(app) {
+		return unusableError("the person does not want " + app.Name + " used")
 	}
 	return nil
 }
@@ -470,6 +482,9 @@ func (w *Worker) act(ctx context.Context, before screen.View, until wait, do fun
 	if err := w.still(ctx); err != nil {
 		return brought{}, err
 	}
+	if err := w.mayUse(ctx, w.app); err != nil {
+		return brought{}, Held(err.Error())
+	}
 	front, err := w.on.Front(ctx)
 	leads := until.leads && err == nil && front == w.app
 	if err := do(); err != nil {
@@ -494,6 +509,10 @@ func (w *Worker) act(ctx context.Context, before screen.View, until wait, do fun
 		}
 		if errors.Is(err, errPrivate) {
 			return brought{changed: true, then: err}, nil
+		}
+		if no := unusableError(""); errors.As(err, &no) {
+			out.then = err
+			return out, nil
 		}
 		if err != nil {
 			continue // busy for a moment, as an app is while it changes

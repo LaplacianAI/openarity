@@ -61,9 +61,12 @@ apps/device/
       shell.go     Shell: linked or not, the session, what they switch on and off; Options, with System, the port that each system implements
       wire.go      Shows, all that is on show, and Does, what they did, as a window gets and sends them
       person.go    the session's Person: a question each time it changed, what agents say and do, which app they may use
+      leave.go     what an agent may do in the team only with their leave, asked here as on the dashboard
+      link.go      linking this computer to a team
       pipe.go      Serve, for a window that is another program
       choices.go   what they chose, in a file of this app's folder
-      besides.go   what they are at is the app they came from, and not this one
+      besides.go   what they are at is the app they came from, and never this one
+      words.go     what others wrote, tamed; who answers them
   mac/           what only a Mac has
     cmd/openarity/  the program beneath the app's window (run.go), and what it does in a terminal: link, say, listen, work (work.go) and unlink
     hands/          its hands: other apps are read and worked by Accessibility
@@ -76,6 +79,16 @@ apps/device/
       apps.go         what is in front and what kind of app it is; opening apps and addresses
       ax.c, apps.m    the calls to macOS. Nothing is decided there
     testapp/window/ a pretend program in a real window of macOS. Only tests import it
+    app/            the app's window, in Swift, a package of its own. It draws what the program beneath it tells, and decides nothing
+      Core.swift      that program: started, heard, told, and started again where it ends by itself
+      Shows.swift     what goes between the two, as internal/shell/wire.go has it. internal/shell/testdata holds both to it
+      Model.swift     what only the window knows: the line they type, how long a question was on show, what they put away
+      Bubble.swift    the panel on top of every app. It takes no keyboard but for that line
+      BubbleView.swift, Question.swift, Ring.swift, Start.swift, Settings.swift, Menu.swift   what is seen
+      Look.swift      colours, sizes and the sign
+      Keys.swift      ⌥ space, and esc twice while an agent is at work
+      Drawn           every screen as a picture, with no window: for a look at it, and for the icon
+    scripts/build.sh  the app out of all this: build/Openarity.app
   Makefile       build and code quality targets
   .golangci.yml  linters and formatters
 ```
@@ -291,9 +304,9 @@ compiler, and `depguard` refuses the import.
 - **Someone who gets a mail and stands beside its To as a name alone** is not
   seen. Addresses are. Hands that know their programs give both as what the
   field holds.
-- **What comes new in the moment of the press goes along unasked:** a file, or a
-  time to send it at. The last look is at what was there: the words, who gets
-  them and how it is set.
+- **What comes new in the moment of the press goes along unasked:** someone more
+  who gets it, a file, or a time to send it at. The last look is at what was
+  there: the words, who gets them and how it is set.
 - **A file in a row above the fields of its page is not shown.** There stand the
   page's lists, and a chat is full of files that go nowhere.
 - **Whom something is from and when it goes are known by words in English,** by
@@ -312,7 +325,9 @@ compiler, and `depguard` refuses the import.
 - **The mouse and pictures cannot be used yet.** On a Mac what offers nothing by
   its name is clicked, but only where its app is on top.
 - **What is added to a formatted text on a page in Chrome is typed,** as Chrome lets
-  no other way in that keeps how the rest is set. So its line breaks become spaces.
+  no other way in that keeps how the rest is set. So its line breaks become spaces,
+  and Chrome has to be in front: behind another app it makes no text of keys. The
+  agent is told to open it first.
 - **Which app they let agents use is known by its name,** as they see it. Another app
   of the same name counts as that one.
 - **Which menus are the person's own is known by their English names:** History,
@@ -327,6 +342,9 @@ The conventions of the other Go apps hold here too: `apps/brain/AGENTS.md`,
 make          # list targets
 make check    # everything CI runs that needs no Mac; needs nothing running
 make systems  # build the shared part for every system
+make window   # on a Mac: test the window
+make app      # on a Mac: put the app together, in mac/build
+swift run --package-path mac/app Drawn pictures   # every screen as a picture, in mac/app
 DEVICE_TEST_ENGINE="llama-server -m qev-0.8b-Q8_0.gguf --host {socket}" go test ./internal/local -run TestTheModelItself -v   # the real small model
 make mac      # test the Mac's part on a Mac; no window is seen
 make mac-screen   # and its hands on another program's window. CI does: it shows windows and clicks

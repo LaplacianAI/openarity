@@ -30,6 +30,17 @@ jobs:
           cp try/core.py $app/Contents/Helpers/openarity && chmod +x $app/Contents/Helpers/openarity
           system_profiler SPDisplaysDataType | grep Resolution || true
           python3 try/drive.py $app/Contents/MacOS/Openarity
+      - name: What the review asked for
+        if: always()
+        run: |
+          export BUBBLE=/tmp/bubble HANDS=/tmp/zzbubble; app=apps/device/mac/build/Openarity.app
+          clang -fobjc-arc -framework AppKit -framework ApplicationServices -o /tmp/mouse try/mouse.m && clang -fobjc-arc -framework AppKit -framework Carbon -o /tmp/taken try/taken.m
+          cp try/core.py $app/Contents/Helpers/openarity && chmod +x $app/Contents/Helpers/openarity
+          python3 try/more.py $app/Contents/MacOS/Openarity
+      - name: Signing out as it was
+        if: always()
+        run: |
+          cd apps/device/mac/app && python3 ../../../../try/before.py && swift test --package-path . --filter signingOutIsAskedFirst 2>&1 | tail -8; git checkout Sources
       - name: As on a person's Mac
         if: always()
         run: |
