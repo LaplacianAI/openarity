@@ -2,6 +2,7 @@ package act_test
 
 import (
 	"context"
+	"errors"
 	"math/rand/v2"
 	"slices"
 	"strconv"
@@ -67,6 +68,16 @@ type whim struct {
 
 func (p *whim) MayUse(context.Context, act.App) (bool, error) { return true, nil }
 func (p *whim) Did(what string)                               { p.log = append(p.log, "did: "+what) }
+
+// Still is that now and then something comes between their yes and the press.
+func (p *whim) Still(context.Context) error {
+	if p.r.IntN(40) != 0 {
+		return nil
+	}
+	p.yes = nil
+	p.log = append(p.log, "held")
+	return errors.New("they spoke")
+}
 
 func (p *whim) Ask(ctx context.Context, q act.Question, changed <-chan act.Question) (act.Answer, error) {
 	p.log = append(p.log, "asked: "+q.Text)

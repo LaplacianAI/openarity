@@ -23,7 +23,8 @@ apps/device/
   internal/      what every system shares, in Go. It knows none of them
     agents/      the team's agents, over the brain's /device calls
       agents.go    the calls that answer at once, and what a refusal means
-      chat.go      what is said and heard until it is over: streams, joined where they were cut, each event with whose it is
+      chat.go      what is said and heard until it is over: streams, joined where they were cut, each event with whose it is and how late
+      looks.go     what an agent asks of a computer, the answer to its look, and stopping a run
     link/        linking this computer: the browser is opened on the team's page, and brings a pass back to 127.0.0.1
     keys/        this computer's key, in the system's own safe place (the Keychain on a Mac)
     words/       what was said against what is on the screen: folded, by stems, by letters apart, in any script
@@ -45,8 +46,18 @@ apps/device/
       ask.go       the question written from that; agree, the one way something is done after a yes
       write.go     type, add, Return; what of a text is the person's own
       places.go    another app, a web address
+      themselves.go what they have done to the app in front by a word of their own: scroll, back
       pretend/     a computer that is not there, with a mail app: what thinks is tried on it whole. Only tests import it
       handstest/   what the hands of every system have to do, and the pretend computer with them. A system has hands once they pass it
+    understand/  what the app makes by itself of something said, while they still talk
+      rules.go     what is quick, and done with no agent: stop, mute, scroll, back; what they say to a question
+      window.go    does the window go along? Rules, then the small model. testdata has the sentences it is measured on
+      judge.go     Judge: a button no rule knows, as the small model sees it
+    local/       the small model: how it is asked, here or elsewhere (model.go), and its engine, kept running here (engine.go)
+    session/     a person at their computer with their agents
+      session.go   Session: what they say goes out with the window, one chat out of all its streams, whom words reach, whose turn it is
+      job.go       job, what one run does here: its steps in order, why they stopped, the answer to its look, the time a question has
+      order.go     order, what came after what: who goes by something new after a stop, and who has yet to hear of words that got lost
   mac/           what only a Mac has
     cmd/openarity/  the app without its window: link, say, listen and unlink, in a terminal
     hands/          its hands: other apps are read and worked by Accessibility
@@ -101,7 +112,7 @@ compiler, and `depguard` refuses the import.
   done: it says so with `run_waiting`, or, from the background, with
   `approval_prompted` (`TestAnAgentInTheBackgroundAsksThemAtOnce`). A request
   goes with its run.
-- **What one agent writes for another is not for the person** (`Event.Part`).
+- **What one agent writes for another is not for the person** (`Event.Whole`).
   The one that asked says what comes of it.
 - **A pretend server in a test has one chat, as the real one does.** Every
   stream gives all of it from where it was heard, begins with `at_work`, and
@@ -122,8 +133,15 @@ compiler, and `depguard` refuses the import.
 - **What the person said goes ahead; what only the screen or an agent came up
   with waits for their yes,** as does all that sends, deletes or pays, whoever
   thought of it. An app they did not name comes up once they let agents use it.
-  Every rule about it is in `act/rules.go` and nowhere else. A judge (the small
-  model) may add a question, never take one away.
+  Every rule about it is in `act/rules.go` and nowhere else. Of a button that no
+  rule knows a judge (the small model) says whether to ask. With none, or one that
+  cannot tell, they are asked.
+- **A button whose name says nothing is asked about** ("OK", "Continue", "Yes"),
+  with what stands around it, and no judge is: it may be a payment.
+- **A yes is looked for last.** The name of a button is a yes to it, but not where it
+  says something else already: "forget it" at “Forget This Network” is a no
+  (`TestTheNameOfAButtonIsNotAlwaysAYes`). After "leave it" or "forget this" only a
+  word of the button's own name makes it a yes, whatever else follows.
 - **A name is matched whole where a match lets something through, and loosely
   where it only asks more.** "Message #search" is a box to write in, "Sure,
   delete it" deletes, and "github.zip" is not what someone means by GitHub
@@ -144,7 +162,74 @@ compiler, and `depguard` refuses the import.
 - **What was done is noted, whatever comes after it,** and what was agreed to
   is done once. When nothing shows that it worked, or the hands failed on the
   way, it is said so (`Unknown`), and never tried again: a mail may have gone.
-  Of all errors only `ErrChanged` says that nothing was done.
+  Of all errors only `ErrChanged` and `Held` say that nothing was done.
+- **What is quick is done at once and by rules alone,** and only where nothing more
+  was said with it: "stop the recording" is for an agent. At a question (`To`) it is
+  no answer: "stop" ends all of it, "scroll down" scrolls and the question stands,
+  "hold on" leaves them time, and "cancel" is a no.
+- **The small model helps, and no rule gives way to it.** It never picks who answers.
+  When it is wrong a window goes along for nothing, or an agent looks a second later,
+  and work that goes on stays where it is: that follows only where they surely point
+  at it themselves ("reply to this", "put it here"; `understand.Here`), and "make it
+  this Friday" does not. When it is away the rules do. Of a
+  button that no rule knows it halves the needless questions. One in a script it was
+  not tried in is always asked about, and one it says nothing of.
+- **What it is told keeps its order** (`understand.Facts`): the same words in
+  another order made 48 right of 55. Before another model, or another way to ask
+  one, measure it: `TestTheModelItself` runs the real one.
+- **An engine ends with the app, however that ends.** It is started with this
+  program as its guard (`local.Guard`), which sees the app go. So whatever starts
+  an engine has a command for that.
+- **An engine listens on a socket that only this person may open,** and on no port.
+  Another program could take that first, and say of every button that it is harmless.
+  Its folder is the app's for as long as it runs, so its path is never anyone else's.
+- **What is sent to a model elsewhere goes over https,** and follows no redirect.
+- **One chat, however many streams.** Each begins after what was heard so far on
+  any of them, and what has a higher number than all before is new. So a step is
+  done once and in order, whatever the network does (`TestTwoStreamsAreOneChat`).
+- **What an agent writes counts on what it wrote before.** Where a step was not
+  done, whatever the reason, none after it is, until the agent was told: by its
+  look or, if it ends with none, by a line of this computer's in the chat. One
+  step at a time is done, in the order of the chat, whichever agent wrote it, and
+  a number is of the window that one was shown.
+- **What they say may be a "no, wait".** Nothing is done while it is on its way,
+  a question it reaches the agent of is taken back, and what that agent wrote
+  before it read it is not done. Words that got lost count as that too: for whoever is
+  at work here, and for whoever comes later and goes by something from before that was
+  known, as one that is handed the work (`TestLostWordsCountForWhoComesLater`).
+- **Every press of a random day is checked** (`TestARandomDay`): agents at work at once,
+  who hand on their work, words that are slow, lost, or for another, stops that the
+  brain hears or not, decisions, leave taken back. None may be made with no leave, twice,
+  out of its order, while they speak, by what they stopped, or by an agent that has yet to
+  hear what was not done or got lost; and what is not done is told to somebody. Reviews and
+  small tests missed five faults that it found. Whoever changes who comes before whom
+  in here runs some thousand days first: set `days` higher.
+- **The last look is right before each press and each key** (`Person.Still`), and
+  after every yes. A step may wait seconds for its button, and a yes for its
+  answer: they may have spoken since, stopped it, or taken their leave back
+  (`TestAYesWaitsForWhatTheySaidSince`, `TestAStepThatWaitsIsNotDoneAfterAll`).
+- **A stop is for all of it:** also for words on their way, for what this computer
+  says itself, and for whoever is handed the work after it
+  (`TestNothingGoesOnAfterAStop`). A run from before it does nothing here until something
+  new is with it: words, or their answer, given here, to what it or a helper of it asked.
+  One that begins once something new is with someone may go by that (`order`). What gets
+  lost changes nothing, nor does what is for another (`TestWhatTheyStoppedStaysStopped`).
+  Only where nobody can tell whose it is may any. The brain may not hear of a stop: then
+  an agent is told as it looks, and goes on from there only with something new
+  (`TestARunThatGoesOnAfterAStop`). A helper is given no computer by the brain.
+- **What this computer writes in the chat stands there as said by the person,**
+  so nothing that a window says is in it (`noYes`, `notDone`): a page could speak
+  for them. An agent hears that in the answer to its look. It goes as a notice, to
+  the agent whose steps they were, and answers and stops nothing.
+- **What was not done is told, always,** as an agent may have promised it: to the
+  agent by its look, or by one notice once its run is over. Where that cannot be,
+  or the work would go on out of nowhere by it, as after a night's sleep, the
+  person is told (`Person.NotDone`).
+- **Nothing is done for an agent that has given up:** it waits 30 seconds for a
+  sign of life, and 5 minutes for the person. What is heard later, or was slept
+  through, is not done, and a question is taken back in time. That goes by the
+  clock on the wall: Go's own stands still while a Mac or a Linux computer
+  sleeps, and on Windows it does not, which is to be seen to there.
 - **A window is read through `read` alone,** and a private one is given to
   nobody, also when it became one a moment ago.
 - **The person's own words are never written over,** in a document or a note.
@@ -184,13 +269,19 @@ compiler, and `depguard` refuses the import.
   them and how it is set.
 - **A file in a row above the fields of its page is not shown.** There stand the
   page's lists, and a chat is full of files that go nowhere.
-- **Whom something is from and when it goes are known by words in English,** or
-  by an address, or a date that stands alone. A price that changes in the moment
-  of the yes is seen only beside the button.
+- **Whom something is from and when it goes are known by words in English,** by
+  an address, or by a date alone on a button. A text that says so counts only
+  under the fields of its part, or beside a name for it, as "Send at". A price
+  that changes in the moment of the yes is seen only beside the button.
 - **A button that is dated and speaks of doing something is asked about,** also
   where it is a chat that only opens: "Kim, pay now, today". A row is not.
 - **When the person goes to another app in the moment a press is waited for,**
   the work goes there with them.
+- **What an agent from before a stop hands to another goes on here** once they said
+  something new to anyone: the brain does not say whose work a hand-over is.
+- **An agent may go on here long after they spoke,** as when a yes it waited for
+  comes from the dashboard an hour later. Whatever sends, deletes or pays is asked
+  about as ever, but its window comes up.
 - **The mouse and pictures cannot be used yet.** On a Mac what offers nothing by
   its name is clicked, but only where its app is on top.
 - **Which menus are the person's own is known by their English names:** History,
@@ -205,6 +296,7 @@ The conventions of the other Go apps hold here too: `apps/brain/AGENTS.md`,
 make          # list targets
 make check    # everything CI runs; needs nothing running
 make systems  # build the shared part for every system
+DEVICE_TEST_ENGINE="llama-server -m qev-0.8b-Q8_0.gguf --host {socket}" go test ./internal/local -run TestTheModelItself -v   # the real small model
 make mac      # test the Mac's part on a Mac; no window is seen
 go test ./internal/act/ -run TestAWholeJob -v   # a mail answered on the pretend computer
 make fmt      # apply gofumpt and fix import order

@@ -32,7 +32,8 @@ type App struct {
 
 // Computer is one system's hands. They read the window in front of an app, or
 // do one thing to it; they decide nothing and ask nobody. An item they are
-// handed is one they read.
+// handed is one they read. Several goroutines may use them: they do one thing at a
+// time.
 type Computer interface {
 	// Front is the app in front of the person.
 	Front(ctx context.Context) (App, error)
@@ -65,6 +66,8 @@ type Computer interface {
 	// Shortcut is the command of the app's menus that keys stand for.
 	Shortcut(ctx context.Context, app App, k steps.Keys) (screen.Item, bool)
 	Scroll(ctx context.Context, app App, up bool) error
+	// Back goes back to what the app showed before, as its own way to do that does.
+	Back(ctx context.Context, app App) error
 
 	// Installed is an app by the name a person gives it, as the system names it.
 	Installed(name string) (string, bool)
@@ -75,9 +78,9 @@ type Computer interface {
 	Browse(ctx context.Context, address string, app App) error
 }
 
-// Held is whether a box is as it was read: its text, spaces aside, and whether it
+// AsRead is whether a box is as it was read: its text, spaces aside, and whether it
 // is ticked. All hands go by it (Computer.PressHolding).
-func Held(was, now screen.Item) bool {
+func AsRead(was, now screen.Item) bool {
 	return words.Same(was.Lines, now.Lines) && words.Same(was.Value, now.Value) && was.State == now.State
 }
 
@@ -95,3 +98,14 @@ var (
 	// so nothing was done. Any other error of a press or of keys leaves that open.
 	ErrChanged = errors.New("the words changed at the last moment")
 )
+
+// Held is why nothing was done: something came before it at the last moment
+// (Person.Still), or nobody has to answer the question about it any more.
+type Held string
+
+func (h Held) Error() string { return string(h) }
+
+func isHeld(err error) bool {
+	var h Held
+	return errors.As(err, &h)
+}

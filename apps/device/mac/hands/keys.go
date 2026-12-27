@@ -66,6 +66,19 @@ func (h *Hands) Keys(ctx context.Context, app act.App, k steps.Keys) error {
 	return err
 }
 
+// Back is the command of the menus for it, which browsers, the Finder and many others
+// have, or its keys.
+func (h *Hands) Back(ctx context.Context, app act.App) error {
+	k := steps.Keys{Key: "[", Mods: steps.Main}
+	if it, ok := h.Shortcut(ctx, app, k); ok {
+		if !it.Enabled {
+			return errors.New("there is nothing to go back to")
+		}
+		return h.Press(ctx, app, it)
+	}
+	return h.Keys(ctx, app, k)
+}
+
 // KeysIn presses keys in a field while each box is as it was read. Return in a
 // field of one line is done by its name, as a press is.
 func (h *Hands) KeysIn(ctx context.Context, app act.App, k steps.Keys, field screen.Item, boxes []screen.Item) error {

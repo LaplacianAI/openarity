@@ -40,7 +40,7 @@ func (h *Hands) PressHolding(ctx context.Context, app act.App, it screen.Item, b
 
 func holding(boxes []screen.Item) bool {
 	for _, was := range boxes {
-		if now, ok := again(was); !ok || !act.Held(was, now) {
+		if now, ok := again(was); !ok || !act.AsRead(was, now) {
 			return false
 		}
 	}

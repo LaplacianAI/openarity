@@ -51,6 +51,9 @@ var (
 	plainly = regexp.MustCompile(`(?i)^(?:(?:new|open|show|hide|view|zoom|copy|cut|paste|find|select|go|as|sort|group|(?:enter|exit) full ?screen|minimi[sz]e|back|forward|reload|undo|redo|bold|italic|underline|next|previous|expand|collapse|clean up|get info|duplicate tab)\b|print ?(?:…|\.\.\.))`)
 	// harmless are whole names of buttons that are as plain.
 	harmless = regexp.MustCompile(`(?i)^(?:back|reply|reply all|cancel|close|not now|no,? thanks|later|skip|dismiss|inbox|sent|drafts|outbox|starred|all mail|search|next|previous|menu|more|\d|add|equals|percent)$`)
+	// vague are whole names that say nothing of what the button does. What stands
+	// around it does, so they are asked, and no model is: it may be a payment.
+	vague = regexp.MustCompile(`(?i)^(?:ok|okay|yes|sure|agree|i agree|got it|continue|proceed|done|finish|finished|complete|go(?: ahead| on| for it)?|start|next step|apply)(?: now)?$`)
 	// dated is when something was, as a list has it beside what it is.
 	dated = regexp.MustCompile(`(?i)^(?:(?:today|yesterday|tomorrow|(?:mon|tue|tues|wed|wednes|thu|thur|thurs|fri|sat|satur|sun)(?:day)?)(?:,? at| |$))?(?: ?\d{1,2}[:.]\d{2}(?: ?[ap]\.?m\.?)?)?$|^\d{1,2}[/.-]\d{1,2}(?:[/.-]\d{2,4})?$|^\d{1,2} (?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*(?: \d{4})?$|^(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]* \d{1,2}$|^\d{1,3} ?(?:m|min|minutes?|h|hours?|d|days?|w|weeks?)(?: ago)?$`)
 	// carries puts what was copied somewhere, which may be private.
@@ -152,7 +155,22 @@ func entry(t screen.Item) bool {
 	if first := named(parts[0]); isFew(first) && (danger.MatchString(first) || handsOver(first)) {
 		return false
 	}
-	return !slices.ContainsFunc(parts[1:], func(p string) bool { return starts(named(p), final) != "" })
+	return !slices.ContainsFunc(parts[1:], func(p string) bool {
+		p = named(p)
+		return starts(p, final) != "" || does(p[len(leads.FindString(p)):])
+	})
+}
+
+// does is whether a part of a name begins with what pressing it may do:
+// "reserve", "leave group". A call or an order it has to name alone, or say to be
+// made now: "Call me" and "Order shipped" are what was written.
+func does(part string) bool {
+	at := danger.FindStringIndex(part)
+	if at == nil || at[0] != 0 {
+		return false
+	}
+	word, rest := strings.ToLower(part[:at[1]]), strings.TrimSpace(part[at[1]:])
+	return word != "call" && word != "order" || rest == "" || strings.EqualFold(rest, "now")
 }
 
 // pressing is the rule for pressing an item. said is what the person has said.
@@ -182,6 +200,8 @@ func pressing(t screen.Item, said string) rule {
 		if plainly.MatchString(t.Label()) {
 			return free
 		}
+		return ask
+	case t.Kind == screen.Button && vague.MatchString(name): // "Go" and "Next step" begin as what is plain
 		return ask
 	case t.Kind != screen.Button, harmless.MatchString(name), few && plainly.MatchString(t.Label()):
 		return free
@@ -299,6 +319,9 @@ var (
 	maySearch = regexp.MustCompile(`(?i)\b(?:search|find|web address|address bar|url|filter|go to)\b`)
 )
 
+// senders are the names of whom something is from.
+const senders = `from|send(?:ing)? as|sender`
+
 var (
 	// addressee is the name of a field that says who gets it.
 	addressee = regexp.MustCompile(`(?i)^(?:(?:to|cc|bcc)(?: recipients?| field)?|recipients?|send to) ?:?$`)
@@ -321,22 +344,24 @@ var (
 	anAddress = regexp.MustCompile(`[^\s<>,;:"“”()]+@[^\s<>,;:"“”()]+\.[\pL]{2,}`)
 	aSender   = regexp.MustCompile(`(?i)[^\s<>,;:"“”()]+@[^\s<>,;:"“”()]+\.[\pL]{2,}|^[\pL\pN.-]+\.com\b`)
 	// setsHow is the name of what stands after it: "From", "Send at". fromWhom
-	// starts what says whom it is from, and later is in what says when it goes.
-	setsHow  = regexp.MustCompile(`(?i)^(?:from|send(?:ing)? as|sender|reply[ -]to|(?:send|deliver|post|publish) (?:at|on|by)|schedule[ds]? (?:at|on|for))$`)
-	fromWhom = regexp.MustCompile(`(?i)^(?:from|send(?:ing)? as|sender) ?:`)
+	// starts what says whom it is from, isSender is no more than the name for it,
+	// and later is in what says when it goes.
+	setsHow  = regexp.MustCompile(`(?i)^(?:` + senders + `|reply[ -]to|(?:send|deliver|post|publish) (?:at|on|by)|schedule[ds]? (?:at|on|for))$`)
+	fromWhom = regexp.MustCompile(`(?i)^(?:` + senders + `) ?:`)
+	isSender = regexp.MustCompile(`(?i)^(?:` + senders + `) ?:?$`)
 	later    = regexp.MustCompile(`(?i)\b(?:schedul\w*|(?:send|deliver|post|publish)(?:s|es|ing|y)? ?(?:at|on|by|later)\b|will (?:be )?(?:sent|send|post(?:ed)?|publish(?:ed)?))`)
 	// aDay is a day in words, aDate one of a calendar, aTime a time of it, and
 	// besideTime what else stands with them.
 	aDay       = regexp.MustCompile(`(?i)\b(?:today|tonight|tomorrow|mon(?:day)?|tues?(?:day)?|wed(?:nesday)?|thu(?:rs?)?(?:day)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?|jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b`)
-	aDate      = regexp.MustCompile(`(?i)\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.? \d{1,2}\b|\b\d{1,2}\.? (?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)|\b\d{4}-\d\d-\d\d\b|\b\d{1,2}[/.]\d{1,2}[/.]\d{2,4}\b`)
+	aDate      = regexp.MustCompile(`(?i)\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.? \d{1,2}(?:st|nd|rd|th)?\b|\b\d{1,2}(?:st|nd|rd|th|\.)? (?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)|\b\d{4}-\d\d-\d\d\b|\b\d{1,2}[/.]\d{1,2}[/.]\d{2,4}\b`)
 	aTime      = regexp.MustCompile(`(?i)\b\d{1,2}[:.]\d\d\b|\b\d{1,2} ?[ap]\.?m\b|\b(?:noon|midnight|tonight|tomorrow)\b`)
-	besideTime = regexp.MustCompile(`(?i)\b(?:at|on|noon|midnight|morning|afternoon|evening)\b|\b[ap]\.?m\b`)
+	besideTime = regexp.MustCompile(`(?i)\b(?:at|on|noon|midnight|morning|afternoon|evening)\b|\b[ap]\.?m\b|\d(?:st|nd|rd|th)\b`)
 	// aWhile is what changes by itself on a button, "2 min ago" or "3 new", and
 	// aCount what may: badge is in the names of what counts so. "Copies: 10" was
 	// chosen, "Inbox: 3" was not.
 	aWhile = regexp.MustCompile(`(?i)^(?:just now|\d+ ?(?:s|secs?|seconds?|m|mins?|minutes?|h|hrs?|hours?|d|days?) ago|\d+\+? (?:new|unread)\b.*)$`)
-	aCount = regexp.MustCompile(`(?i)^\(?\d[\d,.]*[km]?\+?\)?$`)
-	badge  = regexp.MustCompile(`(?i)\b(?:inbox|unread|new|notifications?|messages?|mentions?|reactions?|likes?|comments?|repl(?:y|ies)|views?|followers?|votes?)\b`)
+	aCount = regexp.MustCompile(`(?i)^\(?\d[\d,.]*(?:[km]?\+?| ?(?:s|secs?|m|mins?|minutes?|h|hrs?|hours?|d|days?))\)?$`)
+	badge  = regexp.MustCompile(`(?i)\b(?:inbox|unread|new|notifications?|messages?|mentions?|reactions?|likes?|comments?|repl(?:y|ies)|views?|followers?|votes?|chats?|updated|saved|synced|edited|seen|active)\b`)
 	// matters is in the name of a box that a question names however long the form
 	// is: what is paid, and to whom.
 	matters = regexp.MustCompile(`(?i)\b(?:amount|total|sum|price|pay(?:ee)?|to|recipient|beneficiary|account|iban|upi|card|quantity|qty)\b`)
@@ -495,12 +520,30 @@ func private(v screen.View) bool { return hidden.MatchString(v.Title()) }
 
 var denying = regexp.MustCompile(`(?i)^(?:no|nope|not|don.?t|do not|never|stop|cancel|wait|abort|later|skip|decline|deny|reject)\b`)
 
+// leaving is what leaves something as it is.
+var leaving = regexp.MustCompile(`(?i)\b(?:forget|leave|drop)(?: about)? (?:it|that|this|them)\b`)
+
+// leaves is a no, whatever a button is called: "forget it" at “Forget This Network”,
+// "leave this, leave this, okay" at “Leave group”. It is none where the button's own
+// words come next, but for the one that all of these begin with: "forget this network".
+func leaves(said, button string) bool {
+	said = words.Fold(said)
+	called := slices.DeleteFunc(words.Of(button), func(w string) bool { return slices.Contains([]string{"forget", "leave", "drop"}, w) })
+	return slices.ContainsFunc(leaving.FindAllStringIndex(said, -1), func(at []int) bool {
+		next := words.Of(said[at[1]:])
+		return len(next) == 0 || !slices.Contains(called, next[0])
+	})
+}
+
 const yesses = `yes|yeah|yep|yup|ok|okay|sure|sure thing|alright|all right|go ahead|go for it|do it|do that|please do|of course|correct|that.?s right|that.?s fine|fine|you can|you may|absolutely|definitely|go on`
 
 // Yes is whether what the person said is a yes to a button and nothing more:
 // one of the usual words, or the button's name. "Open the Downloads folder" is
 // no yes to a button called Open, and "yes, but make it Saturday" is a change.
 func Yes(said, button string) bool {
+	if leaves(said, button) {
+		return false
+	}
 	ways := yesses
 	// "No", "Stop" and "Cancel" are no yes to a button of that name.
 	if name := words.Plain(button); name != "" && !denying.MatchString(name) {

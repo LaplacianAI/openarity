@@ -15,6 +15,10 @@ type Person interface {
 	// Ask puts a question and waits for what they say to it. changed brings the
 	// question anew when what it is about changes while they think.
 	Ask(ctx context.Context, q Question, changed <-chan Question) (Answer, error)
+	// Still is asked after a yes, and right before anything is done to the
+	// computer. It waits for as long as it is not known, as while they say
+	// something, and an error is why it is not done any more.
+	Still(ctx context.Context) error
 	// Did tells them what was just done.
 	Did(what string)
 }
@@ -46,7 +50,8 @@ type Answer struct {
 }
 
 // Judge is asked about a button no rule knows: whether pressing it sends,
-// deletes or pays. It can only add a question, never take one away.
+// deletes or pays. With no judge, or one that cannot tell, the person is asked. What
+// a rule asks about is asked whatever a judge says.
 type Judge interface {
 	Risky(ctx context.Context, app App, button string) (bool, error)
 }

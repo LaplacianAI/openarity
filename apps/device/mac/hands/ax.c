@@ -210,6 +210,7 @@ static void walk(ax_items *all, AXUIElementRef el, int parent, CGRect seen, int 
 	if (depth == 0 || is(it.role, apart)) seen = at;
 	else if (it.role && !strcmp(it.role, "AXScrollArea") && it.w > 1 && it.h > 1) seen = CGRectIntersection(seen, at);
 	page = page || (it.role && !strcmp(it.role, "AXWebArea"));
+	all->list[me].web = page;
 	if (page && it.role && !strcmp(it.role, "AXRow")) all->list[me].idle = offers(el, kAXPressAction) && takes(el, kAXSelectedAttribute);
 	CFTypeRef rows = NULL;
 	if (is(it.role, boxes) || (it.name && is(it.role, whole)) || (it.role && !strcmp(it.role, "AXStaticText"))) ;
@@ -404,6 +405,49 @@ static int set(AXUIElementRef el, CFStringRef what, const char *s) {
 int ax_put(AXUIElementRef field, const char *s) { return set(field, kAXValueAttribute, s); }
 
 int ax_replace(AXUIElementRef field, const char *s) { return set(field, kAXSelectedTextAttribute, s); }
+
+// pageOf is the web page that a thing stands in, held, or NULL.
+static AXUIElementRef pageOf(AXUIElementRef el) {
+	CFTypeRef at = CFRetain(el);
+	for (int i = 0; at && i < deepest; i++) {
+		CFTypeRef role = ask((AXUIElementRef)at, kAXRoleAttribute), up;
+		int is = role && CFEqual(role, CFSTR("AXWebArea"));
+		if (role) CFRelease(role);
+		if (is) return (AXUIElementRef)at;
+		up = ask((AXUIElementRef)at, kAXParentAttribute);
+		CFRelease(at);
+		at = up;
+	}
+	if (at) CFRelease(at);
+	return NULL;
+}
+
+// ax_swap replaces what is marked in a box of a web page. One of WebKit, as those of
+// Safari and Mail are, says that it lets that be set as other boxes do, and then does
+// nothing. But it does operations on its text.
+int ax_swap(AXUIElementRef field, const char *s) {
+	const CFStringRef operation = CFSTR("AXTextOperation");
+	AXUIElementRef page = pageOf(field);
+	CFArrayRef does = NULL;
+	if (page) AXUIElementCopyParameterizedAttributeNames(page, &does);
+	int e = does && CFArrayContainsValue(does, CFRangeMake(0, CFArrayGetCount(does)), operation) ? kAXErrorSuccess : kAXErrorAttributeUnsupported;
+	CFTypeRef marked = e ? NULL : ask(page, CFSTR("AXSelectedTextMarkerRange")), did = NULL;
+	CFStringRef t = CFStringCreateWithCString(NULL, s, kCFStringEncodingUTF8);
+	if (marked && t) {
+		CFArrayRef where = CFArrayCreate(NULL, (const void *[]){marked}, 1, &kCFTypeArrayCallBacks);
+		CFDictionaryRef what = CFDictionaryCreate(NULL, (const void *[]){CFSTR("AXTextOperationType"), CFSTR("AXTextOperationMarkerRanges"), CFSTR("AXTextOperationReplacementString"), CFSTR("AXTextOperationSmartReplace")},
+			(const void *[]){CFSTR("TextOperationReplace"), where, t, kCFBooleanFalse}, 4, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+		AXUIElementCopyParameterizedAttributeValue(page, operation, what, &did);
+		CFRelease(where);
+		CFRelease(what);
+	} else if (!e) e = kAXErrorAttributeUnsupported;
+	if (t) CFRelease(t);
+	if (marked) CFRelease(marked);
+	if (did) CFRelease(did);
+	if (does) CFRelease(does);
+	if (page) CFRelease(page);
+	return e;
+}
 
 long ax_length(AXUIElementRef field) {
 	CFTypeRef v = ask(field, kAXNumberOfCharactersAttribute);

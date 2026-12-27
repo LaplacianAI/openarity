@@ -108,7 +108,7 @@ func (w *Worker) open(ctx context.Context, v screen.View, it screen.Item) error 
 	}
 	got, err := w.act(ctx, v, until, func() error { return w.on.Open(ctx, w.app, it) })
 	switch {
-	case err != nil && asked:
+	case err != nil && asked && !isHeld(err):
 		w.did("Opened " + name + got.unseen())
 		return fmt.Errorf("%w (%w). %s", errUnknown, err, onlyOnce)
 	case err != nil:

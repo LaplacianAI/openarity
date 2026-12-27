@@ -16,7 +16,8 @@ typedef struct {
 	int parent;
 	int enabled, focused;
 	int on;         // a tick or a choice: 1 on, 0 off, -1 neither
-	int idle;       // a row of a web page that is only laid out as one
+	int web;        // it stands in a web page
+	int idle;       // a row of one that is only laid out as such
 	int code, mods; // of a command: the key with no sign of its own, and those held with it
 } ax_item;
 
@@ -47,6 +48,7 @@ int ax_put(AXUIElementRef field, const char *text);
 long ax_length(AXUIElementRef field); // as macOS counts, or -1
 int ax_mark(AXUIElementRef field, long from, long count);
 int ax_replace(AXUIElementRef field, const char *text);
+int ax_swap(AXUIElementRef field, const char *text);
 int ax_page_by(AXUIElementRef area, int up);
 
 char *ax_address(AXUIElementRef page);
