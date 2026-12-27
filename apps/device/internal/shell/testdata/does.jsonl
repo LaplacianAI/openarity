@@ -9,3 +9,6 @@
 {"do":"allow"}
 {"do":"may","yes":true}
 {"do":"app","text":"Slack","yes":true}
+{"do":"hear","yes":true}
+{"do":"hear"}
+{"do":"mic"}

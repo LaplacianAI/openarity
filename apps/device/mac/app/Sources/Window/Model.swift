@@ -51,6 +51,13 @@ public final class Model {
 		wanted += 1
 	}
 
+	/// Mutes it, or has it hear them.
+	public func mutes() {
+		guard let voice = core.shows.voice else { return }
+		guard core.shows.linked != nil else { return core.begun ? opensStart() : () }
+		core.does(Does(.hear, yes: !voice.on))
+	}
+
 	public func stopTyping() {
 		typing = false
 		draft = ""

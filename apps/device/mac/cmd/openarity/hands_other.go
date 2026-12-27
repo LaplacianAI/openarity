@@ -7,9 +7,11 @@ import (
 	"errors"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/act"
+	"github.com/LaplacianAI/openarity/apps/device/internal/speech"
 )
 
 func (mac) Hands() (on act.Computer, done func()) { return nil, func() {} }
+func (mac) Microphone() speech.Microphone         { return nil }
 func (mac) Allowed() bool                         { return false }
 func (mac) Allow(context.Context) error           { return errors.New("this is for a Mac") }
 

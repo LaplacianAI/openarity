@@ -8,11 +8,19 @@
   "browser": true,
   "page": "https://openarity.example.com/ui/link",
   "why": "it said no",
+  "voice": {
+    "on": true,
+    "comes": true,
+    "talks": true,
+    "words": "Reply to"
+  },
   "coming": {
+    "many": 2,
     "got": 412,
-    "of": 812,
+    "of": 1076,
     "waits": true,
-    "why": "no room"
+    "why": "no room",
+    "without": "You can type."
   },
   "lost": true,
   "allowed": true,

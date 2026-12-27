@@ -16,7 +16,10 @@ type Shows struct {
 	Page    string  `json:"page,omitempty"`
 	Why     string  `json:"why,omitempty"`
 
-	// Coming is the small model on its way to this computer; none once it is there.
+	// Voice is how it stands with what they say aloud; none where nothing hears them here.
+	Voice *Voice `json:"voice,omitempty"`
+
+	// Coming is the small models on their way to this computer; none once they are there.
 	Coming *Coming `json:"coming,omitempty"`
 
 	Lost    bool `json:"lost,omitempty"` // the team's server is not there for now
@@ -32,13 +35,25 @@ type Shows struct {
 	Apps []App  `json:"apps"` // those they were asked about, by name
 }
 
-// Coming is how much of the small model is here, in megabytes. Waits is that the network
-// is away for now, and Why that it does not come.
+// Coming is how many small models are on their way to this computer, and how much of them
+// is here, in megabytes. Waits is that the network is away for now. With Why nothing is:
+// one did not come, and Without is how it goes on.
 type Coming struct {
-	Got   int64  `json:"got"`
-	Of    int64  `json:"of"`
-	Waits bool   `json:"waits,omitempty"`
-	Why   string `json:"why,omitempty"`
+	Many    int    `json:"many"`
+	Got     int64  `json:"got"`
+	Of      int64  `json:"of"`
+	Waits   bool   `json:"waits,omitempty"`
+	Why     string `json:"why,omitempty"`
+	Without string `json:"without,omitempty"`
+}
+
+// Voice is whether it hears them, and else it is muted, whether they talk at the moment,
+// and what was heard of that so far. Comes is that what it hears with is on its way still.
+type Voice struct {
+	On    bool   `json:"on"`
+	Comes bool   `json:"comes,omitempty"`
+	Talks bool   `json:"talks,omitempty"`
+	Words string `json:"words,omitempty"`
 }
 
 // Linked is a team, and who is known there.
@@ -143,6 +158,8 @@ const (
 	DoAllow  = "allow"  // they are shown where the system lets this app work others
 	DoMay    = "may"    // agents may use this computer, or not
 	DoApp    = "app"    // agents may use the app Text, or not
+	DoHear   = "hear"   // it hears them, or is muted
+	DoMic    = "mic"    // they are shown where the system lets this app hear them
 )
 
 // asks is a question as it is shown.
