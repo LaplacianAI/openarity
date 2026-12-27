@@ -184,17 +184,18 @@ import Testing
 		let b = try Beneath(#"echo '{"linked":{"server":"s","team":"t"},"allowed":true,"may":true,"talk":[],"apps":[],"ask":{"id":7,"title":"Send it?","yes":"Send","no":"No"}}'; cat > told"#)
 		b.core.start()
 		await b.until("it asks") { b.core.shows.ask != nil }
-		let m = Model(core: b.core)
+		let m = Model(core: b.core), since = ContinuousClock.now
 		m.shows(7)
 		try await Task.sleep(for: .milliseconds(120))
 		m.type()
 		m.draft = "yes"
 		m.began()
-		try await Task.sleep(for: .milliseconds(500)) // which they take to type it
+		let read = Int((ContinuousClock.now - since) / .milliseconds(1))
+		try await Task.sleep(for: .milliseconds(100)) // which they take to type it
 		m.says()
 		await b.until("it is told") { !b.file("told").isEmpty }
 		let told = try JSONSerialization.jsonObject(with: Data(b.file("told").utf8)) as? [String: Any]
-		#expect(told?["ask"] as? Int == 7 && (120 ..< 500).contains(told?["ms"] as? Int ?? 0))
+		#expect(told?["ask"] as? Int == 7 && (120 ... read).contains(told?["ms"] as? Int ?? 0))
 		b.core.stop()
 	}
 
