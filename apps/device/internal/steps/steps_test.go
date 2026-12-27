@@ -220,3 +220,17 @@ func TestOnlySomeKeysJustMoveAbout(t *testing.T) {
 		}
 	}
 }
+
+// Text that is typed with real keys presses none that does something: a line break
+// would send a message in a chat, and run a command in a terminal.
+func TestLettersPressNothing(t *testing.T) {
+	t.Parallel()
+	for s, want := range map[string]string{
+		"Friday works.\nSam": "Friday works. Sam", "one\r\ntwo\rthree": "one two three", "name\tplace": "name place",
+		"rm\u2028x\u2029y\u0085z": "rm x y z", "a\x1b[2Jb\x00c\x7f": "a[2Jbc", "சரி 👍🏽 “hi”": "சரி 👍🏽 “hi”", "": "",
+	} {
+		if got := Letters(s); got != want {
+			t.Errorf("%q is typed as %q, want %q", s, got, want)
+		}
+	}
+}

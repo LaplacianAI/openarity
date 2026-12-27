@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -15,7 +16,6 @@ import (
 	"github.com/LaplacianAI/openarity/apps/device/internal/act"
 	"github.com/LaplacianAI/openarity/apps/device/internal/screen"
 	"github.com/LaplacianAI/openarity/apps/device/internal/steps"
-	"github.com/LaplacianAI/openarity/apps/device/internal/words"
 )
 
 // Program is an app: what its window shows, and what comes of working it. One
@@ -174,10 +174,22 @@ func (c *Computer) Press(ctx context.Context, app act.App, it screen.Item) error
 	})
 }
 
-// PressHolding compares what the boxes hold this moment, as real hands do.
+// PressHolding looks at the boxes and the button once more, as real hands do.
 func (c *Computer) PressHolding(ctx context.Context, app act.App, it screen.Item, boxes []screen.Item) error {
 	if err := c.holding(ctx, app, boxes); err != nil {
 		return err
+	}
+	v, err := c.Read(ctx, app)
+	if it.Kind == screen.Command {
+		var m screen.Menus
+		m, err = c.Menus(ctx, app)
+		v = screen.View(m)
+	}
+	if err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(v, func(t screen.Item) bool { return t.Kind == it.Kind && t.Label() == it.Label() && t.Enabled }) {
+		return act.ErrChanged
 	}
 	return c.Press(ctx, app, it)
 }
@@ -189,7 +201,7 @@ func (c *Computer) holding(ctx context.Context, app act.App, boxes []screen.Item
 	}
 	for _, box := range boxes {
 		at := v.Place(box)
-		if at < 0 || !words.Same(v[at].Lines, box.Lines) || !words.Same(v[at].Value, box.Value) || v[at].State != box.State {
+		if at < 0 || !act.AsRead(box, v[at]) {
 			return act.ErrChanged
 		}
 	}

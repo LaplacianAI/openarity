@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -30,14 +29,8 @@ func (w *Worker) launch(ctx context.Context, name string) error {
 	if err := w.on.Launch(ctx, name); err != nil {
 		return err
 	}
-	// An app may go by the end of its full name: Code is Visual Studio Code. But
-	// Mail is not Mailspring.
-	full := words.Of(name)
-	is := func(a App) bool {
-		short := words.Of(a.Name)
-		return len(short) > 0 && len(short) <= len(full) && slices.Equal(short, full[len(full)-len(short):])
-	}
-	if err := w.goTo(ctx, is, name); err != nil {
+	// An app may go by the end of its full name.
+	if err := w.goTo(ctx, func(a App) bool { return words.Ends(name, a.Name) }, name); err != nil {
 		return err
 	}
 	w.did("Opened " + name)

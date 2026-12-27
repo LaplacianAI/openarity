@@ -10,6 +10,7 @@ import (
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/screen"
 	"github.com/LaplacianAI/openarity/apps/device/internal/steps"
+	"github.com/LaplacianAI/openarity/apps/device/internal/words"
 )
 
 // AppKind is what the rules need to know of an app, as its system does.
@@ -75,6 +76,12 @@ type Computer interface {
 	// Browse opens an address, in app when that is a browser, else in the
 	// browser the person uses.
 	Browse(ctx context.Context, address string, app App) error
+}
+
+// AsRead is whether a box is as it was read: its text, spaces aside, and whether it
+// is ticked. All hands go by it (Computer.PressHolding).
+func AsRead(was, now screen.Item) bool {
+	return words.Same(was.Lines, now.Lines) && words.Same(was.Value, now.Value) && was.State == now.State
 }
 
 // Page is a web page, as its browser tells of it.
