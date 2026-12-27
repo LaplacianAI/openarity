@@ -133,8 +133,10 @@ func unlikeAWord(r rune) bool {
 // one kept tells everyone in the chat.
 var (
 	digitRun = regexp.MustCompile(`(?:\+[^\p{L}\d\p{Sc}]{0,3})?\d(?:(?:,|[^\p{L}\d,;#\p{Sc}]+)?\d)*`)
-	// increment is the pluses of a name such as "C++", which start no number.
-	increment = regexp.MustCompile(`(\p{L})\+{2,}([^\d+]|$)`)
+	// increment is the pluses of "C++" and "G++", which start no number.
+	increment = regexp.MustCompile(`(?i)\b([cg])\+{2,}([^\d+]|$)`)
+	// id is a UUID, which says nothing of what it is joined to.
+	id = regexp.MustCompile(`(?i)(^|[^0-9a-z])[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b`)
 	// spaced is hours with a dot set apart, which plain writes as one word.
 	spaced = regexp.MustCompile(`\b(` + dotted + `) - (` + dotted + `)\b`)
 
@@ -150,8 +152,6 @@ var (
 		// An IP address no phone number is written as: a network, one with its
 		// port, or a private one. Any other can be the end of "+41 79.123.45.67".
 		regexp.MustCompile(`^[^\d+]*(?:` + octet + `(?:\.` + octet + `){3}(?:/\d{1,2}|:\d{1,5})|192\.168\.` + octet + `\.` + octet + `)\D*$`),
-		// An id.
-		regexp.MustCompile(`(?i)^(?:.*[^0-9a-z])?[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\D*$`),
 	}
 
 	// amount is in groups of three, or of two and a last three as lakhs are, or
@@ -196,9 +196,7 @@ func holdsPhone(text string) bool {
 		if digitsIn(run) < 10 && (plus < 0 || digitsIn(run[plus:]) < 8) {
 			continue
 		}
-		// After a plus, only so many thousand more, as "+12,000,000" is.
-		number := strings.TrimPrefix(run, "+")
-		if !notPhone(text[:at[0]], number, text[at[1]:]) || number != run && !strings.HasSuffix(number, "000") {
+		if !notPhone(text[:at[0]], run, text[at[1]:]) {
 			return true
 		}
 	}
@@ -206,15 +204,18 @@ func holdsPhone(text string) bool {
 }
 
 // notPhone is whether a run of digits is, as a whole, a count, an amount beside
-// its currency, or a ticket's or an invoice's number.
+// its currency, or a ticket's or an invoice's number. After a plus it is only so
+// many thousand more, as "+12,000,000" is.
 func notPhone(before, run, after string) bool {
-	return count.MatchString(run) ||
-		amount.MatchString(run) && (moneyBefore.MatchString(before) || moneyAfter.MatchString(after)) ||
-		whole.MatchString(run) && numbers.MatchString(before)
+	number, more := strings.CutPrefix(run, "+")
+	if count.MatchString(number) || amount.MatchString(number) && (moneyBefore.MatchString(before) || moneyAfter.MatchString(after)) {
+		return !more || strings.HasSuffix(number, "000")
+	}
+	return !more && whole.MatchString(number) && numbers.MatchString(before)
 }
 
 // plain is a text's words, with one way to write a digit and a dash, and
-// without what shows as nothing.
+// without what shows as nothing or is an id.
 func plain(text string) []string {
 	text = strings.Map(func(r rune) rune {
 		switch {
@@ -227,7 +228,8 @@ func plain(text string) []string {
 		}
 		return r
 	}, norm.NFKC.String(text))
-	return strings.Fields(spaced.ReplaceAllString(strings.Join(strings.Fields(text), " "), "$1-$2"))
+	text = spaced.ReplaceAllString(strings.Join(strings.Fields(text), " "), "$1-$2")
+	return strings.Fields(id.ReplaceAllString(text, "$1"))
 }
 
 // digitOf is a digit of another script as ours: each script has its ten in a

@@ -36,6 +36,13 @@ export type Permissions = {
  */
 export const CHANNEL_READ = "channel:read";
 
+/** Reading every conversation in a team, and so who is in its chats and what is said of them. */
+export const READ_ALL = "session:read_all";
+
+/** Reading, and changing by hand, what a team's agents remember. */
+export const MEMORY_READ = "memory:read";
+export const MEMORY_WRITE = "memory:write";
+
 /** Connecting a channel, turning the app on, and changing either and its bots. */
 export const CHANNEL_WRITE = "channel:write";
 

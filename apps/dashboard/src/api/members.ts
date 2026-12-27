@@ -1,6 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 
 import { listMembers } from "@/api";
+import { READ_ALL, usePermissions } from "@/api/permissions";
+import { useWhoami } from "@/api/session";
 import type { Member } from "@/api/types";
 
 /**
@@ -34,4 +36,15 @@ function knownOf(on: boolean, read: { data?: { items: Member[] }; isError: boole
   if (read.data) return { known: "read", items: read.data.items };
   if (read.isError) return { known: "unread" };
   return { known: "reading" };
+}
+
+/**
+ * The reader's own id when they may not let an account in as themselves, which
+ * takes reading every conversation: what agents know of it is then theirs.
+ * Null when they may, or while either is not known: the brain refuses it then.
+ */
+export function useBarredSelf(teamId: string | null): string | null {
+  const perms = usePermissions(teamId);
+  const me = useWhoami();
+  return perms.isPending || perms.can(READ_ALL) ? null : me.id;
 }

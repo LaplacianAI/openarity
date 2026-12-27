@@ -268,6 +268,12 @@ func TestNoWayToReachSomeonePasses(t *testing.T) {
 		"looks after 1,234,567,890 rows": true, "rooms 101, 102, 103 and 104": true, "back \u0968\u0966\u0968\u096c-\u0967\u0968-\u0968\u096a": true,
 		"approves up to 10\u202f000\u202f000\u202f000\u00a0€": true, "invoice 2026-000123": false, "invoice 2026000123": true,
 		"owns order 4521": true, "approves up to € 1,234.56": true, "approves 50.000-100.000 €": true, "approves € 50 000 \u2013 100 000": true,
+		// Nor does an id it is joined to, a "++" that is no language's, or what is numbered.
+		"+41791234567;id=123e4567-e89b-12d3-a456-426614174000": false, "0612345678=123e4567-e89b-12d3-a456-426614174000": false,
+		"123e4567-e89b-12d3-a456-426614174000/0612345678": false, "call 06 12 123e4567-e89b-12d3-a456-426614174000 34 56 78": false,
+		"runs id=123e4567-e89b-12d3-a456-426614174000": true, "runs 123e4567-e89b-12d3-a456-426614174000,223e4567-e89b-12d3-a456-426614174000": true,
+		"mobile++ 41 79 12 34": false, "tel++ 31612345": false, "knows G++ (2015-2019)": true,
+		"ticket +41791234000": false, "invoice number +41791234000": false,
 		"ticket 4521 2026-12-24": true, "away 12/24/2026 10:30": true, "works 9 - 17, Mon - Fri": true, "approves up to 500000000 €": true,
 	} {
 		err := ScreenAbout(text, 500, text == "")

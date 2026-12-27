@@ -214,7 +214,7 @@ func (q *Queries) ListUserIssuers(ctx context.Context) ([]string, error) {
 }
 
 const listUsers = `-- name: ListUsers :many
-SELECT id, issuer, subject, email
+SELECT id, issuer, subject, email, name
 FROM users
 WHERE (NOT $1::bool OR subject = $2::text)
   AND (NOT $3::bool
@@ -237,6 +237,7 @@ type ListUsersRow struct {
 	Issuer  string
 	Subject string
 	Email   *string
+	Name    *string
 }
 
 func (q *Queries) ListUsers(ctx context.Context, arg ListUsersParams) ([]ListUsersRow, error) {
@@ -260,6 +261,7 @@ func (q *Queries) ListUsers(ctx context.Context, arg ListUsersParams) ([]ListUse
 			&i.Issuer,
 			&i.Subject,
 			&i.Email,
+			&i.Name,
 		); err != nil {
 			return nil, err
 		}

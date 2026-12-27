@@ -137,9 +137,13 @@ func TestListReturnsAPageOfUsers(t *testing.T) {
 
 	email := "alice@example.com"
 	alice := row("alice", &email)
+	alice.Name = new("Alice")
 	s := &fakeStore{users: []db.ListUsersRow{alice, row("bob", nil)}}
 
 	rec := call(t, s, caller(), http.MethodGet, "/users")
+	if body := rec.Body.String(); strings.Count(body, `"name"`) != 1 || !strings.Contains(body, `"name":"Alice"`) {
+		t.Errorf("names in %s, want Alice's and none for bob", body)
+	}
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body)

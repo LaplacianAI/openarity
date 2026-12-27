@@ -13,6 +13,80 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const knownOfTeamPeople = `-- name: KnownOfTeamPeople :many
+WITH entries AS (
+    SELECT cs.user_id AS id, p.id AS person_id, p.is_bot
+    FROM channel_senders cs
+    JOIN channels ch ON ch.id = cs.channel_id
+    JOIN chats c ON c.channel_id = cs.channel_id
+    JOIN chat_people p ON p.chat_id = c.id AND p.sender_ref = cs.sender_ref
+    WHERE ch.team_id = $2::uuid AND cs.user_id = ANY($3::uuid[])
+    UNION ALL
+    SELECT f.id, p.id, p.is_bot
+    FROM chat_people f
+    JOIN chats k ON k.id = f.chat_id
+    JOIN chats c ON c.channel_id = k.channel_id
+    JOIN chat_people p ON p.chat_id = c.id AND p.sender_ref = f.sender_ref
+    WHERE k.team_id = $2::uuid AND f.id = ANY($4::uuid[])
+)
+SELECT e.id, min(e.person_id::text)::uuid AS person_id, bool_or(e.is_bot)::bool AS is_bot, count(m.id) AS total,
+       coalesce((array_agg(m.text ORDER BY m.created_at DESC, m.id DESC) FILTER (WHERE m.id IS NOT NULL))[1], '')::text AS latest
+FROM entries e
+LEFT JOIN memories m ON m.person_id = e.person_id AND m.scope = 'about' AND m.status = 'active'
+     AND (m.valid_until IS NULL OR m.valid_until >= $1::date)
+GROUP BY e.id
+`
+
+type KnownOfTeamPeopleParams struct {
+	Today  pgtype.Date
+	TeamID uuid.UUID
+	Users  []uuid.UUID
+	People []uuid.UUID
+}
+
+type KnownOfTeamPeopleRow struct {
+	ID       uuid.UUID
+	PersonID uuid.UUID
+	IsBot    bool
+	Total    int64
+	Latest   string
+}
+
+// What agents know of some of the team's people, members by their user and
+// others by their entry in a chat: an entry of theirs, whether they are a bot,
+// how many lines hold today and the newest of them. Nothing for a member in
+// no chat.
+func (q *Queries) KnownOfTeamPeople(ctx context.Context, arg KnownOfTeamPeopleParams) ([]KnownOfTeamPeopleRow, error) {
+	rows, err := q.db.Query(ctx, knownOfTeamPeople,
+		arg.Today,
+		arg.TeamID,
+		arg.Users,
+		arg.People,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []KnownOfTeamPeopleRow
+	for rows.Next() {
+		var i KnownOfTeamPeopleRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.PersonID,
+			&i.IsBot,
+			&i.Total,
+			&i.Latest,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPeopleAccounts = `-- name: ListPeopleAccounts :many
 SELECT cs.user_id, cs.channel_id, c.name AS channel_name, c.provider, cs.sender_ref
 FROM channel_senders cs
@@ -64,12 +138,38 @@ func (q *Queries) ListPeopleAccounts(ctx context.Context, arg ListPeopleAccounts
 }
 
 const listTeamPeople = `-- name: ListTeamPeople :many
-WITH page AS (
-    SELECT p.id, p.shown_name, p.email, p.role, p.channel_user, p.sort_name
+WITH entries AS (
+    -- An account goes by one name in most of its chats, so it is read once here
+    -- and what costs more, whether it is a name, asked of few.
+    SELECT min(p.id::text) AS id, c.channel_id, p.sender_ref, p.name, max(p.wrote_at) AS wrote_at
+    FROM channels ch
+    JOIN chats c ON c.channel_id = ch.id
+    JOIN chat_people p ON p.chat_id = c.id AND p.left_at IS NULL
+    WHERE $3::bool AND $4::bool IS NULL
+      AND ch.team_id = $1
+      AND ($2::uuid IS NULL OR ch.id = $2::uuid)
+      AND (NOT $5::bool OR p.is_bot)
+      AND NOT EXISTS (SELECT 1 FROM bots b WHERE b.channel_id = c.channel_id
+                                             AND lower(b.bot_ref) IN (lower(p.sender_ref), lower(p.mention_ref)))
+    GROUP BY c.channel_id, p.sender_ref, p.name
+), accounts AS (
+    -- By the name they go by where they wrote last, of those they have one in.
+    SELECT min(n.id)::uuid AS id, n.channel_id, max(n.wrote_at) AS wrote_at,
+           (array_agg(n.name ORDER BY (n.name <> '') DESC, n.wrote_at DESC NULLS LAST, n.id))[1] AS name
     FROM (
-        SELECT n.id, n.email, n.role, n.shown_name, n.channel_user, n.lower_name, n.lower_email, lower(n.shown_name) AS sort_name
+        SELECT e.id, e.channel_id, e.sender_ref, e.wrote_at, chat_name(e.name, e.sender_ref, NULL, NULL, NULL) AS name
+        FROM entries e
+        WHERE NOT EXISTS (SELECT 1 FROM channel_senders cs
+                          JOIN team_members tm ON tm.team_id = $1 AND tm.user_id = cs.user_id
+                          WHERE cs.channel_id = e.channel_id AND cs.sender_ref = e.sender_ref)
+    ) n
+    GROUP BY n.channel_id, n.sender_ref
+), page AS (
+    SELECT p.id, p.user_id, p.channel_id, p.wrote_at, p.shown_name, p.channel_user, p.lower_name, p.lower_email, p.sort_name
+    FROM (
+        SELECT n.id, n.user_id, n.channel_id, n.wrote_at, n.shown_name, n.channel_user, n.lower_name, n.lower_email, lower(n.shown_name) AS sort_name
         FROM (
-            SELECT u.id, u.email, tm.role,
+            SELECT u.id, u.id AS user_id, NULL::uuid AS channel_id, NULL::timestamptz AS wrote_at,
                    COALESCE(NULLIF(u.name, ''), NULLIF(u.email, ''), '') AS shown_name,
                    (u.issuer = 'openarity:channel') AS channel_user,
                    lower(COALESCE(u.name, '')) AS lower_name,
@@ -77,28 +177,42 @@ WITH page AS (
             FROM team_members tm
             JOIN users u ON u.id = tm.user_id
             WHERE tm.team_id = $1
+              AND (NOT $5::bool OR u.id IN (
+                   SELECT cs.user_id FROM channel_senders cs
+                   JOIN channels ch ON ch.id = cs.channel_id AND ch.team_id = $1
+                   JOIN chats c ON c.channel_id = cs.channel_id
+                   JOIN chat_people p ON p.chat_id = c.id AND p.sender_ref = cs.sender_ref
+                   WHERE p.is_bot))
+            UNION ALL
+            SELECT a.id, NULL, a.channel_id, a.wrote_at, a.name, false, lower(a.name), ''
+            FROM accounts a
+            WHERE a.name <> ''
         ) n
     ) p
-    WHERE (strpos(p.lower_name, lower($3::text)) > 0
-           OR strpos(p.lower_email, lower($3::text)) > 0)
+    WHERE (strpos(p.lower_name, lower($6::text)) > 0
+           OR strpos(p.lower_email, lower($6::text)) > 0)
       AND ($4::bool IS NULL OR p.channel_user = $4::bool)
-      AND ($2::uuid IS NULL OR EXISTS (
+      AND ($2::uuid IS NULL OR p.user_id IS NULL OR EXISTS (
            SELECT 1 FROM channel_senders cs
            JOIN channels c ON c.id = cs.channel_id AND c.team_id = $1
-           WHERE cs.user_id = p.id AND cs.channel_id = $2::uuid))
-      AND (NOT $5::bool
-           OR (p.sort_name, p.id) > ($6::text, $7::uuid))
+           WHERE cs.user_id = p.user_id AND cs.channel_id = $2::uuid))
+      AND (NOT $7::bool
+           OR (p.sort_name, p.id) > ($8::text, $9::uuid))
     ORDER BY p.sort_name, p.id
-    LIMIT $8
+    LIMIT $10
 )
-SELECT page.id, page.shown_name::text AS name, page.email, page.role,
+SELECT page.id::uuid AS id, u.id AS user_id, page.shown_name::text AS name, u.email, u.subject, tm.role,
        page.channel_user::bool AS channel_user, page.sort_name::text AS sort_name,
-       last.received_at AS last_spoke_at
+       last.received_at AS last_spoke_at, coalesce(page.wrote_at, 'epoch')::timestamptz AS wrote_at,
+       ch.id AS channel_id, ch.name AS channel_name, ch.provider
 FROM page
+LEFT JOIN users u ON u.id = page.user_id
+LEFT JOIN team_members tm ON tm.team_id = $1 AND tm.user_id = page.user_id
+LEFT JOIN channels ch ON ch.id = page.channel_id
 LEFT JOIN messages last ON last.id = (
     SELECT m.id FROM messages m
     JOIN channels c ON c.id = m.channel_id
-    WHERE m.user_id = page.id AND NOT m.answer AND c.team_id = $1
+    WHERE m.user_id = page.user_id AND NOT m.answer AND c.team_id = $1
       AND ($2::uuid IS NULL OR m.channel_id = $2::uuid)
     ORDER BY m.received_at DESC, m.id DESC
     LIMIT 1)
@@ -108,8 +222,10 @@ ORDER BY page.sort_name, page.id
 type ListTeamPeopleParams struct {
 	TeamID       uuid.UUID
 	ChannelID    *uuid.UUID
-	Q            string
+	Chats        bool
 	ChannelUsers pgtype.Bool
+	Bots         bool
+	Q            string
 	UseCursor    bool
 	AfterName    string
 	AfterID      uuid.UUID
@@ -118,12 +234,18 @@ type ListTeamPeopleParams struct {
 
 type ListTeamPeopleRow struct {
 	ID          uuid.UUID
+	UserID      *uuid.UUID
 	Name        string
 	Email       *string
-	Role        string
+	Subject     *string
+	Role        *string
 	ChannelUser bool
 	SortName    string
 	LastSpokeAt *time.Time
+	WroteAt     time.Time
+	ChannelID   *uuid.UUID
+	ChannelName *string
+	Provider    *string
 }
 
 // ListTeamPeople is a team's people: its members, each with their role,
@@ -140,8 +262,19 @@ type ListTeamPeopleRow struct {
 // anywhere in either, in any case. channel_users, when given, keeps only the
 // people a channel let in (true) or only those who sign in (false).
 //
-// The page is cut first and only its rows look up when they last spoke, so a
-// page costs one sort of the team's members and at most page_size lookups.
+// chats adds whoever else is in the team's chats: an account not let in, or let
+// in as someone who has left the team, once
+// however many chats of its channel it is in, with user_id null, its id the
+// first of its entries there, and wrote_at when it last wrote, to the hour
+// (the epoch for never, and for every member). Only one with a name, still in a chat, and never the channel's own
+// bots; and none when channel_users is given, as nobody let them in. bots
+// keeps other companies' bots alone, let in or not.
+//
+// The page is cut first and only its rows look up when they last spoke. Without
+// chats a page costs one sort of the team's people and at most page_size
+// lookups. With it, every page also reads everyone in the team's chats and
+// works out what each account goes by, once: they are sorted by a name that no
+// column keeps.
 // Their newest message, found down messages_user_spoke_idx, which holds only
 // messages that are no answer: the first of theirs on the channel, or on one
 // of the team's.
@@ -149,8 +282,10 @@ func (q *Queries) ListTeamPeople(ctx context.Context, arg ListTeamPeopleParams) 
 	rows, err := q.db.Query(ctx, listTeamPeople,
 		arg.TeamID,
 		arg.ChannelID,
-		arg.Q,
+		arg.Chats,
 		arg.ChannelUsers,
+		arg.Bots,
+		arg.Q,
 		arg.UseCursor,
 		arg.AfterName,
 		arg.AfterID,
@@ -165,12 +300,18 @@ func (q *Queries) ListTeamPeople(ctx context.Context, arg ListTeamPeopleParams) 
 		var i ListTeamPeopleRow
 		if err := rows.Scan(
 			&i.ID,
+			&i.UserID,
 			&i.Name,
 			&i.Email,
+			&i.Subject,
 			&i.Role,
 			&i.ChannelUser,
 			&i.SortName,
 			&i.LastSpokeAt,
+			&i.WroteAt,
+			&i.ChannelID,
+			&i.ChannelName,
+			&i.Provider,
 		); err != nil {
 			return nil, err
 		}
