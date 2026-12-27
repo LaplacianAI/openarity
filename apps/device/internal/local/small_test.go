@@ -20,13 +20,14 @@ func TestASmallModelRunsOnceItIsHere(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &Small{Of: hub.File{Name: "m.gguf", Sum: "0123456789abcdef", Size: 3}, Folder: t.TempDir(), Engine: self, Guard: []string{self, "guard"}}
-	if err := os.WriteFile(filepath.Join(s.Folder, "0123456789ab-m.gguf"), []byte("abc"), 0o600); err != nil {
+	sum := "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" // of abc
+	s := &Small{Of: hub.File{Name: "m.gguf", Sum: sum, Size: 3}, Folder: t.TempDir(), Engine: self, Guard: []string{self, "guard"}}
+	if err := os.WriteFile(filepath.Join(s.Folder, "ba7816bf8f01-m.gguf"), []byte("abc"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	q := understand.Question{Text: "which?", Answers: understand.Facts{{Name: "a", Is: "one"}, {Name: "b", Is: "two"}}}
-	if _, err := s.Ask(t.Context(), nil, q); !errors.Is(err, errNotThere) {
-		t.Errorf("before it runs: %v", err)
+	if _, err := s.Ask(t.Context(), nil, q); !errors.Is(err, errNotThere) || s.There() {
+		t.Errorf("before it runs: %v, and it is there: %v", err, s.There())
 	}
 	ctx, end := context.WithCancel(t.Context())
 	defer end()
@@ -34,7 +35,7 @@ func TestASmallModelRunsOnceItIsHere(t *testing.T) {
 	go func() {
 		over <- s.Run(ctx, func(int64, error) { t.Error("told of what is there already") })
 	}()
-	for began := time.Now(); s.is.Load() == nil && time.Since(began) < 20*time.Second; {
+	for began := time.Now(); !s.There() && time.Since(began) < 20*time.Second; {
 		time.Sleep(5 * time.Millisecond)
 	}
 	if got, err := s.Ask(t.Context(), nil, q); err != nil || got["a"] != 0.9 {

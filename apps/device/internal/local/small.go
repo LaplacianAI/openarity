@@ -27,6 +27,9 @@ type Small struct {
 	is atomic.Pointer[Model]
 }
 
+// There is whether the model can be asked. It may be on its way for long.
+func (s *Small) There() bool { return s.is.Load() != nil }
+
 // serves is the command that runs a model. It has room for one question at a time, and for
 // far more than one has: more room takes more memory.
 func serves(engine, model string) []string {

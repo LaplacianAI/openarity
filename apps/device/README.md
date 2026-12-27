@@ -16,13 +16,17 @@ make app && open mac/build/Openarity.app
 It lives in a bubble on top of your apps and in the menu bar. The first time it
 asks for three things: your team's address, that macOS lets it use other apps
 (Accessibility), and what you want. ⌥ space opens a line to type that in, from any
-app. macOS asks for its leave again after each build, as nobody has signed it yet.
+app. Esc twice stops everything while an agent works. macOS asks for its leave again
+after each build, as nobody has signed it yet. What went wrong is written to
+`~/Library/Logs/Openarity/openarity.log`.
 
 Once it is linked, a small model comes in the background: 812 MB from Hugging Face,
 once, into `~/Library/Application Support/Openarity/models`. It runs on your Mac and
 decides two small things, so that you are asked less: whether your window goes along
-with what you say, and whether a button nobody knows does harm. Everything works
-without it.
+with what you say, and whether a button nobody knows does harm. It takes about 1 GB of
+memory, and does not come where less than 2 GB of the disk would stay free. Everything
+works without it. To be rid of it, quit Openarity and remove that folder; it comes
+again with the next start.
 
 The same without a window, in a terminal:
 

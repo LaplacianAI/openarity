@@ -228,8 +228,8 @@ func Guard(command []string, in io.Reader) int {
 	return 0
 }
 
-// lastWords is the end of what an engine printed, for why it stopped. The rest is
-// kept nowhere: some of them write down what they are asked.
+// lastWords is the end of what an engine printed. It says why the engine stopped, in the
+// app's log too. The rest is kept nowhere: some of them write down what they are asked.
 type lastWords struct {
 	mu sync.Mutex
 	b  []byte

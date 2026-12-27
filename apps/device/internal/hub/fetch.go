@@ -50,15 +50,16 @@ type ways struct {
 // told is given how many bytes are there, a few times a second, and why it waits as it
 // does.
 //
-// It has its name there only once its sum was right. So what has that name is the file,
-// and nobody is asked for anything.
+// It has its name there only once its sum was right, and that is looked at again each
+// time: a disk may lose some of it later. Where all of it is there nobody is asked for
+// anything.
 func Get(ctx context.Context, f File, folder string, told func(at int64, waits error)) (string, error) {
 	return ways{&http.Client{}, free}.get(ctx, f, folder, told)
 }
 
 func (w ways) get(ctx context.Context, f File, folder string, told func(int64, error)) (string, error) {
 	path := filepath.Join(folder, f.Sum[:12]+"-"+f.Name)
-	if is, err := os.Stat(path); err == nil && is.Size() == f.Size {
+	if f.is(path) {
 		return path, nil
 	}
 	if err := os.MkdirAll(folder, 0o700); err != nil {
@@ -89,6 +90,22 @@ func (w ways) get(ctx context.Context, f File, folder string, told func(int64, e
 		case <-time.After(wait):
 		}
 	}
+}
+
+// is is whether all of the file is at a place, and nothing else. That takes a second or
+// two for a big one.
+func (f File) is(path string) bool {
+	on, err := os.Open(path) //nolint:gosec // in the app's own folder
+	if err != nil {
+		return false
+	}
+	defer func() { _ = on.Close() }()
+	if is, err := on.Stat(); err != nil || is.Size() != f.Size {
+		return false
+	}
+	sum := sha256.New()
+	_, err = io.Copy(sum, on)
+	return err == nil && hex.EncodeToString(sum.Sum(nil)) == f.Sum
 }
 
 // awayError is that it could not be had just now, which passes by itself.
@@ -150,6 +167,8 @@ func (w ways) asks(ctx context.Context, f File, p *part) error {
 	no := fmt.Errorf("%s answers %s", req.URL.Host, resp.Status)
 	switch c := resp.StatusCode; {
 	case c == http.StatusPartialContent && strings.HasPrefix(resp.Header.Get("Content-Range"), from):
+	case c == http.StatusOK && resp.ContentLength >= 0 && resp.ContentLength != f.Size: // the page of somebody in between, say
+		return &awayError{fmt.Errorf("%s gives %d bytes, and not the file", req.URL.Host, resp.ContentLength)}
 	case c == http.StatusOK:
 		if err := p.anew(); err != nil {
 			return err

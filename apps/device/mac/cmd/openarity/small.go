@@ -25,7 +25,14 @@ func helped(o shell.Options, self string) shell.Options {
 	m := &local.Small{Of: local.Qev, Folder: filepath.Join(o.Folder, "models"), Engine: engine, Guard: []string{self, guards}}
 	o.Judge, o.Mind = &understand.Judge{Model: m}, understand.Window{Model: m}
 	o.Small = func(ctx context.Context, told func(at, of int64, waits error)) error {
-		err := m.Run(ctx, func(at int64, waits error) { told(at, m.Of.Size, waits) })
+		waited := false
+		err := m.Run(ctx, func(at int64, waits error) {
+			if waits != nil && !waited {
+				fmt.Fprintln(os.Stderr, "the small model waits:", waits)
+			}
+			waited = waits != nil
+			told(at, m.Of.Size, waits)
+		})
 		if err != nil && ctx.Err() == nil {
 			fmt.Fprintln(os.Stderr, "the small model does not come:", err)
 		}

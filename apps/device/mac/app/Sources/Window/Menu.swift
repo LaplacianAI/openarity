@@ -79,6 +79,7 @@ struct MenuState: View {
 		VStack(alignment: .leading, spacing: 1) {
 			Text(title).font(.system(size: 13, weight: .semibold))
 			if !small.isEmpty { Text(small).font(.small12).foregroundStyle(.secondary).lineLimit(2).fixedSize(horizontal: false, vertical: true) }
+			if let coming = now.coming { Text(coming.says).font(.small12).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.top, 3) }
 		}
 		.padding(.horizontal, 14)
 		.padding(.vertical, 5)

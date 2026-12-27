@@ -41,6 +41,12 @@ func TestTheSmallModelNeedsItsEngine(t *testing.T) {
 	if _, err := o.Judge.Risky(t.Context(), act.App{Name: "Mail"}, "Publish"); err == nil {
 		t.Error("a model that is not there yet knows what a button does")
 	}
+	if o.Mind.About(t.Context(), "what does she want from me", func(context.Context) (act.Sight, error) {
+		t.Error("a window is read for a model that is not there yet")
+		return act.Sight{}, nil
+	}) {
+		t.Error("a model that is not there yet knows what they mean")
+	}
 	if err := o.Small(t.Context(), func(int64, int64, error) { t.Error("some of it came") }); err == nil || errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "taken") {
 		t.Errorf("a folder that cannot be made is told as %v", err)
 	}

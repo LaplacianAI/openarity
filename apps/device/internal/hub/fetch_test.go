@@ -60,7 +60,7 @@ func (s *shelf) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 func answer(status int, body io.Reader) *http.Response {
-	return &http.Response{StatusCode: status, Status: fmt.Sprint(status, " ", http.StatusText(status)), Header: http.Header{}, Body: io.NopCloser(body)}
+	return &http.Response{StatusCode: status, Status: fmt.Sprint(status, " ", http.StatusText(status)), Header: http.Header{}, Body: io.NopCloser(body), ContentLength: -1}
 }
 
 // gives has it come from the byte asked for on, and break where most of it is left out.
@@ -71,6 +71,7 @@ func gives(b []byte, most int, breaks error) way {
 			body = io.MultiReader(body, broken{breaks})
 		}
 		resp := answer(http.StatusOK, body)
+		resp.ContentLength = int64(len(b))
 		if from > 0 {
 			resp = answer(http.StatusPartialContent, body)
 			resp.Header.Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", from, len(b)-1, len(b)))
@@ -183,6 +184,12 @@ func TestWhatPassesIsTriedAgain(t *testing.T) {
 			return left.Read(p[:20_000])
 		})), nil
 	}
+	hotel := func(*http.Request, int) (*http.Response, error) { // whose network wants a room number first
+		page := "<html>Welcome! Please sign in."
+		resp := answer(http.StatusOK, strings.NewReader(page))
+		resp.ContentLength = int64(len(page))
+		return resp, nil
+	}
 	another := func(r *http.Request, _ int) (*http.Response, error) {
 		resp, err := gives(holds, 9000, nil)(r, 9)
 		return resp, err
@@ -220,6 +227,10 @@ func TestWhatPassesIsTriedAgain(t *testing.T) {
 		"all of it each time": {
 			ways:  []way{gives(holds, 1000, gone), func(r *http.Request, _ int) (*http.Response, error) { return whole(r, 0) }},
 			asked: []string{"", "bytes=1000-"}, after: []time.Duration{0, time.Second},
+		},
+		"a page of somebody in between": {
+			ways:  []way{gives(holds, 1000, gone), hotel, hotel, whole},
+			asked: []string{"", "bytes=1000-", "bytes=1000-", "bytes=1000-"}, after: []time.Duration{0, time.Second, 2 * time.Second, 4 * time.Second},
 		},
 		"another part": {
 			ways:  []way{gives(holds, 1000, gone), another, whole},
@@ -333,15 +344,17 @@ func TestAnotherFileIsNeverThere(t *testing.T) {
 		}
 		is(t, path, folder, holds)
 	}
-	// What has the name, but not the size, is none of it.
-	folder = t.TempDir()
-	if err := os.WriteFile(filepath.Join(folder, file.Sum[:12]+"-"+file.Name), holds[:100], 0o600); err != nil {
-		t.Fatal(err)
+	// What has the name may be none of it: a disk loses some, or somebody wrote to it.
+	for _, was := range [][]byte{holds[:100], append(slices.Clone(holds[:len(holds)-1]), 0)} {
+		folder = t.TempDir()
+		if err := os.WriteFile(filepath.Join(folder, file.Sum[:12]+"-"+file.Name), was, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if path, err = (&shelf{ways: []way{whole}}).from().get(t.Context(), file, folder, nobody); err != nil {
+			t.Fatal(err)
+		}
+		is(t, path, folder, holds)
 	}
-	if path, err = (&shelf{ways: []way{whole}}).from().get(t.Context(), file, folder, nobody); err != nil {
-		t.Fatal(err)
-	}
-	is(t, path, folder, holds)
 }
 
 func TestADiskIsNotFilledUp(t *testing.T) {

@@ -51,6 +51,7 @@ if [ "$arch" = arm64 ]; then
 		codesign --force --sign - "$engine/$part"
 	done
 	cp "$from/LICENSE" "$app/Contents/Resources/llama.cpp LICENSE"
+	if [ "$(uname -m)" = arm64 ]; then "$engine/llama-server" --version >/dev/null 2>&1 || { echo "the engine does not start" >&2; exit 1; }; fi
 fi
 sed "s/VERSION/$version/" app/Info.plist > "$app/Contents/Info.plist"
 plutil -lint -s "$app/Contents/Info.plist"

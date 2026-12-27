@@ -6,6 +6,7 @@ package shell
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"maps"
 	"slices"
 	"strings"
@@ -113,10 +114,12 @@ func (s *Shell) change(f func()) {
 // their team's agents work here as they are asked to.
 func (s *Shell) Run(ctx context.Context) error {
 	ctx, quit := context.WithCancel(ctx)
+	var model sync.WaitGroup
+	defer model.Wait() // its engine ends with this app, and tidies up
 	defer quit()
 	go s.on.follow(ctx)
 	go s.watch(ctx)
-	small := sync.OnceFunc(func() { go s.helps(ctx) })
+	small := sync.OnceFunc(func() { model.Go(func() { s.helps(ctx) }) })
 	for ctx.Err() == nil { // nothing is shown before it is known whether it is linked
 		l, err := keys.Load()
 		if errors.Is(err, keys.ErrNone) {
@@ -134,12 +137,24 @@ func (s *Shell) Run(ctx context.Context) error {
 	return nil
 }
 
-// helps has the small model come, and run. Nobody waits for that: the rules decide alone
-// until then.
+// comesAgain is after how long the small model is asked for anew where it did not come:
+// there may be more room on the disk by then.
+const comesAgain = time.Hour
+
+// helps has the small model come, and run, until ctx ends. Nobody waits for that: the
+// rules decide alone until then.
 func (s *Shell) helps(ctx context.Context) {
-	if s.o.Small == nil {
-		return
+	for s.o.Small != nil && ctx.Err() == nil {
+		s.comes(ctx)
+		select {
+		case <-ctx.Done():
+		case <-time.After(comesAgain):
+		}
 	}
+}
+
+// comes shows how the small model comes, until it is gone again.
+func (s *Shell) comes(ctx context.Context) {
 	var now Coming
 	mb := func(bytes int64) int64 { return (bytes + 5e5) / 1e6 }
 	err := s.o.Small(ctx, func(at, of int64, waits error) {
@@ -151,6 +166,9 @@ func (s *Shell) helps(ctx context.Context) {
 			}
 		})
 	})
+	if at := (*fs.PathError)(nil); errors.As(err, &at) {
+		err = at.Err // where on the disk it was tells them nothing
+	}
 	if err != nil && ctx.Err() == nil {
 		s.change(func() { s.now.Coming = &Coming{Got: now.Got, Of: now.Of, Why: Clean(err.Error())} })
 	}

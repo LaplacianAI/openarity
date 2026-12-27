@@ -14,6 +14,7 @@ struct Question: View {
 				Text(ask.title).font(.title15).fixedSize(horizontal: false, vertical: true)
 			}
 			if let body = ask.body, !body.isEmpty { Along(parts: body).id(ask.id) } // each from its top
+			if let small = ask.small { Text(small).font(.small12).foregroundStyle(Look.glow).fixedSize(horizontal: false, vertical: true) }
 			HStack(spacing: 9) {
 				Button(ask.yes) { model.answers(ask, yes: true) }.buttonStyle(BubbleButton(yes: true))
 				Button(ask.no) { model.answers(ask, yes: false) }.buttonStyle(BubbleButton())
@@ -61,7 +62,7 @@ struct Along: View {
 
 /// Bounded is as high as what is in it, and no higher than most: then it scrolls, and says
 /// that there is more.
-private struct Bounded<Content: View>: View {
+struct Bounded<Content: View>: View {
 	let most: CGFloat
 	@ViewBuilder let content: Content
 	@State private var height: CGFloat = 0

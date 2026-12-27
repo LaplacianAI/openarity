@@ -29,7 +29,7 @@ public struct Start: View {
 			if let coming = now.coming {
 				VStack(alignment: .leading, spacing: 9) {
 					Text(coming.says).foregroundStyle(Look.dim).fixedSize(horizontal: false, vertical: true)
-					if coming.why == nil { ProgressView(value: Double(coming.got), total: Double(max(coming.of, coming.got, 1))).progressViewStyle(Bar()) }
+					if coming.why == nil { ProgressView(value: Double(coming.got), total: Double(max(coming.of, coming.got, 1))).progressViewStyle(Bar()).accessibilityLabel("The small model") }
 				}
 			}
 		}
@@ -107,7 +107,7 @@ public struct Start: View {
 extension Coming {
 	/// Nobody has to wait for it, and nothing breaks where it does not come.
 	var says: String {
-		if let why { return "The small model did not come: \(why). Everything works without it, but you are asked a little more often." }
+		if let why { return "The small model did not come: \(why). It is tried again in an hour. Everything works without it, but you are asked a little more often." }
 		return "A small model is on its way: \(got) of \(of) MB. " + (waits == true ? "It goes on by itself once the network is back." : "You can type meanwhile.")
 	}
 }

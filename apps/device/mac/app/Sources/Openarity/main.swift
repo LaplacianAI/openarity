@@ -25,7 +25,8 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 		core.start()
 		bubble.show()
 		Task { // what is still to be done once is shown first
-			while !core.begun { try? await Task.sleep(for: .milliseconds(50)) }
+			while !core.begun, !core.broken { try? await Task.sleep(for: .milliseconds(50)) }
+			guard core.begun else { return }
 			if core.shows.linked == nil || !core.shows.allowed { start() }
 		}
 	}
