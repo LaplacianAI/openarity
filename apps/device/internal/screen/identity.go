@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/words"
 )
@@ -24,6 +25,8 @@ type known struct {
 	// field is which it is of the fields of its view that are called the same:
 	// the second Email. 0 for what takes no text.
 	field uint64
+	// alone is whether nothing else there was called the same.
+	alone bool
 }
 
 // id is what stays the same as long as the item does.
@@ -38,6 +41,10 @@ type id struct {
 	// row says or, where a program calls nothing a row, the names around it.
 	entry uint64
 }
+
+// Alone is whether an item was the only one of its name in its view, and in no
+// row. What is called so in a later one is likely the same, though not surely.
+func (t Item) Alone() bool { return t.known.alone }
 
 // Typed is what a field of an earlier view was given to hold since, in place of
 // what it held there.
@@ -97,21 +104,27 @@ type soft struct {
 	more  bool // more may be written at its end
 }
 
-// held is a field holding a text. Of a document the dashes and bullets between
-// its words do not count: a program puts its own in what is typed.
+// held is a field holding a text. Of a document only what has a letter or a
+// digit counts, and no quotes: a program puts its own dashes, bullets and quotes
+// in what is typed, and makes a **word** bold.
 func held(field Item, text string) soft {
 	s := soft{field: field.known.field, more: field.Kind == Document, holds: words.Fold(text)}
 	if s.more {
-		s.holds = strings.Join(slices.DeleteFunc(strings.Fields(s.holds), func(w string) bool {
+		s.holds = strings.Join(slices.DeleteFunc(strings.Fields(undressed.Replace(s.holds)), func(w string) bool {
 			return !strings.ContainsFunc(w, func(r rune) bool { return unicode.In(r, unicode.L, unicode.N) })
 		}), " ")
 	}
 	return s
 }
 
-// ended is where a text may go on after its last word: "Room 1" does not become
-// "Room 12", nor "10" become "10.50".
-var ended = regexp.MustCompile(`^\pP*(?: |$)`)
+// undressed is a text without its quotes, folded or of another language, and
+// without the signs that make a word bold, italic or code.
+var undressed = strings.NewReplacer(`"`, "", "„", "", "«", "", "»", "", "‹", "", "›", "", "*", "", "_", "", "`", "")
+
+// ended is where a text may go on, from the last sign of its last word: "Room 1"
+// does not become "Room 12", nor "10" become "10.50", "10%" or "10 000", nor "C"
+// become "C#".
+var ended = regexp.MustCompile(`^(?:\d[^\PP%#]*(?: \D|$)|\D[^\PP%#]*(?: |$))`)
 
 // goesOn is whether one became the other by itself or was filled in: a clock
 // goes on, an empty field may hold something by now, and a document have more
@@ -124,8 +137,8 @@ func (s soft) goesOn(now soft) bool {
 	case s.holds == "" || s.holds == now.holds:
 		return true
 	}
-	rest, more := strings.CutPrefix(now.holds, s.holds)
-	return s.more && more && ended.MatchString(rest)
+	_, last := utf8.DecodeLastRuneInString(s.holds)
+	return s.more && strings.HasPrefix(now.holds, s.holds) && ended.MatchString(now.holds[len(s.holds)-last:])
 }
 
 const (
@@ -178,6 +191,7 @@ func (v View) identify() {
 		switch r := in[i]; {
 		case r < 0:
 			d.entry, k.beside = names.around(i, fields)
+			k.alone = len(names.same[i].at) < 2
 		case len(rows[r]) > rowMost:
 			d.entry = whole[r]
 		case r == i:
