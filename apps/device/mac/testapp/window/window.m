@@ -247,6 +247,7 @@ static void did(int what, Thing *t, NSString *text) {
 		NSView *v = self.views[is];
 		if (!v) [box addSubview:self.views[is] = v = [self make:t]];
 		[self fill:v with:t];
+		if ([t.hint isEqual:@"bare, hidden"]) { v.frame = NSMakeRect(-400, 8, 0, 0); continue; } // where nobody sees it
 		CGFloat high = [v isKindOfClass:NSScrollView.class] || [v isKindOfClass:WKWebView.class] ? v.frame.size.height : 24;
 		if (rows) [self list:((NSScrollView *)v).documentView of:rows];
 		if ([t.kind isEqual:@"group"]) high = [self draw:t.inside in:v as:is used:used];

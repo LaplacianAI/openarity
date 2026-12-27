@@ -355,7 +355,9 @@ func TestWhatKindOfAppItIs(t *testing.T) {
 // What lies below the end of the window is not there for a person either.
 func TestWhatLiesOutsideTheWindowIsLeftOut(t *testing.T) {
 	p := program(func() []screen.Item {
-		var out []screen.Item
+		hidden := thing(0, screen.Button, "Send all", "")
+		hidden.Hint = "bare, hidden"
+		out := []screen.Item{hidden}
 		for i := range 60 {
 			out = append(out, thing(0, screen.Checkbox, fmt.Sprint("box ", i), ""))
 		}
