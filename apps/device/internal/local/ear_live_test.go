@@ -25,7 +25,7 @@ func TestTheEarItself(t *testing.T) {
 		t.Skip("DEVICE_TEST_EAR and DEVICE_TEST_EAR_MODEL are not set, or this is no Mac")
 	}
 	self, _ := os.Executable()
-	w := &Whisper{&Kept{}}
+	w := &Whisper{Kept: &Kept{}}
 	e := Start(t.Context(), []string{self, "guard"}, listens(engine, model), "/health")
 	w.by.Store(e)
 	began := time.Now()

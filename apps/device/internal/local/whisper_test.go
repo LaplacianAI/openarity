@@ -23,7 +23,7 @@ func TestTheEarIsAsked(t *testing.T) {
 		t.Fatal(err)
 	}
 	sum := "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" // of abc
-	w := &Whisper{&Kept{Of: hub.File{Name: "w.bin", Sum: sum, Size: 3}, Folder: t.TempDir(), Engine: self, Guard: []string{self, "guard"}}}
+	w := &Whisper{Kept: &Kept{Of: hub.File{Name: "w.bin", Sum: sum, Size: 3}, Folder: t.TempDir(), Engine: self, Guard: []string{self, "guard"}}}
 	if err := os.WriteFile(filepath.Join(w.Folder, "ba7816bf8f01-w.bin"), []byte("abc"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -40,8 +40,10 @@ func TestTheEarIsAsked(t *testing.T) {
 			t.Error(err)
 		}
 	}()
-	for began := time.Now(); !w.There() && time.Since(began) < 20*time.Second; {
-		time.Sleep(5 * time.Millisecond)
+	for began := time.Now(); !w.There(); time.Sleep(5 * time.Millisecond) {
+		if time.Since(began) > 20*time.Second {
+			t.Fatal("it is never there")
+		}
 	}
 	for _, c := range []struct {
 		language, want string
@@ -61,6 +63,41 @@ func TestTheEarIsAsked(t *testing.T) {
 		if got, _, err := w.Words(t.Context(), second, speech.How{Language: language}); err == nil || err.Error() != want || got != "" {
 			t.Errorf("where it is %s: %q, %v, want %q", language, got, err, want)
 		}
+	}
+}
+
+// Until its engine answers nobody is told that a model is there, and an ear has to have
+// heard something first: what they say before that would be lost.
+func TestAnEngineThatIsNotUpIsNotThere(t *testing.T) {
+	t.Parallel()
+	ctx, end := context.WithCancel(t.Context())
+	slow, ready := &Kept{}, &Kept{}
+	slow.by.Store(start(ctx, "slow"))
+	ready.by.Store(start(ctx, "ready"))
+	defer func() {
+		end()
+		<-slow.by.Load().Over()
+		<-ready.by.Load().Over()
+	}()
+	if ready.There() {
+		t.Error("it is there before it is up")
+	}
+	for began := time.Now(); !ready.There(); time.Sleep(5 * time.Millisecond) {
+		if time.Since(began) > 20*time.Second {
+			t.Fatal("it is never there")
+		}
+	}
+	time.Sleep(100 * time.Millisecond)
+	if slow.There() {
+		t.Error("one that is not up yet is there")
+	}
+	w := &Whisper{Kept: ready}
+	if w.There() {
+		t.Error("an ear is there, and has heard nothing yet")
+	}
+	w.warm.Store(true)
+	if !w.There() {
+		t.Error("then it is not there")
 	}
 }
 
@@ -93,6 +130,9 @@ func TestWhatTheEarHeardAreWords(t *testing.T) {
 		"no words":                 {[]segment{{Text: " [BLANK_AUDIO]"}, {Text: "(water running)"}, {Text: "♪ la la ♪"}, {Text: " ..."}}, ""},
 		"words beside":             {[]segment{{Text: "(coughs) open the mail [door shuts]"}}, "open the mail"},
 		"the same again":           {[]segment{{Text: "Next tab."}, {Text: " next tab"}, {Text: " Next tab!"}}, "Next tab."},
+		"twice in one":             {[]segment{{Text: " What is new? What is new?"}}, "What is new?"},
+		"and once more after that": {[]segment{{Text: "Next tab. Next tab."}, {Text: "next tab"}}, "Next tab."},
+		"two that are alike":       {[]segment{{Text: "Open 3.5 of it. Open it. Is it v1.2?"}}, "Open 3.5 of it. Open it. Is it v1.2?"},
 		"as if in a story":         {[]segment{{Text: ` "Who wrote to me?"`}}, "Who wrote to me?"},
 		"in two parts of one":      {[]segment{{Text: " “Who wrote"}, {Text: " to me?”"}}, "Who wrote to me?"},
 		"a word in quotes":         {[]segment{{Text: `Rename it to "invoices"`}}, `Rename it to "invoices"`},

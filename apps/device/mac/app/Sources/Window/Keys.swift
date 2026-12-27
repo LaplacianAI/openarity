@@ -93,7 +93,7 @@ public final class Keys {
 		/// Whether that was one: a key that shifts others went down or up, and these are held now.
 		mutating func changed(key: Int, held: NSEvent.ModifierFlags, at: TimeInterval) -> Bool {
 			let all = held.intersection([.command, .control, .shift, .option, .function])
-			if key == kVK_RightOption, !down, all == .option {
+			if key == kVK_RightOption, !down, all.contains(.option) {
 				down = true
 				since = at
 				return false

@@ -13,6 +13,8 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync/atomic"
+	"time"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/hub"
 	"github.com/LaplacianAI/openarity/apps/device/internal/speech"
@@ -20,7 +22,10 @@ import (
 )
 
 // Whisper is the ear on this computer (speech.Ear), by whisper.cpp.
-type Whisper struct{ *Kept }
+type Whisper struct {
+	*Kept
+	warm atomic.Bool // it heard something already
+}
 
 // WhisperSmall is the one this app was tried with (TestTheEarItself).
 var WhisperSmall = hub.File{
@@ -39,10 +44,29 @@ func listens(engine, model string) []string {
 	return []string{engine, "-m", model, "--host", Socket}
 }
 
-// Run gets the model and runs it, until ctx ends (Kept).
+// Run gets the model and runs it, until ctx ends (Kept). What it hears first takes it much
+// longer than all after that, so it is given some silence.
 func (w *Whisper) Run(ctx context.Context, told func(at int64, waits error)) error {
+	ctx, end := context.WithCancel(ctx)
+	defer end()
+	go func() {
+		for silence := make([]byte, 2*speech.Rate); ; {
+			if _, _, err := w.Words(ctx, silence, speech.How{Language: "en"}); err == nil {
+				w.warm.Store(true)
+				return
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(100 * time.Millisecond):
+			}
+		}
+	}()
 	return w.run(ctx, listens, told)
 }
+
+// There is whether it hears them at once.
+func (w *Whisper) There() bool { return w.warm.Load() && w.Kept.There() }
 
 // Words is what is said in some sound (speech.Ear).
 func (w *Whisper) Words(ctx context.Context, sound []byte, how speech.How) (words string, unsure bool, err error) {
@@ -140,6 +164,9 @@ const sure = .5
 // aside is what Whisper writes of what are no words: "[BLANK_AUDIO]", "(water running)".
 var aside = regexp.MustCompile(`\[[^\]]*\]|\([^)]*\)|♪[^♪]*♪?`)
 
+// sentences are what a text is made of.
+var sentences = regexp.MustCompile(`.+?(?:[.?!]+(?:\s|$)|$)`)
+
 // said is the words in what Whisper heard, and whether it doubts one of them.
 func said(all []segment) (text string, unsure bool) {
 	var out []string
@@ -148,10 +175,13 @@ func said(all []segment) (text string, unsure bool) {
 		if words.Plain(text) == "" || s.NoSpeech > .6 && s.Likely < -1 {
 			continue
 		}
-		if n := len(out); n > 0 && strings.EqualFold(words.Plain(out[n-1]), words.Plain(text)) {
-			continue // it says the same again where its window is short
+		for _, one := range sentences.FindAllString(text, -1) {
+			one = strings.TrimSpace(one)
+			if n := len(out); n > 0 && strings.EqualFold(words.Plain(out[n-1]), words.Plain(one)) {
+				continue // it says the same again where its window is short
+			}
+			out = append(out, one)
 		}
-		out = append(out, text)
 		for _, w := range s.Words {
 			unsure = unsure || w.Likely < sure
 		}

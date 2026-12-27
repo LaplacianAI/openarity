@@ -36,9 +36,10 @@ type room struct {
 const (
 	lately = 2 * 50 // frames
 	// A voice is so many times louder than the room, at least so loud, and there for so
-	// many frames: a key that is pressed is over sooner.
+	// many frames: a key that is pressed is over sooner. Some talk softly, or sit far from
+	// a laptop. A noise that is taken for a voice has no words, and nothing comes of it.
 	aboveRoom = 3
-	voice     = .008
+	voice     = .004
 	begins    = 4
 )
 

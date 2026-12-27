@@ -2,6 +2,7 @@ package speech
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"slices"
@@ -184,6 +185,36 @@ func TestTheyAreHeardInALoudRoom(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Somebody talks softly, or far from the microphone. Each word here is a hum that is fifteen
+// times as loud, so this is the same sound, only less of it.
+func TestASoftVoiceIsHeard(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		quiet := func(sound []byte) []byte {
+			out := make([]byte, len(sound))
+			for i := 0; i+1 < len(sound); i += 2 {
+				binary.LittleEndian.PutUint16(out[i:], uint16(int16(binary.LittleEndian.Uint16(sound[i:]))/12))
+			}
+			return out
+		}
+		began := 0
+		h := &Hearing{Ear: &ear{}, Language: "en", Say: func(is Heard) {
+			if is.Words == "" && !is.Done {
+				began++
+			}
+		}}
+		from := make(chan []byte)
+		var v pretend.Voice
+		go func() {
+			defer close(from)
+			from <- quiet(v.Says("|1000 reply to Priya that Friday works |2000"))
+		}()
+		if h.Hear(t.Context(), from); began != 1 {
+			t.Errorf("they were heard to talk %d times, want once", began)
+		}
+	})
 }
 
 // How long a silence is before they are done goes by what they said, and by how they pause.
@@ -407,6 +438,34 @@ func TestTheyGoOnMeanwhile(t *testing.T) {
 		e := &ear{takes: 200 * time.Millisecond, doubts: func(words string, careful bool) (string, bool) { return words, !careful }}
 		if got := inTheEnd(heard(t, e, &Hearing{}, e.Says("|1000 open the mail |400 from Priya and read it to me |3000"))); got != "open the mail from Priya and read it to me" {
 			t.Errorf("heard %q", got)
+		}
+	})
+}
+
+// An ear is slower than anyone could know: this computer is busy, or an old one. It is heard
+// what they said all the same, and what they say next without such a wait. Once it is quick
+// again one that is stuck is given up as soon as ever.
+func TestASlowEarIsWaitedFor(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		e, h := &ear{takes: 3 * time.Second}, &Hearing{}
+		for i, most := range []time.Duration{14 * time.Second, 9 * time.Second} {
+			sound := e.Says("|1000 reply to Priya that Friday works |1000")
+			all := heard(t, e, h, append(sound, pretend.Sound(20*time.Second, pretend.Hush)...))
+			last := all[len(all)-1]
+			if !last.Done || last.Words != "reply to Priya that Friday works" || last.Failed != nil {
+				t.Errorf("%d: in the end it is %+v", i, last)
+			}
+			if after := last.at - lasts(len(sound)) + time.Second; after > most {
+				t.Errorf("%d: that is %s after their last word, want %s at most", i, after, most)
+			}
+		}
+		e.takes = 100 * time.Millisecond
+		for range keeps { // it is known by now how quick it is
+			h.passes.add(e.takes)
+		}
+		if heard(t, e, h, e.Says("|1000 next tab |2000")); h.patience != 0 {
+			t.Errorf("it is as patient as before: %d", h.patience)
 		}
 	})
 }

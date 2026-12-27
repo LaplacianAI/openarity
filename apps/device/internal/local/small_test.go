@@ -35,8 +35,10 @@ func TestASmallModelRunsOnceItIsHere(t *testing.T) {
 	go func() {
 		over <- s.Run(ctx, func(int64, error) { t.Error("told of what is there already") })
 	}()
-	for began := time.Now(); !s.There() && time.Since(began) < 20*time.Second; {
-		time.Sleep(5 * time.Millisecond)
+	for began := time.Now(); !s.There(); time.Sleep(5 * time.Millisecond) {
+		if time.Since(began) > 20*time.Second {
+			t.Fatal("it is never there")
+		}
 	}
 	if got, err := s.Ask(t.Context(), nil, q); err != nil || got["a"] != 0.9 {
 		t.Fatalf("it answers %v, %v", got, err)

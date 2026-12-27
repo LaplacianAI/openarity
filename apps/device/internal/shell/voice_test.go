@@ -429,7 +429,6 @@ func TestAnAnswerCanBeSaid(t *testing.T) {
 		"no":             {700 * time.Millisecond, "no |2000", act.Answer{}, false},
 		"another wish":   {700 * time.Millisecond, "make it Saturday |2000", act.Answer{Said: "make it Saturday"}, false},
 		"as it comes up": {0, "yes |2000", act.Answer{Yes: true}, true},
-		"with a pause":   {700 * time.Millisecond, "open the mail |300 first |2000", act.Answer{Said: "open the mail first"}, false},
 	} {
 		s, m := newTeam(t, func(*run) {}), &mic{}
 		a := hears(t, s, m)
@@ -455,6 +454,29 @@ func TestAnAnswerCanBeSaid(t *testing.T) {
 		}
 		equal(t, name+": agents hear", s.heard(), nil)
 	}
+}
+
+// What they say to a question is an answer, whatever it begins like. Nobody begins on that.
+//
+//nolint:paralleltest // the key store is the process's
+func TestAnAnswerIsNotBegunOn(t *testing.T) {
+	s, m := newTeam(t, func(*run) {}), &mic{}
+	a := hears(t, s, m)
+	got := make(chan act.Answer, 1)
+	go func() {
+		is, _ := (person{a.Shell, t.Context()}).Ask(t.Context(), act.Question{Text: "Send “Friday”?", Yes: "Send"}, nil)
+		got <- is
+	}()
+	a.asked("Send “Friday”?")
+	time.Sleep(600 * time.Millisecond)
+	m.says("open the mail |300")
+	a.until("that much is heard", func(now Shows) bool { return now.Voice.Words == "open the mail" })
+	time.Sleep(100 * time.Millisecond)
+	m.says("first |2000")
+	if is := <-got; is.Said != "open the mail first" {
+		t.Errorf("it is taken as %+v", is)
+	}
+	equal(t, "agents hear", s.heard(), nil)
 }
 
 // Muted, the microphone is off. What they said right before that counts.

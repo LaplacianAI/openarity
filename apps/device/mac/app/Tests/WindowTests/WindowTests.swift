@@ -400,6 +400,16 @@ import Testing
 		#expect(items { $0.voice = Voice(on: false) }.contains("Unmute"))
 	}
 
+	/// How wide the bubble is once it is drawn as it should be, which takes a while on a busy Mac.
+	private func drawn(_ b: Beneath, _ u: Unseen<some View>, _ is: (CGFloat) -> Bool) async throws -> CGFloat {
+		await b.until("it is drawn so") {
+			u.fits()
+			return `is`(u.view.fittingSize.width)
+		}
+		try await Task.sleep(for: .milliseconds(100))
+		return u.view.fittingSize.width
+	}
+
 	/// A click on the microphone has it hear them, and the next one mutes it. A click on the
 	/// words beside it opens the line.
 	@Test func theMicrophoneIsAButton() async throws {
@@ -408,16 +418,15 @@ import Testing
 		await b.until("it begins") { b.core.begun }
 		let m = Model(core: b.core), panel = Panel(), u = Unseen(BubbleView(model: m).fixedSize(), in: panel)
 		defer { panel.orderOut(nil) }
-		try await Task.sleep(for: .milliseconds(200))
-		await u.click(u.view.fittingSize.width - 21, 21)
+		let muted = try await drawn(b, u) { $0 > 100 }
+		await u.click(muted - 21, 21)
 		await b.until("it hears them") { b.core.shows.voice?.on == true }
-		try await Task.sleep(for: .milliseconds(200))
-		u.fits()
-		await u.click(u.view.fittingSize.width - 21, 21)
+		let hears = try await drawn(b, u) { $0 < muted - 10 }
+		await u.click(hears - 21, 21)
 		await b.until("it is muted") { b.core.shows.voice?.on == false }
-		#expect(b.file("told") == "{\"do\":\"hear\",\"yes\":true}\n{\"do\":\"hear\",\"yes\":false}\n" && !m.typing)
-		try await Task.sleep(for: .milliseconds(200))
-		u.fits()
+		let told = b.file("told").split(separator: "\n").compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
+		#expect(told.map { $0["do"] as? String } == ["hear", "hear"] && told.map { $0["yes"] as? Bool } == [true, false] && !m.typing)
+		_ = try await drawn(b, u) { $0 == muted }
 		await u.click(40, 21)
 		#expect(m.typing)
 		b.core.stop()
@@ -476,6 +485,7 @@ import Testing
 		#expect(tap([(right, .option, 0), (right, [], 2), (right, .option, 3), (right, [], 3.1)])) // the second time
 		#expect(!tap([(right, .option, 0), (right, [], 0.5)])) // held
 		#expect(!tap([(left, .option, 0), (left, [], 0.2)]))
+		#expect(tap([(left, .option, 0), (left, [], 0.2), (right, .option, 1), (right, [], 1.1)])) // after which the right one counts
 		#expect(!tap([(right, .option, 0), (right, [], 0.2)], types: true)) // ⌥ e, for an accent
 		#expect(!tap([(shift, .shift, 0), (right, [.shift, .option], 0.1), (right, .shift, 0.2)]))
 		#expect(!tap([(right, .option, 0), (shift, [.shift, .option], 0.1), (shift, .option, 0.15), (right, [], 0.2)]))

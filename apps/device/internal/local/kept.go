@@ -21,8 +21,16 @@ type Kept struct {
 	by atomic.Pointer[Engine]
 }
 
-// There is whether it can be asked. It may be on its way for long.
-func (k *Kept) There() bool { return k.by.Load() != nil }
+// There is whether it can be asked by now. It may be on its way for long, and the first
+// start of an engine takes a while.
+func (k *Kept) There() bool {
+	e := k.by.Load()
+	if e == nil {
+		return false
+	}
+	by, _, _ := e.now()
+	return by != nil
+}
 
 // run gets the model and runs it by the command that serves gives, until ctx ends and its
 // engine with it. told is as in hub.Get. An error is why there is no model.

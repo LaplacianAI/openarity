@@ -21,8 +21,9 @@ type Hearing struct {
 	// until it returns.
 	Say func(Heard)
 
-	pauses measured // of theirs, between words
-	passes measured // of the ear, over some sound
+	pauses   measured // of theirs, between words
+	passes   measured // of the ear, over some sound
+	patience int      // how often in a row, about, one took longer than it might
 }
 
 const (
@@ -267,10 +268,12 @@ func (t *talk) listens(after <-chan struct{}) {
 		began := time.Now()
 		ctx, end := context.WithTimeout(t.ctx, t.h.late(p))
 		said, unsure, err := t.h.Ear.Words(ctx, p.sound, How{t.h.Language, p.names, p.again})
+		late := ctx.Err() != nil
 		end()
 		if t.ctx.Err() != nil {
 			break
 		}
+		t.h.took(p, time.Since(began), late)
 		if failed = err; err == nil {
 			if !p.again {
 				t.h.passes.add(time.Since(began))
@@ -299,9 +302,23 @@ func (t *talk) listens(after <-chan struct{}) {
 }
 
 // late is when a pass has to be stuck: long after the slowest of late were done. With care
-// one takes two or three times as long.
+// one takes two or three times as long. An ear may be slower than anyone knew, as while
+// this computer draws something large. So each that was late gives the next more time.
 func (h *Hearing) late(p pass) time.Duration {
-	return between(time.Second, 4*h.passes.most(400*time.Millisecond), 5*time.Second) + lasts(len(p.sound))/5
+	return (between(time.Second, 4*h.passes.most(400*time.Millisecond), 5*time.Second) + lasts(len(p.sound))/5) << h.patience
+}
+
+// patient is how many times it may double.
+const patient = 3
+
+// took is how long a pass was at it, and whether it was given up.
+func (h *Hearing) took(p pass, d time.Duration, late bool) {
+	switch {
+	case late:
+		h.patience = min(h.patience+1, patient)
+	case h.patience > 0 && 2*d < h.late(p)>>h.patience:
+		h.patience = 0
+	}
 }
 
 // heard is what a pass found.
