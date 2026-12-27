@@ -27,9 +27,9 @@ static CFTypeRef param(AXUIElementRef el, CFStringRef a, CFTypeRef p, int *e) { 
 static void operate(AXUIElementRef el, AXUIElementRef page, int whole, NSString *add) {
 	int e = 0; CFTypeRef r = param(el, CFSTR("AXTextMarkerRangeForUIElement"), el, &e); if (!r) r = param(page, CFSTR("AXTextMarkerRangeForUIElement"), el, &e);
 	if (!r) { printf("  no range of it: %d\n", e); return; }
-	CFTypeRef end = param(page, CFSTR("AXEndTextMarkerForTextMarkerRange"), r, &e), prev = end ? param(page, CFSTR("AXPreviousTextMarkerForTextMarker"), end, &e) : NULL;
+	AXTextMarkerRef end = AXTextMarkerRangeCopyEndMarker((AXTextMarkerRangeRef)r); CFTypeRef prev = param(page, CFSTR("AXPreviousTextMarkerForTextMarker"), end, &e);
 	if (!end || !prev) { printf("  no end of it: %d\n", e); return; }
-	CFTypeRef last = param(page, CFSTR("AXTextMarkerRangeForUnorderedTextMarkers"), (__bridge CFTypeRef)@[NS(whole ? prev : end), NS(end)], &e);
+	CFTypeRef last = AXTextMarkerRangeCreate(NULL, whole ? (AXTextMarkerRef)prev : end, end);
 	CFTypeRef s = last ? param(page, CFSTR("AXStringForTextMarkerRange"), last, &e) : NULL; if (!last) { printf("  no last sign: %d\n", e); return; }
 	NSString *text = whole ? [(s ? (NSString *)NS(s) : @"") stringByAppendingString:add] : add;
 	NSDictionary *op = @{@"AXTextOperationType": @"TextOperationReplace", @"AXTextOperationMarkerRanges": @[NS(last)], @"AXTextOperationReplacementString": text, @"AXTextOperationSmartReplace": @NO};
