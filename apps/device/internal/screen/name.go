@@ -67,6 +67,9 @@ func (n name) fits(label string) Fit {
 	return Within
 }
 
+// Fits is how surely something of a label goes by a name.
+func Fits(label, called string) Fit { return newName(called).fits(label) }
+
 // icon is a picture before a name, as in "🗑 Delete", but for one that denies it.
 var icon = regexp.MustCompile(`^(?:[^\P{So}🚫⛔]|[\p{Sk}\x{FE0F}\x{200D}])+ ?`)
 

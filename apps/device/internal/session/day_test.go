@@ -16,6 +16,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/device/internal/act/pretend"
 	"github.com/LaplacianAI/openarity/apps/device/internal/agents"
 	"github.com/LaplacianAI/openarity/apps/device/internal/screen"
+	"github.com/LaplacianAI/openarity/apps/device/internal/steps"
 	"github.com/LaplacianAI/openarity/sdk/stream"
 )
 
@@ -34,6 +35,8 @@ type day struct {
 	leaves  []leave
 	stops   []time.Time
 	decided map[string]time.Time // when they answered each request
+	ways    []string             // what they said that is known to go some way
+	said    map[string]time.Time // when they said what
 	log     []string
 }
 
@@ -71,14 +74,34 @@ func (d *day) board() *pretend.Program {
 		d.mu.Lock()
 		defer d.mu.Unlock()
 		out := []screen.Item{{Kind: screen.Window, Name: "Board", Parent: -1, Enabled: true, W: 900, H: 600}}
+		var names []string
 		for i := range d.steps {
-			name := fmt.Sprint("b", i+1)
+			names = append(names, fmt.Sprint("b", i+1))
+		}
+		for i := range d.ways {
+			names = append(names, fmt.Sprint("a", i), fmt.Sprint("a", i, " then"))
+		}
+		for i, name := range names {
 			if !slices.ContainsFunc(d.presses, func(p press) bool { return p.button == name && time.Since(p.at) >= 80*time.Millisecond }) {
 				out = append(out, screen.Item{Kind: screen.Button, Name: name, Enabled: true, X: 10, Y: float64(30 * (i + 1)), W: 200, H: 20})
 			}
 		}
 		return out
 	}}
+}
+
+// way is that all they say went some way before: two presses.
+type way struct {
+	*minds
+	d *day
+}
+
+func (w way) Way(_, said string) []act.Went {
+	w.d.mu.Lock()
+	defer w.d.mu.Unlock()
+	w.d.ways = append(w.d.ways, said)
+	first := fmt.Sprint("a", len(w.d.ways)-1)
+	return []act.Went{{Do: steps.Press, Kind: screen.Button, Names: []string{first}}, {Do: steps.Press, Kind: screen.Button, Names: []string{first + " then"}}}
 }
 
 // pressing is a computer that notes each press as it is made.
@@ -213,6 +236,9 @@ func (d *day) lives(ctx context.Context) {
 			}
 			d.b.mu.Unlock()
 			d.note("they say %q", text)
+			d.mu.Lock()
+			d.said[text] = time.Now()
+			d.mu.Unlock()
 			all.Go(func() { _ = d.s.tells(ctx, text, false) })
 		}
 	}
@@ -224,6 +250,7 @@ type heard struct {
 	id     string // its message's
 	to     []agents.Taken
 	at     time.Time // when it was said
+	out    time.Time // when it went out, after what was done ahead of it
 	known  time.Time // when it was known here what became of it
 	failed bool
 }
@@ -233,6 +260,11 @@ type heard struct {
 func (d *day) check(untold []string) (wrong []string) {
 	d.b.mu.Lock()
 	defer d.b.mu.Unlock()
+	for _, w := range d.b.heards {
+		if w.out = w.at; !d.said[w.words.Text].IsZero() {
+			w.at = d.said[w.words.Text]
+		}
+	}
 	type step struct {
 		run string
 		seq int64
@@ -243,7 +275,7 @@ func (d *day) check(untold []string) (wrong []string) {
 		seq      int64
 		answered time.Time
 	}
-	steps, reads, started, asked, decided := map[string]step{}, map[string]int64{}, map[string]time.Time{}, map[string]time.Time{}, map[string]time.Time{}
+	wrote, reads, started, asked, decided := map[string]step{}, map[string]int64{}, map[string]time.Time{}, map[string]time.Time{}, map[string]time.Time{}
 	var looks []look
 	for _, e := range d.b.chat {
 		switch is := e.Event.(type) {
@@ -264,7 +296,7 @@ func (d *day) check(untold []string) (wrong []string) {
 				asked[e.RunID] = e.At
 			}
 			if button, ok := strings.CutPrefix(a.Do, `press "`); ok {
-				steps[strings.TrimSuffix(button, `"`)] = step{e.RunID, e.Seq, e.At}
+				wrote[strings.TrimSuffix(button, `"`)] = step{e.RunID, e.Seq, e.At}
 			}
 			if w := d.b.looks[a.Look]; w != nil && w.answer != nil {
 				looks = append(looks, look{e.RunID, e.Seq, w.answered})
@@ -287,7 +319,12 @@ func (d *day) check(untold []string) (wrong []string) {
 	}
 	last := int64(0)
 	for _, p := range d.presses {
-		x := steps[p.button]
+		if i, ahead := 0, strings.HasPrefix(p.button, "a"); ahead {
+			_, _ = fmt.Sscanf(p.button, "a%d", &i)
+			d.checkAhead(p, d.ways[i], bad)
+			continue
+		}
+		x := wrote[p.button]
 		if !pressed[p.button].IsZero() {
 			bad(p, "it was pressed before")
 		}
@@ -327,7 +364,7 @@ func (d *day) check(untold []string) (wrong []string) {
 				bad(p, "%s was not told that %q got lost", x.run, w.words.Text)
 			}
 		}
-		for y, other := range steps { // one before it that was not done, and nobody told its agent
+		for y, other := range wrote { // one before it that was not done, and nobody told its agent
 			if other.run != x.run || other.seq > x.seq || !pressed[y].IsZero() {
 				continue
 			}
@@ -361,7 +398,7 @@ func (d *day) check(untold []string) (wrong []string) {
 	}
 	for run, began := range started {
 		var last step
-		for button, x := range steps {
+		for button, x := range wrote {
 			if x.run == run && pressed[button].IsZero() && x.seq > last.seq {
 				last = x
 			}
@@ -394,6 +431,44 @@ func (d *day) check(untold []string) (wrong []string) {
 	return wrong
 }
 
+// checkAhead looks at a press of a way that is known: whether it was made for the words
+// that go so, before anybody had them, with leave, and with nothing else going on.
+func (d *day) checkAhead(p press, said string, bad func(p press, format string, a ...any)) {
+	var its *heard
+	for _, w := range d.b.heards {
+		if w.words.Text == said {
+			its = w
+		}
+	}
+	if its != nil && p.at.After(its.out) {
+		bad(p, "%q was on its way by then", said)
+	}
+	may, spoke := true, d.said[said]
+	for _, l := range d.leaves {
+		if l.at.Before(p.at) {
+			may = l.may
+		}
+	}
+	if !may {
+		bad(p, "there was no leave")
+	}
+	for _, at := range d.stops {
+		if at.After(spoke) && at.Before(p.at) {
+			bad(p, "they stopped it before that")
+		}
+	}
+	for text, at := range d.said {
+		if at.After(spoke) && at.Before(p.at) {
+			bad(p, "they said %q before that", text)
+		}
+	}
+	for _, w := range d.b.heards {
+		if w.at.Before(spoke) && w.known.After(spoke) {
+			bad(p, "%q was on its way", w.words.Text)
+		}
+	}
+}
+
 // Whatever happens, and in whatever order it is heard, nothing is pressed that may not
 // be: with no leave, twice, out of its order, while they speak, before its agent has
 // read what they said, after a step that was not done, or after a stop.
@@ -403,7 +478,7 @@ func TestARandomDay(t *testing.T) {
 	pressed := 0
 	for seed := range uint64(days) {
 		synctest.Test(t, func(t *testing.T) {
-			d := &day{r: rand.New(rand.NewPCG(seed, 7)), began: time.Now(), decided: map[string]time.Time{}}
+			d := &day{r: rand.New(rand.NewPCG(seed, 7)), began: time.Now(), decided: map[string]time.Time{}, said: map[string]time.Time{}}
 			d.b = newBrain(d.works)
 			d.b.names, d.b.follows = map[string]string{}, true
 			d.b.to, d.b.deaf = d.to, seed%2 == 0
@@ -419,7 +494,7 @@ func TestARandomDay(t *testing.T) {
 				}
 				sam.answers = append(sam.answers, after(d.some(3*time.Second), a))
 			}
-			d.s = New(d.b, mac, pressing{pretend.New(d.board()), d}, sam, judge, &minds{})
+			d.s = New(d.b, mac, pressing{pretend.New(d.board()), d}, sam, judge, way{&minds{}, d})
 			d.s.Allow(true)
 			ctx, quit := context.WithCancel(t.Context())
 			listens := later(0, func() { _ = d.s.Listen(ctx) })

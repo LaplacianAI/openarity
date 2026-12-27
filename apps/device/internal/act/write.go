@@ -48,6 +48,7 @@ func (w *Worker) place(v screen.View, t typed) int {
 
 // put does a step about a field.
 func (w *Worker) put(ctx context.Context, v screen.View, field screen.Item, s steps.Step) error {
+	w.apart = true
 	switch {
 	case !field.Kind.TakesText():
 		return fmt.Errorf("%s is no field to type in", quote(field.Label()))

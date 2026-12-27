@@ -47,11 +47,13 @@ apps/device/
       write.go     type, add, Return; what of a text is the person's own
       places.go    another app, a web address
       themselves.go what they have done to the app in front by a word of their own: scroll, back
+      again.go     what went with nobody asked and nothing written, noted by name, and done again
       pretend/     a computer that is not there, with a mail app: what thinks is tried on it whole. Only tests import it
     understand/  what the app makes by itself of something said, while they still talk
       rules.go     what is quick, and done with no agent: stop, mute, scroll, back; what they say to a question
       window.go    does the window go along? Rules, then the small model. testdata has the sentences it is measured on
       judge.go     Judge: a button no rule knows, as the small model sees it
+      ways.go      how things went that they said before, known again by how they begin to say it
     local/       the small model: how it is asked, here or elsewhere (model.go), and its engine, kept running here (engine.go)
     session/     a person at their computer with their agents
       session.go   Session: what they say goes out with the window, one chat out of all its streams, whom words reach, whose turn it is
@@ -166,6 +168,17 @@ compiler, and `depguard` refuses the import.
 - **What it is told keeps its order** (`understand.Facts`): the same words in
   another order made 48 right of 55. Before another model, or another way to ask
   one, measure it: `TestTheModelItself` runs the real one.
+- **Asked the same again, the app does at once what their agent began with the last
+  time** (`Session.ahead`), and the agent goes on from there. That is only what nobody
+  was asked about and wrote nothing, by the rules as ever and the names of today. What
+  is not there at once ends it, and nobody is asked anything. The agent is told, and is
+  shown the window as it is after that.
+- **It is forgotten as it is gone, and known again once all of it ended well.** What
+  they stop, or put right, may be just that (`TestAWayThatEndedBadlyIsForgotten`).
+- **Of what they said only the beginning is kept, with a \* for a name:** "reply to \*
+  that". Neither whom they wrote to nor what is in the file
+  (`TestWaysAreKeptInAFile`). When in doubt it is another thing: "open Dana's
+  calendar" is not "open Dana" (`TestAskedTheSameAgain`).
 - **An engine ends with the app, however that ends.** It is started with this
   program as its guard (`local.Guard`), which sees the app go. So whatever starts
   an engine has a command for that.
@@ -253,6 +266,8 @@ compiler, and `depguard` refuses the import.
   the work goes there with them.
 - **What an agent from before a stop hands to another goes on here** once they said
   something new to anyone: the brain does not say whose work a hand-over is.
+- **What they said is known again in English alone,** and in an app, not on a site: on
+  another page of the browser what it goes by is mostly not there.
 - **An agent may go on here long after they spoke,** as when a yes it waited for
   comes from the dashboard an hour later. Whatever sends, deletes or pays is asked
   about as ever, but its window comes up.

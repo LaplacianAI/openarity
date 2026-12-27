@@ -52,6 +52,7 @@ type job struct {
 	agent string // whose run it is, by name
 	bot   string // and by its bot, if that is known; under the session's lock
 	from  words  // what it began with
+	more  bool   // whether they said more to it
 
 	// These are under the session's lock.
 	app     act.App                 // where it works
@@ -242,6 +243,7 @@ func (j *job) hears(ctx context.Context, w *words, message string) {
 	j.carries(w)
 	on := j.worker(ctx)
 	on.Hears(w.theirs)
+	j.more = true
 	j.from.theirs += " " + w.theirs
 	if w.here && w.app.Name != "" {
 		on.At(w.app)
@@ -260,7 +262,10 @@ func (j *job) hears(ctx context.Context, w *words, message string) {
 // begins is that the run began with what they said, or with what this computer told
 // its agent. That may be known only after its first step came, which waited.
 func (j *job) begins(w *words) {
-	j.from, j.list = *w, w.list
+	j.from, j.more, j.list = *w, w.more, w.list
+	if j.w = w.hands; j.w != nil {
+		j.w.For(asker{j.s.who, j})
+	}
 	j.carries(w)
 }
 
@@ -330,6 +335,11 @@ func (j *job) look(ctx context.Context, look string) {
 // told of one that was handed the work, has given up on this computer, or may not
 // use it any more: with a word to it the work would go on, out of nowhere.
 func (j *job) over(ctx context.Context) {
+	if j.from.first && !j.more && j.failed == "" && j.w != nil {
+		if went := j.w.Went(); len(went) > 0 {
+			j.s.mind.Keep(j.from.in, j.from.theirs, went)
+		}
+	}
 	switch bot := j.s.botOf(j); {
 	case j.failed == "", j.heard != "":
 	case bot == "", j.from.ours, j.failed == asleep, !j.s.allowed():
@@ -348,6 +358,27 @@ type onlooker struct{ Person }
 
 func (o onlooker) MayUse(_ context.Context, app act.App) (bool, error) { return o.Uses(app), nil }
 func (onlooker) Still(context.Context) error                           { return act.Held(noLeave) }
+
+// goer is the person where a known way is gone. They are asked nothing, and it ends
+// where they stop it, say more, or take their leave back.
+type goer struct {
+	onlooker
+	s *Session
+	w *words
+}
+
+func (goer) Ask(context.Context, act.Question, <-chan act.Question) (act.Answer, error) {
+	return act.Answer{}, act.Held("that needs a yes")
+}
+
+func (g goer) Still(context.Context) error {
+	g.s.mu.Lock()
+	defer g.s.mu.Unlock()
+	if g.w.stopped || g.w.more || !g.s.leave {
+		return act.Held(theySpoke)
+	}
+	return nil
+}
 
 // asker is the person, as a job asks them: for as long as its agent waits, and
 // until something takes the question back.

@@ -14,6 +14,7 @@ import (
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/act"
 	"github.com/LaplacianAI/openarity/apps/device/internal/agents"
+	"github.com/LaplacianAI/openarity/apps/device/internal/understand"
 	"github.com/LaplacianAI/openarity/sdk/stream"
 )
 
@@ -347,6 +348,18 @@ func (b *brain) Stop(ctx context.Context, id string) error {
 	return nil
 }
 
+// chatAt is when something they said came to the chat.
+func (b *brain) chatAt(text string) time.Time {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, e := range b.chat {
+		if m, ok := e.Event.(stream.Message); ok && m.Parts[0].Text == text {
+			return e.At
+		}
+	}
+	return time.Time{}
+}
+
 // stopped is the runs that were asked to stop.
 func (b *brain) stopped() []string {
 	b.mu.Lock()
@@ -446,8 +459,17 @@ func (r *run) quits() {
 // minds knows of what a test says whether it is about the window.
 type minds struct {
 	sync.Map
+	ways *understand.Ways // or none
 	mu   sync.Mutex
 	told []act.Sight // of what windows
+}
+
+func (m *minds) Way(app, said string) []act.Went {
+	return understand.Mind{Ways: m.ways}.Way(app, said)
+}
+
+func (m *minds) Keep(app, said string, went []act.Went) {
+	understand.Mind{Ways: m.ways}.Keep(app, said, went)
 }
 
 func (m *minds) About(ctx context.Context, said string, front func(context.Context) (act.Sight, error)) bool {

@@ -50,10 +50,15 @@ type Person interface {
 	NotDone(agent, why string)
 }
 
-// Mind tells whether something they said is about the window in front of them, which it
-// may look at for that (understand.Window).
+// Mind is what the app makes by itself of something they said (understand.Mind).
 type Mind interface {
+	// About is whether it is about the window in front of them, which it may look at for
+	// that.
 	About(ctx context.Context, said string, front func(context.Context) (act.Sight, error)) bool
+	// Way is how it went when they said this in an app before, or none. Keep notes how
+	// it went, and with nothing that was done it forgets that.
+	Way(app, said string) []act.Went
+	Keep(app, said string, went []act.Went)
 }
 
 // Session is one person at one computer. Several goroutines may use it.
@@ -94,7 +99,7 @@ func New(brain Brain, id string, on act.Computer, who Person, judge act.Judge, m
 	}
 	s.turn = sync.NewCond(&s.mu)
 	if mind == nil {
-		s.mind = understand.Window{Off: true}
+		s.mind = understand.Mind{Window: understand.Window{Off: true}}
 	}
 	return s
 }
@@ -129,13 +134,16 @@ type words struct {
 	first  bool   // whether they said it by themselves, and not in place of a yes
 	about  bool   // whether the window in front goes along, as it seems to be about that
 	here   bool   // whether they point at it themselves: the work goes on there
+	in     string // the app in front as they said it
 	app    act.App
 	list   screen.List // that window's, if it went along
+	hands  *act.Worker // that went ahead, for the run that begins with this
 	// done and failed are what the last run did here and was not told of.
 	done   []string
 	failed string
 
 	before  []*words // what was on its way already as they said it
+	more    bool     // whether they said more while this was
 	stopped bool     // the person stopped everything before it reached anyone
 	lost    bool     // it reached nobody
 	runs    []string // that it reached
@@ -188,6 +196,7 @@ func (s *Session) lifts(w *words, j *job) bool {
 		return false
 	}
 	for _, b := range s.aloft {
+		b.more = true
 		w.before = append(w.before, b)
 	}
 	s.aloft[w.key] = w
@@ -208,12 +217,17 @@ func (s *Session) sends(ctx context.Context, w *words) error {
 	return s.follow(ctx, w, func(after int64) agents.Heard { return s.brain.Say(ctx, out, after) })
 }
 
-// showsIn is how long words wait for the window they are about.
-const showsIn = time.Second
+const (
+	// showsIn is how long words wait for the window they are about, and aheadIn how
+	// much of that is for a way that is known.
+	showsIn = time.Second
+	aheadIn = 600 * time.Millisecond
+)
 
-// shows is the window that goes along with something said, or none. Words never
-// wait for the person to let an app be used, nor for an app that hangs, and go out
-// also where a window is not to be shown: the agent hears why as it looks.
+// shows is the window that goes along with something said, or none, and what was done
+// ahead of it. Words never wait for the person to let an app be used, nor for an app
+// that hangs, and go out also where a window is not to be shown: the agent hears why
+// as it looks.
 func (s *Session) shows(ctx context.Context, w *words) string {
 	if !s.allowed() {
 		return ""
@@ -223,19 +237,52 @@ func (s *Session) shows(ctx context.Context, w *words) string {
 	if w.app.Name == "" {
 		w.app, _ = s.on.Front(ctx) // with none, a step says what is wrong
 	}
-	if !w.first || s.worksIn(w.app) {
+	if w.in = w.app.Name; !w.first || s.worksIn(w.app) {
 		return ""
 	}
-	looks := act.New(s.on, onlooker{s.who}, s.judge, w.app, w.theirs)
-	if !s.mind.About(ctx, w.theirs, looks.Glance) {
-		return ""
+	did := s.ahead(ctx, w)
+	looks := w.hands
+	if looks == nil {
+		looks = act.New(s.on, onlooker{s.who}, s.judge, w.app, w.theirs)
+		if !s.mind.About(ctx, w.theirs, looks.Glance) {
+			return ""
+		}
 	}
 	sight, err := looks.Look(ctx)
-	if err != nil {
-		return ""
+	if w.app = looks.App(); err != nil {
+		return did
 	}
 	w.about, w.list = true, sight.List
-	return sight.String()
+	return did + sight.String()
+}
+
+// ahead goes the way that this went the last time, before any agent has what they
+// said. It goes on from there then, with one look less, and is told what was done. The
+// way is forgotten as it is gone, and known again once all of it ended well: what they
+// stop, or put right, may be just that.
+func (s *Session) ahead(ctx context.Context, w *words) string {
+	way := s.mind.Way(w.in, w.theirs)
+	if len(way) == 0 || !s.idle() {
+		return ""
+	}
+	ctx, done := context.WithTimeout(ctx, aheadIn)
+	defer done()
+	hands := act.New(s.on, goer{onlooker{s.who}, s, w}, s.judge, w.app, w.theirs)
+	did, _ := hands.Again(ctx, way) // why it went no further shows in the window
+	if len(did) == 0 {
+		return ""
+	}
+	s.mind.Keep(w.in, w.theirs, nil)
+	w.hands = hands
+	return "Done already, as it went the last time:\n- " + strings.Join(did, "\n- ") + "\n"
+}
+
+// idle is whether no agent does anything here, and nothing else that they said is on
+// its way.
+func (s *Session) idle() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.jobs) == 0 && len(s.aloft) == 1
 }
 
 // worksIn is whether an agent is at work in an app. It sees that window by itself,
@@ -537,6 +584,7 @@ func (s *Session) reached(ctx context.Context, w *words, to agents.Reach, did *d
 		switch {
 		case j == nil && !t.Steered:
 			j = s.begin(t.RunID, t.Agent, *w)
+			w.hands = nil // they are for one
 		case j == nil: // at work since before this program was, or since words that are on their way still
 			j = s.begin(t.RunID, t.Agent, words{})
 			fallthrough
@@ -569,8 +617,9 @@ func (s *Session) reached(ctx context.Context, w *words, to agents.Reach, did *d
 		case t.Steered:
 			j.interrupt(func(ctx context.Context) { j.hears(ctx, w, message) })
 		case t.RunID != "":
-			j.app = w.app
-			j.news = slices.Insert(j.news, 0, func(context.Context) { j.begins(w) }) // whatever else is known by now came after it
+			from := *w
+			j.app, w.hands = w.app, nil
+			j.news = slices.Insert(j.news, 0, func(context.Context) { j.begins(&from) }) // whatever else is known by now came after it
 		case unclear && !w.ours: // it may be for this one
 			j.interrupt(func(context.Context) { j.fails(theySpoke) })
 		default:

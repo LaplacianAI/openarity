@@ -1132,7 +1132,7 @@ func TestWhatFailedOutlivesTheNewsOfHowItBegan(t *testing.T) {
 }
 
 // The words that a run began with come first, though this computer may hear of those
-// said to it later before. What they named in them is theirs all the same.
+// said to it later before. What they named in either is theirs all the same.
 func TestWhatARunBeganWithComesFirst(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -1140,7 +1140,7 @@ func TestWhatARunBeganWithComesFirst(t *testing.T) {
 		b := newBrain(func(r *run) {
 			time.Sleep(2500 * time.Millisecond)
 			r.reads()
-			r.does(`web "https://linear.app"`)
+			r.does(`web "https://linear.app"`, `web "https://figma.com"`)
 			r.told(t)
 		})
 		b.steers()
@@ -1152,7 +1152,7 @@ func TestWhatARunBeganWithComesFirst(t *testing.T) {
 		heard := later(0, func() { _ = s.Listen(ctx) })
 		synctest.Wait()
 		wait := later(time.Second, func() {
-			if err := s.tells(t.Context(), "quickly, please", false); err != nil {
+			if err := s.tells(t.Context(), "and figma.com, please", false); err != nil {
 				t.Error(err)
 			}
 		})
@@ -1163,8 +1163,8 @@ func TestWhatARunBeganWithComesFirst(t *testing.T) {
 		quit()
 		heard()
 		equal(t, "asked", sam.asked, nil)
-		if did := on.Did(); len(did) != 1 || !strings.Contains(did[0], "linear.app") {
-			t.Errorf("did %q, want the site opened", did)
+		if did := on.Did(); len(did) != 2 || !strings.Contains(did[0], "linear.app") || !strings.Contains(did[1], "figma.com") {
+			t.Errorf("did %q, want both sites opened", did)
 		}
 	})
 }

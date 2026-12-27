@@ -11,6 +11,7 @@ import (
 	"unicode"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/screen"
+	"github.com/LaplacianAI/openarity/apps/device/internal/steps"
 	"github.com/LaplacianAI/openarity/apps/device/internal/words"
 )
 
@@ -40,6 +41,7 @@ func (w *Worker) launch(ctx context.Context, name string) error {
 	if err := w.goTo(ctx, is, name); err != nil {
 		return err
 	}
+	w.freely(steps.Open, screen.Item{Name: name})
 	w.did("Opened " + name)
 	// Its window may still be opening. One that opens none has its menus.
 	for began := time.Now(); time.Since(began) < frontIn; {
@@ -127,6 +129,8 @@ func (w *Worker) browse(ctx context.Context, address string) error {
 		return err
 	}
 	at, err := w.lands(ctx, host, before)
+	w.apart = w.apart || !front(u)
+	w.freely(steps.Web, screen.Item{Name: u.Host})
 	switch {
 	case at == host:
 		w.did("Opened " + host)

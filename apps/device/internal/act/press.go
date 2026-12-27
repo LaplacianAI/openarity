@@ -46,6 +46,7 @@ func (w *Worker) press(ctx context.Context, v screen.View, it screen.Item) error
 		return err
 	}
 	w.opened(it, got.view)
+	w.freely(steps.Press, it)
 	w.did(d.what + got.unseen())
 	return got.then
 }
@@ -118,6 +119,7 @@ func (w *Worker) open(ctx context.Context, v screen.View, it screen.Item) error 
 		return fmt.Errorf("opening %s changed nothing that can be seen", name)
 	}
 	w.opened(it, got.view)
+	w.freely(steps.Open, it)
 	w.did("Opened " + name + got.unseen())
 	return got.then
 }
@@ -174,6 +176,7 @@ func (w *Worker) keys(ctx context.Context, s string) error {
 		r := pressingKeys(k, command.Name, w.allSaid())
 		return w.either(ctx, v, r, deed{it: command, what: "Pressed " + k.String() + ", " + quote(command.Name)})
 	}
+	w.apart = true // what other keys do has no name
 	if at := w.cursor(v); k.Key == "return" && at >= 0 {
 		return w.enter(ctx, v[at], k)
 	}
@@ -200,6 +203,7 @@ func (w *Worker) either(ctx context.Context, v screen.View, r rule, d deed) erro
 	if err != nil {
 		return err
 	}
+	w.freely(steps.Menu, d.it)
 	w.did(d.what + got.unseen())
 	return got.then
 }
@@ -215,6 +219,7 @@ func (w *Worker) reach(ctx context.Context) (screen.View, error) {
 }
 
 func (w *Worker) scroll(ctx context.Context, up bool) error {
+	w.apart = true
 	v, err := w.look(ctx)
 	if err != nil {
 		return err

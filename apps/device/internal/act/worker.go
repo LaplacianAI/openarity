@@ -69,6 +69,8 @@ type Worker struct {
 	asked []string        // the words they agreed to have looked up on the web
 	whose whose
 	done  []string
+	went  []Went // what was done with nobody asked, up to the first that was not (again.go)
+	apart bool   // whether there was such a first
 }
 
 // whose is whose mail or chat was opened last, and in which app.
@@ -130,6 +132,7 @@ func (w *Worker) Run(ctx context.Context, list screen.List, lines, heard <-chan 
 			return end(n, s.Text)
 		}
 		moved, err := w.do(ctx, list, s)
+		w.apart = w.apart || err != nil
 		if moved {
 			list = screen.List{} // the numbers were of another window
 		}
