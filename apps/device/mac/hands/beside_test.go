@@ -11,6 +11,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/act"
 	"github.com/LaplacianAI/openarity/apps/device/internal/act/pretend"
@@ -321,6 +322,8 @@ func TestChromeTellsWhatIsOnItsPage(t *testing.T) {
 	if err := os.WriteFile(page, []byte(`<!doctype html><title>Tickets</title><h1>Two are left</h1>
 <input aria-label=Name oninput="document.title='Name: '+this.value"><textarea aria-label=Message>Dear Priya,</textarea>
 <div contenteditable role=textbox aria-label=Mail oninput="document.title='Mail: '+this.innerHTML">Dear <b>Priya</b>,</div>
+<div contenteditable role=textbox aria-label=Reply oninput="document.title=(this.querySelector('a')?'Kept: ':'Lost: ')+this.innerText.trim()"><div>She wrote:</div><div>Does <a href="https://example.com/">Friday</a> work?</div></div>
+<div contenteditable role=textbox aria-label=Logo oninput="document.title=(this.querySelector('img')?'Kept: ':'Lost: ')+this.innerText.trim()"><div><img alt=Acme width=20 height=20 src="data:image/gif;base64,R0lGODlhAQABAAAAACw="></div></div>
 <button onclick="document.title='bought'">Buy</button>`), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -357,6 +360,17 @@ func TestChromeTellsWhatIsOnItsPage(t *testing.T) {
 		t.Error(err)
 	}
 	title("Mail: Dear <b>Priya</b>, Friday works.")
+	// Nor is anything lost that its text does not tell of.
+	reply := item(t, h, app, "Reply")
+	if err := h.Write(t.Context(), app, reply, utf8.RuneCountInString(reply.Lines), " It does."); err != nil {
+		t.Error(err)
+	}
+	title("Kept: She wrote:")
+	soon(t, "it stands at the end", func() bool { return strings.HasSuffix(item(t, h, app, "Reply").Lines, "work? It does.") })
+	if err := h.Write(t.Context(), app, item(t, h, app, "Logo"), 0, "Best, Sam"); err != nil {
+		t.Error(err)
+	}
+	title("Kept: Best, Sam")
 	if err := h.Press(t.Context(), app, item(t, h, app, "Buy")); err != nil {
 		t.Error(err)
 	}

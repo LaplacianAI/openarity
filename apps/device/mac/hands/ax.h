@@ -43,6 +43,7 @@ int ax_wake(int pid, int on);
 int ax_press(AXUIElementRef el);
 int ax_pick(AXUIElementRef row);
 int ax_open(AXUIElementRef el);
+int ax_confirms(AXUIElementRef field); // 1 or 0
 int ax_confirm(AXUIElementRef field);
 int ax_cursor(int pid, AXUIElementRef field);
 int ax_put(AXUIElementRef field, const char *text);
@@ -51,7 +52,7 @@ int ax_mark(AXUIElementRef field, long from, long count);
 int ax_replace(AXUIElementRef field, const char *text);
 int ax_operates(AXUIElementRef page); // 1 or 0
 int ax_operate(AXUIElementRef page, const char *text, int marked);
-int ax_styled(AXUIElementRef field); // 1 or 0
+int ax_parts(AXUIElementRef field, int adds); // 1 or 0
 int ax_page_by(AXUIElementRef area, int up);
 
 char *ax_address(AXUIElementRef page);

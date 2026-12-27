@@ -83,19 +83,17 @@ func (h *Hands) Back(ctx context.Context, app act.App) error {
 // field of one line is done by its name, as a press is.
 func (h *Hands) KeysIn(ctx context.Context, app act.App, k steps.Keys, field screen.Item, boxes []screen.Item) error {
 	return work(ctx, field, func(el C.AXUIElementRef) error {
-		if !holding(boxes) {
-			return act.ErrChanged
-		}
-		if k == (steps.Keys{Key: "return"}) && field.Kind != screen.Document {
-			if err := why(C.ax_confirm(el)); !errors.Is(err, errCannot) {
+		byName := k == (steps.Keys{Key: "return"}) && field.Kind != screen.Document && C.ax_confirms(el) != 0
+		if !byName {
+			if err := why(C.ax_cursor(C.int(app.PID), el)); err != nil {
 				return err
 			}
 		}
-		if err := why(C.ax_cursor(C.int(app.PID), el)); err != nil {
-			return err
-		}
-		if !holding(boxes) { // the cursor may have taken a moment to get there
+		if !holding(boxes) { // now, as the cursor may take a moment to get there
 			return act.ErrChanged
+		}
+		if byName {
+			return why(C.ax_confirm(el))
 		}
 		return key(app, k)
 	})

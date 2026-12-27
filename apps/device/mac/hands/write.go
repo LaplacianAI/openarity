@@ -23,8 +23,8 @@ import (
 )
 
 // arrivesIn is how long a field may take to hold what was put in it. A web page
-// tells of it a moment later.
-const arrivesIn = 400 * time.Millisecond
+// tells of it a moment later, and a slow one half a second later.
+const arrivesIn = answersIn
 
 var errSecret = errors.New("that is a password box")
 
@@ -73,7 +73,7 @@ func ways(app act.App, field screen.Item, was string, keep, from, count int, s s
 	return []func(C.AXUIElementRef) error{
 		func(el C.AXUIElementRef) error { return replace(app, el, page, from, count, s) },
 		func(el C.AXUIElementRef) error {
-			if from > 0 && (page == 0 || C.ax_styled(el) != 0) {
+			if page == 0 && from > 0 || page != 0 && C.ax_parts(el, flag(from > 0)) != 0 {
 				return errCannot
 			}
 			return put(el, string([]rune(was)[:keep])+s)

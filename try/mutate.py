@@ -7,7 +7,7 @@ M=[
  ('what a password box holds is asked',C,'	else if (!same(it->subrole, "AXSecureTextField")) {','	else {'),
  ('a password is a field',R,', "AXSecureTextField": screen.Password',''),
  ('what does not show is read',C,'	if (out || title || is(it.role, trim)','	if (title || is(it.role, trim)'),
- ('all rows are asked for',C,'	else if (!page && is(it.role, lists) && (rows','	else if (0 && (rows'),
+ ('all rows are asked for',C,'	else if (page < 0 && is(it.role, lists) && (rows','	else if (0 && (rows'),
  ('the title is said twice',C,'	if (out || title || is(it.role, trim)','	if (out || is(it.role, trim)'),
  ('the box in front is the window',C,'		int box = CFEqual(role, kAXSheetRole);','		int box = 0;'),
  ('a box has no name',R,'					items[p].Name = t.Value\n','					_ = t.Value\n'),
@@ -53,14 +53,20 @@ M=[
  ('less than what stays is enough',W,'	if letters > 0 {\n		return -1\n	}\n',''),
  ('names count as their letters',W,'	if n := int(C.ax_length(el)); n >= 0 && n != count {','	if n := int(C.ax_length(el)); n >= 0 && n != count && false {'),
  ('it is there already, and written',W,'	if words.Same(string([]rune(was)[:keep])+s, was) {\n		return nil\n	}\n',''),
- ('it is put in and the app is not told',W,'		func(el C.AXUIElementRef) error { return replace(app, el, from, count, s, web) },\n',''),
+ ('it is put in and the app is not told',W,'		func(el C.AXUIElementRef) error { return replace(app, el, page, from, count, s) },\n',''),
  ('it is written twice',W,'		if there, err := h.arrives(ctx, field, was); there || err != nil {\n			return err\n		}\n','		if _, err := h.arrives(ctx, field, was); err != nil {\n			return err\n		}\n'),
  ('it is written where the cursor was',W,'	if err := why(C.ax_mark(el, C.long(from), C.long(count))); err != nil {\n		return err\n	}\n	c := C.CString(s)','	c := C.CString(s)'),
  # keys
- ('return does not look first',K,'		if !holding(boxes) {\n			return act.ErrChanged\n		}\n',''),
- ('return is a key alone',K,'	if k == (steps.Keys{Key: "return"}) && field.Kind != screen.Document {','	if false {'),
+ ('return does not look first',K,'		if !holding(boxes) { // now, as the cursor may take a moment to get there\n			return act.ErrChanged\n		}\n',''),
+ ('return is a key alone',K,'		byName := k == (steps.Keys{Key: "return"}) &&','		byName := false && k == (steps.Keys{Key: "return"}) &&'),
  ('it goes back where there is nothing',K,'		if !it.Enabled {\n			return errors.New("there is nothing to go back to")\n		}\n',''),
  ('back is forward',K,'Key: "[", Mods: steps.Main}','Key: "]", Mods: steps.Main}'),
+ # what was closed
+ ('what was closed is still there',C,'	int e = kAXErrorSuccess;\n	for (; !e && at >= 0; at','	int e = kAXErrorSuccess;\n	at = -1;\n	for (; !e && at >= 0; at'),
+ ('a box that was closed is still there',C,'!is(it.role, apart)) continue;','1) continue;'),
+ ('a window that was closed is still there',C,'		if (top ? same(it.role, "AXMenuBar") :','		if (top ? 1 :'),
+ ('a menu has to be a window',C,'		if (top ? same(it.role, "AXMenuBar") :','		if (top ? 0 :'),
+ ('what is gone may have been done',H,'return err == act.ErrChanged }','return err == act.ErrNoWindow }'),
  # the first thread
  ('it is done though it was stopped',H,'		if begun = ctx.Err() == nil; begun {','		if begun = true; begun {'),
  ('a look goes on though it was stopped',H,'	case <-ctx.Done():\n		var none T\n		return none, ctx.Err()\n','	case <-context.Background().Done():\n		var none T\n		return none, ctx.Err()\n'),
@@ -75,12 +81,15 @@ M=[
 if os.environ.get('SCREEN'):
     M=[
  ('it is written twice',W,'		if there, err := h.arrives(ctx, field, was); there || err != nil {\n			return err\n		}\n','		if _, err := h.arrives(ctx, field, was); err != nil {\n			return err\n		}\n'),
- ('a page does no operations',W,'	if web {\n		return why(C.ax_operate','	if web && false {\n		return why(C.ax_operate'),
- ('new words have the capitals of the old',C,'	if (!e && marked) e = operate(page, CFSTR(""));\n',''),
- ('how it was set is lost',W,'		if from > 0 && (!web || C.ax_styled(el) != 0) {\n','		if from > 0 && !web {\n'),
+ ('a page does no operations',W,'	if page != 0 {\n		return why(C.ax_operate','	if page != 0 && false {\n		return why(C.ax_operate'),
+ ('new words have the capitals of the old',C,'	int e = marked ? operate(page, CFSTR("")) : kAXErrorSuccess;','	int e = kAXErrorSuccess;'),
+ ('how it was set is lost',W,'C.ax_parts(el, flag(from > 0)) != 0','C.ax_parts(el, 0) != 0'),
+ ('what is in it besides is lost',W,'page != 0 && C.ax_parts(el, flag(from > 0)) != 0','page != 0 && from > 0 && C.ax_parts(el, 1) != 0'),
+ ('a link in it is lost',C,'yes = !empty && (adds || !text);','yes = !empty && adds && text;'),
  ('it is clicked through what covers it',C,'	if (whose != pid) return 1;\n','	(void)whose; (void)pid;\n'),
  ('the pointer stays there',C,'	CGWarpMouseCursorPosition(back);\n','	(void)back;\n'),
  ('a line break is typed',W,'steps.Letters(s)','s'),
+ ('the cursor is not waited for',C,'	} while (e && later(until));\n','	} while (0);\n'),
  ('Chrome is not asked',A,'			C.ax_wake(C.int(app.PID), 1) // Chrome says no and does it all the same\n',''),
  ('an app that hangs is waited for',H,'	C.ax_patience(C.float(answersIn.Seconds()))\n','	C.ax_patience(C.float(20))\n	_ = answersIn\n'),
  ('keys have nothing held',K,'		if k.Mods&mod != 0 {\n','		if k.Mods&mod != 0 && false {\n'),
@@ -88,4 +97,4 @@ if os.environ.get('SCREEN'):
  ('what is in front is not known',A,'	return look(ctx, func() act.App { app, _ := h.app(C.apps_front()); return app })','	return look(ctx, func() act.App { return act.App{} })'),
  ]
 import mut
-mut.run(os.path.abspath(os.environ['TREE']), M, set(sys.argv[1:]))
+mut.run(S+os.environ.get('TREE','p1')+'/apps/device', M, set(sys.argv[1:]))

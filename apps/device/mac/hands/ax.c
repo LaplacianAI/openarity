@@ -382,6 +382,8 @@ static int give(AXUIElementRef el, CFStringRef what, CFTypeRef v) {
 
 int ax_press(AXUIElementRef el) { return act(el, kAXPressAction); }
 
+int ax_confirms(AXUIElementRef field) { return offers(field, kAXConfirmAction) == kAXErrorSuccess; }
+
 int ax_confirm(AXUIElementRef field) { return act(field, kAXConfirmAction); }
 
 // ax_pick picks a row by itself, or through the list it is in.
@@ -482,15 +484,19 @@ int ax_operate(AXUIElementRef page, const char *s, int marked) {
 	return e;
 }
 
-// ax_styled is whether the text of a box in a page may be set in more than one way: then
-// it has runs of its own in it, and a plain one has none.
-int ax_styled(AXUIElementRef field) {
+// ax_parts is whether a box of a page has more in it than its text tells, which is lost
+// once all of it is given anew: links, pictures, a mail that is quoted. Where some of the
+// text stays (adds), how that is set counts as well: one that can be set has runs in it.
+int ax_parts(AXUIElementRef field, int adds) {
 	CFTypeRef kids = ask(field, kAXChildrenAttribute);
 	int yes = 0;
 	for (CFIndex i = 0; kids && !yes && i < CFArrayGetCount(kids); i++) {
-		CFTypeRef role = ask((AXUIElementRef)CFArrayGetValueAtIndex(kids, i), kAXRoleAttribute);
-		yes = role && CFEqual(role, kAXStaticTextRole);
+		AXUIElementRef kid = (AXUIElementRef)CFArrayGetValueAtIndex(kids, i);
+		CFTypeRef role = ask(kid, kAXRoleAttribute), sub = ask(kid, kAXSubroleAttribute);
+		int text = role && CFEqual(role, kAXStaticTextRole), empty = sub && CFEqual(sub, CFSTR("AXEmptyGroup"));
+		yes = !empty && (adds || !text);
 		if (role) CFRelease(role);
+		if (sub) CFRelease(sub);
 	}
 	if (kids) CFRelease(kids);
 	return yes;
