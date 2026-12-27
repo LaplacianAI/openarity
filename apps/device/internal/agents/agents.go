@@ -149,6 +149,7 @@ func Claim(ctx context.Context, server, pass, verifier, version string) (Linked,
 // Self is what the server knows of this computer: whose it is, and whom it may
 // call.
 type Self struct {
+	ID     string `json:"id"`
 	Name   string `json:"name"`
 	Person string `json:"person"`
 	Team   struct {
