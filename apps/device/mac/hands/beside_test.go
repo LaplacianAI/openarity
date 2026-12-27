@@ -3,6 +3,7 @@
 package hands_test
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -327,25 +328,42 @@ func TestWhatIsCoveredIsNotClicked(t *testing.T) {
 func TestABoxInFrontTakesNoClickMeantForAnother(t *testing.T) {
 	besides(t)
 	asks, pressed := false, []string{}
-	p := program(func() []screen.Item {
-		draw := thing(0, screen.Button, "Draw", "")
-		draw.Hint = "bare"
-		out := []screen.Item{thing(0, screen.Text, "", "One"), thing(0, screen.Text, "", "Two"), thing(0, screen.Text, "", "Three"), thing(0, screen.Text, "", "Four"), draw}
-		if asks { // it hangs from the top of the window
-			out = append(out, thing(0, screen.Dialog, "Delete all?", ""), thing(6, screen.Text, "", "Delete all?"), thing(6, screen.Button, "Delete", ""))
+	p := program(func() (out []screen.Item) {
+		for i := range 20 { // some of them are beneath the box, wherever macOS hangs it
+			draw := thing(0, screen.Button, fmt.Sprint("Draw ", i), "")
+			draw.Hint = "bare"
+			out = append(out, draw)
+		}
+		if asks {
+			box := len(out) + 1
+			out = append(out, thing(0, screen.Dialog, "Delete all?", ""), thing(box, screen.Text, "", "Delete all?"), thing(box, screen.Button, "Delete", ""))
 		}
 		return out
 	})
 	p.Press = func(it screen.Item) { pressed = append(pressed, it.Label()) }
 	on := show(t, p)
-	it := item(t, on, p.App, "Draw")
+	item(t, on, p.App, "Draw 0")
 	on.Change(func() { asks = true })
 	item(t, on, p.App, "Delete")
 	time.Sleep(time.Second) // it slides down
-	for what, err := range map[string]error{"press": on.Press(t.Context(), p.App, it), "open": on.Open(t.Context(), p.App, it)} {
-		if err == nil {
-			t.Errorf("%s: it says that it did", what)
+	v, err := on.Read(t.Context(), p.App)
+	if err != nil || v.First(screen.Dialog) < 0 {
+		t.Fatalf("no box (%v):\n%s", err, v.List().Text)
+	}
+	box, tried := v[v.First(screen.Dialog)], 0
+	for _, it := range v {
+		if it.Kind != screen.Button || !strings.HasPrefix(it.Name, "Draw") || it.Y < box.Y+10 || it.Y+it.H > box.Y+box.H-10 {
+			continue
 		}
+		tried++
+		for what, err := range map[string]error{"press": on.Press(t.Context(), p.App, it), "open": on.Open(t.Context(), p.App, it)} {
+			if err == nil {
+				t.Errorf("%s %s: it says that it did", what, it.Name)
+			}
+		}
+	}
+	if tried == 0 {
+		t.Errorf("none is beneath the box, which is at %v,%v and %v high", box.X, box.Y, box.H)
 	}
 	time.Sleep(200 * time.Millisecond)
 	on.Change(func() {
