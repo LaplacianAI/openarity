@@ -89,7 +89,7 @@ function usePlaceLost(
   if (here ? here.available : found.data.next_cursor || unread) return null;
   // The place is no longer shown once it is let go, so it is named here.
   const why = here
-    ? `Not in ${label} any more. ${placeReason(here, agent.name)}`
+    ? `It no longer answers in ${label}. ${placeReason(here, agent.name)}`
     : `${agent.name} cannot answer in ${label}`;
   return `${why}. It answers in its own conversation until you choose another place.`;
 }

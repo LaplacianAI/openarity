@@ -410,7 +410,7 @@ func TestPlacesForAnAgentSayWhereItsBotIsMissing(t *testing.T) {
 	}
 	for _, w := range []string{
 		"the agent's bot is not in it: invite it first", "the agent has no bot on this channel: give it one there first",
-		"the agent's bot is not known to be in it: invite it and mention it there once", "these direct messages are with another bot: message the agent's bot first",
+		"the agent's bot is not known to be in it: invite it and mention it there once", "these direct messages are with another bot: message the agent's bot and pick those instead",
 	} {
 		if !strings.Contains(out, w) {
 			t.Errorf("no %q in:\n%s", w, out)

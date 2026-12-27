@@ -125,7 +125,7 @@ export function placeReason(p: SchedulePlace, agent?: string): string | null {
     case "agent_not_in_chat":
       return `${agent ?? "The agent"}'s bot is not known to be in it: invite it and mention it there once`;
     case "agent_not_in_direct":
-      return `These direct messages are with another bot: message ${agent ?? "the agent"}'s bot first`;
+      return `These direct messages are with another bot: message ${agent ?? "the agent"}'s bot and choose those instead`;
     default:
       return "Not available";
   }

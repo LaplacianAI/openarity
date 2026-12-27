@@ -118,7 +118,7 @@ func reasonSays(r *client.SchedulePlaceReason, forAgent bool) string {
 	case client.AgentNotInChat:
 		return "the agent's bot is not known to be in it: invite it and mention it there once"
 	case client.AgentNotInDirect:
-		return "these direct messages are with another bot: message the agent's bot first"
+		return "these direct messages are with another bot: message the agent's bot and pick those instead"
 	}
 	return cli.Safe(string(*r))
 }

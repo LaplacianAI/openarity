@@ -445,7 +445,7 @@ describe("making a schedule", () => {
       ).toBeInTheDocument();
       expect(
         within(list).getByText(
-          "These direct messages are with another bot: message scout's bot first",
+          "These direct messages are with another bot: message scout's bot and choose those instead",
         ),
       ).toBeInTheDocument();
       expect(screen.getByText(/scout's bot posts the answer/)).toBeInTheDocument();
@@ -467,7 +467,7 @@ describe("making a schedule", () => {
       await choose("ledger");
       await waitFor(() =>
         expect(said).toHaveTextContent(
-          /^Not in #releases any more\. ledger has no bot on Acme Slack: give it one there first\. It answers in its own/,
+          /^It no longer answers in #releases\. ledger has no bot on Acme Slack: give it one there first\. It answers in its own/,
         ),
       );
       expect(await answers(/^Where it answers Its own conversation$/)).toBeInTheDocument();

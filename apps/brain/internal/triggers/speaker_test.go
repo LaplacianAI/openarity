@@ -129,6 +129,9 @@ func TestAnAgentAnswersOnlyInAChatItsBotIsIn(t *testing.T) {
 	v.plat.inErr = errors.New("dial tcp: i/o timeout")
 	_, err = v.service.CreateSchedule(t.Context(), w, Origin{}, by("unknown", v.ledger, in))
 	kindIs(t, err, Unavailable, "try again in a moment")
+	v.plat.inErr = &gateway.Refusal{Msg: "slack said missing_scope (the app needs groups:read)"}
+	_, err = v.service.CreateSchedule(t.Context(), w, Origin{}, by("refused", v.ledger, in))
+	kindIs(t, err, Invalid, "could not be checked: slack said missing_scope (the app needs groups:read)")
 	v.plat.inErr = gateway.ErrCannot
 	_, err = v.service.CreateSchedule(t.Context(), w, Origin{}, by("unsaid", v.ledger, in))
 	kindIs(t, err, Invalid, "not known to be in that chat; invite it and mention it there once")
@@ -250,10 +253,12 @@ func (v *voices) hubIs(t *testing.T, agent uuid.UUID) {
 		ON CONFLICT (team_id) DO UPDATE SET hub_agent_id = excluded.hub_agent_id`, v.team, agent)
 }
 
-// kept is the bots kept with a schedule's or a watcher's own conversation.
-func (v *voices) kept(t *testing.T, own uuid.UUID) int {
+// kept is how many bots are kept with a schedule's or a watcher's own
+// conversation, which is not the chat it may answer in.
+func (v *voices) kept(t *testing.T, id uuid.UUID) int {
 	t.Helper()
-	return v.count(t, `SELECT count(*) FROM session_bots WHERE session_id = $1`, own)
+	return v.count(t, `SELECT count(*) FROM session_bots sb JOIN sessions s ON s.id = sb.session_id
+		WHERE $1 IN (s.schedule_id, s.watcher_id)`, id)
 }
 
 // Once a schedule has posted in direct messages nobody wrote in yet, they are
@@ -346,6 +351,86 @@ func TestAChatWithNoBotOnRecordIsTheChannelsOwnBots(t *testing.T) {
 	}
 }
 
+// A chat's bot is found with the chat, and kept with the schedule's own
+// conversation: the chat may be opened anew by the time it posts.
+func TestTheBotOfAPickedChatIsKeptWithTheSchedule(t *testing.T) {
+	v := newVoices(t)
+	w := v.writer(t)
+	v.bot(t, v.telegram, v.telegram, v.scout)
+	second := uuid.New()
+	v.bot(t, second, v.telegram, v.ledger)
+	group := v.session(t, v.telegram, "-100123", "group", &v.maker, v.clock.Add(-time.Hour))
+	v.heardIn(t, group, second)
+	for name, target := range map[string]Target{
+		"chat":  {Kind: TargetChat, SessionID: group},
+		"group": {Kind: TargetChannel, SessionID: group},
+	} {
+		s, err := v.service.CreateSchedule(t.Context(), w, Origin{}, by(name, v.ledger, target))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if n := v.kept(t, s.ID); n != 1 {
+			t.Errorf("%d bots kept with one made in a %s, want ledger's", n, name)
+		}
+	}
+}
+
+// The hub is held to direct messages when one is made as when one changes
+// hands, and a bot it finds there is kept for its runs.
+func TestTheHubIsGivenOnlyDirectMessagesItCanAnswerIn(t *testing.T) {
+	v := newVoices(t)
+	w := v.writer(t)
+	direct := v.session(t, v.slack, "D0LEDGER", "direct", &v.maker, v.clock.Add(-time.Hour))
+	v.heardIn(t, direct, v.ledgerBot)
+	in := hourly("hub's")
+	in.Target = Target{Kind: TargetChat, SessionID: direct}
+	watch := WatcherInput{
+		Name: "prices", Objective: "Say what changed.", Source: SourceWebPage, URL: "https://example.com/prices", Every: time.Hour, Target: in.Target,
+	}
+	_, err := v.service.CreateSchedule(t.Context(), w, Origin{}, in)
+	kindIs(t, err, Invalid, "so the hub cannot answer in them")
+	_, err = v.service.CreateWatcher(t.Context(), w, Origin{}, watch)
+	kindIs(t, err, Invalid, "so the hub cannot answer in them")
+	if n := v.count(t, `SELECT (SELECT count(*) FROM schedules) + (SELECT count(*) FROM watchers)`); n != 0 {
+		t.Errorf("%d saved, want none", n)
+	}
+	v.hubIs(t, v.ledger)
+	s, err := v.service.CreateSchedule(t.Context(), w, Origin{}, in)
+	if err != nil {
+		t.Fatalf("direct messages with the hub agent's bot = %v", err)
+	}
+	if got := v.spokeAs(t, s.ID); !is(got, v.ledgerBot) || v.kept(t, s.ID) != 1 {
+		t.Errorf("speaks through %v with %d bots kept, want the hub agent's", got, v.kept(t, s.ID))
+	}
+}
+
+// A custom channel has no bots: the hub may have its direct messages, and
+// there is no bot to keep.
+func TestTheHubTakesOverOnAChannelWithNoBots(t *testing.T) {
+	v := newVoices(t)
+	w := v.writer(t)
+	var custom uuid.UUID
+	v.scan(t, &custom, `INSERT INTO channels (team_id, provider, name, default_agent_id) VALUES ($1, 'custom', 'Desk', $2) RETURNING id`, v.team, v.scout)
+	target := Target{Kind: TargetChat, SessionID: v.session(t, custom, "desk-1", "direct", &v.maker, v.clock.Add(-time.Hour))}
+	s := v.make(t, by("desk", v.scout, target))
+	if _, err := v.service.UpdateSchedule(t.Context(), w, Ref{ID: s.ID}, SchedulePatch{Hub: true}); err != nil {
+		t.Errorf("a schedule given to the hub = %v", err)
+	}
+	made, err := v.service.CreateWatcher(t.Context(), w, Origin{}, WatcherInput{
+		Name: "prices", Objective: "Say what changed.", Source: SourceWebPage, URL: "https://example.com/prices",
+		Every: time.Hour, AgentID: &v.scout, Target: target,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := v.service.UpdateWatcher(t.Context(), w, Ref{ID: made.ID}, WatcherPatch{Hub: true}); err != nil {
+		t.Errorf("a watcher given to the hub = %v", err)
+	}
+	if n := v.kept(t, s.ID) + v.kept(t, made.ID); n != 0 {
+		t.Errorf("%d bots kept on a channel with none", n)
+	}
+}
+
 // A bot is kept with the change that gives it the place, and not by one
 // refused for something else.
 func TestABotIsKeptOnlyWithTheChangeMade(t *testing.T) {
@@ -366,18 +451,18 @@ func TestABotIsKeptOnlyWithTheChangeMade(t *testing.T) {
 	}
 	for _, c := range []struct {
 		noun   string
-		own    uuid.UUID
+		id     uuid.UUID
 		update func(name *string) error
 		ask    func() error
 	}{
-		{"schedule", s.SessionID, func(name *string) error {
+		{"schedule", s.ID, func(name *string) error {
 			_, err := v.service.UpdateSchedule(t.Context(), w, Ref{ID: s.ID}, SchedulePatch{AgentID: &v.ledger, Name: name})
 			return err
 		}, func() error {
 			_, err := v.service.ProposeScheduleChange(t.Context(), w, Origin{Run: uuid.New(), Session: s.SessionID}, Ref{ID: s.ID}, SchedulePatch{AgentID: &v.ledger})
 			return err
 		}},
-		{"watcher", watch.SessionID, func(name *string) error {
+		{"watcher", watch.ID, func(name *string) error {
 			_, err := v.service.UpdateWatcher(t.Context(), w, Ref{ID: watch.ID}, WatcherPatch{AgentID: &v.ledger, Name: name})
 			return err
 		}, func() error {
@@ -388,17 +473,17 @@ func TestABotIsKeptOnlyWithTheChangeMade(t *testing.T) {
 		if err := c.update(ptr("")); KindOf(err) != Invalid {
 			t.Fatalf("a %s with no name = %v, want it refused", c.noun, err)
 		}
-		if n := v.kept(t, c.own); n != 1 {
+		if n := v.kept(t, c.id); n != 1 {
 			t.Errorf("%d bots kept with a %s whose change was refused, want its own alone", n, c.noun)
 		}
 		// One an agent asks for is applied at the person's yes, so its bot is
 		// kept when it was checked.
-		if err := c.ask(); err != nil || v.kept(t, c.own) != 2 {
-			t.Errorf("asking a %s to be ledger's = %v with %d bots kept, want both", c.noun, err, v.kept(t, c.own))
+		if err := c.ask(); err != nil || v.kept(t, c.id) != 2 {
+			t.Errorf("asking a %s to be ledger's = %v with %d bots kept, want both", c.noun, err, v.kept(t, c.id))
 		}
-		v.exec(t, `DELETE FROM session_bots WHERE session_id = $1 AND bot_id = $2`, c.own, v.ledgerBot)
-		if err := c.update(nil); err != nil || v.kept(t, c.own) != 2 {
-			t.Errorf("a %s made ledger's = %v with %d bots kept, want both", c.noun, err, v.kept(t, c.own))
+		v.exec(t, `DELETE FROM session_bots WHERE bot_id = $1`, v.ledgerBot)
+		if err := c.update(nil); err != nil || v.kept(t, c.id) != 2 {
+			t.Errorf("a %s made ledger's = %v with %d bots kept, want both", c.noun, err, v.kept(t, c.id))
 		}
 	}
 }

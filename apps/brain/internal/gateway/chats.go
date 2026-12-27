@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -249,7 +250,8 @@ func (c *Chats) ChannelName(ctx context.Context, as ChannelBot, ref string) (str
 }
 
 // InChat is whether the bot is in a conversation of the channel, as the platform
-// tells that bot. An error is not knowing.
+// tells that bot. An error is not knowing: a *Refusal when asking again would
+// get the same no, as for a scope the app lacks.
 func (c *Chats) InChat(ctx context.Context, as ChannelBot, conversation string) (bool, error) {
 	a, ok := c.reg.PresenceAsker(as.Provider)
 	if !ok {
@@ -267,7 +269,11 @@ func (c *Chats) InChat(ctx context.Context, as ChannelBot, conversation string) 
 	if err != nil {
 		return false, err
 	}
-	return a.InChat(body)
+	in, err := a.InChat(body)
+	if errors.Is(err, ErrUnsendable) {
+		return false, &Refusal{Msg: strings.TrimPrefix(err.Error(), ErrUnsendable.Error()+": ")}
+	}
+	return in, err
 }
 
 // People is who is in a chat, as the platform tells the bot that last worked

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"maps"
+	"net/http"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -214,6 +215,34 @@ func TestARefusalIsReadWhereItIsAnAnswer(t *testing.T) {
 		InChat(t.Context(), gateway.ChannelBot{Team: uuid.New(), Channel: uuid.New(), Bot: uuid.New(), Provider: "telegram"}, "-100123")
 	if in || err != nil {
 		t.Errorf("InChat = %v, %v; want a clear no", in, err)
+	}
+}
+
+// said is a platform that answers everything with one body.
+type said string
+
+func (b said) Post(_ context.Context, _ uuid.UUID, r gateway.OutboundRequest) error {
+	return r.Accepted(http.StatusOK, []byte(b))
+}
+
+// A no that asking again would not change is a Refusal in words for a person;
+// one that may pass is not.
+func TestWhyABotsPlaceIsNotSaidIsToldApart(t *testing.T) {
+	t.Parallel()
+	reg, err := gateway.NewRegistry(slack.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for body, want := range map[string]string{
+		`{"ok":false,"error":"missing_scope","needed":"groups:read"}`: "slack said missing_scope (the app needs groups:read)",
+		`{"ok":false,"error":"internal_error"}`:                       "",
+	} {
+		_, err := gateway.NewChats(anySecret{}, reg, said(body)).
+			InChat(t.Context(), gateway.ChannelBot{Team: uuid.New(), Channel: uuid.New(), Bot: uuid.New(), Provider: "slack"}, "C0123ABCD")
+		var refused *gateway.Refusal
+		if err == nil || errors.As(err, &refused) != (want != "") || (refused != nil && refused.Msg != want) {
+			t.Errorf("%s = %#v, want the refusal %q", body, err, want)
+		}
 	}
 }
 

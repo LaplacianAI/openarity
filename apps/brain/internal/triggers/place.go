@@ -20,7 +20,7 @@ type placed struct {
 	channel       uuid.UUID
 	ref, kind     string
 	user          *uuid.UUID
-	// bot is the agent's, checked to be there; nil when none was.
+	// bot is the one it answers through, found to be there; nil when none was.
 	bot *uuid.UUID
 }
 
@@ -35,12 +35,7 @@ func (s *Service) place(ctx context.Context, who Who, t Target, agent *uuid.UUID
 	if err != nil {
 		return nil, err
 	}
-	at, err := s.placeFor(ctx, who, t, sp)
-	if err != nil {
-		return nil, err
-	}
-	at.bot = sp.on(at.channel).own()
-	return at, nil
+	return s.placeFor(ctx, who, t, sp)
 }
 
 func (s *Service) placeFor(ctx context.Context, who Who, t Target, sp *speaker) (*placed, error) {
@@ -80,15 +75,16 @@ func (s *Service) placeChat(ctx context.Context, who Who, t Target, sp *speaker)
 	if postsToGroup(TargetChat, r.Kind) && !who.ChannelWrite {
 		return nil, refuse(Forbidden, "answering in a group takes channel:write: everyone in it reads the answer")
 	}
-	if err := s.speaksIn(ctx, who.Team, sp, spot{
+	bot, err := s.speaksIn(ctx, who.Team, sp, spot{
 		channel: r.ChannelID, channelName: r.ChannelName, provider: r.Provider,
 		kind: r.Kind, ref: r.ProviderRef, sessions: []uuid.UUID{r.ID},
-	}); err != nil {
+	})
+	if err != nil {
 		return nil, err
 	}
 	return &placed{
 		target: TargetChat, label: placeLabel(r.ChannelName, chatLabel(r.Kind, savedDirect)), channel: r.ChannelID,
-		ref: r.ProviderRef, kind: r.Kind, user: r.UserID,
+		ref: r.ProviderRef, kind: r.Kind, user: r.UserID, bot: bot,
 	}, nil
 }
 
@@ -105,15 +101,16 @@ func (s *Service) placeGroup(ctx context.Context, who Who, t Target, sp *speaker
 		return nil, refuse(Invalid, "that is not a group the bot is in")
 	}
 	r := rows[0]
-	if err := s.speaksIn(ctx, who.Team, sp, spot{
+	bot, err := s.speaksIn(ctx, who.Team, sp, spot{
 		channel: r.ChannelID, channelName: r.ChannelName, provider: r.Provider,
 		kind: string(gateway.SessionGroup), ref: r.ProviderRef, sessions: []uuid.UUID{r.ID},
-	}); err != nil {
+	})
+	if err != nil {
 		return nil, err
 	}
 	return &placed{
 		target: TargetChannel, label: placeLabel(r.ChannelName, "A group"), channel: r.ChannelID,
-		ref: r.ProviderRef, kind: string(gateway.SessionGroup),
+		ref: r.ProviderRef, kind: string(gateway.SessionGroup), bot: bot,
 	}, nil
 }
 
@@ -138,7 +135,7 @@ func (s *Service) placeListed(ctx context.Context, who Who, t Target, sp *speake
 	}
 	return &placed{
 		target: TargetChannel, label: placeLabel(ch.Name, "#"+name), channel: ch.ID,
-		ref: t.Ref, kind: string(gateway.SessionGroup),
+		ref: t.Ref, kind: string(gateway.SessionGroup), bot: as.own(),
 	}, nil
 }
 
@@ -163,7 +160,7 @@ func (s *Service) placeDirect(ctx context.Context, who Who, t Target, sp *speake
 	}
 	return &placed{
 		target: TargetDirect, label: placeLabel(r.Name, savedDirect), channel: r.ID,
-		ref: ref, kind: string(gateway.SessionDirect), user: &who.User,
+		ref: ref, kind: string(gateway.SessionDirect), user: &who.User, bot: as.own(),
 	}, nil
 }
 
