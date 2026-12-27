@@ -1245,6 +1245,78 @@ func TestLostWordsCountForWhoComesLater(t *testing.T) {
 	}
 }
 
+// Words that a run did not read are the next one's of its agent. That one goes by them, and
+// so by what they said before a no: what has reached another agent since is not for it.
+// It may have begun before it is known here that the words are with anybody.
+func TestARunThatWaitedGoesByWhatItTook(t *testing.T) {
+	t.Parallel()
+	const sec = time.Second
+	for name, c := range map[string]struct {
+		stops bool // they stop everything, which the brain does not hear of; else a no gets lost
+		slow  time.Duration
+		told  string   // nothing where it has no answer in its time
+		then  []string // what is pressed once it was told
+	}{
+		"a no that got lost":                 {told: "“no, wait”", then: []string{"one"}},
+		"a no that got lost, known too late": {slow: 4 * sec, told: "“no, wait”", then: []string{"one"}},
+		"a stop":                             {stops: true, told: halted},
+		"a stop, and it is known too late":   {stops: true, slow: 4 * sec},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				on := pretend.New(board("Board", "one"))
+				b := newBrain(func(r *run) {
+					switch r.text {
+					case "look into it":
+						time.Sleep(3 * sec)
+					case "something new":
+						time.Sleep(9 * sec)
+					default:
+						r.does(`press "one"`)
+						if got, err := r.sees(); err != nil != (c.told == "") || !strings.Contains(got.Problem, c.told) || len(got.Done) > 0 {
+							t.Errorf("the agent is told %+v, %v; want nothing done and it told %q", got, err, c.told)
+						}
+						equal(t, "pressed before that", pressed(on), nil)
+						r.does(`press "one"`)
+						time.Sleep(3 * sec)
+					}
+				})
+				b.follows, b.names, b.deaf = true, map[string]string{}, true
+				b.to = func(w agents.Words) []agents.Taken {
+					if w.Text == "something new" {
+						return []agents.Taken{{Agent: "Rita", RunID: "new"}}
+					}
+					return []agents.Taken{{Agent: "Max", RunID: "run1", Steered: w.Text == "and that"}}
+				}
+				b.lost["no, wait"], b.slow["and that"] = errors.New("the server cannot be reached"), c.slow
+				s := New(b, mac, on, &person{}, nil)
+				s.Allow(true)
+				ctx, quit := context.WithCancel(t.Context())
+				waits := []func(){later(0, func() { _ = s.Listen(ctx) })}
+				synctest.Wait()
+				say := func(at time.Duration, text string) {
+					waits = append(waits, later(at, func() { _ = s.Say(t.Context(), text, false) }))
+				}
+				say(0, "look into it")
+				say(sec/2, "and that") // which run1 never reads
+				if c.stops {
+					waits = append(waits, later(sec, func() { _ = s.Stop(t.Context()) }))
+				} else {
+					say(sec, "no, wait")
+				}
+				say(2*sec, "something new")
+				time.Sleep(time.Minute)
+				quit()
+				for _, wait := range waits {
+					wait()
+				}
+				equal(t, "pressed", pressed(on), c.then)
+			})
+		})
+	}
+}
+
 // What this computer tells an agent goes by what the run went by that it is of. So after a
 // stop it is no more held than that one was, and of words that got lost it is told once.
 func TestANoticeGoesByWhatItsRunDid(t *testing.T) {
@@ -1367,8 +1439,8 @@ func TestTheNewestCountsUntilARunIsOver(t *testing.T) {
 		}
 		quit()
 		heard()
-		if len(s.jobs) != 0 || len(s.order.by) != 0 {
-			t.Errorf("%d jobs and %d runs are kept", len(s.jobs), len(s.order.by))
+		if o := s.order; len(s.jobs)+len(o.by)+len(o.took)+len(o.as) != 0 {
+			t.Errorf("%d jobs are kept, and of runs %v, %v and %v", len(s.jobs), o.by, o.took, o.as)
 		}
 	})
 }
