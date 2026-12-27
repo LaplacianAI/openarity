@@ -5,18 +5,22 @@
 #
 #   mac/scripts/build.sh [version]    makes mac/build/Openarity.app
 #
+# It is for Macs with an Apple chip, on whatever Mac it is built. ARCH=x86_64 is for an
+# Intel Mac, to try it there.
+#
 # It is signed with no identity, so macOS takes each build for another app and asks for
 # Accessibility anew.
 set -eu
 cd "$(dirname "$0")/.."
 version=${1:-0.0.0}
+arch=${ARCH:-arm64}
 app=build/Openarity.app
 
-swift build --package-path app -c release
-made=$(swift build --package-path app -c release --show-bin-path)
+swift build --package-path app -c release --arch "$arch"
+made=$(swift build --package-path app -c release --arch "$arch" --show-bin-path)
 rm -rf build
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Helpers" "$app/Contents/Resources" build/Openarity.iconset
-CGO_ENABLED=1 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags "-s -w" -o "$app/Contents/Helpers/openarity" ./cmd/openarity
+CGO_ENABLED=1 GOOS=darwin GOARCH=$([ "$arch" = x86_64 ] && echo amd64 || echo "$arch") go build -trimpath -ldflags "-s -w" -o "$app/Contents/Helpers/openarity" ./cmd/openarity
 cp "$made/Openarity" "$app/Contents/MacOS/Openarity"
 "$made/Drawn" build/Openarity.iconset
 iconutil -c icns build/Openarity.iconset -o "$app/Contents/Resources/Openarity.icns"

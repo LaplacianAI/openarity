@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        on: [macos-15-intel, macos-26]
+        on: [macos-15-intel, macos-26-intel]
     runs-on: ${{ matrix.on }}
     timeout-minutes: 20
     steps:
@@ -19,7 +19,7 @@ jobs:
           go-version-file: apps/device/go.mod
           cache-dependency-path: apps/device/go.sum
       - name: Build
-        run: apps/device/mac/scripts/build.sh 0.1.0 2>&1 | grep -v '^\[' | tail -20; cd apps/device && go build -o /tmp/zzbubble ./mac/cmd/zzbubble
+        run: ARCH=$(uname -m) apps/device/mac/scripts/build.sh 0.1.0 2>&1 | grep -v '^\[' | tail -20; cd apps/device && go build -o /tmp/zzbubble ./mac/cmd/zzbubble
       - name: The Swift tests
         run: swift test --package-path apps/device/mac/app 2>&1 | tail -15
       - name: Drive it
@@ -30,6 +30,12 @@ jobs:
           cp try/core.py $app/Contents/Helpers/openarity && chmod +x $app/Contents/Helpers/openarity
           system_profiler SPDisplaysDataType | grep Resolution || true
           python3 try/drive.py $app/Contents/MacOS/Openarity
+      - name: As on a person's Mac
+        if: always()
+        run: |
+          export BUBBLE=/tmp/bubble
+          [ -f /tmp/real-core ] && cp /tmp/real-core apps/device/mac/build/Openarity.app/Contents/Helpers/openarity
+          python3 try/first.py apps/device/mac/build/Openarity.app
       - uses: actions/upload-artifact@v7
         if: always()
         with:
