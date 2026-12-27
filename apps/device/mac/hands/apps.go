@@ -49,6 +49,14 @@ func (h *Hands) Front(ctx context.Context) (act.App, error) {
 	return look(ctx, func() act.App { app, _ := h.app(C.apps_front()); return app })
 }
 
+func inFront(app act.App) bool {
+	a := C.apps_front()
+	for _, s := range []*C.char{a.name, a.id, a.path} {
+		C.free(unsafe.Pointer(s))
+	}
+	return int(a.pid) == app.PID
+}
+
 // app is an app in the shared words, and where it lies.
 func (h *Hands) app(a C.apps_app) (act.App, string) {
 	name, id, path := text(a.name), text(a.id), text(a.path)
