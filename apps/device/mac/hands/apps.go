@@ -107,7 +107,10 @@ var places = func() []string {
 // Code. One that has just that name comes first.
 func (h *Hands) Installed(name string) (string, bool) {
 	path, ok := find(name)
-	return called(path), ok
+	if !ok {
+		return "", false
+	}
+	return called(path), true
 }
 
 func called(path string) string { return strings.TrimSuffix(filepath.Base(path), ".app") }

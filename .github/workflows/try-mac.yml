@@ -27,9 +27,5 @@ jobs:
           C
           clang -framework ApplicationServices /tmp/t.c -o /tmp/t && /tmp/t
           system_profiler SPDisplaysDataType | grep -i resolution || true
-      - name: On a window of the test itself
-        if: always()
-        run: go test -race -v -count=1 -timeout 120s ./mac/hands 2>&1 | grep -v '^=== RUN' | tail -80
-      - name: On a window of another program
-        if: always()
-        run: DEVICE_TEST_SCREEN=1 go test -v -count=1 -timeout 240s ./mac/hands 2>&1 | grep -v '^=== RUN' | tail -150
+      - name: A plain press
+        run: clang -fobjc-arc -Wno-deprecated-declarations -framework Cocoa -framework ApplicationServices ../../try/press.m -o /tmp/press && /tmp/press

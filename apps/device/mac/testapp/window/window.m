@@ -91,7 +91,8 @@ static void did(int what, Thing *t, NSString *text) {
 		return b;
 	}
 	if ([k isEqual:@"text field"] || [k isEqual:@"search field"] || [k isEqual:@"password field"]) {
-		Class c = [k isEqual:@"text field"] ? NSTextField.class : [k isEqual:@"search field"] ? NSSearchField.class : NSSecureTextField.class;
+		Class c = [k isEqual:@"search field"] ? NSSearchField.class : [k isEqual:@"password field"] ? NSSecureTextField.class
+			: [t.name isEqual:@"To:"] ? NSTokenField.class : NSTextField.class; // in a mail each name is a thing of its own
 		NSTextField *f = [[c alloc] initWithFrame:NSZeroRect];
 		f.delegate = self;
 		f.target = self;
@@ -149,7 +150,10 @@ static void did(int what, Thing *t, NSString *text) {
 	} else if ([v isKindOfClass:NSTextField.class]) {
 		NSTextField *f = (NSTextField *)v;
 		NSString *says = t.value.length || f.editable ? t.value : t.name;
-		if (![f.stringValue isEqual:says]) f.stringValue = says;
+		if ([v isKindOfClass:NSTokenField.class]) {
+			NSArray *names = says.length ? [says componentsSeparatedByString:@", "] : @[];
+			if (![[f.stringValue componentsSeparatedByString:@","] isEqual:names]) f.objectValue = names;
+		} else if (![f.stringValue isEqual:says]) f.stringValue = says;
 		if (f.editable) { f.placeholderString = t.hint; f.enabled = t.enabled; }
 		if (f.editable || [t.kind isEqual:@"image"]) f.accessibilityLabel = t.name;
 	} else if (![v isKindOfClass:NSTableView.class]) v.accessibilityLabel = t.name;

@@ -164,6 +164,25 @@ func password(t *testing.T, show func(*testing.T, *pretend.Program) Desk) {
 	}
 }
 
+// names are who gets a mail, which a program may show as things of their own in
+// the box.
+func names(t *testing.T, show func(*testing.T, *pretend.Program) Desk) {
+	to := "Priya Nair, dana@x.io"
+	p := program(func() []screen.Item { return []screen.Item{thing(0, screen.Field, "To:", to)} })
+	p.Write = func(_ screen.Item, s string) { to = s }
+	on := show(t, p)
+	if it := find(t, on, p.App, "To:"); it.Lines != to || it.Kind != screen.Field {
+		t.Errorf("it holds %q, want %q", it.Lines, to)
+	}
+	if err := on.Write(t.Context(), p.App, find(t, on, p.App, "To:"), 0, "sam@x.io"); err != nil {
+		t.Fatal(err)
+	}
+	until(t, on, "it goes to another", func() bool { return to == "sam@x.io" })
+	if it := find(t, on, p.App, "To:"); it.Lines != "sam@x.io" {
+		t.Errorf("it holds %q after that", it.Lines)
+	}
+}
+
 func box(t *testing.T, show func(*testing.T, *pretend.Program) Desk) {
 	pressed := ""
 	p := program(func() []screen.Item {
@@ -495,6 +514,21 @@ func job(t *testing.T, show func(*testing.T, *pretend.Program) Desk) {
 		}
 	})
 	if want := []string{"“Friday works for me.” Send it to Priya Nair?"}; !slices.Equal(who.asked, want) {
+		t.Errorf("asked %q, want %q", who.asked, want)
+	}
+}
+
+func forward(t *testing.T, show func(*testing.T, *pretend.Program) Desk) {
+	mail, who := inbox(), &sam{}
+	on := show(t, &mail.Program)
+	got := does(t, act.New(on, who, nil, mail.App, "Forward Priya's mail to dana@x.io and say see below"),
+		`press "Priya Nair"`, `press "Forward"`, `type "To:" "dana@x.io"`, `type "Message" "See below."`, `press "Send"`)
+	on.Change(func() {
+		if want := []pretend.Reply{{To: "dana@x.io", Text: "See below."}}; !slices.Equal(mail.Sent, want) {
+			t.Errorf("%+v, sent %+v, want %+v", got, mail.Sent, want)
+		}
+	})
+	if want := []string{"“See below.” Send it to dana@x.io?"}; !slices.Equal(who.asked, want) {
 		t.Errorf("asked %q, want %q", who.asked, want)
 	}
 }
