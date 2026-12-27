@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"mime"
@@ -29,8 +30,9 @@ const (
 // stream of notifications run for as long as the server keeps it. The slot
 // is given back when the answer is read to its end or closed, so it bounds
 // the read and the decode; the decoded files live on while the keeper stores
-// them, so a worker holds a little more than one answer's worth. A GET's answer is a server's standing stream of notifications, so
-// it never takes the slot.
+// them, so a worker holds a little more than one answer's worth. A GET's
+// answer is a server's standing stream of notifications, so it never takes
+// the slot.
 type capped struct {
 	next  http.RoundTripper
 	large chan struct{}
@@ -70,14 +72,13 @@ type cappedBody struct {
 
 	// Only Read touches these. read is the bytes of the whole answer, which
 	// the slot is judged on. For an event stream, event is the bytes since
-	// the last blank line, which is what the cap is judged on, and prev and
-	// lineLen are what is known of the line a read ended in, so a blank line
+	// the last blank line, which is what the cap is judged on, and inLine is
+	// whether the line a read ended in has anything on it, so a blank line
 	// split across two reads is still found.
-	read    int
-	sse     bool
-	event   int
-	prev    byte
-	lineLen int
+	read   int
+	sse    bool
+	event  int
+	inLine bool
 
 	// mu guards held: the client may close a body while it is being read.
 	mu     sync.Mutex
@@ -125,9 +126,7 @@ func (b *cappedBody) counted() int {
 func (b *cappedBody) account(p []byte) error {
 	b.read += len(p)
 	if b.sse {
-		for _, c := range p {
-			b.line(c)
-		}
+		b.countEvent(p)
 	}
 	if b.counted() > maxAnswerBytes {
 		return fmt.Errorf("the server's answer is over %d MiB", maxAnswerBytes>>20)
@@ -135,26 +134,24 @@ func (b *cappedBody) account(p []byte) error {
 	return nil
 }
 
-// line takes in one byte of an event stream. An event ends at a blank line,
-// a line ending straight after another, and a line ends at \n, \r\n or \r.
-func (b *cappedBody) line(c byte) {
-	b.event++
-	switch {
-	case c == '\n' && b.prev == '\r':
-		// The second half of \r\n, which ended its line already. If that
-		// line was blank, the event was counted from zero, so not this byte.
-		if b.event == 1 {
-			b.event = 0
+// countEvent counts p of an event stream. An event ends where the MCP client
+// ends one (go-sdk's scanEvents), at a line with nothing on it but returns,
+// and it ends a line at \n alone. Server-sent events may end one at \r too,
+// but the client reads on past that, holding all of it, so a server that sent
+// only those would never be stopped were they counted as an end.
+func (b *cappedBody) countEvent(p []byte) {
+	for len(p) > 0 {
+		line, rest, ended := bytes.Cut(p, []byte{'\n'})
+		b.event += len(p) - len(rest)
+		b.inLine = b.inLine || len(bytes.TrimLeft(line, "\r")) > 0
+		if ended {
+			if !b.inLine {
+				b.event = 0
+			}
+			b.inLine = false
 		}
-	case c == '\n' || c == '\r':
-		if b.lineLen == 0 {
-			b.event = 0
-		}
-		b.lineLen = 0
-	default:
-		b.lineLen++
+		p = rest
 	}
-	b.prev = c
 }
 
 // isEventStream is whether a Content-Type names a server-sent event stream.
