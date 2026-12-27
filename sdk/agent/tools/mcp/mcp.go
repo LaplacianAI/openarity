@@ -84,14 +84,13 @@ func Connect(ctx context.Context, s Server) (*Session, error) {
 		opts = &sdk.ClientOptions{Capabilities: caps}
 	}
 	client := sdk.NewClient(&sdk.Implementation{Name: "openarity", Version: "v0.3.0"}, opts)
-	live, err := client.Connect(ctx, transport, nil)
-	if err != nil {
-		return nil, fmt.Errorf("connecting to %s: %w", s.Name, err)
+	out := &Session{name: s.Name, server: s, quiet: quiet}
+	var err error
+	if out.session, err = client.Connect(ctx, transport, nil); err != nil {
+		return nil, fmt.Errorf("connecting to %s: %w", s.Name, out.cutOff(err))
 	}
-
-	out := &Session{name: s.Name, server: s, session: live, quiet: quiet}
 	if out.tools, err = out.list(ctx); err != nil {
-		_ = live.Close()
+		_ = out.Close()
 		return nil, err
 	}
 	return out, nil
