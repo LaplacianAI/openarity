@@ -3,6 +3,9 @@
 package hands_test
 
 import (
+	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -10,8 +13,10 @@ import (
 	"time"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/act"
+	"github.com/LaplacianAI/openarity/apps/device/internal/act/pretend"
 	"github.com/LaplacianAI/openarity/apps/device/internal/screen"
 	"github.com/LaplacianAI/openarity/apps/device/internal/steps"
+	"github.com/LaplacianAI/openarity/apps/device/mac/hands"
 	"github.com/LaplacianAI/openarity/apps/device/mac/testapp/window"
 )
 
@@ -260,4 +265,83 @@ func TestAppsAndAddressesAreOpened(t *testing.T) {
 		t.Fatal(err)
 	}
 	soon(t, "the Finder is in front", front(func(a act.App) bool { return a.Kind == act.Files }))
+}
+
+// Another app's window is on top of what would be clicked. That one is not what the
+// agent was shown.
+func TestWhatIsCoveredIsNotClicked(t *testing.T) {
+	besides(t)
+	pressed := map[string]int{}
+	drawn := func(name string) *pretend.Program {
+		p := program(func() []screen.Item {
+			it := thing(0, screen.Button, name, "")
+			it.Hint = "bare"
+			return []screen.Item{it}
+		})
+		p.Press = func(it screen.Item) { pressed[it.Label()]++ }
+		return p
+	}
+	under, over := drawn("Draw"), drawn("Send")
+	on := show(t, under)
+	it := item(t, on, under.App, "Draw")
+	top := show(t, over) // at the same place
+	item(t, top, over.App, "Send")
+	soon(t, "it is in front", func() bool { app, err := top.Front(t.Context()); return err == nil && app.PID == over.PID })
+	if err := on.Press(t.Context(), under.App, it); err == nil {
+		t.Error("it was clicked through what covers it")
+	}
+	time.Sleep(200 * time.Millisecond)
+	on.Change(func() {})
+	if top.Change(func() {}); len(pressed) != 0 {
+		t.Errorf("pressed %v", pressed)
+	}
+}
+
+// Chrome tells what is on its page once it is asked to. This one has a profile of its
+// own, and is not the person's.
+func TestChromeTellsWhatIsOnItsPage(t *testing.T) {
+	besides(t)
+	const chrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+	if _, err := os.Stat(chrome); err != nil {
+		t.Skip("there is no Chrome")
+	}
+	dir := t.TempDir()
+	page := filepath.Join(dir, "page.html")
+	if err := os.WriteFile(page, []byte(`<!doctype html><title>Tickets</title><h1>Two are left</h1>
+<input aria-label=Name oninput="document.title='Name: '+this.value"><textarea aria-label=Message>Dear Priya,</textarea>
+<button onclick="document.title='bought'">Buy</button>`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c := exec.CommandContext(t.Context(), chrome, "--user-data-dir="+dir, "--no-first-run", "--no-default-browser-check", "--disable-sync", "--use-mock-keychain", "file://"+page)
+	if err := c.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Process.Kill(); _ = c.Wait() })
+	app, h := act.App{PID: c.Process.Pid, Name: "Google Chrome", Kind: act.Browser}, hands.New()
+	defer h.Close()
+	for began := time.Now(); time.Since(began) < 40*time.Second; time.Sleep(200 * time.Millisecond) { // its first start takes a while
+		if v, err := h.Read(t.Context(), app); err == nil && v.First(screen.Page) >= 0 {
+			break
+		}
+	}
+	title := func(want string) {
+		t.Helper()
+		soon(t, "its title is "+want, func() bool {
+			v, err := h.Read(t.Context(), app)
+			return err == nil && strings.HasPrefix(v.Title(), want)
+		})
+	}
+	title("Tickets")
+	if err := h.Write(t.Context(), app, item(t, h, app, "Name"), 0, "Sam"); err != nil {
+		t.Error(err)
+	}
+	title("Name: Sam")
+	if err := h.Write(t.Context(), app, item(t, h, app, "Message"), 11, "\nFriday works."); err != nil {
+		t.Error(err)
+	}
+	soon(t, "the message is there", func() bool { return item(t, h, app, "Message").Lines == "Dear Priya,\nFriday works." })
+	if err := h.Press(t.Context(), app, item(t, h, app, "Buy")); err != nil {
+		t.Error(err)
+	}
+	title("bought")
 }
