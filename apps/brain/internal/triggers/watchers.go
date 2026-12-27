@@ -39,39 +39,39 @@ const (
 	waitingLife = 7 * 24 * time.Hour
 )
 
-// WatcherInput is a new watcher. A zero Cooldown is an hour; a nil AgentID is
-// the hub; a zero Target is its own conversation.
+// WatcherInput is a new watcher. A zero Cooldown is an hour; AgentID is
+// needed; a zero Target is its own conversation.
 type WatcherInput struct {
 	Name, Objective string
 	Source          string
 	URL, Selector   string
 	Every           time.Duration
 	Cooldown        *time.Duration
-	AgentID         *uuid.UUID
+	AgentID         uuid.UUID
 	Target          Target
 }
 
 // WatcherPatch changes what it sets, all at once or none of it. An empty
-// Selector clears it. Hub sets the agent back to the hub; Status pauses or
-// resumes. What it does is the maker's alone to change, as it runs as them.
+// Selector clears it. Status pauses or resumes. What it does is the maker's alone to change, as it runs as them.
 type WatcherPatch struct {
 	Name, Objective *string
 	Every, Cooldown *time.Duration
 	Selector        *string
 	AgentID         *uuid.UUID
-	Hub             bool
 	Status          *string
 }
 
 func (p WatcherPatch) changesWhatItDoes() bool {
 	return p.Name != nil || p.Objective != nil || p.Every != nil || p.Cooldown != nil ||
-		p.Selector != nil || p.AgentID != nil || p.Hub
+		p.Selector != nil || p.AgentID != nil
 }
 
 // A WatcherView is a watcher as it is shown. Secret is a webhook watcher's,
 // only in the answer that made or rolled it.
 type WatcherView struct {
 	db.Watcher
+	// AgentName is the agent it runs, "" for none.
+	AgentName string
 	// SessionID and EarlierSessionID are as ScheduleView's.
 	SessionID        uuid.UUID
 	EarlierSessionID *uuid.UUID
@@ -108,7 +108,7 @@ func (s *Service) CreateWatcher(ctx context.Context, who Who, origin Origin, in 
 		return WatcherView{}, err
 	}
 	if in.Target.Kind != "" && in.Target.Kind != TargetOwn {
-		if err := s.store.InTx(ctx, func(q *db.Queries) error { return mayMake(ctx, q, who, in.AgentID, l) }); err != nil {
+		if err := s.store.InTx(ctx, func(q *db.Queries) error { return mayMake(ctx, q, who, "watcher", in.AgentID, l) }); err != nil {
 			return WatcherView{}, err
 		}
 	}
@@ -127,11 +127,11 @@ func (s *Service) CreateWatcher(ctx context.Context, who Who, origin Origin, in 
 		}
 	}
 	err = s.store.InTx(ctx, func(q *db.Queries) error {
-		if err := mayMake(ctx, q, who, in.AgentID, l); err != nil {
+		if err := mayMake(ctx, q, who, "watcher", in.AgentID, l); err != nil {
 			return err
 		}
 		row := db.CreateWatcherParams{
-			ID: id, TeamID: who.Team, CreatedBy: who.User, AgentID: in.AgentID, Hub: in.AgentID == nil,
+			ID: id, TeamID: who.Team, CreatedBy: who.User, AgentID: in.AgentID,
 			Name: name, Objective: objective, Source: in.Source, Selector: how.selector,
 			CooldownSeconds: seconds(how.cooldown), Status: Active, Target: TargetOwn,
 		}
@@ -374,7 +374,7 @@ func (s *Service) UpdateWatcher(ctx context.Context, who Who, ref Ref, p Watcher
 // watcherAgentChange is checkAgentChange for one of the caller's own watchers.
 // Another's is left for the change itself to refuse.
 func (s *Service) watcherAgentChange(ctx context.Context, who Who, ref Ref, p WatcherPatch) (stay, error) {
-	if p.AgentID == nil && !p.Hub {
+	if p.AgentID == nil {
 		return stay{}, nil
 	}
 	v, err := s.Watcher(ctx, who, ref)
@@ -384,7 +384,7 @@ func (s *Service) watcherAgentChange(ctx context.Context, who Who, ref Ref, p Wa
 	if !madeBy(who, v.CreatedBy) {
 		return stay{}, nil
 	}
-	return s.checkAgentChange(ctx, watcherOf(&v.Watcher), p.AgentID, p.Hub)
+	return s.checkAgentChange(ctx, watcherOf(&v.Watcher), *p.AgentID)
 }
 
 func patchWatcher(ctx context.Context, q *db.Queries, row *db.Watcher, p WatcherPatch, l Limits) error {
@@ -401,14 +401,11 @@ func patchWatcher(ctx context.Context, q *db.Queries, row *db.Watcher, p Watcher
 			return err
 		}
 	}
-	switch {
-	case p.Hub:
-		row.AgentID, row.Hub = nil, true
-	case p.AgentID != nil:
-		if err := agentInTeam(ctx, q, row.TeamID, p.AgentID); err != nil {
+	if p.AgentID != nil {
+		if err := agentInTeam(ctx, q, row.TeamID, "watcher", *p.AgentID); err != nil {
 			return err
 		}
-		row.AgentID, row.Hub = p.AgentID, false
+		row.AgentID = p.AgentID
 	}
 	if p.Every != nil {
 		if row.Source == SourceWebhook {
@@ -473,8 +470,8 @@ func resumeWatcher(ctx context.Context, q *db.Queries, row *db.Watcher, now time
 		return refuse(Conflict, "the person who made this watcher may no longer post where a group reads it "+
 			"(channel:write); an admin can take it over first")
 	}
-	if !row.Hub && row.AgentID == nil {
-		return refuse(Conflict, "the agent this watcher ran was deleted; choose another, or the hub, first")
+	if err := hasAgent(watcherOf(row)); err != nil {
+		return err
 	}
 	row.Status, row.PausedReason, row.NextCheckAt, row.ConsecutiveFailures = Active, nil, &now, 0
 	if row.Source == SourceWebhook {
@@ -555,6 +552,9 @@ func (s *Service) ConfirmWatcher(ctx context.Context, who Who, origin Origin, re
 		at := proposedAt(row.ProposedAt, row.CreatedAt)
 		if now.Sub(at) > proposalLife {
 			return refuse(Conflict, "the proposal waited more than an hour and lapsed; ask for it again")
+		}
+		if err := hasAgent(watcherOf(row)); err != nil {
+			return err
 		}
 		if origin.viaTool() {
 			if err := laterMessage(ctx, q, proposal{
@@ -773,7 +773,7 @@ func (s *Service) watcherView(ctx context.Context, who Who, id uuid.UUID) (Watch
 // watcherViewOf is a watcher as its view query reads it.
 func watcherViewOf(r db.ListWatcherViewsRow) WatcherView {
 	return WatcherView{
-		Watcher: r.Watcher, SessionID: r.SessionID, EarlierSessionID: r.EarlierSessionID, SessionChannelID: r.SessionChannelID,
+		Watcher: r.Watcher, AgentName: r.AgentName, SessionID: r.SessionID, EarlierSessionID: r.EarlierSessionID, SessionChannelID: r.SessionChannelID,
 		URL: r.Url, LastOutcome: r.LastOutcome, LastCheckedAt: r.LastCheckedAt,
 	}
 }
@@ -797,7 +797,7 @@ func saveWatcherOf(r db.Watcher) db.SaveWatcherParams {
 		state = []byte("{}")
 	}
 	return db.SaveWatcherParams{
-		ID: r.ID, CreatedBy: r.CreatedBy, AgentID: r.AgentID, Hub: r.Hub, Name: r.Name, Objective: r.Objective,
+		ID: r.ID, CreatedBy: r.CreatedBy, AgentID: r.AgentID, Name: r.Name, Objective: r.Objective,
 		TargetID: r.TargetID, Selector: r.Selector, EverySeconds: r.EverySeconds, CooldownSeconds: r.CooldownSeconds,
 		State: state, Status: r.Status, PausedReason: r.PausedReason, DeletedAt: r.DeletedAt,
 		NextCheckAt: r.NextCheckAt, LastRunAt: r.LastRunAt, ConsecutiveFailures: r.ConsecutiveFailures,

@@ -10,13 +10,20 @@ import { triggerKeys, WRITE_SCHEDULES } from "@/api/scheduled";
 import { useCurrentTeam } from "@/api/session";
 import type { CreateWatcherRequest, Watcher } from "@/api/types";
 import { ReadOnlyNote } from "@/components/registry-bits";
+import { focusAgentField } from "@/components/schedule-fields";
 import { WatcherForm } from "@/components/schedule-form";
 import { FormLoading, TriggerHeader } from "@/components/schedule-page";
 import { SecretReveal } from "@/components/secret-reveal";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui-bits";
 import { LeaveGuard, SaveBar } from "@/components/unsaved";
-import { emptyWatcherDraft, type WatcherDraft, watcherRequest } from "@/lib/schedule-draft";
+import {
+  emptyWatcherDraft,
+  NEEDS_AGENT,
+  stillWrong,
+  type WatcherDraft,
+  watcherRequest,
+} from "@/lib/schedule-draft";
 
 export const Route = createFileRoute("/ui/schedules/watchers/new")({
   component: NewWatcher,
@@ -107,6 +114,7 @@ function WatcherMaker({ teamId }: { teamId: string }) {
         const body = watcherRequest(draft);
         if (typeof body === "string") {
           setProblem(body);
+          if (body === NEEDS_AGENT) focusAgentField();
           return;
         }
         setProblem(null);
@@ -117,6 +125,7 @@ function WatcherMaker({ teamId }: { teamId: string }) {
         teamId={teamId}
         draft={draft}
         set={(patch) => setDraft((d) => ({ ...d, ...patch }))}
+        noAgent={problem === NEEDS_AGENT}
       />
       <SaveBar
         status={
@@ -124,7 +133,7 @@ function WatcherMaker({ teamId }: { teamId: string }) {
             ? "It shows its address and secret once it is made."
             : "Its first look is kept to compare against; a change after that runs it."
         }
-        problem={problem}
+        problem={stillWrong(problem, draft.agent)}
       >
         <Button
           type="button"

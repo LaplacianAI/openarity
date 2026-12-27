@@ -170,10 +170,6 @@ func (h *handler) updateWatcher(w http.ResponseWriter, r *http.Request) {
 		if !api.DecodeJSONWithin(w, r, &req, maxBody) {
 			return triggers.WatcherView{}, errAnswered
 		}
-		if req.Hub && req.AgentID != nil {
-			http.Error(w, "give agent_id or hub, not both", http.StatusBadRequest)
-			return triggers.WatcherView{}, errAnswered
-		}
 		if req.Status != nil && *req.Status != triggers.Active && *req.Status != triggers.Paused {
 			http.Error(w, "status must be active or paused", http.StatusBadRequest)
 			return triggers.WatcherView{}, errAnswered
@@ -182,7 +178,7 @@ func (h *handler) updateWatcher(w http.ResponseWriter, r *http.Request) {
 			return triggers.WatcherView{}, errAnswered
 		}
 		patch := triggers.WatcherPatch{
-			Name: req.Name, Objective: req.Objective, Selector: req.Selector, AgentID: req.AgentID, Hub: req.Hub,
+			Name: req.Name, Objective: req.Objective, Selector: req.Selector, AgentID: req.AgentID,
 			Status: req.Status,
 		}
 		if req.EverySeconds != nil {
@@ -300,7 +296,7 @@ type watcher struct {
 	EverySeconds     *int32         `json:"every_seconds,omitempty"`
 	CooldownSeconds  int32          `json:"cooldown_seconds"`
 	AgentID          *uuid.UUID     `json:"agent_id,omitempty"`
-	Hub              bool           `json:"hub"`
+	AgentName        string         `json:"agent_name,omitempty"`
 	Target           target         `json:"target"`
 	SessionID        uuid.UUID      `json:"session_id"`
 	EarlierSessionID *uuid.UUID     `json:"earlier_session_id,omitempty"`
@@ -321,7 +317,7 @@ type watcher struct {
 func (h *handler) watcherView(v triggers.WatcherView) watcher {
 	out := watcher{
 		ID: v.ID, Name: v.Name, Objective: v.Objective, Source: v.Source, Selector: v.Selector,
-		EverySeconds: v.EverySeconds, CooldownSeconds: v.CooldownSeconds, AgentID: v.AgentID, Hub: v.Hub,
+		EverySeconds: v.EverySeconds, CooldownSeconds: v.CooldownSeconds, AgentID: v.AgentID, AgentName: v.AgentName,
 		Target: target{Kind: v.Target, Label: v.TargetLabel}, SessionID: v.SessionID, EarlierSessionID: v.EarlierSessionID,
 		Status:       v.Status,
 		PausedReason: v.PausedReason, NextCheckAt: v.NextCheckAt, LastCheckAt: v.LastCheckedAt,
@@ -345,19 +341,19 @@ func (h *handler) watcherView(v triggers.WatcherView) watcher {
 }
 
 type createWatcherRequest struct {
-	Name            string     `json:"name"`
-	Objective       string     `json:"objective"`
-	Source          string     `json:"source"`
-	URL             string     `json:"url"`
-	Selector        string     `json:"selector"`
-	EverySeconds    int64      `json:"every_seconds"`
-	CooldownSeconds *int64     `json:"cooldown_seconds"`
-	AgentID         *uuid.UUID `json:"agent_id"`
-	Target          *pick      `json:"target"`
+	Name            string    `json:"name"`
+	Objective       string    `json:"objective"`
+	Source          string    `json:"source"`
+	URL             string    `json:"url"`
+	Selector        string    `json:"selector"`
+	EverySeconds    int64     `json:"every_seconds"`
+	CooldownSeconds *int64    `json:"cooldown_seconds"`
+	AgentID         uuid.UUID `json:"agent_id"`
+	Target          *pick     `json:"target"`
 }
 
 // updateWatcherRequest changes what it names. An empty selector clears it;
-// hub sets the agent back to the hub; status pauses or resumes.
+// status pauses or resumes.
 type updateWatcherRequest struct {
 	Name            *string    `json:"name"`
 	Objective       *string    `json:"objective"`
@@ -365,7 +361,6 @@ type updateWatcherRequest struct {
 	EverySeconds    *int64     `json:"every_seconds"`
 	CooldownSeconds *int64     `json:"cooldown_seconds"`
 	AgentID         *uuid.UUID `json:"agent_id"`
-	Hub             bool       `json:"hub"`
 	Status          *string    `json:"status"`
 }
 

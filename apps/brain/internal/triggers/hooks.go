@@ -165,6 +165,11 @@ func (s *Service) RollSecret(ctx context.Context, who Who, ref Ref) (WatcherView
 	default:
 		return WatcherView{}, refuse(Conflict, "this watcher is %s; it has no secret to make", v.Status)
 	}
+	if v.Status == WaitingSecret {
+		if err := hasAgent(watcherOf(&v.Watcher)); err != nil {
+			return WatcherView{}, err
+		}
+	}
 	secret := newSecret()
 	if err := s.putSecret(ctx, &v.Watcher, secret); err != nil {
 		return WatcherView{}, err
@@ -402,7 +407,7 @@ func deliver(ctx context.Context, q *db.Queries, row *db.Watcher, fresh *pending
 	id := uuid.New()
 	if _, err := q.CreateTriggeredRun(ctx, db.CreateTriggeredRunParams{
 		ID: id, TeamID: row.TeamID, SessionID: g.session.ID, Own: g.own, Target: row.Target, UserID: *row.CreatedBy,
-		AgentID: row.AgentID, Hub: row.Hub, Input: input,
+		AgentID: *row.AgentID, Input: input,
 	}); err != nil {
 		return delivered{}, fmt.Errorf("start the watcher's run: %w", err)
 	}

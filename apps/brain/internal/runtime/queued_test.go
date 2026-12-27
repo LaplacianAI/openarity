@@ -244,8 +244,8 @@ func TestARunIsLiveForSomeoneAtTheirComputerAlone(t *testing.T) {
 		{"on the team's app", func() { f.answersAtAComputer(t) }, true},
 		{"a schedule's on the app", func() {
 			f.mustExec(t, `WITH s AS (
-				INSERT INTO schedules (id, team_id, created_by, hub, name, objective, kind, rule, anchor, timezone, status, next_fire_at)
-				SELECT gen_random_uuid(), r.team_id, m.user_id, true, 'Walk', 'o', 'every', '86400', now(), 'UTC', 'active', now() + interval '1 day'
+				INSERT INTO schedules (id, team_id, created_by, name, objective, kind, rule, anchor, timezone, status, next_fire_at)
+				SELECT gen_random_uuid(), r.team_id, m.user_id, 'Walk', 'o', 'every', '86400', now(), 'UTC', 'active', now() + interval '1 day'
 				FROM runs r JOIN messages m ON m.id = r.message_id WHERE r.id = $1 RETURNING id, team_id)
 				INSERT INTO schedule_fires (schedule_id, team_id, scheduled_for, outcome, run_id) SELECT id, team_id, now(), 'started', $1 FROM s`, f.run)
 		}, false},

@@ -259,12 +259,8 @@ func (h *handler) update(w http.ResponseWriter, r *http.Request) {
 			return triggers.ScheduleView{}, errAnswered
 		}
 		patch := triggers.SchedulePatch{
-			Name: req.Name, Objective: req.Objective, Timezone: req.Timezone, AgentID: req.AgentID, Hub: req.Hub,
+			Name: req.Name, Objective: req.Objective, Timezone: req.Timezone, AgentID: req.AgentID,
 			Status: req.Status,
-		}
-		if req.Hub && req.AgentID != nil {
-			http.Error(w, "give agent_id or hub, not both", http.StatusBadRequest)
-			return triggers.ScheduleView{}, errAnswered
 		}
 		if req.When != nil {
 			rule, ok := whenFrom(w, *req.When)
@@ -567,8 +563,9 @@ func whenFrom(w http.ResponseWriter, b whenBody) (triggers.When, bool) {
 	}
 }
 
-// targets lists where the caller may have a schedule answer: the picker's
-// places, searched by q, of one kind if asked, a page at a time.
+// targets lists where the caller may have a schedule that runs agent_id
+// answer: the picker's places, searched by q, of one kind if asked, a page at
+// a time.
 func (h *handler) targets(w http.ResponseWriter, r *http.Request) {
 	who, ok := h.begin(w, r)
 	if !ok {
@@ -586,14 +583,15 @@ func (h *handler) targets(w http.ResponseWriter, r *http.Request) {
 	if raw := r.URL.Query().Get("cursor"); raw != "" && !api.DecodeCursor(w, raw, &offset) {
 		return
 	}
-	var agent *uuid.UUID
-	if raw := r.URL.Query().Get("agent_id"); raw != "" {
-		id, err := uuid.Parse(raw)
-		if err != nil {
-			http.Error(w, "agent_id must be a UUID", http.StatusBadRequest)
-			return
-		}
-		agent = &id
+	raw := r.URL.Query().Get("agent_id")
+	if raw == "" {
+		http.Error(w, "agent_id is needed: a schedule answers where its agent can", http.StatusBadRequest)
+		return
+	}
+	agent, err := uuid.Parse(raw)
+	if err != nil {
+		http.Error(w, "agent_id must be a UUID", http.StatusBadRequest)
+		return
 	}
 	page, err := h.service.Targets(r.Context(), who, triggers.TargetQuery{
 		Agent: agent, Q: q, Kind: r.URL.Query().Get("kind"), Offset: max(offset, 0), Limit: int(limit),

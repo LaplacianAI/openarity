@@ -52,7 +52,7 @@ func (v *voices) heardIn(t *testing.T, session, bot uuid.UUID) {
 // by is an hourly schedule of agent's, answering in target.
 func by(name string, agent uuid.UUID, target Target) ScheduleInput {
 	in := hourly(name)
-	in.AgentID, in.Target = &agent, target
+	in.AgentID, in.Target = agent, target
 	return in
 }
 
@@ -246,13 +246,6 @@ func TestAnAskedChangeOfAgentIsCheckedWhenAsked(t *testing.T) {
 	}
 }
 
-// hubIs has the team's hub be an agent.
-func (v *voices) hubIs(t *testing.T, agent uuid.UUID) {
-	t.Helper()
-	v.exec(t, `INSERT INTO team_settings (team_id, hub_agent_id) VALUES ($1, $2)
-		ON CONFLICT (team_id) DO UPDATE SET hub_agent_id = excluded.hub_agent_id`, v.team, agent)
-}
-
 // kept is how many bots are kept with a schedule's or a watcher's own
 // conversation, which is not the chat it may answer in.
 func (v *voices) kept(t *testing.T, id uuid.UUID) int {
@@ -262,8 +255,7 @@ func (v *voices) kept(t *testing.T, id uuid.UUID) int {
 }
 
 // Once a schedule has posted in direct messages nobody wrote in yet, they are
-// a chat with no bot on record: still its bot's, not the channel's first's,
-// and not the hub's either.
+// a chat with no bot on record: still its bot's, not the channel's first's.
 func TestDirectMessagesStayTheirBotsOnceAScheduleHasPosted(t *testing.T) {
 	v := newVoices(t)
 	w := v.writer(t)
@@ -276,68 +268,18 @@ func TestDirectMessagesStayTheirBotsOnceAScheduleHasPosted(t *testing.T) {
 		AND NOT EXISTS (SELECT 1 FROM session_bots sb WHERE sb.session_id = ss.id)`); n != 1 {
 		t.Fatalf("%d chats opened with no bot on record, want the one it posted in", n)
 	}
-	for name, p := range map[string]SchedulePatch{"scout": {AgentID: &v.scout}, "the hub": {Hub: true}} {
-		_, err := v.service.UpdateSchedule(t.Context(), w, Ref{ID: s.ID}, p)
-		kindIs(t, err, Invalid, "another agent's bot, so "+name)
-		_, err = v.service.ProposeScheduleChange(t.Context(), w, Origin{Run: uuid.New(), Session: s.SessionID}, Ref{ID: s.ID}, p)
-		kindIs(t, err, Invalid, "another agent's bot, so "+name)
-	}
-	if n := v.count(t, `SELECT count(*) FROM schedules WHERE agent_id = $1 AND NOT hub AND pending IS NULL`, v.ledger); n != 1 {
+	p := SchedulePatch{AgentID: &v.scout}
+	_, err := v.service.UpdateSchedule(t.Context(), w, Ref{ID: s.ID}, p)
+	kindIs(t, err, Invalid, "another agent's bot, so scout")
+	_, err = v.service.ProposeScheduleChange(t.Context(), w, Origin{Run: uuid.New(), Session: s.SessionID}, Ref{ID: s.ID}, p)
+	kindIs(t, err, Invalid, "another agent's bot, so scout")
+	if n := v.count(t, `SELECT count(*) FROM schedules WHERE agent_id = $1 AND pending IS NULL`, v.ledger); n != 1 {
 		t.Error("a refused change changed it")
 	}
 }
 
-// The hub answers through its agent's bot or the channel's own, so it takes
-// over direct messages with either, and speaks there as that one.
-func TestTheHubTakesOverOnlyDirectMessagesItCanAnswerIn(t *testing.T) {
-	v := newVoices(t)
-	w := v.writer(t)
-	v.letIn(t, v.slack, "U0MAKER12", v.maker)
-	direct := Target{Kind: TargetDirect, ChannelID: v.slack}
-	toHub := func(id uuid.UUID) error {
-		_, err := v.service.UpdateSchedule(t.Context(), w, Ref{ID: id}, SchedulePatch{Hub: true})
-		return err
-	}
-	channelsOwn := v.make(t, by("scout's", v.scout, direct))
-	if err := toHub(channelsOwn.ID); err != nil {
-		t.Errorf("direct messages with the channel's own bot = %v, want the hub's to answer in", err)
-	}
-	hubs := v.make(t, by("ledger's", v.ledger, direct))
-	v.hubIs(t, v.ledger)
-	if err := toHub(hubs.ID); err != nil {
-		t.Fatalf("direct messages with its agent's bot = %v, want the hub's to answer in", err)
-	}
-	if got := v.spokeAs(t, hubs.ID); !is(got, v.ledgerBot) {
-		t.Errorf("speaks through %v, want the hub agent's bot", got)
-	}
-	// Elsewhere the hub is not checked, and one it has already asks nothing.
-	in, err := v.service.CreateSchedule(t.Context(), w, Origin{}, by("channel", v.ledger, Target{Kind: TargetChannel, ChannelID: v.slack, Ref: "C0FIN"}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	v.hubIs(t, v.mute)
-	if err := toHub(in.ID); err != nil {
-		t.Errorf("a channel = %v, want the hub not checked there", err)
-	}
-	if err := toHub(hubs.ID); err != nil {
-		t.Errorf("one the hub runs already = %v, want no check", err)
-	}
-
-	made, err := v.service.CreateWatcher(t.Context(), w, Origin{}, WatcherInput{
-		Name: "prices", Objective: "Say what changed.", Source: SourceWebPage, URL: "https://example.com/prices",
-		Every: time.Hour, AgentID: &v.ledger, Target: direct,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = v.service.UpdateWatcher(t.Context(), w, Ref{ID: made.ID}, WatcherPatch{Hub: true})
-	kindIs(t, err, Invalid, "so the hub cannot answer in them")
-	_, err = v.service.ProposeWatcherChange(t.Context(), w, Origin{Run: uuid.New(), Session: made.SessionID}, Ref{ID: made.ID}, WatcherPatch{Hub: true})
-	kindIs(t, err, Invalid, "so the hub cannot answer in them")
-}
-
 // Direct messages from before bots were kept are with the channel's own, the
-// only one it had: its agent and the hub answer there, and no other.
+// only one it had: its agent answers there, and no other.
 func TestAChatWithNoBotOnRecordIsTheChannelsOwnBots(t *testing.T) {
 	v := newVoices(t)
 	w := v.writer(t)
@@ -346,8 +288,10 @@ func TestAChatWithNoBotOnRecordIsTheChannelsOwnBots(t *testing.T) {
 	kindIs(t, err, Invalid, "another agent's bot")
 	s := v.make(t, by("scout's", v.scout, old))
 	v.exec(t, `DELETE FROM session_bots`)
-	if _, err := v.service.UpdateSchedule(t.Context(), w, Ref{ID: s.ID}, SchedulePatch{Hub: true}); err != nil {
-		t.Errorf("given to the hub = %v, want it to answer as the channel's own bot", err)
+	_, err = v.service.UpdateSchedule(t.Context(), w, Ref{ID: s.ID}, SchedulePatch{AgentID: &v.ledger})
+	kindIs(t, err, Invalid, "another agent's bot")
+	if _, err := v.service.UpdateSchedule(t.Context(), w, Ref{ID: s.ID}, SchedulePatch{AgentID: &v.scout}); err != nil {
+		t.Errorf("kept with scout = %v", err)
 	}
 }
 
@@ -375,56 +319,27 @@ func TestTheBotOfAPickedChatIsKeptWithTheSchedule(t *testing.T) {
 	}
 }
 
-// The hub is held to direct messages when one is made as when one changes
-// hands, and a bot it finds there is kept for its runs.
-func TestTheHubIsGivenOnlyDirectMessagesItCanAnswerIn(t *testing.T) {
-	v := newVoices(t)
-	w := v.writer(t)
-	direct := v.session(t, v.slack, "D0LEDGER", "direct", &v.maker, v.clock.Add(-time.Hour))
-	v.heardIn(t, direct, v.ledgerBot)
-	in := hourly("hub's")
-	in.Target = Target{Kind: TargetChat, SessionID: direct}
-	watch := WatcherInput{
-		Name: "prices", Objective: "Say what changed.", Source: SourceWebPage, URL: "https://example.com/prices", Every: time.Hour, Target: in.Target,
-	}
-	_, err := v.service.CreateSchedule(t.Context(), w, Origin{}, in)
-	kindIs(t, err, Invalid, "so the hub cannot answer in them")
-	_, err = v.service.CreateWatcher(t.Context(), w, Origin{}, watch)
-	kindIs(t, err, Invalid, "so the hub cannot answer in them")
-	if n := v.count(t, `SELECT (SELECT count(*) FROM schedules) + (SELECT count(*) FROM watchers)`); n != 0 {
-		t.Errorf("%d saved, want none", n)
-	}
-	v.hubIs(t, v.ledger)
-	s, err := v.service.CreateSchedule(t.Context(), w, Origin{}, in)
-	if err != nil {
-		t.Fatalf("direct messages with the hub agent's bot = %v", err)
-	}
-	if got := v.spokeAs(t, s.ID); !is(got, v.ledgerBot) || v.kept(t, s.ID) != 1 {
-		t.Errorf("speaks through %v with %d bots kept, want the hub agent's", got, v.kept(t, s.ID))
-	}
-}
-
-// A custom channel has no bots: the hub may have its direct messages, and
-// there is no bot to keep.
-func TestTheHubTakesOverOnAChannelWithNoBots(t *testing.T) {
+// A custom channel has no bots: another agent may have its direct messages,
+// and there is no bot to keep.
+func TestAnotherAgentTakesOverOnAChannelWithNoBots(t *testing.T) {
 	v := newVoices(t)
 	w := v.writer(t)
 	var custom uuid.UUID
 	v.scan(t, &custom, `INSERT INTO channels (team_id, provider, name, default_agent_id) VALUES ($1, 'custom', 'Desk', $2) RETURNING id`, v.team, v.scout)
 	target := Target{Kind: TargetChat, SessionID: v.session(t, custom, "desk-1", "direct", &v.maker, v.clock.Add(-time.Hour))}
 	s := v.make(t, by("desk", v.scout, target))
-	if _, err := v.service.UpdateSchedule(t.Context(), w, Ref{ID: s.ID}, SchedulePatch{Hub: true}); err != nil {
-		t.Errorf("a schedule given to the hub = %v", err)
+	if _, err := v.service.UpdateSchedule(t.Context(), w, Ref{ID: s.ID}, SchedulePatch{AgentID: &v.mute}); err != nil {
+		t.Errorf("a schedule given to another agent = %v", err)
 	}
 	made, err := v.service.CreateWatcher(t.Context(), w, Origin{}, WatcherInput{
 		Name: "prices", Objective: "Say what changed.", Source: SourceWebPage, URL: "https://example.com/prices",
-		Every: time.Hour, AgentID: &v.scout, Target: target,
+		Every: time.Hour, AgentID: v.scout, Target: target,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := v.service.UpdateWatcher(t.Context(), w, Ref{ID: made.ID}, WatcherPatch{Hub: true}); err != nil {
-		t.Errorf("a watcher given to the hub = %v", err)
+	if _, err := v.service.UpdateWatcher(t.Context(), w, Ref{ID: made.ID}, WatcherPatch{AgentID: &v.mute}); err != nil {
+		t.Errorf("a watcher given to another agent = %v", err)
 	}
 	if n := v.kept(t, s.ID) + v.kept(t, made.ID); n != 0 {
 		t.Errorf("%d bots kept on a channel with none", n)
@@ -444,7 +359,7 @@ func TestABotIsKeptOnlyWithTheChangeMade(t *testing.T) {
 	}
 	watch, err := v.service.CreateWatcher(t.Context(), w, Origin{}, WatcherInput{
 		Name: "prices", Objective: "Say what changed.", Source: SourceWebPage, URL: "https://example.com/prices",
-		Every: time.Hour, AgentID: &v.scout, Target: target,
+		Every: time.Hour, AgentID: v.scout, Target: target,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -512,22 +427,6 @@ func TestAScheduleWhoseBotIsNotKnownThereSpeaksAsTheChannel(t *testing.T) {
 	}
 }
 
-// One no agent is named on is the hub's, and no bot is checked for it: it
-// speaks through its hub agent's bot where that is known to be, as others do.
-func TestTheHubsScheduleIsMadeAnywhereAsBefore(t *testing.T) {
-	v := newVoices(t)
-	v.hubIs(t, v.scout)
-	in := hourly("hub's")
-	in.Target = Target{Kind: TargetChannel, ChannelID: v.slack, Ref: "C0FIN"}
-	s, err := v.service.CreateSchedule(t.Context(), v.writer(t), Origin{}, in)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := v.spokeAs(t, s.ID); !is(got, v.slack) {
-		t.Errorf("speaks through %v, want the hub agent's bot, the channel's own", got)
-	}
-}
-
 // A channel with no bots names the agent to its receiver: any agent answers.
 func TestAnyAgentAnswersOnAChannelWithNoBots(t *testing.T) {
 	v := newVoices(t)
@@ -539,7 +438,7 @@ func TestAnyAgentAnswersOnAChannelWithNoBots(t *testing.T) {
 	if got := v.spokeAs(t, s.ID); got != nil {
 		t.Errorf("speaks through %v, want none", got)
 	}
-	page, err := v.service.Targets(t.Context(), v.who(), TargetQuery{Agent: &v.mute, Kind: TargetChat, Limit: 50})
+	page, err := v.service.Targets(t.Context(), v.who(), TargetQuery{Agent: v.mute, Kind: TargetChat, Limit: 50})
 	if err != nil || len(page.Items) != 1 || !page.Items[0].Available {
 		t.Errorf("places = %+v, %v; want it pickable", page.Items, err)
 	}
@@ -551,11 +450,11 @@ func TestAWatcherSpeaksThroughItsAgentsBot(t *testing.T) {
 	w := v.writer(t)
 	in := WatcherInput{
 		Name: "prices", Objective: "Say what changed.", Source: SourceWebPage, URL: "https://example.com/prices", Every: time.Hour,
-		AgentID: &v.mute, Target: Target{Kind: TargetChannel, ChannelID: v.slack, Ref: "C0FIN"},
+		AgentID: v.mute, Target: Target{Kind: TargetChannel, ChannelID: v.slack, Ref: "C0FIN"},
 	}
 	_, err := v.service.CreateWatcher(t.Context(), w, Origin{}, in)
 	kindIs(t, err, Invalid, "mute has no bot on Acme Slack")
-	in.AgentID = &v.ledger
+	in.AgentID = v.ledger
 	made, err := v.service.CreateWatcher(t.Context(), w, Origin{}, in)
 	if err != nil {
 		t.Fatal(err)
@@ -585,7 +484,7 @@ func TestPlacesAreListedForTheAgentThatIsToAnswer(t *testing.T) {
 
 	reasons := func(who Who, agent uuid.UUID) map[string]string {
 		t.Helper()
-		page, err := v.service.Targets(t.Context(), who, TargetQuery{Agent: &agent, Limit: 50})
+		page, err := v.service.Targets(t.Context(), who, TargetQuery{Agent: agent, Limit: 50})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -632,8 +531,8 @@ func TestPlacesAreListedForTheAgentThatIsToAnswer(t *testing.T) {
 	v.scan(t, &team, `INSERT INTO teams (name) VALUES ('another') RETURNING id`)
 	v.scan(t, &theirs, `INSERT INTO agents (team_id, name, model_name, max_tokens, pattern, max_steps)
 		VALUES ($1, 'theirs', 'test/model', 1024, 'react', 5) RETURNING id`, team)
-	for _, other := range []uuid.UUID{uuid.New(), theirs} {
-		_, err := v.service.Targets(t.Context(), w, TargetQuery{Agent: &other, Limit: 50})
+	for _, other := range []uuid.UUID{uuid.Nil, uuid.New(), theirs} {
+		_, err := v.service.Targets(t.Context(), w, TargetQuery{Agent: other, Limit: 50})
 		kindIs(t, err, Invalid, "no such agent")
 	}
 }

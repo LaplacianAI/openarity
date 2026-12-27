@@ -19,7 +19,6 @@ type trigger struct {
 	id, team     uuid.UUID
 	maker        *uuid.UUID
 	agent        *uuid.UUID
-	hub          bool
 	target       string
 	status       string
 	pausedReason *string
@@ -29,16 +28,28 @@ type trigger struct {
 
 func scheduleOf(row *db.Schedule) trigger {
 	return trigger{
-		id: row.ID, team: row.TeamID, maker: row.CreatedBy, agent: row.AgentID, hub: row.Hub, target: row.Target,
+		id: row.ID, team: row.TeamID, maker: row.CreatedBy, agent: row.AgentID, target: row.Target,
 		status: row.Status, pausedReason: row.PausedReason, noun: "schedule",
 	}
 }
 
 func watcherOf(row *db.Watcher) trigger {
 	return trigger{
-		id: row.ID, team: row.TeamID, maker: row.CreatedBy, agent: row.AgentID, hub: row.Hub, target: row.Target,
+		id: row.ID, team: row.TeamID, maker: row.CreatedBy, agent: row.AgentID, target: row.Target,
 		status: row.Status, pausedReason: row.PausedReason, noun: "watcher",
 	}
+}
+
+// hasAgent refuses to start one with no agent to run (NoAgent).
+func hasAgent(t trigger) error {
+	if t.agent == nil {
+		return noAgent(t.noun)
+	}
+	return nil
+}
+
+func noAgent(noun string) error {
+	return refuse(Conflict, "this %s has no agent to run it; choose one first", noun)
 }
 
 // session is the trigger's own conversation.
@@ -175,17 +186,15 @@ func gateOf(ctx context.Context, q *db.Queries, t trigger, l Limits, now time.Ti
 			return gate{outcome: skippedMaker, pause: MakerCannotRun}, nil
 		}
 	}
-	// An agent deleted leaves neither it nor the hub; one still there is held
-	// until the run names it.
-	if !t.hub && t.agent == nil {
-		return gate{outcome: skippedTarget, pause: TargetGone}, nil
+	// An agent deleted leaves none; one still there is held until the run
+	// names it.
+	if t.agent == nil {
+		return gate{outcome: skippedTarget, pause: NoAgent}, nil
 	}
-	if !t.hub {
-		if _, err := q.HoldAgent(ctx, db.HoldAgentParams{ID: *t.agent, TeamID: t.team}); errors.Is(err, pgx.ErrNoRows) {
-			return gate{outcome: skippedTarget, pause: TargetGone}, nil
-		} else if err != nil {
-			return gate{}, fmt.Errorf("hold the %s's agent: %w", t.noun, err)
-		}
+	if _, err := q.HoldAgent(ctx, db.HoldAgentParams{ID: *t.agent, TeamID: t.team}); errors.Is(err, pgx.ErrNoRows) {
+		return gate{outcome: skippedTarget, pause: NoAgent}, nil
+	} else if err != nil {
+		return gate{}, fmt.Errorf("hold the %s's agent: %w", t.noun, err)
 	}
 	if err := q.LockTeamTriggers(ctx, t.team); err != nil {
 		return gate{}, fmt.Errorf("take the team's trigger lock: %w", err)
@@ -238,11 +247,7 @@ func busyInChat(ctx context.Context, q *db.Queries, t trigger, own uuid.UUID, ch
 	} else if err != nil {
 		return gate{}, fmt.Errorf("take the chat the %s answers in: %w", t.noun, err)
 	}
-	agent := t.agent
-	if t.hub {
-		agent = nil
-	}
-	if _, err := q.ActiveAgentRun(ctx, db.ActiveAgentRunParams{SessionID: chat.ID, AgentID: agent, TeamID: t.team}); err == nil {
+	if _, err := q.ActiveAgentRun(ctx, db.ActiveAgentRunParams{SessionID: chat.ID, AgentID: t.agent, TeamID: t.team}); err == nil {
 		g.busy = true
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return gate{}, fmt.Errorf("check the %s's agent in its chat: %w", t.noun, err)

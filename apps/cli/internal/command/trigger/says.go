@@ -2,6 +2,7 @@ package trigger
 
 import (
 	"context"
+	"regexp"
 	"strconv"
 	"time"
 
@@ -39,6 +40,35 @@ func LengthSays(sec int64) string {
 	}
 	return d.String()
 }
+
+// AgentRow is the agent one runs, or how to give it one. change is the command
+// that changes it, such as `oa schedules update acme digest`.
+func AgentRow(table *printer.Table, opts *cli.Options, id *uuid.UUID, name *string, paused bool, change string) {
+	if id == nil {
+		how := change + " --agent NAME"
+		if paused {
+			how += ", then resume it"
+		}
+		table.Row("agent", "none yet", opts.Styles.Muted.Render(how))
+		return
+	}
+	if name == nil {
+		table.Row("agent", id.String(), "")
+		return
+	}
+	table.Row("agent", cli.Safe(*name), opts.Styles.Muted.Render(id.String()))
+}
+
+// Typed is how one is named in a command a person may copy: by its name when
+// that is one plain word, else by its id.
+func Typed(name string, id uuid.UUID) string {
+	if plainWord.MatchString(name) {
+		return name
+	}
+	return id.String()
+}
+
+var plainWord = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
 // InChat is whether its runs are in a chat's conversation rather than its
 // own. The conversation itself says so: a channel's top level is a chat on

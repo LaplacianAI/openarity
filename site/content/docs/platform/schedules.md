@@ -28,8 +28,12 @@ on the dashboard, a once in an hour the clocks pass twice is the first time it
 comes round. The dashboard shows the next three times as a
 rule is typed, in your own zone and in the schedule's.
 
-The hub runs it and hands work on, unless it names one agent. Each run is
-given the objective, whole, as its instruction.
+It names the agent that runs it, and so does a watcher: each needs one. A new
+form has none chosen, unless the team has only one agent. The agent runs as
+itself, with its own tools, and hands work on only if its own settings let it.
+An agent proposing one in a chat runs it itself unless it names another; the
+team's built-in [orchestrator](hub.md) is no agent, so it must name one. Each
+run is given the objective, whole, as its instruction.
 
 ### What a fire does
 
@@ -42,12 +46,16 @@ Each time is fired once. A fire can be:
 | Started late | The brain was down or busy at its time, and it ran soon after: within its grace, which is half its period but at least 2 minutes and at most 2 hours, and a day for a once |
 | Caught up | Several of its times came and went while the brain was down; one run stands for them all |
 | Missed | One of those times: the catch-up ran for it |
-| Skipped | Its agent was still at work in the chat it answers in until its grace had gone, or its last run was still working in its own conversation; or the team's runs an hour were used, its maker may not run it now, or where it answers could not be reached |
+| Skipped | Its agent was still at work in the chat it answers in until its grace had gone, or its last run was still working in its own conversation; or the team's runs an hour were used, its maker may not run it now, or it had no agent to run it |
 | Failed | The run failed |
 
 Five failed runs in a row pause it. So does its maker leaving the team or
-losing the right to run its agent, and where it answers, or the agent that runs
-it, going away. A paused schedule says why on its page; Resume starts it again.
+losing the right to run its agent, and its agent being deleted. A paused
+schedule says why on its page; Resume starts it again. One with no agent is
+started again by choosing one: **Choose an agent** on its page, or
+`oa schedules update … --agent NAME` and then `oa schedules resume`. One from
+before each named its agent was given its team's hub agent, which had run it
+until then; in a team that had chosen none, it paused the same way.
 Only its maker may run it now, change what it does, or confirm what an agent
 asked; anyone else who may see it can pause, resume or delete it. An admin with
 `schedule:manage` can **take over** one whose maker is gone: it becomes theirs
@@ -67,17 +75,15 @@ dashboard, where each run can be read. It can answer instead:
   WhatsApp, a chat you already have with the bot.
 
 It answers as its agent's own bot, so the agent must have a bot on that
-channel, and the bot must be in the chat. The picker lists every place you may
-choose for the agent you picked, and shows one you cannot, with why. Outside
+channel, and the bot must be in the chat. So the agent is chosen first, and the
+picker then lists every place you may choose for it, and shows one you cannot, with why. Outside
 Slack's list of channels, a bot is known to be in a chat once a message there
 has reached it: invite it, and mention it there once.
 
 Changing the agent later keeps the place, so the new agent is held to the same,
-and cannot take over direct messages, which are with one bot. Nor can the hub,
-unless they are with its agent's bot or the channel's first. Anywhere else one
-the hub runs is not checked, and answers as the channel's first bot unless the
-hub's agent has a bot known to be there; so does one made before this was
-checked, and one whose bot was since removed.
+and cannot take over direct messages, which are with one bot. One made before
+this was checked, whose agent's bot is not known to be there, answers as the
+channel's first bot; so does one whose bot was since removed.
 
 Where it answers is fixed once it is made: to move it, delete it and make
 another. Deleting keeps its conversation and its runs.

@@ -35,8 +35,8 @@ export function pausedSays(
       return "Paused: its maker may no longer run this agent.";
     case "maker_gone":
       return "Paused: its maker left the team.";
-    case "target_gone":
-      return "Paused: where it answered, or the agent that ran it, is gone.";
+    case "no_agent":
+      return "Paused: it has no agent to run it.";
     default:
       return "Paused.";
   }
@@ -57,7 +57,7 @@ const FIRES: Record<string, Outcome> = {
   skipped_busy: { look: "skipped", says: "Skipped: its conversation was busy" },
   skipped_cap: { look: "skipped", says: "Skipped: the team's runs an hour were used" },
   skipped_maker: { look: "skipped", says: "Skipped: its maker may not run it now" },
-  skipped_target: { look: "skipped", says: "Skipped: where it answers could not be reached" },
+  skipped_target: { look: "skipped", says: "Skipped: it had no agent to run it" },
   silent: { look: "succeeded", says: "Ran, with nothing to say" },
   answered: { look: "answered", says: "Answered" },
   failed: { look: "failed", says: "Failed" },
@@ -112,20 +112,20 @@ export function newsSays(item: ScheduledNewsItem): Outcome {
   return item.watcher_id ? checkSays(item.outcome) : fireSays(item.outcome);
 }
 
-/** Why a place cannot be picked, for the agent that is to answer there when one is. */
-export function placeReason(p: SchedulePlace, agent?: string): string | null {
+/** Why the agent that is to answer cannot do so in a place. */
+export function placeReason(p: SchedulePlace, agent: string): string | null {
   if (p.available) return null;
   switch (p.reason) {
     case "needs_channel_write":
       return "Posting at a channel's top level needs channel:write";
     case "not_in_channel":
-      return `${agent ? `${agent}'s bot` : "The app"} is not in it: invite it first`;
+      return `${agent}'s bot is not in it: invite it first`;
     case "agent_no_bot":
-      return `${agent ?? "The agent"} has no bot on ${p.channel.name}: give it one there first`;
+      return `${agent} has no bot on ${p.channel.name}: give it one there first`;
     case "agent_not_in_chat":
-      return `${agent ?? "The agent"}'s bot is not known to be in it: invite it and mention it there once`;
+      return `${agent}'s bot is not known to be in it: invite it and mention it there once`;
     case "agent_not_in_direct":
-      return `These direct messages are with another bot: message ${agent ?? "the agent"}'s bot and choose those instead`;
+      return `These direct messages are with another bot: message ${agent}'s bot and choose those instead`;
     default:
       return "Not available";
   }
@@ -159,6 +159,25 @@ function yes(mine: boolean | null): { whose: string; until: string } {
     : { whose: "its maker's yes", until: "its maker confirms" };
 }
 
+/** It has no agent, and would still start if it had one. */
+export function needsAgent(x: Pick<Schedule | Watcher, "agent_id" | "status">): boolean {
+  return !x.agent_id && x.status !== "done" && x.status !== "deleted";
+}
+
+/**
+ * What one with no agent opens with, before anything else it might say: it
+ * starts nothing until it has one, which its maker alone may choose. Not
+ * while its maker is gone or may no longer run it, which comes first.
+ */
+function noAgentSays(x: Schedule | Watcher, mine: boolean | null): string | null {
+  if (!needsAgent(x) || (isOrphaned(x) && !mine)) return null;
+  const paused = x.status === "paused";
+  const says = paused ? pausedSays("no_agent") : "It has no agent to run it.";
+  if (mine === null) return says;
+  if (!mine) return `${says} Its maker can choose one.`;
+  return `${says} Choose one${paused ? " to start it again" : ""}.`;
+}
+
 /**
  * The one line a schedule's page opens with: what is next, or what needs the
  * reader. `mine` is whether the reader made it; only its maker can confirm.
@@ -169,6 +188,8 @@ export function scheduleFinding(
   reader?: string,
 ): string | null {
   const y = yes(mine);
+  const none = noAgentSays(s, mine);
+  if (none) return none;
   if (s.status === "proposed") return `Waiting for ${y.whose}: an agent proposed it.`;
   if (s.waiting_change)
     return `An agent asked ${s.waiting_change.says}. It runs as it is until ${y.until}.`;
@@ -185,6 +206,8 @@ export function scheduleFinding(
 /** The same for a watcher. */
 export function watcherFinding(w: Watcher, mine: boolean | null = true): string | null {
   const y = yes(mine);
+  const none = noAgentSays(w, mine);
+  if (none) return none;
   if (w.status === "proposed") return `Waiting for ${y.whose}: an agent proposed it.`;
   if (w.status === "waiting_secret") {
     if (mine === null) return "It starts once it has a secret.";

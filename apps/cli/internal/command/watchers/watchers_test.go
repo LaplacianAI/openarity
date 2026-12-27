@@ -18,6 +18,7 @@ var commands = []clitest.Build{New}
 const (
 	teamID    = "6f1b8f4e-6d2a-4d1e-9a1e-2b8f4e6d2a4d"
 	watcherID = "3f9a41c2-7e58-4b0d-9a11-8d2c0e5b71c1"
+	agentID   = "9a114b0d-7e58-4b0d-9a11-8d2c0e5b71c1"
 	sessionID = "7d2e8c90-1a2b-4c3d-8e4f-5a6b7c8d9e0f"
 	secret    = "oawh_EXAMPLEsecretNotReal0123456789abcdefghijklm"
 	hookURL   = "https://brain.example/hooks/watchers/abc"
@@ -27,7 +28,7 @@ const watchersPath = "/teams/" + teamID + "/watchers"
 
 func watcher(extra string) string {
 	return `{"id":"` + watcherID + `","name":"prices","objective":"Tell me what moved.","source":"web_page",
-  "url":"https://example.com/prices","every_seconds":7200,"cooldown_seconds":3600,"hub":true,"target":{"kind":"own"},
+  "url":"https://example.com/prices","every_seconds":7200,"cooldown_seconds":3600,"agent_id":"` + agentID + `","agent_name":"triage","target":{"kind":"own"},
   "session_id":"` + sessionID + `","status":"active","created_at":"2026-11-28T00:00:00Z","updated_at":"2026-11-28T00:00:00Z"` + extra + `}`
 }
 
@@ -35,6 +36,7 @@ func routes(extra map[string]clitest.Reply) map[string]clitest.Reply {
 	r := map[string]clitest.Reply{
 		"GET /teams":                       {Status: http.StatusOK, Body: `{"items":[{"id":"` + teamID + `","name":"acme","role":"admin"}]}`},
 		"GET /teams/{id}/watchers":         {Status: http.StatusOK, Body: `{"items":[` + watcher("") + `]}`},
+		"GET /teams/{id}/agents":           {Status: http.StatusOK, Body: `{"items":[{"id":"` + agentID + `","name":"triage"}]}`},
 		"POST /teams/{id}/watchers":        {Status: http.StatusCreated, Body: watcher("")},
 		"PATCH /teams/{id}/watchers/{wid}": {Status: http.StatusOK, Body: watcher("")},
 		"GET /teams/{id}/watchers/{wid}":   {Status: http.StatusOK, Body: watcher("")},
@@ -68,18 +70,18 @@ func TestCreateSendsEachSourceAsItIs(t *testing.T) {
 	}{
 		"a page": {
 			[]string{"--source", "web_page", "--url", "https://example.com/prices", "--selector", "#table", "--every", "2h", "--cooldown", "30m"},
-			`{"cooldown_seconds":1800,"every_seconds":7200,"name":"prices","objective":"Tell me what moved.","selector":"#table","source":"web_page","url":"https://example.com/prices"}`,
+			`{"agent_id":"` + agentID + `","cooldown_seconds":1800,"every_seconds":7200,"name":"prices","objective":"Tell me what moved.","selector":"#table","source":"web_page","url":"https://example.com/prices"}`,
 		},
-		"a feed":    {[]string{"--source", "feed", "--url", "https://example.com/feed"}, `{"name":"prices","objective":"Tell me what moved.","source":"feed","url":"https://example.com/feed"}`},
-		"a webhook": {[]string{"--source", "webhook"}, `{"name":"prices","objective":"Tell me what moved.","source":"webhook"}`},
+		"a feed":    {[]string{"--source", "feed", "--url", "https://example.com/feed"}, `{"agent_id":"` + agentID + `","name":"prices","objective":"Tell me what moved.","source":"feed","url":"https://example.com/feed"}`},
+		"a webhook": {[]string{"--source", "webhook"}, `{"agent_id":"` + agentID + `","name":"prices","objective":"Tell me what moved.","source":"webhook"}`},
 		"a feed held for nothing": {
 			[]string{"--source", "feed", "--url", "https://example.com/feed", "--cooldown", "0"},
-			`{"cooldown_seconds":0,"name":"prices","objective":"Tell me what moved.","source":"feed","url":"https://example.com/feed"}`,
+			`{"agent_id":"` + agentID + `","cooldown_seconds":0,"name":"prices","objective":"Tell me what moved.","source":"feed","url":"https://example.com/feed"}`,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			script := clitest.Routes(t, routes(nil))
-			clitest.Seed(t, commands, append([]string{"watchers", "create", "acme", "--name", "prices", "--objective", "Tell me what moved."}, tc.args...)...)
+			clitest.Seed(t, commands, append([]string{"watchers", "create", "acme", "--agent", "triage", "--name", "prices", "--objective", "Tell me what moved."}, tc.args...)...)
 			if got := sentJSON(t, script, http.MethodPost, watchersPath); got != tc.want {
 				t.Errorf("sent %s\nwant %s", got, tc.want)
 			}
@@ -98,11 +100,12 @@ func TestWhatASourceCannotTakeIsRefusedAndNothingSent(t *testing.T) {
 		"a feed's selector":  {[]string{"--source", "feed", "--url", "https://x.example/f", "--selector", "p"}, "for a web_page watcher"},
 		"a short look":       {[]string{"--source", "feed", "--url", "https://x.example/f", "--every", "30s"}, "whole minutes"},
 		"a url of spaces":    {[]string{"--source", "feed", "--url", "  "}, "needs --url"},
+		"no agent":           {[]string{"--source", "webhook", "--agent", ""}, "say which agent runs it, with --agent; `oa agents list acme` lists them"},
 		"a source unknown":   {[]string{"--source", "rss", "--url", "https://x.example/f"}, "--source is web_page, feed or webhook"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			script := clitest.Routes(t, routes(nil))
-			_, err := clitest.Execute(t, commands, append([]string{"watchers", "create", "acme", "--name", "p", "--objective", "o"}, tc.args...)...)
+			_, err := clitest.Execute(t, commands, append([]string{"watchers", "create", "acme", "--agent", "triage", "--name", "p", "--objective", "o"}, tc.args...)...)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("err = %v, want %q", err, tc.want)
 			}
@@ -119,7 +122,7 @@ func TestAWebhooksSecretIsPrintedOnceAtCreate(t *testing.T) {
 	clitest.Routes(t, routes(map[string]clitest.Reply{
 		"POST /teams/{id}/watchers": {Status: http.StatusCreated, Body: watcher(`,"hook_url":"` + hookURL + `","secret":"` + secret + `"`)},
 	}))
-	stdout, stderr := run(t, "watchers", "create", "acme", "--name", "deploys", "--objective", "o", "--source", "webhook")
+	stdout, stderr := run(t, "watchers", "create", "acme", "--agent", "triage", "--name", "deploys", "--objective", "o", "--source", "webhook")
 	for _, w := range []string{hookURL, secret} {
 		if !strings.Contains(stdout, w) {
 			t.Errorf("no %q in:\n%s", w, stdout)
@@ -168,7 +171,7 @@ func TestUpdateSendsOnlyWhatIsGiven(t *testing.T) {
 	}{
 		"clear the selector":   {[]string{"update", "acme", watcherID, "--selector", ""}, `{"selector":""}`},
 		"how often":            {[]string{"update", "acme", watcherID, "--every", "3h"}, `{"every_seconds":10800}`},
-		"the hub":              {[]string{"update", "acme", watcherID, "--hub"}, `{"hub":true}`},
+		"an agent":             {[]string{"update", "acme", watcherID, "--agent", "triage"}, `{"agent_id":"` + agentID + `"}`},
 		"no cooldown":          {[]string{"update", "acme", watcherID, "--cooldown", "0"}, `{"cooldown_seconds":0}`},
 		"the longest cooldown": {[]string{"update", "acme", watcherID, "--cooldown", "7d"}, `{"cooldown_seconds":604800}`},
 		"pause":                {[]string{"pause", "acme", watcherID}, `{"status":"paused"}`},
@@ -196,7 +199,7 @@ func TestAnUpdateIsReadBeforeAnythingIsAsked(t *testing.T) {
 		"an empty objective": {[]string{"--every", "2h", "--objective", ""}, "the objective is empty"},
 		"part of a minute":   {[]string{"--cooldown", "90s"}, "whole minutes"},
 		"a cooldown past 7d": {[]string{"--cooldown", "8d"}, "--cooldown is at most 7d"},
-		"an agent and a hub": {[]string{"--agent", "triage", "--hub"}, "none of the others can be"},
+		"the hub":            {[]string{"--hub"}, "unknown flag: --hub"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			script := clitest.Routes(t, routes(nil))

@@ -132,7 +132,7 @@ type Store interface {
 	ListAgentVoices(ctx context.Context, arg db.ListAgentVoicesParams) ([]db.ListAgentVoicesRow, error)
 	ListSessionsWithAgent(ctx context.Context, arg db.ListSessionsWithAgentParams) ([]uuid.UUID, error)
 	GetTriggerPlace(ctx context.Context, arg db.GetTriggerPlaceParams) (db.GetTriggerPlaceRow, error)
-	ListPlaceBots(ctx context.Context, arg db.ListPlaceBotsParams) ([]db.ListPlaceBotsRow, error)
+	ListPlaceBots(ctx context.Context, arg db.ListPlaceBotsParams) ([]uuid.UUID, error)
 	GetWatcherView(ctx context.Context, arg db.GetWatcherViewParams) (db.GetWatcherViewRow, error)
 	ListWatcherViews(ctx context.Context, arg db.ListWatcherViewsParams) ([]db.ListWatcherViewsRow, error)
 	ListWatcherChecks(ctx context.Context, arg db.ListWatcherChecksParams) ([]db.WatcherCheck, error)

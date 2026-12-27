@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import type { Watcher } from "@/api/types";
+import type { Schedule, Watcher } from "@/api/types";
 
-import { watcherFinding } from "./schedules";
+import { scheduleFinding, watcherFinding } from "./schedules";
 
 const waiting: Watcher = {
   id: "w1",
@@ -10,7 +10,8 @@ const waiting: Watcher = {
   objective: "Say what shipped.",
   source: "webhook",
   cooldown_seconds: 3600,
-  hub: true,
+  agent_id: "a1",
+  agent_name: "triage",
   target: { kind: "own" },
   session_id: "x",
   status: "waiting_secret",
@@ -28,5 +29,58 @@ describe("a watcher waiting for its secret", () => {
     ];
     for (const [mine, want] of cases)
       expect(watcherFinding(waiting, mine), String(mine)).toBe(want);
+  });
+});
+
+describe("one with no agent to run it", () => {
+  const none: Schedule = {
+    id: "s1",
+    name: "standup",
+    objective: "o",
+    when: { kind: "every", every_seconds: 3600 },
+    timezone: "UTC",
+    target: { kind: "own" },
+    session_id: "x",
+    status: "paused",
+    paused_reason: "no_agent",
+    upcoming: [],
+    created_at: "",
+    updated_at: "",
+  };
+
+  it("says so before anything else, and tells only its maker to choose", () => {
+    const cases: [Partial<Schedule>, boolean | null, string][] = [
+      [{}, true, "Paused: it has no agent to run it. Choose one to start it again."],
+      [{}, false, "Paused: it has no agent to run it. Its maker can choose one."],
+      [{}, null, "Paused: it has no agent to run it."],
+      // Paused by hand, then its agent deleted: the agent is what is missing now.
+      [
+        { paused_reason: "by_person" },
+        true,
+        "Paused: it has no agent to run it. Choose one to start it again.",
+      ],
+      [
+        { status: "active", paused_reason: undefined },
+        true,
+        "It has no agent to run it. Choose one.",
+      ],
+      // Its maker is gone: it is taken over first, then its new maker chooses.
+      [{ paused_reason: "maker_gone" }, false, "Paused: its maker left the team."],
+      [
+        { paused_reason: "maker_gone" },
+        true,
+        "Paused: it has no agent to run it. Choose one to start it again.",
+      ],
+      [
+        { status: "done", paused_reason: undefined },
+        true,
+        "It fired once, as it was set to, and will not fire again.",
+      ],
+    ];
+    for (const [over, mine, want] of cases)
+      expect(scheduleFinding({ ...none, ...over }, mine), JSON.stringify([over, mine])).toBe(want);
+    expect(watcherFinding({ ...waiting, agent_id: undefined })).toBe(
+      "It has no agent to run it. Choose one.",
+    );
   });
 });

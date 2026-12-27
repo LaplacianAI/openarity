@@ -1494,18 +1494,17 @@ export function listWatcherChecks(
  */
 export function listScheduleTargets(
   teamId: string,
-  filter: { q?: string; kind?: "chat" | "channel" | "direct"; agentId?: string } = {},
+  /** `agentId` is the agent that is to answer. */
+  filter: { agentId: string; q?: string; kind?: "chat" | "channel" | "direct" },
   cursor?: string | null,
   signal?: AbortSignal,
 ): Promise<SchedulePlacePage> {
-  const params = new URLSearchParams();
+  const params = new URLSearchParams({ agent_id: filter.agentId });
   if (filter.q?.trim()) params.set("q", filter.q.trim());
   if (filter.kind) params.set("kind", filter.kind);
-  if (filter.agentId) params.set("agent_id", filter.agentId);
   if (cursor) params.set("cursor", cursor);
-  const query = params.toString();
   return request<SchedulePlacePage>(
-    `/teams/${teamId}/schedule-targets${query ? `?${query}` : ""}`,
+    `/teams/${teamId}/schedule-targets?${params}`,
     signal ? { signal } : {},
   );
 }

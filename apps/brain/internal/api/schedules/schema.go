@@ -100,13 +100,15 @@ func placeOf(it triggers.TargetItem) place {
 }
 
 type schedule struct {
-	ID        uuid.UUID  `json:"id"`
-	Name      string     `json:"name"`
-	Objective string     `json:"objective"`
-	When      whenBody   `json:"when"`
-	Timezone  string     `json:"timezone"`
+	ID        uuid.UUID `json:"id"`
+	Name      string    `json:"name"`
+	Objective string    `json:"objective"`
+	When      whenBody  `json:"when"`
+	Timezone  string    `json:"timezone"`
+	// AgentID and AgentName are the agent it runs, absent for none: one
+	// deleted, or never chosen.
 	AgentID   *uuid.UUID `json:"agent_id,omitempty"`
-	Hub       bool       `json:"hub"`
+	AgentName string     `json:"agent_name,omitempty"`
 	Target    target     `json:"target"`
 	SessionID uuid.UUID  `json:"session_id"`
 	// EarlierSessionID is its own conversation, while it still holds runs
@@ -142,7 +144,7 @@ func waitingOf(says string, since *time.Time) *waitingChange {
 func view(v triggers.ScheduleView) schedule {
 	out := schedule{
 		ID: v.ID, Name: v.Name, Objective: v.Objective, When: whenOf(v.Schedule), Timezone: v.Timezone,
-		AgentID: v.AgentID, Hub: v.Hub, Target: targetOf(v), SessionID: v.SessionID, EarlierSessionID: v.EarlierSessionID,
+		AgentID: v.AgentID, AgentName: v.AgentName, Target: targetOf(v), SessionID: v.SessionID, EarlierSessionID: v.EarlierSessionID,
 		Status:       v.Status,
 		PausedReason: v.PausedReason, NextFireAt: v.NextFireAt, Upcoming: v.Upcoming,
 		LastFiredAt: v.LastFiredAt, CreatedBy: v.CreatedBy, CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt,
@@ -175,23 +177,21 @@ func whenOf(s db.Schedule) whenBody {
 }
 
 type createRequest struct {
-	Name      string     `json:"name"`
-	Objective string     `json:"objective"`
-	When      whenBody   `json:"when"`
-	Timezone  string     `json:"timezone"`
-	AgentID   *uuid.UUID `json:"agent_id"`
-	Target    *pick      `json:"target"`
+	Name      string    `json:"name"`
+	Objective string    `json:"objective"`
+	When      whenBody  `json:"when"`
+	Timezone  string    `json:"timezone"`
+	AgentID   uuid.UUID `json:"agent_id"`
+	Target    *pick     `json:"target"`
 }
 
-// updateRequest changes what it names. hub sets the agent back to the hub;
-// status pauses or resumes.
+// updateRequest changes what it names. status pauses or resumes.
 type updateRequest struct {
 	Name      *string    `json:"name"`
 	Objective *string    `json:"objective"`
 	When      *whenBody  `json:"when"`
 	Timezone  *string    `json:"timezone"`
 	AgentID   *uuid.UUID `json:"agent_id"`
-	Hub       bool       `json:"hub"`
 	Status    *string    `json:"status"`
 }
 

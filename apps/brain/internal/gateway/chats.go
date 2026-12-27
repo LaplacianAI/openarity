@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -269,11 +268,7 @@ func (c *Chats) InChat(ctx context.Context, as ChannelBot, conversation string) 
 	if err != nil {
 		return false, err
 	}
-	in, err := a.InChat(body)
-	if errors.Is(err, ErrUnsendable) {
-		return false, &Refusal{Msg: strings.TrimPrefix(err.Error(), ErrUnsendable.Error()+": ")}
-	}
-	return in, err
+	return a.InChat(body)
 }
 
 // People is who is in a chat, as the platform tells the bot that last worked

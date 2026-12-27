@@ -4,7 +4,7 @@
  * answers and what a watcher watches are fixed once made, so editing leaves
  * them out.
  */
-import { type ReactNode, useId } from "react";
+import { type ReactNode, useId, useState } from "react";
 
 import { Choice, Segments } from "@/components/choices";
 import { PlacePicker } from "@/components/place-picker";
@@ -91,13 +91,17 @@ export function ScheduleForm({
   draft,
   set,
   editing = false,
+  noAgent = false,
 }: {
   teamId: string;
   draft: ScheduleDraft;
   set: (patch: Partial<ScheduleDraft>) => void;
   editing?: boolean;
+  /** It was sent with no agent chosen. */
+  noAgent?: boolean;
 }) {
   const id = useId();
+  const [startedWithNone] = useState(draft.agent === null);
   return (
     <div>
       <FormSection
@@ -126,10 +130,13 @@ export function ScheduleForm({
       </FormSection>
       <FormSection
         title="Who runs it"
-        about="The hub hands work to the agent that fits, or one agent runs it alone."
+        about="One agent. It hands work on only if its own settings let it."
       >
         <ScheduleAgentField
           teamId={teamId}
+          noun="schedule"
+          missing={noAgent}
+          first={editing && startedWithNone}
           value={draft.agent}
           onChange={(agent) => set({ agent })}
         />
@@ -157,14 +164,18 @@ export function WatcherForm({
   draft,
   set,
   editing = false,
+  noAgent = false,
 }: {
   teamId: string;
   draft: WatcherDraft;
   set: (patch: Partial<WatcherDraft>) => void;
   editing?: boolean;
+  /** It was sent with no agent chosen. */
+  noAgent?: boolean;
 }) {
   const id = useId();
   const looks = draft.source !== "webhook";
+  const [startedWithNone] = useState(draft.agent === null);
   return (
     <div>
       <FormSection
@@ -258,10 +269,13 @@ export function WatcherForm({
       </FormSection>
       <FormSection
         title="Who runs it"
-        about="The hub hands work to the agent that fits, or one agent runs it alone."
+        about="One agent. It hands work on only if its own settings let it."
       >
         <ScheduleAgentField
           teamId={teamId}
+          noun="watcher"
+          missing={noAgent}
+          first={editing && startedWithNone}
           value={draft.agent}
           onChange={(agent) => set({ agent })}
         />

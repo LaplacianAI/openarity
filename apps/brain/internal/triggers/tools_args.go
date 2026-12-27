@@ -79,32 +79,28 @@ func (a toolArgs) ref() (Ref, error) {
 
 // agentOf is the agent a new one runs: the one named, or the one talking.
 // The runtime says why a name may not be used; anything else is a failure.
-func (t heldRun) agentOf(ctx context.Context, name string) (*uuid.UUID, error) {
-	name = strings.TrimSpace(name)
-	if name == "" {
-		return t.Self, nil
+func (t heldRun) agentOf(ctx context.Context, name string) (uuid.UUID, error) {
+	if name = strings.TrimSpace(name); name != "" {
+		return t.Agent(ctx, name)
 	}
-	id, err := t.Agent(ctx, name)
-	if err != nil {
-		return nil, err
+	if t.Self == nil {
+		return uuid.Nil, refuse(Invalid, "say which agent runs it, by its name, as agent: "+
+			"the built-in orchestrator cannot run one itself")
 	}
-	if t.Self != nil && id == *t.Self {
-		return t.Self, nil
-	}
-	return &id, nil
+	return *t.Self, nil
 }
 
-// agentPatch is the agent a change names, as a patch sets it: the hub when
-// the run's own is the hub.
-func (t heldRun) agentPatch(ctx context.Context, name string) (agentID *uuid.UUID, hub bool, err error) {
-	if name == "" {
-		return nil, false, nil
+// agentPatch is the agent a change names, as a patch sets it; none named is
+// no change.
+func (t heldRun) agentPatch(ctx context.Context, name string) (*uuid.UUID, error) {
+	if strings.TrimSpace(name) == "" {
+		return nil, nil
 	}
 	id, err := t.agentOf(ctx, name)
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
-	return id, id == nil, nil
+	return &id, nil
 }
 
 // targetOf is where a new one answers.
@@ -223,7 +219,7 @@ func (s *Service) schedulePatchOf(ctx context.Context, t heldRun, ref Ref, a too
 	if p.When, err = s.whenOf(ctx, t, a, zone); err != nil {
 		return p, err
 	}
-	p.AgentID, p.Hub, err = t.agentPatch(ctx, a.Agent)
+	p.AgentID, err = t.agentPatch(ctx, a.Agent)
 	return p, err
 }
 
@@ -245,7 +241,7 @@ func (t heldRun) watcherPatchOf(ctx context.Context, a toolArgs) (WatcherPatch, 
 	if p.Cooldown, err = optDuration(a.Cooldown); err != nil {
 		return p, err
 	}
-	p.AgentID, p.Hub, err = t.agentPatch(ctx, a.Agent)
+	p.AgentID, err = t.agentPatch(ctx, a.Agent)
 	return p, err
 }
 

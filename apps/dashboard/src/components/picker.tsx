@@ -66,6 +66,10 @@ export function Picker({
     placeholder: string;
     /** Borderless until hovered or open: for a field in a table row, where a box per row is noise. */
     quiet?: boolean;
+    /** The id of what says more of it, a problem included. */
+    describedBy?: string;
+    /** Drawn as needing an answer. */
+    wrong?: boolean;
   };
 }) {
   const [open, setOpen] = useState(false);
@@ -171,11 +175,13 @@ export function Picker({
               id={asField.id}
               type="button"
               aria-labelledby={`${asField.labelId} ${asField.id}-value`}
+              aria-describedby={asField.describedBy}
               className={cn(
                 "flex h-9 w-full items-center justify-between gap-2 rounded-md border border-input bg-transparent px-3 text-left text-sm transition-[color,border-color,box-shadow] outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50",
                 asField.quiet &&
                   "h-8 w-auto max-w-full border-transparent px-2 hover:border-input data-[state=open]:border-ring",
                 value.length === 0 && "text-muted-foreground",
+                asField.wrong && "border-destructive",
               )}
             >
               <span id={`${asField.id}-value`} className="truncate">

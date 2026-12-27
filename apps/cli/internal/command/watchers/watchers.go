@@ -38,8 +38,8 @@ func New(opts *cli.Options) *cobra.Command {
 		Long: "A watcher looks at a web page (or part of it, by a CSS selector) or a\n" +
 			"feed every so often, and runs an agent with an objective when it changes;\n" +
 			"a webhook watcher runs when its URL is called with a signed request. It\n" +
-			"answers where a schedule would: `oa schedules places` lists where, and with\n" +
-			"--agent where that agent can.",
+			"answers where a schedule would: `oa schedules places` lists where its\n" +
+			"agent can.",
 	}
 	cmd.AddCommand(
 		newListCmd(opts),
@@ -161,7 +161,7 @@ func newGetCmd(opts *cli.Options) *cobra.Command {
 			if err != nil {
 				return cli.Needs(err, readPermission)
 			}
-			return printWatcher(opts, w, "")
+			return printWatcher(opts, args[0], w, "")
 		},
 	}
 }
@@ -170,13 +170,13 @@ func newCreateCmd(opts *cli.Options) *cobra.Command {
 	var (
 		name, source, url, selector, every, cooldown, target string
 		objective                                            trigger.ObjectiveFlags
-		agent                                                trigger.AgentFlags
+		agent                                                trigger.AgentFlag
 	)
 	cmd := &cobra.Command{
 		Use:   "create <team>",
 		Short: "Make a watcher; a webhook one prints its URL and secret, once",
 		Example: "  oa watchers create acme --name prices --objective 'Tell me what moved.' \\\n" +
-			"    --source web_page --url https://example.com/prices --selector '#table' --every 2h",
+			"    --source web_page --url https://example.com/prices --selector '#table' \\\n    --every 2h --agent scout",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			text, ok, err := objective.Read(cmd)
@@ -219,6 +219,9 @@ func newCreateCmd(opts *cli.Options) *cobra.Command {
 			if body.CooldownSeconds, err = trigger.OptCooldown(cooldown); err != nil {
 				return err
 			}
+			if err := agent.Needed(args[0]); err != nil {
+				return err
+			}
 			api, err := opts.API(cmd.Context())
 			if err != nil {
 				return err
@@ -227,7 +230,7 @@ func newCreateCmd(opts *cli.Options) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if body.AgentID, err = agent.ID(cmd.Context(), api, team); err != nil {
+			if body.AgentID, err = cli.ResolveAgent(cmd.Context(), api, team, agent.Agent); err != nil {
 				return err
 			}
 			if body.Target, err = trigger.Target(cmd.Context(), api, team, target); err != nil {
@@ -241,7 +244,7 @@ func newCreateCmd(opts *cli.Options) *cobra.Command {
 				// Not on stdout, which holds the secret and may be a file.
 				_, _ = fmt.Fprintln(opts.Stderr, "its secret is shown this once; `oa watchers secret` makes a new one")
 			}
-			return printWatcher(opts, w, "created")
+			return printWatcher(opts, args[0], w, "created")
 		},
 	}
 	cmd.Flags().StringVar(&name, "name", "", "a short name, unique among your own")
@@ -260,7 +263,7 @@ func newUpdateCmd(opts *cli.Options) *cobra.Command {
 	var (
 		name, selector, every, cooldown string
 		objective                       trigger.ObjectiveFlags
-		agent                           trigger.AgentFlags
+		agent                           trigger.AgentFlag
 	)
 	cmd := &cobra.Command{
 		Use:   "update <team> <watcher>",
@@ -269,8 +272,8 @@ func newUpdateCmd(opts *cli.Options) *cobra.Command {
 		Args:  cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			// What the flags say is read before anything is asked of the brain.
-			if !trigger.Changed(cmd, "name", "objective", "objective-file", "selector", "every", "cooldown", "agent", "hub") {
-				return errors.New("say what to change: --name, --objective, --selector, --every, --cooldown, --agent or --hub")
+			if !trigger.Changed(cmd, "name", "objective", "objective-file", "selector", "every", "cooldown", "agent") {
+				return errors.New("say what to change: --name, --objective, --selector, --every, --cooldown or --agent")
 			}
 			var body client.UpdateWatcherRequest
 			if cmd.Flags().Changed("name") {
@@ -297,10 +300,6 @@ func newUpdateCmd(opts *cli.Options) *cobra.Command {
 			if body.CooldownSeconds, err = trigger.OptCooldown(cooldown); err != nil {
 				return err
 			}
-			if agent.Hub {
-				hub := true
-				body.Hub = &hub
-			}
 
 			api, team, id, err := one(cmd.Context(), opts, args, false)
 			if err != nil {
@@ -313,7 +312,7 @@ func newUpdateCmd(opts *cli.Options) *cobra.Command {
 			if err != nil {
 				return cli.Needs(err, writePermission)
 			}
-			return printWatcher(opts, w, "updated")
+			return printWatcher(opts, args[0], w, "updated")
 		},
 	}
 	cmd.Flags().StringVar(&name, "name", "", "a new name")
@@ -340,7 +339,7 @@ func newStatusCmd(opts *cli.Options, verb, did, short, status string) *cobra.Com
 			if err != nil {
 				return cli.Needs(err, writePermission)
 			}
-			return printWatcher(opts, w, did)
+			return printWatcher(opts, args[0], w, did)
 		},
 	}
 }
@@ -383,7 +382,7 @@ func newRunCmd(opts *cli.Options) *cobra.Command {
 			if err != nil {
 				return cli.Needs(err, writePermission)
 			}
-			if err := printWatcher(opts, w, "looking"); err != nil {
+			if err := printWatcher(opts, args[0], w, "looking"); err != nil {
 				return err
 			}
 			opts.Out.Note("`oa watchers checks " + args[0] + " " + args[1] + "` shows what it found")
@@ -448,7 +447,7 @@ func newConfirmCmd(opts *cli.Options) *cobra.Command {
 			if err != nil {
 				return cli.Needs(err, writePermission)
 			}
-			return printWatcher(opts, w, "confirmed")
+			return printWatcher(opts, args[0], w, "confirmed")
 		},
 	}
 }
@@ -472,7 +471,7 @@ func newTakeOverCmd(opts *cli.Options) *cobra.Command {
 			if w.Secret != nil {
 				_, _ = fmt.Fprintln(opts.Stderr, "its new secret is shown this once")
 			}
-			return printWatcher(opts, w, "taken over")
+			return printWatcher(opts, args[0], w, "taken over")
 		},
 	}
 }
@@ -507,7 +506,8 @@ func newSecretCmd(opts *cli.Options) *cobra.Command {
 	}
 }
 
-func printWatcher(opts *cli.Options, w *client.Watcher, did string) error {
+// printWatcher shows one of team's, named as the person gave it.
+func printWatcher(opts *cli.Options, team string, w *client.Watcher, did string) error {
 	return opts.Out.Print(w, printer.Options{
 		Table: func(table *printer.Table) {
 			head := "watcher"
@@ -532,12 +532,8 @@ func printWatcher(opts *cli.Options, w *client.Watcher, did string) error {
 				}
 				table.Row(label, line, "")
 			}
-			switch {
-			case w.Hub:
-				table.Row("agent", "the hub", "")
-			case w.AgentID != nil:
-				table.Row("agent", w.AgentID.String(), "")
-			}
+			trigger.AgentRow(table, opts, w.AgentID, w.AgentName, w.Status == statusPaused,
+				"oa watchers update "+team+" "+trigger.Typed(w.Name, w.ID))
 			trigger.AnswersRows(table, opts, w.Target, w.SessionID, w.EarlierSessionID)
 			if w.LastOutcome != nil {
 				table.Row("last", cli.Safe(*w.LastOutcome), "")

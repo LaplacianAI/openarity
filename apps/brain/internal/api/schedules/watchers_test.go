@@ -8,7 +8,7 @@ import (
 
 func pageWatcher(name string) map[string]any {
 	return map[string]any{
-		"name": name, "objective": "Tell me when the price moves.", "source": "web_page",
+		"name": name, "objective": "Tell me when the price moves.", "agent_id": quill, "source": "web_page",
 		"url": "HTTPS://Shop.Example.test:443/price#now", "selector": ".price", "every_seconds": 3600,
 	}
 }

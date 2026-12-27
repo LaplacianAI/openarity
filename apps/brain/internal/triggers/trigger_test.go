@@ -33,34 +33,22 @@ func (w *world) fire(t *testing.T) {
 	}
 }
 
-// personRun is a run of agentName, or of the hub for "", answering the
-// person and at work in the conversation, on the transcript the gateway
-// gives it there.
+// personRun is a run of the agent named, made when the team has none of that
+// name, answering the person and at work in the conversation, on the
+// transcript the gateway gives it there.
 func (c *chats) personRun(t *testing.T, session uuid.UUID, agentName string) uuid.UUID {
 	t.Helper()
-	var agent *uuid.UUID
-	if agentName != "" {
-		c.exec(t, `INSERT INTO agents (team_id, name, model_name, max_tokens, pattern, max_steps)
-			SELECT $1, $2, 'test/model', 1024, 'react', 5
-			WHERE NOT EXISTS (SELECT 1 FROM agents WHERE team_id = $1 AND name = $2)`, c.team, agentName)
-		var id uuid.UUID
-		c.scan(t, &id, `SELECT id FROM agents WHERE team_id = $1 AND name = $2`, c.team, agentName)
-		agent = &id
-	}
+	c.exec(t, `INSERT INTO agents (team_id, name, model_name, max_tokens, pattern, max_steps)
+		SELECT $1, $2, 'test/model', 1024, 'react', 5
+		WHERE NOT EXISTS (SELECT 1 FROM agents WHERE team_id = $1 AND name = $2)`, c.team, agentName)
 	var run uuid.UUID
 	c.scan(t, &run, `INSERT INTO runs (id, team_id, session_id, root_run_id, agent_id, agent_name, user_id, input,
-		token_budget, hub, transcript, reply_to_channel, status)
-		SELECT x.id, $1, $2, x.id, $3, coalesce($4, 'orchestrator'), $5, 'start on it', 10000, $3::uuid IS NULL,
-		       agent_transcript($2, $3, $3::uuid IS NULL, false), true, 'queued'
-		FROM (SELECT gen_random_uuid() AS id) x RETURNING id`, c.team, session, agent, nullIf(agentName), c.maker)
+		token_budget, transcript, reply_to_channel, status)
+		SELECT x.id, $1, $2, x.id, a.id, a.name, $4, 'start on it', 10000,
+		       agent_transcript($2, a.id, false, false), true, 'queued'
+		FROM (SELECT gen_random_uuid() AS id) x, agents a WHERE a.team_id = $1 AND a.name = $3 RETURNING id`,
+		c.team, session, agentName, c.maker)
 	return run
-}
-
-func nullIf(s string) *string {
-	if s == "" {
-		return nil
-	}
-	return &s
 }
 
 // The staging case: a schedule posts in a person's DM, they reply, and the
@@ -81,15 +69,10 @@ func TestAReplyToAScheduledPostCatchesUpOnIt(t *testing.T) {
 	if !strings.Contains(said, "#297") {
 		t.Errorf("posts in the DM %q, want the schedule's answer", said)
 	}
-	// The person's reply starts a run of the hub, the schedule's agent, in
+	// The person's reply starts a run of the schedule's agent, in
 	// the DM: on the fire's own transcript, so it carries on from the answer
 	// it gave rather than reading it as someone else's.
-	var reply uuid.UUID
-	c.scan(t, &reply, `INSERT INTO runs (id, team_id, session_id, root_run_id, agent_name, user_id, input,
-		token_budget, hub, transcript, reply_to_channel)
-		SELECT x.id, $1, $2, x.id, 'orchestrator', $3, 'Start code for this', 10000, true,
-		       agent_transcript($2, NULL, true, false), true
-		FROM (SELECT gen_random_uuid() AS id) x RETURNING id`, c.team, dm, c.maker)
+	reply := c.personRun(t, dm, "quill")
 	var same bool
 	c.scan(t, &same, `SELECT a.transcript = b.transcript FROM runs a, runs b WHERE a.id = $1 AND b.id = $2`, run, reply)
 	if !same {
@@ -102,7 +85,7 @@ func TestAReplyToAScheduledPostCatchesUpOnIt(t *testing.T) {
 func TestABusyChatHoldsAFireWithinItsGraceThenStartsItLate(t *testing.T) {
 	c := newChats(t)
 	v, dm := inDM(t, c, "plan")
-	busy := c.personRun(t, dm, "")
+	busy := c.personRun(t, dm, "quill")
 	c.clock = *v.NextFireAt
 	c.fire(t)
 	if got := c.fires(t, v.ID); len(got) != 0 || c.runs.count() != 0 {
@@ -132,7 +115,7 @@ func TestABusyChatHoldsAFireWithinItsGraceThenStartsItLate(t *testing.T) {
 func TestABusyChatPastItsGraceSkipsTheFire(t *testing.T) {
 	c := newChats(t)
 	v, dm := inDM(t, c, "plan")
-	c.personRun(t, dm, "")
+	c.personRun(t, dm, "quill")
 	due := *v.NextFireAt
 	c.clock = due.Add(30 * time.Minute) // an hourly schedule's grace ends then
 	c.exec(t, `UPDATE schedules SET retry_at = NULL WHERE id = $1`, v.ID)
@@ -265,11 +248,12 @@ func TestAWatchersChangeInABusyChatIsHeldThenRunThere(t *testing.T) {
 	w.site.set("/price", pricePage("$10"))
 	none := time.Duration(0)
 	v := w.watcher(t, WatcherInput{
-		Name: "price", Objective: "Price moves.", Source: SourceWebPage, URL: w.site.url("/price"),
+		AgentID: quill,
+		Name:    "price", Objective: "Price moves.", Source: SourceWebPage, URL: w.site.url("/price"),
 		Selector: ".price", Every: time.Hour, Cooldown: &none, Target: Target{Kind: TargetChat, SessionID: dm},
 	})
 	w.look(t, 0)
-	busy := c.personRun(t, dm, "")
+	busy := c.personRun(t, dm, "quill")
 	w.site.set("/price", pricePage("$12"))
 	w.look(t, time.Hour)
 	if got := w.checks(t, v.ID); got[len(got)-1] != "held" || w.runs.count() != 0 {
@@ -321,7 +305,7 @@ func TestAFiredRunInAChatProposesNoMoreButThePersonsRunMay(t *testing.T) {
 		t.Errorf("a fired run in the chat: %q, %v; want it refused the tools", why, err)
 	}
 	c.finish(t, fired, "succeeded", "Done.")
-	person := c.personRun(t, dm, "")
+	person := c.personRun(t, dm, "quill")
 	if _, why, err := c.service.Tools(t.Context(), c.runOf(Origin{Run: person, Session: dm})); err != nil ||
 		strings.Contains(why, "a schedule or watcher started") {
 		t.Errorf("the person's run in the chat: %q, %v; want it not refused as a fired one", why, err)
@@ -399,7 +383,7 @@ func TestAGroupsTopLevelJoinsItsConversationOnlyWhereItHasOne(t *testing.T) {
 func TestRunNowWithItsAgentBusyInTheChatIsRefused(t *testing.T) {
 	c := newChats(t)
 	v, dm := inDM(t, c, "plan")
-	c.personRun(t, dm, "")
+	c.personRun(t, dm, "quill")
 	_, err := c.service.RunNow(t.Context(), c.who(), Ref{ID: v.ID})
 	kindIs(t, err, Conflict, "at work in the chat it answers in")
 	var retry *time.Time
@@ -414,7 +398,7 @@ func TestRunNowWithItsAgentBusyInTheChatIsRefused(t *testing.T) {
 func TestABusyChatsLastTryIsAtTheEndOfItsGrace(t *testing.T) {
 	c := newChats(t)
 	v, dm := inDM(t, c, "plan")
-	c.personRun(t, dm, "")
+	c.personRun(t, dm, "quill")
 	due := *v.NextFireAt
 	end := due.Add(30 * time.Minute) // an hourly schedule's grace
 	c.clock = end.Add(-30 * time.Second)
@@ -436,7 +420,7 @@ func TestABusyChatsLastTryIsAtTheEndOfItsGrace(t *testing.T) {
 func TestACatchUpPastItsGraceInABusyChatIsSkippedAtOnce(t *testing.T) {
 	c := newChats(t)
 	v, dm := inDM(t, c, "plan")
-	c.personRun(t, dm, "")
+	c.personRun(t, dm, "quill")
 	c.clock = v.NextFireAt.Add(3*time.Hour + 40*time.Minute) // 40 minutes past its newest time
 	c.fire(t)
 	if got := c.fires(t, v.ID); got["skipped_busy"] != 1 || got["missed"] == 0 {
@@ -470,7 +454,7 @@ func TestAHandoverFromAFiredRunIsFired(t *testing.T) {
 	handed := c.personRun(t, dm, "ledger")
 	c.startedHandover(t, dm, fired, handed, "started")
 	c.finish(t, handed, "succeeded", "Done.")
-	person := c.personRun(t, dm, "")
+	person := c.personRun(t, dm, "quill")
 	again := c.personRun(t, dm, "ledger")
 	c.startedHandover(t, dm, person, again, "started")
 	c.finish(t, again, "succeeded", "Done.")
@@ -505,7 +489,7 @@ func TestRunFiredFollowsEveryStartedHopAndNoOther(t *testing.T) {
 	c.finish(t, b, "succeeded", "Written.")
 	want := map[uuid.UUID]bool{a: true, b: true}
 	for _, state := range []string{"pending", "woken", "refused"} {
-		run := c.personRun(t, dm, "")
+		run := c.personRun(t, dm, "quill")
 		c.startedHandover(t, dm, fired, run, state)
 		c.finish(t, run, "succeeded", "Done.")
 		want[run] = false
@@ -582,12 +566,31 @@ func TestATriggeredRunStartsOnlyWhereItsTriggerRuns(t *testing.T) {
 		}
 		_, err := c.store.CreateTriggeredRun(t.Context(), db.CreateTriggeredRunParams{
 			ID: uuid.New(), TeamID: c.team, SessionID: tc.session, Own: own, Target: tc.target,
-			UserID: c.maker, Hub: true, Input: "x",
+			UserID: c.maker, AgentID: quill, Input: "x",
 		})
 		if tc.allows != (err == nil) || (!tc.allows && !errors.Is(err, pgx.ErrNoRows)) {
 			t.Errorf("%s: %v, want allowed %v", tc.name, err, tc.allows)
 		}
 		c.exec(t, `UPDATE runs SET status = 'succeeded', finished_at = now() WHERE session_id = $1 AND status = 'queued'`, tc.session)
+	}
+}
+
+// An agent of another team's runs nothing here, whatever the trigger names.
+func TestATriggeredRunIsOnlyOfItsTeamsAgent(t *testing.T) {
+	w := newWorld(t)
+	v := w.make(t, hourly("standup"))
+	var theirs uuid.UUID
+	w.scan(t, &theirs, `WITH other AS (INSERT INTO teams (name) VALUES ('another') RETURNING id)
+		INSERT INTO agents (team_id, name, model_name, max_tokens, pattern, max_steps)
+		SELECT id, 'theirs', 'test/model', 1024, 'react', 5 FROM other RETURNING id`)
+	for agent, allows := range map[uuid.UUID]bool{quill: true, theirs: false} {
+		_, err := w.store.CreateTriggeredRun(t.Context(), db.CreateTriggeredRunParams{
+			ID: uuid.New(), TeamID: w.team, SessionID: v.SessionID, Own: v.SessionID, Target: TargetOwn,
+			UserID: w.maker, AgentID: agent, Input: "x",
+		})
+		if allows != (err == nil) || (!allows && !errors.Is(err, pgx.ErrNoRows)) {
+			t.Errorf("a run of %s: %v, want allowed %v", agent, err, allows)
+		}
 	}
 }
 
@@ -608,7 +611,7 @@ func TestATriggeredRunAtASlackTopLevelStartsOnlyInItsOwn(t *testing.T) {
 	for session, allows := range map[uuid.UUID]bool{own: true, top: false} {
 		_, err := c.store.CreateTriggeredRun(t.Context(), db.CreateTriggeredRunParams{
 			ID: uuid.New(), TeamID: c.team, SessionID: session, Own: own, Target: TargetChannel,
-			UserID: c.maker, Hub: true, Input: "x",
+			UserID: c.maker, AgentID: quill, Input: "x",
 		})
 		if allows != (err == nil) {
 			t.Errorf("a run in %s: %v, want allowed %v", session, err, allows)
@@ -679,7 +682,7 @@ func TestAThreadUnderAPostReadsWhatItsOwnConversationPosted(t *testing.T) {
 func TestACatchUpWithinItsGraceInABusyChatWaits(t *testing.T) {
 	c := newChats(t)
 	v, dm := inDM(t, c, "plan")
-	busy := c.personRun(t, dm, "")
+	busy := c.personRun(t, dm, "quill")
 	c.clock = v.NextFireAt.Add(3*time.Hour + 10*time.Minute) // 10 minutes past its newest time
 	c.fire(t)
 	var retry *time.Time
@@ -703,10 +706,11 @@ func TestAOneShotInABusyChatWaitsADay(t *testing.T) {
 	dm := c.session(t, c.slack, "D0MAKERDM", "direct", &c.maker, c.clock.Add(-time.Hour))
 	at := c.clock.Add(time.Hour)
 	v := c.make(t, ScheduleInput{
-		Name: "once", Objective: "Remind me.", When: When{Kind: when.At, At: at},
+		AgentID: quill,
+		Name:    "once", Objective: "Remind me.", When: When{Kind: when.At, At: at},
 		Target: Target{Kind: TargetChat, SessionID: dm},
 	})
-	c.personRun(t, dm, "")
+	c.personRun(t, dm, "quill")
 	for _, now := range []time.Time{at, at.Add(23 * time.Hour)} {
 		c.clock = now
 		c.fire(t)
@@ -739,7 +743,8 @@ func TestAWatchersRunNamesItAndItsViewItsEarlierConversation(t *testing.T) {
 	w.site.set("/price", pricePage("$10"))
 	none := time.Duration(0)
 	v := w.watcher(t, WatcherInput{
-		Name: "price", Objective: "Price moves.", Source: SourceWebPage, URL: w.site.url("/price"),
+		AgentID: quill,
+		Name:    "price", Objective: "Price moves.", Source: SourceWebPage, URL: w.site.url("/price"),
 		Selector: ".price", Every: time.Hour, Cooldown: &none, Target: Target{Kind: TargetChat, SessionID: dm},
 	})
 	w.look(t, 0)
@@ -771,10 +776,11 @@ func TestAWebhookDeliveryInABusyChatIsHeldThenRunThere(t *testing.T) {
 	c, dm := watcherInDM(t, h.watching)
 	none := time.Duration(0)
 	v := h.watcher(t, WatcherInput{
-		Name: "releases", Objective: "Tell me what was released.", Source: SourceWebhook, Cooldown: &none,
+		AgentID: quill,
+		Name:    "releases", Objective: "Tell me what was released.", Source: SourceWebhook, Cooldown: &none,
 		Target: Target{Kind: TargetChat, SessionID: dm},
 	})
-	busy := c.personRun(t, dm, "")
+	busy := c.personRun(t, dm, "quill")
 	if err := h.deliver(t, v, h.ours(v.Secret, "v1", "1")); err != nil {
 		t.Fatal(err)
 	}

@@ -179,8 +179,9 @@ missed, and the next day fires as usual.
 A schedule runs as its maker, so only its maker changes what it does or runs
 it now; whoever holds `schedule:manage` sees, pauses, resumes, deletes and
 takes over everyone's. A schedule whose agent is deleted records
-`skipped_target` and pauses as `target_gone` until another agent or the hub
-is chosen. A run cancelled, by a person or the API, is recorded as
+`skipped_target` and pauses as `no_agent` until another agent is chosen.
+Upgrading past `20261231096300` gives each schedule and watcher the hub ran
+to its team's hub agent; in a team that chose none they pause the same way. A run cancelled, by a person or the API, is recorded as
 `cancelled`: not a failure, and not news.
 
 ## Retention

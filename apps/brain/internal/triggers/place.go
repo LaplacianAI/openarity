@@ -27,7 +27,7 @@ type placed struct {
 // place checks a picked target again, as the caller may pick it now for agent
 // to answer in, and says where the schedule's conversation goes. It may ask
 // the platform, so it runs before the transaction that saves the schedule.
-func (s *Service) place(ctx context.Context, who Who, t Target, agent *uuid.UUID) (*placed, error) {
+func (s *Service) place(ctx context.Context, who Who, t Target, agent uuid.UUID) (*placed, error) {
 	if t.Kind == "" || t.Kind == TargetOwn {
 		return nil, nil // its own conversation on the dashboard
 	}

@@ -16,6 +16,14 @@ import type {
 } from "@/api/types";
 import { instantToWall, knownZone, wallToInstant } from "@/lib/when";
 
+/** What a form with no agent is told, beside the field and in the bar. */
+export const NEEDS_AGENT = "Choose the agent that runs it.";
+
+/** What is still wrong with a form: a missing agent is answered by choosing one. */
+export function stillWrong(problem: string | null, agent: AgentPick): string | null {
+  return problem === NEEDS_AGENT && agent ? null : problem;
+}
+
 /** The brain's own caps. */
 export const MAX_NAME = 80;
 export const MAX_OBJECTIVE = 4000;
@@ -28,7 +36,7 @@ const UNIT_SECONDS: Record<Unit, number> = { m: 60, h: 3_600, d: 86_400, w: 604_
 
 export type WhenMode = "once" | "repeat" | "cron";
 
-/** Who runs it: the hub, or one agent. */
+/** The agent that runs it, or null until one is chosen: each needs one. */
 export type AgentPick = { id: string; name: string } | null;
 
 export type ScheduleDraft = {
@@ -137,17 +145,41 @@ export function scheduleRequest(d: ScheduleDraft): CreateScheduleRequest | strin
   if (typeof base === "string") return base;
   const when = whenOf(d);
   if (typeof when === "string") return when;
+  if (!d.agent) return NEEDS_AGENT;
   return {
     ...base,
     when,
     timezone: d.zone,
-    ...(d.agent ? { agent_id: d.agent.id } : {}),
+    agent_id: d.agent.id,
     ...(d.target ? { target: d.target } : {}),
   };
 }
 
+/** The agent one runs, as a form holds it. */
+function agentOf(x: Pick<Schedule | Watcher, "agent_id" | "agent_name">): AgentPick {
+  return x.agent_id ? { id: x.agent_id, name: x.agent_name ?? x.agent_id } : null;
+}
+
+/**
+ * What an edit says of the agent, or null while none is chosen. One paused
+ * with none is started again by being given one: that is why it is edited.
+ */
+function agentChange(
+  x: Pick<Schedule | Watcher, "agent_id" | "status">,
+  agent: AgentPick,
+): { agent_id?: string; status?: "active" } | null {
+  if (!agent) return null;
+  if (agent.id === x.agent_id) return {};
+  return { agent_id: agent.id, ...(resumesWithAgent(x) ? { status: "active" } : {}) };
+}
+
+/** Paused with no agent to run it: choosing one is what starts it again. */
+export function resumesWithAgent(x: Pick<Schedule | Watcher, "agent_id" | "status">): boolean {
+  return !x.agent_id && x.status === "paused";
+}
+
 /** A schedule's draft, to edit it. Where it answers cannot change, so it is not drafted. */
-export function scheduleDraftOf(s: Schedule, agentName?: string): ScheduleDraft {
+export function scheduleDraftOf(s: Schedule): ScheduleDraft {
   const d = emptyScheduleDraft(s.timezone);
   d.name = s.name;
   d.objective = s.objective;
@@ -167,7 +199,7 @@ export function scheduleDraftOf(s: Schedule, agentName?: string): ScheduleDraft 
     const wall = s.when.at ? instantToWall(s.when.at, s.timezone) : null;
     if (wall) [d.date, d.time] = [wall.date, wall.time];
   }
-  d.agent = s.hub || !s.agent_id ? null : { id: s.agent_id, name: agentName ?? s.agent_id };
+  d.agent = agentOf(s);
   return d;
 }
 
@@ -188,10 +220,8 @@ export function scheduleUpdate(s: Schedule, d: ScheduleDraft): UpdateScheduleReq
   const wall = s.when.kind === "at" && s.when.at ? instantToWall(s.when.at, d.zone) : null;
   const same = d.mode === "once" && wall !== null && wall.date === d.date && wall.time === d.time;
   if (!same && JSON.stringify(when) !== JSON.stringify(s.when)) out.when = when;
-  const wasHub = s.hub || !s.agent_id;
-  if (d.agent === null && !wasHub) out.hub = true;
-  if (d.agent && d.agent.id !== s.agent_id) out.agent_id = d.agent.id;
-  return out;
+  const agent = agentChange(s, d.agent);
+  return agent ? { ...out, ...agent } : NEEDS_AGENT;
 }
 
 export type WatcherDraft = {
@@ -256,7 +286,7 @@ function lengths(d: WatcherDraft): { every_seconds?: number; cooldown_seconds?: 
 export function watcherRequest(d: WatcherDraft): CreateWatcherRequest | string {
   const base = nameAndObjective(d.name, d.objective);
   if (typeof base === "string") return base;
-  const out: CreateWatcherRequest = { ...base, source: d.source };
+  const out: Omit<CreateWatcherRequest, "agent_id"> = { ...base, source: d.source };
   if (d.source !== "webhook") {
     const url = urlOf(d.url);
     if (!url)
@@ -267,12 +297,11 @@ export function watcherRequest(d: WatcherDraft): CreateWatcherRequest | string {
   const l = lengths(d);
   if (typeof l === "string") return l;
   Object.assign(out, l);
-  if (d.agent) out.agent_id = d.agent.id;
   if (d.target) out.target = d.target;
-  return out;
+  return d.agent ? { ...out, agent_id: d.agent.id } : NEEDS_AGENT;
 }
 
-export function watcherDraftOf(w: Watcher, agentName?: string): WatcherDraft {
+export function watcherDraftOf(w: Watcher): WatcherDraft {
   const d = emptyWatcherDraft();
   d.name = w.name;
   d.objective = w.objective;
@@ -286,7 +315,7 @@ export function watcherDraftOf(w: Watcher, agentName?: string): WatcherDraft {
   if (w.every_seconds) [d.every, d.everyUnit] = split(w.every_seconds);
   if (w.cooldown_seconds === 0) [d.cooldown, d.cooldownUnit] = ["0", "h"];
   else [d.cooldown, d.cooldownUnit] = split(w.cooldown_seconds);
-  d.agent = w.hub || !w.agent_id ? null : { id: w.agent_id, name: agentName ?? w.agent_id };
+  d.agent = agentOf(w);
   return d;
 }
 
@@ -305,8 +334,6 @@ export function watcherUpdate(w: Watcher, d: WatcherDraft): UpdateWatcherRequest
     out.every_seconds = l.every_seconds;
   if (l.cooldown_seconds !== undefined && l.cooldown_seconds !== w.cooldown_seconds)
     out.cooldown_seconds = l.cooldown_seconds;
-  const wasHub = w.hub || !w.agent_id;
-  if (d.agent === null && !wasHub) out.hub = true;
-  if (d.agent && d.agent.id !== w.agent_id) out.agent_id = d.agent.id;
-  return out;
+  const agent = agentChange(w, d.agent);
+  return agent ? { ...out, ...agent } : NEEDS_AGENT;
 }

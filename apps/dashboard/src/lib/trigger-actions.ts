@@ -133,6 +133,14 @@ const DID: Record<Status | "edited", string> = {
   edited: "Saved",
 };
 
+/**
+ * Whether a patch came from the form, which says why it was refused: Pause
+ * and Resume send the status alone, and one given its first agent sends both.
+ */
+function isEdit(body: object): boolean {
+  return Object.keys(body).some((k) => k !== "status");
+}
+
 /** One write a page offers: whether it is on its way, and what starts it. */
 export type Act = { pending: boolean; run: () => void };
 
@@ -188,13 +196,13 @@ export function useTriggerActions<T extends Item, U extends { status?: Status }>
     mutationFn: (body: U | StatusBody) => api.update(teamId, item.id, body),
     gcTime: 0,
     onSuccess: (next, body) => {
-      if (!body.status) {
+      if (isEdit(body)) {
         onEdited();
         setProblem(null);
       }
       saved(next, `${DID[body.status ?? "edited"]} ${next.name}`);
     },
-    onError: (err: Error, body) => (body.status ? fail(err) : setProblem(err.message)),
+    onError: (err: Error, body) => (isEdit(body) ? setProblem(err.message) : fail(err)),
   });
   const confirm = useMutation({
     mutationFn: () => api.confirm(teamId, item.id),
