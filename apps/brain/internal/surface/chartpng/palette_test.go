@@ -109,16 +109,39 @@ func spaced[T any](xs []T, word func(T) string) string {
 	return strings.Join(out, " ")
 }
 
+// numberCases is every row of BRAND.md's "Chart numbers" table. One that does
+// not read as a case fails, rather than being a case nothing checks.
+func numberCases(t *testing.T) [][]string {
+	t.Helper()
+	const head = "|Case|In|Reads|\n|---|---|---|\n"
+	_, table, found := strings.Cut(brandFile(t), head)
+	if !found {
+		t.Fatal("BRAND.md has no Chart numbers table")
+	}
+	table, _, _ = strings.Cut(table, "\n\n")
+	row := regexp.MustCompile("^\\|`([^`]+)`\\|`([^`]+)`\\|`([^`]+)`\\|$")
+	var out [][]string
+	for _, line := range strings.Split(table, "\n") {
+		r := row.FindStringSubmatch(line)
+		if r == nil {
+			t.Fatalf("BRAND.md's Chart numbers table has the row %q, which is no case", line)
+		}
+		out = append(out, r[1:])
+	}
+	return out
+}
+
 // A chart is worked out as the dashboard works it out: every case in
 // BRAND.md's "Chart numbers" table, which the dashboard's tests read too.
 func TestNumbersReadAsTheDashboardReadsThem(t *testing.T) {
 	plain := func(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
-	rows := regexp.MustCompile("(?m)^\\|`(number|tickLabels|domain|ticks|labelled)`\\|`([^`]*)`\\|`([^`]*)`\\|").FindAllStringSubmatch(brandFile(t), -1)
 	kinds := map[string]int{}
-	for _, r := range rows {
-		in := floats(t, r[2])
+	for _, r := range numberCases(t) {
+		kind, want := r[0], r[2]
+		in := floats(t, r[1])
+		kinds[kind]++
 		var got string
-		switch kinds[r[1]]++; r[1] {
+		switch kind {
 		case "number":
 			got = number(in[0])
 		case "tickLabels":
@@ -130,9 +153,11 @@ func TestNumbersReadAsTheDashboardReadsThem(t *testing.T) {
 			got = spaced(ticks(in[0], in[1]), plain)
 		case "labelled":
 			got = spaced(labelled(int(in[0]), int(in[1])), strconv.Itoa)
+		default:
+			t.Fatalf("BRAND.md's Chart numbers table has a %q case, which nothing works out", kind)
 		}
-		if got != r[3] {
-			t.Errorf("%s %s reads %q, want %q", r[1], r[2], got, r[3])
+		if got != want {
+			t.Errorf("%s %s reads %q, want %q", kind, r[1], got, want)
 		}
 	}
 	for _, kind := range []string{"number", "tickLabels", "domain", "ticks", "labelled"} {
