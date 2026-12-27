@@ -39,14 +39,14 @@ public final class Model {
 		if core.broken { return .down }
 		if let ask = now.ask { return .ask(ask) }
 		if !now.kept.isEmpty || now.lost { return .lost(kept: now.kept) }
-		if now.linked == nil { return .unlinked }
+		if now.linked == nil { return core.begun ? .unlinked : .rest } // it is not known before
 		let new = now.talk.filter { $0.id > seen }
 		return new.isEmpty && !now.busy ? .rest : .talk(new, busy: now.busy)
 	}
 
 	public func type() {
 		if typing, hasKeyboard { return stopTyping() }
-		guard core.shows.linked != nil else { return opensStart() }
+		guard core.shows.linked != nil else { return core.begun ? opensStart() : () }
 		typing = true
 		wanted += 1
 	}
@@ -64,7 +64,7 @@ public final class Model {
 		let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
 		guard !text.isEmpty else { return } // Return alone says nothing, and least of all yes
 		// With nobody there to hear it, as while the program beneath starts again, it stays.
-		if core.does(Does(.say, text: text, ask: reads?.ask, ms: reads?.ms)) { stopTyping() }
+		if core.begun, core.does(Does(.say, text: text, ask: reads?.ask, ms: reads?.ms)) { stopTyping() }
 	}
 
 	/// A question is on show from now on.

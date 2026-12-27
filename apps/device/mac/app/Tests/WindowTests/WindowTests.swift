@@ -123,6 +123,7 @@ import Testing
 		let said = Entry(id: 1, kind: .said, text: "Hello"), ask = Ask(id: 2, title: "Send it?", yes: "Send", no: "No")
 		#expect(model().card == .rest)
 		#expect(model { $0.linked = nil }.card == .unlinked)
+		#expect(Model(core: Core(program: URL(filePath: "/nowhere"))).card == .rest) // nobody has told anything yet
 		#expect(model { $0.talk = [said] }.card == .talk([said], busy: false))
 		#expect(model { $0.busy = true }.card == .talk([], busy: true))
 		#expect(model { $0.talk = [said]; $0.lost = true }.card == .lost(kept: ""))
@@ -206,6 +207,8 @@ import Testing
 		m.draft = "Reply to Priya"
 		m.says() // before it runs at all
 		b.core.start()
+		m.says() // and before it told how things stand
+		#expect(m.draft == "Reply to Priya")
 		await b.until("it is down") { b.file("starts") == "x\n" && !b.core.begun }
 		try await Task.sleep(for: .milliseconds(200))
 		m.says()
@@ -266,6 +269,7 @@ import Testing
 		let set = Answer.set("Run:\n\n```sh\n# all\n- *x* [a](https://example.com)\n\n```\nThen *wait*.")
 		#expect(String(set.characters) == "Run:\n\n# all\n- *x* [a](https://example.com)\n\nThen wait.")
 		#expect(set.runs.compactMap(\.link).isEmpty)
+		#expect(String(Answer.set("```npm i``` installs *it*").characters) == "npm i installs it")
 	}
 
 	/// A link that is written as one address and leads to another shows where it leads.
@@ -274,6 +278,9 @@ import Testing
 		#expect(set("see [https://bank.example.com](https://evil.example/x), ok") == "see https://evil.example/x, ok")
 		#expect(set("[www.bank.example](https://evil.example)") == "https://evil.example")
 		#expect(set("[https://example.com/long](https://example.com/a?b=c) and [the plan](https://evil.example)") == "https://example.com/long and the plan")
+		#expect(set("[https://**bank**.example](https://evil.example)") == "https://evil.example")
+		#expect(set("[Bank.example.com/login](https://evil.example)") == "https://evil.example")
+		#expect(set("[example.com](https://www.example.com/a) [report.pdf](https://files.example.com/7) [v1.2](https://example.com)") == "example.com report.pdf v1.2")
 	}
 
 	/// Who gets it, and what goes along, stands apart from a text that may say anything.
@@ -281,6 +288,28 @@ import Testing
 		let text = Ask.Part(text: "Hi,\nto boss@example.com"), to = Ask.Part(what: "to", text: "eve@example.com"), also = Ask.Part(what: "also", text: "Everyone: on")
 		let all = Along(parts: [text, to, also])
 		#expect(all.named == [to, also] && all.text == [text])
+	}
+
+	/// What is left out of a text is said beneath it, where no long one pushes it out of sight.
+	@Test func whatIsLeftOutIsSaid() async throws {
+		let high = { (small: String?) in
+			let ask = Ask(id: 2, title: "May I?", body: [.init(text: String(repeating: "A line of it.\n", count: 40))], small: small, yes: "Yes", no: "No")
+			let u = Unseen(Question(model: self.model(), ask: ask).fixedSize(), in: NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false))
+			defer { u.panel.orderOut(nil) }
+			try await Task.sleep(for: .milliseconds(200))
+			return u.view.fittingSize.height
+		}
+		let without = try await high(nil), with = try await high("Some of it is shortened. All of it is on the dashboard.")
+		#expect(with > without + 20)
+	}
+
+	/// All that the core may offer in a note has a button.
+	@Test func eachOfferHasItsButton() {
+		for (does, says) in ["may": "Switch it on", "allow": "Open System Settings", "app": "Allow Slack", "forget": "Forget it here"] {
+			let offers = Talk.offers(Entry(id: 1, kind: .note, text: "", do: does, of: "Slack"))
+			#expect(offers?.says == says && offers?.does.do.rawValue == does)
+		}
+		#expect(Talk.offers(Entry(id: 1, kind: .note, text: "")) == nil)
 	}
 
 	/// They drag it by whatever is in it, and press what they do not drag.
