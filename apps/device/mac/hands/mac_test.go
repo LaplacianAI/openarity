@@ -283,12 +283,13 @@ func TestAllInstalledAppsAreFound(t *testing.T) {
 	for _, p := range []string{
 		filepath.Join(apps, "Blender.app"), filepath.Join(apps, "Adobe Photoshop 2026", "Adobe Photoshop 2026.app"), filepath.Join(apps, "Notes.txt"), filepath.Join(apps, "Unity Hub.app"),
 		filepath.Join(more, "Mail.app"), filepath.Join(more, "Unity", "Hub", "Editor", "6000.1", "Unity.app"), filepath.Join(more, "Blender.app"), filepath.Join(more, "Photoshop.app"),
+		filepath.Join(more, "own", "Blender.app"),
 	} {
 		if err := os.MkdirAll(p, 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
-	defer hands.Places([]string{apps, filepath.Join(more, "Mail.app")}, []string{filepath.Join(more, "Unity", "Hub", "Editor", "6000.1", "Unity.app"), filepath.Join(more, "Blender.app"), filepath.Join(more, "Photoshop.app")})()
+	defer hands.Places([]string{apps, filepath.Join(more, "own"), filepath.Join(more, "Mail.app")}, []string{filepath.Join(more, "Unity", "Hub", "Editor", "6000.1", "Unity.app"), filepath.Join(more, "Blender.app"), filepath.Join(more, "Photoshop.app")})()
 	h := hands.New()
 	if got, err := h.Apps(t.Context()); err != nil || !slices.Equal(got, []string{"Blender", "Unity Hub", "Adobe Photoshop 2026", "Mail", "Unity"}) {
 		t.Errorf("%q (%v)", got, err) // the Photoshop that lies somewhere is not the one they mean
