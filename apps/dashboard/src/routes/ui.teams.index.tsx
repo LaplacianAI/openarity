@@ -54,7 +54,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Avatar, EmptyState, Mono, PageHeader } from "@/components/ui-bits";
-import { memberInFull, memberName } from "@/lib/members";
+import { memberInFull, memberName, sharesName } from "@/lib/members";
 import { ROLES } from "@/lib/roles";
 import { count } from "@/lib/runs";
 
@@ -244,7 +244,7 @@ function TeamSection({
                     <Avatar name={memberName(m)} />
                     <div className="min-w-0">
                       <div className="truncate">{memberName(m)}</div>
-                      <UnderName member={m} />
+                      <UnderName member={m} twin={sharesName(m, rows)} />
                     </div>
                   </div>
                 </TableCell>
@@ -294,13 +294,19 @@ function TeamSection({
  * The line under a member's name says whose account it is, as anyone may take
  * a teammate's name and roles are given here.
  */
-function UnderName({ member: m }: { member: Member }) {
+function UnderName({ member: m, twin }: { member: Member; twin: boolean }) {
   if (m.name && !m.channel_user && !m.email) {
     return <Mono className="block truncate">{m.subject}</Mono>;
   }
   return (
     <span className="block truncate text-xs text-muted-foreground">
       {m.channel_user ? "Let in from a channel; never logs in" : m.name ? m.email : "No name yet"}
+      {twin ? (
+        <>
+          {" "}
+          · <Mono>{m.user_id.slice(0, 8)}</Mono>
+        </>
+      ) : null}
     </span>
   );
 }
@@ -401,7 +407,7 @@ function AddMember({
                 <SelectContent>
                   {offered.map((u) => (
                     <SelectItem key={u.id} value={u.id}>
-                      {u.email ?? u.subject}
+                      {memberInFull(u)}
                     </SelectItem>
                   ))}
                 </SelectContent>

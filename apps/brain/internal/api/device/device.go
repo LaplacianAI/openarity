@@ -49,6 +49,9 @@ type Store interface {
 	MemberMay(ctx context.Context, arg db.MemberMayParams) (bool, error)
 	DeviceRun(ctx context.Context, arg db.DeviceRunParams) (uuid.UUID, error)
 	RequestRunCancel(ctx context.Context, id uuid.UUID) (db.Run, error)
+
+	AnswerLook(ctx context.Context, arg db.AnswerLookParams) (uuid.UUID, error)
+	LookAnswered(ctx context.Context, arg db.LookAnsweredParams) (bool, error)
 }
 
 // Deliverer is the inbox every message goes to, as the dashboard's do.
@@ -99,6 +102,7 @@ func (h *handler) routes() *api.Router {
 	r.Post("/say", h.linked(h.streaming(h.say)))
 	r.Post("/approvals/{approvalID}", h.linked(h.streaming(h.decide)))
 	r.Post("/stop", h.linked(h.stop))
+	r.Post("/looks/{look}", h.linked(h.look))
 	r.Get("/events", h.linked(h.streaming(h.events)))
 	return r
 }

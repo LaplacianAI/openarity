@@ -6,13 +6,13 @@ import { toast } from "sonner";
 import { approveSender, listTeamPendingSenders } from "@/api";
 import { pendingKey, peopleKey } from "@/api/channels";
 import { nextCursorOf } from "@/api/client";
-import { useTeamMembers } from "@/api/members";
+import { useBarredSelf, useTeamMembers } from "@/api/members";
 import { CHANNEL_READ, usePermissions } from "@/api/permissions";
 import { useCurrentTeam } from "@/api/session";
 import { useTeamSummary } from "@/api/summary";
 import type { Approval, Member, TeamPendingSender } from "@/api/types";
 import { Time } from "@/components/facts";
-import { LetIn } from "@/components/let-in";
+import { LetIn, MemberOption } from "@/components/let-in";
 import { RefreshFailed, Settled } from "@/components/query-state";
 import { ForbiddenState } from "@/components/states";
 import { Button } from "@/components/ui/button";
@@ -34,7 +34,6 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Avatar, EmptyState, LoadMore, Mono, PageHeader } from "@/components/ui-bits";
 import { waitedFor } from "@/lib/format";
-import { memberAccount } from "@/lib/members";
 import { count } from "@/lib/runs";
 import { suggestMember } from "@/lib/senders";
 
@@ -88,6 +87,7 @@ function Approvals() {
   // directory needs user:read, which an approver does not hold.
   const canApprove = perms.can(APPROVE);
   const { read: membersRead, members } = useTeamMembers(teamId, { when: canApprove });
+  const self = useBarredSelf(teamId);
   const bindable = members.known === "read" ? members.items : [];
 
   const approve = useMutation({
@@ -217,6 +217,7 @@ function Approvals() {
                             <BindTo
                               disabled={approve.isPending || members.known === "reading"}
                               members={bindable}
+                              self={self}
                               suggested={suggestMember(row.sender_name, bindable)}
                               onApprove={(as) => approve.mutate({ row, as })}
                             />
@@ -253,11 +254,14 @@ const SOMEONE_NEW = "someone-new";
  */
 function BindTo({
   members,
+  self,
   suggested,
   disabled,
   onApprove,
 }: {
   members: Member[];
+  /** The reader, when they may not let a sender in as themselves; else null. */
+  self: string | null;
   suggested: string | null;
   disabled: boolean;
   onApprove: (as: Approval) => void;
@@ -283,13 +287,15 @@ function BindTo({
         >
           <SelectValue placeholder="Bind to a member…" />
         </SelectTrigger>
-        <SelectContent>
+        <SelectContent className="max-w-(--radix-select-content-available-width)">
           <SelectItem value={SOMEONE_NEW}>Someone new, as a guest</SelectItem>
           {listed.map((m) => (
-            <SelectItem key={m.user_id} value={m.user_id}>
-              {memberAccount(m)}
-              {m.user_id === suggested ? " (matches their name)" : ""}
-            </SelectItem>
+            <MemberOption
+              key={m.user_id}
+              member={m}
+              barred={m.user_id === self}
+              matches={m.user_id === suggested}
+            />
           ))}
         </SelectContent>
       </Select>

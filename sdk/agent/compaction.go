@@ -555,6 +555,21 @@ func (c *compactingClient) after(req Request, msgs []Message, before measure) in
 	return max(before.tokens-c.meter.scaled(removed), 0)
 }
 
+type summaryKey struct{}
+
+// WithSummaryCall marks a request as a compaction's own, as the SDK does.
+func WithSummaryCall(ctx context.Context) context.Context {
+	return context.WithValue(ctx, summaryKey{}, true)
+}
+
+// IsSummaryCall is whether a request is a compaction's own, for the summary that
+// is kept in place of the turns it folds. A ModelClient that puts something in a
+// request which the transcript is not to keep leaves it out of this one.
+func IsSummaryCall(ctx context.Context) bool {
+	is, _ := ctx.Value(summaryKey{}).(bool)
+	return is
+}
+
 // summarise asks the run's own model, with the run's own system prompt, tools
 // and conversation, so the provider's cache covers all but the instruction.
 func (c *compactingClient) summarise(ctx context.Context, req Request) (string, error) {
@@ -565,7 +580,7 @@ func (c *compactingClient) summarise(ctx context.Context, req Request) (string, 
 	})
 	ask.OutputSchema = nil
 
-	resp, err := c.inner.Complete(ctx, ask)
+	resp, err := c.inner.Complete(WithSummaryCall(ctx), ask)
 	if resp.Usage != (Usage{}) {
 		if c.count != nil {
 			c.count(resp.Usage)

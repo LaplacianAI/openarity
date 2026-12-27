@@ -68,7 +68,7 @@ func (h *handler) say(w http.ResponseWriter, r *http.Request, s speaker) {
 				Session:    gateway.Session{Ref: s.Device.UserID.String(), Kind: gateway.SessionDirect},
 				Text:       req.Text,
 			},
-			UserID: s.Device.UserID, Device: &s.Device.ID, Called: names,
+			UserID: s.Device.UserID, Device: &s.Device.ID, Called: names, Computer: req.Computer.shown(),
 		})
 		if err != nil {
 			// What an agent before this one began is stopped all the same.
@@ -127,6 +127,8 @@ func readSay(w http.ResponseWriter, r *http.Request) (sayRequest, bool) {
 		problem = "text must not contain a NUL character"
 	case !keyPattern.MatchString(req.Key):
 		problem = "key must be 1 to 64 letters, digits, - or _"
+	case req.Computer != nil && badScreen(&req.Computer.Screen):
+		problem = screenRule
 	default:
 		return req, true
 	}

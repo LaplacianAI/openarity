@@ -25,7 +25,7 @@ const twoUsers = `{
   "items": [
     {"id": "9c4e1a2b-3d5f-4a6b-8c7d-1e2f3a4b5c6d", "subject": "alice",
      "issuer": "https://auth.example.com/application/o/openarity/",
-     "email": "alice@example.com"},
+     "email": "alice@example.com", "name": "Alice A"},
     {"id": "0f1e2d3c-4b5a-4968-8776-655443332211", "subject": "bob",
      "issuer": "https://auth.example.com/application/o/openarity/"}
   ],

@@ -419,7 +419,9 @@ func (q *Queries) ListChannelBotIDs(ctx context.Context, channelID uuid.UUID) ([
 }
 
 const listChannelBots = `-- name: ListChannelBots :many
-SELECT b.id, b.team_id, b.channel_id, b.agent_id, b.name, b.bot_ref, b.answers_in, b.trigger_word, b.created_at, b.updated_at, a.name AS agent_name
+SELECT b.id, b.team_id, b.channel_id, b.agent_id, b.name, b.bot_ref, b.answers_in, b.trigger_word, b.created_at, b.updated_at, a.name AS agent_name,
+       ARRAY(SELECT DISTINCT s.scope FROM chats c, unnest(c.missing_scopes) AS s(scope)
+             WHERE c.bot_id = b.id AND c.channel_id = b.channel_id ORDER BY s.scope)::text[] AS missing_scopes
 FROM bots b
 JOIN agents a ON a.id = b.agent_id
 WHERE b.channel_id = $1 AND b.team_id = $2
@@ -439,12 +441,14 @@ type ListChannelBotsParams struct {
 }
 
 type ListChannelBotsRow struct {
-	Bot       Bot
-	AgentName string
+	Bot           Bot
+	AgentName     string
+	MissingScopes []string
 }
 
 // A channel's bots, oldest first (its first bot, the one with its id, is
-// the oldest), each with its agent's name.
+// the oldest), each with its agent's name and the scopes its app lacks to say
+// who is in the chats it was asked of.
 func (q *Queries) ListChannelBots(ctx context.Context, arg ListChannelBotsParams) ([]ListChannelBotsRow, error) {
 	rows, err := q.db.Query(ctx, listChannelBots,
 		arg.ChannelID,
@@ -473,6 +477,7 @@ func (q *Queries) ListChannelBots(ctx context.Context, arg ListChannelBotsParams
 			&i.Bot.CreatedAt,
 			&i.Bot.UpdatedAt,
 			&i.AgentName,
+			&i.MissingScopes,
 		); err != nil {
 			return nil, err
 		}

@@ -36,3 +36,9 @@ export function clampBytes(text: string, max: number): string {
   }
   return out;
 }
+
+/** The brain's reason as a sentence: it writes them in lower case, with no stop. */
+export function sentence(s: string): string {
+  const said = s.trim();
+  return said.charAt(0).toUpperCase() + said.slice(1) + (/[.!?]$/.test(said) ? "" : ".");
+}

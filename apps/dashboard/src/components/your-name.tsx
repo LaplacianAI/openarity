@@ -18,6 +18,7 @@ import {
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { NAME_MAX, ownNameProblem } from "@/lib/members";
+import { sentence } from "@/lib/text";
 
 export function YourName({
   open,
@@ -168,10 +169,4 @@ function saidOf(now: Whoami): string {
   return now.name_chosen
     ? `You are ${now.name} now`
     : `You are ${now.name}, the name your sign-in gives`;
-}
-
-/** The brain's reason as a sentence: it writes them in lower case, with no stop. */
-function sentence(s: string): string {
-  const said = s.trim();
-  return said.charAt(0).toUpperCase() + said.slice(1) + (/[.!?]$/.test(said) ? "" : ".");
 }

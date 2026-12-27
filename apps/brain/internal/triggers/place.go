@@ -20,34 +20,45 @@ type placed struct {
 	channel       uuid.UUID
 	ref, kind     string
 	user          *uuid.UUID
+	// bot is the one it answers through, found to be there; nil when none was.
+	bot *uuid.UUID
 }
 
-// place checks a picked target again, as the caller may pick it now, and
-// says where the schedule's conversation goes. It may ask the platform, so it
-// runs before the transaction that saves the schedule.
-func (s *Service) place(ctx context.Context, who Who, t Target) (*placed, error) {
-	switch t.Kind {
-	case "", TargetOwn:
+// place checks a picked target again, as the caller may pick it now for agent
+// to answer in, and says where the schedule's conversation goes. It may ask
+// the platform, so it runs before the transaction that saves the schedule.
+func (s *Service) place(ctx context.Context, who Who, t Target, agent *uuid.UUID) (*placed, error) {
+	if t.Kind == "" || t.Kind == TargetOwn {
 		return nil, nil // its own conversation on the dashboard
+	}
+	sp, err := s.speakerOf(ctx, who.Team, agent, nil)
+	if err != nil {
+		return nil, err
+	}
+	return s.placeFor(ctx, who, t, sp)
+}
+
+func (s *Service) placeFor(ctx context.Context, who Who, t Target, sp *speaker) (*placed, error) {
+	switch t.Kind {
 	case TargetChat:
-		return s.placeChat(ctx, who, t)
+		return s.placeChat(ctx, who, t, sp)
 	case TargetChannel:
 		if !who.ChannelWrite {
 			return nil, refuse(Forbidden, "posting at a channel's top level takes channel:write")
 		}
 		if t.SessionID != uuid.Nil {
-			return s.placeGroup(ctx, who, t)
+			return s.placeGroup(ctx, who, t, sp)
 		}
-		return s.placeListed(ctx, who, t)
+		return s.placeListed(ctx, who, t, sp)
 	case TargetDirect:
-		return s.placeDirect(ctx, who, t)
+		return s.placeDirect(ctx, who, t, sp)
 	}
 	return nil, refuse(Invalid, "a target is own, chat, channel or direct")
 }
 
 // placeChat is a chat the caller talked in lately. A group's chat is its top
 // level, so it takes channel:write as a channel does.
-func (s *Service) placeChat(ctx context.Context, who Who, t Target) (*placed, error) {
+func (s *Service) placeChat(ctx context.Context, who Who, t Target, sp *speaker) (*placed, error) {
 	if t.SessionID == uuid.Nil {
 		return nil, refuse(Invalid, "a chat names its conversation")
 	}
@@ -64,15 +75,22 @@ func (s *Service) placeChat(ctx context.Context, who Who, t Target) (*placed, er
 	if postsToGroup(TargetChat, r.Kind) && !who.ChannelWrite {
 		return nil, refuse(Forbidden, "answering in a group takes channel:write: everyone in it reads the answer")
 	}
+	bot, err := s.speaksIn(ctx, who.Team, sp, spot{
+		channel: r.ChannelID, channelName: r.ChannelName, provider: r.Provider,
+		kind: r.Kind, ref: r.ProviderRef, sessions: []uuid.UUID{r.ID},
+	})
+	if err != nil {
+		return nil, err
+	}
 	return &placed{
 		target: TargetChat, label: placeLabel(r.ChannelName, chatLabel(r.Kind, savedDirect)), channel: r.ChannelID,
-		ref: r.ProviderRef, kind: r.Kind, user: r.UserID,
+		ref: r.ProviderRef, kind: r.Kind, user: r.UserID, bot: bot,
 	}, nil
 }
 
 // placeGroup is a group the bot has heard from, on a platform that lists no
 // channels: its top level is the group's own conversation.
-func (s *Service) placeGroup(ctx context.Context, who Who, t Target) (*placed, error) {
+func (s *Service) placeGroup(ctx context.Context, who Who, t Target, sp *speaker) (*placed, error) {
 	rows, err := s.store.ListTargetGroups(ctx, db.ListTargetGroupsParams{
 		TeamID: who.Team, Listers: s.chats.Listers(), SessionID: &t.SessionID, PageSize: 1,
 	})
@@ -83,15 +101,22 @@ func (s *Service) placeGroup(ctx context.Context, who Who, t Target) (*placed, e
 		return nil, refuse(Invalid, "that is not a group the bot is in")
 	}
 	r := rows[0]
+	bot, err := s.speaksIn(ctx, who.Team, sp, spot{
+		channel: r.ChannelID, channelName: r.ChannelName, provider: r.Provider,
+		kind: string(gateway.SessionGroup), ref: r.ProviderRef, sessions: []uuid.UUID{r.ID},
+	})
+	if err != nil {
+		return nil, err
+	}
 	return &placed{
 		target: TargetChannel, label: placeLabel(r.ChannelName, "A group"), channel: r.ChannelID,
-		ref: r.ProviderRef, kind: string(gateway.SessionGroup),
+		ref: r.ProviderRef, kind: string(gateway.SessionGroup), bot: bot,
 	}, nil
 }
 
 // placeListed is a channel from its platform's list, looked up again there:
-// the bot must still be in it.
-func (s *Service) placeListed(ctx context.Context, who Who, t Target) (*placed, error) {
+// the bot that is to post must still be in it.
+func (s *Service) placeListed(ctx context.Context, who Who, t Target, sp *speaker) (*placed, error) {
 	chans, err := s.store.ListChannelsOn(ctx, db.ListChannelsOnParams{TeamID: who.Team, Providers: s.chats.Listers(), ChannelID: &t.ChannelID})
 	if err != nil {
 		return nil, fmt.Errorf("read the channel: %w", err)
@@ -100,19 +125,23 @@ func (s *Service) placeListed(ctx context.Context, who Who, t Target) (*placed, 
 		return nil, refuse(Invalid, "no such channel in this team")
 	}
 	ch := chans[0]
-	name, err := s.chats.ChannelName(ctx, who.Team, ch.ID, ch.Provider, t.Ref)
+	as := sp.on(ch.ID)
+	if as.is == noBot {
+		return nil, sp.noBotOn(ch.Name)
+	}
+	name, err := s.chats.ChannelName(ctx, as.asked(who.Team, ch.ID, ch.Provider), t.Ref)
 	if err := platformRefusal(err); err != nil {
 		return nil, err
 	}
 	return &placed{
 		target: TargetChannel, label: placeLabel(ch.Name, "#"+name), channel: ch.ID,
-		ref: t.Ref, kind: string(gateway.SessionGroup),
+		ref: t.Ref, kind: string(gateway.SessionGroup), bot: as.own(),
 	}, nil
 }
 
 // placeDirect is the caller's direct conversation with the bot, opened by the
 // platform now.
-func (s *Service) placeDirect(ctx context.Context, who Who, t Target) (*placed, error) {
+func (s *Service) placeDirect(ctx context.Context, who Who, t Target, sp *speaker) (*placed, error) {
 	rows, err := s.store.ListSenderChannels(ctx, db.ListSenderChannelsParams{TeamID: who.Team, UserID: who.User, ChannelID: &t.ChannelID})
 	if err != nil {
 		return nil, fmt.Errorf("read the channel: %w", err)
@@ -121,13 +150,17 @@ func (s *Service) placeDirect(ctx context.Context, who Who, t Target) (*placed, 
 		return nil, refuse(Invalid, "the bot cannot open a direct conversation with you on that channel")
 	}
 	r := rows[0]
-	ref, err := s.chats.OpenDirect(ctx, who.Team, r.ID, r.Provider, r.SenderRef)
+	as := sp.on(r.ID)
+	if as.is == noBot {
+		return nil, sp.noBotOn(r.Name)
+	}
+	ref, err := s.chats.OpenDirect(ctx, as.asked(who.Team, r.ID, r.Provider), r.SenderRef)
 	if err := platformRefusal(err); err != nil {
 		return nil, err
 	}
 	return &placed{
 		target: TargetDirect, label: placeLabel(r.Name, savedDirect), channel: r.ID,
-		ref: ref, kind: string(gateway.SessionDirect), user: &who.User,
+		ref: ref, kind: string(gateway.SessionDirect), user: &who.User, bot: as.own(),
 	}, nil
 }
 

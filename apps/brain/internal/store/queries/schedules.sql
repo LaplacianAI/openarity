@@ -201,15 +201,24 @@ SELECT
 -- team's, inserts nothing. gateOf found its agent idle there under the
 -- conversation's lock, or the trigger's own (see gateOf), so runs_one_writer
 -- never refuses this.
+--
+-- It speaks through its agent's bot on the channel, where that bot is known
+-- to be in the conversation (session_bots), or is the channel's own. With
+-- none, NULL: the reply goes out as the channel's own bot.
 -- name: CreateTriggeredRun :one
 INSERT INTO runs (id, team_id, session_id, root_run_id, agent_id, agent_name, user_id, input,
-                  token_budget, hub, builder, reply_to_channel, transcript)
+                  token_budget, hub, builder, reply_to_channel, transcript, bot_id)
 SELECT sqlc.arg('id')::uuid, ss.team_id, ss.id, sqlc.arg('id')::uuid,
        a.id, coalesce(a.name, 'orchestrator'), sqlc.arg('user_id')::uuid, sqlc.arg('input')::text,
        a.token_budget, sqlc.arg('hub')::bool, false,
        -- A chat read on its stream has its answer there: nothing to post it to.
        NOT read_live(ch.provider),
-       agent_transcript(ss.id, a.id, sqlc.arg('hub')::bool, false)
+       agent_transcript(ss.id, a.id, sqlc.arg('hub')::bool, false),
+       (SELECT b.id FROM bots b
+        WHERE b.channel_id = ss.channel_id AND b.agent_id = a.id
+          AND (b.id = ss.channel_id
+               OR EXISTS (SELECT 1 FROM session_bots sb
+                          WHERE sb.bot_id = b.id AND sb.session_id IN (ss.id, sqlc.arg('own')::uuid))))
 FROM sessions ss
 JOIN channels ch ON ch.id = ss.channel_id
 LEFT JOIN team_settings ts ON ts.team_id = ss.team_id

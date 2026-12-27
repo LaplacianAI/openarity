@@ -7,6 +7,7 @@ import {
   BellOff,
   BellRing,
   BookOpen,
+  BookUser,
   Bot,
   CalendarClock,
   ChevronsUpDown,
@@ -35,7 +36,7 @@ import { type RefObject, useCallback, useRef, useState } from "react";
 import { listDeletedTeams, listImprovements, listToolApprovals } from "@/api";
 import { CHANNEL_READ, usePermissions } from "@/api/permissions";
 import { newsBadge, useScheduledNews } from "@/api/scheduled";
-import { useCurrentTeam, useMe, useToken, useWhoami } from "@/api/session";
+import { useCurrentTeam, useMe, useMemberTeams, useToken, useWhoami } from "@/api/session";
 import { useTeamSummary } from "@/api/summary";
 import { setToken } from "@/api/token";
 import {
@@ -65,6 +66,7 @@ import {
 } from "@/components/ui/select";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Mono } from "@/components/ui-bits";
+import { WhatAgentsKnow } from "@/components/what-agents-know";
 import { YourName } from "@/components/your-name";
 import { useMediaQuery } from "@/lib/media";
 import { isActive } from "@/lib/nav";
@@ -353,6 +355,11 @@ function Shell({ pathname }: { pathname: string }) {
   // The account menu's button, or a phone's More: whichever is on the screen.
   const account = useRef<HTMLButtonElement>(null);
   const setName = useCallback(() => setNaming(true), []);
+  // What agents know of the reader in this team: any member's to see and
+  // delete, so it is here and not on People, which not everyone may read.
+  const inTeam = useMemberTeams().data?.some((t) => t.id === teamId) ?? false;
+  const [seeing, setSeeing] = useState(false);
+  const seeKnown = inTeam ? () => setSeeing(true) : null;
   const [finding, setFinding] = useState(false);
   const find = useCallback(() => setFinding(true), []);
   useCommandKey(find);
@@ -418,7 +425,12 @@ function Shell({ pathname }: { pathname: string }) {
             <Nav groups={groups} pathname={pathname} waiting={waiting} rail={layout === "rail"} />
           </div>
           <div className="px-2 pb-3">
-            <Account rail={layout === "rail"} button={account} onName={setName} />
+            <Account
+              rail={layout === "rail"}
+              button={account}
+              onName={setName}
+              onKnown={seeKnown}
+            />
           </div>
         </aside>
       )}
@@ -460,11 +472,21 @@ function Shell({ pathname }: { pathname: string }) {
           waiting={waiting}
           button={account}
           onName={setName}
+          onKnown={seeKnown}
         />
       ) : null}
       {/* Here, not in the menu it opens from: a window resized across the phone's
           width swaps the menu, and what was typed stays. */}
       <YourName open={naming} onOpenChange={setNaming} opener={account} />
+      {teamId ? (
+        <WhatAgentsKnow
+          key={teamId}
+          teamId={teamId}
+          whom={seeing ? "me" : null}
+          onClose={() => setSeeing(false)}
+          opener={account}
+        />
+      ) : null}
       {palette}
     </div>
   );
@@ -654,6 +676,9 @@ function Identity() {
   );
 }
 
+/** The account menu's item, and the drawer it opens. */
+const KNOWN_OF_YOU = "What agents know about you";
+
 /** Setting one's name, once it is known whether there is one. */
 function useNameItem(): string | null {
   const me = useWhoami();
@@ -743,11 +768,14 @@ function Account({
   rail,
   button,
   onName,
+  onKnown,
 }: {
   rail: boolean;
   /** Its button, which the name dialog gives focus back to. */
   button: RefObject<HTMLButtonElement | null>;
   onName: () => void;
+  /** Opens what agents know of the reader; null for one who is not in the team. */
+  onKnown: (() => void) | null;
 }) {
   const who = usePrincipal();
   const nameItem = useNameItem();
@@ -778,7 +806,7 @@ function Account({
           )}
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent side={rail ? "right" : "top"} align="start" className="w-56">
+      <DropdownMenuContent side={rail ? "right" : "top"} align="start" className="w-64">
         <DropdownMenuLabel className="font-normal">
           <Identity />
         </DropdownMenuLabel>
@@ -787,6 +815,12 @@ function Account({
           <DropdownMenuItem onSelect={onName}>
             <UserRound aria-hidden />
             {nameItem}
+          </DropdownMenuItem>
+        ) : null}
+        {onKnown ? (
+          <DropdownMenuItem onSelect={onKnown}>
+            <BookUser aria-hidden />
+            {KNOWN_OF_YOU}
           </DropdownMenuItem>
         ) : null}
         <DropdownMenuItem onSelect={toggle}>
@@ -813,6 +847,7 @@ function QuickBar({
   waiting,
   button,
   onName,
+  onKnown,
 }: {
   groups: readonly NavGroup[];
   pathname: string;
@@ -820,6 +855,8 @@ function QuickBar({
   /** More's button, which the name dialog gives focus back to. */
   button: RefObject<HTMLButtonElement | null>;
   onName: () => void;
+  /** Opens what agents know of the reader; null for one who is not in the team. */
+  onKnown: (() => void) | null;
 }) {
   const [open, setOpen] = useState(false);
   const quick = [HOME, RUNS, APPROVALS];
@@ -931,6 +968,19 @@ function QuickBar({
                   >
                     <UserRound aria-hidden className="size-4" />
                     {nameItem}
+                  </button>
+                ) : null}
+                {onKnown ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpen(false);
+                      onKnown();
+                    }}
+                    className={SHEET_ITEM}
+                  >
+                    <BookUser aria-hidden className="size-4" />
+                    {KNOWN_OF_YOU}
                   </button>
                 ) : null}
                 <button type="button" onClick={toggle} className={SHEET_ITEM}>

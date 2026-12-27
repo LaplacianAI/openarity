@@ -28,6 +28,8 @@ type readStore struct {
 	named    []db.NameChatPersonParams
 	unnamed  []string
 	finished []db.FinishChatReadParams
+	lacks    []db.ScopesMissingParams
+	again    []uuid.UUID // bots whose refused chats are to be read again
 	forgot   int
 	// forgotAsks is how often the old asks were deleted.
 	forgotAsks int
@@ -69,6 +71,16 @@ func (s *readStore) FinishChatRead(_ context.Context, arg db.FinishChatReadParam
 	return nil
 }
 
+func (s *readStore) ScopesMissing(_ context.Context, arg db.ScopesMissingParams) error {
+	s.lacks = append(s.lacks, arg)
+	return nil
+}
+
+func (s *readStore) WantRefusedChats(_ context.Context, bot uuid.UUID) error {
+	s.again = append(s.again, bot)
+	return nil
+}
+
 func (s *readStore) ForgetLeftPeople(context.Context) (int64, error) { s.forgot++; return 0, nil }
 
 func (s *readStore) ForgetAsks(context.Context) (int64, error) { s.forgotAsks++; return 0, nil }
@@ -99,7 +111,9 @@ func (s source) Person(_ context.Context, _ db.ClaimChatReadRow, ref string) (Ch
 	return s.person(ref)
 }
 
-func dueChat() db.ClaimChatReadRow { return db.ClaimChatReadRow{ID: uuid.New(), ChannelID: uuid.New()} }
+func dueChat() db.ClaimChatReadRow {
+	return db.ClaimChatReadRow{ID: uuid.New(), ChannelID: uuid.New(), BotID: new(uuid.New())}
+}
 
 func TestAChatIsReadAndItsPeopleNamed(t *testing.T) {
 	t.Parallel()
@@ -236,6 +250,15 @@ func TestAChatIsNamedAndWhatItsAppLacksIsKept(t *testing.T) {
 			}
 			if (end.MissingScopes == nil) != (tc.missing == nil) || !slices.Equal(end.MissingScopes, tc.missing) {
 				t.Errorf("missing %#v, want %#v", end.MissingScopes, tc.missing)
+			}
+			// What the app lacks is told to its other chats as it is to this
+			// one. That it lacks nothing here says nothing of them: those refused
+			// are read again.
+			if told := len(tc.missing) > 0; told != (len(s.lacks) == 1) || told && (s.lacks[0].BotID != *chat.BotID || !slices.Equal(s.lacks[0].MissingScopes, tc.missing)) {
+				t.Errorf("the bot's other chats were told %+v, want %#v", s.lacks, tc.missing)
+			}
+			if again := tc.missing != nil && len(tc.missing) == 0; again != slices.Equal(s.again, []uuid.UUID{*chat.BotID}) {
+				t.Errorf("chats of %v are read again; want its own %t", s.again, again)
 			}
 			if end.WaitSeconds != tc.wait.Seconds() || len(s.unnamed) != 0 {
 				t.Errorf("read again in %v s, left %v unnamed; want %s and nobody", end.WaitSeconds, s.unnamed, tc.wait)

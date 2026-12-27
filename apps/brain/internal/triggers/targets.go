@@ -34,6 +34,14 @@ const (
 const (
 	ReasonNeedsChannelWrite = "needs_channel_write"
 	ReasonNotInChannel      = "not_in_channel"
+	// ReasonAgentNoBot is a channel the schedule's agent has no bot on.
+	ReasonAgentNoBot = "agent_no_bot"
+	// ReasonAgentNotInChat is a chat its bot is not known to be in: a message
+	// that names it there makes it known.
+	ReasonAgentNotInChat = "agent_not_in_chat"
+	// ReasonAgentNotInDirect is direct messages with another bot, which its
+	// own can never join.
+	ReasonAgentNotInDirect = "agent_not_in_direct"
 )
 
 const (
@@ -60,9 +68,12 @@ type Chats interface {
 	ListsChannels(provider string) bool
 	// Listers is every provider that lists its channels.
 	Listers() []string
-	OpenDirect(ctx context.Context, team, channel uuid.UUID, provider, user string) (string, error)
-	ChannelName(ctx context.Context, team, channel uuid.UUID, provider, ref string) (string, error)
-	ListChannels(ctx context.Context, team, channel uuid.UUID, provider string) (gateway.ChannelList, error)
+	OpenDirect(ctx context.Context, as gateway.ChannelBot, user string) (string, error)
+	ChannelName(ctx context.Context, as gateway.ChannelBot, ref string) (string, error)
+	ListChannels(ctx context.Context, as gateway.ChannelBot) (gateway.ChannelList, error)
+	// InChat is whether the bot is in a conversation; gateway.ErrCannot is a
+	// platform with no way to ask.
+	InChat(ctx context.Context, as gateway.ChannelBot, conversation string) (bool, error)
 }
 
 // A Target is where a schedule is asked to answer, as a picked place carries
@@ -101,8 +112,10 @@ type TargetPage struct {
 	Problems []TargetProblem
 }
 
-// TargetQuery narrows the places listed: a search, one kind, a page.
+// TargetQuery narrows the places listed: a search, one kind, a page. Agent is
+// the one that is to answer there; nil says nothing of whose bot can.
 type TargetQuery struct {
+	Agent  *uuid.UUID
 	Q      string
 	Kind   string
 	Offset int
@@ -118,25 +131,29 @@ func (s *Service) Targets(ctx context.Context, who Who, q TargetQuery) (TargetPa
 	if q.Kind != "" && q.Kind != TargetChat && q.Kind != TargetChannel && q.Kind != TargetDirect {
 		return TargetPage{}, refuse(Invalid, "kind is chat, channel or direct")
 	}
+	sp, err := s.speakerOf(ctx, who.Team, q.Agent, nil)
+	if err != nil {
+		return TargetPage{}, err
+	}
 	var page TargetPage
 	var all []TargetItem
 	want := func(k string) bool { return q.Kind == "" || q.Kind == k }
 	if want(TargetChat) {
-		items, err := s.chatItems(ctx, who)
+		items, err := s.chatItems(ctx, who, sp)
 		if err != nil {
 			return TargetPage{}, err
 		}
 		all = append(all, items...)
 	}
 	if want(TargetChannel) {
-		items, problems, err := s.channelItems(ctx, who)
+		items, problems, err := s.channelItems(ctx, who, sp)
 		if err != nil {
 			return TargetPage{}, err
 		}
 		all, page.Problems = append(all, items...), problems
 	}
 	if want(TargetDirect) {
-		items, err := s.directItems(ctx, who)
+		items, err := s.directItems(ctx, who, sp)
 		if err != nil {
 			return TargetPage{}, err
 		}
@@ -158,17 +175,25 @@ func matches(it TargetItem, q string) bool {
 	return strings.Contains(strings.ToLower(it.Label+"\n"+it.Detail+"\n"+it.ChannelName), q)
 }
 
-func (s *Service) chatItems(ctx context.Context, who Who) ([]TargetItem, error) {
+func (s *Service) chatItems(ctx context.Context, who Who, sp *speaker) ([]TargetItem, error) {
 	rows, err := s.store.ListTargetChats(ctx, db.ListTargetChatsParams{
 		TeamID: who.Team, UserID: who.User, Since: s.now().Add(-chatsSince), PageSize: maxTargetRows,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list the chats the caller talked in: %w", err)
 	}
+	ids := make([]uuid.UUID, len(rows))
+	for i, r := range rows {
+		ids[i] = r.ID
+	}
+	in, err := s.heard(ctx, who.Team, sp, ids)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]TargetItem, len(rows))
 	for i, r := range rows {
 		at := r.LastSaid
-		reason := ""
+		reason := sp.whyNotIn(r.ChannelID, r.Kind, in[r.ID])
 		if postsToGroup(TargetChat, r.Kind) && !who.ChannelWrite {
 			reason = ReasonNeedsChannelWrite // a group's chat is its top level
 		}
@@ -208,7 +233,7 @@ func postsToGroup(target, sessionKind string) bool {
 // listed, not pickable, and a private channel is left out: its name is not
 // for one who may not post there. A workspace that cannot be listed is a
 // problem beside the rest, not a failure of them.
-func (s *Service) channelItems(ctx context.Context, who Who) ([]TargetItem, []TargetProblem, error) {
+func (s *Service) channelItems(ctx context.Context, who Who, sp *speaker) ([]TargetItem, []TargetProblem, error) {
 	reason := ""
 	if !who.ChannelWrite {
 		reason = ReasonNeedsChannelWrite
@@ -221,7 +246,8 @@ func (s *Service) channelItems(ctx context.Context, who Who) ([]TargetItem, []Ta
 			return nil, nil, fmt.Errorf("list the team's channels: %w", err)
 		}
 		for _, ch := range chans {
-			listed, err := s.chats.ListChannels(ctx, who.Team, ch.ID, ch.Provider)
+			as := sp.on(ch.ID)
+			listed, err := s.chats.ListChannels(ctx, as.asked(who.Team, ch.ID, ch.Provider))
 			var refused *gateway.Refusal
 			switch {
 			case errors.As(err, &refused):
@@ -250,7 +276,11 @@ func (s *Service) channelItems(ctx context.Context, who Who) ([]TargetItem, []Ta
 					ChannelID: ch.ID, ChannelName: ch.Name, Provider: ch.Provider, Available: reason == "", Reason: reason,
 					Target: Target{Kind: TargetChannel, ChannelID: ch.ID, Ref: pc.Ref},
 				}
-				if it.Available && !pc.Member {
+				switch {
+				case !it.Available:
+				case as.is == noBot:
+					it.Available, it.Reason = false, ReasonAgentNoBot
+				case !pc.Member:
 					it.Available, it.Reason = false, ReasonNotInChannel
 				}
 				out = append(out, it)
@@ -260,7 +290,7 @@ func (s *Service) channelItems(ctx context.Context, who Who) ([]TargetItem, []Ta
 			return strings.Compare(a.ChannelName+"\x00"+a.Label, b.ChannelName+"\x00"+b.Label)
 		})
 	}
-	groups, err := s.groupItems(ctx, who, reason)
+	groups, err := s.groupItems(ctx, who, sp)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -282,14 +312,26 @@ func placeDetail(pc gateway.PlatformChannel) string {
 	return d
 }
 
-func (s *Service) groupItems(ctx context.Context, who Who, reason string) ([]TargetItem, error) {
+func (s *Service) groupItems(ctx context.Context, who Who, sp *speaker) ([]TargetItem, error) {
 	rows, err := s.store.ListTargetGroups(ctx, db.ListTargetGroupsParams{TeamID: who.Team, Listers: s.chats.Listers(), PageSize: maxTargetRows})
 	if err != nil {
 		return nil, fmt.Errorf("list the groups the bot is in: %w", err)
 	}
+	ids := make([]uuid.UUID, len(rows))
+	for i, r := range rows {
+		ids[i] = r.ID
+	}
+	in, err := s.heard(ctx, who.Team, sp, ids)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]TargetItem, 0, len(rows))
 	for _, r := range rows {
 		at := r.LastMessageAt
+		reason := sp.whyNotIn(r.ChannelID, string(gateway.SessionGroup), in[r.ID])
+		if !who.ChannelWrite {
+			reason = ReasonNeedsChannelWrite
+		}
 		out = append(out, TargetItem{
 			Kind: TargetChannel, Label: "A group", Detail: "Last heard from " + at.UTC().Format("2 Jan 2006"),
 			ChannelID: r.ChannelID, ChannelName: r.ChannelName, Provider: r.Provider, At: &at,
@@ -302,7 +344,7 @@ func (s *Service) groupItems(ctx context.Context, who Who, reason string) ([]Tar
 
 // directItems is the channels where the platform opens the caller's direct
 // conversation with the bot by itself. Elsewhere it is one of their chats.
-func (s *Service) directItems(ctx context.Context, who Who) ([]TargetItem, error) {
+func (s *Service) directItems(ctx context.Context, who Who, sp *speaker) ([]TargetItem, error) {
 	rows, err := s.store.ListSenderChannels(ctx, db.ListSenderChannelsParams{TeamID: who.Team, UserID: who.User})
 	if err != nil {
 		return nil, fmt.Errorf("list the channels the caller is let in on: %w", err)
@@ -312,11 +354,17 @@ func (s *Service) directItems(ctx context.Context, who Who) ([]TargetItem, error
 		if !s.chats.OpensDirect(r.Provider) {
 			continue
 		}
-		out = append(out, TargetItem{
+		it := TargetItem{
 			Kind: TargetDirect, Label: pickedDirect, Detail: "Sent by the bot to you alone",
 			ChannelID: r.ID, ChannelName: r.Name, Provider: r.Provider, Available: true,
 			Target: Target{Kind: TargetDirect, ChannelID: r.ID},
-		})
+		}
+		if sp.on(r.ID).is == noBot {
+			it.Available, it.Reason = false, ReasonAgentNoBot
+		} else if sp != nil {
+			it.Detail = "Sent by " + sp.name + " to you alone"
+		}
+		out = append(out, it)
 	}
 	return out, nil
 }
@@ -327,14 +375,18 @@ type noChats struct{}
 func (noChats) OpensDirect(string) bool   { return false }
 func (noChats) ListsChannels(string) bool { return false }
 func (noChats) Listers() []string         { return nil }
-func (noChats) OpenDirect(context.Context, uuid.UUID, uuid.UUID, string, string) (string, error) {
+func (noChats) OpenDirect(context.Context, gateway.ChannelBot, string) (string, error) {
 	return "", gateway.ErrCannot
 }
 
-func (noChats) ChannelName(context.Context, uuid.UUID, uuid.UUID, string, string) (string, error) {
+func (noChats) ChannelName(context.Context, gateway.ChannelBot, string) (string, error) {
 	return "", gateway.ErrCannot
 }
 
-func (noChats) ListChannels(context.Context, uuid.UUID, uuid.UUID, string) (gateway.ChannelList, error) {
+func (noChats) ListChannels(context.Context, gateway.ChannelBot) (gateway.ChannelList, error) {
 	return gateway.ChannelList{}, gateway.ErrCannot
+}
+
+func (noChats) InChat(context.Context, gateway.ChannelBot, string) (bool, error) {
+	return false, gateway.ErrCannot
 }

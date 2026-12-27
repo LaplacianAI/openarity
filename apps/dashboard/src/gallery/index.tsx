@@ -266,6 +266,57 @@ function workInTheBackgroundRun(): { run: Run; events: RunEvent[] } {
 }
 
 /**
+ * A run that worked the app in front of its person: two steps, a look at what
+ * came of them, and one more, each group of steps read as one note.
+ */
+function computerRun(): { run: Run; events: RunEvent[] } {
+  const { run } = runningRun();
+  let seq = 0;
+  const e = (kind: string, data: unknown): RunEvent => ({ seq: ++seq, kind, data });
+  const at = (rest: Record<string, unknown>) => e("device", { device_id: "gallery-mac", ...rest });
+  const events = [
+    e("started", {
+      agent: "front-desk",
+      model: "gemini-3.8-flash",
+      pattern: "react",
+      tools: ["look"],
+      skills: [],
+    }),
+    e("step", { step: 1 }),
+    at({ do: "press 4" }),
+    at({
+      do: 'type "Message" "Friday at ten works for me. I will bring the signed copy of the lease and both sets of keys."',
+    }),
+    at({ do: 'press "Send"' }),
+    e("tool_call", { id: "c1", name: "look", arguments: "{}" }),
+    at({ look: "gallery-look", call: "c1" }),
+    e("tool_result", {
+      id: "c1",
+      name: "look",
+      output:
+        "Done on their computer:\n- Pressed “Dana Kim”\n- They said yes. Pressed “Send”\nThe window as it is now follows.",
+      duration_ms: 6_200,
+    }),
+    e("step", { step: 2 }),
+    at({ do: 'press "Close"' }),
+    e("finished", { status: "succeeded" }),
+  ];
+  return {
+    run: {
+      ...run,
+      id: "gallery-computer-run",
+      agent: "front-desk",
+      hub: false,
+      status: "succeeded",
+      input: "Tell Dana Friday works.",
+      output: "Dana has your reply.",
+      finished_at: new Date().toISOString(),
+    },
+    events,
+  };
+}
+
+/**
  * A session's runs while its root waits on delegates: one works in the
  * background, one waits on a person, so each says what it waits for.
  */
@@ -322,6 +373,22 @@ function BackgroundRunsDemo() {
 
 function BackgroundRunDemo() {
   const [{ run, events }] = useState(workInTheBackgroundRun);
+  return (
+    <div className="max-w-3xl">
+      <RunView
+        teamId="gallery-team"
+        run={run}
+        canCancel
+        onChanged={() => {}}
+        events={events}
+        failed={null}
+      />
+    </div>
+  );
+}
+
+function ComputerRunDemo() {
+  const [{ run, events }] = useState(computerRun);
   return (
     <div className="max-w-3xl">
       <RunView
@@ -1920,6 +1987,10 @@ export default function Gallery() {
 
       <Section title="Run with work in the background">
         <BackgroundRunDemo />
+      </Section>
+
+      <Section title="Run on a person's computer">
+        <ComputerRunDemo />
       </Section>
 
       <Section title="Runs waiting on delegates">

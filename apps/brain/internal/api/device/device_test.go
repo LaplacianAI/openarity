@@ -86,6 +86,13 @@ type fake struct {
 	cancelled  []uuid.UUID
 	channels   []db.ListDeviceChannelsRow
 	channelErr error
+
+	// looks are those that runs of this device wait for, and whether each has
+	// its answer; lookSaid is all that was said to them.
+	looks       map[db.LookAnsweredParams]bool
+	lookSaid    []db.AnswerLookParams
+	lookErr     error
+	answeredErr error
 }
 
 type delivery struct {
@@ -260,6 +267,29 @@ func (f *fake) DeviceRun(_ context.Context, arg db.DeviceRunParams) (uuid.UUID, 
 	return arg.RunID, nil
 }
 
+// AnswerLook takes what is said to a look that a run of this device waits for,
+// until it has its answer.
+func (f *fake) AnswerLook(_ context.Context, arg db.AnswerLookParams) (uuid.UUID, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.lookErr != nil {
+		return uuid.Nil, f.lookErr
+	}
+	at := db.LookAnsweredParams{RunID: arg.RunID, Look: arg.Look, DeviceID: arg.DeviceID}
+	if answered, waits := f.looks[at]; !waits || answered {
+		return uuid.Nil, pgx.ErrNoRows
+	}
+	f.looks[at] = arg.State == db.LookAnswered
+	f.lookSaid = append(f.lookSaid, arg)
+	return uuid.New(), nil
+}
+
+func (f *fake) LookAnswered(_ context.Context, arg db.LookAnsweredParams) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.looks[arg], f.answeredErr
+}
+
 func (f *fake) RequestRunCancel(_ context.Context, id uuid.UUID) (db.Run, error) {
 	f.cancelled = append(f.cancelled, id)
 	return db.Run{ID: id}, f.runs[id]
@@ -384,13 +414,14 @@ var keyed = map[string]string{
 	"DELETE /device":   "",
 	"POST /device/say": `{"key":"k","text":"hello"}`,
 	"POST /device/approvals/6f1c1d2e-0000-4000-8000-000000000001": `{"approve":true}`,
-	"POST /device/stop":  `{"run_id":"6f1c1d2e-0000-4000-8000-000000000001"}`,
-	"GET /device/events": "",
+	"POST /device/stop":     `{"run_id":"6f1c1d2e-0000-4000-8000-000000000001"}`,
+	"POST /device/looks/l1": `{"run_id":"6f1c1d2e-0000-4000-8000-000000000001","done":["Pressed “Reply”"]}`,
+	"GET /device/events":    "",
 }
 
 // did is whether anything was done for a caller, past asking who they are.
 func (f *fake) did() bool {
-	return len(f.outs)+len(f.said)+len(f.decided)+len(f.cancelled)+len(f.asked)+f.seen > 0
+	return len(f.outs)+len(f.said)+len(f.decided)+len(f.cancelled)+len(f.asked)+len(f.lookSaid)+f.seen > 0
 }
 
 // These routes are mounted outside the guard, so this check is all there is
