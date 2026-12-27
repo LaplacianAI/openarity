@@ -128,8 +128,15 @@ func (w *Window) did(what, item int, text string) {
 		return
 	}
 	w.mu.Lock()
-	it := w.drawn[item]
+	var it screen.Item
+	there := item < len(w.drawn) // it may have closed since
+	if there {
+		it = w.drawn[item]
+	}
 	w.mu.Unlock()
+	if !there {
+		return
+	}
 	switch what {
 	case C.WINDOW_PRESSED:
 		w.later(w.p.Press, it)

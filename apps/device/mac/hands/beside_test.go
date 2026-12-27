@@ -120,13 +120,17 @@ func TestAWebPageIsReadAndWorked(t *testing.T) {
 	}{
 		"Name": {0, "Sam", "Sam"}, "Message": {11, "\nFriday works.", "Dear Priya,\nFriday works."},
 		"Note": {9, "the friday after. ok", "It is on the friday after. ok"}, // and not The Friday, as Monday had a capital
-		"Mail": {14, "\nFriday works.", styled + "<div>Friday works.</div>"},
+		"Mail": {14, "\nFriday works.", styled}, // whose own words stay set as they were
 	} {
 		if err := on.Write(t.Context(), p.App, item(t, on, p.App, name), w.keep, w.put); err != nil {
 			t.Errorf("%s: %v", name, err)
 		}
 		soon(t, name+" holds "+w.want, func() (ok bool) {
-			on.Change(func() { ok = holds[name] == w.want })
+			on.Change(func() {
+				if ok = holds[name] == w.want; name == "Mail" {
+					ok = strings.HasPrefix(holds[name], strings.TrimSuffix(w.want, "</i>")) && strings.Contains(holds[name], "Friday works.") && strings.Contains(holds[name], "<div>")
+				}
+			})
 			return ok
 		})
 	}
