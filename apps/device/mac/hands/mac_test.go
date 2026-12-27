@@ -172,6 +172,46 @@ func TestTheMenusTellNothingOfTheirs(t *testing.T) {
 	}
 }
 
+// macOS fills a list of files as someone reads it, with an icon for each. That took one
+// Mac for ever, and it is the person's own. So it is not opened for any keys either.
+func TestNoListOfTheirFilesIsOpened(t *testing.T) {
+	p := program(func() []screen.Item { return []screen.Item{thing(0, screen.Text, "", "Hello")} })
+	p.Menus = screen.Menus{
+		{Kind: screen.MenuName, Name: "File", Parent: -1, Enabled: true},
+		{Kind: screen.Command, Name: "Open Recent", Parent: 0, Enabled: true},
+		{Kind: screen.Command, Name: "salary.pdf", Parent: 1, Enabled: true},
+		{Kind: screen.Command, Name: "Quit", Hint: "cmd+q", Parent: 0, Enabled: true},
+	}
+	m, err := show(t, p).Every(t.Context(), p.App)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.ContainsFunc(m, func(it screen.Item) bool { return it.Name == "salary.pdf" }) {
+		t.Error("the files they had open are read")
+	}
+	listsClosed(t, m)
+}
+
+// listsClosed fails where the Apple menu was read further than its own commands, which
+// are what it gives.
+func listsClosed(t *testing.T, m screen.Menus) (commands []string) {
+	t.Helper()
+	deep := 0
+	for _, it := range m {
+		above, top := 0, it
+		for top.Parent > 0 { // the bar itself is the first
+			above, top = above+1, m[top.Parent]
+		}
+		if top.Name == "Apple" {
+			commands, deep = append(commands, it.Name), max(deep, above)
+		}
+	}
+	if len(commands) < 5 || deep > 2 {
+		t.Errorf("%d things of the Apple menu are read, %d deep", len(commands), deep)
+	}
+	return commands
+}
+
 // Also not in a box that only became one since it was read, as pages do that hide what
 // they showed.
 func TestNoPasswordIsWritten(t *testing.T) {

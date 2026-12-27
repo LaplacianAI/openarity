@@ -25,8 +25,8 @@ M=[
  ('a text loses its end at a sign of none',C,'	for (CFIndex i = 0; i < used; i++) if (!s[i]) s[i] = \' \';\n',''),
  ('half a window is a window',R,'	if r.of.cut != 0 {\n		return errStuck\n	}\n',''),
  # menus
- ('their pages are told',C,'(!own || depth == 1 || key)','(1 || key)'),
- ('their files are told',C,'!name || (!leftOut(name, depth) &&','!name || (1 &&'),
+ ('their pages are told',C,'(every || !own || depth == 1 || key)','(1 || key)'),
+ ('their files are told',C,'((every && depth == 1) || !leftOut(name, depth))','(1 || leftOut(name, depth))'),
  ('keys are looked for in what is told',R,'	all, err := menus(ctx, app, true)','	all, err := menus(ctx, app, false)'),
  ('no command has keys',R,'		if k, ok := keysOf(it); ok {','		if k, ok := keysOf(it); ok && false {'),
  ('⌘ is held with each',K,'	if it.mods&8 == 0 {','	if true {'),
@@ -67,6 +67,8 @@ M=[
  ('return is a key alone',K,'		byName := k == (steps.Keys{Key: "return"}) &&','		byName := false && k == (steps.Keys{Key: "return"}) &&'),
  ('it goes back where there is nothing',K,'		if !it.Enabled {\n','		if !it.Enabled && false {\n'),
  ('back is forward',K,'Key: "[", Mods: steps.Main}','Key: "]", Mods: steps.Main}'),
+ ('the files they had open are read for a key',C,'((every && depth == 1) || !leftOut(name, depth))','(every || !leftOut(name, depth))'),
+ ('no key of the Apple menu is known',C,'((every && depth == 1) || !leftOut(name, depth))','(!leftOut(name, depth))'),
  # what was closed
  ('what was closed is still there',C,'	int e = kAXErrorSuccess;\n	for (; !e && at >= 0; at','	int e = kAXErrorSuccess;\n	at = -1;\n	for (; !e && at >= 0; at'),
  ('a box that was closed is still there',C,'!is(it.role, apart)) continue;','1) continue;'),
@@ -109,6 +111,7 @@ if os.environ.get('SCREEN'):
  ('the pointer stays there',C,'	CGWarpMouseCursorPosition(back);\n','	(void)back;\n'),
  ('a line break is typed',W,'steps.Letters(s)','s'),
  ('it is typed behind another app',W,'	if page != 0 && !inFront(app) {\n','	if false {\n'),
+ ('the lists of the Apple menu are opened',C,' && (own != apples || depth < 3))',' && (own != apples || depth < 9))'),
  ('it is written twice',W,'			if now, ok := again(field); !ok || !words.Same(now.Lines, was) {','			if _, ok := again(field); !ok {'),
  ('the cursor is not waited for',C,'	} while (e && later(until));\n','	} while (0);\n'),
  ('Chrome is not asked',A,'			C.ax_wake(C.int(app.PID), 1) // Chrome says no and does it all the same\n',''),

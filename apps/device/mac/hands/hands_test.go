@@ -40,7 +40,7 @@ type desk struct {
 
 func (d desk) Close() { d.Hands.Close(); d.Window.Close() }
 
-func show(t *testing.T, p *pretend.Program) desk {
+func show(t *testing.T, p *pretend.Program, language ...string) desk {
 	t.Helper()
 	d := desk{Hands: hands.New()}
 	if !beside {
@@ -49,7 +49,7 @@ func show(t *testing.T, p *pretend.Program) desk {
 		if !hands.Allowed() {
 			t.Fatal("DEVICE_TEST_SCREEN needs Accessibility to be allowed for what starts the tests")
 		}
-		c := exec.CommandContext(t.Context(), os.Args[0])
+		c := exec.CommandContext(t.Context(), os.Args[0], language...) //nolint:gosec // this test itself
 		c.Env = append(os.Environ(), "DEVICE_TEST_WINDOW=1")
 		var err error
 		if d.Window, err = window.Beside(p, c); err != nil {
