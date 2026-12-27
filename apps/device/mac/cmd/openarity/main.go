@@ -20,6 +20,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/device/internal/keys"
 	"github.com/LaplacianAI/openarity/apps/device/internal/local"
 	"github.com/LaplacianAI/openarity/apps/device/internal/shell"
+	"github.com/LaplacianAI/openarity/apps/device/internal/speech"
 )
 
 const usage = `openarity talks to your team's agents from this Mac.
@@ -70,6 +71,8 @@ type system interface {
 	shell.System
 	// Hands work its other apps, until done.
 	Hands() (on act.Computer, done func())
+	// Microphone is what it hears by, or none.
+	Microphone() speech.Microphone
 }
 
 type mac struct{}

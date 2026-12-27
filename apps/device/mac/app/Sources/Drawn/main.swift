@@ -31,7 +31,8 @@ let steps = [
 ]
 let send = Ask(id: 7, title: "“Friday works for me.” Send it to Priya Nair?", yes: "Send", no: "No")
 
-let bubbles: [(String, Model)] = [
+/// They are made anew for each picture: a card goes away by itself after a while.
+@MainActor func bubbles() -> [(String, Model)] { [
 	("At rest", with { _ in }),
 	("Typing", typing(with { _ in }, "Reply to Priya that Friday works")),
 	("Said", with { $0.talk = [said]; $0.busy = true }),
@@ -46,17 +47,33 @@ let bubbles: [(String, Model)] = [
 	("An app", with { $0.ask = Ask(id: 9, title: "Let agents use Mail?", body: [.init(text: "Max wants to work there. Your team’s agents then read its window when you speak about it, and press and type for you.")], small: "Sending, deleting and paying ask you each time. Passwords are never read.", yes: "Allow Mail", no: "Not now", app: "Mail") }),
 	("An app, typing", typing(with { $0.ask = Ask(id: 9, title: "Let agents use Slack?", body: [.init(text: "Max wants to work there.")], yes: "Allow Slack", no: "Not now", app: "Slack") })),
 	("Not linked", with { $0.linked = nil }),
-]
+] }
+
+/// Those that it looks otherwise in where something hears them.
+@MainActor func heard() -> [(String, Model)] { [
+	("Muted", with { $0.voice = Voice(on: false) }),
+	("It hears you", with { $0.voice = Voice(on: true) }),
+	("You talk", with { $0.voice = Voice(on: true, talks: true, words: "Reply to Priya that Friday") }),
+	("For longer", with { $0.voice = Voice(on: true, talks: true, words: "Reply to Priya that Friday works for me and that I will bring the drawings along") }),
+	("Typing", typing(with { $0.voice = Voice(on: true) }, "Reply to Priya that Friday works")),
+	("At work", with { $0.voice = Voice(on: true); $0.talk = [said] + steps; $0.busy = true }),
+	("You go on", with { $0.voice = Voice(on: true, talks: true, words: "and copy Kim"); $0.talk = [said] + steps; $0.busy = true }),
+	("An answer, muted", with { $0.voice = Voice(on: false); $0.talk = [said, Entry(id: 5, kind: .agent, who: "Max", text: "Priya asks whether Friday still works for you. She needs to know by noon.")] }),
+	("A question", with { $0.voice = Voice(on: true); $0.ask = send }),
+	("You answer", with { $0.voice = Voice(on: true, talks: true, words: "make it Saturday"); $0.ask = send }),
+	("It cannot", with { $0.voice = Voice(on: false); $0.talk = [Entry(id: 5, kind: .note, title: "It can’t hear you", text: "The system does not let it use the microphone.", do: "mic")] }),
+] }
 
 struct Sheet: View {
 	let dark: Bool
+	let all: [(String, Model)]
 
 	var body: some View {
 		VStack(alignment: .leading, spacing: 18) {
-			ForEach(bubbles.indices, id: \.self) { i in
+			ForEach(all.indices, id: \.self) { i in
 				HStack(alignment: .top, spacing: 16) {
-					Text(bubbles[i].0).font(.system(size: 12)).foregroundStyle(.secondary).frame(width: 110, alignment: .leading).padding(.top, 12)
-					BubbleView(model: bubbles[i].1).fixedSize().shadow(color: .black.opacity(0.25), radius: 14, y: 8)
+					Text(all[i].0).font(.system(size: 12)).foregroundStyle(.secondary).frame(width: 110, alignment: .leading).padding(.top, 12)
+					BubbleView(model: all[i].1).fixedSize().shadow(color: .black.opacity(0.25), radius: 14, y: 8)
 				}
 			}
 		}
@@ -100,12 +117,18 @@ try MainActor.assumeIsolated {
 	try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
 	if folder.pathExtension == "iconset" { return try icons(to: folder) }
 	for dark in [false, true] {
-		try draw(Sheet(dark: dark), "bubble", dark: dark, to: folder)
+		try draw(Sheet(dark: dark, all: bubbles()), "bubble", dark: dark, to: folder)
+		try draw(Sheet(dark: dark, all: heard()), "bubble-heard", dark: dark, to: folder)
 		try draw(HStack(alignment: .top, spacing: 20) {
 			Start(model: with { $0.linked = nil; $0.allowed = false; $0.browser = true })
 			Start(model: with { $0.allowed = false; $0.coming = Coming(got: 412, of: 812) })
 			Start(model: with { $0.linked = nil; $0.allowed = false; $0.why = "openarity.example.com has to be https: this computer's key goes to it" })
 		}.padding(20), "start", dark: dark, to: folder)
+		try draw(HStack(alignment: .top, spacing: 20) {
+			Start(model: with { $0.voice = Voice(on: false, comes: true); $0.allowed = false; $0.coming = Coming(many: 2, got: 412, of: 1076) })
+			Start(model: with { $0.voice = Voice(on: false) })
+			Start(model: with { $0.voice = Voice(on: true) })
+		}.padding(20), "start-heard", dark: dark, to: folder)
 		try draw(Settings(model: with { _ in }).frame(width: 690, height: 440), "settings", dark: dark, to: folder)
 		try draw(Settings(model: with { _ in }, page: .you).frame(width: 690, height: 300), "settings-you", dark: dark, to: folder)
 	}

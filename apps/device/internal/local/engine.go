@@ -65,7 +65,7 @@ func Start(ctx context.Context, guard, command []string, health string) *Engine 
 				fails = 1
 			}
 			if fails <= toldMost {
-				fmt.Fprintln(os.Stderr, "the small model:", err)
+				fmt.Fprintln(os.Stderr, filepath.Base(e.command[0])+":", err)
 			}
 			select {
 			case <-ctx.Done():
@@ -88,10 +88,10 @@ func (e *Engine) Client(ctx context.Context) (*http.Client, error) {
 		select {
 		case <-up:
 		case <-e.over:
-			return nil, errors.New("the small model was ended")
+			return nil, errors.New("its engine was ended")
 		case <-ctx.Done():
 			if _, _, why := e.now(); why != nil {
-				return nil, fmt.Errorf("the small model does not run: %w", why)
+				return nil, fmt.Errorf("its engine does not run: %w", why)
 			}
 			return nil, ctx.Err()
 		}

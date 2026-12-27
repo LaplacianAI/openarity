@@ -17,7 +17,7 @@ import (
 // all is something of everything that can be on show.
 var all = Shows{
 	Linked:  &Linked{Server: "https://openarity.example.com", Team: "Acme", Person: "Sam", Answers: "Just talk, and Max answers."},
-	Browser: true, Page: "https://openarity.example.com/ui/link", Why: "it said no", Coming: &Coming{Got: 412, Of: 812, Waits: true, Why: "no room"}, Lost: true, Allowed: true, May: true, Busy: true,
+	Browser: true, Page: "https://openarity.example.com/ui/link", Why: "it said no", Voice: &Voice{On: true, Comes: true, Talks: true, Words: "Reply to"}, Coming: &Coming{Many: 2, Got: 412, Of: 1076, Waits: true, Why: "no room", Without: "You can type."}, Lost: true, Allowed: true, May: true, Busy: true,
 	Talk: []Entry{
 		{ID: 3, Kind: Said, Text: "Reply to Priya"},
 		{ID: 4, Kind: Agent, Who: "Max", Text: "On it."},
@@ -88,6 +88,9 @@ func TestWhatTheyDoIsHeardAsAWindowWritesIt(t *testing.T) {
 		{Do: DoAllow},
 		{Do: DoMay, Yes: true},
 		{Do: DoApp, Text: "Slack", Yes: true},
+		{Do: DoHear, Yes: true},
+		{Do: DoHear},
+		{Do: DoMic},
 	}
 	var got []Does
 	for line := range strings.Lines(string(lines)) {

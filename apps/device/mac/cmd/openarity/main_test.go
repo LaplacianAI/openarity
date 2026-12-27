@@ -23,6 +23,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/device/internal/act"
 	"github.com/LaplacianAI/openarity/apps/device/internal/agents"
 	"github.com/LaplacianAI/openarity/apps/device/internal/keys"
+	"github.com/LaplacianAI/openarity/apps/device/internal/speech"
 	"github.com/LaplacianAI/openarity/sdk/stream"
 )
 
@@ -161,6 +162,7 @@ func (dana) Platform() string              { return "macos" }
 func (dana) Allowed() bool                 { return false }
 func (dana) Allow(context.Context) error   { return nil }
 func (dana) Hands() (act.Computer, func()) { return nil, func() {} }
+func (dana) Microphone() speech.Microphone { return nil }
 
 // types runs a command, and gives what it wrote. They type an answer each time
 // they are asked; with none to give there is nobody to ask, as in a script.

@@ -17,7 +17,7 @@ import Testing
 	@Test func allOfItIsRead() throws {
 		let now = try JSONDecoder().decode(Shows.self, from: Data(contentsOf: Self.shared.appending(path: "shows.json")))
 		#expect(now.linked == Linked(server: "https://openarity.example.com", team: "Acme", person: "Sam", answers: "Just talk, and Max answers."))
-		#expect(now.browser && now.page == "https://openarity.example.com/ui/link" && now.why == "it said no" && now.coming == Coming(got: 412, of: 812, waits: true, why: "no room") && now.lost && now.allowed && now.may && now.busy && now.kept == "Hello")
+		#expect(now.browser && now.page == "https://openarity.example.com/ui/link" && now.why == "it said no" && now.voice == Voice(on: true, comes: true, talks: true, words: "Reply to") && now.coming == Coming(many: 2, got: 412, of: 1076, waits: true, why: "no room", without: "You can type.") && now.lost && now.allowed && now.may && now.busy && now.kept == "Hello")
 		#expect(now.talk == [
 			Entry(id: 3, kind: .said, text: "Reply to Priya"), Entry(id: 4, kind: .agent, who: "Max", text: "On it."),
 			Entry(id: 5, kind: .step, who: "Max", in: "Mail", text: "Pressed “Reply”", ms: 84), Entry(id: 6, kind: .now, who: "Max", in: "Mail", text: "Presses “Send”"),
@@ -33,13 +33,16 @@ import Testing
 	@Test func howTheSmallModelComes() {
 		#expect(Coming(got: 412, of: 812).says == "A small model is on its way: 412 of 812 MB. You can type meanwhile.")
 		#expect(Coming(got: 412, of: 812, waits: true).says == "A small model is on its way: 412 of 812 MB. It goes on by itself once the network is back.")
-		#expect(Coming(got: 0, of: 812, why: "there is not enough room on the disk").says.hasPrefix("The small model did not come: there is not enough room on the disk. It is tried again in an hour. Everything works without it"))
+		#expect(Coming(many: 2, got: 412, of: 1076).says == "Two small models are on their way: 412 of 1,076 MB. You can type meanwhile.")
+		#expect(Coming(why: "there is not enough room on the disk", without: "You can type.").says == "A small model did not come: there is not enough room on the disk. It is tried again in an hour. You can type.")
+		#expect(Coming(why: "it is broken").says == "A small model did not come: it is broken. It is tried again in an hour.")
 	}
 
 	@Test func whatTheyDoIsWrittenAsItIsHeard() throws {
 		let does = [
 			Does(.say, text: "make it Saturday", ask: 8, ms: 900), Does(.answer, yes: true, ask: 8, ms: 900), Does(.answer, yes: false, ask: 8, ms: 900),
 			Does(.again), Does(.stop), Does(.link, text: "openarity.example.com"), Does(.unlink), Does(.forget), Does(.allow), Does(.may, yes: true), Does(.app, text: "Slack", yes: true),
+			Does(.hear, yes: true), Does(.hear), Does(.mic),
 		]
 		let read = { (line: Data) in try JSONSerialization.jsonObject(with: line) as? [String: AnyHashable] }
 		let want = try String(contentsOf: Self.shared.appending(path: "does.jsonl"), encoding: .utf8).split(separator: "\n").map { try read(Data($0.utf8)) }
@@ -311,7 +314,7 @@ import Testing
 
 	/// All that the core may offer in a note has a button.
 	@Test func eachOfferHasItsButton() {
-		for (does, says) in ["may": "Switch it on", "allow": "Open System Settings", "app": "Allow Slack", "forget": "Forget it here"] {
+		for (does, says) in ["may": "Switch it on", "allow": "Open System Settings", "app": "Allow Slack", "forget": "Forget it here", "mic": "Open System Settings"] {
 			let offers = Talk.offers(Entry(id: 1, kind: .note, text: "", do: does, of: "Slack"))
 			#expect(offers?.says == says && offers?.does.do.rawValue == does)
 		}
@@ -384,6 +387,110 @@ import Testing
 		#expect(title(false) { $0.busy = true } == "An agent is at work")
 		#expect(title(false) { $0.may = false } == "Agents can’t use this Mac")
 		#expect(title(false) { $0.linked = nil } == "Not linked yet")
+		#expect(title(false) { $0.voice = Voice(on: true) } == "It hears you")
+		#expect(title(false) { $0.voice = Voice(on: true); $0.busy = true } == "An agent is at work")
+		#expect(title(false) { $0.voice = Voice(on: false) } == "Ready")
+	}
+
+	/// The menu mutes it, and only where something hears them.
+	@Test func theMenuMutesIt() {
+		let items = { (change: (inout Shows) -> Void) in Menu(model: self.model(change)) {}.items().map(\.title) }
+		#expect(!items { _ in }.contains { $0 == "Mute" || $0 == "Unmute" })
+		#expect(items { $0.voice = Voice(on: true) }.contains("Mute"))
+		#expect(items { $0.voice = Voice(on: false) }.contains("Unmute"))
+	}
+
+	/// A click on the microphone has it hear them, and the next one mutes it. A click on the
+	/// words beside it opens the line.
+	@Test func theMicrophoneIsAButton() async throws {
+		let b = try Beneath(#"say() { echo '{"linked":{"server":"s","team":"t"},"allowed":true,"may":true,"talk":[],"apps":[],"voice":{"on":'$1'}}'; }; say false; while read line; do echo "$line" >> told; case $line in *true*) say true;; *hear*) say false;; esac; done"#)
+		b.core.start()
+		await b.until("it begins") { b.core.begun }
+		let m = Model(core: b.core), panel = Panel(), u = Unseen(BubbleView(model: m).fixedSize(), in: panel)
+		defer { panel.orderOut(nil) }
+		try await Task.sleep(for: .milliseconds(200))
+		await u.click(u.view.fittingSize.width - 21, 21)
+		await b.until("it hears them") { b.core.shows.voice?.on == true }
+		try await Task.sleep(for: .milliseconds(200))
+		u.fits()
+		await u.click(u.view.fittingSize.width - 21, 21)
+		await b.until("it is muted") { b.core.shows.voice?.on == false }
+		#expect(b.file("told") == "{\"do\":\"hear\",\"yes\":true}\n{\"do\":\"hear\",\"yes\":false}\n" && !m.typing)
+		try await Task.sleep(for: .milliseconds(200))
+		u.fits()
+		await u.click(40, 21)
+		#expect(m.typing)
+		b.core.stop()
+	}
+
+	@Test func withNoTeamTheMicrophoneLinksFirst() {
+		var opened = 0
+		let m = model { $0.linked = nil; $0.voice = Voice(on: false) }
+		m.opensStart = { opened += 1 }
+		m.mutes()
+		#expect(opened == 1)
+		let none = model { $0.linked = nil }
+		none.opensStart = { opened += 1 }
+		none.mutes() // nothing hears them, so there is nothing to mute
+		#expect(opened == 1)
+	}
+
+	/// How large the bubble is, while they talk or not.
+	private func size(talks: Bool, _ change: (inout Shows) -> Void) async throws -> CGSize {
+		let m = model { change(&$0); $0.voice = Voice(on: true, talks: talks, words: talks ? "make it Saturday" : "") }
+		let u = Unseen(BubbleView(model: m).fixedSize(), in: NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false))
+		defer { u.panel.orderOut(nil) }
+		try await Task.sleep(for: .milliseconds(200))
+		return u.view.fittingSize
+	}
+
+	/// What they say is in sight in each of the bubble's states.
+	@Test func whatTheySayIsInSight() async throws {
+		for change: (inout Shows) -> Void in [
+			{ $0.busy = true }, { $0.ask = Ask(id: 2, title: "Send it?", yes: "Send", no: "No") }, { $0.lost = true },
+			{ $0.ask = Ask(id: 2, title: "Let agents use Mail?", yes: "Allow Mail", no: "Not now", app: "Mail") }, { $0.talk = [Entry(id: 1, kind: .agent, text: "Done.")] },
+		] {
+			let without = try await size(talks: false, change), with = try await size(talks: true, change)
+			#expect(with.height > without.height + 15)
+		}
+		let quiet = try await size(talks: false) { _ in }, talks = try await size(talks: true) { _ in }
+		#expect(talks.width > quiet.width + 20 && talks.height == quiet.height) // while nothing goes on it stays as high
+	}
+}
+
+/// A tap on the right ⌥ mutes it. Whoever types with that key does something else.
+@Suite struct ATapOnTheKey {
+	private func tap(_ moves: [(key: Int, held: NSEvent.ModifierFlags, at: TimeInterval)], types: Bool = false) -> Bool {
+		var tap = Keys.Tap(), was = false
+		for m in moves {
+			was = tap.changed(key: m.key, held: m.held, at: m.at) || was
+			if types { tap.other() }
+		}
+		return was
+	}
+
+	@Test func whatIsOne() {
+		let right = 61, left = 58, shift = 56
+		#expect(tap([(right, .option, 0), (right, [], 0.2)]))
+		#expect(tap([(right, [.option, .capsLock], 0), (right, .capsLock, 0.2)]))
+		#expect(tap([(right, .option, 0), (right, [], 2), (right, .option, 3), (right, [], 3.1)])) // the second time
+		#expect(!tap([(right, .option, 0), (right, [], 0.5)])) // held
+		#expect(!tap([(left, .option, 0), (left, [], 0.2)]))
+		#expect(!tap([(right, .option, 0), (right, [], 0.2)], types: true)) // ⌥ e, for an accent
+		#expect(!tap([(shift, .shift, 0), (right, [.shift, .option], 0.1), (right, .shift, 0.2)]))
+		#expect(!tap([(right, .option, 0), (shift, [.shift, .option], 0.1), (shift, .option, 0.15), (right, [], 0.2)]))
+		#expect(!tap([(left, .option, 0), (right, .option, 0.1), (right, .option, 0.2)])) // the other one is down still
+	}
+
+	/// After ⌥ and a letter the key goes up, and the next tap counts again.
+	@Test func itBeginsAnew() {
+		var tap = Keys.Tap()
+		_ = tap.changed(key: 61, held: .option, at: 0)
+		tap.other()
+		let typed = tap.changed(key: 61, held: [], at: 0.1), up = tap.down
+		_ = tap.changed(key: 61, held: .option, at: 1)
+		let tapped = tap.changed(key: 61, held: [], at: 1.1)
+		#expect(!typed && !up && tapped && !tap.down)
 	}
 }
 

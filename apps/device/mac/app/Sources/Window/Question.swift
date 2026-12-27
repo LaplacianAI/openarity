@@ -19,9 +19,11 @@ struct Question: View {
 				Button(ask.yes) { model.answers(ask, yes: true) }.buttonStyle(BubbleButton(yes: true))
 				Button(ask.no) { model.answers(ask, yes: false) }.buttonStyle(BubbleButton())
 				Spacer(minLength: 0)
-				TypeButton(model: model)
+				EndButton(model: model)
 			}
-			if !model.typing { Text("Or type yes, no, or what to change.").font(.small12).foregroundStyle(Look.faint) }
+			if !model.typing {
+				Text(model.core.shows.voice?.on == true ? "Say yes or no, or what to change." : "Or type yes, no, or what to change.").font(.small12).foregroundStyle(Look.faint)
+			}
 		}
 		.onChange(of: ask.id, initial: true) { asked(model, ask) }
 	}

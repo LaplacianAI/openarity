@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/LaplacianAI/openarity/apps/device/internal/hub"
 	"github.com/LaplacianAI/openarity/apps/device/internal/local"
 	"github.com/LaplacianAI/openarity/apps/device/internal/shell"
 	"github.com/LaplacianAI/openarity/apps/device/internal/understand"
@@ -14,29 +15,45 @@ import (
 // guards is the command by which this program is the guard of an engine.
 const guards = "guard"
 
-// helped is an app with the small model, where the engine for that lies beside this
-// program, as it does in the app. The model itself comes once this Mac is linked.
+// helped is an app with small models: one that decides, and an ear. Each is there where the
+// engine for it lies beside this program, as it does in the app. The models themselves come
+// once this Mac is linked.
 func helped(o shell.Options, self string) shell.Options {
-	engine := filepath.Join(filepath.Dir(self), "engine", "llama-server")
-	if _, err := os.Stat(engine); err != nil || o.Folder == "" {
-		o.Mind = understand.Window{}
-		return o
+	o.Mind = understand.Window{}
+	if m, is := kept(local.Qev, "llama-server", o.Folder, self); is {
+		small := &local.Small{Kept: m}
+		o.Judge, o.Mind = &understand.Judge{Model: small}, understand.Window{Model: small}
+		o.Models = append(o.Models, comes(m.Of, "Everything works without it, but you are asked a little more often.", small.Run))
 	}
-	m := &local.Small{Of: local.Qev, Folder: filepath.Join(o.Folder, "models"), Engine: engine, Guard: []string{self, guards}}
-	o.Judge, o.Mind = &understand.Judge{Model: m}, understand.Window{Model: m}
-	o.Small = func(ctx context.Context, told func(at, of int64, waits error)) error {
-		waited := false
-		err := m.Run(ctx, func(at int64, waits error) {
-			if waits != nil && !waited {
-				fmt.Fprintln(os.Stderr, "the small model waits:", waits)
-			}
-			waited = waits != nil
-			told(at, m.Of.Size, waits)
-		})
-		if err != nil && ctx.Err() == nil {
-			fmt.Fprintln(os.Stderr, "the small model does not come:", err)
-		}
-		return err
+	if m, is := kept(local.WhisperSmall, "whisper-server", o.Folder, self); is && o.Microphone != nil {
+		ear := &local.Whisper{Kept: m}
+		o.Ear = ear
+		o.Models = append(o.Models, comes(m.Of, "It can’t hear you without it, but you can type.", ear.Run))
 	}
 	return o
+}
+
+// kept is a model of this app, and whether its engine is there to run it.
+func kept(of hub.File, engine, folder, self string) (*local.Kept, bool) {
+	engine = filepath.Join(filepath.Dir(self), "engine", engine)
+	_, err := os.Stat(engine)
+	return &local.Kept{Of: of, Folder: filepath.Join(folder, "models"), Engine: engine, Guard: []string{self, guards}}, err == nil && folder != ""
+}
+
+// comes is one that is told of on show, and what goes wrong with it in the log too.
+func comes(of hub.File, without string, run func(context.Context, func(at int64, waits error)) error) shell.Model {
+	return shell.Model{Without: without, Run: func(ctx context.Context, told func(at, of int64, waits error)) error {
+		waited := false
+		err := run(ctx, func(at int64, waits error) {
+			if waits != nil && !waited {
+				fmt.Fprintln(os.Stderr, of.Name, "waits:", waits)
+			}
+			waited = waits != nil
+			told(at, of.Size, waits)
+		})
+		if err != nil && ctx.Err() == nil {
+			fmt.Fprintln(os.Stderr, of.Name, "does not come:", err)
+		}
+		return err
+	}}
 }

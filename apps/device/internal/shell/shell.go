@@ -4,9 +4,9 @@
 package shell
 
 import (
+	"cmp"
 	"context"
 	"errors"
-	"io/fs"
 	"maps"
 	"slices"
 	"strings"
@@ -17,6 +17,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/device/internal/agents"
 	"github.com/LaplacianAI/openarity/apps/device/internal/keys"
 	"github.com/LaplacianAI/openarity/apps/device/internal/session"
+	"github.com/LaplacianAI/openarity/apps/device/internal/speech"
 	"github.com/LaplacianAI/openarity/apps/device/internal/understand"
 )
 
@@ -44,10 +45,11 @@ type Options struct {
 	// Judge and Mind are as a session has them. There may be none.
 	Judge act.Judge
 	Mind  session.Mind
-	// Small has the small model that both ask come to this computer, and runs it, until
-	// ctx ends. It tells how many bytes of how many are there, and why it waits, if it
-	// does. An error is why it does not come. There may be none.
-	Small func(ctx context.Context, told func(at, of int64, waits error)) error
+	// Models are those that all of this asks on this computer. There may be none.
+	Models []Model
+	// Microphone and Ear are how they are heard. With one of them missing they type.
+	Microphone speech.Microphone
+	Ear        speech.Ear
 	// Called is what people call such a computer: "Mac".
 	Called string
 	// Folder is where this app keeps what they chose, and Version its own.
@@ -66,6 +68,7 @@ type Shell struct {
 	turn     chan struct{} // who may ask them: one at a time
 	toLink   chan string   // the server they want this computer linked to
 	toUnlink chan bool     // that it is to be signed out, and whether that holds where the server cannot be told
+	toHear   chan bool     // that it is to hear them, or to be muted, in the order they said so
 
 	mu     sync.Mutex
 	now    Shows
@@ -78,6 +81,10 @@ type Shell struct {
 	team   context.Context // ends with the link that s is of: so does what they say there, and no sooner
 	unsaid *session.UnsaidError
 	off    bool // whether they were told that agents may not use this computer
+
+	mute    func()        // the microphone, at once
+	talking chan struct{} // closed once they are done with what they say at the moment
+	called  []string      // whom they can turn to, by name
 }
 
 // going is whether a run goes on, and else it is over, whether it does a part of the work
@@ -95,11 +102,15 @@ func New(o Options) *Shell {
 	}
 	s := &Shell{
 		o: o, on: &besides{Computer: o.Hands, own: o.Own}, choices: c,
-		turn: make(chan struct{}, 1), toLink: make(chan string), toUnlink: make(chan bool),
+		turn: make(chan struct{}, 1), toLink: make(chan string), toUnlink: make(chan bool), toHear: make(chan bool, 9),
 		begun: map[string]int{}, runs: map[string]going{},
-		ids: int(time.Now().UnixMilli()), // past those of an app that ran before this one, whose window may stay
+		mute: func() {},
+		ids:  int(time.Now().UnixMilli()), // past those of an app that ran before this one, whose window may stay
 	}
 	s.now.May, s.now.Apps, s.now.Allowed, s.now.Talk = !c.Off, c.apps(), o.Allowed(), []Entry{}
+	if o.Microphone != nil && o.Ear != nil {
+		s.now.Voice = &Voice{Comes: !s.canHear()} // nobody is heard before they want that
+	}
 	return s
 }
 
@@ -117,12 +128,13 @@ func (s *Shell) change(f func()) {
 // their team's agents work here as they are asked to.
 func (s *Shell) Run(ctx context.Context) error {
 	ctx, quit := context.WithCancel(ctx)
-	var model sync.WaitGroup
-	defer model.Wait() // its engine ends with this app, and tidies up
+	var models sync.WaitGroup
+	defer models.Wait() // their engines end with this app, and tidy up
 	defer quit()
 	go s.on.follow(ctx)
 	go s.watch(ctx)
-	small := sync.OnceFunc(func() { model.Go(func() { s.helps(ctx) }) })
+	go s.listens(ctx)
+	come := sync.OnceFunc(func() { models.Go(func() { s.helps(ctx) }) })
 	for ctx.Err() == nil { // nothing is shown before it is known whether it is linked
 		l, err := keys.Load()
 		if errors.Is(err, keys.ErrNone) {
@@ -132,7 +144,7 @@ func (s *Shell) Run(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		small()                                                     // nothing comes to a computer that is linked to nobody
+		come()                                                      // nothing comes to a computer that is linked to nobody
 		if err := s.talks(ctx, l); err != nil && ctx.Err() == nil { // they end it, which is no error
 			return err
 		}
@@ -140,48 +152,12 @@ func (s *Shell) Run(ctx context.Context) error {
 	return nil
 }
 
-// comesAgain is after how long the small model is asked for anew where it did not come:
-// there may be more room on the disk by then.
-const comesAgain = time.Hour
-
-// helps has the small model come, and run, until ctx ends. Nobody waits for that: the
-// rules decide alone until then.
-func (s *Shell) helps(ctx context.Context) {
-	for s.o.Small != nil && ctx.Err() == nil {
-		s.comes(ctx)
-		select {
-		case <-ctx.Done():
-		case <-time.After(comesAgain):
-		}
-	}
-}
-
-// comes shows how the small model comes, until it is gone again.
-func (s *Shell) comes(ctx context.Context) {
-	var now Coming
-	mb := func(bytes int64) int64 { return (bytes + 5e5) / 1e6 }
-	err := s.o.Small(ctx, func(at, of int64, waits error) {
-		now = Coming{Got: mb(at), Of: mb(of), Waits: waits != nil}
-		s.change(func() {
-			if s.now.Coming = nil; at < of {
-				is := now
-				s.now.Coming = &is
-			}
-		})
-	})
-	if at := (*fs.PathError)(nil); errors.As(err, &at) {
-		err = at.Err // where on the disk it was tells them nothing
-	}
-	if err != nil && ctx.Err() == nil {
-		s.change(func() { s.now.Coming = &Coming{Got: now.Got, Of: now.Of, Why: Clean(err.Error())} })
-	}
-}
-
 // allowedEvery is how often it is looked whether the system lets agents work other apps.
 // It tells nobody when that changes.
 const allowedEvery = time.Second
 
-// watch notes when the system lets this app work others, or no more.
+// watch notes when the system lets this app work others, or no more, and when what it
+// hears them with is there.
 func (s *Shell) watch(ctx context.Context) {
 	for t := time.NewTicker(allowedEvery); ; {
 		select {
@@ -191,10 +167,13 @@ func (s *Shell) watch(ctx context.Context) {
 		case <-t.C:
 		}
 		s.mu.Lock()
-		was := s.now.Allowed
+		was, voice := s.now.Allowed, s.now.Voice
 		s.mu.Unlock()
 		if now := s.o.Allowed(); now != was {
 			s.change(func() { s.now.Allowed = now; s.lets() })
+		}
+		if voice != nil && voice.Comes == s.canHear() {
+			s.change(func() { s.voice(func(v *Voice) { v.Comes = !v.Comes }) })
 		}
 	}
 }
@@ -248,7 +227,10 @@ func (s *Shell) hearsAll(ctx context.Context, c *agents.Client, l keys.Link) err
 	on := session.New(c, self.ID, s.on, person{s, ctx}, s.o.Judge, s.o.Mind)
 	s.change(func() {
 		s.now.Linked = &Linked{Server: l.Server, Team: Clean(self.Team.Name), Person: Clean(self.Person), Answers: WhoAnswers(self.Bots)}
-		s.now.Lost, s.s, s.team = false, on, ctx
+		s.now.Lost, s.s, s.team, s.called = false, on, ctx, nil
+		for _, b := range self.Bots {
+			s.called = append(s.called, Clean(cmp.Or(b.Word, b.Agent)))
+		}
 		s.lets()
 	})
 	return on.Listen(ctx)
@@ -286,9 +268,11 @@ func (s *Shell) forgets(why string) error {
 		return err
 	}
 	s.change(func() {
-		s.s, s.team, s.unsaid = nil, nil, nil
+		s.s, s.team, s.unsaid, s.called = nil, nil, nil, nil
+		s.mute()
+		s.voice(func(v *Voice) { v.On = false })
 		s.over(func(leave) bool { return true })
-		s.now = Shows{Why: s.named(why), Coming: s.now.Coming, Allowed: s.now.Allowed, May: s.now.May, Apps: s.now.Apps, Talk: []Entry{}}
+		s.now = Shows{Why: s.named(why), Voice: s.now.Voice, Coming: s.now.Coming, Allowed: s.now.Allowed, May: s.now.May, Apps: s.now.Apps, Talk: []Entry{}}
 		clear(s.runs)
 		clear(s.begun)
 	})
@@ -342,15 +326,22 @@ func (s *Shell) Do(ctx context.Context, d Does) {
 	case DoUnlink, DoForget:
 		go sent(ctx, s.toUnlink, d.Do == DoForget)
 	case DoAllow:
-		go func() {
-			if err := s.o.Allow(ctx); err != nil {
-				s.note(Entry{Text: Clean(err.Error())})
-			}
-		}()
+		go s.shows(ctx, s.o.Allow)
 	case DoMay:
 		s.may(d.Yes)
 	case DoApp:
 		s.lends(d.Text, d.Yes)
+	case DoHear:
+		s.hear(d.Yes)
+	case DoMic:
+		go s.shows(ctx, func(ctx context.Context) error { return s.o.Microphone.Allow(ctx) })
+	}
+}
+
+// shows has the system show them something, and tells them where it does not.
+func (s *Shell) shows(ctx context.Context, what func(context.Context) error) {
+	if err := what(ctx); err != nil {
+		s.note(Entry{Text: Clean(err.Error())})
 	}
 }
 
@@ -373,6 +364,8 @@ func (s *Shell) says(ctx context.Context, text string) {
 		s.note(Entry{Text: "Link this computer to your team first."})
 	case quick == understand.Stop:
 		s.stops(ctx)
+	case quick == understand.Mute:
+		s.hear(false)
 	case on == nil && quick == understand.None:
 		s.wentWrong(ctx, session.Unsaid(text, errUnreached))
 	case on != nil:

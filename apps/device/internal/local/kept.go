@@ -1,0 +1,49 @@
+package local
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"sync/atomic"
+
+	"github.com/LaplacianAI/openarity/apps/device/internal/hub"
+)
+
+// Kept is a model on this computer. It is got once, and an engine of its own runs it
+// beside this program from then on. Before that, and where it does not come, nobody is
+// there to be asked.
+type Kept struct {
+	Of     hub.File
+	Folder string   // where models are kept
+	Engine string   // the program that runs it
+	Guard  []string // how this program is started as the guard of another (Guard)
+
+	by atomic.Pointer[Engine]
+}
+
+// There is whether it can be asked. It may be on its way for long.
+func (k *Kept) There() bool { return k.by.Load() != nil }
+
+// run gets the model and runs it by the command that serves gives, until ctx ends and its
+// engine with it. told is as in hub.Get. An error is why there is no model.
+func (k *Kept) run(ctx context.Context, serves func(engine, model string) []string, told func(at int64, waits error)) error {
+	model, err := hub.Get(ctx, k.Of, k.Folder, told)
+	if err != nil {
+		return err
+	}
+	e := Start(ctx, k.Guard, serves(k.Engine, model), "/health")
+	k.by.Store(e)
+	<-e.Over()
+	return nil
+}
+
+var errNotThere = errors.New("its model is not there yet")
+
+// client is who goes to the engine, once there is one.
+func (k *Kept) client(ctx context.Context) (*http.Client, error) {
+	e := k.by.Load()
+	if e == nil {
+		return nil, errNotThere
+	}
+	return e.Client(ctx)
+}

@@ -6,7 +6,9 @@ import (
 	"sync/atomic"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/act"
+	"github.com/LaplacianAI/openarity/apps/device/internal/speech"
 	ofmac "github.com/LaplacianAI/openarity/apps/device/mac/hands"
+	"github.com/LaplacianAI/openarity/apps/device/mac/sound"
 )
 
 // Hands are this Mac's. Until macOS allows it they reach no other app.
@@ -14,6 +16,9 @@ func (mac) Hands() (on act.Computer, done func()) {
 	h := ofmac.New()
 	return h, h.Close
 }
+
+// Microphone is this Mac's. It is off until somebody listens.
+func (mac) Microphone() speech.Microphone { return sound.Microphone{} }
 
 func (mac) Allowed() bool { return ofmac.Allowed() }
 

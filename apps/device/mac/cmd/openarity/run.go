@@ -24,7 +24,7 @@ func runs(ctx context.Context, on system, in io.Reader, out io.Writer) error {
 	window := os.Getppid()
 	self, _ := os.Executable()
 	return shell.Serve(ctx, helped(shell.Options{
-		System: on, Hands: hands, Own: func(app act.App) bool { return app.PID == window },
+		System: on, Hands: hands, Microphone: on.Microphone(), Own: func(app act.App) bool { return app.PID == window },
 		Called: "Mac", Folder: folder(), Version: version(),
 	}, self), in, out)
 }

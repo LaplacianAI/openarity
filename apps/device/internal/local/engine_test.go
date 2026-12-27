@@ -2,6 +2,8 @@ package local
 
 import (
 	"context"
+	"encoding/binary"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -53,6 +55,25 @@ func engine(socket, how string) {
 	http.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) {
 		if time.Since(began) < 100*time.Millisecond || how == "slow" {
 			w.WriteHeader(http.StatusServiceUnavailable)
+		}
+	})
+	http.HandleFunc("/inference", func(w http.ResponseWriter, r *http.Request) { // as whisper.cpp's server is asked
+		f, head, err := r.FormFile("file")
+		if err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		sound := make([]byte, 44)
+		_, _ = io.ReadFull(f, sound)
+		switch is := r.FormValue; is("language") {
+		case "busy":
+			w.WriteHeader(http.StatusServiceUnavailable)
+		case "half":
+			_, _ = io.WriteString(w, `{"segments":[{"te`)
+		default:
+			text := fmt.Sprintf("in %s at %s and %s as %s over %s, told %s: %d bytes at %d", is("language"), is("temperature"), is("temperature_inc"),
+				is("response_format"), is("audio_ctx"), is("prompt"), head.Size, binary.LittleEndian.Uint32(sound[24:]))
+			_ = json.NewEncoder(w).Encode(map[string]any{"segments": []map[string]any{{"text": text}}})
 		}
 	})
 	http.HandleFunc("/v1/systemone", func(w http.ResponseWriter, _ *http.Request) {
@@ -205,7 +226,7 @@ func TestTheSocketHasRoom(t *testing.T) {
 func TestAnEngineThatDoesNotRun(t *testing.T) {
 	t.Parallel()
 	for how, want := range map[string]string{
-		"broken": "the small model does not run: it did not start (exit status 3): the model is broken",
+		"broken": "its engine does not run: it did not start (exit status 3): the model is broken",
 		"slow":   context.DeadlineExceeded.Error(),
 	} {
 		e := start(t.Context(), how)

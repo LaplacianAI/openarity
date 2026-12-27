@@ -129,7 +129,7 @@ func (w *Worker) opened(it screen.Item, after screen.View) {
 	if it.Kind != screen.Row && who == it.Label() {
 		return // a button, as Reply is
 	}
-	w.whose = whose{app: w.app}
+	*w.whose = whose{app: w.app}
 	if after.Headed(who) {
 		w.whose.name = who
 	}
