@@ -54,15 +54,19 @@ func item(t *testing.T, on act.Computer, app act.App, name string) (it screen.It
 func TestAWebPageIsReadAndWorked(t *testing.T) {
 	besides(t)
 	var mu sync.Mutex
-	did, holds := []string{}, map[string]string{"Message": "Dear Priya,"}
+	did, holds := []string{}, map[string]string{"Message": "Dear Priya,", "Note": "It is on Monday"}
+	const styled = "Dear <b>Priya</b>, <i>hi</i>"
 	note := func(s string) { mu.Lock(); defer mu.Unlock(); did = append(did, s) }
 	p := program(func() []screen.Item {
 		page := thing(0, screen.Page, "Tickets", "https://shop.example/tickets")
 		link := thing(1, screen.Link, "Read more", "")
 		link.To = "https://shop.example/more"
+		mail := thing(1, screen.Document, "Mail", styled)
+		mail.Hint = "styled"
 		return []screen.Item{
 			page, thing(1, screen.Heading, "", "Two are left"), thing(1, screen.Text, "", "They cost 4 each."), thing(1, screen.Button, "Buy", ""), link,
 			thing(1, screen.Field, "Name", holds["Name"]), thing(1, screen.Password, "Password", ""), thing(1, screen.Document, "Message", holds["Message"]),
+			thing(1, screen.Document, "Note", holds["Note"]), mail,
 		}
 	})
 	p.Press = func(it screen.Item) { note("press " + it.Label()) }
@@ -108,7 +112,11 @@ func TestAWebPageIsReadAndWorked(t *testing.T) {
 	for name, w := range map[string]struct {
 		keep      int
 		put, want string
-	}{"Name": {0, "Sam", "Sam"}, "Message": {11, "\nFriday works.", "Dear Priya,\nFriday works."}} {
+	}{
+		"Name": {0, "Sam", "Sam"}, "Message": {11, "\nFriday works.", "Dear Priya,\nFriday works."},
+		"Note": {9, "the friday after. ok", "It is on the friday after. ok"}, // and not The Friday, as Monday had a capital
+		"Mail": {15, "\nFriday works.", styled + "<div>Friday works.</div>"},
+	} {
 		if err := on.Write(t.Context(), p.App, item(t, on, p.App, name), w.keep, w.put); err != nil {
 			t.Errorf("%s: %v", name, err)
 		}

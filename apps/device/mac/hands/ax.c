@@ -422,31 +422,52 @@ static AXUIElementRef pageOf(AXUIElementRef el) {
 	return NULL;
 }
 
-// ax_swap replaces what is marked in a box of a web page. One of WebKit, as those of
-// Safari and Mail are, says that it lets that be set as other boxes do, and then does
-// nothing. But it does operations on its text.
-int ax_swap(AXUIElementRef field, const char *s) {
-	const CFStringRef operation = CFSTR("AXTextOperation");
+// operate puts a text where something is marked in a page, or where its cursor is.
+static int operate(AXUIElementRef page, CFStringRef s) {
+	CFTypeRef where = ask(page, CFSTR("AXSelectedTextMarkerRange")), did = NULL;
+	if (!where) return kAXErrorAttributeUnsupported;
+	CFArrayRef ranges = CFArrayCreate(NULL, (const void *[]){where}, 1, &kCFTypeArrayCallBacks);
+	CFDictionaryRef what = CFDictionaryCreate(NULL,
+		(const void *[]){CFSTR("AXTextOperationType"), CFSTR("AXTextOperationMarkerRanges"), CFSTR("AXTextOperationReplacementString"), CFSTR("AXTextOperationSmartReplace")},
+		(const void *[]){CFSTR("TextOperationReplace"), ranges, s, kCFBooleanFalse}, 4, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+	AXUIElementCopyParameterizedAttributeValue(page, CFSTR("AXTextOperation"), what, &did);
+	CFRelease(what);
+	CFRelease(ranges);
+	CFRelease(where);
+	if (did) CFRelease(did);
+	return kAXErrorSuccess;
+}
+
+// ax_operate replaces what is marked in a box of a web page, or puts a text where the
+// cursor is. A page of WebKit, as those of Safari and Mail are, says that it lets that be
+// set as other boxes do, and then does nothing. But it does operations on its text. One
+// that replaces something gives the new words the capitals of the old, so that goes first.
+int ax_operate(AXUIElementRef field, const char *s, int marked) {
 	AXUIElementRef page = pageOf(field);
 	CFArrayRef does = NULL;
 	if (page) AXUIElementCopyParameterizedAttributeNames(page, &does);
-	int e = does && CFArrayContainsValue(does, CFRangeMake(0, CFArrayGetCount(does)), operation) ? kAXErrorSuccess : kAXErrorAttributeUnsupported;
-	CFTypeRef marked = e ? NULL : ask(page, CFSTR("AXSelectedTextMarkerRange")), did = NULL;
+	int e = does && CFArrayContainsValue(does, CFRangeMake(0, CFArrayGetCount(does)), CFSTR("AXTextOperation")) ? kAXErrorSuccess : kAXErrorAttributeUnsupported;
 	CFStringRef t = CFStringCreateWithCString(NULL, s, kCFStringEncodingUTF8);
-	if (marked && t) {
-		CFArrayRef where = CFArrayCreate(NULL, (const void *[]){marked}, 1, &kCFTypeArrayCallBacks);
-		CFDictionaryRef what = CFDictionaryCreate(NULL, (const void *[]){CFSTR("AXTextOperationType"), CFSTR("AXTextOperationMarkerRanges"), CFSTR("AXTextOperationReplacementString"), CFSTR("AXTextOperationSmartReplace")},
-			(const void *[]){CFSTR("TextOperationReplace"), where, t, kCFBooleanFalse}, 4, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
-		AXUIElementCopyParameterizedAttributeValue(page, operation, what, &did);
-		CFRelease(where);
-		CFRelease(what);
-	} else if (!e) e = kAXErrorAttributeUnsupported;
+	if (!e && marked) e = operate(page, CFSTR(""));
+	if (!e) e = t ? operate(page, t) : kAXErrorAttributeUnsupported;
 	if (t) CFRelease(t);
-	if (marked) CFRelease(marked);
-	if (did) CFRelease(did);
 	if (does) CFRelease(does);
 	if (page) CFRelease(page);
 	return e;
+}
+
+// ax_styled is whether the text of a box in a page may be set in more than one way: then
+// it has runs of its own in it, and a plain one has none.
+int ax_styled(AXUIElementRef field) {
+	CFTypeRef kids = ask(field, kAXChildrenAttribute);
+	int yes = 0;
+	for (CFIndex i = 0; kids && !yes && i < CFArrayGetCount(kids); i++) {
+		CFTypeRef role = ask((AXUIElementRef)CFArrayGetValueAtIndex(kids, i), kAXRoleAttribute);
+		yes = role && CFEqual(role, kAXStaticTextRole);
+		if (role) CFRelease(role);
+	}
+	if (kids) CFRelease(kids);
+	return yes;
 }
 
 long ax_length(AXUIElementRef field) {

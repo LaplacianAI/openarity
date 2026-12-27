@@ -48,7 +48,8 @@ int ax_put(AXUIElementRef field, const char *text);
 long ax_length(AXUIElementRef field); // as macOS counts, or -1
 int ax_mark(AXUIElementRef field, long from, long count);
 int ax_replace(AXUIElementRef field, const char *text);
-int ax_swap(AXUIElementRef field, const char *text);
+int ax_operate(AXUIElementRef field, const char *text, int marked);
+int ax_styled(AXUIElementRef field); // 1 or 0
 int ax_page_by(AXUIElementRef area, int up);
 
 char *ax_address(AXUIElementRef page);

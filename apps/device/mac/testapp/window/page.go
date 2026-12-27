@@ -47,6 +47,10 @@ const hold = all => all.forEach(([i, v]) => { const e = document.getElementById(
 		case screen.Password:
 			b.WriteString(strings.Replace(line, "<input", "<input type=password value=secret", 1))
 		case screen.Document:
+			if t.Hint == "styled" { // as the message of a mail is: what is told of it has how it is set
+				fmt.Fprintf(&b, `<div contenteditable role=textbox aria-multiline=true aria-label="%s" oninput="did(%d,%d,this.innerHTML)">%s</div>`, name, wrote, at, t.Value)
+				continue
+			}
 			fmt.Fprintf(&b, `<textarea %s rows=4 cols=50></textarea>`, box)
 		case screen.Window, screen.Dialog, screen.Page, screen.Choice, screen.Row, screen.Image, screen.MenuName, screen.Menu, screen.Command, screen.Group:
 		}

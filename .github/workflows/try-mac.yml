@@ -28,15 +28,3 @@ jobs:
         if: always()
         timeout-minutes: 4
         run: set -o pipefail; go test -v -count=1 -timeout 120s ./mac/hands 2>&1 | grep -v '^=== RUN' | tail -80
-      - name: Text in a page
-        if: always()
-        timeout-minutes: 2
-        run: clang -fobjc-arc -Wno-deprecated-declarations -framework Cocoa -framework WebKit -framework ApplicationServices ../../try/web.m -o /tmp/web && perl -e 'alarm 60; exec @ARGV' /tmp/web
-      - name: Text in Chrome
-        if: always()
-        timeout-minutes: 4
-        run: |
-          printf '%s\n' '<title>Boxes</title><input aria-label=line value=one><br><textarea aria-label=area rows=6 cols=40>Dear Priya,</textarea><div contenteditable aria-label=rich role=textbox aria-multiline=true style="border:1px solid;min-height:80px">Dear <b>Priya</b>,</div>' > /tmp/page.html
-          "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --user-data-dir=/tmp/chrome --no-first-run --no-default-browser-check --disable-sync file:///tmp/page.html > /tmp/chrome.log 2>&1 &
-          for i in $(seq 1 60); do pid=$(pgrep -f 'MacOS/Google Chrome --user-data-dir' | head -1); [ -n "$pid" ] && break; sleep 1; done; echo "process $pid after $i s"; sleep 10
-          perl -e 'alarm 90; exec @ARGV' /tmp/web "$pid"; pkill -f 'user-data-dir=/tmp/chrome' || true

@@ -12,7 +12,6 @@ import (
 	"context"
 	"errors"
 	"time"
-	"unicode"
 	"unicode/utf16"
 	"unicode/utf8"
 	"unsafe"
@@ -67,40 +66,23 @@ func (h *Hands) Write(ctx context.Context, app act.App, field screen.Item, keep 
 	return work(ctx, field, func(el C.AXUIElementRef) error { return typeIn(app, el, from, count, s) })
 }
 
-// ways are how a field may take a text at once, the first of them first.
+// ways are how a field may take a text at once, the first of them first: in place of
+// what is marked, or with all of it given anew, where that loses nothing of how the
+// text that stays is set.
 func ways(app act.App, field screen.Item, was string, keep, from, count int, s string) []func(C.AXUIElementRef) error {
-	all := []func(C.AXUIElementRef) error{func(el C.AXUIElementRef) error { return replace(app, el, from, count, s, false) }}
-	whole := func(el C.AXUIElementRef) error { return put(el, s) }
-	switch h, _ := field.Ref.(hold); {
-	case h.in == nil || h.in.items()[h.at].web == 0:
-		if from == 0 {
-			all = append(all, whole)
+	h, _ := field.Ref.(hold)
+	web := h.in != nil && h.in.items()[h.at].web != 0
+	swap := func(el C.AXUIElementRef) error { return replace(app, el, from, count, s, web) }
+	whole := func(el C.AXUIElementRef) error {
+		if from > 0 && (!web || C.ax_styled(el) != 0) {
+			return errCannot
 		}
-	case from == 0: // a page is told of that as of any other change of it
-		all = append([]func(C.AXUIElementRef) error{whole}, all...)
-	default:
-		// It has to have something marked, so the last sign goes with it.
-		sign := lastSign(string([]rune(was)[:keep]))
-		all = append([]func(C.AXUIElementRef) error{func(el C.AXUIElementRef) error {
-			return replace(app, el, from-length(sign), count+length(sign), sign+s, true)
-		}}, all...)
+		return put(el, string([]rune(was)[:keep])+s)
 	}
-	return all
-}
-
-// lastSign is the last sign of a text as a person sees it, which may be several
-// letters: a letter with its marks, or a face of two parts.
-func lastSign(s string) string {
-	r := []rune(s)
-	at := len(r)
-	for at > 0 {
-		at--
-		joined := at > 0 && (r[at-1] == '\u200d' || r[at] == '\u200d' || r[at] >= 0x1F3FB && r[at] <= 0x1F3FF || unicode.In(r[at], unicode.M))
-		if !joined {
-			break
-		}
+	if web && from == 0 { // a page is told of that as of any other change
+		return []func(C.AXUIElementRef) error{whole, swap}
 	}
-	return string(r[at:])
+	return []func(C.AXUIElementRef) error{swap, whole}
 }
 
 // end is the part of a field behind the letters that stay, in macOS's counting.
@@ -177,7 +159,7 @@ func replace(app act.App, el C.AXUIElementRef, from, count int, s string, web bo
 	c := C.CString(s)
 	defer C.free(unsafe.Pointer(c))
 	if web {
-		return why(C.ax_swap(el, c))
+		return why(C.ax_operate(el, c, flag(count > 0)))
 	}
 	return why(C.ax_replace(el, c))
 }
