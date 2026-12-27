@@ -625,12 +625,12 @@ describe("what agents know of someone", () => {
         within(sheet)
           .getAllByRole("status")
           .map((x) => x.textContent);
-      expect(says()).not.toContain("You can save now.");
+      expect(says()).not.toContain("The earlier save has finished.");
       go();
       await waitFor(() =>
         expect(within(sheet).queryByText(/last change is still being saved/)).toBeNull(),
       );
-      expect(says()).toContain("You can save now.");
+      expect(says()).toContain("The earlier save has finished.");
       expect(await box(sheet)).toHaveValue("Approves payouts weekly");
       expect(told).not.toHaveBeenCalled();
       await press(sheet, "Save");

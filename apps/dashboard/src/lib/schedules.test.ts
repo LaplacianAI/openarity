@@ -126,6 +126,18 @@ describe("one paused whose maker cannot start it again", () => {
     ],
     ["it answers them alone", {}, false, `Paused by a person. ${LOST} ${ALONE}`],
     [
+      "it answers them alone, and has no agent",
+      none,
+      false,
+      `Paused: it has no agent to run it. ${LOST} ${ALONE.replace("can resume", "can choose its agent and resume")}`,
+    ],
+    [
+      "it kept failing",
+      { ...can, paused_reason: "failing" },
+      false,
+      `Paused after 5 failed runs in a row, or a day of failing to read. ${LOST} ${HELP}.`,
+    ],
+    [
       "it answered one who is gone",
       { ...none, paused_reason: "maker_gone", created_by: undefined },
       false,
@@ -135,13 +147,13 @@ describe("one paused whose maker cannot start it again", () => {
       "they read it",
       can,
       true,
-      "Paused: you may no longer run it, or post where it answers. Once you may again, resume it.",
+      "Paused: you may no longer run it, or post where it answers. Once you may again, resume it, or an admin can take it over.",
     ],
     [
       "they read it, and it has no agent",
       none,
       true,
-      "Paused: you may no longer run it, or post where it answers. Once you may again, choose its agent and resume it.",
+      "Paused: you may no longer run it, or post where it answers. Once you may again, choose its agent and resume it, or delete it.",
     ],
   ])("says what is left to do: %s", (_, over, mine, want) => {
     expect(watcherFinding({ ...base, ...over }, mine)).toBe(want);

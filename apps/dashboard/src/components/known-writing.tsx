@@ -220,9 +220,9 @@ export function Writing<T>({
             </span>
           ) : null}
         </div>
-        {/* The hint is read as the box takes the focus; that the wait is over, here. */}
+        {/* The hint is read as the box takes the focus; that the wait is over, here, whether or not there is more to save. */}
         <p role="status" className="sr-only">
-          {waited && !earlier ? "You can save now." : ""}
+          {waited && !earlier ? "The earlier save has finished." : ""}
         </p>
         <Problem error={saving.error} />
       </div>

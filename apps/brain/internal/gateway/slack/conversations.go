@@ -133,8 +133,8 @@ func no(body []byte) error {
 }
 
 // ChannelName reads conversations.info's answer: a channel the bot is in, by
-// name. One it is not in would refuse every post. A no is a
-// Refusal, unless it may pass.
+// name. One it is not in would refuse every post. A no is a Refusal, unless it
+// may pass.
 func (provider) ChannelName(body []byte) (string, error) {
 	var a channelInfo
 	if err := json.Unmarshal(body, &a); err != nil {

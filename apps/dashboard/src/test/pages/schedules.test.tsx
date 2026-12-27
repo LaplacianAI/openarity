@@ -818,7 +818,9 @@ describe("a schedule's page", () => {
     expect(await screen.findByRole("button", { name: "Take over" })).toBeInTheDocument();
     // Resume is refused whoever asks, so it is not offered, nor said to be.
     expect(screen.queryByRole("button", { name: "Resume" })).not.toBeInTheDocument();
-    expect(screen.getByText(/Made by someone else: you may delete it\./)).toBeInTheDocument();
+    expect(
+      screen.getByText(/Made by someone else: you may take it over or delete it\./),
+    ).toBeInTheDocument();
 
     cleanup();
     page(
@@ -1255,7 +1257,7 @@ describe("the team's schedule settings", () => {
 });
 
 describe("the line over a schedule's own conversation", () => {
-  function strip(sessionExtra: Record<string, string>) {
+  function strip(sessionExtra: Record<string, string>, client?: QueryClient) {
     const Probe = () => (
       <TriggerStrip
         teamId={TEAM}
@@ -1278,10 +1280,15 @@ describe("the line over a schedule's own conversation", () => {
       path: "/x",
       component: Probe,
     });
-    return showAt("/x", [
-      ["/x", probe as never],
-      ["/ui/schedules/$scheduleId", DetailRoute],
-    ]);
+    return showAt(
+      "/x",
+      [
+        ["/x", probe as never],
+        ["/ui/schedules/$scheduleId", DetailRoute],
+      ],
+      false,
+      client,
+    );
   }
 
   it("names it, says when it fires next, and marks what it did as seen", async () => {
@@ -1340,11 +1347,15 @@ describe("the line over a schedule's own conversation", () => {
         "GET /teams/{id}/schedules/{sid}": { body: { ...paused, maker_cannot_resume: stuck } },
         "POST /teams/{id}/scheduled/news/seen": { status: 204 },
       });
-      strip({ schedule_id: "s1" });
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      strip({ schedule_id: "s1" }, client);
       expect(await screen.findByText(/paused/)).toBeInTheDocument();
-      if (!stuck) expect(await screen.findByRole("button")).toBeInTheDocument();
-      await new Promise((done) => setTimeout(done, 50));
-      expect(screen.queryByRole("button") === null).toBe(stuck === true);
+      // What the reader may do has arrived: nothing more changes what is offered.
+      await waitFor(() => {
+        expect(client.getQueryState(["permissions", TEAM])?.status).toBe("success");
+        expect(client.isFetching()).toBe(0);
+      });
+      expect(screen.queryAllByRole("button")).toHaveLength(stuck ? 0 : 1);
       cleanup();
     }
   });

@@ -93,6 +93,35 @@ func makerMayPost(ctx context.Context, q *db.Queries, t trigger) (bool, error) {
 	return may, nil
 }
 
+// mayResume refuses to start a paused trigger again unless its maker may still
+// run it and post where it answers, and it has an agent. The refusal says what
+// is left to do, which for one that answers its maker alone is not to have it
+// taken over.
+func mayResume(ctx context.Context, q *db.Queries, t trigger) error {
+	group, err := postsInGroup(ctx, q, t)
+	if err != nil {
+		return err
+	}
+	left := "an admin can take it over first"
+	if !handsOn(t, group) {
+		left = "it answers them alone, so nobody else can take it over"
+	}
+	who := "the person who made this " + t.noun
+	if t.maker == nil {
+		return refuse(Conflict, "%s has left; %s", who, left)
+	}
+	if err := mayRun(ctx, q, t.team, *t.maker, Conflict,
+		who+" may no longer start runs in this team; "+left); err != nil {
+		return err
+	}
+	if may, err := makerMayPost(ctx, q, t); err != nil {
+		return err
+	} else if !may {
+		return refuse(Conflict, "%s may no longer post where a group reads it (channel:write); %s", who, left)
+	}
+	return hasAgent(t)
+}
+
 // makerStuck is a paused trigger its maker cannot resume: they left, or may no
 // longer run or post where it answers. It is read from who its maker is now,
 // never from why it paused, which may be about the maker before them or have

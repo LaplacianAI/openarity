@@ -221,8 +221,8 @@ func accepted(_ int, body []byte) error {
 	return errors.New(said)
 }
 
-// refused is what Slack said when it said no: its code, and that in words, ""
-// when it did not say no.
+// refused is what Slack said when it said no: its code as it came, to compare
+// and never to show, and that in words, "" when it did not say no.
 func refused(body []byte) (code, said string, err error) {
 	var a struct {
 		OK     bool   `json:"ok"`

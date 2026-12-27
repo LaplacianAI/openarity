@@ -20,7 +20,7 @@ import {
 import { useWhoami } from "@/api/session";
 import { sessionMeta } from "@/api/session-meta";
 import type { Schedule, Watcher } from "@/api/types";
-import { answersInChat } from "@/lib/schedules";
+import { answersInChat, canResume } from "@/lib/schedules";
 
 type Item = Schedule | Watcher;
 
@@ -67,7 +67,7 @@ export function useTriggerRights(teamId: string, item: Item | undefined): Trigge
     mine,
     unknown: me.failed && me.id === null,
     write,
-    resume: write && item?.maker_cannot_resume !== true,
+    resume: write && item !== undefined && canResume(item),
     drive: write && mine === true,
     takeOver: manages && takeOverNeeds.length === 0,
     takeOverNeeds,

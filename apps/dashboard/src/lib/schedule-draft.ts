@@ -14,6 +14,7 @@ import type {
   Watcher,
   WatcherSource,
 } from "@/api/types";
+import { canResume } from "@/lib/schedules";
 import { instantToWall, knownZone, wallToInstant } from "@/lib/when";
 
 /** What a form with no agent is told, beside the field and in the bar. */
@@ -165,7 +166,7 @@ function agentOf(x: Pick<Schedule | Watcher, "agent_id" | "agent_name">): AgentP
  * want of one is started again by being given one: that is why it is edited.
  */
 function agentChange(
-  x: Pick<Schedule | Watcher, "agent_id" | "status" | "paused_reason">,
+  x: Pick<Schedule | Watcher, "agent_id" | "status" | "paused_reason" | "maker_cannot_resume">,
   agent: AgentPick,
 ): { agent_id?: string; status?: "active" } | null {
   if (!agent) return null;
@@ -175,12 +176,13 @@ function agentChange(
 
 /**
  * Paused for want of an agent: choosing one is what starts it again. One
- * paused for anything else stays so, as whoever or whatever paused it meant.
+ * paused for anything else stays so, as whoever or whatever paused it meant, and
+ * so does one that cannot be resumed: refused that, it would not keep the agent.
  */
 export function resumesWithAgent(
-  x: Pick<Schedule | Watcher, "agent_id" | "status" | "paused_reason">,
+  x: Pick<Schedule | Watcher, "agent_id" | "status" | "paused_reason" | "maker_cannot_resume">,
 ): boolean {
-  return !x.agent_id && x.status === "paused" && x.paused_reason === "no_agent";
+  return !x.agent_id && x.status === "paused" && x.paused_reason === "no_agent" && canResume(x);
 }
 
 /** A schedule's draft, to edit it. Where it answers cannot change, so it is not drafted. */

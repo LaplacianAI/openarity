@@ -377,6 +377,8 @@ func TestAScheduleInAChatRunsInTheChatsConversation(t *testing.T) {
 	}
 	_, err = c.service.TakeOver(t.Context(), Who{Team: c.team, User: c.other, Manage: true}, Ref{ID: v.ID})
 	kindIs(t, err, Conflict, "direct messages")
+	_, err = c.service.Resume(t.Context(), Who{Team: c.team, User: c.other, Manage: true}, Ref{ID: v.ID})
+	kindIs(t, err, Conflict, "has left; it answers them alone, so nobody else can take it over")
 
 	// Nor is one in their own thread.
 	thread := c.session(t, c.slack, "C0RELEASE:1700000000.000900", "thread", &c.maker, now.Add(-time.Hour))

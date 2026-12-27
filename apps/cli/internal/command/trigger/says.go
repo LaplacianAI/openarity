@@ -95,9 +95,10 @@ func MakerRow(table *printer.Table, opts *cli.Options, maker *uuid.UUID, stuck, 
 	if !is(stuck) {
 		return
 	}
-	then := "an admin takes it over: " + command("take-over")
+	var then string
 	switch {
 	case is(can):
+		then = "an admin takes it over: " + command("take-over")
 	case maker == nil:
 		then = "it answered them alone, so nobody can take it over: " + command("delete")
 	default:
@@ -110,15 +111,15 @@ func is(b *bool) bool { return b != nil && *b }
 
 // AgentRow is the agent one runs, or how its maker, who alone may, gives it
 // one: whoever takes it over, when its maker cannot start it again (stuck),
-// and nobody when it cannot be handed on either (can).
-func AgentRow(table *printer.Table, opts *cli.Options, id *uuid.UUID, name *string, status string, stuck, can *bool, command func(verb string) string) {
+// and nobody when it cannot be handed on either (can) and they are gone (maker).
+func AgentRow(table *printer.Table, opts *cli.Options, id *uuid.UUID, name *string, status string, maker *uuid.UUID, stuck, can *bool, command func(verb string) string) {
 	if id == nil {
-		if ended(status) || (is(stuck) && !is(can)) {
+		if ended(status) || (is(stuck) && !is(can) && maker == nil) {
 			table.Row("agent", "none", "")
 			return
 		}
 		who := "its maker chooses one: "
-		if is(stuck) {
+		if is(stuck) && is(can) {
 			who = "whoever takes it over chooses one: "
 		}
 		how := who + command("update") + " --agent NAME"

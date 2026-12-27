@@ -157,26 +157,36 @@ export function needsAgent(x: Pick<Schedule | Watcher, "agent_id" | "status">): 
 }
 
 /**
+ * Whether resuming one could start it: not once its maker left, or may no
+ * longer run it or post where it answers, which is refused whoever asks.
+ */
+export function canResume(x: Pick<Schedule | Watcher, "maker_cannot_resume">): boolean {
+  return x.maker_cannot_resume !== true;
+}
+
+/**
  * What one paused opens with when its maker cannot start it again, whatever
  * paused it: what is left to do comes first, as anything else would not start
  * it. Its maker is told what they lack; others, whether an admin can help. One
  * that answers its maker alone is not handed on.
  */
-function lostSays(x: Schedule | Watcher, mine: boolean | null): string | null {
-  if (!x.maker_cannot_resume) return null;
+function lostSays(x: Schedule | Watcher, mine: boolean | null, failing?: string): string | null {
+  if (canResume(x)) return null;
   const agent = needsAgent(x);
+  const resume = `${agent ? "choose its agent and " : ""}resume it`;
   if (mine) {
-    return `Paused: you may no longer run it, or post where it answers. Once you may again, ${agent ? "choose its agent and " : ""}resume it.`;
+    const or = x.can_take_over ? "or an admin can take it over" : "or delete it";
+    return `Paused: you may no longer run it, or post where it answers. Once you may again, ${resume}, ${or}.`;
   }
   const why = x.paused_reason;
   const said =
     why === "maker_gone" || why === "maker_cannot_run"
       ? pausedSays(why)
-      : `${pausedSays(agent ? "no_agent" : why)} Its maker left, or may no longer run it or post where it answers.`;
+      : `${pausedSays(agent ? "no_agent" : why, failing)} Its maker left, or may no longer run it or post where it answers.`;
   if (x.can_take_over)
     return `${said} An admin can take it over${agent ? " and choose its agent" : ""}.`;
   return x.created_by
-    ? `${said} It answers them alone, so only they can resume it, once they may again. Or delete it and make another.`
+    ? `${said} It answers them alone, so only they can ${resume}, once they may again. Or delete it and make another.`
     : `${said} It answered them alone: delete it and make another.`;
 }
 
@@ -221,10 +231,13 @@ export function scheduleFinding(
     : `Next fires ${a}.`;
 }
 
+/** What paused a watcher that kept failing. */
+const WATCHER_FAILING = "5 failed runs in a row, or a day of failing to read";
+
 /** The same for a watcher. */
 export function watcherFinding(w: Watcher, mine: boolean | null = true): string | null {
   const y = yes(mine);
-  const before = lostSays(w, mine) ?? noAgentSays(w, mine);
+  const before = lostSays(w, mine, WATCHER_FAILING) ?? noAgentSays(w, mine);
   if (before) return before;
   if (w.status === "proposed") return `Waiting for ${y.whose}: an agent proposed it.`;
   if (w.status === "waiting_secret") {
@@ -235,8 +248,7 @@ export function watcherFinding(w: Watcher, mine: boolean | null = true): string 
   }
   if (w.waiting_change)
     return `An agent asked ${w.waiting_change.says}. It runs as it is until ${y.until}.`;
-  if (w.status === "paused")
-    return pausedSays(w.paused_reason, "5 failed runs in a row, or a day of failing to read");
+  if (w.status === "paused") return pausedSays(w.paused_reason, WATCHER_FAILING);
   return null;
 }
 

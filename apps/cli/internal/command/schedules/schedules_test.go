@@ -757,7 +757,7 @@ func TestGetSaysWhatIsLeftWhenItsMakerCannotResumeIt(t *testing.T) {
 		not  []string
 	}{
 		"stuck":  {`"paused","maker_cannot_resume":true,"can_take_over":true`, []string{lost, how, chooses}, []string{alone, nobody}},
-		"theirs": {`"paused","maker_cannot_resume":true,"created_by":"` + agentID + `"`, []string{lost, alone}, []string{how, nobody, chooses}},
+		"theirs": {`"paused","maker_cannot_resume":true,"created_by":"` + agentID + `"`, []string{lost, alone, "its maker chooses one: "}, []string{how, nobody}},
 		"gone":   {`"paused","maker_cannot_resume":true`, []string{lost, nobody}, []string{how, alone, chooses}},
 		"not":    {`"paused","paused_reason":"by_person"`, []string{chooses}, []string{lost, how, alone, nobody}},
 	} {

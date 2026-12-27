@@ -262,7 +262,8 @@ export function RightsNote({
     says =
       "Who you are could not be read, so what only its maker may do is not offered. Reload the page to try again.";
   } else if (rights.mine === false) {
-    says = `Made by someone else: you may ${rights.resume ? "pause, resume or " : ""}delete it. Only its maker may ${runs}, confirm, or change what it does.`;
+    const may = rights.resume ? "pause, resume or " : rights.takeOver ? "take it over or " : "";
+    says = `Made by someone else: you may ${may}delete it. Only its maker may ${runs}, confirm, or change what it does.`;
   }
   const needs = rights.takeOverNeeds;
   if (needs.length > 0)
