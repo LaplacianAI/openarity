@@ -255,6 +255,27 @@ describe("groupTrace", () => {
     ]);
   });
 
+  it("keeps what a step wrote for the person's computer with it, before its calls", () => {
+    const at = (rest: Record<string, unknown>) => e("device", { device_id: "d1", ...rest });
+    const trace = groupTrace([
+      e("step", { step: 1 }),
+      at({ do: "press 4" }),
+      at({ do: 'type "Message" "Hi"' }),
+      e("tool_call", { id: "c1", name: "look", arguments: "{}" }),
+      at({ look: "l1", call: "c1" }),
+      e("step", { step: 2 }),
+      at({ do: 'press "Close"' }),
+    ]);
+    expect(trace.items.map((i) => i.type)).toEqual(["step", "step"]);
+    expect(stepsOf(trace).map((s) => s.computer)).toEqual([
+      ["press 4", 'type "Message" "Hi"'],
+      ['press "Close"'],
+    ]);
+    // A look is its call, and nothing this page does not know.
+    expect(stepsOf(trace)[0]?.calls.map((c) => c.name)).toEqual(["look"]);
+    expect(stepsOf(trace).flatMap((s) => s.other)).toEqual([]);
+  });
+
   it("shows what the run told the person while it worked", () => {
     const trace = groupTrace([
       e("said", { tool_call_id: "c1", agent: "hub", text: "v0.4.0 is tagged" }),

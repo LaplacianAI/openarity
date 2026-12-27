@@ -161,6 +161,8 @@ func unreplayable(row db.ListReplayRunsRow, agentID uuid.UUID) string {
 		return "it has not finished"
 	case run.Transcript == nil || run.TranscriptFrom == nil:
 		return "its conversation is not kept as it began"
+	case run.DeviceID != nil:
+		return "it worked on a person's computer, and what their windows said is not kept"
 	case row.Clipped:
 		return "one of its calls was too long to keep whole, so it cannot be served back as it was"
 	case row.Compacted:

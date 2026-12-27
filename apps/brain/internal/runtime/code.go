@@ -21,6 +21,9 @@ var errNoCodeSandbox = errors.New("this agent is in code mode, and this worker c
 // a run that finds tools by search, a script still finds them with it too,
 // as tools.search.
 var codeDirect = []string{
+	// Their computer answers a call it reads on the run's stream, and a
+	// script's own calls are not there.
+	LookToolName,
 	DelegateToolName, ReplyToolName, ShowToolName, AskToolName, SendFileToolName,
 	HistoryToolName, AttachmentsToolName, ReadAttachmentToolName,
 	PlanToolName, BrowserScreenshotToolName, GraphToolName, RememberToolName,

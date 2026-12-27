@@ -29,7 +29,8 @@ func TestTheDevicesMigrationGoesBackWithTheAppInUse(t *testing.T) {
 	}
 	a := newApp(t, s, "in-use")
 	id, _ := a.link(t, a.person, "Mac")
-	a.asks(t, a.person, &id, "hello")
+	a.says(t, a.person, &id, "hello")
+	rawRun(t, s, runFixture{a.team, a.chat(t, a.person).ID, insertAgent(t, s, a.team, "triage")}, "session:x")
 	c := newBotConversation(t, s, "stays", nil, a.team)
 	kept := c.says(t, s, "s-1", "on Slack")
 

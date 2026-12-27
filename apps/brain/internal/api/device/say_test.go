@@ -115,6 +115,36 @@ func TestTheAppMayNameTheBotItself(t *testing.T) {
 	}
 }
 
+// Whether agents may work a computer is its person's to say, with each thing
+// they say on it: only then is the run they start given it, with the window in
+// front where one was sent.
+func TestAnAgentMayWorkAComputerOnlyWhereItsPersonLetsIt(t *testing.T) {
+	t.Parallel()
+
+	full := strings.Repeat("a", 64<<10)
+	for name, c := range map[string]struct {
+		field string
+		want  *gateway.Computer
+	}{
+		"nothing said of it":      {``, nil},
+		"not allowed":             {`,"computer":null`, nil},
+		"allowed":                 {`,"computer":{}`, &gateway.Computer{}},
+		"allowed, and shown":      {`,"computer":{"screen":"App: Mail."}`, &gateway.Computer{Screen: "App: Mail."}},
+		"as much as there may be": {`,"computer":{"screen":"` + full + `"}`, &gateway.Computer{Screen: full}},
+	} {
+		f := chatting()
+		if got := f.call(t, "POST", "/device/say", `{"key":"k","text":"answer Dana"`+c.field+`}`); got.status != 200 || len(f.said) != 1 {
+			t.Fatalf("%s: %d %.80s, %d delivered", name, got.status, got.body, len(f.said))
+		}
+		switch got := f.said[0].m.Computer; {
+		case (got == nil) != (c.want == nil):
+			t.Errorf("%s: delivered with the computer %+v, want %+v", name, got, c.want)
+		case got != nil && *got != *c.want:
+			t.Errorf("%s: %d bytes of its window, want %d", name, len(got.Screen), len(c.want.Screen))
+		}
+	}
+}
+
 // "To staging or to production?" is answered with no name. It goes to whoever
 // asked, and the same words sent again go to whoever had them, whomever the
 // person talks with by now: anyone else would hear them as something new. Words
@@ -169,6 +199,8 @@ func TestWhatCannotBeSaidReachesNobody(t *testing.T) {
 		"another's name":     {`{"key":"k","text":"hello","user_id":"x"}`, 400, ""},
 		"not JSON":           {`hello`, 400, ""},
 		"a bot not here":     {`{"key":"k","text":"hello","bot_id":"` + uuid.NewString() + `"}`, 422, "nobody"},
+		"too much window":    {`{"key":"k","text":"hello","computer":{"screen":"` + strings.Repeat("a", 64<<10+1) + `"}}`, 400, "64 KiB"},
+		"a NUL in a window":  {`{"key":"k","text":"hello","computer":{"screen":"a\u0000b"}}`, 400, "NUL"},
 	} {
 		f := chatting()
 		got := f.call(t, "POST", "/device/say", c.body)

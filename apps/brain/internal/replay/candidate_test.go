@@ -147,6 +147,25 @@ func TestACompactedConversationIsNotTried(t *testing.T) {
 	}
 }
 
+// What the windows of a person's computer said went with the run that worked it.
+// Tried again it would be an agent that sees nothing.
+func TestARunOnAPersonsComputerIsNotTried(t *testing.T) {
+	w := newWorld(t)
+	bad := w.past(t, w.session(t), "2 hours", "not_done")
+	w.exec(t, `WITH app AS (INSERT INTO channels (team_id, provider, name) VALUES ($1, 'device', 'App') RETURNING id)
+		INSERT INTO devices (team_id, channel_id, user_id, name, platform, key_hash, linked_at, last_seen_at)
+		SELECT $1, app.id, $2, 'Mac', 'macos', sha256('key'), now(), now() FROM app`, w.team, w.user)
+	w.exec(t, `UPDATE runs SET device_id = (SELECT id FROM devices) WHERE id = $1`, bad)
+	p := w.proposal(t, bad)
+	if err := w.replays.Choose(t.Context(), p, w.team); err != nil {
+		t.Fatal(err)
+	}
+	got := w.tried(t, p)
+	if len(got) != 1 || got[0].status != "skipped" || got[0].skipWhy == nil || *got[0].skipWhy != "it worked on a person's computer, and what their windows said is not kept" {
+		t.Errorf("tried %+v", got)
+	}
+}
+
 // Every column an agent is made with but its team and kind reaches the tried
 // agent: a new one that GetAgent does not copy fails here.
 func TestEveryTriedColumnIsCopied(t *testing.T) {

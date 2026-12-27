@@ -482,6 +482,18 @@ type ImproverPass struct {
 	RunsSeen     *int32
 }
 
+type Look struct {
+	ID      uuid.UUID
+	RunID   uuid.UUID
+	Look    string
+	State   string
+	At      time.Time
+	Done    []string
+	Problem string
+	Screen  *string
+	Read    bool
+}
+
 type McpOauthClient struct {
 	ServerID        uuid.UUID
 	TeamID          uuid.UUID
@@ -818,6 +830,7 @@ type Run struct {
 	BotID             *uuid.UUID
 	ChainID           *uuid.UUID
 	ChainHop          *int32
+	DeviceID          *uuid.UUID
 }
 
 type RunDigest struct {
