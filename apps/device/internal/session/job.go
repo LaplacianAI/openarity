@@ -275,10 +275,9 @@ func (j *job) carries(w *words) {
 // something from before that.
 func (j *job) learns() { j.also(j.s.missed(j.run)) }
 
-// also is one more thing that its agent is to be told first, if there is any and it is
-// not among them.
+// also is one more thing that its agent is to be told first, if there is any.
 func (j *job) also(why string) bool {
-	if why == "" || strings.Contains(j.failed, why) {
+	if why == "" {
 		return false
 	}
 	j.fails(strings.TrimSpace(j.failed + " " + why))

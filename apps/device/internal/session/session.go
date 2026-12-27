@@ -136,7 +136,7 @@ type words struct {
 	done   []string
 	failed string
 
-	number int      // of the time they were said in; of ours, that of what its run went by
+	number int      // of the time they were said in
 	lost   bool     // it reached nobody
 	runs   []string // that it reached
 }
@@ -187,9 +187,7 @@ func (s *Session) lifts(w *words, j *job) bool {
 	if j != nil && j.ended {
 		return false
 	}
-	if w.number = s.order.now; w.ours {
-		w.number = s.order.by[j.run]
-	}
+	w.number = s.order.now
 	s.aloft[w.key] = w
 	return true
 }

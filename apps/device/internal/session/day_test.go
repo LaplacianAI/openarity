@@ -319,7 +319,7 @@ func (d *day) check(untold []string) (wrong []string) {
 		answered time.Time
 	}
 	steps, reads, decided := map[string]step{}, map[string]int64{}, map[string][]time.Time{}
-	started, asked, over := map[string]time.Time{}, map[string]time.Time{}, map[string]time.Time{}
+	started, over := map[string]time.Time{}, map[string]time.Time{}
 	var looks []look
 	for _, e := range d.b.chat {
 		switch is := e.Event.(type) {
@@ -337,9 +337,6 @@ func (d *day) check(untold []string) (wrong []string) {
 			a, ok := agents.AskedIn(agents.Event{Envelope: e})
 			if !ok {
 				continue
-			}
-			if asked[e.RunID].IsZero() {
-				asked[e.RunID] = e.At
 			}
 			if button, ok := strings.CutPrefix(a.Do, `press "`); ok {
 				steps[strings.TrimSuffix(button, `"`)] = step{e.RunID, e.Seq, e.At}
@@ -435,15 +432,6 @@ func (d *day) check(untold []string) (wrong []string) {
 				continue
 			}
 			mine := slices.ContainsFunc(w.to, func(t agents.Taken) bool { return t.RunID == x.run && t.Steered })
-			// Whoever did nothing here yet by then is not known here. A step is heard a moment
-			// after it was written.
-			known := asked[x.run].Add(100*time.Millisecond).Before(w.known) && !asked[x.run].IsZero()
-			for _, at := range d.stops { // from there on it is begun anew
-				known = known && (!at.After(started[x.run]) || !at.Before(w.known))
-			}
-			for _, began := range d.b.heards { // what they said after that stands for itself
-				known = known && !(began.at.After(w.at) && slices.ContainsFunc(began.to, func(t agents.Taken) bool { return t.RunID == x.run && !t.Steered }))
-			}
 			switch {
 			case w.known.IsZero() || p.at.Before(w.known):
 				bad(p, "%q was on its way", w.words.Text)
@@ -451,9 +439,7 @@ func (d *day) check(untold []string) (wrong []string) {
 			case mine && (reads[x.run+" "+w.id] == 0 || reads[x.run+" "+w.id] > x.seq):
 				bad(p, "%s had not read %q as it wrote that", x.run, w.words.Text)
 			case !w.failed, slices.ContainsFunc(d.stops, func(at time.Time) bool { return !at.Before(w.at) && !at.After(w.known) }): // or they gave it up
-			case known && !slices.ContainsFunc(looks, func(l look) bool {
-				return l.run == x.run && !l.answered.Before(w.known) && !l.answered.After(x.at)
-			}), !goes(x.run, w.known, p.at, heardIn, true):
+			case !goes(x.run, w.known, p.at, heardIn, true):
 				bad(p, "%s was not told that %q got lost", x.run, w.words.Text)
 			}
 		}
@@ -482,8 +468,11 @@ func (d *day) check(untold []string) (wrong []string) {
 			wrong = append(wrong, fmt.Sprintf("%s was held at %.3f, and goes by something new", h.button, h.at.Sub(d.began).Seconds()))
 		}
 	}
-	for _, l := range d.silent { // unless they stopped it, by then or while it waited
-		if stop := stopBy(l.givenUp); stop.IsZero() || goes(l.run, stop, l.at.Add(-heardIn), -heardIn, false) {
+	for _, l := range d.silent { // unless they stopped it, by then or while it waited, or words on their way to it
+		stop := stopBy(l.givenUp)
+		if stop.IsZero() || goes(l.run, stop, l.at.Add(-heardIn), -heardIn, false) && !slices.ContainsFunc(d.b.heards, func(w *heard) bool {
+			return w.at.Before(stop) && w.known.After(stop) && slices.ContainsFunc(w.to, func(t agents.Taken) bool { return t.RunID == l.run })
+		}) {
 			wrong = append(wrong, fmt.Sprintf("%s looked at %.3f, and got no answer", l.run, l.at.Sub(d.began).Seconds()))
 		}
 	}
