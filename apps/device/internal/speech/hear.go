@@ -299,13 +299,9 @@ func (t *talk) listens(after <-chan struct{}) {
 }
 
 // late is when a pass has to be stuck: long after the slowest of late were done. With care
-// it takes some times as long.
+// one takes two or three times as long.
 func (h *Hearing) late(p pass) time.Duration {
-	most := between(800*time.Millisecond, 3*h.passes.most(400*time.Millisecond), 4*time.Second) + lasts(len(p.sound))/5
-	if p.again {
-		return 2 * most
-	}
-	return most
+	return between(time.Second, 4*h.passes.most(400*time.Millisecond), 5*time.Second) + lasts(len(p.sound))/5
 }
 
 // heard is what a pass found.

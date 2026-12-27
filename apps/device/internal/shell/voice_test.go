@@ -23,6 +23,8 @@ type mic struct {
 	asks   chan struct{} // until it is closed they are asked whether this app may
 	away   atomic.Bool   // the ear is on its way
 	doubts atomic.Bool   // it is sure of nothing
+	fails  atomic.Bool   // it hears nothing any more
+	told   atomic.Value  // the names that it was told last
 	shown  atomic.Int32  // how often they were shown where to allow it
 	ons    atomic.Int32  // how often it was on
 
@@ -33,7 +35,11 @@ type mic struct {
 
 func (m *mic) There() bool { return !m.away.Load() }
 
-func (m *mic) Words(_ context.Context, sound []byte, _ speech.How) (words string, unsure bool, err error) {
+func (m *mic) Words(_ context.Context, sound []byte, how speech.How) (words string, unsure bool, err error) {
+	if m.fails.Load() {
+		return "", false, errors.New("no such ear")
+	}
+	m.told.Store(how.Names)
 	return m.Hears(sound), m.doubts.Load(), nil
 }
 
@@ -280,6 +286,92 @@ func TestAYesThatItMayHaveMisheard(t *testing.T) {
 	}
 	m.says("what is new |2000")
 	s.until(t, "what is no answer goes out all the same", func() bool { return len(s.said) == 1 })
+}
+
+// The first words were not taken. Then all of it goes out, and nothing has gone wrong. Where
+// that is not taken either, all of it is kept.
+//
+//nolint:paralleltest // the key store is the process's
+func TestFirstWordsThatGotLost(t *testing.T) {
+	s, m := newTeam(t, func(*run) {}), &mic{}
+	a := hears(t, s, m)
+	s.change(func() { s.refuses = "reply to Priya…" })
+	m.says("reply to Priya |300")
+	a.until("the first words are on show", says("reply to Priya…"))
+	time.Sleep(100 * time.Millisecond)
+	m.says("that Friday works |2000")
+	s.until(t, "all of it is there", func() bool { return len(s.said) == 1 })
+	time.Sleep(100 * time.Millisecond)
+	equal(t, "they hear", s.heard(), []string{"reply to Priya that Friday works"})
+	if now := a.until("they are done", func(now Shows) bool { return !talks(now) }); now.Kept != "" {
+		t.Errorf("it says that %q reached nobody", now.Kept)
+	}
+
+	s.change(func() { s.refuses = "open the mail…" })
+	m.says("open the mail |300")
+	a.until("the first words are on show", says("open the mail…"))
+	time.Sleep(100 * time.Millisecond)
+	s.change(func() { s.refuses = "open the mail from Dana" })
+	m.says("from Dana |2000")
+	a.until("all of it is kept", func(now Shows) bool { return now.Kept == "open the mail from Dana" })
+
+	s.change(func() { s.refuses = "open the page…" })
+	m.says("open the page |2000")
+	a.until("with nothing more to say the first words are kept", func(now Shows) bool { return now.Kept == "open the page…" })
+}
+
+// The ear fails in the middle. Half of what they said is told to nobody.
+//
+//nolint:paralleltest // the key store is the process's
+func TestAnEarThatIsLost(t *testing.T) {
+	s, m := newTeam(t, func(*run) {}), &mic{}
+	a := hears(t, s, m)
+	m.says("tell Priya that")
+	a.until("some of it is there", func(now Shows) bool { return now.Voice.Words != "" })
+	m.fails.Store(true)
+	m.says("Friday works |2000")
+	now := a.until("they are told", says("Say it again."))
+	if e := now.Talk[len(now.Talk)-1]; e.Title != "Not all of that was heard" || !strings.HasPrefix(e.Text, "It heard “") {
+		t.Errorf("they are told %+v", e)
+	}
+	time.Sleep(50 * time.Millisecond)
+	equal(t, "they hear", s.heard(), nil)
+	if talks(now) || !now.Voice.On {
+		t.Errorf("it is %+v", now.Voice)
+	}
+}
+
+// It is told whom they can turn to and what stands in the window. With a question open it is
+// told no button: that one's name is a yes.
+//
+//nolint:paralleltest // the key store is the process's
+func TestWhatAnEarIsTold(t *testing.T) {
+	s, m := newTeam(t, func(*run) {}), &mic{}
+	a := hears(t, s, m)
+	told := func(what string, is func(names []string) bool) {
+		t.Helper()
+		m.told.Store([]string(nil))
+		var names []string
+		for range 20 { // they are looked up while they talk
+			m.says("one two three")
+			if names, _ = m.told.Load().([]string); len(names) > 0 {
+				break
+			}
+		}
+		m.says("|2000")
+		if !is(names) {
+			t.Errorf("%s: it is told %q", what, names)
+		}
+	}
+	told("before they let agents use Mail", func(names []string) bool { return slices.Equal(names, []string{"Max"}) })
+	a.does(Does{Do: DoApp, Text: "Mail", Yes: true})
+	a.until("they do", func(now Shows) bool { return len(now.Apps) == 1 && now.Apps[0].May })
+	told("then", func(names []string) bool { return slices.Equal(names, []string{"Max", "Priya Nair, Friday, 10:12"}) })
+	go func() {
+		_, _ = (person{a.Shell, t.Context()}).Ask(t.Context(), act.Question{Text: "Send “Friday”?", Yes: "Reply"}, nil)
+	}()
+	a.asked("Send “Friday”?")
+	told("with a question open", func(names []string) bool { return slices.Equal(names, []string{"Max"}) })
 }
 
 // Nobody is asked anything in the middle of what they say: they would answer it without

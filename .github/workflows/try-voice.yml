@@ -20,7 +20,7 @@ jobs:
           cache-dependency-path: apps/device/go.sum
       - name: A microphone that hears what this Mac says
         run: |
-          brew install --quiet switchaudio-osx cmake 2>&1 | tail -2 || true
+          export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1; command -v cmake; time brew install --quiet switchaudio-osx 2>&1 | tail -2 || true
           brew install --quiet --cask blackhole-2ch 2>&1 | tail -3 || true
           sudo killall coreaudiod || true; sleep 4
           SwitchAudioSource -a; SwitchAudioSource -t input -s "BlackHole 2ch"; SwitchAudioSource -t output -s "BlackHole 2ch"
@@ -35,9 +35,30 @@ jobs:
           git clone -q --depth 1 --branch v1.9.6 https://github.com/ggml-org/whisper.cpp /tmp/w
           cmake -S /tmp/w -B /tmp/w/build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DWHISPER_BUILD_TESTS=OFF $([ "$(uname -m)" = x86_64 ] && echo -DGGML_METAL=OFF) >/dev/null
           cmake --build /tmp/w/build --target whisper-server -j 4 2>&1 | tail -2
+      - name: The ear alone
+        if: always()
+        run: |
+          cd /tmp; n=$([ "$(uname -m)" = x86_64 ] && echo base || echo small); curl -fsSL -o m.bin "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-$n-q8_0.bin"; ls -la m.bin
+          say -v Samantha -o a.wav --data-format=LEI16@16000 "reply to Priya that Friday works"
+          for gpu in "" "--no-gpu"; do
+            echo "== with '$gpu'"; /tmp/w/build/bin/whisper-server -m m.bin --port 8099 $gpu > ear$gpu.log 2>&1 & p=$!; t=$SECONDS
+            for i in $(seq 1 600); do curl -sf -m 1 http://127.0.0.1:8099/health >/dev/null && break; sleep 0.2; done; echo "ready after $((SECONDS-t)) s"
+            for c in 300 300 1000; do curl -s -m 60 -w ' %{time_total} s\n' http://127.0.0.1:8099/inference -F file=@a.wav -F language=en -F temperature=0 -F temperature_inc=0 -F response_format=json -F audio_ctx=$c | tr -d '\n'; echo " over $c"; done
+            kill $p; wait $p 2>/dev/null; grep -iE "error|fail|metal: *(picking|GPU name|found)|using" ear$gpu.log | head -8
+          done
       - name: The core hears what is said
         if: always()
         run: |
           mkdir -p /tmp/app/engine && cd apps/device && go build -o /tmp/app/openarity ./mac/cmd/openarity 2>/dev/null; go build -o /tmp/zzteam ./mac/cmd/zzteam; cp /tmp/w/build/bin/whisper-server /tmp/app/engine/
           export OTHER="$(SwitchAudioSource -a -t input | grep -v BlackHole | head -1)"; echo "another microphone: $OTHER"
           python3 ../../try/voice.py /tmp/app/openarity /tmp/zzteam
+      - name: The app, as on a person's Mac
+        if: always()
+        run: |
+          ARCH=$(uname -m) EAR=/tmp/w/build/bin/whisper-server apps/device/mac/scripts/build.sh 0.1.0 2>&1 | grep -v '^\[' | tail -5
+          python3 try/app.py apps/device/mac/build/Openarity.app /tmp/zzteam
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: voice-${{ matrix.on }}
+          path: /tmp/voice/*

@@ -32,7 +32,8 @@ public final class Keys {
 	private func follow() {
 		withObservationTracking {
 			watch(model.core.shows.busy)
-			listen(model.core.shows.voice != nil && model.core.shows.linked != nil)
+			let now = model.core.shows // macOS tells of keys in other apps only once it lets this one use them
+			listen(now.voice != nil && now.linked != nil && now.allowed)
 		} onChange: { [weak self] in
 			Task { @MainActor in self?.follow() }
 		}

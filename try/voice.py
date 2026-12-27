@@ -25,7 +25,7 @@ def until(what, is_, most=60):
     check(f'{what}: never. It shows {json.dumps(now)[:700]}', False); return False
 voice = lambda: now.get('voice') or {}
 until('it is linked', lambda: now['linked']['person'] == 'Dana')
-until('its ear is there', lambda: 'voice' in now and not voice().get('comes'), 600); time.sleep(6)
+until('its ear is there', lambda: 'voice' in now and not voice().get('comes'), 600); time.sleep(50)
 does(do='hear', yes=True)
 if not until('it hears them', lambda: voice()['on'], 30): print(json.dumps(now, indent=1)); sys.exit(1)
 time.sleep(1.5); print('capture:', sp.run("ioreg -l -w0 | grep -c 'IOAudioEngineState' ; pmset -g assertions | grep -i audio | head -3", shell=True, capture_output=True, text=True).stdout.strip())
@@ -36,6 +36,7 @@ def says(line, voice_='Samantha'):
     while time.time() - ended < 15 and len(said) == n: time.sleep(.01)
     time.sleep(1.5); got = [x[1] for x in said[n:]]; first = words[m][0] - began if len(words) > m else -1
     whole = ' '.join(plain(g) for g in got)
+    if not got: print('    it shows', json.dumps({k: now.get(k) for k in ('voice', 'talk')})[:600], flush=True)
     print(f'  “{line}” -> {got}; first words after {first:.2f} s; there {said[n][0]-ended if len(said) > n else -1:.2f} s after its end', flush=True); return whole
 ok = 0
 for l in ('what is on my screen', 'reply to Priya that Friday works', 'open the second one and read it to me', 'show me my calendar'): ok += says(l) == plain(l)

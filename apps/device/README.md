@@ -7,7 +7,8 @@ agents answer, and the app presses and types for them where they ask it to.
 the first with a folder of its own, `mac/`; other systems follow in theirs. On a
 phone it will be a chat only.
 
-On a Mac with an Apple chip, macOS 14 or later and the Command Line Tools:
+On a Mac with an Apple chip, macOS 14 or later, the Command Line Tools and cmake
+(`brew install cmake`):
 
 ```sh
 make app && open mac/build/Openarity.app
@@ -15,17 +16,27 @@ make app && open mac/build/Openarity.app
 
 It lives in a bubble on top of your apps and in the menu bar. The first time it
 asks for three things: your team's address, that macOS lets it use other apps
-(Accessibility), and what you want. ⌥ space opens a line to type that in, from any
-app. Esc twice stops everything while an agent works. macOS asks for its leave again
-after each build, as nobody has signed it yet. What went wrong is written to
-`~/Library/Logs/Openarity/openarity.log`.
+(Accessibility), and that it may hear you. Then you talk to it as in a call: a tap on
+the right ⌥ key mutes it, and has it hear you again. ⌥ space opens a line to type in
+instead, from any app. Esc twice stops everything while an agent works. macOS asks for
+its leave again after each build, as nobody has signed it yet. What went wrong is
+written to `~/Library/Logs/Openarity/openarity.log`.
 
-Once it is linked, a small model comes in the background: 812 MB from Hugging Face,
-once, into `~/Library/Application Support/Openarity/models`. It runs on your Mac and
-decides two small things, so that you are asked less: whether your window goes along
-with what you say, and whether a button nobody knows does harm. It takes about 1 GB of
-memory, and does not come where less than 2 GB of the disk would stay free. Everything
-works without it. To be rid of it, quit Openarity and remove that folder; it comes
+What you say becomes words on your Mac, while you still say it, and in English for now.
+At a short pause an agent begins on what it has, where that names what to open or whom to
+answer, and gets the rest once you are done. Nothing is asked, sent or deleted while you
+talk. Muted means that the microphone is off. No sound is kept, and none leaves your Mac.
+
+Once it is linked, two small models come in the background, once, from Hugging Face into
+`~/Library/Application Support/Openarity/models`, and run on your Mac:
+
+- **One that hears you,** 264 MB (Whisper small). Without it you type.
+- **One that decides two small things,** 812 MB, so that you are asked less: whether your
+  window goes along with what you say, and whether a button nobody knows does harm.
+  Without it you are asked a little more often.
+
+Together they take about 1.5 GB of memory, and neither comes where less than 2 GB of the
+disk would stay free. To be rid of them, quit Openarity and remove that folder; they come
 again with the next start.
 
 The same without a window, in a terminal:
