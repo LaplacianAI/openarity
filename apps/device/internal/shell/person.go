@@ -15,8 +15,23 @@ import (
 	"github.com/LaplacianAI/openarity/sdk/stream"
 )
 
-// person is who the agents work for, reached through what is on show (session.Person).
-type person struct{ *Shell }
+// person is who the agents of a team work for, reached through what is on show
+// (session.Person) for as long as this computer is linked to it.
+type person struct {
+	*Shell
+	link context.Context //nolint:containedctx // it is what ends
+}
+
+// change changes nothing any more once that is over, however late something of it comes.
+func (p person) change(f func()) {
+	p.Shell.change(func() {
+		if p.link.Err() == nil {
+			f()
+		}
+	})
+}
+
+func (p person) note(e Entry) { p.change(func() { p.notes(e) }) }
 
 var _ session.Person = person{}
 
@@ -83,6 +98,33 @@ func (s *Shell) answers(said string, d Does) bool {
 	case understand.Stop, understand.Mute, understand.Down, understand.Up, understand.Back:
 	}
 	return false
+}
+
+// tooSoon is whether they said yes or no to a question before they can have read it. That
+// answers nothing, and it is for nobody else: they are asked once more, and told why.
+func (s *Shell) tooSoon(said string, d Does) bool {
+	s.mu.Lock()
+	o, at := s.open, s.open.at(d.Ask)
+	soon := at >= 0 && o.meant(d) < 0
+	if soon {
+		a, quick := understand.To(o.shown[at].q, said)
+		soon = quick == understand.None && a.Said == ""
+	}
+	s.mu.Unlock()
+	if !soon {
+		return false
+	}
+	s.change(func() {
+		if s.open != o || s.now.Ask == nil {
+			return // answered a moment ago
+		}
+		s.ids++
+		again := *s.now.Ask
+		again.ID, again.Small = s.ids, strings.TrimSpace("That came before you can have read this. Say it once more. "+again.Small)
+		s.now.Ask = &again
+		o.shown = append(o.shown, shown{again.ID, o.shown[len(o.shown)-1].q})
+	})
+	return true
 }
 
 // turns has them asked one thing at a time. What it gives ends the turn.
@@ -247,13 +289,17 @@ func (s *Shell) goesOn(e agents.Event) {
 	case stream.RunFinished:
 		s.runs[e.RunID] = going{}
 	case stream.RunWaiting:
-		if s.runs[e.RunID].on {
-			delete(s.runs, e.RunID) // until something more comes of it
+		if r := s.runs[e.RunID]; r.on {
+			r.waits = e.Seq // until something more comes of it
+			s.runs[e.RunID] = r
 		}
 	default:
-		if _, known := s.runs[e.RunID]; !known {
-			s.runs[e.RunID] = going{on: true, part: e.Whole != e.RunID}
+		r, known := s.runs[e.RunID]
+		if !known {
+			r = going{on: true, part: e.Whole != e.RunID}
 		}
+		r.waits = 0
+		s.runs[e.RunID] = r
 	}
 	s.now.Busy = s.busy()
 }
@@ -287,8 +333,8 @@ func (s *Shell) hears(e agents.Event) {
 		for _, to := range agents.ReachOf(is).To {
 			if to.Unanswered != "" {
 				s.notes(Entry{Who: Clean(to.Agent), Title: Clean(to.Agent) + " does not answer", Text: Clean(to.Unanswered)})
-			} else if _, known := s.runs[to.RunID]; to.RunID != "" && !known {
-				s.runs[to.RunID] = going{on: true}
+			} else if r, known := s.runs[to.RunID]; to.RunID != "" && (!known || r.waits > 0 && e.Seq >= r.waits) {
+				s.runs[to.RunID] = going{on: true, part: r.part}
 			}
 		}
 		s.now.Busy = s.busy()

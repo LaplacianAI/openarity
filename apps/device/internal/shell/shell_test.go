@@ -25,6 +25,7 @@ import (
 	"github.com/LaplacianAI/openarity/apps/device/internal/agents"
 	"github.com/LaplacianAI/openarity/apps/device/internal/keys"
 	"github.com/LaplacianAI/openarity/apps/device/internal/screen"
+	"github.com/LaplacianAI/openarity/apps/device/internal/session"
 	"github.com/LaplacianAI/openarity/sdk/stream"
 )
 
@@ -129,7 +130,7 @@ func TestAPressIsForWhatTheySaw(t *testing.T) {
 	ask := func() (answered chan act.Answer, changes chan act.Question) {
 		answered, changes = make(chan act.Answer, 1), make(chan act.Question)
 		go func() {
-			if got, err := (person{a.Shell}).Ask(t.Context(), act.Question{Text: "Send “Friday”?", Yes: "Send", Holds: "Friday"}, changes); err == nil {
+			if got, err := (person{a.Shell, t.Context()}).Ask(t.Context(), act.Question{Text: "Send “Friday”?", Yes: "Send", Holds: "Friday"}, changes); err == nil {
 				answered <- got
 			}
 		}()
@@ -177,7 +178,7 @@ func TestARingFollowsItsButton(t *testing.T) {
 		return act.Question{Text: "Send “Friday”?", Yes: "Send", Item: screen.Item{Kind: screen.Button, X: x, Y: 10, W: w, H: w}}
 	}
 	changes := make(chan act.Question)
-	go func() { _, _ = (person{a.Shell}).Ask(t.Context(), at(100, 20), changes) }()
+	go func() { _, _ = (person{a.Shell, t.Context()}).Ask(t.Context(), at(100, 20), changes) }()
 	first := a.asked("“Friday”")
 	if first.Ring == nil || *first.Ring != (Box{100, 10, 20, 20}) {
 		t.Errorf("the ring is %+v", first.Ring)
@@ -200,7 +201,7 @@ func TestAnAnswerCanBeTyped(t *testing.T) {
 		a := starts(t, s, nil)
 		answered := make(chan act.Answer, 1)
 		go func() {
-			if got, err := (person{a.Shell}).Ask(t.Context(), act.Question{Text: "Send “Friday”?", Yes: "Send"}, nil); err == nil {
+			if got, err := (person{a.Shell, t.Context()}).Ask(t.Context(), act.Question{Text: "Send “Friday”?", Yes: "Send"}, nil); err == nil {
 				answered <- got
 			}
 		}()
@@ -279,7 +280,7 @@ func TestTwoWantTheSameApp(t *testing.T) {
 	}
 	for _, who := range []string{"Max", "Kim"} {
 		go func() {
-			may, err := (person{a.Shell}).MayUse(t.Context(), who, act.App{PID: 1, Name: "Mail"})
+			may, err := (person{a.Shell, t.Context()}).MayUse(t.Context(), who, act.App{PID: 1, Name: "Mail"})
 			got <- may && err == nil
 		}()
 	}
@@ -304,12 +305,12 @@ func TestAnAppTheyLetNeedsNoTurn(t *testing.T) {
 	a.does(Does{Do: DoApp, Text: "Mail", Yes: true})
 	a.until("it is allowed", func(now Shows) bool { return len(now.Apps) == 1 })
 	go func() {
-		_, _ = (person{a.Shell}).Ask(t.Context(), act.Question{Text: "Send “Friday”?", Yes: "Send"}, nil)
+		_, _ = (person{a.Shell, t.Context()}).Ask(t.Context(), act.Question{Text: "Send “Friday”?", Yes: "Send"}, nil)
 	}()
 	a.asked("“Friday”")
 	ctx, late := context.WithTimeout(t.Context(), 2*time.Second)
 	defer late()
-	if may, err := (person{a.Shell}).MayUse(ctx, "Kim", act.App{PID: 1, Name: "Mail"}); !may || err != nil {
+	if may, err := (person{a.Shell, t.Context()}).MayUse(ctx, "Kim", act.App{PID: 1, Name: "Mail"}); !may || err != nil {
 		t.Errorf("may use it: %v (%v)", may, err)
 	}
 }
@@ -323,7 +324,7 @@ func TestAnotherWishIsNoAnswerAboutAnApp(t *testing.T) {
 	a := starts(t, s, nil)
 	got := make(chan bool, 1)
 	go func() {
-		may, _ := (person{a.Shell}).MayUse(t.Context(), "Max", act.App{PID: 1, Name: "Mail"})
+		may, _ := (person{a.Shell, t.Context()}).MayUse(t.Context(), "Max", act.App{PID: 1, Name: "Mail"})
 		got <- may
 	}()
 	a.does(Does{Do: DoSay, Text: "read me the first one", Ask: a.asked("Let agents use Mail?").ID, MS: 900})
@@ -584,6 +585,172 @@ func TestStopIsForAllOfIt(t *testing.T) {
 	now := a.until("it is over", func(now Shows) bool { return !now.Busy })
 	if !says("Max stopped")(now) || len(a.on.Did()) != 0 {
 		t.Errorf("it shows %q, and did %q", lines(now), a.on.Did())
+	}
+}
+
+// Who waits goes on by itself once that comes, so stop is for them as well. What does a
+// part of another's work ends with that one, which is the one that waits.
+//
+//nolint:paralleltest // the key store is the process's
+func TestStopIsForThoseWhoWait(t *testing.T) {
+	s := newTeam(t, func(*run) {})
+	a := starts(t, s, nil)
+	s.change(func() {
+		s.put("a", stream.RunStarted{Agent: "Max"})
+		s.put("a", stream.RunWaiting{Reason: "approval"})
+		s.put("b", stream.RunStarted{Agent: "Kim"})
+		s.put("b", stream.RunWaiting{Reason: "delegates"})
+		s.put("part of b", stream.RunStarted{Agent: "Lee", ParentRunID: "b"})
+		s.put("c", stream.RunStarted{Agent: "Max"})
+		s.put("c", stream.RunWaiting{Reason: "question"})
+		s.put("c", stream.RunFinished{Status: stream.StatusCancelled})
+	})
+	a.until("a part is at work, and one is over", func(now Shows) bool { return now.Busy && says("Max stopped")(now) })
+	a.does(Does{Do: DoStop})
+	s.until(t, "both are asked to end", func() bool { return len(s.stopped) > 1 })
+	time.Sleep(50 * time.Millisecond)
+	s.change(func() {
+		if slices.Sort(s.stopped); !slices.Equal(s.stopped, []string{"a", "b"}) {
+			t.Errorf("%q are asked to end, want a and b", s.stopped)
+		}
+		s.put("part of b", stream.RunFinished{Status: stream.StatusCancelled})
+	})
+	a.until("nobody is at work", func(now Shows) bool { return !now.Busy })
+}
+
+// An answer has one that waited go on, and it is at work before it says a word.
+//
+//nolint:paralleltest // the key store is the process's
+func TestWhoWaitedIsAtWorkOnceAnswered(t *testing.T) {
+	s := newTeam(t, func(r *run) {})
+	a := starts(t, s, nil)
+	who := person{a.Shell, t.Context()}
+	hears := func(seq int64, run string, e stream.Event) {
+		who.Hears(agents.Event{Envelope: stream.Envelope{Seq: seq, RunID: run, Event: e}, Whole: run, Own: run == ""})
+	}
+	reached := stream.Custom{Name: agents.Delivered, Value: []byte(`{"to":[{"agent":"Max","run_id":"a","steered":true}]}`)}
+	busy := func(what string, want bool) {
+		t.Helper()
+		a.seen.Lock()
+		defer a.seen.Unlock()
+		if a.now.Busy != want {
+			t.Errorf("%s: at work %v, want %v", what, a.now.Busy, want)
+		}
+	}
+	hears(101, "a", stream.RunStarted{Agent: "Max"})
+	busy("it began", true)
+	hears(103, "a", stream.RunWaiting{Reason: "question"})
+	busy("it waits", false)
+	hears(102, "", reached) // from before it asked
+	busy("what was said before that has reached it", false)
+	hears(103, "", reached)
+	busy("the answer has reached it", true)
+	hears(104, "a", stream.RunWaiting{Reason: "question"})
+	hears(105, "a", stream.TextMessageChunk{MessageID: "1", Delta: "Fine."})
+	busy("it goes on", true)
+}
+
+// "Forget it anyway" is for a server that cannot be told. What was asked for over the link
+// is still open there, and does nothing here any more.
+//
+//nolint:paralleltest // the key store is the process's
+func TestNothingIsDoneOnceItIsForgotten(t *testing.T) {
+	goes, told := make(chan struct{}), make(chan struct{})
+	s := newTeam(t, func(r *run) {
+		r.does(`press "Priya Nair"`)
+		<-goes
+		r.does(`press "Reply"`)
+		r.writes("1", "I pressed Reply.")
+		close(told)
+	})
+	a := starts(t, s, nil)
+	a.does(Does{Do: DoSay, Text: "Reply to Priya"})
+	a.does(Does{Do: DoAnswer, Ask: a.asked("Let agents use Mail?").ID, Yes: true, MS: 900})
+	a.until("the first step is done", says("Pressed “Priya Nair, Friday, 10:12”"))
+	s.change(func() { s.keeps = true })
+	a.does(Does{Do: DoForget})
+	a.until("it is forgotten", func(now Shows) bool { return now.Linked == nil })
+	close(goes)
+	<-told
+	time.Sleep(200 * time.Millisecond)
+	link, over := context.WithCancel(t.Context())
+	over()
+	late := person{a.Shell, link} // what was heard already, and is told only now
+	late.Hears(agents.Event{Envelope: stream.Envelope{Seq: 9, RunID: "r1", Event: stream.TextMessageChunk{MessageID: "1", Delta: "I pressed Reply."}}, Whole: "r1"})
+	late.Did(session.Step{Agent: "Max", App: "Mail", What: "Pressed “Reply”"})
+	late.NotDone("Max", "it was stopped")
+	a.seen.Lock()
+	defer a.seen.Unlock()
+	if len(a.now.Talk) != 0 || a.now.Busy || a.now.Ask != nil {
+		t.Errorf("it shows %q, busy %v, asks %+v", lines(a.now), a.now.Busy, a.now.Ask)
+	}
+	if did := a.on.Did(); len(did) != 1 {
+		t.Errorf("did %q, want the first step alone", did)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.listens != 0 {
+		t.Errorf("%d streams of it are open still", s.listens)
+	}
+}
+
+// Whoever says no as a question comes up may think that this was an answer. It is none, and
+// neither is it something for an agent: they hear that, and are asked once more.
+//
+//nolint:paralleltest // the key store is the process's
+func TestAnAnswerThatCameTooSoon(t *testing.T) {
+	for name, c := range map[string]struct {
+		says  string
+		again bool
+	}{"no": {"no", true}, "yes": {"yes", true}, "something else": {"Kim, what is the time?", false}, "stop": {"stop", false}} {
+		s := newTeam(t, func(*run) {})
+		a := starts(t, s, nil)
+		got := make(chan act.Answer, 1)
+		go func() {
+			is, _ := (person{a.Shell, t.Context()}).Ask(t.Context(), act.Question{Text: "Send “Friday”?", Yes: "Send", Holds: "Friday, 24 characters"}, nil)
+			got <- is
+		}()
+		first := a.asked("Send “Friday”?")
+		a.does(Does{Do: DoSay, Text: c.says, Ask: first.ID, MS: 399})
+		if !c.again {
+			time.Sleep(50 * time.Millisecond)
+			s.mu.Lock()
+			said := len(s.said)
+			s.mu.Unlock()
+			if now := a.asked("Send “Friday”?"); now.ID != first.ID || said != 1 && c.says != "stop" {
+				t.Errorf("%s: %d things are said to them, and they are asked %+v", name, said, now)
+			}
+			continue
+		}
+		next := a.until(name+": they are asked again", func(now Shows) bool { return now.Ask != nil && now.Ask.ID != first.ID }).Ask
+		if next.Title != first.Title || len(next.Body) != len(first.Body) || !strings.HasPrefix(next.Small, "That came before you can have read this. Say it once more.") {
+			t.Errorf("%s: they are asked %+v", name, next)
+		}
+		a.does(Does{Do: DoSay, Text: c.says, Ask: next.ID, MS: 100}) // they saw it by now
+		if is := <-got; is.Yes != (name == "yes") || is.Of.Text != "Send “Friday”?" {
+			t.Errorf("%s: it is taken as %+v", name, is)
+		}
+		s.mu.Lock()
+		if len(s.said) != 0 {
+			t.Errorf("%s: agents hear %+v", name, s.said)
+		}
+		s.mu.Unlock()
+	}
+}
+
+// What a question says of itself stands there still.
+//
+//nolint:paralleltest // the key store is the process's
+func TestWhatIsLeftOutIsSaidAgain(t *testing.T) {
+	a := starts(t, newTeam(t, func(*run) {}), nil)
+	go func() {
+		_, _ = (person{a.Shell, t.Context()}).MayUse(t.Context(), "Max", act.App{PID: 1, Name: "Mail"})
+	}()
+	first := a.asked("Let agents use Mail?")
+	a.does(Does{Do: DoSay, Text: "no", Ask: first.ID, MS: 100})
+	now := a.until("they are asked again", func(now Shows) bool { return now.Ask != nil && now.Ask.ID != first.ID })
+	if first.Small == "" || !strings.HasSuffix(now.Ask.Small, " "+first.Small) {
+		t.Errorf("it says %q, and said %q", now.Ask.Small, first.Small)
 	}
 }
 
@@ -862,7 +1029,7 @@ func TestOnlySoMuchIsKept(t *testing.T) {
 //nolint:paralleltest // the key store is the process's
 func TestWhatDidNotComeToAnythingIsSaid(t *testing.T) {
 	a := starts(t, newTeam(t, func(*run) {}), nil)
-	who := person{a.Shell}
+	who := person{a.Shell, t.Context()}
 	who.Lost("Reply to\nPriya", nil)
 	who.Lost("Book the room", errors.New("the server said no"))
 	who.NotDone("Max", "They stopped all that went on at this computer, so your steps were not done.")

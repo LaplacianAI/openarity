@@ -40,6 +40,7 @@ type team struct {
 	away    bool   // it answers nobody
 	keeps   bool   // it signs nobody out
 	hears   bool   // somebody listens, and misses nothing from here on
+	listens int    // how many streams are open
 	said    []agents.Words
 	posts   int // how often something was sent to be said
 	runs    []*run
@@ -180,8 +181,14 @@ func (s *team) stream(w http.ResponseWriter, r *http.Request, over func() bool) 
 		}
 	}
 	s.hears = s.hears || over == nil
+	s.listens++
 	runs := s.atWork(after)
 	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		s.listens--
+		s.mu.Unlock()
+	}()
 	w.Header().Set("Content-Type", "text/event-stream")
 	write := func(env stream.Envelope) {
 		kind, data, err := stream.Encode(env)
