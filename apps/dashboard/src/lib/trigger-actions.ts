@@ -33,6 +33,8 @@ export type TriggerRights = {
   unknown: boolean;
   /** Pause, resume and delete: anyone with schedule:write who may see it. */
   write: boolean;
+  /** Not resume, though, once its maker may not run it: that is refused, whoever asks. */
+  resume: boolean;
   /**
    * Confirm, run or look now, change what it does, make a secret: its maker
    * alone, as its runs are theirs. A manager reading another's has write only.
@@ -65,6 +67,7 @@ export function useTriggerRights(teamId: string, item: Item | undefined): Trigge
     mine,
     unknown: me.failed && me.id === null,
     write,
+    resume: write && item?.maker_cannot_resume !== true,
     drive: write && mine === true,
     takeOver: manages && takeOverNeeds.length === 0,
     takeOverNeeds,

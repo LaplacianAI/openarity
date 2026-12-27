@@ -386,6 +386,15 @@ func TestAScheduleInAChatRunsInTheChatsConversation(t *testing.T) {
 	c.exec(t, `UPDATE schedules SET created_by = NULL, status = 'paused', paused_reason = 'maker_gone', next_fire_at = NULL WHERE id = $1`, th.ID)
 	_, err = c.service.TakeOver(t.Context(), Who{Team: c.team, User: c.other, Manage: true, ChannelWrite: true}, Ref{ID: th.ID})
 	kindIs(t, err, Conflict, "own thread")
+
+	// One whose conversation is gone can be run by nobody, whoever its maker
+	// is, so its maker is not said to be what holds it.
+	c.exec(t, `DELETE FROM sessions WHERE schedule_id = $1`, th.ID)
+	gone := scheduleOf(&th.Schedule)
+	gone.status, gone.maker = Paused, nil
+	if h, err := c.service.holdOf(t.Context(), gone); err != nil || h != (hold{}) {
+		t.Errorf("one with no conversation says %+v, %v; want nothing", h, err)
+	}
 }
 
 // Posting at a channel's top level takes channel:write and is checked on the

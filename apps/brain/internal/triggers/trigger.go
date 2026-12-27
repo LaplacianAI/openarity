@@ -115,19 +115,11 @@ func makerStuck(ctx context.Context, q *db.Queries, t trigger) (bool, error) {
 	return !posts, err
 }
 
-// handsOn refuses to give one to someone else whose answers would still reach
-// the person who made it, in their own direct messages or their own thread.
-// One it does not refuse says whether a group reads it.
-func handsOn(ctx context.Context, q *db.Queries, t trigger) (group bool, err error) {
-	group, err = postsInGroup(ctx, q, t)
-	if err != nil {
-		return false, err
-	}
-	if t.target == TargetDirect || (t.target == TargetChat && !group) {
-		return false, refuse(Conflict, "this %s answers in its maker's direct messages or their own thread, "+
-			"so it cannot be handed on; delete it and make another", t.noun)
-	}
-	return group, nil
+// handsOn is whether one can be given to someone else, group being whether a
+// group reads its answers: not one whose answers would still reach the person
+// who made it, in their own direct messages or their own thread.
+func handsOn(t trigger, group bool) bool {
+	return t.target != TargetDirect && (t.target != TargetChat || group)
 }
 
 // takeOver refuses unless who may take a trigger over, and holds them: its
@@ -142,9 +134,13 @@ func takeOver(ctx context.Context, q *db.Queries, who Who, t trigger) error {
 		return refuse(Conflict, "only a paused %s whose maker left, or may no longer run or post where it "+
 			"answers, can be taken over", t.noun)
 	}
-	group, err := handsOn(ctx, q, t)
+	group, err := postsInGroup(ctx, q, t)
 	if err != nil {
 		return err
+	}
+	if !handsOn(t, group) {
+		return refuse(Conflict, "this %s answers in its maker's direct messages or their own thread, "+
+			"so it cannot be handed on; delete it and make another", t.noun)
 	}
 	if err := holdTaker(ctx, q, who.User); err != nil {
 		return err
@@ -183,21 +179,23 @@ type hold struct {
 }
 
 // holdOf reads what holds a paused trigger, whoever asks. One whose
-// conversation is gone can be run by nobody, so nothing is said of its maker.
+// conversation is gone can be run by nobody, whoever its maker is, so nothing
+// is said of them.
 func (s *Service) holdOf(ctx context.Context, t trigger) (h hold, err error) {
 	if t.status != Paused {
 		return hold{}, nil
 	}
 	err = s.store.InTx(ctx, func(q *db.Queries) error {
-		if h.MakerCannotResume, err = makerStuck(ctx, q, t); err != nil || !h.MakerCannotResume {
+		group, err := postsInGroup(ctx, q, t)
+		if err != nil {
 			return err
 		}
-		_, err := handsOn(ctx, q, t)
-		h.CanTakeOver = err == nil
+		stuck, err := makerStuck(ctx, q, t)
+		h = hold{MakerCannotResume: stuck, CanTakeOver: stuck && handsOn(t, group)}
 		return err
 	})
 	if KindOf(err) == Conflict {
-		err = nil
+		return hold{}, nil
 	}
 	return h, err
 }

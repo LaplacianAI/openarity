@@ -602,8 +602,9 @@ func deleteRow(ctx context.Context, q *db.Queries, row *db.Schedule, now time.Ti
 	return nil
 }
 
-// TakeOver gives a schedule whose maker left, or may no longer start runs, to
-// the admin asking. It stays paused until they resume it.
+// TakeOver gives a schedule whose maker left, or may no longer start runs or
+// post where it answers, to the admin asking. It stays paused until they
+// resume it.
 func (s *Service) TakeOver(ctx context.Context, who Who, ref Ref) (ScheduleView, error) {
 	if !who.Manage {
 		return ScheduleView{}, refuse(Forbidden, "taking over a schedule takes schedule:manage")

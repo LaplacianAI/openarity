@@ -89,14 +89,19 @@ const MakerLost = "left, or may no longer run it or post where it answers"
 
 // MakerRow says that one's maker cannot start it again, and what is left to
 // do then, when the brain says so (stuck): an admin takes it over, if it can
-// be handed on (can).
-func MakerRow(table *printer.Table, opts *cli.Options, stuck, can *bool, command func(verb string) string) {
+// be handed on (can). If not, it is its maker's alone, for as long as there is
+// one (maker) who may be let run it again.
+func MakerRow(table *printer.Table, opts *cli.Options, maker *uuid.UUID, stuck, can *bool, command func(verb string) string) {
 	if !is(stuck) {
 		return
 	}
-	then := "it answers them alone, so it cannot be taken over: " + command("delete")
-	if is(can) {
-		then = "an admin takes it over: " + command("take-over")
+	then := "an admin takes it over: " + command("take-over")
+	switch {
+	case is(can):
+	case maker == nil:
+		then = "it answered them alone, so nobody can take it over: " + command("delete")
+	default:
+		then = "it answers them alone, so only they can resume it, once they may again; or " + command("delete")
 	}
 	table.Row("maker", MakerLost, opts.Styles.Muted.Render(then))
 }

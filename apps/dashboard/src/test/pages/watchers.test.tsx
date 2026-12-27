@@ -525,7 +525,9 @@ describe("a watcher's page", () => {
     brain({
       ...signedIn([...ALL, "schedule:manage", "run:write"]),
       "GET /teams/{id}/watchers/{wid}": { body: gone },
-      "POST /teams/{id}/watchers/{wid}/take-over": { body: { ...gone, created_by: ME } },
+      "POST /teams/{id}/watchers/{wid}/take-over": {
+        body: { ...gone, created_by: ME, maker_cannot_resume: undefined, can_take_over: undefined },
+      },
       ...DETAIL,
     });
     at("/ui/schedules/watchers/w1");
@@ -553,7 +555,7 @@ describe("a watcher's page", () => {
       ...DETAIL,
     });
     at("/ui/schedules/watchers/w1");
-    expect(await screen.findByRole("button", { name: "Resume" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Delete" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Take over" })).not.toBeInTheDocument();
   });
 

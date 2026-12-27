@@ -65,8 +65,6 @@ describe("one with no agent to run it", () => {
         true,
         "It has no agent to run it. Choose one.",
       ],
-      // Its maker is gone: it is taken over first, then its new maker chooses.
-      [{ paused_reason: "maker_gone" }, false, "Paused: its maker left the team."],
       [
         { paused_reason: "maker_gone" },
         true,
@@ -80,21 +78,6 @@ describe("one with no agent to run it", () => {
     ];
     for (const [over, mine, want] of cases)
       expect(scheduleFinding({ ...none, ...over }, mine), JSON.stringify([over, mine])).toBe(want);
-    // Its maker left or lost the right while it was paused: only who takes it over can.
-    const stuck = { ...none, maker_cannot_resume: true, can_take_over: true };
-    expect(scheduleFinding(stuck, false)).toBe(
-      "Paused: it has no agent to run it. Its maker left, or may no longer run it or post where it answers: an admin can take it over and choose one.",
-    );
-    // One that answers its maker alone is not handed on, so nobody can.
-    const theirs = { ...none, maker_cannot_resume: true };
-    expect(scheduleFinding(theirs, false)).toBe(
-      "Paused: it has no agent to run it. Its maker left, or may no longer run it or post where it answers, and it answers them alone: delete it and make another.",
-    );
-    // Its maker is told what they lack, as an agent alone would not start it again.
-    const lacks =
-      "Paused: its maker may no longer run it, or post where it answers. It has no agent either: once you may run it again, choose one and resume it.";
-    expect(scheduleFinding(stuck, true)).toBe(lacks);
-    expect(scheduleFinding(theirs, true)).toBe(lacks);
     // Not once they have it back, whatever it was paused for.
     expect(scheduleFinding({ ...none, paused_reason: "maker_cannot_run" }, true)).toBe(
       "Paused: it has no agent to run it. Choose one, then resume it.",
@@ -102,5 +85,78 @@ describe("one with no agent to run it", () => {
     expect(watcherFinding({ ...waiting, agent_id: undefined })).toBe(
       "It has no agent to run it. Choose one.",
     );
+  });
+});
+
+describe("one paused whose maker cannot start it again", () => {
+  const base = {
+    ...waiting,
+    status: "paused",
+    paused_reason: "by_person",
+    created_by: "u-raj",
+    maker_cannot_resume: true,
+  } as const;
+  const LOST = "Its maker left, or may no longer run it or post where it answers.";
+  const HELP = "An admin can take it over";
+  const ALONE =
+    "It answers them alone, so only they can resume it, once they may again. Or delete it and make another.";
+  const can = { can_take_over: true };
+  const none = { agent_id: undefined, agent_name: undefined };
+
+  it.each<[string, Partial<Watcher>, boolean | null, string]>([
+    ["an admin can help", can, false, `Paused by a person. ${LOST} ${HELP}.`],
+    ["and the reader is not known", can, null, `Paused by a person. ${LOST} ${HELP}.`],
+    [
+      "and it has no agent either",
+      { ...can, ...none },
+      false,
+      `Paused: it has no agent to run it. ${LOST} ${HELP} and choose its agent.`,
+    ],
+    [
+      "what paused it said so already",
+      { ...can, paused_reason: "maker_gone" },
+      false,
+      `Paused: its maker left the team. ${HELP}.`,
+    ],
+    [
+      "said so already, and it has no agent",
+      { ...can, ...none, paused_reason: "maker_cannot_run" },
+      false,
+      `Paused: its maker may no longer run it, or post where it answers. ${HELP} and choose its agent.`,
+    ],
+    ["it answers them alone", {}, false, `Paused by a person. ${LOST} ${ALONE}`],
+    [
+      "it answered one who is gone",
+      { ...none, paused_reason: "maker_gone", created_by: undefined },
+      false,
+      "Paused: its maker left the team. It answered them alone: delete it and make another.",
+    ],
+    [
+      "they read it",
+      can,
+      true,
+      "Paused: you may no longer run it, or post where it answers. Once you may again, resume it.",
+    ],
+    [
+      "they read it, and it has no agent",
+      none,
+      true,
+      "Paused: you may no longer run it, or post where it answers. Once you may again, choose its agent and resume it.",
+    ],
+  ])("says what is left to do: %s", (_, over, mine, want) => {
+    expect(watcherFinding({ ...base, ...over }, mine)).toBe(want);
+  });
+
+  it("says it of a schedule too, before what an agent asked of it", () => {
+    const { source: _s, cooldown_seconds: _c, ...rest } = base;
+    const s: Schedule = {
+      ...rest,
+      ...can,
+      when: { kind: "every", every_seconds: 3600 },
+      timezone: "UTC",
+      upcoming: [],
+      waiting_change: { says: "to pause it", since: "" },
+    };
+    expect(scheduleFinding(s, false)).toBe(`Paused by a person. ${LOST} ${HELP}.`);
   });
 });

@@ -201,7 +201,7 @@ export function TriggerActions({
   return (
     <>
       {first}
-      {write && runnable && status === "paused" ? (
+      {rights.resume && runnable && status === "paused" ? (
         <Button size="sm" loading={acts.resume.pending} onClick={acts.resume.run}>
           Resume
         </Button>
@@ -262,7 +262,7 @@ export function RightsNote({
     says =
       "Who you are could not be read, so what only its maker may do is not offered. Reload the page to try again.";
   } else if (rights.mine === false) {
-    says = `Made by someone else: you may pause, resume or delete it. Only its maker may ${runs}, confirm, or change what it does.`;
+    says = `Made by someone else: you may ${rights.resume ? "pause, resume or " : ""}delete it. Only its maker may ${runs}, confirm, or change what it does.`;
   }
   const needs = rights.takeOverNeeds;
   if (needs.length > 0)

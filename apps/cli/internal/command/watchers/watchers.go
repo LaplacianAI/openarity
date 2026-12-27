@@ -537,7 +537,7 @@ func printWatcher(opts *cli.Options, team string, w *client.Watcher, did string)
 				table.Row(label, line, "")
 			}
 			command := trigger.Command("watchers", team, w.Name, w.ID)
-			trigger.MakerRow(table, opts, w.MakerCannotResume, w.CanTakeOver, command)
+			trigger.MakerRow(table, opts, w.CreatedBy, w.MakerCannotResume, w.CanTakeOver, command)
 			trigger.AgentRow(table, opts, w.AgentID, w.AgentName, w.Status, w.MakerCannotResume, w.CanTakeOver, command)
 			trigger.AnswersRows(table, opts, w.Target, w.SessionID, w.EarlierSessionID)
 			if w.LastOutcome != nil {

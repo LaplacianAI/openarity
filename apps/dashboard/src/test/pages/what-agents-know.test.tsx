@@ -621,10 +621,16 @@ describe("what agents know of someone", () => {
       // It is this line that was saved: not shown beside it, to be changed as another.
       expect(within(sheet).queryByText("Approves payouts daily")).toBeNull();
       expect(within(sheet).getByText(/last change is still being saved/)).toBeInTheDocument();
+      const says = () =>
+        within(sheet)
+          .getAllByRole("status")
+          .map((x) => x.textContent);
+      expect(says()).not.toContain("You can save now.");
       go();
       await waitFor(() =>
         expect(within(sheet).queryByText(/last change is still being saved/)).toBeNull(),
       );
+      expect(says()).toContain("You can save now.");
       expect(await box(sheet)).toHaveValue("Approves payouts weekly");
       expect(told).not.toHaveBeenCalled();
       await press(sheet, "Save");
