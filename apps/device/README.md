@@ -3,10 +3,22 @@
 Openarity on a person's own computer: they say what they want, the team's
 agents answer, and the app presses and types for them where they ask it to.
 
-**Not released yet.** The part every system shares comes first, in
-`internal/`. The Mac has a folder of its own, `mac/`, with a command to try the
-app by, before it has a window. Other systems follow in theirs. On a phone it
-will be a chat only.
+**Not released yet.** The part every system shares is in `internal/`. The Mac is
+the first with a folder of its own, `mac/`; other systems follow in theirs. On a
+phone it will be a chat only.
+
+On a Mac with an Apple chip, macOS 14 or later and the Command Line Tools:
+
+```sh
+make app && open mac/build/Openarity.app
+```
+
+It lives in a bubble on top of your apps and in the menu bar. The first time it
+asks for three things: your team's address, that macOS lets it use other apps
+(Accessibility), and what you want. ⌥ space opens a line to type that in, from any
+app. macOS asks for its leave again after each build, as nobody has signed it yet.
+
+The same without a window, in a terminal:
 
 ```sh
 go run ./mac/cmd/openarity link openarity.example.com   # in the browser: press Link

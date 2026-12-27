@@ -2,7 +2,7 @@
 
 The team's app on a person's own computer. They talk, the team's agents do the
 thinking, and the app reads the screen and presses, types and asks for them.
-One Go module. Nothing is released yet.
+One Go module, and a Swift package for the Mac's window. Nothing is released yet.
 
 The design is in the openarity-ideation repo:
 `Specs/2026-12-23-openarity-for-mac-design.md` ("the real app"),
@@ -76,6 +76,16 @@ apps/device/
       apps.go         what is in front and what kind of app it is; opening apps and addresses
       ax.c, apps.m    the calls to macOS. Nothing is decided there
     testapp/window/ a pretend program in a real window of macOS. Only tests import it
+    app/            the app's window, in Swift, a package of its own. It draws what the program beneath it tells, and decides nothing
+      Core.swift      that program: started, heard, told, and started again where it ends by itself
+      Shows.swift     what goes between the two, as internal/shell/wire.go has it. internal/shell/testdata holds both to it
+      Model.swift     what only the window knows: the line they type, how long a question was on show, what they put away
+      Bubble.swift    the panel on top of every app. It takes no keyboard but for that line
+      BubbleView.swift, Question.swift, Ring.swift, Start.swift, Settings.swift, Menu.swift   what is seen
+      Look.swift      colours, sizes and the sign
+      Keys.swift      ⌥ space, and esc twice while an agent is at work
+      Drawn           every screen as a picture, with no window: for a look at it, and for the icon
+    scripts/build.sh  the app out of all this: build/Openarity.app
   Makefile       build and code quality targets
   .golangci.yml  linters and formatters
 ```
@@ -329,6 +339,9 @@ The conventions of the other Go apps hold here too: `apps/brain/AGENTS.md`,
 make          # list targets
 make check    # everything CI runs that needs no Mac; needs nothing running
 make systems  # build the shared part for every system
+make window   # on a Mac: test the window
+make app      # on a Mac: put the app together, in mac/build
+swift run --package-path mac/app Drawn pictures   # every screen as a picture, in mac/app
 DEVICE_TEST_ENGINE="llama-server -m qev-0.8b-Q8_0.gguf --host {socket}" go test ./internal/local -run TestTheModelItself -v   # the real small model
 make mac      # test the Mac's part on a Mac; no window is seen
 make mac-screen   # and its hands on another program's window. CI does: it shows windows and clicks

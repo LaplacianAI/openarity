@@ -1,0 +1,88 @@
+import Foundation
+import Observation
+
+/// Model is what the bubble keeps of its own: whether they type to it, what they had time
+/// to read, and how long each question has been on show.
+@MainActor @Observable
+public final class Model {
+	public let core: Core
+	public private(set) var typing = false
+	public var draft = ""
+	/// Whether what they type goes to the bubble. They may have gone back to their app with a
+	/// line half written: then it is wanted once more, and not closed.
+	var hasKeyboard = false
+	private(set) var wanted = 0
+	/// The last entry of the talk they had time to read.
+	public private(set) var seen = 0
+	/// Opens the window that links this Mac, and the one with the settings.
+	@ObservationIgnored public var opensStart: () -> Void = {}
+	@ObservationIgnored public var opensSettings: () -> Void = {}
+
+	@ObservationIgnored private var shown: (ask: Int, since: ContinuousClock.Instant)?
+	/// The question they had read as they began to type.
+	@ObservationIgnored private(set) var reads: Int?
+
+	public init(core: Core) { self.core = core }
+
+	/// What the bubble is.
+	public enum Card: Equatable {
+		case rest
+		case unlinked
+		case down
+		case ask(Ask)
+		case lost(kept: String)
+		case talk([Entry], busy: Bool)
+	}
+
+	public var card: Card {
+		let now = core.shows
+		if core.broken { return .down }
+		if let ask = now.ask { return .ask(ask) }
+		if !now.kept.isEmpty || now.lost { return .lost(kept: now.kept) }
+		if now.linked == nil { return .unlinked }
+		let new = now.talk.filter { $0.id > seen }
+		return new.isEmpty && !now.busy ? .rest : .talk(new, busy: now.busy)
+	}
+
+	public func type() {
+		if typing, hasKeyboard { return stopTyping() }
+		guard core.shows.linked != nil else { return opensStart() }
+		typing = true
+		wanted += 1
+	}
+
+	public func stopTyping() {
+		typing = false
+		draft = ""
+		reads = nil
+	}
+
+	/// The first letter of a line: what they read until then is what it may answer.
+	public func began() { reads = core.shows.ask?.id }
+
+	public func says() {
+		let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+		guard !text.isEmpty else { return } // Return alone says nothing, and least of all yes
+		core.does(Does(.say, text: text, ask: reads))
+		stopTyping()
+	}
+
+	/// A question is on show from now on.
+	func shows(_ ask: Int) {
+		if shown?.ask != ask { shown = (ask, .now) }
+	}
+
+	public func answers(_ ask: Ask, yes: Bool) {
+		let since = shown?.ask == ask.id ? shown!.since : .now
+		core.does(Does(.answer, yes: yes, ask: ask.id, ms: Int((ContinuousClock.now - since) / .milliseconds(1))))
+	}
+
+	/// They had time to read all of it, or put it away.
+	public func puts(away last: Int) { seen = max(seen, last) }
+
+	/// How long an answer stays: long enough to be read twice, and no longer than a minute.
+	static func stays(_ entries: [Entry]) -> Duration {
+		let letters = entries.reduce(0) { $0 + $1.text.count + ($1.title?.count ?? 0) }
+		return .milliseconds(min(60000, 6000 + 60 * letters))
+	}
+}
