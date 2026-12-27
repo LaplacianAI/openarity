@@ -11,6 +11,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/act"
 	"github.com/LaplacianAI/openarity/apps/device/internal/act/pretend"
@@ -68,10 +69,12 @@ func TestAWebPageIsReadAndWorked(t *testing.T) {
 		link.To = "https://shop.example/more"
 		mail := thing(1, screen.Document, "Mail", styled)
 		mail.Hint = "styled"
+		hidden := thing(1, screen.Button, "Send all", "")
+		hidden.Hint = "hidden"
 		return []screen.Item{
 			page, thing(1, screen.Heading, "", "Two are left"), thing(1, screen.Text, "", "They cost 4 each."), thing(1, screen.Button, "Buy", ""), link,
 			thing(1, screen.Field, "Name", holds["Name"]), thing(1, screen.Password, "Password", ""), thing(1, screen.Document, "Message", holds["Message"]),
-			thing(1, screen.Document, "Note", holds["Note"]), mail,
+			thing(1, screen.Document, "Note", holds["Note"]), mail, hidden,
 		}
 	})
 	p.Press = func(it screen.Item) { note("press " + it.Label()) }
@@ -83,6 +86,9 @@ func TestAWebPageIsReadAndWorked(t *testing.T) {
 	v, err := on.Read(t.Context(), p.App)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if strings.Contains(v.List().Text, "Send all") {
+		t.Errorf("what nobody can see is told:\n%s", v.List().Text)
 	}
 	at := v.First(screen.Page)
 	if at < 0 || v.Part(v.Place(buy)) != at {
@@ -144,6 +150,10 @@ func TestAWebPageIsReadAndWorked(t *testing.T) {
 		t.Errorf("did %q, want %q", did, want)
 	}
 	mu.Unlock()
+	on.Window.Close()
+	if page, err := on.Page(t.Context(), p.App, v[at]); err == nil {
+		t.Errorf("a page that is gone is told as %+v", page)
+	}
 }
 
 func TestKeysGoWhereTheyAreMeant(t *testing.T) {
@@ -208,18 +218,19 @@ func TestAnAppThatHangs(t *testing.T) {
 	p := program(func() []screen.Item { return []screen.Item{thing(0, screen.Button, "Send", "")} })
 	on := show(t, p)
 	it := item(t, on, p.App, "Send")
-	on.Hang(5 * time.Second)
+	const hangs = 8 * time.Second
+	on.Hang(hangs)
 	began := time.Now()
 	if _, err := on.Read(t.Context(), p.App); err == nil {
 		t.Error("it was read while it hangs")
 	}
-	if took := time.Since(began); took > 4*time.Second {
+	if took := time.Since(began); took > 5*time.Second {
 		t.Errorf("that was known after %s", took)
 	}
 	if err := on.PressHolding(t.Context(), p.App, it, []screen.Item{it}); err == nil {
 		t.Error("it was pressed while nobody knows what it holds")
 	}
-	time.Sleep(5*time.Second - time.Since(began))
+	time.Sleep(hangs - time.Since(began))
 	item(t, on, p.App, "Send") // and goes on
 }
 
@@ -307,19 +318,61 @@ func TestWhatIsCoveredIsNotClicked(t *testing.T) {
 	})
 }
 
+// A box of the app's own stands over a button that has no name for its press. What is there
+// is not what was meant, though it is the same app's.
+func TestABoxInFrontTakesNoClickMeantForAnother(t *testing.T) {
+	besides(t)
+	asks, pressed := false, []string{}
+	p := program(func() []screen.Item {
+		draw := thing(0, screen.Button, "Draw", "")
+		draw.Hint = "bare"
+		out := []screen.Item{draw}
+		if asks {
+			out = append(out, thing(0, screen.Dialog, "Delete all?", ""), thing(2, screen.Text, "", "Delete all?"), thing(2, screen.Button, "Delete", ""))
+		}
+		return out
+	})
+	p.Press = func(it screen.Item) { pressed = append(pressed, it.Label()) }
+	on := show(t, p)
+	it := item(t, on, p.App, "Draw")
+	on.Change(func() { asks = true })
+	item(t, on, p.App, "Delete")
+	for what, err := range map[string]error{"press": on.Press(t.Context(), p.App, it), "open": on.Open(t.Context(), p.App, it)} {
+		if err == nil {
+			t.Errorf("%s: it says that it did", what)
+		}
+	}
+	time.Sleep(200 * time.Millisecond)
+	on.Change(func() {
+		if len(pressed) != 0 {
+			t.Errorf("%q was pressed", pressed)
+		}
+	})
+}
+
 // Chrome tells what is on its page once it is asked to. This one has a profile of its
 // own, and is not the person's.
 func TestChromeTellsWhatIsOnItsPage(t *testing.T) {
 	besides(t)
 	const chrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-	if _, err := os.Stat(chrome); err != nil {
+	if _, err := os.Stat(chrome); err != nil && os.Getenv("CI") == "" {
 		t.Skip("there is no Chrome")
 	}
-	dir := t.TempDir()
+	dir, err := os.MkdirTemp("", "chrome")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		for began := time.Now(); os.RemoveAll(dir) != nil && time.Since(began) < 5*time.Second; { // its helpers write until they are gone
+			time.Sleep(100 * time.Millisecond)
+		}
+	})
 	page := filepath.Join(dir, "page.html")
 	if err := os.WriteFile(page, []byte(`<!doctype html><title>Tickets</title><h1>Two are left</h1>
 <input aria-label=Name oninput="document.title='Name: '+this.value"><textarea aria-label=Message>Dear Priya,</textarea>
 <div contenteditable role=textbox aria-label=Mail oninput="document.title='Mail: '+this.innerHTML">Dear <b>Priya</b>,</div>
+<div contenteditable role=textbox aria-label=Reply oninput="document.title=(this.querySelector('a')?'Kept: ':'Lost: ')+this.innerText.trim()"><div>She wrote:</div><div>Does <a href="https://example.com/">Friday</a> work?</div></div>
+<div contenteditable role=textbox aria-label=Logo oninput="document.title=(this.querySelector('img')?'Kept: ':'Lost: ')+this.innerText.trim()"><div><img alt=Acme width=20 height=20 src="data:image/gif;base64,R0lGODlhAQABAAAAACw="></div></div>
 <button onclick="document.title='bought'">Buy</button>`), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -356,6 +409,17 @@ func TestChromeTellsWhatIsOnItsPage(t *testing.T) {
 		t.Error(err)
 	}
 	title("Mail: Dear <b>Priya</b>, Friday works.")
+	// Nor is anything lost that its text does not tell of.
+	reply := item(t, h, app, "Reply")
+	if err := h.Write(t.Context(), app, reply, utf8.RuneCountInString(reply.Lines), " It does."); err != nil {
+		t.Error(err)
+	}
+	title("Kept: She wrote:")
+	soon(t, "it stands at the end", func() bool { return strings.HasSuffix(item(t, h, app, "Reply").Lines, "work? It does.") })
+	if err := h.Write(t.Context(), app, item(t, h, app, "Logo"), 0, "Best, Sam"); err != nil {
+		t.Error(err)
+	}
+	title("Kept: Best, Sam")
 	if err := h.Press(t.Context(), app, item(t, h, app, "Buy")); err != nil {
 		t.Error(err)
 	}

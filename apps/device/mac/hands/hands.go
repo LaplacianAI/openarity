@@ -23,7 +23,6 @@ import (
 	"fmt"
 	"runtime"
 	"runtime/cgo"
-	"sync"
 	"time"
 	"unsafe"
 
@@ -42,8 +41,9 @@ const (
 // Hands are the hands of the Mac this runs on. All they do is done on the first
 // thread, one thing after the other, in the order it is asked for: macOS wants
 // some of it there, and what is in front is known there.
+//
+// What they keep is used there alone as well, so it needs no lock.
 type Hands struct {
-	mu    sync.Mutex
 	woken map[int]bool      // the apps that were asked to tell what is on their pages
 	kinds map[string]traits // what is known of an app, by where it is
 }
@@ -71,12 +71,12 @@ func New() *Hands {
 
 // Close lets the apps be as they were.
 func (h *Hands) Close() {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	for pid := range h.woken {
-		_ = first(context.Background(), func() { C.ax_wake(C.int(pid), 0) })
-		delete(h.woken, pid)
-	}
+	_ = first(context.Background(), func() {
+		for pid := range h.woken {
+			C.ax_wake(C.int(pid), 0)
+		}
+		clear(h.woken)
+	})
 }
 
 // Allowed is whether the person lets this app use Accessibility.
@@ -147,34 +147,41 @@ type hold struct {
 	at int
 }
 
-// of is the app's own thing that an item is. It is good for as long as the
-// item is kept (runtime.KeepAlive).
+// of is the app's own thing that an item is, while what it was read in is still on
+// show. It is good for as long as the item is kept (runtime.KeepAlive).
 func of(it screen.Item) (C.AXUIElementRef, error) {
 	h, ok := it.Ref.(hold)
 	if !ok {
 		return 0, fmt.Errorf("“%s” was not read by these hands", it.Label())
 	}
-	return h.in.items()[h.at].el, nil
+	return h.in.items()[h.at].el, why(C.ax_shown(h.in.of, C.int(h.at)))
 }
 
 // work does something with an app's own thing, on the first thread.
-func work(ctx context.Context, it screen.Item, do func(C.AXUIElementRef) error) error {
-	el, err := of(it)
-	if err != nil {
-		return err
-	}
-	if not := first(ctx, func() { err = do(el) }); not != nil {
+func work(ctx context.Context, it screen.Item, do func(C.AXUIElementRef) error) (err error) {
+	if not := first(ctx, func() {
+		var el C.AXUIElementRef
+		if el, err = of(it); err == nil {
+			err = do(el)
+		}
+	}); not != nil {
 		return not
 	}
 	runtime.KeepAlive(it)
 	return err
 }
 
+// gone is that a thing is not there any more. As with words that changed, nothing
+// was done to it.
+type gone struct{}
+
+func (gone) Error() string     { return "it is gone" }
+func (gone) Is(err error) bool { return err == act.ErrChanged }
+
 var (
 	// ErrNotAllowed is that the person has not allowed Accessibility, or took it
 	// back.
 	ErrNotAllowed = errors.New("macOS does not let this app read or press anything: Accessibility is off for it")
-	errGone       = errors.New("it is gone")
 	errStuck      = errors.New("it does not answer")
 	errCannot     = errors.New("it takes no such thing")
 )
@@ -187,7 +194,7 @@ func why(code C.int) error {
 	case C.kAXErrorAPIDisabled:
 		return ErrNotAllowed
 	case C.kAXErrorInvalidUIElement:
-		return errGone
+		return gone{}
 	case C.kAXErrorCannotComplete:
 		return errStuck
 	case C.kAXErrorActionUnsupported, C.kAXErrorAttributeUnsupported, C.kAXErrorNotImplemented, C.kAXErrorNoValue, C.kAXErrorParameterizedAttributeUnsupported:

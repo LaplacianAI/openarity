@@ -61,7 +61,7 @@ static int number(CFTypeRef v, int otherwise) {
 static ax_item *more(ax_items *all) {
 	if (all->n == all->room) all->list = realloc(all->list, (all->room = all->room ? all->room * 2 : 256) * sizeof(ax_item));
 	ax_item *it = &all->list[all->n++];
-	*it = (ax_item){.parent = -1, .enabled = 1, .on = -1};
+	*it = (ax_item){.parent = -1, .page = -1, .enabled = 1, .on = -1};
 	return it;
 }
 
@@ -81,6 +81,7 @@ enum { ROLE, SUBROLE, TITLE, SAYS, VALUE, PLACE, SIZE, ENABLED, KIDS, WHERE, EAC
 
 static const char *const ticks[] = {"AXCheckBox", "AXRadioButton", NULL};
 static const char *const boxes[] = {"AXTextField", "AXTextArea", "AXComboBox", NULL};
+static const char *const oneLine[] = {"AXTextField", "AXComboBox", NULL};
 static const char *const named[] = {"AXButton", "AXLink", "AXMenuButton", "AXPopUpButton", "AXCheckBox", "AXRadioButton", "AXTextField", "AXTextArea", "AXComboBox", NULL};
 static const char *const whole[] = {"AXButton", "AXLink", NULL}; // with a name, what is in it only says that again
 static const char *const lists[] = {"AXTable", "AXOutline", NULL};
@@ -124,7 +125,8 @@ static char *spelled(CFTypeRef v, CFTypeRef kids) {
 				if (name && (CFGetTypeID(name) != CFStringGetTypeID() || !CFStringGetLength(name))) { CFRelease(name); name = NULL; }
 			}
 			kid++;
-			if (name) { CFStringAppend(s, name); CFRelease(name); }
+			CFStringAppend(s, name ? name : CFSTR("?")); // someone, and nobody knows who
+			if (name) CFRelease(name);
 		}
 		out = text(s);
 		CFRelease(s);
@@ -165,7 +167,7 @@ static CFArrayRef fill(ax_items *all, AXUIElementRef el, int parent, CFTypeRef *
 	if (!it->name && is(it->role, named)) nameless(it);
 	if (is(it->role, ticks)) it->on = number(say[VALUE], -1);
 	else if (!same(it->subrole, "AXSecureTextField")) { // what a password box holds is not looked at
-		if (is(it->role, boxes)) it->value = spelled(say[VALUE], say[KIDS]);
+		if (is(it->role, oneLine)) it->value = spelled(say[VALUE], say[KIDS]);
 		if (!it->value) it->value = text(say[VALUE]);
 	}
 	if (same(it->role, "AXLink")) it->to = text(say[WHERE]);
@@ -206,17 +208,19 @@ static void walk(ax_items *all, AXUIElementRef el, int parent, CGRect seen, int 
 	int me = all->n - 1;
 	ax_item it = all->list[me];
 	CGRect at = CGRectMake(it.x, it.y, it.w, it.h);
-	int out = depth > 0 && it.w > 1 && it.h > 1 && !is(it.role, apart) && !CGRectIntersectsRect(seen, at);
+	// What has no size may hold something that has. By itself it is nothing they can see.
+	int flat = it.w <= 1 || it.h <= 1, thing = is(it.role, named) || same(it.role, "AXStaticText");
+	int out = depth > 0 && !is(it.role, apart) && (flat ? thing && !CGRectContainsPoint(seen, at.origin) : !CGRectIntersectsRect(seen, at));
 	int title = depth == 1 && same(it.role, "AXStaticText") && same(it.value, all->list[0].name);
 	if (out || title || is(it.role, trim) || is(it.subrole, frame)) { drop(all); CFRelease(got); return; }
 	if (depth == 0 || is(it.role, apart)) seen = at;
 	else if (same(it.role, "AXScrollArea") && it.w > 1 && it.h > 1) seen = CGRectIntersection(seen, at);
-	page = page || same(it.role, "AXWebArea");
-	all->list[me].web = page;
-	if (page && same(it.role, "AXRow")) all->list[me].idle = offers(el, kAXPressAction) && takes(el, kAXSelectedAttribute);
+	if (same(it.role, "AXWebArea")) page = me;
+	all->list[me].page = page;
+	if (page >= 0 && same(it.role, "AXRow")) all->list[me].idle = offers(el, kAXPressAction) && takes(el, kAXSelectedAttribute);
 	CFTypeRef rows = NULL;
 	if (is(it.role, boxes) || (it.name && is(it.role, whole)) || same(it.role, "AXStaticText")) ;
-	else if (!page && is(it.role, lists) && (rows = ask(el, kAXVisibleRowsAttribute))) { // a mailbox has thousands that do not show
+	else if (page < 0 && is(it.role, lists) && (rows = ask(el, kAXVisibleRowsAttribute))) { // a mailbox has thousands that do not show
 		CFTypeRef head = ask(el, kAXHeaderAttribute);
 		if (head && CFGetTypeID(head) == AXUIElementGetTypeID()) walk(all, (AXUIElementRef)head, me, seen, page, depth + 1);
 		if (head) CFRelease(head);
@@ -246,7 +250,7 @@ ax_items ax_window(int pid, double most) {
 	if (w) {
 		all.error = 0;
 		all.cursor = ask(app, kAXFocusedUIElementAttribute);
-		walk(&all, (AXUIElementRef)w, -1, CGRectZero, 0, 0);
+		walk(&all, (AXUIElementRef)w, -1, CGRectZero, -1, 0);
 		CFRelease(w);
 	} else if (all.error == kAXErrorNoValue || all.error == kAXErrorAttributeUnsupported) all.error = 0;
 	CFRelease(app);
@@ -259,6 +263,32 @@ ax_items ax_again(AXUIElementRef el) {
 	CFArrayRef got = fill(&all, el, -1, say, &all.error);
 	if (got) CFRelease(got);
 	return all;
+}
+
+// ax_shown is whether what a thing was read in is still on show: the window is one of its
+// app's, and a box in front is still on that. Many an app keeps what was closed, and a
+// button in it answers as before.
+int ax_shown(ax_items all, int at) {
+	int e = kAXErrorSuccess;
+	for (; !e && at >= 0; at = all.list[at].parent) {
+		ax_item it = all.list[at];
+		int top = it.parent < 0;
+		if (top ? same(it.role, "AXMenuBar") : !is(it.role, apart)) continue;
+		pid_t pid = 0;
+		AXUIElementGetPid(it.el, &pid);
+		AXUIElementRef in = top ? AXUIElementCreateApplication(pid) : (AXUIElementRef)CFRetain(all.list[it.parent].el);
+		CFStringRef among[] = {top ? kAXFocusedWindowAttribute : kAXChildrenAttribute, kAXMainWindowAttribute, kAXWindowsAttribute};
+		e = kAXErrorInvalidUIElement;
+		for (int i = 0; e == kAXErrorInvalidUIElement && i < (top ? 3 : 1); i++) {
+			CFTypeRef v = NULL;
+			int not = AXUIElementCopyAttributeValue(in, among[i], &v);
+			if (not == kAXErrorCannotComplete || not == kAXErrorAPIDisabled) e = not;
+			if (v && (CFEqual(v, it.el) || (CFGetTypeID(v) == CFArrayGetTypeID() && CFArrayContainsValue(v, CFRangeMake(0, CFArrayGetCount(v)), it.el)))) e = kAXErrorSuccess;
+			if (v) CFRelease(v);
+		}
+		CFRelease(in);
+	}
+	return e;
 }
 
 // Some menus hold what is the person's own: pages they were on, files they had
@@ -280,12 +310,16 @@ static void walkMenu(ax_items *all, AXUIElementRef el, int parent, int depth, in
 	static CFArrayRef q;
 	if (!q) q = questions((CFStringRef[]){kAXRoleAttribute, kAXTitleAttribute, kAXEnabledAttribute, kAXChildrenAttribute,
 		kAXMenuItemCmdCharAttribute, kAXMenuItemCmdVirtualKeyAttribute, kAXMenuItemCmdModifiersAttribute}, EACH);
-	if (CFAbsoluteTimeGetCurrent() > all->until || depth > 10 || all->n >= longest) all->cut = 1;
-	if (all->cut) return;
+	if (CFAbsoluteTimeGetCurrent() > all->until || all->n >= longest) all->cut = 1;
+	if (all->cut || depth > 10) return;
 	CFTypeRef say[EACH];
 	int error;
 	CFArrayRef got = asked(el, q, say, &error);
-	if (!got) { if (depth == 0) all->error = error; return; }
+	if (!got) {
+		if (depth == 0) all->error = error;
+		else if (error == kAXErrorCannotComplete) all->cut = 1;
+		return;
+	}
 	CFStringRef name = say[TITLE] && CFGetTypeID(say[TITLE]) == CFStringGetTypeID() && CFStringGetLength(say[TITLE]) ? say[TITLE] : NULL;
 	char *sign = text(say[SIGN]);
 	int code = number(say[CODE], -1), key = sign || code > 0;
@@ -356,6 +390,8 @@ static int give(AXUIElementRef el, CFStringRef what, CFTypeRef v) {
 
 int ax_press(AXUIElementRef el) { return act(el, kAXPressAction); }
 
+int ax_confirms(AXUIElementRef field) { return offers(field, kAXConfirmAction) == kAXErrorSuccess; }
+
 int ax_confirm(AXUIElementRef field) { return act(field, kAXConfirmAction); }
 
 // ax_pick picks a row by itself, or through the list it is in.
@@ -382,16 +418,27 @@ static int openIn(AXUIElementRef el, int depth) {
 
 int ax_open(AXUIElementRef el) { return openIn(el, 0); }
 
-// ax_cursor puts the cursor in a field, and says whether it is there now: what is
+// A web page does what it is told a moment later. This is how long that is waited for.
+static const double moment = 0.15;
+
+static int later(double until) {
+	usleep(4000);
+	return CFAbsoluteTimeGetCurrent() < until;
+}
+
+// ax_cursor puts the cursor in a field, and says so only once it is there: what is
 // typed goes where the app has it, whatever the field says.
 int ax_cursor(int pid, AXUIElementRef field) {
 	int e = give(field, kAXFocusedAttribute, kCFBooleanTrue);
 	if (e) return e;
 	AXUIElementRef app = AXUIElementCreateApplication(pid);
-	CFTypeRef now = ask(app, kAXFocusedUIElementAttribute), own = now ? NULL : ask(field, kAXFocusedAttribute);
-	e = (now ? CFEqual(now, field) : isYes(own, 0)) ? 0 : kAXErrorAttributeUnsupported;
-	if (now) CFRelease(now);
-	if (own) CFRelease(own);
+	double until = CFAbsoluteTimeGetCurrent() + moment;
+	do {
+		CFTypeRef now = ask(app, kAXFocusedUIElementAttribute), own = now ? NULL : ask(field, kAXFocusedAttribute);
+		e = (now ? CFEqual(now, field) : isYes(own, 0)) ? kAXErrorSuccess : kAXErrorAttributeUnsupported;
+		if (now) CFRelease(now);
+		if (own) CFRelease(own);
+	} while (e && later(until));
 	CFRelease(app);
 	return e;
 }
@@ -407,22 +454,6 @@ static int set(AXUIElementRef el, CFStringRef what, const char *s) {
 int ax_put(AXUIElementRef field, const char *s) { return set(field, kAXValueAttribute, s); }
 
 int ax_replace(AXUIElementRef field, const char *s) { return set(field, kAXSelectedTextAttribute, s); }
-
-// pageOf is the web page that a thing stands in, held, or NULL.
-static AXUIElementRef pageOf(AXUIElementRef el) {
-	CFTypeRef at = CFRetain(el);
-	for (int i = 0; at && i < deepest; i++) {
-		CFTypeRef role = ask((AXUIElementRef)at, kAXRoleAttribute), up;
-		int is = role && CFEqual(role, CFSTR("AXWebArea"));
-		if (role) CFRelease(role);
-		if (is) return (AXUIElementRef)at;
-		up = ask((AXUIElementRef)at, kAXParentAttribute);
-		CFRelease(at);
-		at = up;
-	}
-	if (at) CFRelease(at);
-	return NULL;
-}
 
 // operate puts a text where something is marked in a page, or where its cursor is.
 static int operate(AXUIElementRef page, CFStringRef s) {
@@ -440,33 +471,40 @@ static int operate(AXUIElementRef page, CFStringRef s) {
 	return kAXErrorSuccess;
 }
 
-// ax_operate replaces what is marked in a box of a web page, or puts a text where the
-// cursor is. A page of WebKit, as those of Safari and Mail are, says that it lets that be
-// set as other boxes do, and then does nothing. But it does operations on its text. One
-// that replaces something gives the new words the capitals of the old, so that goes first.
-int ax_operate(AXUIElementRef field, const char *s, int marked) {
-	AXUIElementRef page = pageOf(field);
+// ax_operates is whether a page does operations on its text, as those of Safari and Mail
+// do. A box in one of these says that it lets what is marked be replaced as other boxes do,
+// and then does nothing.
+int ax_operates(AXUIElementRef page) {
 	CFArrayRef does = NULL;
-	if (page) AXUIElementCopyParameterizedAttributeNames(page, &does);
-	int e = does && CFArrayContainsValue(does, CFRangeMake(0, CFArrayGetCount(does)), CFSTR("AXTextOperation")) ? kAXErrorSuccess : kAXErrorAttributeUnsupported;
+	AXUIElementCopyParameterizedAttributeNames(page, &does);
+	int yes = does && CFArrayContainsValue(does, CFRangeMake(0, CFArrayGetCount(does)), CFSTR("AXTextOperation"));
+	if (does) CFRelease(does);
+	return yes;
+}
+
+// ax_operate replaces what is marked in a page, or puts a text where its cursor is. One that
+// replaces something gives the new words the capitals of the old, so that goes first.
+int ax_operate(AXUIElementRef page, const char *s, int marked) {
 	CFStringRef t = CFStringCreateWithCString(NULL, s, kCFStringEncodingUTF8);
-	if (!e && marked) e = operate(page, CFSTR(""));
+	int e = marked ? operate(page, CFSTR("")) : kAXErrorSuccess;
 	if (!e) e = t ? operate(page, t) : kAXErrorAttributeUnsupported;
 	if (t) CFRelease(t);
-	if (does) CFRelease(does);
-	if (page) CFRelease(page);
 	return e;
 }
 
-// ax_styled is whether the text of a box in a page may be set in more than one way: then
-// it has runs of its own in it, and a plain one has none.
-int ax_styled(AXUIElementRef field) {
+// ax_parts is whether a box of a page has more in it than its text tells, which is lost
+// once all of it is given anew: links, pictures, a mail that is quoted. Where some of the
+// text stays (adds), how that is set counts as well: one that can be set has runs in it.
+int ax_parts(AXUIElementRef field, int adds) {
 	CFTypeRef kids = ask(field, kAXChildrenAttribute);
 	int yes = 0;
 	for (CFIndex i = 0; kids && !yes && i < CFArrayGetCount(kids); i++) {
-		CFTypeRef role = ask((AXUIElementRef)CFArrayGetValueAtIndex(kids, i), kAXRoleAttribute);
-		yes = role && CFEqual(role, kAXStaticTextRole);
+		AXUIElementRef kid = (AXUIElementRef)CFArrayGetValueAtIndex(kids, i);
+		CFTypeRef role = ask(kid, kAXRoleAttribute), sub = ask(kid, kAXSubroleAttribute);
+		int text = role && CFEqual(role, kAXStaticTextRole), empty = sub && CFEqual(sub, CFSTR("AXEmptyGroup"));
+		yes = !empty && (adds || !text);
 		if (role) CFRelease(role);
+		if (sub) CFRelease(sub);
 	}
 	if (kids) CFRelease(kids);
 	return yes;
@@ -481,21 +519,21 @@ long ax_length(AXUIElementRef field) {
 }
 
 // ax_mark marks a part of a field, and says so only once the field does: what comes
-// next replaces what is marked, or stands where the cursor is. A web page takes a
-// moment.
+// next replaces what is marked, or stands where the cursor is.
 int ax_mark(AXUIElementRef field, long from, long count) {
 	CFRange r = {from, count}, now = {-1, -1};
 	AXValueRef v = AXValueCreate(kAXValueTypeCFRange, &r);
 	int e = give(field, kAXSelectedTextRangeAttribute, v);
 	CFRelease(v);
-	for (int i = 0; !e && i < 25; i++) {
+	if (e) return e;
+	double until = CFAbsoluteTimeGetCurrent() + moment;
+	do {
 		CFTypeRef is = ask(field, kAXSelectedTextRangeAttribute);
 		if (is && CFGetTypeID(is) == AXValueGetTypeID()) AXValueGetValue(is, kAXValueTypeCFRange, &now);
 		if (is) CFRelease(is);
 		if (now.location == from && now.length == count) return kAXErrorSuccess;
-		usleep(4000);
-	}
-	return e ? e : kAXErrorAttributeUnsupported;
+	} while (later(until));
+	return kAXErrorAttributeUnsupported;
 }
 
 static CGSize size(AXUIElementRef el) {
@@ -525,6 +563,13 @@ int ax_page_by(AXUIElementRef area, int up) {
 	if (bar) CFRelease(bar);
 	if (kids) CFRelease(kids);
 	if (v) CFRelease(v);
+	return e;
+}
+
+int ax_answers(AXUIElementRef el) {
+	CFTypeRef role = NULL;
+	int e = AXUIElementCopyAttributeValue(el, kAXRoleAttribute, &role);
+	if (role) CFRelease(role);
 	return e;
 }
 
@@ -568,13 +613,27 @@ static void post(CGEventRef e, CGEventFlags held, int pid) {
 	CFRelease(e);
 }
 
-int ax_click(int pid, double x, double y, int times) {
+// within is whether a thing is another one, or in it.
+static int within(AXUIElementRef el, AXUIElementRef other) {
+	int is = 0, far = 0;
+	for (CFTypeRef at = CFRetain(el), up; at; at = up) {
+		is = CFEqual(at, other);
+		up = is || ++far > deepest ? NULL : ask((AXUIElementRef)at, kAXParentAttribute);
+		CFRelease(at);
+	}
+	return is;
+}
+
+// What lies there may be a part of what is meant, or what holds it where an app tells no
+// more. A box in front, another window or another app is neither.
+int ax_click(int pid, AXUIElementRef what, double x, double y, int times) {
 	AXUIElementRef every = AXUIElementCreateSystemWide(), there = NULL;
 	pid_t whose = 0;
 	if (AXUIElementCopyElementAtPosition(every, x, y, &there) == kAXErrorSuccess && there) AXUIElementGetPid(there, &whose);
+	int on = there && whose == pid && (within(there, what) || within(what, there));
 	if (there) CFRelease(there);
 	CFRelease(every);
-	if (whose != pid) return 1;
+	if (!on) return 1;
 	CGEventRef now = CGEventCreate(NULL);
 	CGPoint back = CGEventGetLocation(now), p = {x, y};
 	CFRelease(now);

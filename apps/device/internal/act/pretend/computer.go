@@ -188,7 +188,7 @@ func (c *Computer) PressHolding(ctx context.Context, app act.App, it screen.Item
 	if err != nil {
 		return err
 	}
-	if !slices.ContainsFunc(v, func(t screen.Item) bool { return t.Kind == it.Kind && t.Label() == it.Label() && t.Enabled }) {
+	if !slices.ContainsFunc(v, func(t screen.Item) bool { return act.SameThing(it, t) && t.Of == it.Of && t.Enabled }) {
 		return act.ErrChanged
 	}
 	return c.Press(ctx, app, it)
@@ -244,17 +244,17 @@ func (c *Computer) Keys(ctx context.Context, app act.App, k steps.Keys) error {
 }
 
 // Shortcut is the command whose Hint is the keys.
-func (c *Computer) Shortcut(ctx context.Context, app act.App, k steps.Keys) (screen.Item, bool) {
+func (c *Computer) Shortcut(ctx context.Context, app act.App, k steps.Keys) (command screen.Item, is bool, err error) {
 	m, err := c.Menus(ctx, app)
 	if err != nil {
-		return screen.Item{}, false
+		return screen.Item{}, false, err
 	}
 	for _, it := range m {
 		if it.Hint == k.String() {
-			return it, true
+			return it, true, nil
 		}
 	}
-	return screen.Item{}, false
+	return screen.Item{}, false, nil
 }
 
 func (c *Computer) Scroll(ctx context.Context, app act.App, up bool) error {

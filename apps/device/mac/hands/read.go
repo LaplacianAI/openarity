@@ -138,7 +138,7 @@ func menus(ctx context.Context, app act.App, every bool) (screen.Menus, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := why(r.of.error); err != nil {
+	if err := r.whole(); err != nil {
 		return nil, err
 	}
 	out := make(screen.Menus, int(r.of.n))
@@ -153,17 +153,17 @@ func menus(ctx context.Context, app act.App, every bool) (screen.Menus, error) {
 
 // Shortcut is the command that keys stand for, out of all the menus: also one
 // that no agent is told of, as its name says what the keys would do.
-func (h *Hands) Shortcut(ctx context.Context, app act.App, k steps.Keys) (screen.Item, bool) {
+func (h *Hands) Shortcut(ctx context.Context, app act.App, k steps.Keys) (command screen.Item, is bool, err error) {
 	all, err := menus(ctx, app, true)
 	if err != nil {
-		return screen.Item{}, false
+		return screen.Item{}, false, err
 	}
 	for _, it := range all {
 		if it.Hint == k.String() {
-			return it, true
+			return it, true, nil
 		}
 	}
-	return screen.Item{}, false
+	return screen.Item{}, false, nil
 }
 
 func flag(on bool) C.int {

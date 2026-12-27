@@ -58,8 +58,10 @@ func keysOf(it C.ax_item) (steps.Keys, bool) {
 }
 
 // Keys presses keys in one app alone, wherever its cursor is.
-func (h *Hands) Keys(ctx context.Context, app act.App, k steps.Keys) error {
-	err := error(nil)
+func (h *Hands) Keys(ctx context.Context, app act.App, k steps.Keys) (err error) {
+	if app.PID <= 0 {
+		return gone{} // they would go to whatever is in front
+	}
 	if not := first(ctx, func() { err = key(app, k) }); not != nil {
 		return not
 	}
@@ -70,7 +72,7 @@ func (h *Hands) Keys(ctx context.Context, app act.App, k steps.Keys) error {
 // have, or its keys.
 func (h *Hands) Back(ctx context.Context, app act.App) error {
 	k := steps.Keys{Key: "[", Mods: steps.Main}
-	if it, ok := h.Shortcut(ctx, app, k); ok {
+	if it, ok, _ := h.Shortcut(ctx, app, k); ok { // else its keys, which do no harm anywhere
 		if !it.Enabled {
 			return errors.New("there is nothing to go back to")
 		}
@@ -83,16 +85,17 @@ func (h *Hands) Back(ctx context.Context, app act.App) error {
 // field of one line is done by its name, as a press is.
 func (h *Hands) KeysIn(ctx context.Context, app act.App, k steps.Keys, field screen.Item, boxes []screen.Item) error {
 	return work(ctx, field, func(el C.AXUIElementRef) error {
-		if !holding(boxes) {
-			return act.ErrChanged
-		}
-		if k == (steps.Keys{Key: "return"}) && field.Kind != screen.Document {
-			if err := why(C.ax_confirm(el)); !errors.Is(err, errCannot) {
+		byName := k == (steps.Keys{Key: "return"}) && field.Kind != screen.Document && C.ax_confirms(el) != 0
+		if !byName {
+			if err := why(C.ax_cursor(C.int(app.PID), el)); err != nil {
 				return err
 			}
 		}
-		if err := why(C.ax_cursor(C.int(app.PID), el)); err != nil {
-			return err
+		if _, ok := still(field); !ok || !holding(boxes) { // now, as the cursor may take a moment to get there
+			return act.ErrChanged
+		}
+		if byName {
+			return why(C.ax_confirm(el))
 		}
 		return key(app, k)
 	})

@@ -23,8 +23,8 @@ import (
 )
 
 // arrivesIn is how long a field may take to hold what was put in it. A web page
-// tells of it a moment later.
-const arrivesIn = 400 * time.Millisecond
+// tells of it a moment later, and a slow one half a second later.
+const arrivesIn = answersIn
 
 var errSecret = errors.New("that is a password box")
 
@@ -40,8 +40,11 @@ func (h *Hands) Write(ctx context.Context, app act.App, field screen.Item, keep 
 	var from, count int
 	if err := work(ctx, field, func(el C.AXUIElementRef) (err error) {
 		now, ok := again(field)
-		if !ok {
-			return errGone
+		switch {
+		case !ok:
+			return gone{}
+		case now.Kind == screen.Password: // since it was read
+			return errSecret
 		}
 		was = now.Lines
 		from, count, err = end(el, was, keep)
@@ -52,34 +55,54 @@ func (h *Hands) Write(ctx context.Context, app act.App, field screen.Item, keep 
 	if words.Same(string([]rune(was)[:keep])+s, was) {
 		return nil
 	}
-	for _, way := range ways(app, field, was, keep, from, count, s) {
-		switch err := work(ctx, field, way); {
+	last := func(el C.AXUIElementRef) error { return typeIn(app, el, from, count, s) }
+	for _, way := range append(ways(app, field, was, keep, from, count, s), last) {
+		there := false
+		switch err := work(ctx, field, func(el C.AXUIElementRef) error {
+			if now, ok := again(field); !ok || !words.Same(now.Lines, was) {
+				there = true // the way before came after all, or they typed there themselves
+				return nil
+			}
+			return way(el)
+		}); {
 		case errors.Is(err, errCannot):
 			continue
-		case err != nil:
+		case err != nil || there:
 			return err
 		}
 		if there, err := h.arrives(ctx, field, was); there || err != nil {
 			return err
 		}
 	}
-	return work(ctx, field, func(el C.AXUIElementRef) error { return typeIn(app, el, from, count, s) })
+	return nil // what comes of it shows in the window
 }
 
 // ways are how a field may take a text at once: in place of what is marked, or with all
 // of it given anew, where that loses nothing of how the text that stays is set.
 func ways(app act.App, field screen.Item, was string, keep, from, count int, s string) []func(C.AXUIElementRef) error {
-	h, _ := field.Ref.(hold)
-	web := h.in != nil && h.in.items()[h.at].web != 0
+	page := pageOf(field)
 	return []func(C.AXUIElementRef) error{
-		func(el C.AXUIElementRef) error { return replace(app, el, from, count, s, web) },
+		func(el C.AXUIElementRef) error { return replace(app, el, page, from, count, s) },
 		func(el C.AXUIElementRef) error {
-			if from > 0 && (!web || C.ax_styled(el) != 0) {
+			if page == 0 && from > 0 || page != 0 && C.ax_parts(el, flag(from > 0)) != 0 {
 				return errCannot
 			}
 			return put(el, string([]rune(was)[:keep])+s)
 		},
 	}
+}
+
+// pageOf is the web page that an item stands in, or 0.
+func pageOf(it screen.Item) C.AXUIElementRef {
+	h, ok := it.Ref.(hold)
+	if !ok {
+		return 0
+	}
+	all := h.in.items()
+	if at := int(all[h.at].page); at >= 0 {
+		return all[at].el
+	}
+	return 0
 }
 
 // end is the part of a field behind the letters that stay, in macOS's counting.
@@ -122,7 +145,7 @@ func (h *Hands) now(ctx context.Context, field screen.Item) (string, error) {
 		return "", err
 	}
 	if !ok {
-		return "", errGone
+		return "", gone{}
 	}
 	return now.Lines, nil
 }
@@ -146,7 +169,10 @@ func units(s string, letters int) int {
 
 func length(s string) int { return units(s, utf8.RuneCountInString(s)) }
 
-func replace(app act.App, el C.AXUIElementRef, from, count int, s string, web bool) error {
+func replace(app act.App, el, page C.AXUIElementRef, from, count int, s string) error {
+	if page != 0 && C.ax_operates(page) == 0 {
+		return errCannot
+	}
 	if err := why(C.ax_cursor(C.int(app.PID), el)); err != nil {
 		return err
 	}
@@ -155,8 +181,8 @@ func replace(app act.App, el C.AXUIElementRef, from, count int, s string, web bo
 	}
 	c := C.CString(s)
 	defer C.free(unsafe.Pointer(c))
-	if web {
-		return why(C.ax_operate(el, c, flag(count > 0)))
+	if page != 0 {
+		return why(C.ax_operate(page, c, flag(count > 0)))
 	}
 	return why(C.ax_replace(el, c))
 }

@@ -66,8 +66,6 @@ func (h *Hands) kind(id, path string) act.AppKind {
 
 // traits looks them up once for each app.
 func (h *Hands) traits(path string) traits {
-	h.mu.Lock()
-	defer h.mu.Unlock()
 	t, known := h.kinds[path]
 	if !known {
 		c := C.CString(path)
@@ -88,8 +86,6 @@ func (h *Hands) wake(ctx context.Context, app act.App) (asked bool) {
 		if path == "" || !h.traits(path).silent {
 			return
 		}
-		h.mu.Lock()
-		defer h.mu.Unlock()
 		if asked = !h.woken[app.PID]; asked {
 			h.woken[app.PID] = true
 			C.ax_wake(C.int(app.PID), 1) // Chrome says no and does it all the same
@@ -148,6 +144,9 @@ func (h *Hands) Launch(ctx context.Context, name string) error {
 // Browse opens an address in app when that is a browser, else in the one the
 // person uses.
 func (h *Hands) Browse(ctx context.Context, address string, app act.App) error {
+	if !strings.HasPrefix(address, "https://") && !strings.HasPrefix(address, "http://") {
+		return errors.New("that is no web address") // other kinds open apps, and may have them do something
+	}
 	a := C.CString(address)
 	defer C.free(unsafe.Pointer(a))
 	return opens(ctx, func(what C.uintptr_t) {
