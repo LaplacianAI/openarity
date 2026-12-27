@@ -1,5 +1,5 @@
 /** Writing a line of what agents know of someone: a new one, or one changed. */
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useState } from "react";
 
 import { addKnown, listChatsOf } from "@/api";
@@ -131,6 +131,7 @@ export function Writing<T>({
   initial,
   hint,
   ready = true,
+  saving: key,
   save,
   onSaved,
   onCancel,
@@ -142,6 +143,12 @@ export function Writing<T>({
   hint: string;
   /** Whether the rest of it, in children, is chosen. */
   ready?: boolean;
+  /**
+   * Where its saves are told of: opened again while one is on its way, it
+   * saves nothing more until that has landed, as the line it is of is then
+   * another.
+   */
+  saving?: readonly unknown[];
   save: (text: string) => Promise<T>;
   onSaved: (saved: T) => void;
   onCancel: () => void;
@@ -152,7 +159,15 @@ export function Writing<T>({
   const [changed, setText] = useState<string | null>(null);
   const text = changed ?? initial;
   const id = useId();
-  const saving = useMutation({ mutationFn: save, onSuccess: (saved) => onSaved(saved) });
+  const saving = useMutation({
+    mutationKey: key,
+    mutationFn: save,
+    onSuccess: (saved) => onSaved(saved),
+  });
+  const onItsWay = useIsMutating({ mutationKey: key ?? [id] }) > 0 || saving.isPending;
+  // One from before this was opened: Save waits for it, and says why.
+  const earlier = onItsWay && !saving.isPending;
+  const [waited] = useState(earlier);
   const typed = text.trim();
   const long = [...typed].length;
   const canSave = ready && typed !== "" && typed !== initial && long <= KNOWN_MAX;
@@ -179,7 +194,7 @@ export function Writing<T>({
       className="space-y-4"
       onSubmit={(e) => {
         e.preventDefault();
-        if (canSave && !saving.isPending) saving.mutate(typed);
+        if (canSave && !onItsWay) saving.mutate(typed);
       }}
     >
       <div className="space-y-1.5">
@@ -191,7 +206,9 @@ export function Writing<T>({
           </Field>
         )}
         <div id={`${id}-more`} className="flex items-baseline justify-between gap-3">
-          <p className="text-xs text-muted-foreground">{hint}</p>
+          <p className="text-xs text-muted-foreground">
+            {earlier ? "Your last change is still being saved. Save this one after it." : hint}
+          </p>
           {long > KNOWN_MAX - 40 ? (
             <span
               className={cn(
@@ -203,6 +220,10 @@ export function Writing<T>({
             </span>
           ) : null}
         </div>
+        {/* The hint is read as the box takes the focus; that the wait is over, here, whether or not there is more to save. */}
+        <p role="status" className="sr-only">
+          {waited && !earlier ? "The earlier save has finished." : ""}
+        </p>
         <Problem error={saving.error} />
       </div>
       {children}
@@ -210,12 +231,7 @@ export function Writing<T>({
         <Button type="button" variant="outline" className="max-sm:h-11" onClick={onCancel}>
           Cancel
         </Button>
-        <Button
-          type="submit"
-          className="max-sm:h-11"
-          disabled={!canSave}
-          loading={saving.isPending}
-        >
+        <Button type="submit" className="max-sm:h-11" disabled={!canSave} loading={onItsWay}>
           Save
         </Button>
       </div>

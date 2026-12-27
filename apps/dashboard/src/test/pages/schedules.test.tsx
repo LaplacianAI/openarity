@@ -34,7 +34,7 @@ afterEach(() => {
 });
 
 const ALL = ["schedule:read", "schedule:write"];
-const MANAGER = [...ALL, "schedule:manage"];
+const MANAGER = [...ALL, "schedule:manage", "run:write"];
 
 function schedule(over: Partial<Schedule> = {}): Schedule {
   return {
@@ -800,19 +800,56 @@ describe("a schedule's page", () => {
   });
 
   it("says why a paused one paused, and offers Take over only to a manager when its maker is gone", async () => {
-    page(schedule({ status: "paused", paused_reason: "maker_gone", next_fire_at: undefined }), [
-      ...ALL,
-      "schedule:manage",
-    ]);
+    page(
+      schedule({
+        status: "paused",
+        paused_reason: "maker_gone",
+        created_by: "someone-else",
+        maker_cannot_resume: true,
+        can_take_over: true,
+        next_fire_at: undefined,
+      }),
+      MANAGER,
+    );
     at("/ui/schedules/s1");
-    expect(await screen.findByText("Paused: its maker left the team.")).toBeInTheDocument();
+    expect(
+      await screen.findByText("Paused: its maker left the team. An admin can take it over."),
+    ).toBeInTheDocument();
     expect(await screen.findByRole("button", { name: "Take over" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Resume" })).toBeInTheDocument();
+    // Resume is refused whoever asks, so it is not offered, nor said to be.
+    expect(screen.queryByRole("button", { name: "Resume" })).not.toBeInTheDocument();
+    expect(
+      screen.getByText(/Made by someone else: you may take it over or delete it\./),
+    ).toBeInTheDocument();
 
     cleanup();
-    page(schedule({ status: "paused", paused_reason: "maker_gone", next_fire_at: undefined }));
+    page(
+      schedule({
+        status: "paused",
+        paused_reason: "maker_gone",
+        created_by: "someone-else",
+        maker_cannot_resume: true,
+        can_take_over: true,
+        next_fire_at: undefined,
+      }),
+    );
     at("/ui/schedules/s1");
-    expect(await screen.findByRole("button", { name: "Resume" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Delete" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Take over" })).not.toBeInTheDocument();
+
+    // Nor of one's own, which taking over would be refused as resuming is.
+    cleanup();
+    page(
+      schedule({
+        status: "paused",
+        paused_reason: "maker_cannot_run",
+        maker_cannot_resume: true,
+        can_take_over: true,
+      }),
+      MANAGER,
+    );
+    at("/ui/schedules/s1");
+    expect(await screen.findByRole("button", { name: "Edit" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Take over" })).not.toBeInTheDocument();
   });
 
@@ -903,40 +940,28 @@ describe("a schedule's page", () => {
   });
 
   // Only its maker may give it an agent, so once they left nobody could.
-  it("lets a manager take over one with no agent only once its maker is known to have left", async () => {
+  it("lets a manager take over one with no agent only when the brain says it can be", async () => {
     const none = schedule({
       created_by: "user-raj",
       status: "paused",
       paused_reason: "no_agent",
       agent_id: undefined,
-    });
-    const members = (ids: string[], next_cursor?: string) => ({
-      "GET /teams/{id}/members": {
-        body: {
-          items: ids.map((user_id) => ({ user_id, subject: user_id, role: "member" })),
-          next_cursor,
-        },
-      },
+      maker_cannot_resume: true,
+      can_take_over: true,
     });
     const TAKE = "POST /teams/{id}/schedules/{sid}/take-over";
-    page(none, MANAGER, { ...members([ME]), [TAKE]: { body: { ...none, created_by: ME } } });
+    page(none, MANAGER, {
+      [TAKE]: {
+        body: { ...none, created_by: ME, maker_cannot_resume: undefined, can_take_over: undefined },
+      },
+    });
     at("/ui/schedules/s1");
     await userEvent.click(await screen.findByRole("button", { name: "Take over" }));
     expect(await screen.findByRole("button", { name: "Choose an agent" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Take over" })).not.toBeInTheDocument();
     expect(toasts.success).toHaveBeenCalledWith(
       "standup is yours; it stays paused until you choose its agent",
     );
-
-    // Still in the team, or not all of the team read: not offered.
-    for (const still of [members([ME, "user-raj"]), members([ME], "more")]) {
-      cleanup();
-      const seen = page(none, MANAGER, still);
-      at("/ui/schedules/s1");
-      expect(await screen.findByText(/Its maker can choose one/)).toBeInTheDocument();
-      await waitFor(() => expect(seen.some((s) => s.path.includes("/members"))).toBe(true));
-      await act(async () => {});
-      expect(screen.queryByRole("button", { name: "Take over" })).not.toBeInTheDocument();
-    }
   });
 
   it("shows a manager that another's has no agent, and nothing that would be refused", async () => {
@@ -948,18 +973,13 @@ describe("a schedule's page", () => {
         agent_id: undefined,
       }),
       MANAGER,
-      {
-        "GET /teams/{id}/members": {
-          body: { items: [{ user_id: "someone-else", subject: "x", role: "member" }] },
-        },
-      },
     );
     at("/ui/schedules/s1");
     expect(
       await screen.findByText("Paused: it has no agent to run it. Its maker can choose one."),
     ).toBeInTheDocument();
     expect(await screen.findByRole("button", { name: "Delete" })).toBeInTheDocument();
-    for (const name of ["Resume", "Choose an agent"])
+    for (const name of ["Resume", "Choose an agent", "Take over"])
       expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
   });
 
@@ -1075,15 +1095,50 @@ describe("a schedule's page", () => {
         created_by: "someone-else",
         status: "paused",
         paused_reason: "maker_gone",
+        maker_cannot_resume: true,
+        can_take_over: true,
         next_fire_at: undefined,
       }),
-      ["schedule:read", "schedule:manage"],
+      ["schedule:read", "schedule:manage", "run:write"],
     );
     at("/ui/schedules/s1");
     expect(await screen.findByRole("button", { name: "Take over" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Resume" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Delete" })).not.toBeInTheDocument();
   });
+
+  // It would run as them, so the brain refuses one who may not run it or post there.
+  it.each([
+    ["own", ["channel:write"], "Taking it over needs run:write, as it would run as you."],
+    ["channel", ["run:write"], "Taking it over needs channel:write, as it would run as you."],
+    ["chat", [], "Taking it over needs run:write and channel:write, as it would run as you."],
+    ["own", ["run:write"], null],
+    ["channel", ["run:write", "channel:write"], null],
+  ] as const)(
+    "says what a manager lacks to take over one answering in %s with %j",
+    async (kind, has, needs) => {
+      page(
+        schedule({
+          created_by: "someone-else",
+          status: "paused",
+          paused_reason: "maker_gone",
+          target: { kind, label: "Acme" },
+          maker_cannot_resume: true,
+          can_take_over: true,
+        }),
+        [
+          ...ALL.filter((p) => p !== "run:write" && p !== "channel:write"),
+          "schedule:manage",
+          ...has,
+        ],
+      );
+      at("/ui/schedules/s1");
+      if (needs) expect(await screen.findByText(new RegExp(needs))).toBeInTheDocument();
+      else expect(await screen.findByRole("button", { name: "Take over" })).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Take over" }) === null).toBe(needs !== null);
+      expect(screen.queryByText(/Taking it over needs/) !== null).toBe(needs !== null);
+    },
+  );
 
   it("offers nothing to change without schedule:write, and says so", async () => {
     page(schedule(), ["schedule:read"]);
@@ -1202,7 +1257,7 @@ describe("the team's schedule settings", () => {
 });
 
 describe("the line over a schedule's own conversation", () => {
-  function strip(sessionExtra: Record<string, string>) {
+  function strip(sessionExtra: Record<string, string>, client?: QueryClient) {
     const Probe = () => (
       <TriggerStrip
         teamId={TEAM}
@@ -1225,10 +1280,15 @@ describe("the line over a schedule's own conversation", () => {
       path: "/x",
       component: Probe,
     });
-    return showAt("/x", [
-      ["/x", probe as never],
-      ["/ui/schedules/$scheduleId", DetailRoute],
-    ]);
+    return showAt(
+      "/x",
+      [
+        ["/x", probe as never],
+        ["/ui/schedules/$scheduleId", DetailRoute],
+      ],
+      false,
+      client,
+    );
   }
 
   it("names it, says when it fires next, and marks what it did as seen", async () => {
@@ -1277,6 +1337,27 @@ describe("the line over a schedule's own conversation", () => {
     strip({ schedule_id: "s1" });
     expect(await screen.findByText(/paused · needs an agent/)).toBeInTheDocument();
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  it("offers no Resume of one its maker cannot start again, which is refused", async () => {
+    const paused = schedule({ status: "paused", next_fire_at: undefined });
+    for (const stuck of [undefined, true]) {
+      brain({
+        ...signedIn(ALL),
+        "GET /teams/{id}/schedules/{sid}": { body: { ...paused, maker_cannot_resume: stuck } },
+        "POST /teams/{id}/scheduled/news/seen": { status: 204 },
+      });
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      strip({ schedule_id: "s1" }, client);
+      expect(await screen.findByText(/paused/)).toBeInTheDocument();
+      // What the reader may do has arrived: nothing more changes what is offered.
+      await waitFor(() => {
+        expect(client.getQueryState(["permissions", TEAM])?.status).toBe("success");
+        expect(client.isFetching()).toBe(0);
+      });
+      expect(screen.queryAllByRole("button")).toHaveLength(stuck ? 0 : 1);
+      cleanup();
+    }
   });
 
   it("says a watcher's state in words when it has no next look", async () => {

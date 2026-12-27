@@ -219,8 +219,10 @@ beside a bar keeps two decimals at most and is grouped in threes; an axis's
 ticks are short (25K, 1.5M) with the fewest decimals that round none of them,
 six significant digits where three decimals are not enough. Both round as
 `Intl.NumberFormat` does, half away from zero on the shortest decimal that
-reads back as the value, so 0.125 is 0.13. The dashboard's and the brain's
-tests read this table, so each case holds for both.
+reads back as the value, so 0.125 is 0.13. The range an axis covers, its
+ticks and which categories are labelled are worked out alike too. The
+dashboard's and the brain's tests read this table, so each case holds for
+both.
 
 |Case|In|Reads|
 |---|---|---|
@@ -229,6 +231,7 @@ tests read this table, so each case holds for both.
 |`number`|`1.005`|`1.01`|
 |`number`|`0.005`|`0.01`|
 |`number`|`-0.005`|`-0.01`|
+|`number`|`-0.004`|`0`|
 |`number`|`1234567.891`|`1,234,567.89`|
 |`number`|`999.995`|`1,000`|
 |`number`|`12345.675`|`12,345.68`|
@@ -237,20 +240,35 @@ tests read this table, so each case holds for both.
 |`number`|`-2.5`|`-2.5`|
 |`number`|`1e-9`|`0`|
 |`number`|`0`|`0`|
-|`ticks`|`0 250000 500000 750000 1000000`|`0 250K 500K 750K 1M`|
-|`ticks`|`0 500000 1000000 1500000`|`0 500K 1M 1.5M`|
-|`ticks`|`0 0.5 1`|`0 0.5 1`|
-|`ticks`|`0 999.6`|`0 999.6`|
-|`ticks`|`999499 999999`|`999.499K 999.999K`|
-|`ticks`|`-1500 0 1500`|`-1.5K 0 1.5K`|
-|`ticks`|`0 1000000000000000`|`0 1000T`|
-|`ticks`|`0 2e-7 4e-7`|`0 0.0000002 0.0000004`|
-|`ticks`|`0 0.00012 0.00024`|`0 0.00012 0.00024`|
-|`ticks`|`0 123456789`|`0 123.457M`|
-|`ticks`|`1234.5678 1234.5679`|`1,234.57 1,234.57`|
-|`ticks`|`0 2.5 5 7.5 10`|`0 2.5 5 7.5 10`|
-|`ticks`|`999.6 1000`|`999.6 1K`|
-|`ticks`|`500000 999999.6`|`500K 1M`|
+|`tickLabels`|`0 250000 500000 750000 1000000`|`0 250K 500K 750K 1M`|
+|`tickLabels`|`0 500000 1000000 1500000`|`0 500K 1M 1.5M`|
+|`tickLabels`|`0 0.5 1`|`0 0.5 1`|
+|`tickLabels`|`0 999.6`|`0 999.6`|
+|`tickLabels`|`999499 999999`|`999.499K 999.999K`|
+|`tickLabels`|`-1500 0 1500`|`-1.5K 0 1.5K`|
+|`tickLabels`|`0 1000000000000000`|`0 1000T`|
+|`tickLabels`|`0 2e-7 4e-7`|`0 0.0000002 0.0000004`|
+|`tickLabels`|`0 0.00012 0.00024`|`0 0.00012 0.00024`|
+|`tickLabels`|`0 123456789`|`0 123.457M`|
+|`tickLabels`|`1234.5678 1234.5679`|`1,234.57 1,234.57`|
+|`tickLabels`|`0 2.5 5 7.5 10`|`0 2.5 5 7.5 10`|
+|`tickLabels`|`999.6 1000`|`999.6 1K`|
+|`tickLabels`|`500000 999999.6`|`500K 1M`|
+|`domain`|`3 9`|`0 9`|
+|`domain`|`-2 5`|`-2 5`|
+|`domain`|`100 120`|`0 120`|
+|`domain`|`0 0`|`0 1`|
+|`domain`|`-4 -1`|`-4 0`|
+|`ticks`|`0 100`|`0 50 100`|
+|`ticks`|`0 4`|`0 1 2 3 4`|
+|`ticks`|`0 1140`|`0 500 1000 1500`|
+|`ticks`|`0 7`|`0 2 4 6 8`|
+|`ticks`|`-2 5`|`-2 0 2 4 6`|
+|`ticks`|`0 0.3`|`0 0.1 0.2 0.3`|
+|`labelled`|`3 5`|`0 1 2`|
+|`labelled`|`14 4`|`0 5 10 13`|
+|`labelled`|`11 4`|`0 4 10`|
+|`labelled`|`5 1`|`0 4`|
 
 ### Terminals
 

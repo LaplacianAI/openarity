@@ -1940,6 +1940,10 @@ export type Schedule = {
   earlier_session_id?: string;
   status: ScheduleStatus;
   paused_reason?: PausedReason;
+  /** Paused, and its maker left, or may no longer run it or post where it answers. Not said in a list. */
+  maker_cannot_resume?: boolean;
+  /** Then, that an admin may take it over: its answers do not go to its maker alone. */
+  can_take_over?: boolean;
   next_fire_at?: string;
   /** The next three times, or none once it will not fire again. */
   upcoming: string[];
@@ -2019,6 +2023,10 @@ export type Watcher = {
   earlier_session_id?: string;
   status: WatcherStatus;
   paused_reason?: PausedReason;
+  /** As a schedule's. */
+  maker_cannot_resume?: boolean;
+  /** As a schedule's. */
+  can_take_over?: boolean;
   next_check_at?: string;
   last_check_at?: string;
   last_run_at?: string;

@@ -370,19 +370,33 @@ func TestAScheduleInAChatRunsInTheChatsConversation(t *testing.T) {
 		t.Errorf("%d runs in its own conversation, want none", n)
 	}
 
-	// Its maker's DM is theirs alone: it is not handed on.
-	c.exec(t, `UPDATE schedules SET status = 'paused', paused_reason = 'maker_gone', next_fire_at = NULL WHERE id = $1`, v.ID)
+	// Its maker's DM is theirs alone: it is not handed on, and is not said to be.
+	c.exec(t, `UPDATE schedules SET created_by = NULL, status = 'paused', paused_reason = 'maker_gone', next_fire_at = NULL WHERE id = $1`, v.ID)
+	if v, err := c.service.Schedule(t.Context(), Who{Team: c.team, User: c.other, Manage: true}, Ref{ID: v.ID}); err != nil || v.CanTakeOver || !v.MakerCannotResume {
+		t.Errorf("one in its maker's direct messages says %+v, %v; want only that its maker cannot resume it", v.hold, err)
+	}
 	_, err = c.service.TakeOver(t.Context(), Who{Team: c.team, User: c.other, Manage: true}, Ref{ID: v.ID})
 	kindIs(t, err, Conflict, "direct messages")
+	_, err = c.service.Resume(t.Context(), Who{Team: c.team, User: c.other, Manage: true}, Ref{ID: v.ID})
+	kindIs(t, err, Conflict, "has left; it answers them alone, so nobody else can take it over")
 
 	// Nor is one in their own thread.
 	thread := c.session(t, c.slack, "C0RELEASE:1700000000.000900", "thread", &c.maker, now.Add(-time.Hour))
 	in = hourly("in my thread")
 	in.Target = Target{Kind: TargetChat, SessionID: thread}
 	th := c.make(t, in)
-	c.exec(t, `UPDATE schedules SET status = 'paused', paused_reason = 'maker_gone', next_fire_at = NULL WHERE id = $1`, th.ID)
+	c.exec(t, `UPDATE schedules SET created_by = NULL, status = 'paused', paused_reason = 'maker_gone', next_fire_at = NULL WHERE id = $1`, th.ID)
 	_, err = c.service.TakeOver(t.Context(), Who{Team: c.team, User: c.other, Manage: true, ChannelWrite: true}, Ref{ID: th.ID})
 	kindIs(t, err, Conflict, "own thread")
+
+	// One whose conversation is gone can be run by nobody, whoever its maker
+	// is, so its maker is not said to be what holds it.
+	c.exec(t, `DELETE FROM sessions WHERE schedule_id = $1`, th.ID)
+	gone := scheduleOf(&th.Schedule)
+	gone.status, gone.maker = Paused, nil
+	if h, err := c.service.holdOf(t.Context(), gone); err != nil || h != (hold{}) {
+		t.Errorf("one with no conversation says %+v, %v; want nothing", h, err)
+	}
 }
 
 // Posting at a channel's top level takes channel:write and is checked on the
@@ -398,6 +412,9 @@ func TestAChannelPostIsCheckedAgainAndItsThreadReadsIt(t *testing.T) {
 	c.plat.nameErr = &gateway.Refusal{Msg: "the app is not in that channel: invite it first, with /invite"}
 	_, err = c.service.CreateSchedule(t.Context(), writer, Origin{}, in)
 	kindIs(t, err, Invalid, "/invite")
+	c.plat.nameErr = errors.New("slack said internal_error")
+	_, err = c.service.CreateSchedule(t.Context(), writer, Origin{}, in)
+	kindIs(t, err, Unavailable, "try again in a moment")
 
 	c.plat.nameErr = nil
 	v, err := c.service.CreateSchedule(t.Context(), writer, Origin{}, in)
@@ -430,7 +447,7 @@ func TestAChannelPostIsCheckedAgainAndItsThreadReadsIt(t *testing.T) {
 	}
 
 	// It can be handed on, to one who may write to channels.
-	c.exec(t, `UPDATE schedules SET status = 'paused', paused_reason = 'maker_gone', next_fire_at = NULL WHERE id = $1`, v.ID)
+	c.exec(t, `UPDATE schedules SET created_by = NULL, status = 'paused', paused_reason = 'maker_gone', next_fire_at = NULL WHERE id = $1`, v.ID)
 	_, err = c.service.TakeOver(t.Context(), Who{Team: c.team, User: c.other, Manage: true}, Ref{ID: v.ID})
 	kindIs(t, err, Forbidden, "channel:write")
 	if _, err := c.service.TakeOver(t.Context(), Who{Team: c.team, User: c.other, Manage: true, ChannelWrite: true}, Ref{ID: v.ID}); err != nil {
@@ -538,6 +555,9 @@ func TestADirectScheduleOpensTheMakersConversation(t *testing.T) {
 	c.plat.openErr = &gateway.Refusal{Msg: "the Slack app needs the im:write scope to message you directly"}
 	_, err := c.service.CreateSchedule(t.Context(), c.who(), Origin{}, in)
 	kindIs(t, err, Invalid, "im:write")
+	c.plat.openErr = errors.New("slack said internal_error")
+	_, err = c.service.CreateSchedule(t.Context(), c.who(), Origin{}, in)
+	kindIs(t, err, Unavailable, "try again in a moment")
 	if n := c.count(t, `SELECT count(*) FROM schedules`); n != 0 {
 		t.Errorf("%d schedules after a refusal, want none", n)
 	}

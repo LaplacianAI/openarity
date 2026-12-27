@@ -13,15 +13,14 @@ import (
 )
 
 // A trigger is what the rules shared by schedules and watchers read of
-// either: whose it is, where it answers and why it paused. One set of rules
+// either: whose it is, what it runs and where it answers. One set of rules
 // for both, so "may this maker still post here" cannot drift between them.
 type trigger struct {
-	id, team     uuid.UUID
-	maker        *uuid.UUID
-	agent        *uuid.UUID
-	target       string
-	status       string
-	pausedReason *string
+	id, team uuid.UUID
+	maker    *uuid.UUID
+	agent    *uuid.UUID
+	target   string
+	status   string
 	// noun is what it is, as a person reads it: "schedule" or "watcher".
 	noun string
 }
@@ -29,14 +28,14 @@ type trigger struct {
 func scheduleOf(row *db.Schedule) trigger {
 	return trigger{
 		id: row.ID, team: row.TeamID, maker: row.CreatedBy, agent: row.AgentID, target: row.Target,
-		status: row.Status, pausedReason: row.PausedReason, noun: "schedule",
+		status: row.Status, noun: "schedule",
 	}
 }
 
 func watcherOf(row *db.Watcher) trigger {
 	return trigger{
 		id: row.ID, team: row.TeamID, maker: row.CreatedBy, agent: row.AgentID, target: row.Target,
-		status: row.Status, pausedReason: row.PausedReason, noun: "watcher",
+		status: row.Status, noun: "watcher",
 	}
 }
 
@@ -94,15 +93,44 @@ func makerMayPost(ctx context.Context, q *db.Queries, t trigger) (bool, error) {
 	return may, nil
 }
 
+// mayResume refuses to start a paused trigger again unless its maker may still
+// run it and post where it answers, and it has an agent. The refusal says what
+// is left to do, which for one that answers its maker alone is not to have it
+// taken over.
+func mayResume(ctx context.Context, q *db.Queries, t trigger) error {
+	group, err := postsInGroup(ctx, q, t)
+	if err != nil {
+		return err
+	}
+	left := "an admin can take it over first"
+	if !handsOn(t, group) {
+		left = "it answers them alone, so nobody else can take it over"
+	}
+	who := "the person who made this " + t.noun
+	if t.maker == nil {
+		return refuse(Conflict, "%s has left; %s", who, left)
+	}
+	if err := mayRun(ctx, q, t.team, *t.maker, Conflict,
+		who+" may no longer start runs in this team; "+left); err != nil {
+		return err
+	}
+	if may, err := makerMayPost(ctx, q, t); err != nil {
+		return err
+	} else if !may {
+		return refuse(Conflict, "%s may no longer post where a group reads it (channel:write); %s", who, left)
+	}
+	return hasAgent(t)
+}
+
 // makerStuck is a paused trigger its maker cannot resume: they left, or may no
-// longer run or post where it answers. Whatever paused it, it counts once its
-// maker lost what it needs, or nobody could ever resume it: one with no agent
-// is given another by its maker alone.
+// longer run or post where it answers. It is read from who its maker is now,
+// never from why it paused, which may be about the maker before them or have
+// passed since.
 func makerStuck(ctx context.Context, q *db.Queries, t trigger) (bool, error) {
-	if t.status != Paused || t.pausedReason == nil {
+	if t.status != Paused {
 		return false, nil
 	}
-	if *t.pausedReason == MakerGone || *t.pausedReason == MakerCannotRun || t.maker == nil {
+	if t.maker == nil {
 		return true, nil
 	}
 	may, err := q.MemberMay(ctx, db.MemberMayParams{TeamID: t.team, UserID: *t.maker, Action: runWrite})
@@ -114,6 +142,91 @@ func makerStuck(ctx context.Context, q *db.Queries, t trigger) (bool, error) {
 	}
 	posts, err := makerMayPost(ctx, q, t)
 	return !posts, err
+}
+
+// handsOn is whether one can be given to someone else, group being whether a
+// group reads its answers: not one whose answers would still reach the person
+// who made it, in their own direct messages or their own thread.
+func handsOn(t trigger, group bool) bool {
+	return t.target != TargetDirect && (t.target != TargetChat || group)
+}
+
+// takeOver refuses unless who may take a trigger over, and holds them: its
+// maker cannot resume it, it can be handed on, and who, as whom it runs from
+// then, may run it and post where a group reads it.
+func takeOver(ctx context.Context, q *db.Queries, who Who, t trigger) error {
+	stuck, err := makerStuck(ctx, q, t)
+	if err != nil {
+		return err
+	}
+	if !stuck {
+		return refuse(Conflict, "only a paused %s whose maker left, or may no longer run or post where it "+
+			"answers, can be taken over", t.noun)
+	}
+	group, err := postsInGroup(ctx, q, t)
+	if err != nil {
+		return err
+	}
+	if !handsOn(t, group) {
+		return refuse(Conflict, "this %s answers in its maker's direct messages or their own thread, "+
+			"so it cannot be handed on; delete it and make another", t.noun)
+	}
+	if err := holdTaker(ctx, q, who.User); err != nil {
+		return err
+	}
+	if err := mayRun(ctx, q, t.team, who.User, Forbidden,
+		"you may not start runs in this team, so a "+t.noun+" taken over by you could not run"); err != nil {
+		return err
+	}
+	if group && !who.ChannelWrite {
+		return refuse(Forbidden, "this %s posts where a group reads it, which takes channel:write", t.noun)
+	}
+	return nil
+}
+
+// takenReason is why one taken over is paused, now that a reason about the
+// maker before is not about its maker: it waits for the new one to resume it,
+// or to choose its agent.
+func takenReason(was *string, agent *uuid.UUID) *string {
+	switch {
+	case was == nil || (*was != MakerGone && *was != MakerCannotRun):
+		return was
+	case agent == nil:
+		return ptr(NoAgent)
+	}
+	return ptr(ByPerson)
+}
+
+// A hold is what keeps a paused trigger from being started again.
+type hold struct {
+	// MakerCannotResume is that its maker left, or may no longer run it or
+	// post where it answers.
+	MakerCannotResume bool
+	// CanTakeOver is that an admin may take it over then: its answers do not
+	// go to its maker alone.
+	CanTakeOver bool
+}
+
+// holdOf reads what holds a paused trigger, whoever asks. One whose
+// conversation is gone can be run by nobody, whoever its maker is, so nothing
+// is said of them.
+func (s *Service) holdOf(ctx context.Context, t trigger) (h hold, err error) {
+	if t.status != Paused {
+		return hold{}, nil
+	}
+	err = s.store.InTx(ctx, func(q *db.Queries) error {
+		group, err := postsInGroup(ctx, q, t)
+		if err != nil {
+			return err
+		}
+		stuck, err := makerStuck(ctx, q, t)
+		h = hold{MakerCannotResume: stuck, CanTakeOver: stuck && handsOn(t, group)}
+		return err
+	})
+	if KindOf(err) == Conflict {
+		return hold{}, nil
+	}
+	return h, err
 }
 
 // A gate is what a trigger's run is stopped by before it starts, or nothing

@@ -197,7 +197,8 @@ func (c *Chats) OpensDirect(provider string) bool {
 	return ok
 }
 
-// OpenDirect is the session ref of the bot's direct conversation with user. A *Refusal is the platform's no, said for a person.
+// OpenDirect is the session ref of the bot's direct conversation with user. A
+// *Refusal is the platform's no, said for a person; any other error may pass.
 func (c *Chats) OpenDirect(ctx context.Context, as ChannelBot, user string) (string, error) {
 	d, ok := c.reg.DirectOpener(as.Provider)
 	if !ok {
@@ -215,15 +216,11 @@ func (c *Chats) OpenDirect(ctx context.Context, as ChannelBot, user string) (str
 	if err != nil {
 		return "", err
 	}
-	ref, err := d.DirectRef(body)
-	if err != nil {
-		return "", &Refusal{Msg: err.Error()}
-	}
-	return ref, nil
+	return d.DirectRef(body)
 }
 
 // ChannelName is the name of a channel the bot can post in, by its id. A
-// *Refusal is the platform's no, said for a person.
+// *Refusal is the platform's no, said for a person; any other error may pass.
 func (c *Chats) ChannelName(ctx context.Context, as ChannelBot, ref string) (string, error) {
 	f, ok := c.reg.ChannelFinder(as.Provider)
 	if !ok {
@@ -241,11 +238,7 @@ func (c *Chats) ChannelName(ctx context.Context, as ChannelBot, ref string) (str
 	if err != nil {
 		return "", err
 	}
-	name, err := f.ChannelName(body)
-	if err != nil {
-		return "", &Refusal{Msg: err.Error()}
-	}
-	return name, nil
+	return f.ChannelName(body)
 }
 
 // InChat is whether the bot is in a conversation of the channel, as the platform
