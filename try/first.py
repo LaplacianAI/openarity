@@ -10,7 +10,7 @@ sp.run(['clang', '-fobjc-arc', '-framework', 'AppKit', '-o', str(app/'MacOS/Open
 shutil.copy('try/starter/Info.plist', app/'Info.plist'); sp.run(['codesign', '--force', '--sign', '-', str(app.parent)], check=True)
 build = home/'Library/Application Support/Openarity/build'; build.mkdir(parents=True, exist_ok=True)
 shutil.copy(built/'Contents/MacOS/Openarity', build/'openarity'); shutil.copy(built/'Contents/Helpers/openarity', build/'openarity-core')
-sp.run(['open', str(app.parent)], check=True); time.sleep(6); shot('s1-first-start')
+sp.run(['open', '-a', 'TextEdit']); time.sleep(3); sp.run(['open', str(app.parent)], check=True); time.sleep(6); shot('s1-first-start')
 print(running()); check('all three run', len(running().splitlines()) == 3)
 log = home/'Library/Logs/Openarity/openarity.log'; print('log:', log.read_text()[-1500:] if log.exists() else 'none')
 print('windows:', script('tell application "System Events" to get {name, title of every window} of every process whose name contains "penarity"'))

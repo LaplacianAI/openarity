@@ -61,6 +61,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 		}
 		NSApp.activate()
 		windows[name]?.makeKeyAndOrderFront(nil)
+		windows[name]?.orderFrontRegardless() // macOS may say no to the first, and then it would open behind another app
 	}
 
 	func windowWillClose(_ note: Notification) { windows = windows.filter { $0.value !== note.object as? NSWindow } }
