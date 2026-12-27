@@ -1182,6 +1182,24 @@ func TestWhatTheRunShowedIsOneLine(t *testing.T) {
 	}
 }
 
+// Steps for the person's computer are a line each, right under one another, made
+// safe as any of a model's. A look at it is the call that made it, and no line of
+// its own.
+func TestAStepForTheirComputerIsShown(t *testing.T) {
+	stream := frameOf("1", "device", `{"device_id":"7b1f","do":"press 4"}`) +
+		frameOf("2", "device", `{"device_id":"7b1f","do":"type \"Message\" \"The build\u001b[2J looks great.\""}`) +
+		frameOf("3", "device", `{"device_id":"7b1f","look":"look-9","call":"call-9"}`) +
+		frameOf("4", "said", `{"text":"Lee has your reply."}`) +
+		frameOf("", "end", `{"status":"succeeded"}`)
+	clitest.Routes(t, eventsRoute(http.StatusOK, stream))
+
+	out, _ := clitest.Execute(t, commands, "runs", "events", "platform", runID)
+	if want := "› on the person's computer: press 4\n› on the person's computer: type \"Message\" \"The build looks great.\"\n\n"; !strings.HasPrefix(out, want) ||
+		strings.Contains(out, "look-9") || strings.Contains(out, "call-9") || strings.Contains(out, "7b1f") {
+		t.Errorf("out = %q, want it to start with %q and to say nothing of the look", out, want)
+	}
+}
+
 // A question the run asked is a line saying so with the question under it,
 // made safe like an answer, and how it ended is a line of its own.
 func TestAQuestionAndItsEndAreShown(t *testing.T) {

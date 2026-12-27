@@ -71,6 +71,16 @@ type Delivery struct {
 	// go to, which stand in them with no mark, as an @ is. None where names are
 	// written.
 	Called []string
+	// Computer is that the run it starts may work Device, as its person allows;
+	// nil where they do not, and on any other way in.
+	Computer *Computer
+}
+
+// Computer is what an agent is shown of a computer it may work.
+type Computer struct {
+	// Screen is what the window in front says, as the list its steps go by.
+	// Empty where the words did not seem to be about it.
+	Screen string
 }
 
 type Sink interface {
