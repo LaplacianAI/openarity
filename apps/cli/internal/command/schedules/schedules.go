@@ -476,8 +476,9 @@ func printSchedule(opts *cli.Options, team string, s *client.Schedule, did strin
 				}
 				table.Row(label, line, "")
 			}
-			trigger.AgentRow(table, opts, s.AgentID, s.AgentName, string(s.Status),
-				"oa schedules update "+team+" "+trigger.Typed(s.Name, s.ID))
+			command := trigger.Command("schedules", team, s.Name, s.ID)
+			trigger.TakeOverRow(table, opts, s.CanTakeOver, command)
+			trigger.AgentRow(table, opts, s.AgentID, s.AgentName, string(s.Status), s.CanTakeOver, command)
 			trigger.AnswersRows(table, opts, s.Target, s.SessionID, s.EarlierSessionID)
 			if s.LastOutcome != nil {
 				at := ""

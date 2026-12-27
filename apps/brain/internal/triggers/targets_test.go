@@ -370,8 +370,11 @@ func TestAScheduleInAChatRunsInTheChatsConversation(t *testing.T) {
 		t.Errorf("%d runs in its own conversation, want none", n)
 	}
 
-	// Its maker's DM is theirs alone: it is not handed on.
+	// Its maker's DM is theirs alone: it is not handed on, and is not said to be.
 	c.exec(t, `UPDATE schedules SET status = 'paused', paused_reason = 'maker_gone', next_fire_at = NULL WHERE id = $1`, v.ID)
+	if v, err := c.service.Schedule(t.Context(), c.who(), Ref{ID: v.ID}); err != nil || v.CanTakeOver {
+		t.Errorf("one in its maker's direct messages says it can be taken over: %t, %v", v.CanTakeOver, err)
+	}
 	_, err = c.service.TakeOver(t.Context(), Who{Team: c.team, User: c.other, Manage: true}, Ref{ID: v.ID})
 	kindIs(t, err, Conflict, "direct messages")
 
@@ -398,6 +401,9 @@ func TestAChannelPostIsCheckedAgainAndItsThreadReadsIt(t *testing.T) {
 	c.plat.nameErr = &gateway.Refusal{Msg: "the app is not in that channel: invite it first, with /invite"}
 	_, err = c.service.CreateSchedule(t.Context(), writer, Origin{}, in)
 	kindIs(t, err, Invalid, "/invite")
+	c.plat.nameErr = errors.New("slack said internal_error")
+	_, err = c.service.CreateSchedule(t.Context(), writer, Origin{}, in)
+	kindIs(t, err, Unavailable, "try again in a moment")
 
 	c.plat.nameErr = nil
 	v, err := c.service.CreateSchedule(t.Context(), writer, Origin{}, in)
@@ -538,6 +544,9 @@ func TestADirectScheduleOpensTheMakersConversation(t *testing.T) {
 	c.plat.openErr = &gateway.Refusal{Msg: "the Slack app needs the im:write scope to message you directly"}
 	_, err := c.service.CreateSchedule(t.Context(), c.who(), Origin{}, in)
 	kindIs(t, err, Invalid, "im:write")
+	c.plat.openErr = errors.New("slack said internal_error")
+	_, err = c.service.CreateSchedule(t.Context(), c.who(), Origin{}, in)
+	kindIs(t, err, Unavailable, "try again in a moment")
 	if n := c.count(t, `SELECT count(*) FROM schedules`); n != 0 {
 		t.Errorf("%d schedules after a refusal, want none", n)
 	}

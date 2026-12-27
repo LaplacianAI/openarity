@@ -32,7 +32,7 @@ export function pausedSays(
     case "failing":
       return `Paused after ${failing}.`;
     case "maker_cannot_run":
-      return "Paused: its maker may no longer run this agent.";
+      return "Paused: its maker may no longer run it, or post where it answers.";
     case "maker_gone":
       return "Paused: its maker left the team.";
     case "no_agent":
@@ -140,14 +140,6 @@ export function watchesSays(w: Pick<Watcher, "source" | "url" | "every_seconds">
   return `${what}${at}${every}`;
 }
 
-/** Paused because its maker is gone or may no longer run it: what a manager may take over. */
-export function isOrphaned(x: Pick<Schedule | Watcher, "status" | "paused_reason">): boolean {
-  return (
-    x.status === "paused" &&
-    (x.paused_reason === "maker_gone" || x.paused_reason === "maker_cannot_run")
-  );
-}
-
 /**
  * Whose yes an agent's proposal or ask waits for: the reader's, its maker's,
  * or, while who the reader is is not known, a yes.
@@ -166,21 +158,26 @@ export function needsAgent(x: Pick<Schedule | Watcher, "agent_id" | "status">): 
 
 /**
  * What one with no agent opens with, before anything else it might say: it
- * starts nothing until it has one, which its maker alone may choose. Not
- * while its maker is gone or may no longer run it, which comes first. `left`
- * is that its maker left since it paused, so who takes it over chooses.
+ * starts nothing until it has one, which its maker alone may choose. That its
+ * maker is gone or may no longer run it comes first, as an agent alone would
+ * not start it again.
  */
-function noAgentSays(x: Schedule | Watcher, mine: boolean | null, left: boolean): string | null {
-  if (!needsAgent(x) || (isOrphaned(x) && !mine)) return null;
+function noAgentSays(x: Schedule | Watcher, mine: boolean | null): string | null {
+  if (!needsAgent(x)) return null;
+  const { paused_reason: why } = x;
+  if (!mine && (why === "maker_gone" || why === "maker_cannot_run")) return null;
   const paused = x.status === "paused";
   const says = paused ? pausedSays("no_agent") : "It has no agent to run it.";
   if (mine === null) return says;
   if (!mine)
-    return left
-      ? `${says} Its maker left the team: take it over to choose one.`
+    return x.can_take_over
+      ? `${says} Its maker left, or may no longer run it: an admin can take it over and choose one.`
       : `${says} Its maker can choose one.`;
   if (!paused) return `${says} Choose one.`;
-  return x.paused_reason === "no_agent"
+  // Whoever left and is back may start it again; one who lost the right may not.
+  if (why === "maker_cannot_run" || (x.can_take_over && why !== "maker_gone"))
+    return `${pausedSays("maker_cannot_run")} It has no agent either: once you may run it again, choose one and resume it.`;
+  return why === "no_agent"
     ? `${says} Choose one to start it again.`
     : `${says} Choose one, then resume it.`;
 }
@@ -188,16 +185,14 @@ function noAgentSays(x: Schedule | Watcher, mine: boolean | null, left: boolean)
 /**
  * The one line a schedule's page opens with: what is next, or what needs the
  * reader. `mine` is whether the reader made it; only its maker can confirm.
- * `left` is that its maker is known to have left the team.
  */
 export function scheduleFinding(
   s: Schedule,
   mine: boolean | null = true,
-  left = false,
   reader?: string,
 ): string | null {
   const y = yes(mine);
-  const none = noAgentSays(s, mine, left);
+  const none = noAgentSays(s, mine);
   if (none) return none;
   if (s.status === "proposed") return `Waiting for ${y.whose}: an agent proposed it.`;
   if (s.waiting_change)
@@ -213,13 +208,9 @@ export function scheduleFinding(
 }
 
 /** The same for a watcher. */
-export function watcherFinding(
-  w: Watcher,
-  mine: boolean | null = true,
-  left = false,
-): string | null {
+export function watcherFinding(w: Watcher, mine: boolean | null = true): string | null {
   const y = yes(mine);
-  const none = noAgentSays(w, mine, left);
+  const none = noAgentSays(w, mine);
   if (none) return none;
   if (w.status === "proposed") return `Waiting for ${y.whose}: an agent proposed it.`;
   if (w.status === "waiting_secret") {

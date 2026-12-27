@@ -565,16 +565,27 @@ func TestAnyPausedOneIsTakenOverOnceItsMakerCannotRunIt(t *testing.T) {
 			agent_id = CASE WHEN $2::text = 'no_agent' THEN NULL ELSE agent_id END WHERE id = $1`, v.ID, reason)
 		paused[reason] = v.ID
 	}
+	can := func(when string, want bool) {
+		t.Helper()
+		for reason, id := range paused {
+			if v, err := w.service.Schedule(t.Context(), admin, Ref{ID: id}); err != nil || v.CanTakeOver != want {
+				t.Errorf("%s, one paused as %s says it can be taken over: %t, %v; want %t", when, reason, v.CanTakeOver, err, want)
+			}
+		}
+	}
+	can("its maker there", false)
 	for _, id := range paused {
 		_, err := w.service.TakeOver(t.Context(), admin, Ref{ID: id})
 		kindIs(t, err, Conflict, "only a paused schedule whose maker left")
 	}
 	w.exec(t, `DELETE FROM team_members WHERE user_id = $1`, w.maker)
+	can("its maker gone", true)
 	for reason, id := range paused {
 		if v, err := w.service.TakeOver(t.Context(), admin, Ref{ID: id}); err != nil || v.CreatedBy == nil || *v.CreatedBy != w.other {
 			t.Errorf("one paused as %s, taken over: %v, %v", reason, v.CreatedBy, err)
 		}
 	}
+	can("taken over", false)
 	v, err := w.service.UpdateSchedule(t.Context(), admin, Ref{ID: paused[NoAgent]}, SchedulePatch{AgentID: &quill, Status: ptr(Active)})
 	if err != nil || v.Status != Active || v.AgentName != "quill" {
 		t.Errorf("given an agent by who took it over = %s by %q, %v", v.Status, v.AgentName, err)

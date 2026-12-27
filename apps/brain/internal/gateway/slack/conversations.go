@@ -29,7 +29,8 @@ func (provider) DirectRequest(creds gateway.Credentials, user string) (gateway.O
 	return req, nil
 }
 
-// DirectRef reads conversations.open's answer into the conversation's id.
+// DirectRef reads conversations.open's answer into the conversation's id. A no
+// it would give again is a Refusal.
 func (provider) DirectRef(body []byte) (string, error) {
 	var a struct {
 		OK      bool   `json:"ok"`
@@ -43,12 +44,12 @@ func (provider) DirectRef(body []byte) (string, error) {
 	}
 	switch {
 	case !a.OK && a.Error == "missing_scope":
-		return "", errors.New("the Slack app needs the im:write scope to message you directly: " +
-			"add it under OAuth & Permissions, then Reinstall to Workspace")
+		return "", &gateway.Refusal{Msg: "the Slack app needs the im:write scope to message you directly: " +
+			"add it under OAuth & Permissions, then Reinstall to Workspace"}
 	case !a.OK && a.Error == "user_not_found":
-		return "", errors.New("slack does not know you on this workspace")
+		return "", &gateway.Refusal{Msg: "slack does not know you on this workspace"}
 	case !a.OK:
-		return "", fmt.Errorf("slack would not open a direct conversation: %s", clip(a.Error))
+		return "", no(body)
 	case !channelPattern.MatchString(a.Channel.ID):
 		return "", errors.New("slack opened a conversation with no id")
 	}
@@ -106,18 +107,25 @@ func (provider) InChat(body []byte) (bool, error) {
 	case a.Error == "channel_not_found":
 		return false, nil
 	}
+	return false, no(body)
+}
+
+// no is an answer that says no, as an error: a Refusal when asking again would
+// get the same.
+func no(body []byte) error {
 	said, same, err := refused(body)
 	if err != nil {
-		return false, err
+		return err
 	}
 	if same {
-		return false, &gateway.Refusal{Msg: said}
+		return &gateway.Refusal{Msg: said}
 	}
-	return false, errors.New(said)
+	return errors.New(said)
 }
 
 // ChannelName reads conversations.info's answer: a channel the bot is in, by
-// name. One it is not in would refuse every post.
+// name. One it is not in would refuse every post. A no it would give again is
+// a Refusal.
 func (provider) ChannelName(body []byte) (string, error) {
 	var a channelInfo
 	if err := json.Unmarshal(body, &a); err != nil {
@@ -125,18 +133,18 @@ func (provider) ChannelName(body []byte) (string, error) {
 	}
 	switch {
 	case !a.OK && a.Error == "channel_not_found":
-		return "", errors.New("slack knows no such channel, or the app is not in it: invite the app to the channel first")
+		return "", &gateway.Refusal{Msg: "slack knows no such channel, or the app is not in it: invite the app to the channel first"}
 	case !a.OK && a.Error == "missing_scope":
-		return "", errors.New("the Slack app may not read that channel: it needs channels:read for a public one, " +
-			"groups:read for a private one")
+		return "", &gateway.Refusal{Msg: "the Slack app may not read that channel: it needs channels:read for a public one, " +
+			"groups:read for a private one"}
 	case !a.OK:
-		return "", fmt.Errorf("slack would not say what the channel is: %s", clip(a.Error))
+		return "", no(body)
 	case a.Channel.IsIM, a.Channel.IsMpIM:
-		return "", errors.New("that is a direct message, not a channel")
+		return "", &gateway.Refusal{Msg: "that is a direct message, not a channel"}
 	case a.Channel.IsArchived:
-		return "", errors.New("that channel is archived")
+		return "", &gateway.Refusal{Msg: "that channel is archived"}
 	case !a.Channel.IsMember:
-		return "", errors.New("the app is not in that channel: invite it first, with /invite")
+		return "", &gateway.Refusal{Msg: "the app is not in that channel: invite it first, with /invite"}
 	}
 	return a.Channel.Name, nil
 }

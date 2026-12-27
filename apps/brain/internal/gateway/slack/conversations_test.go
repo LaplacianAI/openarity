@@ -1,6 +1,7 @@
 package slack_test
 
 import (
+	"errors"
 	"net/url"
 	"strings"
 	"testing"
@@ -70,6 +71,37 @@ func TestADirectConversationsRefusalSaysWhatToDo(t *testing.T) {
 	} {
 		if _, err := p.DirectRef([]byte(body)); err == nil || !strings.Contains(err.Error(), says) {
 			t.Errorf("DirectRef(%s) = %v, want it to say %q", body, err, says)
+		}
+	}
+}
+
+// Slack's trouble is not its no: only what it would say again is a Refusal.
+func TestAnErrorThatMayPassIsNoRefusal(t *testing.T) {
+	t.Parallel()
+	p := lookups(t)
+	for body, want := range map[string]bool{
+		`{"ok":false,"error":"missing_scope"}`:  true,
+		`{"ok":false,"error":"token_revoked"}`:  true,
+		`{"ok":false,"error":"internal_error"}`: false,
+		`{"ok":false,"error":"ratelimited"}`:    false,
+		`not json`:                              false,
+	} {
+		_, direct := p.DirectRef([]byte(body))
+		_, name := p.ChannelName([]byte(body))
+		for what, err := range map[string]error{"DirectRef": direct, "ChannelName": name} {
+			var refused *gateway.Refusal
+			if err == nil || errors.As(err, &refused) != want {
+				t.Errorf("%s(%s) = %v, a refusal %t, want %t", what, body, err, !want, want)
+			}
+		}
+	}
+	for _, body := range []string{
+		`{"ok":true,"channel":{"name":"x","is_member":false}}`, `{"ok":true,"channel":{"name":"x","is_member":true,"is_archived":true}}`,
+		`{"ok":true,"channel":{"name":"x","is_member":true,"is_im":true}}`, `{"ok":false,"error":"channel_not_found"}`,
+	} {
+		var refused *gateway.Refusal
+		if _, err := p.ChannelName([]byte(body)); !errors.As(err, &refused) {
+			t.Errorf("ChannelName(%s) = %v, want a refusal", body, err)
 		}
 	}
 }

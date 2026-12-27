@@ -116,6 +116,33 @@ func makerStuck(ctx context.Context, q *db.Queries, t trigger) (bool, error) {
 	return !posts, err
 }
 
+// handsOn is whether one can be given to someone else: its answers would not
+// still reach the person who made it, in their own direct messages or their
+// own thread.
+func handsOn(t trigger, group bool) bool {
+	return t.target != TargetDirect && (t.target != TargetChat || group)
+}
+
+// canTakeOver is whether an admin may take a trigger over, whoever they are:
+// its maker cannot resume it, and it can be handed on.
+func (s *Service) canTakeOver(ctx context.Context, t trigger) (can bool, err error) {
+	if t.status != Paused {
+		return false, nil
+	}
+	err = s.store.InTx(ctx, func(q *db.Queries) error {
+		group, err := postsInGroup(ctx, q, t)
+		if KindOf(err) == Conflict {
+			return nil // its conversation is gone: nobody can run it
+		}
+		if err != nil || !handsOn(t, group) {
+			return err
+		}
+		can, err = makerStuck(ctx, q, t)
+		return err
+	})
+	return can, err
+}
+
 // A gate is what a trigger's run is stopped by before it starts, or nothing
 // when it may start, with the conversation it starts in.
 type gate struct {

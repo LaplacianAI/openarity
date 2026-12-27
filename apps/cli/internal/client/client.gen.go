@@ -5892,8 +5892,15 @@ type Schedule struct {
 	AgentID *openapi_types.UUID `json:"agent_id,omitempty" yaml:"agent_id,omitempty"`
 
 	// AgentName The name of the agent it runs. Absent with `agent_id`.
-	AgentName *string   `json:"agent_name,omitempty" yaml:"agent_name,omitempty"`
-	CreatedAt time.Time `json:"created_at" yaml:"created_at"`
+	AgentName *string `json:"agent_name,omitempty" yaml:"agent_name,omitempty"`
+
+	// CanTakeOver True when it is paused and its maker left, or may no longer start
+	// runs or post where it answers, so whoever holds `schedule:manage`
+	// may take it over; whatever paused it. Absent otherwise, for one
+	// that answers in its maker's direct messages or their own thread,
+	// which is not handed on, and always in a list.
+	CanTakeOver *bool     `json:"can_take_over,omitempty" yaml:"can_take_over,omitempty"`
+	CreatedAt   time.Time `json:"created_at" yaml:"created_at"`
 
 	// CreatedBy Whom it runs as. Absent once they have left.
 	CreatedBy *openapi_types.UUID `json:"created_by,omitempty" yaml:"created_by,omitempty"`
@@ -7058,7 +7065,14 @@ type Watcher struct {
 	AgentID *openapi_types.UUID `json:"agent_id,omitempty" yaml:"agent_id,omitempty"`
 
 	// AgentName The name of the agent it runs. Absent with `agent_id`.
-	AgentName       *string             `json:"agent_name,omitempty" yaml:"agent_name,omitempty"`
+	AgentName *string `json:"agent_name,omitempty" yaml:"agent_name,omitempty"`
+
+	// CanTakeOver True when it is paused and its maker left, or may no longer start
+	// runs or post where it answers, so whoever holds `schedule:manage`
+	// may take it over; whatever paused it. Absent otherwise, for one
+	// that answers in its maker's direct messages or their own thread,
+	// which is not handed on, and always in a list.
+	CanTakeOver     *bool               `json:"can_take_over,omitempty" yaml:"can_take_over,omitempty"`
 	CooldownSeconds int32               `json:"cooldown_seconds" yaml:"cooldown_seconds"`
 	CreatedAt       time.Time           `json:"created_at" yaml:"created_at"`
 	CreatedBy       *openapi_types.UUID `json:"created_by,omitempty" yaml:"created_by,omitempty"`

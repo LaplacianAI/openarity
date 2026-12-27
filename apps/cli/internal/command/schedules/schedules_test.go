@@ -724,6 +724,7 @@ func TestGetSaysWhichAgentRunsIt(t *testing.T) {
 		"none, due":   {strings.Replace(schedule(scheduleID, "standup"), named, "", 1), "its maker chooses one: oa schedules update acme standup --agent NAME\n"},
 		"none, stops": {strings.NewReplacer(named, "", `"active"`, `"paused","paused_reason":"no_agent"`).Replace(schedule(scheduleID, "standup")), "oa schedules update acme standup --agent NAME, then resume it"},
 		"none, says":  {strings.NewReplacer(named, "", `"active"`, `"paused","paused_reason":"no_agent"`).Replace(schedule(scheduleID, "standup")), "it has no agent to run it"},
+		"none, stuck": {strings.NewReplacer(named, "", `"active"`, `"paused","can_take_over":true`).Replace(schedule(scheduleID, "standup")), "whoever takes it over chooses one: oa schedules update acme standup --agent NAME"},
 		"two words":   {strings.Replace(schedule(scheduleID, "daily news"), named, "", 1), "oa schedules update acme " + scheduleID + " --agent NAME"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -736,6 +737,26 @@ func TestGetSaysWhichAgentRunsIt(t *testing.T) {
 				t.Errorf("no %q in:\n%s", tc.want, out)
 			}
 		})
+	}
+}
+
+// One whose maker cannot start it again says who can, and nobody else's does.
+func TestGetSaysWhenAnAdminMustTakeItOver(t *testing.T) {
+	const how = "an admin takes it over: oa schedules take-over acme standup"
+	for name, tc := range map[string]struct {
+		more string
+		want bool
+	}{"stuck": {`"paused","paused_reason":"by_person","can_take_over":true`, true}, "not": {`"paused","paused_reason":"by_person"`, false}} {
+		clitest.Routes(t, routes(map[string]clitest.Reply{"GET /teams/{id}/schedules/{sid}": {
+			Status: http.StatusOK, Body: strings.Replace(schedule(scheduleID, "standup"), `"active"`, tc.more, 1),
+		}}))
+		out, err := clitest.Execute(t, commands, "schedules", "get", "acme", scheduleID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(out, how) != tc.want {
+			t.Errorf("%s: %q said = %t in:\n%s", name, how, !tc.want, out)
+		}
 	}
 }
 

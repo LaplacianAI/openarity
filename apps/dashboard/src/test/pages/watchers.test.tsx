@@ -442,6 +442,7 @@ describe("a watcher's page", () => {
       hook_url: HOOK,
       status: "paused",
       paused_reason: "maker_gone",
+      can_take_over: true,
       created_by: "someone-else",
     });
     brain({
@@ -516,6 +517,7 @@ describe("a watcher's page", () => {
     const gone = watcher({
       status: "paused",
       paused_reason: "maker_gone",
+      can_take_over: true,
       created_by: "someone-else",
     });
     brain({
@@ -541,6 +543,7 @@ describe("a watcher's page", () => {
         body: watcher({
           status: "paused",
           paused_reason: "maker_gone",
+          can_take_over: true,
           created_by: "someone-else",
         }),
       },

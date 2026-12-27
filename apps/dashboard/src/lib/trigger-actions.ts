@@ -9,7 +9,6 @@ import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { markScheduledNewsSeen } from "@/api";
-import { useTeamMembers } from "@/api/members";
 import { usePermissions } from "@/api/permissions";
 import {
   MANAGE_SCHEDULES,
@@ -21,7 +20,7 @@ import {
 import { useWhoami } from "@/api/session";
 import { sessionMeta } from "@/api/session-meta";
 import type { Schedule, Watcher } from "@/api/types";
-import { answersInChat, isOrphaned } from "@/lib/schedules";
+import { answersInChat } from "@/lib/schedules";
 
 type Item = Schedule | Watcher;
 
@@ -39,10 +38,8 @@ export type TriggerRights = {
    * alone, as its runs are theirs. A manager reading another's has write only.
    */
   drive: boolean;
-  /** Take over one whose maker is gone or may no longer run it: schedule:manage, as the brain asks. */
+  /** Take over one the brain says its maker cannot start again: schedule:manage. */
   takeOver: boolean;
-  /** Its maker left the team since it paused, which its own reason does not say. Asked only for a manager. */
-  makerLeft: boolean;
 };
 
 export function useTriggerRights(teamId: string, item: Item | undefined): TriggerRights {
@@ -50,25 +47,18 @@ export function useTriggerRights(teamId: string, item: Item | undefined): Trigge
   const me = useWhoami();
   const write = !perms.isPending && perms.can(WRITE_SCHEDULES);
   const mine = me.id === null || item === undefined ? null : item.created_by === me.id;
-  const manage = !perms.isPending && perms.can(MANAGE_SCHEDULES);
-  const paused = item !== undefined && item.status === "paused";
-  const { read } = useTeamMembers(teamId, { when: manage && paused && mine === false });
-  // Not while there are more members than were read: the maker may be one of them.
-  const makerLeft =
-    manage &&
-    paused &&
-    mine === false &&
-    read.data !== undefined &&
-    !read.data.next_cursor &&
-    !read.data.items.some((m) => m.user_id === item.created_by);
   return {
     pending: perms.isPending,
     mine,
     unknown: me.failed && me.id === null,
     write,
     drive: write && mine === true,
-    takeOver: manage && item !== undefined && (isOrphaned(item) || makerLeft),
-    makerLeft,
+    // Not of one's own: its maker resumes it, or lost what taking it over takes too.
+    takeOver:
+      !perms.isPending &&
+      perms.can(MANAGE_SCHEDULES) &&
+      mine !== true &&
+      item?.can_take_over === true,
   };
 }
 

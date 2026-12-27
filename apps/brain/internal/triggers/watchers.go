@@ -80,6 +80,8 @@ type WatcherView struct {
 	LastOutcome      string
 	LastCheckedAt    *time.Time
 	Secret           string
+	// CanTakeOver is as ScheduleView's.
+	CanTakeOver bool
 }
 
 // CreateWatcher saves a new watcher and its conversation. A page or feed
@@ -658,7 +660,7 @@ func (s *Service) TakeOverWatcher(ctx context.Context, who Who, ref Ref) (Watche
 		if err != nil {
 			return err
 		}
-		if row.Target == TargetDirect || (row.Target == TargetChat && !group) {
+		if !handsOn(t, group) {
 			return refuse(Conflict, "this watcher answers in its maker's direct messages or their own thread, "+
 				"so it cannot be handed on; delete it and make another")
 		}
@@ -770,7 +772,11 @@ func (s *Service) watcherView(ctx context.Context, who Who, id uuid.UUID) (Watch
 	if !who.Manage && !madeBy(who, r.Watcher.CreatedBy) {
 		return WatcherView{}, refuse(NotFound, "no such watcher")
 	}
-	return watcherViewOf(db.ListWatcherViewsRow(r)), nil
+	v := watcherViewOf(db.ListWatcherViewsRow(r))
+	if v.CanTakeOver, err = s.canTakeOver(ctx, watcherOf(&v.Watcher)); err != nil {
+		return WatcherView{}, err
+	}
+	return v, nil
 }
 
 // watcherViewOf is a watcher as its view query reads it.

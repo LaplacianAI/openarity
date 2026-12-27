@@ -302,6 +302,7 @@ type watcher struct {
 	EarlierSessionID *uuid.UUID     `json:"earlier_session_id,omitempty"`
 	Status           string         `json:"status"`
 	PausedReason     *string        `json:"paused_reason,omitempty"`
+	CanTakeOver      bool           `json:"can_take_over,omitempty"`
 	NextCheckAt      *time.Time     `json:"next_check_at,omitempty"`
 	LastCheckAt      *time.Time     `json:"last_check_at,omitempty"`
 	LastRunAt        *time.Time     `json:"last_run_at,omitempty"`
@@ -320,7 +321,7 @@ func (h *handler) watcherView(v triggers.WatcherView) watcher {
 		EverySeconds: v.EverySeconds, CooldownSeconds: v.CooldownSeconds, AgentID: v.AgentID, AgentName: v.AgentName,
 		Target: target{Kind: v.Target, Label: v.TargetLabel}, SessionID: v.SessionID, EarlierSessionID: v.EarlierSessionID,
 		Status:       v.Status,
-		PausedReason: v.PausedReason, NextCheckAt: v.NextCheckAt, LastCheckAt: v.LastCheckedAt,
+		PausedReason: v.PausedReason, CanTakeOver: v.CanTakeOver, NextCheckAt: v.NextCheckAt, LastCheckAt: v.LastCheckedAt,
 		LastRunAt: v.LastRunAt, CreatedBy: v.CreatedBy, CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt,
 	}
 	if v.URL != "" {

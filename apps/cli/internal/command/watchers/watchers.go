@@ -536,8 +536,9 @@ func printWatcher(opts *cli.Options, team string, w *client.Watcher, did string)
 				}
 				table.Row(label, line, "")
 			}
-			trigger.AgentRow(table, opts, w.AgentID, w.AgentName, w.Status,
-				"oa watchers update "+team+" "+trigger.Typed(w.Name, w.ID))
+			command := trigger.Command("watchers", team, w.Name, w.ID)
+			trigger.TakeOverRow(table, opts, w.CanTakeOver, command)
+			trigger.AgentRow(table, opts, w.AgentID, w.AgentName, w.Status, w.CanTakeOver, command)
 			trigger.AnswersRows(table, opts, w.Target, w.SessionID, w.EarlierSessionID)
 			if w.LastOutcome != nil {
 				table.Row("last", cli.Safe(*w.LastOutcome), "")

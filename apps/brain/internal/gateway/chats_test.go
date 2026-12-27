@@ -24,7 +24,12 @@ func (l *lister) ChannelRequest(_ Credentials, ref string) (OutboundRequest, err
 	return OutboundRequest{URL: "https://example.test/info", Body: []byte(ref)}, nil
 }
 
-func (*lister) ChannelName(body []byte) (string, error) { return "name-of-" + string(body), nil }
+func (*lister) ChannelName(body []byte) (string, error) {
+	if string(body) == "C-busy" {
+		return "", errors.New("slack said internal_error")
+	}
+	return "name-of-" + string(body), nil
+}
 
 func (l *lister) ListRequest(_ Credentials, cursor string) (OutboundRequest, error) {
 	return OutboundRequest{URL: "https://example.test/list", Body: []byte(cursor)}, nil
@@ -51,7 +56,7 @@ func (*lister) DirectRequest(_ Credentials, user string) (OutboundRequest, error
 
 func (*lister) DirectRef(body []byte) (string, error) {
 	if string(body) == "U-refused" {
-		return "", errors.New("the app needs im:write")
+		return "", &Refusal{Msg: "the app needs im:write"}
 	}
 	return "D-" + string(body), nil
 }
@@ -259,6 +264,11 @@ func TestADirectConversationIsOpenedOrRefusedForAPerson(t *testing.T) {
 	var refused *Refusal
 	if !errors.As(err, &refused) {
 		t.Errorf("a refusal = %v, want it said for a person", err)
+	}
+	// One that may pass is not made a refusal.
+	_, err = c.ChannelName(t.Context(), ChannelBot{Team: uuid.New(), Channel: uuid.New(), Bot: uuid.New(), Provider: "lister"}, "C-busy")
+	if err == nil || errors.As(err, &refused) {
+		t.Errorf("an error that may pass = %v, want no refusal", err)
 	}
 	if name, err := c.ChannelName(t.Context(), ChannelBot{Team: uuid.New(), Channel: uuid.New(), Bot: uuid.New(), Provider: "lister"}, "C9"); err != nil || name != "name-of-C9" {
 		t.Errorf("ChannelName = %q, %v", name, err)

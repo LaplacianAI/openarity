@@ -894,9 +894,9 @@ the upgrade. This lists each hub agent that would run some, with how many:
 
 ```sql
 SELECT a.team_id, a.name, count(*) AS runs FROM (
-  SELECT team_id FROM schedules WHERE hub AND status IN ('active', 'paused')
+  SELECT team_id FROM schedules WHERE hub AND status NOT IN ('done', 'deleted')
   UNION ALL
-  SELECT team_id FROM watchers WHERE hub AND status IN ('active', 'paused')
+  SELECT team_id FROM watchers WHERE hub AND status <> 'deleted'
 ) x
 JOIN team_settings s ON s.team_id = x.team_id
 JOIN agents a ON a.id = s.hub_agent_id

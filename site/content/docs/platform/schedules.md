@@ -55,13 +55,16 @@ schedule says why on its page; Resume starts it again. One with no agent is
 started again by choosing one: **Choose an agent** on its page, or
 `oa schedules update … --agent NAME` and then `oa schedules resume`. One
 already paused for something else stays paused with its new agent, until you
-resume it. One from
-before each named its agent was given its team's hub agent, which had run it
-until then; in a team that had chosen none, it paused the same way.
+resume it. One from before each named its agent was given its team's hub
+agent, which had run it until then; in a team that had chosen none, one that
+was running paused the same way.
+
 Only its maker may run it now, change what it does, or confirm what an agent
 asked; anyone else who may see it can pause, resume or delete it. An admin with
-`schedule:manage` can **take over** a paused one whose maker is gone, whatever
-paused it: it becomes theirs and stays paused until they resume it.
+`schedule:manage` can **take over** a paused one whose maker left, or may no
+longer start runs or post where it answers, whatever paused it: it becomes
+theirs and stays paused until they resume it. One that answers in its maker's
+direct messages or their own thread is not handed on.
 
 ## Where it answers
 

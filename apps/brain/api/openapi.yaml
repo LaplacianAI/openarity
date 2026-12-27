@@ -5265,7 +5265,7 @@ paths:
                 type: string
                 examples: ["you already have 5 schedules and watchers, which is this team's limit per person; delete one first"]
         "503":
-          description: Whether the agent's bot can answer there could not be checked just now; nothing was saved
+          description: Where it is to answer, or whether the agent's bot can answer there, could not be checked just now; nothing was saved
           headers:
             Retry-After:
               $ref: "#/components/headers/RetryAfter"
@@ -5369,7 +5369,7 @@ paths:
                 type: string
                 examples: ["only a paused schedule can be resumed; this one is active"]
         "503":
-          description: Whether the agent's bot can answer there could not be checked just now; nothing was saved
+          description: Where it is to answer, or whether the agent's bot can answer there, could not be checked just now; nothing was saved
           headers:
             Retry-After:
               $ref: "#/components/headers/RetryAfter"
@@ -5722,7 +5722,7 @@ paths:
                 type: string
                 examples: ["only a paused watcher can be resumed; this one is active"]
         "503":
-          description: Whether the agent's bot can answer there could not be checked just now; nothing was saved
+          description: Where it is to answer, or whether the agent's bot can answer there, could not be checked just now; nothing was saved
           headers:
             Retry-After:
               $ref: "#/components/headers/RetryAfter"
@@ -12683,6 +12683,14 @@ components:
             longer allowed to start runs, or, for one posting where a group
             reads it, to write to channels; `no_agent` is no agent to run,
             until one is chosen.
+        can_take_over:
+          type: boolean
+          description: |
+            True when it is paused and its maker left, or may no longer start
+            runs or post where it answers, so whoever holds `schedule:manage`
+            may take it over; whatever paused it. Absent otherwise, for one
+            that answers in its maker's direct messages or their own thread,
+            which is not handed on, and always in a list.
         next_fire_at:
           type: string
           format: date-time
@@ -13082,6 +13090,14 @@ components:
             `maker_cannot_run`, `maker_gone` or `no_agent`, as for a
             schedule. `failing` is five failed runs in a row, or what
             it looks at failing for a day.
+        can_take_over:
+          type: boolean
+          description: |
+            True when it is paused and its maker left, or may no longer start
+            runs or post where it answers, so whoever holds `schedule:manage`
+            may take it over; whatever paused it. Absent otherwise, for one
+            that answers in its maker's direct messages or their own thread,
+            which is not handed on, and always in a list.
         next_check_at:
           type: string
           format: date-time

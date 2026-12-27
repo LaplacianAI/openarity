@@ -53,7 +53,7 @@ func PausedSays(reason, failing string) string {
 	case client.Failing:
 		return "after " + failing
 	case client.MakerCannotRun:
-		return "its maker may no longer run this agent"
+		return "its maker may no longer run it, or post where it answers"
 	case client.MakerGone:
 		return "its maker left the team"
 	case client.NoAgent:
@@ -77,16 +77,36 @@ func ended(status string) bool {
 	return status == string(client.ScheduleStatusDone) || status == string(client.ScheduleStatusDeleted)
 }
 
+// Command is the command that does verb to one, for a person to copy, such as
+// `oa schedules update acme digest`. noun is "schedules" or "watchers", and
+// team is as the person gave it.
+func Command(noun, team, name string, id uuid.UUID) func(verb string) string {
+	return func(verb string) string { return "oa " + noun + " " + verb + " " + team + " " + Typed(name, id) }
+}
+
+// TakeOverRow says that one's maker cannot start it again, and what an admin
+// does then, when the brain says so.
+func TakeOverRow(table *printer.Table, opts *cli.Options, can *bool, command func(verb string) string) {
+	if can == nil || !*can {
+		return
+	}
+	table.Row("maker", "left, or may no longer run it",
+		opts.Styles.Muted.Render("an admin takes it over: "+command("take-over")))
+}
+
 // AgentRow is the agent one runs, or how its maker, who alone may, gives it
-// one. change is the command that changes it, such as
-// `oa schedules update acme digest`.
-func AgentRow(table *printer.Table, opts *cli.Options, id *uuid.UUID, name *string, status, change string) {
+// one: whoever takes it over, when that is what is left (stuck).
+func AgentRow(table *printer.Table, opts *cli.Options, id *uuid.UUID, name *string, status string, stuck *bool, command func(verb string) string) {
 	if id == nil {
 		if ended(status) {
 			table.Row("agent", "none", "")
 			return
 		}
-		how := "its maker chooses one: " + change + " --agent NAME"
+		who := "its maker chooses one: "
+		if stuck != nil && *stuck {
+			who = "whoever takes it over chooses one: "
+		}
+		how := who + command("update") + " --agent NAME"
 		if status == string(client.ScheduleStatusPaused) {
 			how += ", then resume it"
 		}

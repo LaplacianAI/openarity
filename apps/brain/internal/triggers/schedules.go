@@ -99,6 +99,9 @@ type ScheduleView struct {
 	SessionChannelID *uuid.UUID
 	LastOutcome      string
 	Upcoming         []time.Time
+	// CanTakeOver is that its maker cannot start it again and an admin may
+	// take it over. Read for one alone, not in a list.
+	CanTakeOver bool
 }
 
 // Preview is the next fires of a rule and the zone it reads them in, before
@@ -619,9 +622,7 @@ func (s *Service) TakeOver(ctx context.Context, who Who, ref Ref) (ScheduleView,
 		if err != nil {
 			return err
 		}
-		// Its answers would still reach the person who left, in their own
-		// direct messages or their own thread.
-		if row.Target == TargetDirect || (row.Target == TargetChat && !group) {
+		if !handsOn(scheduleOf(row), group) {
 			return refuse(Conflict, "this schedule answers in its maker's direct messages or their own thread, "+
 				"so it cannot be handed on; delete it and make another")
 		}
@@ -776,7 +777,11 @@ func (s *Service) view(ctx context.Context, who Who, id uuid.UUID) (ScheduleView
 	if !mine(who, row.Schedule) {
 		return ScheduleView{}, refuse(NotFound, "no such schedule")
 	}
-	return viewOf(scheduleRow(db.ListScheduleViewsRow(row)), s.now()), nil
+	v := viewOf(scheduleRow(db.ListScheduleViewsRow(row)), s.now())
+	if v.CanTakeOver, err = s.canTakeOver(ctx, scheduleOf(&v.Schedule)); err != nil {
+		return ScheduleView{}, err
+	}
+	return v, nil
 }
 
 // scheduleRow is a schedule as its view query reads it, without its

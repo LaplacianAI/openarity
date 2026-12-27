@@ -1940,6 +1940,8 @@ export type Schedule = {
   earlier_session_id?: string;
   status: ScheduleStatus;
   paused_reason?: PausedReason;
+  /** Its maker cannot start it again, and an admin may take it over. Not said in a list. */
+  can_take_over?: boolean;
   next_fire_at?: string;
   /** The next three times, or none once it will not fire again. */
   upcoming: string[];
@@ -2019,6 +2021,8 @@ export type Watcher = {
   earlier_session_id?: string;
   status: WatcherStatus;
   paused_reason?: PausedReason;
+  /** As a schedule's. */
+  can_take_over?: boolean;
   next_check_at?: string;
   last_check_at?: string;
   last_run_at?: string;
