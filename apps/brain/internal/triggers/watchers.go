@@ -80,6 +80,8 @@ type WatcherView struct {
 	LastOutcome      string
 	LastCheckedAt    *time.Time
 	Secret           string
+	// Read for one alone, not in a list.
+	hold
 }
 
 // CreateWatcher saves a new watcher and its conversation. A page or feed
@@ -645,34 +647,11 @@ func (s *Service) TakeOverWatcher(ctx context.Context, who Who, ref Ref) (Watche
 	}
 	var secret string
 	id, err := s.changeWatcher(ctx, who, ref, func(q *db.Queries, row *db.Watcher) error {
-		t := watcherOf(row)
-		stuck, err := makerStuck(ctx, q, t)
-		if err != nil {
+		if err := takeOver(ctx, q, who, watcherOf(row)); err != nil {
 			return err
-		}
-		if !stuck {
-			return refuse(Conflict, "only a paused watcher whose maker left, or may no longer run or post where it "+
-				"answers, can be taken over")
-		}
-		group, err := postsInGroup(ctx, q, t)
-		if err != nil {
-			return err
-		}
-		if row.Target == TargetDirect || (row.Target == TargetChat && !group) {
-			return refuse(Conflict, "this watcher answers in its maker's direct messages or their own thread, "+
-				"so it cannot be handed on; delete it and make another")
-		}
-		if err := holdTaker(ctx, q, who.User); err != nil {
-			return err
-		}
-		if err := mayRun(ctx, q, row.TeamID, who.User, Forbidden,
-			"you may not start runs in this team, so a watcher taken over by you could not run"); err != nil {
-			return err
-		}
-		if group && !who.ChannelWrite {
-			return refuse(Forbidden, "this watcher posts where a group reads it, which takes channel:write")
 		}
 		row.CreatedBy = &who.User
+		row.PausedReason = takenReason(row.PausedReason, row.AgentID)
 		// What an agent asked of the old maker is not the new one's to confirm.
 		waitingOnWatcher(row).drop()
 		if err := q.SetWatcherSessionUser(ctx, db.SetWatcherSessionUserParams{UserID: who.User, WatcherID: row.ID}); err != nil {
@@ -770,7 +749,11 @@ func (s *Service) watcherView(ctx context.Context, who Who, id uuid.UUID) (Watch
 	if !who.Manage && !madeBy(who, r.Watcher.CreatedBy) {
 		return WatcherView{}, refuse(NotFound, "no such watcher")
 	}
-	return watcherViewOf(db.ListWatcherViewsRow(r)), nil
+	v := watcherViewOf(db.ListWatcherViewsRow(r))
+	if v.hold, err = s.holdOf(ctx, watcherOf(&v.Watcher)); err != nil {
+		return WatcherView{}, err
+	}
+	return v, nil
 }
 
 // watcherViewOf is a watcher as its view query reads it.

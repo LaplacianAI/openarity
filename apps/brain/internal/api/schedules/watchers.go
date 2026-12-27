@@ -287,31 +287,33 @@ func (h *handler) checks(w http.ResponseWriter, r *http.Request) {
 }
 
 type watcher struct {
-	ID               uuid.UUID      `json:"id"`
-	Name             string         `json:"name"`
-	Objective        string         `json:"objective"`
-	Source           string         `json:"source"`
-	URL              *string        `json:"url,omitempty"`
-	Selector         *string        `json:"selector,omitempty"`
-	EverySeconds     *int32         `json:"every_seconds,omitempty"`
-	CooldownSeconds  int32          `json:"cooldown_seconds"`
-	AgentID          *uuid.UUID     `json:"agent_id,omitempty"`
-	AgentName        string         `json:"agent_name,omitempty"`
-	Target           target         `json:"target"`
-	SessionID        uuid.UUID      `json:"session_id"`
-	EarlierSessionID *uuid.UUID     `json:"earlier_session_id,omitempty"`
-	Status           string         `json:"status"`
-	PausedReason     *string        `json:"paused_reason,omitempty"`
-	NextCheckAt      *time.Time     `json:"next_check_at,omitempty"`
-	LastCheckAt      *time.Time     `json:"last_check_at,omitempty"`
-	LastRunAt        *time.Time     `json:"last_run_at,omitempty"`
-	LastOutcome      *string        `json:"last_outcome,omitempty"`
-	HookURL          *string        `json:"hook_url,omitempty"`
-	Secret           string         `json:"secret,omitempty"`
-	CreatedBy        *uuid.UUID     `json:"created_by,omitempty"`
-	CreatedAt        time.Time      `json:"created_at"`
-	UpdatedAt        time.Time      `json:"updated_at"`
-	WaitingChange    *waitingChange `json:"waiting_change,omitempty"`
+	ID                uuid.UUID      `json:"id"`
+	Name              string         `json:"name"`
+	Objective         string         `json:"objective"`
+	Source            string         `json:"source"`
+	URL               *string        `json:"url,omitempty"`
+	Selector          *string        `json:"selector,omitempty"`
+	EverySeconds      *int32         `json:"every_seconds,omitempty"`
+	CooldownSeconds   int32          `json:"cooldown_seconds"`
+	AgentID           *uuid.UUID     `json:"agent_id,omitempty"`
+	AgentName         string         `json:"agent_name,omitempty"`
+	Target            target         `json:"target"`
+	SessionID         uuid.UUID      `json:"session_id"`
+	EarlierSessionID  *uuid.UUID     `json:"earlier_session_id,omitempty"`
+	Status            string         `json:"status"`
+	PausedReason      *string        `json:"paused_reason,omitempty"`
+	MakerCannotResume bool           `json:"maker_cannot_resume,omitempty"`
+	CanTakeOver       bool           `json:"can_take_over,omitempty"`
+	NextCheckAt       *time.Time     `json:"next_check_at,omitempty"`
+	LastCheckAt       *time.Time     `json:"last_check_at,omitempty"`
+	LastRunAt         *time.Time     `json:"last_run_at,omitempty"`
+	LastOutcome       *string        `json:"last_outcome,omitempty"`
+	HookURL           *string        `json:"hook_url,omitempty"`
+	Secret            string         `json:"secret,omitempty"`
+	CreatedBy         *uuid.UUID     `json:"created_by,omitempty"`
+	CreatedAt         time.Time      `json:"created_at"`
+	UpdatedAt         time.Time      `json:"updated_at"`
+	WaitingChange     *waitingChange `json:"waiting_change,omitempty"`
 }
 
 func (h *handler) watcherView(v triggers.WatcherView) watcher {
@@ -320,7 +322,7 @@ func (h *handler) watcherView(v triggers.WatcherView) watcher {
 		EverySeconds: v.EverySeconds, CooldownSeconds: v.CooldownSeconds, AgentID: v.AgentID, AgentName: v.AgentName,
 		Target: target{Kind: v.Target, Label: v.TargetLabel}, SessionID: v.SessionID, EarlierSessionID: v.EarlierSessionID,
 		Status:       v.Status,
-		PausedReason: v.PausedReason, NextCheckAt: v.NextCheckAt, LastCheckAt: v.LastCheckedAt,
+		PausedReason: v.PausedReason, MakerCannotResume: v.MakerCannotResume, CanTakeOver: v.CanTakeOver, NextCheckAt: v.NextCheckAt, LastCheckAt: v.LastCheckedAt,
 		LastRunAt: v.LastRunAt, CreatedBy: v.CreatedBy, CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt,
 	}
 	if v.URL != "" {

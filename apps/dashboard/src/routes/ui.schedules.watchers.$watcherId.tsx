@@ -194,7 +194,7 @@ function Detail({ teamId, w }: { teamId: string; w: Watcher }) {
     />
   );
 
-  const finding = watcherFinding(w, may.mine, may.makerLeft);
+  const finding = watcherFinding(w, may.mine);
   return (
     <div className="space-y-6">
       <TriggerHeader

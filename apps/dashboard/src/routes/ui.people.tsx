@@ -154,10 +154,17 @@ function Everyone({
         {(data) => {
           const all = data.pages.flatMap((p) => p.items);
           if (all.length === 0) {
+            const bots = search.kind === "bot";
             return filtered ? (
               <EmptyState
-                title="Nobody matches"
-                body="No one here has that name or email, comes in that way, or is on that channel."
+                title={bots ? "No bots" : "Nobody matches"}
+                body={
+                  !bots
+                    ? "No one here has that name or email, comes in that way, or is on that channel."
+                    : search.q || search.channel
+                      ? "No bot here has that name, or is on that channel."
+                      : "A bot shows here once it is in one of the team's chats that agents read."
+                }
                 action={
                   <Button size="sm" variant="outline" onClick={clear}>
                     Show everyone
