@@ -1137,9 +1137,9 @@ same as typing the answer. A `custom` channel is sent the A2UI message to draw
 itself. A chart, bars or a line, is drawn on the dashboard. On Slack,
 Telegram and WhatsApp the first chart a run shows is also sent as a picture,
 captioned by its title, just before its numbers in words, a line a category.
-No picture goes to `custom`, which has the chart in its A2UI message, nor
-for a chart whose labels are in a script the picture's font (IBM Plex Sans)
-does not cover, such as Chinese or Devanagari: its numbers are sent alone.
+`custom` gets no picture, as it has the chart in its A2UI message. Neither does
+a chart whose labels are in a script the picture's font (IBM Plex Sans) does
+not cover, such as Chinese or Devanagari: its numbers are sent alone.
 Every other channel, and a surface too big for one Slack message, gets it as
 text: one message of 4,000 characters at most (a channel's limit; the
 dashboard draws the surface whole), a delegate's under its agent's

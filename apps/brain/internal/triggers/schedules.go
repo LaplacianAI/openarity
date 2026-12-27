@@ -425,20 +425,7 @@ func resumeRow(ctx context.Context, q *db.Queries, row *db.Schedule, now time.Ti
 	if row.Status != Paused {
 		return refuse(Conflict, "only a paused schedule can be resumed; this one is %s", row.Status)
 	}
-	if row.CreatedBy == nil {
-		return refuse(Conflict, "the person who made this schedule has left; an admin can take it over first")
-	}
-	if err := mayRun(ctx, q, row.TeamID, *row.CreatedBy, Conflict,
-		"the person who made this schedule may no longer start runs in this team; an admin can take it over first"); err != nil {
-		return err
-	}
-	if may, err := makerMayPost(ctx, q, scheduleOf(row)); err != nil {
-		return err
-	} else if !may {
-		return refuse(Conflict, "the person who made this schedule may no longer post where a group reads it "+
-			"(channel:write); an admin can take it over first")
-	}
-	if err := hasAgent(scheduleOf(row)); err != nil {
+	if err := mayResume(ctx, q, scheduleOf(row)); err != nil {
 		return err
 	}
 	rule, err := when.Parse(row.Kind, row.Rule, row.Timezone, row.Anchor)
@@ -602,8 +589,9 @@ func deleteRow(ctx context.Context, q *db.Queries, row *db.Schedule, now time.Ti
 	return nil
 }
 
-// TakeOver gives a schedule whose maker left, or may no longer start runs, to
-// the admin asking. It stays paused until they resume it.
+// TakeOver gives a schedule whose maker left, or may no longer start runs or
+// post where it answers, to the admin asking. It stays paused until they
+// resume it.
 func (s *Service) TakeOver(ctx context.Context, who Who, ref Ref) (ScheduleView, error) {
 	if !who.Manage {
 		return ScheduleView{}, refuse(Forbidden, "taking over a schedule takes schedule:manage")

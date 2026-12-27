@@ -167,6 +167,7 @@ export function Writing<T>({
   const onItsWay = useIsMutating({ mutationKey: key ?? [id] }) > 0 || saving.isPending;
   // One from before this was opened: Save waits for it, and says why.
   const earlier = onItsWay && !saving.isPending;
+  const [waited] = useState(earlier);
   const typed = text.trim();
   const long = [...typed].length;
   const canSave = ready && typed !== "" && typed !== initial && long <= KNOWN_MAX;
@@ -219,6 +220,10 @@ export function Writing<T>({
             </span>
           ) : null}
         </div>
+        {/* The hint is read as the box takes the focus; that the wait is over, here, whether or not there is more to save. */}
+        <p role="status" className="sr-only">
+          {waited && !earlier ? "The earlier save has finished." : ""}
+        </p>
         <Problem error={saving.error} />
       </div>
       {children}

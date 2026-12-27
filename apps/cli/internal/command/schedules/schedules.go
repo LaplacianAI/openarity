@@ -477,8 +477,8 @@ func printSchedule(opts *cli.Options, team string, s *client.Schedule, did strin
 				table.Row(label, line, "")
 			}
 			command := trigger.Command("schedules", team, s.Name, s.ID)
-			trigger.MakerRow(table, opts, s.MakerCannotResume, s.CanTakeOver, command)
-			trigger.AgentRow(table, opts, s.AgentID, s.AgentName, string(s.Status), s.MakerCannotResume, s.CanTakeOver, command)
+			trigger.MakerRow(table, opts, s.CreatedBy, s.MakerCannotResume, s.CanTakeOver, command)
+			trigger.AgentRow(table, opts, s.AgentID, s.AgentName, string(s.Status), s.CreatedBy, s.MakerCannotResume, s.CanTakeOver, command)
 			trigger.AnswersRows(table, opts, s.Target, s.SessionID, s.EarlierSessionID)
 			if s.LastOutcome != nil {
 				at := ""
