@@ -83,16 +83,17 @@ func TestAnErrorThatMayPassIsNoRefusal(t *testing.T) {
 	t.Parallel()
 	p := lookups(t)
 	for body, want := range map[string]bool{
-		`{"ok":false,"error":"missing_scope"}`:  true,
-		`{"ok":false,"error":"token_revoked"}`:  true,
-		`{"ok":false,"error":"user_disabled"}`:  true,
-		`{"ok":false,"error":"no_permission"}`:  true,
-		`{"ok":false,"error":"token_expired"}`:  true,
-		`{"ok":false,"error":"said_next_year"}`: true,
-		`{"ok":false}`:                          false,
-		`{"ok":false,"error":"internal_error"}`: false,
-		`{"ok":false,"error":"ratelimited"}`:    false,
-		`not json`:                              false,
+		`{"ok":false,"error":"missing_scope"}`:              true,
+		`{"ok":false,"error":"token_revoked"}`:              true,
+		`{"ok":false,"error":"user_disabled"}`:              true,
+		`{"ok":false,"error":"no_permission"}`:              true,
+		`{"ok":false,"error":"token_expired"}`:              true,
+		`{"ok":false,"error":"said_next_year"}`:             true,
+		`{"ok":false}`:                                      false,
+		`{"ok":false,"error":"external_channel_migrating"}`: false,
+		`{"ok":false,"error":"internal_error"}`:             false,
+		`{"ok":false,"error":"ratelimited"}`:                false,
+		`not json`:                                          false,
 	} {
 		_, direct := p.DirectRef([]byte(body))
 		_, name := p.ChannelName([]byte(body))

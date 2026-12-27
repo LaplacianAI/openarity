@@ -140,6 +140,10 @@ describe("a schedule's edit", () => {
       expect(scheduleUpdate({ ...paused, paused_reason }, { ...d, agent }), paused_reason).toEqual({
         agent_id: "a2",
       });
+    // Refused the resume its maker may not make, it would not keep the agent.
+    expect(scheduleUpdate({ ...paused, maker_cannot_resume: true }, { ...d, agent })).toEqual({
+      agent_id: "a2",
+    });
     const kept = { ...schedule, status: "paused" as const, paused_reason: "by_person" as const };
     expect(scheduleUpdate(kept, { ...scheduleDraftOf(kept), agent })).toEqual({ agent_id: "a2" });
   });

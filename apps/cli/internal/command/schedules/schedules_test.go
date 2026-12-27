@@ -746,7 +746,8 @@ func TestGetSaysWhatIsLeftWhenItsMakerCannotResumeIt(t *testing.T) {
 	const (
 		lost    = "left, or may no longer run it or post where it answers"
 		how     = "an admin takes it over: oa schedules take-over acme standup"
-		nobody  = "it answers them alone, so it cannot be taken over: oa schedules delete acme standup"
+		alone   = "it answers them alone, so only they can resume it, once they may again; or oa schedules delete acme standup"
+		nobody  = "it answered them alone, so nobody can take it over: oa schedules delete acme standup"
 		chooses = "chooses one"
 	)
 	unnamed := strings.Replace(schedule(scheduleID, "standup"), `"agent_id":"`+agentID+`","agent_name":"triage",`, "", 1)
@@ -755,9 +756,10 @@ func TestGetSaysWhatIsLeftWhenItsMakerCannotResumeIt(t *testing.T) {
 		want []string
 		not  []string
 	}{
-		"stuck":  {`"paused","maker_cannot_resume":true,"can_take_over":true`, []string{lost, how, chooses}, []string{nobody}},
-		"theirs": {`"paused","maker_cannot_resume":true`, []string{lost, nobody}, []string{how, chooses}},
-		"not":    {`"paused","paused_reason":"by_person"`, []string{chooses}, []string{lost, how, nobody}},
+		"stuck":  {`"paused","maker_cannot_resume":true,"can_take_over":true`, []string{lost, how, chooses}, []string{alone, nobody}},
+		"theirs": {`"paused","maker_cannot_resume":true,"created_by":"` + agentID + `"`, []string{lost, alone, "its maker chooses one: "}, []string{how, nobody}},
+		"gone":   {`"paused","maker_cannot_resume":true`, []string{lost, nobody}, []string{how, alone, chooses}},
+		"not":    {`"paused","paused_reason":"by_person"`, []string{chooses}, []string{lost, how, alone, nobody}},
 	} {
 		clitest.Routes(t, routes(map[string]clitest.Reply{"GET /teams/{id}/schedules/{sid}": {
 			Status: http.StatusOK, Body: strings.Replace(unnamed, `"active"`, tc.more, 1),

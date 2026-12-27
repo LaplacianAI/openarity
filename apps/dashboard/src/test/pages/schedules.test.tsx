@@ -812,9 +812,15 @@ describe("a schedule's page", () => {
       MANAGER,
     );
     at("/ui/schedules/s1");
-    expect(await screen.findByText("Paused: its maker left the team.")).toBeInTheDocument();
+    expect(
+      await screen.findByText("Paused: its maker left the team. An admin can take it over."),
+    ).toBeInTheDocument();
     expect(await screen.findByRole("button", { name: "Take over" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Resume" })).toBeInTheDocument();
+    // Resume is refused whoever asks, so it is not offered, nor said to be.
+    expect(screen.queryByRole("button", { name: "Resume" })).not.toBeInTheDocument();
+    expect(
+      screen.getByText(/Made by someone else: you may take it over or delete it\./),
+    ).toBeInTheDocument();
 
     cleanup();
     page(
@@ -828,7 +834,7 @@ describe("a schedule's page", () => {
       }),
     );
     at("/ui/schedules/s1");
-    expect(await screen.findByRole("button", { name: "Resume" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Delete" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Take over" })).not.toBeInTheDocument();
 
     // Nor of one's own, which taking over would be refused as resuming is.
@@ -1251,7 +1257,7 @@ describe("the team's schedule settings", () => {
 });
 
 describe("the line over a schedule's own conversation", () => {
-  function strip(sessionExtra: Record<string, string>) {
+  function strip(sessionExtra: Record<string, string>, client?: QueryClient) {
     const Probe = () => (
       <TriggerStrip
         teamId={TEAM}
@@ -1274,10 +1280,15 @@ describe("the line over a schedule's own conversation", () => {
       path: "/x",
       component: Probe,
     });
-    return showAt("/x", [
-      ["/x", probe as never],
-      ["/ui/schedules/$scheduleId", DetailRoute],
-    ]);
+    return showAt(
+      "/x",
+      [
+        ["/x", probe as never],
+        ["/ui/schedules/$scheduleId", DetailRoute],
+      ],
+      false,
+      client,
+    );
   }
 
   it("names it, says when it fires next, and marks what it did as seen", async () => {
@@ -1326,6 +1337,27 @@ describe("the line over a schedule's own conversation", () => {
     strip({ schedule_id: "s1" });
     expect(await screen.findByText(/paused · needs an agent/)).toBeInTheDocument();
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  it("offers no Resume of one its maker cannot start again, which is refused", async () => {
+    const paused = schedule({ status: "paused", next_fire_at: undefined });
+    for (const stuck of [undefined, true]) {
+      brain({
+        ...signedIn(ALL),
+        "GET /teams/{id}/schedules/{sid}": { body: { ...paused, maker_cannot_resume: stuck } },
+        "POST /teams/{id}/scheduled/news/seen": { status: 204 },
+      });
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      strip({ schedule_id: "s1" }, client);
+      expect(await screen.findByText(/paused/)).toBeInTheDocument();
+      // What the reader may do has arrived: nothing more changes what is offered.
+      await waitFor(() => {
+        expect(client.getQueryState(["permissions", TEAM])?.status).toBe("success");
+        expect(client.isFetching()).toBe(0);
+      });
+      expect(screen.queryAllByRole("button")).toHaveLength(stuck ? 0 : 1);
+      cleanup();
+    }
   });
 
   it("says a watcher's state in words when it has no next look", async () => {
