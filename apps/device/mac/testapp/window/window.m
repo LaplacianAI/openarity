@@ -1,6 +1,7 @@
 //go:build darwin
 
 #import <AppKit/AppKit.h>
+#import <WebKit/WebKit.h>
 #include <malloc/malloc.h>
 #include "window.h"
 
@@ -11,7 +12,7 @@ static NSString *str(const char *s) { return s ? @(s) : @""; }
 
 // Thing is an item, and the control it is drawn as.
 @interface Thing : NSObject
-@property NSString *kind, *name, *value, *hint;
+@property NSString *kind, *name, *value, *hint, *html;
 @property NSInteger at, parent;
 @property int state;
 @property BOOL enabled;
@@ -38,7 +39,14 @@ static NSString *str(const char *s) { return s ? @(s) : @""; }
 #pragma clang diagnostic pop
 @end
 
-@interface Desk : NSObject <NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate, NSTextViewDelegate>
+// Bare is a control that offers nothing by its name, as some apps draw their own.
+// A button takes a click, and a box takes keys.
+@interface Bare : NSView
+@property NSMutableString *text;
+@property BOOL writes;
+@end
+
+@interface Desk : NSObject <NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate, NSTextViewDelegate, WKScriptMessageHandler>
 @property NSWindow *window, *sheet;
 @property NSMutableDictionary<NSString *, NSView *> *views;    // by what they are drawn for
 @property NSMapTable<NSView *, Thing *> *drawn;               // what each control shows now
@@ -52,8 +60,32 @@ static void did(int what, Thing *t, NSString *text) {
 	if (t && !desk.drawing) windowDid(what, (int)t.at, (char *)(text ?: @"").UTF8String);
 }
 
+@implementation Bare
+- (BOOL)isAccessibilityElement { return YES; }
+- (NSAccessibilityRole)accessibilityRole { return self.writes ? NSAccessibilityTextAreaRole : NSAccessibilityButtonRole; }
+- (id)accessibilityValue { return self.writes ? [self.text copy] : nil; }
+- (BOOL)isAccessibilitySelectorAllowed:(SEL)s { // no press, and nothing that is set but the cursor
+	return s != @selector(accessibilityPerformPress) && s != @selector(setAccessibilityValue:) && s != @selector(setAccessibilitySelectedText:) && s != @selector(setAccessibilitySelectedTextRange:) && [super isAccessibilitySelectorAllowed:s];
+}
+- (BOOL)isAccessibilityFocused { return self.window.firstResponder == self; }
+- (void)setAccessibilityFocused:(BOOL)on { if (on) [self.window makeFirstResponder:self]; }
+- (BOOL)acceptsFirstResponder { return self.writes; }
+- (BOOL)acceptsFirstMouse:(NSEvent *)e { return YES; }
+- (void)drawRect:(NSRect)r { [NSColor.systemTealColor setFill]; NSRectFill(r); }
+- (void)mouseDown:(NSEvent *)e { if (!self.writes) did(WINDOW_PRESSED, [desk.drawn objectForKey:self], nil); }
+- (void)keyDown:(NSEvent *)e {
+	if (!self.writes || e.modifierFlags & NSEventModifierFlagCommand) return;
+	if (e.keyCode == 36) { did(WINDOW_ENTERED, [desk.drawn objectForKey:self], nil); return; }
+	[self.text appendString:e.characters];
+	did(WINDOW_WROTE, [desk.drawn objectForKey:self], self.text);
+}
+@end
+
 @implementation Desk
 
+- (void)userContentController:(WKUserContentController *)c didReceiveScriptMessage:(WKScriptMessage *)m { // what, which, text
+	if (!self.drawing) windowDid([m.body[0] intValue], [m.body[1] intValue], (char *)[m.body[2] description].UTF8String);
+}
 - (void)pressed:(NSView *)sender { did(WINDOW_PRESSED, [self.drawn objectForKey:sender], nil); }
 - (void)entered:(NSTextField *)sender { did(WINDOW_ENTERED, [self.drawn objectForKey:sender], nil); }
 - (void)chose:(NSMenuItem *)sender { windowDid(WINDOW_CHOSE, (int)sender.tag, ""); }
@@ -82,6 +114,17 @@ static void did(int what, Thing *t, NSString *text) {
 
 - (NSView *)make:(Thing *)t {
 	NSString *k = t.kind;
+	if ([t.hint isEqual:@"bare"]) {
+		Bare *b = [Bare new];
+		b.writes = ![k isEqual:@"button"];
+		b.text = [t.value mutableCopy];
+		return b;
+	}
+	if ([k isEqual:@"page"]) {
+		WKWebViewConfiguration *c = [WKWebViewConfiguration new];
+		[c.userContentController addScriptMessageHandler:self name:@"did"];
+		return [[WKWebView alloc] initWithFrame:NSMakeRect(0, 0, 500, 420) configuration:c];
+	}
 	if ([k isEqual:@"button"]) return [NSButton buttonWithTitle:@"" target:self action:@selector(pressed:)];
 	if ([k isEqual:@"checkbox"]) return [NSButton checkboxWithTitle:@"" target:self action:@selector(pressed:)];
 	if ([k isEqual:@"choice"]) return [NSButton radioButtonWithTitle:@"" target:self action:@selector(pressed:)];
@@ -98,6 +141,7 @@ static void did(int what, Thing *t, NSString *text) {
 		f.target = self;
 		f.action = @selector(entered:);
 		[f.cell setSendsActionOnEndEditing:NO]; // only a press of Return is one
+		if ([f isKindOfClass:NSSearchField.class]) ((NSSearchField *)f).sendsWholeSearchString = YES;
 		return f;
 	}
 	if ([k isEqual:@"document"]) {
@@ -137,8 +181,19 @@ static void did(int what, Thing *t, NSString *text) {
 
 - (void)fill:(NSView *)v with:(Thing *)t {
 	if ([v isKindOfClass:NSScrollView.class]) v = ((NSScrollView *)v).documentView;
+	Thing *was = [self.drawn objectForKey:v];
 	[self.drawn setObject:t forKey:v];
-	if ([v isKindOfClass:NSButton.class]) {
+	if ([v isKindOfClass:WKWebView.class]) {
+		WKWebView *page = (WKWebView *)v;
+		if (![was.html isEqual:t.html]) [page loadHTMLString:t.html baseURL:[NSURL URLWithString:t.value]];
+		NSMutableArray *holds = [NSMutableArray new];
+		for (Thing *in in t.inside) [holds addObject:@[@(in.at), in.value]];
+		NSString *all = [[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:holds options:0 error:nil] encoding:NSUTF8StringEncoding];
+		if ([was.html isEqual:t.html]) [page evaluateJavaScript:[NSString stringWithFormat:@"hold(%@)", all] completionHandler:nil];
+	} else if ([v isKindOfClass:Bare.class]) {
+		v.accessibilityLabel = t.name;
+		((Bare *)v).text = [t.value mutableCopy];
+	} else if ([v isKindOfClass:NSButton.class]) {
 		NSButton *b = (NSButton *)v;
 		b.title = t.name;
 		b.toolTip = t.hint.length ? t.hint : nil;
@@ -179,7 +234,7 @@ static void did(int what, Thing *t, NSString *text) {
 		NSView *v = self.views[is];
 		if (!v) [box addSubview:self.views[is] = v = [self make:t]];
 		[self fill:v with:t];
-		CGFloat high = [v isKindOfClass:NSScrollView.class] ? v.frame.size.height : 24;
+		CGFloat high = [v isKindOfClass:NSScrollView.class] || [v isKindOfClass:WKWebView.class] ? v.frame.size.height : 24;
 		if (rows) [self list:((NSScrollView *)v).documentView of:rows];
 		if ([t.kind isEqual:@"group"]) high = [self draw:t.inside in:v as:is used:used];
 		v.frame = NSMakeRect(8, y, 520, high);
@@ -249,7 +304,7 @@ static NSArray<Thing *> *things(const window_item *items, int n) {
 	NSMutableArray<Thing *> *all = [NSMutableArray new];
 	for (int i = 0; i < n; i++) {
 		Thing *t = [Thing new];
-		t.kind = str(items[i].kind); t.name = str(items[i].name); t.value = str(items[i].value); t.hint = str(items[i].hint);
+		t.kind = str(items[i].kind); t.name = str(items[i].name); t.value = str(items[i].value); t.hint = str(items[i].hint); t.html = str(items[i].html);
 		t.at = i; t.parent = items[i].parent; t.state = items[i].state; t.enabled = items[i].enabled; t.inside = [NSMutableArray new];
 		if (t.parent >= 0) [all[t.parent].inside addObject:t];
 		[all addObject:t];
@@ -296,6 +351,17 @@ void window_loop(int seen) {
 		desk.views = [NSMutableDictionary new];
 		desk.drawn = [NSMapTable strongToStrongObjectsMapTable];
 		desk.lists = [NSMapTable strongToStrongObjectsMapTable];
+		[NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown handler:^(NSEvent *e) { // as steps.Keys writes them
+			NSMutableString *s = [NSMutableString new];
+			if (e.modifierFlags & NSEventModifierFlagControl) [s appendString:@"ctrl+"];
+			if (e.modifierFlags & NSEventModifierFlagOption) [s appendString:@"opt+"];
+			if (e.modifierFlags & NSEventModifierFlagShift) [s appendString:@"shift+"];
+			if (e.modifierFlags & NSEventModifierFlagCommand) [s appendString:@"cmd+"];
+			NSDictionary *named = @{@36: @"return", @48: @"tab", @49: @"space", @51: @"delete", @53: @"esc", @123: @"left", @124: @"right", @125: @"down", @126: @"up", @116: @"page up", @121: @"page down", @115: @"home", @119: @"end"};
+			[s appendString:named[@(e.keyCode)] ?: e.charactersIgnoringModifiers.lowercaseString ?: @""];
+			windowDid(WINDOW_KEYS, 0, (char *)s.UTF8String);
+			return e;
+		}];
 	}
 	[NSApp run];
 }
@@ -313,4 +379,11 @@ long window_held(void) {
 	malloc_statistics_t all;
 	malloc_zone_statistics(NULL, &all);
 	return all.blocks_in_use;
+}
+
+CGPoint window_pointer(void) {
+	CGEventRef now = CGEventCreate(NULL);
+	CGPoint p = CGEventGetLocation(now);
+	CFRelease(now);
+	return p;
 }

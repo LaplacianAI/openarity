@@ -11,7 +11,7 @@ package window
 
 /*
 #cgo CFLAGS: -fobjc-arc
-#cgo LDFLAGS: -framework AppKit
+#cgo LDFLAGS: -framework AppKit -framework WebKit
 #include <stdlib.h>
 #include "window.h"
 */
@@ -56,6 +56,12 @@ type Window struct {
 	hang func(time.Duration)
 	quit func()
 }
+
+const (
+	pressed = C.WINDOW_PRESSED
+	wrote   = C.WINDOW_WROTE
+	entered = C.WINDOW_ENTERED
+)
 
 var showing *Window // only on the first thread
 
@@ -111,8 +117,14 @@ func (w *Window) draw() {
 // did is what was done to a control. A program takes its time to show what comes
 // of it, but a box holds what is typed in it at once.
 func (w *Window) did(what, item int, text string) {
-	if what == C.WINDOW_CHOSE {
+	switch what {
+	case C.WINDOW_CHOSE:
 		w.later(w.p.Press, w.p.Menus[item])
+		return
+	case C.WINDOW_KEYS: // wherever the cursor is
+		if k, ok := steps.ParseKeys(text); ok && w.p.Keys != nil {
+			w.later(func(screen.Item) { w.p.Keys(k) }, screen.Item{})
+		}
 		return
 	}
 	w.mu.Lock()
@@ -176,7 +188,7 @@ func given(items []screen.Item) (*C.window_item, func()) {
 			on = 1
 		}
 		unsafe.Slice(all, len(items))[i] = C.window_item{
-			kind: c(string(t.Kind)), name: c(t.Name), value: c(value), hint: c(t.Hint), parent: C.int(t.Parent), state: C.int(t.State), enabled: on,
+			kind: c(string(t.Kind)), name: c(t.Name), value: c(value), hint: c(t.Hint), html: c(page(items, i)), parent: C.int(t.Parent), state: C.int(t.State), enabled: on,
 		}
 	}
 	return all, func() {
@@ -184,6 +196,12 @@ func given(items []screen.Item) (*C.window_item, func()) {
 			C.free(p)
 		}
 	}
+}
+
+// Pointer is where the mouse is.
+func Pointer() (x, y float64) {
+	p := C.window_pointer()
+	return float64(p.x), float64(p.y)
 }
 
 // Held is how many pieces of memory this process holds that Go does not know of,
