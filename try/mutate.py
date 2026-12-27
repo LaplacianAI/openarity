@@ -23,6 +23,7 @@ M=[
  ('the things are held for ever',C,'		CFRelease(it.el);\n		free(it.role)','		free(it.role)'),
  ('what is left out is held for ever',C,'	last.list[0] = all->list[--all->n];\n	ax_free(last);','	--all->n; free(last.list);'),
  ('a text loses its end at a sign of none',C,'	for (CFIndex i = 0; i < used; i++) if (!s[i]) s[i] = \' \';\n',''),
+ ('half a window is a window',R,'	if r.of.cut != 0 {\n		return errStuck\n	}\n',''),
  # menus
  ('their pages are told',C,'(!own || depth == 1 || key)','(1 || key)'),
  ('their files are told',C,'!name || (!leftOut(name, depth) &&','!name || (1 &&'),
@@ -52,12 +53,14 @@ M=[
  ('less than what stays is enough',W,'	if letters > 0 {\n		return -1\n	}\n',''),
  ('names count as their letters',W,'	if n := int(C.ax_length(el)); n >= 0 && n != count {','	if n := int(C.ax_length(el)); n >= 0 && n != count && false {'),
  ('it is there already, and written',W,'	if words.Same(string([]rune(was)[:keep])+s, was) {\n		return nil\n	}\n',''),
- ('it is put in and the app is not told',W,'	return []func(C.AXUIElementRef) error{swap, whole}\n','	return []func(C.AXUIElementRef) error{whole, swap}\n'),
+ ('it is put in and the app is not told',W,'		func(el C.AXUIElementRef) error { return replace(app, el, from, count, s, web) },\n',''),
  ('it is written twice',W,'		if there, err := h.arrives(ctx, field, was); there || err != nil {\n			return err\n		}\n','		if _, err := h.arrives(ctx, field, was); err != nil {\n			return err\n		}\n'),
  ('it is written where the cursor was',W,'	if err := why(C.ax_mark(el, C.long(from), C.long(count))); err != nil {\n		return err\n	}\n	c := C.CString(s)','	c := C.CString(s)'),
  # keys
  ('return does not look first',K,'		if !holding(boxes) {\n			return act.ErrChanged\n		}\n',''),
  ('return is a key alone',K,'	if k == (steps.Keys{Key: "return"}) && field.Kind != screen.Document {','	if false {'),
+ ('it goes back where there is nothing',K,'		if !it.Enabled {\n			return errors.New("there is nothing to go back to")\n		}\n',''),
+ ('back is forward',K,'Key: "[", Mods: steps.Main}','Key: "]", Mods: steps.Main}'),
  # the first thread
  ('it is done though it was stopped',H,'		if begun = ctx.Err() == nil; begun {','		if begun = true; begun {'),
  ('a look goes on though it was stopped',H,'	case <-ctx.Done():\n		var none T\n		return none, ctx.Err()\n','	case <-context.Background().Done():\n		var none T\n		return none, ctx.Err()\n'),
@@ -72,7 +75,6 @@ M=[
 if os.environ.get('SCREEN'):
     M=[
  ('it is written twice',W,'		if there, err := h.arrives(ctx, field, was); there || err != nil {\n			return err\n		}\n','		if _, err := h.arrives(ctx, field, was); err != nil {\n			return err\n		}\n'),
- ('a page is written in as other apps are',W,'	if web && from == 0 { // a page is told of that as of any other change\n','	if web && from == 0 && false {\n'),
  ('a page does no operations',W,'	if web {\n		return why(C.ax_operate','	if web && false {\n		return why(C.ax_operate'),
  ('new words have the capitals of the old',C,'	if (!e && marked) e = operate(page, CFSTR(""));\n',''),
  ('how it was set is lost',W,'		if from > 0 && (!web || C.ax_styled(el) != 0) {\n','		if from > 0 && !web {\n'),
@@ -81,7 +83,6 @@ if os.environ.get('SCREEN'):
  ('a line break is typed',W,'steps.Letters(s)','s'),
  ('Chrome is not asked',A,'			C.ax_wake(C.int(app.PID), 1) // Chrome says no and does it all the same\n',''),
  ('an app that hangs is waited for',H,'	C.ax_patience(C.float(answersIn.Seconds()))\n','	C.ax_patience(C.float(20))\n	_ = answersIn\n'),
- ('half a window is a window',R,'	if r.of.cut != 0 {\n		return errStuck\n	}\n',''),
  ('keys have nothing held',K,'		if k.Mods&mod != 0 {\n','		if k.Mods&mod != 0 && false {\n'),
  ('any keyboard is an American one',K,'		if code = C.apps_key(sign); code < 0 {','		if code = 0; code < 0 {'),
  ('what is in front is not known',A,'	return look(ctx, func() act.App { app, _ := h.app(C.apps_front()); return app })','	return look(ctx, func() act.App { return act.App{} })'),

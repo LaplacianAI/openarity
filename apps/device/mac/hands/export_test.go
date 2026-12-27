@@ -20,3 +20,10 @@ func Traits(path string) (browses, silent bool) {
 
 // Kind is what an app is by the name macOS has for it, and by where it lies.
 func Kind(id, path string) act.AppKind { return New().kind(id, path) }
+
+// CutShort is what is said of a reading that is not all of a window.
+func CutShort() error {
+	r := &reading{}
+	r.of.cut = 1
+	return r.whole()
+}

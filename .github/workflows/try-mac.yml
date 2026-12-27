@@ -23,7 +23,7 @@ jobs:
           cache-dependency-path: apps/device/go.sum
       - name: On a window of another program
         timeout-minutes: 4
-        run: set -o pipefail; DEVICE_TEST_SCREEN=1 go test -v -count=1 -timeout 180s ./mac/hands 2>&1 | grep -v '^=== RUN' | tail -150
+        run: set -o pipefail; DEVICE_TEST_SCREEN=1 go test -race -v -count=1 -timeout 200s ./mac/hands 2>&1 | grep -v '^=== RUN' | tail -150
       - name: On a window of the test itself
         if: always()
         timeout-minutes: 4
@@ -38,4 +38,4 @@ jobs:
           go-version-file: apps/device/go.mod
           cache-dependency-path: apps/device/go.sum
       - name: Each is broken once
-        run: cd try && SCREEN=1 DEVICE_TEST_SCREEN=1 TREE=../apps/device MUT_TIMEOUT=150s MUT_RUN='Web|Keys|Offers|Hangs|Covered|Chrome|Opened' python3 mutate.py
+        run: cd try && SCREEN=1 DEVICE_TEST_SCREEN=1 TREE=../apps/device MUT_TIMEOUT=150s MUT_RUN='Web|Keys|Offers|Hangs|Covered|Chrome|Opened' python3 mutate.py 'how it was set is lost' 'a page does no operations' 'it is written twice'

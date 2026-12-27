@@ -120,7 +120,7 @@ func TestAWebPageIsReadAndWorked(t *testing.T) {
 	}{
 		"Name": {0, "Sam", "Sam"}, "Message": {11, "\nFriday works.", "Dear Priya,\nFriday works."},
 		"Note": {9, "the friday after. ok", "It is on the friday after. ok"}, // and not The Friday, as Monday had a capital
-		"Mail": {14, "\nFriday works.", styled}, // whose own words stay set as they were
+		"Mail": {14, "\nFriday works.", styled},                              // whose own words stay set as they were
 	} {
 		if err := on.Write(t.Context(), p.App, item(t, on, p.App, name), w.keep, w.put); err != nil {
 			t.Errorf("%s: %v", name, err)
@@ -275,8 +275,8 @@ func TestAppsAndAddressesAreOpened(t *testing.T) {
 // agent was shown.
 func TestWhatIsCoveredIsNotClicked(t *testing.T) {
 	besides(t)
-	pressed := map[string]int{}
-	drawn := func(name string) *pretend.Program {
+	pressed, sent := map[string]int{}, map[string]int{}
+	drawn := func(name string, pressed map[string]int) *pretend.Program {
 		p := program(func() []screen.Item {
 			it := thing(0, screen.Button, name, "")
 			it.Hint = "bare"
@@ -285,7 +285,7 @@ func TestWhatIsCoveredIsNotClicked(t *testing.T) {
 		p.Press = func(it screen.Item) { pressed[it.Label()]++ }
 		return p
 	}
-	under, over := drawn("Draw"), drawn("Send")
+	under, over := drawn("Draw", pressed), drawn("Send", sent)
 	on := show(t, under)
 	it := item(t, on, under.App, "Draw")
 	top := show(t, over) // at the same place
@@ -295,10 +295,16 @@ func TestWhatIsCoveredIsNotClicked(t *testing.T) {
 		t.Error("it was clicked through what covers it")
 	}
 	time.Sleep(200 * time.Millisecond)
-	on.Change(func() {})
-	if top.Change(func() {}); len(pressed) != 0 {
-		t.Errorf("pressed %v", pressed)
-	}
+	on.Change(func() {
+		if under := pressed["Draw"]; under != 0 {
+			t.Errorf("what is covered was pressed %d times", under)
+		}
+	})
+	top.Change(func() {
+		if over := sent["Send"]; over != 0 {
+			t.Errorf("what covers it was pressed %d times", over)
+		}
+	})
 }
 
 // Chrome tells what is on its page once it is asked to. This one has a profile of its
@@ -313,6 +319,7 @@ func TestChromeTellsWhatIsOnItsPage(t *testing.T) {
 	page := filepath.Join(dir, "page.html")
 	if err := os.WriteFile(page, []byte(`<!doctype html><title>Tickets</title><h1>Two are left</h1>
 <input aria-label=Name oninput="document.title='Name: '+this.value"><textarea aria-label=Message>Dear Priya,</textarea>
+<div contenteditable role=textbox aria-label=Mail oninput="document.title='Mail: '+this.innerHTML">Dear <b>Priya</b>,</div>
 <button onclick="document.title='bought'">Buy</button>`), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -344,6 +351,11 @@ func TestChromeTellsWhatIsOnItsPage(t *testing.T) {
 		t.Error(err)
 	}
 	soon(t, "the message is there", func() bool { return item(t, h, app, "Message").Lines == "Dear Priya,\nFriday works." })
+	// How their own words are set stays, so it is typed, with no line break.
+	if err := h.Write(t.Context(), app, item(t, h, app, "Mail"), 11, "\nFriday works."); err != nil {
+		t.Error(err)
+	}
+	title("Mail: Dear <b>Priya</b>, Friday works.")
 	if err := h.Press(t.Context(), app, item(t, h, app, "Buy")); err != nil {
 		t.Error(err)
 	}

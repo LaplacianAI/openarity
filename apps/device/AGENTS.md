@@ -284,6 +284,8 @@ compiler, and `depguard` refuses the import.
   about as ever, but its window comes up.
 - **The mouse and pictures cannot be used yet.** On a Mac what offers nothing by
   its name is clicked, but only where its app is on top.
+- **What is added to a formatted text on a page in Chrome is typed,** as Chrome lets
+  no other way in that keeps how the rest is set. So its line breaks become spaces.
 - **Which menus are the person's own is known by their English names:** History,
   Bookmarks, Open Recent. In another language an agent is told what is in them.
 

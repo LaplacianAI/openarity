@@ -40,6 +40,7 @@ func Run(t *testing.T, show func(t *testing.T, p *pretend.Program) Desk) {
 		"return in a box is one press of it":            enter,
 		"a shortcut is a command with a name":           shortcut,
 		"a file is opened":                              open,
+		"it goes back by the app's own way":             back,
 		"an app with no window is told apart":           closed,
 		"nothing is begun once it was stopped":          stopped,
 		"a mail is answered":                            job,
@@ -178,8 +179,8 @@ func names(t *testing.T, show func(*testing.T, *pretend.Program) Desk) {
 	p := program(func() []screen.Item { return []screen.Item{thing(0, screen.Field, "To:", to)} })
 	p.Write = func(_ screen.Item, s string) { to = s }
 	on := show(t, p)
-	if it := find(t, on, p.App, "To:"); it.Lines != to || it.Kind != screen.Field {
-		t.Errorf("it holds %q, want %q", it.Lines, to)
+	if it := find(t, on, p.App, "To:"); it.Lines != "Priya Nair, dana@x.io" || it.Kind != screen.Field {
+		t.Errorf("it holds %q", it.Lines)
 	}
 	if err := on.Write(t.Context(), p.App, find(t, on, p.App, "To:"), 0, "sam@x.io"); err != nil {
 		t.Fatal(err)
@@ -430,6 +431,27 @@ func open(t *testing.T, show func(*testing.T, *pretend.Program) Desk) {
 	until(t, on, "b.pdf is opened", func() bool { return opened == "b.pdf" })
 }
 
+func back(t *testing.T, show func(*testing.T, *pretend.Program) Desk) {
+	went := 0
+	p := program(func() []screen.Item { return []screen.Item{thing(0, screen.Text, "", "Page two")} })
+	p.Menus = screen.Menus{
+		{Kind: screen.MenuName, Name: "Go", Parent: -1, Enabled: true},
+		{Kind: screen.Command, Name: "Forward", Hint: "cmd+]", Enabled: true},
+		{Kind: screen.Command, Name: "Back", Hint: "cmd+[", Enabled: true},
+	}
+	p.Back = func() { went++ }
+	p.Press = func(it screen.Item) {
+		if it.Name == "Back" {
+			went++
+		}
+	}
+	on := show(t, p)
+	if err := on.Back(t.Context(), p.App); err != nil {
+		t.Fatal(err)
+	}
+	until(t, on, "it went back", func() bool { return went == 1 })
+}
+
 func closed(t *testing.T, show func(*testing.T, *pretend.Program) Desk) {
 	there := true
 	p := program(func() []screen.Item { return []screen.Item{thing(0, screen.Button, "Send", "")} })
@@ -578,6 +600,14 @@ func mixed(t *testing.T, show func(*testing.T, *pretend.Program) Desk) {
 	p := program(func() []screen.Item {
 		return []screen.Item{thing(0, screen.Field, "Name", has[0]), thing(0, screen.Field, "Name", has[1])}
 	})
+	p.Write = func(it screen.Item, s string) {
+		for i := range has {
+			if it.Lines == has[i] || it.Value == has[i] {
+				has[i] = s
+				return
+			}
+		}
+	}
 	on := show(t, p)
 	v, err := on.Read(t.Context(), p.App)
 	if err != nil {
@@ -586,14 +616,6 @@ func mixed(t *testing.T, show func(*testing.T, *pretend.Program) Desk) {
 	both, _ := v.Named("Name", true)
 	if len(both) != 2 {
 		t.Fatalf("%d boxes, want both", len(both))
-	}
-	p.Write = func(it screen.Item, s string) {
-		for i := range has {
-			if it.Lines == has[i] || it.Value == has[i] {
-				has[i] = s
-				return
-			}
-		}
 	}
 	if err := on.Write(t.Context(), p.App, both[1], 0, "three"); err != nil {
 		t.Fatal(err)
