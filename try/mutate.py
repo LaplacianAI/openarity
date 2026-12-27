@@ -111,6 +111,7 @@ if os.environ.get('SCREEN'):
  ('what is not taken is given',C,'	int e = takes(el, what);\n	if (!e) ','	int e = takes(el, what) * 0;\n	if (!e) '),
  ('the pointer stays there',C,'	CGWarpMouseCursorPosition(back);\n','	(void)back;\n'),
  ('a line break is typed',W,'steps.Letters(s)','s'),
+ ('it is typed behind another app',W,'	if page != 0 && !inFront(app) {\n','	if false {\n'),
  ('the cursor is not waited for',C,'	} while (e && later(until));\n','	} while (0);\n'),
  ('Chrome is not asked',A,'			C.ax_wake(C.int(app.PID), 1) // Chrome says no and does it all the same\n',''),
  ('an app that hangs is waited for',H,'	C.ax_patience(C.float(answersIn.Seconds()))\n','	C.ax_patience(C.float(20))\n	_ = answersIn\n'),

@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -422,6 +423,7 @@ func TestChromeTellsWhatIsOnItsPage(t *testing.T) {
 		})
 	}
 	title("Tickets")
+	goTo(t, h, app.PID)
 	if err := h.Write(t.Context(), app, item(t, h, app, "Name"), 0, "Sam"); err != nil {
 		t.Error(err)
 	}
@@ -450,4 +452,36 @@ func TestChromeTellsWhatIsOnItsPage(t *testing.T) {
 		t.Error(err)
 	}
 	title("bought")
+
+	// They go to another app. A plain box takes its text there too. What has to be
+	// typed is not, as Chrome drops it.
+	finder, err := exec.CommandContext(t.Context(), "pgrep", "-x", "Finder").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, _ := strconv.Atoi(strings.TrimSpace(string(finder)))
+	goTo(t, h, pid)
+	if err := h.Write(t.Context(), app, item(t, h, app, "Message"), 0, "Dear Sam,"); err != nil {
+		t.Error(err)
+	}
+	soon(t, "the message is there", func() bool { return item(t, h, app, "Message").Lines == "Dear Sam," })
+	mail := item(t, h, app, "Mail")
+	if err := h.Write(t.Context(), app, mail, utf8.RuneCountInString(mail.Lines), " Or Monday."); err == nil || !strings.Contains(err.Error(), "only while it is in front") {
+		t.Errorf("it was typed behind the Finder: %v", err)
+	}
+	if now := item(t, h, app, "Mail").Lines; now != mail.Lines {
+		t.Errorf("it holds %q, and held %q", now, mail.Lines)
+	}
+}
+
+// goTo has an app come to the front, as a person does who goes to it.
+func goTo(t *testing.T, h *hands.Hands, pid int) {
+	t.Helper()
+	if out, err := exec.CommandContext(t.Context(), "osascript", "-e", fmt.Sprintf(`tell application "System Events" to set frontmost of (first process whose unix id is %d) to true`, pid)).CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	soon(t, "it is in front", func() bool {
+		app, err := h.Front(t.Context())
+		return err == nil && app.PID == pid
+	})
 }

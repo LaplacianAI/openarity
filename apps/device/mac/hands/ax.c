@@ -418,8 +418,9 @@ static int openIn(AXUIElementRef el, int depth) {
 
 int ax_open(AXUIElementRef el) { return openIn(el, 0); }
 
-// A web page does what it is told a moment later. This is how long that is waited for.
-static const double moment = 0.15;
+// A web page does what it is told a moment later, and a busy Mac tells of it later still.
+// This is how long that is waited for.
+static const double moment = 0.4;
 
 static int later(double until) {
 	usleep(4000);

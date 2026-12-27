@@ -11,6 +11,7 @@ import "C"
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -52,7 +53,7 @@ func (h *Hands) Write(ctx context.Context, app act.App, field screen.Item, keep 
 	if words.Same(string([]rune(was)[:keep])+s, was) {
 		return nil
 	}
-	last := func(el C.AXUIElementRef) error { return typeIn(app, el, from, count, s) }
+	last := func(el C.AXUIElementRef) error { return typeIn(app, el, pageOf(field), from, count, s) }
 	for _, way := range append(ways(app, field, was, keep, from, count, s), last) {
 		there := false
 		switch err := work(ctx, field, func(el C.AXUIElementRef) error {
@@ -191,8 +192,12 @@ func put(el C.AXUIElementRef, s string) error {
 }
 
 // typeIn types a text letter by letter where the cursor was put, and nowhere
-// else.
-func typeIn(app act.App, el C.AXUIElementRef, from, count int, s string) error {
+// else. A browser gives its page the keys behind another app too, but makes no text
+// of them there.
+func typeIn(app act.App, el, page C.AXUIElementRef, from, count int, s string) error {
+	if page != 0 && !inFront(app) {
+		return fmt.Errorf("%s takes typing there only while it is in front: open it first, then type again", app.Name)
+	}
 	if err := why(C.ax_cursor(C.int(app.PID), el)); err != nil {
 		return err
 	}
