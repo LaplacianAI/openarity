@@ -79,7 +79,7 @@ func newPlacesCmd(opts *cli.Options) *cobra.Command {
 				Items:      page.Items,
 				NextCursor: page.NextCursor,
 				Empty:      "nowhere but a conversation of its own (--target own)",
-				More:       "oa schedules places " + args[0] + " --agent " + agent,
+				More:       "oa schedules places " + args[0] + " --agent " + trigger.Typed(agent, params.AgentID),
 				Row: func(table *printer.Table, p client.SchedulePlace) {
 					pick := opts.Styles.Value.Render(trigger.PickSays(p.Target))
 					if !p.Available {

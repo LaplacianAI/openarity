@@ -54,7 +54,9 @@ func TestWhatTheHubRanIsGivenItsAgentOrPauses(t *testing.T) {
 	ptr := func(v string) *string { return &v }
 	toHub := ptr(`{"action":"change","schedule":{"Name":"later","AgentID":null,"Hub":true}}`)
 	renamed := ptr(`{"action":"change","schedule":{"Name":"later","AgentID":null,"Hub":false}}`)
+	onlyToHub := ptr(`{"action":"change","schedule":{"Name":null,"AgentID":null,"Hub":true}}`)
 	watchToHub := ptr(`{"action":"change","watcher":{"AgentID":null,"Hub":true}}`)
+	watchLater := ptr(`{"action":"change","watcher":{"Name":"later","AgentID":null,"Hub":true}}`)
 
 	ran := schedule(chose, "ran", "active", nil, nil, true, nil)
 	paused := schedule(chose, "paused", "paused", ptr("by_person"), nil, true, nil)
@@ -62,9 +64,11 @@ func TestWhatTheHubRanIsGivenItsAgentOrPauses(t *testing.T) {
 	gone := schedule(chose, "gone", "paused", ptr("target_gone"), nil, false, renamed)
 	ranWatcher := watcher(chose, "ran", "active", watchToHub)
 	orphan := schedule(none, "orphan", "active", nil, nil, true, toHub)
+	settled := schedule(none, "settled", "active", nil, nil, true, onlyToHub)
 	resting := schedule(none, "resting", "paused", ptr("failing"), nil, true, renamed)
 	done := schedule(none, "done", "done", nil, nil, true, nil)
 	orphanWatcher := watcher(none, "orphan", "active", watchToHub)
+	laterWatcher := watcher(none, "later", "active", watchLater)
 
 	if _, err := p.UpTo(t.Context(), schedulesNameAgentsProven); err != nil {
 		t.Fatalf("UpTo(%d): %v", schedulesNameAgentsProven, err)
@@ -88,10 +92,18 @@ func TestWhatTheHubRanIsGivenItsAgentOrPauses(t *testing.T) {
 	is("schedules", named, "scout active due asked:lead:4821")
 	is("schedules", gone, "nobody paused no_agent asked:no agent:4821")
 	is("watchers", ranWatcher, "lead active due asked:lead:4821")
-	is("schedules", orphan, "nobody paused no_agent")
+	is("schedules", orphan, "nobody paused no_agent asked:no agent:4821")
+	is("schedules", settled, "nobody paused no_agent")
 	is("schedules", resting, "nobody paused failing asked:no agent:4821")
 	is("schedules", done, "nobody done")
 	is("watchers", orphanWatcher, "nobody paused no_agent")
+	is("watchers", laterWatcher, "nobody paused no_agent asked:no agent:4821")
+	// What is left of a change that also gave one to the hub is the rest of it.
+	for table, id := range map[string]uuid.UUID{"schedule": orphan, "watcher": laterWatcher} {
+		if got := scalar[string](t, s, `SELECT pending ->> '`+table+`' FROM `+table+`s WHERE id = $1`, id); got != `{"Name": "later", "AgentID": null}` {
+			t.Errorf("what waits on the %s changes %s, want its name alone", table, got)
+		}
+	}
 	if n := scalar[int](t, s, `SELECT count(*)::int FROM schedules WHERE status = 'paused' AND paused_reason = 'no_agent' AND retry_at IS NOT NULL AND id = $1`, orphan); n != 0 {
 		t.Error("one paused still waits to be tried again")
 	}
@@ -109,11 +121,11 @@ func TestWhatTheHubRanIsGivenItsAgentOrPauses(t *testing.T) {
 	// before reads an agent deleted.
 	downTo(t, s, schedulesNameAgents-1)
 	is("schedules", ran, "lead active due")
-	is("schedules", orphan, "nobody paused target_gone")
+	is("schedules", settled, "nobody paused target_gone")
 	is("watchers", orphanWatcher, "nobody paused target_gone")
 	if _, err := p.UpTo(t.Context(), schedulesNameAgentsProven); err != nil {
 		t.Fatalf("again: %v", err)
 	}
-	is("schedules", orphan, "nobody paused no_agent")
+	is("schedules", settled, "nobody paused no_agent")
 	is("schedules", ran, "lead active due")
 }

@@ -99,11 +99,11 @@ apps/cli/
     memory/            oa memory list|add|get|edit|rm|restore|history|forget — --agent, --conversation or --mine for the owner,
                        the team's without; edit's --no-until sends a null the generated request cannot; forget asks for the team's name
     schedules/         oa schedules list|get|create|update|pause|resume|delete|run|fires|confirm|take-over|places|settings show|set —
-                       --at/--every/--cron, --tz, --agent or --hub, --target own|chat:<session>|channel:<channel>:<ref>|direct:<channel>;
+                       --at/--every/--cron, --tz, --agent, --target own|chat:<session>|channel:<channel>:<ref>|direct:<channel>;
     watchers/          oa watchers list|get|create|update|pause|resume|delete|run|checks|confirm|take-over|secret — --source
                        web_page|feed|webhook; a webhook's secret reaches stdout once, at create or from secret
     trigger/           not a command: what schedules and watchers share — their permissions, finding the one named, and
-                       reading --at/--every/--cron, lengths, --target, --agent/--hub and the objective from flags
+                       reading --at/--every/--cron, lengths, --target, --agent and the objective from flags
     people/            oa people list — a team's people, their accounts and when they last spoke
     users/             oa users list — who has logged in, and their id
     skills/            oa skills list|get|upload|replace|import|sync|cat|delete

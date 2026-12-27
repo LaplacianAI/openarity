@@ -53,11 +53,12 @@ describe("one with no agent to run it", () => {
       [{}, true, "Paused: it has no agent to run it. Choose one to start it again."],
       [{}, false, "Paused: it has no agent to run it. Its maker can choose one."],
       [{}, null, "Paused: it has no agent to run it."],
-      // Paused by hand, then its agent deleted: the agent is what is missing now.
+      // Paused by hand, then its agent deleted: the agent is what is missing
+      // now, and giving it one does not undo the pause.
       [
         { paused_reason: "by_person" },
         true,
-        "Paused: it has no agent to run it. Choose one to start it again.",
+        "Paused: it has no agent to run it. Choose one, then resume it.",
       ],
       [
         { status: "active", paused_reason: undefined },
@@ -69,7 +70,7 @@ describe("one with no agent to run it", () => {
       [
         { paused_reason: "maker_gone" },
         true,
-        "Paused: it has no agent to run it. Choose one to start it again.",
+        "Paused: it has no agent to run it. Choose one, then resume it.",
       ],
       [
         { status: "done", paused_reason: undefined },
@@ -79,6 +80,10 @@ describe("one with no agent to run it", () => {
     ];
     for (const [over, mine, want] of cases)
       expect(scheduleFinding({ ...none, ...over }, mine), JSON.stringify([over, mine])).toBe(want);
+    // Its maker left while it was paused: nobody but who takes it over can.
+    expect(scheduleFinding(none, false, true)).toBe(
+      "Paused: it has no agent to run it. Its maker left the team: take it over to choose one.",
+    );
     expect(watcherFinding({ ...waiting, agent_id: undefined })).toBe(
       "It has no agent to run it. Choose one.",
     );

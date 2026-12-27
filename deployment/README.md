@@ -861,6 +861,59 @@ Most releases need nothing beyond deploying the new image: a migration adds
 before it takes away, so a new brain can roll beside an old one. A release
 that cannot is listed here, newest first, with what to do.
 
+### Upgrading across 20261231096300
+
+`20261231096300` makes every schedule and watcher name the agent it runs, in
+the release that stops using `hub`. A brain from before it still writes on the
+new schema, and fails when it pauses one as `target_gone` or saves one run by
+the hub; a change to the hub that it leaves waiting for a yes is ignored by the
+new one. Stop every process running the old image (`brain`, `worker`, and
+`whatsapp` where it runs), migrate, then start the new image. Do not roll it.
+
+Each schedule and watcher the hub ran is given its team's hub agent. In a team
+with none, the active ones pause as `no_agent` until their maker chooses an
+agent. Before the upgrade, on the schema as it is, this lists those teams; give
+each a hub agent first (`team_settings.hub_agent_id`) to keep theirs running:
+
+```sql
+SELECT x.team_id, count(*) AS would_pause FROM (
+  SELECT team_id FROM schedules WHERE hub AND status = 'active'
+  UNION ALL
+  SELECT team_id FROM watchers WHERE hub AND status = 'active'
+) x
+LEFT JOIN team_settings s ON s.team_id = x.team_id
+WHERE s.hub_agent_id IS NULL
+GROUP BY x.team_id;
+```
+
+From then on that agent runs them as itself, not as the hub: `delegate` to the
+whole team, `plan`, and the web and browser tools come only from its own
+settings (`delegation: team`, `web`, `browser`). One whose objective needs
+those stays active and does less without them, so give them to the agent before
+the upgrade. This lists each hub agent that would run some, with how many:
+
+```sql
+SELECT a.team_id, a.name, count(*) AS runs FROM (
+  SELECT team_id FROM schedules WHERE hub AND status IN ('active', 'paused')
+  UNION ALL
+  SELECT team_id FROM watchers WHERE hub AND status IN ('active', 'paused')
+) x
+JOIN team_settings s ON s.team_id = x.team_id
+JOIN agents a ON a.id = s.hub_agent_id
+GROUP BY a.team_id, a.name;
+```
+
+The API and `oa` change too. A request that sends `hub` is refused and `--hub`
+is gone, and creating a schedule or watcher needs an agent, so an older `oa`
+creates one only with `--agent`. Upgrade `oa`, and change scripts that relied
+on either.
+
+The commands to stop, migrate and start are those of `20261231093300` below,
+with this release's image: with compose, from the published image, and on
+Kubernetes. With `deployment/staging/deploy.sh`, which stops nothing first, the
+old image serves on the new schema from the migration until the recreate, with
+the failures above; stop those processes before running it to have none.
+
 ### Upgrading across 20261231093300
 
 `20261231093300` drops `channels.answers_in` and `channels.trigger_word`,

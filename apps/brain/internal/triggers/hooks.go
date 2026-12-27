@@ -176,9 +176,14 @@ func (s *Service) RollSecret(ctx context.Context, who Who, ref Ref) (WatcherView
 	}
 	if v.Status == WaitingSecret {
 		if _, err := s.changeWatcher(ctx, who, Ref{ID: v.ID}, func(_ *db.Queries, row *db.Watcher) error {
-			if row.Status == WaitingSecret {
-				row.Status = Active
+			if row.Status != WaitingSecret {
+				return nil
 			}
+			// Its agent may have gone since it was read above.
+			if err := hasAgent(watcherOf(row)); err != nil {
+				return err
+			}
+			row.Status = Active
 			return nil
 		}); err != nil {
 			return WatcherView{}, err

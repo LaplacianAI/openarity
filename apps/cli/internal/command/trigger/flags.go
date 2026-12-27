@@ -312,6 +312,15 @@ func (a AgentFlag) Needed(team string) error {
 	return nil
 }
 
+// Given refuses a change that gives an empty agent: every one has one, so
+// there is none to clear.
+func (a AgentFlag) Given(cmd *cobra.Command) error {
+	if cmd.Flags().Changed("agent") && strings.TrimSpace(a.Agent) == "" {
+		return errors.New("--agent is empty")
+	}
+	return nil
+}
+
 // ID is the agent named, nil when none was.
 func (a AgentFlag) ID(ctx context.Context, api *client.ClientWithResponses, team uuid.UUID) (*uuid.UUID, error) {
 	if strings.TrimSpace(a.Agent) == "" {

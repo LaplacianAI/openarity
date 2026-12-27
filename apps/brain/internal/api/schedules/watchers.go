@@ -134,7 +134,7 @@ func (h *handler) createWatcher(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req createWatcherRequest
-	if !api.DecodeJSONWithin(w, r, &req, maxBody) {
+	if !api.DecodeJSONWithin(w, r, &req, maxBody) || req.sent(w) {
 		return
 	}
 	if !seconds(w, "every_seconds", &req.EverySeconds) || !seconds(w, "cooldown_seconds", req.CooldownSeconds) {
@@ -167,7 +167,7 @@ func (h *handler) getWatcher(w http.ResponseWriter, r *http.Request) {
 func (h *handler) updateWatcher(w http.ResponseWriter, r *http.Request) {
 	var req updateWatcherRequest
 	h.oneWatcher(w, r, "failed to change the watcher", func(who triggers.Who, ref triggers.Ref) (triggers.WatcherView, error) {
-		if !api.DecodeJSONWithin(w, r, &req, maxBody) {
+		if !api.DecodeJSONWithin(w, r, &req, maxBody) || req.sent(w) {
 			return triggers.WatcherView{}, errAnswered
 		}
 		if req.Status != nil && *req.Status != triggers.Active && *req.Status != triggers.Paused {
@@ -341,6 +341,7 @@ func (h *handler) watcherView(v triggers.WatcherView) watcher {
 }
 
 type createWatcherRequest struct {
+	goneHub
 	Name            string    `json:"name"`
 	Objective       string    `json:"objective"`
 	Source          string    `json:"source"`
@@ -355,6 +356,7 @@ type createWatcherRequest struct {
 // updateWatcherRequest changes what it names. An empty selector clears it;
 // status pauses or resumes.
 type updateWatcherRequest struct {
+	goneHub
 	Name            *string    `json:"name"`
 	Objective       *string    `json:"objective"`
 	Selector        *string    `json:"selector"`

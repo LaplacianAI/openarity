@@ -196,6 +196,7 @@ func TestAnUpdateIsReadBeforeAnythingIsAsked(t *testing.T) {
 	}{
 		"nothing":            {nil, "say what to change"},
 		"an empty name":      {[]string{"--name", " "}, "--name is empty"},
+		"an empty agent":     {[]string{"--agent", ""}, "--agent is empty"},
 		"an empty objective": {[]string{"--every", "2h", "--objective", ""}, "the objective is empty"},
 		"part of a minute":   {[]string{"--cooldown", "90s"}, "whole minutes"},
 		"a cooldown past 7d": {[]string{"--cooldown", "8d"}, "--cooldown is at most 7d"},

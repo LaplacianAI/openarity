@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import {
   checkWatcherNow,
@@ -89,6 +89,7 @@ function Detail({ teamId, w }: { teamId: string; w: Watcher }) {
   const may = useTriggerRights(teamId, w);
   const inChat = useInChat(teamId, w);
   const [editing, setEditing] = useState<WatcherDraft | null>(null);
+  const agentField = useRef<HTMLButtonElement>(null);
   const { saved, fail, problem, setProblem, patch, confirm, takeOver, acts } = useTriggerActions({
     kind: "watcher",
     teamId,
@@ -193,7 +194,7 @@ function Detail({ teamId, w }: { teamId: string; w: Watcher }) {
     />
   );
 
-  const finding = watcherFinding(w, may.mine);
+  const finding = watcherFinding(w, may.mine, may.makerLeft);
   return (
     <div className="space-y-6">
       <TriggerHeader
@@ -239,7 +240,7 @@ function Detail({ teamId, w }: { teamId: string; w: Watcher }) {
             const body = watcherUpdate(w, editing);
             if (typeof body === "string") {
               setProblem(body);
-              if (body === NEEDS_AGENT) focusAgentField();
+              if (body === NEEDS_AGENT) focusAgentField(agentField);
               return;
             }
             if (Object.keys(body).length === 0) return setEditing(null);
@@ -251,6 +252,7 @@ function Detail({ teamId, w }: { teamId: string; w: Watcher }) {
             draft={editing}
             set={(p) => setEditing((d) => (d ? { ...d, ...p } : d))}
             editing
+            agentField={agentField}
             noAgent={problem === NEEDS_AGENT}
           />
           <SaveBar

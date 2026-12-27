@@ -105,15 +105,15 @@ func (provider) InChat(body []byte) (bool, error) {
 		return a.Channel.IsMember || a.Channel.IsMpIM, nil
 	case a.Error == "channel_not_found":
 		return false, nil
-	default:
-		said, same, err := refused(body)
-		if err == nil && same {
-			err = &gateway.Refusal{Msg: said}
-		} else if err == nil {
-			err = errors.New(said)
-		}
+	}
+	said, same, err := refused(body)
+	if err != nil {
 		return false, err
 	}
+	if same {
+		return false, &gateway.Refusal{Msg: said}
+	}
+	return false, errors.New(said)
 }
 
 // ChannelName reads conversations.info's answer: a channel the bot is in, by

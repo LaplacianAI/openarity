@@ -47,6 +47,7 @@ func TestAWatcherThroughItsRoutes(t *testing.T) {
 		t.Errorf("check now = %d %s", rec.Code, rec.Body)
 	}
 	want(t, w.serve(t, w.other, "PATCH", path, map[string]any{"objective": "Else."}), http.StatusNotFound, "no such watcher")
+	want(t, w.serve(t, w.maker, "PATCH", path, map[string]any{"hub": false}), http.StatusBadRequest, "hub is no longer taken")
 	if rec := w.serve(t, w.maker, "PATCH", path, map[string]any{"status": "paused"}); rec.Code != http.StatusOK ||
 		!strings.Contains(rec.Body.String(), `"by_person"`) {
 		t.Errorf("pause = %d %s", rec.Code, rec.Body)

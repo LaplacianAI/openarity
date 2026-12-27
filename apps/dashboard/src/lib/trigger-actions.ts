@@ -9,6 +9,7 @@ import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { markScheduledNewsSeen } from "@/api";
+import { useTeamMembers } from "@/api/members";
 import { usePermissions } from "@/api/permissions";
 import {
   MANAGE_SCHEDULES,
@@ -40,6 +41,8 @@ export type TriggerRights = {
   drive: boolean;
   /** Take over one whose maker is gone or may no longer run it: schedule:manage, as the brain asks. */
   takeOver: boolean;
+  /** Its maker left the team since it paused, which its own reason does not say. Asked only for a manager. */
+  makerLeft: boolean;
 };
 
 export function useTriggerRights(teamId: string, item: Item | undefined): TriggerRights {
@@ -47,14 +50,25 @@ export function useTriggerRights(teamId: string, item: Item | undefined): Trigge
   const me = useWhoami();
   const write = !perms.isPending && perms.can(WRITE_SCHEDULES);
   const mine = me.id === null || item === undefined ? null : item.created_by === me.id;
+  const manage = !perms.isPending && perms.can(MANAGE_SCHEDULES);
+  const paused = item !== undefined && item.status === "paused";
+  const { read } = useTeamMembers(teamId, { when: manage && paused && mine === false });
+  // Not while there are more members than were read: the maker may be one of them.
+  const makerLeft =
+    manage &&
+    paused &&
+    mine === false &&
+    read.data !== undefined &&
+    !read.data.next_cursor &&
+    !read.data.items.some((m) => m.user_id === item.created_by);
   return {
     pending: perms.isPending,
     mine,
     unknown: me.failed && me.id === null,
     write,
     drive: write && mine === true,
-    takeOver:
-      !perms.isPending && perms.can(MANAGE_SCHEDULES) && item !== undefined && isOrphaned(item),
+    takeOver: manage && item !== undefined && (isOrphaned(item) || makerLeft),
+    makerLeft,
   };
 }
 
@@ -217,7 +231,7 @@ export function useTriggerActions<T extends Item, U extends { status?: Status }>
       saved(
         next,
         rights.write
-          ? `${next.name} is yours; it stays paused until you resume it`
+          ? `${next.name} is yours; it stays paused until you ${next.agent_id ? "resume it" : "choose its agent"}`
           : `${next.name} is yours; it stays paused, and resuming it needs ${WRITE_SCHEDULES}`,
       ),
     onError: fail,

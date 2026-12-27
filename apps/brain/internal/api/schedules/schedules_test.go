@@ -274,7 +274,7 @@ func TestEachNamesItsAgent(t *testing.T) {
 		delete(without, "agent_id")
 		hubs["hub"] = true
 		want(t, w.serve(t, w.maker, "POST", path, without), http.StatusBadRequest, "needs an agent to run it")
-		want(t, w.serve(t, w.maker, "POST", path, hubs), http.StatusBadRequest, "invalid request body")
+		want(t, w.serve(t, w.maker, "POST", path, hubs), http.StatusBadRequest, "hub is no longer taken: name the agent that runs it, with agent_id")
 		if list := w.serve(t, w.maker, "GET", path, nil).Body.String(); !strings.Contains(list, `"items":[]`) {
 			t.Errorf("%s after refusals = %s, want none", path, list)
 		}
@@ -382,7 +382,7 @@ func TestPauseResumeAndChangeThroughPatch(t *testing.T) {
 	if resumed.Status != "active" || resumed.Name != "daily summary" || resumed.When.Kind != "cron" || resumed.NextFireAt == nil {
 		t.Errorf("resumed %+v", resumed)
 	}
-	want(t, w.serve(t, w.maker, "PATCH", path, map[string]any{"hub": true}), http.StatusBadRequest, "invalid request body")
+	want(t, w.serve(t, w.maker, "PATCH", path, map[string]any{"hub": true}), http.StatusBadRequest, "hub is no longer taken")
 	want(t, w.serve(t, w.maker, "PATCH", path, map[string]any{"agent_id": uuid.New()}), http.StatusBadRequest, "no such agent")
 }
 

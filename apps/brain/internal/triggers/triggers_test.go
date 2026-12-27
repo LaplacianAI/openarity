@@ -552,6 +552,35 @@ func TestAMakerWhoMayNoLongerRunPausesTheSchedule(t *testing.T) {
 	}
 }
 
+// Whatever paused one, it can be taken over once its maker may no longer run
+// it, and not before: one with no agent is given another by its maker alone,
+// so nobody else could start it again.
+func TestAnyPausedOneIsTakenOverOnceItsMakerCannotRunIt(t *testing.T) {
+	w := newWorld(t)
+	admin := Who{Team: w.team, User: w.other, Manage: true}
+	paused := map[string]uuid.UUID{}
+	for _, reason := range []string{NoAgent, Failing, ByPerson} {
+		v := w.make(t, hourly(reason))
+		w.exec(t, `UPDATE schedules SET status = 'paused', paused_reason = $2, next_fire_at = NULL,
+			agent_id = CASE WHEN $2::text = 'no_agent' THEN NULL ELSE agent_id END WHERE id = $1`, v.ID, reason)
+		paused[reason] = v.ID
+	}
+	for _, id := range paused {
+		_, err := w.service.TakeOver(t.Context(), admin, Ref{ID: id})
+		kindIs(t, err, Conflict, "only a paused schedule whose maker left")
+	}
+	w.exec(t, `DELETE FROM team_members WHERE user_id = $1`, w.maker)
+	for reason, id := range paused {
+		if v, err := w.service.TakeOver(t.Context(), admin, Ref{ID: id}); err != nil || v.CreatedBy == nil || *v.CreatedBy != w.other {
+			t.Errorf("one paused as %s, taken over: %v, %v", reason, v.CreatedBy, err)
+		}
+	}
+	v, err := w.service.UpdateSchedule(t.Context(), admin, Ref{ID: paused[NoAgent]}, SchedulePatch{AgentID: &quill, Status: ptr(Active)})
+	if err != nil || v.Status != Active || v.AgentName != "quill" {
+		t.Errorf("given an agent by who took it over = %s by %q, %v", v.Status, v.AgentName, err)
+	}
+}
+
 func TestAOneShotRunsLateWithinADayAndIsDone(t *testing.T) {
 	w := newWorld(t)
 	at := w.clock.Add(2 * time.Hour)
@@ -1116,7 +1145,17 @@ func TestNothingRunsWithoutAnAgent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	looking := h.priceWatcher(t, "looking")
+	// Its agent deleted between the check and the secret kept starts nothing.
+	h.vault.kept = func() { h.exec(t, `UPDATE watchers SET agent_id = NULL WHERE id = $1`, hook.ID) }
+	_, err = h.service.RollSecret(t.Context(), h.who(), Ref{ID: hook.ID})
+	kindIs(t, err, Conflict, "this watcher has no agent to run it; choose one first")
+	h.vault.kept = nil
+	h.exec(t, `UPDATE watchers SET agent_id = $2 WHERE id = $1`, hook.ID, quill)
 	h.exec(t, `DELETE FROM agents WHERE id = $1`, quill)
+	_, err = h.service.CheckNow(t.Context(), h.who(), Ref{ID: looking.ID})
+	kindIs(t, err, Conflict, "this watcher has no agent to run it; choose one first")
+	h.exec(t, `UPDATE watchers SET status = 'paused', paused_reason = 'no_agent', next_check_at = NULL WHERE id = $1`, looking.ID)
 	_, err = h.service.Confirm(t.Context(), h.who(), Origin{}, Ref{ID: proposed.ID})
 	kindIs(t, err, Conflict, "this schedule has no agent to run it; choose one first")
 	_, err = h.service.ConfirmWatcher(t.Context(), h.who(), Origin{}, Ref{ID: page.ID})

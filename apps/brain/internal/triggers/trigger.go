@@ -95,20 +95,14 @@ func makerMayPost(ctx context.Context, q *db.Queries, t trigger) (bool, error) {
 }
 
 // makerStuck is a paused trigger its maker cannot resume: they left, or may no
-// longer run or post where it answers. One a person paused counts too once
-// its maker lost what it needs, or nobody could ever resume it.
+// longer run or post where it answers. Whatever paused it, it counts once its
+// maker lost what it needs, or nobody could ever resume it: one with no agent
+// is given another by its maker alone.
 func makerStuck(ctx context.Context, q *db.Queries, t trigger) (bool, error) {
 	if t.status != Paused || t.pausedReason == nil {
 		return false, nil
 	}
-	switch *t.pausedReason {
-	case MakerGone, MakerCannotRun:
-		return true, nil
-	case ByPerson: // stuck only if its maker lost what it needs, checked below
-	default:
-		return false, nil
-	}
-	if t.maker == nil {
+	if *t.pausedReason == MakerGone || *t.pausedReason == MakerCannotRun || t.maker == nil {
 		return true, nil
 	}
 	may, err := q.MemberMay(ctx, db.MemberMayParams{TeamID: t.team, UserID: *t.maker, Action: runWrite})

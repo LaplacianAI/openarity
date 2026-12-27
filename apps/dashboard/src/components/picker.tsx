@@ -11,7 +11,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Check, ChevronDown, Plus, X } from "lucide-react";
 import { Popover } from "radix-ui";
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useEffect, useId, useRef, useState } from "react";
 
 import { SEARCH_PAUSE_MS, useSettled } from "@/lib/settle";
 import { cn } from "@/lib/utils";
@@ -70,6 +70,8 @@ export function Picker({
     describedBy?: string;
     /** Drawn as needing an answer. */
     wrong?: boolean;
+    /** The field itself, for a form that moves the focus to it. */
+    ref?: RefObject<HTMLButtonElement | null>;
   };
 }) {
   const [open, setOpen] = useState(false);
@@ -80,7 +82,8 @@ export function Picker({
   const active = cursor.q === q ? cursor.i : 0;
   const setActive = (next: (i: number) => number) => setCursor({ q, i: next(active) });
   const listId = useId();
-  const trigger = useRef<HTMLButtonElement>(null);
+  const own = useRef<HTMLButtonElement>(null);
+  const trigger = field?.ref ?? own;
 
   const results = useQuery({
     queryKey: [...searchKey, "search", q],

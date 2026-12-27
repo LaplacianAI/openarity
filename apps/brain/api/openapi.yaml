@@ -5790,7 +5790,7 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
-          description: It is not active
+          description: It is not active, or has no agent to run it
           content:
             text/plain:
               schema:

@@ -105,7 +105,7 @@ func newListCmd(opts *cli.Options) *cobra.Command {
 					if s.WaitingChange != nil {
 						where += opts.Styles.Muted.Render(" · waits: " + cli.Safe(s.WaitingChange.Says))
 					}
-					table.Row(opts.Styles.Value.Render(cli.Safe(s.Name)), cli.Safe(string(s.Status)),
+					table.Row(opts.Styles.Value.Render(cli.Safe(s.Name)), trigger.StatusSays(opts, string(s.Status), s.AgentID),
 						whenSays(s.When, s.Timezone), nextSays(s), last, where)
 				},
 			})
@@ -252,6 +252,9 @@ func newUpdateCmd(opts *cli.Options) *cobra.Command {
 				body.Objective = &text
 			}
 			if err := when.Check(); err != nil {
+				return err
+			}
+			if err := agent.Given(cmd); err != nil {
 				return err
 			}
 			if zone != "" {
@@ -459,7 +462,7 @@ func printSchedule(opts *cli.Options, team string, s *client.Schedule, did strin
 			table.Row(head, opts.Styles.Value.Render(cli.Safe(s.Name)), opts.Styles.Muted.Render(s.ID.String()))
 			why := ""
 			if s.PausedReason != nil {
-				why = cli.Safe(string(*s.PausedReason))
+				why = trigger.PausedSays(string(*s.PausedReason), trigger.Failed)
 			}
 			table.Row("status", cli.Safe(string(s.Status)), why)
 			table.Row("when", whenSays(s.When, s.Timezone), "in "+cli.Safe(s.Timezone))
@@ -473,7 +476,7 @@ func printSchedule(opts *cli.Options, team string, s *client.Schedule, did strin
 				}
 				table.Row(label, line, "")
 			}
-			trigger.AgentRow(table, opts, s.AgentID, s.AgentName, s.Status == client.ScheduleStatusPaused,
+			trigger.AgentRow(table, opts, s.AgentID, s.AgentName, string(s.Status),
 				"oa schedules update "+team+" "+trigger.Typed(s.Name, s.ID))
 			trigger.AnswersRows(table, opts, s.Target, s.SessionID, s.EarlierSessionID)
 			if s.LastOutcome != nil {

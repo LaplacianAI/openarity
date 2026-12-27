@@ -123,7 +123,7 @@ describe("a schedule's edit", () => {
 
   // One left with no agent is edited to give it one, which starts it again
   // where that is what stopped it. Nothing else said of it is sent without.
-  it("gives one its first agent, and resumes it only when it is paused", () => {
+  it("gives one its first agent, and resumes it only when the want of one paused it", () => {
     const none = { ...schedule, agent_id: undefined, agent_name: undefined };
     const paused = { ...none, status: "paused" as const, paused_reason: "no_agent" as const };
     const agent = { id: "a2", name: "ledger" };
@@ -136,6 +136,10 @@ describe("a schedule's edit", () => {
       status: "active",
     });
     expect(scheduleUpdate(none, { ...d, agent })).toEqual({ agent_id: "a2" });
+    for (const paused_reason of ["by_person", "failing", "maker_gone"] as const)
+      expect(scheduleUpdate({ ...paused, paused_reason }, { ...d, agent }), paused_reason).toEqual({
+        agent_id: "a2",
+      });
     const kept = { ...schedule, status: "paused" as const, paused_reason: "by_person" as const };
     expect(scheduleUpdate(kept, { ...scheduleDraftOf(kept), agent })).toEqual({ agent_id: "a2" });
   });
@@ -278,7 +282,12 @@ describe("a watcher's edit", () => {
     expect(watcherUpdate(w, { ...d, cooldown: "0" })).toEqual({ cooldown_seconds: 0 });
     expect(watcherUpdate(w, { ...d, agent: { id: "a2", name: "x" } })).toEqual({ agent_id: "a2" });
     expect(watcherUpdate(w, { ...d, agent: null })).toBe(NEEDS_AGENT);
-    const paused = { ...w, agent_id: undefined, status: "paused" as const };
+    const paused = {
+      ...w,
+      agent_id: undefined,
+      status: "paused" as const,
+      paused_reason: "no_agent" as const,
+    };
     expect(watcherUpdate(paused, { ...d, agent: { id: "a2", name: "x" } })).toEqual({
       agent_id: "a2",
       status: "active",

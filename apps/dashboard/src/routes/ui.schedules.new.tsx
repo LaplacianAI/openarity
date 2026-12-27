@@ -69,6 +69,7 @@ function ScheduleMaker({ teamId, zone }: { teamId: string; zone: string }) {
   const navigate = useNavigate();
   const empty = emptyScheduleDraft(zone);
   const [draft, setDraft] = useState<ScheduleDraft>(empty);
+  const agentField = useRef<HTMLButtonElement>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const unsaved = useRef(false);
   unsaved.current = draft.name !== "" || draft.objective !== "";
@@ -93,7 +94,7 @@ function ScheduleMaker({ teamId, zone }: { teamId: string; zone: string }) {
         const body = scheduleRequest(draft);
         if (typeof body === "string") {
           setProblem(body);
-          if (body === NEEDS_AGENT) focusAgentField();
+          if (body === NEEDS_AGENT) focusAgentField(agentField);
           return;
         }
         setProblem(null);
@@ -104,6 +105,7 @@ function ScheduleMaker({ teamId, zone }: { teamId: string; zone: string }) {
         teamId={teamId}
         draft={draft}
         set={(patch) => setDraft((d) => ({ ...d, ...patch }))}
+        agentField={agentField}
         noAgent={problem === NEEDS_AGENT}
       />
       <SaveBar

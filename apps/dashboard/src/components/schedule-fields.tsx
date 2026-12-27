@@ -4,7 +4,7 @@
  * answers is the place picker's.
  */
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { useEffect, useId, useMemo, useRef } from "react";
+import { type RefObject, useEffect, useId, useMemo, useRef } from "react";
 
 import { previewSchedule } from "@/api";
 import { triggerKeys } from "@/api/scheduled";
@@ -246,13 +246,13 @@ export function ZoneField({
   );
 }
 
-const AGENT_FIELD = "trigger-agent";
+/** The agent field of a form, held by the page that sends it. */
+export type AgentFieldRef = RefObject<HTMLButtonElement | null>;
 
 /** Puts the reader on the agent field, clear of the bar the save is on. */
-export function focusAgentField() {
-  const field = document.getElementById(AGENT_FIELD);
-  field?.focus({ preventScroll: true });
-  field?.scrollIntoView?.({ block: "center" });
+export function focusAgentField(field: AgentFieldRef) {
+  field.current?.focus({ preventScroll: true });
+  field.current?.scrollIntoView?.({ block: "center" });
 }
 
 /**
@@ -264,6 +264,7 @@ export function ScheduleAgentField({
   noun,
   value,
   onChange,
+  fieldRef,
   missing = false,
   first = false,
 }: {
@@ -271,6 +272,7 @@ export function ScheduleAgentField({
   noun: "schedule" | "watcher";
   value: AgentPick;
   onChange: (next: AgentPick) => void;
+  fieldRef: AgentFieldRef;
   /** The form was sent without one. */
   missing?: boolean;
   /** It is why the form is open: the focus starts on it. */
@@ -287,12 +289,12 @@ export function ScheduleAgentField({
 
   const ready = known.state === "some";
   useEffect(() => {
-    if (first && ready) focusAgentField();
-  }, [first, ready]);
+    if (first && ready) focusAgentField(fieldRef);
+  }, [first, ready, fieldRef]);
 
   return (
     <AgentField
-      id={AGENT_FIELD}
+      fieldRef={fieldRef}
       teamId={teamId}
       value={value}
       onChange={onChange}

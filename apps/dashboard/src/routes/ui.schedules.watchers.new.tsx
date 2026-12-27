@@ -56,6 +56,7 @@ function WatcherMaker({ teamId }: { teamId: string }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const [draft, setDraft] = useState<WatcherDraft>(emptyWatcherDraft);
+  const agentField = useRef<HTMLButtonElement>(null);
   const [problem, setProblem] = useState<string | null>(null);
   // A webhook watcher's secret, this once: held here, in no cache, and gone with the page.
   const [made, setMade] = useState<Watcher | null>(null);
@@ -114,7 +115,7 @@ function WatcherMaker({ teamId }: { teamId: string }) {
         const body = watcherRequest(draft);
         if (typeof body === "string") {
           setProblem(body);
-          if (body === NEEDS_AGENT) focusAgentField();
+          if (body === NEEDS_AGENT) focusAgentField(agentField);
           return;
         }
         setProblem(null);
@@ -125,6 +126,7 @@ function WatcherMaker({ teamId }: { teamId: string }) {
         teamId={teamId}
         draft={draft}
         set={(patch) => setDraft((d) => ({ ...d, ...patch }))}
+        agentField={agentField}
         noAgent={problem === NEEDS_AGENT}
       />
       <SaveBar

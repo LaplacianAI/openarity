@@ -26,6 +26,8 @@ type vault struct {
 	mu   sync.Mutex
 	m    map[string]map[string]string
 	down bool
+	// kept, when set, runs once a secret was.
+	kept func()
 }
 
 func (v *vault) Get(_ context.Context, path, key string) (string, error) {
@@ -48,6 +50,9 @@ func (v *vault) PutAll(_ context.Context, path string, values map[string]string)
 		return secrets.ErrUnavailable
 	}
 	v.m[path] = values
+	if v.kept != nil {
+		v.kept()
+	}
 	return nil
 }
 

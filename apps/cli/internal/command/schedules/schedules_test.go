@@ -325,6 +325,7 @@ func TestAnUpdateIsReadBeforeAnythingIsAsked(t *testing.T) {
 	}{
 		"nothing":            {nil, "say what to change"},
 		"an empty name":      {[]string{"--name", "  "}, "--name is empty"},
+		"an empty agent":     {[]string{"--agent", " "}, "--agent is empty"},
 		"an empty objective": {[]string{"--name", "daily", "--objective", ""}, "the objective is empty"},
 		"part of a minute":   {[]string{"--every", "90s"}, "whole minutes"},
 		"two times":          {[]string{"--every", "1h", "--cron", "@daily"}, "not more"},
@@ -390,6 +391,24 @@ func TestPlacesGiveTheirTargetOrWhyNot(t *testing.T) {
 	}
 	if strings.Contains(out, ":C9") {
 		t.Errorf("a place that cannot be picked gave a --target:\n%s", out)
+	}
+}
+
+// The way to the next page is one that can be copied: an agent whose name is
+// more than a word is given by its id.
+func TestMorePlacesAreAskedForTheSameAgent(t *testing.T) {
+	for name, want := range map[string]string{"triage": "triage", "Daily News": agentID} {
+		clitest.Routes(t, routes(map[string]clitest.Reply{
+			"GET /teams/{id}/agents":           {Status: http.StatusOK, Body: `{"items":[{"id":"` + agentID + `","name":"` + name + `"}]}`},
+			"GET /teams/{id}/schedule-targets": {Status: http.StatusOK, Body: `{"items":[],"problems":[],"next_cursor":"c2"}`},
+		}))
+		out, err := clitest.Execute(t, commands, "schedules", "places", "acme", "--agent", name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out, "oa schedules places acme --agent "+want+" --cursor c2") {
+			t.Errorf("after %q's places, no way to more of them in:\n%s", name, out)
+		}
 	}
 }
 
@@ -702,8 +721,9 @@ func TestGetSaysWhichAgentRunsIt(t *testing.T) {
 	named := `"agent_id":"` + agentID + `","agent_name":"triage",`
 	for name, tc := range map[string]struct{ body, want string }{
 		"named":       {schedule(scheduleID, "standup"), "triage"},
-		"none, due":   {strings.Replace(schedule(scheduleID, "standup"), named, "", 1), "oa schedules update acme standup --agent NAME\n"},
+		"none, due":   {strings.Replace(schedule(scheduleID, "standup"), named, "", 1), "its maker chooses one: oa schedules update acme standup --agent NAME\n"},
 		"none, stops": {strings.NewReplacer(named, "", `"active"`, `"paused","paused_reason":"no_agent"`).Replace(schedule(scheduleID, "standup")), "oa schedules update acme standup --agent NAME, then resume it"},
+		"none, says":  {strings.NewReplacer(named, "", `"active"`, `"paused","paused_reason":"no_agent"`).Replace(schedule(scheduleID, "standup")), "it has no agent to run it"},
 		"two words":   {strings.Replace(schedule(scheduleID, "daily news"), named, "", 1), "oa schedules update acme " + scheduleID + " --agent NAME"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -716,6 +736,30 @@ func TestGetSaysWhichAgentRunsIt(t *testing.T) {
 				t.Errorf("no %q in:\n%s", tc.want, out)
 			}
 		})
+	}
+}
+
+// A list marks what still would run but has no agent to, and nothing that is
+// over.
+func TestAListSaysWhichNeedAnAgent(t *testing.T) {
+	named := `"agent_id":"` + agentID + `","agent_name":"triage",`
+	none := strings.Replace(schedule(scheduleID, "orphan"), named, "", 1)
+	clitest.Routes(t, routes(map[string]clitest.Reply{"GET /teams/{id}/schedules": {Status: http.StatusOK, Body: `{"items":[` +
+		schedule(scheduleID, "standup") + `,` + none + `,` + strings.NewReplacer("orphan", "over", `"active"`, `"done"`).Replace(none) + `]}`}}))
+	out, err := clitest.Execute(t, commands, "schedules", "list", "acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	marked := map[string]bool{}
+	for _, line := range strings.Split(out, "\n") {
+		for _, name := range []string{"standup", "orphan", "over"} {
+			if strings.HasPrefix(line, name) {
+				marked[name] = strings.Contains(line, "needs an agent")
+			}
+		}
+	}
+	if len(marked) != 3 || marked["standup"] || !marked["orphan"] || marked["over"] {
+		t.Errorf("marked %v, want the orphan alone:\n%s", marked, out)
 	}
 }
 

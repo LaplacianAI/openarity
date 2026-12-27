@@ -6,7 +6,7 @@
 import { skipToken, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { ArrowRight } from "lucide-react";
-import { type ReactNode, useId } from "react";
+import { type ReactNode, type RefObject, useId } from "react";
 
 import { listAgents } from "@/api";
 import { type Picked, Picker } from "@/components/picker";
@@ -61,7 +61,14 @@ export function AgentPicker({
   value: Picked | null;
   onChange: (p: Picked | null) => void;
   /** The field's id, the id of what labels it, and whether it is quiet in a table row. */
-  field: { id: string; labelId: string; quiet?: boolean; describedBy?: string; wrong?: boolean };
+  field: {
+    id: string;
+    labelId: string;
+    quiet?: boolean;
+    describedBy?: string;
+    wrong?: boolean;
+    ref?: RefObject<HTMLButtonElement | null>;
+  };
   /** Agents not offered, such as the one already chosen. */
   exclude?: string[];
   /** Agents listed but not choosable, each with why. */
@@ -127,7 +134,7 @@ export function AgentField({
   hint,
   none,
   problem,
-  id: given,
+  fieldRef,
   exclude,
   unavailable,
   searchLabel,
@@ -141,14 +148,13 @@ export function AgentField({
   none: string;
   /** Why the form was not taken, said in the hint's place. */
   problem?: string | null;
-  /** The field's own id, for a form that moves the focus to it. */
-  id?: string;
+  /** The field itself, for a form that moves the focus to it. */
+  fieldRef?: RefObject<HTMLButtonElement | null>;
   exclude?: string[];
   unavailable?: Record<string, string>;
   searchLabel?: string;
 }) {
-  const own = useId();
-  const id = given ?? own;
+  const id = useId();
   const known = useAgentsKnown(teamId);
   const blocked = agentsBlockedNotice(known, none);
   let body: ReactNode;
@@ -175,6 +181,7 @@ export function AgentField({
             labelId: `${id}-label`,
             describedBy: `${id}-says`,
             wrong: Boolean(problem),
+            ref: fieldRef,
           }}
         />
         <p

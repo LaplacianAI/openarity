@@ -201,7 +201,7 @@ func (h *handler) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req createRequest
-	if !api.DecodeJSONWithin(w, r, &req, maxBody) {
+	if !api.DecodeJSONWithin(w, r, &req, maxBody) || req.sent(w) {
 		return
 	}
 	rule, ok := whenFrom(w, req.When)
@@ -255,7 +255,7 @@ func (h *handler) get(w http.ResponseWriter, r *http.Request) {
 func (h *handler) update(w http.ResponseWriter, r *http.Request) {
 	var req updateRequest
 	h.one(w, r, "failed to change the schedule", func(who triggers.Who, ref triggers.Ref) (triggers.ScheduleView, error) {
-		if !api.DecodeJSONWithin(w, r, &req, maxBody) {
+		if !api.DecodeJSONWithin(w, r, &req, maxBody) || req.sent(w) {
 			return triggers.ScheduleView{}, errAnswered
 		}
 		patch := triggers.SchedulePatch{

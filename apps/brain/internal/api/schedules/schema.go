@@ -1,6 +1,8 @@
 package schedules
 
 import (
+	"encoding/json"
+	"net/http"
 	"strconv"
 	"time"
 
@@ -176,7 +178,23 @@ func whenOf(s db.Schedule) whenBody {
 	return w
 }
 
+// goneHub is hub, which said the team's hub ran one until each named its
+// agent. A client from before still sends it, and is told what to send.
+type goneHub struct {
+	Hub json.RawMessage `json:"hub"`
+}
+
+// sent is whether hub was, having refused it.
+func (g goneHub) sent(w http.ResponseWriter) bool {
+	if g.Hub == nil {
+		return false
+	}
+	http.Error(w, "hub is no longer taken: name the agent that runs it, with agent_id", http.StatusBadRequest)
+	return true
+}
+
 type createRequest struct {
+	goneHub
 	Name      string    `json:"name"`
 	Objective string    `json:"objective"`
 	When      whenBody  `json:"when"`
@@ -187,6 +205,7 @@ type createRequest struct {
 
 // updateRequest changes what it names. status pauses or resumes.
 type updateRequest struct {
+	goneHub
 	Name      *string    `json:"name"`
 	Objective *string    `json:"objective"`
 	When      *whenBody  `json:"when"`

@@ -117,7 +117,8 @@ func newListCmd(opts *cli.Options) *cobra.Command {
 					if w.WaitingChange != nil {
 						where += opts.Styles.Muted.Render(" · waits: " + cli.Safe(w.WaitingChange.Says))
 					}
-					table.Row(opts.Styles.Value.Render(cli.Safe(w.Name)), cli.Safe(w.Status), watchesSays(w), last, where)
+					table.Row(opts.Styles.Value.Render(cli.Safe(w.Name)), trigger.StatusSays(opts, w.Status, w.AgentID),
+						watchesSays(w), last, where)
 				},
 			})
 		},
@@ -289,6 +290,9 @@ func newUpdateCmd(opts *cli.Options) *cobra.Command {
 			}
 			if ok {
 				body.Objective = &text
+			}
+			if err := agent.Given(cmd); err != nil {
+				return err
 			}
 			// Empty clears it, so the whole page is compared again.
 			if cmd.Flags().Changed("selector") {
@@ -517,7 +521,7 @@ func printWatcher(opts *cli.Options, team string, w *client.Watcher, did string)
 			table.Row(head, opts.Styles.Value.Render(cli.Safe(w.Name)), opts.Styles.Muted.Render(w.ID.String()))
 			why := ""
 			if w.PausedReason != nil {
-				why = cli.Safe(*w.PausedReason)
+				why = trigger.PausedSays(*w.PausedReason, trigger.Failed+", or a day of failing to read")
 			}
 			table.Row("status", cli.Safe(w.Status), why)
 			table.Row("watches", watchesSays(*w), "")
@@ -532,7 +536,7 @@ func printWatcher(opts *cli.Options, team string, w *client.Watcher, did string)
 				}
 				table.Row(label, line, "")
 			}
-			trigger.AgentRow(table, opts, w.AgentID, w.AgentName, w.Status == statusPaused,
+			trigger.AgentRow(table, opts, w.AgentID, w.AgentName, w.Status,
 				"oa watchers update "+team+" "+trigger.Typed(w.Name, w.ID))
 			trigger.AnswersRows(table, opts, w.Target, w.SessionID, w.EarlierSessionID)
 			if w.LastOutcome != nil {

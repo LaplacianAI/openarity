@@ -181,8 +181,11 @@ it now; whoever holds `schedule:manage` sees, pauses, resumes, deletes and
 takes over everyone's. A schedule whose agent is deleted records
 `skipped_target` and pauses as `no_agent` until another agent is chosen.
 Upgrading past `20261231096300` gives each schedule and watcher the hub ran
-to its team's hub agent; in a team that chose none they pause the same way. A run cancelled, by a person or the API, is recorded as
-`cancelled`: not a failure, and not news.
+to its team's hub agent; in a team that chose none, the active ones pause the
+same way. Stop the old processes before migrating: see
+[Upgrading across 20261231096300](README.md#upgrading-across-20261231096300).
+A run cancelled, by a person or the API, is recorded as `cancelled`: not a
+failure, and not news.
 
 ## Retention
 

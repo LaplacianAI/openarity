@@ -9,7 +9,13 @@ import { type ReactNode, useId, useState } from "react";
 import { Choice, Segments } from "@/components/choices";
 import { PlacePicker } from "@/components/place-picker";
 import { Field, TextArea } from "@/components/registry-bits";
-import { ScheduleAgentField, UNITS, WhenField, ZoneField } from "@/components/schedule-fields";
+import {
+  type AgentFieldRef,
+  ScheduleAgentField,
+  UNITS,
+  WhenField,
+  ZoneField,
+} from "@/components/schedule-fields";
 import { Input } from "@/components/ui/input";
 import { MAX_OBJECTIVE, type ScheduleDraft, type WatcherDraft } from "@/lib/schedule-draft";
 
@@ -90,12 +96,14 @@ export function ScheduleForm({
   teamId,
   draft,
   set,
+  agentField,
   editing = false,
   noAgent = false,
 }: {
   teamId: string;
   draft: ScheduleDraft;
   set: (patch: Partial<ScheduleDraft>) => void;
+  agentField: AgentFieldRef;
   editing?: boolean;
   /** It was sent with no agent chosen. */
   noAgent?: boolean;
@@ -135,6 +143,7 @@ export function ScheduleForm({
         <ScheduleAgentField
           teamId={teamId}
           noun="schedule"
+          fieldRef={agentField}
           missing={noAgent}
           first={editing && startedWithNone}
           value={draft.agent}
@@ -163,12 +172,14 @@ export function WatcherForm({
   teamId,
   draft,
   set,
+  agentField,
   editing = false,
   noAgent = false,
 }: {
   teamId: string;
   draft: WatcherDraft;
   set: (patch: Partial<WatcherDraft>) => void;
+  agentField: AgentFieldRef;
   editing?: boolean;
   /** It was sent with no agent chosen. */
   noAgent?: boolean;
@@ -274,6 +285,7 @@ export function WatcherForm({
         <ScheduleAgentField
           teamId={teamId}
           noun="watcher"
+          fieldRef={agentField}
           missing={noAgent}
           first={editing && startedWithNone}
           value={draft.agent}

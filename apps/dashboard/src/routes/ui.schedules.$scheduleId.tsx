@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { toast } from "sonner";
 
 import {
@@ -90,6 +90,7 @@ function Detail({ teamId, s }: { teamId: string; s: Schedule }) {
   const may = useTriggerRights(teamId, s);
   const inChat = useInChat(teamId, s);
   const [editing, setEditing] = useState<ScheduleDraft | null>(null);
+  const agentField = useRef<HTMLButtonElement>(null);
   const { fail, problem, setProblem, patch, confirm, acts } = useTriggerActions({
     kind: "schedule",
     teamId,
@@ -157,7 +158,7 @@ function Detail({ teamId, s }: { teamId: string; s: Schedule }) {
     />
   );
 
-  const finding = scheduleFinding(s, may.mine);
+  const finding = scheduleFinding(s, may.mine, may.makerLeft);
   return (
     <div className="space-y-6">
       <TriggerHeader
@@ -193,7 +194,7 @@ function Detail({ teamId, s }: { teamId: string; s: Schedule }) {
             const body = scheduleUpdate(s, editing);
             if (typeof body === "string") {
               setProblem(body);
-              if (body === NEEDS_AGENT) focusAgentField();
+              if (body === NEEDS_AGENT) focusAgentField(agentField);
               return;
             }
             if (Object.keys(body).length === 0) return setEditing(null);
@@ -205,6 +206,7 @@ function Detail({ teamId, s }: { teamId: string; s: Schedule }) {
             draft={editing}
             set={(p) => setEditing((d) => (d ? { ...d, ...p } : d))}
             editing
+            agentField={agentField}
             noAgent={problem === NEEDS_AGENT}
           />
           <SaveBar

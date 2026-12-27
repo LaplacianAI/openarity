@@ -886,6 +886,59 @@ describe("a schedule's page", () => {
     expect(await screen.findByText("ledger")).toBeInTheDocument();
   });
 
+  it("gives one a person paused its agent, and leaves it paused", async () => {
+    const left = { status: "paused", paused_reason: "by_person", next_fire_at: undefined } as const;
+    const seen = page(schedule({ ...left, agent_id: undefined, agent_name: undefined }), ALL, {
+      "GET /teams/{id}/agents": { body: { items: [SCOUT, LEDGER] } },
+      "POST /teams/{id}/schedules/preview": { body: { timezone: "UTC", upcoming: [] } },
+      "PATCH /teams/{id}/schedules/{sid}": { body: schedule(left) },
+    });
+    at("/ui/schedules/s1");
+    await userEvent.click(await screen.findByRole("button", { name: "Choose an agent" }));
+    expect(screen.queryByText("Saving it starts it again.")).not.toBeInTheDocument();
+    await choose("scout");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByRole("button", { name: "Resume" })).toBeInTheDocument();
+    expect(bodyOf(seen, "PATCH", `/teams/${TEAM}/schedules/s1`)).toEqual({ agent_id: "a-scout" });
+  });
+
+  // Only its maker may give it an agent, so once they left nobody could.
+  it("lets a manager take over one with no agent only once its maker is known to have left", async () => {
+    const none = schedule({
+      created_by: "user-raj",
+      status: "paused",
+      paused_reason: "no_agent",
+      agent_id: undefined,
+    });
+    const members = (ids: string[], next_cursor?: string) => ({
+      "GET /teams/{id}/members": {
+        body: {
+          items: ids.map((user_id) => ({ user_id, subject: user_id, role: "member" })),
+          next_cursor,
+        },
+      },
+    });
+    const TAKE = "POST /teams/{id}/schedules/{sid}/take-over";
+    page(none, MANAGER, { ...members([ME]), [TAKE]: { body: { ...none, created_by: ME } } });
+    at("/ui/schedules/s1");
+    await userEvent.click(await screen.findByRole("button", { name: "Take over" }));
+    expect(await screen.findByRole("button", { name: "Choose an agent" })).toBeInTheDocument();
+    expect(toasts.success).toHaveBeenCalledWith(
+      "standup is yours; it stays paused until you choose its agent",
+    );
+
+    // Still in the team, or not all of the team read: not offered.
+    for (const still of [members([ME, "user-raj"]), members([ME], "more")]) {
+      cleanup();
+      const seen = page(none, MANAGER, still);
+      at("/ui/schedules/s1");
+      expect(await screen.findByText(/Its maker can choose one/)).toBeInTheDocument();
+      await waitFor(() => expect(seen.some((s) => s.path.includes("/members"))).toBe(true));
+      await act(async () => {});
+      expect(screen.queryByRole("button", { name: "Take over" })).not.toBeInTheDocument();
+    }
+  });
+
   it("shows a manager that another's has no agent, and nothing that would be refused", async () => {
     page(
       schedule({
@@ -895,6 +948,11 @@ describe("a schedule's page", () => {
         agent_id: undefined,
       }),
       MANAGER,
+      {
+        "GET /teams/{id}/members": {
+          body: { items: [{ user_id: "someone-else", subject: "x", role: "member" }] },
+        },
+      },
     );
     at("/ui/schedules/s1");
     expect(

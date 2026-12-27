@@ -167,28 +167,37 @@ export function needsAgent(x: Pick<Schedule | Watcher, "agent_id" | "status">): 
 /**
  * What one with no agent opens with, before anything else it might say: it
  * starts nothing until it has one, which its maker alone may choose. Not
- * while its maker is gone or may no longer run it, which comes first.
+ * while its maker is gone or may no longer run it, which comes first. `left`
+ * is that its maker left since it paused, so who takes it over chooses.
  */
-function noAgentSays(x: Schedule | Watcher, mine: boolean | null): string | null {
+function noAgentSays(x: Schedule | Watcher, mine: boolean | null, left: boolean): string | null {
   if (!needsAgent(x) || (isOrphaned(x) && !mine)) return null;
   const paused = x.status === "paused";
   const says = paused ? pausedSays("no_agent") : "It has no agent to run it.";
   if (mine === null) return says;
-  if (!mine) return `${says} Its maker can choose one.`;
-  return `${says} Choose one${paused ? " to start it again" : ""}.`;
+  if (!mine)
+    return left
+      ? `${says} Its maker left the team: take it over to choose one.`
+      : `${says} Its maker can choose one.`;
+  if (!paused) return `${says} Choose one.`;
+  return x.paused_reason === "no_agent"
+    ? `${says} Choose one to start it again.`
+    : `${says} Choose one, then resume it.`;
 }
 
 /**
  * The one line a schedule's page opens with: what is next, or what needs the
  * reader. `mine` is whether the reader made it; only its maker can confirm.
+ * `left` is that its maker is known to have left the team.
  */
 export function scheduleFinding(
   s: Schedule,
   mine: boolean | null = true,
+  left = false,
   reader?: string,
 ): string | null {
   const y = yes(mine);
-  const none = noAgentSays(s, mine);
+  const none = noAgentSays(s, mine, left);
   if (none) return none;
   if (s.status === "proposed") return `Waiting for ${y.whose}: an agent proposed it.`;
   if (s.waiting_change)
@@ -204,9 +213,13 @@ export function scheduleFinding(
 }
 
 /** The same for a watcher. */
-export function watcherFinding(w: Watcher, mine: boolean | null = true): string | null {
+export function watcherFinding(
+  w: Watcher,
+  mine: boolean | null = true,
+  left = false,
+): string | null {
   const y = yes(mine);
-  const none = noAgentSays(w, mine);
+  const none = noAgentSays(w, mine, left);
   if (none) return none;
   if (w.status === "proposed") return `Waiting for ${y.whose}: an agent proposed it.`;
   if (w.status === "waiting_secret") {

@@ -518,6 +518,9 @@ func (s *Service) CheckNow(ctx context.Context, who Who, ref Ref) (WatcherView, 
 		if row.Source == SourceWebhook {
 			return refuse(Invalid, "a webhook watcher runs when its URL is called; there is nothing for it to look at")
 		}
+		if err := hasAgent(watcherOf(row)); err != nil {
+			return err
+		}
 		row.NextCheckAt = &now
 		return checkSoon(ctx, q, row, now)
 	})

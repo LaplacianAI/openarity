@@ -161,11 +161,11 @@ function agentOf(x: Pick<Schedule | Watcher, "agent_id" | "agent_name">): AgentP
 }
 
 /**
- * What an edit says of the agent, or null while none is chosen. One paused
- * with none is started again by being given one: that is why it is edited.
+ * What an edit says of the agent, or null while none is chosen. One paused for
+ * want of one is started again by being given one: that is why it is edited.
  */
 function agentChange(
-  x: Pick<Schedule | Watcher, "agent_id" | "status">,
+  x: Pick<Schedule | Watcher, "agent_id" | "status" | "paused_reason">,
   agent: AgentPick,
 ): { agent_id?: string; status?: "active" } | null {
   if (!agent) return null;
@@ -173,9 +173,14 @@ function agentChange(
   return { agent_id: agent.id, ...(resumesWithAgent(x) ? { status: "active" } : {}) };
 }
 
-/** Paused with no agent to run it: choosing one is what starts it again. */
-export function resumesWithAgent(x: Pick<Schedule | Watcher, "agent_id" | "status">): boolean {
-  return !x.agent_id && x.status === "paused";
+/**
+ * Paused for want of an agent: choosing one is what starts it again. One
+ * paused for anything else stays so, as whoever or whatever paused it meant.
+ */
+export function resumesWithAgent(
+  x: Pick<Schedule | Watcher, "agent_id" | "status" | "paused_reason">,
+): boolean {
+  return !x.agent_id && x.status === "paused" && x.paused_reason === "no_agent";
 }
 
 /** A schedule's draft, to edit it. Where it answers cannot change, so it is not drafted. */
