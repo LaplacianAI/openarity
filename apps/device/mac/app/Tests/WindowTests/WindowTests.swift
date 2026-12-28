@@ -25,9 +25,10 @@ import Testing
 		])
 		#expect(now.ask == Ask(
 			id: 8, title: "“Friday works.” Send it to Priya?", body: [.init(text: "Friday works."), .init(what: "to", text: "priya@example.com")], small: "Asked each time.",
-			yes: "Send", no: "No", app: "Mail", again: true, ring: Box(x: 1.5, y: 2, w: 90, h: 28)
+			yes: "Send", no: "No", app: "Mail", again: true, ring: Box(x: 1.5, y: 2, w: 90, h: 28), spot: Data("a picture".utf8)
 		))
-		#expect(now.apps == [App(name: "Mail", may: true, since: "2026-12-24")])
+		#expect(now.aim == Aim(id: 9, x: 412, y: 300, toX: 690, toY: 360) && now.waits == Waits(who: "Max", app: "Blender"))
+		#expect(now.apps == [App(name: "Mail", may: true, since: "2026-12-24", sees: true, seen: true)])
 		#expect(now.models == Models(
 			hears: Work(by: "gateway", model: "whisper-1", ms: 640, why: "Your gateway does not answer", who: [
 				Who(id: "here", name: "Whisper small", says: "264 MB", here: true),
@@ -57,7 +58,7 @@ import Testing
 	@Test func whatTheyDoIsWrittenAsItIsHeard() throws {
 		let does = [
 			Does(.say, text: "make it Saturday", ask: 8, ms: 900), Does(.answer, yes: true, ask: 8, ms: 900), Does(.answer, yes: false, ask: 8, ms: 900),
-			Does(.again), Does(.stop), Does(.link, text: "openarity.example.com"), Does(.unlink), Does(.forget), Does(.allow), Does(.may, yes: true), Does(.app, text: "Slack", yes: true),
+			Does(.again), Does(.stop), Does(.link, text: "openarity.example.com"), Does(.unlink), Does(.forget), Does(.allow), Does(.may, yes: true), Does(.app, text: "Slack", yes: true), Does(.sees, text: "Blender", yes: true), Does(.pictures),
 			Does(.hear, yes: true), Does(.hear), Does(.mic),
 			Does(.pick, text: "saaras:v4", by: "sarvam", for: .hears), Does(.try, text: "saaras:v4", yes: true, by: "sarvam", for: .hears), Does(.try),
 			Does(.has, by: "sarvam"), Does(.key, by: "sarvam", key: "3f2a"), Does(.where, text: "https://gateway.example.com", by: "gateway"), Does(.speak, text: "en-IN ta-IN"), Does(.names, yes: true),
