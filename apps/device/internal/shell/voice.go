@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/LaplacianAI/openarity/apps/device/internal/providers"
 	"github.com/LaplacianAI/openarity/apps/device/internal/session"
 	"github.com/LaplacianAI/openarity/apps/device/internal/speech"
 	"github.com/LaplacianAI/openarity/apps/device/internal/understand"
@@ -22,10 +23,20 @@ func (s *Shell) voice(f func(v *Voice)) {
 	}
 }
 
-// hear is that it is to hear them, or to be muted. It does not wait.
+// wish is that it hears them from now on, or is muted. With once they want something else of
+// the microphone, which nobody else has meanwhile.
+type wish struct {
+	on   bool
+	once func()
+}
+
+// hear is that it is to hear them, or to be muted. It does not wait. A try is over then.
 func (s *Shell) hear(yes bool) {
+	if yes {
+		s.ends()
+	}
 	select {
-	case s.toHear <- yes:
+	case s.toHear <- wish{on: yes}:
 	default: // nothing hears them here, or they pressed it many times
 	}
 }
@@ -35,14 +46,18 @@ func (s *Shell) listens(ctx context.Context) {
 	if s.o.Microphone == nil || s.o.Ear == nil {
 		return
 	}
-	h := &speech.Hearing{Ear: s.o.Ear, Language: "en", Names: s.names} // it knows how they pause, also after they were muted
+	h := &speech.Hearing{Ear: s.o.Ear, Names: s.names} // it knows how they pause, also after they were muted
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case on := <-s.toHear:
-			for on {
-				on = s.unmuted(ctx, h)
+		case next := <-s.toHear:
+			for next.on || next.once != nil {
+				if next.once != nil {
+					next.once()
+					break
+				}
+				next = s.unmuted(ctx, h)
 			}
 		}
 	}
@@ -54,16 +69,27 @@ func (s *Shell) canHear() bool {
 	return !comes || ear.There()
 }
 
-// unmuted hears them until it is muted again. anew is that they want it to hear them once
-// more, and said so after it was muted.
-func (s *Shell) unmuted(ctx context.Context, h *speech.Hearing) (anew bool) {
+// earComes is whether it is on its way. It may be for long. Where they may choose who hears
+// them there may be none on this computer.
+func (s *Shell) earComes() bool {
+	return !s.canHear() && (s.o.Who == nil || s.comes(providers.Hears) >= 0)
+}
+
+// unmuted hears them until they mute it again, or want something else of the microphone.
+func (s *Shell) unmuted(ctx context.Context, h *speech.Hearing) (next wish) {
 	if _, _, linked := s.session(); !linked { // nobody is there to be told
 		s.note(Entry{Text: "Link this computer to your team first."})
-		return false
+		return wish{}
 	}
 	if !s.canHear() {
-		s.note(Entry{Title: "It can’t hear you yet", Text: "What it hears with is not there yet. You can type meanwhile."})
-		return false
+		s.change(func() {
+			if s.earComes() {
+				s.notes(Entry{Title: "It can’t hear you yet", Text: "What it hears with is not there yet. You can type meanwhile."})
+			} else {
+				s.lacks(providers.Hears, Entry{Title: "Nobody hears you yet", Text: "Choose who does. You can type meanwhile."})
+			}
+		})
+		return wish{}
 	}
 	on, mute := context.WithCancel(ctx) // the microphone alone: what they said before that is heard to its end
 	s.mu.Lock()
@@ -88,16 +114,16 @@ func (s *Shell) unmuted(ctx context.Context, h *speech.Hearing) (anew bool) {
 	}()
 	for {
 		select {
-		case yes := <-s.toHear:
-			if !yes || on.Err() != nil { // it was muted meanwhile, as they signed this computer out
-				return yes
+		case next := <-s.toHear:
+			if !next.on || on.Err() != nil { // it was muted meanwhile, as they signed this computer out
+				return next
 			}
 		case err := <-opened:
 			if err != nil {
 				if on.Err() == nil {
 					s.note(deaf(err))
 				}
-				return false
+				return wish{}
 			}
 			s.change(func() { s.voice(func(v *Voice) { v.On = on.Err() == nil }) })
 			opened, over = nil, ended // from here on
@@ -108,7 +134,7 @@ func (s *Shell) unmuted(ctx context.Context, h *speech.Hearing) (anew bool) {
 					s.notes(Entry{Title: "It can’t hear you any more", Text: "The microphone is gone."})
 				})
 			}
-			return false
+			return wish{}
 		}
 	}
 }
@@ -209,6 +235,7 @@ func (t *talk) done(ctx context.Context, h speech.Heard) {
 			s.talking = nil
 		}
 		s.voice(func(v *Voice) { v.Talks, v.Words = false, "" })
+		s.offers() // with how long that took
 	})
 	rest, before := whole, "I said: " // which takes back what was heard of it first
 	if t.on != nil {

@@ -22,6 +22,86 @@
     "why": "no room",
     "without": "You can type."
   },
+  "models": {
+    "hears": {
+      "by": "gateway",
+      "model": "whisper-1",
+      "ms": 640,
+      "why": "Your gateway does not answer",
+      "who": [
+        {
+          "id": "here",
+          "name": "Whisper small",
+          "says": "264 MB",
+          "here": true
+        },
+        {
+          "id": "sarvam",
+          "name": "Sarvam AI",
+          "says": "22 Indian languages",
+          "models": [
+            "saaras:v4"
+          ],
+          "key": true,
+          "last": "3f2a"
+        },
+        {
+          "id": "gateway",
+          "name": "Your gateway",
+          "says": "LiteLLM",
+          "wants": "Address",
+          "where": "https://gateway.example.com",
+          "at": true
+        }
+      ]
+    },
+    "decides": {
+      "by": "rules",
+      "model": "small",
+      "ms": 210,
+      "why": "it is locked",
+      "who": [
+        {
+          "id": "rules",
+          "name": "Rules only",
+          "says": "No model",
+          "here": true,
+          "models": [
+            "small"
+          ],
+          "key": true,
+          "last": "9c1e",
+          "wants": "Account ID",
+          "where": "a1",
+          "at": true
+        }
+      ]
+    },
+    "speaks": [
+      "en-IN",
+      "ta-IN"
+    ],
+    "languages": [
+      {
+        "code": "en-IN",
+        "name": "English (India)"
+      },
+      {
+        "code": "ta-IN",
+        "name": "Tamil"
+      }
+    ],
+    "names": true,
+    "try": {
+      "for": "hears",
+      "by": "sarvam",
+      "model": "saaras:v4",
+      "went": "late",
+      "title": "Open Slack",
+      "text": "Heard in 1.4 s.",
+      "do": "mic"
+    }
+  },
   "lost": true,
   "allowed": true,
   "may": true,

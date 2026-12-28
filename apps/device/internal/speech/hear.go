@@ -12,8 +12,7 @@ import (
 
 // Hearing is their voice on its way to words.
 type Hearing struct {
-	Ear      Ear
-	Language string // "en"
+	Ear Ear
 	// Names gives the words on the screen in front of them, as they begin to talk. It may
 	// take a while: what is heard until then goes without. There may be none.
 	Names func(ctx context.Context) []string
@@ -115,6 +114,16 @@ type talk struct {
 	unsure bool   // it may be something else
 	again  bool   // and is to be gone over with more care
 	parts  string // what was heard in those before
+	rested int    // where they were heard last before a pause after which they went on
+	going  *going // the pass over the network, while there is one
+}
+
+// going is a pass that goes over the network, up to where they were heard last. It takes so
+// long that another one may be needed before it is over.
+type going struct {
+	spoke int
+	drop  func()
+	gone  bool // nobody waits for it any more
 }
 
 func (h *Hearing) begins(ctx context.Context, before []byte, floor float64, after <-chan struct{}) *talk {
@@ -146,12 +155,18 @@ func (t *talk) hears(f []byte) bool {
 		}
 	}
 	if v > max(voice/2, t.peak*quieter, 2*t.floor) {
-		if gap := lasts(t.silent); gap >= paused { // they went on: so this is how they talk
+		gap := lasts(t.silent)
+		if gap >= paused { // they went on: so this is how they talk
 			t.h.pauses.add(gap)
 		}
+		if gap >= rests {
+			t.rested = t.spoke
+		}
+		t.drops(gap < rests && t.going != nil && t.going.spoke == t.spoke) // it was no pause
 		t.spoke, t.silent = len(t.sound), 0
 	} else {
 		t.silent += len(f)
+		t.drops(lasts(t.silent) >= rests && t.going != nil && t.going.spoke != t.spoke) // they said more
 	}
 	if nobody := t.upto > wordless && words.Plain(t.words) == ""; nobody || lasts(t.silent) >= t.waits() {
 		t.noise = t.noise || nobody
@@ -162,6 +177,15 @@ func (t *talk) hears(f []byte) bool {
 	default:
 	}
 	return t.done
+}
+
+// drops gives up the pass that goes on, if so: the next one has all of it, and does not wait.
+// The lock is held.
+func (t *talk) drops(so bool) {
+	if so && !t.going.gone {
+		t.going.gone = true
+		t.going.drop()
+	}
 }
 
 // isDone is that nothing more comes. The lock is held.
@@ -188,6 +212,9 @@ const (
 	quieter = .08
 	fades   = .99
 	paused  = 100 * time.Millisecond
+	// rests is how long a pause is after which what they said before it stands by itself, also
+	// where they went on by the time it is known.
+	rests = 250 * time.Millisecond
 
 	// A voice is now loud and now soft: over so many frames three times as loud as at its
 	// softest, and in an empty hall twice. What changes less is the room, as once a fan is on:
@@ -256,7 +283,7 @@ func (t *talk) next() (p pass, more bool) {
 			p.cut = quietest(t.sound)
 			p.sound, more = p.sound[:p.cut], true
 		default:
-			more = t.spoke > 0 && n >= least && n-t.upto >= step && n-t.spoke < talks
+			more = !t.h.far() && t.spoke > 0 && n >= least && n-t.upto >= step && n-t.spoke < talks
 		}
 		t.mu.Unlock()
 		if more {
@@ -297,11 +324,23 @@ func (t *talk) listens(after <-chan struct{}) {
 		}
 		began := time.Now()
 		ctx, end := context.WithDeadline(t.ctx, t.until(p))
-		said, unsure, err := t.h.Ear.Words(ctx, p.sound, How{t.h.Language, p.names, p.again})
+		goes := &going{spoke: p.spoke, drop: end}
+		if p.pause && p.cut == 0 && t.h.far() {
+			t.mu.Lock()
+			t.going = goes
+			t.mu.Unlock()
+		}
+		said, unsure, err := t.h.Ear.Words(ctx, p.sound, How{Names: p.names, Careful: p.again})
 		late := ctx.Err() != nil
 		end()
 		if t.ctx.Err() != nil {
 			break
+		}
+		t.mu.Lock()
+		t.going = nil
+		t.mu.Unlock()
+		if goes.gone && err != nil {
+			continue
 		}
 		t.h.took(p, time.Since(began), late, err)
 		if failed = err; err == nil {
@@ -333,14 +372,31 @@ func (t *talk) listens(after <-chan struct{}) {
 	t.h.Say(end)
 }
 
+// Far is an ear that is somewhere else. It is asked at pauses alone: each pass would go over
+// the network, and has to be paid for.
+type Far interface{ Far() bool }
+
+func (h *Hearing) far() bool {
+	ear, is := h.Ear.(Far)
+	return is && ear.Far()
+}
+
+// stepsIn is how much longer one may take that is somewhere else. Within that another one
+// steps in where it does not answer.
+const stepsIn = 3 * time.Second
+
 // late is when a pass has to be stuck: long after the slowest of late were done. With care
 // one takes two or three times as long. An ear may be slower than anyone knew, as while
 // this computer draws something large. So each that was late gives the next more time.
 func (h *Hearing) late(p pass) time.Duration { return min(h.usual(p)<<h.patience, stuck) }
 
-// usual is late where none was of late.
+// usual is late where none was of late. One that is somewhere else may have another step in.
 func (h *Hearing) usual(p pass) time.Duration {
-	return between(time.Second, 4*h.passes.most(400*time.Millisecond), 5*time.Second) + lasts(len(p.sound))/5
+	most := between(time.Second, 4*h.passes.most(400*time.Millisecond), 5*time.Second) + lasts(len(p.sound))/5
+	if h.far() {
+		most += stepsIn
+	}
+	return most
 }
 
 // until is late, as a time.
@@ -371,8 +427,8 @@ func (h *Hearing) took(p pass, d time.Duration, late bool, err error) {
 // heard is what a pass found.
 func (t *talk) heard(p pass, said string, unsure bool) {
 	t.mu.Lock()
-	h := Heard{Words: joined(t.parts, said), Sure: joined(t.parts, agreed(t.words, said)), Pause: p.pause && t.spoke == p.spoke, Unsure: unsure}
-	t.unsure, t.again = unsure, unsure && p.pause && !p.again && p.cut == 0
+	h := Heard{Words: joined(t.parts, said), Sure: joined(t.parts, agreed(t.words, said)), Pause: p.pause && (t.spoke == p.spoke || t.rested == p.spoke), Unsure: unsure}
+	t.unsure, t.again = unsure, unsure && p.pause && !p.again && p.cut == 0 && !t.h.far()
 	switch {
 	case t.again: // two that heard the same wrong are no surer
 		h.Sure = t.parts
@@ -383,7 +439,7 @@ func (t *talk) heard(p pass, said string, unsure bool) {
 	if p.cut > 0 {
 		t.parts, t.words = h.Words, ""
 		t.sound = append([]byte(nil), t.sound[p.cut:]...)
-		t.spoke, t.upto = max(0, t.spoke-p.cut), 0
+		t.spoke, t.upto, t.rested = max(0, t.spoke-p.cut), 0, 0
 	}
 	t.mu.Unlock()
 	if h.Words != "" {

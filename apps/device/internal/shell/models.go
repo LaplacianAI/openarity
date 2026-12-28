@@ -6,10 +6,15 @@ import (
 	"io/fs"
 	"sync"
 	"time"
+
+	"github.com/LaplacianAI/openarity/apps/device/internal/providers"
 )
 
 // Model is one that comes to this computer once, and runs here from then on.
 type Model struct {
+	Job  providers.Job
+	Name string // "Whisper small"
+	Size int64  // in bytes
 	// Run has it come, and runs it, until ctx ends. It tells how many bytes of how many are
 	// there, and why it waits, if it does. An error is why it does not come.
 	Run func(ctx context.Context, told func(at, of int64, waits error)) error
@@ -31,12 +36,11 @@ type coming struct {
 // helps has the models come, and run, until ctx ends. Nobody waits for them: the rules
 // decide alone until then, and people type.
 func (s *Shell) helps(ctx context.Context) {
-	all := make([]coming, len(s.o.Models))
 	var over sync.WaitGroup
 	for i, m := range s.o.Models {
 		over.Go(func() {
 			for ctx.Err() == nil {
-				s.comes(ctx, m, all, i)
+				s.has(ctx, m, i)
 				select {
 				case <-ctx.Done():
 				case <-time.After(comesAgain):
@@ -47,12 +51,13 @@ func (s *Shell) helps(ctx context.Context) {
 	over.Wait()
 }
 
-// comes shows how one of them comes, until it is gone again.
-func (s *Shell) comes(ctx context.Context, m Model, all []coming, i int) {
+// has shows how one of them comes, until it is gone again.
+func (s *Shell) has(ctx context.Context, m Model, i int) {
 	tells := func(is coming) {
 		s.change(func() {
-			all[i] = is
-			s.now.Coming = s.together(all)
+			s.coming[i] = is
+			s.now.Coming = s.together(s.coming)
+			s.offers()
 		})
 	}
 	err := m.Run(ctx, func(at, of int64, waits error) { tells(coming{at: at, of: of, waits: waits != nil}) })
@@ -77,7 +82,6 @@ func (s *Shell) together(all []coming) *Coming {
 		}
 	}
 	if at < of {
-		mb := func(bytes int64) int64 { return (bytes + 5e5) / 1e6 }
 		on.Got, on.Of = mb(at), mb(of)
 		return &on
 	}

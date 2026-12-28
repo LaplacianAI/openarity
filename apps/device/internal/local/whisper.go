@@ -2,8 +2,8 @@ package local
 
 import (
 	"bytes"
+	"cmp"
 	"context"
-	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -43,7 +43,7 @@ func (w *Whisper) Run(ctx context.Context, told func(at int64, waits error)) err
 	defer end()
 	go func() {
 		for silence := make([]byte, 2*speech.Rate); ; {
-			if _, _, err := w.Words(ctx, silence, speech.How{Language: "en"}); err == nil {
+			if _, _, err := w.Words(ctx, silence, speech.How{}); err == nil {
 				w.warm.Store(true)
 				return
 			}
@@ -66,20 +66,21 @@ func (w *Whisper) Words(ctx context.Context, sound []byte, how speech.How) (word
 	if err != nil {
 		return "", false, err
 	}
+	language := cmp.Or(speech.ForWhisper(how.Languages), "auto")
 	var body bytes.Buffer
 	form := multipart.NewWriter(&body)
 	file, err := form.CreateFormFile("file", "a.wav")
 	if err != nil {
 		return "", false, err
 	}
-	_, _ = file.Write(wav(sound))
+	_, _ = file.Write(speech.WAV(sound))
 	for _, f := range [][2]string{
-		{"language", how.Language},
+		{"language", language},
 		{"temperature", "0"},
 		{"temperature_inc", "0"},
 		{"response_format", "verbose_json"},
 		{"audio_ctx", strconv.Itoa(span(len(sound), how.Careful))},
-		{"prompt", hint(how.Language, how.Names)},
+		{"prompt", hint(language, how.Names)},
 	} {
 		if err := form.WriteField(f[0], f[1]); err != nil {
 			return "", false, err
@@ -193,22 +194,4 @@ func unquoted(s string) string {
 		}
 	}
 	return s
-}
-
-// wav is some sound as a file.
-func wav(sound []byte) []byte {
-	b := make([]byte, 0, len(sound)+44)
-	b = append(b, "RIFF"...)
-	b = binary.LittleEndian.AppendUint32(b, uint32(36+len(sound))) //nolint:gosec // half a minute at most
-	b = append(b, "WAVEfmt "...)
-	b = binary.LittleEndian.AppendUint32(b, 16)
-	b = binary.LittleEndian.AppendUint16(b, 1) // as it is
-	b = binary.LittleEndian.AppendUint16(b, 1) // one track
-	b = binary.LittleEndian.AppendUint32(b, speech.Rate)
-	b = binary.LittleEndian.AppendUint32(b, 2*speech.Rate)
-	b = binary.LittleEndian.AppendUint16(b, 2)
-	b = binary.LittleEndian.AppendUint16(b, 16)
-	b = append(b, "data"...)
-	b = binary.LittleEndian.AppendUint32(b, uint32(len(sound))) //nolint:gosec // as above
-	return append(b, sound...)
 }

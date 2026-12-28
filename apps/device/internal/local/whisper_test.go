@@ -2,7 +2,6 @@ package local
 
 import (
 	"context"
-	"encoding/binary"
 	"os"
 	"path/filepath"
 	"strings"
@@ -28,7 +27,7 @@ func TestTheEarIsAsked(t *testing.T) {
 		t.Fatal(err)
 	}
 	second := make([]byte, 2*speech.Rate)
-	if got, _, err := w.Words(t.Context(), second, speech.How{Language: "en"}); err == nil || w.There() {
+	if got, _, err := w.Words(t.Context(), second, speech.How{Languages: []string{"en-IN"}}); err == nil || w.There() {
 		t.Errorf("before it is there it hears %q", got)
 	}
 	ctx, end := context.WithCancel(t.Context())
@@ -54,13 +53,14 @@ func TestTheEarIsAsked(t *testing.T) {
 		{"ta", "in ta at 0 and 0 as verbose_json over 300, told Coder.: 32044 bytes at 16000", []string{"Coder"}, false},
 		{"ta", "in ta at 0 and 0 as verbose_json over 1000, told : 32044 bytes at 16000", nil, true},
 		{"ta", "in ta at 0 and 0 as verbose_json over 300, told : 32044 bytes at 16000", nil, false},
+		{"or-IN", "in auto at 0 and 0 as verbose_json over 300, told : 32044 bytes at 16000", nil, false},
 	} {
-		if got, _, err := w.Words(t.Context(), second, speech.How{Language: c.language, Names: c.names, Careful: c.careful}); err != nil || got != c.want {
+		if got, _, err := w.Words(t.Context(), second, speech.How{Languages: []string{c.language}, Names: c.names, Careful: c.careful}); err != nil || got != c.want {
 			t.Errorf("it is asked %q (%v), want %q", got, err, c.want)
 		}
 	}
 	for language, want := range map[string]string{"busy": "the ear answered 503 Service Unavailable", "half": "the ear's answer makes no sense: unexpected EOF"} {
-		if got, _, err := w.Words(t.Context(), second, speech.How{Language: language}); err == nil || err.Error() != want || got != "" {
+		if got, _, err := w.Words(t.Context(), second, speech.How{Languages: []string{language}}); err == nil || err.Error() != want || got != "" {
 			t.Errorf("where it is %s: %q, %v, want %q", language, got, err, want)
 		}
 	}
@@ -177,13 +177,5 @@ func TestNoHintIsAYes(t *testing.T) {
 				t.Errorf("%q is a yes to %q", line, button)
 			}
 		}
-	}
-}
-
-func TestSoundIsAFile(t *testing.T) {
-	t.Parallel()
-	b := wav([]byte{1, 2, 3, 4})
-	if len(b) != 48 || string(b[:4]) != "RIFF" || binary.LittleEndian.Uint32(b[4:]) != 40 || string(b[36:40]) != "data" || binary.LittleEndian.Uint32(b[40:]) != 4 || b[44] != 1 {
-		t.Errorf("it is % x", b)
 	}
 }

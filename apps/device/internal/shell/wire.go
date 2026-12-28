@@ -2,7 +2,9 @@ package shell
 
 import (
 	"github.com/LaplacianAI/openarity/apps/device/internal/act"
+	"github.com/LaplacianAI/openarity/apps/device/internal/keys"
 	"github.com/LaplacianAI/openarity/apps/device/internal/screen"
+	"github.com/LaplacianAI/openarity/apps/device/internal/speech"
 )
 
 // Shows is all that is on show, each time whole: whoever draws it needs nothing that was
@@ -21,6 +23,9 @@ type Shows struct {
 
 	// Coming is the small models on their way to this computer; none once they are there.
 	Coming *Coming `json:"coming,omitempty"`
+
+	// Models is who does the smaller jobs, which they may choose.
+	Models *Models `json:"models,omitempty"`
 
 	Lost    bool `json:"lost,omitempty"` // the team's server is not there for now
 	Allowed bool `json:"allowed"`        // the system lets this app work others
@@ -56,6 +61,70 @@ type Voice struct {
 	Words string `json:"words,omitempty"`
 }
 
+// Models is who hears them, and who makes the small decisions.
+type Models struct {
+	Hears   *Work `json:"hears,omitempty"` // none where there is no microphone
+	Decides Work  `json:"decides"`
+	// Speaks is what they speak of Languages, by its codes: what they speak most, and what
+	// they mix it with.
+	Speaks    []string          `json:"speaks"`
+	Languages []speech.Language `json:"languages"`
+	Names     bool              `json:"names"` // names of the window in front go to one that hears them elsewhere
+	Try       *Try              `json:"try,omitempty"`
+}
+
+// Work is one of these jobs: By of Who does it, by its Model where they chose one, and took
+// MS for it the last time. Why is why it does not just now.
+type Work struct {
+	By    string `json:"by"`
+	Model string `json:"model,omitempty"`
+	MS    int64  `json:"ms,omitempty"`
+	Why   string `json:"why,omitempty"`
+	Who   []Who  `json:"who"`
+}
+
+// Who is somebody who can do a job. One that is not Here gets to know what it is asked
+// about.
+type Who struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Says string `json:"says"` // what there is to say of it
+	Here bool   `json:"here,omitempty"`
+	// Models are those of its own they may choose from, the usual one first. With none they
+	// name one.
+	Models []string `json:"models,omitempty"`
+	// Key is that one is kept for it, and Last its last letters. Wants is what else it has to
+	// know, and Where what it is. At is that this is where it is, and that it may want no key.
+	Key   bool   `json:"key,omitempty"`
+	Last  string `json:"last,omitempty"`
+	Wants string `json:"wants,omitempty"`
+	Where string `json:"where,omitempty"`
+	At    bool   `json:"at,omitempty"`
+}
+
+// Went is how a try went.
+type Went string
+
+const (
+	WentOn      Went = "on"      // it goes on
+	WentListens Went = "listens" // and they are to say something
+	WentWell    Went = "well"
+	WentLate    Went = "late" // well, and too late to be of much use
+	WentNot     Went = "not"
+)
+
+// Try is somebody who does a job For once, before they choose who does it. Title is what
+// came of it, and Text in which time, or why nothing did.
+type Try struct {
+	For   string `json:"for"`
+	By    string `json:"by"`
+	Model string `json:"model,omitempty"`
+	Went  Went   `json:"went"`
+	Title string `json:"title,omitempty"`
+	Text  string `json:"text,omitempty"`
+	Do    string `json:"do,omitempty"` // as in Entry
+}
+
 // Linked is a team, and who is known there.
 type Linked struct {
 	Server  string `json:"server"`
@@ -85,7 +154,7 @@ type Entry struct {
 	Title string `json:"title,omitempty"`
 	Text  string `json:"text"`
 	MS    int64  `json:"ms,omitempty"` // how long a step took
-	// Do is what a note offers to do (Does.Do), and Of the app that is for.
+	// Do is what a note offers to do (Does.Do), and Of the app that is for, or the job.
 	Do string `json:"do,omitempty"`
 	Of string `json:"of,omitempty"`
 }
@@ -144,6 +213,11 @@ type Does struct {
 	// and MS how long it had been by then.
 	Ask int   `json:"ask,omitempty"`
 	MS  int64 `json:"ms,omitempty"`
+	// By is who it is about of those who do the smaller jobs (Who.ID), For which of these
+	// jobs, and Key what opens it.
+	By  string      `json:"by,omitempty"`
+	For string      `json:"for,omitempty"`
+	Key keys.Secret `json:"key,omitempty"`
 }
 
 // What they can do.
@@ -160,6 +234,13 @@ const (
 	DoApp    = "app"    // agents may use the app Text, or not
 	DoHear   = "hear"   // it hears them, or is muted
 	DoMic    = "mic"    // they are shown where the system lets this app hear them
+
+	DoPick  = "pick"  // By does a job from now on, by its model Text
+	DoTry   = "try"   // By does it once, or, with no Yes, need not any more
+	DoKey   = "key"   // Key opens By. With none the one that is kept is taken away
+	DoWhere = "where" // By has to know Text as well (Who.Wants)
+	DoSpeak = "speak" // they speak the languages Text, by their codes
+	DoNames = "names" // names of the window in front go to one that hears them elsewhere, or do not
 )
 
 // asks is a question as it is shown.

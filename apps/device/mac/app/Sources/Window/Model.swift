@@ -14,9 +14,10 @@ public final class Model {
 	private(set) var wanted = 0
 	/// The last entry of the talk they had time to read.
 	public private(set) var seen = 0
-	/// Opens the window that links this Mac, and the one with the settings.
+	/// Opens the window that links this Mac, and the one with the settings, which is at a page.
 	@ObservationIgnored public var opensStart: () -> Void = {}
 	@ObservationIgnored public var opensSettings: () -> Void = {}
+	public var page = Page.apps
 
 	@ObservationIgnored private var shown: (ask: Int, since: ContinuousClock.Instant)?
 	/// The question that was on show as they began to type, and for how long by then.
@@ -49,6 +50,12 @@ public final class Model {
 		guard core.shows.linked != nil else { return core.begun ? opensStart() : () }
 		typing = true
 		wanted += 1
+	}
+
+	/// Shows who does the smaller jobs, or who could do one of them.
+	func chooses(_ job: Job?) {
+		page = job.map { .job($0) } ?? .models
+		opensSettings()
 	}
 
 	/// Mutes it, or has it hear them.

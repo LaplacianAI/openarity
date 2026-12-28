@@ -25,7 +25,7 @@ apps/device/
       chat.go      what is said and heard until it is over: streams, joined where they were cut, each event with whose it is and how late
       looks.go     what an agent asks of a computer, the answer to its look, and stopping a run
     link/        linking this computer: the browser is opened on the team's page, and brings a pass back to 127.0.0.1
-    keys/        this computer's key, in the system's own safe place (the Keychain on a Mac)
+    keys/        this computer's key, and those of the providers that people chose (secret.go), in the system's own safe place (the Keychain on a Mac)
     words/       what was said against what is on the screen: folded, by stems, by letters apart, in any script; which app is meant by what someone calls it (called.go)
     screen/      a window as items of the same kinds on every system
       view.go      Item, View: what can be used, and what a row is called
@@ -55,9 +55,18 @@ apps/device/
       judge.go     Judge: a button no rule knows, as the small model sees it
     speech/      how they are heard. port.go has Microphone and Ear, which each system and each provider implement
       room.go      whether somebody talks, beside whatever noise there is
-      hear.go      Hearing: words while they still talk, at a pause, and once they are done; a second look with care where the ear is not sure
+      hear.go      Hearing: words while they still talk, at a pause, and once they are done; a second look with care where the ear is not sure. An ear that is somewhere else (Far) is asked at pauses alone
+      languages.go what people speak, as they know it and as an ear is told
+      phantom.go   what ears hear in a noise that nobody says: "thank you for watching"
       lately.go    how they pause, and how long the ear takes, as it was of late
       pretend/     a voice whose words are hums, and an ear that knows them. Only tests import it
+    providers/   who hears them and who makes the small decisions, as they chose
+      providers.go Set: who does each job now; the list of all of them; one alone, for a try
+      hears.go     its ear. Where the one they chose does not answer, the one on this computer does
+      decides.go   its model, so too; and that the one here rests while the rules decide alone
+      offer/       what one offers (Provider), how it is asked, and the five things that can go wrong. Whatever they share is here
+      openai/ …    a folder for each. Another one is a folder and a line in All
+      check/       what each of them has to do, whatever its request looks like. Only tests import it
     local/       models on this computer: each is got once and run by an engine of its own (kept.go, engine.go). One decides (model.go, small.go), and one hears (whisper.go)
     hub/         a file from Hugging Face, got once: it goes on where it stopped, and has its name only once its sum was right
     session/     a person at their computer with their agents
@@ -70,6 +79,8 @@ apps/device/
       person.go    the session's Person: a question each time it changed, what agents say and do, which app they may use
       voice.go     what they say aloud: muted or not, first words, answers, and nothing asked while they talk
       models.go    the small models on their way to this computer, told of as one
+      pick.go      who does the smaller jobs: what is shown of them, and what people choose
+      try.go       one of them tried, with their own voice, before they choose it
       leave.go     what an agent may do in the team only with their leave, asked here as on the dashboard
       link.go      linking this computer to a team
       pipe.go      Serve, for a window that is another program
@@ -94,7 +105,7 @@ apps/device/
       Shows.swift     what goes between the two, as internal/shell/wire.go has it. internal/shell/testdata holds both to it
       Model.swift     what only the window knows: the line they type, how long a question was on show, what they put away
       Bubble.swift    the panel on top of every app. It takes no keyboard but for that line
-      BubbleView.swift, Voice.swift, Question.swift, Ring.swift, Start.swift, Settings.swift, Menu.swift   what is seen
+      BubbleView.swift, Voice.swift, Question.swift, Ring.swift, Start.swift, Settings.swift, Choosing.swift, Menu.swift   what is seen
       Look.swift      colours, sizes and the sign
       Keys.swift      ⌥ space, a tap on the right ⌥, and esc twice while an agent is at work
       Leaving.swift   muted as they lock their screen, let it sleep, or somebody else uses it
@@ -230,7 +241,17 @@ compiler, and `depguard` refuses the import.
 - **An engine listens on a socket that only this person may open,** and on no port.
   Another program could take that first, and say of every button that it is harmless.
   Its folder is the app's for as long as it runs, so its path is never anyone else's.
-- **What is sent to a model elsewhere goes over https,** and follows no redirect.
+- **What is sent to a provider goes over https,** and follows no redirect. Its key is in one
+  header of its requests, and nowhere else: `keys.Secret` prints as "a key", no error holds
+  what a provider wrote, and the window is told the last four letters. A new one is held to
+  that by `check.Ear` or `check.Model`, with a pretend server in its place.
+- **Whoever they chose may fail, and nothing waits for that twice.** The first time the one
+  here steps in after 2 s, or a third of the time a decision has. From then on it hears them
+  at once, and one question at a time beside it finds out whether the other works again
+  (`TestNobodyWaitsForOneThatFailed`).
+- **Nothing leaves this computer that they did not choose to send.** Names from their window
+  go along only where they let them (`Chosen.Alone`), a try sends none, and one that decides
+  is tried with a window that is made up (`understand.Try`).
 - **One chat, however many streams.** Each begins after what was heard so far on
   any of them, and what has a higher number than all before is new. So a step is
   done once and in order, whatever the network does (`TestTwoStreamsAreOneChat`).

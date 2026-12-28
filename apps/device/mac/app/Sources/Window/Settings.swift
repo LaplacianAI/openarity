@@ -1,35 +1,46 @@
 import AppKit
 import SwiftUI
 
-/// Settings is what they may look up and change: whom this Mac is linked to, and which apps
-/// agents may use.
+/// Page is where they are in the settings.
+public enum Page: Hashable, Sendable {
+	case you, apps, models
+	/// Who could do one of the smaller jobs, and one of them.
+	case job(Job)
+	case who(String, for: Job)
+
+	static let all: [(page: Self, name: String, icon: String)] = [
+		(.you, "You", "person.crop.circle"), (.apps, "Apps it may use", "macwindow"), (.models, "Models", "square.stack.3d.up"),
+	]
+
+	/// The one of them that it belongs to.
+	var under: Self {
+		switch self {
+		case .you, .apps, .models: self
+		case .job, .who: .models
+		}
+	}
+}
+
+/// Settings is what they may look up and change: whom this Mac is linked to, which apps
+/// agents may use, and who does the smaller jobs.
 public struct Settings: View {
 	let model: Model
-	@State private var page: Page
 
-	public enum Page: String, CaseIterable, Identifiable, Sendable {
-		case you = "You", apps = "Apps it may use"
-		public var id: Self { self }
-		var icon: String { self == .you ? "person.crop.circle" : "macwindow" }
-	}
-
-	public init(model: Model, page: Page = .apps) {
-		self.model = model
-		_page = State(initialValue: page)
-	}
+	public init(model: Model) { self.model = model }
 
 	public var body: some View {
 		HStack(alignment: .top, spacing: 0) {
 			VStack(spacing: 2) {
-				ForEach(Page.allCases) { p in
-					Button { page = p } label: {
-						Label(p.rawValue, systemImage: p.icon).frame(maxWidth: .infinity, minHeight: 32, alignment: .leading).padding(.horizontal, 9)
-							.foregroundStyle(p == page ? Look.onMint : Look.ink)
-							.background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(p == page ? Look.mint : .clear))
+				ForEach(Page.all, id: \.page) { p in
+					let on = p.page == model.page.under
+					Button { model.page = p.page } label: {
+						Label(p.name, systemImage: p.icon).frame(maxWidth: .infinity, minHeight: 32, alignment: .leading).padding(.horizontal, 9)
+							.foregroundStyle(on ? Look.onMint : Look.ink)
+							.background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(on ? Look.mint : .clear))
 							.contentShape(Rectangle())
 					}
 					.buttonStyle(.plain)
-					.accessibilityAddTraits(p == page ? .isSelected : [])
+					.accessibilityAddTraits(on ? .isSelected : [])
 				}
 				Spacer()
 			}
@@ -38,9 +49,12 @@ public struct Settings: View {
 			.background(Look.side)
 			ScrollView {
 				VStack(alignment: .leading, spacing: 16) {
-					switch page {
+					switch model.page {
 					case .you: You(model: model)
 					case .apps: Apps(model: model)
+					case .models: Jobs(model: model)
+					case let .job(job): Could(model: model, job: job)
+					case let .who(id, job): One(model: model, job: job, id: id).id(model.page)
 					}
 				}
 				.padding(EdgeInsets(top: 8, leading: 18, bottom: 20, trailing: 18))
@@ -144,7 +158,7 @@ struct You: View {
 }
 
 /// Rows are things that belong together.
-private struct Rows<Content: View>: View {
+struct Rows<Content: View>: View {
 	var title = ""
 	var small = ""
 	@ViewBuilder let content: Content
@@ -155,13 +169,14 @@ private struct Rows<Content: View>: View {
 				HStack { Text(title).font(.system(size: 12, weight: .semibold)).accessibilityAddTraits(.isHeader); Spacer(); Text(small).font(.small12).foregroundStyle(Look.dim) }.padding(.horizontal, 4)
 			}
 			VStack(spacing: 0) { content }
-				.background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Look.cell))
+				.background(Look.cell)
+				.clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
 				.overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Look.line))
 		}
 	}
 }
 
-private struct Row<Control: View>: View {
+struct Row<Control: View>: View {
 	var icon: String?
 	var app: String?
 	let title: String
@@ -184,7 +199,7 @@ private struct Row<Control: View>: View {
 			}
 			VStack(alignment: .leading, spacing: 1) {
 				Text(title).fontWeight(.medium)
-				Text(text).font(.small12).foregroundStyle(Look.dim).fixedSize(horizontal: false, vertical: true)
+				if !text.isEmpty { Text(text).font(.small12).foregroundStyle(Look.dim).fixedSize(horizontal: false, vertical: true) }
 			}
 			Spacer(minLength: 8)
 			control
@@ -196,7 +211,7 @@ private struct Row<Control: View>: View {
 }
 
 /// Switch is on or off as the program beneath says, and tells it what they want.
-private struct Switch: View {
+struct Switch: View {
 	let on: Bool
 	let label: String
 	let wants: (Bool) -> Void

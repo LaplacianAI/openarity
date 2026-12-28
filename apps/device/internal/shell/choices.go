@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/LaplacianAI/openarity/apps/device/internal/providers"
 )
 
 // choices are what they chose, kept in a file of this app's folder.
@@ -22,6 +24,8 @@ type choices struct {
 	Apps map[string]choice `json:"apps"` // by name, those they were asked about
 	For  string            `json:"for"`  // the team whose agents may use them
 	Off  bool              `json:"off"`  // agents may not use this computer
+
+	Models providers.Chosen `json:"models"` // who does the smaller jobs
 }
 
 type choice struct {
@@ -45,7 +49,7 @@ func loadChoices(folder string) *choices {
 		err = json.Unmarshal(b, c)
 	}
 	if err != nil || c.Apps == nil {
-		c.Apps, c.Off = map[string]choice{}, true
+		c.Apps, c.Off, c.Models = map[string]choice{}, true, providers.Chosen{}
 	}
 	return c
 }
@@ -82,6 +86,19 @@ func (c *choices) setOff(off bool) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.Off = off
+	return c.keep()
+}
+
+func (c *choices) models() providers.Chosen {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.Models
+}
+
+func (c *choices) setModels(to providers.Chosen) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.Models = to
 	return c.keep()
 }
 

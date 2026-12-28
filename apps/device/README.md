@@ -22,7 +22,7 @@ instead, from any app. Esc twice stops everything while an agent works. macOS as
 its leave again after each build, as nobody has signed it yet. What went wrong is
 written to `~/Library/Logs/Openarity/openarity.log`.
 
-What you say becomes words on your Mac, while you still say it, and in English for now.
+What you say becomes words on your Mac, while you still say it.
 At a short pause an agent begins on what it has, where that names what to open or whom to
 answer, and gets the rest once you are done. Nothing is asked, sent or deleted while you
 talk. To a question you say yes, no, or what to change. “Okay” and “yeah” count only with
@@ -30,7 +30,7 @@ talk. To a question you say yes, no, or what to change. “Okay” and “yeah�
 
 Muted means that the microphone is off. It is so each time the app starts, and from when you
 lock your screen, close the lid, or somebody else uses your Mac, until you unmute it. No
-sound is kept, and none leaves your Mac.
+sound is kept, and none leaves your Mac unless you choose somebody else to hear you.
 
 Once it is linked, two small models come in the background, once, from Hugging Face into
 `~/Library/Application Support/Openarity/models`, and run on your Mac:
@@ -43,6 +43,20 @@ Once it is linked, two small models come in the background, once, from Hugging F
 Together they take about 1.5 GB of memory, and neither comes where less than 2 GB of the
 disk would stay free. To be rid of them, quit Openarity and remove that folder; they come
 again with the next start.
+
+Who does these two jobs is yours to choose, in Settings under Models:
+
+| | Hearing | Small decisions |
+| --- | --- | --- |
+| On your Mac | Whisper small | qev 0.8B, or rules alone |
+| Elsewhere | Sarvam AI, Deepgram, ElevenLabs, OpenAI, Groq, Together | TypeSafe, Ollama, Cloudflare |
+| Where you say | your gateway, such as LiteLLM or OmniRoute | your gateway |
+| What it gets to know | the sound while you talk, and names from your window if you allow that | what you said, the app, its window's title and eight names in it, or a button's name |
+
+You give a key, which goes into your Keychain and into no file, and try it with your own
+voice before you use it. Where one does not answer in 2 seconds your Mac does it, and the
+bubble says so once. English suits Whisper small well. For Tamil, Hindi and others, also
+mixed with English, say in Settings what you speak, and try one that is made for that.
 
 The same without a window, in a terminal:
 

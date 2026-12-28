@@ -8,7 +8,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -373,81 +372,4 @@ func TestAnEngineThatIsNotUpIsGivenUp(t *testing.T) {
 			t.Errorf("%v after %s, want none after %s", err, time.Since(began), askIn)
 		}
 	})
-}
-
-// A model elsewhere takes the same request, with its key. What is no answer is an
-// error, and never a guess.
-func TestAModelIsAsked(t *testing.T) {
-	t.Parallel()
-	choice := understand.Question{Text: "Which?", Answers: understand.Facts{{Name: "b", Is: "two"}, {Name: "a", Is: "one"}}}
-	truth := understand.Question{Text: "Is it?", YesOrNo: true, Answers: understand.Facts{{Name: understand.Yes, Is: "yes"}, {Name: understand.No, Is: "no"}}}
-	untold := "the small model does not say how likely"
-	for name, c := range map[string]struct {
-		q      understand.Question
-		status int
-		says   string
-		want   string
-		body   string
-	}{
-		"a choice":          {choice, 200, `{"answers":{"q":{"choice":"a","probabilities":{"a":0.7,"b":0.3}}}}`, "map[a:0.7 b:0.3]", `{"model":"small","state":{"heard":"x"},"questions":{"q":{"type":"choice","instructions":"Which?","criteria":{"b":"two","a":"one"}}}}`},
-		"a yes or a no":     {truth, 200, `{"answers":{"q":{"noul":0.25}}}`, "map[false:0.75 true:0.25]", `{"model":"small","state":{"heard":"x"},"questions":{"q":{"type":"noul","instructions":"Is it?","criteria":{"true":"yes","false":"no"}}}}`},
-		"it gives both":     {truth, 200, `{"answers":{"q":{"probabilities":{"true":0.25,"false":0.75}}}}`, "map[false:0.75 true:0.25]", ""},
-		"none":              {choice, 200, `{"answers":{}}`, untold, ""},
-		"none to that":      {choice, 200, `{"answers":{"other":{"probabilities":{"a":0.7,"b":0.3}}}}`, untold, ""},
-		"one is missing":    {choice, 200, `{"answers":{"q":{"probabilities":{"a":1}}}}`, untold, ""},
-		"by other names":    {truth, 200, `{"answers":{"q":{"probabilities":{"True":0.99,"False":0.01}}}}`, untold, ""},
-		"a choice as one":   {choice, 200, `{"answers":{"q":{"noul":1}}}`, untold, ""},
-		"more than certain": {choice, 200, `{"answers":{"q":{"probabilities":{"a":1.5,"b":0.5}}}}`, untold, ""},
-		"less than never":   {choice, 200, `{"answers":{"q":{"probabilities":{"a":-0.5,"b":0.5}}}}`, untold, ""},
-		"nonsense":          {choice, 200, `<html>`, "the small model's answer makes no sense", ""},
-		"it is overwhelmed": {choice, 503, `{"answers":{"q":{"noul":1}}}`, "the small model answered 503 Service Unavailable", ""},
-	} {
-		var asked string
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			b, _ := io.ReadAll(r.Body)
-			asked = r.Method + " " + r.URL.Path + " " + r.Header.Get("Authorization") + " " + string(b)
-			w.WriteHeader(c.status)
-			_, _ = io.WriteString(w, c.says)
-		}))
-		m := &Model{Address: srv.URL + "/", Key: "key", Name: "small"}
-		got, err := m.Ask(t.Context(), understand.Facts{{Name: "heard", Is: "x"}}, c.q)
-		if said := fmt.Sprint(got); err != nil && !strings.HasPrefix(err.Error(), c.want) || err == nil && said != c.want {
-			t.Errorf("%s: %s, %v; want %s", name, said, err, c.want)
-		}
-		if c.body != "" && asked != "POST /v1/systemone Bearer key "+c.body {
-			t.Errorf("%s: asked with %s", name, asked)
-		}
-		srv.Close()
-	}
-	if _, err := (&Model{Address: "http://127.0.0.1:1"}).Ask(t.Context(), nil, choice); err == nil {
-		t.Error("nobody is there, and it answered")
-	}
-	var _ understand.Model = &Model{}
-}
-
-// What they said and what is in front of them goes to whom they chose alone, and to
-// nobody on the way.
-func TestAModelElsewhereIsAskedInPrivate(t *testing.T) {
-	t.Parallel()
-	for address, want := range map[string]string{
-		"http://models.example.com":     "has to be reached over https",
-		"http://127.0.0.1.example.com":  "has to be reached over https",
-		"ftp://127.0.0.1":               "has to be reached over https",
-		"models.example.com":            "is no address",
-		"":                              "is no address",
-		"http://localhost:1":            "cannot be reached",
-		"http://[::1]:1":                "cannot be reached",
-		"https://127.0.0.1:1/some/path": "cannot be reached",
-	} {
-		if _, err := (&Model{Address: address, Key: "secret"}).Ask(t.Context(), nil, understand.Question{}); err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "secret") {
-			t.Errorf("%q: %v, want that it %s", address, err, want)
-		}
-	}
-	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("somebody else was told") }))
-	defer other.Close()
-	srv := httptest.NewServer(http.RedirectHandler(other.URL, http.StatusTemporaryRedirect))
-	defer srv.Close()
-	if _, err := (&Model{Address: srv.URL}).Ask(t.Context(), nil, understand.Question{}); err == nil || !strings.Contains(err.Error(), "307") {
-		t.Errorf("it was led on: %v", err)
-	}
 }

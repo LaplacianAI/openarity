@@ -251,7 +251,9 @@ struct Talk: View {
 		VStack(alignment: .leading, spacing: 7) {
 			if titled, let title = e.title, !title.isEmpty { Text(title).font(.name13).fixedSize(horizontal: false, vertical: true) }
 			if !e.text.isEmpty { Text(e.text).foregroundStyle(Look.soft).fixedSize(horizontal: false, vertical: true) }
-			if let offers = Self.offers(e) {
+			if e.do == Does.Deed.pick.rawValue {
+				Button("Choose who does") { model.chooses(e.of.flatMap(Job.init)) }.buttonStyle(BubbleButton(yes: true))
+			} else if let offers = Self.offers(e) {
 				Button(offers.says) { model.core.does(offers.does) }.buttonStyle(BubbleButton(yes: true))
 			}
 		}
@@ -266,13 +268,13 @@ struct Talk: View {
 		case .app: ("Allow \(e.of ?? "it")", Does(.app, text: e.of, yes: true))
 		case .forget: ("Forget it here", Does(.forget))
 		case .mic: ("Open System Settings", Does(.mic))
-		case .say, .answer, .again, .stop, .link, .unlink, .hear, nil: nil
+		case .say, .answer, .again, .stop, .link, .unlink, .hear, .pick, .try, .key, .where, .speak, .names, nil: nil
 		}
 	}
 }
 
 /// A step that is done, with how long it took, or that goes on.
-private struct StepRow: View {
+struct StepRow: View {
 	let step: Entry
 
 	var body: some View {
