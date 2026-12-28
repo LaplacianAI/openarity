@@ -703,11 +703,6 @@ func TestTheyChooseWhoReadsOut(t *testing.T) {
 	if e := now.Talk[slices.IndexFunc(now.Talk, func(e Entry) bool { return e.Do == DoPick })]; e.Of != "says" || e.Text != "The voices do not answer." {
 		t.Errorf("they are told %+v", e)
 	}
-	for _, e := range now.Talk {
-		if e.Aloud {
-			t.Errorf("%q counts as read out", e.Text)
-		}
-	}
 	a.does(Does{Do: DoPick, For: "says", By: "sarvam"})
 	now = a.until("it is another one", func(now Shows) bool { return now.Models.Says.By == "sarvam" && now.Models.Says.Why != "" })
 	if now.Models.Says.Why != "there is no key for Sarvam AI" || !says("This Mac reads out meanwhile.")(now) {
@@ -717,6 +712,33 @@ func TestTheyChooseWhoReadsOut(t *testing.T) {
 		if line := samples[speech.Base([]string{l.Code})]; line != "" && speech.Base([]string{speech.Written(line, []string{l.Code})}) != speech.Base([]string{l.Code}) {
 			t.Errorf("%q is no %s", line, l.Name)
 		}
+	}
+}
+
+// Where no voice says it, it does not count as read out, nor does what comes of it after that:
+// VoiceOver says what is not read out.
+//
+//nolint:paralleltest // the key store is the process's
+func TestAnAnswerThatNoVoiceSays(t *testing.T) {
+	m, v := &mic{}, &aloud{}
+	v.fails.Store(true)
+	goesOn := make(chan struct{})
+	s := newTeam(t, func(r *run) {
+		r.writes("1", "Priya waits.\n")
+		<-goesOn
+		r.writes("1", "Until noon.\n")
+	})
+	a := readsOut(t, s, m, v, nil)
+	m.says("what is new |2000")
+	a.until("they are told", says("Not read out"))
+	close(goesOn)
+	for _, e := range a.until("it goes on", func(now Shows) bool { return !now.Busy }).Talk {
+		if e.Aloud {
+			t.Errorf("%q counts as read out", e.Text)
+		}
+	}
+	if n := len(v.words()); n != 0 {
+		t.Errorf("it reads out %q", v.words())
 	}
 }
 

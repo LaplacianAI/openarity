@@ -433,6 +433,7 @@ func TestWhatAnEarIsTold(t *testing.T) {
 			}
 		}
 		m.says("|2000")
+		a.until("nobody talks, so nothing is told any more", func(now Shows) bool { return !talks(now) })
 		if !is(names) {
 			t.Errorf("%s: it is told %q", what, names)
 		}
