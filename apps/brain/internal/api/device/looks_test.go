@@ -1,6 +1,10 @@
 package device
 
 import (
+	"bytes"
+	"encoding/base64"
+	"image"
+	"image/jpeg"
 	"net/http/httptest"
 	"slices"
 	"strings"
@@ -61,6 +65,55 @@ func TestAComputerAnswersALook(t *testing.T) {
 	}
 }
 
+// aPicture is a JPEG of so many dots, and of so many bytes where that is more
+// than it takes.
+func aPicture(t *testing.T, w, h, size int) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	if err := jpeg.Encode(&b, image.NewGray(image.Rect(0, 0, w, h)), nil); err != nil {
+		t.Fatal(err)
+	}
+	return append(b.Bytes(), make([]byte, max(0, size-b.Len()))...)
+}
+
+// A picture comes with the window's words, and is one. What is not, or is too
+// large, is refused with all that came with it: a model would be shown nothing.
+func TestAPictureOfTheWindow(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		picture []byte
+		body    string
+		want    int
+	}{
+		"as large as may be":  {aPicture(t, 1280, 720, maxPicture), `,"screen":"App: Blender."`, 204},
+		"too many bytes":      {aPicture(t, 1280, 720, maxPicture+1), `,"screen":"App: Blender."`, 400},
+		"too wide":            {aPicture(t, 1281, 720, 0), `,"screen":"App: Blender."`, 400},
+		"too high":            {aPicture(t, 720, 1281, 0), `,"screen":"App: Blender."`, 400},
+		"no picture":          {[]byte("<svg/>"), `,"screen":"App: Blender."`, 400},
+		"with no words":       {aPicture(t, 8, 8, 0), ``, 400},
+		"with empty words":    {aPicture(t, 8, 8, 0), `,"screen":""`, 400},
+		"while it is at work": {aPicture(t, 8, 8, 0), `,"still":"working"`, 400},
+	} {
+		sent := `"picture":"` + base64.StdEncoding.EncodeToString(c.picture) + `"`
+		f, srv, run := waiting(t)
+		got := answers(t, f, srv, "/device/looks/c1", `{"run_id":"`+run.String()+`",`+sent+c.body+`}`)
+		if got.status != c.want || (len(f.lookSaid) == 1) != (c.want == 204) {
+			t.Errorf("%s: %d %.90q, %d kept; want %d", name, got.status, got.body, len(f.lookSaid), c.want)
+		}
+		if c.want == 204 && !bytes.Equal(f.lookSaid[0].Picture, c.picture) {
+			t.Errorf("%s: %d bytes of it are kept", name, len(f.lookSaid[0].Picture))
+		}
+		if strings.Contains(c.body, "working") { // which words may not come with either
+			continue
+		}
+		said := chatting()
+		if got := said.call(t, "POST", "/device/say", `{"key":"k","text":"`+strings.Repeat(`\u003c`, maxSaid)+`","computer":{`+sent+c.body+`}}`); (got.status == 200) != (c.want == 204) || (len(said.said) == 1) != (c.want == 204) {
+			t.Errorf("%s, with words: %d %.90q", name, got.status, got.body)
+		}
+	}
+}
+
 func answers(t *testing.T, f *fake, srv *httptest.Server, path, body string) answer {
 	t.Helper()
 	return call(t, srv, "Bearer "+f.key, "POST", path, body)
@@ -81,13 +134,14 @@ func TestWhatIsNoAnswerToALookIsRefused(t *testing.T) {
 	}{
 		"nothing at all": {``, 204, ""},
 		// Every letter of it takes six on its way, and it fits all the same.
-		"as much as there may be":  {`,"screen":"` + strings.Repeat(`\u003c`, 64<<10) + `","problem":"` + strings.Repeat(`\u003c`, 2<<10) + `",` + lines(200, strings.Repeat(`\u003c`, 2<<10)), 204, ""},
+		"as much as there may be":  {`,"screen":"` + strings.Repeat(`\u003c`, 64<<10) + `","problem":"` + strings.Repeat(`\u003c`, 2<<10) + `",` + lines(200, strings.Repeat(`\u003c`, 2<<10)) + `,"picture":"` + base64.StdEncoding.EncodeToString(aPicture(t, 1280, 720, maxPicture)) + `"`, 204, ""},
 		"more than anything needs": {strings.Repeat(" ", maxAnswer), 400, "invalid"},
 		"a line as long as may be": {`,` + lines(1, strings.Repeat("a", 2<<10)), 204, ""},
 		"still something else":     {`,"still":"answered"`, 400, "still"},
 		"still, with what is done": {`,"still":"working","done":["Pressed a"]`, 400, "alone"},
 		"still, with a problem":    {`,"still":"asking","problem":"no"`, 400, "alone"},
 		"still, with a window":     {`,"still":"working","screen":""`, 400, "alone"},
+		"still, with a picture":    {`,"still":"working","picture":"` + base64.StdEncoding.EncodeToString(aPicture(t, 8, 8, 0)) + `"`, 400, "alone"},
 		"too much window":          {`,"screen":"` + strings.Repeat("a", 64<<10+1) + `"`, 400, "64 KiB"},
 		"a NUL in the window":      {`,"screen":"a\u0000b"`, 400, "NUL"},
 		"too many lines":           {`,` + lines(201, "Pressed a"), 400, "200 lines"},

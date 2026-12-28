@@ -1,8 +1,10 @@
 package device
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"image/jpeg"
 	"net/http"
 	"slices"
 	"strings"
@@ -20,18 +22,33 @@ const (
 	// maxDone and maxLine are the most steps an answer may tell of, and the
 	// most each line of it may be, in bytes.
 	maxDone, maxLine = 200, 2 << 10
+	// maxPicture is the most a picture of a window may be, in bytes, and maxSide
+	// how many dots wide and high: what a model is shown of a larger one is
+	// made smaller anyway.
+	maxPicture, maxSide = 512 << 10, 1280
 	// maxAnswer is the most an answer takes in a request, where a byte of it may
-	// be escaped as six, and what stands around it.
-	maxAnswer = 6*(maxScreen+(maxDone+1)*maxLine) + 16<<10
+	// be escaped as six, three of a picture take four, and what stands around it.
+	maxAnswer = 6*(maxScreen+(maxDone+1)*maxLine) + maxPicture/3*4 + 16<<10
 )
 
 var (
-	screenRule = fmt.Sprintf("screen must be at most %d KiB, with no NUL character", maxScreen>>10)
-	doneRule   = fmt.Sprintf("done must be at most %d lines, and each of them and problem at most %d KiB, with no NUL character", maxDone, maxLine>>10)
+	pictureRule = fmt.Sprintf("picture must be a JPEG of at most %d KiB, and %d dots on each side, that comes with screen", maxPicture>>10, maxSide)
+	screenRule  = fmt.Sprintf("screen must be at most %d KiB, with no NUL character", maxScreen>>10)
+	doneRule    = fmt.Sprintf("done must be at most %d lines, and each of them and problem at most %d KiB, with no NUL character", maxDone, maxLine>>10)
 )
 
 func badScreen(s *string) bool {
 	return s != nil && (len(*s) > maxScreen || strings.ContainsRune(*s, 0))
+}
+
+// badPicture is whether a picture cannot be one of the window with these words.
+// Its first bytes tell what it is: nothing here opens it.
+func badPicture(p []byte, screen *string) bool {
+	if len(p) == 0 {
+		return false
+	}
+	is, err := jpeg.DecodeConfig(bytes.NewReader(p))
+	return err != nil || len(p) > maxPicture || is.Width > maxSide || is.Height > maxSide || screen == nil || *screen == ""
 }
 
 // lookProblem is what is wrong with an answer to a look, or nothing.
@@ -40,10 +57,12 @@ func lookProblem(a lookAnswer) string {
 	switch {
 	case a.Still != "" && a.Still != db.LookWorking && a.Still != db.LookAsking:
 		return "still must be working or asking, or left out with the answer"
-	case a.Still != "" && (len(a.Done) > 0 || a.Problem != "" || a.Screen != nil):
+	case a.Still != "" && (len(a.Done) > 0 || a.Problem != "" || a.Screen != nil || len(a.Picture) > 0):
 		return "still comes alone: the answer is sent once there is one"
 	case badScreen(a.Screen):
 		return screenRule
+	case badPicture(a.Picture, a.Screen):
+		return pictureRule
 	case len(a.Done) > maxDone || slices.ContainsFunc(a.Done, bad) || bad(a.Problem):
 		return doneRule
 	}
@@ -70,7 +89,7 @@ func (h *handler) look(w http.ResponseWriter, r *http.Request, s speaker) {
 	}
 	_, err := h.store.AnswerLook(r.Context(), db.AnswerLookParams{
 		RunID: req.RunID, DeviceID: s.Device.ID, Look: look, State: state,
-		Done: append([]string{}, req.Done...), Problem: req.Problem, Screen: req.Screen,
+		Done: append([]string{}, req.Done...), Problem: req.Problem, Screen: req.Screen, Picture: req.Picture,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		var answered bool

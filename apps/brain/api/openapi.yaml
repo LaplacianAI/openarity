@@ -388,11 +388,16 @@ paths:
         | `menu "View > Zoom In"` | takes a command of the app's menus |
         | `key "cmd+f"` | presses keys |
         | `scroll down`, `scroll up` | scrolls the window |
+        | `click 412,300 "the red ball"` | clicks a place in the newest picture, and says what the agent takes it for. So do `double click`, `right click` and `hover` |
+        | `drag 412,300 690,360 "onto the cube"` | drags from one place to another |
+        | `scroll down 412,300` | scrolls with the pointer there |
+        | `key "g" "move it"` | presses keys, and says what they do, in an app whose menus do not |
         | `open "Safari"` | opens an app, or goes to it |
         | `web "https://example.com"` | opens a web address |
 
-        A number is an item's in the newest window shown to that run. Text is
-        quoted as in JSON.
+        A number is an item's in the newest window shown to that run. A place is
+        in dots from the top left corner of its newest picture. Text is quoted
+        as in JSON.
 
         **The brain checks none of these.** An agent wrote them, after reading
         what others wrote, so any may be nonsense or worse. The app asks its
@@ -405,7 +410,8 @@ paths:
 
         With `look` in place of `do` the agent waits to be told what became
         of the steps before it: `answerLookOnDevice`, by this name. `call` is
-        the tool call that made it. Every device of the person gets these
+        the tool call that made it, and with `picture: true` the agent wants a
+        picture of the window too. Every device of the person gets these
         events, and each does only its own. Two runs may work one computer: the
         app does the steps of each in their order, by the window that run was
         shown. Each is done once: a client that follows an answer again passes
@@ -8412,6 +8418,15 @@ components:
             most 64 KiB. Left out where the words are not about it: the agent
             looks if they are. What it says is kept until the run ends, and is
             then deleted.
+        picture:
+          type: string
+          contentEncoding: base64
+          contentMediaType: image/jpeg
+          description: |
+            That window as a picture, where its app tells no names and the
+            person lets agents see it: a JPEG of at most 512 KiB, and 1280 dots
+            on each side. It comes with `screen`, goes to the team's model, and
+            is deleted as the run ends.
 
     LookAnswerRequest:
       type: object
@@ -8437,6 +8452,11 @@ components:
         screen:
           type: [string, "null"]
           description: The window as it is now, as in `computer`; left out when there is none to show
+        picture:
+          type: string
+          contentEncoding: base64
+          contentMediaType: image/jpeg
+          description: A picture of it, as in `computer`, where the look asked for one or it has no names
 
     DeviceDecisionRequest:
       type: object
@@ -9562,7 +9582,7 @@ components:
     SessionEventCustom:
       type: object
       description: |
-        The data of a `custom` frame on a session's stream. An event the catalog has no kind for, named by the kind the run recorded: `delegated`, `plan`, `wrap_up` and the like. A delegate started in the background is a `delegated` whose value has `background: true`; a reply that handed work to other agents is `handed` (`tool_call_id`, the reply's; `handed`, one for each name, with `to`, `state` (`pending` for handed over; `notified` for a person, or a bot that is no agent of the team's, whom the platform tells of the mention; `mentioned` for neither), `person` (true for one called on as a person or such a bot), `reason` (why it was only mentioned, or what may keep the answer of one notified from coming), `hop`, `limit` and `handover_id`); a parent reading its report is `reported` (`run_id`, `agent`, `call_id`); and a request a run in the background put to the person is `approval_prompted` on the top-level run (`approval_id`, `run`, `agent`, `tool`, `code`); and what a run asks of its person's computer is `device` (`device_id`, and `do`, a step, or `look`, one it waits for, with the `call` that made it: `sayOnDevice`).
+        The data of a `custom` frame on a session's stream. An event the catalog has no kind for, named by the kind the run recorded: `delegated`, `plan`, `wrap_up` and the like. A delegate started in the background is a `delegated` whose value has `background: true`; a reply that handed work to other agents is `handed` (`tool_call_id`, the reply's; `handed`, one for each name, with `to`, `state` (`pending` for handed over; `notified` for a person, or a bot that is no agent of the team's, whom the platform tells of the mention; `mentioned` for neither), `person` (true for one called on as a person or such a bot), `reason` (why it was only mentioned, or what may keep the answer of one notified from coming), `hop`, `limit` and `handover_id`); a parent reading its report is `reported` (`run_id`, `agent`, `call_id`); and a request a run in the background put to the person is `approval_prompted` on the top-level run (`approval_id`, `run`, `agent`, `tool`, `code`); and what a run asks of its person's computer is `device` (`device_id`, and `do`, a step, or `look`, one it waits for, with the `call` that made it, and `picture` where it wants one of the window: `sayOnDevice`).
       required: [name]
       properties:
         at:

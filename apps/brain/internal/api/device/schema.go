@@ -92,6 +92,9 @@ type computer struct {
 	// Screen is the window in front, as the list the agent's steps go by. Left
 	// out where the words are not about it: the agent looks if they are.
 	Screen string `json:"screen"`
+	// Picture is that window as a JPEG, where its app tells no names and the
+	// person lets agents see it.
+	Picture []byte `json:"picture"`
 }
 
 // shown is it as the gateway takes it.
@@ -99,7 +102,7 @@ func (c *computer) shown() *gateway.Computer {
 	if c == nil {
 		return nil
 	}
-	return &gateway.Computer{Screen: c.Screen}
+	return &gateway.Computer{Screen: c.Screen, Picture: c.Picture}
 }
 
 // lookAnswer is what the computer says to an agent's look.
@@ -114,6 +117,9 @@ type lookAnswer struct {
 	Problem string   `json:"problem"`
 	// Screen is the window as it is now; null when there is none to show.
 	Screen *string `json:"screen"`
+	// Picture is that window as a JPEG, where the look asked for one, or it has
+	// no names.
+	Picture []byte `json:"picture"`
 }
 
 // delivered opens the answer to what was said: the message as it is stored,
