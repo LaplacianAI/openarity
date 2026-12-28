@@ -47,6 +47,16 @@ static AudioObjectID chosen(const AudioObjectPropertyAddress *which) {
 	return is;
 }
 
+// aPart is one of several devices that are chosen as one, or the device itself. All of them
+// play the same, and a call takes no more than one.
+static AudioObjectID aPart(AudioObjectID device) {
+	static const AudioObjectPropertyAddress parts = {kAudioAggregateDevicePropertyActiveSubDeviceList, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
+	AudioObjectID all[32];
+	UInt32 size = sizeof all;
+	if (!AudioObjectHasProperty(device, &parts) || AudioObjectGetPropertyData(device, &parts, 0, NULL, &size, all) || size < sizeof *all) return device;
+	return all[0];
+}
+
 static void heard(void *mic, AudioQueueRef queue, AudioQueueBufferRef b, const AudioTimeStamp *at, UInt32 n, const AudioStreamPacketDescription *d) {
 	if (b->mAudioDataByteSize) micHeard(((__bridge OAMic *)mic)->h, b->mAudioData, (int)b->mAudioDataByteSize);
 	AudioQueueEnqueueBuffer(queue, b, 0, NULL);
@@ -102,7 +112,7 @@ static AudioObjectPropertyListenerBlock changes;
 extern OSStatus AudioDeviceDuck(AudioObjectID device, Float32 loud, const AudioTimeStamp *from, Float32 seconds) __attribute__((weak_import));
 
 static void othersAreLoud(void) {
-	if (AudioDeviceDuck) AudioDeviceDuck(call.out, 1, NULL, 0.1);
+	if (AudioDeviceDuck) AudioDeviceDuck(aPart(call.out), 1, NULL, 0.1);
 }
 
 // callHears is called on a thread that must not wait.
@@ -187,6 +197,11 @@ static OSStatus made(void) {
 		return e;
 	}
 	enum { says = 0, hears = 1 };
+	AudioObjectID part = aPart(call.out);
+	if (part != call.out && (e = AudioUnitSetProperty(call.unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, says, &part, sizeof part))) {
+		letGo();
+		return e;
+	}
 	AURenderCallbackStruct ear = {callHears, NULL}, mouth = {callSays, NULL};
 	AUVoiceIOOtherAudioDuckingConfiguration least = {.mEnableAdvancedDucking = false, .mDuckingLevel = kAUVoiceIOOtherAudioDuckingLevelMin};
 	AudioUnitSetProperty(call.unit, kAUVoiceIOProperty_OtherAudioDuckingConfiguration, kAudioUnitScope_Global, 0, &least, sizeof least);

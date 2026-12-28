@@ -232,13 +232,16 @@ compiler, and `depguard` refuses the import.
   somebody seems to talk. What hardly changes, or an ear hears no word in, is the room before long,
   and ten seconds after their last word they are told what was not heard
   (`TestANoiseThatGoesOnIsTheRoom`, `TestAnEarThatIsStuck`).
-- **It never talks over them, and never answers itself.** While they may be talking what is
-  read out goes on softly and nothing new begins, as it may be a door
-  (`TestItGoesOnWhereNobodyTalked`); at their first word it stops
-  (`TestItIsSilentOnceTheyTalk`). Its own voice is taken out of what the microphone hears
-  from the first time they said something: not before, as macOS hears nothing for half a
-  second when that begins. Where a microphone cannot, its own words are told apart from
-  theirs (`speech.Theirs`), and "stop" is always theirs (`TestItDoesNotAnswerItself`).
+- **It never talks over them, and never answers itself.** While they may be talking it is
+  silent. Where that was a door it goes on where it was (`TestItGoesOnWhereNobodyTalked`), and
+  at a word of theirs it is over (`TestItIsSilentOnceTheyTalk`). Its own voice is taken out of
+  what the microphone hears from the first time they said something: not before, as macOS hears
+  nothing for half a second when that begins. Where a microphone cannot, its own words are told
+  apart from theirs (`speech.Theirs`), and "stop" is always theirs
+  (`TestItDoesNotAnswerItself`).
+- **On a Mac there is one call** (`mac/sound/listen.m`), and it is kept: making one and
+  letting it go leaves every microphone deaf. As long as there is one macOS turns down everybody
+  else, also what they hear of a device, so whatever measures that has to be in this program.
 - **Only what they asked aloud is answered aloud,** and for five minutes: what comes from a
   schedule at night stays on the screen, and so do steps, questions and what this app says
   itself.

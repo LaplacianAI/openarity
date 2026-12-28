@@ -30,9 +30,9 @@ button says are a yes too. “Okay” and “yeah” count only with one of thes
 you may be saying them to somebody else.
 
 What an agent answers to something you said aloud is read out to you while it writes it: the
-first three sentences, and the rest is on the screen. It goes on softly while you seem to
-talk, and stops at your first word. What you type is answered on the screen alone. In
-Settings, under Models, you switch it off, or choose another voice.
+first three sentences, and the rest is on the screen. It is silent as soon as you talk. Where
+that was only a door, it goes on where it was. What you type is answered on the screen alone.
+In Settings, under Models, you switch it off, or choose another voice.
 
 Muted means that the microphone is off. It is so each time the app starts, and from when you
 lock your screen, your Mac goes to sleep, or somebody else uses it, until you unmute it. No

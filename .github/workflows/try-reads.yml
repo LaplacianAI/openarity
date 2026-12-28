@@ -18,8 +18,16 @@ jobs:
         run: |
           export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1; brew install --quiet switchaudio-osx 2>&1 | tail -2 || true
           brew install --quiet --cask blackhole-2ch 2>&1 | tail -3 || true
+          brew install --quiet --cask blackhole-16ch 2>&1 | tail -3 || true
           sudo killall coreaudiod || true; sleep 4
+          clang -fobjc-arc -framework Foundation -framework CoreAudio -o /tmp/both try/both.m
           SwitchAudioSource -t input -s "BlackHole 2ch"; SwitchAudioSource -t output -s "BlackHole 2ch"
-      - name: The sound alone
+      - name: Two loudspeakers as one
         run: |
-          cd apps/device && DEVICE_TEST_MICROPHONE=1 go test -v -count=1 -timeout 400s ./mac/sound 2>&1 | grep -v 'ld. warning'
+          (/tmp/both &) ; sleep 6; SwitchAudioSource -t output -s "Both"; sleep 2; SwitchAudioSource -c -t output
+          cd apps/device && DEVICE_TEST_MICROPHONE=1 go test -v -count=1 -timeout 400s -run 'Leaves|Played' ./mac/sound 2>&1 | grep -v 'ld. warning'; pkill /tmp/both || true
+      - name: One loudspeaker
+        if: always()
+        run: |
+          SwitchAudioSource -t output -s "BlackHole 2ch"; sleep 2
+          cd apps/device && DEVICE_TEST_MICROPHONE=1 go test -v -count=1 -timeout 400s -run 'Leaves|Played' ./mac/sound 2>&1 | grep -v 'ld. warning'
