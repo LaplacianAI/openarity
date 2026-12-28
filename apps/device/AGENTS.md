@@ -2,8 +2,7 @@
 
 The team's app on a person's own computer. They talk, the team's agents do the
 thinking, and the app reads the screen and presses, types and asks for them.
-One Go module. Nothing is released yet: the shared part comes first, and the
-Mac has a command to try it with.
+One Go module. Nothing is released yet.
 
 The design is in the openarity-ideation repo:
 `Specs/2026-12-23-openarity-for-mac-design.md` ("the real app"),
@@ -58,8 +57,18 @@ apps/device/
       session.go   Session: what they say goes out with the window, one chat out of all its streams, whom words reach, whose turn it is
       job.go       job, what one run does here: its steps in order, why they stopped, the answer to its look, the time a question has
       order.go     order, what came after what: who goes by something new after a stop, and who has yet to hear of words that got lost
+    shell/       the app as its person meets it. What draws it is told what is on show, and tells what they do
+      shell.go     Shell: linked or not, the session, what they switch on and off; Options, with System, the port that each system implements
+      wire.go      Shows, all that is on show, and Does, what they did, as a window gets and sends them
+      person.go    the session's Person: a question each time it changed, what agents say and do, which app they may use
+      leave.go     what an agent may do in the team only with their leave, asked here as on the dashboard
+      link.go      linking this computer to a team
+      pipe.go      Serve, for a window that is another program
+      choices.go   what they chose, in a file of this app's folder
+      besides.go   what they are at is the app they came from, and never this one
+      words.go     what others wrote, tamed; who answers them
   mac/           what only a Mac has
-    cmd/openarity/  the app without its window: link, say, listen and unlink, in a terminal
+    cmd/openarity/  the program beneath the app's window (run.go), and what it does in a terminal: link, say, listen, work (work.go) and unlink
     hands/          its hands: other apps are read and worked by Accessibility
       hands.go        Hands, Main, the first thread where all of it is done; a reading, and what it holds of an app
       read.go         a window and the menus, in the shared words
@@ -255,6 +264,16 @@ compiler, and `depguard` refuses the import.
 - **All that hands do on a Mac is done on its first thread,** in order, while
   `hands.Main` runs macOS's loop there. A look can be left as someone says stop;
   a press that has begun is seen through.
+- **What draws the app decides nothing.** It is told all that is on show, each time
+  whole (`shell.Shows`), and tells what they did (`shell.Does`). So the window of a
+  system is small, one that begins later has missed nothing, and no rule is written
+  twice. A terminal is such a face too (`openarity work`).
+- **A press counts for what was on show for a while.** Someone who presses a button in
+  the moment it comes up, or changes, aimed at what was there before
+  (`TestAPressIsForWhatTheySaw`). A line they type is for the question they had read
+  as they began it.
+- **An app is asked for once,** and that is kept. A file that cannot be read any more
+  may have held a no, so agents use nothing until they switch that on again.
 - **What was said was heard by a machine.** Compare it by stems and letters
   apart (`words`), never as strings.
 - **The lines come from a model and the items from other programs.** Either may
@@ -299,6 +318,8 @@ compiler, and `depguard` refuses the import.
   no other way in that keeps how the rest is set. So its line breaks become spaces,
   and Chrome has to be in front: behind another app it makes no text of keys. The
   agent is told to open it first.
+- **Which app they let agents use is known by its name,** as they see it. Another app
+  of the same name counts as that one.
 - **Which menus are the person's own is known by their English names:** History,
   Bookmarks, Open Recent. In another language an agent is told what is in them.
 

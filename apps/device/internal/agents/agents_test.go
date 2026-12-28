@@ -76,14 +76,16 @@ func TestAServerIsHTTPSUnlessItIsThisComputer(t *testing.T) {
 	t.Parallel()
 
 	for address, want := range map[string]string{
-		"openarity.acme.dev":          "https://openarity.acme.dev",
-		"https://Openarity.acme.dev/": "https://openarity.acme.dev",
-		"openarity.acme.dev:8443":     "https://openarity.acme.dev:8443",
-		"127.0.0.1:21120":             "http://127.0.0.1:21120",
-		"localhost:21120":             "http://localhost:21120",
-		"[::1]:21120":                 "http://[::1]:21120",
-		"http://localhost:21120":      "http://localhost:21120",
-		"https://localhost":           "https://localhost",
+		"openarity.acme.dev":            "https://openarity.acme.dev",
+		"https://Openarity.acme.dev/":   "https://openarity.acme.dev",
+		"openarity.acme.dev:8443":       "https://openarity.acme.dev:8443",
+		"127.0.0.1:21120":               "http://127.0.0.1:21120",
+		"localhost:21120":               "http://localhost:21120",
+		"[::1]:21120":                   "http://[::1]:21120",
+		"http://localhost:21120":        "http://localhost:21120",
+		"https://localhost":             "https://localhost",
+		"https://openarity.acme.dev/ui": "https://openarity.acme.dev",
+		"openarity.acme.dev/ui/teams/7/runs?status=failed#newest": "https://openarity.acme.dev",
 	} {
 		if got, err := Server(" " + address + "\n"); err != nil || got != want {
 			t.Errorf("%q is %q (%v), want %q", address, got, err, want)
@@ -92,7 +94,7 @@ func TestAServerIsHTTPSUnlessItIsThisComputer(t *testing.T) {
 	for _, address := range []string{
 		"", " ", "http://openarity.acme.dev", "http://127.0.0.1.evil.example", "ftp://openarity.acme.dev", "https://", "https://me:secret@openarity.acme.dev",
 		"file:///etc/passwd", "a b", "http://10.0.0.7",
-		"https://openarity.acme.dev/ui", "openarity.acme.dev/brain/", "openarity.acme.dev?team=1", "openarity.acme.dev#link",
+		"https://openarity.acme.dev/uix", "openarity.acme.dev/brain/", "http://openarity.acme.dev/ui/", "openarity.acme.dev?team=1", "openarity.acme.dev#link",
 	} {
 		if got, err := Server(address); err == nil {
 			t.Errorf("%q is taken as %q", address, got)

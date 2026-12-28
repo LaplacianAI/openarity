@@ -14,11 +14,11 @@ import (
 	"runtime/debug"
 	"strings"
 	"syscall"
-	"time"
 
+	"github.com/LaplacianAI/openarity/apps/device/internal/act"
 	"github.com/LaplacianAI/openarity/apps/device/internal/agents"
 	"github.com/LaplacianAI/openarity/apps/device/internal/keys"
-	"github.com/LaplacianAI/openarity/apps/device/internal/link"
+	"github.com/LaplacianAI/openarity/apps/device/internal/shell"
 )
 
 const usage = `openarity talks to your team's agents from this Mac.
@@ -26,6 +26,8 @@ const usage = `openarity talks to your team's agents from this Mac.
   openarity link <server>    link this Mac to your team, in the browser
   openarity say "<words>"    say something, and hear the answer
   openarity listen           hear what comes with nothing asked, until ctrl+C
+  openarity work             have them work in the app you came from, and answer
+                             what they ask, until ctrl+C
   openarity unlink           sign this Mac out
   openarity unlink --force   forget the link, though the server cannot be told
 
@@ -38,7 +40,19 @@ func main() {
 	if isTerminal(os.Stdin) && isTerminal(os.Stdout) {
 		t.typed = typing(os.Stdin)
 	}
-	if err := t.run(ctx, os.Args[1:]); err != nil {
+	run := func(do func()) { do() }
+	command := strings.TrimSpace(strings.Join(os.Args[1:], " "))
+	if command == "work" || command == "run" {
+		run = withHands
+	}
+	var err error
+	if run(func() {
+		if command == "run" {
+			err = runs(ctx, t.system, os.Stdin, os.Stdout)
+			return
+		}
+		err = t.run(ctx, os.Args[1:])
+	}); err != nil {
 		if !errors.Is(err, errShort) {
 			fmt.Fprintln(os.Stderr, tame(err.Error()))
 		}
@@ -49,13 +63,14 @@ func main() {
 
 // system is what this command needs of the computer it runs on.
 type system interface {
-	// Name is what its owner calls it.
-	Name(ctx context.Context) string
-	// Browse opens an address in the person's browser.
-	Browse(ctx context.Context, address string) error
+	shell.System
+	// Hands work its other apps, until done.
+	Hands() (on act.Computer, done func())
 }
 
 type mac struct{}
+
+func (mac) Platform() string { return "macos" }
 
 func (mac) Name(ctx context.Context) string {
 	if out, err := exec.CommandContext(ctx, "/usr/sbin/scutil", "--get", "ComputerName").Output(); err == nil {
@@ -110,6 +125,8 @@ func (t terminal) run(ctx context.Context, args []string) error {
 		return t.say(ctx, rest)
 	case what == "listen" && rest == "":
 		return t.listen(ctx)
+	case what == "work" && rest == "":
+		return t.work(ctx)
 	case what == "unlink" && (rest == "" || rest == "--force"):
 		return t.unlink(ctx, rest != "")
 	case what == "" || what == "help":
@@ -134,59 +151,21 @@ func (t terminal) link(ctx context.Context, address string) error {
 	case !errors.Is(err, keys.ErrNone): // it may be linked, and a new key would lose that one
 		return err
 	}
-	got, err := link.Run(ctx, server, link.Device{Name: t.system.Name(ctx), Platform: "macos", Version: version()}, func(address string) error {
+	l, err := shell.Link(ctx, t.system, server, version(), func(page string, not error) {
 		says := "Your browser opens. Press “Link this Mac” there."
-		if t.system.Browse(ctx, address) != nil {
-			says = "Your browser did not open. Open this page in it, and press “Link this Mac” there:\n" + address
+		if not != nil {
+			says = "Your browser did not open. Open this page in it, and press “Link this Mac” there:\n" + page
 		}
 		fmt.Fprintln(t.out, says)
-		return nil
 	})
 	if err != nil {
 		return err
 	}
-	// The key first: a Mac that cannot keep it is not linked.
-	c := agents.New(server, got.Key)
-	if err := keys.Save(keys.Link{Server: server, Team: got.Team, Device: got.Name, Key: got.Key}); err != nil {
-		_ = c.SignOut(context.WithoutCancel(ctx))
-		return err
-	}
-	fmt.Fprintf(t.out, "linked  %s to %s\n", clean(got.Name), clean(got.Team))
-	if self, err := c.Self(ctx); err == nil {
-		fmt.Fprintln(t.out, whoAnswers(self.Bots))
+	fmt.Fprintf(t.out, "linked  %s to %s\n", clean(l.Device), clean(l.Team))
+	if self, err := agents.New(l.Server, l.Key).Self(ctx); err == nil {
+		fmt.Fprintln(t.out, shell.WhoAnswers(self.Bots))
 	}
 	return nil
-}
-
-// whoAnswers is whom they can talk to, and how: "Just talk, and Helper answers.
-// Say “Coder” or “Research” first to turn to them, and “Helper” to come back."
-func whoAnswers(bots []agents.Bot) string {
-	hears, names := "", []string(nil)
-	for _, b := range bots {
-		if b.Word == "" {
-			hears = clean(b.Agent)
-		} else {
-			names = append(names, "“"+clean(b.Word)+"”")
-		}
-	}
-	var out []string
-	if hears != "" {
-		out = append(out, "Just talk, and "+hears+" answers.")
-	}
-	if n := len(names); n > 0 {
-		turn := "Say " + names[0]
-		if n > 1 {
-			turn = "Say " + strings.Join(names[:n-1], ", ") + " or " + names[n-1]
-		}
-		if turn += " first to turn to them"; hears != "" {
-			turn += ", and “" + hears + "” to come back"
-		}
-		out = append(out, turn+".")
-	}
-	if len(out) == 0 {
-		return "Nobody answers there yet: an admin adds agents to the app's channel."
-	}
-	return strings.Join(out, " ")
 }
 
 // linked is this Mac's link and its client.
@@ -269,20 +248,5 @@ func ended(l keys.Link, err error) error {
 	if err := keys.Forget(); err != nil {
 		return err
 	}
-	when := ""
-	if !out.At.IsZero() {
-		when = " " + on(time.Now(), out.At.Local())
-	}
-	if out.By != "" {
-		when += " by " + clean(out.By)
-	}
-	return fmt.Errorf("refused  This Mac was signed out of %s%s. Link it again: openarity link %s", clean(l.Team), when, strings.TrimPrefix(l.Server, "https://"))
-}
-
-// on is when something was, as a person says it: "today at 14:05".
-func on(now, then time.Time) string {
-	if now.Format(time.DateOnly) == then.Format(time.DateOnly) {
-		return "today at " + then.Format("15:04")
-	}
-	return "on " + then.Format("2 January at 15:04")
+	return fmt.Errorf("refused  %s Link it again: openarity link %s", shell.Ended("This Mac", l, out), strings.TrimPrefix(l.Server, "https://"))
 }

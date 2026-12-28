@@ -535,7 +535,7 @@ func leaves(said, button string) bool {
 	})
 }
 
-const yesses = `yes|yeah|yep|yup|ok|okay|sure|sure thing|alright|all right|go ahead|go for it|do it|do that|please do|of course|correct|that.?s right|that.?s fine|fine|you can|you may|absolutely|definitely|go on`
+const yesses = `y|yes|yeah|yep|yup|ok|okay|sure|sure thing|alright|all right|go ahead|go for it|do it|do that|please do|of course|correct|that.?s right|that.?s fine|fine|you can|you may|absolutely|definitely|go on`
 
 // Yes is whether what the person said is a yes to a button and nothing more:
 // one of the usual words, or the button's name. "Open the Downloads folder" is

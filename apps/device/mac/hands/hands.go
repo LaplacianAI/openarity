@@ -82,6 +82,10 @@ func (h *Hands) Close() {
 // Allowed is whether the person lets this app use Accessibility.
 func Allowed() bool { return C.AXIsProcessTrusted() != 0 }
 
+// Ask has macOS ask the person for that, in a box of its own that leads to the list
+// where they switch it on. It puts this app on that list.
+func Ask() { C.ax_ask() }
+
 // first has something done on the first thread, after all that was asked for
 // before. What was not begun when ctx ends is not done, and gives its error;
 // what was begun is waited for, so that it is known what came of it.

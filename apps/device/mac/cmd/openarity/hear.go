@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -13,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/agents"
+	"github.com/LaplacianAI/openarity/apps/device/internal/shell"
 	"github.com/LaplacianAI/openarity/sdk/stream"
 )
 
@@ -232,23 +232,9 @@ func (s *screen) close() {
 // beside is a text beside the name of who says it, each line set in as far.
 func beside(text, in string) string { return strings.ReplaceAll(tame(text), "\n", "\n"+in) }
 
-// tame leaves out what a terminal would act on: an agent's words, and a
-// server's, may hold what someone else wrote.
-func tame(s string) string {
-	return strings.Map(func(r rune) rune {
-		if r == '\n' || r == '\t' || !unicode.IsControl(r) && !unicode.Is(unicode.Bidi_Control, r) {
-			return r
-		}
-		return -1
-	}, s)
-}
-
-// clean is a name on one line.
-func clean(s string) string { return strings.Join(strings.Fields(tame(s)), " ") }
-
-// shortened is what the server writes where it says what a value is like, and
-// not what it is.
-var shortened = regexp.MustCompile(`…|\b\d+ characters\b|\{\d+ fields?\}|\[\d+ items?\]|, not an object\b`)
+// tame and clean are for what others wrote: an agent, a server, or who wrote to them.
+func tame(s string) string  { return shell.Tame(s) }
+func clean(s string) string { return shell.Clean(s) }
 
 // leave asks the person whether an agent may do something. answered is false
 // where they cannot be asked here, or say nothing that is a yes or a no.
@@ -264,8 +250,8 @@ func (t terminal) leave(ctx context.Context, a request) (yes, answered bool) {
 			fmt.Fprintln(t.out, in+"  "+part)
 		}
 	}
-	if shortened.MatchString(a.Summary) {
-		fmt.Fprintln(t.out, in+"Some of it is shortened. All of it is on the dashboard.")
+	if shell.Shortened(a.Summary) {
+		fmt.Fprintln(t.out, in+shell.ShortenedNote)
 	}
 	if t.typed == nil {
 		fmt.Fprintln(t.out, in+"It waits for a yes on the dashboard.")

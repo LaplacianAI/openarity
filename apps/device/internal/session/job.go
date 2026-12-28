@@ -38,6 +38,17 @@ const (
 	halted    = "They stopped all that went on at this computer, so your steps were not done."
 )
 
+// forThem is each of these in words for the person.
+var forThem = strings.NewReplacer(
+	saidNo, "You said no.", saidElse, "You said something else instead.", saidOther, "You spoke to someone else instead.",
+	theySpoke, "You said something before that was done.", noLeave, "Agents may not use this computer.", noAnswer, "You did not answer.",
+	asleep, "This computer was asleep or offline.", cutOff, "It was interrupted.", halted, "You stopped it.",
+)
+
+// ForThem is why something was not done, as Person.NotDone has it, in words for the
+// person.
+func ForThem(why string) string { return forThem.Replace(why) }
+
 // What this computer writes in the chat, where it stands as said by its person. So
 // nothing that a window says is ever in it: an agent sees that when it looks.
 const (
@@ -67,10 +78,11 @@ type job struct {
 	retract context.CancelCauseFunc // takes back what the person is asked for it, while they are
 
 	// And these are its own, as it works.
-	say  func(*words) // says something, and follows what comes of it
-	w    *act.Worker
-	list screen.List // what its agent's numbers are of
-	done []string    // what was done that the agent was not told of
+	say   func(*words) // says something, and follows what comes of it
+	w     *act.Worker
+	list  screen.List // what its agent's numbers are of
+	since time.Time   // since when the step goes on, but for what the person took
+	done  []string    // what was done that the agent was not told of
 	// failed is why nothing more is done until the agent was told, by a look: what
 	// it wrote after that counted on it.
 	failed string
@@ -210,7 +222,11 @@ func (j *job) step(ctx context.Context, do string, late bool) {
 	line := make(chan string, 1)
 	line <- do
 	close(line)
-	r := j.worker(ctx).Run(ctx, j.list, line, nil)
+	on := j.worker(ctx)
+	j.since = time.Now()
+	j.s.who.Does(Step{Agent: j.agent, App: on.App().Name, What: act.Soon(j.list, do)})
+	r := on.Run(ctx, j.list, line, nil)
+	j.s.who.Does(Step{})
 	j.list, j.done = r.List, append(j.done, r.Done...)
 	switch r.Next {
 	case act.Heard:
@@ -359,6 +375,7 @@ type onlooker struct{ Person }
 
 func (o onlooker) MayUse(_ context.Context, app act.App) (bool, error) { return o.Uses(app), nil }
 func (onlooker) Still(context.Context) error                           { return act.Held(noLeave) }
+func (onlooker) Did(string)                                            {}
 
 // asker is the person, as a job asks them: for as long as its agent waits, and
 // until something takes the question back.
@@ -372,10 +389,18 @@ func (a asker) Ask(ctx context.Context, q act.Question, changed <-chan act.Quest
 		out, err = a.Person.Ask(ctx, q, changed)
 		return err
 	})
+	a.j.since = time.Now()
 	if err != nil {
 		return act.Answer{}, err
 	}
 	return out, nil
+}
+
+// Did is of the step that goes on. One may do several things, one after the other.
+func (a asker) Did(what string) {
+	now := time.Now()
+	a.Person.Did(Step{Agent: a.j.agent, App: a.j.w.App().Name, What: what, Took: now.Sub(a.j.since)})
+	a.j.since = now
 }
 
 // Still is where all that came before a step is seen at the last moment. While
@@ -404,9 +429,10 @@ func (a asker) Still(ctx context.Context) error {
 
 func (a asker) MayUse(ctx context.Context, app act.App) (may bool, err error) {
 	err = a.j.asking(ctx, func(ctx context.Context) error {
-		may, err = a.Person.MayUse(ctx, app)
+		may, err = a.Person.MayUse(ctx, a.j.agent, app)
 		return err
 	})
+	a.j.since = time.Now()
 	return may && err == nil, err
 }
 

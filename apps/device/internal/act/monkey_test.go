@@ -67,6 +67,7 @@ type whim struct {
 }
 
 func (p *whim) MayUse(context.Context, act.App) (bool, error) { return true, nil }
+func (p *whim) Uses(act.App) bool                             { return true }
 func (p *whim) Did(what string)                               { p.log = append(p.log, "did: "+what) }
 
 // Still is that now and then something comes between their yes and the press.
