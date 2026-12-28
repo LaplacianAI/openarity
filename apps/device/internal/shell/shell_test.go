@@ -712,12 +712,12 @@ func TestAnAnswerThatCameTooSoon(t *testing.T) {
 		first := a.asked("Send “Friday”?")
 		a.does(Does{Do: DoSay, Text: c.says, Ask: first.ID, MS: 399})
 		if !c.again {
+			if c.says != "stop" {
+				s.until(t, name+" is said to them", func() bool { return len(s.said) == 1 })
+			}
 			time.Sleep(50 * time.Millisecond)
-			s.mu.Lock()
-			said := len(s.said)
-			s.mu.Unlock()
-			if now := a.asked("Send “Friday”?"); now.ID != first.ID || said != 1 && c.says != "stop" {
-				t.Errorf("%s: %d things are said to them, and they are asked %+v", name, said, now)
+			if now := a.asked("Send “Friday”?"); now.ID != first.ID {
+				t.Errorf("%s: they are asked %+v", name, now)
 			}
 			continue
 		}
