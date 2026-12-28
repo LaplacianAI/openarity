@@ -87,8 +87,17 @@ func TestWhatTheyGot(t *testing.T) {
 	if left := c.Gets(Hears, turbo, false); len(left.Got[Hears]) != 0 || len(c.Got[Hears]) != 1 {
 		t.Errorf("without it there are %+v, and before %+v", left.Got, c.Got)
 	}
+	if all := c.Files(); len(all) != 2 || !slices.Contains(all, kev) || !slices.Contains(all, turbo) {
+		t.Errorf("all that they got is %+v", all)
+	}
 	s := New(Own{}, func(string) (keys.Secret, error) { return "", nil })
+	changed := s.Changed()
 	_ = s.Choose(c)
+	select {
+	case <-changed:
+	default:
+		t.Error("nobody hears that they chose something")
+	}
 	s.Chosen().Got[Hears] = nil
 	c.Got[Decides] = nil
 	if now := s.Chosen(); len(now.Got[Hears]) != 1 || len(now.Got[Decides]) != 1 {

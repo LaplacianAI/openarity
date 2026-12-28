@@ -43,6 +43,17 @@ type shelf struct {
 	log  []string
 	hold map[string]chan error // what holds up the looking for, or the coming of one
 	runs int
+	told map[string]func(int64, error)
+}
+
+// tells is that so much of one is there.
+func (s *shelf) tells(id string, at int64, waits error) {
+	s.mu.Lock()
+	told := s.told[id]
+	s.mu.Unlock()
+	if told != nil {
+		told(at, waits)
+	}
 }
 
 func (s *shelf) says(what string, of ...any) {
@@ -65,6 +76,7 @@ func (s *shelf) waits(ctx context.Context, what string) error {
 	case err := <-hold:
 		return err
 	case <-ctx.Done():
+		time.Sleep(20 * time.Millisecond) // what it is at takes a moment to be over
 		s.says("gave up %s", what)
 		return ctx.Err()
 	}
@@ -84,35 +96,41 @@ func (s *shelf) Look(ctx context.Context, job providers.Job, text string) (local
 
 func (s *shelf) Get(ctx context.Context, f hub.File, told func(int64, error)) error {
 	s.says("get %s", f.ID())
+	s.mu.Lock()
+	if s.told == nil {
+		s.told = map[string]func(int64, error){}
+	}
+	s.told[f.ID()] = told
+	s.mu.Unlock()
 	told(f.Size/2, nil)
 	return s.waits(ctx, f.ID())
 }
 
-func (s *shelf) Drop(f hub.File) error { s.says("drop %s", f.ID()); return nil }
-
-func (s *shelf) Tidy(got []hub.File) {
-	var names []string
+func (s *shelf) Tidy(got []hub.File) error {
+	names := []string{}
 	for _, f := range got {
 		names = append(names, f.ID())
 	}
 	s.says("keep %q", names)
+	return nil
 }
 
 func (s *shelf) Runs(ctx context.Context, _ providers.Job, f hub.File) (own providers.Own, over <-chan error) {
 	ended := make(chan error, 1)
 	if s.did("broken "+f.ID()) > 0 {
-		ended <- nil
+		close(ended)
 		return providers.Own{Ear: &late{}}, ended
 	}
 	s.mu.Lock()
 	s.runs++
 	s.mu.Unlock()
 	go func() {
+		defer close(ended)
 		<-ctx.Done()
+		time.Sleep(20 * time.Millisecond) // it tidies up
 		s.mu.Lock()
 		s.runs--
 		s.mu.Unlock()
-		ended <- nil
 	}()
 	return providers.Own{Ear: s.ear, Model: small{yes: .9}}, ended
 }
@@ -137,7 +155,7 @@ func (s *shelf) did(what string) (n int) {
 func getsModels(m *mic, l *shelf, folder string) func(o *Options) {
 	return func(o *Options) {
 		mayChoose(m, folder)(o)
-		o.Shelf, o.Others = l, []Other{{providers.Hears, "Whisper large v3 turbo", turbo}, {providers.Decides, "Kev 4B", kev}}
+		o.Shelf, o.Others = l, []Other{{providers.Hears, "Whisper large v3 turbo", turbo, "mit"}, {providers.Decides, "Kev 4B", kev, "apache-2.0"}}
 	}
 }
 
@@ -159,14 +177,14 @@ func TestTheyLookForAModel(t *testing.T) {
 		"tamil":       {File: tamil, Files: []hub.File{tamil, {Repo: tamil.Repo, Name: "ggml-q5.bin", Size: 5e8}}, Licence: "cc-by-nc-4.0", Speech: []string{"ta"}},
 		"kev":         {File: kev, Files: []hub.File{kev}, Licence: "apache-2.0"},
 		"torch":       {Why: "It has PyTorch files."},
-		"tamil words": {Names: []string{"a/b", "c/d"}},
+		"tamil words": {Names: []string{"a/b", "c/d"}, With: "tamil"},
 		"slow":        {File: turbo},
 		"late":        {File: turbo},
 	}}
 	s := newTeam(t, func(*run) {})
 	a := starts(t, s, getsModels(&mic{}, l, ""))
 	now := a.until("they may", func(now Shows) bool { return now.Models != nil && now.Models.Hears != nil && now.Models.Shelf })
-	if w := now.Models.Hears.Who[1]; !reflect.DeepEqual(w, Who{ID: "here", Of: turbo.ID(), Name: "Whisper large v3 turbo", Says: "874 MB", Page: "https://huggingface.co/ggerganov/whisper.cpp", Here: true, Gets: true}) {
+	if w := now.Models.Hears.Who[1]; !reflect.DeepEqual(w, Who{ID: "here", Of: turbo.ID(), Name: "Whisper large v3 turbo", Says: "874 MB", Page: "https://huggingface.co/ggerganov/whisper.cpp", Licence: "mit", Here: true, Gets: true}) {
 		t.Errorf("they are told of %+v", w)
 	}
 	for _, c := range []struct {
@@ -176,8 +194,8 @@ func TestTheyLookForAModel(t *testing.T) {
 		{"hears", "tamil", Look{Went: WentWell, Of: tamil.ID(), Does: "hearing, in Tamil", Size: "1.5 GB", Licence: "cc-by-nc-4.0", Home: true, Page: "https://huggingface.co/somebody/whisper-tamil"}},
 		{"decides", "kev", Look{Went: WentWell, Of: kev.ID(), Does: "small decisions", Size: "3.0 GB", Licence: "apache-2.0", Page: "https://huggingface.co/ggml-org/Kev-4B-GGUF"}},
 		{"hears", "torch", Look{Went: WentNot, Why: "It has PyTorch files."}},
-		{"hears", "tamil words", Look{Went: WentWell}},
-		{"hears", "nothing", Look{Went: WentNot, Why: "There is no such model on Hugging Face, or it is not public."}},
+		{"hears", "tamil words", Look{Went: WentWell, With: "tamil"}},
+		{"hears", "nothing", Look{Went: WentNot, Unknown: true, Why: "There is no such model on Hugging Face, or it is not public."}},
 	} {
 		a.does(Does{Do: DoLook, For: c.job, Text: c.text})
 		is := *a.until("it was looked for", func(now Shows) bool {
@@ -248,6 +266,10 @@ func TestTheyGetAModel(t *testing.T) {
 	if now := a.until("they speak Tamil", func(now Shows) bool { return now.Models.Speaks[0] == "ta-IN" }); now.Models.Hears.Model != "" || now.Models.Try != nil && now.Models.Try.Went != "" {
 		t.Errorf("it hears them before it is there: %+v, %+v", now.Models.Hears, now.Models.Try)
 	}
+	a.until("it waits for the network", func(now Shows) bool {
+		l.tells(turbo.ID(), turbo.Size/2, errors.New("no such host"))
+		return theirs(now, turbo).Says == "437 of 874 MB. It goes on once there is internet"
+	})
 	l.hold[turbo.ID()] <- nil
 	a.until("it is there", func(now Shows) bool { return !theirs(now, turbo).Comes })
 	a.does(pick)
@@ -282,7 +304,7 @@ func TestTheyGetAModel(t *testing.T) {
 	if now := b.until("it is gone", func(now Shows) bool { return theirs(now, turbo).Gets }); now.Models.Hears.By != "here" || now.Models.Hears.Model != "" {
 		t.Errorf("without it %+v hears them", now.Models.Hears)
 	}
-	for began := time.Now(); l2.did("drop "+turbo.ID()) != 1; time.Sleep(time.Millisecond) {
+	for began := time.Now(); l2.did(fmt.Sprintf("keep %q", []string{kev.ID()})) != 1; time.Sleep(time.Millisecond) {
 		if time.Since(began) > 5*time.Second {
 			t.Fatal("it takes its room still")
 		}
@@ -290,6 +312,88 @@ func TestTheyGetAModel(t *testing.T) {
 	kept, err := os.ReadFile(filepath.Join(folder, "choices.json"))
 	if err != nil || strings.Contains(string(kept), "large-v3") || !strings.Contains(string(kept), kev.Name) {
 		t.Errorf("it keeps %s, %v", kept, err)
+	}
+}
+
+// One that is still on its way is taken away too, once nothing more of it is written.
+//
+//nolint:paralleltest // the key store is the process's
+func TestOneOnItsWayIsTakenAway(t *testing.T) {
+	l := &shelf{hold: map[string]chan error{turbo.ID(): make(chan error)}}
+	a := starts(t, newTeam(t, func(*run) {}), getsModels(&mic{}, l, ""))
+	a.until("they may", func(now Shows) bool { return now.Models != nil && now.Models.Hears != nil })
+	a.does(Does{Do: DoGet, For: "hears", Text: turbo.ID()})
+	a.until("it comes", func(now Shows) bool { return theirs(now, turbo).Comes })
+	a.does(Does{Do: DoDrop, For: "hears", Text: turbo.ID()})
+	a.until("they may get it again", func(now Shows) bool { return theirs(now, turbo).Gets })
+	a.does(Does{Do: DoSpeak, Text: "ta-IN"}) // which is done after that
+	a.until("it is gone", func(now Shows) bool { return now.Models.Speaks[0] == "ta-IN" })
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if want := []string{"keep []", "get " + turbo.ID(), "gave up " + turbo.ID(), "keep []"}; !slices.Equal(l.log, want) {
+		t.Errorf("it did %q, want %q", l.log, want)
+	}
+}
+
+// Where nobody can read what they chose before, what they got is on no list. It is not taken
+// away for that.
+//
+//nolint:paralleltest // the key store is the process's
+func TestWhatTheyGotIsNotTakenAwayForNothing(t *testing.T) {
+	l, folder := &shelf{}, t.TempDir()
+	if err := os.WriteFile(filepath.Join(folder, "choices.json"), []byte(`{"apps":`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a := starts(t, newTeam(t, func(*run) {}), getsModels(&mic{}, l, folder))
+	a.until("they may", func(now Shows) bool { return now.Models != nil && now.Models.Hears != nil })
+	a.does(Does{Do: DoSpeak, Text: "ta-IN"})
+	a.until("that is over", func(now Shows) bool { return now.Models.Speaks[0] == "ta-IN" })
+	if l.did("keep []") != 0 {
+		t.Error("all that they got is taken away")
+	}
+}
+
+// Why the one that they chose does not run stands with that one, and not with the one that comes
+// with this app.
+func TestOneOfTheirsThatDoesNotRun(t *testing.T) {
+	t.Parallel()
+	o := Options{System: &dana{}, Hands: desk(), Show: func(Shows) {}}
+	getsModels(&mic{}, &shelf{}, "")(&o)
+	s := New(o)
+	c := providers.Chosen{}.Gets(providers.Hears, turbo, true)
+	s.change(func() { s.picks.mine[turbo.ID()] = coming{at: turbo.Size, of: turbo.Size} })
+	s.takes(c.With(providers.Hears, providers.Choice{By: providers.Here, Model: turbo.ID()}))
+	s.tells(1, coming{why: "it does not start"})
+	if w, own := theirs(s.now, turbo), s.now.Models.Hears.Who[0]; !w.Failed || w.Says != "It does not start." || own.Says != "264 MB" {
+		t.Errorf("theirs is %+v, and the usual one %+v", w, own)
+	}
+	s.takes(c)
+	if w, own := theirs(s.now, turbo), s.now.Models.Hears.Who[0]; w.Failed || own.Says != "It did not come: it does not start" {
+		t.Errorf("with the usual one chosen theirs is %+v, and that one %+v", w, own)
+	}
+}
+
+// An engine that is tried ends with this app, and has tidied up by then.
+//
+//nolint:paralleltest // the key store is the process's
+func TestAnAppIsNotGoneBeforeATry(t *testing.T) {
+	l := &shelf{ear: &late{Ear: &mic{}}}
+	t.Cleanup(func() { // after the app's own, which waits for its end
+		if n := l.running(); n != 0 {
+			t.Errorf("the app is gone, and %d engines are not", n)
+		}
+	})
+	a := starts(t, newTeam(t, func(*run) {}), getsModels(&mic{}, l, ""))
+	a.until("they may", func(now Shows) bool { return now.Models != nil && now.Models.Hears != nil })
+	a.does(Does{Do: DoGet, For: "hears", Text: turbo.ID()})
+	a.until("it is there", func(now Shows) bool {
+		return theirs(now, turbo).Of != "" && !theirs(now, turbo).Gets && !theirs(now, turbo).Comes
+	})
+	a.does(Does{Do: DoTry, For: "hears", By: "here", Text: turbo.ID(), Yes: true})
+	for began := time.Now(); l.running() != 1; time.Sleep(time.Millisecond) {
+		if time.Since(began) > 5*time.Second {
+			t.Fatal("no engine runs for the try")
+		}
 	}
 }
 

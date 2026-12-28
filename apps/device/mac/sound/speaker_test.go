@@ -8,6 +8,7 @@ import (
 	"errors"
 	"math"
 	"os"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -42,24 +43,33 @@ func TestWhatIsPlayedIsHeard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	loud := make(chan time.Time, 1<<12) // when some sound came
+	type piece struct { // of 20 ms that has some sound
+		at time.Time // when it came, which may be late where the Mac is busy
+		n  int       // and its place in all that the microphone heard, which is right then too
+	}
+	loud := make(chan piece, 1<<12)
+	var some atomic.Bool // some came
 	go func() {
-		for piece := range hears {
-			for i := 0; i+1 < len(piece); i += 2 {
-				if v := int16(binary.LittleEndian.Uint16(piece[i:])); v > 2000 || v < -2000 { //nolint:gosec // it is one, by its bits
-					loud <- time.Now()
+		n := 0
+		for heard := range hears {
+			n++
+			for i := 0; i+1 < len(heard); i += 2 {
+				if v := int16(binary.LittleEndian.Uint16(heard[i:])); v > 2000 || v < -2000 { //nolint:gosec // it is one, by its bits
+					loud <- piece{time.Now(), n}
+					some.Store(true)
 					break
 				}
 			}
 		}
 	}()
-	when := func() (all []time.Time) {
+	when := func() (all []piece) {
 		time.Sleep(700 * time.Millisecond) // what is on its way
 		for {
 			select {
-			case at := <-loud:
-				all = append(all, at)
+			case is := <-loud:
+				all = append(all, is)
 			default:
+				some.Store(false)
 				return all
 			}
 		}
@@ -76,44 +86,51 @@ func TestWhatIsPlayedIsHeard(t *testing.T) {
 	if n == 0 {
 		t.Fatal("nothing of it is heard")
 	}
-	first, last := all[0], all[n-1]
+	first, last := all[0].at, all[n-1].at
 	t.Logf("played in %s; heard from %s to %s after it began, in %d pieces of 20 ms", took, first.Sub(began), last.Sub(began), n)
 	if took < 1400*time.Millisecond || took > 2500*time.Millisecond || n < 65 || first.Sub(began) > 500*time.Millisecond {
 		t.Error("that is not all of it, or late")
 	}
 	by := &Speaker{} // which is held in the middle, at its end, and before it begins
-	for name, c := range map[string]struct{ lasts, from, goes time.Duration }{
-		"in the middle": {2 * time.Second, 700 * time.Millisecond, time.Second},
-		"at its end":    {500 * time.Millisecond, 250 * time.Millisecond, time.Second},
-		"before it":     {500 * time.Millisecond, 0, 500 * time.Millisecond},
+	for name, c := range map[string]struct{ lasts, from time.Duration }{
+		"in the middle": {2 * time.Second, 700 * time.Millisecond},
+		"at its end":    {time.Second, 500 * time.Millisecond},
+		"before it":     {500 * time.Millisecond, 0},
 	} {
-		var held time.Time
-		if c.from == 0 {
-			by.Holds(true)
-		}
+		const holds = time.Second
+		var goes time.Time
+		over := make(chan struct{})
+		by.Holds(c.from == 0)
 		began := time.Now()
-		time.AfterFunc(c.from, func() { held = time.Now(); by.Holds(true) })
-		time.AfterFunc(c.from+c.goes, func() { by.Holds(false) })
+		go func() {
+			defer close(over)
+			for c.from > 0 && !some.Load() { // it is heard a while after it began
+				time.Sleep(time.Millisecond)
+			}
+			time.Sleep(c.from)
+			by.Holds(true)
+			time.Sleep(holds)
+			goes = time.Now()
+			by.Holds(false)
+		}()
 		if err := by.Play(t.Context(), tone(c.lasts)); err != nil {
 			t.Fatal(err)
 		}
 		took := time.Since(began)
-		all := when()
-		n, before := len(all), 0
-		var gap time.Duration
-		for i, at := range all {
-			if at.Before(held.Add(150 * time.Millisecond)) {
-				before++
-			}
-			if i > 0 {
-				gap = max(gap, at.Sub(all[i-1]))
-			}
+		<-over
+		all, gap := when(), 0
+		for i := range all[1:] {
+			gap = max(gap, all[i+1].n-all[i].n)
 		}
-		t.Logf("held %s: played in %s, %d pieces of 20 ms, %d of them before it was silent, and the gap was %s", name, took, n, before, gap)
-		if want := int(c.lasts / (20 * time.Millisecond)); n < want-10 || n > want+10 || took < c.lasts+c.goes-100*time.Millisecond {
+		quiet := time.Duration(gap) * 20 * time.Millisecond
+		if c.from == 0 {
+			quiet = holds + min(0, all[0].at.Sub(goes))
+		}
+		t.Logf("held %s: played in %s, %d pieces of 20 ms, and it was silent for %s", name, took, len(all), quiet)
+		if want := int(c.lasts / (20 * time.Millisecond)); len(all) < want-10 || len(all) > want+10 || took < c.lasts+holds-100*time.Millisecond {
 			t.Errorf("held %s: that is not all of it, or it does not wait", name)
 		}
-		if c.from > 0 && gap < c.goes-200*time.Millisecond || c.from == 0 && before > 0 {
+		if quiet < holds-200*time.Millisecond {
 			t.Errorf("held %s: it is not silent", name)
 		}
 	}
@@ -124,7 +141,7 @@ func TestWhatIsPlayedIsHeard(t *testing.T) {
 	}
 	stopped := time.Now()
 	all = when()
-	last = all[len(all)-1]
+	last = all[len(all)-1].at
 	t.Logf("it was heard for %s after it was to be silent", last.Sub(stopped))
 	if last.Sub(stopped) > 150*time.Millisecond {
 		t.Error("it is not silent at once")

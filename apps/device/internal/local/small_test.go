@@ -34,7 +34,11 @@ func TestASmallModelRunsOnceItIsHere(t *testing.T) {
 	defer end()
 	over := make(chan error, 1)
 	go func() {
-		over <- s.Run(ctx, of, func(int64, error) { t.Error("told of what is there already") })
+		over <- s.Run(ctx, of, func(at int64, waits error) {
+			if at != of.Size || waits != nil {
+				t.Errorf("of what is there already %d bytes are said to be (%v)", at, waits)
+			}
+		})
 	}()
 	for began := time.Now(); !s.There(); time.Sleep(5 * time.Millisecond) {
 		if time.Since(began) > 20*time.Second {

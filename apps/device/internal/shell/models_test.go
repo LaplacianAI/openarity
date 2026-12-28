@@ -11,6 +11,9 @@ import (
 	"time"
 
 	"github.com/zalando/go-keyring"
+
+	"github.com/LaplacianAI/openarity/apps/device/internal/keys"
+	"github.com/LaplacianAI/openarity/apps/device/internal/providers"
 )
 
 // A small model comes while they do other things. It begins once this computer is linked,
@@ -97,6 +100,63 @@ func TestASmallModelIsTriedAgain(t *testing.T) {
 		}
 		quit()
 	})
+}
+
+// Where the one that they chose does not run, another one they choose does at once, and nobody
+// is told any more why the first did not.
+func TestAnotherOneRunsAtOnce(t *testing.T) {
+	t.Parallel()
+	bad := providers.Choice{By: providers.Here, Model: "bad"}
+	for name, c := range map[string]struct {
+		now  providers.Choice
+		want []string // which ran
+	}{
+		"the usual one":     {providers.Choice{By: providers.Here}, []string{"bad", "bad", ""}},
+		"another of theirs": {providers.Choice{By: providers.Here, Model: "good"}, []string{"bad", "bad", "good"}},
+		"the rules alone":   {providers.Choice{By: providers.Rules}, []string{"bad", "bad"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				who := providers.New(providers.Own{}, keys.Of)
+				_ = who.Choose(providers.Chosen{Decides: bad})
+				var ran []string
+				s := New(Options{Who: who, System: &dana{}, Hands: desk(), Show: func(Shows) {}, Models: []Model{{Job: providers.Decides, Run: func(ctx context.Context, told func(at, of int64, waits error)) error {
+					return who.While(ctx, providers.Decides, func(ctx context.Context, model string) error {
+						if ran = append(ran, model); model == "bad" {
+							return errors.New("it does not start")
+						}
+						told(1, 1, nil)
+						<-ctx.Done()
+						return nil
+					})
+				}}}})
+				why := func() string {
+					synctest.Wait()
+					s.mu.Lock()
+					defer s.mu.Unlock()
+					if s.now.Coming == nil {
+						return ""
+					}
+					return s.now.Coming.Why
+				}
+				ctx, quit := context.WithCancel(t.Context())
+				over := make(chan struct{})
+				go func() { defer close(over); s.helps(ctx) }()
+				time.Sleep(time.Minute)
+				s.takes(providers.Chosen{Decides: bad, Quiet: true}) // anything else they choose has it tried again
+				if time.Sleep(time.Minute); why() != "it does not start" || len(ran) != 2 {
+					t.Errorf("before that %q ran, and they are told %q", ran, why())
+				}
+				s.takes(providers.Chosen{Decides: c.now})
+				if is := why(); is != "" || !slices.Equal(ran, c.want) {
+					t.Errorf("%q ran, want %q, and they are told %q", ran, c.want, is)
+				}
+				quit()
+				<-over
+			})
+		})
+	}
 }
 
 // An engine keeps files of its own while it runs, and nobody else takes them away.

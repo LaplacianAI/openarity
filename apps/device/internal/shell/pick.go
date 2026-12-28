@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 
@@ -25,6 +26,7 @@ type picks struct {
 	try  *Try
 	ends func() // the try
 
+	tries   sync.WaitGroup      // those by an engine of their own
 	look    *Look               // what they look for on Hugging Face
 	unlooks func()              // which ends that
 	found   map[string]hub.File // what was found there, by its name
@@ -63,6 +65,7 @@ func (s *Shell) chooses(ctx context.Context) {
 	if s.o.Who == nil {
 		return
 	}
+	defer s.picks.tries.Wait()
 	s.recalls(ctx)
 	for {
 		select {
@@ -82,12 +85,10 @@ func (s *Shell) recalls(ctx context.Context) {
 	}
 	s.takes(c)
 	if s.o.Shelf != nil {
-		var got []hub.File
-		for _, job := range providers.Jobs {
-			got = append(got, c.Got[job]...)
+		if !s.choices.lost { // or they are on no list, and it would take them all away
+			_ = s.o.Shelf.Tidy(c.Files())
 		}
-		s.o.Shelf.Tidy(got)
-		for _, f := range got {
+		for _, f := range c.Files() {
 			s.comesToo(ctx, f)
 		}
 	}
@@ -339,6 +340,7 @@ func (s *Shell) keyed(c providers.Chosen, by string, key keys.Secret) {
 
 // offers puts on show who does the smaller jobs, and who else could. The lock is held.
 func (s *Shell) offers() {
+	s.now.Coming = s.together(s.coming)
 	if s.o.Who == nil {
 		return
 	}
@@ -361,7 +363,11 @@ func (s *Shell) work(job providers.Job, c providers.Chosen) Work {
 	w := Work{By: by.By, Model: by.Model, MS: s.o.Who.Took(job).Milliseconds(), Why: s.picks.whys[job]}
 	if i := s.comes(job); i >= 0 {
 		w.By = cmp.Or(w.By, providers.Here)
-		w.Who = append(w.Who, Who{ID: providers.Here, Name: s.o.Models[i].Name, Says: s.coming[i].says(s.o.Models[i].Size), Here: true})
+		is := s.coming[i]
+		if by.By == providers.Here && by.Model != "" { // that is how theirs comes
+			is = coming{}
+		}
+		w.Who = append(w.Who, Who{ID: providers.Here, Name: s.o.Models[i].Name, Says: is.says(s.o.Models[i].Size), Here: true})
 	}
 	w.Who = append(w.Who, s.mine(job, c)...)
 	if in := s.voices(c.Speaks); job == providers.Says && in != "" {
@@ -436,6 +442,8 @@ func (c coming) says(size int64) string {
 	switch {
 	case c.why != "":
 		return "It did not come: " + c.why
+	case c.of > 0 && c.at < c.of && c.waits:
+		return fmt.Sprintf("%d of %d MB. It goes on once there is internet", mb(c.at), mb(c.of))
 	case c.of > 0 && c.at < c.of:
 		return fmt.Sprintf("%d of %d MB", mb(c.at), mb(c.of))
 	}

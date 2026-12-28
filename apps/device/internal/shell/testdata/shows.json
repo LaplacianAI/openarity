@@ -44,7 +44,8 @@
           "gets": true,
           "comes": true,
           "failed": true,
-          "page": "https://huggingface.co/ggerganov/whisper.cpp"
+          "page": "https://huggingface.co/ggerganov/whisper.cpp",
+          "licence": "mit"
         },
         {
           "id": "sarvam",
@@ -93,6 +94,7 @@
           "comes": true,
           "failed": true,
           "page": "https://huggingface.co/a",
+          "licence": "mit",
           "models": [
             "small"
           ],
@@ -136,6 +138,7 @@
           "comes": true,
           "failed": true,
           "page": "https://huggingface.co/a",
+          "licence": "mit",
           "models": [
             "eleven_v4"
           ],
@@ -189,9 +192,11 @@
       "text": "a/b",
       "went": "well",
       "why": "It has PyTorch files.",
+      "unknown": true,
       "names": [
         "a/b"
       ],
+      "with": "whisper",
       "of": "a/b/ggml-model.bin",
       "does": "hearing, in Tamil",
       "size": "1.5 GB",

@@ -104,6 +104,8 @@ type Who struct {
 	Comes  bool   `json:"comes,omitempty"`
 	Failed bool   `json:"failed,omitempty"`
 	Page   string `json:"page,omitempty"`
+	// Licence is that of one which they may get, as Hugging Face calls it.
+	Licence string `json:"licence,omitempty"`
 	// Models are those of its own that do this job, the usual one first, and Others what else
 	// it has: nobody says what these do. They may also name one that is in neither.
 	Models []string `json:"models,omitempty"`
@@ -125,14 +127,17 @@ type Who struct {
 // Look is what they look for on Hugging Face, by its Text and to do the job For, and what came
 // of it. Of is the model that they may get then, as Who has it: what it Does, its Size, its
 // Licence, whether that is for use at Home alone, and the Page where they can read about it.
-// Files are all of its files that run here. Where they named no model, Names are some that run.
-// Why is why there is none.
+// Files are all of its files that run here. Where they named no model, Names are some that may
+// run, and With the words that these were found by, if not by all. Why is why there is none, and
+// Unknown that nobody knows whether it runs: it was not found, or nobody could be asked.
 type Look struct {
 	For     string   `json:"for"`
 	Text    string   `json:"text"`
 	Went    Went     `json:"went"` // on, well or not
 	Why     string   `json:"why,omitempty"`
+	Unknown bool     `json:"unknown,omitempty"`
 	Names   []string `json:"names,omitempty"`
+	With    string   `json:"with,omitempty"`
 	Of      string   `json:"of,omitempty"`
 	Does    string   `json:"does,omitempty"`
 	Size    string   `json:"size,omitempty"`

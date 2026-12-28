@@ -251,8 +251,9 @@ compiler, and `depguard` refuses the import.
   calls it too: it is linked weakly, and without it they are a little less loud.
 - **Only what they asked aloud is answered aloud,** and for five minutes. The session says which
   runs have something they said, and whether they typed it (`session.Person.Reaches`). A run that
-  begins while one of these goes on is taken for a part of it, as agents hand work on. What a
-  schedule begins stays on the screen, and so do steps, questions and what this app says itself
+  begins while one of these goes on is taken for a part of it, as agents hand work on. That holds
+  for one of a schedule too, as the chat does not say what began a run. At any other time that
+  stays on the screen, and so do steps, questions and what this app says itself
   (`TestOnlyAnAnswerIsReadOut`). Whoever types, had enough or leaves their computer hears nothing
   more of any run (`Shell.quiet`).
 - **The small model helps, and no rule gives way to it.** It never picks who answers.

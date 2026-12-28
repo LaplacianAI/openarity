@@ -99,9 +99,14 @@ func TestWhatIsWrongThere(t *testing.T) {
 		t.Errorf("what has no version is %+v", r)
 	}
 	sums, at := strings.Repeat("a", 64), strings.Repeat("b", 40)
-	s.models["somebody/sly"] = json.RawMessage(`{"sha":"` + at + `","gated":false,"siblings":[{"rfilename":"../../ggml-x.bin","size":5,"lfs":{"sha256":"` + sums + `"}},{"rfilename":"ggml-y.bin","size":5,"lfs":{"sha256":"../x"}},{"rfilename":"ggml-z.bin","size":0,"lfs":{"sha256":"` + sums + `"}},{"rfilename":"ggml-0.bin","size":5}]}`)
+	s.models["somebody/sly"] = json.RawMessage(`{"sha":"` + at + `","gated":false,"siblings":[{"rfilename":"../../ggml-x.bin","size":5,"lfs":{"sha256":"` + sums + `"}},{"rfilename":"ggml-y.bin","size":5,"lfs":{"sha256":"../x"}},{"rfilename":"ggml-z.bin","size":0,"lfs":{"sha256":"` + sums + `"}},{"rfilename":"ggml-0.bin","size":5},` +
+		`{"rfilename":"ggml-\u202enib.bin","size":5,"lfs":{"sha256":"` + sums + `"}},{"rfilename":"ggml-{socket}.bin","size":5,"lfs":{"sha256":"` + sums + `"}},{"rfilename":"in\\ggml-1.bin","size":5,"lfs":{"sha256":"` + sums + `"}}]}`)
 	if r, err := w.Look(t.Context(), "somebody/sly"); err != nil || len(r.Files) != 0 {
 		t.Errorf("files that cannot be are taken: %+v, %v", r.Files, err)
+	}
+	s.models["somebody/two"] = json.RawMessage(`{"sha":"` + at + `","cardData":{"license":["mit","cc-by-nc-4.0"]},"siblings":[{"rfilename":"in/ggml-தமிழ் (1).bin","size":5,"lfs":{"sha256":"` + sums + `"}}]}`)
+	if r, err := w.Look(t.Context(), "somebody/two"); err != nil || r.Licence != "mit, cc-by-nc-4.0" || len(r.Files) != 1 {
+		t.Errorf("one with two licences is %+v, %v", r, err)
 	}
 	for status, want := range map[int]string{http.StatusNotFound: ErrNone.Error(), http.StatusTooManyRequests: "Try again in a while", http.StatusBadGateway: "Try again in a while"} {
 		s.status = status

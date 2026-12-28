@@ -107,8 +107,9 @@ type Shell struct {
 	coming []coming // how each of o.Models comes
 	picks  picks
 
-	reads *speech.Speaking    // answers out, where that can be
-	outs  map[string]*readOut // the runs that go on, as far as they are read out
+	reads  *speech.Speaking    // answers out, where that can be
+	outs   map[string]*readOut // the runs that go on, as far as they are read out
+	enough time.Time           // what they said before that is answered on the screen alone
 }
 
 // going is whether a run goes on, and else it is over, whether it does a part of the work
@@ -309,6 +310,7 @@ func (s *Shell) forgets(why string) error {
 		s.now = Shows{Why: s.named(why), Voice: s.now.Voice, Coming: s.now.Coming, Models: s.now.Models, Allowed: s.now.Allowed, May: s.now.May, Apps: s.now.Apps, Talk: []Entry{}}
 		clear(s.runs)
 		clear(s.begun)
+		clear(s.outs)
 	})
 	return nil
 }

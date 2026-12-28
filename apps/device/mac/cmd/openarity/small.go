@@ -3,8 +3,10 @@ package main
 import (
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/hub"
 	"github.com/LaplacianAI/openarity/apps/device/internal/keys"
@@ -17,6 +19,9 @@ import (
 
 // guards is the command by which this program is the guard of an engine.
 const guards = "guard"
+
+// ours are the models that come with this app, by what they do.
+var ours = map[providers.Job]hub.File{providers.Hears: local.WhisperSmall, providers.Decides: local.Qev}
 
 // helped is an app with who does the smaller jobs: those that they choose, and the small
 // models of this Mac. Each of these is there where the engine for it lies beside this
@@ -36,8 +41,8 @@ func helped(o shell.Options, voices providers.Voices, self string) shell.Options
 	who := providers.New(providers.Own{Ear: ear, Model: model, Voice: voices}, keys.Of)
 	o.Who, o.Judge, o.Mind = who, &understand.Judge{Model: who.Model()}, understand.Window{Model: who.Model()}
 	if decides {
-		o.Models = append(o.Models, comes(who, providers.Decides, "qev 0.8B", local.Qev, "Everything works without it, but you are asked a little more often.", deciding.Run))
-		o.Others = append(o.Others, shell.Other{Job: providers.Decides, Name: "Kev 4B", File: local.Kev})
+		o.Models = append(o.Models, comes(who, providers.Decides, "qev 0.8B", "Everything works without it, but you are asked a little more often.", deciding.Run))
+		o.Others = append(o.Others, shell.Other{Job: providers.Decides, Name: "Kev 4B", File: local.Kev, Licence: "apache-2.0"})
 	}
 	if o.Speaker != nil {
 		o.Voice, o.Voices = who.Voice(), "Voices of macOS"
@@ -45,20 +50,22 @@ func helped(o shell.Options, voices providers.Voices, self string) shell.Options
 	if o.Microphone != nil {
 		o.Ear = who.Ear()
 		if hears {
-			o.Models = append(o.Models, comes(who, providers.Hears, "Whisper small", local.WhisperSmall, "It can’t hear you without it, but you can type.", hearing.Run))
-			o.Others = append(o.Others, shell.Other{Job: providers.Hears, Name: "Whisper large v3 turbo", File: local.WhisperTurbo})
+			o.Models = append(o.Models, comes(who, providers.Hears, "Whisper small", "It can’t hear you without it, but you can type.", hearing.Run))
+			o.Others = append(o.Others, shell.Other{Job: providers.Hears, Name: "Whisper large v3 turbo", File: local.WhisperTurbo, Licence: "mit"})
 		}
 	}
 	if len(o.Others) > 0 {
 		by := map[providers.Job]string{providers.Hears: "whisper-server", providers.Decides: "llama-server"}
 		o.Shelf = &local.Shelf{
-			Folder: whisper.Folder, Memory: memory(), Own: []hub.File{local.WhisperSmall, local.Qev},
+			Folder: whisper.Folder, Memory: memory(), Own: slices.Collect(maps.Values(ours)),
 			By: func(job providers.Job) *local.Kept {
-				k, is := kept(by[job], o.Folder, self)
-				if !is || by[job] == "" {
+				if by[job] == "" {
 					return nil
 				}
-				return k
+				if k, is := kept(by[job], o.Folder, self); is {
+					return k
+				}
+				return nil
 			},
 		}
 	}
@@ -74,7 +81,8 @@ func kept(engine, folder, self string) (*local.Kept, bool) {
 
 // comes is the model of this Mac that does a job: this one, or another that they got and chose.
 // How it comes is told on show, and what goes wrong with it in the log too.
-func comes(who *providers.Set, job providers.Job, name string, usual hub.File, without string, run func(context.Context, hub.File, func(at int64, waits error)) error) shell.Model {
+func comes(who *providers.Set, job providers.Job, name, without string, run func(context.Context, hub.File, func(at int64, waits error)) error) shell.Model {
+	usual := ours[job]
 	return shell.Model{Job: job, Name: name, Size: usual.Size, Without: without, Run: func(ctx context.Context, told func(at, of int64, waits error)) error {
 		return who.While(ctx, job, func(ctx context.Context, model string) error {
 			of := usual

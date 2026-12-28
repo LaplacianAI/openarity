@@ -31,18 +31,18 @@ import Testing
 		#expect(now.models == Models(
 			hears: Work(by: "gateway", model: "whisper-1", ms: 640, why: "Your gateway does not answer", who: [
 				Who(id: "here", name: "Whisper small", says: "264 MB", here: true),
-				Who(id: "here", name: "Whisper large v3 turbo", says: "437 of 874 MB", here: true, of: "ggerganov/whisper.cpp/ggml-large-v3-turbo-q8_0.bin", gets: true, comes: true, failed: true, page: "https://huggingface.co/ggerganov/whisper.cpp"),
+				Who(id: "here", name: "Whisper large v3 turbo", says: "437 of 874 MB", here: true, of: "ggerganov/whisper.cpp/ggml-large-v3-turbo-q8_0.bin", gets: true, comes: true, failed: true, page: "https://huggingface.co/ggerganov/whisper.cpp", licence: "mit"),
 				Who(id: "sarvam", name: "Sarvam AI", says: "22 Indian languages", models: ["saaras:v4"], others: ["bulbul:v4"], voices: [AVoice(id: "a", name: "b", of: "c")], voiced: true, key: true, last: "3f2a"),
 				Who(id: "gateway", name: "Your gateway", says: "LiteLLM", wants: "Address", where: "https://gateway.example.com", at: true),
 			]),
-			decides: Work(by: "rules", model: "small", ms: 210, why: "it is locked", who: [Who(id: "rules", name: "Rules only", says: "No model", here: true, of: "a/b.bin", gets: true, comes: true, failed: true, page: "https://huggingface.co/a", models: ["small"], others: ["large"], voices: [AVoice(id: "a", name: "b", of: "c")], voiced: true, key: true, last: "9c1e", wants: "Account ID", where: "a1", at: true)]),
+			decides: Work(by: "rules", model: "small", ms: 210, why: "it is locked", who: [Who(id: "rules", name: "Rules only", says: "No model", here: true, of: "a/b.bin", gets: true, comes: true, failed: true, page: "https://huggingface.co/a", licence: "mit", models: ["small"], others: ["large"], voices: [AVoice(id: "a", name: "b", of: "c")], voiced: true, key: true, last: "9c1e", wants: "Account ID", where: "a1", at: true)]),
 			says: Work(by: "elevenlabs", model: "eleven_v4 x7", ms: 420, why: "there is no credit left", who: [
 				Who(id: "here", name: "Voices of macOS", says: "Rishi for English", here: true),
-				Who(id: "elevenlabs", name: "ElevenLabs", says: "Multilingual v2", of: "a/b.bin", gets: true, comes: true, failed: true, page: "https://huggingface.co/a", models: ["eleven_v4"], others: ["scribe_v2"], voices: [AVoice(id: "x7", name: "Sam’s own", of: "eleven_v4")], voiced: true, key: true, last: "77ab", wants: "Account", where: "a1", at: true),
+				Who(id: "elevenlabs", name: "ElevenLabs", says: "Multilingual v2", of: "a/b.bin", gets: true, comes: true, failed: true, page: "https://huggingface.co/a", licence: "mit", models: ["eleven_v4"], others: ["scribe_v2"], voices: [AVoice(id: "x7", name: "Sam’s own", of: "eleven_v4")], voiced: true, key: true, last: "77ab", wants: "Account", where: "a1", at: true),
 			]), reads: true,
 			speaks: ["en-IN", "ta-IN"], languages: [Language(code: "en-IN", name: "English (India)"), Language(code: "ta-IN", name: "Tamil")], names: true,
 			try: Try(for: .hears, by: "sarvam", model: "saaras:v4", went: .late, title: "Open Slack", text: "Heard in 1.4 s.", do: "mic"), shelf: true,
-			look: Search(for: .hears, text: "a/b", went: .well, why: "It has PyTorch files.", names: ["a/b"], of: "a/b/ggml-model.bin", does: "hearing, in Tamil", size: "1.5 GB", licence: "cc-by-nc-4.0", home: true, page: "https://huggingface.co/a/b", files: [.init(id: "a/b/ggml-model.bin", name: "ggml-model.bin", size: "1.5 GB")])
+			look: Search(for: .hears, text: "a/b", went: .well, why: "It has PyTorch files.", unknown: true, names: ["a/b"], with: "whisper", of: "a/b/ggml-model.bin", does: "hearing, in Tamil", size: "1.5 GB", licence: "cc-by-nc-4.0", home: true, page: "https://huggingface.co/a/b", files: [.init(id: "a/b/ggml-model.bin", name: "ggml-model.bin", size: "1.5 GB")])
 		))
 	}
 
@@ -761,6 +761,8 @@ import Testing
 	@Test func theWordsOfAName() {
 		#expect(Finds.name("vasista22/whisper-tamil-medium") == "whisper tamil medium")
 		#expect(Finds.name("https://huggingface.co/openai/whisper-large-v3/tree/main") == "whisper large v3")
+		#expect(Finds.name("hf.co/openai/whisper-large-v3") == "whisper large v3")
+		#expect(Finds.name("www.huggingface.co/openai/whisper-large-v3") == "whisper large v3")
 		#expect(Finds.name("whisper tamil") == nil)
 	}
 

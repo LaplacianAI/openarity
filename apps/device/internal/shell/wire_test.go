@@ -23,15 +23,15 @@ var all = Shows{
 	Models: &Models{
 		Hears: &Work{By: "gateway", Model: "whisper-1", MS: 640, Why: "Your gateway does not answer", Who: []Who{
 			{ID: "here", Name: "Whisper small", Says: "264 MB", Here: true},
-			{ID: "here", Name: "Whisper large v3 turbo", Says: "437 of 874 MB", Here: true, Of: "ggerganov/whisper.cpp/ggml-large-v3-turbo-q8_0.bin", Gets: true, Comes: true, Failed: true, Page: "https://huggingface.co/ggerganov/whisper.cpp"},
+			{ID: "here", Name: "Whisper large v3 turbo", Says: "437 of 874 MB", Here: true, Of: "ggerganov/whisper.cpp/ggml-large-v3-turbo-q8_0.bin", Gets: true, Comes: true, Failed: true, Page: "https://huggingface.co/ggerganov/whisper.cpp", Licence: "mit"},
 			{ID: "sarvam", Name: "Sarvam AI", Says: "22 Indian languages", Models: []string{"saaras:v4"}, Others: []string{"bulbul:v4"}, Voices: []AVoice{{ID: "a", Name: "b", Of: "c"}}, Voiced: true, Key: true, Last: "3f2a"},
 			{ID: "gateway", Name: "Your gateway", Says: "LiteLLM", Wants: "Address", Where: "https://gateway.example.com", At: true},
 		}},
-		Decides: Work{By: "rules", Model: "small", MS: 210, Why: "it is locked", Who: []Who{{ID: "rules", Name: "Rules only", Says: "No model", Here: true, Of: "a/b.bin", Gets: true, Comes: true, Failed: true, Page: "https://huggingface.co/a", Models: []string{"small"}, Others: []string{"large"}, Voices: []AVoice{{ID: "a", Name: "b", Of: "c"}}, Voiced: true, Key: true, Last: "9c1e", Wants: "Account ID", Where: "a1", At: true}}},
+		Decides: Work{By: "rules", Model: "small", MS: 210, Why: "it is locked", Who: []Who{{ID: "rules", Name: "Rules only", Says: "No model", Here: true, Of: "a/b.bin", Gets: true, Comes: true, Failed: true, Page: "https://huggingface.co/a", Licence: "mit", Models: []string{"small"}, Others: []string{"large"}, Voices: []AVoice{{ID: "a", Name: "b", Of: "c"}}, Voiced: true, Key: true, Last: "9c1e", Wants: "Account ID", Where: "a1", At: true}}},
 		Says: &Work{By: "elevenlabs", Model: "eleven_v4 x7", MS: 420, Why: "there is no credit left", Who: []Who{
 			{ID: "here", Name: "Voices of macOS", Says: "Rishi for English", Here: true},
 			{
-				ID: "elevenlabs", Name: "ElevenLabs", Says: "Multilingual v2", Of: "a/b.bin", Gets: true, Comes: true, Failed: true, Page: "https://huggingface.co/a", Models: []string{"eleven_v4"}, Others: []string{"scribe_v2"}, Key: true, Last: "77ab", Wants: "Account", Where: "a1", At: true,
+				ID: "elevenlabs", Name: "ElevenLabs", Says: "Multilingual v2", Of: "a/b.bin", Gets: true, Comes: true, Failed: true, Page: "https://huggingface.co/a", Licence: "mit", Models: []string{"eleven_v4"}, Others: []string{"scribe_v2"}, Key: true, Last: "77ab", Wants: "Account", Where: "a1", At: true,
 				Voices: []AVoice{{ID: "x7", Name: "Sam’s own", Of: "eleven_v4"}}, Voiced: true,
 			},
 		}},
@@ -42,7 +42,7 @@ var all = Shows{
 		Try:       &Try{For: "hears", By: "sarvam", Model: "saaras:v4", Went: WentLate, Title: "Open Slack", Text: "Heard in 1.4 s.", Do: DoMic},
 		Shelf:     true,
 		Look: &Look{
-			For: "hears", Text: "a/b", Went: WentWell, Why: "It has PyTorch files.", Names: []string{"a/b"}, Of: "a/b/ggml-model.bin", Does: "hearing, in Tamil", Size: "1.5 GB",
+			For: "hears", Text: "a/b", Went: WentWell, Why: "It has PyTorch files.", Unknown: true, Names: []string{"a/b"}, With: "whisper", Of: "a/b/ggml-model.bin", Does: "hearing, in Tamil", Size: "1.5 GB",
 			Licence: "cc-by-nc-4.0", Home: true, Page: "https://huggingface.co/a/b", Files: []AFile{{ID: "a/b/ggml-model.bin", Name: "ggml-model.bin", Size: "1.5 GB"}},
 		},
 	},

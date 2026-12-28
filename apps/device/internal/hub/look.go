@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // Site is Hugging Face, by who goes there: with none it is as usual.
@@ -66,15 +67,19 @@ func (s Site) Look(ctx context.Context, repo string) (Repo, error) {
 		return Repo{}, errOther
 	}
 	r := Repo{Asks: is.Gated != nil && is.Gated != false, Decides: is.GGUF.Decides, Speaks: is.GGUF.Speaks != ""}
-	r.Licence, _ = is.Card.Licence.(string)
+	r.Licence = strings.Join(all(is.Card.Licence), ", ")
 	r.Speech = all(is.Card.Language)
 	for _, f := range is.Siblings { // what is small has no sum, and is no model
-		if sum.MatchString(f.LFS.SHA256) && f.Size > 0 && fs.ValidPath(f.Name) {
+		if sum.MatchString(f.LFS.SHA256) && f.Size > 0 && fs.ValidPath(f.Name) && !strings.ContainsFunc(f.Name, odd) {
 			r.Files = append(r.Files, File{Repo: repo, Version: is.Sha, Name: f.Name, Size: f.Size, Sum: f.LFS.SHA256})
 		}
 	}
 	return r, nil
 }
+
+// odd is a letter that no file has for a good reason: one that nobody sees, or that is more than
+// a letter to a system, or to an engine that is told the name.
+func odd(r rune) bool { return !unicode.IsPrint(r) || strings.ContainsRune(`\{}`, r) }
 
 // all are the texts in what is one, or a list of them.
 func all(is any) (texts []string) {

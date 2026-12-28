@@ -53,6 +53,9 @@ func (s *site) RoundTrip(r *http.Request) (*http.Response, error) {
 		if !there {
 			return says(http.StatusNotFound, nil)
 		}
+		if more == "busy" {
+			return says(http.StatusTooManyRequests, nil)
+		}
 		more, files, _ := strings.Cut(more, "|")
 		var all []string
 		for f := range strings.SplitSeq(files, ",") {
@@ -123,6 +126,9 @@ func TestWhetherAModelRunsHere(t *testing.T) {
 	if is, err := s.Look(t.Context(), providers.Hears, "a/on-the-disk"); err != nil || !strings.HasPrefix(is.Why, "There is not enough room on the disk") {
 		t.Errorf("with no room for it: %+v, %v", is, err)
 	}
+	if slices.ContainsFunc(at.asked, func(path string) bool { return strings.HasPrefix(path, "/a/asks/") }) {
+		t.Error("a file is asked for that nobody gets without an account")
+	}
 	at.files["ggml-large.bin"] = nil
 	if is, err := s.Look(t.Context(), providers.Hears, "a/ears"); err != nil || is.Why == "" {
 		t.Errorf("of nothing it says %+v, %v", is, err)
@@ -133,25 +139,31 @@ func TestWhetherAModelRunsHere(t *testing.T) {
 func TestSomeThatRunHere(t *testing.T) {
 	t.Parallel()
 	at := &site{
-		models: map[string]string{"a/tamil-ggml": `|ggml-model.bin 100`, "b/tamil-ggml": `|model.onnx 100`, "c/asks-ggml": `"gated":"auto",|ggml-x.bin 1`, "d/x-ggml": `|ggml-x.bin 1`, "e/kev": `"gguf":{"decision_type":"kev"},|kev.gguf 1`},
-		finds:  map[string]string{"whisper tamil ggml": "a/tamil-ggml b/tamil-ggml c/asks-ggml d/x-ggml not/there", "kev gguf": "e/kev"},
+		models: map[string]string{"x/busy": "busy", "a/tamil-ggml": `|ggml-model.bin 100`, "b/tamil-ggml": `|model.onnx 100`, "c/asks-ggml": `"gated":"auto",|ggml-x.bin 1`, "d/x-ggml": `|ggml-x.bin 1`, "e/kev": `"gguf":{"decision_type":"kev"},|kev.gguf 1`},
+		finds:  map[string]string{"whisper tamil ggml": "a/tamil-ggml b/tamil-ggml c/asks-ggml d/x-ggml not/there", "kev gguf": "e/kev", "busy ggml": "x/busy b/tamil-ggml", "some ggml": "x/busy d/x-ggml", "gone ggml": "not/there b/tamil-ggml"},
 	}
 	s := &Shelf{Site: hub.Site{By: at}, Folder: t.TempDir(), Memory: 8000}
 	for _, c := range []struct {
 		job  providers.Job
 		text string
 		want []string
+		with string
 	}{
-		{providers.Hears, "whisper tamil", []string{"a/tamil-ggml", "d/x-ggml"}},
-		{providers.Hears, "whisper tamil medium mine", []string{"a/tamil-ggml", "d/x-ggml"}}, // with fewer words
-		{providers.Decides, "kev", []string{"e/kev"}},
-		{providers.Hears, "nobody has this", nil},
-		{providers.Hears, "  ", nil},
+		{providers.Hears, "whisper tamil", []string{"a/tamil-ggml", "d/x-ggml"}, ""},
+		{providers.Hears, "whisper tamil medium mine", []string{"a/tamil-ggml", "d/x-ggml"}, "whisper tamil"},
+		{providers.Decides, "kev", []string{"e/kev"}, ""},
+		{providers.Hears, "nobody has this", nil, ""},
+		{providers.Hears, "gone", nil, ""}, // one that is found, and nobody may see
+		{providers.Hears, "  ", nil, ""},
+		{providers.Hears, "some", []string{"d/x-ggml"}, ""}, // though one could not be looked at
 	} {
 		is, err := s.Look(t.Context(), c.job, c.text)
-		if err != nil || !slices.Equal(is.Names, c.want) || (is.Why == "") != (c.want != nil) {
-			t.Errorf("%q: %+v, %v, want %q", c.text, is, err, c.want)
+		if err != nil || !slices.Equal(is.Names, c.want) || is.With != c.with || (is.Why == "") != (c.want != nil) {
+			t.Errorf("%q: %+v, %v, want %+v", c.text, is, err, c)
 		}
+	}
+	if is, err := s.Look(t.Context(), providers.Hears, "busy"); err == nil || !strings.Contains(err.Error(), "Try again") {
+		t.Errorf("where nobody could look it says %+v, %v", is, err)
 	}
 }
 
@@ -204,11 +216,19 @@ func TestOneIsTriedBesideTheOther(t *testing.T) {
 	if _, over := s.Runs(t.Context(), providers.Says, f); <-over == nil {
 		t.Error("nobody is told that nothing runs it")
 	}
-	if err := s.Drop(f); err != nil {
-		t.Error(err)
+	left := func() int { all, _ := filepath.Glob(filepath.Join(folder, "*")); return len(all) }
+	mirror := f
+	mirror.Repo = "this/app"
+	s.Own = []hub.File{mirror}
+	if err := s.Tidy(nil); err != nil || left() != 1 {
+		t.Errorf("the file of this app is gone with theirs: %v", err)
 	}
-	if left, _ := filepath.Glob(filepath.Join(folder, "*")); len(left) != 0 {
-		t.Errorf("it left %q", left)
+	s.Own = nil
+	if err := s.Tidy([]hub.File{mirror}); err != nil || left() != 1 {
+		t.Errorf("it is gone though they have it from somebody else too: %v", err)
+	}
+	if err := s.Tidy(nil); err != nil || left() != 0 {
+		t.Errorf("%d are left, %v", left(), err)
 	}
 }
 

@@ -170,6 +170,7 @@ public struct Who: Decodable, Equatable, Identifiable, Sendable {
 	public var comes: Bool?
 	public var failed: Bool?
 	public var page: String?
+	public var licence: String?
 	public var models: [String]?
 	public var others: [String]?
 	public var voices: [AVoice]?
@@ -180,7 +181,7 @@ public struct Who: Decodable, Equatable, Identifiable, Sendable {
 	public var `where`: String?
 	public var at: Bool?
 
-	public init(id: String, name: String, says: String, here: Bool? = nil, of model: String? = nil, gets: Bool? = nil, comes: Bool? = nil, failed: Bool? = nil, page: String? = nil, models: [String]? = nil, others: [String]? = nil, voices: [AVoice]? = nil, voiced: Bool? = nil, key: Bool? = nil, last: String? = nil, wants: String? = nil, where is: String? = nil, at: Bool? = nil) {
+	public init(id: String, name: String, says: String, here: Bool? = nil, of model: String? = nil, gets: Bool? = nil, comes: Bool? = nil, failed: Bool? = nil, page: String? = nil, licence: String? = nil, models: [String]? = nil, others: [String]? = nil, voices: [AVoice]? = nil, voiced: Bool? = nil, key: Bool? = nil, last: String? = nil, wants: String? = nil, where is: String? = nil, at: Bool? = nil) {
 		self.id = id
 		self.name = name
 		self.says = says
@@ -190,6 +191,7 @@ public struct Who: Decodable, Equatable, Identifiable, Sendable {
 		self.comes = comes
 		self.failed = failed
 		self.page = page
+		self.licence = licence
 		self.models = models
 		self.others = others
 		self.voices = voices
@@ -234,7 +236,9 @@ public struct Search: Decodable, Equatable, Sendable {
 	public var text: String
 	public var went: Try.Went
 	public var why: String?
+	public var unknown: Bool?
 	public var names: [String]?
+	public var with: String?
 	public var of: String?
 	public var does: String?
 	public var size: String?
@@ -243,12 +247,14 @@ public struct Search: Decodable, Equatable, Sendable {
 	public var page: String?
 	public var files: [File]?
 
-	public init(for job: Job, text: String, went: Try.Went, why: String? = nil, names: [String]? = nil, of model: String? = nil, does: String? = nil, size: String? = nil, licence: String? = nil, home: Bool? = nil, page: String? = nil, files: [File]? = nil) {
+	public init(for job: Job, text: String, went: Try.Went, why: String? = nil, unknown: Bool? = nil, names: [String]? = nil, with words: String? = nil, of model: String? = nil, does: String? = nil, size: String? = nil, licence: String? = nil, home: Bool? = nil, page: String? = nil, files: [File]? = nil) {
 		self.for = job
 		self.text = text
 		self.went = went
 		self.why = why
+		self.unknown = unknown
 		self.names = names
+		self.with = words
 		self.of = model
 		self.does = does
 		self.size = size

@@ -27,7 +27,7 @@ func (s *Shell) tries(ctx context.Context, c providers.Chosen, d Does) {
 	s.tried(ctx, t)
 	f, theirs := c.File(job, d.Text)
 	if theirs = theirs && d.By == providers.Here && c.Of(job) != by; theirs {
-		go s.triesTheirs(ctx, t, f)
+		s.picks.tries.Go(func() { s.triesTheirs(ctx, t, f) })
 		return
 	}
 	one, err := s.o.Who.Once(alone(c, job, by), s.o.Who.Own())
@@ -57,12 +57,16 @@ func alone(c providers.Chosen, job providers.Job, by providers.Choice) providers
 // does the job.
 func (s *Shell) triesTheirs(ctx context.Context, t Try, f hub.File) {
 	runs, end := context.WithCancel(ctx)
-	defer end()
 	job := providers.Job(t.For)
 	t.Text = "It starts. The first time that takes a while."
 	s.tried(ctx, t)
 	t.Text = ""
 	own, over := s.o.Shelf.Runs(runs, job, f)
+	defer func() {
+		end()
+		for range over { // is closed once its engine has ended, which this app waits for
+		}
+	}()
 	err := ready(ctx, own, over)
 	one, not := s.o.Who.Once(alone(s.o.Who.Chosen(), job, providers.Choice{By: t.By, Model: t.Model}), own)
 	switch err = cmp.Or(err, not); {

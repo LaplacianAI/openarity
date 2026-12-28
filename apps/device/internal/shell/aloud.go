@@ -38,16 +38,15 @@ func (s *Shell) out(run string) *readOut {
 }
 
 // Reaches is as session.Person says.
-func (p person) Reaches(runs []string, aloud bool) {
+func (p person) Reaches(runs []string, said time.Time) {
 	p.change(func() {
+		if said.Before(p.enough) { // they typed, left or had enough before it was known what answers it
+			said = time.Time{}
+		}
 		for _, run := range runs {
 			t := p.out(run)
-			first := !t.known
-			if t.known, t.since = true, (time.Time{}); !aloud {
-				p.forgetsOut(run)
-				continue
-			}
-			if t.since = time.Now(); first && t.text != "" && time.Since(t.from) < early {
+			late := !t.known && t.since.IsZero() // what there is of it was for nobody's ears so far
+			if t.known, t.since = true, said; late && t.text != "" && time.Since(t.from) < early {
 				p.reading(t, t.text, t.over)
 			}
 			p.forgetsOut(run)
@@ -87,14 +86,13 @@ func (s *Shell) reading(t *readOut, text string, whole bool) {
 	if t.id == "" || t.since.IsZero() || time.Since(t.since) > talksFor || !s.aloud() {
 		return
 	}
-	if at := slices.IndexFunc(s.now.Talk, func(e Entry) bool { return e.Kind == Agent && e.ID == s.begun[t.id] }); at >= 0 {
-		s.now.Talk[at].Aloud = true
-	}
-	if text != "" {
-		s.reads.Writes(t.id, Tame(text))
-	}
+	some := text != "" && s.reads.Writes(t.id, Tame(text))
 	if whole {
-		s.reads.Whole(t.id)
+		some = s.reads.Whole(t.id)
+	}
+	at := slices.IndexFunc(s.now.Talk, func(e Entry) bool { return e.Kind == Agent && e.ID == s.begun[t.id] })
+	if some && at >= 0 { // where nothing of it can be said, as of code, VoiceOver has to tell of it
+		s.now.Talk[at].Aloud = true
 	}
 }
 
@@ -114,8 +112,10 @@ func (s *Shell) quiet() {
 	s.hush()
 }
 
-// forEyes has nothing more of any run read out. The lock is held.
+// forEyes has nothing more of any run read out, also of one that answers what they said by now.
+// The lock is held.
 func (s *Shell) forEyes() {
+	s.enough = time.Now()
 	for _, t := range s.outs {
 		t.known, t.since = true, time.Time{}
 	}
@@ -189,7 +189,7 @@ func (i itself) without(s *Shell, h speech.Heard) speech.Heard {
 		surely := after || !i.on && theirs == h.Words
 		switch understand.Quickly(theirs) {
 		case understand.Stop, understand.Mute:
-			surely = !has(said, theirs) // it may be about to say so itself
+			surely = after || !has(said, theirs) // it may be about to say so itself
 		case understand.None, understand.Back, understand.Down, understand.Up, understand.Wait:
 		}
 		if !surely {

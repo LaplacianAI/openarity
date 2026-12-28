@@ -55,7 +55,7 @@ let turbo = "ggerganov/whisper.cpp/ggml-large-v3-turbo-q8_0.bin"
 /// The same with models that they got from Hugging Face, or could.
 func theirs(look: Search? = nil, try is: Try? = nil, _ change: (inout Who) -> Void = { $0.gets = true }) -> Models {
 	var all = models(try: `is`)
-	var own = Who(id: "here", name: "Whisper large v3 turbo", says: "874 MB", here: true, of: turbo, page: "https://huggingface.co/ggerganov/whisper.cpp")
+	var own = Who(id: "here", name: "Whisper large v3 turbo", says: "874 MB", here: true, of: turbo, page: "https://huggingface.co/ggerganov/whisper.cpp", licence: "mit")
 	change(&own)
 	all.hears?.who.insert(own, at: 1)
 	(all.shelf, all.look) = (true, look)
@@ -220,7 +220,7 @@ try MainActor.assumeIsolated {
 			VStack(spacing: 24) {
 				Settings(model: with(.job(.hears)) { $0.models = theirs { $0.comes = true; $0.says = "437 of 874 MB" } }).frame(width: 690, height: 560)
 				found(nil)
-				found(Search(for: .hears, text: "whisper tamil", went: .well, names: ["shiyammm/whisper-tamil-medium-ggml", "Pomni/whisper-tamil-small-ggml-allquants", "ceylonailabs/whisper-small-tamil-ggml"]))
+				found(Search(for: .hears, text: "whisper tamil fast", went: .well, names: ["shiyammm/whisper-tamil-medium-ggml", "Pomni/whisper-tamil-small-ggml-allquants", "ceylonailabs/whisper-small-tamil-ggml"], with: "whisper tamil"))
 			}
 			VStack(spacing: 24) {
 				found(Search(for: .hears, text: "somebody/whisper-tamil-ggml", went: .well, of: "somebody/whisper-tamil-ggml/ggml-model.bin", does: "hearing, in Tamil", size: "1.5 GB", licence: "cc-by-nc-4.0", home: true, page: "https://huggingface.co/somebody/whisper-tamil-ggml", files: [.init(id: "somebody/whisper-tamil-ggml/ggml-model.bin", name: "ggml-model.bin", size: "1.5 GB"), .init(id: "b", name: "ggml-model-q5_0.bin", size: "539 MB")]))
@@ -229,7 +229,7 @@ try MainActor.assumeIsolated {
 			}
 			VStack(spacing: 24) {
 				mine(turbo, { $0.gets = true }, nil)
-				mine(turbo, { $0.comes = true; $0.says = "437 of 874 MB" }, nil)
+				mine(turbo, { $0.comes = true; $0.says = "437 of 874 MB. It goes on once there is internet" }, nil)
 				mine(turbo, { $0.comes = true; $0.failed = true; $0.says = "There is not enough room on the disk: it takes 874 MB, and 2 GB have to stay free." }, nil)
 				mine(turbo, { _ in }, Try(for: .hears, by: "here", model: turbo, went: .late, title: "Reply to Priya that Friday works for me", text: "Heard in 1.9 s. Your agents start that much later."))
 			}

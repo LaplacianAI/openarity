@@ -17,6 +17,14 @@ func (c Chosen) File(job Job, name string) (hub.File, bool) {
 	return c.Got[job][i], true
 }
 
+// Files are all the models that they got.
+func (c Chosen) Files() (all []hub.File) {
+	for _, job := range Jobs {
+		all = append(all, c.Got[job]...)
+	}
+	return all
+}
+
 // Gets is the same with another model for a job, or without one they had.
 func (c Chosen) Gets(job Job, f hub.File, yes bool) Chosen {
 	got := slices.DeleteFunc(slices.Clone(c.Got[job]), func(had hub.File) bool { return had.ID() == f.ID() })
@@ -28,6 +36,13 @@ func (c Chosen) Gets(job Job, f hub.File, yes bool) Chosen {
 	}
 	c.Got[job] = got
 	return c
+}
+
+// Changed is closed once they choose something else.
+func (s *Set) Changed() <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.changed
 }
 
 // here is by which model this computer does a job, and whether it is to: by the one that

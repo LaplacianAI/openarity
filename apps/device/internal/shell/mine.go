@@ -20,8 +20,8 @@ import (
 type Shelf interface {
 	Look(ctx context.Context, job providers.Job, text string) (local.Found, error)
 	Get(ctx context.Context, f hub.File, told func(at int64, waits error)) error
-	Drop(f hub.File) error
-	Tidy(got []hub.File)
+	// Tidy removes what is neither one of these nor one that comes with this app.
+	Tidy(got []hub.File) error
 	Runs(ctx context.Context, job providers.Job, f hub.File) (own providers.Own, over <-chan error)
 }
 
@@ -30,6 +30,8 @@ type Other struct {
 	Job  providers.Job
 	Name string // "Whisper large v3 turbo"
 	File hub.File
+	// Licence is as Hugging Face calls it: "mit".
+	Licence string
 }
 
 // finds looks for a model on Hugging Face and shows what came of it. With no text they look for
@@ -68,11 +70,11 @@ func (s *Shell) shown(job providers.Job, text string, is local.Found, err error)
 	l := &Look{For: string(job), Text: text, Went: WentNot, Names: is.Names, Licence: Clean(is.Licence), Home: local.AtHome(is.Licence)}
 	switch {
 	case err != nil:
-		l.Why = sentence(Clean(err.Error())) + "."
+		l.Unknown, l.Why = true, sentence(Clean(err.Error()))+"."
 	case is.Why != "":
 		l.Why = Clean(is.Why)
 	case len(is.Names) > 0:
-		l.Went = WentWell
+		l.Went, l.With = WentWell, is.With
 	default:
 		l.Went, l.Of, l.Size, l.Page = WentWell, is.File.ID(), size(is.File.Size), hub.Page(is.File)
 		l.Does = does(job, is.Speech)
@@ -139,7 +141,7 @@ func (s *Shell) gets(ctx context.Context, c providers.Chosen, job providers.Job,
 func (s *Shell) comesToo(ctx context.Context, f hub.File) {
 	id := f.ID()
 	ctx, end := context.WithCancel(ctx)
-	goes := false
+	over, goes := make(chan struct{}), false
 	tells := func(is coming) {
 		s.change(func() {
 			if ctx.Err() == nil {
@@ -150,7 +152,7 @@ func (s *Shell) comesToo(ctx context.Context, f hub.File) {
 	}
 	s.change(func() {
 		if goes = s.picks.stops[id] == nil; goes {
-			s.picks.stops[id] = end
+			s.picks.stops[id] = func() { end(); <-over }
 			s.picks.mine[id] = coming{of: f.Size}
 			s.offers()
 		}
@@ -160,6 +162,8 @@ func (s *Shell) comesToo(ctx context.Context, f hub.File) {
 		return
 	}
 	go func() {
+		defer close(over)
+		defer end()
 		err := s.o.Shelf.Get(ctx, f, func(at int64, waits error) { tells(coming{at: at, of: f.Size, waits: waits != nil}) })
 		is := coming{at: f.Size, of: f.Size}
 		if err != nil {
@@ -171,7 +175,6 @@ func (s *Shell) comesToo(ctx context.Context, f hub.File) {
 				s.picks.stops[id] = nil
 			}
 		})
-		end()
 	}()
 }
 
@@ -181,18 +184,22 @@ func (s *Shell) drops(c providers.Chosen, job providers.Job, id string) {
 	if !is || s.o.Shelf == nil {
 		return
 	}
+	s.mu.Lock()
+	stop := s.picks.stops[id]
+	s.mu.Unlock()
+	if stop != nil {
+		stop() // after which nothing more of it is written
+	}
 	s.change(func() {
-		if stop := s.picks.stops[id]; stop != nil {
-			stop()
-		}
 		delete(s.picks.stops, id)
 		delete(s.picks.mine, id)
 	})
 	if c.Of(job) == (providers.Choice{By: providers.Here, Model: id}) {
 		c = c.With(job, providers.Choice{By: providers.Here})
 	}
-	s.keeps(c.Gets(job, f, false))
-	if err := s.o.Shelf.Drop(f); err != nil {
+	c = c.Gets(job, f, false)
+	s.keeps(c)
+	if err := s.o.Shelf.Tidy(c.Files()); err != nil {
 		s.note(Entry{Title: "It takes its room still", Text: Clean(err.Error())})
 	}
 }
@@ -224,6 +231,9 @@ func (s *Shell) mine(job providers.Job, c providers.Chosen) (all []Who) {
 	}
 	for _, f := range c.Got[job] {
 		w, is := one(f), s.picks.mine[f.ID()]
+		if i := s.comes(job); i >= 0 && is.why == "" && c.Of(job) == (providers.Choice{By: providers.Here, Model: f.ID()}) {
+			is.why = s.coming[i].why // it is there, and does not run
+		}
 		switch w.Comes, w.Failed = !is.there() || is.of == 0, is.why != ""; {
 		case w.Failed:
 			w.Says = sentence(is.why) + "."
@@ -235,7 +245,7 @@ func (s *Shell) mine(job providers.Job, c providers.Chosen) (all []Who) {
 	for _, o := range s.o.Others {
 		if _, got := c.File(job, o.File.ID()); o.Job == job && !got {
 			w := one(o.File)
-			w.Gets = true
+			w.Gets, w.Licence = true, o.Licence
 			all = append(all, w)
 		}
 	}

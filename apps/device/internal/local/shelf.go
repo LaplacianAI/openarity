@@ -32,7 +32,8 @@ type Found struct {
 	Licence string
 	Speech  []string // the languages it is for, by their first letters. None is all, or that it does not say
 	Why     string   // or it does not run here, and why
-	Names   []string // or, where no model was named, some that run
+	Names   []string // or, where no model was named, some that have a file which runs
+	With    string   // the words that these were found by, where none has all of them
 }
 
 const (
@@ -52,6 +53,10 @@ func (s *Shelf) Look(ctx context.Context, job providers.Job, text string) (Found
 		return Found{}, err
 	}
 	is := Found{Licence: r.Licence, Speech: r.Speech}
+	if r.Asks { // so nobody sees more of it either
+		is.Why = "It wants you to agree to its terms on Hugging Face first, with an account there. This app has none."
+		return is, nil
+	}
 	if is.Files, is.Why = Runs(job, r); is.Why != "" {
 		return is, nil
 	}
@@ -79,10 +84,8 @@ func (s *Shelf) Look(ctx context.Context, job providers.Job, text string) (Found
 	room := hub.Fits(s.Folder, is.File)
 	switch {
 	case is.Why != "":
-	case r.Asks:
-		is.Why = "It wants you to agree to its terms on Hugging Face first, with an account there. This app has none."
 	case is.File.Size > s.Memory/4*3:
-		is.Why = fmt.Sprintf("It takes %.0f GB of memory, and there are %.0f.", float64(is.File.Size)/1e9, float64(s.Memory)/(1<<30))
+		is.Why = fmt.Sprintf("It takes %.0f GB of memory. This computer has %.0f GB for all that runs on it.", float64(is.File.Size)/1e9, float64(s.Memory)/(1<<30))
 	case room != nil:
 		is.Why = strings.ToUpper(room.Error()[:1]) + room.Error()[1:] + "."
 	}
@@ -96,22 +99,28 @@ func (s *Shelf) finds(ctx context.Context, job providers.Job, text string) (Foun
 	if job == providers.Hears {
 		kind = "ggml"
 	}
-	for words := strings.Fields(text); len(words) > 0; words = words[:len(words)-1] {
+	all := strings.Fields(text)
+	for words := all; len(words) > 0; words = words[:len(words)-1] {
 		names, err := s.Site.Find(ctx, strings.Join(words, " ")+" "+kind, finds)
 		if err != nil {
 			return Found{}, err
 		}
-		run := make([]bool, len(names))
-		var all sync.WaitGroup
+		run, errs := make([]bool, len(names)), make([]error, len(names))
+		var looks sync.WaitGroup
 		for i, name := range names {
-			all.Go(func() {
+			looks.Go(func() {
 				r, err := s.Site.Look(ctx, name)
 				files, _ := Runs(job, r)
-				run[i] = err == nil && len(files) > 0 && !r.Asks
+				if run[i] = err == nil && len(files) > 0 && !r.Asks; !errors.Is(err, hub.ErrNone) {
+					errs[i] = err
+				}
 			})
 		}
-		all.Wait()
+		looks.Wait()
 		var is Found
+		if len(words) < len(all) {
+			is.With = strings.Join(words, " ")
+		}
 		for i, name := range names {
 			if run[i] && len(is.Names) < namesIn {
 				is.Names = append(is.Names, name)
@@ -119,6 +128,9 @@ func (s *Shelf) finds(ctx context.Context, job providers.Job, text string) (Foun
 		}
 		if len(is.Names) > 0 || ctx.Err() != nil {
 			return is, ctx.Err()
+		}
+		if err := cmp.Or(errs...); err != nil { // so nobody knows whether one of them runs
+			return Found{}, err
 		}
 	}
 	return Found{Why: "Nothing that runs here has that in its name."}, nil
@@ -130,31 +142,31 @@ func (s *Shelf) Get(ctx context.Context, f hub.File, told func(at int64, waits e
 	return err
 }
 
-// Drop takes one away.
-func (s *Shelf) Drop(f hub.File) error { return hub.Drop(s.Folder, f) }
-
 // Tidy removes what is on no list: neither of this app nor of what they got.
-func (s *Shelf) Tidy(got []hub.File) { hub.Tidy(s.Folder, slices.Concat(s.Own, got)) }
+func (s *Shelf) Tidy(got []hub.File) error { return hub.Tidy(s.Folder, slices.Concat(s.Own, got)) }
 
 // Runs has a model that is there do its job for as long as ctx, for a try. How it ends is told
-// once it does.
+// once it does, and over is closed.
 func (s *Shelf) Runs(ctx context.Context, job providers.Job, f hub.File) (own providers.Own, over <-chan error) {
 	ended := make(chan error, 1)
 	by := s.By(job)
 	if by == nil {
 		ended <- errors.New("nothing runs such a model here")
+		close(ended)
 		return own, ended
 	}
-	told := func(int64, error) {}
+	var run func(context.Context, hub.File, func(at int64, waits error)) error
 	if job == providers.Hears {
 		w := &Whisper{Kept: by}
-		own.Ear = w
-		go func() { ended <- w.Run(ctx, f, told) }()
+		own.Ear, run = w, w.Run
 	} else {
 		m := &Small{Kept: by}
-		own.Model = m
-		go func() { ended <- m.Run(ctx, f, told) }()
+		own.Model, run = m, m.Run
 	}
+	go func() {
+		defer close(ended)
+		ended <- run(ctx, f, func(int64, error) {})
+	}()
 	return own, ended
 }
 

@@ -20,6 +20,7 @@ import (
 type choices struct {
 	mu   sync.Mutex
 	path string // none where nothing is kept
+	lost bool   // what they chose before cannot be read
 
 	Apps map[string]choice `json:"apps"` // by name, those they were asked about
 	For  string            `json:"for"`  // the team whose agents may use them
@@ -49,7 +50,7 @@ func loadChoices(folder string) *choices {
 		err = json.Unmarshal(b, c)
 	}
 	if err != nil || c.Apps == nil {
-		c.Apps, c.Off, c.Models = map[string]choice{}, true, providers.Chosen{}
+		c.Apps, c.Off, c.Models, c.lost = map[string]choice{}, true, providers.Chosen{}, true
 	}
 	return c
 }

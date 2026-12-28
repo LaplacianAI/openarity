@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"hash"
 	"io"
-	"io/fs"
 	"net/http"
 	"os"
 	"path"
@@ -78,6 +77,7 @@ func (w ways) get(ctx context.Context, f File, folder string, told func(int64, e
 		return "", ctx.Err()
 	}
 	if f.is(path) {
+		told(f.Size, nil)
 		return path, nil
 	}
 	if err := os.MkdirAll(folder, 0o700); err != nil {
@@ -263,28 +263,19 @@ func (w ways) fits(folder string, more, all int64) error {
 	return nil
 }
 
-// Drop removes a file from a folder, also where not all of it is there.
-func Drop(folder string, f File) error {
-	path := f.In(folder)
-	for _, is := range []string{path, path + ".part"} {
-		if err := os.Remove(is); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return err
-		}
-	}
-	return nil
-}
-
 // ours is what this package calls a file.
 var ours = regexp.MustCompile(`^[0-9a-f]{12}-.`)
 
-// Tidy removes from a folder what is none of some files: other versions, which an older app of
-// ours had, say.
-func Tidy(folder string, keep []File) {
+// Tidy removes from a folder what is none of some files, also what is there of one in part. The
+// same file may be in two repositories, and is kept here once: so it goes with the last of them.
+func Tidy(folder string, keep []File) (err error) {
 	all, _ := os.ReadDir(folder)
 	for _, is := range all {
 		name := strings.TrimSuffix(is.Name(), ".part")
-		if ours.MatchString(name) && !slices.ContainsFunc(keep, func(f File) bool { return filepath.Base(f.In(folder)) == name }) {
-			_ = os.Remove(filepath.Join(folder, is.Name()))
+		kept := func(f File) bool { return strings.EqualFold(filepath.Base(f.In(folder)), name) } // as most disks have it
+		if ours.MatchString(name) && !slices.ContainsFunc(keep, kept) {
+			err = errors.Join(err, os.Remove(filepath.Join(folder, is.Name())))
 		}
 	}
+	return err
 }

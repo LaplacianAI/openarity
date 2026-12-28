@@ -67,7 +67,7 @@ struct Finds: View {
 				.padding(13)
 			}
 		} else if now.went == .well {
-			Rows(title: "These run here", small: "the most used first") {
+			Rows(title: now.with.map { "With “\($0)” in the name" } ?? "On Hugging Face", small: "the most used first") {
 				ForEach(now.names ?? [], id: \.self) { name in
 					if name != now.names?.first { Hair().padding(.leading, 13) }
 					Button { looks(for: name) } label: { Row(title: name, text: "") { Goes() }.contentShape(Rectangle()) }.buttonStyle(.plain)
@@ -75,7 +75,7 @@ struct Finds: View {
 			}
 		} else if now.went == .not {
 			Rows {
-				Head(icon: "xmark.circle", color: Look.wrong, title: Self.name(now.text) == nil ? "Nothing found" : "It does not run here", text: now.why ?? "")
+				Head(icon: "xmark.circle", color: Look.wrong, title: now.unknown == true || Self.name(now.text) == nil ? "Nothing found" : "It does not run here", text: now.why ?? "")
 				if let words = Self.name(now.text) {
 					HStack { Button { looks(for: words) } label: { Label("Look for one like it that runs", systemImage: "magnifyingglass") }.buttonStyle(WindowButton()); Spacer(minLength: 0) }.padding([.horizontal, .bottom], 13)
 				}
@@ -92,7 +92,7 @@ struct Finds: View {
 
 	private func tells(_ now: Search) {
 		switch now.went {
-		case .well: tell(now.of != nil ? "It runs on this Mac" : "\(now.names?.count ?? 0) run here")
+		case .well: tell(now.of != nil ? "It runs on this Mac" : "\(now.names?.count ?? 0) found")
 		case .not: tell(now.why ?? "")
 		default: break
 		}
@@ -102,7 +102,7 @@ struct Finds: View {
 
 	/// The words in the name of a model, if one was named: by these another one is found.
 	static func name(_ text: String) -> String? {
-		let parts = text.replacing(/^https?:\/\/[^\/]+\//, with: "").split(separator: "/")
+		let parts = text.replacing(/^(https?:\/\/[^\/]+|(www\.)?(huggingface|hf)\.co)\//, with: "").split(separator: "/")
 		guard parts.count > 1 else { return nil }
 		return parts[1].split { "-_.".contains($0) }.joined(separator: " ")
 	}
@@ -125,7 +125,7 @@ struct Mine: View {
 		Back(to: job.title, at: who?.name ?? "") { model.page = .job(job) }.onDisappear(perform: ends)
 		if let work, let who {
 			Rows {
-				Row(title: who.gets == true || who.comes != true ? "On Hugging Face" : who.failed == true ? "It did not come" : "On its way", text: who.comes == true ? who.says : of) {
+				Row(title: who.gets == true ? "On Hugging Face" : who.comes != true ? "From Hugging Face" : who.failed == true ? "That did not work" : "On its way", text: who.comes == true ? who.says : of) {
 					if who.gets == true {
 						Button { model.core.does(Does(.get, text: of, for: job)) } label: { Label("Get it, \(who.says)", systemImage: "arrow.down.to.line") }.buttonStyle(WindowButton(main: true))
 					} else if who.failed == true {
@@ -133,8 +133,15 @@ struct Mine: View {
 						Button("Forget it", action: drops).buttonStyle(WindowButton())
 					} else if who.comes == true {
 						ProgressView().controlSize(.small).accessibilityHidden(true)
-						Button("Stop", action: drops).buttonStyle(WindowButton())
+						Button("Stop and remove", action: drops).buttonStyle(WindowButton())
 					} else {
+						About(page: who.page)
+					}
+				}
+				if who.gets == true {
+					Hair().padding(.leading, 13)
+					Fact(name: "Licence") {
+						Text(who.licence ?? "it does not say")
 						About(page: who.page)
 					}
 				}
