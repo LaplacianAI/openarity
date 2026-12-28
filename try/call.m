@@ -96,14 +96,32 @@ static void queued(AudioQueueRef q, AudioQueueBufferRef b) {} static void done(v
 static AudioQueueRef byQueue(const int16_t *s, int n) {
 	AudioStreamBasicDescription as = {24000, kAudioFormatLinearPCM, kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked, 2, 1, 2, 1, 16, 0}; AudioQueueRef q; AudioQueueNewOutput(&as, done, NULL, NULL, NULL, 0, &q); AudioQueueBufferRef b; AudioQueueAllocateBuffer(q, n * 2, &b); memcpy(b->mAudioData, s, n * 2); b->mAudioDataByteSize = n * 2; AudioQueueEnqueueBuffer(q, b, 0, NULL); AudioQueueStart(q, NULL); return q;
 }
+static FILE *inner;
+static void innerHeard(void *x, AudioQueueRef q, AudioQueueBufferRef b, const AudioTimeStamp *t, UInt32 n, const AudioStreamPacketDescription *d) {
+	int c = *(int *)x, m = b->mAudioDataByteSize / 2 / c; double a = 0, o = 0, p = 0; for (int k = 0; k < c; k++) { a = fmax(a, part(b->mAudioData, m, c, k, 500)); o = fmax(o, part(b->mAudioData, m, c, k, 1000)); p = fmax(p, part(b->mAudioData, m, c, k, 1500)); }
+	if (m) { fprintf(inner, "%.3f %.4f %.4f %.4f\n", now(), a, o, p); fflush(inner); } AudioQueueEnqueueBuffer(q, b, 0, NULL);
+}
+static void measuresInside(void) {
+	if (!getenv("INNER")) return; inner = fopen(getenv("INNER"), "w"); static int k = 16; if (getenv("TRACKS")) k = atoi(getenv("TRACKS"));
+	AudioStreamBasicDescription as = {48000, kAudioFormatLinearPCM, kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked, 2 * k, 1, 2 * k, k, 16, 0}; AudioQueueRef q; OSStatus e = AudioQueueNewInput(&as, innerHeard, &k, NULL, NULL, 0, &q);
+	AudioDeviceID d = chosen(kAudioHardwarePropertyDefaultOutputDevice); AudioObjectPropertyAddress u = {kAudioDevicePropertyDeviceUID, kAudioObjectPropertyScopeGlobal, 0}; CFStringRef id = NULL; UInt32 s = sizeof id; AudioObjectGetPropertyData(d, &u, 0, NULL, &s, &id);
+	if (!e) e = AudioQueueSetProperty(q, kAudioQueueProperty_CurrentDevice, &id, sizeof id); for (int i = 0; i < 4; i++) { AudioQueueBufferRef b; AudioQueueAllocateBuffer(q, 4800 * k, &b); AudioQueueEnqueueBuffer(q, b, 0, NULL); } if (!e) e = AudioQueueStart(q, NULL); mark([NSString stringWithFormat:@"    measures inside as well: %d", (int)e]);
+}
+static UInt32 used(AudioObjectPropertySelector which) { AudioObjectPropertyAddress a = {kAudioDevicePropertyDeviceIsRunningSomewhere, kAudioObjectPropertyScopeGlobal, 0}; UInt32 is = 9, s = sizeof is; AudioObjectGetPropertyData(chosen(which), &a, 0, NULL, &s, &is); return is; }
+static void kept(void) { // nobody else uses the microphone here
+	mark([NSString stringWithFormat:@"the microphone is used: %u", used(kAudioHardwarePropertyDefaultInputDevice)]);
+	makes(); mark([NSString stringWithFormat:@"made: %u", used(kAudioHardwarePropertyDefaultInputDevice)]); TRY("initialize", AudioUnitInitialize(unit)); mark([NSString stringWithFormat:@"set up: %u", used(kAudioHardwarePropertyDefaultInputDevice)]);
+	starts(); rests(1); mark([NSString stringWithFormat:@"on: %u", used(kAudioHardwarePropertyDefaultInputDevice)]); AudioOutputUnitStop(unit); rests(1); mark([NSString stringWithFormat:@"stopped: %u", used(kAudioHardwarePropertyDefaultInputDevice)]);
+	for (int i = 0; i < 3; i++) { starts(); rests(.3); AudioOutputUnitStop(unit); rests(.3); } AudioUnitUninitialize(unit); rests(.5); mark([NSString stringWithFormat:@"taken down: %u", used(kAudioHardwarePropertyDefaultInputDevice)]); AudioComponentInstanceDispose(unit); rests(1); mark([NSString stringWithFormat:@"let go: %u", used(kAudioHardwarePropertyDefaultInputDevice)]);
+}
 static void loud(void) {
-	plain(); rests(2); deaf = 0; mark(@"nothing but the plain microphone"); rests(1.5); since(@"that");
+	measuresInside(); plain(); rests(2); deaf = 0; mark(@"nothing but the plain microphone"); rests(1.5); since(@"that");
 	mark(@"the unit is made and set up"); makes(); TRY("initialize", AudioUnitInitialize(unit)); rests(1.5);
 	mark(@"others are given their loudness back"); undo(); rests(1.5); since(@"the first time it is made");
 	mark(@"started"); starts(); rests(2); since(@"the first start");
 	mark(@"given back again"); undo(); rests(1.5);
 	mark(@"it plays by the unit"); says(1000, 3); rests(1); mark(@"it is held"); held = true; rests(1); mark(@"it goes on"); held = false; rests(2.5);
-	mark(@"it plays by a queue"); int n = 24000 * 2; int16_t *s = malloc(n * 2); for (int i = 0; i < n; i++) s[i] = 6553 * sin(2 * M_PI * 1500 * i / 24000); byQueue(s, n); rests(2.5);
+	mark(@"it plays by a queue"); int n = 24000 * 2; int16_t *s = malloc(n * 2); for (int i = 0; i < n; i++) s[i] = 6553 * sin(2 * M_PI * 1500 * i / 24000); AudioQueueRef q = byQueue(s, n); rests(.7); mark(@"the queue is held"); AudioQueuePause(q); rests(.7); mark(@"and goes on"); AudioQueueStart(q, NULL); rests(2);
 	mark(@"stopped"); TRY("stop", AudioOutputUnitStop(unit)); rests(2); since(@"the stop");
 	mark(@"started again"); starts(); rests(2); since(@"the second start");
 	mark(@"stopped and taken down"); TRY("stop", AudioOutputUnitStop(unit)); TRY("uninitialize", AudioUnitUninitialize(unit)); rests(2); since(@"taking it down");
@@ -138,6 +156,6 @@ static void echo(void) {
 int main(int c, char **v) { @autoreleasepool {
 	if (c > 3 && !strcmp(v[1], "tone")) { hertz = atof(v[3]); tone(v[2]); }
 	if (c > 3 && !strcmp(v[1], "meter")) meter(v[2], atoi(v[3]));
-	bool e = c > 1 && !strcmp(v[1], "echo"); if (getenv("RATE")) inRate = outRate = atoi(getenv("RATE"));
-	dispatch_async(dispatch_get_global_queue(0, 0), ^{ if (e) echo(); else loud(); exit(0); }); dispatch_main();
+	bool e = c > 1 && !strcmp(v[1], "echo"), k = c > 1 && !strcmp(v[1], "kept"); if (getenv("RATE")) inRate = outRate = atoi(getenv("RATE"));
+	dispatch_async(dispatch_get_global_queue(0, 0), ^{ if (e) echo(); else if (k) kept(); else loud(); exit(0); }); dispatch_main();
 }}
