@@ -326,6 +326,21 @@ func TestAYesToSomebodyElse(t *testing.T) {
 	if is := <-got; !is.Yes {
 		t.Errorf("typed it is taken as %+v", is)
 	}
+	go func() { // what this one says is said of anything
+		is, _ := (person{a.Shell, t.Context()}).Ask(t.Context(), act.Question{Text: "Press ⌘⌫ in Finder?", Yes: "Press ⌘⌫"}, nil)
+		got <- is
+	}()
+	last = a.asked("Press ⌘⌫ in Finder?")
+	time.Sleep(600 * time.Millisecond)
+	m.says("okay |2000")
+	if now := a.until("they are asked again", func(now Shows) bool { return now.Ask != nil && now.Ask.ID != last.ID }).Ask; now.Small != "Was that for this? Say “yes” then." {
+		t.Errorf("it says %q", now.Small)
+	}
+	time.Sleep(600 * time.Millisecond)
+	m.says("yes |2000")
+	if is := <-got; !is.Yes {
+		t.Errorf("then it is taken as %+v", is)
+	}
 	equal(t, "they hear", s.heard(), nil)
 }
 

@@ -205,13 +205,13 @@ compiler, and `depguard` refuses the import.
 - **A yes that is said counts only where the ear is sure of it,** and nothing an ear is told
   beforehand may be one: some say what they were told where there was only a noise
   (`TestAYesThatItMayHaveMisheard`, `TestNoHintIsAYes`, `TestWhatAnEarIsTold`). Nor does one
-  that people say all day to somebody else count: "okay", "yeah" (`act.Meant`,
-  `TestAYesToSomebodyElse`).
+  that people say all day to somebody else count: "okay", "yeah", and "press it" where
+  keys are to be pressed (`act.Meant`, `TestAYesToSomebodyElse`).
 - **Muted is off.** The microphone is opened as they unmute it, and closed as they mute it,
-  sign out, quit, lock their screen or let it sleep. No sound is kept or written down, and no
-  word of it is in the log.
+  sign out, quit, lock their screen, let their Mac sleep or hand it to another user. No sound
+  is kept or written down, and no word of it is in the log.
 - **Nobody is held up by a noise or by an ear that is stuck,** as they are asked nothing while
-  somebody seems to talk. What hardly changes, or has no word in it, is the room before long,
+  somebody seems to talk. What hardly changes, or an ear hears no word in, is the room before long,
   and ten seconds after their last word they are told what was not heard
   (`TestANoiseThatGoesOnIsTheRoom`, `TestAnEarThatIsStuck`).
 - **The small model helps, and no rule gives way to it.** It never picks who answers.

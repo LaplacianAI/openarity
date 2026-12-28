@@ -4,17 +4,24 @@ import AppKit
 /// somebody else uses it. Whoever is in the room then is not heard. It stays muted until
 /// they want it to hear them again.
 @MainActor
-public final class Leaving {
-	private var told: [any NSObjectProtocol] = []
+public final class Leaving: NSObject {
+	private let model: Model
 
 	/// macOS tells of the first two within an app, and of the last everywhere.
-	public init(model: Model, work: NotificationCenter = NSWorkspace.shared.notificationCenter, all: NotificationCenter = DistributedNotificationCenter.default()) {
-		for (center, name) in [(work, NSWorkspace.willSleepNotification), (work, NSWorkspace.sessionDidResignActiveNotification), (all, Notification.Name("com.apple.screenIsLocked"))] {
-			told.append(center.addObserver(forName: name, object: nil, queue: .main) { _ in
-				MainActor.assumeIsolated {
-					if model.core.shows.voice?.on == true { model.core.does(Does(.hear, yes: false)) }
-				}
-			})
+	public init(model: Model, work: NotificationCenter = NSWorkspace.shared.notificationCenter, all: NotificationCenter = DistributedNotificationCenter.default(), locks: Notification.Name = Notification.Name("com.apple.screenIsLocked")) {
+		self.model = model
+		super.init()
+		work.addObserver(self, selector: #selector(leaves), name: NSWorkspace.willSleepNotification, object: nil)
+		work.addObserver(self, selector: #selector(leaves), name: NSWorkspace.sessionDidResignActiveNotification, object: nil)
+		if let all = all as? DistributedNotificationCenter { // or an app that is not in front, as this one never is, is told of it later
+			all.addObserver(self, selector: #selector(leaves), name: locks, object: nil, suspensionBehavior: .deliverImmediately)
+		} else {
+			all.addObserver(self, selector: #selector(leaves), name: locks, object: nil)
 		}
+	}
+
+	/// They leave. It may be on its way to hear them just now, so this is said in any case.
+	@objc private func leaves() {
+		if model.core.shows.voice != nil { model.core.does(Does(.hear, yes: false)) }
 	}
 }

@@ -105,33 +105,52 @@ func (s *Shell) answers(said string, d Does) bool {
 // tooSoon is whether they said yes or no to a question before they can have read it. That
 // answers nothing, and it is for nobody else: they are asked once more, and told why.
 func (s *Shell) tooSoon(said string, d Does) bool {
-	return s.anew(said, d, "That came before you can have read this. Say it once more.", func(o *asked, _ act.Answer) bool { return o.meant(d) < 0 })
+	return s.anew(said, d, func(o *asked, _ act.Answer) string {
+		if o.meant(d) < 0 {
+			return "That came before you can have read this. Say it once more."
+		}
+		return ""
+	})
 }
 
 // doubts is whether it heard a yes, and is not sure of that. A yes may send something, or
 // delete it, so they say it once more.
 func (s *Shell) doubts(said string, d Does) bool {
-	return s.anew(said, d, "It may have heard you wrong. Say it once more.", func(_ *asked, a act.Answer) bool { return a.Yes })
+	return s.anew(said, d, func(_ *asked, a act.Answer) string {
+		if a.Yes {
+			return "It may have heard you wrong. Say it once more."
+		}
+		return ""
+	})
 }
 
 // overheard is whether it heard a yes that may be for somebody else (act.Meant): they are not
 // muted while they talk to others. A question is asked once more then, and told how to answer.
 func (s *Shell) overheard(said string, d Does) bool {
-	return s.anew(said, d, "Was that for this? Say “yes” then, or what the button says.", func(_ *asked, a act.Answer) bool { return a.Yes && !act.Meant(said, a.Of.Yes) })
+	return s.anew(said, d, func(_ *asked, a act.Answer) string {
+		switch {
+		case !a.Yes || act.Meant(said, a.Of.Yes):
+			return ""
+		case act.Named(a.Of.Yes):
+			return "Was that for this? Say “yes” then, or what the button says."
+		}
+		return "Was that for this? Say “yes” then."
+	})
 }
 
 // anew asks them once more what they said yes or no to, where that is one that does not
-// count, and says why.
-func (s *Shell) anew(said string, d Does, why string, is func(*asked, act.Answer) bool) bool {
+// count: not is why.
+func (s *Shell) anew(said string, d Does, not func(*asked, act.Answer) string) bool {
 	s.mu.Lock()
 	o, at := s.open, s.open.at(d.Ask)
-	yes := false
+	why := ""
 	if at >= 0 {
-		a, quick := understand.To(o.shown[at].q, said)
-		yes = quick == understand.None && a.Said == "" && is(o, a)
+		if a, quick := understand.To(o.shown[at].q, said); quick == understand.None && a.Said == "" {
+			why = not(o, a)
+		}
 	}
 	s.mu.Unlock()
-	if !yes {
+	if why == "" {
 		return false
 	}
 	s.change(func() {

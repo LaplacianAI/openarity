@@ -111,6 +111,7 @@ type talk struct {
 	ends   time.Time // when no pass goes on any more, once they are done
 	names  []string
 	upto   int    // how much of the part was gone over
+	none   int    // and how much of it an ear heard no word in
 	words  string // and what was heard in it
 	unsure bool   // it may be something else
 	again  bool   // and is to be gone over with more care
@@ -153,7 +154,7 @@ func (t *talk) hears(f []byte) bool {
 	} else {
 		t.silent += len(f)
 	}
-	if nobody := t.upto > wordless && words.Plain(t.words) == ""; nobody || lasts(t.silent) >= t.waits() {
+	if nobody := t.none > wordless; nobody || lasts(t.silent) >= t.waits() {
 		t.noise = t.noise || nobody
 		t.isDone()
 	}
@@ -321,6 +322,9 @@ func (t *talk) listens(after <-chan struct{}) {
 		if !p.pause || tries > 1 {
 			t.upto = len(p.sound) // the next pass has this in it. After the last one, what was heard before stands
 		}
+		if tries > 1 && p.cut > 0 { // nor can the part end here, and it only gets longer
+			t.isDone()
+		}
 		t.mu.Unlock()
 	}
 	end := Heard{Done: true}
@@ -379,11 +383,14 @@ func (t *talk) heard(p pass, said string, unsure bool) {
 	case p.pause || p.cut > 0:
 		h.Sure = h.Words
 	}
-	t.upto, t.words = len(p.sound), said
+	t.upto, t.none, t.words = len(p.sound), 0, said
+	if words.Plain(said) == "" {
+		t.none = len(p.sound)
+	}
 	if p.cut > 0 {
 		t.parts, t.words = h.Words, ""
 		t.sound = append([]byte(nil), t.sound[p.cut:]...)
-		t.spoke, t.upto = max(0, t.spoke-p.cut), 0
+		t.spoke, t.upto, t.none = max(0, t.spoke-p.cut), 0, 0
 	}
 	t.mu.Unlock()
 	if h.Words != "" {

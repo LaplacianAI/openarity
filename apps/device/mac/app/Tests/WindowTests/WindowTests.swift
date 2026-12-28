@@ -434,8 +434,8 @@ import Testing
 		b.core.stop()
 	}
 
-	/// Nobody is heard any more once they lock their screen, close the lid, or somebody else
-	/// uses this Mac. The centers are our own: other apps go by those of macOS too.
+	/// Nobody is heard any more once they lock their screen, let their Mac sleep, or somebody
+	/// else uses it. The centers are our own: other apps go by those of macOS too.
 	@Test func whoeverLeavesIsNotHeard() async throws {
 		for (name, everywhere) in [(NSWorkspace.willSleepNotification, false), (NSWorkspace.sessionDidResignActiveNotification, false), (Notification.Name("com.apple.screenIsLocked"), true)] {
 			let b = try Beneath(#"say() { echo '{"linked":{"server":"s","team":"t"},"allowed":true,"may":true,"talk":[],"apps":[],"voice":{"on":'$1'}}'; }; say true; while read line; do echo "$line" >> told; say false; done"#)
@@ -446,12 +446,26 @@ import Testing
 			(everywhere ? work : all).post(name: name, object: nil) // where nobody says it
 			(everywhere ? all : work).post(name: name, object: nil)
 			await b.until("it is muted") { b.core.shows.voice?.on == false }
-			(everywhere ? all : work).post(name: name, object: nil) // it is muted already
-			try await Task.sleep(for: .milliseconds(50))
-			let told = b.file("told").split(separator: "\n")
-			#expect(told.count == 1 && told.first?.contains("hear") == true && told.first?.contains("false") == true)
+			(everywhere ? all : work).post(name: name, object: nil) // it may be about to hear them
+			await b.until("it is told again") { b.file("told").split(separator: "\n").count == 2 }
+			#expect(b.file("told").split(separator: "\n").allSatisfy { $0.contains("hear") && $0.contains("false") })
 			withExtendedLifetime(leaving) { b.core.stop() }
 		}
+	}
+
+	/// macOS tells an app that is not in front of a locked screen only later, unless that says
+	/// otherwise. This one is never in front. The name is one that nobody else goes by.
+	@Test func itHearsOfALockedScreenAtOnce() async throws {
+		let b = try Beneath(#"echo '{"linked":{"server":"s","team":"t"},"allowed":true,"may":true,"talk":[],"apps":[],"voice":{"on":true}}'; cat > told"#)
+		b.core.start()
+		await b.until("it hears them") { b.core.shows.voice?.on == true }
+		let all = DistributedNotificationCenter.default(), was = all.suspended, locks = Notification.Name("io.github.laplacianai.openarity.test-\(UUID().uuidString)")
+		let leaving = Leaving(model: Model(core: b.core), work: NotificationCenter(), all: all, locks: locks)
+		all.suspended = true // as AppKit has it for an app that is not in front
+		defer { all.suspended = was }
+		all.postNotificationName(locks, object: nil)
+		await b.until("it is muted") { b.file("told").contains("hear") }
+		withExtendedLifetime(leaving) { b.core.stop() }
 	}
 
 	@Test func withNoTeamTheMicrophoneLinksFirst() {

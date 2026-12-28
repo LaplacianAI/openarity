@@ -542,20 +542,26 @@ const (
 	passing = `y|yeah|yep|yup|ok|okay|sure|sure thing|alright|all right|of course|correct|that.?s right|that.?s fine|fine|you can|you may|absolutely|definitely|go on`
 )
 
-// naming is the ways to say what a button says.
+// daily is what people say all day, whatever a button is called.
+var daily = regexp.MustCompile(`(?i)^(?:` + passing + `)$`)
+
+// naming is the ways to say what a button says. There are none where that is no yes to it: at
+// "No", "Stop" and "Cancel", at “OK”, and at “Press ⌘⌫”, as "press it" is said of anything.
 func naming(button string) (ways string) {
-	// "No", "Stop" and "Cancel" are no yes to a button of that name.
 	name := words.Plain(named(button))
-	if name == "" || denying.MatchString(name) {
+	first, _, more := strings.Cut(name, " ")
+	if name == "" || strings.EqualFold(first, "press") || denying.MatchString(name) || daily.MatchString(name) {
 		return ""
 	}
 	ways = "|" + regexp.QuoteMeta(name)
-	// "send it" to “Send message to Lee”, and "allow it" to “Allow Mail”.
-	if first, _, more := strings.Cut(name, " "); more && danger.MatchString(first) {
+	if more && danger.MatchString(first) { // "send it" to “Send message to Lee”, and "allow it" to “Allow Mail”
 		ways += "|" + regexp.QuoteMeta(first)
 	}
 	return ways
 }
+
+// Named is whether what a button says is a yes to it.
+func Named(button string) bool { return naming(button) != "" }
 
 // Meant is whether a yes to a button (Yes) that was heard is surely one to that: it has a
 // firm one in it, or what the button says. "Okay" may be for somebody in the room, or on

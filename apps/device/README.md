@@ -25,11 +25,12 @@ written to `~/Library/Logs/Openarity/openarity.log`.
 What you say becomes words on your Mac, while you still say it, and in English for now.
 At a short pause an agent begins on what it has, where that names what to open or whom to
 answer, and gets the rest once you are done. Nothing is asked, sent or deleted while you
-talk. To a question you say yes, no, or what to change. “Okay” and “yeah” count only with
-“yes” or what the button says beside them, as you may be saying them to somebody else.
+talk. To a question you say yes, no, or what to change. “Go ahead”, “do it” and what the
+button says are a yes too. “Okay” and “yeah” count only with one of these beside them, as
+you may be saying them to somebody else.
 
 Muted means that the microphone is off. It is so each time the app starts, and from when you
-lock your screen, close the lid, or somebody else uses your Mac, until you unmute it. No
+lock your screen, your Mac goes to sleep, or somebody else uses it, until you unmute it. No
 sound is kept, and none leaves your Mac.
 
 Once it is linked, two small models come in the background, once, from Hugging Face into
