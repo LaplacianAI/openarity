@@ -315,21 +315,31 @@ func TestItIsSilentWhileTheyMayTalk(t *testing.T) {
 		}
 		s.Holds(false) // with nothing to say it says nothing
 		s.Holds(true)
+		began := time.Now()
 		s.Writes("b", "They said something new. So this is over.\n")
-		passes(time.Second)
+		if passes(time.Second); s.On() || s.Said(began) != "" { // what nobody heard is not its own voice
+			t.Errorf("while they may talk it begins, and %q was said", s.Said(began))
+		}
 		s.Silent()
 		s.Holds(false)
 		if passes(5 * time.Second); len(l.words()) != 3 || s.On() {
 			t.Errorf("then it says %q", l.words())
 		}
-		s.Writes("c", "And this is new.\n")
+		s.Holds(true)
+		s.Writes("c", "This waits.\n")
+		passes(time.Second)
+		s.Holds(false)
+		if passes(5 * time.Second); len(l.words()) != 4 || !l.heard[3].whole {
+			t.Errorf("what waited is not said: %q", l.words())
+		}
+		s.Writes("d", "And this is new.\n")
 		passes(300 * time.Millisecond)
 		s.Holds(true)
 		passes(time.Second)
 		s.Silent() // in the middle of it
 		passes(time.Second)
 		s.Holds(false)
-		if passes(5 * time.Second); len(l.words()) != 4 || l.heard[3].whole || s.On() {
+		if passes(5 * time.Second); len(l.words()) != 5 || l.heard[4].whole || s.On() {
 			t.Errorf("at last it says %q", l.words())
 		}
 	})

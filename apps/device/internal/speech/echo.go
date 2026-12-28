@@ -10,11 +10,12 @@ import (
 
 // Theirs is what is left of some words that were heard without those that this computer said
 // itself (Speaking.Said): they come back out of the loudspeaker, and people may talk on
-// after them. An ear gets one in five of them wrong at most.
-func Theirs(heard, said string) string {
+// after them. An ear gets one in five of them wrong at most. After is that its own were heard to
+// their end, and what is left came after that.
+func Theirs(heard, said string) (theirs string, after bool) {
 	own := words.Of(said)
 	if len(own) == 0 {
-		return heard
+		return heard, true
 	}
 	parts := strings.Fields(heard)
 	all, ends := []string(nil), []int(nil) // its words, and with which part each ends
@@ -36,7 +37,7 @@ func Theirs(heard, said string) string {
 			}
 			wrong[j+1] = min(same, before[j+1]+1, wrong[j]+1)
 			if n := i + 1; w == is && n > 1 && wrong[j+1] <= n/5 { // one word alone may be the first of theirs
-				upto = n
+				upto, after = n, j == len(own)-1
 			}
 		}
 	}
@@ -45,9 +46,9 @@ func Theirs(heard, said string) string {
 		rest = strings.Join(parts[ends[upto-1]:], " ")
 	}
 	if slices.Min(wrong) <= len(all)/5 && !whole.MatchString(words.Plain(rest)) {
-		return ""
+		return "", after
 	}
-	return rest
+	return rest, after
 }
 
 // echoes are what ears hear in what is left of a voice that was taken out of the sound.

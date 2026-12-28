@@ -21,11 +21,7 @@ jobs:
           brew install --quiet --cask blackhole-16ch 2>&1 | tail -3 || true
           sudo killall coreaudiod || true; sleep 4
           SwitchAudioSource -t input -s "BlackHole 2ch"; SwitchAudioSource -t output -s "BlackHole 2ch"
-          clang -fobjc-arc -framework Foundation -framework CoreAudio -o /tmp/both try/both.m; clang -fobjc-arc -framework Foundation -framework CoreAudio -framework AudioToolbox -o /tmp/meter try/meter.m
-      - name: The call, four times
-        run: |
-          cd apps/device; go test -c -o /tmp/sound.test ./mac/sound 2>/dev/null; cd mac/sound; bad=0
-          for i in 1 2 3 4; do echo "== $i"; DEVICE_TEST_MICROPHONE=1 /tmp/sound.test -test.v -test.count=1 -test.timeout 100s -test.run 'Leaves' 2>&1 || bad=1; done; exit $bad
+          clang -fobjc-arc -Wno-unguarded-availability-new -framework AVFoundation -framework AudioToolbox -framework CoreAudio -framework Foundation -o /tmp/call try/call.m; clang -fobjc-arc -framework Foundation -framework CoreAudio -o /tmp/both try/both.m; clang -fobjc-arc -framework Foundation -framework CoreAudio -framework AudioToolbox -o /tmp/meter try/meter.m
       - name: whisper.cpp
         if: always()
         run: |

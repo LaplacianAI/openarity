@@ -172,7 +172,13 @@ static void echo(void) {
 	mark(@"the end");
 }
 
+// knock <device>: something falls down there
+static void knock(const char *device) {
+	enum { n = 24000 * 35 / 100 }; static int16_t s[n]; for (int i = 0; i < n; i++) s[i] = (arc4random_uniform(40000) - 20000) * exp(-i / 2400.) ; AudioStreamBasicDescription as = {24000, kAudioFormatLinearPCM, kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked, 2, 1, 2, 1, 16, 0}; AudioQueueRef q; AudioQueueNewOutput(&as, done, NULL, NULL, NULL, 0, &q);
+	CFStringRef id = uid(device); AudioQueueSetProperty(q, kAudioQueueProperty_CurrentDevice, &id, sizeof id); AudioQueueBufferRef b; AudioQueueAllocateBuffer(q, sizeof s, &b); memcpy(b->mAudioData, s, sizeof s); b->mAudioDataByteSize = sizeof s; AudioQueueEnqueueBuffer(q, b, 0, NULL); AudioQueueStart(q, NULL); rests(1);
+}
 int main(int c, char **v) { @autoreleasepool {
+	if (c > 2 && !strcmp(v[1], "knock")) { knock(v[2]); return 0; }
 	if (c > 3 && !strcmp(v[1], "tone")) { hertz = atof(v[3]); tone(v[2]); }
 	if (c > 3 && !strcmp(v[1], "meter")) meter(v[2], atoi(v[3]));
 	bool e = c > 1 && !strcmp(v[1], "echo"), k = c > 1 && !strcmp(v[1], "kept"); if (getenv("RATE")) inRate = outRate = atoi(getenv("RATE"));

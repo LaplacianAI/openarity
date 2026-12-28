@@ -15,15 +15,29 @@ func TestWhatIsTheirs(t *testing.T) {
 		"tell Priya that Friday works": "tell Priya that Friday works", "Priya can wait": "Priya can wait", "Friday is fine": "Friday is fine",
 		"Pria asks a bout Fry day": "Pria asks a bout Fry day", // which nobody can tell
 	} {
-		if got := Theirs(heard, said); got != want {
+		if got, _ := Theirs(heard, said); got != want {
 			t.Errorf("of %q they said %q, want %q", heard, got, want)
 		}
 	}
-	if got := Theirs("Stop.", "I can stop it."); got != "Stop." {
+	if got, _ := Theirs("Stop.", "I can stop it."); got != "Stop." {
 		t.Errorf("they stop it, and it hears %q", got)
 	}
-	if got := Theirs("Priya asks", ""); got != "Priya asks" {
+	if got, after := Theirs("Priya asks", ""); got != "Priya asks" || !after {
 		t.Errorf("where it said nothing they said %q", got)
+	}
+}
+
+// What comes after its own words is surely theirs where these were heard to their end.
+func TestWhatCameAfterItsOwn(t *testing.T) {
+	t.Parallel()
+	const said = "Priya asks about Friday, and she waits until noon."
+	for heard, want := range map[string]bool{
+		"Priya asks about Friday and she waits until noon. Yes, please.": true, "asks about Friday, and she waits until noon tell her yes": true,
+		"Priya asks about Friday and she waits until noon": true, "Priya asks about Friday no wait": false, "Priya asks about Friday, and she waits until new neon": false, "tell Priya": false,
+	} {
+		if _, after := Theirs(heard, said); after != want {
+			t.Errorf("%q: after its own %v, want %v", heard, after, want)
+		}
 	}
 }
 

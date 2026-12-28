@@ -6,6 +6,7 @@ import (
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/providers"
 	"github.com/LaplacianAI/openarity/apps/device/internal/speech"
+	"github.com/LaplacianAI/openarity/apps/device/internal/understand"
 )
 
 // talksFor is how long after they said something aloud an answer is still for their ears.
@@ -76,6 +77,7 @@ func (s *Shell) holds(yes bool) {
 type itself struct {
 	since time.Time // it said something since then, or none
 	both  bool      // the microphone hears that as well
+	on    bool      // it was talking as they began
 	maybe bool      // it may be that alone which is heard, and nobody talks
 }
 
@@ -89,23 +91,31 @@ func (s *Shell) itself() itself {
 		return itself{}
 	}
 	both := !s.o.Microphone.Alone()
-	return itself{since, both, both}
+	return itself{since: since, both: both, on: s.reads.On(), maybe: both}
 }
 
-// without is what they said of what was heard: without its own words, where there are some.
+// without is what they said of what was heard, without its own words. Where the microphone hears
+// both, nobody can tell them apart for sure while they are said at once: there only what ends it
+// counts, and what they say once it is over.
 func (i itself) without(s *Shell, h speech.Heard) speech.Heard {
 	if i.since.IsZero() {
 		return h
 	}
 	said, sofar := s.reads.Said(i.since), h.Words
+	theirs, after := speech.Theirs(h.Words, said)
+	if i.both {
+		surely := after || !i.on && theirs == h.Words
+		if quick := understand.Quickly(theirs); quick != understand.Stop && quick != understand.Mute && (s.reads.On() || !surely) {
+			theirs = ""
+		}
+		h.Words, h.Sure = theirs, theirs
+		return h
+	}
 	if all := strings.Fields(sofar); !h.Done && len(all) > 1 { // the last one may be cut
 		sofar = strings.Join(all[:len(all)-1], " ")
 	}
-	switch theirs := speech.Theirs(h.Words, said); {
-	case theirs == "" || speech.Theirs(sofar, said) == "" || speech.Echo(theirs):
+	if left, _ := speech.Theirs(sofar, said); theirs == "" || left == "" || speech.Echo(theirs) {
 		h.Words, h.Sure = "", ""
-	case i.both:
-		h.Words, h.Sure = theirs, speech.Theirs(h.Sure, said)
 	}
 	return h
 }

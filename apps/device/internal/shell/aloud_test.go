@@ -203,8 +203,8 @@ func TestWhatElseIsReadOut(t *testing.T) {
 	}
 }
 
-// It is silent once they talk, stop it, or have read enough: at once where the microphone
-// leaves its own voice out, and else as soon as it hears words that are not its own.
+// It is silent once they talk, stop it, or have read enough. Where the microphone hears its own
+// voice as well they have to say so.
 //
 //nolint:paralleltest // the key store is the process's
 func TestItIsSilentOnceTheyTalk(t *testing.T) {
@@ -212,13 +212,13 @@ func TestItIsSilentOnceTheyTalk(t *testing.T) {
 		alone bool
 		does  func(a *app, m *mic)
 	}{
-		"they talk":                      {true, func(_ *app, m *mic) { m.says("no") }},
-		"they talk, and it hears itself": {false, func(_ *app, m *mic) { m.says("no wait a moment") }},
-		"they type":                      {true, func(a *app, _ *mic) { a.does(Does{Do: DoSay, Text: "typed"}) }},
-		"they stop it":                   {true, func(a *app, _ *mic) { a.does(Does{Do: DoStop}) }},
-		"they put it away":               {true, func(a *app, _ *mic) { a.does(Does{Do: DoHush}) }},
-		"they want none any more":        {true, func(a *app, _ *mic) { a.does(Does{Do: DoRead}) }},
-		"they sign this computer out":    {true, func(a *app, _ *mic) { a.does(Does{Do: DoForget}) }},
+		"they talk":                         {true, func(_ *app, m *mic) { m.says("no") }},
+		"they stop it, and it hears itself": {false, func(_ *app, m *mic) { m.says("this takes long stop |2000") }},
+		"they type":                         {true, func(a *app, _ *mic) { a.does(Does{Do: DoSay, Text: "typed"}) }},
+		"they stop it":                      {true, func(a *app, _ *mic) { a.does(Does{Do: DoStop}) }},
+		"they put it away":                  {true, func(a *app, _ *mic) { a.does(Does{Do: DoHush}) }},
+		"they want none any more":           {true, func(a *app, _ *mic) { a.does(Does{Do: DoRead}) }},
+		"they sign this computer out":       {true, func(a *app, _ *mic) { a.does(Does{Do: DoForget}) }},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m, v := &mic{}, &aloud{}
@@ -316,31 +316,43 @@ func TestItDoesNotTalkOverThem(t *testing.T) {
 	}
 }
 
-// Its own voice comes back out of the loudspeaker. It goes on, nobody is told that, and an
-// agent may ask them something meanwhile. What they say on top of it goes out by itself.
+// Its own voice comes back out of the loudspeaker, by an ear that gets some of it wrong. It goes
+// on, nobody is told any of that, and an agent may ask them something meanwhile. What they say
+// after it is theirs, and what they say on top of it nobody can tell from it.
 //
 //nolint:paralleltest // the key store is the process's
 func TestItDoesNotAnswerItself(t *testing.T) {
 	m, v := &mic{}, &aloud{}
 	v.slow.Store(true)
-	s := newTeam(t, func(r *run) { r.writes("1", "Reply to Priya that Friday works.\n") })
+	s := newTeam(t, func(r *run) { r.writes(r.id, "Reply to Priya that Friday works.\n") })
 	a := readsOut(t, s, m, v, nil)
 	m.says("what is new |2000")
 	v.until(t, "en-IN: Reply to Priya that Friday works.…")
 	a.until("all is over", func(now Shows) bool { return !talks(now) && !now.Busy })
 	shown := a.shown()
 	m.says("reply to Priya |300 that Friday works |2000")
+	m.says("free a tab |2000")
+	m.says("and tell Max so |2000")
 	n := a.shown() - shown
 	equal(t, "they hear", s.heard(), []string{"what is new"})
 	if !a.reads.On() || n != 0 {
 		t.Errorf("it goes on: %v, and something new is on show %d times", a.reads.On(), n)
 	}
-	m.says("reply to Priya that and tell Max so |2000")
+
+	m.says("reply to Prya that") // and it ends while that is heard
+	a.reads.Silent()
+	m.says("Friday works and tell Max so |2000")
 	s.until(t, "they say more", func() bool { return len(s.said) == 2 })
 	equal(t, "they hear", s.heard(), []string{"what is new", "and tell Max so"})
-	if a.reads.On() {
-		t.Error("it reads on")
-	}
+	v.until(t, "en-IN: Reply to Priya that Friday works.…", "en-IN: Reply to Priya that Friday works.…")
+	m.says("free a tab")
+	a.reads.Silent()
+	m.says("|2000")
+	time.Sleep(100 * time.Millisecond)
+	equal(t, "they hear", s.heard(), []string{"what is new", "and tell Max so"})
+	m.says("she will be there |2000") // right after it
+	s.until(t, "they say more", func() bool { return len(s.said) == 3 })
+	equal(t, "they hear", s.heard(), []string{"what is new", "and tell Max so", "she will be there"})
 }
 
 // They see which voices one has, by the names that people know.

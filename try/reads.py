@@ -52,6 +52,14 @@ def reads_all(i):
     if not until('it reads the answer out', lambda: len(sounds(ended)) > 3, 15): return
     first = sounds(ended)[0][0] - ended; time.sleep(16); print(f'   round {i}: the first word {first:.2f} s after theirs; heard {spans(ended)}'); print('   it saw:', saw(ended))
     check('it did not answer itself: ' + str(said[n:]), len(said) == n); check(f'all of it was read out: {len(sounds(ended)) * .05:.1f} s', len(sounds(ended)) * .05 > 7)
+def busy(what):
+    top = sp.run('top -l 2 -s 1 -n 7 -o cpu -stats command,cpu | tail -7', shell=True, capture_output=True, text=True).stdout
+    print(f'   {what}, busy are:', ', '.join(' '.join(l.split()) for l in top.strip().splitlines()))
+def a_knock(): # it is silent for a moment and goes on where it was
+    ended = asks(); n = len(said)
+    if not until('it reads the answer out', lambda: len(sounds(ended)) > 3, 15): return
+    time.sleep(2); at_ = time.time(); sp.run(['/tmp/call', 'knock', 'BlackHole 2ch']); time.sleep(20); s = spans(ended); print('   a knock at', round(at_ - ended, 2), '; it was heard', s); print('   it saw:', saw(ended))
+    check('it goes on after a knock', sum(b - a for a, b, _ in s) > 9 and len(said) == n)
 def over_it():
     ended = asks(); n = len(said)
     if not until('it reads the answer out', lambda: len(sounds(ended)) > 3, 15): return
@@ -67,6 +75,8 @@ def over_it():
     print('   after stop it was heard', spans(ended), 'they said it at', round(began - ended, 2)); check('a stop ends it', not sounds(time.time() - 2)); print('   it saw:', saw(ended, 20))
 print('##### the loudspeaker is in the microphone, and macOS takes it out again'); where = 'BlackHole 2ch'; out(where)
 for i in range(2): unmute(); reads_all(i)
-print('##### headphones: nobody hears it but them'); where = 'BlackHole 16ch'; out(where); unmute(); reads_all(0); reads_all(1); over_it()
-print('##### the loudspeaker is in the microphone, and they talk there too'); both = True; b = sp.Popen(['/tmp/both']); time.sleep(6); out('Both'); unmute(); reads_all(0); reads_all(1); over_it()
+print('##### headphones: nobody hears it but them'); where = 'BlackHole 16ch'; out(where); busy('muted'); unmute(); busy('while it listens'); reads_all(0); busy('while it leaves its own voice out'); reads_all(1); a_knock(); over_it()
+print('##### the loudspeaker is in the microphone, and they talk there too'); both = True; b = sp.Popen(['/tmp/both']); time.sleep(6); out('Both'); unmute(); reads_all(0); reads_all(1)
+ended = asks(); n = len(said); until('it reads the answer out', lambda: len(sounds(ended)) > 3, 15); time.sleep(2); person('reply to Priya that Friday works').wait(); time.sleep(14); print('   over it they said something; it was heard', spans(ended), 'and the team heard', said[n:]); print('   it saw:', saw(ended, 20)); check('nothing of that goes out', len(said) == n)
+asks('open the calendar please'); time.sleep(3)
 does(do='hear', yes=False); p.stdin.close(); p.wait(20); t.kill(); b.kill(); [m.kill() for m in meters]; print('BAD:', bad) if bad else print('all of it works'); sys.exit(1 if bad else 0)
