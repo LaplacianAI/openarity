@@ -88,19 +88,23 @@ public struct Coming: Decodable, Equatable, Sendable {
 	}
 }
 
-/// Models is who hears them, and who makes the small decisions. Only one that is here gets
-/// to know what they say.
+/// Models is who hears them, who makes the small decisions, and who reads answers out, where
+/// they want that.
 public struct Models: Decodable, Equatable, Sendable {
 	public var hears: Work?
 	public var decides: Work
+	public var says: Work?
+	public var reads: Bool?
 	public var speaks: [String]
 	public var languages: [Language]
 	public var names: Bool
 	public var `try`: Try?
 
-	public init(hears: Work?, decides: Work, speaks: [String], languages: [Language], names: Bool = true, try is: Try? = nil) {
+	public init(hears: Work?, decides: Work, says: Work? = nil, reads: Bool? = nil, speaks: [String], languages: [Language], names: Bool = true, try is: Try? = nil) {
 		self.hears = hears
 		self.decides = decides
+		self.says = says
+		self.reads = reads
 		self.speaks = speaks
 		self.languages = languages
 		self.names = names
@@ -108,7 +112,13 @@ public struct Models: Decodable, Equatable, Sendable {
 	}
 
 	/// Who does a job, and who else could.
-	func of(_ job: Job) -> Work? { job == .hears ? hears : decides }
+	func of(_ job: Job) -> Work? {
+		switch job {
+		case .hears: hears
+		case .decides: decides
+		case .says: says
+		}
+	}
 }
 
 public struct Language: Decodable, Equatable, Identifiable, Sendable {
@@ -123,7 +133,7 @@ public struct Language: Decodable, Equatable, Identifiable, Sendable {
 }
 
 /// Job is one of the smaller jobs that they may give to somebody.
-public enum Job: String, Codable, Sendable { case hears, decides }
+public enum Job: String, Codable, Sendable { case hears, decides, says }
 
 public struct Work: Decodable, Equatable, Sendable {
 	public var by: String
@@ -152,19 +162,23 @@ public struct Who: Decodable, Equatable, Identifiable, Sendable {
 	public var here: Bool?
 	public var models: [String]?
 	public var others: [String]?
+	public var voices: [AVoice]?
+	public var voiced: Bool?
 	public var key: Bool?
 	public var last: String?
 	public var wants: String?
 	public var `where`: String?
 	public var at: Bool?
 
-	public init(id: String, name: String, says: String, here: Bool? = nil, models: [String]? = nil, others: [String]? = nil, key: Bool? = nil, last: String? = nil, wants: String? = nil, where is: String? = nil, at: Bool? = nil) {
+	public init(id: String, name: String, says: String, here: Bool? = nil, models: [String]? = nil, others: [String]? = nil, voices: [AVoice]? = nil, voiced: Bool? = nil, key: Bool? = nil, last: String? = nil, wants: String? = nil, where is: String? = nil, at: Bool? = nil) {
 		self.id = id
 		self.name = name
 		self.says = says
 		self.here = here
 		self.models = models
 		self.others = others
+		self.voices = voices
+		self.voiced = voiced
 		self.key = key
 		self.last = last
 		self.wants = wants
@@ -173,9 +187,22 @@ public struct Who: Decodable, Equatable, Identifiable, Sendable {
 	}
 }
 
+/// AVoice is a voice of somebody, by what people call it.
+public struct AVoice: Decodable, Equatable, Identifiable, Sendable {
+	public var id: String
+	public var name: String
+	public var of: String?
+
+	public init(id: String, name: String, of model: String? = nil) {
+		self.id = id
+		self.name = name
+		self.of = model
+	}
+}
+
 /// Try is somebody who does a job once, before they choose who does it.
 public struct Try: Decodable, Equatable, Sendable {
-	public enum Went: String, Decodable, Sendable { case on, listens, well, late, not }
+	public enum Went: String, Decodable, Sendable { case on, listens, speaks, well, late, not }
 
 	public var `for`: Job
 	public var by: String
@@ -298,7 +325,7 @@ public struct App: Decodable, Equatable, Identifiable, Sendable {
 
 /// Does is something they did.
 public struct Does: Encodable, Equatable, Sendable {
-	public enum Deed: String, Encodable, Sendable { case say, answer, again, stop, link, unlink, forget, allow, may, app, hear, mic, pick, `try`, has, key, `where`, speak, names }
+	public enum Deed: String, Encodable, Sendable { case say, answer, again, stop, link, unlink, forget, allow, may, app, hear, mic, pick, `try`, has, key, `where`, speak, names, read, hush }
 
 	public var `do`: Deed
 	public var text: String?

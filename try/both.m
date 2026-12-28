@@ -11,6 +11,5 @@ int main(void) { @autoreleasepool {
 	NSString *a = uid(@"BlackHole 16ch"), *b = uid(@"BlackHole 2ch"); NSLog(@"%@ %@", a, b); if (!a || !b) return 1;
 	NSDictionary *d = @{@kAudioAggregateDeviceNameKey: @"Both", @kAudioAggregateDeviceUIDKey: @"both-of-them", @kAudioAggregateDeviceIsStackedKey: @1, @kAudioAggregateDeviceMainSubDeviceKey: a, @kAudioAggregateDeviceSubDeviceListKey: @[@{@kAudioSubDeviceUIDKey: a}, @{@kAudioSubDeviceUIDKey: b, @kAudioSubDeviceDriftCompensationKey: @1}]};
 	AudioObjectID id = 0; OSStatus e = AudioHardwareCreateAggregateDevice((__bridge CFDictionaryRef)d, &id); NSLog(@"made %d: %u", (int)e, id); if (e) return 1;
-	sleep(1); AudioObjectPropertyAddress out = {kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyScopeGlobal, 0}; e = AudioObjectSetPropertyData(kAudioObjectSystemObject, &out, 0, NULL, sizeof id, &id); NSLog(@"it is the default one: %d", (int)e);
 	printf("ready\n"); fflush(stdout); while (1) sleep(1000);
 }}
