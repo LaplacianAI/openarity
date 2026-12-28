@@ -109,11 +109,16 @@ func (s *Shell) hush() {
 // again: they typed, had enough, or left their computer.
 func (s *Shell) quiet() {
 	s.mu.Lock()
+	s.forEyes()
+	s.mu.Unlock()
+	s.hush()
+}
+
+// forEyes has nothing more of any run read out. The lock is held.
+func (s *Shell) forEyes() {
 	for _, t := range s.outs {
 		t.known, t.since = true, time.Time{}
 	}
-	s.mu.Unlock()
-	s.hush()
 }
 
 // theySpeak is what they speak.
@@ -124,12 +129,13 @@ func (s *Shell) theySpeak() []string {
 	return s.o.Who.Chosen().Speaks
 }
 
-// unread is that something could not be read out.
+// unread is that something could not be read out. The rest of it is not tried either.
 func (s *Shell) unread(err error) {
 	if s.o.Who == nil {
 		return
 	}
 	s.change(func() {
+		s.forEyes()
 		for i := range s.now.Talk {
 			s.now.Talk[i].Aloud = false
 		}

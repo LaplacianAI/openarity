@@ -213,6 +213,15 @@ func TestTheyLookForAModel(t *testing.T) {
 	if l.did("look cooks tamil") != 0 {
 		t.Error("it looks for a model for no job")
 	}
+	a.does(Does{Do: DoGet, For: "hears", Text: tamil.ID()}) // which is on show no more
+	a.does(Does{Do: DoLook, For: "decides", Text: "kev"})
+	a.until("it is found", func(now Shows) bool { return now.Models.Look != nil && now.Models.Look.Went == WentWell })
+	a.does(Does{Do: DoGet, For: "hears", Text: tamil.ID()}) // nor is it what they look at
+	a.does(Does{Do: DoGet, For: "decides", Text: tamil.ID() + "x"})
+	time.Sleep(50 * time.Millisecond)
+	if l.did("get "+tamil.ID()) != 0 {
+		t.Error("a model comes that they were told nothing of")
+	}
 }
 
 // A model that they got does its job once all of it is there and they chose it. It is there

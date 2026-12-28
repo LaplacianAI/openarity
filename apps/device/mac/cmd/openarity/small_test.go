@@ -78,6 +78,9 @@ func TestTheSmallModelNeedsItsEngine(t *testing.T) {
 	if len(o.Models) != 1 || o.Models[0].Job != providers.Decides || o.Models[0].Size != local.Qev.Size {
 		t.Fatalf("with an engine: %+v", o)
 	}
+	if s, is := o.Shelf.(*local.Shelf); !is || s.By(providers.Decides) == nil || s.By(providers.Hears) != nil || s.By(providers.Says) != nil {
+		t.Error("a model may be got that no engine here runs")
+	}
 	if _, err := o.Judge.Risky(t.Context(), act.App{Name: "Mail"}, "Publish"); err == nil {
 		t.Error("a model that is not there yet knows what a button does")
 	}
