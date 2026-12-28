@@ -201,8 +201,8 @@ static OSStatus made(void) {
 	AURenderCallbackStruct ear = {callHears, NULL}, mouth = {callSays, NULL};
 	AUVoiceIOOtherAudioDuckingConfiguration least = {.mEnableAdvancedDucking = false, .mDuckingLevel = kAUVoiceIOOtherAudioDuckingLevelMin};
 	AudioUnitSetProperty(call.unit, kAUVoiceIOProperty_OtherAudioDuckingConfiguration, kAudioUnitScope_Global, 0, &least, sizeof least);
-	if ((ZZ(1, e = AudioUnitSetProperty(call.unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, hears, &call.in, sizeof call.in))) ||
-		(ZZ(2, e = AudioUnitSetProperty(call.unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, says, &out, sizeof out))) ||
+	if ((ZZ(1, e = AudioUnitSetProperty(call.unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, says, &out, sizeof out))) ||
+		(ZZ(2, e = AudioUnitSetProperty(call.unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, hears, &call.in, sizeof call.in))) ||
 		(ZZ(3, e = AudioUnitSetProperty(call.unit, kAudioOutputUnitProperty_SetInputCallback, kAudioUnitScope_Global, hears, &ear, sizeof ear))) ||
 		(ZZ(4, e = AudioUnitSetProperty(call.unit, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, says, &mouth, sizeof mouth))) ||
 		(ZZ(5, e = AudioUnitSetProperty(call.unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, hears, &as, sizeof as))) ||

@@ -22,12 +22,13 @@ jobs:
           sudo killall coreaudiod || true; sleep 4
           clang -fobjc-arc -framework Foundation -framework CoreAudio -o /tmp/both try/both.m
           SwitchAudioSource -t input -s "BlackHole 2ch"; SwitchAudioSource -t output -s "BlackHole 2ch"
-      - name: Two loudspeakers as one
+      - name: Two loudspeakers as one, several times
         run: |
-          (/tmp/both &) ; sleep 6; SwitchAudioSource -t output -s "Both"; sleep 2; SwitchAudioSource -c -t output
-          cd apps/device && DEVICE_TEST_MICROPHONE=1 go test -v -count=1 -timeout 400s -run 'Leaves|Played' ./mac/sound 2>&1 | grep -v 'ld. warning'; pkill /tmp/both || true
-      - name: One loudspeaker
+          (/tmp/both &) ; sleep 6; SwitchAudioSource -t output -s "Both"; sleep 2
+          cd apps/device && go test -c -o /tmp/sound.test ./mac/sound 2>/dev/null; cd mac/sound
+          for i in 1 2 3; do echo "== $i"; DEVICE_TEST_MICROPHONE=1 /tmp/sound.test -test.v -test.count=1 -test.timeout 100s -test.run 'Leaves' 2>&1; done; pkill /tmp/both || true
+      - name: One loudspeaker, several times
         if: always()
         run: |
-          SwitchAudioSource -t output -s "BlackHole 2ch"; sleep 2
-          cd apps/device && DEVICE_TEST_MICROPHONE=1 go test -v -count=1 -timeout 400s -run 'Leaves|Played' ./mac/sound 2>&1 | grep -v 'ld. warning'
+          SwitchAudioSource -t output -s "BlackHole 2ch"; sleep 2; cd apps/device/mac/sound
+          for i in 1 2 3 4 5 6; do echo "== $i"; DEVICE_TEST_MICROPHONE=1 /tmp/sound.test -test.v -test.count=1 -test.timeout 100s -test.run 'Leaves' 2>&1; done
