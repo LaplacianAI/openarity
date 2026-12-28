@@ -5,6 +5,8 @@ import (
 	"context"
 	"regexp"
 	"slices"
+	"strings"
+	"unicode"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/providers/offer"
 )
@@ -26,6 +28,11 @@ var hints = map[Job]*regexp.Regexp{
 	Decides: regexp.MustCompile(`(?i)decision|system-?one|(?:^|[^a-z])(?:jev|clef|kev|qev|laya)(?:[^a-z]|$)`),
 }
 
+// named is whether something can be the name of a model: it goes into a request, and on show.
+func named(name string) bool {
+	return name != "" && len(name) <= 200 && strings.IndexFunc(name, func(r rune) bool { return !unicode.IsGraphic(r) }) < 0
+}
+
 // othersMost is how many of the others are shown. Of more than that people type a name.
 const othersMost = 300
 
@@ -37,7 +44,7 @@ func Models(job Job, known []string, has []offer.Model) (models, others []string
 	slices.SortStableFunc(has, func(a, b offer.Model) int { return cmp.Compare(b.Made, a.Made) })
 	for _, m := range has {
 		switch {
-		case m.Name == "" || slices.Contains(models, m.Name) || slices.Contains(others, m.Name):
+		case !named(m.Name) || slices.Contains(models, m.Name) || slices.Contains(others, m.Name):
 		case m.For == string(job) || m.For == "" && hints[job].MatchString(m.Name):
 			models = append(models, m.Name)
 		case m.For == "" && len(others) < othersMost:

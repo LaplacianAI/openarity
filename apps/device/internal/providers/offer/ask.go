@@ -138,3 +138,16 @@ func Address(written string) (string, error) {
 	}
 	return strings.TrimSuffix(written, "/v1"), nil
 }
+
+// Host is whom a gateway's address leads to, or nothing where it is none.
+func Host(written string) string {
+	address, err := Address(written)
+	if err != nil {
+		return ""
+	}
+	u, err := url.Parse(address)
+	if err != nil {
+		return ""
+	}
+	return strings.ToLower(u.Host)
+}

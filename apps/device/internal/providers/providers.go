@@ -63,8 +63,10 @@ type Chosen struct {
 	// Nameless is that no name that may come up goes to one that hears them elsewhere.
 	Nameless bool `json:"nameless,omitempty"`
 	// Where is what one has to know beside its key, by its ID: the address of a gateway, or
-	// whose account it is.
+	// whose account it is. For is the host that a gateway's
+	// key was given for: it goes to no other.
 	Where map[string]string `json:"where,omitempty"`
+	For   map[string]string `json:"for,omitempty"`
 }
 
 // Of is who does a job.
@@ -159,7 +161,7 @@ func (s *Set) Choose(c Chosen) (hearing, deciding error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	c.Speaks, c.Where = slices.Clone(c.Speaks), maps.Clone(c.Where)
+	c.Speaks, c.Where, c.For = slices.Clone(c.Speaks), maps.Clone(c.Where), maps.Clone(c.For)
 	s.chosen, s.hears, s.decides = c, hears, decides
 	close(s.changed)
 	s.changed = make(chan struct{})
@@ -180,7 +182,9 @@ func (s *Set) opens(c Chosen, by Choice) (offer.Provider, offer.Access, error) {
 	where := c.Where[p.ID]
 	switch {
 	case p.At:
-		a.Address, err = offer.Address(where)
+		if a.Address, err = offer.Address(where); c.For[p.ID] != offer.Host(where) {
+			a.Key = "" // which is for somebody else
+		}
 	case a.Key == "":
 		err = fmt.Errorf("there is no key for %s", p.Name)
 	case p.Account != "" && where == "":
@@ -203,7 +207,7 @@ func (s *Set) Chosen() Chosen {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c := s.chosen
-	c.Speaks, c.Where = slices.Clone(c.Speaks), maps.Clone(c.Where)
+	c.Speaks, c.Where, c.For = slices.Clone(c.Speaks), maps.Clone(c.Where), maps.Clone(c.For)
 	return c
 }
 

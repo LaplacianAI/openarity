@@ -1952,6 +1952,7 @@ func TestTheRestKnowsWhoseMailIsOpen(t *testing.T) {
 					if err := on.Press(t.Context(), mail.App, v[row]); err != nil {
 						t.Fatal(err)
 					}
+					time.Sleep(time.Second) // until it is open: at the same moment either may be first
 				}
 				if err := talk.End(t.Context(), "…that Friday works.", "Reply to Priya that Friday works."); err != nil {
 					t.Fatal(err)
