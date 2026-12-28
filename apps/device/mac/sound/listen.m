@@ -93,10 +93,10 @@ static OSStatus alone(OAMic *m) {
 		m->engine = [AVAudioEngine new];
 		AVAudioInputNode *in = m->engine.inputNode;
 		if (![in setVoiceProcessingEnabled:YES error:&no]) return no.code ? (OSStatus)no.code : cannot;
-		if (getenv("ZZ_NO_AGC") && *getenv("ZZ_NO_AGC")) in.voiceProcessingAGCEnabled = NO;
-		if (@available(macOS 14.0, *)) { // music goes on as loud as it can beside that
-			in.voiceProcessingOtherAudioDuckingConfiguration = (AVAudioVoiceProcessingOtherAudioDuckingConfiguration){.enableAdvancedDucking = NO, .duckingLevel = AVAudioVoiceProcessingOtherAudioDuckingLevelMin};
-		}
+		const char *zz = getenv("ZZ_DUCK") ?: "";
+		AVAudioVoiceProcessingOtherAudioDuckingConfiguration least = {.enableAdvancedDucking = NO, .duckingLevel = AVAudioVoiceProcessingOtherAudioDuckingLevelMin}, more = {.enableAdvancedDucking = YES, .duckingLevel = AVAudioVoiceProcessingOtherAudioDuckingLevelMin};
+		if (strstr(zz, "before")) in.voiceProcessingOtherAudioDuckingConfiguration = least;
+		if (strstr(zz, "advanced")) in.voiceProcessingOtherAudioDuckingConfiguration = more;
 		AVAudioFormat *from = [in outputFormatForBus:0];
 		if (from.sampleRate <= 0 || !from.channelCount) return cannot;
 		m->by = [[AVAudioConverter alloc] initFromFormat:from toFormat:[[AVAudioFormat alloc] initWithCommonFormat:AVAudioPCMFormatInt16 sampleRate:rate channels:1 interleaved:YES]];
@@ -114,7 +114,14 @@ static OSStatus alone(OAMic *m) {
 				if (!mic->over) micChanged(mic->h);
 			}
 		}];
-		if ([m->engine startAndReturnError:&no]) return 0;
+		if ([m->engine startAndReturnError:&no]) {
+			if (strstr(zz, "after")) in.voiceProcessingOtherAudioDuckingConfiguration = least;
+			AUVoiceIOOtherAudioDuckingConfiguration is = {0}, want = {.mEnableAdvancedDucking = false, .mDuckingLevel = kAUVoiceIOOtherAudioDuckingLevelMin}; UInt32 size = sizeof is; OSStatus e1 = 0;
+			if (strstr(zz, "unit")) e1 = AudioUnitSetProperty(in.audioUnit, kAUVoiceIOProperty_OtherAudioDuckingConfiguration, kAudioUnitScope_Global, 0, &want, sizeof want);
+			OSStatus e2 = AudioUnitGetProperty(in.audioUnit, kAUVoiceIOProperty_OtherAudioDuckingConfiguration, kAudioUnitScope_Global, 0, &is, &size);
+			fprintf(stderr, "    zz_try_test.go:0: '%s': set %d, get %d: advanced %d level %d\n", zz, (int)e1, (int)e2, is.mEnableAdvancedDucking, (int)is.mDuckingLevel);
+			return 0;
+		}
 	} @catch (NSException *e) {
 	}
 	if (m->stopped) [NSNotificationCenter.defaultCenter removeObserver:m->stopped];

@@ -94,42 +94,35 @@ func TestZZDuck(t *testing.T) {
 		out, _ := exec.Command("osascript", "-e", "get volume settings").CombinedOutput()
 		t.Logf("%-46s %s", "volumes "+when, out)
 	}
-	for _, out := range []string{"BlackHole 16ch", "BlackHole 2ch"} {
-		to(t, "output", out)
-		for _, agc := range []string{"", "1"} {
-			t.Setenv("ZZ_NO_AGC", agc)
-			volumes("before")
-			says("no microphone, no agc "+agc, out)
-			ctx, over := context.WithCancel(t.Context())
-			m := &Microphone{}
-			sound, err := m.Listen(ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
-			go func() {
-				for range sound {
-				}
-			}()
-			says("a plain microphone", out)
-			m.LeaveOut()
-			for began := time.Now(); !m.Alone() && time.Since(began) < 10*time.Second; {
-				time.Sleep(10 * time.Millisecond)
-			}
-			volumes("as it leaves it out")
-			for i := range 2 {
-				says(fmt.Sprintf("it leaves it out (%v), %d", m.Alone(), i), out)
-			}
-			person()
-			says("and somebody talked", out)
-			volumes("then")
-			from := time.Now()
-			_ = exec.Command("/usr/bin/say", "-v", "Samantha", "another program says something for a while").Run()
-			t.Logf("%-46s %s", "another program", at[out].profile(from, time.Now()))
-			over()
-			time.Sleep(2 * time.Second)
-			volumes("after it")
-			says("no microphone after it", out)
+	out := "BlackHole 16ch"
+	to(t, "output", out)
+	for _, how := range []string{"none", "before", "after", "before after", "unit", "advanced"} {
+		t.Setenv("ZZ_DUCK", how)
+		ctx, over := context.WithCancel(t.Context())
+		m := &Microphone{}
+		sound, err := m.Listen(ctx)
+		if err != nil {
+			t.Fatal(err)
 		}
+		go func() {
+			for range sound {
+			}
+		}()
+		m.LeaveOut()
+		for began := time.Now(); !m.Alone() && time.Since(began) < 10*time.Second; {
+			time.Sleep(10 * time.Millisecond)
+		}
+		time.Sleep(500 * time.Millisecond)
+		says(fmt.Sprintf("%s: it leaves it out (%v)", how, m.Alone()), out)
+		person()
+		says(how+": and somebody talked", out)
+		from := time.Now()
+		_ = exec.Command("/usr/bin/say", "-v", "Samantha", "another program says something for a while").Run()
+		t.Logf("%-46s %s", how+": another program", at[out].profile(from, time.Now()))
+		over()
+		time.Sleep(2 * time.Second)
+		says("no microphone after it", out)
 	}
+	_ = volumes
 	to(t, "output", "BlackHole 2ch")
 }
