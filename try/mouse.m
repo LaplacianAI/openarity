@@ -18,14 +18,14 @@ int main(int n, char **v) { @autoreleasepool {
 	}
 	if (!strcmp(v[1], "key")) { // mouse key <code> [cmd]
 		for (int down = 1; down >= 0; down--) {
-			CGEventRef e = CGEventCreateKeyboardEvent(NULL, atoi(v[2]), down); if (n > 3) CGEventSetFlags(e, kCGEventFlagMaskCommand); CGEventPost(kCGHIDEventTap, e); CFRelease(e); usleep(40000);
+			CGEventRef e = CGEventCreateKeyboardEvent(NULL, atoi(v[2]), down); CGEventSetFlags(e, n > 3 ? kCGEventFlagMaskCommand : 0); CGEventPost(kCGHIDEventTap, e); CFRelease(e); usleep(40000);
 		}
 		return 0;
 	}
 	if (!strcmp(v[1], "type")) {
 		NSString *all = @(v[2]);
 		for (NSUInteger i = 0; i < all.length; i++) for (int down = 1; down >= 0; down--) {
-			unichar c = [all characterAtIndex:i]; CGEventRef e = CGEventCreateKeyboardEvent(NULL, 0, down); CGEventKeyboardSetUnicodeString(e, 1, &c); CGEventPost(kCGHIDEventTap, e); CFRelease(e); usleep(12000);
+			unichar c = [all characterAtIndex:i]; CGEventRef e = CGEventCreateKeyboardEvent(NULL, 0, down); CGEventKeyboardSetUnicodeString(e, 1, &c); CGEventSetFlags(e, 0); CGEventPost(kCGHIDEventTap, e); CFRelease(e); usleep(12000);
 		}
 		return 0;
 	}
