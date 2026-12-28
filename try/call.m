@@ -114,6 +114,25 @@ static void kept(void) { // nobody else uses the microphone here
 	starts(); rests(1); mark([NSString stringWithFormat:@"on: %u", used(kAudioHardwarePropertyDefaultInputDevice)]); AudioOutputUnitStop(unit); rests(1); mark([NSString stringWithFormat:@"stopped: %u", used(kAudioHardwarePropertyDefaultInputDevice)]);
 	for (int i = 0; i < 3; i++) { starts(); rests(.3); AudioOutputUnitStop(unit); rests(.3); } AudioUnitUninitialize(unit); rests(.5); mark([NSString stringWithFormat:@"taken down: %u", used(kAudioHardwarePropertyDefaultInputDevice)]); AudioComponentInstanceDispose(unit); rests(1); mark([NSString stringWithFormat:@"let go: %u", used(kAudioHardwarePropertyDefaultInputDevice)]);
 }
+static AudioObjectID firstPart(AudioObjectID device) { AudioObjectPropertyAddress a = {kAudioAggregateDevicePropertyActiveSubDeviceList, kAudioObjectPropertyScopeGlobal, 0}; AudioObjectID all[32]; UInt32 s = sizeof all; OSStatus e = AudioObjectGetPropertyData(device, &a, 0, NULL, &s, all); mark([NSString stringWithFormat:@"    parts of %u: %d, %u, the first is %u", device, (int)e, (unsigned)(s / 4), e || s < 4 ? 0 : all[0]]); return e || s < 4 ? device : all[0]; }
+static void parts(void) {
+	AudioObjectID in = chosen(kAudioHardwarePropertyDefaultInputDevice), out = chosen(kAudioHardwarePropertyDefaultOutputDevice), part = firstPart(out);
+	for (int v = 0; v < 7; v++) {
+		mark([NSString stringWithFormat:@"way %d", v]);
+		AudioComponentDescription d = {kAudioUnitType_Output, kAudioUnitSubType_VoiceProcessingIO, kAudioUnitManufacturer_Apple, 0, 0};
+		if (TRY("new", AudioComponentInstanceNew(AudioComponentFindNext(NULL, &d), &unit))) continue;
+		if (v == 1) TRY("uninitialize", AudioUnitUninitialize(unit));
+		if (v == 2) rests(1);
+		if (v != 6) { TRY("the loudspeaker", AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, v == 3 ? kAudioUnitScope_Output : kAudioUnitScope_Global, 0, &part, sizeof part)); if (v != 4) TRY("the microphone", AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, v == 3 ? kAudioUnitScope_Input : kAudioUnitScope_Global, 1, &in, sizeof in)); }
+		if (v == 5) { TRY("initialize", AudioUnitInitialize(unit)); TRY("uninitialize", AudioUnitUninitialize(unit)); TRY("the loudspeaker", AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &part, sizeof part)); TRY("the microphone", AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 1, &in, sizeof in)); }
+		AURenderCallbackStruct ih = {hears, NULL}, ig = {gives, NULL}; AudioUnitSetProperty(unit, kAudioOutputUnitProperty_SetInputCallback, kAudioUnitScope_Global, 1, &ih, sizeof ih); AudioUnitSetProperty(unit, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0, &ig, sizeof ig);
+		AudioStreamBasicDescription as = {16000, kAudioFormatLinearPCM, kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked, 2, 1, 2, 1, 16, 0}; TRY("format in", AudioUnitSetProperty(unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 1, &as, sizeof as)); TRY("format out", AudioUnitSetProperty(unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0, &as, sizeof as));
+		if (!TRY("initialize", AudioUnitInitialize(unit))) starts();
+		AudioOutputUnitStop(unit); AudioUnitUninitialize(unit); AudioComponentInstanceDispose(unit); rests(.5);
+	}
+	// macOS is told to use one of them for the time that it takes to make one
+	mark(@"way 7: another one is chosen while it is made"); AudioObjectPropertyAddress o = {kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyScopeGlobal, 0}; (void)o; mark(@"    not tried: it is theirs to choose");
+}
 static void loud(void) {
 	measuresInside(); plain(); rests(2); deaf = 0; mark(@"nothing but the plain microphone"); rests(1.5); since(@"that");
 	mark(@"the unit is made and set up"); makes(); TRY("initialize", AudioUnitInitialize(unit)); rests(1.5);
@@ -157,5 +176,5 @@ int main(int c, char **v) { @autoreleasepool {
 	if (c > 3 && !strcmp(v[1], "tone")) { hertz = atof(v[3]); tone(v[2]); }
 	if (c > 3 && !strcmp(v[1], "meter")) meter(v[2], atoi(v[3]));
 	bool e = c > 1 && !strcmp(v[1], "echo"), k = c > 1 && !strcmp(v[1], "kept"); if (getenv("RATE")) inRate = outRate = atoi(getenv("RATE"));
-	dispatch_async(dispatch_get_global_queue(0, 0), ^{ if (e) echo(); else if (k) kept(); else loud(); exit(0); }); dispatch_main();
+	dispatch_async(dispatch_get_global_queue(0, 0), ^{ if (e) echo(); else if (k) kept(); else if (c > 1 && !strcmp(v[1], "parts")) parts(); else loud(); exit(0); }); dispatch_main();
 }}
