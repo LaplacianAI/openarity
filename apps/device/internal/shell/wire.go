@@ -90,9 +90,10 @@ type Who struct {
 	Name string `json:"name"`
 	Says string `json:"says"` // what there is to say of it
 	Here bool   `json:"here,omitempty"`
-	// Models are those of its own they may choose from, the usual one first. With none they
-	// name one.
+	// Models are those of its own that do this job, the usual one first, and Others what else
+	// it has: nobody says what these do. They may also name one that is in neither.
 	Models []string `json:"models,omitempty"`
+	Others []string `json:"others,omitempty"`
 	// Key is that one is kept for it, and Last its last letters. Wants is what else it has to
 	// know, and Where what it is. At is that this is where it is, and that it may want no key.
 	Key   bool   `json:"key,omitempty"`
@@ -237,6 +238,7 @@ const (
 
 	DoPick  = "pick"  // By does a job from now on, by its model Text
 	DoTry   = "try"   // By does it once, or, with no Yes, need not any more
+	DoHas   = "has"   // they look at which models By has
 	DoKey   = "key"   // Key opens By. With none the one that is kept is taken away
 	DoWhere = "where" // By has to know Text as well (Who.Wants)
 	DoSpeak = "speak" // they speak the languages Text, by their codes

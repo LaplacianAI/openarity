@@ -42,6 +42,9 @@
           "models": [
             "saaras:v4"
           ],
+          "others": [
+            "bulbul:v4"
+          ],
           "key": true,
           "last": "3f2a"
         },
@@ -68,6 +71,9 @@
           "here": true,
           "models": [
             "small"
+          ],
+          "others": [
+            "large"
           ],
           "key": true,
           "last": "9c1e",

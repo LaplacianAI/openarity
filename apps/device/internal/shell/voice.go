@@ -30,11 +30,10 @@ type wish struct {
 	once func()
 }
 
-// hear is that it is to hear them, or to be muted. It does not wait. A try is over then.
+// hear is that it is to hear them, or to be muted. It does not wait. A try has the microphone,
+// so it is over with either.
 func (s *Shell) hear(yes bool) {
-	if yes {
-		s.ends()
-	}
+	s.ends()
 	select {
 	case s.toHear <- wish{on: yes}:
 	default: // nothing hears them here, or they pressed it many times
@@ -52,12 +51,17 @@ func (s *Shell) listens(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case next := <-s.toHear:
-			for next.on || next.once != nil {
-				if next.once != nil {
-					next.once()
-					break
+			for on := false; next.on || next.once != nil; {
+				if next.once == nil {
+					on, next = true, s.unmuted(ctx, h)
+					continue
 				}
-				next = s.unmuted(ctx, h)
+				next.once()
+				select {
+				case next = <-s.toHear: // which they said meanwhile
+				default:
+					next = wish{on: on} // a try leaves it as it was
+				}
 			}
 		}
 	}

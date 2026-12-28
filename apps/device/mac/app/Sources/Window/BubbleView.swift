@@ -268,7 +268,7 @@ struct Talk: View {
 		case .app: ("Allow \(e.of ?? "it")", Does(.app, text: e.of, yes: true))
 		case .forget: ("Forget it here", Does(.forget))
 		case .mic: ("Open System Settings", Does(.mic))
-		case .say, .answer, .again, .stop, .link, .unlink, .hear, .pick, .try, .key, .where, .speak, .names, nil: nil
+		case .say, .answer, .again, .stop, .link, .unlink, .hear, .pick, .try, .key, .where, .has, .speak, .names, nil: nil
 		}
 	}
 }

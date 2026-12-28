@@ -31,10 +31,10 @@ import Testing
 		#expect(now.models == Models(
 			hears: Work(by: "gateway", model: "whisper-1", ms: 640, why: "Your gateway does not answer", who: [
 				Who(id: "here", name: "Whisper small", says: "264 MB", here: true),
-				Who(id: "sarvam", name: "Sarvam AI", says: "22 Indian languages", models: ["saaras:v4"], key: true, last: "3f2a"),
+				Who(id: "sarvam", name: "Sarvam AI", says: "22 Indian languages", models: ["saaras:v4"], others: ["bulbul:v4"], key: true, last: "3f2a"),
 				Who(id: "gateway", name: "Your gateway", says: "LiteLLM", wants: "Address", where: "https://gateway.example.com", at: true),
 			]),
-			decides: Work(by: "rules", model: "small", ms: 210, why: "it is locked", who: [Who(id: "rules", name: "Rules only", says: "No model", here: true, models: ["small"], key: true, last: "9c1e", wants: "Account ID", where: "a1", at: true)]),
+			decides: Work(by: "rules", model: "small", ms: 210, why: "it is locked", who: [Who(id: "rules", name: "Rules only", says: "No model", here: true, models: ["small"], others: ["large"], key: true, last: "9c1e", wants: "Account ID", where: "a1", at: true)]),
 			speaks: ["en-IN", "ta-IN"], languages: [Language(code: "en-IN", name: "English (India)"), Language(code: "ta-IN", name: "Tamil")], names: true,
 			try: Try(for: .hears, by: "sarvam", model: "saaras:v4", went: .late, title: "Open Slack", text: "Heard in 1.4 s.", do: "mic")
 		))
@@ -54,7 +54,7 @@ import Testing
 			Does(.again), Does(.stop), Does(.link, text: "openarity.example.com"), Does(.unlink), Does(.forget), Does(.allow), Does(.may, yes: true), Does(.app, text: "Slack", yes: true),
 			Does(.hear, yes: true), Does(.hear), Does(.mic),
 			Does(.pick, text: "saaras:v4", by: "sarvam", for: .hears), Does(.try, text: "saaras:v4", yes: true, by: "sarvam", for: .hears), Does(.try),
-			Does(.key, by: "sarvam", key: "3f2a"), Does(.where, text: "https://gateway.example.com", by: "gateway"), Does(.speak, text: "en-IN ta-IN"), Does(.names, yes: true),
+			Does(.has, by: "sarvam"), Does(.key, by: "sarvam", key: "3f2a"), Does(.where, text: "https://gateway.example.com", by: "gateway"), Does(.speak, text: "en-IN ta-IN"), Does(.names, yes: true),
 		]
 		let read = { (line: Data) in try JSONSerialization.jsonObject(with: line) as? [String: AnyHashable] }
 		let want = try String(contentsOf: Self.shared.appending(path: "does.jsonl"), encoding: .utf8).split(separator: "\n").map { try read(Data($0.utf8)) }
@@ -446,8 +446,8 @@ import Testing
 		b.core.stop()
 	}
 
-	/// Nobody is heard any more once they lock their screen, close the lid, or somebody else
-	/// uses this Mac. The centers are our own: other apps go by those of macOS too.
+	/// Nobody is heard any more once they lock their screen, let their Mac sleep, or somebody
+	/// else uses it. The centers are our own: other apps go by those of macOS too.
 	@Test func whoeverLeavesIsNotHeard() async throws {
 		for (name, everywhere) in [(NSWorkspace.willSleepNotification, false), (NSWorkspace.sessionDidResignActiveNotification, false), (Notification.Name("com.apple.screenIsLocked"), true)] {
 			let b = try Beneath(#"say() { echo '{"linked":{"server":"s","team":"t"},"allowed":true,"may":true,"talk":[],"apps":[],"voice":{"on":'$1'}}'; }; say true; while read line; do echo "$line" >> told; say false; done"#)
@@ -458,12 +458,26 @@ import Testing
 			(everywhere ? work : all).post(name: name, object: nil) // where nobody says it
 			(everywhere ? all : work).post(name: name, object: nil)
 			await b.until("it is muted") { b.core.shows.voice?.on == false }
-			(everywhere ? all : work).post(name: name, object: nil) // it is muted already
-			try await Task.sleep(for: .milliseconds(50))
-			let told = b.file("told").split(separator: "\n")
-			#expect(told.count == 1 && told.first?.contains("hear") == true && told.first?.contains("false") == true)
+			(everywhere ? all : work).post(name: name, object: nil) // it may be about to hear them
+			await b.until("it is told again") { b.file("told").split(separator: "\n").count == 2 }
+			#expect(b.file("told").split(separator: "\n").allSatisfy { $0.contains("hear") && $0.contains("false") })
 			withExtendedLifetime(leaving) { b.core.stop() }
 		}
+	}
+
+	/// macOS tells an app that is not in front of a locked screen only later, unless that says
+	/// otherwise. This one is never in front. The name is one that nobody else goes by.
+	@Test func itHearsOfALockedScreenAtOnce() async throws {
+		let b = try Beneath(#"echo '{"linked":{"server":"s","team":"t"},"allowed":true,"may":true,"talk":[],"apps":[],"voice":{"on":true}}'; cat > told"#)
+		b.core.start()
+		await b.until("it hears them") { b.core.shows.voice?.on == true }
+		let all = DistributedNotificationCenter.default(), was = all.suspended, locks = Notification.Name("io.github.laplacianai.openarity.test-\(UUID().uuidString)")
+		let leaving = Leaving(model: Model(core: b.core), work: NotificationCenter(), all: all, locks: locks)
+		all.suspended = true // as AppKit has it for an app that is not in front
+		defer { all.suspended = was }
+		all.postNotificationName(locks, object: nil)
+		await b.until("it is muted") { b.file("told").contains("hear") }
+		withExtendedLifetime(leaving) { b.core.stop() }
 	}
 
 	@Test func withNoTeamTheMicrophoneLinksFirst() {
@@ -593,16 +607,42 @@ import Testing
 		#expect(!Draft(place: "a").opens(Self.gateway) && !Draft(model: "m").opens(Self.gateway) && Draft(place: "a", model: "m").opens(Self.gateway)) // which may want no key
 	}
 
+	/// It is asked which models it has as soon as that can be. A new one is there to choose
+	/// then, and one that is in no list is there by its name.
+	@Test func whichModelsOneHas() async throws {
+		var there = Self.gateway
+		#expect(!there.open && !Self.sarvam.open && Self.cloudflare.open)
+		there.where = "https://gateway.example.com"
+		#expect(there.open && !there.lists && Self.sarvam.lists)
+		there.others = ["brand-new"]
+		#expect(there.lists)
+		for (id, asked) in [("typesafe", true), ("gateway", false)] {
+			let b = try beneath()
+			b.core.start()
+			await b.until("it is there") { b.core.shows.models != nil }
+			let m = Model(core: b.core)
+			let u = page(m, One(model: m, job: .decides, id: id))
+			defer { u.panel.orderOut(nil) }
+			if asked { await b.until("it is asked") { b.file("told").contains("has") } }
+			try await Task.sleep(for: .milliseconds(100))
+			#expect(b.file("told").contains(id) == asked)
+			b.core.stop()
+		}
+	}
+
 	/// Each is told once, and the key is nowhere here after that.
 	@Test func whatTheyWroteIsTold() {
 		var draft = Draft(key: "a key", place: "a1", model: "m")
 		let first = draft.gives(to: Self.cloudflare)
-		#expect(first == [Does(.key, by: "cloudflare", key: "a key"), Does(.where, text: "a1", by: "cloudflare")] && draft == Draft(place: "a1", model: "m"))
+		#expect(first == [Does(.where, text: "a1", by: "cloudflare"), Does(.key, by: "cloudflare", key: "a key"), Does(.has, by: "cloudflare")] && draft == Draft(place: "a1", model: "m"))
+		#expect(!draft.told(Self.cloudflare)) // before it says so itself
 		var known = Self.cloudflare
 		known.where = "a1"
-		#expect(draft.gives(to: known).isEmpty)
+		#expect(draft.gives(to: known).isEmpty && draft.told(known))
+		var other = Draft(key: "k", place: "a1")
+		#expect(!other.told(known) && other.gives(to: known).count == 2 && other.told(known))
 		draft.place = ""
-		#expect(draft.gives(to: known) == [Does(.where, text: "", by: "cloudflare")])
+		#expect(draft.gives(to: known) == [Does(.where, text: "", by: "cloudflare"), Does(.has, by: "cloudflare")])
 	}
 
 	@Test func whatIsSaidOfThem() {
@@ -663,6 +703,25 @@ import Testing
 		b.core.stop()
 	}
 
+	/// A key is gone for good once it is taken away, so they are asked first.
+	@Test func takingAKeyAwayIsAskedFirst() async throws {
+		let b = try beneath()
+		b.core.start()
+		await b.until("it is there") { b.core.shows.models != nil }
+		let m = Model(core: b.core)
+		let u = page(m, One(model: m, job: .decides, id: "typesafe"))
+		defer { u.panel.orderOut(nil) }
+		try await Task.sleep(for: .milliseconds(200))
+		let high = u.view.fittingSize.height, key = high - 22 - 16 - 24 // the first row, below the way back
+		await u.click(478 - 13 - 4 - 12, key) // the cross at its end
+		u.fits()
+		#expect(u.view.fittingSize.height > high + 40 && !b.file("told").contains("key"))
+		await u.click(478 - 60, u.view.fittingSize.height - 22 - 16 - 48 - 24) // “Take it away”, in the row that came below it
+		await b.until("it is told") { b.file("told").contains("key") }
+		#expect(b.file("told").contains("typesafe"))
+		b.core.stop()
+	}
+
 	/// Whoever leaves the page wants no try any more: the microphone is off then.
 	@Test func leavingEndsATry() async throws {
 		let b = try beneath(try: #","try":{"for":"decides","by":"typesafe","went":"listens"}"#)
@@ -673,7 +732,7 @@ import Testing
 		let u = Unseen(Settings(model: m), in: NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false))
 		defer { u.panel.orderOut(nil) }
 		try await Task.sleep(for: .milliseconds(200))
-		#expect(b.file("told").isEmpty)
+		#expect(!b.file("told").contains("try"))
 		m.page = .apps
 		await b.until("it is told") { b.file("told").contains("try") }
 		#expect(!b.file("told").contains("yes"))

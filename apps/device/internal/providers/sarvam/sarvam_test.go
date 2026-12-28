@@ -14,7 +14,7 @@ import (
 
 func TestSarvam(t *testing.T) {
 	t.Parallel()
-	check.Ear(t, check.Server{
+	s := check.Server{
 		Provider: Provider, Path: "/speech-to-text", Header: "api-subscription-key: ",
 		Sound: func(a check.Asked) []byte { return a.File[min(44, len(a.File)):] },
 		Names: func(a check.Asked) (names []string) {
@@ -25,7 +25,10 @@ func TestSarvam(t *testing.T) {
 			b, _ := json.Marshal(map[string]any{"request_id": "x", "transcript": words, "language_code": nil})
 			return string(b)
 		},
-	})
+		Least: []string{"language_code", "model"},
+	}
+	check.Ear(t, s)
+	check.Plain(t, s)
 }
 
 // English words in another language stay in their own letters.

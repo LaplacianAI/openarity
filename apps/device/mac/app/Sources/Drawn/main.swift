@@ -27,7 +27,7 @@ func models(hears: String = "here", why: String? = nil, try is: Try? = nil) -> M
 			Who(id: "deepgram", name: "Deepgram", says: "Nova-3, with Tamil, Hindi and English (India)", models: ["nova-3"]),
 			Who(id: "elevenlabs", name: "ElevenLabs", says: "Scribe v2", models: ["scribe_v2"]),
 			Who(id: "openai", name: "OpenAI", says: "gpt-transcribe", models: ["gpt-transcribe"]),
-			Who(id: "groq", name: "Groq", says: "Whisper large v3 turbo", models: ["whisper-large-v3-turbo", "whisper-large-v3"]),
+			Who(id: "groq", name: "Groq", says: "Whisper large v3 turbo", models: ["whisper-large-v3-turbo", "whisper-large-v3", "whisper-large-v4"], others: ["llama-5-instant"], key: true, last: "77ab"),
 			Who(id: "together", name: "Together", says: "Whisper large v3", models: ["openai/whisper-large-v3"]),
 			Who(id: "gateway", name: "Your gateway", says: "LiteLLM, OmniRoute or another address", key: true, last: "9c1e", wants: "Address", where: "https://gateway.example.com", at: true),
 		]),
@@ -35,7 +35,7 @@ func models(hears: String = "here", why: String? = nil, try is: Try? = nil) -> M
 			Who(id: "here", name: "qev 0.8B", says: "812 MB", here: true), Who(id: "rules", name: "Rules only", says: "No model. You are asked more often", here: true),
 			Who(id: "typesafe", name: "TypeSafe", says: "Jev", models: ["jev-latest"]), Who(id: "ollama", name: "Ollama", says: "Clef", models: ["clef"]),
 			Who(id: "cloudflare", name: "Cloudflare", says: "Clef", models: ["clef"], key: true, last: "77ab", wants: "Account ID", where: "0a1b2c3d"),
-			Who(id: "gateway", name: "Your gateway", says: "LiteLLM, OmniRoute or another address", wants: "Address", at: true),
+			Who(id: "gateway", name: "Your gateway", says: "LiteLLM, OmniRoute or another address", models: ["clef-2"], others: ["gpt-6"], wants: "Address", where: "https://gateway.example.com", at: true),
 		]),
 		speaks: ["en-IN", "ta-IN"], languages: [Language(code: "en-IN", name: "English (India)"), Language(code: "ta-IN", name: "Tamil")], try: `is`
 	)
@@ -175,6 +175,10 @@ try MainActor.assumeIsolated {
 				one("sarvam", .hears, Try(for: .hears, by: "sarvam", went: .late, title: "Reply to Priya that Friday works", text: "Heard in 1.9 s. Your agents start that much later."))
 				one("gateway", .hears, Try(for: .hears, by: "gateway", model: "", went: .not, text: "Your gateway does not take this key."))
 				one("cloudflare", .decides, Try(for: .decides, by: "cloudflare", went: .well, title: "It answers", text: "In 0.3 s."))
+			}
+			VStack(spacing: 24) {
+				one("groq", .hears, nil)
+				one("gateway", .decides, nil)
 			}
 		}, "models-one", dark: dark, to: folder)
 	}

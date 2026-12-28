@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"mime"
 	"mime/multipart"
 	"net/http"
@@ -68,6 +69,11 @@ type Server struct {
 	// Says is its answer with some words, or with how likely a yes is.
 	Says    func(words string) string
 	Decides func(yes float64) string
+	// Least is what a model is told beside the sound that refuses all that only helps, sorted.
+	Least []string
+	// Lists is where it is asked which models it has, Listed its answer, and Has what that is.
+	Lists, Listed string
+	Has           []offer.Model
 }
 
 // run has a server answer as answers says, and gives what opens it.
@@ -93,8 +99,10 @@ var wrong = []struct {
 	{"too much to do", "", 529, offer.Busy},
 	{"too long", "", 413, offer.Long},
 	{"it is broken", "billing", 500, offer.Away},
-	{"it is not there", "", 404, offer.Away},
-	{"it wants something else", "", 422, offer.Away},
+	{"it does not know the model", "", 404, offer.Refused},
+	{"it wants something else", "", 422, offer.Refused},
+	{"it wants something else, said with another", "", 400, offer.Refused},
+	{"it does not like it", "", 418, offer.Away},
 	{"a page in its place", "<html>Sign in to this network", 200, offer.Away},
 	{"nothing", "{}", 200, offer.Away},
 	{"half of it", `{"tex`, 200, offer.Away},
@@ -248,6 +256,79 @@ func Ear(t *testing.T, s Server) {
 		_, _, asked = hear(t, "Hello.", how)
 		if got := s.Names(asked); len(got) < 20 || len(got) > 50 || got[0] != "Name 0" {
 			t.Errorf("it is told %d names, from %q on", len(got), got[:min(1, len(got))])
+		}
+	})
+}
+
+// refuses has a server refuse a request with a status, but one that no is not true of. It gives
+// those that it was asked, and what opens it.
+func (s Server) refuses(t *testing.T, status int, no func(a Asked) bool, says string) (offer.Access, *[]Asked) {
+	t.Helper()
+	var all []Asked
+	return s.run(t, func(w http.ResponseWriter, r *http.Request) {
+		a := reads(r)
+		if all = append(all, a); no(a) {
+			w.WriteHeader(status)
+			return
+		}
+		_, _ = io.WriteString(w, says)
+	}), &all
+}
+
+// Plain holds one that hears to this: a model that nobody here knows may refuse what helps
+// others. Then it is asked for the least, and so from then on.
+func Plain(t *testing.T, s Server) {
+	t.Helper()
+	how := speech.How{Languages: []string{"en-IN"}, Names: []string{"Priya Nair"}}
+	fields := func(a Asked) []string {
+		return slices.Sorted(maps.Keys(maps.Collect(func(yield func(string, []string) bool) {
+			maps.All(a.Form)(yield)
+			maps.All(a.Query)(yield)
+		})))
+	}
+	a, asked := s.refuses(t, http.StatusBadRequest, func(a Asked) bool { return len(s.Names(a)) > 0 }, s.Says("Hello."))
+	ear := s.Provider.Hears.Ear(a)
+	for i := range 3 {
+		words, _, err := ear.Words(t.Context(), make([]byte, speech.Rate), how)
+		if err != nil || words != "Hello." {
+			t.Fatalf("time %d it heard %q, %v", i, words, err)
+		}
+	}
+	if len(*asked) != 4 || len(s.Names((*asked)[0])) != 1 {
+		t.Fatalf("it is asked %d times, want once more than it hears: %+v", len(*asked), *asked)
+	}
+	for _, a := range (*asked)[1:] {
+		if !slices.Equal(fields(a), s.Least) || !strings.Contains(fmt.Sprint(a.Form, a.Query), "a-model") || len(s.Sound(a)) != speech.Rate {
+			t.Errorf("then it is asked with %v %v", a.Form, a.Query)
+		}
+	}
+	for _, c := range []struct{ status, times int }{{http.StatusBadRequest, 2}, {http.StatusInternalServerError, 1}} {
+		a, asked = s.refuses(t, c.status, func(Asked) bool { return true }, "")
+		_, _, err := s.Provider.Hears.Ear(a).Words(t.Context(), make([]byte, speech.Rate), how)
+		if is := new(offer.Error); !errors.As(err, &is) || strings.Contains(err.Error(), "that model") != (c.times == 2) || len(*asked) != c.times {
+			t.Errorf("one that says %d to all is asked %d times, and it is said that %v", c.status, len(*asked), err)
+		}
+	}
+}
+
+// Has holds one that says which models it has to what goes for all.
+func Has(t *testing.T, s Server) {
+	t.Helper()
+	s.Path = s.Lists
+	s.goes(t, func(ctx context.Context, a offer.Access) error {
+		_, err := s.Provider.Has(ctx, a)
+		return err
+	})
+	t.Run("which it has", func(t *testing.T) {
+		t.Parallel()
+		a := s.run(t, func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodGet {
+				t.Errorf("it is asked by %s", r.Method)
+			}
+			_, _ = io.WriteString(w, s.Listed)
+		})
+		if got, err := s.Provider.Has(t.Context(), a); err != nil || !slices.Equal(got, s.Has) {
+			t.Errorf("it has %+v, want %+v (%v)", got, s.Has, err)
 		}
 	})
 }

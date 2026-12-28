@@ -58,15 +58,21 @@ func TestThoseWhoTakeIt(t *testing.T) {
 		}
 		return strings.Split(strings.TrimSuffix(a.Form.Get("prompt"), "."), ", ")
 	}
-	gateway := offer.Provider{ID: "gateway", Name: "Your gateway", Hears: &offer.Hears{Ear: Ear}}
+	const listed = `{"object":"list","data":[{"id":"gpt-hear-2","object":"model","created":1798000000,"owned_by":"openai"},{"id":"old","created":5,"active":false},{"id":"whisper-large-v4","created":1797000000,"active":true}]}`
+	has := []offer.Model{{Name: "gpt-hear-2", Made: 1798000000}, {Name: "whisper-large-v4", Made: 1797000000}}
+	gateway := offer.Provider{ID: "gateway", Name: "Your gateway", Has: Has, Hears: &offer.Hears{Ear: Ear}}
 	for name, s := range map[string]check.Server{
 		"openai":   {Provider: OpenAI, At: "/v1", Names: func(a check.Asked) []string { return a.Form["keywords[]"] }},
 		"groq":     {Provider: Groq, At: "/v1", Names: inPrompt},
 		"together": {Provider: Together, At: "/v1", Names: inPrompt},
 		"gateway":  {Provider: gateway, Names: inPrompt},
 	} {
-		s.Path, s.Header, s.Sound, s.Says = "/v1/audio/transcriptions", "Authorization: Bearer ", wav, says
+		s.Path, s.Header, s.Sound, s.Says, s.Least = "/v1/audio/transcriptions", "Authorization: Bearer ", wav, says, []string{"model", "response_format"}
 		t.Run(name, func(t *testing.T) { t.Parallel(); check.Ear(t, s) })
+		t.Run(name+"/plain", func(t *testing.T) { t.Parallel(); check.Plain(t, s) })
+		if s.Lists, s.Listed, s.Has = "/v1/models", listed, has; s.Provider.Has != nil {
+			t.Run(name+"/has", func(t *testing.T) { t.Parallel(); check.Has(t, s) })
+		}
 	}
 }
 

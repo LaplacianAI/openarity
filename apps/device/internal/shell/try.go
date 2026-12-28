@@ -11,7 +11,7 @@ import (
 )
 
 const (
-	// tryMost is how long it hears them for a try: some look for what to say.
+	// tryMost is how long it hears them for a try, as some look for what to say, or is asked.
 	tryMost = 15 * time.Second
 	// tryLate is how long an ear may take before their agents begin later than they need to.
 	tryLate = time.Second
@@ -22,19 +22,16 @@ const (
 func (s *Shell) tries(ctx context.Context, c providers.Chosen, d Does) {
 	job := providers.Job(d.For)
 	t := Try{For: d.For, By: d.By, Model: d.Text, Went: WentOn}
+	s.tried(ctx, t)
 	c.Hears, c.Decides = providers.Choice{}, providers.Choice{}
-	by, err := s.o.Who.Alone(c.With(job, providers.Choice{By: d.By, Model: d.Text}))
-	ctx, end := context.WithCancel(ctx)
-	s.change(func() { s.picks.ends = end })
+	by, err := s.o.Who.Once(c.With(job, providers.Choice{By: d.By, Model: d.Text}))
 	switch {
 	case err != nil:
 		t.not(err)
 		s.tried(ctx, t)
 	case job == providers.Decides:
-		s.tried(ctx, t)
 		go s.asksOnce(ctx, by, t)
 	case job == providers.Hears && s.o.Microphone != nil:
-		s.tried(ctx, t)
 		select {
 		case s.toHear <- wish{once: func() { s.hearsOnce(ctx, by, t) }}:
 		case <-ctx.Done():
@@ -54,14 +51,15 @@ func (s *Shell) tried(ctx context.Context, t Try) {
 }
 
 // ends is that a try is over for them, if there is one.
-func (s *Shell) ends() {
-	s.change(func() {
-		if s.picks.ends != nil {
-			s.picks.ends()
-			s.picks.ends, s.picks.try = nil, nil
-			s.offers()
-		}
-	})
+func (s *Shell) ends() { s.change(s.endsNow) }
+
+// endsNow is the same. The lock is held.
+func (s *Shell) endsNow() {
+	if s.picks.ends != nil {
+		s.picks.ends()
+		s.picks.ends, s.picks.try = nil, nil
+		s.offers()
+	}
 }
 
 // not is why it did not go.
@@ -74,7 +72,9 @@ func secs(d time.Duration) string {
 
 // asksOnce has one decide something.
 func (s *Shell) asksOnce(ctx context.Context, by *providers.Set, t Try) {
-	took, late, err := understand.Try(ctx, by.Model())
+	most, over := context.WithTimeout(ctx, tryMost)
+	defer over()
+	took, late, err := understand.Try(most, by.Model())
 	t.Went, t.Title, t.Text = WentWell, "It answers", "In "+secs(took)+"."
 	switch {
 	case err != nil:
@@ -88,6 +88,9 @@ func (s *Shell) asksOnce(ctx context.Context, by *providers.Set, t Try) {
 
 // hearsOnce has one hear them say something.
 func (s *Shell) hearsOnce(ctx context.Context, by *providers.Set, t Try) {
+	if ctx.Err() != nil {
+		return // it was over before the microphone was free
+	}
 	on, off := context.WithCancel(ctx)
 	defer off()
 	sound, err := s.o.Microphone.Listen(on) // they may be asked, and take their time

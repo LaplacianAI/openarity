@@ -64,7 +64,8 @@ apps/device/
       providers.go Set: who does each job now; the list of all of them; one alone, for a try
       hears.go     its ear. Where the one they chose does not answer, the one on this computer does
       decides.go   its model, so too; and that the one here rests while the rules decide alone
-      offer/       what one offers (Provider), how it is asked, and the five things that can go wrong. Whatever they share is here
+      has.go       which models one has at the moment, and which of them are shown first
+      offer/       what one offers (Provider), how it is asked, and the six things that can go wrong. Whatever they share is here
       openai/ …    a folder for each. Another one is a folder and a line in All
       check/       what each of them has to do, whatever its request looks like. Only tests import it
     local/       models on this computer: each is got once and run by an engine of its own (kept.go, engine.go). One decides (model.go, small.go), and one hears (whisper.go)
@@ -216,13 +217,13 @@ compiler, and `depguard` refuses the import.
 - **A yes that is said counts only where the ear is sure of it,** and nothing an ear is told
   beforehand may be one: some say what they were told where there was only a noise
   (`TestAYesThatItMayHaveMisheard`, `TestNoHintIsAYes`, `TestWhatAnEarIsTold`). Nor does one
-  that people say all day to somebody else count: "okay", "yeah" (`act.Meant`,
-  `TestAYesToSomebodyElse`).
+  that people say all day to somebody else count: "okay", "yeah", and "press it" where
+  keys are to be pressed (`act.Meant`, `TestAYesToSomebodyElse`).
 - **Muted is off.** The microphone is opened as they unmute it, and closed as they mute it,
-  sign out, quit, lock their screen or let it sleep. No sound is kept or written down, and no
-  word of it is in the log.
+  sign out, quit, lock their screen, let their Mac sleep or hand it to another user. No sound
+  is kept or written down, and no word of it is in the log.
 - **Nobody is held up by a noise or by an ear that is stuck,** as they are asked nothing while
-  somebody seems to talk. What hardly changes, or has no word in it, is the room before long,
+  somebody seems to talk. What hardly changes, or an ear hears no word in, is the room before long,
   and ten seconds after their last word they are told what was not heard
   (`TestANoiseThatGoesOnIsTheRoom`, `TestAnEarThatIsStuck`).
 - **The small model helps, and no rule gives way to it.** It never picks who answers.
@@ -244,7 +245,14 @@ compiler, and `depguard` refuses the import.
 - **What is sent to a provider goes over https,** and follows no redirect. Its key is in one
   header of its requests, and nowhere else: `keys.Secret` prints as "a key", no error holds
   what a provider wrote, and the window is told the last four letters. A new one is held to
-  that by `check.Ear` or `check.Model`, with a pretend server in its place.
+  that by `check.Ear` or `check.Model`, and `check.Plain` and `check.Has`, with a pretend
+  server in its place.
+- **No model has to be known here.** Which ones a provider has it is asked itself
+  (`Provider.Has`), and people may name any other. The names in `Models` say no more than
+  which one is taken where they choose none, and `hints` only which come first. What a
+  model needs is in no list either: one that refuses what helps others, as names to listen
+  for, is asked once more for the least (`offer.Plain`), and a try shows whether it does
+  the job at all.
 - **Whoever they chose may fail, and nothing waits for that twice.** The first time the one
   here steps in after 2 s, or a third of the time a decision has. From then on it hears them
   at once, and one question at a time beside it finds out whether the other works again

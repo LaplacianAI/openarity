@@ -308,6 +308,15 @@ func TestAYesThatIsMeant(t *testing.T) {
 		{"Allow Mail", "of course", false},
 		{"No", "okay", false},
 		{"", "okay", false},
+		{"OK", "okay", false},
+		{"OK", "OK", false},
+		{"OK", "okay, yes", true},
+		{"Press ⌘⌫", "press it", false},
+		{"Press ⌘⌫", "okay press", false},
+		{"Press ⌘⌫", "yes", true},
+		{"Press return", "press return", false},
+		{"Press", "press", false},
+		{"Pressure", "pressure", true},
 	} {
 		if got := Meant(c.said, c.button); got != c.want {
 			t.Errorf("a button called %q, they say %q: %v, want %v", c.button, c.said, got, c.want)

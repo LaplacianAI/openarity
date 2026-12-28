@@ -20,12 +20,20 @@ func says(words string, sure float64) string {
 
 func TestElevenLabs(t *testing.T) {
 	t.Parallel()
-	check.Ear(t, check.Server{
+	s := check.Server{
 		Provider: Provider, Path: "/v1/speech-to-text", Header: "xi-api-key: ",
 		Sound: func(a check.Asked) []byte { return a.File },
 		Names: func(a check.Asked) []string { return a.Form["keyterms"] },
 		Says:  func(words string) string { return says(words, -.1) },
-	})
+		Least: []string{"file_format", "model_id"},
+		Lists: "/v1/models",
+		Listed: `[{"model_id":"eleven_v5","can_do_text_to_speech":true,"languages":[{"language_id":"en","name":"English"}]},
+			{"model_id":"eleven_turns","can_do_text_to_speech":false,"can_do_voice_conversion":true},{"model_id":"scribe_v4","can_do_text_to_speech":false}]`,
+		Has: []offer.Model{{Name: "eleven_v5", For: "other"}, {Name: "eleven_turns", For: "other"}, {Name: "scribe_v4"}},
+	}
+	check.Ear(t, s)
+	check.Plain(t, s)
+	check.Has(t, s)
 }
 
 func TestItSaysWhereItDoubts(t *testing.T) {

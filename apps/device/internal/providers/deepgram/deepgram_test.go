@@ -20,12 +20,20 @@ func says(words string, sure float64) string {
 
 func TestDeepgram(t *testing.T) {
 	t.Parallel()
-	check.Ear(t, check.Server{
+	s := check.Server{
 		Provider: Provider, Path: "/v1/listen", Header: "Authorization: Token ",
 		Sound: func(a check.Asked) []byte { return a.File[min(44, len(a.File)):] },
 		Names: func(a check.Asked) []string { return a.Query["keyterm"] },
 		Says:  func(words string) string { return says(words, .9) },
-	})
+		Least: []string{"language", "model"},
+		Lists: "/v1/models",
+		Listed: `{"stt":[{"name":"general","canonical_name":"nova-4-general","architecture":"nova-4","languages":["en","ta"],"batch":true,"streaming":true},
+			{"name":"flux","canonical_name":"flux-general-en","batch":false,"streaming":true}],"tts":[{"name":"zeus","canonical_name":"aura-2-zeus-en","languages":["en"]}]}`,
+		Has: []offer.Model{{Name: "nova-4-general", For: "hears"}},
+	}
+	check.Ear(t, s)
+	check.Plain(t, s)
+	check.Has(t, s)
 }
 
 func TestItSaysWhereItDoubts(t *testing.T) {

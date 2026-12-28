@@ -17,10 +17,13 @@ const who = "Sarvam AI"
 // Provider is what it offers.
 var Provider = offer.Provider{ID: "sarvam", Name: who, Hears: &offer.Hears{
 	Says: "22 Indian languages, also mixed with English", Models: []string{"saaras:v4"}, For: "IN",
-	Ear: func(a offer.Access) speech.Ear { return &ear{a} },
+	Ear: func(a offer.Access) speech.Ear { return &ear{Access: a} },
 }}
 
-type ear struct{ offer.Access }
+type ear struct {
+	offer.Access
+	plain offer.Plain
+}
 
 func (*ear) Far() bool { return true }
 
@@ -52,33 +55,44 @@ func language(all []string) (code string, mixed bool) {
 }
 
 func (e *ear) Words(ctx context.Context, sound []byte, how speech.How) (words string, unsure bool, err error) {
+	err = e.plain.Ask(func(plain bool) (err error) {
+		words, err = e.words(ctx, sound, how, plain)
+		return err
+	})
+	return words, false, err
+}
+
+func (e *ear) words(ctx context.Context, sound []byte, how speech.How, plain bool) (string, error) {
 	code, mixed := language(how.Languages)
-	mode := "transcribe"
-	if mixed {
-		mode = "codemix" // English words stay in their own letters
+	fields := []offer.Field{{Name: "model", Is: e.Model}, {Name: "language_code", Is: code}}
+	if !plain {
+		mode := "transcribe"
+		if mixed {
+			mode = "codemix" // English words stay in their own letters
+		}
+		fields = append(fields, offer.Field{Name: "mode", Is: mode})
 	}
-	fields := []offer.Field{{Name: "model", Is: e.Model}, {Name: "mode", Is: mode}, {Name: "language_code", Is: code}}
-	if names := offer.Names(how.Names, 50, 64, ""); len(names) > 0 {
+	if names := offer.Names(how.Names, 50, 64, ""); len(names) > 0 && !plain {
 		b, err := json.Marshal(names)
 		if err != nil {
-			return "", false, err
+			return "", err
 		}
 		fields = append(fields, offer.Field{Name: "keyterms", Is: string(b)})
 	}
 	at := cmp.Or(e.Address, "https://api.sarvam.ai")
 	req, err := offer.Form(ctx, at+"/speech-to-text", "a.wav", speech.WAV(sound), fields)
 	if err != nil {
-		return "", false, err
+		return "", err
 	}
 	req.Header.Set("api-subscription-key", string(e.Key))
 	var out struct {
 		Transcript *string `json:"transcript"`
 	}
 	if err := e.Ask(who, req, &out); err != nil {
-		return "", false, err
+		return "", err
 	}
 	if out.Transcript == nil {
-		return "", false, &offer.Error{Who: who}
+		return "", &offer.Error{Who: who}
 	}
-	return strings.TrimSpace(*out.Transcript), false, nil
+	return strings.TrimSpace(*out.Transcript), nil
 }

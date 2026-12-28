@@ -26,6 +26,14 @@ func TestThoseWhoTakeIt(t *testing.T) {
 	}
 }
 
+func TestWhichOllamaHas(t *testing.T) {
+	t.Parallel()
+	check.Has(t, check.Server{
+		Provider: Ollama, Lists: "/api/tags", Header: "Authorization: Bearer ",
+		Listed: `{"models":[{"name":"clef-2","model":"clef-2","size":1},{"name":"gemma5:27b"}]}`, Has: []offer.Model{{Name: "clef-2"}, {Name: "gemma5:27b"}},
+	})
+}
+
 // What is no answer is an error, and never a guess.
 func TestWhatIsAnAnswer(t *testing.T) {
 	t.Parallel()

@@ -12,15 +12,16 @@ import (
 	"strings"
 )
 
-// Kind is what went wrong. There are five, and what else there may be is Away.
+// Kind is what went wrong. There are six, and what else there may be is Away.
 type Kind uint8
 
 const (
-	Away   Kind = iota // it cannot be reached, or does not answer as it should
-	Key                // it does not take the key
-	Credit             // there is none left
-	Busy               // too many ask at once
-	Long               // it was given too much
+	Away    Kind = iota // it cannot be reached, or does not answer as it should
+	Key                 // it does not take the key
+	Credit              // there is none left
+	Busy                // too many ask at once
+	Long                // it was given too much
+	Refused             // it does not know that model, or the model does something else
 )
 
 // Error is what went wrong with a provider. What that one wrote of it is in no error: it
@@ -41,6 +42,8 @@ func (e *Error) Error() string {
 		return e.Who + " has too much to do just now"
 	case Long:
 		return "that was too long for " + e.Who
+	case Refused:
+		return e.Who + " cannot do this with that model"
 	case Away:
 	}
 	return e.Who + " does not answer"
@@ -102,8 +105,16 @@ func kindOf(status int, body []byte) Kind {
 		return Busy
 	case http.StatusRequestEntityTooLarge:
 		return Long
+	case http.StatusBadRequest, http.StatusNotFound, http.StatusUnprocessableEntity:
+		return Refused
 	}
 	return Away
+}
+
+// refused is whether one did not take what it was asked.
+func refused(err error) bool {
+	is := new(Error)
+	return errors.As(err, &is) && is.Kind == Refused
 }
 
 // ErrAddress is that somebody's gateway cannot be there.

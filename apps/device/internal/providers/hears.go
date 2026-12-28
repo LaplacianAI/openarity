@@ -8,10 +8,6 @@ import (
 	"github.com/LaplacianAI/openarity/apps/device/internal/speech"
 )
 
-// stepsIn is how long one that is somewhere else has to hear them, before the ear on this
-// computer does.
-const stepsIn = 2 * time.Second
-
 var errDeaf = errors.New("nobody hears you yet")
 
 // Ear is whoever hears them now.
@@ -52,11 +48,11 @@ func (e ear) Words(ctx context.Context, sound []byte, how speech.How) (words str
 		return e.hearsHere(ctx, sound, how, errDeaf)
 	}
 	told, began := how, time.Now()
-	if chosen.Alone {
+	if chosen.Nameless {
 		told.Names = nil
 	}
 	hears := func(ctx context.Context) (string, bool, error) {
-		in, done := context.WithTimeout(ctx, stepsIn)
+		in, done := e.farFor(ctx)
 		defer done()
 		words, unsure, err := f.by.Words(in, sound, told)
 		if ctx.Err() != nil {
@@ -65,15 +61,7 @@ func (e ear) Words(ctx context.Context, sound []byte, how speech.How) (words str
 		worked(e.Set, f, err)
 		return words, unsure, err
 	}
-	if fails, find := e.failed(f); fails { // nobody waits for it again before it works
-		if find {
-			go func() {
-				_, _, _ = hears(context.WithoutCancel(ctx))
-				e.mu.Lock()
-				defer e.mu.Unlock()
-				f.tried = false
-			}()
-		}
+	if is(e.ear) && failed(e.Set, f, func() { _, _, _ = hears(context.WithoutCancel(ctx)) }) {
 		return e.hearsHere(ctx, sound, how, errDeaf)
 	}
 	if words, unsure, err = hears(ctx); err != nil && ctx.Err() == nil {
@@ -83,18 +71,6 @@ func (e ear) Words(ctx context.Context, sound []byte, how speech.How) (words str
 		e.done(Hears, began)
 	}
 	return words, unsure, err
-}
-
-// failed is whether one did not answer the last time, and the ear here can hear them. find
-// is that nobody finds out yet whether it does again.
-func (e ear) failed(f *far[speech.Ear]) (fails, find bool) {
-	here := is(e.ear)
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	fails = f.fails && here
-	find = fails && !f.tried
-	f.tried = f.tried || find
-	return fails, find
 }
 
 // hearsHere is the ear on this computer, or why nobody hears them where there is none.

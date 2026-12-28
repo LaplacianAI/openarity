@@ -23,10 +23,10 @@ var all = Shows{
 	Models: &Models{
 		Hears: &Work{By: "gateway", Model: "whisper-1", MS: 640, Why: "Your gateway does not answer", Who: []Who{
 			{ID: "here", Name: "Whisper small", Says: "264 MB", Here: true},
-			{ID: "sarvam", Name: "Sarvam AI", Says: "22 Indian languages", Models: []string{"saaras:v4"}, Key: true, Last: "3f2a"},
+			{ID: "sarvam", Name: "Sarvam AI", Says: "22 Indian languages", Models: []string{"saaras:v4"}, Others: []string{"bulbul:v4"}, Key: true, Last: "3f2a"},
 			{ID: "gateway", Name: "Your gateway", Says: "LiteLLM", Wants: "Address", Where: "https://gateway.example.com", At: true},
 		}},
-		Decides:   Work{By: "rules", Model: "small", MS: 210, Why: "it is locked", Who: []Who{{ID: "rules", Name: "Rules only", Says: "No model", Here: true, Models: []string{"small"}, Key: true, Last: "9c1e", Wants: "Account ID", Where: "a1", At: true}}},
+		Decides:   Work{By: "rules", Model: "small", MS: 210, Why: "it is locked", Who: []Who{{ID: "rules", Name: "Rules only", Says: "No model", Here: true, Models: []string{"small"}, Others: []string{"large"}, Key: true, Last: "9c1e", Wants: "Account ID", Where: "a1", At: true}}},
 		Speaks:    []string{"en-IN", "ta-IN"},
 		Languages: []speech.Language{{Code: "en-IN", Name: "English (India)"}, {Code: "ta-IN", Name: "Tamil"}},
 		Names:     true,
@@ -109,6 +109,7 @@ func TestWhatTheyDoIsHeardAsAWindowWritesIt(t *testing.T) {
 		{Do: DoPick, For: "hears", By: "sarvam", Text: "saaras:v4"},
 		{Do: DoTry, For: "hears", By: "sarvam", Text: "saaras:v4", Yes: true},
 		{Do: DoTry},
+		{Do: DoHas, By: "sarvam"},
 		{Do: DoKey, By: "sarvam", Key: "3f2a"},
 		{Do: DoWhere, By: "gateway", Text: "https://gateway.example.com"},
 		{Do: DoSpeak, Text: "en-IN ta-IN"},

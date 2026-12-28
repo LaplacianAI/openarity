@@ -22,13 +22,29 @@ var (
 			return &model{a, "TypeSafe", cmp.Or(a.Address, "https://api.typesafe.ai")}
 		},
 	}}
-	Ollama = offer.Provider{ID: "ollama", Name: "Ollama", Decides: &offer.Decides{
+	Ollama = offer.Provider{ID: "ollama", Name: "Ollama", Has: has, Decides: &offer.Decides{
 		Says: "Clef", Models: []string{"clef"},
 		Model: func(a offer.Access) understand.Model {
 			return &model{a, "Ollama", cmp.Or(a.Address, "https://ollama.com")}
 		},
 	}}
 )
+
+// has is which models Ollama has in its cloud. What each does it does not say.
+func has(ctx context.Context, a offer.Access) (all []offer.Model, err error) {
+	var out struct {
+		Models []struct {
+			Name string `json:"name"`
+		} `json:"models"`
+	}
+	if err := a.Get(ctx, "Ollama", cmp.Or(a.Address, "https://ollama.com")+"/api/tags", "Authorization", "Bearer "+string(a.Key), &out); err != nil {
+		return nil, err
+	}
+	for _, m := range out.Models {
+		all = append(all, offer.Model{Name: m.Name})
+	}
+	return offer.Some("Ollama", all)
+}
 
 // Model is one at a person's gateway.
 func Model(a offer.Access) understand.Model { return &model{a, "Your gateway", a.Address} }

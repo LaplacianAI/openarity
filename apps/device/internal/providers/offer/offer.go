@@ -4,6 +4,7 @@
 package offer
 
 import (
+	"context"
 	"net/http"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/keys"
@@ -19,16 +20,31 @@ type Provider struct {
 	Hears   *Hears
 	Decides *Decides
 
+	// Has is which models it has at the moment, for whoever this opens it for. With none it
+	// does not tell: then they may name one that is not known here.
+	Has func(ctx context.Context, a Access) ([]Model, error)
+
 	// At is that it is wherever a person says, as their gateway is. Account is what else it
 	// has to know of them, by the name that it has there; none with most.
 	At      bool
 	Account string
 }
 
+// Model is one that a provider has, by its name there.
+type Model struct {
+	Name string
+	// For is the job that it does (providers.Job), or Other. It is empty where nobody says.
+	For  string
+	Made int64 // when, in seconds since 1970, where that is told
+}
+
+// Other is that a model does none of these jobs.
+const Other = "other"
+
 // Hears is how one hears people.
 type Hears struct {
 	Says   string   // what is told of it: "22 Indian languages, also mixed with English"
-	Models []string // the first is taken where they choose none. With none they name one
+	Models []string // those known here. The first is taken where they choose none
 	For    string   // the country whose languages it is made for, where it knows few others
 	Ear    func(Access) speech.Ear
 }

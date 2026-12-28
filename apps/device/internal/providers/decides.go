@@ -31,8 +31,12 @@ func (m model) There() bool {
 // takes a third of the time there is, and the first answer counts: whoever asks waits for
 // little.
 func (m model) Ask(ctx context.Context, state understand.Facts, q understand.Question) (map[string]float64, error) {
-	f, here := m.now()
+	chosen, here := m.now()
 	here = here && is(m.model)
+	f, waits := chosen, ctx
+	if f != nil && failed(m.Set, f, func() { _, _ = m.far(waits, chosen, state, q) }) {
+		f = nil
+	}
 	if f == nil && !here {
 		return nil, errNobody
 	}
@@ -41,26 +45,28 @@ func (m model) Ask(ctx context.Context, state understand.Facts, q understand.Que
 	type answer struct {
 		likely map[string]float64
 		err    error
-		away   bool
 	}
 	all, asked := make(chan answer, 2), 0
-	asks := func(by understand.Model, away bool) {
+	asks := func(f *far[understand.Model]) {
 		asked++
 		go func() {
 			began := time.Now()
-			likely, err := by.Ask(ctx, state, q)
-			if err == nil && ctx.Err() == nil {
+			var a answer
+			if f != nil {
+				a.likely, a.err = m.far(ctx, f, state, q)
+			} else {
+				a.likely, a.err = m.model.Ask(ctx, state, q)
+			}
+			if a.err == nil && ctx.Err() == nil {
 				m.done(Decides, began)
 			}
-			all <- answer{likely, err, away}
+			all <- a
 		}()
 	}
 	var late <-chan time.Time
-	if f == nil {
-		asks(m.model, false)
-	} else {
-		asks(f.by, true)
-		wait := stepsIn
+	asks(f)
+	if f != nil {
+		wait := farMost
 		if until, is := ctx.Deadline(); is {
 			wait = min(wait, time.Until(until)/3)
 		}
@@ -69,16 +75,13 @@ func (m model) Ask(ctx context.Context, state understand.Facts, q understand.Que
 	stepped := f == nil
 	stepsIn := func() {
 		if !stepped && here {
-			asks(m.model, false)
+			asks(nil)
 		}
 		stepped = true
 	}
 	for {
 		select {
 		case a := <-all:
-			if a.away && ctx.Err() == nil {
-				worked(m.Set, f, a.err)
-			}
 			if a.err == nil {
 				return a.likely, nil
 			}
@@ -92,6 +95,19 @@ func (m model) Ask(ctx context.Context, state understand.Facts, q understand.Que
 			return nil, ctx.Err()
 		}
 	}
+}
+
+// far asks one that is somewhere else, and notes whether it works. That goes on once whoever
+// asks waits no longer: one that is only slower than they are has not failed.
+func (m model) far(ctx context.Context, f *far[understand.Model], state understand.Facts, q understand.Question) (map[string]float64, error) {
+	if !m.once {
+		ctx = context.WithoutCancel(ctx)
+	}
+	ctx, over := m.farFor(ctx)
+	defer over()
+	likely, err := f.by.Ask(ctx, state, q)
+	worked(m.Set, f, err)
+	return likely, err
 }
 
 // While runs the model on this computer until ctx ends, but for while the rules decide

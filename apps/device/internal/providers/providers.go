@@ -5,6 +5,7 @@ package providers
 
 import (
 	"cmp"
+	"context"
 	"fmt"
 	"maps"
 	"slices"
@@ -28,7 +29,7 @@ var All = []offer.Provider{
 	sarvam.Provider, deepgram.Provider, elevenlabs.Provider, openai.OpenAI, openai.Groq, openai.Together,
 	systemone.TypeSafe, systemone.Ollama, cloudflare.Provider,
 	{
-		ID: "gateway", Name: "Your gateway", At: true,
+		ID: "gateway", Name: "Your gateway", At: true, Has: openai.Has,
 		Hears:   &offer.Hears{Says: "LiteLLM, OmniRoute or another address", Ear: openai.Ear},
 		Decides: &offer.Decides{Says: "LiteLLM, OmniRoute or another address", Model: systemone.Model},
 	},
@@ -59,8 +60,8 @@ type Chosen struct {
 	Hears   Choice   `json:"hears"`
 	Decides Choice   `json:"decides"`
 	Speaks  []string `json:"speaks,omitempty"` // speech.How.Languages
-	// Alone is that no name of what is on the screen goes to one that hears elsewhere.
-	Alone bool `json:"alone,omitempty"`
+	// Nameless is that no name that may come up goes to one that hears them elsewhere.
+	Nameless bool `json:"nameless,omitempty"`
 	// Where is what one has to know beside its key, by its ID: the address of a gateway, or
 	// whose account it is.
 	Where map[string]string `json:"where,omitempty"`
@@ -92,6 +93,7 @@ type Set struct {
 	// Told hears of one that is somewhere else once it fails, and once it works again, with
 	// no error. It is set before anybody is asked.
 	Told func(job Job, who string, err error)
+	once bool // this is a try (Once)
 
 	mu      sync.Mutex
 	chosen  Chosen
@@ -116,10 +118,11 @@ func New(ear speech.Ear, model understand.Model, key func(string) (keys.Secret, 
 	return &Set{ear: ear, model: model, key: key, Told: func(Job, string, error) {}, changed: make(chan struct{}), took: map[Job]time.Duration{}}
 }
 
-// Alone is one with these alone, for a try of them: where one that is somewhere else does
-// not answer, nobody steps in.
-func (s *Set) Alone(c Chosen) (*Set, error) {
+// Once is one for a try of these: where one that is somewhere else does not answer nobody
+// steps in, and it has all the time that it is given.
+func (s *Set) Once(c Chosen) (*Set, error) {
 	one := New(nil, nil, s.key)
+	one.once = true
 	if _, away := Find(c.Hears.By); !away {
 		one.ear = s.ear
 	}
@@ -219,13 +222,43 @@ func (s *Set) done(job Job, began time.Time) {
 	s.took[job] = time.Since(began)
 }
 
-// worked is whether one that is somewhere else answered.
+// worked is whether one that is somewhere else answered. Of one that does the job no more by
+// now nobody is told.
 func worked[T any](s *Set, f *far[T], err error) {
 	s.mu.Lock()
-	news := f.fails != (err != nil)
+	news := f.fails != (err != nil) && (any(f) == any(s.hears) || any(f) == any(s.decides))
 	f.fails = err != nil
 	s.mu.Unlock()
 	if news {
 		s.Told(f.job, f.who, err)
 	}
+}
+
+// failed is whether one did not answer the last time. Nobody waits for it again then before
+// it works: find asks it beside that, which finds out, one at a time.
+func failed[T any](s *Set, f *far[T], find func()) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if f.fails && !f.tried {
+		f.tried = true
+		go func() {
+			find()
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			f.tried = false
+		}()
+	}
+	return f.fails
+}
+
+// farMost is how long one that is somewhere else may take before the one on this computer
+// does its job. The next look at what they said allows for that (speech.Hearing).
+const farMost = 2 * time.Second
+
+// farFor ends once it took so long. A try has all the time that it is given.
+func (s *Set) farFor(ctx context.Context) (context.Context, func()) {
+	if s.once {
+		return context.WithCancel(ctx)
+	}
+	return context.WithTimeout(ctx, farMost)
 }
