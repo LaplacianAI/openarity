@@ -1,6 +1,7 @@
 package deepgram
 
 import (
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -29,7 +30,7 @@ func TestDeepgram(t *testing.T) {
 		Lists: "/v1/models",
 		Listed: `{"stt":[{"name":"general","canonical_name":"nova-4-general","architecture":"nova-4","languages":["en","ta"],"batch":true,"streaming":true},
 			{"name":"flux","canonical_name":"flux-general-en","batch":false,"streaming":true}],"tts":[{"name":"zeus","canonical_name":"aura-2-zeus-en","languages":["en"]}]}`,
-		Has: []offer.Model{{Name: "nova-4-general", For: "hears"}},
+		Has: []offer.Model{{Name: "nova-4-general", For: "hears"}, {Name: "aura-2-zeus-en", For: "says"}},
 	}
 	check.Ear(t, s)
 	check.Plain(t, s)
@@ -53,5 +54,56 @@ func TestWhichLanguageItIsTold(t *testing.T) {
 		if got := language(speaks); got != want {
 			t.Errorf("%v: %s, want %s", speaks, got, want)
 		}
+	}
+}
+
+func TestDeepgramSpeaks(t *testing.T) {
+	t.Parallel()
+	check.Voice(t, check.Server{
+		Provider: Provider, Path: "/v1/speak", Header: "Authorization: Token ",
+		Text: func(a check.Asked) string {
+			if want := "container=wav&encoding=linear16&model=a-model&sample_rate=24000"; a.Query.Encode() != want {
+				t.Errorf("it is asked for %s, want %s", a.Query.Encode(), want)
+			}
+			var is map[string]string
+			_ = json.Unmarshal(a.File, &is)
+			return is["text"]
+		},
+		Named: func(check.Asked) string { return "" },
+		Speaks: func(w http.ResponseWriter, parts [][]byte, put func([]byte)) {
+			head := speech.WAV(nil)
+			binary.LittleEndian.PutUint32(head[24:], speech.Says)
+			_, _ = w.Write(head)
+			for _, p := range parts {
+				put(p)
+			}
+		},
+	})
+}
+
+// The usual one is another voice in each language. Any other is one voice, for the language
+// that ends its name.
+func TestWhoSpeaks(t *testing.T) {
+	t.Parallel()
+	var model string
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { model = r.URL.Query().Get("model") }))
+	defer srv.Close()
+	for _, l := range speech.Languages {
+		if !Provider.Says.In(usual, l.Code) {
+			continue
+		}
+		for range Provider.Says.Voice(offer.Access{Model: usual, Address: srv.URL}).Say(t.Context(), "Hello.", l.Code) { //nolint:errcheck,revive // it is asked by then
+		}
+		if base := speech.Base([]string{l.Code}); model != "aura-2-"+names[base]+"-"+base || names[base] == "" {
+			t.Errorf("%s is spoken by %q", l.Name, model)
+		}
+	}
+	for language, want := range map[string]bool{"en-IN": true, "de-DE": false} {
+		if got := Provider.Says.In("aura-3-zeus-en", language); got != want {
+			t.Errorf("Zeus speaks %s: %v", language, got)
+		}
+	}
+	if !Provider.Says.In(usual, "de-DE") || Provider.Says.In(usual, "ta-IN") {
+		t.Error("the usual ones speak German, and no Tamil")
 	}
 }

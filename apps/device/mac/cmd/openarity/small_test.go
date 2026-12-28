@@ -27,17 +27,17 @@ func TestAnEarNeedsItsEngine(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(place, "engine", "whisper-server"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if o := helped(shell.Options{Folder: place}, self); len(o.Models) != 0 || o.Ear != nil {
+	if o := helped(shell.Options{Folder: place}, nil, self); len(o.Models) != 0 || o.Ear != nil {
 		t.Errorf("with no microphone: %+v", o)
 	}
-	o := helped(shell.Options{Folder: place, Microphone: deafMic{}}, self)
+	o := helped(shell.Options{Folder: place, Microphone: deafMic{}}, nil, self)
 	if len(o.Models) != 1 || o.Models[0].Job != providers.Hears || o.Models[0].Size != local.WhisperSmall.Size || o.Ear == nil {
 		t.Fatalf("with both: %+v", o)
 	}
 	if got, _, err := o.Ear.Words(t.Context(), nil, speech.How{}); err == nil {
 		t.Errorf("an ear that is not there yet hears %q", got)
 	}
-	if o := helped(shell.Options{Folder: t.TempDir(), Microphone: deafMic{}}, self+"-elsewhere/openarity"); len(o.Models) != 0 || o.Ear == nil || o.Who == nil {
+	if o := helped(shell.Options{Folder: t.TempDir(), Microphone: deafMic{}}, nil, self+"-elsewhere/openarity"); len(o.Models) != 0 || o.Ear == nil || o.Who == nil {
 		t.Errorf("with no engine they may choose somebody else: %+v", o)
 	}
 }
@@ -45,6 +45,8 @@ func TestAnEarNeedsItsEngine(t *testing.T) {
 type deafMic struct{}
 
 func (deafMic) Listen(context.Context) (<-chan []byte, error) { return nil, speech.ErrDeaf }
+func (deafMic) LeaveOut()                                     {}
+func (deafMic) Alone() bool                                   { return false }
 func (deafMic) Allow(context.Context) error                   { return nil }
 
 // A build with no engine in it goes by the rules alone, and gets nothing it cannot run.
@@ -52,7 +54,7 @@ func TestTheSmallModelNeedsItsEngine(t *testing.T) {
 	t.Parallel()
 	place := t.TempDir()
 	self := filepath.Join(place, "openarity")
-	o := helped(shell.Options{Folder: place}, self)
+	o := helped(shell.Options{Folder: place}, nil, self)
 	if len(o.Models) != 0 || o.Who == nil {
 		t.Errorf("with no engine: %+v", o)
 	}
@@ -65,14 +67,14 @@ func TestTheSmallModelNeedsItsEngine(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(place, "engine", "llama-server"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if o := helped(shell.Options{}, self); len(o.Models) != 0 {
+	if o := helped(shell.Options{}, nil, self); len(o.Models) != 0 {
 		t.Error("it comes though there is no folder for it")
 	}
 	taken := filepath.Join(place, "taken") // where its folder would be made
 	if err := os.WriteFile(taken, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	o = helped(shell.Options{Folder: taken}, self)
+	o = helped(shell.Options{Folder: taken}, nil, self)
 	if len(o.Models) != 1 || o.Models[0].Job != providers.Decides || o.Models[0].Size != local.Qev.Size {
 		t.Fatalf("with an engine: %+v", o)
 	}
@@ -88,16 +90,16 @@ func TestTheSmallModelNeedsItsEngine(t *testing.T) {
 	if o.Ear != nil {
 		t.Error("it has an ear, and nothing that runs it")
 	}
-	if _, err := o.Who.Choose(providers.Chosen{Decides: providers.Choice{By: providers.Rules}}); err != nil {
-		t.Fatal(err)
+	if not := o.Who.Choose(providers.Chosen{Decides: providers.Choice{By: providers.Rules}}); len(not) != 0 {
+		t.Fatal(not)
 	}
 	rests, over := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer over()
 	if err := o.Models[0].Run(rests, func(int64, int64, error) {}); err != nil {
 		t.Errorf("while the rules decide it comes all the same: %v", err)
 	}
-	if _, err := o.Who.Choose(providers.Chosen{}); err != nil {
-		t.Fatal(err)
+	if not := o.Who.Choose(providers.Chosen{}); len(not) != 0 {
+		t.Fatal(not)
 	}
 	if err := o.Models[0].Run(t.Context(), func(at, of int64, _ error) {
 		if at < of {

@@ -69,6 +69,16 @@ type Server struct {
 	// Says is its answer with some words, or with how likely a yes is.
 	Says    func(words string) string
 	Decides func(yes float64) string
+	// Speaks answers with some sound, a part after the other: it gives each to put, which has
+	// it go out. Whole is that it can only give all of it at once.
+	Speaks func(w http.ResponseWriter, parts [][]byte, put func([]byte))
+	Whole  bool
+	// Text is what of a request is to be said, and Named the voice that is to say it, if one is
+	// named there. Loose is that a model may have a voice of its own, which it takes with none.
+	Text, Named func(a Asked) string
+	Loose       bool
+	// Before answers what is asked before that, and is whether it did.
+	Before func(w http.ResponseWriter, r *http.Request) bool
 	// Least is what a model is told beside the sound that refuses all that only helps, sorted.
 	Least []string
 	// Lists is where it is asked which models it has, Listed its answer, and Has what that is.
@@ -79,7 +89,11 @@ type Server struct {
 // run has a server answer as answers says, and gives what opens it.
 func (s Server) run(t *testing.T, answers http.HandlerFunc) offer.Access {
 	t.Helper()
-	srv := httptest.NewServer(answers)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.Before == nil || !s.Before(w, r) {
+			answers(w, r)
+		}
+	}))
 	t.Cleanup(srv.Close)
 	return offer.Access{Key: key, Account: s.Account, Model: "a-model", Address: srv.URL + s.At}
 }
@@ -355,6 +369,152 @@ func Model(t *testing.T, s Server) {
 		}
 		if want := `{"model":"a-model","state":{"heard":"x"},"questions":{"q":{"type":"noul","instructions":"Is it?","criteria":{"true":"yes","false":"no"}}}}`; string(asked.File) != want {
 			t.Errorf("asked with %s, want %s", asked.File, want)
+		}
+	})
+}
+
+// Voice holds one that speaks to what goes for all.
+func Voice(t *testing.T, s Server) {
+	t.Helper()
+	say := func(ctx context.Context, a offer.Access) (sound []byte, first time.Duration, err error) {
+		began := time.Now()
+		for piece, err := range s.Provider.Says.Voice(a).Say(ctx, "Friday works.", "en-IN") {
+			if err != nil {
+				return sound, first, err
+			}
+			if first == 0 {
+				first = time.Since(began)
+			}
+			sound = append(sound, piece...)
+		}
+		return sound, first, nil
+	}
+	s.goes(t, func(ctx context.Context, a offer.Access) error {
+		sound, _, err := say(ctx, a)
+		if err != nil && len(sound) > 0 {
+			t.Errorf("with an error it said something: %d bytes", len(sound))
+		}
+		return err
+	})
+	parts := make([][]byte, 3)
+	for i := range parts {
+		parts[i] = bytes.Repeat([]byte{byte(i + 1), 0}, speech.Says/5) // a fifth of a second
+	}
+	t.Run("it speaks", func(t *testing.T) {
+		t.Parallel()
+		var asked Asked
+		last := make(chan struct{})
+		a := s.run(t, func(w http.ResponseWriter, r *http.Request) {
+			asked = reads(r)
+			n := 0
+			s.Speaks(w, parts, func(b []byte) {
+				if n++; n == len(parts) && !s.Whole { // the last is made once the first is heard
+					select {
+					case <-last:
+					case <-time.After(5 * time.Second):
+						t.Error("nobody hears the first before the last is made")
+					}
+				}
+				_, _ = w.Write(b)
+				_ = http.NewResponseController(w).Flush()
+			})
+		})
+		var sound []byte
+		for piece, err := range s.Provider.Says.Voice(a).Say(t.Context(), "Friday works.", "en-IN") {
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(sound) == 0 {
+				close(last)
+			}
+			sound = append(sound, piece...)
+		}
+		if !bytes.Equal(sound, slices.Concat(parts...)) {
+			t.Errorf("it says %d bytes, want %d", len(sound), 3*len(parts[0]))
+		}
+		if got := s.Text(asked); got != "Friday works." {
+			t.Errorf("it is to say %q", got)
+		}
+	})
+	t.Run("it says nothing", func(t *testing.T) {
+		t.Parallel()
+		a := s.run(t, func(w http.ResponseWriter, r *http.Request) {
+			reads(r)
+			s.Speaks(w, [][]byte{nil}, func(b []byte) { _, _ = w.Write(b) })
+		})
+		if sound, _, err := say(t.Context(), a); len(sound) > 0 || !errors.As(err, new(*offer.Error)) {
+			t.Errorf("nobody is told that it says nothing: %d bytes, %v", len(sound), err)
+		}
+	})
+	t.Run("nobody wants the rest", func(t *testing.T) {
+		t.Parallel()
+		a := s.run(t, func(w http.ResponseWriter, r *http.Request) {
+			reads(r)
+			s.Speaks(w, parts, func(b []byte) { _, _ = w.Write(b) })
+		})
+		for _, err := range s.Provider.Says.Voice(a).Say(t.Context(), "Friday works.", "en-IN") {
+			if err != nil {
+				t.Error(err)
+			}
+			break
+		}
+	})
+	t.Run("the voice they chose", func(t *testing.T) {
+		t.Parallel()
+		var asked Asked
+		a := s.run(t, func(_ http.ResponseWriter, r *http.Request) { asked = reads(r) })
+		a.Voice = "of-their-own"
+		for range s.Provider.Says.Voice(a).Say(t.Context(), "Friday works.", "en-IN") { //nolint:errcheck,revive // it is asked by then
+		}
+		if got := s.Named(asked); !s.Provider.Says.Voiced && got != a.Voice {
+			t.Errorf("%q says it", got)
+		}
+	})
+	t.Run("a model with other voices", func(t *testing.T) {
+		t.Parallel()
+		if !s.Loose {
+			return
+		}
+		asked, no := 0, true
+		v := s.Provider.Says.Voice(s.run(t, func(w http.ResponseWriter, r *http.Request) {
+			if asked++; s.Named(reads(r)) != "" || no {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			s.Speaks(w, parts, func(b []byte) { _, _ = w.Write(b) })
+		}))
+		say := func() (n int, err error) {
+			for piece, err := range v.Say(t.Context(), "Friday works.", "en-IN") {
+				if err != nil {
+					return n, err
+				}
+				n += len(piece)
+			}
+			return n, nil
+		}
+		if n, err := say(); n != 0 || err == nil || asked != 2 {
+			t.Errorf("one that takes neither says %d bytes, %v, and is asked %d times", n, err, asked)
+		}
+		no = false
+		for i := range 3 {
+			if n, err := say(); n != 3*len(parts[0]) || err != nil {
+				t.Errorf("time %d it says %d bytes, %v", i, n, err)
+			}
+		}
+		if asked != 2+4 {
+			t.Errorf("it is asked %d times, want once more than it speaks", asked-2)
+		}
+	})
+	t.Run("its languages", func(t *testing.T) {
+		t.Parallel()
+		if len(s.Provider.Says.Models) == 0 {
+			return // whatever theirs has
+		}
+		if !s.Provider.Says.Voiced && !s.Provider.Says.In("a-model", "xx-XX") {
+			t.Error("a model that nobody knows is not tried")
+		}
+		if !s.Provider.Says.In(s.Provider.Says.Models[0], "en-IN") || s.Provider.Says.In(s.Provider.Says.Models[0], "xx-XX") {
+			t.Error("it has a voice for nobody's language, or none for English")
 		}
 	})
 }

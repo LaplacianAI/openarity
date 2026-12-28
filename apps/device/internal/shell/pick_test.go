@@ -90,7 +90,7 @@ func (m small) Ask(ctx context.Context, _ understand.Facts, q understand.Questio
 func mayChoose(m *mic, folder string) func(o *Options) {
 	return func(o *Options) {
 		stays := func(ctx context.Context, _ func(at, of int64, waits error)) error { <-ctx.Done(); return nil }
-		o.Who = providers.New(m, small{yes: .9}, keys.Of)
+		o.Who = providers.New(providers.Own{Ear: m, Model: small{yes: .9}}, keys.Of)
 		o.Microphone, o.Ear, o.Folder = m, o.Who.Ear(), folder
 		o.Models = []Model{{Job: providers.Decides, Name: "qev 0.8B", Size: 811_846_944, Run: stays}, {Job: providers.Hears, Name: "Whisper small", Size: 264_464_607, Run: stays}}
 	}
@@ -757,7 +757,7 @@ func TestATryOfADecision(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				o := Options{System: &dana{}, Hands: desk(), Show: func(Shows) {}, Called: "Mac"}
 				mayChoose(&mic{}, "")(&o)
-				o.Who = providers.New(nil, c.here, keys.Of)
+				o.Who = providers.New(providers.Own{Model: c.here}, keys.Of)
 				s := New(o)
 				s.pick(t.Context(), picking{Does{Do: DoTry, For: "decides", By: "here", Yes: true}, t.Context()})
 				time.Sleep(tryMost)
@@ -779,7 +779,7 @@ func TestNobodyHearsThemYet(t *testing.T) {
 	g := newGateway(t, m)
 	s := newTeam(t, func(*run) {})
 	a := starts(t, s, func(o *Options) {
-		o.Who = providers.New(nil, nil, keys.Of)
+		o.Who = providers.New(providers.Own{}, keys.Of)
 		o.Microphone, o.Ear = m, o.Who.Ear()
 	})
 	now := a.until("it is linked", func(now Shows) bool { return now.Linked != nil && now.Models != nil })

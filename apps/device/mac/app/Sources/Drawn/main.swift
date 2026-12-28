@@ -19,7 +19,7 @@ let acme = Linked(server: "https://openarity.example.com", team: "Acme", person:
 	return model
 }
 
-func models(hears: String = "here", why: String? = nil, try is: Try? = nil) -> Models {
+func models(hears: String = "here", why: String? = nil, says: String = "here", reads: Bool = true, try is: Try? = nil) -> Models {
 	Models(
 		hears: Work(by: hears, model: hears == "here" ? nil : "whisper-1", ms: 310, why: why, who: [
 			Who(id: "here", name: "Whisper small", says: "264 MB", here: true),
@@ -37,6 +37,15 @@ func models(hears: String = "here", why: String? = nil, try is: Try? = nil) -> M
 			Who(id: "cloudflare", name: "Cloudflare", says: "Clef", models: ["clef"], key: true, last: "77ab", wants: "Account ID", where: "0a1b2c3d"),
 			Who(id: "gateway", name: "Your gateway", says: "LiteLLM, OmniRoute or another address", models: ["clef-2"], others: ["gpt-6"], wants: "Address", where: "https://gateway.example.com", at: true),
 		]),
+		says: Work(by: says, ms: 90, who: [
+			Who(id: "here", name: "Voices of macOS", says: "Rishi for English, Vani for Tamil", here: true),
+			Who(id: "sarvam", name: "Sarvam AI", says: "Bulbul v4: Tamil, Hindi, English (India) and eight more", models: ["bulbul:v4-flash"], key: true, last: "3f2a"),
+			Who(id: "deepgram", name: "Deepgram", says: "Aura-2: English and six more", models: ["aura-2"], voiced: true),
+			Who(id: "elevenlabs", name: "ElevenLabs", says: "Multilingual v2: Tamil, Hindi, English and more", models: ["eleven_multilingual_v2", "eleven_v4"], voices: [AVoice(id: "x7", name: "Sam’s own")], key: true, last: "77ab"),
+			Who(id: "groq", name: "Groq", says: "Orpheus: English", models: ["canopylabs/orpheus-v1-english"]),
+			Who(id: "together", name: "Together", says: "Kokoro: English, Hindi and six more", models: ["hexgrad/Kokoro-82M"]),
+			Who(id: "gateway", name: "Your gateway", says: "LiteLLM, OmniRoute or another address", wants: "Address", at: true),
+		]), reads: reads,
 		speaks: ["en-IN", "ta-IN"], languages: [Language(code: "en-IN", name: "English (India)"), Language(code: "ta-IN", name: "Tamil")], try: `is`
 	)
 }
@@ -181,6 +190,18 @@ try MainActor.assumeIsolated {
 				one("gateway", .decides, nil)
 			}
 		}, "models-one", dark: dark, to: folder)
+		let voice = { (id: String, t: Try?) in Settings(model: with(.who(id, for: .says)) { $0.models = models(try: t) }).frame(width: 690, height: 430) }
+		try draw(HStack(alignment: .top, spacing: 24) {
+			VStack(spacing: 24) {
+				Settings(model: with(.models) { $0.models = models(reads: false) }).frame(width: 690, height: 430)
+				Settings(model: with(.job(.says)) { $0.models = models() }).frame(width: 690, height: 660)
+			}
+			VStack(spacing: 24) {
+				voice("here", nil)
+				voice("elevenlabs", Try(for: .says, by: "elevenlabs", went: .speaks, title: "This is how your agents sound."))
+				voice("sarvam", Try(for: .says, by: "sarvam", went: .well, title: "உங்கள் முகவர்கள் இப்படித்தான் பேசுவார்கள்.", text: "It began after 0.6 s."))
+			}
+		}, "models-voice", dark: dark, to: folder)
 	}
 	print("drawn to \(folder.path)")
 }

@@ -28,7 +28,7 @@ func (e ear) Far() bool {
 }
 
 // There is whether it hears them at once.
-func (e ear) There() bool { return e.Far() || is(e.ear) }
+func (e ear) There() bool { return e.Far() || is(e.own.Ear) }
 
 // is whether there is one on this computer, and it can be asked by now.
 func is(by any) bool {
@@ -61,7 +61,7 @@ func (e ear) Words(ctx context.Context, sound []byte, how speech.How) (words str
 		worked(e.Set, f, err)
 		return words, unsure, err
 	}
-	if is(e.ear) && failed(e.Set, f, func() { _, _, _ = hears(context.WithoutCancel(ctx)) }) {
+	if is(e.own.Ear) && failed(e.Set, f, func() { _, _, _ = hears(context.WithoutCancel(ctx)) }) {
 		return e.hearsHere(ctx, sound, how, errDeaf)
 	}
 	if words, unsure, err = hears(ctx); err != nil && ctx.Err() == nil {
@@ -75,11 +75,11 @@ func (e ear) Words(ctx context.Context, sound []byte, how speech.How) (words str
 
 // hearsHere is the ear on this computer, or why nobody hears them where there is none.
 func (e ear) hearsHere(ctx context.Context, sound []byte, how speech.How, why error) (string, bool, error) {
-	if !is(e.ear) {
+	if !is(e.own.Ear) {
 		return "", false, why
 	}
 	began := time.Now()
-	words, unsure, err := e.ear.Words(ctx, sound, how)
+	words, unsure, err := e.own.Ear.Words(ctx, sound, how)
 	if err == nil {
 		e.done(Hears, began)
 	}

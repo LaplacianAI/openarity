@@ -57,6 +57,11 @@ type Options struct {
 	// Microphone and Ear are how they are heard. With one of them missing they type.
 	Microphone speech.Microphone
 	Ear        speech.Ear
+	// Voice and Speaker are how answers are read out. With one of them missing they are not.
+	// Voices is what people call the voices of the system: "Voices of macOS".
+	Voice   speech.Voice
+	Speaker speech.Speaker
+	Voices  string
 	// Called is what people call such a computer: "Mac".
 	Called string
 	// Folder is where this app keeps what they chose, and Version its own.
@@ -96,6 +101,10 @@ type Shell struct {
 
 	coming []coming // how each of o.Models comes
 	picks  picks
+
+	reads *speech.Speaking // answers out, where that can be
+	spoke time.Time        // when they said something aloud last, and typed nothing since
+	wrote string           // the message that was written last, by its id
 }
 
 // going is whether a run goes on, and else it is over, whether it does a part of the work
@@ -121,6 +130,9 @@ func New(o Options) *Shell {
 	s.now.May, s.now.Apps, s.now.Allowed, s.now.Talk = !c.Off, c.apps(), o.Allowed(), []Entry{}
 	if o.Microphone != nil && o.Ear != nil {
 		s.now.Voice = &Voice{Comes: s.earComes()} // nobody is heard before they want that
+	}
+	if o.Voice != nil && o.Speaker != nil {
+		s.reads = &speech.Speaking{Voice: o.Voice, Speaker: o.Speaker, Speaks: s.speaks, Failed: s.unread}
 	}
 	if o.Who != nil {
 		o.Who.Told = func(job providers.Job, _ string, err error) { s.instead(job, err) }
@@ -283,6 +295,7 @@ func (s *Shell) forgets(why string) error {
 	if err := keys.Forget(); err != nil {
 		return err
 	}
+	s.hush()
 	s.change(func() {
 		s.s, s.team, s.unsaid, s.called = nil, nil, nil, nil
 		s.mute()
@@ -327,6 +340,14 @@ func (s *Shell) session() (on *session.Session, team context.Context, linked boo
 
 // Do is something they did. It returns at once: what comes of it is shown.
 func (s *Shell) Do(ctx context.Context, d Does) {
+	if d.Do == DoSay { // by their keyboard, so they read what comes of it
+		s.talked(false)
+		s.hush()
+	}
+	s.does(ctx, d)
+}
+
+func (s *Shell) does(ctx context.Context, d Does) {
 	switch d.Do {
 	case DoSay:
 		if text := strings.TrimSpace(d.Text); text != "" && !s.tooSoon(text, d) && !s.answers(text, d) {
@@ -350,8 +371,10 @@ func (s *Shell) Do(ctx context.Context, d Does) {
 		s.lends(d.Text, d.Yes)
 	case DoHear:
 		s.hear(d.Yes)
-	case DoPick, DoTry, DoHas, DoKey, DoWhere, DoSpeak, DoNames:
+	case DoPick, DoTry, DoHas, DoKey, DoWhere, DoSpeak, DoNames, DoRead:
 		s.picked(ctx, d)
+	case DoHush:
+		s.hush()
 	case DoMic:
 		go s.shows(ctx, func(ctx context.Context) error { return s.o.Microphone.Allow(ctx) })
 	}
@@ -446,6 +469,7 @@ func (s *Shell) again() {
 // stops ends all that is on show as going on: what agents do here, and what they do in
 // the chat by themselves.
 func (s *Shell) stops(ctx context.Context) {
+	s.hush()
 	s.mu.Lock()
 	on, runs := s.s, []string(nil)
 	for id, r := range s.runs {

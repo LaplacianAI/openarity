@@ -1,6 +1,6 @@
 // Package providers is who does the smaller jobs that people may give to somebody else: to
-// hear them, and to make small decisions. It has the list of them, and has the one on this
-// computer step in where another does not answer.
+// hear them, to make small decisions, and to read answers out. It has the list of them, and
+// has the one on this computer step in where another does not answer.
 package providers
 
 import (
@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -32,6 +33,7 @@ var All = []offer.Provider{
 		ID: "gateway", Name: "Your gateway", At: true, Has: openai.Has,
 		Hears:   &offer.Hears{Says: "LiteLLM, OmniRoute or another address", Ear: openai.Ear},
 		Decides: &offer.Decides{Says: "LiteLLM, OmniRoute or another address", Model: systemone.Model},
+		Says:    &offer.Says{Says: "LiteLLM, OmniRoute or another address", In: func(string, string) bool { return true }, Voice: openai.Voice},
 	},
 }
 
@@ -41,7 +43,11 @@ type Job string
 const (
 	Hears   Job = "hears"
 	Decides Job = "decides"
+	Says    Job = "says"
 )
+
+// Jobs are all of them.
+var Jobs = []Job{Hears, Decides, Says}
 
 // Who a job may be with besides those.
 const (
@@ -51,14 +57,18 @@ const (
 
 // Choice is who does a job.
 type Choice struct {
-	By    string `json:"by,omitempty"`
-	Model string `json:"model,omitempty"` // none is the first it offers
+	By string `json:"by,omitempty"`
+	// Model is by which model of its own: none is the first it offers. For one that reads
+	// something out a voice may stand after it, with a blank between.
+	Model string `json:"model,omitempty"`
 }
 
 // Chosen is what they chose for all of them. No key is in it (keys.Of).
 type Chosen struct {
 	Hears   Choice   `json:"hears"`
 	Decides Choice   `json:"decides"`
+	Says    Choice   `json:"says"`
+	Quiet   bool     `json:"quiet,omitempty"`  // no answer is read out
 	Speaks  []string `json:"speaks,omitempty"` // speech.How.Languages
 	// Nameless is that no name that may come up goes to one that hears them elsewhere.
 	Nameless bool `json:"nameless,omitempty"`
@@ -69,29 +79,45 @@ type Chosen struct {
 	For   map[string]string `json:"for,omitempty"`
 }
 
-// Of is who does a job.
-func (c Chosen) Of(job Job) Choice {
-	if job == Hears {
-		return c.Hears
+// of is where it stands who does a job.
+func (c *Chosen) of(job Job) *Choice {
+	switch job {
+	case Hears:
+		return &c.Hears
+	case Says:
+		return &c.Says
+	case Decides:
 	}
-	return c.Decides
+	return &c.Decides
 }
+
+// Of is who does a job.
+func (c Chosen) Of(job Job) Choice { return *c.of(job) }
 
 // With is the same with another one for a job.
 func (c Chosen) With(job Job, by Choice) Chosen {
-	if job == Hears {
-		c.Hears = by
-	} else {
-		c.Decides = by
-	}
+	*c.of(job) = by
 	return c
+}
+
+// Own is what does each job on this computer. Any of it may be none.
+type Own struct {
+	Ear   speech.Ear
+	Model understand.Model
+	Voice Voices
+}
+
+// Voices are those of a system.
+type Voices interface {
+	speech.Voice
+	// For is the name of the one for a language, or none.
+	For(language string) string
 }
 
 // Set is who does them now. Several goroutines may use it.
 type Set struct {
-	ear   speech.Ear       // on this computer, or none
-	model understand.Model // so is this one
-	key   func(provider string) (keys.Secret, error)
+	own Own
+	key func(provider string) (keys.Secret, error)
 	// Told hears of one that is somewhere else once it fails, and once it works again, with
 	// no error. It is set before anybody is asked.
 	Told func(job Job, who string, err error)
@@ -102,6 +128,8 @@ type Set struct {
 	changed chan struct{} // closed as they choose something else
 	hears   *far[speech.Ear]
 	decides *far[understand.Model]
+	says    *far[speech.Voice]
+	in      func(language string) bool // whether the last of these speaks one
 	took    map[Job]time.Duration
 }
 
@@ -116,23 +144,26 @@ type far[T any] struct {
 
 // New has the ones on this computer do all of it, where there are any. key is how a
 // provider's key is had (keys.Of).
-func New(ear speech.Ear, model understand.Model, key func(string) (keys.Secret, error)) *Set {
-	return &Set{ear: ear, model: model, key: key, Told: func(Job, string, error) {}, changed: make(chan struct{}), took: map[Job]time.Duration{}}
+func New(own Own, key func(string) (keys.Secret, error)) *Set {
+	return &Set{own: own, key: key, Told: func(Job, string, error) {}, changed: make(chan struct{}), took: map[Job]time.Duration{}}
 }
 
 // Once is one for a try of these: where one that is somewhere else does not answer nobody
 // steps in, and it has all the time that it is given.
 func (s *Set) Once(c Chosen) (*Set, error) {
-	one := New(nil, nil, s.key)
+	one := New(Own{}, s.key)
 	one.once = true
 	if _, away := Find(c.Hears.By); !away {
-		one.ear = s.ear
+		one.own.Ear = s.own.Ear
 	}
 	if _, away := Find(c.Decides.By); !away {
-		one.model = s.model
+		one.own.Model = s.own.Model
 	}
-	hears, decides := one.Choose(c)
-	return one, cmp.Or(hears, decides)
+	if _, away := Find(c.Says.By); !away {
+		one.own.Voice = s.own.Voice
+	}
+	not := one.Choose(c)
+	return one, cmp.Or(not[Hears], not[Decides], not[Says])
 }
 
 // Find is one of the list.
@@ -145,27 +176,38 @@ func Find(id string) (offer.Provider, bool) {
 }
 
 // Choose has others do them from now on. One that cannot, as its key is gone, is left out:
-// the one here does that then, and what is wrong comes back.
-func (s *Set) Choose(c Chosen) (hearing, deciding error) {
+// the one here does that then, and what is wrong with it is in not.
+func (s *Set) Choose(c Chosen) (not map[Job]error) {
 	var hears *far[speech.Ear]
 	var decides *far[understand.Model]
-	p, a, hearing := s.opens(c, c.Hears)
-	if hearing == nil && p.Hears != nil {
-		a.Model = cmp.Or(a.Model, first(p.Hears.Models))
-		hears = &far[speech.Ear]{job: Hears, who: p.Name, by: p.Hears.Ear(a)}
-	}
-	p, a, deciding = s.opens(c, c.Decides)
-	if deciding == nil && p.Decides != nil {
-		a.Model = cmp.Or(a.Model, first(p.Decides.Models))
-		decides = &far[understand.Model]{job: Decides, who: p.Name, by: p.Decides.Model(a)}
+	var says *far[speech.Voice]
+	var in func(language string) bool
+	not = map[Job]error{}
+	for _, job := range Jobs {
+		p, a, err := s.opens(c, c.Of(job))
+		switch {
+		case err != nil:
+			not[job] = err
+		case job == Hears && p.Hears != nil:
+			a.Model = cmp.Or(a.Model, first(p.Hears.Models))
+			hears = &far[speech.Ear]{job: job, who: p.Name, by: p.Hears.Ear(a)}
+		case job == Decides && p.Decides != nil:
+			a.Model = cmp.Or(a.Model, first(p.Decides.Models))
+			decides = &far[understand.Model]{job: job, who: p.Name, by: p.Decides.Model(a)}
+		case job == Says && p.Says != nil:
+			a.Model, a.Voice, _ = strings.Cut(a.Model, " ")
+			a.Model = cmp.Or(a.Model, first(p.Says.Models))
+			says = &far[speech.Voice]{job: job, who: p.Name, by: p.Says.Voice(a)}
+			in = func(language string) bool { return p.Says.In(a.Model, language) }
+		}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c.Speaks, c.Where, c.For = slices.Clone(c.Speaks), maps.Clone(c.Where), maps.Clone(c.For)
-	s.chosen, s.hears, s.decides = c, hears, decides
+	s.chosen, s.hears, s.decides, s.says, s.in = c, hears, decides, says, in
 	close(s.changed)
 	s.changed = make(chan struct{})
-	return hearing, deciding
+	return not
 }
 
 // opens is who was chosen, and what opens that one. Of one on this computer both are empty.
@@ -230,7 +272,7 @@ func (s *Set) done(job Job, began time.Time) {
 // now nobody is told.
 func worked[T any](s *Set, f *far[T], err error) {
 	s.mu.Lock()
-	news := f.fails != (err != nil) && (any(f) == any(s.hears) || any(f) == any(s.decides))
+	news := f.fails != (err != nil) && (any(f) == any(s.hears) || any(f) == any(s.decides) || any(f) == any(s.says))
 	f.fails = err != nil
 	s.mu.Unlock()
 	if news {

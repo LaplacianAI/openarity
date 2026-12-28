@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -355,16 +356,18 @@ func (s *Shell) hears(e agents.Event) {
 	case stream.TextMessageChunk:
 		if theirs {
 			s.writes(is.MessageID, who, is.Delta)
+			s.read(is.MessageID, is.Delta, false)
 		}
 	case stream.RunFinished:
 		s.over(func(l leave) bool { return l.run == e.RunID }) // nobody waits for it any more
 		if theirs {
+			s.read(s.wrote, "", true)
 			s.finished(who, is)
 		}
 	case stream.Said:
-		s.enter(Entry{Kind: Agent, Who: Clean(is.Agent), Text: strings.TrimSpace(Tame(is.Text))})
+		s.read(strconv.Itoa(s.enter(Entry{Kind: Agent, Who: Clean(is.Agent), Text: strings.TrimSpace(Tame(is.Text))})), is.Text, true)
 	case stream.Asked:
-		s.enter(Entry{Kind: Agent, Who: Clean(is.Agent), Text: strings.TrimSpace(Tame(is.Question))})
+		s.read(strconv.Itoa(s.enter(Entry{Kind: Agent, Who: Clean(is.Agent), Text: strings.TrimSpace(Tame(is.Question))})), is.Question, true)
 	case stream.FileSent:
 		s.notes(Entry{Who: who, Title: "Here is " + Clean(is.File.Filename), Text: strings.TrimSpace(Tame(is.Caption) + "\nOpen it on the dashboard.")})
 	case stream.ApprovalRequested:
@@ -411,6 +414,6 @@ func (s *Shell) finished(who string, is stream.RunFinished) {
 		if out == "" || slices.ContainsFunc(s.now.Talk, func(e Entry) bool { return e.Kind == Agent && strings.TrimSpace(e.Text) == out }) {
 			return
 		}
-		s.enter(Entry{Kind: Agent, Who: who, Text: out})
+		s.read(strconv.Itoa(s.enter(Entry{Kind: Agent, Who: who, Text: out})), out, true)
 	}
 }

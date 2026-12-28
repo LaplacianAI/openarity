@@ -53,18 +53,23 @@ apps/device/
       begins.go    whether an agent may begin on the first words of what they still say, and what comes after them
       window.go    does the window go along? Rules, then the small model. testdata has the sentences it is measured on
       judge.go     Judge: a button no rule knows, as the small model sees it
-    speech/      how they are heard. port.go has Microphone and Ear, which each system and each provider implement
+    speech/      how they are heard, and read to. port.go has Microphone and Ear, and speak.go Voice and Speaker, which each system and each provider implement
       room.go      whether somebody talks, beside whatever noise there is
       hear.go      Hearing: words while they still talk, at a pause, and once they are done; a second look with care where the ear is not sure. An ear that is somewhere else (Far) is asked at pauses alone
       languages.go what people speak, as they know it and as an ear is told
       phantom.go   what ears hear in a noise that nobody says: "thank you for watching"
       lately.go    how they pause, and how long the ear takes, as it was of late
+      speak.go     Speaking: what agents write is said sentence by sentence, while they write it
+      aloud.go     what of a text can be said, where a sentence ends, and which language it is written in
+      echo.go      what they said of what was heard, without what this computer said itself
+      wav.go       sound in and out of a file
       pretend/     a voice whose words are hums, and an ear that knows them. Only tests import it
-    providers/   who hears them and who makes the small decisions, as they chose
+    providers/   who hears them, who makes the small decisions and who reads answers out, as they chose
       providers.go Set: who does each job now; the list of all of them; one alone, for a try
       hears.go     its ear. Where the one they chose does not answer, the one on this computer does
       decides.go   its model, so too; and that the one here rests while the rules decide alone
-      has.go       which models one has at the moment, and which of them are shown first
+      says.go      its voice, so too: also where the one they chose has none for a language
+      has.go       which models and voices one has at the moment, and which of them are shown first
       offer/       what one offers (Provider), how it is asked, and the six things that can go wrong. Whatever they share is here
       openai/ …    a folder for each. Another one is a folder and a line in All
       check/       what each of them has to do, whatever its request looks like. Only tests import it
@@ -79,6 +84,7 @@ apps/device/
       wire.go      Shows, all that is on show, and Does, what they did, as a window gets and sends them
       person.go    the session's Person: a question each time it changed, what agents say and do, which app they may use
       voice.go     what they say aloud: muted or not, first words, answers, and nothing asked while they talk
+      aloud.go     what is read out to them, and that this computer does not take itself for them
       models.go    the small models on their way to this computer, told of as one
       pick.go      who does the smaller jobs: what is shown of them, and what people choose
       try.go       one of them tried, with their own voice, before they choose it
@@ -99,7 +105,7 @@ apps/device/
       keys.go         keys, and the command of the menus they stand for
       apps.go         what is in front and what kind of app it is; opening apps and addresses
       ax.c, apps.m    the calls to macOS. Nothing is decided there
-    sound/          its microphone, whichever is chosen in macOS, and on only while somebody listens
+    sound/          its microphone, whichever is chosen in macOS, and on only while somebody listens (sound.go, listen.m); the voices of macOS (voice.go, say.m), and the loudspeaker (speaker.go, loud.m)
     testapp/window/ a pretend program in a real window of macOS. Only tests import it
     app/            the app's window, in Swift, a package of its own. It draws what the program beneath it tells, and decides nothing
       Core.swift      that program: started, heard, told, and started again where it ends by itself
@@ -226,6 +232,19 @@ compiler, and `depguard` refuses the import.
   somebody seems to talk. What hardly changes, or an ear hears no word in, is the room before long,
   and ten seconds after their last word they are told what was not heard
   (`TestANoiseThatGoesOnIsTheRoom`, `TestAnEarThatIsStuck`).
+- **It never talks over them, and never answers itself.** While they may be talking it is
+  silent. Where that was a door it goes on where it was (`TestItGoesOnWhereNobodyTalked`), and
+  at a word of theirs it is over (`TestItIsSilentOnceTheyTalk`). Its own voice is taken out of
+  what the microphone hears from the first time they said something: not before, as macOS hears
+  nothing for half a second when that begins. Where a microphone cannot, nobody can tell the
+  two voices apart: only "stop" and "mute" count while it reads, and then what comes after its
+  own words (`speech.Theirs`, `TestItDoesNotAnswerItself`).
+- **On a Mac there is one call** (`mac/sound/listen.m`), and it is kept: making one and
+  letting it go leaves every microphone deaf. As long as there is one macOS turns down everybody
+  else, also what they hear of a device, so whatever measures that has to be in this program.
+- **Only what they asked aloud is answered aloud,** and for five minutes: what comes from a
+  schedule at night stays on the screen, and so do steps, questions and what this app says
+  itself.
 - **The small model helps, and no rule gives way to it.** It never picks who answers.
   When it is wrong a window goes along for nothing, or an agent looks a second later,
   and work that goes on stays where it is: that follows only where they surely point
@@ -245,8 +264,8 @@ compiler, and `depguard` refuses the import.
 - **What is sent to a provider goes over https,** and follows no redirect. Its key is in one
   header of its requests, and nowhere else: `keys.Secret` prints as "a key", no error holds
   what a provider wrote, and the window is told the last four letters. A new one is held to
-  that by `check.Ear` or `check.Model`, and `check.Plain` and `check.Has`, with a pretend
-  server in its place.
+  that by `check.Ear`, `check.Model` or `check.Voice`, and `check.Plain` and `check.Has`,
+  with a pretend server in its place.
 - **No model has to be known here.** Which ones a provider has it is asked itself
   (`Provider.Has`), and people may name any other. The names in `Models` say no more than
   which one is taken where they choose none, and `hints` only which come first. What a

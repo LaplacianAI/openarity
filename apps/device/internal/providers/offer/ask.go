@@ -1,15 +1,19 @@
 package offer
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"iter"
 	"net"
 	"net/http"
 	"net/url"
 	"strings"
+
+	"github.com/LaplacianAI/openarity/apps/device/internal/speech"
 )
 
 // Kind is what went wrong. There are six, and what else there may be is Away.
@@ -56,27 +60,93 @@ var usual = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) err
 
 const answerMost = 1 << 20 // bytes
 
-// Ask sends a request to who, and reads its answer into out.
-func (a Access) Ask(who string, req *http.Request, out any) error {
+// sends sends a request to who, and gives an answer that is one. Whoever calls it closes that.
+func (a Access) sends(who string, req *http.Request) (*http.Response, error) {
 	by := a.By
 	if by == nil {
 		by = usual
 	}
 	resp, err := by.Do(req) //nolint:gosec // to whom they chose, or where they said that their gateway is (Address)
 	if err != nil {
-		return &Error{Who: who, why: gaveUp(req.Context())}
+		return nil, &Error{Who: who, why: gaveUp(req.Context())}
+	}
+	if resp.StatusCode/100 != 2 {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, answerMost))
+		_ = resp.Body.Close()
+		return nil, &Error{Who: who, Kind: kindOf(resp.StatusCode, body)}
+	}
+	return resp, nil
+}
+
+// Ask sends a request to who, and reads its answer into out.
+func (a Access) Ask(who string, req *http.Request, out any) error {
+	resp, err := a.sends(who, req)
+	if err != nil {
+		return err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, answerMost))
-	switch {
-	case err != nil:
+	if err != nil {
 		return &Error{Who: who, why: gaveUp(req.Context())}
-	case resp.StatusCode/100 != 2:
-		return &Error{Who: who, Kind: kindOf(resp.StatusCode, body)}
-	case json.Unmarshal(body, out) != nil:
+	}
+	if json.Unmarshal(body, out) != nil {
 		return &Error{Who: who}
 	}
 	return nil
+}
+
+// Sound sends a request to who, and gives the sound that comes back while it comes
+// (speech.Voice). It is a file (WAV), or, where rate says how many samples a second it has,
+// the sound alone.
+func (a Access) Sound(who string, req *http.Request, rate int) iter.Seq2[[]byte, error] {
+	return func(yield func([]byte, error) bool) {
+		resp, err := a.sends(who, req)
+		if err != nil {
+			yield(nil, err)
+			return
+		}
+		defer func() { _ = resp.Body.Close() }()
+		away := func(error) error { return &Error{Who: who, why: gaveUp(req.Context())} }
+		sound, kind := io.Reader(resp.Body), resp.Header.Get("Content-Type")
+		if rate == 0 {
+			sound, rate, err = speech.Unwrap(resp.Body)
+		} else if strings.Contains(kind, "json") || strings.Contains(kind, "text/") { // it says something instead
+			err = speech.ErrNoSound
+		}
+		if err != nil {
+			yield(nil, away(err))
+			return
+		}
+		some := false
+		for piece, err := range speech.Pieces(sound, rate, away) {
+			some = true
+			if !yield(piece, err) {
+				return
+			}
+		}
+		if !some {
+			yield(nil, away(nil))
+		}
+	}
+}
+
+// JSON is a request to an address with what stands in body.
+func JSON(ctx context.Context, address string, body any) (*http.Request, error) {
+	b, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, address, bytes.NewReader(b))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	return req, nil
+}
+
+// Fails is a sound that is none, and why.
+func Fails(err error) iter.Seq2[[]byte, error] {
+	return func(yield func([]byte, error) bool) { yield(nil, err) }
 }
 
 // gaveUp is that nobody waits any more, if so.
