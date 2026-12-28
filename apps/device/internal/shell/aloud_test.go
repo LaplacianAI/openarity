@@ -739,7 +739,7 @@ func TestATryOfAVoiceThatHangs(t *testing.T) {
 		reads(&mic{}, v.aloud, "")(&o)
 		o.Who = providers.New(providers.Own{Voice: v}, keys.Of)
 		s := New(o)
-		by, err := s.o.Who.Once(providers.Chosen{})
+		by, err := s.o.Who.Once(providers.Chosen{}, s.o.Who.Own())
 		if err != nil {
 			t.Fatal(err)
 		}

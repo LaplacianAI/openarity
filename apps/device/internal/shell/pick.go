@@ -9,6 +9,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/LaplacianAI/openarity/apps/device/internal/hub"
 	"github.com/LaplacianAI/openarity/apps/device/internal/keys"
 	"github.com/LaplacianAI/openarity/apps/device/internal/providers"
 	"github.com/LaplacianAI/openarity/apps/device/internal/providers/offer"
@@ -23,6 +24,12 @@ type picks struct {
 	whys map[providers.Job]string // why the one they chose does not do it
 	try  *Try
 	ends func() // the try
+
+	look    *Look               // what they look for on Hugging Face
+	unlooks func()              // which ends that
+	found   map[string]hub.File // what was found there, by its name
+	mine    map[string]coming   // how each of those comes that they got, by its name
+	stops   map[string]func()   // ends that one of them comes, while it does
 }
 
 // picking is something they want of who does the smaller jobs. A try is over with ctx: they may
@@ -74,6 +81,16 @@ func (s *Shell) recalls(ctx context.Context) {
 		c.Speaks = []string{speech.Speaks(s.o.Locale(ctx))}
 	}
 	s.takes(c)
+	if s.o.Shelf != nil {
+		var got []hub.File
+		for _, job := range providers.Jobs {
+			got = append(got, c.Got[job]...)
+		}
+		s.o.Shelf.Tidy(got)
+		for _, f := range got {
+			s.comesToo(ctx, f)
+		}
+	}
 	for _, p := range providers.All {
 		key, err := keys.Of(p.ID)
 		switch {
@@ -145,10 +162,12 @@ func (s *Shell) comes(job providers.Job) int {
 func (s *Shell) pick(ctx context.Context, d picking) {
 	job, c := providers.Job(d.For), s.o.Who.Chosen()
 	p, away := providers.Find(d.By)
-	if (d.Do == DoPick || d.Do == DoTry && d.Yes) && !slices.Contains(providers.Jobs, job) {
-		return
-	}
 	d.Text = strings.TrimSpace(d.Text)
+	if d.Do == DoPick || d.Do == DoTry && d.Yes {
+		if !slices.Contains(providers.Jobs, job) || d.By == providers.Here && !s.here(c, job, d.Text) {
+			return
+		}
+	}
 	switch d.Do {
 	case DoPick:
 		if away || d.By == providers.Here || d.By == providers.Rules && job == providers.Decides {
@@ -197,6 +216,14 @@ func (s *Shell) pick(ctx context.Context, d picking) {
 		if d.Yes {
 			s.tries(d.ctx, c, d.Does)
 		}
+	case DoLook:
+		if s.o.Shelf != nil && slices.Contains(providers.Jobs, job) {
+			s.finds(ctx, job, d.Text)
+		}
+	case DoGet:
+		s.gets(ctx, c, job, d.Text)
+	case DoDrop:
+		s.drops(c, job, d.Text)
 	}
 }
 
@@ -316,7 +343,7 @@ func (s *Shell) offers() {
 		return
 	}
 	c := s.o.Who.Chosen()
-	s.now.Models = &Models{Decides: s.work(providers.Decides, c), Speaks: c.Speaks, Languages: speech.Languages, Names: !c.Nameless, Try: s.picks.try}
+	s.now.Models = &Models{Decides: s.work(providers.Decides, c), Speaks: c.Speaks, Languages: speech.Languages, Names: !c.Nameless, Try: s.picks.try, Look: s.picks.look, Shelf: s.o.Shelf != nil}
 	if s.reads != nil {
 		says := s.work(providers.Says, c)
 		s.now.Models.Says, s.now.Models.Reads = &says, !c.Quiet
@@ -336,6 +363,7 @@ func (s *Shell) work(job providers.Job, c providers.Chosen) Work {
 		w.By = cmp.Or(w.By, providers.Here)
 		w.Who = append(w.Who, Who{ID: providers.Here, Name: s.o.Models[i].Name, Says: s.coming[i].says(s.o.Models[i].Size), Here: true})
 	}
+	w.Who = append(w.Who, s.mine(job, c)...)
 	if in := s.voices(c.Speaks); job == providers.Says && in != "" {
 		w.By = cmp.Or(w.By, providers.Here)
 		w.Who = append(w.Who, Who{ID: providers.Here, Name: s.o.Voices, Says: in, Here: true})

@@ -108,4 +108,20 @@ func TestTheSmallModelNeedsItsEngine(t *testing.T) {
 	}); err == nil || errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "taken") {
 		t.Errorf("a folder that cannot be made is told as %v", err)
 	}
+
+	// Another one that they got runs in its place, and of a job that has no engine none is told.
+	if len(o.Others) != 1 || o.Others[0].Job != providers.Decides || o.Shelf == nil {
+		t.Fatalf("they may get %+v", o.Others)
+	}
+	if _, over := o.Shelf.Runs(t.Context(), providers.Hears, local.WhisperTurbo); <-over == nil {
+		t.Error("an ear is tried with nothing that runs it")
+	}
+	kev := local.Kev
+	if not := o.Who.Choose(providers.Chosen{Decides: providers.Choice{By: providers.Here, Model: kev.ID()}}.Gets(providers.Decides, kev, true)); len(not) != 0 {
+		t.Fatal(not)
+	}
+	var size int64
+	if err := o.Models[0].Run(t.Context(), func(_, of int64, _ error) { size = of }); err == nil || size != kev.Size {
+		t.Errorf("one of %d bytes comes, want %d (%v)", size, kev.Size, err)
+	}
 }

@@ -32,16 +32,29 @@ var WhisperSmall = hub.File{
 	Size: 264464607, Sum: "49c8fb02b65e6049d5fa6c04f81f53b867b5ec9540406812c643f177317f779f",
 }
 
+// WhisperTurbo hears more of what is said, above all in other languages than English, and takes
+// longer for it.
+var WhisperTurbo = hub.File{
+	Repo: "ggerganov/whisper.cpp", Version: "5359861c739e955e79d9a303bcbc70fb988958b1", Name: "ggml-large-v3-turbo-q8_0.bin",
+	Size: 874188075, Sum: "317eb69c11673c9de1e1f0d459b253999804ec71ac4c23c17ecf5fbe24e259a1",
+}
+
 func listens(engine, model string) []string {
 	return []string{engine, "-m", model, "--host", Socket}
 }
 
-// Run gets the model and runs it, until ctx ends (Kept). What it hears first takes it much
+// Run gets a model and runs it, until ctx ends (Kept). What it hears first takes it much
 // longer than all after that, so it is given some silence.
-func (w *Whisper) Run(ctx context.Context, told func(at int64, waits error)) error {
+func (w *Whisper) Run(ctx context.Context, of hub.File, told func(at int64, waits error)) error {
 	ctx, end := context.WithCancel(ctx)
-	defer end()
+	warmed := make(chan struct{})
+	defer func() {
+		end()
+		<-warmed
+		w.warm.Store(false)
+	}()
 	go func() {
+		defer close(warmed)
 		for silence := make([]byte, 2*speech.Rate); ; {
 			if _, _, err := w.Words(ctx, silence, speech.How{}); err == nil {
 				w.warm.Store(true)
@@ -54,7 +67,7 @@ func (w *Whisper) Run(ctx context.Context, told func(at int64, waits error)) err
 			}
 		}
 	}()
-	return w.run(ctx, listens, told)
+	return w.run(ctx, of, listens, told)
 }
 
 // There is whether it hears them at once.

@@ -731,7 +731,7 @@ func TestATryWithNothingSaid(t *testing.T) {
 		}
 		over, end := context.WithCancel(ctx)
 		end() // they wanted none any more before the microphone was free
-		by, _ := s.o.Who.Once(providers.Chosen{})
+		by, _ := s.o.Who.Once(providers.Chosen{}, s.o.Who.Own())
 		if s.hearsOnce(over, by, Try{}); m.ons.Load() != 1 {
 			t.Errorf("the microphone was on %d times", m.ons.Load())
 		}

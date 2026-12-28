@@ -70,11 +70,14 @@ apps/device/
       decides.go   its model, so too; and that the one here rests while the rules decide alone
       says.go      its voice, so too: also where the one they chose has none for a language
       has.go       which models and voices one has at the moment, and which of them are shown first
+      here.go      which model of this computer does a job, of the one that comes with the app and those that people got; one runs at a time
       offer/       what one offers (Provider), how it is asked, and the six things that can go wrong. Whatever they share is here
       openai/ …    a folder for each. Another one is a folder and a line in All
       check/       what each of them has to do, whatever its request looks like. Only tests import it
-    local/       models on this computer: each is got once and run by an engine of its own (kept.go, engine.go). One decides (model.go, small.go), and one hears (whisper.go)
-    hub/         a file from Hugging Face, got once: it goes on where it stopped, and has its name only once its sum was right
+    local/       models on this computer: each is got once and run by an engine of its own (kept.go, engine.go). Some decide (model.go, small.go), and some hear (whisper.go)
+      runs.go      whether a model from Hugging Face runs here, by the names of its files and how one begins
+      shelf.go     Shelf: looking for one, getting it, taking it away, and running it beside the one that does the job, for a try
+    hub/         Hugging Face: what there is under a name, before anything of it comes (look.go), and a file, got once: it goes on where it stopped, and has its name only once its sum was right (fetch.go)
     session/     a person at their computer with their agents
       session.go   Session: what they say goes out with the window, in the order they said it, the first words before the rest (Talk); one chat out of all its streams, whom words reach, whose turn it is
       job.go       job, what one run does here: its steps in order, why they stopped, the answer to its look, the time a question has
@@ -88,6 +91,7 @@ apps/device/
       models.go    the small models on their way to this computer, told of as one
       pick.go      who does the smaller jobs: what is shown of them, and what people choose
       try.go       one of them tried, with their own voice, before they choose it
+      mine.go      models that they got from Hugging Face, or could
       leave.go     what an agent may do in the team only with their leave, asked here as on the dashboard
       link.go      linking this computer to a team
       pipe.go      Serve, for a window that is another program
@@ -112,7 +116,7 @@ apps/device/
       Shows.swift     what goes between the two, as internal/shell/wire.go has it. internal/shell/testdata holds both to it
       Model.swift     what only the window knows: the line they type, how long a question was on show, what they put away
       Bubble.swift    the panel on top of every app. It takes no keyboard but for that line
-      BubbleView.swift, Voice.swift, Question.swift, Ring.swift, Start.swift, Settings.swift, Choosing.swift, Menu.swift   what is seen
+      BubbleView.swift, Voice.swift, Question.swift, Ring.swift, Start.swift, Settings.swift, Choosing.swift, Getting.swift, Menu.swift   what is seen
       Look.swift      colours, sizes and the sign
       Keys.swift      ⌥ space, a tap on the right ⌥, and esc twice while an agent is at work
       Leaving.swift   muted as they lock their screen, let it sleep, or somebody else uses it
@@ -261,6 +265,10 @@ compiler, and `depguard` refuses the import.
 - **What it is told keeps its order** (`understand.Facts`): the same words in
   another order made 48 right of 55. Before another model, or another way to ask
   one, measure it: `TestTheModelItself` runs the real one.
+- **A model that a stranger made is a file, and never opened here.** What it is its repository and
+  its first 48 bytes tell (`local.Runs`, `local.Whispers`), it stays at the version that was
+  looked at, and has to have the sum that Hugging Face gave (`hub.Get`). An engine of its own
+  opens it. It does its job only once it was tried, and all of it is there (`Shell.here`).
 - **An engine ends with the app, however that ends.** It is started with this
   program as its guard (`local.Guard`), which sees the app go. So whatever starts
   an engine has a command for that.
