@@ -30,7 +30,7 @@ def frame():
     up = [list(map(float, l.split())) for l in mouse('frame', pid).splitlines()]; up = [f[1:] for f in up if f[0] > 0]
     return max(up, key=lambda f: f[2]) if up else [0, 0, 0, 0]
 
-import http.server, json, urllib.request, email, uuid
+import http.server, socketserver, json, urllib.request, email, uuid
 KEY = 'a-key-of-the-gateway-3f2a'; asked = []
 ear = sp.Popen(['/tmp/app/engine/whisper-server', '-m', '/tmp/m.bin', '--port', '8099'] + ([] if os.uname().machine == 'arm64' else ['--no-gpu']), stdout=sp.DEVNULL, stderr=sp.DEVNULL)
 class G(http.server.BaseHTTPRequestHandler):
@@ -45,7 +45,9 @@ class G(http.server.BaseHTTPRequestHandler):
         else:
             q = json.loads(b)['questions']['q']['criteria']; o = json.dumps({'answers': {'q': {'probabilities': {k: (.9 if i == 0 else .1) for i, k in enumerate(q)}}}}).encode(); print('        the gateway decides on', json.loads(b)['state'], flush=True)
         s.send_response(200); s.send_header('Content-Length', str(len(o))); s.end_headers(); s.wfile.write(o)
-g = http.server.ThreadingHTTPServer(('127.0.0.1', 8123), G); threading.Thread(target=g.serve_forever, daemon=True).start()
+class S(http.server.ThreadingHTTPServer):
+    def server_bind(s): socketserver.TCPServer.server_bind(s); s.server_name, s.server_port = 'here', 8123 # or it asks the network for its name, and macOS asks the person
+g = S(('127.0.0.1', 8123), G); threading.Thread(target=g.serve_forever, daemon=True).start()
 def windows(layer): return [f[1:] for f in ([*map(float, l.split())] for l in mouse('frame', pid).splitlines()) if f[0] == layer]
 def choices():
     f = home/'Library/Application Support/Openarity/choices.json'; return json.loads(f.read_text())['models'] if f.exists() else {}
@@ -67,7 +69,7 @@ def fills(address, key, model):
 at_(88, 92); time.sleep(.7); shot('c1-models')
 at_(430, 130); time.sleep(.7); shot('c2-decides'); at_(430, 378); time.sleep(.7); shot('c3-gateway')
 fills('http://127.0.0.1:8123/v1', 'a wrong key that is long', 'small'); shot('c4-filled'); at_(250, 327); time.sleep(2.5); shot('c5-wrong'); check(f'a wrong key is refused: {asked}', asked == [('/v1/systemone', False)])
-fills('', KEY, ''); at_(250, 327); time.sleep(2.5); shot('c6-right'); check(f'the right one opens it: {asked[-1]}', asked[-1] == ('/v1/systemone', True))
+fills('', KEY, ''); at_(250, 327); time.sleep(2.5); shot('c6-right'); check(f'the right one opens it: {asked[-1:]}', asked[-1:] == [('/v1/systemone', True)])
 at_(597, 327); until('the gateway decides', lambda: choices().get('decides', {}).get('by') == 'gateway'); time.sleep(.5); shot('c7-used')
 at_(230, 19); time.sleep(.6); at_(430, 79); time.sleep(.7); shot('d1-hears'); at_(430, 545); time.sleep(.7); fills('', '', 'whisper'); shot('d2-gateway')
 n = len(asked); at_(250, 378); time.sleep(3); shot('d3-listens'); f = '/tmp/line.aiff'; sp.run(['say', '-v', 'Samantha', '-o', f, 'open slack and reply to Priya'], check=True); sp.run(['afplay', f], check=True); time.sleep(6); shot('d4-heard')
