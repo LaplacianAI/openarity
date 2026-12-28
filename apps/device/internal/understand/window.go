@@ -122,7 +122,7 @@ func (w Window) About(ctx context.Context, said string, front func(context.Conte
 }
 
 // things are what stands in a window, by the words people have for it.
-const things = `(?:mails?|e-?mails?|messages?|page|tabs?|window|screen|form|fields?|box|boxes|buttons?|links?|files?|folders?|sheet|rows?|columns?|cells?|slides?|paragraphs?|sentences?|headings?|titles?|pictures?|photos?|images?|comments?|cart|basket|document|doc|pdf|chat|thread|post|menu|list|table|chart|text|selection|attachments?|function|line|error|invoice|description|caption|video|song|track|playlist|search box|address bar|terminal)`
+const things = `(?:mails?|e-?mails?|messages?|page|tabs?|window|screen|browser|desktop|form|fields?|box|boxes|buttons?|links?|files?|folders?|sheet|rows?|columns?|cells?|slides?|paragraphs?|sentences?|headings?|titles?|pictures?|photos?|images?|comments?|cart|basket|document|doc|pdf|chat|thread|post|menu|list|table|chart|text|selection|attachments?|function|line|error|invoice|description|caption|video|song|track|playlist|search box|address bar|terminal)`
 
 const (
 	// this is a word for something in front of them, and alone what comes after it where

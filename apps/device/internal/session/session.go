@@ -380,6 +380,10 @@ func shown(sight act.Sight) (window string, picture []byte) {
 // showsIn is how long words wait for the window they are about.
 const showsIn = time.Second
 
+// unshown goes along in place of the window that something said is about. With nothing there
+// an agent takes it that it cannot see, and says so.
+const unshown = "(It was not sent along. Call look first: it shows you the window, or says why you may not see it.)\n"
+
 // shows is the window that goes along with something said, or none. Words never
 // wait for the person to let an app be used, nor for an app that hangs, and go out
 // also where a window is not to be shown: the agent hears why as it looks.
@@ -401,7 +405,7 @@ func (s *Session) shows(ctx context.Context, w *words) (window string, picture [
 	}
 	sight, err := looks.Look(ctx, false)
 	if err != nil {
-		return "", nil
+		return unshown, nil
 	}
 	w.about, w.list, w.saw = true, sight.List, looks
 	return shown(sight)
