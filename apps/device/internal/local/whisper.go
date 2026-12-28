@@ -167,32 +167,52 @@ func span(bytes int, careful bool) int {
 // these were gone over with care 95 were right. No yes and no no was among them.
 const sure = .5
 
-// aside is what Whisper writes of what are no words: "[BLANK_AUDIO]", "(water running)".
-var aside = regexp.MustCompile(`\[[^\]]*\]|\([^)]*\)|♪[^♪]*♪?`)
+// anyone is how likely the first word has to be, or nobody talks. Its larger models make a line
+// of every noise ("The end of the day."), and call it speech (no_speech_prob is 0). Of 48 that
+// large-v3-turbo was given it wrote words to 47, each time with a first one at .04 or less, and
+// then repeats itself, as sure as of any voice. In 48 lines that were said it was .5 and more,
+// but for one that it heard wrong. The small one has .12 for a noise, and .26 for a voice.
+const anyone = .15
+
+// aside is what Whisper writes of what are no words: "[BLANK_AUDIO]", "(water running)", "*Bell rings*".
+var aside = regexp.MustCompile(`\[[^\]]*\]|\([^)]*\)|\*\pL[^*]*\*|♪[^♪]*♪?`)
 
 // sentences are what a text is made of.
 var sentences = regexp.MustCompile(`.+?(?:[.?!]+(?:\s|$)|$)`)
 
 // said is the words in what Whisper heard, and whether it doubts one of them.
 func said(all []segment) (text string, unsure bool) {
-	var out []string
+	var heard []string
 	for _, s := range all {
+		if len(s.Words) > 0 && s.Words[0].Likely < anyone {
+			break // and what follows only goes on with it
+		}
 		text := strings.Join(strings.Fields(aside.ReplaceAllString(s.Text, " ")), " ")
 		if words.Plain(text) == "" || s.NoSpeech > .6 && s.Likely < -1 {
 			continue
 		}
-		for _, one := range sentences.FindAllString(text, -1) {
-			one = strings.TrimSpace(one)
-			if n := len(out); n > 0 && strings.EqualFold(words.Plain(out[n-1]), words.Plain(one)) {
-				continue // it says the same again where its window is short
+		for _, one := range once(text) { // one after the other, as not each of them ends with a sign
+			if n := len(heard); n == 0 || !strings.EqualFold(words.Plain(heard[n-1]), words.Plain(one)) {
+				heard = append(heard, one)
 			}
-			out = append(out, one)
 		}
 		for _, w := range s.Words {
 			unsure = unsure || w.Likely < sure
 		}
 	}
-	return unquoted(strings.Join(out, " ")), unsure
+	return unquoted(strings.Join(once(strings.Join(heard, " ")), " ")), unsure // as a segment may end within a sentence
+}
+
+// once is the sentences of a text, each once where it follows itself: it says the same again
+// and again where its window is short.
+func once(text string) (out []string) {
+	for _, one := range sentences.FindAllString(text, -1) {
+		one = strings.TrimSpace(one)
+		if n := len(out); n == 0 || !strings.EqualFold(words.Plain(out[n-1]), words.Plain(one)) {
+			out = append(out, one)
+		}
+	}
+	return out
 }
 
 // unquoted leaves out the marks that Whisper puts around something it takes for what

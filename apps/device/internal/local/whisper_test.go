@@ -128,11 +128,13 @@ func TestWhatTheEarHeardAreWords(t *testing.T) {
 	}{
 		"in parts":                 {[]segment{{Text: " Reply to Priya\nthat"}, {Text: " Friday works. "}}, "Reply to Priya that Friday works."},
 		"nothing":                  {nil, ""},
+		"signs of a sum":           {[]segment{{Text: "What is 2 * 3 * 4?"}}, "What is 2 * 3 * 4?"},
 		"no words":                 {[]segment{{Text: " [BLANK_AUDIO]"}, {Text: "(water running)"}, {Text: "♪ la la ♪"}, {Text: " ..."}}, ""},
 		"words beside":             {[]segment{{Text: "(coughs) open the mail [door shuts]"}}, "open the mail"},
 		"the same again":           {[]segment{{Text: "Next tab."}, {Text: " next tab"}, {Text: " Next tab!"}}, "Next tab."},
 		"twice in one":             {[]segment{{Text: " What is new? What is new?"}}, "What is new?"},
 		"and once more after that": {[]segment{{Text: "Next tab. Next tab."}, {Text: "next tab"}}, "Next tab."},
+		"cut within one of many":   {[]segment{{Text: " Go back. Go back. Go"}, {Text: " back. Go back. Go"}, {Text: " back."}}, "Go back."},
 		"two that are alike":       {[]segment{{Text: "Open 3.5 of it. Open it. Is it v1.2?"}}, "Open 3.5 of it. Open it. Is it v1.2?"},
 		"as if in a story":         {[]segment{{Text: ` "Who wrote to me?"`}}, "Who wrote to me?"},
 		"in two parts of one":      {[]segment{{Text: " “Who wrote"}, {Text: " to me?”"}}, "Who wrote to me?"},
@@ -144,6 +146,37 @@ func TestWhatTheEarHeardAreWords(t *testing.T) {
 	} {
 		if got, unsure := said(c.heard); got != c.want || unsure {
 			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
+	}
+}
+
+// A larger model writes a line for a noise, and is hardly sure of its first word. Then it may
+// say that line over and over, and is very sure of it.
+func TestWhereNobodyTalks(t *testing.T) {
+	t.Parallel()
+	heard := func(text string, likely ...float64) (s segment) {
+		s.Text = text
+		for _, w := range likely {
+			s.Words = append(s.Words, struct {
+				Likely float64 `json:"probability"`
+			}{w})
+		}
+		return s
+	}
+	for name, c := range map[string]struct {
+		heard  []segment
+		want   string
+		unsure bool
+	}{
+		"a line for a noise":     {[]segment{heard("The end of the day is a new tab.", .02, .02, .36, .66)}, "", false},
+		"over and over":          {[]segment{heard("Next tab.", .03, .9), heard("Next tab.", .97, .99), heard("Open it.", .98, .99)}, "", false},
+		"a noise after a voice":  {[]segment{heard("Open Mail.", .9, .95), heard("The end.", .03, .4), heard("The end.", .99, .99)}, "Open Mail.", false},
+		"what makes a sound":     {[]segment{heard("*Bell rings*", .4, .6)}, "", false},
+		"a voice that is quiet":  {[]segment{heard("Neelut.", .26)}, "Neelut.", true},
+		"a word in it is hardly": {[]segment{heard("Reply to Pooro.", .9, .9, .02)}, "Reply to Pooro.", true},
+	} {
+		if got, unsure := said(c.heard); got != c.want || unsure != c.unsure {
+			t.Errorf("%s: %q, and it doubts that: %v", name, got, unsure)
 		}
 	}
 }
