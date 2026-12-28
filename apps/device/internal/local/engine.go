@@ -28,6 +28,7 @@ type Engine struct {
 	health  string
 	folder  string // of the socket, for as long as the app runs: its path is never anyone else's
 	over    chan struct{}
+	never   chan struct{} // closed once it failed to start some times in a row, and never did
 
 	mu     sync.Mutex
 	socket string        // where it is, while it answers
@@ -52,10 +53,11 @@ const (
 // started as the guard of another (Guard), command the engine's own, with Socket in
 // it, and health the path that answers 200 once it can be used.
 func Start(ctx context.Context, guard, command []string, health string) *Engine {
-	e := &Engine{command: append(append([]string{}, guard...), command...), health: health, over: make(chan struct{}), up: make(chan struct{})}
+	e := &Engine{command: append(append([]string{}, guard...), command...), health: health, over: make(chan struct{}), never: make(chan struct{}), up: make(chan struct{})}
 	go func() {
 		defer close(e.over)
 		defer func() { _ = os.RemoveAll(e.folder) }()
+		ever := false
 		for fails := 0; ; {
 			answered, err := e.run(ctx)
 			if e.down(err); ctx.Err() != nil {
@@ -63,6 +65,9 @@ func Start(ctx context.Context, guard, command []string, health string) *Engine 
 			}
 			if fails++; answered > steady {
 				fails = 1
+			}
+			if ever = ever || answered > 0; !ever && fails == toldMost {
+				close(e.never)
 			}
 			if fails <= toldMost {
 				fmt.Fprintln(os.Stderr, filepath.Base(e.command[0])+":", err)
@@ -103,6 +108,9 @@ func (e *Engine) now() (by *http.Client, up <-chan struct{}, why error) {
 	defer e.mu.Unlock()
 	return e.by, e.up, e.why
 }
+
+// Never is closed once it is known not to start. It is tried again all the same.
+func (e *Engine) Never() <-chan struct{} { return e.never }
 
 // Over is closed once the engine is gone, after its context ended.
 func (e *Engine) Over() <-chan struct{} { return e.over }

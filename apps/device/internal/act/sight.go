@@ -404,7 +404,9 @@ func (w *Worker) clicks(ctx context.Context, before Picture, s steps.Step) error
 		return Held("the person does not want " + w.app.Name + " seen")
 	}
 	w.who.Aims(m)
-	if err := w.on.Mouse(ctx, w.app, m); err != nil {
+	if err := w.on.Mouse(ctx, w.app, m); isHeld(err) {
+		return err
+	} else if err != nil {
 		return fmt.Errorf("%w (%w). %s", errUnknown, err, onlyOnce)
 	}
 	what := sighted[s.Verb]

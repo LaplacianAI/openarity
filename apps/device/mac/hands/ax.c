@@ -1,6 +1,7 @@
 //go:build darwin
 
 #include "ax.h"
+#include "see.h"
 #include <math.h>
 #include <unistd.h>
 
@@ -618,6 +619,7 @@ char *ax_words(AXUIElementRef page) {
 // What the person holds down at the time is no part of these: each says itself
 // what is held.
 static void post(CGEventRef e, CGEventFlags held, int pid) {
+	mouse_ours();
 	CGEventSetFlags(e, held);
 	if (pid) CGEventPostToPid(pid, e);
 	else CGEventPost(kCGHIDEventTap, e);

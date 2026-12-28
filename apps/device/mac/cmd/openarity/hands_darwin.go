@@ -28,8 +28,8 @@ func (mac) Voice() (providers.Voices, speech.Speaker) { return sound.Voice{}, &s
 
 func (mac) Allowed() bool { return ofmac.Allowed() }
 
-// asked is whether macOS was asked already since this began.
-var asked atomic.Bool
+// asked and askedToSee are whether macOS was asked already since this began.
+var asked, askedToSee atomic.Bool
 
 // Allow has macOS ask them, which puts this app on its list. It does that once. Then they
 // are shown the list itself.
@@ -41,8 +41,12 @@ func (mac) Allow(ctx context.Context) error {
 	return exec.CommandContext(ctx, "/usr/bin/open", "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility").Run()
 }
 
-// AllowPictures shows them the list where macOS lets this app take pictures of windows.
+// AllowPictures is as Allow, for pictures of windows. This app may take them once it is started again.
 func (mac) AllowPictures(ctx context.Context) error {
+	if !askedToSee.Swap(true) && !ofmac.SeeAllowed() {
+		ofmac.AskToSee()
+		return nil
+	}
 	return exec.CommandContext(ctx, "/usr/bin/open", "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture").Run()
 }
 
