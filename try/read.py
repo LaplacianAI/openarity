@@ -1,14 +1,14 @@
 """read.py <trial log> <meter log>: what was loud in each part of the trial."""
 import sys
 marks=[(float(l.split(' | ')[0]),l.split(' | ',1)[1].rstrip()) for l in open(sys.argv[1]) if ' | ' in l]
-loud=[tuple(map(float,l.split())) for l in open(sys.argv[2]) if len(l.split())==3]
+loud=[tuple(map(float,l.split())) for l in open(sys.argv[2]) if len(l.split())==4]
 tops=[(t,w) for t,w in marks if not w.startswith(' ')]
 for i,(t,w) in enumerate(tops):
     end=tops[i+1][0] if i+1<len(tops) else t+1
     print(w)
     for u,x in marks:
         if x.startswith(' ') and t<=u<end: print(f'    +{(u-t)*1000:5.0f} ms {x.strip()[:230]}')
-    for name,k in (('music',1),('its own',2)):
+    for name,k in (('music',1),('by unit',2),('by queue',3)):
         out=[]; at=t
         while at<end-.02:
             some=[m[k] for m in loud if at<=m[0]<at+.1]

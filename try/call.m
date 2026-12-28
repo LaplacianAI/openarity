@@ -1,7 +1,8 @@
 // call: how macOS's echo removal behaves when one engine is kept and also plays.
 //   call tone <device|-> <hertz>   plays a tone for ever
 //   call meter <device> <channels> how loud 500 Hz (the music) and 1000 Hz (its own) are there, each 50 ms
-//   call try                       the trial itself
+//   call loud                      how loud others are, and it is, with the raw voice unit
+//   call echo                      what is left of its own voice, where all of it comes back
 #import <AVFoundation/AVFoundation.h>
 #import <AudioToolbox/AudioToolbox.h>
 #import <CoreAudio/CoreAudio.h>
@@ -34,8 +35,8 @@ static double part(const int16_t *s, int n, int c, int k, double f) {
 	return 2 * sqrt(re * re + im * im) / n / 32768;
 }
 static void metered(void *x, AudioQueueRef q, AudioQueueBufferRef b, const AudioTimeStamp *t, UInt32 n, const AudioStreamPacketDescription *d) {
-	int c = *(int *)x, m = b->mAudioDataByteSize / 2 / c; double a = 0, o = 0; for (int k = 0; k < c; k++) { a = fmax(a, part(b->mAudioData, m, c, k, 500)); o = fmax(o, part(b->mAudioData, m, c, k, 1000)); }
-	if (m) { printf("%.3f %.4f %.4f\n", now(), a, o); fflush(stdout); } AudioQueueEnqueueBuffer(q, b, 0, NULL);
+	int c = *(int *)x, m = b->mAudioDataByteSize / 2 / c; double a = 0, o = 0, q2 = 0; for (int k = 0; k < c; k++) { a = fmax(a, part(b->mAudioData, m, c, k, 500)); o = fmax(o, part(b->mAudioData, m, c, k, 1000)); q2 = fmax(q2, part(b->mAudioData, m, c, k, 1500)); }
+	if (m) { printf("%.3f %.4f %.4f %.4f\n", now(), a, o, q2); fflush(stdout); } AudioQueueEnqueueBuffer(q, b, 0, NULL);
 }
 static void meter(const char *device, int k) {
 	static int channels; channels = k; AudioStreamBasicDescription as = {48000, kAudioFormatLinearPCM, kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked, 2 * k, 1, 2 * k, k, 16, 0}; AudioQueueRef q; OSStatus e = AudioQueueNewInput(&as, metered, &channels, NULL, NULL, 0, &q); CFStringRef id = uid(device);
@@ -45,10 +46,10 @@ static void meter(const char *device, int k) {
 }
 
 // the plain microphone, which hears a tone all the time: how long it did not
-static double last, deaf;
+static double last, deaf, plainLoud; static int plainN;
 static void heard(void *x, AudioQueueRef q, AudioQueueBufferRef b, const AudioTimeStamp *t, UInt32 n, const AudioStreamPacketDescription *d) {
 	int16_t *s = b->mAudioData; int m = b->mAudioDataByteSize / 2; double sum = 0; for (int i = 0; i < m; i++) sum += (double)s[i] * s[i];
-	double is = now(); if (last) deaf = fmax(deaf, is - last); if (m && sqrt(sum / m) / 32768 > .02) last = is; AudioQueueEnqueueBuffer(q, b, 0, NULL);
+	plainLoud += sum; plainN += m; double is = now(); if (last) deaf = fmax(deaf, is - last); if (m && sqrt(sum / m) / 32768 > .02) last = is; AudioQueueEnqueueBuffer(q, b, 0, NULL);
 }
 static void plain(void) {
 	AudioStreamBasicDescription as = {16000, kAudioFormatLinearPCM, kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked, 2, 1, 2, 1, 16, 0}; AudioQueueRef q; AudioQueueNewInput(&as, heard, NULL, NULL, NULL, 0, &q);
@@ -59,48 +60,81 @@ static void mark(NSString *what) { printf("%.3f | %s\n", now(), what.UTF8String)
 static void rests(double s) { [NSThread sleepForTimeInterval:s]; }
 static void since(NSString *what) { mark([NSString stringWithFormat:@"    the plain microphone was deaf for %.0f ms at most in: %@", deaf * 1000, what]); deaf = 0; }
 
-@interface Call : NSObject { @public AVAudioEngine *e; AVAudioPlayerNode *p; double first, began; int changes; } @end
-@implementation Call
-- (instancetype)init {
-	self = [super init]; NSError *no = nil; double t = now();
-	e = [AVAudioEngine new]; AVAudioInputNode *in = e.inputNode; double t1 = now();
-	BOOL ok = [in setVoiceProcessingEnabled:YES error:&no]; double t2 = now();
-	if (getenv("LEAST")) if (@available(macOS 14.0, *)) in.voiceProcessingOtherAudioDuckingConfiguration = (AVAudioVoiceProcessingOtherAudioDuckingConfiguration){.enableAdvancedDucking = NO, .duckingLevel = AVAudioVoiceProcessingOtherAudioDuckingLevelMin};
-	p = [AVAudioPlayerNode new]; [e attachNode:p]; [e connect:p to:e.mainMixerNode format:[[AVAudioFormat alloc] initStandardFormatWithSampleRate:24000 channels:1]];
-	AVAudioFormat *f = [in outputFormatForBus:0], *o = [e.outputNode inputFormatForBus:0];
-	__weak Call *weak = self;
-	[in installTapOnBus:0 bufferSize:960 format:f block:^(AVAudioPCMBuffer *b, AVAudioTime *at) { Call *c = weak; if (c && !c->first) { c->first = now(); mark([NSString stringWithFormat:@"    it hears %.0f ms after start was asked for", (c->first - c->began) * 1000]); } }];
-	[NSNotificationCenter.defaultCenter addObserverForName:AVAudioEngineConfigurationChangeNotification object:e queue:nil usingBlock:^(NSNotification *n) { Call *c = weak; if (c) { c->changes++; mark([NSString stringWithFormat:@"    something changed: it runs %d, hears %@", c->e.isRunning, [c->e.inputNode outputFormatForBus:0]]); } }];
-	mark([NSString stringWithFormat:@"    made (%d %@): the engine %.0f ms, voice processing %.0f ms, the rest %.0f ms; in %@ out %@", ok, no.localizedDescription ?: @"", (t1 - t) * 1000, (t2 - t1) * 1000, (now() - t2) * 1000, f, o]);
-	return self;
-}
-- (BOOL)on {
-	NSError *no = nil; first = 0; began = now(); BOOL ok = NO; @try { ok = [e startAndReturnError:&no]; } @catch (NSException *x) { mark(x.reason); }
-	mark([NSString stringWithFormat:@"    start took %.0f ms: %d %@", (now() - began) * 1000, ok, no.localizedDescription ?: @""]); return ok;
-}
-- (void)plays:(double)seconds {
-	AVAudioPCMBuffer *b = [[AVAudioPCMBuffer alloc] initWithPCMFormat:[p outputFormatForBus:0] frameCapacity:24000 * seconds]; b.frameLength = b.frameCapacity; for (int i = 0; i < (int)b.frameLength; i++) b.floatChannelData[0][i] = .2 * sin(2 * M_PI * 1000 * i / 24000);
-	[p scheduleBuffer:b completionCallbackType:AVAudioPlayerNodeCompletionDataPlayedBack completionHandler:^(AVAudioPlayerNodeCompletionCallbackType is) { mark(@"    its own was played"); }]; [p play];
-}
-@end
 
-static void trial(void) {
-	plain(); rests(2); deaf = 0;
-	mark(@"nothing but the plain microphone"); rests(2); since(@"that");
-	mark(@"a call is made and started, the first time"); Call *c = [Call new]; [c on]; rests(4); since(@"the first start");
-	mark(@"it plays"); [c plays:3]; rests(1); mark(@"it is held"); [c->p pause]; rests(1); mark(@"it goes on"); [c->p play]; rests(3); since(@"playing");
-	mark(@"it is bypassed"); c->e.inputNode.voiceProcessingBypassed = YES; rests(3); mark(@"it is not any more"); c->e.inputNode.voiceProcessingBypassed = NO; rests(3); since(@"the bypass");
-	mark(@"stopped"); [c->p stop]; [c->e stop]; rests(3); since(@"the stop");
-	mark(@"started again"); [c on]; rests(3); since(@"the second start"); mark(@"it plays"); [c plays:1]; rests(2);
-	mark(@"paused"); [c->e pause]; rests(3); since(@"the pause");
-	mark(@"started after a pause"); [c on]; rests(3); since(@"the start after a pause");
-	mark(@"stopped"); [c->e stop]; rests(1); for (int i = 0; i < 4; i++) { mark(@"on, for a second"); [c on]; rests(1); mark(@"off, for a second"); [c->e stop]; rests(1); } since(@"four times on and off");
-	mark(@"let go"); c = nil; rests(3); since(@"that");
-	mark(@"another one is made and started"); c = [Call new]; [c on]; rests(3); since(@"another first start"); [c->e stop]; c = nil; rests(2); mark(@"the end");
+extern OSStatus AudioDeviceDuck(AudioDeviceID device, Float32 level, const AudioTimeStamp *from, Float32 seconds) __attribute__((weak_import));
+static AudioDeviceID chosen(AudioObjectPropertySelector which) { AudioObjectPropertyAddress a = {which, kAudioObjectPropertyScopeGlobal, 0}; AudioDeviceID id = 0; UInt32 s = sizeof id; AudioObjectGetPropertyData(kAudioObjectSystemObject, &a, 0, NULL, &s, &id); return id; }
+
+// the voice unit
+static AudioUnit unit; static int inRate = 16000, outRate = 24000; static double asked, first, loudIn; static int loudN; static volatile bool held; static int16_t *own; static volatile int ownN, ownAt;
+static OSStatus hears(void *x, AudioUnitRenderActionFlags *f, const AudioTimeStamp *t, UInt32 bus, UInt32 n, AudioBufferList *none) {
+	static int16_t in[16384]; AudioBufferList b = {1, {{1, sizeof in, in}}}; if (n > 16384) return 0; b.mBuffers[0].mDataByteSize = n * 2;
+	OSStatus e = AudioUnitRender(unit, f, t, 1, n, &b); if (e) { static int told; if (told++ < 3) printf("%.3f |     it cannot hear: %d\n", now(), (int)e); return e; }
+	double sum = 0; for (UInt32 i = 0; i < n; i++) sum += (double)in[i] * in[i]; loudIn += sum; loudN += n; if (!first) first = now(); return 0;
+}
+static OSStatus gives(void *x, AudioUnitRenderActionFlags *f, const AudioTimeStamp *t, UInt32 bus, UInt32 n, AudioBufferList *b) {
+	int16_t *s = b->mBuffers[0].mData; for (UInt32 i = 0; i < n; i++) s[i] = !held && ownAt < ownN ? own[ownAt++] : 0; return 0;
+}
+#define TRY(what, x) ({ double t0_ = now(); OSStatus e_ = x; double ms_ = (now() - t0_) * 1000; if (e_ || ms_ > 5) mark([NSString stringWithFormat:@"    %s: %d, %.0f ms", what, (int)e_, ms_]); e_; })
+static bool makes(void) {
+	AudioComponentDescription d = {kAudioUnitType_Output, kAudioUnitSubType_VoiceProcessingIO, kAudioUnitManufacturer_Apple, 0, 0};
+	if (TRY("new", AudioComponentInstanceNew(AudioComponentFindNext(NULL, &d), &unit))) return false;
+	AURenderCallbackStruct in = {hears, NULL}, out = {gives, NULL};
+	TRY("callback in", AudioUnitSetProperty(unit, kAudioOutputUnitProperty_SetInputCallback, kAudioUnitScope_Global, 1, &in, sizeof in)); TRY("callback out", AudioUnitSetProperty(unit, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0, &out, sizeof out));
+	AudioStreamBasicDescription as = {inRate, kAudioFormatLinearPCM, kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked, 2, 1, 2, 1, 16, 0};
+	TRY("format in", AudioUnitSetProperty(unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 1, &as, sizeof as)); as.mSampleRate = outRate; TRY("format out", AudioUnitSetProperty(unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0, &as, sizeof as));
+	if (getenv("LEAST")) { AUVoiceIOOtherAudioDuckingConfiguration least = {.mEnableAdvancedDucking = false, .mDuckingLevel = kAUVoiceIOOtherAudioDuckingLevelMin}; TRY("least", AudioUnitSetProperty(unit, kAUVoiceIOProperty_OtherAudioDuckingConfiguration, kAudioUnitScope_Global, 0, &least, sizeof least)); }
+	return true;
+}
+static void undo(void) { if (AudioDeviceDuck) TRY("others are loud again", AudioDeviceDuck(chosen(kAudioHardwarePropertyDefaultOutputDevice), 1, NULL, .1)); else mark(@"    there is no way to undo it"); }
+static void starts(void) {
+	first = 0; asked = now(); TRY("start", AudioOutputUnitStart(unit)); while (!first && now() - asked < 6) rests(.005);
+	mark([NSString stringWithFormat:@"    it hears %.0f ms after that", (first - asked) * 1000]);
+}
+static void says(double hz, double seconds) { int n = outRate * seconds; int16_t *s = malloc(n * 2); for (int i = 0; i < n; i++) s[i] = 6553 * sin(2 * M_PI * hz * i / outRate); ownN = 0; ownAt = 0; own = s; ownN = n; }
+// by a queue of the same program, as it is today
+static void queued(AudioQueueRef q, AudioQueueBufferRef b) {} static void done(void *x, AudioQueueRef q, AudioQueueBufferRef b) {}
+static AudioQueueRef byQueue(const int16_t *s, int n) {
+	AudioStreamBasicDescription as = {24000, kAudioFormatLinearPCM, kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked, 2, 1, 2, 1, 16, 0}; AudioQueueRef q; AudioQueueNewOutput(&as, done, NULL, NULL, NULL, 0, &q); AudioQueueBufferRef b; AudioQueueAllocateBuffer(q, n * 2, &b); memcpy(b->mAudioData, s, n * 2); b->mAudioDataByteSize = n * 2; AudioQueueEnqueueBuffer(q, b, 0, NULL); AudioQueueStart(q, NULL); return q;
+}
+static void loud(void) {
+	plain(); rests(2); deaf = 0; mark(@"nothing but the plain microphone"); rests(1.5); since(@"that");
+	mark(@"the unit is made and set up"); makes(); TRY("initialize", AudioUnitInitialize(unit)); rests(1.5);
+	mark(@"others are given their loudness back"); undo(); rests(1.5); since(@"the first time it is made");
+	mark(@"started"); starts(); rests(2); since(@"the first start");
+	mark(@"given back again"); undo(); rests(1.5);
+	mark(@"it plays by the unit"); says(1000, 3); rests(1); mark(@"it is held"); held = true; rests(1); mark(@"it goes on"); held = false; rests(2.5);
+	mark(@"it plays by a queue"); int n = 24000 * 2; int16_t *s = malloc(n * 2); for (int i = 0; i < n; i++) s[i] = 6553 * sin(2 * M_PI * 1500 * i / 24000); byQueue(s, n); rests(2.5);
+	mark(@"stopped"); TRY("stop", AudioOutputUnitStop(unit)); rests(2); since(@"the stop");
+	mark(@"started again"); starts(); rests(2); since(@"the second start");
+	mark(@"stopped and taken down"); TRY("stop", AudioOutputUnitStop(unit)); TRY("uninitialize", AudioUnitUninitialize(unit)); rests(2); since(@"taking it down");
+	mark(@"set up and started again"); TRY("initialize", AudioUnitInitialize(unit)); undo(); starts(); rests(2); since(@"setting it up again");
+	mark(@"let go"); TRY("stop", AudioOutputUnitStop(unit)); TRY("uninitialize", AudioUnitUninitialize(unit)); TRY("dispose", AudioComponentInstanceDispose(unit)); rests(2.5); since(@"letting go");
+	mark(@"another one"); makes(); TRY("initialize", AudioUnitInitialize(unit)); undo(); starts(); rests(2); since(@"another one");
+	mark(@"let go"); AudioOutputUnitStop(unit); AudioUnitUninitialize(unit); AudioComponentInstanceDispose(unit); rests(1.5); mark(@"the end");
+}
+// how loud both hear, each quarter of a second
+static void both(NSString *what, double seconds) {
+	NSMutableString *a = [NSMutableString new], *b = [NSMutableString new]; loudIn = loudN = plainLoud = plainN = 0;
+	for (double from = now(); now() - from < seconds;) { rests(.25); [a appendFormat:@" %4.0f", loudN ? 10000 * sqrt(loudIn / loudN) / 32768 : -1]; [b appendFormat:@" %4.0f", plainN ? 10000 * sqrt(plainLoud / plainN) / 32768 : -1]; loudIn = loudN = plainLoud = plainN = 0; }
+	mark([NSString stringWithFormat:@"    %-34s the unit  %@", what.UTF8String, a]); mark([NSString stringWithFormat:@"    %-34s a plain one%@", "", b]);
+}
+static NSData *file(const char *path) { NSData *d = [NSData dataWithContentsOfFile:@(path)]; const char *b = d.bytes; for (NSUInteger i = 12; i + 8 < d.length;) { uint32_t n = *(uint32_t *)(b + i + 4); if (!memcmp(b + i, "data", 4)) return [d subdataWithRange:NSMakeRange(i + 8, MIN(n, d.length - i - 8))]; i += 8 + n + n % 2; } return nil; }
+static void person(void) { NSTask *t = [NSTask new]; t.launchPath = @"/usr/bin/say"; t.arguments = @[ @"-v", @"Daniel", @"-a", @"BlackHole 2ch", @"wait a moment, I meant the other one, stop it please" ]; [t launch]; }
+static void echo(void) {
+	NSData *d = file("/tmp/own.wav"); mark([NSString stringWithFormat:@"its own voice has %.1f s", d.length / 48000.]); double long_ = d.length / 48000. + .5;
+	plain(); makes(); TRY("initialize", AudioUnitInitialize(unit)); if (!getenv("DUCKED")) undo(); starts(); if (!getenv("DUCKED")) undo();
+	both(@"nothing", 1);
+	for (int i = 0; i < 2; i++) { ownN = 0; ownAt = 0; own = (int16_t *)d.bytes; ownN = (int)d.length / 2; both(@"its own voice by the unit", long_); }
+	byQueue(d.bytes, (int)d.length / 2); both(@"its own voice by a queue", long_); byQueue(d.bytes, (int)d.length / 2); both(@"its own voice by a queue", long_);
+	person(); both(@"a person alone", 5);
+	ownN = 0; ownAt = 0; ownN = (int)d.length / 2; rests(1); person(); both(@"a person over its voice, by the unit", 5);
+	byQueue(d.bytes, (int)d.length / 2); rests(1); person(); both(@"a person over its voice, by a queue", 5);
+	mark(@"the end");
 }
 
 int main(int c, char **v) { @autoreleasepool {
 	if (c > 3 && !strcmp(v[1], "tone")) { hertz = atof(v[3]); tone(v[2]); }
 	if (c > 3 && !strcmp(v[1], "meter")) meter(v[2], atoi(v[3]));
-	dispatch_async(dispatch_get_global_queue(0, 0), ^{ trial(); exit(0); }); dispatch_main();
+	bool e = c > 1 && !strcmp(v[1], "echo"); if (getenv("RATE")) inRate = outRate = atoi(getenv("RATE"));
+	dispatch_async(dispatch_get_global_queue(0, 0), ^{ if (e) echo(); else loud(); exit(0); }); dispatch_main();
 }}
