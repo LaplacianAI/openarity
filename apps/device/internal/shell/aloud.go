@@ -95,8 +95,8 @@ func (s *Shell) itself() itself {
 }
 
 // without is what they said of what was heard, without its own words. Where the microphone hears
-// both, nobody can tell them apart for sure while they are said at once: there only what ends it
-// counts, and what they say once it is over.
+// both, nobody can tell them apart while they are said at once: there only what ends it counts,
+// and what they say after it.
 func (i itself) without(s *Shell, h speech.Heard) speech.Heard {
 	if i.since.IsZero() {
 		return h
@@ -105,7 +105,7 @@ func (i itself) without(s *Shell, h speech.Heard) speech.Heard {
 	theirs, after := speech.Theirs(h.Words, said)
 	if i.both {
 		surely := after || !i.on && theirs == h.Words
-		if quick := understand.Quickly(theirs); quick != understand.Stop && quick != understand.Mute && (s.reads.On() || !surely) {
+		if quick := understand.Quickly(theirs); quick != understand.Stop && quick != understand.Mute && !surely {
 			theirs = ""
 		}
 		h.Words, h.Sure = theirs, theirs

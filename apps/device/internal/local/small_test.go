@@ -21,7 +21,8 @@ func TestASmallModelRunsOnceItIsHere(t *testing.T) {
 		t.Fatal(err)
 	}
 	sum := "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" // of abc
-	s := &Small{&Kept{Of: hub.File{Name: "m.gguf", Sum: sum, Size: 3}, Folder: t.TempDir(), Engine: self, Guard: []string{self, "guard"}}}
+	of := hub.File{Name: "m.gguf", Sum: sum, Size: 3}
+	s := &Small{&Kept{Folder: t.TempDir(), Engine: self, Guard: []string{self, "guard"}}}
 	if err := os.WriteFile(filepath.Join(s.Folder, "ba7816bf8f01-m.gguf"), []byte("abc"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -33,7 +34,7 @@ func TestASmallModelRunsOnceItIsHere(t *testing.T) {
 	defer end()
 	over := make(chan error, 1)
 	go func() {
-		over <- s.Run(ctx, func(int64, error) { t.Error("told of what is there already") })
+		over <- s.Run(ctx, of, func(int64, error) { t.Error("told of what is there already") })
 	}()
 	for began := time.Now(); !s.There(); time.Sleep(5 * time.Millisecond) {
 		if time.Since(began) > 20*time.Second {

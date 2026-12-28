@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/keys"
@@ -213,7 +214,7 @@ func TestItIsSilentOnceTheyTalk(t *testing.T) {
 		does  func(a *app, m *mic)
 	}{
 		"they talk":                         {true, func(_ *app, m *mic) { m.says("no") }},
-		"they stop it, and it hears itself": {false, func(_ *app, m *mic) { m.says("this takes long stop |2000") }},
+		"they stop it, and it hears itself": {false, func(_ *app, m *mic) { m.says("this takes stop |2000") }},
 		"they type":                         {true, func(a *app, _ *mic) { a.does(Does{Do: DoSay, Text: "typed"}) }},
 		"they stop it":                      {true, func(a *app, _ *mic) { a.does(Does{Do: DoStop}) }},
 		"they put it away":                  {true, func(a *app, _ *mic) { a.does(Does{Do: DoHush}) }},
@@ -453,4 +454,35 @@ func TestTheyChooseWhoReadsOut(t *testing.T) {
 			t.Errorf("%q is no %s", line, l.Name)
 		}
 	}
+}
+
+// hangs is a voice that never begins.
+type hangs struct{ *aloud }
+
+func (hangs) Say(ctx context.Context, _, _ string) iter.Seq2[[]byte, error] {
+	return func(yield func([]byte, error) bool) {
+		<-ctx.Done()
+		yield(nil, ctx.Err())
+	}
+}
+
+// One that never says anything at a try is given up after a while.
+func TestATryOfAVoiceThatHangs(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		v := hangs{&aloud{}}
+		o := Options{System: &dana{}, Hands: desk(), Show: func(Shows) {}}
+		reads(&mic{}, v.aloud, "")(&o)
+		o.Who = providers.New(providers.Own{Voice: v}, keys.Of)
+		s := New(o)
+		by, err := s.o.Who.Once(providers.Chosen{}, s.o.Who.Own())
+		if err != nil {
+			t.Fatal(err)
+		}
+		began := time.Now()
+		s.speaksOnce(t.Context(), by, Try{For: "says", By: "here"}, []string{"en-IN"})
+		if is := s.now.Models.Try; is.Went != WentNot || is.Title != "" || time.Since(began) != tryMost {
+			t.Errorf("after %s it is %+v", time.Since(began), is)
+		}
+	})
 }
