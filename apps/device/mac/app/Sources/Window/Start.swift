@@ -94,7 +94,7 @@ public struct Start: View {
 			if voice.on {
 				Small("Say what you want, in any app. A tap on the right ⌥ key mutes it, and the microphone is off then.")
 			} else {
-				Small("Only while it is not muted. What you say becomes words on this Mac.")
+				Small("Only while it is not muted. What you say becomes words on this Mac." + (voice.comes ? " It can once the small model for that is there." : ""))
 				HStack(spacing: 8) {
 					Button { model.mutes() } label: { Label("Allow the microphone", systemImage: "mic") }
 						.buttonStyle(WindowButton(main: now.linked != nil && now.allowed)).disabled(now.linked == nil || voice.comes)

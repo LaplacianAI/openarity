@@ -41,28 +41,29 @@ func (s *Shell) listens(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case on := <-s.toHear:
-			if on {
-				s.unmuted(ctx, h)
+			for on {
+				on = s.unmuted(ctx, h)
 			}
 		}
 	}
 }
 
-// canHear is whether the ear is there. It may be on its way for long.
+// canHear is whether the ear is there.
 func (s *Shell) canHear() bool {
-	ear, is := s.o.Ear.(interface{ There() bool })
-	return !is || ear.There()
+	ear, comes := s.o.Ear.(speech.Comes)
+	return !comes || ear.There()
 }
 
-// unmuted hears them until they mute it again.
-func (s *Shell) unmuted(ctx context.Context, h *speech.Hearing) {
+// unmuted hears them until it is muted again. anew is that they want it to hear them once
+// more, and said so after it was muted.
+func (s *Shell) unmuted(ctx context.Context, h *speech.Hearing) (anew bool) {
 	if _, _, linked := s.session(); !linked { // nobody is there to be told
 		s.note(Entry{Text: "Link this computer to your team first."})
-		return
+		return false
 	}
 	if !s.canHear() {
-		s.note(Entry{Title: "It can’t hear you yet", Text: "What it hears with is on its way. You can type meanwhile."})
-		return
+		s.note(Entry{Title: "It can’t hear you yet", Text: "What it hears with is not there yet. You can type meanwhile."})
+		return false
 	}
 	on, mute := context.WithCancel(ctx) // the microphone alone: what they said before that is heard to its end
 	s.mu.Lock()
@@ -88,15 +89,15 @@ func (s *Shell) unmuted(ctx context.Context, h *speech.Hearing) {
 	for {
 		select {
 		case yes := <-s.toHear:
-			if !yes {
-				return
+			if !yes || on.Err() != nil { // it was muted meanwhile, as they signed this computer out
+				return yes
 			}
 		case err := <-opened:
 			if err != nil {
 				if on.Err() == nil {
 					s.note(deaf(err))
 				}
-				return
+				return false
 			}
 			s.change(func() { s.voice(func(v *Voice) { v.On = on.Err() == nil }) })
 			opened, over = nil, ended // from here on
@@ -107,7 +108,7 @@ func (s *Shell) unmuted(ctx context.Context, h *speech.Hearing) {
 					s.notes(Entry{Title: "It can’t hear you any more", Text: "The microphone is gone."})
 				})
 			}
-			return
+			return false
 		}
 	}
 }
@@ -209,15 +210,18 @@ func (t *talk) done(ctx context.Context, h speech.Heard) {
 		}
 		s.voice(func(v *Voice) { v.Talks, v.Words = false, "" })
 	})
-	rest, after := whole, ""
+	rest, before := whole, "I said: " // which takes back what was heard of it first
 	if t.on != nil {
-		if more, same := understand.Rest(t.first, whole); same { // else they said something else
-			rest, after = more, goesOn
+		if more, same := understand.Rest(t.first, whole); same {
+			rest, before = more, goesOn
 		}
-		more := h.Failed == nil && rest != ""
-		defer func() { t.rest <- more }()
 	}
-	switch quick := understand.Quickly(rest); {
+	quick := understand.Quickly(rest)
+	goes := t.on != nil && h.Failed == nil && rest != "" && quick != understand.Stop && quick != understand.Mute
+	if t.on != nil {
+		defer func() { t.rest <- goes }()
+	}
+	switch {
 	case h.Failed != nil && ctx.Err() == nil:
 		text := "Say it again."
 		if whole != "" {
@@ -225,20 +229,20 @@ func (t *talk) done(ctx context.Context, h speech.Heard) {
 		}
 		s.note(Entry{Title: "Not all of that was heard", Text: text})
 	case t.on == nil:
-		if t.d.Do, t.d.Text = DoSay, whole; !h.Unsure || !s.doubts(whole, t.d) {
-			s.Do(ctx, t.d)
+		if t.d.Do, t.d.Text = DoSay, whole; h.Unsure && s.doubts(whole, t.d) || s.overheard(whole, t.d) {
+			return
 		}
-	case rest == "":
+		s.Do(ctx, t.d)
+	case goes:
+		s.change(func() { s.saidOn(t.first, whole) })
+		on := t.on
+		if _, team, _ := s.session(); team != nil {
+			go func() { s.wentWrong(team, on.End(team, before+rest, whole)) }()
+		}
 	case quick == understand.Stop:
 		go s.stops(ctx)
 	case quick == understand.Mute:
 		s.hear(false)
-	default:
-		s.change(func() { s.saidOn(t.first, whole) })
-		on := t.on
-		if _, team, _ := s.session(); team != nil {
-			go func() { s.wentWrong(team, on.End(team, after+rest, whole)) }()
-		}
 	}
 }
 

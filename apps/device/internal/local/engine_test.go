@@ -221,6 +221,17 @@ func TestTheSocketHasRoom(t *testing.T) {
 	_ = l.Close()
 }
 
+// fell waits until an engine did not start, however busy this computer is.
+func fell(t *testing.T, e *Engine) {
+	t.Helper()
+	for began := time.Now(); time.Since(began) < 20*time.Second; time.Sleep(5 * time.Millisecond) {
+		if _, _, why := e.now(); why != nil {
+			return
+		}
+	}
+	t.Error("it does not fail")
+}
+
 // Whoever asks an engine that cannot start hears why, and one that is not ready yet
 // is not asked.
 func TestAnEngineThatDoesNotRun(t *testing.T) {
@@ -230,7 +241,10 @@ func TestAnEngineThatDoesNotRun(t *testing.T) {
 		"slow":   context.DeadlineExceeded.Error(),
 	} {
 		e := start(t.Context(), how)
-		ctx, done := context.WithTimeout(t.Context(), 900*time.Millisecond)
+		if how == "broken" {
+			fell(t, e)
+		}
+		ctx, done := context.WithTimeout(t.Context(), 300*time.Millisecond)
 		defer done()
 		if _, err := e.Client(ctx); err == nil || !strings.HasPrefix(err.Error(), want) {
 			t.Errorf("%s: %v, want %q", how, err, want)
@@ -242,7 +256,8 @@ func TestAnEngineThatDoesNotRun(t *testing.T) {
 		t.Errorf("one that is broken answered for %s, %v", answered, err)
 	}
 	none := Start(t.Context(), nil, []string{"/no/such/engine"}, "/")
-	ctx, done := context.WithTimeout(t.Context(), 500*time.Millisecond)
+	fell(t, none)
+	ctx, done := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer done()
 	if _, err := none.Client(ctx); err == nil || !strings.Contains(err.Error(), "no such file") {
 		t.Errorf("none at all: %v", err)

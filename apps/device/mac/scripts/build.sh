@@ -62,7 +62,7 @@ if [ "$arch" = arm64 ]; then
 	cp "$from/LICENSE" "$app/Contents/Resources/llama.cpp LICENSE"
 fi
 if [ "$arch" = arm64 ] && [ -z "${EAR:-}" ]; then
-	from=app/.build/whisper-$whisper
+	from=app/.build/whisper-$commit
 	EAR=$from/build/bin/whisper-server
 	if [ ! -x "$EAR" ]; then
 		rm -rf "$from"

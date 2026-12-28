@@ -186,11 +186,12 @@ func TestHowAPauseIsTaken(t *testing.T) {
 	}{
 		"nothing to begin on":       {"tell Priya |300", "that Friday works |2000", []string{"tell Priya that Friday works"}, false, true},
 		"nothing more":              {"open the mail |300", "|2000", []string{"open the mail…"}, false, true},
-		"heard otherwise by then":   {"open the mail |300", "today |2000", []string{"open the mail…", "open the mall today"}, false, true},
+		"heard otherwise by then":   {"open the mail |300", "today |2000", []string{"open the mail…", "I said: open the mall today"}, false, true},
 		"they stop it":              {"open the mail |300", "no stop |2000", []string{"open the mail…"}, true, true},
 		"they stop, and that alone": {"no |120 stop |2000", "|100", nil, true, true},
 		"they mute it":              {"open the mail |300", "mute |2000", []string{"open the mail…"}, false, false},
 		"mute alone":                {"mute |2000", "", nil, false, false},
+		"it is to sleep":            {"go to sleep |300", "|2000", nil, false, false}, // which begins as a place to go to
 	} {
 		works := make(chan struct{})
 		s, m := newTeam(t, func(*run) { <-works }), &mic{}
@@ -288,6 +289,46 @@ func TestAYesThatItMayHaveMisheard(t *testing.T) {
 	s.until(t, "what is no answer goes out all the same", func() bool { return len(s.said) == 1 })
 }
 
+// "Okay" and "yeah" are said all day, to whoever is in the room or on the phone. Said aloud
+// they are no yes to a question that is open: they are asked once more, and told what is one.
+// Typed they are, as nobody types to somebody else here.
+//
+//nolint:paralleltest // the key store is the process's
+func TestAYesToSomebodyElse(t *testing.T) {
+	s, m := newTeam(t, func(*run) {}), &mic{}
+	a := hears(t, s, m)
+	got := make(chan act.Answer, 1)
+	asks := func() *Ask {
+		go func() {
+			is, _ := (person{a.Shell, t.Context()}).Ask(t.Context(), act.Question{Text: "Send “Friday”?", Yes: "Send"}, nil)
+			got <- is
+		}()
+		return a.asked("Send “Friday”?")
+	}
+	last := asks()
+	for _, said := range []string{"okay", "yeah sure"} {
+		time.Sleep(600 * time.Millisecond)
+		m.says(said + " |2000")
+		now := a.until("they are asked again", func(now Shows) bool { return now.Ask != nil && now.Ask.ID != last.ID }).Ask
+		if now.Small != "Was that for this? Say “yes” then, or what the button says." {
+			t.Errorf("after %q it says %q", said, now.Small)
+		}
+		last = now
+	}
+	time.Sleep(600 * time.Millisecond)
+	m.says("yeah send it |2000")
+	if is := <-got; !is.Yes {
+		t.Errorf("then it is taken as %+v", is)
+	}
+	a.until("it is not asked any more", func(now Shows) bool { return now.Ask == nil })
+	last = asks()
+	a.does(Does{Do: DoSay, Text: "okay", Ask: last.ID, MS: 900})
+	if is := <-got; !is.Yes {
+		t.Errorf("typed it is taken as %+v", is)
+	}
+	equal(t, "they hear", s.heard(), nil)
+}
+
 // The first words were not taken. Then all of it goes out, and nothing has gone wrong. Where
 // that is not taken either, all of it is kept.
 //
@@ -315,9 +356,18 @@ func TestFirstWordsThatGotLost(t *testing.T) {
 	m.says("from Dana |2000")
 	a.until("all of it is kept", func(now Shows) bool { return now.Kept == "open the mail from Dana" })
 
-	s.change(func() { s.refuses = "open the page…" })
-	m.says("open the page |2000")
-	a.until("with nothing more to say the first words are kept", func(now Shows) bool { return now.Kept == "open the page…" })
+	for page, rest := range map[string]string{"page": "|2000", "chat": "stop |2000", "list": "mute |2000"} {
+		first := "open the " + page + "…"
+		s.change(func() { s.refuses = first })
+		m.says("open the " + page + " |300")
+		a.until("the first words are on show", says(first))
+		m.says(rest)
+		a.until("with nothing more to say to an agent the first words are kept: "+rest, func(now Shows) bool { return now.Kept == first })
+		if a.does(Does{Do: DoHear, Yes: true}); page == "list" {
+			a.until("it hears them again", func(now Shows) bool { return now.Voice.On })
+			m.says("|400")
+		}
+	}
 }
 
 // The ear fails in the middle. Half of what they said is told to nobody.
@@ -526,6 +576,35 @@ func TestNobodyIsHeardOnceItIsSignedOut(t *testing.T) {
 	}
 }
 
+// Whoever presses it again and again has it as they pressed it last.
+//
+//nolint:paralleltest // the key store is the process's
+func TestTheLastPressCounts(t *testing.T) {
+	s, m := newTeam(t, func(*run) {}), &mic{}
+	a := hears(t, s, m)
+	for i := range 9 { // it hears them: so the last one has it hear them
+		a.does(Does{Do: DoHear, Yes: i%2 == 0})
+	}
+	time.Sleep(200 * time.Millisecond)
+	if now := a.until("", func(Shows) bool { return true }); !now.Voice.On {
+		t.Error("it is muted, and they pressed it to hear them")
+	}
+	m.says("|400 what is new |2000")
+	s.until(t, "it hears them", func() bool { return len(s.said) == 1 })
+	for i := range 20 { // muted from elsewhere, and they unmute it at once
+		on := m.ons.Load()
+		a.mu.Lock()
+		a.mute()
+		a.mu.Unlock()
+		a.does(Does{Do: DoHear, Yes: true})
+		for began := time.Now(); m.ons.Load() == on; time.Sleep(time.Millisecond) {
+			if time.Since(began) > 5*time.Second {
+				t.Fatalf("%d: nobody took what they pressed", i)
+			}
+		}
+	}
+}
+
 // Where it cannot hear them they are told why, and what to do.
 //
 //nolint:paralleltest // the key store is the process's
@@ -538,7 +617,7 @@ func TestWhyItCannotHearThem(t *testing.T) {
 	}{
 		"the system does not let it": {&mic{err: speech.ErrDeaf}, false, "It can’t hear you. The system does not let it use the microphone.", DoMic},
 		"there is none":              {&mic{err: errors.New("no microphone\nis there")}, false, "It can’t hear you. no microphone is there", ""},
-		"its ear is on its way":      {&mic{}, true, "It can’t hear you yet. What it hears with is on its way. You can type meanwhile.", ""},
+		"its ear is on its way":      {&mic{}, true, "It can’t hear you yet. What it hears with is not there yet. You can type meanwhile.", ""},
 	} {
 		c.m.away.Store(c.away)
 		a := starts(t, newTeam(t, func(*run) {}), func(o *Options) { o.Microphone, o.Ear = c.m, c.m })

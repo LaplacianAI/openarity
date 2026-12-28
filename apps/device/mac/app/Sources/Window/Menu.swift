@@ -34,8 +34,8 @@ public final class Menu: NSObject, NSMenuDelegate {
 		})
 		var out = [state, .separator()]
 		if let voice = now.voice {
-			let mute = entry(voice.on ? "Mute" : "Unmute", voice.on ? "mic.slash" : "mic", #selector(mutes), enabled: now.linked != nil)
-			mute.badge = NSMenuItemBadge(string: "right ⌥")
+			let mute = entry(voice.on ? "Mute" : "Unmute", voice.on ? "mic.slash" : "mic", #selector(mutes), enabled: now.linked != nil && !voice.comes)
+			if now.allowed { mute.badge = NSMenuItemBadge(string: "right ⌥") }
 			out.append(mute)
 		}
 		out.append(entry("Stop everything", "square", #selector(stops), "\u{1B}", [], enabled: now.busy))

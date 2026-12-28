@@ -535,7 +535,34 @@ func leaves(said, button string) bool {
 	})
 }
 
-const yesses = `y|yes|yeah|yep|yup|ok|okay|sure|sure thing|alright|all right|go ahead|go for it|do it|do that|please do|of course|correct|that.?s right|that.?s fine|fine|you can|you may|absolutely|definitely|go on`
+const (
+	// firm are the ways to say yes to a question, and passing those that people say all day
+	// to whoever else is there.
+	firm    = `yes|go ahead|go for it|do it|do that|please do`
+	passing = `y|yeah|yep|yup|ok|okay|sure|sure thing|alright|all right|of course|correct|that.?s right|that.?s fine|fine|you can|you may|absolutely|definitely|go on`
+)
+
+// naming is the ways to say what a button says.
+func naming(button string) (ways string) {
+	// "No", "Stop" and "Cancel" are no yes to a button of that name.
+	name := words.Plain(named(button))
+	if name == "" || denying.MatchString(name) {
+		return ""
+	}
+	ways = "|" + regexp.QuoteMeta(name)
+	// "send it" to “Send message to Lee”, and "allow it" to “Allow Mail”.
+	if first, _, more := strings.Cut(name, " "); more && danger.MatchString(first) {
+		ways += "|" + regexp.QuoteMeta(first)
+	}
+	return ways
+}
+
+// Meant is whether a yes to a button (Yes) that was heard is surely one to that: it has a
+// firm one in it, or what the button says. "Okay" may be for somebody in the room, or on
+// the phone.
+func Meant(said, button string) bool {
+	return regexp.MustCompile(`(?i)(?:^|[^\pL\pN])(?:` + firm + naming(button) + `)(?:$|[^\pL\pN])`).MatchString(words.Plain(said))
+}
 
 // Yes is whether what the person said is a yes to a button and nothing more:
 // one of the usual words, or the button's name. "Open the Downloads folder" is
@@ -544,16 +571,7 @@ func Yes(said, button string) bool {
 	if leaves(said, button) {
 		return false
 	}
-	ways := yesses
-	// "No", "Stop" and "Cancel" are no yes to a button of that name.
-	if name := words.Plain(button); name != "" && !denying.MatchString(name) {
-		ways += "|" + regexp.QuoteMeta(name)
-		// "send it" to “Send message to Lee”.
-		if first, _, more := strings.Cut(name, " "); more && danger.MatchString(first) {
-			ways += "|" + regexp.QuoteMeta(first)
-		}
-	}
-	one := `(?:` + ways + `)(?: (?:it|that|them|this))?`
+	one := `(?:` + firm + `|` + passing + naming(button) + `)(?: (?:it|that|them|this))?`
 	return regexp.MustCompile(`(?i)^(?:(?:please|um|uh|oh|and)[,.]? )*` + one +
 		`(?:[,.!]? (?:and |then |please )?` + one + `)*(?:[,.!]? (?:please|now|thanks|thank you))*$`).MatchString(words.Plain(said))
 }

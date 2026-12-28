@@ -114,6 +114,12 @@ func (s *Shell) doubts(said string, d Does) bool {
 	return s.anew(said, d, "It may have heard you wrong. Say it once more.", func(_ *asked, a act.Answer) bool { return a.Yes })
 }
 
+// overheard is whether it heard a yes that may be for somebody else (act.Meant): they are not
+// muted while they talk to others. A question is asked once more then, and told how to answer.
+func (s *Shell) overheard(said string, d Does) bool {
+	return s.anew(said, d, "Was that for this? Say “yes” then, or what the button says.", func(_ *asked, a act.Answer) bool { return a.Yes && !act.Meant(said, a.Of.Yes) })
+}
+
 // anew asks them once more what they said yes or no to, where that is one that does not
 // count, and says why.
 func (s *Shell) anew(said string, d Does, why string, is func(*asked, act.Answer) bool) bool {
@@ -239,9 +245,9 @@ func (p person) MayUse(ctx context.Context, agent string, app act.App) (bool, er
 		return may, nil
 	}
 	who := cmp.Or(Clean(agent), "An agent")
-	q := act.Question{Text: "Let agents use " + name + "?", Yes: "Allow"}
+	q := act.Question{Text: "Let agents use " + name + "?", Yes: "Allow " + name}
 	a, err := p.puts(ctx, &Ask{
-		Title: q.Text, Yes: "Allow " + name, No: "Not now", App: name,
+		Title: q.Text, Yes: q.Yes, No: "Not now", App: name,
 		Body:  []Part{{Text: who + " wants to work there. Your team’s agents then read its window when you speak about it, and press and type for you."}},
 		Small: "Sending, deleting and paying ask you each time. Passwords are never read.",
 	}, q, nil)

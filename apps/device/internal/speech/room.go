@@ -43,15 +43,22 @@ const (
 	begins    = 4
 )
 
+// quiet is how loud the quieter of some frames are: one of five is quieter still.
+func quiet(frames []float64) float64 { return slices.Sorted(slices.Values(frames))[len(frames)/5] }
+
+// spread is between what some frames are, but for one of twenty at each end.
+func spread(frames []float64) (low, high float64) {
+	all := slices.Sorted(slices.Values(frames))
+	return all[len(all)/20], all[len(all)-1-len(all)/20]
+}
+
 // hears is whether somebody began to talk with this frame.
 func (r *room) hears(f []byte) bool {
 	v := loudness(f)
 	if r.lately = append(r.lately, v); len(r.lately) > lately {
 		r.lately = r.lately[1:]
 	}
-	quiet := slices.Clone(r.lately)
-	slices.Sort(quiet)
-	r.floor = quiet[len(quiet)/5]
+	r.floor = quiet(r.lately)
 	if v > max(voice, aboveRoom*r.floor) {
 		r.loud++
 	} else {

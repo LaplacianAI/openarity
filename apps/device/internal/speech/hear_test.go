@@ -470,22 +470,34 @@ func TestASlowEarIsWaitedFor(t *testing.T) {
 	})
 }
 
-// A second look that fails leaves what was heard at the first.
+// A second look that fails, or takes too long, leaves what was heard at the first: they are
+// not told that nothing was.
 func TestASecondLookThatFails(t *testing.T) {
 	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		e := &ear{takes: 100 * time.Millisecond, doubts: func(words string, _ bool) (string, bool) { return words, true }}
-		e.does = func(context.Context, int, []string) error {
-			if len(e.again) > 0 {
-				return errors.New("no such ear")
-			}
-			return nil
-		}
-		all := heard(t, e, &Hearing{}, e.Says("|1000 open the mail |3000"))
-		if last := all[len(all)-1]; last.Words != "open the mail" || !last.Unsure || len(e.again) != 1 {
-			t.Errorf("in the end it is %+v, after %d looks with care", last, len(e.again))
-		}
-	})
+	for name, fails := range map[string]func(ctx context.Context) error{
+		"it fails": func(context.Context) error { return errors.New("no such ear") },
+		"it takes too long": func(ctx context.Context) error {
+			<-ctx.Done()
+			return ctx.Err()
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				e := &ear{takes: 100 * time.Millisecond, doubts: func(words string, _ bool) (string, bool) { return words, true }}
+				e.does = func(ctx context.Context, _ int, _ []string) error {
+					if len(e.again) > 0 {
+						return fails(ctx)
+					}
+					return nil
+				}
+				all := heard(t, e, &Hearing{}, e.Says("|1000 open the mail |3000"))
+				if last := all[len(all)-1]; last.Words != "open the mail" || !last.Unsure || last.Failed != nil || len(e.again) != 1 {
+					t.Errorf("in the end it is %+v, after %d looks with care", last, len(e.again))
+				}
+			})
+		})
+	}
 }
 
 // They say it, and mute it right after. So it was said.
@@ -518,4 +530,112 @@ func TestTheyMuteWhileTheyTalk(t *testing.T) {
 			t.Errorf("then came %+v", all[n:])
 		}
 	})
+}
+
+// A fan goes on, or music, and nobody says anything. Before long that is only the room, or
+// nobody could be asked anything. What they say beside it is heard.
+func TestANoiseThatGoesOnIsTheRoom(t *testing.T) {
+	t.Parallel()
+	music := func(d time.Duration) (b []byte) { // now loud and now soft
+		for i := range int(d / (100 * time.Millisecond)) {
+			b = append(b, pretend.Sound(100*time.Millisecond, 500+500*(i%3))...)
+		}
+		return b
+	}
+	for name, c := range map[string]struct {
+		noise func(time.Duration) []byte
+		most  time.Duration // until it is only the room
+		talks int           // at most, in a minute
+	}{
+		"a fan": {func(d time.Duration) []byte { return pretend.Sound(d, 500) }, 4 * time.Second, 1},
+		"music": {music, 7 * time.Second, 12},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				e := &ear{takes: 100 * time.Millisecond}
+				all := heard(t, e, &Hearing{}, slices.Concat(pretend.Sound(time.Second, pretend.Hush), c.noise(time.Minute)))
+				talks, longest, began := 0, time.Duration(0), time.Duration(0)
+				for _, h := range all {
+					if h.Words != "" {
+						t.Errorf("heard %+v in it", h)
+					}
+					if h.Done {
+						longest = max(longest, h.at-began)
+					} else {
+						began, talks = h.at, talks+1
+					}
+				}
+				if talks == 0 || talks > c.talks || longest > c.most {
+					t.Errorf("somebody talked %d times, up to %s, want %d and %s at most", talks, longest, c.talks, c.most)
+				}
+			})
+			synctest.Test(t, func(t *testing.T) { // it began while they talked for long
+				e := &ear{takes: 100 * time.Millisecond}
+				line := e.Says("|1000 " + strings.Repeat("one two three four five six |200 ", 11) + "that is all")
+				all := heard(t, e, &Hearing{}, slices.Concat(line, c.noise(time.Minute)))
+				done := all[slices.IndexFunc(all, func(h said) bool { return h.Done })]
+				if ends := lasts(len(line)); !strings.HasSuffix(done.Words, "that is all") || done.at-ends > 32*time.Second {
+					t.Errorf("after a long line it is done with %q, %s after that", done.Words, done.at-ends)
+				}
+			})
+			synctest.Test(t, func(t *testing.T) {
+				e := &ear{takes: 100 * time.Millisecond}
+				said := e.Says("open the mail")
+				if got := inTheEnd(heard(t, e, &Hearing{}, slices.Concat(pretend.Sound(time.Second, pretend.Hush), pretend.Sound(8*time.Second, 300), said, pretend.Sound(3*time.Second, 300)))[2:]); got != "open the mail" {
+					t.Errorf("beside it they are heard to say %q", got)
+				}
+			})
+		})
+	}
+}
+
+// An ear is stuck. Each time they are told so within ten seconds of their last word, and
+// whoever asks them something waits no longer than that.
+func TestAnEarThatIsStuck(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		e, h := &ear{takes: time.Hour}, &Hearing{}
+		for i := range 4 {
+			sound := e.Says("|1000 reply to Priya that Friday works |1000")
+			all := heard(t, e, h, append(sound, pretend.Sound(30*time.Second, pretend.Hush)...))
+			last := all[len(all)-1]
+			if after := last.at - lasts(len(sound)) + time.Second; !last.Done || last.Failed == nil || after > stuck+time.Second {
+				t.Errorf("%d: it is %+v, %s after their last word", i, last, after)
+			}
+		}
+	})
+}
+
+// A hiccup now and then does not add up: a look in the usual time has the next one wait no
+// longer than that. One that fails at once says nothing of how quick an ear is.
+func TestHowPatientItIs(t *testing.T) {
+	t.Parallel()
+	h, p, no := &Hearing{}, pass{sound: make([]byte, 2*second)}, errors.New("no")
+	usual := h.usual(p)
+	for i, c := range []struct {
+		took time.Duration
+		late bool
+		err  error
+		want int
+	}{
+		{usual, true, no, 1},
+		{usual * 2, true, no, 2},
+		{0, false, no, 2},
+		{usual * 3, false, nil, 2},
+		{usual * 9 / 10, false, nil, 0},
+		{usual, true, no, 1},
+		{usual, true, no, 2},
+		{usual, true, no, 3},
+		{usual, true, no, 3},
+		{usual / 9, false, nil, 0},
+	} {
+		if h.took(p, c.took, c.late, c.err); h.patience != c.want {
+			t.Errorf("%d: it is %d, want %d", i, h.patience, c.want)
+		}
+	}
+	h.patience = patient
+	if late := h.late(p); late != stuck {
+		t.Errorf("it waits %s at most, want %s", late, stuck)
+	}
 }

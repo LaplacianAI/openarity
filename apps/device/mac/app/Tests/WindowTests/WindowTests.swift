@@ -398,6 +398,8 @@ import Testing
 		#expect(!items { _ in }.contains { $0 == "Mute" || $0 == "Unmute" })
 		#expect(items { $0.voice = Voice(on: true) }.contains("Mute"))
 		#expect(items { $0.voice = Voice(on: false) }.contains("Unmute"))
+		let unmute = { (comes: Bool) in Menu(model: self.model { $0.voice = Voice(on: false, comes: comes) }) {}.items().first { $0.title == "Unmute" } }
+		#expect(unmute(false)?.isEnabled == true && unmute(true)?.isEnabled == false) // nothing hears them before it is there
 	}
 
 	/// How wide the bubble is once it is drawn as it should be, which takes a while on a busy Mac.
@@ -430,6 +432,26 @@ import Testing
 		await u.click(40, 21)
 		#expect(m.typing)
 		b.core.stop()
+	}
+
+	/// Nobody is heard any more once they lock their screen, close the lid, or somebody else
+	/// uses this Mac. The centers are our own: other apps go by those of macOS too.
+	@Test func whoeverLeavesIsNotHeard() async throws {
+		for (name, everywhere) in [(NSWorkspace.willSleepNotification, false), (NSWorkspace.sessionDidResignActiveNotification, false), (Notification.Name("com.apple.screenIsLocked"), true)] {
+			let b = try Beneath(#"say() { echo '{"linked":{"server":"s","team":"t"},"allowed":true,"may":true,"talk":[],"apps":[],"voice":{"on":'$1'}}'; }; say true; while read line; do echo "$line" >> told; say false; done"#)
+			b.core.start()
+			await b.until("it hears them") { b.core.shows.voice?.on == true }
+			let work = NotificationCenter(), all = NotificationCenter()
+			let leaving = Leaving(model: Model(core: b.core), work: work, all: all)
+			(everywhere ? work : all).post(name: name, object: nil) // where nobody says it
+			(everywhere ? all : work).post(name: name, object: nil)
+			await b.until("it is muted") { b.core.shows.voice?.on == false }
+			(everywhere ? all : work).post(name: name, object: nil) // it is muted already
+			try await Task.sleep(for: .milliseconds(50))
+			let told = b.file("told").split(separator: "\n")
+			#expect(told.count == 1 && told.first?.contains("hear") == true && told.first?.contains("false") == true)
+			withExtendedLifetime(leaving) { b.core.stop() }
+		}
 	}
 
 	@Test func withNoTeamTheMicrophoneLinksFirst() {

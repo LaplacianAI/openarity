@@ -15,8 +15,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os/exec"
 	"runtime/cgo"
+	"time"
 	"unsafe"
 
 	"github.com/LaplacianAI/openarity/apps/device/internal/speech"
@@ -64,7 +66,10 @@ func (Microphone) Listen(ctx context.Context) (<-chan []byte, error) {
 				return
 			case <-l.changed:
 				C.mic_stop(mic)
-				if mic, err = start(h); err != nil {
+				if mic, err = again(ctx, h); err != nil {
+					if ctx.Err() == nil {
+						slog.Warn("the microphone is gone", "why", err)
+					}
 					return
 				}
 			case piece := <-l.heard:
@@ -77,6 +82,24 @@ func (Microphone) Listen(ctx context.Context) (<-chan []byte, error) {
 		}
 	}()
 	return out, nil
+}
+
+// comesIn is how long another microphone may take until it can be used: a headset needs a
+// moment as it is put on, and so does the Mac's own once that is taken off.
+const comesIn = 5 * time.Second
+
+// again starts the one that is chosen by now.
+func again(ctx context.Context, h cgo.Handle) (mic unsafe.Pointer, err error) {
+	for began := time.Now(); ; {
+		if mic, err = start(h); err == nil || time.Since(began) > comesIn {
+			return mic, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
 }
 
 func start(h cgo.Handle) (mic unsafe.Pointer, err error) {

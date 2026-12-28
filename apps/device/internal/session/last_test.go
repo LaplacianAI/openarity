@@ -1853,7 +1853,7 @@ func TestFirstWordsAndTheRest(t *testing.T) {
 		"the first words reached nobody": {lost: []string{first}, want: []string{whole}, windows: []bool{true}},
 		"the rest did not":               {lost: []string{"and tell me what is new"}, want: []string{first}, windows: []bool{true}, unsaid: whole},
 		"neither did":                    {lost: []string{first, whole}, unsaid: whole},
-		"nobody says who has the first":  {slow: true, want: []string{first, "and tell me what is new"}, windows: []bool{true, false}, after: queuesIn + findsIn},
+		"nobody says who has the first":  {slow: true, want: []string{first, "and tell me what is new"}, windows: []bool{true, false}, after: 19 * time.Second}, // the rest makes no sense before it
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

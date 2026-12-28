@@ -74,6 +74,9 @@ func (h *Hearing) Hear(ctx context.Context, sound <-chan []byte) {
 			f := rest[:frame]
 			if now != nil {
 				if now.hears(f) {
+					if now.noise { // or the same would be taken for a voice again
+						r.lately = now.lately[max(0, len(now.lately)-lately):]
+					}
 					now = nil
 				}
 				continue
@@ -90,12 +93,14 @@ func (h *Hearing) Hear(ctx context.Context, sound <-chan []byte) {
 
 // talk is one time that they talk, from its first word on.
 type talk struct {
-	h     *Hearing
-	ctx   context.Context //nolint:containedctx // ends with the talk
-	drop  context.CancelFunc
-	floor float64       // how loud the room is
-	news  chan struct{} // something came
-	over  chan struct{} // closed once all of it is said
+	h      *Hearing
+	ctx    context.Context //nolint:containedctx // ends with the talk
+	drop   context.CancelFunc
+	floor  float64       // how loud the room is
+	lately []float64     // how loud each frame of the last seconds was
+	noise  bool          // the room is louder than it was as they began
+	news   chan struct{} // something came
+	over   chan struct{} // closed once all of it is said
 
 	mu     sync.Mutex
 	sound  []byte // of the part they are at
@@ -103,6 +108,7 @@ type talk struct {
 	silent int    // how much came since
 	peak   float64
 	done   bool
+	ends   time.Time // when no pass goes on any more, once they are done
 	names  []string
 	upto   int    // how much of the part was gone over
 	words  string // and what was heard in it
@@ -133,6 +139,12 @@ func (t *talk) hears(f []byte) bool {
 	t.sound = append(t.sound, f...)
 	v := loudness(f)
 	t.peak = max(v, t.peak*fades)
+	if t.lately = append(t.lately, v); len(t.lately) > steady {
+		t.lately = t.lately[1:]
+		if low, high := spread(t.lately); high < changes*low {
+			t.floor, t.noise = low, true
+		}
+	}
 	if v > max(voice/2, t.peak*quieter, 2*t.floor) {
 		if gap := lasts(t.silent); gap >= paused { // they went on: so this is how they talk
 			t.h.pauses.add(gap)
@@ -141,13 +153,19 @@ func (t *talk) hears(f []byte) bool {
 	} else {
 		t.silent += len(f)
 	}
-	t.done = lasts(t.silent) >= t.waits()
+	if nobody := t.upto > wordless && words.Plain(t.words) == ""; nobody || lasts(t.silent) >= t.waits() {
+		t.noise = t.noise || nobody
+		t.isDone()
+	}
 	select {
 	case t.news <- struct{}{}:
 	default:
 	}
 	return t.done
 }
+
+// isDone is that nothing more comes. The lock is held.
+func (t *talk) isDone() { t.done, t.ends = true, time.Now().Add(stuck) }
 
 // muted is whether they were silent as nothing more came, and so are done.
 func (t *talk) muted() bool {
@@ -156,7 +174,7 @@ func (t *talk) muted() bool {
 	if t.silent < tail {
 		return false
 	}
-	t.done = true
+	t.isDone()
 	select {
 	case t.news <- struct{}{}:
 	default:
@@ -170,6 +188,18 @@ const (
 	quieter = .08
 	fades   = .99
 	paused  = 100 * time.Millisecond
+
+	// A voice is now loud and now soft: over so many frames three times as loud as at its
+	// softest, and in an empty hall twice. What changes less is the room, as once a fan is on:
+	// hiss and hum do hardly, and rumble does twice. So is what no word was heard in for so
+	// long, as music.
+	steady   = 3 * 50
+	changes  = 2 // times
+	wordless = 5 * second
+
+	// stuck is how long a pass may take whatever is known of the ear, and all of those that
+	// begin once they are done. Nobody is asked anything until then.
+	stuck = 10 * time.Second
 )
 
 var (
@@ -266,14 +296,14 @@ func (t *talk) listens(after <-chan struct{}) {
 			break
 		}
 		began := time.Now()
-		ctx, end := context.WithTimeout(t.ctx, t.h.late(p))
+		ctx, end := context.WithDeadline(t.ctx, t.until(p))
 		said, unsure, err := t.h.Ear.Words(ctx, p.sound, How{t.h.Language, p.names, p.again})
 		late := ctx.Err() != nil
 		end()
 		if t.ctx.Err() != nil {
 			break
 		}
-		t.h.took(p, time.Since(began), late)
+		t.h.took(p, time.Since(began), late, err)
 		if failed = err; err == nil {
 			if !p.again {
 				t.h.passes.add(time.Since(began))
@@ -282,10 +312,12 @@ func (t *talk) listens(after <-chan struct{}) {
 			tries = 0
 			continue
 		}
-		tries++
+		if tries++; p.again { // the first look stands, and what it was unsure of
+			failed, tries = nil, 0
+		}
 		t.mu.Lock()
-		t.names = nil   // some ears say what they are told over and over, and never end
-		t.again = false // what it was unsure of stands
+		t.names = nil // some ears say what they are told over and over, and never end
+		t.again = false
 		if !p.pause || tries > 1 {
 			t.upto = len(p.sound) // the next pass has this in it. After the last one, what was heard before stands
 		}
@@ -304,19 +336,34 @@ func (t *talk) listens(after <-chan struct{}) {
 // late is when a pass has to be stuck: long after the slowest of late were done. With care
 // one takes two or three times as long. An ear may be slower than anyone knew, as while
 // this computer draws something large. So each that was late gives the next more time.
-func (h *Hearing) late(p pass) time.Duration {
-	return (between(time.Second, 4*h.passes.most(400*time.Millisecond), 5*time.Second) + lasts(len(p.sound))/5) << h.patience
+func (h *Hearing) late(p pass) time.Duration { return min(h.usual(p)<<h.patience, stuck) }
+
+// usual is late where none was of late.
+func (h *Hearing) usual(p pass) time.Duration {
+	return between(time.Second, 4*h.passes.most(400*time.Millisecond), 5*time.Second) + lasts(len(p.sound))/5
+}
+
+// until is late, as a time.
+func (t *talk) until(p pass) time.Time {
+	at := time.Now().Add(t.h.late(p))
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.done && t.ends.Before(at) {
+		return t.ends
+	}
+	return at
 }
 
 // patient is how many times it may double.
 const patient = 3
 
-// took is how long a pass was at it, and whether it was given up.
-func (h *Hearing) took(p pass, d time.Duration, late bool) {
+// took is how long a pass was at it, and whether it was given up. One in the usual time has
+// the next one wait no longer than that.
+func (h *Hearing) took(p pass, d time.Duration, late bool, err error) {
 	switch {
 	case late:
 		h.patience = min(h.patience+1, patient)
-	case h.patience > 0 && 2*d < h.late(p)>>h.patience:
+	case err == nil && d <= h.usual(p):
 		h.patience = 0
 	}
 }

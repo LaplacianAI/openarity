@@ -41,11 +41,11 @@ const most = 8
 
 // Begins is whether an agent may begin on the first words of what they still say: they
 // name what to open or whom to answer, and nothing more. "Open a ticket" makes something
-// new, and is none.
+// new, and is none. Nor is what is done here with no agent: "go to sleep" (Quickly).
 func Begins(said string) bool {
 	plain := words.Plain(said)
 	at := opening.FindStringIndex(plain)
-	if at == nil {
+	if at == nil || Quickly(said) != None {
 		return false
 	}
 	name := strings.Fields(strings.ToLower(plain[at[1]:]))

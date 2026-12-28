@@ -20,6 +20,8 @@ func TestWhatAnAgentMayBeginOn(t *testing.T) {
 		"find the invoice from the electrician": true,
 		"read me the comments":                  true,
 
+		"go to sleep":                  false, // which is for here, and no place
+		"please go to sleep now":       false,
 		"":                             false,
 		"reply":                        false,
 		"reply to":                     false,

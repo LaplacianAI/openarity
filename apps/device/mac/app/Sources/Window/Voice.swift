@@ -10,7 +10,7 @@ struct MicButton: View {
 		Button { model.mutes() } label: { Image(systemName: on ? "mic" : "mic.slash") }
 			.buttonStyle(RoundButton(on: on))
 			.accessibilityLabel(on ? "Mute" : "Unmute")
-			.help(on ? "Mute (tap right ⌥)" : "Unmute (tap right ⌥)")
+			.help((on ? "Mute" : "Unmute") + (model.core.shows.allowed ? " (tap right ⌥)" : ""))
 			.onChange(of: on) { tell(on ? "It hears you" : "Muted") }
 	}
 }
@@ -76,7 +76,8 @@ struct Quiet: View {
 						} else {
 							HStack(spacing: 10) {
 								Text(voice.on ? "It hears you" : "Muted")
-								if !voice.on { Text("tap right ⌥").font(.small12).foregroundStyle(Look.faint) }
+								// macOS tells of that key only once it lets this app use others (Keys).
+								if !voice.on, model.core.shows.allowed { Text("tap right ⌥").font(.small12).foregroundStyle(Look.faint) }
 							}
 						}
 					}

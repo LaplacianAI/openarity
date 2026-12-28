@@ -31,6 +31,9 @@ type Ear interface {
 	Words(ctx context.Context, sound []byte, how How) (words string, unsure bool, err error)
 }
 
+// Comes is an ear that may not be there yet, as while its model is on its way.
+type Comes interface{ There() bool }
+
 // How is what an ear is told beside the sound.
 type How struct {
 	Language string // "en"

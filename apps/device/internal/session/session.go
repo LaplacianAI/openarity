@@ -277,6 +277,7 @@ func (s *Session) sends(ctx context.Context, w *words) error {
 		out.With = w.bot
 	}
 	if w.on != nil { // whoever has the first words sees the window by itself
+		s.arrives(ctx, w.on)
 		s.queues(ctx, w)
 		s.mu.Lock()
 		if w.on.lost {
@@ -292,6 +293,17 @@ func (s *Session) sends(ctx context.Context, w *words) error {
 		s.queues(ctx, w)
 	}
 	return s.follow(ctx, w, func(after int64) agents.Heard { return s.brain.Say(ctx, out, after) })
+}
+
+// arrives waits until something they said is with somebody, or lost, however long that
+// takes: the rest of it makes no sense before that.
+func (s *Session) arrives(ctx context.Context, w *words) {
+	defer context.AfterFunc(ctx, s.stir)()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for ctx.Err() == nil && s.aloft[w.key] == w {
+		s.turn.Wait()
+	}
 }
 
 // queuesIn is how long something they said waits for what they said before it.

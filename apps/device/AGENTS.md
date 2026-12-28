@@ -97,6 +97,7 @@ apps/device/
       BubbleView.swift, Voice.swift, Question.swift, Ring.swift, Start.swift, Settings.swift, Menu.swift   what is seen
       Look.swift      colours, sizes and the sign
       Keys.swift      ⌥ space, a tap on the right ⌥, and esc twice while an agent is at work
+      Leaving.swift   muted as they lock their screen, let it sleep, or somebody else uses it
       Drawn           every screen as a picture, with no window: for a look at it, and for the icon
     scripts/build.sh  the app out of all this, with the engines of its small models, llama.cpp and whisper.cpp: build/Openarity.app
   Makefile       build and code quality targets
@@ -203,9 +204,16 @@ compiler, and `depguard` refuses the import.
   (`TestTheRestDoesNotOvertakeTheFirstWords`, `TestFirstWordsAndTheRest`).
 - **A yes that is said counts only where the ear is sure of it,** and nothing an ear is told
   beforehand may be one: some say what they were told where there was only a noise
-  (`TestAYesThatItMayHaveMisheard`, `TestNoHintIsAYes`, `TestWhatAnEarIsTold`).
+  (`TestAYesThatItMayHaveMisheard`, `TestNoHintIsAYes`, `TestWhatAnEarIsTold`). Nor does one
+  that people say all day to somebody else count: "okay", "yeah" (`act.Meant`,
+  `TestAYesToSomebodyElse`).
 - **Muted is off.** The microphone is opened as they unmute it, and closed as they mute it,
-  sign out or quit. No sound is kept or written down, and no word of it is in the log.
+  sign out, quit, lock their screen or let it sleep. No sound is kept or written down, and no
+  word of it is in the log.
+- **Nobody is held up by a noise or by an ear that is stuck,** as they are asked nothing while
+  somebody seems to talk. What hardly changes, or has no word in it, is the room before long,
+  and ten seconds after their last word they are told what was not heard
+  (`TestANoiseThatGoesOnIsTheRoom`, `TestAnEarThatIsStuck`).
 - **The small model helps, and no rule gives way to it.** It never picks who answers.
   When it is wrong a window goes along for nothing, or an agent looks a second later,
   and work that goes on stays where it is: that follows only where they surely point
