@@ -13,6 +13,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/LaplacianAI/openarity/apps/device/internal/act"
 	"github.com/LaplacianAI/openarity/apps/device/internal/keys"
 	"github.com/LaplacianAI/openarity/apps/device/internal/providers"
 	"github.com/LaplacianAI/openarity/apps/device/internal/providers/offer"
@@ -276,6 +277,11 @@ func TestAnAnswerThatIsThereFirst(t *testing.T) {
 	p.Reaches([]string{"four"}, true)
 	reads("four", "And this is new.\n", false)
 	v.until(t, "en-IN: Priya asks about Friday.", "en-IN: She waits.", "en-IN: And this is new.")
+	reads("five", "This is for their eyes. ", false)
+	p.Reaches([]string{"five"}, false)
+	p.Reaches([]string{"five"}, true) // what they say meanwhile goes to the same run
+	reads("five", "And this is for their ears.\n", false)
+	v.until(t, "en-IN: Priya asks about Friday.", "en-IN: She waits.", "en-IN: And this is new.", "en-IN: And this is for their ears.")
 	a.change(func() {
 		if a.outs["two"] != nil || a.outs["one"] == nil {
 			t.Errorf("it keeps %v", a.outs)
@@ -327,7 +333,11 @@ func TestAnAnswerByItsOwnWords(t *testing.T) {
 	a := readsOut(t, s, m, v, nil)
 	m.says("ask me |2000")
 	v.until(t, "en-IN: Would you like the morning or the afternoon?…")
-	m.says("would you like the morning or the |2000")
+	m.says("would you like the morning or the |2000") // its first words may be an answer yet
+	a.until("nobody talks", func(now Shows) bool { return !talks(now) })
+	if !a.reads.On() {
+		t.Error("an echo of the question ends it")
+	}
 	m.says("the afternoon |2000")
 	s.until(t, "it is said", func() bool { return len(s.said) == 2 })
 	equal(t, "they hear", s.heard(), []string{"ask me", "the afternoon"})
@@ -339,6 +349,36 @@ func TestAnAnswerByItsOwnWords(t *testing.T) {
 	a.reads.Silent()
 	m.says("the afternoon |2000") // once it is silent all of it is theirs
 	s.until(t, "it is said", func() bool { return len(s.said) == 4 })
+}
+
+// What is read out may ask for the same as the screen does. Some of that comes back out of the
+// loudspeaker, and is no yes.
+//
+//nolint:paralleltest // the key store is the process's
+func TestAnEchoIsNoYes(t *testing.T) {
+	m, v := &mic{}, &aloud{}
+	m.alone.Store(true)
+	v.slow.Store(true)
+	s := newTeam(t, func(r *run) { r.writes("1", "Shall I send it?\n") })
+	a := readsOut(t, s, m, v, nil)
+	m.says("reply to Priya |2000")
+	v.until(t, "en-IN: Shall I send it?…")
+	got := make(chan act.Answer, 1)
+	go func() {
+		is, _ := (person{a.Shell, t.Context()}).Ask(t.Context(), act.Question{Text: "Send “Friday”?", Yes: "Send"}, nil)
+		got <- is
+	}()
+	a.asked("Send “Friday”?")
+	time.Sleep(600 * time.Millisecond)
+	m.says("send it |2000")
+	time.Sleep(100 * time.Millisecond)
+	if len(got) != 0 || !a.reads.On() {
+		t.Fatalf("its own voice answers %d times, and it goes on: %v", len(got), a.reads.On())
+	}
+	m.says("yes send it |2000")
+	if is := <-got; !is.Yes {
+		t.Errorf("what they say is taken as %+v", is)
+	}
 }
 
 // It says “stop” itself, where the microphone hears both: that stops nothing.
@@ -365,21 +405,41 @@ func TestAStopThatIsMisheard(t *testing.T) {
 	m, v := &mic{}, &aloud{}
 	m.alone.Store(true)
 	v.slow.Store(true)
-	s := newTeam(t, func(r *run) { r.writes("1", "This takes long.\n") })
+	s := newTeam(t, func(r *run) {
+		if r.asked == "what is new" {
+			r.writes(r.id, "This takes long.\n")
+		}
+	})
 	a := readsOut(t, s, m, v, nil)
 	m.says("what is new |2000")
 	v.until(t, "en-IN: This takes long.…")
 	now := &talk{s: a.Shell}
-	for _, is := range []speech.Heard{{}, {Words: "Stop."}, {Words: "Stock.", Done: true, Unsure: true}} {
-		now.hears(t.Context(), is)
+	heard := []string{"what is new"}
+	for i, is := range []struct{ first, then, want string }{
+		{"Stop.", "Stock.", ""},
+		{"", "stock is fine", "stock is fine"},
+		{"Stop.", "Stop at the shop.", "Stop at the shop."}, // they went on
+		{"Stock.", "Stocks.", "Stocks."},
+	} {
+		if i > 1 {
+			m.says("what is new |2000") // so that something is read to them
+			heard = append(heard, "what is new")
+			s.until(t, "it is read out", func() bool { return len(v.words()) == i && a.reads.On() })
+		}
+		now.hears(t.Context(), speech.Heard{})
+		if is.first != "" {
+			now.hears(t.Context(), speech.Heard{Words: is.first})
+		}
+		now.hears(t.Context(), speech.Heard{Words: is.then, Done: true})
+		if is.want != "" {
+			heard = append(heard, is.want)
+			s.until(t, "it is said", func() bool { return len(s.said) == len(heard) })
+		}
+		time.Sleep(100 * time.Millisecond)
+		if equal(t, "they hear", s.heard(), heard); is.first != "" && a.reads.On() {
+			t.Errorf("after %q it reads on", is.first)
+		}
 	}
-	time.Sleep(100 * time.Millisecond)
-	if equal(t, "they hear", s.heard(), []string{"what is new"}); a.reads.On() {
-		t.Error("it reads on")
-	}
-	now.hears(t.Context(), speech.Heard{})
-	now.hears(t.Context(), speech.Heard{Words: "stock is fine", Done: true})
-	s.until(t, "it is said", func() bool { return len(s.said) == 2 })
 }
 
 // What it says at a try of a voice is its own voice too, and comes in place of an answer.
@@ -474,8 +534,9 @@ func TestItGoesOnWhereNobodyTalked(t *testing.T) {
 		}
 		m.says("|2000")
 		a.until("nobody does", func(now Shows) bool { return !talks(now) })
-		if v.held.Load() || !a.reads.On() || len(v.words()) != 1 {
-			t.Errorf("%d: then it is silent: %v, goes on: %v, and says %q", i, v.held.Load(), a.reads.On(), v.words())
+		s.until(t, "it goes on", func() bool { return !v.held.Load() })
+		if !a.reads.On() || len(v.words()) != 1 {
+			t.Errorf("%d: it goes on: %v, and says %q", i, a.reads.On(), v.words())
 		}
 	}
 	equal(t, "they hear", s.heard(), []string{"what is new"})
@@ -641,6 +702,11 @@ func TestTheyChooseWhoReadsOut(t *testing.T) {
 	now = a.until("they are told", says("Not read out"))
 	if e := now.Talk[slices.IndexFunc(now.Talk, func(e Entry) bool { return e.Do == DoPick })]; e.Of != "says" || e.Text != "The voices do not answer." {
 		t.Errorf("they are told %+v", e)
+	}
+	for _, e := range now.Talk {
+		if e.Aloud {
+			t.Errorf("%q counts as read out", e.Text)
+		}
 	}
 	a.does(Does{Do: DoPick, For: "says", By: "sarvam"})
 	now = a.until("it is another one", func(now Shows) bool { return now.Models.Says.By == "sarvam" && now.Models.Says.Why != "" })

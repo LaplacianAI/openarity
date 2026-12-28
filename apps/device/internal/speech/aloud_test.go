@@ -115,7 +115,8 @@ func TestWhichLanguageItIsWrittenIn(t *testing.T) {
 		"Elle attend jusqu’à midi.":         {[]string{"en-US", "fr-FR"}, "fr-FR"},
 		"Das ist erledigt, und Kim war da.": {[]string{"en-US", "de-DE"}, "de-DE"},
 		"The build is red.":                 {[]string{"de-DE"}, "en-US"},
-		"Bonjour Priya":                     {[]string{"en-IN"}, "en-IN"},
+		"Kim hat das Release von The Verge für heute nochmal verschoben.": {[]string{"en-US", "de-DE"}, "de-DE"},
+		"Bonjour Priya": {[]string{"en-IN"}, "en-IN"},
 		"The mail from ப்ரியா Nair is about the meeting on Friday": {india, "en-IN"},
 	} {
 		if got := Written(text, c.speaks); got != c.want {

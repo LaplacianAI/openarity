@@ -244,20 +244,21 @@ const goesOn = "…"
 
 // pauses has an agent begin on what they said so far, where that is enough to begin on.
 func (t *talk) pauses(said string) {
-	on, team, _ := t.s.session()
+	s := t.s // as the next talk may have begun by the time that this went out
+	on, team, _ := s.session()
 	if t.on != nil || t.d.Ask != 0 || on == nil || !understand.Begins(said) {
 		return
 	}
 	var sends func(context.Context) error
 	t.first, t.rest = words.Plain(said)+goesOn, make(chan bool, 1)
 	t.on, sends = on.Begin(t.first)
-	t.s.change(func() { t.s.begins(t.first) })
+	s.change(func() { s.begins(t.first) })
 	go func(rest <-chan bool) {
 		err := sends(team)
 		if more := <-rest; more && errors.As(err, new(*session.UnsaidError)) {
 			return // all of it went out then
 		}
-		t.s.wentWrong(team, err)
+		s.wentWrong(team, err)
 	}(t.rest)
 }
 

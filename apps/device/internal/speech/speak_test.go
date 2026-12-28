@@ -269,6 +269,53 @@ func TestAMessageThatRests(t *testing.T) {
 	})
 }
 
+// lingers is a loudspeaker that takes a moment to be silent.
+type lingers struct {
+	*loud
+	on, most int
+}
+
+func (s *lingers) Play(ctx context.Context, sound iter.Seq2[[]byte, error]) error {
+	s.mu.Lock()
+	s.on++
+	s.most = max(s.most, s.on)
+	s.mu.Unlock()
+	err := s.loud.Play(ctx, sound)
+	if ctx.Err() != nil {
+		time.Sleep(3 * letter)
+	}
+	s.mu.Lock()
+	s.on--
+	s.mu.Unlock()
+	return err
+}
+
+// Something new waits until what was before it is silent.
+func TestOneVoiceAtATime(t *testing.T) {
+	t.Parallel()
+	l := &lingers{loud: &loud{}}
+	s, _ := speaking(l.loud)
+	s.Speaker = l
+	says := func(words string) {
+		t.Helper()
+		for began := time.Now(); !strings.HasSuffix(strings.Join(l.words(), " "), words); time.Sleep(time.Millisecond) {
+			if time.Since(began) > 5*time.Second {
+				t.Fatalf("it says %q, want %q", l.words(), words)
+			}
+		}
+	}
+	s.Writes("a", "This is a long sentence.\n")
+	says("Th")
+	s.Silent()
+	s.Writes("b", "New.\n")
+	says(" New.")
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.most != 1 {
+		t.Errorf("%d voices are heard at once", l.most)
+	}
+}
+
 // Where no voice comes they are told once, and the rest of that message is not tried.
 func TestAVoiceThatFails(t *testing.T) {
 	t.Parallel()
