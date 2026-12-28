@@ -523,11 +523,11 @@ type person struct {
 	aloud  []string // the runs that have something they said aloud, and "not r1" those that they typed to
 }
 
-func (p *person) Reaches(runs []string, aloud bool) {
+func (p *person) Reaches(runs []string, said time.Time) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for _, run := range runs {
-		if !aloud {
+		if said.IsZero() || time.Since(said) > time.Minute {
 			run = "not " + run
 		}
 		p.aloud = append(p.aloud, run)

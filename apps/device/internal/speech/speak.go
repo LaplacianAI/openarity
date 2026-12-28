@@ -89,9 +89,9 @@ const (
 	restsFor = 400 * time.Millisecond
 )
 
-// Writes is that more of a message was written.
-func (s *Speaking) Writes(id, text string) {
-	s.adds(id, func(c *Sentences) []string { return c.Add(text) })
+// Writes is that more of a message was written, and whether some of it is said, or was.
+func (s *Speaking) Writes(id, text string) (some bool) {
+	some = s.adds(id, func(c *Sentences) []string { return c.Add(text) })
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for i := range s.said {
@@ -103,12 +103,13 @@ func (s *Speaking) Writes(id, text string) {
 			m.rests = time.AfterFunc(restsFor, func() { s.adds(id, (*Sentences).Rest) })
 		}
 	}
+	return some
 }
 
-// Whole is that all of it is.
-func (s *Speaking) Whole(id string) { s.adds(id, (*Sentences).End) }
+// Whole is that all of it is, and whether some of it is said, or was.
+func (s *Speaking) Whole(id string) bool { return s.adds(id, (*Sentences).End) }
 
-func (s *Speaking) adds(id string, more func(*Sentences) []string) {
+func (s *Speaking) adds(id string, more func(*Sentences) []string) (some bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	i := slices.IndexFunc(s.said, func(m message) bool { return m.id == id })
@@ -128,6 +129,7 @@ func (s *Speaking) adds(id string, more func(*Sentences) []string) {
 		s.line = append(s.line, line{id, sentence, s.makes(ctx, sentence), drop})
 		s.goes()
 	}
+	return m.n > 0
 }
 
 // goes has what stands in line said, unless it is already. The lock is held.
@@ -212,11 +214,11 @@ func (s *Speaking) play(ctx context.Context, is *aloud, sound iter.Seq2[[]byte, 
 // they wrote so far. It returns once that was heard, or nobody wanted to hear more of it: that is
 // no error.
 func (s *Speaking) Once(ctx context.Context, words string, sound iter.Seq2[[]byte, error]) error {
-	s.Silent()
 	ctx2, stop := context.WithCancel(ctx)
 	defer stop()
 	on := &speaks{ctx2, stop}
 	s.mu.Lock()
+	s.silent()
 	s.on, s.now = on, ""
 	is := s.begins(words)
 	s.mu.Unlock()
@@ -282,6 +284,11 @@ func (s *Speaking) Holds(yes bool) {
 func (s *Speaking) Silent() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.silent()
+}
+
+// silent is the same. The lock is held.
+func (s *Speaking) silent() {
 	if s.quiets(""); s.on != nil {
 		s.on.stop()
 		s.on, s.now = nil, ""

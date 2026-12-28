@@ -188,10 +188,14 @@ func isEnglish(text string) bool {
 	return n > 0 && 8*n >= len(all)
 }
 
+// fewest is how many words, none of them English, tell that a text is not. Of fewer, as in "Build
+// failed.", nobody knows.
+const fewest = 4
+
 // Written is the language a text is written in, as far as its letters tell: of those that
 // people speak, where one of these is written so, and else the likeliest. Where Latin letters
 // are most of it, it is English where its words are, else the first other one they speak that
-// is written in them, and else English too.
+// is written in them, and else English too. Of a few words that tell nothing it is the first one.
 func Written(text string, speaks []string) string {
 	most, best := 0, []string(nil)
 	latin := 0
@@ -231,6 +235,9 @@ func Written(text string, speaks []string) string {
 	latins := slices.DeleteFunc(slices.Clone(speaks), func(l string) bool {
 		return slices.ContainsFunc(scripts, func(s script) bool { return slices.Contains(s.codes, Base([]string{l})) })
 	})
+	if !isEnglish(text) && len(words.Of(text)) < fewest && len(latins) > 0 {
+		return latins[0]
+	}
 	of := func(l string) bool { return Base([]string{l}) == "en" == isEnglish(text) }
 	if i := slices.IndexFunc(latins, of); i >= 0 {
 		return latins[i]

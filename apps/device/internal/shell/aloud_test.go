@@ -263,23 +263,23 @@ func TestAnAnswerThatIsThereFirst(t *testing.T) {
 	p := person{a.Shell, t.Context()}
 	reads := func(run, text string, whole bool) { a.change(func() { a.read(run, run, text, whole) }) }
 	reads("one", "Priya asks ", false)
-	p.Reaches([]string{"one"}, true)
+	p.Reaches([]string{"one"}, time.Now())
 	reads("one", "about Friday.\n", false)
 	v.until(t, "en-IN: Priya asks about Friday.")
 	reads("two", "She waits.\n", true)
 	a.change(func() { a.out("two").over = true; a.forgetsOut("two") })
-	p.Reaches([]string{"two"}, true)
+	p.Reaches([]string{"two"}, time.Now())
 	v.until(t, "en-IN: Priya asks about Friday.", "en-IN: She waits.")
 	reads("three", "Typed.\n", true)
-	p.Reaches([]string{"three"}, false)
+	p.Reaches([]string{"three"}, time.Time{})
 	reads("four", "This was there long before.\n", false)
 	a.change(func() { a.out("four").from = time.Now().Add(-early) })
-	p.Reaches([]string{"four"}, true)
+	p.Reaches([]string{"four"}, time.Now())
 	reads("four", "And this is new.\n", false)
 	v.until(t, "en-IN: Priya asks about Friday.", "en-IN: She waits.", "en-IN: And this is new.")
 	reads("five", "This is for their eyes. ", false)
-	p.Reaches([]string{"five"}, false)
-	p.Reaches([]string{"five"}, true) // what they say meanwhile goes to the same run
+	p.Reaches([]string{"five"}, time.Time{})
+	p.Reaches([]string{"five"}, time.Now()) // what they say meanwhile goes to the same run
 	reads("five", "And this is for their ears.\n", false)
 	v.until(t, "en-IN: Priya asks about Friday.", "en-IN: She waits.", "en-IN: And this is new.", "en-IN: And this is for their ears.")
 	a.change(func() {
@@ -317,6 +317,74 @@ func TestNothingMoreIsReadOnceTheyHadEnough(t *testing.T) {
 			}
 		})
 	}
+}
+
+// They lock their screen, type or have enough right after they said something. It is known only
+// then which run answers that, and nobody hears it.
+//
+//nolint:paralleltest // the key store is the process's
+func TestNothingIsReadToWhoeverLeftMeanwhile(t *testing.T) {
+	m, v := &mic{}, &aloud{}
+	a := readsOut(t, newTeam(t, func(*run) {}), m, v, nil)
+	p := person{a.Shell, t.Context()}
+	reads := func(run, text string) { a.change(func() { a.read(run, run, text, false) }) }
+	said := time.Now()
+	reads("one", "Priya asks ")
+	a.quiet()
+	p.Reaches([]string{"one", "two"}, said)
+	reads("one", "about Friday.\n")
+	reads("two", "She waits.\n")
+	time.Sleep(100 * time.Millisecond)
+	if got := v.words(); len(got) != 0 {
+		t.Errorf("it reads out %q", got)
+	}
+	p.Reaches([]string{"two"}, time.Now()) // which they say after that
+	reads("two", "Until noon.\n")
+	v.until(t, "en-IN: Until noon.")
+}
+
+// They say one more thing while an agent is at the first. The run that answers it is read out as it
+// comes, and not once more as it is known what it answers.
+//
+//nolint:paralleltest // the key store is the process's
+func TestNothingIsReadTwice(t *testing.T) {
+	m, v := &mic{}, &aloud{}
+	a := readsOut(t, newTeam(t, func(*run) {}), m, v, nil)
+	p := person{a.Shell, t.Context()}
+	reads := func(run, text string) { a.change(func() { a.read(run, run, text, false) }) }
+	a.change(func() { a.runs["one"] = going{on: true} })
+	p.Reaches([]string{"one"}, time.Now())
+	a.change(func() { a.joins("two") })
+	reads("two", "Priya asks about Friday.\n")
+	v.until(t, "en-IN: Priya asks about Friday.")
+	p.Reaches([]string{"two"}, time.Now())
+	reads("two", "She waits.\n")
+	v.until(t, "en-IN: Priya asks about Friday.", "en-IN: She waits.")
+}
+
+// Code is not read out. So it does not count as that either, and VoiceOver tells of it.
+//
+//nolint:paralleltest // the key store is the process's
+func TestAnAnswerWithNothingToSay(t *testing.T) {
+	m, v := &mic{}, &aloud{}
+	s := newTeam(t, func(r *run) {
+		r.writes(r.id, map[string]string{"how do I test it": "```\nmake test\n```\n", "and then": "Push it"}[r.asked])
+	})
+	a := readsOut(t, s, m, v, nil)
+	aloud := func(text string) func(now Shows) bool {
+		return func(now Shows) bool {
+			return slices.ContainsFunc(now.Talk, func(e Entry) bool { return e.Aloud && strings.Contains(e.Text, text) })
+		}
+	}
+	m.says("how do I test it |2000")
+	a.until("it is answered", func(now Shows) bool { return says("make test")(now) && !now.Busy })
+	time.Sleep(100 * time.Millisecond) // it may be known only then what that answers
+	if now := a.until("", func(Shows) bool { return true }); aloud("make test")(now) {
+		t.Error("code counts as read out")
+	}
+	m.says("and then |2000")
+	a.until("the end of an answer counts as read out", aloud("Push it"))
+	v.until(t, "en-IN: Push it")
 }
 
 // They answer what is asked aloud, by some of its words. A longer one is an echo, and so is
@@ -395,6 +463,12 @@ func TestItDoesNotStopItself(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	if !a.reads.On() || len(s.stopped) != 0 {
 		t.Errorf("it goes on: %v, and stopped are %q", a.reads.On(), s.stopped)
+	}
+	m.says("the server first stop |2000") // which comes after its own words, so it is theirs
+	for began := time.Now(); a.reads.On(); time.Sleep(time.Millisecond) {
+		if time.Since(began) > 3*time.Second {
+			t.Fatal("it does not stop where they say so")
+		}
 	}
 }
 
@@ -503,6 +577,11 @@ func TestItIsSilentOnceTheyTalk(t *testing.T) {
 			if got := v.words(); len(got) != 1 {
 				t.Errorf("%s: it reads out %q", name, got)
 			}
+			a.change(func() {
+				if len(a.outs) != 0 && a.now.Linked == nil {
+					t.Errorf("of a team that is gone it keeps %v", a.outs)
+				}
+			})
 		})
 	}
 }
