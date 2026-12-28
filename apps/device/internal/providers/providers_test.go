@@ -301,6 +301,9 @@ func TestTheModelHereStepsIn(t *testing.T) {
 				if c.there != nil && (c.there.ended.Load() > 0) != hangs {
 					t.Errorf("it was ended %d times", c.there.ended.Load())
 				}
+				if late := name == "it is the first after all" || name == "nobody answers"; c.here != nil && (c.here.ended.Load() > 0) != late {
+					t.Errorf("the one here was ended %d times", c.here.ended.Load())
+				}
 				var want []string
 				switch {
 				case hangs:

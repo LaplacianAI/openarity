@@ -50,7 +50,7 @@ func Some(who string, all []Model) ([]Model, error) {
 
 // Plain is how to ask a model that nobody here knows. First it is asked with all that helps,
 // as the languages they speak and names to listen for. One that refuses that is asked for
-// the least from then on.
+// the least from then on. Both times share what time there is: nobody waits twice as long.
 type Plain struct{ is atomic.Bool }
 
 // Ask asks it.
